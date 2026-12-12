@@ -31,14 +31,9 @@ static int has_mmx, is_pentium, has_sse;
 
 static void (*row_copy)(BYTE *d, const BYTE *s, unsigned n);
 static void (*row_fill)(BYTE *d, DWORD pat, unsigned n);       /* pat: 4 bytes repeated */
-static void (*row_key8)(BYTE *d, const BYTE *s, unsigned n, DWORD key4);
-static void (*row_key16)(BYTE *d, const BYTE *s, unsigned n, DWORD key2);
-static void (*row_key32)(BYTE *d, const BYTE *s, unsigned n, DWORD key, DWORD mask);
 /* the same into video memory */
 static void (*vram_copy)(BYTE *d, const BYTE *s, unsigned n);
 static void (*vram_fill)(BYTE *d, DWORD pat, unsigned n);
-/* a whole keyed rectangle (MMX; without it key8_c, key16_c, key32_c) */
-static void (*vram_keyr)(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h, DWORD key, DWORD mask, int kind);
 
 /* ---------------------------------------------------------------- 486 */
 
@@ -222,62 +217,46 @@ static void fill_mmx(BYTE *d, DWORD pat, unsigned n)
     fill_stosd(d, pat, n & 31);
 }
 
-/* dst = key ? dst : src, 8 bytes at a time; cmp: pcmpeqb/w/d */
-#define KEY_MMX(name, cmp, unit, tail)                                          \
-static void name(BYTE *d, const BYTE *s, unsigned n, DWORD key4)               \
-{                                                                               \
-    unsigned q = n >> 3;                                                        \
-    if (q) {                                                                    \
-        DWORD k[2] = { key4, key4 };                                            \
-        __asm__ volatile("movq (%3), %%mm7\n\t"                                 \
-                         "1:\n\t"                                               \
-                         "movq (%1), %%mm0\n\t"                                 \
-                         "movq (%0), %%mm1\n\t"                                 \
-                         "movq %%mm0, %%mm2\n\t"                                \
-                         cmp " %%mm7, %%mm2\n\t"                                \
-                         "pand %%mm2, %%mm1\n\t"                                \
-                         "pandn %%mm0, %%mm2\n\t"                               \
-                         "por %%mm2, %%mm1\n\t"                                 \
-                         "movq %%mm1, (%0)\n\t"                                 \
-                         "add $8, %1\n\t"                                       \
-                         "add $8, %0\n\t"                                       \
-                         "dec %2\n\t"                                           \
-                         "jnz 1b\n\t"                                           \
-                         "emms"                                                 \
-                         : "+r"(d), "+r"(s), "+r"(q) : "r"(k), "m"(k) : "memory", "cc"); \
-    }                                                                           \
-    if (n & 7)                                                                  \
-        tail(d, s, n & 7, key4);                                                \
-}
-KEY_MMX(key8_mmx, "pcmpeqb", 1, key8_c)
-KEY_MMX(key16_mmx, "pcmpeqw", 2, key16_c)
-
-static void key32_mmx(BYTE *d, const BYTE *s, unsigned n, DWORD key, DWORD mask)
+/* System memory: merge eight bytes at a time without leaving MMX
+ * between rows. The caller handles any short tail in a separate pass. */
+static void key_mmx(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n, int h, DWORD key, DWORD mask, int kind)
 {
-    unsigned q = n >> 3;
-    if (q) {
-        DWORD k[4] = { key, key, mask, mask };
-        __asm__ volatile("movq (%3), %%mm7\n\t"
-                         "movq 8(%3), %%mm6\n\t"
-                         "1:\n\t"
-                         "movq (%1), %%mm0\n\t"
-                         "movq (%0), %%mm1\n\t"
-                         "movq %%mm0, %%mm2\n\t"
-                         "pand %%mm6, %%mm2\n\t"
-                         "pcmpeqd %%mm7, %%mm2\n\t"
-                         "pand %%mm2, %%mm1\n\t"
-                         "pandn %%mm0, %%mm2\n\t"
-                         "por %%mm2, %%mm1\n\t"
-                         "movq %%mm1, (%0)\n\t"
-                         "add $8, %1\n\t"
-                         "add $8, %0\n\t"
-                         "dec %2\n\t"
-                         "jnz 1b\n\t"
-                         "emms"
-                         : "+r"(d), "+r"(s), "+r"(q) : "r"(k), "m"(k) : "memory", "cc");
-    }
-    if (n & 7)
-        key32_c(d, s, n & 7, key, mask);
+    DWORD k[4] = { key, key, mask, mask };
+    int dskip = dpitch - (int)n, sskip = spitch - (int)n;
+    unsigned blocks = n >> 3, left;
+#define KEY_MMX(compare)                                                        \
+    __asm__ volatile("movq %4, %%mm7\n\t"                                       \
+                     "movq %5, %%mm6\n\t"                                       \
+                     "1:\n\t"                                                   \
+                     "mov %6, %2\n\t"                                           \
+                     "2:\n\t"                                                   \
+                     "movq (%1), %%mm0\n\t"                                     \
+                     "movq (%0), %%mm1\n\t"                                     \
+                     "movq %%mm0, %%mm2\n\t"                                    \
+                     compare " %%mm7, %%mm2\n\t"                                \
+                     "pand %%mm2, %%mm1\n\t"                                    \
+                     "pandn %%mm0, %%mm2\n\t"                                   \
+                     "por %%mm2, %%mm1\n\t"                                     \
+                     "movq %%mm1, (%0)\n\t"                                     \
+                     "add $8, %1\n\t"                                           \
+                     "add $8, %0\n\t"                                           \
+                     "dec %2\n\t"                                               \
+                     "jnz 2b\n\t"                                               \
+                     "add %7, %0\n\t"                                           \
+                     "add %8, %1\n\t"                                           \
+                     "dec %3\n\t"                                               \
+                     "jnz 1b\n\t"                                               \
+                     "emms"                                                     \
+                     : "+&r"(d), "+&r"(s), "=&r"(left), "+&r"(h)                \
+                     : "m"(k[0]), "m"(k[2]), "m"(blocks), "m"(dskip), "m"(sskip), "m"(k) \
+                     : "memory", "cc")
+    if (kind == 1)
+        KEY_MMX("pcmpeqb");
+    else if (kind == 2)
+        KEY_MMX("pcmpeqw");
+    else
+        KEY_MMX("pand %%mm6, %%mm2\n\tpcmpeqd");
+#undef KEY_MMX
 }
 
 /* ---------------------------------------------------------------- SSE */
@@ -420,15 +399,7 @@ static void key_mmxv(BYTE *d, int dpitch, const BYTE *s, int spitch, unsigned n,
     DWORD k[4] = { key, key, mask, mask };
     void (*rows)(BYTE **, const BYTE **, unsigned *, unsigned *, unsigned, int, int, const DWORD *) =
         kind == 1 ? keyr8_mmx : kind == 2 ? keyr16_mmx : keyr32_mmx;
-    unsigned q0 = n >> 5, r = n & 31;
-    if (!q0 || r) {                     /* row by row, the rest by C */
-        for (; h > 0; h--, d += dpitch, s += spitch) {
-            if (q0)
-                key_mmxv(d, dpitch, s, spitch, q0 << 5, 1, key, mask, kind);
-            key_c(kind, d + (q0 << 5), s + (q0 << 5), r, key, mask);
-        }
-        return;
-    }
+    unsigned q0 = n >> 5;
     int dskip = dpitch - (int)n, sskip = spitch - (int)n;
     unsigned q = q0, rows_left = (unsigned)h;
     for (;;) {
@@ -469,9 +440,6 @@ void blt_init(void)
 {
     row_copy = copy_movsd;
     row_fill = fill_stosd;
-    row_key8 = key8_c;
-    row_key16 = key16_c;
-    row_key32 = key32_c;
     char env[16];
     DWORD force = GetEnvironmentVariableA("W98RW_DDCPU", env, sizeof env);  /* 486, pentium, mmx: for tests */
     if (cpuid_ok()) {
@@ -491,9 +459,6 @@ void blt_init(void)
         cpu_name = "MMX";
         row_copy = copy_mmx;
         row_fill = fill_mmx;
-        row_key8 = key8_mmx;
-        row_key16 = key16_mmx;
-        row_key32 = key32_mmx;
     }
 #ifndef __MMX__
     else if (is_pentium) {
@@ -503,7 +468,6 @@ void blt_init(void)
 #endif
     vram_copy = row_copy;
     vram_fill = row_fill;
-    vram_keyr = has_mmx ? key_mmxv : NULL;
     if (has_sse) {
         cpu_name = "SSE";
         vram_copy = copy_sse;
@@ -601,48 +565,41 @@ void blt_srckey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
     BYTE *dp = at(d, dx, dy);
     const BYTE *sp = at(s, sx, sy);
     unsigned n = (unsigned)(w * d->bpp);
-    void (*k8)(BYTE *, const BYTE *, unsigned, DWORD) = d->vram ? key8_c : row_key8;
-    void (*k16)(BYTE *, const BYTE *, unsigned, DWORD) = d->vram ? key16_c : row_key16;
-    void (*k32)(BYTE *, const BYTE *, unsigned, DWORD, DWORD) = d->vram ? key32_c : row_key32;
     key &= mask;
     if (n == (unsigned)d->pitch && d->pitch == s->pitch && h > 1) {
         w *= h;
         n *= (unsigned)h;
         h = 1;
     }
-    if (d->vram && vram_keyr && h > 0) {
-        if (d->bpp == 1) {
-            vram_keyr(dp, d->pitch, sp, s->pitch, n, h, (key & 0xFF) * 0x01010101u, mask, 1);
-            return;
-        }
-        if (d->bpp == 2 && (mask & 0xFFFF) == 0xFFFF) {
-            vram_keyr(dp, d->pitch, sp, s->pitch, n, h, (key & 0xFFFF) * 0x10001u, mask, 2);
-            return;
-        }
-        if (d->bpp == 4) {
-            vram_keyr(dp, d->pitch, sp, s->pitch, n, h, key, mask, 4);
-            return;
-        }
-    }
-    for (; h > 0; h--, dp += d->pitch, sp += s->pitch) {
-        switch (d->bpp) {
-        case 1: k8(dp, sp, n, (key & 0xFF) * 0x01010101u); break;
-        case 2:
-            if ((mask & 0xFFFF) == 0xFFFF) {
-                k16(dp, sp, n, (key & 0xFFFF) * 0x10001u);
-                break;
-            }
-            __attribute__((fallthrough));   /* masked 16 bpp keys are rare */
-        case 3:
+    int b = d->bpp;
+    if (b == 3 || (b == 2 && mask != 0xFFFF)) {
+        for (; h > 0; h--, dp += d->pitch, sp += s->pitch)
             for (int x = 0; x < w; x++) {
-                DWORD v = get_px(sp + x * d->bpp, d->bpp);
+                DWORD v = get_px(sp + x * b, b);
                 if ((v & mask) != key)
-                    put_px(dp + x * d->bpp, d->bpp, v);
+                    put_px(dp + x * b, b, v);
             }
-            break;
-        default: k32(dp, sp, n, key, mask); break;
-        }
+        return;
     }
+    if (b == 1) key *= 0x01010101u;
+    if (b == 2) key *= 0x10001u;
+
+    /* The source is stable here (overlap goes to blt_general). Run all
+     * complete blocks first, then the right edge without touching padding. */
+    unsigned bulk = d->vram ? n & ~31u : n & ~7u;
+    if (has_mmx && bulk && h > 0) {
+        if (d->vram)
+            key_mmxv(dp, d->pitch, sp, s->pitch, bulk, h, key, mask, b);
+        else
+            key_mmx(dp, d->pitch, sp, s->pitch, bulk, h, key, mask, b);
+        if (bulk == n)
+            return;
+        dp += bulk;
+        sp += bulk;
+        n -= bulk;
+    }
+    for (; h > 0; h--, dp += d->pitch, sp += s->pitch)
+        key_c(b, dp, sp, n, key, mask);
 }
 
 void blt_dstkey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h, DWORD key, DWORD mask)

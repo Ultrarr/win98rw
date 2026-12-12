@@ -260,6 +260,48 @@ static void t_modes(IDirectDraw *dd)
     note("desktop %ux%ux%u", (unsigned)d.dwWidth, (unsigned)d.dwHeight, (unsigned)d.ddpfPixelFormat.dwRGBBitCount);
 }
 
+/* Unequal pitches, unaligned starts and widths on either side of each
+ * MMX block boundary. Check the entire destination including the border. */
+static void t_sprite(IDirectDraw *dd, int bytes)
+{
+    IDirectDrawSurface *src = mk_surface(dd, 39, 6, 8 * bytes, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *dst = mk_surface(dd, 45, 8, 8 * bytes, DDSCAPS_SYSTEMMEMORY);
+    DDCOLORKEY key = { 0x55, 0x55 };
+    HR(IDirectDrawSurface_SetColorKey(src, DDCKEY_SRCBLT, &key), DD_OK);
+    LONG pitch;
+    BYTE *p = lock(src, &pitch);
+    for (int y = 0; y < 6; y++)
+        for (int x = 0; x < 39; x++) {
+            DWORD v = (x + y) % 3 ? (DWORD)(x + 2 * y) : 0x55u;
+            if (bytes == 4) v |= 0xAB000000u;
+            memcpy(p + y * pitch + x * bytes, &v, (unsigned)bytes);
+        }
+    unlock(src);
+    for (int w = 1; w <= 37; w++) {
+        RECT r = { 1, 0, 1 + w, 6 };
+        fill(dst, NULL, 0xEE);
+        HR(IDirectDrawSurface_BltFast(dst, 3, 1, src, &r, DDBLTFAST_SRCCOLORKEY), DD_OK);
+        p = lock(dst, &pitch);
+        int bad = -1;
+        for (int y = 0; y < 8 && bad < 0; y++)
+            for (int x = 0; x < 45; x++) {
+                int sx = x - 2, sy = y - 1;
+                DWORD want = 0xEE, got = 0;
+                if (sx >= 1 && sx <= w && sy >= 0 && sy < 6 && (sx + sy) % 3)
+                    want = (DWORD)(sx + 2 * sy) | (bytes == 4 ? 0xAB000000u : 0);
+                memcpy(&got, p + y * pitch + x * bytes, (unsigned)bytes);
+                if (got != want) {
+                    bad = y * 45 + x;
+                    break;
+                }
+            }
+        unlock(dst);
+        CHECK(bad < 0, "keyed sprite: %d bytes/pixel, width %d, pixel %d", bytes, w, bad);
+    }
+    IDirectDrawSurface_Release(dst);
+    IDirectDrawSurface_Release(src);
+}
+
 /* blits in system memory, 8 bits */
 /* mem: DDSCAPS_SYSTEMMEMORY (the HEL) or DDSCAPS_VIDEOMEMORY (a chip
  * driver's blitter, where there is one) */
@@ -1451,6 +1493,9 @@ void __stdcall start(void)
     t_blits8(dd, DDSCAPS_SYSTEMMEMORY);
     t_blits8(dd, DDSCAPS_VIDEOMEMORY);
     if (on_w98rw) {
+        t_sprite(dd, 1);
+        t_sprite(dd, 2);
+        t_sprite(dd, 4);
         t_clip_list(dd);
         t_double(dd, 1);
         t_double(dd, 2);
