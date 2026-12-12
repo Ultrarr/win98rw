@@ -87,7 +87,8 @@ In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
 `DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
 pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
 `W98RW_DDSurfaceLost` and `W98RW_DDSurfaceManaged` (priority and level
-of detail of a managed texture).
+of detail of a managed texture). `W98RW_DDSoftwareHAL` supplies the
+same software HAL setting used by DirectDraw's `GetCaps`.
 
 The driver knows surfaces (textures, targets, Z buffers) by the DX7
 handle `lpSurfMore->dwSurfaceHandle`: the core assigns it on first use
@@ -430,7 +431,8 @@ but not timed. Nothing of Windows 98 is kept or committed.
 ## Test
 
 `D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
-`W98RW_D3DSPAN=generic`): about 1,300 checks. Interfaces and enumeration of
+`W98RW_D3DSPAN=generic` and `W98RW_D3DHAL=1`) checks that the HAL device
+list agrees with the DirectDraw caps. It covers interfaces and enumeration of
 all versions; a DX7 device on a system memory target with a Z buffer:
 clear (including 4,097 rectangles on win98rw), a triangle and its
 corners by the fill rule, two triangles with a shared edge under

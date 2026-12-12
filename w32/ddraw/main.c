@@ -133,6 +133,8 @@ const struct w98rw_d3dhooks *d3d_hooks(void)
     return h;
 }
 
+EXPORT BOOL WINAPI W98RW_DDSoftwareHAL(void) { return soft_hal(); }
+
 EXPORT LPDDRAWI_DDRAWSURFACE_LCL WINAPI W98RW_DDSurfaceLcl(void *iface)
 {
     struct surface *s = surf_from(iface, NULL);

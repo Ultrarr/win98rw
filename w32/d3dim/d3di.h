@@ -53,6 +53,7 @@ extern int d3d_trace;
 #define TRACE(...) do { if (d3d_trace) dbgout("d3d: " __VA_ARGS__); } while (0)
 
 /* DDRAW.DLL's private exports */
+extern W98RW_DDSOFTWAREHAL dd_soft_hal;
 extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
 extern W98RW_DDSURFACEPALETTE dd_palette;

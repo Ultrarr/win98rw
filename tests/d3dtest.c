@@ -1350,9 +1350,18 @@ static void t_dx3_5_6(void)
     CHECK(d2b == d2, "IDirect3D2 from IDirect3D is another object");
     IDirect3D2_Release(d2b);
     HR(IDirect3D3_EnumDevices(d3, devs3_cb, NULL), D3D_OK);
-    if (on_w98rw)
+    if (on_w98rw) {
         CHECK(have_rgb && have_ramp, "devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
-    else
+        DDCAPS caps;
+        memset(&caps, 0, sizeof caps);
+        caps.dwSize = sizeof caps;
+        HR(IDirectDraw_GetCaps(dd, &caps, NULL), DD_OK);
+        CHECK(!!(caps.dwCaps & DDCAPS_3D) == have_hal, "DirectDraw caps disagree with the HAL device list");
+        char hal[8];
+        DWORD len = GetEnvironmentVariableA("W98RW_D3DHAL", hal, sizeof hal);
+        if (len && len < sizeof hal && hal[0] == '1')
+            CHECK(have_hal, "software HAL missing");
+    } else
         note("devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
 
     /* Direct3D 5: a device, a viewport, DrawPrimitive with D3DVT_TLVERTEX */
