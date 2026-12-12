@@ -1,0 +1,4 @@
+LIBRARY DDRAP
+EXPORTS
+DirectDrawCreate=DirectDrawCreate@12 @1
+DirectDrawEnumerateA=DirectDrawEnumerateA@8 @2

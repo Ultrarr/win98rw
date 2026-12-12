@@ -117,6 +117,7 @@ is no longer shared.
 | `icons/` | the system's icons (`.ico`, 32x32 and 16x16 in 16 and 256 colours), mouse pointers (`cursors/`, `.cur`/`.ani`) and COMCTL32 toolbar strips (`toolbars/`, `.bmp`), resources of USER32, SHELL32, COMCTL32 and our programs, see [../icons/README.md](../icons/README.md) | ICO, CUR, BMP |
 | `fonts/` | sources of the screen fonts (Terminus Font, SIL OFL 1.1), see [NLS.md](NLS.md) | BDF |
 | `scripts/` | toolchain, QEMU, FreeDOS, the disk images (`mkimages.sh`, `mksystem.sh`), running tests, measurements and the profiler (`qprof.sh`), the test videos (`mkvideo.sh`, needs FFmpeg, run by hand) | bash, Python |
+| `dev-scripts/` | developer tools outside the build and CI, e.g. `nfs2bench/` (Need for Speed II SE speed of a branch, [README](../dev-scripts/nfs2bench/README.md)) | bash, Python, C |
 | `86box/` | 86Box profiles for the main laptops | cfg |
 | `docs/` | documentation, see [README.md](README.md) | |
 | `LICENSES/` | license texts of third-party code other than GPL-2.0 (see [../THIRD_PARTY.md](../THIRD_PARTY.md)) | |
