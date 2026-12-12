@@ -134,8 +134,10 @@ void blt_dstkey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
 /* stretch (nearest), mirror (DDBLTFX_MIRROR*), with optional keys */
 #define BLT_SRCKEY 1
 #define BLT_DSTKEY 2
-void blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
-                 DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask);
+struct clip_iter;
+DWORD hel_blt_region(LPDDHAL_BLTDATA d, struct clip_iter *clips);
+HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
+                    DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask, struct clip_iter *clips);
 
 /* ------------------------------------------------------------ objects */
 

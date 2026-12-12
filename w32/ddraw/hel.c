@@ -411,18 +411,18 @@ static DWORD key_mask(struct surface *s)
     }
 }
 
-/* one rectangle: rDest and rSrc are inside their surfaces (the front end
- * clips), the formats match */
-static DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d)
+/* The normal callback receives one in-bounds rectangle. For transformed
+ * or overlapping clipped blits, keep the full mapping and clip writes. */
+DWORD hel_blt_region(LPDDHAL_BLTDATA d, struct clip_iter *clips)
 {
     struct bsurf ds, ss;
     struct surface *dsf = of(d->lpDDDestSurface);
     bs_of(&ds, d->lpDDDestSurface);
     RECT dr = { d->rDest.left, d->rDest.top, d->rDest.right, d->rDest.bottom };
-    int dw = dr.right - dr.left, dh = dr.bottom - dr.top;
+    DWORD dw = (DWORD)dr.right - (DWORD)dr.left, dh = (DWORD)dr.bottom - (DWORD)dr.top;
     DWORD f = d->dwFlags;
     d->ddRVal = DD_OK;
-    if (dw <= 0 || dh <= 0)
+    if (dr.left >= dr.right || dr.top >= dr.bottom)
         return DDHAL_DRIVER_HANDLED;
     if (f & DDBLT_COLORFILL) {
         blt_fill(&ds, dr.left, dr.top, dw, dh, d->bltFX.dwFillColor);
@@ -455,19 +455,23 @@ static DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d)
     if (f & DDBLT_KEYDESTOVERRIDE) { keys |= BLT_DSTKEY; dkey = d->bltFX.ddckDestColorkey.dwColorSpaceLowValue; }
     else if (f & DDBLT_KEYDEST) { keys |= BLT_DSTKEY; dkey = dsf->desc.ddckCKDestBlt.dwColorSpaceLowValue; }
     DWORD fx = (f & DDBLT_DDFX) ? d->bltFX.dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
-    int same_size = sr.right - sr.left == dw && sr.bottom - sr.top == dh;
-    if (same_size && !fx && !(ds.bits == ss.bits && keys)) {
-        if (!keys)
-            blt_copy(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh);
-        else if (keys == BLT_SRCKEY)
-            blt_srckey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, skey, mask);
-        else if (keys == BLT_DSTKEY)
-            blt_dstkey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, dkey, mask);
-        else
-            blt_general(&ds, &dr, &ss, &sr, 0, keys, skey, dkey, mask);
-    } else
-        blt_general(&ds, &dr, &ss, &sr, fx, keys, skey, dkey, mask);
+    int same_size = (DWORD)(sr.right - sr.left) == dw && (DWORD)(sr.bottom - sr.top) == dh;
+    RECT overlap;
+    if (clips || !same_size || fx || keys == (BLT_SRCKEY | BLT_DSTKEY) ||
+        (keys && ds.bits == ss.bits && rc_and(&overlap, &dr, &sr)))
+        d->ddRVal = blt_general(&ds, &dr, &ss, &sr, fx, keys, skey, dkey, mask, clips);
+    else if (!keys)
+        blt_copy(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh);
+    else if (keys == BLT_SRCKEY)
+        blt_srckey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, skey, mask);
+    else
+        blt_dstkey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, dkey, mask);
     return DDHAL_DRIVER_HANDLED;
+}
+
+static DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d)
+{
+    return hel_blt_region(d, NULL);
 }
 
 /* lpSurfTarg's memory is shown from now on: move the display start there.

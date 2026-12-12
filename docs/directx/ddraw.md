@@ -26,8 +26,8 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
     DispSetStart / DispSetPalette; VBE 4F00-4F09, mode 13h, the VGA DAC
 ```
 
-The front end talks to the driver only through the DDK's structures and
-callback signatures, so a chip driver (DX-5) or a host for a vendor's
+The front end uses the DDK's structures and callback signatures for
+driver calls, so a chip driver (DX-5) or a host for a vendor's
 Windows 98 driver (DX-10) fills in a `struct dd_driver` of its own and the
 COM side does not change. The front end calls the driver `ddrv` points at
 (`&hel` when there is no other); `GetCaps` reports `ddrv`'s caps as the
@@ -184,8 +184,13 @@ SSE stores counts only on the laptops (docs/TESTING.md).
 three bytes are equal), copy as bytes like the other depths, and use the
 per-pixel loop for colour keys.
 
-Stretching is nearest-neighbour in 16.16 fixed point; mirroring, source
-and destination colour keys and both together work at every depth.
+Stretching uses nearest-neighbour sampling in 16.16 fixed point.
+Mirroring, source and destination colour keys and both together work
+at every depth. Simple clipped copies and fills go to the driver one
+rectangle at a time. For clipped stretches, mirrors and overlapping
+self-copies, the HEL walks the region with the original source and
+destination rectangles. Every piece uses the same sampling grid and
+mirror axes. Overlapping pieces share one snapshot of the source.
 
 ## Against Windows 98
 

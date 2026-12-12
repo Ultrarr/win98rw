@@ -871,7 +871,8 @@ static int same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
     return a->dwRBitMask == b->dwRBitMask && a->dwGBitMask == b->dwGBitMask && a->dwBBitMask == b->dwBBitMask;
 }
 
-static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags, const DDBLTFX *fx)
+static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
+                       DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
 {
     DDHAL_BLTDATA b;
     memset(&b, 0, sizeof b);
@@ -887,9 +888,17 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
         b.bltFX = *fx;
     b.rOrigDest = b.rDest;
     b.rOrigSrc = b.rSrc;
-    ddrv->surf.Blt(&b);
-    SHOWN(d, dr);
-    ovl_changed(d, 0);
+    if (clips) {
+        dd_sync();
+        hel_blt_region(&b, clips);
+    } else
+        ddrv->surf.Blt(&b);
+    if (SUCCEEDED(b.ddRVal)) {
+        TOUCH(d);
+        SHOWN(d, dr);
+        if (d->ovl_on)
+            ovl_changed(d, 0);
+    }
     return b.ddRVal;
 }
 
@@ -968,16 +977,17 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
     if ((flags & DDBLT_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTBLT))
         flags &= ~DDBLT_KEYDEST;
     flags &= BLT_KNOWN;
-    TOUCH(d);
     if (!d->clip) {
         if (!rect_ok(&dr, d))
             return DDERR_INVALIDRECT;
-        return hal_blt(d, &dr, s, &sr, flags, fx);
+        return hal_blt(d, &dr, s, &sr, flags, fx, NULL);
     }
     if (!fill && d->is_primary && !disp_owned && d->clip->hwnd && !d->clip->list &&
         !(flags & (DDBLT_KEYSRC | DDBLT_KEYDEST | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE | DDBLT_DDFX)) &&
-        gdi_blt(d, &dr, s, &sr))
+        gdi_blt(d, &dr, s, &sr)) {
+        TOUCH(d);
         return DD_OK;
+    }
     /* clip: each piece of the destination with its part of the source */
     RECT bound, p;
     rc_set(&bound, 0, 0, (int)d->desc.dwWidth, (int)d->desc.dwHeight);
@@ -985,21 +995,23 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         return DD_OK;
     struct clip_iter it;
     clip_begin(&it, d->clip, &bound);
-    int dw = dr.right - dr.left, dh = dr.bottom - dr.top, sw = sr.right - sr.left, sh = sr.bottom - sr.top;
+    /* Stretching and mirroring need the original mapping across all
+     * pieces. Overlapping copies also need one stable source image. */
+    if (!fill) {
+        RECT overlap;
+        if ((DWORD)dr.right - (DWORD)dr.left != (DWORD)(sr.right - sr.left) ||
+            (DWORD)dr.bottom - (DWORD)dr.top != (DWORD)(sr.bottom - sr.top) ||
+            ((flags & DDBLT_DDFX) && (fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN))) ||
+            (s->bits == d->bits && rc_and(&overlap, &sr, &bound)))
+            return hal_blt(d, &dr, s, &sr, flags, fx, &it);
+    }
     while (clip_next(&it, &p)) {
         RECT q = sr;
-        if (!fill && dw == sw && dh == sh) {
+        if (!fill) {
             q = p;
             rc_off(&q, sr.left - dr.left, sr.top - dr.top);
-        } else if (!fill) {
-            q.left = sr.left + (int)((s64)(p.left - dr.left) * sw / dw);
-            q.right = sr.left + (int)((s64)(p.right - dr.left) * sw / dw);
-            q.top = sr.top + (int)((s64)(p.top - dr.top) * sh / dh);
-            q.bottom = sr.top + (int)((s64)(p.bottom - dr.top) * sh / dh);
-            if (q.right <= q.left || q.bottom <= q.top)
-                continue;
         }
-        HRESULT hr = hal_blt(d, &p, s, &q, flags, fx);
+        HRESULT hr = hal_blt(d, &p, s, &q, flags, fx, NULL);
         if (FAILED(hr))
             return hr;
     }
@@ -1037,8 +1049,7 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
         flags |= DDBLT_KEYSRC;
     if ((trans & DDBLTFAST_DESTCOLORKEY) && (d->desc.dwFlags & DDSD_CKDESTBLT))
         flags |= DDBLT_KEYDEST;
-    TOUCH(d);
-    return hal_blt(d, &dr, s, &sr, flags, NULL);
+    return hal_blt(d, &dr, s, &sr, flags, NULL, NULL);
 }
 
 static HRESULT WINAPI s_BltBatch(void *This, DDBLTBATCH *b, DWORD n, DWORD flags) { return DDERR_UNSUPPORTED; }

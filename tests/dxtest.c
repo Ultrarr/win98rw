@@ -396,6 +396,30 @@ static void t_clip_list(IDirectDraw *dd)
     fill(dst, NULL, 9);
     CHECK(px(dst, 0, 0, 1) == 9 && px(dst, 138, 0, 1) == 9 && px(dst, 138, 1, 1) == 1 &&
           px(dst, 137, 0, 1) == 1, "long clipped fill");
+    /* Each visible strip is one pixel wide. Scaling the source rectangle
+     * separately for each strip would round those strips down to zero. */
+    IDirectDrawSurface *src = mk_surface(dd, 70, 1, 8, DDSCAPS_SYSTEMMEMORY);
+    BYTE *pixels = lock(src, NULL);
+    for (int x = 0; x < 70; x++)
+        pixels[x] = (BYTE)(10 + x);
+    unlock(src);
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 0, 0, 1) == 10 && px(dst, 68, 1, 1) == 44 && px(dst, 138, 0, 1) == 79 &&
+          px(dst, 137, 0, 1) == 1, "one-pixel clips of a stretch");
+    DDBLTFX fx;
+    memset(&fx, 0, sizeof fx);
+    fx.dwSize = sizeof fx;
+    fx.dwDDFX = DDBLTFX_MIRRORLEFTRIGHT;
+    RECT shifted = { -2, 0, 138, 2 };
+    HR(IDirectDrawSurface_Blt(dst, &shifted, src, NULL, DDBLT_WAIT | DDBLT_DDFX, &fx), DD_OK);
+    CHECK(px(dst, 0, 0, 1) == 78 && px(dst, 136, 0, 1) == 10 && px(dst, 138, 0, 1) == 79,
+          "mirror axis moved with the clip");
+    IDirectDrawSurface_Release(src);
+
+    /* A write to column 2 must not change the input for column 4. */
+    RECT from = { 0, 0, 138, 1 }, to = { 2, 0, 140, 1 };
+    HR(IDirectDrawSurface_Blt(dst, &to, dst, &from, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 2, 0, 1) == 78 && px(dst, 4, 0, 1) == 77, "overlapping clip pieces");
     IDirectDrawSurface_Release(dst);
     IDirectDrawClipper_Release(c);
 }

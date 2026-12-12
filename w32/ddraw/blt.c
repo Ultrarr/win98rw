@@ -644,39 +644,24 @@ void blt_dstkey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
                 put_px(dp + x * b, b, get_px(sp + x * b, b));
 }
 
-/* stretching (nearest pixel, 16.16 steps), mirroring and keys */
-void blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
-                 DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask)
+/* The first sample is half a step into the original destination.
+ * Clipping changes where we start, never the step or the mirror axis. */
+static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *dr,
+                          const struct bsurf *s, const RECT *sr, DWORD xstep, DWORD ystep,
+                          DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask)
 {
-    int dw = dr->right - dr->left, dh = dr->bottom - dr->top;
+    int dw = piece->right - piece->left, dh = piece->bottom - piece->top;
     int sw = sr->right - sr->left, sh = sr->bottom - sr->top;
-    if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)
-        return;
-    DWORD xstep = (DWORD)(((u64)sw << 16) / (DWORD)dw), ystep = (DWORD)(((u64)sh << 16) / (DWORD)dh);
     int b = d->bpp;
     int mirror_x = (fx & DDBLTFX_MIRRORLEFTRIGHT) != 0, mirror_y = (fx & DDBLTFX_MIRRORUPDOWN) != 0;
-    skey &= mask;
-    dkey &= mask;
-    /* the same surface overlapping: go through a copy of the source rows */
-    BYTE *tmp = NULL;
-    struct bsurf src = *s;
-    RECT srect = *sr;
-    if (d->bits == s->bits) {
-        tmp = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)(sw * b * sh));
-        if (!tmp)
-            return;
-        for (int y = 0; y < sh; y++)
-            memcpy(tmp + y * sw * b, at(s, sr->left, sr->top + y), (unsigned)(sw * b));
-        src.bits = tmp; src.pitch = sw * b;
-        rc_set(&srect, 0, 0, sw, sh);
-    }
-    DWORD fy = ystep / 2;
+    DWORD start = xstep / 2 + ((DWORD)piece->left - (DWORD)dr->left) * xstep;
+    DWORD fy = ystep / 2 + ((DWORD)piece->top - (DWORD)dr->top) * ystep;
     for (int y = 0; y < dh; y++, fy += ystep) {
         int sy = (int)(fy >> 16);
         if (mirror_y) sy = sh - 1 - sy;
-        const BYTE *srow = at(&src, srect.left, srect.top + sy);
-        BYTE *drow = at(d, dr->left, dr->top + y);
-        DWORD fxp = xstep / 2;
+        const BYTE *srow = at(s, sr->left, sr->top + sy);
+        BYTE *drow = at(d, piece->left, piece->top + y);
+        DWORD fxp = start;
         if (!keys && !mirror_x && b == 1) {
             for (int x = 0; x < dw; x++, fxp += xstep)
                 drow[x] = srow[fxp >> 16];
@@ -703,6 +688,41 @@ void blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, c
             put_px(drow + x * b, b, v);
         }
     }
+}
+
+HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
+                    DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask, struct clip_iter *clips)
+{
+    RECT piece = *dr;
+    if (clips && !clip_next(clips, &piece))
+        return DD_OK;
+    DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
+    int sw = sr->right - sr->left, sh = sr->bottom - sr->top;
+    if (!dw || !dh || sw <= 0 || sh <= 0)
+        return DD_OK;
+
+    /* An earlier piece may overwrite a later piece's source. Take a
+     * single snapshot for the whole blit, only if the areas overlap. */
+    BYTE *tmp = NULL;
+    struct bsurf src = *s;
+    RECT from = *sr, overlap;
+    if (d->bits == s->bits && (d->pitch != s->pitch || rc_and(&overlap, dr, sr))) {
+        int pitch = sw * s->bpp;
+        tmp = HeapAlloc(GetProcessHeap(), 0, (SIZE_T)pitch * sh);
+        if (!tmp)
+            return DDERR_OUTOFMEMORY;
+        for (int y = 0; y < sh; y++)
+            memcpy(tmp + y * pitch, at(s, sr->left, sr->top + y), (unsigned)pitch);
+        src.bits = tmp;
+        src.pitch = pitch;
+        src.vram = 0;
+        rc_set(&from, 0, 0, sw, sh);
+    }
+    DWORD xstep = ((DWORD)sw << 16) / dw, ystep = ((DWORD)sh << 16) / dh;
+    do {
+        stretch_piece(d, &piece, dr, &src, &from, xstep, ystep, fx, keys, skey & mask, dkey & mask, mask);
+    } while (clips && clip_next(clips, &piece));
     if (tmp)
         HeapFree(GetProcessHeap(), 0, tmp);
+    return DD_OK;
 }
