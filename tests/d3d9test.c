@@ -200,19 +200,26 @@ static void t_adapter(IDirect3D9 *d3d)
     D3DADAPTER_IDENTIFIER9 id;
     HR(IDirect3D9_GetAdapterIdentifier(d3d, 0, 0, &id), D3D_OK);
     note("adapter: %s", id.Description);
-    UINT nm = IDirect3D9_GetAdapterModeCount(d3d, 0, D3DFMT_R5G6B5);
-    CHECK(nm > 0, "no R5G6B5 display modes");
+    D3DDISPLAYMODE dm;
+    CHECK(IDirect3D9_GetAdapterModeCount(d3d, 1, D3DFMT_R5G6B5) == 0, "invalid adapter has modes");
     CHECK(IDirect3D9_GetAdapterModeCount(d3d, 0, D3DFMT_P8) == 0, "8-bit modes in D3D9");
+    HR(IDirect3D9_EnumAdapterModes(d3d, 0, D3DFMT_P8, 0, &dm), D3DERR_INVALIDCALL);
+    const D3DFORMAT formats[] = { D3DFMT_R5G6B5, D3DFMT_X8R8G8B8, D3DFMT_X1R5G5B5 };
     int have640 = 0;
-    for (UINT i = 0; i < nm; i++) {
-        D3DDISPLAYMODE m;
-        HR(IDirect3D9_EnumAdapterModes(d3d, 0, D3DFMT_R5G6B5, i, &m), D3D_OK);
-        CHECK(m.Format == D3DFMT_R5G6B5, "mode format");
-        if (m.Width == W && m.Height == H)
-            have640 = 1;
+    for (UINT j = 0; j < sizeof formats / sizeof formats[0]; j++) {
+        D3DFORMAT f = formats[j];
+        UINT n = IDirect3D9_GetAdapterModeCount(d3d, 0, f);
+        HR(IDirect3D9_EnumAdapterModes(d3d, 0, f, n, &dm), D3DERR_INVALIDCALL);
+        for (UINT i = 0; i < n; i++) {
+            HR(IDirect3D9_EnumAdapterModes(d3d, 0, f, i, &dm), D3D_OK);
+            CHECK(dm.Format == f, "mode format");
+            if (f == D3DFMT_R5G6B5 && dm.Width == W && dm.Height == H)
+                have640 = 1;
+        }
     }
     CHECK(have640, "no 640x480 R5G6B5 mode");
-    D3DDISPLAYMODE dm;
+    HR(IDirect3D9_EnumAdapterModes(d3d, 0, D3DFMT_R5G6B5, 0, &dm), D3D_OK);
+    CHECK(dm.Format == D3DFMT_R5G6B5, "mode format after switching formats");
     HR(IDirect3D9_GetAdapterDisplayMode(d3d, 0, &dm), D3D_OK);
     D3DCAPS9 c;
     HR(IDirect3D9_GetDeviceCaps(d3d, 0, D3DDEVTYPE_HAL, &c), D3D_OK);

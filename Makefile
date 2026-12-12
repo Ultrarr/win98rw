@@ -793,8 +793,9 @@ $(B)/D3DTEST.EXE: tests/d3dtest.c
 # surfaces and D3DIM's IDirect3DDevice7 underneath, vertex shaders
 # interpreted. D3D8TEST.EXE checks it.
 D3DCSRC := $(wildcard w32/d3dc/*.c)
+D3DCHDR := $(wildcard w32/d3dc/*.h) w32/lib/mini.h
 D3D8SRC := $(wildcard w32/d3d8/*.c) $(D3DCSRC) w32/lib/mini.c
-$(B)/D3D8.DLL: $(D3D8SRC) w32/d3d8/d3d8i.h w32/d3dc/d3dc.h w32/lib/mini.h
+$(B)/D3D8.DLL: $(D3D8SRC) w32/d3d8/d3d8i.h $(D3DCHDR)
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F000000 -Wl,-e,_DllMain@12 -o $@ $(D3D8SRC) \
 		-lddraw -luser32 -lkernel32 -luuid -lgcc
@@ -807,7 +808,7 @@ $(B)/D3D8TEST.EXE: tests/d3d8test.c
 # Direct3D 9 (the same document): D3D9.DLL at 06F800000h on the same core;
 # D3D9TEST.EXE checks it.
 D3D9SRC := $(wildcard w32/d3d9/*.c) $(D3DCSRC) w32/lib/mini.c
-$(B)/D3D9.DLL: $(D3D9SRC) w32/d3d9/d3d9i.h w32/d3dc/d3dc.h w32/lib/mini.h
+$(B)/D3D9.DLL: $(D3D9SRC) w32/d3d9/d3d9i.h $(D3DCHDR)
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6F800000 -Wl,-e,_DllMain@12 -o $@ $(D3D9SRC) \
 		-lddraw -luser32 -lkernel32 -luuid -lgcc

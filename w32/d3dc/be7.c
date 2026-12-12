@@ -113,28 +113,28 @@ static HRESULT WINAPI enum_mode(LPDDSURFACEDESC2 d, LPVOID c)
     DWORD fmt = pf_to_fmt(&d->ddpfPixelFormat);
     if (fmt == FMT_UNKNOWN || fmt == FMT_P8)
         return DDENUMRET_OK;
-    for (int i = 0; i < m->n && i < m->max; i++)
+    for (int i = 0; i < m->n; i++)
         if (m->out[i].w == d->dwWidth && m->out[i].h == d->dwHeight && m->out[i].fmt == fmt)
             return DDENUMRET_OK;
-    if (m->n < m->max) {
-        m->out[m->n].w = d->dwWidth;
-        m->out[m->n].h = d->dwHeight;
-        m->out[m->n].fmt = fmt;
-        m->out[m->n].refresh = d->dwRefreshRate;
-    }
-    m->n++;
-    return DDENUMRET_OK;
+    struct be_mode *mode = &m->out[m->n++];
+    mode->w = d->dwWidth;
+    mode->h = d->dwHeight;
+    mode->fmt = fmt;
+    mode->refresh = d->dwRefreshRate;
+    return m->n == m->max ? DDENUMRET_CANCEL : DDENUMRET_OK;
 }
 
 int be_modes(struct be_mode *out, int max)
 {
+    if (max <= 0)
+        return 0;
     IDirectDraw7 *dd = new_dd();
     if (!dd)
         return 0;
     struct modes_ctx m = { out, max, 0 };
     IDirectDraw7_EnumDisplayModes(dd, 0, NULL, &m, enum_mode);
     IDirectDraw7_Release(dd);
-    return m.n < max ? m.n : max;
+    return m.n;
 }
 
 int be_desktop(struct be_mode *m)

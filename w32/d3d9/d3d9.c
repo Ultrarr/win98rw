@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define INITGUID
 #include "d3d9i.h"
+#include "../d3dc/adapter.h"
 
 #define D3D9(i) ((struct d3d9 *)(i))
 
@@ -62,88 +63,71 @@ static HRESULT WINAPI d_GetAdapterIdentifier(IDirect3D9 *This, UINT a, DWORD fla
     return D3D_OK;
 }
 
-static struct be_mode modes[256];
-static int nmodes = -1;
+/* D3D9 enumerates modes within one format. Index each format on first use
+ * in the original DirectDraw order. Counts may reach 256, indices end at 255. */
+struct mode_group {
+    DWORD fmt;
+    int count;
+    BYTE index[MAX_MODES];
+};
+_Static_assert(MAX_MODES <= 256, "mode index must fit in a byte");
 
-static void load_modes(void)
+static struct mode_group *mode_group(DWORD fmt)
 {
-    if (nmodes < 0)
-        nmodes = be_modes(modes, 256);
+    static struct mode_group groups[] = {
+        { D3DFMT_X8R8G8B8, -1, { 0 } },
+        { D3DFMT_R5G6B5, -1, { 0 } },
+        { D3DFMT_X1R5G5B5, -1, { 0 } },
+    };
+    for (UINT i = 0; i < sizeof groups / sizeof groups[0]; i++)
+        if (groups[i].fmt == fmt)
+            return &groups[i];
+    return NULL;
 }
 
-/* the display formats of D3D9 (no 8-bit modes) */
-static int display_fmt(DWORD f) { return f == D3DFMT_X8R8G8B8 || f == D3DFMT_R5G6B5 || f == D3DFMT_X1R5G5B5; }
+static int display_fmt(DWORD f) { return mode_group(f) != NULL; }
+
+static struct mode_group *modes_for_format(DWORD fmt)
+{
+    struct mode_group *g = mode_group(fmt);
+    if (g && g->count < 0) {
+        UINT n = load_modes();
+        int count = 0;
+        for (UINT i = 0; i < n; i++)
+            if (modes[i].fmt == fmt)
+                g->index[count++] = (BYTE)i;
+        g->count = count;
+    }
+    return g;
+}
 
 static UINT WINAPI d_GetAdapterModeCount(IDirect3D9 *This, UINT a, D3DFORMAT f)
 {
-    if (a || !display_fmt(f))
-        return 0;
-    load_modes();
-    UINT n = 0;
-    for (int i = 0; i < nmodes; i++)
-        n += modes[i].fmt == (DWORD)f;
-    return n;
+    struct mode_group *g = a ? NULL : modes_for_format(f);
+    return g ? (UINT)g->count : 0;
 }
 
 static HRESULT WINAPI d_EnumAdapterModes(IDirect3D9 *This, UINT a, D3DFORMAT f, UINT m, D3DDISPLAYMODE *out)
 {
-    if (a || !out || !display_fmt(f))
+    if (a || !out)
         return D3DERR_INVALIDCALL;
-    load_modes();
-    for (int i = 0; i < nmodes; i++)
-        if (modes[i].fmt == (DWORD)f && !m--) {
-            out->Width = modes[i].w;
-            out->Height = modes[i].h;
-            out->RefreshRate = modes[i].refresh;
-            out->Format = f;
-            return D3D_OK;
-        }
-    return D3DERR_INVALIDCALL;
+    struct mode_group *g = modes_for_format(f);
+    if (!g || m >= (UINT)g->count)
+        return D3DERR_INVALIDCALL;
+    return copy_mode(out, &modes[g->index[m]]);
 }
 
 static HRESULT WINAPI d_GetAdapterDisplayMode(IDirect3D9 *This, UINT a, D3DDISPLAYMODE *out)
 {
-    struct be_mode m;
-    if (a || !out)
-        return D3DERR_INVALIDCALL;
-    if (!be_desktop(&m))
-        return D3DERR_NOTAVAILABLE;
-    out->Width = m.w;
-    out->Height = m.h;
-    out->RefreshRate = m.refresh;
-    out->Format = m.fmt ? (D3DFORMAT)m.fmt : D3DFMT_P8;
-    return D3D_OK;
-}
-
-/* back buffer formats a display format can take */
-static int back_ok(DWORD disp, DWORD back)
-{
-    if (back == disp)
-        return 1;
-    return (disp == D3DFMT_X8R8G8B8 && back == D3DFMT_A8R8G8B8) ||
-           (disp == D3DFMT_X1R5G5B5 && back == D3DFMT_A1R5G5B5);
+    return adapter_desktop(a, out);
 }
 
 static HRESULT WINAPI d_CheckDeviceType(IDirect3D9 *This, UINT a, D3DDEVTYPE t, D3DFORMAT disp, D3DFORMAT back,
                                         WINBOOL windowed)
 {
-    if (a)
-        return D3DERR_INVALIDCALL;
-    if (t != D3DDEVTYPE_HAL)
-        return D3DERR_NOTAVAILABLE;
-    struct be_caps c;
-    if (!be_get_caps(&c) || !display_fmt(disp))
-        return D3DERR_NOTAVAILABLE;
     if (back == D3DFMT_UNKNOWN && windowed)
         back = disp;
-    if (!back_ok(disp, back))
-        return D3DERR_NOTAVAILABLE;
-    if (windowed) {
-        struct be_mode m;
-        if (!be_desktop(&m) || m.fmt != (DWORD)disp)
-            return D3DERR_NOTAVAILABLE;
-    }
-    return D3D_OK;
+    return check_device_type(a, t, disp, back, windowed);
 }
 
 int depth9_ok(DWORD fmt)
@@ -320,45 +304,9 @@ static HMONITOR WINAPI d_GetAdapterMonitor(IDirect3D9 *This, UINT a) { return a 
 
 HRESULT pp9_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct be_params *p)
 {
-    memset(p, 0, sizeof *p);
-    p->focus = focus;
-    p->hwnd = pp->hDeviceWindow ? pp->hDeviceWindow : focus;
-    p->windowed = pp->Windowed != 0;
-    if (!p->hwnd)
-        return D3DERR_INVALIDCALL;
-    if (pp->BackBufferCount > 3 || pp->MultiSampleType != D3DMULTISAMPLE_NONE ||
-        pp->SwapEffect < D3DSWAPEFFECT_DISCARD || pp->SwapEffect > D3DSWAPEFFECT_COPY)
-        return D3DERR_INVALIDCALL;
-    if (p->windowed) {
-        struct be_mode m;
-        if (!be_desktop(&m))
-            return D3DERR_NOTAVAILABLE;
-        RECT r;
-        GetClientRect(p->hwnd, &r);
-        if (!pp->BackBufferWidth)
-            pp->BackBufferWidth = r.right > 0 ? (UINT)r.right : 1;
-        if (!pp->BackBufferHeight)
-            pp->BackBufferHeight = r.bottom > 0 ? (UINT)r.bottom : 1;
-        if (pp->BackBufferFormat == D3DFMT_UNKNOWN)
-            pp->BackBufferFormat = (D3DFORMAT)m.fmt;
-        if (!m.fmt || !back_ok(m.fmt, pp->BackBufferFormat))
-            return D3DERR_NOTAVAILABLE;     /* an 8-bit desktop cannot take a windowed device */
-        p->fmt = m.fmt;
-    } else {
-        if (!pp->BackBufferWidth || !pp->BackBufferHeight)
-            return D3DERR_INVALIDCALL;
-        DWORD disp = pp->BackBufferFormat == D3DFMT_A8R8G8B8 ? D3DFMT_X8R8G8B8
-                   : pp->BackBufferFormat == D3DFMT_A1R5G5B5 ? D3DFMT_X1R5G5B5 : (DWORD)pp->BackBufferFormat;
-        if (!display_fmt(disp))
-            return D3DERR_INVALIDCALL;
-        p->fmt = disp;
-        p->refresh = pp->FullScreen_RefreshRateInHz;
-    }
-    if (!pp->BackBufferCount)
-        pp->BackBufferCount = 1;
-    p->w = pp->BackBufferWidth;
-    p->h = pp->BackBufferHeight;
-    p->backbuffers = (int)pp->BackBufferCount;
+    HRESULT hr = setup_backbuffer(pp, focus, flags, D3DSWAPEFFECT_COPY, p);
+    if (FAILED(hr))
+        return hr;
     p->copy = pp->SwapEffect == D3DSWAPEFFECT_COPY;
     p->novsync = pp->PresentationInterval == D3DPRESENT_INTERVAL_IMMEDIATE;
     if (pp->EnableAutoDepthStencil) {
@@ -366,9 +314,6 @@ HRESULT pp9_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct
             return D3DERR_INVALIDCALL;
         p->zfmt = pp->AutoDepthStencilFormat;
     }
-    p->lockable = (pp->Flags & D3DPRESENTFLAG_LOCKABLE_BACKBUFFER) != 0;
-    p->multithread = (flags & D3DCREATE_MULTITHREADED) != 0;
-    p->fpu_preserve = (flags & D3DCREATE_FPU_PRESERVE) != 0;
     return D3D_OK;
 }
 
@@ -382,19 +327,10 @@ static HRESULT WINAPI d_CreateDevice(IDirect3D9 *This, UINT a, D3DDEVTYPE t, HWN
         return D3DERR_INVALIDCALL;
     if (t != D3DDEVTYPE_HAL)
         return D3DERR_NOTAVAILABLE;
-    DWORD vp = flags & (D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_HARDWARE_VERTEXPROCESSING |
-                        D3DCREATE_MIXED_VERTEXPROCESSING);
-    if (vp != D3DCREATE_SOFTWARE_VERTEXPROCESSING && vp != D3DCREATE_HARDWARE_VERTEXPROCESSING &&
-        vp != D3DCREATE_MIXED_VERTEXPROCESSING)
-        return D3DERR_INVALIDCALL;
-    if (vp != D3DCREATE_SOFTWARE_VERTEXPROCESSING) {
-        struct be_caps c;
-        if (!be_get_caps(&c) || !(c.dev_caps & D3DDEVCAPS_HWTRANSFORMANDLIGHT)) {
-            DCTRACE("CreateDevice: no hardware vertex processing (flags %x)\n", (unsigned)flags);
-            return D3DERR_INVALIDCALL;  /* no T&L on this device, as on Windows 98 */
-        }
-    }
-    HRESULT hr = dev9_create(D3D9(This), focus, flags, pp, out);
+    HRESULT hr = check_vertex_processing(flags);
+    if (FAILED(hr))
+        return hr;
+    hr = dev9_create(D3D9(This), focus, flags, pp, out);
     if (FAILED(hr))
         DCTRACE("CreateDevice %ux%u format %u flags %x failed (%x)\n", (unsigned)pp->BackBufferWidth,
                 (unsigned)pp->BackBufferHeight, (unsigned)pp->BackBufferFormat, (unsigned)flags, (unsigned)hr);

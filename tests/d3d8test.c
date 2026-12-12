@@ -209,6 +209,8 @@ static void t_adapter(IDirect3D8 *d3d)
     }
     CHECK(have640, "no 640x480 R5G6B5 mode");
     D3DDISPLAYMODE dm;
+    CHECK(IDirect3D8_GetAdapterModeCount(d3d, 1) == 0, "invalid adapter has modes");
+    HR(IDirect3D8_EnumAdapterModes(d3d, 0, nm, &dm), D3DERR_INVALIDCALL);
     HR(IDirect3D8_GetAdapterDisplayMode(d3d, 0, &dm), D3D_OK);
     D3DCAPS8 c;
     HR(IDirect3D8_GetDeviceCaps(d3d, 0, D3DDEVTYPE_HAL, &c), D3D_OK);
