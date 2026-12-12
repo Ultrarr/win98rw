@@ -99,6 +99,9 @@ the `D3DTEXTUREHANDLE` in DX3/5 (our choice).
 All drawing of all versions goes one way: states, viewport, clears and
 primitives become DrawPrimitives2 commands.
 
+- `Clear` clips rectangles to the viewport and appends them directly to
+  the command buffer. Lists that exceed 64 KiB continue in a new command
+  after the driver processes the previous batch.
 - States: `RENDERSTATE` and `TEXTURESTAGESTATE` are sent only when the
   driver has a different value (the core remembers the driver's values in
   `lpdwRStates`); consecutive ones are merged into one command.
@@ -424,8 +427,9 @@ but not timed. Nothing of Windows 98 is kept or committed.
 `D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
 `W98RW_D3DSPAN=generic`): about 1,300 checks. Interfaces and enumeration of
 all versions; a DX7 device on a system memory target with a Z buffer:
-clear, a triangle and its corners by the fill rule, two triangles with a
-shared edge under additive blending, Gouraud and flat shading, Z test, a
+clear (including 4,097 rectangles on win98rw), a triangle and its
+corners by the fill rule, two triangles with a shared edge under
+additive blending, Gouraud and flat shading, Z test, a
 texture with point and bilinear sampling, wrapping, modulation, colour
 key, alpha blending and alpha test, fog, specular, projection and
 near-plane clipping, indexed primitives, lighting and ambient light, face

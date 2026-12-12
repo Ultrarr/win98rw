@@ -364,6 +364,24 @@ static void t_dx7(void)
     clear(dev, 0x0000FF);
     PIX(rt, 5, 5, 0x0000FF, 0);
     PIX(rt, 63, 63, 0x0000FF, 0);
+    if (on_w98rw) {
+        /* More than one DP2 buffer, with clipped and empty rectangles. */
+        static D3DRECT rects[4097];
+        D3DVIEWPORT7 small = { 4, 4, 56, 56, 0, 1 }, full = { 0, 0, 64, 64, 0, 1 };
+        HR(IDirect3DDevice7_SetViewport(dev, &small), D3D_OK);
+        rects[0] = (D3DRECT){ { 0 }, { 0 }, { 2 }, { 2 } };
+        for (int i = 1; i < 4096; i++)
+            rects[i] = (D3DRECT){ { 3 }, { 3 }, { 5 }, { 5 } };
+        rects[4096] = (D3DRECT){ { 59 }, { 59 }, { 64 }, { 64 } };
+        HR(IDirect3DDevice7_Clear(dev, 4097, rects, D3DCLEAR_TARGET, 0x00FF00, 1, 0), D3D_OK);
+        PIX(rt, 4, 4, 0x00FF00, 0);
+        PIX(rt, 59, 59, 0x00FF00, 0);
+        PIX(rt, 3, 3, 0x0000FF, 0);
+        PIX(rt, 60, 60, 0x0000FF, 0);
+        PIX(rt, 32, 32, 0x0000FF, 0);
+        HR(IDirect3DDevice7_SetViewport(dev, &full), D3D_OK);
+        clear(dev, 0x0000FF);
+    }
     HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
     HR(IDirect3DDevice7_BeginScene(dev), D3DERR_SCENE_IN_SCENE);
 

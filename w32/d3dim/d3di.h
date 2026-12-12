@@ -354,6 +354,7 @@ void pipe_init(struct device *d);
 void pipe_free(struct device *d);
 void pipe_rs(struct device *d, DWORD rs, DWORD v);          /* queue a render state for the driver */
 void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v);
+HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len);
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts);
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *src, DWORD nv,

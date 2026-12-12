@@ -54,18 +54,24 @@ static BYTE *cmd_space(struct device *d, DWORD len)
     return p;
 }
 
-void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len)
+static D3DHAL_DP2COMMAND *begin_cmd(struct device *d, BYTE op, WORD count, DWORD len)
 {
     BYTE *p = cmd_space(d, sizeof(D3DHAL_DP2COMMAND) + len);
     if (!p)
-        return;
+        return NULL;
     D3DHAL_DP2COMMAND *c = (D3DHAL_DP2COMMAND *)p;
     c->bCommand = op;
     c->bReserved = 0;
     c->wPrimitiveCount = count;
-    if (len)
-        memcpy(p + sizeof *c, data, len);
     d->last_cmd = (DWORD)(p - d->cmd);
+    return c;
+}
+
+void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len)
+{
+    D3DHAL_DP2COMMAND *c = begin_cmd(d, op, count, len);
+    if (c && len)
+        memcpy(c + 1, data, len);
 }
 
 /* a state after the last command of the same kind grows that command */
@@ -129,6 +135,46 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
         return dp.ddrval;
     }
     return D3D_OK;
+}
+
+/* Append clipped rectangles directly to the DP2 buffer. Start a new
+ * command after each flush, even for a list larger than CMD_MAX. */
+HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil)
+{
+    RECT vpr = { (LONG)d->vp.dwX, (LONG)d->vp.dwY, (LONG)(d->vp.dwX + d->vp.dwWidth), (LONG)(d->vp.dwY + d->vp.dwHeight) };
+    D3DRECT whole = { { vpr.left }, { vpr.top }, { vpr.right }, { vpr.bottom } };
+    if (!n || !r) {
+        n = 1;
+        r = &whole;
+    }
+    const DWORD header = offsetof(D3DHAL_DP2CLEAR, Rects);
+    D3DHAL_DP2COMMAND *cmd = NULL;
+    if (d->cmd_max < sizeof *cmd + header + sizeof(RECT))
+        return DDERR_OUTOFMEMORY;
+    for (DWORD i = 0; i < n; i++) {
+        RECT a = { r[i].x1, r[i].y1, r[i].x2, r[i].y2 }, clipped;
+        if (!rc_and(&clipped, &a, &vpr))
+            continue;
+        DWORD need = sizeof(RECT) + (cmd ? 0 : sizeof *cmd + header);
+        if (d->cmd_max - d->cmd_len < need) {
+            HRESULT hr = pipe_flush(d, NULL, 0, 0);
+            if (FAILED(hr))
+                return hr;
+            cmd = NULL;
+        }
+        if (!cmd) {
+            cmd = begin_cmd(d, D3DDP2OP_CLEAR, 0, header);
+            D3DHAL_DP2CLEAR *c = (D3DHAL_DP2CLEAR *)(cmd + 1);
+            c->dwFlags = flags;
+            c->dwFillColor = color;
+            c->dvFillDepth = clampf(z, 0, 1);
+            c->dwFillStencil = stencil;
+        }
+        *(RECT *)(d->cmd + d->cmd_len) = clipped;
+        d->cmd_len += sizeof clipped;
+        cmd->wPrimitiveCount++;
+    }
+    return pipe_flush(d, NULL, 0, 0);
 }
 
 /* ------------------------------------------------------------- vertices */
