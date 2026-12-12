@@ -352,7 +352,8 @@ probe with KERNEL32, USER32 and GDI32.
 How fast games run against Windows 98 and plain FreeDOS, measured by
 hand on the Pentium MMX profile (`-cpu pentium,mmx=on -m 32 -icount
 shift=3,sleep=off -vga cirrus`, an IDE disk, QEMU 8.2) with the owner's
-copies of the games; it is not part of CI. Windows 98 is the reference
+copies of the games; it is not part of CI. Need for Speed II SE has a one-command run for any branch,
+[dev-scripts/nfs2bench](../dev-scripts/nfs2bench/README.md). Windows 98 is the reference
 image ([below](#the-reference-image)), win98rw the Pentium MMX build's
 system disk.
 
