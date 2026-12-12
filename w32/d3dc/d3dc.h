@@ -41,6 +41,9 @@
 #define DC_OUTOFMEMORY ((HRESULT)0x8007000Eu)
 
 extern int dc_trace;
+HRESULT dc_result(const char *method, HRESULT hr);
+HRESULT dc_draw_result(const char *method, HRESULT hr);
+#define dc_hr(h) dc_result(__func__, h)
 #define DCTRACE(...) do { if (dc_trace) dbgout("d3d8/9: " __VA_ARGS__); } while (0)
 
 /* --------------------------------------------------------------- formats */
@@ -127,7 +130,7 @@ int be_scanline(struct be *b, DWORD *line, int *vblank);
 be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int levels, HRESULT *hr);
 void be_surf_addref(be_surf *s);
 void be_surf_release(be_surf *s);
-be_surf *be_surf_level(be_surf *top, int level);    /* a mip level (no reference) */
+be_surf *be_next_mip(be_surf *s);                  /* borrowed from the root surface */
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch);
 void be_unlock(be_surf *s);
 /* sizes may differ; filter: a 2x2 box instead of the nearest pixel (mip levels, StretchRect LINEAR) */
@@ -353,6 +356,7 @@ struct dc_dev {
     BYTE *conv;                 /* converted vertices for the fixed function path */
     DWORD conv_max;
     struct dc_cursor cursor;
+    struct dc_palettes *palettes;
 };
 
 HRESULT dc_init(struct dc_dev *d, const struct be_params *p, int ver, const struct dc_ops *ops);
@@ -387,7 +391,9 @@ void dc_release_all(struct dc_dev *d);              /* drop the references state
 /* drop a reference to a declaration or a shader (freed, with its COM object, at 0) */
 void dc_decl_unref(struct dc_decl *x);
 void dc_set_scissor(struct dc_dev *d, const DWORD *rect);   /* left, top, right, bottom (kept, not applied) */
-void dc_set_palette(struct dc_dev *d, DWORD n);
+HRESULT dc_set_palette_entries(struct dc_dev *d, UINT n, const PALETTEENTRY *entries);
+HRESULT dc_get_palette_entries(const struct dc_dev *d, UINT n, PALETTEENTRY *entries);
+HRESULT dc_set_palette(struct dc_dev *d, UINT n);
 void dc_vs_unref(struct dc_vs *v);
 
 /* private data of a resource (SetPrivateData), the same in D3D8 and D3D9 */

@@ -36,9 +36,9 @@ struct surf9 {
 
 struct tex9 {
     struct obj9 o;
-    struct surf9 **levels;
     DWORD shown;                /* levels the program sees (1 with AUTOGENMIPMAP) */
     D3DTEXTUREFILTERTYPE autogen;
+    struct surf9 levels[];      /* owned by the texture */
 };
 
 struct buf9 {                   /* vertex and index buffers */
@@ -100,8 +100,6 @@ struct dev9 {
     struct swap9 *swap;          /* the implicit swap chain */
     struct surf9 *back, *depth;  /* implicit */
     struct surf9 *rt, *ds;       /* current (bound) */
-    PALETTEENTRY (*pal)[256];
-    DWORD npal;
     D3DCLIPSTATUS9 clipstatus;
     float psf[224][4];
     int psi[16][4];
@@ -123,8 +121,6 @@ HRESULT dev9_create(struct d3d9 *d3d, HWND focus, DWORD flags, D3DPRESENT_PARAME
 int caps9(D3DCAPS9 *c);
 HRESULT pp9_to_params(D3DPRESENT_PARAMETERS *pp, HWND focus, DWORD flags, struct be_params *p);
 int depth9_ok(DWORD fmt);
-HRESULT hr9_(const char *f, HRESULT h);
-#define hr9(h) hr9_(__func__, h)
 
 /* res9.c */
 struct surf9 *surf9_new(struct dev9 *d, be_surf *s, DWORD w, DWORD h, DWORD fmt, DWORD usage, DWORD pool, int implicit);

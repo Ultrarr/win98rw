@@ -34,7 +34,7 @@ struct surf8 {
 
 struct tex8 {
     struct obj8 o;
-    struct surf8 **levels;
+    struct surf8 levels[];      /* owned by the texture */
 };
 
 struct buf8 {                   /* vertex and index buffers */
@@ -74,8 +74,6 @@ struct dev8 {
     DWORD nvs;
     DWORD cur_vs;
     DWORD cur_ps;
-    PALETTEENTRY (*pal)[256];
-    DWORD npal;
     D3DCLIPSTATUS8 clipstatus;
     float psc[8][4];
 };

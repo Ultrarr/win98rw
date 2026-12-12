@@ -275,6 +275,13 @@ static IDirect3DDevice8 *make_device(IDirect3D8 *d3d, D3DPRESENT_PARAMETERS *pp)
 
 static void t_clear_tl(void)
 {
+    if (on_w98rw) {
+        HR(IDirect3DDevice8_EndScene(dev), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice8_BeginScene(dev), D3D_OK);
+        HR(IDirect3DDevice8_BeginScene(dev), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice8_EndScene(dev), D3D_OK);
+        HR(IDirect3DDevice8_Clear(dev, 1, NULL, D3DCLEAR_TARGET, 0, 1.0f, 0), D3DERR_INVALIDCALL);
+    }
     clear(0x000080);
     PX(10, 10, 0x000080, 8);
     PX(630, 470, 0x000080, 8);
@@ -413,6 +420,12 @@ static void t_texture(void)
     D3DSURFACE_DESC sd;
     HR(IDirect3DTexture8_GetLevelDesc(t, 1, &sd), D3D_OK);
     CHECK(sd.Width == 4 && sd.Height == 4 && sd.Format == D3DFMT_A8R8G8B8, "level 1 desc");
+    HR(IDirect3DTexture8_GetLevelDesc(t, 3, &sd), D3D_OK);
+    CHECK(sd.Width == 1 && sd.Height == 1, "last mip level");
+    HR(IDirect3DTexture8_GetLevelDesc(t, 4, &sd), D3DERR_INVALIDCALL);
+    IDirect3DTexture8_SetLOD(t, 100);
+    CHECK(IDirect3DTexture8_GetLOD(t) == 3, "managed LOD limit");
+    IDirect3DTexture8_SetLOD(t, 0);
     D3DLOCKED_RECT lr;
     HR(IDirect3DTexture8_LockRect(t, 0, &lr, NULL, 0), D3D_OK);
     /* quadrants: red, green / blue, white */
@@ -611,6 +624,17 @@ static void t_shaders(void)
 static void t_states(IDirect3D8 *d3d, D3DPRESENT_PARAMETERS *pp)
 {
     DWORD v, tok, rec;
+    if (on_w98rw) {
+        PALETTEENTRY entries[256] = { 0 };
+        entries[255].peBlue = 17;
+        HR(IDirect3DDevice8_SetPaletteEntries(dev, 1, entries), D3D_OK);
+        HR(IDirect3DDevice8_SetCurrentTexturePalette(dev, 1), D3D_OK);
+        HR(IDirect3DDevice8_GetPaletteEntries(dev, 16, entries), D3D_OK);
+        CHECK(!entries[255].peBlue, "unset palette across page boundary");
+        HR(IDirect3DDevice8_GetPaletteEntries(dev, 17, entries), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice8_GetPaletteEntries(dev, 1, entries), D3D_OK);
+        CHECK(entries[255].peBlue == 17, "palette contents");
+    }
     HR(IDirect3DDevice8_SetRenderState(dev, D3DRS_FOGCOLOR, 0x123456), D3D_OK);
     HR(IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &tok), D3D_OK);
     HR(IDirect3DDevice8_SetRenderState(dev, D3DRS_FOGCOLOR, 0x654321), D3D_OK);

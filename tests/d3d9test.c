@@ -326,6 +326,22 @@ static void t_cursor(void)
 
 static void t_clear_tl(void)
 {
+    if (on_w98rw) {
+        D3DVIEWPORT9 vp = { W - 1, H - 1, 1, 1, 0.0f, 1.0f };
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3D_OK);
+        vp.Width = 2;
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3DERR_INVALIDCALL);
+        vp.X = ~0u;
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice9_GetViewport(dev, &vp), D3D_OK);
+        CHECK(vp.X == W - 1 && vp.Width == 1, "invalid viewport changed state");
+        vp.X = vp.Y = 0;
+        vp.Width = W;
+        vp.Height = H;
+        HR(IDirect3DDevice9_SetViewport(dev, &vp), D3D_OK);
+        HR(IDirect3DDevice9_Clear(dev, 1, NULL, D3DCLEAR_TARGET, 0x00FF00, 1.0f, 0), D3D_OK);
+        PX(10, 10, 0x00FF00, 8);
+    }
     clear(0x000080);
     PX(10, 10, 0x000080, 8);
     PX(630, 470, 0x000080, 8);
@@ -538,6 +554,27 @@ static void textured_quad(float half)
     scene(0);
 }
 
+/* The last surface keeps its texture alive and releases its own private
+ * interface with it. Exercise the thin end of a rectangular chain. */
+static void t_mip_lifetime(void)
+{
+    IDirect3DTexture9 *t, *other;
+    IDirect3DSurface9 *last;
+    D3DSURFACE_DESC desc;
+    HR(IDirect3DDevice9_CreateTexture(dev, 8, 2, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, NULL), D3D_OK);
+    HR(IDirect3DTexture9_GetLevelDesc(t, 2, &desc), D3D_OK);
+    CHECK(desc.Width == 2 && desc.Height == 1, "rectangular mip level");
+    HR(IDirect3DTexture9_GetSurfaceLevel(t, 4, &last), D3DERR_INVALIDCALL);
+    HR(IDirect3DTexture9_GetSurfaceLevel(t, 3, &last), D3D_OK);
+    HR(IDirect3DDevice9_CreateTexture(dev, 2, 2, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &other, NULL), D3D_OK);
+    HR(IDirect3DSurface9_SetPrivateData(last, &IID_IDirect3DTexture9, other, sizeof other, D3DSPD_IUNKNOWN), D3D_OK);
+    CHECK(IDirect3DTexture9_Release(t) == 1, "level holds texture");
+    HR(IDirect3DSurface9_GetDesc(last, &desc), D3D_OK);
+    CHECK(desc.Width == 1 && desc.Height == 1, "last level after texture release");
+    CHECK(IDirect3DSurface9_Release(last) == 0, "last level references");
+    CHECK(IDirect3DTexture9_Release(other) == 0, "level leaked private interface");
+}
+
 static void t_texture(void)
 {
     set_camera();
@@ -573,6 +610,8 @@ static void t_texture(void)
     HR(IDirect3DDevice9_CreateTexture(dev, 8, 8, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, NULL),
        D3D_OK);
     CHECK(IDirect3DTexture9_GetLevelCount(t) == 1, "autogen levels %u", (unsigned)IDirect3DTexture9_GetLevelCount(t));
+    D3DSURFACE_DESC hidden;
+    HR(IDirect3DTexture9_GetLevelDesc(t, 1, &hidden), D3DERR_INVALIDCALL);
     CHECK(IDirect3DTexture9_GetAutoGenFilterType(t) == D3DTEXF_LINEAR, "autogen filter");
     fill_quadrants(t);
     IDirect3DTexture9_GenerateMipSubLevels(t);
@@ -815,6 +854,33 @@ static void t_shaders(void)
 
 /* -------------------------------------------- state blocks, queries, Reset */
 
+static void t_palettes(void)
+{
+    PALETTEENTRY entries[256] = { 0 };
+    entries[0].peRed = 42;
+    HR(IDirect3DDevice9_SetPaletteEntries(dev, 0, entries), D3D_OK);
+    entries[0].peRed = 77;
+    HR(IDirect3DDevice9_SetPaletteEntries(dev, 4095, entries), D3D_OK);
+    HR(IDirect3DDevice9_SetPaletteEntries(dev, 4096, entries), D3DERR_INVALIDCALL);
+    HR(IDirect3DDevice9_GetPaletteEntries(dev, 2048, entries), D3D_OK);
+    CHECK(!entries[0].peRed, "unwritten palette");
+    HR(IDirect3DDevice9_GetPaletteEntries(dev, 0, entries), D3D_OK);
+    CHECK(entries[0].peRed == 42, "first palette overwritten");
+    HR(IDirect3DDevice9_GetPaletteEntries(dev, 4095, entries), D3D_OK);
+    CHECK(entries[0].peRed == 77, "last palette overwritten");
+
+    IDirect3DStateBlock9 *block;
+    HR(IDirect3DDevice9_SetCurrentTexturePalette(dev, 4095), D3D_OK);
+    HR(IDirect3DDevice9_CreateStateBlock(dev, D3DSBT_ALL, &block), D3D_OK);
+    HR(IDirect3DDevice9_SetCurrentTexturePalette(dev, 0), D3D_OK);
+    HR(IDirect3DStateBlock9_Apply(block), D3D_OK);
+    UINT current;
+    HR(IDirect3DDevice9_GetCurrentTexturePalette(dev, &current), D3D_OK);
+    CHECK(current == 4095, "state block lost current palette");
+    IDirect3DStateBlock9_Release(block);
+    HR(IDirect3DDevice9_SetCurrentTexturePalette(dev, 0), D3D_OK);
+}
+
 static void t_states(IDirect3D9 *d3d, D3DPRESENT_PARAMETERS *pp)
 {
     DWORD v;
@@ -1039,9 +1105,13 @@ void __stdcall start(void)
     t_clear_tl();
     t_buffers();
     t_light();
+    if (on_w98rw)
+        t_mip_lifetime();
     t_texture();
     t_surfaces();
     t_shaders();
+    if (on_w98rw)
+        t_palettes();
     t_states(d3d, &pp);
     t_speed();
     if (!test_mode)

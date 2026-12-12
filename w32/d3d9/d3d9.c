@@ -10,14 +10,6 @@
 
 #define D3D9(i) ((struct d3d9 *)(i))
 
-HRESULT hr9_(const char *f, HRESULT h)
-{
-    if (SUCCEEDED(h))
-        return D3D_OK;
-    DCTRACE("%s failed (%x)\n", f, (unsigned)h);
-    return h;
-}
-
 static HRESULT WINAPI d_QueryInterface(IDirect3D9 *This, REFIID riid, void **out)
 {
     if (!out)
