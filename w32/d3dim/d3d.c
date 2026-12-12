@@ -48,26 +48,6 @@ void *d3d_iface(struct d3d *d, int ver)
 
 /* ------------------------------------------------------------- devices */
 
-static int hal_alias(void)
-{
-    static int v = -1;
-    if (v < 0) {
-        char b[8];
-        DWORD n = GetEnvironmentVariableA("W98RW_D3DHAL", b, sizeof b);
-        v = n && n < sizeof b && b[0] == '1';
-        if (!v) {
-            HKEY k;
-            if (!RegOpenKeyExA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\Direct3D", 0, KEY_READ, &k)) {
-                DWORD val = 0, sz = sizeof val, type;
-                if (!RegQueryValueExA(k, "SoftwareHAL", NULL, &type, (BYTE *)&val, &sz) && type == REG_DWORD)
-                    v = val != 0;
-                RegCloseKey(k);
-            }
-        }
-    }
-    return v;
-}
-
 static struct d3d_driver sw_hal;
 
 static const struct d3d_driver *hal_driver(void)
@@ -93,7 +73,7 @@ static int list_devices(int ver, const struct d3d_driver **out)
     out[n++] = &sw_rgb;
     if (ver <= 3 && cpu_mmx)
         out[n++] = &sw_mmx;
-    if (hal_alias())
+    if (dd_soft_hal && dd_soft_hal())
         out[n++] = hal_driver();
     return n;
 }

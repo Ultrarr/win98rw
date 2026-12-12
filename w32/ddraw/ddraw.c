@@ -556,38 +556,6 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     c->dwMaxOverlayStretch = k->dwMaxOverlayStretch;
 }
 
-/* D3DIM offers its software rasterizer as a "Direct3D HAL" when asked to
- * (W98RW_D3DHAL=1 or HKLM\Software\win98rw\Direct3D SoftwareHAL=1, see
- * w32/d3dim/d3d.c): the driver's caps then say there is 3D hardware, as
- * programs check that before they look for the device (3DMark2000) */
-int soft_hal(void)
-{
-    static int v = -1;
-    if (v >= 0)
-        return v;
-    char b[8];
-    DWORD n = GetEnvironmentVariableA("W98RW_D3DHAL", b, sizeof b);
-    v = n && n < sizeof b && b[0] == '1';
-    HMODULE adv = v ? NULL : LoadLibraryA("ADVAPI32.DLL");
-    if (adv) {
-        typedef LONG (WINAPI *open_t)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY);
-        typedef LONG (WINAPI *query_t)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
-        typedef LONG (WINAPI *close_t)(HKEY);
-        open_t ropen = (open_t)GetProcAddress(adv, "RegOpenKeyExA");
-        query_t rquery = (query_t)GetProcAddress(adv, "RegQueryValueExA");
-        close_t rclose = (close_t)GetProcAddress(adv, "RegCloseKey");
-        HKEY k;
-        if (ropen && rquery && rclose && !ropen(HKEY_LOCAL_MACHINE, "Software\\win98rw\\Direct3D", 0, KEY_READ, &k)) {
-            DWORD val = 0, sz = sizeof val, type;
-            if (!rquery(k, "SoftwareHAL", NULL, &type, (BYTE *)&val, &sz) && type == REG_DWORD)
-                v = val != 0;
-            rclose(k);
-        }
-        FreeLibrary(adv);
-    }
-    return v;
-}
-
 /* DDCAPS of DirectX 1 to 7: the sizes differ, the start is the same (DX1's
  * size is not in our headers: any size from DX3's minus its SVB fields up
  * to DX7's is taken, our choice) */

@@ -251,8 +251,10 @@ surface) loads `D3DIM.DLL` and hands the call to its hooks
 exports (`W98RW_DDSurfaceLcl`, `W98RW_DDSurfaceStamp`,
 `W98RW_DDSurfacePalette`, `W98RW_DDSurfaceLost`,
 `W98RW_DDSurfaceManaged`). The stamp changes with
-the pixels (Unlock, Blt, GetDC), the colour key and the palette, so the
-rasterizer knows when to convert a texture again. See [d3d.md](d3d.md).
+the pixels (Unlock, Blt, ReleaseDC), the colour key and the palette,
+including a palette inherited from the top level of a mipmap chain.
+The separate `W98RW_DDSoftwareHAL` export gives device enumeration the
+same cached setting as `GetCaps`. See [d3d.md](d3d.md).
 
 A managed texture (`DDSCAPS2_TEXTUREMANAGE` or `D3DTEXTUREMANAGE`) must
 be a texture and must not ask for system or video memory

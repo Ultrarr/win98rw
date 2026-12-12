@@ -87,18 +87,27 @@ In the other direction DDRAW exports `W98RW_DDSurfaceLcl` (interface →
 `DDRAWI_DDRAWSURFACE_LCL`), `W98RW_DDSurfaceStamp` (changes when the
 pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
 `W98RW_DDSurfaceLost` and `W98RW_DDSurfaceManaged` (priority and level
-of detail of a managed texture).
+of detail of a managed texture). `W98RW_DDSoftwareHAL` supplies the
+same software HAL setting used by DirectDraw's `GetCaps`.
 
 The driver knows surfaces (textures, targets, Z buffers) by the DX7
 handle `lpSurfMore->dwSurfaceHandle`: the core assigns it on first use
 and tells the driver through `CreateSurfaceEx`. The same number serves as
-the `D3DTEXTUREHANDLE` in DX3/5 (our choice).
+the `D3DTEXTUREHANDLE` in DX3/5 (our choice). Released handles form a
+free list. `SwapTextureHandles` exchanges two live bindings in place,
+so an unrelated free handle stays free.
 
 ## DP2 commands
 
 All drawing of all versions goes one way: states, viewport, clears and
 primitives become DrawPrimitives2 commands.
 
+- `Clear` clips rectangles to the viewport and appends them directly to
+  the command buffer. Lists that exceed 64 KiB continue in a new command
+  after the driver processes the previous batch.
+- Each batch of an indexed draw carries the same vertex stream. For
+  transformed vertices the core copies list indices directly to the
+  command buffer and expands strips and fans there.
 - States: `RENDERSTATE` and `TEXTURESTAGESTATE` are sent only when the
   driver has a different value (the core remembers the driver's values in
   `lpdwRStates`); consecutive ones are merged into one command.
@@ -154,8 +163,11 @@ primitives become DrawPrimitives2 commands.
 
 ## Rasterizer
 
-- Textures are converted to 32-bit ARGB once, and again when the DDRAW
-  stamp changes (pixels, key, palette). A colour-key texel becomes
+- Each mipmap level has a DDRAW stamp. With an unchanged layout, a
+  pixel edit refreshes just the affected level of the ARGB copy and
+  marks its 16-bit copy for conversion on demand. Changes to the layout
+  or the top-level stamp of a keyed or indexed chain refresh all active
+  levels, even when `SetLOD` skips the top. A colour-key texel becomes
   0x00000000, no other texel looks like that, and the pixel loop checks
   the key with one comparison.
 - Triangle: plane equations for each attribute needed (z, colours,
@@ -422,18 +434,22 @@ but not timed. Nothing of Windows 98 is kept or committed.
 ## Test
 
 `D3DTEST /T` (in `test.img`, on three QEMU profiles, a second time with
-`W98RW_D3DSPAN=generic`): about 1,300 checks. Interfaces and enumeration of
+`W98RW_D3DSPAN=generic` and `W98RW_D3DHAL=1`) checks that the HAL device
+list agrees with the DirectDraw caps. It covers interfaces and enumeration of
 all versions; a DX7 device on a system memory target with a Z buffer:
-clear, a triangle and its corners by the fill rule, two triangles with a
-shared edge under additive blending, Gouraud and flat shading, Z test, a
+clear (including 4,097 rectangles on win98rw), a triangle and its
+corners by the fill rule, two triangles with a shared edge under
+additive blending, Gouraud and flat shading, Z test, a
 texture with point and bilinear sampling, wrapping, modulation, colour
 key, alpha blending and alpha test, fog, specular, projection and
-near-plane clipping, indexed primitives, lighting and ambient light, face
+near-plane clipping, indexed primitives (including draws with 32,772
+indices on win98rw), lighting and ambient light, face
 culling, a 32-bit target. Then the newer rasterizer features (each
 skipped with a note on a device whose caps do not report it, as on
 Windows 98): the mipmap levels a quad of 64, 8, 6 and 4 pixels takes
 with no, nearest and linear mipmap filter, the LOD bias and
-`MAXMIPLEVEL`, a smaller level at the far end of a receding quad,
+`MAXMIPLEVEL`, edits to one level, inherited keys and palettes,
+a smaller level at the far end of a receding quad,
 `WRAP0` across the seam, a W buffer (w decides, not z, and the stored
 value), and on a 24+8 depth buffer: the stencil clear, `REPLACE`,
 `EQUAL`, `INCRSAT`, `ZFAIL` and the write mask. The geometry checks
@@ -441,7 +457,8 @@ draw a quad of untransformed vertices: one and two user clip planes, a
 texture matrix that mirrors u, a projected coordinate, the camera-space
 position, normal and reflection vector as coordinates, vertex blending
 with weights 1, 0 and ½. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
-handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
+handle with `TEXTUREMAPBLEND` and a swap with a vacant handle elsewhere.
+DX6: `IDirect3DDevice3`, `Clear2`,
 `SetTexture`. DX3: a device from a surface, an execute buffer. An 8-bit
 target with a palette, for the Ramp and the RGB device (DX5
 interfaces): clear, a flat triangle, a colour that goes to the nearest

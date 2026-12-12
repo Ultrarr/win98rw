@@ -246,17 +246,20 @@ HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex)
 {
     if (stage >= STAGES)
         return DDERR_INVALIDPARAMS;
-    LPDDRAWI_DDRAWSURFACE_LCL l = NULL;
+    DWORD h = 0;
     if (tex) {
-        l = d->ver == 7 ? dd_lcl(tex) : tex_lcl_of(tex);
+        LPDDRAWI_DDRAWSURFACE_LCL l = d->ver == 7 ? dd_lcl(tex) : tex_lcl_of(tex);
         if (!l)
             return DDERR_INVALIDPARAMS;
+        h = tex_handle(l);
+        if (!h)
+            return DDERR_OUTOFMEMORY;
         IUnknown_AddRef(tex);
     }
     if (d->tex[stage])
         IUnknown_Release(d->tex[stage]);
     d->tex[stage] = tex;
-    pipe_tss(d, stage, D3DTSS_TEXTUREMAP, l ? tex_handle(l) : 0);
+    pipe_tss(d, stage, D3DTSS_TEXTUREMAP, h);
     return D3D_OK;
 }
 
@@ -372,31 +375,7 @@ HRESULT dev_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWOR
         return D3DERR_STENCILBUFFER_NOTPRESENT;
     if (dd_lost(d->rt) || (d->zb && dd_lost(d->zb)))
         return DDERR_SURFACELOST;
-    RECT vpr = { (LONG)d->vp.dwX, (LONG)d->vp.dwY, (LONG)(d->vp.dwX + d->vp.dwWidth), (LONG)(d->vp.dwY + d->vp.dwHeight) };
-    D3DRECT whole = { { vpr.left }, { vpr.top }, { vpr.right }, { vpr.bottom } };
-    if (!n || !r) {
-        n = 1;
-        r = &whole;
-    }
-    /* one command with all the rectangles, each cut to the viewport */
-    DWORD size = offsetof(D3DHAL_DP2CLEAR, Rects) + n * sizeof(RECT);
-    D3DHAL_DP2CLEAR *c = mem_alloc(size);
-    if (!c)
-        return DDERR_OUTOFMEMORY;
-    c->dwFlags = flags;
-    c->dwFillColor = color;
-    c->dvFillDepth = clampf(z, 0, 1);
-    c->dwFillStencil = stencil;
-    DWORD k = 0;
-    for (DWORD i = 0; i < n; i++) {
-        RECT a = { r[i].x1, r[i].y1, r[i].x2, r[i].y2 };
-        if (rc_and(&c->Rects[k], &a, &vpr))
-            k++;
-    }
-    if (k)
-        pipe_cmd(d, D3DDP2OP_CLEAR, (WORD)k, c, offsetof(D3DHAL_DP2CLEAR, Rects) + k * sizeof(RECT));
-    mem_free(c);
-    return pipe_flush(d, NULL, 0, 0);
+    return pipe_clear(d, n, r, flags, color, z, stencil);
 }
 
 /* ------------------------------------------------------------ creation */
@@ -1034,16 +1013,12 @@ static HRESULT WINAPI d_SwapTextureHandles(void *This, void *t1, void *t2)
     LPDDRAWI_DDRAWSURFACE_LCL a = tex_lcl_of(t1), b = tex_lcl_of(t2);
     if (!a || !b)
         return DDERR_INVALIDPARAMS;
-    /* the two surfaces trade handles: tell the driver about both again */
-    DWORD ha = tex_handle(a), hb = tex_handle(b);
-    tex_surface_gone(a);
-    tex_surface_gone(b);
-    b->lpSurfMore->dwSurfaceHandle = 0;
-    a->lpSurfMore->dwSurfaceHandle = 0;
-    (void)ha; (void)hb;
-    tex_handle(b);
-    tex_handle(a);
-    return D3D_OK;
+    HRESULT hr = tex_swap_handles(a, b);
+    struct device *d = DEV(This);
+    if (SUCCEEDED(hr) && (d->tex_handle == a->lpSurfMore->dwSurfaceHandle ||
+                          d->tex_handle == b->lpSurfMore->dwSurfaceHandle))
+        legacy_blend(d);
+    return hr;
 }
 
 /* ---------------------------------------------------------- viewports */

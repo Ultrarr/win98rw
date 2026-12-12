@@ -6,8 +6,8 @@
  *
  *   DDRAW -> D3DIM: D3DIM.DLL exports W98RW_D3DHooks, which returns the
  *                   table below.
- *   D3DIM -> DDRAW: DDRAW.DLL exports the W98RW_DDSurface* functions; D3DIM
- *                   finds them with GetProcAddress.
+ *   D3DIM -> DDRAW: D3DIM resolves the W98RW_DDSurface* functions and
+ *                   W98RW_DDSoftwareHAL with GetProcAddress.
  *
  * Surfaces cross the boundary as the DDK's DDRAWI_DDRAWSURFACE_LCL, the
  * structure 3D drivers get, so the software rasterizer and later hardware
@@ -36,6 +36,7 @@ struct w98rw_d3dhooks {
 typedef const struct w98rw_d3dhooks *(WINAPI *W98RW_D3DHOOKS)(void);
 
 /* DDRAW.DLL exports, for D3DIM */
+typedef BOOL (WINAPI *W98RW_DDSOFTWAREHAL)(void);  /* advertise the RGB device as a HAL */
 typedef LPDDRAWI_DDRAWSURFACE_LCL (WINAPI *W98RW_DDSURFACELCL)(void *iface);   /* NULL if not a surface */
 /* changes whenever the surface's pixels may have changed (Unlock, Blt to
  * it, ReleaseDC, a new palette or palette entries) */

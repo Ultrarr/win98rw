@@ -13,12 +13,32 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "d3di.h"
 
-static LPDDRAWI_DDRAWSURFACE_LCL *handles;
-static DWORD nhandles, maxhandles;
+/* A vacant slot has a NULL surface and links to the next vacant handle.
+ * Handles are one-based, so zero ends the list. */
+static struct handle_slot {
+    LPDDRAWI_DDRAWSURFACE_LCL lcl;
+    DWORD next;
+} *handles;
+static DWORD nhandles, maxhandles, free_handle;
 
 LPDDRAWI_DDRAWSURFACE_LCL tex_lcl(DWORD h)
 {
-    return h && h <= nhandles ? handles[h - 1] : NULL;
+    return h && h <= nhandles ? handles[h - 1].lcl : NULL;
+}
+
+HRESULT tex_notify(LPDDRAWI_DDRAWSURFACE_LCL lcl)
+{
+    DDHAL_CREATESURFACEEXDATA cs = { 0, NULL, lcl, DD_OK };
+    sw_rgb.CreateSurfaceEx(&cs);
+    return cs.ddRVal;
+}
+
+static void release_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl, DWORD h)
+{
+    lcl->lpSurfMore->dwSurfaceHandle = 0;
+    handles[h - 1].lcl = NULL;
+    handles[h - 1].next = free_handle;
+    free_handle = h;
 }
 
 DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl)
@@ -27,16 +47,13 @@ DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl)
         return 0;
     if (lcl->lpSurfMore->dwSurfaceHandle)
         return lcl->lpSurfMore->dwSurfaceHandle;
-    DWORD h = 0;
-    for (DWORD i = 0; i < nhandles; i++)
-        if (!handles[i]) {
-            h = i + 1;
-            break;
-        }
-    if (!h) {
+    DWORD h = free_handle;
+    if (h)
+        free_handle = handles[h - 1].next;
+    else {
         if (nhandles == maxhandles) {
             DWORD m = maxhandles ? maxhandles * 2 : 64;
-            LPDDRAWI_DDRAWSURFACE_LCL *n = mem_alloc(m * sizeof *n);
+            struct handle_slot *n = mem_alloc(m * sizeof *n);
             if (!n)
                 return 0;
             if (handles) {
@@ -48,22 +65,41 @@ DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl)
         }
         h = ++nhandles;
     }
-    handles[h - 1] = lcl;
+    handles[h - 1].lcl = lcl;
     lcl->lpSurfMore->dwSurfaceHandle = h;
-    DDHAL_CREATESURFACEEXDATA cs = { 0, NULL, lcl, DD_OK };
-    sw_rgb.CreateSurfaceEx(&cs);
+    if (FAILED(tex_notify(lcl))) {
+        release_handle(lcl, h);
+        return 0;
+    }
     return h;
+}
+
+HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b)
+{
+    DWORD ha = tex_handle(a), hb = tex_handle(b);
+    if (!ha || !hb)
+        return DDERR_OUTOFMEMORY;
+    if (ha == hb)
+        return D3D_OK;
+    /* Both driver slots already exist. Rebind them in place so neither
+     * the order of the arguments nor other vacant slots affect the pair. */
+    handles[ha - 1].lcl = b;
+    handles[hb - 1].lcl = a;
+    a->lpSurfMore->dwSurfaceHandle = hb;
+    b->lpSurfMore->dwSurfaceHandle = ha;
+    tex_notify(a);
+    tex_notify(b);
+    return D3D_OK;
 }
 
 void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl)
 {
     DWORD h = lcl->lpSurfMore->dwSurfaceHandle;
-    if (!h || h > nhandles || handles[h - 1] != lcl)
+    if (tex_lcl(h) != lcl)
         return;
     DDHAL_DESTROYSURFACEDATA d = { NULL, lcl, DD_OK, NULL };
     sw_rgb.DestroySurface(&d);
-    handles[h - 1] = NULL;
-    lcl->lpSurfMore->dwSurfaceHandle = 0;
+    release_handle(lcl, h);
 }
 
 /* ----------------------------------------------------- the interfaces */

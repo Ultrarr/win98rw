@@ -54,22 +54,28 @@ static BYTE *cmd_space(struct device *d, DWORD len)
     return p;
 }
 
-void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len)
+static D3DHAL_DP2COMMAND *begin_cmd(struct device *d, BYTE op, WORD count, DWORD len)
 {
     BYTE *p = cmd_space(d, sizeof(D3DHAL_DP2COMMAND) + len);
     if (!p)
-        return;
+        return NULL;
     D3DHAL_DP2COMMAND *c = (D3DHAL_DP2COMMAND *)p;
     c->bCommand = op;
     c->bReserved = 0;
     c->wPrimitiveCount = count;
-    if (len)
-        memcpy(p + sizeof *c, data, len);
     d->last_cmd = (DWORD)(p - d->cmd);
+    return c;
 }
 
-/* a state after the last command of the same kind grows that command */
-static void state_cmd(struct device *d, BYTE op, const void *data, DWORD len)
+void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len)
+{
+    D3DHAL_DP2COMMAND *c = begin_cmd(d, op, count, len);
+    if (c && len)
+        memcpy(c + 1, data, len);
+}
+
+/* Adjacent fixed-size records of one kind share a DP2 command. */
+static void append_record(struct device *d, BYTE op, const void *data, DWORD len)
 {
     if (d->last_cmd < d->cmd_len && d->cmd[d->last_cmd] == op &&
         d->cmd_len + len <= d->cmd_max) {
@@ -92,7 +98,7 @@ void pipe_rs(struct device *d, DWORD rs, DWORD v)
     D3DHAL_DP2RENDERSTATE s;
     s.RenderState = (D3DRENDERSTATETYPE)rs;
     s.dwState = v;
-    state_cmd(d, D3DDP2OP_RENDERSTATE, &s, sizeof s);
+    append_record(d, D3DDP2OP_RENDERSTATE, &s, sizeof s);
 }
 
 void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
@@ -101,7 +107,7 @@ void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
         return;
     d->dtss[stage][t] = v;
     D3DHAL_DP2TEXTURESTAGESTATE s = { (WORD)stage, (WORD)t, v };
-    state_cmd(d, D3DDP2OP_TEXTURESTAGESTATE, &s, sizeof s);
+    append_record(d, D3DDP2OP_TEXTURESTAGESTATE, &s, sizeof s);
 }
 
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
@@ -129,6 +135,46 @@ HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts)
         return dp.ddrval;
     }
     return D3D_OK;
+}
+
+/* Append clipped rectangles directly to the DP2 buffer. Start a new
+ * command after each flush, even for a list larger than CMD_MAX. */
+HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil)
+{
+    RECT vpr = { (LONG)d->vp.dwX, (LONG)d->vp.dwY, (LONG)(d->vp.dwX + d->vp.dwWidth), (LONG)(d->vp.dwY + d->vp.dwHeight) };
+    D3DRECT whole = { { vpr.left }, { vpr.top }, { vpr.right }, { vpr.bottom } };
+    if (!n || !r) {
+        n = 1;
+        r = &whole;
+    }
+    const DWORD header = offsetof(D3DHAL_DP2CLEAR, Rects);
+    D3DHAL_DP2COMMAND *cmd = NULL;
+    if (d->cmd_max < sizeof *cmd + header + sizeof(RECT))
+        return DDERR_OUTOFMEMORY;
+    for (DWORD i = 0; i < n; i++) {
+        RECT a = { r[i].x1, r[i].y1, r[i].x2, r[i].y2 }, clipped;
+        if (!rc_and(&clipped, &a, &vpr))
+            continue;
+        DWORD need = sizeof(RECT) + (cmd ? 0 : sizeof *cmd + header);
+        if (d->cmd_max - d->cmd_len < need) {
+            HRESULT hr = pipe_flush(d, NULL, 0, 0);
+            if (FAILED(hr))
+                return hr;
+            cmd = NULL;
+        }
+        if (!cmd) {
+            cmd = begin_cmd(d, D3DDP2OP_CLEAR, 0, header);
+            D3DHAL_DP2CLEAR *c = (D3DHAL_DP2CLEAR *)(cmd + 1);
+            c->dwFlags = flags;
+            c->dwFillColor = color;
+            c->dvFillDepth = clampf(z, 0, 1);
+            c->dwFillStencil = stencil;
+        }
+        *(RECT *)(d->cmd + d->cmd_len) = clipped;
+        d->cmd_len += sizeof clipped;
+        cmd->wPrimitiveCount++;
+    }
+    return pipe_flush(d, NULL, 0, 0);
 }
 
 /* ------------------------------------------------------------- vertices */
@@ -310,49 +356,70 @@ static void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD l, DWORD v[2])
     v[0] = a; v[1] = b;
 }
 
-/* send index triples (relative to 0) in commands of at most 65535 */
-static void emit_tris(struct device *d, const WORD *ix, DWORD ntri)
+/* Every batch must carry the same vertices. The implicit flush in
+ * cmd_space is for state changes and has no vertex stream. */
+static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np,
+                            const void *base, DWORD fvf, DWORD nv)
 {
-    while (ntri) {
-        DWORD n = ntri > 4000 ? 4000 : ntri;
-        DWORD len = sizeof(D3DHAL_DP2STARTVERTEX) + n * 6;
-        BYTE *p = cmd_space(d, sizeof(D3DHAL_DP2COMMAND) + len);
-        if (!p)
-            return;
-        D3DHAL_DP2COMMAND *c = (D3DHAL_DP2COMMAND *)p;
-        c->bCommand = D3DDP2OP_INDEXEDTRIANGLELIST2;
-        c->bReserved = 0;
-        c->wPrimitiveCount = (WORD)n;
-        ((D3DHAL_DP2STARTVERTEX *)(c + 1))->wVStart = 0;
-        memcpy(p + sizeof *c + sizeof(D3DHAL_DP2STARTVERTEX), ix, n * 6);
-        d->last_cmd = (DWORD)(p - d->cmd);
-        ix += n * 3;
-        ntri -= n;
+    if (!d->cmd_max)
+        return DDERR_OUTOFMEMORY;
+    if (pt == D3DPT_POINTLIST) {
+        /* Each POINTS record describes a run of consecutive vertices. */
+        for (DWORD i = 0; i < np; ) {
+            DWORD j = i + 1;
+            while (j < np && ix[j] == ix[j - 1] + 1 && j - i < 0xFFFF)
+                j++;
+            D3DHAL_DP2POINTS p = { (WORD)(j - i), ix[i] };
+            if (d->cmd_max - d->cmd_len < sizeof(D3DHAL_DP2COMMAND) + sizeof p) {
+                HRESULT hr = pipe_flush(d, base, fvf, nv);
+                if (FAILED(hr))
+                    return hr;
+            }
+            append_record(d, D3DDP2OP_POINTS, &p, sizeof p);
+            i = j;
+        }
+        return pipe_flush(d, base, fvf, nv);
     }
-}
 
-static void emit_lines(struct device *d, const WORD *ix, DWORD n)
-{
-    while (n) {
-        DWORD k = n > 8000 ? 8000 : n;
-        pipe_cmd(d, D3DDP2OP_INDEXEDLINELIST, (WORD)k, ix, k * 4);
-        ix += k * 2;
-        n -= k;
+    int lines = pt == D3DPT_LINELIST || pt == D3DPT_LINESTRIP;
+    BYTE op = lines ? D3DDP2OP_INDEXEDLINELIST : D3DDP2OP_INDEXEDTRIANGLELIST2;
+    DWORD prefix = lines ? 0 : sizeof(D3DHAL_DP2STARTVERTEX);
+    DWORD stride = lines ? 2 : 3;
+    DWORD header = sizeof(D3DHAL_DP2COMMAND) + prefix;
+    const DWORD room = CMD_MAX - sizeof(D3DHAL_DP2COMMAND);
+    DWORD limit = lines ? room / (2 * sizeof(WORD)) : (room - sizeof(D3DHAL_DP2STARTVERTEX)) / (3 * sizeof(WORD));
+    for (DWORD first = 0; first < np; ) {
+        DWORD n = np - first < limit ? np - first : limit;
+        DWORD bytes = n * stride * sizeof(WORD);
+        if (d->cmd_max - d->cmd_len < header + bytes) {
+            HRESULT hr = pipe_flush(d, base, fvf, nv);
+            if (FAILED(hr))
+                return hr;
+        }
+        D3DHAL_DP2COMMAND *cmd = begin_cmd(d, op, (WORD)n, prefix + bytes);
+        if (!cmd)
+            return DDERR_OUTOFMEMORY;
+        if (!lines)
+            ((D3DHAL_DP2STARTVERTEX *)(cmd + 1))->wVStart = 0;
+        WORD *out = (WORD *)((BYTE *)(cmd + 1) + prefix);
+        if (pt == D3DPT_LINELIST || pt == D3DPT_TRIANGLELIST)
+            memcpy(out, ix + first * stride, bytes);
+        else {
+            for (DWORD i = first; i < first + n; i++) {
+                DWORD v[3];
+                if (lines)
+                    line_of(pt, ix, i, v);
+                else
+                    tri_of(pt, ix, i, v);
+                *out++ = (WORD)v[0];
+                *out++ = (WORD)v[1];
+                if (!lines)
+                    *out++ = (WORD)v[2];
+            }
+        }
+        first += n;
     }
-}
-
-static void emit_points(struct device *d, const WORD *ix, DWORD n)
-{
-    /* runs of consecutive vertices as one POINTS each */
-    DWORD i = 0;
-    while (i < n) {
-        DWORD j = i + 1;
-        while (j < n && ix[j] == ix[j - 1] + 1 && j - i < 0xFFFF)
-            j++;
-        D3DHAL_DP2POINTS p = { (WORD)(j - i), ix[i] };
-        pipe_cmd(d, D3DDP2OP_POINTS, 1, &p, sizeof p);
-        i = j;
-    }
+    return pipe_flush(d, base, fvf, nv);
 }
 
 /* ------------------------------------------------------- material, etc */
@@ -400,8 +467,6 @@ static void before_draw(struct device *d)
             d->mat = n;
             d->dirty |= DIRTY_LIGHTS;
         }
-        /* the texture of a handle may be a different surface now (Load,
-         * SwapTextureHandles): MODULATE's alpha follows it */
     }
 }
 
@@ -424,67 +489,23 @@ static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc 
         return D3D_OK;
     DWORD fvf = s->fvf;
     const void *base = s->pos;
-    if (!idx) {
-        switch (pt) {
-        case D3DPT_POINTLIST: {
-            D3DHAL_DP2POINTS p = { (WORD)nv, 0 };
-            pipe_cmd(d, D3DDP2OP_POINTS, 1, &p, sizeof p);
-            break;
-        }
-        case D3DPT_LINELIST: {
-            WORD st = 0;
-            pipe_cmd(d, D3DDP2OP_LINELIST, (WORD)np, &st, 2);
-            break;
-        }
-        case D3DPT_LINESTRIP: {
-            WORD st = 0;
-            pipe_cmd(d, D3DDP2OP_LINESTRIP, (WORD)np, &st, 2);
-            break;
-        }
-        case D3DPT_TRIANGLELIST: {
-            WORD st = 0;
-            pipe_cmd(d, D3DDP2OP_TRIANGLELIST, (WORD)np, &st, 2);
-            break;
-        }
-        case D3DPT_TRIANGLESTRIP: {
-            WORD st = 0;
-            pipe_cmd(d, D3DDP2OP_TRIANGLESTRIP, (WORD)np, &st, 2);
-            break;
-        }
-        case D3DPT_TRIANGLEFAN: {
-            WORD st = 0;
-            pipe_cmd(d, D3DDP2OP_TRIANGLEFAN, (WORD)np, &st, 2);
-            break;
-        }
-        default:
-            return DDERR_INVALIDPARAMS;
-        }
-        return pipe_flush(d, base, fvf, nv);
-    }
-    /* indexed */
+    if (idx)
+        return draw_indexed(d, pt, idx, np, base, fvf, nv);
     if (pt == D3DPT_POINTLIST) {
-        emit_points(d, idx, np);
-    } else if (pt == D3DPT_LINELIST || pt == D3DPT_LINESTRIP) {
-        if (!grow_idx(d, np * 2))
-            return DDERR_OUTOFMEMORY;
-        for (DWORD l = 0; l < np; l++) {
-            DWORD v[2];
-            line_of(pt, idx, l, v);
-            d->idx[l * 2] = (WORD)v[0];
-            d->idx[l * 2 + 1] = (WORD)v[1];
-        }
-        emit_lines(d, d->idx, np);
+        D3DHAL_DP2POINTS p = { (WORD)nv, 0 };
+        pipe_cmd(d, D3DDP2OP_POINTS, 1, &p, sizeof p);
     } else {
-        if (!grow_idx(d, np * 3))
-            return DDERR_OUTOFMEMORY;
-        for (DWORD t = 0; t < np; t++) {
-            DWORD v[3];
-            tri_of(pt, idx, t, v);
-            d->idx[t * 3] = (WORD)v[0];
-            d->idx[t * 3 + 1] = (WORD)v[1];
-            d->idx[t * 3 + 2] = (WORD)v[2];
+        BYTE op;
+        switch (pt) {
+        case D3DPT_LINELIST:      op = D3DDP2OP_LINELIST; break;
+        case D3DPT_LINESTRIP:     op = D3DDP2OP_LINESTRIP; break;
+        case D3DPT_TRIANGLELIST:  op = D3DDP2OP_TRIANGLELIST; break;
+        case D3DPT_TRIANGLESTRIP: op = D3DDP2OP_TRIANGLESTRIP; break;
+        case D3DPT_TRIANGLEFAN:   op = D3DDP2OP_TRIANGLEFAN; break;
+        default: return DDERR_INVALIDPARAMS;
         }
-        emit_tris(d, d->idx, np);
+        WORD start = 0;
+        pipe_cmd(d, op, (WORD)np, &start, sizeof start);
     }
     return pipe_flush(d, base, fvf, nv);
 }
@@ -534,7 +555,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             if (!d->clipc[v])
                 d->idx[k++] = (WORD)v;
         }
-        emit_points(d, d->idx, k);
+        return draw_indexed(d, D3DPT_POINTLIST, d->idx, k, d->tl, TLV_FVF, ntl);
     } else if (pt == D3DPT_LINELIST || pt == D3DPT_LINESTRIP) {
         if (!grow_idx(d, np * 2) || !pipe_tl_reserve(d, nv + np * 2))
             return DDERR_OUTOFMEMORY;
@@ -560,7 +581,7 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             d->idx[k++] = (WORD)v[0];
             d->idx[k++] = (WORD)v[1];
         }
-        emit_lines(d, d->idx, k / 2);
+        return draw_indexed(d, D3DPT_LINELIST, d->idx, k / 2, d->tl, TLV_FVF, ntl);
     } else {
         if (!grow_idx(d, np * 3 + 32))
             return DDERR_OUTOFMEMORY;
@@ -584,9 +605,8 @@ static HRESULT draw_tlv(struct device *d, D3DPRIMITIVETYPE pt, DWORD nv, const W
             d->idx[k++] = (WORD)v[1];
             d->idx[k++] = (WORD)v[2];
         }
-        emit_tris(d, d->idx, k / 3);
+        return draw_indexed(d, D3DPT_TRIANGLELIST, d->idx, k / 3, d->tl, TLV_FVF, ntl);
     }
-    return pipe_flush(d, d->tl, TLV_FVF, ntl);
 }
 
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, DWORD nv,

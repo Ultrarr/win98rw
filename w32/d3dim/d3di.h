@@ -53,6 +53,7 @@ extern int d3d_trace;
 #define TRACE(...) do { if (d3d_trace) dbgout("d3d: " __VA_ARGS__); } while (0)
 
 /* DDRAW.DLL's private exports */
+extern W98RW_DDSOFTWAREHAL dd_soft_hal;
 extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
 extern W98RW_DDSURFACEPALETTE dd_palette;
@@ -115,6 +116,8 @@ const struct d3d_driver *drv_find(REFCLSID guid, int ver);  /* NULL: no such dev
  * as the D3DTEXTUREHANDLE of the old interfaces */
 DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 LPDDRAWI_DDRAWSURFACE_LCL tex_lcl(DWORD handle);
+HRESULT tex_notify(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b);
 void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 
 /* ------------------------------------------------------------- objects */
@@ -354,6 +357,7 @@ void pipe_init(struct device *d);
 void pipe_free(struct device *d);
 void pipe_rs(struct device *d, DWORD rs, DWORD v);          /* queue a render state for the driver */
 void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v);
+HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWORD color, float z, DWORD stencil);
 void pipe_cmd(struct device *d, BYTE op, WORD count, const void *data, DWORD len);
 HRESULT pipe_flush(struct device *d, const void *verts, DWORD fvf, DWORD nverts);
 HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *src, DWORD nv,

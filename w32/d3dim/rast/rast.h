@@ -21,6 +21,17 @@
 #define RAST_H
 #include "../d3di.h"
 
+/* Pixel, depth and stencil channel masks. */
+static inline int mask_shift(DWORD m) { return m ? __builtin_ctz(m) : 0; }
+
+static inline int mask_bits(DWORD m)
+{
+    int n = 0;
+    for (; m; m &= m - 1)
+        n++;
+    return n;
+}
+
 /* one mipmap level of a texture, converted */
 struct swlevel {
     const DWORD *argb;                  /* w * h texels */
@@ -32,7 +43,7 @@ struct swlevel {
 #define MAXLEV 12                       /* 2048 x 2048 down to 1 x 1 */
 
 struct swtex {
-    LPDDRAWI_DDRAWSURFACE_LCL lcl;
+    DWORD shared_stamp;                 /* top-level key or palette used by sublevels */
     int valid;
     int nlev;                           /* levels: the top one and its mipmap sublevels */
     struct swlevel lev[MAXLEV];
@@ -41,7 +52,7 @@ struct swtex {
     DWORD *mem;                         /* all levels */
     unsigned memsize;                   /* texels allocated */
     int pow2;                           /* every level has lw >= 0 */
-    int alpha;                          /* some texel is not opaque */
+    unsigned dirty16;                   /* levels updated since the last 16-bit copy */
     int keyed;                          /* converted with the colour key */
     int skip;                           /* top levels left out (SetLOD of a managed texture) */
     WORD *mem16;                        /* the levels in a 16-bit target's format, or NULL */

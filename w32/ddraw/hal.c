@@ -218,25 +218,50 @@ static void overlay_caps(void)
     chip.surf.SetOverlayPosition = chip_SetOverlayPosition;
 }
 
-static int emulation_only(void)
+/* DDRAW does not require ADVAPI32. The 2D driver only consults it if
+ * already loaded, while the optional software 3D HAL can load it. */
+static int registry_flag(HMODULE a, LPCSTR path, LPCSTR name)
 {
-    char v[8];
-    if (GetEnvironmentVariableA("W98RW_DDHAL", v, sizeof v) && v[0] == '0')
-        return 1;
-    HMODULE a = GetModuleHandleA("ADVAPI32.DLL");
     if (!a)
-        return 0;                       /* nothing has loaded the registry API: no setting */
+        return 0;
     LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = (void *)GetProcAddress(a, "RegOpenKeyExA");
     LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = (void *)GetProcAddress(a, "RegQueryValueExA");
     LONG (WINAPI *close)(HKEY) = (void *)GetProcAddress(a, "RegCloseKey");
     HKEY k;
     DWORD val = 0, type, n = sizeof val;
-    if (!open || !query || !close || open(HKEY_LOCAL_MACHINE, "Software\\Microsoft\\DirectDraw", 0, KEY_READ, &k))
+    if (!open || !query || !close || open(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k))
         return 0;
-    if (query(k, "EmulationOnly", NULL, &type, (BYTE *)&val, &n) || type != REG_DWORD)
+    if (query(k, name, NULL, &type, (BYTE *)&val, &n) || type != REG_DWORD)
         val = 0;
     close(k);
     return val != 0;
+}
+
+static int emulation_only(void)
+{
+    char v[8];
+    if (GetEnvironmentVariableA("W98RW_DDHAL", v, sizeof v) && v[0] == '0')
+        return 1;
+    return registry_flag(GetModuleHandleA("ADVAPI32.DLL"), "Software\\Microsoft\\DirectDraw", "EmulationOnly");
+}
+
+/* GetCaps, video memory placement and D3DIM device enumeration all need
+ * the same answer. Some games check the caps before asking for Direct3D. */
+int soft_hal(void)
+{
+    static int enabled = -1;
+    if (enabled >= 0)
+        return enabled;
+    char v[8];
+    DWORD n = GetEnvironmentVariableA("W98RW_D3DHAL", v, sizeof v);
+    enabled = n && n < sizeof v && v[0] == '1';
+    if (!enabled) {
+        HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+        enabled = registry_flag(a, "Software\\win98rw\\Direct3D", "SoftwareHAL");
+        if (a)
+            FreeLibrary(a);
+    }
+    return enabled;
 }
 
 /* after hel_init: the chip's driver, if GDI32 has an accelerator */

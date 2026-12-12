@@ -364,6 +364,24 @@ static void t_dx7(void)
     clear(dev, 0x0000FF);
     PIX(rt, 5, 5, 0x0000FF, 0);
     PIX(rt, 63, 63, 0x0000FF, 0);
+    if (on_w98rw) {
+        /* More than one DP2 buffer, with clipped and empty rectangles. */
+        static D3DRECT rects[4097];
+        D3DVIEWPORT7 small = { 4, 4, 56, 56, 0, 1 }, full = { 0, 0, 64, 64, 0, 1 };
+        HR(IDirect3DDevice7_SetViewport(dev, &small), D3D_OK);
+        rects[0] = (D3DRECT){ { 0 }, { 0 }, { 2 }, { 2 } };
+        for (int i = 1; i < 4096; i++)
+            rects[i] = (D3DRECT){ { 3 }, { 3 }, { 5 }, { 5 } };
+        rects[4096] = (D3DRECT){ { 59 }, { 59 }, { 64 }, { 64 } };
+        HR(IDirect3DDevice7_Clear(dev, 4097, rects, D3DCLEAR_TARGET, 0x00FF00, 1, 0), D3D_OK);
+        PIX(rt, 4, 4, 0x00FF00, 0);
+        PIX(rt, 59, 59, 0x00FF00, 0);
+        PIX(rt, 3, 3, 0x0000FF, 0);
+        PIX(rt, 60, 60, 0x0000FF, 0);
+        PIX(rt, 32, 32, 0x0000FF, 0);
+        HR(IDirect3DDevice7_SetViewport(dev, &full), D3D_OK);
+        clear(dev, 0x0000FF);
+    }
     HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
     HR(IDirect3DDevice7_BeginScene(dev), D3DERR_SCENE_IN_SCENE);
 
@@ -564,6 +582,45 @@ static void t_dx7(void)
     PIX(rt, 20, 40, 0xFF0000, 0);
     PIX(rt, 40, 20, 0xFF0000, 0);
 
+    if (on_w98rw) {
+        /* A visible triangle in each batch, with degenerate triangles
+         * between them. Both batches need the same vertex stream. */
+        enum { N = 32772 };
+        static WORD many[N];
+        memcpy(many, ix, 3 * sizeof(WORD));
+        memcpy(many + N - 3, ix + 3, 3 * sizeof(WORD));
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZ | D3DFVF_DIFFUSE,
+                                                c4, 4, many, N, 0), D3D_OK);
+        PIX(rt, 20, 20, 0xFF0000, 0);
+        PIX(rt, 43, 43, 0xFF0000, 0);
+        /* Transformed lists, strips and fans go straight into DP2. */
+        v[0] = tv(16, 16, 0.5f, 0xFF00FF00, 0, 0);
+        v[1] = tv(48, 16, 0.5f, 0xFF00FF00, 0, 0);
+        v[2] = tv(16, 48, 0.5f, 0xFF00FF00, 0, 0);
+        v[3] = tv(48, 48, 0.5f, 0xFF00FF00, 0, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLELIST, TL_FVF, v, 4, many, N, 0), D3D_OK);
+        PIX(rt, 20, 20, 0x00FF00, 0);
+        PIX(rt, 43, 43, 0x00FF00, 0);
+        WORD strip[] = { 0, 1, 2, 3 }, fan[] = { 0, 1, 3, 2 };
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLESTRIP, TL_FVF, v, 4, strip, 4, 0), D3D_OK);
+        PIX(rt, 43, 43, 0x00FF00, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_TRIANGLEFAN, TL_FVF, v, 4, fan, 4, 0), D3D_OK);
+        PIX(rt, 20, 43, 0x00FF00, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_LINESTRIP, TL_FVF, v, 4, fan, 4, 0), D3D_OK);
+        PIX(rt, 32, 16, 0x00FF00, 0);
+        PIX(rt, 48, 32, 0x00FF00, 0);
+        clear(dev, 0);
+        HR(IDirect3DDevice7_DrawIndexedPrimitive(dev, D3DPT_POINTLIST, TL_FVF, v, 4, fan, 3, 0), D3D_OK);
+        PIX(rt, 16, 16, 0x00FF00, 0);
+        PIX(rt, 48, 48, 0x00FF00, 0);
+        PIX(rt, 16, 48, 0x000000, 0);
+    }
+
     /* lighting: a directional light straight onto the quad, then from behind */
     rs(dev, D3DRENDERSTATE_LIGHTING, TRUE);
     rs(dev, D3DRENDERSTATE_AMBIENT, 0);
@@ -694,8 +751,16 @@ static void tss(IDirect3DDevice7 *dev, DWORD st, D3DTEXTURESTAGESTATETYPE t, DWO
 
 static DWORD fbits(float f) { union { float f; DWORD d; } u = { f }; return u.d; }
 
-/* a 16x16 texture with two mipmap levels, each filled with one colour */
-static IDirectDrawSurface7 *mk_mip3(IDirectDraw7 *dd, DWORD caps, DWORD caps2, WORD c0, WORD c1, WORD c2)
+static IDirectDrawSurface7 *next_mip7(IDirectDrawSurface7 *lv)
+{
+    DDSCAPS2 mc = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
+    IDirectDrawSurface7 *nx = NULL;
+    HR(IDirectDrawSurface7_GetAttachedSurface(lv, &mc, &nx), DD_OK);
+    return nx;
+}
+
+/* a 16x16 texture with two mipmap sublevels */
+static IDirectDrawSurface7 *mip_chain(IDirectDraw7 *dd, DWORD caps, DWORD caps2, int indexed)
 {
     DDSURFACEDESC2 d;
     memset(&d, 0, sizeof d);
@@ -705,20 +770,30 @@ static IDirectDrawSurface7 *mk_mip3(IDirectDraw7 *dd, DWORD caps, DWORD caps2, W
     d.ddsCaps.dwCaps2 = caps2;
     d.dwWidth = d.dwHeight = 16;
     d.dwMipMapCount = 3;
-    pf565(&d.ddpfPixelFormat);
-    IDirectDrawSurface7 *mt = NULL, *lv, *nx;
+    if (indexed) {
+        d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+        d.ddpfPixelFormat.dwFlags = DDPF_RGB | DDPF_PALETTEINDEXED8;
+        d.ddpfPixelFormat.dwRGBBitCount = 8;
+    } else
+        pf565(&d.ddpfPixelFormat);
+    IDirectDrawSurface7 *mt = NULL;
     HR(IDirectDraw7_CreateSurface(dd, &d, &mt, NULL), DD_OK);
+    return mt;
+}
+
+static IDirectDrawSurface7 *mk_mip3(IDirectDraw7 *dd, DWORD caps, DWORD caps2, WORD c0, WORD c1, WORD c2)
+{
+    IDirectDrawSurface7 *mt = mip_chain(dd, caps, caps2, 0);
     if (!mt)
         return NULL;
     const WORD col[3] = { c0, c1, c2 };
-    lv = mt;
+    IDirectDrawSurface7 *lv = mt;
     IDirectDrawSurface7_AddRef(lv);
     for (int i = 0; i < 3; i++) {
         fill7(lv, 16 >> i, 16 >> i, col[i]);
         if (i == 2)
             break;
-        DDSCAPS2 mc = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
-        HR(IDirectDrawSurface7_GetAttachedSurface(lv, &mc, &nx), DD_OK);
+        IDirectDrawSurface7 *nx = next_mip7(lv);
         IDirectDrawSurface7_Release(lv);
         lv = nx;
     }
@@ -775,6 +850,19 @@ static void t_dx7_more(void)
         quad(v, 16, 40, 20, 44, 0.5f, 0xFFFFFFFF);
         draw(dev, D3DPT_TRIANGLELIST, v, 6);
         PIX(rt, 18, 42, 0x0000FF, 0);
+        if (on_w98rw) {
+            /* Change just the middle level of an already cached chain. */
+            IDirectDrawSurface7 *middle = next_mip7(mt);
+            fill7(middle, 8, 8, 0xFFE0);
+            quad(v, 0, 40, 8, 48, 0.5f, 0xFFFFFFFF);
+            draw(dev, D3DPT_TRIANGLELIST, v, 6);
+            PIX(rt, 4, 44, 0xFFFF00, 0);
+            quad(v, 0, 0, 64, 32, 0.5f, 0xFFFFFFFF);
+            draw(dev, D3DPT_TRIANGLELIST, v, 6);
+            PIX(rt, 30, 10, 0xFF0000, 0);
+            fill7(middle, 8, 8, 0x07E0);
+            IDirectDrawSurface7_Release(middle);
+        }
         /* the bias moves a level down; MAXMIPLEVEL keeps the larger ones away */
         tss(dev, 0, D3DTSS_MIPMAPLODBIAS, fbits(1.0f));
         quad(v, 0, 40, 8, 48, 0.5f, 0xFFFFFFFF);
@@ -887,6 +975,19 @@ static void t_dx7_more(void)
         draw(dev, D3DPT_TRIANGLELIST, v, 6);
         PIX(rt, 30, 10, 0x0000FF, 0);
         tss(dev, 0, D3DTSS_MAXMIPLEVEL, 0);
+        /* The excluded top level still supplies the colour key. */
+        DDCOLORKEY key = { 0x07E0, 0x07E0 };
+        HR(IDirectDrawSurface7_SetColorKey(mt, DDCKEY_SRCBLT, &key), DD_OK);
+        rs(dev, D3DRENDERSTATE_COLORKEYENABLE, TRUE);
+        clear(dev, 0xFF0000);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 30, 10, 0xFF0000, 0);
+        key.dwColorSpaceLowValue = key.dwColorSpaceHighValue = 0x001F;
+        HR(IDirectDrawSurface7_SetColorKey(mt, DDCKEY_SRCBLT, &key), DD_OK);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 30, 10, 0x00FF00, 0);
+        rs(dev, D3DRENDERSTATE_COLORKEYENABLE, FALSE);
+        HR(IDirectDrawSurface7_SetColorKey(mt, DDCKEY_SRCBLT, NULL), DD_OK);
         HR(IDirectDrawSurface7_SetLOD(mt, 0), D3D_OK);
         /* evicted textures come back on their next use */
         HR(IDirect3D7_EvictManagedTextures(d3d), D3D_OK);
@@ -918,6 +1019,36 @@ static void t_dx7_more(void)
         tss(dev, 0, D3DTSS_MIPFILTER, D3DTFP_NONE);
         HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
         IDirectDrawSurface7_Release(m2);
+        IDirectDrawSurface7_Release(mt);
+    }
+
+    /* A sublevel bound on its own inherits the top level's palette. */
+    if (have_mip && on_w98rw) {
+        IDirectDrawSurface7 *mt = mip_chain(dd, DDSCAPS_SYSTEMMEMORY, 0, 1);
+        IDirectDrawSurface7 *middle = next_mip7(mt);
+        PALETTEENTRY entries[256] = { 0 };
+        entries[42].peRed = 255;
+        IDirectDrawPalette *pal = NULL;
+        HR(IDirectDraw7_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, entries, &pal, NULL), DD_OK);
+        HR(IDirectDrawSurface7_SetPalette(mt, pal), DD_OK);
+        LONG pitch;
+        BYTE *p = lock7(middle, &pitch);
+        for (int y = 0; y < 8; y++)
+            memset(p + y * pitch, 42, 8);
+        HR(IDirectDrawSurface7_Unlock(middle, NULL), DD_OK);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, middle), D3D_OK);
+        quad(v, 0, 0, 16, 16, 0.5f, 0xFFFFFFFF);
+        clear(dev, 0);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0xFF0000, 0);
+        entries[42].peRed = 0;
+        entries[42].peBlue = 255;
+        HR(IDirectDrawPalette_SetEntries(pal, 0, 42, 1, &entries[42]), DD_OK);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 8, 8, 0x0000FF, 0);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawPalette_Release(pal);
+        IDirectDrawSurface7_Release(middle);
         IDirectDrawSurface7_Release(mt);
     }
 
@@ -1215,6 +1346,31 @@ static DWORD rgb1(IDirectDrawSurface *s, int x, int y)
 #define PIX1(s, x, y, want, tol) do { DWORD got_ = rgb1(s, x, y); \
     CHECK(near_rgb(got_, want, tol), "pixel (%d,%d) is %06x, want %06x", x, y, (unsigned)got_, (unsigned)(want)); } while (0)
 
+/* Leave a hole between two live handles, swap in reverse order, then
+ * put them back. The spare must stay invalid throughout. */
+static void check_handle_swap(IDirectDraw *dd, IDirect3DDevice2 *dev, IDirect3DTexture2 *tex, D3DTEXTUREHANDLE h)
+{
+    IDirect3DTexture2 *extra[2];
+    D3DTEXTUREHANDLE handles[2], a, b;
+    for (int i = 0; i < 2; i++) {
+        IDirectDrawSurface *s = mk1(dd, 8, 8, DDSCAPS_TEXTURE);
+        HR(IDirectDrawSurface_QueryInterface(s, &IID_IDirect3DTexture2, (void **)&extra[i]), DD_OK);
+        IDirectDrawSurface_Release(s);
+        HR(IDirect3DTexture2_GetHandle(extra[i], dev, &handles[i]), D3D_OK);
+    }
+    IDirect3DTexture2_Release(extra[0]);
+    HR(IDirect3DDevice2_SwapTextureHandles(dev, extra[1], tex), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(tex, dev, &a), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(extra[1], dev, &b), D3D_OK);
+    CHECK(a == handles[1] && b == h, "swap changed the handle pair");
+    HR(IDirect3DDevice2_SetRenderState(dev, D3DRENDERSTATE_TEXTUREHANDLE, handles[0]), DDERR_INVALIDPARAMS);
+    HR(IDirect3DDevice2_SwapTextureHandles(dev, tex, extra[1]), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(tex, dev, &a), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(extra[1], dev, &b), D3D_OK);
+    CHECK(a == h && b == handles[1], "second swap did not restore handles");
+    IDirect3DTexture2_Release(extra[1]);
+}
+
 static void t_dx3_5_6(void)
 {
     IDirectDraw *dd = NULL;
@@ -1233,9 +1389,18 @@ static void t_dx3_5_6(void)
     CHECK(d2b == d2, "IDirect3D2 from IDirect3D is another object");
     IDirect3D2_Release(d2b);
     HR(IDirect3D3_EnumDevices(d3, devs3_cb, NULL), D3D_OK);
-    if (on_w98rw)
+    if (on_w98rw) {
         CHECK(have_rgb && have_ramp, "devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
-    else
+        DDCAPS caps;
+        memset(&caps, 0, sizeof caps);
+        caps.dwSize = sizeof caps;
+        HR(IDirectDraw_GetCaps(dd, &caps, NULL), DD_OK);
+        CHECK(!!(caps.dwCaps & DDCAPS_3D) == have_hal, "DirectDraw caps disagree with the HAL device list");
+        char hal[8];
+        DWORD len = GetEnvironmentVariableA("W98RW_D3DHAL", hal, sizeof hal);
+        if (len && len < sizeof hal && hal[0] == '1')
+            CHECK(have_hal, "software HAL missing");
+    } else
         note("devices: RGB %d, Ramp %d (%d devices)", have_rgb, have_ramp, dev_count);
 
     /* Direct3D 5: a device, a viewport, DrawPrimitive with D3DVT_TLVERTEX */
@@ -1276,6 +1441,8 @@ static void t_dx3_5_6(void)
     D3DTEXTUREHANDLE th = 0;
     HR(IDirect3DTexture2_GetHandle(t2, dev2, &th), D3D_OK);
     CHECK(th != 0, "texture handle 0");
+    if (on_w98rw)
+        check_handle_swap(dd, dev2, t2, th);
     HR(IDirect3DDevice2_SetRenderState(dev2, D3DRENDERSTATE_TEXTUREHANDLE, th), D3D_OK);
     HR(IDirect3DDevice2_SetRenderState(dev2, D3DRENDERSTATE_TEXTUREMAPBLEND, D3DTBLEND_MODULATE), D3D_OK);
     quad(v, 32, 32, 64, 64, 0.5f, 0xFFFFFFFF);

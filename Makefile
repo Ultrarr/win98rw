@@ -654,7 +654,7 @@ $(B)/ttf/LSANS.TTF: scripts/ttfonts.sh
 # size except the blitters (blt.c asks for -O2): less memory for what is
 # rarely called
 DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c
-$(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h $(B)/obj/ver-DDRAW.o
+$(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h w32/lib/w98d3d.h $(B)/obj/ver-DDRAW.o
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) $(B)/obj/ver-DDRAW.o -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 $(B)/DXTEST.EXE: tests/dxtest.c
@@ -783,7 +783,7 @@ $(B)/obj/d3d_%.o: w32/d3dim/rast/%.c w32/d3dim/rast/rast.h w32/d3dim/d3di.h w32/
 $(B)/D3DIM.DLL: $(D3DSRC) $(D3DRASTO) w32/d3dim/d3di.h w32/lib/w98d3d.h w32/lib/mini.h $(B)/obj/ver-D3DIM.o
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6C000000 -Wl,-e,_DllMain@12 -o $@ $(D3DSRC) $(D3DRASTO) $(B)/obj/ver-D3DIM.o \
-		-ladvapi32 -luser32 -lkernel32 -luuid -lgcc
+		-luser32 -lkernel32 -luuid -lgcc
 $(B)/D3DTEST.EXE: tests/d3dtest.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
