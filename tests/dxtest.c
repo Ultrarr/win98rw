@@ -443,6 +443,63 @@ static DWORD now(void)
     return (DWORD)(c.QuadPart * 1000 / freq);
 }
 
+/* IDirectDraw2 returns the original surface interface. A software game
+ * can lock the primary many times per frame, without a flip. Time the
+ * calls in groups of twenty, separately from any rendering or scaling. */
+static void t_primary2(IDirectDraw *dd)
+{
+    IDirectDraw2 *dd2 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2), DD_OK);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS;
+    d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    IDirectDrawSurface *front = NULL;
+    HR(IDirectDraw2_CreateSurface(dd2, &d, &front, NULL), DD_OK);
+    if (!front) {
+        IDirectDraw2_Release(dd2);
+        return;
+    }
+
+    RECT area = { 17, 23, 49, 39 };
+    HR(IDirectDrawSurface_Lock(front, &area, &d, DDLOCK_WAIT, NULL), DD_OK);
+    CHECK(d.dwSize == sizeof d && (d.dwFlags & DDSD_LPSURFACE) && d.lpSurface && d.lPitch >= 1280 &&
+          d.ddpfPixelFormat.dwRGBBitCount == 16, "DirectDraw2 primary lock descriptor");
+    *(WORD *)d.lpSurface = 0x1234;
+    HR(IDirectDrawSurface_Unlock(front, d.lpSurface), DD_OK);
+    CHECK(px(front, area.left, area.top, 2) == 0x1234, "DirectDraw2 rectangle origin");
+
+    DWORD ms = test_mode ? 150 : 1000;
+    DWORD rate[2];
+    for (int part = 0; part < 2; part++) {
+        DWORD start = now(), elapsed, n = 0;
+        do {
+            for (int i = 0; i < 20; i++) {
+                HR(IDirectDrawSurface_Lock(front, part ? &area : NULL, &d, DDLOCK_WAIT, NULL), DD_OK);
+                HR(IDirectDrawSurface_Unlock(front, d.lpSurface), DD_OK);
+            }
+            n += 20;
+            elapsed = now() - start;
+        } while (elapsed < ms);
+        rate[part] = (DWORD)((ULONGLONG)n * 1000 / elapsed);
+    }
+    IDirectDrawSurface *src = mk_surface(dd, 320, 240, 0, DDSCAPS_SYSTEMMEMORY);
+    fill(src, NULL, 0x07E0);
+    DWORD start = now(), elapsed, n = 0;
+    do {
+        HR(IDirectDrawSurface_Blt(front, NULL, src, NULL, DDBLT_WAIT, NULL), DD_OK);
+        n++;
+        elapsed = now() - start;
+    } while (elapsed < ms);
+    CHECK(px(front, 639, 479, 2) == 0x07E0, "DirectDraw2 scaled primary corner");
+    note("speed DD2 primary 640x480x16: %u full and %u partial lock pairs/s, %u 2x blits/s",
+         (unsigned)rate[0], (unsigned)rate[1], (unsigned)(n * 1000 / elapsed));
+    IDirectDrawSurface_Release(src);
+    IDirectDrawSurface_Release(front);
+    IDirectDraw2_Release(dd2);
+}
+
 /* speed: whole-screen copies, fills, 32x32 keyed sprites and flips */
 static void t_speed(IDirectDraw *dd, int w, int h, int bpp)
 {
@@ -1253,6 +1310,7 @@ void __stdcall start(void)
     t_vram(dd, 2);
     t_alttab(dd, desk_w, desk_bpp);
     if (has_640_16) {
+        t_primary2(dd);
         t_speed(dd, 640, 480, 16);
         t_vram16(dd);
     }
