@@ -257,65 +257,18 @@ static HRESULT WINAPI t_QueryInterface(IDirect3DTexture8 *This, REFIID riid, voi
 
 static ULONG WINAPI t_AddRef(IDirect3DTexture8 *This) { return obj_addref(&TEX(This)->o); }
 
-static void tex_destroy(struct obj8 *o)
-{
-    struct tex8 *t = (struct tex8 *)o;
-    for (DWORD i = 0; i < t->o.r.levels; i++)
-        mem_free(t->levels[i]);         /* level surfaces live with the top one */
-    mem_free(t->levels);
-    be_surf_release(t->o.r.surf);
-    obj_done(&t->o);
-}
-
 static ULONG WINAPI t_Release(IDirect3DTexture8 *This) { return obj_release(&TEX(This)->o); }
 
-static D3DRESOURCETYPE WINAPI t_GetType(IDirect3DTexture8 *This) { return D3DRTYPE_TEXTURE; }
-static DWORD WINAPI t_SetLOD(IDirect3DTexture8 *This, DWORD lod)
-{
-    struct tex8 *t = TEX(This);
-    DWORD o = t->o.r.lod;
-    if (t->o.r.pool == D3DPOOL_MANAGED)
-        t->o.r.lod = lod < t->o.r.levels ? lod : t->o.r.levels - 1;
-    return o;
-}
-static DWORD WINAPI t_GetLOD(IDirect3DTexture8 *This) { return TEX(This)->o.r.lod; }
 static DWORD WINAPI t_GetLevelCount(IDirect3DTexture8 *This) { return TEX(This)->o.r.levels; }
 
-static HRESULT WINAPI t_GetLevelDesc(IDirect3DTexture8 *This, UINT l, D3DSURFACE_DESC *d)
-{
-    struct tex8 *t = TEX(This);
-    if (l >= t->o.r.levels)
-        return D3DERR_INVALIDCALL;
-    return s_GetDesc((IDirect3DSurface8 *)t->levels[l], d);
-}
-
-static HRESULT WINAPI t_GetSurfaceLevel(IDirect3DTexture8 *This, UINT l, IDirect3DSurface8 **out)
-{
-    struct tex8 *t = TEX(This);
-    if (!out || l >= t->o.r.levels)
-        return D3DERR_INVALIDCALL;
-    *out = (IDirect3DSurface8 *)t->levels[l];
-    IDirect3DSurface8_AddRef(*out);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI t_LockRect(IDirect3DTexture8 *This, UINT l, D3DLOCKED_RECT *lr, const RECT *r, DWORD f)
-{
-    struct tex8 *t = TEX(This);
-    if (l >= t->o.r.levels)
-        return D3DERR_INVALIDCALL;
-    return s_LockRect((IDirect3DSurface8 *)t->levels[l], lr, r, f);
-}
-
-static HRESULT WINAPI t_UnlockRect(IDirect3DTexture8 *This, UINT l)
-{
-    struct tex8 *t = TEX(This);
-    if (l >= t->o.r.levels)
-        return D3DERR_INVALIDCALL;
-    return s_UnlockRect((IDirect3DSurface8 *)t->levels[l]);
-}
-
-static HRESULT WINAPI t_AddDirtyRect(IDirect3DTexture8 *This, const RECT *r) { return D3D_OK; }
+typedef struct dev8 DeviceImpl;
+typedef struct obj8 ObjectImpl;
+typedef struct tex8 TextureImpl;
+typedef struct surf8 SurfaceImpl;
+typedef IDirect3DTexture8 TextureIface;
+typedef IDirect3DSurface8 SurfaceIface;
+typedef IDirect3DSurface8Vtbl SurfaceVtbl;
+#include "../d3dc/texture.h"
 
 const IDirect3DTexture8Vtbl tex8_vt = {
     t_QueryInterface, t_AddRef, t_Release, (void *)o_GetDevice, (void *)o_SetPrivateData, (void *)o_GetPrivateData,
@@ -330,65 +283,11 @@ HRESULT tex8_create(struct dev8 *d, UINT w, UINT h, UINT levels, DWORD usage, D3
     if (!out)
         return D3DERR_INVALIDCALL;
     *out = NULL;
-    const struct fmt_info *f = fmt_find(fmt);
-    if (!w || !h || !f || !(f->flags & FI_TEXTURE) || pool > D3DPOOL_SCRATCH)
-        return D3DERR_INVALIDCALL;
-    if ((usage & D3DUSAGE_RENDERTARGET) && (!(f->flags & FI_TARGET) || pool != D3DPOOL_DEFAULT))
-        return D3DERR_INVALIDCALL;
-    if (usage & D3DUSAGE_DEPTHSTENCIL)
-        return D3DERR_INVALIDCALL;
-    UINT full = 1;
-    for (UINT m = w > h ? w : h; m > 1; m >>= 1)
-        full++;
-    if (!levels || levels > full)
-        levels = levels ? 0 : full;
-    if (!levels)
-        return D3DERR_INVALIDCALL;
-    HRESULT hr;
-    be_surf *bs = be_surf_create(d->dc.be, w, h, fmt, (usage & D3DUSAGE_RENDERTARGET) ? BE_TEXTURE_RT : BE_TEXTURE,
-                                 (int)levels, &hr);
-    if (!bs)
-        return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_OUTOFVIDEOMEMORY;
-    struct tex8 *t = mem_alloc(sizeof *t);
-    struct surf8 **lv = mem_alloc(sizeof *lv * levels);
-    if (!t || !lv) {
-        mem_free(t);
-        mem_free(lv);
-        be_surf_release(bs);
-        return E_OUTOFMEMORY;
-    }
+    struct tex8 *t;
+    HRESULT hr = build_texture(d, w, h, levels, usage, fmt, pool, &surf8_vt, &t);
+    if (FAILED(hr))
+        return hr;
     obj_init(&t->o, &tex8_vt, d, tex_destroy);
-    t->o.r.type = RES_TEXTURE;
-    t->o.r.surf = bs;
-    t->o.r.w = w;
-    t->o.r.h = h;
-    t->o.r.fmt = fmt;
-    t->o.r.usage = usage;
-    t->o.r.pool = pool;
-    t->o.r.levels = levels;
-    t->levels = lv;
-    for (UINT i = 0; i < levels; i++) {
-        struct surf8 *s = mem_alloc(sizeof *s);
-        be_surf *ls = be_surf_level(bs, (int)i);
-        if (!s || !ls) {
-            mem_free(s);
-            t->o.r.levels = i;
-            t_Release((IDirect3DTexture8 *)t);
-            return E_OUTOFMEMORY;
-        }
-        s->o.vtbl = &surf8_vt;
-        s->o.dev = d;
-        s->o.r.type = RES_SURFACE;
-        s->o.r.surf = ls;
-        s->o.r.w = w >> i ? w >> i : 1;
-        s->o.r.h = h >> i ? h >> i : 1;
-        s->o.r.fmt = fmt;
-        s->o.r.usage = usage;
-        s->o.r.pool = pool;
-        s->container = &t->o;
-        s->level = (int)i;
-        lv[i] = s;
-    }
     *out = (IDirect3DTexture8 *)t;
     return D3D_OK;
 }

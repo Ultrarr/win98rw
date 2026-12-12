@@ -486,18 +486,14 @@ be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int
 void be_surf_addref(be_surf *s) { IDirectDrawSurface7_AddRef((IDirectDrawSurface7 *)s); }
 void be_surf_release(be_surf *s) { if (s) IDirectDrawSurface7_Release((IDirectDrawSurface7 *)s); }
 
-be_surf *be_surf_level(be_surf *top, int level)
+be_surf *be_next_mip(be_surf *s)
 {
-    IDirectDrawSurface7 *s = top;
-    for (int i = 0; i < level && s; i++) {
-        DDSCAPS2 c = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
-        IDirectDrawSurface7 *n = NULL;
-        if (FAILED(IDirectDrawSurface7_GetAttachedSurface(s, &c, &n)))
-            return NULL;
-        IDirectDrawSurface7_Release(n);  /* the chain keeps it */
-        s = n;
-    }
-    return s;
+    DDSCAPS2 caps = { DDSCAPS_TEXTURE | DDSCAPS_MIPMAP, 0, 0, { 0 } };
+    IDirectDrawSurface7 *next = NULL;
+    if (FAILED(IDirectDrawSurface7_GetAttachedSurface((IDirectDrawSurface7 *)s, &caps, &next)) || !next)
+        return NULL;
+    IDirectDrawSurface7_Release(next);  /* the chain keeps it */
+    return next;
 }
 
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch)

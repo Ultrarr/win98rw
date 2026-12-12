@@ -355,13 +355,13 @@ static HRESULT WINAPI UpdateTexture(IDirect3DDevice9 *This, IDirect3DBaseTexture
         s->o.r.pool != D3DPOOL_SYSTEMMEM || t->o.r.pool != D3DPOOL_DEFAULT)
         return D3DERR_INVALIDCALL;
     DWORD skip = 0;
-    while (skip < s->shown && s->levels[skip]->o.r.w > t->o.r.w)
+    while (skip < s->shown && s->levels[skip].o.r.w > t->o.r.w)
         skip++;
     DWORD n = t->shown;
     if (s->shown - skip < n)
         return D3DERR_INVALIDCALL;
     for (DWORD i = 0; i < n; i++) {
-        HRESULT hr = be_copy(t->levels[i]->o.r.surf, NULL, s->levels[i + skip]->o.r.surf, NULL, 0);
+        HRESULT hr = be_copy(t->levels[i].o.r.surf, NULL, s->levels[i + skip].o.r.surf, NULL, 0);
         if (FAILED(hr))
             return hr9(hr);
     }

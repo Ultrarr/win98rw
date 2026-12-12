@@ -538,6 +538,27 @@ static void textured_quad(float half)
     scene(0);
 }
 
+/* The last surface keeps its texture alive and releases its own private
+ * interface with it. Exercise the thin end of a rectangular chain. */
+static void t_mip_lifetime(void)
+{
+    IDirect3DTexture9 *t, *other;
+    IDirect3DSurface9 *last;
+    D3DSURFACE_DESC desc;
+    HR(IDirect3DDevice9_CreateTexture(dev, 8, 2, 0, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, NULL), D3D_OK);
+    HR(IDirect3DTexture9_GetLevelDesc(t, 2, &desc), D3D_OK);
+    CHECK(desc.Width == 2 && desc.Height == 1, "rectangular mip level");
+    HR(IDirect3DTexture9_GetSurfaceLevel(t, 4, &last), D3DERR_INVALIDCALL);
+    HR(IDirect3DTexture9_GetSurfaceLevel(t, 3, &last), D3D_OK);
+    HR(IDirect3DDevice9_CreateTexture(dev, 2, 2, 1, 0, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &other, NULL), D3D_OK);
+    HR(IDirect3DSurface9_SetPrivateData(last, &IID_IDirect3DTexture9, other, sizeof other, D3DSPD_IUNKNOWN), D3D_OK);
+    CHECK(IDirect3DTexture9_Release(t) == 1, "level holds texture");
+    HR(IDirect3DSurface9_GetDesc(last, &desc), D3D_OK);
+    CHECK(desc.Width == 1 && desc.Height == 1, "last level after texture release");
+    CHECK(IDirect3DSurface9_Release(last) == 0, "last level references");
+    CHECK(IDirect3DTexture9_Release(other) == 0, "level leaked private interface");
+}
+
 static void t_texture(void)
 {
     set_camera();
@@ -573,6 +594,8 @@ static void t_texture(void)
     HR(IDirect3DDevice9_CreateTexture(dev, 8, 8, 0, D3DUSAGE_AUTOGENMIPMAP, D3DFMT_A8R8G8B8, D3DPOOL_MANAGED, &t, NULL),
        D3D_OK);
     CHECK(IDirect3DTexture9_GetLevelCount(t) == 1, "autogen levels %u", (unsigned)IDirect3DTexture9_GetLevelCount(t));
+    D3DSURFACE_DESC hidden;
+    HR(IDirect3DTexture9_GetLevelDesc(t, 1, &hidden), D3DERR_INVALIDCALL);
     CHECK(IDirect3DTexture9_GetAutoGenFilterType(t) == D3DTEXF_LINEAR, "autogen filter");
     fill_quadrants(t);
     IDirect3DTexture9_GenerateMipSubLevels(t);
@@ -1039,6 +1062,8 @@ void __stdcall start(void)
     t_clear_tl();
     t_buffers();
     t_light();
+    if (on_w98rw)
+        t_mip_lifetime();
     t_texture();
     t_surfaces();
     t_shaders();

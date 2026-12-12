@@ -34,7 +34,7 @@ struct surf8 {
 
 struct tex8 {
     struct obj8 o;
-    struct surf8 **levels;
+    struct surf8 levels[];      /* owned by the texture */
 };
 
 struct buf8 {                   /* vertex and index buffers */

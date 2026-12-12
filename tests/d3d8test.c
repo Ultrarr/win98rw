@@ -413,6 +413,12 @@ static void t_texture(void)
     D3DSURFACE_DESC sd;
     HR(IDirect3DTexture8_GetLevelDesc(t, 1, &sd), D3D_OK);
     CHECK(sd.Width == 4 && sd.Height == 4 && sd.Format == D3DFMT_A8R8G8B8, "level 1 desc");
+    HR(IDirect3DTexture8_GetLevelDesc(t, 3, &sd), D3D_OK);
+    CHECK(sd.Width == 1 && sd.Height == 1, "last mip level");
+    HR(IDirect3DTexture8_GetLevelDesc(t, 4, &sd), D3DERR_INVALIDCALL);
+    IDirect3DTexture8_SetLOD(t, 100);
+    CHECK(IDirect3DTexture8_GetLOD(t) == 3, "managed LOD limit");
+    IDirect3DTexture8_SetLOD(t, 0);
     D3DLOCKED_RECT lr;
     HR(IDirect3DTexture8_LockRect(t, 0, &lr, NULL, 0), D3D_OK);
     /* quadrants: red, green / blue, white */

@@ -36,9 +36,9 @@ struct surf9 {
 
 struct tex9 {
     struct obj9 o;
-    struct surf9 **levels;
     DWORD shown;                /* levels the program sees (1 with AUTOGENMIPMAP) */
     D3DTEXTUREFILTERTYPE autogen;
+    struct surf9 levels[];      /* owned by the texture */
 };
 
 struct buf9 {                   /* vertex and index buffers */

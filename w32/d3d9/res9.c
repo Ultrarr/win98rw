@@ -294,28 +294,8 @@ static HRESULT WINAPI t_QueryInterface(IDirect3DTexture9 *This, REFIID riid, voi
 
 static ULONG WINAPI t_AddRef(IDirect3DTexture9 *This) { return obj9_addref(&TEX(This)->o); }
 
-static void tex_destroy(struct obj9 *o)
-{
-    struct tex9 *t = (struct tex9 *)o;
-    for (DWORD i = 0; i < t->o.r.levels; i++)
-        mem_free(t->levels[i]);         /* level surfaces live with the top one */
-    mem_free(t->levels);
-    be_surf_release(t->o.r.surf);
-    obj_done(&t->o);
-}
-
 static ULONG WINAPI t_Release(IDirect3DTexture9 *This) { return obj9_release(&TEX(This)->o); }
 
-static D3DRESOURCETYPE WINAPI t_GetType(IDirect3DTexture9 *This) { return D3DRTYPE_TEXTURE; }
-static DWORD WINAPI t_SetLOD(IDirect3DTexture9 *This, DWORD lod)
-{
-    struct tex9 *t = TEX(This);
-    DWORD o = t->o.r.lod;
-    if (t->o.r.pool == D3DPOOL_MANAGED)
-        t->o.r.lod = lod < t->shown ? lod : t->shown - 1;
-    return o;
-}
-static DWORD WINAPI t_GetLOD(IDirect3DTexture9 *This) { return TEX(This)->o.r.lod; }
 static DWORD WINAPI t_GetLevelCount(IDirect3DTexture9 *This) { return TEX(This)->shown; }
 
 static HRESULT WINAPI t_SetAutoGenFilterType(IDirect3DTexture9 *This, D3DTEXTUREFILTERTYPE f)
@@ -342,46 +322,19 @@ void tex9_autogen(struct tex9 *t)
     if (!(t->o.r.usage & D3DUSAGE_AUTOGENMIPMAP))
         return;
     for (DWORD i = 1; i < t->o.r.levels; i++)
-        be_copy(t->levels[i]->o.r.surf, NULL, t->levels[i - 1]->o.r.surf, NULL, t->autogen != D3DTEXF_POINT);
+        be_copy(t->levels[i].o.r.surf, NULL, t->levels[i - 1].o.r.surf, NULL, t->autogen != D3DTEXF_POINT);
 }
 
 static void WINAPI t_GenerateMipSubLevels(IDirect3DTexture9 *This) { tex9_autogen(TEX(This)); }
 
-static HRESULT WINAPI t_GetLevelDesc(IDirect3DTexture9 *This, UINT l, D3DSURFACE_DESC *d)
-{
-    struct tex9 *t = TEX(This);
-    if (l >= t->shown)
-        return D3DERR_INVALIDCALL;
-    return s_GetDesc((IDirect3DSurface9 *)t->levels[l], d);
-}
-
-static HRESULT WINAPI t_GetSurfaceLevel(IDirect3DTexture9 *This, UINT l, IDirect3DSurface9 **out)
-{
-    struct tex9 *t = TEX(This);
-    if (!out || l >= t->shown)
-        return D3DERR_INVALIDCALL;
-    *out = (IDirect3DSurface9 *)t->levels[l];
-    IDirect3DSurface9_AddRef(*out);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI t_LockRect(IDirect3DTexture9 *This, UINT l, D3DLOCKED_RECT *lr, const RECT *r, DWORD f)
-{
-    struct tex9 *t = TEX(This);
-    if (l >= t->shown)
-        return D3DERR_INVALIDCALL;
-    return s_LockRect((IDirect3DSurface9 *)t->levels[l], lr, r, f);
-}
-
-static HRESULT WINAPI t_UnlockRect(IDirect3DTexture9 *This, UINT l)
-{
-    struct tex9 *t = TEX(This);
-    if (l >= t->shown)
-        return D3DERR_INVALIDCALL;
-    return s_UnlockRect((IDirect3DSurface9 *)t->levels[l]);
-}
-
-static HRESULT WINAPI t_AddDirtyRect(IDirect3DTexture9 *This, const RECT *r) { return D3D_OK; }
+typedef struct dev9 DeviceImpl;
+typedef struct obj9 ObjectImpl;
+typedef struct tex9 TextureImpl;
+typedef struct surf9 SurfaceImpl;
+typedef IDirect3DTexture9 TextureIface;
+typedef IDirect3DSurface9 SurfaceIface;
+typedef IDirect3DSurface9Vtbl SurfaceVtbl;
+#include "../d3dc/texture.h"
 
 const IDirect3DTexture9Vtbl tex9_vt = {
     t_QueryInterface, t_AddRef, t_Release, (void *)o_GetDevice, (void *)o_SetPrivateData, (void *)o_GetPrivateData,
@@ -396,72 +349,22 @@ HRESULT tex9_create(struct dev9 *d, UINT w, UINT h, UINT levels, DWORD usage, D3
     if (!out)
         return D3DERR_INVALIDCALL;
     *out = NULL;
-    const struct fmt_info *f = fmt_find(fmt);
-    if (!w || !h || !f || !(f->flags & FI_TEXTURE) || fmt == D3DFMT_P8 || pool > D3DPOOL_SCRATCH)
+    if (fmt == D3DFMT_P8 || ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED))
         return D3DERR_INVALIDCALL;
-    if ((usage & D3DUSAGE_RENDERTARGET) && (!(f->flags & FI_TARGET) || pool != D3DPOOL_DEFAULT))
-        return D3DERR_INVALIDCALL;
-    if ((usage & D3DUSAGE_DEPTHSTENCIL) || ((usage & D3DUSAGE_DYNAMIC) && pool == D3DPOOL_MANAGED))
-        return D3DERR_INVALIDCALL;
-    UINT full = 1;
-    for (UINT m = w > h ? w : h; m > 1; m >>= 1)
-        full++;
     int autogen = (usage & D3DUSAGE_AUTOGENMIPMAP) != 0;
     if (autogen && (pool == D3DPOOL_SYSTEMMEM || pool == D3DPOOL_SCRATCH || levels > 1))
         return D3DERR_INVALIDCALL;
     if (autogen)
-        levels = full;
-    if (!levels)
-        levels = full;
-    if (levels > full)
-        return D3DERR_INVALIDCALL;
-    HRESULT hr;
-    be_surf *bs = be_surf_create(d->dc.be, w, h, fmt, (usage & D3DUSAGE_RENDERTARGET) ? BE_TEXTURE_RT : BE_TEXTURE,
-                                 (int)levels, &hr);
-    if (!bs)
-        return hr == DC_OUTOFMEMORY ? E_OUTOFMEMORY : D3DERR_OUTOFVIDEOMEMORY;
-    struct tex9 *t = mem_alloc(sizeof *t);
-    struct surf9 **lv = mem_alloc(sizeof *lv * levels);
-    if (!t || !lv) {
-        mem_free(t);
-        mem_free(lv);
-        be_surf_release(bs);
-        return E_OUTOFMEMORY;
-    }
+        levels = 0;     /* allocate the whole chain but expose only level zero */
+    DWORD level_usage = usage & ~(DWORD)D3DUSAGE_AUTOGENMIPMAP;
+    struct tex9 *t;
+    HRESULT hr = build_texture(d, w, h, levels, level_usage, fmt, pool, &surf9_vt, &t);
+    if (FAILED(hr))
+        return hr;
     obj_init(&t->o, &tex9_vt, d, tex_destroy);
-    t->o.r.type = RES_TEXTURE;
-    t->o.r.surf = bs;
-    t->o.r.w = w;
-    t->o.r.h = h;
-    t->o.r.fmt = fmt;
     t->o.r.usage = usage;
-    t->o.r.pool = pool;
-    t->o.r.levels = levels;
-    t->levels = lv;
-    t->shown = autogen ? 1 : levels;
+    t->shown = autogen ? 1 : t->o.r.levels;
     t->autogen = D3DTEXF_LINEAR;
-    for (UINT i = 0; i < levels; i++) {
-        struct surf9 *s = mem_alloc(sizeof *s);
-        be_surf *ls = be_surf_level(bs, (int)i);
-        if (!s || !ls) {
-            mem_free(s);
-            t->o.r.levels = i;
-            t_Release((IDirect3DTexture9 *)t);
-            return E_OUTOFMEMORY;
-        }
-        s->o.vtbl = &surf9_vt;
-        s->o.dev = d;
-        s->o.r.type = RES_SURFACE;
-        s->o.r.surf = ls;
-        s->o.r.w = w >> i ? w >> i : 1;
-        s->o.r.h = h >> i ? h >> i : 1;
-        s->o.r.fmt = fmt;
-        s->o.r.usage = usage & ~(DWORD)D3DUSAGE_AUTOGENMIPMAP;
-        s->o.r.pool = pool;
-        s->container = &t->o;
-        s->level = (int)i;
-        lv[i] = s;
-    }
     *out = (IDirect3DTexture9 *)t;
     return D3D_OK;
 }

@@ -127,7 +127,7 @@ int be_scanline(struct be *b, DWORD *line, int *vblank);
 be_surf *be_surf_create(struct be *b, DWORD w, DWORD h, DWORD fmt, int kind, int levels, HRESULT *hr);
 void be_surf_addref(be_surf *s);
 void be_surf_release(be_surf *s);
-be_surf *be_surf_level(be_surf *top, int level);    /* a mip level (no reference) */
+be_surf *be_next_mip(be_surf *s);                  /* borrowed from the root surface */
 HRESULT be_lock(be_surf *s, const RECT *r, int readonly, void **bits, int *pitch);
 void be_unlock(be_surf *s);
 /* sizes may differ; filter: a 2x2 box instead of the nearest pixel (mip levels, StretchRect LINEAR) */
