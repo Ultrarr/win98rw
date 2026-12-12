@@ -624,6 +624,17 @@ static void t_shaders(void)
 static void t_states(IDirect3D8 *d3d, D3DPRESENT_PARAMETERS *pp)
 {
     DWORD v, tok, rec;
+    if (on_w98rw) {
+        PALETTEENTRY entries[256] = { 0 };
+        entries[255].peBlue = 17;
+        HR(IDirect3DDevice8_SetPaletteEntries(dev, 1, entries), D3D_OK);
+        HR(IDirect3DDevice8_SetCurrentTexturePalette(dev, 1), D3D_OK);
+        HR(IDirect3DDevice8_GetPaletteEntries(dev, 16, entries), D3D_OK);
+        CHECK(!entries[255].peBlue, "unset palette across page boundary");
+        HR(IDirect3DDevice8_GetPaletteEntries(dev, 17, entries), D3DERR_INVALIDCALL);
+        HR(IDirect3DDevice8_GetPaletteEntries(dev, 1, entries), D3D_OK);
+        CHECK(entries[255].peBlue == 17, "palette contents");
+    }
     HR(IDirect3DDevice8_SetRenderState(dev, D3DRS_FOGCOLOR, 0x123456), D3D_OK);
     HR(IDirect3DDevice8_CreateStateBlock(dev, D3DSBT_ALL, &tok), D3D_OK);
     HR(IDirect3DDevice8_SetRenderState(dev, D3DRS_FOGCOLOR, 0x654321), D3D_OK);

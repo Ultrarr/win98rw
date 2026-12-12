@@ -854,6 +854,33 @@ static void t_shaders(void)
 
 /* -------------------------------------------- state blocks, queries, Reset */
 
+static void t_palettes(void)
+{
+    PALETTEENTRY entries[256] = { 0 };
+    entries[0].peRed = 42;
+    HR(IDirect3DDevice9_SetPaletteEntries(dev, 0, entries), D3D_OK);
+    entries[0].peRed = 77;
+    HR(IDirect3DDevice9_SetPaletteEntries(dev, 4095, entries), D3D_OK);
+    HR(IDirect3DDevice9_SetPaletteEntries(dev, 4096, entries), D3DERR_INVALIDCALL);
+    HR(IDirect3DDevice9_GetPaletteEntries(dev, 2048, entries), D3D_OK);
+    CHECK(!entries[0].peRed, "unwritten palette");
+    HR(IDirect3DDevice9_GetPaletteEntries(dev, 0, entries), D3D_OK);
+    CHECK(entries[0].peRed == 42, "first palette overwritten");
+    HR(IDirect3DDevice9_GetPaletteEntries(dev, 4095, entries), D3D_OK);
+    CHECK(entries[0].peRed == 77, "last palette overwritten");
+
+    IDirect3DStateBlock9 *block;
+    HR(IDirect3DDevice9_SetCurrentTexturePalette(dev, 4095), D3D_OK);
+    HR(IDirect3DDevice9_CreateStateBlock(dev, D3DSBT_ALL, &block), D3D_OK);
+    HR(IDirect3DDevice9_SetCurrentTexturePalette(dev, 0), D3D_OK);
+    HR(IDirect3DStateBlock9_Apply(block), D3D_OK);
+    UINT current;
+    HR(IDirect3DDevice9_GetCurrentTexturePalette(dev, &current), D3D_OK);
+    CHECK(current == 4095, "state block lost current palette");
+    IDirect3DStateBlock9_Release(block);
+    HR(IDirect3DDevice9_SetCurrentTexturePalette(dev, 0), D3D_OK);
+}
+
 static void t_states(IDirect3D9 *d3d, D3DPRESENT_PARAMETERS *pp)
 {
     DWORD v;
@@ -1083,6 +1110,8 @@ void __stdcall start(void)
     t_texture();
     t_surfaces();
     t_shaders();
+    if (on_w98rw)
+        t_palettes();
     t_states(d3d, &pp);
     t_speed();
     if (!test_mode)

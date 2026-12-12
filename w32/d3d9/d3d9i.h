@@ -100,8 +100,6 @@ struct dev9 {
     struct swap9 *swap;          /* the implicit swap chain */
     struct surf9 *back, *depth;  /* implicit */
     struct surf9 *rt, *ds;       /* current (bound) */
-    PALETTEENTRY (*pal)[256];
-    DWORD npal;
     D3DCLIPSTATUS9 clipstatus;
     float psf[224][4];
     int psi[16][4];

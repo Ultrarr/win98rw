@@ -357,6 +357,7 @@ struct dc_dev {
     BYTE *conv;                 /* converted vertices for the fixed function path */
     DWORD conv_max;
     struct dc_cursor cursor;
+    struct dc_palettes *palettes;
 };
 
 HRESULT dc_init(struct dc_dev *d, const struct be_params *p, int ver, const struct dc_ops *ops);
@@ -391,7 +392,9 @@ void dc_release_all(struct dc_dev *d);              /* drop the references state
 /* drop a reference to a declaration or a shader (freed, with its COM object, at 0) */
 void dc_decl_unref(struct dc_decl *x);
 void dc_set_scissor(struct dc_dev *d, const DWORD *rect);   /* left, top, right, bottom (kept, not applied) */
-void dc_set_palette(struct dc_dev *d, DWORD n);
+HRESULT dc_set_palette_entries(struct dc_dev *d, UINT n, const PALETTEENTRY *entries);
+HRESULT dc_get_palette_entries(const struct dc_dev *d, UINT n, PALETTEENTRY *entries);
+HRESULT dc_set_palette(struct dc_dev *d, UINT n);
 void dc_vs_unref(struct dc_vs *v);
 
 /* private data of a resource (SetPrivateData), the same in D3D8 and D3D9 */

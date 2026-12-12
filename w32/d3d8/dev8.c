@@ -74,7 +74,6 @@ static ULONG WINAPI Release(IDirect3DDevice8 *This)
         mem_free(d->back);
     if (d->depth)
         mem_free(d->depth);
-    mem_free(d->pal);
     IDirect3D8_Release(&d->d3d->iface);
     mem_free(d);
     return 0;
@@ -562,61 +561,6 @@ static HRESULT WINAPI SetTextureStageState(IDirect3DDevice8 *This, DWORD st, D3D
 }
 
 static HRESULT WINAPI GetInfo(IDirect3DDevice8 *This, DWORD id, void *p, DWORD n) { return S_FALSE; }
-
-static PALETTEENTRY *palette(struct dev8 *d, UINT n, int grow)
-{
-    if (n >= 4096)
-        return NULL;
-    if (n >= d->npal) {
-        if (!grow)
-            return NULL;
-        DWORD m = n + 16;
-        PALETTEENTRY (*p)[256] = mem_alloc(sizeof *p * m);
-        if (!p)
-            return NULL;
-        if (d->pal) {
-            memcpy(p, d->pal, sizeof *p * d->npal);
-            mem_free(d->pal);
-        }
-        d->pal = p;
-        d->npal = m;
-    }
-    return d->pal[n];
-}
-
-static HRESULT WINAPI Dev_SetPaletteEntries(IDirect3DDevice8 *This, UINT n, const PALETTEENTRY *e)
-{
-    PALETTEENTRY *p = palette(DEV(This), n, 1);
-    if (!e || !p)
-        return D3DERR_INVALIDCALL;
-    memcpy(p, e, sizeof(PALETTEENTRY) * 256);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI Dev_GetPaletteEntries(IDirect3DDevice8 *This, UINT n, PALETTEENTRY *e)
-{
-    PALETTEENTRY *p = palette(DEV(This), n, 0);
-    if (!e || !p)
-        return D3DERR_INVALIDCALL;
-    memcpy(e, p, sizeof(PALETTEENTRY) * 256);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI SetCurrentTexturePalette(IDirect3DDevice8 *This, UINT n)
-{
-    if (!palette(DEV(This), n, 0))
-        return D3DERR_INVALIDCALL;
-    dc_set_palette(&DEV(This)->dc, n);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI GetCurrentTexturePalette(IDirect3DDevice8 *This, UINT *n)
-{
-    if (!n)
-        return D3DERR_INVALIDCALL;
-    *n = DEV(This)->dc.st.palette;
-    return D3D_OK;
-}
 
 static HRESULT WINAPI DrawIndexedPrimitive(IDirect3DDevice8 *This, D3DPRIMITIVETYPE pt, UINT minv, UINT nv, UINT start,
                                            UINT n)

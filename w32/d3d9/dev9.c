@@ -56,7 +56,6 @@ static ULONG WINAPI Release(IDirect3DDevice9 *This)
     mem_free(d->back);
     mem_free(d->depth);
     mem_free(d->swap);
-    mem_free(d->pal);
     IDirect3D9_Release(&d->d3d->iface);
     mem_free(d);
     return 0;
@@ -563,61 +562,6 @@ static HRESULT WINAPI SetSamplerState(IDirect3DDevice9 *This, DWORD s, D3DSAMPLE
     return D3D_OK;
 }
 
-static PALETTEENTRY *palette(struct dev9 *d, UINT n, int grow)
-{
-    if (n >= 4096)
-        return NULL;
-    if (n >= d->npal) {
-        if (!grow)
-            return NULL;
-        DWORD m = n + 16;
-        PALETTEENTRY (*p)[256] = mem_alloc(sizeof *p * m);
-        if (!p)
-            return NULL;
-        if (d->pal) {
-            memcpy(p, d->pal, sizeof *p * d->npal);
-            mem_free(d->pal);
-        }
-        d->pal = p;
-        d->npal = m;
-    }
-    return d->pal[n];
-}
-
-static HRESULT WINAPI SetPaletteEntries_(IDirect3DDevice9 *This, UINT n, const PALETTEENTRY *e)
-{
-    PALETTEENTRY *p = palette(DEV(This), n, 1);
-    if (!e || !p)
-        return D3DERR_INVALIDCALL;
-    memcpy(p, e, sizeof(PALETTEENTRY) * 256);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI GetPaletteEntries_(IDirect3DDevice9 *This, UINT n, PALETTEENTRY *e)
-{
-    PALETTEENTRY *p = palette(DEV(This), n, 0);
-    if (!e || !p)
-        return D3DERR_INVALIDCALL;
-    memcpy(e, p, sizeof(PALETTEENTRY) * 256);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI SetCurrentTexturePalette(IDirect3DDevice9 *This, UINT n)
-{
-    if (!palette(DEV(This), n, 0))
-        return D3DERR_INVALIDCALL;
-    dc_set_palette(&DEV(This)->dc, n);
-    return D3D_OK;
-}
-
-static HRESULT WINAPI GetCurrentTexturePalette(IDirect3DDevice9 *This, UINT *n)
-{
-    if (!n)
-        return D3DERR_INVALIDCALL;
-    *n = DEV(This)->dc.st.palette;
-    return D3D_OK;
-}
-
 /* the scissor rectangle is kept (state blocks, Get) but not applied:
  * D3DPRASTERCAPS_SCISSORTEST is not in the caps */
 static HRESULT WINAPI SetScissorRect(IDirect3DDevice9 *This, const RECT *r)
@@ -928,8 +872,8 @@ const IDirect3DDevice9Vtbl dev9_vt = {
     .SetClipStatus = SetClipStatus, .GetClipStatus = GetClipStatus, .GetTexture = GetTexture,
     .SetTexture = SetTexture, .GetTextureStageState = GetTextureStageState,
     .SetTextureStageState = SetTextureStageState, .GetSamplerState = GetSamplerState,
-    .SetSamplerState = SetSamplerState, .ValidateDevice = ValidateDevice, .SetPaletteEntries = SetPaletteEntries_,
-    .GetPaletteEntries = GetPaletteEntries_, .SetCurrentTexturePalette = SetCurrentTexturePalette,
+    .SetSamplerState = SetSamplerState, .ValidateDevice = ValidateDevice, .SetPaletteEntries = Dev_SetPaletteEntries,
+    .GetPaletteEntries = Dev_GetPaletteEntries, .SetCurrentTexturePalette = SetCurrentTexturePalette,
     .GetCurrentTexturePalette = GetCurrentTexturePalette, .SetScissorRect = SetScissorRect,
     .GetScissorRect = GetScissorRect, .SetSoftwareVertexProcessing = SetSoftwareVertexProcessing,
     .GetSoftwareVertexProcessing = GetSoftwareVertexProcessing, .SetNPatchMode = SetNPatchMode,

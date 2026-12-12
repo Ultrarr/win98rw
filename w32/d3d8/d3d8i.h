@@ -74,8 +74,6 @@ struct dev8 {
     DWORD nvs;
     DWORD cur_vs;
     DWORD cur_ps;
-    PALETTEENTRY (*pal)[256];
-    DWORD npal;
     D3DCLIPSTATUS8 clipstatus;
     float psc[8][4];
 };

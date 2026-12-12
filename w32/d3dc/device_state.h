@@ -213,6 +213,29 @@ static HRESULT WINAPI ValidateDevice(DeviceIface *This, DWORD *n)
     return SUCCEEDED(hr) ? D3D_OK : hr;
 }
 
+static HRESULT WINAPI Dev_SetPaletteEntries(DeviceIface *This, UINT n, const PALETTEENTRY *entries)
+{
+    return dc_set_palette_entries(&DEV(This)->dc, n, entries);
+}
+
+static HRESULT WINAPI Dev_GetPaletteEntries(DeviceIface *This, UINT n, PALETTEENTRY *entries)
+{
+    return dc_get_palette_entries(&DEV(This)->dc, n, entries);
+}
+
+static HRESULT WINAPI SetCurrentTexturePalette(DeviceIface *This, UINT n)
+{
+    return dc_set_palette(&DEV(This)->dc, n);
+}
+
+static HRESULT WINAPI GetCurrentTexturePalette(DeviceIface *This, UINT *n)
+{
+    if (!n)
+        return D3DERR_INVALIDCALL;
+    *n = DEV(This)->dc.st.palette;
+    return D3D_OK;
+}
+
 static HRESULT WINAPI DrawPrimitive(DeviceIface *This, D3DPRIMITIVETYPE pt, UINT start, UINT n)
 {
     return draw_hr(dc_draw(&DEV(This)->dc, pt, start, n));
