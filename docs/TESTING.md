@@ -142,9 +142,11 @@ previous start becomes `C:\W98RW.OLD`. So after a crash the log is in
 `W98RW.LOG` until the next start, and in `W98RW.OLD` after it: restart
 once at most before copying it. Lines end in CR LF; the text ends at
 the line `----- end of log -----`, followed by spaces up to 256 KiB.
-When the file is full the log goes on from a quarter of it (the start
-of the boot stays), and the newest line is again the one before the end
-line.
+The marker can span two sectors. In the last sector of the file, the
+snapshot may omit the last few bytes to fit the marker. The live buffer
+keeps those bytes until the sector fills. Writing then continues a
+quarter of the way into the file, preserving the beginning of the boot.
+After a wrap, text past the marker belongs to the previous pass.
 
 To read it, take the CF/SD card out and copy the file on another
 computer, or at the DOS prompt `TYPE C:\W98RW.LOG | MORE`, or open it in

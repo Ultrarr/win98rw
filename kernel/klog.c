@@ -132,26 +132,35 @@ static void take(int panic)
     }
 }
 
-/* the sector being filled, ended by the marker and spaces */
-static void tail(u8 *out)
+/* A snapshot ends with the complete marker, even when it crosses a
+ * sector boundary. Keep the live cursor and the panic history on the
+ * text so the next write replaces the marker. */
+static void write_tail(int panic)
 {
-    memcpy(out, cur, fill);
-    u32 i = fill;
+    static u8 out[1024];
+    u32 n = fill, size = 512;
     const char *m = end_mark;
-    if (!fill || cur[fill - 1] == '\n')
-        m += 2;                     /* at the start of a line already */
-    for (; *m && i < 512; m++)
-        out[i++] = (u8)*m;
-    while (i < 512)
-        out[i++] = ' ';
+    if (n + sizeof end_mark - 1 > 512) {
+        if (sec + 1 < NSEC)
+            size = 1024;             /* reserve the leading CR LF even if this line just ended */
+        else
+            n = 512 - (sizeof end_mark - 1);  /* shorten only this snapshot at the physical end */
+    }
+    if (!n || cur[n - 1] == '\n')
+        m += 2;
+    memcpy(out, cur, n);
+    while (*m)
+        out[n++] = (u8)*m++;
+    memset(out + n, ' ', size - n);
+    put_sector(sec, out, panic);
+    if (size > 512)
+        put_sector(sec + 1, out + 512, panic);   /* may be in another extent */
 }
 
 static void write_now(void)
 {
-    static u8 t[512];
     take(0);
-    tail(t);
-    put_sector(sec, t, 0);
+    write_tail(0);
     last_ms = vtd_ms();
 }
 
@@ -222,9 +231,7 @@ void klog_panic(void)
         if (keep_sec[k])
             put_sector(keep_sec[k] - 1, keep[k], 1);
     }
-    static u8 t[512];
-    tail(t);
-    put_sector(sec, t, 1);
+    write_tail(1);
 }
 
 /* the vendor API's 456h (USER32's ExitWindowsEx before a restart) */
