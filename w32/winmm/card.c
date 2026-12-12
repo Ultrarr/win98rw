@@ -39,25 +39,6 @@ int env_get(const char *name, char *b, u32 n)
     return 1;
 }
 
-u32 env_field(const char *s, char key, int hex, u32 def)
-{
-    for (const char *p = s; *p; p++) {
-        if ((*p | 0x20) != (key | 0x20) || (p != s && p[-1] != ' '))
-            continue;
-        u32 v = 0;
-        int any = 0;
-        for (p++; *p && *p != ' '; p++, any = 1) {
-            u8 c = (u8)(*p | 0x20);
-            u32 d = c >= '0' && c <= '9' ? c - '0' : hex && c >= 'a' && c <= 'f' ? c - 'a' + 10 : 99;
-            if (d == 99)
-                break;
-            v = v * (hex ? 16 : 10) + d;
-        }
-        return any ? v : def;
-    }
-    return def;
-}
-
 u32 vol_from(u32 l, u32 r, int bits)
 {
     u32 max = (1u << bits) - 1;

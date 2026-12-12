@@ -23,6 +23,7 @@
  * count moves, then the IRQ that comes.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../../common/isasound.h"
 
 #define IDX (card.base + 4)
 #define DATA (card.base + 5)
@@ -222,8 +223,9 @@ static int wss_probe(void)
 {
     char b[64];
     int have_env = env_get("W98RW_WSS", b, sizeof b);
+    struct isa_sound cfg = parse_isa_sound(b, SOUND_FIRST);
     static const u16 bases[] = { 0x530, 0x604, 0xE80, 0xF40 };
-    u16 want = (u16)env_field(b, 'A', 1, 0);
+    u16 want = (u16)sound_get(&cfg, SOUND_BASE, 0);
     int found = 0;
     for (u32 i = 0; i < sizeof bases / sizeof bases[0] && !found; i++)
         if (!want || want == bases[i])
@@ -232,8 +234,8 @@ static int wss_probe(void)
         found = codec_at(want);
     if (!found)
         return 0;
-    card.irq = (u8)env_field(b, 'I', 0, 0xFF);
-    card.dma8 = (u8)env_field(b, 'D', 0, 0xFF);
+    card.irq = (u8)sound_get(&cfg, SOUND_IRQ, 0xFF);
+    card.dma8 = (u8)sound_get(&cfg, SOUND_DMA8, 0xFF);
     if (card.irq == 2)
         card.irq = 9;
 

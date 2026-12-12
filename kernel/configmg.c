@@ -28,6 +28,7 @@
 #include "kernel.h"
 #include "vmmint.h"
 #include "../common/reg.h"
+#include "../common/isasound.h"
 #include "ntkapi.h"
 
 #define CR_SUCCESS 0x00
@@ -1164,36 +1165,6 @@ u32 configmg_ide_node(u32 ch)
 /* The display adapter's node (for DISPLAYINFO), 0 if there is none. */
 u32 configmg_display_node(void) { return (u32)display_dn; }
 
-/* BLASTER=A220 I5 D1 H5 P330 T6 */
-static int parse_blaster(const char *s, u32 *a, u32 *irq, u32 *d8, u32 *d16, u32 *mpu, u32 *t)
-{
-    *a = *irq = *d8 = *d16 = *mpu = *t = ~0u;
-    while (*s) {
-        char c = (char)(*s++ & 0xDF);
-        int hex = c == 'A' || c == 'P';
-        u32 v = 0, any = 0;
-        for (;; s++) {
-            u32 dg;
-            if (*s >= '0' && *s <= '9') dg = (u32)(*s - '0');
-            else if (hex && (*s & 0xDF) >= 'A' && (*s & 0xDF) <= 'F') dg = (u32)((*s & 0xDF) - 'A' + 10);
-            else break;
-            v = v * (hex ? 16 : 10) + dg;
-            any = 1;
-        }
-        if (any) {
-            if (c == 'A') *a = v;
-            else if (c == 'I') *irq = v;
-            else if (c == 'D') *d8 = v;
-            else if (c == 'H') *d16 = v;
-            else if (c == 'P') *mpu = v;
-            else if (c == 'T') *t = v;
-        }
-        while (*s && *s != ' ') s++;
-        while (*s == ' ') s++;
-    }
-    return *a != ~0u && *irq < 16 && *d8 < 8;
-}
-
 /* The Sound Blaster's Plug and Play id; its driver comes from the registry. */
 static const char sb_pnp[] = "*PNPB003";
 
@@ -1286,6 +1257,19 @@ static void driver_of(struct devnode *d, struct ddb *const *devs, const char *co
     }
 }
 
+/* Device nodes require explicit, valid ISA resources. */
+static int sound_resources(const struct isa_sound *cfg, struct isares *rs, u16 ports)
+{
+    u32 base = sound_get(cfg, SOUND_BASE, ~0u);
+    u32 irq = sound_get(cfg, SOUND_IRQ, ~0u);
+    u32 dma = sound_get(cfg, SOUND_DMA8, ~0u);
+    if (base == ~0u || irq >= 16 || dma >= 8)
+        return 0;
+    *rs = (struct isares){ .irq = (u8)irq, .nio = 1, .io = { (u16)base }, .iolen = { ports },
+                           .ndma = 1, .dma = { (u8)dma } };
+    return 1;
+}
+
 /* The Sound Blaster from BLASTER=A I D H P T (*PNPB003: base, MPU-401,
  * AdLib ports, IRQ, 8- and 16-bit DMA), and a Windows Sound System codec
  * from W98RW_WSS=A I D (*PNPB007: the codec's 8 ports with the AdLib
@@ -1295,26 +1279,27 @@ static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 
 {
     for (u32 i = 0; i < npcivxd; i++)
         driver_of(pcivxd[i], devs, files, n);
-    const char *bl = vmm_getenv("BLASTER");
-    u32 a, irq, d8, d16, mpu, t;
-    if (root && bl && parse_blaster(bl, &a, &irq, &d8, &d16, &mpu, &t)) {
-        struct isares rs = { .irq = (u8)irq };
-        rs.io[rs.nio] = (u16)a, rs.iolen[rs.nio++] = 16;
+    if (!root)
+        return;
+    struct isares rs;
+    struct isa_sound cfg = parse_isa_sound(vmm_getenv("BLASTER"), SOUND_LAST_VALID);
+    if (sound_resources(&cfg, &rs, 16)) {
+        u32 mpu = sound_get(&cfg, SOUND_MPU, ~0u);
+        u32 d16 = sound_get(&cfg, SOUND_DMA16, ~0u);
         if (mpu != ~0u)
             rs.io[rs.nio] = (u16)mpu, rs.iolen[rs.nio++] = 2;
         rs.io[rs.nio] = 0x388, rs.iolen[rs.nio++] = 4;
-        rs.dma[rs.ndma++] = (u8)d8;
-        if (d16 < 8 && d16 != d8)
+        if (d16 < 8 && d16 != rs.dma[0])
             rs.dma[rs.ndma++] = (u8)d16;
-        kprintf("configmg: ROOT\\%s\\0000: I/O %x, IRQ %u, DMA %u/%u (BLASTER)\n", sb_pnp, a, irq, d8,
-                d16 < 8 ? d16 : d8);
+        kprintf("configmg: ROOT\\%s\\0000: I/O %x, IRQ %u, DMA %u/%u (BLASTER)\n", sb_pnp, rs.io[0], rs.irq,
+                rs.dma[0], d16 < 8 ? d16 : rs.dma[0]);
         isa_node(sb_pnp, &rs, devs, files, n);
     }
-    const char *ws = vmm_getenv("W98RW_WSS");
-    if (root && ws && parse_blaster(ws, &a, &irq, &d8, &d16, &mpu, &t)) {
-        struct isares rs = { .irq = (u8)irq, .nio = 2, .io = { (u16)a, 0x388 }, .iolen = { 8, 4 } };
-        rs.dma[rs.ndma++] = (u8)d8;
-        kprintf("configmg: ROOT\\*PNPB007\\0000: I/O %x, IRQ %u, DMA %u (W98RW_WSS)\n", a, irq, d8);
+    cfg = parse_isa_sound(vmm_getenv("W98RW_WSS"), SOUND_LAST_VALID);
+    if (sound_resources(&cfg, &rs, 8)) {
+        rs.io[rs.nio] = 0x388, rs.iolen[rs.nio++] = 4;
+        kprintf("configmg: ROOT\\*PNPB007\\0000: I/O %x, IRQ %u, DMA %u (W98RW_WSS)\n",
+                rs.io[0], rs.irq, rs.dma[0]);
         isa_node("*PNPB007", &rs, devs, files, n);
     }
 }

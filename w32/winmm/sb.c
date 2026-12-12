@@ -19,6 +19,7 @@
  * DSP of these chips plays or records.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../../common/isasound.h"
 
 /* ---------------------------------------------------------------- DSP */
 
@@ -159,11 +160,12 @@ static int sb_probe(void)
 {
     char b[96];
     int have_env = env_get("BLASTER", b, sizeof b);
-    card.base = (u16)env_field(b, 'A', 1, 0x220);
-    card.irq = (u8)env_field(b, 'I', 0, 5);
-    card.dma8 = (u8)env_field(b, 'D', 0, 1);
-    card.dma16 = (u8)env_field(b, 'H', 0, card.dma8);
-    card.mpu = (u16)env_field(b, 'P', 1, 0x330);
+    struct isa_sound cfg = parse_isa_sound(b, SOUND_FIRST);
+    card.base = (u16)sound_get(&cfg, SOUND_BASE, 0x220);
+    card.irq = (u8)sound_get(&cfg, SOUND_IRQ, 5);
+    card.dma8 = (u8)sound_get(&cfg, SOUND_DMA8, 1);
+    card.dma16 = (u8)sound_get(&cfg, SOUND_DMA16, card.dma8);
+    card.mpu = (u16)sound_get(&cfg, SOUND_MPU, 0x330);
     card.ess = 0;
     card.name[0] = 0;
     int dsxg = dsxg_legacy(have_env);
