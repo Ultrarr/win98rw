@@ -1233,6 +1233,31 @@ static DWORD rgb1(IDirectDrawSurface *s, int x, int y)
 #define PIX1(s, x, y, want, tol) do { DWORD got_ = rgb1(s, x, y); \
     CHECK(near_rgb(got_, want, tol), "pixel (%d,%d) is %06x, want %06x", x, y, (unsigned)got_, (unsigned)(want)); } while (0)
 
+/* Leave a hole between two live handles, swap in reverse order, then
+ * put them back. The spare must stay invalid throughout. */
+static void check_handle_swap(IDirectDraw *dd, IDirect3DDevice2 *dev, IDirect3DTexture2 *tex, D3DTEXTUREHANDLE h)
+{
+    IDirect3DTexture2 *extra[2];
+    D3DTEXTUREHANDLE handles[2], a, b;
+    for (int i = 0; i < 2; i++) {
+        IDirectDrawSurface *s = mk1(dd, 8, 8, DDSCAPS_TEXTURE);
+        HR(IDirectDrawSurface_QueryInterface(s, &IID_IDirect3DTexture2, (void **)&extra[i]), DD_OK);
+        IDirectDrawSurface_Release(s);
+        HR(IDirect3DTexture2_GetHandle(extra[i], dev, &handles[i]), D3D_OK);
+    }
+    IDirect3DTexture2_Release(extra[0]);
+    HR(IDirect3DDevice2_SwapTextureHandles(dev, extra[1], tex), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(tex, dev, &a), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(extra[1], dev, &b), D3D_OK);
+    CHECK(a == handles[1] && b == h, "swap changed the handle pair");
+    HR(IDirect3DDevice2_SetRenderState(dev, D3DRENDERSTATE_TEXTUREHANDLE, handles[0]), DDERR_INVALIDPARAMS);
+    HR(IDirect3DDevice2_SwapTextureHandles(dev, tex, extra[1]), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(tex, dev, &a), D3D_OK);
+    HR(IDirect3DTexture2_GetHandle(extra[1], dev, &b), D3D_OK);
+    CHECK(a == h && b == handles[1], "second swap did not restore handles");
+    IDirect3DTexture2_Release(extra[1]);
+}
+
 static void t_dx3_5_6(void)
 {
     IDirectDraw *dd = NULL;
@@ -1294,6 +1319,8 @@ static void t_dx3_5_6(void)
     D3DTEXTUREHANDLE th = 0;
     HR(IDirect3DTexture2_GetHandle(t2, dev2, &th), D3D_OK);
     CHECK(th != 0, "texture handle 0");
+    if (on_w98rw)
+        check_handle_swap(dd, dev2, t2, th);
     HR(IDirect3DDevice2_SetRenderState(dev2, D3DRENDERSTATE_TEXTUREHANDLE, th), D3D_OK);
     HR(IDirect3DDevice2_SetRenderState(dev2, D3DRENDERSTATE_TEXTUREMAPBLEND, D3DTBLEND_MODULATE), D3D_OK);
     quad(v, 32, 32, 64, 64, 0.5f, 0xFFFFFFFF);

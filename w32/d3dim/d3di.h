@@ -115,6 +115,8 @@ const struct d3d_driver *drv_find(REFCLSID guid, int ver);  /* NULL: no such dev
  * as the D3DTEXTUREHANDLE of the old interfaces */
 DWORD tex_handle(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 LPDDRAWI_DDRAWSURFACE_LCL tex_lcl(DWORD handle);
+HRESULT tex_notify(LPDDRAWI_DDRAWSURFACE_LCL lcl);
+HRESULT tex_swap_handles(LPDDRAWI_DDRAWSURFACE_LCL a, LPDDRAWI_DDRAWSURFACE_LCL b);
 void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 
 /* ------------------------------------------------------------- objects */

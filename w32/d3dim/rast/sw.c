@@ -147,13 +147,12 @@ static DWORD PASCAL sw_DestroySurface(LPDDHAL_DESTROYSURFACEDATA d)
 {
     LPDDRAWI_DDRAWSURFACE_LCL l = d->lpDDSurface;
     d->ddRVal = DD_OK;
-    for (DWORD i = 0; i < nsurfs; i++) {
-        struct swsurf *s = surfs[i];
-        if (s && s->lcl == l) {
-            tex_drop(&s->tex);
-            mem_free(s);
-            surfs[i] = NULL;
-        }
+    DWORD h = l && l->lpSurfMore ? l->lpSurfMore->dwSurfaceHandle : 0;
+    struct swsurf *s = sw_surf(h);
+    if (s && s->lcl == l) {
+        tex_drop(&s->tex);
+        mem_free(s);
+        surfs[h - 1] = NULL;
     }
     for (struct swctx *c = contexts; c; c = c->next) {
         if (c->rt == l)

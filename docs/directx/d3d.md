@@ -92,7 +92,9 @@ of detail of a managed texture).
 The driver knows surfaces (textures, targets, Z buffers) by the DX7
 handle `lpSurfMore->dwSurfaceHandle`: the core assigns it on first use
 and tells the driver through `CreateSurfaceEx`. The same number serves as
-the `D3DTEXTUREHANDLE` in DX3/5 (our choice).
+the `D3DTEXTUREHANDLE` in DX3/5 (our choice). Released handles form a
+free list. `SwapTextureHandles` exchanges two live bindings in place,
+so an unrelated free handle stays free.
 
 ## DP2 commands
 
@@ -445,7 +447,8 @@ draw a quad of untransformed vertices: one and two user clip planes, a
 texture matrix that mirrors u, a projected coordinate, the camera-space
 position, normal and reflection vector as coordinates, vertex blending
 with weights 1, 0 and ½. DX5: viewport, `D3DVT_TLVERTEX`, a texture by
-handle with `TEXTUREMAPBLEND`. DX6: `IDirect3DDevice3`, `Clear2`,
+handle with `TEXTUREMAPBLEND` and a swap with a vacant handle elsewhere.
+DX6: `IDirect3DDevice3`, `Clear2`,
 `SetTexture`. DX3: a device from a surface, an execute buffer. An 8-bit
 target with a palette, for the Ramp and the RGB device (DX5
 interfaces): clear, a flat triangle, a colour that goes to the nearest

@@ -182,8 +182,7 @@ static void tex_load(DWORD dh, DWORD sh)
         memcpy((BYTE *)ga->fpVidMem + y * ga->lPitch, (BYTE *)gb->fpVidMem + y * gb->lPitch, row);
     /* the driver sees new pixels through DDRAW's stamp only after Unlock;
      * a texture load is a copy of ours, so its cache is told directly */
-    DDHAL_CREATESURFACEEXDATA cs = { 0, NULL, a, DD_OK };
-    sw_rgb.CreateSurfaceEx(&cs);
+    tex_notify(a);
 }
 
 HRESULT exe_execute(struct device *d, IDirect3DExecuteBuffer *ebi, struct viewport *vp, DWORD flags)

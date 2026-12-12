@@ -246,17 +246,20 @@ HRESULT dev_set_texture(struct device *d, DWORD stage, IUnknown *tex)
 {
     if (stage >= STAGES)
         return DDERR_INVALIDPARAMS;
-    LPDDRAWI_DDRAWSURFACE_LCL l = NULL;
+    DWORD h = 0;
     if (tex) {
-        l = d->ver == 7 ? dd_lcl(tex) : tex_lcl_of(tex);
+        LPDDRAWI_DDRAWSURFACE_LCL l = d->ver == 7 ? dd_lcl(tex) : tex_lcl_of(tex);
         if (!l)
             return DDERR_INVALIDPARAMS;
+        h = tex_handle(l);
+        if (!h)
+            return DDERR_OUTOFMEMORY;
         IUnknown_AddRef(tex);
     }
     if (d->tex[stage])
         IUnknown_Release(d->tex[stage]);
     d->tex[stage] = tex;
-    pipe_tss(d, stage, D3DTSS_TEXTUREMAP, l ? tex_handle(l) : 0);
+    pipe_tss(d, stage, D3DTSS_TEXTUREMAP, h);
     return D3D_OK;
 }
 
@@ -1010,16 +1013,12 @@ static HRESULT WINAPI d_SwapTextureHandles(void *This, void *t1, void *t2)
     LPDDRAWI_DDRAWSURFACE_LCL a = tex_lcl_of(t1), b = tex_lcl_of(t2);
     if (!a || !b)
         return DDERR_INVALIDPARAMS;
-    /* the two surfaces trade handles: tell the driver about both again */
-    DWORD ha = tex_handle(a), hb = tex_handle(b);
-    tex_surface_gone(a);
-    tex_surface_gone(b);
-    b->lpSurfMore->dwSurfaceHandle = 0;
-    a->lpSurfMore->dwSurfaceHandle = 0;
-    (void)ha; (void)hb;
-    tex_handle(b);
-    tex_handle(a);
-    return D3D_OK;
+    HRESULT hr = tex_swap_handles(a, b);
+    struct device *d = DEV(This);
+    if (SUCCEEDED(hr) && (d->tex_handle == a->lpSurfMore->dwSurfaceHandle ||
+                          d->tex_handle == b->lpSurfMore->dwSurfaceHandle))
+        legacy_blend(d);
+    return hr;
 }
 
 /* ---------------------------------------------------------- viewports */
