@@ -44,7 +44,6 @@ extern int dc_trace;
 HRESULT dc_result(const char *method, HRESULT hr);
 HRESULT dc_draw_result(const char *method, HRESULT hr);
 #define dc_hr(h) dc_result(__func__, h)
-#define draw_hr(h) dc_draw_result(__func__, h)
 #define DCTRACE(...) do { if (dc_trace) dbgout("d3d8/9: " __VA_ARGS__); } while (0)
 
 /* --------------------------------------------------------------- formats */

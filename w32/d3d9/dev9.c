@@ -600,7 +600,7 @@ static float WINAPI GetNPatchMode(IDirect3DDevice9 *This) { return DEV(This)->np
 static HRESULT WINAPI DrawIndexedPrimitive(IDirect3DDevice9 *This, D3DPRIMITIVETYPE pt, INT base, UINT minv, UINT nv,
                                            UINT start, UINT n)
 {
-    return draw_hr(dc_draw_indexed(&DEV(This)->dc, pt, base, minv, nv, start, n));
+    return dc_draw_result(__func__, dc_draw_indexed(&DEV(This)->dc, pt, base, minv, nv, start, n));
 }
 
 static HRESULT WINAPI ProcessVertices(IDirect3DDevice9 *This, UINT s, UINT di, UINT n, IDirect3DVertexBuffer9 *dst,
@@ -614,7 +614,7 @@ static HRESULT WINAPI ProcessVertices(IDirect3DDevice9 *This, UINT s, UINT di, U
         fvf = decl9_core(decl)->fvf;
     if (!fvf)
         return D3DERR_INVALIDCALL;
-    return draw_hr(dc_process(&DEV(This)->dc, s, di, n, &o->r, fvf));
+    return dc_draw_result(__func__, dc_process(&DEV(This)->dc, s, di, n, &o->r, fvf));
 }
 
 static HRESULT WINAPI CreateVertexDeclaration(IDirect3DDevice9 *This, const D3DVERTEXELEMENT9 *e,

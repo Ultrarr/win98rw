@@ -238,7 +238,7 @@ static HRESULT WINAPI GetCurrentTexturePalette(DeviceIface *This, UINT *n)
 
 static HRESULT WINAPI DrawPrimitive(DeviceIface *This, D3DPRIMITIVETYPE pt, UINT start, UINT n)
 {
-    return draw_hr(dc_draw(&DEV(This)->dc, pt, start, n));
+    return dc_draw_result(__func__, dc_draw(&DEV(This)->dc, pt, start, n));
 }
 
 static HRESULT WINAPI DrawPrimitiveUP(DeviceIface *This, D3DPRIMITIVETYPE pt, UINT n, const void *v, UINT stride)
@@ -246,7 +246,7 @@ static HRESULT WINAPI DrawPrimitiveUP(DeviceIface *This, D3DPRIMITIVETYPE pt, UI
     DeviceImpl *d = DEV(This);
     HRESULT hr = dc_draw_up(&d->dc, pt, n, v, stride);
     dc_set_stream(&d->dc, 0, NULL, 0, 0);   /* as the documentation says */
-    return draw_hr(hr);
+    return dc_draw_result(__func__, hr);
 }
 
 static HRESULT WINAPI DrawIndexedPrimitiveUP(DeviceIface *This, D3DPRIMITIVETYPE pt, UINT minv, UINT nv, UINT n,
@@ -258,7 +258,7 @@ static HRESULT WINAPI DrawIndexedPrimitiveUP(DeviceIface *This, D3DPRIMITIVETYPE
     HRESULT hr = dc_draw_indexed_up(&d->dc, pt, minv, nv, n, idx, f == D3DFMT_INDEX32, v, stride);
     dc_set_stream(&d->dc, 0, NULL, 0, 0);
     dc_set_indices(&d->dc, NULL, 0);
-    return draw_hr(hr);
+    return dc_draw_result(__func__, hr);
 }
 
 #endif

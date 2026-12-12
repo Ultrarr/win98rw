@@ -566,7 +566,7 @@ static HRESULT WINAPI DrawIndexedPrimitive(IDirect3DDevice8 *This, D3DPRIMITIVET
                                            UINT n)
 {
     struct dev8 *d = DEV(This);
-    return draw_hr(dc_draw_indexed(&d->dc, pt, d->dc.st.base_vertex, minv, nv, start, n));
+    return dc_draw_result(__func__, dc_draw_indexed(&d->dc, pt, d->dc.st.base_vertex, minv, nv, start, n));
 }
 
 static HRESULT WINAPI ProcessVertices(IDirect3DDevice8 *This, UINT s, UINT di, UINT n, IDirect3DVertexBuffer8 *dst,
@@ -575,7 +575,7 @@ static HRESULT WINAPI ProcessVertices(IDirect3DDevice8 *This, UINT s, UINT di, U
     if (!dst)
         return D3DERR_INVALIDCALL;
     struct obj8 *o = (struct obj8 *)dst;
-    return draw_hr(dc_process(&DEV(This)->dc, s, di, n, &o->r, o->r.fvf));
+    return dc_draw_result(__func__, dc_process(&DEV(This)->dc, s, di, n, &o->r, o->r.fvf));
 }
 
 /* ----------------------------------------------------- vertex shaders */
