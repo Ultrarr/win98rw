@@ -537,6 +537,60 @@ static void t_clip_list(IDirectDraw *dd)
 }
 
 /* the desktop's primary in a window, with a clipper */
+static COLORREF window_pixel(int x, int y)
+{
+    HDC dc = GetDC(win);
+    COLORREF c = GetPixel(dc, x, y);
+    ReleaseDC(win, dc);
+    return c;
+}
+
+/* The destination is a 32x32 square at client (10,10). */
+static void t_window_formats(IDirectDraw *dd, IDirectDrawSurface *primary, RECT *dr)
+{
+    IDirectDrawSurface *indexed = mk_surface(dd, 7, 6, 8, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *rgb = mk_surface(dd, 4, 4, 16, DDSCAPS_SYSTEMMEMORY);
+    PALETTEENTRY entries[256];
+    memset(entries, 0, sizeof entries);
+    entries[7].peRed = 255;
+    entries[9].peBlue = 255;
+    IDirectDrawPalette *pal = NULL;
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, entries, &pal, NULL), DD_OK);
+    HR(IDirectDrawSurface_SetPalette(indexed, pal), DD_OK);
+    RECT src = { 1, 1, 5, 5 }, top = { 1, 1, 5, 3 };
+    fill(indexed, NULL, 9);
+    fill(indexed, &top, 7);
+    HR(IDirectDrawSurface_Blt(rgb, NULL, indexed, &src, DDBLT_WAIT, NULL), DDERR_UNSUPPORTED);
+    HR(IDirectDrawSurface_Blt(primary, dr, indexed, &src, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(window_pixel(12, 12) == RGB(255, 0, 0) && window_pixel(20, 36) == RGB(0, 0, 255),
+          "windowed indexed stretch");
+    entries[7].peRed = 0;
+    entries[7].peGreen = 255;
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 7, 1, entries + 7), DD_OK);
+    HR(IDirectDrawSurface_Blt(primary, dr, indexed, &src, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(window_pixel(12, 12) == RGB(0, 255, 0), "stale window palette");
+    IDirectDrawSurface_Release(indexed);
+    IDirectDrawPalette_Release(pal);
+
+    /* A caller-owned buffer with extra padding cannot be a plain DIB. */
+    IDirectDrawSurface4 *rgb4 = NULL;
+    HR(IDirectDrawSurface_QueryInterface(rgb, &IID_IDirectDrawSurface4, (void **)&rgb4), DD_OK);
+    WORD pixels[4][8];
+    memset(pixels, 0, sizeof pixels);
+    pixels[3][2] = 0xF800;
+    DDSURFACEDESC2 d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_LPSURFACE | DDSD_PITCH;
+    d.lpSurface = pixels;
+    d.lPitch = sizeof pixels[0];
+    HR(IDirectDrawSurface4_SetSurfaceDesc(rgb4, &d, 0), DD_OK);
+    HR(IDirectDrawSurface_Blt(primary, dr, rgb, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(window_pixel(29, 37) == RGB(255, 0, 0) && window_pixel(29, 29) == 0, "windowed padded RGB565");
+    IDirectDrawSurface4_Release(rgb4);
+    IDirectDrawSurface_Release(rgb);
+}
+
 static void t_windowed(IDirectDraw *dd)
 {
     IDirectDrawSurface *p = mk_primary(dd, 0);
@@ -586,11 +640,11 @@ static void t_windowed(IDirectDraw *dd)
     ClientToScreen(win, &o);
     RECT dr = { o.x, o.y, o.x + 32, o.y + 32 };
     HR(IDirectDrawSurface_Blt(p, &dr, s, NULL, DDBLT_WAIT, NULL), DD_OK);
-    HDC wdc = GetDC(win);
-    COLORREF got = GetPixel(wdc, 20, 20);
-    ReleaseDC(win, wdc);
+    COLORREF got = window_pixel(20, 20);
     CHECK(got == RGB(0, 0, 255), "windowed Blt: pixel %x (%d bits)", (unsigned)got, bpp);
     IDirectDrawSurface_Release(s);
+    if (on_w98rw)
+        t_window_formats(dd, p, &dr);
     IDirectDrawSurface_Release(p);
     CHECK(IDirectDrawClipper_Release(c) == 0, "clipper still referenced");
 }
