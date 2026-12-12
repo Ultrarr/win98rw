@@ -329,6 +329,37 @@ static void t_blits8(IDirectDraw *dd, DWORD mem)
     RECT d2 = { 0, 0, 16, 8 };
     HR(IDirectDrawSurface_Blt(b, &d2, a, &sr, DDBLT_DDFX | DDBLT_WAIT, &fx), DD_OK);
     CHECK(px(b, 0, 0, 1) == 15 && px(b, 15, 0, 1) == 0, "mirror");
+    if (on_w98rw) {
+        HR(IDirectDrawSurface_BltFast(b, 0x7FFFFFFFu, 0, a, &sr, 0), DDERR_INVALIDRECT);
+        HR(IDirectDrawSurface_BltFast(b, 0, ~0u, a, &sr, 0), DDERR_INVALIDRECT);
+        DDCOLORKEY src = { 3, 5 }, dst = { 100, 102 };
+        HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_SRCBLT | DDCKEY_COLORSPACE, &src), DD_OK);
+        HR(IDirectDrawSurface_SetColorKey(b, DDCKEY_DESTBLT | DDCKEY_COLORSPACE, &dst), DD_OK);
+        p = lock(b, NULL);
+        for (int x = 0; x < 16; x++)
+            p[x] = (BYTE)(99 + x % 5);
+        unlock(b);
+        HR(IDirectDrawSurface_BltFast(b, 0, 0, a, &sr, DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY), DD_OK);
+        CHECK(px(b, 0, 0, 1) == 99 && px(b, 1, 0, 1) == 1 && px(b, 2, 0, 1) == 2 &&
+              px(b, 3, 0, 1) == 102 && px(b, 8, 0, 1) == 8 && px(b, 9, 0, 1) == 103, "combined key ranges");
+        fill(b, NULL, 200);
+        HR(IDirectDrawSurface_BltFast(b, 0, 0, a, &sr, DDBLTFAST_SRCCOLORKEY), DD_OK);
+        CHECK(px(b, 2, 0, 1) == 2 && px(b, 3, 0, 1) == 200 && px(b, 4, 0, 1) == 200 &&
+              px(b, 5, 0, 1) == 200 && px(b, 6, 0, 1) == 6, "source key range endpoints");
+        fx.ddckSrcColorkey.dwColorSpaceLowValue = 10;
+        fx.ddckSrcColorkey.dwColorSpaceHighValue = 12;
+        fx.ddckDestColorkey.dwColorSpaceLowValue = 199;
+        fx.ddckDestColorkey.dwColorSpaceHighValue = 201;
+        fill(b, NULL, 200);
+        HR(IDirectDrawSurface_Blt(b, &dr, a, &sr, DDBLT_DDFX | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE, &fx), DD_OK);
+        CHECK(px(b, 5, 0, 1) == 13 && px(b, 6, 0, 1) == 200 && px(b, 11, 0, 1) == 200 &&
+              px(b, 12, 0, 1) == 9 && px(b, 22, 0, 1) == 4, "mirrored key overrides");
+        HR(IDirectDrawSurface_SetColorKey(b, DDCKEY_SRCBLT | DDCKEY_COLORSPACE, &src), DD_OK);
+        HR(IDirectDrawSurface_BltFast(b, 0, 0, a, &sr, 0), DD_OK);
+        HR(IDirectDrawSurface_BltFast(b, 2, 0, b, &sr, DDBLTFAST_SRCCOLORKEY), DD_OK);
+        CHECK(px(b, 4, 0, 1) == 2 && px(b, 5, 0, 1) == 5 && px(b, 7, 0, 1) == 7 &&
+              px(b, 8, 0, 1) == 6, "overlapping keyed sprite");
+    }
     /* overlapping copy inside one surface */
     RECT o = { 0, 0, 32, 8 };
     HR(IDirectDrawSurface_BltFast(a, 4, 2, a, &o, DDBLTFAST_WAIT), DD_OK);
@@ -439,6 +470,8 @@ static void t_clip_list(IDirectDraw *dd)
     for (int x = 0; x < 70; x++)
         pixels[x] = (BYTE)(10 + x);
     unlock(src);
+    HR(IDirectDrawSurface_BltFast(dst, 0, 0, src, NULL, DDBLTFAST_WAIT), DDERR_UNSUPPORTED);
+    CHECK(px(dst, 1, 0, 1) == 1, "BltFast wrote outside the clip list");
     HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(dst, 0, 0, 1) == 10 && px(dst, 68, 1, 1) == 44 && px(dst, 138, 0, 1) == 79 &&
           px(dst, 137, 0, 1) == 1, "one-pixel clips of a stretch");
@@ -828,6 +861,13 @@ static void t_32(IDirectDraw *dd)
     fill(b, NULL, 0x111111);
     HR(IDirectDrawSurface_BltFast(b, 0, 0, a, NULL, DDBLTFAST_SRCCOLORKEY), DD_OK);
     CHECK(px(b, 1, 0, 4) == 0x111111 && px(b, 2, 0, 4) == 0x12345678u, "32 bit key ignores the X byte");
+    if (on_w98rw) {
+        DDCOLORKEY range = { 0xAA00FEFFu, 0xAA00FF01u };
+        HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_SRCBLT | DDCKEY_COLORSPACE, &range), DD_OK);
+        fill(b, NULL, 0x222222);
+        HR(IDirectDrawSurface_BltFast(b, 0, 0, a, NULL, DDBLTFAST_SRCCOLORKEY), DD_OK);
+        CHECK(px(b, 1, 0, 4) == 0x222222 && px(b, 2, 0, 4) == 0x12345678u, "32 bit range ignores X");
+    }
     HDC dc;
     HR(IDirectDrawSurface_GetDC(b, &dc), DD_OK);
     SetPixel(dc, 5, 5, RGB(255, 0, 0));

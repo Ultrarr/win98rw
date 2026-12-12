@@ -2,12 +2,9 @@
  *
  * The front end (ddraw.c, surface.c, palette.c, clipper.c) implements the
  * COM interfaces programs see. Below it is one driver interface shaped like
- * the DDK's DirectDraw HAL (ddrawi.h): the front end fills DDHAL_*DATA
- * structures that point at DDRAWI_* surface structures and calls the
- * callbacks of a driver (ddrv). Today the only driver is the HEL (hel.c, software
- * on the frame buffer, with the blitters in blt.c); chip drivers and a
- * hosted Windows 98 HAL (docs/directx/plan.md, DX-5 and DX-10) fill the
- * same tables later.
+ * the DDK's DirectDraw HAL (ddrawi.h). Chip drivers and hosted Windows 98
+ * HALs receive DDHAL_*DATA packets. The HEL also accepts validated blits
+ * directly, without a round trip through the callback structures.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef DD_H
@@ -124,7 +121,7 @@ struct bsurf {
     int bpp;
     int vram;                   /* the card's memory: slow to read */
 };
-struct ckey { DWORD lo, hi; };
+struct blt_keys { const DDCOLORKEY *src, *dst; };
 void blt_init(void);
 extern const char *cpu_name;
 void blt_fill(const struct bsurf *d, int x, int y, int w, int h, DWORD c);
@@ -132,12 +129,9 @@ void blt_copy(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int 
 void blt_srckey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h, DWORD key, DWORD mask);
 void blt_dstkey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, int sx, int sy, int w, int h, DWORD key, DWORD mask);
 /* stretch (nearest), mirror (DDBLTFX_MIRROR*), with optional keys */
-#define BLT_SRCKEY 1
-#define BLT_DSTKEY 2
 struct clip_iter;
-DWORD hel_blt_region(LPDDHAL_BLTDATA d, struct clip_iter *clips);
 HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
-                    DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask, struct clip_iter *clips);
+                    DWORD fx, struct blt_keys keys, DWORD mask, struct clip_iter *clips);
 
 /* ------------------------------------------------------------ objects */
 
@@ -260,6 +254,25 @@ void dd_fill_format(DDPIXELFORMAT *pf, int bpp, DWORD r, DWORD g, DWORD b);
 /* ddraw.c: the exclusive window's procedure is hooked for WM_ACTIVATEAPP */
 void dd_unhook(struct ddraw *dd);
 void dd_unhook_all(void);
+
+/* A Blt override takes precedence over the key attached to the surface. */
+static inline struct blt_keys blt_keys(const struct surface *d, const struct surface *s, DWORD f, const DDBLTFX *fx)
+{
+    struct blt_keys k;
+    k.src = (f & DDBLT_KEYSRCOVERRIDE) ? &fx->ddckSrcColorkey :
+            (f & DDBLT_KEYSRC) && s ? &s->desc.ddckCKSrcBlt : NULL;
+    k.dst = (f & DDBLT_KEYDESTOVERRIDE) ? &fx->ddckDestColorkey :
+            (f & DDBLT_KEYDEST) ? &d->desc.ddckCKDestBlt : NULL;
+    return k;
+}
+
+static inline int key_range(const DDCOLORKEY *k)
+{
+    return k && k->dwColorSpaceLowValue != k->dwColorSpaceHighValue;
+}
+
+HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
+                const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips);
 
 /* surface.c */
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out);

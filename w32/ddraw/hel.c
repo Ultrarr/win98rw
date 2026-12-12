@@ -366,13 +366,10 @@ static DWORD PASCAL hel_CreateSurface(LPDDHAL_CREATESURFACEDATA d)
 
 static struct surface *of(LPDDRAWI_DDRAWSURFACE_LCL l) { return CONTAINING_RECORD(l, struct surface, lcl); }
 
-static void bs_of(struct bsurf *b, LPDDRAWI_DDRAWSURFACE_LCL l)
+static struct bsurf bs_of(struct surface *s)
 {
-    struct surface *s = of(l);
-    b->bits = (BYTE *)l->lpGbl->fpVidMem;
-    b->pitch = l->lpGbl->lPitch;
-    b->bpp = bytes_pp((int)s->desc.ddpfPixelFormat.dwRGBBitCount);
-    b->vram = s->in_vram;
+    struct bsurf b = { s->bits, s->desc.lPitch, bytes_pp((int)s->desc.ddpfPixelFormat.dwRGBBitCount), s->in_vram };
+    return b;
 }
 
 static DWORD PASCAL hel_DestroySurface(LPDDHAL_DESTROYSURFACEDATA d)
@@ -411,67 +408,49 @@ static DWORD key_mask(struct surface *s)
     }
 }
 
-/* The normal callback receives one in-bounds rectangle. For transformed
- * or overlapping clipped blits, keep the full mapping and clip writes. */
-DWORD hel_blt_region(LPDDHAL_BLTDATA d, struct clip_iter *clips)
+/* Both software-only blits and the hardware fallback end up here. */
+HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
+                const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
 {
-    struct bsurf ds, ss;
-    struct surface *dsf = of(d->lpDDDestSurface);
-    bs_of(&ds, d->lpDDDestSurface);
-    RECT dr = { d->rDest.left, d->rDest.top, d->rDest.right, d->rDest.bottom };
-    DWORD dw = (DWORD)dr.right - (DWORD)dr.left, dh = (DWORD)dr.bottom - (DWORD)dr.top;
-    DWORD f = d->dwFlags;
-    d->ddRVal = DD_OK;
-    if (dr.left >= dr.right || dr.top >= dr.bottom)
-        return DDHAL_DRIVER_HANDLED;
-    if (f & DDBLT_COLORFILL) {
-        blt_fill(&ds, dr.left, dr.top, dw, dh, d->bltFX.dwFillColor);
-        return DDHAL_DRIVER_HANDLED;
+    struct bsurf ds = bs_of(d);
+    DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
+    if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
+        blt_fill(&ds, dr->left, dr->top, dw, dh, (flags & DDBLT_COLORFILL) ? fx->dwFillColor : fx->dwFillDepth);
+        return DD_OK;
     }
-    if (f & DDBLT_DEPTHFILL) {
-        blt_fill(&ds, dr.left, dr.top, dw, dh, d->bltFX.dwFillDepth);
-        return DDHAL_DRIVER_HANDLED;
+    if ((flags & DDBLT_ROP) && fx->dwROP != SRCCOPY) {
+        if (fx->dwROP != BLACKNESS && fx->dwROP != WHITENESS)
+            return DDERR_NORASTEROPHW;
+        blt_fill(&ds, dr->left, dr->top, dw, dh, fx->dwROP == BLACKNESS ? 0 : key_mask(d));
+        return DD_OK;
     }
-    if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY) {
-        if (d->bltFX.dwROP == BLACKNESS)
-            blt_fill(&ds, dr.left, dr.top, dw, dh, 0);
-        else if (d->bltFX.dwROP == WHITENESS)
-            blt_fill(&ds, dr.left, dr.top, dw, dh, dsf->desc.ddpfPixelFormat.dwRGBBitCount == 8 ? 0xFF : key_mask(dsf));
-        else
-            d->ddRVal = DDERR_NORASTEROPHW;
-        return DDHAL_DRIVER_HANDLED;
-    }
-    if (!d->lpDDSrcSurface) {
-        d->ddRVal = DDERR_INVALIDPARAMS;
-        return DDHAL_DRIVER_HANDLED;
-    }
-    struct surface *ssf = of(d->lpDDSrcSurface);
-    bs_of(&ss, d->lpDDSrcSurface);
-    RECT sr = { d->rSrc.left, d->rSrc.top, d->rSrc.right, d->rSrc.bottom };
-    int keys = 0;
-    DWORD skey = 0, dkey = 0, mask = key_mask(dsf);
-    if (f & DDBLT_KEYSRCOVERRIDE) { keys |= BLT_SRCKEY; skey = d->bltFX.ddckSrcColorkey.dwColorSpaceLowValue; }
-    else if (f & DDBLT_KEYSRC) { keys |= BLT_SRCKEY; skey = ssf->desc.ddckCKSrcBlt.dwColorSpaceLowValue; }
-    if (f & DDBLT_KEYDESTOVERRIDE) { keys |= BLT_DSTKEY; dkey = d->bltFX.ddckDestColorkey.dwColorSpaceLowValue; }
-    else if (f & DDBLT_KEYDEST) { keys |= BLT_DSTKEY; dkey = dsf->desc.ddckCKDestBlt.dwColorSpaceLowValue; }
-    DWORD fx = (f & DDBLT_DDFX) ? d->bltFX.dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
-    int same_size = (DWORD)(sr.right - sr.left) == dw && (DWORD)(sr.bottom - sr.top) == dh;
+    if (!s)
+        return DDERR_INVALIDPARAMS;
+    struct bsurf ss = bs_of(s);
+    DWORD mirror = (flags & DDBLT_DDFX) ? fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
     RECT overlap;
-    if (clips || !same_size || fx || keys == (BLT_SRCKEY | BLT_DSTKEY) ||
-        (keys && ds.bits == ss.bits && rc_and(&overlap, &dr, &sr)))
-        d->ddRVal = blt_general(&ds, &dr, &ss, &sr, fx, keys, skey, dkey, mask, clips);
-    else if (!keys)
-        blt_copy(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh);
-    else if (keys == BLT_SRCKEY)
-        blt_srckey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, skey, mask);
+    if (clips || mirror || dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top) ||
+        (keys.src && keys.dst) || key_range(keys.src) || key_range(keys.dst) ||
+        ((keys.src || keys.dst) && ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr))))
+        return blt_general(&ds, dr, &ss, sr, mirror, keys, key_mask(d), clips);
+    if (keys.src)
+        blt_srckey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, keys.src->dwColorSpaceLowValue, key_mask(d));
+    else if (keys.dst)
+        blt_dstkey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, keys.dst->dwColorSpaceLowValue, key_mask(d));
     else
-        blt_dstkey(&ds, dr.left, dr.top, &ss, sr.left, sr.top, dw, dh, dkey, mask);
-    return DDHAL_DRIVER_HANDLED;
+        blt_copy(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh);
+    return DD_OK;
 }
 
 static DWORD PASCAL hel_Blt(LPDDHAL_BLTDATA d)
 {
-    return hel_blt_region(d, NULL);
+    struct surface *dst = of(d->lpDDDestSurface);
+    struct surface *src = d->lpDDSrcSurface ? of(d->lpDDSrcSurface) : NULL;
+    RECT dr = { d->rDest.left, d->rDest.top, d->rDest.right, d->rDest.bottom };
+    RECT sr = { d->rSrc.left, d->rSrc.top, d->rSrc.right, d->rSrc.bottom };
+    d->ddRVal = hel_blt(dst, &dr, src, &sr, d->dwFlags, &d->bltFX,
+                       blt_keys(dst, src, d->dwFlags, &d->bltFX), NULL);
+    return DDHAL_DRIVER_HANDLED;
 }
 
 /* lpSurfTarg's memory is shown from now on: move the display start there.
@@ -551,7 +530,8 @@ int hel_init(void)
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY | DDCAPS_PALETTE |
                 DDCAPS_CANBLTSYSMEM | DDCAPS_BLTDEPTHFILL | DDCAPS_CANCLIP | DDCAPS_CANCLIPSTRETCHED;
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED | DDCAPS2_WIDESURFACES | DDCAPS2_NOPAGELOCKREQUIRED;
-    c->dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT;
+    c->dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT |
+                    DDCKEYCAPS_SRCBLTCLRSPACE | DDCKEYCAPS_DESTBLTCLRSPACE;
     c->dwFXCaps = DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN | DDFXCAPS_BLTSTRETCHX |
                   DDFXCAPS_BLTSTRETCHY | DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKY;
     c->dwPalCaps = DDPCAPS_8BIT | DDPCAPS_PRIMARYSURFACE;

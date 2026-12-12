@@ -872,7 +872,7 @@ static int same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
 }
 
 static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
-                       DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
+                       DWORD flags, const DDBLTFX *fx)
 {
     DDHAL_BLTDATA b;
     memset(&b, 0, sizeof b);
@@ -888,18 +888,29 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
         b.bltFX = *fx;
     b.rOrigDest = b.rDest;
     b.rOrigSrc = b.rSrc;
-    if (clips) {
-        dd_sync();
-        hel_blt_region(&b, clips);
+    ddrv->surf.Blt(&b);
+    return b.ddRVal;
+}
+
+static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
+                      DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
+{
+    struct blt_keys keys = blt_keys(d, s, flags, fx);
+    HRESULT hr;
+    /* A single hardware comparison cannot represent a colour range. */
+    if (ddrv == &hel || clips || key_range(keys.src) || key_range(keys.dst)) {
+        if (ddrv != &hel)
+            dd_sync();
+        hr = hel_blt(d, dr, s, sr, flags, fx, keys, clips);
     } else
-        ddrv->surf.Blt(&b);
-    if (SUCCEEDED(b.ddRVal)) {
+        hr = hal_blt(d, dr, s, sr, flags, fx);
+    if (SUCCEEDED(hr)) {
         TOUCH(d);
         SHOWN(d, dr);
         if (d->ovl_on)
             ovl_changed(d, 0);
     }
-    return b.ddRVal;
+    return hr;
 }
 
 /* a windowed program blits to the primary through its window's clipper:
@@ -980,7 +991,7 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
     if (!d->clip) {
         if (!rect_ok(&dr, d))
             return DDERR_INVALIDRECT;
-        return hal_blt(d, &dr, s, &sr, flags, fx, NULL);
+        return do_blt(d, &dr, s, &sr, flags, fx, NULL);
     }
     if (!fill && d->is_primary && !disp_owned && d->clip->hwnd && !d->clip->list &&
         !(flags & (DDBLT_KEYSRC | DDBLT_KEYDEST | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE | DDBLT_DDFX)) &&
@@ -1003,7 +1014,7 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
             (DWORD)dr.bottom - (DWORD)dr.top != (DWORD)(sr.bottom - sr.top) ||
             ((flags & DDBLT_DDFX) && (fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN))) ||
             (s->bits == d->bits && rc_and(&overlap, &sr, &bound)))
-            return hal_blt(d, &dr, s, &sr, flags, fx, &it);
+            return do_blt(d, &dr, s, &sr, flags, fx, &it);
     }
     while (clip_next(&it, &p)) {
         RECT q = sr;
@@ -1011,7 +1022,7 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
             q = p;
             rc_off(&q, sr.left - dr.left, sr.top - dr.top);
         }
-        HRESULT hr = hal_blt(d, &p, s, &q, flags, fx, NULL);
+        HRESULT hr = do_blt(d, &p, s, &q, flags, fx, NULL);
         if (FAILED(hr))
             return hr;
     }
@@ -1041,15 +1052,18 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
     else rc_set(&sr, 0, 0, (int)s->desc.dwWidth, (int)s->desc.dwHeight);
     if (!rect_ok(&sr, s))
         return DDERR_INVALIDRECT;
-    RECT dr = { (LONG)x, (LONG)y, (LONG)x + sr.right - sr.left, (LONG)y + sr.bottom - sr.top };
-    if ((LONG)x < 0 || (LONG)y < 0 || !rect_ok(&dr, d))
+    if (d->clip)
+        return DDERR_UNSUPPORTED;       /* BltFast cannot clip */
+    DWORD w = (DWORD)(sr.right - sr.left), h = (DWORD)(sr.bottom - sr.top);
+    if (x >= d->desc.dwWidth || y >= d->desc.dwHeight || w > d->desc.dwWidth - x || h > d->desc.dwHeight - y)
         return DDERR_INVALIDRECT;
-    DWORD flags = DDBLT_WAIT;
+    RECT dr = { (LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h) };
+    DWORD flags = (trans & DDBLTFAST_WAIT) ? DDBLT_WAIT : (trans & DDBLTFAST_DONOTWAIT) ? DDBLT_DONOTWAIT : 0;
     if ((trans & DDBLTFAST_SRCCOLORKEY) && (s->desc.dwFlags & DDSD_CKSRCBLT))
         flags |= DDBLT_KEYSRC;
     if ((trans & DDBLTFAST_DESTCOLORKEY) && (d->desc.dwFlags & DDSD_CKDESTBLT))
         flags |= DDBLT_KEYDEST;
-    return hal_blt(d, &dr, s, &sr, flags, NULL, NULL);
+    return do_blt(d, &dr, s, &sr, flags, NULL, NULL);
 }
 
 static HRESULT WINAPI s_BltBatch(void *This, DDBLTBATCH *b, DWORD n, DWORD flags) { return DDERR_UNSUPPORTED; }

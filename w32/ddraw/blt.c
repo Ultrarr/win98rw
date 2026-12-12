@@ -702,11 +702,23 @@ static void double_row(BYTE *dst, LONG pitch, const BYTE *src, int bytes, int bp
 }
 #undef DOUBLE_ROW
 
+/* Compare packed colours, ignoring any unused high byte. A reversed
+ * override keeps the historical single-key behaviour. */
+struct color_range { DWORD low, span; };
+
+static struct color_range color_range(const DDCOLORKEY *k, DWORD mask)
+{
+    DWORD lo = k ? k->dwColorSpaceLowValue & mask : 0;
+    DWORD hi = k ? k->dwColorSpaceHighValue & mask : 0;
+    struct color_range r = { lo, hi > lo ? hi - lo : 0 };
+    return r;
+}
+
 /* The first sample is half a step into the original destination.
  * Clipping changes where we start, never the step or the mirror axis. */
 static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *dr,
                           const struct bsurf *s, const RECT *sr, DWORD xstep, DWORD ystep,
-                          DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask)
+                          DWORD fx, const struct color_range *src, const struct color_range *dst, DWORD mask)
 {
     int dw = piece->right - piece->left, dh = piece->bottom - piece->top;
     int sw = sr->right - sr->left, sh = sr->bottom - sr->top;
@@ -720,17 +732,17 @@ static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *
         const BYTE *srow = at(s, sr->left, sr->top + sy);
         BYTE *drow = at(d, piece->left, piece->top + y);
         DWORD fxp = start;
-        if (!keys && !mirror_x && b == 1) {
+        if (!src && !dst && !mirror_x && b == 1) {
             for (int x = 0; x < dw; x++, fxp += xstep)
                 drow[x] = srow[fxp >> 16];
             continue;
         }
-        if (!keys && !mirror_x && b == 2) {
+        if (!src && !dst && !mirror_x && b == 2) {
             for (int x = 0; x < dw; x++, fxp += xstep)
                 ((WORD *)drow)[x] = ((const WORD *)srow)[fxp >> 16];
             continue;
         }
-        if (!keys && !mirror_x && b == 4) {
+        if (!src && !dst && !mirror_x && b == 4) {
             for (int x = 0; x < dw; x++, fxp += xstep)
                 ((DWORD *)drow)[x] = ((const DWORD *)srow)[fxp >> 16];
             continue;
@@ -739,9 +751,9 @@ static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *
             int sx = (int)(fxp >> 16);
             if (mirror_x) sx = sw - 1 - sx;
             DWORD v = get_px(srow + sx * b, b);
-            if ((keys & BLT_SRCKEY) && (v & mask) == skey)
+            if (src && (v & mask) - src->low <= src->span)
                 continue;
-            if ((keys & BLT_DSTKEY) && (get_px(drow + x * b, b) & mask) != dkey)
+            if (dst && (get_px(drow + x * b, b) & mask) - dst->low > dst->span)
                 continue;
             put_px(drow + x * b, b, v);
         }
@@ -749,7 +761,7 @@ static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *
 }
 
 HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
-                    DWORD fx, int keys, DWORD skey, DWORD dkey, DWORD mask, struct clip_iter *clips)
+                    DWORD fx, struct blt_keys keys, DWORD mask, struct clip_iter *clips)
 {
     RECT piece = *dr;
     if (clips && !clip_next(clips, &piece))
@@ -776,15 +788,17 @@ HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s
         src.vram = 0;
         rc_set(&from, 0, 0, sw, sh);
     }
-    if (!clips && !fx && !keys && (d->bpp == 1 || d->bpp == 2) &&
+    if (!clips && !fx && !keys.src && !keys.dst && (d->bpp == 1 || d->bpp == 2) &&
         dw == 2u * sw && dh == 2u * sh) {
         for (int y = 0; y < sh; y++)
             double_row(at(d, dr->left, dr->top + 2 * y), d->pitch,
                        at(&src, from.left, from.top + y), sw * d->bpp, d->bpp);
     } else {
         DWORD xstep = ((DWORD)sw << 16) / dw, ystep = ((DWORD)sh << 16) / dh;
+        struct color_range sk = color_range(keys.src, mask), dk = color_range(keys.dst, mask);
         do {
-            stretch_piece(d, &piece, dr, &src, &from, xstep, ystep, fx, keys, skey & mask, dkey & mask, mask);
+            stretch_piece(d, &piece, dr, &src, &from, xstep, ystep, fx,
+                          keys.src ? &sk : NULL, keys.dst ? &dk : NULL, mask);
         } while (clips && clip_next(clips, &piece));
     }
     if (tmp)
