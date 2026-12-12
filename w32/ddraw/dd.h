@@ -227,6 +227,7 @@ struct palette {
     struct ddraw *dd;
     IUnknown *dd_iface;
     DWORD caps;
+    DWORD generation;               /* identity and changes of this palette only */
     int n;                          /* 2, 4, 16 or 256 entries */
     PALETTEENTRY e[256];
 };
@@ -328,7 +329,6 @@ static inline int clip_next(struct clip_iter *it, RECT *piece)
 /* Direct3D (main.c): D3DIM.DLL, loaded on first use; NULL without it */
 const struct w98rw_d3dhooks *d3d_hooks(void);
 int d3d_iid(REFIID riid);               /* 1: a Direct3D interface of DirectDraw, 2: of a surface */
-extern DWORD pal_gen;                   /* palette entries changed */
 #define TOUCH(s) ((s)->uniq++)
 
 /* class factory (main.c) */

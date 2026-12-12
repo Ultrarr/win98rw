@@ -100,8 +100,6 @@ EXPORT HRESULT WINAPI DirectDrawEnumerateExW(LPDDENUMCALLBACKEXW cb, void *ctx, 
 
 /* ------------------------------------------------------------ Direct3D */
 
-DWORD pal_gen;
-
 int d3d_iid(REFIID riid)
 {
     static const GUID *const dd[] = { &IID_IDirect3D, &IID_IDirect3D2, &IID_IDirect3D3, &IID_IDirect3D7 };
@@ -157,7 +155,7 @@ EXPORT DWORD WINAPI W98RW_DDSurfaceStamp(LPDDRAWI_DDRAWSURFACE_LCL l)
 {
     struct surface *s = of_lcl(l);
     struct palette *p = surface_palette(s);
-    return s->uniq + (p ? pal_gen * 0x10001u + (DWORD)(ULONG_PTR)p : 0);
+    return s->uniq + (p ? p->generation * 0x10001u : 0);
 }
 
 EXPORT const PALETTEENTRY *WINAPI W98RW_DDSurfacePalette(LPDDRAWI_DDRAWSURFACE_LCL l)

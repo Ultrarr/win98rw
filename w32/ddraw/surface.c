@@ -1524,6 +1524,8 @@ static HRESULT WINAPI s_Restore(void *This)
             if (FAILED(place_backs(r)))
                 return DDERR_OUTOFMEMORY;
         }
+        if (r->pal && disp.bpp == 8)
+            pal_to_dac(r->pal, r->has_ramp ? &r->ramp : NULL);
         return DD_OK;
     }
     for (struct surface *c = r->dd->surfaces; c; c = c->next) {

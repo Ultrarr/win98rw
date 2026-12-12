@@ -15,6 +15,7 @@
 #define INITGUID
 #include <windows.h>
 #include <ddraw.h>
+#include "../w32/lib/w98d3d.h"
 
 void *memset(void *d, int c, size_t n) { char *p = d; while (n--) *p++ = (char)c; return d; }
 void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s; while (n--) *p++ = *q++; return d; }
@@ -835,6 +836,49 @@ static BYTE dac_read(int i, int c)
     return v[c];
 }
 
+/* Observe the stamps the texture cache uses without loading D3DIM. */
+static void t_palette_changes(IDirectDraw *dd, IDirectDrawSurface *p, IDirectDrawPalette *pal, PALETTEENTRY *e)
+{
+    HMODULE lib = GetModuleHandleA("DDRAW.DLL");
+    W98RW_DDSURFACELCL lcl = (W98RW_DDSURFACELCL)(void *)GetProcAddress(lib, "W98RW_DDSurfaceLcl");
+    W98RW_DDSURFACESTAMP stamp = (W98RW_DDSURFACESTAMP)(void *)GetProcAddress(lib, "W98RW_DDSurfaceStamp");
+    CHECK(lcl && stamp, "palette stamp exports");
+    LPDDRAWI_DDRAWSURFACE_LCL l = lcl(p);
+    DWORD before = stamp(l);
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 0, 256, e), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 10, 0, e), DD_OK);
+    CHECK(stamp(l) == before, "unchanged palette invalidated a surface");
+    IDirectDrawPalette *other = NULL;
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT, e, &other, NULL), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(other, 0, 0, 256, e), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(other, 0, 10, 1, &e[1]), DD_OK);
+    PALETTEENTRY entry;
+    HR(IDirectDrawPalette_GetEntries(other, 0, 0, 1, &entry), DD_OK);
+    CHECK(entry.peGreen == 0, "reserved black changed");
+    HR(IDirectDrawPalette_GetEntries(other, 0, 255, 1, &entry), DD_OK);
+    CHECK(entry.peGreen == 255, "reserved white changed");
+    CHECK(stamp(l) == before && dac_read(10, 0) == 200 >> 2, "unrelated palette changed the primary");
+    IDirectDrawPalette_Release(other);
+
+    BYTE indices[16] = { 0 }, changes[2] = { 17, 89 };
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_4BIT | DDPCAPS_8BITENTRIES, (PALETTEENTRY *)indices, &other, NULL), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(other, 0, 7, 2, (PALETTEENTRY *)changes), DD_OK);
+    HR(IDirectDrawPalette_GetEntries(other, 0, 0, 16, (PALETTEENTRY *)indices), DD_OK);
+    CHECK(!indices[6] && indices[7] == 17 && indices[8] == 89 && !indices[9], "byte palette entries");
+    IDirectDrawPalette_Release(other);
+
+    e[11].peRed = 244;
+    e[19].peBlue = 120;
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 0, 256, e), DD_OK);
+    CHECK(stamp(l) != before && dac_read(11, 0) == 61 && dac_read(19, 2) == 30 && dac_read(10, 0) == 50,
+          "sparse palette animation");
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
+    HR(IDirectDraw_SetDisplayMode(dd, 320, 200, 8), DD_OK);
+    HR(IDirectDrawSurface_Restore(p), DD_OK);
+    CHECK(dac_read(11, 0) == 61 && dac_read(19, 2) == 30, "restoring the primary lost its palette");
+}
+
 static void t_palette(IDirectDraw *dd)
 {
     PALETTEENTRY e[256], g[256];
@@ -857,6 +901,8 @@ static void t_palette(IDirectDraw *dd)
     if (on_w98rw)
         CHECK(dac_read(10, 0) == 200 >> 2 && dac_read(10, 1) == 100 >> 2 && dac_read(10, 2) == 40 >> 2,
               "DAC entry 10 is %u %u %u", dac_read(10, 0), dac_read(10, 1), dac_read(10, 2));
+    if (on_w98rw)
+        t_palette_changes(dd, p, pal, e);
     LONG pitch;
     BYTE *b = lock(p, &pitch);
     b[0] = 10;
