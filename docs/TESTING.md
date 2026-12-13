@@ -985,6 +985,28 @@ change as in the table. `DRVINST /L C:\DRV\NAME.INF` lists an INF's
 devices with their ids; the mini-VDD (`.VXD`) and the driver (`.DRV`)
 are in its `minivdd` and `drv` lines.
 
+### S3 Trio64V2/DX on 86Box
+
+Use the [486 PCI control](../86box/nfs2/libretto-20ct-s3.cfg) with
+2 MiB of video memory and a separate disk. From Windows 98 SE copy
+`INF\DXS3.INF`, `SYSTEM\S3MM.DRV`, `SYSTEM\S3MM.DLL`, `SYSTEM\S3.VXD`
+and the six INIs from the Windows directory (8811 and 8814, each with
+the suffixes `_HWC.INI`, `_SWC.INI` and `_DIG.INI`) into C:\DRV.
+Boot without an earlier INSTALL of W98RW.COM and run
+
+    C:\WINDOWS\W98RW
+    C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST C:\DRV\DXS3.INF PCI\VEN_5333&DEV_8901
+
+After nine files have been copied, reboot the same way and run
+
+    C:\WINDOWS\W98RW /T C:\DRV\S3.VXD
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\S3E.LOG /L C:\DRV\S3MM.DRV /E
+
+At #280 W98RW.LOG shows S3MINI, 35 registered functions, chip id
+890100h and 2048 KiB. VDD function 83h faults during registration,
+before W16TEST can finish its log. Use the kernel log in that case.
+This test is independent of a successful VBE run on the same card.
+
 ### The desktop on the Windows 98 driver
 
 GDI32 can use such a driver as the screen instead of a VESA mode

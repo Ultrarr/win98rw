@@ -33,7 +33,8 @@ setup program where it has one.
 | Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, the map, level 1 | #211 | the setup makes no program group |
 | MechWarrior 2: Mercenaries | setup, the Smacker intro, menu, Instant Action | #214 | the setup takes the CD-ROM drive for slower than 2X (Next still works) |
 | Age of Wonders | InstallShield 5 setup, the launcher, the intro video (Indeo 3), menu, a campaign scenario | #215, #218 | |
-| Need for Speed II SE, Need for Speed III | intro, menu, a race on the software renderer | #223, #244 | |
+| Need for Speed II SE | intro, menu and race on the software renderer, including the 86Box GD5429 VLB with banked VBE and CIRRUSMM.DRV ([measurements](BENCH.md#nfs-ii-se-on-the-86box-gd5429)) | #223, #244, #279, #280 | |
+| Need for Speed III | intro, menu, a race on the software renderer | #223, #244 | |
 | Carmageddon (`CARM95.EXE`) | setup, menus, a race | #226 | the car gains speed very slowly in QEMU, in the DOS version too; to be checked on hardware |
 | Carmageddon 2 | setup, the registration program, the launcher | #213 | the game itself is not run: its SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass |
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |

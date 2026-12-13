@@ -56,8 +56,8 @@ does, and an image built with `DRIVERPACK` must not be published.
   out; `all` takes everything.
 - `DRIVERPACK_LOCAL=dir`: every subfolder of `dir` goes in as well, as
   `C:\DRIVERS\LOCAL\<name>` (the drivers of your own machines, such as the
-  ones Windows 98 brings for the Cirrus 7548, C&T 65550 or NeoMagic chips,
-  which these libraries do not have).
+  ones Windows 98 brings for the Cirrus 7548 and C&T 65550, or a
+  vendor package for the NeoMagic NM2200).
 - `DRIVERPACK_DIR` (default `build/driverpack`) keeps the clones. A folder
   `<name>` there without `.git` (a copy of the repository) is used as it
   is, so a machine that cannot reach GitHub can still build.
@@ -70,6 +70,56 @@ On the disk each driver folder gets a DOS name, `C:\DRIVERS\<pack>\<kind><n>`
 (`BASE\GFX002`, `EXTRA\SND017`); `README.TXT` lists the original names.
 Files without a DOS (8.3) name, mostly manuals, and folders for other
 systems (`NT`, `WIN2000`, `LINUX`, `OS2`, `MANUAL`) stay behind.
+
+## Display coverage on the laptop profiles
+
+On 2026-12-13 the pins matched the upstream master commits
+[BASE 40ba878](https://github.com/oerg866/win98-driver-lib-base/tree/40ba8786ed0e45e251ecf7064be622abbf222123)
+and [EXTRA 71694ea](https://github.com/oerg866/win98-driver-lib-extra/tree/71694eab859d52048a444952f4fd51498753322a).
+The host DRVINST from #280 indexed the INF metadata of both packs
+with all classes, including NIC and NDIS2. It counted 257 INFs, of
+which 225 supplied 2,404 index entries for 1,943 distinct IDs.
+Hardware, compatible and class IDs all count. This check covers
+selection only. The [import survey](DRIVERPACK-SURVEY.md) measures a
+different property. Installation and runtime checks need complete
+driver packages on a private test disk.
+
+| Adapter | ID supplied to DRVINST | BASE + EXTRA | With three local Windows 98 SE INFs |
+|---|---|---|---|
+| 86Box GD5429 | `*PNP0914` | none | DXCIRRUS |
+| Libretto 20CT GD7548 | 1013:0038 | VBEMP | DXCIRRUS |
+| Libretto 70CT C&T 65550 | 102C:00E0 | VBEMP | DXCHIPS |
+| 86Box C&T 69000 | 102C:00C0 | VBEMP | VBEMP |
+| VAIO C1X NeoMagic NM2200 | 10C8:0005 | VBEMP | VBEMP |
+| 86Box S3 Trio64V2/DX | 5333:8901 | VBEMP | DXS3 |
+
+VBEMP matched the PCI VGA class (`PCI\CC_0300`). The Cirrus 546x
+package in BASE matched 1013:00D6, a different device. Other positive
+controls were ATI 1002:4C4D and 3dfx 121A:0005 in BASE, and NVIDIA
+10DE:0110 in EXTRA. Matching a generic VGA driver does not demonstrate
+chip-specific acceleration.
+
+To repeat at the project root, stage the packs into a fresh local
+directory with the host tool. For the last two commands set `local_drivers`
+to a directory containing one subfolder each for DXCIRRUS, DXCHIPS
+and DXS3 from Windows 98 SE.
+
+    make build/host/drvinst
+    pack=$(mktemp -d)
+    DRIVERPACK=all DRIVERPACK_CLASSES=all bash scripts/driverpack.sh "$pack"
+    python3 tools/check-display-pack.py "$pack"
+    combined=$(mktemp -d)
+    DRIVERPACK=all DRIVERPACK_CLASSES=all DRIVERPACK_LOCAL="${local_drivers:?}" bash scripts/driverpack.sh "$combined"
+    python3 tools/check-display-pack.py --with-se "$combined"
+
+The [check](../tools/check-display-pack.py) runs host DRVINST with
+`/F /H` against a temporary Windows directory, without installing
+anything. It checks the first INF and matched ID for each of the ten
+devices and exits with status 1 on a mismatch. The explicit PCI
+probes use zero subsystem and revision values.
+For an actual machine check its enumerated IDs as well. Some BASE
+paths contain `:Zone.Identifier`, which prevents a normal Windows
+checkout. Use a Linux filesystem for the build's driver cache.
 
 ## The index
 
