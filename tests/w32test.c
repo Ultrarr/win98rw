@@ -44,6 +44,55 @@ static volatile LONG counter, spins, stop;
 static HANDLE ev_go, ev_done, mtx;
 static CRITICAL_SECTION cs;
 
+static WORD fpu_control(void)
+{
+    WORD cw;
+    __asm__ volatile("fnstcw %0" : "=m"(cw));
+    return cw;
+}
+
+static void fpu_set(WORD cw)
+{
+    __asm__ volatile("fldcw %0" :: "m"(cw));
+}
+
+static DWORD WINAPI th_fpu(LPVOID p)
+{
+    WORD initial = fpu_control();
+    WORD up = (initial & ~0x0C00) | 0x0800;
+    fpu_set(up);
+    SetEvent(ev_done);
+    if (WaitForSingleObject(ev_go, 5000) != WAIT_OBJECT_0)
+        return 1;
+    return (initial & 0x0C00) || fpu_control() != up;
+}
+
+/* Keep distinct x87 rounding modes across a handoff in each direction. */
+static void fpu_threads(void)
+{
+    DWORD status = 0x0E00;              /* DPMI coprocessor status */
+    __asm__ volatile("int $0x31" : "+a"(status) :: "cc", "memory");
+    if (!(status & 4))
+        return;
+    WORD old = fpu_control(), down = (old & ~0x0C00) | 0x0400;
+    fpu_set(down);
+    ev_go = CreateEventA(NULL, FALSE, FALSE, NULL);
+    ev_done = CreateEventA(NULL, FALSE, FALSE, NULL);
+    HANDLE h = CreateThread(NULL, 0, th_fpu, NULL, 0, NULL);
+    DWORD code;
+    if (!h || WaitForSingleObject(ev_done, 5000) != WAIT_OBJECT_0 || fpu_control() != down)
+        fail(109, "main thread x87 control word");
+    SetEvent(ev_go);
+    if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(h, &code) ||
+        code || fpu_control() != down)
+        fail(110, "separate x87 control words across thread switches");
+    fpu_set(old);
+    CloseHandle(h);
+    CloseHandle(ev_go);
+    CloseHandle(ev_done);
+    say("W32TEST: x87 thread contexts OK\r\n");
+}
+
 static DWORD WINAPI th_basic(LPVOID p)
 {
     if (TlsGetValue(tls_slot) != NULL)
@@ -1199,6 +1248,7 @@ void __stdcall start(void)
         fail(28, "a child changed our memory");
 
     threads_test();
+    fpu_threads();
     context_test();
     seh_test();
     memory_test();
