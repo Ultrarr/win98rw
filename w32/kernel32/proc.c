@@ -29,6 +29,7 @@ static u32 gen;
 /* the DPMI host's vendor entry point (INT 2Fh AX=168Ah "W98RW") */
 struct { u32 off; u16 sel; } __attribute__((packed)) k32_vendor;
 static int have_vendor;
+u32 k32_cpu_sig, k32_cpu_features;
 
 /* The kernel's scheduler hint (vendor API 31Ch), read only: when it says
  * that no other thread can run and none wakes soon, a yield would come
@@ -117,7 +118,7 @@ void proc_init(void)
     procs[0].as_live = 1;
     t->kid = kid;
     u32 h = 0;
-    if (vcall(0x31C, &h, NULL) == 0)
+    if (k32_vcall(0x31C, &h, &k32_cpu_sig, &k32_cpu_features, NULL, NULL) == 0)
         hint = (void *)h;
     exc_init();
 }

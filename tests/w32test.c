@@ -4,10 +4,11 @@
  * synchronisation, structured exceptions. Built with -nostdlib so it
  * imports only KERNEL32. Prints "W32TEST: PASS"; the exit code is the
  * number of the failed check, 0 = pass. With /T the output also goes to
- * the QEMU debug console (port E9h).
+ * the QEMU debug console (port E9h). /CPU prints and checks CPU info only.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <tlhelp32.h>
+#include <cpuid.h>
 
 static int testmode;
 static HANDLE out;
@@ -35,6 +36,54 @@ static void fail(int n, const char *what)
     say(what);
     say("\r\n");
     ExitProcess((UINT)n);
+}
+
+static void number(unsigned n)
+{
+    char b[11], *p = b + sizeof b - 1;
+    *p = 0;
+    do {
+        *--p = (char)('0' + n % 10);
+        n /= 10;
+    } while (n);
+    say(p);
+}
+
+static void cpu_test(int report)
+{
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    BOOL cx8 = IsProcessorFeaturePresent(PF_COMPARE_EXCHANGE_DOUBLE);
+    BOOL mmx = IsProcessorFeaturePresent(PF_MMX_INSTRUCTIONS_AVAILABLE);
+    BOOL tsc = IsProcessorFeaturePresent(PF_RDTSC_INSTRUCTION_AVAILABLE);
+    if (report) {
+        say("W32TEST: x86 family "); number(si.wProcessorLevel);
+        if (si.wProcessorLevel >= 5) {
+            say(" model "); number(si.wProcessorRevision >> 8);
+            say(" stepping "); number(si.wProcessorRevision & 255);
+        }
+        say("  CX8="); number(cx8);
+        say(" MMX="); number(mmx);
+        say(" TSC="); number(tsc);
+        say("\r\n");
+    }
+    /* Read the CPU independently of the loader. The GCC helper checks
+     * EFLAGS.ID before issuing CPUID on 32-bit x86. */
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d))
+        a = d = 0;
+    unsigned family = a ? (a >> 8) & 15 : 4;
+    if (family == 15)
+        family += (a >> 20) & 255;
+    if (si.wProcessorArchitecture != PROCESSOR_ARCHITECTURE_INTEL || si.wProcessorLevel != family ||
+        si.dwProcessorType != (family == 4 ? PROCESSOR_INTEL_486 : PROCESSOR_INTEL_PENTIUM))
+        fail(123, "GetSystemInfo processor family");
+    if (family >= 5 && ((si.wProcessorRevision & 255) != (a & 15) ||
+        ((si.wProcessorRevision >> 8) & 15) != ((a >> 4) & 15)))
+        fail(124, "GetSystemInfo processor revision");
+    if (!!cx8 != !!(d & bit_CMPXCHG8B) || !!mmx != !!(d & bit_MMX) || !!tsc != !!(d & 16) ||
+        IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE) || IsProcessorFeaturePresent(~0u))
+        fail(125, "IsProcessorFeaturePresent");
 }
 
 /* A pointer alone does not identify a live block of the supplied heap.
@@ -1153,6 +1202,12 @@ void __stdcall start(void)
             testmode = 1;
     int child = 0;
     for (const char *p = cmd; *p; p++)
+        if (p[0] == '/' && (p[1] | 32) == 'c' && (p[2] | 32) == 'p' && (p[3] | 32) == 'u' &&
+            (!p[4] || p[4] == ' ' || p[4] == '\t')) {
+            cpu_test(1);
+            ExitProcess(0);
+        }
+    for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 'c' && p[2] >= '0' && p[2] <= '9')
             child = p[2] - '0' + 1;
     if (child == 4) {               /* /C3: an exception nobody takes */
@@ -1271,6 +1326,7 @@ void __stdcall start(void)
         fail(17, "GetEnvironmentVariable");
     if ((GetVersion() & 0x8000FFFF) != 0x80000A04)
         fail(18, "GetVersion is not Windows 98");
+    cpu_test(0);
     DWORD t0 = GetTickCount();
     Sleep(120);
     if (GetTickCount() - t0 < 100)

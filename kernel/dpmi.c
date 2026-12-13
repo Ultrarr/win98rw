@@ -1534,7 +1534,9 @@ static int exc_push(struct regs *r, u32 vec)
  *   31Ah  wake thread EBX, switch to it and wait (EDX = ms) as 318h
  *   31Bh  wake waiting thread EBX and switch to it; the caller stays ready
  *   31Ch  EBX = the address of the scheduler's hint page (struct
- *         sched_hint, read only), shared by all address spaces. When
+ *         sched_hint, read only), shared by all address spaces.
+ *         ECX and EDX = CPUID.1 signature and feature bits from the
+ *         loader (both zero without CPUID). When
  *         312h finds no other thread that can run, it leaves the caller's
  *         id + 1 in alone and the first wake time of the waiting threads
  *         in due. Until something else happens (another vendor call that
@@ -1618,6 +1620,8 @@ static void as_vendor_call(struct regs *r)
         H->blocks[b].lin = lin; H->blocks[b].size = 4096; H->blocks[b].npages = 1;
         H->blocks[b].used = 1; H->blocks[b].phys_map = 1; H->blocks[b].pinned = 0; H->blocks[b].as = AS_SHARED;
         r->ebx = lin;
+        r->ecx = boot.has_cpuid ? boot.cpu_sig : 0;
+        r->edx = boot.has_cpuid ? boot.cpu_features : 0;
         r->eax = 0;
         return;
     }
