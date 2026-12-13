@@ -129,6 +129,7 @@ and [how to test](../TESTING.md#the-desktop-on-the-windows-98-driver).
 | GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
 | Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../TESTING.md#s3-trio64v2dx-on-86box) on the 486 PCI control. Win16 readback passed at 16 bpp. HALTEST verified the primary and HAL after 8 → 16 → 8 and 16 → 8 → 16 bpp. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) returns to S3 for the race from an 8-bit desktop. | Check CPUs with MTRRs separately. Other depths still need VBE. |
 | ATI Rage Pro, XL and LT Pro | [AGP and PCI](../TESTING.md#ati-rage-pro-on-86box) on build 11669. Both Rage Pro mini-VDDs registered. ATIR3.DRV faults during EnableDevice. BASE faults during InquireInfo on all four cards even after [checking the BIOS selectors](../cleanroom/win16-display.md#rage-pro-in-86box-build-11669). | Trace the shared BASE failure and why the Windows 98 SE driver reports Linear = 0. |
+| ATI Radeon 7000 | [EXTRA on QEMU RV100](../TESTING.md#radeon-7000-on-qemu) installed 24 files. ATI2VXAG.VXD loaded and ATI2DRAG.DRV passed LibMain. | Lift the 32-segment NE loader limit for ATI2I9AG.DLL and repeat InquireInfo. |
 
 The S3 mini-VDD skips DDRAW service 1 when the processor has no
 variable write-combining MTRRs and service 0 reports that fact.
