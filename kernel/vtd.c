@@ -80,7 +80,12 @@ u32 vtd_ms_slack(void) { return sched_hint.slack; }
 
 u32 vtd_ms(void)
 {
-    u32 p = vtd_real_period, c = p - real_count() % p;     /* counts into this period */
+    u32 p = vtd_real_period, left = real_count();
+    /* Avoid division for the usual 1..p counts. At reload c is p, as
+     * before. Keep the modulo for a count outside the expected period. */
+    if (left >= p)
+        left = left == p ? 0 : left % p;
+    u32 c = p - left;
     u32 d;
     if (hw_period == p) {
         d = c >= clock_last ? c - clock_last : p - clock_last + c;

@@ -1138,16 +1138,15 @@ static int ct_next(int same_as, int *wrapped) { return ct_next_any(same_as, wrap
 /* When a quantum ends: the ready thread that runs next by priority (see
  * above), or -1 when the current one goes on (nothing ready of its
  * priority or higher). With all threads at one priority, as ct_next. */
-static int ct_next_prio(void)
+static int ct_next_prio(u32 now)
 {
-    u32 now = NO_DUE, seen = vtd_ms_seen();
     int best = -1, best_p = H->cts[H->ct_cur].prio;
     for (u32 k = 1; k < H->ct_top; k++) {
         u32 j = H->ct_cur + k < H->ct_top ? H->ct_cur + k : H->ct_cur + k - H->ct_top;
         if (H->cts[j].state == CT_FREE || !ct_ready(&H->cts[j], &now))
             continue;
-        int p = (int)(seen - H->cts[j].ran_ms) >= CT_STARVED ? 32 : H->cts[j].prio;
-        if (p > best_p || (p == best_p && best < 0 && p >= (int)H->cts[H->ct_cur].prio)) {
+        int p = (int)(now - H->cts[j].ran_ms) >= CT_STARVED ? 32 : H->cts[j].prio;
+        if (p > best_p || (p == best_p && best < 0)) {
             best = (int)j;
             best_p = p;
         }
@@ -1332,7 +1331,7 @@ static int user_range(uptr lin, u32 n);
  * that computes without waiting for messages does not stop the others,
  * and the work a thread has left after answering a message (31Bh) is
  * done at the latest then. */
-void dpmi_preempt(struct regs *r)
+void dpmi_preempt(struct regs *r, u32 now)
 {
     if (!DOSHOST && H->active && vm_cur == dpmi_vm)
         watchdog(r);
@@ -1350,26 +1349,26 @@ void dpmi_preempt(struct regs *r)
         eip = *(u32 *)r->esp;
     if (eip < CLIENT_LIN_BASE || eip >= SHARED_LIN_BASE)
         return;
-    if (vtd_ms() - H->ct_since < CT_QUANTUM) {
+    if (now - H->ct_since < CT_QUANTUM) {
         /* before the quantum ends: only for a thread of a higher priority
          * whose wait just ended (its time came), as Windows lets a timer
          * thread in at once (WINMM's timer thread, ticking a game's clock
          * at 100 Hz, behind a main thread that computes) */
-        u32 now = NO_DUE, cp = H->cts[H->ct_cur].prio;
+        u32 cp = H->cts[H->ct_cur].prio;
         for (u32 j = 0; j < H->ct_top; j++)
-            if (j != H->ct_cur && (H->cts[j].state == CT_WAIT || H->cts[j].state == CT_IOWAIT) &&
-                H->cts[j].prio > cp &&
+            if (H->cts[j].prio > cp &&
+                (H->cts[j].state == CT_WAIT || H->cts[j].state == CT_IOWAIT) &&
                 ct_ready(&H->cts[j], &now)) {
                 ct_switch(r, j);
                 return;
             }
         return;
     }
-    int n = ct_next_prio();
+    int n = ct_next_prio(now);
     if (n >= 0)
         ct_switch(r, (u32)n);
     else
-        H->ct_since = H->cts[H->ct_cur].ran_ms = vtd_ms_seen();  /* it goes on: a new quantum */
+        H->ct_since = H->cts[H->ct_cur].ran_ms = now;  /* it goes on: a new quantum */
 }
 
 /* ------------------------------------------------- client exceptions */

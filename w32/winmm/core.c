@@ -91,7 +91,7 @@ static void WINAPI idle_hook(void)
 
 static u32 timer_next(DWORD pid);
 void timer_pump(void);
-static void timer_fire(DWORD pid);
+static int timer_fire(DWORD pid);
 
 /* CALLBACK_FUNCTION callbacks run on a thread of WINMM's own in the
  * program's process, as on Windows 98, never on whichever thread of the
@@ -440,15 +440,16 @@ static struct mmtimer {
     DWORD_PTR user;
 } timers[MAX_TIMERS];
 static UINT next_id = 1;
+static u32 timer_top;                   /* one past the highest slot ever allocated */
 
 /* tells the kernel the shortest period wanted now, when it changed */
 static void res_update(void)
 {
     UINT m = 0;
-    for (u32 i = 0; i < MAX_PERIODS; i++)
+    for (u32 i = 0; i < MAX_PERIODS && m != 1; i++)
         if (periods[i].pid && (!m || periods[i].ms < m))
             m = periods[i].ms;
-    for (u32 i = 0; i < MAX_TIMERS; i++)
+    for (u32 i = 0; i < timer_top && m != 1; i++)
         if (timers[i].id && timers[i].res && (!m || timers[i].res < m))
             m = timers[i].res;
     if (m != res_told) {
@@ -461,7 +462,7 @@ static void res_update(void)
 int timers_busy(void)
 {
     DWORD pid = me();
-    for (u32 i = 0; i < MAX_TIMERS; i++)
+    for (u32 i = 0; i < timer_top; i++)
         if (timers[i].id && timers[i].pid == pid)
             return 1;
     return 0;
@@ -484,6 +485,8 @@ EXPORT MMRESULT WINAPI timeSetEvent(UINT delay, UINT res, LPTIMECALLBACK fn, DWO
             t->due = now_ms() + delay;
             if (!next_id)
                 next_id = 1;
+            if (i >= timer_top)
+                timer_top = i + 1;
             t->id = next_id++;
             res_update();
             pump_soon();
@@ -530,8 +533,10 @@ void timers_process_end(DWORD pid)
  * due now, at most 10 (the callback thread looks again by then anyway). */
 static u32 timer_next(DWORD pid)
 {
+    if (!timer_top)
+        return 10;
     u32 best = 10, now = now_ms();
-    for (u32 i = 0; i < MAX_TIMERS; i++) {
+    for (u32 i = 0; i < timer_top; i++) {
         struct mmtimer *t = &timers[i];
         if (!t->id || t->pid != pid)
             continue;
@@ -550,6 +555,8 @@ static volatile DWORD in_timers[8];   /* processes firing their timers now */
 
 void timer_pump(void)
 {
+    if (!timer_top)
+        return;
     DWORD pid = me();
     u32 slot = 8;
     for (u32 i = 0; i < 8; i++)
@@ -565,15 +572,16 @@ void timer_pump(void)
             in_timers[slot] = 0;
             return;
         }
-    timer_fire(pid);
+    int expired = timer_fire(pid);
     in_timers[slot] = 0;
-    res_update();                       /* one-shot timers that ended (after
-                                         * their callbacks set the next) */
+    if (expired)                        /* after callbacks can set the next timer */
+        res_update();
 }
 
-static void timer_fire(DWORD pid)
+static int timer_fire(DWORD pid)
 {
-    for (u32 i = 0; i < MAX_TIMERS; i++) {
+    int expired = 0;
+    for (u32 i = 0; i < timer_top; i++) {
         struct mmtimer *t = &timers[i];
         for (int n = 0; n < 4 && t->id && t->pid == pid; n++) {
             u32 now = now_ms();
@@ -582,8 +590,10 @@ static void timer_fire(DWORD pid)
             UINT id = t->id;
             if (t->flags & TIME_PERIODIC)
                 t->due += t->delay;
-            else
+            else {
                 t->id = 0;
+                expired = 1;
+            }
             switch (t->flags & 0x30) {
             case TIME_CALLBACK_EVENT_SET:
             case TIME_CALLBACK_EVENT_PULSE: {
@@ -604,6 +614,7 @@ static void timer_fire(DWORD pid)
                 t->due = now_ms() + t->delay;
         }
     }
+    return expired;
 }
 
 /* ------------------------------------------------------- errors, misc */
