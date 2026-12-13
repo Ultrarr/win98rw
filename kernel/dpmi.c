@@ -515,18 +515,18 @@ static void client_bad_mem(struct regs *r, uptr lin, int write)
 
 /* Pushes an interrupt frame on the client stack and enters sel:off.
  * 0: the stack cannot take it, and the client got a page fault instead. */
-static int pm_push_int(struct regs *r, u32 sel, u32 off)
+static int pm_push_frame(struct regs *r, u32 sel, u32 off, int bits32)
 {
     uptr base = sel_base((u16)r->ss);
     int big = sel_big((u16)r->ss);
     u32 sp = big ? r->esp : LO16(r->esp);
-    u32 n = H->cl.bits32 ? 12 : 6, low = big ? sp - n : LO16(sp - n);
+    u32 n = bits32 ? 12 : 6, low = big ? sp - n : LO16(sp - n);
     if ((!big && low > 0x10000 - n) || !client_mem(base + low, n, 1)) {
         client_bad_mem(r, base + low, 1);
         return 0;
     }
     u32 fl = cur_flags(r);
-    if (H->cl.bits32) {
+    if (bits32) {
         sp -= 12;
         poke32(base + sp, r->eip);
         poke32(base + sp + 4, r->cs);
@@ -546,22 +546,36 @@ static int pm_push_int(struct regs *r, u32 sel, u32 off)
     return 1;
 }
 
+static int pm_push_int(struct regs *r, u32 sel, u32 off)
+{
+    return pm_push_frame(r, sel, off, H->cl.bits32);
+}
+
+/* An INT 2Fh hook in a Win16 driver executes IRET even though its
+ * enclosing DPMI client (W16HOST) is 32-bit. The host's INT 21h
+ * thunk has its own IRETD convention. */
+static int win16_mux(const struct regs *r, u32 vec)
+{
+    return vec == 0x2F && !DOSHOST && H->as_tab[H->cur_as].i21_sel &&
+           !sel_big((u16)r->ss) && !sel_big((u16)H->pmvec_sel[vec]);
+}
+
 /* IRET from the client stack (used after a default host vector stub).
  * hw: the vector is a hardware interrupt's, so the interrupted code gets
  * its own flags back from the frame; else the arithmetic flags are the
  * handler's result (CF of INT 21h and so on). */
-void pm_pop_iret(struct regs *r, int hw)
+static void pm_pop_frame(struct regs *r, int hw, int bits32)
 {
     uptr base = sel_base((u16)r->ss);
     int big = sel_big((u16)r->ss);
     u32 sp = big ? r->esp : LO16(r->esp);
     u32 keep = r->eflags & FLAG_MASK;
-    u32 n = H->cl.bits32 ? 12 : 6;
+    u32 n = bits32 ? 12 : 6;
     if ((!big && sp > 0x10000 - n) || !client_mem(base + sp, n, 0)) {
         client_bad_mem(r, base + sp, 0);
         return;
     }
-    if (H->cl.bits32) {
+    if (bits32) {
         r->eip = peek32(base + sp);
         r->cs = peek32(base + sp + 4) & 0xFFFF;
         r->eflags = peek32(base + sp + 8);
@@ -578,6 +592,11 @@ void pm_pop_iret(struct regs *r, int hw)
         keep = r->eflags & FLAG_MASK;
     r->eflags = pm_fl((r->eflags & ~FLAG_MASK) | keep | 2) & ~(EFL_VM | 0x4000u);
     r->esp = big ? sp : (r->esp & 0xFFFF0000u) | LO16(sp);
+}
+
+void pm_pop_iret(struct regs *r, int hw)
+{
+    pm_pop_frame(r, hw, H->cl.bits32);
 }
 
 /* Is vec where the client sees one of the 16 hardware interrupts? */
@@ -599,10 +618,12 @@ static int irq_vector(u32 vec)
  * handler chains down, divided by a register the BIOS had cleared. */
 static void done_stub(struct regs *r, const struct regs *v, struct ctx *c)
 {
-    int hw = irq_vector(r->eip / 4);
+    u32 vec = r->eip / 4;
+    int hw = irq_vector(vec);
     if (!hw)
         done_int(r, v, c);
-    pm_pop_iret(r, hw);
+    /* A Win16 hook may jump to the old vector with its frame intact. */
+    pm_pop_frame(r, hw, H->cl.bits32 && !win16_mux(r, vec));
 }
 
 /* the same through the default handler the client chained to */
@@ -3452,7 +3473,8 @@ int dpmi_trap(struct regs *r)
             return 1;
         }
         if (!is_default(vec)) {
-            pm_push_int(r, H->pmvec_sel[vec], H->pmvec_off[vec]);
+            int narrow = win16_mux(r, vec) && !sel_big((u16)r->cs);
+            pm_push_frame(r, H->pmvec_sel[vec], H->pmvec_off[vec], H->cl.bits32 && !narrow);
             return 1;
         }
         /* DPMI: in protected mode INT 21h AH=25h/35h set and get the
