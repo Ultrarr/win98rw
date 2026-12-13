@@ -610,9 +610,20 @@ EXPORT VOID WINAPI GetSystemInfo(LPSYSTEM_INFO si)
     si->lpMaximumApplicationAddress = (LPVOID)0x7FFFFFFF;
     si->dwActiveProcessorMask = 1;
     si->dwNumberOfProcessors = 1;
-    si->dwProcessorType = PROCESSOR_INTEL_PENTIUM;
     si->dwAllocationGranularity = 0x10000;
-    si->wProcessorLevel = 5;
+    /* The loader requires at least a 486. Some have no CPUID. */
+    u32 sig = k32_cpu_sig, family = sig ? (sig >> 8) & 15 : 4;
+    u32 model = (sig >> 4) & 15, step = sig & 15;
+    if (family == 6 || family == 15)
+        model |= (sig >> 12) & 0xF0;
+    if (family == 15)
+        family += (sig >> 20) & 255;
+    si->dwProcessorType = family == 4 ? PROCESSOR_INTEL_486 : PROCESSOR_INTEL_PENTIUM;
+    si->wProcessorLevel = (WORD)family;
+    if (family >= 5)
+        si->wProcessorRevision = (WORD)((model << 8) | step);
+    else if (sig && model <= 5)
+        si->wProcessorRevision = (WORD)(0xFFA0 + (model << 4) + step);
 }
 
 EXPORT int WINAPI lstrlenA(LPCSTR s) { return s ? (int)strlen(s) : 0; }
@@ -678,7 +689,16 @@ EXPORT BOOL WINAPI IsBadWritePtr(LPVOID p, UINT_PTR n)
 EXPORT BOOL WINAPI IsBadCodePtr(FARPROC p) { return !p; }
 EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n) { return !p && n; }
 
-EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f) { (void)f; return FALSE; }
+EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f)
+{
+    /* MMX shares the saved x87 state. FNSAVE does not preserve XMM. */
+    switch (f) {
+    case PF_COMPARE_EXCHANGE_DOUBLE: return !!(k32_cpu_features & (1u << 8));
+    case PF_MMX_INSTRUCTIONS_AVAILABLE: return !!(k32_cpu_features & (1u << 23));
+    case PF_RDTSC_INSTRUCTION_AVAILABLE: return !!(k32_cpu_features & (1u << 4));
+    default: return FALSE;
+    }
+}
 
 /* ---------------------------------------- the start of the API and of a program */
 

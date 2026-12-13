@@ -641,6 +641,15 @@ by name the calls Windows 98's `MSVCRT.DLL` has beyond the basics
 (finding files, `_dup`, drives, `_ecvt`, the extra math, `_spawnl` of
 itself, the wide calls, the C++ classes' vftables and `type_info`).
 
+Run `W32RUN W32TEST /CPU` in the test directory to see the x86 family
+and [Win32 processor features](BUILD.md#processor-information-at-run-time).
+The output includes the model and stepping for Pentium and later.
+Checks 123–125 compare GetSystemInfo and IsProcessorFeaturePresent to
+an independent CPUID query, with an EFLAGS.ID check first. The full
+W32TEST also runs these checks. On the same i486 build in QEMU,
+`-cpu 486` gave family 4 with CX8, MMX and TSC all clear. With
+`-cpu pentium3,mmx=off,tsc=off` family 6 had only CX8 set.
+
 `W32RUN GUITEST` is a windowed program through our `USER32.DLL` and
 `GDI32.DLL`. The screen switches to 640x480 graphics and the program runs
 its checks (windows, drawing with pixel checks, mapping modes, curves and

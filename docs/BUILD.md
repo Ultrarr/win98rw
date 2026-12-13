@@ -16,6 +16,25 @@ for it.
 `make CPU=p2 bench` test and measure one build; the scripts take the same
 `CPU=` (and `B=` for another build folder, see `scripts/cpu.sh`).
 
+### Processor information at run time
+
+The build sets a minimum CPU. On each boot W98RW.COM checks EFLAGS.ID
+before using CPUID and passes the signature and feature bits from leaf 1
+to the kernel. KERNEL32 receives them once with the scheduler hint page
+(vendor API 31Ch). Checking them from a program costs no further kernel
+calls. On a 486 without CPUID the family is 4 and the revision is unknown.
+
+- [GetSystemInfo](https://learn.microsoft.com/en-us/windows/win32/api/sysinfoapi/ns-sysinfoapi-system_info)
+  reports the x86 family in wProcessorLevel and the model and stepping in
+  wProcessorRevision on Pentium and later. The old dwProcessorType uses
+  PROCESSOR_INTEL_486 or PROCESSOR_INTEL_PENTIUM.
+- [IsProcessorFeaturePresent](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-isprocessorfeaturepresent)
+  reports CMPXCHG8B, MMX and RDTSC individually. The scheduler saves
+  x87 and MMX state with FNSAVE. It does not save XMM registers, so
+  the API leaves SSE disabled even on a Pentium III.
+- For [DDRAW.VXD](cleanroom/vxd-services.md) the kernel checks variable
+  MTRRs and their write-combining capability independently.
+
 ## Optional device modules
 
 The standard system image includes the following win98rw DLLs under
