@@ -136,6 +136,13 @@ $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# Same desktop test on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/DISPCHK.EXE: tools/dispchk/dispchk.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # DISKBG.EXE: what a program keeps of the CPU while the cache goes to the
 # disk, and the disk's read speed (docs/BENCH.md, "The disk by interrupt")
 $(B)/DISKBG.EXE: tools/diskbg/diskbg.c
@@ -1251,6 +1258,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
+images: $(B)/DISPCHK.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF

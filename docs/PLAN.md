@@ -521,8 +521,10 @@ Next display work on emulators, in order:
 2. [Windows 98 SE and BASE](TESTING.md#ati-rage-pro-on-86box) install on
    Rage Pro AGP and PCI. With explicit display PnP, BASE returns valid
    selectors on both cards, Rage XL and LT Pro. Trace why InquireInfo
-   and EnableDevice still return zero. Resolve the Windows 98 SE fault
-   during EnableDevice. [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
+   and EnableDevice still return zero. Trace the Win16 call at DF:06AAh
+   with ATIR3HAL.DLL loaded. [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
+   on the PCI profile, including ATIR3 with Linear = 0.
+   [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
    installs on QEMU RV100 and passes InquireInfo. Identify vector 2Eh
    on the Windows 98 SE and EXTRA paths before enabling display PnP by
    default. Check mini-VDD registration and EnableDevice at 8 and 16 bpp.
