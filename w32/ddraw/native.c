@@ -177,16 +177,16 @@ static DWORD PASCAL n_GetScanLine(LPDDHAL_GETSCANLINEDATA d)
     return hel.cb.GetScanLine(d);
 }
 
-/* Mode changes go through the HEL (VBE): the driver's state no longer
- * matches the screen, so the HAL is off until the desktop's mode is back
- * (our choice, until GDI32 changes modes through the driver itself) */
+/* GDI may restore the Win16 desktop on an explicit mode request too.
+ * Never pass a VBE surface to a suspended driver. */
 static DWORD PASCAL n_SetMode(LPDDHAL_SETMODEDATA d)
 {
     DWORD r = ((LPDDHAL_SETMODE)hel.cb.SetMode)(d);
-    if (d->dwModeIndex != HEL_MODE_DESKTOP && SUCCEEDED(d->ddRVal))
+    if (SUCCEEDED(d->ddRVal)) {
         active = 0;
-    else if (d->dwModeIndex == HEL_MODE_DESKTOP)
-        native_resume();
+        if (disp.flags & W98RW_DISP_DRIVER)
+            native_resume();
+    }
     return r;
 }
 
@@ -247,7 +247,7 @@ static int take_vmi(void)
 
 void native_resume(void)
 {
-    if (native.name && take_vmi())
+    if (native.name && hal.vmiData.lDisplayPitch == disp.pitch && take_vmi())
         active = 1;
 }
 

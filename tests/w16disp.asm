@@ -82,6 +82,12 @@ enttab: db      5, 0FFh
         db      1, 0FFh
         db      3, 0CDh, 3Fh, 1
         dw      exttextout
+%ifdef RECT_HEAP
+        db      16, 0                   ; skip ordinals 15 through 30
+        db      1, 0FFh
+        db      3, 0CDh, 3Fh, 1
+        dw      reenable
+%endif
         db      0
 enttab_end:
 
@@ -118,6 +124,11 @@ fix_colorinfo equ $ - 4
 disable:
         jmp     0:0FFFFh
 fix_disable equ $ - 4
+%ifdef RECT_HEAP
+reenable:
+        mov     ax, 1                   ; the memory screen is unchanged
+        retf    8
+%endif
 realize:
         jmp     0:0FFFFh
 fix_realize equ $ - 4

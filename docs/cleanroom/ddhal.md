@@ -228,9 +228,13 @@ the system folder) and its entry point with dwContext,
 - **Caps** programs see: the HEL's, with the driver's `dwCaps`,
   `dwCaps2`, `dwCKeyCaps` and `dwFXCaps` added; `dwVidMemTotal` counts
   the card's memory as the HEL does (screen and heap).
-- **Mode changes** go through the HEL (VESA). The driver's state then no
-  longer matches the screen, so the HAL is off until the desktop's mode
-  is back (our choice until GDI32 changes modes through the driver).
+- **Mode changes.** GDI32 can lend the screen to banked or linear VBE
+  at 8 or 16 bpp while a hosted driver is suspended. The HAL is off
+  then. When DirectDraw explicitly requests the original desktop mode,
+  GDI32 calls ReEnable and checks the PDEVICE geometry, depth, masks
+  and pitch. DDRAW checks the driver ownership flag and the HAL's
+  original primary address, dimensions and pitch before using its
+  heap and callbacks again. This also works before RestoreDisplayMode.
 - CI: the hand-made `W16DISP.DRV` (`tests/w16disp.asm`) is GDI32's
   screen, 640x480x8 in memory with 512 KiB of "video memory" after it,
   and `W16THAL.DLL` its 32-bit half, which fills and copies 8-bit
@@ -239,6 +243,8 @@ the system folder) and its entry point with dwContext,
   by 800-row rectangular heap with OFFSCREENPLAIN allowed on the
   second pass. Both runs check nonblocking and waiting locks, pitch,
   copies, fills and the free count after releasing all surfaces.
+  W16RECT.DRV also exports ReEnable, so HALTEST can exercise a
+  round trip through a 16-bit VBE mode and back to the 8-bit driver.
 
 ## 8. Heap manager (exported by DDRAW.DLL)
 

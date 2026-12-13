@@ -556,10 +556,12 @@ EXPORT BOOL WINAPI W98RW_GdiDeath(BOOL dead)
 /* the display start, offset bytes into the frame buffer (page flipping) */
 EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
 {
-    if (!dd_owned || !cur_mode || (cur_mode->flags & (W98RW_MODE_13H | W98RW_MODE_X | W98RW_MODE_BANK)) || !can_pan)
+    if (!dd_owned || !cur_mode || !(cur.flags & W98RW_DISP_PAN) || !can_pan)
+        return FALSE;
+    if (offset > cur.vram_size || (DWORD)(cur.pitch * cur.h) > cur.vram_size - offset)
         return FALSE;
     if (accel_set_start(offset))
-        return TRUE;
+        goto shown;
     u32 bpp = (cur_mode->bpp + 7) / 8;
     struct rm r = { 0 };
     r.eax = 0x4F07; r.ebx = 0;
@@ -572,6 +574,13 @@ EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
         return FALSE;
     }
     can_pan = 1;
+shown:
+    /* cur.fb stays at page zero for DirectDraw. A screen DC sees the
+     * page just displayed, including when the chip did the flip. */
+    if (dd_follow && screen.bits != cur.fb + offset) {
+        cursor_hide();
+        screen.bits = cur.fb + offset;
+    }
     return TRUE;
 }
 

@@ -1372,6 +1372,55 @@ static void t_vram_speed(IDirectDraw *dd, int hal)
     IDirectDrawSurface_Release(a);
 }
 
+/* Borrow the display for a movie at the other depth and request the
+ * original mode again, without releasing exclusive access in between. */
+static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
+{
+    BOOL (WINAPI *info)(struct w98rw_disp *) =
+        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
+    struct w98rw_disp desk, mode;
+    CHECK(info && info(&desk) && (desk.flags & W98RW_DISP_DRIVER) && desk.w == 640 && desk.h == 480 &&
+          (desk.bpp == 8 || desk.bpp == 16) && calls && calls() != (DWORD)-1, "expected a 640x480 driver desktop");
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);
+    DWORD other = desk.bpp == 8 ? 16 : 8;
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, other), DD_OK);
+    CHECK(info(&mode) && mode.bpp == (int)other && !(mode.flags & W98RW_DISP_DRIVER) &&
+          calls() == (DWORD)-1, "HAL still active on VBE");
+    if (other == 16 && (mode.flags & W98RW_DISP_PAN) && mode.vram_size >= 2u * mode.pitch * mode.h) {
+        IDirectDrawSurface *front = mk_primary(dd, 1), *back = NULL;
+        DDSCAPS caps = { DDSCAPS_BACKBUFFER };
+        HR(IDirectDrawSurface_GetAttachedSurface(front, &caps, &back), DD_OK);
+        fill(front, NULL, 0);
+        fill(back, NULL, 0x1F);
+        HR(IDirectDrawSurface_Flip(front, NULL, DDFLIP_WAIT), DD_OK);
+        HDC dc = GetDC(NULL);
+        COLORREF color = GetPixel(dc, 20, 20);
+        ReleaseDC(NULL, dc);
+        CHECK(GetBValue(color) >= 248 && !(color & 0xFFFF), "GDI pixel after flip: %lx", color);
+        HR(IDirectDraw_FlipToGDISurface(dd), DD_OK);
+        IDirectDrawSurface_Release(back);
+        IDirectDrawSurface_Release(front);
+    }
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, desk.bpp), DD_OK);
+    CHECK(info(&mode) && (mode.flags & W98RW_DISP_DRIVER) && mode.fb == desk.fb &&
+          mode.bpp == desk.bpp && mode.pitch == desk.pitch && calls() != (DWORD)-1,
+          "driver after mode change: flags %lx, fb %lx, initial %lx", mode.flags, (DWORD)mode.fb, (DWORD)desk.fb);
+    IDirectDrawSurface *primary = mk_primary(dd, 0);
+    LONG pitch;
+    BYTE *fb = lock(primary, &pitch);
+    unlock(primary);
+    CHECK(fb == desk.fb && pitch == desk.pitch, "primary after mode change");
+    IDirectDrawSurface_Release(primary);
+    IDirectDrawSurface *tile = mk_surface(dd, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    DWORD before = calls();
+    fill(tile, NULL, 0x25);
+    CHECK(calls() > before && px(tile, 63, 31, desk.bpp / 8) == 0x25, "HAL fill after mode change");
+    IDirectDrawSurface_Release(tile);
+    HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    note("device mode return %d -> %d -> %d, primary %lx: PASS", desk.bpp, (int)other, desk.bpp, (DWORD)fb);
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -1379,6 +1428,11 @@ static void t_hal(IDirectDraw *dd)
     halcounts_fn counts = th ? (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Counts") : NULL;
     int on = ddcalls && ddcalls() != (DWORD)-1;
     hal_seen = on;
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (p[0] == '/' && (p[1] | 32) == 'm' && (!p[2] || p[2] == ' ')) {
+            t_hal_return(dd, ddcalls);
+            return;
+        }
     if (!counts) {                      /* another driver (by hand) */
         HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
         note("device display driver HAL %s", on ? "active" : "inactive");
@@ -1478,8 +1532,10 @@ static void t_hal(IDirectDraw *dd)
     IDirectDrawSurface_Release(a);
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
     CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
-    if (rect_heap)
+    if (rect_heap) {
+        t_hal_return(dd, ddcalls);
         note("rectangular heap: PASS");
+    }
 }
 
 #endif

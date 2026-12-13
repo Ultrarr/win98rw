@@ -581,6 +581,27 @@ frame buffer base, one 8-bit page into linear VBE. The two runs
 therefore measure the same presentation path. They cannot establish
 a speedup from the S3 HAL. A Windows 98 OS run remains separate.
 
+After adding ReEnable for linear VBE we repeated the pair with
+`W98RW_VIDEO=640x480x8` before loading the kernel and S3.VXD, then
+`W98RW_VIDEO=640x480x16` before W32RUN. Only the driver run set
+`W98RW_DISPLAY`. This gives S3MM.DRV an 8-bit desktop to return to.
+The VBE desktop takes the later setting and starts at 16 bpp.
+Both menus were RGB565 and both races ran at 640×480×8, pitch 640.
+
+| Window | Linear VBE | S3MM.DRV after ReEnable |
+|---|---:|---:|
+| +12 s | 918 / 59.573 s = 15.410/s | 918 / 59.728 s = 15.370/s |
+| +80 s | 954 / 59.932 s = 15.918/s | 954 / 59.940 s = 15.916/s |
+
+On the S3 boot the flags changed from 10h to 0Bh in the menu and
+1Ah in the race. The primary Lock address matched the original
+desktop frame buffer. On the VBE boot the flags were 00h, 00h and
+0Bh, and Lock was again one page above the base. The counts matched
+in both windows, with no Blts, Flips or errors. In this single pair
+the rates differed by less than 0.3%. Returning to the driver's
+primary showed no measurable advantage over direct writes to linear
+VBE. The counts are primary Unlocks, not distinct frames.
+
 In a separate [HALTEST](TESTING.md#s3-trio64v2dx-on-86box) on this
 control the Windows 98 SE driver handled offscreen operations through
 its HAL. DDRAW allocated two 256×256 surfaces from complete rows of the

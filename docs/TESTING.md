@@ -1056,8 +1056,20 @@ The test locks the primary at the desktop depth and checks offscreen
 fills and copies. It does not change modes. See the
 [86Box measurements](BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx).
 
+For the depth change test use `HALTEST /M /T` in place of `HALTEST /T`.
+Start once at 8 bpp and once at 16 bpp. The program requests the other
+depth and returns to the original one without leaving exclusive mode.
+It checks that the HAL is off during VBE, then checks the original
+primary address and pitch, the HAL call count and a pixel in a new
+offscreen surface. In a 16-bit VBE mode with room for page flipping
+it also checks GetPixel on the newly displayed page after Flip.
+Both directions passed on the S3 control with
+the Windows 98 SE driver. This exercises ReEnable at the starting
+depth. The intermediate mode still comes from VBE.
+
 To check ownership in [NFS II SE](BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx),
-boot with the same mode and S3.VXD. Set W98RW_DISPLAY=C:\DRV\S3MM.DRV
+boot with S3.VXD and W98RW_VIDEO=640x480x8 for the race depth.
+Set W98RW_VIDEO=640x480x16 and W98RW_DISPLAY=C:\DRV\S3MM.DRV
 before starting the shell. Check W98RW_DISP_DRIVER in W98RW_DispInfo
 on the desktop, in the menu and again after entering the race.
 
