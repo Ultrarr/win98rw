@@ -883,15 +883,21 @@ void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid)
     if (!fpu_present)
         return;
     if (fpu_owner == v) {
-        __asm__ volatile("clts\n fnsave %0" : "=m"(v->fpu));
-        v->fpu_valid = 1;
+        /* The live state goes straight to the outgoing thread. */
+        __asm__ volatile("clts\n fnsave %0" : "=m"(*(u8 (*)[sizeof v->fpu])save));
+        *save_valid = 1;
         fpu_owner = NULL;
+        write_cr0(read_cr0() | 8);
+    } else {
+        /* TS is already set. A thread that never used the FPU has
+         * no image to copy: vm_nm starts it with FNINIT. */
+        *save_valid = v->fpu_valid;
+        if (v->fpu_valid)
+            __builtin_memcpy(save, v->fpu, sizeof v->fpu);
     }
-    memcpy(save, v->fpu, sizeof v->fpu);
-    *save_valid = v->fpu_valid;
-    memcpy(v->fpu, load, sizeof v->fpu);
+    if (load_valid)
+        __builtin_memcpy(v->fpu, load, sizeof v->fpu);
     v->fpu_valid = load_valid;
-    write_cr0(read_cr0() | 8);
 }
 
 /* ------------------------------------------------- screen focus (VDD) */

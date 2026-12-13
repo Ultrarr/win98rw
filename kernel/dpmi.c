@@ -1046,21 +1046,25 @@ void ct_reset(void)
 /* r (the frame we return to) becomes thread n's context. The quantum
  * goes on: for a thread that hands the CPU to the one it waits for (31Ah,
  * 31Bh), which works on its behalf. */
-static void ct_handoff(struct regs *r, u32 n)
+static struct ct *ct_handoff(struct regs *r, u32 n)
 {
     struct ct *o = &H->cts[H->ct_cur], *t = &H->cts[n];
-    o->regs = *r;
+    /* These switches are between protected-mode clients. The four
+     * V86 segment registers are not part of their interrupt frame. */
+    const u32 bytes = __builtin_offsetof(struct regs, v86_es);
+    __builtin_memcpy(&o->regs, r, bytes);
     vm_fpu_switch(o->fpu, &o->fpu_valid, t->fpu, t->fpu_valid);
     as_switch(t->as);
-    *r = t->regs;
+    __builtin_memcpy(r, &t->regs, bytes);
     H->ct_cur = n;
+    return t;
 }
 
 /* the same, and thread n gets a quantum of its own */
 static void ct_switch(struct regs *r, u32 n)
 {
-    ct_handoff(r, n);
-    H->ct_since = H->cts[n].ran_ms = vtd_ms_seen();
+    struct ct *t = ct_handoff(r, n);
+    H->ct_since = t->ran_ms = vtd_ms_seen();
 }
 
 /* A thread waiting for messages (318h) does not run until it is woken
@@ -1194,21 +1198,30 @@ static int ct_next_wait(u32 now)
     return best ? (int)(best - base) : -1;
 }
 
+static void ct_wake(struct dpmi_host *h, u32 i)
+{
+    struct ct *t = &h->cts[i];
+    if (t->state == CT_WAIT) {
+        t->state = CT_RUN;
+        t->woke = 0;
+        if (i != h->ct_cur)
+            t->regs.eax = 0;
+    }
+}
+
+static void ct_wake_all(struct dpmi_host *h)
+{
+    for (u32 i = 0; i < h->ct_top; i++)
+        ct_wake(h, i);
+}
+
 /* Every waiting thread of the Win32 programs (host0) runs again, as 319h
  * with -1: for an event set from ring 0 (VWIN32), which KERNEL32's
  * blocked waits do not hear of otherwise. */
 void dpmi_wake_all(void)
 {
-    struct dpmi_host *h = &host0;
-    if (!h->active)
-        return;
-    for (u32 i = 0; i < h->ct_top; i++)
-        if (h->cts[i].state == CT_WAIT) {
-            h->cts[i].state = CT_RUN;
-            h->cts[i].woke = 0;
-            if (i != h->ct_cur)
-                h->cts[i].regs.eax = 0;
-        }
+    if (host0.active)
+        ct_wake_all(&host0);
 }
 
 /* kio.c: the running thread waits for the disk (a background read, gen
@@ -1366,12 +1379,12 @@ void dpmi_preempt(struct regs *r, u32 now)
          * whose wait just ended (its time came), as Windows lets a timer
          * thread in at once (WINMM's timer thread, ticking a game's clock
          * at 100 Hz, behind a main thread that computes) */
-        u32 cp = H->cts[H->ct_cur].prio;
-        for (u32 j = 0; j < H->ct_top; j++)
-            if (H->cts[j].prio > cp &&
-                (H->cts[j].state == CT_WAIT || H->cts[j].state == CT_IOWAIT) &&
-                ct_ready(&H->cts[j], &now)) {
-                ct_switch(r, j);
+        struct ct *base = H->cts, *end = base + H->ct_top;
+        u32 cp = base[H->ct_cur].prio;
+        for (struct ct *t = base; t < end; t++)
+            if (t->prio > cp && (t->state == CT_WAIT || t->state == CT_IOWAIT) &&
+                ct_ready(t, &now)) {
+                ct_switch(r, (u32)(t - base));
                 return;
             }
         return;
@@ -1565,7 +1578,6 @@ static void as_vendor_call(struct regs *r)
         if (H->exc_spare_ct == (int)H->ct_cur)
             H->exc_spare_ct = -1;
         H->cts[H->ct_cur].state = CT_FREE;
-        H->cts[H->ct_cur].regs = *r;          /* ct_switch saves it; nobody loads it */
         ct_switch(r, (u32)n);
         return;
     }
@@ -1670,13 +1682,10 @@ static void as_vendor_call(struct regs *r)
         }
         return;
     case 0x319:                     /* wake thread EBX, or every waiting one (-1) */
-        for (u32 i = 0; i < H->ct_top; i++)
-            if ((a == 0xFFFFFFFFu || a == i) && H->cts[i].state == CT_WAIT) {
-                H->cts[i].state = CT_RUN;
-                H->cts[i].woke = 0;
-                if (i != H->ct_cur)
-                    H->cts[i].regs.eax = 0;
-            }
+        if (a == 0xFFFFFFFFu)
+            ct_wake_all(H);
+        else if (a < H->ct_top)
+            ct_wake(H, a);
         r->eax = 0;
         return;
     case 0x313:
