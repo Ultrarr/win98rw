@@ -396,9 +396,10 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     return h;
 }
 
-__attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
+/* The public entry knows whether its caller may be switched out. Keep
+ * that decision across wrappers such as _lread and CopyFileA. */
+static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait)
 {
-    (void)ov;
     int c = con_obj(h);
     if (c >= 0)
         return con_read_file(c, buf, n, got);
@@ -415,7 +416,6 @@ __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWOR
     }
     DWORD done = 0;
     if (o->code == KIO) {
-        u32 wait = K32_WAITS();
         while (done < n) {
             if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
                 return FALSE;       /* closed meanwhile */
@@ -450,6 +450,12 @@ __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWOR
             break;
     }
     return TRUE;
+}
+
+__attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
+{
+    (void)ov;
+    return read_file(h, buf, n, got, K32_WAITS());
 }
 
 EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
@@ -714,16 +720,19 @@ EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, c
     return TRUE;
 }
 
-EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
+__attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
 {
-    HANDLE s = CreateFileA(from, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    u32 wait = K32_WAITS();
+    HANDLE s = create_file(from, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, 0, wait);
     if (s == INVALID_HANDLE_VALUE)
         return FALSE;
     DWORD attr = GetFileAttributesA(from);
-    HANDLE d = CreateFileA(to, GENERIC_WRITE, 0, NULL, fail_if_exists ? CREATE_NEW : CREATE_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
+    HANDLE d = create_file(to, GENERIC_WRITE, 0, fail_if_exists ? CREATE_NEW : CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, wait);
     if (d == INVALID_HANDLE_VALUE) {
+        DWORD e = GetLastError();
         CloseHandle(s);
+        SETERR(e);
         return FALSE;
     }
     /* 256 KiB at a time: a transfer that big goes between this buffer and
@@ -732,20 +741,33 @@ EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, BOOL fail_if_exists)
     u8 *buf = alloc(bs);
     if (!buf)
         buf = alloc(bs = 32768);
-    BOOL ok = buf != NULL;
+    DWORD error = buf ? 0 : ERROR_NOT_ENOUGH_MEMORY;
     DWORD got, put;
-    while (ok && ReadFile(s, buf, bs, &got, NULL) && got) {
-        if (!WriteFile(d, buf, got, &put, NULL) || put != got)
-            ok = FALSE;
+    while (!error) {
+        if (!read_file(s, buf, bs, &got, wait)) {
+            error = GetLastError();
+            if (!error)
+                error = ERROR_READ_FAULT;
+            break;
+        }
+        if (!got)
+            break;
+        if (!WriteFile(d, buf, got, &put, NULL)) {
+            error = GetLastError();
+            if (!error)
+                error = ERROR_WRITE_FAULT;
+        } else if (put != got)
+            error = ERROR_DISK_FULL;
     }
     release(buf);
     FILETIME ft;
-    if (ok && GetFileTime(s, NULL, NULL, &ft))
+    if (!error && GetFileTime(s, NULL, NULL, &ft))
         SetFileTime(d, NULL, NULL, &ft);
     CloseHandle(s);
     CloseHandle(d);
-    if (!ok) {
+    if (error) {
         DeleteFileA(to);
+        SETERR(error);
         return FALSE;
     }
     if (attr != INVALID_FILE_ATTRIBUTES)
@@ -774,9 +796,9 @@ static DWORD of_share(UINT mode)
     return FILE_SHARE_READ | FILE_SHARE_WRITE;
 }
 
-EXPORT HFILE WINAPI _lopen(LPCSTR name, int mode)
+__attribute__((noinline)) EXPORT HFILE WINAPI _lopen(LPCSTR name, int mode)
 {
-    HANDLE h = CreateFileA(name, of_access((UINT)mode), of_share((UINT)mode), NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = create_file(name, of_access((UINT)mode), of_share((UINT)mode), OPEN_EXISTING, 0, K32_WAITS());
     return h == INVALID_HANDLE_VALUE ? HFILE_ERROR : (HFILE)(UINT_PTR)h;
 }
 
@@ -793,13 +815,21 @@ EXPORT LONG WINAPI _llseek(HFILE h, LONG off, int origin)
     return r == INVALID_SET_FILE_POINTER ? HFILE_ERROR : (LONG)r;
 }
 
-EXPORT long WINAPI _hread(HFILE h, LPVOID buf, long n)
+static long legacy_read(HFILE h, LPVOID buf, DWORD n, u32 wait)
 {
     DWORD got;
-    return ReadFile((HANDLE)(UINT_PTR)h, buf, (DWORD)n, &got, NULL) ? (long)got : HFILE_ERROR;
+    return read_file((HANDLE)(UINT_PTR)h, buf, n, &got, wait) ? (long)got : HFILE_ERROR;
 }
 
-EXPORT UINT WINAPI _lread(HFILE h, LPVOID buf, UINT n) { return (UINT)_hread(h, buf, (long)n); }
+__attribute__((noinline)) EXPORT long WINAPI _hread(HFILE h, LPVOID buf, long n)
+{
+    return legacy_read(h, buf, (DWORD)n, K32_WAITS());
+}
+
+__attribute__((noinline)) EXPORT UINT WINAPI _lread(HFILE h, LPVOID buf, UINT n)
+{
+    return (UINT)legacy_read(h, buf, n, K32_WAITS());
+}
 
 EXPORT long WINAPI _hwrite(HFILE h, LPCCH buf, long n)
 {

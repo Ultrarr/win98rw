@@ -9,7 +9,7 @@
  *   FLUSH FlushFileBuffers once that is over
  *   READ  the time to read a 4 MiB file in 256 KiB calls (past the cache)
  *   RDBG  another thread reads a 2 MiB file nobody read before, in calls of
- *         4, 64 or 256 KiB, while this one spins: the CPU it keeps meanwhile
+ *         4, 64 or 256 KiB, or copies it, while this one spins: the CPU it keeps meanwhile
  *         in % of BASE, and the longest a time-critical thread that sleeps
  *         10 ms at a time (as a sound thread does) waited past its time
  *
@@ -78,19 +78,55 @@ static int make_file(const char *name, unsigned long bytes, unsigned long chunk,
 
 static volatile LONG rd_over;
 static unsigned long rd_ms, rd_bytes, tick_n, tick_late;
+enum read_api { READ, LREAD, HREAD, COPY };
+static const struct workload {
+    const char *name, *api;
+    unsigned long chunk;
+    enum read_api kind;
+} work[] = {
+    { "C:\\DISKBG.R0", "ReadFile", 4096, READ },
+    { "C:\\DISKBG.R1", "ReadFile", 65536, READ },
+    { "C:\\DISKBG.R4", "ReadFile", 262144, READ },
+    { "C:\\DISKBG.RL", "_lread", 4096, LREAD },
+    { "C:\\DISKBG.RH", "_hread", 65536, HREAD },
+    { "C:\\DISKBG.RC", "CopyFileA", 0, COPY }
+};
+#define COPY_TO "C:\\DISKBG.CPY"
 
 static DWORD WINAPI reader(LPVOID arg)
 {
-    unsigned long chunk = (unsigned long)arg, got = 0;
-    char name[] = "C:\\DISKBG.R?";
-    name[11] = (char)('0' + chunk / 65536 % 10);
+    const struct workload *w = arg;
+    unsigned long got = 0;
     unsigned long long t0 = tsc();
-    HANDLE h = CreateFileA(name, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     static char rbuf[256 * 1024];
-    DWORD n;
-    while (h != INVALID_HANDLE_VALUE && ReadFile(h, rbuf, chunk, &n, NULL) && n)
-        got += n;
-    CloseHandle(h);
+    if (w->kind == COPY) {
+        if (CopyFileA(w->name, COPY_TO, FALSE)) {
+            HANDLE h = CreateFileA(COPY_TO, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                got = GetFileSize(h, NULL);
+                CloseHandle(h);
+            }
+        }
+    } else if (w->kind == READ) {
+        HANDLE h = CreateFileA(w->name, GENERIC_READ, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD n;
+            while (ReadFile(h, rbuf, w->chunk, &n, NULL) && n)
+                got += n;
+            CloseHandle(h);
+        }
+    } else {
+        HFILE h = _lopen(w->name, OF_READ);
+        if (h != HFILE_ERROR) {
+            for (;;) {
+                long n = w->kind == LREAD ? (long)_lread(h, rbuf, w->chunk) : _hread(h, rbuf, w->chunk);
+                if (n <= 0)
+                    break;
+                got += n;
+            }
+            _lclose(h);
+        }
+    }
     rd_ms = ms_since(t0);
     rd_bytes = got;
     rd_over = 1;
@@ -112,14 +148,14 @@ static DWORD WINAPI ticker(LPVOID arg)
     return 0;
 }
 
-static void rdbg(unsigned long chunk, unsigned long base)
+static void rdbg(const struct workload *w, unsigned long base)
 {
     char line[160];
     rd_over = 0;
     tick_n = tick_late = 0;
     HANDLE t = CreateThread(NULL, 0, ticker, NULL, 0, NULL);
     SetThreadPriority(t, THREAD_PRIORITY_TIME_CRITICAL);
-    HANDLE r = CreateThread(NULL, 0, reader, (LPVOID)chunk, 0, NULL);
+    HANDLE r = CreateThread(NULL, 0, reader, (LPVOID)w, 0, NULL);
     unsigned long long t0 = tsc();
     unsigned long rounds = 0;
     while (!rd_over)
@@ -129,9 +165,13 @@ static void rdbg(unsigned long chunk, unsigned long base)
     WaitForSingleObject(t, 5000);
     CloseHandle(r);
     CloseHandle(t);
-    wsprintfA(line, "DISKBG RDBG chunk=%lu bytes=%lu ms=%lu cpu_pct=%lu tick_late_max_ms=%lu ticks=%lu\r\n",
-              chunk, rd_bytes, rd_ms, base && ms ? rounds * 100 / (base * ms / 100) : 0, tick_late, tick_n);
+    wsprintfA(line, "DISKBG RDBG chunk=%lu bytes=%lu ms=%lu cpu_pct=%lu tick_late_max_ms=%lu ticks=%lu api=%s\r\n",
+              w->chunk, rd_bytes, rd_ms, base && ms ? rounds * 100 / (base * ms / 100) : 0, tick_late, tick_n, w->api);
     emit(line);
+    if (rd_bytes != (2u << 20)) {
+        emit("DISKBG FAIL short transfer\r\n");
+        ExitProcess(1);
+    }
 }
 
 void __stdcall start(void)
@@ -148,10 +188,10 @@ void __stdcall start(void)
         ;
     tpm = (tsc() - c0) / (GetTickCount() - t);
     /* a file to read later, written out now */
-    if (make_file("C:\\DISKBG.RD", 4u << 20, 256 * 1024, 1) ||
-        make_file("C:\\DISKBG.R0", 2u << 20, 256 * 1024, 1) ||
-        make_file("C:\\DISKBG.R1", 2u << 20, 256 * 1024, 1) ||
-        make_file("C:\\DISKBG.R4", 2u << 20, 256 * 1024, 1)) {
+    int failed = make_file("C:\\DISKBG.RD", 4u << 20, 256 * 1024, 1);
+    for (unsigned i = 0; !failed && i < ARRAYSIZE(work); i++)
+        failed = make_file(work[i].name, 2u << 20, 256 * 1024, 1);
+    if (failed) {
         emit("DISKBG FAIL create\r\n");
         ExitProcess(1);
     }
@@ -199,14 +239,13 @@ void __stdcall start(void)
     unsigned long ms = ms_since(t0);
     wsprintfA(line, "DISKBG READ bytes=%lu ms=%lu kb_per_s=%lu\r\n", got, ms, ms ? got / ms * 1000 / 1024 : 0);
     emit(line);
-    rdbg(4096, base);
-    rdbg(65536, base);
-    rdbg(262144, base);
+    for (unsigned i = 0; i < ARRAYSIZE(work); i++)
+        rdbg(&work[i], base);
     DeleteFileA("C:\\DISKBG.WR");
     DeleteFileA("C:\\DISKBG.RD");
-    DeleteFileA("C:\\DISKBG.R0");
-    DeleteFileA("C:\\DISKBG.R1");
-    DeleteFileA("C:\\DISKBG.R4");
+    for (unsigned i = 0; i < ARRAYSIZE(work); i++)
+        DeleteFileA(work[i].name);
+    DeleteFileA(COPY_TO);
     emit("DISKBG done\r\n");
     if (out != INVALID_HANDLE_VALUE)
         CloseHandle(out);

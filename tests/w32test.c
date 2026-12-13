@@ -1239,6 +1239,14 @@ void __stdcall start(void)
     if (fh == INVALID_HANDLE_VALUE || fd.nFileSizeLow != 14)
         fail(11, "FindFirstFile");
     FindClose(fh);
+    if (!CopyFileA("W32TEST.TMP", "W32COPY.TMP", TRUE) ||
+        CopyFileA("W32TEST.TMP", "W32COPY.TMP", TRUE) || GetLastError() != ERROR_FILE_EXISTS)
+        fail(121, "copy and refuse to replace");
+    HFILE copy = _lopen("W32COPY.TMP", OF_READ);
+    if (copy == HFILE_ERROR || _lread(copy, rb, 7) != 7 || _hread(copy, rb + 7, 9) != 7 ||
+        _lread(copy, rb, 1) != 0 || rb[0] != 'h' || rb[7] != 'w' || rb[13] != 'w' ||
+        _lclose(copy) || !DeleteFileA("W32COPY.TMP"))
+        fail(122, "legacy reads of copied file");
     if (!DeleteFileA("W32TEST.TMP") || GetFileAttributesA("W32TEST.TMP") != INVALID_FILE_ATTRIBUTES)
         fail(12, "DeleteFile");
     delete_on_close_test();

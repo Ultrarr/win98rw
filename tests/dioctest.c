@@ -146,6 +146,12 @@ void __stdcall start(void)
           "still loaded after the close: opens %lu, closes %lu", c.opens, c.closes);
     CHECK(CloseHandle(b), "close");
 
+    /* The device opens but cannot be read. A failed copy must report
+     * the read error and remove the incomplete destination. */
+    CHECK(!CopyFileA("\\\\.\\DIOCTEST", "DIOCCPY.TMP", TRUE) && GetLastError() == ERROR_INVALID_FUNCTION,
+          "CopyFile reports the read error");
+    CHECK(GetFileAttributesA("DIOCCPY.TMP") == INVALID_FILE_ATTRIBUTES, "no partial copy");
+
     note("PASS");
     ExitProcess(0);
 }
