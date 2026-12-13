@@ -1330,21 +1330,42 @@ static void t_vram_speed(IDirectDraw *dd, int hal)
     IDirectDrawSurface *a = mk_surface(dd, 256, 256, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *b = mk_surface(dd, 256, 256, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     const int ms = test_mode ? 300 : 1000;
-    fill(a, NULL, 1);
+    LONG pitch;
+    lock(b, &pitch);
+    unlock(b);
+    DDSURFACEDESC desc = { 0 };
+    desc.dwSize = sizeof desc;
+    HR(IDirectDrawSurface_GetSurfaceDesc(b, &desc), DD_OK);
+    int bytes = (int)(desc.ddpfPixelFormat.dwRGBBitCount + 7) / 8;
+    CHECK(pitch == desc.lPitch && pitch >= bytes * 256, "video pitch %d", (int)pitch);
+    note("device video surface pitch %d, %d bytes/pixel", (int)pitch, bytes);
+    fill(a, NULL, 0x25);
+    CHECK(px(a, 0, 0, bytes) == 0x25 && px(a, 255, 255, bytes) == 0x25,
+          "first and last pixel of the video fill");
+    fill(b, NULL, 0x19);
+    HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(b, 0, 0, bytes) == 0x25 && px(b, 255, 255, bytes) == 0x25,
+          "first and last pixel of the video copy");
+    /* Drain each batch before sampling the time. Otherwise this can
+     * count a long queue of submissions as completed copies. */
     DWORD t0 = now(), n = 0;
-    while (now() - t0 < (DWORD)ms) {
-        HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
-        n++;
-    }
+    do {
+        for (int i = 0; i < 8; i++)
+            HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
+        lock(b, NULL);
+        unlock(b);
+        n += 8;
+    } while (now() - t0 < (DWORD)ms);
     DWORD copies = n * 1000 / (now() - t0);
     t0 = now(); n = 0;
-    while (now() - t0 < (DWORD)ms) {
-        fill(b, NULL, n);
-        n++;
-    }
+    do {
+        for (int i = 0; i < 8; i++)
+            fill(b, NULL, n++ & 255);
+        lock(b, NULL);
+        unlock(b);
+    } while (now() - t0 < (DWORD)ms);
     DWORD fills = n * 1000 / (now() - t0);
-    lock(b, NULL);                      /* waits for the blitter */
-    unlock(b);
+    CHECK(px(b, 255, 255, bytes) == ((n - 1) & 255), "last video fill");
     note("speed video memory 256x256 by the %s: %u copies/s, %u fills/s", hal ? "HAL" : "HEL", (unsigned)copies,
          (unsigned)fills);
     IDirectDrawSurface_Release(b);
@@ -1358,11 +1379,18 @@ static void t_hal(IDirectDraw *dd)
     halcounts_fn counts = th ? (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Counts") : NULL;
     int on = ddcalls && ddcalls() != (DWORD)-1;
     hal_seen = on;
-    if (!counts) {                      /* another driver (by hand): only the speed */
+    if (!counts) {                      /* another driver (by hand) */
         HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        note("device display driver HAL %s", on ? "active" : "inactive");
+        IDirectDrawSurface *primary = mk_primary(dd, 0);
+        LONG pitch;
+        BYTE *fb = lock(primary, &pitch);
+        unlock(primary);
+        note("device primary %lx, pitch %d", (DWORD)fb, (int)pitch);
+        IDirectDrawSurface_Release(primary);
         t_vram_speed(dd, on);
         if (on)
-            note("HAL of the display driver: %u calls", (unsigned)ddcalls());
+            note("device display driver handled %u calls", (unsigned)ddcalls());
         return;
     }
     CHECK(on, "the display driver's HAL is not in use");
@@ -1376,8 +1404,10 @@ static void t_hal(IDirectDraw *dd)
     memset(&emu, 0, sizeof emu);
     hw.dwSize = emu.dwSize = sizeof hw;
     HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    int rect_heap = hw.dwVidMemTotal == 640 * (480 + 800);
+    DWORD heap_bytes = rect_heap ? 640 * 800 : 512 * 1024;
     CHECK((hw.dwCaps & (DDCAPS_BLT | DDCAPS_BLTCOLORFILL)) == (DDCAPS_BLT | DDCAPS_BLTCOLORFILL) &&
-          hw.dwVidMemTotal == 640 * 480 + 512 * 1024, "driver caps %x, %u bytes of video memory", (unsigned)hw.dwCaps,
+          hw.dwVidMemTotal == 640 * 480 + heap_bytes, "driver caps %x, %u bytes of video memory", (unsigned)hw.dwCaps,
           (unsigned)hw.dwVidMemTotal);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
 
@@ -1391,7 +1421,8 @@ static void t_hal(IDirectDraw *dd)
     CHECK(d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY, "surface caps %x", (unsigned)d.ddsCaps.dwCaps);
     hw.dwSize = sizeof hw;
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
-    CHECK(hw.dwVidMemFree == 512 * 1024 - 2 * 64 * 32, "%u bytes of video memory free", (unsigned)hw.dwVidMemFree);
+    CHECK(d.lPitch == (rect_heap ? 640 : 64) && hw.dwVidMemFree == heap_bytes - 2 * d.lPitch * 32,
+          "pitch %d, %u bytes of video memory free", (int)d.lPitch, (unsigned)hw.dwVidMemFree);
 
     DWORD c0[5], c[5], n0 = ddcalls();
     counts(c0);
@@ -1402,6 +1433,9 @@ static void t_hal(IDirectDraw *dd)
     CHECK(c[0] == c0[0] + 2 && ddcalls() == n0 + 2, "fills by the driver: %u, HAL calls %u", (unsigned)(c[0] - c0[0]),
           (unsigned)(ddcalls() - n0));
     CHECK(c[2] == c0[2], "Lock before the check");
+    HR(IDirectDrawSurface_Lock(a, NULL, &d, DDLOCK_DONOTWAIT, NULL), DDERR_WASSTILLDRAWING);
+    counts(c);
+    CHECK(c[2] == c0[2] + 1, "DDLOCK_DONOTWAIT retried");
     CHECK(px(a, 8, 4, 1) == 0x5A && px(a, 39, 19, 1) == 0x5A && px(a, 7, 4, 1) == 0x11 && px(a, 40, 19, 1) == 0x11 &&
           px(a, 63, 31, 1) == 0x11, "fill: %x %x %x", (unsigned)px(a, 8, 4, 1), (unsigned)px(a, 7, 4, 1),
           (unsigned)px(a, 40, 19, 1));
@@ -1442,6 +1476,10 @@ static void t_hal(IDirectDraw *dd)
     IDirectDrawSurface_Release(m);
     IDirectDrawSurface_Release(b);
     IDirectDrawSurface_Release(a);
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
+    if (rect_heap)
+        note("rectangular heap: PASS");
 }
 
 #endif

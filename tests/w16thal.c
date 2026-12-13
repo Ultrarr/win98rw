@@ -71,11 +71,15 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
     return HANDLED;
 }
 
-/* as a real driver: waits for its accelerator (never busy here) and lets
- * DirectDraw compute the pointer */
+/* Stay busy for one non-waiting request and the first attempt with
+ * DDLOCK_WAIT. Then let DirectDraw compute the pointer. */
 static DWORD WINAPI lock(LPDDHAL_LOCKDATA d)
 {
     n_lock++;
+    if (n_lock <= 2) {
+        d->ddRVal = DDERR_WASSTILLDRAWING;
+        return HANDLED;
+    }
     d->ddRVal = DD_OK;
     return NOTHANDLED;
 }

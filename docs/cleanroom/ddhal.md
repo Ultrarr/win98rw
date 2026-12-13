@@ -201,11 +201,16 @@ the system folder) and its entry point with dwContext,
 
 - **Video memory.** The driver's `fpPrimary` must be GDI32's frame
   buffer and its mode the desktop's, or DDRAW stays on the HEL. The
-  first linear heap becomes the HEL's heap: DDRAW allocates surfaces
-  itself, as the DDK allows when CreateSurface returns NOTHANDLED; the
-  driver's CreateSurface and DestroySurface are not called (our choice
-  for this version: neither the Cirrus driver nor the test driver needs
-  them for plain surfaces).
+  first usable local linear heap becomes the HEL's heap. If a driver
+  supplies only [rectangular heaps](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-videomemory),
+  DDRAW can use one that spans whole rows after the primary. The byte
+  width must match the display pitch and be a multiple of 64. Each
+  surface takes complete rows. Its pitch in the descriptor, the HAL
+  and Lock is the display pitch. An allocation may use the heap when
+  either its first-pass or its fallback mask allows it. Narrower heaps
+  and packing several surfaces side by side remain unsupported.
+  DDRAW allocates plain surfaces itself. It does not invoke the
+  driver's CreateSurface or DestroySurface callbacks.
 - **Callbacks used**, each only when its flag says it is 32-bit:
   Blt, when the destination (and the source, if any) are in video
   memory and the driver's own caps cover the operation (`DDCAPS_BLT`,
@@ -215,7 +220,9 @@ the system folder) and its entry point with dwContext,
   `DDBLT_ROP` with `SRCCOPY`. Lock: HANDLED with `lpSurfData` is the
   driver's pointer, NOTHANDLED (the driver only waited for its blitter)
   lets DDRAW compute it, an error other than `DDERR_UNSUPPORTED` is the
-  program's. Unlock, GetBltStatus, GetFlipStatus, GetScanLine,
+  program's. With DDLOCK_WAIT, DDRAW retries DDERR_WASSTILLDRAWING for
+  up to one second. DDLOCK_DONOTWAIT returns the busy result immediately.
+  Unlock, GetBltStatus, GetFlipStatus, GetScanLine,
   WaitForVerticalBlank (not `DDWAITVB_BLOCKBEGINEVENT`). What the
   driver does not handle, the HEL does.
 - **Caps** programs see: the HEL's, with the driver's `dwCaps`,
@@ -228,7 +235,10 @@ the system folder) and its entry point with dwContext,
   screen, 640x480x8 in memory with 512 KiB of "video memory" after it,
   and `W16THAL.DLL` its 32-bit half, which fills and copies 8-bit
   surfaces and counts its calls; `HALTEST /T` (DXTEST's HAL checks, built on their own) checks which operations
-  reach it.
+  reach it. The same fixture built as W16RECT.DRV supplies a 640-byte
+  by 800-row rectangular heap with OFFSCREENPLAIN allowed on the
+  second pass. Both runs check nonblocking and waiting locks, pitch,
+  copies, fills and the free count after releasing all surfaces.
 
 ## 8. Heap manager (exported by DDRAW.DLL)
 
@@ -248,8 +258,8 @@ functions of DDRAW.DLL. Their prototypes are in the DirectX DDK headers
 `dwPitchAlignment` (bytes); the pitch is the width rounded up to the
 pitch alignment, and the block is pitch x height bytes.
 
-Our design (`w32/ddraw/hel.c`): DDRAW manages one linear heap, the
-HEL's, which section 7 makes the driver's first linear heap. The heap
+The exported heap manager (`w32/ddraw/hel.c`) handles the selected
+linear heap. Rectangular heaps support surface allocation only. The heap
 index names a `VIDMEM` in `vmiData.pvmList` of the `DDRAWI_DIRECTDRAW_GBL`
 the callbacks are given; only that heap allocates (others answer 0). Its
 `lpHeap` points at a marker that `VidMemFree` checks. Blocks come from

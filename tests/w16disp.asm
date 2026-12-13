@@ -6,6 +6,7 @@
 ; 512 KiB of "video memory" after it as the HAL's heap; the drawing
 ; functions jump straight to DIBENG, Enable and Control are its own.
 ; The 32-bit half of the HAL is W16THAL.DLL.
+; W16RECT.DRV describes the heap as 800 complete rows instead.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -16,7 +17,11 @@ DATA_AT equ     800h
 NONRES_AT equ   1000h
 
 SCREEN  equ     640 * 480
+%ifdef RECT_HEAP
+VRAM    equ     SCREEN + 640 * 800
+%else
 VRAM    equ     SCREEN + 512 * 1024
+%endif
 
 ; ---------------------------------------------------------------- header
         section hdr start=0
@@ -262,12 +267,14 @@ control:
         adc     dx, SCREEN >> 16
         mov     [heap + 4], ax
         mov     [heap + 6], dx
+%ifndef RECT_HEAP
         mov     ax, [fbbase]
         mov     dx, [fbbase + 2]
         add     ax, (VRAM - 1) & 0FFFFh
         adc     dx, (VRAM - 1) >> 16
         mov     [heap + 8], ax
         mov     [heap + 10], dx
+%endif
         mov     ax, [pdev]
         mov     [halinfo + 440], ax
         mov     ax, [pdev + 2]
@@ -342,7 +349,11 @@ ddcb:   dd      48, 12h                 ; CreateSurface, WaitForVerticalBlank
         times 10 dd 0
 surfcb: dd      64, 128h                ; Lock, Blt, GetBltStatus
         times 14 dd 0
+%ifdef RECT_HEAP
+heap:   dd      2, 0, 640, 40h, 0, 800  ; offscreen plain allowed on the second pass
+%else
 heap:   dd      1, 0, 0, 0, 0, 0        ; VIDMEM: linear, set at run time
+%endif
 halinfo:
         dd      460, ddcb, surfcb, 0
         dd      0, 0, 640, 480, 640     ; vmiData: fpPrimary set at run time

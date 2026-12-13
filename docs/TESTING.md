@@ -1038,8 +1038,23 @@ DDCREATEDRIVEROBJECT succeeded. DDHALINFO had size 460, two heaps,
 With /E /P, W16TEST reads both 200×120 rectangles and the one-pixel
 border around each on a linear 16-bit DIBENGINE screen. On a fresh
 screen expect four zero counts in the readback line. This passed on
-the S3 (RGB565, red F800h) and the GD5429 (RGB555, red 7C00h). These
-are Win16 drawing checks. Test HAL surface creation separately.
+the S3 (RGB565, red F800h) and the GD5429 (RGB555, red 7C00h).
+
+For DirectDraw use a fresh boot with the same VxD and installed files.
+Repeat once with 8 instead of 16 in the first command.
+
+    SET W98RW_VIDEO=640x480x16
+    C:\WINDOWS\W98RW /T C:\DRV\S3.VXD
+    SET W98RW_DISPLAY=C:\DRV\S3MM.DRV
+    SET PATH=C:\DRV;%PATH%
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /T > C:\DRV\HAL.LOG
+
+Expect an active HAL, primary and offscreen pitches of 1280 at 16 bpp
+or 640 at 8 bpp, a nonzero count of handled calls and a zero exit code.
+Check W98RW.LOG for DISPLAY_DRIVER_DISABLING and the client exit code.
+The test locks the primary at the desktop depth and checks offscreen
+fills and copies. It does not change modes. See the
+[86Box measurements](BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx).
 
 To check ownership in [NFS II SE](BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx),
 boot with the same mode and S3.VXD. Set W98RW_DISPLAY=C:\DRV\S3MM.DRV
