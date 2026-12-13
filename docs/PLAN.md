@@ -37,11 +37,11 @@ across devices, including a FAT file system driver that uses IOS.
 1. **Kernel and memory.** The registry now uses less memory (#282).
    Five existing display drivers and six sound and MIDI drivers now
    ship as [optional modules](BUILD.md#optional-device-modules) (#283).
-   Repeat the [RAM measurements](BENCH.md#optional-device-modules) with
-   GDI32 back at `-O2` (#284) and check drawing speed on the laptop
-   profiles. Investigate the shared heap damage and the rare VMTEST
-   hang, then shorten waits that still stop unrelated threads during
-   file I/O.
+   Restoring GDI32 to `-O2` (#284) cost [44 KiB on the QEMU desktop](BENCH.md#optional-device-modules)
+   and cut [TextOutA time by 25%](BENCH.md#gdi-drawing-on-the-86box-laptop-profiles)
+   on both 86Box profiles tested. Investigate the shared heap damage
+   and the rare VMTEST hang, then shorten waits that still stop
+   unrelated threads during file I/O.
 2. **Windows 98 display drivers.** Bring up S3 and ATI through the
    existing driver interfaces. Check mode changes and surface creation
    through the driver's DirectDraw HAL.
