@@ -61,16 +61,15 @@ static struct rkey *child(struct rkey *k, const char *name, uint32_t n, int crea
             return *pp;
     if (!create || n > REG_MAX_NAME)
         return 0;
-    struct rkey *c = cfg_alloc(sizeof *c);
+    struct rkey *c = cfg_alloc(sizeof *c + n + 1);
     if (!c)
         return 0;
     c->next = c->child = 0;
     c->vals = 0;
     c->parent = k;
-    if (!(c->name = cfg_strndup(name, n))) {
-        cfg_free(c);
-        return 0;
-    }
+    c->name = (char *)(c + 1);
+    cfg_memcpy(c->name, name, n);
+    c->name[n] = 0;
     *pp = c;                    /* keys keep the order they were added in */
     return c;
 }
@@ -183,32 +182,34 @@ int reg_set(struct rkey *k, const char *name, uint32_t type, const void *data, u
         name = "";
     int sz = type == REG_SZ || type == REG_EXPAND_SZ;
     const uint8_t *d = data;
-    uint32_t add = sz && (!len || d[len - 1]) ? 1 : 0;
-    if (cfg_strlen(name) > REG_MAX_NAME || len > REG_MAX_DATA + (sz && !add ? 1u : 0u))
+    uint32_t n = cfg_strlen(name);
+    if (n > REG_MAX_NAME || len > REG_MAX_DATA + (uint32_t)sz)
         return -2;
-    uint8_t *copy = cfg_alloc(len + add + 1);
-    if (!copy)
+    uint32_t add = sz && (!len || d[len - 1]) ? 1 : 0;
+    if (len + add > REG_MAX_DATA + (uint32_t)sz)
+        return -2;
+
+    /* One block per value. Put the data first so DWORDs stay aligned.
+     * Keep the original spelling and position on a case-insensitive
+     * update. Either argument may still point into the old value. */
+    struct rval **pp = &k->vals;
+    while (*pp && cfg_stricmp((*pp)->name, name))
+        pp = &(*pp)->next;
+    struct rval *old = *pp;
+    struct rval *v = cfg_alloc(sizeof *v + len + add + 1 + n + 1);
+    if (!v)
         return -1;
-    cfg_memcpy(copy, d, len);
-    copy[len] = 0;
-    copy[len + add] = 0;
-    struct rval *v = reg_value(k, name), **pp;
-    if (!v) {
-        if (!(v = cfg_alloc(sizeof *v)) || !(v->name = cfg_strdup(name))) {
-            cfg_free(v);
-            cfg_free(copy);
-            return -1;
-        }
-        v->next = 0;
-        v->data = 0;
-        for (pp = &k->vals; *pp; pp = &(*pp)->next)
-            ;
-        *pp = v;
-    }
-    cfg_free(v->data);
+    v->next = old ? old->next : 0;
     v->type = type;
     v->len = len + add;
-    v->data = copy;
+    v->data = (uint8_t *)(v + 1);
+    cfg_memcpy(v->data, d, len);
+    v->data[len] = 0;
+    v->data[v->len] = 0;
+    v->name = (char *)v->data + v->len + 1;
+    cfg_memcpy(v->name, old ? old->name : name, n + 1);
+    *pp = v;
+    cfg_free(old);
     return 0;
 }
 
@@ -237,8 +238,6 @@ int reg_delete_value(struct rkey *k, const char *name)
         if (!cfg_stricmp((*pp)->name, name)) {
             struct rval *v = *pp;
             *pp = v->next;
-            cfg_free(v->name);
-            cfg_free(v->data);
             cfg_free(v);
             return 0;
         }
@@ -254,10 +253,8 @@ static void free_key(struct rkey *k)
     }
     while (k->vals)
         reg_delete_value(k, k->vals->name);
-    if (k != &root) {
-        cfg_free(k->name);
+    if (k != &root)
         cfg_free(k);
-    }
 }
 
 int reg_delete_key(struct rkey *k)

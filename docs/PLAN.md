@@ -15,8 +15,9 @@ Windows 98 stands on two layers: the VMM32 kernel with its VxD drivers,
 and real-mode DOS underneath. win98rw replaces VMM32 and keeps DOS
 (FreeDOS), so that real Windows 98 drivers and DOS games serve as
 compatibility tests from the start. On top of the kernel come our own
-Win32 layer, our own shell and system programs, DirectX and drivers for
-the hardware of the test laptops ([HARDWARE.md](HARDWARE.md)). The point
+Win32 layer, our own shell and system programs, DirectX and support for
+existing Windows 98 drivers on the test laptops
+([HARDWARE.md](HARDWARE.md)). The point
 of the project is to do the same work with less memory and CPU than the
 original, which is measured in every full CI run.
 
@@ -25,6 +26,33 @@ manager, a control panel, a registry editor, a DOS window. The media
 player and the image viewer are third-party (Winamp, IrfanView). There is
 no Internet Explorer, help, networking (modems included), printing or
 wizards.
+
+## Work order
+
+The numbered stages below group work by subsystem. For the next changes
+use this order (2026-12-13).
+
+1. **Kernel and memory.** Reduce the registry footprint, investigate
+   the shared heap damage and the rare VMTEST hang, then shorten waits
+   that still stop unrelated threads during file I/O.
+2. **Windows 98 display drivers.** Bring up S3 and ATI through the
+   existing driver interfaces. Check mode changes and surface creation
+   through the driver's DirectDraw HAL.
+3. **2D and games.** Check drawing, primary ownership and performance on
+   matched emulator profiles. Compare with Windows 98 and record any
+   software fallback.
+4. **Sound.** Profile WINMM, DirectSound and PC speaker costs separately.
+   Test existing sound VxDs and WDM packages.
+5. **Driver packs and storage.** Test BASE, EXTRA and Windows 98 drivers
+   from installation through use. Continue IOS and file system work.
+6. **Application compatibility.** Close Win32 and Win16 gaps exposed by
+   games, installers and Wine tests. Finish the shell tools.
+7. **Laptop preparation.** Power management, PCMCIA and CardBus support
+   for existing drivers, boot media and diagnostics.
+8. **Laptop validation.** Stay on emulators until hardware testing is
+   explicitly started. Recheck each target device on its own machine.
+9. **Hardware 3D comes last.** Use the installed driver's Direct3D
+   interface. Keep software rendering available throughout.
 
 ## Stages
 
@@ -35,7 +63,7 @@ wizards.
 | 3 | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
 | 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
-| 6 | DirectX 1–9 and display and sound drivers | every interface runs on the software paths, the laptops' 2D chips have drivers, WDM and native 16-bit sound drivers play; left: 3D chip drivers, native display drivers beyond Cirrus, the laptops' WDM sound drivers |
+| 6 | DirectX 1–9 and display and sound drivers | software rendering, existing 2D acceleration and sound playback work. Open work includes native display drivers beyond Cirrus, laptop WDM sound and finally hardware 3D through vendor drivers |
 | 7 | Real hardware and speed | in QEMU ahead of Windows 98 on every measured row (boot time, memory, program start, windows, messages, file calls); games within a few percent of it; a system disk for CF/SD cards; the kernel log in a file on it; left: the laptops themselves |
 
 ## Stage 1. Test bench
@@ -373,8 +401,8 @@ Left:
   ([SWAP.md](SWAP.md#pages-of-files))
 - [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
   program has asked for yet (`tools/apigap.py` lists them)
-- [ ] A more compact registry tree (a full 1 MB SYSTEM.DAT takes about as
-  much heap)
+- [x] One allocation per registry key or value, including the name and
+  value data ([memory measurement](BENCH.md#registry-tree-memory))
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0
@@ -457,7 +485,7 @@ main laptops. The Windows 98 Cirrus driver draws the desktop and serves
 DirectDraw through its HAL at desktop mode. On the 86Box GD5429 the
 banked VBE path (#279) and the driver's VFlatD mapping (#280) both
 reach a race in [NFS II SE](BENCH.md#nfs-ii-se-on-the-86box-gd5429).
-3D chip drivers (DX-7) and tests on the actual laptop chips remain open.
+Hardware 3D through vendor drivers (DX-7) follows laptop validation.
 
 Hardware makers' Windows 98 display drivers: a static check of a
 driver pack ([DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md), #145) says
@@ -467,14 +495,15 @@ find everything they link to. Keep these historical import counts separate
 from [INF selection](DRIVERPACK.md#display-coverage-on-the-laptop-profiles)
 and from [runtime results](directx/plan.md#display-driver-checks-in-86box).
 
-Next display work in 86Box, in order:
+Next display work on emulators, in order:
 
 1. Get the Windows 98 SE S3 Trio64V2/DX driver through screen registration
    on the 486 PCI control. Check the two rectangles, the DirectDraw
    escapes and a race against VBE on the same build.
-2. Test a chip-specific BASE package on matching emulated hardware.
-   Start with Voodoo3 (121A:0005). Test EXTRA's generic VBEMP separately
-   on the same card. Record which driver owns the primary after mode changes.
+2. Compare Windows 98 SE and BASE on ATI Rage Pro AGP, then test BASE on
+   Rage XL and LT Pro in a suitable 86Box build. Test EXTRA's Radeon 7000
+   on QEMU RV100. Check the [ATI IDs](DRIVERPACK.md#ati-display-drivers)
+   and which driver owns the primary after mode changes.
 3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT
    stand-in. Keep the 65550 and NeoMagic NM2200 checks separate until
    the corresponding devices and driver packages are available.
@@ -557,9 +586,8 @@ Left:
   first; the manual checks are collected in [TESTING.md](TESTING.md)
 - [ ] Need for Speed II SE's race with sound: WINMM's mixing and the PC
   speaker's timer ([BENCH.md](BENCH.md#games))
-- [ ] 86Box test machines ([../86box/README.md](../86box/README.md));
-  so far Parkan and Half-Life were run there for their CD audio checks
-  ([GAMES.md](GAMES.md))
+- [ ] Extend [86Box tests](../86box/README.md) beyond the existing
+  Parkan and Half-Life CD audio checks and the NFS II SE profiles.
 - [ ] Power management (APM): the battery's charge
   (`GetSystemPowerStatus` says "on mains, battery unknown"), standby
 - [ ] PC Card (PCMCIA, CardBus) sockets: no driver, so no CF card in an
@@ -665,8 +693,11 @@ Left:
 - **Running on hardware:** the system disk image on a CF or SD card in an
   IDE adapter, booting straight into the desktop with no install step. A
   1.44 MB floppy is not the main medium.
-- **Display drivers:** native Windows 98 drivers (DX-10) and our own
-  chip drivers are developed in parallel.
+- **Device drivers.** Use existing Windows 98 and vendor packages.
+  Fix installation, resource reporting, system services and driver
+  interfaces in win98rw. Keep existing built-in support as a fallback
+  and test reference. New device drivers are out of scope. Keep vendor
+  files on private test disks.
 - **Wine** is a source of API semantics and compatibility tests, not a
   back end; its code is used only where
   [../THIRD_PARTY.md](../THIRD_PARTY.md) lists it.

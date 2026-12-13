@@ -1,6 +1,6 @@
 # Chip drivers: our own HAL for the display chips
 
-Stages DX-5 (2D) and DX-7 (3D) of [plan.md](plan.md). Sources:
+Stage DX-5 (existing 2D support) of [plan.md](plan.md). Sources:
 `w32/gdi32/accel.c` (the common part, PCI, the lock), one file per chip
 family (`w32/gdi32/cirrus.c`, `radeon.c`, `mach64.c`), `w32/ddraw/hal.c` (the DirectDraw side),
 the interface `struct w98rw_accel` in `w32/lib/w98disp.h`. Written from
@@ -336,10 +336,11 @@ three cachings, and on the Pentium III profile QEMU's `edu` test device
 (an interrupt it raises, acknowledged by the kernel through its registers,
 and 4 KiB copied by its DMA engine into the device and back).
 
-## Not yet
+## Limits of the built-in path
 
 - Video overlays on the Cirrus chips.
 - Cursors other than the arrow (USER32's `SetCursor` shapes).
 - Text through the blitter's colour expansion for GDI.
-- 3D: the Rage Pro / Rage Mobility M1 and the Radeon M6 as Direct3D
-  DrawPrimitives2 drivers (DX-7).
+
+Check these capabilities through installed Windows 98 drivers.
+[Hardware 3D](plan.md#dx-7-hardware-3d) is the last stage.
