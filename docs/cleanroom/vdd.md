@@ -192,9 +192,38 @@ addresses the size of the video memory, of which only the current bank is
 mapped; a page fault outside it switches the bank (through the mini-VDD's
 bank functions or the display driver's bank routine) and remaps. Display
 drivers for banked chips ask for the range through VFLATD's protected
-mode API. The Cirrus 5446 has a linear aperture, so VFLATD is not needed
-for the first target; its specification will be added before the code
-(Libretto 20CT's CL-GD7548 may need it).
+mode API. The Cirrus 5446 has a linear aperture. The GD5429 VLB in
+86Box needs the following subset of VFlatD.
+
+### GD5429 observations and interface
+
+Sources include the [published VFlatD interface notes](https://www.os2museum.com/wp/undocumented-vflatd/),
+the [86Box Cirrus hardware model](https://github.com/86Box/86Box/blob/master/src/video/vid_cl54xx.c)
+and external calls from Windows 98 SE's Cirrus driver on 86Box.
+With a 1 MiB GD5429 the mini-VDD reports chip id 40h, CRTC 27h
+identifies the GD5429 (9Ch ignoring revision bits). After VDD function
+86h, CIRRUSMM.DRV asks INT 2Fh AX=1684h BX=011Fh for a protected
+mode entry. Without it, EnableDevice returns AX=0 and leaves PDEVICE
+empty. With the entry the driver calls DX=1, AX=100h, CX=15 (decimal).
+It proceeds to VDD functions 80h, 83h, 87h and 82h once this succeeds.
+
+| DX | Contract used here |
+|---|---|
+| 0 | Query. EAX=0200h, EBX=selector, ECX=byte count and EDX=linear base. CIRRUSMM.DLL reported the value returned in EDX as DDHALINFO.fpPrimary. |
+| 1 | Get_Video_Base. AX counts 4 KiB pages. Return a writable selector in AX and the flat address in EDX. Reuse them for a second request of the same size. |
+| 2 | Reset releases the mapping and selector. |
+| 5, 6 | Begin and end linear access. The mapping stays available throughout (our choice). |
+
+Success clears carry. Other calls, invalid sizes and allocation failures
+return carry set and zero EAX (our choice). Limit this implementation to
+the system DPMI client, a GD5429 and up to 1 MiB of reported VRAM.
+Our choice is a shared DPMI range with an LDT selector so W16HOST can
+query its base through INT 31h 0006h. The kernel selects banks itself
+and ignores the supplied bank routine at ES:DI. GR0B bit 0 splits A0000h
+into two 32 KiB windows. GR09 and GR0A position them in steps of 4 KiB
+or 16 KiB (GR0B bit 5). Keep two banks resident, evict in rotation,
+and invalidate both on VDD_PRE_MODE_CHANGE. A selector alone does not
+reserve physical RAM. Release the range when the system client ends.
 
 ## 7. Our choices for the first version
 

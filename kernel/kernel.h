@@ -494,6 +494,12 @@ void vmm_nest_pm_return(struct regs *r);
 int dpmi_ss_big(u16 sel);
 int dpmi_debug_trap(struct regs *r);     /* vector 1: watchpoints (INT 31h 0B00h) */
 void vdd_pm_api(struct regs *r);                /* vdd.c */
+int vflat_available(void);
+void vflat_api(struct regs *r);
+int vflat_fault(uptr lin);
+void vflat_reset(void);
+u32 dpmi_video_reserve(u32 pages);
+int dpmi_video_client(void);
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
 int vmm_pm_api_slot(u32 dev);                   /* -1 if the device has no PM API */
 void dpmi_get_pm_vec(u8 v, u16 *sel, u32 *off);

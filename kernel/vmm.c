@@ -1095,10 +1095,13 @@ void vmm_v86_api_addr(struct ddb *d, u16 *seg_out, u16 *off_out)
  * i of the DPMI host's 16-bit stubs belongs to pmapi[i]. */
 #define MAX_PMAPI 8
 static struct ddb *pmapi[MAX_PMAPI];
+static struct ddb vflat_ddb = { .req_device = 0x11f, .name = "VFLATD  ", .pm_api = 1 };
 
 int vmm_pm_api_slot(u32 id)
 {
     struct ddb *d = dev_by_id(id);
+    if (!d && id == vflat_ddb.req_device && vflat_available())
+        d = &vflat_ddb;
     if (!d || !d->pm_api)
         return -1;
     for (u32 i = 0; i < MAX_PMAPI; i++)
@@ -1116,6 +1119,10 @@ int vmm_pm_api(struct regs *r, u32 i)
 {
     if (i >= MAX_PMAPI || !pmapi[i])
         return 0;
+    if (pmapi[i] == &vflat_ddb) {
+        vflat_api(r);
+        return 1;
+    }
     if (pmapi[i] == &vdd_ddb) {
         vdd_pm_api(r);
         return 1;

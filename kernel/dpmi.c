@@ -673,6 +673,7 @@ static void cleanup(void)
         kdrv_client_gone();
         input_client_gone();
         vm_owner_gone();            /* before its frame buffer mapping goes */
+        vflat_reset();
     }
     as_switch(0);
     H->as_tab[0].i21_sel = 0;
@@ -803,6 +804,22 @@ static u32 range_take(u32 *next, u32 base, u32 end, u32 npages)
 static u32 shared_take(u32 npages)
 {
     return range_take(&H->shared_next, SHARED_DYN_BASE, SHARED_DYN_END, npages);
+}
+
+int dpmi_video_client(void) { return !DOSHOST && !handed_over(); }
+
+/* A pinned physical mapping is owned by VFlatD, not by a client
+ * allocation handle. It installs the PTEs on first access. */
+u32 dpmi_video_reserve(u32 pages)
+{
+    if (!dpmi_video_client() || !pages || pages > 256)
+        return 0;
+    int b = block_new();
+    u32 lin = b < 0 ? 0 : shared_take(pages);
+    if (lin)
+        H->blocks[b] = (struct blk){ .lin = lin, .size = pages << 12, .npages = pages,
+                                    .used = 1, .phys_map = 1, .as = AS_SHARED, .pinned = 1 };
+    return lin;
 }
 
 /* Next free client range of npages pages, with an unmapped guard page.
@@ -955,6 +972,7 @@ static void mem_free(int b)
 static int handle_ok(u32 h)
 {
     return h >= 1 && h <= (u32)H->blocks_top && H->blocks[h - 1].used &&
+           !(H->blocks[h - 1].phys_map && H->blocks[h - 1].pinned) &&
            (H->blocks[h - 1].as == AS_SHARED || H->blocks[h - 1].as == H->cur_as);
 }
 
@@ -1598,7 +1616,7 @@ static void as_vendor_call(struct regs *r)
         u32 lin = b < 0 ? 0 : shared_take(1);
         if (!lin || !mm_map_user(lin, V2P(&sched_hint), 0)) { r->eax = 8; return; }
         H->blocks[b].lin = lin; H->blocks[b].size = 4096; H->blocks[b].npages = 1;
-        H->blocks[b].used = 1; H->blocks[b].phys_map = 1; H->blocks[b].as = AS_SHARED;
+        H->blocks[b].used = 1; H->blocks[b].phys_map = 1; H->blocks[b].pinned = 0; H->blocks[b].as = AS_SHARED;
         r->ebx = lin;
         r->eax = 0;
         return;
@@ -2362,6 +2380,7 @@ static void int31(struct regs *r)
         }
         H->blocks[b].lin = lin; H->blocks[b].size = size; H->blocks[b].npages = npages;
         H->blocks[b].used = 1; H->blocks[b].phys_map = 1; H->blocks[b].as = DOSHOST ? (u8)H->cur_as : AS_SHARED;
+        H->blocks[b].pinned = 0;
         v = lin + off;
         SET16(r->ebx, HI16(v)); SET16(r->ecx, v);
         break;
