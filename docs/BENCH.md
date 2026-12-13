@@ -291,6 +291,14 @@ disk's speed), the sound thread is late by at most 12 to 39 ms against 53
 ms to 2 s, and the CPU share moves between 70 and 100 % with the host's
 load against 1 to 4 % before. WRITE and READ above do not change.
 
+The additional RDBG rows exercise `_lopen` with `_lread` (4 KiB) and
+`_hread` (64 KiB), and `CopyFileA` (chunk 0, chosen internally).
+Each uses its own 2 MiB source. Check for `DISKBG done` and 2,097,152
+bytes on every row. For a copy the test checks the destination size
+and includes time spent writing. Compare `cpu_pct` and
+`tick_late_max_ms` against the same API with the same clock setting.
+The figures above cover the original `ReadFile` rows only.
+
 The rows of the tables above stay within 5 % of the code before (local
 QEMU 8.2, Pentium MMX: boot 2,244 against 2,364 ms, listing a folder 742
 against 712 µs, the other rows within 3.5 %): a call that finds everything in

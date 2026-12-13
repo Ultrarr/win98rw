@@ -374,14 +374,18 @@ changed by the first, from a caller that may be switched out there:
 
 | Caller | Calls | Given up |
 |---|---|---|
-| A Win32 thread, through KERNEL32, when the API was called from below the shared arena (the program's own code and its per-process DLLs, where the timer may switch threads anyway) | `ReadFile` (423h), `CreateFile` without a new long name (421h), `GetFileAttributes` (428h EBX 0), `FindFirstFile`, `FindNextFile` (42Ah, 42Bh); on the kernel's FAT drives and on CDs (423h through IFSMgr, our ISO 9660 driver) | the thread: another thread runs |
+| A Win32 thread, through KERNEL32, when the API was called from below the shared arena (the program's own code and its per-process DLLs, where the timer may switch threads anyway) | `ReadFile`, `_lread`, `_hread` (423h), `CreateFile` without a new long name and `_lopen` (421h), the same opens and reads in `CopyFileA`, `GetFileAttributes` (428h EBX 0), `FindFirstFile`, `FindNextFile` (42Ah, 42Bh) on the kernel's FAT drives and on CDs (423h through IFSMgr, our ISO 9660 driver) | the thread: another thread runs |
 | A Win32 thread's page fault in the program's own code (same range, interrupts on) | a page of the swap file, a page of a file (SWAP.md) | the thread |
 | A DOS VM in V86 mode | the redirector: open, create, extended open, get attributes, change directory, find first and next, read (INT 2Fh 1105h, 110Fh, 1116h, 1117h, 112Eh, 111Bh, 111Ch, 1108h; also on CDs); MSCDEX absolute reads (1508h) and READ LONG device requests (1510h) | the whole VM: another VM runs |
 
 KERNEL32 asks for it with bit 16 of EAX (KIO_MAYWAIT) on the vendor call;
 calls the system DLLs make for themselves never do, since another thread
 must not find their state half changed. The module loader's reads never
-do either. A thread that cannot be switched (none other ready) gives up
+do either. Each public entry checks its own caller and passes this bit
+to the common open or read routine. A file copy keeps its handles and
+buffer private to the call. Only the opens and reads can yield on a
+cache miss. Writes still run to completion in the kernel.
+A thread that cannot be switched (none other ready) gives up
 the whole VM when another VM can run.
 
 **The probe.** Such a call first runs as a probe: the same code over the

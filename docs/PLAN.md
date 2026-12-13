@@ -39,9 +39,12 @@ across devices, including a FAT file system driver that uses IOS.
    ship as [optional modules](BUILD.md#optional-device-modules) (#283).
    Restoring GDI32 to `-O2` (#284) cost [44 KiB on the QEMU desktop](BENCH.md#optional-device-modules)
    and cut [TextOutA time by 25%](BENCH.md#gdi-drawing-on-the-86box-laptop-profiles)
-   on both 86Box profiles tested. Investigate the shared heap damage
-   and the rare VMTEST hang, then shorten waits that still stop
-   unrelated threads during file I/O.
+   on both 86Box profiles tested. Heap validation (#287) and allocating
+   temporary file records on demand (#288) together [saved 4 KiB](BENCH.md#kernel32-and-temporary-files).
+   The [two intermittent faults](#known-problems) need the full test
+   order to reproduce. Legacy file reads and file copies now let other
+   threads run during disk reads. Measure remaining waits, especially
+   writes and the module loader, before changing their locking.
 2. **Windows 98 display drivers.** Bring up S3 and ATI through the
    existing driver interfaces. Check mode changes and surface creation
    through the driver's DirectDraw HAL.
