@@ -250,12 +250,45 @@ fix_cursor equ $ - 4
         cmp     sp, si
         mov     sp, si                  ; report even a missing pop cleanly
         jne     .bad
+        ; A display driver's protected-mode INT 2Fh hook returns with
+        ; a 16-bit IRET, even in the 32-bit Win16 host.
+        mov     ax, 352Fh
+        int     21h
+        mov     [old_mux], bx
+        mov     [old_mux+2], es
+        push    ds
+        push    cs
+        pop     ds
+        mov     dx, .mux
+        mov     ax, 252Fh
+        int     21h
+        pop     ds
+        mov     ax, 4027h
+        int     2Fh
+        mov     di, ax
+        mov     ax, 1600h               ; chain to the original handler
+        int     2Fh
+        push    ds
+        lds     dx, [old_mux]
+        mov     ax, 252Fh
+        int     21h
+        pop     ds
+        cmp     sp, si
+        jne     .bad
+        cmp     di, 5AA5h
+        jne     .bad
         mov     ax, 1
         jmp     .out
 .bad:   xor     ax, ax
 .out:   pop     di
         pop     si
         epilogue 0
+.mux:   cmp     ax, 4027h
+        je      .handled
+        jmp     far [old_mux]
+.handled:
+        mov     ax, 5AA5h
+        iret
 
 ; DWORD FAR PASCAL A000Test(void): the base of __A000H, 0 if the
 ; selector and offset fixups of the constant disagree
@@ -468,6 +501,7 @@ reloc_end:
         section data start=DATA_AT vstart=0
         dw      0                       ; offset 0 kept unused
 inited: dw      0
+old_mux: dd     0
 hinst:  dw      0
 heapsz: dw      0
 calls:  dw      0

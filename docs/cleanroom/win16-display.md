@@ -558,6 +558,14 @@ copy, kept outside the repository:
   (DPMI specification); a host that passes them to DOS points the real
   mode vector into the driver's segment, and DOS hangs once the program
   that loaded the driver ends.
+- On exit from GDI32 the Windows 98 SE S3 driver calls INT 2Fh with
+  AX=4027h. Its protected-mode handler ends with a 16-bit IRET. With a
+  32-bit frame the high word of EIP became CS=0 and the client faulted
+  before VDD function 81h. For a Win16 caller and hook on a 16-bit stack
+  we push IP, CS and FLAGS as words. Chaining to the default vector
+  consumes the same six bytes. The W16HOST INT 21h thunk still uses
+  IRETD. W16TEST.DRV installs a temporary INT 2Fh hook, checks both
+  returns and restores the original vector.
 - GDI32 with `W98RW_DISPLAY=CIRRUSMM.DRV` (`w32/gdi32/drv.c`): the
   driver sets the mode, GDI32 hands it solid fills (PATCOPY with a brush
   it realized) and screen to screen copies, and draws the rest into the
