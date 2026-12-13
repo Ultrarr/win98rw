@@ -37,6 +37,7 @@ They keep the general-purpose profiles above available for other games.
 | Profile | Board | CPU (MHz) | RAM (MiB) | Laptop video | Emulated video |
 |---|---|---|---|---|---|
 | [20CT](nfs2/libretto-20ct.cfg) | ASUS PVI-486SP3C | Am486DX4 75 | 20 | Cirrus GD7548 | Cirrus GD5429 VLB, 1 MiB |
+| [20CT with S3](nfs2/libretto-20ct-s3.cfg) | ASUS PVI-486SP3C | Am486DX4 75 | 20 | Cirrus GD7548 | S3 Trio64V2/DX PCI, 2 MiB |
 | [70CT stock](nfs2/libretto-70ct-120.cfg) | Soltek SL-56A5 | Mobile Pentium MMX 120 | 32 | C&T F65550 | C&T 69000 PCI |
 | [70CT faster CPU](nfs2/libretto-70ct-166.cfg) | Soltek SL-56A5 | Mobile Pentium MMX 166 | 32 | C&T F65550 | C&T 69000 PCI |
 | [70CT onboard video](nfs2/libretto-70ct-nupro.cfg) | NuPRO-592 | Mobile Pentium MMX 166 | 32 | C&T F65550 | onboard C&T 69000 |
@@ -53,6 +54,12 @@ build on the 20CT and the PMMX build on the other machines. Save the
 BIOS defaults on first boot and check IDE detection. On the 486, use a
 CHS-compatible FAT16 disk with at most 1024 cylinders, 16 heads and
 63 sectors per track. FreeDOS rejected the 1.2 GB LBA disk on this BIOS.
+
+Use **20CT with S3** to reproduce the race on a 486. With the same CPU,
+RAM and disk, the GD5429 reached the game but showed a black screen.
+The controller never detected the menu. Keep the VLB profile for display
+testing. The S3 run measures the 486 with a different graphics card and
+bus. Use a counter that runs on a 486 without RDTSC.
 
 Disable game audio and set `W98RW_PCSPK=0` and `W98RW_VIDEO=640x480x16`
 before starting win98rw. In our runs the intro used 16 bpp but the race
