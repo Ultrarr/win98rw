@@ -101,6 +101,7 @@ u32 config_reg_call(u32 n, const u32 *args);
 void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 int vmmpage_free(u32 h);                    /* _PageFree of a reservation: 1 if it was one */
+u32 vmm_page_count(u32 h);                  /* _PageAllocate block, 0 for an unknown handle */
 u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms);
 void vmmev_cancel_timeout(u32 h);
 void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)));

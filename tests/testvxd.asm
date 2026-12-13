@@ -62,7 +62,12 @@ _PageReserve            equ 11Dh
 _PageCommit             equ 11Eh
 _PageDecommit           equ 11Fh
 _PageCommitPhys         equ 128h
+_PageAllocate           equ 53h
+_PageReAllocate         equ 54h
 _PageFree               equ 55h
+_PageLock               equ 56h
+_PageUnLock             equ 57h
+_PageGetSizeAddr        equ 58h
 _CopyPageTable          equ 61h
 Set_Global_Time_Out     equ 3Ch
 Schedule_Global_Event   equ 0Eh
@@ -84,6 +89,9 @@ CM_Get_First_Log_Conf   equ 1Ah
 CM_Get_Next_Res_Des     equ 1Fh
 CM_Get_Res_Des_Data     equ 22h
 CM_Get_Alloc_Log_Conf   equ 3Bh
+CM_Call_Enumerator_Function equ 54h
+VDD_ID                  equ 0Ah
+VDD_Get_DISPLAYINFO     equ 14h
 MMDEVLDR_ID             equ 44Ah
 MMDEVLDR_Register_Device_Driver equ 0
 PNP_NEW_DEVNODE         equ 22h
@@ -539,6 +547,8 @@ svc_tests:
         or      byte [svc_bits], 20h
 .done:  call    page_tests
         jc      .events
+        call    pci_tests
+        jc      .events
         or      byte [svc_bits], 40h
 .events:
         mov     edx, REF_DATA           ; a global event, then a time-out
@@ -570,11 +580,113 @@ time_out:
         or      byte [svc_bits], 80h
 .r:     ret
 
+; Read the display node's PCI class across a dword boundary. A machine
+; without PCI video has no display devnode. CF on failure.
+pci_tests:
+        mov     edi, display_info
+        mov     ecx, 50
+        VxDCall VDD_ID, VDD_Get_DISPLAYINFO
+        jc      .bad
+        cmp     dword [display_info + 4], 0
+        je      .ok
+        mov     dword [pci_data + 4], -1
+        push    dword 0
+        push    dword 5
+        push    dword pci_data
+        push    dword 7
+        push    dword 0                 ; PCI_ENUM_FUNC_GET_DEVICE_INFO
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jnz     .bad
+        cmp     dword [pci_data + 4], 0FFFFFF03h  ; class 03, guard intact
+        jne     .bad
+        push    dword 0
+        push    dword 2
+        push    dword pci_data
+        push    dword 255               ; crosses the end of PCI config space
+        push    dword 0
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jz      .bad
+.ok:    clc
+        ret
+.bad:   stc
+        ret
+
 ; _PageReserve two pages, _PageCommit them (zeroed, writable), put the
 ; text screen's frame at the first with _PageCommitPhys, read its entry
 ; with _CopyPageTable, _PageDecommit and _PageFree. CF on failure.
 page_tests:
         push    ebx
+        ; PG_SYS block. Our VMM supports clients writing through
+        ; the handle as well as through the returned linear address.
+        push    dword 89h
+        times 5 push dword 0
+        push    dword 1
+        push    dword 1
+        VMMCall _PageAllocate
+        add     esp, 32
+        test    eax, eax
+        jz      .bad
+        cmp     eax, edx
+        jne     .bad
+        mov     ebx, eax
+        mov     dword [ebx], 'PAGE'
+        mov     dword [ebx + 4], 'DATA'
+        push    dword 1                 ; PAGEZEROINIT
+        push    dword 2
+        push    ebx
+        VMMCall _PageReAllocate
+        add     esp, 12
+        test    eax, eax
+        jz      .bad
+        mov     ebx, eax
+        push    dword 0
+        push    ebx
+        VMMCall _PageGetSizeAddr
+        add     esp, 8
+        cmp     eax, 2
+        jne     .bad
+        cmp     edx, ebx
+        jne     .bad
+        cmp     dword [edx], 'PAGE'
+        jne     .bad
+        cmp     dword [edx + 4], 'DATA'
+        jne     .bad
+        push    dword 40000000h         ; PAGEMAPGLOBAL
+        push    dword 1                 ; second page
+        push    dword 1
+        push    ebx
+        VMMCall _PageLock
+        add     esp, 16
+        lea     edx, [ebx + 4096]
+        cmp     eax, edx
+        jne     .bad
+        cmp     dword [eax], 0
+        jne     .bad
+        push    dword 0
+        push    dword 1
+        push    dword 1
+        push    ebx
+        VMMCall _PageUnLock
+        add     esp, 16
+        push    dword 0
+        push    ebx
+        VMMCall _PageFree
+        add     esp, 8
+        test    eax, eax
+        jz      .bad
+        push    dword 0
+        push    ebx
+        VMMCall _PageGetSizeAddr
+        add     esp, 8
+        or      eax, edx
+        jnz     .bad
+
         push    dword 0
         push    dword 2
         push    dword PR_SYSTEM
@@ -1146,6 +1258,9 @@ log_conf    resd 1
 res_des     resd 1
 irq_des     resb 8
 cmconfig    resb 216
+display_info resb 50
+            alignb 4
+pci_data    resb 8
 id_buf      resb 64
 id_buf_end:
             alignb 4

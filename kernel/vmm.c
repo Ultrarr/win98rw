@@ -696,6 +696,28 @@ static u32 c_alloc_cb_area(u32 n, u32 flags)
     return off;
 }
 
+/* Keep bookkeeping outside the caller's buffer. Some VxDs also use
+ * the allocation handle as a writable pointer (see vxd-services.md). */
+struct page_block {
+    struct page_block *next;
+    u32 lin, pages;
+};
+static struct page_block *page_blocks;
+
+static struct page_block **find_page_block(u32 lin)
+{
+    struct page_block **p = &page_blocks;
+    while (*p && (*p)->lin != lin)
+        p = &(*p)->next;
+    return p;
+}
+
+u32 vmm_page_count(u32 h)
+{
+    struct page_block *b = *find_page_block(h);
+    return b ? b->pages : 0;
+}
+
 /* _PageAllocate(nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr,
  * flags): EAX = handle, EDX = linear address. All pages are locked and in
  * the shared arena; handle and address are the same. */
@@ -720,17 +742,18 @@ static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, 
         return 0;
     if (flags & 1)
         memset(P2V(phys), 0, n * 4096);
-    if (phys_out && (flags & 2))
-        *phys_out = phys;
-    u32 lin = (u32)P2V(phys);
-    u32 *h = heap_alloc(8, 0);
-    if (!h) {
+    struct page_block *b = heap_alloc(sizeof *b, 0);
+    if (!b) {
         frame_free_contig(phys, n);
         return 0;
     }
-    h[0] = lin;
-    h[1] = n;
-    return (u64)lin << 32 | (u32)h;
+    if (phys_out && (flags & 2))
+        *phys_out = phys;
+    b->lin = (u32)P2V(phys);
+    b->pages = n;
+    b->next = page_blocks;
+    page_blocks = b;
+    return (u64)b->lin << 32 | b->lin;
 }
 
 static u32 c_page_free(u32 hmem, u32 flags)
@@ -738,11 +761,13 @@ static u32 c_page_free(u32 hmem, u32 flags)
     (void)flags;
     if (vmmpage_free(hmem))         /* a _PageReserve region */
         return 1;
-    u32 *h = (u32 *)hmem;
-    if (heap_size(h) != 8)
+    struct page_block **p = find_page_block(hmem);
+    struct page_block *b = *p;
+    if (!b)
         return 0;
-    frame_free_contig(V2P(h[0]), h[1]);
-    heap_free(h);
+    *p = b->next;
+    frame_free_contig(V2P(b->lin), b->pages);
+    heap_free(b);
     return 1;
 }
 
@@ -751,8 +776,8 @@ static u32 c_page_free(u32 hmem, u32 flags)
  * zeroes what was added); hMem 0 allocates. 0 on failure. */
 static u64 c_page_realloc(u32 hmem, u32 n, u32 flags)
 {
-    u32 *h = (u32 *)hmem;
-    if (hmem && heap_size(h) != 8)
+    u32 old = vmm_page_count(hmem);
+    if (hmem && !old)
         return 0;
     if (!n) {
         if (hmem)
@@ -762,8 +787,8 @@ static u64 c_page_realloc(u32 hmem, u32 n, u32 flags)
     u64 r = c_page_alloc(n, 0, 0, 0, 0, 0, 0, flags & 1);
     if (!r || !hmem)
         return r;
-    u32 lin = (u32)(r >> 32), keep = h[1] < n ? h[1] : n;
-    memcpy((void *)lin, (void *)h[0], keep * 4096);
+    u32 lin = (u32)(r >> 32), keep = old < n ? old : n;
+    memcpy((void *)lin, (void *)hmem, keep * 4096);
     c_page_free(hmem, 0);
     return r;
 }
@@ -772,10 +797,8 @@ static u64 c_page_realloc(u32 hmem, u32 n, u32 flags)
 static u64 c_page_size_addr(u32 hmem, u32 flags)
 {
     (void)flags;
-    u32 *h = (u32 *)hmem;
-    if (heap_size(h) != 8)
-        return 0;
-    return (u64)h[0] << 32 | h[1];
+    u32 n = vmm_page_count(hmem);
+    return n ? (u64)hmem << 32 | n : 0;
 }
 
 /* _PageGetAllocInfo(flags): EAX = pages that can be allocated, EDX = the
