@@ -116,8 +116,11 @@ void __stdcall start(void)
     /* the DirectDraw device that display VxDs ask for write combining */
     DWORD dd[5] = { 0 };
     CHECK(DeviceIoControl(b, 5, NULL, 0, dd, sizeof dd, &n, NULL) && n == sizeof dd, "DDRAW device services");
-    CHECK(dd[0] == (dd[4] ? 0x400u : 0u) && dd[1] == !dd[4],
-          "DDRAW version %lx, carry %lu, physical WC %lu", dd[0], dd[1], dd[4]);
+    char wc[2];
+    BOOL disabled = GetEnvironmentVariableA("W98RW_DDRAW_WC", wc, sizeof wc) == 1 && wc[0] == '0';
+    BOOL advertised = dd[4] && !disabled;
+    CHECK(dd[0] == (advertised ? 0x400u : 0u) && dd[1] == (DWORD)!advertised,
+          "DDRAW version %lx, carry %lu, physical WC %lu, disabled %d", dd[0], dd[1], dd[4], disabled);
     CHECK(dd[2] == 0 && dd[3] == 0xC000000Du, "uncached range %lx, above 4 GB %lx", dd[2], dd[3]);
 
     /* VMM, VMD, V86MMGR and VTD services display VxDs link to */

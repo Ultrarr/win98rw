@@ -104,12 +104,15 @@ static void read_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call)
     int readable = !IsBadReadPtr((void *)(base + off), delta * 321);
     u16 red = (de[14] & 0x40) ? 0xF800 : 0x7C00;
     u32 bad[2] = { 0, 0 }, edge[2] = { 0, 0 };
+    u16 sample[2] = { 0, 0 };
     for (int k = 0; readable && k < 2; k++) {
         int left = k ? 300 : 40, top = k ? 200 : 40;
         for (int y = -1; y <= 120; y++) {
             const volatile u16 *row = (const volatile u16 *)(base + off + (top + y) * delta);
             for (int x = -1; x <= 200; x++) {
                 u16 v = row[left + x];
+                if (!x && !y)
+                    sample[k] = v;
                 if (x < 0 || x == 200 || y < 0 || y == 120)
                     edge[k] += v == red;
                 else
@@ -127,6 +130,7 @@ static void read_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call)
     }
     say("W16TEST: readback at "); hex(base + off);
     say(" expected "); hex(red);
+    say(" first pixels "); hex(sample[0]); say(" "); hex(sample[1]);
     say(" non-red inside "); hex(bad[0]); say(" "); hex(bad[1]);
     say(" red outside "); hex(edge[0]); say(" "); hex(edge[1]); say("\r\n");
 }
@@ -577,7 +581,13 @@ void __stdcall start(void)
         ExitProcess(m ? 0 : 1);
     }
 
+    /* The short Win16 import is confined to the synthetic test module. */
+    char saved[32];
+    DWORD prev = GetEnvironmentVariableA("W98RW_W16PTR", saved, sizeof saved);
+    if (prev >= sizeof saved || !SetEnvironmentVariableA("W98RW_W16PTR", "16"))
+        fail(72, "select Win16 import convention", prev);
     u16 m = W16_LoadModule("W16TEST.DRV");
+    SetEnvironmentVariableA("W98RW_W16PTR", prev ? saved : NULL);
     if (!m)
         fail(4, "W16TEST.DRV not loaded", 0);
     u32 test1 = W16_GetProcAddress(m, "TEST1");
@@ -593,6 +603,9 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(m, (const char *)3), 0, 0, 0);
     if ((r & 0xFFFF) != 1)
         fail(8, "KERNEL imports", r);
+    r = W16_CallProc(W16_GetProcAddress(m, (const char *)13), 0, 0, 0);
+    if ((r & 0xFFFF) != 0x5F03)
+        fail(72, "Win16 import and internal pointer in USE32 code", r);
     r = W16_CallProc(W16_GetProcAddress(m, (const char *)4), 0, 0, 0);
     if (r != 0xA0000)
         fail(9, "__A000H", r);

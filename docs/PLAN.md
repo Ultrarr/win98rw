@@ -517,12 +517,16 @@ Next display work on emulators, in order:
    now returns to the driver's primary after a 16-bit VBE intro
    when the desktop starts at 8 bpp. Changing to a depth other than
    the driver's initial depth still requires VBE.
-   Check the DDRAW service 1 ABI on CPUs with write-combining MTRRs.
+   Defer the DDRAW service 1 ABI investigation on CPUs with WC MTRRs
+   while testing ATI. Keep the existing calling convention.
 2. [Windows 98 SE and BASE](TESTING.md#ati-rage-pro-on-86box) install on
    Rage Pro AGP and PCI. With explicit display PnP, BASE returns valid
    selectors on both cards, Rage XL and LT Pro. Trace why InquireInfo
-   and EnableDevice still return zero. Trace the Win16 call at DF:06AAh
-   with ATIR3HAL.DLL loaded. [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
+   and EnableDevice still return zero. With the opt-in Win16 import
+   setting and DDRAW WC disabled, ATIR3 passes the 16 bpp GDI check on
+   PCI and AGP. Investigate direct BitBlt readback, depth changes and
+   software DirectDraw before testing HAL escapes again.
+   [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
    installs on QEMU RV100 and passes InquireInfo. Identify vector 2Eh

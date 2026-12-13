@@ -222,7 +222,7 @@ disk video.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RU
 # no 8-bit modes, so the desktop starts at 16 bits. Use a 32-bit desktop
 # for DISPCHK so that both the change and restore switch depths.
 cp "$tmp/vddwin/SYSTEM.DAT" "$b/DISPCHK.EXE" "$tmp/add/"
-disk ati.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=TestVxD.VxD' 'W98RW /T TESTVXD.VXD' \
+disk ati.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=TestVxD.VxD' 'SET W98RW_DDRAW_WC=0' 'W98RW /T TESTVXD.VXD' 'W32RUN DIOCTEST /T' \
     'W32RUN ACCTEST /T' 'SET W98RW_VIDEO=640x480x32' 'W32RUN DISPCHK /T' 'SET W98RW_VIDEO=' 'W32RUN D3DTEST /T' 'DONE'
 
 # The WDM disks: the configuration of the test set with a WDM driver

@@ -961,9 +961,10 @@ Windows 98 packages have them:
   for QEMU only.
 
 Checked in emulators: the Cirrus 5446 in QEMU works (the same
-`CIRRUSMM.DRV` as for the 7548); the ATI Rage Pro drivers (Windows 98's
-`ATIR3.DRV` and ATI's `ATI2DRAE.DRV`) load in 86Box but their `Enable`
-still fails; there is no emulation of the C&T, NeoMagic or Rage Mobility
+`CIRRUSMM.DRV` as for the 7548). On [Rage Pro in 86Box](#ati-rage-pro-on-86box)
+the Windows 98 SE driver passes a fixed-depth GDI check with two
+experimental settings. ATI's `ATI2DRAE.DRV` still fails to enable.
+There is no emulation of the C&T, NeoMagic or Rage Mobility
 chips (the NeoMagic driver loads in QEMU, its mini-VDD wants the chip's
 BIOS).
 
@@ -1025,8 +1026,11 @@ fills the same rectangle first red and then green and reads a pixel
 after each fill. A pass requires both COLORREFs (000000FFh and 0000FF00h)
 and a return to the initial width, height and depth. Run on an idle
 desktop because another window painting over the test area can spoil
-the readback. Inspect the active driver and device separately. The
-SYSTEM.INI description can be stale, and VBE can pass the same test.
+the readback. On win98rw the probe uses W98RW_DispInfo to log the
+frame buffer, pitch, red mask and driver flag. When W98RW_DISPLAY is
+set, it requires the Win16 driver to own the screen at all three stages.
+On Windows 98 check the active driver and device separately. The
+SYSTEM.INI description can be stale.
 
 ### ATI Rage Pro on 86Box
 
@@ -1053,7 +1057,8 @@ InquireInfo replace `/E /D` with `/I`. Use `/N` to call both Enable
 stages without drawing.
 
 On build 11669 both IDs had revision 5Ch. Each mini-VDD reported
-chip ID 64h. These are win98rw results with the complete packages.
+chip ID 64h. These are win98rw results with the complete packages and
+default settings.
 
 | Package | Files installed | Mini-VDD functions | Last stage on AGP and PCI |
 |---|---:|---:|---|
@@ -1062,6 +1067,39 @@ chip ID 64h. These are win98rw results with the complete packages.
 
 Neither reached the drawing checks. See the
 [observed calls and separate HAL control](cleanroom/win16-display.md#rage-pro-in-86box-build-11669).
+
+For the experimental ATIR3 probe on a separate test disk, use
+
+    SET W98RW_PCSPK=0
+    SET W98RW_VIDEO=640x480x16
+    SET W98RW_DDRAW_WC=0
+    SET W98RW_W16PTR=16
+    C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\ATI.LOG /L C:\WINDOWS\SYSTEM\ATIR3.DRV /E /P
+
+Leave VDD_PNP unset. On Pentium II the WC override avoids a kernel
+fault after [DDRAW service 1](cleanroom/vxd-services.md#17-the-directdraw-devices-services-for-display-vxds).
+The other setting selects a Win16 import convention for USE32 callers.
+It is off by default. Keep the two settings local to this test.
+
+On both Rage Pro buses EnableDevice returned 1 at 640×480×16 with
+pitch 1280. PATCOPY and SRCCOPY both returned 1 in AX. Readback
+failed for all 24,000 pixels of each rectangle. Both first pixels were
+zero, with 7C00h expected. An earlier PCI probe with `/D` for DirectDraw
+faulted after drawing. Test these stages separately.
+
+For the GDI check copy `build/DISPCHK.EXE` to C:\ and boot a fresh
+copy of the installed disk with the same four SET lines above, then run
+
+    SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATIR3.DRV
+    C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
+    C:\WINDOWS\W32RUN C:\DISPCHK
+
+The PCI and AGP runs passed at a fixed 640×480×16. Both read back red
+and green with the driver flag set throughout. This does not establish
+that the driver's BitBlt or DirectDraw HAL works. Starting at 8 bpp
+on both buses gave a driver primary with pitch 640, then CDS_TEST returned
+DISP_CHANGE_BADMODE for 16 bpp.
 
 The same BASE procedure on [two further cards](../86box/README.md#ati-display-profiles)
 also installed 69 files per device. Both reported chip ID 64h, 21
@@ -1085,8 +1123,7 @@ and AGP and Rage XL PCI, 25 of 62 functions were registered. LT Pro
 AGP registered 26. All four returned CR 0 with carry set, then supplied
 valid selectors to the Win16 driver. Both Enable calls returned zero,
 without a fault. With the setting omitted, Rage Pro PCI reproduced the
-InquireInfo fault at 16 bpp. Neither vendor path on win98rw reached
-the drawing or game tests.
+InquireInfo fault at 16 bpp. BASE did not reach drawing.
 
 Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
 the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)

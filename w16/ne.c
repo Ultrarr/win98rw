@@ -26,6 +26,7 @@ struct w16mod w16_mods[W16_MAXMOD];
 #define NEF_DLL 0x8000
 #define SEGF_DATA 0x0001
 #define SEGF_RELOC 0x0100
+#define SEGF_USE32 0x2000
 
 static u16 rd16(const u8 *p) { return (u16)(p[0] | p[1] << 8); }
 static u32 rd32(const u8 *p) { return rd16(p) | (u32)rd16(p + 2) << 16; }
@@ -218,7 +219,7 @@ static struct w16mod *modref(struct w16mod *m, u16 i)
     return w16_find(name);
 }
 
-static int reloc_segment(struct w16mod *m, int s)
+static int reloc_segment(struct w16mod *m, int s, int short_imports)
 {
     struct w16seg *sg = &m->seg[s];
     const u8 *st = hdr(m, h16(m, NE_SEGTAB) + 8 * s);
@@ -272,14 +273,29 @@ static int reloc_segment(struct w16mod *m, int s)
             w16_log("%s: bad relocation %x %x %x", m->name, ftype, a, b);
             continue;
         }
-        /* non-additive fixups chain through the words at the targets */
+        /* Some USE32 callers store a Win16 entry in a type 11 import
+         * slot and pass a 16:16 return address. Only adapt our Win16
+         * stubs, never internal pointers, data or additive references. */
+        u8 kind = stype & 0x0F;
+        if (short_imports && kind == 11 && !(ftype & 4) && (ftype & 3) &&
+            (sg->flags & (SEGF_USE32 | SEGF_DATA)) == SEGF_USE32 &&
+            target && SELOF(target) == w16_thunk_sel())
+            kind = 3;
+        /* The chain itself needs a word, even at a byte fixup. */
+        u32 width = 2;
+        if (kind == 11)
+            width = 6;
+        else if (kind == 3 || kind == 13)
+            width = 4;
+        else if (kind == 0 && (ftype & 4))
+            width = 1;
         u16 off = src;
         for (int guard = 0; guard < 0x8000; guard++) {
-            if ((u32)off + 4 > sg->size)
+            if ((u32)off + width > sg->size)
                 break;
-            u16 next = rd16(mem + off);
+            u16 next = (ftype & 4) ? 0xFFFF : rd16(mem + off);
             u32 v;
-            switch (stype & 0x0F) {
+            switch (kind) {
             case 0:                 /* low byte */
                 mem[off] = (u8)(((ftype & 4) ? mem[off] : 0) + OFFOF(target));
                 break;
@@ -296,18 +312,17 @@ static int reloc_segment(struct w16mod *m, int s)
                 put16_(mem + off, (u16)(OFFOF(target) + v));
                 break;
             case 11:                /* 16:32 pointer */
-                put16_(mem + off, OFFOF(target));
-                put16_(mem + off + 2, 0);
-                put16_(mem + off + 4, SELOF(target));
-                break;
             case 13:                /* 32-bit offset */
-                put16_(mem + off, OFFOF(target));
-                put16_(mem + off + 2, 0);
+                v = ((ftype & 4) ? rd32(mem + off) : 0) + OFFOF(target);
+                put16_(mem + off, (u16)v);
+                put16_(mem + off + 2, (u16)(v >> 16));
+                if (kind == 11)
+                    put16_(mem + off + 4, SELOF(target));
                 break;
             default:
                 w16_log("%s: relocation type %u (fixup %x, %s.%u, seg %d at %x)", m->name, stype, ftype, (ftype & 3) == 1 && modref(m, a) ? modref(m, a)->name : "?", b, s + 1, off);
             }
-            if ((ftype & 4) || next == 0xFFFF)
+            if (next == 0xFFFF)
                 break;
             off = next;
         }
@@ -569,9 +584,12 @@ struct w16mod *w16_load(const char *path)
         if (!load_import(name, dir))
             w16_log("%s: imported module %s not found", m->name, name);
     }
+    char ptr[3];
+    int short_imports = GetEnvironmentVariableA("W98RW_W16PTR", ptr, sizeof ptr) == 2 &&
+                        ptr[0] == '1' && ptr[1] == '6';
     for (int s = 0; s < m->nseg; s++)
         if (m->seg[s].flags & SEGF_RELOC)
-            reloc_segment(m, s);
+            reloc_segment(m, s, short_imports);
     patch_prologues(m);                 /* an EXE too: one instance per process (task16.c) */
 
     /* LibMain: DI = instance, DS = data, CX = heap size, ES:SI = the

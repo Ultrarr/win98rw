@@ -137,7 +137,7 @@ $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
 
 # Same desktop test on Windows 98 and win98rw (docs/TESTING.md).
-$(B)/DISPCHK.EXE: tools/dispchk/dispchk.c
+$(B)/DISPCHK.EXE: tools/dispchk/dispchk.c w32/lib/w98disp.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \

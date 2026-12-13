@@ -3,10 +3,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "../../w32/lib/w98disp.h"
 
 static HANDLE log_file;
 static DEVMODEA original, requested;
 static char line[320];
+static BOOL (WINAPI *disp_info)(struct w98rw_disp *);
+static int require_driver;
 
 static void note(const char *s)
 {
@@ -43,6 +46,19 @@ static int observe(const char *label, DEVMODEA *expect)
     ReleaseDC(NULL, dc);
     wsprintfA(line, "DISPCHK: %s %dx%dx%d", label, w, h, bpp);
     note(line);
+    if (disp_info) {
+        struct w98rw_disp d;
+        if (!disp_info(&d))
+            return 0;
+        int native = (d.flags & W98RW_DISP_DRIVER) != 0;
+        wsprintfA(line, "DISPCHK: Win16 driver %d, frame buffer %08lx, pitch %d, red mask %08lx",
+                  native, (DWORD)d.fb, d.pitch, d.rmask);
+        note(line);
+        if (require_driver && !native) {
+            note("DISPCHK: requested Win16 driver does not own the screen");
+            return 0;
+        }
+    }
     if (!expect) {
         mode(&original, w, h, bpp);
         return w > 0 && h > 0 && bpp > 0;
@@ -77,6 +93,11 @@ static int readback(void)
 
 static int check(void)
 {
+    disp_info = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
+    char driver[64];
+    require_driver = GetEnvironmentVariableA("W98RW_DISPLAY", driver, sizeof driver) != 0;
+    if (require_driver && !disp_info)
+        return 0;
     if (!observe("initial", NULL))
         return 0;
     mode(&requested, 640, 480, 16);
