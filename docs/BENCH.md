@@ -291,19 +291,41 @@ disk's speed), the sound thread is late by at most 12 to 39 ms against 53
 ms to 2 s, and the CPU share moves between 70 and 100 % with the host's
 load against 1 to 4 % before. WRITE and READ above do not change.
 
-The additional RDBG rows exercise `_lopen` with `_lread` (4 KiB) and
-`_hread` (64 KiB), and `CopyFileA` (chunk 0, chosen internally).
-Each uses its own 2 MiB source. Check for `DISKBG done` and 2,097,152
-bytes on every row. For a copy the test checks the destination size
-and includes time spent writing. Compare `cpu_pct` and
-`tick_late_max_ms` against the same API with the same clock setting.
-The figures above cover the original `ReadFile` rows only.
-
 The rows of the tables above stay within 5 % of the code before (local
 QEMU 8.2, Pentium MMX: boot 2,244 against 2,364 ms, listing a folder 742
 against 712 µs, the other rows within 3.5 %): a call that finds everything in
 the cache runs once, as before (section 10 of
 [cleanroom/disk.md](cleanroom/disk.md)).
+
+### Legacy reads and file copies
+
+The additional DISKBG RDBG rows exercise `_lopen` with `_lread` and
+`_hread`, and `CopyFileA` (chunk 0, chosen internally). Each uses its
+own 2 MiB source. Check for `DISKBG done` and 2,097,152 bytes on every
+row. For a copy the test checks the destination size and includes time
+spent writing.
+
+2026-12-14, QEMU on Windows, Pentium III with 64 MiB, Pentium MMX
+build, IDE throttled to 1,000,000 B/s, default clock. DISKBG started
+from W32RUN without the shell. Each pair ran in both orders, on fresh
+snapshots of the same disk with just KERNEL32 changed from #288.
+Ranges show the two readings. The CPU column is the spinning thread's
+work as a percentage of its own idle-disk baseline.
+
+| Call | CPU before → after, % | Worst wake-up delay before → after, ms | Transfer before → after, ms |
+|---|---:|---:|---:|
+| ReadFile 4 KiB | 41–46 → 45–53 | 67–85 → 81–90 | 2040–2072 → 2049–2073 |
+| ReadFile 64 KiB | 58–63 → 69–71 | 48–74 → 55–85 | 2013–2029 → 2019–2021 |
+| ReadFile 256 KiB | 64 → 47–70 | 50–77 → 167–197 | 2062–2177 → 2441–2685 |
+| _lread 4 KiB | 2–3 → 45–47 | 1994–2356 → 79–100 | 2004–2366 → 2003–2026 |
+| _hread 64 KiB | 7–9 → 69–70 | 61–73 → 36–70 | 2002–2025 → 2014–2021 |
+| CopyFileA | 17–21 → 55 | 58–59 → 59–77 | 4135–4156 → 4144–4164 |
+
+During `_lread` the timer thread woke just once before, 64 and 83
+times after. The copy kept more CPU available to other threads while
+taking about the same time. The 256 KiB ReadFile control was slower
+in both runs. Recheck this row separately. The two attempts with
+`-icount` on the new build stopped before any DISKBG output.
 
 ### What the speed comes from
 
