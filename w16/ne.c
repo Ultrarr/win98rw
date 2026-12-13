@@ -409,9 +409,10 @@ static u8 *read_file(const char *path, u32 *len)
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u32 n = GetFileSize(h, 0);
-    u8 *b = mem_alloc(n + 16);
+    u8 *b = n <= 0xFFFFFFFFu - 16 ? mem_alloc(n + 16) : 0;
     DWORD got = 0;
     if (!b || !ReadFile(h, b, n, &got, 0) || got != n) {
+        mem_free(b);
         CloseHandle(h);
         return 0;
     }
@@ -464,11 +465,13 @@ struct w16mod *w16_load(const char *path)
     u8 *img = read_file(path, &len);
     if (!img || len < 0x40 || img[0] != 'M' || img[1] != 'Z') {
         w16_log("%s: not found or not an executable", path);
+        mem_free(img);
         return 0;
     }
     u32 ne = rd32(img + 0x3C);
-    if (ne + 0x40 > len || img[ne] != 'N' || img[ne + 1] != 'E') {
+    if (ne > len - 0x40 || img[ne] != 'N' || img[ne + 1] != 'E') {
         w16_log("%s: not an NE module", path);
+        mem_free(img);
         return 0;
     }
     struct w16mod tmp;
@@ -476,15 +479,23 @@ struct w16mod *w16_load(const char *path)
     tmp.image = img;
     tmp.imagelen = len;
     tmp.ne = ne;
-    const u8 *rn = hdr(&tmp, h16(&tmp, NE_RESNAMES));
+    u32 names = h16(&tmp, NE_RESNAMES);
+    if (names >= len - ne || img[ne + names] >= len - ne - names) {
+        mem_free(img);
+        return 0;
+    }
+    const u8 *rn = hdr(&tmp, names);
     upname(tmp.name, rn + 1, rn[0], sizeof tmp.name);
     struct w16mod *m = w16_find(tmp.name);
     if (m) {
         m->refs++;
+        mem_free(img);
         return m;
     }
-    if (!(m = slot()))
+    if (!(m = slot())) {
+        mem_free(img);
         return 0;
+    }
     *m = tmp;
     /* the full path, as Windows keeps it for GetModuleFileName: programs
      * take their source directory from it (an InstallShield 3 SETUP.EXE
@@ -497,18 +508,24 @@ struct w16mod *w16_load(const char *path)
     m->nseg = h16(m, NE_NSEG);
     m->autods = h16(m, NE_AUTODATA);
     m->refs = 1;
-    if (m->nseg > W16_MAXSEG) {
-        w16_log("%s: %u segments", m->name, m->nseg);
-        m->name[0] = 0;
-        return 0;
+    /* NE entry points use byte segment numbers. Allocate only the
+     * descriptors this module needs (ATI2I9AG.DLL has 72). */
+    u32 tab = h16(m, NE_SEGTAB);
+    u16 align = h16(m, NE_ALIGN);
+    if (m->nseg > 255 || m->autods > m->nseg || tab + 8u * m->nseg > len - ne || align >= 32) {
+        w16_log("%s: invalid segment table (%u segments)", m->name, m->nseg);
+        goto fail;
     }
+    if (m->nseg && !(m->seg = mem_alloc(m->nseg * sizeof *m->seg)))
+        goto fail;
     if (w16_trace)
         w16_log("loading %s (%s), %u segments", m->name, path, m->nseg);
 
     /* segments */
-    u16 align = h16(m, NE_ALIGN);
     for (int s = 0; s < m->nseg; s++) {
-        const u8 *st = hdr(m, h16(m, NE_SEGTAB) + 8 * s);
+        const u8 *st = hdr(m, tab + 8 * s);
+        if (rd16(st) > (len >> align))
+            goto fail;
         u32 foff = (u32)rd16(st) << align;
         u32 flen = rd16(st) ? (rd16(st + 2) ? rd16(st + 2) : 0x10000) : 0;
         u32 size = rd16(st + 6) ? rd16(st + 6) : 0x10000;
@@ -525,17 +542,21 @@ struct w16mod *w16_load(const char *path)
             size = 0x10000;
         sg->size = size;
         sg->lin = (u32)mem_alloc(size);
-        if (!sg->lin || foff + flen > len)
-            return 0;
+        if (!sg->lin || flen > len - foff)
+            goto fail;
         memcpy((void *)sg->lin, img + foff, flen);
         /* NE segment flag 2000h: a USE32 segment (Windows 98's ATI drivers have them) */
         sg->sel = w16_sel_new(sg->lin, size - 1, (sg->flags & SEGF_DATA ? 0 : 1) | (sg->flags & 0x2000 ? 2 : 0));
+        if (!sg->sel)
+            goto fail;
         if (w16_trace)
             w16_log("  segment %u: %s%s, %x bytes, selector %x", s + 1, sg->flags & 0x2000 ? "32-bit " : "",
                     sg->flags & SEGF_DATA ? "data" : "code", size, sg->sel);
     }
     /* module handle: a selector over the NE header */
     m->hmod = w16_sel_new((u32)img + ne, 0xFF, 0);
+    if (!m->hmod)
+        goto fail;
 
     /* imported modules */
     char dir[128];
@@ -591,4 +612,18 @@ struct w16mod *w16_load(const char *path)
             w16_log("%s: DllEntryPoint returned %x", m->name, r.eax & 0xFFFF);
     }
     return m;
+
+fail:
+    /* No imports have run yet. Do not leave a partial module for a
+     * second LoadLibrary to find after running out of selectors. */
+    if (m->seg) {
+        for (int s = 0; s < m->nseg; s++) {
+            w16_sel_free(m->seg[s].sel);
+            mem_free((void *)m->seg[s].lin);
+        }
+        mem_free(m->seg);
+    }
+    mem_free(img);
+    memset(m, 0, sizeof *m);
+    return 0;
 }

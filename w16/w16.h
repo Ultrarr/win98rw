@@ -11,7 +11,6 @@
 typedef signed int s32;
 
 #define W16_MAXMOD 16
-#define W16_MAXSEG 32
 
 /* a far pointer of the 16-bit world: selector in the high word */
 typedef u32 segptr;
@@ -39,7 +38,7 @@ struct w16mod {
     u32 ne;             /* offset of the NE header in image */
     u16 flags;          /* NE header flags */
     u16 nseg;
-    struct w16seg seg[W16_MAXSEG];
+    struct w16seg *seg; /* nseg entries, allocated with the module */
     u16 autods;         /* 1-based automatic data segment number, 0 none */
     u16 hmod;           /* module handle: a selector over the NE header */
     u16 refs;

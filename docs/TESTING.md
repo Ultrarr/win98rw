@@ -1081,9 +1081,25 @@ Reboot and run the display probe.
     C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATI2VXAG.VXD
     C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\RVE.LOG /L C:\WINDOWS\SYSTEM\ATI2DRAG.DRV /E /D
 
-The VxD loaded and the DRV's LibMain returned 1. InquireInfo
-returned zero when W16HOST rejected the 72 segments of ATI2I9AG.DLL
-at its 32-segment limit. Check RVE.LOG as well as the exit code.
+Repeat at 640x480x16. Check RVE.LOG as well as the exit code.
+The old 32-segment limit rejected ATI2I9AG.DLL and InquireInfo
+returned zero. With all 72 segments loaded, LibMain returned 1
+for both the DRV and DLL. The two runs now give these results.
+
+| Mode | InquireInfo AX | PDEVICE bytes requested | EnableDevice AX |
+|---|---|---|---|
+| 640x480x8 | 006Eh | 0488h | 0 |
+| 640x480x16 | 006Eh | 0088h | 0 |
+
+ATI2VXAG.VXD loaded, but there was no mini-VDD registration report
+and the VDD API 83h calls showed no REGISTER_DISPLAY_DRIVER callback.
+Both probes ended with an empty PDEVICE. The vendor display path
+is still unavailable.
+
+W16TEST.DRV exercises the same segment count without vendor files.
+Its automatic data, fixed exports and internal selector relocations
+use segment 72. The old loader fails check 04. W16TEST /T now
+passes on QEMU with both 486 and Pentium III CPUs.
 
 ### S3 Trio64V2/DX on 86Box
 

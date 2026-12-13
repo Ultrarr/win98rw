@@ -16,9 +16,10 @@
         bits    16
 
 ; file layout: fixed places for the segments (16-byte sectors)
-CODE_AT equ     200h
-DATA_AT equ     800h
-NONRES_AT equ   0C00h
+CODE_AT equ     500h
+DATA_AT equ     0B00h
+NONRES_AT equ   0F00h
+DATA_SEG equ    72                      ; exercise high segment indices
 
 ; ---------------------------------------------------------------- header
         section hdr start=0
@@ -29,11 +30,11 @@ ne:     db      'NE', 5, 10
         dw      enttab - ne, enttab_end - enttab
         dd      0
         dw      8301h                   ; DLL, single data
-        dw      2                       ; automatic data segment
+        dw      DATA_SEG                ; automatic data segment
         dw      400h, 0                 ; heap, stack
         dw      libmain, 1              ; CS:IP
         dd      0                       ; SS:SP
-        dw      2, 2                    ; segments, modules
+        dw      DATA_SEG, 2             ; segments, modules
         dw      nonres_end - nonres
         dw      segtab - ne, resnames - ne, resnames - ne
         dw      modref - ne, impnames - ne
@@ -43,6 +44,9 @@ ne:     db      'NE', 5, 10
         dw      0, 0, 0, 030Ah
 
 segtab: dw      CODE_AT >> 4, code_end, 0D50h, code_end
+%rep DATA_SEG - 2
+        dw      0, 0, 1, 16             ; uninitialized data
+%endrep
         dw      DATA_AT >> 4, data_end, 0C51h, data_end
 
 resnames:
@@ -92,7 +96,7 @@ enttab: db      7, 0FFh
         dw      proftest
         db      3, 0CDh, 3Fh, 1
         dw      control
-        db      1, 2                    ; fixed bundle in the data segment
+        db      1, DATA_SEG             ; fixed bundle in the data segment
         db      1
         dw      thk16
         db      3, 0FFh
@@ -102,7 +106,7 @@ enttab: db      7, 0FFh
         dw      slnone
         db      3, 0CDh, 3Fh, 1
         dw      slconn
-        db      1, 2
+        db      1, DATA_SEG
         db      1
         dw      thksl
         db      0
@@ -486,11 +490,11 @@ code_end:
         db      3, 1
         dw      fix_gsb, 1, 186
         db      2, 0                    ; selector, internal reference
-        dw      fix_dseg, 2, 0
+        dw      fix_dseg, DATA_SEG, 0
         db      3, 1
         dw      fix_prof, 1, 127
         db      2, 0
-        dw      fix_sldseg, 2, 0
+        dw      fix_sldseg, DATA_SEG, 0
         db      3, 1
         dw      fix_c16, 1, 631
         db      3, 1
