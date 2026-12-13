@@ -38,7 +38,23 @@ for the existing measurements. For ATI use a separate build with
 the [devices](https://github.com/86Box/86Box/blob/master/src/video/vid_table.c)
 and matching ROMs. Verify the PCI ID in the guest before testing.
 
-Start with Rage Pro AGP (1002:4742). For separate controls try
+We used [86Box build 11669](https://ci.86box.net/job/86Box/11669/)
+with the following driver test profiles. Each has 64 MiB RAM and
+no sound card. The table gives the resources observed on these
+boots. Use the guest log to check what the BIOS assigned on yours.
+
+| Profile | Board and CPU | ID | VRAM | BAR0 / I/O / BAR2 | IRQ |
+|---|---|---|---:|---|---:|
+| [Rage Pro AGP](ati/rage-pro-agp.cfg) | ASUS P3B-F, Pentium II 233 | 1002:4742 | 8 MiB | E2000000 / D800 / E1800000 | 11 |
+| [Rage Pro PCI](ati/rage-pro-pci.cfg) | Soltek SL-56A5, Mobile Pentium MMX 266 | 1002:4750 | 4 MiB | E0000000 / 6800 / E1000000 | 10 |
+
+Add a separate IDE disk per driver and save the BIOS settings
+before unattended boots. Both profiles used existing board NVR
+settings. A fresh P3B-F configuration did not reach DOS in the
+first trial. See the [driver probes](../docs/TESTING.md#ati-rage-pro-on-86box)
+for Windows 98 SE and BASE results.
+
+For separate controls try
 `mach64_ragexl_pci` (1002:4752) and `mach64_ragelt_agp` (1002:4C42).
 See [driver selection](../docs/DRIVERPACK.md#ati-display-drivers).
 None of these is a Mobility M1. Use QEMU for the desktop RV100.

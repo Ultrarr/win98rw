@@ -668,3 +668,31 @@ Sys_Dynamic_Device_Init after mapping A0000h and calling INT 10h
 AX=4F14h (a NeoMagic VBE OEM function; QEMU's BIOS answers 100h), and
 `Enable(InquireInfo)` fails.
 
+### Rage Pro in 86Box build 11669
+
+The [AGP and PCI probes](../TESTING.md#ati-rage-pro-on-86box)
+used two clean installations of each package, one per bus. These
+later results differ from the earlier tests above. The values
+below are observations from the VDD and Win16 calls and the
+processor's fault report. The fault addresses are specific to
+these runs.
+
+- On AGP (1002:4742) both mini-VDDs found 8 MiB at E2000000h.
+  On PCI (1002:4750) they found 4 MiB at E0000000h.
+  The Windows 98 SE driver wrote the corresponding VideoMemory,
+  MMIO = 1 and Linear = 0 under INFO on both buses.
+- With the whole Windows 98 SE package the driver loaded ATIR3HAL.DLL,
+  which returned 1 from LibMain. InquireInfo succeeded. EnableDevice
+  faulted at DF:06AAh with error 0 on both buses. On PCI the last
+  observed KERNEL calls were GlobalSmartPageLock, GlobalAlloc and
+  GlobalLock. With ATIR3HAL.DLL temporarily renamed on a separate
+  PCI disk, InquireInfo still succeeded and EnableDevice returned
+  zero with an empty PDEVICE. Omitting the HAL isolates the fault
+  but does not make the driver usable.
+- With BASE, ATI2DRAE.DRV faulted during InquireInfo at 23F:9AA9h
+  with error 14h on both buses. On PCI the ATI2I9AE.DLL module
+  returned 1 from LibMain. GetProcAddress found IDC_EnableCRTController.
+  The last calls were AllocSelector, PrestoChangoSelector,
+  SetSelectorBase with C0000h and SetSelectorLimit. Check the selector
+  arguments and results before attributing this to chip detection.
+

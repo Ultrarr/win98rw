@@ -992,8 +992,7 @@ What happens:
   `C:\DRV\CHIPS.LOG`; reboot after the photo.
 - **Failure**: `W16TEST: ...` lines on the screen, for example
   `Enable(EnableDevice) returned 0x00000000`. Send them and the file
-  `C:\DRV\CHIPS.LOG`: it holds the driver's whole conversation with our
-  KERNEL, the registry and the VDD, and if the driver reports an error
+  `C:\DRV\CHIPS.LOG`: it holds the available Win16 trace and, if the driver reports an error
   itself, the lines `RegSetValueEx(..., ErrorCode ...)` and
   `ErrorMessage` with its text.
 - `win98rw PANIC` in red: a photo of the screen.
@@ -1002,6 +1001,49 @@ For another laptop the INF, the device id and the `.VXD`/`.DRV` names
 change as in the table. `DRVINST /L C:\DRV\NAME.INF` lists an INF's
 devices with their ids; the mini-VDD (`.VXD`) and the driver (`.DRV`)
 are in its `minivdd` and `drv` lines.
+
+With `/F`, W16TEST saves and flushes the results before loading the
+driver, before each Enable call, before drawing and before the group
+of DirectDraw escapes. If the client faults, the last `W16TEST: entering`
+line identifies the pending stage. The trace in that file ends before
+the stage. Check W98RW.LOG for the fault. On normal completion the
+final log replaces the intermediate one. A successful process exit
+alone only confirms that the module loaded. Check both Enable results.
+
+### ATI Rage Pro on 86Box
+
+Use the [AGP and PCI profiles](../86box/README.md#ati-display-profiles)
+and one copy of the system disk per package. Put either DXATI.INF
+and the 15 files from its ATIR3.CopyFiles section (Windows 98 SE),
+or the [BASE Mach64 package](DRIVERPACK.md#ati-display-drivers)
+in C:\DRV. Start with F5 as above. On AGP use
+
+    C:\WINDOWS\W98RW
+    C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST /F C:\DRV
+    C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST C:\DRV\DXATI.INF PCI\VEN_1002&DEV_4742
+
+Use ATII9XAE.INF for BASE and replace 4742 with 4750 on PCI.
+Reboot with F5. For Windows 98 SE run
+
+    SET W98RW_PCSPK=0
+    SET W98RW_VIDEO=640x480x8
+    C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\ATI.LOG /L C:\WINDOWS\SYSTEM\ATIR3.DRV /E /D
+
+For BASE substitute ATI2VXAE.VXD and ATI2DRAE.DRV. To stop after
+InquireInfo replace `/E /D` with `/I`. Use `/N` to call both Enable
+stages without drawing.
+
+On build 11669 both IDs had revision 5Ch. Each mini-VDD reported
+chip ID 64h. These are win98rw results with the complete packages.
+
+| Package | Files installed | Mini-VDD functions | Last stage on AGP and PCI |
+|---|---:|---:|---|
+| Windows 98 SE | 15 | 29 of 62 | InquireInfo returned 6Eh in AX, 640×480×8, PDEVICE size 458h. General protection fault during EnableDevice. |
+| BASE | 69 | 21 of 62 | General protection fault during InquireInfo. |
+
+Neither reached the drawing checks. See the
+[observed calls and separate HAL control](cleanroom/win16-display.md#rage-pro-in-86box-build-11669).
 
 ### S3 Trio64V2/DX on 86Box
 
