@@ -61,6 +61,7 @@ struct accel_ops {
     void (*cur_load)(u8 *img, const u8 *andm, const u8 *xorm);
     int (*cur_set)(int x, int y, int show);
     int (*ovl_set)(const struct w98rw_ovl *o);
+    int (*set_start)(DWORD off);
 };
 void *kdrv_map(u32 phys, u32 size, u32 cache);
 u32 vbe_vram_bytes(void);
@@ -70,8 +71,12 @@ void vbe_set_vram_bytes(u32 n);
 #define CHIP_HOST
 void outb(u16 p, u8 v);
 u8 inb(u16 p);
+void outw(u16 p, u16 v);
 void chip_written(u32 r);
 #define VBE_MAP_MAX (64u << 20)
+static inline DWORD GetEnvironmentVariableA(const char *name, char *v, DWORD n)
+{ (void)name; (void)v; (void)n; return 0; }
+static inline int stricmp_(const char *a, const char *b) { return strcmp(a, b); }
 static inline void Sleep(DWORD ms) { (void)ms; }
 static inline char *strncpy_(char *d, const char *s, unsigned n) { strncpy(d, s, n - 1); d[n - 1] = 0; return d; }
 #endif

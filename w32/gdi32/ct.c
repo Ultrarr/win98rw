@@ -74,6 +74,8 @@
 #define BR(n) ((n) * 4u)
 
 static volatile u32 *regs;
+static volatile u32 *vlb_regs;
+static u32 vlb_fb;
 static int new_busy;                /* 69000, 69030: BR04 bit 31 */
 
 static void wr(u32 r, u32 v) { regs[r / 4] = v; }
@@ -267,12 +269,10 @@ static int t_ovl_set(const struct w98rw_ovl *o)
     return 1;
 }
 
-int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
+static int ct_bind(u16 device, u32 fb, int legacy, struct w98rw_accel *a, struct accel_ops *o)
 {
-    if (p->vendor != 0x102C)
-        return 0;
     const char *name;
-    switch (p->device) {
+    switch (device) {
     case 0x00E0: name = "C&T 65550"; break;
     case 0x00E4: name = "C&T 65554"; break;
     case 0x00E5: name = "C&T 65555"; break;
@@ -281,13 +281,20 @@ int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o
     case 0x0C30: name = "C&T 69030"; break;
     default: return 0;
     }
-    u32 vram = vbe_vram_bytes(), fb = p->bar[0] & ~0xFu;
+    u32 vram = vbe_vram_bytes();
     if (vram < 65536 || !fb)
         return 0;
-    regs = kdrv_map(fb + 0x400000u, 4096, 0);
+    if (legacy && vlb_regs && vlb_fb == fb)
+        regs = vlb_regs;
+    else
+        regs = kdrv_map(fb + 0x400000u, 4096, 0);
     if (!regs)
         return 0;
-    new_busy = p->device == 0x00C0 || p->device == 0x0C30;
+    if (legacy) {
+        vlb_fb = fb;
+        vlb_regs = regs;
+    }
+    new_busy = device == 0x00C0 || device == 0x0C30;
     strncpy_(a->name, name, sizeof a->name);
     if (vram > (8u << 20))
         vram = 8u << 20;            /* 23 address bits */
@@ -302,8 +309,8 @@ int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o
     o->cur_off = cur_at;
     o->cur_load = t_cur_load;
     o->cur_set = t_cur_set;
-    is_69030 = p->device == 0x0C30;
-    zoom_max = p->device == 0x00E0 && xr(0x04) < 2 ? 0x40 : 0x100;
+    is_69030 = device == 0x0C30;
+    zoom_max = device == 0x00E0 && xr(0x04) < 2 ? 0x40 : 0x100;
     a->ovl_fourcc[0] = W98RW_FOURCC_YUY2;
     a->ovl_nfourcc = 1;
     a->ovl_min_stretch = 1000;
@@ -314,5 +321,48 @@ int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o
     o->fill = t_fill;
     o->copy = t_copy;
     o->busy = t_busy;
+    return 1;
+}
+
+int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
+{
+    return p->vendor == 0x102C && ct_bind(p->device, p->bar[0] & ~0xFu, 0, a, o);
+}
+
+/* Legacy probe for non-PCI systems. Check the firmware's active LFB against the
+ * 65550's address registers before touching MMIO; never reprogram either.
+ * XR02 is an indexed ID, not a PCI device ID (the data book lists E4h).
+ * XR05/06, XR08 and XR0A: 65550 data book, section 13.1. */
+int ct_vlb_identify(u32 *linear_base)
+{
+    u8 old_index = inb(0x3D6);
+    u8 lo = xr(0), hi = xr(1), id = xr(2), id_hi = xr(3);
+    u8 bus = xr(0x08), map = xr(0x0A);
+    u32 base_hi = xr(0x06), base_lo = xr(0x05);
+    outb(0x3D6, old_index);
+    if (lo != 0x2C || hi != 0x10 || id_hi || (id != 0xE0 && id != 0xE4) || (bus & 1))
+        return 0;
+    *linear_base = (map & 0x32) == 2 ? (base_hi << 24) | ((base_lo & 0x80u) << 16) : 0;
+    return 1;
+}
+
+int ct_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o)
+{
+    u32 base;
+    if (phys < (8u << 20) || (phys & 0x007FFFFFu) || vbe_vram_bytes() != (1u << 20) ||
+        !ct_vlb_identify(&base) || base != phys)
+        return 0;
+    u8 old_index = inb(0x3D6);
+    if (!ct_bind(0x00E0, phys, 1, a, o))
+        return 0;
+    outb(0x3D6, old_index);
+    strncpy_(a->name, "C&T 65550 (VLB)", sizeof a->name);
+    a->vendor = 0x102C;
+    a->device = 0x00E0;
+    /* Validate BitBLT independently before enabling the cursor or overlay. */
+    o->cur_load = NULL;
+    o->cur_set = NULL;
+    a->ovl_nfourcc = 0;
+    o->ovl_set = NULL;
     return 1;
 }

@@ -276,6 +276,7 @@ static void screen_of(const struct w98rw_mode *m, u8 *fb)
 
 static int vbe_set(const struct w98rw_mode *m)
 {
+    accel_vlb_leave();
     struct rm s = { 0 };
     s.eax = 0x4F02; s.ebx = (u32)m->num | 0x4000;
     return !rm_int(0x10, &s) && (s.eax & 0xFFFF) == 0x004F;
@@ -289,6 +290,7 @@ static int vbe_mode(const struct w98rw_mode *m)
     screen_of(m, fb);
     desk_mode = m;
     dac_vga = !(m->flags & W98RW_MODE_NOVGA);
+    accel_vlb_mode(m, fb);
     dbgout("gdi: VBE %x.%x mode %x %dx%dx%d, frame buffer %x\n", vbe_ver >> 8, vbe_ver & 0xFF, m->num, m->w, m->h,
            m->bpp, vbe_phys(m));
     return 1;
@@ -338,6 +340,7 @@ void disp_init(void)
         mode_set = 1;
         dac_vga = 1;
         dbgout("gdi: VGA mode 13h 320x200x8\n");
+        accel_vlb_banked();
     } else {
         screen.w = w; screen.h = h; screen.pitch = w;   /* 8 bpp */
         screen.bits = mem_alloc((unsigned)(w * h));
@@ -356,6 +359,7 @@ void disp_exit(void)
         return;
     display_owner(0);
     mode_set = 0;
+    accel_vlb_leave();
     drv_exit();
     struct rm r = { 0 };
     r.eax = 0x0003;
@@ -370,9 +374,10 @@ EXPORT void WINAPI W98RW_GdiRestoreMode(void)
     screen_away = 0;                    /* the chip draws on the screen again */
     if (!mode_set || dd_owned || drv_on)    /* a driver: not yet */
         return;
-    if (desk_mode)
-        vbe_set(desk_mode);
-    else {
+    if (desk_mode) {
+        if (vbe_set(desk_mode))
+            accel_vlb_mode(desk_mode, vbe_map(desk_mode));
+    } else {
         struct rm r = { 0 };
         r.eax = 0x0013;
         rm_int(0x10, &r);
