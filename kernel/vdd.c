@@ -5,6 +5,7 @@
  * Specification: docs/cleanroom/vdd.md. */
 #include "vmmint.h"
 #include "vflat.h"
+#include "../common/vidmode.h"
 
 #define NMINI 62                    /* dispatch entries of a Windows 98 mini-VDD */
 enum {
@@ -130,11 +131,15 @@ static void fill_displayinfo(void *buf, u32 size)
     d.info_flags = DI_MONITOR_NOT_VALID;
     d.devnode = configmg_display_node();
     memcpy(d.driver, "DISPLAY", 8);
-    d.xres = 640;
-    d.yres = 480;
+    int width = 640, height = 480, depth = 8;
+    const char *mode = vmm_getenv("W98RW_VIDEO");
+    if (mode)
+        parse_mode(mode, &width, &height, &depth);
+    d.xres = (u16)width;
+    d.yres = (u16)height;
     d.dpi = 96;
     d.planes = 1;
-    d.bpp = 8;
+    d.bpp = (u8)depth;
     d.refresh_max = 60;
     d.refresh_min = 60;
     memcpy(buf, &d, size < sizeof d ? size : sizeof d);

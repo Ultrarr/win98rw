@@ -542,6 +542,14 @@ copy, kept outside the repository:
   On QEMU's standard VGA BIOS neither answers. What it expects to find
   is to be learnt (**(verify)**: the DDK's notes on the generic frame
   buffer driver).
+- On the [86Box 486 PCI control](../TESTING.md#s3-trio64v2dx-on-86box)
+  the Windows 98 SE S3 display driver obtained USER.602
+  (`SetCheckCursorTimer`) through GetProcAddress after VDD call 82h.
+  At the host entry the first word was 55. With the unknown-arity
+  stub that word stayed on the stack and the client faulted. Popping
+  two bytes allowed EnableDevice and both rectangle operations to
+  return. Our entry returns zero and consumes one WORD. No periodic
+  cursor check is scheduled yet. W16TEST.DRV checks SP across the call.
 - `CIRRUSMM.DRV`'s Enable(EnableDevice) also asks KERNEL for USER and GDI
   (`GetModuleHandle`, then `GetProcAddress`; it goes on when they are
   missing), calls `INT 2Fh` AX=4000h, and hooks the protected mode
@@ -554,7 +562,14 @@ copy, kept outside the repository:
   driver sets the mode, GDI32 hands it solid fills (PATCOPY with a brush
   it realized) and screen to screen copies, and draws the rest into the
   frame buffer after the driver's `deBeginAccess`. The desktop, the
-  shell and every benchmark program run so.
+  shell and every benchmark program run so at 8 bpp.
+- At 16 bpp GDI32 uses the DIBENGINE screen's deDelta or width in
+  bytes for pitch. Bit 0040h in deFlags selects RGB565 (S3MM.DRV).
+  With it clear the format is RGB555 (CIRRUSMM.DRV on the GD5429).
+  GDI32 still passes screen copies to the driver. It draws text and
+  fills itself because the brushes and text colours it passes to a
+  driver use palette indices. W98RW_DispInfo reports W98RW_DISP_DRIVER
+  only while the Win16 driver supplies the active frame buffer.
 - Text through the driver: GDI32 calls `CIRRUSMM.DRV`'s `ExtTextOut` for
   plain strings on the screen (8 bpp, R2_COPYPEN, no underline or strike
   out, at most four visible rectangles, one call each); the driver calls

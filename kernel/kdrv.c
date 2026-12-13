@@ -236,6 +236,9 @@ static u32 mtrr_count(void)
     return (u32)n;
 }
 
+/* A service for physical ranges cannot use the per-mapping PAT path. */
+int kdrv_has_wc_ranges(void) { return mtrr_count() != 0; }
+
 /* [phys, phys + size) write combining through a free variable MTRR (one
  * aligned power of two covers it): 1 if it is (or was already) */
 static int mtrr_wc(u32 phys, u32 size)

@@ -402,6 +402,9 @@ static u32 ReleaseDC16(struct w16frame *f)
     return (u32)U(int, ReleaseDC, (HWND, HDC), HW(f, 2), (HDC)h32(A(f, 0)));
 }
 static u32 SetCursor16(struct w16frame *f) { return h16((u32)U(HCURSOR, SetCursor, (HCURSOR), (HCURSOR)h32(A(f, 0)))); }
+/* Display drivers pass a WORD interval. Acknowledge the call without
+ * starting a periodic cursor check. The Pascal entry must pop the word. */
+static u32 SetCheckCursorTimer16(struct w16frame *f) { (void)f; return 0; }
 static u32 SetCursorPos16(struct w16frame *f) { U(BOOL, SetCursorPos, (int, int), S(f, 2), S(f, 0)); return 0; }
 static u32 ShowCursor16(struct w16frame *f) { return (u16)U(int, ShowCursor, (BOOL), A(f, 0)); }
 static u32 GetKeyState16(struct w16frame *f) { return (u16)U(SHORT, GetKeyState, (int), A(f, 0)); }
@@ -1703,5 +1706,6 @@ static const struct w16entry user_e[] = {
     { 472, 4, "AnsiNext", AnsiNext16, 0 },
     { 473, 8, "AnsiPrev", AnsiPrev16, 0 },
     { 483, 10, "SystemParametersInfo", SystemParametersInfo16, 0 },
+    { 602, 2, "SetCheckCursorTimer", SetCheckCursorTimer16, 0 },
 };
 const struct w16builtin w16_user = { "USER", user_e, sizeof user_e / sizeof user_e[0] };

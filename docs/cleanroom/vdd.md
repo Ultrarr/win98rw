@@ -232,5 +232,7 @@ reserve physical RAM. Release the range when the system client ends.
 - The kernel's display-owner API (PR #30) stays in charge of full screen
   DOS boxes; the mini-VDD's mode switch callbacks are called from it in
   a later step.
-- `VDD_GET_DISPLAY_CONFIG` and `VDD_Get_DISPLAYINFO` report 640x480,
-  8 bits per pixel, 96 DPI until the registry's display settings are read.
+- `VDD_GET_DISPLAY_CONFIG` and `VDD_Get_DISPLAYINFO` default to 640x480,
+  8 bits per pixel, 96 DPI. They read the kernel's `W98RW_VIDEO`
+  override with the same mode parser as GDI32. The Display page's
+  registry values still only set GDI32's default.

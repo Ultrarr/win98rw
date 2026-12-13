@@ -24,6 +24,7 @@ void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s;
 /* HALTEST.EXE is this file built with DXTEST_HAL: only the display
  * driver's HAL checks (t_hal), on test.img; DXTEST.EXE leaves them out */
 #ifdef DXTEST_HAL
+#include "../w32/lib/w98disp.h"
 #define PROG "HALTEST"
 #else
 #define PROG "DXTEST"
@@ -1365,6 +1366,11 @@ static void t_hal(IDirectDraw *dd)
         return;
     }
     CHECK(on, "the display driver's HAL is not in use");
+    struct w98rw_disp display;
+    BOOL (WINAPI *info)(struct w98rw_disp *) =
+        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
+    CHECK(info && info(&display) && (display.flags & W98RW_DISP_DRIVER) && display.bpp == 8,
+          "the Win16 display driver owns the 8-bit desktop");
     DDCAPS hw, emu;
     memset(&hw, 0, sizeof hw);
     memset(&emu, 0, sizeof emu);

@@ -1008,13 +1008,34 @@ Boot without an earlier INSTALL of W98RW.COM and run
 
 After nine files have been copied, reboot the same way and run
 
+    SET W98RW_VIDEO=640x480x16
     C:\WINDOWS\W98RW /T C:\DRV\S3.VXD
-    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\S3E.LOG /L C:\DRV\S3MM.DRV /E
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\S3E.LOG /L C:\DRV\S3MM.DRV /E /P /D
 
-At #280 W98RW.LOG shows S3MINI, 35 registered functions, chip id
-890100h and 2048 KiB. VDD function 83h faults during registration,
-before W16TEST can finish its log. Use the kernel log in that case.
-This test is independent of a successful VBE run on the same card.
+On 2026-12-14 the Am486DX4/75 control in 86Box 6.0 build 9001
+reported S3MINI, 35 registered functions, chip id 890100h and 2048 KiB.
+Look for `ddraw: physical write combining unavailable`, then
+`REGISTER_DISPLAY_DRIVER` with carry clear. Before the capability
+check the same CPU faulted in VDD function 83h. Set the mode before
+starting the kernel so the driver sees it through the VDD.
+
+In S3E.LOG both Enable calls succeeded. The PDEVICE and the HAL
+reported 640×480 and pitch 1280 at 16 bpp. Both PATCOPY and SRCCOPY
+returned success in AX. DDVERSIONINFO returned zero, but
+DDGET32BITDRIVERNAME returned S3MM.DLL, DriverInit ran and
+DDCREATEDRIVEROBJECT succeeded. DDHALINFO had size 460, two heaps,
+32 modes and two FOURCCs.
+
+With /E /P, W16TEST reads both 200×120 rectangles and the one-pixel
+border around each on a linear 16-bit DIBENGINE screen. On a fresh
+screen expect four zero counts in the readback line. This passed on
+the S3 (RGB565, red F800h) and the GD5429 (RGB555, red 7C00h). These
+are Win16 drawing checks. Test HAL surface creation separately.
+
+To check ownership in [NFS II SE](BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx),
+boot with the same mode and S3.VXD. Set W98RW_DISPLAY=C:\DRV\S3MM.DRV
+before starting the shell. Check W98RW_DISP_DRIVER in W98RW_DispInfo
+on the desktop, in the menu and again after entering the race.
 
 ### The desktop on the Windows 98 driver
 
@@ -1026,8 +1047,8 @@ installed in the registry as above, after F5:
     SET W98RW_DISPLAY=C:\DRV\CIRRUSMM.DRV
     C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE
 
-The driver sets the mode and does solid fills, screen to screen copies
-and plain text; GDI32 draws the rest into the frame buffer. Without the
+The driver sets the mode and does screen to screen copies. It also
+handles solid fills and plain text at 8 bpp. GDI32 draws the rest. Without the
 variable, or if the driver does not load, GDI32 uses VESA as before.
 
 For the 86Box GD5429 VLB (1 MiB), install `DXCIRRUS.INF *PNP0914`
@@ -1036,6 +1057,7 @@ CIRRUS.VXD and CIRRUSMM.DLL. Check that W98RW starts only once on
 the next boot, with CIRRUS.VXD on its command line. An earlier INSTALL
 in FDCONFIG.SYS without the VxD will preempt it. Check W98RW.LOG for
 the mini-VDD, chip id 40, 1024 KiB and the GD5429 VFlatD base.
+For this test set `W98RW_VIDEO=640x480x8` before starting W98RW.
 W16TEST /E should give a 640x480x8 PDEVICE (type 5250h, pitch 640),
 a red rectangle and its copy. For NFS II SE compare the race's 8-bit
 primary Lock address against the VFlatD base in the same boot's log.

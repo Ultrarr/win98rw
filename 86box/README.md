@@ -86,9 +86,18 @@ install the Windows 98 SE driver on a copy as described in
 [TESTING.md](../docs/TESTING.md#the-desktop-on-the-windows-98-driver).
 Start the kernel once with `CIRRUS.VXD` in both runs. Leave
 `W98RW_DISPLAY` unset for the VBE control. Set it to
-`C:\DRV\CIRRUSMM.DRV` before W32RUN for the driver run. Verify the
+`C:\DRV\CIRRUSMM.DRV` before W32RUN for the driver run. To reproduce
+the 8-bit driver desktop in #280, set `W98RW_VIDEO=640x480x8` before
+starting W98RW and `W98RW_VIDEO=640x480x16` after it, before W32RUN.
+The VDD now honours the initial request for 16 bpp too. Verify the
 race's primary Lock address against the VFlatD base in that boot's
 `W98RW.LOG`. The desktop can fall back to VBE if Enable fails.
+
+On the [S3 control](../docs/BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx)
+keep 16 bpp at kernel start and use the
+[S3 driver procedure](../docs/TESTING.md#s3-trio64v2dx-on-86box).
+Record W98RW_DispInfo flags as well as addresses. The same virtual
+address in different boots can come from different drivers.
 
 ## How to run
 

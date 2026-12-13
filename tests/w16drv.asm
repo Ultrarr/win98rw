@@ -33,7 +33,7 @@ ne:     db      'NE', 5, 10
         dw      400h, 0                 ; heap, stack
         dw      libmain, 1              ; CS:IP
         dd      0                       ; SS:SP
-        dw      2, 1                    ; segments, modules
+        dw      2, 2                    ; segments, modules
         dw      nonres_end - nonres
         dw      segtab - ne, resnames - ne, resnames - ne
         dw      modref - ne, impnames - ne
@@ -67,10 +67,13 @@ resnames:
         db      0
 
 modref: dw      kernel_name - impnames
+        dw      user_name - impnames
 impnames:
         db      0
 kernel_name:
         db      6, 'KERNEL'
+user_name:
+        db      4, 'USER'
 winflags_name:
         db      11, 'GETWINFLAGS'
 
@@ -239,6 +242,13 @@ fix_wf  equ $ - 4
         jz      .bad
         mov     es, [gsel]
         cmp     word [es:98], 5678h
+        jne     .bad
+        mov     si, sp
+        push    word 55                 ; USER.602 SetCheckCursorTimer
+        call    0:0FFFFh
+fix_cursor equ $ - 4
+        cmp     sp, si
+        mov     sp, si                  ; report even a missing pop cleanly
         jne     .bad
         mov     ax, 1
         jmp     .out
@@ -426,6 +436,8 @@ code_end:
         dw      (reloc_end - $ - 2) / 8
         db      3, 1                    ; far pointer, import by ordinal
         dw      fix_ver1, 1, 3          ; KERNEL.3 GetVersion, chained
+        db      3, 1
+        dw      fix_cursor, 2, 602
         db      3, 1
         dw      fix_galloc, 1, 15
         db      3, 1

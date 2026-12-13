@@ -127,15 +127,14 @@ and [how to test](../TESTING.md#the-desktop-on-the-windows-98-driver).
 | Adapter | Furthest verified step | Next check |
 |---|---|---|
 | GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
-| Trio64V2/DX PCI | [DXS3.INF installed](../TESTING.md#s3-trio64v2dx-on-86box). S3.VXD reported chip 890100h and 2 MiB. VDD call 83h failed during screen registration on #280. | Resolve DDRAW service 1 stack cleanup and the subsequent protection fault before testing drawing |
+| Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../TESTING.md#s3-trio64v2dx-on-86box) on the 486 PCI control. Both rectangles passed readback and DDHALINFO succeeded at 640×480×16. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) uses VBE for the 8-bit race. | Test HAL surface creation and the driver's primary on depth change. Check CPUs with MTRRs separately. |
 | ATI Rage Pro | ATIR3.DRV failed EnableDevice (1Eh, INFO\\Linear zero). ATI2DRAE.DRV returned zero from InquireInfo during chip detection. | Verify PCI resources and compare Windows 98 SE with [BASE](../DRIVERPACK.md#ati-display-drivers) on 1002:4742 |
 
-An S3 diagnostic build with the callee popping 16 bytes on DDRAW
-service 1 reached VDD function 82h, then hit a general protection
-fault before showing the rectangles. Keep the [documented caller
-cleanup](../cleanroom/vxd-services.md) for other clients, including
-`tests/dioctest.asm`. A global convention change would unbalance
-their stacks. The diagnostic change is outside the shipped kernel.
+The S3 mini-VDD skips DDRAW service 1 when the processor has no
+variable write-combining MTRRs and service 0 reports that fact.
+Keep the [documented caller cleanup](../cleanroom/vxd-services.md)
+for existing clients, including `tests/dioctest.asm`. The S3 failure
+after VDD function 82h was a separate Win16 call to USER.602.
 
 ## Wine
 

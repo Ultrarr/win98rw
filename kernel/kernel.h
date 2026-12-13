@@ -645,6 +645,7 @@ extern int input_cad_armed;                 /* a Win32 thread waits for Ctrl+Alt
 int input_irq12(void);                      /* 1 if the kernel's mouse driver took it */
 int input_mouse_on(void);
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
+int kdrv_has_wc_ranges(void);
 int kdrv_cache_range(u32 phys, u32 size, u32 type);   /* 1: write combining by MTRR */
 
 /* ntk.c: the kernel's side of the WDM layer (ntkapi.h) */

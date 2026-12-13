@@ -217,7 +217,21 @@ static u32 vmd_tab[12];
 #define STATUS_NOT_SUPPORTED 0xC00000BBu
 #define STATUS_INVALID_PARAMETER 0xC000000Du
 
-static void dd_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
+/* Service 0 is the mini-VDD's probe for physical write combining.
+ * Keep the entry points linkable on older CPUs. Some callers check
+ * carry, others check AX, before deciding whether to call service 1. */
+static void dd_version(struct sregs *f)
+{
+    if (kdrv_has_wc_ranges()) {
+        f->eax = 0x0400;
+        f->eflags &= ~EFL_CF;
+    } else {
+        f->eax = 0;
+        f->eflags |= EFL_CF;
+    }
+    if (vmm_trace)
+        kprintf("ddraw: physical write combining %s\n", f->eax ? "supported" : "unavailable");
+}
 
 static u32 dd_cache_type(u32 lo, u32 hi, u32 len, u32 type)
 {

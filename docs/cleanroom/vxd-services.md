@@ -1504,11 +1504,20 @@ PCISetPhysicalCacheTypeRange() Parameters and Return Values" with the
 
 | Service | Ours |
 |---|---|
-| 0 `Get_Version` | EAX = 0400h, CF clear (our choice of version) |
+| 0 `Get_Version` | EAX = 0400h, CF clear if the processor supports variable write-combining MTRRs. Otherwise EAX = 0, CF set. Our choice of version and capability check. |
 | 1 (low, high, length, type) | type 2 or 5 (`MmUSWCCached`): write combining through a free variable MTRR (aligned power of two, as for NTKERN), `STATUS_SUCCESS`, else `STATUS_UNSUCCESSFUL` (no MTRRs: 486, Pentium, Pentium MMX); types 0, 1, 3, 4: `STATUS_SUCCESS`, nothing changes (device memory stays uncached, RAM write-back; our choice, as NTKERN); a high dword other than 0, a length of 0, a range past 4 GB or a type above 5: `STATUS_INVALID_PARAMETER` (C000000Dh) |
 
 The rest of the table logs "not implemented" with carry set. DIOCTEST
-calls both services from a VxD.
+checks both results of service 0 against the processor and still calls
+service 1 on a CPU without MTRRs. That entry stays linkable. A PAT
+entry for one mapping cannot change a physical range for every mapping.
+
+On the [86Box 486 PCI control](../TESTING.md#s3-trio64v2dx-on-86box)
+S3.VXD queried service 0 before asking for type 2 on the 2 MiB frame
+buffer. Reporting the missing capability lets it skip the request.
+Changing the error from service 1 alone did not help. The calling
+convention on a CPU where the driver does call service 1 still needs
+checking. The existing C callers continue to pop their own arguments.
 ## 18. Single VMM, VMD, V86MMGR and VTD services of display VxDs
 
 What the driver pack's display VxDs still linked to after section 17,

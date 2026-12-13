@@ -101,6 +101,7 @@ $(B)/START.COM: tools/start/start.asm
 
 $(B)/kernel/configmg.o $(B)/kernel/sndarb.o: common/isasound.h
 
+$(B)/kernel/vdd.o: common/vidmode.h
 $(B)/kernel/%.o: kernel/%.c kernel/*.h
 	@mkdir -p $(B)/kernel
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -362,7 +363,7 @@ $(eval $(call device_module,SOUND/RWOPL,audio,../winmm/fm.c,0xBE090000,-DMIDI_DR
 $(eval $(call device_module,SOUND/RWMPU,audio,mpu.c,0xBE0A0000,-DMIDI_DRIVER=2 -D_WINMM_))
 
 images: $(DEVICE_DLLS)
-$(B)/GDI32.DLL: w32/drivers/video.h w32/lib/drvmod.h
+$(B)/GDI32.DLL: w32/drivers/video.h w32/lib/drvmod.h common/vidmode.h
 $(B)/WINMM.DLL: w32/drivers/audio.h w32/lib/drvmod.h common/isasound.h
 
 # The test disks always have all drivers. Only system.img is configurable.
@@ -703,7 +704,7 @@ $(B)/OVLTEST.EXE: tests/ovltest.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 # HALTEST.EXE: DXTEST's checks of a display driver's own HAL (test.img only)
-$(B)/HALTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h
+$(B)/HALTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h w32/lib/w98disp.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-function \
 		-DDXTEST_HAL -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \

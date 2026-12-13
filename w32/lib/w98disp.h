@@ -28,6 +28,7 @@ struct w98rw_mode {
 #define W98RW_DISP_DD    2      /* DirectDraw set it */
 #define W98RW_DISP_SHADOW 4     /* fb is system memory: W98RW_DispUpdate shows a part of it (Mode X or banked VBE) */
 #define W98RW_DISP_GDI   8      /* GDI draws on the screen in this mode too: windows show over it */
+#define W98RW_DISP_DRIVER 16    /* fb belongs to the enabled Win16 display driver */
 struct w98rw_disp {
     int w, h, bpp, pitch;
     DWORD rmask, gmask, bmask;
