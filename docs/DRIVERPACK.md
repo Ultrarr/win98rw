@@ -144,6 +144,9 @@ alone supplies no M6 match. Both M6 probes selected generic VBEMP.
 Look for the OEM package before testing the mobile device.
 
 Use [86Box](../86box/README.md#ati-display-profiles) for Mach64.
+On both Rage Pro devices the Windows 98 SE and BASE packages
+installed on separate win98rw disks. See [the runtime checks](TESTING.md#ati-rage-pro-on-86box)
+for where each stopped after the reboot.
 The [QEMU video test](../scripts/test-qemu.sh) runs the built-in
 RV100 path. Installing EXTRA and checking the vendor driver is a
 separate manual test.

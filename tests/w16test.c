@@ -10,8 +10,8 @@
  * built-in SETUPX (GenInstall through the copy queue).
  * "W16TEST /L file.drv" only loads a driver and reports (local
  * experiments with real drivers; nothing is checked). "/F file" also
- * writes what it printed and the host's trace (/V) to that file when it
- * is done: the log on real hardware. "/D" after an enable also makes the
+ * saves results and the host's trace (/V) between stages and on exit.
+ * "/D" after an enable also makes the
  * DirectDraw escapes and loads the driver's 32-bit HAL DLL (observation).
  * "/P" with /E reads back both rectangles on a linear 16 bpp PDEVICE.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -131,8 +131,10 @@ static void read_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call)
     say(" red outside "); hex(edge[0]); say(" "); hex(edge[1]); say("\r\n");
 }
 
-/* /F: the output and the host's trace into the file */
-static void write_log(HMODULE h)
+/* Some drivers fault before returning to the probe. Leave the last
+ * completed results and the pending stage on disk in that case.
+ * Only do file I/O on the Win32 side, outside the Win16 call. */
+static void write_log(HMODULE h, const char *next)
 {
     if (!logpath[0])
         return;
@@ -143,6 +145,12 @@ static void write_log(HMODULE h)
     }
     DWORD w;
     WriteFile(f, said, (DWORD)nsaid, &w, NULL);
+    if (next) {
+        static const char prefix[] = "W16TEST: entering ";
+        WriteFile(f, prefix, sizeof prefix - 1, &w, NULL);
+        WriteFile(f, next, (DWORD)len(next), &w, NULL);
+        WriteFile(f, "\r\n", 2, &w, NULL);
+    }
     getlog_fn W16_GetLog = h ? (getlog_fn)GetProcAddress(h, "W16_GetLog") : 0;
     u32 n = 0;
     const char *t = W16_GetLog ? W16_GetLog(&n) : 0;
@@ -150,6 +158,8 @@ static void write_log(HMODULE h)
         WriteFile(f, "--- trace ---\r\n", 15, &w, NULL);
         WriteFile(f, t, n, &w, NULL);
     }
+    if (next)
+        FlushFileBuffers(f);
     CloseHandle(f);
 }
 
@@ -482,6 +492,7 @@ void __stdcall start(void)
             n++;
         }
         path[n] = 0;
+        write_log(h, "LoadModule");
         u16 m = W16_LoadModule(path);
         say("W16TEST: ");
         say(path);
@@ -494,6 +505,7 @@ void __stdcall start(void)
             static unsigned char info[256];
             u32 pi = W16_MapLS(info, sizeof info), pt = W16_MapLS("DISPLAY", 8);
             u16 a[9] = { (u16)(pi >> 16), (u16)pi, 1, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
+            write_log(h, "Enable(InquireInfo)");
             u32 r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), a, 9, 0);
             const short *gi = (const short *)info;
             say("W16TEST: Enable(InquireInfo) returned ");
@@ -514,6 +526,7 @@ void __stdcall start(void)
             if (enable != 2 && (u16)gi[13] && (u16)gi[13] <= sizeof pdev) {
                 u32 pd = W16_MapLS(pdev, sizeof pdev);
                 u16 b[9] = { (u16)(pd >> 16), (u16)pd, 0, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
+                write_log(h, "Enable(EnableDevice)");
                 r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), b, 9, 0);
                 const u16 *de = (const u16 *)pdev;
                 say("W16TEST: Enable(EnableDevice) returned ");
@@ -530,6 +543,7 @@ void __stdcall start(void)
                 hex(((const unsigned char *)pdev)[9]);
                 say("\r\n");
                 if ((u16)r && enable == 1) {
+                    write_log(h, "drawing");
                     /* draw through the driver: a red brush, PATCOPY, then
                      * a screen to screen copy */
                     static unsigned char lb[8] = { 0, 0, 0xFF, 0, 0, 0 }, pb[1024];
@@ -553,11 +567,13 @@ void __stdcall start(void)
                     if (pixels)
                         read_rectangles(de, pd, W16_MapSL, W16_CallProc);
                 }
-                if ((u16)r && ddesc)
+                if ((u16)r && ddesc) {
+                    write_log(h, "DirectDraw escapes");
                     dd_escapes(h, m, pd);
+                }
             }
         }
-        write_log(h);
+        write_log(h, NULL);
         ExitProcess(m ? 0 : 1);
     }
 
