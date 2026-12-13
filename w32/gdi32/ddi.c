@@ -389,6 +389,8 @@ EXPORT BOOL WINAPI W98RW_DispInfo(struct w98rw_disp *d)
     d->w = screen.w; d->h = screen.h; d->bpp = screen.bpp; d->pitch = screen.pitch;
     d->rmask = screen.rmask; d->gmask = screen.gmask; d->bmask = screen.bmask;
     d->fb = screen.bits;
+    if (drv_on)
+        d->flags |= W98RW_DISP_DRIVER;
     if (bank_fb && screen.bits == bank_fb)
         d->flags |= W98RW_DISP_SHADOW;
     d->vram_size = (u32)(screen.pitch * screen.h);
@@ -501,6 +503,7 @@ mode_is_set:
     if (dd_follow)
         cur.flags |= W98RW_DISP_GDI;
     if (dd_follow && drv_on) {
+        cur.flags |= W98RW_DISP_DRIVER;
         bank_mode = NULL;
         bank_dirty = 0;
     } else if (k->flags & (W98RW_MODE_X | W98RW_MODE_BANK))

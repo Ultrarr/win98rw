@@ -551,6 +551,29 @@ This avoids the extra copy from the VBE shadow to the card. The
 measurement says nothing about hardware blit throughput or the
 number of distinct frames on screen.
 
+### NFS II SE on the 86Box Trio64V2/DX
+
+On the [486 PCI control](../86box/nfs2/libretto-20ct-s3.cfg) with
+86Box 6.0 build 9001, Am486DX4/75, 20 MiB RAM and 2 MiB video memory,
+we compared two boots of win98rw with the same i486 build and installed
+[Windows 98 SE S3 package](TESTING.md#s3-trio64v2dx-on-86box). Both
+loaded S3.VXD. Only the second set `W98RW_DISPLAY=C:\DRV\S3MM.DRV`.
+Use the GD5429 software rendering, sound and sampling settings above,
+with `W98RW_VIDEO=640x480x16` set before kernel start on both boots.
+
+| Window | VBE desktop | S3MM.DRV desktop |
+|---|---:|---:|
+| +12 s | 918 / 59.601 s = 15.402/s | 918 / 59.496 s = 15.430/s |
+| +80 s | 954 / 59.954 s = 15.912/s | 954 / 59.930 s = 15.919/s |
+
+The desktop and menu were RGB565, pitch 1280. W98RW_DispInfo returned
+flags 00h and 10h respectively. At 640×480×8 in the race, flags were
+0Bh and 03h. Both lack W98RW_DISP_DRIVER (10h). In both samples the
+primary Lock address was exactly 307,200 bytes above that boot's
+frame buffer base, one 8-bit page into linear VBE. The two runs
+therefore measure the same presentation path. They cannot establish
+a speedup from the S3 HAL. A Windows 98 OS run remains separate.
+
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines

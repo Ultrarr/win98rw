@@ -704,7 +704,7 @@ $(B)/OVLTEST.EXE: tests/ovltest.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 # HALTEST.EXE: DXTEST's checks of a display driver's own HAL (test.img only)
-$(B)/HALTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h
+$(B)/HALTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h w32/lib/w98disp.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-function \
 		-DDXTEST_HAL -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \

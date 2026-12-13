@@ -13,6 +13,7 @@
  * writes what it printed and the host's trace (/V) to that file when it
  * is done: the log on real hardware. "/D" after an enable also makes the
  * DirectDraw escapes and loads the driver's 32-bit HAL DLL (observation).
+ * "/P" with /E reads back both rectangles on a linear 16 bpp PDEVICE.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <prsht.h>
@@ -78,6 +79,57 @@ typedef u32 (WINAPI *mapls_fn)(const void *, u32);
 typedef const char *(WINAPI *getlog_fn)(u32 *);
 
 static char logpath[128];
+
+/* /E /P on a DIBENGINE screen (w16/dibeng.c). The blitter can still
+ * be running after BitBlt returns. Ask the driver for CPU access first. */
+static void read_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call)
+{
+    if (de[0] != 0x5250 || de[1] < 501 || de[2] < 321 || (de[4] >> 8) != 16) {
+        say("W16TEST: readback needs a 16 bpp DIBENGINE screen\r\n");
+        return;
+    }
+    u32 delta = de[7] | (u32)de[8] << 16, off = de[11] | (u32)de[12] << 16;
+    u32 base = (u32)map((u32)de[13] << 16);
+    u32 begin = de[18] | (u32)de[19] << 16, end = de[20] | (u32)de[21] << 16;
+    if (!delta)
+        delta = de[3];
+    if (!base || base + off < base || delta < 2u * de[1] || delta > 0x100000 ||
+        base + off > 0xFFFFFFFFu - delta * 321) {
+        say("W16TEST: no readable linear screen\r\n");
+        return;
+    }
+    u16 a[7] = { (u16)(pd >> 16), (u16)pd, 39, 39, 501, 321, 1 };
+    if ((de[14] & 1) && begin)
+        call(begin, a, 7, 0);
+    int readable = !IsBadReadPtr((void *)(base + off), delta * 321);
+    u16 red = (de[14] & 0x40) ? 0xF800 : 0x7C00;
+    u32 bad[2] = { 0, 0 }, edge[2] = { 0, 0 };
+    for (int k = 0; readable && k < 2; k++) {
+        int left = k ? 300 : 40, top = k ? 200 : 40;
+        for (int y = -1; y <= 120; y++) {
+            const volatile u16 *row = (const volatile u16 *)(base + off + (top + y) * delta);
+            for (int x = -1; x <= 200; x++) {
+                u16 v = row[left + x];
+                if (x < 0 || x == 200 || y < 0 || y == 120)
+                    edge[k] += v == red;
+                else
+                    bad[k] += v != red;
+            }
+        }
+    }
+    if ((de[14] & 1) && begin && end) {
+        a[2] = 1;
+        call(end, a, 3, 0);
+    }
+    if (!readable) {
+        say("W16TEST: screen is not readable\r\n");
+        return;
+    }
+    say("W16TEST: readback at "); hex(base + off);
+    say(" expected "); hex(red);
+    say(" non-red inside "); hex(bad[0]); say(" "); hex(bad[1]);
+    say(" red outside "); hex(edge[0]); say(" "); hex(edge[1]); say("\r\n");
+}
 
 /* /F: the output and the host's trace into the file */
 static void write_log(HMODULE h)
@@ -380,7 +432,7 @@ void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     const char *cmd = GetCommandLineA(), *load = 0;
-    int trace = 0, enable = 0, ddesc = 0;
+    int trace = 0, enable = 0, ddesc = 0, pixels = 0;
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             testmode = 1;
@@ -392,6 +444,8 @@ void __stdcall start(void)
             enable = 2;             /* InquireInfo only */
         else if (p[0] == '/' && (p[1] | 0x20) == 'n')
             enable = 3;             /* enable, but do not draw */
+        else if (p[0] == '/' && (p[1] | 0x20) == 'p')
+            pixels = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'd')
             ddesc = 1;              /* then the DirectDraw escapes */
         else if (p[0] == '/' && (p[1] | 0x20) == 'f') {
@@ -496,6 +550,8 @@ void __stdcall start(void)
                     say(", BitBlt(SRCCOPY) ");
                     hex(r);
                     say("\r\n");
+                    if (pixels)
+                        read_rectangles(de, pd, W16_MapSL, W16_CallProc);
                 }
                 if ((u16)r && ddesc)
                     dd_escapes(h, m, pd);
