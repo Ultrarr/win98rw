@@ -522,8 +522,9 @@ Next display work on emulators, in order:
    Rage Pro AGP and PCI. Resolve the Win16 faults during EnableDevice
    and InquireInfo respectively. BASE also reaches the same fault on
    Rage XL and LT Pro. [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
-   installs on QEMU RV100. Load its 72-segment Win16 DLL and retry
-   InquireInfo. Check the [ATI IDs](DRIVERPACK.md#ati-display-drivers)
+   installs on QEMU RV100 and passes InquireInfo. Trace mini-VDD
+   registration and the zero EnableDevice result at 8 and 16 bpp.
+   Check the [ATI IDs](DRIVERPACK.md#ati-display-drivers)
    and which driver owns the primary after mode changes.
 3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT
    stand-in. Keep the 65550 and NeoMagic NM2200 checks separate until
