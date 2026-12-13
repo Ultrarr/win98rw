@@ -20,6 +20,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../../common/vidmode.h"
 
 struct surf screen;
 RGBQUAD screen_pal[256];
@@ -182,21 +183,6 @@ void disp_set_pal(int first, int n, const RGBQUAD *e)
     ex_valid = 0;
     screen_pal_gen++;
     dac_write(first, n);
-}
-
-/* "640,480" (the registry) or "640x480x16" (W98RW_VIDEO) */
-static void parse_mode(const char *p, int *w, int *h, int *bpp)
-{
-    int v[3] = { 0, 0, 0 }, k = 0;
-    while (*p && k < 3) {
-        while (*p >= '0' && *p <= '9') v[k] = v[k] * 10 + *p++ - '0';
-        k++;
-        if (*p != 'x' && *p != 'X' && *p != ',')
-            break;
-        p++;
-    }
-    if (v[0] >= 320 && v[1] >= 200) { *w = v[0]; *h = v[1]; }
-    if (bpp && (v[2] == 8 || v[2] == 16 || v[2] == 24 || v[2] == 32)) *bpp = v[2];
 }
 
 /* a string of HKLM\Config\0001\Display\Settings, through ADVAPI32 (loaded

@@ -1008,13 +1008,25 @@ Boot without an earlier INSTALL of W98RW.COM and run
 
 After nine files have been copied, reboot the same way and run
 
+    SET W98RW_VIDEO=640x480x16
     C:\WINDOWS\W98RW /T C:\DRV\S3.VXD
-    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\S3E.LOG /L C:\DRV\S3MM.DRV /E
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\S3E.LOG /L C:\DRV\S3MM.DRV /E /D
 
-At #280 W98RW.LOG shows S3MINI, 35 registered functions, chip id
-890100h and 2048 KiB. VDD function 83h faults during registration,
-before W16TEST can finish its log. Use the kernel log in that case.
-This test is independent of a successful VBE run on the same card.
+On 2026-12-14 the Am486DX4/75 control in 86Box 6.0 build 9001
+reported S3MINI, 35 registered functions, chip id 890100h and 2048 KiB.
+Look for `ddraw: physical write combining unavailable`, then
+`REGISTER_DISPLAY_DRIVER` with carry clear. Before the capability
+check the same CPU faulted in VDD function 83h. Set the mode before
+starting the kernel so the driver sees it through the VDD.
+
+In S3E.LOG both Enable calls succeeded. The PDEVICE and the HAL
+reported 640×480 and pitch 1280 at 16 bpp. Both PATCOPY and SRCCOPY
+returned success in AX. DDVERSIONINFO returned zero, but
+DDGET32BITDRIVERNAME returned S3MM.DLL, DriverInit ran and
+DDCREATEDRIVEROBJECT succeeded. DDHALINFO had size 460, two heaps,
+32 modes and two FOURCCs. These are driver responses. Check the
+rectangles visually and test surface creation and mode changes
+separately before attributing game frames to this HAL.
 
 ### The desktop on the Windows 98 driver
 

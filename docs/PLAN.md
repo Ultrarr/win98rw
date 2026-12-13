@@ -510,9 +510,12 @@ and from [runtime results](directx/plan.md#display-driver-checks-in-86box).
 
 Next display work on emulators, in order:
 
-1. Get the Windows 98 SE S3 Trio64V2/DX driver through screen registration
-   on the 486 PCI control. Check the two rectangles, the DirectDraw
-   escapes and a race against VBE on the same build.
+1. The [Windows 98 SE S3 Trio64V2/DX driver](TESTING.md#s3-trio64v2dx-on-86box)
+   on the 486 PCI control now registers its screen, returns success
+   for both rectangles and supplies DDHALINFO at 640×480×16. Verify
+   the pixels, surface creation and primary ownership, then compare
+   a race with VBE on the same build. Check the DDRAW service 1 ABI
+   on CPUs with write-combining MTRRs.
 2. Compare Windows 98 SE and BASE on ATI Rage Pro AGP, then test BASE on
    Rage XL and LT Pro in a suitable 86Box build. Test EXTRA's Radeon 7000
    on QEMU RV100. Check the [ATI IDs](DRIVERPACK.md#ati-display-drivers)

@@ -101,6 +101,7 @@ $(B)/START.COM: tools/start/start.asm
 
 $(B)/kernel/configmg.o $(B)/kernel/sndarb.o: common/isasound.h
 
+$(B)/kernel/vdd.o: common/vidmode.h
 $(B)/kernel/%.o: kernel/%.c kernel/*.h
 	@mkdir -p $(B)/kernel
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -362,7 +363,7 @@ $(eval $(call device_module,SOUND/RWOPL,audio,../winmm/fm.c,0xBE090000,-DMIDI_DR
 $(eval $(call device_module,SOUND/RWMPU,audio,mpu.c,0xBE0A0000,-DMIDI_DRIVER=2 -D_WINMM_))
 
 images: $(DEVICE_DLLS)
-$(B)/GDI32.DLL: w32/drivers/video.h w32/lib/drvmod.h
+$(B)/GDI32.DLL: w32/drivers/video.h w32/lib/drvmod.h common/vidmode.h
 $(B)/WINMM.DLL: w32/drivers/audio.h w32/lib/drvmod.h common/isasound.h
 
 # The test disks always have all drivers. Only system.img is configurable.

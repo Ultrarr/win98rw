@@ -10,9 +10,10 @@
 ;      _VWIN32_SetWin32Event and returns 4 dwords: its EAX, SHELL's and
 ;      VTD's versions, 1 if two VTD_Get_Real_Time reads did not go back
 ;   4  input: the same; resets it (_VWIN32_ResetWin32Event), returns EAX
-;   5  the DirectDraw device (4Ah): Get_Version's EAX (0 with carry), then
+;   5  the DirectDraw device (4Ah): Get_Version's EAX and carry, then
 ;      the NTSTATUS of its service 1 (set the caching of a physical range)
-;      for an uncached range and for one above 4 GB (3 dwords)
+;      for an uncached range and for one above 4 GB, and the processor's
+;      physical write-combining capability (5 dwords)
 ;   6  VMM and VMD services display VxDs use (12 dwords): VMD version,
 ;      mouse owner = system VM (1), VMD_Get_Mouse_Data's AX, memory
 ;      context (1), _GetVxDName of this code (1), this VxD in
@@ -194,13 +195,14 @@ dioc:
         jmp     .out
 .ddraw:
         mov     eax, 122
-        cmp     dword [esi + DP_cbOutBuffer], 12
+        cmp     dword [esi + DP_cbOutBuffer], 20
         jb      .out
         mov     edi, [esi + DP_lpvOutBuffer]
         VxDCall DDRAW_ID, 0             ; Get_Version
-        jnc     .ddv
-        xor     eax, eax
-.ddv:   mov     [edi + 0], eax
+        mov     [edi], eax
+        sbb     eax, eax
+        neg     eax
+        mov     [edi + 4], eax
         push    esi
         push    dword 0                 ; MmNonCached
         push    dword 100000h           ; 1 MiB
@@ -208,17 +210,47 @@ dioc:
         push    dword 0E0000000h        ; at 3.5 GiB
         VxDCall DDRAW_ID, 1
         add     esp, 16
-        mov     [edi + 4], eax
+        mov     [edi + 8], eax
         push    dword 2                 ; MmWriteCombined
         push    dword 100000h
         push    dword 1                 ; above 4 GiB
         push    dword 0
         VxDCall DDRAW_ID, 1
         add     esp, 16
-        mov     [edi + 8], eax
+        mov     [edi + 12], eax
+        ; Independently determine whether a variable WC range is possible.
+        mov     dword [edi + 16], 0
+        pushfd
+        pop     eax
+        mov     ecx, eax
+        xor     eax, 1 << 21            ; can the ID flag change on this 486?
+        push    eax
+        popfd
+        pushfd
+        pop     eax
+        push    ecx
+        popfd
+        xor     eax, ecx
+        test    eax, 1 << 21
+        jz      .dddone
+        xor     eax, eax
+        cpuid
+        test    eax, eax
+        jz      .dddone
+        mov     eax, 1
+        cpuid
+        test    edx, 1 << 12            ; MTRR
+        jz      .dddone
+        mov     ecx, 0FEh               ; MTRRCAP
+        rdmsr
+        test    eax, 400h               ; WC type
+        jz      .dddone
+        test    al, al                  ; variable ranges
+        setnz   byte [edi + 16]
+.dddone:
         pop     esi
         mov     ebx, [esi + DP_lpcbBytesReturned]
-        mov     dword [ebx], 12
+        mov     dword [ebx], 20
         xor     eax, eax
         jmp     .out
 .counters:

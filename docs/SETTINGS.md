@@ -75,7 +75,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `D3DTEXMEM` | KiB, default 0 (by free memory) | D3DIM | the budget for texture copies |
 | `TRUETYPE` | `1`, `0` | GDI32 | the system's text (menus, captions, dialogs, the shell) in TrueType; `0`: the raster fonts. Read at the next start of win98rw: the stock fonts are made once ([NLS.md](NLS.md#truetype)) |
 | Advanced | | | |
-| `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32 | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`), or no graphics |
+| `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32, VDD | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`). Set before W98RW to give the mode to Windows 98 drivers via VDD as well. `off` disables graphics in GDI32. |
 | `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
 | `DRV16` | `FILE.DRV` | WINMM | the native sound backend's driver, chosen by hand |
 | `IOS` | `ON`, `OFF` | kernel | Windows 98 IOS port drivers at start ([cleanroom/ios.md](cleanroom/ios.md)) |
