@@ -185,6 +185,31 @@ them, and SHELL service 11h (not served; it goes on). `NMGC5VDD.VXD`
 (NeoMagic) calls INT 10h AX=4F14h in its Sys_Dynamic_Device_Init and
 fails it when the BIOS does not answer.
 
+### Display devnode notification
+
+The installed ATI BASE INF names `*vdd` in DevLoader and the mini-VDD
+file in `DEFAULT\minivdd` under the display software key. For an enabled
+PCI display, after static initialisation, offer the node to the loaded
+driver using the [PnP driver convention](vxd-services.md#112-notes-for-our-kernel).
+EBX is the same devnode as in DISPLAYINFO, EDX is DLVXD_LOAD_DRIVER.
+Only deliver CONFIG_START on success with a registered handler. Report
+the dispatch table after the notification even when the driver declines
+the node. Until the failures below are resolved, require the user to
+select the installed file explicitly at boot.
+
+On 86Box build 11669, ATI2VXAE.VXD returned EAX = 0 with carry set
+and left additional dispatch entries in place. Its API 83h answers
+changed as well. On Rage Pro PCI the four queries starting at 475C0000h
+returned Client_EDX = 0Fh, 16h, 70h, 70h without notification. With the
+node they returned the four LDT selectors allocated by the mini-VDD
+(22Fh, 237h, 23Fh, 247h in the test). The second query mapped physical
+E0FFF000h even though Client_ESI was E07FF000h. Do not infer a mapping
+from the client registers alone. See the [Win16 results](win16-display.md#rage-pro-in-86box-build-11669).
+
+Separate diagnostic boots offering the node to ATIR3.VXD on Rage Pro
+and ATI2VXAG.VXD on QEMU RV100 stopped in ring 0 at vector 2Eh with
+EAX = 800000ECh. The service contract is unknown.
+
 ## 6. VFLATD
 
 `VFLATD.VXD` makes a banked frame buffer look linear: a range of linear

@@ -1055,6 +1055,24 @@ same fault offset and error as the Rage Pro controls.
 | Rage XL PCI | 1002:4752 | 80081002 | 27h |
 | Rage LT Pro AGP | 1002:4C42 | 69871002 | DCh |
 
+To repeat the BASE probe with the display devnode, set the following
+before starting W98RW with ATI2VXAE.VXD on the installed disk.
+
+    SET W98RW_VIDEO=640x480x16
+    SET W98RW_VDD_PNP=ATI2VXAE.VXD
+
+The setting neither installs nor loads a driver. The enabled PCI display
+must name the same mini-VDD in its `*vdd` software key. On Rage Pro PCI
+and AGP and Rage XL PCI, 25 of 62 functions were registered. LT Pro
+AGP registered 26. All four returned CR 0 with carry set, then supplied
+valid selectors to the Win16 driver. Both Enable calls returned zero,
+without a fault. With the setting omitted, Rage Pro PCI reproduced the
+InquireInfo fault at 16 bpp. No drawing or game result is available.
+
+Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
+the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
+when given the display node in diagnostic boots.
+
 The standalone W16TEST checks 68–71 exercise AllocSelector,
 SetSelectorLimit and GetSelectorLimit without a vendor driver.
 They check the return in AX, a limit above 64 KiB and rejection of
@@ -1112,7 +1130,10 @@ Keep this failure separate from the normal EnableDevice result.
 
 The standard TESTVXD checks include the page operations and, with
 a PCI display, an unaligned read spanning the class code and a
-rejected read crossing the 256-byte boundary.
+rejected read crossing the 256-byte boundary. The video test disks
+install VDDTEST.INF. The Cirrus boot checks that display notification
+is off by default. The ATI boot selects TESTVXD.VXD by name and checks
+the load type and devnode against DISPLAYINFO.
 
 ### S3 Trio64V2/DX on 86Box
 

@@ -794,11 +794,15 @@ sem_tests:
 .bad:   stc
         ret
 
-; PNP_NEW_DEVNODE: EBX = devnode, EDX = load type. We drive the node:
-; register a config handler through MMDEVLDR, as sound drivers do.
+; PNP_NEW_DEVNODE: EBX = devnode, EDX = load type. Recognise the display
+; node from VDD. Only the sound node needs an MMDEVLDR config handler.
 new_devnode:
         cmp     edx, DLVXD_LOAD_DRIVER
         jne     .no
+        test    ebx, ebx
+        jz      .no
+        cmp     ebx, [display_info + 4]
+        je      .display
         mov     [devnode], ebx
         or      byte [pnp_bits], 1
         mov     eax, ebx
@@ -806,7 +810,11 @@ new_devnode:
         mov     ecx, REF_DATA
         VxDCall MMDEVLDR_ID, MMDEVLDR_Register_Device_Driver
         or      byte [pnp_bits], 2
-        mov     eax, CR_SUCCESS
+        jmp     .ok
+.display:
+        mov     esi, msg_display
+        VMMCall Out_Debug_String
+.ok:    mov     eax, CR_SUCCESS
         clc
         ret
 .no:    mov     eax, CR_FAILURE
@@ -1211,6 +1219,7 @@ v86_api:
 
         section .data
 msg_ready  db 'TESTVXD: init complete, dynalinks ok', 13, 10, 0
+msg_display db 'TESTVXD: display devnode received', 13, 10, 0
 key        db 'TestKey', 0
 no_key     db 'NoSuchKey', 0
 reg_path   db 'Software\win98rw\Test', 0

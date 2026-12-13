@@ -3000,7 +3000,6 @@ void vmm_init(struct regs *init)
     }
     init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
     ifs_boot();                     /* the FSDs mount what IOS found */
-    vdd_report();
     configmg_boot(devs, dev_file, ndevs);
     broadcast(3, &vms[0]);          /* Sys_VM_Init */
     temp_off = 0;                   /* the loader's buffer goes back to DOS */

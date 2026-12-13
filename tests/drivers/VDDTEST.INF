@@ -1,0 +1,20 @@
+; TESTVXD is already loaded on the video test disks.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=Display
+
+[Manufacturer]
+win98rw=Models
+
+[Models]
+"Test display (Cirrus)"=Display,PCI\VEN_1013&DEV_00B8
+"Test display (ATI)"=Display,PCI\VEN_1002&DEV_5159
+
+[Display]
+AddReg=Display.AddReg
+
+[Display.AddReg]
+HKR,,DevLoader,,*vdd
+HKR,DEFAULT,minivdd,,testvxd.vxd
