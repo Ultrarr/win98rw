@@ -126,7 +126,7 @@ c="$img@@$(( spt * 512 ))"
 # start (wrong CPU build, too little memory), W32RUN says so and the DOS
 # prompt stays. F5 at FreeDOS's "Starting" skips FDCONFIG.SYS and
 # AUTOEXEC.BAT, F8 asks line by line.
-printf 'FILES=40\r\nBUFFERS=5\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$tmp/FDCONFIG.SYS"
+printf 'FILES=40\r\nBUFFERS=5\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P=C:\\AUTOEXEC.BAT\r\n' > "$tmp/FDCONFIG.SYS"
 # MS-DOS mode (docs/VCPI.md): a DOS window that runs a program without
 # the desktop writes DOSMODE.BAT and ends the desktop; it runs here, once,
 # and the desktop starts again.
