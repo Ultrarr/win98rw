@@ -14,6 +14,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "bank.h"
 #include "../lib/portio.h"
 #pragma GCC optimize("Os")        /* rarely called: small rather than fast */
 
@@ -27,6 +28,11 @@ static int scanned;
 static u32 vram_bytes;                  /* VBE total memory */
 static struct { u32 phys, size; u8 *lin; } maps[2];
 static u8 *shadow, *desk_bits;
+static u8 *bank_fb;                     /* shared by GDI and the DD primary */
+static u32 bank_step, bank_size;        /* units per 64 KiB, largest visible page */
+static const struct w98rw_mode *bank_mode;
+static int bank_lock;
+int bank_dirty;
 static struct w98rw_disp cur;           /* DirectDraw's mode while dd_owned */
 static const struct w98rw_mode *cur_mode;
 static int can_pan = -1;                /* 4F07 works (-1: not tried) */
@@ -61,7 +67,7 @@ static u32 field_mask(int size, int pos)
 }
 
 /* the modes of the card, once: packed pixel 8 bpp and direct colour 15,
- * 16, 24 and 32 bpp with a linear frame buffer, and VGA mode 13h */
+ * 16, 24 and 32 bpp, including windowed VBE 1.2 modes, and VGA mode 13h */
 void vbe_scan(void)
 {
     if (scanned)
@@ -99,8 +105,10 @@ void vbe_scan(void)
             m.w = *(u16 *)(xb + 18); m.h = *(u16 *)(xb + 20); m.num = nums[i];
             m.phys = *(u32 *)(xb + 40);
             m.pitch = vbe_ver >= 0x300 && *(u16 *)(xb + 50) ? *(u16 *)(xb + 50) : *(u16 *)(xb + 16);
-            if ((attr & 0x99) != 0x99 || !m.phys || !m.pitch)
-                continue;               /* supported, colour, graphics, LFB */
+            if ((attr & 0x19) != 0x19 || !m.w || !m.h || !m.pitch)
+                continue;               /* supported, colour, graphics */
+            if (vbe_ver >= 0x200 && (!(attr & 0x80) || !m.phys))
+                continue;               /* keep VBE 2+ on the linear path */
             if (attr & 0x20)
                 m.flags |= W98RW_MODE_NOVGA;
             if (bpp == 8 && model == 4) {
@@ -117,6 +125,22 @@ void vbe_scan(void)
                 m.bpp = bpp == 15 ? 16 : (WORD)bpp;
             } else
                 continue;
+            if (vbe_ver < 0x200) {
+                /* VBE 1.2 has no PhysBasePtr. Accept a writable 64 KiB
+                 * window A with an integral number of steps per window. */
+                u32 gran = *(u16 *)(xb + 4);
+                u32 bytes = m.pitch * m.h;
+                if (vbe_ver < 0x102 || !(attr & 2) || (xb[2] & 5) != 5 || *(u16 *)(xb + 8) != 0xA000 ||
+                    *(u16 *)(xb + 6) != 64 || !gran || 64 % gran ||
+                    (bank_step && bank_step != 64 / gran) ||
+                    m.pitch < (u32)m.w * (m.bpp / 8) || bytes > vram_bytes || bytes > VBE_MAP_MAX)
+                    continue;
+                bank_step = 64 / gran;
+                if (bytes > bank_size)
+                    bank_size = bytes;
+                m.flags |= W98RW_MODE_BANK;
+                m.phys = 0xA0000;
+            }
             if (m.w == 320 && m.h == 200 && m.bpp == 8)
                 have13 = 1;
             add_mode(&m);
@@ -156,6 +180,11 @@ void vbe_scan(void)
 /* the card's memory, mapped once for all processes */
 u8 *vbe_map(const struct w98rw_mode *m)
 {
+    if (m->flags & W98RW_MODE_BANK) {
+        if (!bank_fb)
+            bank_fb = mem_alloc(bank_size);
+        return bank_fb;
+    }
     if (m->flags & (W98RW_MODE_13H | W98RW_MODE_X))
         return (u8 *)0xA0000;
     for (int i = 0; i < 2; i++)
@@ -190,6 +219,8 @@ void vbe_set_vram_bytes(u32 n) { vram_bytes = n; }
 
 static u32 vram_of(const struct w98rw_mode *m)
 {
+    if (m->flags & W98RW_MODE_BANK)
+        return m->pitch * m->h;
     if (m->flags & W98RW_MODE_X)
         return (u32)m->w * m->h;                /* the shadow: no room for more */
     if (m->flags & W98RW_MODE_13H)
@@ -267,10 +298,75 @@ static void modex_update(const RECT *rc)
     }
 }
 
+/* For VBE 1.2 pages the BIOS selects which part of VRAM is visible
+ * at A0000h. The primary surface itself stays in shared memory. */
+static u8 *bank_select(unsigned pos)
+{
+    struct rm r = { 0 };
+    r.eax = 0x4F05; r.edx = pos;
+    if (rm_int(0x10, &r) || (r.eax & 0xFFFF) != 0x004F)
+        return NULL;
+    return (u8 *)0xA0000;
+}
+
+int vbe_set(const struct w98rw_mode *m)
+{
+    accel_vlb_leave();
+    struct rm s = { 0 };
+    int banked = m->flags & W98RW_MODE_BANK;
+    s.eax = 0x4F02; s.ebx = (u32)m->num | (banked ? 0 : 0x4000);
+    if (rm_int(0x10, &s) || (s.eax & 0xFFFF) != 0x004F)
+        return 0;
+    if (banked) {
+        u32 last = (m->pitch * m->h - 1) >> 16;
+        if ((last && !bank_select(last * bank_step)) || !bank_select(0))
+            return 0;
+    }
+    bank_mode = banked ? m : NULL;
+    bank_dirty = banked;
+    return 1;
+}
+
+static void bank_update(const RECT *rc)
+{
+    const struct w98rw_mode *m = bank_mode;
+    if (!m || !bank_fb || screen_away)
+        return;
+    u32 start = 0, width = m->pitch, rows = m->h;
+    if (rc) {
+        int x = imax(0, rc->left), y = imax(0, rc->top);
+        int right = imin(m->w, rc->right), bottom = imin(m->h, rc->bottom);
+        if (x >= right || y >= bottom)
+            return;
+        start = y * m->pitch + x * (m->bpp / 8);
+        width = (right - x) * (m->bpp / 8);
+        rows = bottom - y;
+    }
+    while (__sync_lock_test_and_set(&bank_lock, 1))
+        Sleep(0);
+    if (!rc)
+        bank_dirty = 0;
+    if (!bank_copy(bank_fb, bank_step, m->pitch, start, width, rows, bank_select))
+        bank_dirty = 1;
+    __sync_lock_release(&bank_lock);
+}
+
+/* USER32 updates the cursor after GDI drawing. GdiFlush can also
+ * present a batch explicitly. Never write over Mode X or a DOS VM. */
+void bank_flush(void)
+{
+    if (bank_dirty && screen.bits == bank_fb && (!dd_owned || dd_follow))
+        bank_update(NULL);
+}
+
 EXPORT void WINAPI W98RW_DispUpdate(const RECT *r)
 {
     if (dd_owned && cur_mode && (cur_mode->flags & W98RW_MODE_X))
         modex_update(r);
+    else if (dd_owned && cur_mode && (cur_mode->flags & W98RW_MODE_BANK))
+        bank_update(r);
+    else if (!dd_owned && bank_fb && screen.bits == bank_fb)
+        bank_update(r);
 }
 
 EXPORT int WINAPI W98RW_DispModes(struct w98rw_mode *out, int max)
@@ -293,6 +389,8 @@ EXPORT BOOL WINAPI W98RW_DispInfo(struct w98rw_disp *d)
     d->w = screen.w; d->h = screen.h; d->bpp = screen.bpp; d->pitch = screen.pitch;
     d->rmask = screen.rmask; d->gmask = screen.gmask; d->bmask = screen.bmask;
     d->fb = screen.bits;
+    if (bank_fb && screen.bits == bank_fb)
+        d->flags |= W98RW_DISP_SHADOW;
     d->vram_size = (u32)(screen.pitch * screen.h);
     for (int i = 0; i < vbe_nmodes; i++)
         if (screen.is_screen && vbe_map(&vbe_modes[i]) == screen.bits &&
@@ -385,9 +483,8 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     } else {
         mem_free(mx_shadow);
         mx_shadow = NULL;
-        r.eax = 0x4F02; r.ebx = (u32)k->num | 0x4000;
-        if (rm_int(0x10, &r) || (r.eax & 0xFFFF) != 0x004F) {
-            dbgout("gdi: DirectDraw mode %x failed (%x)\n", k->num, r.eax & 0xFFFF);
+        if (!vbe_set(k)) {
+            dbgout("gdi: DirectDraw mode %x failed\n", k->num);
             return FALSE;
         }
     }
@@ -403,7 +500,7 @@ mode_is_set:
     cur.flags = W98RW_DISP_DD;
     if (dd_follow)
         cur.flags |= W98RW_DISP_GDI;
-    if (k->flags & W98RW_MODE_X)
+    if (k->flags & (W98RW_MODE_X | W98RW_MODE_BANK))
         cur.flags |= W98RW_DISP_SHADOW;
     else if (!(k->flags & W98RW_MODE_13H) && can_pan != 0)
         cur.flags |= W98RW_DISP_PAN;
@@ -453,7 +550,7 @@ EXPORT BOOL WINAPI W98RW_GdiDeath(BOOL dead)
 /* the display start, offset bytes into the frame buffer (page flipping) */
 EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
 {
-    if (!dd_owned || !cur_mode || (cur_mode->flags & (W98RW_MODE_13H | W98RW_MODE_X)) || !can_pan)
+    if (!dd_owned || !cur_mode || (cur_mode->flags & (W98RW_MODE_13H | W98RW_MODE_X | W98RW_MODE_BANK)) || !can_pan)
         return FALSE;
     if (accel_set_start(offset))
         return TRUE;

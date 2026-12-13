@@ -367,6 +367,8 @@ static void probe(void)
     char v[8];
     if (GetEnvironmentVariableA("W98RW_ACCEL", v, sizeof v) && v[0] == '0')
         return;
+    if (vbe_ver && vbe_ver < 0x200)
+        return;                     /* GDI draws to a system-memory shadow */
     if (drv_on || GetEnvironmentVariableA("W98RW_DISPLAY", v, sizeof v))
         return;                     /* a Windows 98 display driver owns the chip */
     struct pci_dev p;

@@ -96,8 +96,13 @@ partly; nouveau and Mesa are the main sources.
   linear frame buffer, flipping with VBE 4F07h (set display start, with
   the "wait for vertical retrace" subfunction 80h) when the BIOS supports
   it, otherwise copy-to-front ("blt-flip").
-- **VBE 1.2 banked.** Lock through kernel bank switching on page faults
-  (VFLATD-like), or a system memory back buffer copied bank by bank.
+- **VBE 1.2 banked.** GDI and DirectDraw share a linear page in RAM.
+  The driver copies changed rows through writable window A at A0000h
+  (64 KiB with a granularity that divides 64 KiB). It sets the mode
+  with VBE 4F02h without the linear bit and selects banks with 4F05h.
+  DirectDraw reports one visible page and flips by copying. On the
+  GD5429 in 86Box, a full 640x480x8 frame uses five windows with
+  positions 0, 16, 32, 48 and 64 in units of 4 KiB.
 - **VGA.** Mode 13h and Mode X (planar 320x200/240/400) for `DDSCL_ALLOWMODEX`
   games; Mode X flipping by changing the start address, all through
   standard VGA registers.
