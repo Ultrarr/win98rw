@@ -740,6 +740,10 @@ void k32_init_api(void)
     cwd_owner = procs;              /* DOS is where the first process starts */
     cwd_on = 1;
     pe_init_self();
+    /* The handle table grows on demand; the inherited DOS handles need
+     * storage before the first call to h_new creates another handle. */
+    if (!tab_grow(&h_tab, 4))
+        k32_exit_to_dos(252);
     for (u32 i = 0; i < 3; i++) {
         handles[i + 1].type = H_FILE;
         handles[i + 1].dos = (u16)i;

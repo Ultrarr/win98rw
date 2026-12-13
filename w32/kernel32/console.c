@@ -566,7 +566,14 @@ static void con_setup(void)
     if (!dos(&r) && ((r.ebx & 0xFFFF) == 437 || (r.ebx & 0xFFFF) == 866))
         cp_in = cp_out = r.ebx & 0xFFFF;
     /* is there a mouse driver? (the vector must be set before INT 33h) */
-    u32 v33 = *(volatile u32 *)low(0x33 * 4);
+    /* The interrupt table is below W32RUN's null-pointer guard. Ask the
+     * DPMI host for the real-mode vector instead of reading it through DS. */
+    u32 vec_fn = 0x0200, vec_seg, vec_off;
+    __asm__ volatile("int $0x31"
+                     : "+a"(vec_fn), "=c"(vec_seg), "=d"(vec_off)
+                     : "b"(0x33)
+                     : "memory", "cc");
+    u32 v33 = ((vec_seg & 0xFFFF) << 16) | (vec_off & 0xFFFF);
     if (v33 && (v33 >> 16) != 0xF000) {
         r.eax = 0x0021;             /* software reset: no screen side effects */
         r.ebx = 0;
