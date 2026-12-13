@@ -1010,6 +1010,24 @@ the stage. Check W98RW.LOG for the fault. On normal completion the
 final log replaces the intermediate one. A successful process exit
 alone only confirms that the module loaded. Check both Enable results.
 
+### Desktop mode and readback on both systems
+
+Build `build/DISPCHK.EXE` with `make images`. On a test desktop run it
+from a writable system disk or put it in the Windows 98 StartUp folder.
+It replaces `C:\DISPCHK.LOG` on each run. On win98rw in QEMU use
+`W32RUN DISPCHK /T` for port E9h output instead. The ATI test disk
+runs this on the RV100 after ACCTEST with a 32-bit starting depth.
+
+The probe records the initial mode, tests 640×480×16 with CDS_TEST and
+requests it with ChangeDisplaySettingsA without updating the registry.
+It checks the actual width, height and depth with a fresh screen DC,
+fills the same rectangle first red and then green and reads a pixel
+after each fill. A pass requires both COLORREFs (000000FFh and 0000FF00h)
+and a return to the initial width, height and depth. Run on an idle
+desktop because another window painting over the test area can spoil
+the readback. Inspect the active driver and device separately. The
+SYSTEM.INI description can be stale, and VBE can pass the same test.
+
 ### ATI Rage Pro on 86Box
 
 Use the [AGP and PCI profiles](../86box/README.md#ati-display-profiles)
@@ -1067,7 +1085,8 @@ and AGP and Rage XL PCI, 25 of 62 functions were registered. LT Pro
 AGP registered 26. All four returned CR 0 with carry set, then supplied
 valid selectors to the Win16 driver. Both Enable calls returned zero,
 without a fault. With the setting omitted, Rage Pro PCI reproduced the
-InquireInfo fault at 16 bpp. No drawing or game result is available.
+InquireInfo fault at 16 bpp. Neither vendor path on win98rw reached
+the drawing or game tests.
 
 Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
 the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
@@ -1077,6 +1096,31 @@ The standalone W16TEST checks 68–71 exercise AllocSelector,
 SetSelectorLimit and GetSelectorLimit without a vendor driver.
 They check the return in AX, a limit above 64 KiB and rejection of
 a freed selector.
+
+#### Windows 98 SE control on Rage Pro PCI
+
+Use a copy of the Windows 98 SE disk on the same Soltek PCI profile,
+build 11669, 1002:4750 revision 5Ch, 4 MiB. The in-box DXATI.INF
+selected ATIR3. Reboot after hardware detection. The first boot wrote
+FailReason 0Bh. On the next boot the active device reported zero.
+
+For the BASE control a second copy used the 69 installed files from
+the win98rw ATII9XAE.INF installation and its display class and ATI
+software keys. A fresh Display class number was used and the PCI
+instance's Driver value pointed to it. This exercises the installed
+package. Leaving the package in C:\DRIVER alone did not select it
+automatically. Check the active PCI instance, its Driver value and
+the corresponding DEFAULT and INFO subkeys before comparing results.
+
+| Active package | DEFAULT driver and mini-VDD | MMIO | Linear | Desktop test |
+|---|---|---:|---:|---|
+| Windows 98 SE | ATIR3.DRV and ATIR3.VXD | 1 | 0 | 640×480×8 → 16 bpp, both colours read back |
+| BASE | ATI2DRAE.DRV and ATI2VXAE.VXD | 1 | 1 | 640×480×8 → 16 bpp, both colours read back |
+
+The [control results](cleanroom/win16-display.md#rage-pro-in-86box-build-11669)
+rule out a missing driver package or an unsupported PCI ID as the
+explanation for both failures. They do not test DirectDraw or the
+actual Mobility M1.
 
 ### Radeon 7000 on QEMU
 

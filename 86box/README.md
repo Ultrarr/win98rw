@@ -52,7 +52,10 @@ Add a separate IDE disk per driver and save the BIOS settings
 before unattended boots. Both profiles used existing board NVR
 settings. A fresh P3B-F configuration did not reach DOS in the
 first trial. See the [driver probes](../docs/TESTING.md#ati-rage-pro-on-86box)
-for Windows 98 SE and BASE results.
+for Windows 98 SE and BASE results on win98rw. The same PCI profile
+also has a [Windows 98 SE control](../docs/TESTING.md#windows-98-se-control-on-rage-pro-pci)
+for both driver packages. Use [DISPCHK](../docs/TESTING.md#desktop-mode-and-readback-on-both-systems)
+to check the mode and read back the colours.
 
 For the other two BASE runs we changed just `gfxcard` in copies of
 these profiles and installed each package on a clean disk. Use

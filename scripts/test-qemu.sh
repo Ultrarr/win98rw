@@ -337,6 +337,7 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
     rm -f "$mon"
     cat "$logs/$name-cursor.txt" >> "$log"
     for want in 'TESTVXD: display devnode received' 'mini-VDD TESTVXD.VXD PNP_NEW_DEVNODE: CR 0, CF 0' \
+        'DISPCHK: initial 640x480x32' 'DISPCHK: active 640x480x16' 'DISPCHK: restored 640x480x32' 'DISPCHK: PASS' \
         'gdi: accelerator ATI Radeon 7000 (RV100)' 'gdi: hardware cursor at ' 'ACCTEST: 8 bpp: ' 'ACCTEST: 32 bpp: ' \
         'ACCTEST: GDI fills and copies at 16 bpp' 'ACCTEST: PASS' 'ddraw: chip driver for ATI Radeon 7000' \
         'D3DTEST: PASS' 'ALL TESTS DONE'; do

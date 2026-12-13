@@ -24,7 +24,7 @@
 #                         driver (the hand-made W16SND.DRV)
 #   build/video.img       KDRVTEST, ACCTEST, GUITEST, DXTEST, D3DTEST and
 #                         OVLTEST on QEMU's Cirrus Logic card
-#   build/ati.img         ACCTEST and D3DTEST on QEMU's ATI Radeon (rv100)
+#   build/ati.img         ACCTEST, DISPCHK and D3DTEST on QEMU's ATI Radeon (rv100)
 #   build/wdm.img         the WDM layer: TESTWDM.SYS on QEMU's edu device
 #                         and WDMTEST talking to it
 #   build/wdmsnd.img      kernel streaming: AC97WDM.SYS with KSTEST,
@@ -219,9 +219,11 @@ disk video.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RU
     'SET W98RW_ACCEL=compat' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_ACCEL=' 'SET W98RW_DDHAL=0' \
     'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'DONE'
 # ati.img: the Radeon driver on QEMU's ati-vga (rv100), whose VGA BIOS has
-# no 8-bit modes, so the desktop starts at 16 bits: ACCTEST and D3DTEST
-cp "$tmp/vddwin/SYSTEM.DAT" "$tmp/add/"
-disk ati.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=TestVxD.VxD' 'W98RW /T TESTVXD.VXD' 'W32RUN ACCTEST /T' 'W32RUN D3DTEST /T' 'DONE'
+# no 8-bit modes, so the desktop starts at 16 bits. Use a 32-bit desktop
+# for DISPCHK so that both the change and restore switch depths.
+cp "$tmp/vddwin/SYSTEM.DAT" "$b/DISPCHK.EXE" "$tmp/add/"
+disk ati.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=TestVxD.VxD' 'W98RW /T TESTVXD.VXD' \
+    'W32RUN ACCTEST /T' 'SET W98RW_VIDEO=640x480x32' 'W32RUN DISPCHK /T' 'SET W98RW_VIDEO=' 'W32RUN D3DTEST /T' 'DONE'
 
 # The WDM disks: the configuration of the test set with a WDM driver
 # installed by DRVINST, NTKERN.VXD, NTOSKRNL.EXE and HAL.DLL in SYSTEM, the

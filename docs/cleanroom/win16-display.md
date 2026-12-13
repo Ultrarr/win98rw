@@ -624,10 +624,9 @@ copy, kept outside the repository:
 - `Enable(EnableDevice)` sets VGA mode 12h through INT 10h, page-locks
   its data, then writes ErrorCode 1Eh and returns 0 without touching
   the chip's registers or calling anything else. During InquireInfo it
-  wrote `INFO\Linear` = 0 although the BIOS reports the aperture: the
-  driver did not find the linear frame buffer usable. What it needs for
-  that is still open (none of: DPMI 0800h, VDD API calls beyond 83h,
-  PCI configuration ports, DISPLAYINFO flags changes it).
+  wrote `INFO\Linear` = 0 although the BIOS reports the aperture.
+  The successful Windows 98 SE PCI control below also wrote zero.
+  This value alone cannot diagnose the EnableDevice failure.
 
 ATI's own Windows 9x Mach64 driver (`ATI2DRAE.DRV` with `ATI2VXAE.VXD`
 and `ATI2I9AE.DLL`, from ATI's package for Rage Pro, LT Pro, XL and Rage
@@ -657,9 +656,8 @@ Mobility), on 86Box's Rage Pro:
   `Display\Settings\<device id with \ as _>` (and `..._0001`) under
   HKEY_CURRENT_USER and HKEY_CURRENT_CONFIG and its own options under
   `HKLM\Software\ATI Technologies\Driver\0000\Dal`, then the driver
-  frees the DLL and `Enable(InquireInfo)` returns 0. On the laptops'
-  Rage Mobility the same code finds its chip; whether the desktop Rage
-  Pro of 86Box is simply not one of its chips is open.
+  frees the DLL and `Enable(InquireInfo)` returns 0. The same package
+  drives the emulated desktop Rage Pro PCI under Windows 98 SE.
 
 NeoMagic's Windows 98 driver (`NMGC5.DRV`, mini-VDD `NMGC5VDD.VXD`): the
 driver imports only KERNEL and DIBENG entry points we provide and its
@@ -715,4 +713,19 @@ The 9AA9h fault disappeared. At 640×480×16 InquireInfo and EnableDevice
 both returned zero and W16TEST exited normally. On Rage Pro PCI with
 notification disabled the same kernel reproduced the fault. The driver
 still has no working PDEVICE.
+
+On the [Windows 98 SE control](../TESTING.md#windows-98-se-control-on-rage-pro-pci)
+both packages passed a 16-bit GDI readback. SHA-256 matched across
+systems for ATIR3.DRV, ATIR3.VXD and ATIR3HAL.DLL and for ATI2DRAE.DRV,
+ATI2VXAE.VXD and ATI2I9AE.DLL. Both active display keys recorded
+ErrorCode 0. ATIR3 reported MMIO 1, Linear 0 and BASE reported MMIO 1,
+Linear 1 on the same PCI function.
+
+On win98rw, importing the reference display settings, PCI instance,
+display class and ATI driver keys into separate test copies did not
+change either failure. BASE read the imported class key. In two
+diagnostic boots, giving DISPLAYINFO a monitor node let ATI2I9AE.DLL
+open its Enum key and query Driver for both the default monitor and
+the 86Box monitor with EDID. Neither changed the zero Enable results.
+Changing PCI versus disk enumeration order also made no difference.
 

@@ -1,0 +1,120 @@
+/* DISPCHK.EXE - temporary desktop mode and GDI readback, Windows 98 and
+ * win98rw. Log in C:\DISPCHK.LOG, or the emulator debug console with /T.
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#include <windows.h>
+#include <stddef.h>
+
+static HANDLE log_file;
+static DEVMODEA original, requested;
+static char line[320];
+
+static void note(const char *s)
+{
+    if (log_file) {
+        DWORD n;
+        WriteFile(log_file, s, (DWORD)lstrlenA(s), &n, NULL);
+        WriteFile(log_file, "\r\n", 2, &n, NULL);
+        FlushFileBuffers(log_file);
+    } else {
+        for (; *s; s++)
+            __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
+        __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
+    }
+}
+
+static void mode(DEVMODEA *d, int w, int h, int bpp)
+{
+    /* Only the Windows 95 fields are needed here. */
+    d->dmSize = offsetof(DEVMODEA, dmDisplayFrequency) + sizeof(DWORD);
+    d->dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
+    d->dmPelsWidth = w;
+    d->dmPelsHeight = h;
+    d->dmBitsPerPel = bpp;
+}
+
+/* Measure each desktop with a fresh DC. */
+static int observe(const char *label, DEVMODEA *expect)
+{
+    HDC dc = GetDC(NULL);
+    if (!dc)
+        return 0;
+    int w = GetDeviceCaps(dc, HORZRES), h = GetDeviceCaps(dc, VERTRES);
+    int bpp = GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES);
+    ReleaseDC(NULL, dc);
+    wsprintfA(line, "DISPCHK: %s %dx%dx%d", label, w, h, bpp);
+    note(line);
+    if (!expect) {
+        mode(&original, w, h, bpp);
+        return w > 0 && h > 0 && bpp > 0;
+    }
+    return (int)expect->dmPelsWidth == w && (int)expect->dmPelsHeight == h && (int)expect->dmBitsPerPel == bpp;
+}
+
+static int readback(void)
+{
+    HDC dc = GetDC(NULL);
+    if (!dc)
+        return 0;
+    static const COLORREF colors[] = { RGB(255, 0, 0), RGB(0, 255, 0) };
+    static const RECT r = { 36, 36, 90, 90 };
+    int ok = 1;
+    for (unsigned i = 0; i < 2; i++) {
+        HBRUSH brush = CreateSolidBrush(colors[i]);
+        if (!brush || !FillRect(dc, &r, brush))
+            ok = 0;
+        GdiFlush();
+        COLORREF got = GetPixel(dc, 48, 48);
+        if (brush)
+            DeleteObject(brush);
+        wsprintfA(line, "DISPCHK: wrote %08lx read %08lx", (DWORD)colors[i], (DWORD)got);
+        note(line);
+        if (got != colors[i])
+            ok = 0;
+    }
+    ReleaseDC(NULL, dc);
+    return ok;
+}
+
+static int check(void)
+{
+    if (!observe("initial", NULL))
+        return 0;
+    mode(&requested, 640, 480, 16);
+    LONG rc = ChangeDisplaySettingsA(&requested, CDS_TEST);
+    wsprintfA(line, "DISPCHK: CDS_TEST %ld", rc);
+    note(line);
+    if (rc != DISP_CHANGE_SUCCESSFUL)
+        return 0;
+    rc = ChangeDisplaySettingsA(&requested, 0);
+    wsprintfA(line, "DISPCHK: change %ld", rc);
+    note(line);
+    if (rc != DISP_CHANGE_SUCCESSFUL)
+        return 0;
+    int ok = observe("active", &requested) && readback();
+    rc = ChangeDisplaySettingsA(&original, 0);
+    wsprintfA(line, "DISPCHK: restore %ld", rc);
+    note(line);
+    return observe("restored", &original) && rc == DISP_CHANGE_SUCCESSFUL && ok;
+}
+
+void __stdcall start(void)
+{
+    const char *cmd = GetCommandLineA();
+    int n = lstrlenA(cmd);
+    if (n < 3 || lstrcmpiA(cmd + n - 3, " /T")) {
+        log_file = CreateFileA("C:\\DISPCHK.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                               CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (log_file == INVALID_HANDLE_VALUE)
+            ExitProcess(2);
+        char name[256];
+        GetPrivateProfileStringA("boot.description", "display.drv", "unknown", name, sizeof name, "SYSTEM.INI");
+        wsprintfA(line, "DISPCHK: SYSTEM.INI display.drv %s", name);
+        note(line);
+        Sleep(2500);            /* let the shell finish Startup */
+    }
+    int ok = check();
+    note(ok ? "DISPCHK: PASS" : "DISPCHK: FAIL");
+    if (log_file)
+        CloseHandle(log_file);
+    ExitProcess(ok ? 0 : 1);
+}
