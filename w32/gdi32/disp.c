@@ -274,14 +274,6 @@ static void screen_of(const struct w98rw_mode *m, u8 *fb)
     screen.npal = m->bpp == 8 ? 256 : 0;
 }
 
-static int vbe_set(const struct w98rw_mode *m)
-{
-    accel_vlb_leave();
-    struct rm s = { 0 };
-    s.eax = 0x4F02; s.ebx = (u32)m->num | 0x4000;
-    return !rm_int(0x10, &s) && (s.eax & 0xFFFF) == 0x004F;
-}
-
 static int vbe_mode(const struct w98rw_mode *m)
 {
     u8 *fb = m ? vbe_map(m) : NULL;
@@ -291,8 +283,8 @@ static int vbe_mode(const struct w98rw_mode *m)
     desk_mode = m;
     dac_vga = !(m->flags & W98RW_MODE_NOVGA);
     accel_vlb_mode(m, fb);
-    dbgout("gdi: VBE %x.%x mode %x %dx%dx%d, frame buffer %x\n", vbe_ver >> 8, vbe_ver & 0xFF, m->num, m->w, m->h,
-           m->bpp, vbe_phys(m));
+    dbgout("gdi: VBE %x.%x mode %x %dx%dx%d, %s %x\n", vbe_ver >> 8, vbe_ver & 0xFF, m->num, m->w, m->h,
+           m->bpp, (m->flags & W98RW_MODE_BANK) ? "banked window" : "frame buffer", vbe_phys(m));
     return 1;
 }
 
@@ -545,6 +537,8 @@ static u32 cur_black, cur_white, cur_inv;   /* in the screen's format */
 
 void cursor_hide(void)
 {
+    if (desk_mode && (desk_mode->flags & W98RW_MODE_BANK))
+        bank_dirty = 1;
     if (!cur_drawn)
         return;
     drv_sync();
@@ -563,6 +557,8 @@ static void cursor_draw(void)
         return;
     drv_sync();
     cur_drawn = 1;
+    if (desk_mode && (desk_mode->flags & W98RW_MODE_BANK))
+        bank_dirty = 1;
     if (screen.bpp == 8) {
         cur_black = 0; cur_white = 255; cur_inv = 0xFF;
     } else {
@@ -617,6 +613,8 @@ EXPORT void WINAPI W98RW_GdiCursor(int x, int y, int show)
     cur_x = x; cur_y = y; cur_on = show;
     if (!cursor_chip())
         cursor_draw();
+    if (bank_dirty)
+        bank_flush();
 }
 
 /* the screen size, for USER32 (sets the video mode) */

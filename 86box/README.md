@@ -55,11 +55,12 @@ BIOS defaults on first boot and check IDE detection. On the 486, use a
 CHS-compatible FAT16 disk with at most 1024 cylinders, 16 heads and
 63 sectors per track. FreeDOS rejected the 1.2 GB LBA disk on this BIOS.
 
-Use **20CT with S3** to reproduce the race on a 486. With the same CPU,
-RAM and disk, the GD5429 reached the game but showed a black screen.
-The controller never detected the menu. Keep the VLB profile for display
-testing. The S3 run measures the 486 with a different graphics card and
-bus. Use a counter that runs on a 486 without RDTSC.
+Use **20CT** for the Cirrus VLB run and **20CT with S3** as a linear
+framebuffer control. The GD5429 ROM exposes VBE 1.2 with a 64 KiB
+window at A0000h and 4 KiB steps. Older GDI32 builds discarded these
+modes and NFS II SE showed a black screen. With the banked driver,
+check the desktop, intro, main menu and race on the same disk. Use a
+counter that runs on a 486 without RDTSC.
 
 Disable game audio and set `W98RW_PCSPK=0` and `W98RW_VIDEO=640x480x16`
 before starting win98rw. In our runs the intro used 16 bpp but the race

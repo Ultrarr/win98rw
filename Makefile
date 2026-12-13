@@ -337,7 +337,7 @@ GUIFLAGS := -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
 	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
 GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c w32/lib/vendor.c
-$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
+$(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/gdi32/bank.h w32/lib/w98disp.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
 
@@ -1024,6 +1024,10 @@ $(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
+$(B)/host/banktest: tests/host/banktest.c w32/gdi32/bank.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $<
+
 $(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h common/isasound.c common/isasound.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
@@ -1050,7 +1054,8 @@ $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c 
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST -fsanitize=address,undefined -o $@ $(filter %.c,$^)
 
-hosttest: $(B)/host/settingtest $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
+hosttest: $(B)/host/banktest $(B)/host/settingtest $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
+	$(B)/host/banktest
 	$(B)/host/settingtest
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest

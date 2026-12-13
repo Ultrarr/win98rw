@@ -751,7 +751,12 @@ EXPORT int WINAPI GetObjectA(HGDIOBJ h, int n, void *out)
 EXPORT int WINAPI GetObjectW(HGDIOBJ h, int n, void *out) { return GetObjectA(h, n, out); }
 
 EXPORT BOOL WINAPI UnrealizeObject(HGDIOBJ h) { return obj_get(h, 0) != NULL; }
-EXPORT BOOL WINAPI GdiFlush(void) { return TRUE; }
+EXPORT BOOL WINAPI GdiFlush(void)
+{
+    if (bank_dirty)
+        bank_flush();
+    return TRUE;
+}
 EXPORT DWORD WINAPI GdiSetBatchLimit(DWORD n) { return 1; }
 
 /* --------------------------------------------------------------- state */

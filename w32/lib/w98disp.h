@@ -10,6 +10,7 @@
 #define W98RW_MODE_NOVGA 1      /* the DAC is not VGA compatible: VBE 4F09 */
 #define W98RW_MODE_13H   2      /* VGA mode 13h at A0000h, 64 KiB, no panning */
 #define W98RW_MODE_X     4      /* VGA unchained 256 colours (Mode X): four planes at A0000h */
+#define W98RW_MODE_BANK  8      /* VBE window A at A0000h, linear shadow */
 
 /* one video mode. bpp is 8, 16, 24 or 32; a 5-5-5 mode is 16 with those
  * masks, as DirectDraw describes it. num: the VBE mode number, 13h for VGA
@@ -25,7 +26,7 @@ struct w98rw_mode {
 /* the mode on the screen now */
 #define W98RW_DISP_PAN   1      /* the display start can move (VBE 4F07) */
 #define W98RW_DISP_DD    2      /* DirectDraw set it */
-#define W98RW_DISP_SHADOW 4     /* fb is system memory: W98RW_DispUpdate shows a part of it (Mode X) */
+#define W98RW_DISP_SHADOW 4     /* fb is system memory: W98RW_DispUpdate shows a part of it (Mode X or banked VBE) */
 #define W98RW_DISP_GDI   8      /* GDI draws on the screen in this mode too: windows show over it */
 struct w98rw_disp {
     int w, h, bpp, pitch;

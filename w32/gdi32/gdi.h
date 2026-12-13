@@ -131,6 +131,9 @@ int disp_follow(const struct w98rw_mode *k);    /* disp.c: GDI takes DirectDraw'
 void disp_unfollow(void);                       /* disp.c: back to the desktop's mode (not set yet) */
 extern int dd_owned;            /* DirectDraw has the display: GDI draws into a shadow */
 void vbe_scan(void);
+int vbe_set(const struct w98rw_mode *m);
+extern int bank_dirty;
+void bank_flush(void);
 const struct w98rw_mode *disp_find(int w, int h, int bpp);   /* disp.c: a desktop mode */
 #define VBE_MAP_MAX (64u << 20)   /* the most of the card's memory vbe_map maps */
 void accel_vlb_leave(void);
