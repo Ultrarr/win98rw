@@ -230,47 +230,97 @@ void kio_close(u32 kh)
     k32_vcall(0x422, &kh, NULL, NULL, NULL, NULL);
 }
 
-/* FILE_FLAG_DELETE_ON_CLOSE: the files to delete when their handle is
- * closed (handles are one table for all processes) */
-#define DOC_MAX 32
-static struct { HANDLE h; char path[MAX_PATH]; } doc[DOC_MAX];
+static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait);
 
-static HANDLE doc_note(HANDLE h, LPCSTR name, DWORD flags)
+/* FILE_FLAG_DELETE_ON_CLOSE. The original record holds the absolute
+ * path until the last duplicate closes, even across processes. Normal
+ * opens and closes touch no path buffers. */
+static struct pending_delete {
+    struct pending_delete *next, *original;
+    HANDLE h;
+    u32 refs;
+    char path[];
+} *deletes;
+
+static HANDLE open_temporary(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait)
 {
-    if (h == INVALID_HANDLE_VALUE || !(flags & FILE_FLAG_DELETE_ON_CLOSE))
+    char path[MAX_PATH];
+    DWORD n = GetFullPathNameA(name, sizeof path, path, NULL);
+    if (!n || n >= sizeof path) {
+        if (n)
+            SETERR(ERROR_FILENAME_EXCED_RANGE);
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE heap = W98RW_SharedHeap();
+    struct pending_delete *d = HeapAlloc(heap, 0, sizeof *d + n + 1);
+    if (!d) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE h = create_file(name, access, share, disp, flags, wait);
+    if (h == INVALID_HANDLE_VALUE || handles[(u32)h / 4].type != H_FILE) {
+        DWORD e = GetLastError();
+        HeapFree(heap, 0, d);
+        SETERR(e);
         return h;
-    DWORD e = GetLastError();
-    for (int i = 0; i < DOC_MAX; i++)
-        if (!doc[i].h) {
-            if (GetFullPathNameA(name, MAX_PATH, doc[i].path, NULL))
-                doc[i].h = h;
-            break;
-        }
-    SETERR(e);
+    }
+    d->h = h;
+    d->original = d;
+    d->refs = 1;
+    memcpy(d->path, path, n + 1);
+    d->next = deletes;
+    deletes = d;
     return h;
 }
 
-/* CloseHandle: h is closed */
-LOCALCALL void file_closed(HANDLE h)
+LOCALCALL int file_duplicated(HANDLE h, HANDLE copy)
 {
-    for (int i = 0; i < DOC_MAX; i++)
-        if (doc[i].h == h) {
-            doc[i].h = NULL;
-            DeleteFileA(doc[i].path);
+    for (struct pending_delete *d = deletes; d; d = d->next)
+        if (d->h == h) {
+            struct pending_delete *c = HeapAlloc(W98RW_SharedHeap(), 0, sizeof *c);
+            if (!c)
+                return 0;
+            c->h = copy;
+            c->original = d->original;
+            c->original->refs++;
+            c->next = deletes;
+            deletes = c;
+            break;
         }
+    return 1;
 }
 
-static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait);
+LOCALCALL void file_closed(HANDLE h)
+{
+    for (struct pending_delete **p = &deletes; *p; p = &(*p)->next) {
+        struct pending_delete *d = *p;
+        if (d->h != h)
+            continue;
+        *p = d->next;
+        struct pending_delete *orig = d->original;
+        HANDLE heap = W98RW_SharedHeap();
+        if (d != orig)
+            HeapFree(heap, 0, d);
+        if (!--orig->refs) {
+            DeleteFileA(orig->path);
+            HeapFree(heap, 0, orig);
+        }
+        break;
+    }
+}
+
 __attribute__((noinline)) EXPORT HANDLE WINAPI CreateFileA(LPCSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
                                  DWORD disp, DWORD flags, HANDLE tmpl)
 {
     (void)sa; (void)tmpl;
-    return doc_note(create_file(name, access, share, disp, flags, K32_WAITS()), name, flags);
+    /* Device opens pass this flag to the VxD loader itself. */
+    if ((flags & FILE_FLAG_DELETE_ON_CLOSE) && name && !(name[0] == '\\' && name[1] == '\\'))
+        return open_temporary(name, access, share, disp, flags, K32_WAITS());
+    return create_file(name, access, share, disp, flags, K32_WAITS());
 }
 
 static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait)
 {
-    (void)flags;
     if (!name || !xb_put_name(name, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return INVALID_HANDLE_VALUE;

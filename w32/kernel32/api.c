@@ -101,8 +101,15 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
     } else if (o->type == H_FILE && o->dos > 2) {     /* a DOS handle of its own (INT 21h/45h) */
         struct rm r = { 0 };
         r.eax = 0x4500; r.ebx = o->dos;
-        if (!dos(&r))
-            o->dos = (u16)r.eax;
+        if (dos(&r)) {
+            h_free(o);
+            return NULL;
+        }
+        o->dos = (u16)r.eax;
+    }
+    if (o->type == H_FILE && !file_duplicated(h, n)) {
+        CloseHandle(n);
+        return NULL;
     }
     if (o->type == H_PROC && o->dos)
         procs[o->dos - 1].refs++;
