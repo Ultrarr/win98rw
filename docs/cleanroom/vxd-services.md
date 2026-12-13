@@ -1298,8 +1298,28 @@ number.
 
 ### 14.1 Pages (C convention)
 
+The [Virtual Device Adaptation Guide](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/)
+describes PageAllocate returning a handle in EAX and a linear address
+in EDX. It warns callers against assuming a relationship between them.
+We choose to return the linear base in both registers for our locked
+blocks. The kernel tracks each block's length separately.
+
+Observed on QEMU RV100 with EXTRA's ATI2VXAG.VXD in a diagnostic
+boot that sent PNP_NEW_DEVNODE for the PCI display node. A one-page
+PG_SYS allocation (flags 89h) was followed by registry operations.
+At PageFree the first eight bytes at the returned handle held string
+data. Keeping the allocation metadata there had led to a bad frame
+number. With the separate records the call completes. Before PCI
+reads were supported the driver then returned CR_WRONG_TYPE (26h)
+without a configuration handler. This boot used an experimental
+notification outside the normal path.
+
+TESTVXD exercises writes through the handle, growth with zero fill,
+a global lock of the second page, release and a size query after free.
+
 | VMM service | Arguments | Result |
 |---|---|---|
+| 53h `_PageAllocate` | nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr, flags | EAX = handle, EDX = linear address, both zero on failure |
 | 11Dh `_PageReserve` | page, nPages, flags | linear address of nPages of reserved space, -1 on failure. page = `PR_PRIVATE` 80000400h, `PR_SHARED` 80060000h, `PR_SYSTEM` 80080000h, or a page number; `PR_4MEG` (1) aligns to 4 MB |
 | 11Eh `_PageCommit` | page, nPages, hpd, PagerData, flags | memory for reserved pages; `PC_WRITEABLE` 20000h, `PC_USER` 40000h; nonzero on success |
 | 128h `_PageCommitPhys` | page, nPages, physpg, flags | the physical pages from physpg (`PC_INCR` 40000000h: consecutive, else all the same) at reserved pages; nonzero |
@@ -1371,7 +1391,8 @@ clear); `Time_Slice_Sleep` runs what is due and returns.
 | 147h `Directed_Sys_Control` | EAX message, EBX VM, ESI the device's DDB, EDX/EDI parameters: the message to that device only |
 | 115h `_Deallocate_Device_CB_Area` | nonzero; the area stays unused |
 | CONFIGMG 0Dh, 33h, 35h, 37h, 40h, 58h (`Remove_SubTree`, `Reenumerate_DevNode`, `Reset_Children_Marks`, `Remove_Unmarked_Children`, `Disable_DevNode`, `Broadcast_Device_Change_Message`) | CR_SUCCESS: the tree is made once |
-| CONFIGMG 4Eh, 54h, 2Fh (`Call_At_Appy_Time`, `Call_Enumerator_Function`, `Load_DLVxDs`) | CR_FAILURE: no appy time, no enumerator functions (so no DDC reads), no loading here |
+| CONFIGMG 54h (`Call_Enumerator_Function`) | PCI configuration reads as described in [Microsoft KB 140730](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/140730). Pass the PCI devnode, function 0, byte offset, buffer, byte count and flags 0. Reads stay within the 256-byte configuration space of that function. Writes and DDC remain unsupported. |
+| CONFIGMG 4Eh, 2Fh (`Call_At_Appy_Time`, `Load_DLVxDs`) | CR_FAILURE, no appy time or loading here |
 
 TESTVXD checks reserve, commit, commit of physical pages, the page table
 entry, decommit and free (svc_bits 40h), and a global event followed by

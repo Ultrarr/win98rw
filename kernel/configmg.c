@@ -94,6 +94,7 @@ struct devnode {
     u32 handler, refdata, drflags, enumh, private_dw;
     struct ddb *driver;
     u32 problem;                    /* CM_PROB_*, 0 none */
+    u8 pci, bus, dev, fn;
 };
 
 #define CM_PROB_DISABLED 22
@@ -708,6 +709,32 @@ static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl)
 static u32 cm_success(void) { return CR_SUCCESS; }
 static u32 cm_failure(void) { return CR_FAILURE; }
 
+/* CONFIGMG_Call_Enumerator_Function, PCI_ENUM_FUNC_GET_DEVICE_INFO.
+ * The offset and count are in bytes, including for unaligned requests. */
+static u32 cm_call_enum(u32 dn, u32 func, u32 off, u8 *buf, u32 len, u32 flags)
+{
+    struct devnode *d = dn_of(dn);
+    if (!d)
+        return CR_INVALID_DEVNODE;
+    if (vmm_trace)
+        kprintf("configmg: enumerator dn=%x fn=%x offset=%x count=%x flags=%x\n", dn, func, off, len, flags);
+    if (!d->pci || func || flags || off >= 256 || len > 256 - off)
+        return CR_FAILURE;
+    if (!buf)
+        return CR_INVALID_POINTER;
+    u32 saved = inl(0xCF8);
+    while (len) {
+        u32 value = pci_read(d->bus, d->dev, d->fn, off & ~3u);
+        do {
+            *buf++ = (u8)(value >> ((off & 3) * 8));
+            off++;
+            len--;
+        } while (len && (off & 3));
+    }
+    outl(0xCF8, saved);
+    return CR_SUCCESS;
+}
+
 static void cm_unimpl(struct sregs *f)
 {
     u32 n = f->id & 0x7FFF;
@@ -774,7 +801,7 @@ void configmg_services(void)
         { 0x40, cm_success },       /* Disable_DevNode */
         { 0x58, cm_success },       /* Broadcast_Device_Change_Message */
         { 0x4E, cm_failure },       /* Call_At_Appy_Time: no appy time (no SHELL) */
-        { 0x54, cm_failure },       /* Call_Enumerator_Function: no enumerator functions (no DDC) */
+        { 0x54, cm_call_enum },
         { 0x2F, cm_failure },       /* Load_DLVxDs */
     };
     for (u32 i = 0; i < sizeof c / sizeof c[0]; i++)
@@ -878,6 +905,10 @@ static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
  * configuration of d (and, if r, for NTKERN). */
 static void pci_boot_conf(struct devnode *d, u32 bus, u32 dev, u32 fn, struct ntk_dev *r)
 {
+    d->pci = 1;
+    d->bus = bus;
+    d->dev = dev;
+    d->fn = fn;
     u32 irq = pci_read(bus, dev, fn, 0x3C) & 0xFF;
     struct logconf *l = lc_add(d, BOOT_LOG_CONF, 1);
     for (u32 b = 0; l && b < 6; b++) {

@@ -15,7 +15,7 @@
 ;     resources, name or IRQ descriptor are wrong. Without BLASTER, or with
 ;     a BLASTER set after W98RW started (not in test mode), it is skipped
 ;  15 VMM services: VXDLDR, semaphores (also a wait that an IRQ 8 ends),
-;     V86MMGR, _GetPhysPageInfo, the temporary V86 data area, or local I/O
+;     V86MMGR, page services, PCI reads, the temporary V86 data area or local I/O
 ;     trapping of port 1E0h
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -435,7 +435,7 @@ msg_f11    db 'VXDTEST: FAIL 11: V86 callback', 13, 10, 0
 msg_f12    db 'VXDTEST: FAIL 12: IRQ 8 through VPICD', 13, 10, 0
 msg_f13    db 'VXDTEST: FAIL 13: V86 breakpoint', 13, 10, 0
 msg_f14    db 'VXDTEST: FAIL 14: Sound Blaster node (CONFIGMG, MMDEVLDR, resources)', 13, 10, 0
-msg_f15    db 'VXDTEST: FAIL 15: VXDLDR, semaphores, V86MMGR, page info, temporary V86 data or local trapping', 13, 10, 0
+msg_f15    db 'VXDTEST: FAIL 15: VXDLDR, semaphores, V86MMGR, page services, PCI reads, temporary V86 data or local trapping', 13, 10, 0
 msg_svc_bits db 'VXDTEST: TESTVXD service checks passed (of 255): ', 0
 msg_svc    db 'VXDTEST: VXDLDR, semaphores, V86MMGR and local trapping work', 13, 10, 0
 msg_pnp    db 'VXDTEST: the Sound Blaster node was started by TESTVXD with the BLASTER resources', 13, 10, 0

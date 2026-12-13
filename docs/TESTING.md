@@ -1101,6 +1101,19 @@ Its automatic data, fixed exports and internal selector relocations
 use segment 72. The old loader fails check 04. W16TEST /T now
 passes on QEMU with both 486 and Pentium III CPUs.
 
+The regular boot above does not send PNP_NEW_DEVNODE to the display
+mini-VDD. In a separate diagnostic kernel, passing the PCI display
+node with DLVXD_LOAD_DRIVER exposed a [page handle issue](cleanroom/vxd-services.md#141-pages-c-convention).
+After that fix, CONFIGMG 54h still failed. With PCI reads enabled
+the BIOS Find PCI Device call received 1002:5159, the VxD mapped
+8000h bytes at FEBF0000h and the kernel stopped at vector 46
+(2Eh) with EAX 800000ECh. The notification remains experimental.
+Keep this failure separate from the normal EnableDevice result.
+
+The standard TESTVXD checks include the page operations and, with
+a PCI display, an unaligned read spanning the class code and a
+rejected read crossing the 256-byte boundary.
+
 ### S3 Trio64V2/DX on 86Box
 
 Use the [486 PCI control](../86box/nfs2/libretto-20ct-s3.cfg) with

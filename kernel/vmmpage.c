@@ -261,16 +261,16 @@ static u32 c_lin_page_lock(u32 pg, u32 n, u32 flags)
 static u32 c_one(void) { return 1; }
 static u32 c_zero(void) { return 0; }
 
-/* _PageLock(hMem, nPages, PageOff, flags): our _PageAllocate handles point
- * at { linear address, pages } (vmm.c) */
+/* _PageLock(hMem, nPages, PageOff, flags): _PageAllocate returns
+ * the linear base as the handle, like _PageReserve. */
 static u32 c_page_lock(u32 h, u32 n, u32 off, u32 flags)
 {
-    (void)n;
     if (!(flags & PAGEMAPGLOBAL))
         return 1;
     if (h >= RSV_BASE && h < RSV_END)
         return h + off * 4096;
-    return heap_size((void *)h) == 8 ? *(u32 *)h + off * 4096 : 1;
+    u32 pages = vmm_page_count(h);
+    return off < pages && n <= pages - off ? h + off * 4096 : 0;
 }
 
 /* _CopyPageTable(LinPgNum, nPages, PageBuf, flags): the page table
