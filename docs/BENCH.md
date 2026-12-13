@@ -370,20 +370,25 @@ round trip. The test also exercises replacement on allocation failure.
 
 ## Optional device modules
 
-2026-12-13. Used physical memory in KiB, one snapshot boot per row and
-build. Same PMMX system disk, kernel and shell. Replace KERNEL32, GDI32
-and WINMM from `aec62e5` with the new builds and add the eleven
+Used physical memory in KiB before and after wave device detection.
+Each cell gives desktop / after detection. On the same PMMX system disk,
+kernel and shell, replace KERNEL32, GDI32 and WINMM from `aec62e5` with
+the new builds and add the eleven
 [standard DLLs](BUILD.md#optional-device-modules). QEMU on Windows,
 Pentium MMX, 32 MiB unless marked, 640×480×16, `W98RW_PCSPK=0`.
 The 20 MiB row changes RAM only and does not model a 486.
 
-| QEMU display and sound | Desktop before | After | Wave detection before | After |
-|---|---:|---:|---:|---:|
-| GD5446 + SB16 | 5164 | 5144 | 5280 | 5252 |
-| GD5446 + CS4231A | 5164 | 5144 | 5264 | 5248 |
-| RV100 + AC'97 | 5224 | 5204 | 5320 | 5308 |
-| Standard VGA, no sound card | 5184 | 5140 | 5304 | 5244 |
-| GD5446, no sound card, 20 MiB | 4736 | 4716 | 4856 | 4812 |
+| QEMU display and sound | #282 | #283 GDI32 `-Os` | #285 GDI32 `-O2` |
+|---|---:|---:|---:|
+| GD5446 + SB16 | 5164 / 5280 | 5144 / 5252 | 5188 / 5296 |
+| GD5446 + CS4231A | 5164 / 5264 | 5144 / 5248 | 5188 / 5292 |
+| RV100 + AC'97 | 5224 / 5320 | 5204 / 5308 | 5248 / 5352 |
+| Standard VGA, no sound card | 5184 / 5304 | 5140 / 5244 | 5184 / 5288 |
+| GD5446, no sound card, 20 MiB | 4736 / 4856 | 4716 / 4812 | 4760 / 4856 |
+
+On 2026-12-13 the first two builds ran once per row. The two snapshot
+boots per row with the DLLs rebuilt from #285 agreed on both readings.
+Restoring `-O2` in #284 costs 44 KiB on the desktop compared with #283.
 
 The split alone with GDI32 at `-O2` saved 31.5 KiB in the three host
 files but **added 24 KiB** on the accelerated desktop. Unused code in
@@ -400,6 +405,42 @@ SHELL.INI and use `-snapshot -debugcon file:mem.log -device isa-debug-exit,iobas
 Read `dwTotalPhys - dwAvailPhys` from GlobalMemoryStatus ten seconds
 after the probe starts and two seconds after loading WINMM and calling
 waveOutGetNumDevs. Both readings include the probe.
+
+### GDI drawing on the 86Box laptop profiles
+
+With `-O2` the same 18-character string took about 25% fewer guest
+ticks on both profiles. Changing the compiler option had little effect
+on screen copies on the S3. These are the [70CT at 120 MHz and C1X at
+266 MHz](../86box/README.md#nfs-ii-se-profiles-for-86box-60-build-9001)
+in 86Box 6.0 build 9001, with the C&T 69000 and S3 Trio64V2/DX
+respectively. The cards stand in for the laptops' actual chips.
+
+Each pair gives the median guest TSC ticks per operation from two boots
+in opposite build order, rounded to whole ticks. Lower is faster. Use
+the same PMMX disk, kernel, shell and modules. Only GDI32 changes
+between `-Os` and `-O2`. Screen timings include the cost of submitting
+work. A driver may return before the card finishes drawing.
+
+| Operation | 70CT `-Os` | 70CT `-O2` | C1X `-Os` | C1X `-O2` |
+|---|---:|---:|---:|---:|
+| PatBlt in memory | 34757 / 34756 | 34392 / 34391 | 34701 / 34703 | 34382 / 34383 |
+| BitBlt in memory | 52033 / 52045 | 51628 / 51630 | 51975 / 51966 | 51561 / 51581 |
+| StretchBlt 80×50 to 160×100 | 3104986 / 3104982 | 3104673 / 3116960 | 3103818 / 3103846 | 3103865 / 3119760 |
+| TextOutA, SYSTEM_FONT | 19836 / 19844 | 14826 / 14805 | 19867 / 19839 | 14847 / 14791 |
+| MoveToEx and LineTo | 22024 / 22028 | 22115 / 22235 | 21982 / 21983 | 22114 / 22118 |
+| PatBlt on screen | 900 / 901 | 810 / 810 | 291684 / 291685 | 291415 / 291322 |
+| BitBlt on screen | 1308 / 1358 | 1157 / 1157 | 2882756 / 2882760 | 2881823 / 2881902 |
+| BitBlt to screen from memory | 84387 / 84388 | 83983 / 83986 | 309377 / 309381 | 309074 / 308976 |
+
+Build [GDIBENCH](../tools/gdibench.c) with
+`i686-w64-mingw32-gcc -march=i486 -Os -s -nostdlib -fno-builtin -ffreestanding -Wl,-e,_entry -Wl,--subsystem,windows tools/gdibench.c -o GDIBENCH.EXE -lgdi32 -luser32 -lkernel32 -lgcc`.
+Use a disposable disk and a CPU with RDTSC. Set `W98RW_VIDEO=640x480x16`
+and `W98RW_PCSPK=0`, put the executable at the root and start only
+`GDI=C:\GDIBENCH.EXE` under `[Startup]` in SHELL.INI. The probe draws
+on the desktop and replaces `C:\GDIB.LOG`. After three warm-up calls,
+divide each batch's ticks by its operation count and take the median
+of seven batches per boot. Require `DONE` and compare the two `CHECK`
+pixels per operation. All eight runs agreed on the samples.
 
 ## Games
 
