@@ -190,8 +190,9 @@ static u32 SetSelectorBase16(struct w16frame *f)  /* (sel, base) */
 static u32 SetSelectorLimit16(struct w16frame *f) /* (sel, limit) */
 {
     u16 s = A(f, 4);
-    w16_sel_set(s, w16_sel_base(s), D(f, 0));
-    return 0;
+    if (w16_trace)
+        w16_log("SetSelectorLimit(%x, %x)", s, D(f, 0));
+    return w16_sel_set(s, w16_sel_base(s), D(f, 0)) ? 0 : s;
 }
 
 /* (sel, op, rights): op 0 reads, 1 sets the type/flags (low byte access,

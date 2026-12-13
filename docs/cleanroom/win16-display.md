@@ -201,7 +201,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 175*, 176* | AllocSelector, FreeSelector | 2 | AllocSelector(0) = empty selector, else a copy |
 | 177* | PrestoChangoSelector | 4 | (source, destination): destination = source with code and data swapped |
 | 184*, 185* | GlobalDOSAlloc, GlobalDOSFree | 4, 2 | conventional memory: DX = segment, AX = selector |
-| 186*, 187*, 188, 189* | Get/SetSelectorBase, Get/SetSelectorLimit | 2, 6, 2, 6 | |
+| 186*, 187*, 188, 189* | Get/SetSelectorBase, Get/SetSelectorLimit | 2, 6, 2, 6 | The getters return a DWORD. Both setters return the selector in AX on success and zero on failure, following [Wine's Win16 behaviour](https://github.com/wine-mirror/wine/blob/master/dlls/krnl386.exe16/selector.c#L374-L400). |
 | 196 | SelectorAccessRights | 6 | (selector, 0 get / 1 set, rights) |
 | 217*, 218, 220*, 224*, 225*, 226* | RegOpenKey, RegCreateKey, RegCloseKey, RegQueryValue, RegQueryValueEx, RegSetValueEx | 12, 12, 4, 16, 24, 24 | the registry through ADVAPI32; keys are 32-bit on both sides |
 | 216*, 219*, 221, 222, 223*, 227 | RegEnumKey, RegDeleteKey, RegSetValue, RegDeleteValue, RegEnumValue, RegFlushKey | 16, 8, 20, 8, 32, 4 | as above. Names and data come back through a buffer of ours and only the bytes they take are written to the caller: drivers pass a size larger than what is left of their stack segment (our 32-bit API checks the whole buffer and would answer 87) |
@@ -693,6 +693,19 @@ these runs.
   with error 14h on both buses. On PCI the ATI2I9AE.DLL module
   returned 1 from LibMain. GetProcAddress found IDC_EnableCRTController.
   The last calls were AllocSelector, PrestoChangoSelector,
-  SetSelectorBase with C0000h and SetSelectorLimit. Check the selector
-  arguments and results before attributing this to chip detection.
+  SetSelectorBase with C0000h and SetSelectorLimit.
+
+On the PCI control both the driver and ATI2I9AE.DLL allocated
+selectors covering C0000h through CFFFFh. DPMI and the host agreed
+on the base. The limit was FFFFh and the access byte FAh. KERNEL.189
+used to return zero even when it set the limit. Returning the selector
+fixed W16TEST check 69. The ATI faults persisted. Reading the base
+through DPMI on each access also left the BASE fault unchanged.
+
+The same BASE package on Rage XL PCI and Rage LT Pro AGP faulted
+at 23F:9AA9h with error 14h. On a separate Am486DX4/75 control
+with Rage Pro PCI the selector was 207h. The offset and error were
+the same with and without dynamic recompilation. The earlier
+W16HOST from 9d2703c with the current kernel reproduced both faults
+on Rage Pro PCI. The cause remains open.
 

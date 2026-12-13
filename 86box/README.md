@@ -54,8 +54,10 @@ settings. A fresh P3B-F configuration did not reach DOS in the
 first trial. See the [driver probes](../docs/TESTING.md#ati-rage-pro-on-86box)
 for Windows 98 SE and BASE results.
 
-For separate controls try
-`mach64_ragexl_pci` (1002:4752) and `mach64_ragelt_agp` (1002:4C42).
+For the other two BASE runs we changed just `gfxcard` in copies of
+these profiles and installed each package on a clean disk. Use
+`mach64_ragexl_pci` (1002:4752) on the Soltek board and
+`mach64_ragelt_agp` (1002:4C42) on the P3B-F.
 See [driver selection](../docs/DRIVERPACK.md#ati-display-drivers).
 None of these is a Mobility M1. Use QEMU for the desktop RV100.
 
