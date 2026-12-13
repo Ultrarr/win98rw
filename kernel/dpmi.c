@@ -1051,11 +1051,12 @@ static struct ct *ct_handoff(struct regs *r, u32 n)
     struct ct *o = &H->cts[H->ct_cur], *t = &H->cts[n];
     /* These switches are between protected-mode clients. The four
      * V86 segment registers are not part of their interrupt frame. */
-    const u32 bytes = __builtin_offsetof(struct regs, v86_es);
-    __builtin_memcpy(&o->regs, r, bytes);
+    enum { bytes = __builtin_offsetof(struct regs, v86_es) };
+    _Static_assert(bytes % 4 == 0, "protected-mode frame in dwords");
+    copy_dwords(&o->regs, r, bytes / 4);
     vm_fpu_switch(o->fpu, &o->fpu_valid, t->fpu, t->fpu_valid);
     as_switch(t->as);
-    __builtin_memcpy(r, &t->regs, bytes);
+    copy_dwords(r, &t->regs, bytes / 4);
     H->ct_cur = n;
     return t;
 }
