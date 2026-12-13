@@ -1528,6 +1528,7 @@ static void own_logicals(void)
 
 #define MAX_TO 16
 static struct { u32 due, cb, ref; } tos[MAX_TO];
+static u32 to_top;                  /* one past the last occupied time-out slot */
 static u32 tick_half;
 static int in_poll;
 
@@ -1540,6 +1541,8 @@ static void s_async_timeout(struct sregs *f)
             tos[i].due = vtd_ms() + f->eax;
             tos[i].cb = f->esi;
             tos[i].ref = f->edx;
+            if (tos[i].cb && i >= to_top)
+                to_top = i + 1;
             f->esi = (u32)&tos[i];
             return;
         }
@@ -1552,11 +1555,13 @@ void ios_poll(void)
         return;
     in_poll = 1;
     u32 now = vtd_ms();
-    for (u32 i = 0; i < MAX_TO; i++)
+    for (u32 i = 0; i < to_top; i++)
         if (tos[i].cb && (int)(now - tos[i].due) >= 0) {
             u32 cb = tos[i].cb;
             struct cregs c = { 0, vmm_handle(&vms[0]), now - tos[i].due, tos[i].ref, 0, 0, 0 };
             tos[i].cb = 0;
+            while (to_top && !tos[to_top - 1].cb)
+                to_top--;
             vmm_call(cb, &c);
         }
     /* the drivers' periodic events (DRP_FC_HALF_SEC ... DRP_FC_4_SECS) */
@@ -1586,7 +1591,9 @@ void ios_poll(void)
 
 void ios_timer(void)
 {
-    if (ndrv || tos[0].cb)
+    /* IRQ0 already sampled the PIT. With no time-outs, nothing is due
+     * before the half-second event. Synchronous callers still poll now. */
+    if (to_top || (ndrv && vtd_ms_seen() - tick_half >= 500))
         ios_poll();
 }
 

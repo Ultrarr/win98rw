@@ -1069,7 +1069,17 @@ static void ct_switch(struct regs *r, u32 n)
  * program costs nothing while another one works, instead of a trip
  * through its message loop at every yield. */
 #define NO_DUE 0xFFFFFFFFu
-static int ct_ready(struct ct *t, u32 *now)
+/* Only scans without a clock sample need the slack check. Keep this
+ * path out of the per-thread test in the timer and wait loops. */
+static __attribute__((noinline)) int ct_due(u32 due, u32 *now)
+{
+    if ((int)(due - vtd_ms_seen()) > (int)vtd_ms_slack())
+        return 0;
+    *now = vtd_ms();
+    return (int)(*now - due) >= 0;
+}
+
+static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now)
 {
     if (t->state == CT_RUN)
         return 1;
@@ -1083,17 +1093,13 @@ static int ct_ready(struct ct *t, u32 *now)
         goto wake;
     if (t->wake_cad && t->cad_seen != sched_hint.cad)
         goto wake;
-    if (t->wake_ms != NO_DUE) {
-        if (*now == NO_DUE) {
-            /* not yet, whatever the PIT says: no port I/O */
-            if ((int)(t->wake_ms - vtd_ms_seen()) > (int)vtd_ms_slack())
-                return 0;
-            *now = vtd_ms();
-        }
-        if ((int)(*now - t->wake_ms) >= 0)
-            goto wake;
-    }
-    return 0;
+    if (t->wake_ms == NO_DUE)
+        return 0;
+    if (*now == NO_DUE) {
+        if (!ct_due(t->wake_ms, now))
+            return 0;
+    } else if ((int)(*now - t->wake_ms) < 0)
+        return 0;
 wake:
     t->state = CT_RUN;
     t->woke = 2;
@@ -1162,24 +1168,30 @@ static int ct_next_prio(u32 now)
  * to the busy thread it had just interrupted, and a waiting thread of the
  * same priority as that one never got its turn (Need for Speed II's
  * timer thread, behind its spinning main thread). */
-static int ct_next_wait(void)
+static int ct_next_wait(u32 now)
 {
-    u32 now = NO_DUE, seen = vtd_ms_seen();
-    int best = -1, best_p = -1;
+    u32 seen = now == NO_DUE ? vtd_ms_seen() : now;
+    struct ct *base = H->cts, *end = base + H->ct_top, *cur = base + H->ct_cur;
+    struct ct *best = NULL;
+    int best_p = -1;
     u32 best_age = 0;
-    for (u32 k = 1; k < H->ct_top; k++) {
-        u32 j = H->ct_cur + k < H->ct_top ? H->ct_cur + k : H->ct_cur + k - H->ct_top;
-        if (H->cts[j].state == CT_FREE || !ct_ready(&H->cts[j], &now))
+    /* Walk the array in round-robin order. Only the winner needs an index. */
+    for (struct ct *t = cur + 1; ; t++) {
+        if (t == end)
+            t = base;
+        if (t == cur)
+            break;
+        if (!ct_ready(t, &now))
             continue;
-        u32 age = seen - H->cts[j].ran_ms;
-        int p = (int)age >= CT_STARVED ? 32 : H->cts[j].prio;
+        u32 age = seen - t->ran_ms;
+        int p = (int)age >= CT_STARVED ? 32 : t->prio;
         if (p > best_p || (p == best_p && age > best_age)) {
-            best = (int)j;
+            best = t;
             best_p = p;
             best_age = age;
         }
     }
-    return best;
+    return best ? (int)(best - base) : -1;
 }
 
 /* Every waiting thread of the Win32 programs (host0) runs again, as 319h
@@ -1208,7 +1220,7 @@ int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
     if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth)
         return 0;
     struct ct *t = &H->cts[H->ct_cur];
-    int n = ct_next_wait();
+    int n = ct_next_wait(NO_DUE);
     if (n < 0)
         return 0;
     t->state = CT_IOWAIT;
@@ -1595,7 +1607,10 @@ static void as_vendor_call(struct regs *r)
         }
         if (!(r->ecx & 2) || t->state != CT_WAIT) {
             t->wake_irqs = irq_events;
-            t->wake_ms = r->ebx == NO_DUE ? NO_DUE : vtd_ms() + r->ebx;
+            /* One timestamp for setting the deadline and choosing who runs. */
+            if (r->ebx != NO_DUE)
+                now = vtd_ms();
+            t->wake_ms = r->ebx == NO_DUE ? NO_DUE : now + r->ebx;
         }
         t->wake_input = r->ecx & 1;
         t->wake_cad = (r->ecx >> 2) & 1;
@@ -1608,7 +1623,7 @@ static void as_vendor_call(struct regs *r)
             r->eax = t->woke;
             return;
         }
-        int n = ct_next_wait();
+        int n = ct_next_wait(now);
         r->eax = 1;                     /* still waiting, nothing else runs */
         if (n >= 0)
             ct_switch(r, (u32)n);       /* back here once it is woken */

@@ -348,13 +348,13 @@ int vm_irq_owed(void)
 void vm_deliver_pending(struct regs *r)
 {
     struct vm *v = vm_cur;
-    if (!dpmi_vif(r))
-        return;
     if (!held && !v->virr && !v->tick_pending && !v->kbd_pending) {
-        if (v->ms.ev)
+        if (v->ms.ev && dpmi_vif(r))
             vmouse_deliver(r);      /* the DOS mouse's event handler */
         return;                     /* the common case: nothing requested */
     }
+    if (!dpmi_vif(r))
+        return;
     if (held) {                     /* already in service at the real PIC */
         u32 irq = most_urgent(held);
         held &= (u16)~(1u << irq);
