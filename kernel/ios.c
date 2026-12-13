@@ -1591,9 +1591,10 @@ void ios_poll(void)
 
 void ios_timer(void)
 {
-    /* IRQ0 already sampled the PIT. With no time-outs, nothing is due
-     * before the half-second event. Synchronous callers still poll now. */
-    if (to_top || (ndrv && vtd_ms_seen() - tick_half >= 500))
+    /* Keep the PIT sample in ios_poll even between driver events.
+     * With only the sample at IRQ0 entry, successive reads can be a
+     * whole period apart and vtd_ms loses the wrap (NFS II SE intro). */
+    if (ndrv || to_top)
         ios_poll();
 }
 
