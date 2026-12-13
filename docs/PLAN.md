@@ -30,15 +30,18 @@ wizards.
 ## Work order
 
 The numbered stages below group work by subsystem. For the next changes
-use this order (2026-12-13).
+use this order (2026-12-13). For a specific device, reuse an existing
+Windows 98 driver. We can write [system drivers](#decisions) shared
+across devices, including a FAT file system driver that uses IOS.
 
 1. **Kernel and memory.** The registry now uses less memory (#282).
    Five existing display drivers and six sound and MIDI drivers now
-   ship as [optional modules](BUILD.md#optional-device-modules).
-   [Measure RAM](BENCH.md#optional-device-modules) on both sides of
-   device detection and check GDI speed on the laptop profiles. Investigate
-   the shared heap damage and the rare VMTEST hang, then shorten waits
-   that still stop unrelated threads during file I/O.
+   ship as [optional modules](BUILD.md#optional-device-modules) (#283).
+   Repeat the [RAM measurements](BENCH.md#optional-device-modules) with
+   GDI32 back at `-O2` (#284) and check drawing speed on the laptop
+   profiles. Investigate the shared heap damage and the rare VMTEST
+   hang, then shorten waits that still stop unrelated threads during
+   file I/O.
 2. **Windows 98 display drivers.** Bring up S3 and ATI through the
    existing driver interfaces. Check mode changes and surface creation
    through the driver's DirectDraw HAL.
@@ -48,11 +51,14 @@ use this order (2026-12-13).
 4. **Sound.** Profile WINMM, DirectSound and PC speaker costs separately.
    Test existing sound VxDs and WDM packages.
 5. **Driver packs and storage.** Test BASE, EXTRA and Windows 98 drivers
-   from installation through use. Continue IOS and file system work.
+   from installation through use. Extend [IOS](cleanroom/ios.md) and
+   [IFSMgr](cleanroom/ifsmgr.md) so file system drivers can serve more
+   volumes through the same block I/O interface.
 6. **Application compatibility.** Close Win32 and Win16 gaps exposed by
    games, installers and Wine tests. Finish the shell tools.
-7. **Laptop preparation.** Power management, PCMCIA and CardBus support
-   for existing drivers, boot media and diagnostics.
+7. **Laptop preparation.** Provide the power management, PCMCIA and
+   CardBus services that existing drivers need. Prepare boot media and
+   diagnostics.
 8. **Laptop validation.** Stay on emulators until hardware testing is
    explicitly started. Recheck each target device on its own machine.
 9. **Hardware 3D comes last.** Use the installed driver's Direct3D
@@ -697,11 +703,16 @@ Left:
 - **Running on hardware:** the system disk image on a CF or SD card in an
   IDE adapter, booting straight into the desktop with no install step. A
   1.44 MB floppy is not the main medium.
-- **Device drivers.** Use existing Windows 98 and vendor packages.
-  Fix installation, resource reporting, system services and driver
-  interfaces in win98rw. Keep existing built-in support as a fallback
-  and test reference. New device drivers are out of scope. Keep vendor
-  files on private test disks.
+- **Hardware-specific drivers.** Use Windows 98, OEM or vendor packages
+  for individual chips, cards and controllers. Do not write new drivers
+  for particular devices. Fix installation, resource reporting and
+  driver interfaces in win98rw. Keep existing modules for fallback and
+  comparison. Keep vendor files on private test disks.
+- **System drivers.** We can implement common services and drivers for
+  whole classes of devices or file systems. For example, a FAT driver
+  can mount a volume through IFSMgr and issue block requests through
+  IOS without knowing which controller serves it. The kernel keeps its
+  existing FAT path for volumes it already serves.
 - **Wine** is a source of API semantics and compatibility tests, not a
   back end; its code is used only where
   [../THIRD_PARTY.md](../THIRD_PARTY.md) lists it.

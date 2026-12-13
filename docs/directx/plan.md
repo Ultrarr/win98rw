@@ -9,23 +9,25 @@ part works is in its own document (the last column); the background is in
 
 ## Where the plan stands (2026-12-13)
 
-The software paths and existing 2D acceleration remain available.
-For new device support, make Windows 98 packages work through the driver
-host (DX-10). Hardware 3D through those drivers comes last.
+Keep the software paths and existing [optional modules](../BUILD.md#optional-device-modules)
+as fallbacks. For a new chip, run its Windows 98 driver through the
+shared driver interfaces (DX-10). We can extend those interfaces and
+write [system drivers](../PLAN.md#decisions). Hardware 3D through the
+installed drivers comes last.
 
 | Stage | State | Left | Described in |
 |---|---|---|---|
 | DX-0 prerequisites in Win32 and the kernel | done, with MCI CD audio on the kernel's CD-ROM drives (#225) | CD audio heard on a real drive (the emulators in CI have no audio tracks) | [../STRUCTURE.md](../STRUCTURE.md) |
 | DX-1 identity, stubs, tests | done: COM activation, the DirectX keys and versions, DSETUP and DirectPlay without a network, Wine's tests, the call logger | the failures Wine's tests still find | [files.md](files.md), [winetest.md](winetest.md), [dxlog.md](dxlog.md) |
 | DX-2 DirectDraw 1–7 | done on the HEL, with overlay surfaces for the chips that have overlays | reduce call overhead, use the installed driver's flip callback when supported, measure on laptops | [ddraw.md](ddraw.md) |
-| DX-3 DirectSound 1–8 | done on the software mixer, with capture | native DS-XG with hardware mixing; recording checked on the laptops | [dsound.md](dsound.md) |
+| DX-3 DirectSound 1–8 | done on the software mixer, with capture | check hardware mixing through Yamaha's Windows 98 DS-XG driver and test recording on the laptops | [dsound.md](dsound.md) |
 | DX-4 DirectInput 3–8 | done: keyboard, mouse, game port joysticks, action maps | the joystick checked in 86Box and on hardware | [dinput.md](dinput.md) |
 | DX-5 Existing 2D acceleration | Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon (#87, #102, #119–#122) | retain as fallback and compare with installed drivers on matching hardware | [hal.md](hal.md) |
 | DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops | [d3d.md](d3d.md) |
 | DX-7 Hardware 3D | deferred to the final stage | use the installed driver's Direct3D callbacks | [DX-7](#dx-7-hardware-3d) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
-| DX-10 native Windows 98 drivers | Cirrus desktop and HAL, GD5429 VFlatD mapping and return to 8 bpp after a banked VBE mode | S3 screen registration, general driver mode changes, CreateSurface, overlays | [86Box checks](#display-driver-checks-in-86box) |
+| DX-10 native Windows 98 drivers | Cirrus desktop and HAL, GD5429 VFlatD mapping and return to 8 bpp after a banked VBE mode | S3 screen registration, ATI initialization, driver mode changes, CreateSurface, overlays | [86Box checks](#display-driver-checks-in-86box) |
 
 ## Principles
 
@@ -110,8 +112,8 @@ Windows 98 installation or the vendor's package
 | DirectDraw over the driver's own HAL: the DirectDraw escapes, the 16-bit `DDHAL_*` functions, the 32-bit HAL DLL behind DDRAW's `native.c` ([../cleanroom/ddhal.md](../cleanroom/ddhal.md)) | done for `CIRRUSMM.DLL` (#85, #105): blits, locks and vertical blank in video memory, the HEL does the rest. Open: mode changes through the driver (until then the HAL is off outside the desktop's mode), the driver's CreateSurface, overlays |
 | Laptop drivers | Windows 98 supplies Cirrus 7548 (`CIRRUSMM.DRV`) and C&T 65550 (`CHIPS.DRV`). NeoMagic NM2200 and Rage Mobility M1 need vendor drivers (`NMGC5.DRV`, `ATI2DRAE.DRV`; #88). Emulated substitutes cannot validate those chips. |
 
-Not started: sound VxDs with a DirectSound HAL (hardware mixing on DS-XG
-without our own driver) and VJoyD mini-drivers (digital joysticks).
+The host still needs support for sound VxDs that expose a DirectSound
+HAL and for Windows 98 VJoyD mini-drivers for digital joysticks.
 
 ### Display driver checks in 86Box
 
