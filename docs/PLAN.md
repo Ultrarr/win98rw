@@ -514,8 +514,9 @@ Next display work on emulators, in order:
    on the 486 PCI control passed the pixel checks, primary Lock and
    offscreen HAL copies at desktop depths of 8 and 16 bpp. The
    [paired race](BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx)
-   switches to 8-bit VBE on both boots. Keep or restore the driver
-   across the depth change and repeat the ownership check.
+   now returns to the driver's primary after a 16-bit VBE intro
+   when the desktop starts at 8 bpp. Changing to a depth other than
+   the driver's initial depth still requires VBE.
    Check the DDRAW service 1 ABI on CPUs with write-combining MTRRs.
 2. Compare Windows 98 SE and BASE on ATI Rage Pro AGP, then test BASE on
    Rage XL and LT Pro in a suitable 86Box build. Test EXTRA's Radeon 7000

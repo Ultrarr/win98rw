@@ -99,6 +99,11 @@ keep 16 bpp at kernel start and use the
 Record W98RW_DispInfo flags as well as addresses. The same virtual
 address in different boots can come from different drivers.
 
+For a separate S3 ReEnable run set `W98RW_VIDEO=640x480x8` before
+loading the kernel and S3.VXD. Change it to `640x480x16` before
+W32RUN. The desktop then has the depth of the race. Check that
+the driver flag clears during the intro and returns in the race.
+
 ## How to run
 
 1. In the 86Box manager, create a new machine and close it without

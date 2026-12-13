@@ -382,8 +382,8 @@ static void clip_screen_dcs(void)
  * covers the rest. Only modes of a depth GDI draws in; the desktop's
  * mode is kept for disp_unfollow. 0: GDI cannot (a shadow then). */
 static const struct w98rw_mode *follow_desk;
-/* A banked driver can lend the display to VBE for e.g. a 16-bit movie.
- * Keep driver drawing off while the VBE shadow is the screen. */
+/* A Win16 driver can lend the display to VBE for e.g. a 16-bit movie.
+ * Keep driver drawing off until the original mode has been restored. */
 static struct surf native_desk;
 
 static int resume_driver(void)
@@ -404,12 +404,14 @@ int disp_follow(const struct w98rw_mode *k)
     if (!mode_set || !rm_int || !map_phys || !screen.is_screen)
         return 0;
     if (drv_on || native_desk.bits) {
-        if (!(k->flags & W98RW_MODE_BANK) || !drv_can_resume())
+        if ((k->flags & (W98RW_MODE_X | W98RW_MODE_13H)) || !drv_can_resume() ||
+            (k->bpp != 8 && k->bpp != 16))
             return 0;
         const struct surf *desk = drv_on ? &screen : &native_desk;
         cursor_hide();
         drv_sync();
-        if (k->bpp == desk->bpp && k->w == desk->w && k->h == desk->h && k->pitch == (u32)desk->pitch) {
+        if (k->bpp == desk->bpp && k->w == desk->w && k->h == desk->h && k->pitch == (u32)desk->pitch &&
+            (k->bpp == 8 || (k->rmask == desk->rmask && k->gmask == desk->gmask && k->bmask == desk->bmask))) {
             if (!drv_on && !resume_driver())
                 return 0;
         } else {
