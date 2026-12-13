@@ -62,9 +62,10 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
 ```
 
 The core talks to the driver only through DDK structures and callbacks,
-in the form a Windows 98 video card driver receives them. So the 3D chip
-drivers (stage DX-7: Rage Pro M1, Radeon M6) will fill in their own
-`struct d3d_driver`, and the COM part and the geometry will not change.
+in the form a Windows 98 video card driver receives them. In the
+[final stage](plan.md#dx-7-hardware-3d) the host will adapt the installed
+driver's callbacks to `struct d3d_driver`, keeping COM and geometry
+independent of the chip.
 Right now there are three drivers, all of them the same rasterizer with
 different GUIDs and caps: RGB, MMX and Ramp.
 

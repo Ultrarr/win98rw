@@ -358,11 +358,11 @@ so it is only a stand-in for the chips' overlays
 
 ## Not yet
 
-Wine's ddraw tests passing (they run in CI, see
-[winetest.md](winetest.md)), cheaper calls into the chip driver, and
-flips without a VBE call on the chips other than Cirrus, whose driver
-sets the display start itself (see "Against Windows 98", measured before
-it did).
+Close the remaining gaps in [Wine's ddraw tests](winetest.md) and reduce
+driver call overhead. Use the installed Windows 98 driver's `Flip`
+callback when available. The existing Cirrus module already sets the
+display start directly. The flip measurement in "Against Windows 98"
+predates that change.
 
 ## Tests
 

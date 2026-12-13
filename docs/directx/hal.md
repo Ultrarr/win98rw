@@ -59,9 +59,10 @@ replaces `Blt`, `Lock`, `Flip` and `GetBltStatus`. In hardware:
 
 Stretching, mirroring, destination keys, raster operations other than
 `SRCCOPY`, and anything in system memory go to the HEL's callbacks after
-`sync`. Mode setting and palettes stay with the HEL and GDI32's VBE
-code; chip drivers that set modes from registers come with the chips that
-need them. Flipping (the display start) uses the chip driver's
+`sync`. On this path the HEL and GDI32's VBE code handle mode
+setting and palettes. For mode changes through an installed Windows 98
+driver see [DX-10](plan.md#dx-10-hosting-native-windows-98-drivers).
+Flipping (the display start) uses the chip driver's
 `set_start` where it has one, otherwise VBE 4F07h. The Cirrus driver sets
 CR0C/CR0D/CR1B/CR1D itself: the call costs no trip to real mode, and
 QEMU's Cirrus VGA BIOS puts bits 17-18 of the start address in the wrong
