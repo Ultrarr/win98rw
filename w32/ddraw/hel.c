@@ -35,46 +35,50 @@ static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFr
 static struct { DWORD off, size; int used; } blocks[MAX_BLOCKS];
 static int nblocks;
 static DWORD heap_start, heap_end;
+static DWORD rect_pitch;
 
-static void heap_reset(void)
+static void set_heap(DWORD start, DWORD end, const VIDMEM *rect)
 {
-    heap_start = ((DWORD)(disp.pitch * disp.h) + 4095) & ~4095u;
-    heap_end = disp.vram_size > heap_start ? disp.vram_size : heap_start;
-    nblocks = 1;
-    blocks[0].off = heap_start;
-    blocks[0].size = heap_end - heap_start;
-    blocks[0].used = 0;
-    heap_desc.dwFlags = VIDMEM_ISLINEAR;
-    heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
-    heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
-    heap_desc.lpHeap = (LPVMEMHEAP)&heap_mark;
-    dd_gbl.vmiData.dwNumHeaps = heap_end > heap_start ? 1 : 0;
-    dd_gbl.vmiData.pvmList = &heap_desc;
-}
-
-/* a driver's own description of video memory (native.c): the heap is
- * [start, end) after disp.fb, and the card's memory ends there */
-void hel_use_heap(DWORD start, DWORD end)
-{
-    if (end <= start)
-        end = start = heap_start;
-    disp.vram_size = end;
     heap_start = start;
     heap_end = end;
     nblocks = 1;
     blocks[0].off = heap_start;
     blocks[0].size = heap_end - heap_start;
     blocks[0].used = 0;
-    heap_desc.dwFlags = VIDMEM_ISLINEAR;
-    heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
-    heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
-    heap_desc.lpHeap = (LPVMEMHEAP)&heap_mark;
+    rect_pitch = rect ? rect->dwWidth : 0;
+    if (rect)
+        heap_desc = *rect;
+    else {
+        memset(&heap_desc, 0, sizeof heap_desc);
+        heap_desc.dwFlags = VIDMEM_ISLINEAR;
+        heap_desc.fpStart = (FLATPTR)(disp.fb + heap_start);
+        heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
+        heap_desc.lpHeap = (LPVMEMHEAP)&heap_mark;
+    }
     dd_gbl.vmiData.dwNumHeaps = heap_end > heap_start ? 1 : 0;
     dd_gbl.vmiData.pvmList = &heap_desc;
 }
 
-DWORD vram_alloc(DWORD size)
+static void heap_reset(void)
 {
+    DWORD start = ((DWORD)(disp.pitch * disp.h) + 4095) & ~4095u;
+    set_heap(start, disp.vram_size > start ? disp.vram_size : start, NULL);
+}
+
+/* a driver's own description of video memory (native.c): the heap is
+ * [start, end) after disp.fb, and the card's memory ends there */
+void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect)
+{
+    if (end <= start)
+        end = start = heap_start;
+    disp.vram_size = end;
+    set_heap(start, end, rect);
+}
+
+static DWORD vram_alloc(DWORD size)
+{
+    if (!size || size > ~63u)
+        return 0;
     size = (size + 63) & ~63u;
     for (int i = 0; i < nblocks; i++) {
         if (blocks[i].used || blocks[i].size < size)
@@ -92,6 +96,24 @@ DWORD vram_alloc(DWORD size)
         return blocks[i].off;
     }
     return 0;
+}
+
+DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps)
+{
+    DWORD row = (DWORD)*pitch;
+    if (rect_pitch) {
+        /* One heap only. Both the first and fallback masks must exclude
+         * the surface before we refuse it. Never pack into the row tail. */
+        if (row > rect_pitch || ((caps & heap_desc.ddsCaps.dwCaps) && (caps & heap_desc.ddsCapsAlt.dwCaps)))
+            return 0;
+        row = rect_pitch;
+    }
+    if (!row || height > ~0u / row)
+        return 0;
+    DWORD off = vram_alloc(row * height);
+    if (off)
+        *pitch = (LONG)row;
+    return off;
 }
 
 /* frees the block that holds off (a driver's aligned allocation may
@@ -142,7 +164,7 @@ typedef struct {
 
 static int our_heap(const VIDMEM *v)
 {
-    return v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && v->fpStart == heap_desc.fpStart && heap_end > heap_start;
+    return !rect_pitch && v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && v->fpStart == heap_desc.fpStart && heap_end > heap_start;
 }
 
 static FLATPTR heap_take(DWORD size, DWORD align)

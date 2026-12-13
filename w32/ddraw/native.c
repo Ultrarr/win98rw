@@ -97,14 +97,25 @@ static DWORD PASCAL n_Lock(LPDDHAL_LOCKDATA d)
     if (f && in_vram(d->lpDDSurface)) {
         d->Lock = f;
         d->lpSurfData = NULL;
-        /* HANDLED with a pointer, or NOTHANDLED: DirectDraw computes it
-         * (the driver only waited for its accelerator) */
-        if (f(d) == DDHAL_DRIVER_HANDLED && d->lpSurfData) {
+        DWORD handled = f(d);
+        /* A busy HAL may leave the wait to DirectDraw. Keep the common
+         * case free of clock reads and bound a stuck driver's wait. */
+        if (handled == DDHAL_DRIVER_HANDLED && d->ddRVal == DDERR_WASSTILLDRAWING &&
+            (d->dwFlags & DDLOCK_WAIT) && !(d->dwFlags & DDLOCK_DONOTWAIT)) {
+            DWORD start = GetTickCount();
+            do {
+                d->lpSurfData = NULL;
+                d->ddRVal = DD_OK;
+                handled = f(d);
+            } while (handled == DDHAL_DRIVER_HANDLED && d->ddRVal == DDERR_WASSTILLDRAWING &&
+                     GetTickCount() - start < 1000);
+        }
+        if (handled == DDHAL_DRIVER_HANDLED && d->lpSurfData) {
             calls++;
             return DDHAL_DRIVER_HANDLED;
         }
-        if (FAILED(d->ddRVal) && d->ddRVal != DDERR_UNSUPPORTED)
-            return DDHAL_DRIVER_HANDLED;     /* busy: the program waits or retries */
+        if (handled == DDHAL_DRIVER_HANDLED && FAILED(d->ddRVal) && d->ddRVal != DDERR_UNSUPPORTED)
+            return DDHAL_DRIVER_HANDLED;
     }
     return hel.surf.Lock(d);
 }
@@ -195,22 +206,38 @@ static VIDMEM heaps[4];
 static DWORD heap_lo, heap_hi;          /* offsets from disp.fb */
 
 /* the driver's description of video memory onto ours: the primary must be
- * GDI32's frame buffer, the first linear heap becomes the HEL's heap */
+ * GDI32's frame buffer. Prefer a linear heap. A rectangle spanning
+ * whole scanlines can also use the HEL's allocator, one strip per surface. */
 static int take_vmi(void)
 {
     if ((BYTE *)hal.vmiData.fpPrimary != disp.fb || hal.vmiData.dwDisplayWidth != (DWORD)disp.w ||
         hal.vmiData.dwDisplayHeight != (DWORD)disp.h)
         return 0;
     heap_lo = heap_hi = 0;
+    const VIDMEM *rect = NULL;
     for (DWORD i = 0; i < hal.vmiData.dwNumHeaps; i++) {
         const VIDMEM *v = &hal.vmiData.pvmList[i];
-        if ((v->dwFlags & VIDMEM_ISLINEAR) && v->fpStart >= hal.vmiData.fpPrimary && v->fpEnd > v->fpStart) {
-            heap_lo = (DWORD)(v->fpStart - hal.vmiData.fpPrimary);
+        if ((v->dwFlags & (VIDMEM_ISNONLOCAL | VIDMEM_HEAPDISABLED)) || v->fpStart < hal.vmiData.fpPrimary)
+            continue;
+        DWORD off = (DWORD)(v->fpStart - hal.vmiData.fpPrimary);
+        if (off < (DWORD)(disp.pitch * disp.h))
+            continue;
+        if ((v->dwFlags & VIDMEM_ISLINEAR) && v->fpEnd > v->fpStart) {
+            heap_lo = off;
             heap_hi = (DWORD)(v->fpEnd - hal.vmiData.fpPrimary) + 1;
+            rect = NULL;
             break;
         }
+        if (!rect && (v->dwFlags & VIDMEM_ISRECTANGULAR) && disp.pitch > 0 &&
+            hal.vmiData.lDisplayPitch == disp.pitch && v->dwWidth == (DWORD)disp.pitch &&
+            !(v->dwWidth & 63) && !(off % v->dwWidth) && v->dwHeight &&
+            v->dwHeight <= (~(DWORD)v->fpStart) / v->dwWidth) {
+            rect = v;
+            heap_lo = off;
+            heap_hi = off + v->dwWidth * v->dwHeight;
+        }
     }
-    hel_use_heap(heap_lo, heap_hi);
+    hel_use_heap(heap_lo, heap_hi, rect);
     dd_gbl.vmiData.fpPrimary = hal.vmiData.fpPrimary;
     dd_gbl.vmiData.dwOffscreenAlign = hal.vmiData.dwOffscreenAlign ? hal.vmiData.dwOffscreenAlign : 8;
     dd_gbl.hInstance = hal.hInstance;

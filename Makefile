@@ -942,6 +942,9 @@ $(B)/W16TEST.DRV: tests/w16drv.asm
 $(B)/W16DISP.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
+$(B)/W16RECT.DRV: tests/w16disp.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -DRECT_HEAP -o $@ $<
 $(B)/W16SND.DRV: tests/w16snd.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
@@ -1247,7 +1250,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 	$(NASM) -f bin -w+all -o $@ $<
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
-images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
+images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF

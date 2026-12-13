@@ -127,8 +127,10 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
         s->vram_caps = 1;
     }
     if (vram || want_vram) {
-        DWORD off = vram_alloc(size);
+        DWORD off = vram_surface(&s->desc.lPitch, s->desc.dwHeight, s->desc.ddsCaps.dwCaps);
         if (off) {
+            s->gbl.lPitch = s->desc.lPitch;
+            size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
             s->in_vram = 1;
             s->vram_off = off;
             s->bits = disp.fb + off;

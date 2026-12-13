@@ -90,7 +90,7 @@ extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) *
 extern int disp_owned;                  /* we set the mode (GDI steps aside) */
 
 int hel_init(void);
-void hel_use_heap(DWORD start, DWORD end);  /* the video memory heap: offsets from disp.fb */
+void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
 void native_resume(void);
 void hal_init(void);                    /* hal.c: the chip driver, if GDI32 has an accelerator */
@@ -99,7 +99,7 @@ extern DWORD hal_blts, hal_fills;       /* what the chip did */
 void dd_sync(void);                     /* before the CPU touches video memory: the blitter is done */
 void hel_vblank(int end);               /* wait for the start (end: the end) of vertical blank */
 int hel_in_vblank(void);
-DWORD vram_alloc(DWORD size);           /* offset from disp.fb, 0 when full */
+DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps);   /* offset from disp.fb, 0 when full */
 int soft_hal(void);                     /* D3DIM's rasterizer stands in for a 3D chip */
 void vram_free(DWORD off);
 DWORD vram_free_bytes(void);

@@ -551,6 +551,13 @@ This avoids the extra copy from the VBE shadow to the card. The
 measurement says nothing about hardware blit throughput or the
 number of distinct frames on screen.
 
+With the VDD now reading the requested depth, set `W98RW_VIDEO=640x480x8`
+before loading W98RW and switch the variable to `640x480x16` before
+W32RUN to repeat the driver boot. On the #290 build the display flags
+changed from 10h on the desktop to 0Eh in the intro and 1Ah in the
+race. Lock again matched VFlatD. The same windows gave 900 / 59.972 s
+= 15.007/s and 918 / 59.050 s = 15.546/s.
+
 ### NFS II SE on the 86Box Trio64V2/DX
 
 On the [486 PCI control](../86box/nfs2/libretto-20ct-s3.cfg) with
@@ -573,6 +580,24 @@ primary Lock address was exactly 307,200 bytes above that boot's
 frame buffer base, one 8-bit page into linear VBE. The two runs
 therefore measure the same presentation path. They cannot establish
 a speedup from the S3 HAL. A Windows 98 OS run remains separate.
+
+In a separate [HALTEST](TESTING.md#s3-trio64v2dx-on-86box) on this
+control the Windows 98 SE driver handled offscreen operations through
+its HAL. DDRAW allocated two 256×256 surfaces from complete rows of the
+driver's first rectangular heap. HALTEST checked both corners after a
+fill and copy, then waited for completion after every eight operations
+with Lock/Unlock. Both runs per depth completed with exit code zero.
+
+| Desktop depth | Pitch | Copies/s | Fills/s | Handled calls |
+|---|---:|---:|---:|---:|
+| 16 bpp | 1280 | 710, 578 | 818, 768 | 467, 411 |
+| 8 bpp | 640 | 1253, 839 | 1202, 980 | 747, 555 |
+
+The first run preceded a refactoring of heap setup. The second ran
+the final build. Each timing window is only 300 guest ms. The spread
+is large. Use these figures to check that the path works. A longer
+unpaced queue of submissions still produced DDERR_WASSTILLDRAWING
+on the final Lock in a diagnostic run.
 
 ## Where the time goes (profiling)
 

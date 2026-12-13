@@ -127,7 +127,7 @@ and [how to test](../TESTING.md#the-desktop-on-the-windows-98-driver).
 | Adapter | Furthest verified step | Next check |
 |---|---|---|
 | GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
-| Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../TESTING.md#s3-trio64v2dx-on-86box) on the 486 PCI control. Both rectangles passed readback and DDHALINFO succeeded at 640×480×16. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) uses VBE for the 8-bit race. | Test HAL surface creation and the driver's primary on depth change. Check CPUs with MTRRs separately. |
+| Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../TESTING.md#s3-trio64v2dx-on-86box) on the 486 PCI control. Win16 readback passed at 16 bpp. HALTEST passed with a locked primary and offscreen fills and copies at both desktop depths. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) uses VBE for the 8-bit race. | Restore the driver's primary on depth change. Check CPUs with MTRRs separately. |
 | ATI Rage Pro | ATIR3.DRV failed EnableDevice (1Eh, INFO\\Linear zero). ATI2DRAE.DRV returned zero from InquireInfo during chip detection. | Verify PCI resources and compare Windows 98 SE with [BASE](../DRIVERPACK.md#ati-display-drivers) on 1002:4742 |
 
 The S3 mini-VDD skips DDRAW service 1 when the processor has no
