@@ -77,6 +77,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | Advanced | | | |
 | `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32, VDD | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`). Set before W98RW to give the mode to Windows 98 drivers via VDD as well. `off` disables graphics in GDI32. |
 | `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
+| `VDD_PNP` | `NAME.VXD`, default off | CONFIGMG | Experimental. Before W98RW, name the installed, explicitly loaded mini-VDD to receive the display devnode. Tested with [ATI2VXAE.VXD](TESTING.md#ati-rage-pro-on-86box). ATIR3.VXD and ATI2VXAG.VXD can halt the guest. |
 | `DRV16` | `FILE.DRV` | WINMM | the native sound backend's driver, chosen by hand |
 | `IOS` | `ON`, `OFF` | kernel | Windows 98 IOS port drivers at start ([cleanroom/ios.md](cleanroom/ios.md)) |
 | `SWAPFILE` | path, `C:\pagefile.swap` | kernel | where the swap file is (a FAT drive of the kernel's IDE disks) |

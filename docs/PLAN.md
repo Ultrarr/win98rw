@@ -519,13 +519,13 @@ Next display work on emulators, in order:
    the driver's initial depth still requires VBE.
    Check the DDRAW service 1 ABI on CPUs with write-combining MTRRs.
 2. [Windows 98 SE and BASE](TESTING.md#ati-rage-pro-on-86box) install on
-   Rage Pro AGP and PCI. Resolve the Win16 faults during EnableDevice
-   and InquireInfo respectively. BASE also reaches the same fault on
-   Rage XL and LT Pro. [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
-   installs on QEMU RV100 and passes InquireInfo. The diagnostic
-   display devnode probe gets past page release and PCI reads.
-   Identify vector 2Eh before enabling PnP notifications for display
-   drivers. Check mini-VDD registration and EnableDevice at 8 and 16 bpp.
+   Rage Pro AGP and PCI. With explicit display PnP, BASE returns valid
+   selectors on both cards, Rage XL and LT Pro. Trace why InquireInfo
+   and EnableDevice still return zero. Resolve the Windows 98 SE fault
+   during EnableDevice. [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
+   installs on QEMU RV100 and passes InquireInfo. Identify vector 2Eh
+   on the Windows 98 SE and EXTRA paths before enabling display PnP by
+   default. Check mini-VDD registration and EnableDevice at 8 and 16 bpp.
    Check the [ATI IDs](DRIVERPACK.md#ati-display-drivers)
    and which driver owns the primary after mode changes.
 3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT

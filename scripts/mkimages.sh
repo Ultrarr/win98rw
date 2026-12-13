@@ -208,13 +208,20 @@ disk native.img -- '@ECHO OFF' 'W98RW /T' 'SET W98RW_SOUND=native' 'SET W98RW_DR
 # without it (W98RW_DDHAL=0) for the HEL's speed on the same card; first
 # KDRVTEST, the kernel's services for chip drivers (with QEMU's edu device);
 # OVLTEST with overlays drawn by the CPU (W98RW_DDOVERLAY=soft)
+# Install a display mini-VDD on both disks. Only ati.img opts in to PnP.
+cp -r "$win" "$tmp/vddwin"
+for id in 'PCI\VEN_1013&DEV_00B8' 'PCI\VEN_1002&DEV_5159'; do
+    "$b/host/drvinst" /Q /D "$tmp/vddwin" "$root/tests/drivers/VDDTEST.INF" "$id"
+done
+cp "$tmp/vddwin/SYSTEM.DAT" "$tmp/add/"
 disk video.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RUN ACCTEST /T' 'W32RUN GUITEST /T' \
     'W32RUN DXTEST /T' 'W32RUN D3DTEST /T' 'SET W98RW_DDOVERLAY=soft' 'W32RUN OVLTEST /T' 'SET W98RW_DDOVERLAY=' \
     'SET W98RW_ACCEL=compat' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_ACCEL=' 'SET W98RW_DDHAL=0' \
     'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'DONE'
 # ati.img: the Radeon driver on QEMU's ati-vga (rv100), whose VGA BIOS has
 # no 8-bit modes, so the desktop starts at 16 bits: ACCTEST and D3DTEST
-disk ati.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN ACCTEST /T' 'W32RUN D3DTEST /T' 'DONE'
+cp "$tmp/vddwin/SYSTEM.DAT" "$tmp/add/"
+disk ati.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=TestVxD.VxD' 'W98RW /T TESTVXD.VXD' 'W32RUN ACCTEST /T' 'W32RUN D3DTEST /T' 'DONE'
 
 # The WDM disks: the configuration of the test set with a WDM driver
 # installed by DRVINST, NTKERN.VXD, NTOSKRNL.EXE and HAL.DLL in SYSTEM, the

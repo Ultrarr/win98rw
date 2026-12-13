@@ -303,6 +303,7 @@ want video && for p in "486 20" "pentium3 64"; do
         'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
+    if grep -q 'mini-VDD .* PNP_NEW_DEVNODE' "$log"; then ok=0; echo '    unexpected display PnP'; fi
     [[ $(grep -c 'GUITEST: PASS' "$log") -eq 2 ]] || ok=0
     # the blitter did the work: copies and fills in both DXTEST runs that use it
     [[ $(grep -cE 'ddraw: Cirrus Logic CL-GD5446 did [1-9][0-9]* copies and [1-9][0-9]* fills' "$log") -ge 2 ]] || ok=0
@@ -335,7 +336,8 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
     wait "$shot" || ok=0
     rm -f "$mon"
     cat "$logs/$name-cursor.txt" >> "$log"
-    for want in 'gdi: accelerator ATI Radeon 7000 (RV100)' 'gdi: hardware cursor at ' 'ACCTEST: 8 bpp: ' 'ACCTEST: 32 bpp: ' \
+    for want in 'TESTVXD: display devnode received' 'mini-VDD TESTVXD.VXD PNP_NEW_DEVNODE: CR 0, CF 0' \
+        'gdi: accelerator ATI Radeon 7000 (RV100)' 'gdi: hardware cursor at ' 'ACCTEST: 8 bpp: ' 'ACCTEST: 32 bpp: ' \
         'ACCTEST: GDI fills and copies at 16 bpp' 'ACCTEST: PASS' 'ddraw: chip driver for ATI Radeon 7000' \
         'D3DTEST: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }

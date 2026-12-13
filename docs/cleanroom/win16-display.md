@@ -707,5 +707,12 @@ at 23F:9AA9h with error 14h. On a separate Am486DX4/75 control
 with Rage Pro PCI the selector was 207h. The offset and error were
 the same with and without dynamic recompilation. The earlier
 W16HOST from 9d2703c with the current kernel reproduced both faults
-on Rage Pro PCI. The cause remains open.
+on Rage Pro PCI.
+
+On the same four BASE installations, [offering the PCI node](vdd.md#display-devnode-notification)
+to ATI2VXAE.VXD changed the VDD 83h replies to allocated selectors.
+The 9AA9h fault disappeared. At 640×480×16 InquireInfo and EnableDevice
+both returned zero and W16TEST exited normally. On Rage Pro PCI with
+notification disabled the same kernel reproduced the fault. The driver
+still has no working PDEVICE.
 

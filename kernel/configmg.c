@@ -1201,8 +1201,7 @@ static const char sb_pnp[] = "*PNPB003";
 
 static int same_file(const char *a, const char *b)
 {
-    while (*a && (*a & 0xDF) == (*b & 0xDF)) a++, b++;
-    return !*a && !*b;
+    return cfg_stricmp(a, b) == 0;
 }
 
 /* Offers a node to a driver: PNP_NEW_DEVNODE, then CONFIG_START through
@@ -1210,7 +1209,14 @@ static int same_file(const char *a, const char *b)
 static void start_node(struct devnode *d, struct ddb *dd, const char *file)
 {
     u32 eax = CR_SUCCESS;
-    vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &eax);
+    int ok = vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &eax);
+    if (d == display_dn) {
+        kprintf("configmg: mini-VDD %s PNP_NEW_DEVNODE: CR %x, CF %u\n", file, eax, !ok);
+        /* The mini-VDD can update its dispatch table even if it declines
+         * the node. Only an accepted node gets CONFIG_START. */
+        if (!ok || eax != CR_SUCCESS || !d->handler)
+            return;
+    }
     if (!d->handler) {
         kprintf("configmg: %s did not take %s (CR %x)\n", file, d->id, eax);
         return;
@@ -1220,12 +1226,34 @@ static void start_node(struct devnode *d, struct ddb *dd, const char *file)
     kprintf("configmg: %s started by %s: CR %x\n", d->id, file, cr);
 }
 
+/* Only notify a loaded mini-VDD explicitly named for this boot. Some
+ * display drivers still fault during PnP (docs/TESTING.md). Never pick
+ * a VxD by load order, or use the display setting to load a new one. */
+static void display_boot(struct ddb *const *devs, const char *const *files, u32 n)
+{
+    const char *name = vmm_getenv("W98RW_VDD_PNP");
+    if (!name || !*name || !display_dn || dev_disabled(display_dn->id))
+        return;
+    struct rkey *sk = config_dev_key(display_dn->id, 1, NULL, 0);
+    const char *loader = reg_str(sk, "DevLoader");
+    const char *mini = reg_str(reg_open(sk, "DEFAULT", 0), "minivdd");
+    if (!loader || !same_file(loader, "*vdd") || !mini || !same_file(mini, name))
+        return;
+    for (u32 i = 0; i < n; i++)
+        if (files[i] && same_file(mini, files[i])) {
+            start_node(display_dn, devs[i], files[i]);
+            return;
+        }
+}
+
 /* After the static VxDs are initialised: build the tree and start the
  * drivers of its nodes. */
 static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 n);
 
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
 {
+    display_boot(devs, files, n);
+    vdd_report();
     blaster_boot(devs, files, n);
     ntk_boot();                     /* the WDM devices, if there are any */
 }
