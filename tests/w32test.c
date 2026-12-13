@@ -75,6 +75,28 @@ static void heap_test(void)
     }
 }
 
+static void delete_on_close_test(void)
+{
+    HANDLE me = GetCurrentProcess(), copy, last;
+    const char *path = "W32DEL.TMP";
+    HANDLE first = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
+                               FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (first == INVALID_HANDLE_VALUE ||
+        !DuplicateHandle(me, first, me, &copy, 0, FALSE, DUPLICATE_SAME_ACCESS) ||
+        !CloseHandle(first) || GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        fail(118, "delete-on-close must wait for duplicate");
+    /* Reuse the first handle slot and duplicate the remaining copy. */
+    HANDLE second = CreateFileA("W32DEL2.TMP", GENERIC_WRITE, 0, NULL, CREATE_NEW,
+                                FILE_FLAG_DELETE_ON_CLOSE, NULL);
+    if (second == INVALID_HANDLE_VALUE ||
+        !DuplicateHandle(me, copy, me, &last, 0, FALSE, DUPLICATE_SAME_ACCESS | DUPLICATE_CLOSE_SOURCE) ||
+        !CloseHandle(second) || GetFileAttributesA("W32DEL2.TMP") != INVALID_FILE_ATTRIBUTES ||
+        GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
+        fail(119, "independent temporary handles");
+    if (!CloseHandle(last) || GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
+        fail(120, "last duplicate deletes file");
+}
+
 /* ------------------------------------------------------------ threads */
 
 static DWORD tls_slot;
@@ -1219,6 +1241,7 @@ void __stdcall start(void)
     FindClose(fh);
     if (!DeleteFileA("W32TEST.TMP") || GetFileAttributesA("W32TEST.TMP") != INVALID_FILE_ATTRIBUTES)
         fail(12, "DeleteFile");
+    delete_on_close_test();
 
     /* modules */
     HMODULE k = GetModuleHandleA("kernel32.dll");

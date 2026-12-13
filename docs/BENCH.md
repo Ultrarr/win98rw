@@ -406,6 +406,17 @@ Read `dwTotalPhys - dwAvailPhys` from GlobalMemoryStatus ten seconds
 after the probe starts and two seconds after loading WINMM and calling
 waveOutGetNumDevs. Both readings include the probe.
 
+### KERNEL32 and temporary files
+
+On 2026-12-14 the same five profiles each ran once per KERNEL32 build.
+The heap checks in #287 cost 4 KiB on every row, both at the desktop
+and after the wave query. Allocating delete-on-close records on demand
+then saved 8 KiB on every reading, for a net saving of 4 KiB over #285.
+For example, the 20 MiB GD5446 desktop used 4760, 4764 and 4756 KiB
+respectively. Only KERNEL32 changed. The probe has no temporary files
+open. Each pending deletion now costs a record and an absolute path on
+the shared heap, plus a small record for each duplicate handle.
+
 ### GDI drawing on the 86Box laptop profiles
 
 With `-O2` the same 18-character string took about 25% fewer guest
