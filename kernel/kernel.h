@@ -21,6 +21,13 @@ void *memcpy(void *d, const void *s, u32 n);
 u32 strlen(const char *s);
 int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap);
 
+/* Fixed-size context images: no alignment prologue or byte tail. Like
+ * memcpy above, assumes non-overlapping ranges and DF clear on entry. */
+static inline void copy_dwords(void *dst, const void *src, u32 count)
+{
+    __asm__ volatile("rep movsl" : "+D"(dst), "+S"(src), "+c"(count) :: "memory");
+}
+
 /* pci.c: PCI configuration space (a register's dword) */
 u32 pci_read(u32 bus, u32 dev, u32 fn, u32 reg);
 void pci_write(u32 bus, u32 dev, u32 fn, u32 reg, u32 v);

@@ -882,6 +882,7 @@ void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid)
     struct vm *v = vm_cur;
     if (!fpu_present)
         return;
+    _Static_assert(sizeof v->fpu == 108, "32-bit FNSAVE image");
     if (fpu_owner == v) {
         /* The live state goes straight to the outgoing thread. */
         __asm__ volatile("clts\n fnsave %0" : "=m"(*(u8 (*)[sizeof v->fpu])save));
@@ -893,10 +894,10 @@ void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid)
          * no image to copy: vm_nm starts it with FNINIT. */
         *save_valid = v->fpu_valid;
         if (v->fpu_valid)
-            __builtin_memcpy(save, v->fpu, sizeof v->fpu);
+            copy_dwords(save, v->fpu, sizeof v->fpu / 4);
     }
     if (load_valid)
-        __builtin_memcpy(v->fpu, load, sizeof v->fpu);
+        copy_dwords(v->fpu, load, sizeof v->fpu / 4);
     v->fpu_valid = load_valid;
 }
 
