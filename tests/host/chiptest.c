@@ -21,6 +21,8 @@
 #include "chip/gdi.h"
 
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int cirrus_vlb_identify(u32 *linear_segment);
+int ct_vlb_identify(u32 *linear_base);
 int cirrus_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o);
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int ct_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o);
@@ -549,7 +551,7 @@ static void radeon_ovl(struct seen *s, int bpp)
 
 static void run(const char *chip, struct accel_ops *o, const struct w98rw_accel *a, void (*exec)(void))
 {
-    u32 base = 0x100000;
+    u32 base = a->vram_size <= (1u << 20) ? 0 : 0x100000;
     int done[3] = { 0 };
     for (int bypp = 1; bypp <= 4; bypp++) {
         u32 bit = 1u << bypp, mask = bypp == 4 ? ~0u : (1u << (8 * bypp)) - 1;
@@ -667,6 +669,8 @@ int main(void)
     xrs[8] = 1;
     EXPECT(!ct_vlb_probe(0x04800000u, &a, &o), "C&T VLB: PCI accepted");
     xrs[8] = 0; xrs[0x0A] = 0;
+    u32 addr = ~0u;
+    EXPECT(ct_vlb_identify(&addr) && addr == 0, "C&T VLB: banked chip not identified");
     EXPECT(!ct_vlb_probe(0x04800000u, &a, &o), "C&T VLB: banked mode accepted");
     xrs[0x0A] = 0x02; xrs[2] = 0xFF;
     EXPECT(!ct_vlb_probe(0x04800000u, &a, &o), "C&T VLB: unknown ID accepted");
@@ -695,6 +699,7 @@ int main(void)
     srs[0x22] = 0;
     EXPECT(!cirrus_vlb_probe(0x02500000u, &a, &o), "Cirrus VLB: wrong aperture accepted");
     srs[0x07] = 1;
+    EXPECT(cirrus_vlb_identify(&addr) && addr == 0, "Cirrus VLB: banked chip not identified");
     EXPECT(!cirrus_vlb_probe(0x02000000u, &a, &o), "Cirrus VLB: banked mode accepted");
     srs[0x07] = 0x41; crs[0x27] = 0xFF;
     EXPECT(!cirrus_vlb_probe(0x02400000u, &a, &o), "Cirrus VLB: unknown ID accepted");

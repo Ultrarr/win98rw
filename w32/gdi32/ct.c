@@ -329,23 +329,30 @@ int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o
     return p->vendor == 0x102C && ct_bind(p->device, p->bar[0] & ~0xFu, 0, a, o);
 }
 
-/* Opt-in on non-PCI systems. Check the firmware's active LFB against the
+/* Legacy probe for non-PCI systems. Check the firmware's active LFB against the
  * 65550's address registers before touching MMIO; never reprogram either.
  * XR02 is an indexed ID, not a PCI device ID (the data book lists E4h).
  * XR05/06, XR08 and XR0A: 65550 data book, section 13.1. */
-int ct_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o)
+int ct_vlb_identify(u32 *linear_base)
 {
-    if (phys < (8u << 20) || (phys & 0x007FFFFFu) || vbe_vram_bytes() != (1u << 20))
-        return 0;
     u8 old_index = inb(0x3D6);
     u8 lo = xr(0), hi = xr(1), id = xr(2), id_hi = xr(3);
     u8 bus = xr(0x08), map = xr(0x0A);
     u32 base_hi = xr(0x06), base_lo = xr(0x05);
     outb(0x3D6, old_index);
-    u32 base = (base_hi << 24) | ((base_lo & 0x80u) << 16);
-    if (lo != 0x2C || hi != 0x10 || id_hi || (id != 0xE0 && id != 0xE4) ||
-        (bus & 1) || (map & 0x32) != 2 || base != phys)
+    if (lo != 0x2C || hi != 0x10 || id_hi || (id != 0xE0 && id != 0xE4) || (bus & 1))
         return 0;
+    *linear_base = (map & 0x32) == 2 ? (base_hi << 24) | ((base_lo & 0x80u) << 16) : 0;
+    return 1;
+}
+
+int ct_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o)
+{
+    u32 base;
+    if (phys < (8u << 20) || (phys & 0x007FFFFFu) || vbe_vram_bytes() != (1u << 20) ||
+        !ct_vlb_identify(&base) || base != phys)
+        return 0;
+    u8 old_index = inb(0x3D6);
     if (!ct_bind(0x00E0, phys, 1, a, o))
         return 0;
     outb(0x3D6, old_index);

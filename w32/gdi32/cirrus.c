@@ -251,10 +251,9 @@ int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
 /* GD7548 hardware reference, 2.7 / 3.5.1 / 12.76: CR27 identifies the
  * chip, SR22[0] is the PCI strap, SR7[7:4] is the aperture's low nibble
  * (A23:A20). VBE supplies the upper bits, which depend on board wiring. */
-int cirrus_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o)
+int cirrus_vlb_identify(u32 *linear_segment)
 {
-    if (!(inb(0x3CC) & 1) || (phys & 0xFFFFFu) || phys < (16u << 20) ||
-        vbe_vram_bytes() != (1u << 20))
+    if (!(inb(0x3CC) & 1))
         return 0;
     u8 cr_index = inb(0x3D4);
     u8 id = cr_get(0x27);
@@ -269,9 +268,19 @@ int cirrus_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o)
     u8 map = sr_get(0x07);
     sr(0x06, lock);
     outb(0x3C4, sr_index);
-    if (unlocked != 0x12 || (bus & 1) || !(map & 0xF0) ||
-        ((u32)(map & 0xF0) << 16) != (phys & 0xF00000u))
+    if (unlocked != 0x12 || (bus & 1))
         return 0;
+    *linear_segment = (u32)(map & 0xF0) << 16;
+    return 1;
+}
+
+int cirrus_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o)
+{
+    u32 segment;
+    if ((phys & 0xFFFFFu) || phys < (16u << 20) || vbe_vram_bytes() != (1u << 20) ||
+        !cirrus_vlb_identify(&segment) || !segment || segment != (phys & 0xF00000u))
+        return 0;
+    u8 sr_index = inb(0x3C4);
     if (!cirrus_bind(0x0038, 1, a, o))
         return 0;
     outb(0x3C4, sr_index);

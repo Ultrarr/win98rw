@@ -860,7 +860,8 @@ is enabled on a recognized GD7548, while the 65550 also attempts fills
 and keyed copies. The legacy path does not use the hardware cursor,
 overlay, or fast page flips. Set `W98RW_ACCEL_VLB=0` before starting Win32
 to disable only the legacy path. If the BIOS does not supply a compatible
-linear mode, expect software rendering; save the VBE mode log line.
+linear mode, a recognized VLB chip is logged but uses software rendering;
+save its log line and the VBE mode line.
 These checks do not prove that a particular laptop has a linear VBE mode.
 
 On each:

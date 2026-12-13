@@ -25,7 +25,7 @@ int dd_owned;
 int dd_follow;
 static int scanned;
 static u32 vram_bytes;                  /* VBE total memory */
-static struct { u32 phys; u8 *lin; } maps[2];
+static struct { u32 phys, size; u8 *lin; } maps[2];
 static u8 *shadow, *desk_bits;
 static struct w98rw_disp cur;           /* DirectDraw's mode while dd_owned */
 static const struct w98rw_mode *cur_mode;
@@ -170,9 +170,18 @@ u8 *vbe_map(const struct w98rw_mode *m)
         if (!maps[i].lin) {
             maps[i].lin = map_phys ? map_phys(m->phys, size) : NULL;
             maps[i].phys = m->phys;
+            maps[i].size = size;
             return maps[i].lin;
         }
     return map_phys ? map_phys(m->phys, m->pitch * m->h) : NULL;
+}
+
+int vbe_mapped_span(u32 phys, u8 *fb, u32 size)
+{
+    for (int i = 0; i < 2; i++)
+        if (maps[i].lin == fb && maps[i].phys == phys && maps[i].size >= size)
+            return 1;
+    return 0;
 }
 
 u32 vbe_phys(const struct w98rw_mode *m) { return m->phys; }
@@ -301,6 +310,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     if (!m) {
         if (!dd_owned)
             return TRUE;
+        accel_vlb_leave();
         if (dd_follow) {
             disp_unfollow();
             dd_follow = 0;

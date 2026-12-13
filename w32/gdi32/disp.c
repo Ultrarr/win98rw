@@ -340,6 +340,7 @@ void disp_init(void)
         mode_set = 1;
         dac_vga = 1;
         dbgout("gdi: VGA mode 13h 320x200x8\n");
+        accel_vlb_banked();
     } else {
         screen.w = w; screen.h = h; screen.pitch = w;   /* 8 bpp */
         screen.bits = mem_alloc((unsigned)(w * h));

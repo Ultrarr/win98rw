@@ -112,7 +112,8 @@ static BOOL WINAPI a_fill(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD 
     if (bypp < 1 || bypp > 4 || !(acc.fill_bpp & (1u << bypp)) || !fits(off, pitch, w * bypp, h))
         return FALSE;
     lock();
-    BOOL ok = accel_on && (acc.fill_bpp & (1u << bypp)) && ops.fill(off, pitch, bypp, w, h, color);
+    BOOL ok = accel_on && (acc.fill_bpp & (1u << bypp)) && fits(off, pitch, w * bypp, h) &&
+              ops.fill(off, pitch, bypp, w, h, color);
     if (ok)
         pending = 1;
     unlock();
@@ -133,7 +134,8 @@ static BOOL WINAPI a_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, in
         return FALSE;
     lock();
     can = (flags & W98RW_ACCEL_SRCKEY) ? acc.srckey_bpp : acc.copy_bpp;
-    BOOL ok = accel_on && (can & (1u << bypp)) && ops.copy(doff, dpitch, soff, spitch, bypp, w, h, flags, key);
+    BOOL ok = accel_on && (can & (1u << bypp)) && fits(doff, dpitch, w * bypp, h) &&
+              fits(soff, spitch, w * bypp, h) && ops.copy(doff, dpitch, soff, spitch, bypp, w, h, flags, key);
     if (ok)
         pending = 1;
     unlock();
@@ -145,7 +147,7 @@ static BOOL WINAPI a_busy(void)
     if (!pending)
         return FALSE;
     lock();
-    int b = ops.busy();
+    int b = pending && ops.busy();
     if (!b)
         pending = 0;
     unlock();
@@ -174,14 +176,19 @@ static BOOL WINAPI a_overlay(const struct w98rw_ovl *o)
 
 /* bounded: a chip that hangs must not hang the system (the CPU then
  * draws over whatever the blitter left) */
+static void sync_locked(void)
+{
+    for (int n = 0; n < 10000000 && pending && ops.busy(); n++)
+        ;
+    pending = 0;
+}
+
 static void WINAPI a_sync(void)
 {
     if (!pending)
         return;
     lock();
-    for (int n = 0; n < 10000000 && ops.busy(); n++)
-        ;
-    pending = 0;
+    sync_locked();
     unlock();
 }
 
@@ -245,19 +252,29 @@ static void selftest(void)
     }
 }
 
-static void publish(u32 phys)
+static void set_callbacks(struct w98rw_accel *a)
 {
-    acc.fill = a_fill;
-    acc.copy = a_copy;
-    acc.busy = a_busy;
-    acc.sync = a_sync;
+    a->fill = a_fill;
+    a->copy = a_copy;
+    a->busy = a_busy;
+    a->sync = a_sync;
+}
+
+static void report_accel(u32 phys)
+{
+    dbgout("gdi: accelerator %s (%04x:%04x), %u KiB at %x\n", acc.name, acc.vendor, acc.device,
+           acc.vram_size >> 10, phys);
+}
+
+static void publish_pci(u32 phys)
+{
+    set_callbacks(&acc);
     char v[8];
     if (ops.ovl_set && acc.ovl_nfourcc && acc.ovl_max_w &&
         !(GetEnvironmentVariableA("W98RW_OVERLAY", v, sizeof v) && v[0] == '0'))
         acc.overlay = a_overlay;
     accel_on = 1;
-    dbgout("gdi: accelerator %s (%04x:%04x), %u KiB at %x\n", acc.name, acc.vendor, acc.device,
-           acc.vram_size >> 10, phys);
+    report_accel(phys);
 }
 
 /* VLB decode is programmed by the firmware and can change with modes.
@@ -266,10 +283,39 @@ void accel_vlb_leave(void)
 {
     if (!vlb_active)
         return;
-    accel_sync();
     lock();
+    sync_locked();
     accel_on = vlb_active = tested = 0;
     acc.fill_bpp = acc.copy_bpp = acc.srckey_bpp = 0;
+    unlock();
+}
+
+static int env_disabled(const char *name)
+{
+    char v[16];
+    DWORD n = GetEnvironmentVariableA(name, v, sizeof v);
+    return n && n < sizeof v && v[0] == '0';
+}
+
+static int vlb_allowed(void)
+{
+    char display[16];
+    return !pci_video && !drv_on && !GetEnvironmentVariableA("W98RW_DISPLAY", display, sizeof display) &&
+           !env_disabled("W98RW_ACCEL") && !env_disabled("W98RW_ACCEL_VLB");
+}
+
+/* Identifying a device does not require a linear framebuffer. It is
+ * useful on a laptop BIOS that can only give this driver a banked mode. */
+void accel_vlb_banked(void)
+{
+    if (!vlb_allowed() || accel_on)
+        return;
+    lock();
+    u32 addr;
+    const char *name = ct_vlb_identify(&addr) ? "C&T 65550" :
+                       cirrus_vlb_identify(&addr) ? "Cirrus Logic CL-GD7548" : NULL;
+    if (name)
+        dbgout("gdi: %s (VLB) detected without a usable linear framebuffer, using software\n", name);
     unlock();
 }
 
@@ -277,26 +323,39 @@ void accel_vlb_leave(void)
  * adapter when PCI already owns VGA, nor reprogram an unreported aperture. */
 void accel_vlb_mode(const struct w98rw_mode *m, u8 *fb)
 {
-    char opt[16];
-    if (pci_video || accel_on || drv_on || GetEnvironmentVariableA("W98RW_DISPLAY", opt, sizeof opt) ||
-        (GetEnvironmentVariableA("W98RW_ACCEL", opt, sizeof opt) && opt[0] == '0') ||
-        (GetEnvironmentVariableA("W98RW_ACCEL_VLB", opt, sizeof opt) && opt[0] == '0') ||
-        (m->flags & (W98RW_MODE_13H | W98RW_MODE_X | W98RW_MODE_NOVGA)) || !fb ||
-        (u64)m->pitch * m->h > (1u << 20) - 4096)
+    if (!vlb_allowed() || accel_on || (m->flags & W98RW_MODE_NOVGA))
         return;
+    if ((m->flags & (W98RW_MODE_13H | W98RW_MODE_X)) || !fb ||
+        (u64)m->pitch * m->h > (1u << 20) - 4096 || !vbe_mapped_span(m->phys, fb, 1u << 20)) {
+        accel_vlb_banked();
+        return;
+    }
     struct w98rw_accel a = { 0 };
     struct accel_ops o = { 0 };
-    if (!ct_vlb_probe(m->phys, &a, &o) && !cirrus_vlb_probe(m->phys, &a, &o))
-        return;
     lock();
+    if (accel_on) {
+        unlock();
+        return;
+    }
+    if (!ct_vlb_probe(m->phys, &a, &o) && !cirrus_vlb_probe(m->phys, &a, &o)) {
+        unlock();
+        accel_vlb_banked();
+        return;
+    }
+    a.size = sizeof a;
+    a.vram = fb;
+    a.vram_size -= 4096;          /* offscreen self-test scratch, never a DD surface */
+    set_callbacks(&a);
     acc = a;
     ops = o;
-    acc.size = sizeof acc;
-    acc.vram = fb;
-    acc.vram_size -= 4096;          /* offscreen self-test scratch, never a DD surface */
-    vlb_active = 1;
-    publish(m->phys);
+    accel_on = vlb_active = 1;
     selftest();
+    if (acc.fill_bpp || acc.copy_bpp)
+        report_accel(m->phys);
+    else {
+        accel_on = 0;
+        dbgout("gdi: %s detected but no working BitBLT, using software\n", acc.name);
+    }
     unlock();
 }
 
@@ -345,7 +404,7 @@ static void probe(void)
             vbe_set_vram_bytes(ops.cur_off);
         dbgout("gdi: hardware cursor at %u KiB\n", ops.cur_off >> 10);
     }
-    publish(m.phys);
+    publish_pci(m.phys);
 }
 
 void accel_init(void)
