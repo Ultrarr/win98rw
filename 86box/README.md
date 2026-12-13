@@ -15,12 +15,12 @@ sound cards. Device names were checked against the 86Box sources (master,
 
 ## How a profile differs from the laptop
 
-- **20CT:** 86Box has no CL-GD7548; the GD5428 is the closest Cirrus chip
-  on VLB. Like the laptop it has no sound card: sound comes from the PC
+- **20CT:** 86Box has no CL-GD7548; the general profile uses a GD5428 on
+  VLB. Like the laptop it has no sound card: sound comes from the PC
   speaker ([TESTING.md](../docs/TESTING.md#pc-speaker)).
 - **70CT:** no F65550, so the later C&T 69000 is used. The YMF711
   (OPL3-SA2) is replaced by the YMF719 (OPL3-SA3) from the same family.
-- **C1X:** 86Box has no NeoMagic at all, so a plain Cirrus PCI is used.
+- **C1X:** 86Box has no NeoMagic at all, so the general profile uses a Cirrus PCI card.
   The ES1869 is the closest relative of the ES1879.
 - **Z505LE:** 86Box has no Pentium III; the closest is a Pentium II 450 on
   an i440BX. The Rage Mobility M1 is built on the Rage Pro. There is no
@@ -28,6 +28,36 @@ sound cards. Device names were checked against the 86Box sources (master,
   Blaster Pro, hence the SB Pro 2.
 - **C1VP, C1MW, Flybook:** Crusoe is not emulated; these are tested on
   real hardware only.
+
+## NFS II SE profiles for 86Box 6.0 build 9001
+
+Use the files in [nfs2/](nfs2/) for silent software-rendering tests.
+They keep the general-purpose profiles above available for other games.
+
+| Profile | Board | CPU (MHz) | RAM (MiB) | Laptop video | Emulated video |
+|---|---|---|---|---|---|
+| [20CT](nfs2/libretto-20ct.cfg) | ASUS PVI-486SP3C | Am486DX4 75 | 20 | Cirrus GD7548 | Cirrus GD5429 VLB, 1 MiB |
+| [70CT stock](nfs2/libretto-70ct-120.cfg) | Soltek SL-56A5 | Mobile Pentium MMX 120 | 32 | C&T F65550 | C&T 69000 PCI |
+| [70CT faster CPU](nfs2/libretto-70ct-166.cfg) | Soltek SL-56A5 | Mobile Pentium MMX 166 | 32 | C&T F65550 | C&T 69000 PCI |
+| [70CT onboard video](nfs2/libretto-70ct-nupro.cfg) | NuPRO-592 | Mobile Pentium MMX 166 | 32 | C&T F65550 | onboard C&T 69000 |
+| [C1X](nfs2/vaio-c1x.cfg) | Soltek SL-56A5 | Mobile Pentium MMX 266 | 64 | NeoMagic NM2200 | S3 Trio64V2/DX PCI, 2 MiB |
+
+86Box lacks all three laptop video chips. The Cirrus preserves the VLB
+interface. The C&T preserves the HiQV family but uses PCI. The S3 is a
+PCI stand-in and cannot validate the NeoMagic driver. Compare the two
+Soltek 70CT profiles to keep the board and GPU fixed. The 120 MHz setup
+uses a 60 MHz bus and a 2x multiplier. The NuPRO model requires a 66 MHz bus.
+
+Follow the disk setup below using a separate copy per VM. Use the 486
+build on the 20CT and the PMMX build on the other machines. Save the
+BIOS defaults on first boot and check IDE detection. On the 486, use a
+CHS-compatible FAT16 disk with at most 1024 cylinders, 16 heads and
+63 sectors per track. FreeDOS rejected the 1.2 GB LBA disk on this BIOS.
+
+Disable game audio and set `W98RW_PCSPK=0` and `W98RW_VIDEO=640x480x16`
+before starting win98rw. In our runs the intro used 16 bpp but the race
+switched to 640x480x8. Count successful primary-surface Unlock calls per
+guest second in the race. This does not measure distinct displayed frames.
 
 ## How to run
 

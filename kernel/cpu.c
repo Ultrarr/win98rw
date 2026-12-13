@@ -289,6 +289,17 @@ struct { u32 esp; u16 ss; } PACKED espfix_ptr;
 int isr_dispatch(struct regs *r)
 {
     int to_vm = (r->eflags & EFL_VM) || (r->cs & 3) == 3;
+    /* The 486 can leave the high halves of segment slots intact on
+     * interrupt entry. Clear them before anyone uses a V86 segment as
+     * a paragraph address, including the #GP instruction fetch. */
+    if (r->eflags & EFL_VM) {
+        r->cs &= 0xFFFF;
+        r->ss &= 0xFFFF;
+        r->v86_es &= 0xFFFF;
+        r->v86_ds &= 0xFFFF;
+        r->v86_fs &= 0xFFFF;
+        r->v86_gs &= 0xFFFF;
+    }
     if (to_vm) {
         vm_frame = r;
         vmm_client_enter(r);
