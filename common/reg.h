@@ -49,6 +49,7 @@ struct rkey *reg_open(struct rkey *k, const char *path, int create);
 /* Full path starting with a root name (HKEY_LOCAL_MACHINE or HKLM, ...). */
 struct rkey *reg_open_path(const char *path, int create);
 struct rkey *reg_subkey(struct rkey *k, uint32_t index);
+/* A value and its name and data are borrowed until it is replaced or deleted. */
 struct rval *reg_value(struct rkey *k, const char *name);
 struct rval *reg_value_at(struct rkey *k, uint32_t index);
 /* What a hive file (common/creg.c) can hold, as in Windows 98: key and

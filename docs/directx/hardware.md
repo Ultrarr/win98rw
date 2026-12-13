@@ -1,9 +1,9 @@
 # Video and sound hardware for DirectX
 
 The chips of the test laptops ([HARDWARE.md](../HARDWARE.md)), what
-DirectX level each can reach, what our drivers must do for them, and how
-to test them without the laptop. Register-level sources are listed for
-the implementer; vendor datasheets are preferred where they exist.
+DirectX level each can reach, which Windows 98 driver features to check
+and how to test them without the laptop. Register references describe
+the chips and existing support. See the [work order](../PLAN.md#work-order).
 
 Facts that come from memory and need checking against a datasheet, a
 driver or the hardware are marked **(verify)**. What our drivers do with
@@ -76,11 +76,8 @@ real hardware only.
 **ATI Mobility Radeon M6 (VAIO C1MW, Flybook A33i).** DX7 class, the
 best 3D chip of the core set, but with no hardware T&L (RV100 has no TCL
 unit, unlike the desktop Radeon 7200), so the CPU (Crusoe TM5800) does all
-vertex work. Command processor with ring buffer and indirect buffers
-(needs a microcode upload for the CP **(verify: the R100 CP microcode is
-in Linux firmware under a redistributable licence?)**); without the CP,
-registers can be written through MMIO directly (slower, simpler; good for
-the first version). Both laptops are Crusoe: real hardware only.
+vertex work. Both laptops are Crusoe. QEMU's desktop RV100 can exercise
+common 2D operations. The mobile driver needs a separate check.
 
 **GeForce4 420 Go, Intel 855GM, GMA 950 (stretch).** Planned after the
 core chips. The GeForce4 Go is the only chip of the collection with
@@ -124,15 +121,9 @@ partly; nouveau and Mesa are the main sources.
 
 Notes:
 
-- The DS-XG chips need DSP and controller **microcode** loaded at start.
-  The microcode is Yamaha's; whether it may be redistributed is unclear
-  **(verify the licence of the files in linux-firmware)**. If it may not,
-  our driver loads it from the user's own copy of the Yamaha driver files
-  at install time (never from the repository).
-- The DS-XG legacy block (SB Pro/OPL3/MPU-401) must be enabled through PCI
-  configuration registers by a driver; without that, DOS games have no
-  sound. The native Windows 98 VxD does it; so must ours **(verify the
-  registers in the datasheet or ALSA)**.
+- Use Yamaha's Windows 98 package for DS-XG startup and microcode.
+  Check that its VxD can enable the legacy SB Pro/OPL3/MPU-401 block
+  through PCI configuration registers for DOS games.
 - Sound Blaster Pro compatibility gives only 8-bit mono 22 kHz or stereo
   11 kHz; our DirectSound should use the native 16-bit mode of each chip.
 
@@ -160,8 +151,8 @@ Libretto 20CT, plays through the PC speaker, so its games get a device.
 | DirectDraw HEL, all modes | `-vga std` (Bochs VBE: linear frame buffer, 8/16/24/32 bpp, display start for flipping) | any profile |
 | DirectDraw HAL blits | `-vga cirrus` (CL-GD5446 BitBLT engine): our Cirrus driver, close to the 7548 | `libretto-20ct` (GD5428), `vaio-c1x` (GD5446) |
 | HiQV blitter | none | `libretto-70ct` (C&T 69000) |
-| Mach64/Rage Pro 2D (and 3D if emulated) | none | `vaio-z505le` (`mach64_ragepro`) |
-| A 3D DDI driver in an emulator | none | Optional: 3dfx Voodoo/Banshee or S3 ViRGE emulation **(verify which have 3D emulation in current 86Box)** to test our DP2 plumbing on emulated hardware before the real Rage/Radeon |
+| Mach64 2D | none | [Rage Pro, XL and LT Pro](../../86box/README.md#ati-display-profiles) on builds with the corresponding devices |
+| Radeon 7000 2D | `ati-vga,model=rv100` with the existing acceleration tests | none |
 | Mode X, VGA | any `-vga` | any profile |
 | DirectSound mixer | `-device sb16`, `-device cs4231a`, `-device ac97`; output recorded with `-audiodev wav,path=...` and compared in CI | `libretto-70ct` (YMF719), `vaio-c1x` (ES1869), `vaio-z505le` (SB Pro 2) |
 | DirectInput keyboard/mouse | monitor `sendkey`, `mouse_move`, `mouse_button` | by hand |

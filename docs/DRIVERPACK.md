@@ -121,6 +121,33 @@ For an actual machine check its enumerated IDs as well. Some BASE
 paths contain `:Zone.Identifier`, which prevents a normal Windows
 checkout. Use a Linux filesystem for the build's driver cache.
 
+### ATI display drivers
+
+These are INF matches from the same pack revisions and a separate
+Windows 98 SE `DXATI.INF` index. Use vendor 1002, VGA class 030000,
+zero subsystem and revision. A dash means no device-specific match.
+
+| Device | ID | Windows 98 SE | BASE or EXTRA |
+|---|---|---|---|
+| Rage Mobility M1 (AGP) | 4C4D | — | BASE ATIi9xae |
+| Rage XL PCI | 4752 | — | BASE ATIi9xae |
+| Rage LT Pro AGP | 4C42 | — | BASE ATIi9xae |
+| Rage Pro AGP / PCI | 4742 / 4750 | ATIR3 | BASE ATIi9xae |
+| Mach64 VT2 | 5654 | ATI_M64 | — |
+| Mobility Radeon M6 | 4C59 / 4C5A | — | — |
+| Radeon 7000 (QEMU RV100) | 5159 | — | EXTRA C8_11774 |
+
+BASE version 4.13.1.2655 labels 4C4D as XPERT 98 AGP 2X. Check the
+ID and `ATI2DRAE.DRV` / `ATI2VXAE.VXD` pair. EXTRA version 4.14.01.9125
+selects `ATI2DRAG.DRV` / `ATI2VXAG.VXD` for 5159. Its ATIM6 string
+alone supplies no M6 match. Both M6 probes selected generic VBEMP.
+Look for the OEM package before testing the mobile device.
+
+Use [86Box](../86box/README.md#ati-display-profiles) for Mach64.
+The [QEMU video test](../scripts/test-qemu.sh) runs the built-in
+RV100 path. Installing EXTRA and checking the vendor driver is a
+separate manual test.
+
 ## The index
 
 `DRVINDEX.TXT` has one line per id of every model of every INF in the

@@ -29,6 +29,20 @@ sound cards. Device names were checked against the 86Box sources (master,
 - **C1VP, C1MW, Flybook:** Crusoe is not emulated; these are tested on
   real hardware only.
 
+## ATI display profiles
+
+The general Z505LE profile requires `mach64_ragepro`. The 6.0 build
+9001 used below lacks Rage Pro, XL and LT Pro. Its Mach64 VT2 is
+1002:5654 and cannot test the same drivers. Keep this installation
+for the existing measurements. For ATI use a separate build with
+the [devices](https://github.com/86Box/86Box/blob/master/src/video/vid_table.c)
+and matching ROMs. Verify the PCI ID in the guest before testing.
+
+Start with Rage Pro AGP (1002:4742). For separate controls try
+`mach64_ragexl_pci` (1002:4752) and `mach64_ragelt_agp` (1002:4C42).
+See [driver selection](../docs/DRIVERPACK.md#ati-display-drivers).
+None of these is a Mobility M1. Use QEMU for the desktop RV100.
+
 ## NFS II SE profiles for 86Box 6.0 build 9001
 
 Use the files in [nfs2/](nfs2/) for silent software-rendering tests.

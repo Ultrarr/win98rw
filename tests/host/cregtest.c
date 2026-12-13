@@ -9,8 +9,21 @@
 #include "../../common/reg.h"
 #include "../../common/creg.h"
 
-void *cfg_alloc(uint32_t n) { return malloc(n ? n : 1); }
-void cfg_free(void *p) { free(p); }
+static int live, refuse;
+void *cfg_alloc(uint32_t n)
+{
+    void *p = refuse ? NULL : malloc(n ? n : 1);
+    if (p)
+        live++;
+    return p;
+}
+
+void cfg_free(void *p)
+{
+    if (p)
+        live--;
+    free(p);
+}
 
 static char *text(void)
 {
@@ -31,6 +44,29 @@ static uint8_t *image(uint32_t hkey, uint32_t *n)
 
 static int fails;
 #define CHECK(c, what) do { if (!(c)) { printf("cregtest: FAIL: %s\n", what); fails++; } } while (0)
+
+static void updates(void)
+{
+    struct rkey *root = reg_predef(HKEY_LOCAL_MACHINE);
+    int before = live;
+    struct rkey *k = reg_open(root, "Device", 1);
+    CHECK(k && live == before + 1, "one allocation for a key and its name");
+    CHECK(!reg_set_str(k, "Driver", "Display") && !reg_set(k, NULL, REG_BINARY, NULL, 0),
+          "named and empty default value");
+    CHECK(live == before + 3, "one allocation per value");
+    struct rval *v = reg_value_at(k, 0);
+    CHECK(v && !reg_set(k, v->name, v->type, v->data, v->len), "replace from own name and data");
+    CHECK(!reg_set(k, "DRIVER", REG_SZ, "Audio", 5), "replace without trailing NUL");
+    refuse = 1;
+    CHECK(reg_set_dword(k, "driver", 1) == -1, "failed replacement");
+    refuse = 0;
+    v = reg_value_at(k, 0);
+    CHECK(v && !strcmp(v->name, "Driver") && v->type == REG_SZ && v->len == 6 &&
+          !memcmp(v->data, "Audio", 6) && v->data[6] == 0, "preserve spelling, contents and order");
+    v = reg_value_at(k, 1);
+    CHECK(v && !v->name[0] && !v->len && !v->data[0], "zero length binary");
+    CHECK(!reg_delete_value(k, NULL) && !reg_delete_key(k) && live == before, "free whole subtree");
+}
 
 static void roundtrip(const char *what)
 {
@@ -86,6 +122,7 @@ int main(int argc, char **argv)
         "[HKEY_USERS\\.DEFAULT\\Control Panel\\Desktop]\r\n"
         "\"Wallpaper\"=\"(None)\"\r\n";
     reg_root();
+    updates();
     CHECK(reg_load(reg, sizeof reg - 1) == 0, "REGEDIT4 text");
     /* many keys and values: several RGDB blocks */
     struct rkey *big = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Big", 1);
@@ -139,6 +176,7 @@ int main(int argc, char **argv)
             roundtrip("round trip of the real SYSTEM.DAT");
         }
     }
+    CHECK(!live, "no outstanding allocations");
     if (fails)
         return 1;
     printf("cregtest: PASS\n");

@@ -1,7 +1,7 @@
 # DirectX plan
 
-The stages DX-0 to DX-10, ordered from what the most games need to what
-the fewest need: where each stands and what is left of it. How a finished
+DX-0 to DX-10 identify subsystems. Follow the
+[project work order](../PLAN.md#work-order) for priorities. How a finished
 part works is in its own document (the last column); the background is in
 [components.md](components.md) (what programs call),
 [driver-model.md](driver-model.md) (how drivers are reached) and
@@ -9,21 +9,20 @@ part works is in its own document (the last column); the background is in
 
 ## Where the plan stands (2026-12-13)
 
-Every DirectX interface a Windows 98 game calls exists and runs on the
-software paths, and the 2D chips of the main laptops have drivers. What
-is left needs 3D chip drivers, Egor's hardware, or a game that asks for
-it.
+The software paths and existing 2D acceleration remain available.
+For new device support, make Windows 98 packages work through the driver
+host (DX-10). Hardware 3D through those drivers comes last.
 
 | Stage | State | Left | Described in |
 |---|---|---|---|
 | DX-0 prerequisites in Win32 and the kernel | done, with MCI CD audio on the kernel's CD-ROM drives (#225) | CD audio heard on a real drive (the emulators in CI have no audio tracks) | [../STRUCTURE.md](../STRUCTURE.md) |
 | DX-1 identity, stubs, tests | done: COM activation, the DirectX keys and versions, DSETUP and DirectPlay without a network, Wine's tests, the call logger | the failures Wine's tests still find | [files.md](files.md), [winetest.md](winetest.md), [dxlog.md](dxlog.md) |
-| DX-2 DirectDraw 1–7 | done on the HEL, with overlay surfaces for the chips that have overlays | cheaper calls into the chip driver, flips without a VBE call on the chips other than Cirrus, speed on the laptops | [ddraw.md](ddraw.md) |
+| DX-2 DirectDraw 1–7 | done on the HEL, with overlay surfaces for the chips that have overlays | reduce call overhead, use the installed driver's flip callback when supported, measure on laptops | [ddraw.md](ddraw.md) |
 | DX-3 DirectSound 1–8 | done on the software mixer, with capture | native DS-XG with hardware mixing; recording checked on the laptops | [dsound.md](dsound.md) |
 | DX-4 DirectInput 3–8 | done: keyboard, mouse, game port joysticks, action maps | the joystick checked in 86Box and on hardware | [dinput.md](dinput.md) |
-| DX-5 2D chip drivers | done for Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon: fills, copies, source keys, the hardware cursor, video overlays (#87, #102, #119–#122) | the checks on the laptops; overlays on Cirrus; cursor shapes other than the arrow; text through the blitter | [hal.md](hal.md) |
+| DX-5 Existing 2D acceleration | Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon (#87, #102, #119–#122) | retain as fallback and compare with installed drivers on matching hardware | [hal.md](hal.md) |
 | DX-6 Direct3D 3–7 | done on the software rasterizer (RGB, MMX and Ramp devices) | MMX in more pixel loops | [d3d.md](d3d.md) |
-| DX-7 3D chip drivers | not started | everything, see below | [hal.md](hal.md) |
+| DX-7 Hardware 3D | deferred to the final stage | use the installed driver's Direct3D callbacks | [DX-7](#dx-7-hardware-3d) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
 | DX-10 native Windows 98 drivers | Cirrus desktop and HAL, GD5429 VFlatD mapping and return to 8 bpp after a banked VBE mode | S3 screen registration, general driver mode changes, CreateSurface, overlays | [86Box checks](#display-driver-checks-in-86box) |
@@ -85,32 +84,20 @@ thread whose wait ends gets in at the next timer tick, and one that has
 not run for 2 s goes first once, so a busy high-priority thread does not
 stop the others for good.
 
-### DX-7: 3D chip drivers
+### DX-7: hardware 3D
 
-DX-6 and DX-8 already draw through `DrawPrimitives2` commands, so a DP2
-provider for a chip serves Direct3D 3 to 9 at once. In order:
-
-1. **ATI Rage Pro / Rage Mobility M1** (Z505LE, C1VP): the DX6 driver
-   interface, one texture unit (multitexture by several passes), 16-bit
-   Z; the command FIFO first, bus-master DMA second.
-2. **ATI Radeon M6** (C1MW, Flybook): the DX7 driver interface without
-   T&L, two or three texture units, stencil; MMIO first, the command
-   processor later.
-3. Stretch: GeForce4 420 Go (hardware T&L), Intel 855GM, GMA 950.
-
-QEMU's ATI device has no 3D engine, so nothing in CI can test such a
-driver: the first one needs 86Box (if its Rage Pro 3D is good enough) or
-the Z505LE or C1MW. Tests: D3DTEST's scenes on the chip against the
-software device, then Egor's DirectX 5 to 7 games with FPS against
-Windows 98 on the same laptop.
+After laptop validation, check what Direct3D capabilities the installed
+Windows 98 drivers expose, starting with ATI M1 and M6. Route supported
+operations through the advertised callbacks. Compare D3DTEST scenes
+with software rendering and games with Windows 98 on the same laptop.
+QEMU's RV100 only exercises 2D. New chip-specific drivers are out of scope.
 
 ### DX-10: hosting native Windows 98 drivers
 
-The vendors' own Windows 98 display drivers run next to our drivers
-(Egor's decision of 2026-11-30: in parallel with the other stages). Our
-own drivers remain: they are smaller, faster and needed where no Windows
-98 driver exists. The driver files are never committed; users take them
-from their own Windows 98 or the vendor's package
+Test the original package on Windows 98 first, then check the same
+INF, files and device on win98rw. Fix gaps in the loader, registry,
+VDD services and HAL interfaces. Keep driver files private. Use a local
+Windows 98 installation or the vendor's package
 ([../TESTING.md](../TESTING.md#native-windows-98-display-drivers-on-the-laptops)).
 
 | Step | State |
@@ -139,7 +126,7 @@ and [how to test](../TESTING.md#the-desktop-on-the-windows-98-driver).
 |---|---|---|
 | GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
 | Trio64V2/DX PCI | [DXS3.INF installed](../TESTING.md#s3-trio64v2dx-on-86box). S3.VXD reported chip 890100h and 2 MiB. VDD call 83h failed during screen registration on #280. | Resolve DDRAW service 1 stack cleanup and the subsequent protection fault before testing drawing |
-| ATI Rage Pro | InquireInfo returned. EnableDevice failed with ATIR3.DRV (1Eh, INFO\\Linear zero) and ATI2DRAE.DRV (chip detection). | Check PCI resource reporting and driver selection |
+| ATI Rage Pro | ATIR3.DRV failed EnableDevice (1Eh, INFO\\Linear zero). ATI2DRAE.DRV returned zero from InquireInfo during chip detection. | Verify PCI resources and compare Windows 98 SE with [BASE](../DRIVERPACK.md#ati-display-drivers) on 1002:4742 |
 
 An S3 diagnostic build with the callee popping 16 bytes on DDRAW
 service 1 reached VDD function 82h, then hit a general protection

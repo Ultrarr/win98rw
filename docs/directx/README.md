@@ -22,7 +22,7 @@ How our parts work (layers, our choices, what is missing, tests):
 | [ddraw.md](ddraw.md) | `DDRAW.DLL` (DX-2): the driver interface, display modes, surfaces, blitters, overlays, speed against Windows 98 |
 | [dsound.md](dsound.md) | `DSOUND.DLL` (DX-3): the software mixer and its integer and MMX kernels, capture, CPU load |
 | [dinput.md](dinput.md) | `DINPUT.DLL` and `DINPUT8.DLL` (DX-4): the kernel's input queue, the PS/2 mouse, joysticks, data formats, action maps |
-| [hal.md](hal.md) | our chip drivers (DX-5, DX-7): the 2D accelerator shared by GDI32 and DDRAW, the five chip families, the hardware cursor, video overlays, kernel services |
+| [hal.md](hal.md) | existing 2D acceleration (DX-5) shared by GDI32 and DDRAW, the five chip families, the hardware cursor, video overlays, kernel services |
 | [d3d.md](d3d.md) | `D3DIM.DLL` (DX-6): Direct3D 3 to 7 over a DrawPrimitives2 driver interface, geometry, the software rasterizer, speed against Windows 98 |
 | [d3d8.md](d3d8.md) | `D3D8.DLL` and `D3D9.DLL` (DX-8): the core shared by both over Direct3D 7, the vertex shader interpreter, caps |
 | [video.md](video.md) | video (DX-9): Video for Windows, the audio compression manager, MCI `avivideo`, DirectShow, MPEG-1 |

@@ -347,6 +347,27 @@ EXPLORER, SYSTRAY and the probe) and 22 different DLLs, 3,860 KB of
 images, and its `VMM32` folder holds 13 VxDs; win98rw has the shell and the
 probe with KERNEL32, USER32 and GDI32.
 
+### Registry tree memory
+
+A 32-bit host run of `creg_load` on a private Windows 98 SE
+`SYSTEM.DAT` (1,032,224 bytes), with the predefined roots, gave
+the following counts after the loader freed its temporary tables.
+
+| Live registry tree | Before (3ac6b41) | One allocation per key or value |
+|---|---:|---:|
+| Allocations | 51,804 | 19,646 |
+| Requested bytes | 886,695 | 886,695 |
+| Estimated kernel heap block bytes | 2,647,872 | 1,711,104 |
+
+For each live `cfg_alloc(n)`, count the block size in
+[`kernel/heap.c`](../kernel/heap.c). Add the 16-byte header, then
+round up to a power of two through 2,048 bytes or whole 4 KiB pages
+above that. Sharing blocks saves 936,768 bytes (35.4%) in this model.
+It excludes unused slots in heap pages, the input file and other system
+memory. The two trees produced byte-identical `creg_save` output.
+Run `build/host/cregtest path/to/SYSTEM.DAT` to check a private hive's
+round trip. The test also exercises replacement on allocation failure.
+
 ## Games
 
 How fast games run against Windows 98 and plain FreeDOS, measured by
