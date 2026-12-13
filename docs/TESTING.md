@@ -1045,6 +1045,21 @@ chip ID 64h. These are win98rw results with the complete packages.
 Neither reached the drawing checks. See the
 [observed calls and separate HAL control](cleanroom/win16-display.md#rage-pro-in-86box-build-11669).
 
+The same BASE procedure on [two further cards](../86box/README.md#ati-display-profiles)
+also installed 69 files per device. Both reported chip ID 64h, 21
+mini-VDD functions and 8 MiB. Both stopped in InquireInfo with the
+same fault offset and error as the Rage Pro controls.
+
+| Card | ID | Subsystem | Revision |
+|---|---|---|---|
+| Rage XL PCI | 1002:4752 | 80081002 | 27h |
+| Rage LT Pro AGP | 1002:4C42 | 69871002 | DCh |
+
+The standalone W16TEST checks 68–71 exercise AllocSelector,
+SetSelectorLimit and GetSelectorLimit without a vendor driver.
+They check the return in AX, a limit above 64 KiB and rejection of
+a freed selector.
+
 ### S3 Trio64V2/DX on 86Box
 
 Use the [486 PCI control](../86box/nfs2/libretto-20ct-s3.cfg) with

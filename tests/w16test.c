@@ -843,6 +843,27 @@ void __stdcall start(void)
         if (!a1 || !a2 || a1 == a2 || sz != 0x20 || !a3 || a3 == a1 || fr)
             fail(54, "KERNEL LocalAlloc/LocalSize/LocalReAlloc/LocalFree", a1 | a2 << 16);
     }
+    /* Exercise KERNEL.189 through a Pascal call. The selector in AX
+     * and the descriptor's actual limit are separate results. */
+    {
+        u16 kern = W16_LoadModule("KERNEL");
+        u16 arg = 0;
+        u16 sel = (u16)W16_CallProc(W16_GetProcAddress(kern, (const char *)175), &arg, 1, 0);
+        if (!sel)
+            fail(68, "AllocSelector", sel);
+        u16 set[3] = { sel, 1, 0x2345 };
+        u32 limit = W16_GetProcAddress(kern, (const char *)189);
+        r = W16_CallProc(limit, set, 3, 0);
+        if ((u16)r != sel)
+            fail(69, "SetSelectorLimit result", r);
+        r = W16_CallProc(W16_GetProcAddress(kern, (const char *)188), &sel, 1, 0);
+        if (r != 0x12345)
+            fail(70, "GetSelectorLimit", r);
+        W16_CallProc(W16_GetProcAddress(kern, (const char *)176), &sel, 1, 0);
+        r = W16_CallProc(limit, set, 3, 0);
+        if ((u16)r)
+            fail(71, "SetSelectorLimit on a freed selector", r);
+    }
     u32 control = W16_GetProcAddress(m, "CONTROL");
     static u16 qin = 3075;
     static u32 dcmd[5] = { 13, 0x700, 0, 0x200, 0 }, out[96];

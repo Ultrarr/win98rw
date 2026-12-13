@@ -520,8 +520,8 @@ Next display work on emulators, in order:
    Check the DDRAW service 1 ABI on CPUs with write-combining MTRRs.
 2. [Windows 98 SE and BASE](TESTING.md#ati-rage-pro-on-86box) install on
    Rage Pro AGP and PCI. Resolve the Win16 faults during EnableDevice
-   and InquireInfo respectively. Then test BASE on Rage XL and LT Pro
-   in the same 86Box build. Test EXTRA's Radeon 7000
+   and InquireInfo respectively. BASE also reaches the same fault on
+   Rage XL and LT Pro. Test EXTRA's Radeon 7000
    on QEMU RV100. Check the [ATI IDs](DRIVERPACK.md#ati-display-drivers)
    and which driver owns the primary after mode changes.
 3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT
