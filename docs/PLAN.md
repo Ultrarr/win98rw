@@ -453,17 +453,35 @@ DirectDraw 1–7, DirectSound with capture, DirectInput with joysticks,
 Direct3D 3–9 on a software rasterizer, retained mode, DirectMusic, Video
 for Windows, DirectShow and MPEG-1 work and are tested in CI. Our own 2D
 drivers cover the Cirrus, C&T, NeoMagic, Mach64 and Radeon chips of the
-main laptops. The Windows 98 Cirrus display driver draws the desktop and
-serves DirectDraw through its own HAL. Still to do: 3D chip drivers
-(DX-7), the other chips' Windows 98 drivers, and everything that can only
-be checked on the laptops.
+main laptops. The Windows 98 Cirrus driver draws the desktop and serves
+DirectDraw through its HAL at desktop mode. On the 86Box GD5429 the
+banked VBE path (#279) and the driver's VFlatD mapping (#280) both
+reach a race in [NFS II SE](BENCH.md#nfs-ii-se-on-the-86box-gd5429).
+3D chip drivers (DX-7) and tests on the actual laptop chips remain open.
 
 Hardware makers' Windows 98 display drivers: a static check of a
 driver pack ([DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md), #145) says
 which imports each file misses. After the work on it (#146–#150, #154,
 #157) 43 of the pack's 44 display `.DRV` files and 85 of their 100 VxDs
-find everything they link to; running them is still checked only for
-Cirrus.
+find everything they link to. Keep these historical import counts separate
+from [INF selection](DRIVERPACK.md#display-coverage-on-the-laptop-profiles)
+and from [runtime results](directx/plan.md#display-driver-checks-in-86box).
+
+Next display work in 86Box, in order:
+
+1. Get the Windows 98 SE S3 Trio64V2/DX driver through screen registration
+   on the 486 PCI control. Check the two rectangles, the DirectDraw
+   escapes and a race against VBE on the same build.
+2. Test a chip-specific BASE package on matching emulated hardware.
+   Start with Voodoo3 (121A:0005). Test EXTRA's generic VBEMP separately
+   on the same card. Record which driver owns the primary after mode changes.
+3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT
+   stand-in. Keep the 65550 and NeoMagic NM2200 checks separate until
+   the corresponding devices and driver packages are available.
+
+For later sound and storage work use the same progression from a
+matching INF to a class-specific functional test. A network INF in the
+index does not provide the NDIS stack.
 
 WDM drivers ([WDM.md](WDM.md)). Done:
 

@@ -383,6 +383,38 @@ carrier needs the timer at 18.6 kHz; that and WINMM's mixing are most of
 the difference. Windows 98 spends 98.8 % of the race's instructions in
 the game's own code, win98rw 90.3 % without a card.
 
+### NFS II SE on the 86Box GD5429
+
+On the [20CT profile](../86box/README.md#nfs-ii-se-profiles-for-86box-60-build-9001)
+with 86Box 6.0 build 9001, Am486DX4 75 MHz, 20 MiB RAM and a GD5429
+VLB with 1 MiB, the Windows 98 SE display driver improved the rate of
+primary surface updates in win98rw by 46% over banked VBE. Both boots
+used the same i486 kernel and GDI32 from #280, disk contents, counter
+and mini-VDD (`CIRRUS.VXD`). Only the driver run set `W98RW_DISPLAY`.
+These are two configurations of win98rw on an emulated desktop chip.
+Windows 98 SE and a physical Libretto with a GD7548 remain unmeasured
+on this test.
+
+| Window | VBE 1.2 shadow (#279 path) | CIRRUSMM.DRV with VFlatD | Change |
+|---|---:|---:|---:|
+| +12 s | 608 / 59.237 s = 10.264/s | 882 / 58.859 s = 14.985/s | +46.00% |
+| +80 s, stationary camera | 630 / 59.956 s = 10.508/s | 918 / 59.287 s = 15.484/s | +47.36% |
+
+Use software rendering, no audio device or game sound, `W98RW_PCSPK=0`
+and `W98RW_VIDEO=640x480x16`. Select START and leave the car at the
+start (8/8, lap 1/4). Start the clock at the first 640×480×8 sample
+with at least eight Locks. At each offset take the first sample at or
+after it and up to 60 guest seconds of complete intervals (`timeGetTime`).
+Both windows come from one run per configuration. Count successful
+primary Unlocks. Check that each interval's Lock count equals the
+increase in Unlocks and that there are no errors, Blts or Flips.
+
+The intro and menu used a 16-bit VBE shadow. During the race the
+driver's Lock pointer matched the VFlatD base logged by the kernel.
+This avoids the extra copy from the VBE shadow to the card. The
+measurement says nothing about hardware blit throughput or the
+number of distinct frames on screen.
+
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines

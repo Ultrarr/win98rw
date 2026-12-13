@@ -7,7 +7,7 @@ part works is in its own document (the last column); the background is in
 [driver-model.md](driver-model.md) (how drivers are reached) and
 [hardware.md](hardware.md) (the chips).
 
-## Where the plan stands (2026-12-11)
+## Where the plan stands (2026-12-13)
 
 Every DirectX interface a Windows 98 game calls exists and runs on the
 software paths, and the 2D chips of the main laptops have drivers. What
@@ -26,7 +26,7 @@ it.
 | DX-7 3D chip drivers | not started | everything, see below | [hal.md](hal.md) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
-| DX-10 native Windows 98 drivers | the Windows 98 Cirrus driver draws the desktop and serves DirectDraw through its HAL; most display drivers of the driver pack find every import they link to ([../DRIVERPACK-SURVEY.md](../DRIVERPACK-SURVEY.md)) | mode changes through the driver, its CreateSurface, overlays, running the other chips' drivers | below; [../cleanroom/](../cleanroom/) |
+| DX-10 native Windows 98 drivers | Cirrus desktop and HAL, GD5429 VFlatD mapping and return to 8 bpp after a banked VBE mode | S3 screen registration, general driver mode changes, CreateSurface, overlays | [86Box checks](#display-driver-checks-in-86box) |
 
 ## Principles
 
@@ -116,15 +116,37 @@ from their own Windows 98 or the vendor's package
 | Step | State |
 |---|---|
 | Win16 host `W16HOST.DLL`: NE loader, 32↔16-bit calls, the KERNEL and USER entry points display drivers import ([../cleanroom/win16-display.md](../cleanroom/win16-display.md)) | done (#38) |
-| VDD in the kernel with the mini-VDD table and its protected mode API ([../cleanroom/vdd.md](../cleanroom/vdd.md)) | done (#39); VFLATD follows when a banked chip needs it |
+| VDD in the kernel with the mini-VDD table and its protected mode API ([../cleanroom/vdd.md](../cleanroom/vdd.md)) | done (#39); VFlatD subset for the GD5429 with up to 1 MiB (#280) |
 | DIB engine built into W16HOST: devices, pens and brushes, BitBlt with every ROP3, text, stretching, the software cursor, 1–32 bpp | done (#40, #79) |
 | The driver's `Enable`; GDI32 draws solid fills, screen copies and text through the driver, the rest into the frame buffer (`W98RW_DISPLAY`) | done for `CIRRUSMM.DRV` (#58, #62, #66) |
 | CONFIGMG's PCI display devnode and 16-bit protected mode API ([../cleanroom/configmg.md](../cleanroom/configmg.md)) | done (#64) |
 | DirectDraw over the driver's own HAL: the DirectDraw escapes, the 16-bit `DDHAL_*` functions, the 32-bit HAL DLL behind DDRAW's `native.c` ([../cleanroom/ddhal.md](../cleanroom/ddhal.md)) | done for `CIRRUSMM.DLL` (#85, #105): blits, locks and vertical blank in video memory, the HEL does the rest. Open: mode changes through the driver (until then the HAL is off outside the desktop's mode), the driver's CreateSurface, overlays |
-| The other chips' drivers | Windows 98 ships drivers for the Cirrus 7548 (`CIRRUSMM.DRV`) and the C&T 65550 (`CHIPS.DRV`); the NeoMagic NM2200 and the Rage Mobility M1 need the vendors' (`NMGC5.DRV`, `ATI2DRAE.DRV`; #88). In 86Box the ATI Rage Pro drivers load and answer `Enable(InquireInfo)`, but `EnableDevice` fails (`ATIR3.DRV`: error code 1Eh with `INFO\Linear` 0; `ATI2DRAE.DRV`: its DLL's chip detection refuses). The rest waits for the laptops |
+| Laptop drivers | Windows 98 supplies Cirrus 7548 (`CIRRUSMM.DRV`) and C&T 65550 (`CHIPS.DRV`). NeoMagic NM2200 and Rage Mobility M1 need vendor drivers (`NMGC5.DRV`, `ATI2DRAE.DRV`; #88). Emulated substitutes cannot validate those chips. |
 
 Not started: sound VxDs with a DirectSound HAL (hardware mixing on DS-XG
 without our own driver) and VJoyD mini-drivers (digital joysticks).
+
+### Display driver checks in 86Box
+
+Record the INF and ID, installed files, mini-VDD chip and VRAM report,
+then the result of `EnableDevice` and both visible rectangles. Check
+`DDHALINFO` separately. In a game verify the primary address, mode and
+pitch after every mode change. A successful desktop can hide a VBE fallback.
+See [driver selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles)
+and [how to test](../TESTING.md#the-desktop-on-the-windows-98-driver).
+
+| Adapter | Furthest verified step | Next check |
+|---|---|---|
+| GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
+| Trio64V2/DX PCI | [DXS3.INF installed](../TESTING.md#s3-trio64v2dx-on-86box). S3.VXD reported chip 890100h and 2 MiB. VDD call 83h failed during screen registration on #280. | Resolve DDRAW service 1 stack cleanup and the subsequent protection fault before testing drawing |
+| ATI Rage Pro | InquireInfo returned. EnableDevice failed with ATIR3.DRV (1Eh, INFO\\Linear zero) and ATI2DRAE.DRV (chip detection). | Check PCI resource reporting and driver selection |
+
+An S3 diagnostic build with the callee popping 16 bytes on DDRAW
+service 1 reached VDD function 82h, then hit a general protection
+fault before showing the rectangles. Keep the [documented caller
+cleanup](../cleanroom/vxd-services.md) for other clients, including
+`tests/dioctest.asm`. A global convention change would unbalance
+their stacks. The diagnostic change is outside the shipped kernel.
 
 ## Wine
 

@@ -67,6 +67,15 @@ before starting win98rw. In our runs the intro used 16 bpp but the race
 switched to 640x480x8. Count successful primary-surface Unlock calls per
 guest second in the race. This does not measure distinct displayed frames.
 
+For the [GD5429 comparison](../docs/BENCH.md#nfs-ii-se-on-the-86box-gd5429)
+install the Windows 98 SE driver on a copy as described in
+[TESTING.md](../docs/TESTING.md#the-desktop-on-the-windows-98-driver).
+Start the kernel once with `CIRRUS.VXD` in both runs. Leave
+`W98RW_DISPLAY` unset for the VBE control. Set it to
+`C:\DRV\CIRRUSMM.DRV` before W32RUN for the driver run. Verify the
+race's primary Lock address against the VFlatD base in that boot's
+`W98RW.LOG`. The desktop can fall back to VBE if Enable fails.
+
 ## How to run
 
 1. In the 86Box manager, create a new machine and close it without
