@@ -100,9 +100,11 @@ struct accel_ops {
      * cannot start there (the VBE call is tried then) */
     int (*set_start)(DWORD off);
 };
+int cirrus_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o);
 int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int ct_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o);
 int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 void *kdrv_map(u32 phys, u32 size, u32 cache);   /* device memory (vendor API 40Ch); cache 0 uncached */
@@ -129,6 +131,9 @@ extern int dd_owned;            /* DirectDraw has the display: GDI draws into a 
 void vbe_scan(void);
 const struct w98rw_mode *disp_find(int w, int h, int bpp);   /* disp.c: a desktop mode */
 #define VBE_MAP_MAX (64u << 20)   /* the most of the card's memory vbe_map maps */
+void accel_vlb_leave(void);
+u32 accel_vlb_vram(u8 *fb, u32 size);
+void accel_vlb_mode(const struct w98rw_mode *m, u8 *fb);
 u8 *vbe_map(const struct w98rw_mode *m);
 u32 vbe_phys(const struct w98rw_mode *m);
 u32 vbe_vram_bytes(void);       /* the card's memory (VBE 4F00h) */

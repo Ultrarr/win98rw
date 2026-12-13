@@ -850,7 +850,20 @@ are tested in CI on QEMU's Cirrus Logic 5446 and Radeon 7000. The laptops
 with a chip we have a driver for: the Libretto 20CT (Cirrus Logic
 CL-GD7548), the Libretto 70CT (C&T 65550), the VAIO PCG-C1X (NeoMagic
 NM2200), the VAIO PCG-C1MW and the Flybook A33i (ATI Radeon Mobility M6),
-the VAIO PCG-C1VP and PCG-Z505LE (ATI Rage Mobility M1). On each:
+the VAIO PCG-C1VP and PCG-Z505LE (ATI Rage Mobility M1).
+
+The 70CT's C&T 65550 is on VESA Local Bus. If there is no PCI display
+controller, the driver checks legacy VGA registers after the BIOS sets a
+compatible 1 MiB linear framebuffer. The 20CT's GD7548 is also checked
+this way if it is strapped for VL/486 local bus rather than PCI. 2D copy
+is enabled on a recognized GD7548, while the 65550 also attempts fills
+and keyed copies. The legacy path does not use the hardware cursor,
+overlay, or fast page flips. Set `W98RW_ACCEL_VLB=0` before starting Win32
+to disable only the legacy path. If the BIOS does not supply a compatible
+linear mode, expect software rendering; save the VBE mode log line.
+These checks do not prove that a particular laptop has a linear VBE mode.
+
+On each:
 
 1. `W32RUN DXTEST`. It shows moving sprites for eight seconds, then the
    summary. Expect `DXTEST: device` with the chip's name (`Cirrus Logic

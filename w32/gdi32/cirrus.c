@@ -52,7 +52,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#ifndef CHIP_HOST
 #include "../lib/portio.h"
+#endif
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
 
 
@@ -176,13 +178,11 @@ static int c_set_start(DWORD off)
     return 1;
 }
 
-int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
+static int cirrus_bind(u16 device, int legacy, struct w98rw_accel *a, struct accel_ops *o)
 {
-    if (p->vendor != 0x1013)
-        return 0;
     const char *name;
     int newer = 0;
-    switch (p->device) {
+    switch (device) {
     case 0x00B8: name = "Cirrus Logic CL-GD5446"; newer = 1; break;
     case 0x00AC: name = "Cirrus Logic CL-GD5436"; newer = 1; break;
     case 0x00A8: name = "Cirrus Logic CL-GD5434"; break;
@@ -210,7 +210,7 @@ int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
     a->max_h = 2048;
     a->max_pitch = 8191;
     o->cur_off = vram - 16384 + 0x38 * 256;    /* from the real end */
-    if (!newer) {
+    if (!newer && !legacy) {
         /* the fill pattern: the last 64 bytes, not given out */
         vram -= 64;
         pattern = vram;
@@ -224,6 +224,15 @@ int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
     o->copy = c_copy;
     o->busy = c_busy;
     o->ready = c_ready;
+    if (legacy) {
+        /* No pattern reservation (or cursor/flip) on the first VLB path. */
+        a->fill_bpp = 0;
+        o->fill = NULL;
+        o->ready = NULL;
+        o->cur_load = NULL;
+        o->cur_set = NULL;
+        o->set_start = NULL;
+    }
     return 1;
 }
 
@@ -232,4 +241,42 @@ static void c_ready(u8 *vram)
 {
     if (!solid)
         memset(vram + pattern, 0xFF, 8);
+}
+
+int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o)
+{
+    return p->vendor == 0x1013 && cirrus_bind(p->device, 0, a, o);
+}
+
+/* GD7548 hardware reference, 2.7 / 3.5.1 / 12.76: CR27 identifies the
+ * chip, SR22[0] is the PCI strap, SR7[7:4] is the aperture's low nibble
+ * (A23:A20). VBE supplies the upper bits, which depend on board wiring. */
+int cirrus_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o)
+{
+    if (!(inb(0x3CC) & 1) || (phys & 0xFFFFFu) || phys < (16u << 20) ||
+        vbe_vram_bytes() != (1u << 20))
+        return 0;
+    u8 cr_index = inb(0x3D4);
+    u8 id = cr_get(0x27);
+    outb(0x3D4, cr_index);
+    if ((id & 0xFC) != 0x38)
+        return 0;
+    u8 sr_index = inb(0x3C4);
+    u8 lock = sr_get(0x06);
+    sr(0x06, 0x12);
+    u8 unlocked = sr_get(0x06);
+    u8 bus = sr_get(0x22);
+    u8 map = sr_get(0x07);
+    sr(0x06, lock);
+    outb(0x3C4, sr_index);
+    if (unlocked != 0x12 || (bus & 1) || !(map & 0xF0) ||
+        ((u32)(map & 0xF0) << 16) != (phys & 0xF00000u))
+        return 0;
+    if (!cirrus_bind(0x0038, 1, a, o))
+        return 0;
+    outb(0x3C4, sr_index);
+    strncpy_(a->name, "Cirrus Logic CL-GD7548 (VLB)", sizeof a->name);
+    a->vendor = 0x1013;
+    a->device = 0x0038;
+    return 1;
 }

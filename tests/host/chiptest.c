@@ -21,6 +21,9 @@
 #include "chip/gdi.h"
 
 int mach64_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int cirrus_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o);
+int cirrus_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
+int ct_vlb_probe(u32 phys, struct w98rw_accel *a, struct accel_ops *o);
 int ct_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int neomagic_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
 int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_ops *o);
@@ -29,11 +32,13 @@ int radeon_probe(const struct pci_dev *p, struct w98rw_accel *a, struct accel_op
 static u8 vram[VRAM], ref[VRAM];
 static u32 regs[4096];               /* the mapped registers */
 static int radeon;                  /* chip_written is the Radeon's */
-static u32 vram_bytes = VRAM;
+static u32 vram_bytes = VRAM, last_phys, map_count;
 
 void *kdrv_map(u32 phys, u32 size, u32 cache)
 {
-    (void)phys; (void)size; (void)cache;
+    last_phys = phys;
+    map_count++;
+    (void)size; (void)cache;
     return regs;
 }
 u32 vbe_vram_bytes(void) { return vram_bytes; }
@@ -79,8 +84,23 @@ void outb(u16 p, u8 v)
     else
         printf("chiptest: out %x\n", p), exit(1);
 }
+void outw(u16 p, u16 v)
+{
+    outb(p, v & 0xFF);
+    outb(p + 1, v >> 8);
+}
 u8 inb(u16 p)
 {
+    if (p == 0x3CC)
+        return 1;
+    if (p == 0x3C4)
+        return sr_index;
+    if (p == 0x3C5)
+        return srs[sr_index];
+    if (p == 0x3D4)
+        return cr_index;
+    if (p == 0x3D6)
+        return xr_index;
     if (p == 0x3D7)
         return xrs[xr_index];
     if (p == 0x3D1)
@@ -633,6 +653,63 @@ int main(void)
     overlay(a.name, &a, &o, ct_ovl);
     EXPECT((mrs[0x1E] & 0xE0) == 0xE0 && (mrs[0x1F] & 0x14) == 0x14 && (mrs[0x2B] & 0xF8) == 0xA8 &&
            (mrs[0x31] & 0xF8) == 0xA8, "C&T: reserved overlay bits changed");
+
+    /* The same engine on VLB, with a BIOS-provided 1 MiB framebuffer. */
+    memset(&a, 0, sizeof a);
+    memset(&o, 0, sizeof o);
+    xrs[0] = 0x2C; xrs[1] = 0x10; xrs[2] = 0xE4; xrs[3] = 0;
+    xrs[5] = 0x80; xrs[6] = 0x04;
+    xrs[8] = 0; xrs[0x0A] = 0x02; xr_index = 0x42;
+    u32 before = map_count;
+    EXPECT(!ct_vlb_probe(0x04800000u, &a, &o), "C&T VLB: wrong VRAM size accepted");
+    vram_bytes = 1u << 20;
+    EXPECT(!ct_vlb_probe(0x04000000u, &a, &o), "C&T VLB: wrong aperture accepted");
+    xrs[8] = 1;
+    EXPECT(!ct_vlb_probe(0x04800000u, &a, &o), "C&T VLB: PCI accepted");
+    xrs[8] = 0; xrs[0x0A] = 0;
+    EXPECT(!ct_vlb_probe(0x04800000u, &a, &o), "C&T VLB: banked mode accepted");
+    xrs[0x0A] = 0x02; xrs[2] = 0xFF;
+    EXPECT(!ct_vlb_probe(0x04800000u, &a, &o), "C&T VLB: unknown ID accepted");
+    EXPECT(map_count == before && xr_index == 0x42, "C&T VLB: rejected probe mapped MMIO or changed index");
+    xrs[2] = 0xE4;
+    if (ct_vlb_probe(0x04800000u, &a, &o)) {
+        EXPECT(last_phys == 0x04C00000u && xr_index == 0x42, "C&T VLB: MMIO address or index");
+        EXPECT(a.vram_size == (1u << 20) && !o.cur_load && !o.ovl_set,
+               "C&T VLB: must expose only BitBLT");
+        u32 saved_seed = seed;
+        run(a.name, &o, &a, ct_run);
+        seed = saved_seed;
+    } else {
+        EXPECT(0, "C&T VLB: matching chip rejected");
+    }
+    vram_bytes = VRAM;
+
+    /* The legacy Cirrus path must verify ID, bus, and linear decode
+     * before unlocking/resetting the blitter permanently. */
+    memset(&a, 0, sizeof a);
+    memset(&o, 0, sizeof o);
+    vram_bytes = 1u << 20;
+    crs[0x27] = 0x3A; srs[0x22] = 1; srs[0x07] = 0x41;
+    cr_index = 0x18; sr_index = 0x02; srs[0x06] = 0x0F; grs[0x31] = 0x80;
+    EXPECT(!cirrus_vlb_probe(0x02400000u, &a, &o), "Cirrus VLB: PCI accepted");
+    srs[0x22] = 0;
+    EXPECT(!cirrus_vlb_probe(0x02500000u, &a, &o), "Cirrus VLB: wrong aperture accepted");
+    srs[0x07] = 1;
+    EXPECT(!cirrus_vlb_probe(0x02000000u, &a, &o), "Cirrus VLB: banked mode accepted");
+    srs[0x07] = 0x41; crs[0x27] = 0xFF;
+    EXPECT(!cirrus_vlb_probe(0x02400000u, &a, &o), "Cirrus VLB: unknown ID accepted");
+    EXPECT(cr_index == 0x18 && sr_index == 0x02 && srs[0x06] == 0x0F && grs[0x31] == 0x80,
+           "Cirrus VLB: rejected probe changed state");
+    crs[0x27] = 0x3A;
+    EXPECT(cirrus_vlb_probe(0x02400000u, &a, &o) && o.copy && !o.fill && !o.cur_load &&
+           !o.set_start && a.vram_size == (1u << 20) && vram_bytes == (1u << 20),
+           "Cirrus VLB: copy-only driver did not bind");
+    struct pci_dev cl = { .vendor = 0x1013, .device = 0x0038 };
+    memset(&a, 0, sizeof a);
+    memset(&o, 0, sizeof o);
+    EXPECT(cirrus_probe(&cl, &a, &o) && o.copy && o.fill && o.cur_load && o.set_start,
+           "Cirrus PCI: full driver did not bind");
+    vram_bytes = VRAM;
 
     /* the NM2200 of the VAIO PCG-C1X */
     struct pci_dev n = { .vendor = 0x10C8, .device = 0x0005, .bar = { 0xE0000000u, 0xE1000000u } };

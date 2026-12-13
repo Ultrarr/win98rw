@@ -98,6 +98,7 @@ static int fits(DWORD off, DWORD pitch, int wbytes, int h)
     return end <= acc.vram_size;
 }
 
+static int vlb_active, pci_video;
 static int tested;                  /* selftest done */
 static void selftest(void);
 
@@ -111,7 +112,7 @@ static BOOL WINAPI a_fill(DWORD off, DWORD pitch, int bypp, int w, int h, DWORD 
     if (bypp < 1 || bypp > 4 || !(acc.fill_bpp & (1u << bypp)) || !fits(off, pitch, w * bypp, h))
         return FALSE;
     lock();
-    BOOL ok = ops.fill(off, pitch, bypp, w, h, color);
+    BOOL ok = accel_on && (acc.fill_bpp & (1u << bypp)) && ops.fill(off, pitch, bypp, w, h, color);
     if (ok)
         pending = 1;
     unlock();
@@ -131,7 +132,8 @@ static BOOL WINAPI a_copy(DWORD doff, DWORD dpitch, DWORD soff, DWORD spitch, in
         !fits(soff, spitch, w * bypp, h))
         return FALSE;
     lock();
-    BOOL ok = ops.copy(doff, dpitch, soff, spitch, bypp, w, h, flags, key);
+    can = (flags & W98RW_ACCEL_SRCKEY) ? acc.srckey_bpp : acc.copy_bpp;
+    BOOL ok = accel_on && (can & (1u << bypp)) && ops.copy(doff, dpitch, soff, spitch, bypp, w, h, flags, key);
     if (ok)
         pending = 1;
     unlock();
@@ -207,12 +209,13 @@ static void hung(void)
  * has put surfaces anywhere. */
 static void selftest(void)
 {
-    if (tested || !screen.is_screen || screen.bits < acc.vram || screen.bits >= acc.vram + acc.vram_size)
+    if (tested || !accel_on || (!vlb_active && (!screen.is_screen || screen.bits < acc.vram ||
+                                             screen.bits >= acc.vram + acc.vram_size)))
         return;
     tested = 1;
     if (acc.vram_size < 65536)
         return;
-    DWORD t = (acc.vram_size - 4096) & ~1023u;
+    DWORD t = vlb_active ? acc.vram_size : (acc.vram_size - 4096) & ~1023u;
     u16 *p = (u16 *)(acc.vram + t);
     for (int i = 0; i < 1024; i++)
         p[i] = 0x1111;
@@ -242,6 +245,61 @@ static void selftest(void)
     }
 }
 
+static void publish(u32 phys)
+{
+    acc.fill = a_fill;
+    acc.copy = a_copy;
+    acc.busy = a_busy;
+    acc.sync = a_sync;
+    char v[8];
+    if (ops.ovl_set && acc.ovl_nfourcc && acc.ovl_max_w &&
+        !(GetEnvironmentVariableA("W98RW_OVERLAY", v, sizeof v) && v[0] == '0'))
+        acc.overlay = a_overlay;
+    accel_on = 1;
+    dbgout("gdi: accelerator %s (%04x:%04x), %u KiB at %x\n", acc.name, acc.vendor, acc.device,
+           acc.vram_size >> 10, phys);
+}
+
+/* VLB decode is programmed by the firmware and can change with modes.
+ * Leave cached DirectDraw callbacks in place but make them reject work. */
+void accel_vlb_leave(void)
+{
+    if (!vlb_active)
+        return;
+    accel_sync();
+    lock();
+    accel_on = vlb_active = tested = 0;
+    acc.fill_bpp = acc.copy_bpp = acc.srckey_bpp = 0;
+    unlock();
+}
+
+/* Called only after a successful linear mode set. Do not probe a second
+ * adapter when PCI already owns VGA, nor reprogram an unreported aperture. */
+void accel_vlb_mode(const struct w98rw_mode *m, u8 *fb)
+{
+    char opt[16];
+    if (pci_video || accel_on || drv_on || GetEnvironmentVariableA("W98RW_DISPLAY", opt, sizeof opt) ||
+        (GetEnvironmentVariableA("W98RW_ACCEL", opt, sizeof opt) && opt[0] == '0') ||
+        (GetEnvironmentVariableA("W98RW_ACCEL_VLB", opt, sizeof opt) && opt[0] == '0') ||
+        (m->flags & (W98RW_MODE_13H | W98RW_MODE_X | W98RW_MODE_NOVGA)) || !fb ||
+        (u64)m->pitch * m->h > (1u << 20) - 4096)
+        return;
+    struct w98rw_accel a = { 0 };
+    struct accel_ops o = { 0 };
+    if (!ct_vlb_probe(m->phys, &a, &o) && !cirrus_vlb_probe(m->phys, &a, &o))
+        return;
+    lock();
+    acc = a;
+    ops = o;
+    acc.size = sizeof acc;
+    acc.vram = fb;
+    acc.vram_size -= 4096;          /* offscreen self-test scratch, never a DD surface */
+    vlb_active = 1;
+    publish(m->phys);
+    selftest();
+    unlock();
+}
+
 static void probe(void)
 {
     if (probed)
@@ -255,6 +313,7 @@ static void probe(void)
     struct pci_dev p;
     if (!pci_display(&p))
         return;
+    pci_video = 1;
     memset(&acc, 0, sizeof acc);
     acc.size = sizeof acc;
     acc.vendor = p.vendor;
@@ -286,16 +345,7 @@ static void probe(void)
             vbe_set_vram_bytes(ops.cur_off);
         dbgout("gdi: hardware cursor at %u KiB\n", ops.cur_off >> 10);
     }
-    acc.fill = a_fill;
-    acc.copy = a_copy;
-    acc.busy = a_busy;
-    acc.sync = a_sync;
-    if (ops.ovl_set && acc.ovl_nfourcc && acc.ovl_max_w &&
-        !(GetEnvironmentVariableA("W98RW_OVERLAY", v, sizeof v) && v[0] == '0'))
-        acc.overlay = a_overlay;
-    accel_on = 1;
-    dbgout("gdi: accelerator %s (%04x:%04x), %u KiB at %x\n", acc.name, p.vendor, p.device,
-           acc.vram_size >> 10, m.phys);
+    publish(m.phys);
 }
 
 void accel_init(void)
@@ -320,6 +370,13 @@ EXPORT const struct w98rw_accel *WINAPI W98RW_DispAccel(void)
     selftest();
     unlock();
     return &acc;
+}
+
+u32 accel_vlb_vram(u8 *fb, u32 size)
+{
+    if (vlb_active && fb == acc.vram && size > acc.vram_size)
+        return acc.vram_size;
+    return size;
 }
 
 int accel_set_start(DWORD off)
@@ -389,6 +446,7 @@ EXPORT void WINAPI W98RW_GdiScreenAway(void)
     if (screen_away)
         return;
     accel_init();
+    accel_vlb_leave();
     if (accel_on && !drv_on) {
         accel_sync();
         if (ops.cur_load && cur_loaded && cur_show) {

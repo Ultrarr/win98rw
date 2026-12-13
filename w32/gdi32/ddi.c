@@ -289,6 +289,7 @@ EXPORT BOOL WINAPI W98RW_DispInfo(struct w98rw_disp *d)
         if (screen.is_screen && vbe_map(&vbe_modes[i]) == screen.bits &&
             vbe_modes[i].w == screen.w && vbe_modes[i].h == screen.h && vbe_modes[i].bpp == screen.bpp)
             d->vram_size = vram_of(&vbe_modes[i]);
+    d->vram_size = accel_vlb_vram(d->fb, d->vram_size);
     return TRUE;
 }
 
@@ -354,6 +355,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         dd_owned = 1;
         cursor_update();            /* the chip's cursor goes */
     }
+    accel_vlb_leave();
     struct rm r = { 0 };
     if (k->flags & W98RW_MODE_X) {
         if (!mx_shadow || mx_w * mx_h != k->w * k->h) {
@@ -380,13 +382,14 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         }
     }
     dac_vga = !(k->flags & W98RW_MODE_NOVGA);
+    accel_vlb_mode(k, fb);
 mode_is_set:
     cur_mode = k;
     memset(&cur, 0, sizeof cur);
     cur.w = k->w; cur.h = k->h; cur.bpp = k->bpp; cur.pitch = (int)k->pitch;
     cur.rmask = k->rmask; cur.gmask = k->gmask; cur.bmask = k->bmask;
     cur.fb = fb;
-    cur.vram_size = vram_of(k);
+    cur.vram_size = accel_vlb_vram(fb, vram_of(k));
     cur.flags = W98RW_DISP_DD;
     if (dd_follow)
         cur.flags |= W98RW_DISP_GDI;
@@ -420,6 +423,7 @@ EXPORT BOOL WINAPI W98RW_GdiDeath(BOOL dead)
             screen.bits = shadow;
         } else
             desk_bits = screen.bits;
+        accel_vlb_leave();
         dd_owned = 1;
         cur_mode = NULL;
         cursor_update();
