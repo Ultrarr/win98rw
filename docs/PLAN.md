@@ -658,8 +658,11 @@ Left:
 
 ## Known problems
 
-- A rare VMTEST hang on the Pentium III profile (about 1 in 50–100
-  boots): the VM spins in SeaBIOS's stack switch (F000:D3D2, IF=0).
+- A rare VMTEST hang on the Pentium III profile (historically about
+  1 in 50–100 boots) left the VM in SeaBIOS's stack switch (F000:D3D2,
+  IF=0). On 2026-12-14 VMTEST alone passed on 120 fresh QEMU boots
+  with the #285 kernel built for Pentium MMX with Clang, emulating a
+  Pentium III with 64 MiB. Recheck with the full CI boot sequence.
 - The first megabyte is the DOS VM's. A Win32 program's data selector
   (DS, ES, SS, made by W32RUN) is expand-down and refuses offsets 0-3FFh,
   as Windows 98's stops programs below 4 MiB: a write through a null
@@ -671,10 +674,13 @@ Left:
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window.
-- The shared heap's block list was found looping once (Wine's Direct3D 9
-  state block test while #239 was in work). `HeapAlloc` now notices it,
-  logs `heap ... is damaged` and fails the call; what damaged the heap
-  is not found.
+- The shared heap's block list looped during Wine's Direct3D 9 state
+  block test while #239 was in work. #252 fixed several COM lifetime
+  bugs. Five consecutive runs of that test in isolation with the
+  [heap checker](TESTING.md#heap-damage) showed no heap damage
+  (14,463 checks and 89 known failures per run). The original sequence
+  of tests remains relevant. W32TEST now checks heap ownership and
+  block reuse independently.
 - QEMU's own limits, met in several DOS games (not ours, the same in
   plain FreeDOS there): its Sound Blaster 16's digital output is not
   found by some sound drivers, and a CD image has one data track, so
