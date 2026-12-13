@@ -786,6 +786,12 @@ void __stdcall start(void)
     } else {
         WAVEOUTCAPSA wc;
         CHECK(10, waveOutGetDevCapsA(0, &wc, sizeof wc) == 0 && (wc.dwFormats & WAVE_FORMAT_4S16), "waveOutGetDevCaps");
+        /* A rejected PCI or ISA probe must release its shared DLL. */
+        if (GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_LoadDriver")) {
+            unsigned chips = !!GetModuleHandleA("RWAC97.DLL") + !!GetModuleHandleA("RWWSS.DLL") +
+                             !!GetModuleHandleA("RWSB.DLL");
+            CHECK(11, chips <= 1, "unused wave driver still loaded");
+        }
         say("SNDTEST: device ");
         say(wc.szPname);
         say("\r\n");

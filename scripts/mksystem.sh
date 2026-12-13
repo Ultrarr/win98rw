@@ -11,6 +11,7 @@
 #                   shell, file manager, control panel, MS-DOS Prompt,
 #                   registry editor, fonts, SYSTEM.INI and the registry
 #     C:\WINDOWS\SYSTEM\  DirectX (as on Windows 98) and installed drivers
+#     C:\WINDOWS\DRIVERS\  optional win98rw display and sound modules
 #     C:\TESTS\     the test programs that are useful on a laptop
 #     C:\VCREDIST\  only with VCREDIST=1: Microsoft's Visual C++ runtime
 #                   installers, unchanged (scripts/vcredist.sh,
@@ -135,6 +136,26 @@ printf '%s\r\n' '@ECHO OFF' 'PATH C:\WINDOWS;C:\TESTS;C:\' ':DESKTOP' 'C:\WINDOW
     'REN C:\WINDOWS\DOSMODE.BAT DOSMODE_.BAT' 'CALL C:\WINDOWS\DOSMODE_.BAT' 'GOTO DESKTOP' ':END' > "$tmp/AUTOEXEC.BAT"
 mcopy -i "$c" "$tmp/FDCONFIG.SYS" "$tmp/AUTOEXEC.BAT" ::/
 mmd -i "$c" ::/WINDOWS ::/TESTS
+if [[ ${MODULES:-standard} != minimal ]]; then
+    mods="$tmp/DRIVERS"
+    if [[ ${MODULES:-standard} == standard ]]; then
+        cp -r "$b/drivers" "$mods"
+    else
+        read -ra names <<< "$MODULES"
+        for name in "${names[@]}"; do
+            [[ $name =~ ^RW[A-Z0-9]{1,6}$ ]] || { echo "Invalid module: $name" >&2; exit 1; }
+            found=0
+            for sub in DISPLAY SOUND; do
+                [[ -f "$b/drivers/$sub/$name.DLL" ]] || continue
+                mkdir -p "$mods/$sub"
+                cp "$b/drivers/$sub/$name.DLL" "$mods/$sub/"
+                found=1
+            done
+            (( found )) || { echo "Unknown module: $name" >&2; exit 1; }
+        done
+    fi
+    mcopy -s -i "$c" "$mods" ::/WINDOWS/
+fi
 mcopy -i "$c" "${sys[@]/#/$b/}" "$root/apps/fm/FM.INI" "$win/SYSTEM.INI" "$win/WIN.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" ::/WINDOWS/
 [[ -d "$win/INF" ]] && mcopy -s -i "$c" "$win/INF" ::/WINDOWS/
 [[ -d "$win/SYSTEM" ]] && mcopy -s -i "$c" "$win/SYSTEM" ::/WINDOWS/

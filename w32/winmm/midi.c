@@ -7,7 +7,8 @@
  * one device, if it has one: the chips are the driver's.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
-
+#include "../lib/drvmod.h"
+#include "../drivers/audio.h"
 
 #define MOUT_MAGIC 0x54554F4Du          /* "MOUT" */
 static struct mout {
@@ -21,6 +22,8 @@ enum { K_FM = 1, K_MPU, K_SPK, K_WDM, K_N16 };   /* K_N16 + i: native device i (
 #define NMO 8
 static u8 kinds[8], ndev, listed;
 static int n16(int k) { return k >= K_N16 ? k - K_N16 : -1; }
+
+static const struct midi_driver *fm, *uart, *speaker;
 
 static void list_devices(void)
 {
@@ -39,14 +42,18 @@ static void list_devices(void)
     }
     char e[8];
     int mpu_first = env_get("W98RW_MIDI", e, sizeof e) && (e[0] | 0x20) == 'm';
-    int f = fm_probe(), m = mpu_probe();
-    if (mpu_first && m)
+    fm = load_driver("SOUND\\RWOPL.DLL", "W98RW_Midi1", &audio_services, NULL);
+    card_probe();                     /* BLASTER's P field for the UART */
+    uart = load_driver("SOUND\\RWMPU.DLL", "W98RW_Midi1", &audio_services, NULL);
+    if (!fm)
+        speaker = load_driver("SOUND\\RWSPK.DLL", "W98RW_Midi1", &audio_services, NULL);
+    if (mpu_first && uart)
         kinds[ndev++] = K_MPU;
-    if (f)
+    if (fm)
         kinds[ndev++] = K_FM;
-    if (!mpu_first && m)
+    if (!mpu_first && uart)
         kinds[ndev++] = K_MPU;
-    if (!f)
+    if (speaker)
         kinds[ndev++] = K_SPK;
 }
 
@@ -56,52 +63,6 @@ static int dev_kind(UINT id)            /* 0: no such device */
     if (id == MIDI_MAPPER || id == (UINT)-1)
         id = 0;
     return id < ndev ? kinds[id] : 0;
-}
-static u8 mpu_state;                    /* 0 not probed, 1 present, 2 absent */
-static u16 mpu;
-
-static int mpu_ready(void)              /* may write: DRR (bit 6) clear */
-{
-    for (u32 i = 0; i < 30000; i++) {
-        u8 s = inb((u16)(mpu + 1));
-        if (!(s & 0x80))
-            (void)inb(mpu);             /* drop incoming data, or the port stalls */
-        if (!(s & 0x40))
-            return 1;
-    }
-    return 0;
-}
-
-static int mpu_cmd(u8 c)
-{
-    if (!mpu_ready())
-        return 0;
-    outb((u16)(mpu + 1), c);
-    for (u32 i = 0; i < 30000; i++)
-        if (!(inb((u16)(mpu + 1)) & 0x80) && inb(mpu) == 0xFE)
-            return 1;
-    return 0;
-}
-
-int mpu_probe(void)
-{
-    if (mpu_state)
-        return mpu_state == 1;
-    mpu_state = 2;
-    card_probe();                         /* BLASTER's P field, or 330h */
-    mpu = card.mpu ? card.mpu : 0x330;
-    if (!mpu_cmd(0xFF) && !mpu_cmd(0xFF))   /* reset (a port in UART mode ignores the first) */
-        return 0;
-    mpu_cmd(0x3F);                      /* UART mode */
-    mpu_state = 1;
-    dbgout("winmm: MPU-401 at %x\n", mpu);
-    return 1;
-}
-
-static void put(u8 b)
-{
-    if (mpu_ready())
-        outb(mpu, b);
 }
 
 /* a midiOut handle, or a stream's (mstream.c): the device it plays on */
@@ -134,18 +95,18 @@ EXPORT MMRESULT WINAPI midiOutGetDevCapsA(UINT_PTR id, LPMIDIOUTCAPSA c, UINT n)
     MIDIOUTCAPSA m;
     memset(&m, 0, sizeof m);
     m.wMid = MM_CREATIVE;
-    m.wPid = k == K_FM ? (fm_opl3() ? MM_CREATIVE_FMSYNTH_STEREO : MM_CREATIVE_FMSYNTH_MONO) : MM_CREATIVE_MIDIOUT;
+    m.wPid = k == K_FM ? (fm->opl3() ? MM_CREATIVE_FMSYNTH_STEREO : MM_CREATIVE_FMSYNTH_MONO) : MM_CREATIVE_MIDIOUT;
     if (k == K_SPK) {
         m.wMid = MM_MICROSOFT;
         m.wPid = MM_MSFT_GENERIC_MIDISYNTH;
     }
     m.vDriverVersion = 0x0400;
-    strncpy_(m.szPname, map ? "MIDI Mapper" : k == K_FM ? (fm_opl3() ? "OPL3 FM Synth" : "OPL2 FM Synth") :
+    strncpy_(m.szPname, map ? "MIDI Mapper" : k == K_FM ? (fm->opl3() ? "OPL3 FM Synth" : "OPL2 FM Synth") :
                         k == K_SPK ? "PC Speaker MIDI" : "MPU-401", sizeof m.szPname);
     m.wTechnology = map ? MOD_MAPPER : k == K_FM ? MOD_FMSYNTH : k == K_SPK ? MOD_SQSYNTH : MOD_MIDIPORT;
     if (k == K_FM) {
-        m.wVoices = m.wNotes = (WORD)fm_voices();
-        m.dwSupport = MIDICAPS_VOLUME | (fm_opl3() ? MIDICAPS_LRVOLUME : 0);
+        m.wVoices = m.wNotes = (WORD)fm->voices();
+        m.dwSupport = MIDICAPS_VOLUME | (fm->opl3() ? MIDICAPS_LRVOLUME : 0);
     }
     if (k == K_SPK)
         m.wVoices = m.wNotes = 1;
@@ -221,9 +182,9 @@ EXPORT MMRESULT WINAPI midiOutOpen(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_P
     m->inst = inst;
     m->running = 0;
     if (k == K_FM)
-        fm_reset();
+        fm->reset();
     if (k == K_SPK)
-        spk_all_off();
+        speaker->all_off();
     *ph = (HMIDIOUT)m;
     notify(flags, cb, inst, (HANDLE)m, MOM_OPEN, 0, 0);
     return MMSYSERR_NOERROR;
@@ -238,11 +199,11 @@ EXPORT MMRESULT WINAPI midiOutClose(HMIDIOUT h)
         return MMSYSERR_INVALHANDLE;
     m->magic = 0;
     if (m->kind == K_FM) {
-        fm_all_off();
+        fm->all_off();
         arb_give();
     }
     if (m->kind == K_SPK)
-        spk_all_off();
+        speaker->all_off();
     if (m->kind == K_WDM)
         wdm_midi_close();
     if (n16(m->kind) >= 0)
@@ -261,9 +222,9 @@ void midi_process_end(DWORD pid)
             if (mo[i].kind == K_WDM)
                 wdm_midi_close();
             if (mo[i].kind == K_FM)
-                fm_all_off();
+                fm->all_off();
             if (mo[i].kind == K_SPK)
-                spk_all_off();
+                speaker->all_off();
         }
 }
 
@@ -295,7 +256,7 @@ EXPORT MMRESULT WINAPI midiOutShortMsg(HMIDIOUT h, DWORD msg)
         n = msg_len(m->running) - 1;
     }
     if (m->kind == K_FM || m->kind == K_SPK) {
-        void (*f)(u8, u8, u8) = m->kind == K_FM ? fm_msg : spk_note;
+        void (*f)(u8, u8, u8) = m->kind == K_FM ? fm->msg : speaker->msg;
         if (b[0] & 0x80)
             f(b[0], b[1], b[2]);
         else
@@ -313,7 +274,7 @@ EXPORT MMRESULT WINAPI midiOutShortMsg(HMIDIOUT h, DWORD msg)
         return MMSYSERR_NOERROR;
     }
     for (; i < n; i++)
-        put(b[i]);
+        uart->put(b[i]);
     return MMSYSERR_NOERROR;
 }
 
@@ -347,7 +308,7 @@ void midi_long(HMIDIOUT h, const u8 *d, u32 n)
     if (!m)
         return;
     if (m->kind == K_SPK) {
-        spk_all_off();
+        speaker->all_off();
     } else if (n16(m->kind) >= 0) {
         n16_midi_long(n16(m->kind), d, n);
     } else if (m->kind == K_WDM) {
@@ -355,10 +316,10 @@ void midi_long(HMIDIOUT h, const u8 *d, u32 n)
     } else if (m->kind == K_FM) {
         static const u8 gm_on[6] = { 0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7 };
         if (n >= 6 && !memcmp(d, gm_on, 5))
-            fm_reset();
+            fm->reset();
     } else {
         for (u32 i = 0; i < n; i++)
-            put(d[i]);
+            uart->put(d[i]);
     }
     m->running = 0;
 }
@@ -388,7 +349,7 @@ static MMRESULT midiOutReset_now(HMIDIOUT h)
     if (!m)
         return MMSYSERR_INVALHANDLE;
     if (m->kind == K_SPK)
-        spk_all_off();
+        speaker->all_off();
     if (n16(m->kind) >= 0) {
         n16_midi_reset(n16(m->kind));
         m->running = 0;
@@ -396,8 +357,8 @@ static MMRESULT midiOutReset_now(HMIDIOUT h)
     }
     for (u8 c = 0; c < 16 && m->kind != K_SPK; c++) {   /* all notes off, sustain off */
         if (m->kind == K_FM) {
-            fm_msg((u8)(0xB0 | c), 64, 0);
-            fm_msg((u8)(0xB0 | c), 123, 0);
+            fm->msg((u8)(0xB0 | c), 64, 0);
+            fm->msg((u8)(0xB0 | c), 123, 0);
             continue;
         }
         if (m->kind == K_WDM) {
@@ -405,8 +366,8 @@ static MMRESULT midiOutReset_now(HMIDIOUT h)
             wdm_midi_send(off, 6);
             continue;
         }
-        put((u8)(0xB0 | c)); put(123); put(0);
-        put((u8)(0xB0 | c)); put(64); put(0);
+        uart->put((u8)(0xB0 | c)); uart->put(123); uart->put(0);
+        uart->put((u8)(0xB0 | c)); uart->put(64); uart->put(0);
     }
     m->running = 0;
     return MMSYSERR_NOERROR;
@@ -444,7 +405,7 @@ EXPORT MMRESULT WINAPI midiOutGetVolume(HMIDIOUT h, LPDWORD v)
     }
     if (k != K_FM && !(k == K_WDM && wdm_midi_has_volume()))
         return MMSYSERR_NOTSUPPORTED;
-    *v = k == K_WDM ? wdm_midi_get_volume() : fm_get_volume();
+    *v = k == K_WDM ? wdm_midi_get_volume() : fm->get_volume();
     return MMSYSERR_NOERROR;
 }
 
@@ -461,7 +422,7 @@ EXPORT MMRESULT WINAPI midiOutSetVolume(HMIDIOUT h, DWORD v)
     }
     if (k != K_FM)
         return MMSYSERR_NOTSUPPORTED;
-    fm_set_volume(fm_opl3() ? v : (v & 0xFFFF) | v << 16);
+    fm->set_volume(fm->opl3() ? v : (v & 0xFFFF) | v << 16);
     return MMSYSERR_NOERROR;
 }
 EXPORT MMRESULT WINAPI midiOutCachePatches(HMIDIOUT h, UINT b, LPWORD p, UINT f) { return MMSYSERR_NOTSUPPORTED; }

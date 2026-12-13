@@ -10,8 +10,18 @@
  * its own; between two halves its position register says where it is.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/drvmod.h"
+#include "../drivers/audio.h"
 
 struct card card;
+
+const struct audio_host audio_services = {
+    &card, &rec, dbgout, env_get, delay_ms, irq_take, irq_give, irq_count,
+    dma_program, dma_program_in, dma_off, dma_off_in, dma_mask, dma_unmask,
+    pci_read, pci_write, pci_find, vol_from, card_mixer_apply, card_ring_ready,
+    card_table, arb_ports, arb_take, arb_give, parse_isa_sound, vendor,
+    memset, memmove, snprintf_, strncpy_, strlen
+};
 
 /* The ring: 64 KiB, about 0.37 s of 44.1 kHz 16-bit stereo and more at
  * lower rates, so a program (or the whole system, while the kernel reads
@@ -25,7 +35,14 @@ static u32 ring_cap;                    /* RING or RING_SMALL, as allocated */
 /* A WDM driver's filter first (the chip is the driver's then), AC'97 next (PCI, found for sure), then WSS (16-bit where an OPL3-SA or
  * a CS4231 also has SB Pro emulation), then the Sound Blaster family; the
  * PC speaker when nothing else answers. */
-static const struct drv *const drivers[] = { &wdm_drv, &drv16_drv, &ac97_drv, &wss_drv, &sb_drv, &spk_drv };
+static const struct {
+    const char *id, *file;
+    const struct drv *native;
+} drivers[] = {
+    { "wdm", NULL, &wdm_drv }, { "native", NULL, &drv16_drv },
+    { "ac97", "SOUND\\RWAC97.DLL", NULL }, { "wss", "SOUND\\RWWSS.DLL", NULL },
+    { "sb", "SOUND\\RWSB.DLL", NULL }, { "spk", "SOUND\\RWSPK.DLL", NULL }
+};
 
 /* ------------------------------------------------------------- helpers */
 
@@ -242,22 +259,28 @@ int card_probe(void)
     if (!stricmp_(want, "auto"))
         want[0] = 0;
     for (u32 i = 0; i < sizeof drivers / sizeof drivers[0]; i++) {
-        const struct drv *d = drivers[i];
-        if (want[0] && stricmp_(want, d->id))
+        if (want[0] && stricmp_(want, drivers[i].id))
             continue;
-        if (d->probe()) {
-            card.drv = d;
-            card.present = 1;
-            dbgout("winmm: %s (%s)\n", card.name, d->id);
-            if (d == &sb_drv) {
-                arb_ports(card.base, 16);
-                if (card.mpu)
-                    arb_ports(card.mpu, 2);
-            } else if (d == &wss_drv) {
-                arb_ports(card.base, 8);
-            }
-            break;
+        const struct drv *d = drivers[i].native;
+        if (d) {
+            if (!d->probe())
+                continue;
+        } else {
+            d = load_driver(drivers[i].file, "W98RW_Wave1", &audio_services, NULL);
+            if (!d)
+                continue;
         }
+        card.drv = d;
+        card.present = 1;
+        dbgout("winmm: %s (%s)\n", card.name, d->id);
+        if (!stricmp_(d->id, "sb")) {
+            arb_ports(card.base, 16);
+            if (card.mpu)
+                arb_ports(card.mpu, 2);
+        } else if (!stricmp_(d->id, "wss")) {
+            arb_ports(card.base, 8);
+        }
+        break;
     }
     arb_give();
     return card.present;
