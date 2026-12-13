@@ -37,6 +37,44 @@ static void fail(int n, const char *what)
     ExitProcess((UINT)n);
 }
 
+/* A pointer alone does not identify a live block of the supplied heap.
+ * Keep both heaps alive across the checks and force a second arena. */
+static void heap_test(void)
+{
+    HANDLE h = HeapCreate(0, 0, 0), other = GetProcessHeap();
+    if (!h || !HeapValidate(h, 0, NULL))
+        fail(111, "validate empty heap");
+    char *a = HeapAlloc(h, 0, 48), *b = HeapAlloc(h, 0, 100000);
+    char *large = HeapAlloc(h, 0, 0x100000);
+    if (!a || !b || !large || !HeapValidate(h, 0, a) || !HeapValidate(h, 0, large) ||
+        !HeapValidate(h, 0, NULL))
+        fail(112, "validate live blocks across arenas");
+    a[0] = 42;
+    if (HeapValidate(other, 0, a) || HeapValidate(h, 0, a + 16) ||
+        HeapSize(other, 0, a) != (SIZE_T)-1 || HeapFree(other, 0, a) ||
+        HeapReAlloc(other, 0, a, 32) || HeapSize(h, 0, a) != 48 || a[0] != 42)
+        fail(113, "heap ownership");
+    if (!HeapFree(h, 0, b) || HeapValidate(h, 0, b) || HeapFree(h, 0, b) ||
+        HeapReAlloc(h, 0, b, 16) || HeapSize(h, 0, b) != (SIZE_T)-1)
+        fail(114, "freed heap block");
+    if (!HeapFree(h, 0, a) || !HeapFree(h, 0, large) || !HeapValidate(h, 0, NULL) ||
+        HeapValidate(h, 0, b))
+        fail(115, "heap after coalescing");
+    a = HeapAlloc(h, HEAP_ZERO_MEMORY, 200000);
+    if (!a || a[199999] || !HeapValidate(h, 0, a) || !HeapFree(h, 0, a) ||
+        !HeapValidate(h, 0, NULL) || !HeapDestroy(h))
+        fail(116, "reuse and destroy validated heap");
+
+    HANDLE (WINAPI *shared)(void) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_SharedHeap");
+    if (shared) {
+        h = shared();
+        a = HeapAlloc(h, 0, 32);
+        if (!a || !HeapValidate(h, 0, a) || HeapValidate(other, 0, a) ||
+            HeapFree(other, 0, a) || !HeapFree(h, 0, a) || !HeapValidate(h, 0, NULL))
+            fail(117, "shared heap integrity");
+    }
+}
+
 /* ------------------------------------------------------------ threads */
 
 static DWORD tls_slot;
@@ -1147,6 +1185,7 @@ void __stdcall start(void)
         fail(3, "HeapReAlloc");
     HeapFree(ph, 0, a);
     HeapFree(ph, 0, b);
+    heap_test();
 
     /* VirtualAlloc: reserve, then commit inside */
     char *v = VirtualAlloc(NULL, 0x100000, MEM_RESERVE, PAGE_READWRITE);

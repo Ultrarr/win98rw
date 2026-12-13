@@ -687,6 +687,15 @@ the gap shows.
 
 ### Heap damage
 
+W32TEST 111–117 exercises empty heaps, partially committed arenas,
+allocations in multiple arenas, a different heap's handle, a freed
+block, coalescing and the shared heap. `HeapValidate(h, 0, NULL)` walks
+the blocks in arena order and checks their sizes, links and the hint
+used by first-fit allocation. With a pointer it also checks that the
+address starts a live block in that heap. The normal build can check
+the layout this way. Finding writes into a freed block's body needs the
+diagnostic build below.
+
 System DLLs (DirectDraw, Direct3D, DirectSound, USER32, GDI32) keep their
 objects on KERNEL32's shared heap, as Windows 98 does. A program that
 still uses an object a DLL has already freed (a reference count that is

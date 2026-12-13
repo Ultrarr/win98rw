@@ -175,6 +175,9 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
  * are always committed. A free block's `used` is BLK_FREE plus how many
  * bytes at the start of its body are committed. */
 struct blk { u32 size; u32 used; struct blk *next, *prev; };  /* size without header */
+/* One header per reservation, independent of the block links. Keep the
+ * committed prefix so a heap walk never has to probe reserved pages. */
+struct arena { u32 handle, size, have; struct heap *owner; };
 struct heap {                       /* at the start of a page of its own */
     u32 magic, flags;
     struct blk *first;
@@ -184,9 +187,10 @@ struct heap {                       /* at the start of a page of its own */
      * again on every allocation. */
     struct blk *ff;
     u32 handle;                     /* of this page */
-    u32 narenas, arenas[];          /* the arenas' handles, for HeapDestroy */
+    u32 narenas;
+    struct arena *arenas[];
 };
-#define HEAP_ARENAS ((0x1000 - sizeof(struct heap)) / sizeof(u32))
+#define HEAP_ARENAS ((0x1000 - sizeof(struct heap)) / sizeof(struct arena *))
 #define HEAP_MAGIC 0x50414548u
 #define ARENA (1u << 20)
 #define BLK_FREE 0x80000000u
@@ -205,7 +209,8 @@ static u32 heap_mem(u32 flags, u32 len, u32 *h, int reserve)
 
 static struct blk *arena_new(struct heap *hp, u32 need)
 {
-    u32 len = need + sizeof(struct blk) * 2 > ARENA ? (need + sizeof(struct blk) * 2 + 0xFFFF) & ~0xFFFFu : ARENA;
+    u32 required = sizeof(struct arena) + sizeof(struct blk) * 2 + need;
+    u32 len = required > ARENA ? (required + 0xFFFF) & ~0xFFFFu : ARENA;
     if (hp->narenas >= HEAP_ARENAS)
         return NULL;
     u32 h, a = heap_mem(hp->flags, len, &h, 1);
@@ -213,7 +218,7 @@ static struct blk *arena_new(struct heap *hp, u32 need)
         return NULL;
     /* committed at once: what the request that made the arena needs, so
      * that an arena no memory can back does not stay behind */
-    u32 have = (need + sizeof(struct blk) * 2 + 0xFFF) & ~0xFFFu;
+    u32 have = (required + 0xFFF) & ~0xFFFu;
     if (have < ARENA_FIRST)
         have = ARENA_FIRST;
     if (have > len || !k32_have_vendor())
@@ -222,10 +227,12 @@ static struct blk *arena_new(struct heap *hp, u32 need)
         dpmi_free(h);
         return NULL;
     }
-    hp->arenas[hp->narenas++] = h;
-    struct blk *b = (struct blk *)a;
-    b->size = len - sizeof *b;
-    b->used = BLK_FREE | (have - sizeof *b);
+    struct arena *ar = (struct arena *)a;
+    *ar = (struct arena){ h, len, have, hp };
+    hp->arenas[hp->narenas++] = ar;
+    struct blk *b = (struct blk *)(ar + 1);
+    b->size = len - sizeof *ar - sizeof *b;
+    b->used = BLK_FREE | (have - sizeof *ar - sizeof *b);
     b->prev = NULL;
     b->next = hp->first;          /* arenas are not merged with each other */
     if (hp->first)
@@ -233,6 +240,21 @@ static struct blk *arena_new(struct heap *hp, u32 need)
     hp->first = b;
     hp->ff = NULL;                /* a free block at the head */
     return b;
+}
+
+/* Look up the header by address before reading it. The list is newest
+ * arena first. A typical heap needs just one range check. */
+static struct arena *arena_of(const struct heap *hp, const struct blk *b)
+{
+    if (((u32)b & 15) || hp->narenas > HEAP_ARENAS)
+        return NULL;
+    for (u32 i = hp->narenas; i; i--) {
+        struct arena *a = hp->arenas[i - 1];
+        u32 off = (u32)b - (u32)a;
+        if (off >= sizeof *a && off < a->have && a->have - off >= sizeof *b)
+            return a->owner == hp ? a : NULL;
+    }
+    return NULL;
 }
 
 static struct heap *heap_of(HANDLE h)
@@ -275,7 +297,7 @@ EXPORT BOOL WINAPI HeapDestroy(HANDLE h)
     }
     hp->magic = 0;
     for (u32 i = 0; i < hp->narenas; i++)
-        dpmi_free(hp->arenas[i]);
+        dpmi_free(hp->arenas[i]->handle);
     dpmi_free(hp->handle);
     return TRUE;
 }
@@ -374,6 +396,10 @@ EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
     struct heap *hcp = heap_of(h);
     if (!hcp)
         return NULL;
+    if (n >= BLK_FREE - 20) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
     hc_check(hcp, (u32)__builtin_return_address(0));
     void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask);
     u8 *r = heap_alloc(hcp, flags, n + 20, n);
@@ -402,8 +428,7 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
     u32 steps = 0;
     for (int pass = 0; pass < 2; pass++) {
         int seen_free = 0;
-        /* a start that is no longer in the list (a block freed with
-         * another heap's handle merged it away): from the first */
+        /* If the search hint is stale, restart at the first block. */
         struct blk *st = hp->ff;
         if (st && (st->prev ? st->prev->next != st : hp->first != st))
             st = NULL;
@@ -429,6 +454,10 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
              * and the header of the rest */
             u32 have = blk_have(b), want = split ? need + sizeof *b : b->size;
             if (want > have) {
+                struct arena *a = arena_of(hp, b);
+                if (!a || (u32)(b + 1) + have != (u32)a + a->have ||
+                    b->size != a->size - a->have + have)
+                    continue;
                 u32 to = (want + ARENA_STEP - 1) & ~(ARENA_STEP - 1);
                 if (to > b->size)
                     to = b->size;
@@ -437,6 +466,7 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
                     if (!k32_commit((u32)(b + 1) + have, to - have, 1))
                         continue;       /* no memory: another block may have some */
                 }
+                a->have += to - have;
                 have = to;
             }
             if (split) {
@@ -471,10 +501,30 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
 /* a block we handed out: blocks are 16-byte aligned and linked to aligned
  * neighbours. Programs pass other pointers (Windows fails the call, it
  * does not fault), and a freed block is not freed twice. */
-static int heap_block(const struct blk *b)
+static int heap_block(const struct heap *hp, const struct blk *b)
 {
-    return !((u32)b & 15) && b->used && !blk_free(b) && !((u32)b->next & 15) && !((u32)b->prev & 15) &&
-           (!b->next || b->next->prev == b) && (!b->prev || b->prev->next == b);
+    const struct arena *a = arena_of(hp, b);
+    if (!a || !b->used || b->used > b->size || blk_free(b) || (b->size & 15))
+        return 0;
+    u32 off = (u32)b - (u32)a;
+    if (b->size > a->have - off - sizeof *b)
+        return 0;
+    /* Inside the arena neighbours are contiguous. Only at the two
+     * boundaries can a link point into a different reservation. */
+    u32 end = off + sizeof *b + b->size;
+    if (end < a->size) {
+        if (a->have - end < sizeof *b || (u32)b->next != (u32)a + end)
+            return 0;
+    } else if (b->next && !arena_of(hp, b->next))
+        return 0;
+    if (off > sizeof *a) {
+        u32 poff = (u32)b->prev - (u32)a;
+        if ((poff & 15) || poff < sizeof *a || poff > off - sizeof *b ||
+            b->prev->size != off - poff - sizeof *b)
+            return 0;
+    } else if (b == hp->first ? b->prev != NULL : !arena_of(hp, b->prev))
+        return 0;
+    return (!b->next || b->next->prev == b) && (!b->prev || b->prev->next == b);
 }
 
 EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
@@ -485,7 +535,7 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
     if (!heap_of(h))
         return FALSE;
     struct blk *b = blk_of(p);
-    if (!heap_block(b)) {
+    if (!heap_block(h, b)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
@@ -541,22 +591,22 @@ EXPORT BOOL WINAPI HeapFree(HANDLE h, DWORD flags, LPVOID p)
 
 EXPORT SIZE_T WINAPI HeapSize(HANDLE h, DWORD flags, LPCVOID p)
 {
-    (void)h; (void)flags;
+    (void)flags;
     struct blk *b = blk_of(p);
-    return b ? b->used : (SIZE_T)-1;
+    return b && heap_of(h) && heap_block(h, b) ? b->used : (SIZE_T)-1;
 }
 
 EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
 {
-    if (!p) {                       /* Windows does not allocate here */
+    struct blk *b = blk_of(p);
+    if (!b || !heap_of(h) || !heap_block(h, b)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return NULL;
     }
-    struct blk *b = blk_of(p);
     u32 old = b->used;
 #ifdef K32_HEAPCHECK
     hc_check(heap_of(h), (u32)__builtin_return_address(0));
-    if (n + 20 <= b->size) {
+    if (n < BLK_FREE - 20 && n + 20 <= b->size) {
         if ((flags & HEAP_ZERO_MEMORY) && n > old)
             memset((u8 *)p + old, 0, n - old);
         b->used = n ? n : 1;
@@ -584,7 +634,50 @@ EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
     return q;
 }
 
-EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p) { (void)f; (void)p; return heap_of(h) != NULL; }
+/* Derive every block address from the arena bounds and sizes. Check
+ * both links against that order without following a damaged link.
+ * A non-null pointer has to name the start of a live allocation. */
+EXPORT BOOL WINAPI HeapValidate(HANDLE h, DWORD f, LPCVOID p)
+{
+    (void)f;
+    struct heap *hp = heap_of(h);
+    if (!hp || hp->narenas > HEAP_ARENAS)
+        return FALSE;
+    const struct blk *prev = NULL;
+    int found = !p, hint = !hp->ff;
+    for (u32 i = hp->narenas; i; i--) {
+        const struct arena *a = hp->arenas[i - 1];
+        if (!a || a->owner != hp || a->have < ARENA_FIRST || a->have > a->size ||
+            a->size < ARENA || (a->size & 0xFFFF) || (u32)a + a->size < (u32)a)
+            return FALSE;
+        u32 off = sizeof *a;
+        while (off < a->size) {
+            if (off > a->have - sizeof(struct blk))
+                return FALSE;
+            const struct blk *b = (const struct blk *)((u32)a + off);
+            if ((prev ? prev->next : hp->first) != b || b->prev != prev)
+                return FALSE;
+            off += sizeof *b;
+            if (!b->size || (b->size & 15) || b->size > a->size - off)
+                return FALSE;
+            if (b == hp->ff)
+                hint = 1;
+            if (blk_free(b)) {
+                u32 have = a->have - off;
+                if (!hint || blk_have(b) != (have < b->size ? have : b->size))
+                    return FALSE;
+            } else {
+                if (!b->used || b->used > b->size || b->size > a->have - off)
+                    return FALSE;
+                if (p == b + 1)
+                    found = 1;
+            }
+            prev = b;
+            off += b->size;
+        }
+    }
+    return found && hint && !(prev ? prev->next : hp->first);
+}
 EXPORT SIZE_T WINAPI HeapCompact(HANDLE h, DWORD f) { (void)h; (void)f; return 0x100000; }
 
 EXPORT HGLOBAL WINAPI GlobalAlloc(UINT f, SIZE_T n) { return HeapAlloc(GetProcessHeap(), (f & GMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, n); }
