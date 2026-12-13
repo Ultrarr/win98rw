@@ -205,7 +205,7 @@ void klog_init(void)
 /* vm_irq0: what is new, every LOG_MS */
 void klog_timer(void)
 {
-    if (!on || vtd_ms() - last_ms < LOG_MS || rpos == con_ring_end() ||
+    if (!on || vtd_ms_seen() - last_ms < LOG_MS || rpos == con_ring_end() ||
         !kfs_vol_ours(vol) || bc_busy())
         return;
     write_now();

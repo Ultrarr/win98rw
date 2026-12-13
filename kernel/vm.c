@@ -728,10 +728,10 @@ static void vm_exit(struct regs *r);
 
 void vm_irq0(struct regs *r)
 {
+    u32 now = vtd_ms();             /* one PIT sample for this scheduling decision */
     if (vm_cur == dpmi_vm)
-        dpmi_preempt(r);            /* threads of the DPMI client */
+        dpmi_preempt(r, now);
     struct vm *v = vm_cur;
-    vtd_ms();                       /* keeps the system clock going */
     pcspk_timer();
     klog_timer();                   /* the log file (klog.c), every 2 s */
     kfs_timer();                    /* writes the disk cache out a second after a change */
@@ -765,7 +765,7 @@ void vm_irq0(struct regs *r)
      * extender's handler may write the EOI where we do not see it); a
      * missed tick that the VM never ended is given up after a BIOS tick's
      * time (our choice). */
-    if (v->tick_isr == 2 || (v->tick_isr && vtd_ms() - v->tick_at > 55))
+    if (v->tick_isr == 2 || (v->tick_isr && vtd_ms_seen() - v->tick_at > 55))
         v->tick_isr = 0;
     due = v->tick_pending != 0 && !v->tick_isr;
     if (due && v->tick_last && (deliverable(v) & ~1u))

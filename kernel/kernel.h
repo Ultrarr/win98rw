@@ -497,7 +497,7 @@ void dpmi_init(void);
 int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip);    /* see cpu.c */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
-void dpmi_preempt(struct regs *r);          /* timer: switch client threads */
+void dpmi_preempt(struct regs *r, u32 now);          /* timer: switch client threads */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
 int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client */

@@ -418,7 +418,7 @@ void bc_drop(u32 dev)
 }
 
 u32 bc_dirty_count(void) { return ndirty; }
-u32 bc_dirty_age(void) { return ndirty ? vtd_ms() - dirty_since : 0; }
+u32 bc_dirty_age(void) { return ndirty ? vtd_ms_seen() - dirty_since : 0; }
 
 /* the dirty entries in disk order (heapsort of their indexes) */
 static int before(u32 a, u32 b)
