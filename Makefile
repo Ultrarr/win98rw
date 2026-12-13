@@ -372,7 +372,7 @@ VIDEO_CHIPS := $(addprefix w32/gdi32/,cirrus.c ct.c mach64.c neomagic.c radeon.c
 GDISRC := $(filter-out $(VIDEO_CHIPS),$(wildcard w32/gdi32/*.c)) w32/lib/mini.c w32/lib/vendor.c
 $(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/gdi32/bank.h w32/lib/w98disp.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
 
 # W98TTF.DLL: the TrueType rasterizer GDI32 loads when there are TrueType
 # fonts (w32/w98ttf, docs/NLS.md): FreeType from scripts/freetype.sh
