@@ -72,6 +72,7 @@ for f in "${set_files[@]/#/$b/}" "$b/host/drvinst" "$b/IOSTEST.VXD" "$fd/boot.im
 done
 set="$tmp/set"
 mkdir -p "$set"
+cp -r "$b/drivers" "$set/DRIVERS"
 cp "${set_files[@]/#/$b/}" "$root/apps/fm/FM.INI" "$root/tests/drivers/TESTDRV.INF" "$root/tests/registry/REGTEST.REG" "$set/"
 printf 'win98rw hard disk test\r\n' > "$set/HDTEST.TXT"     # HDTEST reads it
 
@@ -305,6 +306,7 @@ PY
 # the configuration of the test set
 t="$tmp/bench"
 mkdir -p "$t/BENCH" "$t/WINDOWS/FONTS"
+cp -r "$b/drivers" "$t/DRIVERS"
 cp "$b/W98RW.COM" "$b/W98RW.SYS" "$b/W32RUN.COM" "$b/KERNEL32.DLL" "$b/USER32.DLL" \
     "$b/GDI32.DLL" "$b/ADVAPI32.DLL" "$b/MSVCRT.DLL" "$b/SHELL.EXE" \
     "$b/DOSPRMPT.DLL" "$b/FM.EXE" "$root/apps/fm/FM.INI" "$b/W32PROBE.EXE" \

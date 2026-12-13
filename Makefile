@@ -336,10 +336,43 @@ GUIFLAGS := -O2 $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 	-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib -shared \
 	-fno-asynchronous-unwind-tables -Wl,--kill-at -Wl,--disable-dynamicbase \
 	-Wl,--no-insert-timestamp -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -s
-GDISRC := $(wildcard w32/gdi32/*.c) w32/lib/mini.c w32/lib/vendor.c
+# One shared PE per device family. No process entry point, just the
+# versioned probe in w32/drivers. Keep small images compact on a 486.
+DEVICE_DLLS :=
+define device_module
+DEVICE_DLLS += $(B)/drivers/$1.DLL
+$(B)/drivers/$1.DLL: w32/drivers/$2.c w32/drivers/$2.h w32/drivers/$3 \
+        w32/gdi32/gdi.h w32/winmm/winmm.h w32/lib/mini.h w32/lib/portio.h \
+        w32/lib/vendor.h w32/lib/w98disp.h common/isasound.h
+	@mkdir -p $$(@D)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,$4 -Wl,-e,0 -Wl,--section-alignment,512 \
+		-DDRIVER_SOURCE='"$3"' $5 -o $$@ $$< -lkernel32 -lgcc
+endef
+
+$(eval $(call device_module,DISPLAY/RWCIRRUS,video,../gdi32/cirrus.c,0xBE000000,-DPCI_PROBE=cirrus_probe -DVLB_PROBE=cirrus_vlb_probe -DVLB_IDENTIFY=cirrus_vlb_identify))
+$(eval $(call device_module,DISPLAY/RWCHIPS,video,../gdi32/ct.c,0xBE010000,-DPCI_PROBE=ct_probe -DVLB_PROBE=ct_vlb_probe -DVLB_IDENTIFY=ct_vlb_identify))
+$(eval $(call device_module,DISPLAY/RWNEO,video,../gdi32/neomagic.c,0xBE020000,-DPCI_PROBE=neomagic_probe))
+$(eval $(call device_module,DISPLAY/RWMACH64,video,../gdi32/mach64.c,0xBE030000,-DPCI_PROBE=mach64_probe))
+$(eval $(call device_module,DISPLAY/RWRADEON,video,../gdi32/radeon.c,0xBE040000,-DPCI_PROBE=radeon_probe))
+$(eval $(call device_module,SOUND/RWSB,audio,../winmm/sb.c,0xBE050000,-DWAVE_DRIVER=sb_drv -D_WINMM_))
+$(eval $(call device_module,SOUND/RWWSS,audio,../winmm/wss.c,0xBE060000,-DWAVE_DRIVER=wss_drv -D_WINMM_))
+$(eval $(call device_module,SOUND/RWAC97,audio,../winmm/ac97.c,0xBE070000,-DWAVE_DRIVER=ac97_drv -D_WINMM_))
+$(eval $(call device_module,SOUND/RWSPK,audio,../winmm/spk.c,0xBE080000,-DWAVE_DRIVER=spk_drv -DMIDI_DRIVER=3 -D_WINMM_))
+$(eval $(call device_module,SOUND/RWOPL,audio,../winmm/fm.c,0xBE090000,-DMIDI_DRIVER=1 -D_WINMM_))
+$(eval $(call device_module,SOUND/RWMPU,audio,mpu.c,0xBE0A0000,-DMIDI_DRIVER=2 -D_WINMM_))
+
+images: $(DEVICE_DLLS)
+$(B)/GDI32.DLL: w32/drivers/video.h w32/lib/drvmod.h
+$(B)/WINMM.DLL: w32/drivers/audio.h w32/lib/drvmod.h common/isasound.h
+
+# The test disks always have all drivers. Only system.img is configurable.
+MODULES ?= standard
+
+VIDEO_CHIPS := $(addprefix w32/gdi32/,cirrus.c ct.c mach64.c neomagic.c radeon.c)
+GDISRC := $(filter-out $(VIDEO_CHIPS),$(wildcard w32/gdi32/*.c)) w32/lib/mini.c w32/lib/vendor.c
 $(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/gdi32/bank.h w32/lib/w98disp.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
 	@mkdir -p $(B)
-	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
 
 # W98TTF.DLL: the TrueType rasterizer GDI32 loads when there are TrueType
 # fonts (w32/w98ttf, docs/NLS.md): FreeType from scripts/freetype.sh
@@ -372,7 +405,8 @@ $(B)/USER32.DLL: $(USERSRC) $(B)/user32.res.o w32/user32/user.h w32/lib/mini.h w
 
 # WINMM.DLL: multimedia timers, waveOut on the Sound Blaster, mixer, MIDI
 # (w32/winmm), in the shared arena at 0BF600000h
-WINMMSRC := $(wildcard w32/winmm/*.c) w32/lib/mini.c w32/lib/vendor.c common/joy.c common/joymap.c common/isasound.c
+SOUND_CHIPS := $(addprefix w32/winmm/,ac97.c wss.c sb.c spk.c fm.c)
+WINMMSRC := $(filter-out $(SOUND_CHIPS),$(wildcard w32/winmm/*.c)) w32/lib/mini.c w32/lib/vendor.c common/joy.c common/joymap.c common/isasound.c
 $(B)/WINMM.DLL: $(WINMMSRC) w32/winmm/winmm.h w32/winmm/mcistr.h w32/lib/mini.h w32/lib/vendor.h common/joy.h common/isasound.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -D_WINMM_ -Wl,--image-base,0xBF600000 -Wl,-e,_DllMain@12 -o $@ $(WINMMSRC) -lkernel32 -lgcc
@@ -610,7 +644,7 @@ $(B)/W32TEST.EXE: tests/w32test.c
 
 $(B)/SNDTEST.EXE: tests/sndtest.c
 	@mkdir -p $(B)
-	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lwinmm -lkernel32 -lgcc
 
@@ -678,7 +712,7 @@ $(B)/HALTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h
 # ACCTEST.EXE: our chip drivers' 2D accelerator (w32/gdi32/accel.c)
 $(B)/ACCTEST.EXE: tests/acctest.c w32/lib/w98disp.h
 	@mkdir -p $(B)
-	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lgdi32 -luser32 -lkernel32 -lgcc
 # SWAPTEST.EXE: paging to the swap file (kernel/swap.c, docs/SWAP.md)
@@ -1218,7 +1252,7 @@ images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
 images: $(B)/USBTEST.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/GRPCONV.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/START.COM $(B)/WINXW.EXE $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL $(B)/LZ32.DLL $(B)/CTL3D32.DLL
 	B=$(B) bash scripts/mkimages.sh
-	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) bash scripts/mksystem.sh
+	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) MODULES="$(MODULES)" bash scripts/mksystem.sh
 
 # build/system.img, the system disk for a CF/SD card or a laptop's hard
 # disk (docs/TESTING.md); SYSTEM_MB=n sets its size in MiB (default 120)

@@ -16,6 +16,35 @@ for it.
 `make CPU=p2 bench` test and measure one build; the scripts take the same
 `CPU=` (and `B=` for another build folder, see `scripts/cpu.sh`).
 
+## Optional device modules
+
+The standard system image includes the following win98rw DLLs under
+`C:\WINDOWS\DRIVERS`. Test images with KERNEL32 at the root use
+`C:\DRIVERS`. Keep modules from the same CPU build and version together.
+
+| Directory | Modules and hardware |
+|---|---|
+| DISPLAY | RWCIRRUS (Cirrus Logic), RWCHIPS (C&T), RWNEO (NeoMagic), RWMACH64 (ATI Mach64), RWRADEON (ATI R100 family) |
+| SOUND | RWAC97 (AC'97), RWWSS (Windows Sound System), RWSB (Sound Blaster and compatibles), RWSPK (PC speaker), RWOPL (OPL2/3), RWMPU (MPU-401) |
+
+```sh
+make system                                  # MODULES=standard
+make system MODULES=minimal                   # omit all eleven
+make system MODULES="RWCIRRUS RWSB RWOPL"     # names without .DLL
+```
+
+The selection controls the system disk. Test images always include all
+modules. Windows 98 driver packs in `C:\DRIVERS` on the system disk
+are independent of this choice. Keep using the normal installer for
+vendor drivers. Native display and sound driver paths take precedence.
+With no matching driver the system can still use software drawing and
+report zero sound devices. `W98RW_ACCEL=0` disables chip acceleration
+and `W98RW_PCSPK=0` disables the speaker fallback. The kernel retains
+the low-level interrupt and DMA services, including speaker timing.
+
+See [memory results](BENCH.md#optional-device-modules) and
+[module lifetime](STRUCTURE.md#optional-device-modules).
+
 ## What changes
 
 - **The kernel, the system DLLs and the system programs** (`W98RW.SYS`,

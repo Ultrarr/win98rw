@@ -17,6 +17,8 @@
 #include "gdi.h"
 #include "../lib/portio.h"
 #include "../lib/vendor.h"
+#include "../lib/drvmod.h"
+#include "../drivers/video.h"
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
 
 int accel_on;                       /* GDI draws through the accelerator */
@@ -304,16 +306,41 @@ static int vlb_allowed(void)
            !env_disabled("W98RW_ACCEL") && !env_disabled("W98RW_ACCEL_VLB");
 }
 
-/* Identifying a device does not require a linear framebuffer. It is
- * useful on a laptop BIOS that can only give this driver a banked mode. */
+static int try_chip(const char *file, struct video_probe *p)
+{
+    static const struct video_host host = {
+        kdrv_map, vbe_vram_bytes, vbe_set_vram_bytes, strncpy_, stricmp_, memset
+    };
+    return load_driver(file, "W98RW_Video1", &host, p) != NULL;
+}
+
+static int pci_chip(const struct pci_dev *p)
+{
+    struct video_probe q = { p, &acc, &ops, 0 };
+    switch (p->vendor) {
+    case 0x1013: return try_chip("DISPLAY\\RWCIRRUS.DLL", &q);
+    case 0x102C: return try_chip("DISPLAY\\RWCHIPS.DLL", &q);
+    case 0x10C8: return try_chip("DISPLAY\\RWNEO.DLL", &q);
+    case 0x1002:
+        switch (p->device >> 8) {
+        case 0x47: return try_chip("DISPLAY\\RWMACH64.DLL", &q);
+        case 0x51: return try_chip("DISPLAY\\RWRADEON.DLL", &q);
+        case 0x4C:
+            return try_chip(p->device >= 0x4C57 ? "DISPLAY\\RWRADEON.DLL" : "DISPLAY\\RWMACH64.DLL", &q);
+        }
+    }
+    return 0;
+}
+
+/* Identifying a device does not require a linear framebuffer. */
 void accel_vlb_banked(void)
 {
     if (!vlb_allowed() || accel_on)
         return;
     lock();
-    u32 addr;
-    const char *name = ct_vlb_identify(&addr) ? "C&T 65550" :
-                       cirrus_vlb_identify(&addr) ? "Cirrus Logic CL-GD7548" : NULL;
+    struct video_probe q = { 0 };
+    const char *name = try_chip("DISPLAY\\RWCHIPS.DLL", &q) ? "C&T 65550" :
+                       try_chip("DISPLAY\\RWCIRRUS.DLL", &q) ? "Cirrus Logic CL-GD7548" : NULL;
     if (name)
         dbgout("gdi: %s (VLB) detected without a usable linear framebuffer, using software\n", name);
     unlock();
@@ -337,7 +364,8 @@ void accel_vlb_mode(const struct w98rw_mode *m, u8 *fb)
         unlock();
         return;
     }
-    if (!ct_vlb_probe(m->phys, &a, &o) && !cirrus_vlb_probe(m->phys, &a, &o)) {
+    struct video_probe q = { NULL, &a, &o, m->phys };
+    if (!try_chip("DISPLAY\\RWCHIPS.DLL", &q) && !try_chip("DISPLAY\\RWCIRRUS.DLL", &q)) {
         unlock();
         accel_vlb_banked();
         return;
@@ -379,8 +407,7 @@ static void probe(void)
     acc.size = sizeof acc;
     acc.vendor = p.vendor;
     acc.device = p.device;
-    if (!cirrus_probe(&p, &acc, &ops) && !radeon_probe(&p, &acc, &ops) && !mach64_probe(&p, &acc, &ops) &&
-        !ct_probe(&p, &acc, &ops) && !neomagic_probe(&p, &acc, &ops))
+    if (!pci_chip(&p))
         return;
     /* the whole memory, through the frame buffers' own mapping */
     struct w98rw_mode m = { 0 };

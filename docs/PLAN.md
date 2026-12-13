@@ -32,7 +32,11 @@ wizards.
 The numbered stages below group work by subsystem. For the next changes
 use this order (2026-12-13).
 
-1. **Kernel and memory.** Reduce the registry footprint, investigate
+1. **Kernel and memory.** The registry now uses less memory (#282).
+   Five existing display drivers and six sound and MIDI drivers now
+   ship as [optional modules](BUILD.md#optional-device-modules).
+   [Measure RAM](BENCH.md#optional-device-modules) on both sides of
+   device detection and check GDI speed on the laptop profiles. Investigate
    the shared heap damage and the rare VMTEST hang, then shorten waits
    that still stop unrelated threads during file I/O.
 2. **Windows 98 display drivers.** Bring up S3 and ATI through the

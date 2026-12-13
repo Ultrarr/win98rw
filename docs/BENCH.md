@@ -368,6 +368,39 @@ memory. The two trees produced byte-identical `creg_save` output.
 Run `build/host/cregtest path/to/SYSTEM.DAT` to check a private hive's
 round trip. The test also exercises replacement on allocation failure.
 
+## Optional device modules
+
+2026-12-13. Used physical memory in KiB, one snapshot boot per row and
+build. Same PMMX system disk, kernel and shell. Replace KERNEL32, GDI32
+and WINMM from `aec62e5` with the new builds and add the eleven
+[standard DLLs](BUILD.md#optional-device-modules). QEMU on Windows,
+Pentium MMX, 32 MiB unless marked, 640×480×16, `W98RW_PCSPK=0`.
+The 20 MiB row changes RAM only and does not model a 486.
+
+| QEMU display and sound | Desktop before | After | Wave detection before | After |
+|---|---:|---:|---:|---:|
+| GD5446 + SB16 | 5164 | 5144 | 5280 | 5252 |
+| GD5446 + CS4231A | 5164 | 5144 | 5264 | 5248 |
+| RV100 + AC'97 | 5224 | 5204 | 5320 | 5308 |
+| Standard VGA, no sound card | 5184 | 5140 | 5304 | 5244 |
+| GD5446, no sound card, 20 MiB | 4736 | 4716 | 4856 | 4812 |
+
+The split alone with GDI32 at `-O2` saved 31.5 KiB in the three host
+files but **added 24 KiB** on the accelerated desktop. Unused code in
+the original DLLs could already stay off RAM. With GDI32 at `-Os`,
+the desktop uses 20–44 KiB less and wave detection leaves 12–60 KiB
+more free. The three host files shrink by 104 KiB in total and the
+eleven modules occupy 66.5 KiB before filesystem rounding. These
+figures say nothing about drawing speed or playback cost.
+
+To repeat, build the QEMU-only [probe](../tools/modmem.c) with
+`i686-w64-mingw32-gcc -march=i486 -Os -s -nostdlib -ffreestanding -fno-builtin -Wl,-e,_entry tools/modmem.c -lkernel32 -o MODMEM.EXE`.
+Put it at the disk root, set `RAM=C:\MODMEM.EXE` under `[Startup]` in
+SHELL.INI and use `-snapshot -debugcon file:mem.log -device isa-debug-exit,iobase=0xf4,iosize=0x01`.
+Read `dwTotalPhys - dwAvailPhys` from GlobalMemoryStatus ten seconds
+after the probe starts and two seconds after loading WINMM and calling
+waveOutGetNumDevs. Both readings include the probe.
+
 ## Games
 
 How fast games run against Windows 98 and plain FreeDOS, measured by

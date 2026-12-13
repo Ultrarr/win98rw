@@ -229,6 +229,10 @@ void __stdcall start(void)
     W98RW_DISPACCEL get = g ? (W98RW_DISPACCEL)(void *)GetProcAddress(g, "W98RW_DispAccel") : NULL;
     acc = get ? get() : NULL;
     CHECK(acc && acc->size >= sizeof *acc, "no accelerator");
+    if (acc->vendor == 0x1013)
+        CHECK(GetModuleHandleA("RWCIRRUS.DLL") && !GetModuleHandleA("RWRADEON.DLL"), "Cirrus module");
+    if (acc->vendor == 0x1002 && acc->device == 0x5159)
+        CHECK(GetModuleHandleA("RWRADEON.DLL") && !GetModuleHandleA("RWMACH64.DLL"), "RV100 module");
     note("%s (%04x:%04x), %u KiB; fills %x, copies %x, keys %x", acc->name, acc->vendor, acc->device,
          (unsigned)(acc->vram_size >> 10), (unsigned)acc->fill_bpp, (unsigned)acc->copy_bpp,
          (unsigned)acc->srckey_bpp);

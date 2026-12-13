@@ -1128,6 +1128,41 @@ struct module *pe_load(const char *name, DWORD *err)
     return m;
 }
 
+/* Private hardware modules have no DllMain, import only KERNEL32 and
+ * return a table of callbacks into shared code. A failed probe must give
+ * its pages back immediately. FreeLibrary keeps ordinary shared DLLs. */
+EXPORT const void *WINAPI W98RW_LoadDriver(const char *file, const char *entry,
+                                         const void *host, void *request)
+{
+    typedef const void *(__cdecl *init_fn)(const void *, void *);
+    char path[MAX_PATH];
+    DWORD err = 0;
+    const char *win = (const char *)boot.k32path;
+    u32 n = (u32)(base_of(win) - win);
+    if (!n || n + sizeof "DRIVERS\\" + strlen(file) > sizeof path)
+        return NULL;
+    memcpy(path, win, n);
+    strcpy_(path + n, "DRIVERS\\");
+    strcpy_(path + n + sizeof "DRIVERS\\" - 1, file);
+
+    EnterCriticalSection(&cur->loader);
+    const void *result = NULL;
+    struct module *m = mod_by_name(path);
+    int fresh = !m;
+    if (fresh)
+        m = load_file(path, &err);
+    if (m && m->shared && m->is_dll && !m->entry && !stricmp_(m->path, path) &&
+        (!fresh || bind_imports(m, &err))) {
+        init_fn init = (init_fn)pe_export(m, entry, 0);
+        if (init)
+            result = init(host, request);
+    }
+    if (fresh && m && !result)
+        mod_drop(m);
+    LeaveCriticalSection(&cur->loader);
+    return result;
+}
+
 void pe_init_self(void)
 {
     static struct module self;

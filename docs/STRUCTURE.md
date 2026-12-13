@@ -77,6 +77,7 @@ third-party programs that were run: [GAMES.md](GAMES.md).
 | 78000000 | MSVCRT.DLL (in process memory) |
 | 78100000 | CRTDLL.DLL (forwarders to MSVCRT.DLL) |
 | B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
+| BE000000–BE0A0000 | optional display and sound DLLs, bases 64 KiB apart |
 | BF000000 | W98TTF.DLL |
 | BF320000 | KSUSER.DLL |
 | BF330000 | MPR.DLL |
@@ -253,6 +254,18 @@ Specifications:
 [cleanroom/ddhal.md](cleanroom/ddhal.md),
 [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
 [cleanroom/setupx.md](cleanroom/setupx.md).
+
+### Optional device modules
+
+`w32/drivers/` builds the chip sources listed under GDI32 and WINMM
+above into [separate DLLs](BUILD.md#optional-device-modules). The host
+keeps the screen or sound stream and passes the module a shared table
+of services. KERNEL32 loads the DLL beside the system files under
+`DRIVERS`, binds imports and calls `W98RW_Video1`, `W98RW_Wave1` or
+`W98RW_Midi1`. These private DLLs have no process entry point. A failed
+first probe releases the image immediately. A successful probe keeps
+the DLL shared so that its function pointers stay valid across programs.
+Change the entry name when changing the corresponding ABI.
 
 ## Build
 
