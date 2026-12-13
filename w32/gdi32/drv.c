@@ -14,6 +14,7 @@
 #include "gdi.h"
 
 int drv_on;
+static u32 fn_reenable, driver_info;
 static int busy;                    /* the accelerator may still be drawing */
 static int in_call;
 
@@ -203,6 +204,30 @@ int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *
     return 1;
 }
 
+/* ReEnable refreshes the existing GDIINFO and PDEVICE (KB Q141486).
+ * Only return to the previously enabled desktop format. */
+int drv_resume(void)
+{
+    u16 a[4] = { hi(pdev), lo(pdev), hi(driver_info), lo(driver_info) };
+    if (!fn_reenable || !(u16)call16(fn_reenable, a, 4, NULL) ||
+        *(const u16 *)pdev_mem != 0x5250 || pdev_mem[9] != 8 ||
+        *(const u16 *)(pdev_mem + 2) != screen.w || *(const u16 *)(pdev_mem + 4) != screen.h)
+        return 0;
+    int pitch = *(const int *)(pdev_mem + DE_DELTA);
+    if ((pitch ? pitch : *(const u16 *)(pdev_mem + 6)) != screen.pitch)
+        return 0;
+    u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
+    u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
+    u8 *base = map_sl((u32)sel << 16);
+    if (!base)
+        return 0;
+    screen.bits = base + off;
+    begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
+    return 1;
+}
+
+int drv_can_resume(void) { return fn_reenable != 0; }
+
 int drv_init(void)
 {
     char name[64], tr[8];
@@ -227,6 +252,7 @@ int drv_init(void)
         return 0;
     }
     u32 fn_enable = proc(m, (const char *)5);
+    fn_reenable = proc(m, (const char *)31);
     fn_bitblt = proc(m, (const char *)1);
     fn_disable = proc(m, (const char *)4);
     fn_realize = proc(m, (const char *)10);
@@ -239,6 +265,7 @@ int drv_init(void)
     static u8 gdiinfo[256];
     static short dm[16] = { 13 };   /* DRAWMODE: R2_COPYPEN */
     u32 pi = map_ls(gdiinfo, sizeof gdiinfo), pt = map_ls("DISPLAY", 8);
+    driver_info = pi;
     dmode = map_ls(dm, sizeof dm);
     u16 a[9] = { hi(pi), lo(pi), 1, hi(pt), lo(pt), 0, 0, 0, 0 };
     if (!call16(fn_enable, a, 9, NULL))

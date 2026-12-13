@@ -171,6 +171,8 @@ static void dispatch(struct regs *r)
     if (from_v86 || from_client)
         mm_pins_clear();            /* what the kernel worked on for a program is done */
     if (r->vec == 14) {
+        if (from_client && !(r->err & 1) && vflat_fault(read_cr2()))
+            return;
         /* a page of the swap file or of a file, touched by a Win32
          * program's own code: the thread may wait for it while others
          * run (kio.c), and touches it again then */

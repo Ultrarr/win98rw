@@ -85,7 +85,13 @@ buffer); a window's paint costs about as much more as the bytes it
 writes (`make bench`, Pentium MMX profile: create, paint and close a
 window 0.94 ms at 8 bpp, 1.37 ms at 16 bpp; FM.EXE ready 12.2 / 14.4 ms).
 A Windows 98 display driver hosted by W16HOST (`W98RW_DISPLAY`) keeps its
-own single 8 bpp mode.
+own single 8 bpp mode. On the banked GD5429, GDI can temporarily use
+VBE for other DirectDraw modes. To return to the driver's 8 bpp mode,
+it calls [ReEnable (KB Q141486)](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/141486)
+with the existing PDEVICE and GDIINFO. The primary then uses the driver's
+[VFlatD mapping](../cleanroom/vdd.md#6-vflatd) directly. The HEL still
+handles full-screen mode changes. This does not enable hardware blits
+through the vendor HAL outside the desktop.
 
 Mode X: where the card has no 8 bpp VBE mode of 320x240, 320x400, 360x240
 or 360x480, `ddi.c` lists the unchained VGA mode (mode 13h with chain-4

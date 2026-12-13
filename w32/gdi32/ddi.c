@@ -500,7 +500,10 @@ mode_is_set:
     cur.flags = W98RW_DISP_DD;
     if (dd_follow)
         cur.flags |= W98RW_DISP_GDI;
-    if (k->flags & (W98RW_MODE_X | W98RW_MODE_BANK))
+    if (dd_follow && drv_on) {
+        bank_mode = NULL;
+        bank_dirty = 0;
+    } else if (k->flags & (W98RW_MODE_X | W98RW_MODE_BANK))
         cur.flags |= W98RW_DISP_SHADOW;
     else if (!(k->flags & W98RW_MODE_13H) && can_pan != 0)
         cur.flags |= W98RW_DISP_PAN;

@@ -998,6 +998,18 @@ installed in the registry as above, after F5:
 The driver sets the mode and does solid fills, screen to screen copies
 and plain text; GDI32 draws the rest into the frame buffer. Without the
 variable, or if the driver does not load, GDI32 uses VESA as before.
+
+For the 86Box GD5429 VLB (1 MiB), install `DXCIRRUS.INF *PNP0914`
+with DRVINST on the first boot. Include SUPERVGA.DRV with CIRRUSMM.DRV,
+CIRRUS.VXD and CIRRUSMM.DLL. Check that W98RW starts only once on
+the next boot, with CIRRUS.VXD on its command line. An earlier INSTALL
+in FDCONFIG.SYS without the VxD will preempt it. Check W98RW.LOG for
+the mini-VDD, chip id 40, 1024 KiB and the GD5429 VFlatD base.
+W16TEST /E should give a 640x480x8 PDEVICE (type 5250h, pitch 640),
+a red rectangle and its copy. For NFS II SE compare the race's 8-bit
+primary Lock address against the VFlatD base in the same boot's log.
+The 16-bit intro uses a separate VBE shadow.
+
 `SET W98RW_W16TRACE=1` logs the driver's calls to the debug console.
 
 The driver's DirectDraw HAL ([cleanroom/ddhal.md](cleanroom/ddhal.md))

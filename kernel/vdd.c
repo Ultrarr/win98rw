@@ -4,6 +4,7 @@
  * and the protected mode API the 16-bit display minidriver calls.
  * Specification: docs/cleanroom/vdd.md. */
 #include "vmmint.h"
+#include "vflat.h"
 
 #define NMINI 62                    /* dispatch entries of a Windows 98 mini-VDD */
 enum {
@@ -16,6 +17,7 @@ static u32 mini[NMINI];             /* the mini-VDD's routines, 0 = none */
 static int mini_seen;               /* the table was handed out */
 static u32 virt_ports[16], nvirt;
 static u32 extra_sel[8], nextra;
+static u32 chip_id, video_bytes;
 static struct { u32 cb_sel, cb_off, screen_bytes, busy_addr; int registered; } drv;
 
 static const char *const mini_names[NMINI] = {
@@ -227,6 +229,7 @@ void vdd_pm_api(struct regs *r)
         break;
     }
     case 0x86:                      /* VDD_PRE_MODE_CHANGE */
+        vflat_invalidate();
         mini_call(MV_PRE_CRTC_MODE_CHANGE, &c, 0);
         break;
     case 0x87:                      /* VDD_POST_MODE_CHANGE */
@@ -284,10 +287,91 @@ void vdd_report(void)
     kprintf("vdd: mini-VDD registered %u of %u functions\n", n, NMINI);
     struct cregs c;
     memset(&c, 0, sizeof c);
-    if (mini_call(MV_GET_CHIP_ID, &c, 0))
+    if (mini_call(MV_GET_CHIP_ID, &c, 0)) {
+        chip_id = c.eax;
         kprintf("vdd: chip id %x\n", c.eax);
+    }
     memset(&c, 0, sizeof c);
     u32 fl;
-    if (mini_call(MV_GET_TOTAL_VRAM_SIZE, &c, &fl) && (fl & EFL_CF))
+    if (mini_call(MV_GET_TOTAL_VRAM_SIZE, &c, &fl) && (fl & EFL_CF)) {
+        video_bytes = c.ecx;
         kprintf("vdd: video memory %u KiB\n", c.ecx >> 10);
+    }
+}
+
+int vflat_available(void)
+{
+    if (chip_id != 0x40 || !video_bytes || !dpmi_video_client())
+        return 0;
+    u8 idx = inb(0x3d4);
+    outb(0x3d4, 0x27);
+    u8 id = inb(0x3d5);
+    outb(0x3d4, idx);
+    return (id & 0xfc) == 0x9c;
+}
+
+void vflat_reset(void)
+{
+    if (flat.base) {
+        dpmi_unmap_shared(flat.base);
+        dpmi_vxd_ldt_free(flat.sel);
+        memset(&flat, 0, sizeof flat);
+    }
+}
+
+void vflat_api(struct regs *r)
+{
+    if (!dpmi_video_client()) {
+        r->eflags |= EFL_CF;
+        r->eax = 0;
+        return;
+    }
+    u32 pages = (u16)r->eax;
+    if (vmm_trace)
+        kprintf("vdd: VFlatD fn=%x ax=%x cx=%x\n", (u16)r->edx, pages, (u16)r->ecx);
+    r->eflags &= ~EFL_CF;
+    switch ((u16)r->edx) {
+    case 0:                         /* Query: CIRRUSMM.DLL uses EDX for fpPrimary */
+        r->eax = 0x200;
+        r->ebx = flat.sel;
+        r->ecx = flat.size;
+        r->edx = flat.base;
+        return;
+    case 1:                         /* Get_Video_Base: AX is a page count */
+        if (!pages || pages > 256 || pages > video_bytes / 4096)
+            break;
+        if (!flat.base) {
+            u32 base = dpmi_video_reserve(pages);
+            if (!base)
+                break;
+            flat.sel = dpmi_vxd_ldt_alloc(seg_desc(base, pages - 1, 0xf2, 0xc), 1, 0);
+            if (!flat.sel) {
+                dpmi_unmap_shared(base);
+                break;
+            }
+            flat.base = base;
+            flat.size = pages << 12;
+            kprintf("vdd: GD5429 VFlatD %u KiB at %x\n", pages * 4, base);
+        }
+        if (flat.size != pages << 12)
+            break;
+        r->eax = flat.sel;
+        r->edx = flat.base;
+        return;
+    case 2:
+        vflat_reset();
+        return;
+    case 5:                         /* Begin/End_Linear_Access: always available */
+    case 6:
+        if (flat.base)
+            return;
+        break;
+    }
+    r->eax = 0;
+    r->eflags |= EFL_CF;
+}
+
+int vflat_fault(uptr lin)
+{
+    return flat.base && dpmi_video_client() && vflat_map(lin);
 }

@@ -393,12 +393,51 @@ static void clip_screen_dcs(void)
 /* DirectDraw sets mode k (ddi.c): GDI takes it as its own, as Windows 98
  * does, so what windows draw (a program's GDI menu over its full-screen
  * mode, a message box) is on the screen; the program's full-screen window
- * covers the rest. Only linear modes of a depth GDI draws in; the desktop's
+ * covers the rest. Only modes of a depth GDI draws in; the desktop's
  * mode is kept for disp_unfollow. 0: GDI cannot (a shadow then). */
 static const struct w98rw_mode *follow_desk;
+/* A banked driver can lend the display to VBE for e.g. a 16-bit movie.
+ * Keep driver drawing off while the VBE shadow is the screen. */
+static struct surf native_desk;
+
+static int resume_driver(void)
+{
+    screen = native_desk;
+    native_desk.bits = NULL;
+    desk_mode = NULL;
+    dac_vga = 1;
+    drv_on = 1;
+    if (drv_resume())
+        return 1;
+    drv_exit();
+    return vbe_mode(disp_find(screen.w, screen.h, screen.bpp));
+}
+
 int disp_follow(const struct w98rw_mode *k)
 {
-    if (!mode_set || drv_on || !rm_int || !map_phys || !screen.is_screen || !desk_mode)
+    if (!mode_set || !rm_int || !map_phys || !screen.is_screen)
+        return 0;
+    if (drv_on || native_desk.bits) {
+        if (!(k->flags & W98RW_MODE_BANK) || !drv_can_resume())
+            return 0;
+        const struct surf *desk = drv_on ? &screen : &native_desk;
+        cursor_hide();
+        drv_sync();
+        if (k->bpp == desk->bpp && k->w == desk->w && k->h == desk->h && k->pitch == (u32)desk->pitch) {
+            if (!drv_on && !resume_driver())
+                return 0;
+        } else {
+            if (drv_on)
+                native_desk = screen;
+            drv_on = 0;
+            if (!vbe_mode(k)) {
+                resume_driver();
+                return 0;
+            }
+        }
+        goto ready;
+    }
+    if (!desk_mode)
         return 0;
     if (k->flags & (W98RW_MODE_X | W98RW_MODE_13H) || (k->bpp != 8 && k->bpp != 16 && k->bpp != 24 && k->bpp != 32))
         return 0;
@@ -412,6 +451,7 @@ int disp_follow(const struct w98rw_mode *k)
     if (!follow_desk)
         follow_desk = old;
     desk_mode = follow_desk;            /* GdiRestoreMode and GdiSetMode mean the desktop's */
+ready:
     cursor_forget();
     memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
     clip_screen_dcs();
@@ -423,6 +463,12 @@ int disp_follow(const struct w98rw_mode *k)
  * (or DirectDraw sets its own and GDI draws into a shadow) */
 void disp_unfollow(void)
 {
+    if (native_desk.bits) {
+        cursor_hide();
+        resume_driver();
+        cursor_forget();
+        return;
+    }
     if (!follow_desk)
         return;
     cursor_hide();
