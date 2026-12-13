@@ -8,10 +8,10 @@ Provider=%W98RW%
 DriverVer=05/05/2001,1.1.0.0
 
 [SourceDisksNames]
-1=%Disk%,,1
+1=%Disk%,,1,.\DISK1
 
 [SourceDisksFiles]
-PACKTEST.TXT=1
+PACKTEST.TXT=1,FILES
 
 [DestinationDirs]
 DefaultDestDir=11

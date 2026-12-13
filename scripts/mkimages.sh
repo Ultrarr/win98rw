@@ -101,7 +101,8 @@ for d in EXACT CLASS OLD NEW; do
     mkdir -p "$set/PACK/$d"
     cp "$root/tests/drivers/pack/$d/"*.INF "$set/PACK/$d/"
 done
-python3 "$root/scripts/mkszdd.py" "$root/tests/drivers/pack/PACKTEST.TXT" "$set/PACK/NEW/PACKTEST.TX_"
+mkdir -p "$set/PACK/NEW/DISK1/FILES"
+python3 "$root/scripts/mkszdd.py" "$root/tests/drivers/pack/PACKTEST.TXT" "$set/PACK/NEW/DISK1/FILES/PACKTEST.TX_"
 # C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
 # scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS
 # window, a DPMI client of the window's VM next to the desktop's

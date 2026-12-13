@@ -369,43 +369,82 @@ static void dest_dir(struct drv_ctx *c, const char *sect, char *out, size_t cap)
     fixsep(c, out);
 }
 
-/* Finds a source file next to the INF ([SourceDisksFiles] may give a
- * subdirectory); the host is case-sensitive, so other cases are tried. */
-static int find_source(struct drv_ctx *c, const char *name, char *out, size_t cap)
+/* Try the original name and its COMPRESS spelling in this directory
+ * before falling back to a flattened package. */
+static int source_in(struct drv_ctx *c, const char *dir, const char *name, const char *packed, char *out, size_t cap)
 {
-    const char *sub = "";
-    struct inf_sect *sf = inf_section(c->inf, "SourceDisksFiles");
-    for (int i = 0; sf && i < sf->n; i++)
-        if (sf->l[i].key && ieq(sf->l[i].key, name) && sf->l[i].nf > 1)
-            sub = sf->l[i].f[1];
-    for (int pass = 0; pass < 2; pass++)
-        for (int cs = 0; cs < 3; cs++) {
-            char nm[100];
-            snprintf(nm, sizeof nm, "%s", name);
-            for (char *p = nm; *p; p++)
-                *p = (char)(cs == 1 ? toupper((unsigned char)*p) : cs == 2 ? tolower((unsigned char)*p) : *p);
-            if (pass == 0 && *sub)
-                snprintf(out, cap, "%s%s\\%s", c->inf->dir, sub, nm);
-            else
-                snprintf(out, cap, "%s%s", c->inf->dir, nm);
-            fixsep(c, out);
-            if (exists(out))
+    for (int pass = 0; pass < 2; pass++) {
+        const char *file = pass ? packed : name;
+        if ((size_t)snprintf(out, cap, "%s%s", dir, file) >= cap)
+            continue;
+        fixsep(c, out);
+        if (exists(out))
+            return 1;
+#ifndef _WIN32
+        /* The build host may have VBE.vxd for vbe.vxd. */
+        DIR *d = opendir(*dir ? dir : ".");
+        struct dirent *e;
+        while (d && (e = readdir(d)))
+            if (ieq(e->d_name, file)) {
+                int n = snprintf(out, cap, "%s%s", dir, e->d_name);
+                closedir(d);
+                return n >= 0 && (size_t)n < cap;
+            }
+        if (d)
+            closedir(d);
+#endif
+    }
+    return 0;
+}
+
+static struct inf_line *source_line(struct inf *inf, const char *section, const char *key)
+{
+    struct inf_sect *s = inf_section(inf, section);
+    for (int i = 0; s && i < s->n; i++)
+        if (s->l[i].key && ieq(s->l[i].key, key))
+            return &s->l[i];
+    return NULL;
+}
+
+/* Both paths are relative, including a disk path starting with '\'. */
+static const char *source_path(const char *p)
+{
+    if (*p == '.' && (p[1] == '\\' || p[1] == '/'))
+        p++;
+    while (*p == '\\' || *p == '/')
+        p++;
+    return p;
+}
+
+static int find_source(struct drv_ctx *c, const char *name, const char *packed, char *out, size_t cap)
+{
+    /* SourceDisksFiles names the uncompressed file even on a disk
+     * containing only FOO.DR_. Its subdirectory is below the disk path. */
+    struct inf_line *f = source_line(c->inf, "SourceDisksFiles", name);
+    if (!f)
+        f = source_line(c->inf, "SourceDisksFiles", packed);
+    struct inf_line *d = f && f->nf ? source_line(c->inf, "SourceDisksNames", f->f[0]) : NULL;
+    const char *disk = d && d->nf > 3 ? source_path(d->f[3]) : "";
+    const char *sub = f && f->nf > 1 ? source_path(f->f[1]) : "";
+    const char *root = c->inf->dir;
+    char dir[300];
+    if (*disk) {
+        int n = snprintf(dir, sizeof dir, "%s%s\\%s%s", root, disk, sub, *sub ? "\\" : "");
+        if (n >= 0 && (size_t)n < sizeof dir) {
+            fixsep(c, dir);
+            if (source_in(c, dir, name, packed, out, cap))
                 return 1;
         }
-#ifndef _WIN32
-    /* the host is case-sensitive: VBE.vxd for vbe.vxd */
-    DIR *d = opendir(c->inf->dir[0] ? c->inf->dir : ".");
-    struct dirent *e;
-    while (d && (e = readdir(d)))
-        if (ieq(e->d_name, name)) {
-            snprintf(out, cap, "%s%s", c->inf->dir, e->d_name);
-            closedir(d);
-            return 1;
+    }
+    if (*sub) {
+        int n = snprintf(dir, sizeof dir, "%s%s\\", root, sub);
+        if (n >= 0 && (size_t)n < sizeof dir) {
+            fixsep(c, dir);
+            if (source_in(c, dir, name, packed, out, cap))
+                return 1;
         }
-    if (d)
-        closedir(d);
-#endif
-    return 0;
+    }
+    return source_in(c, root, name, packed, out, cap);
 }
 
 /* The name COMPRESS gives a file: the extension's last letter becomes
@@ -513,7 +552,7 @@ static void copy_one(struct drv_ctx *c, const char *dir, const char *dst, const 
     const char *sname = src && *src ? src : dst;
     char packed[100];
     packed_name(sname, packed, sizeof packed);
-    if (!find_source(c, sname, from, sizeof from) && !find_source(c, packed, from, sizeof from)) {
+    if (!find_source(c, sname, packed, from, sizeof from)) {
         if (exists(to))
             say(c, "  %s: already there", dst, 0);
         else {

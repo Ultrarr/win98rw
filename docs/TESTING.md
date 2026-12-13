@@ -1060,6 +1060,31 @@ SetSelectorLimit and GetSelectorLimit without a vendor driver.
 They check the return in AX, a limit above 64 KiB and rejection of
 a freed selector.
 
+### Radeon 7000 on QEMU
+
+Use a separate win98rw disk and QEMU with
+`-vga none -device ati-vga,model=rv100,vgamem_mb=128,guest_hwcursor=true`.
+Copy EXTRA's `[GFX]_ati_radeon_7-8-9xxx_3.06` (revision 71694ea) to
+`C:\RV`, keeping `B_11914` next to `C8_11774.INF`. Check the PCI
+match and install the model for 1002:5159.
+
+    C:\WINDOWS\W98RW
+    C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST /F C:\RV
+    C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST C:\RV\C8_11774.INF PCI\VEN_1002&DEV_5159
+
+DRVINST installed 24 files into DISPLAY\0000's configuration. With
+the disk path ignored, it found the model but missed all 24 files.
+Reboot and run the display probe.
+
+    SET W98RW_PCSPK=0
+    SET W98RW_VIDEO=640x480x8
+    C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATI2VXAG.VXD
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\RVE.LOG /L C:\WINDOWS\SYSTEM\ATI2DRAG.DRV /E /D
+
+The VxD loaded and the DRV's LibMain returned 1. InquireInfo
+returned zero when W16HOST rejected the 72 segments of ATI2I9AG.DLL
+at its 32-segment limit. Check RVE.LOG as well as the exit code.
+
 ### S3 Trio64V2/DX on 86Box
 
 Use the [486 PCI control](../86box/nfs2/libretto-20ct-s3.cfg) with

@@ -148,8 +148,8 @@ On both Rage Pro devices the Windows 98 SE and BASE packages
 installed on separate win98rw disks. See [the runtime checks](TESTING.md#ati-rage-pro-on-86box)
 for where each stopped after the reboot.
 The [QEMU video test](../scripts/test-qemu.sh) runs the built-in
-RV100 path. Installing EXTRA and checking the vendor driver is a
-separate manual test.
+RV100 path. The separate [EXTRA test](TESTING.md#radeon-7000-on-qemu)
+installed all 24 files on RV100. The display probe still fails.
 
 ## The index
 
@@ -300,6 +300,15 @@ sections they name (and their keys once empty), `UninstallUpdateInis`
 removes the lines an `UpdateInis` section wrote.
 
 ## Compressed files
+
+DRVINST looks up the original filename in
+[SourceDisksFiles](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-sourcedisksfiles-section).
+The disk ID selects the fourth field of
+[SourceDisksNames](https://learn.microsoft.com/en-us/windows-hardware/drivers/install/inf-sourcedisksnames-section),
+relative to the INF directory. A per-file subdirectory goes below
+that path. DRVINST tries both the plain and compressed filenames
+there before trying the per-file subdirectory alone and finally the
+INF directory. This also supports flattened copies of driver disks.
 
 Driver disks of that time ship most files compressed by Microsoft's
 `COMPRESS.EXE`, the last letter of the name replaced by `_` (`546X.DR_`
