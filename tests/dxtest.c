@@ -26,6 +26,7 @@ void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s;
 #ifdef DXTEST_HAL
 #include "../w32/lib/w98disp.h"
 #define PROG "HALTEST"
+static int video_only;          /* /V: check offscreen video memory on either OS */
 #else
 #define PROG "DXTEST"
 #endif
@@ -97,12 +98,17 @@ static void fail_at(int n, int line, const char *fmt, ...)
     wvsprintfA(b, fmt, ap);
     va_end(ap);
     note("FAIL %d (line %d): %s", n, line, b);
+#ifdef DXTEST_HAL
+    /* Later HAL checks need the surfaces and locks just requested. */
+    finish(n);
+#else
     /* on Windows 98 go on: the log then records every difference from
      * our DirectDraw and the speed lines (at most 50 differences) */
     if (on_w98rw || ++fails >= 50)
         finish(n);
     if (!first_fail)
         first_fail = n;
+#endif
 }
 
 static void fail_hr(int n, int line, const char *what, HRESULT got, HRESULT want)
@@ -1325,11 +1331,12 @@ typedef void (WINAPI *halcounts_fn)(DWORD *);
 
 /* blits between two surfaces in video memory at the desktop's mode, by
  * the driver's HAL or (W98RW_DDHAL=0) by the HEL */
-static void t_vram_speed(IDirectDraw *dd, int hal)
+static void t_vram_speed(IDirectDrawSurface *a, IDirectDrawSurface *b, int bytes, int hal);
+
+static void t_hal_vram(IDirectDraw *dd, int hal)
 {
     IDirectDrawSurface *a = mk_surface(dd, 256, 256, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *b = mk_surface(dd, 256, 256, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
-    const int ms = test_mode ? 300 : 1000;
     LONG pitch;
     lock(b, &pitch);
     unlock(b);
@@ -1346,6 +1353,15 @@ static void t_vram_speed(IDirectDraw *dd, int hal)
     HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(b, 0, 0, bytes) == 0x25 && px(b, 255, 255, bytes) == 0x25,
           "first and last pixel of the video copy");
+    if (!video_only)
+        t_vram_speed(a, b, bytes, hal);
+    IDirectDrawSurface_Release(b);
+    IDirectDrawSurface_Release(a);
+}
+
+static void t_vram_speed(IDirectDrawSurface *a, IDirectDrawSurface *b, int bytes, int hal)
+{
+    const int ms = test_mode ? 300 : 1000;
     /* Drain each batch before sampling the time. Otherwise this can
      * count a long queue of submissions as completed copies. */
     DWORD t0 = now(), n = 0;
@@ -1366,10 +1382,8 @@ static void t_vram_speed(IDirectDraw *dd, int hal)
     } while (now() - t0 < (DWORD)ms);
     DWORD fills = n * 1000 / (now() - t0);
     CHECK(px(b, 255, 255, bytes) == ((n - 1) & 255), "last video fill");
-    note("speed video memory 256x256 by the %s: %u copies/s, %u fills/s", hal ? "HAL" : "HEL", (unsigned)copies,
-         (unsigned)fills);
-    IDirectDrawSurface_Release(b);
-    IDirectDrawSurface_Release(a);
+    note("speed video memory 256x256 by the %s: %u copies/s, %u fills/s",
+         !on_w98rw ? "runtime" : hal ? "HAL" : "HEL", (unsigned)copies, (unsigned)fills);
 }
 
 /* Borrow the display for a movie at the other depth and request the
@@ -1427,7 +1441,19 @@ static void t_hal(IDirectDraw *dd)
     HMODULE th = GetModuleHandleA("W16THAL.DLL");
     halcounts_fn counts = th ? (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Counts") : NULL;
     int on = ddcalls && ddcalls() != (DWORD)-1;
-    hal_seen = on;
+    hal_seen = ddcalls ? on : -1;
+    if (video_only) {
+        /* The stock Windows 98 runtime has no win98rw counter. Compare
+         * the public caps and pixel readback at the current depth. */
+        DDCAPS hw = { 0 }, emu = { 0 };
+        hw.dwSize = emu.dwSize = sizeof hw;
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+        note("device caps %x, video memory %u total, %u free, HEL caps %x",
+             (unsigned)hw.dwCaps, (unsigned)hw.dwVidMemTotal, (unsigned)hw.dwVidMemFree, (unsigned)emu.dwCaps);
+        t_hal_vram(dd, on);
+        return;
+    }
     for (const char *p = GetCommandLineA(); *p; p++)
         if (p[0] == '/' && (p[1] | 32) == 'm' && (!p[2] || p[2] == ' ')) {
             t_hal_return(dd, ddcalls);
@@ -1435,14 +1461,15 @@ static void t_hal(IDirectDraw *dd)
         }
     if (!counts) {                      /* another driver (by hand) */
         HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
-        note("device display driver HAL %s", on ? "active" : "inactive");
+        if (ddcalls)
+            note("device display driver HAL %s", on ? "active" : "inactive");
         IDirectDrawSurface *primary = mk_primary(dd, 0);
         LONG pitch;
         BYTE *fb = lock(primary, &pitch);
         unlock(primary);
         note("device primary %lx, pitch %d", (DWORD)fb, (int)pitch);
         IDirectDrawSurface_Release(primary);
-        t_vram_speed(dd, on);
+        t_hal_vram(dd, on);
         if (on)
             note("device display driver handled %u calls", (unsigned)ddcalls());
         return;
@@ -1526,7 +1553,7 @@ static void t_hal(IDirectDraw *dd)
     CHECK(c[3] == c0[3] + 1 && c[4] == c0[4] + 1, "WaitForVerticalBlank %u, GetBltStatus %u",
           (unsigned)(c[3] - c0[3]), (unsigned)(c[4] - c0[4]));
     note("HAL of the display driver: %u calls", (unsigned)ddcalls());
-    t_vram_speed(dd, on);
+    t_hal_vram(dd, on);
     IDirectDrawSurface_Release(m);
     IDirectDrawSurface_Release(b);
     IDirectDrawSurface_Release(a);
@@ -1643,6 +1670,10 @@ void __stdcall start(void)
     const char *cmd = GetCommandLineA();
     int window_only = 0;
     for (const char *p = cmd; *p; p++) {
+#ifdef DXTEST_HAL
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'v' && (!p[2] || p[2] == ' '))
+            video_only = 1;
+#endif
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] == 'W' || p[1] == 'w') && (!p[2] || p[2] == ' '))
@@ -1669,7 +1700,9 @@ void __stdcall start(void)
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
         DestroyWindow(win);
-        note("%s, %d checks: PASS", hal_seen ? "HAL of the display driver" : "no HAL of the display driver", check_no);
+        const char *what = hal_seen < 0 ? "DirectDraw" :
+                           hal_seen ? "HAL of the display driver" : "no HAL of the display driver";
+        note("%s, %d checks: PASS", video_only ? "offscreen video memory" : what, check_no);
         finish(0);
     }
 #endif

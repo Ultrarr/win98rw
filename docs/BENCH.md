@@ -673,6 +673,14 @@ same software run with DDHAL disabled still locked F0000000h at
 14,544 / 59.624 = 243.929 primary Unlocks/s, 0.99% and 1.08% below
 the Windows 98 SE control. These counts do not measure displayed frames.
 
+The #308 repeat used the same setup and driver. At +12 s we counted
+14,481 / 59.379 = 243.874 primary Unlocks/s and at +80 s
+14,561 / 59.679 = 243.989. Lock and Unlock together accounted for
+0.0531% and 0.0530% of guest time. The gap to the original Windows 98
+SE control was 1.01% and 1.06%. This software run kept DDHAL disabled.
+The [offscreen video memory check](TESTING.md#offscreen-directdraw-control)
+exercises the HAL startup path separately.
+
 On the original two ATIR3 8-bit boots, win98rw trailed Windows 98 SE by
 0.99% and 1.10%. Here are the average guest ticks per primary Unlock.
 The third column times the two calls. The fourth covers the interval
