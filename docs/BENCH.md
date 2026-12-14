@@ -681,6 +681,26 @@ SE control was 1.01% and 1.06%. This software run kept DDHAL disabled.
 The [offscreen video memory check](TESTING.md#offscreen-directdraw-control)
 exercises the HAL startup path separately.
 
+After [fixing the selector bases](cleanroom/win16-display.md#rebased-display-data)
+and accepting a verified HAL after a zero DriverInit, we repeated
+the PCI test on two copies of the same installation. Both used the
+8-bit driver desktop and the same kernel, W16HOST, KERNEL32, GDI32
+and DDRAW binaries. Only W98RW_DDHAL changed. This pair preceded the
+mode preference change for 16-bit HAL desktops. Both games used
+RGB565 for the menu, then locked F0000000h at 8 bpp, pitch 640.
+
+| W98RW_DDHAL | +12 s | +80 s | Lock + Unlock, guest ticks per pair |
+|---|---:|---:|---:|
+| 0 | 14544 / 59.618 = 243.953 | 14571 / 59.730 = 243.948 | 582.9, 582.2 |
+| 1 | 14631 / 59.989 = 243.895 | 14386 / 59.010 = 243.789 | 1106.5, 1105.5 |
+
+In this pair the rates differed by less than 0.07%. Lock and Unlock
+took 0.0533% of guest time with the HAL disabled and 0.1012% and
+0.1011% with it enabled. Neither window contained a Blt or Flip for
+the driver to accelerate. With the HAL enabled the rate was 1.00%
+and 1.14% below the earlier Windows 98 SE control. The time outside
+the two calls still accounts for the difference.
+
 On the original two ATIR3 8-bit boots, win98rw trailed Windows 98 SE by
 0.99% and 1.10%. Here are the average guest ticks per primary Unlock.
 The third column times the two calls. The fourth covers the interval

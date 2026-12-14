@@ -909,6 +909,14 @@ void __stdcall start(void)
         r = W16_CallProc(W16_GetProcAddress(kern, (const char *)188), &sel, 1, 0);
         if (r != 0x12345)
             fail(70, "GetSelectorLimit", r);
+        /* A VxD can rebase a selector without going through W16HOST.
+         * Use DPMI Set Segment Base Address to change the same LDT entry. */
+        static char moved[8];
+        u32 base = (u32)moved, ax = 7;
+        __asm__ volatile("int $0x31\n sbbl %%eax, %%eax"
+                         : "+a"(ax) : "b"((u32)sel), "c"(base >> 16), "d"(base & 0xFFFF) : "memory", "cc");
+        if (ax || W16_MapSL(((u32)sel << 16) | 3) != moved + 3)
+            fail(73, "MapSL after an external selector base change", ax);
         W16_CallProc(W16_GetProcAddress(kern, (const char *)176), &sel, 1, 0);
         r = W16_CallProc(limit, set, 3, 0);
         if ((u16)r)

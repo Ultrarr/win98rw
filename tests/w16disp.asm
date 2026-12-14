@@ -447,7 +447,11 @@ pdev:   dd      0
 setinfo: dd     0
 shared: times 8 dd 0
 s_hal:  db      'W16THAL.DLL', 0
+%ifdef RECT_HEAP
+s_entry: db     'InitZero', 0
+%else
 s_entry: db     'DriverInit', 0
+%endif
         align   4
 ddcb:   dd      48, 12h                 ; CreateSurface, WaitForVerticalBlank
         times 10 dd 0

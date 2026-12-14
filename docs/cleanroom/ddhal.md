@@ -75,12 +75,18 @@ needs the callbacks first; our choice where the DDK is silent):
    drivers or the HEL.
 2. `DDVERSIONINFO` (its failure is not an error).
 3. `DDGET32BITDRIVERNAME`; load the DLL (by name, then from the system
-   folder), call `DWORD WINAPI szEntryPoint(DWORD dwContext)`. A zero
-   result means the DLL refuses: no HAL. `CIRRUSMM.DLL` returns a nonzero
-   (flat) address.
+   folder), call `DWORD WINAPI szEntryPoint(DWORD dwContext)`. The entry
+   must exist. `CIRRUSMM.DLL` returns a nonzero flat address.
+   [ATIR3D32.DLL](win16-display.md#rebased-display-data) can return
+   zero after writing its callback addresses.
 4. `DDNEWCALLBACKFNS`.
 5. `DDCREATEDRIVEROBJECT`: during this escape the driver calls
-   `DDHAL_SetInfo` once.
+   `DDHAL_SetInfo` once. Our choice when the DLL returned zero is to
+   require a new SetInfo with a flagged, non-null 32-bit Blt, the
+   desktop primary address, dimensions and pitch, and an offscreen
+   heap the allocator can use. Reject it before changing the HEL heap
+   if any check fails. W16RECT.DRV exercises this path through the
+   InitZero entry of W16THAL.DLL. W16DISP.DRV keeps the nonzero entry.
 
 The sequence is repeated after every mode change (the driver then calls
 `DDHAL_SetInfo` with `reset` = TRUE) and in every process that uses the
@@ -235,6 +241,11 @@ the system folder) and its entry point with dwContext,
   and pitch. DDRAW checks the driver ownership flag and the HAL's
   original primary address, dimensions and pitch before using its
   heap and callbacks again. This also works before RestoreDisplayMode.
+  SetDisplayMode specifies a depth without masks. Our choice for a
+  16-bit desktop with a native HAL is to prefer the mode matching
+  the original screen size, pitch and all three colour masks. The
+  default last match, usually RGB565, would leave an RGB555 desktop
+  on VBE. Other sizes and desktops keep the usual selection.
 - CI: the hand-made `W16DISP.DRV` (`tests/w16disp.asm`) is GDI32's
   screen, 640x480x8 in memory with 512 KiB of "video memory" after it,
   and `W16THAL.DLL` its 32-bit half, which fills and copies 8-bit

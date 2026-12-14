@@ -208,7 +208,7 @@ static DWORD heap_lo, heap_hi;          /* offsets from disp.fb */
 /* the driver's description of video memory onto ours: the primary must be
  * GDI32's frame buffer. Prefer a linear heap. A rectangle spanning
  * whole scanlines can also use the HEL's allocator, one strip per surface. */
-static int take_vmi(void)
+static int take_vmi(int require_heap)
 {
     if ((BYTE *)hal.vmiData.fpPrimary != disp.fb || hal.vmiData.dwDisplayWidth != (DWORD)disp.w ||
         hal.vmiData.dwDisplayHeight != (DWORD)disp.h)
@@ -237,6 +237,8 @@ static int take_vmi(void)
             heap_hi = off + v->dwWidth * v->dwHeight;
         }
     }
+    if (require_heap && heap_hi <= heap_lo)
+        return 0;
     hel_use_heap(heap_lo, heap_hi, rect);
     dd_gbl.vmiData.fpPrimary = hal.vmiData.fpPrimary;
     dd_gbl.vmiData.dwOffscreenAlign = hal.vmiData.dwOffscreenAlign ? hal.vmiData.dwOffscreenAlign : 8;
@@ -247,7 +249,7 @@ static int take_vmi(void)
 
 void native_resume(void)
 {
-    if (native.name && hal.vmiData.lDisplayPitch == disp.pitch && take_vmi())
+    if (native.name && hal.vmiData.lDisplayPitch == disp.pitch && take_vmi(0))
         active = 1;
 }
 
@@ -296,10 +298,13 @@ int native_init(void)
         }
     }
     DWORD (WINAPI *init)(DWORD) = dll ? (void *)GetProcAddress(dll, dn.szEntryPoint) : NULL;
-    if (!init || !init(dn.dwContext)) {
+    if (!init) {
         dbgout("ddraw: HAL DLL %s (%s) did not start\n", dn.szName, dn.szEntryPoint);
         return 0;
     }
+    /* Some DLLs populate the shared block but return zero. Require a
+     * fresh SetInfo with a usable 32-bit Blt and heap in that case. */
+    DWORD started = init(dn.dwContext);
     u16 m = load("W16DDHAL");
     static u32 fns[4];
     fns[0] = sizeof fns;
@@ -327,8 +332,12 @@ int native_init(void)
     if (hal.lpDDSurfaceCallbacks)
         memcpy(&vsurf, hal.lpDDSurfaceCallbacks,
                hal.lpDDSurfaceCallbacks->dwSize < sizeof vsurf ? hal.lpDDSurfaceCallbacks->dwSize : sizeof vsurf);
-    if (!take_vmi()) {
-        dbgout("ddraw: the HAL's primary %x is not GDI32's frame buffer %x\n",
+    if (!started && (!(vsurf.dwFlags & SURFCB32_BLT) || !vsurf.Blt || hal.vmiData.lDisplayPitch != disp.pitch)) {
+        dbgout("ddraw: %s returned zero without a usable Blt at the desktop pitch\n", dn.szName);
+        return 0;
+    }
+    if (!take_vmi(!started)) {
+        dbgout("ddraw: unusable HAL memory layout, primary %x, GDI frame buffer %x\n",
                (DWORD)hal.vmiData.fpPrimary, (DWORD)disp.fb);
         return 0;
     }

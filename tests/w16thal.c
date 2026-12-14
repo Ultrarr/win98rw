@@ -130,4 +130,11 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
     return 1;
 }
 
+/* W16RECT.DRV publishes its callbacks even with a zero init result. */
+__declspec(dllexport) DWORD WINAPI InitZero(DWORD context)
+{
+    DriverInit(context);
+    return 0;
+}
+
 BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r) { return TRUE; }
