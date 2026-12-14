@@ -473,14 +473,26 @@ pm32:
         mov     bx, 7Fh                 ; the first 16): free, then taken
         int     31h
         jc      .f24
+        lsl     eax, ebx
+        jnz     .f24
         mov     ax, 000Dh
         mov     bx, 7Fh
         int     31h
         jnc     .f24
         mov     ax, 0001h
         mov     bx, 7Fh
+        push    es
+        mov     es, bx
         int     31h
+        mov     cx, es
+        pop     es
         jc      .f24
+        test    cx, cx                  ; the released selector was in ES
+        jnz     .f24
+        lsl     eax, ebx                ; the old descriptor must be gone
+        jz      .f24
+        lar     eax, ebx
+        jz      .f24
 
         call    clear_rmcs              ; 25: 0301h copies CX words of the
         mov     ax, [rmseg]             ; stack for the real-mode procedure

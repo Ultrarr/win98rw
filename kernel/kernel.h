@@ -488,7 +488,7 @@ u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own);   /* 0 if no room *
 int dpmi_unmap_shared(u32 lin);
 /* VMM's LDT selector services (_Allocate_LDT_Selector and friends) */
 u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific);
-int dpmi_vxd_ldt_free(u16 sel);
+int dpmi_ldt_free(u16 sel);
 int dpmi_vxd_desc(u16 sel, u64 *desc, int set);
 u16 dpmi_ldt_alias(u32 *entries);
 int dpmi_v86_frame(struct regs *v);

@@ -173,15 +173,6 @@ static u32 ret_zero(struct w16frame *f) { (void)f; return 0; }
 
 /* ------------------------------------------------------------ selectors */
 
-static u32 AllocSelector16(struct w16frame *f)
-{
-    u16 s = A(f, 0);
-    if (!s)
-        return w16_sel_new(0, 0, 0);
-    u16 ar = w16_sel_rights(s);
-    return w16_sel_new(w16_sel_base(s), w16_sel_limit(s), ((ar & 0x08) != 0) | (ar & 0x4000 ? 2 : 0));
-}
-
 static u32 FreeSelector16(struct w16frame *f) { w16_sel_free(A(f, 0)); return 0; }
 
 static u32 AllocCStoDSAlias16(struct w16frame *f)
@@ -204,12 +195,25 @@ static int set_rights(u16 sel, u32 rights)
     return cf ? -1 : 0;
 }
 
+static u32 AllocSelector16(struct w16frame *f)
+{
+    u16 s = A(f, 0);
+    /* AllocSelector(0) reserves a slot. LSL and LAR fail until the
+     * caller supplies a type, for example with PrestoChangoSelector. */
+    u16 sel = s ? w16_sel_new(w16_sel_base(s), w16_sel_limit(s), 0) : w16_sel_new(0, 0, 0);
+    if (sel && set_rights(sel, s ? w16_sel_rights(s) : 0)) {
+        w16_sel_free(sel);
+        return 0;
+    }
+    return sel;
+}
+
 /* (src, dst): dst gets src's base and limit, code <-> data swapped */
 static u32 PrestoChangoSelector16(struct w16frame *f)
 {
     u16 dst = A(f, 0), src = A(f, 2);
     int code = (w16_sel_rights(src) & 0x08) != 0;
-    set_rights(dst, code ? 0xF2 : 0xFA);
+    set_rights(dst, code ? 0xF3 : 0xFB);
     w16_sel_set(dst, w16_sel_base(src), w16_sel_limit(src));
     return dst;
 }
@@ -236,7 +240,8 @@ static u32 SetSelectorLimit16(struct w16frame *f) /* (sel, limit) */
     u16 s = A(f, 4);
     if (w16_trace)
         w16_log("SetSelectorLimit(%x, %x)", s, D(f, 0));
-    return w16_sel_set(s, w16_sel_base(s), D(f, 0)) ? 0 : s;
+    w16_sel_set(s, w16_sel_base(s), D(f, 0));
+    return f->edx << 16;               /* Windows 98 SE clears AX and preserves DX */
 }
 
 /* (sel, op, rights): op 0 reads, 1 sets the type/flags (low byte access,
