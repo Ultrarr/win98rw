@@ -1105,6 +1105,11 @@ GetVDMPointer32W. The [SE control](cleanroom/win16-thunks.md#76-generic-thunk-re
 documents which registers each check can rely on. With the previous
 W16HOST.DLL the same test failed check 101 with EAX = A55A0000h.
 
+Check 106 repeats the [QT_Thunk](cleanroom/win16-thunks.md#2-kernel32-the-32---16-side)
+subtraction from check 37 with a mapped Win16 data selector in ES.
+It checks both the result of 52 minus 9 and the returned selector.
+The previous KERNEL32.DLL faulted in memset on this second call.
+
 ### Win16 static imports
 
 W16TEST check 81 prepares a temporary Windows directory under W16IMP

@@ -91,6 +91,15 @@ stack as they are (words, first pushed highest), calls the target with
 a far call, and returns `DX:AX` in EAX (also DX in EDX). The 16-bit
 routine pops its arguments; the 32-bit caller restores ESP from EBP.
 
+The caller can still have a Win16 data selector in ES. On 86Box the
+[Rage Pro callback](ati-base.md#where-win98rw-stops) arrived with
+flat DS and SS but a different ES. A string copy in the initial call
+to W16HOST then faulted. Our choice is to save ES, use the caller's
+flat DS for ES while running the C helper and restore the original ES
+on return. The saved selector is outside the 16-bit argument area.
+The [W16TEST control](../TESTING.md#win16-generic-thunk-results)
+also checks this on a later call, after W16HOST initialization.
+
 `UTRegister`/`UTUnRegister` (universal thunks) are Win32s only:
 WinDirect uses them when `GetVersion` reports a major version below 4,
 which ours never does. They are not provided.

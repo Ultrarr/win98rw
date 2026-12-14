@@ -88,17 +88,24 @@ u32 qt_call(u32 ra, u32 ebp, u32 target)
     return w16_callproc(target, args, (int)n, &r);
 }
 
-/* EDX = the 16:16 routine; returns DX:AX in EAX, and DX in EDX */
+/* EDX = the 16:16 routine. Return DX:AX in EAX and DX in EDX.
+ * A display callback may arrive with a Win16 selector in ES. String
+ * operations in the C helper need flat ES. Keep ra at the original
+ * return address so the saved selector never enters the arguments. */
 __asm__(".globl _QT_Thunk\n"
         "_QT_Thunk:\n"
+        "    push %es\n"
+        "    push %ds\n"
+        "    pop %es\n"
         "    pushl %edx\n"
         "    pushl %ebp\n"
-        "    leal 8(%esp), %eax\n"
+        "    leal 12(%esp), %eax\n"
         "    pushl %eax\n"
         "    call _qt_call\n"
         "    addl $12, %esp\n"
         "    movl %eax, %edx\n"
         "    shrl $16, %edx\n"
+        "    pop %es\n"
         "    ret\n");
 
 /* ------------------------------------------------------- flat thunks */
