@@ -602,7 +602,9 @@ lpData)`:
    clipping and raster operations, aspect ratios, logical pixels per
    inch, `dpCaps1` (e.g. C1_DIBENGINE, C1_COLORCURSOR), ...) and returns
    its size. With `InfoContext` (8000h) set, it only describes, without
-   touching the hardware.
+   touching the hardware. For the primary screen Windows 98 SE
+   [passes three null pointers](#primary-display-enable-arguments)
+   after the style on both calls.
 2. Then with style `EnableDevice` (0) and `lpDevice` pointing to a block
    of `dpDEVICEsize` bytes: the driver sets the mode, fills the
    `DIBENGINE` header and its own data after it, and returns nonzero.
@@ -787,8 +789,9 @@ Mobility), on 86Box's Rage Pro:
   `Display\Settings\<device id with \ as _>` (and `..._0001`) under
   HKEY_CURRENT_USER and HKEY_CURRENT_CONFIG and its own options under
   `HKLM\Software\ATI Technologies\Driver\0000\Dal`, then the driver
-  frees the DLL and `Enable(InquireInfo)` returns 0. The same package
-  drives the emulated desktop Rage Pro PCI under Windows 98 SE.
+  used to free the DLL and return zero from Enable. With the
+  [primary screen arguments](#primary-display-enable-arguments)
+  seen on Windows 98 SE the PCI driver continues initialization.
 
 NeoMagic's Windows 98 driver (`NMGC5.DRV`, mini-VDD `NMGC5VDD.VXD`): the
 driver imports only KERNEL and DIBENG entry points we provide and its
@@ -1191,14 +1194,60 @@ and values. The last two reads returned 5C004750h at E0FFFCE0h
 and 10751A77h at E0FFFCB0h. Windows next read 00000015h at
 E0FFFCE4h. On win98rw InquireInfo returned zero without that read.
 The Windows sample covers the whole boot. It does not identify
-which function made the next read or whether Windows had already
-finished InquireInfo at that point.
+which function made the next read. The follow-up below added call
+boundaries to the same experiment.
 
 The first win98rw run found no IDCMonitorInfo value. Supplying
 four zero bytes as REG_BINARY in the display class's
 `INFO\INFO\DAL` key let the driver copy it to the ATI software key.
 The helper's query then succeeded. The register sequence and the
 zero result stayed the same.
+
+### Primary display Enable arguments
+
+On Rage Pro PCI with BASE, a second diagnostic build of 86Box
+numbered the raw register operations and recorded the boundaries
+of Win16 calls with the 18-byte Enable signature. We compared the
+style, the three trailing pointer arguments and the result in AX.
+The two outer calls on Windows 98 SE looked like this.
+
+| Call | Style | lpDeviceType | lpOutputFile | lpData | AX |
+|---|---:|---|---|---|---:|
+| InquireInfo | 1 | NULL | NULL | NULL | 006Eh |
+| EnableDevice | 0 | NULL | NULL | NULL | 0001h |
+
+The first call began just after the nine port reads also seen when
+loading the module alone. It enclosed the earlier 75 transactions,
+the next dword read at E0FFFCE4h and further initialization. The
+shorter nested style 1 call returned 6Eh without a register access.
+The outer call returned 6Eh before the style 0 call began.
+
+On win98rw the former caller supplied a pointer to `"DISPLAY"` for
+lpDeviceType. An isolated W16TEST build still mapped that string
+but passed zero instead. This kept selector allocation unchanged.
+The first InquireInfo now reached the E0FFFCE4h read and returned
+6Eh. The driver reported 640×480×8 and requested 480h bytes for the
+PDEVICE. EnableDevice returned 1. GDI32 and the direct driver test
+now omit the string mapping and pass three null far pointers.
+
+At 16 bpp the [direct test](../TESTING.md#ati-base-primary-display)
+on the regular emulator got PDEVICE size 58h, type 5250h and pitch
+1280. PATCOPY and SRCCOPY passed the pixel checks. The direct path
+and an active GDI screen exercise different callbacks in DriverInit.
+
+With ATI2DRAE.DRV as W98RW_DISPLAY, GDI accepted the 16 bpp screen.
+On both PCI and AGP, W16TEST /D entered DriverInit in ATID32AE.DLL
+and never logged its return. On PCI a diagnostic build of GDI32
+logged two ExtEscape calls. The first (7302h, 4 bytes in, 152 out)
+returned 152. The second (7306h, 16 bytes in, 8 out) returned zero
+after a successful registry query for Portrait. Neither call
+appeared in the direct test.
+
+After a write of 00101000h to E0FFF950h the emulator reported a
+segment limit fault. Selector 00AFh had base zero and allowed
+offsets 400h through FFFFFFFFh. The effective offset was 2Ch.
+W16TEST reported FFFFFFFFh as the read address. This observation
+does not establish which input or callback led to that offset.
 
 ### Missing Win16 registry entries
 
@@ -1216,6 +1265,6 @@ Each gave the same 1012 result and cleared the type. The control
 value IDCMonitorInfo returned four zero bytes and REG_BINARY.
 A one-byte buffer gave ERROR_MORE_DATA (234), type REG_BINARY and
 size 4 without a partial copy. We translate missing entries at the
-Win16 boundary only. The helper now sees 1012 for each option, but
-the trace still ends at FreeLibrary and InquireInfo returns zero.
+Win16 boundary only. With the former device name argument the
+helper saw 1012 for each option and InquireInfo still returned zero.
 

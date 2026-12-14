@@ -239,6 +239,14 @@ fix_text equ $ - 4
 enable: prologue
         push    si
         push    di
+        ; The primary display gets three null far pointers on both calls.
+        mov     eax, [bp + 6]           ; lpData
+        or      eax, [bp + 10]          ; lpOutputFile
+        or      eax, [bp + 14]          ; lpDeviceType
+        jz      .primary
+        xor     ax, ax
+        jmp     .out
+.primary:
         les     di, [bp + 20]           ; lpDevice
         test    word [bp + 18], 1       ; InquireInfo: a GDIINFO
         jz      .device

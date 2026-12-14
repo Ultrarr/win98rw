@@ -285,14 +285,15 @@ int drv_init(void)
     fn_control = proc(m, (const char *)3);
     if (!fn_enable || !fn_bitblt || !fn_realize)
         return 0;
-    /* Enable(lpDevice, InquireInfo, "DISPLAY", NULL, NULL): GDIINFO, then
-     * Enable(lpDevice, EnableDevice, ...) into a PDEVICE of its size */
+    /* Windows passes NULL for the device type, output file and mode
+     * on both calls for the primary display. A device name here can
+     * make a minidriver reject the first InquireInfo. */
     static u8 gdiinfo[256];
     static short dm[16] = { 13 };   /* DRAWMODE: R2_COPYPEN */
-    u32 pi = map_ls(gdiinfo, sizeof gdiinfo), pt = map_ls("DISPLAY", 8);
+    u32 pi = map_ls(gdiinfo, sizeof gdiinfo);
     driver_info = pi;
     dmode = map_ls(dm, sizeof dm);
-    u16 a[9] = { hi(pi), lo(pi), 1, hi(pt), lo(pt), 0, 0, 0, 0 };
+    u16 a[9] = { hi(pi), lo(pi), 1 };
     if (!call16(fn_enable, a, 9, NULL))
         return 0;
     u32 size = *(const u16 *)(gdiinfo + 26);
@@ -308,7 +309,7 @@ int drv_init(void)
     pdev = map_ls(pdev_mem, size);
     if (!pdev)
         return 0;
-    u16 b[9] = { hi(pdev), lo(pdev), 0, hi(pt), lo(pt), 0, 0, 0, 0 };
+    u16 b[9] = { hi(pdev), lo(pdev), 0 };
     if (!(u16)call16(fn_enable, b, 9, NULL) || !read_primary(0, 0)) {
         dbgout("gdi: display driver %s: Enable failed\n", name);
         return 0;
