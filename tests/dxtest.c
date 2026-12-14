@@ -1386,6 +1386,55 @@ static void t_vram_speed(IDirectDrawSurface *a, IDirectDrawSurface *b, int bytes
          !on_w98rw ? "runtime" : hal ? "HAL" : "HEL", (unsigned)copies, (unsigned)fills);
 }
 
+static DWORD hal_free(IDirectDraw *dd)
+{
+    DDCAPS hw = { 0 };
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    return hw.dwVidMemFree;
+}
+
+/* W16THAL returns an address inside a larger block. Check rollback
+ * and runtime placement while a second request could alias that block. */
+static void t_hal_alloc(IDirectDraw *dd, HMODULE th)
+{
+    halcalls_fn count = (halcalls_fn)(void *)GetProcAddress(th, "W16THAL_Allocations");
+    CHECK(count != NULL, "allocation counters");
+    DWORD initial = count(), free0 = hal_free(dd);
+    DWORD caps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    IDirectDrawSurface *a = mk_surface(dd, 65, 32, 0, caps);
+    LONG pitch;
+    lock(a, &pitch);
+    unlock(a);
+    CHECK(pitch == 128 && count() == initial + 1 && hal_free(dd) == free0 - (128 * 32 + 64),
+          "driver allocation and pitch %d", (int)pitch);
+    fill(a, NULL, 0x37);
+    DWORD left = hal_free(dd);
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.ddsCaps.dwCaps = caps;
+    d.dwHeight = 32;
+    IDirectDrawSurface *b = NULL;
+    d.dwWidth = 66;
+    HR(IDirectDraw_CreateSurface(dd, &d, &b, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.dwWidth = 67;
+    HR(IDirectDraw_CreateSurface(dd, &d, &b, NULL), DDERR_OUTOFVIDEOMEMORY);
+    CHECK(!b && hal_free(dd) == left, "failed request leaked video memory");
+    for (int w = 68; w <= 70; w++) {
+        b = mk_surface(dd, w, 32, 0, caps);
+        lock(b, &pitch);
+        unlock(b);
+        CHECK(pitch == ((w + 3) & ~3), "runtime pitch %d for width %d", (int)pitch, w);
+        fill(b, NULL, 0x61);
+        IDirectDrawSurface_Release(b);
+        CHECK(hal_free(dd) == left && px(a, 64, 31, 1) == 0x37, "fallback changed live surface");
+    }
+    IDirectDrawSurface_Release(a);
+    CHECK(count() == initial + 0x10001 && hal_free(dd) == free0, "unbalanced driver allocation");
+    note("driver surface allocation and fallback: PASS");
+}
+
 /* Borrow the display for a movie at the other depth and request the
  * original mode again, without releasing exclusive access in between. */
 static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
@@ -1397,7 +1446,15 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
           (desk.bpp == 8 || desk.bpp == 16) && calls && calls() != (DWORD)-1, "expected a 640x480 driver desktop");
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);
     DWORD other = desk.bpp == 8 ? 16 : 8;
+    DWORD local = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    DWORD free0 = hal_free(dd);
+    IDirectDrawSurface *stale = mk_surface(dd, 65, 32, 0, local);
+    IDirectDrawSurface *keep = mk_surface(dd, 65, 32, 0, local);
+    DWORD two = hal_free(dd);
+    CHECK(two < free0, "two surfaces use video memory");
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, other), DD_OK);
+    HR(IDirectDrawSurface_IsLost(stale), DDERR_SURFACELOST);
+    HR(IDirectDrawSurface_IsLost(keep), DDERR_SURFACELOST);
     CHECK(info(&mode) && mode.bpp == (int)other && !(mode.flags & W98RW_DISP_DRIVER) &&
           calls() == (DWORD)-1, "HAL still active on VBE");
     if (other == 16 && (mode.flags & W98RW_DISP_PAN) && mode.vram_size >= 2u * mode.pitch * mode.h) {
@@ -1419,6 +1476,21 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
     CHECK(info(&mode) && (mode.flags & W98RW_DISP_DRIVER) && mode.fb == desk.fb &&
           mode.bpp == desk.bpp && mode.pitch == desk.pitch && calls() != (DWORD)-1,
           "driver after mode change: flags %lx, fb %lx, initial %lx", mode.flags, (DWORD)mode.fb, (DWORD)desk.fb);
+    CHECK(hal_free(dd) == free0, "heap did not return with the desktop");
+    IDirectDrawSurface *fresh = mk_surface(dd, 65, 32, 0, local);
+    fill(fresh, NULL, 0x17);
+    DWORD one = hal_free(dd);
+    IDirectDrawSurface_Release(stale);
+    CHECK(hal_free(dd) == one, "late release freed memory in the new mode");
+    HR(IDirectDrawSurface_Restore(keep), DD_OK);
+    HR(IDirectDrawSurface_IsLost(keep), DD_OK);
+    CHECK(hal_free(dd) == two, "Restore did not repeat driver placement");
+    fill(keep, NULL, 0x35);
+    CHECK(px(fresh, 64, 31, desk.bpp / 8) == 0x17 && px(keep, 64, 31, desk.bpp / 8) == 0x35,
+          "new and restored surfaces overlap");
+    IDirectDrawSurface_Release(fresh);
+    IDirectDrawSurface_Release(keep);
+    CHECK(hal_free(dd) == free0, "heap after final release");
     IDirectDrawSurface *primary = mk_primary(dd, 0);
     LONG pitch;
     BYTE *fb = lock(primary, &pitch);
@@ -1575,7 +1647,8 @@ static void t_hal(IDirectDraw *dd)
     if (rect_heap) {
         t_hal_return(dd, ddcalls);
         note("rectangular heap: PASS");
-    }
+    } else
+        t_hal_alloc(dd, th);
 }
 
 #endif

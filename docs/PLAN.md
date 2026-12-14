@@ -595,11 +595,14 @@ Next display work on emulators, in order:
    from 16 bpp, runs /V, /M, /T and reaches the first level of Jazz 2.
    Two creations and both GART values passed on PCI. The
    [GetCaps comparison](cleanroom/ati-base.md#capabilities-and-video-memory)
-   now matches the SE flags and initial video memory on PCI. /T also
-   passes on Rage Pro AGP. BASE and ATIR3 have the same
-   [offscreen pitch and allocation differences](cleanroom/ati-base.md#offscreen-surfaces-at-16-bpp)
-   at 16 bpp. Next compare CanCreateSurface and CreateSurface replies
-   with these measurements. Check primary gamma support separately.
+   matches SE at 8 bpp on PCI. /T also passes on Rage Pro AGP.
+   [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
+   now matches the SE offscreen pitches and allocation costs for
+   BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost
+   surfaces across a depth change, late release and Restore.
+   Next compare the primary gamma interface at both depths with SE
+   before deciding how to report DDCAPS2_PRIMARYGAMMA. Keep the
+   ATIR3 DDCAPS2_CERTIFIED difference separate.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
@@ -614,12 +617,11 @@ Next display work on emulators, in order:
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.
    Sharing W16HOST's log fixed the failure after Single Player.
    The trace confirmed the driver's WaitForVerticalBlank callback.
-   With full BASE and the default registry settings it reaches
-   the same level with W98RW_DDHAL=0 and faults while checking
-   video modes with W98RW_DDHAL=1. With
-   the 2D control and W98RW_DDHAL=1 it loads the level and accepts
-   input. A diagnostic build with the normal DirectX version resource
-   confirmed WaitForVerticalBlank in ATID32AE.DLL too.
+   With full BASE and W98RW_DDHAL=1 the old crash during the mode
+   check is resolved. Both the default settings and the 2D control
+   reach the level and accept input. A diagnostic build with the
+   normal DirectX version resource confirmed WaitForVerticalBlank
+   in ATID32AE.DLL too.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

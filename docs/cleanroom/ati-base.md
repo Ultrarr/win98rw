@@ -239,7 +239,7 @@ reported a constant total on each system. Free space returned to the
 initial value. Repeat with pairs of equal surfaces. Record lPitch
 and the drop in free bytes from the initial reading.
 
-| One surface | win98rw pitch / bytes used | SE pitch / bytes used |
+| One surface | win98rw #355 pitch / bytes used | SE and updated win98rw pitch / bytes used |
 | --- | --- | --- |
 | 64×32 | 64 / 2,048 | 64 / 2,112 |
 | 65×32 | 68 / 2,176 | 128 / 4,160 |
@@ -273,7 +273,7 @@ the sampled colour key, effect, palette, Z depth, surface and ROP
 fields agreed. The two drivers gave the same pitches and allocation
 costs within each OS.
 
-| One surface | win98rw pitch / bytes used | SE pitch / bytes used |
+| One surface | win98rw #355 pitch / bytes used | SE and updated win98rw pitch / bytes used |
 | --- | --- | --- |
 | 32×32 | 64 / 2,048 | 64 / 2,112 |
 | 33×32 | 68 / 2,176 | 128 / 4,160 |
@@ -287,10 +287,35 @@ costs within each OS.
 
 Each second surface doubled the cost. SE rounded row bytes up to a
 multiple of 64 for these widths and charged another 64 bytes per
-surface at both depths. The tests do not identify which component
-chose those values. BASE advertises CreateSurface and CanCreateSurface
-in the B2h callback mask. Check their replies before changing pitch
-or allocation. Keep the [rectangular heap](ddhal.md#8-heap-manager-exported-by-ddrawdll)
+surface at both depths.
+
+### Driver placement of offscreen surfaces
+
+On Rage Pro PCI at 16 bpp a diagnostic DDRAW based on #355 sent a
+second, independent request directly to the advertised callbacks.
+It used one surface with fpVidMem cleared and destroyed it before
+returning to the test. It never drew on the diagnostic surface.
+Each driver saw the first 256×128 request and two of each size above.
+
+| Driver | CanCreateSurface | CreateSurface | DestroySurface |
+| --- | --- | --- | --- |
+| BASE ATID32AE.DLL, eBMMode 01 | HANDLED, DD_OK | HANDLED, DD_OK | HANDLED, DD_OK |
+| Inbox ATIR3HAL.DLL | NOTHANDLED | HANDLED, DD_OK | HANDLED, DD_OK |
+
+Read lPitch from DDRAWI_DDRAWSURFACE_GBL. The input descriptor's
+pitch stayed unchanged. For 65×32, BASE returned 192 with an initial
+pitch of either 0 or 132. The surface global reported a block of
+6,144 × 1 and the heap lost 6,208 bytes. DestroySurface returned
+all 6,208 bytes. Free space recovered after each of the 38 requests.
+
+Repeat the public DX5 test with [driver placement](ddhal.md#7-ddrawdll-over-the-hal-our-design)
+enabled and no extra requests. The program and driver files matched
+the SE control by SHA-256 within each pair. All 36 surfaces in the
+16 bpp pairs and all 10 in the BASE 8 bpp pairs matched the SE pitch
+and allocation costs above. The runtime uses the driver's returned
+pitch and accounts for its actual allocations. The observed 64-byte
+increments are specific to these measurements. Keep the dwCaps2
+differences and the [rectangular heap](ddhal.md#8-heap-manager-exported-by-ddrawdll)
 test separate.
 
 See the [2D results](../TESTING.md#ati-base-with-the-default-settings)
@@ -321,8 +346,9 @@ Forcing a success result on 70201h would disagree with the PCI control.
 2. Keep the zero query, buffer address and release checks above.
    A successful DirectDrawCreate alone cannot establish that the
    driver received the correct addresses.
-3. Keep the [public caps and heap comparison](#capabilities-and-video-memory)
-   separate from pitch and allocation costs. Check AGP separately.
+3. Repeat the [paired allocation test](#driver-placement-of-offscreen-surfaces)
+   when changing heap ownership or driver callbacks. Check primary
+   gamma support separately before changing dwCaps2. Repeat on AGP.
    The PCI result does not prescribe the GART addresses on an AGP system.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with

@@ -33,7 +33,7 @@ static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFr
 
 /* blocks after the visible page, first fit; offsets from disp.fb */
 #define MAX_BLOCKS 64
-static struct { DWORD off, size; int used; } blocks[MAX_BLOCKS];
+static struct { DWORD off, size; int used; struct surface *owner; } blocks[MAX_BLOCKS];
 static int nblocks;
 static DWORD heap_start, heap_end;
 static DWORD rect_pitch;
@@ -46,6 +46,7 @@ static void set_heap(DWORD start, DWORD end, const VIDMEM *rect)
     blocks[0].off = heap_start;
     blocks[0].size = heap_end - heap_start;
     blocks[0].used = 0;
+    blocks[0].owner = NULL;
     rect_pitch = rect ? rect->dwWidth : 0;
     if (rect)
         heap_desc = *rect;
@@ -76,7 +77,7 @@ void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect)
     set_heap(start, end, rect);
 }
 
-static DWORD vram_alloc(DWORD size)
+static DWORD vram_alloc(DWORD size, struct surface *owner)
 {
     if (!size || size > ~63u)
         return 0;
@@ -91,9 +92,11 @@ static DWORD vram_alloc(DWORD size)
             blocks[i + 1].off = blocks[i].off + size;
             blocks[i + 1].size = blocks[i].size - size;
             blocks[i + 1].used = 0;
+            blocks[i + 1].owner = NULL;
             blocks[i].size = size;
         }
         blocks[i].used = 1;
+        blocks[i].owner = owner;
         return blocks[i].off;
     }
     return 0;
@@ -111,7 +114,7 @@ DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps)
     }
     if (!row || height > ~0u / row)
         return 0;
-    DWORD off = vram_alloc(row * height);
+    DWORD off = vram_alloc(row * height, NULL);
     if (off)
         *pitch = (LONG)row;
     return off;
@@ -119,12 +122,14 @@ DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps)
 
 /* frees the block that holds off (a driver's aligned allocation may
  * start inside its block) */
-void vram_free(DWORD off)
+static void block_free(DWORD off, struct surface *owner)
 {
     for (int i = 0; i < nblocks; i++) {
-        if (off < blocks[i].off || off - blocks[i].off >= blocks[i].size || !blocks[i].used)
+        if (off < blocks[i].off || off - blocks[i].off >= blocks[i].size ||
+            !blocks[i].used || blocks[i].owner != owner)
             continue;
         blocks[i].used = 0;
+        blocks[i].owner = NULL;
         if (i + 1 < nblocks && !blocks[i + 1].used) {          /* merge with the next */
             blocks[i].size += blocks[i + 1].size;
             for (int j = i + 1; j + 1 < nblocks; j++)
@@ -139,6 +144,29 @@ void vram_free(DWORD off)
         }
         return;
     }
+}
+
+void vram_free(DWORD off) { block_free(off, NULL); }
+
+/* Accept only a range inside an allocation made for this surface.
+ * The returned pointer may be aligned up within the block. */
+int vram_holds(struct surface *s, FLATPTR p, DWORD size)
+{
+    DWORD off = (DWORD)p - (DWORD)disp.fb;
+    for (int i = 0; i < nblocks; i++)
+        if (blocks[i].owner == s && size <= blocks[i].size && off >= blocks[i].off &&
+            off - blocks[i].off <= blocks[i].size - size)
+            return 1;
+    return 0;
+}
+
+/* A failed CreateSurface or a declined DestroySurface can leave
+ * allocations behind. Coalescing does not move earlier busy blocks. */
+void vram_discard(struct surface *s)
+{
+    for (int i = nblocks - 1; i >= 0; i--)
+        if (blocks[i].owner == s)
+            block_free(blocks[i].off, s);
 }
 
 DWORD vram_free_bytes(void)
@@ -175,10 +203,12 @@ static FLATPTR heap_take(DWORD size, DWORD align)
     if (!size)
         return 0;
     if (align <= 64) {                  /* every block starts on 64 */
-        DWORD off = vram_alloc(size);
+        DWORD off = vram_alloc(size, native_client);
         return off ? (FLATPTR)(disp.fb + off) : 0;
     }
-    DWORD off = vram_alloc(size + align);
+    if (size > ~0u - align)
+        return 0;
+    DWORD off = vram_alloc(size + align, native_client);
     if (!off)
         return 0;
     DWORD a = (DWORD)(disp.fb + off);
@@ -189,7 +219,7 @@ static FLATPTR heap_take(DWORD size, DWORD align)
 static void heap_give(FLATPTR p)
 {
     if (p >= heap_desc.fpStart && p <= heap_desc.fpEnd)
-        vram_free((DWORD)((BYTE *)p - disp.fb));
+        block_free((DWORD)((BYTE *)p - disp.fb), native_client);
 }
 
 EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void *alignment, LPLONG pitch)
@@ -198,7 +228,11 @@ EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void 
     if (!our_heap(v) || !w || !h)
         return 0;
     DWORD pa = a && a->dwPitchAlignment ? a->dwPitchAlignment : 1;
+    if (w > ~0u - (pa - 1))
+        return 0;
     DWORD p = (w + pa - 1) / pa * pa;
+    if (h > ~0u / p)
+        return 0;
     FLATPTR r;
     {
         DD_LOCK();
@@ -319,6 +353,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     if (d->dwModeIndex == HEL_MODE_DESKTOP) {
         if (disp_owned) {
             disp_setmode(NULL, NULL);
+            native_leave_mode();
             disp_owned = 0;
             void (WINAPI *dc)(int, int, int) =
                 (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), dd_detaching ? "W98RW_UserDisplayChangePosted"
@@ -334,10 +369,13 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
         d->ddRVal = DD_OK;
         return DDHAL_DRIVER_HANDLED;
     }
-    if (d->dwModeIndex >= (DWORD)nmodes || !disp_setmode(&modes[d->dwModeIndex], &disp)) {
+    struct w98rw_disp next;
+    if (d->dwModeIndex >= (DWORD)nmodes || !disp_setmode(&modes[d->dwModeIndex], &next)) {
         d->ddRVal = DDERR_UNSUPPORTEDMODE;
         return DDHAL_DRIVER_HANDLED;
     }
+    native_leave_mode();                /* the old heap and dd_gbl are still valid */
+    disp = next;
     disp_owned = 1;
     mode_gen++;
     fill_vmi();

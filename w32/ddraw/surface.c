@@ -99,7 +99,9 @@ static struct surface *chain_root(struct surface *s) { return s->root ? s->root 
 
 static void mem_release(struct surface *s)
 {
-    if (s->in_vram && s->vram_off && s->gen == mode_gen)
+    if (s->native_mem)
+        native_release(s);
+    else if (s->in_vram && s->vram_off && s->gen == mode_gen)
         vram_free(s->vram_off);         /* (after a mode change the heap is new) */
     if (s->sysmem) {
         if (s->desc.lPitch * (LONG)s->desc.dwHeight >= 65536)
@@ -127,7 +129,11 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
         s->vram_caps = 1;
     }
     if (vram || want_vram) {
-        DWORD off = vram_surface(&s->desc.lPitch, s->desc.dwHeight, s->desc.ddsCaps.dwCaps);
+        HRESULT placed = vram ? native_place(s) : S_FALSE;
+        if (FAILED(placed))
+            return placed;
+        DWORD off = placed == DD_OK ? (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb :
+                    vram_surface(&s->desc.lPitch, s->desc.dwHeight, s->desc.ddsCaps.dwCaps);
         if (off) {
             s->gbl.lPitch = s->desc.lPitch;
             size = (DWORD)s->desc.lPitch * s->desc.dwHeight;

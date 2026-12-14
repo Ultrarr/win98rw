@@ -439,7 +439,8 @@ fix_deletedc equ $ - 4
         jne     .zero
 %endif
         ; the 32-bit functions W16THAL.DLL wrote into the shared block:
-        ; CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus
+        ; CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus,
+        ; CanCreateSurface, DestroySurface
         mov     si, shared
         mov     di, ddcb + 12           ; CreateSurface
         call    copy4
@@ -450,6 +451,10 @@ fix_deletedc equ $ - 4
         mov     di, ddcb + 24           ; WaitForVerticalBlank
         call    copy4
         mov     di, surfcb + 40         ; GetBltStatus
+        call    copy4
+        mov     di, ddcb + 28           ; CanCreateSurface
+        call    copy4
+        mov     di, surfcb + 8          ; DestroySurface
         call    copy4
         mov     ax, [fbbase]            ; fpPrimary and the heap after the screen
         mov     dx, [fbbase + 2]
@@ -549,9 +554,9 @@ s_entry: db     'InitZero', 0
 s_entry: db     'DriverInit', 0
 %endif
         align   4
-ddcb:   dd      48, 12h                 ; CreateSurface, WaitForVerticalBlank
+ddcb:   dd      48, 32h                 ; CreateSurface, CanCreateSurface, WaitForVerticalBlank
         times 10 dd 0
-surfcb: dd      64, 128h                ; Lock, Blt, GetBltStatus
+surfcb: dd      64, 129h                ; DestroySurface, Lock, Blt, GetBltStatus
         times 14 dd 0
 %ifdef RECT_HEAP
 display_name: db 'DISPLAY', 0
