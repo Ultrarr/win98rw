@@ -29,6 +29,7 @@ class Sample:
     address: int
     flags: int
     bpp: int
+    gaps: tuple = ()   # optional four (count, ticks) pairs and wrapper ticks
 
     def racing(self):
         return (self.width, self.height, self.bpp) == (640, 480, 8)
@@ -52,13 +53,16 @@ def read_log(lines):
                         totals[1:], (last.flips, last.blts, last.unlocks, last.primary))):
                     raise ValueError(f"line {n}: clock or counters reset")
         else:
-            if len(fields) != 18 or fields[0] != "COST" or int(fields[1]) != totals[0]:
+            if len(fields) not in (18, 27) or fields[0] != "COST" or int(fields[1]) != totals[0]:
                 raise ValueError(f"line {n}: missing or mismatched COST record")
             values = [int(f, 16 if i in (11, 15, 16) else 10)
                       for i, f in enumerate(fields[2:], 2)]
             if min(values) < 0 or max(values) > 0xffffffff:
                 raise ValueError(f"line {n}: invalid COST field")
-            samples.append(Sample(*totals, *values))
+            gaps = tuple(values[16:])
+            if samples and bool(gaps) != bool(samples[-1].gaps):
+                raise ValueError(f"line {n}: gap profiling changed")
+            samples.append(Sample(*totals, *values[:16], gaps))
             totals = None
     if totals is not None:
         raise ValueError("incomplete final interval")
@@ -76,6 +80,7 @@ def measure(samples, offset):
         raise ValueError(f"{start.ms} ms: invalid primary at window start")
     prev = start
     ticks = calls = held = 0
+    gaps = [0] * 9
     for s in samples:
         if s.ms <= start.ms or s.ms > start.ms + 60000:
             continue
@@ -88,6 +93,17 @@ def measure(samples, offset):
             raise ValueError(f"{s.ms} ms: unmatched, partial or failed Lock/Unlock")
         if bool(s.ticks) != bool(start.ticks) or s.lock_ticks + s.unlock_ticks + s.held > s.ticks:
             raise ValueError(f"{s.ms} ms: inconsistent timing")
+        if s.gaps:
+            if not s.ticks or sum(s.gaps[:8:2]) != s.locks:
+                raise ValueError(f"{s.ms} ms: unmatched gaps")
+            low = 0
+            for i, high in enumerate((1 << 16, 1 << 20, 1 << 22, 1 << 32)):
+                n, elapsed = s.gaps[2 * i : 2 * i + 2]
+                if not n * low <= elapsed <= n * (high - 1):
+                    raise ValueError(f"{s.ms} ms: inconsistent gap bucket {i}")
+                low = high
+            for i, value in enumerate(s.gaps):
+                gaps[i] += value
         ticks += s.ticks
         calls += s.lock_ticks + s.unlock_ticks
         held += s.held
@@ -101,6 +117,12 @@ def measure(samples, offset):
     if ticks:
         result += (f"  Lock+Unlock {calls / count:.1f} ticks ({100 * calls / ticks:.4f}%)"
                    f"  held {100 * held / ticks:.4f}%")
+    if start.gaps:
+        result += (f"\n  ticks per update: Unlock wrapper {gaps[8] / count:.1f}"
+                   f"  until next Lock {sum(gaps[1:8:2]) / count:.1f}")
+        for i, label in enumerate(("<2^16", "[2^16,2^20)", "[2^20,2^22)", ">=2^22")):
+            n, elapsed = gaps[2 * i : 2 * i + 2]
+            result += f"\n    {label} ticks: {n} gaps, {elapsed / count:.1f} ticks/update"
     return result
 
 

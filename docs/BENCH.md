@@ -721,6 +721,46 @@ the calls. Most of the gap was in the remainder. Profile that interval
 before attributing it to a game routine or an OS service. The two
 windows share a run and cannot establish run-to-run variance.
 
+After the [VDD service 14h correction](cleanroom/vdd.md#displayinfo-on-windows-98-se)
+in #313, a fresh pair used ATIR3 with DDHAL enabled on win98rw.
+The game, controller, profiler and both ATIR3 files matched across
+the two disks. Both guests used the 16-bit menu and the 8-bit race.
+
+| Start | win98rw primary Unlocks/s | Windows 98 SE primary Unlocks/s | Difference |
+|---|---:|---:|---:|
+| +12 s | 14613 / 59.916 = 243.891 | 14607 / 59.291 = 246.361 | −1.00% |
+| +80 s | 14633 / 59.976 = 243.981 | 14616 / 59.270 = 246.600 | −1.06% |
+
+On win98rw the two calls saved 3,064 and 2,313 ticks per update
+relative to Windows 98 SE. Holding the buffer took 2,043 and 2,071
+extra ticks. The remainder added 12,137 and 11,998 ticks.
+
+#### Time from Unlock to the next Lock
+
+We repeated the pair with [gap profiling](../dev-scripts/nfs2bench/README.md#time-between-primary-updates)
+on separate 86Box instances running concurrently. All rates use guest
+time. The last three columns show guest ticks per primary update.
+Wrapper covers the counter and any log write after Unlock. The next
+column measures from leaving that code to the next Lock. Its subset
+in the final column sums only gaps of at least 2^22 ticks (15.73 ms
+at this clock) and divides by the same total update count.
+
+| System | Start | Unlocks/s | Wrapper | Until next Lock | Long gaps |
+|---|---|---:|---:|---:|---:|
+| win98rw | +12 s | 243.798 | 481 | 989214 | 979742 |
+| Windows 98 SE | +12 s | 246.454 | 3459 | 973803 | 964531 |
+| win98rw | +80 s | 243.760 | 485 | 989430 | 980100 |
+| Windows 98 SE | +80 s | 246.771 | 3497 | 973437 | 964286 |
+
+On both systems roughly one gap in nine accounted for 99% of the
+time after the wrapper. The mean duration of those long gaps was
+0.53 and 0.52 ms higher on win98rw. This accounts for nearly all
+the difference in the time until the next Lock. The wrapper took
+less time on win98rw. These measurements include game and system
+work and interrupts. Identifying which contributes the extra time
+requires sampling inside the long gaps. A gap count cannot establish
+the number of frames presented.
+
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines

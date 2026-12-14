@@ -18,6 +18,17 @@ static int n_dd, n_sf;
 static void *primary;
 static DWORD flips, blts, unl, unlp, t0, last;
 
+#ifdef NFS2_GAPS
+#if !defined(NFS2_PROFILE) || !defined(NFS2_TSC)
+#error NFS2_GAPS requires NFS2_PROFILE and NFS2_TSC
+#endif
+/* Charge each gap to the next successful primary Lock. A report can
+ * fall between the two calls, so keep the timestamps across reports. */
+static DWORD gap_count[4], gap_ticks[4], wrapper_ticks;
+static DWORD unlocked_at, returned_at;
+static int have_unlock;
+#endif
+
 #ifdef NFS2_PROFILE
 /* The NFS2SEN software renderer locks one primary at a time. Check
  * for a full-surface Lock and matching Unlock in the log reader. */
@@ -40,10 +51,19 @@ static DWORD stamp(void)
 static void report(DWORD ms, HANDLE h)
 {
     DWORD clock = stamp(), written;
-    char s[256];
+    char s[320];
     int n = wsprintfA(s, "COST %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lx %lu %lu %lu %lx %lx %lu\r\n",
                       ms, clock - prev_clock, locks, lock_ticks, unlock_ticks, held,
                       rects, errors, allblt, fastblt, gmask, pitch, width, height, addr, flags_seen, bpp);
+#ifdef NFS2_GAPS
+    n -= 2;                     /* append before CRLF */
+    for (int i = 0; i < 4; i++) {
+        n += wsprintfA(s + n, " %lu %lu", gap_count[i], gap_ticks[i]);
+        gap_count[i] = gap_ticks[i] = 0;
+    }
+    n += wsprintfA(s + n, " %lu\r\n", wrapper_ticks);
+    wrapper_ticks = 0;
+#endif
     WriteFile(h, s, n, &written, NULL);
     for (int i = 0; i < n; i++)
         __asm__ volatile("outb %0, $0xE9" :: "a"(s[i]));
@@ -129,6 +149,16 @@ static HRESULT WINAPI my_lock(void *s, LPRECT rect, LPDDSURFACEDESC desc, DWORD 
             errors++;
         else {
             locks++;
+#ifdef NFS2_GAPS
+            if (have_unlock) {
+                DWORD gap = begin - returned_at;
+                int i = gap < (1u << 16) ? 0 : gap < (1u << 20) ? 1 : gap < (1u << 22) ? 2 : 3;
+                gap_count[i]++;
+                gap_ticks[i] += gap;
+                wrapper_ticks += returned_at - unlocked_at;
+                have_unlock = 0;
+            }
+#endif
             if (locked)
                 errors++;
             locked = 1;
@@ -166,6 +196,13 @@ static HRESULT WINAPI my_unl(void *s, void *p)
 #endif
     unl++; if (s == primary) unlp++;
     tick();
+#ifdef NFS2_GAPS
+    if (s == primary) {
+        unlocked_at = end;
+        returned_at = stamp();
+        have_unlock = SUCCEEDED(r);
+    }
+#endif
     return r;
 }
 static void hook_sf(void *obj);
@@ -203,7 +240,12 @@ static HRESULT WINAPI my_cs(void *d, LPDDSURFACEDESC sd, void **out, IUnknown *u
 {
     HRESULT r = ((HRESULT (WINAPI *)(void *, LPDDSURFACEDESC, void **, IUnknown *))dd_cs[dd_find(d)])(d, sd, out, u);
     if (r == 0 && *out) {
-        if ((sd->dwFlags & DDSD_CAPS) && (sd->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)) primary = *out;
+        if ((sd->dwFlags & DDSD_CAPS) && (sd->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)) {
+            primary = *out;
+#ifdef NFS2_GAPS
+            have_unlock = 0;
+#endif
+        }
         hook_sf(*out);
     }
     return r;

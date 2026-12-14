@@ -29,6 +29,37 @@ class RaceTest(unittest.TestCase):
                    for s in read_log(fixture())]
         self.assertNotIn("ticks", measure(samples, 12))
 
+    def test_primary_gaps(self):
+        # Twenty updates. Check the 2^16 boundary, the denominator for
+        # each bucket and the exclusion of the first sample's own costs.
+        lines = [line + " 19 65535 1 65536 0 0 0 0 400" if line.startswith("COST") else line
+                 for line in fixture()]
+        samples = read_log(lines)
+        samples[22] = replace(samples[22], gaps=(0,) * 9)
+        first = measure(samples, 12)
+        self.assertIn("Unlock wrapper 20.0  until next Lock 6553.6", first)
+        self.assertIn("1140 gaps, 3276.8 ticks/update", first)
+        self.assertIn("60 gaps, 3276.8 ticks/update", first)
+        self.assertIn(">=2^22 ticks: 0 gaps", first)
+        self.assertNotIn("wrapper", measure(read_log(fixture()), 12))
+        for bad in (" 19 1 0 0 0 0 0 0 1", " 20 1 0 0 0 0 0 1 1",
+                    " 19 1 1 65535 0 0 0 0 1", " 19 1 1 1048576 0 0 0 0 1", "", " 1"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                changed = lines.copy()
+                changed[101] = " ".join(changed[101].split()[:18]) + bad
+                measure(read_log(changed), 12)
+
+    def test_long_gaps(self):
+        lines = [line.replace(" 1000000 ", " 20000000 ") + " 18 0 0 0 1 1048576 1 4194304 500"
+                 if line.startswith("COST") else line for line in fixture()]
+        samples = read_log(lines)
+        result = measure(samples, 80)
+        self.assertIn("60 gaps, 52428.8 ticks/update", result)
+        self.assertIn("60 gaps, 209715.2 ticks/update", result)
+        with self.assertRaisesRegex(ValueError, "unmatched gaps"):
+            measure([replace(s, ticks=0, lock_ticks=0, unlock_ticks=0, held=0)
+                     for s in samples], 80)
+
     def test_incomplete_or_restarted(self):
         lines = list(fixture())
         for bad in (lines[:-1], lines + lines, lines[:25] + lines[27:]):
