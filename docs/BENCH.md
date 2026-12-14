@@ -620,6 +620,64 @@ is large. Use these figures to check that the path works. A longer
 unpaced queue of submissions still produced DDERR_WASSTILLDRAWING
 on the final Lock in a diagnostic run.
 
+### NFS II SE on the 86Box Rage Pro PCI
+
+On the [Soltek SL-56A5](../86box/ati/rage-pro-pci.cfg) in 86Box build
+11669, Mobile Pentium MMX 266, 64 MiB RAM and a 4 MiB ATI Rage Pro PCI
+(1002:4750), we used the Windows 98 SE ATIR3 package on both systems.
+The hashes of NFS2SEN.EXE, the profiler, the menu controller, ATIR3.DRV
+and ATIR3.VXD matched on all four disks. The win98rw test disks used
+the #302 kernel and W16HOST, with GDI32 and DDRAW from #294. Use the
+[ATIR3 settings](TESTING.md#ati-rage-pro-on-86box), `W98RW_PCSPK=0`
+and `W98RW_DDHAL=0` on win98rw. All three boots loaded ATIR3.VXD.
+Only the driver boots set `W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATIR3.DRV`.
+Set W98RW_VIDEO to the indicated desktop depth at 640×480 before
+W98RW and to 640x480x16 before W32RUN.
+
+The controller selected START in the software renderer and sent no
+input afterwards. There was no sound card. As in the [GD5429
+test](#nfs-ii-se-on-the-86box-gd5429), the game ran its menu at 16 bpp
+and raced at 8 bpp, pitch 640. The menu was RGB555 on Windows 98 SE and
+RGB565 on win98rw. The two windows count successful primary Unlocks per
+guest second, from one run per configuration. The [log reader](../dev-scripts/nfs2bench/README.md#checking-the-two-86box-race-windows)
+checks complete intervals with matching Locks and no Blts, Flips or
+errors. These counts do not measure the displayed frame rate.
+
+| System and desktop | +12 s | +80 s | Race Lock |
+|---|---:|---:|---|
+| win98rw VBE 16 bpp | 14445 / 59.214 = 243.946 | 14507 / 59.467 = 243.950 | B82B1000h |
+| win98rw ATIR3 16 bpp | 14463 / 59.286 = 243.953 | 14553 / 59.681 = 243.846 | B8586000h |
+| win98rw ATIR3 8 bpp | 14462 / 59.288 = 243.928 | 14474 / 59.348 = 243.884 | F0000000h |
+| Windows 98 SE ATIR3 8 bpp | 14607 / 59.291 = 246.361 | 14616 / 59.270 = 246.600 | C6EB2000h |
+
+The first two boots raced in linear VBE, flags 0Bh, with Lock one
+307,200-byte page above the base. The 8-bit ATIR3 boot went from
+flags 10h on the desktop to 0Bh in the menu to 1Ah in the race.
+The race Lock address then matched the original driver primary.
+Returning to it changed the rates by less than 0.03% against VBE.
+This comparison exercises software DirectDraw. Accelerated BitBlt
+readback remains a separate [driver test](TESTING.md#ati-rage-pro-on-86box).
+
+On the two ATIR3 8-bit boots, win98rw trailed Windows 98 SE by
+0.99% and 1.10%. Here are the average guest ticks per primary Unlock.
+The third column times the two calls. The fourth covers the interval
+from Lock returning to entering Unlock. The remainder includes game
+code, system work, interrupts and measurement overhead.
+
+| System | Window | Lock + Unlock | Buffer held | Remainder | Total |
+|---|---|---:|---:|---:|---:|
+| win98rw | +12 s | 578 | 102904 | 989725 | 1093208 |
+| Windows 98 SE | +12 s | 4174 | 100901 | 977182 | 1082257 |
+| win98rw | +80 s | 578 | 102917 | 989975 | 1093470 |
+| Windows 98 SE | +80 s | 3415 | 100906 | 976895 | 1081217 |
+
+Values rounded independently. The two calls took 0.053% of guest
+ticks on win98rw and 0.386% and 0.316% on Windows 98 SE. The savings
+of 2,837–3,596 ticks per update were smaller than the extra time outside
+the calls. Most of the gap was in the remainder. Profile that interval
+before attributing it to a game routine or an OS service. The two
+windows share a run and cannot establish run-to-run variance.
+
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines

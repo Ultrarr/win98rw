@@ -13,7 +13,8 @@
  * saves results and the host's trace (/V) between stages and on exit.
  * "/D" after an enable also makes the
  * DirectDraw escapes and loads the driver's 32-bit HAL DLL (observation).
- * "/P" with /E reads back both rectangles on a linear 16 bpp PDEVICE.
+ * "/P" with /E reads back both rectangles on a linear 16 bpp PDEVICE
+ * and retries the copy from a CPU fill if the source wasn't red.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <prsht.h>
@@ -82,11 +83,11 @@ static char logpath[128];
 
 /* /E /P on a DIBENGINE screen (w16/dibeng.c). The blitter can still
  * be running after BitBlt returns. Ask the driver for CPU access first. */
-static void read_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call)
+static int check_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call, int prepare_copy)
 {
     if (de[0] != 0x5250 || de[1] < 501 || de[2] < 321 || (de[4] >> 8) != 16) {
         say("W16TEST: readback needs a 16 bpp DIBENGINE screen\r\n");
-        return;
+        return 0;
     }
     u32 delta = de[7] | (u32)de[8] << 16, off = de[11] | (u32)de[12] << 16;
     u32 base = (u32)map((u32)de[13] << 16);
@@ -96,7 +97,7 @@ static void read_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call)
     if (!base || base + off < base || delta < 2u * de[1] || delta > 0x100000 ||
         base + off > 0xFFFFFFFFu - delta * 321) {
         say("W16TEST: no readable linear screen\r\n");
-        return;
+        return 0;
     }
     u16 a[7] = { (u16)(pd >> 16), (u16)pd, 39, 39, 501, 321, 1 };
     if ((de[14] & 1) && begin)
@@ -120,19 +121,35 @@ static void read_rectangles(const u16 *de, u32 pd, mapsl_fn map, call_fn call)
             }
         }
     }
+    /* A black source copied onto a black destination tells us nothing
+     * about SRCCOPY. Set up a separate control before ending access.
+     * Leave the original counts and samples intact. */
+    int retry = prepare_copy && readable && bad[0] &&
+                !IsBadWritePtr((void *)(base + off), delta * 321);
+    if (retry) {
+        for (int y = 0; y < 120; y++) {
+            volatile u16 *src = (volatile u16 *)(base + off + (40 + y) * delta);
+            volatile u16 *dst = (volatile u16 *)(base + off + (200 + y) * delta);
+            for (int x = 0; x < 200; x++) {
+                src[40 + x] = red;
+                dst[300 + x] = 0;
+            }
+        }
+    }
     if ((de[14] & 1) && begin && end) {
         a[2] = 1;
         call(end, a, 3, 0);
     }
     if (!readable) {
         say("W16TEST: screen is not readable\r\n");
-        return;
+        return 0;
     }
     say("W16TEST: readback at "); hex(base + off);
     say(" expected "); hex(red);
     say(" first pixels "); hex(sample[0]); say(" "); hex(sample[1]);
     say(" non-red inside "); hex(bad[0]); say(" "); hex(bad[1]);
     say(" red outside "); hex(edge[0]); say(" "); hex(edge[1]); say("\r\n");
+    return retry;
 }
 
 /* Some drivers fault before returning to the probe. Leave the last
@@ -550,7 +567,7 @@ void __stdcall start(void)
                     write_log(h, "drawing");
                     /* draw through the driver: a red brush, PATCOPY, then
                      * a screen to screen copy */
-                    static unsigned char lb[8] = { 0, 0, 0xFF, 0, 0, 0 }, pb[1024];
+                    static unsigned char lb[12] = { 0, 0, 0xFF, 0, 0, 0 }, pb[1024];
                     static short dm[16] = { 13 };
                     u32 pl = W16_MapLS(lb, sizeof lb), pp = W16_MapLS(pb, sizeof pb), pm = W16_MapLS(dm, sizeof dm);
                     u16 ro[9] = { (u16)(pd >> 16), (u16)pd, 2, (u16)(pl >> 16), (u16)pl, (u16)(pp >> 16), (u16)pp, 0, 0 };
@@ -568,8 +585,14 @@ void __stdcall start(void)
                     say(", BitBlt(SRCCOPY) ");
                     hex(r);
                     say("\r\n");
-                    if (pixels)
-                        read_rectangles(de, pd, W16_MapSL, W16_CallProc);
+                    if (pixels && check_rectangles(de, pd, W16_MapSL, W16_CallProc, 1)) {
+                        write_log(h, "SRCCOPY from CPU fill");
+                        u32 copy = W16_CallProc(W16_GetProcAddress(m, (const char *)1), cc, 16, 0);
+                        say("W16TEST: SRCCOPY from CPU fill returned ");
+                        hex(copy);
+                        say("\r\n");
+                        check_rectangles(de, pd, W16_MapSL, W16_CallProc, 0);
+                    }
                 }
                 if ((u16)r && ddesc) {
                     write_log(h, "DirectDraw escapes");

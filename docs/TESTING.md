@@ -1088,6 +1088,14 @@ failed for all 24,000 pixels of each rectangle. Both first pixels were
 zero, with 7C00h expected. An earlier PCI probe with `/D` for DirectDraw
 faulted after drawing. Test these stages separately.
 
+When the source contains non-red pixels and the screen is writable,
+`/P` preserves the counts, writes the source red and the destination
+black with the CPU, then calls SRCCOPY again. The second readback
+checks the source and destination independently. A correct copy
+has zero non-red pixels in both rectangles and zero red pixels on
+their borders. An AX value of 1 alone cannot establish that a copy
+occurred.
+
 For the GDI check copy `build/DISPCHK.EXE` to C:\ and boot a fresh
 copy of the installed disk with the same four SET lines above, then run
 
@@ -1099,7 +1107,10 @@ The PCI and AGP runs passed at a fixed 640×480×16. Both read back red
 and green with the driver flag set throughout. This does not establish
 that the driver's BitBlt or DirectDraw HAL works. Starting at 8 bpp
 on both buses gave a driver primary with pitch 640, then CDS_TEST returned
-DISP_CHANGE_BADMODE for 16 bpp.
+DISP_CHANGE_BADMODE for 16 bpp. W98RW_GdiSetMode in GDI32 rejects
+a new depth while the Win16 driver is active. DirectDraw has a
+separate path through VBE and ReEnable. In the [PCI race](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
+this returned the 8-bit primary to ATIR3 after the 16-bit menu.
 
 The same BASE procedure on [two further cards](../86box/README.md#ati-display-profiles)
 also installed 69 files per device. Both reported chip ID 64h, 21

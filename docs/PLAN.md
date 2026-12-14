@@ -524,8 +524,11 @@ Next display work on emulators, in order:
    selectors on both cards, Rage XL and LT Pro. Trace why InquireInfo
    and EnableDevice still return zero. With the opt-in Win16 import
    setting and DDRAW WC disabled, ATIR3 passes the 16 bpp GDI check on
-   PCI and AGP. Investigate direct BitBlt readback, depth changes and
-   software DirectDraw before testing HAL escapes again.
+   PCI and AGP. [Software NFS II SE on PCI](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
+   returns to the driver's 8-bit primary. Profile the time between
+   Unlock and the next Lock, which accounts for the largest measured
+   difference. Diagnose direct BitBlt and the GDI desktop depth
+   restriction before testing HAL escapes again.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
