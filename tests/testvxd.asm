@@ -582,13 +582,52 @@ time_out:
         or      byte [svc_bits], 80h
 .r:     ret
 
-; Read the display node's PCI class across a dword boundary. A machine
-; without PCI video has no display devnode. CF on failure.
+; Test VDD_Get_DISPLAYINFO independently of the Win16 PM entry, then
+; read the PCI class across a dword boundary if there is a display node.
 pci_tests:
-        mov     edi, display_info
+        VMMCall Get_Sys_VM_Handle
+        mov     dword [display_info], -1
+        mov     eax, display_info
+        mov     edi, other_info         ; the service uses EAX, leaves this alone
+        mov     ecx, 33
+        VxDCall VDD_ID, VDD_Get_DISPLAYINFO
+        jnc     .bad
+        cmp     eax, -1
+        jne     .bad
+        cmp     dword [display_info], -1
+        jne     .bad
+        mov     word [display_info + 50], -1
+        mov     eax, display_info
+        mov     edi, other_info
         mov     ecx, 50
         VxDCall VDD_ID, VDD_Get_DISPLAYINFO
         jc      .bad
+        test    eax, eax
+        jnz     .bad
+        cmp     word [display_info], 50
+        jne     .bad
+        cmp     word [display_info + 50], -1
+        jne     .bad
+        cmp     word [other_info], 0
+        jne     .bad
+        mov     word [display_info + 74], -1
+        mov     eax, display_info
+        xor     edi, edi                ; as in the ATI mini-VDD
+        mov     ecx, 74
+        VxDCall VDD_ID, VDD_Get_DISPLAYINFO
+        jc      .bad
+        test    eax, eax
+        jnz     .bad
+        cmp     word [display_info], 74
+        jne     .bad
+        movzx   eax, word [display_info + 24]
+        cmp     [display_info + 66], eax
+        jne     .bad
+        movzx   eax, word [display_info + 26]
+        cmp     [display_info + 70], eax
+        jne     .bad
+        cmp     word [display_info + 74], -1
+        jne     .bad
         cmp     dword [display_info + 4], 0
         je      .ok
         mov     dword [pci_data + 4], -1
@@ -1353,7 +1392,8 @@ log_conf    resd 1
 res_des     resd 1
 irq_des     resb 8
 cmconfig    resb 216
-display_info resb 50
+display_info resb 76
+other_info  resb 74
             alignb 4
 pci_data    resb 8
 id_buf      resb 64

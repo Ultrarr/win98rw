@@ -538,9 +538,12 @@ Next display work on emulators, in order:
    HAL mode returns from both desktop depths. Revisit the
    separate [direct W16TEST probe](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
    that faulted in ATIR3D16. BASE can now reopen the display class
-   key on PCI. The [full VDD reply](cleanroom/vdd.md#displayinfo-on-windows-98-se)
-   and the [initial GDIINFO](cleanroom/win16-display.md#initial-gdiinfo)
-   still leave both Enable calls returning zero. Working ATIR3 also
+   key on PCI. Returning [DISPLAYINFO](cleanroom/vdd.md#displayinfo-on-windows-98-se)
+   through EAX for VDD service 14h brought Reference Clock and Hardware
+   Table Length into line with Windows 98 SE. Both Enable calls still
+   return zero after the Win16 VDD and
+   [initial GDIINFO](cleanroom/win16-display.md#initial-gdiinfo) fixes.
+   Working ATIR3 also
    writes FFh before DIB_Enable. Trace the subsequent CRT controller
    initialization in BASE and the missing transition to mode setup.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)

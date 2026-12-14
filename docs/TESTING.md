@@ -1221,6 +1221,17 @@ On the 486 profiles with DDRAW WC disabled, the Cirrus GD5429 and
 S3 drivers also passed `W16TEST /E /P` at 640×480×16 after this
 change. Both rectangles and their borders matched on each card.
 
+For the ring 0 [VDD_Get_DISPLAYINFO](cleanroom/vdd.md#displayinfo-on-windows-98-se)
+check, run VMTEST then VXDTEST with TESTVXD installed. The PCI test
+checks carry and EAX on a short request, a separate untouched buffer
+in EDI, the bounds of the 50- and 74-byte replies and both desktop
+dimensions. The earlier kernel failed check 15 with a service mask
+of 191 instead of 255.
+On Rage Pro PCI with BASE, compare the CONFIGMG writes from the
+explicit PnP boot above. With the buffer passed in EAX, Reference Clock
+changed from `????` to `598` and Hardware Table Length from 0 to 2,
+matching Windows 98 SE. Both Enable calls still returned zero.
+
 Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
 the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
 when given the display node in diagnostic boots.
