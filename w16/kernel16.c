@@ -139,6 +139,8 @@ static u32 GlobalLock16(struct w16frame *f)
     int i = gfind(h);
     if (i >= 0)
         return glob[i].size ? SEGPTR(glob[i].sel, 0) : 0;
+    if (h && !(h & 1) && w16_by_sel(h))
+        return SEGPTR(h | 1, 0);
     return SEGPTR(h, 0);
 }
 static u32 GlobalUnlock16(struct w16frame *f) { (void)f; return 0; }
@@ -151,10 +153,19 @@ static u32 GlobalSize16(struct w16frame *f)
 static u32 GlobalHandle16(struct w16frame *f)
 {
     u16 sel = A(f, 0);
-    int i = gfind(sel);
-    if (i >= 0)
-        return SEGPTR(glob[i].sel, ghandle(glob[i].sel));
+    if (!sel || sel == 0xFFFF)
+        return 0;
+    if (gfind(sel) >= 0 || w16_by_sel(sel))
+        return SEGPTR(sel | 1, ghandle(sel));
     return SEGPTR(sel, sel);
+}
+
+/* LockSegment and UnlockSegment take -1 for the caller's data segment.
+ * Our segments stay in place. Both calls return the even handle. */
+static u32 segment_handle(struct w16frame *f)
+{
+    u16 sel = A(f, 0);
+    return ghandle(sel == 0xFFFF ? (u16)f->ds : sel);
 }
 static u32 ret_arg0(struct w16frame *f) { return A(f, 0); }
 static u32 ret_one(struct w16frame *f) { (void)f; return 1; }
@@ -1397,8 +1408,8 @@ static const struct w16entry kernel_e[] = {
     { 20, 2, "GlobalSize", GlobalSize16, 0 },
     { 21, 2, "GlobalHandle", GlobalHandle16, 0 },
     { 22, 2, "GlobalFlags", GlobalFlags16, 0 },
-    { 23, 2, "LockSegment", ret_arg0, 0 },
-    { 24, 2, "UnlockSegment", ret_arg0, 0 },
+    { 23, 2, "LockSegment", segment_handle, 0 },
+    { 24, 2, "UnlockSegment", segment_handle, 0 },
     { 36, 0, "GetCurrentTask", GetCurrentTask16, 0 },
     { 47, 4, "GetModuleHandle", GetModuleHandle16, 0 },
     { 49, 8, "GetModuleFileName", GetModuleFileName16, 0 },

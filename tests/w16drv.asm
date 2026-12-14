@@ -224,6 +224,43 @@ fix_ver2 equ $ - 4
         jne     .bad
         cmp     di, 2222h
         jne     .bad
+        push    word -1                 ; LockSegment(-1) uses the caller's DS
+        call    0:0FFFFh
+fix_lockseg equ $ - 4
+        mov     cx, ds
+        dec     cx
+        cmp     ax, cx
+        jne     .bad
+        push    ax                      ; GlobalLock on the even NE handle
+        call    0:fix_glock3
+fix_lockds equ $ - 4
+        or      ax, ax
+        jnz     .bad
+        mov     cx, ds
+        cmp     dx, cx
+        jne     .bad
+        dec     cx
+        push    cx                      ; GlobalHandle on the same handle
+        call    0:fix_ghandle
+fix_hds equ $ - 4
+        mov     cx, ds
+        cmp     dx, cx
+        jne     .bad
+        dec     cx
+        cmp     ax, cx
+        jne     .bad
+        push    ds                      ; UnlockSegment with the selector
+        call    0:0FFFFh
+fix_unlockseg equ $ - 4
+        mov     cx, ds
+        dec     cx
+        cmp     ax, cx
+        jne     .bad
+        push    word -1                 ; GlobalHandle has no -1 shorthand
+        call    0:fix_hds
+fix_hinvalid equ $ - 4
+        or      ax, dx
+        jnz     .bad
         push    word 40h                ; GlobalAlloc(GMEM_ZEROINIT, 100)
         push    dword 100
         call    0:0FFFFh
@@ -564,11 +601,15 @@ code_end:
         db      3, 1
         dw      fix_gempty, 1, 15
         db      3, 1
-        dw      fix_glock3, 1, 18
+        dw      fix_lockds, 1, 18
         db      3, 1
         dw      fix_gsmall, 1, 20
         db      3, 1
-        dw      fix_ghandle, 1, 21
+        dw      fix_hinvalid, 1, 21
+        db      3, 1
+        dw      fix_lockseg, 1, 23
+        db      3, 1
+        dw      fix_unlockseg, 1, 24
         db      3, 1
         dw      fix_gshrink, 1, 16
         db      3, 1
