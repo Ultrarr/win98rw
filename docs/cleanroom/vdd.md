@@ -68,7 +68,7 @@ returned in BX). Functions (numbers in `minivdd.h`):
 | 82h | VDD_SAVE_DRIVER_STATE | after the driver set its mode: the VDD records the hardware state (mini-VDD SAVE_REGISTERS (8)) |
 | 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | forwarded to the mini-VDD's REGISTER_DISPLAY_DRIVER (0) with the caller's client registers; what goes in and out is agreed between the two vendor pieces |
 | 84h | VDD_REGISTER_SSB_FLAGS | |
-| 85h | VDD_GET_DISPLAY_CONFIG | ES:DI = `DISPLAYINFO` buffer, ECX = its size (observed: drivers pass 4Ah with a 32h-byte buffer, section 5); filled from the registry (resolution, bits per pixel, DPI, refresh limits); flags in `diInfoFlags` say which parts are not valid |
+| 85h | VDD_GET_DISPLAY_CONFIG | ES:DI = `DISPLAYINFO` buffer, ECX = its size, EBX = 1 for the primary. Returns the [mode, monitor and desktop fields](#displayinfo-on-windows-98-se) that fit. `diInfoFlags` marks invalid fields. |
 | 86h, 87h | VDD_PRE_MODE_CHANGE, VDD_POST_MODE_CHANGE | around the driver's own mode set: the mini-VDD gets PRE/POST_CRTC_MODE_CHANGE (28, 29) |
 | 88h | VDD_SET_USER_FLAGS | |
 | 89h | VDD_SET_BUSY_FLAG_ADDR | where the driver's busy flag lives, so the VDD waits for the accelerator before saving the screen |
@@ -142,11 +142,10 @@ I/O handlers for its ports.
   count of something and 8Bh asks about the units after the first; 1
   means one unit and no 8Bh call. The exact meaning is still to be found
   (**(verify)**: Windows 98 DDK `minivdd.h`).
-- API 85h: `ATIR3.DRV` and `CIRRUSMM.DRV` pass ECX = 4Ah but a 50-byte
-  (32h) buffer on their stack; writing 4Ah bytes overwrites the caller's
-  return address. Our choice: never more than `DISPLAYINFO`'s 50 bytes
-  are written, whatever ECX says. `diDevNodeHandle` must be the display
-  adapter's devnode: the ATI driver finds all its registry keys from it
+- API 85h with ECX = 4Ah occurs on both ATI and Cirrus. The earlier
+  50-byte limit avoided a fault on return. See the stack test below.
+  `diDevNodeHandle` must be the display adapter's devnode. The ATI
+  driver finds all its registry keys from it
   ([configmg.md](configmg.md)).
 - `ATIR3.VXD` (Windows 98 ATI Rage mini-VDD, "dynamic") on 86Box's Rage
   Pro links to VDD services 14h and 0Eh, Exec_VxD_Int,
@@ -184,6 +183,43 @@ uses `_GetDescriptor`, `_SetDescriptor` and `_Allocate_LDT_Selector` for
 them, and SHELL service 11h (not served; it goes on). `NMGC5VDD.VXD`
 (NeoMagic) calls INT 10h AX=4F14h in its Sys_Dynamic_Device_Init and
 fails it when the BIOS does not answer.
+
+### DISPLAYINFO on Windows 98 SE
+
+On the 86Box Rage Pro PCI with BASE, a standalone Win16 program on
+the running Windows 98 SE desktop obtained the VDD entry via INT 2Fh
+AX=1684h, BX=000Ah. It filled a 96-byte buffer with A5h and called
+the entry with EAX=85h, EBX=1, EDX=0 and ES:DI pointing at the buffer.
+The following lengths are in bytes. On success EAX was zero and the
+first word was the requested length. Bytes after the listed groups
+retained A5h. Carry was clear on success and failure in these tests.
+
+| ECX tested | Bytes written | Last group returned |
+|---|---:|---|
+| 0, 8, 32, 33 | 0 | Failure, EAX = FFFFFFFFh |
+| 34 through 49 | 32 | Mode through planes and depth |
+| 50, 51, 52, 60, 66, 70, 72, 73 | 50 | Refresh, monitor and sync polarity |
+| 74, 76, 80, 96 | 74 | Desktop width and height |
+
+With ECX=74, EBX values 0, 2, 3, 10, FFFFh, 10001h and FFFFFFFFh
+also returned FFFFFFFFh without touching the buffer. The successful
+reply included the installed driver name and monitor data. Bytes
+50 to 65 were zero. DWORDs at offsets 66 and 70 were 640 and 480.
+We use the mode dimensions for the desktop, keep the generic DISPLAY
+name and mark monitor data invalid. The ring 0 service 14h retains
+its existing 50-byte layout.
+
+Both ATIR3 and ATI2DRAE placed ES:DI 76 bytes below the pre-call
+SS:SP. The last word of the 74-byte reply occupies the location of
+the return IP during the far call. A second Windows 98 SE test used
+this layout and read the last DWORD immediately on return. It was
+480 including a zero high word. In win98rw the DPMI host now takes
+the return from the client frame before writing an overlapping
+reply. For other buffers the stub still returns with RETF.
+
+API 8Dh returned zero on this already running desktop. Returning
+zero at startup in win98rw stopped BASE before its first 85h call.
+The startup response remains 1.
 
 ### Display devnode notification
 

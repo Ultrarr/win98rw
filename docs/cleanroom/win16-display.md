@@ -892,3 +892,12 @@ instance and opened the display DEFAULT key. It still recorded
 ErrorCode FFh and 640×480×8, although VDD returned 640×480×16 in
 DISPLAYINFO. Both Enable calls returned zero.
 
+On the same profile BASE still wrote the same message with the
+[74-byte Windows 98 SE reply](vdd.md#displayinfo-on-windows-98-se).
+The first ErrorCode and ErrorMessage writes occur before the first
+DIB_Enable call. Even a separate 800×600×16 request produced a
+640×480×8 message. The message alone cannot establish which mode
+the driver read. The trace reaches ATI2I9AE.DLL and looks up
+IDC_EnableCRTController, then writes the error again. InquireInfo
+leaves the PDEVICE size at the DIB engine's 30h and returns zero.
+

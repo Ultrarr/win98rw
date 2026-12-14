@@ -139,12 +139,9 @@ reenable:
         jz      .out
         mov     [vdd_api], di
         mov     [vdd_api + 2], ax
-        push    ds
-        pop     es
-        mov     di, displayinfo
-        mov     ecx, 50
-        mov     eax, 85h                ; VDD_GET_DISPLAY_CONFIG
-        call    far [vdd_api]
+        call    check_config
+        test    ax, ax
+        jz      .out
         movzx   bx, byte [displayinfo + 31]
         mov     cx, 640
         mov     dx, 3                   ; MINIDRIVER, PALETTIZED
@@ -167,6 +164,69 @@ reenable:
 .out:   xor     dx, dx
         pop     di
         epilogue 8
+
+; Windows 98 VDD_GET_DISPLAY_CONFIG, including the layout used by
+; ATIR3 and ATI2DRAE. A failed check makes ReEnable fail in DISPCHK.
+check_config:
+        push    ds
+        pop     es
+        mov     di, displayinfo
+        mov     word [di], -1
+        xor     ebx, ebx
+        mov     ecx, 74
+        mov     eax, 85h
+        call    far [vdd_api]
+        cmp     eax, -1
+        jne     .bad
+        mov     ebx, 1
+        mov     ecx, 33
+        mov     eax, 85h
+        call    far [vdd_api]
+        cmp     eax, -1
+        jne     .bad
+        cmp     word [di], -1
+        jne     .bad
+        mov     word [di + 32], -1
+        mov     ecx, 34
+        mov     eax, 85h
+        call    far [vdd_api]
+        test    eax, eax
+        jnz     .bad
+        cmp     word [di], 34
+        jne     .bad
+        cmp     word [di + 32], -1      ; no partial monitor data
+        jne     .bad
+        mov     word [di + 50], -1
+        mov     ecx, 50
+        mov     eax, 85h
+        call    far [vdd_api]
+        test    eax, eax
+        jnz     .bad
+        cmp     word [di], 50
+        jne     .bad
+        cmp     word [di + 50], -1
+        jne     .bad
+        push    ss
+        pop     es
+        mov     di, sp
+        sub     di, 76                  ; last word overlaps the far return IP
+        mov     ecx, 74
+        mov     eax, 85h
+        call    far [vdd_api]
+        test    eax, eax
+        jnz     .bad
+        cmp     word [es:di], 74
+        jne     .bad
+        movzx   eax, word [displayinfo + 24]
+        cmp     [es:di + 66], eax
+        jne     .bad
+        movzx   eax, word [displayinfo + 26]
+        cmp     [es:di + 70], eax
+        jne     .bad
+        mov     ax, 1
+        ret
+.bad:   xor     ax, ax
+        ret
 %endif
 realize:
         jmp     0:0FFFFh
@@ -462,7 +522,7 @@ display_name: db 'DISPLAY', 0
 request: dw     1234h
 reply:  dw      0
 vdd_api: dd     0
-displayinfo: times 50 db 0
+displayinfo: times 74 db 0
         align   4
 heap:   dd      2, 0, 640, 40h, 0, 800  ; offscreen plain allowed on the second pass
 %else
