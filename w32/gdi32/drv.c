@@ -325,10 +325,23 @@ int drv_init(void)
     return 1;
 }
 
-/* Control(lpDevice, wFunction, lpInput, lpOutput): the buffers are
- * copied through one block the driver can reach; at most 4 KiB each way
- * (our choice: no escape we pass needs more). Escape, which has no
- * output size, gets no output. */
+/* Control(lpDevice, wFunction, lpInput, lpOutput). For Win16 callers
+ * the original pointers are already valid for the driver. In particular
+ * a nested Escape must leave the outer Win32 transfer buffer alone. */
+EXPORT int WINAPI W98RW_GdiEscape16(int code, u32 pi, u32 po)
+{
+    if (!drv_on || !fn_control)
+        return 0;
+    drv_sync();
+    u16 a[7] = { hi(pdev), lo(pdev), (u16)code, hi(pi), lo(pi), hi(po), lo(po) };
+    in_call++;
+    int r = (short)call16(fn_control, a, 7, NULL);
+    in_call--;
+    return r;
+}
+
+/* Win32 buffers use a block the driver can reach, up to 4 KiB each way.
+ * Escape, which has no output size, gets no output back. */
 #define ESC_MAX 4096
 int drv_escape(int code, int n, const void *in, int no, void *out)
 {
@@ -346,11 +359,7 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
     if (out && no)
         memcpy(buf + ESC_MAX, out, (u32)no);
     u32 pi = in ? buf16 : 0, po = out ? buf16 + ESC_MAX : 0;
-    drv_sync();
-    u16 a[7] = { hi(pdev), lo(pdev), (u16)code, hi(pi), lo(pi), hi(po), lo(po) };
-    in_call++;
-    int r = (short)call16(fn_control, a, 7, NULL);
-    in_call--;
+    int r = W98RW_GdiEscape16(code, pi, po);
     if (out && no)
         memcpy(out, buf + ESC_MAX, (u32)no);
     return r;

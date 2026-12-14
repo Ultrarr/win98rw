@@ -815,3 +815,21 @@ was unavailable. W16TEST continued probing and reached DDHAL_SetInfo
 with 42 modes, one heap and zero surface callback flags. This does
 not establish a working HAL. DDRAW.DLL requires DriverInit to succeed.
 
+### Win16 Escape during DriverInit
+
+The 86Box PCI HALTEST control uses GDI32 and DDRAW.DLL throughout.
+Its sequence differs from calling the entries directly in W16TEST.
+With GDI32 already using ATIR3.DRV at 16 bpp, DriverInit called back
+into Win16 GDI. The first Escape used code 7302h, count zero and
+two non-null far pointers. ExtEscape copied no input bytes and
+returned no output to the caller. The driver returned zero.
+
+Win16 GDI.38 now hands the two original pointers to the driver's
+Control, which takes no count. This also leaves an outer ExtEscape
+buffer intact during a nested call. The Win32 path keeps its bounded
+copies. The same Win16 request then returned 98h, followed by 73E2h,
+735Ah, 7325h, 735Dh and 7312h, all with count zero and nonzero
+results. These are observations at the GDI interface. DriverInit
+still returned zero. HALTEST could lock the primary at F0000000h,
+pitch 1280, but offscreen video surface creation returned 8876017Ch.
+

@@ -493,12 +493,11 @@ static u32 GetObject16(struct w16frame *f)
     return (u16)n;
 }
 
-/* Escape(hdc, escape, count, input, output): QUERYESCSUPPORT (8) and the
- * rest go to GDI32's ExtEscape with flat buffers of the given size */
+/* Escape(hdc, escape, count, input, output): a private escape can
+ * supply two far pointers and a zero count. Control has no lengths. */
 static u32 Escape16(struct w16frame *f)
 {
-    return (u16)G(int, ExtEscape, (HDC, int, int, LPCSTR, int, LPSTR), DC(f, 12), S(f, 10), S(f, 8), P(f, 4), 0,
-                  P(f, 0));
+    return (u16)G(int, W98RW_GdiEscape16, (int, u32, u32), A(f, 10), D(f, 4), D(f, 0));
 }
 
 
