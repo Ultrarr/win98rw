@@ -659,7 +659,15 @@ This comparison exercises software DirectDraw. The [driver BitBlt
 checks](TESTING.md#ati-rage-pro-on-86box) passed after a subsequent
 fix to the PG_VM mappings.
 
-On the two ATIR3 8-bit boots, win98rw trailed Windows 98 SE by
+With the #305 kernel and the same ATIR3 8-bit PCI setup we repeated
+the run. The two windows gave 14,472 / 59.340 = 243.883 and
+14,535 / 59.600 = 243.876 primary Unlocks/s. Both used F0000000h.
+Lock and Unlock together took 0.0531% and 0.0527% of the guest clock.
+The rates were within 0.02% of the earlier win98rw run and 1.01%
+and 1.10% below the Windows 98 SE reference. Restoring the driver's
+BitBlt did not measurably change these two windows with no blits.
+
+On the original two ATIR3 8-bit boots, win98rw trailed Windows 98 SE by
 0.99% and 1.10%. Here are the average guest ticks per primary Unlock.
 The third column times the two calls. The fourth covers the interval
 from Lock returning to entering Unlock. The remainder includes game

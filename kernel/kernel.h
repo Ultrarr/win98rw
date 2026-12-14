@@ -368,6 +368,7 @@ u16 vm_psp(void);                           /* the current VM's current PSP (0: 
 u8 *vm_text(struct vm *v, u32 off);         /* a byte of its text video memory (B8000h + off) */
 void vm_text_dirty(struct vm *v, u32 off);  /* tell the DOS window it changed */
 struct vm *vm_display_owner(void);          /* the GUI, or NULL */
+int vm_display_depth(void);                 /* GDI override, or 0 at startup */
 
 /* vvga.c: the virtual VGA of a DOS window's VM */
 struct vvga {

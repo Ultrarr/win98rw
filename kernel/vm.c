@@ -1120,6 +1120,7 @@ static void clear_shift(struct vm *v)
 }
 
 static struct vm *owner;            /* display owner: the GUI */
+static int display_depth;
 static int owner_pm;                /* registered from protected mode */
 static u32 owner_ev;
 #define EV_SCREEN 1                 /* the screen is the owner's again */
@@ -1701,6 +1702,7 @@ u8 *vm_inst(struct vm *v, uptr a) { return inst_ptr(v, a); }
 u16 vm_psp(void) { return sda_lin ? peek16(sda_lin + 0x10) : 0; }
 
 struct vm *vm_display_owner(void) { return owner; }
+int vm_display_depth(void) { return display_depth; }
 
 u8 *vm_text(struct vm *v, u32 off)
 {
@@ -1878,6 +1880,7 @@ static void drop_owner(void)
 
 void vm_owner_gone(void)
 {
+    display_depth = 0;
     if (owner && owner_pm)
         drop_owner();
 }
@@ -1951,6 +1954,13 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
             kprintf("vm: VM %u ends: its program runs without the desktop\n", t->id);
             vm_close(t);
         }
+        return 0;
+    case 0x17:                      /* depth for the driver's next VDD queries */
+        if (!pm || vm_cur->id != 1 || vm_cur != vm_focus || (owner && owner != vm_cur))
+            return 8;
+        if (cx && cx != 8 && cx != 16)
+            return 7;
+        display_depth = (int)cx;
         return 0;
     case 0x09:
         if (!(r->ecx & 1)) {
@@ -2224,6 +2234,9 @@ int vm_int10(struct regs *r)
  *         with INT 2Fh AX=168Eh, the program's and the VM's, each ended
  *         by a zero (empty: none); AX=bytes stored. The screen header's
  *         byte 12 changes when one does
+ *   AL=17h protected mode, foreground system VM: ECX=8 or 16 for
+ *         VDD's DISPLAYINFO, 0 to use the boot setting again. A driver
+ *         may map its frame buffer above the range accepted by AL=09.
  * The screen header's byte 3 has flag 80h while the VM waits for its
  * window to start a Windows program (AL=10h).
  * The screen header's byte 11 (AL=06h) is the VM's mouse: 1 a program

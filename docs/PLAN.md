@@ -528,8 +528,10 @@ Next display work on emulators, in order:
    returns to the driver's 8-bit primary. Profile the time between
    Unlock and the next Lock, which accounts for the largest measured
    difference. The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
-   restored direct PATCOPY and SRCCOPY on both buses. Check GDI
-   desktop depth changes and retry the DirectDraw escapes separately.
+   restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
+   8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both. Trace
+   the protection fault at 039F:0133h during the first DirectDraw
+   escape before testing primary creation through the HAL.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

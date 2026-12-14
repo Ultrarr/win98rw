@@ -114,7 +114,7 @@ static int check(int depth)
     LONG rc = ChangeDisplaySettingsA(&requested, CDS_TEST);
     wsprintfA(line, "DISPCHK: CDS_TEST %ld", rc);
     note(line);
-    if (rc != DISP_CHANGE_SUCCESSFUL)
+    if (rc != DISP_CHANGE_SUCCESSFUL || !observe("after CDS_TEST", &original))
         return 0;
     rc = ChangeDisplaySettingsA(&requested, 0);
     wsprintfA(line, "DISPCHK: change %ld", rc);
@@ -125,7 +125,7 @@ static int check(int depth)
     rc = ChangeDisplaySettingsA(&original, 0);
     wsprintfA(line, "DISPCHK: restore %ld", rc);
     note(line);
-    return observe("restored", &original) && rc == DISP_CHANGE_SUCCESSFUL && ok;
+    return observe("restored", &original) && rc == DISP_CHANGE_SUCCESSFUL && ok && readback();
 }
 
 void __stdcall start(void)

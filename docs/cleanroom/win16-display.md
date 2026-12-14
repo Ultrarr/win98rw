@@ -779,3 +779,25 @@ All four one-pixel borders around each rectangle were clear of red.
 The CPU-fill retry was unnecessary. This test used the same driver
 files and the same two opt-in settings as before.
 
+### Changing the desktop depth
+
+On Rage Pro PCI and AGP, ATIR3 queried VDD_GET_DISPLAY_CONFIG twice
+during ReEnable. With the [depth requested by GDI32](vdd.md#7-our-choices-for-the-first-version)
+available to VDD, a desktop initially at 640×480×8 switched to 16 bpp
+and back. Starting at 16 bpp and requesting 8 instead caused a general
+protection fault at D7:10DFh with DI = 58h.
+
+Enable(InquireInfo) reported dpDEVICEsize 58h at 16 bpp and 458h at
+8 bpp. The difference fits 256 RGBQUADs. As ReEnable keeps the
+original PDEVICE selector, GDI32 reserves that extra space when a
+driver with ReEnable starts in high colour. This removed the fault
+on both buses. No change to the driver files was needed.
+
+GDI32 accepts a new primary only after checking the returned DIBENGINE,
+dimensions, depth, pitch and address range. A return from DirectDraw
+must also preserve the original pitch and colour layout. In a separate
+QEMU control, a modified W16RECT.DRV returned success with a 640-byte
+pitch at 640×480×16. ChangeDisplaySettingsA returned DISP_CHANGE_FAILED
+and DISPCHK read both fills and the copy on the restored 8-bit driver
+primary.
+

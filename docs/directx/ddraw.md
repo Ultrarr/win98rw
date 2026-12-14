@@ -84,8 +84,12 @@ bpp (REP STOSD; a store per inked pixel, never a read of the frame
 buffer); a window's paint costs about as much more as the bytes it
 writes (`make bench`, Pentium MMX profile: create, paint and close a
 window 0.94 ms at 8 bpp, 1.37 ms at 16 bpp; FM.EXE ready 12.2 / 14.4 ms).
-A Windows 98 display driver hosted by W16HOST (`W98RW_DISPLAY`) keeps its
-own single 8 bpp mode. On the banked GD5429, GDI can temporarily use
+For a Windows 98 display driver hosted by W16HOST (`W98RW_DISPLAY`),
+GDI32 can [switch between 8 and 16 bpp](../cleanroom/win16-display.md#changing-the-desktop-depth)
+at the current resolution. CDS_TEST checks that the driver exports
+ReEnable and the target mode is on the VBE list. The actual change
+asks VDD to report the new depth and calls ReEnable. On the banked
+GD5429, GDI can temporarily use
 VBE for other DirectDraw modes. To return to the driver's 8 bpp mode,
 it calls [ReEnable (KB Q141486)](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/141486)
 with the existing PDEVICE and GDIINFO. The primary then uses the driver's
