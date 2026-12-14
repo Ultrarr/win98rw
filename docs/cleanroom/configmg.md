@@ -56,7 +56,42 @@ conversion through the node information API. Adding the observed
 legacy VGA memory, VGA ports and video ROM to the display node in
 a test build still left ATI2DRAE InquireInfo at zero.
 
-A display driver finds its registry keys from that handle:
+### Display allocation through the VxD service
+
+On the same Rage Pro PCI with BASE installed, a test VxD requested
+74 bytes from VDD_Get_DISPLAYINFO and passed the returned display
+node to CM_Get_Alloc_Log_Conf (CONFIGMG 3Bh, flags 0). Both calls
+succeeded on both systems. These are the populated entries of
+CMCONFIG in array order. Addresses, lengths and attributes are hex.
+
+| Array | Windows 98 SE | win98rw #322 |
+|---|---|---|
+| Memory (base, length, attribute) | A0000, 10000, 1 | E0000000, 1000000, 0 |
+| | B0000, 10000, 1 | E1000000, 1000, 0 |
+| | E0000000, 1000000, 1 | |
+| | E1000000, 1000, 1 | |
+| | C0000, 8000, 0 | |
+| | 04000000, 10000, 0 | |
+| I/O (base, length) | 3B0, C | 6800, 100 |
+| | 3C0, 20 | |
+| | 6800, 100 | |
+| IRQ (line, attribute) | A, 3 | A, 0 |
+
+Neither system reported DMA channels. The 04000000h entry is an
+observation on this installation with 64 MiB of RAM.
+
+The mini-VDD queried the allocation twice before returning from
+PNP_NEW_DEVNODE. A separate test kernel supplied the Windows 98 SE
+entries above for both queries. A third query from the test VxD
+confirmed the counts, order and attributes. PCI setup and memory
+mappings were unchanged.
+ATI2DRAE InquireInfo still returned zero after the DAL queries and
+FreeLibrary. Matching the allocation reply alone did not restore
+startup. The test data is not part of the kernel.
+
+### Registry keys for the display node
+
+A display driver finds its registry keys from the display node handle.
 
 1. `HKEY_DYN_DATA\Config Manager\Enum\<handle as 8 hex digits>` with
    `HardWareKey` (the node's id), `Problem` (0) and `Status`;

@@ -843,6 +843,54 @@ shows less work per interrupt. The changes in overall throughput
 (+0.06% and +0.004%) are too small to establish a game speedup from
 one run per build.
 
+#### ATIR3 startup and paired races
+
+On the same Soltek PCI profile, we used the ATIR3 8 bpp desktop,
+`W98RW_W16PTR=16`, `W98RW_DDRAW_WC=0` and `W98RW_DDHAL=1`.
+We requested 640×480×16 before W32RUN. The game, profiler and both
+ATIR3 files matched across the disks by SHA-256. The controller
+matched within each pair. For #322 the controller also logged when
+it woke after Sleep(5000) and which window had focus. It slept for
+160 s after selecting START, with no further input or polling during
+the race. Neither win98rw run in the table used the loader's `/T`.
+There was no sound card and both guests had `W98RW_PCSPK=0`.
+Both menus ran at 16 bpp. Both races ran at **640×480×8**, pitch 640.
+The two windows below measure primary Unlocks per guest second in
+one race per system for each pair.
+
+| Build | Start | win98rw | Windows 98 SE | Difference |
+|---|---|---:|---:|---:|
+| #318 | +12 s | 14589 / 59.781 = 244.041 | 14607 / 59.290 = 246.365 | −0.94% |
+| #318 | +80 s | 14616 / 59.851 = 244.206 | 14616 / 59.270 = 246.600 | −0.97% |
+| #322 | +12 s | 14598 / 59.771 = 244.232 | 14606 / 59.291 = 246.344 | −0.86% |
+| #322 | +80 s | 14607 / 59.820 = 244.183 | 14616 / 59.271 = 246.596 | −0.98% |
+
+On #322 the measured Lock and Unlock calls together took 0.101% of
+guest ticks in both windows, versus 0.388% and 0.315% on Windows 98 SE.
+The time saved inside those calls did not offset the longer time
+between calls. The difference from #318 is too small to establish a
+speedup, especially with different controller builds between pairs.
+
+Startup varied considerably with the original controller on #322.
+CreateProcess succeeded. The first run reached the 590 s host limit without a
+profiler sample. A second run detected the 16 bpp menu 522.002 guest
+seconds after launch and reached the 680 s host limit before selecting
+START. A third run reached the 1,200 s host limit without a sample.
+With the #318 kernel and #322 W16HOST the controller saw the menu after
+176.684 guest seconds. Those delays precede both measurement windows.
+
+In the #322 pair, the controller's first log entry after Sleep(5000)
+came 13.897 s after the launch entry on win98rw and 5.011 s after it
+on Windows 98 SE. Both games had the foreground window. The controller
+detected the 16 bpp menu after 18.433 s and 6.014 s respectively.
+These timestamps include time spent logging and scheduling.
+
+In a separate #322 run using the original controller and `/T`, the
+menu appeared after 5.016 guest seconds. This mode also enables a
+memory self-test and VMM tracing. That run measured
+244.004 and 243.960 primary Unlocks/s. A successful run with `/T`
+does not establish that the startup delay is fixed.
+
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines
