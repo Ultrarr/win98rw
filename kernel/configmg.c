@@ -69,6 +69,14 @@ struct __attribute__((packed)) cmconfig {
 };
 _Static_assert(sizeof(struct cmconfig) == 216, "CMCONFIG is 216 bytes");
 
+/* The VxD memory descriptor starts with two WORDs. Its allocated
+ * range precedes the optional list of possible ranges. */
+struct __attribute__((packed)) mem_des {
+    u16 count, type;
+    u32 base, end;
+    u16 flags, res;
+};
+
 #define RD_MAGIC 0x73655244u        /* 'DRes' */
 #define LC_MAGIC 0x666E434Cu        /* 'LCnf' */
 
@@ -278,10 +286,12 @@ static void to_cmconfig(struct logconf *l, struct cmconfig *c)
             }
             break;
         case ResType_Mem:
-            if (c->nmem < 9) {
-                u32 base = *(const u32 *)(p + 8), end = *(const u32 *)(p + 12);
-                c->mem_base[c->nmem] = base;
-                c->mem_len[c->nmem++] = end - base + 1;
+            if (c->nmem < 9 && r->len >= sizeof(struct mem_des)) {
+                const struct mem_des *m = (const struct mem_des *)p;
+                if (m->end < m->base)
+                    break;
+                c->mem_base[c->nmem] = m->base;
+                c->mem_len[c->nmem++] = m->end - m->base + 1;
             }
             break;
         }
@@ -303,12 +313,10 @@ static void add_io(struct logconf *l, u16 base, u16 n)
 static void add_mem(struct logconf *l, u32 base, u32 n)
 {
     struct __attribute__((packed)) {
-        u16 count, type;
-        u32 base, end;
-        u16 flags, res;
+        struct mem_des header;
         u32 align, nbytes, min, max;
         u16 rflags, rres;
-    } m = { 1, 32, base, base + n - 1, 0, 0, ~(n - 1), n, base, base + n - 1, 0, 0 };
+    } m = { { 1, 32, base, base + n - 1, 0, 0 }, ~(n - 1), n, base, base + n - 1, 0, 0 };
     rd_add(l, ResType_Mem, &m, sizeof m);
 }
 

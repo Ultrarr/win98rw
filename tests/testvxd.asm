@@ -106,6 +106,9 @@ CR_DEFAULT              equ 1
 CR_FAILURE              equ 13h
 REF_DATA                equ 'TVXD'
 ; CMCONFIG (packed, 216 bytes): offsets of the fields we read
+CMC_NumMemWindows       equ 0
+CMC_MemBase             equ 2
+CMC_MemLength           equ 38
 CMC_NumIOPorts          equ 92
 CMC_IOPortBase          equ 94
 CMC_IOPortLength        equ 134
@@ -647,6 +650,37 @@ pci_tests:
         jnz     .bad
         cmp     dword [pci_data + 4], 0FFFFFF03h  ; class 03, guard intact
         jne     .bad
+        ; When BAR0 holds an assigned memory range, the first memory
+        ; window in CMCONFIG must start there and have a nonzero size.
+        push    dword 0
+        push    dword 4
+        push    dword pci_data
+        push    dword 10h               ; BAR0
+        push    dword 0
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jnz     .bad
+        test    byte [pci_data], 1      ; I/O BAR
+        jnz     .boundary
+        and     dword [pci_data], -16
+        jz      .boundary
+        push    dword 0
+        push    dword [display_info + 4]
+        push    cmconfig
+        VxDCall CONFIGMG_ID, CM_Get_Alloc_Log_Conf
+        add     esp, 12
+        test    eax, eax
+        jnz     .bad
+        cmp     word [cmconfig + CMC_NumMemWindows], 0
+        je      .bad
+        mov     eax, [pci_data]
+        cmp     eax, [cmconfig + CMC_MemBase]
+        jne     .bad
+        cmp     dword [cmconfig + CMC_MemLength], 0
+        je      .bad
+.boundary:
         push    dword 0
         push    dword 2
         push    dword pci_data

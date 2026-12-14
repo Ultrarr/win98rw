@@ -562,9 +562,14 @@ Next display work on emulators, in order:
    A006h and A012h matched Windows 98 SE on PCI. Matching the
    segment handles used by the Win16 helper did not restore startup.
    [Missing DAL options](cleanroom/win16-display.md#missing-win16-registry-entries)
-   now return 1012 and clear the type as on Windows 98 SE. Compare
-   the resources passed through CONFIGMG with the PCI configuration
-   visible to the Win16 helper. The later VDD 83h call with
+   now return 1012 and clear the type as on Windows 98 SE. The
+   [PCI memory windows](cleanroom/configmg.md#pci-memory-windows-on-rage-pro)
+   now reach CMCONFIG with the correct bases and lengths. BASE
+   InquireInfo still returns zero. The mini-VDD queried the allocated
+   configuration twice during PnP. Adding VGA and ROM ranges on a
+   test build did not change the result. Compare the VxD view of
+   CMCONFIG with Windows 98 SE, including resource attributes and
+   ordering. The later VDD 83h call with
    ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
