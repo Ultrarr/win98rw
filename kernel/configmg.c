@@ -1193,8 +1193,17 @@ u32 configmg_ide_node(u32 ch)
     return (u32)d;
 }
 
-/* The display adapter's node (for DISPLAYINFO), 0 if there is none. */
-u32 configmg_display_node(void) { return (u32)display_dn; }
+/* DISPLAYINFO names the display .DRV installed for this adapter. A
+ * truncated name could identify a different driver, so use the generic
+ * name when the full string including its terminator does not fit. */
+u32 configmg_display_node(char *driver, u32 cap)
+{
+    const char *name = NULL;
+    if (display_dn && !dev_disabled(display_dn->id))
+        name = reg_str(config_dev_key(display_dn->id, 1, "DEFAULT", 0), "drv");
+    cpy(driver, cap, name && *name && slen(name) < cap ? name : "DISPLAY");
+    return (u32)display_dn;
+}
 
 /* The Sound Blaster's Plug and Play id; its driver comes from the registry. */
 static const char sb_pnp[] = "*PNPB003";
