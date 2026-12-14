@@ -127,6 +127,23 @@ logged a successful WaitForVerticalBlank handled by ATID32AE.DLL.
 The game entered the level and all 21 samples were readable. The
 trace did not establish hardware blits in the game.
 
+With the [shared DLL loader](cleanroom/win16-display.md#dlls-with-shared-writable-sections)
+on #345 the full BASE installation reached a different fault. The
+game reported a read of C024B000h while checking video modes.
+Setting [eBMMode to 00](TESTING.md#ati-base-with-ebmmode-off) before
+the first display start let the same game reach Dungeon Dilemma
+with ATI3DRAE.DLL in place and W98RW_DDHAL=1. The 129 game files,
+controller, display drivers and system binaries matched the failing
+run. JAZZ2.LOG recorded CASTLE1.j2l and the game loop. All 21
+samples were readable and the controller sent Right and Jump twice.
+Judge movement through the level visually. The scrolling background
+can move a few pixels between samples.
+
+A separate run with a diagnostic DDRAW.DLL logged a successful
+WaitForVerticalBlank through ATID32AE.DLL and reached the same
+level. Hardware blits remain unconfirmed. The [video memory
+tests](cleanroom/win16-display.md#base-driver-settings) still fail.
+
 ## DOS programs
 
 They run in a DOS window (MS-DOS Prompt, or started from the file

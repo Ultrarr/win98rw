@@ -563,8 +563,8 @@ Next display work on emulators, in order:
    and DirectDraw object creation at 16 bpp on Rage Pro PCI and
    AGP, LT Pro AGP and XL PCI. With [room for the 8 bpp PDEVICE](cleanroom/win16-display.md#changing-the-desktop-depth),
    GDI passes 16 → 8 → 16 on Rage Pro PCI and AGP and the reverse
-   on PCI. With the full package the active GDI case still stops
-   during DriverInit in ATID32AE.DLL on PCI and AGP. The
+   on PCI. With the default BASE settings the active GDI case stops
+   during DriverInit on PCI and AGP. The
    [2D control](TESTING.md#ati-base-2d-control) with ATI3DRAE.DLL
    set aside passes active W16TEST /D on both buses. On PCI at
    16 bpp it passes HALTEST /V and /T. The 2D copy fails /M from
@@ -575,11 +575,18 @@ Next display work on emulators, in order:
    [Shared writable sections](cleanroom/win16-display.md#dlls-with-shared-writable-sections)
    now let the full PCI installation get past the auxiliary DLL's
    detach fault. DISPCHK /D stops on a read of C024B000h during
-   DirectDrawCreate. Identify the mapping requested through VDD
-   83h with ECX = 4 on the full installation. Repeat on AGP, then
-   run DISPCHK /D, HALTEST /M and Jazz 2 with the full package.
+   DirectDrawCreate. With [eBMMode off](TESTING.md#ati-base-with-ebmmode-off)
+   the complete driver passes DISPCHK /D from both depths on Rage
+   Pro PCI and AGP, LT Pro AGP and XL PCI.
+   [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
+   reaches the first level on PCI with the HAL enabled. Keep the
+   override optional. Windows 98 SE succeeds with eBMMode on.
+   Identify the four-byte mapping requested through VDD 83h with
+   ECX = 4. Separately, reproduce the [first Lock failure](cleanroom/win16-display.md#base-driver-settings)
+   with the override using HALTEST /V on PCI, then check /M from
+   both desktop depths on both buses. Compare with the 2D control.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
-   as a separate control. Check active GDI on LT Pro and XL separately.
+   as a separate control. Check LT Pro and XL with the default settings.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
    [register views](cleanroom/vdd.md#registers-behind-the-base-selectors),
    [Win16 selector limits](cleanroom/win16-display.md#win16-selectors-on-windows-98-se),
