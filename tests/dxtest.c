@@ -954,6 +954,20 @@ static void t_palette_changes(IDirectDraw *dd, IDirectDrawSurface *p, IDirectDra
     HR(IDirectDraw_SetDisplayMode(dd, 320, 200, 8), DD_OK);
     HR(IDirectDrawSurface_Restore(p), DD_OK);
     CHECK(dac_read(11, 0) == 61 && dac_read(19, 2) == 30, "restoring the primary lost its palette");
+
+    /* The HEL still applies gamma through the 8-bit palette. */
+    IDirectDrawGammaControl *gc = NULL;
+    static DDGAMMARAMP ramp;
+    HR(IDirectDrawSurface_QueryInterface(p, &IID_IDirectDrawGammaControl, (void **)&gc), DD_OK);
+    HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &ramp), DD_OK);
+    WORD saved = ramp.red[244];
+    ramp.red[244] = 0x7800;
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &ramp), DD_OK);
+    CHECK(dac_read(11, 0) == 30 && dac_read(19, 2) == 30, "gamma through the palette");
+    ramp.red[244] = saved;
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &ramp), DD_OK);
+    CHECK(dac_read(11, 0) == 61, "restoring the gamma ramp");
+    IDirectDrawGammaControl_Release(gc);
 }
 
 static void t_palette(IDirectDraw *dd)
@@ -1507,6 +1521,17 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
     note("device mode return %d -> %d -> %d, primary %lx: PASS", desk.bpp, (int)other, desk.bpp, (DWORD)fb);
 }
 
+/* The interface exists on both surfaces even without primary gamma. */
+static void t_no_gamma(IDirectDrawSurface *s)
+{
+    IDirectDrawGammaControl *gc = NULL;
+    static DDGAMMARAMP ramp;
+    HR(IDirectDrawSurface_QueryInterface(s, &IID_IDirectDrawGammaControl, (void **)&gc), DD_OK);
+    HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &ramp), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &ramp), DDERR_INVALIDPARAMS);
+    IDirectDrawGammaControl_Release(gc);
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -1572,6 +1597,11 @@ static void t_hal(IDirectDraw *dd)
     IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *m = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
+    CHECK(!(hw.dwCaps2 & DDCAPS2_PRIMARYGAMMA), "unexpected primary gamma");
+    t_no_gamma(a);
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    t_no_gamma(p);
+    IDirectDrawSurface_Release(p);
     DDSURFACEDESC d;
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;

@@ -136,6 +136,18 @@ the requested range, since GDI may have realized another palette.
 Restoring a lost 8-bit primary reloads its attached palette and gamma
 ramp.
 
+## Gamma control
+
+QueryInterface can return IDirectDrawGammaControl even when both
+methods return DDERR_INVALIDPARAMS. This applies to offscreen surfaces
+and to a hosted HAL's 8-bit primary without DDCAPS2_PRIMARYGAMMA.
+HALTEST checks both cases on W16DISP and W16RECT. The HEL can still
+apply a ramp through an 8-bit palette. DXTEST changes one red entry,
+reads the DAC and restores the original ramp after a mode change.
+At higher depths DDRAW saves the primary ramp in memory. See the
+[Rage Pro comparison](../cleanroom/ati-base.md#gamma-on-primary-and-offscreen-surfaces)
+for the difference between DirectDraw and the screen DC.
+
 ## Threads, Alt+Tab and lost surfaces
 
 One recursive critical section guards every method of every interface and

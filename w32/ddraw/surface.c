@@ -1859,11 +1859,20 @@ static ULONG WINAPI g_Release(void *This)
     return release_any(s, &s->gamma_ref);
 }
 
+/* QueryInterface succeeds even on surfaces where the methods fail.
+ * The HEL can apply a ramp to its own palette. For a hosted 8-bit
+ * desktop leave palette control to the driver unless it offers gamma. */
+static int gamma_available(struct surface *s)
+{
+    return s->is_primary && (!native_active() || s->desc.ddpfPixelFormat.dwRGBBitCount != 8 ||
+                             (ddrv->caps.dwCaps2 & DDCAPS2_PRIMARYGAMMA));
+}
+
 static HRESULT WINAPI g_GetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
 {
     DD_LOCK();
     struct surface *s = of_gamma(This);
-    if (!r)
+    if (!r || !gamma_available(s))
         return DDERR_INVALIDPARAMS;
     if (!s->has_ramp)
         for (int i = 0; i < 256; i++)
@@ -1879,7 +1888,7 @@ static HRESULT WINAPI g_SetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
 {
     DD_LOCK();
     struct surface *s = of_gamma(This);
-    if (!s->is_primary)
+    if (!gamma_available(s))
         return DDERR_INVALIDPARAMS;
     if (r) {
         s->ramp = *r;

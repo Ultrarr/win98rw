@@ -600,9 +600,13 @@ Next display work on emulators, in order:
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost
    surfaces across a depth change, late release and Restore.
-   Next compare the primary gamma interface at both depths with SE
-   before deciding how to report DDCAPS2_PRIMARYGAMMA. Keep the
-   ATIR3 DDCAPS2_CERTIFIED difference separate.
+   The [gamma comparison](cleanroom/ati-base.md#gamma-on-primary-and-offscreen-surfaces)
+   covers both drivers, both depths and both cooperative levels on
+   PCI. DirectDraw now checks the surface type and the hosted 8-bit
+   primary. Next identify the display driver's GDI gamma interface.
+   Check the screen DC during exclusive access and after restoring
+   the ramp before reporting DDCAPS2_PRIMARYGAMMA. Keep the ATIR3
+   DDCAPS2_CERTIFIED difference separate.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
