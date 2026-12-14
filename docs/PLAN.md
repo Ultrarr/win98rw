@@ -569,7 +569,7 @@ Next display work on emulators, in order:
    set aside passes active W16TEST /D on both buses. On PCI at
    16 bpp it passes HALTEST /V and /T. Investigate /M next. Both
    depths reach VBE and fault before the ATI desktop returns.
-   Compare the driver callbacks during this transition with ATIR3.
+   Compare the callbacks during ReEnable with ATIR3.
    Standalone
    [ExtEscape controls](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll)
    returned the same counts on Windows 98 SE. Check placement and

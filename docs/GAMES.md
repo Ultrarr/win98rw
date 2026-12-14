@@ -111,6 +111,11 @@ matched. Both used explicit display PnP, W98RW_PCSPK=0 and
 W98RW_DDHAL=1 at 640×480×8. Only the name of ATI3DRAE.DLL changed.
 On the full installation JAZZ2.LOG reported an access violation at
 01698B66h immediately after `VID: Checking for available video modes`.
+A repeat with /T and W98RW_TRACE=1 logged ATI3DRAE.DLL at 01697000h
+and the same exception address. The offset, 1B66h, matches the
+[W16TEST detach fault](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll).
+The game log alone does not identify the caller.
+
 On the 2D copy it recorded CASTLE1.j2l and the start of the game
 loop. All 21 samples were readable. The controller held Right and
 sent Jump twice. The later samples show progress through the level.

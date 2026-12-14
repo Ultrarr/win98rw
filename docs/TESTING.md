@@ -1436,7 +1436,10 @@ complete package, W16TEST /D stopped in DriverInit.
 
 Repeat /M starting at 640×480×8 too. Both PCI runs on the 2D copy
 activated the ATI HAL, selected the intermediate VBE mode and then
-faulted before the mode return check passed. DISPCHK exercises a
+faulted before the mode return check passed. With a diagnostic GDI32
+on the 16 bpp start, GDI entered ReEnable for the original 16 bpp
+desktop. The client reported an access violation at 0000000Ch
+before the driver call returned. DISPCHK exercises a
 different GDI path. [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
 can start at 8 bpp without that round trip.
 
