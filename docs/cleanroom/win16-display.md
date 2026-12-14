@@ -1284,7 +1284,7 @@ the active screen. The same standalone load succeeded on Windows
 98 SE at 82860000h. The log ended before FreeLibrary returned there,
 so the outcome of detach on that system is unknown.
 
-The loader normally relocated both ATID32AE.DLL and ATI3DRAE.DLL
+The original loader relocated both ATID32AE.DLL and ATI3DRAE.DLL
 to low addresses. Moving only the former into the shared arena
 in a test build still gave the detach fault. Moving the latter
 there let the loader resolve DriverInit3D. This experiment changes
@@ -1308,6 +1308,47 @@ PCI and AGP the active display now returned E0007870h from
 DriverInit and passed W16TEST /D. The successful path on PCI
 also received the ECX = 4 reply. Receiving that reply alone
 does not establish that the client needs to read the address.
+
+### DLLs with shared writable sections
+
+On the same Windows 98 SE desktop, a test program loaded a small
+test DLL twice, freed both references and loaded it again. With
+ordinary sections and preferred bases B00B0000h and C00B0000h,
+the two builds loaded at 00750000h. Marking all writable sections
+IMAGE_SCN_MEM_SHARED put the first at B00B0000h and the second
+at 82860000h. The first FreeLibrary kept the module. The second
+removed it from GetModuleHandle and sent DLL_PROCESS_DETACH.
+The counter in the DLL started at one again on reload.
+
+At C00B0000h, marking all sections except .reloc shared also
+gave 82860000h. Leaving any one of .data, .bss or .idata private
+gave 00750000h. Leaving any one of .text, .rdata or .edata
+private still gave 82860000h. The three sections in the first
+group were the writable ones in these test files.
+
+In a second test, a parent kept the DLL loaded. The child could
+not find it with GetModuleHandle before LoadLibrary or after
+FreeLibrary. It incremented the parent's counter. The parent
+observed two attaches and one detach, and its next increment
+gave three. This held for both high preferred bases and for a
+control at 10000000h.
+
+On win98rw the PE loader uses the shared arena for a high DLL
+with at least one writable section and all such sections marked
+shared. Each process has its own module record. An image with
+imports bound to private addresses cannot be reused across
+processes. The two high builds passed the counter and unload
+checks. The low control still has separate data on win98rw.
+Sharing individual sections of private images remains open.
+See the [W32TEST checks](../TESTING.md#shared-dll-data).
+
+With the full BASE installation, the same DISPCHK /D on PCI at
+640×480×8 now passes the previous fault at 00749B66h. During
+DirectDrawCreate, VDD 83h with ECX = 4 and EDX = 0 returned
+C024B000h in ESI. The client faulted reading that address.
+The same test with the Windows 98 SE ATIR3 package on win98rw
+passed both mode changes, pixel readback and release with the
+display HAL active.
 
 ### ReEnable after DriverInit
 

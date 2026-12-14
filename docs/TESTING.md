@@ -641,6 +641,17 @@ With an APC queued it must run the callback and return
 ready thread a turn. The test checks the peer's exit code without
 blocking on its handle. See the [86Box startup check](BENCH.md#zero-time-alertable-sleep).
 
+<a id="shared-dll-data"></a>
+
+Checks 130–134 in W32TEST load two DLLs built from `tests/w32tdll.c`
+with the same unavailable preferred address. W32TMIX has a private
+writable import section. W32TSHR marks all writable sections shared.
+Only W32TSHR should relocate into win98rw's shared arena. A child
+first refuses process attach, retries, increments the same counter as
+the parent and unloads its copy. It loads the DLL once more and leaves
+it to process exit. After the parent's last FreeLibrary, reloading must
+start the count again. See the [Windows 98 SE comparison](cleanroom/win16-display.md#dlls-with-shared-writable-sections).
+
 W32TEST opens 30 files at once. On a disk of your own,
 `FDCONFIG.SYS` (or `CONFIG.SYS`) needs `FILES=40`
 or more, as on our images, or it stops with `FAIL 72`. `W32RUN CRTTEST`
