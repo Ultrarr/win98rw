@@ -547,15 +547,18 @@ fi
 # COM1, its far end scripts/serpeer.py on a socket chardev (QEMU starts once
 # the peer is connected, so nothing of the boot is lost). The kernel log
 # and SERTEST's line must come out of it, the echo of 32 KiB come back
-# through the interrupt-driven receive ring; SERDOS then drives the port
+# through the interrupt-driven receive ring; then the peer drives the test
+# agent W98AGENT (scripts/w98link.py "test": files both ways, programs and
+# exit codes, keys and mouse, a screenshot, the log); SERDOS then drives the port
 # from DOS (the kernel gives it up) and its line must come out too. Part
 # of "main" (and its own group "serial"): the pull request check runs it.
 serrun() { # name cpu ram
     local name=$1 cpu=$2 ram=$3 log="$logs/$1.log" sock="$logs/$1.sock" ser="$logs/$1-com1.txt"
-    rm -f "$log" "$sock" "$ser"
-    python3 "$root/scripts/serpeer.py" "$sock" "$ser" &
+    local agent="$logs/$1-agent"
+    rm -f "$log" "$sock" "$ser" "$agent".txt "$agent"-raw.txt "$agent".bmp
+    python3 "$root/scripts/serpeer.py" "$sock" "$ser" "$agent" > "$agent.txt" 2>&1 &
     local peer=$!
-    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none \
+    timeout 150 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none \
         -chardev socket,id=com1,path="$sock",server=on,wait=on -serial chardev:com1 \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/serial.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
@@ -570,13 +573,18 @@ serrun() { # name cpu ram
     for want in 'com: COM1 at 3f8' 'v86: entering VM 1' 'SERTEST: out of COM1' 'SERDOS: straight out of COM1'; do
         grep -aq "$want" "$ser" || { ok=0; echo "    missing on COM1: $want"; }
     done
+    for want in 'W98AGENT: on the serial port' 'SERTEST: keys and mouse from the agent: PASS' 'W98AGENT: quit'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    grep -q 'w98link: PASS' "$agent.txt" || { ok=0; echo "    the agent test failed:"; sed 's/^/      /' "$agent.txt"; }
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "
-        grep -E '^(com): |SERTEST: |SERDOS: ' "$log" | sed 's/^/    /'
+        grep -E '^(com): |SERTEST: |SERDOS: |W98AGENT: ' "$log" | sed 's/^/    /'
+        sed 's/^/    /' "$agent.txt"
     else
         echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
         sed 's/^/    /' "$log"
-        echo "    --- COM1:"; tr -d '\r' < "$ser" | tail -40 | sed 's/^/    /'
+        echo "    --- COM1:"; strings -n 6 "$ser" | tail -40 | sed 's/^/    /'
     fi
 }
 if want main || want serial; then

@@ -554,7 +554,10 @@ void com_init(void);
 int com_irq(u32 irq);                       /* 1 if it is the port's IRQ */
 void com_tick(void);                        /* from the timer: the log out, the port served */
 void com_panic(void);                       /* panic(): the log out, polled */
-void com_vendor_call(struct regs *r);       /* vendor API 458h-45Bh */
+void com_vendor_call(struct regs *r);       /* vendor API 458h-45Dh */
+int kbd_inject(const u8 *p, u32 n);         /* scan codes through the 8042 (usbhid.c) */
+void kbd_inject_tick(void);
+void input_usb_mouse(s32 dx, s32 dy, s32 dz, u8 buttons);   /* input.c */
 extern u16 ata_lines;                       /* the IRQs ata.c took */
 extern volatile u8 ata_waiting;             /* a disk request waits with interrupts on */
 /* kio.c: reads that do not stop the machine. An entry point that may be

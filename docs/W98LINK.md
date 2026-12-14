@@ -1,0 +1,159 @@
+# The serial test link
+
+A win98rw machine can be driven from another computer over a null-modem
+cable, with nobody at its keyboard: start programs and get their exit
+codes, move files both ways, take screenshots, type, move the mouse,
+read the kernel log and restart it. This is how the laptops without USB
+(Libretto 70CT) are tested.
+
+| Part | Where | Runs on |
+|---|---|---|
+| the kernel's serial port | `kernel/com.c`, [SERIAL.md](SERIAL.md) | the win98rw machine |
+| the agent `W98AGENT.EXE` | `apps/w98agent/agent.c` | the win98rw machine |
+| `w98link.exe` | `tools/w98link/w98link.cs` | the other computer, Windows |
+| `w98link.py` | `scripts/w98link.py` | the other computer, Linux; the tests |
+
+## Setting it up
+
+1. Connect the two computers with a null-modem cable (TX-RX, RX-TX,
+   RTS-CTS, CTS-RTS, DTR-DSR, GND; a USB serial adapter on the other
+   computer is fine). The win98rw side needs a real serial port: COM1 is
+   found by itself ([SERIAL.md](SERIAL.md#which-port)).
+2. On the other computer, build `w98link.exe` once: run
+   `tools\w98link\build.cmd`. It uses the C# compiler of .NET Framework 4
+   that comes with Windows; nothing to install.
+3. Boot the win98rw system disk. The agent starts with the desktop
+   (`W98AGENT.INF` puts it in the Run key). Check:
+   `w98link COM3 hello`.
+
+Until the agent runs, the kernel log comes out of the port as plain
+text: `w98link COM3 term` shows it (so does PuTTY with RTS/CTS flow
+control). Once the agent runs, the log no longer goes out as text;
+`w98link COM3 log /follow` reads it through the agent. A panic's message
+always goes out as text, also while the agent runs; `w98link` prints any
+such text it meets between frames.
+
+`W98RW_COMAGENT=OFF` (setting "Test agent on the serial port" on the
+win98rw settings page) keeps the agent from starting. Without a serial
+port it ends at once.
+
+## w98link commands
+
+```
+w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
+  hello                           the agent's line (version, memory, screen)
+  run "CMD" [/wait SECONDS]       start a program; /wait: its exit code
+  put LOCAL REMOTE                send a file (LZ4 packed, CRC checked)
+  get REMOTE LOCAL                fetch a file (CRC checked)
+  crc REMOTE                      size and CRC-32 of a file
+  ls PATTERN                      list (C:\*.*)
+  del REMOTE | mkdir REMOTE
+  shot FILE.png|.bmp [/24]        a screenshot (16 bits, /24: 24 bits)
+  type TEXT                       type on the keyboard (\n: Enter)
+  keys HEX...                     scan codes (set 1), e.g. 1C 9C
+  mouse DX DY [BUTTONS]           move the mouse (buttons: 1 left, 2 right)
+  log [/follow]                   the kernel log
+  reboot [/hard] | quit
+  term                            show what comes in as text
+w98link cabletest PORT1 PORT2 [BAUD] [SECONDS]
+```
+
+`run /wait` returns 0 when the program's exit code was 0, so a batch
+file on the other computer can test a build:
+
+```
+w98link COM3 put build\SERTEST.EXE C:\TESTS\SERTEST.EXE
+w98link COM3 run "C:\TESTS\SERTEST.EXE" /wait 60 || echo FAILED
+w98link COM3 shot after.png
+```
+
+`tcp:host:port` talks to an emulator's serial port on a TCP socket
+(QEMU `-serial tcp:127.0.0.1:4555,server=on,wait=off`; 86Box can do the
+same). `/noflow` turns RTS/CTS off on the other computer's side.
+
+`cabletest` checks a cable on one computer with two USB serial adapters,
+one at each end: blocks of random data both ways, compared, and the
+DTR-DSR wires. The FTDI-compatible cables from the shop were clean at
+57600 baud and lost or doubled a 62-byte USB packet now and then at
+115200, which the link's CRC and retries absorb.
+
+`scripts/w98link.py` has the same commands for Linux (a serial device
+needs pyserial; `unix:PATH` talks to QEMU's `-chardev socket`).
+
+## What the agent does
+
+- **Programs.** `CreateProcess` from a GUI program: Win32 programs run
+  as they would from the shell; DOS programs run in a DOS window
+  ([DOSRUN.md](DOSRUN.md)). Up to 8 at once; `WAIT` gives the exit code
+  once one ends.
+- **Files.** Whole paths on the win98rw side (`C:\TESTS\X.EXE`); data in
+  pieces of 1 KiB, or 4 KiB packed with LZ4 into 1 KiB. `put` and `get`
+  check the CRC-32 of the whole file at the end.
+- **Screenshots.** The desktop through GDI (`BitBlt` of the screen into
+  a DIB section), 16 bits (RGB 555) or 24, packed with LZ4 in blocks of
+  64 KiB. A DOS program in full screen is not on the desktop and is not
+  in the picture.
+- **Keys and the mouse** go through the kernel (vendor 45Ch and 45Dh,
+  [SERIAL.md](SERIAL.md#vendor-api)): the scan codes are typed through
+  the keyboard controller as from the keyboard, the mouse moves as a PS/2
+  mouse's would, so they reach the desktop and DOS programs alike.
+- **Restart.** `ExitWindowsEx`; `/hard` resets the machine through the
+  keyboard controller at once (after the log file and the disk cache are
+  written out).
+
+The agent waits for requests with `Sleep`: it costs next to nothing
+while nobody talks to it.
+
+## The protocol
+
+Little-endian. A frame:
+
+| Bytes | |
+|---|---|
+| 2 | A5h 5Ah |
+| 1 | type: a request, or the answer's (request + 80h), or FFh (error) |
+| 1 | sequence number |
+| 2 | payload length (at most 1100) |
+| n | payload |
+| 4 | CRC-32 (the zlib one) of type, sequence number, length and payload |
+
+The other computer sends one request and waits for its answer, with the
+same sequence number. With no answer in time (one second plus twice the
+frame's time on the line), it sends the same frame again, up to 8 times.
+The agent keeps its last answer: a request with the sequence number and
+type it just answered gets that answer again, without being carried out
+a second time (a lost answer to `RUN` does not start the program twice).
+The next request has the next sequence number. Either side skips bytes
+until a frame whose CRC is right; bytes that are not part of a frame are
+text (the kernel log, a panic).
+
+An error answer's payload is a Win32 error code (u32).
+
+| Type | Request | Answer |
+|---|---|---|
+| 01h HELLO | | u32 protocol (1), u32 largest payload, u32 data per frame (1024), the agent's line (text, 0) |
+| 02h RUN | u32 0, command line (0) | u32 id (0-7) |
+| 03h WAIT | u32 id | u32 1 if it ended (the id is free again), u32 exit code |
+| 04h READ | u32 offset, u32 bytes (at most 1024), path (0) | u32 file size, the data |
+| 05h WRITE | u32 offset, u32 flags (1: a new file, 2: the data is an LZ4 block), u16 path length, path (0), data (flag 2: u32 unpacked size, at most 4096, then the block) | u32 bytes written |
+| 06h DEL, 07h MKDIR | path (0) | |
+| 08h LIST | u32 first entry, pattern (0) | u32 next entry (FFFFFFFFh: no more), entries: u32 attributes, u32 size, name (0) |
+| 09h CRC | path (0) | u32 size, u32 CRC-32 of the file |
+| 10h SHOT | u32 bits (16 or 24) | u32 width, u32 height, u32 bits, u32 bytes of the picture |
+| 11h SHOTREAD | u32 offset, u32 bytes (at most 1024) | the picture's bytes: blocks of u32 unpacked size, u32 packed size (equal: not packed), the bytes; unpacked, the bottom-up rows of a DIB, each a multiple of 4 bytes |
+| 12h KEYS | scan codes | (once the kernel has them all) |
+| 13h MOUSE | s32 dx, s32 dy, u32 buttons, s32 wheel | |
+| 14h LOG | u32 position (0: the oldest the kernel still has) | u32 next position, the text (at most 1024 bytes) |
+| 15h REBOOT | u32 flags (1: hard) | (sent before the restart) |
+| 16h QUIT | | (the agent ends, the kernel log goes out as text again) |
+
+## Tests
+
+The `serial` group of `scripts/test-qemu.sh` (also run with `main`): on
+`serial.img`, after SERTEST, `W98AGENT /T` runs and `scripts/serpeer.py`
+drives it with `w98link.py test`: a 30 KB file there and back with its
+CRC, a listing, a delete, `SERTEST.EXE` started and its exit code, a
+missing program refused, `SERTEST /K` sees the keys K and O and a mouse
+move the agent makes, a screenshot, the kernel log, then QUIT. The
+C# tool was checked by hand against QEMU's TCP serial port under Mono
+(`mcs -langversion:5`).

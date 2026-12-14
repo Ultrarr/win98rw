@@ -55,6 +55,18 @@ static void kq_put(u8 b)
         kq[(kq_r + kq_n++) % sizeof kq] = b;
 }
 
+/* scan codes (set 1) from the serial test agent (com.c, vendor 45Ch):
+ * typed through the controller like a USB keyboard's; 0 if the queue
+ * has no room for all of them */
+int kbd_inject(const u8 *p, u32 n)
+{
+    if (no_kbc || n > sizeof kq - kq_n)
+        return 0;
+    for (u32 i = 0; i < n; i++)
+        kq_put(p[i]);
+    return 1;
+}
+
 /* one byte into the controller's output buffer when it is empty: the VM
  * that takes it ends its IRQ 1 before the next tick */
 static void kq_drain(void)
@@ -394,6 +406,12 @@ static void gone(struct usb_dev *d, void *priv)
 }
 
 const struct usb_driver usb_hid_driver = { "HID", probe, gone };
+
+/* the timer, without USB controllers too: injected keys go on */
+void kbd_inject_tick(void)
+{
+    kq_drain();
+}
 
 void usbhid_tick(void)
 {

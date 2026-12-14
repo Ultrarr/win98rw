@@ -292,6 +292,7 @@ const struct cpl_opt cpl_opts[] = {
     CH(COMBAUD, ADV, 1, "115200|57600|38400|19200|9600", 0),
     CH(COMFLOW, ADV, 1, "AUTO|ON|OFF", 0),
     CH(COMLOG, ADV, 1, "ON|OFF", 0),
+    CH(COMAGENT, ADV, 0, "ON|OFF", 0),
     CH(LOGFILE, ADV, 1, "ON|OFF", 0),
     CH(TRACE, ADV, 0, "0|1", 0),
     CH(APITRACE, ADV, 0, "0|1", 0),

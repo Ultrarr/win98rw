@@ -5,7 +5,8 @@ The kernel drives a 16550-compatible UART (COM1 to COM4) itself
 cable: the kernel log goes out of it, a panic's message too, and
 programs (the test agent, see below) send and receive through it with the
 vendor API. A laptop without USB (Libretto 70CT) can then be tested from
-another computer with no one at its keyboard.
+another computer with no one at its keyboard: the test agent and the
+tools on the other computer are in [W98LINK.md](W98LINK.md).
 
 The code follows the National Semiconductor PC16550D data sheet
 (registers, divisor latch, FIFO control, interrupt identification). An
@@ -99,6 +100,9 @@ INT 2Fh AX=168Ah with "W98RW" gives the vendor entry point (`dpmi.c`). Calls by 
 | 45Bh | EBX = 0 / 1 | the kernel log stops going out / goes again from where it stopped |
 | 45Bh | EBX = 2 | ECX = interrupts, EDX = line errors (overrun, parity, framing), ESI = bytes received, EDI = bytes sent |
 | 45Bh | EBX = 3 | ECX = bytes lost because the receive buffer was full |
+| 45Bh | EBX = 4, EDX = position (0: the oldest), ESI = buffer, ECX = room | the kernel log from there: ECX = bytes, EDX = the next position |
+| 45Ch | ESI = scan codes (set 1, E0h prefixes included), ECX = bytes (at most 32) | typed through the keyboard controller (command D2h) as from the keyboard, a byte per timer tick, to the desktop or a DOS program; EAX = 8 when the queue has no room |
+| 45Dh | EBX = dx, ECX = dy, EDX = buttons (1 left, 2 right, 4 middle), ESI = wheel | the mouse moves, as from a PS/2 mouse |
 
 EAX = 0 on success, 21 (not ready) without a port, 87 for a bad call or
 buffer.

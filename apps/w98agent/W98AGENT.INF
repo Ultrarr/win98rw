@@ -1,0 +1,19 @@
+; W98AGENT.INF - starts the serial test agent W98AGENT.EXE with the desktop
+; (the Run key the shell reads, docs/REGSVR32.md). The agent ends at once
+; when the machine has no serial port or W98RW_COMAGENT=OFF
+; (docs/W98LINK.md). Installed with "DRVINST /S DefaultInstall
+; W98AGENT.INF" (scripts/mksystem.sh).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Provider=%W98RW%
+
+[DefaultInstall]
+AddReg=Agent.Run
+
+[Agent.Run]
+HKLM,Software\Microsoft\Windows\CurrentVersion\Run,W98AGENT,,"C:\WINDOWS\W98AGENT.EXE"
+
+[Strings]
+W98RW="win98rw"

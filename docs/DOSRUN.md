@@ -43,7 +43,7 @@ far call), the kernel (`dosrun_out` in `kernel/dosrun.c`):
    in use are noted;
 4. takes the page tables of the client range and of the shared area out
    of the page directory and walks the desktop's memory blocks: every
-   page with contents is compressed with LZ4 (`kernel/lz4.c`) into the
+   page with contents is compressed with LZ4 (`common/lz4.c`) into the
    image and its frame freed; committed pages not yet touched give their
    promise back. Frame buffers and other physical maps stay mapped where
    they are, and so do the pinned buffers of bus masters (`kdrv.c`,

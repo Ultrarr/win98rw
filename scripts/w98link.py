@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""The other computer's end of the serial test link (docs/W98LINK.md), in
+Python: for the tests (scripts/test-qemu.sh, group "serial") and for a
+Linux machine at the cable. On Windows use tools/w98link (C#), which has
+the same commands.
+
+Usage: w98link.py PORT COMMAND [ARGS]
+PORT: unix:PATH (QEMU's -chardev socket), tcp:HOST:PORT, or a serial
+device (/dev/ttyUSB0; needs pyserial), optionally ",BAUD" (115200).
+Commands:
+  hello                      the agent's line
+  run "CMD" [--wait S]       start a program; with --wait its exit code
+  put LOCAL REMOTE           send a file (LZ4-packed chunks)
+  get REMOTE LOCAL           fetch a file
+  crc REMOTE                 size and CRC-32 of a file
+  ls PATTERN                 list a directory (C:\\*.*)
+  del REMOTE / mkdir REMOTE
+  shot OUT.bmp [--bpp 24]    a screenshot
+  keys TEXT                  type (letters, digits, space, \\n)
+  mouse DX DY [BUTTONS]
+  log [--follow]             the kernel log
+  reboot [--hard] / quit
+  test OUT                   the test of scripts/test-qemu.sh
+Bytes between frames (the kernel log before the agent runs, a panic)
+are printed to stderr as they come.
+SPDX-License-Identifier: GPL-2.0-or-later
+"""
+import os
+import random
+import socket
+import struct
+import sys
+import time
+import zlib
+
+T = dict(HELLO=1, RUN=2, WAIT=3, READ=4, WRITE=5, DEL=6, MKDIR=7, LIST=8, CRC=9,
+         SHOT=0x10, SHOTREAD=0x11, KEYS=0x12, MOUSE=0x13, LOG=0x14, REBOOT=0x15, QUIT=0x16)
+CHUNK = 1024
+
+
+class AgentError(Exception):
+    pass
+
+
+class Link:
+    def __init__(self, port, raw=None, sock=None):
+        self.raw = raw or (lambda b: (sys.stderr.write(b.decode('latin-1')), sys.stderr.flush()))
+        self.seq = random.randrange(256)
+        self.buf = b''
+        self.baud = 115200
+        if sock:
+            self.sock = sock
+            self._read = lambda t: self._sock_read(t)
+            self._write = sock.sendall
+            return
+        if ',' in port:
+            port, b = port.rsplit(',', 1)
+            self.baud = int(b)
+        if port.startswith('unix:') or port.startswith('tcp:'):
+            if port.startswith('unix:'):
+                s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                addr = port[5:]
+            else:
+                h, p = port[4:].rsplit(':', 1)
+                s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                addr = (h, int(p))
+            for _ in range(600):
+                try:
+                    s.connect(addr)
+                    break
+                except OSError:
+                    time.sleep(0.05)
+            else:
+                raise AgentError('cannot connect to ' + port)
+            self.sock = s
+            self._read = lambda t: self._sock_read(t)
+            self._write = s.sendall
+        else:
+            import serial  # pyserial
+            self.ser = serial.Serial(port, self.baud, timeout=0.05, rtscts=True)
+            self._read = lambda t: self.ser.read(4096)
+            self._write = self.ser.write
+
+    def _sock_read(self, t):
+        self.sock.settimeout(t)
+        try:
+            d = self.sock.recv(4096)
+        except socket.timeout:
+            return b''
+        if not d:
+            raise AgentError('the link closed')
+        return d
+
+    def pump(self, t=0.05):
+        """bytes in; what is not a frame goes to raw"""
+        d = self._read(t)
+        if d:
+            self.buf += d
+
+    def frame(self):
+        """the next whole frame (type, seq, payload) or None; skips bytes
+        that do not make one"""
+        b = self.buf
+        while True:
+            i = b.find(b'\xa5\x5a')
+            if i < 0:
+                keep = 1 if b.endswith(b'\xa5') else 0
+                if len(b) - keep:
+                    self.raw(b[:len(b) - keep])
+                self.buf = b[len(b) - keep:]
+                return None
+            if i:
+                self.raw(b[:i])
+                b = b[i:]
+            if len(b) < 6:
+                self.buf = b
+                return None
+            n = b[4] | b[5] << 8
+            if n > 1100:
+                self.raw(b[:1])
+                b = b[1:]
+                continue
+            if len(b) < 10 + n:
+                self.buf = b
+                return None
+            if zlib.crc32(b[2:6 + n]) != struct.unpack_from('<I', b, 6 + n)[0]:
+                self.raw(b[:1])
+                b = b[1:]
+                continue
+            self.buf = b[10 + n:]
+            return b[2], b[3], b[6:6 + n]
+
+    def call(self, typ, payload=b'', timeout=None, tries=8):
+        self.seq = (self.seq + 1) & 255
+        f = struct.pack('<BBH', typ, self.seq, len(payload)) + payload
+        f = b'\xa5\x5a' + f + struct.pack('<I', zlib.crc32(f))
+        wait = timeout or (1.0 + len(f) * 10 / self.baud * 2)
+        for _ in range(tries):
+            self._write(f)
+            end = time.time() + wait
+            while time.time() < end:
+                self.pump()
+                while True:
+                    fr = self.frame()
+                    if not fr:
+                        break
+                    t, s, p = fr
+                    if s != self.seq:
+                        continue            # an old answer
+                    if t == 0xFF:
+                        raise AgentError('agent error %d' % struct.unpack_from('<I', p)[0])
+                    if t == typ | 0x80:
+                        return p
+        raise AgentError('no answer to request %x' % typ)
+
+    # ---------------------------------------------------------------- commands
+    def hello(self, timeout=None):
+        p = self.call(T['HELLO'], timeout=timeout, tries=1 if timeout else 8)
+        return p[12:].split(b'\0')[0].decode('latin-1')
+
+    def run(self, cmd):
+        return struct.unpack('<I', self.call(T['RUN'], struct.pack('<I', 0) + cmd.encode('latin-1') + b'\0'))[0]
+
+    def wait(self, rid, limit):
+        end = time.time() + limit
+        while True:
+            done, code = struct.unpack('<II', self.call(T['WAIT'], struct.pack('<I', rid)))
+            if done:
+                return code
+            if time.time() > end:
+                return None
+            time.sleep(0.2)
+
+    def put(self, data, remote):
+        rp = remote.encode('latin-1') + b'\0'
+        off, flags = 0, 1
+        while True:
+            room = 1100 - 10 - len(rp)     # the payload's limit
+            raw = data[off:off + 4 * CHUNK]
+            packed = lz4_pack(raw)
+            if packed is not None and len(packed) + 4 <= room:
+                body, fl, step = struct.pack('<I', len(raw)) + packed, flags | 2, len(raw)
+            else:
+                step = min(CHUNK, room, len(data) - off)
+                body, fl = data[off:off + step], flags
+            self.call(T['WRITE'], struct.pack('<IIH', off, fl, len(rp)) + rp + body)
+            off += step
+            flags = 0
+            if off >= len(data):
+                return
+
+    def get(self, remote):
+        rp = remote.encode('latin-1') + b'\0'
+        out = b''
+        while True:
+            p = self.call(T['READ'], struct.pack('<II', len(out), CHUNK) + rp)
+            size = struct.unpack_from('<I', p)[0]
+            out += p[4:]
+            if len(out) >= size or len(p) == 4:
+                return out
+
+    def crc(self, remote):
+        return struct.unpack('<II', self.call(T['CRC'], remote.encode('latin-1') + b'\0'))
+
+    def ls(self, pat):
+        out, i = [], 0
+        while i != 0xFFFFFFFF:
+            p = self.call(T['LIST'], struct.pack('<I', i) + pat.encode('latin-1') + b'\0')
+            i = struct.unpack_from('<I', p)[0]
+            o = 4
+            while o < len(p):
+                attr, size = struct.unpack_from('<II', p, o)
+                e = p.index(b'\0', o + 8)
+                out.append((attr, size, p[o + 8:e].decode('latin-1')))
+                o = e + 1
+        return out
+
+    def shot(self, bpp=16):
+        w, h, bpp, n = struct.unpack('<IIII', self.call(T['SHOT'], struct.pack('<I', bpp), timeout=30))
+        s = b''
+        while len(s) < n:
+            s += self.call(T['SHOTREAD'], struct.pack('<II', len(s), CHUNK))
+        bits, o = b'', 0
+        while o < len(s):
+            raw, packed = struct.unpack_from('<II', s, o)
+            blk = s[o + 8:o + 8 + packed]
+            bits += blk if packed == raw else lz4_unpack(blk, raw)
+            o += 8 + packed
+        return w, h, bpp, bits
+
+    def keys(self, codes):
+        self.call(T['KEYS'], bytes(codes), timeout=30)
+
+    def mouse(self, dx, dy, buttons=0, wheel=0):
+        self.call(T['MOUSE'], struct.pack('<iiIi', dx, dy, buttons, wheel))
+
+    def log(self, pos=0):
+        p = self.call(T['LOG'], struct.pack('<I', pos))
+        return struct.unpack_from('<I', p)[0], p[4:]
+
+
+# ------------------------------------------------------------------- LZ4 blocks
+def lz4_unpack(s, out):
+    d = bytearray()
+    i = 0
+    while True:
+        t = s[i]
+        i += 1
+        lit = t >> 4
+        if lit == 15:
+            while True:
+                b = s[i]
+                i += 1
+                lit += b
+                if b != 255:
+                    break
+        d += s[i:i + lit]
+        i += lit
+        if i >= len(s):
+            break
+        off = s[i] | s[i + 1] << 8
+        i += 2
+        m = (t & 15) + 4
+        if t & 15 == 15:
+            while True:
+                b = s[i]
+                i += 1
+                m += b
+                if b != 255:
+                    break
+        for _ in range(m):
+            d.append(d[-off])
+    if len(d) != out:
+        raise AgentError('damaged LZ4 block')
+    return bytes(d)
+
+
+def lz4_pack(s):
+    """greedy LZ4 block (inputs up to 64 KiB); None if it does not pay"""
+    n, out, tab, i, anchor = len(s), bytearray(), {}, 0, 0
+
+    def length(v):
+        while v >= 255:
+            out.append(255)
+            v -= 255
+        out.append(v)
+
+    def seq(lit, off, m):
+        t = len(out)
+        out.append(min(lit, 15) << 4)
+        if lit >= 15:
+            length(lit - 15)
+        out.extend(s[anchor:anchor + lit])
+        if m:
+            out.extend(struct.pack('<H', off))
+            out[t] |= min(m - 4, 15)
+            if m - 4 >= 15:
+                length(m - 4 - 15)
+
+    while i + 12 <= n:
+        k = s[i:i + 4]
+        j = tab.get(k)
+        tab[k] = i
+        if j is None or i - j > 65535:
+            i += 1
+            continue
+        m = 4
+        while i + m < n - 5 and s[j + m] == s[i + m]:
+            m += 1
+        seq(i - anchor, i - j, m)
+        i += m
+        anchor = i
+    seq(n - anchor, 0, 0)
+    return bytes(out) if len(out) < n else None
+
+
+SCAN = {c: v for c, v in zip('1234567890', range(2, 12))}
+SCAN.update({c: v for c, v in zip('qwertyuiop', range(0x10, 0x1A))})
+SCAN.update({c: v for c, v in zip('asdfghjkl', range(0x1E, 0x27))})
+SCAN.update({c: v for c, v in zip('zxcvbnm', range(0x2C, 0x33))})
+SCAN.update({' ': 0x39, '\n': 0x1C, '.': 0x34, ',': 0x33, '-': 0x0C, '\\': 0x2B, '/': 0x35, '\t': 0x0F})
+
+
+def text_codes(text):
+    codes = []
+    for ch in text:
+        c = SCAN.get(ch.lower())
+        if c is None:
+            raise AgentError('no key for %r' % ch)
+        shift = ch.isupper()
+        if shift:
+            codes.append(0x2A)
+        codes += [c, c | 0x80]
+        if shift:
+            codes.append(0xAA)
+    return codes
+
+
+def write_bmp(path, w, h, bpp, bits):
+    hdr = struct.pack('<IiiHHIIiiII', 40, w, h, 1, bpp, 0, len(bits), 2835, 2835, 0, 0)
+    with open(path, 'wb') as f:
+        f.write(b'BM' + struct.pack('<IHHI', 14 + len(hdr) + len(bits), 0, 0, 14 + len(hdr)) + hdr + bits)
+
+
+# --------------------------------------------------------------------- the test
+def selftest(link, out):
+    """scripts/test-qemu.sh: the agent must answer, move files both ways,
+    run programs and give their exit codes, list, take a screenshot,
+    type and move the mouse, give the kernel log, and quit"""
+    def say(s):
+        print('w98link: ' + s, flush=True)
+
+    end = time.time() + 150
+    while True:
+        try:
+            say('hello: ' + link.hello(timeout=1.0))
+            break
+        except AgentError:
+            if time.time() > end:
+                raise
+    data = bytes(random.getrandbits(8) for _ in range(6000)) + b'win98rw ' * 3000
+    t0 = time.time()
+    link.put(data, 'C:\\LINK.DAT')
+    size, crc = link.crc('C:\\LINK.DAT')
+    assert (size, crc) == (len(data), zlib.crc32(data)), 'crc %d %x' % (size, crc)
+    back = link.get('C:\\LINK.DAT')
+    assert back == data, 'the file came back different'
+    say('file of %d bytes there and back, CRC ok, %.1f s' % (len(data), time.time() - t0))
+    names = [e[2].upper() for e in link.ls('C:\\*.*')]
+    assert 'LINK.DAT' in names and 'SERTEST.EXE' in names, names
+    say('listing: %d entries' % len(names))
+    link.call(T['DEL'], b'C:\\LINK.DAT\0')
+    assert 'LINK.DAT' not in [e[2].upper() for e in link.ls('C:\\*.*')]
+    code = link.wait(link.run('C:\\SERTEST.EXE'), 60)
+    assert code == 0, 'SERTEST exit code %r' % code
+    try:
+        link.run('C:\\NOSUCH.EXE')
+        raise AssertionError('a missing program started')
+    except AgentError as e:
+        say('missing program: %s' % e)
+    rid = link.run('C:\\SERTEST.EXE /T /K')
+    time.sleep(1.0)
+    link.keys(text_codes('ko'))
+    link.mouse(5, 20)
+    code = link.wait(rid, 60)
+    assert code == 0, 'SERTEST /K exit code %r' % code
+    say('keys and mouse: SERTEST /K exit code 0')
+    w, h, bpp, bits = link.shot()
+    assert w >= 320 and h >= 200 and len(bits) == ((w * bpp // 8 + 3) & ~3) * h, (w, h, bpp, len(bits))
+    write_bmp(out + '.bmp', w, h, bpp, bits)
+    say('screenshot %dx%d, %d bits' % (w, h, bpp))
+    pos, text = link.log(0)
+    assert b'com: COM1 at 3f8' in text or pos > len(text), text[:200]
+    say('kernel log: %d bytes at once, position %d' % (len(text), pos))
+    link.call(T['QUIT'])
+    say('PASS')
+
+
+def main():
+    if len(sys.argv) < 3:
+        print(__doc__)
+        return 2
+    port, cmd, a = sys.argv[1], sys.argv[2], sys.argv[3:]
+    rawf = None
+    if cmd == 'test':
+        rawf = open(a[0] + '-raw.txt', 'wb')
+    link = Link(port, raw=(lambda b: (rawf.write(b), rawf.flush())) if rawf else None)
+    try:
+        if cmd == 'test':
+            selftest(link, a[0])
+        elif cmd == 'hello':
+            print(link.hello())
+        elif cmd == 'run':
+            rid = link.run(a[0])
+            if '--wait' in a:
+                code = link.wait(rid, float(a[a.index('--wait') + 1]))
+                print('exit code', code)
+                return 0 if code == 0 else 1
+        elif cmd == 'put':
+            link.put(open(a[0], 'rb').read(), a[1])
+        elif cmd == 'get':
+            open(a[1], 'wb').write(link.get(a[0]))
+        elif cmd == 'crc':
+            print('%d bytes, CRC-32 %08x' % link.crc(a[0]))
+        elif cmd == 'ls':
+            for attr, size, name in link.ls(a[0]):
+                print('%-14s %10s' % (name, '<DIR>' if attr & 16 else size))
+        elif cmd in ('del', 'mkdir'):
+            link.call(T[cmd.upper()], a[0].encode('latin-1') + b'\0')
+        elif cmd == 'shot':
+            w, h, bpp, bits = link.shot(24 if '--bpp' in a and a[a.index('--bpp') + 1] == '24' else 16)
+            write_bmp(a[0], w, h, bpp, bits)
+        elif cmd == 'keys':
+            link.keys(text_codes(a[0].replace('\\n', '\n')))
+        elif cmd == 'mouse':
+            link.mouse(int(a[0]), int(a[1]), int(a[2]) if len(a) > 2 else 0)
+        elif cmd == 'log':
+            pos = 0
+            while True:
+                pos, text = link.log(pos)
+                sys.stdout.write(text.decode('latin-1'))
+                sys.stdout.flush()
+                if '--follow' not in a:
+                    if not text:
+                        break
+                elif not text:
+                    time.sleep(1)
+        elif cmd == 'reboot':
+            link.call(T['REBOOT'], struct.pack('<I', 1 if '--hard' in a else 0))
+        elif cmd == 'quit':
+            link.call(T['QUIT'])
+        else:
+            print(__doc__)
+            return 2
+    except (AgentError, AssertionError) as e:
+        print('w98link: FAIL', e, flush=True)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

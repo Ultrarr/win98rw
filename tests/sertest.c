@@ -9,6 +9,9 @@
  *     (counters of 45Bh: interrupts, no bytes lost), then the log on again.
  * "SERTEST /T /G", after SERDOS.COM drove the port from DOS: the kernel
  * has given the port up (458h EBX = 0, 459h error 21).
+ * "SERTEST /T /K", started by the test agent (W98AGENT, scripts/agenttest.py):
+ * the keys K, O (vendor 45Ch) and a mouse move of 5, 20 (45Dh) the agent
+ * makes for the other computer reach the kernel's input queue.
  * "SERTEST /T" writes to the debug console; the exit code is the failed
  * check, 0 = pass. Without /T it reports the port (real hardware).
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -72,16 +75,53 @@ static u8 pat(u32 i) { return (u8)(i * 7 + 3 + (i >> 8) * 13); }
 
 static u8 back[ECHO_N];
 
+struct ev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
+
+/* the keys and the mouse the agent was asked to make */
+static void keys_mouse(void)
+{
+    static u8 st[52];
+    struct vr r = { 0x412, 0, 0, 0, (u32)st, 0 };
+    CHECK(vcall(&r) == 0, "412h failed");
+    int sx0 = *(int *)(st + 36), sy0 = *(int *)(st + 40);
+    r = (struct vr){ 0x410, 0, 0, 0, 0, 0 };
+    vcall(&r);
+    u32 seq = r.c;
+    int want = 0, moved = 0;        /* bits: K down, K up, O down, O up */
+    note("waiting for K, O and a mouse move");
+    for (u32 t = 0; t < 300 && (want != 15 || !moved); t++) {
+        Sleep(100);
+        static struct ev evs[64];
+        r = (struct vr){ 0x411, seq, 64, 0, (u32)evs, 0 };
+        vcall(&r);
+        seq = r.b;
+        for (u32 i = 0; i < r.c; i++)
+            if (evs[i].type == 1 || evs[i].type == 2)
+                want |= evs[i].code == 0x25 ? (evs[i].type == 1 ? 1 : 2) : evs[i].code == 0x18 ? (evs[i].type == 1 ? 4 : 8) : 0;
+        r = (struct vr){ 0x412, 0, 0, 0, (u32)st, 0 };
+        vcall(&r);
+        moved = *(int *)(st + 36) - sx0 == 5 && *(int *)(st + 40) - sy0 == 20;
+    }
+    CHECK(want == 15, "keys seen: %x of 15", want);
+    CHECK(moved, "the mouse moved %d, %d (want 5, 20)", *(int *)(st + 36) - sx0, *(int *)(st + 40) - sy0);
+    note("keys and mouse from the agent: PASS");
+    ExitProcess(0);
+}
+
 void __stdcall start(void)
 {
     const char *cl = GetCommandLineA();
-    int given = 0;
+    int given = 0, keys = 0;
     for (const char *p = cl; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             test_mode = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'g')
             given = 1;
+        else if (p[0] == '/' && (p[1] | 0x20) == 'k')
+            keys = 1;
     CHECK(vendor_init(), "no W98RW vendor entry");
+    if (keys)
+        keys_mouse();
     struct vr r = { 0x458, 0, 0, 0, 0, 0 };
     CHECK(vcall(&r) == 0, "458h failed");
     if (given) {
