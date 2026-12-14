@@ -891,6 +891,45 @@ memory self-test and VMM tracing. That run measured
 244.004 and 243.960 primary Unlocks/s. A successful run with `/T`
 does not establish that the startup delay is fixed.
 
+#### Zero-time alertable sleep
+
+Four more boots used the same #322 libraries, ATIR3 files, game,
+profiler and controller with wake logging. Only the kernel changed.
+All times are guest seconds since the controller logged a successful
+CreateProcess. The controller sleeps for 5 s before checking the menu.
+
+| Kernel in boot order | After Sleep(5000) | First 16 bpp menu |
+|---|---:|---:|
+| #319 | 11.975 | 15.090 |
+| #322 | 5.933 | 11.837 |
+| #322 | 13.897 | 18.433 |
+| #319 | 44.930 | 55.174 |
+
+During the delay IRQ0 repeatedly found the main thread returning
+from the clock service (401h) to KERNEL32. The timer does not switch
+threads inside a system DLL. A higher-priority game thread was ready
+and the controller's wake time had passed. Diagnostic builds identified
+both clock reads in `SleepEx(0, TRUE)`. With no APC queued, this call
+used to check the elapsed time and return without yielding.
+
+After [checking the APC queue](TESTING.md#win32), the zero-time call
+now yields like Sleep(0). With the #322 kernel and the same controller,
+the wake and menu times were 5.004 and 5.030 s. The original controller
+detected the menu after 5.021, 5.024 and 5.021 s on three fresh boots.
+The last boot continued through the race. All used normal loader settings.
+
+The Windows 98 SE comparison here reuses the run with the original
+controller from the #322 tests. Its controller, game, profiler and
+ATIR3 files matched the new race by SHA-256. Both raced at 640×480×8.
+
+| Start | win98rw primary Unlocks/s | Windows 98 SE primary Unlocks/s | Difference |
+|---|---:|---:|---:|
+| +12 s | 14598 / 59.792 = 244.146 | 14605 / 59.290 = 246.332 | −0.89% |
+| +80 s | 14607 / 59.839 = 244.105 | 14616 / 59.272 = 246.592 | −1.01% |
+
+The change got the game to the menu by the first check. Race
+throughput stayed within the spread of the earlier runs.
+
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines
