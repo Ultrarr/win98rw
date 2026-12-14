@@ -1048,6 +1048,15 @@ the stage. Check W98RW.LOG for the fault. On normal completion the
 final log replaces the intermediate one. A successful process exit
 alone only confirms that the module loaded. Check both Enable results.
 
+### W16HOST log ownership
+
+The regular `W16TEST /T` run on win98rw requests a missing module
+to produce a log entry even without /V. Check 78 uses HeapValidate
+to confirm that the buffer returned by W16_GetLog belongs to the
+shared heap. The display driver can start logging in the shell and
+a [game](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) can append to
+that same log when it loads a Win16 module.
+
 ### Desktop mode and readback on both systems
 
 Build `build/DISPCHK.EXE` with `make images`. On a test desktop run it

@@ -585,9 +585,9 @@ Next display work on emulators, in order:
    information available to the Win16 helper.
    [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    now keeps the foreground after the splash (#328) and loads Dungeon
-   Dilemma on PCI with ATIR3 and W98RW_DDHAL=0. Isolate what changes
-   after selecting Single Player with the driver's HAL enabled. Compare
-   its callbacks and video memory placement with the software path.
+   Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.
+   Sharing W16HOST's log fixed the failure after Single Player.
+   The trace confirmed the driver's WaitForVerticalBlank callback.
    The later VDD 83h call with
    ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
