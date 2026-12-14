@@ -298,29 +298,7 @@ cpu_ok:
         call    print
 
         ; ---- A20 ----
-        call    a20_check
-        jnz     .a20on
-        mov     ax, 2401h               ; BIOS method
-        int     15h
-        call    a20_check
-        jnz     .a20on
-        in      al, 92h                 ; fast A20 (port 92h)
-        test    al, 2
-        jnz     .a20kbc
-        or      al, 2
-        and     al, 0FEh                ; never touch the reset bit
-        out     92h, al
-        call    a20_check
-        jnz     .a20on
-.a20kbc:
-        call    kbc_wait                ; keyboard controller method
-        mov     al, 0D1h
-        out     64h, al
-        call    kbc_wait
-        mov     al, 0DFh
-        out     60h, al
-        call    kbc_wait
-        call    a20_check
+        call    a20_enable
         jnz     .a20on
         mov     si, msg_a20fail
         call    print
@@ -528,6 +506,18 @@ cpu_ok:
         mov     [bootinfo_lin], eax
 
         ; ---- enter protected mode and jump to the kernel ----
+        ; A20 again: the BIOS calls since the first check (INT 15h/87h for
+        ; every chunk of the kernel and the VxDs, INT 13h) may have turned it
+        ; off. VirtualBox's BIOS does, and the kernel then finds its page
+        ; tables above 1 MiB aliased to low memory: a triple fault right
+        ; after paging is on.
+        call    a20_enable
+        jnz     .a20pm
+        mov     si, msg_a20fail
+        call    print
+        mov     al, 3
+        jmp     finish
+.a20pm:
         mov     si, msg_jump
         call    print
         mov     ebx, [bootinfo_lin]
@@ -1031,6 +1021,37 @@ finish:
         mov     word [2Ch], 0
 .exit:  mov     ah, 4Ch
         int     21h
+
+; Enables A20 if it is off: the BIOS (INT 15h/2401h), port 92h, then the
+; keyboard controller. ZF clear (NZ) if A20 is on afterwards.
+a20_enable:
+        call    a20_check
+        jnz     .a20on
+        mov     ax, 2401h               ; BIOS method
+        int     15h
+        call    a20_check
+        jnz     .a20on
+        in      al, 92h                 ; fast A20 (port 92h)
+        test    al, 2
+        jnz     .a20kbc
+        or      al, 2
+        and     al, 0FEh                ; never touch the reset bit
+        out     92h, al
+        call    a20_check
+        jnz     .a20on
+.a20kbc:
+        call    kbc_wait                ; keyboard controller method
+        mov     al, 0D1h
+        out     64h, al
+        call    kbc_wait
+        mov     al, 0DFh
+        out     60h, al
+        call    kbc_wait
+        call    a20_check
+        jnz     .a20on
+        ret                             ; ZF=1: still off
+.a20on:
+        ret
 
 ; ZF clear (NZ) if A20 is enabled.
 a20_check:
