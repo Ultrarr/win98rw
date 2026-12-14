@@ -1381,13 +1381,38 @@ absent before the call and 00 afterwards. GetCaps reported
 3,862,528 bytes free, equal to the 3772 KiB on win98rw with the
 override. The override is a test setting only.
 
-With eBMMode = 00, HALTEST /M from 8 bpp selected the intermediate
+On #346 with eBMMode = 00, HALTEST /M from 8 bpp selected the intermediate
 16 bpp VBE mode on both buses but did not pass. HALTEST /V at
 16 bpp on PCI reported 3,555,328 bytes free before failing.
 A diagnostic DDRAW.DLL logged the first call to the driver's
 Lock at B89327D0h and a fault at B89327E2h in both PCI tests.
 The primary after a mode change and an offscreen surface at the
-desktop depth thus reproduce the failure separately.
+desktop depth reproduced the failure separately.
+
+### DirectDraw driver context
+
+On the Windows 98 SE Rage Pro PCI desktop at 640×480×8 a test
+created a DirectDraw object and checked its fields as described
+in ddrawi.h. It compared the global object's dwReserved3 with
+the context returned by DDGET32BITDRIVERNAME and the flat address
+from MapSL. Then it created a 256×256 offscreen video surface,
+locked and unlocked it and repeated the checks.
+
+| Windows 98 SE driver | dwReserved3 at creation and after Unlock |
+| --- | --- |
+| BASE, ATID32AE.DLL | Flat address of the shared block, different from the 16:16 context and lpDriverHandle |
+| ATIR3, ATIR3D32.DLL | Zero, even though MapSL returned a nonzero address |
+
+On win98rw with the full BASE package and eBMMode off, DriverInit
+returned E0007870h and DirectDraw discarded it after checking for
+zero. Calling the driver's CreateSurface in a diagnostic build
+filled the surface local object's dwReserved1. The device's
+dwReserved3 stayed zero and Lock still faulted. Passing E0007870h
+in dwReserved3 alone let Lock, Unlock and Blt run and HALTEST /V
+pass all 24 checks at 16 bpp. DirectDraw now preserves the
+[driver's result](ddhal.md#2-the-escapes) in that field, including
+zero when the driver supplied a usable HAL. The default BASE
+initialization fault precedes this step.
 
 ### ReEnable after DriverInit
 

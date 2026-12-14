@@ -581,12 +581,15 @@ Next display work on emulators, in order:
    [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    reaches the first level on PCI with the HAL enabled. Keep the
    override optional. Windows 98 SE succeeds with eBMMode on.
-   Identify the four-byte mapping requested through VDD 83h with
-   ECX = 4. Separately, reproduce the [first Lock failure](cleanroom/win16-display.md#base-driver-settings)
-   with the override using HALTEST /V on PCI, then check /M from
-   both desktop depths on both buses. Compare with the 2D control.
+   Preserving the [driver context](cleanroom/win16-display.md#directdraw-driver-context)
+   fixed the first Lock with the override. Rage Pro PCI and AGP
+   pass /V at 16 bpp and /M from both depths. PCI also passes /T.
+   Without the override all four cards stop on the C024B000h
+   read in DISPCHK /D at 8 bpp. Identify the four-byte mapping
+   requested through VDD 83h with ECX = 4. Repeat the full BASE
+   checks with the default settings, including Jazz 2 on PCI.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
-   as a separate control. Check LT Pro and XL with the default settings.
+   as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
    [register views](cleanroom/vdd.md#registers-behind-the-base-selectors),
    [Win16 selector limits](cleanroom/win16-display.md#win16-selectors-on-windows-98-se),
@@ -599,8 +602,9 @@ Next display work on emulators, in order:
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.
    Sharing W16HOST's log fixed the failure after Single Player.
    The trace confirmed the driver's WaitForVerticalBlank callback.
-   With full BASE it reaches the same level with W98RW_DDHAL=0
-   and faults after checking video modes with W98RW_DDHAL=1. With
+   With full BASE and the default registry settings it reaches
+   the same level with W98RW_DDHAL=0 and faults while checking
+   video modes with W98RW_DDHAL=1. With
    the 2D control and W98RW_DDHAL=1 it loads the level and accepts
    input. A diagnostic build with the normal DirectX version resource
    confirmed WaitForVerticalBlank in ATID32AE.DLL too.

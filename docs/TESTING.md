@@ -1457,10 +1457,28 @@ Rage Pro PCI this reproduced the
 [DirectDrawCreate fault](cleanroom/win16-display.md#base-driver-settings).
 
 Run [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) at 8 bpp
-on PCI using the same import before starting the shell. For a
-separate video memory check, replace DISPCHK with C:\TESTS\HALTEST /V
-at 16 bpp or C:\TESTS\HALTEST /M at 8 bpp. These still fail.
-Discard the copy to restore the initial settings.
+on PCI using the same import before starting the shell. Discard
+the copy to restore the initial settings.
+
+To check the [driver context](cleanroom/win16-display.md#directdraw-driver-context)
+replace the DISPCHK line with one of the following on each fresh
+boot. Keep the same import and W98RW_DDHAL=1.
+
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /V
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /M
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /T
+
+| Check | Rage Pro PCI | Rage Pro AGP |
+| --- | --- | --- |
+| /V at 16 bpp | 24 checks, pitch 512, 3,555,328 bytes free | 24 checks, pitch 512, 7,749,632 bytes free |
+| /M from 8 bpp | 8 → 16 → 8, primary F0000000h | 8 → 16 → 8, primary F0800000h |
+| /M from 16 bpp | 16 → 8 → 16, primary F0000000h | 16 → 8 → 16, primary F0800000h |
+
+The /M test locks the primary after returning from VBE and checks
+a driver fill. On PCI at 16 bpp /T also completed the repeated
+copy and fill checks with a nonzero count of calls handled by the
+display driver. Without the import, /D from 8 bpp still stopped
+inside DirectDrawCreate on all four cards.
 
 #### ATI BASE 2D control
 

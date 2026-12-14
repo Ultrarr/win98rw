@@ -76,7 +76,8 @@ needs the callbacks first; our choice where the DDK is silent):
 2. `DDVERSIONINFO` (its failure is not an error).
 3. `DDGET32BITDRIVERNAME`; load the DLL (by name, then from the system
    folder), call `DWORD WINAPI szEntryPoint(DWORD dwContext)`. The entry
-   must exist. `CIRRUSMM.DLL` returns a nonzero flat address.
+   must exist. Save the full DWORD result. `CIRRUSMM.DLL` returns a
+   nonzero flat address.
    [ATIR3D32.DLL](win16-display.md#rebased-display-data) can return
    zero after writing its callback addresses.
 4. `DDNEWCALLBACKFNS`.
@@ -87,6 +88,10 @@ needs the callbacks first; our choice where the DDK is silent):
    heap the allocator can use. Reject it before changing the HEL heap
    if any check fails. W16RECT.DRV exercises this path through the
    InitZero entry of W16THAL.DLL. W16DISP.DRV keeps the nonzero entry.
+6. On acceptance, put the result of step 3 in the driver's
+   `DDRAWI_DIRECTDRAW_GBL.dwReserved3` once, before dispatching any
+   surface callbacks. Leave it to the driver thereafter. See the
+   [comparison on Windows 98 SE](win16-display.md#directdraw-driver-context).
 
 The sequence is repeated after every mode change (the driver then calls
 `DDHAL_SetInfo` with `reset` = TRUE) and in every process that uses the
@@ -250,7 +255,10 @@ the system folder) and its entry point with dwContext,
   screen, 640x480x8 in memory with 512 KiB of "video memory" after it,
   and `W16THAL.DLL` its 32-bit half, which fills and copies 8-bit
   surfaces and counts its calls; `HALTEST /T` (DXTEST's HAL checks, built on their own) checks which operations
-  reach it. The same fixture built as W16RECT.DRV supplies a 640-byte
+  reach it. W16TEST checks that DriverInit returns the shared
+  address from MapSL. Lock checks that dwReserved3 matches the
+  return value, including zero for InitZero. The same fixture
+  built as W16RECT.DRV supplies a 640-byte
   by 800-row rectangular heap with OFFSCREENPLAIN allowed on the
   second pass. Both runs check nonblocking and waiting locks, pitch,
   copies, fills and the free count after releasing all surfaces.

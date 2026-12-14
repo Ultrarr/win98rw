@@ -141,8 +141,9 @@ can move a few pixels between samples.
 
 A separate run with a diagnostic DDRAW.DLL logged a successful
 WaitForVerticalBlank through ATID32AE.DLL and reached the same
-level. Hardware blits remain unconfirmed. The [video memory
-tests](cleanroom/win16-display.md#base-driver-settings) still fail.
+level. The separate [video memory tests](TESTING.md#ati-base-with-ebmmode-off)
+now pass with the driver context preserved. Hardware blits in
+Jazz 2 remain unconfirmed.
 
 ## DOS programs
 
