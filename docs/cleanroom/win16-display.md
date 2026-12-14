@@ -764,3 +764,11 @@ An invalid driver name in a QEMU control cleared the flag and failed
 the test. These checks distinguish screen ownership from the success
 of any particular rendering entry point.
 
+On PCI, the physical brush returned by DIB_RealizeObjectExt had
+flags 03h, depth 16 and foreground 7C00h. Both first pixels remained
+zero after a further 90 ms. With the source filled red by the CPU,
+the driver again returned AX = 1 from SRCCOPY. After another 90 ms
+the source had all 24,000 pixels red and the destination had none.
+This isolates the copy from the initial PATCOPY. In GDI32, FillRect
+at 16 bpp goes through the CPU fill path on a Win16 driver screen.
+
