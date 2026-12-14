@@ -535,17 +535,19 @@ Next display work on emulators, in order:
    2D HAL at 16 bpp. PCI and AGP pass primary Lock and offscreen
    fills and copies. [HALTEST /V](TESTING.md#offscreen-directdraw-control)
    reports the same free memory on PCI as Windows 98 SE. Both buses pass
-   HAL mode returns from both desktop depths. Revisit the
-   separate [direct W16TEST probe](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
-   that faulted in ATIR3D16. BASE can now reopen the display class
+   HAL mode returns from both desktop depths.
+   [W16TEST /D](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
+   now observes object creation on the active GDI screen on both buses.
+   The separate /L probe still faults in ATIR3D16 without that screen.
+   BASE can now reopen the display class
    key on PCI. Returning [DISPLAYINFO](cleanroom/vdd.md#displayinfo-on-windows-98-se)
    through EAX for VDD service 14h brought Reference Clock and Hardware
    Table Length into line with Windows 98 SE. Both Enable calls still
    return zero after the Win16 VDD and
    [initial GDIINFO](cleanroom/win16-display.md#initial-gdiinfo) fixes.
-   Working ATIR3 also
-   writes FFh before DIB_Enable. Trace the subsequent CRT controller
-   initialization in BASE and the missing transition to mode setup.
+   Working ATIR3 also writes FFh before DIB_Enable. On all four BASE
+   profiles the trace reaches the lookup of IDC_EnableCRTController.
+   Trace the subsequent initialization and missing transition to mode setup.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

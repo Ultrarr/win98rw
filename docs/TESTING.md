@@ -1147,6 +1147,19 @@ copy of the installed disk with the same four SET lines above, then run
     C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
     C:\WINDOWS\W32RUN C:\DISPCHK
 
+To inspect DirectDraw object creation on the active screen, replace
+the last command on a fresh boot with
+
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\ATI.LOG /D
+
+Omit `/L` here. GDI32 enables the driver once and handles its nested
+escapes. Require `W16TEST: GDI driver object: PASS` and exit code 0.
+The check requires a new DDHAL_SetInfo during DDCREATEDRIVEROBJECT.
+It passed on [PCI and AGP](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
+even though DriverInit returned zero. Check drawing separately with
+HALTEST. The QEMU boot test runs `W16TEST /T /D` on W16RECT.DRV,
+which checks a nested Escape before supplying the object.
+
 For DirectDraw on this same GDI path, set `W98RW_DDHAL=1` before
 W98RW and replace the last command with `W32RUN C:\TESTS\HALTEST /T`.
 At 640×480×16 both PCI and AGP reported HAL inactive after

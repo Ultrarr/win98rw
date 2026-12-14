@@ -815,6 +815,22 @@ with 42 modes, one heap and zero surface callback flags. This does
 not establish a working HAL. DDRAW.DLL requires the advertised DLL
 entry to exist.
 
+In a paired test on 86Box build 11669 with ATIR3 at 640×480×16,
+the same W16TEST executable issued the DirectDraw commands either
+through the active GDI32 screen or by loading the driver itself.
+The former uses W98RW_GdiEscape16 with the original Win16 pointers.
+The driver can issue further GDI escapes against the same PDEVICE.
+On PCI the direct probe still faulted at 039F:0133h after DriverInit
+returned 1. The active screen trace contained six GDI.38 calls.
+DriverInit returned zero and DDCREATEDRIVEROBJECT succeeded with
+a fresh SetInfo. These tests do not isolate a single missing call
+in the direct probe.
+
+Both PCI and AGP returned primary F0000000h, pitch 1280, DD callback
+flags B2h and surface callback flags F3Bh through the active screen.
+PCI reported 42 modes and one heap. AGP reported 46 modes and two
+heaps. The first heap started at F0098300h on both.
+
 ### Win16 Escape during DriverInit
 
 The 86Box PCI HALTEST control uses GDI32 and DDRAW.DLL throughout.
