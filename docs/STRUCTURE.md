@@ -76,7 +76,7 @@ third-party programs that were run: [GAMES.md](GAMES.md).
 | 71000000, 71200000, 71400000, 71600000 | DMUSIC.DLL, DMSYNTH.DLL, DMIME.DLL, DMLOADER.DLL (in process memory, a copy for each process; 71800000–71E00000 kept for the other DirectMusic DLLs) |
 | 78000000 | MSVCRT.DLL (in process memory) |
 | 78100000 | CRTDLL.DLL (forwarders to MSVCRT.DLL) |
-| B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes; shared heap and shared memory blocks from B8000000, the DLLs at the top |
+| B8000000–BFFFFFFF | shared area of the system DLLs, one copy for all processes. Shared heap and memory blocks from B8000000, the DLLs at the top. [VirtualAlloc with flag 08000000h](TESTING.md#shared-virtualalloc-on-windows-98) uses page-aligned blocks here (304h). VirtualQuery reads consecutive pages with the same commit state (322h). |
 | BE000000–BE0A0000 | optional display and sound DLLs, bases 64 KiB apart |
 | BF000000 | W98TTF.DLL |
 | BF320000 | KSUSER.DLL |

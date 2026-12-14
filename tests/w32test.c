@@ -1193,6 +1193,43 @@ static void win98_extras(void)
         fail(107, "a function Windows 98 only has as a stub fails softly");
 }
 
+/* Windows 9x display HALs use this flag with VirtualAlloc. The child
+ * returns the address of a shared allocation as its exit code. */
+#define MEM_SHARED_ 0x08000000u
+
+static void shared_virtual_test(void)
+{
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    char line[] = "W32TEST.EXE /C7";
+    DWORD code = 0;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) ||
+        WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code < 0x80000000 || code >= 0xC0000000 || (code & 0xFFF))
+        fail(126, "VirtualAlloc in the shared arena");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    BYTE *p = (BYTE *)code;
+    MEMORY_BASIC_INFORMATION mi;
+    if (!VirtualQuery(p, &mi, sizeof mi) || mi.AllocationBase != p || mi.RegionSize != 0x14000 ||
+        mi.Type != MEM_PRIVATE || mi.State != MEM_COMMIT || mi.Protect != PAGE_READWRITE ||
+        p[0] != 57 || p[0x138A7] != 79)
+        fail(127, "shared allocation after its creator exits");
+    if (!VirtualFree(p, 0, MEM_RELEASE) || !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_FREE ||
+        VirtualAlloc(p, 0x2000, MEM_SHARED_ | MEM_RESERVE, PAGE_READWRITE) != p ||
+        !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_RESERVE || mi.RegionSize != 0x2000 ||
+        mi.Protect != PAGE_NOACCESS ||
+        VirtualAlloc(p, 0x2000, MEM_COMMIT, PAGE_READWRITE) != p || p[0])
+        fail(128, "reuse a shared reservation");
+    p[0] = 66;
+    if (!VirtualFree(p, 0x1000, MEM_DECOMMIT) ||
+        !VirtualQuery(p, &mi, sizeof mi) || mi.State != MEM_RESERVE || mi.RegionSize != 0x1000 ||
+        !VirtualQuery(p + 0x1000, &mi, sizeof mi) || mi.State != MEM_COMMIT || mi.AllocationBase != p ||
+        VirtualAlloc(p, 0x1000, MEM_COMMIT, PAGE_READWRITE) != p || p[0] ||
+        !VirtualFree(p, 0, MEM_RELEASE))
+        fail(129, "decommit and release shared memory");
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -1217,6 +1254,14 @@ void __stdcall start(void)
     if (child == 5) {               /* /C4: a thread whose stack is gone */
         __asm__ volatile("movl $0xA0000100, %esp\n\tpushl %eax");   /* nothing is mapped there */
         ExitProcess(98);
+    }
+    if (child == 8) {               /* /C7: shared_virtual_test */
+        BYTE *p = VirtualAlloc(NULL, 0x138A8, MEM_SHARED_ | MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+        if (p) {
+            p[0] = 57;
+            p[0x138A7] = 79;
+        }
+        ExitProcess((DWORD)p);
     }
     if (child == 7) {               /* /C6: one of many (stress_test) */
         HANDLE go = OpenEventA(SYNCHRONIZE, FALSE, "W32STRESS");
@@ -1372,6 +1417,7 @@ void __stdcall start(void)
     }
     if (marker != 77)
         fail(28, "a child changed our memory");
+    shared_virtual_test();
 
     threads_test();
     fpu_threads();

@@ -507,6 +507,24 @@ int mm_user_hold(uptr lin, u32 n, int write)
     return 1;
 }
 
+/* VirtualQuery on one allocation. Look at the page tables without
+ * touching the data: even a read could bring a reserved page to life.
+ * A swapped-out page and a promise both count as committed. */
+u32 mm_commit_run(uptr lin, u32 n, u32 *committed)
+{
+    u32 i;
+    for (i = 0; i < n; i++) {
+        u32 *pte = pte_of(lin + i * 4096);
+        if (!pte || !*pte)
+            break;
+        u32 on = (*pte & 1) || !(*pte & PTE_LAZY);
+        if (i && on != *committed)
+            break;
+        *committed = on;
+    }
+    return i;
+}
+
 /* Commits n pages from lin (pages of one memory block): each uncommitted
  * page gets a frame promised. 0 and nothing changed if fewer than
  * `spare` frames would be left. */

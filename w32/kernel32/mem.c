@@ -7,8 +7,11 @@
 
 #define proc_heap (cur->heap)
 #define MAX_REGIONS 16384          /* VirtualAlloc reservations, of all processes */
+#define MEM_SHARED_ 0x08000000u    /* Windows 9x shared arena */
 
-struct region { u32 base, size, handle; struct proc *owner; };
+/* A live region with no owner is shared. It survives the creator and
+ * another process can query, commit and release it at the same address. */
+struct region { u32 base, size, handle; struct proc *owner; DWORD prot; };
 static struct dyntab rg_tab = DYNTAB_INIT(struct region, MAX_REGIONS);
 static u32 rg_top;                  /* no region from here on was ever used */
 #define regions ((struct region *)rg_tab.base)
@@ -24,7 +27,7 @@ LOCALCALL void mem_proc_end(struct proc *p)
 static struct region *region_of(u32 a)
 {
     for (u32 i = 0; i < rg_top; i++)
-        if (regions[i].size && regions[i].owner == cur &&
+        if (regions[i].size && (!regions[i].owner || regions[i].owner == cur) &&
             a >= regions[i].base && a < regions[i].base + regions[i].size)
             return &regions[i];
     return NULL;
@@ -56,16 +59,16 @@ static u32 va_aligned(u32 a, u32 len, DWORD type, u32 *h)
 
 EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
 {
-    (void)prot;
     if (!size) {
         SETERR(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     u32 a = (u32)addr & ~0xFFFu;
+    int shared = (type & MEM_SHARED_) && (!addr || a >= SHARED_ARENA);
     if (a) {
         struct region *g = region_of(a);
         if (g) {                        /* inside a reservation */
-            if (size > g->base + g->size - a) {
+            if (size > g->base + g->size - (u32)addr) {
                 SETERR(ERROR_INVALID_ADDRESS);
                 return NULL;
             }
@@ -81,7 +84,12 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
             SETERR(ERROR_INVALID_PARAMETER);
             return NULL;
         }
-        a = (u32)addr & ~0xFFFFu;       /* reservations are 64 KiB aligned */
+        if (!shared)
+            a = (u32)addr & ~0xFFFFu;   /* private reservations are 64 KiB aligned */
+    }
+    if (size > ~0u - ((u32)addr - a) - 0xFFF) {
+        SETERR(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
     }
     struct region *g = NULL;
     for (u32 i = 0; i < rg_top && !g; i++)
@@ -97,7 +105,13 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     /* a reservation alone takes address space; its pages get memory as
      * they are committed (they can be touched before that, as before, but
      * only committed ones are sure to find memory) */
-    u32 h, b = va_aligned(a, len, type, &h);
+    /* The 9x shared arena allocates whole pages, even for a new
+     * reservation. A fixed address there can be reused after release. */
+    u32 h, b;
+    if (shared)
+        b = a ? va_block(a, len, type, &h) : (u32)shared_alloc_as(len, &h, !(type & MEM_COMMIT));
+    else
+        b = va_aligned(a, len, type, &h);
     if (!b) {
         SETERR(a ? ERROR_INVALID_ADDRESS : ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -105,7 +119,8 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     g->base = b;
     g->size = len;
     g->handle = h;
-    g->owner = cur;
+    g->owner = shared ? NULL : cur;
+    g->prot = prot;
     return (LPVOID)b;
 }
 
@@ -158,6 +173,17 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
         mi->RegionSize = b + s - p;
         mi->State = MEM_COMMIT;
         mi->Protect = mi->AllocationProtect = PAGE_EXECUTE_READWRITE;
+        if (g && !g->owner) {
+            mi->Protect = mi->AllocationProtect = g->prot;
+            u32 at = p, pages = mi->RegionSize >> 12, committed = 0;
+            if (k32_have_vendor() && !k32_vcall(0x322, &at, &pages, &committed, NULL, NULL)) {
+                mi->RegionSize = pages << 12;
+                if (!committed) {
+                    mi->State = MEM_RESERVE;
+                    mi->Protect = PAGE_NOACCESS;
+                }
+            }
+        }
         mi->Type = m ? MEM_IMAGE : MEM_PRIVATE;
     } else {
         mi->RegionSize = 0x1000;

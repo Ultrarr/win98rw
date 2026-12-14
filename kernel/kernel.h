@@ -97,6 +97,7 @@ u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
 u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed);  /* n pages zeroed on first touch: how many were mapped */
 void mm_unmap_n(uptr lin, u32 n, int free_frames);  /* n pages; their frames freed if free_frames */
 int mm_commit(uptr lin, u32 n, u32 spare);  /* promise frames to n pages; 0 if short */
+u32 mm_commit_run(uptr lin, u32 n, u32 *committed);
 void mm_decommit(uptr lin, u32 n);          /* frames and promises back */
 int mm_fault(uptr lin, int user);           /* the same; user: a program's own fault */
 void mm_pins_clear(void);                   /* the kernel was entered from a program */
