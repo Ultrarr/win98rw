@@ -60,6 +60,35 @@ class RaceTest(unittest.TestCase):
             measure([replace(s, ticks=0, lock_ticks=0, unlock_ticks=0, held=0)
                      for s in samples], 80)
 
+    def test_client_samples(self):
+        prefix = " 19 1000 0 0 0 0 1 4500000 500"
+        suffix = " 0 127 10 1 5 0 1 0 1 1 0"
+        lines = [line.replace(" 1000000 ", " 5000000 ") + prefix + suffix
+                 if line.startswith("COST") else line for line in fixture()]
+        # A long delay during the intro can overflow the timer queue.
+        # The next report drains it. Neither race window includes that row.
+        lines[3] = lines[3].replace(suffix, " 8 127 0 0 0 0 0 0 0 0 0")
+        samples = read_log(lines)
+        first = measure(samples, 12)
+        self.assertIn("540 of 600 callbacks", first)
+        self.assertIn("game: 300 (55.556%)", first)
+        self.assertIn("WINMM: 60 (11.111%)", first)
+        self.assertIn("DDRAW: 60 (11.111%)", first)
+        self.assertIn("other: 60 (11.111%)", first)
+        for bad in (" 8 127 0 0 0 0 0 0 0 0 0", " 0 126 10 0 1 0 0 0 0 0 0",
+                    " 0 127 4 2 3 0 0 0 0 0 0", " 0 127 1025 0 1 0 0 0 0 0 0",
+                    " 0 127 0 0 0 0 0 0 0 0 0", ""):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                changed = lines.copy()
+                changed[101] = changed[101].replace(suffix, bad)
+                measure(read_log(changed), 12)
+        with self.assertRaisesRegex(ValueError, "no client samples"):
+            measure([replace(s, client=(0, 127, 10) + (0,) * 8) for s in samples], 12)
+        with self.assertRaisesRegex(ValueError, "no recognized client"):
+            measure([replace(s, client=(0, 127, 10, 10) + (0,) * 7) for s in samples], 12)
+        with self.assertRaisesRegex(ValueError, "ambiguous sample timestamps"):
+            measure([replace(s, ticks=1 << 31) for s in samples], 12)
+
     def test_incomplete_or_restarted(self):
         lines = list(fixture())
         for bad in (lines[:-1], lines + lines, lines[:25] + lines[27:]):

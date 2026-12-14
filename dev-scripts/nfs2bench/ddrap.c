@@ -7,6 +7,9 @@
  *   t_ms flips blts_to_primary unlocks unlocks_of_primary */
 #include <windows.h>
 #include <ddraw.h>
+#ifdef NFS2_SAMPLE
+#include "gapsamp.h"
+#endif
 
 typedef HRESULT (WINAPI *DDC)(GUID *, LPDIRECTDRAW *, IUnknown *);
 typedef HRESULT (WINAPI *DDE)(LPDDENUMCALLBACKA, LPVOID);
@@ -51,7 +54,11 @@ static DWORD stamp(void)
 static void report(DWORD ms, HANDLE h)
 {
     DWORD clock = stamp(), written;
+#ifdef NFS2_SAMPLE
+    char s[448];
+#else
     char s[320];
+#endif
     int n = wsprintfA(s, "COST %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lx %lu %lu %lu %lx %lx %lu\r\n",
                       ms, clock - prev_clock, locks, lock_ticks, unlock_ticks, held,
                       rects, errors, allblt, fastblt, gmask, pitch, width, height, addr, flags_seen, bpp);
@@ -63,6 +70,10 @@ static void report(DWORD ms, HANDLE h)
     }
     n += wsprintfA(s + n, " %lu\r\n", wrapper_ticks);
     wrapper_ticks = 0;
+#ifdef NFS2_SAMPLE
+    n -= 2;
+    n += report_samples(s + n);
+#endif
 #endif
     WriteFile(h, s, n, &written, NULL);
     for (int i = 0; i < n; i++)
@@ -155,6 +166,10 @@ static HRESULT WINAPI my_lock(void *s, LPRECT rect, LPDDSURFACEDESC desc, DWORD 
                 int i = gap < (1u << 16) ? 0 : gap < (1u << 20) ? 1 : gap < (1u << 22) ? 2 : 3;
                 gap_count[i]++;
                 gap_ticks[i] += gap;
+#ifdef NFS2_SAMPLE
+                if (i == 3)
+                    record_interval(returned_at, gap);
+#endif
                 wrapper_ticks += returned_at - unlocked_at;
                 have_unlock = 0;
             }
@@ -280,6 +295,10 @@ HRESULT WINAPI DirectDrawCreate(GUID *g, LPDIRECTDRAW *dd, IUnknown *u)
 {
     if (!load() || !pDDC) return E_FAIL;
     HRESULT r = pDDC(g, dd, u);
+#ifdef NFS2_SAMPLE
+    if (r == 0 && !sample_error && sampler == INVALID_HANDLE_VALUE)
+        start_sampler();
+#endif
     if (r == 0 && *dd) hook_dd(*dd);
     return r;
 }

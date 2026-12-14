@@ -110,3 +110,40 @@ end of one sample therefore counts toward the following sample. These
 intervals and the original elapsed clock have slightly different
 endpoints. Compare whole windows and avoid interpreting any bucket
 as a frame count or a particular game function.
+
+### Sampling the client during long gaps
+
+Use a disposable single-CPU guest with a TSC and one game instance.
+Build the DLL above with `-DNFS2_GAPS -DNFS2_SAMPLE` in addition to
+`-DNFS2_PROFILE -DNFS2_TSC`. From this directory build the matching
+test VxD with NASM, LLD and Python.
+
+    nasm -f elf32 -o gapsamp.o gapsamp.asm
+    ld.lld -m elf_i386 -q -T ../../tools/vxd.ld -e GAPSAMP_DDB -o gapsamp.elf gapsamp.o
+    python3 ../../tools/mkvxd.py --dynamic gapsamp.elf GAPSAMP.VXD GAPSAMP
+
+Place GAPSAMP.VXD in WINDOWS\SYSTEM on both test disks. The DLL
+opens it at DirectDrawCreate and passes the client's code selector
+and seven image ranges from Toolhelp. Set_Global_Time_Out requests
+a callback every 2 ms. Each callback keeps the low TSC word and a
+module number. It uses the VMM client frame only in the caller's VM
+and compares the client IP numerically, without reading program code.
+The driver cancels its timer on close. Neither file is part of the OS.
+
+The wrapper drains up to 1,024 samples per report and counts only
+those timestamped inside gaps of at least 2^22 ticks. Each COST row
+gains eleven decimal values after the gap columns.
+
+- Status, module mask (127 for all seven) and total callbacks.
+- Counts in long gaps for other, game EXE, KERNEL32, USER32, GDI32,
+  WINMM, DDRAW and DDRAP, in that order.
+
+The reader rejects sampling errors, missing modules and lost data in
+the selected window. An overflow during the intro clears at the next
+report. Keep each race report shorter than 2^31 ticks for timestamp
+comparisons. Other includes different selectors, V86, other VMs and
+addresses outside these images. This is a histogram of saved client
+locations at callback delivery. A callback may be delayed or follow
+a thread switch. It cannot measure time in the kernel or identify a
+particular game routine. Keep separate runs without the timer for
+performance comparisons.
