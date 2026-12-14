@@ -829,14 +829,47 @@ static u64 c_page_alloc_info(u32 flags)
 
 static u32 c_dealloc_cb_area(u32 off, u32 flags) { (void)off; (void)flags; return 1; }
 
+/* _MapPhysToLinear mappings live for the lifetime of the VMM. Keep
+ * these separate from private kernel windows that can be retargeted.
+ * Search in creation order so a later overlap does not move a selector
+ * that already has a mapping for its entire range. */
+struct device_mapping {
+    u32 first, last, lin;
+    struct device_mapping *next;
+};
+
 static u32 c_map_phys(u32 phys, u32 n, u32 flags)
 {
+    static struct device_mapping *mappings;
     (void)flags;
     if (vmm_trace)
         kprintf("vmm: _MapPhysToLinear(%x, %x)\n", phys, n);
-    if (phys + n > mm_top_frame() * 4096u || phys + n < phys)
-        return mm_map_device(phys, n);
-    return (u32)P2V(phys);
+    if (!n || n - 1 > ~phys)
+        return 0;
+    u32 end = phys + (n - 1);
+    if (end < mm_top_frame() * 4096u)
+        return (u32)P2V(phys);
+
+    struct device_mapping **p = &mappings;
+    for (; *p; p = &(*p)->next) {
+        struct device_mapping *m = *p;
+        if (phys >= m->first && end <= m->last)
+            return m->lin + (phys - m->first);
+    }
+    struct device_mapping *m = heap_alloc(sizeof *m, 0);
+    if (!m)
+        return 0;
+    u32 lin = mm_map_device(phys, n);
+    if (!lin) {
+        heap_free(m);
+        return 0;
+    }
+    m->first = phys & ~0xFFFu;
+    m->last = end | 0xFFFu;
+    m->lin = lin & ~0xFFFu;
+    m->next = NULL;
+    *p = m;
+    return lin;
 }
 
 static u32 c_get_free_pages(u32 *lockable, u32 flags)

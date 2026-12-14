@@ -69,6 +69,7 @@ _PageLock               equ 56h
 _PageUnLock             equ 57h
 _PageGetSizeAddr        equ 58h
 _CopyPageTable          equ 61h
+_MapPhysToLinear        equ 6Ch
 Set_Global_Time_Out     equ 3Ch
 Schedule_Global_Event   equ 0Eh
 PR_SYSTEM               equ 80080000h
@@ -554,6 +555,8 @@ svc_tests:
         or      byte [svc_bits], 20h
 .done:  call    page_tests
         jc      .events
+        call    device_map_tests
+        jc      .events
         call    pci_tests
         jc      .events
         or      byte [svc_bits], 40h
@@ -696,6 +699,60 @@ pci_tests:
 .ok:    clc
         ret
 .bad:   stc
+        ret
+
+; Ask for device addresses only. Never touch the mapped memory.
+device_map_tests:
+        push    ebx
+        call    .pair
+        test    eax, eax
+        jz      .bad
+        mov     ebx, eax
+        call    .pair
+        cmp     eax, ebx
+        jne     .bad
+        push    dword 0
+        push    dword 0C00h             ; unaligned, ends at the same boundary
+        push    dword 0E2001400h
+        VMMCall _MapPhysToLinear
+        add     esp, 12
+        add     ebx, 1400h
+        cmp     eax, ebx
+        jne     .bad
+        push    dword 0
+        push    dword 0C01h             ; needs one byte of a third page
+        push    dword 0E2001400h
+        VMMCall _MapPhysToLinear
+        add     esp, 12
+        test    eax, eax
+        jz      .bad
+        add     eax, 0C00h
+        test    eax, 0FFFh
+        jnz     .bad
+        shr     eax, 12
+        push    dword 0
+        push    dword pte_buf
+        push    dword 1
+        push    eax
+        VMMCall _CopyPageTable
+        add     esp, 16
+        test    eax, eax
+        jz      .bad
+        mov     eax, [pte_buf]
+        and     eax, 0FFFFF001h
+        cmp     eax, 0E2002001h
+        jne     .bad
+        pop     ebx
+        clc
+        ret
+.bad:   pop     ebx
+        stc
+        ret
+.pair:  push    dword 0
+        push    dword 2000h
+        push    dword 0E2000000h
+        VMMCall _MapPhysToLinear
+        add     esp, 12
         ret
 
 ; _PageReserve two pages, _PageCommit them (zeroed, writable), put the
