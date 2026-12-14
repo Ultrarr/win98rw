@@ -532,10 +532,10 @@ Next display work on emulators, in order:
    took 2.33–2.38% of the long gaps on win98rw. [Skipping idle USB
    polling](BENCH.md#irq0-and-controllers-without-polled-usb-endpoints)
    saved 367 ticks per interrupt. The [ATIR3 paired races](BENCH.md#atir3-startup-and-paired-races)
-   still trail Windows 98 SE by about 1%. Investigate the variable
-   delay between CreateProcess and the menu separately. Compare
-   child startup and controller wake times on #319 and #322 with
-   the same libraries, controller and normal loader settings.
+   still trail Windows 98 SE by about 1%. The variable delay before
+   the menu occurred with both #319 and #322 kernels. Fixing
+   [zero-time alertable sleep](BENCH.md#zero-time-alertable-sleep)
+   brought menu detection down to the controller's first check.
    Preserve the second PIT read needed for clock wrap detection
    when evaluating timer costs.
    The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)

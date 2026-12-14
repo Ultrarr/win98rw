@@ -1155,6 +1155,18 @@ static void win98_extras(void)
     if (WaitForSingleObjectEx(ev, 1000, TRUE) != WAIT_IO_COMPLETION || apc_ran != 8)
         fail(103, "WaitForSingleObjectEx alertable");
     CloseHandle(ev);
+    if (!QueueUserAPC(apc_fn, GetCurrentThread(), 1) || SleepEx(0, TRUE) != WAIT_IO_COMPLETION || apc_ran != 9)
+        fail(103, "zero-time alertable sleep runs queued APCs");
+    /* A ready peer must get a turn even if no APC is queued. Do not
+     * block the caller on its handle or rely on a timer tick to do it. */
+    HANDLE peer = CreateThread(NULL, 0, th_exit, NULL, 0, NULL);
+    DWORD code = STILL_ACTIVE;
+    for (int i = 0; i < 8 && code == STILL_ACTIVE; i++)
+        if (!peer || SleepEx(0, TRUE) != 0 || !GetExitCodeThread(peer, &code))
+            fail(103, "zero-time alertable sleep without an APC");
+    if (code != 7)
+        fail(103, "SleepEx(0, TRUE) did not yield to a ready thread");
+    CloseHandle(peer);
     /* change notifications: signalled when a file is made */
     CreateDirectoryA("C:\\W32CHG", NULL);
     HANDLE cn = FindFirstChangeNotificationA("C:\\W32CHG", FALSE, FILE_NOTIFY_CHANGE_FILE_NAME);

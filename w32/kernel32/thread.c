@@ -528,7 +528,11 @@ EXPORT DWORD WINAPI W98RW_RunApcs(void) { return (DWORD)run_apcs(); }
 
 EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a)
 {
-    if (!a) {
+    if (!a || !ms) {
+        /* A zero timeout still gives a ready thread a turn. Check
+         * queued APCs first, as for a longer alertable sleep. */
+        if (a && run_apcs())
+            return WAIT_IO_COMPLETION;
         Sleep(ms);
         return 0;
     }

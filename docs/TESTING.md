@@ -633,8 +633,15 @@ wrong and the kernel log ([`C:\W98RW.LOG`](#the-kernel-log)), or at least its la
 `KERNEL32.DLL`: memory, files, modules, two child processes, threads,
 events, mutexes, semaphores, critical sections, preemption of a thread
 that calls nothing, structured exceptions (handlers, RtlUnwind, a child
-process that crashes). Expect `W32TEST: PASS`. It opens 30 files at once:
-on a disk of your own, `FDCONFIG.SYS` (or `CONFIG.SYS`) needs `FILES=40`
+process that crashes). Expect `W32TEST: PASS`. Check 103 includes
+[`SleepEx(0, TRUE)`](https://learn.microsoft.com/en-us/windows/win32/api/synchapi/nf-synchapi-sleepex).
+With an APC queued it must run the callback and return
+`WAIT_IO_COMPLETION`. With no APC it must return zero and give a
+ready thread a turn. The test checks the peer's exit code without
+blocking on its handle. See the [86Box startup check](BENCH.md#zero-time-alertable-sleep).
+
+W32TEST opens 30 files at once. On a disk of your own,
+`FDCONFIG.SYS` (or `CONFIG.SYS`) needs `FILES=40`
 or more, as on our images, or it stops with `FAIL 72`. `W32RUN CRTTEST`
 is an ordinary C program through our `MSVCRT.DLL`; checks 24-36 look up
 by name the calls Windows 98's `MSVCRT.DLL` has beyond the basics
