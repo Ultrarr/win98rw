@@ -531,8 +531,11 @@ Next display work on emulators, in order:
    restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
    8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both. Trace
    the two [DirectDraw paths](cleanroom/win16-display.md#win16-escape-during-driverinit)
-   separately. With GDI32 on ATIR3 the private Win16 escapes now
-   receive both buffers, but DriverInit still returns zero. The
+   separately. With GDI32 on ATIR3 the private Win16 escapes receive
+   both buffers and [shared allocations](TESTING.md#shared-virtualalloc-on-windows-98)
+   reach the shared arena. DriverInit still returns zero. A diagnostic
+   continuation found empty Blt and CreateSurface slots and no usable
+   heap. Trace how the driver publishes its 2D callbacks. The
    direct W16TEST probe reaches DDCREATEDRIVEROBJECT and faults in
    ATIR3D16. Check offscreen surface creation after HAL startup.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)

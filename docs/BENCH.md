@@ -667,6 +667,12 @@ The rates were within 0.02% of the earlier win98rw run and 1.01%
 and 1.10% below the Windows 98 SE reference. Restoring the driver's
 BitBlt did not measurably change these two windows with no blits.
 
+After the GDI depth changes and Win16 Escape fix (#306–#307), the
+same software run with DDHAL disabled still locked F0000000h at
+640×480×8. We counted 14,508 / 59.477 = 243.926 and
+14,544 / 59.624 = 243.929 primary Unlocks/s, 0.99% and 1.08% below
+the Windows 98 SE control. These counts do not measure displayed frames.
+
 On the original two ATIR3 8-bit boots, win98rw trailed Windows 98 SE by
 0.99% and 1.10%. Here are the average guest ticks per primary Unlock.
 The third column times the two calls. The fourth covers the interval

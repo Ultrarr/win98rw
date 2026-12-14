@@ -694,6 +694,30 @@ either our DLLs lack. Functions that Windows 98 really implements are to
 be implemented for real; the soft stub is a safety net, logged so that
 the gap shows.
 
+### Shared VirtualAlloc on Windows 98
+
+W32TEST checks 126–129 cover the Windows 9x allocation flag 08000000h
+used by the [Rage Pro HAL](cleanroom/win16-display.md#win16-escape-during-driverinit).
+The child allocates 138A8h bytes, writes the first and last bytes and
+exits with the address. The parent queries the allocation, reads both
+bytes, frees the block and reserves two pages at that address. After
+committing both pages and decommitting just the first, VirtualQuery
+must report separate runs. Committing the first again reads back zero.
+The same test failed at 126 on the previous KERNEL32 and passed on
+the i486 build in QEMU with both 486 and Pentium III CPUs.
+
+The control on Windows 98 SE used the Rage Pro PCI profile in 86Box.
+With PAGE_READWRITE and flags 08003000h, requests for 28h and 138A8h
+bytes returned 8250D000h and 82865000h. VirtualQuery reported
+MEM_PRIVATE, MEM_COMMIT, PAGE_READWRITE and lengths 1000h and 14000h.
+A child read and changed a byte at the same address. A second check
+passed an allocation from the child to the parent as above. After
+the child exited, the parent could still read its byte and release
+the allocation. With 08002000h a two-page reservation reported
+MEM_RESERVE and PAGE_NOACCESS. A plain 3000h request for 28h bytes
+returned 00750000h. The addresses illustrate placement on that boot.
+win98rw uses its own [shared arena](STRUCTURE.md).
+
 ### Heap damage
 
 W32TEST 111–117 exercises empty heaps, partially committed arenas,
@@ -1122,6 +1146,15 @@ copy of the installed disk with the same four SET lines above, then run
     SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATIR3.DRV
     C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
     C:\WINDOWS\W32RUN C:\DISPCHK
+
+For DirectDraw on this same GDI path, set `W98RW_DDHAL=1` before
+W98RW and replace the last command with `W32RUN C:\TESTS\HALTEST /T`.
+At 640×480×16 both PCI and AGP still reported HAL inactive after
+the [shared VirtualAlloc change](#shared-virtualalloc-on-windows-98).
+The primary locked at F0000000h with pitch 1280. Check 7 returned
+8876017Ch when asked for an offscreen video surface. The
+[driver startup trace](cleanroom/win16-display.md#win16-escape-during-driverinit)
+explains how this differs from calling the driver directly with /D.
 
 For an 8-bit test set `W98RW_VIDEO=640x480x8` before W98RW and run
 `W32RUN C:\DISPCHK /8`. Use the same driver and WC settings.

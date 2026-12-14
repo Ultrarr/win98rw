@@ -833,3 +833,26 @@ results. These are observations at the GDI interface. DriverInit
 still returned zero. HALTEST could lock the primary at F0000000h,
 pitch 1280, but offscreen video surface creation returned 8876017Ch.
 
+The two Win32 ExtEscape calls inside DriverInit both passed four
+bytes of input. Requests 7312h and 7302h returned the requested 32
+and 152 bytes respectively. The driver asked for DDRAW.DLL's version.
+A local build omitting the version resource and one including the
+usual DirectX version resource gave the same DriverInit result.
+
+The PCI trace also showed two VirtualAlloc requests with NULL address,
+sizes 28h and 138A8h, flags 08003000h and protection 4. The
+[Windows 98 SE control](../TESTING.md#shared-virtualalloc-on-windows-98)
+showed that these are shared allocations. KERNEL32 now places them
+in the shared arena. On repeat, the driver's VirtualFree calls used
+B90F4000h and B90F6000h instead of 00790000h and 007A0000h.
+DriverInit still returned zero.
+
+A separate diagnostic run issued DDNEWCALLBACKFNS and
+DDCREATEDRIVEROBJECT after that zero result without activating the
+driver. Both returned 1. DDHAL_SetInfo supplied a 460-byte DDHALINFO,
+42 modes, six FOURCCs and the correct primary and pitch. GetDriverInfo
+was present. Both callback tables had zero flags, Blt and CreateSurface
+were null and the single linear heap had both endpoints zero. This
+does not establish usable 2D callbacks or offscreen memory. Production
+DirectDraw still stops at the failed DriverInit.
+

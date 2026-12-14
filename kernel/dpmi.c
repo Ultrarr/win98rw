@@ -1533,6 +1533,9 @@ static int exc_push(struct regs *r, u32 vec)
  *         ones are sure to get memory; a touch that finds none is a page
  *         fault of the program. Decommitted pages give their memory back.
  *   306h-308h  pages read from a file when first touched (kernel/fmap.c)
+ *   322h  VirtualQuery within a block: EBX = page address, ECX = page
+ *         count. Return the length of the first run in ECX and whether
+ *         it is committed in EDX. No page is faulted in.
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -1845,6 +1848,16 @@ static void as_vendor_call(struct regs *r)
         if (!h) { r->eax = 8; return; }
         r->ebx = lin;
         r->esi = h;
+        r->eax = 0;
+        return;
+    }
+    case 0x322: {
+        u32 n = r->ecx, on = 0;
+        if ((a & 0xFFF) || !n || DOSHOST || !block_holds(a, n)) break;
+        n = mm_commit_run(a, n, &on);
+        if (!n) break;
+        r->ecx = n;
+        r->edx = on;
         r->eax = 0;
         return;
     }
