@@ -527,7 +527,11 @@ Next display work on emulators, in order:
    PCI and AGP. [Software NFS II SE on PCI](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
    returns to the driver's 8-bit primary. [Long gaps after Unlock](BENCH.md#time-from-unlock-to-the-next-lock)
    account for nearly all the difference in time until the next Lock.
-   Sample game and system time inside those gaps. The
+   [Client samples](BENCH.md#client-samples-in-long-gaps) mostly land
+   in the game on both guests. [Kernel dispatch](BENCH.md#kernel-dispatch-during-long-gaps)
+   takes 2.33–2.38% of the long gaps on win98rw. Break down IRQ0
+   before changing the scheduler and repeat the pair without sampling.
+   The
    [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
    restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
    8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both.

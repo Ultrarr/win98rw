@@ -757,9 +757,60 @@ time after the wrapper. The mean duration of those long gaps was
 0.53 and 0.52 ms higher on win98rw. This accounts for nearly all
 the difference in the time until the next Lock. The wrapper took
 less time on win98rw. These measurements include game and system
-work and interrupts. Identifying which contributes the extra time
-requires sampling inside the long gaps. A gap count cannot establish
-the number of frames presented.
+work and interrupts. A gap count cannot establish the number of frames
+presented.
+
+#### Client samples in long gaps
+
+In a separate pair we added a [2 ms VMM timer](../dev-scripts/nfs2bench/README.md#sampling-the-client-during-long-gaps)
+on both guests. Before the comparison a Windows 98 SE control program
+ran three busy loops timed with RDTSC. Set_Global_Time_Out placed
+1,143 of 1,200 samples in its EXE. Set_Async_Time_Out had returned
+a different VM handle from the caller's on every callback in a
+separate test, so we discarded that method.
+
+The same game, controller, profiler, test VxD and ATIR3 files ran on
+both disks. Each row counts callbacks in long gaps only. The last
+three columns partition that count. USER32, GDI32, WINMM, DDRAW and
+DDRAP had zero hits in all four windows.
+
+| System | Start | Unlocks/s with timer | In long gaps / all callbacks | Game EXE | KERNEL32 | Other |
+|---|---|---:|---:|---:|---:|---:|
+| win98rw | +12 s | 241.342 | 26510 / 29603 | 23082 (87.07%) | 2 | 3426 |
+| Windows 98 SE | +12 s | 245.621 | 25761 / 29717 | 25758 (99.99%) | 2 | 1 |
+| win98rw | +80 s | 241.506 | 26533 / 29614 | 23094 (87.04%) | 0 | 3439 |
+| Windows 98 SE | +80 s | 245.932 | 25793 / 29715 | 25792 (>99.99%) | 1 | 0 |
+
+The timer reduced throughput by about 1% on win98rw and 0.3% on
+Windows 98 SE relative to the gap profiler alone. Use the runs above
+without the timer to compare speeds. Most saved client locations were
+in the game. On win98rw the timer runs after dpmi_preempt in vm_irq0.
+A switch may have already changed the saved client. The 13% in Other
+includes locations outside the seven images or with another selector.
+It cannot be interpreted as time spent in the kernel.
+
+#### Kernel dispatch during long gaps
+
+A separate local win98rw build, without GAPSAMP, timed the C body of
+isr_dispatch with RDTSC on entries from ring 3 or V86. It counted
+nested work once under the outer entry. A diagnostic wrapper read the
+cumulative counters after Unlock and after the next successful Lock
+and kept differences only for long gaps. This includes the terminating
+Lock and counter reads in the measured range. It excludes assembly
+entry and exit and work in user DLLs. These extra counters are absent
+from the distributed kernel.
+
+| Start | Unlocks/s | Long gaps | Mean ticks per gap | In dispatch | IRQ0 | Vendor API |
+|---|---:|---:|---:|---:|---:|---:|
+| +12 s | 243.632 | 1624 | 8823278 | 205642 (2.33%) | 148840 | 53139 |
+| +80 s | 243.580 | 1623 | 8826623 | 209889 (2.38%) | 148743 | 57481 |
+
+Each long gap contained about 33 timer interrupts and 35 vendor calls.
+IRQ0 alone averaged 0.56 ms per long gap. The saved CS changed during
+7,783 of 53,753 timer interrupts and 7,795 of 53,704 in the second
+window. Timer dispatch is a candidate for optimization. We have no
+equivalent kernel counter on Windows 98 SE, so the full 0.56 ms cannot
+be attributed to the difference between systems.
 
 ## Where the time goes (profiling)
 
