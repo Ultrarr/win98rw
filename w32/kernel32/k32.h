@@ -91,6 +91,11 @@ struct module {
     u32 base, size, entry;
     int is_dll, refs;
     int shared;         /* in the shared arena: one copy for all processes */
+    /* A DLL with shared writable sections has a separate module record
+     * in each process, even when the processes use the same image. */
+    struct proc *image_owner;
+    struct module *image_next;
+    int image_bound;
     int users;          /* shared: processes that use it */
     int attached;       /* DllMain(DLL_PROCESS_ATTACH) ran (and no detach since) */
     u32 attach_seq;     /* when it was attached: a process's own DLLs are detached

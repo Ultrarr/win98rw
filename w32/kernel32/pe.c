@@ -407,8 +407,11 @@ static int bind_imports(struct module *m, DWORD *err)
 {
     IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
     IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-    if (!dd->VirtualAddress)
+    int reusable = m->image_owner != NULL;
+    if (!dd->VirtualAddress) {
+        m->image_bound = reusable;
         return 1;
+    }
     int ok = 1;                         /* report every missing import */
     int lax = lax_imports();
     for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(m->base + dd->VirtualAddress);
@@ -420,6 +423,13 @@ static int bind_imports(struct module *m, DWORD *err)
             return 0;
         }
         t->pinned = 1;
+        /* The other process already filled this IAT. Still load the
+         * dependencies here, but don't treat resolved addresses as RVAs
+         * when OriginalFirstThunk is absent. */
+        if (m->image_bound)
+            continue;
+        if (!t->shared)
+            reusable = 0;
         u32 *iat = (u32 *)(m->base + d->FirstThunk);
         u32 *ilt = d->OriginalFirstThunk ? (u32 *)(m->base + d->OriginalFirstThunk) : iat;
         for (; *ilt; ilt++, iat++) {
@@ -445,9 +455,12 @@ static int bind_imports(struct module *m, DWORD *err)
                 }
             } else if (!m->shared && api_tracing() && in_code(t, a))
                 a = trace_thunk(t, a, fn, *ilt & 0xFFFF);
+            if (a < SHARED_ARENA)
+                reusable = 0;
             *iat = a;
         }
     }
+    m->image_bound = reusable && ok;
     return ok;
 }
 
@@ -774,6 +787,56 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
     return 1;
 }
 
+/* On Windows 98 a high DLL whose writable sections are all SHARED
+ * relocates high. Its writable data survive until the last process
+ * unloads it, but LoadLibrary, DllMain and FreeLibrary are per process.
+ * See docs/cleanroom/win16-display.md. */
+static int shared_data(IMAGE_NT_HEADERS32 *nt, u32 n)
+{
+    if (!(nt->FileHeader.Characteristics & IMAGE_FILE_DLL) || nt->OptionalHeader.ImageBase < 0x80000000u)
+        return 0;
+    IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    u32 off = (u8 *)s - hdr, count = nt->FileHeader.NumberOfSections;
+    if (off > n || count > (n - off) / sizeof *s)
+        return 0;
+    int writable = 0;
+    for (u32 i = 0; i < count; i++) {
+        if (!(s[i].Characteristics & IMAGE_SCN_MEM_WRITE))
+            continue;
+        if (!(s[i].Characteristics & IMAGE_SCN_MEM_SHARED))
+            return 0;
+        writable = 1;
+    }
+    return writable;
+}
+
+/* Only these records, not the process's whole private module list,
+ * are visible from another address space. */
+static struct module *images;
+
+static void image_link(struct module *m)
+{
+    m->image_owner = cur;
+    m->image_next = images;
+    images = m;
+}
+
+/* The global idle hooks, like the pages, go with the last mapping. */
+static void release_image(struct module *m)
+{
+    if (m->image_owner) {
+        struct module **p = &images;
+        while (*p != m)
+            p = &(*p)->image_next;
+        *p = m->image_next;
+        for (struct module *other = images; other; other = other->image_next)
+            if (other->base == m->base)
+                return;
+    }
+    idle_hooks_forget(m->base, m->size);
+    dpmi_free(m->handle);
+}
+
 static struct module *load_file(const char *path, DWORD *err)
 {
     struct src f;
@@ -799,11 +862,34 @@ static struct module *load_file(const char *path, DWORD *err)
         return NULL;
     }
     u32 size = nt->OptionalHeader.SizeOfImage, hsize = nt->OptionalHeader.SizeOfHeaders;
-    u32 handle, base = dpmi_alloc(nt->OptionalHeader.ImageBase, size, &handle);
     int relocs = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC].VirtualAddress &&
                  !(nt->FileHeader.Characteristics & IMAGE_FILE_RELOCS_STRIPPED);
+    u32 handle, want = nt->OptionalHeader.ImageBase;
+    int image = (relocs || want >= SHARED_ARENA) && shared_data(nt, n);
+    if (image) {
+        for (struct module *v = images; v; v = v->image_next) {
+            if (!v->image_bound || v->size != size || stricmp_(v->path, path))
+                continue;
+            struct module *m = HeapAlloc(W98RW_SharedHeap(), 0, sizeof *m);
+            if (!m) {
+                *err = ERROR_NOT_ENOUGH_MEMORY;
+                src_close(&f, 0);
+                return NULL;
+            }
+            *m = *v;
+            m->name = base_of(m->path);
+            m->attached = m->attach_seq = m->pinned = 0;
+            m->refs = 1;
+            image_link(m);
+            m->next = cur->mods;
+            cur->mods = m;
+            src_close(&f, 0);
+            return m;
+        }
+    }
+    u32 base = image && want < SHARED_ARENA ? 0 : dpmi_alloc(want, size, &handle);
     if (!base && relocs)
-        base = dpmi_alloc(0, size, &handle);
+        base = image ? (u32)shared_alloc(size, &handle) : dpmi_alloc(0, size, &handle);
     if (!base) {
         dbg("k32: %s: no memory at %x (%u bytes)\n", path, nt->OptionalHeader.ImageBase, size);
         *err = ERROR_NOT_ENOUGH_MEMORY;
@@ -831,10 +917,8 @@ static struct module *load_file(const char *path, DWORD *err)
     src_close(&f, 1);
     if (base != nt->OptionalHeader.ImageBase)
         relocate(base, nt);
-    /* a module in the shared arena is one copy for every process: its
-     * struct goes to the shared heap */
-    int shared = base >= SHARED_ARENA;
-    struct module *m = HeapAlloc(shared ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
+    int shared = base >= SHARED_ARENA && !image;
+    struct module *m = HeapAlloc(shared || image ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
     if (!m) {
         dpmi_free(handle);
         *err = ERROR_NOT_ENOUGH_MEMORY;
@@ -871,6 +955,8 @@ static struct module *load_file(const char *path, DWORD *err)
             strcpy_(m->path, path);
     }
     m->name = base_of(m->path);
+    if (image)
+        image_link(m);
     if (shared) {
         m->next = shared_mods;
         shared_mods = m;
@@ -997,6 +1083,15 @@ void pe_release_shared(struct proc *p)
             ((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, NULL);
         }
     }
+    /* Private DllMain notifications have already run on normal exit.
+     * A terminated process may not even have its address space here. */
+    for (struct module *m = images, *next; m; m = next) {
+        next = m->image_next;
+        if (m->image_owner == p) {
+            release_image(m);
+            HeapFree(W98RW_SharedHeap(), 0, m);
+        }
+    }
 }
 
 /* this process no longer uses shared module m */
@@ -1024,9 +1119,8 @@ static void mod_drop(struct module *m)
     if (exe_mod == m)
         exe_mod = NULL;
     dbg("k32: %s unloaded\n", m->name);
-    idle_hooks_forget(m->base, m->size);
-    dpmi_free(m->handle);
-    HeapFree(m->shared ? W98RW_SharedHeap() : GetProcessHeap(), 0, m);
+    release_image(m);
+    HeapFree(m->shared || m->image_owner ? W98RW_SharedHeap() : GetProcessHeap(), 0, m);
 }
 
 static void mod_detach(struct module *m)

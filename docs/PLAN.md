@@ -572,10 +572,12 @@ Next display work on emulators, in order:
    reproduces the [ReEnable failure](cleanroom/win16-display.md#reenable-after-driverinit)
    without VBE. With the same test Windows 98 SE completed the
    round trip on the full installation only.
-   Prioritize the [auxiliary DLL](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll)
-   on the full installation. Check placement, lifetime and the
-   mapping requested through VDD 83h with ECX = 4. Then repeat
-   DISPCHK /D, HALTEST /M and Jazz 2 with the full package.
+   [Shared writable sections](cleanroom/win16-display.md#dlls-with-shared-writable-sections)
+   now let the full PCI installation get past the auxiliary DLL's
+   detach fault. DISPCHK /D stops on a read of C024B000h during
+   DirectDrawCreate. Identify the mapping requested through VDD
+   83h with ECX = 4 on the full installation. Repeat on AGP, then
+   run DISPCHK /D, HALTEST /M and Jazz 2 with the full package.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control. Check active GDI on LT Pro and XL separately.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

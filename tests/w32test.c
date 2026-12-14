@@ -723,6 +723,41 @@ static void memory_test(void)
 
 /* ------------------------------------------------------------- loader */
 
+/* W32TSHR and W32TMIX have the same unavailable high preferred address.
+ * Only the former has every writable section marked shared. */
+static void shared_dll_test(void)
+{
+    typedef int (*count_t)(void);
+    /* Private allocations can pass 2 GiB here after the memory tests.
+     * Compare against win98rw's shared arena (kernel/dpmi.h). */
+    const DWORD arena = 0xB8000000;
+    HMODULE mix = LoadLibraryA("W32TMIX.DLL");
+    if (!mix || (DWORD)mix >= arena || !FreeLibrary(mix))
+        fail(130, "DLL with a private writable section relocates outside the shared arena");
+    HMODULE h = LoadLibraryA("W32TSHR.DLL");
+    count_t count = h ? (count_t)GetProcAddress(h, "TdllCount") : NULL;
+    if ((DWORD)h < arena || (DWORD)h >= 0xC0000000 || !count || count() != 1 ||
+        LoadLibraryA("W32TSHR.DLL") != h || !FreeLibrary(h) || GetModuleHandleA("W32TSHR.DLL") != h)
+        fail(131, "DLL with shared writable sections relocates high");
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    char line[] = "W32TEST.EXE /C8";
+    DWORD code;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) ||
+        WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code != 2 || count() != 3)
+        fail(132, "shared DLL data and separate LoadLibrary references");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (!FreeLibrary(h) || GetModuleHandleA("W32TSHR.DLL"))
+        fail(133, "last FreeLibrary of a shared image");
+    h = LoadLibraryA("W32TSHR.DLL");
+    count = h ? (count_t)GetProcAddress(h, "TdllCount") : NULL;
+    if (!count || count() != 1 || !FreeLibrary(h))
+        fail(134, "reload after the last process released the shared image");
+    say("W32TEST: shared DLL data, per-process loads and unloads: PASS\r\n");
+}
+
 /* A load that fails leaves nothing behind (the next one fails the same
  * way instead of finding half a module), and FreeLibrary unloads. The
  * DLLs are on the test image only. */
@@ -757,6 +792,7 @@ static void loader_test(void)
     if (!c || c() != 1)
         fail(71, "a DLL loaded again starts fresh");
     FreeLibrary(h);
+    shared_dll_test();
 }
 
 /* --- limits: files open at once, heaps made and destroyed */
@@ -1266,6 +1302,23 @@ void __stdcall start(void)
     if (child == 5) {               /* /C4: a thread whose stack is gone */
         __asm__ volatile("movl $0xA0000100, %esp\n\tpushl %eax");   /* nothing is mapped there */
         ExitProcess(98);
+    }
+    if (child == 9) {               /* /C8: shared_dll_test */
+        if (GetModuleHandleA("W32TSHR.DLL"))
+            ExitProcess(90);
+        SetEnvironmentVariableA("W32TDLL", "1");
+        if (LoadLibraryA("W32TSHR.DLL") || GetLastError() != ERROR_DLL_INIT_FAILED)
+            ExitProcess(91);
+        SetEnvironmentVariableA("W32TDLL", NULL);
+        HMODULE h = LoadLibraryA("W32TSHR.DLL");
+        int (*count)(void) = h ? (int (*)(void))GetProcAddress(h, "TdllCount") : NULL;
+        int result = count ? count() : 0;
+        if (!h || !FreeLibrary(h) || GetModuleHandleA("W32TSHR.DLL"))
+            ExitProcess(92);
+        /* This time let process exit release the child's reference. */
+        if (LoadLibraryA("W32TSHR.DLL") != h)
+            ExitProcess(93);
+        ExitProcess(result);
     }
     if (child == 8) {               /* /C7: shared_virtual_test */
         BYTE *p = VirtualAlloc(NULL, 0x138A8, MEM_SHARED_ | MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
