@@ -78,7 +78,10 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
                 grep -q "DISPCHK: $phase 640x480x$depth" "$log" || ok=0
             done
         done
-        [[ $(grep -c 'DISPCHK: PASS' "$log") == 2 ]] || ok=0
+        grep -q 'DISPCHK: display HAL 0' "$log" || ok=0
+        grep -q 'DISPCHK: display HAL 1' "$log" || ok=0
+        [[ $(grep -c 'DISPCHK: DirectDraw released' "$log") == 2 ]] || ok=0
+        [[ $(grep -c 'DISPCHK: PASS' "$log") == 4 ]] || ok=0
         # the tones SNDTEST played, in QEMU's recording of the card, and
         # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz,
         # MPEG1.MPG 1650 Hz; MSVC.AVI's 880 Hz adds to SNDTEST's)

@@ -121,9 +121,11 @@ loop. All 21 samples were readable. The controller held Right and
 sent Jump twice. The later samples show progress through the level.
 The game reported a sound format warning. This run checks the
 graphics and input path. On a separate 2D boot with /T, DirectDraw
-selected ATID32AE.DLL with 3772 KiB of video memory. The log
-identifies the selected HAL. Which callbacks handled individual
-game operations remains to be checked.
+selected ATID32AE.DLL with 3772 KiB of video memory. A diagnostic
+DDRAW.DLL with the standard [version resource](cleanroom/win16-display.md#reenable-after-driverinit)
+logged a successful WaitForVerticalBlank handled by ATID32AE.DLL.
+The game entered the level and all 21 samples were readable. The
+trace did not establish hardware blits in the game.
 
 ## DOS programs
 

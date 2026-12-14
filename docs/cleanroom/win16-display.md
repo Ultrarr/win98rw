@@ -1309,6 +1309,56 @@ DriverInit and passed W16TEST /D. The successful path on PCI
 also received the ECX = 4 reply. Receiving that reply alone
 does not establish that the client needs to read the address.
 
+### ReEnable after DriverInit
+
+On Rage Pro PCI with the [BASE 2D control](../TESTING.md#ati-base-2d-control)
+at 640×480×16, a test program kept a DirectDraw object open and
+called ChangeDisplaySettingsA for 8 bpp, then 16 bpp. It used
+DM_BITSPERPEL alone. There was no exclusive mode or VBE switch.
+A diagnostic DDRAW.DLL stopped native initialization at different
+points and let the caller continue with software drawing.
+
+| Last completed step | First ReEnable |
+| --- | --- |
+| Load ATID32AE.DLL and look up DriverInit | Both depth changes passed and the client exited with code 0 |
+| Call DriverInit (returned E0007870h) | Access violation at 0000000Ch |
+| DDNEWCALLBACKFNS | Same fault |
+| DDCREATEDRIVEROBJECT | Same fault |
+| Activate the display HAL | Same fault |
+
+With ATIR3 and the HAL active both changes passed. Relocating
+ATID32AE.DLL into the shared arena in a test loader still gave the
+fault with BASE. This reduces the failing sequence to DriverInit
+followed by ReEnable. It leaves the cause inside that sequence open.
+
+Keep the normal DDRAW.DLL version resource when adding diagnostics.
+Building the same probe without ver-DDRAW.o changed the BASE
+DriverInit result to zero. SetInfo then reported zero FOURCCs and
+zero flags instead of six FOURCCs and flags 0Ch. DirectDraw rejected
+the HAL. Both mode changes ran in software and the process faulted
+on exit. A successful change alone cannot establish HAL operation.
+
+### Changing depth with DirectDraw open on Windows 98 SE
+
+On Rage Pro PCI the same [DISPCHK /D](../TESTING.md#desktop-mode-and-readback-on-both-systems)
+binary started at 640×480×8 on both systems. The five BASE display
+files matched by SHA-256. On separate copies we changed only the
+name of ATI3DRAE.DLL to keep it out of the load path.
+
+| System | Full BASE | 2D copy |
+| --- | --- | --- |
+| Windows 98 SE | 8 → 16 → 8, fills and SRCCOPY passed | Page fault after CDS_TEST |
+| win98rw, W98RW_DDHAL=1 | Access violation during DirectDrawCreate at 00749B66h | Access violation after CDS_TEST at 0000000Ch |
+
+On the 2D copy Windows 98 SE returned success from DirectDrawCreate
+and CDS_TEST. A separate observer in the guest recorded the Details
+dialog for DISPCHK. It reported an invalid page fault in an unknown
+module at 0000:00000009. The application log stopped before the
+first real mode change returned. Both systems fail at the same
+step with the incomplete package. The different fault addresses
+leave the exact cause open. Use the full package for the reference
+mode change.
+
 ### Missing Win16 registry entries
 
 On Windows 98 SE with the stock Rage Pro PCI driver, a standalone
