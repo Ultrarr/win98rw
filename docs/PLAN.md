@@ -561,8 +561,10 @@ Next display work on emulators, in order:
    still left InquireInfo at zero. [BIOS queries](cleanroom/win16-display.md#bios-queries-during-base-inquireinfo)
    A006h and A012h matched Windows 98 SE on PCI. Matching the
    segment handles used by the Win16 helper did not restore startup.
-   Compare the Win16 registry results for the missing DAL options,
-   including the output buffer and length on failure. The later VDD 83h call with
+   [Missing DAL options](cleanroom/win16-display.md#missing-win16-registry-entries)
+   now return 1012 and clear the type as on Windows 98 SE. Compare
+   the resources passed through CONFIGMG with the PCI configuration
+   visible to the Win16 helper. The later VDD 83h call with
    ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.

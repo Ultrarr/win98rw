@@ -1139,6 +1139,29 @@ void __stdcall start(void)
     if (RegQueryValueExA(k, "Bin", NULL, &type, bin, &n) || type != REG_BINARY || n != 2 || bin[0] != 0x12 ||
         bin[1] != 0x34)
         fail(43, "GenInstall (AddReg binary)", n);
+    /* KERNEL.217 and .225 use distinct errors for missing keys and
+     * values. Only the type is cleared when a value is absent. */
+    {
+        u16 kern = W16_LoadModule("KERNEL");
+        static char missing[] = "Absent";
+        static u32 sub, kind, data, bytes;
+        u32 name16 = W16_MapLS2(missing, sizeof missing);
+        u32 out16 = W16_MapLS2(&sub, sizeof sub);
+        u32 type16 = W16_MapLS2(&kind, sizeof kind);
+        u32 data16 = W16_MapLS2(&data, sizeof data);
+        u32 size16 = W16_MapLS2(&bytes, sizeof bytes);
+        u16 open[6] = { hiw((u32)k), (u16)(u32)k, hiw(name16), (u16)name16, hiw(out16), (u16)out16 };
+        r = W16_CallProc(W16_GetProcAddress(kern, (const char *)217), open, 6, 0);
+        if (r != ERROR_CANTOPEN)
+            fail(76, "RegOpenKey missing key", r);
+        u16 query[12] = { hiw((u32)k), (u16)(u32)k, hiw(name16), (u16)name16, 0, 0,
+                          hiw(type16), (u16)type16, hiw(data16), (u16)data16, hiw(size16), (u16)size16 };
+        kind = data = 0xA5A5A5A5;
+        bytes = sizeof data;
+        r = W16_CallProc(W16_GetProcAddress(kern, (const char *)225), query, 12, 0);
+        if (r != ERROR_CANTREAD || kind != REG_NONE || data != 0xA5A5A5A5 || bytes != sizeof data)
+            fail(77, "RegQueryValueEx missing value", r);
+    }
     RegCloseKey(k);
     RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\W16TEST");
     wsprintfA(fs, "%s\\W16SX.INI", dir);

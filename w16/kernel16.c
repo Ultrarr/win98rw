@@ -525,6 +525,8 @@ static u32 RegOpenKey16(struct w16frame *f)       /* (hkey, sub, phkey) */
 {
     HKEY k = 0;
     LONG r = RegOpenKeyA((HKEY)D(f, 8), reg_name(D(f, 4)), &k);
+    if (r == ERROR_FILE_NOT_FOUND)
+        r = ERROR_CANTOPEN;
     if (P(f, 0))
         *(u32 *)P(f, 0) = (u32)k;
     if (w16_trace)
@@ -570,6 +572,13 @@ static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, da
     u32 *pcb = (u32 *)P(f, 0);
     DWORD cb = sizeof data, type = 0;
     LONG r = RegQueryValueExA((HKEY)D(f, 20), reg_name(D(f, 16)), 0, &type, data, &cb);
+    /* Win16 distinguishes an absent value from a failed key open.
+     * Clear the type but leave the caller's length and data alone. */
+    if (r == ERROR_FILE_NOT_FOUND) {
+        if (P(f, 8))
+            *(u32 *)P(f, 8) = REG_NONE;
+        r = ERROR_CANTREAD;
+    }
     if (!r && P(f, 4)) {
         if (!pcb || cb > *pcb)
             r = 234;                /* ERROR_MORE_DATA */
