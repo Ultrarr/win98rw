@@ -593,10 +593,12 @@ Next display work on emulators, in order:
    [installed eBMMode of 01](TESTING.md#ati-base-with-the-default-settings)
    all four adapters now pass DISPCHK /D from 8 bpp. PCI also passes
    from 16 bpp, runs /V, /M, /T and reaches the first level of Jazz 2.
-   Two creations and both GART values passed on PCI. Next compare
-   [GetCaps](cleanroom/ati-base.md#locked-display-buffers) with the
-   driver's DDHALINFO, including the surface flags and total heap size.
-   Repeat the full HAL tests on AGP.
+   Two creations and both GART values passed on PCI. The
+   [GetCaps comparison](cleanroom/ati-base.md#capabilities-and-video-memory)
+   now matches the SE flags and initial video memory on PCI. /T also
+   passes on Rage Pro AGP. Next compare offscreen pitches and per-surface
+   costs at 8 and 16 bpp, including a width of 65. Identify what the
+   driver supplies before changing the allocator.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

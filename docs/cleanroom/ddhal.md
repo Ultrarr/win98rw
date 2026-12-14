@@ -236,9 +236,15 @@ the system folder) and its entry point with dwContext,
   Unlock, GetBltStatus, GetFlipStatus, GetScanLine,
   WaitForVerticalBlank (not `DDWAITVB_BLOCKBEGINEVENT`). What the
   driver does not handle, the HEL does.
-- **Caps** programs see: the HEL's, with the driver's `dwCaps`,
-  `dwCaps2`, `dwCKeyCaps` and `dwFXCaps` added; `dwVidMemTotal` counts
-  the card's memory as the HEL does (screen and heap).
+- **Capabilities.** The driver and software results of GetCaps are
+  separate. For a hosted HAL the main flags, colour keys, effects,
+  palettes, Z depths, ROPs and surface flags come from DDHALINFO.
+  The runtime adds windowed rendering and available VGA modes.
+  The HEL can still perform a blit declined by the driver.
+  While the native heap is active, GetCaps and GetAvailableVidMem
+  report its capacity and free space. The HEL reports zero video bytes.
+  The mapped frame buffer still includes the screen. See the
+  [paired PCI probe](ati-base.md#capabilities-and-video-memory).
 - **Mode changes.** GDI32 can lend the screen to banked or linear VBE
   at 8 or 16 bpp while a hosted driver is suspended. The HAL is off
   then. When DirectDraw explicitly requests the original desktop mode,
