@@ -43,7 +43,7 @@ void cursor_update(void);       /* DirectDraw took the display or gave it back *
 /* a Windows 98 display driver as the screen (drv.c) */
 extern int drv_on;
 int drv_init(void);
-int drv_resume(void);
+int drv_reenable(int bpp);
 int drv_can_resume(void);
 int drv_escape(int code, int n, const void *in, int no, void *out);
 void drv_exit(void);

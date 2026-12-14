@@ -206,29 +206,49 @@ int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *
     return 1;
 }
 
-/* ReEnable refreshes the existing GDIINFO and PDEVICE (KB Q141486).
- * Only return to the previously enabled desktop format. */
-int drv_resume(void)
+/* Enable and ReEnable both describe the new primary in the PDEVICE.
+ * Validate the entire new format before publishing any part of it.
+ * A depth of zero accepts the driver's initial mode. */
+static int read_primary(int depth, int resume)
 {
-    u16 a[4] = { hi(pdev), lo(pdev), hi(driver_info), lo(driver_info) };
-    if (!fn_reenable || !(u16)call16(fn_reenable, a, 4, NULL) ||
-        *(const u16 *)pdev_mem != 0x5250 || pdev_mem[9] != screen.bpp ||
-        *(const u16 *)(pdev_mem + 2) != screen.w || *(const u16 *)(pdev_mem + 4) != screen.h)
+    if (*(const u16 *)pdev_mem != 0x5250)
         return 0;
-    if (screen.bpp == 16 && ((*(const u16 *)(pdev_mem + DE_FLAGS) & DE_565) != 0) != (screen.gmask == 0x07E0))
+    int w = *(const u16 *)(pdev_mem + 2), h = *(const u16 *)(pdev_mem + 4);
+    int bpp = pdev_mem[9], pitch = *(const int *)(pdev_mem + DE_DELTA);
+    if (!pitch)
+        pitch = *(const u16 *)(pdev_mem + 6);
+    if ((bpp != 8 && bpp != 16) || !w || !h || pitch < w * (bpp / 8) || pitch > 0x7FFFFFFF / h)
         return 0;
-    int pitch = *(const int *)(pdev_mem + DE_DELTA);
-    if ((pitch ? pitch : *(const u16 *)(pdev_mem + 6)) != screen.pitch)
+    if (depth && (bpp != depth || w != screen.w || h != screen.h))
+        return 0;
+    int rgb565 = (*(const u16 *)(pdev_mem + DE_FLAGS) & DE_565) != 0;
+    if (resume && (pitch != screen.pitch || (bpp == 16 && rgb565 != (screen.gmask == 0x07E0))))
         return 0;
     u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
     u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
     u8 *base = map_sl((u32)sel << 16);
-    if (!base || (u32)base + off < (u32)base ||
-        (u32)base + off > 0xFFFFFFFFu - (u32)(screen.pitch * screen.h))
+    if (!base || (u32)base + off < (u32)base || (u32)base + off > 0xFFFFFFFFu - (u32)(pitch * h))
         return 0;
+    screen.w = w;
+    screen.h = h;
+    screen.pitch = pitch;
     screen.bits = base + off;
+    screen.bpp = bpp;
+    screen.rmask = bpp == 8 ? 0 : rgb565 ? 0xF800 : 0x7C00;
+    screen.gmask = bpp == 8 ? 0 : rgb565 ? 0x07E0 : 0x03E0;
+    screen.bmask = bpp == 8 ? 0 : 0x001F;
+    screen.pal_is_screen = bpp == 8;
+    screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
     return 1;
+}
+
+/* ReEnable refreshes the existing GDIINFO and PDEVICE (KB Q141486).
+ * A return from DirectDraw requires the exact previous format. */
+int drv_reenable(int bpp)
+{
+    u16 a[4] = { hi(pdev), lo(pdev), hi(driver_info), lo(driver_info) };
+    return fn_reenable && (u16)call16(fn_reenable, a, 4, NULL) && read_primary(bpp, bpp == screen.bpp);
 }
 
 int drv_can_resume(void) { return fn_reenable != 0; }
@@ -278,6 +298,10 @@ int drv_init(void)
     u32 size = *(const u16 *)(gdiinfo + 26);
     if (size < 0x30 || size > 0x4000)
         return 0;
+    /* ReEnable reuses this selector. A driver starting in high colour
+     * may append a 256-entry colour table when switching to 8 bpp. */
+    if (fn_reenable && *(const u16 *)(gdiinfo + 12) != 8)
+        size += 256 * sizeof(RGBQUAD);
     pdev_mem = mem_alloc(size);
     if (!pdev_mem)
         return 0;
@@ -285,34 +309,10 @@ int drv_init(void)
     if (!pdev)
         return 0;
     u16 b[9] = { hi(pdev), lo(pdev), 0, hi(pt), lo(pt), 0, 0, 0, 0 };
-    if (!(u16)call16(fn_enable, b, 9, NULL) || *(const u16 *)pdev_mem != 0x5250 ||
-        (pdev_mem[9] != 8 && pdev_mem[9] != 16)) {
+    if (!(u16)call16(fn_enable, b, 9, NULL) || !read_primary(0, 0)) {
         dbgout("gdi: display driver %s: Enable failed\n", name);
         return 0;
     }
-    u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
-    u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
-    u8 *base = map_sl((u32)sel << 16);
-    int width = *(const u16 *)(pdev_mem + 2), height = *(const u16 *)(pdev_mem + 4);
-    int pitch = *(const int *)(pdev_mem + DE_DELTA);
-    if (!pitch)
-        pitch = *(const u16 *)(pdev_mem + 6);
-    if (!base || !width || !height || pitch < width * (pdev_mem[9] / 8) || pitch > 0x7FFFFFFF / height ||
-        (u32)base + off < (u32)base || (u32)base + off > 0xFFFFFFFFu - (u32)(pitch * height))
-        return 0;
-    screen.w = width;
-    screen.h = height;
-    screen.pitch = pitch;
-    screen.bits = base + off;
-    screen.bpp = pdev_mem[9];
-    if (screen.bpp == 16) {
-        int rgb565 = *(const u16 *)(pdev_mem + DE_FLAGS) & DE_565;
-        screen.rmask = rgb565 ? 0xF800 : 0x7C00;
-        screen.gmask = rgb565 ? 0x07E0 : 0x03E0;
-        screen.bmask = 0x001F;
-        screen.pal_is_screen = screen.npal = 0;
-    }
-    begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
     drv_on = 1;
     /* One screen to screen copy (a pixel of the fresh, black screen onto
      * its neighbour) leaves the blitter's source pitch set. A driver that

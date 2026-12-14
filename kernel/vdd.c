@@ -135,6 +135,9 @@ static void fill_displayinfo(void *buf, u32 size)
     const char *mode = vmm_getenv("W98RW_VIDEO");
     if (mode)
         parse_mode(mode, &width, &height, &depth);
+    int requested = vm_display_depth();
+    if (requested)
+        depth = requested;
     d.xres = (u16)width;
     d.yres = (u16)height;
     d.dpi = 96;

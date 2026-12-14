@@ -1018,6 +1018,10 @@ from a writable system disk or put it in the Windows 98 StartUp folder.
 It replaces `C:\DISPCHK.LOG` on each run. On win98rw in QEMU use
 `W32RUN DISPCHK /T` for port E9h output instead. The ATI test disk
 runs this on the RV100 after ACCTEST with a 32-bit starting depth.
+The main test disk runs it after HALTEST with W16RECT.DRV. This
+memory driver reads the depth through VDD_GET_DISPLAY_CONFIG on
+ReEnable. The test requires an 8 → 16 → 8 round trip with the Win16
+driver still in control.
 
 The probe records the initial mode, tests 640×480×16 (640×480×8
 with `/8`) with CDS_TEST and
@@ -1027,7 +1031,9 @@ fills a red source rectangle and a green destination and reads a pixel
 from each. It then copies all 200×120 pixels with BitBlt (SRCCOPY).
 A pass requires both initial COLORREFs (000000FFh and 0000FF00h),
 red samples in both rectangles after copying and a return to the
-initial width, height and depth. Run on an idle
+initial width, height and depth. The mode must stay unchanged after
+CDS_TEST. Both fills and the copy are checked again after restoration.
+Run on an idle
 desktop because another window painting over the test area can spoil
 the readback. On win98rw the probe uses W98RW_DispInfo to log the
 frame buffer, pitch, red mask and driver flag. When W98RW_DISPLAY is
@@ -1102,7 +1108,13 @@ occurred.
 
 After [fixing the PG_VM mappings](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation),
 both Rage Pro profiles passed the two rectangle and border checks
-on the first attempt. Neither needed a CPU fill.
+on the first attempt. Neither needed a CPU fill. Adding `/D` on both
+profiles still gave a general protection fault at 039F:0133h after
+the pixel checks. With `/F`, W16TEST records each pending call and
+the previous results. QUERYESCSUPPORT(DCICOMMAND) returned FFh,
+DDVERSIONINFO returned zero, DDGET32BITDRIVERNAME supplied
+ATIR3D32.DLL and DriverInit returned 1. DDNEWCALLBACKFNS succeeded.
+The fault occurred during DDCREATEDRIVEROBJECT.
 
 For the GDI check copy `build/DISPCHK.EXE` to C:\ and boot a fresh
 copy of the installed disk with the same four SET lines above, then run
@@ -1114,11 +1126,14 @@ copy of the installed disk with the same four SET lines above, then run
 For an 8-bit test set `W98RW_VIDEO=640x480x8` before W98RW and run
 `W32RUN C:\DISPCHK /8`. Use the same driver and WC settings.
 At fixed 8 and 16 bpp both buses passed GDI readback and the screen
-copy with the driver flag set throughout. This does not test DirectDraw
-HAL. When starting at 8 bpp and requesting 16 bpp, both buses gave
-a driver primary with pitch 640, then CDS_TEST returned
-DISP_CHANGE_BADMODE. W98RW_GdiSetMode in GDI32 rejects
-a new depth while the Win16 driver is active. DirectDraw has a
+copy with the driver flag set throughout.
+
+To test a change of depth, boot at 8 bpp and omit `/8`, or boot at
+16 bpp and pass `/8`. Both PCI and AGP passed both round trips.
+CDS_TEST left the original depth in place. The driver flag stayed set,
+the address stayed F0000000h and the pitch was 640 at 8 bpp and
+1280 at 16 bpp (red mask 7C00h). See the [PDEVICE size check](cleanroom/win16-display.md#changing-the-desktop-depth).
+This exercises GDI. DirectDraw has a
 separate path through VBE and ReEnable. In the [PCI race](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
 this returned the 8-bit primary to ATIR3 after the 16-bit menu.
 

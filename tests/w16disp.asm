@@ -6,7 +6,8 @@
 ; 512 KiB of "video memory" after it as the HAL's heap; the drawing
 ; functions jump straight to DIBENG, Enable and Control are its own.
 ; The 32-bit half of the HAL is W16THAL.DLL.
-; W16RECT.DRV describes the heap as 800 complete rows instead.
+; W16RECT.DRV describes the heap as 800 complete rows. With the HAL
+; released, the same allocation also fits a 16-bit desktop for DISPCHK.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -126,8 +127,44 @@ disable:
 fix_disable equ $ - 4
 %ifdef RECT_HEAP
 reenable:
-        mov     ax, 1                   ; the memory screen is unchanged
-        retf    8
+        prologue
+        push    di
+        mov     ax, 1684h               ; PM API of the VDD
+        mov     bx, 0Ah
+        int     2Fh
+        mov     ax, es
+        test    ax, ax
+        jz      .out
+        mov     [vdd_api], di
+        mov     [vdd_api + 2], ax
+        push    ds
+        pop     es
+        mov     di, displayinfo
+        mov     ecx, 50
+        mov     eax, 85h                ; VDD_GET_DISPLAY_CONFIG
+        call    far [vdd_api]
+        movzx   bx, byte [displayinfo + 31]
+        mov     cx, 640
+        mov     dx, 3                   ; MINIDRIVER, PALETTIZED
+        cmp     bx, 8
+        je      .set
+        xor     ax, ax
+        cmp     bx, 16
+        jne     .out
+        mov     cx, 1280
+        mov     dx, 1                   ; MINIDRIVER, RGB555
+.set:   les     di, [bp + 6]            ; lpGDIInfo
+        mov     [es:di + 12], bx
+        les     di, [bp + 10]           ; lpDevice
+        mov     [es:di + 6], cx
+        mov     [es:di + 9], bl
+        mov     [es:di + 14], cx
+        mov     [es:di + 28], dx
+        mov     [bmi + 14], bx
+        mov     ax, 1
+.out:   xor     dx, dx
+        pop     di
+        epilogue 8
 %endif
 realize:
         jmp     0:0FFFFh
@@ -361,6 +398,9 @@ ddcb:   dd      48, 12h                 ; CreateSurface, WaitForVerticalBlank
 surfcb: dd      64, 128h                ; Lock, Blt, GetBltStatus
         times 14 dd 0
 %ifdef RECT_HEAP
+vdd_api: dd     0
+displayinfo: times 50 db 0
+        align   4
 heap:   dd      2, 0, 640, 40h, 0, 800  ; offscreen plain allowed on the second pass
 %else
 heap:   dd      1, 0, 0, 0, 0, 0        ; VIDMEM: linear, set at run time

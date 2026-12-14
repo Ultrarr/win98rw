@@ -393,7 +393,7 @@ static int resume_driver(void)
     desk_mode = NULL;
     dac_vga = 1;
     drv_on = 1;
-    if (drv_resume())
+    if (drv_reenable(screen.bpp))
         return 1;
     drv_exit();
     return vbe_mode(disp_find(screen.w, screen.h, screen.bpp));
@@ -471,26 +471,49 @@ void disp_unfollow(void)
 /* ChangeDisplaySettings (USER32): the desktop in w x h x bpp.
  * DISP_CHANGE_SUCCESSFUL (0), DISP_CHANGE_BADMODE (-2) when the card has no
  * such mode, DISP_CHANGE_FAILED (-1) when it cannot be set now (DirectDraw
- * has the display, a native display driver draws: one mode, the BIOS
- * refused). test: only whether the mode exists. The caller repaints. */
+ * has the display, the driver or BIOS refused). test: check availability
+ * without changing the display. The caller repaints. */
 EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
 {
     disp_init();
     if (screen.w == w && screen.h == h && screen.bpp == bpp && mode_set)
         return 0;
-    if (!mode_set || drv_on || !rm_int || !map_phys)
+    if (!mode_set || !rm_int || !map_phys)
         return -2;
+    BOOL (WINAPI *depth)(DWORD) = NULL;
+    if (drv_on) {
+        if (!drv_can_resume() || w != screen.w || h != screen.h || (bpp != 8 && bpp != 16))
+            return -2;
+        depth = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DisplayDepth");
+        if (!depth)
+            return -2;
+    }
     const struct w98rw_mode *m = disp_find(w, h, bpp);
     if (!m)
         return -2;
     if (test)
         return 0;
-    if (dd_owned)
+    if (dd_owned || screen_away || native_desk.bits)
         return -1;
     const struct w98rw_mode *old = desk_mode;
     cursor_hide();
     drv_sync();
-    if (!vbe_mode(m)) {
+    if (depth) {
+        if (!depth(bpp))
+            return -1;
+        if (!drv_reenable(bpp)) {
+            /* Even a successful call may leave the old format in place. */
+            if (!depth(screen.bpp) || !drv_reenable(screen.bpp)) {
+                drv_exit();
+                depth(0);
+                vbe_mode(disp_find(w, h, screen.bpp));
+            }
+            cursor_forget();
+            dac_write(0, 256);
+            display_owner(1);
+            return -1;
+        }
+    } else if (!vbe_mode(m)) {
         if (old)
             vbe_mode(old);
         return -1;
