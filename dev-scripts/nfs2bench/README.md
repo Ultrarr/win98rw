@@ -79,3 +79,34 @@ or mode, partial Locks, errors, mismatched Lock and Unlock counts, Blts
 and Flips. An incomplete second window requires explicitly selecting
 the first. To determine who owns the primary on win98rw, compare the
 Lock address to W98RW_DispInfo in the race and check W98RW_DISP_DRIVER.
+
+### Time between primary updates
+
+On a CPU with a time stamp counter, add `-DNFS2_GAPS` to the
+`NFS2_PROFILE` and `NFS2_TSC` build above. Use the same profiler
+on both disks and keep a control run with the original profiler.
+The extra timestamp and longer log records can affect the result.
+The command to read the log stays the same.
+
+For every full primary Lock in a race window, the profiler measures
+two intervals beginning at the previous primary Unlock.
+
+1. From the return of the driver's Unlock through the wrapper's
+   counter update and `tick()`, including any log I/O.
+2. From that timestamp near the end of the wrapper to the next
+   primary Lock. This includes the game, interrupts and any other
+   system work during the interval.
+
+The second interval goes into one of four buckets, split at 2^16,
+2^20 and 2^22 guest ticks. An exact boundary starts the next bucket.
+Each COST row gains four decimal pairs (count and total ticks in each
+bucket, shortest first) followed by the first interval's total ticks.
+The reader divides each total by **all** primary updates in the
+window. Adding the four contributions gives the mean time between
+leaving the wrapper and entering the next Lock.
+
+The Lock that ends the gap determines the sample. A log write at the
+end of one sample therefore counts toward the following sample. These
+intervals and the original elapsed clock have slightly different
+endpoints. Compare whole windows and avoid interpreting any bucket
+as a frame count or a particular game function.

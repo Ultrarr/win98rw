@@ -525,9 +525,10 @@ Next display work on emulators, in order:
    and EnableDevice still return zero. With the opt-in Win16 import
    setting and DDRAW WC disabled, ATIR3 passes the 16 bpp GDI check on
    PCI and AGP. [Software NFS II SE on PCI](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
-   returns to the driver's 8-bit primary. Profile the time between
-   Unlock and the next Lock, which accounts for the largest measured
-   difference. The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
+   returns to the driver's 8-bit primary. [Long gaps after Unlock](BENCH.md#time-from-unlock-to-the-next-lock)
+   account for nearly all the difference in time until the next Lock.
+   Sample game and system time inside those gaps. The
+   [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
    restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
    8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both.
    Following [rebased display data](cleanroom/win16-display.md#rebased-display-data)
