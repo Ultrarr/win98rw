@@ -24,8 +24,12 @@
 #include "kfs.h"
 #include "bootinfo.h"
 
-struct dpmi_host host0;            /* in .bss: host_reset at dpmi_init */
+/* The system LDT occupies the first two pages, with no other data on them. */
+struct dpmi_host host0 __attribute__((aligned(4096)));
+_Static_assert(__builtin_offsetof(struct dpmi_host, ldt) == 0 && sizeof host0.ldt % 4096 == 0,
+               "the display LDT view must cover only whole descriptor pages");
 struct dpmi_host *H = &host0;
+static u32 video_ldt;
 
 struct vm *dpmi_vm;
 int dpmi_trace = 0;
@@ -787,6 +791,8 @@ static void cleanup(void)
     H->depth = 0;
     LIN_NEXT = CLIENT_LIN_BASE;
     H->shared_next = SHARED_DYN_BASE;
+    if (!DOSHOST)
+        video_ldt = 0;
     H->nup = 0;
     H->nirqf = 0;
     H->up_sel = H->rmcb_ss = 0;
@@ -890,8 +896,8 @@ static u32 shared_take(u32 npages)
 
 int dpmi_video_client(void) { return !DOSHOST && !handed_over(); }
 
-/* A pinned physical mapping is owned by VFlatD, not by a client
- * allocation handle. It installs the PTEs on first access. */
+/* A pinned physical mapping owned by the display services. VFlatD
+ * installs the PTEs on first access. */
 u32 dpmi_video_reserve(u32 pages)
 {
     if (!dpmi_video_client() || !pages || pages > 256)
@@ -902,6 +908,29 @@ u32 dpmi_video_reserve(u32 pages)
         H->blocks[b] = (struct blk){ .lin = lin, .size = pages << 12, .npages = pages,
                                     .used = 1, .phys_map = 1, .as = AS_SHARED, .pinned = 1 };
     return lin;
+}
+
+/* A mini-VDD can return the LDT to its display driver through the
+ * client registers. Give the desktop a read-only view of the live
+ * descriptors. The block goes away with the DPMI client. */
+u32 dpmi_video_ldt(u32 base, u32 limit)
+{
+    if (base != (u32)host0.ldt || limit != sizeof host0.ldt - 1 || !dpmi_video_client())
+        return base;
+    if (!video_ldt) {
+        u32 lin = dpmi_video_reserve(sizeof host0.ldt / 4096);
+        if (!lin)
+            return 0;
+        for (u32 off = 0; off < sizeof host0.ldt; off += 4096) {
+            u32 phys = mm_lin2phys(base + off);
+            if (phys == 0xFFFFFFFFu || !mm_map_user(lin + off, phys, 0)) {
+                dpmi_unmap_shared(lin);
+                return 0;
+            }
+        }
+        video_ldt = lin;
+    }
+    return video_ldt;
 }
 
 /* Next free client range of npages pages, with an unmapped guard page.
@@ -1044,6 +1073,8 @@ static void mem_free(int b)
      * tables serve the next one */
     u32 end = H->blocks[b].lin + (H->blocks[b].npages + 1) * 4096;
     if (H->blocks[b].as == AS_SHARED) {
+        if (!DOSHOST && H->blocks[b].lin == video_ldt)
+            video_ldt = 0;
         if (H->shared_next == end && H->blocks[b].lin >= SHARED_DYN_BASE)
             H->shared_next = H->blocks[b].lin;
     } else if (H->blocks[b].as == H->cur_as && LIN_NEXT == end) {

@@ -1332,6 +1332,31 @@ word was at offset zero. A minidriver that fails after calling
 DIB_Enable can now leave 640×480×24 in the buffer. Always check
 the return in AX before interpreting those fields.
 
+#### Display LDT test
+
+Use the Rage Pro PCI disk with ATI2VXAE.VXD from BASE. Assemble the
+standalone Win16 test on the host and copy VDDLDT.EXE to C:\TESTS.
+
+    nasm -f bin -o VDDLDT.EXE tests/vddldt.asm
+
+Start a fresh guest with the settings under
+[ATI BASE primary display](#ati-base-primary-display), changing
+W98RW_VIDEO to 640x480x8. Leave W98RW_DISPLAY unset. After the
+W98RW /T command, run
+
+    C:\WINDOWS\W32RUN C:\WINDOWS\W16RUN.EXE C:\TESTS\VDDLDT.EXE
+
+On Windows 98 SE with the same display package, run VDDLDT.EXE
+directly. Expect `VDDLDT: PASS` in C:\VDDLDT.LOG on both systems.
+The program allocates a selector, calls [VDD 83h](cleanroom/vdd.md#display-access-to-the-ldt)
+and reads its own descriptor twice after changing the limit through
+DPMI. With the #341 kernel the same executable faulted on the first
+read at C01A16A4h + F0h and the client exited with code 255. With
+the read-only view it exited with code zero. The two systems may
+have different LDT addresses and sizes.
+This test requires a mini-VDD that implements this registration
+query. Use W16TEST /D separately to check DirectDraw.
+
 #### ATI BASE primary display
 
 Use a fresh copy of the Rage Pro PCI disk with the BASE package

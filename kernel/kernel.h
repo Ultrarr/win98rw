@@ -503,6 +503,7 @@ void vflat_api(struct regs *r);
 int vflat_fault(uptr lin);
 void vflat_reset(void);
 u32 dpmi_video_reserve(u32 pages);
+u32 dpmi_video_ldt(u32 base, u32 limit);
 int dpmi_video_client(void);
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
 int vmm_pm_api_slot(u32 dev);                   /* -1 if the device has no PM API */

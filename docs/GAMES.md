@@ -68,7 +68,15 @@ We then selected Single Player and continued with the defaults.
 | Windows 98 SE, ATIR3 | Dungeon Dilemma in the last four samples |
 | win98rw, ATIR3, W98RW_DDHAL=1 | Dungeon Dilemma with and without /T after the W16HOST fix |
 | win98rw, ATIR3, W98RW_DDHAL=0 | Dungeon Dilemma with and without /T |
+| win98rw, ATI2DRAE (BASE), W98RW_DDHAL=0 | Dungeon Dilemma and movement in the level |
+| win98rw, ATI2DRAE (BASE), W98RW_DDHAL=1 | Access violation after the video mode check |
 | win98rw, VBE, W98RW_DDHAL=0 | Dungeon Dilemma with /T |
+
+The BASE pair used the same game files, driver and system build (#341).
+Only W98RW_DDHAL changed in the startup commands. The active screen
+[driver probe](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll)
+also stops during initialization. The two failures still need to be
+matched in a game trace.
 
 With the old W16HOST, selecting Single Player with the HAL enabled
 led to an access violation or a DPMI client exit from real mode with
