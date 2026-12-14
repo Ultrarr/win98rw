@@ -17,6 +17,7 @@
 /* calls: CreateSurface +1, Blt +0x100 (W16TEST checks the sum);
  * fills, copies, locks, vertical blank waits, status queries */
 static DWORD calls, n_fill, n_copy, n_lock, n_vb, n_status;
+static DWORD driver_context;
 
 static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
 {
@@ -75,6 +76,10 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
  * DDLOCK_WAIT. Then let DirectDraw compute the pointer. */
 static DWORD WINAPI lock(LPDDHAL_LOCKDATA d)
 {
+    if (!d->lpDD || d->lpDD->dwReserved3 != driver_context) {
+        d->ddRVal = DDERR_INVALIDOBJECT;
+        return HANDLED;
+    }
     n_lock++;
     if (n_lock <= 2) {
         d->ddRVal = DDERR_WASSTILLDRAWING;
@@ -127,13 +132,15 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
     shared[2] = (DWORD)lock;
     shared[3] = (DWORD)wait_vb;
     shared[4] = (DWORD)blt_status;
-    return 1;
+    driver_context = (DWORD)shared;
+    return driver_context;
 }
 
 /* W16RECT.DRV publishes its callbacks even with a zero init result. */
 __declspec(dllexport) DWORD WINAPI InitZero(DWORD context)
 {
     DriverInit(context);
+    driver_context = 0;
     return 0;
 }
 

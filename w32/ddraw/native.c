@@ -304,7 +304,7 @@ int native_init(void)
     }
     /* Some DLLs populate the shared block but return zero. Require a
      * fresh SetInfo with a usable 32-bit Blt and heap in that case. */
-    DWORD started = init(dn.dwContext);
+    DWORD driver_context = init(dn.dwContext);
     u16 m = load("W16DDHAL");
     static u32 fns[4];
     fns[0] = sizeof fns;
@@ -332,16 +332,19 @@ int native_init(void)
     if (hal.lpDDSurfaceCallbacks)
         memcpy(&vsurf, hal.lpDDSurfaceCallbacks,
                hal.lpDDSurfaceCallbacks->dwSize < sizeof vsurf ? hal.lpDDSurfaceCallbacks->dwSize : sizeof vsurf);
-    if (!started && (!(vsurf.dwFlags & SURFCB32_BLT) || !vsurf.Blt || hal.vmiData.lDisplayPitch != disp.pitch)) {
+    if (!driver_context && (!(vsurf.dwFlags & SURFCB32_BLT) || !vsurf.Blt || hal.vmiData.lDisplayPitch != disp.pitch)) {
         dbgout("ddraw: %s returned zero without a usable Blt at the desktop pitch\n", dn.szName);
         return 0;
     }
-    if (!take_vmi(!started)) {
+    if (!take_vmi(!driver_context)) {
         dbgout("ddraw: unusable HAL memory layout, primary %x, GDI frame buffer %x\n",
                (DWORD)hal.vmiData.fpPrimary, (DWORD)disp.fb);
         return 0;
     }
 
+    /* DriverInit can return the flat driver context used by Lock and Blt.
+     * Keep the full value for the driver, including a validated zero. */
+    dd_gbl.dwReserved3 = driver_context;
     native = hel;                       /* the HEL does what the HAL does not */
     native.name = dn.szName;
     /* the caps programs see: the driver's, and what the HEL does on top */

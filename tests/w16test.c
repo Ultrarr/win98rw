@@ -1153,7 +1153,7 @@ void __stdcall start(void)
     if ((u16)r != 1 || (context >> 16) != W16_ModuleDS(m) || !dinit || !hcalls)
         fail(31, "DDGET32BITDRIVERNAME (context), W16THAL.DLL", context);
     r = dinit(context);
-    if (r != 1)
+    if (!r || r != (u32)W16_MapSL(context))
         fail(32, "DriverInit (KERNEL32 MapSL)", r);
     u16 dh = W16_LoadModule("W16DDHAL");
     static u32 fns[4] = { 16 };
