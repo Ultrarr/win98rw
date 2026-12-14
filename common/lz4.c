@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * LZ4 block format, for the desktop image (dpmi.c, docs/DOSRUN.md).
+ * LZ4 block format: the kernel's desktop image (dpmi.c, docs/DOSRUN.md),
+ * the serial test agent's screenshots and files (apps/w98agent,
+ * docs/W98LINK.md). Needs only <stdint.h>.
  * Written from the LZ4 project's description of the format
  * (lz4_Block_format.md; THIRD_PARTY.md); its output was checked against
  * the reference decoder. A block is a
@@ -14,7 +16,12 @@
  * The compressor is the simple greedy kind: a hash of the next 4 bytes
  * finds the last place they were seen; a match there is taken as long as
  * it goes. Inputs are at most 64 KiB (a page, here). */
-#include "kernel.h"
+#include "lz4.h"
+
+typedef uint8_t u8;
+typedef uint32_t u32;
+#define memcpy __builtin_memcpy
+#define memset __builtin_memset
 
 #define HBITS 12
 #define MINMATCH 4

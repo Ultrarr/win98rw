@@ -29,7 +29,7 @@
  * and the registers are the hardware's again, for a mouse driver or a
  * null-modem game.
  *
- * Programs use the link through the vendor API (458h-45Bh, below). */
+ * Programs use the link through the vendor API (458h-45Dh, below). */
 #include "kernel.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
@@ -365,8 +365,16 @@ void com_panic(void)
  *   45Bh  EBX = 0: the kernel log stops going out, 1: it goes again
  *         (from where it stopped); EBX = 2: the counters: ECX interrupts,
  *         EDX line errors, ESI bytes received, EDI bytes sent; EBX = 3:
- *         ECX = bytes lost because the receive ring was full
- * Error 21 (not ready): no port. */
+ *         ECX = bytes lost because the receive ring was full; EBX = 4:
+ *         the kernel log from position EDX (0: what the ring still holds)
+ *         into ESI, ECX = room -> ECX = bytes, EDX = the next position
+ *   45Ch  keys: ESI = scan codes (set 1, with E0h prefixes), ECX = bytes
+ *         (at most 32): typed through the keyboard controller, as from
+ *         the keyboard, to whoever has it (desktop or DOS VM); error 8 if
+ *         the queue is full
+ *   45Dh  the mouse moves: EBX = dx, ECX = dy, EDX = buttons (1 left,
+ *         2 right, 4 middle), ESI = wheel, as from a mouse
+ * Error 21 (not ready): no port (458h-45Ah). */
 static int umem(uptr p, u32 n, int w) { return mm_user_ok(p, n, w); }
 
 void com_vendor_call(struct regs *r)
@@ -430,10 +438,29 @@ void com_vendor_call(struct regs *r)
             r->edi = n_sent;
         } else if (r->ebx == 3) {
             r->ecx = n_lost;
+        } else if (r->ebx == 4) {
+            if (!umem(buf, r->ecx, 1))
+                break;
+            u32 pos = r->edx;
+            r->ecx = con_ring_copy(&pos, (char *)buf, r->ecx);
+            r->edx = pos;
         } else if (r->ebx <= 1) {
             log_on = (u8)r->ebx;
         } else
             break;
+        r->eax = 0;
+        return;
+    case 0x45C: {
+        u32 n = r->ecx;
+        u8 k[32];
+        if (n > sizeof k || !umem(buf, n, 0))
+            break;
+        memcpy(k, (const void *)buf, n);
+        r->eax = kbd_inject(k, n) ? 0 : 8;
+        return;
+    }
+    case 0x45D:
+        input_usb_mouse((s32)r->ebx, (s32)r->ecx, (s32)r->esi, (u8)(r->edx & 7));
         r->eax = 0;
         return;
     }

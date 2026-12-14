@@ -41,7 +41,7 @@ sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DOSMOUSE.COM START.COM KERNEL32.DL
      SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL OLEDLG.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV SHDOCVW.DLL W16HOST.DLL W16RUN.EXE
      RPCRT4.DLL IMM32.DLL MPR.DLL NTDLL.DLL LZ32.DLL CTL3D32.DLL
      WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
-     SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE GRPCONV.EXE
+     SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE GRPCONV.EXE W98AGENT.EXE
      SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON W98TTF.DLL)
 # C:\WINDOWS\FONTS: the TrueType fonts (scripts/ttfonts.sh), named in the
 # registry's Fonts key by TTFONTS.INF, and their licence
@@ -103,6 +103,8 @@ cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shell32/SHELL32.INF"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/fonts/TTFONTS.INF"
+# the serial test agent starts with the desktop (docs/W98LINK.md)
+"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/apps/w98agent/W98AGENT.INF"
 # win98rw's own versions of the system INFs that drivers' INFs include
 # (KS.INF, WDMAUDIO.INF...: tools/drvinst/inf/), where DRVINST looks
 mkdir -p "$win/INF"

@@ -67,7 +67,7 @@ set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
     W32TEST.EXE W32TDLL.DLL W32TDL2.DLL W32PROP.DLL CONTEST.EXE CRTTEST.EXE NLSTEST.EXE DIOCTEST.EXE GUITEST.EXE DRUNTEST.EXE SWAPTEST.EXE BIGIMG.EXE
     REGTEST.EXE APPTEST.EXE COMTEST.EXE COMTDLL.DLL SNDTEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE
     DXTEST.EXE HALTEST.EXE D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE KDRVTEST.EXE ACCTEST.EXE OVLTEST.EXE
-    KSTEST.EXE WDMTEST.EXE USBTEST.EXE SERTEST.EXE IFSW32.EXE CDW32.EXE)
+    KSTEST.EXE WDMTEST.EXE USBTEST.EXE SERTEST.EXE W98AGENT.EXE IFSW32.EXE CDW32.EXE)
 for f in "${set_files[@]/#/$b/}" "$b/host/drvinst" "$b/IOSTEST.VXD" "$fd/boot.img"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -268,8 +268,10 @@ fdconfig='FILES=40'
 
 # serial.img: the kernel's serial port (docs/SERIAL.md) on QEMU's COM1:
 # SERTEST (a line out, an echo through the far end, scripts/serpeer.py),
-# then SERDOS drives the port from DOS and SERTEST /G finds it given up
-disk serial.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN SERTEST /T' 'SERDOS /T' 'W32RUN SERTEST /T /G' 'DONE'
+# the test agent W98AGENT driven from the far end (docs/W98LINK.md) until
+# it is told to quit, then SERDOS drives the port from DOS and SERTEST /G
+# finds it given up
+disk serial.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN SERTEST /T' 'W32RUN W98AGENT /T' 'SERDOS /T' 'W32RUN SERTEST /T /G' 'DONE'
 
 # build/cd.iso: the disc in the CD-ROM drive of the ifs run, read by the
 # kernel's ATAPI driver and ISO 9660 file system (kernel/isofs.c) from DOS

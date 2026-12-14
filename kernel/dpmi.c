@@ -3357,7 +3357,7 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         usb_vendor_call(r);
     else if (r->eax == 0x456)
         klog_vendor_call(r);
-    else if (r->eax >= 0x458 && r->eax < 0x45C)
+    else if (r->eax >= 0x458 && r->eax < 0x45E)
         com_vendor_call(r);
     else
         registry_vendor_call(r);
