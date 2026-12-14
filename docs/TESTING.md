@@ -1417,9 +1417,15 @@ the BIOS Find PCI Device call received 1002:5159, the VxD mapped
 (2Eh) with EAX 800000ECh. The notification remains experimental.
 Keep this failure separate from the normal EnableDevice result.
 
-The standard TESTVXD checks include the page operations and, with
-a PCI display, an unaligned read spanning the class code and a
-rejected read crossing the 256-byte boundary. For a display with an
+TESTVXD requests the same two device pages twice through
+`_MapPhysToLinear` and checks an unaligned subrange ending at the
+page boundary. It then extends that request by one byte and verifies
+the third physical page with `_CopyPageTable`. These checks never
+read or write device memory. They contribute to VXDTEST check 15.
+
+With a PCI display, TESTVXD also checks an unaligned read spanning
+the class code and a rejected read crossing the 256-byte boundary.
+For a display with an
 assigned memory BAR0, TESTVXD compares it with the first memory base
 from CM_Get_Alloc_Log_Conf and checks for a nonzero length. The video test disks
 install VDDTEST.INF. The Cirrus boot checks that display notification

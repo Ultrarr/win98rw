@@ -734,8 +734,10 @@ void mm_user_range(uptr lin, u32 len)
 u32 mm_map_device(u32 phys, u32 len)
 {
     static u32 next = DEV_LIN;
-    u32 off = phys & 0xFFF, n = (off + len + 4095) / 4096;
-    if (!len || n > (DEV_END - next) / 4096)
+    if (!len || len - 1 > ~phys)
+        return 0;
+    u32 off = phys & 0xFFF, n = ((off + (len - 1)) >> 12) + 1;
+    if (n > (DEV_END - next) / 4096)
         return 0;
     u32 lin = next;
     for (u32 i = 0; i < n; i++)

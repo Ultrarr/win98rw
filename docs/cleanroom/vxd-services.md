@@ -1367,6 +1367,7 @@ failed growth over the borrowed page, size and release.
 | 56h, 57h `_PageLock`, `_PageUnLock` | hMem, nPages, PageOff, flags | the same for allocated memory |
 | 61h `_CopyPageTable` | LinPgNum, nPages, PageBuf, flags | one page table entry per page into PageBuf; nonzero |
 | 67h `_PageCheckLinRange` | HLinPgStart, nPages, flags | how many of the pages may be used |
+| 6Ch `_MapPhysToLinear` | physical byte address, byte count, flags | linear address with the original offset within the page |
 | 6Fh `_GetDemandPageInfo` | pDemandInfoStruc, flags | fills `DemandInfoStruc` (16 dwords: total, physical, free, unlocked, linear base, total free, fault and paging counters, paging file, committed, reserved) |
 | 6Eh `_SelectorMapFlat` | VM, selector, flags | the selector's base, -1 if invalid |
 | 60h `_ModifyPageBits`, 5Eh `_PhysIntoV86` | (VM pages) | nonzero |
@@ -1379,6 +1380,26 @@ memory); committed physical pages are cached as the MTRRs decide;
 High_Linear alias; `_CopyPageTable` reads the current context's
 tables; `_ModifyPageBits` and `_PhysIntoV86` change nothing: the VMs keep
 their identity map of adapter memory and video memory is never trapped.
+
+#### Repeated device mappings
+
+On 86Box Rage Pro PCI, a test VxD requested addresses with flags zero
+without accessing the device. Windows 98 SE with both the inbox and
+BASE display drivers returned the same linear address for all three
+requests for 8 MiB at E0000000h. Between them, E0000400h for 800h
+bytes and E0001000h for 7000h bytes returned that address plus 400h
+and 1000h respectively. E0FFF000h for 2000h bytes also retained its
+address across a request starting 400h earlier.
+
+The active display already has mappings. For example, on both SE
+installs 10h bytes at E0800000h followed the first 8 MiB linearly,
+but 8 MiB at that same address had a different base. This experiment
+does not establish how Windows reserves space around a new mapping.
+
+win98rw reuses the first permanent VMM mapping whose pages cover the
+whole request. A partial overlap alone requires a new contiguous
+mapping. Private kernel windows such as the BIOS block move scratch
+pages stay separate. Empty or wrapping requests return zero.
 
 ### 14.2 AGP
 

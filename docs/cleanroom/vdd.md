@@ -180,7 +180,8 @@ client frame (Client_ES..GS hold them during the VDD API).
 answers API 83h with ECX = 475C0000h + n as a set of queries from its
 display driver (see [win16-display.md](win16-display.md) section 8). It
 uses `_GetDescriptor`, `_SetDescriptor` and `_Allocate_LDT_Selector` for
-them, and SHELL service 11h (not served; it goes on). `NMGC5VDD.VXD`
+them, and SHELL service 11h (win98rw returns a hook handle without
+delivering broadcasts). `NMGC5VDD.VXD`
 (NeoMagic) calls INT 10h AX=4F14h in its Sys_Dynamic_Device_Init and
 fails it when the BIOS does not answer.
 
@@ -305,6 +306,32 @@ and win98rw with display PnP. The program's own [data segment](win16-display.md#
 initially had limit 7EEBh on win98rw and 7EFFh on Windows 98 SE.
 With the allocation fix, ATI2DRAE.DRV also gets 7F00h bytes for
 segment 26. InquireInfo still returns zero after the DAL queries.
+
+### Registers behind the BASE selectors
+
+On the same 86Box Rage Pro PCI profile, a second probe read the chip
+ID at offsets 7FFCE0h, CE0h, 7FFCE0h and 10E0h through the four DX
+selectors in order, then at CE0h and 1CE0h in its own data segment
+after registration. The offsets and register names follow 86Box's
+`vid_ati_mach64.c`. All six views on each system agreed.
+
+| Register | Windows 98 SE desktop | win98rw before Enable | win98rw after VBE 101h |
+|---|---|---|---|
+| CONFIG_CHIP_ID | 5C004750h | 5C004750h | 5C004750h |
+| CONFIG_STAT0 | 15h | 15h | 15h |
+| CONFIG_CNTL | 3802h | 3802h | 3806h |
+| MEM_CNTL | 10751A77h | 10751A77h | 10751A77h |
+| CRTC_H_TOTAL_DISP | 004F0063h | 0 | 004F0063h |
+| CRTC_V_TOTAL_DISP | 01DF020Ch | 0 | 01DF020Ch |
+| CRTC_GEN_CNTL | 030B0200h | 024B0200h | 4B0B0200h |
+
+The second and fourth selector bases were 400h apart on SE. On
+win98rw their windows only partly overlap and have separate bases.
+[Reusing VMM mappings](vxd-services.md#repeated-device-mappings)
+preserved all six register views. InquireInfo still returned zero.
+On a separate boot, selecting linear 640x480x8 before the call also
+left InquireInfo at zero. The probe checks memory-mapped registers.
+The helper's block I/O path is a separate check.
 
 ## 6. VFLATD
 
