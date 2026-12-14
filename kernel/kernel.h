@@ -549,6 +549,12 @@ void vpicd_vm_created(struct vm *v, const struct vm *parent);
 void vpicd_kernel_line(u32 irq, int on);    /* kdrv.c takes or gives back an IRQ */
 int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
 int ata_irq(u32 irq, int in_vm);            /* IRQ 14/15 of the kernel's disks (ata.c) */
+/* com.c: the serial port (docs/SERIAL.md) */
+void com_init(void);
+int com_irq(u32 irq);                       /* 1 if it is the port's IRQ */
+void com_tick(void);                        /* from the timer: the log out, the port served */
+void com_panic(void);                       /* panic(): the log out, polled */
+void com_vendor_call(struct regs *r);       /* vendor API 458h-45Bh */
 extern u16 ata_lines;                       /* the IRQs ata.c took */
 extern volatile u8 ata_waiting;             /* a disk request waits with interrupts on */
 /* kio.c: reads that do not stop the machine. An entry point that may be

@@ -1,0 +1,441 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * The serial port: a 16550-compatible UART (8250/16450 work too, a byte
+ * at a time) as the kernel's link to another computer over a null-modem
+ * cable (docs/SERIAL.md). Written from the National Semiconductor
+ * PC16550D data sheet: the registers at base + 0 to 7, the divisor latch
+ * (LCR bit 7), the FIFO control and the interrupt identification.
+ *
+ * Which port: SET W98RW_COM=COM1 to COM4 (3F8h IRQ 4, 2F8h IRQ 3, 3E8h
+ * IRQ 4, 2E8h IRQ 3), ON or nothing (the first of COM1, COM2 that
+ * answers the loopback test), OFF (the kernel leaves the ports alone).
+ * Line: W98RW_COMBAUD (default 115200), 8 data bits, no parity, one stop
+ * bit, DTR and RTS on.
+ *
+ * Flow control (W98RW_COMFLOW): AUTO (default) sends while the far end
+ * holds CTS up, but only once CTS has been seen up: a cable without the
+ * RTS/CTS wires, or a far end that never raises RTS, still gets every
+ * byte. ON always waits for CTS, OFF never does. The kernel drops its RTS
+ * while its receive buffer is three quarters full.
+ *
+ * The port's IRQ is the kernel's (vpicd_kernel_line) when no VxD or VM
+ * owns it: received bytes go into a ring, the transmitter is refilled
+ * when its FIFO is empty. Without the IRQ the timer tick does the same,
+ * a FIFO at a time. The kernel log (console.c's ring) goes out of the
+ * port from the timer tick, lines ending in CR LF; SET W98RW_COMLOG=OFF
+ * keeps it off. A panic's message goes out at once, by polling.
+ *
+ * DOS programs: the port's registers are trapped for every VM. The first
+ * VM that touches one gets the port: the kernel stops using it (log, IRQ)
+ * and the registers are the hardware's again, for a mouse driver or a
+ * null-modem game.
+ *
+ * Programs use the link through the vendor API (458h-45Bh, below). */
+#include "kernel.h"
+
+u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
+
+#define TXN 8192
+#define RXN 16384
+
+static const struct { u16 base; u8 irq; } std[4] = {
+    { 0x3F8, 4 }, { 0x2F8, 3 }, { 0x3E8, 4 }, { 0x2E8, 3 },
+};
+
+enum { UNSET, ON, NONE };
+static u8 state;                    /* UNSET until com_init */
+static u16 base;
+static u8 irq, num;                 /* num: 1-4 */
+static u8 by_irq, fifo, flow, cts_seen, given, in_panic, log_on;
+static u8 mcr;
+static u32 baud;
+static u8 tx[TXN], rx[RXN];
+static u32 tx_r, tx_n, rx_r, rx_n;
+static u32 log_pos, crlf;
+static u32 n_irqs, n_errs, n_lost, n_sent, n_got;
+
+enum { FLOW_AUTO, FLOW_ON, FLOW_OFF };
+
+/* the UART answers the loopback test: MCR bit 4 joins its outputs to its
+ * inputs, MSR's upper four bits are then DTR, RTS, OUT1, OUT2 */
+static int present(u16 b)
+{
+    if (inb(b + 5) == 0xFF)
+        return 0;                   /* nothing on the bus */
+    u8 old = inb(b + 4);
+    outb(b + 4, 0x1A);              /* loop, RTS, OUT2 */
+    int ok = (inb(b + 6) & 0xF0) == 0x90;   /* CTS, DCD */
+    outb(b + 4, 0x15);              /* loop, DTR, OUT1 */
+    ok = ok && (inb(b + 6) & 0xF0) == 0x60; /* DSR, RI */
+    outb(b + 4, old);
+    return ok;
+}
+
+static void line_setup(void)
+{
+    u32 div = 115200 / baud;
+    outb(base + 1, 0);              /* no interrupts */
+    outb(base + 3, 0x80);
+    outb(base + 0, (u8)div);
+    outb(base + 1, (u8)(div >> 8));
+    outb(base + 3, 0x03);           /* 8N1 */
+    outb(base + 2, 0x87);           /* FIFOs on and emptied, receive interrupt at 8 bytes */
+    fifo = (inb(base + 2) & 0xC0) == 0xC0;
+    if (!fifo)
+        outb(base + 2, 0);          /* a 16550 without working FIFOs, or older */
+    mcr = 0x0B;                     /* DTR, RTS, OUT2 (the IRQ line's gate on PC boards) */
+    outb(base + 4, mcr);
+    (void)inb(base + 5);
+    (void)inb(base + 0);
+    (void)inb(base + 2);
+    (void)inb(base + 6);
+}
+
+static int cts_ok(void)
+{
+    u8 cts = inb(base + 6) & 0x10;
+    if (cts)
+        cts_seen = 1;
+    return cts || flow == FLOW_OFF || (flow == FLOW_AUTO && !cts_seen);
+}
+
+static void rx_put(u8 c)
+{
+    if (rx_n == RXN) {              /* full: the oldest byte goes */
+        rx_r = (rx_r + 1) % RXN;
+        rx_n--;
+        n_lost++;
+    }
+    rx[(rx_r + rx_n++) % RXN] = c;
+    n_got++;
+    if (rx_n >= RXN * 3 / 4 && (mcr & 2) && flow != FLOW_OFF)
+        outb(base + 4, mcr &= (u8)~2u);     /* RTS down: the far end waits */
+}
+
+/* the transmitter's interrupt is on while there is something to send */
+static void ier_update(void)
+{
+    if (by_irq)
+        outb(base + 1, (u8)(0x09 | (tx_n ? 0x02 : 0)));   /* received data, modem status, (THR empty) */
+}
+
+/* Everything the UART has: received bytes, line errors, CTS; the
+ * transmitter refilled. With interrupts off (an interrupt handler, the
+ * timer, or cli). Until IIR says nothing is pending, so the IRQ line
+ * (edge-triggered) goes down and the next event raises it again. */
+static void service(void)
+{
+    for (u32 guard = 0; guard < 8; guard++) {
+        u8 lsr = inb(base + 5);
+        u32 k = 0;
+        while ((lsr & 0x01) && k++ < 64) {
+            if (lsr & 0x0E)
+                n_errs++;           /* overrun, parity, framing */
+            rx_put(inb(base + 0));
+            lsr = inb(base + 5);
+        }
+        if (lsr & 0x0E)
+            n_errs++;
+        if ((lsr & 0x20) && tx_n && cts_ok()) {
+            u32 n = fifo ? 16 : 1;
+            while (n-- && tx_n) {
+                outb(base + 0, tx[tx_r]);
+                tx_r = (tx_r + 1) % TXN;
+                tx_n--;
+                n_sent++;
+            }
+            ier_update();
+        }
+        (void)inb(base + 6);        /* modem status read: its interrupt is over */
+        u8 iir = inb(base + 2);     /* (reading it ends a THR-empty interrupt) */
+        if (iir & 1)
+            return;
+    }
+}
+
+static void tx_put(const u8 *p, u32 n)
+{
+    for (u32 i = 0; i < n && tx_n < TXN; i++)
+        tx[(tx_r + tx_n++) % TXN] = p[i];
+}
+
+/* ------------------------------------------------------ a DOS program */
+
+static u32 port_in(u16 port, int size);
+static void port_out(u16 port, u32 v, int size);
+
+static void hooks(int on)
+{
+    for (u16 p = base; p < base + 8; p++)
+        if (on)
+            v86_port_hook(p, port_in, port_out);
+        else
+            v86_port_unhook(p);
+}
+
+/* the VM that runs now touched the port: it is that program's now */
+static void give(void)
+{
+    if (given)
+        return;
+    given = 1;
+    kprintf("com: VM %u uses COM%u: the port is the program's now, the kernel leaves it\n",
+            vm_cur ? vm_cur->id : 0, num);
+    outb(base + 1, 0);
+    if (by_irq) {
+        by_irq = 0;
+        vpicd_kernel_line(irq, 0);
+    }
+    hooks(0);
+    tx_n = 0;
+}
+
+static u32 port_in(u16 port, int size)
+{
+    give();
+    return size == 2 ? inw(port) : size == 4 ? inl(port) : inb(port);
+}
+
+static void port_out(u16 port, u32 v, int size)
+{
+    give();
+    if (size == 2)
+        outw(port, (u16)v);
+    else if (size == 4)
+        outl(port, v);
+    else
+        outb(port, (u8)v);
+}
+
+/* ---------------------------------------------------------------- start */
+
+static u32 num_of(const char *v, u32 def)
+{
+    u32 n = 0;
+    if (!v || *v < '0' || *v > '9')
+        return def;
+    while (*v >= '0' && *v <= '9' && n < 1000000)
+        n = n * 10 + (u32)(*v++ - '0');
+    return n;
+}
+
+static int choose(const char *v)
+{
+    if (setting_is_off(v))
+        return -1;
+    if (v && (v[0] | 0x20) == 'c' && (v[1] | 0x20) == 'o' && (v[2] | 0x20) == 'm' &&
+        v[3] >= '1' && v[3] <= '4' && !v[4])
+        return v[3] - '1';
+    for (int i = 0; i < 2; i++)
+        if (present(std[i].base))
+            return i;
+    return -1;
+}
+
+void com_init(void)
+{
+    if (state != UNSET)
+        return;
+    state = NONE;
+    int i = choose(vmm_getenv("W98RW_COM"));
+    if (i < 0 || !present(std[i].base)) {
+        if (i >= 0)
+            kprintf("com: no UART at %x\n", std[i].base);
+        return;
+    }
+    base = std[i].base;
+    irq = std[i].irq;
+    num = (u8)(i + 1);
+    baud = num_of(vmm_getenv("W98RW_COMBAUD"), 115200);
+    if (!baud || baud > 115200 || 115200 % baud)
+        baud = 115200;
+    const char *f = vmm_getenv("W98RW_COMFLOW");
+    flow = setting_is_off(f) ? FLOW_OFF : f && (f[0] | 0x20) == 'o' && (f[1] | 0x20) == 'n' ? FLOW_ON : FLOW_AUTO;
+    log_on = !setting_is_off(vmm_getenv("W98RW_COMLOG"));
+    line_setup();
+    if (!vpicd_line_busy(irq) && !(kdrv_lines() >> irq & 1)) {
+        by_irq = 1;
+        vpicd_kernel_line(irq, 1);
+    }
+    ier_update();
+    hooks(1);
+    state = ON;
+    log_pos = 0;                    /* what the ring still holds of the boot */
+    kprintf("com: COM%u at %x, %u baud, %s, %s, IRQ %u%s%s\n", num, base, baud,
+            fifo ? "16550 FIFO" : "no FIFO",
+            flow == FLOW_ON ? "RTS/CTS" : flow == FLOW_OFF ? "no flow control" : "RTS/CTS once CTS is seen",
+            irq, by_irq ? "" : " taken: polled", log_on ? ", the kernel log goes out of it" : "");
+}
+
+/* ----------------------------------------------- interrupt and timer */
+
+int com_irq(u32 line)
+{
+    if (state != ON || !by_irq || line != irq)
+        return 0;
+    n_irqs++;
+    service();
+    return 1;
+}
+
+/* the kernel log into the transmit buffer, newlines as CR LF */
+static void feed_log(void)
+{
+    char buf[256];
+    while (TXN - tx_n >= 2 * sizeof buf) {
+        u32 n = con_ring_copy(&log_pos, buf, sizeof buf);
+        if (!n)
+            break;
+        for (u32 i = 0; i < n; i++) {
+            if (buf[i] == '\n' && !crlf)
+                tx_put((const u8 *)"\r", 1);
+            crlf = buf[i] == '\r';
+            tx_put((const u8 *)&buf[i], 1);
+        }
+    }
+}
+
+void com_tick(void)
+{
+    if (state != ON || given)
+        return;
+    if (log_on)
+        feed_log();
+    service();
+    if (tx_n)
+        ier_update();
+}
+
+/* panic(): the transmit buffer, the rest of the log and the message, by
+ * polling, with interrupts off. Before com_init the default port is
+ * tried at the default speed. */
+static void poll_out(u8 c)
+{
+    for (u32 i = 0; i < 20000 && !(inb(base + 5) & 0x20); i++)
+        io_wait();                  /* about 20 ms at most: the port may be dead */
+    outb(base + 0, c);
+}
+
+void com_panic(void)
+{
+    if (in_panic || given)
+        return;
+    in_panic = 1;
+    if (state == UNSET) {
+        if (!present(std[0].base))
+            return;
+        base = std[0].base;
+        baud = 115200;
+        line_setup();
+        state = ON;
+        log_on = 1;
+    }
+    if (state != ON)
+        return;
+    outb(base + 1, 0);
+    outb(base + 4, mcr | 0x03);
+    while (tx_n) {
+        poll_out(tx[tx_r]);
+        tx_r = (tx_r + 1) % TXN;
+        tx_n--;
+    }
+    if (!log_on)
+        return;
+    char buf[256];
+    u32 n;
+    while ((n = con_ring_copy(&log_pos, buf, sizeof buf)) != 0)
+        for (u32 i = 0; i < n; i++) {
+            if (buf[i] == '\n' && !crlf)
+                poll_out('\r');
+            crlf = buf[i] == '\r';
+            poll_out((u8)buf[i]);
+        }
+    for (u32 i = 0; i < 20000 && !(inb(base + 5) & 0x40); i++)
+        io_wait();                  /* the last byte out of the shift register */
+}
+
+/* ---------------------------------------------------------- vendor API
+ *
+ *   458h  EAX = 0, EBX = the port's base (0: none or given to a VM),
+ *         ECX = bytes received and not read, EDX = bits: 1 the kernel
+ *         log goes out, 2 CTS is up, 4 by IRQ, 8 FIFO; ESI = baud,
+ *         EDI = room in the transmit buffer
+ *   459h  write: ESI = data, ECX = bytes -> ECX = bytes taken (as much as
+ *         the transmit buffer holds, no wait)
+ *   45Ah  read: ESI = buffer, ECX = room -> ECX = bytes read (no wait)
+ *   45Bh  EBX = 0: the kernel log stops going out, 1: it goes again
+ *         (from where it stopped); EBX = 2: the counters: ECX interrupts,
+ *         EDX line errors, ESI bytes received, EDI bytes sent; EBX = 3:
+ *         ECX = bytes lost because the receive ring was full
+ * Error 21 (not ready): no port. */
+static int umem(uptr p, u32 n, int w) { return mm_user_ok(p, n, w); }
+
+void com_vendor_call(struct regs *r)
+{
+    uptr buf = dpmi_sel_base((u16)r->ds) + r->esi;
+    int up = state == ON && !given;
+    switch (r->eax) {
+    case 0x458:
+        r->ebx = up ? base : 0;
+        r->ecx = up ? rx_n : 0;
+        r->edx = up ? (u32)(log_on ? 1 : 0) | (inb(base + 6) & 0x10 ? 2 : 0) | (by_irq ? 4 : 0) | (fifo ? 8 : 0) : 0;
+        r->esi = up ? baud : 0;
+        r->edi = up ? TXN - tx_n : 0;
+        r->eax = 0;
+        return;
+    case 0x459: {
+        u32 n = r->ecx;
+        if (!umem(buf, n, 0))
+            break;
+        if (!up) {
+            r->ecx = 0;
+            r->eax = 21;
+            return;
+        }
+        if (n > TXN - tx_n)
+            n = TXN - tx_n;
+        tx_put((const u8 *)buf, n);
+        service();
+        ier_update();
+        r->ecx = n;
+        r->eax = 0;
+        return;
+    }
+    case 0x45A: {
+        u32 n = r->ecx;
+        if (!umem(buf, n, 1))
+            break;
+        if (!up) {
+            r->ecx = 0;
+            r->eax = 21;
+            return;
+        }
+        service();
+        u32 k = 0;
+        while (k < n && rx_n) {
+            ((u8 *)buf)[k++] = rx[rx_r];
+            rx_r = (rx_r + 1) % RXN;
+            rx_n--;
+        }
+        if (rx_n < RXN / 2 && !(mcr & 2))
+            outb(base + 4, mcr |= 2);   /* room again: RTS up */
+        r->ecx = k;
+        r->eax = 0;
+        return;
+    }
+    case 0x45B:
+        if (r->ebx == 2) {
+            r->ecx = n_irqs;
+            r->edx = n_errs;
+            r->esi = n_got;
+            r->edi = n_sent;
+        } else if (r->ebx == 3) {
+            r->ecx = n_lost;
+        } else if (r->ebx <= 1) {
+            log_on = (u8)r->ebx;
+        } else
+            break;
+        r->eax = 0;
+        return;
+    }
+    r->eax = 87;
+}

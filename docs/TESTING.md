@@ -153,7 +153,8 @@ computer, or at the DOS prompt `TYPE C:\W98RW.LOG | MORE`, or open it in
 `FM`. The setting "Kernel log file" on the win98rw settings page
 (`LOGFILE`, [SETTINGS.md](SETTINGS.md)) turns it off. The kernel also
 writes its log to QEMU's and 86Box's debug port (`-debugcon`, test
-images only) and to a USB serial adapter ([USB.md](USB.md)); the file
+images only), to a USB serial adapter ([USB.md](USB.md)) and to the
+serial port ([SERIAL.md](SERIAL.md)); the file
 holds the same lines.
 
 **86Box.** Set the machine up from one of our profiles

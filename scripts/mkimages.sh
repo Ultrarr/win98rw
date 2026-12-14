@@ -32,6 +32,7 @@
 #   build/wdmrec.img      the same driver, RECTEST /R recording
 #   build/usb.img         USBTEST with QEMU's USB mouse, keyboard, flash
 #                         drive and serial adapter
+#   build/serial.img      SERTEST and SERDOS on QEMU's COM1 (16550)
 #   build/ifs.img         a file system driver through IFSMgr (with
 #                         ifs-disk.img), the CD-ROM (cd.iso), long names
 #                         for DOS programs
@@ -62,11 +63,11 @@ set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
     SHELL.EXE SHELL.INI CONTROL.EXE FM.EXE REGEDIT.EXE DOSPRMPT.EXE DOSPRMPT.DLL DRVINST.EXE GRPCONV.EXE
     W16THAL.DLL W16DISP.DRV W16RECT.DRV W16SND.DRV W16TEST.EXE W16TEST.DRV W16DLG.DLL W16MID.DRV W16APP.EXE W16RUN.EXE TESTVXD.VXD NTKTEST.VXD IFSTEST.VXD DIOCTEST.VXD
     V86TEST.COM XMSTEST.COM EMSTEST.COM VCPITEST.COM ARBTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM MOUSTEST.COM GFXTEST.COM VXDTEST.COM
-    SBTEST.COM HDTEST.COM IFSDOS.COM CDDOS.COM LFNDOS.COM WINXTEST.COM CLIPTEST.COM START.COM WINXW.EXE
+    SBTEST.COM HDTEST.COM IFSDOS.COM CDDOS.COM LFNDOS.COM WINXTEST.COM CLIPTEST.COM SERDOS.COM START.COM WINXW.EXE
     W32TEST.EXE W32TDLL.DLL W32TDL2.DLL W32PROP.DLL CONTEST.EXE CRTTEST.EXE NLSTEST.EXE DIOCTEST.EXE GUITEST.EXE DRUNTEST.EXE SWAPTEST.EXE BIGIMG.EXE
     REGTEST.EXE APPTEST.EXE COMTEST.EXE COMTDLL.DLL SNDTEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE
     DXTEST.EXE HALTEST.EXE D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE KDRVTEST.EXE ACCTEST.EXE OVLTEST.EXE
-    KSTEST.EXE WDMTEST.EXE USBTEST.EXE IFSW32.EXE CDW32.EXE)
+    KSTEST.EXE WDMTEST.EXE USBTEST.EXE SERTEST.EXE IFSW32.EXE CDW32.EXE)
 for f in "${set_files[@]/#/$b/}" "$b/host/drvinst" "$b/IOSTEST.VXD" "$fd/boot.img"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -265,6 +266,11 @@ disk usb.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN USBTEST /T' 'MD D:\DOSDIR' 'COPY 
     'COPY D:\HELLO.TXT C:\HELLO2.TXT' 'W32RUN USBTEST /T /D' 'DONE'
 fdconfig='FILES=40'
 
+# serial.img: the kernel's serial port (docs/SERIAL.md) on QEMU's COM1:
+# SERTEST (a line out, an echo through the far end, scripts/serpeer.py),
+# then SERDOS drives the port from DOS and SERTEST /G finds it given up
+disk serial.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN SERTEST /T' 'SERDOS /T' 'W32RUN SERTEST /T /G' 'DONE'
+
 # build/cd.iso: the disc in the CD-ROM drive of the ifs run, read by the
 # kernel's ATAPI driver and ISO 9660 file system (kernel/isofs.c) from DOS
 # (CDDOS) and Win32 (CDW32): Joliet names, a Cyrillic directory, a file of
@@ -337,7 +343,7 @@ printf '@ECHO OFF\r\nW98RW\r\nW32RUN SHELL\r\n' > "$t/AUTOEXEC.BAT"
 mkdisk_from "$b/bench.img" "$t" W98RW-HD
 
 # the sizes, and the geometry 86Box asks for (16 heads, 63 sectors)
-for f in test interactive input sound rec native video ati wdm wdmsnd wdmrec usb ifs bench; do
+for f in test interactive input sound rec native video ati wdm wdmsnd wdmrec usb serial ifs bench; do
     n=$(stat -c %s "$b/$f.img")
     echo "$f.img: $(( n >> 20 )) MiB, $(( n / 516096 )) cylinders x 16 x 63"
 done
