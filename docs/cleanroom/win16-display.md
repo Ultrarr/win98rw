@@ -1352,6 +1352,10 @@ display HAL active.
 
 ### BASE driver settings
 
+See [ATI BASE on Rage Pro PCI](ati-base.md) for the two submission
+paths, the paired Windows 98 SE controls and the remaining Win16 and
+memory manager work.
+
 ATIi9xae.inf sets the binary value eBMMode to 01 under
 `INFO\INFO\3DHAL` in the device key. On a new Rage Pro PCI
 installation the Win16 registry trace showed a read from the class

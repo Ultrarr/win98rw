@@ -1,0 +1,201 @@
+# ATI BASE on Rage Pro PCI
+
+`eBMMode` selects how the 3D part of this package submits work. With
+`01` the driver tries to let the chip fetch command packets from system
+memory. With `00` the CPU writes the setup registers directly. Both
+paths rendered through the Direct3D HAL on Windows 98 SE. A 2D program
+can encounter this choice while creating its first DirectDraw object.
+
+This is a compatibility specification for an independent implementer
+following [the clean-room rules](../CLEANROOM.md). The goal is to run
+the supplied display driver unchanged. No device-specific implementation
+is needed in win98rw to reproduce the tests.
+
+## Scope and sources
+
+- [BASE Mach64 package](../DRIVERPACK.md#ati-display-drivers),
+  J5.30.1-B02, ATIi9xae.inf, DriverVer 02/28/2002, 4.13.1.2655.
+  The driver behavior section describes a focused disassembly of ATI's
+  own ATI3DRAE.DLL, ATI2DRAE.DRV and ATID32AE.DLL. No Microsoft binary
+  was disassembled. There is no driver code here.
+- ATI, [RAGE PRO and Derivatives Programmer's Guide, section 8.10](https://www.dosdays.co.uk/media/ati/Mach64%20and%20Rage%20Pro/PRG-215R3-00-10.pdf#page=154).
+  The chip can copy bytes between RAM and the frame buffer or consume
+  a queue of register writes from RAM. These are separate operations.
+- [86Box build 11669](../../86box/README.md#ati-display-profiles),
+  [Rage Pro model](https://github.com/86Box/86Box/blob/79b1cbfd718bb085a8b39b1863a716bd2b9a4af5/src/video/vid_ati_mach64_ragepro.c).
+  The Windows 98 SE tests below use the PCI model, 64 MiB of RAM,
+  a 266 MHz Tillamook and a 640×480×8 desktop. The emulator processes
+  GUI transfers synchronously. Counts establish which path ran.
+  They cannot measure CPU/GPU overlap on a physical card.
+- External observations on Windows 98 SE and win98rw at
+  [488bd3d](https://github.com/Ultrarr/win98rw/commit/488bd3dec2ff96eefeac7a9cd677231ad453c180).
+  The independent [Win16 return-value test](win16-thunks.md#76-generic-thunk-return-values)
+  only calls KERNEL exports.
+
+The same five installed files were checked on the two guests. SHA-256
+identifies the package if different driver revisions give other results.
+
+| File | SHA-256 |
+| --- | --- |
+| ATI2DRAE.DRV | `14406EACD5314C4DA8893522134D6608B2625C6E8D128DB20F713259D9225347` |
+| ATI2VXAE.VXD | `D000A46146EC946664277AD4711F16F6151D0D3BBA4EE3AC07CBFB1B36E1D5FD` |
+| ATI2I9AE.DLL | `8442E6579C28B756EAFC1C4363C16FF25D4E44186850555EC117B8F02FE56DCD` |
+| ATID32AE.DLL | `AFF9C5479E02392A167B915B2588675826B078ABDE53F9724F3CF740C1F6FB30` |
+| ATI3DRAE.DLL | `6F3ED054CE21CE4FEB980882778E4AB3AD6D2A987183B14D8E7884803F979D1D` |
+
+## Driver behavior
+
+1. ATIi9xae.inf installs the one-byte binary setting `eBMMode=01` in
+   the device's `INFO\INFO\3DHAL` key. The string `BMDefault="0"` at
+   the driver root is a different value. In this sample ATI3DRAE.DLL
+   reads the per-adapter setting during DirectDraw initialization,
+   before any application request to create a 3D device.
+2. A missing or zero value skips bus master setup. A nonzero value
+   permits an attempt. The driver clears the bus master disable bit
+   in BUS_CNTL and checks whether it can use that path. The driver
+   writes `OpMode` during setup and again when it selects a submission
+   path. Zero selects the command queue and one selects direct writes.
+   A preliminary zero alone does not prove initialization succeeded.
+3. The queue path asks for 1,024 pages of 4 KiB each. The 4 MiB is
+   system-side command storage. A separate table has one 16-byte
+   descriptor per page, aimed at the chip's command register (BM_ADDR).
+   The initial size is not an increase in reported video memory.
+4. The driver tries the graphics address remapping table (GART) path.
+   With the settings key open for writing, it records `GARTAddress`,
+   calls the display driver's address translation helper even for a
+   zero address, then records `GARTPhysAddress`. It reaches the normal
+   system memory fallback **after** this query. The PCI control below
+   succeeds with both addresses zero.
+5. Without a usable GART allocation, the driver requests shared
+   writable memory, asks its helper to lock it and obtains translations
+   for individual pages when setting up the descriptors. Failure
+   returned by the allocator or the lock helper can lead to direct
+   submission. A fault in the earlier translation prevents that choice.
+   Making just the first zero query succeed would leave the real buffer
+   queries untested.
+
+## Windows 98 SE controls
+
+Use a fresh copy of the [installed SE guest](../TESTING.md#windows-98-se-control-on-rage-pro-pci)
+per run. On the test disk the active adapter used
+`HKLM\Software\ATI Technologies\Driver\0004\3DHAL`. Verify the index
+first. Leave the default alone for one run. On the other copy, set
+only the one-byte `eBMMode` there to 00 after the display has started
+and before loading DDRAW.DLL. On win98rw the display copies settings
+from the class key at startup. Use the
+[separate win98rw procedure](../TESTING.md#ati-base-with-ebmmode-off).
+
+Read the values before and after DirectDrawCreate and after Release
+and FreeLibrary. OpMode and both GART values were initially absent.
+The results after creation persisted after release. An absent value
+means RegQueryValueExA returned ERROR_FILE_NOT_FOUND.
+
+| Observation on Windows 98 SE | 01 | 00 |
+| --- | --- | --- |
+| DirectDrawCreate and GetCaps | DD_OK | DD_OK |
+| OpMode, REG_BINARY | 00 | 01 |
+| GARTAddress, REG_DWORD | 0 | absent |
+| GARTPhysAddress, REG_DWORD | 0 | absent |
+| HAL dwCaps / dwCaps2 | 944AFCC1h / 0048B87Ch | 944AFCC1h / 0048B87Ch |
+| HAL ddsCaps.dwCaps | 48621AD2h | 48621AD2h |
+| HAL free and total bytes at 8 bpp | 3,862,528 each | 3,862,528 each |
+
+### Transfers seen by the emulator
+
+The same probe executable ran in each pair. A diagnostic build counted
+descriptor fetches, their byte counts and the transfer destination in
+the Rage Pro model. A separate MMIO trace counted CPU writes to the
+triangle setup range and BM_GUI_TABLE_CMD. The model did one 256-byte
+transfer to video RAM in **every** boot, including the 00 controls.
+It matches the startup check described by the model. The following
+table excludes that common transfer and counts a descriptor once,
+even when both fetch and execution were logged.
+
+| Test on SE, 32 iterations each | 01 | 00 |
+| --- | --- | --- |
+| DirectDraw Blt, 320×200×8 | 0 extra descriptors | 0 extra descriptors |
+| DirectDraw Blt, 640×480×16 | 0 extra descriptors | 0 extra descriptors |
+| Direct3D 2 HAL, 320×200 target at 16 bpp | 32 GUI register packets | 0 extra descriptors |
+| CPU writes to triangle setup registers in the 3D run | 0 | 736 |
+| CPU writes to BM_GUI_TABLE_CMD in the 3D run | 32 | 0 |
+
+- **DirectDraw**. Use normal cooperative level at 8 bpp. For 16 bpp use
+  exclusive fullscreen and set 640×480×16. Create three offscreen
+  surfaces of the indicated size, one in system memory and two in
+  video memory. Fill the first with the low byte of the sum of byte
+  column, row and iteration number. Blt the whole surface to the
+  first video surface and then to the second with DDBLT_WAIT. Lock
+  the second video surface and check all active bytes using its
+  pitch. Both pairs passed 32 iterations. At 16 bpp each source row
+  had 1,280 bytes. The 32 uploads totalled 18.75 MiB. This test does
+  not establish the path used by a game writing to its primary.
+- **Direct3D**. Set 640×480×16 in exclusive mode. Request
+  IID_IDirect3DHALDevice from IDirect3D2 with an offscreen video
+  surface carrying DDSCAPS_3DDEVICE. Disable culling, depth testing
+  and dithering. Draw one transformed, lit, untextured triangle per
+  scene at (12,12), (112,12), (12,112), alternating black and white.
+  Lock after each EndScene and check the low 15 bits at (24,24).
+  Both paths passed all 32 samples. With 01 the first command packet
+  was 260 bytes and the other 31 were 236 bytes each, 7,576 bytes in
+  total. With 00 the CPU wrote the setup registers 23 times per
+  triangle. This exercise did not measure texture uploads or FPS.
+
+## Where win98rw stops
+
+The [initialization trace](win16-display.md#base-driver-settings)
+puts the failure between the GART writes. The 01 run gets
+`GARTAddress=0`. The translation helper in ATI2DRAE.DRV receives
+zero and tries to read the first entry of the directory reported by
+[VDD 83h, ECX = 4](vdd.md#the-display-directory-query). That read
+faults. The same VDD reply occurs with 00, which skips this use of it.
+The directory address depends on the guest build.
+
+A second dependency is the Win16 driver's lookup of QT_Thunk in
+KERNEL32.DLL. The driver uses the entire EAX returned by KERNEL.513
+and KERNEL.515. In the win98rw trace 513 logged a successful load
+of KERNEL32 at BFF70000h but 515 and 514 did not follow. A caller
+starting with zero in the high word of EAX would see zero if only AX
+were updated. In a separate diagnostic run with a blank substitute
+directory, the next failure was consistent with an unresolved thunk
+during a request for the page table. The register mismatch is
+independently reproducible. Its effect on this second failure still
+needs a controlled retest.
+
+### Escape controls
+
+Use ExtEscape on a DISPLAY DC, code 7306h. The input is six DWORDs
+giving 24, request, input bytes, input pointer, output bytes and
+output pointer. Use no separate ExtEscape output buffer. Run this
+before DirectDrawCreate on the 8 bpp desktop.
+
+| Request | Nested buffers | Result on both SE and win98rw after #348 |
+| --- | --- | --- |
+| 10007h | Input size 4 with null pointer, output one zero DWORD | 1, output still zero |
+| 70200h | Both sizes and pointers zero | 1 |
+| 70201h | Input 28 bytes holding 28, 0, 0, 0, 1024, 0, 2. Output 12 bytes holding 12, 0 and a pointer to a zero DWORD | −1, output and pointed-to DWORD unchanged |
+
+10007h can report success without proving that the thunk was resolved.
+Keep 70201h separate from [70100h](win16-display.md#display-version-query).
+Forcing a success result on 70201h would disagree with the PCI control.
+
+## Handoff to the implementer
+
+1. Check the [generic Win16 return contract](win16-thunks.md#76-generic-thunk-return-values)
+   first. Compare both registers on success and failure. Then trace
+   KERNEL.513, 515 and 514 during 10007h and check that the lookup
+   resolves QT_Thunk. Keep this change independent of video hardware.
+2. Keep the live guest page directory private. Establish what the
+   display client sees for the zero input, locked buffer pages and
+   release. Check that translations stop being usable after release.
+   Our choice is to investigate a limited representation for the
+   driver's own buffers. The controls establish required outcomes,
+   leaving the memory manager design open.
+3. Retry stock 01 on PCI. Require successful creation, both GART
+   values, final OpMode, matching GetCaps, release and a second
+   creation. Repeat the [2D controls](../TESTING.md#ati-base-with-ebmmode-off)
+   with and without the override and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
+   with DDHAL enabled. Confirm AGP separately. The PCI result does
+   not prescribe the GART addresses on an AGP system.
+4. Treat the triangle counts as a Windows 98 SE reference for later
+   3D work. The current milestone is DirectDraw compatibility with
+   the unmodified package. No speedup follows from the setting alone.

@@ -396,7 +396,8 @@ returning carry with both addresses cleared from VDD led to a
 later fault. A separate, read-only blank page also failed. None
 of these experiments established a working interface. The active
 page directory stays private. The [version query](win16-display.md#display-version-query)
-is an independent control.
+is an independent control. The [ATI BASE translation sequence](ati-base.md#driver-behavior)
+explains why the first query occurs even when GARTAddress is zero.
 
 ## 6. VFLATD
 
