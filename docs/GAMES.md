@@ -27,7 +27,7 @@ setup program where it has one.
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, the game | #197 | |
 | Worms Armageddon 3.6 | menus, a quick match | #197, #206 | |
-| Jazz Jackrabbit 2 | the game in QEMU, [menus on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) | keep activation after the splash closes on 86Box | real-mode exit 127 on the PCI profile after selecting the game mode |
+| Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 and W98RW_DDHAL=0 or with VBE | keep activation after the splash closes on 86Box | with ATIR3 and W98RW_DDHAL=1 the game fails after selecting Single Player |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
 | Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, the map, level 1 | #211 | the setup makes no program group |
@@ -44,11 +44,12 @@ setup program where it has one.
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 
-Two copies of the Soltek 56A5 profile in 86Box build 11669 used a
-Mobile Pentium MMX 266, 64 MiB RAM, the Windows 98 SE ATIR3 driver,
-640×480×8 and no sound card. The game files, controller and ATIR3
-files matched by SHA-256. On win98rw the desktop used the Win16
-driver with W98RW_W16PTR=16, W98RW_DDHAL=1 and W98RW_DDRAW_WC=0.
+Fresh copies of the Soltek 56A5 profile in 86Box build 11669 used a
+Mobile Pentium MMX 266, 64 MiB RAM, 640×480×8 and no sound card.
+The 129 game files (version 1.23), controller and ATIR3 files matched
+by SHA-256. On win98rw we set W98RW_PCSPK=0, W98RW_W16PTR=16 and
+W98RW_DDRAW_WC=0. For the first run we used the Windows 98 SE ATIR3
+driver with W98RW_DDHAL=1.
 
 A startup program launched Jazz2.exe. On win98rw the DDWndClass
 window was visible but the taskbar had the foreground in all 16
@@ -61,9 +62,22 @@ as hiding the window already did. The foreground lock itself is unchanged.
 The controller sampled the screen and sent keys only while the game
 had the foreground. With the fix, Escape skipped the intro and Enter
 reached the main menu and the Single Player / Party Mode screen.
-On two fresh copies the next Enter was followed by a DPMI client
-exit from real mode with code 127. Windows 98 SE reached Dungeon
-Dilemma on the same route. The cause of the exit is still open.
+We then selected Single Player and continued with the defaults.
+
+| System and display path | Result |
+| --- | --- |
+| Windows 98 SE, ATIR3 | Dungeon Dilemma in the last four samples |
+| win98rw, ATIR3, W98RW_DDHAL=1 | On two boots the DPMI client exited from real mode with code 127 after Single Player. With W98RW /T the game reported an access violation at the same step. |
+| win98rw, ATIR3, W98RW_DDHAL=0 | Dungeon Dilemma with and without /T |
+| win98rw, VBE, W98RW_DDHAL=0 | Dungeon Dilemma with /T |
+
+For now, set `W98RW_DDHAL=0` before starting the shell to play this
+level with the ATIR3 desktop. Both ATIR3 runs with that setting and
+the VBE run logged `Loading level 'Dungeon Dilemma' (CASTLE1.j2l)`
+and `***gameloop started***` in JAZZ2.LOG. The sound output warnings
+appeared on both working and failing runs. These checks cover the
+start of the first level. The link between the game error and the
+real-mode exit remains open.
 
 ## DOS programs
 
