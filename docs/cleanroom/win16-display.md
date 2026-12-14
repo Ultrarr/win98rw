@@ -1371,8 +1371,8 @@ In separate PCI traces of HALTEST /M, the 01 case wrote OpMode
 00, queried eBMMode again and wrote GARTAddress before the fault.
 The 00 case wrote OpMode 01 and activated ATID32AE.DLL. Both
 received C024B000h from VDD 83h with ECX = 4. The mini-VDD called
-_MapPhysToLinear for four bytes at 24B000h. The purpose of that
-mapping remains open.
+_MapPhysToLinear for four bytes at 24B000h. This matched the
+[guest page directory](vdd.md#the-display-directory-query).
 
 On Windows 98 SE the active adapter used index 0004. Under
 `Software\ATI Technologies\Driver\0004\3DHAL`, eBMMode remained
@@ -1388,6 +1388,36 @@ A diagnostic DDRAW.DLL logged the first call to the driver's
 Lock at B89327D0h and a fault at B89327E2h in both PCI tests.
 The primary after a mode change and an offscreen surface at the
 desktop depth reproduced the failure separately.
+
+### Display version query
+
+On the full BASE Rage Pro PCI installation at 640×480×8, before
+DirectDrawCreate, a Win32 test opened a DISPLAY DC. It issued two
+ExtEscape calls with code 7306h, six input DWORDs and no separate
+output buffer. The calls used the arguments observed during
+DriverInit. The first input was 24, 70200h and four zeros. The
+second was 24, 70100h, 24, an input pointer, 8 and an output
+pointer. The pointed-to input held 0, 0, 0, 1024, 0, 2. Both output
+DWORDs started and ended at zero.
+
+| Guest | 70200h | 70100h |
+| --- | ---: | ---: |
+| Windows 98 SE | 1 | −1 |
+| win98rw before the alignment fix | 0 | −1 |
+| win98rw with only VERSION.DLL replaced | 1 | −1 |
+
+For 70200h the Win16 driver looked up VER ordinals 6, 7 and 11.
+It requested 52 bytes of ddraw.dll version data at an address
+two bytes past a DWORD boundary and queried the root. In this PE
+resource the fixed data starts at offset 40. Rounding the absolute
+address put it at 38. The high DWORD of the file version came
+back as 00090001h. With [relative alignment](win16-thunks.md)
+it is 00040009h, matching DirectX 4.09. Only the first 12 bytes of
+the fixed data fit in this short request. [APPTEST](../TESTING.md)
+checks the complete resource in a shifted buffer.
+
+With the corrected version query, DISPCHK /D from 8 bpp still
+stopped on the directory read with the default eBMMode.
 
 ### DirectDraw driver context
 

@@ -584,10 +584,13 @@ Next display work on emulators, in order:
    Preserving the [driver context](cleanroom/win16-display.md#directdraw-driver-context)
    fixed the first Lock with the override. Rage Pro PCI and AGP
    pass /V at 16 bpp and /M from both depths. PCI also passes /T.
-   Without the override all four cards stop on the C024B000h
-   read in DISPCHK /D at 8 bpp. Identify the four-byte mapping
-   requested through VDD 83h with ECX = 4. Repeat the full BASE
-   checks with the default settings, including Jazz 2 on PCI.
+   The [version query](cleanroom/win16-display.md#display-version-query)
+   now matches Windows 98 SE on PCI. Without the override all
+   four cards stopped on the C024B000h read in DISPCHK /D at
+   8 bpp. On PCI the [VDD 83h reply](cleanroom/vdd.md#the-display-directory-query)
+   matches the guest page directory. Keep it private. Determine
+   what the display client needs from this query before repeating
+   the full BASE checks with the defaults, including Jazz 2 on PCI.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

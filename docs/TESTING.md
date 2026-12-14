@@ -587,6 +587,14 @@ same APIs without the programs. A call to a function we do not have
 fails and leaves a line in the log, or ends the program with a box
 ([API gaps](#api-gaps)); send the line.
 
+`APPTEST` check 43 reads its own version resource twice, once at the
+start of an allocation and once two bytes into it. The second read
+checks the fixed version 1.2.3.4, the product name APPTEST through
+both VerQueryValueA and VerQueryValueW, and the language and code
+page through VerQueryValueW. This reproduces the alignment of the
+[BASE version query](cleanroom/win16-display.md#display-version-query)
+without a display driver.
+
 ## GTA (Windows version)
 
 The Windows version of Grand Theft Auto (the 1997 game as re-released

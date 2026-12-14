@@ -817,7 +817,7 @@ static void others(void)
     GetModuleFileNameA(NULL, me, sizeof me);
     DWORD hnd = 1, n = GetFileVersionInfoSizeA(me, &hnd);
     CHECK(43, n > sizeof(VS_FIXEDFILEINFO) && hnd == 0, "GetFileVersionInfoSizeA", n);
-    void *vi = malloc(n);
+    BYTE *vi = malloc(n + 2);
     CHECK(43, GetFileVersionInfoA(me, 0, n, vi), "GetFileVersionInfoA", 0);
     VS_FIXEDFILEINFO *ff;
     UINT len;
@@ -831,6 +831,19 @@ static void others(void)
     WORD *tr;
     CHECK(43, VerQueryValueA(vi, "\\VarFileInfo\\Translation", (void **)&tr, &len) && len == 4 && tr[0] == 0x409 &&
           tr[1] == 1252, "VerQueryValueA translation", len);
+    /* The same resource in a WORD-aligned Win16 caller's buffer. */
+    BYTE *wordbuf = vi + 2;
+    CHECK(43, GetFileVersionInfoA(me, 0, n, wordbuf), "word-aligned version", 0);
+    CHECK(43, VerQueryValueA(wordbuf, "\\", (void **)&ff, &len) && len == sizeof *ff &&
+              ff->dwSignature == 0xFEEF04BD && ff->dwFileVersionMS == MAKELONG(2, 1) &&
+              ff->dwFileVersionLS == MAKELONG(4, 3), "word-aligned version root", len);
+    CHECK(43, VerQueryValueA(wordbuf, "\\StringFileInfo\\040904E4\\ProductName", (void **)&s, &len) &&
+              !strcmp(s, "APPTEST"), "word-aligned version string", len);
+    WCHAR *product;
+    CHECK(43, VerQueryValueW(wordbuf, L"\\StringFileInfo\\040904E4\\ProductName", (void **)&product, &len) &&
+              !memcmp(product, L"APPTEST", sizeof L"APPTEST"), "word-aligned version string W", len);
+    CHECK(43, VerQueryValueW(wordbuf, L"\\VarFileInfo\\Translation", (void **)&tr, &len) &&
+              len == 4 && tr[0] == 0x409 && tr[1] == 1252, "word-aligned translation W", len);
     free(vi);
     CHECK(43, GetFileVersionInfoSizeA("C:\\NOFILE.DLL", &hnd) == 0, "no file, no version", 0);
     /* a bare name is looked for as LoadLibrary would: the program's directory first */

@@ -381,6 +381,23 @@ mapping until the client releases it or exits. The value of ECX
 is specific to the mini-VDD. Other address pairs, including the
 second reply above, pass through unchanged.
 
+### The display directory query
+
+On Rage Pro PCI with the full BASE package, VDD 83h with ECX = 4
+and EDX = 0 prompted the mini-VDD to call _MapPhysToLinear for four
+bytes. A diagnostic build compared the returned ESI and EDI with
+the guest page directory's linear and physical addresses in the
+memory manager. Both matched. The pair changed when the kernel
+layout changed. This is a different request from the LDT query.
+
+With the default eBMMode, DirectDrawCreate stopped on the first
+read at the returned address. Declining the mapping in the VMM or
+returning carry with both addresses cleared from VDD led to a
+later fault. A separate, read-only blank page also failed. None
+of these experiments established a working interface. The active
+page directory stays private. The [version query](win16-display.md#display-version-query)
+is an independent control.
+
 ## 6. VFLATD
 
 `VFLATD.VXD` makes a banked frame buffer look linear: a range of linear
