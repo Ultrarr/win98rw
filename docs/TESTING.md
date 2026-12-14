@@ -1428,6 +1428,40 @@ With the former GDI32 both W16TEST /D checks failed and DISPCHK
 reported a fallback. The updated GDI32 passed both checks and the
 8 → 16 → 8 bpp test.
 
+#### ATI BASE with eBMMode off
+
+This is an optional control for the full BASE driver on a fresh
+win98rw guest disk. Keep ATI3DRAE.DLL in the system directory.
+Check that Display\0000 belongs to the BASE adapter and that
+its INFO\INFO\3DHAL key contains a one-byte binary eBMMode of 01.
+Copy [ATIBASE.REG](../tests/registry/ATIBASE.REG) to C:\OPTIONS.REG
+on that copy only. Do not import it on the host or the Windows 98
+reference disk. Use a new copy of the installed disk for each test.
+
+Use the [primary display settings](#ati-base-primary-display) above.
+Leave W98RW_DISPLAY unset until after REGEDIT. For the 8 bpp start
+the end of AUTOEXEC.BAT is
+
+    SET W98RW_VIDEO=640x480x8
+    C:\WINDOWS\W98RW /T C:\WINDOWS\SYSTEM\ATI2VXAE.VXD
+    C:\WINDOWS\W32RUN C:\WINDOWS\REGEDIT.EXE /S C:\OPTIONS.REG
+    SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATI2DRAE.DRV
+    C:\WINDOWS\W32RUN C:\DISPCHK.EXE /D
+
+For 16 bpp use 640x480x16 and append /8 to /D. Check for
+`display HAL 1`, both depth changes, matching colours and SRCCOPY,
+DirectDraw release and PASS. Both starting depths passed on Rage
+Pro PCI and AGP, LT Pro AGP and XL PCI. For the negative control
+change only hex:00 to hex:01 on another fresh copy. At 8 bpp on
+Rage Pro PCI this reproduced the
+[DirectDrawCreate fault](cleanroom/win16-display.md#base-driver-settings).
+
+Run [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) at 8 bpp
+on PCI using the same import before starting the shell. For a
+separate video memory check, replace DISPCHK with C:\TESTS\HALTEST /V
+at 16 bpp or C:\TESTS\HALTEST /M at 8 bpp. These still fail.
+Discard the copy to restore the initial settings.
+
 #### ATI BASE 2D control
 
 Keep the complete BASE installation. On a separate copy of that

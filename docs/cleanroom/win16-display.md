@@ -1350,6 +1350,45 @@ The same test with the Windows 98 SE ATIR3 package on win98rw
 passed both mode changes, pixel readback and release with the
 display HAL active.
 
+### BASE driver settings
+
+ATIi9xae.inf sets the binary value eBMMode to 01 under
+`INFO\INFO\3DHAL` in the device key. On a new Rage Pro PCI
+installation the Win16 registry trace showed a read from the class
+settings and a write of the same value name before the Win32
+queries. Setting only `Software\ATI Technologies\Driver\0000\3DHAL`
+to 00 on that disk still gave the read fault at C024B000h.
+
+Two fresh copies ran DISPCHK /D at 640×480×8 with the same
+REGEDIT command before the display started. With eBMMode = 01 in
+the class key, DirectDrawCreate faulted at the same address.
+With [00 in that key](../TESTING.md#ati-base-with-ebmmode-off),
+DirectDrawCreate succeeded. Both desktop depths passed DISPCHK
+in both directions on Rage Pro PCI and AGP, LT Pro AGP and XL PCI
+with the full package.
+
+In separate PCI traces of HALTEST /M, the 01 case wrote OpMode
+00, queried eBMMode again and wrote GARTAddress before the fault.
+The 00 case wrote OpMode 01 and activated ATID32AE.DLL. Both
+received C024B000h from VDD 83h with ECX = 4. The mini-VDD called
+_MapPhysToLinear for four bytes at 24B000h. The purpose of that
+mapping remains open.
+
+On Windows 98 SE the active adapter used index 0004. Under
+`Software\ATI Technologies\Driver\0004\3DHAL`, eBMMode remained
+01 before and after a successful DirectDrawCreate. OpMode was
+absent before the call and 00 afterwards. GetCaps reported
+3,862,528 bytes free, equal to the 3772 KiB on win98rw with the
+override. The override is a test setting only.
+
+With eBMMode = 00, HALTEST /M from 8 bpp selected the intermediate
+16 bpp VBE mode on both buses but did not pass. HALTEST /V at
+16 bpp on PCI reported 3,555,328 bytes free before failing.
+A diagnostic DDRAW.DLL logged the first call to the driver's
+Lock at B89327D0h and a fault at B89327E2h in both PCI tests.
+The primary after a mode change and an offscreen surface at the
+desktop depth thus reproduce the failure separately.
+
 ### ReEnable after DriverInit
 
 On Rage Pro PCI with the [BASE 2D control](../TESTING.md#ati-base-2d-control)
