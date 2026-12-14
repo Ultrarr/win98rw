@@ -270,6 +270,19 @@ Separate diagnostic boots offering the node to ATIR3.VXD on Rage Pro
 and ATI2VXAG.VXD on QEMU RV100 stopped in ring 0 at vector 2Eh with
 EAX = 800000ECh. The service contract is unknown.
 
+### First BASE registration query
+
+On the Rage Pro PCI profile at 640×480×8, a trace of the call from
+ATI2DRAE.DRV to 83h showed EBX = 1, ECX = 475C0000h and the display
+node in EDX. ESI and EDI already held E0000000h and 00400000h on entry.
+Passing zero in both gave a zero selector on win98rw.
+
+A separate Win16 program obtained the node from 85h and made just this
+first call with the observed inputs. On Windows 98 SE and win98rw
+with display PnP, carry was clear and LSL on the returned DX succeeded
+with limit 00800FFFh. The selector numbers differed. The limit alone
+does not describe the physical mapping.
+
 ## 6. VFLATD
 
 `VFLATD.VXD` makes a banked frame buffer look linear: a range of linear

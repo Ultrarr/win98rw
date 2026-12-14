@@ -120,8 +120,9 @@ saved registers; its BP frame is the anchor:
 | +2 | near return address into the driver |
 | +4 | the first argument (a DEVNODE dword for 3Fh) |
 
-Our choice: arguments are read from SS:BP+4 on. The result (a CR_ code)
-goes back in AX, CF clear. Function 0 answers 0400h (version 4.00).
+We read arguments from SS:BP+4 on. The result (a CR_ code) goes back
+in AX. For 07h and 3Dh, set carry on CR_BUFFER_SMALL as observed below.
+Our choice is to clear it otherwise. Function 0 answers 0400h (version 4.00).
 
 Functions served (others answer CR_FAILURE and are logged once): 02h-0Ah
 (locate, parent/child/sibling, id size and id, depth, private dwords),
@@ -133,6 +134,35 @@ name, read and write registry values), 44h (bus information).
 through function 3Fh during `Enable(InquireInfo)`: `ChipType`,
 `Revision`, `DACType` (strings), `VideoMemory` (dword, 800000h on
 86Box's 8 MB Rage Pro), `MMIO`, `Linear`, `HWCursor` (binary, one byte).
+
+### Device IDs and registry key lengths
+
+On 86Box build 11669 with the Rage Pro PCI and BASE, a Win16 program on
+Windows 98 SE took the display node from VDD 85h. It asked CONFIGMG for
+the device ID (06h/07h) and key paths (3Ch/3Dh). The size excludes the
+terminating zero. See also the [published CONFIGMG service descriptions](https://patentimages.storage.googleapis.com/1d/d5/01/7ac9be47ac0546/US5748980.pdf#page=66).
+
+| Request | Size in bytes |
+|---|---:|
+| PCI device ID | 66 |
+| Hardware key, without and with subkey DEFAULT | 71, 79 |
+| Software key, without and with subkey DEFAULT | 52, 60 |
+| Software key with a 120-character subkey | 173 |
+
+For each string of size N the test filled the output with A5h and
+requested 260, 0, 1, N−1, N and N+1 bytes. With fewer than N bytes,
+the service filled the entire requested prefix and returned 1Ah
+(CR_BUFFER_SMALL) with carry set. Exactly N bytes gave the full string
+without a terminator, AX zero and carry clear. A larger buffer gave
+the same success result with a single trailing zero. The bytes after
+the result were untouched. These rules also apply to our VxD entries.
+The separate VMM _GetRegistryPath still counts the terminator.
+
+After accounting for the display class instance (`Display\0004` on
+Windows 98 SE, `DISPLAY\0000` on win98rw), the 36 replies matched.
+BASE used buffers of 256 bytes in the mini-VDD and 260 in the Win16
+driver for the software path with no subkey. Both already fit.
+InquireInfo still returned zero after the change.
 
 ## 3. Disabled devices
 
