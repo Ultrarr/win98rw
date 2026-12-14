@@ -754,6 +754,7 @@ static void cleanup(void)
         input_client_gone();
         vm_owner_gone();            /* before its frame buffer mapping goes */
         vflat_reset();
+        dpmi_video_reset();
     }
     as_switch(0);
     H->as_tab[0].i21_sel = 0;
@@ -1073,6 +1074,8 @@ static void mem_free(int b)
      * tables serve the next one */
     u32 end = H->blocks[b].lin + (H->blocks[b].npages + 1) * 4096;
     if (H->blocks[b].as == AS_SHARED) {
+        if (dpmi_video_client())
+            dpmi_video_forget(H->blocks[b].lin, H->blocks[b].npages);
         if (!DOSHOST && H->blocks[b].lin == video_ldt)
             video_ldt = 0;
         if (H->shared_next == end && H->blocks[b].lin >= SHARED_DYN_BASE)
@@ -1965,9 +1968,11 @@ static void as_vendor_call(struct regs *r)
     case 0x305: {
         u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
-        if (!(r->edx & 1))
+        if (!(r->edx & 1)) {
+            if (lin >= SHARED_DYN_BASE && dpmi_video_client())
+                dpmi_video_forget(lin, n);
             mm_decommit(lin, n);
-        else if (!mm_commit(lin, n, KERNEL_SPARE) &&
+        } else if (!mm_commit(lin, n, KERNEL_SPARE) &&
                  (!swap_prepare_for(n + KERNEL_SPARE) || !mm_commit(lin, n, KERNEL_SPARE))) {
             r->eax = 8;
             return;
@@ -3820,6 +3825,13 @@ void dpmi_init(void)
 {
     if (!host_reset(&host0))
         panic("dpmi: no memory for the host's tables");
+    if (boot.testmode) {
+        u32 lin;
+        int h = mem_alloc_at(3 * 4096, SHARED_DYN_BASE + 0x400000 - 4096, 1, &lin);
+        if (!h || !dpmi_video_selftest(lin))
+            panic("dpmi: display page selftest failed");
+        mem_free(h - 1);
+    }
     u32 f = frame_must();
     u8 *p = P2V(f);
     for (u32 v = 0; v < 256; v++) {     /* default PM vectors: INT 30h -> #GP */

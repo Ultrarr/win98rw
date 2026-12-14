@@ -574,8 +574,7 @@ Next display work on emulators, in order:
    round trip on the full installation only.
    [Shared writable sections](cleanroom/win16-display.md#dlls-with-shared-writable-sections)
    now let the full PCI installation get past the auxiliary DLL's
-   detach fault. DISPCHK /D stops on a read of C024B000h during
-   DirectDrawCreate. With [eBMMode off](TESTING.md#ati-base-with-ebmmode-off)
+   detach fault. With [eBMMode off](TESTING.md#ati-base-with-ebmmode-off)
    the complete driver passes DISPCHK /D from both depths on Rage
    Pro PCI and AGP, LT Pro AGP and XL PCI.
    [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
@@ -585,17 +584,19 @@ Next display work on emulators, in order:
    fixed the first Lock with the override. Rage Pro PCI and AGP
    pass /V at 16 bpp and /M from both depths. PCI also passes /T.
    The [version query](cleanroom/win16-display.md#display-version-query)
-   now matches Windows 98 SE on PCI. Without the override all
-   four cards stopped on the C024B000h read in DISPCHK /D at
-   8 bpp. On PCI the [VDD 83h reply](cleanroom/vdd.md#the-display-directory-query)
-   matches the guest page directory. Keep it private. The corrected
+   now matches Windows 98 SE on PCI. The corrected
    [Win16 KERNEL return values](cleanroom/win16-thunks.md#76-generic-thunk-return-values)
-   let the driver resolve QT_Thunk. Using flat ES inside the thunk
-   lets a [diagnostic build](cleanroom/ati-base.md#qt_thunk-with-a-win16-data-selector)
-   reach the buffer lock. Follow the
-   [BASE initialization checks](cleanroom/ati-base.md#handoff-to-the-implementer)
-   for the zero address and locked command buffer pages. Repeat the
-   full BASE checks with the defaults, including Jazz 2 on PCI.
+   and [flat ES in QT_Thunk](cleanroom/ati-base.md#qt_thunk-with-a-win16-data-selector)
+   let the driver reach its buffer lock. A separate read-only
+   [VDD view](cleanroom/vdd.md#the-display-directory-query) provides
+   translations for locked display buffers. With the
+   [installed eBMMode of 01](TESTING.md#ati-base-with-the-default-settings)
+   all four adapters now pass DISPCHK /D from 8 bpp. PCI also passes
+   from 16 bpp, runs /V, /M, /T and reaches the first level of Jazz 2.
+   Two creations and both GART values passed on PCI. Next compare
+   [GetCaps](cleanroom/ati-base.md#locked-display-buffers) with the
+   driver's DDHALINFO, including the surface flags and total heap size.
+   Repeat the full HAL tests on AGP.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

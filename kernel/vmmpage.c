@@ -342,7 +342,24 @@ static u32 c_lin_page_lock(u32 pg, u32 n, u32 flags)
         if (lin >= 0x400000u && lin < KBASE)
             mm_lin2phys(lin);
     }
+    if (vdd_registering()) {
+        if (!dpmi_video_lock(pg, n))
+            return 0;
+        if (vmm_trace)
+            kprintf("vdd: _LinPageLock page %x count %u\n", pg, n);
+    }
     return (flags & PAGEMAPGLOBAL) ? global(pg << 12) : 1;
+}
+
+static u32 c_lin_page_unlock(u32 pg, u32 n, u32 flags)
+{
+    (void)flags;
+    if (vdd_registering()) {
+        dpmi_video_unlock(pg, n);
+        if (vmm_trace)
+            kprintf("vdd: _LinPageUnLock page %x count %u\n", pg, n);
+    }
+    return 1;
 }
 
 static u32 c_one(void) { return 1; }
@@ -487,7 +504,7 @@ void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)
     creg(0x156, c_page_commit_contig);
     creg(0x133, c_page_modify_perm);
     creg(0x63, c_lin_page_lock);
-    creg(0x64, c_one);              /* _LinPageUnLock */
+    creg(0x64, c_lin_page_unlock);
     creg(0x56, c_page_lock);
     creg(0x57, c_one);              /* _PageUnLock */
     creg(0x61, c_copy_page_table);

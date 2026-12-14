@@ -44,6 +44,7 @@ void vxdsys_services(void);
 extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb, vdd_ddb;
 void vdd_services(void);
 void vdd_report(void);
+int vdd_registering(void);
 extern int vmm_trace;
 void vpicd_services(void);
 void vdmad_services(void);

@@ -1385,8 +1385,13 @@ failed growth over the borrowed page, size and release.
 | 6Eh `_SelectorMapFlat` | VM, selector, flags | the selector's base, -1 if invalid |
 | 60h `_ModifyPageBits`, 5Eh `_PhysIntoV86` | (VM pages) | nonzero |
 
-Our choices: every page is locked (nothing is paged), so the lock
-services only answer; reserved space comes from E0000000h-F0000000h
+Pages in the VMM arena stay resident. _LinPageLock brings a program's
+pages into memory and pins them against swap. They remain pinned after
+unlock. During protected-mode display registration the lock and unlock
+also update the [display driver's view](vdd.md#the-display-directory-query)
+of its buffers. The last unlock removes the corresponding translations.
+
+Reserved space comes from E0000000h-F0000000h
 whatever the PR_ value (between the map of physical memory and device
 memory); committed physical pages are cached as the MTRRs decide;
 `PAGEMAPGLOBAL` addresses of the current VM's first 4 MB are its

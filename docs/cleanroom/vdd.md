@@ -393,11 +393,32 @@ layout changed. This is a different request from the LDT query.
 With the default eBMMode, DirectDrawCreate stopped on the first
 read at the returned address. Declining the mapping in the VMM or
 returning carry with both addresses cleared from VDD led to a
-later fault. A separate, read-only blank page also failed. None
-of these experiments established a working interface. The active
-page directory stays private. The [version query](win16-display.md#display-version-query)
+later fault. A separate, read-only blank page also failed.
+The [version query](win16-display.md#display-version-query)
 is an independent control. The [ATI BASE translation sequence](ati-base.md#driver-behavior)
 explains why the first query occurs even when GARTAddress is zero.
+
+Our implementation recognizes a successful protected-mode reply
+containing that exact address pair. It returns a separate read-only
+directory and the physical address of that copy. Each entry initially
+refers to an empty table. When the mini-VDD translates the physical
+address of one of these tables, the client gets its read-only alias.
+The live directory and page tables remain private. No adapter ID or
+vendor subcommand selects this behavior.
+
+Only a successful display registration lock on pages of one ordinary
+shared allocation can supply entries. Each frame must be writable user
+RAM and pinned. The entries carry just the frame address and read-only
+present/user flags. The lock counts remain in the kernel. Overlapping
+locks keep an entry until the last unlock. Decommit or free clears all
+counts for the affected pages. A desktop handoff to DOS leaves these
+frames in place. Table storage lasts until the client exits so a cached
+alias continues to see cleared entries after release.
+
+The W98RW /T startup check crosses a 4 MiB boundary, rejects an
+incomplete lock, verifies the empty and populated tables, checks
+read-only access, overlaps two locks and checks release and frame
+accounting. See the [PCI controls](ati-base.md#locked-display-buffers).
 
 ## 6. VFLATD
 

@@ -189,6 +189,35 @@ dwCaps F44AFEC1h, 3,862,528 free bytes and 4,188,160 total bytes.
 The free count matched SE. The capability flags and total differed
 in both cases, so check them separately from address translation.
 
+### Locked display buffers
+
+The [VDD display view](vdd.md#the-display-directory-query) handles
+the zero query and locked shared pages separately. On Rage Pro PCI,
+a diagnostic kernel checked all 1,024 page addresses against the
+locked buffer. The addresses covered two tables. After unlock no
+buffer entries remained. The empty table received one translation
+request and the two populated tables received 1,025 between them.
+Request count alone does not give the buffer length.
+
+With the regular implementation, full package and eBMMode 01, the
+8 bpp PCI probe got DD_OK on two DirectDrawCreate / GetCaps / Release
+cycles in one process. OpMode was 00 and both GART values were present
+and zero after creation and after release, matching SE. The trace
+contained 1,026 table requests across both cycles. A repeat creation
+can reuse driver state.
+
+| PCI at 8 bpp | win98rw | Windows 98 SE |
+| --- | --- | --- |
+| dwCaps | F44AFEC1h | 944AFCC1h |
+| dwCaps2 | 0048B87Ch | 0048B87Ch |
+| ddsCaps.dwCaps | 1002CB7Ch | 48621AD2h |
+| Free video memory in bytes | 3,862,528 | 3,862,528 |
+| Total video memory in bytes | 4,188,160 | 3,862,528 |
+
+See the [2D results](../TESTING.md#ati-base-with-the-default-settings)
+and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci). None of
+these tests submits a 3D scene.
+
 ### Escape controls
 
 Use ExtEscape on a DISPLAY DC, code 7306h. The input is six DWORDs
@@ -210,18 +239,13 @@ Forcing a success result on 70201h would disagree with the PCI control.
 
 1. Keep the [generic Win16 return checks](win16-thunks.md#76-generic-thunk-return-values)
    and the [QT_Thunk selector control](#qt_thunk-with-a-win16-data-selector).
-2. Keep the live guest page directory private. Establish what the
-   display client sees for the zero input, locked buffer pages and
-   release. Check that translations stop being usable after release.
-   Our choice is to investigate a limited representation for the
-   driver's own buffers. The controls establish required outcomes,
-   leaving the memory manager design open.
-3. Retry stock 01 on PCI. Require successful creation, both GART
-   values, final OpMode, matching GetCaps, release and a second
-   creation. Repeat the [2D controls](../TESTING.md#ati-base-with-ebmmode-off)
-   with and without the override and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
-   with DDHAL enabled. Confirm AGP separately. The PCI result does
-   not prescribe the GART addresses on an AGP system.
+2. Keep the zero query, buffer address and release checks above.
+   A successful DirectDrawCreate alone cannot establish that the
+   driver received the correct addresses.
+3. Compare the driver's DDHALINFO with the public GetCaps fields
+   on the same mode. Preserve the distinction between free and total
+   memory once surfaces exist. Check AGP separately. The PCI result
+   does not prescribe the GART addresses on an AGP system.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with
    the unmodified package. No speedup follows from the setting alone.

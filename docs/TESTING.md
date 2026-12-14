@@ -1462,6 +1462,36 @@ With the former GDI32 both W16TEST /D checks failed and DISPCHK
 reported a fallback. The updated GDI32 passed both checks and the
 8 → 16 → 8 bpp test.
 
+#### ATI BASE with the default settings
+
+Use the full installation and the [primary display settings](#ati-base-primary-display)
+on a fresh disk. Keep the installed binary eBMMode of 01 and
+ATI3DRAE.DLL. Do not import OPTIONS.REG. For 8 bpp use
+
+    SET W98RW_PCSPK=0
+    SET W98RW_VIDEO=640x480x8
+    SET W98RW_DDHAL=1
+    SET W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATI2DRAE.DRV
+    C:\WINDOWS\W98RW /T C:\WINDOWS\SYSTEM\ATI2VXAE.VXD
+    C:\WINDOWS\W32RUN C:\DISPCHK.EXE /D
+
+With [display buffer support](cleanroom/vdd.md#the-display-directory-query)
+on 86Box 11669, Rage Pro PCI and AGP, LT Pro AGP and XL PCI all passed
+from 8 bpp. Check for display HAL 1, both mode changes, the two colours
+and SRCCOPY, DirectDraw released and PASS. PCI also passed from
+640x480x16 with /D /8. In the VMM trace check that _LinPageLock
+and _LinPageUnLock have the same start page and count of 1,024.
+The start page varies. W98RW /T checks the table lifetime at boot.
+
+On Rage Pro PCI, replace DISPCHK with one HALTEST command from the
+next section per boot. At 16 bpp /V passed 24 checks with pitch 512
+and 3,555,328 bytes free. /T passed repeated copies and fills and
+reported driver calls. /M passed the 8 → 16 → 8 and 16 → 8 → 16 round
+trips. The 00 control passed /D from 8 bpp with no display buffer
+lock in its trace. Also check
+[recreation and the GART values](cleanroom/ati-base.md#locked-display-buffers)
+and [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) at 8 bpp.
+
 #### ATI BASE with eBMMode off
 
 The [Windows 98 SE reference](cleanroom/ati-base.md#windows-98-se-controls)
@@ -1491,9 +1521,9 @@ the end of AUTOEXEC.BAT is
 For 16 bpp use 640x480x16 and append /8 to /D. Check for
 `display HAL 1`, both depth changes, matching colours and SRCCOPY,
 DirectDraw release and PASS. Both starting depths passed on Rage
-Pro PCI and AGP, LT Pro AGP and XL PCI. For the negative control
-change only hex:00 to hex:01 on another fresh copy. At 8 bpp on
-Rage Pro PCI this reproduced the
+Pro PCI and AGP, LT Pro AGP and XL PCI. Before display buffer support
+changing only hex:00 to hex:01 on another fresh copy at 8 bpp on
+Rage Pro PCI reproduced the
 [DirectDrawCreate fault](cleanroom/win16-display.md#base-driver-settings).
 
 Run [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) at 8 bpp
@@ -1517,8 +1547,7 @@ boot. Keep the same import and W98RW_DDHAL=1.
 The /M test locks the primary after returning from VBE and checks
 a driver fill. On PCI at 16 bpp /T also completed the repeated
 copy and fill checks with a nonzero count of calls handled by the
-display driver. Without the import, /D from 8 bpp still stopped
-inside DirectDrawCreate on all four cards.
+display driver. Compare with the [default settings](#ati-base-with-the-default-settings).
 
 #### ATI BASE 2D control
 

@@ -1,8 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * The DPMI host's own declarations, shared by its files: dpmi.c (the host),
  * dpmi21.c (INT 21h translation for 16-bit clients), dosrun.c (handing the
- * machine to a DOS program) and p6emu.c (Pentium Pro instructions for
- * older CPUs). The rest of the kernel uses kernel.h. */
+ * machine to a DOS program), p6emu.c (Pentium Pro instructions for
+ * older CPUs) and dpmivideo.c (display buffers). The rest of the kernel
+ * uses kernel.h. */
 #ifndef DPMI_H
 #define DPMI_H
 #include "kernel.h"
@@ -247,6 +248,12 @@ int host_tabs_dup(struct dpmi_host *h);
 
 /* dpmi21.c: INT 21h of a 16-bit client, translated; 0: not one of ours */
 int xl_call(struct regs *r, int stub);
+
+/* dpmivideo.c */
+int dpmi_video_locked(u32 lin);
+void dpmi_video_forget(u32 lin, u32 n);
+void dpmi_video_reset(void);
+int dpmi_video_selftest(u32 lin);
 
 /* dosrun.c */
 struct dsave;
