@@ -59,6 +59,7 @@ NORETURN void panic(const char *fmt, ...)
     emit(buf);
     emit("\n");
     usbser_panic(buf);              /* out of a USB serial adapter too (usbser.c) */
+    com_panic();                    /* and the serial port (com.c) */
     klog_panic();                   /* and into C:\W98RW.LOG (klog.c) */
     /* text screen, row 0, white on red */
     volatile u16 *vga = (volatile u16 *)P2V(0xB8000);

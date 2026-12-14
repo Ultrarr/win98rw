@@ -90,6 +90,10 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `D3DSPAN` | `auto`, `generic` | D3DIM | no specialised pixel loops |
 | `DDOVERLAY` | `auto`, `soft` | DDRAW | overlays drawn by the CPU when the chip has none (tests) |
 | `USBCON` | `ON`, `OFF` | kernel | the kernel log on a USB serial adapter |
+| `COM` | `ON`, `OFF`, `COM1`-`COM4` | kernel | the kernel's serial port ([SERIAL.md](SERIAL.md)): the first of COM1, COM2 that answers, none, or that one |
+| `COMBAUD` | `115200`, `57600`, `38400`, `19200`, `9600` | kernel | its speed |
+| `COMFLOW` | `AUTO`, `ON`, `OFF` | kernel | RTS/CTS: once CTS is seen, always, never |
+| `COMLOG` | `ON`, `OFF` | kernel | the kernel log on the serial port |
 | `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [TESTING.md](TESTING.md#the-kernel-log) |
 | `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |

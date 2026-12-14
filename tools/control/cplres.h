@@ -210,5 +210,9 @@
 #define S_OPT_VMXMS 1232
 #define S_OPT_LOGFILE 1236
 #define S_OPT_DISKWAIT 1240
+#define S_OPT_COM 1244
+#define S_OPT_COMBAUD 1248
+#define S_OPT_COMFLOW 1252
+#define S_OPT_COMLOG 1256
 
 #endif

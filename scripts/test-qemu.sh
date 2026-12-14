@@ -22,7 +22,8 @@
 # the tests on each profile and the refusal on the CPU below, "sound" the
 # other sound chips, the PC speaker, recording and native sound drivers, "video" the Cirrus and
 # ATI chip drivers and the WDM layer on QEMU's edu device, "system" the
-# system disk and a file system driver through IFSMgr, "usb" the USB stack; CI runs them in parallel jobs.
+# system disk and a file system driver through IFSMgr, "usb" the USB stack, "serial" the
+# serial port (also part of "main"); CI runs them in parallel jobs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
@@ -540,6 +541,50 @@ if want usb; then
         [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
         (( $(qemu_level "$1") < cpu_level )) && continue
         usbrun "usb-$4-$1-$2m" "$1" "$2" "$3"
+    done
+fi
+# The kernel's serial port (docs/SERIAL.md, serial.img): QEMU's 16550 at
+# COM1, its far end scripts/serpeer.py on a socket chardev (QEMU starts once
+# the peer is connected, so nothing of the boot is lost). The kernel log
+# and SERTEST's line must come out of it, the echo of 32 KiB come back
+# through the interrupt-driven receive ring; SERDOS then drives the port
+# from DOS (the kernel gives it up) and its line must come out too. Part
+# of "main" (and its own group "serial"): the pull request check runs it.
+serrun() { # name cpu ram
+    local name=$1 cpu=$2 ram=$3 log="$logs/$1.log" sock="$logs/$1.sock" ser="$logs/$1-com1.txt"
+    rm -f "$log" "$sock" "$ser"
+    python3 "$root/scripts/serpeer.py" "$sock" "$ser" &
+    local peer=$!
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none \
+        -chardev socket,id=com1,path="$sock",server=on,wait=on -serial chardev:com1 \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$b/serial.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
+    local rc=$?
+    wait "$peer"
+    rm -f "$sock"
+    local ok=1
+    for want in 'com: COM1 at 3f8, 115200 baud, 16550 FIFO' 'SERTEST: echo of 32768 bytes' 'SERTEST: PASS' \
+        'SERDOS: PASS' 'com: VM 1 uses COM1' 'SERTEST: the port is the DOS program' 'ALL TESTS DONE'; do
+        grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
+    done
+    for want in 'com: COM1 at 3f8' 'v86: entering VM 1' 'SERTEST: out of COM1' 'SERDOS: straight out of COM1'; do
+        grep -aq "$want" "$ser" || { ok=0; echo "    missing on COM1: $want"; }
+    done
+    if [[ $rc -eq 1 && $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        grep -E '^(com): |SERTEST: |SERDOS: ' "$log" | sed 's/^/    /'
+    else
+        echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$log"
+        echo "    --- COM1:"; tr -d '\r' < "$ser" | tail -40 | sed 's/^/    /'
+    fi
+}
+if want main || want serial; then
+    for p in "486 20" "pentium3 64"; do
+        set -- $p
+        [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+        (( $(qemu_level "$1") < cpu_level )) && continue
+        serrun "serial-$1-$2m" "$1" "$2"
     done
 fi
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the

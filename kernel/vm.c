@@ -742,6 +742,7 @@ void vm_irq0(struct regs *r)
     kbd_watch();                    /* a key nobody takes (kbd_watch) */
     input_timer();                  /* a test press of Ctrl+Alt+Del */
     usb_tick();                     /* USB mice, keyboards, serial, ports (usb.c) */
+    com_tick();                     /* the serial port (com.c) */
     dpmi_vif_watch(r);              /* a DOS VM's client that left interrupts off */
     if (v->close_req && v->id != 1 && !in_dos(v) && ((r->eflags & EFL_VM) || v->dh)) {
         outb(0x20, 0x60);           /* Close_VM: the VM ends here (vm_close) */

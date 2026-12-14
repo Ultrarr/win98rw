@@ -376,6 +376,7 @@ NORETURN void v86_enter_dos(void)
     dpmi_init();
     registry_boot();                /* where SYSTEM.DAT, USER.DAT are */
     registry_hives_early();         /* the settings (vmm_getenv) for what follows */
+    com_init();                     /* the serial port (com.c) */
     kfs_init();                     /* the disks the kernel serves itself */
     swap_init();                    /* the swap file's settings (made when first needed) */
     klog_init();                    /* C:\W98RW.LOG (klog.c) */

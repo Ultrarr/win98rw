@@ -1,0 +1,123 @@
+# The serial port
+
+The kernel drives a 16550-compatible UART (COM1 to COM4) itself
+(`kernel/com.c`). It is the link to another computer over a null-modem
+cable: the kernel log goes out of it, a panic's message too, and
+programs (the test agent, see below) send and receive through it with the
+vendor API. A laptop without USB (Libretto 70CT) can then be tested from
+another computer with no one at its keyboard.
+
+The code follows the National Semiconductor PC16550D data sheet
+(registers, divisor latch, FIFO control, interrupt identification). An
+8250 or 16450 also works, one byte per interrupt.
+
+## Which port
+
+| `W98RW_COM` | Port |
+|---|---|
+| `ON` or unset | the first of COM1 (3F8h, IRQ 4) and COM2 (2F8h, IRQ 3) that passes the loopback test |
+| `COM1` to `COM4` | that port (COM3 3E8h IRQ 4, COM4 2E8h IRQ 3), if it passes the loopback test |
+| `OFF` | none: the kernel does not touch the ports |
+
+The loopback test sets the modem control register's loop bit and checks
+that the modem status register's inputs follow DTR, RTS, OUT1 and OUT2.
+A missing port reads FFh and fails it.
+
+The line is `W98RW_COMBAUD` bits per second (115200 by default; 57600,
+38400, 19200, 9600), 8 data bits, no parity, one stop bit, with DTR, RTS
+and OUT2 on. The receive FIFO interrupts at 8 bytes.
+
+All four settings are on the win98rw settings page of the control panel
+(group "Advanced", [SETTINGS.md](SETTINGS.md)).
+
+## Flow control
+
+`W98RW_COMFLOW` sets RTS/CTS:
+
+- `AUTO` (default): the kernel sends while CTS is up, but only once it
+  has seen CTS up. Before that it sends regardless, so a cable without
+  the RTS and CTS wires, or a far end that never raises RTS, still gets
+  every byte.
+- `ON`: it always waits for CTS.
+- `OFF`: it never does.
+
+Unless the setting is `OFF`, the kernel drops its own RTS while its
+receive buffer (16 KiB) is three quarters full and raises it again when
+a program has read it down to half.
+
+On the other computer, open the port with RTS/CTS handshaking (PuTTY:
+Connection, Serial, Flow control "RTS/CTS"), or at least with RTS on.
+
+## Interrupts and the timer
+
+The port's IRQ is the kernel's when no VxD and no VM owns the line
+(`vpicd_kernel_line`, as for the disks' IRQ 14 and 15). Each interrupt
+empties the receive FIFO into a ring, reads the line and modem status
+and refills the transmit FIFO (16 bytes) from an 8 KiB buffer. The
+handler reads the interrupt identification register until nothing is
+pending, so the edge-triggered ISA line can rise again. The transmitter
+interrupt is enabled only while there is something to send.
+
+When the IRQ is taken, the timer tick does the same work, one FIFO per
+tick (slow, but it still works). The tick also feeds the kernel log into
+the transmit buffer.
+
+## The kernel log
+
+The kernel log (the ring of `console.c`) goes out of the port from the
+timer tick, starting with what the ring still holds of the boot. Lines
+end in CR LF, so a plain terminal shows them right. `W98RW_COMLOG=OFF`
+keeps the log off the port. A program can stop and restart it with
+vendor call 45Bh.
+
+`panic()` sends the transmit buffer, the rest of the log and the panic's
+message by polling, with interrupts off, before it writes
+`C:\W98RW.LOG` and the screen. If the panic comes before the kernel has
+read its settings, it tries COM1 at 115200 baud.
+
+## DOS programs
+
+The port's eight registers are trapped in every VM. The first DOS
+program that touches one (a serial mouse driver, a null-modem game, a
+terminal program) gets the port. The kernel logs
+`com: VM n uses COMx`, stops using the port, gives its IRQ back and
+stops trapping the registers. From then on the program drives the
+hardware directly, until the next start.
+
+Windows 98's own serial port stack (VCOMM, SERIAL.VXD) is not part of
+win98rw. Win32 programs see no COM ports.
+
+## Vendor API
+
+INT 2Fh AX=168Ah with "W98RW" gives the vendor entry point (`dpmi.c`). Calls by EAX:
+
+| EAX | In | Out |
+|---|---|---|
+| 458h | | EBX = the port's base (0: no port, or a DOS program has it), ECX = bytes received and not read, EDX = bits: 1 the kernel log goes out, 2 CTS is up, 4 by IRQ, 8 FIFO; ESI = baud, EDI = room in the transmit buffer |
+| 459h | ESI = data, ECX = bytes | ECX = bytes taken (as many as the transmit buffer holds, no wait) |
+| 45Ah | ESI = buffer, ECX = room | ECX = bytes read (no wait) |
+| 45Bh | EBX = 0 / 1 | the kernel log stops going out / goes again from where it stopped |
+| 45Bh | EBX = 2 | ECX = interrupts, EDX = line errors (overrun, parity, framing), ESI = bytes received, EDI = bytes sent |
+| 45Bh | EBX = 3 | ECX = bytes lost because the receive buffer was full |
+
+EAX = 0 on success, 21 (not ready) without a port, 87 for a bad call or
+buffer.
+
+## Tests
+
+Group `serial` of `scripts/test-qemu.sh`, also run with `main` (so the
+pull request check runs it): `serial.img` on the 486/20 MiB and
+Pentium III/64 MiB profiles, with QEMU's COM1 on a socket whose far end
+is `scripts/serpeer.py`.
+
+- `SERTEST /T` (`tests/sertest.c`): the port at 3F8h, by IRQ, with a
+  FIFO; a line out; then, with the log stopped, 32 KiB sent and echoed
+  back by the peer, compared byte for byte, with no byte lost.
+- `SERDOS /T` (`tests/serdos.asm`): a DOS program reads the line status
+  and writes a line by polling. The kernel gives the port up.
+- `SERTEST /T /G`: the kernel reports no port and refuses to send.
+
+The script checks the debug console and what came out of COM1: the
+kernel log from the boot on, SERTEST's line and SERDOS's line.
+
+On real hardware, `W32RUN SERTEST` without `/T` reports the port.
