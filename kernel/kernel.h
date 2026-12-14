@@ -20,6 +20,7 @@ void *memset(void *d, int c, u32 n);
 void *memcpy(void *d, const void *s, u32 n);
 u32 strlen(const char *s);
 int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap);
+int snprintf(char *buf, u32 size, const char *fmt, ...);
 
 /* Fixed-size context images: no alignment prologue or byte tail. Like
  * memcpy above, assumes non-overlapping ranges and DF clear on entry. */
@@ -549,6 +550,9 @@ void vpicd_vm_created(struct vm *v, const struct vm *parent);
 void vpicd_kernel_line(u32 irq, int on);    /* kdrv.c takes or gives back an IRQ */
 int vpicd_line_busy(u32 irq);               /* a VxD or a VM owns it */
 int ata_irq(u32 irq, int in_vm);            /* IRQ 14/15 of the kernel's disks (ata.c) */
+/* console.c: restarts */
+void con_settings(void);                    /* W98RW_PANICREBOOT */
+NORETURN void kernel_restart(const char *why);   /* log out, then reset */
 /* com.c: the serial port (docs/SERIAL.md) */
 void com_init(void);
 int com_irq(u32 irq);                       /* 1 if it is the port's IRQ */

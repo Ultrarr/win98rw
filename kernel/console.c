@@ -6,6 +6,7 @@
 #include "usb.h"
 
 static int use_e9;
+static u32 panic_restart_s;         /* W98RW_PANICREBOOT: restart this long after a panic */
 static char ring[32768];            /* the boot's log until klog.c opens its file */
 static u32 ring_pos;
 
@@ -47,6 +48,52 @@ void kprintf(const char *fmt, ...)
     emit(buf);
 }
 
+/* the settings (after the registry is read, v86.c) */
+void con_settings(void)
+{
+    const char *v = vmm_getenv("W98RW_PANICREBOOT");
+    u32 s = 0;
+    while (v && *v >= '0' && *v <= '9' && s < 100000)
+        s = s * 10 + (u32)(*v++ - '0');
+    panic_restart_s = s > 3600 ? 3600 : s;
+    if (panic_restart_s)
+        kprintf("console: a panic restarts the machine after %u s\n", panic_restart_s);
+}
+
+/* The machine starts again: the keyboard controller's reset line, then
+ * the reset control register of PCI chipsets (CF9h), then a triple fault. */
+static NORETURN void hw_reset(void)
+{
+    cli();
+    for (u32 i = 0; i < 100000 && (inb(0x64) & 2); i++)
+        io_wait();
+    outb(0x64, 0xFE);
+    for (u32 i = 0; i < 100000; i++)
+        io_wait();
+    outb(0xCF9, 0x02);
+    outb(0xCF9, 0x06);
+    for (u32 i = 0; i < 100000; i++)
+        io_wait();
+    static const struct { u16 limit; u32 base; } PACKED none = { 0, 0 };
+    __asm__ volatile("lidt %0\n\tint3" :: "m"(none));
+    for (;;)
+        hlt();
+}
+
+/* A restart the kernel decides on (the watchdog, a break on the serial
+ * line: com.c): the reason in the log, the log out of the serial ports
+ * and into C:\W98RW.LOG as for a panic, then the reset. The disk cache's
+ * other changes are lost, as with the reset button. */
+NORETURN void kernel_restart(const char *why)
+{
+    cli();
+    kprintf("restart: %s\n", why);
+    usbser_panic(why);
+    com_panic();
+    klog_panic();
+    hw_reset();
+}
+
 NORETURN void panic(const char *fmt, ...)
 {
     char buf[256];
@@ -69,6 +116,25 @@ NORETURN void panic(const char *fmt, ...)
         vga[i] = 0x4F00 | (u8)*msg++;
     for (const char *p = buf; *p && i < 160; i++)
         vga[i] = 0x4F00 | (u8)*p++;
+    if (panic_restart_s) {
+        /* row 1: the count down; vtd_ms reads the PIT, so it runs with
+         * interrupts off as long as it is read often */
+        static const char m2[] = "Restarting in ";
+        u32 t0 = vtd_ms(), left = panic_restart_s + 1;
+        for (;;) {
+            u32 s = (vtd_ms() - t0) / 1000;
+            if (s >= panic_restart_s)
+                break;
+            if (panic_restart_s - s != left) {
+                left = panic_restart_s - s;
+                char row[40];
+                snprintf(row, sizeof row, "%s%u s ", m2, left);
+                for (int k = 0; row[k] && k < 40; k++)
+                    vga[160 + k] = 0x4F00 | (u8)row[k];
+            }
+        }
+        hw_reset();                 /* also in test mode: the tests look for the reset */
+    }
     if (use_e9)
         outb(0xF4, 0x7F);           /* QEMU isa-debug-exit: fail */
     for (;;)

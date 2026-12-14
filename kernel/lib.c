@@ -61,6 +61,15 @@ static void putnum(struct out *o, u32 v, u32 base, int width, char pad, int neg)
         put(o, tmp[--n]);
 }
 
+int snprintf(char *buf, u32 size, const char *fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf, size, fmt, ap);
+    va_end(ap);
+    return n;
+}
+
 int vsnprintf(char *buf, u32 size, const char *fmt, va_list ap)
 {
     struct out o = { buf, size, 0 };

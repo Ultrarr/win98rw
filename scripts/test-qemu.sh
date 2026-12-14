@@ -587,12 +587,53 @@ serrun() { # name cpu ram
         echo "    --- COM1:"; strings -n 6 "$ser" | tail -40 | sed 's/^/    /'
     fi
 }
+# Restarts the kernel decides on (docs/SERIAL.md, "Restarts"): a copy of
+# serial.img whose AUTOEXEC starts SERTEST /W (the watchdog armed and left
+# alone), /P (a test panic with W98RW_PANICREBOOT=1) or /B (three breaks
+# from scripts/serbreak.py on a telnet chardev). Each must reset the
+# machine (QEMU -no-reboot then exits with 0) with its reason in the log.
+restartrun() { # name cpu ram mode want
+    local name=$1 cpu=$2 ram=$3 mode=$4 want=$5 log="$logs/$1.log" img="$logs/$1.img" sock="$logs/$1.sock"
+    rm -f "$log" "$sock"
+    cp "$b/serial.img" "$img"
+    local set=''
+    [[ $mode == P ]] && set=$'SET W98RW_PANICREBOOT=1\r\n'
+    printf '@ECHO OFF\r\n%sW98RW /T\r\nW32RUN SERTEST /T /%s\r\nDONE\r\n' "$set" "$mode" > "$logs/$1.bat"
+    mcopy -o -i "$img@@32256" "$logs/$1.bat" ::/AUTOEXEC.BAT
+    local ser=(-serial none) peer=
+    if [[ $mode == B ]]; then
+        python3 "$root/scripts/serbreak.py" "$sock" "$log" &
+        peer=$!
+        ser=(-chardev socket,id=com1,path="$sock",server=on,wait=on,telnet=on -serial chardev:com1)
+    fi
+    timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none "${ser[@]}" \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$img,format=raw,if=ide" -boot c 2>/dev/null
+    local rc=$?
+    [[ -n $peer ]] && wait "$peer"
+    rm -f "$img" "$sock" "$logs/$1.bat"
+    if [[ $rc -eq 0 ]] && grep -q "$want" "$log" && ! grep -q 'SERTEST: FAIL' "$log"; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        grep -E '^(restart|com|console): |SERTEST: |PANIC' "$log" | tail -4 | sed 's/^/    /'
+    else
+        echo "FAIL $name (qemu exit $rc, want a reset and: $want)"; fail=1; summary+="$name 0/1  "
+        tail -30 "$log" | sed 's/^/    /'
+    fi
+}
 if want main || want serial; then
     for p in "486 20" "pentium3 64"; do
         set -- $p
         [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
         (( $(qemu_level "$1") < cpu_level )) && continue
         serrun "serial-$1-$2m" "$1" "$2"
+    done
+    for p in "pentium3 64"; do
+        set -- $p
+        [[ -n $profiles && " $profiles " != *" $1 "* ]] && continue
+        (( $(qemu_level "$1") < cpu_level )) && continue
+        restartrun "restart-watchdog-$1" "$1" "$2" W 'restart: the watchdog was not called for 2 s'
+        restartrun "restart-panic-$1" "$1" "$2" P 'PANIC: test panic'
+        restartrun "restart-break-$1" "$1" "$2" B 'restart: three breaks on the serial line'
     done
 fi
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the

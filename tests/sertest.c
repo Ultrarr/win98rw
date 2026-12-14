@@ -12,6 +12,10 @@
  * "SERTEST /T /K", started by the test agent (W98AGENT, scripts/agenttest.py):
  * the keys K, O (vendor 45Ch) and a mouse move of 5, 20 (45Dh) the agent
  * makes for the other computer reach the kernel's input queue.
+ * Restarts (scripts/test-qemu.sh, run "serial-restart"): "SERTEST /T /W"
+ * arms the kernel's watchdog for 2 s and never calls it again, "/P" makes
+ * the kernel panic (with W98RW_PANICREBOOT=1), "/B" waits while the far
+ * end sends three breaks: each time the machine must restart within 30 s.
  * "SERTEST /T" writes to the debug console; the exit code is the failed
  * check, 0 = pass. Without /T it reports the port (real hardware).
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -111,7 +115,7 @@ static void keys_mouse(void)
 void __stdcall start(void)
 {
     const char *cl = GetCommandLineA();
-    int given = 0, keys = 0;
+    int given = 0, keys = 0, restart = 0;
     for (const char *p = cl; *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             test_mode = 1;
@@ -119,9 +123,22 @@ void __stdcall start(void)
             given = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'k')
             keys = 1;
+        else if (p[0] == '/' && ((p[1] | 0x20) == 'w' || (p[1] | 0x20) == 'p' || (p[1] | 0x20) == 'b'))
+            restart = p[1] | 0x20;
     CHECK(vendor_init(), "no W98RW vendor entry");
     if (keys)
         keys_mouse();
+    if (restart) {
+        struct vr w = { 0x45B, restart == 'w' ? 5 : 6, 2, 0, 0, 0 };
+        if (restart == 'b')
+            note("waiting for three breaks");
+        else {
+            note(restart == 'w' ? "the watchdog: 2 s, never called again" : "a test panic");
+            CHECK(vcall(&w) == 0, "45Bh %u failed", w.b);
+        }
+        Sleep(30000);
+        CHECK(0, "still running after 30 s");
+    }
     struct vr r = { 0x458, 0, 0, 0, 0, 0 };
     CHECK(vcall(&r) == 0, "458h failed");
     if (given) {

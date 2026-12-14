@@ -20,6 +20,10 @@ Commands:
   mouse DX DY [BUTTONS]
   log [--follow]             the kernel log
   reboot [--hard] / quit
+  watchdog SECONDS           the kernel restarts the machine when the agent
+                             stops for that long (0: off)
+  reset                      three breaks: the kernel restarts the machine
+                             (a serial device, or tcp: to a telnet chardev)
   test OUT                   the test of scripts/test-qemu.sh
 Bytes between frames (the kernel log before the agent runs, a panic)
 are printed to stderr as they come.
@@ -34,7 +38,7 @@ import time
 import zlib
 
 T = dict(HELLO=1, RUN=2, WAIT=3, READ=4, WRITE=5, DEL=6, MKDIR=7, LIST=8, CRC=9,
-         SHOT=0x10, SHOTREAD=0x11, KEYS=0x12, MOUSE=0x13, LOG=0x14, REBOOT=0x15, QUIT=0x16)
+         SHOT=0x10, SHOTREAD=0x11, KEYS=0x12, MOUSE=0x13, LOG=0x14, REBOOT=0x15, QUIT=0x16, WATCHDOG=0x17)
 CHUNK = 1024
 
 
@@ -449,6 +453,15 @@ def main():
             link.call(T['REBOOT'], struct.pack('<I', 1 if '--hard' in a else 0))
         elif cmd == 'quit':
             link.call(T['QUIT'])
+        elif cmd == 'watchdog':
+            link.call(T['WATCHDOG'], struct.pack('<I', int(a[0])))
+        elif cmd == 'reset':
+            for _ in range(3):
+                if hasattr(link, 'ser'):
+                    link.ser.send_break(0.3)
+                else:
+                    link._write(b'\xff\xf3')    # telnet BREAK
+                time.sleep(0.4)
         else:
             print(__doc__)
             return 2

@@ -2,7 +2,8 @@
  * (docs/W98LINK.md). Another computer (tools/w98link, scripts/w98link.py)
  * drives this machine over a null-modem cable: it starts programs and
  * gets their exit codes, reads and writes files, takes screenshots, types
- * keys, moves the mouse, reads the kernel log and restarts the machine.
+ * keys, moves the mouse, reads the kernel log, restarts the machine and
+ * keeps the kernel's watchdog fed.
  *
  * The link: frames with a CRC-32 (sync A5h 5Ah, type, sequence number,
  * 16-bit length, payload, CRC-32 of type to payload). The other computer
@@ -32,7 +33,7 @@ typedef unsigned char u8;
 
 enum {
     T_HELLO = 1, T_RUN, T_WAIT, T_READ, T_WRITE, T_DEL, T_MKDIR, T_LIST, T_CRC,
-    T_SHOT = 0x10, T_SHOTREAD, T_KEYS, T_MOUSE, T_LOG, T_REBOOT, T_QUIT,
+    T_SHOT = 0x10, T_SHOTREAD, T_KEYS, T_MOUSE, T_LOG, T_REBOOT, T_QUIT, T_WATCHDOG,
     T_ERROR = 0xFF,
 };
 
@@ -441,6 +442,9 @@ static void do_shotread(u8 seq, const u8 *p, u32 n)
 
 /* ------------------------------------------------------ keys, mouse */
 
+static u32 wd_s;
+static void watchdog(u32 s);
+
 static void do_keys(u8 seq, const u8 *p, u32 n)
 {
     for (u32 at = 0; at < n;) {
@@ -455,6 +459,8 @@ static void do_keys(u8 seq, const u8 *p, u32 n)
             if (e != 8 || t > 200)
                 return fail(seq, e == 8 ? ERROR_BUSY : e);
             Sleep(20);
+            if (wd_s)
+                watchdog(wd_s);
         }
         at += k;
     }
@@ -507,6 +513,29 @@ static void do_reboot(u8 seq, const u8 *p, u32 n)
     ExitProcess(0);
 }
 
+/* the kernel's watchdog (vendor 45Bh EBX=5): armed, the agent calls it
+ * at least once a second; when the agent or the machine stops, the
+ * kernel restarts it */
+static u32 wd_last;
+
+static void watchdog(u32 s)
+{
+    struct vr r = { 0x45B, 5, s, 0, 0, 0 };
+    vcall(&r);
+    wd_s = s;
+    wd_last = GetTickCount();
+}
+
+static void do_watchdog(u8 seq, const u8 *p, u32 n)
+{
+    u32 s = n >= 4 ? rd32(p) : 0;
+    if (s > 3600 || (s && s < 2))
+        return fail(seq, ERROR_INVALID_PARAMETER);
+    watchdog(s);
+    note("watchdog %u s", s);
+    reply(T_WATCHDOG | 0x80, seq, 0);
+}
+
 /* ------------------------------------------------------ the request */
 
 static void hello(u8 seq)
@@ -551,7 +580,10 @@ static int handle(u8 type, u8 seq, const u8 *p, u32 n)
     case T_MOUSE: do_mouse(seq, p, n); break;
     case T_LOG: do_log(seq, p, n); break;
     case T_REBOOT: do_reboot(seq, p, n); break;
+    case T_WATCHDOG: do_watchdog(seq, p, n); break;
     case T_QUIT:
+        if (wd_s)
+            watchdog(0);
         reply(T_QUIT | 0x80, seq, 0);
         drain();
         return 1;
@@ -584,6 +616,13 @@ void __stdcall start(void)
     }
     crc_init();
     log_raw(0);
+    if (GetEnvironmentVariableA("W98RW_COMWATCHDOG", v, sizeof v)) {
+        u32 s = 0;
+        for (const char *q = v; *q >= '0' && *q <= '9' && s < 10000; q++)
+            s = s * 10 + (u32)(*q - '0');
+        if (s >= 2 && s <= 3600)
+            watchdog(s);
+    }
     note("on the serial port at %x, %u baud", st.b, st.s);
     u32 crc_bad = 0, idle = 0;
     for (;;) {
@@ -622,6 +661,8 @@ void __stdcall start(void)
         }
         if (quit)
             break;
+        if (wd_s && GetTickCount() - wd_last >= 1000)
+            watchdog(wd_s);
         if (r.c)
             idle = 0;
         else
