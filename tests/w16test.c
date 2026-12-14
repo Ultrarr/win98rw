@@ -432,6 +432,22 @@ __asm__(".globl _qt_sub@8\n"
         "    leave\n"
         "    ret $8\n");
 
+/* Repeat the call with a Win16 data selector in ES. Return the selector
+ * we got back in the high word, restoring our own ES before C resumes. */
+u32 WINAPI qt_sub_es(u32 sel);
+__asm__(".globl _qt_sub_es@4\n"
+        "_qt_sub_es@4:\n"
+        "    push %es\n"
+        "    movw 8(%esp), %es\n"
+        "    pushl $9\n"
+        "    pushl $52\n"
+        "    call _qt_sub@8\n"
+        "    movw %es, %dx\n"
+        "    pop %es\n"
+        "    shll $16, %edx\n"
+        "    orl %edx, %eax\n"
+        "    ret $4\n");
+
 /* StrLen("abc") through FT_Prolog / FT_Thunk / FT_Exit4: the string is in
  * the argument bytes and bit 0 of the map turns the pointer to it into a
  * 16:16 one; the 16-bit routine's change to it comes back. Returns the
@@ -1237,6 +1253,9 @@ void __stdcall start(void)
     r = qt_sub(50, 8);
     if (r != 42)
         fail(37, "QT_Thunk through the stub", r);
+    r = qt_sub_es(hiw(pq));
+    if ((u16)r != 43 || hiw(r) != hiw(pq))
+        fail(106, "QT_Thunk with a Win16 selector in ES", r);
     r = ft_strlen(0);
     if (r != 0x411003)
         fail(38, "FT_Prolog, FT_Thunk (mapped pointer), FT_Exit4", r);

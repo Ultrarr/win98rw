@@ -166,6 +166,29 @@ run stopped at address 3. The new run reached win98rw KERNEL32's
 GetEnvironmentVariableA and stopped in memcpy before the subfunction
 was reached. The diagnostic kernel changes are outside the project.
 
+### QT_Thunk with a Win16 data selector
+
+On the diagnostic kernel, the exception inside the first call to
+QT_Thunk had DS and SS equal to the flat data selector and ES equal
+to a Win16 selector. Using [flat ES during the helper call](win16-thunks.md#2-kernel32-the-32---16-side)
+and restoring ES afterwards let the driver call back through VDD.
+The same HALTEST /M from 8 bpp passed 27 checks on PCI in this
+experiment. On the regular kernel the 00 control also passed 27
+checks. The 01 case still stopped at the earlier directory read.
+
+The diagnostic 01 run made 1,026 requests with ECX = 0Fh. In a
+second run a separate test directory contained a marker referring
+only to an empty test page. The marker reached the mini-VDD interface
+in EDI. The first request preceded a _LinPageLock of 1,024 shared
+pages with flags zero. Declining the requests let DirectDrawCreate
+and Release complete, but GARTPhysAddress was nonzero with a zero
+GARTAddress. This does not satisfy the SE control.
+
+Both that diagnostic run and the regular 00 control reported HAL
+dwCaps F44AFEC1h, 3,862,528 free bytes and 4,188,160 total bytes.
+The free count matched SE. The capability flags and total differed
+in both cases, so check them separately from address translation.
+
 ### Escape controls
 
 Use ExtEscape on a DISPLAY DC, code 7306h. The input is six DWORDs
@@ -186,8 +209,7 @@ Forcing a success result on 70201h would disagree with the PCI control.
 ## Handoff to the implementer
 
 1. Keep the [generic Win16 return checks](win16-thunks.md#76-generic-thunk-return-values)
-   and the QT_Thunk lookup as controls. Check the call into the
-   resolved thunk, including the segment registers on entry.
+   and the [QT_Thunk selector control](#qt_thunk-with-a-win16-data-selector).
 2. Keep the live guest page directory private. Establish what the
    display client sees for the zero input, locked buffer pages and
    release. Check that translations stop being usable after release.

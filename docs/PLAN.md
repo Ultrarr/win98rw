@@ -590,8 +590,9 @@ Next display work on emulators, in order:
    8 bpp. On PCI the [VDD 83h reply](cleanroom/vdd.md#the-display-directory-query)
    matches the guest page directory. Keep it private. The corrected
    [Win16 KERNEL return values](cleanroom/win16-thunks.md#76-generic-thunk-return-values)
-   let the driver resolve QT_Thunk. Check the call into that thunk
-   and follow the
+   let the driver resolve QT_Thunk. Using flat ES inside the thunk
+   lets a [diagnostic build](cleanroom/ati-base.md#qt_thunk-with-a-win16-data-selector)
+   reach the buffer lock. Follow the
    [BASE initialization checks](cleanroom/ati-base.md#handoff-to-the-implementer)
    for the zero address and locked command buffer pages. Repeat the
    full BASE checks with the defaults, including Jazz 2 on PCI.
