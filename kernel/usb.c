@@ -133,6 +133,7 @@ struct usb_pipe *usb_pipe_open(struct usb_dev *d, u8 ep, u8 maxp,
             p->used = 0;
             return NULL;
         }
+        hc->open_pipes++;
         return p;
     }
     kprintf("usb: no room for another polled endpoint\n");
@@ -145,6 +146,7 @@ void usb_pipe_close(struct usb_pipe *p)
         return;
     struct usb_hc *hc = &usb_hcs[usb_devs[p->dev].hc];
     hc->ops->pipe_close(hc, p);
+    hc->open_pipes--;
     p->used = 0;
 }
 
@@ -507,7 +509,8 @@ void usb_tick(void)
     if (!usb_nhc)
         return;
     for (u32 h = 0; h < usb_nhc; h++)
-        usb_hcs[h].ops->poll(&usb_hcs[h]);
+        if (usb_hcs[h].open_pipes)
+            usb_hcs[h].ops->poll(&usb_hcs[h]);
     usbhid_tick();
     usbser_tick();
     u32 now = vtd_ms();

@@ -68,6 +68,7 @@ struct usb_hc {
     const struct usb_hc_ops *ops;
     void *priv;
     u32 nports;
+    u32 open_pipes;                 /* polled IN endpoints on this controller */
     u8 bus, dev, fn, type;          /* PCI address; type: 0 UHCI, 1 OHCI */
     u8 port_dev[16];                /* root port -> device index + 1 */
 };

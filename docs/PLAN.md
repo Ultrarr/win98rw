@@ -529,10 +529,12 @@ Next display work on emulators, in order:
    account for nearly all the difference in time until the next Lock.
    [Client samples](BENCH.md#client-samples-in-long-gaps) mostly land
    in the game on both guests. [Kernel dispatch](BENCH.md#kernel-dispatch-during-long-gaps)
-   takes 2.33–2.38% of the long gaps on win98rw. Break down IRQ0
-   before changing the scheduler and repeat the pair without sampling.
-   The
-   [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
+   took 2.33–2.38% of the long gaps on win98rw. [Skipping idle USB
+   polling](BENCH.md#irq0-and-controllers-without-polled-usb-endpoints)
+   saved 367 ticks per interrupt. The new pair without sampling still
+   trails Windows 98 SE by about 1%. Preserve the second PIT read
+   needed for clock wrap detection when evaluating timer costs.
+   The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
    restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
    8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both.
    Following [rebased display data](cleanroom/win16-display.md#rebased-display-data)
