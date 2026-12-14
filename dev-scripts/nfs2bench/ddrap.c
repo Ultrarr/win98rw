@@ -1,4 +1,4 @@
-/* DDRAP.DLL - frame counter in front of DDRAW.DLL (bench only, not shipped).
+/* DDRAP.DLL - surface counters in front of DDRAW.DLL (bench only, not shipped).
  * A copy of the game's EXE imports DDRAP.dll instead of DDRAW.dll. We pass
  * DirectDrawCreate/DirectDrawEnumerateA to the real DDRAW.DLL and patch the
  * vtables: IDirectDraw[2]::CreateSurface, IDirectDrawSurface*::Flip, Blt,
@@ -18,6 +18,40 @@ static int n_dd, n_sf;
 static void *primary;
 static DWORD flips, blts, unl, unlp, t0, last;
 
+#ifdef NFS2_PROFILE
+/* The NFS2SEN software renderer locks one primary at a time. Check
+ * for a full-surface Lock and matching Unlock in the log reader. */
+static void *sf_lock[8], *sf_fast[8];
+static DWORD locks, rects, errors, allblt, fastblt, lock_ticks, unlock_ticks, held;
+static DWORD locked_at, prev_clock, gmask, pitch, width, height, addr, flags_seen, bpp;
+static int locked;
+
+static DWORD stamp(void)
+{
+#ifdef NFS2_TSC
+    DWORD lo, hi;
+    __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi) :: "memory");
+    return lo;                  /* deltas over one sample, modulo 2^32 */
+#else
+    return 0;                   /* 486 */
+#endif
+}
+
+static void report(DWORD ms, HANDLE h)
+{
+    DWORD clock = stamp(), written;
+    char s[256];
+    int n = wsprintfA(s, "COST %lu %lu %lu %lu %lu %lu %lu %lu %lu %lu %lx %lu %lu %lu %lx %lx %lu\r\n",
+                      ms, clock - prev_clock, locks, lock_ticks, unlock_ticks, held,
+                      rects, errors, allblt, fastblt, gmask, pitch, width, height, addr, flags_seen, bpp);
+    WriteFile(h, s, n, &written, NULL);
+    for (int i = 0; i < n; i++)
+        __asm__ volatile("outb %0, $0xE9" :: "a"(s[i]));
+    prev_clock = clock;
+    locks = rects = errors = allblt = fastblt = lock_ticks = unlock_ticks = held = flags_seen = 0;
+}
+#endif
+
 static void put(void **vt, int i, void *f)
 {
     DWORD old;
@@ -29,7 +63,12 @@ static void put(void **vt, int i, void *f)
 static void tick(void)
 {
     DWORD now = timeGetTime();
-    if (!t0) t0 = last = now;
+    if (!t0) {
+        t0 = last = now;
+#ifdef NFS2_PROFILE
+        prev_clock = stamp();
+#endif
+    }
     if (now - last >= 1000) {
         char b[64];
         int n = wsprintfA(b, "%lu %lu %lu %lu %lu\r\n", now - t0, flips, blts, unl, unlp);
@@ -39,6 +78,9 @@ static void tick(void)
             SetFilePointer(h, 0, NULL, FILE_END);
             WriteFile(h, b, n, &w, NULL);
             { char d[80]; int m = wsprintfA(d, "FPSMARK %s", b); for (int i = 0; i < m; i++) __asm__ volatile("outb %0, $0xE9" :: "a"(d[i])); }
+#ifdef NFS2_PROFILE
+            report(now - t0, h);
+#endif
             CloseHandle(h);
         }
         last = now;
@@ -62,13 +104,66 @@ static HRESULT WINAPI my_flip(void *s, void *o, DWORD f)
 }
 static HRESULT WINAPI my_blt(void *s, LPRECT d, void *src, LPRECT sr, DWORD f, void *fx)
 {
+#ifdef NFS2_PROFILE
+    allblt++;
+#endif
     HRESULT r = ((HRESULT (WINAPI *)(void *, LPRECT, void *, LPRECT, DWORD, void *))SF_ORIG(s, sf_blt))(s, d, src, sr, f, fx);
     if (s == primary && src) { blts++; tick(); }
     return r;
 }
+#ifdef NFS2_PROFILE
+static HRESULT WINAPI my_fast(void *s, DWORD x, DWORD y, void *src, LPRECT sr, DWORD flags)
+{
+    fastblt++;
+    return ((HRESULT (WINAPI *)(void *, DWORD, DWORD, void *, LPRECT, DWORD))SF_ORIG(s, sf_fast))(s, x, y, src, sr, flags);
+}
+
+static HRESULT WINAPI my_lock(void *s, LPRECT rect, LPDDSURFACEDESC desc, DWORD flags, HANDLE event)
+{
+    DWORD begin = stamp();
+    HRESULT r = ((HRESULT (WINAPI *)(void *, LPRECT, LPDDSURFACEDESC, DWORD, HANDLE))SF_ORIG(s, sf_lock))(s, rect, desc, flags, event);
+    DWORD end = stamp();
+    if (s == primary) {
+        lock_ticks += end - begin;
+        if (FAILED(r))
+            errors++;
+        else {
+            locks++;
+            if (locked)
+                errors++;
+            locked = 1;
+            locked_at = end;
+            rects += rect != NULL;
+            flags_seen |= flags;
+            gmask = desc->ddpfPixelFormat.dwGBitMask;
+            pitch = desc->lPitch;
+            width = desc->dwWidth;
+            height = desc->dwHeight;
+            addr = (DWORD)desc->lpSurface;
+            bpp = desc->ddpfPixelFormat.dwRGBBitCount;
+        }
+    }
+    return r;
+}
+#endif
+
 static HRESULT WINAPI my_unl(void *s, void *p)
 {
+#ifdef NFS2_PROFILE
+    DWORD begin = stamp();
+#endif
     HRESULT r = ((HRESULT (WINAPI *)(void *, void *))SF_ORIG(s, sf_unl))(s, p);
+#ifdef NFS2_PROFILE
+    DWORD end = stamp();
+    if (s == primary) {
+        unlock_ticks += end - begin;
+        if (locked)
+            held += begin - locked_at;
+        if (!locked || FAILED(r))
+            errors++;
+        locked = 0;
+    }
+#endif
     unl++; if (s == primary) unlp++;
     tick();
     return r;
@@ -85,7 +180,15 @@ static void hook_sf(void *obj)
     void **vt = *(void ***)obj;
     if (sf_find(obj) >= 0 || n_sf == 8) return;
     sf_vt[n_sf] = vt; sf_qi[n_sf] = vt[0]; sf_blt[n_sf] = vt[5]; sf_flip[n_sf] = vt[11]; sf_unl[n_sf] = vt[32];
+#ifdef NFS2_PROFILE
+    sf_lock[n_sf] = vt[25];
+    sf_fast[n_sf] = vt[7];
+#endif
     n_sf++;
+#ifdef NFS2_PROFILE
+    put(vt, 25, my_lock);
+    put(vt, 7, my_fast);
+#endif
     put(vt, 0, my_sqi); put(vt, 5, my_blt); put(vt, 11, my_flip); put(vt, 32, my_unl);
 }
 
