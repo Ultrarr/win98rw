@@ -1289,13 +1289,25 @@ to low addresses. Moving only the former into the shared arena
 in a test build still gave the detach fault. Moving the latter
 there let the loader resolve DriverInit3D. This experiment changes
 both address and module lifetime. It does not establish which
-change matters or whether the entry point ran.
+change matters or whether the entry point ran. A further test kept
+the high allocation but used a private module record and ordinary
+FreeLibrary handling. DriverInit3D still resolved and a VirtualAlloc
+call came from the relocated DLL. Keeping the library loaded by
+changing FreeLibrary was unnecessary for reaching that call.
 
 With that test loader, the [LDT view](vdd.md#display-access-to-the-ldt)
 let W16TEST /D pass the descriptor read on PCI and AGP. The next
 fault on both was a read at C024B000h, the value in ESI from a
 different registration call (ECX = 4). The test loader is local
-to the experiment. Active BASE object creation remains open.
+to the experiment. Active BASE object creation with the full
+package remains open.
+
+On a [2D test disk](../TESTING.md#ati-base-2d-control) with the
+ordinary loader, only the name of ATI3DRAE.DLL changed. On both
+PCI and AGP the active display now returned E0007870h from
+DriverInit and passed W16TEST /D. The successful path on PCI
+also received the ECX = 4 reply. Receiving that reply alone
+does not establish that the client needs to read the address.
 
 ### Missing Win16 registry entries
 

@@ -60,6 +60,13 @@ comparison](../docs/BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
 on PCI, start ATIR3 at 8 bpp to let it take back the primary after
 the 16-bit menu. A 16-bit ATIR3 desktop leaves the race on VBE.
 
+For [Jazz Jackrabbit 2](../docs/GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
+with DDHAL, start the PCI profile at 640×480×8. ATIR3 runs with
+the complete package. For ATI2DRAE keep the full BASE installation
+as a control and use the [2D test disk](../docs/TESTING.md#ati-base-2d-control)
+for the working run. The 2D test still uses the original Win16
+driver, mini-VDD and ATID32AE.DLL.
+
 For the other two BASE runs we changed just `gfxcard` in copies of
 these profiles and installed each package on a clean disk. Use
 `mach64_ragexl_pci` (1002:4752) on the Soltek board and

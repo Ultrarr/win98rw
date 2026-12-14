@@ -563,14 +563,19 @@ Next display work on emulators, in order:
    and DirectDraw object creation at 16 bpp on Rage Pro PCI and
    AGP, LT Pro AGP and XL PCI. With [room for the 8 bpp PDEVICE](cleanroom/win16-display.md#changing-the-desktop-depth),
    GDI passes 16 → 8 → 16 on Rage Pro PCI and AGP and the reverse
-   on PCI. The active GDI case still stops during the call
-   to DriverInit in ATID32AE.DLL on PCI and AGP. Standalone
+   on PCI. With the full package the active GDI case still stops
+   during DriverInit in ATID32AE.DLL on PCI and AGP. The
+   [2D control](TESTING.md#ati-base-2d-control) with ATI3DRAE.DLL
+   set aside passes active W16TEST /D on both buses. On PCI at
+   16 bpp it passes HALTEST /V and /T. Investigate /M next. Both
+   depths reach VBE and fault before the ATI desktop returns.
+   Compare the driver callbacks during this transition with ATIR3.
+   Standalone
    [ExtEscape controls](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll)
    returned the same counts on Windows 98 SE. Check placement and
    lifetime of the auxiliary DLL and the mapping requested through
    VDD 83h with ECX = 4. Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
-   as a separate control. Check DirectDraw mode changes and surface creation once
-   DriverInit completes. Check active GDI on LT Pro and XL separately.
+   as a separate control. Check active GDI on LT Pro and XL separately.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
    [register views](cleanroom/vdd.md#registers-behind-the-base-selectors),
    [Win16 selector limits](cleanroom/win16-display.md#win16-selectors-on-windows-98-se),
@@ -583,9 +588,10 @@ Next display work on emulators, in order:
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.
    Sharing W16HOST's log fixed the failure after Single Player.
    The trace confirmed the driver's WaitForVerticalBlank callback.
-   With BASE it reaches the same level with W98RW_DDHAL=0. With
-   W98RW_DDHAL=1 it faults after checking video modes. Repeat both
-   runs after active screen object creation works.
+   With full BASE it reaches the same level with W98RW_DDHAL=0
+   and faults after checking video modes with W98RW_DDHAL=1. With
+   the 2D control and W98RW_DDHAL=1 it loads the level and accepts
+   input. Keep the full installation as a regression case.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
