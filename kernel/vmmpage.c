@@ -16,7 +16,6 @@
 
 #define RSV_BASE 0xE0000000u
 #define RSV_END 0xF0000000u
-#define PTE_OWNED 0x200u            /* a frame _PageCommit took: freed on decommit */
 
 #define PR_PRIVATE 0x80000400u
 #define PR_SHARED 0x80060000u
@@ -46,6 +45,7 @@ static void *mmove(void *d, const void *s, u32 n)
 
 static struct reservation {
     u32 lin, n;
+    u32 *frames;                    /* RAM allocated here, independent of the current mapping */
     int allocated;                  /* _PageAllocate handle as well as a reservation */
 } *rsv;                             /* sorted by address */
 static u32 nrsv, capacity;
@@ -73,12 +73,16 @@ static int rsv_add(u32 lin, u32 n)
         rsv = p;
         capacity = cap;
     }
+    u32 *frames = heap_alloc(n * sizeof *frames, 1);
+    if (!frames)
+        return 0;
     u32 i = 0;
     while (i < nrsv && rsv[i].lin < lin)
         i++;
     mmove(&rsv[i + 1], &rsv[i], (nrsv - i) * sizeof rsv[0]);
     rsv[i].lin = lin;
     rsv[i].n = n;
+    rsv[i].frames = frames;
     rsv[i].allocated = 0;
     nrsv++;
     return 1;
@@ -125,15 +129,24 @@ static u32 pte_bits(u32 flags)
     return 1 | (flags & PC_WRITEABLE ? 2 : 0) | (flags & PC_USER ? 4 : 0);
 }
 
-static void decommit(u32 lin, u32 n)
+/* Mini-VDDs can replace a PTE's frame number directly while retaining
+ * its low bits. Never infer ownership from the PTE they leave behind. */
+static u32 *owned_frames(u32 lin, u32 n)
+{
+    int i = rsv_of(lin, n);
+    return i < 0 ? NULL : rsv[i].frames + (lin - rsv[i].lin) / 4096;
+}
+
+static void decommit(u32 lin, u32 n, u32 *frames)
 {
     for (u32 i = 0; i < n; i++) {
-        u32 a = lin + i * 4096, v = mm_pte_get(a);
-        if (!(v & 1))
-            continue;
-        mm_pte_set(a, 0);
-        if (v & PTE_OWNED)
-            frame_free(v & ~0xFFFu);
+        u32 a = lin + i * 4096;
+        if (mm_pte_get(a))
+            mm_pte_set(a, 0);
+        if (frames[i]) {
+            frame_free(frames[i]);
+            frames[i] = 0;
+        }
     }
 }
 
@@ -145,23 +158,31 @@ static u32 c_page_commit(u32 page, u32 n, u32 hpd, u32 pager, u32 flags)
 {
     (void)hpd; (void)pager;
     u32 lin = page << 12;
-    if (rsv_of(lin, n) < 0)
+    u32 *frames = owned_frames(lin, n);
+    if (!frames)
         return 0;
     for (u32 i = 0; i < n; i++) {
         u32 a = lin + i * 4096;
         if (mm_pte_get(a) & 1)
             continue;
-        u32 f = frame_alloc();
-        if (!f || !mm_pte_set(a, f | pte_bits(flags) | PTE_OWNED)) {
-            if (f)
+        u32 f = frames[i] ? frames[i] : frame_alloc();
+        if (!f || !mm_pte_set(a, f | pte_bits(flags))) {
+            if (f && !frames[i])
                 frame_free(f);
             for (u32 k = 0; k < i; k++)
-                if (mm_pte_get(lin + k * 4096) & PTE_OWNED)
-                    decommit(lin + k * 4096, 1);
+                if (frames[k] & 1) {
+                    frames[k] &= ~1u;
+                    decommit(lin + k * 4096, 1, frames + k);
+                }
             return 0;
         }
-        memset(P2V(f), 0, 4096);
+        if (!frames[i]) {
+            frames[i] = f | 1;      /* new in this call, for rollback */
+            memset(P2V(f), 0, 4096);
+        }
     }
+    for (u32 i = 0; i < n; i++)
+        frames[i] &= ~1u;
     return 1;
 }
 
@@ -189,7 +210,9 @@ u32 vmmpage_alloc_count(u32 h)
 
 int vmmpage_owned(u32 lin)
 {
-    return (mm_pte_get(lin) & (1 | PTE_OWNED)) == (1 | PTE_OWNED);
+    u32 *frame = owned_frames(lin, 1);
+    u32 pte = mm_pte_get(lin);
+    return frame && *frame && (pte & 1) && (pte & ~0xFFFu) == *frame;
 }
 
 /* _PageCommitPhys(page, nPages, physpg, flags): physical pages (a frame
@@ -198,11 +221,12 @@ int vmmpage_owned(u32 lin)
 static u32 c_page_commit_phys(u32 page, u32 n, u32 phys, u32 flags)
 {
     u32 lin = page << 12;
-    if (page >= RSV_END / 4096 || rsv_of(lin, n) < 0)
+    u32 *frames = owned_frames(lin, n);
+    if (page >= RSV_END / 4096 || !frames)
         return 0;
     for (u32 i = 0; i < n; i++) {
         u32 p = (phys + ((flags & PC_INCR) ? i : 0)) << 12;
-        decommit(lin + i * 4096, 1);
+        decommit(lin + i * 4096, 1, frames + i);
         if (!mm_pte_set(lin + i * 4096, p | pte_bits(flags)))
             return 0;
     }
@@ -214,9 +238,10 @@ static u32 c_page_commit_phys(u32 page, u32 n, u32 phys, u32 flags)
 static u32 c_page_decommit(u32 page, u32 n, u32 flags)
 {
     (void)flags;
-    if (rsv_of(page << 12, n) < 0)
+    u32 *frames = owned_frames(page << 12, n);
+    if (!frames)
         return 0;
-    decommit(page << 12, n);
+    decommit(page << 12, n, frames);
     return 1;
 }
 
@@ -226,7 +251,8 @@ static u32 c_page_decommit(u32 page, u32 n, u32 flags)
 static u32 c_page_commit_contig(u32 page, u32 n, u32 flags, u32 align, u32 minp, u32 maxp)
 {
     u32 lin = page << 12;
-    if (!(flags & PCC_NOLIN) && rsv_of(lin, n) < 0)
+    u32 *frames = (flags & PCC_NOLIN) ? NULL : owned_frames(lin, n);
+    if (!(flags & PCC_NOLIN) && !frames)
         return 0;
     u32 lim = maxp ? (maxp + 1) * 4096 : 0xFFFFFFFFu;
     u32 phys = frame_alloc_aligned(n, align + 1, 0, lim);
@@ -238,10 +264,15 @@ static u32 c_page_commit_contig(u32 page, u32 n, u32 flags, u32 align, u32 minp,
     }
     if (flags & PCC_ZEROINIT)
         memset(P2V(phys), 0, n * 4096);
-    if (!(flags & PCC_NOLIN))
+    if (frames)
         for (u32 i = 0; i < n; i++) {
-            decommit(lin + i * 4096, 1);
-            mm_pte_set(lin + i * 4096, (phys + i * 4096) | 3 | (flags & PC_USER ? 4 : 0) | PTE_OWNED);
+            decommit(lin + i * 4096, 1, frames + i);
+            if (!mm_pte_set(lin + i * 4096, (phys + i * 4096) | 3 | (flags & PC_USER ? 4 : 0))) {
+                decommit(lin, i, frames);
+                frame_free_contig(phys + i * 4096, n - i);
+                return 0;
+            }
+            frames[i] = phys + i * 4096;
         }
     return phys;
 }
@@ -252,12 +283,28 @@ int vmmpage_free(u32 h)
 {
     for (u32 i = 0; i < nrsv; i++)
         if (rsv[i].lin == h) {
-            decommit(h, rsv[i].n);
+            decommit(h, rsv[i].n, rsv[i].frames);
+            heap_free(rsv[i].frames);
             mmove(&rsv[i], &rsv[i + 1], (nrsv - i - 1) * sizeof rsv[0]);
             nrsv--;
             return 1;
         }
     return 0;
+}
+
+/* A mini-VDD can redirect a page without going through _PageCommitPhys.
+ * Alias two test pages and verify that both original frames return once. */
+int vmmpage_selftest(void)
+{
+    u32 lin = vmmpage_alloc(2);
+    if (!lin)
+        return 0;
+    u32 free = mm_phys_free_frames();
+    u32 first = mm_pte_get(lin), second = mm_pte_get(lin + 4096);
+    if (!mm_pte_set(lin, (second & ~0xFFFu) | (first & 0xFFFu)))
+        return 0;
+    return !vmmpage_owned(lin) && vmmpage_owned(lin + 4096) &&
+           vmmpage_free(lin) && mm_phys_free_frames() == free + 2;
 }
 
 /* _PageModifyPermissions(page, nPages, permandmask, permormask): the

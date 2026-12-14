@@ -2800,6 +2800,8 @@ static void register_more(void)
 {
     config_services(creg, reg);     /* profile and registry */
     vmmpage_services(creg, reg);    /* pages, GART, strings, debug (vmmpage.c) */
+    if (boot.testmode && !vmmpage_selftest())
+        panic("VMM page ownership selftest failed");
     vmmev_services(reg);            /* events and time-outs (vmmev.c) */
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);

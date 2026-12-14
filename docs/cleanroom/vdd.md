@@ -330,8 +330,31 @@ win98rw their windows only partly overlap and have separate bases.
 [Reusing VMM mappings](vxd-services.md#repeated-device-mappings)
 preserved all six register views. InquireInfo still returned zero.
 On a separate boot, selecting linear 640x480x8 before the call also
-left InquireInfo at zero. The probe checks memory-mapped registers.
-The helper's block I/O path is a separate check.
+left InquireInfo at zero.
+
+On both guests the PCI resource list included 100h ports at 6800h.
+A Win16 probe read the same seven registers through that block before
+and after the registration calls. On each guest, byte, word and dword
+reads agreed with all six memory views. A separate trace during
+InquireInfo showed V86 reads of 4750h at 68E0h. These alone do not
+establish which values the Win16 helper used.
+
+### Repeating BASE registration
+
+On win98rw, run W16TEST /L /I with ATI2DRAE.DRV, exit W32RUN, then
+run the Win16 probe in a second W32RUN in the same boot. The first
+83h request with ECX = 475C0000h returned selector 022Fh to both
+clients. The mini-VDD allocated it only once. Clearing the entire
+LDT on the first exit made LSL fail in the second client.
+
+Keeping VxD selectors exposed a second failure at ECX = 475C0001h.
+The mini-VDD freed the eight pages used for the first data segment.
+The first page then mapped E0FFF000h and the kernel tried to return
+that address to the RAM allocator. With [separate frame accounting](vxd-services.md#141-pages-c-convention),
+the second registration reused the eight-page range at E0000000h
+and rebound the new client's own data selector. All five calls
+completed and all twelve register samples agreed with a fresh boot.
+The earlier InquireInfo call still returned zero.
 
 ## 6. VFLATD
 

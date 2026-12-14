@@ -1274,10 +1274,16 @@ EAX and the high one in EDX.
 | 7Bh `_GetDescriptor` | selector, VM, flags | EDX:EAX = descriptor, 0 if invalid |
 | 7Ch `_SetDescriptor` | selector, VM, high, low, flags | EAX nonzero on success |
 
-Our choices: there is one LDT (the DPMI host's), so the VM argument is
-not looked at; the "LDT selector" is a ring 0 data selector in the GDT
-over the LDT, made on first use; `_SetDescriptor` refuses the kernel's
-own GDT entries.
+win98rw uses the current DPMI host's LDT and ignores the VM argument.
+The LDT alias is a ring 0 data selector in the GDT made on first use.
+`_SetDescriptor` refuses the kernel's own GDT entries.
+
+The system host outlives individual clients. Selectors allocated by
+`_Allocate_LDT_Selector` remain in that host's LDT across client
+exit until freed. This applies to every entry in a contiguous range
+and to requests for a particular selector. A client selector changed
+by `_SetDescriptor` still belongs to the client. A DOS VM with its
+own DPMI host keeps its separate LDT.
 
 Windows 9x lets ring 3 code use the shared system arena above C0000000h.
 `ATI2VXAE.VXD` relies on it: it points the display driver's data selector
@@ -1342,6 +1348,13 @@ _PageReserve calls, but only allocations have a _PageGetSizeAddr size.
 _PageFree releases the remaining owned frames and removes borrowed
 mappings. _PageReAllocate refuses to copy an uncommitted or borrowed
 page and leaves the old block intact in that case.
+
+Each reservation records the RAM allocated for each page separately
+from its page table entries. A mini-VDD can change the frame number
+and leave the software bits alone. On [a second BASE registration](vdd.md#repeating-base-registration)
+the old ownership bit made `_PageFree` try to release the display
+aperture at E0FFF000h as RAM. The reservation now retains the original
+frame until replacement through a page service or decommit.
 
 TESTVXD writes to both pages of a PG_VM allocation and maps the text
 screen over the second. It checks the first page, the physical address

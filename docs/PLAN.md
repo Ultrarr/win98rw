@@ -592,8 +592,11 @@ Next display work on emulators, in order:
    reported 640x480x8 on both. [All six register views](cleanroom/vdd.md#registers-behind-the-base-selectors)
    returned matching chip and memory information. Selecting VBE 101h
    before InquireInfo or reusing device mappings still left it at
-   zero. Check the block I/O values seen by the Win16 helper against
-   the corresponding memory-mapped registers on the PCI profile.
+   zero. Reads through the PCI I/O block and the memory apertures
+   agree in the Win16 probe on each guest. [Repeating registration](cleanroom/vdd.md#repeating-base-registration)
+   after a client exit now works on PCI. Keep this separate from the
+   first InquireInfo failure. Compare the BIOS data exposed through
+   the Win16 helper's C000h and B000h selectors on the two systems.
    [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    now keeps the foreground after the splash (#328) and loads Dungeon
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.
