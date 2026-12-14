@@ -68,15 +68,13 @@ We then selected Single Player and continued with the defaults.
 | Windows 98 SE, ATIR3 | Dungeon Dilemma in the last four samples |
 | win98rw, ATIR3, W98RW_DDHAL=1 | Dungeon Dilemma with and without /T after the W16HOST fix |
 | win98rw, ATIR3, W98RW_DDHAL=0 | Dungeon Dilemma with and without /T |
-| win98rw, ATI2DRAE (BASE), W98RW_DDHAL=0 | Dungeon Dilemma and movement in the level |
-| win98rw, ATI2DRAE (BASE), W98RW_DDHAL=1 | Access violation after the video mode check |
+| win98rw, ATI2DRAE (full BASE), W98RW_DDHAL=0 | Dungeon Dilemma and movement in the level |
+| win98rw, ATI2DRAE (full BASE), W98RW_DDHAL=1 | Access violation after the video mode check |
+| win98rw, ATI2DRAE (BASE 2D control), W98RW_DDHAL=1 | Dungeon Dilemma and movement in the level |
 | win98rw, VBE, W98RW_DDHAL=0 | Dungeon Dilemma with /T |
 
-The BASE pair used the same game files, driver and system build (#341).
-Only W98RW_DDHAL changed in the startup commands. The active screen
-[driver probe](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll)
-also stops during initialization. The two failures still need to be
-matched in a game trace.
+The two full BASE runs on #341 used the same game files and driver.
+Only W98RW_DDHAL changed in the startup commands.
 
 With the old W16HOST, selecting Single Player with the HAL enabled
 led to an access violation or a DPMI client exit from real mode with
@@ -105,10 +103,27 @@ After the [primary display fix](cleanroom/win16-display.md#primary-display-enabl
 another PCI run with W98RW_DDHAL=1 and ATIR3 reached Dungeon
 Dilemma at 640×480×8. All 21 screen samples were readable. Compare
 the level and response to input since the background scrolls.
-With the BASE package and explicit display PnP on the same machine,
-JAZZ2.LOG reported an access violation immediately after
-`VID: Checking for available video modes`. The direct BASE driver
-test alone cannot establish that the game runs.
+
+On #342 we compared the full BASE package with the
+[2D control](TESTING.md#ati-base-2d-control) on two new PCI disks.
+The 129 game files, startup commands, controller and system binaries
+matched. Both used explicit display PnP, W98RW_PCSPK=0 and
+W98RW_DDHAL=1 at 640×480×8. Only the name of ATI3DRAE.DLL changed.
+On the full installation JAZZ2.LOG reported an access violation at
+01698B66h immediately after `VID: Checking for available video modes`.
+A repeat with /T and W98RW_TRACE=1 logged ATI3DRAE.DLL at 01697000h
+and the same exception address. The offset, 1B66h, matches the
+[W16TEST detach fault](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll).
+The game log alone does not identify the caller.
+
+On the 2D copy it recorded CASTLE1.j2l and the start of the game
+loop. All 21 samples were readable. The controller held Right and
+sent Jump twice. The later samples show progress through the level.
+The game reported a sound format warning. This run checks the
+graphics and input path. On a separate 2D boot with /T, DirectDraw
+selected ATID32AE.DLL with 3772 KiB of video memory. The log
+identifies the selected HAL. Which callbacks handled individual
+game operations remains to be checked.
 
 ## DOS programs
 

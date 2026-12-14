@@ -1404,6 +1404,45 @@ With the former GDI32 both W16TEST /D checks failed and DISPCHK
 reported a fallback. The updated GDI32 passed both checks and the
 8 → 16 → 8 bpp test.
 
+#### ATI BASE 2D control
+
+Keep the complete BASE installation. On a separate copy of that
+disk, before starting win98rw, check that ATI3DRAE.SAV is unused.
+From DOS on the copy, run
+
+    REN C:\WINDOWS\SYSTEM\ATI3DRAE.DLL ATI3DRAE.SAV
+
+This isolates the [auxiliary DLL](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll).
+Keep ATI2DRAE.DRV, ATI2VXAE.VXD, ATI2I9AE.DLL and ATID32AE.DLL
+in place. To restore the full package on the copy, rename the
+file back before boot. The driver files themselves are unchanged.
+
+Use the [BASE settings](#ati-base-primary-display) at 640×480×16.
+Set `W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATI2DRAE.DRV` before W98RW
+and keep W98RW_DDHAL=1. Run each check on a fresh boot.
+
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\S3E.LOG /D
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /V
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /T
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /M
+
+On #342 the 2D copy passed W16TEST on Rage Pro PCI and AGP.
+DriverInit returned E0007870h and DDCREATEDRIVEROBJECT returned 1.
+On PCI, HALTEST /V passed 24 checks including offscreen fills and
+copies. It reported 3,555,328 bytes free. HALTEST /T reported
+ATID32AE.DLL, primary F0000000h, pitch 1280 and a nonzero count
+of calls handled by the display driver. On a fresh copy with the
+complete package, W16TEST /D stopped in DriverInit.
+
+Repeat /M starting at 640×480×8 too. Both PCI runs on the 2D copy
+activated the ATI HAL, selected the intermediate VBE mode and then
+faulted before the mode return check passed. With a diagnostic GDI32
+on the 16 bpp start, GDI entered ReEnable for the original 16 bpp
+desktop. The client reported an access violation at 0000000Ch
+before the driver call returned. DISPCHK exercises a
+different GDI path. [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
+can start at 8 bpp without that round trip.
+
 #### Offscreen DirectDraw control
 
 Run the same `HALTEST.EXE /V` on both systems at the desktop depth.
