@@ -198,6 +198,7 @@ struct surface {
     void *sysmem;                   /* our allocation */
     int client_mem;                 /* SetSurfaceDesc gave the memory */
     int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
+    int native_mem;                 /* a hosted HAL placed this surface */
     int vram_caps;                  /* a video memory texture the software HAL keeps in system memory */
     DWORD vram_off;
     int is_primary;                 /* the visible page (front of the primary chain) */
@@ -245,6 +246,15 @@ struct clipper {
 
 extern struct ddraw *excl_owner;    /* the object in exclusive mode */
 extern struct ddraw *all_dd;
+
+/* A hosted HAL can call the DDRAW heap exports during CreateSurface
+ * and DestroySurface. The DirectDraw lock serializes these calls. */
+extern struct surface *native_client;
+HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
+void native_release(struct surface *s);
+void native_leave_mode(void);
+int vram_holds(struct surface *s, FLATPTR p, DWORD size);
+void vram_discard(struct surface *s);
 
 /* ddraw.c */
 HRESULT dd_create(int ver, int init, void **out);

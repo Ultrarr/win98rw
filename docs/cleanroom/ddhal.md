@@ -220,8 +220,26 @@ the system folder) and its entry point with dwContext,
   and Lock is the display pitch. An allocation may use the heap when
   either its first-pass or its fallback mask allows it. Narrower heaps
   and packing several surfaces side by side remain unsupported.
-  DDRAW allocates plain surfaces itself. It does not invoke the
-  driver's CreateSurface or DestroySurface callbacks.
+- **Offscreen placement.** For a single OFFSCREENPLAIN surface in
+  local video memory with the display format and a linear heap,
+  DDRAW tries the driver's 32-bit CreateSurface before allocating
+  space itself. If present, CanCreateSurface runs first. A driver
+  can decline that query and still handle creation, as observed
+  with [ATIR3](ati-base.md#driver-placement-of-offscreen-surfaces).
+  DDRAW passes one local surface with zero fpVidMem and lPitch.
+  It reads both results from the surface global. The pitch must
+  cover the visible row and the whole pitch × height range must fit
+  within a block allocated for this surface through the heap exports.
+  The first pixel may lie inside the block.
+- **Release and fallback.** DDRAW tracks which surface owns each
+  block allocated during CreateSurface. A declined request, an
+  unsupported operation or a missing or invalid placement leaves
+  allocation to DDRAW. Other handled errors reach the caller.
+  DDRAW reclaims leftover blocks on failure and after DestroySurface.
+  A free in either callback can only release that surface's blocks.
+  After a successful mode switch, DDRAW releases driver placements
+  before replacing the old heap. Restore can request a new placement.
+  Releasing a lost surface later cannot return a block in the new heap.
 - **Callbacks used**, each only when its flag says it is 32-bit:
   Blt, when the destination (and the source, if any) are in video
   memory and the driver's own caps cover the operation (`DDCAPS_BLT`,
@@ -268,6 +286,11 @@ the system folder) and its entry point with dwContext,
   by 800-row rectangular heap with OFFSCREENPLAIN allowed on the
   second pass. Both runs check nonblocking and waiting locks, pitch,
   copies, fills and the free count after releasing all surfaces.
+  On the linear heap, widths 65 through 70 at height 32 exercise
+  an aligned pointer inside a block, a failed CanCreateSurface,
+  allocation followed by an error, an undersized block, a pointer
+  into another live surface and a declined CreateSurface. HALTEST
+  checks the pitch, pixel contents, callback counts and free bytes.
   W16RECT.DRV also exports ReEnable, so HALTEST can exercise a
   round trip through a 16-bit VBE mode and back to the 8-bit driver.
   During DDCREATEDRIVEROBJECT it creates a DC and calls Win16 GDI.38

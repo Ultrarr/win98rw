@@ -1495,6 +1495,25 @@ After separating [HAL and HEL caps](cleanroom/ati-base.md#capabilities-and-video
 /T passed at 16 bpp on both PCI and AGP. Jazz 2 again reached CASTLE1
 on PCI with all 21 samples readable.
 
+For [driver allocation](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
+record the pitch and free bytes with two identical offscreen surfaces
+alive at once. Compare with the same driver on Windows 98 SE. Include
+65×32 to distinguish the driver's pitch from DWORD alignment. On PCI
+at 16 bpp, BASE and ATIR3 both gave pitch 192 and used 6,208 bytes
+per surface. At 8 bpp BASE gave pitch 128 and used 4,160 bytes.
+
+Run /M with two 65×32 video surfaces held across the mode changes.
+Both must be lost in the intermediate mode. After returning to the
+driver, check that the heap is free. Create a new surface, release
+one old surface and restore the other. Check free bytes after each
+step and read distinct pixels back from the new and restored surfaces.
+On PCI with BASE both directions passed. The 16 → 8 → 16 run also
+passed with BASE on AGP, with the 00 control on PCI and with ATIR3
+on PCI. With the new placement code and BASE defaults, /T passed
+at 16 bpp on Rage Pro PCI and AGP, LT Pro AGP and XL PCI. On PCI
+Jazz 2 again started the CASTLE1 game loop at 8 bpp. All 21 samples
+were readable, including those after movement and jump input.
+
 #### ATI BASE with eBMMode off
 
 The [Windows 98 SE reference](cleanroom/ati-base.md#windows-98-se-controls)
@@ -1804,10 +1823,13 @@ Start once at 8 bpp and once at 16 bpp. The program requests the other
 depth and returns to the original one without leaving exclusive mode.
 It checks that the HAL is off during VBE, then checks the original
 primary address and pitch, the HAL call count and a pixel in a new
-offscreen surface. In a 16-bit VBE mode with room for page flipping
+offscreen surface. The extended test also checks
+[lost surfaces and Restore](#ati-base-with-the-default-settings).
+In a 16-bit VBE mode with room for page flipping
 it also checks GetPixel on the newly displayed page after Flip.
 Both directions passed on the S3 control with
-the Windows 98 SE driver. This exercises ReEnable at the starting
+the Windows 98 SE driver before the added Restore checks.
+This exercises ReEnable at the starting
 depth. The intermediate mode still comes from VBE.
 
 To check ownership in [NFS II SE](BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx),

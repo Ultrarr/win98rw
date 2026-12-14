@@ -17,8 +17,11 @@
 
 /* the bits of a callback table's dwFlags: entry n is a 32-bit function
  * (ddrawi.h: DDHAL_CB32_*, DDHAL_SURFCB32_*) */
+#define CB32_CREATESURFACE 0x02
 #define CB32_WAITFORVERTICALBLANK 0x10
+#define CB32_CANCREATESURFACE 0x20
 #define CB32_GETSCANLINE 0x80
+#define SURFCB32_DESTROYSURFACE 0x01
 #define SURFCB32_LOCK 0x08
 #define SURFCB32_UNLOCK 0x10
 #define SURFCB32_BLT 0x20
@@ -39,6 +42,7 @@ static DWORD calls;                     /* HAL calls handled, for W98RW_DDTRACE 
 static DWORD hal_caps;                  /* the driver's own DDCAPS_* */
 
 int native_active(void) { return active; }
+struct surface *native_client;
 
 /* ------------------------------------------------------------ wrappers */
 
@@ -50,6 +54,98 @@ static int in_vram(LPDDRAWI_DDRAWSURFACE_LCL l)
 /* the vendor's function when its flag says it is a 32-bit one */
 #define VCB(name, flag) (active && (vcb.dwFlags & (flag)) ? vcb.name : NULL)
 #define VSURF(name, flag) (active && (vsurf.dwFlags & (flag)) ? vsurf.name : NULL)
+
+/* While a callback runs, the heap exports tag the driver's allocations
+ * with the surface. A separate identity is needed even when the next
+ * mode puts the heap back at exactly the same address. */
+void native_release(struct surface *s)
+{
+    LPDDHALSURFCB_DESTROYSURFACE f = VSURF(DestroySurface, SURFCB32_DESTROYSURFACE);
+    s->native_mem = 0;
+    if (f && !dd_detaching) {
+        DDHAL_DESTROYSURFACEDATA d = { &dd_gbl, &s->lcl, DD_OK, NULL };
+        struct surface *prev = native_client;
+        native_client = s;
+        f(&d);
+        native_client = prev;
+    }
+    vram_discard(s);
+    s->gbl.fpVidMem = 0;
+    s->gbl.dwBlockSizeX = s->gbl.dwBlockSizeY = 0;
+    s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
+}
+
+/* Single local offscreen surfaces in the display format. Give the
+ * driver a chance to allocate before the HEL reserves any memory.
+ * CanCreateSurface may decline even when CreateSurface handles it. */
+HRESULT native_place(struct surface *s)
+{
+    LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
+    DWORD caps = s->desc.ddsCaps.dwCaps;
+    if (!make || !(caps & DDSCAPS_OFFSCREENPLAIN) ||
+        (caps & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM)) ||
+        !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR) ||
+        memcmp(&s->desc.ddpfPixelFormat, &dd_gbl.vmiData.ddpfDisplay, sizeof(DDPIXELFORMAT)))
+        return S_FALSE;
+
+    DDSURFACEDESC desc = { 0 };
+    desc.dwSize = sizeof desc;
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc.dwWidth = s->desc.dwWidth;
+    desc.dwHeight = s->desc.dwHeight;
+    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
+    if (can) {
+        DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, FALSE, DD_OK, NULL };
+        if (can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
+            return c.ddRVal == DDERR_UNSUPPORTED ? S_FALSE : c.ddRVal;
+    }
+
+    DDRAWI_DDRAWSURFACE_GBL old_gbl = s->gbl;
+    DDRAWI_DDRAWSURFACE_LCL old_lcl = s->lcl;
+    DDRAWI_DDRAWSURFACE_MORE old_more = s->more;
+    s->lcl.ddsCaps.dwCaps = desc.ddsCaps.dwCaps | DDSCAPS_LOCALVIDMEM;
+    s->gbl.fpVidMem = 0;
+    s->gbl.lPitch = 0;
+    LPDDRAWI_DDRAWSURFACE_LCL list[] = { &s->lcl };
+    DDHAL_CREATESURFACEDATA d = { &dd_gbl, &desc, list, 1, DD_OK, NULL };
+    struct surface *prev = native_client;
+    native_client = s;
+    DWORD r = make(&d);
+    native_client = prev;
+    HRESULT hr = S_FALSE;
+    if (r == DDHAL_DRIVER_HANDLED && SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem) {
+        LONG pitch = s->gbl.lPitch;
+        DWORD h = s->desc.dwHeight;
+        if (pitch > 0 && (DWORD)pitch >= s->desc.dwWidth * bytes_pp(disp.bpp) &&
+            h <= ~0u / (DWORD)pitch && vram_holds(s, s->gbl.fpVidMem, h * pitch)) {
+            s->native_mem = 1;
+            s->desc.lPitch = pitch;
+            calls++;
+            return DD_OK;
+        }
+        native_release(s);
+    } else {
+        vram_discard(s);
+        if (r == DDHAL_DRIVER_HANDLED && FAILED(d.ddRVal) && d.ddRVal != DDERR_UNSUPPORTED)
+            hr = d.ddRVal;
+    }
+    s->gbl = old_gbl;
+    s->lcl = old_lcl;
+    s->more = old_more;
+    return hr;
+}
+
+void native_leave_mode(void)
+{
+    if (!active)
+        return;
+    for (struct ddraw *dd = all_dd; dd; dd = dd->next)
+        for (struct surface *s = dd->surfaces; s; s = s->next)
+            if (s->native_mem)
+                native_release(s);
+    active = 0;
+}
 
 /* what the driver's caps say it does (the HEL does the rest): fills,
  * copies, stretching and colour keys; mirroring and the other effects
@@ -183,12 +279,10 @@ static DWORD PASCAL n_GetScanLine(LPDDHAL_GETSCANLINEDATA d)
  * Never pass a VBE surface to a suspended driver. */
 static DWORD PASCAL n_SetMode(LPDDHAL_SETMODEDATA d)
 {
+    DWORD gen = mode_gen;
     DWORD r = ((LPDDHAL_SETMODE)hel.cb.SetMode)(d);
-    if (SUCCEEDED(d->ddRVal)) {
-        active = 0;
-        if (disp.flags & W98RW_DISP_DRIVER)
-            native_resume();
-    }
+    if (gen != mode_gen && (disp.flags & W98RW_DISP_DRIVER))
+        native_resume();
     return r;
 }
 

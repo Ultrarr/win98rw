@@ -3,7 +3,8 @@
  * HAL DLL is made (docs/cleanroom/ddhal.md): DriverInit gets a 16:16
  * pointer to memory shared with the 16-bit driver, converts it with
  * KERNEL32's MapSL and writes the addresses of its callbacks there:
- * CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus.
+ * CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus,
+ * CanCreateSurface, DestroySurface.
  * Blt really fills and copies 8-bit surfaces (the memory "screen" of
  * W16DISP.DRV); every callback counts its calls for the tests.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -18,13 +19,70 @@
  * fills, copies, locks, vertical blank waits, status queries */
 static DWORD calls, n_fill, n_copy, n_lock, n_vb, n_status;
 static DWORD driver_context;
+static DWORD made, destroyed;
+static FLATPTR first;
+
+/* HALTEST uses widths 65..70 to select different driver replies on
+ * W16DISP's linear heap. The other tests use runtime allocation. */
+static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
+{
+    if (d->lpDDSurfaceDesc->dwWidth != 66)
+        return NOTHANDLED;
+    d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+    return HANDLED;
+}
 
 static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
 {
     calls++;
     d->ddRVal = DD_OK;
+    if (!d->lpDDSurfaceDesc)             /* W16TEST's empty request */
+        return HANDLED;
+    DWORD w = d->lpDDSurfaceDesc->dwWidth;
+    if (w < 65 || w > 70 || d->lpDDSurfaceDesc->dwHeight != 32)
+        return HANDLED;                  /* fpVidMem still zero */
+    if (w == 70)
+        return NOTHANDLED;
+    typedef FLATPTR (WINAPI *alloc_fn)(LPDDRAWI_DIRECTDRAW_GBL, int, DWORD, DWORD);
+    alloc_fn alloc = (alloc_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "DDHAL32_VidMemAlloc");
+    LPDDRAWI_DDRAWSURFACE_GBL g = d->lplpSList[0]->lpGbl;
+    if (!alloc || g->fpVidMem || d->dwSCnt != 1) {
+        d->ddRVal = DDERR_INVALIDOBJECT;
+        return HANDLED;
+    }
+    g->lPitch = 128;
+    if (w == 69) {                       /* belongs to another surface */
+        g->fpVidMem = first;
+        return HANDLED;
+    }
+    FLATPTR p = alloc(d->lpDD, 0, w == 68 ? 128 : 128 * 32 + 64, 1);
+    if (!p || w == 67) {                 /* fail after allocating */
+        d->ddRVal = DDERR_OUTOFVIDEOMEMORY;
+        return HANDLED;
+    }
+    g->fpVidMem = p + 64;                /* 68 leaves too little space */
+    if (w == 65) {
+        first = g->fpVidMem;
+        made++;
+    }
     return HANDLED;
 }
+
+static DWORD WINAPI destroy_surface(LPDDHAL_DESTROYSURFACEDATA d)
+{
+    typedef void (WINAPI *free_fn)(LPDDRAWI_DIRECTDRAW_GBL, int, FLATPTR);
+    free_fn give = (free_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "DDHAL32_VidMemFree");
+    LPDDRAWI_DDRAWSURFACE_GBL g = d->lpDDSurface->lpGbl;
+    if (!give)
+        return NOTHANDLED;
+    give(d->lpDD, 0, g->fpVidMem);
+    if (g->wWidth == 65)
+        destroyed++;
+    d->ddRVal = DD_OK;
+    return HANDLED;
+}
+
+__declspec(dllexport) DWORD WINAPI W16THAL_Allocations(void) { return made | (destroyed << 16); }
 
 static BYTE *at(LPDDRAWI_DDRAWSURFACE_LCL l, LONG x, LONG y)
 {
@@ -132,6 +190,8 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
     shared[2] = (DWORD)lock;
     shared[3] = (DWORD)wait_vb;
     shared[4] = (DWORD)blt_status;
+    shared[5] = (DWORD)can_create;
+    shared[6] = (DWORD)destroy_surface;
     driver_context = (DWORD)shared;
     return driver_context;
 }
