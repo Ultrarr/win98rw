@@ -482,6 +482,7 @@ extern struct vm *dpmi_vm;
 int dpmi_rm_vector_orig(u8 v, u16 *seg, u16 *off);  /* RM vector before the client hooked it */
 int dpmi_pm_callback_addr(u32 i, u16 *sel, u32 *off);
 u32 dpmi_sel_base(u16 sel);
+void *dpmi_pm_output(struct regs *r, u32 bytes); /* 16-bit PM API ES:DI */
 u32 dpmi_map_shared(u32 phys, u32 size, u32 cache, int own);   /* 0 if no room */
 int dpmi_unmap_shared(u32 lin);
 /* VMM's LDT selector services (_Allocate_LDT_Selector and friends) */

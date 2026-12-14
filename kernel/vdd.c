@@ -118,16 +118,23 @@ struct displayinfo {
     u16 refresh_max, refresh_min, low_horz, high_horz, low_vert, high_vert;
     u32 monitor_devnode;
     u8 hsync_pol, vsync_pol;
+    u32 reserved[4], desktop_x, desktop_y;
 } __attribute__((packed));
+
+enum {
+    DI_MODE = __builtin_offsetof(struct displayinfo, refresh_max),
+    DI_MONITOR = __builtin_offsetof(struct displayinfo, reserved),
+    DI_DESKTOP = sizeof(struct displayinfo)
+};
 
 #define DI_REFRESH_MAX_ONLY 0x200
 #define DI_MONITOR_NOT_VALID 0x080
 
-static void fill_displayinfo(void *buf, u32 size)
+static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
 {
     struct displayinfo d;
     memset(&d, 0, sizeof d);
-    d.hdr_size = sizeof d;
+    d.hdr_size = hdr_size;
     d.info_flags = DI_MONITOR_NOT_VALID;
     d.devnode = configmg_display_node();
     memcpy(d.driver, "DISPLAY", 8);
@@ -145,13 +152,15 @@ static void fill_displayinfo(void *buf, u32 size)
     d.bpp = (u8)depth;
     d.refresh_max = 60;
     d.refresh_min = 60;
-    memcpy(buf, &d, size < sizeof d ? size : sizeof d);
+    d.desktop_x = d.xres;
+    d.desktop_y = d.yres;
+    memcpy(buf, &d, size);
 }
 
 static void s_get_displayinfo(struct sregs *f)
 {
     if (f->edi && f->ecx)
-        fill_displayinfo((void *)f->edi, f->ecx);
+        fill_displayinfo((void *)f->edi, f->ecx < DI_MONITOR ? f->ecx : DI_MONITOR, DI_MONITOR);
     f->eflags &= ~EFL_CF;
 }
 
@@ -177,8 +186,6 @@ static void s_physical_io(struct sregs *f)
 static void s_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 /* ---------------------------------------------------------------- PM API */
-
-static u32 lin_of(u16 sel, u32 off);
 
 /* the display minidriver's call: r = its client registers */
 void vdd_pm_api(struct regs *r)
@@ -227,12 +234,17 @@ void vdd_pm_api(struct regs *r)
         break;
     }
     case 0x85: {                    /* VDD_GET_DISPLAY_CONFIG: ES:DI, ECX */
-        /* Windows 98's ATI and Cirrus drivers pass ECX = 4Ah with a
-         * 50-byte buffer on their stack: never more than DISPLAYINFO's
-         * 50 bytes are written (our choice, see vdd.md) */
-        u32 p = lin_of((u16)r->es, r->edi & 0xFFFF);
-        if (p)
-            fill_displayinfo((void *)p, r->ecx && r->ecx < sizeof(struct displayinfo) ? r->ecx : sizeof(struct displayinfo));
+        /* Windows 98 echoes the requested length but writes only complete
+         * groups of fields. Our only display is in the system VM. */
+        r->eax = 0xFFFFFFFFu;
+        r->eflags &= ~EFL_CF;
+        if (r->ebx != vms[0].id || r->ecx < 34)
+            break;
+        u32 n = r->ecx >= DI_DESKTOP ? DI_DESKTOP : r->ecx >= DI_MONITOR ? DI_MONITOR : DI_MODE;
+        void *buf = dpmi_pm_output(r, n);
+        if (!buf)
+            break;
+        fill_displayinfo(buf, n, (u16)r->ecx);
         r->eax = 0;
         break;
     }
@@ -261,8 +273,6 @@ void vdd_pm_api(struct regs *r)
 
 struct ddb vdd_ddb = { .req_device = 0x0A, .name = "VDD     " };
 static u32 vdd_tab[0x18];
-
-static u32 lin_of(u16 sel, u32 off) { return dpmi_sel_base(sel) + off; }
 
 void vdd_services(void)
 {

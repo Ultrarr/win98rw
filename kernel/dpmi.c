@@ -236,6 +236,12 @@ int dpmi_vxd_ldt_free(u16 sel)
     return 1;
 }
 
+static u32 desc_limit(u64 d)
+{
+    u32 lim = (u32)((d & 0xFFFF) | ((d >> 32) & 0xF0000));
+    return (d >> 55 & 1) ? (lim << 12 | 0xFFF) : lim;
+}
+
 /* _GetDescriptor / _SetDescriptor on a GDT or LDT selector */
 int dpmi_vxd_desc(u16 sel, u64 *d, int set)
 {
@@ -246,9 +252,7 @@ int dpmi_vxd_desc(u16 sel, u64 *d, int set)
         if (set) {
             H->ldt[i] = *d;
             /* a ring 3 segment on system memory: open its pages to ring 3 */
-            u32 base = desc_base(*d), lim = (u32)((*d & 0xFFFF) | ((*d >> 32) & 0xF0000));
-            if (*d >> 55 & 1)
-                lim = lim << 12 | 0xFFF;
+            u32 base = desc_base(*d), lim = desc_limit(*d);
             if ((*d >> 47 & 1) && ((*d >> 45) & 3) == 3 && base >= 0xC0000000u && lim < 0x400000u) {
                 u32 n = mm_user_share(base, lim + 1);
                 if (n)
@@ -500,6 +504,37 @@ int client_mem(uptr lin, u32 n, int write)
         if (!mm_user_access(p, write))
             return 0;
     return 1;
+}
+
+/* A 16-bit VxD API can return data below the caller's SP. If the buffer
+ * includes part of the far call frame, finish the return before copying
+ * (see the Windows 98 VDD test in docs/cleanroom/vdd.md). Otherwise the
+ * PM stub's ordinary RETF does the return. */
+void *dpmi_pm_output(struct regs *r, u32 bytes)
+{
+    u64 *data = sel_desc((u16)r->es);
+    u32 off = LO16(r->edi);
+    if (!data || ((*data >> 40) & 0xFE) != 0xF2 || !bytes ||
+        bytes > 0x10000 - off || off + bytes - 1 > desc_limit(*data))
+        return NULL;
+    uptr p = desc_base(*data) + off;
+    if (!client_mem(p, bytes, 1))
+        return NULL;
+    int big = sel_big((u16)r->ss);
+    u32 sp = big ? r->esp : LO16(r->esp);
+    uptr frame = sel_base((u16)r->ss) + sp;
+    if (p < frame + 4 && frame < p + bytes) {
+        if ((!big && sp > 0xFFFC) || !client_mem(frame, 4, 0))
+            return NULL;
+        u16 ip = peek16(frame), cs = peek16(frame + 2);
+        u64 *code = sel_desc(cs);
+        if ((cs & 3) != 3 || !code || ((*code >> 40) & 0xFC) != 0xF8 || ip > desc_limit(*code))
+            return NULL;
+        r->cs = cs;
+        r->eip = ip;
+        r->esp = big ? sp + 4 : (r->esp & 0xFFFF0000u) | LO16(sp + 4);
+    }
+    return (void *)p;
 }
 
 /* The client's stack or structure at lin cannot be used: its page fault */

@@ -1170,6 +1170,7 @@ preferred for the HAL's desktop, 16 → 8 → 16 also passed. This test
 checks that the driver is suspended at the other depth, that the
 original primary locks again and that the driver handles a fill
 whose last pixel reads back correctly.
+Both round trips also passed on AGP, with primary F0000000h.
 
 For an 8-bit test set `W98RW_VIDEO=640x480x8` before W98RW and run
 `W32RUN C:\DISPCHK /8`. Use the same driver and WC settings.
@@ -1208,6 +1209,17 @@ AGP registered 26. All four returned CR 0 with carry set, then supplied
 valid selectors to the Win16 driver. Both Enable calls returned zero,
 without a fault. With the setting omitted, Rage Pro PCI reproduced the
 InquireInfo fault at 16 bpp. BASE did not reach drawing.
+
+On PCI the same explicit PnP test still returned zero at both stages
+after extending [VDD_GET_DISPLAY_CONFIG](cleanroom/vdd.md#displayinfo-on-windows-98-se).
+For the automatic control set `W98RW_DISPLAY=W16RECT.DRV` and run
+`W32RUN DISPCHK /T` in C:\TESTS. Each ReEnable checks rejected
+queries, the 34 and 50 byte requests with untouched trailing data
+and the 74-byte stack reply used by both ATI packages. Require
+the Win16 driver flag at both depths and `DISPCHK: PASS`.
+On the 486 profiles with DDRAW WC disabled, the Cirrus GD5429 and
+S3 drivers also passed `W16TEST /E /P` at 640×480×16 after this
+change. Both rectangles and their borders matched on each card.
 
 Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
 the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)

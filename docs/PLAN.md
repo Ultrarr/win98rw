@@ -534,11 +534,14 @@ Next display work on emulators, in order:
    and validating SetInfo after a zero DriverInit restored the ATIR3
    2D HAL at 16 bpp. PCI and AGP pass primary Lock and offscreen
    fills and copies. [HALTEST /V](TESTING.md#offscreen-directdraw-control)
-   reports the same free memory on PCI as Windows 98 SE. PCI passes
-   HAL mode returns from both desktop depths. Check AGP. Revisit the
+   reports the same free memory on PCI as Windows 98 SE. Both buses pass
+   HAL mode returns from both desktop depths. Revisit the
    separate [direct W16TEST probe](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
    that faulted in ATIR3D16. BASE can now reopen the display class
-   key on PCI. Trace why it reports 8 bpp after receiving 16.
+   key on PCI. The [full VDD reply](cleanroom/vdd.md#displayinfo-on-windows-98-se)
+   still leaves both Enable calls returning zero. Check the first
+   BASE error before DIB_Enable and the subsequent CRT controller
+   initialization. The fixed 8 bpp message also appears at 800×600×16.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
