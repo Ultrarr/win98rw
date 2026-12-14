@@ -588,9 +588,10 @@ Next display work on emulators, in order:
    now matches Windows 98 SE on PCI. Without the override all
    four cards stopped on the C024B000h read in DISPCHK /D at
    8 bpp. On PCI the [VDD 83h reply](cleanroom/vdd.md#the-display-directory-query)
-   matches the guest page directory. Keep it private. Check
+   matches the guest page directory. Keep it private. The corrected
    [Win16 KERNEL return values](cleanroom/win16-thunks.md#76-generic-thunk-return-values)
-   and the QT_Thunk lookup first. Then follow the
+   let the driver resolve QT_Thunk. Check the call into that thunk
+   and follow the
    [BASE initialization checks](cleanroom/ati-base.md#handoff-to-the-implementer)
    for the zero address and locked command buffer pages. Repeat the
    full BASE checks with the defaults, including Jazz 2 on PCI.

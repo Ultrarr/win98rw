@@ -75,9 +75,9 @@ static void clean_import_dir(void)
 
 static void fail(int n, const char *what, u32 got)
 {
-    char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
-    say("W16TEST: ");
-    say(b);
+    char b[4] = { (char)('0' + n / 100), (char)('0' + n / 10 % 10), (char)('0' + n % 10), 0 };
+    say("W16TEST: FAIL ");
+    say(n >= 100 ? b : b + 1);
     say(": ");
     say(what);
     say(", got ");
@@ -94,6 +94,7 @@ typedef u32 (WINAPI *call_fn)(u32, const u16 *, int, void *);
 typedef void *(WINAPI *mapsl_fn)(u32);
 typedef u32 (WINAPI *mapls_fn)(const void *, u32);
 typedef const char *(WINAPI *getlog_fn)(u32 *);
+struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; };
 
 static char logpath[128];
 
@@ -529,6 +530,42 @@ static const char sx_inf[] =
 
 static u16 hiw(u32 v) { return (u16)(v >> 16); }
 
+/* The call result is DX:AX. Check the full EAX separately, as seen by
+ * a 386 Win16 caller (docs/cleanroom/win16-thunks.md, section 7.6). */
+static void generic_thunks(u16 kern, proc_fn proc, call_fn call, mapls_fn map)
+{
+    static const char dll[] = "KERNEL32.DLL", name[] = "QT_Thunk", missing[] = "NonexistentW98RWProcedure";
+    const struct w16regs seed = { .eax = 0xA55A1234, .edx = 0x5AA54321 };
+    struct w16regs regs = seed;
+    u32 load = proc(kern, (const char *)513), free32 = proc(kern, (const char *)514);
+    u32 lookup = proc(kern, (const char *)515), pointer = proc(kern, (const char *)516);
+    u32 d = map(dll, sizeof dll), p = map(name, sizeof name), bad = map(missing, sizeof missing);
+    if (!load || !free32 || !lookup || !pointer || !d || !p || !bad)
+        fail(100, "generic thunk imports or strings", 0);
+    u16 lib[] = { hiw(d), (u16)d, 0, 0, 0, 0 };
+    u32 h = call(load, lib, 6, &regs);
+    if (!h || h != (u32)GetModuleHandleA(dll) || regs.eax != h)
+        fail(101, "LoadLibraryEx32W EAX and DX:AX", regs.eax);
+    u16 fn[] = { hiw(h), (u16)h, hiw(p), (u16)p };
+    regs = seed;
+    u32 entry = call(lookup, fn, 4, &regs);
+    if (!entry || entry != (u32)GetProcAddress((HMODULE)h, name) || regs.eax != entry)
+        fail(102, "GetProcAddress32W EAX and DX:AX", regs.eax);
+    fn[2] = hiw(bad);
+    fn[3] = (u16)bad;
+    regs = seed;
+    if (call(lookup, fn, 4, &regs) || regs.eax)
+        fail(103, "GetProcAddress32W missing name", regs.eax);
+    u16 ptr[] = { hiw(d), (u16)d, 1 };
+    regs = seed;
+    if (call(pointer, ptr, 3, &regs) != (u32)dll || hiw(regs.eax) != hiw(seed.eax))
+        fail(104, "GetVDMPointer32W DX:AX and upper EAX", regs.eax);
+    regs = seed;
+    call(free32, fn, 2, &regs);
+    if (regs.eax != 1)
+        fail(105, "FreeLibrary32W EAX", regs.eax);
+}
+
 /* Win16 GlobalFlags only counts locks on discardable blocks. Exercise
  * both a replacement selector run and a flag-only GlobalReAlloc. */
 static void global_flags(u16 kern, proc_fn proc, call_fn call)
@@ -824,7 +861,6 @@ void __stdcall start(void)
     es &= 0xFFFF;
     if (!es)
         fail(12, "no VDD protected mode entry", 0);
-    struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; };
     struct w16regs rg = { 0x85, 1, 50, 0, 0, 0, 0, 0 };
     static u16 dinfo[25];
     mapls_fn W16_MapLS = (mapls_fn)GetProcAddress(h, "W16_MapLS");
@@ -1079,6 +1115,7 @@ void __stdcall start(void)
             fail(54, "KERNEL LocalAlloc/LocalSize/LocalReAlloc/LocalFree", a1 | a2 << 16);
     }
     global_flags(W16_LoadModule("KERNEL"), W16_GetProcAddress, W16_CallProc);
+    generic_thunks(W16_LoadModule("KERNEL"), W16_GetProcAddress, W16_CallProc, W16_MapLS);
     /* KERNEL.189 returns zero even on success. An empty selector
      * needs a segment type before GetSelectorLimit can read it. */
     {
