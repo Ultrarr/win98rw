@@ -91,6 +91,8 @@ CM_Get_First_Log_Conf   equ 1Ah
 CM_Get_Next_Res_Des     equ 1Fh
 CM_Get_Res_Des_Data     equ 22h
 CM_Get_Alloc_Log_Conf   equ 3Bh
+CM_Get_DevNode_Key_Size equ 3Ch
+CM_Get_DevNode_Key       equ 3Dh
 CM_Call_Enumerator_Function equ 54h
 VDD_ID                  equ 0Ah
 VDD_Get_DISPLAYINFO     equ 14h
@@ -1056,6 +1058,41 @@ check_config:
         cld
         repe    cmpsb
         jne     .irq
+        ; An exact fit keeps the final character, no NUL or guard write.
+        mov     word [id_buf + sb_id_len - 2], 0A5A5h
+        push    dword 0
+        push    dword sb_id_len - 1
+        push    id_buf
+        push    dword [devnode]
+        VxDCall CONFIGMG_ID, CM_Get_Device_ID
+        add     esp, 16
+        test    eax, eax
+        jnz     .irq
+        cmp     word [id_buf + sb_id_len - 2], 0A530h
+        jne     .irq
+        ; Hardware path Enum\<id>\<subkey> longer than 160 bytes.
+        push    dword 0
+        push    long_subkey
+        push    dword [devnode]
+        push    key_size
+        VxDCall CONFIGMG_ID, CM_Get_DevNode_Key_Size
+        add     esp, 16
+        test    eax, eax
+        jnz     .irq
+        cmp     dword [key_size], long_key_len
+        jne     .irq
+        mov     word [key_buf + long_key_len - 2], 0A5A5h
+        push    dword 0
+        push    dword long_key_len - 1
+        push    key_buf
+        push    long_subkey
+        push    dword [devnode]
+        VxDCall CONFIGMG_ID, CM_Get_DevNode_Key
+        add     esp, 20
+        cmp     eax, 1Ah                ; CR_BUFFER_SMALL, full prefix
+        jne     .irq
+        cmp     word [key_buf + long_key_len - 2], 0A558h
+        jne     .irq
         or      byte [pnp_bits], 10h
 .irq:   push    dword ALLOC_LOG_CONF
         push    dword [devnode]
@@ -1402,6 +1439,9 @@ file_self  db 'C:\TESTVXD.VXD', 0
 no_file    db 'C:\NOSUCH.VXD', 0
 sb_id      db 'ROOT\*PNPB003\0000', 0
 sb_id_len  equ $ - sb_id
+long_subkey times 140 db 'X'
+long_key_len equ 5 + (sb_id_len - 1) + 1 + ($ - long_subkey)
+           db 0
             align 4
 irq8_desc  dw 8, 0                      ; VPICD_IRQ_Descriptor
            dd irq8_hw, irq8_virt, irq8_eoi, 0, 0, 500, 0
@@ -1444,6 +1484,9 @@ other_info  resb 74
 pci_data    resb 8
 id_buf      resb 64
 id_buf_end:
+            alignb 4
+key_size    resd 1
+key_buf     resb long_key_len
             alignb 4
 hkey        resd 1
 reg_type    resd 1

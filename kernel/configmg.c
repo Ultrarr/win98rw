@@ -406,8 +406,24 @@ static u32 cm_id_size(u32 *len, u32 dn, u32 fl)
     (void)fl;
     struct devnode *d = dn_of(dn);
     if (!d) return CR_INVALID_DEVNODE;
+    if (!len) return CR_INVALID_POINTER;
     *len = slen(d->id);
     return CR_SUCCESS;
+}
+
+/* CONFIGMG counts the text only. Fill even a short buffer to its last
+ * byte, writing the terminator only when there is room beyond the text.
+ * Size queries use the same path with zero capacity. */
+static u32 cm_text(char *buf, u32 len, const char *const *parts)
+{
+    u32 n = 0;
+    for (; *parts; parts++)
+        for (const char *p = *parts; *p; p++, n++)
+            if (n < len)
+                buf[n] = *p;
+    if (n < len)
+        buf[n] = 0;
+    return n;
 }
 
 static u32 cm_get_id(u32 dn, char *buf, u32 len, u32 fl)
@@ -415,8 +431,9 @@ static u32 cm_get_id(u32 dn, char *buf, u32 len, u32 fl)
     (void)fl;
     struct devnode *d = dn_of(dn);
     if (!d) return CR_INVALID_DEVNODE;
-    cpy(buf, len, d->id);
-    return slen(d->id) < len ? CR_SUCCESS : CR_BUFFER_SMALL;
+    if (!buf && len) return CR_INVALID_POINTER;
+    const char *parts[] = { d->id, NULL };
+    return cm_text(buf, len, parts) > len ? CR_BUFFER_SMALL : CR_SUCCESS;
 }
 
 static u32 cm_get_depth(u32 *out, u32 dn, u32 fl)
@@ -611,21 +628,15 @@ static u32 cm_alloc_lc(struct cmconfig *c, u32 dn, u32 fl)
     return CR_SUCCESS;
 }
 
-static void key_of(struct devnode *d, const char *sub, u32 fl, char *out, u32 len)
+static u32 key_of(struct devnode *d, const char *sub, u32 fl, char *out, u32 len)
 {
-    char k[160];
-    u32 n = 0;
     const char *drv = (fl & 1) ? reg_str(config_dev_key(d->id, 0, NULL, 0), "Driver") : NULL;
-    const char *a = (fl & 1) ? "System\\CurrentControlSet\\Services\\Class\\" : "Enum\\";
-    while (*a && n < sizeof k - 1) k[n++] = *a++;
-    for (const char *b = (fl & 1) ? (drv ? drv : "MEDIA\\0000") : d->id; *b && n < sizeof k - 1;)
-        k[n++] = *b++;
-    if (sub && *sub) {
-        if (n < sizeof k - 1) k[n++] = '\\';
-        while (*sub && n < sizeof k - 1) k[n++] = *sub++;
-    }
-    k[n] = 0;
-    cpy(out, len, k);
+    const char *parts[] = {
+        (fl & 1) ? "System\\CurrentControlSet\\Services\\Class\\" : "Enum\\",
+        (fl & 1) ? (drv ? drv : "MEDIA\\0000") : d->id,
+        sub && *sub ? "\\" : NULL, sub, NULL
+    };
+    return cm_text(out, len, parts);
 }
 
 /* _GetRegistryPath (vmmpage.c): the software key of the node the VxD
@@ -634,8 +645,8 @@ u32 configmg_registry_path(struct ddb *ddb, char *buf, u32 n)
 {
     for (u32 i = 0; i < nnodes; i++)
         if (nodes[i].driver == ddb && ddb && reg_str(config_dev_key(nodes[i].id, 0, NULL, 0), "Driver")) {
-            key_of(&nodes[i], NULL, 1, buf, n);
-            return slen(buf) + 1;
+            u32 size = key_of(&nodes[i], NULL, 1, buf, n);
+            return size < n ? size + 1 : 0;
         }
     return 0;
 }
@@ -643,10 +654,9 @@ u32 configmg_registry_path(struct ddb *ddb, char *buf, u32 n)
 static u32 cm_key_size(u32 *len, u32 dn, const char *sub, u32 fl)
 {
     struct devnode *d = dn_of(dn);
-    char k[160];
     if (!d) return CR_INVALID_DEVNODE;
-    key_of(d, sub, fl, k, sizeof k);
-    *len = slen(k) + 1;
+    if (!len) return CR_INVALID_POINTER;
+    *len = key_of(d, sub, fl, NULL, 0);
     return CR_SUCCESS;
 }
 
@@ -654,8 +664,8 @@ static u32 cm_get_key(u32 dn, const char *sub, char *buf, u32 len, u32 fl)
 {
     struct devnode *d = dn_of(dn);
     if (!d) return CR_INVALID_DEVNODE;
-    key_of(d, sub, fl, buf, len);
-    return CR_SUCCESS;
+    if (!buf && len) return CR_INVALID_POINTER;
+    return key_of(d, sub, fl, buf, len) > len ? CR_BUFFER_SMALL : CR_SUCCESS;
 }
 
 /* CM_Read_Registry_Value: flags bit 0 = the driver (software) key */
@@ -1428,5 +1438,8 @@ void configmg_pm_api(struct regs *r)
     if (vmm_trace)
         kprintf("configmg: PM API %x -> %x\n", fn, res);
     r->eax = (r->eax & 0xFFFF0000u) | (res & 0xFFFF);
-    r->eflags &= ~EFL_CF;
+    if ((fn == 0x07 || fn == 0x3D) && res == CR_BUFFER_SMALL)
+        r->eflags |= EFL_CF;
+    else
+        r->eflags &= ~EFL_CF;
 }

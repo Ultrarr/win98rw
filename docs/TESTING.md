@@ -1247,6 +1247,12 @@ checks carry and EAX on a short request, a separate untouched buffer
 in EDI, the bounds of the 50- and 74-byte replies and both desktop
 dimensions. The earlier kernel failed check 15 with a service mask
 of 191 instead of 255.
+
+Check 14 uses the Sound Blaster node to test [CONFIGMG strings](cleanroom/configmg.md#device-ids-and-registry-key-lengths).
+It checks an exact fit for the device ID and a short buffer for a
+hardware key longer than 160 bytes. Both calls check the last byte
+written and the guard immediately after it.
+
 On Rage Pro PCI with BASE, compare the CONFIGMG writes from the
 explicit PnP boot above. With the buffer passed in EAX, Reference Clock
 changed from `????` to `598` and Hardware Table Length from 0 to 2,

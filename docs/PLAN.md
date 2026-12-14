@@ -30,9 +30,14 @@ wizards.
 ## Work order
 
 The numbered stages below group work by subsystem. For the next changes
-use this order (2026-12-13). For a specific device, reuse an existing
+use this order (2026-12-14). For a specific device, reuse an existing
 Windows 98 driver. We can write [system drivers](#decisions) shared
 across devices, including a FAT file system driver that uses IOS.
+
+Prioritize compatibility with installed drivers and games. Use short
+startup, drawing and mode change checks from [GAMES.md](GAMES.md)
+where possible. Defer further NFS II SE tuning and refactoring until
+these paths work.
 
 1. **Kernel and memory.** The registry now uses less memory (#282).
    Five existing display drivers and six sound and MIDI drivers now
@@ -573,8 +578,11 @@ Next display work on emulators, in order:
    configuration twice during PnP. Returning the [Windows 98 SE
    CMCONFIG entries](cleanroom/configmg.md#display-allocation-through-the-vxd-service)
    in both calls on a test build, including attributes and ordering,
-   did not change the result. Check the earlier mini-VDD registration
-   and mode queries against the working Windows 98 SE installation.
+   did not change the result. The [first BASE registration query](cleanroom/vdd.md#first-base-registration-query)
+   and [CONFIGMG device strings](cleanroom/configmg.md#device-ids-and-registry-key-lengths)
+   now agree with Windows 98 SE on PCI. BASE still returns zero from
+   InquireInfo. Check the remaining mini-VDD replies and the mode
+   information available to the Win16 helper.
    The later VDD 83h call with
    ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
