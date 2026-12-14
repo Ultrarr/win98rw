@@ -49,7 +49,7 @@ Numbering (from `vxd_vdd.h`):
 | 11h | VDD_Get_Special_VM_IDs | out: ESI and EDI = pseudo VM handles for the planar and message mode states **(verify)** |
 | 12h | VDD_Register_Extra_Screen_Selector | a selector (EAX) that the VDD must keep pointing at the screen |
 | 13h | VDD_Takeover_VGA_Port | |
-| 14h | VDD_Get_DISPLAYINFO | EDI = buffer, ECX = its size: the `DISPLAYINFO` of section 3 |
+| 14h | VDD_Get_DISPLAYINFO | EAX = linear buffer, ECX = size in bytes. Returns [DISPLAYINFO](#displayinfo-on-windows-98-se), EAX = 0 and CF clear on success. |
 | 15h | VDD_Do_Physical_IO | a port handler passes the access on to the hardware: AL/AX/EAX value, ECX = type (in/out, byte/word, as for I/O handlers), EDX = port |
 | 16h | VDD_Set_Sleep_Flag_Addr | |
 | 17h | VDD_EnableDevice | |
@@ -206,8 +206,17 @@ also returned FFFFFFFFh without touching the buffer. The successful
 reply included the installed driver name and monitor data. Bytes
 50 to 65 were zero. DWORDs at offsets 66 and 70 were 640 and 480.
 We use the mode dimensions for the desktop, keep the generic DISPLAY
-name and mark monitor data invalid. The ring 0 service 14h retains
-its existing 50-byte layout.
+name and mark monitor data invalid.
+
+On the same Windows 98 SE system a test VxD called service 14h with
+the system VM handle in EBX, EDX=0 and separate 96-byte buffers filled
+with A5h in EAX and EDI. Only the buffer addressed by EAX changed.
+Requests for 34, 49, 50, 74 and 80 bytes returned the same field groups
+and length word as the Win16 entry, EAX=0 and CF clear. A 33-byte
+request left both buffers intact and returned FFFFFFFFh with CF set.
+ECX changed during the call. A second test passed the returned display
+devnode in EBX and zero in EDI and also received the 74-byte reply.
+ATI2VXAE uses both forms of EBX with EDI=0.
 
 Both ATIR3 and ATI2DRAE placed ES:DI 76 bytes below the pre-call
 SS:SP. The last word of the 74-byte reply occupies the location of

@@ -130,6 +130,17 @@ enum {
 #define DI_REFRESH_MAX_ONLY 0x200
 #define DI_MONITOR_NOT_VALID 0x080
 
+/* Both VDD interfaces echo the requested length and write only complete
+ * groups of fields. Even the 32-byte mode group needs a 34-byte request. */
+static u32 displayinfo_bytes(u32 size)
+{
+    if (size < 34)
+        return 0;
+    if (size < DI_MONITOR)
+        return DI_MODE;
+    return size < DI_DESKTOP ? DI_MONITOR : DI_DESKTOP;
+}
+
 static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
 {
     struct displayinfo d;
@@ -159,8 +170,16 @@ static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
 
 static void s_get_displayinfo(struct sregs *f)
 {
-    if (f->edi && f->ecx)
-        fill_displayinfo((void *)f->edi, f->ecx < DI_MONITOR ? f->ecx : DI_MONITOR, DI_MONITOR);
+    /* VDD_Get_DISPLAYINFO takes a linear buffer in EAX. Unlike the PM
+     * entry, the VxD service also reports failure in carry. */
+    u32 bytes = displayinfo_bytes(f->ecx);
+    if (!f->eax || !bytes) {
+        f->eax = 0xFFFFFFFFu;
+        f->eflags |= EFL_CF;
+        return;
+    }
+    fill_displayinfo((void *)f->eax, bytes, (u16)f->ecx);
+    f->eax = 0;
     f->eflags &= ~EFL_CF;
 }
 
@@ -234,13 +253,12 @@ void vdd_pm_api(struct regs *r)
         break;
     }
     case 0x85: {                    /* VDD_GET_DISPLAY_CONFIG: ES:DI, ECX */
-        /* Windows 98 echoes the requested length but writes only complete
-         * groups of fields. Our only display is in the system VM. */
+        /* Our only display is in the system VM. */
+        u32 n = displayinfo_bytes(r->ecx);
         r->eax = 0xFFFFFFFFu;
         r->eflags &= ~EFL_CF;
-        if (r->ebx != vms[0].id || r->ecx < 34)
+        if (r->ebx != vms[0].id || !n)
             break;
-        u32 n = r->ecx >= DI_DESKTOP ? DI_DESKTOP : r->ecx >= DI_MONITOR ? DI_MONITOR : DI_MODE;
         void *buf = dpmi_pm_output(r, n);
         if (!buf)
             break;
