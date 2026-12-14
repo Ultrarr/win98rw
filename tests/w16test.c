@@ -1267,9 +1267,9 @@ void __stdcall start(void)
      * values. Only the type is cleared when a value is absent. */
     {
         u16 kern = W16_LoadModule("KERNEL");
-        static char missing[] = "Absent";
+        static char value[16] = "Absent";
         static u32 sub, kind, data, bytes;
-        u32 name16 = W16_MapLS2(missing, sizeof missing);
+        u32 name16 = W16_MapLS2(value, sizeof value);
         u32 out16 = W16_MapLS2(&sub, sizeof sub);
         u32 type16 = W16_MapLS2(&kind, sizeof kind);
         u32 data16 = W16_MapLS2(&data, sizeof data);
@@ -1282,9 +1282,44 @@ void __stdcall start(void)
                           hiw(type16), (u16)type16, hiw(data16), (u16)data16, hiw(size16), (u16)size16 };
         kind = data = 0xA5A5A5A5;
         bytes = sizeof data;
-        r = W16_CallProc(W16_GetProcAddress(kern, (const char *)225), query, 12, 0);
+        u32 queryex = W16_GetProcAddress(kern, (const char *)225);
+        r = W16_CallProc(queryex, query, 12, 0);
         if (r != ERROR_CANTREAD || kind != REG_NONE || data != 0xA5A5A5A5 || bytes != sizeof data)
             fail(77, "RegQueryValueEx missing value", r);
+
+        /* Short reads report the required size on a stored value but
+         * preserve the input capacity on a Config Manager device. */
+        lstrcpyA(value, "Name");
+        bytes = 1;
+        r = W16_CallProc(queryex, query, 12, 0);
+        if (r != ERROR_MORE_DATA || kind != REG_SZ || data != 0xA5A5A5A5 || bytes != (u32)len(expect) + 1)
+            fail(95, "RegQueryValueEx short stored value", bytes);
+
+        HKEY nodes, node;
+        char id[32];
+        if (RegOpenKeyA(HKEY_DYN_DATA, "Config Manager\\Enum", &nodes) ||
+            RegEnumKeyA(nodes, 0, id, sizeof id) || RegOpenKeyA(nodes, id, &node))
+            fail(96, "Config Manager device key", 0);
+        RegCloseKey(nodes);
+        lstrcpyA(value, "HardWareKey");
+        query[0] = hiw((u32)node);
+        query[1] = (u16)(u32)node;
+        kind = 0;
+        bytes = 1;
+        r = W16_CallProc(queryex, query, 12, 0);
+        if (r != ERROR_MORE_DATA || kind != REG_SZ || data != 0xA5A5A5A5 || bytes != 1)
+            fail(97, "RegQueryValueEx short HardWareKey", bytes);
+        query[8] = query[9] = 0;
+        r = W16_CallProc(queryex, query, 12, 0);
+        if (r || bytes <= 1 || kind != REG_SZ)
+            fail(98, "RegQueryValueEx HardWareKey length", bytes);
+        for (int i = 0; i < 2; i++) {
+            const char *field = i ? "Status" : "Problem";
+            n = 0;
+            if (RegQueryValueExA(node, field, NULL, &type, NULL, &n) || type != REG_BINARY || n != 4)
+                fail(99, field, type);
+        }
+        RegCloseKey(node);
     }
     RegCloseKey(k);
     RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\W16TEST");

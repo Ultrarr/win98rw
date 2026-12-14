@@ -317,7 +317,17 @@ static u32 c_query_value_ex(u32 h, const char *name, u32 *res, u32 *type, void *
     if (!k)
         return ERROR_BADKEY;
     struct rval *v = reg_value(k, name);
-    return v ? put_data(v, type, data, len) : ERROR_FILE_NOT_FOUND;
+    if (!v)
+        return ERROR_FILE_NOT_FOUND;
+    /* Config Manager's dynamic device keys leave the capacity alone
+     * on a short read. A size query still returns the full length. */
+    if (data && len && *len < v->len && k->parent &&
+        k->parent == reg_open(reg_predef(HKEY_DYN_DATA), "Config Manager\\Enum", 0)) {
+        if (type)
+            *type = v->type;
+        return ERROR_MORE_DATA;
+    }
+    return put_data(v, type, data, len);
 }
 
 static u32 c_set_value_ex(u32 h, const char *name, u32 res, u32 type, const void *data, u32 len)

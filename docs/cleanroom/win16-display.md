@@ -1165,6 +1165,41 @@ returned. None of the six showed a further access up to return
 from IDC_EnableCRTController. These samples cannot identify register
 offsets within a page or accesses through I/O ports.
 
+### BASE register traffic during InquireInfo
+
+On the Soltek Rage Pro PCI profile we recorded the block I/O and
+MMIO transactions at the emulated card in a diagnostic build of
+[86Box 11669](https://github.com/86Box/86Box/commit/79b1cbfd718bb085a8b39b1863a716bd2b9a4af5).
+Both guests used identical copies of the BASE driver, mini-VDD and
+controller DLL. The same Win16 probe read the PCI ports and the six
+[register views](vdd.md#registers-behind-the-base-selectors) on both
+systems. Its first seven dword reads, starting at port 68E0h, marked
+the end of the startup sample.
+
+On win98rw three fresh boots ran the probe alone, after W16TEST
+`/L` and after `/L /I`. Each shorter trace was an exact prefix of
+the next. The counts below exclude the probe itself.
+
+| Added step | Port reads | Port writes | MMIO reads | MMIO writes |
+|---|---:|---:|---:|---:|
+| Load ATI2DRAE.DRV | 9 | 0 | 0 | 0 |
+| Call Enable(InquireInfo) | 54 | 8 | 9 | 4 |
+
+In two paired runs all 84 transactions matched a single continuous
+sequence during Windows 98 SE startup, including widths, addresses
+and values. The last two reads returned 5C004750h at E0FFFCE0h
+and 10751A77h at E0FFFCB0h. Windows next read 00000015h at
+E0FFFCE4h. On win98rw InquireInfo returned zero without that read.
+The Windows sample covers the whole boot. It does not identify
+which function made the next read or whether Windows had already
+finished InquireInfo at that point.
+
+The first win98rw run found no IDCMonitorInfo value. Supplying
+four zero bytes as REG_BINARY in the display class's
+`INFO\INFO\DAL` key let the driver copy it to the ATI software key.
+The helper's query then succeeded. The register sequence and the
+zero result stayed the same.
+
 ### Missing Win16 registry entries
 
 On Windows 98 SE with the stock Rage Pro PCI driver, a standalone

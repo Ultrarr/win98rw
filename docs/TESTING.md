@@ -1313,6 +1313,13 @@ boundary while locked, and changes flags with GMEM_MODIFY. It checks
 GlobalWire on an ordinary block, the GlobalLock counter wrapping at
 256 and a discarded block with the discardable bit still set.
 
+W16TEST checks 95–99 compare a short read of the stored Name string
+with a short read of HardWareKey on a [dynamic device](cleanroom/configmg.md#reading-dynamic-device-values).
+The latter keeps the supplied length. A separate call with a null
+buffer asks for the full size. Both Problem and Status should be
+four-byte REG_BINARY values. On the earlier kernel and W16HOST,
+check 97 got the device ID length instead of 1.
+
 Check 74 calls DIBENG.5 with InquireInfo on a prefilled GDIINFO. It
 checks the [initial mode and capabilities](cleanroom/win16-display.md#initial-gdiinfo),
 including the mapping mode extents, both DPI fields and the end of
