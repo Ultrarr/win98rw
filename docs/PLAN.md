@@ -535,7 +535,9 @@ Next display work on emulators, in order:
    both buffers and [shared allocations](TESTING.md#shared-virtualalloc-on-windows-98)
    reach the shared arena. DriverInit still returns zero. A diagnostic
    continuation found empty Blt and CreateSurface slots and no usable
-   heap. Trace how the driver publishes its 2D callbacks. The
+   heap. [HALTEST /V](TESTING.md#offscreen-directdraw-control) passes
+   on Windows 98 SE. Use it to check the first offscreen allocation
+   while tracing how the driver publishes its 2D callbacks. The
    direct W16TEST probe reaches DDCREATEDRIVEROBJECT and faults in
    ATIR3D16. Check offscreen surface creation after HAL startup.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)

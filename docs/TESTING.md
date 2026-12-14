@@ -1203,6 +1203,34 @@ SetSelectorLimit and GetSelectorLimit without a vendor driver.
 They check the return in AX, a limit above 64 KiB and rejection of
 a freed selector.
 
+#### Offscreen DirectDraw control
+
+Run the same `HALTEST.EXE /V` on both systems at the desktop depth.
+Use `W32RUN HALTEST /V` with the display settings of the /T run above
+on win98rw. On Windows 98 SE use a writable current directory and
+read HALTEST.LOG there. This check uses DDSCL_NORMAL, queries both
+sets of caps and requests two 256×256 offscreen video surfaces.
+It locks one, checks the pitch, fills both with different colours and
+checks opposite corners after the first fill and the copy. It skips
+the primary lock and speed loops. HALTEST stops on the first failure,
+so a failed creation cannot be followed by a call on a missing surface.
+
+The [PCI reference](#windows-98-se-control-on-rage-pro-pci) used the
+in-box driver. Set Windows 98 SE to 640×480×16 before running the test.
+On win98rw boot at that depth with W98RW_DDHAL=1. The same test binary
+gave these results in 86Box build 11669.
+
+| System | Device caps | Total / free video bytes before creation | Result |
+|---|---|---:|---|
+| Windows 98 SE | 14C07FC1h | 3,556,608 / 3,556,608 | 24 checks passed, pitch 512, 2 bytes per pixel |
+| win98rw #308 | F4408240h | 614,400 / 0 | Check 5, first CreateSurface returned 8876017Ch |
+
+The Windows 98 SE device caps match the caps in the
+[diagnostic SetInfo](cleanroom/win16-display.md#win16-escape-during-driverinit)
+on win98rw. Its normal DirectDraw path still falls back to the HEL.
+The available byte counts come from GetCaps. No driver call count
+is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.
+
 #### Windows 98 SE control on Rage Pro PCI
 
 Use a copy of the Windows 98 SE disk on the same Soltek PCI profile,
