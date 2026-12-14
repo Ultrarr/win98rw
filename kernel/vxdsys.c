@@ -217,12 +217,18 @@ static u32 vmd_tab[12];
 #define STATUS_NOT_SUPPORTED 0xC00000BBu
 #define STATUS_INVALID_PARAMETER 0xC000000Du
 
+static int dd_wc_enabled(void)
+{
+    const char *s = vmm_getenv("W98RW_DDRAW_WC");
+    return !(s && s[0] == '0' && !s[1]);
+}
+
 /* Service 0 is the mini-VDD's probe for physical write combining.
  * Keep the entry points linkable on older CPUs. Some callers check
  * carry, others check AX, before deciding whether to call service 1. */
 static void dd_version(struct sregs *f)
 {
-    if (kdrv_has_wc_ranges()) {
+    if (dd_wc_enabled() && kdrv_has_wc_ranges()) {
         f->eax = 0x0400;
         f->eflags &= ~EFL_CF;
     } else {
@@ -238,7 +244,7 @@ static u32 dd_cache_type(u32 lo, u32 hi, u32 len, u32 type)
     if (hi || !len || len - 1 > ~lo || type > 5)
         return STATUS_INVALID_PARAMETER;
     if (type == 2 || type == 5)
-        return kdrv_cache_range(lo, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+        return dd_wc_enabled() && kdrv_cache_range(lo, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
     return STATUS_SUCCESS;
 }
 

@@ -19,6 +19,7 @@
 CODE_AT equ     500h
 DATA_AT equ     0B00h
 NONRES_AT equ   0F00h
+USE32_AT equ    1000h
 DATA_SEG equ    72                      ; exercise high segment indices
 
 ; ---------------------------------------------------------------- header
@@ -44,7 +45,8 @@ ne:     db      'NE', 5, 10
         dw      0, 0, 0, 030Ah
 
 segtab: dw      CODE_AT >> 4, code_end, 0D50h, code_end
-%rep DATA_SEG - 2
+        dw      USE32_AT >> 4, use32_end, 2D50h, use32_end
+%rep DATA_SEG - 3
         dw      0, 0, 1, 16             ; uninitialized data
 %endrep
         dw      DATA_AT >> 4, data_end, 0C51h, data_end
@@ -109,6 +111,8 @@ enttab: db      7, 0FFh
         db      1, DATA_SEG
         db      1
         dw      thksl
+        db      1, 2, 1                 ; ordinal 13 in the USE32 segment
+        dw      version32
         db      0
 enttab_end:
 
@@ -564,3 +568,40 @@ nonres: db      15, 'W16 test driver'
         dw      0
         db      0
 nonres_end:
+
+; Call a Win16 import with a 16:16 return address from 32-bit code.
+; Check the two pointer forms separately before making the call.
+        section use32code start=USE32_AT vstart=0
+        bits    32
+version32:
+        cmp     word [cs:version_ptr + 2], 0
+        je      .bad
+        cmp     word [cs:version_ptr + 4], 0A55Ah
+        jne     .bad
+        cmp     dword [cs:data_ptr], hello
+        jne     .bad
+        cmp     dword [cs:added_off], 10000h + hello
+        jne     .bad
+        mov     ax, [cs:data_ptr + 4]
+        cmp     ax, [cs:last_sel]
+        jne     .bad
+        call    word far [cs:version_ptr]
+        retfw
+.bad:   xor     eax, eax
+        xor     edx, edx
+        retfw
+version_ptr dw  0FFFFh, 0, 0A55Ah       ; keep the word after the short import
+data_ptr dw     0FFFFh, 0, 0
+added_off dd    10000h
+last_sel dw     0FFFFh
+use32_end:
+        section use32reloc follows=use32code align=1 vstart=0
+        dw      4
+        db      11, 1
+        dw      version_ptr, 1, 3       ; KERNEL.GetVersion
+        db      11, 0
+        dw      data_ptr, DATA_SEG, hello
+        db      13, 4
+        dw      added_off, DATA_SEG, hello
+        db      2, 0
+        dw      last_sel, DATA_SEG, 0

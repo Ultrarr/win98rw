@@ -87,6 +87,18 @@ additive fixup adds the target to what is there. Operating system fixups
 are for floating point emulation and are ignored (all our CPUs have an
 FPU; the 486SX is not a target).
 
+For bounds, count the bytes written at each location, including the
+selector of a 16:32 pointer. Non-additive chains need room to read a
+word even at a byte fixup. A selector in the last word is valid.
+
+Our compatibility rule for a call from USE32 code to a built-in Win16
+stub comes from the ATIR3.DRV probe below. For a non-additive import
+with source type 11 and a target in our 16-bit thunk segment, supply
+a 16:16 entry point. The stub expects a 16:16 return address. Leave
+the next two bytes untouched. Keep 16:32 for ordinary type 11 pointers,
+including internal references. This is an observed caller convention,
+not a general change to the NE pointer format.
+
 Entry table: bundles of a count and a type: 0 skips that many ordinals,
 0FFh holds moveable entries of 6 bytes (flags, `INT 3Fh`, segment,
 offset), 0FEh constants, other values the segment of fixed entries of 3
@@ -728,4 +740,27 @@ diagnostic boots, giving DISPLAYINFO a monitor node let ATI2I9AE.DLL
 open its Enum key and query Driver for both the default monitor and
 the 86Box monitor with EDID. Neither changed the zero Enable results.
 Changing PCI versus disk enumeration order also made no difference.
+
+On the stock ATIR3.DRV the NE loader logged a non-additive type 11
+import of KERNEL.15 at segment 3 offset 06ACh. The segment has USE32
+set. At the protection fault at DF:06AAh the stack began with two words
+06B2h and DFh, followed by the GlobalAlloc arguments. With a 16:16
+address in that import slot the Win16 dispatcher saw GlobalAlloc
+returning to DF:06B2h, then GlobalLock. No code bytes were interpreted.
+
+With `W98RW_W16PTR=16` and `W98RW_DDRAW_WC=0`, both the PCI and AGP
+installations returned AX = 1 from EnableDevice, PDEVICE type 5250h,
+640×480×16, pitch 1280. The first pixels of the two BitBlt rectangles
+were zero. Keep the opt-in separate from verification of drawing.
+W16TEST check 72 uses a synthetic USE32 segment, a Win16 GetVersion
+import, an internal 16:32 pointer, an additive 32-bit offset and a
+selector in the last word. It requires no ATI files.
+
+In a separate [GDI test](../TESTING.md#ati-rage-pro-on-86box) on both
+buses, DISPCHK observed W98RW_DISP_DRIVER before, during and after a
+same-depth request. The primary stayed at F0000000h, pitch 1280, red
+mask 7C00h. FillRect followed by GetPixel returned both exact colours.
+An invalid driver name in a QEMU control cleared the flag and failed
+the test. These checks distinguish screen ownership from the success
+of any particular rendering entry point.
 

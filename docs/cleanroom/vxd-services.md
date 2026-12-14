@@ -1523,6 +1523,16 @@ PCISetPhysicalCacheTypeRange() Parameters and Return Values" with the
   NTKERN's `_NtKernSetPhysicalCacheTypeRange` (section 16) and
   `PCISetPhysicalCacheTypeRange` of PCI miniports (KB244665).
 
+Our diagnostic override `W98RW_DDRAW_WC=0` withholds this optional
+capability independently of the CPU. Service 0 reports EAX = 0 and
+carry set. Service 1 still validates its arguments and rejects valid
+write-combining requests with STATUS_UNSUCCESSFUL. The calling convention
+and other clients of the physical cache API are unchanged. On 86Box
+Rage Pro AGP with a Pentium II, ATIR3.VXD called service 1 and the
+guest later faulted with the frame buffer address as EIP and the
+remaining range arguments on the stack. With service 0 reporting no
+support, the driver skipped service 1 and EnableDevice completed.
+
 | Service | Ours |
 |---|---|
 | 0 `Get_Version` | EAX = 0400h, CF clear if the processor supports variable write-combining MTRRs. Otherwise EAX = 0, CF set. Our choice of version and capability check. |
