@@ -160,6 +160,13 @@ struct node {
     const WCHAR *key;
 };
 
+/* Padding belongs to the resource. Its caller's buffer can start on
+ * a WORD boundary, as it does for a Win16 display driver's query. */
+static const u8 *align_node(const u8 *start, const u8 *p)
+{
+    return start + (((u32)(p - start) + 3) & ~3u);
+}
+
 static int node_at(const u8 *p, const u8 *limit, struct node *n)
 {
     if (p + 6 > limit)
@@ -175,11 +182,9 @@ static int node_at(const u8 *p, const u8 *limit, struct node *n)
     const WCHAR *k = n->key;
     while ((const u8 *)k < n->end && *k)
         k++;
-    const u8 *v = (const u8 *)(k + 1);
-    v = (const u8 *)(((u32)v + 3) & ~3u);
-    n->value = v;
+    n->value = align_node(p, (const u8 *)(k + 1));
     u32 vbytes = n->type == 1 ? n->vlen * 2u : n->vlen;
-    const u8 *kids = (const u8 *)(((u32)(v + vbytes) + 3) & ~3u);
+    const u8 *kids = align_node(p, n->value + vbytes);
     n->kids = kids < n->end ? kids : n->end;
     return 1;
 }
@@ -220,7 +225,7 @@ EXPORT BOOL WINAPI VerQueryValueA(LPCVOID block, LPCSTR sub, LPVOID *out, PUINT 
                 found = 1;
                 break;
             }
-            p = (const u8 *)(((u32)c.end + 3) & ~3u);
+            p = align_node(c.p, c.end);
         }
         if (!found)
             return FALSE;
@@ -281,7 +286,7 @@ EXPORT BOOL WINAPI VerQueryValueW(LPCVOID block, LPCWSTR sub, LPVOID *out, PUINT
                 found = 1;
                 break;
             }
-            p = (const u8 *)(((u32)c.end + 3) & ~3u);
+            p = align_node(c.p, c.end);
         }
         if (!found)
             return FALSE;

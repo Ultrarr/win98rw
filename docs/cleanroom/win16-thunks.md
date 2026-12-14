@@ -469,6 +469,11 @@ frame.
   `VERSION.DLL`. `VerQueryValue` walks a 16-bit block (each node: size
   word, value size word, key, padding to 4 bytes, value, padding to 4,
   children) and returns a 16:16 pointer in the caller's block.
+  For PE resources, both versions of `VerQueryValue` in `VERSION.DLL`
+  round the offsets of values, children and siblings up to multiples
+  of four within the resource. Moving the block by two bytes moves
+  all these fields by two bytes. A [display driver](win16-display.md#display-version-query)
+  uses such a buffer through VER.
 - **LZEXPAND**: `LZOpenFile`, `LZInit`, `LZRead`, `LZSeek`, `LZCopy`,
   `CopyLZFile`, `GetExpandedName`, `LZClose`, `LZStart`, `LZDone`; an
   SZDD file is expanded whole when opened ([szdd.md](szdd.md)); LZ
