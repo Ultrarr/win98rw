@@ -1491,6 +1491,9 @@ trips. The 00 control passed /D from 8 bpp with no display buffer
 lock in its trace. Also check
 [recreation and the GART values](cleanroom/ati-base.md#locked-display-buffers)
 and [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) at 8 bpp.
+After separating [HAL and HEL caps](cleanroom/ati-base.md#capabilities-and-video-memory),
+/T passed at 16 bpp on both PCI and AGP. Jazz 2 again reached CASTLE1
+on PCI with all 21 samples readable.
 
 #### ATI BASE with eBMMode off
 
@@ -1626,13 +1629,17 @@ gave these results in 86Box build 11669.
 |---|---|---:|---|
 | Windows 98 SE | 14C07FC1h | 3,556,608 / 3,556,608 | 24 checks passed, pitch 512, 2 bytes per pixel |
 | win98rw #308 | F4408240h | 614,400 / 0 | Check 5, first CreateSurface returned 8876017Ch |
-| win98rw with current selector bases | F4C0FFC1h | 4,179,968 / 3,556,608 | Both surfaces and pixel checks passed, pitch 512, 2 bytes per pixel |
+| win98rw after fixing selector bases | F4C0FFC1h | 4,179,968 / 3,556,608 | Both surfaces and pixel checks passed, pitch 512, 2 bytes per pixel |
+| win98rw with separate HAL and HEL caps | 14C07FC1h | 3,556,608 / 3,556,608 | 24 checks passed, pitch 512, 2 bytes per pixel |
 
 The Windows 98 SE device caps match the caps in the
 [diagnostic SetInfo](cleanroom/win16-display.md#win16-escape-during-driverinit)
-on win98rw. GetCaps on win98rw combines the driver and HEL caps.
-The two systems agree on the free space. The win98rw total also
-counts the 623,360 bytes before the heap, including the primary.
+on win98rw. The old GetCaps combined the driver and HEL flags and
+included the 623,360 bytes before the heap in the total. The current
+driver result excludes them. HALTEST /T with W16DISP and W16RECT
+also checks that the total stays constant while two surfaces occupy
+video memory, compares GetAvailableVidMem and checks free space on
+release. Run those tests at 8 bpp in QEMU.
 The available byte counts come from GetCaps. No driver call count
 is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.
 

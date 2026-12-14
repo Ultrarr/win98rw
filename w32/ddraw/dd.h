@@ -92,6 +92,7 @@ extern int disp_owned;                  /* we set the mode (GDI steps aside) */
 int hel_init(void);
 void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
+int native_active(void);                /* the driver's heap is on screen */
 void native_resume(void);
 void hal_init(void);                    /* hal.c: the chip driver, if GDI32 has an accelerator */
 const char *hal_name(void);             /* its chip, NULL without one */

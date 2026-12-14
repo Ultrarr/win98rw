@@ -206,13 +206,92 @@ and zero after creation and after release, matching SE. The trace
 contained 1,026 table requests across both cycles. A repeat creation
 can reuse driver state.
 
-| PCI at 8 bpp | win98rw | Windows 98 SE |
+### Capabilities and video memory
+
+Use the same DX5 program on both guests at 640×480×8 with eBMMode 01.
+Call GetCaps with separate driver and HEL outputs. Compare the
+driver's DDHALINFO received through DDHAL_SetInfo with the old public
+result. The final column gives the matching public results on
+Windows 98 SE and win98rw after separating the driver caps.
+
+| PCI at 8 bpp | BASE DDHALINFO | win98rw #354 | SE and corrected win98rw |
+| --- | --- | --- | --- |
+| dwCaps | 944AFCC1h | F44AFEC1h | 944AFCC1h |
+| dwCaps2 | 0040B87Ch | 0048B87Ch | 0048B87Ch |
+| ddsCaps.dwCaps | 08421AD2h | 1002CB7Ch | 48621AD2h |
+| dwCKeyCaps | 0003A3D1h | 0003A7D3h | 0003A3D1h |
+| dwFXCaps | 02AC0000h | 02AD54C0h | 02AC0000h |
+| dwPalCaps | 4h | 14h | 4h |
+| dwZBufferBitDepths | 400h | 500h | 400h |
+| Free bytes before creation | 0 | 3,862,528 | 3,862,528 |
+| Total bytes | 0 | 4,188,160 | 3,862,528 |
+
+The three extra public flags compared with DDHALINFO are
+CANRENDERWINDOWED, MODEX and STANDARDVGAMODE. The driver described
+a heap at offsets 4F800h to 3FE800h (exclusive) from the primary.
+Its size is 3,862,528 bytes. The first 325,632 bytes are outside it.
+The software result reports zero total and free video bytes.
+
+Query IDirectDraw2 and set DDSCL_NORMAL. Call GetCaps and
+GetAvailableVidMem (OFFSCREENPLAIN | VIDEOMEMORY) before creating
+a 256×128 surface, while holding it, and after Release. Both calls
+reported a constant total on each system. Free space returned to the
+initial value. Repeat with pairs of equal surfaces. Record lPitch
+and the drop in free bytes from the initial reading.
+
+| One surface | win98rw pitch / bytes used | SE pitch / bytes used |
 | --- | --- | --- |
-| dwCaps | F44AFEC1h | 944AFCC1h |
-| dwCaps2 | 0048B87Ch | 0048B87Ch |
-| ddsCaps.dwCaps | 1002CB7Ch | 48621AD2h |
-| Free video memory in bytes | 3,862,528 | 3,862,528 |
-| Total video memory in bytes | 4,188,160 | 3,862,528 |
+| 64×32 | 64 / 2,048 | 64 / 2,112 |
+| 65×32 | 68 / 2,176 | 128 / 4,160 |
+| 127×31 | 128 / 3,968 | 128 / 4,032 |
+| 256×128 | 256 / 32,768 | 256 / 32,832 |
+| 256×256 | 256 / 65,536 | 256 / 65,600 |
+
+In each pair the second surface cost the same as the first. SE
+charged pitch × height plus 64 bytes. The BASE reply on win98rw
+had dwOffscreenAlign 8 and dwAlignStrideAlign 0. These fields alone
+do not explain the 65-pixel case.
+
+### Offscreen surfaces at 16 bpp
+
+Repeat the same calls on Rage Pro PCI with the full BASE package
+and the inbox ATIR3 driver on separate disks. The same executable
+ran on all four disks. On SE it requested 640×480×16 through
+ChangeDisplaySettings before loading DDRAW. On win98rw it started
+at that depth so the native HAL remained active. Verify the screen
+depth with GetDeviceCaps and read each surface's lPitch through
+GetSurfaceDesc. The primary is outside the heap in all four runs.
+
+| Driver | dwCaps on both | Total and initial free on both | dwCaps2 win98rw | dwCaps2 SE |
+| --- | --- | --- | --- | --- |
+| BASE | 944AFFC1h | 3,555,328 | 0048B87Ch | 004AB87Ch |
+| ATIR3 | 14C07FC1h | 3,556,608 | 0008102Ch | 000A102Dh |
+
+SE also reported DDCAPS2_PRIMARYGAMMA for both and DDCAPS2_CERTIFIED
+for ATIR3. This test did not exercise gamma correction. In both pairs
+the sampled colour key, effect, palette, Z depth, surface and ROP
+fields agreed. The two drivers gave the same pitches and allocation
+costs within each OS.
+
+| One surface | win98rw pitch / bytes used | SE pitch / bytes used |
+| --- | --- | --- |
+| 32×32 | 64 / 2,048 | 64 / 2,112 |
+| 33×32 | 68 / 2,176 | 128 / 4,160 |
+| 63×32 | 128 / 4,096 | 128 / 4,160 |
+| 64×32 | 128 / 4,096 | 128 / 4,160 |
+| 65×32 | 132 / 4,224 | 192 / 6,208 |
+| 97×32 | 196 / 6,272 | 256 / 8,256 |
+| 127×31 | 256 / 7,936 | 256 / 8,000 |
+| 256×128 | 512 / 65,536 | 512 / 65,600 |
+| 256×256 | 512 / 131,072 | 512 / 131,136 |
+
+Each second surface doubled the cost. SE rounded row bytes up to a
+multiple of 64 for these widths and charged another 64 bytes per
+surface at both depths. The tests do not identify which component
+chose those values. BASE advertises CreateSurface and CanCreateSurface
+in the B2h callback mask. Check their replies before changing pitch
+or allocation. Keep the [rectangular heap](ddhal.md#8-heap-manager-exported-by-ddrawdll)
+test separate.
 
 See the [2D results](../TESTING.md#ati-base-with-the-default-settings)
 and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci). None of
@@ -242,10 +321,9 @@ Forcing a success result on 70201h would disagree with the PCI control.
 2. Keep the zero query, buffer address and release checks above.
    A successful DirectDrawCreate alone cannot establish that the
    driver received the correct addresses.
-3. Compare the driver's DDHALINFO with the public GetCaps fields
-   on the same mode. Preserve the distinction between free and total
-   memory once surfaces exist. Check AGP separately. The PCI result
-   does not prescribe the GART addresses on an AGP system.
+3. Keep the [public caps and heap comparison](#capabilities-and-video-memory)
+   separate from pitch and allocation costs. Check AGP separately.
+   The PCI result does not prescribe the GART addresses on an AGP system.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with
    the unmodified package. No speedup follows from the setting alone.

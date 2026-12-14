@@ -150,7 +150,9 @@ DWORD vram_free_bytes(void)
     return n;
 }
 
-DWORD vram_total(void) { return disp.vram_size; }
+/* The native HAL reports the capacity of the heap it gave DirectDraw.
+ * Its first byte can be past the visible screen and driver reservations. */
+DWORD vram_total(void) { return native_active() ? heap_end - heap_start : disp.vram_size; }
 
 /* ----------------------------------- the heap manager for display drivers */
 
@@ -553,6 +555,7 @@ int hel_init(void)
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY | DDCAPS_PALETTE |
                 DDCAPS_CANBLTSYSMEM | DDCAPS_BLTDEPTHFILL | DDCAPS_CANCLIP | DDCAPS_CANCLIPSTRETCHED;
     c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED | DDCAPS2_WIDESURFACES | DDCAPS2_NOPAGELOCKREQUIRED;
+    c->dwZBufferBitDepths = DDBD_16 | DDBD_32;
     c->dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT |
                     DDCKEYCAPS_SRCBLTCLRSPACE | DDCKEYCAPS_DESTBLTCLRSPACE;
     c->dwFXCaps = DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN | DDFXCAPS_BLTSTRETCHX |

@@ -1485,11 +1485,16 @@ static void t_hal(IDirectDraw *dd)
     memset(&emu, 0, sizeof emu);
     hw.dwSize = emu.dwSize = sizeof hw;
     HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
-    int rect_heap = hw.dwVidMemTotal == 640 * (480 + 800);
+    int rect_heap = hw.dwVidMemTotal == 640 * 800;
     DWORD heap_bytes = rect_heap ? 640 * 800 : 512 * 1024;
-    CHECK((hw.dwCaps & (DDCAPS_BLT | DDCAPS_BLTCOLORFILL)) == (DDCAPS_BLT | DDCAPS_BLTCOLORFILL) &&
-          hw.dwVidMemTotal == 640 * 480 + heap_bytes, "driver caps %x, %u bytes of video memory", (unsigned)hw.dwCaps,
-          (unsigned)hw.dwVidMemTotal);
+    CHECK((hw.dwCaps & (DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_CANCLIP | DDCAPS_BLTSTRETCH)) ==
+          (DDCAPS_BLT | DDCAPS_BLTCOLORFILL) && (emu.dwCaps & DDCAPS_CANCLIP),
+          "separate driver %x and HEL %x caps", (unsigned)hw.dwCaps, (unsigned)emu.dwCaps);
+    CHECK(!hw.dwCKeyCaps && !hw.dwFXCaps && !hw.dwPalCaps && !hw.dwZBufferBitDepths &&
+          !(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER), "HEL flags in driver result");
+    CHECK(hw.dwVidMemTotal == heap_bytes && hw.dwVidMemFree == heap_bytes &&
+          !emu.dwVidMemTotal && !emu.dwVidMemFree, "driver heap %u/%u, HEL %u/%u",
+          (unsigned)hw.dwVidMemFree, (unsigned)hw.dwVidMemTotal, (unsigned)emu.dwVidMemFree, (unsigned)emu.dwVidMemTotal);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
 
     IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
@@ -1502,8 +1507,16 @@ static void t_hal(IDirectDraw *dd)
     CHECK(d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY, "surface caps %x", (unsigned)d.ddsCaps.dwCaps);
     hw.dwSize = sizeof hw;
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
-    CHECK(d.lPitch == (rect_heap ? 640 : 64) && hw.dwVidMemFree == heap_bytes - 2 * d.lPitch * 32,
+    CHECK(d.lPitch == (rect_heap ? 640 : 64) && hw.dwVidMemTotal == heap_bytes &&
+          hw.dwVidMemFree == heap_bytes - 2 * d.lPitch * 32,
           "pitch %d, %u bytes of video memory free", (int)d.lPitch, (unsigned)hw.dwVidMemFree);
+    IDirectDraw2 *dd2 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2), DD_OK);
+    DDSCAPS offscreen = { DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY };
+    DWORD total = 0, avail = 0;
+    HR(IDirectDraw2_GetAvailableVidMem(dd2, &offscreen, &total, &avail), DD_OK);
+    CHECK(total == heap_bytes && avail == hw.dwVidMemFree, "DD2 heap %u/%u", (unsigned)avail, (unsigned)total);
+    IDirectDraw2_Release(dd2);
 
     DWORD c0[5], c[5], n0 = ddcalls();
     counts(c0);

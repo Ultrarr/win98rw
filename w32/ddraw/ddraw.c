@@ -535,9 +535,11 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     c->dwCKeyCaps = k->dwCKeyCaps;
     c->dwFXCaps = k->dwFXCaps;
     c->dwPalCaps = k->dwPalCaps;
-    c->dwZBufferBitDepths = DDBD_16 | DDBD_32;
-    c->dwVidMemTotal = vram_total();
-    c->dwVidMemFree = vram_free_bytes();
+    c->dwZBufferBitDepths = k->dwZBufferBitDepths;
+    if (k != &hel.caps || !native_active()) {
+        c->dwVidMemTotal = vram_total();
+        c->dwVidMemFree = vram_free_bytes();
+    }
     memcpy(c->dwRops, k->dwRops, sizeof c->dwRops);
     c->ddsOldCaps.dwCaps = k->ddsCaps.dwCaps;
     c->ddsCaps.dwCaps = k->ddsCaps.dwCaps;

@@ -38,6 +38,8 @@ static DDHAL_DDSURFACECALLBACKS vsurf;
 static DWORD calls;                     /* HAL calls handled, for W98RW_DDTRACE */
 static DWORD hal_caps;                  /* the driver's own DDCAPS_* */
 
+int native_active(void) { return active; }
+
 /* ------------------------------------------------------------ wrappers */
 
 static int in_vram(LPDDRAWI_DDRAWSURFACE_LCL l)
@@ -347,12 +349,25 @@ int native_init(void)
     dd_gbl.dwReserved3 = driver_context;
     native = hel;                       /* the HEL does what the HAL does not */
     native.name = dn.szName;
-    /* the caps programs see: the driver's, and what the HEL does on top */
+    /* The Win98 GetCaps driver result describes the HAL even when a
+     * callback can fall back to the HEL. The runtime adds windowed
+     * rendering and the VGA modes available through GDI. */
     hal_caps = hal.ddCaps.dwCaps;
-    native.caps.dwCaps |= hal.ddCaps.dwCaps;
-    native.caps.dwCaps2 |= hal.ddCaps.dwCaps2;
-    native.caps.dwCKeyCaps |= hal.ddCaps.dwCKeyCaps;
-    native.caps.dwFXCaps |= hal.ddCaps.dwFXCaps;
+    native.caps.dwCaps = hal_caps;
+    native.caps.dwCaps2 = hal.ddCaps.dwCaps2 | DDCAPS2_CANRENDERWINDOWED;
+    native.caps.dwCKeyCaps = hal.ddCaps.dwCKeyCaps;
+    native.caps.dwFXCaps = hal.ddCaps.dwFXCaps;
+    native.caps.dwPalCaps = hal.ddCaps.dwPalCaps;
+    native.caps.dwZBufferBitDepths = hal.ddCaps.dwZBufferBitDepths;
+    native.caps.ddsCaps = hal.ddCaps.ddsCaps;
+    memcpy(native.caps.dwRops, hal.ddCaps.dwRops, sizeof native.caps.dwRops);
+    for (int i = 0; i < hel_nmodes(); i++) {
+        const DDHALMODEINFO *m = hel_mode(i);
+        if (m->wFlags & DDMODEINFO_MODEX)
+            native.caps.ddsCaps.dwCaps |= DDSCAPS_MODEX;
+        if (m->dwWidth == 320 && m->dwHeight == 200 && m->dwBPP == 8)
+            native.caps.ddsCaps.dwCaps |= DDSCAPS_STANDARDVGAMODE;
+    }
     native.caps.dwVidMemTotal = heap_hi > heap_lo ? heap_hi - heap_lo : 0;
     native.cb.SetMode = (LPDDHAL_SETMODE)n_SetMode;
     native.cb.WaitForVerticalBlank = n_WaitForVerticalBlank;
