@@ -539,9 +539,10 @@ Next display work on emulators, in order:
    separate [direct W16TEST probe](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
    that faulted in ATIR3D16. BASE can now reopen the display class
    key on PCI. The [full VDD reply](cleanroom/vdd.md#displayinfo-on-windows-98-se)
-   still leaves both Enable calls returning zero. Check the first
-   BASE error before DIB_Enable and the subsequent CRT controller
-   initialization. The fixed 8 bpp message also appears at 800×600×16.
+   and the [initial GDIINFO](cleanroom/win16-display.md#initial-gdiinfo)
+   still leave both Enable calls returning zero. Working ATIR3 also
+   writes FFh before DIB_Enable. Trace the subsequent CRT controller
+   initialization in BASE and the missing transition to mode setup.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

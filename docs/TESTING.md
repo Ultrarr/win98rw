@@ -1232,6 +1232,15 @@ a freed selector. Check 73 changes the base of an allocated selector
 through DPMI 0007h, outside W16HOST. W16_MapSL must return the new
 base plus the offset.
 
+Check 74 calls DIBENG.5 with InquireInfo on a prefilled GDIINFO. It
+checks the [initial mode and capabilities](cleanroom/win16-display.md#initial-gdiinfo),
+including the mapping mode extents, both DPI fields and the end of
+the 110-byte result. With the earlier W16HOST the first untouched
+word was at offset zero. A minidriver that fails after calling
+DIB_Enable can now leave 640×480×24 in the buffer. Always check
+the return in AX before interpreting those fields. For instance,
+BASE still returns zero on PCI with explicit display PnP.
+
 #### Offscreen DirectDraw control
 
 Run the same `HALTEST.EXE /V` on both systems at the desktop depth.

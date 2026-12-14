@@ -436,6 +436,25 @@ static u32 dib_control(struct w16frame *f)
     return 0;                       /* no escapes of its own */
 }
 
+/* DIB_Enable starts with the same GDIINFO at every desktop depth.
+ * The minidriver supplies the actual mode after this call. See the
+ * Windows 98 SE observations under Initial GDIINFO in win16-display.md. */
+static const s16 initial_info[55] = {
+    0x400, 1,                       /* version, DT_RASDISPLAY */
+    208, 156, 640, 480, 24, 1,     /* mm, pixels, depth, planes */
+    -1, 100, 0, 0, 20,             /* brushes, pens, markers, fonts, colours */
+    sizeof(struct dibengine),
+    0, 0x23, 8, 0x2004, 1, (s16)0xEE99, /* curves, lines, polygons, text, clip, raster */
+    36, 36, 51, 102,                /* aspect and style length */
+    /* Window and viewport extents for the five fixed mapping modes */
+    208 * 10, 156 * 10, 640, -480,   /* MM_LOMETRIC */
+    208 * 100, 156 * 100, 640, -480, /* MM_HIMETRIC */
+    325, 325, 254, -254,             /* MM_LOENGLISH */
+    1625, 1625, 127, -127,           /* MM_HIENGLISH */
+    2340, 2340, 127, -127,           /* MM_TWIPS */
+    96, 96, 4, 0x110,                /* logical DPI at 44, dpCaps1 at 47 */
+};
+
 static u32 dib_enable(struct w16frame *f)
 {
     segptr dev = D(f, 14);
@@ -444,19 +463,8 @@ static u32 dib_enable(struct w16frame *f)
         s16 *gi = w16_lin(dev);
         if (!gi)
             return 0;
-        gi[13] = sizeof(struct dibengine);              /* dpDEVICEsize */
-        gi[14] = 0;                                     /* dpCurves: GDI simulates */
-        gi[15] = 0x0002 | 0x0001;                       /* LC_POLYLINE, LC_POLYSCANLINE */
-        gi[16] = 0x0008 | 0x0002;                       /* PC_SCANLINE, PC_RECTANGLE */
-        gi[17] = 0x2000;                                /* TC_RA_ABLE */
-        gi[18] = 0x0001;                                /* CP_RECTANGLE */
-        gi[19] = (s16)(0x0001 | 0x0008 | 0x0010 | 0x0080 | 0x0200 | 0x0400 | 0x0800 | 0x2000 | 0x8000);
-        gi[20] = 36;                                    /* aspect X, Y, XY */
-        gi[21] = 36;
-        gi[22] = 51;
-        gi[23] = 72;                                    /* dpStyleLen */
-        gi[37] |= 0x0010;                               /* dpCaps1: C1_DIBENGINE */
-        return 0x6E;
+        memcpy(gi, initial_info, sizeof initial_info);
+        return sizeof initial_info;
     }
     screen_pdev = dev;
     return 1;
