@@ -583,9 +583,11 @@ Next display work on emulators, in order:
    now agree with Windows 98 SE on PCI. BASE still returns zero from
    InquireInfo. Check the remaining mini-VDD replies and the mode
    information available to the Win16 helper.
-   On the working ATIR3 path, [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
-   now has the foreground after the splash. Trace the real-mode exit
-   after the game mode menu on PCI.
+   [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
+   now keeps the foreground after the splash (#328) and loads Dungeon
+   Dilemma on PCI with ATIR3 and W98RW_DDHAL=0. Isolate what changes
+   after selecting Single Player with the driver's HAL enabled. Compare
+   its callbacks and video memory placement with the software path.
    The later VDD 83h call with
    ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
