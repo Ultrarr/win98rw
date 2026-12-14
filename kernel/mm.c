@@ -1014,3 +1014,6 @@ static u32 lin2phys(uptr lin, int pin)
 }
 
 u32 mm_lin2phys(uptr lin) { return lin2phys(lin, 1); }
+
+/* Recognize the two addresses returned together by a display mini-VDD. */
+int mm_directory_pair(u32 lin, u32 phys) { return lin == (u32)pd && phys == V2P(pd); }

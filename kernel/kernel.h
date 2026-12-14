@@ -157,6 +157,7 @@ u32 mm_map_device(u32 phys, u32 len);       /* memory-mapped I/O; 0 if no room *
 void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
 void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
+int mm_directory_pair(u32 lin, u32 phys);
 int mm_mapped_range(uptr lin, u32 n);       /* n bytes below the kernel, all mapped */
 u32 mm_pte_get(uptr lin);                   /* the page table entry, 0 without a table */
 int mm_pte_set(uptr lin, u32 v);            /* 0 if no memory for a page table */
@@ -505,6 +506,9 @@ void vflat_reset(void);
 u32 dpmi_video_reserve(u32 pages);
 u32 dpmi_video_ldt(u32 base, u32 limit);
 int dpmi_video_client(void);
+void dpmi_video_reply(struct regs *r, u32 arg);
+int dpmi_video_lock(u32 pg, u32 n);
+void dpmi_video_unlock(u32 pg, u32 n);
 int vmm_pm_api(struct regs *r, u32 i);          /* vmm.c: PM API stub i */
 int vmm_pm_api_slot(u32 dev);                   /* -1 if the device has no PM API */
 void dpmi_get_pm_vec(u8 v, u16 *sel, u32 *off);

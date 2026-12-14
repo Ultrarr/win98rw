@@ -268,7 +268,12 @@ int dosrun_out(struct regs *r)
         if (!H->blocks[b].used || H->blocks[b].phys_map || H->blocks[b].pinned)
             continue;
         for (u32 p = 0; p < H->blocks[b].npages; p++) {
-            u32 *pte = out_pte((u32)b, H->blocks[b].lin + p * 4096);
+            u32 lin = H->blocks[b].lin + p * 4096;
+            /* A display command buffer must keep its physical addresses
+             * even across a desktop handoff. Leave those frames in place. */
+            if (H->blocks[b].as == AS_SHARED && dpmi_video_locked(lin))
+                continue;
+            u32 *pte = out_pte((u32)b, lin);
             if (!pte)
                 continue;
             u32 f = mm_pte_out(pte);

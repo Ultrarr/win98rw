@@ -19,6 +19,8 @@ static int mini_seen;               /* the table was handed out */
 static u32 virt_ports[16], nvirt;
 static u32 extra_sel[8], nextra;
 static u32 chip_id, video_bytes;
+static int registering;
+int vdd_registering(void) { return registering; }
 static struct { u32 cb_sel, cb_off, screen_bytes, busy_addr; int registered; } drv;
 
 static const char *const mini_names[NMINI] = {
@@ -245,9 +247,15 @@ void vdd_pm_api(struct regs *r)
         c.edi = r->edi;
         c.ebp = (u32)&r->edi;
         u32 fl;
-        if (mini_call(MV_REGISTER_DISPLAY_DRIVER, &c, &fl)) {
+        u32 arg = r->edi;
+        int old = registering;
+        registering = !(r->eflags & EFL_VM) && dpmi_video_client();
+        int called = mini_call(MV_REGISTER_DISPLAY_DRIVER, &c, &fl);
+        registering = old;
+        if (called) {
             r->eflags = (r->eflags & ~EFL_CF) | (fl & EFL_CF);
-            if (!(fl & EFL_CF) && r->edi) {
+            dpmi_video_reply(r, arg);
+            if (!(r->eflags & EFL_CF) && r->edi) {
                 r->edi = dpmi_video_ldt(r->edi, r->edx);
                 if (!r->edi)
                     r->eflags |= EFL_CF;

@@ -139,6 +139,14 @@ samples were readable and the controller sent Right and Jump twice.
 Judge movement through the level visually. The scrolling background
 can move a few pixels between samples.
 
+With the [locked display buffer support](cleanroom/ati-base.md#locked-display-buffers)
+the full PCI installation also reached Dungeon Dilemma at the installed
+eBMMode of 01. No settings were imported. W98RW_DDHAL was 1 and
+W98RW_PCSPK was 0. The same controller recorded 21 readable samples
+and sent Right and Jump twice. The game log confirmed CASTLE1.j2l and
+the start of the game loop. These checks establish playability at the
+start of the level. They do not measure the cost of command submission.
+
 A separate run with a diagnostic DDRAW.DLL logged a successful
 WaitForVerticalBlank through ATID32AE.DLL and reached the same
 level. The separate [video memory tests](TESTING.md#ati-base-with-ebmmode-off)
