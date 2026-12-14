@@ -531,9 +531,13 @@ Next display work on emulators, in order:
    in the game on both guests. [Kernel dispatch](BENCH.md#kernel-dispatch-during-long-gaps)
    took 2.33–2.38% of the long gaps on win98rw. [Skipping idle USB
    polling](BENCH.md#irq0-and-controllers-without-polled-usb-endpoints)
-   saved 367 ticks per interrupt. The new pair without sampling still
-   trails Windows 98 SE by about 1%. Preserve the second PIT read
-   needed for clock wrap detection when evaluating timer costs.
+   saved 367 ticks per interrupt. The [ATIR3 paired races](BENCH.md#atir3-startup-and-paired-races)
+   still trail Windows 98 SE by about 1%. Investigate the variable
+   delay between CreateProcess and the menu separately. Compare
+   child startup and controller wake times on #319 and #322 with
+   the same libraries, controller and normal loader settings.
+   Preserve the second PIT read needed for clock wrap detection
+   when evaluating timer costs.
    The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
    restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
    8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both.
@@ -566,10 +570,12 @@ Next display work on emulators, in order:
    [PCI memory windows](cleanroom/configmg.md#pci-memory-windows-on-rage-pro)
    now reach CMCONFIG with the correct bases and lengths. BASE
    InquireInfo still returns zero. The mini-VDD queried the allocated
-   configuration twice during PnP. Adding VGA and ROM ranges on a
-   test build did not change the result. Compare the VxD view of
-   CMCONFIG with Windows 98 SE, including resource attributes and
-   ordering. The later VDD 83h call with
+   configuration twice during PnP. Returning the [Windows 98 SE
+   CMCONFIG entries](cleanroom/configmg.md#display-allocation-through-the-vxd-service)
+   in both calls on a test build, including attributes and ordering,
+   did not change the result. Check the earlier mini-VDD registration
+   and mode queries against the working Windows 98 SE installation.
+   The later VDD 83h call with
    ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
