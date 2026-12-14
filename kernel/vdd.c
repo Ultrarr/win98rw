@@ -349,7 +349,7 @@ void vflat_reset(void)
 {
     if (flat.base) {
         dpmi_unmap_shared(flat.base);
-        dpmi_vxd_ldt_free(flat.sel);
+        dpmi_ldt_free(flat.sel);
         memset(&flat, 0, sizeof flat);
     }
 }

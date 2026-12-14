@@ -776,7 +776,8 @@ void __stdcall start(void)
     es &= 0xFFFF;
     if (!es)
         fail(12, "no VDD protected mode entry", 0);
-    struct { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; } rg = { 0x85, 1, 50, 0, 0, 0, 0, 0 };
+    struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; };
+    struct w16regs rg = { 0x85, 1, 50, 0, 0, 0, 0, 0 };
     static u16 dinfo[25];
     mapls_fn W16_MapLS = (mapls_fn)GetProcAddress(h, "W16_MapLS");
     rg.es = (u16)(W16_MapLS(dinfo, sizeof dinfo) >> 16);
@@ -1010,7 +1011,7 @@ void __stdcall start(void)
      * LocalAlloc, LocalSize, LocalReAlloc in place and moved, LocalFree */
     {
         u16 kern = W16_LoadModule("KERNEL");
-        struct { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; } lr;
+        struct w16regs lr;
         for (unsigned i = 0; i < sizeof lr; i++) ((unsigned char *)&lr)[i] = 0;
         lr.ds = W16_ModuleDS(m);
         u16 la1[2] = { 0x40, 0x20 }, la2[2] = { 0x40, 0x10 };
@@ -1029,8 +1030,8 @@ void __stdcall start(void)
         if (!a1 || !a2 || a1 == a2 || sz != 0x20 || !a3 || a3 == a1 || fr)
             fail(54, "KERNEL LocalAlloc/LocalSize/LocalReAlloc/LocalFree", a1 | a2 << 16);
     }
-    /* Exercise KERNEL.189 through a Pascal call. The selector in AX
-     * and the descriptor's actual limit are separate results. */
+    /* KERNEL.189 returns zero even on success. An empty selector
+     * needs a segment type before GetSelectorLimit can read it. */
     {
         u16 kern = W16_LoadModule("KERNEL");
         u16 arg = 0;
@@ -1039,10 +1040,22 @@ void __stdcall start(void)
             fail(68, "AllocSelector", sel);
         u16 set[3] = { sel, 1, 0x2345 };
         u32 limit = W16_GetProcAddress(kern, (const char *)189);
-        r = W16_CallProc(limit, set, 3, 0);
-        if ((u16)r != sel)
+        u32 getlimit = W16_GetProcAddress(kern, (const char *)188);
+        struct w16regs regs = { .edx = 0x7777 };
+        r = W16_CallProc(limit, set, 3, &regs);
+        if (r != 0x77770000)
             fail(69, "SetSelectorLimit result", r);
-        r = W16_CallProc(W16_GetProcAddress(kern, (const char *)188), &sel, 1, 0);
+        r = W16_CallProc(getlimit, &sel, 1, 0);
+        if (r)
+            fail(83, "limit of an empty selector", r);
+        u16 change[2] = { (u16)(test1 >> 16), sel };
+        r = W16_CallProc(W16_GetProcAddress(kern, (const char *)177), change, 2, 0);
+        if ((u16)r != sel)
+            fail(84, "PrestoChangoSelector", r);
+        r = W16_CallProc(limit, set, 3, 0);
+        if ((u16)r)
+            fail(69, "SetSelectorLimit on a data alias", r);
+        r = W16_CallProc(getlimit, &sel, 1, 0);
         if (r != 0x12345)
             fail(70, "GetSelectorLimit", r);
         /* A VxD can rebase a selector without going through W16HOST.
@@ -1053,10 +1066,14 @@ void __stdcall start(void)
                          : "+a"(ax) : "b"((u32)sel), "c"(base >> 16), "d"(base & 0xFFFF) : "memory", "cc");
         if (ax || W16_MapSL(((u32)sel << 16) | 3) != moved + 3)
             fail(73, "MapSL after an external selector base change", ax);
-        W16_CallProc(W16_GetProcAddress(kern, (const char *)176), &sel, 1, 0);
-        r = W16_CallProc(limit, set, 3, 0);
-        if ((u16)r)
-            fail(71, "SetSelectorLimit on a freed selector", r);
+        regs.es = sel;
+        W16_CallProc(W16_GetProcAddress(kern, (const char *)176), &sel, 1, &regs);
+        if (regs.es)
+            fail(85, "FreeSelector left ES loaded", regs.es);
+        W16_CallProc(limit, set, 3, 0);
+        r = W16_CallProc(getlimit, &sel, 1, 0);
+        if (r)
+            fail(71, "limit of a freed selector", r);
     }
     u32 control = W16_GetProcAddress(m, "CONTROL");
     static u16 qin = 3075;

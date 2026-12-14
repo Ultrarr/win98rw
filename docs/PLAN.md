@@ -595,8 +595,11 @@ Next display work on emulators, in order:
    zero. Reads through the PCI I/O block and the memory apertures
    agree in the Win16 probe on each guest. [Repeating registration](cleanroom/vdd.md#repeating-base-registration)
    after a client exit now works on PCI. Keep this separate from the
-   first InquireInfo failure. Compare the BIOS data exposed through
-   the Win16 helper's C000h and B000h selectors on the two systems.
+   first InquireInfo failure. The [Win16 selector probes](cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
+   now agree on all 30 limit cases. Page checksums match through
+   C7FFFh. They differ at C8000h–CFFFFh and B0000h–BFFFFh.
+   Check which of those pages the helper actually reads during
+   InquireInfo before changing any memory mappings.
    [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    now keeps the foreground after the splash (#328) and loads Dungeon
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.

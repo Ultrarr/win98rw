@@ -1295,10 +1295,15 @@ Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
 the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
 when given the display node in diagnostic boots.
 
-The standalone W16TEST checks 68–71 exercise AllocSelector,
-SetSelectorLimit and GetSelectorLimit without a vendor driver.
-They check the return in AX, a limit above 64 KiB and rejection of
-a freed selector. Check 73 changes the base of an allocated selector
+The standalone W16TEST checks 68–71 and 83–85 exercise the
+[Win16 selector calls](cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
+without a vendor driver. SetSelectorLimit clears AX and preserves DX.
+GetSelectorLimit returns zero on an empty selector, 12345h after
+PrestoChangoSelector supplies a data type and the test sets the limit
+again, and zero after FreeSelector. Freeing the selector held in ES
+clears ES. Look for the full line `W16TEST: PASS` in the log. The
+GDI driver object test runs separately with /D.
+Check 73 changes the base of an allocated selector
 through DPMI 0007h, outside W16HOST. W16_MapSL must return the new
 base plus the offset.
 
@@ -1607,6 +1612,9 @@ programs:
   Check 19 (in a DOS window): a 64 KiB block freed between two others and
   allocated again comes back at its address (first fit, as Windows 98's
   host; Fallout's sound driver keeps using a freed music buffer).
+  Check 24 allocates a specific LDT slot, loads ES and frees the slot
+  through INT 31h AX=0001h. ES must be zero on return and both LSL
+  and LAR must reject the old selector.
   `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the

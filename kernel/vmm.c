@@ -2603,7 +2603,7 @@ static u64 c_alloc_ldt(u32 vm, u32 hi, u32 lo, u32 count, u32 flags)
     return sel ? ((u64)(n << 16 | alias) << 32) | sel : 0;
 }
 
-static u32 c_free_ldt(u32 vm, u32 sel, u32 flags) { (void)vm; (void)flags; return (u32)dpmi_vxd_ldt_free((u16)sel); }
+static u32 c_free_ldt(u32 vm, u32 sel, u32 flags) { (void)vm; (void)flags; return (u32)dpmi_ldt_free((u16)sel); }
 
 /* _GetDescriptor(sel, VM, flags) -> EDX:EAX, 0 if invalid */
 static u64 c_get_desc(u32 sel, u32 vm, u32 flags)

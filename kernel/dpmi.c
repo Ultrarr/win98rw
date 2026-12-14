@@ -232,13 +232,27 @@ u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
     return (u16)(LDT_SEL((u32)i) & ~3u) | rpl;
 }
 
-int dpmi_vxd_ldt_free(u16 sel)
+/* Free the slot and invalidate the descriptor seen by LSL and LAR. */
+int dpmi_ldt_free(u16 sel)
 {
     u32 i = LDT_IDX(sel);
     if (!(sel & 4) || !i || i >= LDT_ENTRIES || !H->ldt_used[i])
         return 0;
     H->ldt_used[i] = 0;
     H->ldt[i] = 0;
+    return 1;
+}
+
+/* Do not reload a released selector when returning to the client.
+ * The same LDT slot can be loaded with different RPL bits. */
+static int free_client_sel(struct regs *r, u16 sel)
+{
+    if (!dpmi_ldt_free(sel))
+        return 0;
+    if (!((r->ds ^ sel) & 0xFFFC)) r->ds = 0;
+    if (!((r->es ^ sel) & 0xFFFC)) r->es = 0;
+    if (!((r->fs ^ sel) & 0xFFFC)) r->fs = 0;
+    if (!((r->gs ^ sel) & 0xFFFC)) r->gs = 0;
     return 1;
 }
 
@@ -2126,8 +2140,7 @@ static void done_dosfree(struct regs *r, const struct regs *v, struct ctx *c)
         set_cf(r, 1);
         return;
     }
-    if (c->arg && sel_desc((u16)c->arg))
-        H->ldt_used[LDT_IDX(c->arg)] = 0;
+    free_client_sel(r, (u16)c->arg);
     set_cf(r, 0);
 }
 
@@ -2213,8 +2226,7 @@ static void int31(struct regs *r)
         break;
     }
     case 0x0001:
-        if (!(d = sel_desc((u16)r->ebx))) { err(r, 0x8022); break; }
-        H->ldt_used[LDT_IDX(r->ebx & 0xFFFF)] = 0;
+        if (!free_client_sel(r, (u16)r->ebx)) { err(r, 0x8022); break; }
         /* a descriptor of 0002h is not meant to be freed; when one is,
          * 0002h must not hand the freed selector out again */
         for (u32 i = 0; i < H->nseg_cache; i++)

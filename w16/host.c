@@ -275,12 +275,14 @@ u16 w16_sel_tiles(u32 base, u32 size, u32 n)
     return sel;
 }
 
+static u32 sel_frees;
+
 void w16_sel_free(u16 sel)
 {
     u32 bx = sel;
     alias_base[sel >> 3] = 0;
-    if (sel)
-        dpmi(0x0001, &bx, 0, 0);
+    if (sel && !dpmi(0x0001, &bx, 0, 0))
+        ++sel_frees;
 }
 
 u32 w16_sel_base(u16 sel)
@@ -498,11 +500,25 @@ static u16 retf_stub(u16 n)
     return retf_at[n / 4];
 }
 
+/* The thunk saved the Win16 segments before switching to flat selectors.
+ * A nested call can free one of them while INT 31h only sees the flat
+ * registers. Check the saved ones before thunk.S reloads them. */
+static void check_segments(struct w16frame *f, u32 before)
+{
+    if (before == sel_frees)
+        return;
+    if ((f->ds & 4) && !w16_sel_rights((u16)f->ds)) f->ds = 0;
+    if ((f->es & 4) && !w16_sel_rights((u16)f->es)) f->es = 0;
+    if ((f->fs & 4) && !w16_sel_rights((u16)f->fs)) f->fs = 0;
+    if ((f->gs & 4) && !w16_sel_rights((u16)f->gs)) f->gs = 0;
+}
+
 void w16_dispatch(u32 sp, u32 ss)
 {
     u32 base = (u16)ss == w16_stack_sel ? w16_stack_lin : w16_sel_base((u16)ss);
     struct w16frame *f = (struct w16frame *)(base + (sp & 0xFFFF));
     u32 saved = sp_top, saved_lin = cur_lin;
+    u32 before = sel_frees;
     u16 saved_ss = cur_ss;
     if ((u16)ss == w16_stack_sel || (w16_task_ss && (u16)ss == w16_task_ss)) {
         sp_top = (sp & 0xFFFF) - 8;
@@ -517,6 +533,7 @@ void w16_dispatch(u32 sp, u32 ss)
             *fl |= 1;
         else
             *fl &= ~1u;
+        check_segments(f, before);
         sp_top_restore();
         w16_jret[0] = (u32)int21_stub + 14;
         w16_jret[1] = thunk_sel;
@@ -540,6 +557,7 @@ void w16_dispatch(u32 sp, u32 ss)
     if (w16_trace)
         w16_log("%s.%u %s from %x:%x", b->name, e->ord, e->name, f->cs, f->ip);
     u32 r = e->fn ? e->fn(f) : 0;
+    check_segments(f, before);
     f->eax = (f->eax & 0xFFFF0000u) | (r & 0xFFFF);
     f->edx = (f->edx & 0xFFFF0000u) | (r >> 16);
     sp_top_restore();
