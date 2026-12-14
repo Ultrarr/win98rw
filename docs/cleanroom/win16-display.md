@@ -188,6 +188,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 17 | GlobalFree | 2 | 0 on success |
 | 18 | GlobalLock | 2 | DX:AX = (handle + 1):0 for an allocated block, zero for a discarded block |
 | 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | Unlock returned zero. Size in bytes rounded up to 32. GlobalHandle(selector) returned DX:AX = selector:handle |
+| 23, 24 | LockSegment, UnlockSegment | 2 | Both returned the even handle. FFFFh selects the caller's DS |
 | 47* | GetModuleHandle | 4 | name (or 0:handle) -> module handle |
 | 48 | GetModuleUsage | 2 | the module's reference count |
 | 49 | GetModuleFileName | 8 | (handle, buffer, size) |
@@ -256,6 +257,17 @@ between handle and selector, since selector numbers vary by process.
   65,537 to 32 bytes kept it. W16HOST uses a new run of selectors
   when growth needs additional 64 KiB tiles. It releases the tail
   when shrinking. The host keeps its existing non-moving heap model.
+
+Another NE probe passed FFFFh, DS, the even handle for DS, a global
+allocation handle, its selector and zero to KERNEL.23, .24 and .21.
+With DS = 27C7h both segment calls returned 27C6h for the first
+three arguments. Both returned 25D6h for the allocation handle
+25D6h and its selector 25D7h. GlobalHandle returned the selector
+in DX and the even handle in AX for either form of each segment,
+but returned zero for FFFFh. All three returned zero for zero.
+A second probe passed each selector and handle to GlobalLock. In
+each case DX was the odd selector. GlobalUnlock returned zero.
+W16TEST.DRV checks the special argument and its own NE data segment.
 
 ## 5. DIBENG
 
@@ -976,4 +988,23 @@ the second error write appeared only with the forced EnableDevice
 call. Correcting [global handles](#global-memory-handles-on-windows-98-se)
 matched the Windows allocation probes but left InquireInfo at zero.
 ATIR3 still passed the active GDI driver object check on PCI and AGP.
+
+### BIOS queries during BASE InquireInfo
+
+On the same PCI profile, a temporary DPMI trace of the isolated
+probe saw three INT 10h calls with AX=A006h and two with AX=A012h
+before the first VDD 83h. The mini-VDD also issued A006h through
+Exec_VxD_Int during registration. After the last 83h query the only
+INT 10h calls seen through DPMI set the cursor position.
+
+A separate Win16 program issued these queries on Windows 98 SE
+with BASE and under W16RUN on the same emulated board. With BX,
+CX and DX zero, A006h returned AX=0042h, BX=0E00h, CX=8703h and
+DX=475Ch. Setting CX=80h produced the same reply. Passing the
+returned BX, CX and DX to A012h gave AX=BX=0, CX=1 and DX=6800h.
+Carry was clear in all three cases on both guests. GetVersion
+returned 070A5F03h and DOS3Call with AH=30h returned AX=0A07h on
+both. GetWinFlags differed (2C29h on Windows, 0429h on win98rw)
+but did not appear in the helper's startup trace. Matching the
+segment handle results still left InquireInfo at zero.
 
