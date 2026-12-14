@@ -812,6 +812,37 @@ window. Timer dispatch is a candidate for optimization. We have no
 equivalent kernel counter on Windows 98 SE, so the full 0.56 ms cannot
 be attributed to the difference between systems.
 
+#### IRQ0 and controllers without polled USB endpoints
+
+Two diagnostic win98rw runs added the same RDTSC checkpoints inside
+vm_irq0. On the Soltek profile the UHCI controller had two root ports
+and no USB peripherals. Keyboard and mouse used the PS/2 path. Before
+the change the average cost of the first PIT read was 908 guest ticks
+per IRQ0, dpmi_preempt took 465, and the block from kbd_watch through
+dpmi_vif_watch, including usb_tick, took 1,377. The scheduler changed
+the client's CS to SEL_HOSTCODE in 6,918 of 53,627 and 6,929 of 53,640
+interrupts. This 12.9% is consistent with the Other share in the
+separate client sampling experiment.
+
+With [empty controller polling skipped](USB.md) the input block took
+1,010 ticks per interrupt. Saving 367 ticks on each of about 33 IRQ0s
+in a long gap amounts to roughly 0.046 ms at this clock. The PIT and
+IOS clock reads and the USB port scan interval stayed unchanged.
+
+A separate pair used the original profiler without gap or timer
+sampling. The controller, game, profiler and ATIR3 files matched the
+earlier pair. Both systems raced at 640×480×8 with no sound.
+
+| Start | win98rw primary Unlocks/s | Windows 98 SE primary Unlocks/s | Difference |
+|---|---:|---:|---:|
+| +12 s | 14544 / 59.597 = 244.039 | 14605 / 59.290 = 246.332 | −0.93% |
+| +80 s | 14607 / 59.867 = 243.991 | 14616 / 59.271 = 246.596 | −1.06% |
+
+The earlier win98rw pair gave 243.891 and 243.981. The direct timing
+shows less work per interrupt. The changes in overall throughput
+(+0.06% and +0.004%) are too small to establish a game speedup from
+one run per build.
+
 ## Where the time goes (profiling)
 
     scripts/qprof.sh pentium 5,7 30     # profile, phases, number of lines

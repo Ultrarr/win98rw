@@ -41,7 +41,10 @@ There is no USB interrupt.
   change, serial input) are interrupt pipes or bulk IN pipes kept queued
   on the controller. `usb_tick()`, called from the timer interrupt
   (`vm_irq0`), looks at their transfer descriptors and calls the drivers'
-  completion functions.
+  completion functions. Each successful pipe open increments the host
+  controller's count. Closing a live pipe decrements it. When the count
+  is zero, the timer skips that controller's completion loop. The HID
+  and serial timers and the root port scan still run.
 - While a mouse, keyboard or serial adapter is attached the stack asks
   `vtd.c` for an 8 ms timer period, so reports are picked up at about the
   rate a full-speed mouse sends them. Without one the period stays as it
