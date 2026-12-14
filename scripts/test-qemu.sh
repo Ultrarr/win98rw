@@ -620,6 +620,48 @@ restartrun() { # name cpu ram mode want
         tail -30 "$log" | sed 's/^/    /'
     fi
 }
+# The disk updated over the cable before the kernel starts (W98SYNC,
+# docs/W98LINK.md): a copy of serial.img whose AUTOEXEC runs W98SYNC, then
+# W98RW and C:\SYNCED.BAT, which only the sync brings (with DONE in it).
+# scripts/w98link.py "sync" sends a folder of three files; the second
+# start (the same disk) must find nothing to send.
+syncrun() { # name cpu ram
+    local name=$1 cpu=$2 ram=$3 log="$logs/$1.log" img="$logs/$1.img" sock="$logs/$1.sock" dir="$logs/$1-src"
+    local host="$logs/$1-host.txt" ok=1
+    rm -rf "$log" "$sock" "$dir" "$host"
+    cp "$b/serial.img" "$img"
+    printf '@ECHO OFF\r\nW98SYNC /W:20000\r\nW98RW /T\r\nIF EXIST C:\\SYNCED.BAT CALL C:\\SYNCED.BAT\r\n' > "$logs/$1.bat"
+    mcopy -o -i "$img@@32256" "$logs/$1.bat" ::/AUTOEXEC.BAT
+    mkdir -p "$dir/TESTS"
+    printf '@ECHO OFF\r\nW32RUN SERTEST /T\r\nDONE\r\n' > "$dir/SYNCED.BAT"
+    head -c 20000 /dev/urandom > "$dir/TESTS/RANDOM.BIN"
+    cp "$b/SERTEST.EXE" "$dir/SERTEST.EXE"
+    for round in 1 2; do
+        python3 "$root/scripts/w98link.py" "unix:$sock" sync "$dir" --wait 60 >> "$host" 2>&1 &
+        local peer=$!
+        timeout 120 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -monitor none \
+            -chardev socket,id=com1,path="$sock",server=on,wait=on -serial chardev:com1 \
+            -debugcon "file:$log.$round" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+            -drive "file=$img,format=raw,if=ide" -boot c 2>/dev/null
+        local rc=$?
+        wait "$peer"
+        rm -f "$sock"
+        cat "$log.$round" >> "$log"; rm -f "$log.$round"
+        [[ $rc -eq 1 ]] || { ok=0; echo "    start $round: qemu exit $rc"; }
+    done
+    grep -q 'sync done: 3 of 3 files sent' "$host" || { ok=0; echo "    missing: the first sync sends 3 files"; }
+    grep -q 'sync done: 0 of 3 files sent' "$host" || { ok=0; echo "    missing: the second sync sends nothing"; }
+    [[ $(mtype -i "$img@@32256" ::/TESTS/RANDOM.BIN | cmp - "$dir/TESTS/RANDOM.BIN" && echo same) == same ]] ||
+        { ok=0; echo "    C:\TESTS\RANDOM.BIN differs"; }
+    rm -rf "$img" "$dir" "$logs/$1.bat"
+    if [[ $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+        sed 's/^/    /' "$host"
+    else
+        echo "FAIL $name"; fail=1; summary+="$name 0/1  "
+        sed 's/^/    /' "$host"; tail -20 "$log" | sed 's/^/    /'
+    fi
+}
 if want main || want serial; then
     for p in "486 20" "pentium3 64"; do
         set -- $p
@@ -634,6 +676,7 @@ if want main || want serial; then
         restartrun "restart-watchdog-$1" "$1" "$2" W 'restart: the watchdog was not called for 2 s'
         restartrun "restart-panic-$1" "$1" "$2" P 'PANIC: test panic'
         restartrun "restart-break-$1" "$1" "$2" B 'restart: three breaks on the serial line'
+        syncrun "sync-$1" "$1" "$2"
     done
 fi
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the

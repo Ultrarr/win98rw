@@ -24,6 +24,9 @@ Commands:
                              stops for that long (0: off)
   reset                      three breaks: the kernel restarts the machine
                              (a serial device, or tcp: to a telnet chardev)
+  sync DIR [--wait S] [--all]  update the disk from DIR (its C:\\ tree)
+                             through W98SYNC at the next start: only
+                             files whose CRC differs (docs/W98LINK.md)
   test OUT                   the test of scripts/test-qemu.sh
 Bytes between frames (the kernel log before the agent runs, a panic)
 are printed to stderr as they come.
@@ -346,6 +349,85 @@ def write_bmp(path, w, h, bpp, bits):
         f.write(b'BM' + struct.pack('<IHHI', 14 + len(hdr) + len(bits), 0, 0, 14 + len(hdr)) + hdr + bits)
 
 
+# ----------------------------------------------------------------- the sync
+SKIP = {'W98SYNC.LST', 'W98RW.LOG', 'W98RW.OLD', 'PAGEFILE.SWAP', 'WINDOWS\\SYSTEM.DAT', 'WINDOWS\\USER.DAT'}
+
+
+def is83(name):
+    base, _, ext = name.partition('.')
+    ok = set('ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-~!#$%&\'(){}^@`')
+    return 0 < len(base) <= 8 and len(ext) <= 3 and '.' not in ext and set(base + ext) <= ok
+
+
+def tree(src, all_files=False):
+    """{'C:\\REL': bytes} of a directory; names that DOS cannot write are
+    skipped (with a note)"""
+    files = {}
+    for d, dirs, names in os.walk(src):
+        rel = os.path.relpath(d, src)
+        parts = [] if rel == '.' else rel.upper().split(os.sep)
+        if any(not is83(x) for x in parts):
+            continue
+        for n in sorted(names):
+            r = '\\'.join(parts + [n.upper()])
+            if not is83(n.upper()):
+                print('w98link: skipped (not an 8.3 name):', r)
+                continue
+            if not all_files and r in SKIP:
+                continue
+            files['C:\\' + r] = open(os.path.join(d, n), 'rb').read()
+    return files
+
+
+def sync(link, files, wait=600, say=print):
+    """the loader's list, then what differs: sent, checked, QUIT"""
+    end = time.time() + wait
+    told = False
+    while True:
+        try:
+            line = link.hello(timeout=0.25)
+            if line.startswith('win98rw sync'):
+                break
+            if not told:
+                say('w98link: the agent answers: restarting the machine for the loader')
+                link.call(T['REBOOT'], struct.pack('<I', 0))
+                told = True
+        except AgentError:
+            pass
+        if time.time() > end:
+            raise AgentError('the loader did not call (W98SYNC in FDCONFIG.SYS?)')
+    say('w98link: ' + line)
+    have = {}
+    for ln in link.get('?LIST').decode('latin-1').splitlines():
+        p = ln.split()
+        if len(p) == 3:
+            have[p[0]] = (int(p[1]), int(p[2], 16))
+    sent = sent_bytes = 0
+    dirs = set()
+    for path in sorted(files):
+        data = files[path]
+        if have.get(path) == (len(data), zlib.crc32(data)):
+            continue
+        parts = path.split('\\')
+        for i in range(2, len(parts)):
+            d = '\\'.join(parts[:i])
+            if d not in dirs:
+                link.call(T['MKDIR'], d.encode('latin-1') + b'\0')
+                dirs.add(d)
+        for attempt in range(2):
+            link.put(data, path)
+            if link.crc(path) == (len(data), zlib.crc32(data)):
+                break
+        else:
+            raise AgentError('%s: the CRC does not match after two tries' % path)
+        sent += 1
+        sent_bytes += len(data)
+        say('w98link: sent %s (%d bytes)' % (path, len(data)))
+    link.call(T['QUIT'])
+    say('w98link: sync done: %d of %d files sent, %d bytes' % (sent, len(files), sent_bytes))
+    return sent
+
+
 # --------------------------------------------------------------------- the test
 def selftest(link, out):
     """scripts/test-qemu.sh: the agent must answer, move files both ways,
@@ -453,6 +535,8 @@ def main():
             link.call(T['REBOOT'], struct.pack('<I', 1 if '--hard' in a else 0))
         elif cmd == 'quit':
             link.call(T['QUIT'])
+        elif cmd == 'sync':
+            sync(link, tree(a[0], '--all' in a), float(a[a.index('--wait') + 1]) if '--wait' in a else 600)
         elif cmd == 'watchdog':
             link.call(T['WATCHDOG'], struct.pack('<I', int(a[0])))
         elif cmd == 'reset':

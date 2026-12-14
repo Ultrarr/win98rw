@@ -451,6 +451,130 @@ class Agent
     }
 }
 
+// ------------------------------------------------- the files to sync
+// The C:\ tree of a folder or of a disk image (the system disk of the
+// build, system.img: an MBR with a FAT16 partition, or FAT16 alone).
+static class Tree
+{
+    static readonly string[] Skip = { "W98SYNC.LST", "W98RW.LOG", "W98RW.OLD", "WINDOWS\\SYSTEM.DAT", "WINDOWS\\USER.DAT" };
+
+    public static bool Is83(string n)
+    {
+        int dot = n.IndexOf('.');
+        string b = dot < 0 ? n : n.Substring(0, dot), e = dot < 0 ? "" : n.Substring(dot + 1);
+        if (b.Length == 0 || b.Length > 8 || e.Length > 3 || e.IndexOf('.') >= 0)
+            return false;
+        foreach (char c in b + e)
+            if (!(char.IsLetterOrDigit(c) && c < 128) && "_-~!#$%&'(){}^@`".IndexOf(c) < 0)
+                return false;
+        return true;
+    }
+
+    static void Add(SortedDictionary<string, byte[]> o, string rel, byte[] data, bool all)
+    {
+        rel = rel.ToUpperInvariant();
+        if (!all && Array.IndexOf(Skip, rel) >= 0)
+            return;
+        o["C:\\" + rel] = data;
+    }
+
+    public static SortedDictionary<string, byte[]> Load(string src, bool all)
+    {
+        var o = new SortedDictionary<string, byte[]>(StringComparer.Ordinal);
+        if (Directory.Exists(src)) {
+            string root = System.IO.Path.GetFullPath(src).TrimEnd('\\', '/');
+            foreach (string f in Directory.GetFiles(root, "*", SearchOption.AllDirectories)) {
+                string rel = f.Substring(root.Length + 1).Replace('/', '\\');
+                bool ok = true;
+                foreach (string part in rel.Split('\\'))
+                    ok = ok && Is83(part.ToUpperInvariant());
+                if (!ok) {
+                    Console.Error.WriteLine("w98link: skipped (not an 8.3 name): " + rel);
+                    continue;
+                }
+                Add(o, rel, File.ReadAllBytes(f), all);
+            }
+            return o;
+        }
+        new Fat16(File.ReadAllBytes(src)).Walk(o, 0, "", all);
+        return o;
+    }
+
+    class Fat16
+    {
+        byte[] d;
+        long fat, root, data;
+        int spc, rootEntries;
+
+        public Fat16(byte[] img)
+        {
+            d = img;
+            long start = 0;
+            if (U16(11) != 512) {       /* not a boot sector: an MBR */
+                for (int i = 0; i < 4 && start == 0; i++) {
+                    int e = 446 + i * 16, t = d[e + 4];
+                    if (t == 4 || t == 6 || t == 0x0E)
+                        start = BitConverter.ToUInt32(d, e + 8) * 512L;
+                }
+                if (start == 0)
+                    throw new AgentException("no FAT16 partition in the image");
+            }
+            if (U16(start + 11) != 512 || U16(start + 22) == 0)
+                throw new AgentException("not FAT16 (512-byte sectors, a FAT of 16 bits)");
+            spc = d[start + 13];
+            fat = start + U16(start + 14) * 512L;
+            root = fat + d[start + 16] * (long)U16(start + 22) * 512;
+            rootEntries = U16(start + 17);
+            data = root + rootEntries * 32L;
+        }
+
+        int U16(long at) { return d[at] | d[at + 1] << 8; }
+
+        byte[] Read(int cl, long size, bool dir)
+        {
+            var m = new MemoryStream();
+            int csz = spc * 512;
+            for (int n = 0; cl >= 2 && cl < 0xFFF8 && n < 65536; n++) {
+                m.Write(d, (int)(data + (cl - 2) * (long)csz), csz);
+                cl = U16(fat + cl * 2L);
+            }
+            byte[] b = m.ToArray();
+            if (!dir && b.Length > size)
+                Array.Resize(ref b, (int)size);
+            return b;
+        }
+
+        // cl 0: the root directory
+        public void Walk(SortedDictionary<string, byte[]> o, int cl, string prefix, bool all)
+        {
+            byte[] dir;
+            if (cl == 0) {
+                dir = new byte[rootEntries * 32];
+                Buffer.BlockCopy(d, (int)root, dir, 0, dir.Length);
+            } else
+                dir = Read(cl, 0, true);
+            for (int e = 0; e + 32 <= dir.Length; e += 32) {
+                byte first = dir[e], attr = dir[e + 11];
+                if (first == 0)
+                    break;
+                if (first == 0xE5 || first == '.' || attr == 0x0F || (attr & 8) != 0)
+                    continue;
+                string name = Encoding.ASCII.GetString(dir, e, 8).TrimEnd();
+                string ext = Encoding.ASCII.GetString(dir, e + 8, 3).TrimEnd();
+                if (first == 5)
+                    name = (char)0xE5 + name.Substring(1);
+                if (ext.Length > 0)
+                    name += "." + ext;
+                int start = dir[e + 26] | dir[e + 27] << 8;
+                if ((attr & 0x10) != 0)
+                    Walk(o, start, prefix + name + "\\", all);
+                else
+                    Add(o, prefix + name, Read(start, BitConverter.ToUInt32(dir, e + 28), false), all);
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------- the commands
 static class Program
 {
@@ -476,6 +600,11 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
                                   agent stops for that long (0: off)
   reset                           three breaks on the line: the kernel
                                   restarts the machine, agent or not
+  sync FOLDER|DISK.IMG [/wait MIN] [/all]
+                                  update the disk before Windows starts:
+                                  the loader W98SYNC lists what it has,
+                                  only changed files are sent (LZ4); an
+                                  agent that answers is told to reboot
   term                            show what comes in (the kernel log
                                   before the agent runs, a panic)
 w98link cabletest PORT1 PORT2 [BAUD] [SECONDS]
@@ -628,6 +757,10 @@ Options: /noflow (no RTS/CTS).";
                 Console.WriteLine("three breaks sent");
                 return 0;
             }
+            case "sync": {
+                string m = After(a, "/wait");
+                return Sync(ag, Tree.Load(a[2], Has(a, "/all")), (int)((m == null ? 10 : double.Parse(m)) * 60000));
+            }
             case "term":
                 ag.Raw = delegate(byte[] b) { Console.Write(Encoding.GetEncoding(866).GetString(b)); };
                 Console.Error.WriteLine("w98link: showing what comes in; Ctrl+C ends");
@@ -637,6 +770,69 @@ Options: /noflow (no RTS/CTS).";
             Console.WriteLine(Usage);
             return 1;
         }
+    }
+
+    // the loader W98SYNC (DOS, before the kernel) gives its list of what the
+    // disk has (size and CRC-32); only what differs is sent and checked
+    static int Sync(Agent ag, SortedDictionary<string, byte[]> files, int waitMs)
+    {
+        var sw = Stopwatch.StartNew();
+        bool told = false;
+        string line;
+        for (;;) {
+            try {
+                line = ag.Hello(250);
+                if (line.StartsWith("win98rw sync"))
+                    break;
+                if (!told) {
+                    Console.Error.WriteLine("w98link: the agent answers: restarting the machine for the loader");
+                    ag.Call(Agent.REBOOT, BitConverter.GetBytes(0u));
+                    told = true;
+                }
+            } catch (AgentException) {
+            }
+            if (sw.ElapsedMilliseconds > waitMs)
+                throw new AgentException("the loader did not call (W98SYNC in FDCONFIG.SYS?)");
+        }
+        Console.WriteLine(line);
+        var have = new Dictionary<string, KeyValuePair<long, uint>>(StringComparer.OrdinalIgnoreCase);
+        foreach (string ln in Encoding.GetEncoding(1252).GetString(ag.Get("?LIST")).Split('\n')) {
+            string[] p = ln.Trim().Split(new[] { ' ', '\t' }, StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length == 3)
+                have[p[0]] = new KeyValuePair<long, uint>(long.Parse(p[1]), Convert.ToUInt32(p[2], 16));
+        }
+        var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        int sent = 0;
+        long bytes = 0;
+        sw.Restart();
+        foreach (var f in files) {
+            byte[] d = f.Value;
+            uint want = Crc.Of(d, 0, d.Length);
+            KeyValuePair<long, uint> h;
+            if (have.TryGetValue(f.Key, out h) && h.Key == d.Length && h.Value == want)
+                continue;
+            string[] parts = f.Key.Split('\\');
+            for (int i = 2; i < parts.Length; i++) {
+                string dir = string.Join("\\", parts, 0, i);
+                if (dirs.Add(dir))
+                    ag.Path(Agent.MKDIR, dir);
+            }
+            for (int t = 0; ; t++) {
+                ag.Put(d, f.Key);
+                uint size, crc;
+                ag.Crc32(f.Key, out size, out crc);
+                if (size == d.Length && crc == want)
+                    break;
+                if (t == 1)
+                    throw new AgentException(f.Key + ": the CRC does not match after two tries");
+            }
+            sent++;
+            bytes += d.Length;
+            Console.WriteLine("sent {0} ({1} bytes)", f.Key, d.Length);
+        }
+        ag.Call(Agent.QUIT, new byte[0]);
+        Console.WriteLine("sync done: {0} of {1} files sent, {2} bytes in {3:0.0} s", sent, files.Count, bytes, sw.Elapsed.TotalSeconds);
+        return 0;
     }
 
     static Action<long> Progress(long total)
