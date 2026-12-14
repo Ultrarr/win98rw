@@ -715,21 +715,32 @@ static struct page_block **find_page_block(u32 lin)
 u32 vmm_page_count(u32 h)
 {
     struct page_block *b = *find_page_block(h);
-    return b ? b->pages : 0;
+    return b ? b->pages : vmmpage_alloc_count(h);
 }
+
+#define PG_VM 0
+#define PG_SYS 1
+#define PAGEUSEALIGN 2
+#define PAGECONTIG 4
 
 /* _PageAllocate(nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr,
  * flags): EAX = handle, EDX = linear address. All pages are locked and in
  * the shared arena; handle and address are the same. */
 static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags)
 {
-    (void)type; (void)vm;
+    (void)vm;
     u32 phys;
     if (!n)
         return 0;
-    if (flags & 6) {                /* PAGEUSEALIGN / PAGECONTIG */
-        u32 a = (flags & 2) ? align + 1 : 1;
-        u32 lim = (flags & 2) && maxp ? (maxp + 1) * 4096 : 0xFFFFFFFFu;
+    /* A mini-VDD may replace individual PG_VM pages with device pages
+     * using _PageCommitPhys. Never change the kernel's direct RAM map. */
+    if (type == PG_VM && !(flags & (PAGEUSEALIGN | PAGECONTIG))) {
+        u32 lin = vmmpage_alloc(n);
+        return (u64)lin << 32 | lin;
+    }
+    if (flags & (PAGEUSEALIGN | PAGECONTIG)) {
+        u32 a = (flags & PAGEUSEALIGN) ? align + 1 : 1;
+        u32 lim = (flags & PAGEUSEALIGN) && maxp ? (maxp + 1) * 4096 : 0xFFFFFFFFu;
         phys = frame_alloc_aligned(n, a ? a : 1, 0, lim);
         if (phys && phys / 4096 < minp) {
             frame_free_contig(phys, n);
@@ -747,7 +758,7 @@ static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, 
         frame_free_contig(phys, n);
         return 0;
     }
-    if (phys_out && (flags & 2))
+    if (phys_out && (flags & PAGEUSEALIGN))
         *phys_out = phys;
     b->lin = (u32)P2V(phys);
     b->pages = n;
@@ -784,10 +795,17 @@ static u64 c_page_realloc(u32 hmem, u32 n, u32 flags)
             c_page_free(hmem, 0);
         return 0;
     }
-    u64 r = c_page_alloc(n, 0, 0, 0, 0, 0, 0, flags & 1);
+    u32 type = vmmpage_alloc_count(hmem) ? PG_VM : PG_SYS;
+    u32 keep = old < n ? old : n;
+    /* Don't read device registers or decommitted holes as ordinary RAM. */
+    if (type == PG_VM)
+        for (u32 i = 0; i < keep; i++)
+            if (!vmmpage_owned(hmem + i * 4096))
+                return 0;
+    u64 r = c_page_alloc(n, type, 0, 0, 0, 0, 0, flags & 1);
     if (!r || !hmem)
         return r;
-    u32 lin = (u32)(r >> 32), keep = old < n ? old : n;
+    u32 lin = (u32)(r >> 32);
     memcpy((void *)lin, (void *)hmem, keep * 4096);
     c_page_free(hmem, 0);
     return r;

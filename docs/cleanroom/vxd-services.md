@@ -1317,6 +1317,39 @@ notification outside the normal path.
 TESTVXD exercises writes through the handle, growth with zero fill,
 a global lock of the second page, release and a size query after free.
 
+#### Remapping individual pages of an allocation
+
+The [DDK guide, PageAllocate](https://www.pcjs.org/documents/books/mspl13/win/w3ddkvxd/)
+defines PG_VM (type 0), PG_SYS (type 1), PageUseAlign (2), PageContig
+(4) and PageLockedIfDP (100h). The last flag concerns locking. It does
+not select a different address space or imply that the pages are empty.
+
+On 86Box 11669, Windows 98 SE ATIR3.VXD asked for 16 PG_VM pages
+with flags 100h. It wrote to the returned address, then called
+_PageCommitPhys twice with count 1 and flags 60000h (user, writable).
+It replaced page 1 and then page 0. The physical page numbers were
+E07FFh and E0FFFh on PCI, E27FFh and E2FFFh on AGP. The driver then
+set a selector base to the start of the allocation. Reserving empty
+space alone caused a write fault at that base before either commit.
+The separate 41-page request used flags 0Fh and an alignment mask of
+1Fh. It still needs physical allocation constraints.
+
+Our choice for PG_VM without PageUseAlign or PageContig is to reserve
+linear space and commit writable RAM immediately. A later physical
+commit replaces only the selected pages. This keeps the kernel's direct
+RAM mapping intact. The same reservation table also serves explicit
+_PageReserve calls, but only allocations have a _PageGetSizeAddr size.
+_PageFree releases the remaining owned frames and removes borrowed
+mappings. _PageReAllocate refuses to copy an uncommitted or borrowed
+page and leaves the old block intact in that case.
+
+TESTVXD writes to both pages of a PG_VM allocation and maps the text
+screen over the second. It checks the first page, the physical address
+and permissions, rejection of a request crossing the end of the block,
+failed growth over the borrowed page, size and release.
+
+#### Page service reference
+
 | VMM service | Arguments | Result |
 |---|---|---|
 | 53h `_PageAllocate` | nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr, flags | EAX = handle, EDX = linear address, both zero on failure |

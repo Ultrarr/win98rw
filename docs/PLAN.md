@@ -527,8 +527,9 @@ Next display work on emulators, in order:
    PCI and AGP. [Software NFS II SE on PCI](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
    returns to the driver's 8-bit primary. Profile the time between
    Unlock and the next Lock, which accounts for the largest measured
-   difference. Diagnose direct BitBlt and the GDI desktop depth
-   restriction before testing HAL escapes again.
+   difference. The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
+   restored direct PATCOPY and SRCCOPY on both buses. Check GDI
+   desktop depth changes and retry the DirectDraw escapes separately.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

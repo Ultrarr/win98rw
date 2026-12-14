@@ -1019,12 +1019,15 @@ It replaces `C:\DISPCHK.LOG` on each run. On win98rw in QEMU use
 `W32RUN DISPCHK /T` for port E9h output instead. The ATI test disk
 runs this on the RV100 after ACCTEST with a 32-bit starting depth.
 
-The probe records the initial mode, tests 640×480×16 with CDS_TEST and
+The probe records the initial mode, tests 640×480×16 (640×480×8
+with `/8`) with CDS_TEST and
 requests it with ChangeDisplaySettingsA without updating the registry.
 It checks the actual width, height and depth with a fresh screen DC,
-fills the same rectangle first red and then green and reads a pixel
-after each fill. A pass requires both COLORREFs (000000FFh and 0000FF00h)
-and a return to the initial width, height and depth. Run on an idle
+fills a red source rectangle and a green destination and reads a pixel
+from each. It then copies all 200×120 pixels with BitBlt (SRCCOPY).
+A pass requires both initial COLORREFs (000000FFh and 0000FF00h),
+red samples in both rectangles after copying and a return to the
+initial width, height and depth. Run on an idle
 desktop because another window painting over the test area can spoil
 the readback. On win98rw the probe uses W98RW_DispInfo to log the
 frame buffer, pitch, red mask and driver flag. When W98RW_DISPLAY is
@@ -1082,7 +1085,8 @@ fault after [DDRAW service 1](cleanroom/vxd-services.md#17-the-directdraw-device
 The other setting selects a Win16 import convention for USE32 callers.
 It is off by default. Keep the two settings local to this test.
 
-On both Rage Pro buses EnableDevice returned 1 at 640×480×16 with
+Before the PG_VM mapping fix, on both Rage Pro buses EnableDevice
+returned 1 at 640×480×16 with
 pitch 1280. PATCOPY and SRCCOPY both returned 1 in AX. Readback
 failed for all 24,000 pixels of each rectangle. Both first pixels were
 zero, with 7C00h expected. An earlier PCI probe with `/D` for DirectDraw
@@ -1096,6 +1100,10 @@ has zero non-red pixels in both rectangles and zero red pixels on
 their borders. An AX value of 1 alone cannot establish that a copy
 occurred.
 
+After [fixing the PG_VM mappings](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation),
+both Rage Pro profiles passed the two rectangle and border checks
+on the first attempt. Neither needed a CPU fill.
+
 For the GDI check copy `build/DISPCHK.EXE` to C:\ and boot a fresh
 copy of the installed disk with the same four SET lines above, then run
 
@@ -1103,11 +1111,13 @@ copy of the installed disk with the same four SET lines above, then run
     C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
     C:\WINDOWS\W32RUN C:\DISPCHK
 
-The PCI and AGP runs passed at a fixed 640×480×16. Both read back red
-and green with the driver flag set throughout. This does not establish
-that the driver's BitBlt or DirectDraw HAL works. Starting at 8 bpp
-on both buses gave a driver primary with pitch 640, then CDS_TEST returned
-DISP_CHANGE_BADMODE for 16 bpp. W98RW_GdiSetMode in GDI32 rejects
+For an 8-bit test set `W98RW_VIDEO=640x480x8` before W98RW and run
+`W32RUN C:\DISPCHK /8`. Use the same driver and WC settings.
+At fixed 8 and 16 bpp both buses passed GDI readback and the screen
+copy with the driver flag set throughout. This does not test DirectDraw
+HAL. When starting at 8 bpp and requesting 16 bpp, both buses gave
+a driver primary with pitch 640, then CDS_TEST returned
+DISP_CHANGE_BADMODE. W98RW_GdiSetMode in GDI32 rejects
 a new depth while the Win16 driver is active. DirectDraw has a
 separate path through VBE and ReEnable. In the [PCI race](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
 this returned the 8-bit primary to ATIR3 after the 16-bit menu.

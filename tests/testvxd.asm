@@ -73,7 +73,9 @@ Set_Global_Time_Out     equ 3Ch
 Schedule_Global_Event   equ 0Eh
 PR_SYSTEM               equ 80080000h
 PC_WRITEABLE            equ 00020000h
+PC_USER                 equ 00040000h
 PC_INCR                 equ 40000000h
+PAGELOCKEDIFDP          equ 100h
 
 ; VXDLDR (27h), V86MMGR (6), CONFIGMG (33h), MMDEVLDR (44Ah)
 VXDLDR_ID               equ 27h
@@ -622,6 +624,90 @@ pci_tests:
 ; with _CopyPageTable, _PageDecommit and _PageFree. CF on failure.
 page_tests:
         push    ebx
+        ; PG_VM blocks are usable immediately. A display mini-VDD can
+        ; then replace a single page without losing its neighbour.
+        VMMCall Get_Cur_VM_Handle
+        push    dword PAGELOCKEDIFDP
+        times 4 push dword 0
+        push    ebx
+        push    dword 0                 ; PG_VM
+        push    dword 2
+        VMMCall _PageAllocate
+        add     esp, 32
+        test    eax, eax
+        jz      .bad
+        cmp     eax, edx
+        jne     .bad
+        mov     ebx, eax
+        mov     dword [ebx], 'KEEP'
+        mov     dword [ebx + 4096], 'PAGE'
+        push    dword PC_WRITEABLE | PC_USER
+        push    dword 0B8h              ; borrow the text screen, read only
+        push    dword 1
+        shr     eax, 12
+        inc     eax
+        push    eax
+        VMMCall _PageCommitPhys
+        add     esp, 16
+        test    eax, eax
+        jz      .bad
+        mov     eax, [0B8000h]
+        cmp     [ebx + 4096], eax
+        jne     .bad
+        cmp     dword [ebx], 'KEEP'
+        jne     .bad
+        push    dword 0
+        push    dword pte_buf
+        push    dword 1
+        mov     eax, ebx
+        shr     eax, 12
+        inc     eax
+        push    eax
+        VMMCall _CopyPageTable
+        add     esp, 16
+        mov     eax, [pte_buf]
+        and     eax, 0FFFFF007h
+        cmp     eax, 0B8007h
+        jne     .bad
+        push    dword 0                 ; spans the end of the block
+        push    dword 0B8h
+        push    dword 2
+        mov     eax, ebx
+        shr     eax, 12
+        inc     eax
+        push    eax
+        VMMCall _PageCommitPhys
+        add     esp, 16
+        test    eax, eax
+        jnz     .bad
+        push    dword 0                 ; do not copy device pages as RAM
+        push    dword 3
+        push    ebx
+        VMMCall _PageReAllocate
+        add     esp, 12
+        or      eax, edx
+        jnz     .bad
+        push    dword 0
+        push    ebx
+        VMMCall _PageGetSizeAddr
+        add     esp, 8
+        cmp     eax, 2
+        jne     .bad
+        cmp     edx, ebx
+        jne     .bad
+        push    dword 0
+        push    ebx
+        VMMCall _PageFree
+        add     esp, 8
+        test    eax, eax
+        jz      .bad
+        push    dword 0
+        push    ebx
+        VMMCall _PageGetSizeAddr
+        add     esp, 8
+        or      eax, edx
+        jnz     .bad
+
         ; PG_SYS block. Our VMM supports clients writing through
         ; the handle as well as through the returned linear address.
         push    dword 89h

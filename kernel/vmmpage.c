@@ -16,7 +16,6 @@
 
 #define RSV_BASE 0xE0000000u
 #define RSV_END 0xF0000000u
-#define MAX_RSV 64
 #define PTE_OWNED 0x200u            /* a frame _PageCommit took: freed on decommit */
 
 #define PR_PRIVATE 0x80000400u
@@ -45,12 +44,17 @@ static void *mmove(void *d, const void *s, u32 n)
     return d;
 }
 
-static struct { u32 lin, n; } rsv[MAX_RSV];     /* by address; n = 0: free slot */
-static u32 nrsv;
+static struct reservation {
+    u32 lin, n;
+    int allocated;                  /* _PageAllocate handle as well as a reservation */
+} *rsv;                             /* sorted by address */
+static u32 nrsv, capacity;
 
 /* the reservation holding pages [lin, lin + n pages), or -1 */
 static int rsv_of(u32 lin, u32 n)
 {
+    if (!n || n > (RSV_END - RSV_BASE) / 4096 || lin < RSV_BASE || lin >= RSV_END)
+        return -1;
     for (u32 i = 0; i < nrsv; i++)
         if (lin >= rsv[i].lin && lin + n * 4096 <= rsv[i].lin + rsv[i].n * 4096 && lin + n * 4096 > lin)
             return (int)i;
@@ -59,14 +63,23 @@ static int rsv_of(u32 lin, u32 n)
 
 static int rsv_add(u32 lin, u32 n)
 {
-    if (nrsv >= MAX_RSV)
-        return 0;
+    /* PG_VM allocations share this table with explicit reservations. */
+    if (nrsv == capacity) {
+        u32 cap = capacity ? 2 * capacity : 16;
+        u32 bytes = cap * sizeof *rsv;
+        struct reservation *p = rsv ? heap_realloc(rsv, bytes, 0) : heap_alloc(bytes, 0);
+        if (!p)
+            return 0;
+        rsv = p;
+        capacity = cap;
+    }
     u32 i = 0;
     while (i < nrsv && rsv[i].lin < lin)
         i++;
     mmove(&rsv[i + 1], &rsv[i], (nrsv - i) * sizeof rsv[0]);
     rsv[i].lin = lin;
     rsv[i].n = n;
+    rsv[i].allocated = 0;
     nrsv++;
     return 1;
 }
@@ -94,7 +107,7 @@ static u32 c_page_reserve(u32 page, u32 n, u32 flags)
         }
     } else {
         lin = page << 12;
-        if (lin < RSV_BASE || lin + n * 4096 > RSV_END || (lin & (align - 1)))
+        if (page >= RSV_END / 4096 || lin < RSV_BASE || lin + n * 4096 > RSV_END || (lin & (align - 1)))
             return (u32)-1;
         for (u32 i = 0; i < nrsv; i++)
             if (lin < rsv[i].lin + rsv[i].n * 4096 && rsv[i].lin < lin + n * 4096)
@@ -152,13 +165,40 @@ static u32 c_page_commit(u32 page, u32 n, u32 hpd, u32 pager, u32 flags)
     return 1;
 }
 
+/* Unlike _PageReserve, _PageAllocate returns immediately usable memory.
+ * _PageCommitPhys can then replace selected pages. The normal decommit
+ * path releases only RAM allocated here, never a caller's physical page. */
+u32 vmmpage_alloc(u32 n)
+{
+    u32 lin = c_page_reserve(PR_SYSTEM, n, 0);
+    if (lin == (u32)-1)
+        return 0;
+    if (!c_page_commit(lin >> 12, n, 0, 0, PC_WRITEABLE)) {
+        vmmpage_free(lin);
+        return 0;
+    }
+    rsv[rsv_of(lin, n)].allocated = 1;
+    return lin;
+}
+
+u32 vmmpage_alloc_count(u32 h)
+{
+    int i = rsv_of(h, 1);
+    return i >= 0 && rsv[i].lin == h && rsv[i].allocated ? rsv[i].n : 0;
+}
+
+int vmmpage_owned(u32 lin)
+{
+    return (mm_pte_get(lin) & (1 | PTE_OWNED)) == (1 | PTE_OWNED);
+}
+
 /* _PageCommitPhys(page, nPages, physpg, flags): physical pages (a frame
  * buffer) at reserved pages, the same page for all of them unless
  * PC_INCR. Cached as the MTRRs say (no PCD, our choice). */
 static u32 c_page_commit_phys(u32 page, u32 n, u32 phys, u32 flags)
 {
     u32 lin = page << 12;
-    if (rsv_of(lin, n) < 0)
+    if (page >= RSV_END / 4096 || rsv_of(lin, n) < 0)
         return 0;
     for (u32 i = 0; i < n; i++) {
         u32 p = (phys + ((flags & PC_INCR) ? i : 0)) << 12;
@@ -267,8 +307,12 @@ static u32 c_page_lock(u32 h, u32 n, u32 off, u32 flags)
 {
     if (!(flags & PAGEMAPGLOBAL))
         return 1;
-    if (h >= RSV_BASE && h < RSV_END)
+    if (h >= RSV_BASE && h < RSV_END) {
+        int i = rsv_of(h, 1);
+        if (i < 0 || h != rsv[i].lin || off >= rsv[i].n || n > rsv[i].n - off)
+            return 0;
         return h + off * 4096;
+    }
     u32 pages = vmm_page_count(h);
     return off < pages && n <= pages - off ? h + off * 4096 : 0;
 }
