@@ -152,14 +152,19 @@ The directory address depends on the guest build.
 
 A second dependency is the Win16 driver's lookup of QT_Thunk in
 KERNEL32.DLL. The driver uses the entire EAX returned by KERNEL.513
-and KERNEL.515. In the win98rw trace 513 logged a successful load
-of KERNEL32 at BFF70000h but 515 and 514 did not follow. A caller
-starting with zero in the high word of EAX would see zero if only AX
-were updated. In a separate diagnostic run with a blank substitute
-directory, the next failure was consistent with an unresolved thunk
-during a request for the page table. The register mismatch is
-independently reproducible. Its effect on this second failure still
-needs a controlled retest.
+and KERNEL.515. Before the [register fix](win16-thunks.md#76-generic-thunk-return-values),
+513 logged a successful load of KERNEL32 at BFF70000h but 515 and
+514 did not follow. With the fix, W98RW_W16TRACE=1 shows 513, 515
+resolving QT_Thunk to a nonzero address, then 514 in both modes.
+On Rage Pro PCI, HALTEST /M from 8 bpp with 00 passed 27 checks.
+With 01, DISPCHK /D and HALTEST /M still stopped on the directory read.
+
+To isolate the later call, two diagnostic boots substituted a separate
+read-only zero page and declined VDD 83h subfunction 0Fh. Only
+W16HOST.DLL differed between the two sets of guest binaries. The old
+run stopped at address 3. The new run reached win98rw KERNEL32's
+GetEnvironmentVariableA and stopped in memcpy before the subfunction
+was reached. The diagnostic kernel changes are outside the project.
 
 ### Escape controls
 
@@ -180,10 +185,9 @@ Forcing a success result on 70201h would disagree with the PCI control.
 
 ## Handoff to the implementer
 
-1. Check the [generic Win16 return contract](win16-thunks.md#76-generic-thunk-return-values)
-   first. Compare both registers on success and failure. Then trace
-   KERNEL.513, 515 and 514 during 10007h and check that the lookup
-   resolves QT_Thunk. Keep this change independent of video hardware.
+1. Keep the [generic Win16 return checks](win16-thunks.md#76-generic-thunk-return-values)
+   and the QT_Thunk lookup as controls. Check the call into the
+   resolved thunk, including the segment registers on entry.
 2. Keep the live guest page directory private. Establish what the
    display client sees for the zero input, locked buffer pages and
    release. Check that translations stop being usable after release.

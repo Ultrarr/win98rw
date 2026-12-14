@@ -1095,6 +1095,16 @@ W16TEST.DRV. A 30-byte request must expose 32 bytes, 31 must expose
 and check 80 tests GlobalSize. The old loader failed check 79 with
 1Dh instead of 1Fh. See [NE segment allocation](cleanroom/win16-display.md#ne-segment-allocation).
 
+### Win16 generic thunk results
+
+Run W16TEST /T with its usual test files. Checks 100–105 compare
+the full register result with the Pascal return value and the
+Win32 module and export addresses. They cover KERNEL.513–516,
+including a missing export and the preserved high word of EAX on
+GetVDMPointer32W. The [SE control](cleanroom/win16-thunks.md#76-generic-thunk-return-values)
+documents which registers each check can rely on. With the previous
+W16HOST.DLL the same test failed check 101 with EAX = A55A0000h.
+
 ### Win16 static imports
 
 W16TEST check 81 prepares a temporary Windows directory under W16IMP

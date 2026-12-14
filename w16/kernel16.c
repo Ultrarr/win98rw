@@ -713,23 +713,34 @@ static u32 RegEnumValue16(struct w16frame *f)
 
 /* The generic thunk entry points: a 16-bit driver loads its 32-bit
  * companion DLL (DirectDraw HAL, helpers) into the process W16HOST runs
- * in. Handles are the Win32 module handles. */
+ * in. Handles are the Win32 module handles. KERNEL.513-515 also leave
+ * the full result in EAX. The dispatcher fills AX and DX, preserving
+ * the high word of EAX (docs/cleanroom/win16-thunks.md, section 7.6). */
 static u32 LoadLibraryEx32W16(struct w16frame *f)  /* (name, hfile, flags) */
 {
     char *n = P(f, 8);
     HMODULE h = n ? LoadLibraryA(n) : 0;
     if (w16_trace)
         w16_log("LoadLibraryEx32W(%s) -> %x", n ? n : "?", (u32)h);
-    return (u32)h;
+    f->eax = (u32)h;
+    return f->eax;
 }
 
-static u32 FreeLibrary32W16(struct w16frame *f) { return FreeLibrary((HMODULE)D(f, 0)); }
+static u32 FreeLibrary32W16(struct w16frame *f)
+{
+    f->eax = FreeLibrary((HMODULE)D(f, 0));
+    return f->eax;
+}
 
 static u32 GetProcAddress32W16(struct w16frame *f) /* (hmod, name) */
 {
     segptr p = D(f, 0);
     const char *n = SELOF(p) ? (const char *)w16_lin(p) : (const char *)(u32)OFFOF(p);
-    return (u32)GetProcAddress((HMODULE)D(f, 4), n);
+    HMODULE h = (HMODULE)D(f, 4);
+    f->eax = (u32)GetProcAddress(h, n);
+    if (w16_trace && SELOF(p) && n)
+        w16_log("GetProcAddress32W(%x, %s) -> %x", (u32)h, n, f->eax);
+    return f->eax;
 }
 
 static u32 GetVDMPointer32W16(struct w16frame *f)  /* (segptr, mode): flat address */

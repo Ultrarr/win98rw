@@ -572,6 +572,15 @@ The [ATI BASE driver](ati-base.md#where-win98rw-stops) is one client
 that depends on a full EAX result. The observations above can be
 repeated without loading a display driver in the test program.
 
+With the three KERNEL entries corrected, the same NE executable on
+win98rw returned BFF70000h for the load, BFF7217Eh for GetTickCount,
+zero for the missing export and one for FreeLibrary32W in EAX.
+DX:AX agreed with EAX on the load and both lookups. The pointer
+control kept A55Ah in the upper half of EAX. The regular
+[W16TEST checks](../TESTING.md#win16-generic-thunk-results) use
+QT_Thunk as the successful lookup and compare the result with the
+Win32 address in the current process.
+
 ## 8. Win16 tasks (16-bit Windows programs)
 
 Sources as above, plus Pietrek and Schulman on how KERNEL starts a task
