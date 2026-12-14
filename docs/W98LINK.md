@@ -31,7 +31,9 @@ text: `w98link COM3 term` shows it (so does PuTTY with RTS/CTS flow
 control). Once the agent runs, the log no longer goes out as text;
 `w98link COM3 log /follow` reads it through the agent. A panic's message
 always goes out as text, also while the agent runs; `w98link` prints any
-such text it meets between frames.
+such text it meets between frames. For a lab machine, set "Restart after
+a crash" and "Restart when the test agent stops" on the win98rw settings
+page ([SERIAL.md](SERIAL.md#restarts)): it then comes back by itself.
 
 `W98RW_COMAGENT=OFF` (setting "Test agent on the serial port" on the
 win98rw settings page) keeps the agent from starting. Without a serial
@@ -54,6 +56,10 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   mouse DX DY [BUTTONS]           move the mouse (buttons: 1 left, 2 right)
   log [/follow]                   the kernel log
   reboot [/hard] | quit
+  watchdog SECONDS                the kernel restarts the machine when the
+                                  agent stops for that long (0: off)
+  reset                           three breaks on the line: the kernel
+                                  restarts the machine, agent or not
   term                            show what comes in as text
 w98link cabletest PORT1 PORT2 [BAUD] [SECONDS]
 ```
@@ -100,6 +106,11 @@ needs pyserial; `unix:PATH` talks to QEMU's `-chardev socket`).
 - **Restart.** `ExitWindowsEx`; `/hard` resets the machine through the
   keyboard controller at once (after the log file and the disk cache are
   written out).
+- **The watchdog.** `WATCHDOG n` (or `W98RW_COMWATCHDOG=n` at the start)
+  arms the kernel's watchdog; the agent calls it every second. If the
+  machine or the agent hangs, the kernel restarts the machine after n
+  seconds ([SERIAL.md](SERIAL.md#restarts)). For a machine that has
+  stopped answering altogether, `w98link reset` sends three breaks.
 
 The agent waits for requests with `Sleep`: it costs next to nothing
 while nobody talks to it.
@@ -145,7 +156,8 @@ An error answer's payload is a Win32 error code (u32).
 | 13h MOUSE | s32 dx, s32 dy, u32 buttons, s32 wheel | |
 | 14h LOG | u32 position (0: the oldest the kernel still has) | u32 next position, the text (at most 1024 bytes) |
 | 15h REBOOT | u32 flags (1: hard) | (sent before the restart) |
-| 16h QUIT | | (the agent ends, the kernel log goes out as text again) |
+| 16h QUIT | | (the agent ends, the watchdog is turned off, the kernel log goes out as text again) |
+| 17h WATCHDOG | u32 seconds (0: off, else 2-3600) | |
 
 ## Tests
 

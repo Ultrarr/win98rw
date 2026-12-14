@@ -95,6 +95,9 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `COMFLOW` | `AUTO`, `ON`, `OFF` | kernel | RTS/CTS: once CTS is seen, always, never |
 | `COMLOG` | `ON`, `OFF` | kernel | the kernel log on the serial port |
 | `COMAGENT` | `ON`, `OFF` | W98AGENT | the serial test agent starts with the desktop ([W98LINK.md](W98LINK.md)) |
+| `COMWATCHDOG` | seconds, default 0 (off) | W98AGENT | the agent arms the kernel's watchdog: the machine restarts when the agent stops answering it for that long ([SERIAL.md](SERIAL.md#restarts)) |
+| `COMBREAK` | `ON`, `OFF` | kernel | three breaks on the serial line within 3 s restart the machine |
+| `PANICREBOOT` | seconds, default 0 (off) | kernel | a panic restarts the machine after that long |
 | `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [TESTING.md](TESTING.md#the-kernel-log) |
 | `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |

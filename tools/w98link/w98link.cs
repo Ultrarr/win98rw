@@ -207,7 +207,8 @@ static class Lz4
 class Agent
 {
     public const int HELLO = 1, RUN = 2, WAIT = 3, READ = 4, WRITE = 5, DEL = 6, MKDIR = 7, LIST = 8, CRC = 9,
-        SHOT = 0x10, SHOTREAD = 0x11, KEYS = 0x12, MOUSE = 0x13, LOG = 0x14, REBOOT = 0x15, QUIT = 0x16;
+        SHOT = 0x10, SHOTREAD = 0x11, KEYS = 0x12, MOUSE = 0x13, LOG = 0x14, REBOOT = 0x15, QUIT = 0x16,
+        WATCHDOG = 0x17;
     const int MAXP = 1100, CHUNK = 1024;
 
     Wire w;
@@ -471,6 +472,10 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   mouse DX DY [BUTTONS]           move the mouse (buttons: 1 left, 2 right)
   log [/follow]                   the kernel log
   reboot [/hard] | quit
+  watchdog SECONDS                the kernel restarts the machine when the
+                                  agent stops for that long (0: off)
+  reset                           three breaks on the line: the kernel
+                                  restarts the machine, agent or not
   term                            show what comes in (the kernel log
                                   before the agent runs, a panic)
 w98link cabletest PORT1 PORT2 [BAUD] [SECONDS]
@@ -607,6 +612,22 @@ Options: /noflow (no RTS/CTS).";
             case "quit":
                 ag.Call(Agent.QUIT, new byte[0]);
                 return 0;
+            case "watchdog":
+                ag.Call(Agent.WATCHDOG, BitConverter.GetBytes(uint.Parse(a[2])));
+                return 0;
+            case "reset": {
+                var sp = w as SerialWire;
+                if (sp == null)
+                    throw new AgentException("reset needs a serial port");
+                for (int i = 0; i < 3; i++) {
+                    sp.Port.BreakState = true;
+                    Thread.Sleep(300);
+                    sp.Port.BreakState = false;
+                    Thread.Sleep(300);
+                }
+                Console.WriteLine("three breaks sent");
+                return 0;
+            }
             case "term":
                 ag.Raw = delegate(byte[] b) { Console.Write(Encoding.GetEncoding(866).GetString(b)); };
                 Console.Error.WriteLine("w98link: showing what comes in; Ctrl+C ends");

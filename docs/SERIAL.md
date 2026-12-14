@@ -76,6 +76,38 @@ message by polling, with interrupts off, before it writes
 `C:\W98RW.LOG` and the screen. If the panic comes before the kernel has
 read its settings, it tries COM1 at 115200 baud.
 
+## Restarts
+
+A machine that is tested from another computer must come back by itself.
+
+- **After a panic.** `W98RW_PANICREBOOT=n` (setting "Restart after a
+  crash"): the panic's message stays on the screen with a count down for
+  n seconds (it is already in `C:\W98RW.LOG` and out of the serial port),
+  then the machine restarts. 0 (default): it stays stopped.
+- **The watchdog.** A program arms it with vendor 45Bh EBX=5 and the
+  number of seconds, and calls it again before they are up; when it does
+  not, the timer interrupt restarts the machine. The test agent arms it
+  with `W98RW_COMWATCHDOG=n` or `w98link watchdog n` and calls it every
+  second ([W98LINK.md](W98LINK.md)). So a hung desktop, a dead agent or
+  a DOS program that never gives the machine back ends in a restart. A
+  DOS program that runs without the desktop ([VCPI.md](VCPI.md), the
+  desktop's image put aside, [DOSRUN.md](DOSRUN.md)) stops the agent too:
+  turn the watchdog off (0) before such a test.
+- **Breaks.** Three breaks on the line within 3 seconds (the other
+  computer holds its TX line at 0 for 300 ms, three times: `w98link
+  reset`) restart the machine from the port's interrupt, also when no
+  program runs any more. One break alone (a cable pulled out) does
+  nothing. `W98RW_COMBREAK=OFF` turns it off.
+
+A restart of the watchdog or of breaks logs its reason, sends the log out
+of the serial ports and writes the end of `C:\W98RW.LOG` as a panic does;
+other changes in the disk cache are lost, as with the reset button. The
+reset itself: the keyboard controller's reset line (FEh to port 64h),
+then the chipset's reset register (CF9h), then a triple fault.
+
+None of this helps when the CPU runs with interrupts off forever: the
+laptops have no hardware watchdog.
+
 ## DOS programs
 
 The port's eight registers are trapped in every VM. The first DOS
@@ -100,6 +132,8 @@ INT 2Fh AX=168Ah with "W98RW" gives the vendor entry point (`dpmi.c`). Calls by 
 | 45Bh | EBX = 0 / 1 | the kernel log stops going out / goes again from where it stopped |
 | 45Bh | EBX = 2 | ECX = interrupts, EDX = line errors (overrun, parity, framing), ESI = bytes received, EDI = bytes sent |
 | 45Bh | EBX = 3 | ECX = bytes lost because the receive buffer was full |
+| 45Bh | EBX = 5, ECX = seconds | the watchdog armed for that long (0: off); each call starts it again ([Restarts](#restarts)) |
+| 45Bh | EBX = 6 | a panic, for the tests (`W98RW /T` only) |
 | 45Bh | EBX = 4, EDX = position (0: the oldest), ESI = buffer, ECX = room | the kernel log from there: ECX = bytes, EDX = the next position |
 | 45Ch | ESI = scan codes (set 1, E0h prefixes included), ECX = bytes (at most 32) | typed through the keyboard controller (command D2h) as from the keyboard, a byte per timer tick, to the desktop or a DOS program; EAX = 8 when the queue has no room |
 | 45Dh | EBX = dx, ECX = dy, EDX = buttons (1 left, 2 right, 4 middle), ESI = wheel | the mouse moves, as from a PS/2 mouse |
@@ -120,6 +154,13 @@ is `scripts/serpeer.py`.
 - `SERDOS /T` (`tests/serdos.asm`): a DOS program reads the line status
   and writes a line by polling. The kernel gives the port up.
 - `SERTEST /T /G`: the kernel reports no port and refuses to send.
+- Restarts, on copies of `serial.img` on the Pentium III profile, each
+  of which must reset the machine with its reason in the log:
+  `SERTEST /T /W` arms the watchdog for 2 s and stops calling it,
+  `SERTEST /T /P` makes a test panic (vendor 45Bh EBX=6, test mode only)
+  with `W98RW_PANICREBOOT=1`, `SERTEST /T /B` waits while
+  `scripts/serbreak.py` sends three telnet breaks (QEMU's
+  `-chardev socket,telnet=on`).
 
 The script checks the debug console and what came out of COM1: the
 kernel log from the boot on, SERTEST's line and SERDOS's line.

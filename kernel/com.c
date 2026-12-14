@@ -29,8 +29,16 @@
  * and the registers are the hardware's again, for a mouse driver or a
  * null-modem game.
  *
+ * Restarts (docs/SERIAL.md, "Restarts"): three breaks on the line within
+ * 3 s (the other computer holds its TX line at 0, w98link "reset")
+ * restart the machine, also when no program answers any more; SET
+ * W98RW_COMBREAK=OFF turns that off. A watchdog that a program arms with
+ * vendor 45Bh EBX=5 (the test agent: W98RW_COMWATCHDOG or w98link
+ * "watchdog") restarts it when nobody calls again in time.
+ *
  * Programs use the link through the vendor API (458h-45Dh, below). */
 #include "kernel.h"
+#include "bootinfo.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
 
@@ -52,6 +60,9 @@ static u8 tx[TXN], rx[RXN];
 static u32 tx_r, tx_n, rx_r, rx_n;
 static u32 log_pos, crlf;
 static u32 n_irqs, n_errs, n_lost, n_sent, n_got;
+static u8 break_on;
+static u32 brk[3];                  /* when the last three breaks came */
+static u32 wd_ms, wd_at;            /* the watchdog: its time, when it was last called */
 
 enum { FLOW_AUTO, FLOW_ON, FLOW_OFF };
 
@@ -98,6 +109,18 @@ static int cts_ok(void)
     return cts || flow == FLOW_OFF || (flow == FLOW_AUTO && !cts_seen);
 }
 
+/* a break: the line held at 0 for longer than a character */
+static void got_break(void)
+{
+    u32 now = vtd_ms();
+    brk[0] = brk[1];
+    brk[1] = brk[2];
+    brk[2] = now | 1;
+    kprintf("com: a break on the line\n");
+    if (break_on && brk[0] && now - brk[0] < 3000)
+        kernel_restart("three breaks on the serial line within 3 s");
+}
+
 static void rx_put(u8 c)
 {
     if (rx_n == RXN) {              /* full: the oldest byte goes */
@@ -128,9 +151,14 @@ static void service(void)
         u8 lsr = inb(base + 5);
         u32 k = 0;
         while ((lsr & 0x01) && k++ < 64) {
-            if (lsr & 0x0E)
-                n_errs++;           /* overrun, parity, framing */
-            rx_put(inb(base + 0));
+            u8 c = inb(base + 0);
+            if (lsr & 0x10)
+                got_break();        /* its 0 byte is not data */
+            else {
+                if (lsr & 0x0E)
+                    n_errs++;       /* overrun, parity, framing */
+                rx_put(c);
+            }
             lsr = inb(base + 5);
         }
         if (lsr & 0x0E)
@@ -251,6 +279,7 @@ void com_init(void)
     const char *f = vmm_getenv("W98RW_COMFLOW");
     flow = setting_is_off(f) ? FLOW_OFF : f && (f[0] | 0x20) == 'o' && (f[1] | 0x20) == 'n' ? FLOW_ON : FLOW_AUTO;
     log_on = !setting_is_off(vmm_getenv("W98RW_COMLOG"));
+    break_on = !setting_is_off(vmm_getenv("W98RW_COMBREAK"));
     line_setup();
     if (!vpicd_line_busy(irq) && !(kdrv_lines() >> irq & 1)) {
         by_irq = 1;
@@ -296,6 +325,11 @@ static void feed_log(void)
 
 void com_tick(void)
 {
+    if (wd_ms && vtd_ms() - wd_at > wd_ms) {
+        static char why[64];
+        snprintf(why, sizeof why, "the watchdog was not called for %u s", wd_ms / 1000);
+        kernel_restart(why);
+    }
     if (state != ON || given)
         return;
     if (log_on)
@@ -368,6 +402,9 @@ void com_panic(void)
  *         ECX = bytes lost because the receive ring was full; EBX = 4:
  *         the kernel log from position EDX (0: what the ring still holds)
  *         into ESI, ECX = room -> ECX = bytes, EDX = the next position
+ *         EBX = 5: the watchdog: ECX = seconds (0: off); armed, it
+ *         restarts the machine when this call does not come again within
+ *         that time; EBX = 6: a panic, for the tests (W98RW /T only)
  *   45Ch  keys: ESI = scan codes (set 1, with E0h prefixes), ECX = bytes
  *         (at most 32): typed through the keyboard controller, as from
  *         the keyboard, to whoever has it (desktop or DOS VM); error 8 if
@@ -438,6 +475,19 @@ void com_vendor_call(struct regs *r)
             r->edi = n_sent;
         } else if (r->ebx == 3) {
             r->ecx = n_lost;
+        } else if (r->ebx == 5) {
+            if (r->ecx > 3600)
+                break;
+            if (r->ecx * 1000 != wd_ms) {
+                if (r->ecx)
+                    kprintf("com: watchdog armed, %u s\n", r->ecx);
+                else
+                    kprintf("com: watchdog off\n");
+            }
+            wd_ms = r->ecx * 1000;
+            wd_at = vtd_ms();
+        } else if (r->ebx == 6 && boot.testmode) {
+            panic("test panic (vendor 45Bh EBX=6, W98RW /T only)");
         } else if (r->ebx == 4) {
             if (!umem(buf, r->ecx, 1))
                 break;
