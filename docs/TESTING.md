@@ -644,8 +644,8 @@ blocking on its handle. See the [86Box startup check](BENCH.md#zero-time-alertab
 <a id="shared-dll-data"></a>
 
 Checks 130–134 in W32TEST load two DLLs built from `tests/w32tdll.c`
-with the same unavailable preferred address. W32TMIX has a private
-writable import section. W32TSHR marks all writable sections shared.
+with the same unavailable preferred address. W32TMIX keeps the
+counter in a private .bss. W32TSHR marks all writable sections shared.
 Only W32TSHR should relocate into win98rw's shared arena. A child
 first refuses process attach, retries, increments the same counter as
 the parent and unloads its copy. It loads the DLL once more and leaves

@@ -644,15 +644,15 @@ TDLLFLAGS := -shared -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-ta
 $(B)/W32TDLL.DLL: tests/w32tdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TDLLFLAGS) -o $@ $< -lkernel32
-# Force relocation. The two DLLs differ in whether the writable import
-# section is shared along with the other writable sections.
-$(B)/W32TSHR.DLL: TDLLIDATA := ,share
+# Force relocation. Vary sharing of the counter in .bss. Depending on
+# the MinGW toolchain .idata may be read-only, so mark it shared in both.
+$(B)/W32TSHR.DLL: TDLLBSS := ,share
 $(B)/W32TSHR.DLL $(B)/W32TMIX.DLL: tests/w32tdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TDLLFLAGS) -Wl,--image-base,0xC1000000 -o $@ $< -lkernel32
-	$(MINGW:gcc=objcopy) --set-section-flags .bss=alloc,share \
+	$(MINGW:gcc=objcopy) --set-section-flags .bss=alloc$(TDLLBSS) \
 		--set-section-flags .data=alloc,load,data,contents,share \
-		--set-section-flags .idata=alloc,load,data,contents$(TDLLIDATA) $@
+		--set-section-flags .idata=alloc,load,data,contents,share $@
 # W32PROP.DLL: a 32-bit device property page provider for CONTROL /T
 $(B)/W32PROP.DLL: tests/w32prop/w32prop.c
 	@mkdir -p $(B)
