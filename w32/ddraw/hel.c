@@ -25,6 +25,7 @@ static W98RW_DISPUPDATE disp_update;
 static struct w98rw_mode modes[MAX_MODES];
 static DDHALMODEINFO mode_info[MAX_MODES];
 static int nmodes;
+static int native_mode = -1;
 static VIDMEM heap_desc;
 static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFree) */
 
@@ -590,19 +591,28 @@ int hel_init(void)
     /* a display driver's own HAL (native.c), else our chip driver (hal.c) */
     if (!native_init())
         hal_init();
+    else if (disp.bpp == 16 && dd_gbl.dwModeIndex < (DWORD)nmodes) {
+        const struct w98rw_mode *m = &modes[dd_gbl.dwModeIndex];
+        if (m->pitch == (DWORD)disp.pitch && m->gmask == disp.gmask && m->bmask == disp.bmask)
+            native_mode = (int)dd_gbl.dwModeIndex;  /* fill_vmi matched size, depth and red */
+    }
     ovl_soft_init();
     return 1;
 }
 
-/* the mode list for EnumDisplayModes and SetDisplayMode */
-/* the mode list for EnumDisplayModes and SetDisplayMode; for 16 bits the
- * 5-6-5 mode, when there is one, comes before 5-5-5 (sorted last) */
+/* SetDisplayMode specifies depth alone. Prefer the native HAL's desktop
+ * format when returning to its mode. Otherwise keep the last match
+ * (5-6-5 where the BIOS also offers 5-5-5). */
 int hel_find_mode(DWORD w, DWORD h, DWORD bpp)
 {
     int found = -1;
-    for (int i = 0; i < nmodes; i++)
-        if (mode_info[i].dwWidth == w && mode_info[i].dwHeight == h && (!bpp || mode_info[i].dwBPP == bpp))
+    for (int i = 0; i < nmodes; i++) {
+        if (mode_info[i].dwWidth == w && mode_info[i].dwHeight == h && (!bpp || mode_info[i].dwBPP == bpp)) {
+            if (i == native_mode && bpp == 16)
+                return i;
             found = i;
+        }
+    }
     return found;
 }
 

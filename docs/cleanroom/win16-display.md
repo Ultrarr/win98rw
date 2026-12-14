@@ -813,7 +813,8 @@ The same stage and address failed on AGP.
 On a separate PCI test copy with ATIR3D16.DLL renamed, DriverInit
 was unavailable. W16TEST continued probing and reached DDHAL_SetInfo
 with 42 modes, one heap and zero surface callback flags. This does
-not establish a working HAL. DDRAW.DLL requires DriverInit to succeed.
+not establish a working HAL. DDRAW.DLL requires the advertised DLL
+entry to exist.
 
 ### Win16 Escape during DriverInit
 
@@ -853,6 +854,41 @@ driver. Both returned 1. DDHAL_SetInfo supplied a 460-byte DDHALINFO,
 42 modes, six FOURCCs and the correct primary and pitch. GetDriverInfo
 was present. Both callback tables had zero flags, Blt and CreateSurface
 were null and the single linear heap had both endpoints zero. This
-does not establish usable 2D callbacks or offscreen memory. Production
-DirectDraw still stops at the failed DriverInit.
+was the view through W16HOST's cached selector bases. The same view
+was empty at SetInfo entry and after DDCREATEDRIVEROBJECT returned.
+
+### Rebased display data
+
+On the Rage Pro PCI profile, build 11669, the ATIR3 mini-VDD used
+VMM _SetDescriptor to move the driver's data segment to E0000000h.
+The segment limit remained FBD3h. In one boot the selector was 1C7h
+and the context from DDGET32BITDRIVERNAME was 01C7:F594h.
+KERNEL32 MapSL used DPMI function 0006h to get the current base.
+W16HOST still returned B8218E10h for GetSelectorBase and read the
+old callback tables through that same selector.
+
+Reading the current base in W16HOST gave DD and surface callback
+flags B2h and F3Bh, non-null CreateSurface and Blt and one linear
+heap from F0098300h through F03FC7FFh inclusive. DriverInit returned
+zero in both runs. On a fresh Windows 98 SE test copy a separate
+direct call of the advertised entry also returned zero. Subsequent
+DirectDrawCreate, two video surfaces, fills and copy readback passed.
+This probe does not observe any earlier initialization by the Windows
+runtime. See [the activation checks](ddhal.md#2-the-escapes).
+
+Our choice is to cache only fixed W16_MapLS buffer aliases. Setting
+or freeing a selector in W16HOST clears its alias. For the driver's
+segments, follow the current LDT descriptor. The mini-VDD can share
+the new pages with ring 3 in the system arena. The registry service
+accepts client buffers below C0000000h. Win16 stages names and
+RegSetValueEx input data from those shared pages in client memory.
+RegQueryValueEx already uses a client buffer for the reply.
+
+With explicit PnP, BASE also moved its data segment to E0000000h.
+With stale addresses RegOpenKey got a disk instance path instead of
+the display class key. Using the new base alone gave error 87 opening
+Config Manager\Enum. With staging the driver again found the PCI
+instance and opened the display DEFAULT key. It still recorded
+ErrorCode FFh and 640×480×8, although VDD returned 640×480×16 in
+DISPLAYINFO. Both Enable calls returned zero.
 

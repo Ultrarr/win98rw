@@ -459,11 +459,28 @@ static u32 GetProfileString16(struct w16frame *f)         /* (app, key, def, buf
 static u32 GetWindowsDirectory16(struct w16frame *f) { return GetWindowsDirectoryA(P(f, 2), A(f, 0)); }
 static u32 GetSystemDirectory16(struct w16frame *f) { return GetSystemDirectoryA(P(f, 2), A(f, 0)); }
 
+/* A mini-VDD may rebase a data selector onto pages it shares with the
+ * driver in the system arena. The registry accepts only client buffers.
+ * Stage names there, with the same bound as kernel/regapi.c's ustr.
+ * Win16 calls are serialized. No registry entry below takes two names. */
+static const char *reg_name(segptr p)
+{
+    static char name[1024];
+    const char *s = w16_lin(p);
+    if ((u32)s < 0xC0000000u)
+        return s;
+    u32 limit = w16_sel_limit(SELOF(p));
+    for (u32 i = 0; i < sizeof name && OFFOF(p) + i <= limit; i++)
+        if (!(name[i] = s[i]))
+            return name;
+    return s;                       /* let the registry reject it */
+}
+
 /* handles are 32-bit on both sides; the predefined keys are the same */
 static u32 RegOpenKey16(struct w16frame *f)       /* (hkey, sub, phkey) */
 {
     HKEY k = 0;
-    LONG r = RegOpenKeyA((HKEY)D(f, 8), P(f, 4), &k);
+    LONG r = RegOpenKeyA((HKEY)D(f, 8), reg_name(D(f, 4)), &k);
     if (P(f, 0))
         *(u32 *)P(f, 0) = (u32)k;
     if (w16_trace)
@@ -474,7 +491,7 @@ static u32 RegOpenKey16(struct w16frame *f)       /* (hkey, sub, phkey) */
 static u32 RegCreateKey16(struct w16frame *f)
 {
     HKEY k = 0;
-    LONG r = RegCreateKeyA((HKEY)D(f, 8), P(f, 4), &k);
+    LONG r = RegCreateKeyA((HKEY)D(f, 8), reg_name(D(f, 4)), &k);
     if (P(f, 0))
         *(u32 *)P(f, 0) = (u32)k;
     if (w16_trace)
@@ -491,7 +508,7 @@ static u32 RegQueryValue16(struct w16frame *f)    /* (hkey, sub, buf, pcb) */
     static char data[4096];
     u32 *pcb = (u32 *)P(f, 0);
     LONG cb = sizeof data;
-    LONG r = RegQueryValueA((HKEY)D(f, 12), P(f, 8), data, &cb);
+    LONG r = RegQueryValueA((HKEY)D(f, 12), reg_name(D(f, 8)), data, &cb);
     if (!r && P(f, 4)) {
         if (!pcb || (u32)cb > *pcb)
             r = 234;                /* ERROR_MORE_DATA */
@@ -508,7 +525,7 @@ static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, da
     static BYTE data[4096];
     u32 *pcb = (u32 *)P(f, 0);
     DWORD cb = sizeof data, type = 0;
-    LONG r = RegQueryValueExA((HKEY)D(f, 20), P(f, 16), 0, &type, data, &cb);
+    LONG r = RegQueryValueExA((HKEY)D(f, 20), reg_name(D(f, 16)), 0, &type, data, &cb);
     if (!r && P(f, 4)) {
         if (!pcb || cb > *pcb)
             r = 234;                /* ERROR_MORE_DATA */
@@ -533,7 +550,24 @@ static u32 RegSetValueEx16(struct w16frame *f)    /* (hkey, name, res, type, dat
                 D(f, 8) == 1 ? ": " : "", D(f, 8) == 1 && P(f, 4) ? P(f, 4) : "");
     if (w16_trace && D(f, 8) == 4 && P(f, 4))
         w16_log("  = %x", *(u32 *)P(f, 4));
-    return (u32)RegSetValueExA((HKEY)D(f, 20), P(f, 16), 0, D(f, 8), (BYTE *)P(f, 4), D(f, 0));
+    segptr p = D(f, 4);
+    const BYTE *data = w16_lin(p);
+    u32 cb = D(f, 0);
+    BYTE *copy = NULL;
+    if ((u32)data >= 0xC0000000u && cb) {
+        u32 limit = w16_sel_limit(SELOF(p));
+        if (OFFOF(p) > limit || cb - 1 > limit - OFFOF(p))
+            return ERROR_INVALID_PARAMETER;
+        copy = HeapAlloc(GetProcessHeap(), 0, cb);
+        if (!copy)
+            return ERROR_NOT_ENOUGH_MEMORY;
+        memcpy(copy, data, cb);
+        data = copy;
+    }
+    LONG r = RegSetValueExA((HKEY)D(f, 20), reg_name(D(f, 16)), 0, D(f, 8), data, cb);
+    if (copy)
+        HeapFree(GetProcessHeap(), 0, copy);
+    return (u32)r;
 }
 
 static u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
@@ -556,13 +590,13 @@ static u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
     return r;
 }
 
-static u32 RegDeleteKey16(struct w16frame *f) { return (u32)RegDeleteKeyA((HKEY)D(f, 4), P(f, 0)); }
-static u32 RegDeleteValue16(struct w16frame *f) { return (u32)RegDeleteValueA((HKEY)D(f, 4), P(f, 0)); }
+static u32 RegDeleteKey16(struct w16frame *f) { return (u32)RegDeleteKeyA((HKEY)D(f, 4), reg_name(D(f, 0))); }
+static u32 RegDeleteValue16(struct w16frame *f) { return (u32)RegDeleteValueA((HKEY)D(f, 4), reg_name(D(f, 0))); }
 static u32 RegFlushKey16(struct w16frame *f) { return (u32)RegFlushKey((HKEY)D(f, 0)); }
 
 static u32 RegSetValue16(struct w16frame *f)      /* (hkey, sub, type, data, cb) */
 {
-    return (u32)RegSetValueA((HKEY)D(f, 16), P(f, 12), D(f, 8), P(f, 4), D(f, 0));
+    return (u32)RegSetValueA((HKEY)D(f, 16), reg_name(D(f, 12)), D(f, 8), P(f, 4), D(f, 0));
 }
 
 /* (hkey, index, name, pcbname, reserved, ptype, data, pcbdata) */

@@ -529,17 +529,16 @@ Next display work on emulators, in order:
    Unlock and the next Lock, which accounts for the largest measured
    difference. The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
    restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
-   8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both. Trace
-   the two [DirectDraw paths](cleanroom/win16-display.md#win16-escape-during-driverinit)
-   separately. With GDI32 on ATIR3 the private Win16 escapes receive
-   both buffers and [shared allocations](TESTING.md#shared-virtualalloc-on-windows-98)
-   reach the shared arena. DriverInit still returns zero. A diagnostic
-   continuation found empty Blt and CreateSurface slots and no usable
-   heap. [HALTEST /V](TESTING.md#offscreen-directdraw-control) passes
-   on Windows 98 SE. Use it to check the first offscreen allocation
-   while tracing how the driver publishes its 2D callbacks. The
-   direct W16TEST probe reaches DDCREATEDRIVEROBJECT and faults in
-   ATIR3D16. Check offscreen surface creation after HAL startup.
+   8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both.
+   Following [rebased display data](cleanroom/win16-display.md#rebased-display-data)
+   and validating SetInfo after a zero DriverInit restored the ATIR3
+   2D HAL at 16 bpp. PCI and AGP pass primary Lock and offscreen
+   fills and copies. [HALTEST /V](TESTING.md#offscreen-directdraw-control)
+   reports the same free memory on PCI as Windows 98 SE. PCI passes
+   HAL mode returns from both desktop depths. Check AGP. Revisit the
+   separate [direct W16TEST probe](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
+   that faulted in ATIR3D16. BASE can now reopen the display class
+   key on PCI. Trace why it reports 8 bpp after receiving 16.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

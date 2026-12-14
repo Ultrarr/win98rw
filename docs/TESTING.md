@@ -1149,12 +1149,27 @@ copy of the installed disk with the same four SET lines above, then run
 
 For DirectDraw on this same GDI path, set `W98RW_DDHAL=1` before
 W98RW and replace the last command with `W32RUN C:\TESTS\HALTEST /T`.
-At 640×480×16 both PCI and AGP still reported HAL inactive after
+At 640×480×16 both PCI and AGP reported HAL inactive after
 the [shared VirtualAlloc change](#shared-virtualalloc-on-windows-98).
 The primary locked at F0000000h with pitch 1280. Check 7 returned
 8876017Ch when asked for an offscreen video surface. The
 [driver startup trace](cleanroom/win16-display.md#win16-escape-during-driverinit)
 explains how this differs from calling the driver directly with /D.
+
+After the [selector and HAL startup changes](cleanroom/win16-display.md#rebased-display-data),
+repeat this /T command on a new boot. Require the active HAL message,
+primary F0000000h with pitch 1280, offscreen pitch 512, a nonzero
+handled count and exit code zero. PCI passed with 62,875 handled
+calls and AGP with 68,315. The count includes timed loops and varies
+between runs.
+
+Run `HALTEST /T /M` on separate 8 and 16 bpp boots. On PCI the
+8 → 16 → 8 test passed. The reverse path originally failed check 8
+with flags 0Bh and a VBE address. With the original RGB555 format
+preferred for the HAL's desktop, 16 → 8 → 16 also passed. This test
+checks that the driver is suspended at the other depth, that the
+original primary locks again and that the driver handles a fill
+whose last pixel reads back correctly.
 
 For an 8-bit test set `W98RW_VIDEO=640x480x8` before W98RW and run
 `W32RUN C:\DISPCHK /8`. Use the same driver and WC settings.
@@ -1201,7 +1216,9 @@ when given the display node in diagnostic boots.
 The standalone W16TEST checks 68–71 exercise AllocSelector,
 SetSelectorLimit and GetSelectorLimit without a vendor driver.
 They check the return in AX, a limit above 64 KiB and rejection of
-a freed selector.
+a freed selector. Check 73 changes the base of an allocated selector
+through DPMI 0007h, outside W16HOST. W16_MapSL must return the new
+base plus the offset.
 
 #### Offscreen DirectDraw control
 
@@ -1224,10 +1241,13 @@ gave these results in 86Box build 11669.
 |---|---|---:|---|
 | Windows 98 SE | 14C07FC1h | 3,556,608 / 3,556,608 | 24 checks passed, pitch 512, 2 bytes per pixel |
 | win98rw #308 | F4408240h | 614,400 / 0 | Check 5, first CreateSurface returned 8876017Ch |
+| win98rw with current selector bases | F4C0FFC1h | 4,179,968 / 3,556,608 | Both surfaces and pixel checks passed, pitch 512, 2 bytes per pixel |
 
 The Windows 98 SE device caps match the caps in the
 [diagnostic SetInfo](cleanroom/win16-display.md#win16-escape-during-driverinit)
-on win98rw. Its normal DirectDraw path still falls back to the HEL.
+on win98rw. GetCaps on win98rw combines the driver and HEL caps.
+The two systems agree on the free space. The win98rw total also
+counts the 623,360 bytes before the heap, including the primary.
 The available byte counts come from GetCaps. No driver call count
 is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.
 
