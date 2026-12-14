@@ -61,6 +61,9 @@ w98link PORT COMMAND [ARGS]       PORT: COM3, COM3:57600, tcp:host:port
   reset                           three breaks on the line: the kernel
                                   restarts the machine, agent or not
   term                            show what comes in as text
+  sync FOLDER|DISK.IMG [/wait MIN] [/all]
+                                  update the disk before Windows starts
+                                  (see "Updating the disk")
 w98link cabletest PORT1 PORT2 [BAUD] [SECONDS]
 ```
 
@@ -85,6 +88,39 @@ DTR-DSR wires. The FTDI-compatible cables from the shop were clean at
 
 `scripts/w98link.py` has the same commands for Linux (a serial device
 needs pyserial; `unix:PATH` talks to QEMU's `-chardev socket`).
+
+## Updating the disk
+
+`w98link COM3 sync build\system` (a folder laid out like C:\) or
+`w98link COM3 sync system.img` (the build's system disk: an MBR with a
+FAT16 partition, or FAT16 alone) brings the machine's C: up to date with
+only the files that changed, before anything of win98rw runs, so the
+kernel and the agent can be replaced too:
+
+1. `FDCONFIG.SYS` of the system disk starts `C:\WINDOWS\W98SYNC.EXE`
+   (`tools/w98sync/w98sync.c`, a DOS program) before `W98RW.COM`. It
+   listens on COM1 for one second (`/W:ms`; `/P:port`, `/B:baud`) and,
+   when nobody calls, DOS goes on as usual.
+2. `w98link sync` calls it with HELLO every quarter second, up to
+   `/wait` minutes (10). If the agent answers instead, w98link asks it to
+   reboot and goes on calling: one command does the whole round.
+3. W98SYNC answers with `C:\W98SYNC.LST`: the size and CRC-32 of every
+   file it has checked before. An entry counts only while the file still
+   has the size, date and time it had then, so a file changed on the
+   machine in another way is sent again.
+4. w98link sends each file whose size or CRC differs (LZ4-packed, the
+   same WRITE as the agent's), makes the folders it needs, has W98SYNC
+   compute the CRC (which puts the file on its list; a mismatch is sent
+   once more) and ends with QUIT. W98SYNC writes the list and the boot
+   goes on with the new files.
+
+Names must be 8.3 (others are skipped with a note). Left out unless
+`/all`: `W98SYNC.LST`, the kernel logs `W98RW.LOG` and `W98RW.OLD`, and
+the registry `WINDOWS\SYSTEM.DAT` and `WINDOWS\USER.DAT`, which the
+machine changes itself. Files on the machine that the source does not
+have are left alone. At 115200 baud the first round, with an empty
+list, takes about as long as the data (system.img, 11 MB: 10 to 20
+minutes, packed); later rounds move only what was rebuilt.
 
 ## What the agent does
 
@@ -167,5 +203,10 @@ drives it with `w98link.py test`: a 30 KB file there and back with its
 CRC, a listing, a delete, `SERTEST.EXE` started and its exit code, a
 missing program refused, `SERTEST /K` sees the keys K and O and a mouse
 move the agent makes, a screenshot, the kernel log, then QUIT. The
+`sync-pentium3` run boots a copy of `serial.img` with `W98SYNC /W:20000`
+in its AUTOEXEC twice: `w98link.py sync` sends three files the first
+time (a test program, a batch file that the AUTOEXEC then calls, a
+random file in a new folder) and none the second; the random file on
+the disk must match. The
 C# tool was checked by hand against QEMU's TCP serial port under Mono
 (`mcs -langversion:5`).
