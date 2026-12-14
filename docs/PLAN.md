@@ -530,8 +530,11 @@ Next display work on emulators, in order:
    difference. The [PG_VM mapping fix](cleanroom/vxd-services.md#remapping-individual-pages-of-an-allocation)
    restored direct PATCOPY and SRCCOPY on both buses. GDI now passes
    8 → 16 → 8 and 16 → 8 → 16 bpp through ReEnable on both. Trace
-   the protection fault in ATIR3D16 during DDCREATEDRIVEROBJECT
-   before testing primary creation through the HAL.
+   the two [DirectDraw paths](cleanroom/win16-display.md#win16-escape-during-driverinit)
+   separately. With GDI32 on ATIR3 the private Win16 escapes now
+   receive both buffers, but DriverInit still returns zero. The
+   direct W16TEST probe reaches DDCREATEDRIVEROBJECT and faults in
+   ATIR3D16. Check offscreen surface creation after HAL startup.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

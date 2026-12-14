@@ -245,6 +245,11 @@ the system folder) and its entry point with dwContext,
   copies, fills and the free count after releasing all surfaces.
   W16RECT.DRV also exports ReEnable, so HALTEST can exercise a
   round trip through a 16-bit VBE mode and back to the 8-bit driver.
+  During DDCREATEDRIVEROBJECT it creates a DC and calls Win16 GDI.38
+  (Escape) with a zero count and two pointers. The nested Control
+  adds one to a word. The driver checks the reply, the return value
+  and the original DCICMD before registering its HAL. The old transfer
+  path failed HALTEST check 3 with this fixture.
 
 ## 8. Heap manager (exported by DDRAW.DLL)
 

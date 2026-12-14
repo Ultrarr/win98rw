@@ -37,7 +37,7 @@ ne:     db      'NE', 5, 10
         dw      400h, 0                 ; heap, stack
         dw      libmain, 1              ; CS:IP
         dd      0                       ; SS:SP
-        dw      2, 2                    ; segments, modules
+        dw      2, 3                    ; segments, modules
         dw      nonres_end - nonres
         dw      segtab - ne, resnames - ne, resnames - ne
         dw      modref - ne, impnames - ne
@@ -54,13 +54,15 @@ resnames:
         dw      0
         db      0
 
-modref: dw      kernel_name - impnames, dibeng_name - impnames
+modref: dw      kernel_name - impnames, dibeng_name - impnames, gdi_name - impnames
 impnames:
         db      0
 kernel_name:
         db      6, 'KERNEL'
 dibeng_name:
         db      6, 'DIBENG'
+gdi_name:
+        db      3, 'GDI'
 
 ; entries: 1 BitBlt, 2 ColorInfo, 3 Control, 4 Disable, 5 Enable,
 ; 6-9 none, 10 RealizeObject, 11-13 none, 14 ExtTextOut
@@ -246,6 +248,18 @@ control:
         push    si
         push    di
         mov     ax, [bp + 14]
+%ifdef RECT_HEAP
+        cmp     ax, 7017h              ; our private escape, count zero
+        jne     .query
+        les     bx, [bp + 10]
+        mov     ax, [es:bx]
+        inc     ax
+        les     bx, [bp + 6]
+        mov     [es:bx], ax
+        mov     ax, 1
+        jmp     .out
+.query:
+%endif
         cmp     ax, 8                   ; QUERYESCSUPPORT
         jne     .dci
         les     bx, [bp + 10]
@@ -294,6 +308,40 @@ control:
         je      .out
         cmp     word [fbsel], 0
         je      .out
+%ifdef RECT_HEAP
+        ; A Win16 Escape during DDCREATEDRIVEROBJECT. Both pointers
+        ; must work even with count zero. The outer DCICMD must survive.
+        push    ds
+        push    word display_name
+        push    dword 0
+        push    dword 0
+        push    dword 0
+        call    0:0FFFFh                ; CreateDC("DISPLAY", NULL, NULL, NULL)
+fix_dc equ $ - 4
+        test    ax, ax
+        jz      .out
+        mov     word [reply], 0
+        push    ax                      ; for DeleteDC
+        push    ax
+        push    word 7017h
+        push    word 0
+        push    ds
+        push    word request
+        push    ds
+        push    word reply
+        call    0:0FFFFh                ; Escape
+fix_escape equ $ - 4
+        mov     si, ax
+        call    0:0FFFFh                ; DeleteDC
+fix_deletedc equ $ - 4
+        cmp     si, 1
+        jne     .zero
+        cmp     word [reply], 1235h
+        jne     .zero
+        les     bx, [bp + 10]
+        cmp     word [es:bx], 10
+        jne     .zero
+%endif
         ; the 32-bit functions W16THAL.DLL wrote into the shared block:
         ; CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus
         mov     si, shared
@@ -378,6 +426,14 @@ code_end:
         dw      fix_galloc, 1, 15       ; KERNEL.15 GlobalAlloc
         db      3, 1
         dw      fix_gsb, 1, 186         ; KERNEL.186 GetSelectorBase
+%ifdef RECT_HEAP
+        db      3, 1
+        dw      fix_dc, 3, 53
+        db      3, 1
+        dw      fix_escape, 3, 38
+        db      3, 1
+        dw      fix_deletedc, 3, 68
+%endif
 reloc_end:
 
 ; --------------------------------------------------------- data segment
@@ -398,6 +454,9 @@ ddcb:   dd      48, 12h                 ; CreateSurface, WaitForVerticalBlank
 surfcb: dd      64, 128h                ; Lock, Blt, GetBltStatus
         times 14 dd 0
 %ifdef RECT_HEAP
+display_name: db 'DISPLAY', 0
+request: dw     1234h
+reply:  dw      0
 vdd_api: dd     0
 displayinfo: times 50 db 0
         align   4
