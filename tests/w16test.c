@@ -13,6 +13,8 @@
  * saves results and the host's trace (/V) between stages and on exit.
  * "/D" after an enable also makes the
  * DirectDraw escapes and loads the driver's 32-bit HAL DLL (observation).
+ * "/D" without /L uses the screen already enabled by GDI32. The HAL
+ * can then call back into the same driver through GDI during startup.
  * "/P" with /E reads back both rectangles on a linear 16 bpp PDEVICE
  * and retries the copy from a CPU fill if the source wasn't red.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -184,30 +186,59 @@ static void write_log(HMODULE h, const char *next)
     CloseHandle(f);
 }
 
-/* /D: the DirectDraw escapes of a display driver (docs/cleanroom/ddhal.md),
- * as DDRAW.DLL makes them: observation only, nothing is checked */
+typedef int (WINAPI *escape_fn)(int, u32, u32);
+struct display_target {
+    call_fn call;
+    u32 control, pdev;
+    escape_fn escape;
+};
+
+/* Keep the same Win16 input and output pointers for both paths. */
+static u32 display_escape(const struct display_target *t, u16 code, u32 in, u32 outbuf)
+{
+    if (t->escape)
+        return (u16)t->escape(code, in, outbuf);
+    u16 a[7] = { (u16)(t->pdev >> 16), (u16)t->pdev, code,
+                 (u16)(in >> 16), (u16)in, (u16)(outbuf >> 16), (u16)outbuf };
+    return t->call(t->control, a, 7, 0);
+}
+
+/* /D: the DirectDraw escapes of a display driver (docs/cleanroom/ddhal.md).
+ * The direct /L probe continues even if a driver omits an entry. With
+ * GDI32 require a new SetInfo during object creation, as DDRAW.DLL does. */
 typedef u32 *(WINAPI *halinfo_fn)(void);
-static void dd_escapes(HMODULE h, u16 m, u32 pd)
+static int dd_escapes(HMODULE h, u16 m, u32 pd)
 {
     proc_fn W16_GetProcAddress = (proc_fn)GetProcAddress(h, "W16_GetProcAddress");
     call_fn W16_CallProc = (call_fn)GetProcAddress(h, "W16_CallProc");
     mapls_fn W16_MapLS = (mapls_fn)GetProcAddress(h, "W16_MapLS");
     load_fn W16_LoadModule = (load_fn)GetProcAddress(h, "W16_LoadModule");
     halinfo_fn W16_DDHalInfo = (halinfo_fn)GetProcAddress(h, "W16_DDHalInfo");
-    u32 control = W16_GetProcAddress(m, (const char *)3);
+    struct display_target t = { W16_CallProc, 0, pd, 0 };
+    if (m) {
+        t.control = W16_GetProcAddress(m, (const char *)3);
+    } else {
+        HMODULE gdi = GetModuleHandleA("GDI32.DLL");
+        t.escape = gdi ? (escape_fn)GetProcAddress(gdi, "W98RW_GdiEscape16") : 0;
+        if (!t.escape) {
+            say("W16TEST: GDI32 Win16 Escape unavailable\r\n");
+            return 0;
+        }
+        say("W16TEST: using the GDI32 display driver\r\n");
+    }
     static u16 qin = 3075;                  /* QUERYESCSUPPORT(DCICOMMAND) */
     static u32 cmd[5], out[128];
     u32 pq = W16_MapLS(&qin, 2), pc = W16_MapLS(cmd, sizeof cmd), po = W16_MapLS(out, sizeof out);
-    u16 a[7] = { (u16)(pd >> 16), (u16)pd, 8, (u16)(pq >> 16), (u16)pq, 0, 0 };
-    u32 r = W16_CallProc(control, a, 7, 0);
+    u32 r = display_escape(&t, 8, pq, 0);
     say("W16TEST: QUERYESCSUPPORT(DCICOMMAND) ");
     hex(r);
     say("\r\n");
     /* DCICMD: dwCommand, dwParam1, dwParam2, dwVersion (DD_VERSION), dwReserved */
-    u16 e[7] = { (u16)(pd >> 16), (u16)pd, 3075, (u16)(pc >> 16), (u16)pc, (u16)(po >> 16), (u16)po };
+    if (!m && (short)r <= 0)
+        return 0;
     cmd[0] = 13; cmd[1] = 0x0700; cmd[3] = 0x200;  /* DDVERSIONINFO */
     write_log(h, "DDVERSIONINFO");
-    r = W16_CallProc(control, e, 7, 0);
+    r = display_escape(&t, 3075, pc, po);
     say("W16TEST: DDVERSIONINFO ");
     hex(r);
     say(" HAL version ");
@@ -217,7 +248,7 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
         out[i] = 0;
     cmd[0] = 11; cmd[1] = 0;                      /* DDGET32BITDRIVERNAME */
     write_log(h, "DDGET32BITDRIVERNAME");
-    r = W16_CallProc(control, e, 7, 0);
+    r = display_escape(&t, 3075, pc, po);
     ((char *)out)[259] = ((char *)out)[323] = 0;
     const char *name = (const char *)out, *entry = (const char *)out + 260;
     u32 context = out[(260 + 64) / 4];
@@ -230,6 +261,8 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
     say(" context ");
     hex(context);
     say("\r\n");
+    if (!m && ((short)r <= 0 || !name[0]))
+        return 0;
     if ((u16)r && name[0]) {
         write_log(h, "LoadLibrary for the HAL");
         HMODULE d = LoadLibraryA(name);
@@ -251,6 +284,8 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
             say(d ? "W16TEST: HAL GetProcAddress error " : "W16TEST: HAL LoadLibrary error ");
             hex(error);
             say("\r\n");
+            if (!m)
+                return 0;
         } else {
             write_log(h, "DriverInit");
         }
@@ -266,26 +301,32 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
     static u32 fns[4];
     fns[0] = 16;
     for (int i = 1; i <= 3; i++)
-        fns[i] = W16_GetProcAddress(dh, (const char *)(u32)i);
+        fns[i] = dh ? W16_GetProcAddress(dh, (const char *)(u32)i) : 0;
+    if (!m && !fns[1])
+        return 0;
     cmd[0] = 12; cmd[1] = W16_MapLS(fns, sizeof fns);   /* DDNEWCALLBACKFNS */
     write_log(h, "DDNEWCALLBACKFNS");
-    r = W16_CallProc(control, e, 7, 0);
+    r = display_escape(&t, 3075, pc, po);
     say("W16TEST: DDNEWCALLBACKFNS ");
     hex(r);
     say("\r\n");
+    if (!m && (short)r <= 0)
+        return 0;
+    u32 *hi = W16_DDHalInfo ? W16_DDHalInfo() : 0;
+    u32 before = hi ? hi[0] : 0;
     out[0] = 0;
     cmd[0] = 10; cmd[1] = 0;                      /* DDCREATEDRIVEROBJECT */
     write_log(h, "DDCREATEDRIVEROBJECT");
-    r = W16_CallProc(control, e, 7, 0);
+    r = display_escape(&t, 3075, pc, po);
     say("W16TEST: DDCREATEDRIVEROBJECT ");
     hex(r);
     say(" hInstance ");
     hex(out[0]);
     say("\r\n");
-    u32 *hi = W16_DDHalInfo ? W16_DDHalInfo() : 0;
-    if (!hi) {
+    hi = W16_DDHalInfo ? W16_DDHalInfo() : 0;
+    if (!hi || hi[0] == before) {
         say("W16TEST: no DDHAL_SetInfo call\r\n");
-        return;
+        return 0;
     }
     const u32 *info = hi + 2;                     /* after calls and reset */
     static const char *const names[] = { "size", "ddcb", "surfcb", "palcb", "fpPrimary", "vmi flags",
@@ -338,6 +379,7 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
         }
         say("\r\n");
     }
+    return (short)r > 0;
 }
 
 /* ------------------------------------------------- flat thunk pieces */
@@ -518,6 +560,19 @@ void __stdcall start(void)
         fail(2, "W16HOST.DLL exports", 0);
     if (W16_Init(trace))
         fail(3, "W16_Init", 0);
+
+    if (ddesc && !load) {
+        write_log(h, "GetDC");
+        HDC dc = GetDC(NULL);
+        if (!dc)
+            fail(75, "GetDC", 0);
+        write_log(h, "QUERYESCSUPPORT(DCICOMMAND)");
+        int ok = dd_escapes(h, 0, 0);
+        ReleaseDC(NULL, dc);
+        say(ok ? "W16TEST: GDI driver object: PASS\r\n" : "W16TEST: GDI driver object: FAIL\r\n");
+        write_log(h, NULL);
+        ExitProcess(ok ? 0 : 1);
+    }
 
     if (load) {
         char path[128];
