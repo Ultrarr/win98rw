@@ -176,6 +176,10 @@ int dpmi_debug_trap(struct regs *r)
     return !(r->eflags & EFL_VM) && !H->exc_hsel[1] && is_default(1);
 }
 
+/* ldt_used records the allocator. Zero means the slot is free. */
+#define LDT_CLIENT 1
+#define LDT_VXD 2
+
 /* The first 16 descriptors are kept for INT 31h AX=000Dh (as DPMI 0.9
  * has it), unless all others are taken. */
 #define LDT_SPECIFIC 16
@@ -187,7 +191,7 @@ static int ldt_alloc_from(u32 n, u32 first)
             k++;
         if (k == n) {
             for (k = 0; k < n; k++) {
-                H->ldt_used[i + k] = 1;
+                H->ldt_used[i + k] = LDT_CLIENT;
                 H->ldt[i + k] = seg_desc(0, 0, 0xF2, 0x4);
             }
             return (int)i;
@@ -212,7 +216,7 @@ u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
         u32 i = LDT_IDX(count);
         if (!(count & 4) || !i || i >= LDT_ENTRIES || H->ldt_used[i])
             return 0;
-        H->ldt_used[i] = 1;
+        H->ldt_used[i] = LDT_VXD;
         H->ldt[i] = desc;
         return (u16)(LDT_SEL(i) & ~3u) | rpl;
     }
@@ -221,8 +225,10 @@ u16 dpmi_vxd_ldt_alloc(u64 desc, u32 count, int specific)
     int i = ldt_alloc(count);
     if (i < 0)
         return 0;
-    for (u32 k = 0; k < count; k++)
+    for (u32 k = 0; k < count; k++) {
+        H->ldt_used[i + k] = LDT_VXD;
         H->ldt[i + k] = desc;
+    }
     return (u16)(LDT_SEL((u32)i) & ~3u) | rpl;
 }
 
@@ -754,8 +760,14 @@ static void cleanup(void)
     }
     if (H->cl.psp)
         poke16(((uptr)H->cl.psp << 4) + 0x2C, H->cl.env_seg);
-    memset(H->ldt_used, 0, sizeof H->ldt_used);
-    memset(H->ldt, 0, sizeof H->ldt);
+    /* The system host survives a client exit. A resident VxD may
+     * return its own selectors to the next client of the same VM. */
+    for (u32 i = 0; i < LDT_ENTRIES; i++) {
+        if (H->ldt_used[i] == LDT_VXD)
+            continue;
+        H->ldt_used[i] = 0;
+        H->ldt[i] = 0;
+    }
     H->nest_sel = 0;
     H->nseg_cache = 0;
     H->depth = 0;
@@ -2275,7 +2287,7 @@ static void int31(struct regs *r)
         u32 i = LDT_IDX(r->ebx & 0xFFFF);
         if (!(r->ebx & 4) || !i || i >= LDT_SPECIFIC) { err(r, 0x8022); break; }
         if (H->ldt_used[i]) { err(r, 0x8011); break; }
-        H->ldt_used[i] = 1;
+        H->ldt_used[i] = LDT_CLIENT;
         H->ldt[i] = seg_desc(0, 0, 0xF2, 0x4);
         break;
     }

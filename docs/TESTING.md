@@ -1417,6 +1417,17 @@ the BIOS Find PCI Device call received 1002:5159, the VxD mapped
 (2Eh) with EAX 800000ECh. The notification remains experimental.
 Keep this failure separate from the normal EnableDevice result.
 
+To test VxD selector lifetime, load TESTVXD at boot and run
+DPMITEST, VMTEST and VXDTEST in that order. TESTVXD allocates a
+selector at Sys_VM_Init. VXDTEST check 15 asks the driver to read
+back its descriptor and free it. Running VXDTEST without a preceding
+protected-mode client skips the client exit that exposed the bug.
+
+With `W98RW /T`, the VMM page selftest aliases two pages of a test
+allocation by copying the frame number of the second into the first
+entry. It checks that only the second still maps its own RAM and that
+freeing the block returns both original frames exactly once.
+
 TESTVXD requests the same two device pages twice through
 `_MapPhysToLinear` and checks an unaligned subrange ending at the
 page boundary. It then extends that request by one byte and verifies

@@ -70,6 +70,9 @@ _PageUnLock             equ 57h
 _PageGetSizeAddr        equ 58h
 _CopyPageTable          equ 61h
 _MapPhysToLinear        equ 6Ch
+_Allocate_LDT_Selector  equ 78h
+_Free_LDT_Selector      equ 79h
+_GetDescriptor          equ 7Bh
 Set_Global_Time_Out     equ 3Ch
 Schedule_Global_Event   equ 0Eh
 PR_SYSTEM               equ 80080000h
@@ -443,6 +446,19 @@ init_complete:
         ret
 
 sys_vm_init:
+        ; Keep a VxD selector across the DPMITEST runs before VXDTEST.
+        push    dword 0
+        push    dword 1
+        push    dword 1234h
+        push    dword 0F200h
+        push    ebx
+        VMMCall _Allocate_LDT_Selector
+        add     esp, 20
+        mov     [saved_sel], eax
+        test    eax, eax
+        jnz     .ok
+        and     byte [svc_bits], ~40h
+.ok:
         or      byte [stages], 8
         clc
         ret
@@ -1392,7 +1408,28 @@ v86_api:
         movzx   ax, byte [res_dma + 1]
         mov     [ebp + Client_ESI], ax
         ret
-.svc:   movzx   eax, byte [svc_bits]
+.svc:   cmp     dword [saved_sel], 0
+        je      .bits
+        push    dword 0
+        push    ebx
+        push    dword [saved_sel]
+        VMMCall _GetDescriptor
+        add     esp, 12
+        cmp     eax, 1234h
+        jne     .lost
+        and     edx, ~100h              ; ignore the accessed bit
+        cmp     edx, 0F200h
+        jne     .lost
+        push    dword 0
+        push    dword [saved_sel]
+        push    ebx
+        VMMCall _Free_LDT_Selector
+        add     esp, 12
+        test    eax, eax
+        jnz     .clear
+.lost:  and     byte [svc_bits], ~40h
+.clear: mov     dword [saved_sel], 0
+.bits:  movzx   eax, byte [svc_bits]
         mov     [ebp + Client_EBX], ax
         ret
 .untrap:
@@ -1514,6 +1551,7 @@ handle      resd 1
 callback    resd 1
 irq8        resd 1
 svc0_prev   resd 1
+saved_sel   resd 1
 hw_ints     resd 1
 virt_ints   resd 1
 eois        resd 1
