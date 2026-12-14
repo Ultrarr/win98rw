@@ -1008,3 +1008,22 @@ both. GetWinFlags differed (2C29h on Windows, 0429h on win98rw)
 but did not appear in the helper's startup trace. Matching the
 segment handle results still left InquireInfo at zero.
 
+### Missing Win16 registry entries
+
+On Windows 98 SE with the stock Rage Pro PCI driver, a standalone
+NE program called KERNEL.217 on a missing subkey of HKLM\Software.
+It returned ERROR_CANTOPEN (1011). Opening Software succeeded.
+KERNEL.225 on a missing value there returned ERROR_CANTREAD (1012)
+and wrote REG_NONE to the type. The input sizes 0, 4 and 64 stayed
+unchanged, as did the data and guard bytes. Omitting the type, the
+data, or both the data and size pointers gave the same error.
+
+On the BASE desktop another NE program queried the five missing
+IDCRegOption and DDLRegOption values seen at the end of InquireInfo.
+Each gave the same 1012 result and cleared the type. The control
+value IDCMonitorInfo returned four zero bytes and REG_BINARY.
+A one-byte buffer gave ERROR_MORE_DATA (234), type REG_BINARY and
+size 4 without a partial copy. We translate missing entries at the
+Win16 boundary only. The helper now sees 1012 for each option, but
+the trace still ends at FreeLibrary and InquireInfo returns zero.
+
