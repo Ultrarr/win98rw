@@ -673,6 +673,18 @@ void __stdcall start(void)
         ExitProcess(m ? 0 : 1);
     }
 
+    /* A failed name lookup logs even without /V. A later process
+     * appends through the same W16HOST pointer. */
+    HANDLE (WINAPI *shared)(void) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_SharedHeap");
+    if (shared) {
+        getlog_fn getlog = (getlog_fn)GetProcAddress(h, "W16_GetLog");
+        u32 len = 0;
+        W16_LoadModule("W16MISS.DRV");
+        const char *buf = getlog ? getlog(&len) : NULL;
+        if (!buf || !len || !HeapValidate(shared(), 0, buf))
+            fail(78, "W16HOST log on the shared heap", len);
+    }
+
     /* The short Win16 import is confined to the synthetic test module. */
     char saved[32];
     DWORD prev = GetEnvironmentVariableA("W98RW_W16PTR", saved, sizeof saved);

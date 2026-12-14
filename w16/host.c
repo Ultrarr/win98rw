@@ -188,8 +188,10 @@ void w16_log(const char *fmt, ...)
     vsnprintf_(b, sizeof b, fmt, ap);
     __builtin_va_end(ap);
     dbgout("w16: %s\n", b);
+    /* W16HOST is shared. The same address in the first caller's
+     * private heap can belong to a later caller's own data. */
     if (!log_buf)
-        log_buf = HeapAlloc(GetProcessHeap(), 0, LOG_SIZE);
+        log_buf = mem_alloc(LOG_SIZE);
     for (u32 n = 0; log_buf && b[n] && log_len < LOG_SIZE - 2; n++)
         log_buf[log_len++] = b[n];
     if (log_buf && log_len <= LOG_SIZE - 2) {
