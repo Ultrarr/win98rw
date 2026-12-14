@@ -46,7 +46,10 @@ ne:     db      'NE', 5, 10
 
 segtab: dw      CODE_AT >> 4, code_end, 0D50h, code_end
         dw      USE32_AT >> 4, use32_end, 2D50h, use32_end
-%rep DATA_SEG - 3
+        dw      0, 0, 1, 30             ; segment limits at allocation boundaries
+        dw      0, 0, 1, 31
+        dw      0, 0, 1, 0FFFFh
+%rep DATA_SEG - 6
         dw      0, 0, 1, 16             ; uninitialized data
 %endrep
         dw      DATA_AT >> 4, data_end, 0C51h, data_end
@@ -113,6 +116,12 @@ enttab: db      7, 0FFh
         dw      thksl
         db      1, 2, 1                 ; ordinal 13 in the USE32 segment
         dw      version32
+%assign s 3
+%rep 3
+        db      1, s, 1                 ; ordinals 14-16, uninitialized data
+        dw      0
+%assign s s+1
+%endrep
         db      0
 enttab_end:
 
