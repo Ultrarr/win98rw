@@ -166,6 +166,17 @@ the BIOS boots from C:.
 
 **QEMU.** `qemu-system-i386 -cpu pentium3 -m 64 -hda system.img`.
 
+**VirtualBox.** VirtualBox does not attach a raw `.img` as a hard disk.
+The workflow `VDI` (Actions → VDI → Run workflow, by hand) turns the
+newest CI disk into `system.vdi` (artifact `win98rw-system-vdi-<cpu>`,
+[STRUCTURE.md](STRUCTURE.md#ci)); for a local build convert it with
+`VBoxManage convertfromraw system.img system.vdi --format VDI` (or
+`qemu-img convert -f raw -O vdi system.img system.vdi`). New virtual
+machine, type "Windows 98", without a new hard disk; then in Storage
+attach `system.vdi` as the primary master of the **IDE** controller
+(the kernel drives IDE disks only, not SATA/AHCI), 64 MiB of memory or
+more, graphics VBoxVGA, audio Sound Blaster 16.
+
 **Another DOS.** `W98RW.COM` and `W98RW.SYS` also start from any
 bootable DOS medium: copy them into one folder and run `W98RW`. Boot
 without EMM386, JemmEx and HIMEM: the loader refuses to work under them

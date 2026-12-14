@@ -455,6 +455,13 @@ build, its host tests and the `main` group on the Pentium MMX profile
 only (`PROFILES=pentium`), plus the loader's refusal on the 486. It does
 not measure. Artifacts: `win98rw-images-pmmx`, `win98rw-system-pmmx`.
 
+**The VirtualBox disk** (`.github/workflows/vdi.yml`, workflow `VDI`)
+runs by hand only (Actions → VDI → Run workflow): it builds nothing,
+takes `system.img` of the chosen CPU build from the newest successful
+quick check or full run of the branch (or from the run given), converts
+it with `qemu-img` and uploads `win98rw-system-vdi-<cpu>` with
+`system.vdi`, in about a minute.
+
 **The full run** (`.github/workflows/full.yml`, workflow `Full`) has
 every build, every group of runs, Wine's tests and the measurements
 against Windows 98 and the previous full run. It runs:
