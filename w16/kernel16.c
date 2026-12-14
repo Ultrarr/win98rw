@@ -36,13 +36,13 @@ void w16_kernel_init(void) { }
 /* --------------------------------------------------------- global heap */
 
 #define MAXGLOBAL 256
-static struct { u16 sel, tiles; u32 lin, size; } glob[MAXGLOBAL];
+static struct { u16 sel, tiles; u32 lin, size; u8 discardable, locks; } glob[MAXGLOBAL];
 
 /* Windows 98 returns an even handle and a selector one higher, also
  * for fixed blocks. Keep selectors internally, including resources. */
 static u16 ghandle(u16 sel) { return sel & ~1u; }
 
-static u16 galloc(u32 size, int zero)
+static u16 galloc(u32 size, u16 flags)
 {
     /* A selector indexes at most 8192 entries in the LDT. */
     if (size >= 8192u * 65536u)
@@ -54,7 +54,7 @@ static u16 galloc(u32 size, int zero)
     void *p = mem_alloc(alloc);
     if (!p)
         return 0;
-    if (zero)
+    if (flags & GMEM_ZEROINIT)
         memset(p, 0, size);
     for (int i = 0; i < MAXGLOBAL; i++)
         if (!glob[i].sel) {
@@ -66,6 +66,8 @@ static u16 galloc(u32 size, int zero)
             glob[i].sel = sel;
             glob[i].lin = (u32)p;
             glob[i].size = size;
+            glob[i].discardable = !!(flags & GMEM_DISCARDABLE);
+            glob[i].locks = 0;
             return glob[i].sel;
         }
     mem_free(p);
@@ -82,16 +84,25 @@ static int gfind(u16 sel)
 
 static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
 {
-    return ghandle(galloc(D(f, 0), A(f, 4) & 0x40));
+    return ghandle(galloc(D(f, 0), A(f, 4)));
 }
 
 static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
 {
     int i = gfind(A(f, 6));
     u32 size = D(f, 2);
-    if (i < 0 || !size)
+    u16 flags = A(f, 0);
+    if (i < 0)
         return 0;
-    u16 n = galloc(size, A(f, 0) & 0x40);
+    /* GMEM_MODIFY leaves the storage and the existing lock count alone. */
+    if (flags & GMEM_MODIFY) {
+        if (glob[i].size)
+            glob[i].discardable = !!(flags & GMEM_DISCARDABLE);
+        return ghandle(glob[i].sel);
+    }
+    if (!size)
+        return 0;
+    u16 n = galloc(size, flags);
     int j = gfind(n);
     if (j < 0)
         return 0;
@@ -102,6 +113,8 @@ static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
     mem_free((void *)glob[i].lin);
     if (glob[j].tiles > tiles) {
         /* A larger run may need a new handle. */
+        glob[j].discardable = glob[i].discardable;
+        glob[j].locks = glob[i].locks;
         for (u32 t = 0; t < tiles; t++)
             w16_sel_free((u16)(old + 8 * t));
         glob[i].sel = 0;
@@ -133,17 +146,30 @@ static u32 GlobalFree16(struct w16frame *f)
     return 0;
 }
 
-static u32 GlobalLock16(struct w16frame *f)
+/* Windows 98 SE counts GlobalWire on every allocated block, but
+ * GlobalLock only on discardable ones. The low byte wraps at 256. */
+static u32 global_lock(u16 h, int wire)
 {
-    u16 h = A(f, 0);
     int i = gfind(h);
-    if (i >= 0)
-        return glob[i].size ? SEGPTR(glob[i].sel, 0) : 0;
+    if (i >= 0) {
+        if (!glob[i].size)
+            return 0;
+        if (wire || glob[i].discardable)
+            glob[i].locks++;
+        return SEGPTR(glob[i].sel, 0);
+    }
     if (h && !(h & 1) && w16_by_sel(h))
         return SEGPTR(h | 1, 0);
     return SEGPTR(h, 0);
 }
-static u32 GlobalUnlock16(struct w16frame *f) { (void)f; return 0; }
+static u32 GlobalLock16(struct w16frame *f) { return global_lock(A(f, 0), 0); }
+static u32 GlobalUnlock16(struct w16frame *f)
+{
+    int i = gfind(A(f, 0));
+    if (i < 0 || !glob[i].discardable || !glob[i].locks)
+        return 0;
+    return --glob[i].locks;
+}
 static u32 GlobalSize16(struct w16frame *f)
 {
     u16 h = A(f, 0);
@@ -1023,7 +1049,10 @@ static u32 GetFreeSpace16(struct w16frame *f)
 static u32 GlobalFlags16(struct w16frame *f)
 {
     int i = gfind(A(f, 0));
-    return i >= 0 && !glob[i].size ? 0x4000 : 0;   /* GMEM_DISCARDED */
+    if (i < 0)
+        return 0;
+    return (glob[i].size ? 0 : GMEM_DISCARDED) |
+           (glob[i].discardable ? GMEM_DISCARDABLE : 0) | glob[i].locks;
 }
 
 /* hmemcpy(dest, src, count): our huge pointers are flat behind one selector */
@@ -1230,10 +1259,16 @@ static u32 Yield16(struct w16frame *f)
 
 static u32 SetErrorMode16(struct w16frame *f) { return (u16)SetErrorMode(arg_w(f, 0)); }
 
-/* GlobalWire / GlobalUnWire: our global blocks never move, so these are
- * GlobalLock and GlobalUnlock (Win16 SDK: Wire also locks) */
-static u32 GlobalWire16(struct w16frame *f) { return GlobalLock16(f); }
-static u32 GlobalUnWire16(struct w16frame *f) { return A(f, 0) != 0; }
+static u32 GlobalWire16(struct w16frame *f) { return global_lock(A(f, 0), 1); }
+static u32 GlobalUnWire16(struct w16frame *f)
+{
+    int i = gfind(A(f, 0));
+    if (i < 0)
+        return A(f, 0) != 0;
+    if (glob[i].locks)
+        glob[i].locks--;
+    return glob[i].locks ? 0 : 0xFFFF;
+}
 
 /* WaitEvent(task): a task waits until it has an event; one thread runs
  * here, so it only lets others run (0: did not wait) */

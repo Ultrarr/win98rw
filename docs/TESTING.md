@@ -1307,6 +1307,12 @@ Check 73 changes the base of an allocated selector
 through DPMI 0007h, outside W16HOST. W16_MapSL must return the new
 base plus the offset.
 
+W16TEST checks 86–94 exercise [Win16 global block flags](cleanroom/win16-display.md#global-lock-counts-on-windows-98-se).
+The test locks a discardable block twice, grows it across a 64 KiB
+boundary while locked, and changes flags with GMEM_MODIFY. It checks
+GlobalWire on an ordinary block, the GlobalLock counter wrapping at
+256 and a discarded block with the discardable bit still set.
+
 Check 74 calls DIBENG.5 with InquireInfo on a prefilled GDIINFO. It
 checks the [initial mode and capabilities](cleanroom/win16-display.md#initial-gdiinfo),
 including the mapping mode extents, both DPI fields and the end of

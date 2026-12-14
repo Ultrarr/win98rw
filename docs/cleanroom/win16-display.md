@@ -191,7 +191,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 4 | LocalInit | 6 | (segment, start, end): the local heap of that segment (0: the caller's DS) from start to end; start 0 puts it after the segment's data with end as its size. Returns 1 |
 | 5, 6, 7 | LocalAlloc, LocalReAlloc, LocalFree | 4, 6, 2 | in the caller's DS. Without a LocalInit the heap is the NE header's heap size after the automatic data segment's data. Our choice: the block list is kept outside the segment and nothing moves, so a handle (moveable or not) is the block's near address; LocalReAlloc grows in place when the next block allows, else moves a moveable block. `LMEM_ZEROINIT` 40h, `LMEM_MOVEABLE` 2 |
 | 8, 9, 10 | LocalLock, LocalUnlock, LocalSize | 2 | the handle itself; 0; the block's size (rounded to 4) |
-| 22 | GlobalFlags | 2 | 4000h for a discarded block, zero for the ordinary allocations tested |
+| 22 | GlobalFlags | 2 | Low byte is the [lock count](#global-lock-counts-on-windows-98-se), bit 8 discardable, bit 14 discarded |
 | 59 | WriteProfileString | 12 | (section, key, string) into WIN.INI |
 | 74 | OpenFile | 10 | (name, OFSTRUCT, style): KERNEL32's OpenFile, whose OFSTRUCT is the same 136 bytes; FFFFh on failure; 1 for OF_EXIST, OF_PARSE, OF_DELETE |
 | 82, 83, 84, 86 | _lread, _lcreat, _llseek, _lwrite | 8, 6, 8, 8 | (file, buffer, count), (path, attributes), (file, offset, origin), (file, buffer, count); FFFFh / FFFFFFFFh on failure |
@@ -205,10 +205,11 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 357, 358, 359 | MapSL, MapLS, UnMapLS | 4 | 16:16 -> flat; flat -> a new 64 KiB data selector (offset 0); frees it |
 | 518 | _CallProcEx32W | variable | (nParams, convert, proc, p1, ..., pn), C convention (the caller pops): bit i of convert marks parameter i + 1 as a 16:16 pointer to translate; the top bit of nParams (CPEX_DEST_CDECL) changes nothing here |
 | 15 | GlobalAlloc | 6 | (flags, size) -> even handle, 40h requests zero initialization |
-| 16 | GlobalReAlloc | 8 | (handle, size, flags) -> handle, contents kept up to the smaller size. May change handle on growth |
+| 16 | GlobalReAlloc | 8 | (handle, size, flags) -> handle, contents kept up to the smaller size. May change handle on growth. GMEM_MODIFY changes flags only |
 | 17 | GlobalFree | 2 | 0 on success |
 | 18 | GlobalLock | 2 | DX:AX = (handle + 1):0 for an allocated block, zero for a discarded block |
-| 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | Unlock returned zero. Size in bytes rounded up to 32. GlobalHandle(selector) returned DX:AX = selector:handle |
+| 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | Unlock returned the remaining count on discardable blocks and zero on ordinary blocks. Size in bytes rounded up to 32. GlobalHandle(selector) returned DX:AX = selector:handle |
+| 111, 112 | GlobalWire, GlobalUnWire | 2 | GlobalWire counts locks on both kinds of block. GlobalUnWire returned 0 while still locked and FFFFh at zero |
 | 23, 24 | LockSegment, UnlockSegment | 2 | Both returned the even handle. FFFFh selects the caller's DS |
 | 47* | GetModuleHandle | 4 | name (or 0:handle) -> module handle |
 | 48 | GetModuleUsage | 2 | the module's reference count |
@@ -322,6 +323,36 @@ but returned zero for FFFFh. All three returned zero for zero.
 A second probe passed each selector and handle to GlobalLock. In
 each case DX was the odd selector. GlobalUnlock returned zero.
 W16TEST.DRV checks the special argument and its own NE data segment.
+
+### Global lock counts on Windows 98 SE
+
+Four standalone Win16 programs compared GlobalFlags, the pointers
+returned and the results in AX on the Rage Pro PCI guest and under
+W16RUN. The programs included 36-byte blocks like the one passed to
+[IDC_EnableCRTController](#the-base-controller-call). All 37 rows
+now match after normalizing handles and selectors. The original
+host differed in 27 rows, including every GlobalWire case.
+
+* Two GlobalLock calls left GlobalFlags at zero with flags 2042h
+  and 2070h, the two combinations used by the ATI driver and helper.
+  With 0100h, 0102h, 0142h, 2102h or 2142h, GlobalFlags went from
+  0100h to 0101h to 0102h. Four locks followed by two GlobalUnlock
+  calls gave AX=3 then AX=2. Extra unlocks at zero returned zero.
+  The 256th lock took the low byte from FFh to zero.
+* Two GlobalWire calls raised the count to two even on blocks
+  allocated with 2 or 2070h. GlobalUnWire returned 0 then FFFFh.
+  A GlobalLock and GlobalUnlock pair between GlobalWire and
+  GlobalUnWire left one lock. On a discardable block both APIs
+  used the same counter.
+* A zero-size allocation with 0102h gave 4100h and GlobalLock
+  failed. Growing it to 36 bytes with flags 2 gave 0100h. Ordinary
+  resizing preserved the original discardable bit and count, even
+  when growing to 65537 bytes changed the handle.
+* GMEM_MODIFY left the size at 64 bytes for requested sizes 0 and
+  99. On an allocated block the new flags selected the discardable
+  bit. Clearing it on a locked block left the count at one even
+  after GlobalUnlock. Setting it on an empty block with flags 180h
+  left GlobalFlags at 4000h.
 
 ## 5. DIBENG
 
@@ -1099,6 +1130,40 @@ VBE 101h on win98rw kept the C0000h–CFFFFh checksums unchanged.
 With the selector fixes, ATI2DRAE.DRV still returns zero from the
 first InquireInfo after the same GlobalUnlock, GlobalFree and
 FreeLibrary calls.
+
+Two temporary builds recorded the processor's page accessed bits.
+After the driver set up its C0000h selector, mask 0023h marked pages
+0, 1 and 5. The helper's last interval up to the return from
+InquireInfo gave 0001h. The B0000h window stayed clear in those
+intervals. The B8000h page first appeared after return, when the
+test printed its result. A second sample before printing was empty.
+Control reads of each 64 KiB window gave FFFFh on both alias types.
+These are guest-wide observations at the specified linear addresses.
+
+### The BASE controller call
+
+On the same 86Box PCI profile a temporary W16HOST recorded the
+call resolved by GetProcAddress for IDC_EnableCRTController.
+The caller allocated 24h bytes with flags 2042h. The call consumed
+four bytes of arguments, a far pointer to the start of that block.
+The first word was 24h. The word at +4 was 6800h, the PCI I/O base.
+The pointer at +0Ch used the second [registration selector](vdd.md#remaining-base-registration-queries)
+at offset 800h. The dword at +14h matched the display devnode.
+
+The helper allocated EEh bytes with flags 2070h, then ten larger
+blocks with the same flags. All succeeded. It unlocked and freed
+the EEh allocation after the DAL queries. DX:AX was zero on return.
+The checksum of the caller's block stayed unchanged and all ten
+larger blocks contained zeros at that point. W16TEST /L /I gave
+the same zero result with and without the diagnostic build.
+
+A separate boot sampled the page accessed bits for the six mapped
+views of the two MMIO pages at E07FF000h and E0FFF000h. The view
+at F0800000h, backed by E0FFF000h, was accessed between the C0000h
+and B0000h selector calls and again before the first RegQueryValueEx
+returned. None of the six showed a further access up to return
+from IDC_EnableCRTController. These samples cannot identify register
+offsets within a page or accesses through I/O ports.
 
 ### Missing Win16 registry entries
 
