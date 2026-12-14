@@ -250,8 +250,48 @@ and the drop in free bytes from the initial reading.
 In each pair the second surface cost the same as the first. SE
 charged pitch × height plus 64 bytes. The BASE reply on win98rw
 had dwOffscreenAlign 8 and dwAlignStrideAlign 0. These fields alone
-do not explain the 65-pixel case. Check the driver callbacks and
-repeat at 16 bpp before generalizing either rule.
+do not explain the 65-pixel case.
+
+### Offscreen surfaces at 16 bpp
+
+Repeat the same calls on Rage Pro PCI with the full BASE package
+and the inbox ATIR3 driver on separate disks. The same executable
+ran on all four disks. On SE it requested 640×480×16 through
+ChangeDisplaySettings before loading DDRAW. On win98rw it started
+at that depth so the native HAL remained active. Verify the screen
+depth with GetDeviceCaps and read each surface's lPitch through
+GetSurfaceDesc. The primary is outside the heap in all four runs.
+
+| Driver | dwCaps on both | Total and initial free on both | dwCaps2 win98rw | dwCaps2 SE |
+| --- | --- | --- | --- | --- |
+| BASE | 944AFFC1h | 3,555,328 | 0048B87Ch | 004AB87Ch |
+| ATIR3 | 14C07FC1h | 3,556,608 | 0008102Ch | 000A102Dh |
+
+SE also reported DDCAPS2_PRIMARYGAMMA for both and DDCAPS2_CERTIFIED
+for ATIR3. This test did not exercise gamma correction. In both pairs
+the sampled colour key, effect, palette, Z depth, surface and ROP
+fields agreed. The two drivers gave the same pitches and allocation
+costs within each OS.
+
+| One surface | win98rw pitch / bytes used | SE pitch / bytes used |
+| --- | --- | --- |
+| 32×32 | 64 / 2,048 | 64 / 2,112 |
+| 33×32 | 68 / 2,176 | 128 / 4,160 |
+| 63×32 | 128 / 4,096 | 128 / 4,160 |
+| 64×32 | 128 / 4,096 | 128 / 4,160 |
+| 65×32 | 132 / 4,224 | 192 / 6,208 |
+| 97×32 | 196 / 6,272 | 256 / 8,256 |
+| 127×31 | 256 / 7,936 | 256 / 8,000 |
+| 256×128 | 512 / 65,536 | 512 / 65,600 |
+| 256×256 | 512 / 131,072 | 512 / 131,136 |
+
+Each second surface doubled the cost. SE rounded row bytes up to a
+multiple of 64 for these widths and charged another 64 bytes per
+surface at both depths. The tests do not identify which component
+chose those values. BASE advertises CreateSurface and CanCreateSurface
+in the B2h callback mask. Check their replies before changing pitch
+or allocation. Keep the [rectangular heap](ddhal.md#8-heap-manager-exported-by-ddrawdll)
+test separate.
 
 See the [2D results](../TESTING.md#ati-base-with-the-default-settings)
 and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci). None of

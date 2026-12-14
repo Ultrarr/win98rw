@@ -596,9 +596,10 @@ Next display work on emulators, in order:
    Two creations and both GART values passed on PCI. The
    [GetCaps comparison](cleanroom/ati-base.md#capabilities-and-video-memory)
    now matches the SE flags and initial video memory on PCI. /T also
-   passes on Rage Pro AGP. Next compare offscreen pitches and per-surface
-   costs at 8 and 16 bpp, including a width of 65. Identify what the
-   driver supplies before changing the allocator.
+   passes on Rage Pro AGP. BASE and ATIR3 have the same
+   [offscreen pitch and allocation differences](cleanroom/ati-base.md#offscreen-surfaces-at-16-bpp)
+   at 16 bpp. Next compare CanCreateSurface and CreateSurface replies
+   with these measurements. Check primary gamma support separately.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
