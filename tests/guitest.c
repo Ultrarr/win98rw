@@ -1661,6 +1661,24 @@ static void test_combo(HWND w, HINSTANCE inst)
         fail(81, "COMBOBOX destroyed with its parts");
 }
 
+/* A launcher closes its splash before opening the main window. The
+ * taskbar is visible but was deliberately shown without activation. */
+static void test_splash(HINSTANCE inst)
+{
+    HWND bar = CreateWindowExA(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, "STATIC", "Bar",
+                               WS_POPUP, 0, 0, 80, 16, NULL, NULL, inst, NULL);
+    if (!bar)
+        fail(149, "create tool window");
+    ShowWindow(bar, SW_SHOWNA);
+    HWND splash = CreateWindowExA(0, "STATIC", "Splash", WS_POPUP | WS_VISIBLE,
+                                  10, 20, 80, 40, NULL, NULL, inst, NULL);
+    if (!splash || GetForegroundWindow() != splash)
+        fail(150, "splash did not activate");
+    if (!DestroyWindow(splash) || GetForegroundWindow() == bar)
+        fail(151, "closing splash activated the tool window");
+    DestroyWindow(bar);
+}
+
 void __stdcall start(void)
 {
     for (const char *c = GetCommandLineA(); *c; c++)
@@ -1707,6 +1725,8 @@ void __stdcall start(void)
     if (GetSystemMetrics(SM_CXSCREEN) != sw || GetSystemMetrics(SM_CYSCREEN) != sh)
         fail(3, "GetSystemMetrics");
     ReleaseDC(NULL, sdc);
+
+    test_splash(inst);
 
     /* a class and a window */
     WNDCLASSA wc = { CS_HREDRAW | CS_VREDRAW, main_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),

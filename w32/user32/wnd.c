@@ -1205,6 +1205,17 @@ static void minmax_clamp(const MINMAXINFO *mm, int *cx, int *cy)
     if (*cy < mm->ptMinTrackSize.y) *cy = mm->ptMinTrackSize.y;
 }
 
+/* Hiding and destroying the same window must agree on the next one.
+ * Otherwise closing a splash screen can give the foreground to the
+ * taskbar before the application shows its main window. */
+static struct wnd *activation_fallback(struct wnd *closing)
+{
+    for (struct wnd *s = desktop->child; s; s = s->next)
+        if (s != closing && ISVIS(s) && !s->iconic && !(s->exstyle & WS_EX_TOOLWINDOW))
+            return s;
+    return NULL;
+}
+
 EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy, UINT f)
 {
     struct wnd *w = W(h);
@@ -1319,12 +1330,8 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
     if (moved || sized || zchanged || (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED)) ||
         !(wp.flags & 0x800) || !(wp.flags & 0x1000))
         SendMessageA(h, WM_WINDOWPOSCHANGED, 0, (LPARAM)&wp);
-    if ((f & SWP_HIDEWINDOW) && (w = W(h)) != NULL && w == active_w) {
-        struct wnd *n = NULL;
-        for (struct wnd *s = desktop->child; s; s = s->next)
-            if (s != w && ISVIS(s) && !s->iconic && !(s->exstyle & WS_EX_TOOLWINDOW)) { n = s; break; }
-        activate(n, 0);
-    }
+    if ((f & SWP_HIDEWINDOW) && (w = W(h)) != NULL && w == active_w)
+        activate(activation_fallback(w), 0);
     return TRUE;
 }
 
@@ -1791,8 +1798,7 @@ static BOOL destroy_window(HWND h)
     if (active_w == w || (was_active && !active_w)) {
         struct wnd *n = w->owner;
         if (!n || !ISVIS(n))
-            for (struct wnd *s = desktop->child; s; s = s->next)
-                if (s != w && ISVIS(s) && !s->iconic) { n = s; break; }
+            n = activation_fallback(w);
         activate(n && n != w ? n : NULL, 0);
     }
     if (w->shell)

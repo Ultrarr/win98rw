@@ -672,6 +672,11 @@ or `SET W98RW_VIDEO=800x600x16` before starting (the video card needs
 such a VBE mode; without the variable the mode of the control panel's
 Display page is used, 640x480x8 at first).
 
+GUITEST checks 149–151 show a topmost tool window without activating
+it, show a splash screen, then close it. The tool window must stay
+inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
+without requiring a game or a particular display driver.
+
 Any Win32 program of your own starts the same way: `W32RUN PROGRAM.EXE
 arguments`. On a 486 and Pentium the kernel emulates Pentium Pro
 instructions (CMOV, FCMOV, FCOMI) if a program uses them; CPUID does not
