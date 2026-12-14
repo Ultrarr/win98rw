@@ -22,6 +22,40 @@ writing all ones and reading the mask back) and its interrupt line.
 The node handle is the one `DISPLAYINFO.diDevNodeHandle` reports (VDD
 API 85h, VDD service 14h).
 
+### PCI memory windows on Rage Pro
+
+On the 86Box Rage Pro PCI with BASE, a Win32 probe read the allocated
+configuration through CFGMGR32 on Windows 98 SE and win98rw. It
+located the same PCI instance and enumerated its resource descriptors.
+Windows 98 SE reported these assigned PCI resources.
+
+| Resource | Inclusive range or line |
+|---|---|
+| BAR0 memory | E0000000h–E0FFFFFFh |
+| BAR1 I/O | 6800h–68FFh |
+| BAR2 memory | E1000000h–E1000FFFh |
+| IRQ | 10 |
+
+The kernel had the right BARs and masks. The conversion to CMCONFIG
+read the end as the base and the flags and reserved word as the end.
+The Win32 probe saw E0FFFFFFh–100000000h and E1000FFFh–100000000h.
+The VxD descriptor begins with two WORDs, so its DWORD bounds start
+at offsets 4 and 8. The producer and consumer now share that header.
+The probe returned the four resources above after the fix.
+
+Other differences remain. Windows listed VGA memory and ports, the
+video ROM and another memory range at 04000000h. It returned 68-byte
+descriptors and no separate boot configuration for this instance.
+win98rw still exposes its BARs and IRQ through both configurations.
+
+On a diagnostic build, two CM_Get_Alloc_Log_Conf calls preceded
+the return from PNP_NEW_DEVNODE. The isolated W16TEST /L /I run
+made no further calls to that service or the resource descriptor
+walk. A separate CFGMGR32 probe after W16TEST reached the same
+conversion through the node information API. Adding the observed
+legacy VGA memory, VGA ports and video ROM to the display node in
+a test build still left ATI2DRAE InquireInfo at zero.
+
 A display driver finds its registry keys from that handle:
 
 1. `HKEY_DYN_DATA\Config Manager\Enum\<handle as 8 hex digits>` with

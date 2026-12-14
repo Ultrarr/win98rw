@@ -1373,7 +1373,9 @@ Keep this failure separate from the normal EnableDevice result.
 
 The standard TESTVXD checks include the page operations and, with
 a PCI display, an unaligned read spanning the class code and a
-rejected read crossing the 256-byte boundary. The video test disks
+rejected read crossing the 256-byte boundary. For a display with an
+assigned memory BAR0, TESTVXD compares it with the first memory base
+from CM_Get_Alloc_Log_Conf and checks for a nonzero length. The video test disks
 install VDDTEST.INF. The Cirrus boot checks that display notification
 is off by default. The ATI boot selects TESTVXD.VXD by name and checks
 the load type and devnode against DISPLAYINFO. Before accepting
