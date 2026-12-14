@@ -73,9 +73,12 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         grep -q 'W16TEST: GDI driver object: PASS' "$log" || ok=0
         grep -q 'HALTEST: rectangular heap: PASS' "$log" || ok=0
         grep -q 'HALTEST: offscreen video memory, [0-9]* checks: PASS' "$log" || ok=0
-        for s in 'after CDS_TEST 640x480x8' 'active 640x480x16' 'restored 640x480x8' 'PASS'; do
-            grep -q "DISPCHK: $s" "$log" || ok=0
+        for depth in 8 16; do
+            for phase in 'initial' 'after CDS_TEST' 'active' 'restored'; do
+                grep -q "DISPCHK: $phase 640x480x$depth" "$log" || ok=0
+            done
         done
+        [[ $(grep -c 'DISPCHK: PASS' "$log") == 2 ]] || ok=0
         # the tones SNDTEST played, in QEMU's recording of the card, and
         # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz,
         # MPEG1.MPG 1650 Hz; MSVC.AVI's 880 Hz adds to SNDTEST's)

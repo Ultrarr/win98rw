@@ -8,6 +8,7 @@
 ; The 32-bit half of the HAL is W16THAL.DLL.
 ; W16RECT.DRV describes the heap as 800 complete rows. With the HAL
 ; released, the same allocation also fits a 16-bit desktop for DISPCHK.
+; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -17,6 +18,16 @@ CODE_AT equ     200h
 DATA_AT equ     800h
 NONRES_AT equ   1000h
 
+%ifdef HIGH_COLOR
+DEPTH   equ     16
+COLORS  equ     -1
+FLAGS   equ     1                       ; MINIDRIVER, RGB555
+%else
+DEPTH   equ     8
+COLORS  equ     256
+FLAGS   equ     3                       ; MINIDRIVER, PALETTIZED
+%endif
+PITCH   equ     640 * DEPTH / 8
 SCREEN  equ     640 * 480
 %ifdef RECT_HEAP
 VRAM    equ     SCREEN + 640 * 800
@@ -143,6 +154,23 @@ reenable:
         test    ax, ax
         jz      .out
         movzx   bx, byte [displayinfo + 31]
+%ifdef HIGH_COLOR
+        ; An 8 bpp PDEVICE needs a DIBENGINE and a full BITMAPINFO.
+        ; Refuse the switch if the original selector cannot hold both.
+        cmp     bx, 8
+        jne     .ready
+        les     di, [bp + 10]
+        mov     ax, es
+        lsl     eax, ax
+        jnz     .short
+        movzx   ecx, di
+        add     ecx, 30h + 40 + 256 * 4 - 1
+        cmp     eax, ecx
+        jae     .ready
+.short: xor     ax, ax
+        jmp     .out
+.ready:
+%endif
         mov     cx, 640
         mov     dx, 3                   ; MINIDRIVER, PALETTIZED
         cmp     bx, 8
@@ -261,9 +289,9 @@ enable: prologue
         mov     word [es:di + 6], 156
         mov     word [es:di + 8], 640
         mov     word [es:di + 10], 480
-        mov     word [es:di + 12], 8    ; bits per pixel
+        mov     word [es:di + 12], DEPTH ; bits per pixel
         mov     word [es:di + 14], 1    ; planes
-        mov     word [es:di + 24], 256  ; colours
+        mov     word [es:di + 24], COLORS
         mov     word [es:di + 26], 30h  ; dpDEVICEsize: a DIBENGINE
         mov     ax, 6Eh
         jmp     .out
@@ -289,15 +317,15 @@ fix_gsb equ $ - 4
         mov     word [es:di + 0], 5250h ; 'RP'
         mov     word [es:di + 2], 640
         mov     word [es:di + 4], 480
-        mov     word [es:di + 6], 640
+        mov     word [es:di + 6], PITCH
         mov     byte [es:di + 8], 1
-        mov     byte [es:di + 9], 8
-        mov     word [es:di + 14], 640  ; deDeltaScan
+        mov     byte [es:di + 9], DEPTH
+        mov     word [es:di + 14], PITCH ; deDeltaScan
         mov     [es:di + 18], di        ; delpPDevice
         mov     [es:di + 20], es
         mov     ax, [fbsel]
         mov     [es:di + 26], ax        ; deBitsSelector (offset 0)
-        mov     word [es:di + 28], 3    ; MINIDRIVER, PALETTIZED
+        mov     word [es:di + 28], FLAGS
         mov     word [es:di + 30], 400h
         mov     word [es:di + 32], bmi  ; deBitmapInfo
         mov     [es:di + 34], ds
@@ -550,7 +578,7 @@ halinfo:
         dd      0, 0, 0, 0, 0           ; GetDriverInfo, mode index, FOURCCs, modes
         dd      1, 0, 0, 0, 0, 0        ; primary display; PDEVICE, hInstance set at run time
 bmi:    dd      40, 640, -480
-        dw      1, 8
+        dw      1, DEPTH
         dd      0, 0, 0, 0, 256, 0
 %assign i 0
 %rep 256

@@ -916,6 +916,19 @@ original PDEVICE selector, GDI32 reserves that extra space when a
 driver with ReEnable starts in high colour. This removed the fault
 on both buses. No change to the driver files was needed.
 
+With the [primary display arguments](#primary-display-enable-arguments)
+used by Windows 98 SE, the BASE driver on Rage Pro PCI requested
+58h bytes at 16 bpp and 480h at 8 bpp. Starting at 8 bpp, DISPCHK
+could switch to 16 bpp and back. From 16 bpp, CDS_TEST succeeded
+but the switch to 8 bpp faulted at D7:0C44h with DI = 458h and an
+ES limit of 457h.
+
+The extra 428h bytes fit a BITMAPINFOHEADER and 256 RGBQUADs.
+This is a size comparison. The driver's private layout is unknown.
+Reserving that space instead of just the palette let the same test
+go from 16 to 8 bpp and back on PCI and AGP. Both depths passed
+colour readback and SRCCOPY. The 8 bpp start still passed on PCI.
+
 GDI32 accepts a new primary only after checking the returned DIBENGINE,
 dimensions, depth, pitch and address range. A return from DirectDraw
 must also preserve the original pitch and colour layout. In a separate

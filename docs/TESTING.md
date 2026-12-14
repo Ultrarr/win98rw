@@ -1082,10 +1082,13 @@ from a writable system disk or put it in the Windows 98 StartUp folder.
 It replaces `C:\DISPCHK.LOG` on each run. On win98rw in QEMU use
 `W32RUN DISPCHK /T` for port E9h output instead. The ATI test disk
 runs this on the RV100 after ACCTEST with a 32-bit starting depth.
-The main test disk runs it after HALTEST with W16RECT.DRV. This
-memory driver reads the depth through VDD_GET_DISPLAY_CONFIG on
-ReEnable. The test requires an 8 → 16 → 8 round trip with the Win16
-driver still in control.
+The main test disk runs it after HALTEST with W16RECT.DRV for
+8 → 16 → 8 and W16HIGH.DRV with /8 for 16 → 8 → 16. Both read the
+depth through VDD_GET_DISPLAY_CONFIG on ReEnable. W16HIGH starts
+with a 30h-byte PDEVICE and checks that the original selector can
+also hold a 40-byte header and 256 four-byte colours at 8 bpp.
+Require the initial, tested, active and restored depths for both
+runs with the Win16 driver still in control.
 
 The probe records the initial mode, tests 640×480×16 (640×480×8
 with `/8`) with CDS_TEST and
@@ -1259,11 +1262,12 @@ The setting neither installs nor loads a driver. The enabled PCI display
 must name the same mini-VDD in its `*vdd` software key. On Rage Pro PCI
 and AGP and Rage XL PCI, 25 of 62 functions were registered. LT Pro
 AGP registered 26. All four returned CR 0 with carry set, then supplied
-valid selectors to the Win16 driver. Both Enable calls returned zero,
-without a fault. With the setting omitted, Rage Pro PCI reproduced the
-InquireInfo fault at 16 bpp. BASE did not reach drawing.
+valid selectors to the Win16 driver. Before the
+[primary display fix](#ati-base-primary-display) both Enable calls
+returned zero without a fault. With the setting omitted, Rage Pro
+PCI reproduced the InquireInfo fault at 16 bpp.
 
-On PCI the same explicit PnP test still returned zero at both stages
+On PCI the old caller still got zero at both stages
 after extending [VDD_GET_DISPLAY_CONFIG](cleanroom/vdd.md#displayinfo-on-windows-98-se).
 For the automatic control set `W98RW_DISPLAY=W16RECT.DRV` and run
 `W32RUN DISPCHK /T` in C:\TESTS. Each ReEnable checks rejected
@@ -1352,12 +1356,22 @@ Both rectangles read back F800h with zero wrong pixels inside and
 zero red pixels outside. DDGET32BITDRIVERNAME named ATID32AE.DLL.
 DriverInit returned zero. DDCREATEDRIVEROBJECT returned 1 and
 DDHALINFO reported primary F0000000h, 640×480, pitch 1280.
+The same direct probe passed on Rage Pro AGP, LT Pro AGP and
+Rage XL PCI. All three reported primary F0800000h.
 
 On another fresh disk set W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATI2DRAE.DRV
 before starting W98RW and replace the entire /L tail with /D.
 This checks the active GDI screen. Verify the final GDI driver
 object result separately. The direct probe does not cover callbacks
 through the active screen during DriverInit.
+
+To check the desktop independently, keep W98RW_DISPLAY and run
+`W32RUN C:\TESTS\DISPCHK /8` from a 16 bpp boot. At 8 bpp omit /8.
+On Rage Pro PCI both starting depths passed with the
+[larger PDEVICE](cleanroom/win16-display.md#changing-the-desktop-depth).
+The 16 bpp start also passed on Rage Pro AGP. Check the native
+driver flag, pitch 640 at 8 bpp and 1280 at 16 bpp, the two colours
+and the copied pixel in both active and restored modes.
 
 The QEMU test drivers W16DISP.DRV and W16RECT.DRV reject a non-null
 device type, output file or mode pointer in either Enable call.

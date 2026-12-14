@@ -299,10 +299,10 @@ int drv_init(void)
     u32 size = *(const u16 *)(gdiinfo + 26);
     if (size < 0x30 || size > 0x4000)
         return 0;
-    /* ReEnable reuses this selector. A driver starting in high colour
-     * may append a 256-entry colour table when switching to 8 bpp. */
+    /* ReEnable reuses this selector. Allow for a full 8 bpp bitmap
+     * description. Some drivers need more than the palette alone. */
     if (fn_reenable && *(const u16 *)(gdiinfo + 12) != 8)
-        size += 256 * sizeof(RGBQUAD);
+        size += sizeof(BITMAPINFOHEADER) + 256 * sizeof(RGBQUAD);
     pdev_mem = mem_alloc(size);
     if (!pdev_mem)
         return 0;
