@@ -1057,6 +1057,14 @@ shared heap. The display driver can start logging in the shell and
 a [game](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) can append to
 that same log when it loads a Win16 module.
 
+### NE segment sizes
+
+The regular W16TEST run checks three exported data segments in
+W16TEST.DRV. A 30-byte request must expose 32 bytes, 31 must expose
+64 and 65535 must expose 65568. Check 79 tests GetSelectorLimit
+and check 80 tests GlobalSize. The old loader failed check 79 with
+1Dh instead of 1Fh. See [NE segment allocation](cleanroom/win16-display.md#ne-segment-allocation).
+
 ### Desktop mode and readback on both systems
 
 Build `build/DISPCHK.EXE` with `make images`. On a test desktop run it

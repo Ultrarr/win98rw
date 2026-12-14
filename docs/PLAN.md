@@ -581,8 +581,11 @@ Next display work on emulators, in order:
    did not change the result. The [first BASE registration query](cleanroom/vdd.md#first-base-registration-query)
    and [CONFIGMG device strings](cleanroom/configmg.md#device-ids-and-registry-key-lengths)
    now agree with Windows 98 SE on PCI. BASE still returns zero from
-   InquireInfo. Check the remaining mini-VDD replies and the mode
-   information available to the Win16 helper.
+   InquireInfo. The [five mini-VDD registration replies](cleanroom/vdd.md#remaining-base-registration-queries)
+   match in carry, segment type and limit. Matching the
+   [NE segment allocation](cleanroom/win16-display.md#ne-segment-allocation)
+   did not restore startup. Check the mode information available to
+   the Win16 helper and the mapping behind the returned selectors.
    [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    now keeps the foreground after the splash (#328) and loads Dungeon
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.

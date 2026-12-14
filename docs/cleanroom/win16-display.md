@@ -65,7 +65,8 @@ Segments: each entry of the segment table gives the file sector (shifted
 by the alignment), the length in the file (0 = 64 KiB), flags (0001h data,
 0100h has relocations; others: moveable, preload, discardable, privilege
 level) and the size to allocate (0 = 64 KiB). The automatic data segment
-grows by the heap and stack sizes. Each segment gets its own memory and
+grows by the heap and stack sizes. The [selector limit](#ne-segment-allocation)
+includes the allocation padding. Each segment gets its own memory and
 one LDT selector: code is execute/read, data read/write, DPL 3,
 byte granular, 16-bit unless the segment flags have bit 2000h set: then
 the selector is 32-bit (D bit). Windows 98 drivers such as `ATIR3.DRV`
@@ -234,6 +235,39 @@ bit of the source selector.
 Still missing and to add when a driver asks: `C16ThkSL01` (631, the 16-bit
 side of 16 -> 32 flat thunks), `Get/SetSelectorBase` on selectors of
 other processes.
+
+### NE segment allocation
+
+On the Windows 98 SE Rage Pro PCI desktop in 86Box, two small NE
+executables and a DLL compared the segment limit from LSL with
+KERNEL.20 (GlobalSize). Each used a table of 28 segments. We recorded
+the selector type with LAR, ignoring the accessed bit. The DLL had
+a single automatic data segment with a 400h heap. Both executables
+used their automatic data segment for the stack (1000h), one with
+a 400h heap and one without a heap.
+
+| Requested bytes | GlobalSize in bytes | Limit |
+|---|---|---|
+| 1, 15 through 30 | 32 | 31 |
+| 31 through 33, 56 through 62 | 64 | 63 |
+| 63 through 65 | 96 | 95 |
+| 7EE0h or 7EECh | 7F00h | 7EFFh |
+| FFF1h or FFFEh | 10000h | FFFFh |
+| FFFFh or 10000h | 10020h | 1001Fh |
+
+These results fit adding two bytes and rounding up to a multiple
+of 32, including for code and uninitialized data. With 15Eh bytes
+of initialized automatic data the DLL reported 560h. The executables
+reported 1960h and 1560h respectively, an extra 400h in each case.
+Our choice is to keep the logical size for fixups and initial SP.
+We add the EXE reserve up to 64 KiB before rounding and allocate
+the full range covered by the descriptor.
+
+W16HOST still assigns one selector per NE segment. On Windows 98 SE
+the selector for a 15-byte code segment immediately after the 64 KiB
+data segment instead described 32 bytes of data, eight selector
+numbers above the preceding selector. GlobalSize returned zero for
+that selector. We did not reproduce this layout.
 
 ### Global memory handles on Windows 98 SE
 

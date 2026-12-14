@@ -555,18 +555,25 @@ struct w16mod *w16_load(const char *path)
         }
         if (size > 0x10000 || !size)
             size = 0x10000;
+        /* Keep fixup bounds and the initial SP at the logical size.
+         * Windows 98 exposes the padded allocation through LSL and
+         * GlobalSize. An EXE's automatic data also has 1 KiB extra. */
         sg->size = size;
-        sg->lin = (u32)mem_alloc(size);
+        u32 alloc = size;
+        if (s + 1 == m->autods && !(m->flags & NEF_DLL))
+            alloc = size > 0xFC00 ? 0x10000 : size + 0x400;
+        alloc = (alloc + 2 + 31) & ~31u;
+        sg->lin = (u32)mem_alloc(alloc);
         if (!sg->lin || flen > len - foff)
             goto fail;
         memcpy((void *)sg->lin, img + foff, flen);
         /* NE segment flag 2000h: a USE32 segment (Windows 98's ATI drivers have them) */
-        sg->sel = w16_sel_new(sg->lin, size - 1, (sg->flags & SEGF_DATA ? 0 : 1) | (sg->flags & 0x2000 ? 2 : 0));
+        sg->sel = w16_sel_new(sg->lin, alloc - 1, (sg->flags & SEGF_DATA ? 0 : 1) | (sg->flags & SEGF_USE32 ? 2 : 0));
         if (!sg->sel)
             goto fail;
         if (w16_trace)
-            w16_log("  segment %u: %s%s, %x bytes, selector %x", s + 1, sg->flags & 0x2000 ? "32-bit " : "",
-                    sg->flags & SEGF_DATA ? "data" : "code", size, sg->sel);
+            w16_log("  segment %u: %s%s, %x bytes, selector %x", s + 1, sg->flags & SEGF_USE32 ? "32-bit " : "",
+                    sg->flags & SEGF_DATA ? "data" : "code", alloc, sg->sel);
     }
     /* module handle: a selector over the NE header */
     m->hmod = w16_sel_new((u32)img + ne, 0xFF, 0);

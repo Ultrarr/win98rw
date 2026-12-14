@@ -283,6 +283,29 @@ with display PnP, carry was clear and LSL on the returned DX succeeded
 with limit 00800FFFh. The selector numbers differed. The limit alone
 does not describe the physical mapping.
 
+### Remaining BASE registration queries
+
+On the same PCI profile, a Win16 program repeated the four 83h calls
+from InquireInfo followed by the selector pair request. EDX held
+the display node from 85h for the first four calls and the last
+returned selector for the fifth. The program supplied its own
+7EECh-byte data segment in DI after the first call. It checked carry,
+LSL and LAR without reading through the returned selectors.
+
+| ECX in | ESI in | Selector limits and types |
+|---|---|---|
+| 475C0000h | E0000000h | DX data 800FFFh |
+| 475C0001h | E07FF000h | DX data 2FFFh |
+| 475C0002h | E0800000h | DX data 800FFFh |
+| 475C0003h | E07FEC00h | DX data 2FFFh |
+| 15h | E07FEC00h | DX data FFFFFFFFh and CX code FFFFFFFFh |
+
+Carry was clear and the types and limits matched on Windows 98 SE
+and win98rw with display PnP. The program's own [data segment](win16-display.md#ne-segment-allocation)
+initially had limit 7EEBh on win98rw and 7EFFh on Windows 98 SE.
+With the allocation fix, ATI2DRAE.DRV also gets 7F00h bytes for
+segment 26. InquireInfo still returns zero after the DAL queries.
+
 ## 6. VFLATD
 
 `VFLATD.VXD` makes a banked frame buffer look linear: a range of linear

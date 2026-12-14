@@ -697,6 +697,23 @@ void __stdcall start(void)
     u32 test1 = W16_GetProcAddress(m, "TEST1");
     if (!test1 || test1 != W16_GetProcAddress(m, (const char *)1))
         fail(5, "GetProcAddress by name and ordinal", test1);
+    /* NE segments of 30, 31 and 65535 bytes. Check the actual descriptor
+     * as well as GlobalSize, including the high word at the 64 KiB edge. */
+    {
+        static const u32 sizes[] = { 32, 64, 65568 };
+        u16 kern = W16_LoadModule("KERNEL");
+        u32 gsize = W16_GetProcAddress(kern, (const char *)20);
+        u32 getlimit = W16_GetProcAddress(kern, (const char *)188);
+        for (unsigned i = 0; i < sizeof sizes / sizeof sizes[0]; i++) {
+            u16 sel = W16_GetProcAddress(m, (const char *)(14 + i)) >> 16;
+            u32 limit = W16_CallProc(getlimit, &sel, 1, 0);
+            if (limit != sizes[i] - 1)
+                fail(79, "NE segment limit", limit);
+            u32 size = W16_CallProc(gsize, &sel, 1, 0);
+            if (size != sizes[i])
+                fail(80, "NE segment GlobalSize", size);
+        }
+    }
     u16 a1[3] = { 5, 0x0001, 0x0FFF };      /* Test1(5, 0x00010FFF) */
     u32 r = W16_CallProc(test1, a1, 3, 0);
     if (r != 0x00011004)
