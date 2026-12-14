@@ -356,6 +356,31 @@ and rebound the new client's own data selector. All five calls
 completed and all twelve register samples agreed with a fresh boot.
 The earlier InquireInfo call still returned zero.
 
+### Display access to the LDT
+
+A Win16 program on Rage Pro PCI called VDD 83h with EBX = 1,
+ECX = 5 and EDX = CS, using ATI2VXAE.VXD from BASE. On Windows
+98 SE the mini-VDD cleared carry and returned EDI = 80004000h and
+EDX = 2FFFh. [VDDLDT](../TESTING.md#display-ldt-test) changed the
+limit of a descriptor it owned twice and saw both changes through
+that address. With ECX = 4 and EDX = 0 a separate probe saw
+ESI = C8010000h and EDI = 0153F000h. It only recorded the registers
+for that call.
+
+On win98rw, the first reply originally gave the kernel address
+of the system LDT and its correct byte limit (1FFFh). During the
+[BASE loader experiment](win16-display.md#base-driverinit-and-the-auxiliary-dll)
+the display faulted on a read at C01A1798h. This was the upper
+DWORD of the descriptor for selector F7h, at C01A16A4h + F0h + 4.
+
+After a successful registration call on the system desktop, VDD
+recognizes the exact LDT base and byte limit in the client registers.
+It returns a read-only mapping of the live descriptor pages. The
+pages occupy a separate aligned range. Repeated calls reuse the
+mapping until the client releases it or exits. The value of ECX
+is specific to the mini-VDD. Other address pairs, including the
+second reply above, pass through unchanged.
+
 ## 6. VFLATD
 
 `VFLATD.VXD` makes a banked frame buffer look linear: a range of linear

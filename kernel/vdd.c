@@ -245,8 +245,14 @@ void vdd_pm_api(struct regs *r)
         c.edi = r->edi;
         c.ebp = (u32)&r->edi;
         u32 fl;
-        if (mini_call(MV_REGISTER_DISPLAY_DRIVER, &c, &fl))
+        if (mini_call(MV_REGISTER_DISPLAY_DRIVER, &c, &fl)) {
             r->eflags = (r->eflags & ~EFL_CF) | (fl & EFL_CF);
+            if (!(fl & EFL_CF) && r->edi) {
+                r->edi = dpmi_video_ldt(r->edi, r->edx);
+                if (!r->edi)
+                    r->eflags |= EFL_CF;
+            }
+        }
         if (vmm_trace)
             kprintf("vdd: client after 83: eax=%x ebx=%x ecx=%x edx=%x esi=%x edi=%x\n", r->eax, r->ebx, r->ecx, r->edx, r->esi, r->edi);
         break;

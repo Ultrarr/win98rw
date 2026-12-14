@@ -1262,6 +1262,41 @@ offsets 400h through FFFFFFFFh. The effective offset was 2Ch.
 W16TEST reported FFFFFFFFh as the read address. This observation
 does not establish which input or callback led to that offset.
 
+### BASE DriverInit and the auxiliary DLL
+
+On Rage Pro PCI at 640×480×8 the same standalone Win32 program
+called ExtEscape on the active screen of Windows 98 SE and win98rw.
+The five ATI display files matched by SHA-256. With a DWORD input of
+152 and a zeroed 152-byte output, 7302h returned 152 on each system.
+Only the DWORDs at byte offsets 96, 108 and 148 differed. With the
+four DWORDs 16, 110009h, 4 and 0, 7306h returned zero on both and
+left the output DWORDs 8 and 0 unchanged. The fourth input DWORD
+in the 16 bpp DriverInit trace on win98rw held the address reported
+for DriverInit. The standalone call cannot check its effect. A
+separate DirectDrawCreate on Windows 98 SE succeeded and GetCaps
+reported 3,862,528 bytes of free video memory.
+
+With the active display on win98rw, a diagnostic KERNEL32 logged
+successful process attach for ATI3DRAE.DLL, then FreeLibrary and
+an access violation during process detach at module offset 1B66h.
+Loading and freeing that DLL alone reproduced the fault even without
+the active screen. The same standalone load succeeded on Windows
+98 SE at 82860000h. The log ended before FreeLibrary returned there,
+so the outcome of detach on that system is unknown.
+
+The loader normally relocated both ATID32AE.DLL and ATI3DRAE.DLL
+to low addresses. Moving only the former into the shared arena
+in a test build still gave the detach fault. Moving the latter
+there let the loader resolve DriverInit3D. This experiment changes
+both address and module lifetime. It does not establish which
+change matters or whether the entry point ran.
+
+With that test loader, the [LDT view](vdd.md#display-access-to-the-ldt)
+let W16TEST /D pass the descriptor read on PCI and AGP. The next
+fault on both was a read at C024B000h, the value in ESI from a
+different registration call (ECX = 4). The test loader is local
+to the experiment. Active BASE object creation remains open.
+
 ### Missing Win16 registry entries
 
 On Windows 98 SE with the stock Rage Pro PCI driver, a standalone
