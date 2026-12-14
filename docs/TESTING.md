@@ -1065,6 +1065,16 @@ W16TEST.DRV. A 30-byte request must expose 32 bytes, 31 must expose
 and check 80 tests GlobalSize. The old loader failed check 79 with
 1Dh instead of 1Fh. See [NE segment allocation](cleanroom/win16-display.md#ne-segment-allocation).
 
+### Win16 static imports
+
+W16TEST check 81 prepares a temporary Windows directory under W16IMP
+in the working directory. W16TEST.DRV imports W16DLG, with W16DLG.DLL
+in its SYSTEM subdirectory. After loading the driver, check 82 looks
+up the imported module by its resident name before any explicit load
+by file name. The test restores WINDIR and keeps the copies until
+the version resource test has reopened the DLL. The earlier loader
+failed check 82. See [static imports](cleanroom/win16-display.md#static-imports-from-the-system-directory).
+
 ### Desktop mode and readback on both systems
 
 Build `build/DISPCHK.EXE` with `make images`. On a test desktop run it

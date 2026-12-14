@@ -110,6 +110,26 @@ Names: the resident and non-resident name tables are length-prefixed
 strings each followed by an ordinal; the first entry is the module name
 (or the description). Names compare case-insensitively.
 
+### Static imports from the system directory
+
+On Windows 98 SE in 86Box, a small NE executable in the StartUp
+folder imported ordinal 1 from NEDLLSZ by name in the module table.
+The only copy of NEDLLSZ.DLL was in the Windows system directory.
+The DLL ran all 28 [segment checks](#ne-segment-allocation).
+Under W16RUN on win98rw the same pair worked side by side. With
+only the system copy the executable faulted at its first imported
+call and exited with code 255. After adding the lookup, it exited
+with code zero and logged the same 28 rows as the local copy.
+
+Our search order for a static import is an already loaded module,
+a built-in module, a DLL next to the importing module, then a DRV
+there. If neither file exists and the name has no path component,
+try the DLL in GetSystemDirectory. Keep an existing local file's
+load failure. KERNEL.LoadLibrary shares this last directory lookup
+and keeps its own earlier search steps.
+
+### Library entry points
+
 Exported functions of a library that start with `MOV AX,DS ; NOP` or
 `PUSH DS ; POP AX ; NOP` get those three bytes replaced by
 `MOV AX,<automatic data selector>`, so that the following standard

@@ -311,6 +311,9 @@ Done:
   every other known Win16 entry and a Win16 lock (#176; W16DLG test DLL
   in C; [cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
   [cleanroom/setupx.md](cleanroom/setupx.md)).
+- Win16 [static imports](cleanroom/win16-display.md#static-imports-from-the-system-directory)
+  can resolve a DLL in the Windows system directory when the
+  importing module has no local DLL or DRV.
 - Win16 tasks: a 16-bit Windows program started with `CreateProcess`
   runs in a process of its own (`W16RUN.EXE`) with its windows and
   message loop on W16HOST (#179). This is for the setup programs and
