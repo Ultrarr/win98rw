@@ -60,6 +60,19 @@ static void hex(u32 v)
     say(b);
 }
 
+/* MiscTest reopens its own DLL to read the version resource. */
+static int made_import_dir;
+
+static void clean_import_dir(void)
+{
+    if (made_import_dir) {
+        DeleteFileA("W16IMP\\SYSTEM\\W16DLG.DLL");
+        DeleteFileA("W16IMP\\W16TEST.DRV");
+        RemoveDirectoryA("W16IMP\\SYSTEM");
+        RemoveDirectoryA("W16IMP");
+    }
+}
+
 static void fail(int n, const char *what, u32 got)
 {
     char b[8] = { 'F', 'A', 'I', 'L', ' ', (char)('0' + n / 10), (char)('0' + n % 10), 0 };
@@ -70,6 +83,7 @@ static void fail(int n, const char *what, u32 got)
     say(", got ");
     hex(got);
     say("\r\n");
+    clean_import_dir();
     ExitProcess((UINT)n);
 }
 
@@ -690,10 +704,25 @@ void __stdcall start(void)
     DWORD prev = GetEnvironmentVariableA("W98RW_W16PTR", saved, sizeof saved);
     if (prev >= sizeof saved || !SetEnvironmentVariableA("W98RW_W16PTR", "16"))
         fail(72, "select Win16 import convention", prev);
-    u16 m = W16_LoadModule("W16TEST.DRV");
+    /* Give the driver a private Windows directory. Its static import
+     * W16DLG is in SYSTEM and absent from the driver's directory. */
+    char windir[MAX_PATH], root[MAX_PATH];
+    DWORD old = GetEnvironmentVariableA("WINDIR", windir, sizeof windir);
+    DWORD nroot = GetFullPathNameA("W16IMP", sizeof root, root, NULL);
+    made_import_dir = CreateDirectoryA("W16IMP", NULL);
+    if (!made_import_dir || old >= sizeof windir || !nroot || nroot >= sizeof root ||
+        !CreateDirectoryA("W16IMP\\SYSTEM", NULL) ||
+        !CopyFileA("W16TEST.DRV", "W16IMP\\W16TEST.DRV", TRUE) ||
+        !CopyFileA("W16DLG.DLL", "W16IMP\\SYSTEM\\W16DLG.DLL", TRUE) ||
+        !SetEnvironmentVariableA("WINDIR", root))
+        fail(81, "prepare Win16 system import", GetLastError());
+    u16 m = W16_LoadModule("W16IMP\\W16TEST.DRV");
+    SetEnvironmentVariableA("WINDIR", old ? windir : NULL);
     SetEnvironmentVariableA("W98RW_W16PTR", prev ? saved : NULL);
     if (!m)
         fail(4, "W16TEST.DRV not loaded", 0);
+    if (!W16_LoadModule("W16DLG"))
+        fail(82, "static Win16 import from system directory", 0);
     u32 test1 = W16_GetProcAddress(m, "TEST1");
     if (!test1 || test1 != W16_GetProcAddress(m, (const char *)1))
         fail(5, "GetProcAddress by name and ordinal", test1);
@@ -1315,6 +1344,7 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(wd, "PAGERESULT"), 0, 0, 0) & 0xFFFF;
     if (r || !(fl & 0x80))
         fail(66, "the 16-bit page in the sheet (its check, 0 = DI_NEEDRESTART not set)", r);
+    clean_import_dir();
     say("W16TEST: PASS\r\n");
     ExitProcess(0);
 }

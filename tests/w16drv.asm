@@ -35,7 +35,7 @@ ne:     db      'NE', 5, 10
         dw      400h, 0                 ; heap, stack
         dw      libmain, 1              ; CS:IP
         dd      0                       ; SS:SP
-        dw      DATA_SEG, 2             ; segments, modules
+        dw      DATA_SEG, 3             ; segments, modules
         dw      nonres_end - nonres
         dw      segtab - ne, resnames - ne, resnames - ne
         dw      modref - ne, impnames - ne
@@ -77,12 +77,15 @@ resnames:
 
 modref: dw      kernel_name - impnames
         dw      user_name - impnames
+        dw      dlg_name - impnames
 impnames:
         db      0
 kernel_name:
         db      6, 'KERNEL'
 user_name:
         db      4, 'USER'
+dlg_name:
+        db      6, 'W16DLG'
 winflags_name:
         db      11, 'GETWINFLAGS'
 

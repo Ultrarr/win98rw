@@ -360,15 +360,8 @@ struct w16mod *w16_load_lib(const char *name, u16 caller_cs)
             m = w16_load(path);
         }
     }
-    if (!m && bare) {
-        UINT n = GetSystemDirectoryA(path, sizeof path - 16);
-        if (n && n + 1 + strlen(name) < sizeof path) {
-            if (path[n - 1] != '\\')
-                path[n++] = '\\', path[n] = 0;
-            strncpy_(path + n, name, sizeof path - n);
-            m = w16_load(path);
-        }
-    }
+    if (!m && bare)
+        m = w16_load_system(name);
     return m;
 }
 

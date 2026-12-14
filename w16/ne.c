@@ -447,6 +447,21 @@ static void dirof(char *d, const char *path, int max)
     d[cut] = 0;
 }
 
+/* Last lookup for a bare DLL name, shared with KERNEL.LoadLibrary. */
+struct w16mod *w16_load_system(const char *name)
+{
+    char path[MAX_PATH];
+    UINT n = GetSystemDirectoryA(path, sizeof path);
+    if (!n || n >= sizeof path)
+        return 0;
+    if (path[n - 1] != '\\')
+        path[n++] = '\\';
+    if (strlen(name) >= sizeof path - n)
+        return 0;
+    strncpy_(path + n, name, sizeof path - n);
+    return w16_load(path);
+}
+
 static struct w16mod *load_import(const char *name, const char *dir)
 {
     struct w16mod *m = w16_find(name);
@@ -456,9 +471,17 @@ static struct w16mod *load_import(const char *name, const char *dir)
         return builtin_mod(name);
     char path[160];
     snprintf_(path, sizeof path, "%s%s.DLL", dir, name);
-    if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
-        snprintf_(path, sizeof path, "%s%s.DRV", dir, name);
-    return w16_load(path);
+    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
+        return w16_load(path);
+    snprintf_(path, sizeof path, "%s%s.DRV", dir, name);
+    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES)
+        return w16_load(path);
+    /* The NE module table supplies a name without an extension. */
+    for (const char *p = name; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            return 0;
+    snprintf_(path, sizeof path, "%s.DLL", name);
+    return w16_load_system(path);
 }
 
 /* a module by name (loaded or built in, as LoadLibrary takes "KERNEL"),

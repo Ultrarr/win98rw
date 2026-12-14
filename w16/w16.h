@@ -84,6 +84,7 @@ u32 InitTask16(struct w16frame *f);
 
 /* ne.c */
 struct w16mod *w16_load(const char *path);
+struct w16mod *w16_load_system(const char *name);
 struct w16mod *w16_open(const char *path);
 struct w16mod *w16_find(const char *name);
 struct w16mod *w16_by_handle(u16 h);
