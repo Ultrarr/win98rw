@@ -300,9 +300,8 @@ our choice). What it does so far:
   DIBENGINE header for a DIB; a bottom-up DIB (positive height) gets
   the address of its top line and a negative delta. Returns the header
   size (30h) in DX:AX and EAX.
-- `DIB_Enable` with InquireInfo completes the minidriver's GDIINFO
-  (PDEVICE size 30h and the drawing capability words) and returns 6Eh;
-  with EnableDevice it records the screen PDEVICE.
+- `DIB_Enable` with InquireInfo supplies the [initial GDIINFO](#initial-gdiinfo)
+  and returns 6Eh in AX. With EnableDevice it records the screen PDEVICE.
 - `DIB_RealizeObject` for pens and brushes (solid, hatched, pattern;
   the DDK brush layout), `DIB_ColorInfo` (RGB <-> physical colour for
   every depth; palettized modes by nearest entry of the colour table),
@@ -856,6 +855,33 @@ was present. Both callback tables had zero flags, Blt and CreateSurface
 were null and the single linear heap had both endpoints zero. This
 was the view through W16HOST's cached selector bases. The same view
 was empty at SetInfo entry and after DDCREATEDRIVEROBJECT returned.
+
+### Initial GDIINFO
+
+On Windows 98 SE a Win16 program called DIBENG ordinal 5 with a
+GDIINFO buffer, InquireInfo (1), "DISPLAY" and two null pointers.
+On 86Box Rage Pro PCI with BASE the desktop was 640×480×8. A second
+run on ATIR3 switched to 800×600×16 and verified GetDeviceCaps
+before running the same query. Both returned 110 in AX. DX varied.
+The following fields were identical with an empty buffer and with
+version 400h, 640×480×16 and one plane supplied by the caller.
+On ATIR3 even the remaining words prefilled with A5A5h were replaced.
+
+| Word offsets | Result |
+|---|---|
+| 0–7 | Version 400h, raster display, 208×156 mm, 640×480 pixels, 24 bpp, one plane |
+| 8–13 | Brush count −1, 100 pens, no markers or fonts, 20 colours, 48-byte DIBENGINE |
+| 14–19 | Curve, line, polygon, text, clipping and raster capabilities 0, 23h, 8, 2004h, 1, EE99h |
+| 20–23 | Aspect 36, 36, 51 and style length 102 |
+| 24–31 | Low and high metric window extents in tenths and hundredths of a millimetre, viewport 640 by −480 |
+| 32–43 | Low English, high English and twips use equal X and Y window extents of 325, 1625 and 2340 respectively. Viewport extents are 254 by −254 for low English, 127 by −127 for both others |
+| 44–54 | 96 DPI in both directions, word 46 set to 4, caps word 110h, seven zero words |
+
+This is a starting point for the minidriver. It must still supply the
+actual mode. On win98rw the working ATIR3 and BASE both write FFh
+before calling DIB_Enable. ATIR3 later calls DIB_Enable again and
+clears the error. BASE on PCI gives DIB_Enable an empty GDIINFO and
+returns zero from InquireInfo even with the initial fields filled in.
 
 ### Rebased display data
 

@@ -677,6 +677,29 @@ void __stdcall start(void)
     u16 dib = W16_LoadModule("DIBENG");
     if (!dib)
         fail(14, "DIBENG not loaded", 0);
+    /* InquireInfo replaces all 110 bytes, even on a prefilled GDIINFO.
+     * The display driver will supply its own mode afterwards. */
+    {
+        static u16 gi[56];
+        for (int i = 0; i < 56; i++)
+            gi[i] = 0xA5A5;
+        gi[6] = 16;
+        u32 pi = W16_MapLS(gi, sizeof gi), pt = W16_MapLS("DISPLAY", 8);
+        u16 inq[] = { (u16)(pi >> 16), (u16)pi, 1, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
+        r = W16_CallProc(W16_GetProcAddress(dib, (const char *)5), inq, 9, 0);
+        if ((u16)r != 110)
+            fail(74, "DIB_Enable InquireInfo size", r);
+        for (int i = 0; i < 55; i++)
+            if (gi[i] == 0xA5A5)
+                fail(74, "DIB_Enable untouched word at offset", 2 * i);
+        if (gi[0] != 0x400 || gi[1] != 1 || gi[4] != 640 || gi[5] != 480 ||
+            gi[6] != 24 || gi[7] != 1 || gi[13] != 0x30)
+            fail(74, "DIB_Enable initial mode", gi[6]);
+        if (gi[23] != 102 || gi[37] != 1625 || gi[44] != 96 || gi[45] != 96 || gi[47] != 0x110)
+            fail(74, "DIB_Enable mapping and caps", gi[47]);
+        if (gi[54] || gi[55] != 0xA5A5)
+            fail(74, "DIB_Enable end of GDIINFO", gi[54] | (u32)gi[55] << 16);
+    }
     static u32 bmi[10] = { 40, 16, 8, 0x00200001, 0 };
     static u32 bits[16 * 8], phys;
     static unsigned char de[0x30], logbr[8] = { 0, 0, 0xFF, 0, 0, 0 }, pbr[512];
