@@ -529,6 +529,54 @@ static const char sx_inf[] =
 
 static u16 hiw(u32 v) { return (u16)(v >> 16); }
 
+/* Win16 GlobalFlags only counts locks on discardable blocks. Exercise
+ * both a replacement selector run and a flag-only GlobalReAlloc. */
+static void global_flags(u16 kern, proc_fn proc, call_fn call)
+{
+    u32 alloc = proc(kern, (const char *)15), resize = proc(kern, (const char *)16);
+    u32 release = proc(kern, (const char *)17), lock = proc(kern, (const char *)18);
+    u32 unlock = proc(kern, (const char *)19), size = proc(kern, (const char *)20);
+    u32 flags = proc(kern, (const char *)22);
+    u32 wire = proc(kern, (const char *)111), unwire = proc(kern, (const char *)112);
+    u16 a[] = { 0x102, 0, 36 };
+    u16 h = (u16)call(alloc, a, 3, 0);
+    u32 f = call(flags, &h, 1, 0);
+    if (!h || f != 0x100)
+        fail(86, "discardable GlobalAlloc", f);
+    u32 p = call(lock, &h, 1, 0);
+    if (!p || call(lock, &h, 1, 0) != p || call(flags, &h, 1, 0) != 0x102)
+        fail(87, "two GlobalLock calls", p);
+    if (call(unlock, &h, 1, 0) != 1 || call(flags, &h, 1, 0) != 0x101)
+        fail(88, "first GlobalUnlock", h);
+    u16 grow[] = { h, 1, 1, 2 };
+    h = (u16)call(resize, grow, 4, 0);
+    if (!h || call(flags, &h, 1, 0) != 0x101 || call(unlock, &h, 1, 0) ||
+        call(unlock, &h, 1, 0) || call(flags, &h, 1, 0) != 0x100)
+        fail(89, "lock count across GlobalReAlloc", h);
+    u16 modify[] = { h, 0, 99, 0x80 };
+    if (call(resize, modify, 4, 0) != h || call(size, &h, 1, 0) != 65568 ||
+        !call(lock, &h, 1, 0) || call(flags, &h, 1, 0) || call(unlock, &h, 1, 0))
+        fail(90, "GMEM_MODIFY size and flags", h);
+    p = call(wire, &h, 1, 0);
+    if (!p || call(wire, &h, 1, 0) != p || call(flags, &h, 1, 0) != 2 ||
+        call(unwire, &h, 1, 0) || call(flags, &h, 1, 0) != 1 ||
+        call(unwire, &h, 1, 0) != 0xFFFF || call(flags, &h, 1, 0))
+        fail(91, "GlobalWire count and GlobalUnWire", h);
+    modify[2] = 0;
+    modify[3] = 0x180;
+    if (call(resize, modify, 4, 0) != h || call(flags, &h, 1, 0) != 0x100)
+        fail(92, "GMEM_MODIFY discardable", h);
+    for (int i = 0; i < 255; i++)
+        call(lock, &h, 1, 0);
+    if (call(flags, &h, 1, 0) != 0x1FF || !call(lock, &h, 1, 0) ||
+        call(flags, &h, 1, 0) != 0x100 || call(release, &h, 1, 0))
+        fail(93, "GlobalLock byte count", h);
+    a[2] = 0;
+    h = (u16)call(alloc, a, 3, 0);
+    if (!h || call(lock, &h, 1, 0) || call(flags, &h, 1, 0) != 0x4100 || call(release, &h, 1, 0))
+        fail(94, "empty discardable block", h);
+}
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
@@ -1030,6 +1078,7 @@ void __stdcall start(void)
         if (!a1 || !a2 || a1 == a2 || sz != 0x20 || !a3 || a3 == a1 || fr)
             fail(54, "KERNEL LocalAlloc/LocalSize/LocalReAlloc/LocalFree", a1 | a2 << 16);
     }
+    global_flags(W16_LoadModule("KERNEL"), W16_GetProcAddress, W16_CallProc);
     /* KERNEL.189 returns zero even on success. An empty selector
      * needs a segment type before GetSelectorLimit can read it. */
     {

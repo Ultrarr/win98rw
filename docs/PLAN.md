@@ -597,9 +597,14 @@ Next display work on emulators, in order:
    after a client exit now works on PCI. Keep this separate from the
    first InquireInfo failure. The [Win16 selector probes](cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
    now agree on all 30 limit cases. Page checksums match through
-   C7FFFh. They differ at C8000h–CFFFFh and B0000h–BFFFFh.
-   Check which of those pages the helper actually reads during
-   InquireInfo before changing any memory mappings.
+   C7FFFh. The pages that differ at C8000h–CFFFFh and B0000h–BFFFFh
+   showed no access during the isolated call. [IDC_EnableCRTController](cleanroom/win16-display.md#the-base-controller-call)
+   returns zero with the caller's block unchanged. The helper reaches
+   the MMIO window before the first registry query returns. Compare
+   the register reads and writes during initialization on both guests,
+   including the I/O ports, before drawing conclusions from the state
+   of the running desktop. The [Win16 lock counts](cleanroom/win16-display.md#global-lock-counts-on-windows-98-se)
+   for the two ATI allocation flags already matched Windows.
    [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    now keeps the foreground after the splash (#328) and loads Dungeon
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.
