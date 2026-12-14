@@ -1449,6 +1449,12 @@ reported a fallback. The updated GDI32 passed both checks and the
 
 #### ATI BASE with eBMMode off
 
+The [Windows 98 SE reference](cleanroom/ati-base.md#windows-98-se-controls)
+compares the two settings on PCI. Both passed the 8 and 16 bpp Blt
+checks. Only the 3D submission test added bus master transfers.
+Use the [escape results](cleanroom/ati-base.md#escape-controls) to
+separate the startup failure from the display version check.
+
 This is an optional control for the full BASE driver on a fresh
 win98rw guest disk. Keep ATI3DRAE.DLL in the system directory.
 Check that Display\0000 belongs to the BASE adapter and that

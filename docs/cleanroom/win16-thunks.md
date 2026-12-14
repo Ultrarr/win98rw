@@ -542,6 +542,36 @@ SZDD file through LZEXPAND, a periodic MMSYSTEM timer). Check 67 calls
 `SendDriverMessage` (`DRV_USER` answers with the id it got) and
 `CloseDriver`.
 
+### 7.6 Generic thunk return values
+
+A standalone 386 Win16 NE program ran on Windows 98 SE and on
+win98rw at 488bd3d under 86Box. Both guests ran the same executable
+(SHA-256 `24A99B32730E73E28E9BE3B0E91BC8B1BDC8FE2672FB8E1C33AED3EC4E38BF8A`).
+It imported KERNEL by ordinal and set EAX to A55A1234h and EDX to
+5AA54321h immediately before each far call. It saved both registers
+before making another call. The module handle used in subsequent
+calls came from DX:AX. The test never called the resolved procedure.
+
+| KERNEL call in order | SE EAX | SE EDX | win98rw EAX | win98rw EDX |
+| --- | --- | --- | --- | --- |
+| 513 LoadLibraryEx32W, KERNEL32.DLL, file and flags zero | BFF70000 | 0000BFF7 | A55A0000 | 5AA5BFF7 |
+| 515 GetProcAddress32W, GetTickCount | BFF76A38 | 6A38BFF7 | A55A217E | 5AA5BFF7 |
+| 515 GetProcAddress32W, NonexistentW98RWProcedure | 00000000 | 00000000 | A55A0000 | 5AA50000 |
+| 516 GetVDMPointer32W, pointer to the module name, mode 1 | A55A6120 | 5AA58034 | A55AED80 | 5AA5B818 |
+| 514 FreeLibrary32W, same handle | 00000001 | 8161B988 | A55A0001 | 5AA50000 |
+
+The numbers are hexadecimal observations from one run. Addresses
+vary. For 513 and 515 the 32-bit result in EAX must also be available
+in DX:AX. A missing export clears all of EAX and DX. The upper half
+of EDX is outside this check. The success result of 514 was one in
+EAX. Do not infer a DWORD return in DX:AX for 514. The 516 control
+returned a pointer in DX:AX while keeping the input high word of EAX.
+Changing all Win16 returns together would break this control.
+
+The [ATI BASE driver](ati-base.md#where-win98rw-stops) is one client
+that depends on a full EAX result. The observations above can be
+repeated without loading a display driver in the test program.
+
 ## 8. Win16 tasks (16-bit Windows programs)
 
 Sources as above, plus Pietrek and Schulman on how KERNEL starts a task
