@@ -655,8 +655,9 @@ The first two boots raced in linear VBE, flags 0Bh, with Lock one
 flags 10h on the desktop to 0Bh in the menu to 1Ah in the race.
 The race Lock address then matched the original driver primary.
 Returning to it changed the rates by less than 0.03% against VBE.
-This comparison exercises software DirectDraw. Accelerated BitBlt
-readback remains a separate [driver test](TESTING.md#ati-rage-pro-on-86box).
+This comparison exercises software DirectDraw. The [driver BitBlt
+checks](TESTING.md#ati-rage-pro-on-86box) passed after a subsequent
+fix to the PG_VM mappings.
 
 On the two ATIR3 8-bit boots, win98rw trailed Windows 98 SE by
 0.99% and 1.10%. Here are the average guest ticks per primary Unlock.

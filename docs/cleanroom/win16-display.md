@@ -772,3 +772,10 @@ the source had all 24,000 pixels red and the destination had none.
 This isolates the copy from the initial PATCOPY. In GDI32, FillRect
 at 16 bpp goes through the CPU fill path on a Win16 driver screen.
 
+The VMM trace revealed two rejected [physical page commits](vxd-services.md#remapping-individual-pages-of-an-allocation)
+inside a PG_VM allocation. After both mappings succeeded, W16TEST
+read 7C00h throughout the two 200×120 rectangles on PCI and AGP.
+All four one-pixel borders around each rectangle were clear of red.
+The CPU-fill retry was unnecessary. This test used the same driver
+files and the same two opt-in settings as before.
+

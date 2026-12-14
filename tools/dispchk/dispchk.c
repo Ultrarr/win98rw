@@ -1,5 +1,6 @@
 /* DISPCHK.EXE - temporary desktop mode and GDI readback, Windows 98 and
  * win98rw. Log in C:\DISPCHK.LOG, or the emulator debug console with /T.
+ * Request 640x480x16 by default, 640x480x8 with /8.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
@@ -72,14 +73,14 @@ static int readback(void)
     if (!dc)
         return 0;
     static const COLORREF colors[] = { RGB(255, 0, 0), RGB(0, 255, 0) };
-    static const RECT r = { 36, 36, 90, 90 };
+    static const RECT r[] = { { 40, 40, 240, 160 }, { 300, 200, 500, 320 } };
     int ok = 1;
     for (unsigned i = 0; i < 2; i++) {
         HBRUSH brush = CreateSolidBrush(colors[i]);
-        if (!brush || !FillRect(dc, &r, brush))
+        if (!brush || !FillRect(dc, &r[i], brush))
             ok = 0;
         GdiFlush();
-        COLORREF got = GetPixel(dc, 48, 48);
+        COLORREF got = GetPixel(dc, r[i].left + 4, r[i].top + 4);
         if (brush)
             DeleteObject(brush);
         wsprintfA(line, "DISPCHK: wrote %08lx read %08lx", (DWORD)colors[i], (DWORD)got);
@@ -87,11 +88,20 @@ static int readback(void)
         if (got != colors[i])
             ok = 0;
     }
+    /* A nonzero result can still leave every destination pixel unchanged. */
+    BOOL copied = BitBlt(dc, r[1].left, r[1].top, 200, 120, dc, r[0].left, r[0].top, SRCCOPY);
+    GdiFlush();
+    COLORREF src = GetPixel(dc, r[0].left + 4, r[0].top + 4);
+    COLORREF dst = GetPixel(dc, r[1].left + 4, r[1].top + 4);
+    wsprintfA(line, "DISPCHK: SRCCOPY source %08lx destination %08lx", (DWORD)src, (DWORD)dst);
+    note(line);
+    if (!copied || src != colors[0] || dst != colors[0])
+        ok = 0;
     ReleaseDC(NULL, dc);
     return ok;
 }
 
-static int check(void)
+static int check(int depth)
 {
     disp_info = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
     char driver[64];
@@ -100,7 +110,7 @@ static int check(void)
         return 0;
     if (!observe("initial", NULL))
         return 0;
-    mode(&requested, 640, 480, 16);
+    mode(&requested, 640, 480, depth);
     LONG rc = ChangeDisplaySettingsA(&requested, CDS_TEST);
     wsprintfA(line, "DISPCHK: CDS_TEST %ld", rc);
     note(line);
@@ -121,8 +131,17 @@ static int check(void)
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    int n = lstrlenA(cmd);
-    if (n < 3 || lstrcmpiA(cmd + n - 3, " /T")) {
+    int n = lstrlenA(cmd), depth = 16, debug = 0;
+    while (n >= 3 && cmd[n - 3] == ' ' && cmd[n - 2] == '/') {
+        if (cmd[n - 1] == 'T' || cmd[n - 1] == 't')
+            debug = 1;
+        else if (cmd[n - 1] == '8')
+            depth = 8;
+        else
+            break;
+        n -= 3;
+    }
+    if (!debug) {
         log_file = CreateFileA("C:\\DISPCHK.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL,
                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (log_file == INVALID_HANDLE_VALUE)
@@ -133,7 +152,7 @@ void __stdcall start(void)
         note(line);
         Sleep(2500);            /* let the shell finish Startup */
     }
-    int ok = check();
+    int ok = check(depth);
     note(ok ? "DISPCHK: PASS" : "DISPCHK: FAIL");
     if (log_file)
         CloseHandle(log_file);

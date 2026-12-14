@@ -100,6 +100,9 @@ void config_load(const char *dir);
 u32 config_reg_call(u32 n, const u32 *args);
 void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
+u32 vmmpage_alloc(u32 n);                  /* PG_VM block with replaceable page mappings */
+u32 vmmpage_alloc_count(u32 h);
+int vmmpage_owned(u32 lin);
 int vmmpage_free(u32 h);                    /* _PageFree of a reservation: 1 if it was one */
 u32 vmm_page_count(u32 h);                  /* _PageAllocate block, 0 for an unknown handle */
 u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms);
