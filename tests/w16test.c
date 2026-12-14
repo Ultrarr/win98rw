@@ -206,6 +206,7 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
     /* DCICMD: dwCommand, dwParam1, dwParam2, dwVersion (DD_VERSION), dwReserved */
     u16 e[7] = { (u16)(pd >> 16), (u16)pd, 3075, (u16)(pc >> 16), (u16)pc, (u16)(po >> 16), (u16)po };
     cmd[0] = 13; cmd[1] = 0x0700; cmd[3] = 0x200;  /* DDVERSIONINFO */
+    write_log(h, "DDVERSIONINFO");
     r = W16_CallProc(control, e, 7, 0);
     say("W16TEST: DDVERSIONINFO ");
     hex(r);
@@ -215,7 +216,9 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
     for (int i = 0; i < 128; i++)
         out[i] = 0;
     cmd[0] = 11; cmd[1] = 0;                      /* DDGET32BITDRIVERNAME */
+    write_log(h, "DDGET32BITDRIVERNAME");
     r = W16_CallProc(control, e, 7, 0);
+    ((char *)out)[259] = ((char *)out)[323] = 0;
     const char *name = (const char *)out, *entry = (const char *)out + 260;
     u32 context = out[(260 + 64) / 4];
     say("W16TEST: DDGET32BITDRIVERNAME ");
@@ -228,6 +231,7 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
     hex(context);
     say("\r\n");
     if ((u16)r && name[0]) {
+        write_log(h, "LoadLibrary for the HAL");
         HMODULE d = LoadLibraryA(name);
         if (!d) {                   /* DDRAW.DLL looks in the system folder too */
             char path[300];
@@ -242,6 +246,14 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
         }
         typedef u32 (WINAPI *init32)(u32);
         init32 fn = d ? (init32)GetProcAddress(d, entry) : 0;
+        DWORD error = fn ? 0 : GetLastError();
+        if (!fn) {
+            say(d ? "W16TEST: HAL GetProcAddress error " : "W16TEST: HAL LoadLibrary error ");
+            hex(error);
+            say("\r\n");
+        } else {
+            write_log(h, "DriverInit");
+        }
         say("W16TEST: DriverInit ");
         hex((u32)fn);
         if (fn) {
@@ -256,12 +268,14 @@ static void dd_escapes(HMODULE h, u16 m, u32 pd)
     for (int i = 1; i <= 3; i++)
         fns[i] = W16_GetProcAddress(dh, (const char *)(u32)i);
     cmd[0] = 12; cmd[1] = W16_MapLS(fns, sizeof fns);   /* DDNEWCALLBACKFNS */
+    write_log(h, "DDNEWCALLBACKFNS");
     r = W16_CallProc(control, e, 7, 0);
     say("W16TEST: DDNEWCALLBACKFNS ");
     hex(r);
     say("\r\n");
     out[0] = 0;
     cmd[0] = 10; cmd[1] = 0;                      /* DDCREATEDRIVEROBJECT */
+    write_log(h, "DDCREATEDRIVEROBJECT");
     r = W16_CallProc(control, e, 7, 0);
     say("W16TEST: DDCREATEDRIVEROBJECT ");
     hex(r);
@@ -595,7 +609,7 @@ void __stdcall start(void)
                     }
                 }
                 if ((u16)r && ddesc) {
-                    write_log(h, "DirectDraw escapes");
+                    write_log(h, "QUERYESCSUPPORT(DCICOMMAND)");
                     dd_escapes(h, m, pd);
                 }
             }

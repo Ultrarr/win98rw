@@ -1110,7 +1110,11 @@ After [fixing the PG_VM mappings](cleanroom/vxd-services.md#remapping-individual
 both Rage Pro profiles passed the two rectangle and border checks
 on the first attempt. Neither needed a CPU fill. Adding `/D` on both
 profiles still gave a general protection fault at 039F:0133h after
-the pixel checks, before QUERYESCSUPPORT(DCICOMMAND) returned.
+the pixel checks. With `/F`, W16TEST records each pending call and
+the previous results. QUERYESCSUPPORT(DCICOMMAND) returned FFh,
+DDVERSIONINFO returned zero, DDGET32BITDRIVERNAME supplied
+ATIR3D32.DLL and DriverInit returned 1. DDNEWCALLBACKFNS succeeded.
+The fault occurred during DDCREATEDRIVEROBJECT.
 
 For the GDI check copy `build/DISPCHK.EXE` to C:\ and boot a fresh
 copy of the installed disk with the same four SET lines above, then run

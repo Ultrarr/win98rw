@@ -801,3 +801,17 @@ pitch at 640×480×16. ChangeDisplaySettingsA returned DISP_CHANGE_FAILED
 and DISPCHK read both fills and the copy on the restored 8-bit driver
 primary.
 
+### Rage Pro DirectDraw object creation
+
+On PCI the Win16 loader assigned selector 039Fh to segment 1 of
+ATIR3D16.DLL. ThunkConnect16 ran and DllEntryPoint returned 1.
+The last Win16 API call in the trace was GetProcAddress for
+ModifyDDHALInfo, returning 039F:00C0h. W16TEST logged a pending
+DDCREATEDRIVEROBJECT when the client faulted at 039F:0133h.
+The same stage and address failed on AGP.
+
+On a separate PCI test copy with ATIR3D16.DLL renamed, DriverInit
+was unavailable. W16TEST continued probing and reached DDHAL_SetInfo
+with 42 modes, one heap and zero surface callback flags. This does
+not establish a working HAL. DDRAW.DLL requires DriverInit to succeed.
+
