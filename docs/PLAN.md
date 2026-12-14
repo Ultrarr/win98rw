@@ -558,16 +558,16 @@ Next display work on emulators, in order:
    now observes object creation on the active GDI screen on both buses.
    The separate /L probe still faults in ATIR3D16 without that screen.
    With explicit PnP and the [primary display arguments](cleanroom/win16-display.md#primary-display-enable-arguments)
-   used by Windows 98 SE, BASE now passes both Enable calls on
-   Rage Pro PCI. The earlier failure came from passing a device
-   name. The next read at E0FFFCE4h was inside the first InquireInfo.
-   [The direct PCI test](TESTING.md#ati-base-primary-display)
-   passed 16 bpp PATCOPY, SRCCOPY, pixel readback and DirectDraw
-   object creation. The active GDI case still stops during the call
+   used by Windows 98 SE, the [direct BASE test](TESTING.md#ati-base-primary-display)
+   now passes both Enable calls, PATCOPY, SRCCOPY, pixel readback
+   and DirectDraw object creation at 16 bpp on Rage Pro PCI and
+   AGP, LT Pro AGP and XL PCI. With [room for the 8 bpp PDEVICE](cleanroom/win16-display.md#changing-the-desktop-depth),
+   GDI passes 16 → 8 → 16 on Rage Pro PCI and AGP and the reverse
+   on PCI. The active GDI case still stops during the call
    to DriverInit in ATID32AE.DLL on PCI and AGP. Compare the results
    of ExtEscape 7302h and 7306h with Windows 98 SE on the active
-   screen. Check mode changes and surface creation once
-   DriverInit completes. Check LT Pro and XL separately.
+   screen. Check DirectDraw mode changes and surface creation once
+   DriverInit completes. Check active GDI on LT Pro and XL separately.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
    [register views](cleanroom/vdd.md#registers-behind-the-base-selectors),
    [Win16 selector limits](cleanroom/win16-display.md#win16-selectors-on-windows-98-se),
