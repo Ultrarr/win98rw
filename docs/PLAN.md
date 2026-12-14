@@ -567,14 +567,16 @@ Next display work on emulators, in order:
    during DriverInit in ATID32AE.DLL on PCI and AGP. The
    [2D control](TESTING.md#ati-base-2d-control) with ATI3DRAE.DLL
    set aside passes active W16TEST /D on both buses. On PCI at
-   16 bpp it passes HALTEST /V and /T. Investigate /M next. Both
-   depths reach VBE and fault before the ATI desktop returns.
-   Compare the callbacks during ReEnable with ATIR3.
-   Standalone
-   [ExtEscape controls](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll)
-   returned the same counts on Windows 98 SE. Check placement and
-   lifetime of the auxiliary DLL and the mapping requested through
-   VDD 83h with ECX = 4. Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
+   16 bpp it passes HALTEST /V and /T. The 2D copy fails /M from
+   both depths. [DISPCHK /D](TESTING.md#desktop-mode-and-readback-on-both-systems)
+   reproduces the [ReEnable failure](cleanroom/win16-display.md#reenable-after-driverinit)
+   without VBE. With the same test Windows 98 SE completed the
+   round trip on the full installation only.
+   Prioritize the [auxiliary DLL](cleanroom/win16-display.md#base-driverinit-and-the-auxiliary-dll)
+   on the full installation. Check placement, lifetime and the
+   mapping requested through VDD 83h with ECX = 4. Then repeat
+   DISPCHK /D, HALTEST /M and Jazz 2 with the full package.
+   Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control. Check active GDI on LT Pro and XL separately.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
    [register views](cleanroom/vdd.md#registers-behind-the-base-selectors),
@@ -591,7 +593,8 @@ Next display work on emulators, in order:
    With full BASE it reaches the same level with W98RW_DDHAL=0
    and faults after checking video modes with W98RW_DDHAL=1. With
    the 2D control and W98RW_DDHAL=1 it loads the level and accepts
-   input. Keep the full installation as a regression case.
+   input. A diagnostic build with the normal DirectX version resource
+   confirmed WaitForVerticalBlank in ATID32AE.DLL too.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

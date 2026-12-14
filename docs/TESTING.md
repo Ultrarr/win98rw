@@ -1090,6 +1090,19 @@ also hold a 40-byte header and 256 four-byte colours at 8 bpp.
 Require the initial, tested, active and restored depths for both
 runs with the Win16 driver still in control.
 
+Add `/D` to open DirectDraw before testing the desktop. The probe
+holds the object until after the GDI changes and readback, then
+releases it before reporting PASS. It requests no exclusive access
+and creates no DirectDraw surfaces. Without /D the executable has
+no dependency on DDRAW.DLL.
+
+On win98rw the probe logs whether the display driver's HAL is active
+at creation. If W98RW_DDHAL explicitly selects 0 or 1, check for
+that value in the log. A mismatch fails the test. The Windows 98
+runtime has no W98RW_DDHalCalls export, so there the log shows
+the result of DirectDrawCreate and the same GDI checks. The main
+QEMU test repeats the W16RECT case with /D and both HAL settings.
+
 The probe records the initial mode, tests 640×480×16 (640×480×8
 with `/8`) with CDS_TEST and
 requests it with ChangeDisplaySettingsA without updating the registry.
@@ -1442,6 +1455,23 @@ desktop. The client reported an access violation at 0000000Ch
 before the driver call returned. DISPCHK exercises a
 different GDI path. [Jazz 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
 can start at 8 bpp without that round trip.
+
+To isolate ReEnable from the intermediate VBE mode, boot the 2D
+copy at 640×480×8. Use the same display settings as above and run
+
+    C:\WINDOWS\W32RUN C:\DISPCHK.EXE /D
+
+Repeat with W98RW_DDHAL=0 on a fresh boot. With DDHAL enabled on
+Rage Pro PCI, the 2D control reached CDS_TEST and then faulted
+during the real mode change. With DDHAL disabled, DISPCHK passed
+the change, readback and restore with ATI2DRAE.DRV still driving
+the screen. ATIR3 passed with its HAL enabled. See the
+[DriverInit controls](cleanroom/win16-display.md#reenable-after-driverinit).
+
+On Windows 98 SE run `C:\DISPCHK.EXE /D` from the 8 bpp desktop
+with the complete package. Expect 8 → 16 → 8, matching readback
+and PASS. Removing the auxiliary DLL from the load path there
+also caused a [fault during the mode change](cleanroom/win16-display.md#changing-depth-with-directdraw-open-on-windows-98-se).
 
 #### Offscreen DirectDraw control
 

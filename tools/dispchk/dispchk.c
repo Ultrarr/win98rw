@@ -1,8 +1,12 @@
 /* DISPCHK.EXE - temporary desktop mode and GDI readback, Windows 98 and
  * win98rw. Log in C:\DISPCHK.LOG, or the emulator debug console with /T.
- * Request 640x480x16 by default, 640x480x8 with /8.
+ * Request 640x480x16 by default, 640x480x8 with /8. /D keeps a
+ * DirectDraw object open across the GDI mode changes.
  * SPDX-License-Identifier: GPL-2.0-or-later */
+#define COBJMACROS
+#define DIRECTDRAW_VERSION 0x0500
 #include <windows.h>
+#include <ddraw.h>
 #include <stddef.h>
 #include "../../w32/lib/w98disp.h"
 
@@ -128,13 +132,56 @@ static int check(int depth)
     return observe("restored", &original) && rc == DISP_CHANGE_SUCCESSFUL && ok && readback();
 }
 
+/* Load DirectDraw only for /D so the ordinary test still isolates GDI.
+ * No exclusive mode or DirectDraw surface is needed for this check. */
+static int check_with_ddraw(int depth)
+{
+    HMODULE dll = LoadLibraryA("DDRAW.DLL");
+    HRESULT (WINAPI *create)(GUID *, LPDIRECTDRAW *, IUnknown *) =
+        dll ? (void *)GetProcAddress(dll, "DirectDrawCreate") : NULL;
+    if (!create) {
+        note("DISPCHK: DirectDrawCreate unavailable");
+        if (dll)
+            FreeLibrary(dll);
+        return 0;
+    }
+    LPDIRECTDRAW dd = NULL;
+    note("DISPCHK: calling DirectDrawCreate");
+    HRESULT hr = create(NULL, &dd, NULL);
+    wsprintfA(line, "DISPCHK: DirectDrawCreate %08lx", (DWORD)hr);
+    note(line);
+    int ok = hr == DD_OK && dd;
+    if (ok) {
+        DWORD (WINAPI *calls)(void) = (void *)GetProcAddress(dll, "W98RW_DDHalCalls");
+        if (calls) {
+            int active = calls() != (DWORD)-1;
+            wsprintfA(line, "DISPCHK: display HAL %d", active);
+            note(line);
+            char v[8];
+            if (GetEnvironmentVariableA("W98RW_DDHAL", v, sizeof v) == 1 &&
+                ((v[0] == '1' && !active) || (v[0] == '0' && active))) {
+                note("DISPCHK: unexpected display HAL state");
+                ok = 0;
+            }
+        }
+        if (ok)
+            ok = check(depth);
+        IDirectDraw_Release(dd);
+        note("DISPCHK: DirectDraw released");
+    }
+    FreeLibrary(dll);
+    return ok;
+}
+
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    int n = lstrlenA(cmd), depth = 16, debug = 0;
+    int n = lstrlenA(cmd), depth = 16, debug = 0, hold_dd = 0;
     while (n >= 3 && cmd[n - 3] == ' ' && cmd[n - 2] == '/') {
         if (cmd[n - 1] == 'T' || cmd[n - 1] == 't')
             debug = 1;
+        else if (cmd[n - 1] == 'D' || cmd[n - 1] == 'd')
+            hold_dd = 1;
         else if (cmd[n - 1] == '8')
             depth = 8;
         else
@@ -152,7 +199,7 @@ void __stdcall start(void)
         note(line);
         Sleep(2500);            /* let the shell finish Startup */
     }
-    int ok = check(depth);
+    int ok = hold_dd ? check_with_ddraw(depth) : check(depth);
     note(ok ? "DISPCHK: PASS" : "DISPCHK: FAIL");
     if (log_file)
         CloseHandle(log_file);
