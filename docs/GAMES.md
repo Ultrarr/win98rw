@@ -27,7 +27,7 @@ setup program where it has one.
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, the game | #197 | |
 | Worms Armageddon 3.6 | menus, a quick match | #197, #206 | |
-| Jazz Jackrabbit 2 | the game | nothing | |
+| Jazz Jackrabbit 2 | the game in QEMU, [menus on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) | keep activation after the splash closes on 86Box | real-mode exit 127 on the PCI profile after selecting the game mode |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
 | Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, the map, level 1 | #211 | the setup makes no program group |
@@ -41,6 +41,29 @@ setup program where it has one.
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer | #225 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base | nothing | battles were not tried |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232 | the race runs in a 320x240 window; the "bail out" question is not shown |
+
+### Jazz Jackrabbit 2 on Rage Pro PCI
+
+Two copies of the Soltek 56A5 profile in 86Box build 11669 used a
+Mobile Pentium MMX 266, 64 MiB RAM, the Windows 98 SE ATIR3 driver,
+640×480×8 and no sound card. The game files, controller and ATIR3
+files matched by SHA-256. On win98rw the desktop used the Win16
+driver with W98RW_W16PTR=16, W98RW_DDHAL=1 and W98RW_DDRAW_WC=0.
+
+A startup program launched Jazz2.exe. On win98rw the DDWndClass
+window was visible but the taskbar had the foreground in all 16
+checks. A USER32 trace showed that closing DDSplashClass activated
+the taskbar. The foreground lock then refused both attempts to
+activate the game's main window. DestroyWindow still tries a visible
+owner first. Otherwise it skips tool windows when picking a replacement,
+as hiding the window already did. The foreground lock itself is unchanged.
+
+The controller sampled the screen and sent keys only while the game
+had the foreground. With the fix, Escape skipped the intro and Enter
+reached the main menu and the Single Player / Party Mode screen.
+On two fresh copies the next Enter was followed by a DPMI client
+exit from real mode with code 127. Windows 98 SE reached Dungeon
+Dilemma on the same route. The cause of the exit is still open.
 
 ## DOS programs
 
