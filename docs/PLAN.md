@@ -599,11 +599,15 @@ Next display work on emulators, in order:
    now agree on all 30 limit cases. Page checksums match through
    C7FFFh. The pages that differ at C8000h–CFFFFh and B0000h–BFFFFh
    showed no access during the isolated call. [IDC_EnableCRTController](cleanroom/win16-display.md#the-base-controller-call)
-   returns zero with the caller's block unchanged. The helper reaches
-   the MMIO window before the first registry query returns. Compare
-   the register reads and writes during initialization on both guests,
-   including the I/O ports, before drawing conclusions from the state
-   of the running desktop. The [Win16 lock counts](cleanroom/win16-display.md#global-lock-counts-on-windows-98-se)
+   returns zero with the caller's block unchanged. On PCI all
+   [84 port and MMIO transactions](cleanroom/win16-display.md#base-register-traffic-during-inquireinfo)
+   from loading the driver and calling InquireInfo also appear in
+   order on Windows 98 SE. Separate runs matching IDCMonitorInfo
+   and the [dynamic registry replies](cleanroom/configmg.md#reading-dynamic-device-values)
+   still returned zero. Next isolate the Windows
+   InquireInfo call from the rest of startup to establish whether
+   the next read at E0FFFCE4h belongs to this call or a later stage.
+   The [Win16 lock counts](cleanroom/win16-display.md#global-lock-counts-on-windows-98-se)
    for the two ATI allocation flags already matched Windows.
    [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    now keeps the foreground after the splash (#328) and loads Dungeon

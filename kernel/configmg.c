@@ -974,9 +974,11 @@ static void dyn_key(struct devnode *d)
     hex_to(key + slen(key), (u32)d, 8);
     struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
     if (dk) {
+        const u32 status = 0x0000600Au;
         reg_set_str(dk, "HardWareKey", d->id);
-        reg_set_dword(dk, "Problem", d->problem);
-        reg_set_dword(dk, "Status", 0x0000600Au); /* DN_DRIVER_LOADED|DN_STARTED|DN_HAS_PROBLEM clear */
+        /* Config Manager exposes both four-byte fields as REG_BINARY. */
+        reg_set(dk, "Problem", REG_BINARY, &d->problem, sizeof d->problem);
+        reg_set(dk, "Status", REG_BINARY, &status, sizeof status);
     }
 }
 
@@ -1112,14 +1114,7 @@ static void disk_nodes(void)
             if (i == 0)
                 reg_set_str(ek, "CurrentDriveLetterAssignment", "C");
         }
-        char key[48] = "Config Manager\\Enum\\";
-        hex_to(key + slen(key), (u32)d, 8);
-        struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
-        if (dk) {
-            reg_set_str(dk, "HardWareKey", id);
-            reg_set_dword(dk, "Problem", d->problem);
-            reg_set_dword(dk, "Status", 0x0000600Au);
-        }
+        dyn_key(d);
     }
 }
 
@@ -1199,14 +1194,7 @@ u32 configmg_ide_node(u32 ch)
         if (!reg_str(sk, "PortDriver"))
             reg_set_str(sk, "PortDriver", "ESDI_506.PDR");
     }
-    char key[48] = "Config Manager\\Enum\\";
-    hex_to(key + slen(key), (u32)d, 8);
-    struct rkey *dk = reg_open(reg_predef(HKEY_DYN_DATA), key, 1);
-    if (dk) {
-        reg_set_str(dk, "HardWareKey", id);
-        reg_set_dword(dk, "Problem", d->problem);
-        reg_set_dword(dk, "Status", 0x0000600Au);
-    }
+    dyn_key(d);
     kprintf("configmg: %s: I/O %x, %x, IRQ %u\n", id, ch ? 0x170 : 0x1F0, ch ? 0x376 : 0x3F6, ch ? 15 : 14);
     return (u32)d;
 }

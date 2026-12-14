@@ -104,6 +104,29 @@ position. Our choice: when `HKLM\Enum\<full id>` has no `Driver`, the
 values of the first subkey of `HKLM\Enum\PCI\VEN_v&DEV_d` that has one
 are copied there at boot.
 
+### Reading dynamic device values
+
+On Windows 98 SE with BASE on Rage Pro PCI, Win16 KERNEL.225 and
+Win32 RegQueryValueExA gave the same results on the display node.
+The device ID occupied 67 bytes including the terminating zero.
+Problem was zero. Status reflected the running system.
+
+| Key | Value | Type | Bytes | Length returned for a one-byte buffer |
+|---|---|---|---:|---:|
+| Dynamic device | HardWareKey | REG_SZ | 67 | 1 |
+| Dynamic device | Problem | REG_BINARY | 4 | 1 |
+| Dynamic device | Status | REG_BINARY | 4 | 1 |
+| Stored PCI instance | Driver | REG_SZ | 13 | 13 |
+
+With a data pointer and too little space, both APIs returned
+ERROR_MORE_DATA (234), wrote the type and left the data untouched.
+The dynamic device values kept the supplied length, including zero.
+The stored Driver string reported the required length. A null data
+pointer succeeded and reported the required length in both cases.
+Both strings fit exactly when the buffer included the trailing zero.
+These observations cover children of `HKEY_DYN_DATA\Config Manager\Enum`
+and the stored PCI instance. Other dynamic providers were not tested.
+
 ## 2. The protected mode API (INT 2Fh AX=1684h, BX=33h)
 
 A 16-bit display driver asks for CONFIGMG's protected mode entry point

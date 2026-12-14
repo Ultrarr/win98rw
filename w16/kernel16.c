@@ -594,8 +594,13 @@ static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, da
 {
     static BYTE data[4096];
     u32 *pcb = (u32 *)P(f, 0);
+    BYTE *out = (BYTE *)P(f, 4);
     DWORD cb = sizeof data, type = 0;
-    LONG r = RegQueryValueExA((HKEY)D(f, 20), reg_name(D(f, 16)), 0, &type, data, &cb);
+    /* Pass the caller's capacity through the staging buffer. Dynamic
+     * device keys and stored values differ on short reads. */
+    if (out && pcb && *pcb < cb)
+        cb = *pcb;
+    LONG r = RegQueryValueExA((HKEY)D(f, 20), reg_name(D(f, 16)), 0, &type, out ? data : NULL, &cb);
     /* Win16 distinguishes an absent value from a failed key open.
      * Clear the type but leave the caller's length and data alone. */
     if (r == ERROR_FILE_NOT_FOUND) {
@@ -603,11 +608,11 @@ static u32 RegQueryValueEx16(struct w16frame *f)  /* (hkey, name, res, ptype, da
             *(u32 *)P(f, 8) = REG_NONE;
         r = ERROR_CANTREAD;
     }
-    if (!r && P(f, 4)) {
+    if (!r && out) {
         if (!pcb || cb > *pcb)
             r = 234;                /* ERROR_MORE_DATA */
         else
-            memcpy(P(f, 4), data, cb);
+            memcpy(out, data, cb);
     }
     if (w16_trace)
         w16_log("RegQueryValueEx(%x, %s) -> %d", D(f, 20), P(f, 16) ? P(f, 16) : "", (int)r);
