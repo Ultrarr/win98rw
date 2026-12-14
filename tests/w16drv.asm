@@ -230,10 +230,18 @@ fix_ver2 equ $ - 4
 fix_galloc equ $ - 4
         or      ax, ax
         jz      .bad
+        test    al, 1                   ; even handle, selector one higher
+        jnz     .bad
         mov     [gsel], ax
         push    ax                      ; GlobalLock
         call    0:0FFFFh
 fix_glock equ $ - 4
+        or      ax, ax
+        jnz     .bad
+        mov     cx, [gsel]
+        inc     cx
+        cmp     dx, cx
+        jne     .bad
         mov     es, dx
         mov     bx, ax
         cmp     word [es:bx + 98], 0
@@ -242,8 +250,16 @@ fix_glock equ $ - 4
         push    word [gsel]             ; GlobalSize
         call    0:0FFFFh
 fix_gsize equ $ - 4
-        cmp     ax, 100
-        jb      .bad
+        cmp     ax, 128                 ; 32-byte units
+        jne     .bad
+        push    es
+        call    0:0FFFFh                ; GlobalHandle(selector)
+fix_ghandle equ $ - 4
+        cmp     ax, [gsel]
+        jne     .bad
+        inc     ax
+        cmp     dx, ax
+        jne     .bad
         call    0:0FFFFh                ; GetWinFlags, imported by name
 fix_wf  equ $ - 4
         test    al, 1                   ; WF_PMODE
@@ -251,6 +267,72 @@ fix_wf  equ $ - 4
         mov     es, [gsel]
         cmp     word [es:98], 5678h
         jne     .bad
+        push    ds
+        pop     es
+        push    word [gsel]
+        push    dword 65537
+        push    word 2042h
+        call    0:0FFFFh                ; GlobalReAlloc across a tile
+fix_gresize equ $ - 4
+        test    ax, ax
+        jz      .bad
+        mov     [gsel], ax
+        push    ax
+        call    0:fix_gsize
+fix_ghuge equ $ - 4
+        cmp     dx, 1
+        jne     .bad
+        cmp     ax, 32
+        jne     .bad
+        push    word [gsel]
+        call    0:fix_glock
+fix_glock2 equ $ - 4
+        mov     es, dx
+        cmp     word [es:98], 5678h
+        jne     .bad
+        push    ds
+        pop     es
+        push    word [gsel]
+        push    dword 36
+        push    word 2042h
+        call    0:fix_gresize           ; shrink to one tile, keep the handle
+fix_gshrink equ $ - 4
+        cmp     ax, [gsel]
+        jne     .bad
+        push    ax
+        call    0:fix_ghuge
+fix_gsmall equ $ - 4
+        cmp     ax, 64
+        jne     .bad
+        or      dx, dx
+        jnz     .bad
+        push    word [gsel]
+        call    0:0FFFFh                ; GlobalFree
+fix_gfree equ $ - 4
+        test    ax, ax
+        jnz     .bad
+        push    word 2
+        push    dword 0                 ; a discarded block still has a handle
+        call    0:fix_galloc
+fix_gempty equ $ - 4
+        test    ax, ax
+        jz      .bad
+        mov     [gsel], ax
+        push    ax
+        call    0:fix_glock2
+fix_glock3 equ $ - 4
+        or      ax, dx
+        jnz     .bad
+        push    word [gsel]
+        call    0:0FFFFh                ; GlobalFlags
+fix_gflags equ $ - 4
+        cmp     ax, 4000h
+        jne     .bad
+        push    word [gsel]
+        call    0:fix_gfree
+fix_gfree2 equ $ - 4
+        test    ax, ax
+        jnz     .bad
         mov     si, sp
         push    word 55                 ; USER.602 SetCheckCursorTimer
         call    0:0FFFFh
@@ -480,11 +562,19 @@ code_end:
         db      3, 1
         dw      fix_cursor, 2, 602
         db      3, 1
-        dw      fix_galloc, 1, 15
+        dw      fix_gempty, 1, 15
         db      3, 1
-        dw      fix_glock, 1, 18
+        dw      fix_glock3, 1, 18
         db      3, 1
-        dw      fix_gsize, 1, 20
+        dw      fix_gsmall, 1, 20
+        db      3, 1
+        dw      fix_ghandle, 1, 21
+        db      3, 1
+        dw      fix_gshrink, 1, 16
+        db      3, 1
+        dw      fix_gfree2, 1, 17
+        db      3, 1
+        dw      fix_gflags, 1, 22
         db      3, 2                    ; far pointer, import by name
         dw      fix_wf, 1, winflags_name - impnames
         db      5, 1                    ; offset, import by ordinal

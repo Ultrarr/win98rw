@@ -554,7 +554,11 @@ Next display work on emulators, in order:
    [initial GDIINFO](cleanroom/win16-display.md#initial-gdiinfo) fixes.
    Working ATIR3 also writes FFh before DIB_Enable. On all four BASE
    profiles the trace reaches the lookup of IDC_EnableCRTController.
-   Trace the subsequent initialization and missing transition to mode setup.
+   On PCI the isolated InquireInfo trace ends at FreeLibrary after
+   the DAL queries. The [Win16 global allocation checks](cleanroom/win16-display.md#global-memory-handles-on-windows-98-se)
+   now match Windows 98 SE. Compare the display configuration used
+   by the helper before it returns. The later VDD 83h call with
+   ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

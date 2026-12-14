@@ -170,7 +170,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 4 | LocalInit | 6 | (segment, start, end): the local heap of that segment (0: the caller's DS) from start to end; start 0 puts it after the segment's data with end as its size. Returns 1 |
 | 5, 6, 7 | LocalAlloc, LocalReAlloc, LocalFree | 4, 6, 2 | in the caller's DS. Without a LocalInit the heap is the NE header's heap size after the automatic data segment's data. Our choice: the block list is kept outside the segment and nothing moves, so a handle (moveable or not) is the block's near address; LocalReAlloc grows in place when the next block allows, else moves a moveable block. `LMEM_ZEROINIT` 40h, `LMEM_MOVEABLE` 2 |
 | 8, 9, 10 | LocalLock, LocalUnlock, LocalSize | 2 | the handle itself; 0; the block's size (rounded to 4) |
-| 22 | GlobalFlags | 2 | 0 (fixed, not discarded, not locked) |
+| 22 | GlobalFlags | 2 | 4000h for a discarded block, zero for the ordinary allocations tested |
 | 59 | WriteProfileString | 12 | (section, key, string) into WIN.INI |
 | 74 | OpenFile | 10 | (name, OFSTRUCT, style): KERNEL32's OpenFile, whose OFSTRUCT is the same 136 bytes; FFFFh on failure; 1 for OF_EXIST, OF_PARSE, OF_DELETE |
 | 82, 83, 84, 86 | _lread, _lcreat, _llseek, _lwrite | 8, 6, 8, 8 | (file, buffer, count), (path, attributes), (file, offset, origin), (file, buffer, count); FFFFh / FFFFFFFFh on failure |
@@ -183,11 +183,11 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 353 | lstrcpyn | 10 | (dest, src, n): at most n - 1 characters and a zero; returns dest |
 | 357, 358, 359 | MapSL, MapLS, UnMapLS | 4 | 16:16 -> flat; flat -> a new 64 KiB data selector (offset 0); frees it |
 | 518 | _CallProcEx32W | variable | (nParams, convert, proc, p1, ..., pn), C convention (the caller pops): bit i of convert marks parameter i + 1 as a 16:16 pointer to translate; the top bit of nParams (CPEX_DEST_CDECL) changes nothing here |
-| 15 | GlobalAlloc | 6 | (flags, size) -> handle; our handle is a data selector over the block; 40h = zero it |
-| 16 | GlobalReAlloc | 8 | (handle, size, flags) -> same handle, contents kept |
+| 15 | GlobalAlloc | 6 | (flags, size) -> even handle, 40h requests zero initialization |
+| 16 | GlobalReAlloc | 8 | (handle, size, flags) -> handle, contents kept up to the smaller size. May change handle on growth |
 | 17 | GlobalFree | 2 | 0 on success |
-| 18 | GlobalLock | 2 | DX:AX = handle:0 |
-| 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | size = limit + 1 |
+| 18 | GlobalLock | 2 | DX:AX = (handle + 1):0 for an allocated block, zero for a discarded block |
+| 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | Unlock returned zero. Size in bytes rounded up to 32. GlobalHandle(selector) returned DX:AX = selector:handle |
 | 47* | GetModuleHandle | 4 | name (or 0:handle) -> module handle |
 | 48 | GetModuleUsage | 2 | the module's reference count |
 | 49 | GetModuleFileName | 8 | (handle, buffer, size) |
@@ -233,6 +233,29 @@ bit of the source selector.
 Still missing and to add when a driver asks: `C16ThkSL01` (631, the 16-bit
 side of 16 -> 32 flat thunks), `Get/SetSelectorBase` on selectors of
 other processes.
+
+### Global memory handles on Windows 98 SE
+
+On 86Box Rage Pro PCI with the BASE driver, three standalone NE
+programs called KERNEL by ordinal. The first used the flags and sizes
+seen in the display driver's Win16 calls. The second varied the flags
+and tested allocation boundaries. The third resized blocks. The same
+programs ran under W16RUN. We compared all 28 rows using the relation
+between handle and selector, since selector numbers vary by process.
+
+- The selector from GlobalLock was one greater than the handle with
+  flags 0, 2, 40h, 42h, 2000h, 2002h, 2042h and 2070h. For example,
+  with 2042h and 36 bytes Windows returned handle 257Eh, selector
+  257Fh and size 64. With 2000h and 65,537 bytes it reported 65,568.
+- A zero-byte allocation with flags 2 or 2000h returned a handle.
+  GlobalLock and GlobalSize returned zero and GlobalFlags gave 4000h.
+  Resizing an empty block to 36 bytes kept its handle. Resizing a
+  36-byte block to zero with flags 0 or 2 returned zero and left the
+  original block accessible at the old size.
+- Growth from 32 to 65,537 bytes changed the handle. Shrinking from
+  65,537 to 32 bytes kept it. W16HOST uses a new run of selectors
+  when growth needs additional 64 KiB tiles. It releases the tail
+  when shrinking. The host keeps its existing non-moving heap model.
 
 ## 5. DIBENG
 
@@ -942,4 +965,15 @@ DIB_Enable call. Even a separate 800×600×16 request produced a
 the driver read. The trace reaches ATI2I9AE.DLL and looks up
 IDC_EnableCRTController, then writes the error again. InquireInfo
 leaves the PDEVICE size at the DIB engine's 30h and returns zero.
+
+On Rage Pro PCI, W16TEST /L /I separates InquireInfo from the forced
+EnableDevice call in /L /E. After resolving IDC_EnableCRTController
+the driver and helper made twelve GlobalAlloc and twelve GlobalLock
+calls. All returned nonzero. The last traced calls were GlobalUnlock,
+GlobalFree and FreeLibrary after the DAL option queries. The active
+GDI path ended at the same FreeLibrary. VDD 83h with ECX = 18h and
+the second error write appeared only with the forced EnableDevice
+call. Correcting [global handles](#global-memory-handles-on-windows-98-se)
+matched the Windows allocation probes but left InquireInfo at zero.
+ATIR3 still passed the active GDI driver object check on PCI and AGP.
 
