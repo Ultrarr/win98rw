@@ -1376,7 +1376,9 @@ a PCI display, an unaligned read spanning the class code and a
 rejected read crossing the 256-byte boundary. The video test disks
 install VDDTEST.INF. The Cirrus boot checks that display notification
 is off by default. The ATI boot selects TESTVXD.VXD by name and checks
-the load type and devnode against DISPLAYINFO.
+the load type and devnode against DISPLAYINFO. Before accepting
+the node, TESTVXD also checks that the earlier VDD service 14h reply
+already contained the `w16disp.drv` name installed by VDDTEST.INF.
 
 ### S3 Trio64V2/DX on 86Box
 

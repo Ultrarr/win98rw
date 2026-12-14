@@ -556,8 +556,10 @@ Next display work on emulators, in order:
    profiles the trace reaches the lookup of IDC_EnableCRTController.
    On PCI the isolated InquireInfo trace ends at FreeLibrary after
    the DAL queries. The [Win16 global allocation checks](cleanroom/win16-display.md#global-memory-handles-on-windows-98-se)
-   now match Windows 98 SE. Compare the display configuration used
-   by the helper before it returns. The later VDD 83h call with
+   now match Windows 98 SE. VDD now reports the installed .DRV name.
+   Matching the remaining 85h monitor fields on a PCI test build
+   still left InquireInfo at zero. Check which calls reach the
+   video BIOS during this phase. The later VDD 83h call with
    ECX = 18h only appears when the test forces EnableDevice.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.

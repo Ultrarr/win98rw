@@ -628,6 +628,10 @@ pci_tests:
         jne     .bad
         cmp     word [display_info + 74], -1
         jne     .bad
+        cmp     byte [display_info + 8], 0
+        je      .bad
+        cmp     byte [display_info + 23], 0
+        jne     .bad
         cmp     dword [display_info + 4], 0
         je      .ok
         mov     dword [pci_data + 4], -1
@@ -937,6 +941,14 @@ new_devnode:
         or      byte [pnp_bits], 2
         jmp     .ok
 .display:
+        ; VDDTEST.INF installs DEFAULT\drv for this node. Check that
+        ; even the reply from before PNP_NEW_DEVNODE named the .DRV.
+        cmp     dword [display_info + 8], 'w16d'
+        jne     .no
+        cmp     dword [display_info + 12], 'isp.'
+        jne     .no
+        cmp     dword [display_info + 16], 'drv'
+        jne     .no
         mov     esi, msg_display
         VMMCall Out_Debug_String
 .ok:    mov     eax, CR_SUCCESS

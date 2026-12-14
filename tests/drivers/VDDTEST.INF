@@ -18,3 +18,4 @@ AddReg=Display.AddReg
 [Display.AddReg]
 HKR,,DevLoader,,*vdd
 HKR,DEFAULT,minivdd,,testvxd.vxd
+HKR,DEFAULT,drv,,w16disp.drv

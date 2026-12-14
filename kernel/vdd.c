@@ -147,8 +147,7 @@ static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
     memset(&d, 0, sizeof d);
     d.hdr_size = hdr_size;
     d.info_flags = DI_MONITOR_NOT_VALID;
-    d.devnode = configmg_display_node();
-    memcpy(d.driver, "DISPLAY", 8);
+    d.devnode = configmg_display_node(d.driver, sizeof d.driver);
     int width = 640, height = 480, depth = 8;
     const char *mode = vmm_getenv("W98RW_VIDEO");
     if (mode)

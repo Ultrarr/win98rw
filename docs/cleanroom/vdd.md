@@ -205,8 +205,23 @@ With ECX=74, EBX values 0, 2, 3, 10, FFFFh, 10001h and FFFFFFFFh
 also returned FFFFFFFFh without touching the buffer. The successful
 reply included the installed driver name and monitor data. Bytes
 50 to 65 were zero. DWORDs at offsets 66 and 70 were 640 and 480.
-We use the mode dimensions for the desktop, keep the generic DISPLAY
-name and mark monitor data invalid.
+At 640×480×8 on the same PCI card, the 16 bytes at offset 8 held
+`atir3.drv` with the Windows 98 SE package and `ati2drae.drv` with
+BASE, zero padded in both cases. Each matched `DEFAULT\drv` under
+the adapter's display class key. Both win98rw entry points now read
+that value for the enabled display node, even before mini-VDD PnP.
+Missing, empty or oversized names and disabled or absent adapters
+retain `DISPLAY`. We use the mode dimensions for the desktop and
+still mark monitor data invalid.
+
+On the BASE installation the monitor limits were 30–115 kHz and
+45–125 Hz, with refresh bounds 59–125 Hz and positive sync polarities.
+For a separate experiment on win98rw we registered a monitor node
+using the same monitor settings and supplied the observed fields.
+The Win16 probe then matched the Windows 98 SE 74-byte reply except
+for the two system-specific devnode handles. The driver read the
+monitor's Driver value, but InquireInfo still returned zero after
+the DAL queries. This only tests the contents of the 85h reply.
 
 On the same Windows 98 SE system a test VxD called service 14h with
 the system VM handle in EBX, EDX=0 and separate 96-byte buffers filled
