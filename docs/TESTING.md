@@ -1326,8 +1326,44 @@ including the mapping mode extents, both DPI fields and the end of
 the 110-byte result. With the earlier W16HOST the first untouched
 word was at offset zero. A minidriver that fails after calling
 DIB_Enable can now leave 640×480×24 in the buffer. Always check
-the return in AX before interpreting those fields. For instance,
-BASE still returns zero on PCI with explicit display PnP.
+the return in AX before interpreting those fields.
+
+#### ATI BASE primary display
+
+Use a fresh copy of the Rage Pro PCI disk with the BASE package
+installed. The direct probe calls Enable twice with the
+[primary display arguments](cleanroom/win16-display.md#primary-display-enable-arguments)
+seen on Windows 98 SE.
+
+    SET W98RW_PCSPK=0
+    SET W98RW_VIDEO=640x480x16
+    SET W98RW_DDHAL=1
+    SET W98RW_W16TRACE=1
+    SET W98RW_LINKS=1
+    SET W98RW_W16PTR=16
+    SET W98RW_VDD_PNP=ATI2VXAE.VXD
+    SET W98RW_DDRAW_WC=0
+    C:\WINDOWS\W98RW /T C:\WINDOWS\SYSTEM\ATI2VXAE.VXD
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\S3E.LOG /L C:\WINDOWS\SYSTEM\ATI2DRAE.DRV /E /P /D
+
+On 86Box 11669 the first Enable returned 6Eh, 640×480×16 and a
+58h-byte PDEVICE. The second returned 1, type 5250h and pitch 1280.
+Both rectangles read back F800h with zero wrong pixels inside and
+zero red pixels outside. DDGET32BITDRIVERNAME named ATID32AE.DLL.
+DriverInit returned zero. DDCREATEDRIVEROBJECT returned 1 and
+DDHALINFO reported primary F0000000h, 640×480, pitch 1280.
+
+On another fresh disk set W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATI2DRAE.DRV
+before starting W98RW and replace the entire /L tail with /D.
+This checks the active GDI screen. Verify the final GDI driver
+object result separately. The direct probe does not cover callbacks
+through the active screen during DriverInit.
+
+The QEMU test drivers W16DISP.DRV and W16RECT.DRV reject a non-null
+device type, output file or mode pointer in either Enable call.
+With the former GDI32 both W16TEST /D checks failed and DISPCHK
+reported a fallback. The updated GDI32 passed both checks and the
+8 → 16 → 8 bpp test.
 
 #### Offscreen DirectDraw control
 

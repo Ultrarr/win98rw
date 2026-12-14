@@ -652,11 +652,11 @@ void __stdcall start(void)
         hex(m);
         say("\r\n");
         if (m && enable) {
-            /* Enable(lpDevice, InquireInfo, "DISPLAY", 0, 0): GDIINFO */
+            /* Match GDI's primary display call, including all three NULLs. */
             mapls_fn W16_MapLS = (mapls_fn)GetProcAddress(h, "W16_MapLS");
             static unsigned char info[256];
-            u32 pi = W16_MapLS(info, sizeof info), pt = W16_MapLS("DISPLAY", 8);
-            u16 a[9] = { (u16)(pi >> 16), (u16)pi, 1, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
+            u32 pi = W16_MapLS(info, sizeof info);
+            u16 a[9] = { (u16)(pi >> 16), (u16)pi, 1 };
             write_log(h, "Enable(InquireInfo)");
             u32 r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), a, 9, 0);
             const short *gi = (const short *)info;
@@ -677,7 +677,7 @@ void __stdcall start(void)
             static unsigned char pdev[8192];
             if (enable != 2 && (u16)gi[13] && (u16)gi[13] <= sizeof pdev) {
                 u32 pd = W16_MapLS(pdev, sizeof pdev);
-                u16 b[9] = { (u16)(pd >> 16), (u16)pd, 0, (u16)(pt >> 16), (u16)pt, 0, 0, 0, 0 };
+                u16 b[9] = { (u16)(pd >> 16), (u16)pd, 0 };
                 write_log(h, "Enable(EnableDevice)");
                 r = W16_CallProc(W16_GetProcAddress(m, (const char *)5), b, 9, 0);
                 const u16 *de = (const u16 *)pdev;

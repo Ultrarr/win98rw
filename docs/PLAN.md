@@ -529,9 +529,8 @@ Next display work on emulators, in order:
    while testing ATI. Keep the existing calling convention.
 2. [Windows 98 SE and BASE](TESTING.md#ati-rage-pro-on-86box) install on
    Rage Pro AGP and PCI. With explicit display PnP, BASE returns valid
-   selectors on both cards, Rage XL and LT Pro. Trace why InquireInfo
-   and EnableDevice still return zero. With the opt-in Win16 import
-   setting and DDRAW WC disabled, ATIR3 passes the 16 bpp GDI check on
+   selectors on both cards, Rage XL and LT Pro. With W98RW_W16PTR=16
+   and DDRAW WC disabled, ATIR3 passes the 16 bpp GDI check on
    PCI and AGP. [Software NFS II SE on PCI](BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
    returns to the driver's 8-bit primary. [Long gaps after Unlock](BENCH.md#time-from-unlock-to-the-next-lock)
    account for nearly all the difference in time until the next Lock.
@@ -558,64 +557,30 @@ Next display work on emulators, in order:
    [W16TEST /D](cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
    now observes object creation on the active GDI screen on both buses.
    The separate /L probe still faults in ATIR3D16 without that screen.
-   BASE can now reopen the display class
-   key on PCI. Returning [DISPLAYINFO](cleanroom/vdd.md#displayinfo-on-windows-98-se)
-   through EAX for VDD service 14h brought Reference Clock and Hardware
-   Table Length into line with Windows 98 SE. Both Enable calls still
-   return zero after the Win16 VDD and
-   [initial GDIINFO](cleanroom/win16-display.md#initial-gdiinfo) fixes.
-   Working ATIR3 also writes FFh before DIB_Enable. On all four BASE
-   profiles the trace reaches the lookup of IDC_EnableCRTController.
-   On PCI the isolated InquireInfo trace ends at FreeLibrary after
-   the DAL queries. The [Win16 global allocation checks](cleanroom/win16-display.md#global-memory-handles-on-windows-98-se)
-   now match Windows 98 SE. VDD now reports the installed .DRV name.
-   Matching the remaining 85h monitor fields on a PCI test build
-   still left InquireInfo at zero. [BIOS queries](cleanroom/win16-display.md#bios-queries-during-base-inquireinfo)
-   A006h and A012h matched Windows 98 SE on PCI. Matching the
-   segment handles used by the Win16 helper did not restore startup.
-   [Missing DAL options](cleanroom/win16-display.md#missing-win16-registry-entries)
-   now return 1012 and clear the type as on Windows 98 SE. The
-   [PCI memory windows](cleanroom/configmg.md#pci-memory-windows-on-rage-pro)
-   now reach CMCONFIG with the correct bases and lengths. BASE
-   InquireInfo still returns zero. The mini-VDD queried the allocated
-   configuration twice during PnP. Returning the [Windows 98 SE
-   CMCONFIG entries](cleanroom/configmg.md#display-allocation-through-the-vxd-service)
-   in both calls on a test build, including attributes and ordering,
-   did not change the result. The [first BASE registration query](cleanroom/vdd.md#first-base-registration-query)
-   and [CONFIGMG device strings](cleanroom/configmg.md#device-ids-and-registry-key-lengths)
-   now agree with Windows 98 SE on PCI. BASE still returns zero from
-   InquireInfo. The [five mini-VDD registration replies](cleanroom/vdd.md#remaining-base-registration-queries)
-   match in carry, segment type and limit. Matching the
-   [NE segment allocation](cleanroom/win16-display.md#ne-segment-allocation)
-   did not restore startup. The four per-device `Display\Settings`
-   keys were absent on both systems and the active hardware profile
-   reported 640x480x8 on both. [All six register views](cleanroom/vdd.md#registers-behind-the-base-selectors)
-   returned matching chip and memory information. Selecting VBE 101h
-   before InquireInfo or reusing device mappings still left it at
-   zero. Reads through the PCI I/O block and the memory apertures
-   agree in the Win16 probe on each guest. [Repeating registration](cleanroom/vdd.md#repeating-base-registration)
-   after a client exit now works on PCI. Keep this separate from the
-   first InquireInfo failure. The [Win16 selector probes](cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
-   now agree on all 30 limit cases. Page checksums match through
-   C7FFFh. The pages that differ at C8000h–CFFFFh and B0000h–BFFFFh
-   showed no access during the isolated call. [IDC_EnableCRTController](cleanroom/win16-display.md#the-base-controller-call)
-   returns zero with the caller's block unchanged. On PCI all
-   [84 port and MMIO transactions](cleanroom/win16-display.md#base-register-traffic-during-inquireinfo)
-   from loading the driver and calling InquireInfo also appear in
-   order on Windows 98 SE. Separate runs matching IDCMonitorInfo
-   and the [dynamic registry replies](cleanroom/configmg.md#reading-dynamic-device-values)
-   still returned zero. Next isolate the Windows
-   InquireInfo call from the rest of startup to establish whether
-   the next read at E0FFFCE4h belongs to this call or a later stage.
-   The [Win16 lock counts](cleanroom/win16-display.md#global-lock-counts-on-windows-98-se)
-   for the two ATI allocation flags already matched Windows.
+   With explicit PnP and the [primary display arguments](cleanroom/win16-display.md#primary-display-enable-arguments)
+   used by Windows 98 SE, BASE now passes both Enable calls on
+   Rage Pro PCI. The earlier failure came from passing a device
+   name. The next read at E0FFFCE4h was inside the first InquireInfo.
+   [The direct PCI test](TESTING.md#ati-base-primary-display)
+   passed 16 bpp PATCOPY, SRCCOPY, pixel readback and DirectDraw
+   object creation. The active GDI case still stops during the call
+   to DriverInit in ATID32AE.DLL on PCI and AGP. Compare the results
+   of ExtEscape 7302h and 7306h with Windows 98 SE on the active
+   screen. Check mode changes and surface creation once
+   DriverInit completes. Check LT Pro and XL separately.
+   The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
+   [register views](cleanroom/vdd.md#registers-behind-the-base-selectors),
+   [Win16 selector limits](cleanroom/win16-display.md#win16-selectors-on-windows-98-se),
+   [global memory tests](cleanroom/win16-display.md#global-lock-counts-on-windows-98-se)
+   and [dynamic device queries](cleanroom/configmg.md#reading-dynamic-device-values)
+   remain useful controls. [Repeating registration](cleanroom/vdd.md#repeating-base-registration)
+   after a client exit works on PCI.
    [Jazz Jackrabbit 2](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
    now keeps the foreground after the splash (#328) and loads Dungeon
    Dilemma on PCI with ATIR3 and either setting of W98RW_DDHAL.
    Sharing W16HOST's log fixed the failure after Single Player.
    The trace confirmed the driver's WaitForVerticalBlank callback.
-   The later VDD 83h call with
-   ECX = 18h only appears when the test forces EnableDevice.
+   With BASE the game still stops while checking video modes.
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)

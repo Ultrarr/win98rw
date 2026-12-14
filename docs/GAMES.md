@@ -93,6 +93,15 @@ build reproduced exit 127. A separate trace confirmed ATIR3D32.DLL
 handled WaitForVerticalBlank successfully. It did not establish
 hardware blits. These checks cover the start of the first level.
 
+After the [primary display fix](cleanroom/win16-display.md#primary-display-enable-arguments),
+another PCI run with W98RW_DDHAL=1 and ATIR3 reached Dungeon
+Dilemma at 640×480×8. All 21 screen samples were readable. Compare
+the level and response to input since the background scrolls.
+With the BASE package and explicit display PnP on the same machine,
+JAZZ2.LOG reported an access violation immediately after
+`VID: Checking for available video modes`. The direct BASE driver
+test alone cannot establish that the game runs.
+
 ## DOS programs
 
 They run in a DOS window (MS-DOS Prompt, or started from the file
