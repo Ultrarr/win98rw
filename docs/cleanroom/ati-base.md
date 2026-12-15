@@ -325,9 +325,98 @@ Check system pitch separately on PCI at widths 1, 4, 5, 8, 9, 13,
 Use DDSCL_NORMAL and create DirectDraw once with NULL and once with
 DDCREATE_EMULATIONONLY. All 192 SE samples across BASE and ATIR3
 rounded the row up to a multiple of eight bytes. All 96 win98rw BASE
-samples now agree on pitch. The second creation still reports BASE
-hardware caps on win98rw where SE reports dwCaps 02000000h, dwCaps2
-00080001h and surface caps 40200000h with either driver.
+samples now agree on pitch. The second creation on #362 still reported
+BASE hardware caps. SE reported the same disabled driver caps with
+either package. The following test isolates that difference.
+
+### Shared DirectDraw creation modes
+
+On the [PCI control](../TESTING.md#windows-98-se-control-on-rage-pro-pci)
+with BASE and the 8 bpp desktop, load DDRAW.DLL once per run. Repeat
+with [DirectDrawCreate](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-directdrawcreate),
+[DirectDrawCreateEx](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-directdrawcreateex)
+requesting IDirectDraw7, and the DirectDraw class factory followed by
+Initialize. Query IDirectDraw2 on each object and set DDSCL_NORMAL on
+the same window. Release the original interfaces.
+
+Use N for NULL, H for DDCREATE_HARDWAREONLY and E for
+DDCREATE_EMULATIONONLY. Read both GetCaps results after each
+creation. Check the first object again while the second is alive,
+then release one and check the survivor. Release both before the
+next pair. On SE all three entry points gave the same results.
+
+| Order | Second request | While both live | Survivor tested | After release |
+| --- | --- | --- | --- | --- |
+| E then N | DD_OK | HEL only | N | HEL only |
+| H then N | DD_OK | HAL and HEL | H | HAL and HEL |
+| N then E | E_FAIL, NULL object | N unchanged | N | HAL and HEL |
+| H then E | E_FAIL, NULL object | H unchanged | H | HAL only |
+| E then H | DD_OK | HEL only | H | HEL only |
+| N then H | DD_OK | HAL and HEL | H | HAL and HEL |
+| E then E | DD_OK | HEL only | E | HEL only |
+| H then H | DD_OK | HAL only | H | HAL only |
+
+The selection lasts until the last initialized object is released.
+An ordinary open can enable software fallback on an existing
+hardware-only object. Releasing that ordinary object leaves fallback
+enabled. The conflicting E request fails during creation or Initialize.
+The test never calls SetCooperativeLevel on a failed creation.
+
+| Public query or operation | HEL only | HAL only |
+| --- | --- | --- |
+| Disabled side, dwCaps / dwCaps2 | 02000000h / 00080001h | 0 / 0 |
+| Disabled side, surface caps | 40200000h | 40200000h |
+| GetAvailableVidMem for video surfaces | DDERR_NODIRECTDRAWHW, outputs unchanged | DD_OK, 3,862,528 bytes free |
+| 65×32 offscreen with no location | system, pitch 72 | local, pitch 128 |
+| Same with SYSTEMMEMORY | system, pitch 72 | DDERR_OUTOFVIDEOMEMORY |
+| Same with VIDEOMEMORY | DDERR_NODIRECTDRAWHW | local, pitch 128 |
+| Primary with no location | 00008A00h | 1000C200h |
+| Primary with SYSTEMMEMORY | 00008A00h | 00008A00h |
+
+In exclusive fullscreen mode with E, request a primary flipping chain
+with one back buffer. The front and back reported 00008A38h and
+0000081Ch. Flip succeeded. The run kept the 8 bpp desktop format.
+
+On win98rw the paired tests now agree on all 16 creation results,
+28 video memory queries, 84 offscreen and 9 primary requests per
+entry point. Compare these separately from the following differences.
+
+- The active HEL reports dwCaps F4408240h and surface caps 1002CB7Ch
+  on win98rw, F4C08241h and 00421350h on SE.
+- GetFourCCCodes returns zero codes on both with E. With the HAL,
+  BASE on SE lists IYUV, IF09, YVU9, YV12, YUY2 and UYVY. win98rw
+  returns zero. Test surface creation and use before exposing formats.
+- GetModuleHandleA for ATID32AE.DLL was zero in the SE test process.
+  On win98rw the first E open leaves the DLL unloaded. Once loaded by
+  a hardware session, it stays mapped even during later HEL sessions.
+
+### Blits with and without software fallback
+
+Use fresh objects in order N, H, E, releasing each before the next.
+Create two 64×32 OFFSCREENPLAIN surfaces without a location flag. Fill
+each source row with the repeating bytes 09h through 10h and each
+destination row with four 14h and four 15h bytes, repeated. Reset the
+pixels before every Blt, pass DDBLT_WAIT and read the first eight
+destination bytes after unlocking and locking again.
+
+| Full copy with inline DDBLTFX | N | H | E |
+| --- | --- | --- | --- |
+| Source key 0Ah | 09140B0C 0D0E0F10 | same | same |
+| Destination key 14h | 090A0B0C 15151515 | same | NOCOLORKEYHW |
+| Both overrides | 09140B0C 0D0E0F10 | same | NOCOLORKEYHW |
+| Source override 0Ah through 0Fh | 09140B0C 0D0E0F10 | same | same |
+| SRCINVERT | 1D1E1F18 181B1A05 | same | NORASTEROPHW |
+| ROTATE180 | NOROTATIONHW | NOROTATIONHW | NOROTATIONHW |
+| MIRRORLEFTRIGHT | 100F0E0D 0C0B0A09 | NOMIRRORHW | same as N |
+| Plain copy | 090A0B0C 0D0E0F10 | same | same |
+
+Errors are DDERR values. Each left the original eight bytes intact.
+A separate 24×16 to 48×29 stretch returned DDERR_NOSTRETCHHW with H
+and DD_OK with N and E. The two mirror directions agreed on status.
+BASE advertises SRCINVERT in bit 6 of dwRops[3]. Passing the requested
+ROP to the HAL reproduced the SE pixels. All 24 status and byte samples
+now match. These override results do not specify how to store ranges
+with [SetColorKey](#colour-keys-on-offscreen-copies).
 
 ### Offscreen surfaces at 16 bpp
 
