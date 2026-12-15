@@ -33,4 +33,6 @@ after the main tier ([PLAN.md](PLAN.md#stage-7-real-hardware-and-speed)).
 same generation of processor and chipset and the closest video and sound
 cards. The automatic QEMU profiles in `scripts/test-qemu.sh` match only
 the processor class and the amount of memory. Which chips get which
-DirectX level: [directx/hardware.md](directx/hardware.md).
+DirectX level: [directx/hardware.md](directx/hardware.md). The emulated
+ATI cards nearest to the M1 and M6, with their IDs and drivers:
+[ATI.md](ATI.md).
