@@ -803,6 +803,14 @@ Cover the four stretch modes, odd destination X, the spare bit,
 a one-pixel size change and a clipped reduction in X combined
 with expansion in Y.
 
+GUITEST /T checks 176–180 use [one 16-bit bitmap](cleanroom/ati-base.md#stretchblt-within-one-bitmap)
+as both source and destination. Check the complete output of an
+in-place expansion and a reduction around a hole. Use XOR to
+distinguish the order of the extra row, column and corner. An
+incomplete source group must leave its destination word unchanged.
+Finally move an unscaled rectangle down one row through a split
+clip and check all the words again.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)

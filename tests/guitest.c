@@ -2057,6 +2057,63 @@ static void test_stretch16(HDC screen)
             }
             if (c->clip) SelectClipRgn(dst, NULL);
         }
+
+        /* Even SRCCOPY within the bitmap uses the colour bits and reads
+         * the original pixels throughout a genuine stretch. */
+        WORD high = rgb565 ? 0x8000 : 0;
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        SetStretchBltMode(dst, COLORONCOLOR);
+        if (!StretchBlt(dst, 0, 0, 12, 12, dst, 0, 0, 8, 8, SRCCOPY))
+            fail(176, "in-place expansion");
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            WORD want = x < 12 && y < 12 ? high + 16 * tall[y] + wide[x] : 0x8000 + p;
+            if (d[p] != want)
+                fail(176, "in-place expansion read a changed pixel");
+        }
+
+        /* The hole splits the clip. Later pieces still need the original
+         * source. Each 2x2 group reduces to its top left word by AND. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        SetStretchBltMode(dst, BLACKONWHITE);
+        if (ExcludeClipRect(dst, 5, 4, 8, 6) == ERROR ||
+            !StretchBlt(dst, 3, 2, 6, 6, dst, 0, 0, 12, 12, SRCINVERT))
+            fail(177, "clipped in-place reduction");
+        SelectClipRgn(dst, NULL);
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16 - 3, y = p / 16 - 2;
+            WORD want = 0x8000 + p;
+            if (x >= 0 && x < 6 && y >= 0 && y < 6 && !(x >= 2 && x < 5 && y >= 2 && y < 4))
+                want ^= high + 32 * y + 2 * x;
+            if (d[p] != want)
+                fail(177, "source or clip changed across reduction spans");
+        }
+
+        /* Moving up one row and growing in both directions distinguishes
+         * the order of the right column, bottom row and final corner. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (!StretchBlt(dst, 5, 4, 8, 8, dst, 5, 5, 7, 7, SRCINVERT) ||
+            d[10 * 16 + 12] != 0x17 || d[11 * 16 + 11] != 0 || d[11 * 16 + 12] != 0x80BC)
+            fail(178, "one-pixel expansion order");
+
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (!StretchBlt(dst, 8, 8, 6, 6, dst, -1, 0, 12, 12, SRCCOPY) ||
+            d[8 * 16 + 8] != 0x8088 || d[8 * 16 + 9] != high)
+            fail(179, "partial source group at bitmap edge");
+
+        /* With a split clip, moving even an unscaled area down a row
+         * can overwrite a later rectangle's source. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (ExcludeClipRect(dst, 7, 8, 10, 11) == ERROR ||
+            !BitBlt(dst, 5, 6, 7, 7, dst, 5, 5, SRCCOPY))
+            fail(180, "split clip setup");
+        SelectClipRgn(dst, NULL);
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            int copied = x >= 5 && x < 12 && y >= 6 && y < 13 && !(x >= 7 && x < 10 && y >= 8 && y < 11);
+            if (d[p] != 0x8000 + p - (copied ? 16 : 0))
+                fail(180, "BitBlt read a previous clip rectangle");
+        }
         SelectObject(src, os);
         SelectObject(dst, od);
         DeleteObject(a);

@@ -723,7 +723,10 @@ Next display work on emulators, in order:
    [StretchBlt sampling](cleanroom/ati-base.md#stretchblt-sampling-at-16-bpp)
    matches SE for 12 to 6 and 8 to 12 between separate RGB555
    or RGB565 bitmaps, including the stretch mode and alignment.
-   Compare copies within a bitmap, mirroring and StretchDIBits.
+   [Copies within a bitmap](cleanroom/ati-base.md#stretchblt-within-one-bitmap)
+   cover overlapping RGB555 and RGB565 stretches, split clips and
+   one-pixel changes. Keep missing source groups unchanged where SE
+   has no consistent result. Compare mirroring and StretchDIBits.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for

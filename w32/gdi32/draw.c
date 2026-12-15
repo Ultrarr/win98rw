@@ -1700,10 +1700,10 @@ static u32 combine16(struct surf *src, int x, int y, int w, int h, int mode)
 
 static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, int dh,
                       struct surf *src, int sx, int sy, int sw, int sh,
-                      u32 code, const struct brush_fill *brush)
+                      u32 code, const struct brush_fill *brush, int same)
 {
     int simple = iabs(sw - dw) <= 1 && iabs(sh - dh) <= 1;
-    int direct = !simple && code == 0xCC && dd->stretch != HALFTONE;
+    int direct = !same && !simple && code == 0xCC && dd->stretch != HALFTONE;
     int combine = !simple && !direct && (sw > dw || sh > dh) &&
                   (dd->stretch == BLACKONWHITE || dd->stretch == WHITEONBLACK);
     u32 mask = simple || direct || src->gmask == 0x7E0 ? 0xFFFF : 0x7FFF;
@@ -1729,7 +1729,15 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
             int xx = sx + (leading ? first : u.pos);
             if ((u32)xx >= (u32)src->w)
                 continue;
-            u32 value = combine ? combine16(src, xx, yy, sample_count(&u), sample_count(&v), dd->stretch) : s[xx];
+            u32 value;
+            if (combine) {
+                int w = sample_count(&u), h = sample_count(&v);
+                if (same && (xx < w - 1 || yy < h - 1))
+                    continue;
+                value = combine16(src, xx, yy, w, h, dd->stretch);
+            } else {
+                value = s[xx];
+            }
             value &= mask;
             if (code != 0xCC) {
                 u32 p = brush ? brush_px(dd, brush, x, y) : 0;
@@ -1842,7 +1850,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         }
         if (stretch && sdc && raw && src->bpp == 16 && src != ds && !fx && !fy &&
             (src->gmask == 0x03E0 || src->gmask == 0x07E0)) {
-            stretch16(dd, &x, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL);
+            stretch16(dd, &x, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL, 0);
             continue;
         }
         struct blit_axis first_x = blit_start((back_x ? x.right - 1 : x.left) - dx, sw, dw, fx, back_x);
@@ -1874,6 +1882,74 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     }
 }
 
+/* On one surface even SRCCOPY uses the raster operation sampler. All
+ * visible rectangles read the original source, including where they
+ * overlap earlier writes. Preserve only the part inside the bitmap. */
+static BOOL blit_same16(struct dc *d, int dx, int dy, int dw, int dh,
+                        int sx, int sy, int sw, int sh, DWORD rop)
+{
+    struct surf *src = d->s, *saved = NULL;
+    RECT bounds = { 0, 0, src->w, src->h }, from = { sx, sy, sx + sw, sy + sh };
+    RECT to = { dx, dy, dx + dw, dy + dh }, visible, overlap;
+    rl_box(&d->eff, &visible);
+    if (!rc_and(&to, &to, &visible) || !rc_and(&from, &from, &bounds))
+        return TRUE;
+    int stretch = dw != sw || dh != sh;
+    /* A single unscaled rectangle already has an overlap-safe walk. */
+    if ((stretch || d->eff.n > 1) && rc_and(&overlap, &from, &to)) {
+        int w = from.right - from.left, h = from.bottom - from.top;
+        saved = surf_new(w, h, 16, NULL, 0);
+        if (!saved)
+            return FALSE;
+        saved->rmask = src->rmask;
+        saved->gmask = src->gmask;
+        saved->bmask = src->bmask;
+        begin(d);
+        for (int y = 0; y < h; y++)
+            memcpy(row(saved, y), row(src, from.top + y) + 2 * from.left, 2 * w);
+        src = saved;
+        sx -= from.left;
+        sy -= from.top;
+    }
+    if (!stretch) {
+        blit(d, dx, dy, dw, dh, src, d, sx, sy, sw, sh, rop);
+        surf_free(saved);
+        return TRUE;
+    }
+    if (!saved)
+        begin(d);
+    u32 code = rop >> 16 & 0xFF;
+    struct brush_fill f;
+    int with_brush = uses_brush(code);
+    if (with_brush)
+        prepare_brush(d, d->brush, &f);
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT clip;
+        if (rc_and(&clip, &to, &d->eff.r[i]))
+            stretch16(d, &clip, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL, 1);
+    }
+    surf_free(saved);
+    return TRUE;
+}
+
+/* A size change of at most one pixel on each axis uses ordinary blits.
+ * Each reads the bitmap left by the preceding call, including the corner
+ * when both dimensions grow. All component blits are unscaled. */
+static BOOL blit_edges16(struct dc *d, int dx, int dy, int dw, int dh,
+                         int sx, int sy, int sw, int sh, DWORD rop)
+{
+    int w = imin(sw, dw), h = imin(sh, dh);
+    if (!blit_same16(d, dx, dy, w, h, sx, sy, w, h, rop))
+        return FALSE;
+    if (dw > w && !blit_same16(d, dx + w, dy, 1, h, sx + w - 1, sy, 1, h, rop))
+        return FALSE;
+    if (dh > h && !blit_same16(d, dx, dy + h, w, 1, sx, sy + h - 1, w, 1, rop))
+        return FALSE;
+    if (dw > w && dh > h)
+        return blit_same16(d, dx + w, dy + h, 1, 1, sx + w - 1, sy + h - 1, 1, 1, rop);
+    return TRUE;
+}
+
 EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop)
 {
     struct dc *d = dc_get(hd);
@@ -1884,8 +1960,17 @@ EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx
         return FALSE;
     MF(d, mf_blt(d, x, y, w, h, s ? hs : NULL, sx, sy, sw, sh, rop, sw != w || sh != h));
     int X = lx(d, x), Y = ly(d, y), SX = s ? lx(s, sx) : 0, SY = s ? ly(s, sy) : 0;
-    blit(d, X, Y, lx(d, x + w) - X, ly(d, y + h) - Y, s ? s->s : NULL, s,
-         SX, SY, s ? lx(s, sx + sw) - SX : sw, s ? ly(s, sy + sh) - SY : sh, rop);
+    int dw = lx(d, x + w) - X, dh = ly(d, y + h) - Y;
+    int iw = s ? lx(s, sx + sw) - SX : sw, ih = s ? ly(s, sy + sh) - SY : sh;
+    int stretch = dw != iw || dh != ih;
+    if (s && s->s == d->s && d->s->bpp == 16 && (stretch || d->eff.n > 1) &&
+        dw > 0 && dh > 0 && iw > 0 && ih > 0 && uses_src(rop >> 16 & 0xFF) &&
+        (d->s->gmask == 0x03E0 || d->s->gmask == 0x07E0)) {
+        if (stretch && iabs(dw - iw) <= 1 && iabs(dh - ih) <= 1)
+            return blit_edges16(d, X, Y, dw, dh, SX, SY, iw, ih, rop);
+        return blit_same16(d, X, Y, dw, dh, SX, SY, iw, ih, rop);
+    }
+    blit(d, X, Y, dw, dh, s ? s->s : NULL, s, SX, SY, iw, ih, rop);
     return TRUE;
 }
 

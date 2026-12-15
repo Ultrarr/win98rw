@@ -1651,8 +1651,52 @@ keeps the phase of the original columns and the parity of the
 first visible column controls the repeated word.
 
 These observations cover positive extents between separate DIBs.
-Check mirrored transfers, copies within a bitmap, format changes
-and StretchDIBits separately.
+Check mirrored transfers, format changes and StretchDIBits separately.
+
+### StretchBlt within one bitmap
+
+On both Rage Pro PCI installations at 8 bpp use two identical
+32×32 top-down DIBs, first RGB555 and then RGB565. Initialise
+the word at (x,y) to 8000h + 32y + x. Use the destination DC as
+the source and repeat with the second DC as a control. Test
+BLACKONWHITE and COLORONCOLOR with SRCCOPY and SRCINVERT.
+Compare the destination diagonal and the whole bitmap hash
+after each call. Include disjoint rectangles as well as overlaps
+in both directions. Keep a copy without scaling as a control.
+
+On SE, 96 of 288 pairs differ between these two arrangements.
+For a stretch within one bitmap, SRCCOPY uses the same sampling
+as the other raster operations. In particular, BLACKONWHITE
+reduces a 12×12 area to 6×6 by AND over 2×2 groups even when the
+destination starts at (16,16). For a source at (0,0), RGB555 gives
+0000h in the first output word. A separate source gives 8021h.
+There is no odd-X repeat within the bitmap.
+
+A size change greater than one pixel along either axis reads the
+initial contents for the entire call. For smaller changes, SE
+copies the common rectangle first. When growing, copy the last
+source column to the extra column, then the last source row to
+the extra row, then the lower right pixel to the corner. Each
+step reads the result of the preceding steps. For example, grow
+7×7 at (5,5) to 8×8 at (5,4) with SRCINVERT. The last column
+above the corner, the last row to its left and the corner itself
+give 0027h, 0000h and 816Ch. The order holds in both formats.
+
+When the clip excludes an interior rectangle, the remaining
+pieces of a single copy must share the same source contents.
+This also applies to BitBlt at the original size. win98rw saves
+the in-bounds source rectangle for an overlapping stretch or a
+copy with a split clip. Disjoint transfers and single-rectangle
+unscaled copies can use the bitmap directly.
+
+Keep partially missing sources separate. In a sweep with 17 source
+positions, four size pairs and two stretch modes, the two SE
+installations gave different whole hashes for 82 of 136 calls
+within a bitmap. For these calls win98rw leaves a destination
+pixel unchanged when its required source group extends outside
+the bitmap. Compare all fully backed groups and the untouched
+background with SE. Test the missing groups against the win98rw
+rule separately. Mirroring and StretchDIBits need their own checks.
 
 ### Ellipse and rounded rectangle outlines
 
