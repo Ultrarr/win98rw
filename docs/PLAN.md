@@ -416,7 +416,10 @@ Left:
 
 - [ ] Starting a PE from the DOS prompt without the desktop (there it
   needs `W32RUN`; in a DOS window its name is enough, #228)
-- [ ] Waitable timers
+- [x] Waitable timers: `CreateWaitableTimer`, `OpenWaitableTimer`,
+  `SetWaitableTimer` with periods and completion routines (run in the
+  setting thread's alertable waits, also `MsgWaitForMultipleObjectsEx`
+  with `MWMO_ALERTABLE`), `CancelWaitableTimer` (W32TEST 135-138)
 - [ ] Programs on a CD or on drives DOS serves are read whole when they
   start, not paged in from their files
   ([SWAP.md](SWAP.md#pages-of-files))

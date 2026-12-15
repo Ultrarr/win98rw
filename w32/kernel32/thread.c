@@ -490,10 +490,13 @@ EXPORT VOID WINAPI Sleep(DWORD ms) { k32_sleep(ms); }
  * queue; the calls run when the thread waits alertably (SleepEx,
  * WaitFor...ObjectsEx, MsgWaitForMultipleObjectsEx with MWMO_ALERTABLE),
  * which then returns WAIT_IO_COMPLETION. */
+static int timer_apcs(void);
+static u32 timer_limit(u32 ms, DWORD n, const HANDLE *h, int alertable);
+
 static int run_apcs(void)
 {
     struct thread *me = k32_self();
-    int n = 0;
+    int n = timer_apcs();
     while (me->napc) {
         PAPCFUNC fn = me->apc[0].fn;
         ULONG_PTR arg = me->apc[0].arg;
@@ -543,7 +546,8 @@ EXPORT DWORD WINAPI SleepEx(DWORD ms, BOOL a)
         DWORD now = GetTickCount();
         if (ms != INFINITE && (int)(now - end) >= 0)
             return 0;
-        k32_wait(ms == INFINITE || end - now > 1000 ? 1000 : end - now, 0);
+        /* a timer this thread set wakes it for its completion routine */
+        k32_wait(timer_limit(ms == INFINITE || end - now > 1000 ? 1000 : end - now, 0, NULL, 1), 0);
     }
 }
 
@@ -671,11 +675,20 @@ struct kobj {
     LONG count, max;
     struct thread *owner;           /* a mutex's */
     u32 rec;
+    /* a waitable timer's (H_TIMER; manual: a manual-reset timer) */
+    u8 armed;                       /* SetWaitableTimer'd: it fires at due */
+    u8 apc_due;                     /* it fired: its completion routine waits for apc_tid */
+    u32 due, period;                /* GetTickCount ms; period 0: once */
+    u32 fired;                      /* when it last fired (ms) */
+    u32 apc_tid;                    /* the thread that set it, which runs the routine */
+    PTIMERAPCROUTINE apc_fn;
+    void *apc_arg;
     char name[64];
 };
 static struct dyntab ko_tab = DYNTAB_INIT(struct kobj, MAX_OBJ);
 #define objs ((struct kobj *)ko_tab.base)
 static u32 ko_low;                  /* no object below this one is free */
+static u32 ntimers;                 /* waitable timers that exist (none: no timer work in waits) */
 /* what the kernel's VWIN32 reads through a ring-0 handle (OpenVxDHandle) */
 _Static_assert(H_EVENT == 6 && __builtin_offsetof(struct kobj, signaled) == 2, "ring-0 event layout");
 
@@ -709,6 +722,8 @@ void obj_release(u8 type, u16 ref)
     }
     struct kobj *o = &objs[ref - 1];
     if (o->refs && !--o->refs) {
+        if (o->type == H_TIMER)
+            ntimers--;              /* closing it cancels it */
         o->type = 0;
         if (ref - 1u < ko_low)
             ko_low = ref - 1u;
@@ -940,6 +955,184 @@ EXPORT BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
     return TRUE;
 }
 
+/* ---------------------------------------------------- waitable timers */
+
+/* A waitable timer is signalled when its due time comes; a periodic one
+ * again every period ms. A manual-reset (notification) timer stays
+ * signalled until it is set again; a synchronization timer releases one
+ * waiter and resets. With a completion routine, the routine runs in the
+ * thread that set the timer, in its next alertable wait (SleepEx,
+ * WaitFor...ObjectsEx, MsgWaitForMultipleObjectsEx with MWMO_ALERTABLE),
+ * once per firing it has not run for yet, as QueueUserAPC's calls do.
+ *
+ * Nothing runs when a timer comes due: its state is brought up to date
+ * whenever somebody looks (timer_update), and a thread that waits for a
+ * timer, or for a completion routine of its own, waits no longer than
+ * until that timer's due time (timer_limit). The clock is GetTickCount's
+ * millisecond count. */
+
+#define TIMER_MAX_MS 0x7FFFFFFFu        /* about 24.8 days: the furthest a due time can be */
+
+static void timer_update(struct kobj *o, u32 now)
+{
+    if (!o->armed || (int)(now - o->due) < 0)
+        return;
+    o->signaled = 1;
+    o->fired = o->due;
+    if (o->apc_fn)
+        o->apc_due = 1;                 /* missed firings make one call, not a burst */
+    if (o->period) {
+        u32 late = now - o->due;        /* skip the periods that passed meanwhile */
+        o->due += (late / o->period + 1) * o->period;
+    } else
+        o->armed = 0;
+}
+
+static u32 ms_of_100ns(u64 t)
+{
+    u64 ms = (t + 9999) / 10000;        /* not before the time asked for */
+    return ms > TIMER_MAX_MS ? TIMER_MAX_MS : (u32)ms;
+}
+
+/* the completion routines of this thread's timers that fired */
+static int timer_apcs(void)
+{
+    if (!ntimers)
+        return 0;
+    u32 tid = k32_self()->tid, now = GetTickCount();
+    int n = 0;
+    for (u32 i = 0; i < ko_tab.cap; i++) {
+        struct kobj *o = &objs[i];
+        if (o->type != H_TIMER || o->apc_tid != tid)
+            continue;
+        timer_update(o, now);
+        if (!o->apc_due)
+            continue;
+        o->apc_due = 0;
+        /* the UTC time at which it fired, as Windows passes it */
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        u64 t = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        t -= (u64)(GetTickCount() - o->fired) * 10000;
+        o->apc_fn(o->apc_arg, (DWORD)t, (DWORD)(t >> 32));
+        n++;
+        now = GetTickCount();
+    }
+    return n;
+}
+
+/* ms, cut to when the first of the timers in h (and, alertable, of
+ * the timers whose completion routine this thread runs) comes due */
+static u32 timer_limit(u32 ms, DWORD n, const HANDLE *h, int alertable)
+{
+    if (!ntimers)
+        return ms;
+    u32 now = GetTickCount();
+    for (DWORD k = 0; k < n; k++) {
+        int r = h_ref(h[k], H_TIMER);
+        if (r > 0 && objs[r - 1].armed) {
+            u32 left = (int)(objs[r - 1].due - now) > 0 ? objs[r - 1].due - now : 0;
+            if (left < ms)
+                ms = left;
+        }
+    }
+    if (alertable) {
+        u32 tid = k32_self()->tid;
+        for (u32 i = 0; i < ko_tab.cap; i++) {
+            struct kobj *o = &objs[i];
+            if (o->type != H_TIMER || o->apc_tid != tid || !o->apc_fn || !o->armed)
+                continue;
+            u32 left = (int)(o->due - now) > 0 ? o->due - now : 0;
+            if (left < ms)
+                ms = left;
+        }
+    }
+    return ms;
+}
+
+EXPORT HANDLE WINAPI CreateWaitableTimerA(LPSECURITY_ATTRIBUTES sa, BOOL manual, LPCSTR name)
+{
+    (void)sa;
+    struct kobj *o;
+    HANDLE h = obj_create(H_TIMER, name, &o);
+    if (h && o) {
+        o->manual = manual != 0;
+        ntimers++;
+    }
+    return h;
+}
+
+EXPORT HANDLE WINAPI CreateWaitableTimerW(LPSECURITY_ATTRIBUTES sa, BOOL manual, LPCWSTR name)
+{
+    char n[64];
+    if (name)
+        name_of(n, name);
+    return CreateWaitableTimerA(sa, manual, name ? n : NULL);
+}
+
+EXPORT HANDLE WINAPI OpenWaitableTimerA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_TIMER, name); }
+
+EXPORT HANDLE WINAPI OpenWaitableTimerW(DWORD acc, BOOL inh, LPCWSTR name)
+{
+    char n[64];
+    if (!name) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+        return NULL;
+    }
+    name_of(n, name);
+    return OpenWaitableTimerA(acc, inh, n);
+}
+
+/* due: in 100 ns units, negative: from now, positive: an absolute UTC
+ * FILETIME. Setting a timer cancels what it was set to before and makes
+ * it not signalled. A resume from a power-saving state is not done: the
+ * call succeeds with ERROR_NOT_SUPPORTED, as Windows says it does there. */
+EXPORT BOOL WINAPI SetWaitableTimer(HANDLE h, const LARGE_INTEGER *due, LONG period,
+                                    PTIMERAPCROUTINE fn, LPVOID arg, BOOL resume)
+{
+    struct kobj *o = obj_of(h, H_TIMER);
+    if (!o)
+        return FALSE;
+    if (!due || period < 0) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    u32 ms;
+    if (due->QuadPart < 0)
+        ms = ms_of_100ns((u64)-due->QuadPart);
+    else {
+        FILETIME ft;
+        GetSystemTimeAsFileTime(&ft);
+        u64 now = (u64)ft.dwHighDateTime << 32 | ft.dwLowDateTime;
+        ms = (u64)due->QuadPart > now ? ms_of_100ns((u64)due->QuadPart - now) : 0;
+    }
+    o->signaled = 0;
+    o->apc_due = 0;
+    o->due = GetTickCount() + ms;
+    o->period = (u32)period;
+    o->apc_fn = fn;
+    o->apc_arg = arg;
+    o->apc_tid = fn ? k32_self()->tid : 0;
+    o->armed = 1;
+    obj_wake();                         /* waiters cut their wait to the new due time */
+    if (resume)
+        SETERR(ERROR_NOT_SUPPORTED);
+    return TRUE;
+}
+
+/* stops it, with a completion routine not run yet; it stays signalled
+ * if it was */
+EXPORT BOOL WINAPI CancelWaitableTimer(HANDLE h)
+{
+    struct kobj *o = obj_of(h, H_TIMER);
+    if (!o)
+        return FALSE;
+    timer_update(o, GetTickCount());    /* a due time that passed still counts */
+    o->armed = 0;
+    o->apc_due = 0;
+    return TRUE;
+}
+
 /* ------------------------------------------------------------- waits */
 
 #define OBJ_SLICE 50                    /* ms a blocked wait looks again at most */
@@ -989,6 +1182,15 @@ static int sig(HANDLE h, int take)
             o->rec++;
         }
         return abandoned ? 2 : 1;
+    }
+    if ((r = h_ref(h, H_TIMER)) > 0) {
+        struct kobj *o = &objs[r - 1];
+        timer_update(o, GetTickCount());
+        if (!o->signaled)
+            return 0;
+        if (take && !o->manual)
+            o->signaled = 0;
+        return 1;
     }
     if ((r = h_ref(h, H_SEM)) > 0) {
         struct kobj *o = &objs[r - 1];
@@ -1049,6 +1251,7 @@ static DWORD wait_objs(DWORD n, const HANDLE *h, BOOL all, DWORD ms, BOOL alerta
         u32 slice = OBJ_SLICE;
         if (ms != INFINITE && end - now < slice)
             slice = end - now;
+        slice = timer_limit(slice, n, h, alertable);
         struct thread *me = k32_self();
         me->obj_wait = 1;
         obj_waiters++;
