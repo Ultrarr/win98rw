@@ -43,12 +43,14 @@ dsound duplex test_COM                  Windows 98 crashes in it too
 # stay in (with their crash records) until that bug is fixed:
 # - file: the next parts crash with a file mapped and leave the system so
 #   that the next program's LoadLibrary waits for ever (module times out);
-# - virtual: the next parts write where they should not (the first
-#   megabyte, VM 1's) and the kernel panics at the next DOS call;
-# - module: the next part hangs (a timeout in place of the crash);
-# - sync: the next part ends WINETEST itself (a page fault in the runner);
-# - heap: test_LocalAlloc's freed and invalid handles damage memory other
-#   programs use (every program started after it fails at once).
+# - virtual: after the parts that follow, the next test's first DOS call
+#   ends in a kernel panic (V86 page fault);
+# - module: held back with file, whose state made it time out; to be
+#   checked again on its own;
+# - sync: WINETEST itself ended with a page fault after it (seen once with
+#   these left out, once after a module timeout: to be checked again);
+# - heap: after test_LocalAlloc (freed and invalid handles) every program
+#   started next failed at once (seen once, locally).
 #   kernel32 file test__lcreat              Windows 98 crashes in it too (NT path names)
 #   kernel32 virtual test_VirtualProtect    Windows 98 crashes in it too (NtProtectVirtualMemory)
 #   kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too
