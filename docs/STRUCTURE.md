@@ -241,7 +241,8 @@ side of DirectDraw a display driver calls (`W16DDHAL`: `DDHAL_SetInfo`,
 `dialog16.c` its window procedures, message translation and dialog
 boxes, `gdi16.c` the built-in GDI, `mmsys16.c` MMSYSTEM, TOOLHELP and
 WIN87EM, `sys16.c` COMMCTRL, VER, LZEXPAND, SHELL, OLE2NLS, KEYBOARD
-and COMMDLG, `spec16.c` the table of every known Win16 entry (generated
+and COMMDLG, `dde16.c` the `WM_DDE_*` messages between 16-bit and
+32-bit windows and Win16's DDEML ([cleanroom/dde.md](cleanroom/dde.md)), `spec16.c` the table of every known Win16 entry (generated
 by `tools/w16spec.py`; stubs for the ones not built in), `task16.c` Win16 tasks (16-bit Windows programs run in a process of `W16RUN.EXE`, `w32/w16run/`), `dos16.c` INT 21h of 16-bit
 code done with Win32 calls, `setupx16.c` the built-in SETUPX (the
 Windows 95 setup engine for 16-bit INF installers: INF files, logical
@@ -367,7 +368,7 @@ For example, `make test TEST_GROUPS=usb` selects the USB group.
 | `SERTEST`, `SERDOS` | `tests/sertest.c`, `tests/serdos.asm` (on `serial.img`) | the kernel's serial port: a line out, a 32 KiB echo through the interrupt-driven buffers; a DOS program takes the port over ([SERIAL.md](SERIAL.md#tests)); `SERTEST /K` the keys and mouse the test agent makes ([W98LINK.md](W98LINK.md#tests)) |
 | `MOUSTEST` | `tests/moustest.asm` | INT 33h in a DOS window, run by `DOSPRMPT /T` ([MOUSE.md](MOUSE.md)) |
 | `CONTROL /T` | `tools/control/` | the control panel (each page, the joystick type saved and put back, the device manager and a device's sheet with the 32-bit test provider `W32PROP.DLL` from `tests/w32prop/`, the Sound Blaster's resources, a device disabled and removed) |
-| `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs, the message box for a program that does not fit in memory (`BIGIMG.EXE`), the notification area (icons, mouse callbacks, tips, `TaskbarCreated`), Program Manager's DDE commands and requests (groups and items made, listed and deleted) |
+| `SHELL /T` | `shell/` | taskbar buttons, Ctrl+Esc, the Start menu, starting DOS and Win32 programs, the message box for a program that does not fit in memory (`BIGIMG.EXE`), the notification area (icons, mouse callbacks, tips, `TaskbarCreated`), Program Manager's DDE commands and requests (groups and items made, listed and deleted, also by a 16-bit program) |
 | `REGTEST` | `tests/regtest.c`, `tests/registry/REGTEST.REG` | the registry from Win32, REGEDIT import and export, the limits of names and values, the write to `SYSTEM.DAT` after a change |
 | `APPTEST` | `tests/apptest.c`, `apptest.rc` | what Winamp and IrfanView need: file mappings, profile structures, 16-bit file calls, polygon regions, RLE DIBs, hooks, dialog fonts, the common controls and a property sheet that runs itself, COMDLG32, SHELL32, OLE32, VERSION, WSOCK32, WINSPOOL, MSVCRT C++ exports, WM_NCCALCSIZE, class menus, owned window order, GetDIBColorTable, text measured in a proportional face, SendMessage between threads, a key a keyboard hook eats, `SHFileOperation` making folders, `GRPCONV.EXE` on a small `SETUP.INI` ([GRPCONV.md](GRPCONV.md)) |
 | `COMTEST` + `COMTDLL.DLL` | `tests/comtest.c`, `tests/comtdll.c` (with `DSETUP.DLL`, the DirectPlay DLLs, `SHDOCVW.DLL` and `OLEAUT32.DLL`) | COM activation: a server that registers itself, loaded once and unloaded when unused, errors for classes without a server, ProgIDs, TreatAs, CoCreateInstanceEx, class objects of the program, a second thread; the DirectX version (registry, DSETUP, version resources) and DirectDraw, DirectSound, DirectPlay, DirectPlay 8 by CLSID; the WebBrowser control embedded in place as Winamp's Minibrowser does it; structured storage; type libraries (a small MSFT library made by the test: load, read, register, find, unregister) |
@@ -378,7 +379,7 @@ For example, `make test TEST_GROUPS=usb` selects the USB group.
 | `OVLTEST` | `tests/ovltest.c` | DirectDraw overlays: caps, FourCC codes, YUY2 and UYVY surfaces, UpdateOverlay with destination keys and stretching, moving, flipping, hiding, errors; with `W98RW_DDOVERLAY=soft` the overlay drawn by the CPU, read back from the primary |
 | `DXTEST` | `tests/dxtest.c` | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `W16DLG.DLL` | `tests/w16dlg/` (Open Watcom C, `scripts/ow.sh`) | a 16-bit DLL in C that W16TEST calls: a dialog box, GDI, VER, LZEXPAND, MMSYSTEM timers |
-| `W16APP.EXE` | `tests/w16app/` (Open Watcom C) | a 16-bit Windows program W16TEST starts with CreateProcess: a Win16 task with a window and a message loop |
+| `W16APP.EXE` | `tests/w16app/` (Open Watcom C) | a 16-bit Windows program W16TEST starts with CreateProcess: a Win16 task with a window and a message loop; SETUPX's device installation; DDE with W16TEST in both directions and, started by `SHELL /T`, a group made through Program Manager's DDE server |
 | `W16MID.DRV` | `tests/w16mid/` (Open Watcom C) | a 16-bit MIDI output and mixer driver (modMessage, mxdMessage) for WINMM's native backend in CI |
 | `W16SND.DRV` | `tests/w16snd.asm` | a hand-made 16-bit wave driver (DriverProc, wodMessage) for WINMM's native backend in CI |
 | `HALTEST` + `W16DISP.DRV` | `tests/dxtest.c` built with `DXTEST_HAL`, `tests/w16disp.asm`, `tests/w16thal.c` | DirectDraw over a display driver's own HAL: the hand-made screen driver `W16DISP.DRV` and its HAL DLL `W16THAL.DLL` |

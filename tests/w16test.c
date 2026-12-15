@@ -7,7 +7,8 @@
  * host. It also connects W16TEST.DRV as the 16-bit half of a flat thunk
  * (KERNEL32's ThunkConnect32, QT_Thunk and FT_Thunk calls through the
  * stubs it writes, SMapLS_IP_EBP_8) and installs a small INF with the
- * built-in SETUPX (GenInstall through the copy queue).
+ * built-in SETUPX (GenInstall through the copy queue), and talks DDE
+ * with the 16-bit program W16APP in both directions.
  * "W16TEST /L file.drv" only loads a driver and reports (local
  * experiments with real drivers; nothing is checked). "/F file" also
  * saves results and the host's trace (/V) between stages and on exit.
@@ -31,6 +32,55 @@ static int CALLBACK sheet_ok(HWND h, UINT m, LPARAM lp)
     if (m == PSCB_INITIALIZED)
         PostMessageA(h, PSM_PRESSBUTTON, PSBTN_OK, 0);
     return 0;
+}
+
+/* checks 107-112: DDE with the 16-bit program W16APP ("dde"). We are a
+ * DDEML server it talks to with WM_DDE_* messages and with Win16's
+ * DDEML, then a client of its DDEML server and of its window that
+ * answers the messages by hand */
+#include <ddeml.h>
+static DWORD dde_inst;
+static int dde_pokes, dde_execs, dde_reqs, dde_bad;
+
+static int same(const char *a, const char *b);
+
+static HDDEDATA CALLBACK dde_cb(UINT type, UINT fmt, HCONV conv, HSZ s1, HSZ s2, HDDEDATA data, ULONG_PTR d1,
+                                ULONG_PTR d2)
+{
+    char b[64];
+    (void)conv; (void)s1; (void)d1; (void)d2;
+    switch (type) {
+    case XTYP_CONNECT:
+        return (HDDEDATA)TRUE;
+    case XTYP_REQUEST:
+        dde_reqs++;
+        return fmt == CF_TEXT ? DdeCreateDataHandle(dde_inst, (LPBYTE)"thirty-two", 11, 0, s2, CF_TEXT, 0) : NULL;
+    case XTYP_POKE:
+        b[0] = 0;
+        DdeGetData(data, (LPBYTE)b, sizeof b - 1, 0);
+        if (same(b, "poke16"))
+            dde_pokes++;
+        else
+            dde_bad++;
+        return (HDDEDATA)DDE_FACK;
+    case XTYP_EXECUTE:
+        b[0] = 0;
+        DdeGetData(data, (LPBYTE)b, sizeof b - 1, 0);
+        if (same(b, "[Hello(16)]"))
+            dde_execs++;
+        else
+            dde_bad++;
+        return (HDDEDATA)DDE_FACK;
+    }
+    return NULL;
+}
+
+static void pump(DWORD ms)
+{
+    MSG m;
+    MsgWaitForMultipleObjects(0, NULL, FALSE, ms, QS_ALLINPUT);
+    while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
+        DispatchMessageA(&m);
 }
 
 static int testmode;
@@ -1501,6 +1551,63 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(wd, "PAGERESULT"), 0, 0, 0) & 0xFFFF;
     if (r || !(fl & 0x80))
         fail(66, "the 16-bit page in the sheet (its check, 0 = DI_NEEDRESTART not set)", r);
+    {
+    /* DDE between a 16-bit program and us, both ways */
+    if (DdeInitializeA(&dde_inst, dde_cb, APPCLASS_STANDARD, 0) != DMLERR_NO_ERROR)
+        fail(107, "DdeInitialize", 0);
+    HSZ hs = DdeCreateStringHandleA(dde_inst, "W16Dde", CP_WINANSI);
+    HSZ ht = DdeCreateStringHandleA(dde_inst, "T", CP_WINANSI);
+    HSZ hit = DdeCreateStringHandleA(dde_inst, "Item", CP_WINANSI);
+    DdeNameService(dde_inst, hs, 0, DNS_REGISTER);
+    static char ddecmd[] = "W16APP.EXE dde";
+    if (!CreateProcessA(NULL, ddecmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(108, "CreateProcess of the 16-bit program for DDE", GetLastError());
+    DWORD t0 = GetTickCount();
+    code = STILL_ACTIVE;
+    /* its client half: a request, a poke and an execute by messages, then
+     * the same through DDEML */
+    while (dde_execs < 2 && GetTickCount() - t0 < 30000 && code == STILL_ACTIVE) {
+        pump(50);
+        GetExitCodeProcess(pi.hProcess, &code);
+    }
+    if (dde_execs != 2 || dde_pokes != 2 || dde_reqs != 2 || dde_bad)
+        fail(109, "the 16-bit client's transactions (requests << 8 | pokes << 4 | executes; exit code << 16)",
+             (u32)(dde_reqs << 8 | dde_pokes << 4 | dde_execs) | code << 16 | (u32)dde_bad << 12);
+    /* its server half */
+    HSZ h16 = DdeCreateStringHandleA(dde_inst, "W16Srv", CP_WINANSI);
+    HSZ hraw = DdeCreateStringHandleA(dde_inst, "W16Raw", CP_WINANSI);
+    HCONV cv = NULL;
+    while (!cv && GetTickCount() - t0 < 40000) {
+        pump(100);
+        cv = DdeConnect(dde_inst, h16, ht, NULL);
+    }
+    if (!cv)
+        fail(110, "DdeConnect to the 16-bit DDEML server", DdeGetLastError(dde_inst));
+    char  dtext[32] = "";
+    DWORD res = 0;
+    HDDEDATA hdat = DdeClientTransaction(NULL, 0, cv, hit, CF_TEXT, XTYP_REQUEST, 5000, NULL);
+    if (hdat)
+        DdeGetData(hdat, (LPBYTE)dtext, sizeof  dtext - 1, 0);
+    if (!hdat || !same(dtext, "sixteen") ||
+        !DdeClientTransaction((LPBYTE)"poke32", 7, cv, hit, CF_TEXT, XTYP_POKE, 5000, &res) ||
+        !DdeClientTransaction((LPBYTE)"[Run(32)]", 10, cv, 0, 0, XTYP_EXECUTE, 5000, &res))
+        fail(111, "a request, a poke and an execute to the 16-bit DDEML server", DdeGetLastError(dde_inst));
+    DdeFreeDataHandle(hdat);
+    DdeDisconnect(cv);
+    cv = DdeConnect(dde_inst, hraw, ht, NULL);
+    if (!cv || !DdeClientTransaction((LPBYTE)"[Quit]", 7, cv, 0, 0, XTYP_EXECUTE, 5000, &res))
+        fail(112, "an execute to the 16-bit window that answers WM_DDE_* itself", DdeGetLastError(dde_inst));
+    DdeDisconnect(cv);
+    while (GetTickCount() - t0 < 60000) {
+        pump(50);
+        GetExitCodeProcess(pi.hProcess, &code);
+        if (code != STILL_ACTIVE)
+            break;
+    }
+    if (code != 44)
+        fail(113, "the 16-bit program's exit code after DDE (44, or 60 + the failed check)", code);
+    DdeUninitialize(dde_inst);
+    }
     clean_import_dir();
     say("W16TEST: PASS\r\n");
     ExitProcess(0);

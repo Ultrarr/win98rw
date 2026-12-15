@@ -7,12 +7,13 @@ program group ("Program Manager, create a group and add these items"),
 and the shell of Windows 95/98 still answers that. Code:
 `w32/user32/dde.c` (packed lParams, memory between processes),
 `w32/user32/ddeml.c` (DDEML), `w32/shell32/progman.c` (the shell's
-server), `shell/shell.c` (starts it). Tests: GUITEST 176-179 (a DDEML
+server), `shell/shell.c` (starts it), `w16/dde16.c` (16-bit programs). Tests: GUITEST 176-179 (a DDEML
 server and a second process as its client, with DDEML and with the
-messages by hand), SHELL /T 40-44 (the Program Manager server), Wine's
-`user32:dde`.
+messages by hand), SHELL /T 40-45 (the Program Manager server, 45 from a
+16-bit program), W16TEST 107-113 (16-bit programs), Wine's `user32:dde`.
 
-Sources, all public: the Windows SDK's descriptions of the DDE messages
+Sources, all public: the Windows SDK's (for 16-bit programs the Windows
+3.1 SDK's) descriptions of the DDE messages
 (`WM_DDE_INITIATE` to `WM_DDE_EXECUTE`, the `DDEACK`, `DDEADVISE`,
 `DDEDATA` and `DDEPOKE` structures, `PackDDElParam` and its relatives),
 of the DDE Management Library (the `Dde*` functions, transaction types,
@@ -249,10 +250,87 @@ Each command string and each request is written to the kernel's log
 (`shell32: DDE ...`), so a setup program's dealings with the shell can be
 read afterwards.
 
+## 16-bit programs
+
+16-bit programs share USER32's windows (win16-thunks.md, section 7.3),
+so a 16-bit window and a 32-bit one talk to each other with the same
+messages. Two things differ and are converted where a message enters or
+leaves 16-bit code (`w16/dde16.c`; when 16-bit code posts or sends, and
+when a 16-bit window procedure is called).
+
+**The lParam.** In Win16 it is always two words (Windows 3.1 SDK):
+
+| Message | Low word | High word |
+|---|---|---|
+| `WM_DDE_INITIATE`, its `WM_DDE_ACK` (sent) | application atom | topic atom |
+| `WM_DDE_ACK` (posted) | status | item atom, or the commands' handle after an EXECUTE |
+| `WM_DDE_EXECUTE` | 0 | commands' handle |
+| `WM_DDE_REQUEST`, `WM_DDE_UNADVISE` | format | item atom |
+| `WM_DDE_DATA`, `WM_DDE_POKE`, `WM_DDE_ADVISE` | memory handle | item atom |
+| `WM_DDE_TERMINATE` | 0 | 0 |
+
+Atoms are the same numbers on both sides (one global atom table). The
+packed messages (posted ACK, DATA, POKE, ADVISE) are packed with
+`PackDDElParam` towards 32-bit code and unpacked, and the packing freed,
+towards 16-bit code. An ACK that 16-bit code sends, not posts, is the
+answer to INITIATE and passes unchanged.
+
+**The memory.** A 16-bit global handle and a Win32 one are different
+things, so each block is copied when it crosses and the other side gets
+a handle of its own kind. The structures inside (`DDEDATA`, `DDEPOKE`,
+`DDEADVISE`, command text) have the same layout. Who frees what follows
+the protocol's rules, with the converter standing in as the receiver on
+one side and the poster on the other:
+
+- EXECUTE: the copy lives until the ACK. The ACK names the poster's own
+  handle again (the copy's handle is replaced by the original's), the
+  copy is freed, and the poster frees its block as the protocol says.
+- DATA, POKE, ADVISE with an answer expected (`fAckReq` in DATA; always
+  for POKE and ADVISE): the pair is remembered with its item atom and
+  the two windows. A positive ACK frees the original if the poster gave
+  it away (`fRelease`; always for ADVISE); the receiver freed or kept
+  its copy. A negative ACK frees the copy; the poster keeps the
+  original.
+- DATA without `fAckReq`: the original is freed at once when `fRelease`
+  is set, as the receiver would.
+
+Our choices: the table of blocks in flight has 48 entries, and when it
+is full the oldest is forgotten (its copy stays allocated). An ACK is
+matched to the oldest block of the same item between the same two
+windows. A 16-bit program that takes `WM_DDE_*` messages out of its
+queue and reads their lParam itself, without `DispatchMessage`, sees
+the 32-bit form.
+
+### DDEML.DLL of Win16
+
+Ordinals 2-24, 26, 27, 36 and 37 (Windows 3.1 SDK), each on the USER32
+function of the same name. The instance, `HCONV`, `HSZ`, `HCONVLIST`
+and `HDDEDATA` are 32 bits wide in Win16 too and pass as they are, so a
+16-bit instance is an ANSI instance of USER32's DDEML and talks to
+32-bit DDEML programs, to programs that handle the messages themselves
+and to other 16-bit programs.
+
+- The callback is 16-bit: `HDDEDATA CALLBACK(UINT type, UINT format,
+  HCONV, HSZ, HSZ, HDDEDATA, DWORD, DWORD)`. With `XTYP_CONNECT` and
+  `XTYP_WILDCONNECT` the first DWORD points to Win16's `CONVCONTEXT`
+  (`cb`, `wFlags`, `wCountryID`, `iCodePage` as words, then `dwLangID`
+  and `dwSecurity`: 16 bytes) for the length of the call.
+- `DdeConnect` and `DdeConnectList` take that `CONVCONTEXT`;
+  `DdeQueryConvInfo` fills Win16's `CONVINFO` (58 bytes: the handles as
+  DWORDs, `wFmt`, `wType`, `wStatus`, `wConvst`, `wLastError` as words,
+  the conversation list, the 16-bit `CONVCONTEXT`; no window handles),
+  as much as the caller's `cb` holds.
+- `DdeAccessData` returns a 16:16 pointer over the data (tiled selectors
+  past 64 KiB) until `DdeUnaccessData` or `DdeFreeDataHandle`.
+- `DdeClientTransaction` takes a far pointer to the data, or a data
+  handle when the size is -1.
+- Code pages other than `CP_WINANSI` are taken as `CP_WINANSI`.
+
+Our choices: eight 16-bit instances at a time in the system, sixteen
+data handles accessed at a time.
+
 ## Not done
 
-- 16-bit programs: the 16-bit `DDEML.DLL` and the conversion of
-  `WM_DDE_*` messages between 16-bit and 32-bit windows.
 - NetDDE, `DdeSetQualityOfService` beyond its answer, `CF_*` format
   conversions (data crosses as bytes, so a bitmap or metafile handle in
   a `DDEDATA` block means nothing to another process).

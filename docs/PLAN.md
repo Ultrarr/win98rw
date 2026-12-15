@@ -427,7 +427,12 @@ Done:
   DDE server in SHELL32, started by the shell: `CreateGroup`, `AddItem`,
   `DeleteItem`, `ReplaceItem`, `DeleteGroup` and `ShowGroup` work on the
   folders and links of the Start menu's Programs, the `Groups` request
-  lists them (GUITEST 176-179, `SHELL /T` 40-44).
+  lists them (GUITEST 176-179, `SHELL /T` 40-44). For 16-bit programs
+  (#PRNUM): the `WM_DDE_*` messages between 16-bit and 32-bit windows
+  (the two-word lParam, each memory block copied to the other kind of
+  handle) and Win16's `DDEML.DLL` on USER32's, so a 16-bit setup
+  program's commands to Program Manager make its Start menu group
+  (W16TEST 107-113, `SHELL /T` 45).
 - Win16 for setup programs (#203, #213, #238): two tasks at once under
   a Win16 lock that keeps each thread's 16-bit state, DOS file handles,
   installable drivers (`OpenDriver`), and the rectangle, GDI and file
@@ -474,9 +479,6 @@ Left:
 - [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
   program has asked for yet (`tools/apigap.py` lists them)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
-- [ ] DDE for 16-bit programs: `DDEML.DLL` of Win16 and the `WM_DDE_*`
-  messages between 16-bit and 32-bit windows (16-bit setup programs are
-  the ones that send Program Manager its commands)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0
   ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md) §7). Long

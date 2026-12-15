@@ -1461,8 +1461,9 @@ static int test_start_folder(void)
  * main): a client as a setup program is one makes a group with two items,
  * which show in the Start menu's Programs; the groups and the group's
  * items are asked for; a command nobody knows and an item for a program
- * that is not there are refused; the item and the group are deleted. 0,
- * or the failure: 40 to 44. */
+ * that is not there are refused; the item and the group are deleted; a
+ * 16-bit program (W16APP) makes a group by messages. 0, or the failure:
+ * 40 to 45. */
 static HDDEDATA CALLBACK dde_test_cb(UINT type, UINT fmt, HCONV c, HSZ h1, HSZ h2, HDDEDATA d, ULONG_PTR d1, ULONG_PTR d2)
 {
     (void)type; (void)fmt; (void)c; (void)h1; (void)h2; (void)d; (void)d1; (void)d2;
@@ -1577,6 +1578,37 @@ static int test_dde(void)
     if (c && (!DdeClientTransaction((LPBYTE)delgroup, sizeof delgroup, c, 0, 0, XTYP_EXECUTE, 5000, &res) ||
               GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES) && !fail)
         fail = 44;
+    /* a 16-bit program asks for its group with WM_DDE_* messages, as
+     * 16-bit setup programs do */
+    if (!fail) {
+        static char cmd16[] = "W16APP.EXE progman";
+        static char del16[] = "[DeleteGroup(W98RW Sixteen)]";
+        STARTUPINFOA si;
+        PROCESS_INFORMATION pi;
+        DWORD code = STILL_ACTIVE, t0 = GetTickCount();
+        memset(&si, 0, sizeof si);
+        si.cb = sizeof si;
+        if (!CreateProcessA(NULL, cmd16, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
+            fail = 45;
+        } else {
+            while (code == STILL_ACTIVE && GetTickCount() - t0 < 30000) {
+                MSG m;
+                MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, 100, QS_ALLINPUT);
+                while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) DispatchMessageA(&m);
+                GetExitCodeProcess(pi.hProcess, &code);
+            }
+            CloseHandle(pi.hThread);
+            CloseHandle(pi.hProcess);
+            special(NULL, file, CSIDL_PROGRAMS, TRUE);
+            scat(file, "\\W98RW Sixteen\\Sixteen Bits.lnk", sizeof file);
+            if (code != 45 || GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) {
+                debugcon("SHELL: the 16-bit DDE client ended with ");
+                debugcon(code == 45 ? "45 and no link\r\n" : code == STILL_ACTIVE ? "no end\r\n" : "another code\r\n");
+                fail = 45;
+            }
+            DdeClientTransaction((LPBYTE)del16, sizeof del16, c, 0, 0, XTYP_EXECUTE, 5000, &res);
+        }
+    }
     if (c) DdeDisconnect(c);
     DdeFreeStringHandle(id, pm);
     DdeUninitialize(id);
@@ -1732,7 +1764,7 @@ static void test_tick(void)
         if (!test_start_folder()) { test_end(19, "the Start Menu folder is not in Programs"); return; }
         {
             int f = test_dde();
-            if (f) { test_end(f, "DDE to PROGMAN: connect 40, group and items 41, requests 42, how commands are written 43, delete 44"); return; }
+            if (f) { test_end(f, "DDE to PROGMAN: connect 40, group and items 41, requests 42, how commands are written 43, delete 44, a 16-bit program 45"); return; }
         }
         if (LoadStringA(inst, IDS_START, want, sizeof want) <= 0 ||
             LoadStringA(inst, IDS_SHELL_LAST, got, sizeof got) <= 0) {

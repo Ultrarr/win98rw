@@ -139,6 +139,8 @@ static u32 msg16to32(HWND h, u16 m16, u16 wp16, u32 lp16, int what, WNDPROC proc
     RECT r;
     int tabs[32];
     int ret_h16 = 0, rect_back = 0, ints_back = 0;
+    if (w16_is_dde(m) && what < 2)
+        lp = (LPARAM)w16_dde_to32(h, m16, wp16, lp16, what == 1);
     switch (m) {
     case WM_COMMAND:
         wp = MAKELONG(wp16, HIWORD(lp16));
@@ -275,6 +277,8 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
     *handled = 1;
     u32 l = (u32)lp;
     u16 w = (u16)wp, m16 = (u16)m;
+    if (w16_is_dde(m))
+        return (u32)(s32)(s16)call5(proc, h, m16, w, w16_dde_to16(h, m, (u32)wp, l));
     switch (m) {
     case WM_COMMAND:
         l = MAKELONG((u16)(u32)lp, HIWORD(wp));
