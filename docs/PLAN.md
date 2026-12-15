@@ -607,8 +607,11 @@ Next display work on emulators, in order:
    applies changes during exclusive access. Normal, exclusive and
    focus changes match SE. After a 16 → 8 → 16 depth change win98rw
    [restores the desktop ramp](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
-   on release where SE retains the game curve. Next repeat on Rage Pro
-   AGP and check the HEL caps independently of ATIR3's certification bit.
+   on release where SE retains the game curve. The BASE probes on
+   win98rw now agree on PCI and AGP. The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
+   cover the same formats as SE. Next check source and destination
+   colour keys with actual blits and compare the HEL results. Keep
+   the device certification flag and the AGP test on SE separate.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

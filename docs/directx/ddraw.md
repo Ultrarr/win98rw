@@ -130,6 +130,12 @@ with a top-down header and the current colour table. A screen palette
 or a nonstandard pitch still uses a wrapped bitmap and `StretchBlt`.
 The HEL's memory-to-memory copies still require matching formats.
 
+The HEL result of `GetCaps` describes [palette creation](../cleanroom/ati-base.md#hel-palette-formats).
+It includes the 1, 2, 4 and 8-bit palette sizes. A smaller palette
+can hold byte indices with `DDPCAPS_8BITENTRIES`. A 256-entry palette
+can use `DDPCAPS_ALLOW256` to change black and white at the endpoints.
+The device result keeps the driver's own palette flags.
+
 `SetEntries` on an exclusive 8-bit primary sends the span from the first
 changed entry to the last to the DAC. On the shared desktop it sends
 the requested range, since GDI may have realized another palette.

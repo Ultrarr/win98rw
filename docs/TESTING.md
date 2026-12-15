@@ -519,6 +519,13 @@ palettes, flipping, lost surfaces, and prints blitter speeds. The screen
 changes modes several times, then moving sprites show for eight seconds;
 expect `DXTEST: PASS`.
 
+DXTEST and the two 8 bpp HALTEST fixtures check the
+[HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
+in DX3, DX5 and DX7 DDCAPS buffers. They query the HEL alone and
+alongside the device, then create 2, 4 and 16-entry palettes with
+RGB entries and byte indices. Each read must return the original
+values. DXTEST also covers reserved black and white and ALLOW256.
+
 On the laptops, check with a full-screen DirectDraw game or DXTEST's
 sprites:
 

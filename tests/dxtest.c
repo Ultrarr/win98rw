@@ -600,6 +600,49 @@ static void t_window_formats(IDirectDraw *dd, IDirectDrawSurface *primary, RECT 
     IDirectDrawSurface_Release(rgb);
 }
 
+/* GetCaps reports the palette formats supported by the HEL separately
+ * from the primary device's palette. Try each small indexed palette. */
+static void t_hel_palettes(IDirectDraw *dd)
+{
+    static const DWORD sizes[] = { sizeof(DDCAPS_DX3), sizeof(DDCAPS_DX5), sizeof(DDCAPS_DX7) };
+    const DWORD formats = DDPCAPS_1BIT | DDPCAPS_2BIT | DDPCAPS_4BIT | DDPCAPS_8BIT |
+                          DDPCAPS_ALLOW256 | DDPCAPS_8BITENTRIES;
+    for (int i = 0; i < 3; i++) {
+        DDCAPS hw = { 0 }, hel = { 0 };
+        hw.dwSize = hel.dwSize = sizes[i];
+        HR(IDirectDraw_GetCaps(dd, &hw, &hel), DD_OK);
+        CHECK(hel.dwPalCaps == formats, "HEL palette caps %x at size %u",
+              (unsigned)hel.dwPalCaps, (unsigned)sizes[i]);
+        hel.dwPalCaps = 0;
+        HR(IDirectDraw_GetCaps(dd, NULL, &hel), DD_OK);
+        CHECK(hel.dwPalCaps == formats, "standalone HEL palette caps %x", (unsigned)hel.dwPalCaps);
+    }
+    static const struct { DWORD flag, count; } palettes[] = {
+        { DDPCAPS_1BIT, 2 }, { DDPCAPS_2BIT, 4 }, { DDPCAPS_4BIT, 16 }
+    };
+    for (int i = 0; i < 3; i++) {
+        DWORD n = palettes[i].count;
+        for (int indexed = 0; indexed < 2; indexed++) {
+            PALETTEENTRY in[16] = { 0 }, out[16] = { 0 };
+            DWORD flags = palettes[i].flag | (indexed ? DDPCAPS_8BITENTRIES : 0);
+            for (DWORD j = 0; j < n; j++)
+                if (indexed)
+                    ((BYTE *)in)[j] = (BYTE)(31 + j);
+                else
+                    in[j].peGreen = (BYTE)(33 + j);
+            IDirectDrawPalette *p = NULL;
+            HR(IDirectDraw_CreatePalette(dd, flags, in, &p, NULL), DD_OK);
+            if (!p)
+                continue;
+            HR(IDirectDrawPalette_GetEntries(p, 0, 0, n, out), DD_OK);
+            for (DWORD j = 0; j < n; j++)
+                CHECK(indexed ? ((BYTE *)out)[j] == 31 + j : out[j].peGreen == 33 + j,
+                      "palette format %x entry %u", (unsigned)flags, (unsigned)j);
+            IDirectDrawPalette_Release(p);
+        }
+    }
+}
+
 static int t_windowed(IDirectDraw *dd)
 {
     IDirectDrawSurface *p = mk_primary(dd, 0);
@@ -1686,6 +1729,7 @@ static void t_hal(IDirectDraw *dd)
           (unsigned)hw.dwVidMemFree, (unsigned)hw.dwVidMemTotal, (unsigned)emu.dwVidMemFree, (unsigned)emu.dwVidMemTotal);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
 
+    t_hel_palettes(dd);
     IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *m = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
@@ -1953,6 +1997,7 @@ void __stdcall start(void)
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);   /* exclusive */
     HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    t_hel_palettes(dd);
     d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;
     d.dwBackBufferCount = 1;
