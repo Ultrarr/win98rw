@@ -172,9 +172,10 @@ void notify_parent(struct wnd *w, int code);   /* WM_COMMAND to the parent */
 HFONT ctl_font(HFONT f);
 /* dialogs: private words in the extra bytes after DWL_USER */
 #define DWL_RESULT_ 12
-#define DWL_ENDED_ 16
+#define DWL_FONT_ 16                /* DS_SETFONT template font, or NULL */
 #define DWL_DEFID_ 20
 #define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
+#define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA */
 INT_PTR modal_loop(HWND dlg, HWND owner);
 void mouse_restore(void);                       /* after a DOS program */
 void input_process_end(DWORD pid);              /* msg.c: DirectInput exclusive use ends */

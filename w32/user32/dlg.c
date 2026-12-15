@@ -156,7 +156,11 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         return NULL;
     SetWindowLongA(d, DWL_DLGPROC, (LONG)proc);
     SetWindowLongA(d, DWL_BASE_, MAKELONG(bx, by));
-    SendMessageA(d, WM_SETFONT, (WPARAM)font, 0);
+    /* WM_GETFONT already returns the template font during WM_SETFONT. */
+    if (style & DS_SETFONT) {
+        SetWindowLongA(d, DWL_FONT_, (LONG)font);
+        SendMessageA(d, WM_SETFONT, (WPARAM)font, 0);
+    }
 
     /* the controls, each on a DWORD boundary */
     for (int i = 0; i < n && IsWindow(d); i++) {
@@ -209,7 +213,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
                 SendMessageA(first, EM_SETSEL, 0, -1);
         }
     }
-    if (IsWindow(d) && (style & WS_VISIBLE) && !GetWindowLongA(d, DWL_ENDED_))
+    if (IsWindow(d) && (style & WS_VISIBLE) && !GetWindowWord(d, DWL_ENDED_))
         ShowWindow(d, SW_SHOW);
     return IsWindow(d) ? d : NULL;
 }
@@ -243,7 +247,7 @@ static INT_PTR run_modal(HINSTANCE inst, const void *t, HWND owner, DLGPROC proc
     HWND d = t ? create(inst, t, owner, proc, lp, 1) : NULL;
     if (!d)
         return -1;
-    if (GetWindowLongA(d, DWL_ENDED_)) {        /* EndDialog in WM_INITDIALOG */
+    if (GetWindowWord(d, DWL_ENDED_)) {         /* EndDialog in WM_INITDIALOG */
         INT_PTR r = GetWindowLongA(d, DWL_RESULT_);
         DestroyWindow(d);
         return r;

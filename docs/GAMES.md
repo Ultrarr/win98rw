@@ -26,7 +26,7 @@ setup program where it has one.
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, the game | #197 | |
-| Worms Armageddon 3.6 | menus, a quick match | #197, #206 | |
+| Worms Armageddon 3.6 | menus and a quick match in QEMU, [match setup on the 86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206 and the dialog template font | |
 | Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 (HAL enabled or disabled) and with VBE | keep activation after the splash closes and share the Win16 log across processes | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
@@ -41,6 +41,37 @@ setup program where it has one.
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer | #225 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base | nothing | battles were not tried |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232 | the race runs in a 320x240 window; the "bail out" question is not shown |
+
+### Worms Armageddon on Rage Pro PCI
+
+The installed copy of Worms Armageddon 3.6.22.1 ran from C:\GAMES\WA
+on the same [86Box profile as Jazz 2](#jazz-jackrabbit-2-on-rage-pro-pci).
+The 4,503 game files matched by SHA-256 on win98rw and Windows 98 SE.
+With ATI BASE at its defaults, the first Flip succeeded on win98rw.
+WA.EXE then stopped at 0040DABF while setting up a dialog. The same
+failure occurred with W98RW_DDHAL=0 and with VBE alone. The QEMU
+control reached the dialog without this failure.
+
+The last two SendMessageA calls queried WM_GETFONT on the dialog
+and its owner. Both returned NULL. A separate CreateDialogIndirectParamA
+test on Windows 98 SE showed that a dialog with DS_SETFONT already
+returns the template font when handling WM_SETFONT. It returns that
+same handle during WM_INITDIALOG and after a later WM_SETFONT with
+ANSI_FIXED_FONT. Without DS_SETFONT the query returns NULL. APPTEST
+checks these cases. USER32 now keeps the template font with the dialog.
+
+With the regular DDRAW.DLL, ATI BASE, eBMMode=01 and W98RW_DDHAL=1,
+Enter advanced past the title and a click on the upper right button
+opened the terrain, teams and scheme controls. VBE alone reached the
+same screen. The earlier quick match result is from QEMU.
+
+A separate run with a diagnostic DDRAW.DLL and BASE took the upper
+left button to the single player menu. The last cumulative sample
+recorded 111,168 BltFast calls. After resolving the keys for both
+Blt and BltFast, 63,909 copies used just the source key. None used a
+destination key, both keys or a range. The driver's Blt callback saw
+only colour fills. These menus do not establish what the game uses
+during a match.
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 
@@ -152,6 +183,11 @@ WaitForVerticalBlank through ATID32AE.DLL and reached the same
 level. The separate [video memory tests](TESTING.md#ati-base-with-ebmmode-off)
 now pass with the driver context preserved. Hardware blits in
 Jazz 2 remain unconfirmed.
+
+In another run with BASE and W98RW_DDHAL=1 the last sample recorded
+4,575 Blt calls and 4,575 Flips through Dungeon Dilemma. The DirectDraw
+trace saw no BltFast, colour key, or submission to the driver's Blt
+callback. These are cumulative counts from a diagnostic build.
 
 ## DOS programs
 
