@@ -2513,8 +2513,40 @@ static void test_stretch16(HDC screen)
             d[0] != 0x8020 || d[7 * 16 + 7] != 0x8097)
             fail(197, "top-down scan-line transfer");
 
+        /* Switch just the destination between RGB555 and RGB565.
+         * A whole-row copy leaves the new low green bit clear, even
+         * for white. The raster sampler repeats the old low bit. */
+        bi.h.biCompression = rgb565 ? BI_RGB : BI_BITFIELDS;
+        HBITMAP other = CreateDIBSection(screen, info, DIB_RGB_COLORS, (void **)&d, NULL, 0);
+        bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
+        if (!other || !d || SelectObject(dst, other) != b || !SetStretchBltMode(dst, COLORONCOLOR))
+            fail(198, "mixed 16-bit DIB setup");
+        for (int p = 0; p < 256; p++) s[p] = 0xFC20 | (p & 15);
+        s[15] = 0xFFFF;
+        WORD copy = rgb565 ? 0x7E00 : 0xF840;
+        WORD scaled = rgb565 ? 0x7E00 : 0xF860;
+        if (!BitBlt(dst, 0, 0, 16, 1, src, 0, 0, SRCCOPY) ||
+            d[0] != copy || d[15] != (rgb565 ? 0x7FFF : 0xFFDF))
+            fail(198, "green bits on 16-bit BitBlt");
+
+        if (StretchDIBits(dst, 0, 0, 8, 7, 0, 8, 7, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[3] != copy + 3 || d[7] != copy + 6)
+            fail(199, "mixed DIB one-pixel shortcut");
+        if (!StretchBlt(dst, 1, 0, 8, 8, src, 0, 0, 12, 12, SRCCOPY))
+            fail(200, "mixed 16-bit reduction");
+        for (int x = 0; x < 8; x++)
+            if (d[1 + x] != scaled + x8[x])
+                fail(200, "packed sampling during format conversion");
+        for (int x = 0; x < 8; x++) d[x] = 0x52A5;
+        if (StretchDIBits(dst, 7, 0, -8, 1, 0, 15, 8, 1, s, info, DIB_RGB_COLORS, SRCINVERT) != 1)
+            fail(201, "mixed DIB reflection");
+        for (int x = 0; x < 8; x++)
+            if (d[x] != (0x52A5 ^ (scaled + 7 - x)))
+                fail(201, "mixed DIB conversion before XOR");
+
         SelectObject(src, os);
         SelectObject(dst, od);
+        DeleteObject(other);
         DeleteObject(a);
         DeleteObject(b);
     }

@@ -828,6 +828,11 @@ a reflection, a copy around a hole and a packed reduction. Check
 the words on either side of a pair boundary. Keep a separate
 SetDIBitsToDevice check for the top-down scan-line origin.
 
+GUITEST /T checks 198–201 cover [RGB555 and RGB565 conversions](cleanroom/ati-base.md#converting-rgb555-and-rgb565).
+Check white and an odd green level after BitBlt. Compare a one-pixel
+change with a reduction at odd X. Reverse eight pixels with
+SRCINVERT to check that conversion precedes the raster operation.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)

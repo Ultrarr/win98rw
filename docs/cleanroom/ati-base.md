@@ -1653,7 +1653,7 @@ first visible column controls the repeated word.
 These observations cover positive extents between separate DIBs.
 See [mirroring](#mirrored-stretchblt-at-16-bpp) for negative extents.
 See [StretchDIBits](#stretchdibits-at-16-bpp) for raw sources.
-Check format changes separately.
+For 16-bit conversions see [RGB555 and RGB565](#converting-rgb555-and-rgb565).
 
 ### StretchBlt within one bitmap
 
@@ -1832,6 +1832,43 @@ In total, all 37,504 calls per driver agree with SE. A separate
 RGB565 check also matches 624 rows of 15 sampled coordinates
 for SRCCOPY using the first six sizes with positive extents or
 both widths negative.
+
+### Converting RGB555 and RGB565
+
+On each Rage Pro PCI driver at 640×480×8, use separate 16-bit
+DIBs of opposite formats. Use BI_RGB for RGB555 and BI_BITFIELDS
+with masks F800h, 07E0h and 001Fh for RGB565. Inspect the stored
+words directly. [GetPixel](#gdi-pixel-colours) has its own rounding.
+
+- From RGB565 to RGB555, drop the lowest green bit, shift red and
+  the remaining green bits down one place and leave blue alone.
+- From RGB555 to RGB565, discard the spare bit and shift red and
+  green up one place. On ordinary copies the lowest green bit is
+  zero. On raster stretches copy the previous lowest green bit
+  into that position. Apply the raster operation after conversion.
+
+For example, FFFFh in RGB555 becomes FFDFh on a copy and FFFFh
+on a stretch. FC20h becomes F840h and F860h respectively. The
+reverse conversion gives 7E00h for an RGB565 input of FC20h.
+
+For unscaled transfers, put all 65,536 words in ascending order
+in a 256×256 source. Initialise the destination to 52A5h. Use
+BitBlt, StretchBlt and StretchDIBits in COLORONCOLOR, with SRCCOPY
+and SRCINVERT. Repeat in both directions and both row orders.
+Hash each destination row independently with the [mirror test](#mirrored-stretchblt-at-16-bpp)
+hash. Each driver now matches all 6,144 reference rows, up from
+4,608 at #403. All previous discrepancies were on widening.
+
+For scaling, repeat the first six-size mirror sweep with the
+second sweep's word pattern. Use the same storage order for both
+images. Replace the same-bitmap cases with StretchDIBits using
+the same logical source rectangle. On SE the conversion always
+disables the packed SRCCOPY sampler. A change of at most one
+pixel per axis without reflection still copies the edges and
+leaves the extra green bit clear. This includes positive SRCCOPY
+from raw bits. A reflection uses raster sampling even at equal
+magnitudes. All 6,144 destination hashes now match per driver,
+up from 72 at #403.
 
 ### Ellipse and rounded rectangle outlines
 
