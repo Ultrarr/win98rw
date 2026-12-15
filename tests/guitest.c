@@ -1936,6 +1936,68 @@ static void test_brush16(HDC dc, WORD *bits, int rgb565, BITMAPINFO *bi)
             fail(166, "black brush should be uniform");
 }
 
+/* Check DIB words directly, including the side pixels where the brush
+ * and a one-pixel pen overlap. Windows 98 SE, RGB565. */
+static void test_rounded_shapes(HDC screen)
+{
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi = { 0 };
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biPlanes = 1;
+    bi.h.biWidth = 24;
+    bi.h.biHeight = -16;
+    bi.h.biBitCount = 16;
+    bi.h.biCompression = BI_BITFIELDS;
+    bi.masks[0] = 0xF800; bi.masks[1] = 0x7E0; bi.masks[2] = 31;
+    WORD *p;
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bm = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&p, NULL, 0);
+    HGDIOBJ old = SelectObject(dc, bm);
+    if (!dc || !bm || !old)
+        fail(170, "rounded shape bitmap");
+    HGDIOBJ brush = SelectObject(dc, GetStockObject(WHITE_BRUSH));
+    HGDIOBJ pen = SelectObject(dc, GetStockObject(BLACK_PEN));
+    static const char rows[][24] = {
+        ".......#########.......",
+        "....###ooooooooo###....",
+        "...#ooooooooooooooo#...",
+        "..#ooooooooooooooooo#..",
+        ".#ooooooooooooooooooo#.",
+        "#ooooooooooooooooooooo#",
+        "#ooooooooooooooooooooo#",
+    };
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    if (!Ellipse(dc, 0, 0, 23, 13))
+        fail(170, "wide ellipse");
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 24; x++) {
+            char c = y < 13 && x < 23 ? rows[y <= 6 ? y : 12 - y][x] : '.';
+            if (p[y * 24 + x] != (c == '#' ? 0 : c == 'o' ? 0xFFFF : 0x52A5))
+                fail(170, "ellipse pen and brush spans");
+        }
+    SelectObject(dc, GetStockObject(NULL_PEN));
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    if (!Ellipse(dc, 0, 0, 14, 14) || p[3] != 0x52A5 || p[4] != 0xFFFF ||
+        p[8] != 0xFFFF || p[9] != 0x52A5 || p[12 * 24 + 3] != 0xFFFF || p[13 * 24 + 6] != 0x52A5)
+        fail(171, "even ellipse with null pen");
+
+    SelectObject(dc, GetStockObject(BLACK_PEN));
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    if (!RoundRect(dc, 0, 0, 16, 16, 8, 8) || p[2] != 0x52A5 || p[3] != 0 ||
+        p[24 + 2] != 0 || p[24 + 3] != 0xFFFF || p[15 * 24 + 12] != 0 || p[15 * 24 + 13] != 0x52A5)
+        fail(172, "rounded rectangle corners");
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    IntersectClipRect(dc, 3, 0, 16, 16);
+    SetROP2(dc, R2_XORPEN);
+    if (!RoundRect(dc, 0, 0, 16, 16, 8, 8) || p[3] != 0xAD5A || p[12] != 0x52A5 ||
+        p[24 + 2] != 0x52A5 || p[24 + 3] != 0xAD5A || p[15 * 24 + 6] != 0x52A5)
+        fail(173, "clipped XOR brush under the outline");
+    SelectObject(dc, pen);
+    SelectObject(dc, brush);
+    SelectObject(dc, old);
+    DeleteObject(bm);
+    DeleteDC(dc);
+}
+
 static void test_pixel_colours(HDC screen)
 {
     test_system_palette(screen, 1);
@@ -2040,6 +2102,7 @@ void __stdcall start(void)
         fail(2, "GetDeviceCaps");
     if (testmode) {
         test_pixel_colours(sdc);
+        test_rounded_shapes(sdc);
         /* QEMU's VGA: the DAC holds our palette (entry 6 is the static teal) */
         unsigned char r, g, b;
         __asm__ volatile("outb %b0, %w1" :: "a"((unsigned char)6), "d"(0x3C7));

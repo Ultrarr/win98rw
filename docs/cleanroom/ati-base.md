@@ -1572,10 +1572,11 @@ the next word in row order, keeping the low 32 bits.
 Use the [same brush tile](#solid-brushes-at-16-bpp) as FillRect.
 Select its word at the destination coordinate relative to the brush
 origin, then apply the binary operation with the destination word.
-All 384 interiors per driver now agree with SE, up from 96. The
-whole bitmap also agrees for Rectangle and Polygon. The hashes still
-differ in 90 cases each for Ellipse and RoundRect. Check the boundary
-pixels separately.
+All 384 interiors per driver now agree with SE, up from 96. With
+the [rounded outlines](#ellipse-and-rounded-rectangle-outlines)
+the whole bitmap now matches in all 384 cases as well, including
+the 90 cases each for Ellipse and RoundRect that differed at the
+boundary.
 
 For BitBlt, start the source at (1,1) and the destination at (2,2).
 Use the same format for both DIBs. For source index i use FFFFh at
@@ -1604,6 +1605,53 @@ orientations, even and odd origins, BLACKONWHITE and COLORONCOLOR.
 The 576 reference runs per driver agree on the rule for bit 15.
 For the RGB555 and RGB565 colour bits, check the selected rows and
 columns separately. At 12 to 6, BLACKONWHITE can combine samples.
+
+### Ellipse and rounded rectangle outlines
+
+On Rage Pro PCI with both ATI packages, select a top-down RGB565
+DIB into a memory DC on the 8 bpp desktop. Reset it to 52A5h
+before each call. Use WHITE_BRUSH and either BLACK_PEN or NULL_PEN.
+Inspect the words directly. Record the first and last changed word
+and the first and last white word in each row. Include unchanged
+background pixels in the [bitmap hash](#brushes-in-shapes-and-source-blits).
+
+The following integer construction reproduces the observed pixels.
+For an ellipse of width W and height H, use radii (W−1)/2 and
+(H−1)/2 rounded down. For RoundRect, limit each radius to half the
+corresponding corner dimension rounded down. A one-pixel bounding
+width or height leaves the bitmap unchanged. Reflect the quadrant
+at the opposite sides of the box, leaving any straight section in
+the middle. A 23×13 ellipse starts at columns 7, 4, 3, 2, 1, 0, 0
+on its first seven rows. A 16×16 RoundRect with 8×8 corners starts
+at 3, 2, 1, 0 and continues vertically.
+
+Start at the end of the longer radius. Step along the other axis
+until the tangent reaches a slope of magnitude one, then exchange
+the roles of the axes. At each step use the ellipse equation at
+the midpoint between the two candidate pixels. Retain the least
+inset on each row. If the inset falls by more than one pixel and
+then stays constant, increase the first of the equal insets by one.
+This last adjustment matters even for a circle of diameter nine.
+
+Let L be the inset, P the preceding inset and N the next. Paint
+the brush first, omitting the last row. Its first column is
+max(L, N−1) and its last is W−2 minus the first. With BLACK_PEN
+the outline covers the full first and last runs. On the other
+rows it covers columns L through max(L+1, P, N)−1 and their
+reflections. Paint a shared pen pixel only once. R2_XORPEN with
+a black pen leaves the underlying brush visible along the upper
+and left edges. Clip the spans after computing the adjoining rows.
+
+Sweep both ellipse radii independently from 1 through 32. Use a
+72×72 bitmap with the upper left of the bounds at (3,3), odd
+diameters and BLACK_PEN. Both drivers now match SE for all 1,024
+bitmap hashes and 17,920 left edges from top through centre.
+The 384 small figures now match SE on both drivers, up from three.
+The comparison covers 6,816 rows per driver with and without a pen.
+Another 400 calls per driver include narrow boxes, oversized corner
+dimensions, clipping and XOR. These checks cover direct drawing
+with the stock pens. Paths and wide or styled pens need separate
+comparisons.
 
 ### Blits with and without software fallback
 
