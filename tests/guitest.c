@@ -1998,6 +1998,74 @@ static void test_rounded_shapes(HDC screen)
     DeleteDC(dc);
 }
 
+/* Windows 98 SE, 16-bit DIBs. A pixel encodes its source column and
+ * row in adjacent nibbles. Check all words, including the clipped area. */
+static void test_stretch16(HDC screen)
+{
+    static const BYTE odd[] = { 1, 3, 5, 7, 9, 11 }, even[] = { 0, 2, 4, 6, 8, 10 };
+    static const BYTE wide[] = { 0, 0, 1, 2, 2, 3, 4, 4, 5, 6, 6, 7 };
+    static const BYTE tall[] = { 0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7 };
+    static const BYTE x8[] = { 1, 2, 4, 5, 7, 8, 10, 11 }, y8[] = { 0, 2, 3, 5, 6, 8, 9, 11 };
+    static const BYTE shifted[] = { 0, 0, 2, 4, 5, 7, 8, 10 }, extra[] = { 0, 1, 2, 3, 4, 5, 6, 7, 7 };
+    static const struct sample_case {
+        int mode, sw, sh, dw, dh, dx, clip, keep;
+        DWORD rop;
+        const BYTE *x, *y;
+    } cases[] = {
+        { BLACKONWHITE, 12, 12, 6, 6, 0, 0, 1, SRCCOPY, odd, odd },
+        { BLACKONWHITE, 12, 12, 6, 6, 0, 0, 0, SRCINVERT, even, even },
+        { WHITEONBLACK, 12, 12, 6, 6, 0, 0, 0, SRCINVERT, odd, odd },
+        { COLORONCOLOR, 8, 8, 12, 12, 0, 0, 0, SRCINVERT, wide, tall },
+        { COLORONCOLOR, 12, 12, 8, 8, 1, 0, 1, SRCCOPY, shifted, y8 },
+        { HALFTONE, 12, 12, 8, 8, 1, 0, 0, SRCCOPY, x8, y8 },
+        { BLACKONWHITE, 8, 8, 9, 9, 1, 0, 1, SRCINVERT, extra, extra },
+        { BLACKONWHITE, 12, 8, 6, 12, 0, 1, 0, SRCINVERT, even, tall },
+    };
+    HDC src = CreateCompatibleDC(screen), dst = CreateCompatibleDC(screen);
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi = {
+        { sizeof(BITMAPINFOHEADER), 16, -16, 1, 16, BI_RGB, 0, 0, 0, 0, 0 }, { 0xF800, 0x7E0, 31 }
+    };
+    for (int rgb565 = 0; rgb565 <= 1; rgb565++) {
+        WORD *s, *d;
+        bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
+        HBITMAP a = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&s, NULL, 0);
+        HBITMAP b = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&d, NULL, 0);
+        HGDIOBJ os = SelectObject(src, a), od = SelectObject(dst, b);
+        if (!src || !dst || !a || !b || !os || !od)
+            fail(174, "16-bit stretch setup");
+        for (int p = 0; p < 256; p++) s[p] = 0x8000 + p;
+        for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            const struct sample_case *c = &cases[i];
+            for (int p = 0; p < 256; p++) d[p] = 0x52A5;
+            if (c->clip) IntersectClipRect(dst, 2, 1, 5, 10);
+            if (!SetStretchBltMode(dst, c->mode) ||
+                !StretchBlt(dst, c->dx, 0, c->dw, c->dh, src, 0, 0, c->sw, c->sh, c->rop))
+                fail(174, "16-bit stretch operation");
+            for (int p = 0; p < 256; p++) {
+                int x = p % 16 - c->dx, y = p / 16;
+                WORD want = 0x52A5;
+                if (x >= 0 && x < c->dw && y < c->dh &&
+                    (!c->clip || (x >= 2 && x < 5 && y >= 1 && y < 10))) {
+                    WORD v = (rgb565 || c->keep ? 0x8000 : 0) | (c->y[y] << 4) | c->x[x];
+                    want = c->rop == SRCCOPY ? v : want ^ v;
+                }
+                if (d[p] != want) {
+                    char msg[96];
+                    wsprintfA(msg, "RGB%d case %u at %d,%d got %x want %x", rgb565 ? 565 : 555, i, p % 16, y, d[p], want);
+                    fail(175, msg);
+                }
+            }
+            if (c->clip) SelectClipRgn(dst, NULL);
+        }
+        SelectObject(src, os);
+        SelectObject(dst, od);
+        DeleteObject(a);
+        DeleteObject(b);
+    }
+    DeleteDC(src);
+    DeleteDC(dst);
+}
+
 static void test_pixel_colours(HDC screen)
 {
     test_system_palette(screen, 1);
@@ -2103,6 +2171,7 @@ void __stdcall start(void)
     if (testmode) {
         test_pixel_colours(sdc);
         test_rounded_shapes(sdc);
+        test_stretch16(sdc);
         /* QEMU's VGA: the DAC holds our palette (entry 6 is the static teal) */
         unsigned char r, g, b;
         __asm__ volatile("outb %b0, %w1" :: "a"((unsigned char)6), "d"(0x3C7));

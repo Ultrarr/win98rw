@@ -720,8 +720,10 @@ Next display work on emulators, in order:
    [Ellipse and rounded rectangle outlines](cleanroom/ati-base.md#ellipse-and-rounded-rectangle-outlines)
    match SE with the stock black and null pens, including clipped
    drawing and XOR. Check wide and styled pens separately.
-   Check StretchBlt sampling for 12 to 6 and 8 to 12 pixels,
-   including the stretch mode and destination alignment.
+   [StretchBlt sampling](cleanroom/ati-base.md#stretchblt-sampling-at-16-bpp)
+   matches SE for 12 to 6 and 8 to 12 between separate RGB555
+   or RGB565 bitmaps, including the stretch mode and alignment.
+   Compare copies within a bitmap, mirroring and StretchDIBits.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
