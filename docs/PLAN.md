@@ -779,7 +779,9 @@ Next display work on emulators, in order:
    now reaches the first turn of a quick match after the USER32 dialog
    font fix. Its menus use source keys. Jazz 2 used no keys through Dungeon Dilemma.
    Look for games that use destination or combined keys before narrowing
-   HEL support. Check the device certification flag on ATIR3.
+   HEL support. The [certification comparison](cleanroom/ati-base.md#directdraw-certification)
+   covers both PCI drivers. win98rw reports certification for all
+   drivers as a compatibility policy, including BASE.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

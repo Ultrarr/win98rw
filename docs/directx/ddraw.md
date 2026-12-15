@@ -42,6 +42,15 @@ also listed the DDK's way, in each surface's `lpAttachList`
 (`DDAL_IMPLICIT` for those created with it), so drivers walk them as
 they would on Windows 98; D3DIM's rasterizer finds mipmap levels there.
 
+### Certification
+
+For compatibility, `GetCaps` reports `DDCAPS2_CERTIFIED` for every
+driver and the active HEL. `IDirectDraw7::GetDeviceIdentifier` reports
+`dwWHQLLevel = 1`. These are application-facing values. They make no
+claim about the signature of an installed file. The driver's callback
+tables, capability checks and the choice of blitter are unchanged.
+Windows 98 SE [distinguished the two Rage Pro packages](../cleanroom/ati-base.md#directdraw-certification).
+
 ## Display
 
 GDI32 owns the screen. `ddi.c` scans the VBE mode list once (8, 15/16,
