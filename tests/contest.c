@@ -49,6 +49,15 @@ static int same(const char *a, const char *b, int n)
 /* low memory through a pointer GCC does not see as a constant */
 static volatile void *low(DWORD a) { __asm__("" : "+r"(a)); return (volatile void *)a; }
 
+/* a CRT controller register (the BIOS data area, in page 0, is shut to
+ * Win32 programs as on Windows 98) */
+static BYTE crtc(BYTE reg)
+{
+    WORD port = 0x3D4;
+    __asm__ volatile("outb %b0, %w1; incw %w1; inb %w1, %b0" : "+a"(reg), "+d"(port));
+    return reg;
+}
+
 static COORD xy(int x, int y) { COORD c = { (SHORT)x, (SHORT)y }; return c; }
 
 static INPUT_RECORD key(char c, WORD vk, WORD scan, DWORD state)
@@ -125,8 +134,9 @@ void __stdcall start(void)
     volatile WORD *vid = low(0xB8000);
     if (vid[5 * 80] != (0x1E00 | 'H') || vid[5 * 80 + 4] != (0x1E00 | 'O'))
         fail(6, "text is not in video memory");
-    volatile BYTE *bda = low(0x400);
-    if (bda[0x50] != 5 || bda[0x51] != 5)
+    /* the CRT controller's cursor */
+    BYTE hi = crtc(0x0E), lo = crtc(0x0F);
+    if (((hi << 8) | lo) != 5 * 80 + 5)
         fail(7, "hardware cursor not moved");
 
     /* fills, runs across lines, rectangles */
@@ -281,9 +291,9 @@ void __stdcall start(void)
     if (!SetConsoleScreenBufferSize(out, xy(80, 50)))
         fail(41, "SetConsoleScreenBufferSize 80x50");
     GetConsoleScreenBufferInfo(out, &si);
-    if (si.dwSize.Y != 50 || bda[0x84] != 49 || vid[5 * 80] != keep)
+    if (si.dwSize.Y != 50 || (crtc(0x09) & 0x1F) != 7 || vid[5 * 80] != keep)
         fail(42, "80x50 screen");
-    if (!SetConsoleScreenBufferSize(out, xy(80, 25)) || bda[0x84] != 24)
+    if (!SetConsoleScreenBufferSize(out, xy(80, 25)) || (crtc(0x09) & 0x1F) != 15)
         fail(43, "back to 80x25");
 
     /* keys from the BIOS keyboard (INT 16h AH=05h puts them there) */

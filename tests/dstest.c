@@ -464,8 +464,11 @@ static void check_3d(void)
           "IKsPropertySet QuerySupport");
     CHECK(45, IKsPropertySet_Set(ks, &eax20, 1, NULL, 0, &sup, 4) == E_PROP_ID_UNSUPPORTED, "IKsPropertySet Set");
     IKsPropertySet_Release(ks);
-    CHECK(45, IDirectSoundBuffer_QueryInterface(prim, &IID_IKsPropertySet, (void **)&ks) == E_NOINTERFACE,
-          "IKsPropertySet of the primary buffer");
+    /* a 3D primary buffer (the listener's) has one too, as on Windows 98 */
+    ks = NULL;
+    OK(45, IDirectSoundBuffer_QueryInterface(prim, &IID_IKsPropertySet, (void **)&ks), "IKsPropertySet of the 3D primary buffer");
+    if (ks)
+        IKsPropertySet_Release(ks);
     IDirectSoundBuffer_Stop(b);
     IDirectSound3DListener_Release(l);
     IDirectSound3DBuffer_Release(b3);

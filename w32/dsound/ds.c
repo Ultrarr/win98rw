@@ -190,7 +190,7 @@ static HRESULT WINAPI b_qi(void *self, REFIID iid, void **out)
         *out = &b->vt3d;
     else if (same(iid, &IID_IDirectSoundNotify) && !b->primary && (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY))
         *out = &b->vtnot;
-    else if (same(iid, &IID_IKsPropertySet) && !b->primary)
+    else if (same(iid, &IID_IKsPropertySet) && (!b->primary || (b->flags & DSBCAPS_CTRL3D)))   /* the listener too */
         *out = &b->vtks;
     if (!*out)
         return E_NOINTERFACE;
@@ -765,17 +765,7 @@ const void *const ks_vt[] = { k_qi, k_addref, k_release, k_get, k_set, k_query }
 
 /* ------------------------------------------------- IDirectSound3DBuffer */
 
-static HRESULT WINAPI t_qi(void *self, REFIID iid, void **out)
-{
-    struct dsbuf *b = BUF3D(self);
-    /* the listener gives IKsPropertySet; the primary buffer itself does not */
-    if (out && b->primary && same(iid, &IID_IKsPropertySet)) {
-        *out = &b->vtks;
-        InterlockedIncrement(&b->iref[2]);
-        return S_OK;
-    }
-    return b_qi(b, iid, out);
-}
+static HRESULT WINAPI t_qi(void *self, REFIID iid, void **out) { return b_qi(BUF3D(self), iid, out); }
 static ULONG WINAPI t_addref(void *self) { return (ULONG)InterlockedIncrement(&BUF3D(self)->iref[0]); }
 static ULONG WINAPI t_release(void *self) { return drop(BUF3D(self), &BUF3D(self)->iref[0]); }
 #define B3 (&BUF3D(self)->p3d)

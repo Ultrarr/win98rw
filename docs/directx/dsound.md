@@ -59,8 +59,8 @@ Buffer sizes are rounded up to whole frames.
 
 DirectSound 8 objects refuse 3D buffers that are stereo or have
 `DSBCAPS_CTRLPAN`; the older interfaces take both. `IKsPropertySet`
-comes from secondary buffers and from the listener, not from the
-primary buffer itself.
+comes from secondary buffers and from a 3D primary buffer (and its
+listener), as on Windows 98.
 
 ### Locks and reference counts
 
