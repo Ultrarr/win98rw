@@ -404,9 +404,7 @@ static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
     if ((ver <= DD2 && size != sizeof(DDSURFACEDESC)) || (ver > DD2 && size != sizeof(DDSURFACEDESC2)))
         return DDERR_INVALIDPARAMS;
     DDSURFACEDESC2 d;
-    DDHALMODEINFO m = { (DWORD)disp.w, (DWORD)disp.h, disp.pitch, (DWORD)disp.bpp, 0, 0,
-                        disp.rmask, disp.gmask, disp.bmask, 0 };
-    mode_desc(&d, &m);
+    mode_desc(&d, &dd_mode);
     if (ver <= DD2)
         desc_to1(out, &d);
     else

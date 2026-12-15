@@ -76,6 +76,10 @@ even when the last object has been released. On a hosted desktop it
 [asks the driver for a new heap](../cleanroom/ddhal.md) if a live
 client uses the driver. A test, a rejected request or a request for
 the current mode leaves the surfaces intact.
+With a hosted driver, a live `DDCREATE_EMULATIONONLY` session keeps
+its original `GetDisplayMode` result across a GDI change. New
+primaries use the current screen. Closing the session and reopening
+DirectDraw updates the reported mode.
 
 GDI's desktop can be 8, 16, 24 or 32 bpp (`disp.c`): the mode named in
 `HKLM\Config\0001\Display\Settings` (`Resolution`, `BitsPerPixel`,
@@ -264,6 +268,13 @@ per-pixel loop for colour keys.
 Full-width fills and source-key copies with no row padding run as
 one block. Downward scrolling copies disjoint rows from bottom to top
 using the selected CPU loop.
+
+On a hosted desktop, a single source key between XRGB8888 offscreen
+system surfaces follows the [SE comparison rules](../cleanroom/ati-base.md#reproducing-the-comparison).
+Plain copies can reuse the source's previous mask for the same
+masked key. Mirrors and stretches use the currently selected formats.
+The surface format itself stays unchanged. Destination keys, ranges,
+video surfaces and WHITENESS still use the format mask.
 
 An unclipped 2x stretch without keys or mirroring expands an 8 or
 16 bpp source row directly into two destination rows. MMX duplicates

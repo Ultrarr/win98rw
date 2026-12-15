@@ -2077,6 +2077,71 @@ static void t_hardware_only(void)
     note("shared DirectDraw creation modes: PASS");
 }
 
+/* Toggle one bit per column and leave an exact match at the end.
+ * The copied pixels spell out the effective source comparison mask. */
+enum key_copy { KEY_PLAIN, KEY_FAST, KEY_WIDE, KEY_MIRROR, KEY_OVERRIDE };
+
+static void check_source_mask(IDirectDrawSurface *s, IDirectDrawSurface *d, enum key_copy op, DWORD expected)
+{
+    RECT to = { 0, 0, op == KEY_WIDE ? 66 : 33, 1 };
+    fill(d, NULL, 0x55);
+    if (op == KEY_FAST)
+        HR(IDirectDrawSurface_BltFast(d, 0, 0, s, NULL, DDBLTFAST_SRCCOLORKEY | DDBLTFAST_WAIT), DD_OK);
+    else {
+        DDBLTFX fx = { 0 };
+        fx.dwSize = sizeof fx;
+        fx.dwDDFX = DDBLTFX_MIRRORLEFTRIGHT;
+        fx.ddckSrcColorkey.dwColorSpaceLowValue = fx.ddckSrcColorkey.dwColorSpaceHighValue = 1;
+        DWORD flags = op == KEY_OVERRIDE ? DDBLT_KEYSRCOVERRIDE : DDBLT_KEYSRC;
+        if (op == KEY_MIRROR)
+            flags |= DDBLT_DDFX;
+        HR(IDirectDrawSurface_Blt(d, &to, s, NULL, flags | DDBLT_WAIT, &fx), DD_OK);
+    }
+    DWORD *p = (DWORD *)lock(d, NULL);
+    for (int x = 0; x < to.right; x++) {
+        int bit = op == KEY_MIRROR ? 32 - x : op == KEY_WIDE ? x / 2 : x;
+        DWORD value = bit < 32 ? 1u << bit : 0;
+        CHECK(p[x] == ((value & expected) ? value : 0x55), "source mask %08lx op %d column %d: %08lx",
+              expected, op, x, p[x]);
+    }
+    unlock(d);
+}
+
+static void t_source_mask(IDirectDraw *dd, DWORD desktop)
+{
+    DWORD caps = DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN;
+    IDirectDrawSurface *s = mk_surface(dd, 33, 1, 32, caps);
+    IDirectDrawSurface *d = mk_surface(dd, 66, 1, 32, caps);
+    DWORD *p = (DWORD *)lock(s, NULL);
+    for (int i = 0; i < 32; i++)
+        p[i] = 1u << i;
+    p[32] = 0;
+    unlock(s);
+    DDCOLORKEY key = { 0, 0 };
+    HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_SRCBLT, &key), DD_OK);
+    DWORD first = desktop == 0x70006 ? 0xFFFFFF : desktop;
+    check_source_mask(s, d, KEY_PLAIN, first);
+    check_source_mask(s, d, KEY_MIRROR, desktop);
+    check_source_mask(s, d, KEY_WIDE, desktop);
+    check_source_mask(s, d, KEY_FAST, first);
+    if (desktop == 0x70006)
+        check_source_mask(s, d, KEY_OVERRIDE, first); /* 1 and 0 now compare alike */
+    DDSURFACEDESC l = { 0 };
+    l.dwSize = sizeof l;
+    HR(IDirectDrawSurface_Lock(s, NULL, &l, DDLOCK_WAIT | DDLOCK_READONLY, NULL), DD_OK);
+    unlock(s);
+    check_source_mask(s, d, KEY_PLAIN, desktop);
+    IDirectDrawSurface *other = mk_surface(dd, 8, 1, 8, caps);
+    IDirectDrawSurface_Release(other);
+    check_source_mask(s, d, KEY_WIDE, 0xFFFFFF);
+    check_source_mask(s, d, KEY_FAST, desktop);
+    fill(s, NULL, 1);
+    HR(IDirectDrawSurface_BltFast(d, 0, 0, s, NULL, DDBLTFAST_SRCCOLORKEY), DD_OK);
+    CHECK(px(d, 0, 0, 4) == 1, "fill kept old source mask");
+    IDirectDrawSurface_Release(d);
+    IDirectDrawSurface_Release(s);
+}
+
 /* ChangeDisplaySettings while DirectDraw is open, then between two
  * opens in the same process. W16RECT supports RGB555 and XRGB8888 but its
  * test HAL still describes an 8-bit heap. W16DISP refuses the mode. */
@@ -2088,6 +2153,7 @@ static void t_gdi_change(void)
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
     DWORD available = hal_free(dd);
     int rect_heap = available == 640 * 800;
+    t_source_mask(dd, 0x70006);
     IDirectDrawSurface *p = mk_primary(dd, 0);
     IDirectDrawSurface *v = mk_surface(dd, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *s = mk_surface(dd, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
@@ -2115,11 +2181,13 @@ static void t_gdi_change(void)
         CHECK(px(s, 64, 31, 1) == 0x35, "GDI switch changed system memory");
         IDirectDraw *second = NULL;
         HR(DirectDrawCreate(NULL, &second, NULL), DD_OK);
+        HR(IDirectDraw_SetCooperativeLevel(second, win, DDSCL_NORMAL), DD_OK);
         DDSURFACEDESC mode = { 0 };
         mode.dwSize = sizeof mode;
         HR(IDirectDraw_GetDisplayMode(second, &mode), DD_OK);
         CHECK(mode.ddpfPixelFormat.dwRGBBitCount == 16 && mode.lPitch == 1280 &&
               mode.ddpfPixelFormat.dwGBitMask == 0x3E0, "second object missed RGB555");
+        t_source_mask(second, 0x7FFF);
         IDirectDraw_Release(second);
         dm.dmBitsPerPel = 8;
         CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL && notified_depth == 8,
@@ -2160,6 +2228,10 @@ static void t_gdi_change(void)
         HR(IDirectDraw_GetDisplayMode(dd, &desc), DD_OK);
         CHECK(desc.ddpfPixelFormat.dwRGBBitCount == 16, "CDS_TEST changed RGB555");
         CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL, "set 32 bpp desktop");
+        HR(IDirectDraw_GetDisplayMode(dd, &desc), DD_OK);
+        CHECK(desc.ddpfPixelFormat.dwRGBBitCount == 16 && desc.lPitch == 1280,
+              "emulation-only session changed its reported mode");
+        t_source_mask(dd, 0x7FFF);
         p = mk_primary(dd, 0);
         HR(IDirectDrawSurface_GetSurfaceDesc(p, &desc), DD_OK);
         DDPIXELFORMAT *pf = &desc.ddpfPixelFormat;

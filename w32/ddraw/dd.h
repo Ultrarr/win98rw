@@ -85,6 +85,7 @@ extern struct dd_driver hel;
  * in what its hardware does and leaves the rest to the HEL's callbacks. */
 extern struct dd_driver *ddrv;
 extern DWORD dd_creation;               /* shared DDCREATE_* selection, zero for both */
+extern DDHALMODEINFO dd_mode;           /* mode reported to the current session */
 extern DDRAWI_DIRECTDRAW_GBL dd_gbl;    /* the display device: modes, vmiData */
 extern struct w98rw_disp disp;          /* the mode on the screen */
 extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) */
@@ -216,6 +217,7 @@ struct surface {
     struct palette *pal;
     struct clipper *clip;
     DWORD uniq;
+    DWORD copy_key, copy_mask;      /* last plain HEL source comparison, zero mask if invalid */
     DWORD priority, lod;
     struct privdata *priv;
     DDGAMMARAMP ramp;

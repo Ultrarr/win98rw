@@ -1722,6 +1722,14 @@ Check that the stale HAL stays inactive, the old video surfaces are
 lost, the system surface keeps its pixels and the heap returns at
 8 bpp. Repeat the switch between opens with DDRAW.DLL still loaded.
 Compare with [Rage Pro on Windows 98 SE](cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
+
+The same test toggles each source bit on 33-pixel XRGB8888 rows.
+Check the [effective key masks](cleanroom/ati-base.md#reproducing-the-comparison)
+on the 8 bpp desktop and on W16RECT's RGB555 desktop. A mirror and
+a stretch must leave the plain copy's remembered mask intact. A
+read-only source lock must clear it. On W16RECT also check that an
+emulation-only object opened at 16 bpp still reports RGB555 after
+GDI switches to 32 bpp and that a new primary has 32 bpp.
 The available byte counts come from GetCaps. No driver call count
 is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.
 
