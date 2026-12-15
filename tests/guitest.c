@@ -2114,6 +2114,76 @@ static void test_stretch16(HDC screen)
             if (d[p] != 0x8000 + p - (copied ? 16 : 0))
                 fail(180, "BitBlt read a previous clip rectangle");
         }
+
+        /* With a sign change, X reflects the sampled column but Y
+         * reflects the destination row. Both negative starts count. */
+        SetStretchBltMode(dst, COLORONCOLOR);
+        for (int p = 0; p < 256; p++) d[p] = 0x52A5;
+        if (!StretchBlt(dst, 1, 12, 12, -12, src, 8, 0, -8, 8, SRCCOPY))
+            fail(181, "mirrored expansion");
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            WORD want = 0x52A5;
+            if (x >= 1 && x <= 12 && y >= 1 && y <= 12)
+                want = high + 16 * tall[12 - y] + 8 - wide[x - 1];
+            if (d[p] != want)
+                fail(181, "mirrored sample or destination origin");
+        }
+
+        /* Reversing a 2x2 group must preserve both columns for AND.
+         * The hole must not disturb sampling or the original source. */
+        SetStretchBltMode(dst, BLACKONWHITE);
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (ExcludeClipRect(dst, 1, 2, 4, 4) == ERROR ||
+            !StretchBlt(dst, 0, 0, 6, 6, dst, 11, 11, -12, -12, SRCINVERT))
+            fail(182, "mirrored reduction");
+        SelectClipRgn(dst, NULL);
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            WORD want = 0x8000 + p;
+            if (x < 6 && y < 6 && !(x >= 1 && x < 4 && y >= 2 && y < 4))
+                want ^= high + 32 * (5 - y) + 2 * (5 - x);
+            if (d[p] != want)
+                fail(182, "mirrored source group or split clip");
+        }
+
+        /* Equal signed lengths use BitBlt origins. Changing one length
+         * shifts both negative origins even without a reflection. */
+        for (int p = 0; p < 256; p++) d[p] = 0;
+        if (!StretchBlt(dst, 8, 0, -8, 1, src, 8, 0, -8, 1, SRCCOPY) ||
+            d[0] != 0x8000 || d[7] != 0x8007 || d[8] != 0)
+            fail(183, "equal negative widths");
+        if (!StretchBlt(dst, 8, 1, -8, 1, src, 7, 0, -7, 1, SRCCOPY) ||
+            d[16] != 0 || d[17] != 0x8001 || d[23] != 0x8007 || d[24] != 0x8007 || d[25] != 0)
+            fail(184, "unequal negative widths");
+
+        SetStretchBltMode(dst, WHITEONBLACK);
+        if (!StretchBlt(dst, 3, 2, 1, 8, src, 13, 0, -14, 5, SRCCOPY) ||
+            d[2 * 16 + 3] != high + 15 || d[9 * 16 + 3] != high + 79)
+            fail(185, "reflected group reduced to one column");
+        if (!StretchBlt(dst, 0, 2, 2, 1, src, 16, 0, -4, 1, SRCCOPY) ||
+            d[32] != 0 || d[33] != high + 15)
+            fail(186, "reflected group beyond the right edge");
+
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (!StretchBlt(dst, 7, 0, -8, 1, dst, 0, 0, 8, 1, SRCCOPY))
+            fail(187, "in-place reflection");
+        for (int x = 0; x < 8; x++)
+            if (d[x] != high + 7 - x)
+                fail(187, "reflection read its own output");
+
+        /* A one-pixel change still uses the full stretch sampler when
+         * reflecting. Rounding X before reversing repeats column four. */
+        static const BYTE reflected[] = { 6, 5, 4, 4, 3, 2, 1, 0 };
+        static const BYTE reduced[] = { 0, 1, 2, 4, 5, 6, 7 };
+        SetStretchBltMode(dst, COLORONCOLOR);
+        if (!StretchBlt(dst, 8, 0, -8, 7, src, 0, 0, 7, 8, SRCCOPY))
+            fail(188, "reflected one-pixel size change");
+        for (int y = 0; y < 7; y++)
+            for (int x = 0; x < 8; x++)
+                if (d[y * 16 + x + 1] != high + 16 * reduced[y] + reflected[x])
+                    fail(188, "one-pixel shortcut applied to reflection");
+
         SelectObject(src, os);
         SelectObject(dst, od);
         DeleteObject(a);

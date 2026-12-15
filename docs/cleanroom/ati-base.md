@@ -1651,7 +1651,8 @@ keeps the phase of the original columns and the parity of the
 first visible column controls the repeated word.
 
 These observations cover positive extents between separate DIBs.
-Check mirrored transfers, format changes and StretchDIBits separately.
+See [mirroring](#mirrored-stretchblt-at-16-bpp) for negative extents.
+Check format changes and StretchDIBits separately.
 
 ### StretchBlt within one bitmap
 
@@ -1696,7 +1697,68 @@ within a bitmap. For these calls win98rw leaves a destination
 pixel unchanged when its required source group extends outside
 the bitmap. Compare all fully backed groups and the untouched
 background with SE. Test the missing groups against the win98rw
-rule separately. Mirroring and StretchDIBits need their own checks.
+rule separately.
+
+### Mirrored StretchBlt at 16 bpp
+
+Use 32×32 DIBs of the same format on both Rage Pro PCI
+installations. Test all sixteen sign combinations of the source
+and destination widths and heights. Start with positive sizes and
+add the magnitude of each negative dimension to its input origin.
+For a source at (3,3), destination at (4,4) or (5,4) and a source
+word of 8000h + 32y + x, compare the first changed pixel, the
+sampled coordinates across the first row and down the first column,
+and the hash of the whole destination. Initialise it to 1000h and
+use COLORONCOLOR with SRCCOPY and SRCINVERT. Try RGB555 and RGB565
+for 8×8 to 8×8 and 12×12, 12×12 to 6×6, 12×8 to 8×12 and 7×8 to 8×7.
+
+If both signed dimensions match, use the ordinary BitBlt bounds.
+For each negative extent the lower bound is the origin plus the
+signed extent. Otherwise add one to each such lower bound so
+that the starting pixel is included.
+For example, a source at X = 11 of width −8 transferred to a
+positive width of 8 reads columns 11 through 4. For a destination
+width of −8 with both heights equal, the same source contributes
+columns 3 through 10 in ascending order. When both widths are
+negative but their magnitudes differ, shift both origins.
+
+Reflect only the axes where the signs differ. A reflection on
+either axis disables both the one-pixel shortcut and the packed
+SRCCOPY path, even when the sizes have equal magnitudes. Apply
+the [stretch rounding rules](#stretchblt-sampling-at-16-bpp)
+with these changes.
+
+- For X, replace each sampled source column x by S−1−x. When
+  combining a group its reflected endpoint is the leftmost word.
+- For Y, replace the destination row i by D−1−i before sampling.
+  Measure each clipped piece from the full destination.
+- Take only the colour bits of RGB555. When source and destination
+  overlap, read the original source throughout the reflection.
+
+The coordinate probe now matches SE on all 640 calls per driver,
+up from 64 at #399. Of these, 480 are reflections. The other 160
+include 96 stretches with negative sizes but no reflection.
+
+Two further sweeps each cover 6,144 whole destination hashes per
+driver. Use all four stretch modes, both raster operations, both
+formats and all signs. Repeat within one bitmap and between two.
+Use a top-down destination without clipping, then a bottom-up
+destination with the rectangle (7,6) to (10,9) excluded. Start
+at (3,3) and (5,4). Hash in logical row order from zero, replacing
+the 32-bit hash h with (31 × h) XOR the next word.
+
+1. Initialise both bitmaps with the coordinate pattern above.
+   Use the same orientation, the five size pairs above and
+   11×13 to 8×7.
+2. Set each word to 71A3h XOR the low word of (32y + x) × 7213.
+   Reverse the orientation of the separate source. Use 1×9 to 7×4,
+   14×5 to 1×8, 12×9 to 7×1, 13×7 to 10×13, 8×6 to 9×7 and
+   11×13 to 8×7. For the last three pairs on the top-down
+   destination start the output at (−2,−1).
+
+All 12,288 hashes match SE on BASE and ATIR3. These tests use
+fully backed sources. For a reflected group that runs past the
+bitmap edge, win98rw leaves the destination word unchanged.
 
 ### Ellipse and rounded rectangle outlines
 
