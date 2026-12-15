@@ -808,6 +808,46 @@ EXPORT int WINAPI SetStretchBltMode(HDC h, int m) { DC_OR(0); MF1(d, MFO_SETSTRE
 EXPORT int WINAPI GetStretchBltMode(HDC h) { DC_OR(0); return d->stretch; }
 EXPORT int WINAPI SetPolyFillMode(HDC h, int m) { DC_OR(0); MF1(d, MFO_SETPOLYFILLMODE, m); int o = d->polyfill; d->polyfill = m; return o; }
 EXPORT int WINAPI GetPolyFillMode(HDC h) { DC_OR(0); return d->polyfill; }
+/* Quotient and remainder of a * b / d, with 0 < d <= 2^31. */
+u32 scale_div(u32 a, u32 b, u32 d, u32 *rem)
+{
+    u32 product;
+    if (!__builtin_mul_overflow(a, b, &product)) {
+        *rem = product % d;
+        return product / d;
+    }
+
+    /* An off-screen rectangle can have a very large clipped offset.
+     * Double a/d one bit at a time, adding the terms selected by b.
+     * Each sum of two remainders is at most 2*d - 2 and fits in u32. */
+    u32 whole = a / d, part = a % d, q = 0, r = 0;
+    while (b) {
+        if (b & 1) {
+            q += whole;
+            r += part;
+            if (r >= d) { r -= d; q++; }
+        }
+        b >>= 1;
+        whole *= 2;
+        part *= 2;
+        if (part >= d) { part -= d; whole++; }
+    }
+    *rem = r;
+    return q;
+}
+
+/* Magnitudes in unsigned arithmetic so INT_MIN is representable.
+ * Mapping modes round to nearest, with ties away from zero. */
+int mdiv(int a, int n, int dn)
+{
+    if (!dn) return a;
+    u32 d = dn < 0 ? -(u32)dn : (u32)dn, rem;
+    u32 q = scale_div(a < 0 ? -(u32)a : (u32)a, n < 0 ? -(u32)n : (u32)n, d, &rem);
+    if (rem >= (d + 1) / 2)
+        q++;
+    return (int)(((a < 0) ^ (n < 0) ^ (dn < 0)) ? -q : q);
+}
+
 /* The mapping modes: the metric and English ones put one logical unit at
  * a fixed size by the device's HORZSIZE/VERTSIZE (millimetres) with y
  * growing upwards; the isotropic and anisotropic ones keep the extents

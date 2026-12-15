@@ -1175,7 +1175,7 @@ $(B)/guitest.res.o: tests/guitest.rc tools/mkres.py
 
 $(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
 	@mkdir -p $(B)
-	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
 
