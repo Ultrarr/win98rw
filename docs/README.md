@@ -100,6 +100,7 @@ together with its code.
 | add a disk image or a check to do by hand | [TESTING.md](TESTING.md) |
 | change what is measured, or measure again | [BENCH.md](BENCH.md); if a row changes sides against Windows 98, also the speed lines of [../README.md](../README.md), stage 7 of [PLAN.md](PLAN.md) and the comparison |
 | run a game or another third-party program, or fix what one showed | its row in [GAMES.md](GAMES.md) |
+| log which DirectDraw features a game uses | its row in [directx/ddraw-games.md](directx/ddraw-games.md) |
 | add third-party code, data or a download | [../THIRD_PARTY.md](../THIRD_PARTY.md), in the same pull request |
 | describe how a component works | its own document (as in `directx/`); PLAN.md gets only the status and a link |
 

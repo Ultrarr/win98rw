@@ -44,6 +44,8 @@ const char *log_guid(const GUID *g);
 const char *log_rect(const RECT *r);
 const char *log_ddsd(const DDSURFACEDESC *d);
 const char *log_ddsd2(const DDSURFACEDESC2 *d);
+const char *log_ckey(const DDCOLORKEY *k);
+const char *log_bltfx(const DDBLTFX *f);
 const char *log_dsbd(const DSBUFFERDESC *d);
 const char *log_str(const char *s);
 

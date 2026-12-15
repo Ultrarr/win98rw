@@ -105,6 +105,10 @@ def fmt(t, n):
         return '%s', 'log_ddsd((const DDSURFACEDESC *)%s)' % n
     if nt in ('LPDDSURFACEDESC2', 'DDSURFACEDESC2*'):
         return '%s', 'log_ddsd2((const DDSURFACEDESC2 *)%s)' % n
+    if nt in ('LPDDCOLORKEY', 'DDCOLORKEY*'):
+        return '%s', 'log_ckey((const DDCOLORKEY *)%s)' % n
+    if nt in ('LPDDBLTFX', 'DDBLTFX*'):
+        return '%s', 'log_bltfx((const DDBLTFX *)%s)' % n
     if nt in ('LPCDSBUFFERDESC', 'LPDSBUFFERDESC', 'DSBUFFERDESC*'):
         return '%s', 'log_dsbd((const DSBUFFERDESC *)%s)' % n
     if nt in ('D3DVALUE', 'float', 'FLOAT'):
