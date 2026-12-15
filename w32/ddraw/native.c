@@ -465,7 +465,7 @@ static DWORD PASCAL n_SetMode(LPDDHAL_SETMODEDATA d)
 {
     DWORD gen = mode_gen;
     DWORD r = ((LPDDHAL_SETMODE)hel.cb.SetMode)(d);
-    if (gen != mode_gen && (disp.flags & W98RW_DISP_DRIVER))
+    if (gen != mode_gen && !active && (disp.flags & W98RW_DISP_DRIVER))
         native_resume();
     return r;
 }
