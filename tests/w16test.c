@@ -85,7 +85,7 @@ static void pump(DWORD ms)
 
 static int testmode;
 static HANDLE out;
-static char said[4096];
+static char said[16384];
 static int nsaid;
 
 static int len(const char *s) { int n = 0; while (s[n]) n++; return n; }
@@ -435,6 +435,26 @@ static int dd_escapes(HMODULE h, u16 m, u32 pd)
         hex(sc[i]);
     }
     say("\r\n");
+    const u32 *mi = (const u32 *)info[432 / 4];
+    for (u32 i = 0; mi && i < info[428 / 4]; i++, mi += 9) {
+        say("W16TEST: mode ");
+        hex(mi[0]);
+        say(" ");
+        hex(mi[1]);
+        say(" pitch ");
+        hex(mi[2]);
+        say(" bpp ");
+        hex(mi[3]);
+        say(" flags/refresh ");
+        hex(mi[4]);
+        say(" masks ");
+        hex(mi[5]);
+        say(" ");
+        hex(mi[6]);
+        say(" ");
+        hex(mi[7]);
+        say("\r\n");
+    }
     const u32 *vm = (const u32 *)info[(16 + 76) / 4];
     for (u32 i = 0; vm && i < info[(16 + 72) / 4]; i++, vm += 6) {
         say("W16TEST: heap ");

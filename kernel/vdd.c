@@ -157,6 +157,11 @@ static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
     int requested = vm_display_depth();
     if (requested)
         depth = requested;
+    u32 res = vm_display_res();
+    if (res) {
+        width = (int)(res & 0xFFFF);
+        height = (int)(res >> 16);
+    }
     d.xres = (u16)width;
     d.yres = (u16)height;
     d.dpi = 96;
