@@ -2824,6 +2824,14 @@ static int xsend_ok(UINT m)
  * up at once and the answer is 0, so that one hung program does not stop
  * the desktop, the taskbar or the program that activates another window.
  * A program's own SendMessage waits as long as it takes, as in Windows. */
+/* a shared procedure that is not its class's own: a subclass (COMCTL32's
+ * tooltips subclass a program's window this way) that passes the message
+ * on to the procedure it replaced, which may be the program's own code */
+static int subclassed(struct wnd *w)
+{
+    return w->cls && w->proc != w->cls->wc.lpfnWndProc;
+}
+
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
     LRESULT r = 0;
@@ -2843,18 +2851,19 @@ int wsend_x(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESUL
      * DefDlgProc, the old procedure from a subclass), which is not in this
      * address space. */
     if (w->tid && w->tid != MET() &&
-        (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m)))
+        (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m) || subclassed(w)))
         return xsend(w, m, wp, lp, f, ms, r);
     *r = w->proc(w->h, m, wp, lp);
     return 1;
 }
 
-/* SendNotifyMessage, SendMessageCallback: wsend_x without waiting for a
- * window of another thread; FALSE only when no message slot was free */
+/* SendNotifyMessage, SendMessageCallback: a window of another thread
+ * gets the message in its own thread, as in Windows, and the sender does
+ * not wait; whatever the procedure is, since the sender is not there to
+ * lend it its address space. FALSE only when no message slot was free. */
 BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
-    if (w->proc && w->tid && w->tid != MET() &&
-        (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m))) {
+    if (w->proc && w->tid && w->tid != MET()) {
         if (xsend_async(w, m, wp, lp, cb, d))
             return TRUE;
         SetLastError(ERROR_NOT_ENOUGH_QUOTA);
