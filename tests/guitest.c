@@ -881,6 +881,51 @@ static void test_hung(HWND w)
     note("Close Program ended a program that did not respond");
 }
 
+/* Hash the whole table in order, including repeated colours. The values
+ * come from Win98 SE on both Rage Pro display drivers. */
+static DWORD palette_hash(const PALETTEENTRY *p, UINT n)
+{
+    DWORD hash = 0;
+    for (UINT i = 0; i < n; i++)
+        hash = hash * 31 ^ RGB(p[i].peRed, p[i].peGreen, p[i].peBlue);
+    return hash;
+}
+
+static void test_system_palette(HDC dc, int indexed)
+{
+    HPALETTE stock = GetStockObject(DEFAULT_PALETTE);
+    PALETTEENTRY e[256];
+    if (GetSystemPaletteEntries(NULL, 0, 1, e) ||
+        GetSystemPaletteEntries(dc, 15, 3, NULL) != 20 ||
+        GetSystemPaletteEntries(dc, 0, 256, e) != 256 ||
+        palette_hash(e, 256) != (indexed ? 0xB87F1D87 : 0xB764606B))
+        fail(159, "system palette colours or count");
+    for (int i = 0; i < 256; i++)
+        if (e[i].peFlags != (!indexed && i >= 10 && i < 246 ? PC_NOCOLLAPSE : 0))
+            fail(159, "system palette flags");
+    e[2].peRed = 42;
+    if (GetSystemPaletteEntries(dc, 254, 4, e) != 2 || e[1].peRed != 255 || e[2].peRed != 42 ||
+        GetSystemPaletteEntries(dc, 256, 1, e) != 0 ||
+        GetSystemPaletteEntries(dc, 33, 4, e) != 4 ||
+        RGB(e[1].peRed, e[1].peGreen, e[1].peBlue) != (indexed ? RGB(191, 159, 63) : RGB(51, 51, 0)))
+        fail(160, "partial system palette");
+    HPALETTE p = CreateHalftonePalette(dc);
+    if (!p || (indexed ? p == stock : p != stock) ||
+        GetPaletteEntries(p, 0, 256, e) != (indexed ? 256u : 20u) ||
+        palette_hash(e, indexed ? 256 : 20) != (indexed ? 0xB764606B : 0x3C0E671B))
+        fail(161, "halftone palette for device context");
+    if (p != stock)
+        DeleteObject(p);
+    p = CreateHalftonePalette(NULL);
+    if (!p || p == stock || GetPaletteEntries(p, 0, 256, e) != 256 ||
+        palette_hash(e, 256) != 0xB764606B)
+        fail(162, "halftone palette without a device context");
+    for (int i = 0; i < 256; i++)
+        if (e[i].peFlags != (i >= 10 && i < 246 ? PC_NOCOLLAPSE : 0))
+            fail(162, "halftone palette flags");
+    DeleteObject(p);
+}
+
 static void test_depths(HWND w, int testmode)
 {
     static const int depth[3] = { 16, 32, 24 };
@@ -921,6 +966,15 @@ static void test_depths(HWND w, int testmode)
         int bpp = GetDeviceCaps(sdc, BITSPIXEL);
         if (bpp != depth[k] || (GetDeviceCaps(sdc, RASTERCAPS) & RC_PALETTE) || GetDeviceCaps(sdc, HORZRES) != sw)
             fail(89, "GetDeviceCaps after a depth change");
+        if (depth[k] == 16) {
+            test_system_palette(sdc, 0);
+            HDC mono = CreateCompatibleDC(sdc);
+            PALETTEENTRY m[256];
+            if (!mono || GetSystemPaletteEntries(mono, 0, 256, m) != 256 ||
+                palette_hash(m, 256) != 0xE6D5BC00)
+                fail(163, "monochrome bitmap on 16-bit desktop");
+            DeleteDC(mono);
+        }
         if (testmode && dispi_bpp() >= 0 && dispi_bpp() != depth[k]) {
             wsprintfA(b, "the card is at %d bpp, want %d", dispi_bpp(), depth[k]);
             fail(90, b);
@@ -1791,6 +1845,7 @@ static void test_splash(HINSTANCE inst)
 
 static void test_pixel_colours(HDC screen)
 {
+    test_system_palette(screen, 1);
     PALETTEENTRY pal[256];
     if (GetSystemPaletteEntries(screen, 0, 256, pal) != 256)
         fail(153, "read desktop palette");
@@ -1818,6 +1873,8 @@ static void test_pixel_colours(HDC screen)
     HGDIOBJ old = SelectObject(dst, wide);
     if (!src || !wide || !old)
         fail(154, "32-bit pixel test bitmap");
+    test_system_palette(src, 1);        /* fresh compatible DC */
+    test_system_palette(dst, 0);        /* DIB selected on an indexed screen */
     for (int rgb565 = 0; rgb565 <= 1; rgb565++) {
         bi.h.biBitCount = 16;
         bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;

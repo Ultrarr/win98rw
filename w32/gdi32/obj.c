@@ -283,36 +283,82 @@ EXPORT HPALETTE WINAPI CreatePalette(const LOGPALETTE *lp)
     return h;
 }
 
-/* The halftone palette: the 20 static colours at both ends (taken from
- * the default palette, so they map one to one onto the system palette),
- * a 6x6x6 colour cube and 20 greys between. Programs select it into a
- * DC for HALFTONE stretching or, as Delphi's VCL does on 8 bpp screens,
- * to give pictures without a palette of their own a spread of colours. */
+/* Windows 98's halftone colours, measured with GetPaletteEntries.
+ * The two end groups include greys and UI colours. The middle 204
+ * entries give the order in a 6 by 6 by 6 cube, red varying fastest.
+ * This order is visible both to indexed images and to palette lookup. */
+static void halftone_entries(UINT first, UINT n, PALETTEENTRY *entries)
+{
+    static const PALETTEENTRY low[] = {
+        { 4, 4, 4, 0 }, { 8, 8, 8, 0 }, { 12, 12, 12, 0 },
+        { 17, 17, 17, 0 }, { 22, 22, 22, 0 }, { 28, 28, 28, 0 },
+        { 34, 34, 34, 0 }, { 41, 41, 41, 0 }, { 85, 85, 85, 0 },
+        { 77, 77, 77, 0 }, { 66, 66, 66, 0 }, { 57, 57, 57, 0 },
+        { 255, 124, 128, 0 }, { 255, 80, 80, 0 }, { 214, 0, 147, 0 },
+        { 204, 236, 255, 0 }, { 239, 214, 198, 0 }, { 231, 231, 214, 0 },
+        { 173, 169, 144, 0 },
+    };
+    static const BYTE cube[] = {
+          1,   2,   3,   4,   6,   7,   8,   9,  10,  11,  12,  13,
+         14,  15,  16,  17,  18,  19,  20,  21,  22,  23,  24,  25,
+         26,  27,  28,  29,  32,  33,  34,  36,  37,  38,  39,  40,
+         41,  42,  43,  44,  45,  46,  47,  48,  49,  50,  51,  52,
+         53,  54,  55,  56,  57,  58,  59,  60,  61,  62,  63,  64,
+         65,  67,  68,  69,  70,  71,  72,  73,  74,  75,  76,  77,
+         78,  79,  80,  81,  82,  83,  84,  85,  86,  87,  88,  90,
+         91,  92,  93,  94,  95,  96,  97,  99, 100, 101, 102, 103,
+        105, 106, 149, 184, 126, 117, 111, 112, 108, 115, 110, 118,
+        113, 120, 121, 116, 123, 124, 119, 127, 128, 129, 130, 131,
+        132, 133,  98, 135, 136, 137, 138, 139, 134, 141, 142, 143,
+        144, 109, 146, 147, 148, 114, 151, 152, 153, 154, 155, 156,
+        157, 122, 159, 160, 125, 162, 163, 164, 165, 166, 167, 168,
+        169, 170, 171, 172, 173, 174, 175, 140, 177, 178, 179, 145,
+        182, 183, 150, 187, 188, 189, 190, 191, 192, 193, 158, 195,
+        196, 161, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207,
+        208, 209, 211, 176, 213, 214,  89, 104, 107, 194, 197, 212,
+    };
+    static const PALETTEENTRY high[] = {
+        { 165, 0, 33, 0 }, { 95, 95, 95, 0 }, { 119, 119, 119, 0 },
+        { 134, 134, 134, 0 }, { 150, 150, 150, 0 }, { 203, 203, 203, 0 },
+        { 178, 178, 178, 0 }, { 215, 215, 215, 0 }, { 221, 221, 221, 0 },
+        { 227, 227, 227, 0 }, { 234, 234, 234, 0 }, { 241, 241, 241, 0 },
+        { 248, 248, 248, 0 },
+    };
+    PALETTEENTRY st[20];
+    GetPaletteEntries(GetStockObject(DEFAULT_PALETTE), 0, 20, st);
+    for (UINT i = first; i < first + n; i++, entries++) {
+        if (i < 10)
+            *entries = st[i];
+        else if (i < 29)
+            *entries = low[i - 10];
+        else if (i < 233) {
+            int v = cube[i - 29];
+            *entries = (PALETTEENTRY){ (v % 6) * 51, (v / 6 % 6) * 51, (v / 36) * 51, 0 };
+        } else if (i < 246)
+            *entries = high[i - 233];
+        else
+            *entries = st[i - 236];
+        if (i >= 10 && i < 246)
+            entries->peFlags = PC_NOCOLLAPSE;
+    }
+}
+
+/* A DIB section has its own colour table even on an indexed desktop.
+ * A null DC asks for the full halftone palette at either depth. */
+static int indexed_dc(const struct dc *d)
+{
+    return screen.bpp == 8 && !d->s->is_dib;
+}
+
 EXPORT HPALETTE WINAPI CreateHalftonePalette(HDC dc)
 {
+    struct dc *d = dc_get(dc);
+    if (d && !indexed_dc(d))
+        return GetStockObject(DEFAULT_PALETTE);
     struct { WORD ver, n; PALETTEENTRY e[256]; } lp;
     lp.ver = 0x300;
     lp.n = 256;
-    PALETTEENTRY st[20];
-    GetPaletteEntries(GetStockObject(DEFAULT_PALETTE), 0, 20, st);
-    for (int i = 0; i < 10; i++) {
-        lp.e[i] = st[i];
-        lp.e[246 + i] = st[10 + i];
-    }
-    int k = 10;
-    for (int r = 0; r < 6; r++)
-        for (int g = 0; g < 6; g++)
-            for (int b = 0; b < 6; b++, k++) {
-                lp.e[k].peRed = (BYTE)(r * 51);
-                lp.e[k].peGreen = (BYTE)(g * 51);
-                lp.e[k].peBlue = (BYTE)(b * 51);
-                lp.e[k].peFlags = 0;
-            }
-    for (int i = 0; i < 20; i++, k++) {         /* greys between the cube's steps of 51 */
-        BYTE v = (BYTE)(((i / 4) * 51) + (i % 4 + 1) * 51 / 5);
-        lp.e[k].peRed = lp.e[k].peGreen = lp.e[k].peBlue = v;
-        lp.e[k].peFlags = 0;
-    }
+    halftone_entries(0, 256, lp.e);
     return CreatePalette((LOGPALETTE *)&lp);
 }
 
@@ -1285,12 +1331,31 @@ EXPORT UINT WINAPI SetSystemPaletteUse(HDC h, UINT u)
 EXPORT UINT WINAPI GetSystemPaletteUse(HDC h) { return nostatic ? SYSPAL_NOSTATIC : SYSPAL_STATIC; }
 EXPORT UINT WINAPI GetSystemPaletteEntries(HDC h, UINT first, UINT n, PALETTEENTRY *e)
 {
+    struct dc *d = dc_get(h);
+    if (!d)
+        return 0;
     if (!e)
-        return 256;
-    for (UINT i = 0; i < n && first + i < 256; i++) {
-        e[i].peRed = screen_pal[first + i].rgbRed; e[i].peGreen = screen_pal[first + i].rgbGreen;
-        e[i].peBlue = screen_pal[first + i].rgbBlue; e[i].peFlags = 0;
+        return 20;
+    /* On a high-colour desktop a monochrome device bitmap supplies
+     * one constant colour, independent of the starting index. */
+    if (screen.bpp > 8 && !d->s->is_dib && d->s->bpp == 1) {
+        if (n > 256)
+            n = 256;
+        for (UINT i = 0; i < n; i++)
+            e[i] = (PALETTEENTRY){ 252, 252, 252, 0 };
+        return n;
     }
+    if (first >= 256)
+        return 0;
+    if (n > 256 - first)
+        n = 256 - first;
+    if (indexed_dc(d)) {
+        for (UINT i = 0; i < n; i++) {
+            RGBQUAD c = screen_pal[first + i];
+            e[i] = (PALETTEENTRY){ c.rgbRed, c.rgbGreen, c.rgbBlue, 0 };
+        }
+    } else
+        halftone_entries(first, n, e);
     return n;
 }
 EXPORT UINT WINAPI GetPaletteEntries(HPALETTE h, UINT first, UINT n, PALETTEENTRY *e)

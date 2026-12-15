@@ -671,7 +671,9 @@ Next display work on emulators, in order:
    [GDI colours](cleanroom/ati-base.md#gdi-pixel-colours) now match
    for the default indexed desktop and for GetPixel on RGB555 and
    RGB565. The same checks pass before and after primary flips.
-   Check the halftone palette and 16-bit brush fills separately.
+   [System and halftone palettes](cleanroom/ati-base.md#system-and-halftone-palettes)
+   now match on the screen, compatible bitmaps and DIB sections.
+   Check 16-bit brush fills separately, including the pattern origin.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for

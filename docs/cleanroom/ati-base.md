@@ -1476,10 +1476,48 @@ value 1 becomes 15 on a copy and 16 through GetPixel.
 For each driver repeat on both desktop depths and both 16-bit
 formats. All 2,048 samples match for both directions of the copy
 and for the stored SetPixel words. A separate FillRect column still
-differs in 1,256 positions, the same as before this change. Also
-compare GetSystemPaletteEntries separately at 16 bpp. Entries 10
-through 245 differ from SE in that mode. The high-colour desktop
-does not use those entries for GetPixel.
+differs in 1,256 positions. For a solid brush with RGB(133,133,133)
+on a 16-bit RGB555 DIB, SE alternates 4210h and 3DEFh in the first
+row. Comparing the stored words isolates this from GetPixel.
+
+### System and halftone palettes
+
+Use the same two Rage Pro PCI installations. Without DirectDraw,
+switch the desktop from 8 to 16 bpp and back. Query the screen DC
+and a compatible DC before and after selecting a 1-bit bitmap, a
+screen-compatible colour bitmap and 8, 16 and 32 bpp DIB sections.
+For each DC, read 256 entries with GetSystemPaletteEntries. Compare
+the handle from CreateHalftonePalette with GetStockObject(DEFAULT_PALETTE)
+and read its entries with GetPaletteEntries.
+
+| DC | GetSystemPaletteEntries | CreateHalftonePalette |
+| --- | --- | --- |
+| Screen or device bitmap at 8 bpp | Current system colours | New 256-colour halftone palette |
+| Screen or colour device bitmap at 16 bpp | Halftone colours | Stock 20-colour palette |
+| Fresh compatible DC or 1-bit device bitmap at 16 bpp | RGB(252,252,252) throughout | Stock 20-colour palette |
+| DIB section at either desktop depth | Halftone colours | Stock 20-colour palette |
+| NULL | No entries | New 256-colour halftone palette |
+
+The full halftone table starts and ends with the ten static colours
+from each end of the system palette. Entries 10–28 and 233–245
+include greys and UI colours. Entries 29–232 select 204 colours
+from a six-level RGB cube in a specific order. Only entries 10–245
+have PC_NOCOLLAPSE. The indexed system table and stock palette have
+zero flags. To check the RGB order, start a DWORD at zero and for
+each entry multiply by 31 and XOR with its COLORREF. The initial
+indexed, full halftone and stock tables give B87F1D87h, B764606Bh
+and 3C0E671Bh respectively.
+
+With a valid DC and no output buffer, GetSystemPaletteEntries
+returns 20 even for a request starting at 15 with length 3.
+Starting at 254 with space for eight entries returns two. Starting
+at 256 returns zero. The monochrome case on a 16-bit desktop
+returns the same grey independently of the index, including eight
+and one entries for those two requests. win98rw caps a single
+monochrome read at 256 entries. Both drivers match SE on all 68
+lines of this comparison, including flags and partial reads. A
+second run comparing every entry on the screen DC also agrees,
+including the 236 previously different system colours at 16 bpp.
 
 ### Blits with and without software fallback
 
