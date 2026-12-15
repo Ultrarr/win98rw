@@ -7,7 +7,7 @@
 #        that release's tree into $b/wine/tree (checked against its commit);
 #        neither is kept in the repository
 # build  compiles one program per DLL: the DirectX ones with MinGW's headers
-#        (DDRAW_T.EXE, DSOUND_T.EXE, D3D8_T.EXE, D3D9_T.EXE), the system DLLs'
+#        (DDRAW_T.EXE, DSOUND_T.EXE, D3D8_T.EXE, D3D9_T.EXE, DSDMO_T.EXE), the system DLLs'
 #        ones in Wine's own tree, by Wine's build, with its headers
 #        (KERNEL32_T.EXE, USER32_T.EXE, GDI32_T.EXE, COMCTL32_T.EXE), and
 #        WINETEST.EXE, the runner, then makes
@@ -31,8 +31,9 @@ declare -A sources=(
     [dsound]="capture.c ds3d.c ds3d8.c dsound.c dsound8.c duplex.c propset.c dsound_test.h"
     [d3d8]="device.c stateblock.c visual.c"
     [d3d9]="d3d9ex.c device.c stateblock.c visual.c utils.h"
+    [dsdmo]="dsdmo.c"
 )
-modules="ddraw dsound d3d8 d3d9"
+modules="ddraw dsound d3d8 d3d9 dsdmo"
 # the tests built in Wine's tree, by Wine's own build
 tree_modules="kernel32 user32 gdi32 comctl32"
 # what Wine's configure may leave out: the tests need none of it

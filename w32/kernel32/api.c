@@ -295,13 +295,53 @@ static BOOL own_memory(HANDLE p, LPVOID to, LPCVOID from, SIZE_T n, SIZE_T *done
     return TRUE;
 }
 
+/* another process's memory: the kernel copies between the address
+ * spaces (vendor API 324h), up to the first page that is not there */
+static BOOL other_memory(HANDLE p, u32 src, u32 dst, SIZE_T n, SIZE_T *done, int write)
+{
+    if (done)
+        *done = 0;
+    struct proc *q = proc_of(p);
+    if (!q) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (q->state != P_RUN || !q->as_live) {
+        SETERR(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    u32 as = q->as, c = n, w = (u32)write;
+    if (n && k32_vcall(0x324, &as, &c, &w, &src, &dst)) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    if (n && c != n) {
+        if (done)
+            *done = c;
+        SETERR(ERROR_NOACCESS);
+        return FALSE;
+    }
+    if (done)
+        *done = n;
+    return TRUE;
+}
+
+static int is_other(HANDLE p)
+{
+    return p != GetCurrentProcess() && proc_of(p) && proc_of(p) != cur && k32_have_vendor();
+}
+
 EXPORT BOOL WINAPI ReadProcessMemory(HANDLE p, LPCVOID addr, LPVOID buf, SIZE_T n, SIZE_T *done)
 {
+    if (is_other(p))
+        return other_memory(p, (u32)addr, (u32)buf, n, done, 0);
     return own_memory(p, buf, addr, n, done);
 }
 
 EXPORT BOOL WINAPI WriteProcessMemory(HANDLE p, LPVOID addr, LPCVOID buf, SIZE_T n, SIZE_T *done)
 {
+    if (is_other(p))
+        return other_memory(p, (u32)buf, (u32)addr, n, done, 1);
     return own_memory(p, addr, buf, n, done);
 }
 
@@ -662,9 +702,6 @@ EXPORT int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
     return c < 0 ? -1 : c > 0;
 }
 
-EXPORT VOID WINAPI OutputDebugStringA(LPCSTR s) { dbg("%s", s); }
-EXPORT BOOL WINAPI IsDebuggerPresent(void) { return FALSE; }
-EXPORT VOID WINAPI DebugBreak(void) { }
 
 /* Each page of the range is touched, a fault answers TRUE (k32_probe_copy) */
 EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n)

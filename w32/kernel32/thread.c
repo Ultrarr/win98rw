@@ -104,8 +104,9 @@ void thread_kill_others(struct proc *p, u32 code)
             kill_kernel_thread(t);
             t->exit_code = code;
             t->state = T_DONE;
-        k32_reap_due = 1;
+            k32_reap_due = 1;
             user_thread_end(t->tid);    /* its windows, before the process's */
+            dbg_thread_gone(t);         /* the processes it debugged */
         }
     }
 }
@@ -155,6 +156,7 @@ static void __attribute__((noreturn, used)) thread_entry(LPTHREAD_START_ROUTINE 
      * the kernel gives every new FPU context. */
     static const WORD cw = 0x27F;
     __asm__ volatile("fninit\n\tfldcw %0" :: "m"(cw));
+    dbg_thread_start(k32_self(), (u32)fn);
     dll_notify(DLL_THREAD_ATTACH);
     ExitThread(fn(param));
 }
@@ -230,6 +232,8 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
         ExitProcess(code);              /* the last one: the process ends */
     dll_notify(DLL_THREAD_DETACH);
     user_thread_end(me->tid);
+    dbg_thread_exit(code);
+    dbg_thread_gone(me);
     me->exit_code = code;
     me->state = T_DONE;
     k32_reap_due = 1;
@@ -258,6 +262,8 @@ EXPORT BOOL WINAPI TerminateThread(HANDLE h, DWORD code)
     }
     kill_kernel_thread(t);
     user_thread_end(t->tid);
+    dbg_thread_killed(t, code);
+    dbg_thread_gone(t);
     t->exit_code = code;
     t->state = T_DONE;
     k32_reap_due = 1;
@@ -280,13 +286,15 @@ static void set_running(struct thread *t, int run)
     k32_vcall(0x315, &k, &c, NULL, NULL, NULL);
 }
 
+/* A thread a debugger has stopped (debug.c) runs again only once the
+ * debugger lets it go and nobody else has it suspended. */
 EXPORT DWORD WINAPI SuspendThread(HANDLE h)
 {
     struct thread *t = thread_of(h);
     if (!t || t->state != T_RUN)
         return (DWORD)-1;
     DWORD old = t->suspend++;
-    if (!old)
+    if (!old && !t->dbg_frozen)
         set_running(t, 0);
     return old;
 }
@@ -297,9 +305,16 @@ EXPORT DWORD WINAPI ResumeThread(HANDLE h)
     if (!t || t->state != T_RUN)
         return (DWORD)-1;
     DWORD old = t->suspend;
-    if (old && !--t->suspend)
+    if (old && !--t->suspend && !t->dbg_frozen)
         set_running(t, 1);
     return old;
+}
+
+void thread_freeze(struct thread *t, int on)
+{
+    t->dbg_frozen = (u8)(on != 0);
+    if (!t->suspend)
+        set_running(t, !on);
 }
 
 /* GetThreadContext / SetThreadContext. Another thread (suspended, as
@@ -329,6 +344,28 @@ EXPORT BOOL WINAPI GetThreadContext(HANDLE h, LPCONTEXT c)
         return FALSE;
     }
     DWORD f = c->ContextFlags;
+    if (t != k32_self() && t->dbg_ctx) {
+        /* stopped in an exception for its debugger: that exception's
+         * context (debug.c), as the debugger has to see it */
+        const CONTEXT *x = t->dbg_ctx;
+        if ((f & CONTEXT_CONTROL) == CONTEXT_CONTROL) {
+            c->Ebp = x->Ebp; c->Eip = x->Eip; c->SegCs = x->SegCs; c->EFlags = x->EFlags;
+            c->Esp = x->Esp; c->SegSs = x->SegSs;
+        }
+        if ((f & CONTEXT_INTEGER) == CONTEXT_INTEGER) {
+            c->Edi = x->Edi; c->Esi = x->Esi; c->Ebx = x->Ebx; c->Edx = x->Edx; c->Ecx = x->Ecx; c->Eax = x->Eax;
+        }
+        if ((f & CONTEXT_SEGMENTS) == CONTEXT_SEGMENTS) {
+            c->SegGs = x->SegGs; c->SegFs = x->SegFs; c->SegEs = x->SegEs; c->SegDs = x->SegDs;
+        }
+        if ((f & CONTEXT_FLOATING_POINT) == CONTEXT_FLOATING_POINT)
+            c->FloatSave = x->FloatSave;
+        if ((f & CONTEXT_DEBUG_REGISTERS) == CONTEXT_DEBUG_REGISTERS) {
+            c->Dr0 = t->dr[0]; c->Dr1 = t->dr[1]; c->Dr2 = t->dr[2]; c->Dr3 = t->dr[3];
+            c->Dr6 = t->dr[4]; c->Dr7 = t->dr[5];
+        }
+        return TRUE;
+    }
     struct kregs b;
     memset(&b, 0, sizeof b);
     if (t == k32_self()) {
@@ -384,6 +421,16 @@ EXPORT BOOL WINAPI SetThreadContext(HANDLE h, const CONTEXT *c)
         return TRUE;
     if (t == k32_self())            /* the caller's own registers: not changed (undefined in the SDK) */
         return TRUE;
+    if (t->dbg_ctx) {               /* its exception's context, which it goes on from (debug.c) */
+        CONTEXT *x = t->dbg_ctx;
+        if (ctl) {
+            x->Ebp = c->Ebp; x->Eip = c->Eip; x->EFlags = c->EFlags; x->Esp = c->Esp;
+        }
+        if (in) {
+            x->Edi = c->Edi; x->Esi = c->Esi; x->Ebx = c->Ebx; x->Edx = c->Edx; x->Ecx = c->Ecx; x->Eax = c->Eax;
+        }
+        return TRUE;
+    }
     struct kregs b;
     if (!kregs_io(t, &b, 0))
         return FALSE;

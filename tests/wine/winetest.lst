@@ -11,13 +11,14 @@ DDRAW_T.EXE ddrawmodes crash 300
 DDRAW_T.EXE dsurface 71 300
 DDRAW_T.EXE refcount 1 300
 DDRAW_T.EXE visual 0 300
-DSOUND_T.EXE capture 2 120
+DSOUND_T.EXE capture 0 120
 DSOUND_T.EXE ds3d 0 300
 DSOUND_T.EXE ds3d8 0 300
-DSOUND_T.EXE dsound 10 300
-DSOUND_T.EXE dsound8 crash 300
+DSOUND_T.EXE dsound 8 300
+DSOUND_T.EXE dsound8 8 300
 DSOUND_T.EXE duplex 0 120
-DSOUND_T.EXE propset 2 120
+DSOUND_T.EXE propset 0 120
+DSDMO_T.EXE dsdmo 0 120
 D3D8_T.EXE device crash 300
 D3D8_T.EXE stateblock 20 300
 D3D8_T.EXE visual 5 300
@@ -31,7 +32,7 @@ KERNEL32_T.EXE change 149 60
 KERNEL32_T.EXE codepage 109 60
 KERNEL32_T.EXE comm 0 60
 KERNEL32_T.EXE console 166 60
-KERNEL32_T.EXE debugger timeout 60
+KERNEL32_T.EXE debugger 3 60
 KERNEL32_T.EXE directory 10 120
 KERNEL32_T.EXE drive 4 60
 KERNEL32_T.EXE environ 240 60
@@ -93,7 +94,7 @@ GDI32_T.EXE generated 0 60
 GDI32_T.EXE icm 10 60
 GDI32_T.EXE mapping 5 60
 GDI32_T.EXE metafile 2574 60
-GDI32_T.EXE palette 1533 60
+GDI32_T.EXE palette 1526 60
 GDI32_T.EXE path 940 60
 GDI32_T.EXE pen 432 60
 COMCTL32_T.EXE animate 6 60

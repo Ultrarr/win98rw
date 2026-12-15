@@ -377,6 +377,9 @@ u32 k32_wait(u32 ms, int input)
     return e ? 1 : 0;
 }
 
+static struct thread *thread_of(u32 tid);
+struct thread *thread_by_tid(u32 tid) { return thread_of(tid); }
+
 static struct thread *thread_of(u32 tid)
 {
     if (tid & 0x80000000u) {            /* not a process's first: its slot is in the id */
@@ -639,6 +642,7 @@ static u32 child_main(void)
     }
     if (m->is_dll)
         proc_exit(254);
+    dbg_initial_break();                /* a debugger that started it stops it here */
     return k32_run_exe(m);
 }
 
@@ -697,6 +701,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->exit_code = STILL_ACTIVE;
     p->parent = me->pid;
     p->error_mode = me->error_mode;     /* inherited, as SetErrorMode says */
+    dbg_spawned(p, me);                 /* DEBUG_PROCESS: its debugger's too */
     for (u32 i = 0; i < 3; i++) {
         /* inherited: the same handles, or those CreateProcess was given
          * (STARTF_USESTDHANDLES). A pipe's end gets a handle of the
@@ -784,9 +789,11 @@ void proc_exit(u32 code)
     struct proc *me = cur;
     if (me == procs)
         k32_exit_to_dos(code & 0xFF);
+    dbg_process_exit(code);             /* its debugger, while its threads are still there */
     thread_kill_others(me, code);
     proc_end(me, code);
     struct thread *t = k32_self();
+    dbg_thread_gone(t);                 /* the processes it debugged end too */
     t->exit_code = code;
     t->state = T_DONE;
     k32_reap_due = 1;
@@ -801,6 +808,7 @@ void proc_kill(struct proc *p, u32 code)
         proc_exit(code);
     if (p->state != P_RUN || p == procs)
         return;
+    dbg_process_killed(p, code);
     thread_kill_others(p, code);
     proc_end(p, code);
     proc_reap();

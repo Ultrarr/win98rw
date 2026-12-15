@@ -467,6 +467,14 @@ Done:
   shared writable sections (#345, [TESTING.md](TESTING.md#shared-dll-data)),
   `HeapValidate` and heap calls that refuse stale and foreign blocks
   (#287, [TESTING.md](TESTING.md#heap-damage)).
+- The debugging API ([cleanroom/debug-api.md](cleanroom/debug-api.md)):
+  `CreateProcess` with `DEBUG_PROCESS`, `WaitForDebugEvent`,
+  `ContinueDebugEvent`, `DebugActiveProcess`, every debug event in
+  Windows 98's order, first and last chance of exceptions with the
+  context a debugger changes, `INT 3` and the single step as exceptions,
+  `ReadProcessMemory`/`WriteProcessMemory` of another process (vendor
+  API 324h), a debugger's end ending its debuggees, and the just-in-time
+  debugger of WIN.INI `[AeDebug]` (`DBGTEST`).
 - The registry tree in memory: one allocation per key or value, name
   and data included (#282,
   [memory measurement](BENCH.md#registry-tree-memory)).
@@ -779,7 +787,9 @@ Next display work on emulators, in order:
    now reaches the first turn of a quick match after the USER32 dialog
    font fix. Its menus use source keys. Jazz 2 used no keys through Dungeon Dilemma.
    Look for games that use destination or combined keys before narrowing
-   HEL support. Check the device certification flag on ATIR3.
+   HEL support. The [certification comparison](cleanroom/ati-base.md#directdraw-certification)
+   covers both PCI drivers. win98rw reports certification for all
+   drivers as a compatibility policy, including BASE.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

@@ -443,6 +443,8 @@ static void t_emulation(void)
     HR(IDirectDraw2_GetCaps(dd, &hw, &sw), DD_OK);
     CHECK(hw.dwCaps == DDCAPS_NOHARDWARE && !hw.dwVidMemTotal && !hw.dwVidMemFree &&
           !sw.dwVidMemTotal && !sw.dwVidMemFree && (sw.dwCaps & DDCAPS_BLT), "emulation caps");
+    CHECK((hw.dwCaps2 & DDCAPS2_CERTIFIED) && (sw.dwCaps2 & DDCAPS2_CERTIFIED),
+          "disabled device and HEL certification");
     CHECK(sw.dwCKeyCaps == DDCKEYCAPS_SRCBLT && sw.dwSSBCKeyCaps == sw.dwCKeyCaps &&
           sw.dwSVBCKeyCaps == sw.dwCKeyCaps && sw.dwVSBCKeyCaps == sw.dwCKeyCaps, "emulation colour key caps");
     check_hel_stretch(&sw);
@@ -2495,6 +2497,7 @@ static void t_hardware_only(void)
     HR(IDirectDraw_GetCaps(a, &hw, &sw), DD_OK);
     CHECK(!sw.dwCaps && !sw.dwCaps2 && !sw.dwPalCaps && !sw.dwZBufferBitDepths && hw.dwVidMemFree,
           "hardware only caps");
+    CHECK(hw.dwCaps2 & DDCAPS2_CERTIFIED, "hardware only certification");
     IDirectDrawSurface *src = mk_surface(a, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN);
     IDirectDrawSurface *dst = mk_surface(a, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN);
     fill(src, NULL, 77);
@@ -2960,6 +2963,14 @@ static void t_hal(IDirectDraw *dd)
     IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *m = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
     CHECK(!(hw.dwCaps2 & DDCAPS2_PRIMARYGAMMA), "unexpected primary gamma");
+    CHECK((hw.dwCaps2 & DDCAPS2_CERTIFIED) && (emu.dwCaps2 & DDCAPS2_CERTIFIED),
+          "HAL and HEL certification");
+    IDirectDraw7 *dd7 = NULL;
+    DDDEVICEIDENTIFIER2 id = { 0 };
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw7, (void **)&dd7), DD_OK);
+    HR(IDirectDraw7_GetDeviceIdentifier(dd7, &id, 0), DD_OK);
+    CHECK(id.dwWHQLLevel == 1, "DD7 certification level");
+    IDirectDraw7_Release(dd7);
     t_no_gamma(a);
     IDirectDrawSurface *p = mk_primary(dd, 0);
     t_no_gamma(p);

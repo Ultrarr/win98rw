@@ -1125,6 +1125,49 @@ static u32 as_new(void)
     return a;
 }
 
+/* 1 if ring 3 may read (write) the n bytes at lin of the running address
+ * space: program memory below the kernel, pages there or brought in */
+static int as_user_ok(u32 lin, u32 n, int write)
+{
+    if (lin < CLIENT_LIN_BASE || lin + n < lin || lin + n > 0xC0000000u)
+        return 0;
+    for (u32 p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
+        if (!mm_user_access(p, write))
+            return 0;
+    return 1;
+}
+
+/* For 324h: n bytes from src to dst, one of them in address space a and
+ * the other in the running one (to_other: dst is a's). Copied page by
+ * page through a buffer of the kernel's, each side checked in its own
+ * address space; returns the bytes copied, up to the first page that is
+ * not there. */
+static u32 as_copy(u32 a, u32 src, u32 dst, u32 n, int to_other)
+{
+    static u8 buf[4096];
+    u32 done = 0, mine = H->cur_as;
+    while (done < n) {
+        u32 s = src + done, d = dst + done, c = n - done;
+        if (c > 4096 - (s & 0xFFF))
+            c = 4096 - (s & 0xFFF);
+        if (c > 4096 - (d & 0xFFF))
+            c = 4096 - (d & 0xFFF);
+        as_switch(to_other ? mine : a);
+        int ok = as_user_ok(s, c, 0);
+        if (ok)
+            memcpy(buf, (const void *)s, c);
+        as_switch(to_other ? a : mine);
+        ok = ok && as_user_ok(d, c, 1);
+        if (ok)
+            memcpy((void *)d, buf, c);
+        as_switch(mine);
+        if (!ok)
+            break;
+        done += c;
+    }
+    return done;
+}
+
 /* Frees address space a (not the current one) with its memory. */
 static void as_drop(u32 a)
 {
@@ -1579,7 +1622,9 @@ static int user_writable(uptr lin, u32 n)
  * thread at a time, until that thread has ended. 0: not ours to deliver. */
 static int exc_deliver(struct regs *r)
 {
-    static const u8 ok[] = { 0, 4, 5, 6, 12, 13, 14, 16, 17, 19 };
+    /* 1 (a single step or a debug register's breakpoint) and 3 (INT 3)
+     * too: a debugger of the program sees them as exceptions */
+    static const u8 ok[] = { 0, 1, 3, 4, 5, 6, 12, 13, 14, 16, 17, 19 };
     int known = 0;
     for (u32 i = 0; i < sizeof ok; i++)
         known |= r->vec == ok[i];
@@ -1636,6 +1681,13 @@ static int exc_push(struct regs *r, u32 vec)
  *   322h  VirtualQuery within a block: EBX = page address, ECX = page
  *         count. Return the length of the first run in ECX and whether
  *         it is committed in EDX. No page is faulted in.
+ *   324h  ReadProcessMemory / WriteProcessMemory: ECX bytes between
+ *         address space EBX and the caller's; EDX = 0: from ESI in EBX
+ *         to EDI in the caller's, EDX = 1: from ESI in the caller's to
+ *         EDI in EBX. Program memory below the kernel only, as ring 3
+ *         reaches it (a write needs a writable page). EAX = 0 and ECX =
+ *         the bytes copied, which stop at the first page that is not
+ *         there; EAX = 87 for a bad address space
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -2009,6 +2061,12 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
+    case 0x324:
+        if (DOSHOST || a >= H->as_cap || !H->as_tab[a].used)
+            break;
+        r->ecx = as_copy(a, r->esi, r->edi, r->ecx, r->edx & 1);
+        r->eax = 0;
+        return;
     case 0x322: {
         u32 n = r->ecx, on = 0;
         if ((a & 0xFFF) || !n || DOSHOST || !block_holds(a, n)) break;
@@ -3616,6 +3674,11 @@ int dpmi_trap(struct regs *r)
             return 1;
         /* INT n is two bytes; only INT3 (CCh) and INTO (CEh) are one */
         r->eip += (vec == 3 || vec == 4) && peek8(sel_ptr((u16)r->cs, r->eip)) != 0xCD ? 1 : 2;
+        /* INT 3 in a Win32 program's 32-bit code that hooked no vector 3
+         * of its own: the breakpoint exception, as Windows 98 raises it,
+         * EIP past the instruction (KERNEL32's dispatcher, a debugger) */
+        if (vec == 3 && is_default(3) && H->exc_eip && sel_big((u16)r->cs) && exc_push(r, 3))
+            return 1;
         if (dpmi_trace && vec != 0x31)
             kprintf("dpmi: INT %x ax=%x bx=%x cx=%x dx=%x es:di=%x:%x\n", vec, LO16(r->eax), LO16(r->ebx), LO16(r->ecx), LO16(r->edx), LO16(r->es), LO16(r->edi));
         if (vec == 0x31) {

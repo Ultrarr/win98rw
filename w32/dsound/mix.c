@@ -85,7 +85,7 @@ static void pick_kernels(void)
     }
 }
 
-void mix_init(struct dsdev *d)
+void mix_init(void)
 {
     static int once;
     if (!once) {
@@ -94,40 +94,40 @@ void mix_init(struct dsdev *d)
         dbgout("dsound: mixer %s\n", kern_name);
         once = 1;
     }
-    d->ring = snd.ring(&d->ring_size, &d->guard);
-    d->hw_frame = d->pfmt.nBlockAlign;
-    u32 p = snd.played() + d->guard;
-    d->mixed = (p + d->hw_frame - 1) / d->hw_frame * d->hw_frame;
-    d->lead = d->pfmt.nAvgBytesPerSec * LEAD_MS / 1000 / d->hw_frame * d->hw_frame;
-    d->nearest = nearest;
+    card.ring = snd.ring(&card.ring_size, &card.guard);
+    card.hw_frame = card.pfmt.nBlockAlign;
+    u32 p = snd.played() + card.guard;
+    card.mixed = (p + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
+    card.lead = card.pfmt.nAvgBytesPerSec * LEAD_MS / 1000 / card.hw_frame * card.hw_frame;
+    card.nearest = nearest;
     /* silence from here on */
-    memset(d->ring, d->pfmt.wBitsPerSample == 8 ? 0x80 : 0, d->ring_size);
-    d->silenced = p - d->guard + d->ring_size;
+    memset(card.ring, card.pfmt.wBitsPerSample == 8 ? 0x80 : 0, card.ring_size);
+    card.silenced = p - card.guard + card.ring_size;
 }
 
 /* Silence after what was mixed, up to the guard behind the card's
  * position: when the mixer runs late (the program or the system held
  * it up), the card plays this and not the sound of one ring ago. Only
  * what the card freed since the last call is written. */
-static void silence_ahead(struct dsdev *d, u32 p)
+static void silence_ahead(u32 p)
 {
-    u32 r = d->ring_size, lim = p + r - d->guard;
-    u32 from = (int)(d->mixed - d->silenced) > 0 ? d->mixed : d->silenced;
+    u32 r = card.ring_size, lim = p + r - card.guard;
+    u32 from = (int)(card.mixed - card.silenced) > 0 ? card.mixed : card.silenced;
     if ((int)(lim - from) <= 0)
         return;
     if (lim - from > r)
         from = lim - r;
-    u8 z = d->pfmt.wBitsPerSample == 8 ? 0x80 : 0;
+    u8 z = card.pfmt.wBitsPerSample == 8 ? 0x80 : 0;
     u32 n = lim - from, o = from % r, a = n < r - o ? n : r - o;
-    memset(d->ring + o, z, a);
+    memset(card.ring + o, z, a);
     if (n > a)
-        memset(d->ring, z, n - a);
-    d->silenced = lim;
+        memset(card.ring, z, n - a);
+    card.silenced = lim;
 }
 
-static u32 step_of(struct dsbuf *b, struct dsdev *d)
+static u32 step_of(struct dsbuf *b)
 {
-    return (u32)((u64)b->freq * 65536 / d->pfmt.nSamplesPerSec);
+    return (u32)((u64)b->freq * 65536 / card.pfmt.nSamplesPerSec);
 }
 
 /* the buffer reached its end while mixing: it plays out until the card
@@ -141,7 +141,7 @@ static void ended(struct dsbuf *b, u32 at)
 }
 
 /* mixes n frames of b into acc (stereo pairs); at = ring position of acc[0] */
-static void mix_one(struct dsdev *d, struct dsbuf *b, s32 *acc, u32 n, u32 at)
+static void mix_one(struct dsbuf *b, s32 *acc, u32 n, u32 at)
 {
     s32 gl = db_gain(b->vol + (b->pan > 0 ? -b->pan : 0));
     s32 gr = db_gain(b->vol + (b->pan < 0 ? b->pan : 0));
@@ -151,19 +151,23 @@ static void mix_one(struct dsdev *d, struct dsbuf *b, s32 *acc, u32 n, u32 at)
     }
     struct mixsrc s;
     s.mem = b->data->mem;
+    if (b->nfx) {                       /* the effects' copy, processed as far as this block reads */
+        fx_ahead(b, (u32)(((u64)b->frac + (u64)n * step_of(b)) >> 16) + 2);
+        s.mem = b->fxmem;
+    }
     s.frames = b->frames;
     s.idx = b->pos;
     s.frac = b->frac;
-    s.step = step_of(b, d);
+    s.step = step_of(b);
     s.gl = gl;
     s.gr = gr;
     s.bits = b->isfloat ? MIXK_FLOAT : (u8)b->fmt.wBitsPerSample;
     s.ch = (u8)b->fmt.nChannels;
     s.looping = b->looping;
-    s.lerp = !d->nearest && s.step != 65536;
+    s.lerp = !card.nearest && s.step != 65536;
     u32 done = kern(&s, acc, n);
     if (s.ended) {
-        ended(b, at + done * d->hw_frame);
+        ended(b, at + done * card.hw_frame);
         return;
     }
     b->pos = s.idx;
@@ -171,9 +175,9 @@ static void mix_one(struct dsdev *d, struct dsbuf *b, s32 *acc, u32 n, u32 at)
 }
 
 /* the card went on without us: playing buffers move on by n frames */
-static void skip(struct dsdev *d, struct dsbuf *b, u32 n, u32 at)
+static void skip(struct dsbuf *b, u32 n, u32 at)
 {
-    u64 f = (u64)b->frac + (u64)n * step_of(b, d);
+    u64 f = (u64)b->frac + (u64)n * step_of(b);
     u64 idx = b->pos + (f >> 16);
     b->frac = (u32)f & 0xFFFF;
     if (idx >= b->frames) {
@@ -184,22 +188,24 @@ static void skip(struct dsdev *d, struct dsbuf *b, u32 n, u32 at)
         idx %= b->frames;
     }
     b->pos = (u32)idx;
+    if (b->nfx)
+        fx_restart(b, 0);
 }
 
-static void put(struct dsdev *d, s32 *acc, u32 n)
+static void put(s32 *acc, u32 n)
 {
-    s32 g = db_gain(d->master);
+    s32 g = db_gain(card.master);
     if (g != 32768)
         for (u32 i = 0; i < 2 * n; i++)
             acc[i] = (s32)((s64)acc[i] * g >> 15);
-    u32 r = d->ring_size, o = d->mixed % r, f = d->hw_frame;
-    d->mixed += n * f;
-    int bits = d->pfmt.wBitsPerSample, ch = d->pfmt.nChannels;
+    u32 r = card.ring_size, o = card.mixed % r, f = card.hw_frame;
+    card.mixed += n * f;
+    int bits = card.pfmt.wBitsPerSample, ch = card.pfmt.nChannels;
     while (n) {                         /* up to the end of the ring, then from its start */
         u32 k = (r - o) / f;
         if (k > n)
             k = n;
-        putk(acc, d->ring + o, k, bits, ch);
+        putk(acc, card.ring + o, k, bits, ch);
         acc += 2 * k;
         n -= k;
         o = (o + k * f) % r;
@@ -214,6 +220,8 @@ static void check_notify(struct dsbuf *b, u32 now)
     if (!set)
         set = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "SetEvent");
     u32 from = b->last_play, to = now * b->frame;
+    if (to == from - b->frame)          /* still on the frame Play started at (buf_signal_start) */
+        return;
     b->last_play = to;
     if (from == to || !set)
         return;
@@ -225,6 +233,20 @@ static void check_notify(struct dsbuf *b, u32 now)
         if (hit && b->notify[i].hEventNotify)
             set(b->notify[i].hEventNotify);
     }
+}
+
+/* Play: the play cursor is at its start position already, so an offset
+ * in the frame it starts on is reached now */
+void buf_signal_start(struct dsbuf *b)
+{
+    BOOL (WINAPI *set)(HANDLE) = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "SetEvent");
+    u32 at = b->pos * b->frame;
+    for (u32 i = 0; set && i < b->nnotify; i++) {
+        u32 o = b->notify[i].dwOffset;
+        if (o != (DWORD)DSBPN_OFFSETSTOP && o >= at && o < at + b->frame && b->notify[i].hEventNotify)
+            set(b->notify[i].hEventNotify);
+    }
+    b->last_play = at + b->frame;
 }
 
 void buf_signal_stop(struct dsbuf *b)
@@ -247,11 +269,11 @@ u32 buf_play_cursor(struct dsbuf *b)
     }
     if ((int)(p - b->started_at) < 0)
         return b->start_pos;
-    u32 lag = (d->mixed - p) / d->hw_frame;
-    u32 back = (u32)((u64)lag * step_of(b, d) >> 16);
+    u32 lag = (card.mixed - p) / card.hw_frame;
+    u32 back = (u32)((u64)lag * step_of(b) >> 16);
     if (b->ending) {                    /* counted back from the end of the data */
-        u32 left = (b->end_at - p) / d->hw_frame;
-        u32 in = (u32)((u64)left * step_of(b, d) >> 16);
+        u32 left = (b->end_at - p) / card.hw_frame;
+        u32 in = (u32)((u64)left * step_of(b) >> 16);
         return in < b->frames ? b->frames - in : 0;
     }
     if (back <= b->pos)
@@ -259,45 +281,58 @@ u32 buf_play_cursor(struct dsbuf *b)
     return b->looping ? (b->pos + b->frames - back % b->frames) % b->frames : 0;
 }
 
-void mix_update(struct dsdev *d)
+/* every buffer of every DirectSound object that holds the card */
+#define EACH_BUF(b) for (struct dsdev *d_ = card.devs; d_; d_ = d_->next) \
+                        if (d_->open) for (struct dsbuf *b = d_->bufs; b; b = b->next)
+
+int card_writeprimary(void)
 {
-    if (!d || !d->open || !d->ring || (d->level == DSSCL_WRITEPRIMARY))
+    for (struct dsdev *d = card.devs; d; d = d->next)
+        if (d->open && d->level == DSSCL_WRITEPRIMARY)
+            return 1;
+    return 0;
+}
+
+void mix_update(void)
+{
+    if (!card.users || !card.ring || card_writeprimary())
         return;
     u32 p = snd.played();
     /* buffers that played out */
-    for (struct dsbuf *b = d->bufs; b; b = b->next) {
+    EACH_BUF(b) {
         if (b->playing && b->ending && (int)(p - b->end_at) >= 0) {
+            check_notify(b, b->frames);   /* the offsets up to its end were passed */
             b->playing = b->ending = 0;
             b->pos = 0;
             buf_signal_stop(b);
         }
     }
-    u32 low = p + d->guard;
-    if ((int)(d->mixed - low) < 0) {    /* late: the card played silence (silence_ahead) */
-        u32 n = (low - d->mixed + d->hw_frame - 1) / d->hw_frame;
-        for (struct dsbuf *b = d->bufs; b; b = b->next)
+    u32 low = p + card.guard;
+    if ((int)(card.mixed - low) < 0) {    /* late: the card played silence (silence_ahead) */
+        u32 n = (low - card.mixed + card.hw_frame - 1) / card.hw_frame;
+        EACH_BUF(b)
             if (b->playing && !b->ending && !b->primary)
-                skip(d, b, n, low);
-        d->mixed += n * d->hw_frame;
-        u32 max = (d->ring_size / 2 < LEAD_MAX ? d->ring_size / 2 : LEAD_MAX) / d->hw_frame * d->hw_frame;
-        u32 more = d->pfmt.nAvgBytesPerSec * LEAD_STEP_MS / 1000 / d->hw_frame * d->hw_frame;
-        if (d->lead + more <= max)
-            d->lead += more;
+                skip(b, n, low);
+        card.mixed += n * card.hw_frame;
+        u32 max = (card.ring_size / 2 < LEAD_MAX ? card.ring_size / 2 : LEAD_MAX) / card.hw_frame * card.hw_frame;
+        u32 more = card.pfmt.nAvgBytesPerSec * LEAD_STEP_MS / 1000 / card.hw_frame * card.hw_frame;
+        if (card.lead + more <= max)
+            card.lead += more;
     }
-    u32 target = p + d->guard + d->lead;
+    u32 target = p + card.guard + card.lead;
     s32 acc[2 * BLOCK];
-    while ((int)(target - d->mixed) >= (int)d->hw_frame) {
-        u32 n = (target - d->mixed) / d->hw_frame;
+    while ((int)(target - card.mixed) >= (int)card.hw_frame) {
+        u32 n = (target - card.mixed) / card.hw_frame;
         if (n > BLOCK)
             n = BLOCK;
         memset(acc, 0, n * 8);
-        for (struct dsbuf *b = d->bufs; b; b = b->next)
+        EACH_BUF(b)
             if (b->playing && !b->ending && !b->primary)
-                mix_one(d, b, acc, n, d->mixed);
-        put(d, acc, n);
+                mix_one(b, acc, n, card.mixed);
+        put(acc, n);
     }
-    silence_ahead(d, p);
-    for (struct dsbuf *b = d->bufs; b; b = b->next)
+    silence_ahead(p);
+    EACH_BUF(b)
         if (b->playing && !b->primary)
             check_notify(b, buf_play_cursor(b));
 }
@@ -394,7 +429,7 @@ void WINAPI ds_pump(void)
 {
     if (!TryEnterCriticalSection(&ds_cs))
         return;
-    mix_update(the_dev);
+    mix_update();
     LeaveCriticalSection(&ds_cs);
 }
 
