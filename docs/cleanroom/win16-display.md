@@ -989,7 +989,9 @@ check that it leaves the screen ramp unchanged.
 
 The [DISPCHK gamma test](../TESTING.md#desktop-mode-and-readback-on-both-systems)
 also exercises the driver after CDS_TEST. These results concern
-the screen DC. DirectDraw has a separate primary surface ramp.
+the screen DC. [DirectDraw](../directx/ddraw.md#gamma-control) keeps
+the application's exact values on the primary and forwards exclusive
+changes through the same driver entry.
 
 ### Rage Pro DirectDraw object creation
 

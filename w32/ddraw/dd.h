@@ -88,8 +88,10 @@ extern DDRAWI_DIRECTDRAW_GBL dd_gbl;    /* the display device: modes, vmiData */
 extern struct w98rw_disp disp;          /* the mode on the screen */
 extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) */
 extern int disp_owned;                  /* we set the mode (GDI steps aside) */
+extern int driver_desktop;              /* hosted desktop even on a temporary VBE mode */
 
 int hel_init(void);
+BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp);
 void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
 int native_active(void);                /* the driver's heap is on screen */
@@ -297,6 +299,9 @@ int surf_is_lost(struct surface *s);
 void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s);
 void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s);
 struct surface *surf_primary(void);                 /* the visible primary, if any */
+void gamma_suspend(struct ddraw *dd);
+void gamma_resume(struct ddraw *dd);
+void surf_lose_primary(struct ddraw *dd);
 extern const void *surf_vt[SF_NIF];
 
 /* overlay.c */

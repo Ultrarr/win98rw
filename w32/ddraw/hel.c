@@ -13,6 +13,7 @@ DDRAWI_DIRECTDRAW_GBL dd_gbl;
 struct w98rw_disp disp;
 DWORD mode_gen = 1;
 int disp_owned;
+int driver_desktop;
 
 static W98RW_DISPMODES disp_modes;
 static W98RW_DISPINFO disp_info;
@@ -20,6 +21,12 @@ static W98RW_DISPSETMODE disp_setmode;
 static W98RW_DISPSETSTART disp_setstart;
 static W98RW_DISPSETPALETTE disp_setpal;
 static W98RW_DISPUPDATE disp_update;
+static W98RW_DISPGAMMA disp_gamma;
+
+BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp)
+{
+    return (disp.flags & W98RW_DISP_DRIVER) && disp_gamma && disp_gamma(set, ramp);
+}
 
 #define MAX_MODES 96
 static struct w98rw_mode modes[MAX_MODES];
@@ -561,6 +568,7 @@ int hel_init(void)
     disp_setstart = (W98RW_DISPSETSTART)(void *)GetProcAddress(g, "W98RW_DispSetStart");
     disp_setpal = (W98RW_DISPSETPALETTE)(void *)GetProcAddress(g, "W98RW_DispSetPalette");
     disp_update = (W98RW_DISPUPDATE)(void *)GetProcAddress(g, "W98RW_DispUpdate");
+    disp_gamma = (W98RW_DISPGAMMA)(void *)GetProcAddress(g, "W98RW_DispGamma");
     W98RW_DISPINFO info = (W98RW_DISPINFO)(void *)GetProcAddress(g, "W98RW_DispInfo");
     if (!disp_modes || !disp_setmode || !disp_setstart || !info) {
         dbgout("ddraw: GDI32 has no display driver interface\n");
@@ -583,6 +591,7 @@ int hel_init(void)
     dd_gbl.dwNumModes = (DWORD)nmodes;
     dd_gbl.lpModeInfo = mode_info;
     info(&disp);
+    driver_desktop = !!(disp.flags & W98RW_DISP_DRIVER);
     disp_info = info;
     dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
     fill_vmi();

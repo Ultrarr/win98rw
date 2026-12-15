@@ -510,8 +510,13 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
 
 static void dc_release(struct surface *s);
 
+static struct surface *gamma_owner;
+static DDGAMMARAMP desktop_ramp;
+
 static void surf_free_parts(struct surface *s)
 {
+    if (gamma_owner == s)
+        gamma_suspend(s->dd);
     ovl_gone(s);
     if ((s->d3d || s->more.dwSurfaceHandle) && d3d_hooks())
         d3d_hooks()->surface_gone(s->d3d, &s->lcl);
@@ -1859,34 +1864,96 @@ static ULONG WINAPI g_Release(void *This)
     return release_any(s, &s->gamma_ref);
 }
 
+/* The driver may discard the low bits. Keep the application's full
+ * request on the primary and save the screen once per exclusive interval. */
+static BOOL gamma_apply(struct surface *s, DDGAMMARAMP *r)
+{
+    if (!s->dd->hwnd)
+        return FALSE;
+    if (!gamma_owner && !dd_screen_gamma(FALSE, &desktop_ramp))
+        return FALSE;
+    if (!dd_screen_gamma(TRUE, r))
+        return FALSE;
+    gamma_owner = s;
+    return TRUE;
+}
+
+void gamma_suspend(struct ddraw *dd)
+{
+    if (gamma_owner && gamma_owner->dd == dd) {
+        gamma_owner = NULL;
+        dd_screen_gamma(TRUE, &desktop_ramp);
+    }
+}
+
+/* The game gets its colours back before it calls Restore on the primary. */
+void gamma_resume(struct ddraw *dd)
+{
+    if (excl_owner != dd || dd->away || gamma_owner || !driver_desktop)
+        return;
+    for (struct surface *s = dd->surfaces; s; s = s->next)
+        if (s->is_primary && s->has_ramp && s->desc.dwWidth == (DWORD)disp.w &&
+            s->desc.dwHeight == (DWORD)disp.h && s->desc.ddpfPixelFormat.dwRGBBitCount == (DWORD)disp.bpp) {
+            gamma_apply(s, &s->ramp);
+            return;
+        }
+}
+
+/* A change in exclusive ownership can lose a primary without changing
+ * the display mode or invalidating unrelated offscreen allocations. */
+void surf_lose_primary(struct ddraw *dd)
+{
+    for (struct surface *s = dd->surfaces; s; s = s->next)
+        if (chain_root(s)->is_primary)
+            s->lost = 1;
+}
+
+/* QueryInterface succeeds even where the methods fail. A mode without
+ * driver support takes precedence over a lost primary on Windows 98. */
+static HRESULT gamma_status(struct surface *s)
+{
+    if (!s->is_primary || (driver_desktop && !dd_screen_gamma(FALSE, NULL)))
+        return DDERR_INVALIDPARAMS;
+    return surf_is_lost(s) ? DDERR_SURFACELOST : DD_OK;
+}
+
 static HRESULT WINAPI g_GetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
 {
     DD_LOCK();
     struct surface *s = of_gamma(This);
     if (!r)
         return DDERR_INVALIDPARAMS;
-    if (!s->has_ramp)
+    HRESULT hr = gamma_status(s);
+    if (FAILED(hr))
+        return hr;
+    if (s->has_ramp)
+        *r = s->ramp;
+    else if (driver_desktop)
+        return dd_screen_gamma(FALSE, r) ? DD_OK : DDERR_INVALIDPARAMS;
+    else
         for (int i = 0; i < 256; i++)
             r->red[i] = r->green[i] = r->blue[i] = (WORD)(i * 0x101);
-    else
-        *r = s->ramp;
     return DD_OK;
 }
 
-/* on an 8 bpp screen the ramp goes into the DAC with the palette; other
- * depths have no hardware gamma here, the ramp is only kept (our choice) */
 static HRESULT WINAPI g_SetGammaRamp(void *This, DWORD flags, DDGAMMARAMP *r)
 {
     DD_LOCK();
     struct surface *s = of_gamma(This);
-    if (!s->is_primary)
-        return DDERR_INVALIDPARAMS;
+    HRESULT hr = gamma_status(s);
+    if (FAILED(hr))
+        return hr;
     if (r) {
+        if (driver_desktop && s->dd == excl_owner && !s->dd->away && !gamma_apply(s, r))
+            return DDERR_INVALIDPARAMS;
         s->ramp = *r;
         s->has_ramp = 1;
-    } else
+    } else {
+        if (gamma_owner == s)
+            gamma_suspend(s->dd);
         s->has_ramp = 0;
-    if (s->pal && on_screen(s))
+    }
+    if (!driver_desktop && s->pal && on_screen(s))
         pal_to_dac(s->pal, s->has_ramp ? &s->ramp : NULL);
     return DD_OK;
 }

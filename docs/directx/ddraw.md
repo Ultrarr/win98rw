@@ -136,6 +136,33 @@ the requested range, since GDI may have realized another palette.
 Restoring a lost 8-bit primary reloads its attached palette and gamma
 ramp.
 
+## Gamma control
+
+QueryInterface can return IDirectDrawGammaControl even when both
+methods return DDERR_INVALIDPARAMS. This applies to offscreen surfaces
+and to a hosted primary in a mode without driver gamma support.
+HALTEST checks both cases on W16DISP and W16RECT at 8 bpp. The HEL can still
+apply a ramp through an 8-bit palette. DXTEST changes one red entry,
+reads the DAC and restores the original ramp after a mode change.
+At higher depths the HEL saves the primary ramp in memory.
+
+On a hosted desktop DDRAW queries GDI32's `W98RW_DispGamma` for
+[current driver support](../cleanroom/win16-display.md#gdi-gamma-ramps)
+before reporting DDCAPS2_PRIMARYGAMMA in the device caps. A read
+with a null buffer tests support without calling the driver. A
+temporary VBE mode suspends the hosted path. A normal read starts
+with the driver's values. After SetGammaRamp, DirectDraw returns the
+application's full 16-bit components even where the device rounds them.
+
+Only the exclusive owner writes the screen. DDRAW saves the desktop
+curve before the first write and restores it on deactivation, leaving
+exclusive mode or destroying the primary. Releasing the gamma
+interface alone leaves the primary's ramp in effect. On reactivation
+DDRAW saves the current desktop curve and reapplies the game's ramp
+before the application restores its primary. See the
+[Rage Pro comparison](../cleanroom/ati-base.md#gamma-on-primary-and-offscreen-surfaces)
+for the measured values and the difference after a depth change.
+
 ## Threads, Alt+Tab and lost surfaces
 
 One recursive critical section guards every method of every interface and
@@ -149,14 +176,15 @@ windows of the thread that gains it (sent to the caller's own thread,
 posted to others). Alt+Tab (and the BIOS scan code A5h for Alt+Tab) walks
 the top-level windows in Z order and restores a minimized one.
 
-`SetCooperativeLevel` with `DDSCL_EXCLUSIVE` subclasses the window. On
-`WM_ACTIVATEAPP FALSE` DirectDraw gives the screen back to GDI (the
-desktop mode comes back and is repainted), every surface reports
-`DDERR_SURFACELOST`, `TestCooperativeLevel` answers
-`DDERR_NOEXCLUSIVEMODE`, and the window is minimized and loses
-`WS_EX_TOPMOST`. On `WM_ACTIVATEAPP TRUE` it sets the game's mode again,
-restores the window full screen and topmost, and then calls the program's
-window procedure, which restores its surfaces as on Windows.
+Entering `DDSCL_EXCLUSIVE` subclasses the window and loses any existing
+primary chain. Repeating the same request keeps the chain valid.
+On `WM_ACTIVATEAPP FALSE` the primary chain becomes lost even when
+the application kept the desktop mode. `TestCooperativeLevel` answers
+`DDERR_NOEXCLUSIVEMODE` while away. If DirectDraw changed modes, it
+also restores the desktop mode and minimizes the window unless
+`DDSCL_NOWINDOWCHANGES` was requested. On `WM_ACTIVATEAPP TRUE` it
+sets the game's mode again when needed and calls the program's window
+procedure, which can restore its surfaces.
 
 ## Surfaces and memory
 

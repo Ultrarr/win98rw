@@ -262,13 +262,14 @@ at that depth so the native HAL remained active. Verify the screen
 depth with GetDeviceCaps and read each surface's lPitch through
 GetSurfaceDesc. The primary is outside the heap in all four runs.
 
-| Driver | dwCaps on both | Total and initial free on both | dwCaps2 win98rw | dwCaps2 SE |
+| Driver | dwCaps on both | Total and initial free on both | dwCaps2 win98rw before gamma support | dwCaps2 SE |
 | --- | --- | --- | --- | --- |
 | BASE | 944AFFC1h | 3,555,328 | 0048B87Ch | 004AB87Ch |
 | ATIR3 | 14C07FC1h | 3,556,608 | 0008102Ch | 000A102Dh |
 
 SE also reported DDCAPS2_PRIMARYGAMMA for both and DDCAPS2_CERTIFIED
-for ATIR3. This test did not exercise gamma correction. In both pairs
+for ATIR3. See the [gamma probe](#gamma-on-primary-and-offscreen-surfaces)
+for the current flags. In both pairs
 the sampled colour key, effect, palette, Z depth, surface and ROP
 fields agreed. The two drivers gave the same pitches and allocation
 costs within each OS.
@@ -322,6 +323,98 @@ See the [2D results](../TESTING.md#ati-base-with-the-default-settings)
 and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci). None of
 these tests submits a 3D scene.
 
+### Gamma on primary and offscreen surfaces
+
+On Rage Pro PCI use 640×480 at 8 and 16 bpp. Test the full BASE
+package with eBMMode 01 and the inbox ATIR3 package separately.
+Start at the test depth on win98rw. On Windows 98 SE change the
+desktop depth before loading DDRAW if needed. Query the screen DC
+with GetDeviceGammaRamp, call DirectDrawCreate and record dwCaps2.
+Use DDSCL_NORMAL first, then DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN
+on the same window without changing the mode. At each step create
+a primary, release it after testing and repeat with a 65×32
+OFFSCREENPLAIN surface in local video memory.
+
+On SE both drivers returned S_OK from QueryInterface for
+IDirectDrawGammaControl in every case. Use zero flags for the
+methods. When reading fails try writing an identity ramp with
+entry i equal to i × 256 for each channel.
+
+| SE surface | DDCAPS2_PRIMARYGAMMA on device | GetGammaRamp | SetGammaRamp |
+| --- | --- | --- | --- |
+| 8 bpp primary | Clear | E_INVALIDARG | E_INVALIDARG |
+| 8 bpp offscreen | Clear | E_INVALIDARG | E_INVALIDARG |
+| 16 bpp primary | Set | DD_OK | DD_OK |
+| 16 bpp offscreen | Set | E_INVALIDARG | E_INVALIDARG |
+
+The results were the same at both cooperative levels. E_INVALIDARG
+is 80070057h, also called DDERR_INVALIDPARAMS. At 8 bpp the initial
+GDI query returned FALSE. At 16 bpp it succeeded. The initial red
+samples at indices 0, 1, 128 and 255 through DirectDraw were 0000h,
+0100h, 8000h and FF00h.
+
+At 16 bpp save the primary ramp. For each channel set entry i to
+257 × (i − floor(i × (255 − i) / 1024)). Read it back with DirectDraw,
+query the screen DC again, then restore the saved ramp. At index
+128 DirectDraw returned 7171h in both modes. GDI returned 8000h
+in normal mode and 7100h in exclusive mode with both drivers.
+These reads distinguish the saved value from the screen DC's value.
+They do not measure light output or prove how the driver programs
+the display.
+
+In win98rw #356, GetGammaRamp also succeeded on offscreen surfaces
+and both methods succeeded on the 8 bpp primary without the flag.
+With the [surface checks](../directx/ddraw.md#gamma-control) in
+place, the same probe and driver files matched by SHA-256 in each
+pair. All 32 GetGammaRamp and SetGammaRamp results matched SE across
+both drivers, depths, cooperative levels and surface types. After
+connecting the primary to [DDIGammaRamp](win16-display.md#gdi-gamma-ramps)
+the initial samples and the screen DC during the trial matched too.
+
+| Driver | Depth | Device dwCaps2 on SE | Device dwCaps2 on win98rw |
+| --- | --- | --- | --- |
+| BASE | 8 | 0048B87Ch | 0048B87Ch |
+| BASE | 16 | 004AB87Ch | 004AB87Ch |
+| ATIR3 | 8 | 0008102Dh | 0008102Ch |
+| ATIR3 | 16 | 000A102Dh | 000A102Ch |
+
+DDCAPS2_PRIMARYGAMMA is 00020000h. The remaining device difference
+on ATIR3 is DDCAPS2_CERTIFIED. The HEL dwCaps2 field was 00000001h
+on SE and 00081800h on win98rw in all four pairs.
+
+### Gamma and the lifetime of the primary
+
+On the same PCI profile start at 640×480×16. Save the screen ramp,
+run each case on a new DirectDraw object and verify all 768 words
+after resetting the screen DC between cases. The second trial curve
+uses the formula above with divisor 2048. Its red entry 128 reads
+7979h through DirectDraw and 7900h through GDI. Both packages gave
+the same results on SE.
+
+| Action | DirectDraw on SE | Screen DC red entry 128 on SE |
+| --- | --- | --- |
+| Set the first curve in normal mode | 7171h | 8000h |
+| Enter exclusive mode with that primary | Lost | 7100h |
+| Restore the primary | 7171h | 7100h |
+| Set the second curve and leave exclusive mode | 7979h | 8000h |
+| Start exclusive, set the second curve, release just the gamma interface | Primary valid | 7900h |
+| Release that primary | No primary | 8000h |
+| Minimize the exclusive window with the second curve active | Lost | 8000h |
+| Restore the window and set it foreground | Still lost | 7900h |
+| Restore the primary | 7979h | 7900h |
+| Switch from 16 to 8 bpp with the second curve active | Lost, gamma returns E_INVALIDARG | Read fails |
+| Switch back to 16 bpp | Still lost | 7900h |
+| Restore and release the primary after the two switches | No primary | 7900h |
+
+At 16 bpp GetGammaRamp on a lost primary returned DDERR_SURFACELOST
+(887601C2h). The two win98rw runs each matched 68 of 71 log lines,
+excluding initial desktop setup. All three differences occurred after
+the explicit 16 → 8 → 16 round trip. SE retained 7900h at primary
+release, after returning to normal and after releasing DirectDraw.
+win98rw restores the desktop curve at primary release and reads 8000h
+at all three points. Keep this case separate from Alt+Tab and the
+ordinary release test when checking other drivers.
+
 ### Escape controls
 
 Use ExtEscape on a DISPLAY DC, code 7306h. The input is six DWORDs
@@ -347,8 +440,9 @@ Forcing a success result on 70201h would disagree with the PCI control.
    A successful DirectDrawCreate alone cannot establish that the
    driver received the correct addresses.
 3. Repeat the [paired allocation test](#driver-placement-of-offscreen-surfaces)
-   when changing heap ownership or driver callbacks. Check primary
-   gamma support separately before changing dwCaps2. Repeat on AGP.
+   when changing heap ownership or driver callbacks. Keep the
+   [screen DC checks](#gamma-on-primary-and-offscreen-surfaces)
+   when working on gamma. Repeat on AGP.
    The PCI result does not prescribe the GART addresses on an AGP system.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with

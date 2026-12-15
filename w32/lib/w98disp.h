@@ -54,6 +54,8 @@ typedef BOOL (WINAPI *W98RW_DISPSETMODE)(const struct w98rw_mode *, struct w98rw
 typedef BOOL (WINAPI *W98RW_DISPSETSTART)(DWORD);
 typedef void (WINAPI *W98RW_DISPSETPALETTE)(int, int, const PALETTEENTRY *);
 typedef void (WINAPI *W98RW_DISPUPDATE)(const RECT *);
+/* A NULL ramp on a read tests support in the current driver mode. */
+typedef BOOL (WINAPI *W98RW_DISPGAMMA)(BOOL set, void *ramp);
 
 /* The chip's 2D accelerator (DX-5, w32/gdi32/accel.c): GDI32 drives it for
  * its own drawing, and DDRAW.DLL's chip driver (w32/ddraw/hal.c) for Blt.

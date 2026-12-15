@@ -73,6 +73,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         grep -q 'W16TEST: GDI driver object: PASS' "$log" || ok=0
         grep -q 'HALTEST: rectangular heap: PASS' "$log" || ok=0
         grep -q 'HALTEST: offscreen video memory, [0-9]* checks: PASS' "$log" || ok=0
+        grep -q 'HALTEST: primary gamma, [0-9]* checks: PASS' "$log" || ok=0
         for depth in 8 16; do
             for phase in 'initial' 'after CDS_TEST' 'active' 'restored'; do
                 grep -q "DISPCHK: $phase 640x480x$depth" "$log" || ok=0
