@@ -488,14 +488,16 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
         return -2;
     BOOL (WINAPI *depth)(DWORD) = NULL;
     if (drv_on) {
-        if (!drv_can_resume() || w != screen.w || h != screen.h || (bpp != 8 && bpp != 16))
+        if (!drv_can_resume() || w != screen.w || h != screen.h || (bpp != 8 && bpp != 16 && bpp != 32))
             return -2;
         depth = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DisplayDepth");
         if (!depth)
             return -2;
     }
-    const struct w98rw_mode *m = disp_find(w, h, bpp);
-    if (!m)
+    /* ReEnable sets the driver's own mode. Its depth need not be
+     * present in the BIOS list used by the VBE path. */
+    const struct w98rw_mode *m = depth ? NULL : disp_find(w, h, bpp);
+    if (!depth && !m)
         return -2;
     if (test)
         return 0;

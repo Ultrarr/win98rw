@@ -517,8 +517,35 @@ both visits to 16 bpp. At 8 bpp a mirror on the third call gave
 back to 00FFFFFFh for key 0 but kept 00070006h for 123456h.
 Starting with a mirror gave 00070006h throughout. Alternating
 widths without mirrors gave 00FFFFFFh throughout. Call history
-matters even at a fixed desktop depth. Keep the format's RGB mask
-on win98rw until the transitions are understood.
+matters even at a fixed desktop depth.
+
+To isolate the key, test 0, 1, 2, 4, 6, 7, 8, 7Eh, FFh, 100h,
+7FFFh, 8000h, FFFFh, 10000h, 1007Eh, 20000h, 40000h, 70006h,
+80000h, 123456h and FFFFFFh. Use a fresh DirectDraw2 object per key
+and sequence. Make five copies, clear the destination to 55h before
+each one, and verify the value of every copied pixel as well as the
+columns skipped. Use the offscreen system surfaces above.
+
+- At 8 bpp start with two plain copies, mirror the third, then make
+  two more plain copies. The first two gave 00FFFFFFh and the mirror
+  gave 00070006h. The last two returned to 00FFFFFFh exactly when
+  `(key & 0x70006) == key`. Starting with the mirror gave 00070006h
+  on all five calls for every key.
+- At 16 bpp the same sequences gave 0000FFFFh throughout. Instead,
+  after the second ordinary copy, make one keyed horizontal mirror
+  on **another pair** of 40×4 surfaces at 8 or 16 bpp with key 0.
+  On the original pair the next three copies gave 0000FFFFh for
+  keys up to FFFFh and 00FFFFFFh from 10000h up. If the extra
+  pair was 32 bpp all five results stayed at 0000FFFFh. Moving the
+  8 bpp mirror before the first copy gave 00FFFFFFh throughout.
+
+Separate controls changed just the extra pair's key from 0 to 7Eh,
+then just the original key from 123456h to 7Eh. Only the latter
+changed the 16 bpp result after the second copy. A rule based on
+whether the two keys are equal cannot explain this. On win98rw all
+2,100 comparisons in the 21-key test used 00FFFFFFh. These are
+observations about the order of calls. Keep the format's RGB mask
+until a rule predicts independent sequences.
 
 ### Stored keys after an error
 
@@ -753,6 +780,33 @@ BltFast and read pixel (64,31) with Lock. At 16 bpp 7264h replaces
 surface and fill the latter with 7Bh. On the second return release
 them without restoring them. In both cases both new surfaces still
 read 23h. All 69 result rows match SE.
+
+### The 32 bpp desktop
+
+Repeat the desktop comparison above with the same BASE package on
+both buses. Start at 640×480×8, test 32 bpp with CDS_TEST, then
+request 32 → 8 → 32 → 16 → 32 → 8 → 16 → 32 → 16 → 8. First
+release the objects between changes, then keep a DirectDraw2 object
+open and finally keep its primary and two offscreen surfaces as well.
+
+At 32 bpp both desktops report XRGB8888 and a pitch of 2560. The
+65×32 surfaces have a pitch of 320 in video memory and 264 in system
+memory. Driver caps are 944AFFC1h. Local memory before creation is
+2,940,928 bytes on PCI and 7,135,232 on AGP. On each visit write
+COLORREF 0056C42Bh at (64,31) with SetPixel. GetPixel reads it back
+and Lock on the primary gives 002BC456h. Fill the two offscreen
+surfaces with 001177BBh and 002AC1D7h. After BltFast from system to
+video memory, Lock on the video surface gives 002AC1D7h.
+
+On win98rw a VBE mode check initially gave DISP_CHANGE_BADMODE
+even for CDS_TEST. With [ReEnable](win16-display.md#changing-the-desktop-depth)
+handling the switch, all 128 rows matched Windows 98 SE on each bus.
+In a separate win98rw boot at 32 bpp the same pixel checks passed
+before any mode change. From the first return to 8 bpp the remaining
+109 rows matched on each bus. On PCI the two systems also passed
+DISPCHK /D /32 including the screen to screen SRCCOPY and return to
+8 bpp. These tests cover a GDI desktop change at a fixed resolution.
+Enumeration of additional driver modes remains separate.
 
 ### Offscreen surfaces at 16 bpp
 

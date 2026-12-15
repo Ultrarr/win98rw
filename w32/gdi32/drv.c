@@ -219,7 +219,7 @@ static int read_primary(int depth, int resume)
     int bpp = pdev_mem[9], pitch = *(const int *)(pdev_mem + DE_DELTA);
     if (!pitch)
         pitch = *(const u16 *)(pdev_mem + 6);
-    if ((bpp != 8 && bpp != 16) || !w || !h || pitch < w * (bpp / 8) || pitch > 0x7FFFFFFF / h)
+    if ((bpp != 8 && bpp != 16 && bpp != 32) || !w || !h || pitch < w * (bpp / 8) || pitch > 0x7FFFFFFF / h)
         return 0;
     if (depth && (bpp != depth || w != screen.w || h != screen.h))
         return 0;
@@ -236,9 +236,15 @@ static int read_primary(int depth, int resume)
     screen.pitch = pitch;
     screen.bits = base + off;
     screen.bpp = bpp;
-    screen.rmask = bpp == 8 ? 0 : rgb565 ? 0xF800 : 0x7C00;
-    screen.gmask = bpp == 8 ? 0 : rgb565 ? 0x07E0 : 0x03E0;
-    screen.bmask = bpp == 8 ? 0 : 0x001F;
+    if (bpp == 32) {
+        screen.rmask = 0xFF0000;
+        screen.gmask = 0x00FF00;
+        screen.bmask = 0x0000FF;
+    } else {
+        screen.rmask = bpp == 8 ? 0 : rgb565 ? 0xF800 : 0x7C00;
+        screen.gmask = bpp == 8 ? 0 : rgb565 ? 0x07E0 : 0x03E0;
+        screen.bmask = bpp == 8 ? 0 : 0x001F;
+    }
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);

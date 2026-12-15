@@ -7,7 +7,7 @@
 ; functions jump straight to DIBENG, Enable and Control are its own.
 ; The 32-bit half of the HAL is W16THAL.DLL.
 ; W16RECT.DRV advertises source keys and 800 complete rows. With the HAL
-; released, the same allocation also fits a 16-bit desktop for DISPCHK.
+; released, the same allocation also fits a 16 or 32 bpp desktop.
 ; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen.
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -34,7 +34,7 @@ FLAGS   equ     3                       ; MINIDRIVER, PALETTIZED
 PITCH   equ     640 * DEPTH / 8
 SCREEN  equ     640 * 480
 %ifdef RECT_HEAP
-VRAM    equ     SCREEN + 640 * 800
+VRAM    equ     SCREEN * 4              ; the HAL still offers only 800 rows at 8 bpp
 %else
 VRAM    equ     SCREEN + 512 * 1024
 %endif
@@ -214,11 +214,14 @@ reenable:
         mov     dx, 3                   ; MINIDRIVER, PALETTIZED
         cmp     bx, 8
         je      .set
+        mov     cx, 2560
+        mov     dx, 1                   ; MINIDRIVER, XRGB8888
+        cmp     bx, 32
+        je      .set
         xor     ax, ax
         cmp     bx, 16
         jne     .out
         mov     cx, 1280
-        mov     dx, 1                   ; MINIDRIVER, RGB555
 .set:   les     di, [bp + 6]            ; lpGDIInfo
         mov     [es:di + 12], bx
         mov     word [es:di + 94], 0    ; dpCaps1

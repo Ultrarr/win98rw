@@ -472,8 +472,8 @@ reserve physical RAM. Release the range when the system client ends.
   override with the same mode parser as GDI32. The Display page's
   registry values still only set GDI32's default. For a Win16 driver
   desktop, GDI32 can change the depth returned by both calls before
-  invoking ReEnable. Our private INT 2Fh AX=D917h takes ECX=8, 16 or
-  0 (boot setting) from the foreground system VM in protected mode.
+  invoking ReEnable. Our private INT 2Fh AX=D917h takes ECX=8, 16,
+  32 or 0 (boot setting) from the foreground system VM in protected mode.
   The override lasts until changed or the desktop DPMI client exits.
   This is independent of registering a frame buffer with AX=D909h.
   A mini-VDD can put it above the user address range accepted there,

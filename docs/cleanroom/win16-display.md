@@ -939,6 +939,16 @@ pitch at 640×480×16. ChangeDisplaySettingsA returned DISP_CHANGE_FAILED
 and DISPCHK read both fills and the copy on the restored 8-bit driver
 primary.
 
+For a fixed resolution the driver can also report a 32 bpp DIBENGINE.
+Use XRGB8888 with at least four bytes per pixel per row. On
+[Rage Pro PCI and AGP](ati-base.md#the-32-bpp-desktop) a check for a
+matching BIOS mode rejected the request before ReEnable. The driver
+itself accepted it. On a hosted desktop win98rw checks that ReEnable
+exists and the requested depth is supported by GDI32 (8, 16 or 32).
+CDS_TEST does not change the VDD setting or probe the driver by
+switching modes. A driver can still refuse the actual change. In that
+case restore the old depth and call ReEnable again.
+
 ### GDI gamma ramps
 
 The display driver advertises gamma control through C1_GAMMA_RAMP
