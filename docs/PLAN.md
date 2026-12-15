@@ -743,8 +743,10 @@ Next display work on emulators, in order:
    now match both drivers for all sign combinations, including
    overlaps and clipped reductions. [StretchDIBits](cleanroom/ati-base.md#stretchdibits-at-16-bpp)
    matches SE for RGB555 to RGB555 and RGB565 to RGB565, including
-   a raw source that points to the selected DIB. Next compare
-   transfers between different pixel formats.
+   a raw source that points to the selected DIB. Transfers
+   [between RGB555 and RGB565](cleanroom/ati-base.md#converting-rgb555-and-rgb565)
+   now match for copies, stretches and reflections. Next compare
+   16-bit stretches to and from 24-bit and 32-bit DIBs.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for

@@ -1765,6 +1765,15 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
                 value = paired && (x & 1) && x > clip->left && xx == x - 1 ? even : s[xx];
             }
             value &= mask;
+            if (src->gmask != dd->s->gmask) {
+                /* SE drops low green on 565 -> 555. For 555 -> 565,
+                 * a row copy leaves the new low bit clear. A raster
+                 * stretch fills it with the old low bit. */
+                if (src->gmask == 0x7E0)
+                    value = ((value >> 1) & 0x7FE0) | (value & 31);
+                else
+                    value = ((value & 0x7FE0) << 1) | (value & 31) | (simple ? 0 : value & 32);
+            }
             if (code != 0xCC) {
                 u32 p = brush ? brush_px(dd, brush, x, y) : 0;
                 value = rop3_apply(code, p, value, d[x]);
@@ -1952,7 +1961,7 @@ static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *sr
         sx -= from.left;
         sy -= from.top;
     }
-    if (!stretch) {
+    if (!stretch && src->gmask == d->s->gmask) {
         blit(d, dx, dy, dw, dh, src, d, sx, sy, sw, sh, rop);
         surf_free(saved);
         return TRUE;
@@ -2009,7 +2018,7 @@ static int extent16(int *origin, int size, int stretch)
     return (int)(0u - (u32)size);
 }
 
-/* A raw DIB supplies pixels without a source DC. On SE the same-format
+/* A raw DIB supplies pixels without a source DC. On SE the
  * 16-bit DIB path measures Y from the bottom in both storage orders. */
 BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
                   int sx, int sy, int sw, int sh, DWORD rop)
@@ -2017,8 +2026,9 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
     int dib = src && !sdc;
     int stretch = dw != sw || dh != sh;
     u32 code = rop >> 16 & 0xFF;
-    if (src && (dib || stretch || (src == d->s && d->eff.n > 1)) && uses_src(code) &&
-        d->s->bpp == 16 && src->bpp == 16 && src->gmask == d->s->gmask &&
+    if (src && (dib || stretch || src->gmask != d->s->gmask || (src == d->s && d->eff.n > 1)) &&
+        uses_src(code) && d->s->bpp == 16 && src->bpp == 16 &&
+        (d->s->gmask == 0x03E0 || d->s->gmask == 0x07E0) &&
         (src->gmask == 0x03E0 || src->gmask == 0x07E0)) {
         int mirror = ((dw < 0) != (sw < 0) ? MIRROR_X : 0) |
                      ((dh < 0) != (sh < 0) ? MIRROR_Y : 0);
@@ -2034,14 +2044,15 @@ BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src
             return TRUE;
         /* Positive raw copies take the packed path even at a one-pixel
          * change. Equal sizes still copy whole rows. */
-        int packed = !mirror && src != d->s && code == 0xCC && d->stretch != HALFTONE;
+        int packed = !mirror && src != d->s && src->gmask == d->s->gmask &&
+                     code == 0xCC && d->stretch != HALFTONE;
         int simple = !mirror && iabs(dw - sw) <= 1 && iabs(dh - sh) <= 1 &&
                      !(dib && positive && packed && stretch);
         int flags = mirror | (simple ? COPY_EDGES : packed ? PACKED_COPY : 0);
         /* A raw pointer can name the selected DIB itself. SE preserves
          * the original for the raster sampler. Row and packed copies
          * instead read earlier writes, including across clip spans. */
-        if (dib && src->bits == d->s->bits && src->pitch == d->s->pitch &&
+        if (dib && src->gmask == d->s->gmask && src->bits == d->s->bits && src->pitch == d->s->pitch &&
             src->w == d->s->w && src->h == d->s->h) {
             src = d->s;
             if (simple || packed) {
