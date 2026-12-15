@@ -526,6 +526,23 @@ static DWORD source_mask(struct surface *s, DWORD *key, int whole)
     return s->copy_mask;
 }
 
+/* A hosted HAL may return from Blt while the card is still writing.
+ * Even an asynchronous software copy must not race those writes. As
+ * for Lock, read the clock only on a busy reply and bound the wait. */
+static HRESULT wait_for_blt(struct surface *s)
+{
+    DDHAL_GETBLTSTATUSDATA status = { &dd_gbl, &s->lcl, DDGBS_ISBLTDONE, DD_OK, NULL };
+    ddrv->surf.GetBltStatus((void *)&status);
+    if (status.ddRVal == DDERR_WASSTILLDRAWING) {
+        DWORD start = GetTickCount();
+        do {
+            status.ddRVal = DD_OK;
+            ddrv->surf.GetBltStatus((void *)&status);
+        } while (status.ddRVal == DDERR_WASSTILLDRAWING && GetTickCount() - start < 1000);
+    }
+    return status.ddRVal == DDERR_UNSUPPORTED ? DD_OK : status.ddRVal;
+}
+
 /* Both software-only blits and the hardware fallback end up here. */
 HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
@@ -547,6 +564,13 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
         if (flags & DDBLT_ROP)
             return DDERR_NORASTEROPHW;
         return DDERR_UNSUPPORTED;
+    }
+    if ((d->in_vram || (s && s->in_vram)) && native_active()) {
+        HRESULT hr = d->in_vram ? wait_for_blt(d) : DD_OK;
+        if (SUCCEEDED(hr) && s && s != d && s->in_vram)
+            hr = wait_for_blt(s);
+        if (FAILED(hr))
+            return hr;
     }
     if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
         blt_fill(&ds, dr->left, dr->top, dw, dh, (flags & DDBLT_COLORFILL) ? fx->dwFillColor : fx->dwFillDepth);

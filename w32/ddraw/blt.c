@@ -834,8 +834,11 @@ HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s
             }
             DWORD width = (DWORD)target.right - target.left, height = (DWORD)target.bottom - target.top;
             DWORD cols = sample.right - sample.left, rows = sample.bottom - sample.top;
-            struct stretch_axis xs = stretch_axis(cols, width, 0, 0, keyed, fx);
-            struct stretch_axis ys = stretch_axis(rows, height, 1, width == 2 * cols, keyed, fx);
+            /* SE samples video sources like keyed copies, even without
+             * a comparison. Plain doubled widths keep their own row rule. */
+            int twice = width == 2 * cols;
+            struct stretch_axis xs = stretch_axis(cols, width, 0, 0, keyed || s->vram, fx);
+            struct stretch_axis ys = stretch_axis(rows, height, 1, twice, keyed || (s->vram && !twice), fx);
             /* Plain 16-bit stretches at odd X repeat the first sample. */
             if (!fx && !keyed && !s->vram && !d->vram && d->bpp == 2 &&
                 width != cols && width != 2 * cols && (target.left & 1))

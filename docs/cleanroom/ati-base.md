@@ -455,7 +455,7 @@ test does not establish the meaning of bit 2h.
 Repeat with BASE, normal creation and the desktop pixel format.
 Try all four system and video memory combinations. Initialize the
 destination through Lock. All 320 arithmetic requests matched SE.
-Of the 320 ordinary calls, 21 unkeyed reductions differed on win98rw.
+Of the 320 ordinary calls, 21 unkeyed reductions differed at 2b4b754.
 Seven were video to system at each depth and seven were video to video
 at 8 bpp. W98RW_DDHalCalls did not advance for those calls. It advanced
 for all 40 ordinary video-to-video operations at 16 bpp, where all
@@ -464,8 +464,36 @@ results matched. At 8 bpp it advanced for the two equal-size copies.
 Keep a second control that clears the destination with DDBLT_COLORFILL.
 On SE all 640 results were identical to the Lock run. On win98rw
 before the effect fix, five additional system-to-video results differed
-after a fill. Check completion of the preceding fill separately from
-the sampling rule.
+after a fill. The next two tests separate completion of the preceding
+fill from sampling of a video source.
+
+#### Software copies after a hardware fill
+
+On Rage Pro PCI with the full BASE package and eBMMode=01, create two
+96×96 offscreen surfaces through IDirectDraw2 in normal mode. Set every
+system memory pixel to 35h. Fill the video surface with BBh using
+DDBLT_COLORFILL | DDBLT_WAIT, then copy the system surface over it with
+Blt and DDBLT_WAIT. Lock the destination with DDLOCK_WAIT and count
+pixels still equal to BBh. Repeat 96 times per depth and per case.
+
+| Between fill and copy | Failed copies at 8 bpp, 2b4b754 | At 16 bpp |
+| --- | ---: | ---: |
+| No intervening call | 89 | 76 |
+| Read GetBltStatus once, ignore the result | 77 | 60 |
+| Poll DDGBS_ISBLTDONE until ready | 0 | 0 |
+| Read-only Lock with DDLOCK_WAIT, then Unlock | 0 | 0 |
+
+Windows 98 SE passed all 768 copies. It too returned
+DDERR_WASSTILLDRAWING on the first poll. A successful fill can still
+be writing pixels when the HEL starts the next copy. A Lock after
+both operations cannot recover the overwritten pixels.
+
+In a second run omit the intervening call and vary the copy flags
+between DDBLT_WAIT, zero, DDBLT_DONOTWAIT and DDBLT_ASYNC. SE accepted
+all 768 copies and returned the expected pixels. At 2b4b754 the
+failures occurred with all four flags. Waiting for the hosted driver's
+completion before CPU access passed all 1,536 copies across both tests
+on win98rw. The count of first polls reporting busy varies with timing.
 
 ### Software stretch sampling
 
@@ -521,6 +549,32 @@ X=0 through 7 at 8, 16 and 32 bpp, with six even input widths from
 6 through 16 and output widths 1 through 15. A separate comparison
 of 96 longer rows included widths 513 to 259 and 511 to 1023 at
 both even and odd X.
+
+#### Sampling from video memory
+
+On the same PCI installation create two 24×24 offscreen surfaces,
+the source in video memory and the destination in system memory.
+Write 1 + x + 16y to the first 15×15 source pixels. Clear the
+destination to FDh before each Blt. For U and V from 1 through 15
+copy U×U to V×V at (2,2), then U×V to V×U at (3,2). Run at 8 and
+16 bpp with and without a source key of FEh. Read all 576 pixels
+including those outside the destination rectangle.
+
+SE uses the keyed sampling rule for a video source even without
+a key. For example, 3×3 to 1×1 reads (1,1) and 3×3 to 4×4 reads
+0 1 1 2 along both axes. A plain copy with exactly double width
+keeps the D / 2 bias for vertical reduction. For example, 6×12 to
+12×6 reads rows 0 2 4 6 8 10. This changes only the selected pixels.
+The source key comparison still requires a key flag.
+
+With this rule and the fill wait, both [mixed-memory tests](#stretch-effects)
+match SE on all 640 calls each, including the 21 reductions above.
+The 24×24 tests match on 897 of 900 square copies and 898 of 900
+crosswise copies. The five differences are plain 8 bpp copies with
+doubled width. For 1×1, 3×3 and 5×5 squares the SE results agree
+with the last two columns left at FDh. For 2×4 to 4×2 and 4×8 to
+8×4 SE changed four and eight pixels outside the rectangle. Keep
+all writes inside the rectangle and fill it completely on win98rw.
 
 #### Clipped stretches
 

@@ -164,11 +164,19 @@ static DWORD WINAPI wait_vb(DWORD *d)
     return HANDLED;
 }
 
+/* Ask the next completion polls to report a pending hardware blit. */
+static DWORD busy_polls;
+__declspec(dllexport) void WINAPI W16THAL_SetBusy(DWORD polls) { busy_polls = polls; }
+
 /* DDHAL_GETBLTSTATUSDATA (lpDD, lpDDSurface, dwFlags, ddRVal, ...) */
 static DWORD WINAPI blt_status(DWORD *d)
 {
     n_status++;
     d[3] = DD_OK;
+    if (d[2] == DDGBS_ISBLTDONE && busy_polls) {
+        busy_polls--;
+        d[3] = DDERR_WASSTILLDRAWING;
+    }
     return HANDLED;
 }
 

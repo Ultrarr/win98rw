@@ -283,6 +283,13 @@ eight indices or four 16-bit pixels at once. The scalar loop handles
 remaining pixels and CPUs without MMX. Neither path reads back the
 destination.
 
+Before a software blit touches video memory, the HEL asks the hosted
+driver for `DDGBS_ISBLTDONE` on each distinct video surface. A
+[previous fill](../cleanroom/ati-base.md#software-copies-after-a-hardware-fill)
+can still be in progress when its Blt returns. Retry a busy reply for
+up to one second, then return `DDERR_WASSTILLDRAWING` without touching
+pixels. Copies entirely in system memory skip this check.
+
 The HEL advertises integer and arbitrary scaling on each axis. An
 explicit request for [arithmetic vertical stretching](../cleanroom/ati-base.md#stretch-effects)
 returns `DDERR_NOSTRETCHHW` without changing the destination.
@@ -290,6 +297,9 @@ The hosted HAL supplies its own directional effect masks.
 
 Other stretches use [integer sampling](../cleanroom/ati-base.md#software-stretch-sampling)
 with separate rounding for rows, columns, mirrors and keyed copies.
+A [video source](../cleanroom/ati-base.md#sampling-from-video-memory)
+uses the keyed rounding rule even on a plain copy, except for the
+row choice when the width doubles.
 The HEL reuses the column indices across rows in strips of up to
 256 pixels. Each strip keeps the origin of its visible rectangle.
 The built-in driver supports mirroring, source and destination

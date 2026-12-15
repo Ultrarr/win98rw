@@ -1691,6 +1691,7 @@ static int hal_seen;
  * what it does not do (system memory, colour keys) stays with the HEL */
 typedef DWORD (WINAPI *halcalls_fn)(void);
 typedef void (WINAPI *halcounts_fn)(DWORD *);
+typedef void (WINAPI *halbusy_fn)(DWORD);
 
 /* blits between two surfaces in video memory at the desktop's mode, by
  * the driver's HAL or (W98RW_DDHAL=0) by the HEL */
@@ -2336,6 +2337,26 @@ static void t_gdi_change(void)
     note("GDI desktop change: PASS");
 }
 
+/* The hosted driver has no stretch callback. A video source changes
+ * how SE samples the pixels, even on a copy without a colour key. */
+static void t_video_samples(IDirectDrawSurface *src, IDirectDrawSurface *dst)
+{
+    LONG pitch;
+    BYTE *p = lock(src, &pitch);
+    for (int y = 0; y < 12; y++)
+        for (int x = 0; x < 6; x++)
+            p[y * pitch + x] = 1 + x + 16 * y;
+    unlock(src);
+    RECT from = { 0, 0, 3, 3 }, one = { 2, 2, 3, 3 }, four = { 2, 2, 6, 6 };
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 0x12, "video reduction to centre pixel");
+    HR(IDirectDrawSurface_Blt(dst, &four, src, &from, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 3, 2, 1) == 2 && px(dst, 4, 2, 1) == 2, "video expansion 0 1 1 2");
+    RECT tall = { 0, 0, 6, 12 }, wide = { 3, 2, 15, 8 };
+    HR(IDirectDrawSurface_Blt(dst, &wide, src, &tall, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 3, 2, 1) == 1 && px(dst, 14, 7, 1) == 0xA6, "video rows at double width");
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -2467,8 +2488,21 @@ static void t_hal(IDirectDraw *dd)
     /* System memory always uses the HEL. Only W16RECT takes colour
      * keys, and its Blt callback requires an explicit key in bltFX. */
     DWORD before = ddcalls();
+    halbusy_fn busy = (halbusy_fn)(void *)GetProcAddress(th, "W16THAL_SetBusy");
+    CHECK(busy != NULL, "missing W16THAL_SetBusy");
+    counts(c0);
+    busy(2);
     fill(m, NULL, 0x22);
+    counts(c);
+    CHECK(c[4] == c0[4], "status poll on system memory");
     HR(IDirectDrawSurface_Blt(a, NULL, m, NULL, DDBLT_WAIT, NULL), DD_OK);
+    counts(c);
+    CHECK(c[4] == c0[4] + 3, "completion polls on video destination: %u", (unsigned)(c[4] - c0[4]));
+    busy(1);
+    HR(IDirectDrawSurface_Blt(m, NULL, b, NULL, DDBLT_ASYNC, NULL), DD_OK);
+    counts(c);
+    CHECK(c[4] == c0[4] + 5 && px(m, 8, 4, 1) == 0x5A, "software read of busy video source");
+    fill(m, NULL, 0x22);
     CHECK(ddcalls() == before, "HAL called for a system memory blit");
     DDCOLORKEY k = { 0x5A, 0x5A };
     CHECK(emu.dwCKeyCaps == DDCKEYCAPS_SRCBLT && emu.dwSSBCKeyCaps == emu.dwCKeyCaps &&
@@ -2524,6 +2558,7 @@ static void t_hal(IDirectDraw *dd)
     DWORD both = DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY;
     HR(IDirectDrawSurface_BltFast(a, 0, 0, b, NULL, both), DDERR_UNSUPPORTED);
     CHECK(ddcalls() == before && px(a, 24, 12, 1) == 0x33, "rejected BltFast changed video surface");
+    t_video_samples(a, m);
 
     /* vertical blank and blit status */
     counts(c0);
