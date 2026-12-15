@@ -774,6 +774,12 @@ GetNearestColor and the underlying DIB words for RGB555 and RGB565.
 Copy a pixel into a 32-bit DIB and another back to 16 bits. Look for
 `desktop palette and 16-bit pixels: PASS` before the window tests.
 
+GUITEST /T checks 159–163 cover [system and halftone palettes](cleanroom/ati-base.md#system-and-halftone-palettes)
+at 8 bpp and after switching to 16 bpp. They check the order of all
+256 colours, the flags, partial reads, the default palette handle
+and the effect of selecting a DIB section into a compatible DC.
+The same test with GDI32 from e4d4a62 fails at check 159.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
