@@ -833,6 +833,13 @@ Check white and an odd green level after BitBlt. Compare a one-pixel
 change with a reduction at odd X. Reverse eight pixels with
 SRCINVERT to check that conversion precedes the raster operation.
 
+GUITEST /T checks 202–207 cover [16-bit and true-colour transfers](cleanroom/ati-base.md#scaling-between-16-bit-and-true-colour-dibs).
+Copy the RGB555 spare bit to 32 bpp and back. Inspect the fourth
+byte across an excluded area and a row boundary. Clip a negative
+width to its last column and compare the two stretch calls.
+Expand to a 13-pixel BGR row and reduce back to 16 bits. Check
+the padding separately.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)

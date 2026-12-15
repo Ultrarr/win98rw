@@ -745,8 +745,12 @@ Next display work on emulators, in order:
    matches SE for RGB555 to RGB555 and RGB565 to RGB565, including
    a raw source that points to the selected DIB. Transfers
    [between RGB555 and RGB565](cleanroom/ati-base.md#converting-rgb555-and-rgb565)
-   now match for copies, stretches and reflections. Next compare
-   16-bit stretches to and from 24-bit and 32-bit DIBs.
+   now match for copies, stretches and reflections.
+   [16-bit and true-colour transfers](cleanroom/ati-base.md#scaling-between-16-bit-and-true-colour-dibs)
+   cover both directions with 24-bit and 32-bit DIBs, including
+   the spare bits, odd widths and clipping before reflection.
+   Investigate the second client on BASE after a successful first
+   display test. Compare the same launch sequence on ATIR3.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
