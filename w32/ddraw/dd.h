@@ -158,6 +158,7 @@ struct ddraw {
     LONG ref[DD_NIF];
     int initialized;
     DWORD coop;
+    int coop_ver;                   /* interface used to acquire exclusive mode */
     HWND hwnd;
     int set_mode;                   /* this object changed the display mode */
     int away;                       /* exclusive, but deactivated (Alt+Tab): the desktop is back */
