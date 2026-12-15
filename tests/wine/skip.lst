@@ -41,6 +41,7 @@ kernel32 sync test_slist                Windows 98 crashes in it too (interlocke
 kernel32 thread test_thread_actctx      Windows 98 crashes in it too (activation contexts are Windows XP's)
 kernel32 thread test_thread_description  Windows 98 crashes in it too (thread descriptions are Windows 10's)
 kernel32 thread test_thread_processor   Windows 98 crashes in it too (calls NtSetInformationThread, which its NTDLL does not have)
+kernel32 thread test_CreateRemoteThreadEx_affinity  Windows 98 crashes in it too (reads the NT PEB through RtlGetCurrentPeb, which its NTDLL does not have)
 kernel32 virtual test_CreateFileMapping  Windows 98 crashes in it too (NtQuerySection)
 kernel32 virtual test_MapViewOfFile     Windows 98 crashes in it too (calls NtQuerySection, which its NTDLL does not have)
 kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too

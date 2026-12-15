@@ -150,6 +150,11 @@ EXPORT DWORD WINAPI GetCurrentThreadId(void) { return k32_self()->tid; }
 
 static void __attribute__((noreturn, used)) thread_entry(LPTHREAD_START_ROUTINE fn, LPVOID param)
 {
+    /* Windows 98 starts a new thread's x87 with 53-bit precision (control
+     * word 27Fh; the first thread keeps 37Fh) and MXCSR at 1F80h, which
+     * the kernel gives every new FPU context. */
+    static const WORD cw = 0x27F;
+    __asm__ volatile("fninit\n\tfldcw %0" :: "m"(cw));
     dll_notify(DLL_THREAD_ATTACH);
     ExitThread(fn(param));
 }

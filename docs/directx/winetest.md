@@ -233,7 +233,8 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   fails on Windows 98 too, so both counts vary from run to run.
 - KERNEL32: `mailslot`; the `debugger` test runs to its limit (there is
   no debugging API: `WaitForDebugEvent`, `ContinueDebugEvent`,
-  `DebugActiveProcess`); `thread` stops at `stmxcsr` (SSE is not enabled:
-  the kernel saves the FPU with `FNSAVE`).
+  `DebugActiveProcess`). `thread` runs to its end since SSE is on; its
+  first thread's x87 control word is 37Fh, as on Windows 98, where the
+  test wants 27Fh.
 - DSOUND: DirectSound 8 effects (`SetFX`, the DMOs), two DirectSound
   objects on one device.

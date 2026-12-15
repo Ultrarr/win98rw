@@ -174,7 +174,8 @@ static DWORD WINAPI th_fpu(LPVOID p)
     SetEvent(ev_done);
     if (WaitForSingleObject(ev_go, 5000) != WAIT_OBJECT_0)
         return 1;
-    return (initial & 0x0C00) || fpu_control() != up;
+    /* a new thread starts with 27Fh, as on Windows 98 */
+    return initial != 0x27F || fpu_control() != up;
 }
 
 /* Keep distinct x87 rounding modes across a handoff in each direction. */
@@ -195,7 +196,7 @@ static void fpu_threads(void)
     SetEvent(ev_go);
     if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(h, &code) ||
         code || fpu_control() != down)
-        fail(110, "separate x87 control words across thread switches");
+        fail(110, "separate x87 control words across thread switches, 27Fh in a new thread");
     fpu_set(old);
     CloseHandle(h);
     CloseHandle(ev_go);
