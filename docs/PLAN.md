@@ -467,6 +467,14 @@ Done:
   shared writable sections (#345, [TESTING.md](TESTING.md#shared-dll-data)),
   `HeapValidate` and heap calls that refuse stale and foreign blocks
   (#287, [TESTING.md](TESTING.md#heap-damage)).
+- The debugging API ([cleanroom/debug-api.md](cleanroom/debug-api.md)):
+  `CreateProcess` with `DEBUG_PROCESS`, `WaitForDebugEvent`,
+  `ContinueDebugEvent`, `DebugActiveProcess`, every debug event in
+  Windows 98's order, first and last chance of exceptions with the
+  context a debugger changes, `INT 3` and the single step as exceptions,
+  `ReadProcessMemory`/`WriteProcessMemory` of another process (vendor
+  API 324h), a debugger's end ending its debuggees, and the just-in-time
+  debugger of WIN.INI `[AeDebug]` (`DBGTEST`).
 - The registry tree in memory: one allocation per key or value, name
   and data included (#282,
   [memory measurement](BENCH.md#registry-tree-memory)).

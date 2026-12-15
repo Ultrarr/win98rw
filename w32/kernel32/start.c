@@ -503,6 +503,13 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
                            ABOVE_NORMAL_PRIORITY_CLASS | HIGH_PRIORITY_CLASS | REALTIME_PRIORITY_CLASS);
         if (child && pc)
             proc_prio_set(child, pc);
+        if (child && (flags & (DEBUG_PROCESS | DEBUG_ONLY_THIS_PROCESS))) {
+            /* the calling thread debugs it (debug.c); DEBUG_PROCESS alone:
+             * the processes it starts too */
+            child->dbg_tid = k32_self()->tid;
+            child->dbg_kids = (flags & DEBUG_PROCESS) && !(flags & DEBUG_ONLY_THIS_PROCESS);
+            child->dbg_new = 1;
+        }
     } else if (is_ne(path)) {
         /* a 16-bit Windows program: W16RUN.EXE (in the Windows folder)
          * runs it as a Win16 task in a process of its own (w16/task16.c) */
