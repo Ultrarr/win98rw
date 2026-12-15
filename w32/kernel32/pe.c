@@ -1171,6 +1171,17 @@ int pe_unload(struct module *m)
 
 struct module *pe_load(const char *name, DWORD *err)
 {
+    /* trailing blanks are no part of a file name (DOS drops them): the
+     * module "KERNEL32   " is KERNEL32, not another copy of its file */
+    char trimmed[MAX_PATH];
+    u32 len = strlen(name);
+    if (len && name[len - 1] == ' ' && len < sizeof trimmed) {
+        while (len && name[len - 1] == ' ')
+            len--;
+        memcpy(trimmed, name, len);
+        trimmed[len] = 0;
+        name = trimmed;
+    }
     struct module *m = mod_by_name(name);
     if (m) {
         if (m->shared && !use_shared(m, err)) {

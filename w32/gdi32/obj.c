@@ -780,6 +780,9 @@ EXPORT int WINAPI GetObjectA(HGDIOBJ h, int n, void *out)
     struct gobj *o = obj_get(h, 0);
     if (!o)
         return 0;
+    /* a buffer that cannot be written: 0, as on Windows 98 (no fault) */
+    if (out && (n < 0 || IsBadWritePtr(out, n ? (UINT_PTR)n : 1)))
+        return 0;
     switch (o->type) {
     case O_PEN: {
         LOGPEN l;

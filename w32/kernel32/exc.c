@@ -281,6 +281,37 @@ __asm__(".text\n"
         "popl %esi\n\t"
         "ret\n");
 
+/* k32_probe_strlen(s, wide): the length of a string in characters, -1
+ * if it runs into memory that cannot be read (the lstr calls answer such
+ * a pointer without a fault, as on Windows 98) */
+int k32_probe_strlen(const void *s, int wide);
+void probe_scan_at(void), probe_scan_atw(void), probe_scan_fault(void);
+__asm__(".text\n"
+        ".globl _k32_probe_strlen, _probe_scan_at, _probe_scan_atw, _probe_scan_fault\n"
+        "_k32_probe_strlen:\n\t"
+        "pushl %edi\n\t"
+        "movl 8(%esp), %edi\n\t"
+        "xorl %eax, %eax\n\t"
+        "movl $-1, %ecx\n\t"
+        "cld\n\t"
+        "cmpl $0, 12(%esp)\n\t"
+        "jne 1f\n"
+        "_probe_scan_at:\n\t"
+        "repne scasb\n\t"
+        "jmp 2f\n"
+        "1:\n"
+        "_probe_scan_atw:\n\t"
+        "repne scasw\n"
+        "2:\n\t"
+        "notl %ecx\n\t"
+        "leal -1(%ecx), %eax\n\t"
+        "popl %edi\n\t"
+        "ret\n"
+        "_probe_scan_fault:\n\t"
+        "movl $-1, %eax\n\t"
+        "popl %edi\n\t"
+        "ret\n");
+
 static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b)
 {
     EXCEPTION_RECORD rec;
@@ -335,6 +366,11 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     }
     if (ctx.Eip == (u32)probe_copy_at && rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
         ctx.Eip = (u32)probe_copy_fault;
+        resume(&ctx);
+    }
+    if ((ctx.Eip == (u32)probe_scan_at || ctx.Eip == (u32)probe_scan_atw) &&
+        rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+        ctx.Eip = (u32)probe_scan_fault;
         resume(&ctx);
     }
     dbg("k32: exception %x at %x\n", rec.ExceptionCode, ctx.Eip);

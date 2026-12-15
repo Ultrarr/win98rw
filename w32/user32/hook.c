@@ -551,9 +551,44 @@ EXPORT BOOL WINAPI UnregisterHotKey(HWND h, int id) { return TRUE; }
 
 /* one monitor: the screen */
 #define THE_MONITOR ((HMONITOR)0x12340042)
-EXPORT HMONITOR WINAPI MonitorFromWindow(HWND h, DWORD f) { return THE_MONITOR; }
-EXPORT HMONITOR WINAPI MonitorFromPoint(POINT p, DWORD f) { return THE_MONITOR; }
-EXPORT HMONITOR WINAPI MonitorFromRect(LPCRECT r, DWORD f) { return THE_MONITOR; }
+/* One monitor, the screen: a point or rectangle off it has none unless
+ * the flags ask for the nearest or the primary one (MONITOR_DEFAULTTONULL
+ * is 0); an empty rectangle counts as its top left corner */
+static HMONITOR monitor_or_default(int on, DWORD f)
+{
+    return on || f != MONITOR_DEFAULTTONULL ? THE_MONITOR : NULL;
+}
+EXPORT HMONITOR WINAPI MonitorFromPoint(POINT p, DWORD f)
+{
+    return monitor_or_default(p.x >= 0 && p.y >= 0 && p.x < GetSystemMetrics(SM_CXSCREEN) &&
+                              p.y < GetSystemMetrics(SM_CYSCREEN), f);
+}
+EXPORT HMONITOR WINAPI MonitorFromRect(LPCRECT r, DWORD f)
+{
+    if (!r)
+        return monitor_or_default(0, f);
+    if (r->right <= r->left || r->bottom <= r->top) {
+        POINT p = { r->left, r->top };
+        return MonitorFromPoint(p, f);
+    }
+    RECT screen, both;
+    SetRect(&screen, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    return monitor_or_default(IntersectRect(&both, &screen, r), f);
+}
+EXPORT HMONITOR WINAPI MonitorFromWindow(HWND h, DWORD f)
+{
+    RECT r;
+    if (!IsWindow(h) || !GetWindowRect(h, &r))
+        return monitor_or_default(0, f);
+    if (IsIconic(h)) {
+        WINDOWPLACEMENT wp;
+        memset(&wp, 0, sizeof wp);
+        wp.length = sizeof wp;
+        if (GetWindowPlacement(h, &wp))
+            r = wp.rcNormalPosition;
+    }
+    return MonitorFromRect(&r, f);
+}
 EXPORT BOOL WINAPI GetMonitorInfoA(HMONITOR m, LPMONITORINFO mi)
 {
     if (m != THE_MONITOR || !mi || mi->cbSize < sizeof(MONITORINFO))
@@ -610,7 +645,7 @@ EXPORT int WINAPI EnumPropsA(HWND h, PROPENUMPROCA fn)
     return EnumPropsExA(h, enum_props_cb, (LPARAM)fn);
 }
 
-EXPORT BOOL WINAPI GetComboBoxInfo(HWND h, PCOMBOBOXINFO ci) { return FALSE; }
+
 
 EXPORT BOOL WINAPI AnimateWindow(HWND h, DWORD t, DWORD f)
 {

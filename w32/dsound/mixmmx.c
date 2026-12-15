@@ -92,6 +92,8 @@ static const run_fn runs[4][2] = { ROW(8, 1), ROW(8, 2), ROW(16, 1), ROW(16, 2) 
 
 uint32_t mixk_mmx(struct mixsrc *s, int32_t *acc, uint32_t n)
 {
+    if (mixk_wide(s))
+        return mixk_c(s, acc, n);
     s->ended = 0;
     run_fn f = runs[(s->bits == 16) * 2 + (s->ch == 2)][s->lerp];
     uint32_t done = 0;

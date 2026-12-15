@@ -44,7 +44,29 @@ EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
         SETERR(ERROR_ALREADY_EXISTS);
     return FALSE;
 }
-EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n) { return path_op(4, 0x3A00, n); }
+/* DOS keeps a drive's current directory: it is not removed (error 10h,
+ * ERROR_CURRENT_DIRECTORY), RemoveDirectory(".") included */
+EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
+{
+    char full[MAX_PATH], here[MAX_PATH];
+    DWORD fl = n ? GetFullPathNameA(n, sizeof full, full, NULL) : 0;
+    DWORD hl = GetCurrentDirectoryA(sizeof here, here);
+    if (fl && fl < sizeof full && hl && hl < sizeof here) {
+        while (fl > 3 && full[fl - 1] == '\\')
+            full[--fl] = 0;
+        while (hl > 3 && here[hl - 1] == '\\')
+            here[--hl] = 0;
+        char sf[MAX_PATH], sh[MAX_PATH];
+        /* the same directory however it is named (long or short) */
+        if (!stricmp_(full, here) ||
+            (GetShortPathNameA(full, sf, sizeof sf) && GetShortPathNameA(here, sh, sizeof sh) &&
+             !stricmp_(sf, sh))) {
+            SETERR(ERROR_CURRENT_DIRECTORY);
+            return FALSE;
+        }
+    }
+    return path_op(4, 0x3A00, n);
+}
 EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 {
     char full[MAX_PATH];
