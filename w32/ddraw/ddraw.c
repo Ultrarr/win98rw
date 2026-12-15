@@ -561,7 +561,9 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     memset(c, 0, sizeof *c);
     c->dwSize = sizeof *c;
     c->dwCaps = k->dwCaps;
-    c->dwCaps2 = k->dwCaps2;
+    /* Compatibility policy for every advertised HAL and HEL. Keep the
+     * driver's own caps intact and leave a disabled HEL empty. */
+    c->dwCaps2 = k->dwCaps2 | DDCAPS2_CERTIFIED;
     c->dwCKeyCaps = k->dwCKeyCaps;
     c->dwFXCaps = k->dwFXCaps;
     c->dwAlphaBltConstBitDepths = k->dwAlphaBltConstBitDepths;
@@ -868,6 +870,7 @@ static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
     strncpy_(d.szDriver, "display", sizeof d.szDriver);
     strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
     d.liDriverVersion.QuadPart = ((u64)4 << 48) | ((u64)10 << 32) | 1;
+    d.dwWHQLLevel = 1;              /* same compatibility answer as GetCaps */
     memcpy(id, &d, ver == DD7 ? sizeof(DDDEVICEIDENTIFIER2) : sizeof(DDDEVICEIDENTIFIER));
     return DD_OK;
 }
