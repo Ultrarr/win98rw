@@ -166,7 +166,38 @@ EXPORT HBRUSH WINAPI CreateHatchBrush(int hatch, COLORREF c)
         return new_brush(BS_SOLID, c, 0, NULL);
     return new_brush(BS_HATCHED, c, hatch, NULL);
 }
-EXPORT HBRUSH WINAPI CreatePatternBrush(HBITMAP b) { return new_brush(BS_PATTERN, 0, 0, b); }
+/* Windows keeps a copy of a pattern brush's bitmap: a program may delete
+ * or change the bitmap once the brush is made */
+static HBRUSH pattern_copy(HBITMAP b)
+{
+    struct gobj *o = obj_get(b, O_BITMAP);
+    if (!o || !o->u.bmp)
+        return NULL;
+    struct surf *s = o->u.bmp;
+    HBITMAP c = CreateBitmap(s->w, s->h, 1, (UINT)s->bpp, NULL);
+    struct gobj *co = obj_get(c, O_BITMAP);
+    if (!co || !co->u.bmp || co->u.bmp->bpp != s->bpp) {
+        if (c)
+            DeleteObject(c);
+        return NULL;
+    }
+    struct surf *d = co->u.bmp;
+    int n = (s->w * s->bpp + 7) / 8;
+    for (int y = 0; y < s->h; y++)
+        memcpy(d->bits + y * d->pitch, s->bits + y * s->pitch, (unsigned)n);
+    d->npal = s->npal;
+    memcpy(d->pal, s->pal, sizeof d->pal);
+    d->pal_is_screen = s->pal_is_screen;
+    d->rmask = s->rmask; d->gmask = s->gmask; d->bmask = s->bmask;
+    HBRUSH h = new_brush(BS_PATTERN, 0, 0, c);
+    if (!h) {
+        DeleteObject(c);
+        return NULL;
+    }
+    obj_get(h, O_BRUSH)->u.brush.own = 1;
+    return h;
+}
+EXPORT HBRUSH WINAPI CreatePatternBrush(HBITMAP b) { return pattern_copy(b); }
 EXPORT HBRUSH WINAPI CreateDIBPatternBrush(HGLOBAL g, UINT u);
 EXPORT HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *l)
 {
@@ -180,7 +211,7 @@ EXPORT HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *l)
         return new_brush((int)l->lbStyle, l->lbColor, (int)l->lbHatch, NULL);
     case BS_PATTERN:
     case BS_PATTERN8X8:
-        return new_brush(BS_PATTERN, 0, 0, (HBITMAP)l->lbHatch);
+        return pattern_copy((HBITMAP)l->lbHatch);
     case BS_DIBPATTERN:             /* lbColor: DIB_RGB_COLORS or DIB_PAL_COLORS */
         return CreateDIBPatternBrush((HGLOBAL)l->lbHatch, l->lbColor);
     case BS_DIBPATTERNPT:

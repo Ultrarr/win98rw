@@ -1374,8 +1374,8 @@ static void sys_menu(struct wnd *w)
         return;
     int maxed = (w->style & WS_MAXIMIZE) != 0, iconic = w->iconic;
     EnableMenuItem(m, SC_RESTORE, MF_BYCOMMAND | (maxed || iconic ? MF_ENABLED : MF_GRAYED));
-    EnableMenuItem(m, SC_MOVE, MF_BYCOMMAND | MF_GRAYED);
-    EnableMenuItem(m, SC_SIZE, MF_BYCOMMAND | MF_GRAYED);
+    EnableMenuItem(m, SC_MOVE, MF_BYCOMMAND | (!maxed && !iconic ? MF_ENABLED : MF_GRAYED));
+    EnableMenuItem(m, SC_SIZE, MF_BYCOMMAND | ((w->style & WS_THICKFRAME) && !maxed && !iconic ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, SC_MINIMIZE, MF_BYCOMMAND | ((w->style & WS_MINIMIZEBOX) && !iconic ? MF_ENABLED : MF_GRAYED));
     EnableMenuItem(m, SC_MAXIMIZE, MF_BYCOMMAND | ((w->style & WS_MAXIMIZEBOX) && !maxed ? MF_ENABLED : MF_GRAYED));
     SetMenuDefaultItem(m, SC_CLOSE, FALSE);

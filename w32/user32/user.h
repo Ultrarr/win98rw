@@ -121,7 +121,11 @@ void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no m
 void input_poll(void);
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;
-void track_drag(struct wnd *w, int hit, int x0, int y0);
+int mouse_buttons_down(void);                   /* msg.c */
+extern HCURSOR track_cursor;                    /* sizemove.c: the pointer while moving or sizing */
+void size_move(struct wnd *w, WPARAM wp, LPARAM lp);    /* sizemove.c: SC_MOVE, SC_SIZE */
+int drag_full_windows(void);                    /* sizemove.c: SPI_GETDRAGFULLWINDOWS */
+void set_drag_full_windows(int on);
 void kill_timers(HWND h);
 void shell_notify(int code, HWND h);
 void process_paints(void);
