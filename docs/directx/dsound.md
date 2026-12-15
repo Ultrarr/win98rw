@@ -49,13 +49,18 @@ bits, float samples are scaled and clipped, and of more than two
 channels the first two (front left and right) are heard.
 `GetFormat` gives the program's format back as it was set, the whole
 `WAVEFORMATEXTENSIBLE` included. The primary buffer's `SetFormat` takes
-any format tag of that shape and keeps it for `GetFormat` (except in
-`DSSCL_WRITEPRIMARY`, where the program writes the card's own format);
-the card plays the nearest PCM format it has, at most 16-bit stereo.
+any format tag of that shape; the card plays the nearest PCM format it
+has, at most 16-bit stereo. `GetFormat` of the primary gives the
+program's format back when the card plays it or when the card has none
+like it (wider, float, extensible); a plain PCM format the card lacks
+reads back as the card's own, and so does any format in
+`DSSCL_WRITEPRIMARY`, where the program writes the card's own format.
 Buffer sizes are rounded up to whole frames.
 
 DirectSound 8 objects refuse 3D buffers that are stereo or have
-`DSBCAPS_CTRLPAN`; the older interfaces take both.
+`DSBCAPS_CTRLPAN`; the older interfaces take both. `IKsPropertySet`
+comes from secondary buffers and from the listener, not from the
+primary buffer itself.
 
 ### Locks and reference counts
 
