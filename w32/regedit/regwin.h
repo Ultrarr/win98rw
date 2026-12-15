@@ -4,6 +4,7 @@
 #define REGWIN_H
 
 #define IDR_MENU 1
+#define IDR_POPUP 2                 /* the shortcut menus: a key, a value, no value */
 
 /* icons (icons/): the program, the tree's root, keys, string and other values */
 #define IDI_REGEDIT 1
@@ -32,6 +33,8 @@
 #define IDM_NEWDWORD 114
 #define IDM_DELETE 115
 #define IDM_RENAME 116
+#define IDM_EXPAND 117
+#define IDM_COPYNAME 118
 #define IDM_REFRESH 120
 #define IDM_ABOUT 130
 
@@ -45,6 +48,7 @@
 #define IDS_COL_DATA 206
 #define IDS_CONFIRM 207
 #define IDS_ABOUT 208
+#define IDS_COLLAPSE 209
 #define IDS_EDIT_STRING 210
 #define IDS_EDIT_BINARY 211
 #define IDS_BINARY_LABEL 212

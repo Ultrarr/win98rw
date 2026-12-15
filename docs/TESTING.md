@@ -893,7 +893,12 @@ The window has the key tree on the left and the values on the right.
 Enter or a double click opens a key or edits a value, the right and left
 arrows expand and collapse keys, Tab moves between the halves, Del
 deletes, F2 renames, F5 refreshes. New keys and values: Edit > New; .REG
-import and export: the Registry menu. The border between the halves and
+import and export: the Registry menu. A right click (or Shift+F10, or the
+menu key) shows a shortcut menu: on a key Expand/Collapse, New, Delete,
+Rename, Export and Copy Key Name; on a value Modify, Delete, Rename; below
+the values New. Typing letters goes to the next key or value whose name
+starts with them: letters less than a second apart make one prefix, and
+the same letter again steps to the next name starting with it. The border between the halves and
 the width of the Name column can be dragged with the mouse.
 
 In text mode: `dir`, `cd Software`, `cd ..`, `set Name Text`,
@@ -906,7 +911,8 @@ stays as `SYSTEM.DA0`/`USER.DA0`, unless the disk is too full for both).
 To check: change a setting in Control Panel, wait for the disk light,
 switch the power off, and the setting must be there after the next boot.
 `W32RUN REGEDIT /T` walks through the editor window by itself (keys,
-values of all types, renaming, export, deletion, import); expect
+values of all types, renaming, export, deletion, import, the shortcut
+menus, search by the first letters); expect
 `REGEDIT: PASS`.
 
 ## USB

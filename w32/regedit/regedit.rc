@@ -52,6 +52,48 @@ BEGIN
     END
 END
 
+/* the shortcut menus (right click, Shift+F10, the menu key): 0 a key,
+ * 1 a value, 2 the value list where no value is */
+IDR_POPUP MENU
+BEGIN
+    POPUP "Key"
+    BEGIN
+        MENUITEM "&Expand", IDM_EXPAND
+        POPUP "&New"
+        BEGIN
+            MENUITEM "&Key", IDM_NEWKEY
+            MENUITEM SEPARATOR
+            MENUITEM "&String Value", IDM_NEWSTR
+            MENUITEM "&Binary Value", IDM_NEWBIN
+            MENUITEM "&DWORD Value", IDM_NEWDWORD
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "&Delete", IDM_DELETE
+        MENUITEM "&Rename", IDM_RENAME
+        MENUITEM SEPARATOR
+        MENUITEM "E&xport Registry File...", IDM_EXPORT
+        MENUITEM "&Copy Key Name", IDM_COPYNAME
+    END
+    POPUP "Value"
+    BEGIN
+        MENUITEM "&Modify", IDM_MODIFY
+        MENUITEM SEPARATOR
+        MENUITEM "&Delete", IDM_DELETE
+        MENUITEM "&Rename", IDM_RENAME
+    END
+    POPUP "List"
+    BEGIN
+        POPUP "&New"
+        BEGIN
+            MENUITEM "&Key", IDM_NEWKEY
+            MENUITEM SEPARATOR
+            MENUITEM "&String Value", IDM_NEWSTR
+            MENUITEM "&Binary Value", IDM_NEWBIN
+            MENUITEM "&DWORD Value", IDM_NEWDWORD
+        END
+    END
+END
+
 /* string and binary values */
 IDD_EDIT DIALOG 0, 0, 200, 92
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
@@ -102,6 +144,7 @@ BEGIN
     IDS_COL_DATA, "Data"
     IDS_CONFIRM, "Confirm Delete"
     IDS_ABOUT, "win98rw Registry Editor\n\nThe registry is in SYSTEM.DAT and USER.DAT\nnext to W98RW.SYS."
+    IDS_COLLAPSE, "Col&lapse"
     IDS_EDIT_STRING, "Edit String"
     IDS_EDIT_BINARY, "Edit Binary Value"
     IDS_BINARY_LABEL, "Value data (hex bytes):"
@@ -174,6 +217,46 @@ BEGIN
     END
 END
 
+IDR_POPUP MENU
+BEGIN
+    POPUP "Раздел"
+    BEGIN
+        MENUITEM "&Развернуть", IDM_EXPAND
+        POPUP "&Создать"
+        BEGIN
+            MENUITEM "&Раздел", IDM_NEWKEY
+            MENUITEM SEPARATOR
+            MENUITEM "&Строковый параметр", IDM_NEWSTR
+            MENUITEM "&Двоичный параметр", IDM_NEWBIN
+            MENUITEM "Параметр D&WORD", IDM_NEWDWORD
+        END
+        MENUITEM SEPARATOR
+        MENUITEM "&Удалить", IDM_DELETE
+        MENUITEM "&Переименовать", IDM_RENAME
+        MENUITEM SEPARATOR
+        MENUITEM "&Экспорт файла реестра...", IDM_EXPORT
+        MENUITEM "&Копировать имя раздела", IDM_COPYNAME
+    END
+    POPUP "Параметр"
+    BEGIN
+        MENUITEM "&Изменить", IDM_MODIFY
+        MENUITEM SEPARATOR
+        MENUITEM "&Удалить", IDM_DELETE
+        MENUITEM "&Переименовать", IDM_RENAME
+    END
+    POPUP "Список"
+    BEGIN
+        POPUP "&Создать"
+        BEGIN
+            MENUITEM "&Раздел", IDM_NEWKEY
+            MENUITEM SEPARATOR
+            MENUITEM "&Строковый параметр", IDM_NEWSTR
+            MENUITEM "&Двоичный параметр", IDM_NEWBIN
+            MENUITEM "Параметр D&WORD", IDM_NEWDWORD
+        END
+    END
+END
+
 IDD_EDIT DIALOG 0, 0, 200, 92
 STYLE DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "Изменение строкового параметра"
@@ -222,6 +305,7 @@ BEGIN
     IDS_COL_DATA, "Значение"
     IDS_CONFIRM, "Подтверждение удаления"
     IDS_ABOUT, "Редактор реестра win98rw\n\nРеестр хранится в файлах SYSTEM.DAT и USER.DAT\nрядом с W98RW.SYS."
+    IDS_COLLAPSE, "Св&ернуть"
     IDS_EDIT_STRING, "Изменение строкового параметра"
     IDS_EDIT_BINARY, "Изменение двоичного параметра"
     IDS_BINARY_LABEL, "Значение (байты в шестнадцатеричном виде):"
