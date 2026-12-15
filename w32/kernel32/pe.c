@@ -1051,18 +1051,42 @@ typedef BOOL (WINAPI *dllmain_t)(HINSTANCE, DWORD, LPVOID);
 
 /* A shared DLL is attached once while any process uses it: when the last
  * one ends it is detached (GDI32 gives the screen back), and attached again
- * when a process needs it later. */
-static int use_shared(struct module *m, DWORD *err)
+ * when a process needs it later.
+ *
+ * A process that finds a shared DLL already loaded uses the shared DLLs
+ * it imports too, first, as a fresh load would: otherwise they could have
+ * been detached by the end of their last user while the DLL itself stays
+ * loaded. COMCTL32 was: the process that last used it ended, its classes
+ * went, and the next LoadLibrary("SHELL32") (which imports it) found
+ * SHELL32 loaded and attached nothing, so SysAnimate32 was missing for
+ * every later program (Wine's comctl32 animate test in a full run).
+ *
+ * A DLL this process uses past the room in its list is counted for good:
+ * it stays attached, rather than being detached under the process. */
+static int use_shared_depth(struct module *m, DWORD *err, int depth)
 {
     if (m == k32_mod)
         return 1;
     for (u32 i = 0; i < cur->nuses; i++)
         if (cur->uses[i] == m)
             return 1;
-    if (cur->nuses < sizeof cur->uses / sizeof cur->uses[0]) {
+    if (depth > 32)                     /* a cycle while the list is full */
+        return 1;
+    if (cur->nuses < sizeof cur->uses / sizeof cur->uses[0])
         cur->uses[cur->nuses++] = m;
-        m->users++;
-    }
+    else if (m->users > 0x40000000)
+        return 1;                       /* counted for good already */
+    else
+        m->users += 0x40000000;         /* never reaches 0 again */
+    m->users++;
+    IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
+    IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (dd->VirtualAddress)
+        for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(m->base + dd->VirtualAddress); d->Name; d++) {
+            struct module *t = mod_by_name((const char *)(m->base + d->Name));
+            if (t && t->shared && t != m && !use_shared_depth(t, err, depth + 1))
+                return 0;
+        }
     if (!m->attached && m->is_dll && m->entry) {
         if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, ATTACH_RESERVED)) {
             *err = ERROR_DLL_INIT_FAILED;
@@ -1071,6 +1095,11 @@ static int use_shared(struct module *m, DWORD *err)
         m->attached = 1;
     }
     return 1;
+}
+
+static int use_shared(struct module *m, DWORD *err)
+{
+    return use_shared_depth(m, err, 0);
 }
 
 void pe_release_shared(struct proc *p)
