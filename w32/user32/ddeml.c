@@ -119,6 +119,7 @@ static DWORD inst_seq;
 #define MAX_CONV 512
 static struct dconv *convs[MAX_CONV];
 static u16 conv_gen[MAX_CONV];
+static int conv_top;                /* no conversation at or above this slot has ever been */
 
 static LRESULT WINAPI event_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 static LRESULT WINAPI conv_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
@@ -607,6 +608,8 @@ static struct dconv *conv_new(struct dinst *i, int client, HWND wnd, HWND partne
         conv_gen[idx] = 1;
     c->h = (HCONV)(UINT_PTR)(((u32)(conv_gen[idx] & 0x7FFF) << 16) | (u32)(idx + 1));
     convs[idx] = c;
+    if (idx >= conv_top)
+        conv_top = idx + 1;
     c->inst = i;
     c->client = client;
     c->wnd = wnd;
@@ -2187,7 +2190,7 @@ void ddeml_end(DWORD pid, DWORD tid)
  * the partner had said so */
 void ddeml_window_gone(HWND h)
 {
-    for (int k = 0; k < MAX_CONV; k++) {
+    for (int k = 0; k < conv_top; k++) {
         struct dconv *c = convs[k];
         if (c && c->partner == h && c->wnd != h && !c->term_got && W(c->wnd))
             post(c->wnd, WM_DDE_TERMINATE, (WPARAM)h, 0);

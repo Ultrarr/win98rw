@@ -176,14 +176,19 @@ temporary VBE mode suspends the hosted path. A normal read starts
 with the driver's values. After SetGammaRamp, DirectDraw returns the
 application's full 16-bit components even where the device rounds them.
 
-Only the exclusive owner writes the screen. DDRAW saves the desktop
-curve before the first write and restores it on deactivation, leaving
-exclusive mode or destroying the primary. Releasing the gamma
-interface alone leaves the primary's ramp in effect. On reactivation
-DDRAW saves the current desktop curve and reapplies the game's ramp
-before the application restores its primary. See the
-[Rage Pro comparison](../cleanroom/ati-base.md#gamma-on-primary-and-offscreen-surfaces)
-for the measured values and the difference after a depth change.
+Only the exclusive owner writes the screen through DirectDraw. DDRAW
+saves the screen curve on the first write. Within that mode it restores
+the saved curve on deactivation, leaving exclusive mode or destroying
+the primary. Releasing the gamma interface alone leaves the primary's
+ramp in effect. On reactivation DDRAW saves the current desktop curve
+and reapplies the game's ramp before the application restores its primary.
+
+A successful mode change ends that override. The display driver
+manages the screen curve across the change. The lost primary keeps its
+own full-precision copy. Restoring it does not write the screen. The
+next exclusive SetGammaRamp saves the screen curve current at that
+write, including any intervening GDI change. See the
+[Rage Pro comparison](../cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary).
 
 ## Threads, Alt+Tab and lost surfaces
 

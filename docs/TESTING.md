@@ -828,6 +828,18 @@ a reflection, a copy around a hole and a packed reduction. Check
 the words on either side of a pair boundary. Keep a separate
 SetDIBitsToDevice check for the top-down scan-line origin.
 
+GUITEST /T checks 198–201 cover [RGB555 and RGB565 conversions](cleanroom/ati-base.md#converting-rgb555-and-rgb565).
+Check white and an odd green level after BitBlt. Compare a one-pixel
+change with a reduction at odd X. Reverse eight pixels with
+SRCINVERT to check that conversion precedes the raster operation.
+
+GUITEST /T checks 202–207 cover [16-bit and true-colour transfers](cleanroom/ati-base.md#scaling-between-16-bit-and-true-colour-dibs).
+Copy the RGB555 spare bit to 32 bpp and back. Inspect the fourth
+byte across an excluded area and a row boundary. Clip a negative
+width to its last column and compare the two stretch calls.
+Expand to a 13-pixel BGR row and reduce back to 16 bits. Check
+the padding separately.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
@@ -1282,6 +1294,14 @@ also hold a 40-byte header and 256 four-byte colours at 8 bpp.
 Require the initial, tested, active and restored depths for both
 runs with the Win16 driver still in control.
 
+Use `DISPCHK /I` to test just the initial desktop. It opens a screen
+DC, checks driver ownership on win98rw when W98RW_DISPLAY is set,
+then tests two fills and SRCCOPY. It skips ChangeDisplaySettings,
+including CDS_TEST, even if /8 or /32 is present. The main QEMU disk
+runs `DISPCHK /T /I` twice in succession with W16RECT.DRV. Expect
+two opening markers and seven DISPCHK passes in all, with only the
+five mode tests issuing CDS_TEST.
+
 Use `DISPCHK /D /32` on an 8 bpp desktop to request 640×480×32 and
 return to the starting mode. With `/D` the program keeps a DirectDraw
 object open and compares GetDisplayMode with a fresh screen DC at all
@@ -1308,7 +1328,15 @@ primary and the screen DC, enters exclusive mode with a live primary
 and sends WM_ACTIVATEAPP in both directions. It changes the desktop
 curve while the game is inactive and checks which curve returns
 when the game gives up exclusive access. Releasing the gamma interface
-and releasing the primary are separate checks. The QEMU test requires
+and releasing the primary are separate checks.
+
+W16HIGH uses RGB565 to match the 16-bit VBE mode on QEMU when
+DirectDraw returns from 8 bpp. W16RECT still exercises RGB555.
+HALTEST sets distinct ramps on the primary and through GDI, switches
+16 → 8 → 16 and checks that restoring the primary preserves both
+curves. After one further DirectDraw write, releasing the primary
+must restore the GDI curve. Check all 768 components, allowing the
+driver to drop the low byte only on the screen. The QEMU test requires
 `HALTEST: primary gamma` to pass alongside both 8 bpp HAL runs.
 
 Add `/D` to open DirectDraw before testing the desktop. The probe
@@ -1637,6 +1665,27 @@ device type, output file or mode pointer in either Enable call.
 With the former GDI32 both W16TEST /D checks failed and DISPCHK
 reported a fallback. The updated GDI32 passed both checks and the
 8 → 16 → 8 bpp test.
+
+#### Reopening the Rage Pro desktop
+
+On the [Rage Pro PCI profile](../86box/README.md#ati-display-profiles)
+boot win98rw once at 640×480×8 with the full BASE package as below.
+Keep DDHAL enabled and PCSPK off. Use two separate W32RUN invocations
+from a writable disk with no old FIRST.LOG or SECOND.LOG.
+
+    C:\WINDOWS\W32RUN C:\TESTS\DISPCHK.EXE /I
+    REN C:\DISPCHK.LOG FIRST.LOG
+    C:\WINDOWS\W32RUN C:\TESTS\DISPCHK.EXE /I
+    REN C:\DISPCHK.LOG SECOND.LOG
+
+Repeat on the ATIR3 installation with ATIR3.DRV and ATIR3.VXD,
+omitting W98RW_VDD_PNP. Keep W98RW_W16PTR=16 and W98RW_DDRAW_WC=0
+on both boots. Set these variables before starting W98RW.
+A pass requires two complete reports with Win16
+driver 1, pitch 640, red and green read back correctly, a red copy
+and PASS. On stock 86Box 11669 ATIR3 passed twice. With BASE the
+first report passed and the second stopped at `opening initial desktop`
+in DISPCHK.LOG. See the [scan line comparison](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
 
 #### ATI BASE with the default settings
 

@@ -2239,8 +2239,8 @@ static ULONG WINAPI g_Release(void *This)
     return release_any(s, &s->gamma_ref);
 }
 
-/* The driver may discard the low bits. Keep the application's full
- * request on the primary and save the screen once per exclusive interval. */
+/* Keep the application's full request on the primary. The driver
+ * may discard the low bits when programming the screen. */
 static BOOL gamma_apply(struct surface *s, DDGAMMARAMP *r)
 {
     if (!s->dd->hwnd)
@@ -2261,7 +2261,15 @@ void gamma_suspend(struct ddraw *dd)
     }
 }
 
-/* The game gets its colours back before it calls Restore on the primary. */
+/* A mode change ends the override without writing either ramp. The
+ * driver keeps its own state and the next SetGammaRamp saves whatever
+ * is on the new screen then. Restore preserves the primary's copy. */
+void gamma_mode_changed(void)
+{
+    gamma_owner = NULL;
+}
+
+/* The game gets its colours back on activation before it calls Restore. */
 void gamma_resume(struct ddraw *dd)
 {
     if (excl_owner != dd || dd->away || gamma_owner || !driver_desktop)

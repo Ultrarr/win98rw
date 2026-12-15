@@ -25,7 +25,7 @@ NONRES_AT equ   1000h
 %ifdef HIGH_COLOR
 DEPTH   equ     16
 COLORS  equ     -1
-FLAGS   equ     1                       ; MINIDRIVER, RGB555
+FLAGS   equ     41h                     ; MINIDRIVER, RGB565 like VBE 111h on QEMU
 %else
 DEPTH   equ     8
 COLORS  equ     256
@@ -222,6 +222,9 @@ reenable:
         cmp     bx, 16
         jne     .out
         mov     cx, 1280
+%ifdef HIGH_COLOR
+        mov     dx, FLAGS               ; same masks on returning to the desktop
+%endif
 .set:   les     di, [bp + 6]            ; lpGDIInfo
         mov     [es:di + 12], bx
         mov     word [es:di + 94], 0    ; dpCaps1

@@ -2412,7 +2412,31 @@ static void t_gamma(IDirectDraw *dd)
     check_ramp(NULL, &game, 0xff00);
     IDirectDrawSurface_Release(p);
     check_ramp(NULL, &desk, 0xffff);
+    /* Losing the mode ends the current screen override. The primary
+     * keeps its full curve even if GDI last programmed another one. */
+    p = mk_primary(dd, 0);
+    HR(IDirectDrawSurface_QueryInterface(p, &IID_IDirectDrawGammaControl, (void **)&gc), DD_OK);
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &game), DD_OK);
+    dc = GetDC(NULL);
+    CHECK(SetDeviceGammaRamp(dc, &other), "override game gamma");
+    ReleaseDC(NULL, dc);
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &r), DDERR_INVALIDPARAMS);
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
+    HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &r), DDERR_SURFACELOST);
+    check_ramp(NULL, &other, 0xff00);
+    HR(IDirectDrawSurface_Restore(p), DD_OK);
+    check_ramp(gc, &game, 0xffff);
+    check_ramp(NULL, &other, 0xff00);
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &game), DD_OK);
+    check_ramp(NULL, &game, 0xff00);
+    IDirectDrawGammaControl_Release(gc);
+    IDirectDrawSurface_Release(p);
+    check_ramp(NULL, &other, 0xff00);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    dc = GetDC(NULL);
+    CHECK(SetDeviceGammaRamp(dc, &desk), "reset desktop after mode change");
+    ReleaseDC(NULL, dc);
 }
 
 /* Windows 98 SE with a local heap only. A query for a missing heap

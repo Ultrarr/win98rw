@@ -2513,8 +2513,97 @@ static void test_stretch16(HDC screen)
             d[0] != 0x8020 || d[7 * 16 + 7] != 0x8097)
             fail(197, "top-down scan-line transfer");
 
-        SelectObject(src, os);
+        /* Switch just the destination between RGB555 and RGB565.
+         * A whole-row copy leaves the new low green bit clear, even
+         * for white. The raster sampler repeats the old low bit. */
+        bi.h.biCompression = rgb565 ? BI_RGB : BI_BITFIELDS;
+        HBITMAP other = CreateDIBSection(screen, info, DIB_RGB_COLORS, (void **)&d, NULL, 0);
+        bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
+        if (!other || !d || SelectObject(dst, other) != b || !SetStretchBltMode(dst, COLORONCOLOR))
+            fail(198, "mixed 16-bit DIB setup");
+        for (int p = 0; p < 256; p++) s[p] = 0xFC20 | (p & 15);
+        s[15] = 0xFFFF;
+        WORD copy = rgb565 ? 0x7E00 : 0xF840;
+        WORD scaled = rgb565 ? 0x7E00 : 0xF860;
+        if (!BitBlt(dst, 0, 0, 16, 1, src, 0, 0, SRCCOPY) ||
+            d[0] != copy || d[15] != (rgb565 ? 0x7FFF : 0xFFDF))
+            fail(198, "green bits on 16-bit BitBlt");
+
+        if (StretchDIBits(dst, 0, 0, 8, 7, 0, 8, 7, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[3] != copy + 3 || d[7] != copy + 6)
+            fail(199, "mixed DIB one-pixel shortcut");
+        if (!StretchBlt(dst, 1, 0, 8, 8, src, 0, 0, 12, 12, SRCCOPY))
+            fail(200, "mixed 16-bit reduction");
+        for (int x = 0; x < 8; x++)
+            if (d[1 + x] != scaled + x8[x])
+                fail(200, "packed sampling during format conversion");
+        for (int x = 0; x < 8; x++) d[x] = 0x52A5;
+        if (StretchDIBits(dst, 7, 0, -8, 1, 0, 15, 8, 1, s, info, DIB_RGB_COLORS, SRCINVERT) != 1)
+            fail(201, "mixed DIB reflection");
+        for (int x = 0; x < 8; x++)
+            if (d[x] != (0x52A5 ^ (scaled + 7 - x)))
+                fail(201, "mixed DIB conversion before XOR");
+
+        /* RGB555 stores one extra bit in an unscaled 32-bit transfer.
+         * Stretching converts only the three colour channels. */
+        BITMAPINFO wide_info = { { sizeof(BITMAPINFOHEADER), 16, -16, 1, 32, BI_RGB, 0, 0, 0, 0, 0 } };
+        DWORD *pixels;
+        HBITMAP wide32 = CreateDIBSection(screen, &wide_info, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+        if (!wide32 || !pixels || SelectObject(dst, wide32) != other)
+            fail(202, "32-bit conversion setup");
+        WORD word = rgb565 ? 0x0843 : 0x8443;
+        DWORD rgb = rgb565 ? 0x0F081F : 0x0F101F;
+        for (int p = 0; p < 256; p++) s[p] = word;
+        if (!BitBlt(dst, 0, 0, 8, 8, src, 0, 0, SRCCOPY) ||
+            pixels[0] != (rgb | (rgb565 ? 0 : 0x01000000)))
+            fail(202, "spare bit on 16 to 32-bit copy");
+        s[0] = 0;
+        if (!BitBlt(src, 0, 0, 8, 8, dst, 0, 0, SRCCOPY) || s[0] != word)
+            fail(203, "spare bit on 32 to 16-bit copy");
+
+        /* The fourth byte follows the previous converted sample.
+         * Position 4 follows a hidden pixel. Row 1 follows row 0. */
+        pixels[3] = 0x12345678;
+        if (ExcludeClipRect(dst, 2, 0, 4, 1) == ERROR ||
+            !StretchBlt(dst, 0, 0, 12, 12, src, 0, 0, 8, 8, SRCCOPY) ||
+            pixels[0] != rgb || pixels[1] != (rgb | 0x0F000000) || pixels[3] != 0x12345678 ||
+            pixels[4] != (rgb | ((rgb & 0xFF00) << 16)) || pixels[16] != pixels[4])
+            fail(204, "fourth byte across a clip and row boundary");
+        SelectClipRgn(dst, NULL);
+
+        /* Only the column added by the negative-width correction is
+         * visible. The raw DIB call tests the original bounds first. */
+        pixels[42] = 0;
+        if (IntersectClipRect(dst, 10, 2, 16, 16) == ERROR ||
+            StretchDIBits(dst, 10, 2, -7, 11, 0, 8, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            pixels[42] != 0 || !StretchBlt(dst, 10, 2, -7, 11, src, 0, 0, 8, 8, SRCCOPY) ||
+            (pixels[42] & 0xFFFFFF) != rgb)
+            fail(207, "clipping a negative width before conversion");
+        SelectClipRgn(dst, NULL);
+
+        /* A 13-pixel BGR row has one padding byte. */
+        wide_info.bmiHeader.biWidth = 13;
+        wide_info.bmiHeader.biBitCount = 24;
+        BYTE *bytes;
+        HBITMAP wide24 = CreateDIBSection(screen, &wide_info, DIB_RGB_COLORS, (void **)&bytes, NULL, 0);
+        if (!wide24 || !bytes || SelectObject(dst, wide24) != wide32)
+            fail(205, "24-bit conversion setup");
+        bytes[39] = 0xA5;
+        s[1] = 0;
+        if (StretchDIBits(dst, 1, 0, 12, 12, 0, 8, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            bytes[3] != 31 || bytes[4] != (rgb565 ? 8 : 16) || bytes[5] != 15 ||
+            bytes[6] != 31 || bytes[9] != 0 || bytes[39] != 0xA5 || bytes[43] != 31)
+            fail(205, "24-bit stretch or padding");
+        if (!SetStretchBltMode(src, COLORONCOLOR) ||
+            StretchDIBits(src, 0, 0, 8, 8, 1, 4, 12, 12, bytes, &wide_info, DIB_RGB_COLORS, SRCCOPY) != 12 ||
+            s[0] != (word & 0x7FFF) || s[1] != 0 || s[2] != (word & 0x7FFF))
+            fail(206, "24-bit reduction to 16 bits");
         SelectObject(dst, od);
+        DeleteObject(wide24);
+        DeleteObject(wide32);
+
+        SelectObject(src, os);
+        DeleteObject(other);
         DeleteObject(a);
         DeleteObject(b);
     }

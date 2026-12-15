@@ -1653,7 +1653,7 @@ first visible column controls the repeated word.
 These observations cover positive extents between separate DIBs.
 See [mirroring](#mirrored-stretchblt-at-16-bpp) for negative extents.
 See [StretchDIBits](#stretchdibits-at-16-bpp) for raw sources.
-Check format changes separately.
+For 16-bit conversions see [RGB555 and RGB565](#converting-rgb555-and-rgb565).
 
 ### StretchBlt within one bitmap
 
@@ -1832,6 +1832,106 @@ In total, all 37,504 calls per driver agree with SE. A separate
 RGB565 check also matches 624 rows of 15 sampled coordinates
 for SRCCOPY using the first six sizes with positive extents or
 both widths negative.
+
+### Converting RGB555 and RGB565
+
+On each Rage Pro PCI driver at 640×480×8, use separate 16-bit
+DIBs of opposite formats. Use BI_RGB for RGB555 and BI_BITFIELDS
+with masks F800h, 07E0h and 001Fh for RGB565. Inspect the stored
+words directly. [GetPixel](#gdi-pixel-colours) has its own rounding.
+
+- From RGB565 to RGB555, drop the lowest green bit, shift red and
+  the remaining green bits down one place and leave blue alone.
+- From RGB555 to RGB565, discard the spare bit and shift red and
+  green up one place. On ordinary copies the lowest green bit is
+  zero. On raster stretches copy the previous lowest green bit
+  into that position. Apply the raster operation after conversion.
+
+For example, FFFFh in RGB555 becomes FFDFh on a copy and FFFFh
+on a stretch. FC20h becomes F840h and F860h respectively. The
+reverse conversion gives 7E00h for an RGB565 input of FC20h.
+
+For unscaled transfers, put all 65,536 words in ascending order
+in a 256×256 source. Initialise the destination to 52A5h. Use
+BitBlt, StretchBlt and StretchDIBits in COLORONCOLOR, with SRCCOPY
+and SRCINVERT. Repeat in both directions and both row orders.
+Hash each destination row independently with the [mirror test](#mirrored-stretchblt-at-16-bpp)
+hash. Each driver now matches all 6,144 reference rows, up from
+4,608 at #403. All previous discrepancies were on widening.
+
+For scaling, repeat the first six-size mirror sweep with the
+second sweep's word pattern. Use the same storage order for both
+images. Replace the same-bitmap cases with StretchDIBits using
+the same logical source rectangle. On SE the conversion always
+disables the packed SRCCOPY sampler. A change of at most one
+pixel per axis without reflection still copies the edges and
+leaves the extra green bit clear. This includes positive SRCCOPY
+from raw bits. A reflection uses raster sampling even at equal
+magnitudes. All 6,144 destination hashes now match per driver,
+up from 72 at #403.
+
+### Scaling between 16-bit and true-colour DIBs
+
+Use the [RGB555 and RGB565 sweep](#converting-rgb555-and-rgb565)
+on both Rage Pro PCI installations at 640×480×8. Select one
+16-bit DIB and one 24-bit or 32-bit BI_RGB DIB. Test each direction.
+Check the destination in memory, including the fourth byte at
+32 bpp. This avoids rounding through GetPixel.
+
+Windows 98 SE uses the raster sampler for stretches between depths.
+Widening a colour channel fills the new positions with the original
+low bit. Narrowing keeps the high bits. For a copy without scaling
+between RGB555 and 32-bit RGB, bit 15 of the 16-bit word corresponds
+to bit 24 of the 32-bit pixel. The same rule applies to the one-pixel
+edge copies. A raster stretch into RGB555 clears the spare bit on
+the converted source before the raster operation.
+
+For a raster stretch from 16 to 32 bpp, the high byte follows the
+previous converted sample in logical destination order. It starts
+at zero. In odd columns take the previous red byte. In even columns
+take the previous green byte, including at the start of a new row.
+Count columns from the left edge of the full destination. The
+preceding colour comes from before clipping and before applying
+the raster operation. Start each clipped span by sampling its
+logical predecessor once. With the first pattern below, a separate
+RGB555 expansion from 8×8 to 12×12 began with 002F3020h,
+2F2F3020h, 30E00FBFh and E0DF1F10h.
+
+Run the following checks with both StretchBlt and StretchDIBits,
+all four stretch modes, SRCCOPY and SRCINVERT and all signs.
+Use the [mirror hash](#mirrored-stretchblt-at-16-bpp) over full
+pixel values. In the first two sweeps n = 32y + x. Take the low
+bits of the pattern appropriate to each format.
+
+1. Use 32×32 images with D35571A3h XOR (n × 315B1C2Dh). Use
+   24 bpp in the top-down run, 32 bpp in the bottom-up run with
+   a hole. Use the first six mirror sizes and start at (5,4).
+2. Reverse the source storage order and swap the true-colour
+   depths. Use 33 columns with a pattern of 0F2CB913h XOR
+   (n × 813CC73Bh) in the first 32. Start at (4,4). Check the
+   last destination column and the row padding against 5Ch.
+3. Test odd destination widths at 32 bpp with the first pattern.
+   Use 8×8 to 7×11 and 13×13, 12×12 to 5×5, 12×8 to 9×13,
+   7×8 to 1×7 and 11×13 to 9×7. Start at (1,1) and intersect
+   with (2,3) to (21,21) on top-down images. Use (5,4) with
+   the hole on bottom-up images.
+4. Repeat the third sweep from (3,2). On top-down images start
+   the clip at the right edge of the original destination. On
+   bottom-up images start it at the bottom edge instead.
+
+When the entire rectangle falls outside the clip bounds,
+StretchDIBits can reject it before correcting a negative width
+or height. StretchBlt tests the adjusted rectangle. The difference
+shows up when only the extra column or row would be visible.
+The fourth sweep distinguishes the two orders on 1,518 of 6,144
+calls per driver. These checks use complete, independent sources.
+
+The first two sweeps each give 6,144 hashes per direction. The
+last two each give 6,144 for 16 to 32 bpp. Both SE drivers agree
+on all 36,864 hashes. A separate check of 6,144 individual pixels
+uses the first pattern and COLORONCOLOR. Use 32 bpp output, both
+row orders without a hole and positive sizes. Read the 8×8 area
+at (5,4) after each call, including any unchanged background.
 
 ### Ellipse and rounded rectangle outlines
 
@@ -2130,11 +2230,11 @@ the same results on SE.
 | Restore and release the primary after the two switches | No primary | 7900h |
 
 At 16 bpp GetGammaRamp on a lost primary returned DDERR_SURFACELOST
-(887601C2h). The two win98rw runs each matched 68 of 71 log lines,
+(887601C2h). The earlier win98rw runs each matched 68 of 71 log lines,
 excluding initial desktop setup. All three differences occurred after
 the explicit 16 → 8 → 16 round trip. SE retained 7900h at primary
 release, after returning to normal and after releasing DirectDraw.
-win98rw restores the desktop curve at primary release and reads 8000h
+win98rw originally restored the desktop curve at primary release and read 8000h
 at all three points. Keep this case separate from Alt+Tab and the
 ordinary release test when checking other drivers.
 
@@ -2143,7 +2243,49 @@ mach64_ragepro on the Pentium II profile. Compare against win98rw
 on mach64_ragepro_pci. All 13 file hashes matched per pair. The
 gamma probes gave identical logs at 8 bpp (23 lines), at 16 bpp
 (29 lines) and through the four lifetime cases (71 lines).
-The Windows 98 SE reference runs above used PCI.
+
+On SE AGP the three identical executables and all five BASE files
+matched the PCI hashes. The lifetime reports on SE matched across
+buses, including the initial change to 16 bpp. All 16 gamma method
+results matched win98rw on AGP. The device dwCaps2 values on SE AGP
+were 0048BE7Ch and 004ABE7Ch. The additional 0600h flags describe
+[nonlocal video memory](#local-and-nonlocal-video-memory). The HEL
+difference above also applies on AGP.
+
+#### Separating the screen curve from the primary
+
+On SE PCI use the same 16-bit desktop and both installed packages.
+At red entry 128 the curves with divisors 1024, 2048 and 4096 give
+7100h, 7900h and 7D00h on the screen. Use an exclusive primary.
+Write the second curve through DirectDraw. Switch explicitly with
+SetDisplayMode from 16 to 8 and back to 16, then restore the lost
+primary. At each step query both the screen DC and the gamma interface.
+
+| Additional operation | Screen after Restore | Screen after a new DirectDraw write of the first curve | Screen after releasing the primary |
+| --- | --- | --- | --- |
+| None | 7900h | 7100h | 7900h |
+| Set the third curve via GDI before switching | 7D00h | 7100h | 7D00h |
+| Set the third curve via GDI just after Restore | 7900h before that write | 7100h | 7D00h |
+
+DirectDraw still reads 7979h after Restore in all three cases.
+Omitting the new DirectDraw write in the second case leaves 7D00h
+on release. A GDI-only round trip also preserves the screen curve.
+Requesting the current mode without a switch preserves the original
+desktop backup. Ordinary release then restores 8000h. In a separate
+BASE test reversing the game curves restored 7100h on release.
+
+The mode change ends DirectDraw's screen override. The next
+exclusive write saves the current screen curve. The primary keeps
+its own copy throughout. Both PCI drivers now match SE on all 125
+records of the seven cases after initial setup. The BASE lifetime
+test also matches SE on AGP through release.
+
+Keep RestoreDisplayMode separate. In a BASE PCI run SE started at
+8 bpp, switched to 16 via ChangeDisplaySettings with flags zero,
+then to 8 via DirectDraw. RestoreDisplayMode succeeded but the
+screen stayed at 8 bpp. Restoring the 16-bit primary returned
+8876024Bh. The win98rw run booted at 16 bpp. Compare like starting
+conditions before changing this behavior.
 
 ### HEL palette formats
 
@@ -2253,6 +2395,47 @@ before DirectDrawCreate on the 8 bpp desktop.
 10007h can report success without proving that the thunk was resolved.
 Keep 70201h separate from [70100h](win16-display.md#display-version-query).
 Forcing a success result on 70201h would disagree with the PCI control.
+
+### Second desktop on Rage Pro PCI
+
+Use [two separate W32RUN clients](../TESTING.md#reopening-the-rage-pro-desktop)
+at 640×480×8 on the same boot. The first returns to DOS text mode.
+With BASE on 86Box 11669, the second gets through mini-VDD
+[registration](vdd.md#repeating-base-registration) but stalls before
+GDI reports the screen. ATIR3 completes both runs. The test requests
+no mode changes and creates no DirectDraw object.
+
+A second reproducer ran the same GDI bitmap probe twice. In a traced
+build, the first BASE client read zero from E0FFFC08h
+(CRTC_V_TOTAL_DISP) before programming the desktop. It then set
+01DF020Ch, with the last visible line at 479. The next client read
+01DF020Ch again in text mode. It kept reading E0FFFC10h, where the
+current line cycled from 0 through 448. The trace stopped at its
+750,000 access limit. The second report still had only its start
+marker when the guest was stopped. Rebooting a copy of this disk
+retained the new DALRagePro_CRT_GDO_MaxModeInfo registry value
+and the first run passed again.
+
+Two independent controls separate the scan line wait from registry
+state and bitmap contents.
+
+* Set standard VGA mode 12h via INT 10h between runs in the test
+  batch. With the taller raster the second run finished even though
+  the old 01DF020Ch value remained.
+* In a separate build of 86Box 11669, extend the existing VGA
+  CRTC index 12h write handling in `src/video/vid_ati_mach64.c`
+  to Rage Pro. Copy the byte into bits 23:16 of CRTC_V_TOTAL_DISP
+  as the emulator already does for LT Pro and XL. With no intermediate
+  mode set, the second client read 018F020Ch (last visible line 399).
+  Both bitmap reports matched the Windows 98 SE reference. Three
+  consecutive `DISPCHK /I` runs produced identical reports. Rebuilding
+  the same sources without this change reproduced the bitmap stall.
+
+This isolates the wait on this emulator and profile. The low-byte
+experiment leaves the high bits alone and does not establish how a
+physical chip handles VGA overflow bits or other resolutions. Keep
+the stock emulator results separate. No guest driver changes or
+extra mode switches are part of win98rw.
 
 ## Handoff to the implementer
 

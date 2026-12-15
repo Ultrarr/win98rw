@@ -62,11 +62,16 @@ comparison](../docs/BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
 on PCI, start ATIR3 at 8 bpp to let it take back the primary after
 the 16-bit menu. A 16-bit ATIR3 desktop leaves the race on VBE.
 
+On Rage Pro PCI with full BASE, use a fresh boot for each independent
+win98rw display test on build 11669. The [second W32RUN](../docs/TESTING.md#reopening-the-rage-pro-desktop)
+can stall after the first returns to text mode. ATIR3 passes the
+same pair. Keep any modified emulator separate from the stock results.
+
 For [Jazz Jackrabbit 2](../docs/GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
-with DDHAL, start the PCI profile at 640×480×8. ATIR3 runs with
-the complete package. For ATI2DRAE keep the full BASE installation
-as a control and use the [2D test disk](../docs/TESTING.md#ati-base-2d-control)
-for the working run. The 2D test still uses the original Win16
+with DDHAL, start the PCI profile at 640×480×8. The complete ATIR3
+and BASE installations both reach Dungeon Dilemma. Keep the
+[2D test disk](../docs/TESTING.md#ati-base-2d-control) as a separate
+BASE control. The 2D test still uses the original Win16
 driver, mini-VDD and ATID32AE.DLL.
 
 For the other two BASE runs we changed just `gfxcard` in copies of

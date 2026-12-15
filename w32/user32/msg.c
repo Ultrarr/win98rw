@@ -135,14 +135,20 @@ void wake(DWORD tid)
  * came due after the last look; painting is new until GetQueueStatus
  * has reported it. */
 #define MAX_QS 64
-static struct qs { DWORD tid, cleared; WORD changed; WORD painted; int hookdepth; } qs[MAX_QS];
+static struct qs { DWORD tid, cleared; WORD changed; WORD painted; int hookdepth; int ntimers; } qs[MAX_QS];
+static int qs_last;                 /* the entry found last: most looks are for the same thread */
+static int timers_untracked;        /* a timer was set with no entry to count it in */
 
 static struct qs *qs_of(DWORD tid, int make)
 {
     struct qs *free_s = NULL;
+    if (qs[qs_last].tid == tid)
+        return &qs[qs_last];
     for (int i = 0; i < MAX_QS; i++) {
-        if (qs[i].tid == tid)
+        if (qs[i].tid == tid) {
+            qs_last = i;
             return &qs[i];
+        }
         if (!qs[i].tid && !free_s)
             free_s = &qs[i];
     }
@@ -735,6 +741,24 @@ int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT 
 static struct timer { HWND h; UINT_PTR id; UINT ms; DWORD due; TIMERPROC fn; int used; DWORD pid, tid; } timers[MAX_TIMERS];
 static UINT_PTR next_tid = 0x7F00;
 
+/* each thread's entry counts its timers: GetMessage and PeekMessage read
+ * the clock for GetQueueStatus' "new timer" only when there are some */
+static void timer_counted(struct timer *t, int d)
+{
+    struct qs *e = qs_of(t->tid, d > 0);
+    if (!e) {
+        if (d > 0)
+            timers_untracked = 1;
+    } else if (d > 0 || e->ntimers > 0) {
+        e->ntimers += d;
+    }
+}
+static void timer_free(struct timer *t)
+{
+    t->used = 0;
+    timer_counted(t, -1);
+}
+
 EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
 {
     if (h && !W(h))
@@ -754,9 +778,12 @@ EXPORT UINT_PTR WINAPI SetTimer(HWND h, UINT_PTR id, UINT ms, TIMERPROC fn)
     if (!h)
         id = next_tid++;
     struct timer *t = &timers[free_i];
+    if (t->used)
+        timer_counted(t, -1);       /* set again: counted below */
     t->h = h; t->id = id; t->ms = ms; t->fn = fn; t->used = 1; t->pid = ME();
     struct wnd *tw = h ? W(h) : NULL;
     t->tid = tw && tw->tid ? tw->tid : MET();
+    timer_counted(t, 1);
     t->due = GetTickCount() + ms;
     wake(t->tid);                   /* its wait may end earlier now */
     return h ? (id ? id : 1) : id;
@@ -766,7 +793,7 @@ EXPORT BOOL WINAPI KillTimer(HWND h, UINT_PTR id)
 {
     for (int i = 0; i < MAX_TIMERS; i++)
         if (timers[i].used && timers[i].h == h && timers[i].id == id && timers[i].pid == ME()) {
-            timers[i].used = 0;
+            timer_free(&timers[i]);
             return TRUE;
         }
     return FALSE;
@@ -776,7 +803,7 @@ void kill_timers(HWND h)
 {
     for (int i = 0; i < MAX_TIMERS; i++)
         if (timers[i].used && timers[i].h == h)
-            timers[i].used = 0;
+            timer_free(&timers[i]);
 }
 
 /* -------------------------------------------------------------- keyboard */
@@ -2253,7 +2280,9 @@ static void qs_clear(DWORD me, UINT f)
     if (!e)
         return;
     e->changed &= (WORD)~f;
-    if (f & QS_TIMER)
+    /* with no timer the time of the look does not matter: one set later
+     * comes due after it anyway */
+    if ((f & QS_TIMER) && (e->ntimers || timers_untracked))
         e->cleared = GetTickCount();
 }
 
@@ -2407,8 +2436,8 @@ void msg_end(DWORD pid, DWORD tid)
         if (ENDED(qpid[(qhead + i) % QLEN], qtid[(qhead + i) % QLEN]))
             q[(qhead + i) % QLEN].hwnd = (HWND)1, qpid[(qhead + i) % QLEN] = qtid[(qhead + i) % QLEN] = 0;
     for (int i = 0; i < MAX_TIMERS; i++)
-        if (ENDED(timers[i].pid, timers[i].tid))
-            timers[i].used = 0;
+        if (timers[i].used && ENDED(timers[i].pid, timers[i].tid))
+            timer_free(&timers[i]);
     for (int i = 0; i < MAX_QUITS; i++)
         if (ENDED(quits[i].pid, quits[i].tid))
             quits[i].pid = quits[i].tid = 0;

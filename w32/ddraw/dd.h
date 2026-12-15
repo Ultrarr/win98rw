@@ -323,6 +323,7 @@ void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s);
 struct surface *surf_primary(void);                 /* the visible primary, if any */
 void gamma_suspend(struct ddraw *dd);
 void gamma_resume(struct ddraw *dd);
+void gamma_mode_changed(void);
 void surf_lose_primary(struct ddraw *dd);
 HRESULT surf_gdi_page(struct surface *p);
 extern const void *surf_vt[SF_NIF];

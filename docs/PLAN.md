@@ -743,8 +743,16 @@ Next display work on emulators, in order:
    now match both drivers for all sign combinations, including
    overlaps and clipped reductions. [StretchDIBits](cleanroom/ati-base.md#stretchdibits-at-16-bpp)
    matches SE for RGB555 to RGB555 and RGB565 to RGB565, including
-   a raw source that points to the selected DIB. Next compare
-   transfers between different pixel formats.
+   a raw source that points to the selected DIB. Transfers
+   [between RGB555 and RGB565](cleanroom/ati-base.md#converting-rgb555-and-rgb565)
+   now match for copies, stretches and reflections.
+   [16-bit and true-colour transfers](cleanroom/ati-base.md#scaling-between-16-bit-and-true-colour-dibs)
+   cover both directions with 24-bit and 32-bit DIBs, including
+   the spare bits, odd widths and clipping before reflection.
+   [Two successive clients](TESTING.md#reopening-the-rage-pro-desktop)
+   pass on ATIR3. On 86Box 11669 the second BASE client waits for
+   [a scan line outside the text mode](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
+   Keep separate BASE boots until the stock emulator passes both runs.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
@@ -755,18 +763,18 @@ Next display work on emulators, in order:
    PCI. DirectDraw reports DDCAPS2_PRIMARYGAMMA from the active
    [driver mode](cleanroom/win16-display.md#gdi-gamma-ramps) and
    applies changes during exclusive access. Normal, exclusive and
-   focus changes match SE. After a 16 → 8 → 16 depth change win98rw
-   [restores the desktop ramp](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
-   on release where SE retains the game curve. The BASE probes on
-   win98rw now agree on PCI and AGP. The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
+   focus changes match SE. After an explicit 16 → 8 → 16 change
+   the [screen and primary ramps](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
+   also match SE on both PCI drivers and BASE on AGP. Compare
+   RestoreDisplayMode with temporary and persistent desktop settings.
+   The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
    cover the same formats as SE. The [colour key comparison](cleanroom/ati-base.md#colour-keys-on-offscreen-copies)
    found a lost transparency value on video memory copies. Passing the
    resolved source key fixes Blt and BltFast on PCI. [Worms Armageddon](GAMES.md#worms-armageddon-on-rage-pro-pci)
    now reaches the first turn of a quick match after the USER32 dialog
    font fix. Its menus use source keys. Jazz 2 used no keys through Dungeon Dilemma.
    Look for games that use destination or combined keys before narrowing
-   HEL support. Check the device certification flag and SE gamma on
-   AGP separately.
+   HEL support. Check the device certification flag on ATIR3.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
@@ -845,8 +853,10 @@ Done:
   times faster and takes half of the idle CPU. Starting a program that
   opens a window and starting FM.EXE are ahead again since #248 (they
   fell behind with the icons, #195, and the erase when a window is
-  shown, #203); making, painting and closing a window is behind again
-  on two profiles (see Left).
+  shown, #203); making, painting and closing a window, which #262 had
+  put behind on the Pentium MMX and Pentium III profiles, is ahead on
+  all three again (the frame drawn once when a window is shown, the
+  clock read in GetMessage only for a thread with timers).
 - File calls on the kernel's own disks are 1.7 to 7 times faster than
   through DOS (#124) and all faster than on Windows 98: opening a file
   and listing a folder by about 35 %, small files by more than half,
@@ -883,12 +893,6 @@ Left:
   speaker's timer ([BENCH.md](BENCH.md#games))
 - [ ] Extend [86Box tests](../86box/README.md) beyond the existing
   Parkan and Half-Life CD audio checks and the NFS II SE profiles.
-- [ ] Creating, painting and closing a window is behind Windows 98 on
-  the Pentium MMX and Pentium III profiles (1.39 ms against 1.03 ms and
-  0.34 ms against 0.26 ms) since the full run of 2026-12-13; the full
-  run after #264 still had it ahead, so the cause lies in #262 or
-  #265–#273. The message round trip takes two thirds longer since then
-  as well and is still ahead ([BENCH.md](BENCH.md#results))
 - [ ] Power management on a laptop: the battery next to the clock, the
   lid, the sleep key and the devices after waking
   ([cleanroom/apm.md](cleanroom/apm.md#7-on-real-hardware))
