@@ -638,9 +638,10 @@ Next display work on emulators, in order:
    The [alpha flags](cleanroom/ati-base.md#alpha-flags-on-blt) and
    [desktop pixel format](cleanroom/ati-base.md#desktop-format-and-the-high-bit)
    now give matching 16-bit video copies on BASE and ATIR3, including
-   the high bit on RGB565. Keep general HEL blending disabled. Check
-   [Z-buffer depths](cleanroom/ati-base.md#active-hel-caps) and separate
-   alpha surfaces against SE.
+   the high bit on RGB565. Keep general HEL blending disabled.
+   [Depth surfaces](cleanroom/ati-base.md#depth-surfaces) now match
+   SE on BASE and ATIR3 on PCI for the DirectDraw 2 and 7 creation,
+   placement and fill probes. Check separate alpha surfaces against SE.
    Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for

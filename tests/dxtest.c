@@ -269,6 +269,62 @@ static void check_hel_stretch(const DDCAPS *sw)
           "HEL integer stretch and shrink flags");
 }
 
+/* DD1/2 report the depth in the old field, DD7 in the pixel format.
+ * W16DISP places a 33x32 Z16 surface on its linear heap. */
+static void t_depth(IDirectDraw *dd, int video)
+{
+    DDSURFACEDESC d = { 0 }, r = { 0 };
+    d.dwSize = r.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_ZBUFFERBITDEPTH;
+    d.dwWidth = 33;
+    d.dwHeight = 32;
+    d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER;
+    d.dwZBufferBitDepth = 16;
+    IDirectDrawSurface *s = NULL;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetSurfaceDesc(s, &r), DD_OK);
+    DWORD mem = video ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
+    CHECK(r.dwFlags == (d.dwFlags | DDSD_PITCH) && r.dwZBufferBitDepth == 16 &&
+          r.ddsCaps.dwCaps == (mem | DDSCAPS_ZBUFFER) && r.lPitch == (video ? 128 : 72) &&
+          r.ddpfPixelFormat.dwFlags == DDPF_ZBUFFER && r.ddpfPixelFormat.dwZBitMask == 0xffff,
+          "legacy depth flags %x caps %x pitch %d", (unsigned)r.dwFlags, (unsigned)r.ddsCaps.dwCaps, (int)r.lPitch);
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwFillDepth = 0x1234;
+    HR(IDirectDrawSurface_Blt(s, NULL, NULL, NULL, DDBLT_WAIT | DDBLT_DEPTHFILL, &fx), DD_OK);
+    CHECK(px(s, 32, 31, 2) == fx.dwFillDepth, "16-bit depth fill");
+    IDirectDrawSurface_Release(s);
+    d.dwZBufferBitDepth = 24;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+
+    IDirectDraw7 *dd7 = NULL;
+    IDirectDrawSurface7 *s7 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw7, (void **)&dd7), DD_OK);
+    DDSURFACEDESC2 z = { 0 }, out = { 0 };
+    z.dwSize = out.dwSize = sizeof z;
+    z.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    z.dwWidth = d.dwWidth;
+    z.dwHeight = d.dwHeight;
+    z.ddsCaps.dwCaps = DDSCAPS_ZBUFFER;
+    z.ddpfPixelFormat.dwSize = sizeof z.ddpfPixelFormat;
+    z.ddpfPixelFormat.dwFlags = DDPF_ZBUFFER;
+    z.ddpfPixelFormat.dwZBufferBitDepth = 32;
+    HR(IDirectDraw7_CreateSurface(dd7, &z, &s7, NULL), DDERR_INVALIDPARAMS);
+    z.ddpfPixelFormat.dwZBitMask = 0xffffffff;
+    HR(IDirectDraw7_CreateSurface(dd7, &z, &s7, NULL), DD_OK);
+    HR(IDirectDrawSurface7_GetSurfaceDesc(s7, &out), DD_OK);
+    CHECK(out.dwFlags == (z.dwFlags | DDSD_PITCH) && out.lPitch == 136 &&
+          out.ddsCaps.dwCaps == (DDSCAPS_ZBUFFER | DDSCAPS_SYSTEMMEMORY) &&
+          out.ddpfPixelFormat.dwZBitMask == 0xffffffff, "32-bit system depth");
+    fx.dwFillDepth = 0x12345678;
+    HR(IDirectDrawSurface7_Blt(s7, NULL, NULL, NULL, DDBLT_WAIT | DDBLT_DEPTHFILL, &fx), DD_OK);
+    HR(IDirectDrawSurface7_Lock(s7, NULL, &out, DDLOCK_WAIT | DDLOCK_READONLY, NULL), DD_OK);
+    CHECK(*(DWORD *)out.lpSurface == fx.dwFillDepth, "32-bit depth fill");
+    HR(IDirectDrawSurface7_Unlock(s7, NULL), DD_OK);
+    IDirectDrawSurface7_Release(s7);
+    IDirectDraw7_Release(dd7);
+}
+
 /* The initialized objects on the primary device share a selection.
  * A second object keeps the first selection alive after Release. */
 static void t_emulation(void)
@@ -288,6 +344,8 @@ static void t_emulation(void)
     CHECK(sw.dwCKeyCaps == DDCKEYCAPS_SRCBLT && sw.dwSSBCKeyCaps == sw.dwCKeyCaps &&
           sw.dwSVBCKeyCaps == sw.dwCKeyCaps && sw.dwVSBCKeyCaps == sw.dwCKeyCaps, "emulation colour key caps");
     check_hel_stretch(&sw);
+    CHECK(sw.dwZBufferBitDepths == DDBD_16, "emulated depth mask");
+    t_depth(b, 0);
     DDSCAPS q = { DDSCAPS_VIDEOMEMORY };
     DWORD total = 12, avail = 34;
     HR(IDirectDraw2_GetAvailableVidMem(dd, &q, &total, &avail), DDERR_NODIRECTDRAWHW);
@@ -2114,7 +2172,8 @@ static void t_hardware_only(void)
     DDCAPS hw = { 0 }, sw = { 0 };
     hw.dwSize = sw.dwSize = sizeof hw;
     HR(IDirectDraw_GetCaps(a, &hw, &sw), DD_OK);
-    CHECK(!sw.dwCaps && !sw.dwCaps2 && !sw.dwPalCaps && hw.dwVidMemFree, "hardware only caps");
+    CHECK(!sw.dwCaps && !sw.dwCaps2 && !sw.dwPalCaps && !sw.dwZBufferBitDepths && hw.dwVidMemFree,
+          "hardware only caps");
     IDirectDrawSurface *src = mk_surface(a, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN);
     IDirectDrawSurface *dst = mk_surface(a, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN);
     fill(src, NULL, 77);
@@ -2134,6 +2193,15 @@ static void t_hardware_only(void)
     d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
     IDirectDrawSurface *s = NULL;
     HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
+    d.dwFlags |= DDSD_ZBUFFERBITDEPTH;
+    d.dwZBufferBitDepth = 16;
+    d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_SYSTEMMEMORY;
+    HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_NOZBUFFERHW);
+    d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_VIDEOMEMORY;
+    d.dwZBufferBitDepth = 32;
+    HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_UNSUPPORTED);
+    d.dwFlags &= ~DDSD_ZBUFFERBITDEPTH;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
     HR(DirectDrawCreate(NULL, &b, NULL), DD_OK);
     IDirectDraw_Release(b);
     HR(IDirectDraw_GetCaps(a, NULL, &sw), DD_OK);
@@ -2463,8 +2531,9 @@ static void t_hal(IDirectDraw *dd)
     CHECK(!!(hw.dwCaps & DDCAPS_COLORKEY) == rect_heap &&
           hw.dwCKeyCaps == (rect_heap ? DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT : 0) &&
           !hw.dwSSBCKeyCaps && !hw.dwSVBCKeyCaps && !hw.dwVSBCKeyCaps, "driver colour key flags");
-    CHECK(!hw.dwFXCaps && !hw.dwPalCaps && !hw.dwZBufferBitDepths &&
-          !(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER), "HEL flags in driver result");
+    CHECK(!hw.dwFXCaps && !hw.dwPalCaps, "HEL flags in driver result");
+    CHECK(hw.dwZBufferBitDepths == (rect_heap ? 0 : DDBD_16) && emu.dwZBufferBitDepths == DDBD_16 &&
+          !!(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER) == !rect_heap, "driver and software depth masks");
     CHECK(!hw.dwSSBFXCaps && !hw.dwSVBFXCaps && !hw.dwVSBFXCaps, "HEL effects in driver result");
     CHECK(!!(hw.dwCaps & DDCAPS_ALPHA) == rect_heap &&
           hw.dwAlphaBltConstBitDepths == (rect_heap ? DDBD_8 : 0) && !emu.dwAlphaBltConstBitDepths,
@@ -2621,6 +2690,10 @@ static void t_hal(IDirectDraw *dd)
     IDirectDrawSurface_Release(m);
     IDirectDrawSurface_Release(b);
     IDirectDrawSurface_Release(a);
+    counts(c0);
+    t_depth(dd, !rect_heap);
+    counts(c);
+    CHECK(c[0] == c0[0] + !rect_heap, "depth fills by the driver");
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
     CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
     if (rect_heap) {

@@ -300,6 +300,15 @@ When the driver advertises no constant depths, clear the requested
 constant fields in its callback packet. The HEL implements the
 observed sampling rules without advertising alpha blending.
 
+For [depth surfaces](../cleanroom/ati-base.md#depth-surfaces) the
+legacy descriptor carries the bit depth. DDSURFACEDESC2 requires
+the Z mask. The active HEL lists DDBD_16 and can store 16 or 32 bits
+per sample. Round system pitches up to eight bytes. For a depth
+advertised by the hosted driver, try local video memory first unless
+the application requires system memory. Pass DDSD_ZBUFFERBITDEPTH
+to the driver and retain the full format in the surface global.
+Use its pitch and send depth fills to a HAL with DDCAPS_BLTDEPTHFILL.
+
 The HEL advertises integer and arbitrary scaling on each axis. An
 explicit request for [arithmetic vertical stretching](../cleanroom/ati-base.md#stretch-effects)
 returns `DDERR_NOSTRETCHHW` without changing the destination.

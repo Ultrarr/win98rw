@@ -548,6 +548,14 @@ preservation of the caller's values and the HAL's copy of the
 flags and constants. The fixture also checks inheritance of the
 display format and the explicit format of FourCC surfaces.
 
+For [depth surfaces](cleanroom/ati-base.md#depth-surfaces) HALTEST
+requests a 33×32 Z16 buffer with default placement. W16DISP requires
+the old depth field and returns a 128-byte pitch. Its depth fill
+must reach W16THAL. W16RECT has no depth support, so the HEL fills
+a system surface with a 72-byte pitch. DXTEST repeats the software
+case with emulation only. Both tests check the DD7 mask requirement,
+32-bit system storage and pixel readback.
+
 DXTEST and the two 8 bpp HALTEST fixtures check the
 [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
 in DX3, DX5 and DX7 DDCAPS buffers. They query the HEL alone and

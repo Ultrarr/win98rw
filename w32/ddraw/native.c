@@ -77,7 +77,7 @@ void native_release(struct surface *s)
     s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
 }
 
-/* Single local offscreen and overlay surfaces. Give the driver a chance to
+/* Single local offscreen, depth and overlay surfaces. Give the driver a chance to
  * allocate before the HEL reserves any memory.
  * CanCreateSurface may decline even when CreateSurface handles it. */
 HRESULT native_place(struct surface *s)
@@ -85,7 +85,7 @@ HRESULT native_place(struct surface *s)
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     DWORD caps = s->desc.ddsCaps.dwCaps;
     DWORD type = caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
-    if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY) ||
+    if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY && type != DDSCAPS_ZBUFFER) ||
         !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
         return S_FALSE;
 
@@ -97,7 +97,14 @@ HRESULT native_place(struct surface *s)
     desc.dwWidth = s->desc.dwWidth;
     desc.dwHeight = s->desc.dwHeight;
     desc.ddsCaps.dwCaps = type | DDSCAPS_VIDEOMEMORY;
-    if (different) {
+    if (type == DDSCAPS_ZBUFFER) {
+        /* CanCreateSurface takes the old depth field. The driver's
+         * surface global still needs the explicit pixel format. */
+        if (!(pf->dwFlags & DDPF_ZBUFFER))
+            return S_FALSE;
+        desc.dwFlags |= DDSD_ZBUFFERBITDEPTH;
+        desc.dwZBufferBitDepth = pf->dwZBufferBitDepth;
+    } else if (different) {
         desc.dwFlags |= DDSD_PIXELFORMAT;
         desc.ddpfPixelFormat = *pf;
     }
@@ -160,9 +167,11 @@ void native_leave_mode(void)
 static int hal_can(LPDDHAL_BLTDATA d)
 {
     DWORD f = d->dwFlags, c = hal_caps;
-    if ((f & (DDBLT_DEPTHFILL | DDBLT_ZBUFFER | DDBLT_ROTATIONANGLE)) ||
+    if ((f & (DDBLT_ZBUFFER | DDBLT_ROTATIONANGLE)) ||
         ((f & DDBLT_DDFX) && d->bltFX.dwDDFX))
         return 0;
+    if (f & DDBLT_DEPTHFILL)
+        return (c & DDCAPS_BLTDEPTHFILL) && (d->lpDDDestSurface->ddsCaps.dwCaps & DDSCAPS_ZBUFFER);
     if (f & DDBLT_COLORFILL)
         return (c & DDCAPS_BLTCOLORFILL) != 0;
     if (!d->lpDDSrcSurface)

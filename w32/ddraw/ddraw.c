@@ -626,6 +626,8 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
             disabled_caps(&c, 0);
         else {
             fill_caps(&c, &hel.caps);
+            /* SE lists 16 bits even when a 32-bit system buffer works. */
+            c.dwZBufferBitDepths = DDBD_16;
             c.dwCKeyCaps = c.dwSSBCKeyCaps = c.dwSVBCKeyCaps = c.dwVSBCKeyCaps = hel_key_caps();
             /* The HEL describes CreatePalette formats. PRIMARYSURFACE
              * belongs to the device result, even on the software driver. */
