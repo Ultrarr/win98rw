@@ -641,3 +641,34 @@ LRESULT WINAPI combo_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     return DefWindowProcA(h, m, wp, lp);
 }
+
+/* Windows 98's GetComboBoxInfo: where the selection field and the button
+ * are (client coordinates), the button's state, and the three windows */
+EXPORT BOOL WINAPI GetComboBoxInfo(HWND h, PCOMBOBOXINFO ci)
+{
+    struct wnd *w = W(h);
+    if (!w || !w->cls || w->cls->wc.lpfnWndProc != combo_proc || !C(w)) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (!ci || ci->cbSize != sizeof *ci) {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    struct cb *c = C(w);
+    if (kind(w) == CBS_SIMPLE) {
+        GetClientRect(h, &ci->rcItem);
+        InflateRect(&ci->rcItem, -2, -2);
+        ci->rcItem.bottom = ci->rcItem.top + c->fh;
+        SetRectEmpty(&ci->rcButton);
+        ci->stateButton = STATE_SYSTEM_INVISIBLE;
+    } else {
+        text_rect(w, &ci->rcItem);
+        button_rect(w, &ci->rcButton);
+        ci->stateButton = c->dropped && c->opening ? STATE_SYSTEM_PRESSED : 0;
+    }
+    ci->hwndCombo = h;
+    ci->hwndItem = c->edit ? c->edit : h;
+    ci->hwndList = c->list;
+    return TRUE;
+}

@@ -52,6 +52,7 @@ int dos(struct rm *r);                      /* INT 21h; returns CF */
 void klog(const char *fmt, ...);            /* QEMU debug console, always */
 void dbg(const char *fmt, ...);             /* QEMU debug console when tracing */
 int k32_probe_copy(void *dst, const void *src, u32 n);   /* exc.c: 1 if a page faulted */
+int k32_probe_strlen(const void *s, int wide);          /* exc.c: -1 if it faulted */
 void note(const char *fmt, ...);            /* debug console and stderr, always */
 
 /* file names: ANSI <-> OEM code page, in place (nls.c) */
@@ -259,6 +260,8 @@ int cfg_strnicmp(const char *a, const char *b, unsigned n);   /* profile.c */
 void proc_init(void);
 void exc_init(void);                        /* exc.c: the host delivers faults to us */
 struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */
+extern HANDLE spawn_std[3];         /* proc_spawn's std handles when spawn_std_set */
+extern int spawn_std_set;
 void proc_exit(u32 code) __attribute__((noreturn));
 void proc_kill(struct proc *p, u32 code);
 void proc_release(struct proc *p);  /* a handle to it is closed */
@@ -283,7 +286,7 @@ static inline void *alloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_
 static inline void release(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 
 /* handles (api.c) */
-enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP, H_TIMER };
+enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP, H_TIMER, H_PIPE };
 HANDLE h_new(u8 type, u16 ref);
 
 /* The handle table (api.c), one for all processes (they share W32RUN's
@@ -328,6 +331,11 @@ void obj_addref(u8 type, u16 ref);          /* thread.c: threads and sync object
 void obj_release(u8 type, u16 ref);
 void map_addref(u16 ref);                  /* mapping.c */
 void map_release(u16 ref);
+void pipe_addref(u16 ref);                 /* pipe.c */
+void pipe_release(u16 ref);
+int pipe_is(HANDLE h);
+BOOL pipe_read(HANDLE h, LPVOID buf, DWORD n, LPDWORD got);
+BOOL pipe_write(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put);
 void k32_init_api(void);
 int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got,
                     LPOVERLAPPED o);

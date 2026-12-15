@@ -169,26 +169,35 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
     for (struct module *x = mod_first(); x; x = mod_next(x))
         if (p >= x->base && p < x->base + x->size)
             m = x;
-    if (g || m) {
-        u32 b = g ? g->base : m->base, s = g ? g->size : m->size;
+    /* memory KERNEL32 took for itself (heaps, stacks, views): the kernel's
+     * block that holds it, or the free range there */
+    u32 kb = p, ksize = 0, held = 0;
+    if (!g && !m && k32_have_vendor() && k32_vcall(0x323, &kb, &ksize, &held, NULL, NULL))
+        ksize = 0;
+    if (g || m || held) {
+        u32 b = g ? g->base : m ? m->base : kb, s = g ? g->size : m ? m->size : ksize;
         mi->AllocationBase = (PVOID)b;
         mi->RegionSize = b + s - p;
         mi->State = MEM_COMMIT;
         mi->Protect = mi->AllocationProtect = PAGE_EXECUTE_READWRITE;
-        if (g && !g->owner) {
+        if (g)
             mi->Protect = mi->AllocationProtect = g->prot;
+        if (!m || g) {
+            /* consecutive pages of the same commit state */
             u32 at = p, pages = mi->RegionSize >> 12, committed = 0;
             if (k32_have_vendor() && !k32_vcall(0x322, &at, &pages, &committed, NULL, NULL)) {
                 mi->RegionSize = pages << 12;
                 if (!committed) {
                     mi->State = MEM_RESERVE;
-                    mi->Protect = PAGE_NOACCESS;
+                    mi->Protect = 0;
                 }
             }
         }
+        if (!g && !m)
+            mi->Protect = mi->State == MEM_COMMIT ? PAGE_READWRITE : 0, mi->AllocationProtect = PAGE_READWRITE;
         mi->Type = m ? MEM_IMAGE : MEM_PRIVATE;
     } else {
-        mi->RegionSize = 0x1000;
+        mi->RegionSize = ksize ? ksize : 0x1000;
         mi->State = MEM_FREE;
         mi->Protect = PAGE_NOACCESS;
     }

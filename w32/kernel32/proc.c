@@ -655,6 +655,9 @@ static void child_boot(void)
 
 HANDLE WINAPI W98RW_SharedHeap(void);
 
+HANDLE spawn_std[3];
+int spawn_std_set;
+
 struct proc *proc_spawn(const char *path, const char *cmd)
 {
     if (!have_vendor) {
@@ -694,8 +697,19 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->exit_code = STILL_ACTIVE;
     p->parent = me->pid;
     p->error_mode = me->error_mode;     /* inherited, as SetErrorMode says */
-    for (u32 i = 0; i < 3; i++)
-        p->std_h[i] = me->std_h[i];     /* inherited: the same handles */
+    for (u32 i = 0; i < 3; i++) {
+        /* inherited: the same handles, or those CreateProcess was given
+         * (STARTF_USESTDHANDLES). A pipe's end gets a handle of the
+         * child's own, so that the parent may close its copy and the
+         * pipe ends when the child does (a reader sees the end). */
+        HANDLE h = spawn_std_set ? spawn_std[i] : me->std_h[i];
+        if (pipe_is(h)) {
+            HANDLE d = h_dup(h, p);
+            if (d)
+                h = d;
+        }
+        p->std_h[i] = h;
+    }
     p->env = env;
     if (!me->cwd[0] && cwd_owner == me)
         cwd_read(me);
