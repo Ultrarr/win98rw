@@ -31,6 +31,13 @@ static inline const char *strchr_(const char *s, int c)
 LPITEMIDLIST pidl_of_path(const char *path);
 int is_dir_(const char *p);
 int lnk_read(const char *file, char *path, char *args, char *dir, int *show);
+struct lnk_info {
+    char path[MAX_PATH], args[MAX_PATH], dir[MAX_PATH], desc[MAX_PATH], icon[MAX_PATH];
+    int icon_idx, show;
+    WORD hotkey;
+};
+int lnk_get(const char *file, struct lnk_info *o);
+int lnk_put(const char *file, const struct lnk_info *in);
 
 /* the shell's own icons (fileinfo.c): the order of the system image list.
  * Each is ICON resource SI_ICON_BASE + its number in shell32.rc. */

@@ -550,12 +550,6 @@ EXPORT BOOL WINAPI ChangeMenuA(HMENU m, UINT cmd, LPCSTR item, UINT cmdins, UINT
     return InsertMenuA(m, cmd, f, cmdins, item);
 }
 
-/* ------------------------------------------- DDE lParam packing
- * Windows 9x packs the two words into the lParam itself (no global
- * handle), so there is nothing to free. */
-EXPORT LPARAM WINAPI PackDDElParam(UINT msg, UINT_PTR lo, UINT_PTR hi) { (void)msg; return (LPARAM)MAKELONG(lo, hi); }
-EXPORT BOOL WINAPI FreeDDElParam(UINT msg, LPARAM l) { (void)msg; (void)l; return TRUE; }
-
 /* ------------------------------------------- directory lists
  * DlgDirList and DlgDirListComboBox fill a list or combo box with the
  * files of a path (LB_DIR / CB_DIR, list.c), change to its directory and

@@ -36,6 +36,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
+#include "ddepriv.h"
 #include "../lib/vendor.h"
 
 #define QLEN 512
@@ -235,10 +236,14 @@ EXPORT BOOL WINAPI PostMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             post(c->h, m, wp, lp);
         return TRUE;
     }
-    if (h && !W(h)) {
+    struct wnd *w = h ? W(h) : NULL;
+    if (h && !w) {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
     }
+    /* a DDE message's memory is the sender's: a copy goes to another process (dde.c) */
+    if (w && IS_DDE_MSG(m) && w->tid && w->pid != ME())
+        return dde_post_remote(w, m, wp, lp);
     if (!post(h, m, wp, lp)) {
         SetLastError(ERROR_NOT_ENOUGH_QUOTA);
         return FALSE;
@@ -1829,11 +1834,15 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
         for (int i = 0; i < qlen; i++) {
             MSG *m = &q[(qhead + i) % QLEN];
             if (m->hwnd && !W(m->hwnd)) {           /* window gone: drop */
+                if (IS_DDE_MSG(m->message))
+                    dde_msg_dropped(m);
                 if (i == 0) { qhead = (qhead + 1) % QLEN; qlen--; i--; }
                 continue;
             }
             if (qtid[(qhead + i) % QLEN] != me || !matches(m, h, lo, hi))
                 continue;
+            if (IS_DDE_MSG(m->message))
+                dde_msg_in(m);                      /* memory from another process becomes ours */
             *out = *m;
             /* a key a WH_KEYBOARD hook eats is gone even for PM_NOREMOVE
              * (HC_NOREMOVE), or GetMessage would wait for a message that

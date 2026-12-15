@@ -13,3 +13,4 @@ ILFree @155
 ILCreateFromPathA @189
 SHFree @195
 SHAlloc @196
+ShellDDEInit @188

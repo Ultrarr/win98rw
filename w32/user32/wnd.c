@@ -11,6 +11,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
+#include "ddepriv.h"
 
 static struct dyntab wn_tab = DYNTAB_INIT(struct wnd *, MAX_WND);
 #define wins ((struct wnd **)wn_tab.base)
@@ -1723,6 +1724,7 @@ static void destroy_tree(struct wnd *w)
 {
     w->destroying = 1;
     clip_window_gone(w->h);
+    dde_window_gone(w->h);
     SendMessageA(w->h, WM_DESTROY, 0, 0);
     while (w->child) {
         struct wnd *c = w->child;
@@ -2927,6 +2929,7 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
         return;
     wake(0);                        /* its senders and receivers go on */
     input_process_end(pid);         /* DirectInput's exclusive keyboard or mouse */
+    ddeml_end(pid, 0);              /* its DDE partners hear that it is gone */
     end_windows(pid, 0);
     pointer_recheck();
     for (struct cls **pp = &classes; *pp; ) {
@@ -2952,8 +2955,10 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
 {
     wake(0);
-    if (desktop && tid)
+    if (desktop && tid) {
+        ddeml_end(0, tid);
         end_windows(0, tid);
+    }
 }
 
 /* the screen is ours again (a full-screen DOS program had it): set the
@@ -2976,16 +2981,3 @@ EXPORT HWND WINAPI WindowFromDC(HDC dc) { return gdi_dc_window(dc); }
 EXPORT BOOL WINAPI SetWindowContextHelpId(HWND h, DWORD id) { return SetPropA(h, "W98RW_HelpId", (HANDLE)(UINT_PTR)id); }
 EXPORT DWORD WINAPI GetWindowContextHelpId(HWND h) { return (DWORD)(UINT_PTR)GetPropA(h, "W98RW_HelpId"); }
 
-/* DDE lParams are packed in place: low and high words */
-EXPORT BOOL WINAPI UnpackDDElParam(UINT m, LPARAM lp, PUINT_PTR lo, PUINT_PTR hi)
-{
-    (void)m;
-    if (lo) *lo = LOWORD(lp);
-    if (hi) *hi = HIWORD(lp);
-    return TRUE;
-}
-EXPORT LPARAM WINAPI ReuseDDElParam(LPARAM lp, UINT in, UINT out, UINT_PTR lo, UINT_PTR hi)
-{
-    (void)lp; (void)in; (void)out;
-    return MAKELPARAM(lo, hi);
-}
