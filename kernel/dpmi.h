@@ -83,7 +83,7 @@ struct ct {
     u32 ran_ms;                     /* vtd_ms_seen() when it last got the CPU */
     u32 as;
     struct regs regs;
-    u8 fpu[108];
+    u8 fpu[FPU_IMG] __attribute__((aligned(16)));
 };
 struct blk { u32 lin, size, npages; u8 used, phys_map, as, pinned; };
 struct ast { u8 used; u32 lin_next; u32 *pdes; u16 i21_sel; u32 i21_off; };

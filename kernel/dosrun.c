@@ -50,7 +50,8 @@ struct dsave {
     struct pit pit;
     u16 vmask, pic;
     u32 xms;
-    u8 fpu[108], fpu_valid;
+    u8 fpu[FPU_IMG] __attribute__((aligned(16)));
+    u8 fpu_valid;
     u32 npages, npromised;
     /* the image */
     u32 first, cur, pos, bytes, frames;
@@ -258,7 +259,7 @@ int dosrun_out(struct regs *r)
     dr_save->pit = vm_cur->pit;
     dr_save->vmask = vm_cur->vmask;
     dr_save->xms = xms_handles_used();
-    static u8 none[108];
+    static u8 none[FPU_IMG] __attribute__((aligned(16)));
     vm_fpu_switch(dr_save->fpu, &dr_save->fpu_valid, none, 0);
 
     /* the pages */
@@ -417,8 +418,9 @@ void dosrun_back(void)
     vtd_resync();
     kdrv_resume();
     input_resume();
-    static u8 junk[108], junk_valid;
+    static u8 junk[FPU_IMG] __attribute__((aligned(16))), junk_valid;
     vm_fpu_switch(junk, &junk_valid, dr_save->fpu, dr_save->fpu_valid);
+    vm_fpu_detach();                /* dr_save goes */
     H->active = 1;
     frame_free_contig(ds_phys, ds_pages);
     dr_save = NULL;

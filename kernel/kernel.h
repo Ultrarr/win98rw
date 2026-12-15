@@ -253,6 +253,10 @@ struct vmouse {
 #define VMOUSE_STATE __builtin_offsetof(struct vmouse, drawn)   /* the program's state (AX=15h) */
 
 struct dpmi_host;
+/* An FPU image as the kernel keeps it: FXSAVE's 512 bytes (16-byte
+ * aligned) on a CPU with FXSAVE, so SSE's MXCSR and XMM registers go with
+ * the thread, else FNSAVE's 108 bytes at its start (vm.c). */
+#define FPU_IMG 512
 struct vm {
     u32 id, state, parent;
     struct regs regs;           /* while not running */
@@ -279,7 +283,8 @@ struct vm {
     u8 tdac[768];                           /* the text modes' DAC as the program wrote it */
     struct pit pit;
     u8 fpu_valid;
-    u8 fpu[108];
+    u8 fpu[FPU_IMG] __attribute__((aligned(16)));
+    u8 *fpu_at;                 /* its image when not in fpu: the running thread's (vm_fpu_switch) */
     u8 dosbox;                  /* has a window in the GUI (display owner) */
     u8 wants_full;              /* set a graphics mode in a window: waits */
     u8 wants_vcpi;              /* a program that got no VCPI in its window soon ended (vm_vcpi_end) */
@@ -355,6 +360,7 @@ void vm_irq1(struct regs *r);
 void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */
 void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid);
+void vm_fpu_detach(void);                  /* before threads' images move or are cleared (dpmi.c) */
 void vm_yield(struct regs *r);
 int vm_suspend(struct vm *v, int on);      /* Suspend_VM/Resume_VM: 1 if done */
 int vm_close(struct vm *v);                /* Close_VM: 1 if it will end */
@@ -547,6 +553,7 @@ void io_trap(u16 port, int trap);
 void vpic_init(void);
 u8 vpic_vector(u32 irq);
 int vm_fpu_present(void);
+int vm_fpu_sse(void);                      /* SSE is on (CR4.OSFXSR) */
 u8 vvga_text_dac(u32 i);              /* byte i (index * 3 + R/G/B) of the text modes' DAC */            /* a math coprocessor (or the CPU's own FPU) */
 u32 vpic_prio(u32 irq);                     /* 0 is the most urgent: IRQ 0, 1, 8-15, 3-7 */
 /* vpicd.c: VPICD services for VxDs */

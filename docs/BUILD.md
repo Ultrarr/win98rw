@@ -29,9 +29,18 @@ calls. On a 486 without CPUID the family is 4 and the revision is unknown.
   wProcessorRevision on Pentium and later. The old dwProcessorType uses
   PROCESSOR_INTEL_486 or PROCESSOR_INTEL_PENTIUM.
 - [IsProcessorFeaturePresent](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-isprocessorfeaturepresent)
-  reports CMPXCHG8B, MMX and RDTSC individually. The scheduler saves
-  x87 and MMX state with FNSAVE. It does not save XMM registers, so
-  the API leaves SSE disabled even on a Pentium III.
+  reports CMPXCHG8B, MMX, RDTSC, SSE and SSE2 individually (Windows 98 SE
+  answers FALSE to all of them; we report what the CPU has).
+- SSE: on a CPU with FXSAVE (Pentium II, Pentium III, Pentium M, Athlon)
+  the kernel saves each thread's FPU state with FXSAVE/FXRSTOR, and with
+  SSE it sets CR4.OSFXSR and OSXMMEXCPT, as Windows 98 SE does
+  (kernel/vm.c `fpu_init`). Each thread has its own XMM registers and
+  MXCSR, a new thread starts with MXCSR 1F80h and x87 control word 27Fh
+  (the first thread 37Fh), and an unmasked SSE exception (#XM) is
+  STATUS_FLOAT_MULTIPLE_TRAPS. The 486, the Pentium MMX and the Crusoe
+  keep FNSAVE's 108-byte image. A switch between threads copies no image:
+  the running thread's own image is where the kernel saves and restores
+  the FPU (`vm_fpu_switch`, `fpu_at`).
 - For [DDRAW.VXD](cleanroom/vxd-services.md) the kernel checks variable
   MTRRs and their write-combining capability independently.
 

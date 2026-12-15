@@ -241,8 +241,9 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   sequences at creation that USER32 sends differently). The `tab` count
   depends on stack garbage: the test reads `GetTextMetricsW`, which
   fails on Windows 98 too, so both counts vary from run to run.
-- KERNEL32: `mailslot`; `thread` stops at `stmxcsr` (SSE is not enabled:
-  the kernel saves the FPU with `FNSAVE`). The `debugger` test can check
+- KERNEL32: `mailslot`. `thread` runs to its end since SSE is on; its
+  first thread's x87 control word is 37Fh, as on Windows 98, where the
+  test wants 27Fh. The `debugger` test can check
   little of the debugging API on a Windows 98 system: its loops need
   `CheckRemoteDebuggerPresent` (Windows XP) and skip, and its
   just-in-time part sets the NT registry key (Windows 98 reads WIN.INI);
