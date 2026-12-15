@@ -796,6 +796,13 @@ an even-sized ellipse with NULL_PEN and a rounded rectangle with
 8×8 corners. The clipped XOR case checks that the pen acts on
 the [brush already on the edge](cleanroom/ati-base.md#ellipse-and-rounded-rectangle-outlines).
 
+GUITEST /T checks 174–175 encode X and Y in adjacent nibbles of
+the source word. Compare all 256 destination words in RGB555 and
+RGB565 after [16-bit stretching](cleanroom/ati-base.md#stretchblt-sampling-at-16-bpp).
+Cover the four stretch modes, odd destination X, the spare bit,
+a one-pixel size change and a clipped reduction in X combined
+with expansion in Y.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)

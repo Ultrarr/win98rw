@@ -1587,24 +1587,72 @@ ternary operation to the brush word at the destination, the sampled
 source and the original destination. All 60 cases per driver now
 agree, including the whole bitmap.
 
-Bit 15 of an RGB555 source survives SRCCOPY and unscaled operations.
-When stretching with the other tested operations, clear that bit
-on the sampled source before applying the operation. Keep all 16
-bits for RGB565. This distinction is visible with PATPAINT on a
-source of FFFFh and a zero destination. The RGB555 result has bit 15
-set, even though the brush word only uses the low 15 bits.
+Bit 15 of an RGB555 source survives unscaled operations and the
+ordinary SRCCOPY stretch. In the other tested stretch operations,
+including SRCCOPY in HALFTONE mode, clear that bit on the sampled
+source before applying the raster operation. Keep all 16 bits for
+RGB565. For example, stretching FFFFh with PATPAINT on a zero
+destination sets bit 15 on RGB555, even though the brush uses
+only the low 15 bits. A change of one pixel can use a plain copy
+as described below.
 
 A second comparison also covers NOTSRCCOPY, SRCAND, SRCPAINT,
 SRCINVERT, SRCERASE, NOTSRCERASE and MERGEPAINT with alternating
-high bits. Both drivers now agree with SE in all 240 cases without
-scaling or with 2× expansion in X, Y or both. The other 96 cases
-per driver, 12×12 to 6×6 and 8×8 to 12×12, still differ. To isolate
-sampling, encode each source coordinate as 8000h + 16y + x.
-Compare SRCCOPY and SRCINVERT on a zero destination, with both DIB
-orientations, even and odd origins, BLACKONWHITE and COLORONCOLOR.
-The 576 reference runs per driver agree on the rule for bit 15.
-For the RGB555 and RGB565 colour bits, check the selected rows and
-columns separately. At 12 to 6, BLACKONWHITE can combine samples.
+high bits. Both packages now agree with SE in all 336 cases.
+This includes the 96 former differences at 12×12 to 6×6 and 8×8
+to 12×12, plus unscaled operations and 2× expansion on either or
+both axes.
+
+### StretchBlt sampling at 16 bpp
+
+Use two separate 16×16 DIB sections of the same format on each
+Rage Pro PCI installation. On a zero destination, compare SRCCOPY
+and SRCINVERT with the source word 8000h + 16y + x. Read the low
+nibbles of each destination diagonal word to identify both sampled
+coordinates. Check bit 15 and the hash of the complete destination
+independently. Compare both orientations, RGB555 and RGB565,
+even and odd origins, BLACKONWHITE and COLORONCOLOR. A second
+sweep covers all source and destination side lengths from 1 to 16
+on RGB565. Use rectangular transfers as well to separate X from Y.
+
+When both dimensions change by at most one pixel, copy the common
+extent and repeat or drop the last column or row as needed. Keep
+the spare bit of RGB555 even for SRCINVERT. When either dimension
+changes by more, apply the following rule on **both** axes.
+
+For a source length S, destination length D and zero-based output
+coordinate i relative to the original destination, the observed
+source index is floor((i × S + bias) / D). Use zero bias when
+S equals D. All divisions in the table round down.
+
+| Direction | X bias | Y bias |
+| --- | --- | --- |
+| Expansion | max(0, S/2 − 1) | S/2 |
+| Reduction | min(S−1, S − D/2) | S − D/2 − 1 |
+
+At 8 to 12 the columns are 001223445667 and the rows 011233455677.
+For a reduction, the index ends a group starting one past the
+previous index, or at zero for the first output. For SRCINVERT in
+BLACKONWHITE, combine all source words in that group by bitwise
+AND before applying XOR to the destination. WHITEONBLACK uses OR.
+In two dimensions use the product of the two groups. An unchanged
+or expanding axis contributes one source coordinate. COLORONCOLOR
+and HALFTONE take the endpoint. Clip the output after computing
+its position relative to the whole rectangle. In particular, keep
+the beginning of the first visible group when clipping.
+
+SRCCOPY outside HALFTONE samples endpoints in all three modes.
+It uses the Y rounding rule for the original first column during
+horizontal reduction. When the first visible destination X is odd,
+it emits its first visible word twice, dropping the last sample.
+For 12 to 8 at source X zero with no clipping, destination X zero
+gives 024578AB and destination X one gives 0024578A. A left clip
+keeps the phase of the original columns and the parity of the
+first visible column controls the repeated word.
+
+These observations cover positive extents between separate DIBs.
+Check mirrored transfers, copies within a bitmap, format changes
+and StretchDIBits separately.
 
 ### Ellipse and rounded rectangle outlines
 

@@ -1653,6 +1653,93 @@ static inline void blit_advance(struct blit_axis *a, u32 dst)
     }
 }
 
+/* Same-format 16-bit StretchBlt between bitmaps on Windows 98. When
+ * both extents differ by at most one, GDI copies and drops or repeats
+ * the last pixel. Otherwise X and Y round opposite ways at a boundary.
+ * Keep the phase of the full rectangle when starting at a clipped edge. */
+static struct blit_axis stretch_axis16(int offset, int src, int dst, int horizontal, int simple)
+{
+    struct blit_axis a = blit_start(offset, src, dst, 0, 0);
+    if (src == dst)
+        return a;
+    int bias;
+    if (simple)
+        bias = src < dst ? src - 1 : 0;
+    else if (src < dst)
+        bias = imax(0, src / 2 - horizontal);
+    else
+        bias = imin(src - 1, src - dst / 2 - !horizontal);
+    a.rem += bias;
+    a.pos += a.rem / (u32)dst;
+    a.rem %= (u32)dst;
+    return a;
+}
+
+/* In a reduction each sample ends a group. The distance from the
+ * previous endpoint is the integer step plus the carry into this one.
+ * An expanded pixel always has a single source. */
+static inline int sample_count(const struct blit_axis *a)
+{
+    return imax(1, a->step + (a->rem < a->delta));
+}
+
+static u32 combine16(struct surf *src, int x, int y, int w, int h, int mode)
+{
+    int left = imax(0, x - w + 1), top = imax(0, y - h + 1);
+    u32 v = mode == BLACKONWHITE ? 0xFFFF : 0;
+    for (int j = top; j <= y; j++) {
+        const u16 *p = (const u16 *)row(src, j);
+        if (mode == BLACKONWHITE) {
+            for (int i = left; i <= x; i++) v &= p[i];
+        } else {
+            for (int i = left; i <= x; i++) v |= p[i];
+        }
+    }
+    return v;
+}
+
+static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, int dh,
+                      struct surf *src, int sx, int sy, int sw, int sh,
+                      u32 code, const struct brush_fill *brush)
+{
+    int simple = iabs(sw - dw) <= 1 && iabs(sh - dh) <= 1;
+    int direct = !simple && code == 0xCC && dd->stretch != HALFTONE;
+    int combine = !simple && !direct && (sw > dw || sh > dh) &&
+                  (dd->stretch == BLACKONWHITE || dd->stretch == WHITEONBLACK);
+    u32 mask = simple || direct || src->gmask == 0x7E0 ? 0xFFFF : 0x7FFF;
+    struct blit_axis start = stretch_axis16(clip->left - dx, sw, dw, 1, simple);
+    struct blit_axis v = stretch_axis16(clip->top - dy, sh, dh, 0, simple);
+    /* A packed SRCCOPY starts with the vertical rounding rule in the
+     * first column. At an odd visible X it emits its first word twice. */
+    int first = start.pos;
+    if (direct && clip->left == dx && sw > dw)
+        first = (sw - 1 - dw / 2) / dw;
+    int repeat = direct && (clip->left & 1);
+    for (int y = clip->top; y < clip->bottom; y++, blit_advance(&v, dh)) {
+        int yy = sy + v.pos;
+        if ((u32)yy >= (u32)src->h)
+            continue;
+        const u16 *s = (const u16 *)row(src, yy);
+        u16 *d = (u16 *)row(dd->s, y);
+        struct blit_axis u = start;
+        for (int x = clip->left; x < clip->right; x++) {
+            int leading = x - clip->left <= repeat;
+            if (!leading)
+                blit_advance(&u, dw);
+            int xx = sx + (leading ? first : u.pos);
+            if ((u32)xx >= (u32)src->w)
+                continue;
+            u32 value = combine ? combine16(src, xx, yy, sample_count(&u), sample_count(&v), dd->stretch) : s[xx];
+            value &= mask;
+            if (code != 0xCC) {
+                u32 p = brush ? brush_px(dd, brush, x, y) : 0;
+                value = rop3_apply(code, p, value, d[x]);
+            }
+            d[x] = (u16)value;
+        }
+    }
+}
+
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
  * on dd (all surface coordinates; negative sizes mirror) */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -1751,6 +1838,11 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 else
                     blit_row(ds, y, a, b - a, src, syy, sa, raw ? NULL : map, code, back_x);
             }
+            continue;
+        }
+        if (stretch && sdc && raw && src->bpp == 16 && src != ds && !fx && !fy &&
+            (src->gmask == 0x03E0 || src->gmask == 0x07E0)) {
+            stretch16(dd, &x, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL);
             continue;
         }
         struct blit_axis first_x = blit_start((back_x ? x.right - 1 : x.left) - dx, sw, dw, fx, back_x);
