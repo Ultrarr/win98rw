@@ -4013,18 +4013,18 @@ static int null_guarded(const struct regs *r)
 
 static void null_set(int shut)
 {
-    if (shut == null_shut)
-        return;
+    /* the entry of the address space running now: VMs and clients have
+     * their own page tables, so the entry is looked at, not a flag */
     u32 *pte = mm_pte_ptr(0);
     if (!pte || !(*pte & 1)) {
         null_shut = 0;
         return;
     }
-    if (shut)
-        *pte &= ~4u;
-    else
-        *pte |= 4u;
-    invlpg(0);
+    u32 v = shut ? *pte & ~4u : *pte | 4u;
+    if (v != *pte) {
+        *pte = v;
+        invlpg(0);
+    }
     null_shut = (u8)shut;
 }
 
@@ -4032,16 +4032,18 @@ static void null_set(int shut)
 void dpmi_null_exit(const struct regs *r)
 {
     int shut = null_guarded(r) && !(null_step && null_step_ct == H->ct_cur);
-    if (shut != null_shut || shut)
-        null_set(shut);
+    null_set(shut);
 }
 
 /* cpu.c: a page fault at cr2. 1: it was the closed page and the access
  * may go on; 0: an ordinary fault (an access violation of the program). */
 int dpmi_null_fault(struct regs *r, u32 cr2)
 {
-    if (cr2 >= 0x1000 || !null_shut || !(r->err & 1))
+    if (cr2 >= 0x1000 || !(r->err & 1))
         return 0;
+    u32 *pte = mm_pte_ptr(0);
+    if (!pte || (*pte & 5) != 1)
+        return 0;                   /* not the closed page: an ordinary fault */
     if (!null_guarded(r)) {
         null_set(0);                /* V86 or another client: it is theirs */
         return 1;

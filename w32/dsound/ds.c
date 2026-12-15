@@ -190,7 +190,7 @@ static HRESULT WINAPI b_qi(void *self, REFIID iid, void **out)
         *out = &b->vt3d;
     else if (same(iid, &IID_IDirectSoundNotify) && !b->primary && (b->flags & DSBCAPS_CTRLPOSITIONNOTIFY))
         *out = &b->vtnot;
-    else if (same(iid, &IID_IKsPropertySet) && (!b->primary || (b->flags & DSBCAPS_CTRL3D)))   /* the listener too */
+    else if (same(iid, &IID_IKsPropertySet) && !b->primary)
         *out = &b->vtks;
     if (!*out)
         return E_NOINTERFACE;
@@ -571,12 +571,20 @@ static HRESULT WINAPI b_setformat_u(void *self, LPCWAVEFORMATEX f)
         return e;
     if (d->level < DSSCL_PRIORITY)
         return DSERR_PRIOLEVELNEEDED;
-    /* GetFormat gives the program's format back; the card gets the
-     * nearest of its own to it (at most 16 bits, 2 channels) */
-    d->afmt_n = fmt_keep(&d->afmt, f);
+    /* the card gets the nearest of its own formats (at most 16 bits,
+     * 2 channels). GetFormat gives the program's format back when the
+     * card plays it or when it is one the card has no like of (wider,
+     * float, extensible); a plain PCM rate the card lacks reads back as
+     * the card's own format */
     WAVEFORMATEX want, n;
     pcm(&want, f->nSamplesPerSec, f->wBitsPerSample > 16 ? 16 : f->wBitsPerSample, f->nChannels > 2 ? 2 : f->nChannels);
     nearest_hw(&want, &n);
+    int plain = f->wFormatTag == WAVE_FORMAT_PCM && f->wBitsPerSample <= 16 && f->nChannels <= 2;
+    if (plain && (n.nSamplesPerSec != f->nSamplesPerSec || n.wBitsPerSample != f->wBitsPerSample ||
+                  n.nChannels != f->nChannels))
+        d->afmt_n = 0;
+    else
+        d->afmt_n = fmt_keep(&d->afmt, f);
     if (!memcmp(&n, &d->pfmt, sizeof n))
         return DS_OK;
     close_card(d);
@@ -757,7 +765,17 @@ const void *const ks_vt[] = { k_qi, k_addref, k_release, k_get, k_set, k_query }
 
 /* ------------------------------------------------- IDirectSound3DBuffer */
 
-static HRESULT WINAPI t_qi(void *self, REFIID iid, void **out) { return b_qi(BUF3D(self), iid, out); }
+static HRESULT WINAPI t_qi(void *self, REFIID iid, void **out)
+{
+    struct dsbuf *b = BUF3D(self);
+    /* the listener gives IKsPropertySet; the primary buffer itself does not */
+    if (out && b->primary && same(iid, &IID_IKsPropertySet)) {
+        *out = &b->vtks;
+        InterlockedIncrement(&b->iref[2]);
+        return S_OK;
+    }
+    return b_qi(b, iid, out);
+}
 static ULONG WINAPI t_addref(void *self) { return (ULONG)InterlockedIncrement(&BUF3D(self)->iref[0]); }
 static ULONG WINAPI t_release(void *self) { return drop(BUF3D(self), &BUF3D(self)->iref[0]); }
 #define B3 (&BUF3D(self)->p3d)

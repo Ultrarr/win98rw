@@ -182,19 +182,19 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
         mi->Protect = mi->AllocationProtect = PAGE_EXECUTE_READWRITE;
         if (g)
             mi->Protect = mi->AllocationProtect = g->prot;
-        if (!m || g) {
+        if ((g && !g->owner) || (!g && !m)) {
             /* consecutive pages of the same commit state */
             u32 at = p, pages = mi->RegionSize >> 12, committed = 0;
             if (k32_have_vendor() && !k32_vcall(0x322, &at, &pages, &committed, NULL, NULL)) {
                 mi->RegionSize = pages << 12;
                 if (!committed) {
                     mi->State = MEM_RESERVE;
-                    mi->Protect = 0;
+                    mi->Protect = PAGE_NOACCESS;    /* Windows 98's answer (NT gives 0) */
                 }
             }
         }
         if (!g && !m)
-            mi->Protect = mi->State == MEM_COMMIT ? PAGE_READWRITE : 0, mi->AllocationProtect = PAGE_READWRITE;
+            mi->Protect = mi->State == MEM_COMMIT ? PAGE_READWRITE : PAGE_NOACCESS, mi->AllocationProtect = PAGE_READWRITE;
         mi->Type = m ? MEM_IMAGE : MEM_PRIVATE;
     } else {
         mi->RegionSize = ksize ? ksize : 0x1000;

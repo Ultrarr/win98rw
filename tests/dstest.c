@@ -471,13 +471,17 @@ static void check_3d(void)
     IDirectSound3DBuffer_Release(b3);
     IDirectSoundBuffer_Release(p3);
     CHECK(59, IDirectSoundBuffer_Release(b) == 0, "Release of the 3D buffer");
-    /* a 3D buffer must be mono */
+    /* DirectSound 1-7 takes a stereo 3D buffer (DirectSound 8 does not,
+     * see below) */
     WAVEFORMATEX f;
     fmt(&f, 22050, 16, 2);
     d.dwFlags = DSBCAPS_CTRL3D;
     d.dwBufferBytes = 4096;
     d.lpwfxFormat = &f;
-    CHECK(59, IDirectSound_CreateSoundBuffer(ds, &d, &b, NULL) == DSERR_INVALIDPARAM, "a stereo 3D buffer");
+    b = NULL;
+    OK(59, IDirectSound_CreateSoundBuffer(ds, &d, &b, NULL), "a stereo 3D buffer");
+    if (b)
+        IDirectSoundBuffer_Release(b);
 }
 
 static void check_release(void)
@@ -497,6 +501,18 @@ static void check_release(void)
     OK(62, IDirectSound8_QueryInterface(d8, &IID_IDirectSound, (void **)&d1), "IDirectSound from IDirectSound8");
     DWORD cert = 0;
     OK(63, IDirectSound8_VerifyCertification(d8, &cert), "VerifyCertification");
+    /* DirectSound 8 wants a 3D buffer mono */
+    OK(63, IDirectSound8_SetCooperativeLevel(d8, NULL, DSSCL_PRIORITY), "SetCooperativeLevel of DirectSound8");
+    WAVEFORMATEX sf;
+    DSBUFFERDESC sd;
+    LPDIRECTSOUNDBUFFER sb = NULL;
+    fmt(&sf, 22050, 16, 2);
+    memset(&sd, 0, sizeof sd);
+    sd.dwSize = sizeof sd;
+    sd.dwFlags = DSBCAPS_CTRL3D;
+    sd.dwBufferBytes = 4096;
+    sd.lpwfxFormat = &sf;
+    CHECK(63, IDirectSound8_CreateSoundBuffer(d8, &sd, &sb, NULL) == DSERR_INVALIDPARAM, "a stereo 3D buffer of DirectSound8");
     IDirectSound_Release(d1);
     CHECK(64, IDirectSound8_Release(d8) == 0, "Release of DirectSound8");
     /* one more device while another process may have the card: an
