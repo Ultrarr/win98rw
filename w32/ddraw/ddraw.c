@@ -455,9 +455,7 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
             /* the desktop's mode already: nothing to change */
         } else {
             DDHAL_SETMODEDATA m = { &dd_gbl, (DWORD)i, DD_OK, NULL, (dd->coop & DDSCL_EXCLUSIVE) != 0, FALSE };
-            gamma_suspend(dd);
             ddrv->cb.SetMode(&m);
-            gamma_resume(dd);
             if (FAILED(m.ddRVal))
                 return m.ddRVal;
             dd->set_mode = 1;

@@ -416,6 +416,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     native_leave_mode();                /* the old heap and dd_gbl are still valid */
     disp = next;
     disp_owned = 1;
+    gamma_mode_changed();
     mode_gen++;
     fill_vmi(0);
     void (WINAPI *dc)(int, int, int) = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserDisplayChange");
@@ -818,6 +819,7 @@ EXPORT void WINAPI W98RW_DDDesktopChanged(void)
     desk_pal_kept = 0;
     disp = next;
     dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
+    gamma_mode_changed();
     mode_gen++;
     fill_vmi(1);
     if (driver_desktop) {

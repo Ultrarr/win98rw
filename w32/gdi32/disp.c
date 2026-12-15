@@ -28,6 +28,7 @@ u32 screen_pal_gen = 1;
 int screen_ready;
 u8 font16[256 * 16], font8[256 * 8];
 static int mode_set;
+static BOOL (WINAPI *display_depth)(DWORD);
 static const struct w98rw_mode *desk_mode;  /* the desktop's VBE mode; NULL: 13h or none */
 int dac_vga = 1;
 
@@ -286,6 +287,7 @@ void disp_init(void)
     screen_ready = 1;
     HMODULE k = GetModuleHandleA("KERNEL32.DLL");
     rm_int = (void *)GetProcAddress(k, "W98RW_RealModeInt");
+    display_depth = (void *)GetProcAddress(k, "W98RW_DisplayDepth");
     xfer = (void *)GetProcAddress(k, "W98RW_TransferBuffer");
     map_phys = (void *)GetProcAddress(k, "W98RW_MapPhysical");
     default_pal();
@@ -394,9 +396,15 @@ static int resume_driver(void)
     desk_mode = NULL;
     dac_vga = 1;
     drv_on = 1;
+    /* Enable can select a different depth from the boot setting.
+     * ReEnable reads the requested mode from VDD_GET_DISPLAY_CONFIG. */
+    if (display_depth)
+        display_depth(screen.bpp);
     if (drv_reenable(screen.bpp))
         return 1;
     drv_exit();
+    if (display_depth)
+        display_depth(0);
     return vbe_mode(disp_find(screen.w, screen.h, screen.bpp));
 }
 
@@ -485,7 +493,7 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
     if (drv_on) {
         if (!drv_can_resume() || w != screen.w || h != screen.h || (bpp != 8 && bpp != 16 && bpp != 32))
             return -2;
-        depth = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DisplayDepth");
+        depth = display_depth;
         if (!depth)
             return -2;
     }

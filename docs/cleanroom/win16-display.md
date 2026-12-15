@@ -918,6 +918,14 @@ original PDEVICE selector, GDI32 reserves that extra space when a
 driver with ReEnable starts in high colour. This removed the fault
 on both buses. No change to the driver files was needed.
 
+The depth selected by Enable can differ from the VDD boot value.
+In QEMU W16HIGH selected 16 bpp even with the VDD default of 8.
+On returning from DirectDraw's 8-bit VBE mode, ReEnable read 8 and
+GDI rejected the resulting format. A boot explicitly requesting 16
+bpp passed. GDI now publishes the saved desktop depth to the VDD
+before ReEnable on return from VBE. It still checks the returned
+depth, pitch and masks. See the [gamma test](../TESTING.md#desktop-mode-and-readback-on-both-systems).
+
 With the [primary display arguments](#primary-display-enable-arguments)
 used by Windows 98 SE, the BASE driver on Rage Pro PCI requested
 58h bytes at 16 bpp and 480h at 8 bpp. Starting at 8 bpp, DISPCHK

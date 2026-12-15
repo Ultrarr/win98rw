@@ -763,18 +763,18 @@ Next display work on emulators, in order:
    PCI. DirectDraw reports DDCAPS2_PRIMARYGAMMA from the active
    [driver mode](cleanroom/win16-display.md#gdi-gamma-ramps) and
    applies changes during exclusive access. Normal, exclusive and
-   focus changes match SE. After a 16 → 8 → 16 depth change win98rw
-   [restores the desktop ramp](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
-   on release where SE retains the game curve. The BASE probes on
-   win98rw now agree on PCI and AGP. The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
+   focus changes match SE. After an explicit 16 → 8 → 16 change
+   the [screen and primary ramps](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
+   also match SE on both PCI drivers and BASE on AGP. Compare
+   RestoreDisplayMode with temporary and persistent desktop settings.
+   The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
    cover the same formats as SE. The [colour key comparison](cleanroom/ati-base.md#colour-keys-on-offscreen-copies)
    found a lost transparency value on video memory copies. Passing the
    resolved source key fixes Blt and BltFast on PCI. [Worms Armageddon](GAMES.md#worms-armageddon-on-rage-pro-pci)
    now reaches the first turn of a quick match after the USER32 dialog
    font fix. Its menus use source keys. Jazz 2 used no keys through Dungeon Dilemma.
    Look for games that use destination or combined keys before narrowing
-   HEL support. Check the device certification flag and SE gamma on
-   AGP separately.
+   HEL support. Check the device certification flag on ATIR3.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
