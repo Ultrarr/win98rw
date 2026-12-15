@@ -2354,6 +2354,47 @@ before DirectDrawCreate on the 8 bpp desktop.
 Keep 70201h separate from [70100h](win16-display.md#display-version-query).
 Forcing a success result on 70201h would disagree with the PCI control.
 
+### Second desktop on Rage Pro PCI
+
+Use [two separate W32RUN clients](../TESTING.md#reopening-the-rage-pro-desktop)
+at 640×480×8 on the same boot. The first returns to DOS text mode.
+With BASE on 86Box 11669, the second gets through mini-VDD
+[registration](vdd.md#repeating-base-registration) but stalls before
+GDI reports the screen. ATIR3 completes both runs. The test requests
+no mode changes and creates no DirectDraw object.
+
+A second reproducer ran the same GDI bitmap probe twice. In a traced
+build, the first BASE client read zero from E0FFFC08h
+(CRTC_V_TOTAL_DISP) before programming the desktop. It then set
+01DF020Ch, with the last visible line at 479. The next client read
+01DF020Ch again in text mode. It kept reading E0FFFC10h, where the
+current line cycled from 0 through 448. The trace stopped at its
+750,000 access limit. The second report still had only its start
+marker when the guest was stopped. Rebooting a copy of this disk
+retained the new DALRagePro_CRT_GDO_MaxModeInfo registry value
+and the first run passed again.
+
+Two independent controls separate the scan line wait from registry
+state and bitmap contents.
+
+* Set standard VGA mode 12h via INT 10h between runs in the test
+  batch. With the taller raster the second run finished even though
+  the old 01DF020Ch value remained.
+* In a separate build of 86Box 11669, extend the existing VGA
+  CRTC index 12h write handling in `src/video/vid_ati_mach64.c`
+  to Rage Pro. Copy the byte into bits 23:16 of CRTC_V_TOTAL_DISP
+  as the emulator already does for LT Pro and XL. With no intermediate
+  mode set, the second client read 018F020Ch (last visible line 399).
+  Both bitmap reports matched the Windows 98 SE reference. Three
+  consecutive `DISPCHK /I` runs produced identical reports. Rebuilding
+  the same sources without this change reproduced the bitmap stall.
+
+This isolates the wait on this emulator and profile. The low-byte
+experiment leaves the high bits alone and does not establish how a
+physical chip handles VGA overflow bits or other resolutions. Keep
+the stock emulator results separate. No guest driver changes or
+extra mode switches are part of win98rw.
+
 ## Handoff to the implementer
 
 1. Keep the [generic Win16 return checks](win16-thunks.md#76-generic-thunk-return-values)

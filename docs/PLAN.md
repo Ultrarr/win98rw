@@ -749,8 +749,10 @@ Next display work on emulators, in order:
    [16-bit and true-colour transfers](cleanroom/ati-base.md#scaling-between-16-bit-and-true-colour-dibs)
    cover both directions with 24-bit and 32-bit DIBs, including
    the spare bits, odd widths and clipping before reflection.
-   Investigate the second client on BASE after a successful first
-   display test. Compare the same launch sequence on ATIR3.
+   [Two successive clients](TESTING.md#reopening-the-rage-pro-desktop)
+   pass on ATIR3. On 86Box 11669 the second BASE client waits for
+   [a scan line outside the text mode](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
+   Keep separate BASE boots until the stock emulator passes both runs.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
