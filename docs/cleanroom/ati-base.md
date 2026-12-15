@@ -400,10 +400,17 @@ differences need operation tests before changing what DDRAW advertises.
 | --- | ---: | ---: |
 | dwCaps | F4C08241h | F4408240h |
 | dwCaps2 | 00000001h | 00081800h |
-| dwCKeyCaps | 00000200h | 00000603h |
+| dwCKeyCaps | 00000200h | 00000200h |
 | dwFXCaps | 0003FCE3h | 000154C0h |
 | dwZBufferBitDepths | 00000400h | 00000500h |
 | ddsCaps.dwCaps | 00421350h | 1002CB7Ch |
+
+The earlier HEL reported 00000603h. Check dwCKeyCaps, dwSSBCKeyCaps,
+dwSVBCKeyCaps and dwVSBCKeyCaps in that order. SE returned 200h
+four times for the active HEL, including DDCREATE_EMULATIONONLY.
+For the active BASE HAL it returned 3A3D1h, 0, 0, 0. The disabled
+side returned four zeroes. Take the driver's directional fields
+from its own caps. The HEL's values used to leak into those fields.
 
 ### Software stretch sampling
 
@@ -514,9 +521,81 @@ After removing the key, another failed range request left no key.
 For both source and destination, whenever GetColorKey returned
 DDERR_NOCOLORKEY, a copy requiring that stored key returned
 80070057h and left the destination unchanged (188 calls). A key
-in DDBLTFX is a separate case. win98rw accepts ranges and ignores
-a request to use a missing stored key. Test games relying on either
-behaviour before changing those paths.
+in DDBLTFX is a separate case. On this single-colour device both
+source and destination overrides use the low value. The caller's
+structure and the stored keys stay unchanged.
+
+At creation time, set neither, either or both of DDSD_CKSRCBLT and
+DDSD_CKDESTBLT on an 8×2 surface with no explicit pixel format.
+Use 32h for the source and 43h for the destination. Repeat with
+the high values one greater. SE accepts a single source colour
+anywhere, a single destination colour in video memory, and both
+single colours together in video memory. Other requested keys
+return DDERR_NOCOLORKEYHW. Repeat normal creation in both memory
+types, hardware-only in video and emulation-only in system memory.
+
+### Blt and BltFast key combinations
+
+Use the same two 8×2 surfaces at 8 bpp. Set neither, either or
+both of the single keys above. Reset the destination row before
+each call. Try all 16 combinations of KEYSRC, KEYDEST and their
+OVERRIDE flags in Blt with inline values 35h and 46h. Try all
+four flag combinations in BltFast. Use WAIT throughout. On SE,
+BASE accepts a stored destination key only on a video surface.
+
+* Blt checks an unsupported destination override first, returning
+  DDERR_NOCOLORKEYHW even if the source key is missing. Otherwise
+  a missing key or two forms of the same key give DDERR_INVALIDPARAMS.
+* A destination key on a video surface is valid, but copying from
+  system memory with it gives DDERR_NOCOLORKEYHW. Both calls leave
+  all eight bytes unchanged on failure.
+* With both flags, BltFast ignores stored keys. It makes an opaque
+  copy when either surface is in system memory. Between video
+  surfaces it returns E_NOTIMPL and leaves the row alone.
+
+### Destination key palette ramp
+
+Use two 256×2 video surfaces. For columns x from 0 through 255,
+write x to the destination and 255 − x to the source. A single
+changed column reveals the exact destination comparison. With no
+destination key ever set on the source, Blt selected column zero.
+Vary the two surfaces independently, keeping a source key of 34h
+on the source and 78h on the destination for the last three rows.
+
+| Source's DESTBLT | Destination's DESTBLT | Blt KEYDEST | BltFast DESTCOLORKEY | Blt KEYDESTOVERRIDE |
+| --- | --- | --- | --- | --- |
+| Never set | 43h | 00h | 43h | 46h |
+| 66h | 44h | 66h | 44h | 46h |
+| 67h | 45h | 67h | 45h | 46h |
+| Cleared | 46h | 67h | 46h | 46h |
+| Still clear | Cleared | 80070057h | 80070057h | 46h |
+
+Passing null for DDBLTFX, supplying unused fields or requesting
+SRCCOPY explicitly made no difference to KEYDEST. With both stored
+keys requested and available, Blt changed 255 pixels, skipping
+the one source match. These observations describe the public
+operations on BASE. The tests do not expose SE's internal packet.
+
+### Colour key comparison results
+
+86Box build 11669, Rage Pro PCI, BASE, 640×480×8. Match the five
+driver files and each probe executable by SHA-256. Compare the
+return code and the full first row for each copy. The first two
+counts in the middle column use win98rw at 4c076f2.
+
+| Probe | Before | With key validation and HAL packet changes |
+| --- | ---: | ---: |
+| Stored keys after an error | 132/378 | 378/378 |
+| Blt and BltFast flag combinations | 152/480 | 480/480 |
+| Palette ramp, normal and hardware-only | | 70/70 |
+| Creation with keys, including readback | | 32/32 |
+
+The 480 calls include four placements in normal mode, video to
+video in hardware-only mode and system to system in emulation-only
+mode. All 24 setup rows and all four GetCaps samples matched.
+These totals cover the named operations on this driver. The
+[32-bit comparison](#source-key-comparison-at-32-bpp) in a longer
+sequence is a separate test.
 
 ### Packed YUV overlays
 
@@ -849,7 +928,7 @@ Read back the keys after setting them. Check the HRESULT as well as
 the pixels. These single-key results in video memory were the same
 at 8 and 16 bpp and in normal and exclusive mode.
 
-| Requested operation | Windows 98 SE | win98rw #359 | With resolved keys |
+| Requested operation | Windows 98 SE | win98rw #359 | First fix in #360 |
 | --- | --- | --- | --- |
 | No key, Blt or BltFast | FFh | FFh | FFh |
 | Source, Blt or BltFast | FBh | FFh | FBh |
@@ -865,17 +944,21 @@ in DDBLTFX with DDBLT_KEYSRCOVERRIDE or DDBLT_KEYDESTOVERRIDE
 lets the tested driver compare the requested value. A key supplied
 by the caller for one operation takes precedence over the surface
 key. Preserve the surface's own value for subsequent operations.
+The [palette ramp](#destination-key-palette-ramp) isolates which
+surface supplies the value for Blt.
 
 SE rejected destination keys in system memory and ranges in both
 memory types with DDERR_NOCOLORKEYHW. The following GetColorKey
 returned DDERR_NOCOLORKEY. Both systems accepted a single source
 key and returned FBh on system memory. The driver dwCKeyCaps was
 0003A3D1h on both, the HEL returned 00000200h on SE and 00000603h
-on win98rw. The win98rw HEL supports ranges and both keys together.
-The video memory comparison matched 14 of 32 operations per depth
-after the change, up from 8. The unchanged system memory comparison
-matched 12 of 32. These counts include deliberately unsupported
-requests on SE. They apply only to this probe.
+on win98rw before the [HEL caps change](#active-hel-caps).
+The built-in software driver still supports ranges and both keys.
+At #360 the video memory comparison matched 14 of 32 operations
+per depth, up from 8. System memory matched 12 of 32. Repeating
+the same check with the new key handling matched all 32 in each
+memory type at both depths, 128 in total. The comparison includes
+the error codes and copy masks for requests SE rejected.
 
 ### Escape controls
 

@@ -519,6 +519,13 @@ palettes, flipping, lost surfaces, and prints blitter speeds. The screen
 changes modes several times, then moving sprites show for eight seconds;
 expect `DXTEST: PASS`.
 
+For [colour keys](cleanroom/ati-base.md#stored-keys-after-an-error),
+DXTEST checks that a missing key leaves pixels alone and a failed
+SetColorKey preserves the previous value. HALTEST checks system to
+video copies and compares Blt and BltFast with both test drivers.
+W16RECT takes single source and destination keys in the callback.
+W16DISP leaves both comparisons to software.
+
 The [software stretch cases](cleanroom/ati-base.md#software-stretch-sampling)
 in DXTEST compare source positions against Windows 98 SE at 8, 16
 and 32 bpp. Run `W32RUN DXTEST /T` for the unattended version. This

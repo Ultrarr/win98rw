@@ -627,6 +627,7 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
             disabled_caps(&c, 0);
         else {
             fill_caps(&c, &hel.caps);
+            c.dwCKeyCaps = c.dwSSBCKeyCaps = c.dwSVBCKeyCaps = c.dwVSBCKeyCaps = hel_key_caps();
             /* The HEL describes CreatePalette formats. PRIMARYSURFACE
              * belongs to the device result, even on the software driver. */
             c.dwPalCaps = DD_PAL_SIZES | DDPCAPS_8BITENTRIES | DDPCAPS_ALLOW256;

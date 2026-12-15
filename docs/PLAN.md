@@ -610,11 +610,14 @@ Next display work on emulators, in order:
    on PCI. Leave IYUV, IF09, YVU9 and YV12 unadvertised until verified.
    The [software stretch comparison](cleanroom/ati-base.md#software-stretch-sampling)
    covers reduction, enlargement and mirrors on system surfaces.
-   Next compare the [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
-   with games using destination keys, ranges and
-   [missing keys](cleanroom/ati-base.md#stored-keys-after-an-error).
-   Isolate [32-bit key comparisons](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
+   The [colour key checks](cleanroom/ati-base.md#colour-key-comparison-results)
+   match SE for missing keys, ranges, combinations and the distinct
+   Blt and BltFast destination comparisons on PCI. The four HEL
+   key fields now report single source keys with a hosted HAL.
+   Next isolate [32-bit key comparisons](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
    across successive calls before changing the RGB mask.
+   Compare the remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
+   against operations on the reference driver.
    Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for

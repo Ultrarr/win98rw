@@ -302,6 +302,27 @@ static HRESULT place_backs(struct surface *root)
  * 98; GTA asks for 7 (it keeps 8 pages). Ours stop at 31. */
 #define MAX_BACK 31
 
+/* For a copy, pass the memory caps common to both surfaces. Only
+ * video-to-video copies can use the hosted driver's comparisons. */
+static DWORD blt_key_caps(DWORD caps)
+{
+    if ((caps & DDSCAPS_VIDEOMEMORY) && native_active()) {
+        DWORD keys = ddrv->caps.dwCKeyCaps;
+        if (dd_creation != DDCREATE_HARDWAREONLY)
+            keys |= DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT;    /* single-key fallback */
+        return keys;
+    }
+    return hel_key_caps();
+}
+
+static int accepts_key(DWORD caps, DWORD flag, int range)
+{
+    DWORD keys = blt_key_caps(caps);
+    if (flag == DDSD_CKSRCBLT)
+        return (keys & (range ? DDCKEYCAPS_SRCBLTCLRSPACE : DDCKEYCAPS_SRCBLT)) != 0;
+    return (keys & (range ? DDCKEYCAPS_DESTBLTCLRSPACE : DDCKEYCAPS_DESTBLT)) != 0;
+}
+
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
 {
     DDSURFACEDESC2 d = *in;
@@ -396,16 +417,16 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         return DDERR_OUTOFMEMORY;
     root->desc.dwSize = sizeof root->desc;
     root->desc.dwFlags = d.dwFlags & (DDSD_CKDESTBLT | DDSD_CKSRCBLT | DDSD_CKDESTOVERLAY | DDSD_CKSRCOVERLAY);
-    root->desc.ddckCKDestBlt = d.ddckCKDestBlt;
-    root->desc.ddckCKSrcBlt = d.ddckCKSrcBlt;
     root->desc.ddckCKDestOverlay = d.ddckCKDestOverlay;
     root->desc.ddckCKSrcOverlay = d.ddckCKSrcOverlay;
-    root->lcl.ddckCKDestBlt = d.ddckCKDestBlt;
-    root->lcl.ddckCKSrcBlt = d.ddckCKSrcBlt;
-    if (d.dwFlags & DDSD_CKSRCBLT)
+    if (d.dwFlags & DDSD_CKSRCBLT) {
+        root->lcl.ddckCKSrcBlt = root->desc.ddckCKSrcBlt = d.ddckCKSrcBlt;
         root->lcl.dwFlags |= DDRAWISURF_HASCKEYSRCBLT;
-    if (d.dwFlags & DDSD_CKDESTBLT)
+    }
+    if (d.dwFlags & DDSD_CKDESTBLT) {
+        root->lcl.ddckCKDestBlt = root->desc.ddckCKDestBlt = d.ddckCKDestBlt;
         root->lcl.dwFlags |= DDRAWISURF_HASCKEYDESTBLT;
+    }
     root->desc.ddsCaps = d.ddsCaps;
     root->desc.ddsCaps.dwCaps = caps;
     if (nback) {
@@ -448,6 +469,14 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         return hr;
     }
     caps_mem(root);
+    /* Default placement may have fallen back to system memory. */
+    DWORD mem = root->lcl.ddsCaps.dwCaps;
+    if (((d.dwFlags & DDSD_CKSRCBLT) && !accepts_key(mem, DDSD_CKSRCBLT, key_range(&d.ddckCKSrcBlt))) ||
+        ((d.dwFlags & DDSD_CKDESTBLT) && !accepts_key(mem, DDSD_CKDESTBLT, key_range(&d.ddckCKDestBlt)))) {
+        mem_release(root);
+        HeapFree(GetProcessHeap(), 0, root);
+        return DDERR_NOCOLORKEYHW;
+    }
     if (ver == 4 || ver == 7) {
         root->dd_iface = dd_iface(dd, ver == 7 ? DD7 : DD4);
         IUnknown_AddRef(root->dd_iface);
@@ -946,18 +975,37 @@ static HRESULT hal_blt(struct surface *d, const RECT *dr, struct surface *s, con
     return b.ddRVal;
 }
 
+/* A stored key and an override are alternatives on each side. Check
+ * them before clipping or handing any pixels to the HAL. SE rejects
+ * an unsupported destination override even before looking up keys. */
+static HRESULT check_blt_keys(const struct surface *d, const struct surface *s, DWORD flags)
+{
+    int no_dest = (flags & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE)) &&
+                  !(blt_key_caps(s ? s->lcl.ddsCaps.dwCaps & d->lcl.ddsCaps.dwCaps : 0) & DDCKEYCAPS_DESTBLT);
+    if (no_dest && (flags & DDBLT_KEYDESTOVERRIDE))
+        return DDERR_NOCOLORKEYHW;
+    if ((flags & DDBLT_KEYSRC) && ((flags & DDBLT_KEYSRCOVERRIDE) || !s || !(s->desc.dwFlags & DDSD_CKSRCBLT)))
+        return DDERR_INVALIDPARAMS;
+    if ((flags & DDBLT_KEYDEST) && ((flags & DDBLT_KEYDESTOVERRIDE) || !(d->desc.dwFlags & DDSD_CKDESTBLT)))
+        return DDERR_INVALIDPARAMS;
+    return no_dest ? DDERR_NOCOLORKEYHW : DD_OK;
+}
+
 static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr,
                       DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
 {
     struct blt_keys keys = blt_keys(d, s, flags, fx);
-    /* An inline source key on a single-colour device compares the low
+    /* An inline key on a single-colour device compares the low
      * value. Leave stored ranges and the caller's DDBLTFX untouched. */
     DDBLTFX single;
-    if ((flags & DDBLT_KEYSRCOVERRIDE) && key_range(keys.src) &&
-        (dd_creation == DDCREATE_EMULATIONONLY ||
-         (native_active() && d->in_vram && s && s->in_vram && !(ddrv->caps.dwCKeyCaps & DDCKEYCAPS_SRCBLTCLRSPACE)))) {
+    if (((flags & DDBLT_KEYSRCOVERRIDE) && key_range(keys.src)) ||
+        ((flags & DDBLT_KEYDESTOVERRIDE) && key_range(keys.dst))) {
+        DWORD caps = blt_key_caps(s ? s->lcl.ddsCaps.dwCaps & d->lcl.ddsCaps.dwCaps : 0);
         single = *fx;
-        single.ddckSrcColorkey.dwColorSpaceHighValue = single.ddckSrcColorkey.dwColorSpaceLowValue;
+        if ((flags & DDBLT_KEYSRCOVERRIDE) && !(caps & DDCKEYCAPS_SRCBLTCLRSPACE))
+            single.ddckSrcColorkey.dwColorSpaceHighValue = single.ddckSrcColorkey.dwColorSpaceLowValue;
+        if ((flags & DDBLT_KEYDESTOVERRIDE) && !(caps & DDCKEYCAPS_DESTBLTCLRSPACE))
+            single.ddckDestColorkey.dwColorSpaceHighValue = single.ddckDestColorkey.dwColorSpaceLowValue;
         fx = &single;
         keys = blt_keys(d, s, flags, fx);
     }
@@ -1069,11 +1117,11 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         rc_set(&sr, 0, 0, 0, 0);
     if (dr.left >= dr.right || dr.top >= dr.bottom)
         return DDERR_INVALIDRECT;
-    /* keys the surfaces do not have are ignored (our choice) */
-    if ((flags & DDBLT_KEYSRC) && (!s || !(s->desc.dwFlags & DDSD_CKSRCBLT)))
-        flags &= ~DDBLT_KEYSRC;
-    if ((flags & DDBLT_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTBLT))
-        flags &= ~DDBLT_KEYDEST;
+    if (flags & (DDBLT_KEYSRC | DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE)) {
+        HRESULT hr = check_blt_keys(d, s, flags);
+        if (FAILED(hr))
+            return hr;
+    }
     flags &= BLT_KNOWN;
     if (!fill && dd_creation != DDCREATE_HARDWAREONLY && d->clip && d->is_primary &&
         !disp_owned && d->clip->hwnd && !d->clip->list &&
@@ -1152,10 +1200,35 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
         return DDERR_INVALIDRECT;
     RECT dr = { (LONG)x, (LONG)y, (LONG)(x + w), (LONG)(y + h) };
     DWORD flags = (trans & DDBLTFAST_WAIT) ? DDBLT_WAIT : (trans & DDBLTFAST_DONOTWAIT) ? DDBLT_DONOTWAIT : 0;
-    if ((trans & DDBLTFAST_SRCCOLORKEY) && (s->desc.dwFlags & DDSD_CKSRCBLT))
+    switch (trans & (DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY)) {
+    case DDBLTFAST_SRCCOLORKEY:
         flags |= DDBLT_KEYSRC;
-    if ((trans & DDBLTFAST_DESTCOLORKEY) && (d->desc.dwFlags & DDSD_CKDESTBLT))
+        break;
+    case DDBLTFAST_DESTCOLORKEY:
         flags |= DDBLT_KEYDEST;
+        break;
+    case DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY:
+        /* SE treats this as a plain copy in system memory and rejects
+         * it between video surfaces. Keep the HEL range extension. */
+        if ((s->desc.dwFlags & DDSD_CKSRCBLT) && (d->desc.dwFlags & DDSD_CKDESTBLT) &&
+            (key_range(&s->desc.ddckCKSrcBlt) || key_range(&d->desc.ddckCKDestBlt)))
+            flags |= DDBLT_KEYSRC | DDBLT_KEYDEST;
+        else if (s->lcl.ddsCaps.dwCaps & d->lcl.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY)
+            return DDERR_UNSUPPORTED;
+        break;
+    }
+    if (flags & (DDBLT_KEYSRC | DDBLT_KEYDEST)) {
+        HRESULT hr = check_blt_keys(d, s, flags);
+        if (FAILED(hr))
+            return hr;
+        /* Unlike Blt, BltFast sends the destination's own key to the HAL. */
+        if ((flags & DDBLT_KEYDEST) && native_active()) {
+            DDBLTFX fx = { 0 };
+            fx.dwSize = sizeof fx;
+            fx.ddckDestColorkey = d->desc.ddckCKDestBlt;
+            return do_blt(d, &dr, s, &sr, (flags & ~DDBLT_KEYDEST) | DDBLT_KEYDESTOVERRIDE, &fx, NULL);
+        }
+    }
     return do_blt(d, &dr, s, &sr, flags, NULL, NULL);
 }
 
@@ -1470,6 +1543,9 @@ static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
     if (!key) {
         s->desc.dwFlags &= ~f;
     } else {
+        if ((f == DDSD_CKSRCBLT || f == DDSD_CKDESTBLT) &&
+            !accepts_key(s->lcl.ddsCaps.dwCaps, f, (flags & DDCKEY_COLORSPACE) && key_range(key)))
+            return DDERR_NOCOLORKEYHW;
         *k = *key;
         if (!(flags & DDCKEY_COLORSPACE))
             k->dwColorSpaceHighValue = k->dwColorSpaceLowValue;

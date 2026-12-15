@@ -90,7 +90,8 @@ static BYTE *at(LPDDRAWI_DDRAWSURFACE_LCL l, LONG x, LONG y)
     return (BYTE *)l->lpGbl->fpVidMem + y * l->lpGbl->lPitch + x;
 }
 
-/* colour fills and plain copies of the same size, nothing else */
+/* Colour fills and same-size copies. Like BASE, take explicit keys
+ * in the callback packet and prefer the source if both are supplied. */
 static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
 {
     calls += 0x100;
@@ -110,11 +111,13 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
         }
         n_fill++;
     } else if (sl && (d->dwFlags & DDBLT_ROP) && d->bltFX.dwROP == SRCCOPY &&
-               !(d->dwFlags & (DDBLT_KEYDESTOVERRIDE | DDBLT_KEYSRC | DDBLT_KEYDEST)) &&
+               !(d->dwFlags & (DDBLT_KEYSRC | DDBLT_KEYDEST)) &&
                d->rSrc.right - d->rSrc.left == w && d->rSrc.bottom - d->rSrc.top == h) {
         int up = sl == dl && d->rSrc.top < r.top;   /* overlapping: bottom up */
         int keyed = (d->dwFlags & DDBLT_KEYSRCOVERRIDE) != 0;
         BYTE key = (BYTE)d->bltFX.ddckSrcColorkey.dwColorSpaceLowValue;
+        int dest = (d->dwFlags & DDBLT_KEYDESTOVERRIDE) != 0;
+        BYTE match = (BYTE)d->bltFX.ddckDestColorkey.dwColorSpaceLowValue;
         for (LONG i = 0; i < h; i++) {
             LONG y = up ? h - 1 - i : i;
             BYTE *p = at(dl, r.left, r.top + y);
@@ -122,7 +125,7 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
             int reverse = p > q;
             for (LONG j = 0; j < w; j++) {
                 LONG x = reverse ? w - j - 1 : j;
-                if (!keyed || q[x] != key)
+                if (keyed ? q[x] != key : !dest || p[x] == match)
                     p[x] = q[x];
             }
         }

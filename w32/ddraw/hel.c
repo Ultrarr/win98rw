@@ -496,8 +496,6 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
             return DDERR_NORASTEROPHW;
         return DDERR_UNSUPPORTED;
     }
-    if (dd_creation == DDCREATE_EMULATIONONLY && keys.dst)
-        return DDERR_NOCOLORKEYHW;
     if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
         blt_fill(&ds, dr->left, dr->top, dw, dh, (flags & DDBLT_COLORFILL) ? fx->dwFillColor : fx->dwFillDepth);
         return DD_OK;

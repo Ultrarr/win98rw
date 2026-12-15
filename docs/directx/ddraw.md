@@ -261,21 +261,39 @@ Other stretches use [integer sampling](../cleanroom/ati-base.md#software-stretch
 with separate rounding for rows, columns, mirrors and keyed copies.
 The HEL reuses the column indices across rows in strips of up to
 256 pixels. Each strip keeps the original destination origin.
-Mirroring, source and destination colour keys and both together work
-at every depth. `DDCKEY_COLORSPACE` and blit overrides use inclusive
-ranges of packed pixel values or palette indices. A range goes to the
-HEL even on chips that accelerate single-key copies. For a hosted
-HAL, DDRAW checks which side supports the key and passes the value
-in the [driver's Blt packet](../cleanroom/ati-base.md#colour-keys-on-offscreen-copies).
+The built-in driver supports mirroring, source and destination
+colour keys and both together at every depth. `DDCKEY_COLORSPACE`
+and blit overrides use inclusive ranges of packed pixel values or
+palette indices. The HEL handles ranges for the built-in driver.
 Simple clipped copies and fills go to the driver one rectangle at a
 time. For clipped stretches, mirrors and overlapping
 self-copies, the HEL walks the region with the original source and
 destination rectangles. Every piece uses the same sampling grid and
 mirror axes. Overlapping pieces share one snapshot of the source.
 
-Currently a Blt or BltFast flag requesting a missing surface key
-is ignored on win98rw. In the [SE comparison](../cleanroom/ati-base.md#stored-keys-after-an-error)
-both calls returned `DDERR_INVALIDPARAMS` and preserved the destination.
+### Colour keys
+
+With a hosted HAL or `DDCREATE_EMULATIONONLY`, the HEL reports and
+accepts a single source colour. This includes copies between system
+and video memory. CreateSurface and SetColorKey check the surface's
+actual placement. A rejected range leaves the
+[previous key](../cleanroom/ati-base.md#stored-keys-after-an-error)
+intact. An inline range on a single-colour path uses its low value.
+
+Blt rejects a missing stored key or a request for both the stored
+key and its override on one side with `DDERR_INVALIDPARAMS`.
+An unsupported destination override takes priority and returns
+`DDERR_NOCOLORKEYHW`. BltFast also requires a key when one flag
+is set. With both flags SE copies without a key if either surface
+is in system memory and returns `DDERR_UNSUPPORTED` between video
+surfaces. The built-in HEL still combines two stored keys when
+at least one is a range.
+
+For two video surfaces, DDRAW passes supported keys to the hosted
+driver as overrides. On the [SE palette ramp](../cleanroom/ati-base.md#destination-key-palette-ramp)
+Blt checks for a destination key on the destination but uses the
+last destination value on the source. BltFast uses the destination's
+own value. This distinction applies to the HAL packet only.
 
 ## Against Windows 98
 
@@ -424,8 +442,9 @@ test reports three consecutive 100 ms flip rates alongside the total.
 blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference
 counts, cooperative levels, mode list, modes 640x480x8/16, 320x200x8 and
 a 32 bpp mode, Lock/Unlock, colour fills, copies, overlapping copies,
-colour key ranges and overrides, keyed sprites of widths 1 to 37 at
-8/16/32 bpp, stretching (including 2x widths 1 to 19), mirroring,
+missing and cleared colour keys, ranges and overrides, keyed sprites
+of widths 1 to 37 at 8/16/32 bpp, stretching (including 2x widths
+1 to 19), mirroring,
 clipping with 70 rectangles, GetDC, windowed indexed and padded RGB565
 copies, palette stamps and DAC readback after a mode switch, flip
 chains of one and two back buffers, lost surfaces, Alt+Tab to a
