@@ -18,6 +18,9 @@ kernel32 locale test_FoldStringW        Windows 98 has no FoldStringW: each of t
 kernel32 thread test_thread_actctx      Windows 98 crashes in it too (activation contexts are Windows XP's)
 kernel32 thread test_thread_description  Windows 98 crashes in it too (thread descriptions are Windows 10's)
 kernel32 volume test_enum_vols          Windows 98 has no volume GUID names (FindFirstVolume; it crashes there)
+kernel32 volume test_mountmgr_query_points  Windows 98 crashes in it too (no NtDeviceIoControlFile: realloc of 0xCCCCCCCC bytes, then a null pointer)
+kernel32 virtual test_MapViewOfFile     Windows 98 crashes in it too (calls NtQuerySection, which its NTDLL does not have)
+kernel32 virtual test_CreateFileMapping  Windows 98 crashes in it too (NtQuerySection)
 
 # user32
 user32 clipboard test_messages          Windows 98 hangs in it too
@@ -53,8 +56,8 @@ dsound duplex test_COM                  Windows 98 crashes in it too
 # - heap: after test_LocalAlloc (freed and invalid handles) every program
 #   started next failed at once (seen once, locally).
 #   kernel32 file test__lcreat              Windows 98 crashes in it too (NT path names)
-#   kernel32 virtual test_VirtualProtect    Windows 98 crashes in it too (NtProtectVirtualMemory)
-#   kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too
+kernel32 virtual test_VirtualProtect    Windows 98 crashes in it too (NtProtectVirtualMemory)
+kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too
 #   user32 class test_uxtheme               Windows 98 has no UXTHEME.DLL (it crashes there)
 #   kernel32 heap test_GlobalAlloc           Windows 98 crashes in it too
 #   kernel32 module testGetModuleHandleEx   Windows 98 crashes in it too (GetModuleHandleEx is Windows XP's)

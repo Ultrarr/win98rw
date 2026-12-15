@@ -3936,3 +3936,86 @@ void dpmi_set_pm_vec(u8 v, u16 sel, u32 off)
         vxd_off[v] = off;
     }
 }
+
+/* ------------------------------------------------ the null-pointer page
+ * Windows 98 keeps 0-FFFh from Win32 programs: a read, write or call
+ * through a null pointer is an access violation there. Here that page
+ * is VM 1's first page, the real-mode interrupt vectors and the BIOS
+ * data: left open, a call through a null pointer runs the vectors as
+ * code (each 00 00 adds AL to the byte EAX points at), and a later DOS
+ * call of any program ends in a V86 page fault. So while the Win32
+ * client (KERNEL32's, the one with an exception dispatcher) runs in
+ * protected mode, the page's entry has no user bit; V86 code, DOS VMs
+ * and other DPMI programs get it back as they run.
+ *
+ * Code of the system DLLs (in the shared arena) and 16-bit code (Win16
+ * programs, __0040H) may still read the BIOS data, as on Windows 98:
+ * their fault opens the page for one instruction (the trap flag), and
+ * the single-step trap closes it again. */
+static u8 null_shut;                /* the entry has no user bit now */
+static u8 null_step, null_step_tf;  /* one instruction with the page open; the TF it had */
+static u32 null_step_ct;            /* of this thread */
+
+static int null_guarded(const struct regs *r)
+{
+    return H == &host0 && H->active && H->exc_eip && !(r->eflags & EFL_VM) && (r->cs & 3) == 3;
+}
+
+static void null_set(int shut)
+{
+    if (shut == null_shut)
+        return;
+    u32 *pte = mm_pte_ptr(0);
+    if (!pte || !(*pte & 1)) {
+        null_shut = 0;
+        return;
+    }
+    if (shut)
+        *pte &= ~4u;
+    else
+        *pte |= 4u;
+    invlpg(0);
+    null_shut = (u8)shut;
+}
+
+/* cpu.c, on every way back to ring 3 or V86 */
+void dpmi_null_exit(const struct regs *r)
+{
+    int shut = null_guarded(r) && !(null_step && null_step_ct == H->ct_cur);
+    if (shut != null_shut || shut)
+        null_set(shut);
+}
+
+/* cpu.c: a page fault at cr2. 1: it was the closed page and the access
+ * may go on; 0: an ordinary fault (an access violation of the program). */
+int dpmi_null_fault(struct regs *r, u32 cr2)
+{
+    if (cr2 >= 0x1000 || !null_shut || !(r->err & 1))
+        return 0;
+    if (!null_guarded(r)) {
+        null_set(0);                /* V86 or another client: it is theirs */
+        return 1;
+    }
+    if (r->eip < SHARED_LIN_BASE && sel_big((u16)r->cs))
+        return 0;                   /* the program's own 32-bit code: Windows 98's fault */
+    if (!(null_step && null_step_ct == H->ct_cur)) {
+        null_step = 1;
+        null_step_ct = H->ct_cur;
+        null_step_tf = (r->eflags & EFL_TF) != 0;
+    }
+    r->eflags |= EFL_TF;
+    null_set(0);
+    return 1;
+}
+
+/* cpu.c: a debug trap of the client. 1: the end of such an instruction. */
+int dpmi_null_step(struct regs *r)
+{
+    if (!null_step || null_step_ct != H->ct_cur || !null_guarded(r))
+        return 0;
+    null_step = 0;
+    if (!null_step_tf)
+        r->eflags &= ~EFL_TF;
+    null_set(1);
+    return !null_step_tf;           /* the program's own single step goes on to it */
+}

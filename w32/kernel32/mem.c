@@ -59,7 +59,9 @@ static u32 va_aligned(u32 a, u32 len, DWORD type, u32 *h)
 
 EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD prot)
 {
-    if (!size) {
+    /* write watches, physical and large pages are Windows 2000's and
+     * later: Windows 98 refuses them */
+    if (!size || (type & (MEM_WRITE_WATCH | MEM_PHYSICAL | MEM_LARGE_PAGES))) {
         SETERR(ERROR_INVALID_PARAMETER);
         return NULL;
     }
