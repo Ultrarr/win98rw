@@ -533,6 +533,13 @@ checks both axes, mirrors, transparency, odd origins and the area
 outside the destination. The 16-bit test also reduces a 513-pixel
 row to 259 pixels, crossing the column table boundary.
 
+With W16DISP and W16RECT, HALTEST makes GetBltStatus report busy
+while a [software copy](cleanroom/ati-base.md#software-copies-after-a-hardware-fill)
+needs a video surface. It checks the number of completion polls for
+video sources and destinations, and that a system memory fill skips
+the check. It also compares [video source samples](cleanroom/ati-base.md#sampling-from-video-memory)
+on reduction, expansion and a doubled width with fewer rows.
+
 DXTEST and the two 8 bpp HALTEST fixtures check the
 [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
 in DX3, DX5 and DX7 DDCAPS buffers. They query the HEL alone and

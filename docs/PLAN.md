@@ -628,9 +628,11 @@ Next display work on emulators, in order:
    [display node notification](cleanroom/vdd.md#display-devnode-notification)
    off for ATIR3.
    [Stretch effects](cleanroom/ati-base.md#stretch-effects) now match
-   the two PCI reference packages for system memory. Check reduction
-   from video memory, system-to-video copies after a fill and the
-   remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps),
+   the two PCI reference packages for system memory. With BASE, the
+   [video source sampling](cleanroom/ati-base.md#sampling-from-video-memory)
+   and [wait after a fill](cleanroom/ati-base.md#software-copies-after-a-hardware-fill)
+   bring both 640-call mixed-memory checks into agreement with SE.
+   Check the remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps),
    especially alpha operations and Z-buffer depths.
    Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
