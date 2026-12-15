@@ -1730,6 +1730,11 @@ a stretch must leave the plain copy's remembered mask intact. A
 read-only source lock must clear it. On W16RECT also check that an
 emulation-only object opened at 16 bpp still reports RGB555 after
 GDI switches to 32 bpp and that a new primary has 32 bpp.
+HALTEST also checks overlapping BltFast and partial source copies.
+DXTEST checks [clipped stretches](cleanroom/ati-base.md#clipped-stretches)
+at 8, 16 and 32 bpp, including mirrors, one-pixel intervals and
+the border around a keyed copy.
+
 The available byte counts come from GetCaps. No driver call count
 is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.
 

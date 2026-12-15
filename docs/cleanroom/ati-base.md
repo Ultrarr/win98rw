@@ -467,11 +467,44 @@ X=0 through 7 at 8, 16 and 32 bpp, with six even input widths from
 of 96 longer rows included widths 513 to 259 and 511 to 1023 at
 both even and odd X.
 
-Keep the coordinates relative to the original destination across
-clip rectangles. DXTEST checks the complete output and untouched
-border for selected cases, including a source colour that actually
-occurs. Its wide destination and clip tests also exercise the
-runtime's internal subdivisions.
+#### Clipped stretches
+
+On the same BASE desktop, put the source and destination origins at
+(8,8). Number the source columns starting at one, then repeat with
+numbered rows. Keep the other dimension at four pixels. Apply a
+clip list with one rectangle, removing 0 to 3 pixels from either
+end of the stretched axis. Test at 8, 16 and 32 bpp, with and without
+a white source key and with and without a mirror on that axis.
+
+The following integer model predicts which source pixels SE selects.
+The coordinates below are relative to the requested rectangles.
+
+1. For each visible rectangle project both edges onto the source.
+   For original lengths S and D use `step = floor(65536 × S / D)`
+   and `edge(i) = floor((i × step + 32768) / 65536)`. Keep the
+   rounding of the step. At 11 → 6, clipping the first three pixels
+   puts the new start at 5 even though 3 × 11 / 6 is 5.5.
+2. If both edges round to the same position, use one source pixel
+   there, clamping to the last pixel at the far edge. With a
+   one-pixel clip moved across 4 → 8 the indices are 0 1 1 2 2 3 3 3.
+3. For a mirror replace the projected interval [a,b) with
+   [S − b,S − a). Apply the stretch rules above, including the
+   reversal, to that interval and the visible destination. For
+   example, at 5 → 11 with [1,9) visible the ordinary keyed copy
+   reads 0 0 1 1 2 2 3 3. Its mirror reads 4 4 3 3 2 2 1 1.
+
+On Rage Pro PCI, 1,140 mirrored rows and columns matched SE. Of
+1,140 without mirrors, the only two differences were outside the
+clip. At 8 bpp with no key, stretching 5 or 6 columns to 11 and
+showing [1,9) also wrote columns 9 and 10 on SE. win98rw leaves
+those columns untouched. All 816 single-pixel cases matched,
+including reduction and both directions of enlargement.
+
+DXTEST checks the entire result including the border and an actual
+transparent pixel. Internal strips share the same projection for
+each clip rectangle. For destinations above 65,535 pixels on
+either axis win98rw retains the full-width calculation. That
+extreme case has only been tested locally.
 
 ### Source key comparison at 32 bpp
 
@@ -557,15 +590,17 @@ display driver files on each pair of guests.
    an offscreen RGB system surface replaces the last image depth.
    Releasing it does not undo this. A mirror between two such
    surfaces sets both depths to the source depth, even with no key.
-   These two values are shared across pairs.
+   A stretch or a source-keyed copy with overlapping input and output
+   does the same. The two depths are shared across pairs.
 2. Use 00FFFFFFh unless the last image was 32 bpp and the selected
    depth exceeds 8 bpp. In that case use the table below. A stretch
    or mirror uses this result immediately.
-3. For a plain copy, mask the requested key first. If this source
+3. For a plain copy of the entire source, mask the key first. If this source
    already remembers that value, reuse its previous comparison mask.
    Otherwise remember the new value and mask. Blt, BltFast and an
-   override key share this comparison. Stretches and mirrors leave
-   it alone. Locking the source, even read-only, or filling it
+   override key share this comparison. Partial copies, stretches and
+   mirrors use the current mask and leave the remembered value alone.
+   Locking the source, even read-only, or filling it
    invalidates it. Clearing the destination does not.
 
 | Reported desktop | Mask when both conditions hold |
@@ -617,6 +652,40 @@ the three copy operations (plain, double width and mirrored) with
 and without a key. On 8 and 16 bpp desktops the four nine-call
 sequences with both keys matched SE in all 3,888 comparisons per
 driver.
+
+#### Partial copies and overlap
+
+Use 32 bpp offscreen system surfaces on the 8 bpp BASE desktop.
+Fill the source with 1 and set its key to 0. Clear the destination
+to 55h between calls. Write F for a copied pixel (mask 00FFFFFFh)
+and M for an unchanged one (00070006h). In five calls make the
+second a mirror. Start each sequence with a fresh DirectDraw2 object.
+
+| First copy | Third copy | Fourth and fifth | SE result |
+| --- | --- | --- | --- |
+| Full | Full | Full | FMFFF |
+| Full | Partial | Full | FMMFF |
+| Partial | Either | Partial then full | FMMMM |
+
+Remove a row or column at either end or use only the first 32×4
+pixels. Vary the source dimensions between 40×4, 96×4, 33×4 and
+40×8. The mirror can cover the full source or a subrectangle.
+
+For a separate control copy 32 pixels one position to the right
+on the same surface, with each source pixel holding a different
+bit. Compare with a shift of 32 pixels so the two areas just touch.
+On the first keyed copy SE uses 00070006h with overlap and
+00FFFFFFh otherwise. Repeat with BltFast. Check a separate pair
+after the copy to distinguish a change of selected format from
+an effect confined to the overlapping pixels.
+
+On Rage Pro PCI, compare hashes of the full 96×4 output and the
+individual copied bits across two desktop depths, normal and
+emulation-only creation, two keys, three prior call sequences,
+three clip lists and five operations. The operations are plain,
+double width, mirror and one-pixel shifts in either direction.
+Before this change 48 clipped stretches, 24 overlapping copies
+and six partial copies differed. All 360 now match SE.
 
 ### Stored keys after an error
 

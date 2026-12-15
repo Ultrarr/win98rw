@@ -501,11 +501,10 @@ static DWORD key_mask(struct surface *s)
     }
 }
 
-/* The effective mask on SE depends on the most recent offscreen
- * creation and mirror, even on another pair. Ordinary copies reuse
- * the source's comparison while the masked key stays the same.
- * Stretches and mirrors use the current mask without replacing it. */
-static DWORD source_mask(struct surface *s, DWORD *key, int plain)
+/* The effective mask on SE depends on offscreen creation, mirrors
+ * and overlap, even on another pair. Only an ordinary copy of the
+ * entire source reuses or replaces its remembered comparison. */
+static DWORD source_mask(struct surface *s, DWORD *key, int whole)
 {
     DWORD mask = 0xFFFFFF;
     if (image_depth == 32 && selected_depth != 8) {
@@ -517,7 +516,7 @@ static DWORD source_mask(struct surface *s, DWORD *key, int plain)
         else
             mask = dd_mode.dwRBitMask | dd_mode.dwGBitMask | dd_mode.dwBBitMask;
     }
-    if (!plain)
+    if (!whole)
         return mask;
     *key &= mask;
     if (s->copy_mask == 0 || s->copy_key != *key) {
@@ -561,9 +560,10 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     DWORD mirror = (flags & DDBLT_DDFX) ? fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
     int stretch = dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top);
     RECT overlap;
+    int shared = ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr));
     int general = clips || mirror || stretch ||
         (keys.src && keys.dst) || key_range(keys.src) || key_range(keys.dst) ||
-        ((keys.src || keys.dst) && ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr)));
+        ((keys.src || keys.dst) && shared);
     if (!general && !keys.src && !keys.dst) {
         blt_copy(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh);
         return DD_OK;
@@ -571,15 +571,18 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     DWORD mask = key_mask(d);
     DWORD key = keys.src ? keys.src->dwColorSpaceLowValue : 0;
     DWORD caps = DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN;
-    if ((disp.flags & W98RW_DISP_DRIVER) && (mirror || (keys.src && ds.bpp == 4)) &&
+    int select = mirror || (shared && (keys.src || stretch));
+    if ((disp.flags & W98RW_DISP_DRIVER) && (select || (keys.src && ds.bpp == 4)) &&
         (d->desc.ddsCaps.dwCaps & s->desc.ddsCaps.dwCaps & caps) == caps) {
         const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
-        if (mirror)
+        if (select)
             image_depth = selected_depth = pf->dwRGBBitCount;
         if (ds.bpp == 4 && keys.src && !keys.dst && !key_range(keys.src) &&
             pf->dwFlags == DDPF_RGB && d->desc.ddpfPixelFormat.dwFlags == DDPF_RGB &&
-            pf->dwRBitMask == 0xFF0000 && pf->dwGBitMask == 0xFF00 && pf->dwBBitMask == 0xFF)
-            mask = source_mask(s, &key, !general);
+            pf->dwRBitMask == 0xFF0000 && pf->dwGBitMask == 0xFF00 && pf->dwBBitMask == 0xFF) {
+            int whole = !general && dw == s->desc.dwWidth && dh == s->desc.dwHeight;
+            mask = source_mask(s, &key, whole);
+        }
     }
     if (general)
         return blt_general(&ds, dr, &ss, sr, mirror, keys, mask, clips);

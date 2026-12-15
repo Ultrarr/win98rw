@@ -673,7 +673,7 @@ static struct color_range color_range(const DDCOLORKEY *k, DWORD mask)
 
 /* Windows 98 SE's HEL uses different rounding for rows, columns,
  * keyed pixels and mirrors. For each axis sample (i*src + bias)/dst,
- * where i is relative to the original destination, even after clipping.
+ * where i is relative to the visible rectangle being stretched.
  * See docs/cleanroom/ati-base.md, Software stretch sampling. */
 struct stretch_axis {
     DWORD src, dst, bias;
@@ -718,6 +718,27 @@ static int sample_at(const struct stretch_axis *a, DWORD i)
     if (a->dst > 65535 || a->src > 65535)
         return (int)(((ULONGLONG)i * a->src + bias) / a->dst);
     return (int)((i * a->src + bias) / a->dst);
+}
+
+/* SE rounds both clip edges with the same truncated 16.16 step.
+ * The source is at most 16384 pixels and offsets are inside the
+ * destination, so even step * end fits in a DWORD. A narrow strip
+ * whose edges coincide still reads one pixel inside the source. */
+static void clip_axis(LONG *lo, LONG *hi, DWORD dst, DWORD start, DWORD end, int reverse)
+{
+    DWORD size = *hi - *lo;
+    DWORD step = (size << 16) / dst;
+    DWORD first = (start * step + 0x8000) >> 16;
+    DWORD last = (end * step + 0x8000) >> 16;
+    if (first == last) {
+        if (first == size)
+            first--;
+        else
+            last++;
+    }
+    LONG origin = *lo;
+    *lo = origin + (reverse ? size - last : first);
+    *hi = origin + (reverse ? size - first : last);
 }
 
 /* Reuse the column indices for all rows. Split wide pieces so the
@@ -799,20 +820,31 @@ HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s
                        at(&src, from.left, from.top + y), sw * d->bpp, d->bpp);
     } else {
         int keyed = keys.src || keys.dst;
-        struct stretch_axis xs = stretch_axis(sw, dw, 0, 0, keyed, fx);
-        struct stretch_axis ys = stretch_axis(sh, dh, 1, dw == 2u * sw, keyed, fx);
-        /* The SE HEL repeats the first sample when a plain 16-bit
-         * stretch starts on an odd column. Copies and 2x widths don't. */
-        if (!fx && !keyed && !s->vram && !d->vram && d->bpp == 2 &&
-            dw != (DWORD)sw && dw != 2u * sw && (dr->left & 1))
-            xs.repeat = 1;
         struct color_range sk = color_range(keys.src, mask), dk = color_range(keys.dst, mask);
         do {
+            /* Project each clip rectangle once, before splitting it into
+             * strips. Keep full precision for very large destinations. */
+            RECT sample = from, target = *dr;
+            if (clips && dw <= 65535 && dh <= 65535) {
+                clip_axis(&sample.left, &sample.right, dw, (DWORD)piece.left - dr->left,
+                          (DWORD)piece.right - dr->left, fx & DDBLTFX_MIRRORLEFTRIGHT);
+                clip_axis(&sample.top, &sample.bottom, dh, (DWORD)piece.top - dr->top,
+                          (DWORD)piece.bottom - dr->top, fx & DDBLTFX_MIRRORUPDOWN);
+                target = piece;
+            }
+            DWORD width = (DWORD)target.right - target.left, height = (DWORD)target.bottom - target.top;
+            DWORD cols = sample.right - sample.left, rows = sample.bottom - sample.top;
+            struct stretch_axis xs = stretch_axis(cols, width, 0, 0, keyed, fx);
+            struct stretch_axis ys = stretch_axis(rows, height, 1, width == 2 * cols, keyed, fx);
+            /* Plain 16-bit stretches at odd X repeat the first sample. */
+            if (!fx && !keyed && !s->vram && !d->vram && d->bpp == 2 &&
+                width != cols && width != 2 * cols && (target.left & 1))
+                xs.repeat = 1;
             RECT strip = piece;
             while (strip.left < piece.right) {
                 strip.right = piece.right - strip.left > STRETCH_COLUMNS ?
                               strip.left + STRETCH_COLUMNS : piece.right;
-                stretch_piece(d, &strip, dr, &src, &from, &xs, &ys,
+                stretch_piece(d, &strip, &target, &src, &sample, &xs, &ys,
                               keys.src ? &sk : NULL, keys.dst ? &dk : NULL, mask);
                 strip.left = strip.right;
             }

@@ -1150,8 +1150,8 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         return DD_OK;
     struct clip_iter it;
     clip_begin(&it, d->clip, &bound);
-    /* Stretching and mirroring need the original mapping across all
-     * pieces. Overlapping copies also need one stable source image. */
+    /* Project each visible piece from the original rectangles. Overlapping
+     * copies also need one stable source image across all pieces. */
     if (!fill) {
         RECT overlap;
         if ((DWORD)dr.right - (DWORD)dr.left != (DWORD)(sr.right - sr.left) ||
