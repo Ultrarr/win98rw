@@ -408,7 +408,9 @@ Done:
   (#213), `SendNotifyMessage`, `SendMessageCallback` and `ReplyMessage`
   that do not wait (#243), `WM_DISPLAYCHANGE` sent during the mode
   change (#215), registered messages across processes (#211), the
-  background erased when a window is shown (#203), any number of window
+  background erased when a window is shown (#203; its children only
+  under a parent with `WS_CLIPCHILDREN`, so Half-Life's skill buttons
+  get their `WM_PAINT`), any number of window
   properties (#197).
 - KERNEL32's loader and threads as programs rely on them: PE headers
   wherever the DOS stub puts them (#211), `DllMain`'s `lpReserved` and a

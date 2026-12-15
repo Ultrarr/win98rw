@@ -1556,6 +1556,43 @@ static void test_lock_update(void)
         fail(127, "LockWindowUpdate");
 }
 
+/* Showing a window erases its children at once only if it clips them
+ * (WS_CLIPCHILDREN); otherwise they wait for the parent's WM_PAINT. A
+ * child that erases with BeginPaint (Half-Life's menu buttons) keeps its
+ * WM_PAINT in the second case. */
+static int se_erased;
+static LRESULT CALLBACK se_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_ERASEBKGND) {
+        PAINTSTRUCT ps;
+        se_erased++;
+        BeginPaint(h, &ps);
+        EndPaint(h, &ps);
+        return 1;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void test_show_erase(HINSTANCE inst)
+{
+    WNDCLASSA wc = { 0, se_proc, 0, 0, inst, NULL, NULL, NULL, NULL, "GTSHOWER" };
+    RegisterClassA(&wc);
+    int ok = 1;
+    for (int clip = 0; clip < 2; clip++) {
+        HWND p = CreateWindowExA(0, "STATIC", "show", WS_POPUP | (clip ? WS_CLIPCHILDREN : 0), 0, 0, 60, 60, NULL, NULL, NULL, NULL);
+        HWND c = CreateWindowExA(0, "GTSHOWER", "", WS_CHILD | WS_VISIBLE, 10, 10, 20, 20, p, NULL, inst, NULL);
+        se_erased = 0;
+        ShowWindow(p, SW_SHOWNA);
+        RECT r;
+        int pending = GetUpdateRect(c, &r, FALSE);
+        ok &= clip ? se_erased == 1 && !pending : se_erased == 0 && pending;
+        DestroyWindow(p);
+    }
+    UnregisterClassA("GTSHOWER", inst);
+    if (!ok)
+        fail(208, "children erased when the parent is shown");
+}
+
 /* CreateHalftonePalette: 256 colours, the default palette's 20 static ones
  * at both ends, black and white among them */
 static void test_halftone(void)
@@ -2901,6 +2938,7 @@ void __stdcall start(void)
     test_props(w);
     test_last_popup();
     test_lock_update();
+    test_show_erase(inst);
     test_halftone();
     test_mpr();
     test_cursors();
