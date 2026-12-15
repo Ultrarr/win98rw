@@ -258,6 +258,67 @@ static void t_objects(void)
     IDirectDraw7_Release((IDirectDraw7 *)x);
 }
 
+/* The initialized objects on the primary device share a selection.
+ * A second object keeps the first selection alive after Release. */
+static void t_emulation(void)
+{
+    IDirectDraw *a = NULL, *b = NULL;
+    IDirectDraw2 *dd = NULL;
+    HR(DirectDrawCreate((GUID *)DDCREATE_EMULATIONONLY, &a, NULL), DD_OK);
+    HR(DirectDrawCreate(NULL, &b, NULL), DD_OK);
+    IDirectDraw_Release(a);
+    HR(IDirectDraw_QueryInterface(b, &IID_IDirectDraw2, (void **)&dd), DD_OK);
+    HR(IDirectDraw2_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    DDCAPS hw = { 0 }, sw = { 0 };
+    hw.dwSize = sw.dwSize = sizeof hw;
+    HR(IDirectDraw2_GetCaps(dd, &hw, &sw), DD_OK);
+    CHECK(hw.dwCaps == DDCAPS_NOHARDWARE && !hw.dwVidMemTotal && !hw.dwVidMemFree &&
+          !sw.dwVidMemTotal && !sw.dwVidMemFree && (sw.dwCaps & DDCAPS_BLT), "emulation caps");
+    DDSCAPS q = { DDSCAPS_VIDEOMEMORY };
+    DWORD total = 12, avail = 34;
+    HR(IDirectDraw2_GetAvailableVidMem(dd, &q, &total, &avail), DDERR_NODIRECTDRAWHW);
+    CHECK(total == 12 && avail == 34, "missing driver changed memory query outputs");
+    IDirectDrawSurface *p = mk_primary(b, 0);
+    HR(IDirectDrawSurface_GetCaps(p, &q), DD_OK);
+    CHECK(q.dwCaps & DDSCAPS_SYSTEMMEMORY, "emulated primary in video memory");
+    IDirectDrawSurface_Release(p);
+    IDirectDrawSurface *s = mk_surface(b, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN);
+    HR(IDirectDrawSurface_GetCaps(s, &q), DD_OK);
+    CHECK(q.dwCaps == (DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN), "emulated offscreen caps");
+    fill(s, NULL, 77);
+    LONG pitch;
+    BYTE *pixels = lock(s, &pitch);
+    CHECK(pixels[0] == 77 && pixels[31 * pitch] == 77, "emulated fill");
+    unlock(s);
+    IDirectDrawSurface *dst = mk_surface(b, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN);
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fill(dst, NULL, 20);
+    fx.dwDDFX = DDBLTFX_ROTATE180;
+    HR(IDirectDrawSurface_Blt(dst, NULL, s, NULL, DDBLT_DDFX, &fx), DDERR_NOROTATIONHW);
+    fx.ddckDestColorkey.dwColorSpaceLowValue = fx.ddckDestColorkey.dwColorSpaceHighValue = 20;
+    HR(IDirectDrawSurface_Blt(dst, NULL, s, NULL, DDBLT_KEYDESTOVERRIDE, &fx), DDERR_NOCOLORKEYHW);
+    CHECK(px(dst, 0, 0, 1) == 20, "failed blit changed destination");
+    fx.ddckSrcColorkey.dwColorSpaceLowValue = 76;
+    fx.ddckSrcColorkey.dwColorSpaceHighValue = 78;
+    HR(IDirectDrawSurface_Blt(dst, NULL, s, NULL, DDBLT_KEYSRCOVERRIDE, &fx), DD_OK);
+    CHECK(px(dst, 0, 0, 1) == 77 && fx.ddckSrcColorkey.dwColorSpaceHighValue == 78, "inline source key");
+    IDirectDrawSurface_Release(dst);
+    IDirectDrawSurface_Release(s);
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = d.dwHeight = 32;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_NODIRECTDRAWHW);
+    IDirectDraw_Release(b);
+    HR(DirectDrawCreate((GUID *)DDCREATE_HARDWAREONLY, &a, NULL), DD_OK);
+    HR(IDirectDraw_GetCaps(a, &hw, NULL), DD_OK);
+    CHECK(hw.dwCaps == DDCAPS_NOHARDWARE, "DD2 lost emulation");
+    IDirectDraw_Release(a);
+    IDirectDraw2_Release(dd);
+}
+
 static void t_modes(IDirectDraw *dd)
 {
     HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, NULL, mode_cb), DD_OK);
@@ -1743,6 +1804,51 @@ static void t_memory_location(IDirectDraw2 *dd, DWORD heap, DWORD left)
     IDirectDrawSurface_Release(s);
 }
 
+static void t_hardware_only(void)
+{
+    IDirectDraw *a = NULL, *b = NULL;
+    IDirectDraw7 *no = NULL;
+    HR(DirectDrawCreate((GUID *)DDCREATE_HARDWAREONLY, &a, NULL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(a, win, DDSCL_NORMAL), DD_OK);
+    HR(DirectDrawCreateEx((GUID *)DDCREATE_EMULATIONONLY, (void **)&no, &IID_IDirectDraw7, NULL), E_FAIL);
+    CHECK(!no, "mixed creation returned an object");
+    DDCAPS hw = { 0 }, sw = { 0 };
+    hw.dwSize = sw.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(a, &hw, &sw), DD_OK);
+    CHECK(!sw.dwCaps && !sw.dwCaps2 && !sw.dwPalCaps && hw.dwVidMemFree, "hardware only caps");
+    IDirectDrawSurface *src = mk_surface(a, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN);
+    IDirectDrawSurface *dst = mk_surface(a, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN);
+    fill(src, NULL, 77);
+    fill(dst, NULL, 20);
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwDDFX = DDBLTFX_MIRRORLEFTRIGHT;
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_DDFX, &fx), DDERR_NOMIRRORHW);
+    RECT small = { 0, 0, 32, 16 };
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, &small, DDBLT_WAIT, NULL), DDERR_NOSTRETCHHW);
+    CHECK(px(dst, 0, 0, 1) == 20, "hardware only used a software fallback");
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = 65;
+    d.dwHeight = 32;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+    IDirectDrawSurface *s = NULL;
+    HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
+    HR(DirectDrawCreate(NULL, &b, NULL), DD_OK);
+    IDirectDraw_Release(b);
+    HR(IDirectDraw_GetCaps(a, NULL, &sw), DD_OK);
+    CHECK(sw.dwCaps & DDCAPS_BLT, "default device did not enable the HEL");
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, &small, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 0, 0, 1) == 77, "HEL unavailable to existing surfaces");
+    IDirectDrawSurface_Release(dst);
+    IDirectDrawSurface_Release(src);
+    HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DD_OK);
+    IDirectDrawSurface_Release(s);
+    IDirectDraw_Release(a);
+    note("shared DirectDraw creation modes: PASS");
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -2062,6 +2168,10 @@ void __stdcall start(void)
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
+        if (hal_seen > 0 && GetModuleHandleA("W16THAL.DLL") && !gamma_only && !video_only) {
+            t_emulation();
+            t_hardware_only();
+        }
         DestroyWindow(win);
         const char *what = hal_seen < 0 ? "DirectDraw" :
                            hal_seen ? "HAL of the display driver" : "no HAL of the display driver";
@@ -2079,6 +2189,8 @@ void __stdcall start(void)
             note("windowed %d bpp: PASS", depth);
         finish(first_fail);
     }
+    if (on_w98rw)
+        t_emulation();
     t_objects();
     HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
     DDSURFACEDESC d;

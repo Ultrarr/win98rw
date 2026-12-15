@@ -484,6 +484,20 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
 {
     struct bsurf ds = bs_of(d);
     DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
+    /* Reaching the software path means the driver declined this blit. */
+    if (dd_creation == DDCREATE_HARDWAREONLY) {
+        if ((flags & DDBLT_DDFX) && (fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN)))
+            return DDERR_NOMIRRORHW;
+        if (s && (dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top)))
+            return DDERR_NOSTRETCHHW;
+        if (keys.src || keys.dst)
+            return DDERR_NOCOLORKEYHW;
+        if (flags & DDBLT_ROP)
+            return DDERR_NORASTEROPHW;
+        return DDERR_UNSUPPORTED;
+    }
+    if (dd_creation == DDCREATE_EMULATIONONLY && keys.dst)
+        return DDERR_NOCOLORKEYHW;
     if (flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL)) {
         blt_fill(&ds, dr->left, dr->top, dw, dh, (flags & DDBLT_COLORFILL) ? fx->dwFillColor : fx->dwFillDepth);
         return DD_OK;
@@ -556,7 +570,7 @@ static DWORD PASCAL hel_FlipStatus(LPDDHAL_GETFLIPSTATUSDATA d)
 
 /* --------------------------------------------------------------- setup */
 
-int hel_init(void)
+static int init_display(void)
 {
     if (disp_info)
         return 1;
@@ -638,6 +652,29 @@ int hel_init(void)
     hel.surf.GetFlipStatus = hel_FlipStatus;
     dbgout("ddraw: HEL on %dx%dx%d, %d modes, %u KiB video memory, %s blitters\n",
            disp.w, disp.h, disp.bpp, nmodes, disp.vram_size >> 10, cpu_name);
+    return 1;
+}
+
+/* Select the callbacks only when there are no live DirectDraw clients.
+ * An emulation-only first open must not even load the driver's HAL DLL.
+ * Keep an already loaded driver for the next hardware session. */
+int hel_init(int emulate)
+{
+    static struct dd_driver *display;
+    if (!init_display())
+        return 0;
+    if (emulate) {
+        native_leave_mode();
+        ddrv = &hel;
+        return 1;
+    }
+    if (display) {
+        if (ddrv != display) {
+            ddrv = display;
+            native_resume();
+        }
+        return 1;
+    }
     /* a display driver's own HAL (native.c), else our chip driver (hal.c) */
     if (!native_init())
         hal_init();
@@ -647,6 +684,7 @@ int hel_init(void)
             native_mode = (int)dd_gbl.dwModeIndex;  /* fill_vmi matched size, depth and red */
     }
     ovl_soft_init();
+    display = ddrv;
     return 1;
 }
 
@@ -668,3 +706,16 @@ int hel_find_mode(DWORD w, DWORD h, DWORD bpp)
 
 int hel_nmodes(void) { return nmodes; }
 const DDHALMODEINFO *hel_mode(int i) { return &mode_info[i]; }
+
+DWORD hel_vga_caps(void)
+{
+    DWORD caps = 0;
+    for (int i = 0; i < nmodes; i++) {
+        const DDHALMODEINFO *m = &mode_info[i];
+        if (m->wFlags & DDMODEINFO_MODEX)
+            caps |= DDSCAPS_MODEX;
+        if (m->dwWidth == 320 && m->dwHeight == 200 && m->dwBPP == 8)
+            caps |= DDSCAPS_STANDARDVGAMODE;
+    }
+    return caps;
+}

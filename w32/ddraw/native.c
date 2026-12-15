@@ -164,14 +164,19 @@ static int hal_can(LPDDHAL_BLTDATA d)
         return (c & DDCAPS_BLTCOLORFILL) != 0;
     if (!d->lpDDSrcSurface)
         return 0;
-    if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY)
-        return 0;
+    if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY) {
+        DWORD rop = d->bltFX.dwROP;
+        if (rop != SRCINVERT || !(native.caps.dwRops[rop >> 21] & (1u << ((rop >> 16) & 31))))
+            return 0;
+    }
     DWORD src = f & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE);
     DWORD dst = f & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE);
     if (src || dst) {
-        if (!(c & DDCAPS_COLORKEY) || (src && dst))
+        if (!(c & DDCAPS_COLORKEY) || (src && dst &&
+            (src != DDBLT_KEYSRCOVERRIDE || dst != DDBLT_KEYDESTOVERRIDE)))
             return 0;
-        if (!(native.caps.dwCKeyCaps & (src ? DDCKEYCAPS_SRCBLT : DDCKEYCAPS_DESTBLT)))
+        if ((src && !(native.caps.dwCKeyCaps & DDCKEYCAPS_SRCBLT)) ||
+            (dst && !(native.caps.dwCKeyCaps & DDCKEYCAPS_DESTBLT)))
             return 0;
     }
     if ((d->rDest.right - d->rDest.left != d->rSrc.right - d->rSrc.left ||
@@ -478,13 +483,7 @@ int native_init(void)
     native.caps.dwZBufferBitDepths = hal.ddCaps.dwZBufferBitDepths;
     native.caps.ddsCaps = hal.ddCaps.ddsCaps;
     memcpy(native.caps.dwRops, hal.ddCaps.dwRops, sizeof native.caps.dwRops);
-    for (int i = 0; i < hel_nmodes(); i++) {
-        const DDHALMODEINFO *m = hel_mode(i);
-        if (m->wFlags & DDMODEINFO_MODEX)
-            native.caps.ddsCaps.dwCaps |= DDSCAPS_MODEX;
-        if (m->dwWidth == 320 && m->dwHeight == 200 && m->dwBPP == 8)
-            native.caps.ddsCaps.dwCaps |= DDSCAPS_STANDARDVGAMODE;
-    }
+    native.caps.ddsCaps.dwCaps |= hel_vga_caps();
     native.caps.dwVidMemTotal = heap_hi > heap_lo ? heap_hi - heap_lo : 0;
     native.cb.SetMode = (LPDDHAL_SETMODE)n_SetMode;
     native.cb.WaitForVerticalBlank = n_WaitForVerticalBlank;

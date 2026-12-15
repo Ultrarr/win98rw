@@ -210,6 +210,15 @@ the system folder) and its entry point with dwContext,
 `DDCREATEDRIVEROBJECT`, which must call `DDHAL_SetInfo`.
 `W98RW_DDHAL=0` skips all of it (the HEL only).
 
+The [creation mode tests](ati-base.md#shared-directdraw-creation-modes)
+cover a separate choice made by the caller. An emulation-only first
+open defers the HAL probe and uses the HEL callback table. A later
+session can reuse the loaded HAL and restore its heap. A hardware-only
+session rejects unsupported blits until a normal open enables the HEL.
+The choice belongs to the initialized objects sharing the display.
+QueryInterface and an uninitialized class factory object do not select
+a new mode.
+
 - **Video memory.** The driver's `fpPrimary` must be GDI32's frame
   buffer and its mode the desktop's, or DDRAW stays on the HEL. The
   first usable local linear heap becomes the HEL's heap. If a driver

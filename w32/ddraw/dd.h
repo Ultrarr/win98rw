@@ -84,13 +84,14 @@ extern struct dd_driver hel;
  * Windows 98 HAL's (DX-10), &hel when there is none. A chip driver fills
  * in what its hardware does and leaves the rest to the HEL's callbacks. */
 extern struct dd_driver *ddrv;
+extern DWORD dd_creation;               /* shared DDCREATE_* selection, zero for both */
 extern DDRAWI_DIRECTDRAW_GBL dd_gbl;    /* the display device: modes, vmiData */
 extern struct w98rw_disp disp;          /* the mode on the screen */
 extern DWORD mode_gen;                  /* counts mode changes (lost surfaces) */
 extern int disp_owned;                  /* we set the mode (GDI steps aside) */
 extern int driver_desktop;              /* hosted desktop even on a temporary VBE mode */
 
-int hel_init(void);
+int hel_init(int emulate);
 BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp);
 void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
@@ -113,6 +114,7 @@ void hel_shown(const RECT *r);          /* Mode X: the primary's copy changed in
 #define SHOWN(s, r) do { if ((s)->is_primary && (disp.flags & W98RW_DISP_SHADOW)) hel_shown(r); } while (0)
 int hel_find_mode(DWORD w, DWORD h, DWORD bpp);
 int hel_nmodes(void);
+DWORD hel_vga_caps(void);
 const DDHALMODEINFO *hel_mode(int i);
 
 /* ----------------------------------------------------------- blitters */
@@ -259,7 +261,7 @@ int vram_holds(struct surface *s, FLATPTR p, DWORD size);
 void vram_discard(struct surface *s);
 
 /* ddraw.c */
-HRESULT dd_create(int ver, int init, void **out);
+HRESULT dd_create(int ver, int init, GUID *guid, void **out);
 void *dd_iface(struct ddraw *dd, int ver);         /* no AddRef */
 struct ddraw *dd_from(void *iface, int *ver);
 void dd_restore_mode(struct ddraw *dd);

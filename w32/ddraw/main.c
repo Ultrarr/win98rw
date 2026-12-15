@@ -13,13 +13,6 @@ CRITICAL_SECTION dd_cs;
 EXPORT void WINAPI AcquireDDThreadLock(void) { EnterCriticalSection(&dd_cs); }
 EXPORT void WINAPI ReleaseDDThreadLock(void) { LeaveCriticalSection(&dd_cs); }
 
-static int guid_ok(GUID *g)
-{
-    /* NULL, DDCREATE_HARDWAREONLY (1) and DDCREATE_EMULATIONONLY (2) are the
-     * primary display, the only one there is */
-    return (ULONG_PTR)g <= 2;
-}
-
 EXPORT HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *outer)
 {
     DD_LOCK();
@@ -29,9 +22,7 @@ EXPORT HRESULT WINAPI DirectDrawCreate(GUID *guid, LPDIRECTDRAW *out, IUnknown *
     *out = NULL;
     if (outer)
         return CLASS_E_NOAGGREGATION;
-    if (!guid_ok(guid))
-        return DDERR_INVALIDDIRECTDRAWGUID;
-    return dd_create(DD1, 1, (void **)out);
+    return dd_create(DD1, 1, guid, (void **)out);
 }
 
 EXPORT HRESULT WINAPI DirectDrawCreateEx(GUID *guid, void **out, REFIID iid, IUnknown *outer)
@@ -45,9 +36,7 @@ EXPORT HRESULT WINAPI DirectDrawCreateEx(GUID *guid, void **out, REFIID iid, IUn
         return CLASS_E_NOAGGREGATION;
     if (!iid || !IsEqualGUID(iid, &IID_IDirectDraw7))
         return DDERR_INVALIDPARAMS;
-    if (!guid_ok(guid))
-        return DDERR_INVALIDDIRECTDRAWGUID;
-    return dd_create(DD7, 1, out);
+    return dd_create(DD7, 1, guid, out);
 }
 
 EXPORT HRESULT WINAPI DirectDrawCreateClipper(DWORD flags, LPDIRECTDRAWCLIPPER *out, IUnknown *outer)
@@ -224,7 +213,7 @@ static HRESULT WINAPI cf_CreateInstance(IClassFactory *This, IUnknown *outer, RE
         return CLASS_E_NOAGGREGATION;
     IUnknown *u;
     HRESULT hr = f->what == 2 ? clip_create(0, (IDirectDrawClipper **)&u, 0)
-                              : dd_create(f->what ? DD7 : DD1, 0, (void **)&u);
+                              : dd_create(f->what ? DD7 : DD1, 0, NULL, (void **)&u);
     if (FAILED(hr))
         return hr;
     hr = IUnknown_QueryInterface(u, riid, out);

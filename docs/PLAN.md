@@ -602,8 +602,12 @@ Next display work on emulators, in order:
    how the installed Windows 98 chipset driver registers with the
    VMM before enabling any GART services or advertising this heap.
    [Default placement and fallback](cleanroom/ati-base.md#default-placement-and-low-video-memory)
-   match on both buses. Check DDCREATE_EMULATIONONLY next. The pitch
-   now agrees with SE but GetCaps still reports the display HAL.
+   match on both buses. The [creation modes](cleanroom/ati-base.md#shared-directdraw-creation-modes)
+   and [blit readback](cleanroom/ati-base.md#blits-with-and-without-software-fallback)
+   now agree with SE on the tested PCI paths. Next, compare the six
+   FourCC codes from BASE with actual offscreen and overlay creation
+   and Lock on SE. Check active HEL caps separately. Keep unsupported
+   formats out of the public list.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost

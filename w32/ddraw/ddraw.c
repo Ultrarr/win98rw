@@ -10,6 +10,8 @@
 
 struct ddraw *excl_owner;
 struct ddraw *all_dd;
+DWORD dd_creation;
+static unsigned initialized_objects;
 
 static const void *dd_vt[DD_NIF];
 
@@ -241,6 +243,8 @@ static void dd_destroy(struct ddraw *dd)
             *p = dd->next;
             break;
         }
+    if (dd->initialized && !--initialized_objects)
+        dd_creation = 0;
     HeapFree(GetProcessHeap(), 0, dd);
 }
 
@@ -551,7 +555,7 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     c->dwFXCaps = k->dwFXCaps;
     c->dwPalCaps = k->dwPalCaps;
     c->dwZBufferBitDepths = k->dwZBufferBitDepths;
-    if (k != &hel.caps || !native_active()) {
+    if (dd_creation != DDCREATE_EMULATIONONLY && (k != &hel.caps || !native_active())) {
         c->dwVidMemTotal = vram_total();
         c->dwVidMemFree = vram_free_bytes();
     }
@@ -573,6 +577,17 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     c->dwMaxOverlayStretch = k->dwMaxOverlayStretch;
 }
 
+/* With one side disabled the runtime still reports its VGA modes. */
+static void disabled_caps(DDCAPS_DX7 *c, int hardware)
+{
+    memset(c, 0, sizeof *c);
+    if (hardware) {
+        c->dwCaps = DDCAPS_NOHARDWARE;
+        c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED | DDCAPS2_CERTIFIED;
+    }
+    c->ddsOldCaps.dwCaps = c->ddsCaps.dwCaps = hel_vga_caps();
+}
+
 /* DDCAPS of DirectX 1 to 7: the sizes differ, the start is the same (DX1's
  * size is not in our headers: any size from DX3's minus its SVB fields up
  * to DX7's is taken, our choice) */
@@ -589,25 +604,33 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
     DDCAPS_DX7 c;
     if (drv) {                          /* the driver: a chip's, or the HEL when there is none */
         DWORD n = drv->dwSize;
-        fill_caps(&c, &ddrv->caps);
-        if (driver_desktop) {
-            c.dwCaps2 &= ~DDCAPS2_PRIMARYGAMMA;
-            if (dd_screen_gamma(FALSE, NULL))
-                c.dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
-        }
-        if (soft_hal()) {
-            c.dwCaps |= DDCAPS_3D;
-            c.ddsCaps.dwCaps |= DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_MIPMAP;
+        if (dd_creation == DDCREATE_EMULATIONONLY)
+            disabled_caps(&c, 1);
+        else {
+            fill_caps(&c, &ddrv->caps);
+            if (driver_desktop) {
+                c.dwCaps2 &= ~DDCAPS2_PRIMARYGAMMA;
+                if (dd_screen_gamma(FALSE, NULL))
+                    c.dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
+            }
+            if (soft_hal()) {
+                c.dwCaps |= DDCAPS_3D;
+                c.ddsCaps.dwCaps |= DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_MIPMAP;
+            }
         }
         memcpy(drv, &c, n);
         drv->dwSize = n;
     }
     if (helc) {
         DWORD n = helc->dwSize;
-        fill_caps(&c, &hel.caps);
-        /* The HEL describes CreatePalette formats. PRIMARYSURFACE
-         * belongs to the device result, even on the software driver. */
-        c.dwPalCaps = DD_PAL_SIZES | DDPCAPS_8BITENTRIES | DDPCAPS_ALLOW256;
+        if (dd_creation == DDCREATE_HARDWAREONLY)
+            disabled_caps(&c, 0);
+        else {
+            fill_caps(&c, &hel.caps);
+            /* The HEL describes CreatePalette formats. PRIMARYSURFACE
+             * belongs to the device result, even on the software driver. */
+            c.dwPalCaps = DD_PAL_SIZES | DDPCAPS_8BITENTRIES | DDPCAPS_ALLOW256;
+        }
         memcpy(helc, &c, n);
         helc->dwSize = n;
     }
@@ -715,22 +738,44 @@ static HRESULT WINAPI dd_WaitForVerticalBlank(void *This, DWORD flags, HANDLE ev
     return d.ddRVal;
 }
 
+/* The first initialized object selects the display driver. Windows 98
+ * shares that choice across objects, including COM Initialize. Opening
+ * the default device can add the HEL to a hardware-only session. It
+ * stays available until the last initialized object goes away. */
+static HRESULT initialize(struct ddraw *dd, GUID *guid)
+{
+    if (dd->initialized)
+        return DDERR_ALREADYINITIALIZED;
+    DWORD request = (DWORD)guid;
+    if (request > DDCREATE_EMULATIONONLY)
+        return DDERR_INVALIDDIRECTDRAWGUID;
+    if (!initialized_objects) {
+        if (!hel_init(request == DDCREATE_EMULATIONONLY))
+            return DDERR_NODIRECTDRAWHW;
+        if (request == DDCREATE_HARDWAREONLY && ddrv == &hel)
+            return DDERR_NODIRECTDRAWHW;
+        dd_creation = request;
+    } else if (request == DDCREATE_EMULATIONONLY && dd_creation != DDCREATE_EMULATIONONLY)
+        return E_FAIL;
+    else if (!request && dd_creation == DDCREATE_HARDWAREONLY)
+        dd_creation = 0;
+    initialized_objects++;
+    dd->initialized = 1;
+    return DD_OK;
+}
+
 static HRESULT WINAPI dd_Initialize(void *This, GUID *guid)
 {
     DD_LOCK();
-    struct ddraw *dd = dd_from(This, NULL);
-    if (dd->initialized)
-        return DDERR_ALREADYINITIALIZED;
-    if (!hel_init())
-        return DDERR_NODIRECTDRAWHW;
-    dd->initialized = 1;
-    return DD_OK;
+    return initialize(dd_from(This, NULL), guid);
 }
 
 static HRESULT WINAPI dd_GetAvailableVidMem(void *This, DDSCAPS2 *caps, DWORD *total, DWORD *freeb)
 {
     DD_LOCK();
     CHECK_INIT(dd_from(This, NULL));
+    if (dd_creation == DDCREATE_EMULATIONONLY)
+        return DDERR_NODIRECTDRAWHW;
     DWORD flags = caps ? caps->dwCaps : 0;
     if ((!total && !freeb) || (flags & DDSCAPS_SYSTEMMEMORY))
         return DDERR_INVALIDPARAMS;
@@ -859,10 +904,8 @@ static const void *dd_vt[DD_NIF] = { vt1, vt2, vt4, vt7 };
 
 /* a new object with one reference on interface ver; init 0 for
  * CoCreateInstance (Initialize comes later) */
-HRESULT dd_create(int ver, int init, void **out)
+HRESULT dd_create(int ver, int init, GUID *guid, void **out)
 {
-    if (init && !hel_init())
-        return DDERR_NODIRECTDRAWHW;
     struct ddraw *dd = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *dd);
     if (!dd)
         return DDERR_OUTOFMEMORY;
@@ -870,7 +913,13 @@ HRESULT dd_create(int ver, int init, void **out)
     dd->i2.lpVtbl = (void *)vt2;
     dd->i4.lpVtbl = (void *)vt4;
     dd->i7.lpVtbl = (void *)vt7;
-    dd->initialized = init;
+    if (init) {
+        HRESULT hr = initialize(dd, guid);
+        if (FAILED(hr)) {
+            HeapFree(GetProcessHeap(), 0, dd);
+            return hr;
+        }
+    }
     dd->ref[ver] = 1;
     dd->next = all_dd;
     all_dd = dd;

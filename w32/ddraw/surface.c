@@ -168,7 +168,8 @@ static void caps_mem(struct surface *s)
 {
     const DWORD mem = DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
     DWORD *c = &s->desc.ddsCaps.dwCaps;
-    DWORD real = s->in_vram || s->is_primary ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
+    int screen = s->is_primary && dd_creation != DDCREATE_EMULATIONONLY && !(*c & DDSCAPS_SYSTEMMEMORY);
+    DWORD real = s->in_vram || screen ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
     *c = (*c & ~mem) | (s->vram_caps ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : real);
     /* the driver's view is where the memory really is: no chip blits on
      * the software HAL's textures */
@@ -279,7 +280,7 @@ static void surf_destroy(struct surface *s);
  * in system memory (Flip copies) */
 static HRESULT place_backs(struct surface *root)
 {
-    int page = (disp.flags & W98RW_DISP_PAN) != 0;
+    int page = (disp.flags & W98RW_DISP_PAN) && !(root->desc.ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY);
     for (struct surface *b = root->chain; page && b != root; b = b->chain)
         if (FAILED(mem_place(b, 1, 0)))
             page = 0;
@@ -317,6 +318,8 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     if ((d.dwFlags & DDSD_CAPS) && (d.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)) &&
         (!(caps & DDSCAPS_TEXTURE) || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))))
         return DDERR_INVALIDCAPS;
+    if (dd_creation == DDCREATE_EMULATIONONLY && (caps & DDSCAPS_VIDEOMEMORY))
+        return DDERR_NODIRECTDRAWHW;
     if (location == DDSCAPS_NONLOCALVIDMEM)
         return DDERR_NONONLOCALVIDMEM;      /* no nonlocal heap to allocate from */
     if (caps & DDSCAPS_FLIP) {
@@ -428,8 +431,12 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) ? (LONG)((w * 2 + 15) & ~15u) : 0);
         /* With a display HAL, try a plain surface in the driver's heap
          * first. Only an explicit video memory request must fit there. */
+        int hardware = dd_creation == DDCREATE_HARDWAREONLY && (caps & DDSCAPS_OFFSCREENPLAIN);
         int prefer = caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active();
-        hr = mem_place(root, (caps & DDSCAPS_VIDEOMEMORY) != 0, prefer);
+        if (hardware && (caps & DDSCAPS_SYSTEMMEMORY))
+            hr = DDERR_OUTOFVIDEOMEMORY;
+        else
+            hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
     }
     if (FAILED(hr)) {
         HeapFree(GetProcessHeap(), 0, root);
@@ -938,6 +945,17 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
                       DWORD flags, const DDBLTFX *fx, struct clip_iter *clips)
 {
     struct blt_keys keys = blt_keys(d, s, flags, fx);
+    /* An inline source key on a single-colour device compares the low
+     * value. Leave stored ranges and the caller's DDBLTFX untouched. */
+    DDBLTFX single;
+    if ((flags & DDBLT_KEYSRCOVERRIDE) && key_range(keys.src) &&
+        (dd_creation == DDCREATE_EMULATIONONLY ||
+         (native_active() && d->in_vram && s && s->in_vram && !(ddrv->caps.dwCKeyCaps & DDCKEYCAPS_SRCBLTCLRSPACE)))) {
+        single = *fx;
+        single.ddckSrcColorkey.dwColorSpaceHighValue = single.ddckSrcColorkey.dwColorSpaceLowValue;
+        fx = &single;
+        keys = blt_keys(d, s, flags, fx);
+    }
     HRESULT hr;
     /* A single hardware comparison cannot represent a colour range. */
     if (ddrv == &hel || clips || key_range(keys.src) || key_range(keys.dst)) {
@@ -1022,6 +1040,8 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         return DDERR_INVALIDPARAMS;
     if ((flags & DDBLT_COLORFILL) && (flags & DDBLT_DEPTHFILL))
         return DDERR_INVALIDPARAMS;
+    if ((flags & DDBLT_DDFX) && (fx->dwDDFX & (DDBLTFX_ROTATE90 | DDBLTFX_ROTATE180 | DDBLTFX_ROTATE270)))
+        return DDERR_NOROTATIONHW;
     if (surf_is_lost(d) || (s && surf_is_lost(s)))
         return DDERR_SURFACELOST;
     if (d->locked || d->dc || (s && (s->locked || s->dc)))
@@ -1050,7 +1070,8 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
     if ((flags & DDBLT_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTBLT))
         flags &= ~DDBLT_KEYDEST;
     flags &= BLT_KNOWN;
-    if (!fill && d->clip && d->is_primary && !disp_owned && d->clip->hwnd && !d->clip->list &&
+    if (!fill && dd_creation != DDCREATE_HARDWAREONLY && d->clip && d->is_primary &&
+        !disp_owned && d->clip->hwnd && !d->clip->list &&
         !(flags & ~(DDBLT_WAIT | DDBLT_DONOTWAIT | DDBLT_ASYNC | DDBLT_ROP | DDBLT_DDFX)) &&
         (!(flags & DDBLT_ROP) || fx->dwROP == SRCCOPY) && (!(flags & DDBLT_DDFX) || !fx->dwDDFX) &&
         dib_rgb(&s->desc.ddpfPixelFormat) && dib_rgb(&d->desc.ddpfPixelFormat)) {
