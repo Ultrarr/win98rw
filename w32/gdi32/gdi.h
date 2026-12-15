@@ -329,14 +329,9 @@ void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
           int sx, int sy, int sw, int sh, DWORD rop);
-/* a * n / dn rounded to nearest (the mapping modes' scaling) */
-static inline int mdiv(int a, int n, int dn)
-{
-    long long num = (long long)a * n, den = dn;
-    if (den < 0) { num = -num; den = -den; }
-    if (!den) return a;
-    return (int)(num >= 0 ? (num + den / 2) / den : -((-num + den / 2) / den));
-}
+/* obj.c: exact scaling for blits and mapping modes */
+u32 scale_div(u32 a, u32 b, u32 d, u32 *rem);
+int mdiv(int a, int n, int dn);
 /* logical to device (relative to the DC's origin), lengths, and back */
 static inline int lpx(struct dc *d, int x) { return (d->wex == d->vex ? x - d->win_x : mdiv(x - d->win_x, d->vex, d->wex)) + d->vp_x; }
 static inline int lpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->win_y : mdiv(y - d->win_y, d->vey, d->wey)) + d->vp_y; }
