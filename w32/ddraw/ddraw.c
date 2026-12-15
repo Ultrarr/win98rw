@@ -412,12 +412,14 @@ static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
     return DD_OK;
 }
 
-void dd_restore_mode(struct ddraw *dd)
+static void leave_display(struct ddraw *dd, int restore)
 {
     for (struct surface *s = dd->surfaces; s; s = s->next)
         if (s->hal_flip)
             surf_gdi_page(s);
     gamma_suspend(dd);
+    if (!restore && dd->set_mode)
+        return;
     if (!dd->set_mode) {
         if (!excl_owner || excl_owner == dd)
             hel_desktop_palette();
@@ -430,6 +432,11 @@ void dd_restore_mode(struct ddraw *dd)
     ddrv->cb.SetMode(&m);
     hel_desktop_palette();
     TRACE("display mode restored\n");
+}
+
+void dd_restore_mode(struct ddraw *dd)
+{
+    leave_display(dd, 1);
 }
 
 static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD refresh, DWORD flags)
@@ -458,7 +465,7 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
             ddrv->cb.SetMode(&m);
             if (FAILED(m.ddRVal))
                 return m.ddRVal;
-            dd->set_mode = 1;
+            dd->set_mode = disp_owned;
             for (struct ddraw *o = all_dd; o; o = o->next)
                 if (o != dd)
                     o->set_mode = 0;
@@ -501,7 +508,8 @@ static HRESULT WINAPI dd_RestoreDisplayMode(void *This)
 static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
 {
     DD_LOCK();
-    struct ddraw *dd = dd_from(This, NULL);
+    int ver = DD1;
+    struct ddraw *dd = dd_from(This, &ver);
     CHECK_INIT(dd);
     TRACE("SetCooperativeLevel %p %x\n", hwnd, flags);
     if (flags & ~COOP_ALL)
@@ -522,13 +530,17 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
         if (excl_owner != dd)
             surf_lose_primary(dd);
         excl_owner = dd;
+        dd->coop_ver = ver;
         dd->hwnd = hwnd;
         dd_hook(dd, hwnd);
         gamma_resume(dd);
     } else if (flags & DDSCL_NORMAL) {
         if (excl_owner == dd) {
             excl_owner = NULL;
-            dd_restore_mode(dd);
+            /* On Windows 98, an IDirectDraw (v1) cooperative level
+             * transition leaves the mode for RestoreDisplayMode or
+             * final Release. SetDisplayMode's interface is immaterial. */
+            leave_display(dd, dd->coop_ver != DD1 && ver != DD1);
             dd_unhook(dd);
         }
         dd->hwnd = hwnd;

@@ -765,8 +765,13 @@ Next display work on emulators, in order:
    applies changes during exclusive access. Normal, exclusive and
    focus changes match SE. After an explicit 16 → 8 → 16 change
    the [screen and primary ramps](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
-   also match SE on both PCI drivers and BASE on AGP. Compare
-   RestoreDisplayMode with temporary and persistent desktop settings.
+   also match SE on both PCI drivers and BASE on AGP.
+   [Return to the saved desktop](cleanroom/ati-base.md#return-to-the-saved-desktop)
+   covers temporary and persistent depths, deferred changes during
+   play and the cooperative level transitions on interfaces 1/2/4/7.
+   An explicit switch back to the temporary mode keeps it on release.
+   On BASE the 16-bit primary restores after that switch and returns
+   DDERR_WRONGMODE after restoring the saved 8-bit desktop.
    The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
    cover the same formats as SE. The [colour key comparison](cleanroom/ati-base.md#colour-keys-on-offscreen-copies)
    found a lost transparency value on video memory copies. Passing the

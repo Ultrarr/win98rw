@@ -177,11 +177,34 @@ EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR unused, DWORD i, PDISPLAY_DEVICEA 
     return TRUE;
 }
 
+static LONG set_mode(int w, int h, int bpp, BOOL test)
+{
+    LONG (WINAPI *set)(int, int, int, BOOL) =
+        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiSetMode");
+    return set ? set(w, h, bpp, test) : DISP_CHANGE_FAILED;
+}
+
+/* The effective desktop can come from the driver or W98RW_VIDEO even
+ * when there is no registry setting. Keep it across temporary changes.
+ * A deferred registry update replaces the target without switching. */
+struct desktop_mode { int w, h, bpp; };
+static struct desktop_mode pending;
+
+/* DirectDraw has returned the display to GDI. It sends WM_DISPLAYCHANGE
+ * and repaints once, after the final desktop mode is in place. */
+EXPORT void WINAPI W98RW_UserRestoreDesktop(void)
+{
+    if (pending.bpp && set_mode(pending.w, pending.h, pending.bpp, FALSE) == DISP_CHANGE_SUCCESSFUL)
+        pending.bpp = 0;
+}
+
 EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
 {
     wnd_init();
     int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN), bpp = screen_bpp();
-    if (!dm || !dm->dmSize) {
+    struct desktop_mode old = { w, h, bpp };
+    BOOL reset = !dm || !dm->dmSize;
+    if (reset) {
         registry_mode(&w, &h, &bpp);    /* back to the registry's mode */
         flags &= ~CDS_UPDATEREGISTRY;
     } else {
@@ -191,13 +214,12 @@ EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
     }
     if ((flags & CDS_UPDATEREGISTRY) && (flags & CDS_FULLSCREEN))
         return DISP_CHANGE_BADFLAGS;
-    LONG (WINAPI *set)(int, int, int, BOOL) =
-        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiSetMode");
-    if (!set)
-        return DISP_CHANGE_FAILED;
+    BOOL defer = (flags & CDS_NORESET) != 0;
+    if (defer && !(flags & CDS_UPDATEREGISTRY))
+        return DISP_CHANGE_BADFLAGS;
     if (!scr_bpp)
-        scr_bpp = screen_bpp();         /* the depth before the change */
-    LONG r = set(w, h, bpp, (flags & CDS_TEST) != 0);
+        scr_bpp = old.bpp;
+    LONG r = set_mode(w, h, bpp, defer || (flags & CDS_TEST));
     if (r != DISP_CHANGE_SUCCESSFUL || (flags & CDS_TEST))
         return r;
     if (flags & CDS_UPDATEREGISTRY) {
@@ -214,6 +236,15 @@ EXPORT LONG WINAPI ChangeDisplaySettingsA(DEVMODEA *dm, DWORD flags)
         if (!ok)
             r = DISP_CHANGE_NOTUPDATED;
     }
+    if (defer) {
+        if (r == DISP_CHANGE_SUCCESSFUL)
+            pending = (struct desktop_mode){ w, h, bpp };
+        return r;
+    }
+    if (reset || ((flags & CDS_UPDATEREGISTRY) && r == DISP_CHANGE_SUCCESSFUL))
+        pending.bpp = 0;
+    else if (!pending.bpp && (w != old.w || h != old.h || bpp != old.bpp))
+        pending = old;
     W98RW_UserDisplayChange(w, h, bpp);
     mouse_restore();
     RedrawWindow(GetDesktopWindow(), NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
