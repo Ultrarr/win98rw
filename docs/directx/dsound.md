@@ -188,7 +188,26 @@ buffer with effects costs its effects plus the usual mix. The rules and
 the designs are in [cleanroom/dsfx.md](../cleanroom/dsfx.md). The
 effects work in integer arithmetic for the weak CPUs.
 
-FX_TABLE
+Their cost (DSTEST 73, `W98RW_FxBench` in DSDMO.DLL: one effect on 22 kHz
+16-bit stereo sound), as a share of the CPU, measured on the 486 profile
+under `-icount` (as the mixer table above). The effects have no MMX code,
+so the Pentium MMX and Pentium III profiles run the same instructions 4
+and 16 times faster:
+
+| Effect | 486 (31 MIPS) | Pentium MMX (125 MIPS) | Pentium III (500 MIPS) |
+|---|---|---|---|
+| gargle | 5.3 % | 1.3 % | 0.3 % |
+| chorus | 15.2 % | 3.8 % | 0.9 % |
+| flanger | 15.1 % | 3.8 % | 0.9 % |
+| echo | 8.7 % | 2.2 % | 0.5 % |
+| distortion | 15.4 % | 3.9 % | 1.0 % |
+| compressor | 13.3 % | 3.3 % | 0.8 % |
+| parametric EQ | 10.1 % | 2.5 % | 0.6 % |
+| I3DL2 reverb (quality 2: 8 lines) | 57.3 % | 14.3 % | 3.6 % |
+| Waves reverb | 31.9 % | 8.0 % | 2.0 % |
+
+The I3DL2 reverb at quality 0 or 1 uses 4 delay lines instead of 8,
+for less. The cost grows with the rate: at 44 kHz it is twice as much.
 
 ## Capture
 
