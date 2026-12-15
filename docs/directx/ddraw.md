@@ -257,18 +257,25 @@ eight indices or four 16-bit pixels at once. The scalar loop handles
 remaining pixels and CPUs without MMX. Neither path reads back the
 destination.
 
-Other stretches use nearest-neighbour sampling in 16.16 fixed point.
+Other stretches use [integer sampling](../cleanroom/ati-base.md#software-stretch-sampling)
+with separate rounding for rows, columns, mirrors and keyed copies.
+The HEL reuses the column indices across rows in strips of up to
+256 pixels. Each strip keeps the original destination origin.
 Mirroring, source and destination colour keys and both together work
 at every depth. `DDCKEY_COLORSPACE` and blit overrides use inclusive
 ranges of packed pixel values or palette indices. A range goes to the
 HEL even on chips that accelerate single-key copies. For a hosted
 HAL, DDRAW checks which side supports the key and passes the value
 in the [driver's Blt packet](../cleanroom/ati-base.md#colour-keys-on-offscreen-copies).
-Simple clipped
-copies and fills go to the driver one rectangle at a time. For clipped stretches, mirrors and overlapping
+Simple clipped copies and fills go to the driver one rectangle at a
+time. For clipped stretches, mirrors and overlapping
 self-copies, the HEL walks the region with the original source and
 destination rectangles. Every piece uses the same sampling grid and
 mirror axes. Overlapping pieces share one snapshot of the source.
+
+Currently a Blt or BltFast flag requesting a missing surface key
+is ignored on win98rw. In the [SE comparison](../cleanroom/ati-base.md#stored-keys-after-an-error)
+both calls returned `DDERR_INVALIDPARAMS` and preserved the destination.
 
 ## Against Windows 98
 
@@ -329,8 +336,6 @@ Where the documentation is silent and the reference image has not been
 measured yet, these are our choices (to check against Windows 98 with
 DirectX 8.1 and Wine's tests):
 
-- `Blt`/`BltFast` with a colour key flag on a surface without a key copy
-  without the key.
 - `GetMonitorFrequency` answers 60.
 - A palette without `DDPCAPS_ALLOW256` keeps entry 0 black and 255 white.
 - Leaving exclusive mode restores the desktop mode.
@@ -371,12 +376,14 @@ overlay's state in the surface (`rcOverlaySrc`, `rcOverlayDest` of its
 and `SetOverlayPosition` calls, and `UpdateOverlay` again with the new
 front buffer after an overlay chain flips.
 
-- Formats: the driver's FourCC list (`GetFourCCCodes`); YUY2 and UYVY
-  are 16 bits a pixel and need an even width. A FourCC is refused
-  (`DDERR_INVALIDPIXELFORMAT`) for surfaces that are not overlays.
-- Overlays live in video memory (`DDSCAPS_SYSTEMMEMORY` gives
-  `DDERR_INVALIDCAPS`) and may be flipping chains (the front gets
-  `DDSCAPS_FRONTBUFFER`, as any chain's front does).
+- `GetFourCCCodes` lists supported formats in driver order. YUY2
+  and UYVY need an even width and two bytes per pixel. A hosted
+  [display HAL](../cleanroom/ati-base.md#packed-yuv-overlays) can
+  also place a single offscreen surface in either format.
+- Overlays live in video memory. A system-memory request gives
+  `DDERR_NOOVERLAYHW` on the hosted path and `DDERR_INVALIDCAPS`
+  on the built-in path. Only the built-in path accepts flipping
+  chains. The front gets `DDSCAPS_FRONTBUFFER`.
 - `UpdateOverlay` shows over the visible primary only
   (`DDERR_INVALIDSURFACETYPE` otherwise), within the driver's stretch
   limits (`dwMinOverlayStretch`, `dwMaxOverlayStretch`, 1000 = 1:1;

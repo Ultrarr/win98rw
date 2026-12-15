@@ -671,43 +671,90 @@ static struct color_range color_range(const DDCOLORKEY *k, DWORD mask)
     return r;
 }
 
-/* The first sample is half a step into the original destination.
- * Clipping changes where we start, never the step or the mirror axis. */
+/* Windows 98 SE's HEL uses different rounding for rows, columns,
+ * keyed pixels and mirrors. For each axis sample (i*src + bias)/dst,
+ * where i is relative to the original destination, even after clipping.
+ * See docs/cleanroom/ati-base.md, Software stretch sampling. */
+struct stretch_axis {
+    DWORD src, dst, bias;
+    int reverse, first, repeat;
+};
+
+static struct stretch_axis stretch_axis(DWORD src, DWORD dst, int vertical, int double_width,
+                                        int keyed, DWORD mirror)
+{
+    struct stretch_axis a = { src, dst, 0, 0, 0, 0 };
+    if (mirror) {
+        /* Either mirror selects leading edges on both axes. */
+        a.reverse = (mirror & (vertical ? DDBLTFX_MIRRORUPDOWN : DDBLTFX_MIRRORLEFTRIGHT)) != 0;
+    } else if (src > dst) {
+        if (keyed)
+            a.bias = (src / dst / 2) * dst + dst / 2;
+        else if (vertical && double_width)
+            a.bias = dst / 2;
+        else if (vertical)
+            a.bias = src - dst / 2 - 1;
+        else {
+            a.bias = src - dst / 2;
+            a.first = 1;                /* first column rounds ties down */
+        }
+    } else if (vertical)
+        a.bias = src / 2;
+    else if (keyed)
+        a.bias = (src - 1) / 2;
+    else if (src > 1)
+        a.bias = src / 2 - 1;
+    return a;
+}
+
+static int sample_at(const struct stretch_axis *a, DWORD i)
+{
+    if (a->reverse)
+        i = a->dst - 1 - i;
+    if (a->repeat && i)
+        i--;
+    DWORD bias = a->bias - (a->first && !i);
+    /* A clipper can select a short run in a very large destination. */
+    if (a->dst > 65535 || a->src > 65535)
+        return (int)(((ULONGLONG)i * a->src + bias) / a->dst);
+    return (int)((i * a->src + bias) / a->dst);
+}
+
+/* Reuse the column indices for all rows. Split wide pieces so the
+ * scratch space is bounded and no division is needed in the pixel loop. */
+#define STRETCH_COLUMNS 256
 static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *dr,
-                          const struct bsurf *s, const RECT *sr, DWORD xstep, DWORD ystep,
-                          DWORD fx, const struct color_range *src, const struct color_range *dst, DWORD mask)
+                          const struct bsurf *s, const RECT *sr, const struct stretch_axis *xs,
+                          const struct stretch_axis *ys, const struct color_range *src,
+                          const struct color_range *dst, DWORD mask)
 {
     int dw = piece->right - piece->left, dh = piece->bottom - piece->top;
-    int sw = sr->right - sr->left, sh = sr->bottom - sr->top;
     int b = d->bpp;
-    int mirror_x = (fx & DDBLTFX_MIRRORLEFTRIGHT) != 0, mirror_y = (fx & DDBLTFX_MIRRORUPDOWN) != 0;
-    DWORD start = xstep / 2 + ((DWORD)piece->left - (DWORD)dr->left) * xstep;
-    DWORD fy = ystep / 2 + ((DWORD)piece->top - (DWORD)dr->top) * ystep;
-    for (int y = 0; y < dh; y++, fy += ystep) {
-        int sy = (int)(fy >> 16);
-        if (mirror_y) sy = sh - 1 - sy;
+    int col[STRETCH_COLUMNS];
+    DWORD left = (DWORD)piece->left - (DWORD)dr->left, top = (DWORD)piece->top - (DWORD)dr->top;
+    for (int x = 0; x < dw; x++)
+        col[x] = sample_at(xs, left + x);
+    for (int y = 0; y < dh; y++) {
+        int sy = sample_at(ys, top + y);
         const BYTE *srow = at(s, sr->left, sr->top + sy);
         BYTE *drow = at(d, piece->left, piece->top + y);
-        DWORD fxp = start;
-        if (!src && !dst && !mirror_x && b == 1) {
-            for (int x = 0; x < dw; x++, fxp += xstep)
-                drow[x] = srow[fxp >> 16];
+        if (!src && !dst && b == 1) {
+            for (int x = 0; x < dw; x++)
+                drow[x] = srow[col[x]];
             continue;
         }
-        if (!src && !dst && !mirror_x && b == 2) {
-            for (int x = 0; x < dw; x++, fxp += xstep)
-                ((WORD *)drow)[x] = ((const WORD *)srow)[fxp >> 16];
+        if (!src && !dst && b == 2) {
+            for (int x = 0; x < dw; x++)
+                ((WORD *)drow)[x] = ((const WORD *)srow)[col[x]];
             continue;
         }
-        if (!src && !dst && !mirror_x && b == 4) {
-            for (int x = 0; x < dw; x++, fxp += xstep)
-                ((DWORD *)drow)[x] = ((const DWORD *)srow)[fxp >> 16];
+        if (!src && !dst && b == 4) {
+            for (int x = 0; x < dw; x++)
+                ((DWORD *)drow)[x] = ((const DWORD *)srow)[col[x]];
             continue;
         }
-        for (int x = 0; x < dw; x++, fxp += xstep) {
-            int sx = (int)(fxp >> 16);
-            if (mirror_x) sx = sw - 1 - sx;
-            DWORD v = get_px(srow + sx * b, b);
+        for (int x = 0; x < dw; x++) {
+            DWORD v = get_px(srow + col[x] * b, b);
             if (src && (v & mask) - src->low <= src->span)
                 continue;
             if (dst && (get_px(drow + x * b, b) & mask) - dst->low > dst->span)
@@ -751,11 +798,24 @@ HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s
             double_row(at(d, dr->left, dr->top + 2 * y), d->pitch,
                        at(&src, from.left, from.top + y), sw * d->bpp, d->bpp);
     } else {
-        DWORD xstep = ((DWORD)sw << 16) / dw, ystep = ((DWORD)sh << 16) / dh;
+        int keyed = keys.src || keys.dst;
+        struct stretch_axis xs = stretch_axis(sw, dw, 0, 0, keyed, fx);
+        struct stretch_axis ys = stretch_axis(sh, dh, 1, dw == 2u * sw, keyed, fx);
+        /* The SE HEL repeats the first sample when a plain 16-bit
+         * stretch starts on an odd column. Copies and 2x widths don't. */
+        if (!fx && !keyed && !s->vram && !d->vram && d->bpp == 2 &&
+            dw != (DWORD)sw && dw != 2u * sw && (dr->left & 1))
+            xs.repeat = 1;
         struct color_range sk = color_range(keys.src, mask), dk = color_range(keys.dst, mask);
         do {
-            stretch_piece(d, &piece, dr, &src, &from, xstep, ystep, fx,
-                          keys.src ? &sk : NULL, keys.dst ? &dk : NULL, mask);
+            RECT strip = piece;
+            while (strip.left < piece.right) {
+                strip.right = piece.right - strip.left > STRETCH_COLUMNS ?
+                              strip.left + STRETCH_COLUMNS : piece.right;
+                stretch_piece(d, &strip, dr, &src, &from, &xs, &ys,
+                              keys.src ? &sk : NULL, keys.dst ? &dk : NULL, mask);
+                strip.left = strip.right;
+            }
         } while (clips && clip_next(clips, &piece));
     }
     if (tmp)
