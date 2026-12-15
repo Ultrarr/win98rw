@@ -870,6 +870,15 @@ taskbar with a Start button. The menu and shortcuts come from
   folder, F8 deletes, F10 exits (all keys in
   [../apps/fm/README.md](../apps/fm/README.md));
 - Start → Shut Down returns to DOS;
+- the desktop's menu: a right click on an empty spot of the desktop (or
+  the Menu key, or Shift+F10) shows Refresh and Properties; on a desktop
+  item, Open. Properties opens Control Panel → Display: pick a picture
+  under Wallpaper (the `.BMP` files of `C:\WINDOWS`, or Browse...), then
+  Center, Tile or Stretch, and Background color...; Apply shows it on the
+  desktop at once and keeps it for the next start. Please note how long
+  a stretched 640x480 picture takes to appear on the slowest laptops and
+  whether moving windows over the wallpaper feels slower than over the
+  plain colour;
 - colour depth: Control Panel → Display, pick 640x480 (or the screen's
   size) with 16 bits, then 32 (or 24) bits, Apply. The screen changes at
   once, the taskbar and windows are repainted in true colour, FM and the

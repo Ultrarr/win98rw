@@ -444,10 +444,16 @@ Done:
   `Start Menu\Programs` folder (installers' shortcuts and their folders,
   read each time the menu opens, #232). No C runtime, no CPU use when
   idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98. The
-  taskbar goes behind a full-screen window (#214).
+  taskbar goes behind a full-screen window (#214). The desktop's
+  wallpaper (centred, tiled or stretched, from
+  `HKCU\Control Panel\Desktop` and `SPI_SETDESKWALLPAPER`) and
+  background colour, kept as a bitmap in the screen's format so a repaint
+  is a few blits; the desktop's shortcut menu (Open on an item; Refresh
+  and Properties, which opens Control Panel → Display).
 - `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
   windows ([../apps/fm/README.md](../apps/fm/README.md)).
-- `CONTROL.EXE` (#22, #25, #95): Display, Sound, Mouse, Game controllers,
+- `CONTROL.EXE` (#22, #25, #95): Display (with the wallpaper, its layout
+  and the background colour), Sound, Mouse, Game controllers,
   Language, Drivers, win98rw Settings (#167, [SETTINGS.md](SETTINGS.md))
   and Device Manager pages; settings in the registry.
 - The Device Manager (#182, #183): every device of `HKLM\Enum` in a tree

@@ -3,6 +3,9 @@
  * Windows 98 keeps them, so programs and drivers find them there:
  *   display  HKLM\Config\0001\Display\Settings  Resolution="800,600",
  *            BitsPerPixel="16"
+ *   desktop  HKCU\Control Panel\Desktop  Wallpaper (a .BMP, "(None)"),
+ *            TileWallpaper "1", WallpaperStyle "2" (stretched);
+ *            HKCU\Control Panel\Colors  Background="0 128 128"
  *   mouse    HKCU\Control Panel\Mouse  MouseSpeed, DoubleClickSpeed,
  *            SwapMouseButtons (strings)
  *   sound    HKCU\Software\Microsoft\Multimedia\Sound Mapper  Playback
@@ -23,6 +26,12 @@
 #define CONTROL_SETTINGS_H
 
 struct cpl_display { int w, h, bpp; };
+struct cpl_desktop {
+    char wallpaper[260];        /* "" for none */
+    int style;                  /* CPL_WP_CENTER, CPL_WP_TILE, CPL_WP_STRETCH */
+    unsigned long color;        /* the background colour, 0x00BBGGRR (a COLORREF) */
+};
+enum { CPL_WP_CENTER, CPL_WP_TILE, CPL_WP_STRETCH };
 struct cpl_mouse { int speed, dblclick, swap; };   /* speed 0..2 as in Win98 */
 struct cpl_lang {
     int langid;                 /* interface language: 0x409 English, 0x419 Russian */
@@ -46,6 +55,10 @@ int cpl_save(const char *windir);
 
 void cpl_get_display(struct cpl_display *d);
 void cpl_set_display(const struct cpl_display *d);
+/* The wallpaper and the background colour (teal, Windows 98's, when the
+ * registry has none) */
+void cpl_get_desktop(struct cpl_desktop *d);
+void cpl_set_desktop(const struct cpl_desktop *d);
 void cpl_get_mouse(struct cpl_mouse *m);
 void cpl_set_mouse(const struct cpl_mouse *m);
 /* Preferred playback device (a DeviceDesc), "" when not chosen */

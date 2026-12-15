@@ -10,6 +10,8 @@
 
 #define DISPLAY_KEY "HKLM\\Config\\0001\\Display\\Settings"
 #define MOUSE_KEY "HKCU\\Control Panel\\Mouse"
+#define DESKTOP_KEY "HKCU\\Control Panel\\Desktop"
+#define COLORS_KEY "HKCU\\Control Panel\\Colors"
 #define SOUND_KEY "HKCU\\Software\\Microsoft\\Multimedia\\Sound Mapper"
 #define CLASS_KEY "HKLM\\System\\CurrentControlSet\\Services\\Class"
 #define INTL_KEY "HKCU\\Control Panel\\International"
@@ -59,6 +61,33 @@ void cpl_set_display(const struct cpl_display *d)
     snprintf(b, sizeof b, "%d,%d", d->w, d->h);
     reg_set_str(k, "Resolution", b);
     set_int(k, "BitsPerPixel", d->bpp);
+}
+
+void cpl_get_desktop(struct cpl_desktop *d)
+{
+    struct rkey *k = reg_open_path(DESKTOP_KEY, 0);
+    const char *w = reg_str(k, "Wallpaper");
+    snprintf(d->wallpaper, sizeof d->wallpaper, "%s", w && cfg_stricmp(w, "(None)") ? w : "");
+    d->style = str_int(k, "TileWallpaper", 0) == 1 ? CPL_WP_TILE
+             : str_int(k, "WallpaperStyle", 0) == 2 ? CPL_WP_STRETCH : CPL_WP_CENTER;
+    int r = 0, g = 128, b = 128;
+    const char *c = reg_str(reg_open_path(COLORS_KEY, 0), "Background");
+    int cr, cg, cb;
+    if (c && sscanf(c, "%d %d %d", &cr, &cg, &cb) == 3 && cr >= 0 && cr < 256 && cg >= 0 && cg < 256 && cb >= 0 && cb < 256) {
+        r = cr; g = cg; b = cb;
+    }
+    d->color = (unsigned long)r | (unsigned long)g << 8 | (unsigned long)b << 16;
+}
+
+void cpl_set_desktop(const struct cpl_desktop *d)
+{
+    struct rkey *k = reg_open_path(DESKTOP_KEY, 1);
+    reg_set_str(k, "Wallpaper", d->wallpaper[0] ? d->wallpaper : "(None)");
+    set_int(k, "TileWallpaper", d->style == CPL_WP_TILE);
+    set_int(k, "WallpaperStyle", d->style == CPL_WP_STRETCH ? 2 : 0);
+    char b[32];
+    snprintf(b, sizeof b, "%lu %lu %lu", d->color & 0xff, d->color >> 8 & 0xff, d->color >> 16 & 0xff);
+    reg_set_str(reg_open_path(COLORS_KEY, 1), "Background", b);
 }
 
 void cpl_get_mouse(struct cpl_mouse *m)
