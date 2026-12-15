@@ -614,8 +614,12 @@ Next display work on emulators, in order:
    match SE for missing keys, ranges, combinations and the distinct
    Blt and BltFast destination comparisons on PCI. The four HEL
    key fields now report single source keys with a hosted HAL.
-   Next isolate [32-bit key comparisons](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
-   across successive calls before changing the RGB mask.
+   [GDI changes between 8 and 16 bpp](cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded)
+   now refresh DirectDraw's mode, caps and local heap on PCI and AGP.
+   Next isolate how the desktop depth and earlier mirrors affect
+   [32-bit source keys](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
+   on system surfaces before changing the RGB mask. Check the 32 bpp
+   hosted desktop separately. BASE on SE accepts it on PCI.
    Compare the remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
    against operations on the reference driver.
    Check overlay colour keys and mode changes before adding chains.

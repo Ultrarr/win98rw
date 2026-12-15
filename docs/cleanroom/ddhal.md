@@ -93,10 +93,14 @@ needs the callbacks first; our choice where the DDK is silent):
    surface callbacks. Leave it to the driver thereafter. See the
    [comparison on Windows 98 SE](win16-display.md#directdraw-driver-context).
 
-The sequence is repeated after every mode change (the driver then calls
-`DDHAL_SetInfo` with `reset` = TRUE) and in every process that uses the
-HAL (our choice: the DLL's addresses are per process, so each DDRAW.DLL
-instance loads its own copy and asks again).
+Each process loads its own DLL and registers callbacks once. After GDI
+switches the hosted desktop with ReEnable, win98rw repeats step 5 for
+the new mode. With no initialized objects this waits until the next
+open that needs the driver. Require a new SetInfo during that escape
+regardless of the reset flag. Check the primary address, dimensions
+and pitch before accepting the new callbacks, caps and heap. A stale
+reply leaves the HEL active. See the [Rage Pro measurements](ati-base.md#desktop-changes-with-directdraw-loaded).
+DirectDraw's temporary VBE modes use a separate path.
 
 ## 3. The 16-bit DirectDraw functions
 

@@ -529,6 +529,12 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
     memset(screen.bits, 0, (unsigned)(screen.pitch * screen.h));
     clip_screen_dcs();
     display_owner(1);
+    /* USER32 will send WM_DISPLAYCHANGE after we return. A window
+     * can query DirectDraw or create a primary from that message. */
+    HMODULE dd = GetModuleHandleA("DDRAW.DLL");
+    void (WINAPI *changed)(void) = dd ? (void *)GetProcAddress(dd, "W98RW_DDDesktopChanged") : NULL;
+    if (changed)
+        changed();
     return 0;
 }
 

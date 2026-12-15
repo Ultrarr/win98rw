@@ -500,9 +500,25 @@ In the 8, 16, 32 bpp sequence both systems compared all bits at
 versus 00FFFFFFh on win98rw. Starting another SE process with only
 32 bpp surfaces gave 00FFFFFFh for the first four copies and
 00070006h for the mirrors. The first override copy used 00FFFFFFh
-again. The transition is unresolved. Keep the format's RGB mask
-on win98rw. The sampling rules above make no change to colour
-comparison.
+again.
+
+Keep DDRAW.DLL loaded and change the desktop depth on Rage Pro PCI
+with BASE. Request 8, 16, 32, 24, 16 and 8 bpp at 640×480 in order.
+Skip rejected modes. Open DirectDraw2 anew for each sequence of 16
+source-keyed Blts. Always use 32 bpp system memory surfaces, 40×4
+and 80×8, with the same bit test as above. Use a horizontal mirror
+on the third call only, then repeat with a mirror on the first call
+only. Try keys 0 and 123456h in each case. For the last sequence
+alternate widths 40 and 80 with key 0 and no mirrors.
+
+On SE all 80 copies gave 00FFFFFFh at 32 bpp and 0000FFFFh on
+both visits to 16 bpp. At 8 bpp a mirror on the third call gave
+00070006h after two 00FFFFFFh results. The next plain copy went
+back to 00FFFFFFh for key 0 but kept 00070006h for 123456h.
+Starting with a mirror gave 00070006h throughout. Alternating
+widths without mirrors gave 00FFFFFFh throughout. Call history
+matters even at a fixed desktop depth. Keep the format's RGB mask
+on win98rw until the transitions are understood.
 
 ### Stored keys after an error
 
@@ -697,6 +713,46 @@ BASE advertises SRCINVERT in bit 6 of dwRops[3]. Passing the requested
 ROP to the HAL reproduced the SE pixels. All 24 status and byte samples
 now match. These override results do not specify how to store ranges
 with [SetColorKey](#colour-keys-on-offscreen-copies).
+
+### Desktop changes with DirectDraw loaded
+
+Use the full BASE driver with eBMMode=01 on Rage Pro PCI and AGP
+in 86Box build 11669. Run the same executable on Windows 98 SE
+with DirectX 8.1 and on win98rw with DDHAL enabled. Keep DDRAW.DLL
+loaded throughout. Request 640×480 at 8 → 16 → 8 bpp three times
+through ChangeDisplaySettings. First release all objects between
+changes. Then keep a normal DirectDraw2 object and compare with a
+second object opened after each switch. Finally also hold the primary
+and two 65×32 offscreen surfaces, one in video memory and one in
+system memory.
+
+Check BITSPIXEL on a new screen DC against GetDisplayMode, GetCaps,
+GetAvailableVidMem and the created surfaces. Pitches and local heap
+sizes are in bytes. The heap columns give total and free before
+creating surfaces in the new mode.
+
+| Desktop | Primary pitch | Video pitch | System pitch | Driver caps | PCI heap | AGP heap |
+|---|---:|---:|---:|---|---:|---:|
+| 8 bpp indexed | 640 | 128 | 72 | 944AFCC1h | 3,862,528 | 8,056,832 |
+| 16 bpp RGB565 | 1,280 | 192 | 136 | 944AFFC1h | 3,555,328 | 7,749,632 |
+
+On SE the old primary and video surface both return DDERR_SURFACELOST
+from IsLost and DDERR_WRONGMODE from Restore at the other depth.
+The system surface returns DD_OK for both. On win98rw at #366 the
+screen DC reported 16 bpp while DirectDraw still reported 8 bpp,
+kept the old heap and considered the video surfaces valid. After
+[refreshing the desktop](../directx/ddraw.md) all 68 result rows
+match SE on each bus.
+
+In a second PCI run, keep the original three surfaces across repeated
+switches. Neither CDS_TEST nor selecting the current mode loses them.
+After each switch create two more video surfaces, fill them, copy with
+BltFast and read pixel (64,31) with Lock. At 16 bpp 7264h replaces
+1234h. At 8 bpp 23h replaces 30h. The original system surface retains
+35h. On the first return to 8 bpp restore the primary and old video
+surface and fill the latter with 7Bh. On the second return release
+them without restoring them. In both cases both new surfaces still
+read 23h. All 69 result rows match SE.
 
 ### Offscreen surfaces at 16 bpp
 

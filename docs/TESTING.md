@@ -1704,6 +1704,15 @@ the display HAL's FourCC list and overlay callbacks. Look for
 `driver FourCC overlays: PASS`. To compare displayed pixels, use the
 [colour bars on Rage Pro PCI](cleanroom/ati-base.md#packed-yuv-overlays)
 with 86Box screenshots on both systems.
+
+Look for `GDI desktop change: PASS` in both HALTEST runs. W16DISP
+rejects the request for 16 bpp. W16RECT changes to RGB555 while its
+test HAL still reports the 8 bpp heap. The window procedure must
+already see the new depth in DirectDraw during `WM_DISPLAYCHANGE`.
+Check that the stale HAL stays inactive, the old video surfaces are
+lost, the system surface keeps its pixels and the heap returns at
+8 bpp. Repeat the switch between opens with DDRAW.DLL still loaded.
+Compare with [Rage Pro on Windows 98 SE](cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
 The available byte counts come from GetCaps. No driver call count
 is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.
 
