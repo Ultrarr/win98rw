@@ -1870,6 +1870,69 @@ from raw bits. A reflection uses raster sampling even at equal
 magnitudes. All 6,144 destination hashes now match per driver,
 up from 72 at #403.
 
+### Scaling between 16-bit and true-colour DIBs
+
+Use the [RGB555 and RGB565 sweep](#converting-rgb555-and-rgb565)
+on both Rage Pro PCI installations at 640×480×8. Select one
+16-bit DIB and one 24-bit or 32-bit BI_RGB DIB. Test each direction.
+Check the destination in memory, including the fourth byte at
+32 bpp. This avoids rounding through GetPixel.
+
+Windows 98 SE uses the raster sampler for stretches between depths.
+Widening a colour channel fills the new positions with the original
+low bit. Narrowing keeps the high bits. For a copy without scaling
+between RGB555 and 32-bit RGB, bit 15 of the 16-bit word corresponds
+to bit 24 of the 32-bit pixel. The same rule applies to the one-pixel
+edge copies. A raster stretch into RGB555 clears the spare bit on
+the converted source before the raster operation.
+
+For a raster stretch from 16 to 32 bpp, the high byte follows the
+previous converted sample in logical destination order. It starts
+at zero. In odd columns take the previous red byte. In even columns
+take the previous green byte, including at the start of a new row.
+Count columns from the left edge of the full destination. The
+preceding colour comes from before clipping and before applying
+the raster operation. Start each clipped span by sampling its
+logical predecessor once. With the first pattern below, a separate
+RGB555 expansion from 8×8 to 12×12 began with 002F3020h,
+2F2F3020h, 30E00FBFh and E0DF1F10h.
+
+Run the following checks with both StretchBlt and StretchDIBits,
+all four stretch modes, SRCCOPY and SRCINVERT and all signs.
+Use the [mirror hash](#mirrored-stretchblt-at-16-bpp) over full
+pixel values. In the first two sweeps n = 32y + x. Take the low
+bits of the pattern appropriate to each format.
+
+1. Use 32×32 images with D35571A3h XOR (n × 315B1C2Dh). Use
+   24 bpp in the top-down run, 32 bpp in the bottom-up run with
+   a hole. Use the first six mirror sizes and start at (5,4).
+2. Reverse the source storage order and swap the true-colour
+   depths. Use 33 columns with a pattern of 0F2CB913h XOR
+   (n × 813CC73Bh) in the first 32. Start at (4,4). Check the
+   last destination column and the row padding against 5Ch.
+3. Test odd destination widths at 32 bpp with the first pattern.
+   Use 8×8 to 7×11 and 13×13, 12×12 to 5×5, 12×8 to 9×13,
+   7×8 to 1×7 and 11×13 to 9×7. Start at (1,1) and intersect
+   with (2,3) to (21,21) on top-down images. Use (5,4) with
+   the hole on bottom-up images.
+4. Repeat the third sweep from (3,2). On top-down images start
+   the clip at the right edge of the original destination. On
+   bottom-up images start it at the bottom edge instead.
+
+When the entire rectangle falls outside the clip bounds,
+StretchDIBits can reject it before correcting a negative width
+or height. StretchBlt tests the adjusted rectangle. The difference
+shows up when only the extra column or row would be visible.
+The fourth sweep distinguishes the two orders on 1,518 of 6,144
+calls per driver. These checks use complete, independent sources.
+
+The first two sweeps each give 6,144 hashes per direction. The
+last two each give 6,144 for 16 to 32 bpp. Both SE drivers agree
+on all 36,864 hashes. A separate check of 6,144 individual pixels
+uses the first pattern and COLORONCOLOR. Use 32 bpp output, both
+row orders without a hole and positive sizes. Read the 8×8 area
+at (5,4) after each call, including any unchanged background.
+
 ### Ellipse and rounded rectangle outlines
 
 On Rage Pro PCI with both ATI packages, select a top-down RGB565
