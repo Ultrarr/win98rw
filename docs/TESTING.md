@@ -1925,6 +1925,14 @@ on both ATI packages. Repeat the switch between opens with DDRAW.DLL
 still loaded.
 Compare with [Rage Pro on Windows 98 SE](cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
 
+On W16RECT look for `DirectDraw desktop return: PASS`. Start at
+640×480×8, switch temporarily to 16 bpp through GDI and restore before
+changing modes. The temporary mode must stay. Switch to 800×600×16
+through DirectDraw and leave exclusive mode through version 1.
+The window must still see the game mode. Explicit restore must bring
+back the 8 bpp driver heap and report 8 bpp during WM_DISPLAYCHANGE.
+Also check automatic restore through version 2 and on final release.
+
 The same test toggles each source bit on 33-pixel XRGB8888 rows.
 Check the [effective key masks](cleanroom/ati-base.md#reproducing-the-comparison)
 on the 8 bpp desktop and on W16RECT's RGB555 desktop. A mirror and

@@ -69,6 +69,19 @@ flag around its own `SetDisplayMode` and leaves full screen on a
 releasing DirectDraw, the screen comes back from `DLL_PROCESS_DETACH` with
 every `WM_DISPLAYCHANGE` posted (its window procedures may be gone).
 
+After a successful mode switch, `RestoreDisplayMode` and final release
+return to the saved desktop. USER32 keeps the effective desktop across
+temporary settings and accepts a new target with
+`CDS_UPDATEREGISTRY | CDS_NORESET`. A test or a DirectDraw request for
+the current mode leaves that choice alone. GDI and DirectDraw publish
+the restored mode before notifying windows.
+
+The two `SetCooperativeLevel` calls determine whether leaving exclusive
+mode also restores the desktop. If either call uses the original
+`IDirectDraw` interface, the game mode remains until explicit restore
+or final release. With interfaces 2 and later the desktop comes back
+at `DDSCL_NORMAL`. See the [Windows 98 SE comparison](../cleanroom/ati-base.md#return-to-the-saved-desktop).
+
 When GDI changes the desktop through `ChangeDisplaySettings`, it
 notifies a loaded DDRAW.DLL before USER32 sends `WM_DISPLAYCHANGE`.
 DirectDraw retires the old video allocations and refreshes the mode
@@ -434,7 +447,6 @@ DirectX 8.1 and Wine's tests):
 
 - `GetMonitorFrequency` answers 60.
 - A palette without `DDPCAPS_ALLOW256` keeps entry 0 black and 255 white.
-- Leaving exclusive mode restores the desktop mode.
 - System memory pitches are multiples of 4 bytes.
 
 ## Direct3D

@@ -2616,6 +2616,55 @@ static void t_source_mask(IDirectDraw *dd, DWORD desktop)
     IDirectDrawSurface_Release(s);
 }
 
+/* A temporary GDI mode, a game mode and the original desktop must be
+ * distinguishable. W16RECT has a usable HAL only on the last of these. */
+static void t_desktop_return(DWORD available)
+{
+    DEVMODEA dm = { 0 };
+    dm.dmSize = sizeof dm;
+    dm.dmFields = DM_BITSPERPEL;
+    dm.dmBitsPerPel = 16;
+    CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL, "temporary desktop");
+    IDirectDraw *dd = NULL;
+    HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+    DWORD exclusive = DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN;
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, exclusive), DD_OK);
+    HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
+    DDSURFACEDESC mode = { 0 };
+    mode.dwSize = sizeof mode;
+    HR(IDirectDraw_GetDisplayMode(dd, &mode), DD_OK);
+    CHECK(mode.ddpfPixelFormat.dwRGBBitCount == 16, "restore without mode change");
+    HR(IDirectDraw_SetDisplayMode(dd, 800, 600, 16), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    HR(IDirectDraw_GetDisplayMode(dd, &mode), DD_OK);
+    CHECK(mode.dwWidth == 800 && mode.dwHeight == 600, "v1 NORMAL restored the desktop early");
+    watch_display = dd;
+    notified_depth = 0;
+    HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
+    watch_display = NULL;
+    HR(IDirectDraw_GetDisplayMode(dd, &mode), DD_OK);
+    CHECK(notified_depth == 8 && mode.ddpfPixelFormat.dwRGBBitCount == 8 &&
+          mode.dwWidth == 640 && mode.dwHeight == 480 && hal_free(dd) == available,
+          "desktop, notification or HAL heap after explicit restore");
+
+    IDirectDraw2 *dd2 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2), DD_OK);
+    HR(IDirectDraw2_SetCooperativeLevel(dd2, win, exclusive), DD_OK);
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
+    HR(IDirectDraw2_SetCooperativeLevel(dd2, win, DDSCL_NORMAL), DD_OK);
+    HR(IDirectDraw_GetDisplayMode(dd, &mode), DD_OK);
+    CHECK(mode.ddpfPixelFormat.dwRGBBitCount == 8, "v2 NORMAL did not restore the desktop");
+    IDirectDraw2_Release(dd2);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, exclusive), DD_OK);
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    CHECK(IDirectDraw_Release(dd) == 0, "desktop return reference");
+    HDC dc = GetDC(NULL);
+    CHECK(GetDeviceCaps(dc, BITSPIXEL) == 8, "final release did not restore the desktop");
+    ReleaseDC(NULL, dc);
+    note("DirectDraw desktop return: PASS");
+}
+
 /* ChangeDisplaySettings while DirectDraw is open, then between two
  * opens in the same process. W16RECT supports RGB555 and XRGB8888 but its
  * test HAL still describes an 8-bit heap. W16DISP refuses the mode. */
@@ -2741,6 +2790,7 @@ static void t_gdi_change(void)
         CHECK(IDirectDraw_Release(dd) == 0, "reopened HEL reference");
         dm.dmBitsPerPel = 8;
         CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL, "8 bpp between opens");
+        t_desktop_return(available);
     }
     note("GDI desktop change: PASS");
 }

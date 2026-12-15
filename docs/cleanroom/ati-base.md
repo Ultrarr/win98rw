@@ -2280,12 +2280,43 @@ its own copy throughout. Both PCI drivers now match SE on all 125
 records of the seven cases after initial setup. The BASE lifetime
 test also matches SE on AGP through release.
 
-Keep RestoreDisplayMode separate. In a BASE PCI run SE started at
-8 bpp, switched to 16 via ChangeDisplaySettings with flags zero,
-then to 8 via DirectDraw. RestoreDisplayMode succeeded but the
-screen stayed at 8 bpp. Restoring the 16-bit primary returned
-8876024Bh. The win98rw run booted at 16 bpp. Compare like starting
-conditions before changing this behavior.
+### Return to the saved desktop
+
+In the initial BASE PCI gamma test SE started at 8 bpp and changed
+temporarily to 16 bpp. After a switch to 8 bpp in DirectDraw,
+RestoreDisplayMode succeeded and the screen stayed at 8 bpp. Restoring
+the 16-bit primary returned 8876024Bh. The win98rw test had booted
+at 16 bpp. Use the same starting conditions for the following checks.
+
+Boot Rage Pro PCI at 640×480×8. On disposable disks only, save a depth
+with ChangeDisplaySettings and CDS_UPDATEREGISTRY. Select a temporary
+depth with flags zero. Create DirectDraw, enter exclusive full screen
+and change to 800×600 at the temporary depth. Sample the screen DC,
+ENUM_CURRENT_SETTINGS, ENUM_REGISTRY_SETTINGS and GetDisplayMode.
+Repeat with 8 and 16 bpp in both orders and with no temporary change.
+On SE both BASE and ATIR3 return to 640×480 at the saved depth on
+explicit restore and on final release. Check again after unloading
+DDRAW.DLL and waiting 400 ms. On BASE a request for the current mode
+or no SetDisplayMode leaves the temporary desktop in place.
+
+On BASE, also save a new depth during play with CDS_UPDATEREGISTRY
+and CDS_NORESET. The game remains at 800×600. RestoreDisplayMode
+returns to 640×480 with the newly saved depth in both directions.
+
+Use QueryInterface on the same object to vary the two cooperative
+level calls. The following widths are measured on SE immediately
+after DDSCL_NORMAL, before releasing either interface.
+
+| Exclusive interface | Normal 1 | Normal 2 | Normal 4 | Normal 7 |
+| --- | --- | --- | --- | --- |
+| 1 | 800 | 800 | 800 | 800 |
+| 2 | 800 | 640 | 640 | 640 |
+| 4 | 800 | 640 | 640 | 640 |
+| 7 | 800 | 640 | 640 | 640 |
+
+Switching the SetDisplayMode call between versions 1 and 2 left the
+first two rows' results for Normal 1 and 2 unchanged. The saved
+desktop returned at final release in every case.
 
 ### HEL palette formats
 
