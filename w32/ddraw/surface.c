@@ -2303,10 +2303,12 @@ void surf_lose_primary(struct ddraw *dd)
 }
 
 /* QueryInterface succeeds even where the methods fail. A mode without
- * driver support takes precedence over a lost primary on Windows 98. */
+ * driver support takes precedence over a lost primary on Windows 98.
+ * The built-in desktop applies a ramp only through the 8-bit palette;
+ * at higher depths it fails like a driver without gamma support. */
 static HRESULT gamma_status(struct surface *s)
 {
-    if (!s->is_primary || (driver_desktop && !dd_screen_gamma(FALSE, NULL)))
+    if (!s->is_primary || (driver_desktop ? !dd_screen_gamma(FALSE, NULL) : disp.bpp > 8))
         return DDERR_INVALIDPARAMS;
     return surf_is_lost(s) ? DDERR_SURFACELOST : DD_OK;
 }

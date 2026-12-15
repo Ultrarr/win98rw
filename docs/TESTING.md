@@ -1330,6 +1330,32 @@ curve while the game is inactive and checks which curve returns
 when the game gives up exclusive access. Releasing the gamma interface
 and releasing the primary are separate checks.
 
+HALTEST /G first opens a normal and an emulation-only object and
+expects DDCAPS2_PRIMARYGAMMA on both device results, never on the HEL
+results, and working primary gamma on both. The other runs check the
+same objects without the flag: HALTEST on the 8-bit W16DISP and
+W16RECT desktops (both methods fail), DXTEST on the built-in 8-bit
+desktop (the palette applies the ramp) and DXTEST /W at 16 bpp (both
+methods fail, as does GDI). See [primary gamma without a driver
+ramp](directx/ddraw.md#gamma-control).
+
+#### Comparing primary gamma with Windows 98
+
+Build `build/GAMPROBE.EXE` with `make images`. It logs both GetCaps
+dwCaps2 values and the IDirectDrawGammaControl results on a primary
+and a 64×32 offscreen surface for normal, emulation-only and
+hardware-only creation, in normal and exclusive mode. `/8` or `/16`
+first switches the desktop to 640×480 at that depth. Without switches
+it runs both depths in turn, so on Windows 98 put it in the StartUp
+folder and read `C:\GAMPROBE.LOG` (appended) afterwards. The lines also go
+to port E9h, the QEMU debug console. On win98rw use `W32RUN GAMPROBE
+/T /16` and so on, with W98RW_DISPLAY and W98RW_DDHAL as needed.
+
+For the Windows 98 SE control in QEMU we installed the QuickInstall
+image named in the [bench method](BENCH.md) on a 2 GB disk and booted it
+with `-vga cirrus`, using the inbox Cirrus Logic 5446 PCI driver. Run
+it under the Rage Pro profiles in 86Box for a driver with a ramp.
+
 W16HIGH uses RGB565 to match the 16-bit VBE mode on QEMU when
 DirectDraw returns from 8 bpp. W16RECT still exercises RGB555.
 HALTEST sets distinct ramps on the primary and through GDI, switches

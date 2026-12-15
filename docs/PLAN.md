@@ -769,8 +769,11 @@ Next display work on emulators, in order:
    The [gamma comparison](cleanroom/ati-base.md#gamma-on-primary-and-offscreen-surfaces)
    covers both drivers, both depths and both cooperative levels on
    PCI. DirectDraw reports DDCAPS2_PRIMARYGAMMA from the active
-   [driver mode](cleanroom/win16-display.md#gdi-gamma-ramps) and
-   applies changes during exclusive access. Normal, exclusive and
+   [driver mode](cleanroom/win16-display.md#gdi-gamma-ramps), also
+   without the HAL and on an emulation-only object as SE does, and
+   applies changes during exclusive access. Without a driver ramp
+   [both methods fail](directx/ddraw.md#gamma-control) as on SE,
+   except through the palette of the built-in 8-bit desktop. Normal, exclusive and
    focus changes match SE. After an explicit 16 → 8 → 16 change
    the [screen and primary ramps](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
    also match SE on both PCI drivers and BASE on AGP.

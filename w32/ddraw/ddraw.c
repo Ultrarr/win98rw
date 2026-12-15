@@ -598,6 +598,8 @@ static void disabled_caps(DDCAPS_DX7 *c, int hardware)
     if (hardware) {
         c->dwCaps = DDCAPS_NOHARDWARE;
         c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED | DDCAPS2_CERTIFIED;
+        if (dd_primary_gamma())
+            c->dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
     }
     c->ddsOldCaps.dwCaps = c->ddsCaps.dwCaps = hel_vga_caps();
 }
@@ -624,11 +626,9 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
             fill_caps(&c, &ddrv->caps);
             /* SE adds this to every device, the disabled one included */
             c.dwCaps2 |= DDCAPS2_CANRENDERWINDOWED;
-            if (driver_desktop) {
-                c.dwCaps2 &= ~DDCAPS2_PRIMARYGAMMA;
-                if (dd_screen_gamma(FALSE, NULL))
-                    c.dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
-            }
+            c.dwCaps2 &= ~DDCAPS2_PRIMARYGAMMA;
+            if (dd_primary_gamma())
+                c.dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
             if (soft_hal()) {
                 c.dwCaps |= DDCAPS_3D;
                 c.ddsCaps.dwCaps |= DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_MIPMAP;
