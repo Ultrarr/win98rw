@@ -209,6 +209,8 @@ struct surface {
     int client_mem;                 /* SetSurfaceDesc gave the memory */
     int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
     int native_mem;                 /* a hosted HAL placed this surface */
+    int hal_flip;                   /* the display HAL switches the primary pages */
+    DWORD primary_mem;              /* requested location, before caps_mem reports the actual one */
     int vram_caps;                  /* a video memory texture the software HAL keeps in system memory */
     DWORD vram_off;
     int is_primary;                 /* the visible page (front of the primary chain) */
@@ -262,8 +264,8 @@ extern struct ddraw *all_dd;
 /* A hosted HAL can call the DDRAW heap exports during CreateSurface
  * and DestroySurface. The DirectDraw lock serializes these calls. */
 extern struct surface *native_client;
-HRESULT native_overlay_chain(struct surface *root);
-HRESULT native_overlay_flip(struct surface *front, struct surface *target, DWORD flags);
+HRESULT native_chain(struct surface *root);
+HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags);
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
 void native_release(struct surface *s);
 void native_leave_mode(void);
@@ -322,6 +324,7 @@ struct surface *surf_primary(void);                 /* the visible primary, if a
 void gamma_suspend(struct ddraw *dd);
 void gamma_resume(struct ddraw *dd);
 void surf_lose_primary(struct ddraw *dd);
+HRESULT surf_gdi_page(struct surface *p);
 extern const void *surf_vt[SF_NIF];
 
 /* overlay.c */

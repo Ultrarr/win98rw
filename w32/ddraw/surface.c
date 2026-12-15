@@ -321,38 +321,63 @@ static void attach(struct surface *to, struct surface *s, int expl)
 }
 
 static void surf_destroy(struct surface *s);
+static HRESULT place_native_chain(struct surface *root);
 
-/* the back buffers of the primary: all in video memory after the visible
- * page when the card can pan (Flip moves the display start), otherwise all
- * in system memory (Flip copies) */
+/* Never mix video and system backs. The display HAL may either place
+ * all the pages itself or just return a pitch for the runtime heap. */
 static HRESULT place_backs(struct surface *root)
 {
-    int page = (disp.flags & W98RW_DISP_PAN) && !(root->desc.ddsCaps.dwCaps & DDSCAPS_SYSTEMMEMORY);
+    int hosted = native_active();
+    int video = (root->desc.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) != 0;
+    root->hal_flip = 0;
+    if (hosted && video) {
+        HRESULT hr = place_native_chain(root);
+        root->hal_flip = SUCCEEDED(hr);
+        if (hr == DD_OK)
+            return DD_OK;
+        root->gbl.fpVidMem = (FLATPTR)disp.fb;
+        root->gbl.lPitch = disp.pitch;
+        for (struct surface *b = root->chain; b != root; b = b->chain)
+            b->gbl.lPitch = disp.pitch;
+    }
+    int page = root->hal_flip || (video && (disp.flags & W98RW_DISP_PAN));
     for (struct surface *b = root->chain; page && b != root; b = b->chain)
         if (FAILED(mem_place(b, 1, 0)))
             page = 0;
-    if (!page)
+    if (!page) {
+        root->hal_flip = 0;
+        if (hosted) {
+            if (root->primary_mem == DDSCAPS_VIDEOMEMORY || dd_creation == DDCREATE_HARDWAREONLY)
+                return DDERR_OUTOFVIDEOMEMORY;
+            root->desc.ddsCaps.dwCaps |= DDSCAPS_SYSTEMMEMORY;
+            caps_mem(root);
+        }
         for (struct surface *b = root->chain; b != root; b = b->chain) {
             mem_release(b);
             HRESULT hr = mem_place(b, 0, 0);
             if (FAILED(hr))
                 return hr;
         }
+    }
+    root->in_vram = root->hal_flip;
     for (struct surface *b = root->chain; b != root; b = b->chain)
         caps_mem(b);
     return DD_OK;
 }
 
-static HRESULT place_overlay_chain(struct surface *root)
+static HRESULT place_native_chain(struct surface *root)
 {
-    HRESULT hr = native_overlay_chain(root);
-    if (FAILED(hr))
+    HRESULT hr = native_chain(root);
+    if (hr != DD_OK)
         return hr;
     struct surface *s = root;
     do {
         s->native_mem = 1;
         s->desc.lPitch = s->gbl.lPitch;
-        bind_video(s, (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb);
+        if (s->is_primary)
+            s->in_vram = 1;
+        else
+            bind_video(s, (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb);
         s->gen = mode_gen;
         s->lost = 0;
         caps_mem(s);
@@ -576,6 +601,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     HRESULT hr;
     if (primary) {
         root->is_primary = 1;
+        root->primary_mem = caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY);
         root->desc.ddsCaps.dwCaps |= DDSCAPS_VISIBLE;
         if (disp_owned && dd_gbl.dwModeIndex < (DWORD)hel_nmodes() &&
             (hel_mode((int)dd_gbl.dwModeIndex)->wFlags & DDMODEINFO_MODEX))
@@ -665,7 +691,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         prev->chain = root;
         attach(prev, root, 0);
         if ((primary && FAILED(hr = place_backs(root))) ||
-            (overlay_chain && FAILED(hr = place_overlay_chain(root)))) {
+            (overlay_chain && FAILED(hr = place_native_chain(root)))) {
             surf_destroy(root);
             return hr;
         }
@@ -771,6 +797,8 @@ static void unlink_surf(struct surface *s)
 /* the root and everything created with it */
 static void surf_destroy(struct surface *s)
 {
+    if (s->hal_flip)
+        surf_gdi_page(s);
     if (s->dd) {
         DDHAL_DESTROYSURFACEDATA d = { &dd_gbl, &s->lcl, DD_OK, NULL };
         ddrv->surf.DestroySurface(&d);
@@ -798,6 +826,7 @@ static void surf_destroy(struct surface *s)
 void surf_kill(struct surface *s)
 {
     surf_free_parts(s);
+    s->hal_flip = 0;
     s->dd = NULL;
     s->root = NULL;
     s->chain = NULL;
@@ -1441,6 +1470,20 @@ static int ring_of(struct surface *front, struct surface **ring)
     return n;
 }
 
+HRESULT surf_gdi_page(struct surface *p)
+{
+    if (dd_detaching || !p->hal_flip || p->bits == disp.fb || surf_is_lost(p))
+        return DD_OK;
+    for (struct surface *c = p->chain; c != p; c = c->chain)
+        if (c->bits == disp.fb) {
+            HRESULT hr = native_flip(p, c, DDFLIP_WAIT);
+            if (hr == DD_OK)
+                swap_mem(p, c);
+            return hr == S_FALSE ? DDERR_UNSUPPORTED : hr;
+        }
+    return DDERR_NOTFOUND;
+}
+
 static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
 {
     DD_LOCK();
@@ -1467,7 +1510,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         waits = 1;
     struct surface *back = t ? t : f->chain, *ring[MAX_BACK + 1];
     int n = ring_of(f, ring);
-    if (f->is_primary && (!back->in_vram || !(disp.flags & W98RW_DISP_PAN))) {
+    if (f->is_primary && !f->hal_flip && (!back->in_vram || !(disp.flags & W98RW_DISP_PAN))) {
         /* copy the back buffer to the screen; the back buffers keep turning */
         for (int i = 0; i < waits; i++)
             hel_vblank(0);
@@ -1484,8 +1527,10 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
     /* Flip sees the old addresses. Only a successful flip or an
      * unhandled request can advance to the new front. */
     HRESULT flip = S_FALSE;
-    if (f->ovl_on && f->native_mem) {
-        flip = native_overlay_flip(f, back, flags);
+    if (f->hal_flip || (f->ovl_on && f->native_mem)) {
+        flip = native_flip(f, back, flags);
+        if (f->is_primary && flip == S_FALSE)
+            return DDERR_UNSUPPORTED;
         if (FAILED(flip))
             return flip;
     }
@@ -1493,7 +1538,7 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         swap_mem(f, t);
     else
         rotate(ring, n, 0);
-    if (f->is_primary) {
+    if (f->is_primary && !f->hal_flip) {
         DDHAL_FLIPDATA d = { &dd_gbl, &back->lcl, &f->lcl, flags | (waits ? 0 : DDFLIP_NOVSYNC), DD_OK, NULL, NULL, NULL };
         for (int i = 1; i < waits; i++)
             hel_vblank(0);
@@ -1870,6 +1915,8 @@ static HRESULT WINAPI s_Restore(void *This)
         return DDERR_WRONGMODE;
     /* the whole complex surface gets its memory back */
     if (r->is_primary) {
+        if (r->hal_flip)
+            mem_release(r);
         r->in_vram = 0;
         r->vram_off = 0;
         r->bits = disp.fb;
@@ -1878,6 +1925,8 @@ static HRESULT WINAPI s_Restore(void *This)
         r->gen = mode_gen;
         r->lost = 0;
         set_format_flag(r);
+        r->desc.ddsCaps.dwCaps &= ~(DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+        r->desc.ddsCaps.dwCaps |= r->primary_mem;
         caps_mem(r);
         if (r->chain) {
             for (struct surface *b = r->chain; b != r; b = b->chain) {
@@ -1886,15 +1935,22 @@ static HRESULT WINAPI s_Restore(void *This)
                 set_format_flag(b);
                 b->lost = 0;
             }
-            if (FAILED(place_backs(r)))
-                return DDERR_OUTOFMEMORY;
+            HRESULT hr = place_backs(r);
+            if (FAILED(hr)) {
+                r->lost = 1;
+                for (struct surface *b = r->chain; b != r; b = b->chain) {
+                    mem_release(b);
+                    b->lost = 1;
+                }
+                return hr;
+            }
         }
         if (r->pal && disp.bpp == 8)
             pal_to_dac(r->pal, r->has_ramp ? &r->ramp : NULL);
         return DD_OK;
     }
     if (r->chain && (r->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY) && native_overlays())
-        return place_overlay_chain(r);
+        return place_native_chain(r);
     for (struct surface *c = r->dd->surfaces; c; c = c->next) {
         if (c != r && c->root != r)
             continue;
@@ -2222,9 +2278,20 @@ void gamma_resume(struct ddraw *dd)
  * the display mode or invalidating unrelated offscreen allocations. */
 void surf_lose_primary(struct ddraw *dd)
 {
-    for (struct surface *s = dd->surfaces; s; s = s->next)
-        if (chain_root(s)->is_primary)
-            s->lost = 1;
+    for (struct surface *s = dd->surfaces; s; s = s->next) {
+        if (!chain_root(s)->is_primary)
+            continue;
+        /* Returning to exclusive mode loses the pages even when the
+         * heap generation did not change. Give GDI its page first. */
+        if (s->hal_flip) {
+            surf_gdi_page(s);
+            for (struct surface *b = s->chain; b != s; b = b->chain)
+                mem_release(b);
+            mem_release(s);
+            s->hal_flip = 0;
+        }
+        s->lost = 1;
+    }
 }
 
 /* QueryInterface succeeds even where the methods fail. A mode without

@@ -218,6 +218,16 @@ procedure, which can restore its surfaces.
   memory and `Flip` copies. A chain is all video or all system memory.
   A chain has up to 31 back buffers (GTA asks for 7) as far as memory
   goes.
+- With an installed display HAL that advertises flipping, a 32-bit
+  `Flip` callback and a linear heap, try the [whole primary chain](../cleanroom/ati-base.md#primary-flipping-chains)
+  in one `CreateSurface`. Keep the existing desktop page. The driver
+  can allocate the backs or return a matching pitch for each page
+  and leave the addresses to DirectDraw. For automatic placement
+  a shortage sends the entire chain to the copy path. Explicit video
+  memory and hardware-only requests fail if the pages do not fit.
+  Call `Flip` with the old addresses. Exchange allocations only on
+  success. `FlipToGDISurface` can select the original desktop page
+  anywhere in the ring. Give it back before releasing the pages.
 - Offscreen surfaces go to video memory when there is room (a first-fit
   heap in the video memory after the visible page, reset on every mode
   change) or system memory otherwise; `DDSCAPS_SYSTEMMEMORY` and
@@ -523,10 +533,10 @@ so it is only a stand-in for the chips' overlays
 ## Not yet
 
 Close the remaining gaps in [Wine's ddraw tests](winetest.md) and reduce
-driver call overhead. Check the installed Windows 98 driver's `Flip`
-callback for primary surfaces. The existing Cirrus module already sets the
-display start directly. The flip measurement in "Against Windows 98"
-predates that change.
+driver call overhead. Check primary flipping on other installed HALs
+and compare the desktop palette and GDI colour conversion on Rage Pro.
+The flip measurement in "Against Windows 98" predates both the Cirrus
+module setting the display start and the hosted HAL primary flips.
 
 ## Tests
 

@@ -414,6 +414,9 @@ static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
 
 void dd_restore_mode(struct ddraw *dd)
 {
+    for (struct surface *s = dd->surfaces; s; s = s->next)
+        if (s->hal_flip)
+            surf_gdi_page(s);
     gamma_suspend(dd);
     if (!dd->set_mode) {
         if (!excl_owner || excl_owner == dd)
@@ -665,7 +668,11 @@ static HRESULT WINAPI dd_GetGDISurface(void *This, void **out)
     if (!out)
         return DDERR_INVALIDPARAMS;
     *out = NULL;
-    for (struct surface *s = dd->surfaces; s; s = s->next)
+    for (struct surface *s = dd->surfaces; s; s = s->next) {
+        /* SE finds the desktop in the front or first back buffer.
+         * FlipToGDISurface can still reach a later page. */
+        if (s->root && s->root->hal_flip && s != s->root->chain)
+            continue;
         if ((s->desc.ddsCaps.dwCaps & (DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_BACKBUFFER | DDSCAPS_FRONTBUFFER)) &&
             s->bits == disp.fb && !surf_is_lost(s)) {
             int slot = surf_slot_of_ddver(ddver_number(ver));
@@ -673,6 +680,7 @@ static HRESULT WINAPI dd_GetGDISurface(void *This, void **out)
             *out = surf_iface(s, slot);
             return DD_OK;
         }
+    }
     return DDERR_NOTFOUND;
 }
 
@@ -684,6 +692,8 @@ static HRESULT WINAPI dd_FlipToGDISurface(void *This)
     struct surface *p = surf_primary();
     if (!p || p->dd != dd || p->bits == disp.fb)
         return DD_OK;
+    if (p->hal_flip)
+        return surf_gdi_page(p);
     for (struct surface *c = p->chain; c && c != p; c = c->chain)
         if (c->bits == disp.fb) {           /* swap the memory back */
             BYTE *b = p->bits;
