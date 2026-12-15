@@ -497,6 +497,27 @@ again. The transition is unresolved. Keep the format's RGB mask
 on win98rw. The sampling rules above make no change to colour
 comparison.
 
+### Stored keys after an error
+
+Use two 8×2 offscreen surfaces. Write 31h through 38h in row zero
+of the source and reset the destination row to 41h through 48h
+before each call. Try Blt, BltFast and Blt with a one-off override.
+Read back after each operation. Repeat with system surfaces at
+8, 16 and 32 bpp in normal and emulation-only sessions, and with
+8 bpp video surfaces in a normal BASE session.
+
+On SE, set a single source key of 33h and then try 32h through 35h
+with DDCKEY_COLORSPACE. The latter returned DDERR_NOCOLORKEYHW.
+GetColorKey still returned 33h for both limits. Both stored-key
+copies left the row at 31 32 43 34 35 36 37 38 in all seven cases.
+After removing the key, another failed range request left no key.
+For both source and destination, whenever GetColorKey returned
+DDERR_NOCOLORKEY, a copy requiring that stored key returned
+80070057h and left the destination unchanged (188 calls). A key
+in DDBLTFX is a separate case. win98rw accepts ranges and ignores
+a request to use a missing stored key. Test games relying on either
+behaviour before changing those paths.
+
 ### Packed YUV overlays
 
 86Box build 11669, Rage Pro PCI, 4 MiB, 640×480×8. Open DirectDraw

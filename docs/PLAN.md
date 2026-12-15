@@ -611,8 +611,9 @@ Next display work on emulators, in order:
    The [software stretch comparison](cleanroom/ati-base.md#software-stretch-sampling)
    covers reduction, enlargement and mirrors on system surfaces.
    Next compare the [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
-   with destination keys, ranges and the result after a failed
-   SetColorKey. Isolate [32-bit key comparisons](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
+   with games using destination keys, ranges and
+   [missing keys](cleanroom/ati-base.md#stored-keys-after-an-error).
+   Isolate [32-bit key comparisons](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
    across successive calls before changing the RGB mask.
    Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
