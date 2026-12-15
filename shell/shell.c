@@ -1,5 +1,5 @@
-/* SHELL.EXE - the win98rw desktop: wallpaper-free desktop with shortcuts,
- * a taskbar with a Start button, task buttons, the notification area and
+/* SHELL.EXE - the win98rw desktop: the wallpaper, shortcuts and a
+ * shortcut menu (Properties opens the display settings), a taskbar with a Start button, task buttons, the notification area and
  * a clock. An ordinary
  * Win32 GUI program that imports only KERNEL32, USER32 and GDI32 and uses
  * no C runtime, so it costs a few pages of RAM and no CPU while idle:
@@ -281,6 +281,8 @@ static const char *shell_str(const char *key, UINT id, const char *def)
 static const char *cmds[MAX_CMDS];
 static int ncmds;
 static HWND desk, bar, runwnd;
+static void wp_load(void);
+static int wp_loaded;            /* a wallpaper is set (wp_bmp, below) */
 
 static int add_cmd(const char *c)
 {
@@ -1580,12 +1582,19 @@ static void tray_tick(void)
     }
 }
 
+static int desk_test_done;
+static void desk_tick(void);
+
 static void test_tick(void)
 {
     RECT r;
     char want[128], got[128];
     if (!tray_test_done) {
         tray_tick();
+        return;
+    }
+    if (!desk_test_done) {
+        desk_tick();
         return;
     }
     switch (test_step++) {
@@ -1844,6 +1853,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         RECT work = { 0, 0, scr_w, scr_h - BAR_H };
         SystemParametersInfoA(SPI_SETWORKAREA, 0, &work, 0);
         bar_metrics_ok = 0;
+        if (wp_loaded) wp_load();   /* another size or depth: the picture again */
         InvalidateRect(w, NULL, TRUE);
         InvalidateRect(desk, NULL, TRUE);
         break;
@@ -2029,9 +2039,152 @@ static int icon_at(int x, int y)
     return -1;
 }
 
+/* ---- wallpaper ---------------------------------------------------------- */
+/* The picture USER32's SPI_GETDESKWALLPAPER names (a .BMP), laid out as
+ * HKCU\Control Panel\Desktop says: TileWallpaper "1" tiles it, else
+ * WallpaperStyle "2" stretches it over the screen, else it is centred on
+ * the background colour. It is loaded once, as a bitmap in the screen's
+ * format, so a repaint is BitBlts from it and nothing else: a stretched
+ * picture is stretched once into a screen-sized bitmap, a small tile is
+ * repeated into a block of at least TILE_MIN pixels each way so a repaint
+ * needs few blits. The desktop is painted only where it is uncovered
+ * (WM_PAINT's rectangle). */
+#define TILE_MIN 128
+enum { WP_CENTER, WP_TILE, WP_STRETCH };
+static HBITMAP wp_bmp;          /* NULL: no wallpaper */
+static int wp_w, wp_h, wp_style;
+static HDC wp_dc;               /* wp_bmp selected, while there is one */
+static HGDIOBJ wp_old;
+static int reg_read(HKEY root, const char *sub, const char *name, char *out, DWORD n);
+
+static void wp_free(void)
+{
+    wp_loaded = 0;
+    if (wp_dc) { SelectObject(wp_dc, wp_old); DeleteDC(wp_dc); wp_dc = NULL; }
+    if (wp_bmp) { DeleteObject(wp_bmp); wp_bmp = NULL; }
+}
+
+/* a w x h bitmap in the screen's format with src drawn by how */
+static HBITMAP wp_make(HBITMAP src, int sw, int sh, int w, int h, int tile)
+{
+    HDC sdc = GetDC(desk), a = CreateCompatibleDC(sdc), b = CreateCompatibleDC(sdc);
+    HBITMAP n = CreateCompatibleBitmap(sdc, w, h);
+    if (n && a && b) {
+        HGDIOBJ oa = SelectObject(a, src), ob = SelectObject(b, n);
+        if (tile)
+            for (int y = 0; y < h; y += sh)
+                for (int x = 0; x < w; x += sw)
+                    BitBlt(b, x, y, sw, sh, a, 0, 0, SRCCOPY);
+        else {
+            SetStretchBltMode(b, COLORONCOLOR);
+            StretchBlt(b, 0, 0, w, h, a, 0, 0, sw, sh, SRCCOPY);
+        }
+        SelectObject(a, oa);
+        SelectObject(b, ob);
+    }
+    if (a) DeleteDC(a);
+    if (b) DeleteDC(b);
+    ReleaseDC(desk, sdc);
+    return n;
+}
+
+static void wp_load(void)
+{
+    char path[MAX_PATH], v[16];
+    wp_free();
+    path[0] = 0;
+    if (!SystemParametersInfoA(SPI_GETDESKWALLPAPER, sizeof path, path, 0) || !path[0])
+        return;
+    wp_style = WP_CENTER;
+    if (reg_read(HKEY_CURRENT_USER, "Control Panel\\Desktop", "TileWallpaper", v, sizeof v) && v[0] == '1')
+        wp_style = WP_TILE;
+    else if (reg_read(HKEY_CURRENT_USER, "Control Panel\\Desktop", "WallpaperStyle", v, sizeof v) && v[0] == '2')
+        wp_style = WP_STRETCH;
+    HBITMAP b = (HBITMAP)LoadImageA(NULL, path, IMAGE_BITMAP, 0, 0, LR_LOADFROMFILE);
+    BITMAP bm;
+    if (!b || !GetObjectA(b, sizeof bm, &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0) {
+        if (b) DeleteObject(b);
+        return;
+    }
+    wp_w = bm.bmWidth;
+    wp_h = bm.bmHeight;
+    HBITMAP n = NULL;
+    if (wp_style == WP_STRETCH && (wp_w != scr_w || wp_h != scr_h)) {
+        n = wp_make(b, wp_w, wp_h, scr_w, scr_h, 0);
+        if (n) { wp_w = scr_w; wp_h = scr_h; }
+    } else if (wp_style == WP_TILE && (wp_w < TILE_MIN || wp_h < TILE_MIN)) {
+        int w = (TILE_MIN + wp_w - 1) / wp_w * wp_w, h = (TILE_MIN + wp_h - 1) / wp_h * wp_h;
+        n = wp_make(b, wp_w, wp_h, w, h, 1);
+        if (n) { wp_w = w; wp_h = h; }
+    }
+    if (n) { DeleteObject(b); b = n; }
+    wp_bmp = b;
+    HDC sdc = GetDC(desk);
+    wp_dc = CreateCompatibleDC(sdc);
+    ReleaseDC(desk, sdc);
+    if (!wp_dc) { wp_free(); return; }
+    wp_old = SelectObject(wp_dc, wp_bmp);
+    wp_loaded = 1;
+}
+
+/* the background colour where the picture is not (outside r) */
+static void fill_outside(HDC dc, const RECT *clip, const RECT *r)
+{
+    HBRUSH bg = GetSysColorBrush(COLOR_BACKGROUND);
+    RECT x;
+    if (!IntersectRect(&x, clip, r)) { FillRect(dc, clip, bg); return; }
+    RECT s[4] = {
+        { clip->left, clip->top, clip->right, x.top },
+        { clip->left, x.bottom, clip->right, clip->bottom },
+        { clip->left, x.top, x.left, x.bottom },
+        { x.right, x.top, clip->right, x.bottom },
+    };
+    for (int i = 0; i < 4; i++)
+        if (s[i].right > s[i].left && s[i].bottom > s[i].top) FillRect(dc, &s[i], bg);
+}
+
+static void wp_paint(HDC dc, const RECT *c)
+{
+    if (!wp_bmp) { FillRect(dc, c, GetSysColorBrush(COLOR_BACKGROUND)); return; }
+    if (wp_style == WP_TILE) {
+        for (int y = c->top / wp_h * wp_h; y < c->bottom; y += wp_h)
+            for (int x = c->left / wp_w * wp_w; x < c->right; x += wp_w) {
+                RECT t = { x, y, x + wp_w, y + wp_h }, i;
+                if (IntersectRect(&i, &t, c))
+                    BitBlt(dc, i.left, i.top, i.right - i.left, i.bottom - i.top, wp_dc, i.left - x, i.top - y, SRCCOPY);
+            }
+        return;
+    }
+    int x0 = (scr_w - wp_w) / 2, y0 = (scr_h - wp_h) / 2;     /* centred (a stretched one is the screen's size) */
+    RECT r = { x0, y0, x0 + wp_w, y0 + wp_h }, i;
+    fill_outside(dc, c, &r);
+    if (IntersectRect(&i, &r, c))
+        BitBlt(dc, i.left, i.top, i.right - i.left, i.bottom - i.top, wp_dc, i.left - x0, i.top - y0, SRCCOPY);
+}
+
+/* the background colour the display settings keep, HKCU\Control Panel\
+ * Colors Background "R G B", as USER of Windows 98 takes it at start */
+static void bg_load(void)
+{
+    char v[32];
+    if (!reg_read(HKEY_CURRENT_USER, "Control Panel\\Colors", "Background", v, sizeof v)) return;
+    int c[3] = { 0, 0, 0 }, k = 0;
+    for (const char *p = v; *p && k < 3; ) {
+        while (*p == ' ') p++;
+        if (*p < '0' || *p > '9') return;
+        while (*p >= '0' && *p <= '9') c[k] = c[k] * 10 + *p++ - '0';
+        if (c[k] > 255) return;
+        k++;
+    }
+    if (k != 3) return;
+    INT idx = COLOR_BACKGROUND;
+    COLORREF rgb = RGB(c[0], c[1], c[2]);
+    if (GetSysColor(COLOR_BACKGROUND) != rgb) SetSysColors(1, &idx, &rgb);
+}
+
 static void desk_paint(HDC dc, RECT *clip)
 {
-    FillRect(dc, clip, GetSysColorBrush(COLOR_BACKGROUND));
+    wp_paint(dc, clip);
     HGDIOBJ old = SelectObject(dc, font);
     SetBkMode(dc, TRANSPARENT);
     for (int i = 0; i < nicons; i++) {
@@ -2066,9 +2219,79 @@ static void icon_select(int i)
     if (i >= 0) { icon_rect(i, &r); InvalidateRect(desk, &r, FALSE); }
 }
 
+/* The desktop's shortcut menu (a right click, the Menu key or Shift+F10),
+ * as in Windows 98: on an item, Open; elsewhere, Refresh and Properties,
+ * which opens the display settings (wallpaper, background colour, screen
+ * mode) in the control panel. */
+enum { DM_OPEN = 1, DM_REFRESH, DM_PROPERTIES };
+#define DESK_PROPERTIES "CONTROL.EXE display"
+static int deskmenu_open;       /* the test: the menu is up */
+static HMENU deskmenu_last;     /* the test: the menu that is up */
+
+static void desk_refresh(void)
+{
+    bg_load();
+    wp_load();
+    InvalidateRect(desk, NULL, FALSE);
+}
+
+static void desk_menu(int x, int y)
+{
+    int on = -1;
+    if (x == -1 && y == -1) {           /* from the keyboard: at the selected item or the corner */
+        RECT r = { 4, 4, 4, 4 };
+        on = icon_sel;
+        if (on >= 0) icon_rect(on, &r);
+        x = r.left + 16;
+        y = r.top + 16;
+        POINT p = { x, y };
+        ClientToScreen(desk, &p);
+        x = p.x;
+        y = p.y;
+    } else {
+        POINT p = { x, y };
+        ScreenToClient(desk, &p);
+        on = icon_at(p.x, p.y);
+        icon_select(on);
+    }
+    HMENU m = CreatePopupMenu();
+    if (!m) return;
+    if (on >= 0) {
+        AppendMenuA(m, MF_STRING, DM_OPEN, str(IDS_DESK_OPEN, "&Open"));
+        SetMenuDefaultItem(m, DM_OPEN, FALSE);
+    } else {
+        AppendMenuA(m, MF_STRING, DM_REFRESH, str(IDS_DESK_REFRESH, "R&efresh"));
+        AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+        AppendMenuA(m, MF_STRING, DM_PROPERTIES, str(IDS_DESK_PROPERTIES, "P&roperties"));
+    }
+    SetForegroundWindow(desk);
+    deskmenu_open = 1;
+    deskmenu_last = m;
+    int id = TrackPopupMenu(m, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_RIGHTBUTTON, x, y, 0, desk, NULL);
+    deskmenu_open = 0;
+    deskmenu_last = NULL;
+    DestroyMenu(m);
+    if (id == DM_OPEN && on >= 0) launch(icon_cmd[on]);
+    else if (id == DM_REFRESH) desk_refresh();
+    else if (id == DM_PROPERTIES) launch(DESK_PROPERTIES);
+}
+
 static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
+    case WM_CONTEXTMENU:
+        desk_menu((short)LOWORD(lp), (short)HIWORD(lp));
+        return 0;
+    case WM_RBUTTONDOWN:
+        SetFocus(w);
+        icon_select(icon_at((short)LOWORD(lp), (short)HIWORD(lp)));
+        return 0;
+    case WM_SETTINGCHANGE:      /* the display settings chose another wallpaper */
+        if (wp == SPI_SETDESKWALLPAPER) desk_refresh();
+        return 0;
+    case WM_SYSCOLORCHANGE:
+        InvalidateRect(w, NULL, FALSE);
+        return 0;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(w, &ps);
@@ -2094,6 +2317,10 @@ static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (wp == VK_RETURN && icon_sel >= 0) launch(icon_cmd[icon_sel]);
         else if (wp == VK_DOWN || wp == VK_RIGHT) icon_select(icon_sel + 1 < nicons ? icon_sel + 1 : icon_sel);
         else if ((wp == VK_UP || wp == VK_LEFT) && icon_sel > 0) icon_select(icon_sel - 1);
+        else if (wp == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000)) desk_menu(-1, -1);
+        return 0;
+    case WM_KEYUP:
+        if (wp == VK_APPS) desk_menu(-1, -1);
         return 0;
     case WM_SYSCOMMAND:
         if ((wp & 0xfff0) == SC_TASKLIST) { open_start(); return 0; }
@@ -2199,6 +2426,10 @@ static RegDeleteValueA_t pRegDeleteValueA;
 typedef LONG (WINAPI *RegQueryValueExA_t)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD);
 static RegQueryValueExA_t pRegQueryValueExA;
 static RegCloseKey_t pRegCloseKey;
+typedef LONG (WINAPI *RegCreateKeyA_t)(HKEY, LPCSTR, PHKEY);
+typedef LONG (WINAPI *RegSetValueExA_t)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD);
+static RegCreateKeyA_t pRegCreateKeyA;
+static RegSetValueExA_t pRegSetValueExA;
 
 static const char run_key[] = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 static const char runonce_key[] = "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce";
@@ -2312,21 +2543,159 @@ static void run_key_values(HKEY root, const char *sub, int once, int wait)
     pRegCloseKey(k);
 }
 
-static void run_registry(int before_desktop)
+static int reg_link(void)
 {
     if (!pRegOpenKeyExA) {
         HMODULE a = LoadLibraryA("ADVAPI32.DLL");
-        if (!a) return;
+        if (!a) return 0;
         pRegOpenKeyExA = (RegOpenKeyExA_t)(void *)GetProcAddress(a, "RegOpenKeyExA");
         pRegEnumValueA = (RegEnumValueA_t)(void *)GetProcAddress(a, "RegEnumValueA");
         pRegDeleteValueA = (RegDeleteValueA_t)(void *)GetProcAddress(a, "RegDeleteValueA");
         pRegQueryValueExA = (RegQueryValueExA_t)(void *)GetProcAddress(a, "RegQueryValueExA");
         pRegCloseKey = (RegCloseKey_t)(void *)GetProcAddress(a, "RegCloseKey");
+        pRegCreateKeyA = (RegCreateKeyA_t)(void *)GetProcAddress(a, "RegCreateKeyA");
+        pRegSetValueExA = (RegSetValueExA_t)(void *)GetProcAddress(a, "RegSetValueExA");
         if (!pRegOpenKeyExA || !pRegEnumValueA || !pRegDeleteValueA || !pRegQueryValueExA || !pRegCloseKey) {
             pRegOpenKeyExA = NULL;
-            return;
+            return 0;
         }
     }
+    return 1;
+}
+
+/* a string value; 0 when there is none */
+static int reg_read(HKEY root, const char *sub, const char *name, char *out, DWORD n)
+{
+    HKEY k;
+    DWORD t = 0, cb = n - 1;
+    if (!reg_link() || pRegOpenKeyExA(root, sub, 0, KEY_READ, &k)) return 0;
+    LONG e = pRegQueryValueExA(k, name, NULL, &t, (BYTE *)out, &cb);
+    pRegCloseKey(k);
+    if (e || t != REG_SZ) return 0;
+    out[cb < n ? cb : n - 1] = 0;
+    return 1;
+}
+
+/* the test: writes a string value (NULL deletes it); 0 on failure */
+static int reg_write(HKEY root, const char *sub, const char *name, const char *v)
+{
+    HKEY k;
+    if (!reg_link() || !pRegCreateKeyA || !pRegSetValueExA || pRegCreateKeyA(root, sub, &k)) return 0;
+    LONG e = v ? pRegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)slen(v) + 1) : pRegDeleteValueA(k, name);
+    pRegCloseKey(k);
+    return !e || !v;
+}
+
+/* The test of the wallpaper and the desktop's menu: a 4x2 picture, red
+ * on the left half and green on the right, tiled, centred and stretched
+ * through SPI_SETDESKWALLPAPER as the display settings set it; the screen
+ * is read back where no desktop item is. The user's settings are put
+ * back after. */
+static int desk_test_step;
+static char dt_path[MAX_PATH], dt_old[MAX_PATH], dt_tile[16], dt_style[16];
+static int dt_had_tile, dt_had_style;
+#define DT_KEY "Control Panel\\Desktop"
+
+static int near_(COLORREF a, COLORREF b)
+{
+    int d0 = GetRValue(a) - GetRValue(b), d1 = GetGValue(a) - GetGValue(b), d2 = GetBValue(a) - GetBValue(b);
+    return d0 > -24 && d0 < 24 && d1 > -24 && d1 < 24 && d2 > -24 && d2 < 24;
+}
+
+static COLORREF dt_pixel(int x, int y)
+{
+    UpdateWindow(desk);
+    HDC dc = GetDC(desk);
+    COLORREF c = GetPixel(dc, x, y);
+    ReleaseDC(desk, dc);
+    return c;
+}
+
+static int is_red(COLORREF c) { return GetRValue(c) >= 200 && GetGValue(c) < 64 && GetBValue(c) < 64; }
+static int is_green(COLORREF c) { return GetGValue(c) >= 200 && GetRValue(c) < 64 && GetBValue(c) < 64; }
+
+static int dt_set(const char *tile, const char *style)
+{
+    return reg_write(HKEY_CURRENT_USER, DT_KEY, "TileWallpaper", tile) &&
+           reg_write(HKEY_CURRENT_USER, DT_KEY, "WallpaperStyle", style) &&
+           SystemParametersInfoA(SPI_SETDESKWALLPAPER, 0, dt_path, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+}
+
+static void desk_tick(void)
+{
+    int y = scr_h - BAR_H - 6;          /* below the desktop items, above the bar */
+    int xt = (scr_w - 40) & ~3;         /* tile: x % 4 is 0 there */
+    switch (desk_test_step++) {
+    case 0: {
+        static const BYTE bmp[78] = {
+            'B', 'M', 78, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+            40, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0, 1, 0, 24, 0, 0, 0, 0, 0, 24, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+            0, 0, 255, 0, 0, 255, 0, 255, 0, 0, 255, 0,
+            0, 0, 255, 0, 0, 255, 0, 255, 0, 0, 255, 0,
+        };
+        DWORD n;
+        scpy(dt_path, exedir, sizeof dt_path);
+        scat(dt_path, "W98RWWP.BMP", sizeof dt_path);
+        HANDLE f = CreateFileA(dt_path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        int ok = f != INVALID_HANDLE_VALUE && WriteFile(f, bmp, sizeof bmp, &n, NULL) && n == sizeof bmp;
+        if (f != INVALID_HANDLE_VALUE) CloseHandle(f);
+        if (!ok) { test_end(30, "cannot write the test picture"); return; }
+        if (!SystemParametersInfoA(SPI_GETDESKWALLPAPER, sizeof dt_old, dt_old, 0)) { test_end(31, "SPI_GETDESKWALLPAPER failed"); return; }
+        dt_had_tile = reg_read(HKEY_CURRENT_USER, DT_KEY, "TileWallpaper", dt_tile, sizeof dt_tile);
+        dt_had_style = reg_read(HKEY_CURRENT_USER, DT_KEY, "WallpaperStyle", dt_style, sizeof dt_style);
+        if (!dt_set("1", "0")) { test_end(31, "SPI_SETDESKWALLPAPER failed"); return; }
+        char got[MAX_PATH];
+        if (!SystemParametersInfoA(SPI_GETDESKWALLPAPER, sizeof got, got, 0) || !sieq(got, dt_path)) { test_end(31, "SPI_GETDESKWALLPAPER: not the new picture"); return; }
+        if (!reg_read(HKEY_CURRENT_USER, DT_KEY, "Wallpaper", got, sizeof got) || !sieq(got, dt_path)) { test_end(31, "Wallpaper not in the registry"); return; }
+        if (!wp_loaded || wp_style != WP_TILE) { test_end(32, "WM_SETTINGCHANGE did not load the tiled picture"); return; }
+        if (!is_red(dt_pixel(xt + 1, y)) || !is_green(dt_pixel(xt + 2, y))) { test_end(33, "the tiled wallpaper is not on the screen"); return; }
+        return;
+    }
+    case 1: {
+        if (!dt_set("0", "0")) { test_end(31, "SPI_SETDESKWALLPAPER failed"); return; }
+        int x0 = (scr_w - 4) / 2, y0 = (scr_h - 2) / 2;
+        if (!wp_loaded || wp_style != WP_CENTER) { test_end(32, "no centred picture"); return; }
+        if (!near_(dt_pixel(xt + 1, y), GetSysColor(COLOR_BACKGROUND))) { test_end(34, "no background colour around the centred picture"); return; }
+        if (!is_red(dt_pixel(x0, y0)) || !is_green(dt_pixel(x0 + 3, y0 + 1))) { test_end(34, "the centred picture is not in the middle"); return; }
+        return;
+    }
+    case 2:
+        if (!dt_set("0", "2")) { test_end(31, "SPI_SETDESKWALLPAPER failed"); return; }
+        if (!wp_loaded || wp_style != WP_STRETCH) { test_end(32, "no stretched picture"); return; }
+        if (!is_red(dt_pixel(scr_w * 3 / 8, y)) || !is_green(dt_pixel(scr_w * 5 / 8, y))) { test_end(35, "the stretched picture does not cover the screen"); return; }
+        return;
+    case 3:     /* the user's settings back */
+        reg_write(HKEY_CURRENT_USER, DT_KEY, "TileWallpaper", dt_had_tile ? dt_tile : NULL);
+        reg_write(HKEY_CURRENT_USER, DT_KEY, "WallpaperStyle", dt_had_style ? dt_style : NULL);
+        SystemParametersInfoA(SPI_SETDESKWALLPAPER, 0, dt_old, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+        DeleteFileA(dt_path);
+        if (!dt_old[0] && wp_loaded) { test_end(36, "the wallpaper did not go away"); return; }
+        /* the shortcut menu of the empty desktop; ticks go on inside it */
+        PostMessageA(desk, WM_CONTEXTMENU, (WPARAM)desk, MAKELPARAM(xt - 40, y - 40));
+        return;
+    case 4:
+        if (!deskmenu_open || !deskmenu_last) { test_end(37, "a right click on the desktop opened no menu"); return; }
+        if (GetMenuItemCount(deskmenu_last) != 3 || GetMenuItemID(deskmenu_last, 0) != DM_REFRESH ||
+            GetMenuItemID(deskmenu_last, 2) != DM_PROPERTIES) {
+            test_end(37, "the desktop menu has not Refresh and Properties");
+            return;
+        }
+        EndMenu();
+        return;
+    default:
+        if (deskmenu_open) {
+            if (desk_test_step > 50) test_end(38, "the desktop menu did not close");
+            return;
+        }
+        desk_test_done = 1;
+        return;
+    }
+}
+
+static void run_registry(int before_desktop)
+{
+    if (!reg_link()) return;
     if (before_desktop) {
         run_key_values(HKEY_LOCAL_MACHINE, runonce_key, 1, 1);
         return;
@@ -2389,6 +2758,8 @@ void __stdcall start(void)
 
     load_icons();
     startmenu = start_build();
+    bg_load();
+    wp_load();
 
     SystemParametersInfoA(SPI_GETWORKAREA, 0, &oldwork, 0);
     RECT work = { 0, 0, scr_w, scr_h - BAR_H };

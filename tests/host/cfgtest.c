@@ -366,6 +366,25 @@ static void test_settings(const char *dir)
     CHECK(streq(reg_str(reg_open_path("HKEY_USERS\\.DEFAULT\\Control Panel\\Mouse", 0), "MouseThreshold2"), "12"));
     cpl_get_sound(snd, sizeof snd);
     CHECK(streq(snd, "win98rw test sound device"));
+    /* the wallpaper and the background colour */
+    struct cpl_desktop dk;
+    cpl_get_desktop(&dk);
+    CHECK(!dk.wallpaper[0] && dk.style == CPL_WP_CENTER && dk.color == 0x808000);
+    snprintf(dk.wallpaper, sizeof dk.wallpaper, "C:\\WINDOWS\\CLOUDS.BMP");
+    dk.style = CPL_WP_STRETCH;
+    dk.color = 0x123456;
+    cpl_set_desktop(&dk);
+    CHECK(streq(reg_str(reg_open_path("HKEY_USERS\\.DEFAULT\\Control Panel\\Colors", 0), "Background"), "86 52 18"));
+    CHECK(streq(reg_str(reg_open_path("HKEY_USERS\\.DEFAULT\\Control Panel\\Desktop", 0), "WallpaperStyle"), "2"));
+    memset(&dk, 0, sizeof dk);
+    cpl_get_desktop(&dk);
+    CHECK(streq(dk.wallpaper, "C:\\WINDOWS\\CLOUDS.BMP") && dk.style == CPL_WP_STRETCH && dk.color == 0x123456);
+    dk.style = CPL_WP_TILE;
+    dk.wallpaper[0] = 0;
+    cpl_set_desktop(&dk);
+    cpl_get_desktop(&dk);
+    CHECK(!dk.wallpaper[0] && dk.style == CPL_WP_TILE);
+    CHECK(streq(reg_str(reg_open_path("HKEY_USERS\\.DEFAULT\\Control Panel\\Desktop", 0), "Wallpaper"), "(None)"));
     /* the drivers survived the round trip */
     CHECK(cpl_devices(dv, 8, 0) == 2);
 }

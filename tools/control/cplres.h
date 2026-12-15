@@ -30,6 +30,17 @@
 #define S_DSP_CHOOSE 33
 #define S_DSP_CHANGED 34
 #define S_DSP_NEXT 35
+/* the wallpaper and the background colour (the Display page too) */
+#define S_WP_LABEL 190
+#define S_WP_NONE 191
+#define S_WP_BROWSE 192
+#define S_WP_CENTER 193
+#define S_WP_TILE 194
+#define S_WP_STRETCH 195
+#define S_WP_COLOR 196
+#define S_WP_SAVED 197
+#define S_WP_FILTER 198
+#define S_WP_HOW 199
 
 #define S_SND_LABEL 40
 #define S_SND_NONE 41

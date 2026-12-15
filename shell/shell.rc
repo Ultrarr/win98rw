@@ -39,6 +39,9 @@ BEGIN
     IDS_STANDBY_ITEM,   "Stand By"
     IDS_BATTERY_LEFT,   "%s remaining"
     IDS_BATTERY_AC,     "%s, on AC power"
+    IDS_DESK_OPEN,      "&Open"
+    IDS_DESK_REFRESH,   "R&efresh"
+    IDS_DESK_PROPERTIES, "P&roperties"
     IDS_NO_MEMORY,      "There is not enough memory to run %s.\n\nQuit one or more programs, and then try again."
 END
 
@@ -62,5 +65,8 @@ BEGIN
     IDS_STANDBY_ITEM,   "Ждущий режим"
     IDS_BATTERY_LEFT,   "Осталось %s"
     IDS_BATTERY_AC,     "%s, питание от сети"
+    IDS_DESK_OPEN,      "&Открыть"
+    IDS_DESK_REFRESH,   "О&бновить"
+    IDS_DESK_PROPERTIES, "&Свойства"
     IDS_NO_MEMORY,      "Недостаточно памяти для запуска %s.\n\nЗакройте одну или несколько программ и повторите попытку."
 END
