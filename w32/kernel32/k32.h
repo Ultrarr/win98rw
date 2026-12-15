@@ -158,7 +158,7 @@ struct proc {
     HANDLE std_h[3];
     void *heap;
     struct module *mods, *exe;
-    struct module *uses[16];    /* shared DLLs it uses */
+    struct module *uses[64];    /* shared DLLs it uses (pe.c use_shared) */
     u32 nuses;
     char *env;                  /* the variables: DOS's block, or a copy in the shared heap */
     u8 env_own;                 /* the copy is this process's, freed with it */

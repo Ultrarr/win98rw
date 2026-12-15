@@ -2353,7 +2353,10 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
         return 0;
     LONG o = GetWindowLongA(h, i);
     switch (i) {
-    case GWL_WNDPROC: w->proc = (WNDPROC)v; return o;
+    case GWL_WNDPROC:
+        if (v)                  /* a null procedure leaves it as it is, as in Windows */
+            w->proc = (WNDPROC)v;
+        return o;
     case GWL_HINSTANCE: w->inst = (HINSTANCE)v; return o;
     case GWL_HWNDPARENT: w->owner = W((HWND)v); return o;
     case GWL_STYLE: {
