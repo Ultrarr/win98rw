@@ -1469,14 +1469,15 @@ static void test_tick(void)
         rclick(tree, i, IDM_NEWKEY);
         if (!key_exists(BASE "\\GuiMenu\\Kid") || strcmp(sel_path(), BASE "\\GuiMenu\\Kid"))
             FAIL(19, "a key's shortcut menu: New > Key on the key clicked");
-        if ((test_menu & (BIT(IDM_EXPAND) | BIT(IDM_NEWSTR) | BIT(IDM_DELETE) | BIT(IDM_RENAME) | BIT(IDM_EXPORT) |
-                          BIT(IDM_COPYNAME))) != (BIT(IDM_EXPAND) | BIT(IDM_NEWSTR) | BIT(IDM_DELETE) |
-                          BIT(IDM_RENAME) | BIT(IDM_EXPORT) | BIT(IDM_COPYNAME)) || (test_menu & BIT(IDM_MODIFY)))
+        /* GuiMenu had no subkeys yet: Expand is grayed */
+        if ((test_menu & (BIT(IDM_NEWSTR) | BIT(IDM_DELETE) | BIT(IDM_RENAME) | BIT(IDM_EXPORT) | BIT(IDM_COPYNAME))) !=
+                (BIT(IDM_NEWSTR) | BIT(IDM_DELETE) | BIT(IDM_RENAME) | BIT(IDM_EXPORT) | BIT(IDM_COPYNAME)) ||
+            (test_menu & (BIT(IDM_MODIFY) | BIT(IDM_EXPAND))))
             FAIL(20, "what a key's shortcut menu offers");
         select_key(find_child(0, "HKEY_LOCAL_MACHINE"));
         test_pick = IDM_DELETE;         /* Shift+F10 on a root key: no Delete, no Rename */
         SendMessageA(mainwnd, WM_CONTEXTMENU, (WPARAM)tree, (LPARAM)-1);
-        if ((test_menu & (BIT(IDM_DELETE) | BIT(IDM_RENAME))) || !(test_menu & BIT(IDM_NEWKEY)) ||
+        if ((test_menu & (BIT(IDM_DELETE) | BIT(IDM_RENAME))) || !(test_menu & (BIT(IDM_NEWKEY) | BIT(IDM_EXPAND))) ||
             !key_exists("HKEY_LOCAL_MACHINE\\Software"))
             FAIL(21, "a root key's shortcut menu");
         select_path(BASE "\\GuiMenu");
