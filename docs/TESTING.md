@@ -31,7 +31,7 @@ it stops in the loader with `This build of win98rw needs a CPU with ...`
 | `input.img` | a test disk for the joystick in 86Box: `DITEST` live, then the control panel's game controllers page | yes |
 | `test.img` | the disk of the automatic tests; not needed by hand | yes |
 | `bench.img` | the disk of the speed measurements ([BENCH.md](BENCH.md)) | yes |
-| `sound.img`, `rec.img`, `native.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img`, `usb.img`, `ifs.img` | the disks of the automatic runs on QEMU's other sound chips, its AC'97 input, a native sound driver, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, its AC'97 for WDM sound and recording, its USB controllers, and a file system driver with the CD-ROM | no; `make images` builds them |
+| `sound.img`, `rec.img`, `native.img`, `video.img`, `ati.img`, `wdm.img`, `wdmsnd.img`, `wdmrec.img`, `usb.img`, `serial.img`, `ifs.img` | the disks of the automatic runs on QEMU's other sound chips, its AC'97 input, a native sound driver, its Cirrus Logic and its ATI Radeon card, its `edu` device for the WDM layer, its AC'97 for WDM sound and recording, its USB controllers, its serial port with the test agent, and a file system driver with the CD-ROM | no; `make images` builds them |
 
 All the images are hard disk images that boot by themselves (no floppy):
 the test disks share a base set of files, with different startup
@@ -895,7 +895,14 @@ taskbar with a Start button. The menu and shortcuts come from
   5 s the log says `watchdog: thread ... has been in system code`, and
   Ctrl+Alt+Del ends it (`... ended by Ctrl+Alt+Del`); please send that
   log line if it ever appears;
-- the clock in the corner of the taskbar;
+- the clock in the corner of the taskbar; next to it the notification
+  area: a program that keeps an icon there (Winamp can) shows it, the
+  tip appears over it, clicks reach the program, and the icon goes when
+  the program ends;
+- on a laptop with an APM BIOS, the battery next to the clock and
+  Stand By in the Start menu: what to check is in
+  [cleanroom/apm.md](cleanroom/apm.md#7-on-real-hardware) (`APMTEST` is
+  on the test disks only, not in `C:\TESTS`);
 - the DOS window: `DIR`, `VER`; Alt+Enter switches it to full screen and
   back, `EXIT` closes it; drag over text with the mouse, then the right
   button copies it, and the right button with nothing marked pastes it;
