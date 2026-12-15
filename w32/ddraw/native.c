@@ -91,24 +91,30 @@ static int claim_rows(struct surface *owner, struct surface *s)
            h <= ~0u / (DWORD)pitch && vram_claim(owner, s, s->gbl.fpVidMem, h * pitch);
 }
 
-/* A chain is one overlay. Drivers can refuse a second independent
- * overlay while accepting several buffers in one CreateSurface. */
-HRESULT native_overlay_chain(struct surface *root)
+/* One CreateSurface for the whole ring. The driver already owns
+ * the desktop page in a primary chain. Only the backs need memory. */
+HRESULT native_chain(struct surface *root)
 {
+    int primary = root->is_primary;
+    if (primary && (!(native.caps.ddsCaps.dwCaps & DDSCAPS_FLIP) || !VSURF(Flip, SURFCB32_FLIP)))
+        return DDERR_NOFLIPHW;
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     if (!make || !dd_gbl.vmiData.dwNumHeaps ||
         !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
-        return DDERR_NOOVERLAYHW;
+        return primary ? DDERR_NOFLIPHW : DDERR_NOOVERLAYHW;
     DDSURFACEDESC desc = { 0 };
     desc.dwSize = sizeof desc;
-    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_BACKBUFFERCOUNT;
-    desc.dwWidth = root->desc.dwWidth;
-    desc.dwHeight = root->desc.dwHeight;
-    desc.ddpfPixelFormat = root->desc.ddpfPixelFormat;
+    desc.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+    if (!primary) {
+        desc.dwFlags |= DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        desc.dwWidth = root->desc.dwWidth;
+        desc.dwHeight = root->desc.dwHeight;
+        desc.ddpfPixelFormat = root->desc.ddpfPixelFormat;
+    }
     desc.dwBackBufferCount = root->desc.dwBackBufferCount;
-    desc.ddsCaps.dwCaps = root->desc.ddsCaps.dwCaps & ~(DDSCAPS_FRONTBUFFER | DDSCAPS_LOCALVIDMEM);
+    desc.ddsCaps.dwCaps = root->desc.ddsCaps.dwCaps & ~(DDSCAPS_FRONTBUFFER | DDSCAPS_LOCALVIDMEM | DDSCAPS_VISIBLE);
     LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
-    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, TRUE, DD_OK, NULL };
+    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, !primary, DD_OK, NULL };
     if (can && can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
         return c.ddRVal;
 
@@ -117,9 +123,12 @@ HRESULT native_overlay_chain(struct surface *root)
     DWORD n = 0;
     do {
         list[n++] = &s->lcl;
-        s->lcl.ddsCaps.dwCaps = s->desc.ddsCaps.dwCaps | DDSCAPS_LOCALVIDMEM;
-        s->gbl.fpVidMem = 0;
-        s->gbl.lPitch = 0;
+        s->lcl.ddsCaps.dwCaps = (s->desc.ddsCaps.dwCaps & ~DDSCAPS_SYSTEMMEMORY) |
+                                DDSCAPS_LOCALVIDMEM | DDSCAPS_VIDEOMEMORY;
+        if (!s->is_primary) {
+            s->gbl.fpVidMem = 0;
+            s->gbl.lPitch = 0;
+        }
         s = s->chain;
     } while (s != root);
     DDHAL_CREATESURFACEDATA d = { &dd_gbl, &desc, list, n, DD_OK, NULL };
@@ -129,18 +138,28 @@ HRESULT native_overlay_chain(struct surface *root)
     native_client = prev;
     if (r != DDHAL_DRIVER_HANDLED || FAILED(d.ddRVal)) {
         vram_discard(root);
+        /* Some drivers supply the display pitch and leave every
+         * address to DirectDraw. Do not accept partial placements. */
+        int pages = primary && r == DDHAL_DRIVER_NOTHANDLED && SUCCEEDED(d.ddRVal);
         /* A lost chain can be restored again after a failed attempt. */
         do {
+            if (s->gbl.lPitch != disp.pitch || (s->gbl.fpVidMem &&
+                (!s->is_primary || (BYTE *)s->gbl.fpVidMem != disp.fb)))
+                pages = 0;
             clear_placement(s);
             s = s->chain;
         } while (s != root);
+        if (pages)
+            return S_FALSE;
         return r == DDHAL_DRIVER_HANDLED ? d.ddRVal : DDERR_INVALIDPIXELFORMAT;
     }
     /* Claim the front last, so no two members can share a block. */
     int valid = 1;
     do {
         s = s->chain;
-        if (!claim_rows(root, s))
+        if (primary && s->gbl.lPitch != disp.pitch)
+            valid = 0;
+        if (s->is_primary ? (BYTE *)s->gbl.fpVidMem != disp.fb : !claim_rows(root, s))
             valid = 0;
     } while (s != root);
     if (!valid) {
@@ -154,7 +173,7 @@ HRESULT native_overlay_chain(struct surface *root)
     return DD_OK;
 }
 
-HRESULT native_overlay_flip(struct surface *front, struct surface *target, DWORD flags)
+HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags)
 {
     LPDDHALSURFCB_FLIP f = VSURF(Flip, SURFCB32_FLIP);
     if (!f)

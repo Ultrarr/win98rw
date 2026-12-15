@@ -1919,6 +1919,74 @@ static DWORD hal_free(IDirectDraw *dd)
     return hw.dwVidMemFree;
 }
 
+/* The display driver's current page, the surface returned by GDI and
+ * the addresses seen through Lock must agree even after a busy Flip. */
+static void t_hal_primary(IDirectDraw *dd, HMODULE th)
+{
+    typedef DWORD (WINAPI *page_fn)(DWORD);
+    page_fn page = (page_fn)(void *)GetProcAddress(th, "W16THAL_Page");
+    CHECK(page != NULL, "primary page probe");
+    DWORD excl = DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN;
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, excl), DD_OK);
+    DWORD free0 = hal_free(dd);
+    for (DWORD runtime = 0; runtime <= 1; runtime++) {
+        page(runtime);
+        DWORD left = free0 - 640 * 480 - (runtime ? 0 : 64);
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+        d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_COMPLEX | DDSCAPS_FLIP | DDSCAPS_VIDEOMEMORY;
+        d.dwBackBufferCount = 2;
+        IDirectDrawSurface *f = NULL, *b = NULL, *g = NULL;
+        HR(IDirectDraw_CreateSurface(dd, &d, &f, NULL), DDERR_OUTOFVIDEOMEMORY);
+        CHECK(!f && hal_free(dd) == free0, "partial primary allocation leaked");
+        f = mk_primary(dd, 2);
+        DDSCAPS caps = { 0 };
+        HR(IDirectDrawSurface_GetCaps(f, &caps), DD_OK);
+        CHECK((caps.dwCaps & DDSCAPS_SYSTEMMEMORY) && hal_free(dd) == free0, "primary fallback");
+        IDirectDrawSurface_Release(f);
+
+        d.dwBackBufferCount = 1;
+        HR(IDirectDraw_CreateSurface(dd, &d, &f, NULL), DD_OK);
+        caps.dwCaps = DDSCAPS_BACKBUFFER;
+        HR(IDirectDrawSurface_GetAttachedSurface(f, &caps, &b), DD_OK);
+        HR(IDirectDrawSurface_GetCaps(b, &caps), DD_OK);
+        CHECK((caps.dwCaps & DDSCAPS_VIDEOMEMORY) && hal_free(dd) == left, "primary page cost");
+        BYTE *front = lock(f, NULL);
+        front[64 * 640 + 64] = 34;
+        unlock(f);
+        BYTE *back = lock(b, NULL);
+        back[64 * 640 + 64] = 85;
+        unlock(b);
+        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_DONOTWAIT), DDERR_WASSTILLDRAWING);
+        CHECK(page(runtime) == (DWORD)front && px(f, 64, 64, 1) == 34, "busy flip moved the front");
+        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+        CHECK(page(runtime) == (DWORD)back && px(f, 64, 64, 1) == 85 && px(b, 64, 64, 1) == 34,
+              "primary pages did not exchange");
+        HR(IDirectDraw_GetGDISurface(dd, &g), DD_OK);
+        CHECK(g == b, "GDI page did not move to the back");
+        IDirectDrawSurface_Release(g);
+        HR(IDirectDraw_FlipToGDISurface(dd), DD_OK);
+        CHECK(page(runtime) == (DWORD)front && px(f, 64, 64, 1) == 34 && px(b, 64, 64, 1) == 85,
+              "return to GDI");
+        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        CHECK(page(runtime) == (DWORD)front, "desktop page on leaving exclusive mode");
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, excl), DD_OK);
+        HR(IDirectDrawSurface_IsLost(f), DDERR_SURFACELOST);
+        HR(IDirectDrawSurface_IsLost(b), DDERR_SURFACELOST);
+        CHECK(hal_free(dd) == free0, "lost primary retained its pages");
+        HR(IDirectDrawSurface_Restore(f), DD_OK);
+        CHECK(hal_free(dd) == left, "restored primary page cost");
+        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+        IDirectDrawSurface_Release(b);
+        IDirectDrawSurface_Release(f);
+        CHECK(page(runtime) == (DWORD)front && hal_free(dd) == free0, "rotated primary release");
+    }
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    note("driver primary pages: PASS");
+}
+
 /* One overlay, two or three buffers. Release the three-buffer chain
  * after a partial rotation, as in the Rage Pro comparison. */
 static void t_hal_overlay_chain(IDirectDraw *dd, IDirectDrawSurface *p, DDSURFACEDESC d)
@@ -2952,6 +3020,7 @@ static void t_hal(IDirectDraw *dd)
     } else {
         t_hal_alloc(dd, th);
         t_hal_overlay(dd);
+        t_hal_primary(dd, th);
     }
 }
 

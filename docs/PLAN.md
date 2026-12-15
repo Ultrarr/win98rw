@@ -663,8 +663,13 @@ Next display work on emulators, in order:
    for packed offscreen surfaces. Both packages now accept
    [overlay chains](cleanroom/ati-base.md#overlay-flipping-chains)
    with one or two back buffers. Placement, Flip, release and
-   restoration after a mode change agree with SE. Check primary
-   flipping separately, including GDI ownership after switching back.
+   restoration after a mode change agree with SE.
+   [Primary flipping](cleanroom/ati-base.md#primary-flipping-chains)
+   on Rage Pro PCI now uses the installed driver's Flip callback.
+   Both packages match SE for page placement, switching back to GDI
+   and loss and restoration on re-entry to fullscreen mode. Check
+   the separate GetPixel colour difference present before the first
+   flip, then extend game coverage.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost

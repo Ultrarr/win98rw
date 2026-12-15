@@ -1372,6 +1372,67 @@ DDERR_SURFACELOST. After returning to the original depth, restore
 the front and check the back too. Show and flip again. All eight
 cycles agree, including the failed Restore at the other depth.
 
+### Primary flipping chains
+
+Use Rage Pro PCI with the BASE defaults and, separately, the ATIR3
+driver from SE. At 640×480, request exclusive fullscreen access at
+the desktop depth. Create a PRIMARYSURFACE with FLIP, COMPLEX and
+one or two back buffers. Subtract the free video memory after creation
+from the value before. Both systems charge only for the backs.
+
+| Driver | 8 bpp bytes per back | 16 bpp bytes per back |
+| --- | ---: | ---: |
+| BASE | 307264 | 614464 |
+| ATIR3 | 307200 | 614400 |
+
+On win98rw give the HAL one CreateSurface list with the desktop
+address first. BASE handles the call and allocates each back with
+64 extra bytes. ATIR3 returns NOTHANDLED, clears the addresses
+and supplies the display pitch throughout. The runtime reserves
+the rows in the linear heap. Both accept the Flip callback.
+
+Repeat with automatic placement, explicit system or video memory
+and normal, hardware-only and emulation-only creation. Force a
+shortage with 13 backs at 8 bpp and six at 16 bpp. Only normal
+creation with automatic placement falls back to a system chain on
+shortage. Explicit video memory or hardware-only creation gives
+OUTOFVIDEOMEMORY. Hardware-only creation also rejects explicit
+system memory with that error. Emulation-only creation rejects
+explicit video memory with NODIRECTDRAWHW. All 88 placement checks
+agree with SE, including caps and free memory after Release.
+
+Write bytes 34, 85 and 136 to the three pages. After a waiting
+Flip with a null target, Lock reads 85, 136 and 34. GetGDISurface
+finds the original desktop page at the front or in the first back
+buffer. It returns NOTFOUND when that page is in the third slot.
+FlipToGDISurface still swaps that page with the front, giving
+34, 136 and 85. With two pages the first Flip gives 85 and 34.
+The previous copy path gave 85 and 85 even though Flip succeeded.
+
+Change to normal cooperation after flipping three pages. Both
+surfaces queried (front and first back) remain valid and the two
+allocations stay charged. Re-entering exclusive mode loses them
+and returns the memory. Restore on the front charges both pages
+again. Rewrite the markers, flip to the second back explicitly
+and release the rotated chain. All four driver and depth pairs
+match SE, including zero outstanding bytes.
+
+At 16 bpp pause after each step. Compare the 88×48 rectangle
+at (32,48) in 86Box screenshots. On each package the six front
+bytes are 34, 85, 34, 136, 85 and 34. All 50,688 pixels in the
+twelve comparisons agree. A screen DC keeps reading the original
+page throughout. With an explicit SetDisplayMode at each depth,
+the locked bytes and GDI page lookup match at all 48 checkpoints.
+GetPixel already differs before the first Flip. For the repeated
+byte 34, compare the following COLORREF values. Check the palette
+and RGB conversion separately from page selection.
+
+| Mode | SE | win98rw |
+| --- | --- | --- |
+| 8 bpp, both drivers | 003F9FBFh | 0000CC00h |
+| 16 bpp, BASE | 00184828h | 00104420h |
+| 16 bpp, ATIR3 | 00189048h | 00108B41h |
+
 ### Blits with and without software fallback
 
 Use fresh objects in order N, H, E, releasing each before the next.

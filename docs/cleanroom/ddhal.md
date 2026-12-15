@@ -331,6 +331,12 @@ a new mode.
   The same driver supplies UYVY, TEST, UYVY and YUY2. HALTEST
   checks the filtered list, packed allocations, short pitch rejection,
   show, position, rollback after a failed move, hide and release.
+  W16DISP also advertises DDSCAPS_FLIP. For a [primary chain](ati-base.md#primary-flipping-chains)
+  the 32-bit callbacks check that CreateSurface receives the desktop
+  address, a list including all backs and no explicit pixel format.
+  Flip checks that the current address is still on display. The
+  test covers driver allocation and runtime allocation on the same
+  linear heap.
   W16RECT.DRV advertises one source key. Its 32-bit Blt accepts the
   resolved override. HALTEST checks the callback count and the pixels
   for Blt, BltFast and a one-off override on the same source. W16DISP

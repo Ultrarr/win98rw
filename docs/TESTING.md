@@ -1787,6 +1787,14 @@ The test driver also fails partway through creation and returns two
 pointers into the same block in a separate request. Both failures
 must leave the original amount of video memory free.
 
+Look for `driver primary pages: PASS` in the W16DISP run. The test
+driver first allocates each back buffer with a 64-byte prefix, then
+supplies only the pitch. The heap fits one back buffer. Request two
+to check rollback with explicit video memory and the system memory
+fallback with automatic placement. With one back buffer check the
+displayed address, Lock bytes, busy reply, GDI page, loss on re-entry
+to exclusive mode, Restore and final release after a flip.
+
 Look for `GDI desktop change: PASS` in both HALTEST runs. W16DISP
 rejects the request for 16 bpp. W16RECT changes to RGB555 while its
 test HAL still reports the 8 bpp heap. The window procedure must

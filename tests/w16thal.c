@@ -23,6 +23,48 @@ static DWORD made, destroyed;
 static FLATPTR first;
 static FLATPTR visible;
 static int flip_busy;
+static FLATPTR page;
+static DWORD runtime_pages;
+
+/* Select who allocates the next back buffer. Report which address
+ * the most recent primary flip put on screen, even after Release. */
+__declspec(dllexport) FLATPTR WINAPI W16THAL_Page(DWORD runtime)
+{
+    runtime_pages = runtime;
+    return page;
+}
+
+static DWORD create_primary(LPDDHAL_CREATESURFACEDATA d)
+{
+    typedef FLATPTR (WINAPI *alloc_fn)(LPDDRAWI_DIRECTDRAW_GBL, int, DWORD, DWORD);
+    alloc_fn alloc = (alloc_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "DDHAL32_VidMemAlloc");
+    LPDDRAWI_DDRAWSURFACE_LCL front = d->lplpSList[0];
+    d->ddRVal = DDERR_INVALIDOBJECT;
+    if (!alloc || d->dwSCnt < 2 || d->dwSCnt != d->lpDDSurfaceDesc->dwBackBufferCount + 1 ||
+        d->lpDDSurfaceDesc->dwFlags != (DDSD_CAPS | DDSD_BACKBUFFERCOUNT) ||
+        front->lpGbl->fpVidMem != d->lpDD->vmiData.fpPrimary || front->lpGbl->lPitch != 640)
+        return HANDLED;
+    page = front->lpGbl->fpVidMem;
+    if (runtime_pages)
+        front->lpGbl->fpVidMem = 0;
+    for (DWORD i = 1; i < d->dwSCnt; i++) {
+        LPDDRAWI_DDRAWSURFACE_LCL b = d->lplpSList[i];
+        if (b->lpGbl->fpVidMem || b->lpGbl->lPitch ||
+            !(b->dwFlags & DDRAWISURF_PARTOFPRIMARYCHAIN) || !(b->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
+            return HANDLED;
+        b->lpGbl->lPitch = 640;
+        if (!runtime_pages) {
+            FLATPTR base = alloc(d->lpDD, 0, 640 * 480 + 64, 1);
+            if (!base) {
+                d->ddRVal = DDERR_OUTOFVIDEOMEMORY;
+                return HANDLED;
+            }
+            b->lpGbl->fpVidMem = base + 64;
+        }
+    }
+    d->ddRVal = DD_OK;
+    return runtime_pages ? NOTHANDLED : HANDLED;
+}
 
 /* HALTEST uses widths 65..70 to select different driver replies on
  * W16DISP's linear heap. The other tests use runtime allocation. */
@@ -57,6 +99,8 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
     d->ddRVal = DD_OK;
     if (!d->lpDDSurfaceDesc)             /* W16TEST's empty request */
         return HANDLED;
+    if (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
+        return create_primary(d);
     /* The legacy depth field also implies an explicit global format. */
     if (!!(d->lpDDSurfaceDesc->dwFlags & (DDSD_PIXELFORMAT | DDSD_ZBUFFERBITDEPTH)) !=
         !!(d->lplpSList[0]->dwFlags & DDRAWISURF_HASPIXELFORMAT)) {
@@ -261,6 +305,19 @@ static DWORD WINAPI blt_status(DWORD *d)
 
 static DWORD WINAPI flip(LPDDHAL_FLIPDATA d)
 {
+    if (d->lpSurfCurr->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE) {
+        FLATPTR target = d->lpSurfTarg->lpGbl->fpVidMem;
+        if (d->Flip != flip || d->lpSurfCurr->lpGbl->fpVidMem != page || !target || target == page ||
+            !(d->lpSurfTarg->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
+            d->ddRVal = DDERR_INVALIDOBJECT;
+        else if (d->dwFlags & DDFLIP_DONOTWAIT)
+            d->ddRVal = DDERR_WASSTILLDRAWING;
+        else {
+            page = target;
+            d->ddRVal = DD_OK;
+        }
+        return HANDLED;
+    }
     if (d->dwFlags & DDFLIP_NOVSYNC)
         return NOTHANDLED;              /* test the UpdateOverlay fallback */
     LPDDRAWI_DDRAWSURFACE_GBL a = d->lpSurfCurr->lpGbl, b = d->lpSurfTarg->lpGbl;
