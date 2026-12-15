@@ -112,7 +112,15 @@ is. Only the test's own summary counts: a test that starts copies of
 itself (user32 `msg`, `dde`) gets one summary line from each, and the
 line starts with the process id, so the runner takes the one of the
 process it started; a test whose own process dies is a `crash` even
-when its children finished. The summary line per test is
+when its children finished. When a test has ended, by itself or at its
+time limit, the runner ends every process it started that is still
+running, and theirs (found through Toolhelp32's parent process ids;
+`WINETEST: ending process ...` in the log): a client or server left
+behind by a test that timed out kept its windows and conversations, and
+the tests after it waited for it until their own limits (`kernel32
+virtual` or `user32 dde`, then `user32 input` timing out, and `comctl32
+combo`, `updown`, `monthcal` and `listview` running fewer tests, in some
+full runs and not others). The summary line per test is
 `WINETEST: dsound:ds3d8: 757 tests, 26 failures, 0 skipped, 100 ms (list:
 26): same`. The runner also writes `WINETEST.TXT` and, on port E9h,
 `WINETEST-LST:` lines: the results in the list's format.
