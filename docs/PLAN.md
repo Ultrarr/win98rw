@@ -461,7 +461,7 @@ Done:
   `DRVINST /F` and the Drivers page find drivers for the computer's
   devices in a driver pack (`make system DRIVERPACK=1`,
   [DRIVERPACK.md](DRIVERPACK.md)).
-- `REGEDIT.EXE` (#23, #34, #PRNUM): the window as in Windows 98, .REG
+- `REGEDIT.EXE` (#23, #34, #380): the window as in Windows 98, .REG
   import and export, a text mode, the Windows 98 command line; shortcut
   menus on keys and values, going to a name by typing its first letters.
 - `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen; the
