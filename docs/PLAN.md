@@ -82,7 +82,7 @@ these paths work.
 | 4 | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see below |
 | 5 | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
 | 6 | DirectX 1–9 and display and sound drivers | software rendering, existing 2D acceleration and sound playback work. Open work includes native display drivers beyond Cirrus, laptop WDM sound and finally hardware 3D through vendor drivers |
-| 7 | Real hardware and speed | in QEMU ahead of Windows 98 on every measured row (boot time, memory, program start, windows, messages, file calls); games within a few percent of it; a system disk for CF/SD cards; the kernel log in a file on it; left: the laptops themselves |
+| 7 | Real hardware and speed | in QEMU ahead of Windows 98 on boot time, memory, program start, messages and file calls; creating, painting and closing a window is behind it on the Pentium MMX and Pentium III profiles; games within a few percent of it; a system disk for CF/SD cards; the kernel log in a file on it; power management through the APM BIOS; a serial test link to another computer; left: the window row and the laptops themselves |
 
 ## Stage 1. Test bench
 
@@ -92,13 +92,28 @@ Done:
   from the latest releases (versions in `scripts/toolchain.env` and
   `scripts/qemu.env`; #1, #16). FreeDOS is a pinned commit of
   freedos-libretto with the release build of FreeCOM.
-- CI builds and tests three CPU builds in QEMU and measures each against
-  Windows 98 (#45, #75, #123; [STRUCTURE.md](STRUCTURE.md#ci),
-  [BUILD.md](BUILD.md), [BENCH.md](BENCH.md)).
+- CI in two levels (#260, [STRUCTURE.md](STRUCTURE.md#ci)): a quick
+  check of the Pentium MMX build on every PR, and a full run (by hand,
+  on a release tag and after every 10 merges) that builds and tests the
+  three CPU builds in QEMU and measures each against Windows 98 (#45,
+  #75, #123; [BUILD.md](BUILD.md), [BENCH.md](BENCH.md)).
+- Wine's conformance tests in the full run
+  ([directx/winetest.md](directx/winetest.md)): the DirectX ones, and
+  those of `kernel32`, `user32`, `gdi32` and `comctl32` with what
+  Windows 98 itself gives as the reference (#258). A test that does
+  worse than its record fails the run.
 - 86Box profiles for the main laptops (#2,
   [../86box/README.md](../86box/README.md)).
 - `system.img`, a bootable disk image for CF/SD cards (#118,
-  [TESTING.md](TESTING.md#the-system-disk)).
+  [TESTING.md](TESTING.md#the-system-disk)); `system.vdi` for VirtualBox
+  from the newest CI disk (workflow `VDI`, #349). For VirtualBox's BIOS
+  the loader turns A20 on again after its last BIOS call (#353).
+- A serial test link for real hardware (#326–#331,
+  [SERIAL.md](SERIAL.md), [W98LINK.md](W98LINK.md)): the kernel drives a
+  16550 port, and over a null-modem cable the agent `W98AGENT.EXE` runs
+  programs, moves files, takes screenshots and types for `w98link` on
+  another computer; the machine restarts after a panic or a hang, and
+  `W98SYNC` updates the disk before the kernel starts.
 
 ## Stage 2. Kernel instead of VMM32
 
@@ -413,20 +428,43 @@ Done:
 - WINMM: the MCI `cdaudio` device on the kernel's CD-ROM drives and
   `MCI_BREAK` (#225), auxiliary devices for the CD and line volumes
   (#236).
+- Sound with a reserve (#255, [directx/dsound.md](directx/dsound.md)):
+  WINMM's ring for the card is 64 KiB, and DirectSound writes silence
+  ahead of its mixer, so a mixer that comes late is heard as silence.
+- What Wine's tests of the system DLLs showed
+  ([directx/winetest.md](directx/winetest.md#the-system-dlls-tests)):
+  scroll bars as Windows 98 has them (#259); COMCTL32's toolbar, list
+  view, month calendar, date and time picker and its DPA, DSA and MRU
+  lists (#261); `GetQueueStatus`, the order of hooks and what a thread
+  may do with another thread's window (#262).
+- Windows move and size by the caption and the border (#388): `SC_MOVE`
+  and `SC_SIZE` with `WM_MOVING`, `WM_SIZING` and the keyboard, the
+  contents or an outline while dragging (`DRAGFULL`,
+  [SETTINGS.md](SETTINGS.md)). A message to a subclassed window of
+  another process runs in that process (#383).
+- Waitable timers (#374): `CreateWaitableTimer`, `OpenWaitableTimer`,
+  `SetWaitableTimer` with periods and completion routines (run in the
+  setting thread's alertable waits, also `MsgWaitForMultipleObjectsEx`
+  with `MWMO_ALERTABLE`), `CancelWaitableTimer` (W32TEST 135-138).
+- KERNEL32 as Windows 98 drivers' DLLs and programs meet it:
+  `GetSystemInfo` and `IsProcessorFeaturePresent` report the processor
+  found (#291, [BUILD.md](BUILD.md#processor-information-at-run-time)),
+  shared `VirtualAlloc` blocks (#308,
+  [TESTING.md](TESTING.md#shared-virtualalloc-on-windows-98)), DLLs with
+  shared writable sections (#345, [TESTING.md](TESTING.md#shared-dll-data)),
+  `HeapValidate` and heap calls that refuse stale and foreign blocks
+  (#287, [TESTING.md](TESTING.md#heap-damage)).
+- The registry tree in memory: one allocation per key or value, name
+  and data included (#282,
+  [memory measurement](BENCH.md#registry-tree-memory)).
 
 Left:
 
-- [x] Waitable timers: `CreateWaitableTimer`, `OpenWaitableTimer`,
-  `SetWaitableTimer` with periods and completion routines (run in the
-  setting thread's alertable waits, also `MsgWaitForMultipleObjectsEx`
-  with `MWMO_ALERTABLE`), `CancelWaitableTimer` (W32TEST 135-138)
 - [ ] Programs on a CD or on drives DOS serves are read whole when they
   start, not paged in from their files
   ([SWAP.md](SWAP.md#pages-of-files))
 - [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
   program has asked for yet (`tools/apigap.py` lists them)
-- [x] One allocation per registry key or value, including the name and
-  value data ([memory measurement](BENCH.md#registry-tree-memory))
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0
@@ -449,7 +487,7 @@ Done:
   `HKCU\Control Panel\Desktop` and `SPI_SETDESKWALLPAPER`) and
   background colour, kept as a bitmap in the screen's format so a repaint
   is a few blits; the desktop's shortcut menu (Open on an item; Refresh
-  and Properties, which opens Control Panel → Display).
+  and Properties, which opens Control Panel → Display) (#386).
 - `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
   windows ([../apps/fm/README.md](../apps/fm/README.md)).
 - `CONTROL.EXE` (#22, #25, #95): Display (with the wallpaper, its layout
@@ -496,7 +534,9 @@ Done:
   the clock (16x16 copies kept by the shell), their tips, the mouse to the
   program as its callback message, icons of ended programs dropped,
   `TaskbarCreated` when the shell starts; tips over the battery and the
-  clock (the date).
+  clock (the date) (#382). The battery's charge is shown next to the
+  clock on a machine with an APM BIOS, with Stand By in the Start menu
+  (#376, stage 7).
 
 Left:
 
@@ -779,10 +819,11 @@ Done:
   profiles win98rw reaches the desktop in a third to two thirds of the
   time, uses about a quarter of the memory, starts and ends a small
   program 5 times faster, sends a message to another process 3.5 to 4
-  times faster and takes half of the idle CPU. Making and painting a
-  window, starting a program that opens one and starting FM.EXE are
-  ahead again since #248 (they fell behind with the icons, #195, and the
-  erase when a window is shown, #203).
+  times faster and takes half of the idle CPU. Starting a program that
+  opens a window and starting FM.EXE are ahead again since #248 (they
+  fell behind with the icons, #195, and the erase when a window is
+  shown, #203); making, painting and closing a window is behind again
+  on two profiles (see Left).
 - File calls on the kernel's own disks are 1.7 to 7 times faster than
   through DOS (#124) and all faster than on Windows 98: opening a file
   and listing a folder by about 35 %, small files by more than half,
@@ -806,6 +847,10 @@ Done:
   the desktop ends and on a panic, so the first runs on a laptop need no
   serial port or USB serial adapter; the previous start's log stays in
   `C:\W98RW.OLD`.
+- Power management through the APM BIOS (#376,
+  [cleanroom/apm.md](cleanroom/apm.md)): the battery's charge, standby
+  and suspend, `WM_POWERBROADCAST`. Checked in QEMU, whose BIOS has no
+  battery and comes straight back from standby.
 
 Left:
 
@@ -815,9 +860,15 @@ Left:
   speaker's timer ([BENCH.md](BENCH.md#games))
 - [ ] Extend [86Box tests](../86box/README.md) beyond the existing
   Parkan and Half-Life CD audio checks and the NFS II SE profiles.
-- [x] Power management (APM): the battery's charge, standby and suspend,
-  `WM_POWERBROADCAST` ([cleanroom/apm.md](cleanroom/apm.md)); still to
-  check on a laptop: the lid, the sleep key and the devices after waking
+- [ ] Creating, painting and closing a window is behind Windows 98 on
+  the Pentium MMX and Pentium III profiles (1.39 ms against 1.03 ms and
+  0.34 ms against 0.26 ms) since the full run of 2026-12-13; the full
+  run after #264 still had it ahead, so the cause lies in #262 or
+  #265–#273. The message round trip takes two thirds longer since then
+  as well and is still ahead ([BENCH.md](BENCH.md#results))
+- [ ] Power management on a laptop: the battery next to the clock, the
+  lid, the sleep key and the devices after waking
+  ([cleanroom/apm.md](cleanroom/apm.md#7-on-real-hardware))
 - [ ] PC Card (PCMCIA, CardBus) sockets: no driver, so no CF card in an
   adapter, CD-ROM drive or floppy drive on a card
 - [ ] Real drawing speed (the blitters) on 86Box and the laptops
@@ -859,16 +910,16 @@ registry, one program stopping the others. Done (#69–#74):
   reservations, 3000 GDI objects and 1600 windows at once.
 - Programs can commit more memory than the machine has: the swap file
   backs the promise ([SWAP.md](SWAP.md)).
+- A disk read does not stop every thread (#257, #289): a file call, a
+  page of the swap file or of a program's file, a DOS VM's redirector
+  call or a CD read that misses the cache gives its caller up while the
+  drive reads in the background, and is made again then
+  ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)).
 
 Left:
 
 - [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
   TEB)
-- [x] A disk read no longer stops every thread: a file call, a page of
-  the swap file or of a program's file, a DOS VM's redirector call or a
-  CD read that misses the cache gives its caller up while the drive
-  reads in the background, and is made again then
-  ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others))
 - [ ] Reads the system DLLs make for themselves, the module loader's and
   writes past the cache still wait inside the kernel; a long call inside
   a system DLL stops the others too (the watchdog only ends one that
@@ -951,9 +1002,9 @@ Left:
 - **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
 - **Modems and networking** (VCOMM, NDIS) are not planned.
 - **Memory protection** is not planned: `VirtualProtect` changes nothing
-  (all pages of a program are writable, no `PAGE_GUARD`) and page 0
-  stays open to Win32 programs (see Known problems). The system is for
-  offline game machines.
+  (all pages of a program are writable, no `PAGE_GUARD`), and of the
+  first megabyte only the interrupt table is closed to Win32 programs
+  (#264, see Known problems). The system is for offline game machines.
 - **VCPI** only for a DOS program that has the machine (no desktop, no
   other VM), as Windows 98's MS-DOS mode; never in DOS windows, where
   Windows 98 has none either ([VCPI.md](VCPI.md)). A program that asks

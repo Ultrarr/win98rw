@@ -70,9 +70,11 @@ from a hard disk or CF card straight into its desktop.
   Radeon chips of the test laptops. The Windows 98 Cirrus display driver
   also runs: it sets the mode, draws for GDI and serves DirectDraw
   through its own HAL.
-- **Shell and programs.** A desktop with a taskbar and Start menu, a
-  two-panel file manager, a control panel with a Device Manager and a
-  page for all of win98rw's own settings, a registry editor and an
+- **Shell and programs.** A desktop with wallpaper, a taskbar with a
+  Start menu, a notification area and the battery's charge (APM, with
+  standby), a two-panel file manager, a control panel with a Device
+  Manager and a page for all of win98rw's own settings, a registry
+  editor and an
   MS-DOS window (text and the VGA's graphics modes, with the mouse and
   the clipboard; Windows programs start from it too), in English and
   Russian.
@@ -80,7 +82,8 @@ from a hard disk or CF card straight into its desktop.
   comes up in a third to two thirds of the time and takes about a
   quarter of the memory. Starting a small program, sending messages and
   making file calls are faster. Creating, painting and closing a window
-  also takes less time on all three QEMU profiles. Doom II and Quake II
+  takes less time on the 486 profile and about a third more on the
+  Pentium MMX and Pentium III profiles. Doom II and Quake II
   run within 1 to 2 % of their speed on
   Windows 98 ([docs/BENCH.md](docs/BENCH.md)).
 
