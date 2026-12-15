@@ -271,8 +271,9 @@ using the selected CPU loop.
 
 On a hosted desktop, a single source key between XRGB8888 offscreen
 system surfaces follows the [SE comparison rules](../cleanroom/ati-base.md#reproducing-the-comparison).
-Plain copies can reuse the source's previous mask for the same
-masked key. Mirrors and stretches use the currently selected formats.
+Plain copies of the whole source can reuse its previous mask for the
+same masked key. [Partial copies and overlaps](../cleanroom/ati-base.md#partial-copies-and-overlap),
+mirrors and stretches use the currently selected formats.
 The surface format itself stays unchanged. Destination keys, ranges,
 video surfaces and WHITENESS still use the format mask.
 
@@ -285,16 +286,16 @@ destination.
 Other stretches use [integer sampling](../cleanroom/ati-base.md#software-stretch-sampling)
 with separate rounding for rows, columns, mirrors and keyed copies.
 The HEL reuses the column indices across rows in strips of up to
-256 pixels. Each strip keeps the original destination origin.
+256 pixels. Each strip keeps the origin of its visible rectangle.
 The built-in driver supports mirroring, source and destination
 colour keys and both together at every depth. `DDCKEY_COLORSPACE`
 and blit overrides use inclusive ranges of packed pixel values or
 palette indices. The HEL handles ranges for the built-in driver.
 Simple clipped copies and fills go to the driver one rectangle at a
-time. For clipped stretches, mirrors and overlapping
-self-copies, the HEL walks the region with the original source and
-destination rectangles. Every piece uses the same sampling grid and
-mirror axes. Overlapping pieces share one snapshot of the source.
+time. For [clipped stretches](../cleanroom/ati-base.md#clipped-stretches)
+and mirrors the HEL projects both edges of each visible rectangle
+onto the original source before sampling. Overlapping pieces share
+one snapshot of the source.
 
 ### Colour keys
 

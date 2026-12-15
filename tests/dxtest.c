@@ -635,6 +635,46 @@ static void t_stretch_samples(IDirectDraw *dd, int bytes)
     HR(IDirectDrawSurface_Blt(dst, &odd, src, &from, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(dst, 3, 1, bytes) == 10 && px(dst, 4, 1, bytes) == (bytes == 2 ? 10u : 11u) &&
           px(dst, 7, 1, bytes) == (bytes == 2 ? 15u : 16u), "odd stretch origin at %d bpp", 8 * bytes);
+
+    /* Project [1,9) from an 11-pixel destination onto five source
+     * pixels. SE stretches [0,4), or [1,5) with both axes reversed. */
+    struct { RGNDATAHEADER h; RECT r; } region = { 0 };
+    region.h.dwSize = sizeof region.h;
+    region.h.iType = RDH_RECTANGLES;
+    region.h.nCount = 1;
+    region.h.nRgnSize = sizeof region.r;
+    region.h.rcBound = region.r = (RECT){ 3, 3, 11, 11 };
+    IDirectDrawClipper *clip = NULL;
+    HR(IDirectDraw_CreateClipper(dd, 0, &clip, NULL), DD_OK);
+    HR(IDirectDrawClipper_SetClipList(clip, (RGNDATA *)&region, 0), DD_OK);
+    RECT five = { 1, 1, 6, 6 }, eleven = { 2, 2, 13, 13 };
+    for (int mirror = 0; mirror <= 1; mirror++) {
+        DDBLTFX fx = { 0 };
+        fx.dwSize = sizeof fx;
+        fx.dwDDFX = DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN;
+        fill(dst, NULL, 0xEE);
+        HR(IDirectDrawSurface_SetClipper(dst, clip), DD_OK);
+        DWORD flags = DDBLT_WAIT | DDBLT_KEYSRC | (mirror ? DDBLT_DDFX : 0);
+        HR(IDirectDrawSurface_Blt(dst, &eleven, src, &five, flags, &fx), DD_OK);
+        HR(IDirectDrawSurface_SetClipper(dst, NULL), DD_OK);
+        p = lock(dst, &pitch);
+        int bad = 0;
+        for (int y = 0; y < 14; y++)
+            for (int x = 0; x < 20; x++) {
+                DWORD want = 0xEE, got = 0;
+                if (x >= 3 && x < 11 && y >= 3 && y < 11) {
+                    int u = (x - 3) / 2, v = (y - 3) / 2;
+                    want = mirror ? 1 + (4 - u) + 8 * (4 - v) : 1 + u + 8 * v;
+                    if (want == key.dwColorSpaceLowValue)
+                        want = 0xEE;
+                }
+                memcpy(&got, p + y * pitch + x * bytes, (unsigned)bytes);
+                bad += got != want;
+            }
+        unlock(dst);
+        CHECK(!bad, "clipped stretch at %d bpp, mirror %d: %d wrong pixels", 8 * bytes, mirror, bad);
+    }
+    IDirectDrawClipper_Release(clip);
     IDirectDrawSurface_Release(dst);
     IDirectDrawSurface_Release(src);
 
@@ -734,8 +774,7 @@ static void t_clip_list(IDirectDraw *dd)
     fill(dst, NULL, 9);
     CHECK(px(dst, 0, 0, 1) == 9 && px(dst, 138, 0, 1) == 9 && px(dst, 138, 1, 1) == 1 &&
           px(dst, 137, 0, 1) == 1, "long clipped fill");
-    /* Each visible strip is one pixel wide. Scaling the source rectangle
-     * separately for each strip would round those strips down to zero. */
+    /* Each visible strip is one pixel wide. */
     IDirectDrawSurface *src = mk_surface(dd, 70, 1, 8, DDSCAPS_SYSTEMMEMORY);
     BYTE *pixels = lock(src, NULL);
     for (int x = 0; x < 70; x++)
@@ -764,6 +803,22 @@ static void t_clip_list(IDirectDraw *dd)
     RECT from = { 0, 0, 138, 1 }, to = { 2, 0, 140, 1 };
     HR(IDirectDrawSurface_Blt(dst, &to, dst, &from, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(dst, 2, 0, 1) == 78 && px(dst, 4, 0, 1) == 77, "overlapping clip pieces");
+    /* Both edges round to the same source coordinate. At the right
+     * edge it would be one past the last valid pixel. */
+    in.h.nCount = 2;
+    in.h.nRgnSize = 2 * sizeof(RECT);
+    in.h.rcBound = (RECT){ 1, 0, 8, 1 };
+    in.r[0] = (RECT){ 1, 0, 2, 1 };
+    in.r[1] = (RECT){ 7, 0, 8, 1 };
+    HR(IDirectDrawClipper_SetClipList(c, (RGNDATA *)&in, 0), DD_OK);
+    src = mk_surface(dd, 4, 1, 8, DDSCAPS_SYSTEMMEMORY);
+    pixels = lock(src, NULL);
+    memcpy(pixels, "ABCD", 4);
+    unlock(src);
+    to = (RECT){ 0, 0, 8, 1 };
+    HR(IDirectDrawSurface_Blt(dst, &to, src, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 1, 0, 1) == 'B' && px(dst, 7, 0, 1) == 'D', "rounded clip edges");
+    IDirectDrawSurface_Release(src);
     IDirectDrawSurface_Release(dst);
     IDirectDrawClipper_Release(c);
 }
@@ -2121,6 +2176,18 @@ static void t_source_mask(IDirectDraw *dd, DWORD desktop)
     HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_SRCBLT, &key), DD_OK);
     DWORD first = desktop == 0x70006 ? 0xFFFFFF : desktop;
     check_source_mask(s, d, KEY_PLAIN, first);
+    if (desktop == 0x70006) {
+        /* Overlap selects the current format, even through BltFast.
+         * The first pixel (1) stays transparent, the second (2) moves. */
+        RECT part = { 0, 0, 32, 1 };
+        HR(IDirectDrawSurface_SetColorKey(d, DDCKEY_SRCBLT, &key), DD_OK);
+        HR(IDirectDrawSurface_BltFast(d, 1, 0, d, &part, DDBLTFAST_SRCCOLORKEY), DD_OK);
+        CHECK(px(d, 1, 0, 4) == 2 && px(d, 2, 0, 4) == 2, "overlapping key comparison");
+        fill(d, NULL, 0x55);
+        HR(IDirectDrawSurface_BltFast(d, 0, 0, s, &part, DDBLTFAST_SRCCOLORKEY), DD_OK);
+        CHECK(px(d, 0, 0, 4) == 0x55 && px(d, 1, 0, 4) == 2, "partial source reused full mask");
+        check_source_mask(s, d, KEY_FAST, first);
+    }
     check_source_mask(s, d, KEY_MIRROR, desktop);
     check_source_mask(s, d, KEY_WIDE, desktop);
     check_source_mask(s, d, KEY_FAST, first);

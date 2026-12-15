@@ -621,8 +621,10 @@ Next display work on emulators, in order:
    offered by the installed driver beyond the VBE list.
    The [32-bit source key comparison](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
    now matches BASE and ATIR3 on PCI for ordinary and stretched
-   copies, mirrors and retained system surfaces. Check clipped and
-   overlapping copies separately. Keep the experimental
+   copies, mirrors and retained system surfaces. BASE also matches
+   all 360 [partial and overlapping copies](cleanroom/ati-base.md#partial-copies-and-overlap).
+   Keep writes inside the clip in the two [8 bpp cases](cleanroom/ati-base.md#clipped-stretches)
+   where SE writes beyond it. Keep the experimental
    [display node notification](cleanroom/vdd.md#display-devnode-notification)
    off for ATIR3.
    Compare the remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
