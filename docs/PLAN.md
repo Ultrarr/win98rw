@@ -790,6 +790,7 @@ Next display work on emulators, in order:
    HEL support. The [certification comparison](cleanroom/ati-base.md#directdraw-certification)
    covers both PCI drivers. win98rw reports certification for all
    drivers as a compatibility policy, including BASE.
+   The [HEL dwCaps2](cleanroom/ati-base.md#hel-dwcaps2) now matches SE.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),

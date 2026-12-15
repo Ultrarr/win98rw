@@ -405,6 +405,28 @@ differences need operation tests before changing what DDRAW advertises.
 | [dwZBufferBitDepths](#depth-surfaces) | 00000400h | 00000400h |
 | ddsCaps.dwCaps | 00421350h | 1002CB7Ch |
 
+#### HEL dwCaps2
+
+The win98rw value above predates the certification change, which
+made it 00081801h. The extra bits were DDCAPS2_NOPAGELOCKREQUIRED
+(800h), DDCAPS2_WIDESURFACES (1000h) and DDCAPS2_CANRENDERWINDOWED
+(80000h). SE reported 00000001h on the active HEL for both packages,
+at 8 and 16 bpp, in normal and exclusive mode. The disabled device in
+emulation-only mode reported 00080001h, and the runtime added
+CANRENDERWINDOWED to the ATIR3 device caps. So SE treats windowed
+rendering as a device property and gives the HEL none of the three.
+
+The three bits describe the device side of our VBE driver. Its heap
+is linear, so a video memory surface may be wider than the primary.
+Its blits run on the CPU and need no page lock. Nothing in DDRAW or
+D3DIM reads these bits from the HEL result. Applications that pick
+windowed rendering or wide surfaces read the device result, which
+keeps them. Our choice: the HEL result carries DDCAPS2_CERTIFIED alone, and
+every device result gets CANRENDERWINDOWED from the runtime. Without
+a display driver HAL the device keeps WIDESURFACES and
+NOPAGELOCKREQUIRED. DXTEST checks both results in normal,
+emulation-only and HAL sessions.
+
 The earlier HEL reported 00000603h. Check dwCKeyCaps, dwSSBCKeyCaps,
 dwSVBCKeyCaps and dwVSBCKeyCaps in that order. SE returned 200h
 four times for the active HEL, including DDCREATE_EMULATIONONLY.

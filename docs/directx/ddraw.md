@@ -51,6 +51,11 @@ claim about the signature of an installed file. The driver's callback
 tables, capability checks and the choice of blitter are unchanged.
 Windows 98 SE [distinguished the two Rage Pro packages](../cleanroom/ati-base.md#directdraw-certification).
 
+The HEL result's `dwCaps2` is `DDCAPS2_CERTIFIED` alone, as on
+Windows 98 SE. `DDCAPS2_CANRENDERWINDOWED` is added to every device
+result. The VBE device also reports `DDCAPS2_WIDESURFACES` and
+`DDCAPS2_NOPAGELOCKREQUIRED`. See [HEL dwCaps2](../cleanroom/ati-base.md#hel-dwcaps2).
+
 ## Display
 
 GDI32 owns the screen. `ddi.c` scans the VBE mode list once (8, 15/16,

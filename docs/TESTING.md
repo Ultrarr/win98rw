@@ -1929,6 +1929,8 @@ HALTEST checks [certification](cleanroom/ati-base.md#directdraw-certification)
 on the device and HEL, including the disabled device in emulation-only
 mode. Hardware-only mode must keep the disabled HEL's dwCaps2 at zero.
 Check that IDirectDraw7 reports WHQL level 1 with the test HAL.
+DXTEST also requires HEL dwCaps2 to equal DDCAPS2_CERTIFIED and each
+enabled or disabled device to report CANRENDERWINDOWED.
 
 On W16RECT look for `DirectDraw desktop return: PASS`. Start at
 640×480×8, switch temporarily to 16 bpp through GDI and restore before
