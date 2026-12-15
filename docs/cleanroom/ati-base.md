@@ -1652,7 +1652,8 @@ first visible column controls the repeated word.
 
 These observations cover positive extents between separate DIBs.
 See [mirroring](#mirrored-stretchblt-at-16-bpp) for negative extents.
-Check format changes and StretchDIBits separately.
+See [StretchDIBits](#stretchdibits-at-16-bpp) for raw sources.
+Check format changes separately.
 
 ### StretchBlt within one bitmap
 
@@ -1759,6 +1760,78 @@ the 32-bit hash h with (31 × h) XOR the next word.
 All 12,288 hashes match SE on BASE and ATIR3. These tests use
 fully backed sources. For a reflected group that runs past the
 bitmap edge, win98rw leaves the destination word unchanged.
+
+### StretchDIBits at 16 bpp
+
+Use the two Rage Pro PCI drivers at 640×480×8. Pass the raw words
+of a 32×32 RGB555 or RGB565 DIB to StretchDIBits with DIB_RGB_COLORS.
+Select a DIB of the same format into the destination DC. Check the
+signed scan count and hash the whole destination in logical row
+order as in the [mirror tests](#mirrored-stretchblt-at-16-bpp).
+
+On Windows 98 SE the source Y counts from the bottom for **both**
+storage orders. For a signed source height H the logical top is
+bitmap height − Y − H before correcting negative extents. For
+example, Y = 3 and H = 8 in a top-down source start at logical
+row 21. Y = 21 and H = 8 in a bottom-up source start at row 3.
+The function returns H, including its sign. Apply the one-pixel
+origin correction to every negative extent, even when both signed
+sizes match.
+
+For positive SRCCOPY outside HALFTONE, a size change of just one
+pixel already uses the [packed sampler](#stretchblt-sampling-at-16-bpp).
+With an even destination X, stretching 7×8 to 8×7 selects relative
+columns 0,1,2,2,3,4,5,6 and rows 0,1,2,4,5,6,7. SRCINVERT repeats
+the last column and drops the last row. A reflection uses the
+ordinary raster sampler on both axes.
+
+To reproduce the separate-buffer checks, start with the five
+mirror sizes and COLORONCOLOR. Use a top-down destination at (4,4)
+and both source orientations with the Y values above, adjusted
+for height. Then run both six-size mirror sweeps with separate
+input in each storage order. Give both orientations the same
+logical source at (3,3). On each driver the coordinate checks and
+the two sweeps now match SE in all 12,928 cases, up from 36 at #400.
+
+For another 6,144 cases, use the second sweep's word pattern and
+initialise the destination to 52A5h. For k from 0 through 15 use
+width 2 + k and height 2 + ((3k + 5) mod 16). Alternate source
+coordinates (3,5) and (0,0). Place the destination at (4,4) for
+top-down and (5,4) for bottom-up, with matching input orientation.
+Vary each size by −1, 0 and +1 independently. Repeat the three
+height increases clipped to (6,5) through (18,21) exclusive.
+
+#### Reading the selected DIB
+
+Pass the destination's own bits as input and compare with a
+separate copy of the same initial words. On SE, 406 of 3,072
+pairs differ in the first six-size sweep with matching storage
+orders. All 2,304 reflected pairs agree. Reflections and stretches
+through the ordinary raster sampler read the original words.
+
+For a row copy or packed stretch, later reads can see earlier
+writes. A model that matches both drivers reads aligned horizontal
+pairs before writing either word and walks rows from top to bottom
+within each clip rectangle. Visit rectangles on the same band from
+left to right. For positive unscaled and positive packed copies
+visit lower bands first. For other unscaled and one-pixel edge
+copies start with lower bands if the destination starts below the
+source. For packed copies with negative extents start at the top.
+The shared-buffer check in win98rw requires the same first row,
+pitch and dimensions. Offset views remain untested.
+
+Repeat with the second word pattern, source (5,5) and destinations
+(5,5), (7,5), (7,6), (6,7), (4,3) and (2,6). Add 7×7 to 8×8 and
+8×7 to 7×8 to the first six sizes. Use COLORONCOLOR and HALFTONE,
+both raster operations and all four sign combinations without
+reflection. Exclude (7,6) to (10,9) on the bottom-up destination
+only, then on the top-down destination only. In each run 1,372
+of 3,072 pairs differ on SE.
+
+In total, all 37,504 calls per driver agree with SE. A separate
+RGB565 check also matches 624 rows of 15 sampled coordinates
+for SRCCOPY using the first six sizes with positive extents or
+both widths negative.
 
 ### Ellipse and rounded rectangle outlines
 

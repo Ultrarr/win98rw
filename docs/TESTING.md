@@ -820,6 +820,14 @@ Reverse a row in place and check the spare bit of RGB555. Reflect
 7×8 to 8×7 to distinguish ordinary stretch sampling from the
 one-pixel shortcut.
 
+GUITEST /T checks 189–197 exercise [StretchDIBits at 16 bpp](cleanroom/ati-base.md#stretchdibits-at-16-bpp).
+Use a nonzero source Y in each storage order, then check equal
+negative widths and the signed row count. Compare SRCCOPY with
+SRCINVERT for 7×8 to 8×7. Pass the destination bits as input to
+a reflection, a copy around a hole and a packed reduction. Check
+the words on either side of a pair boundary. Keep a separate
+SetDIBitsToDevice check for the top-down scan-line origin.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)

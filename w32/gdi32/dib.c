@@ -290,11 +290,8 @@ EXPORT int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx, int 
     struct surf s;
     if (!d || !bits || !bmi || !surf_from_bmi(&s, bmi, bits, usage, d))
         return 0;
-    /* DIB coordinates count from the bottom for bottom-up DIBs: sy is the
-     * distance of the rectangle's lower edge from the last row */
-    int top = bmi->bmiHeader.biHeight > 0 ? s.h - sy - sh : sy;
     int X = lx(d, x), Y = ly(d, y);
-    blit(d, X, Y, lx(d, x + w) - X, ly(d, y + ht) - Y, &s, NULL, sx, top, sw, sh, rop);
+    stretch_blit(d, X, Y, lx(d, x + w) - X, ly(d, y + ht) - Y, &s, NULL, sx, sy, sw, sh, rop);
     return sh;
 }
 

@@ -2442,6 +2442,77 @@ static void test_stretch16(HDC screen)
                 if (d[y * 16 + x + 1] != high + 16 * reduced[y] + reflected[x])
                     fail(188, "one-pixel shortcut applied to reflection");
 
+        /* Raw DIB heights describe memory order. For 16-bit transfers
+         * SE measures the source rectangle from the bottom in either
+         * orientation, including top-down input with a nonzero Y. */
+        const BITMAPINFO *info = (const BITMAPINFO *)&bi;
+        if (StretchDIBits(dst, 0, 0, 8, 8, 0, 2, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[0] != 0x8060 || d[7 * 16 + 7] != 0x80D7)
+            fail(189, "top-down DIB subrectangle");
+        bi.h.biHeight = 16;
+        if (StretchDIBits(dst, 0, 0, 8, 8, 0, 2, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[0] != 0x8090 || d[7 * 16 + 7] != 0x8027)
+            fail(189, "bottom-up DIB subrectangle");
+        bi.h.biHeight = -16;
+
+        /* Matching negative widths include the starting pixel for a
+         * raw DIB, even though StretchBlt uses the BitBlt bounds. */
+        for (int p = 0; p < 256; p++) d[p] = 0;
+        if (StretchDIBits(dst, 8, 0, -8, 8, 8, 8, -8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[0] != 0 || d[1] != 0x8001 || d[8] != 0x8008 || d[9] != 0)
+            fail(190, "equal negative DIB widths");
+
+        /* Only the positive SRCCOPY takes the packed path here.
+         * SRCINVERT repeats the last column and drops the last row. */
+        static const BYTE packed[] = { 0, 1, 2, 2, 3, 4, 5, 6 };
+        if (StretchDIBits(dst, 0, 0, 8, 7, 0, 8, 7, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8)
+            fail(191, "DIB stretch row count");
+        for (int y = 0; y < 7; y++)
+            for (int x = 0; x < 8; x++)
+                if (d[y * 16 + x] != 0x8000 + 16 * reduced[y] + packed[x])
+                    fail(191, "packed DIB one-pixel change");
+        for (int p = 0; p < 256; p++) d[p] = 0x52A5;
+        if (StretchDIBits(dst, 0, 0, 8, 7, 0, 8, 7, 8, s, info, DIB_RGB_COLORS, SRCINVERT) != 8 ||
+            d[3 * 16 + 3] != (0x52A5 ^ 0x8033) || d[6 * 16 + 7] != (0x52A5 ^ 0x8066))
+            fail(192, "DIB raster operation one-pixel change");
+        if (StretchDIBits(dst, 0, 0, 8, 8, 0, 14, 8, -8, s, info, DIB_RGB_COLORS, SRCCOPY) != -8 ||
+            d[0] != high + 0xA0 || d[7 * 16 + 7] != high + 0x37)
+            fail(193, "DIB negative height or scan count");
+
+        /* The bits passed to StretchDIBits can be the destination DIB.
+         * Mirroring reads the original row even at equal magnitudes. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (StretchDIBits(dst, 7, 0, -8, 1, 0, 15, 8, 1, d, info, DIB_RGB_COLORS, SRCCOPY) != 1)
+            fail(194, "in-place DIB reflection");
+        for (int x = 0; x < 8; x++)
+            if (d[x] != high + 7 - x)
+                fail(194, "DIB reflection read a changed word");
+
+        /* An ordinary DIB copy can use earlier writes.
+         * The clipped lower band reads row 8 before the middle spans
+         * modify it, then row 10 reads the new row 9. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (ExcludeClipRect(dst, 7, 6, 10, 9) == ERROR ||
+            StretchDIBits(dst, 5, 4, 8, 8, 3, 5, 8, 8, d, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[6 * 16 + 7] != 0x8067 || d[6 * 16 + 10] != 0x8058 ||
+            d[9 * 16 + 7] != 0x8085 || d[10 * 16 + 7] != 0x8083)
+            fail(195, "clipped DIB row order");
+        SelectClipRgn(dst, NULL);
+
+        /* In a packed reduction column 7 takes the original word
+         * at 6 even though column 6 has just been written. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (StretchDIBits(dst, 5, 4, 6, 6, 3, 1, 12, 12, d, info, DIB_RGB_COLORS, SRCCOPY) != 12 ||
+            d[4 * 16 + 5] != 0x8044 || d[4 * 16 + 6] != 0x8044 ||
+            d[4 * 16 + 7] != 0x8046 || d[4 * 16 + 8] != 0x8048)
+            fail(196, "packed DIB read order");
+
+        /* SetDIBitsToDevice still counts from the start of a top-down
+         * scan-line array even for a nonzero source Y. */
+        if (SetDIBitsToDevice(dst, 0, 0, 8, 8, 0, 2, 0, 16, s, info, DIB_RGB_COLORS) != 16 ||
+            d[0] != 0x8020 || d[7 * 16 + 7] != 0x8097)
+            fail(197, "top-down scan-line transfer");
+
         SelectObject(src, os);
         SelectObject(dst, od);
         DeleteObject(a);

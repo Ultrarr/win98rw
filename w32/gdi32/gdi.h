@@ -328,6 +328,8 @@ void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
           int sx, int sy, int sw, int sh, DWORD rop);
+BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
+                  int sx, int sy, int sw, int sh, DWORD rop);
 /* obj.c: exact scaling for blits and mapping modes */
 u32 scale_div(u32 a, u32 b, u32 d, u32 *rem);
 int mdiv(int a, int n, int dn);
