@@ -1698,24 +1698,32 @@ static u32 combine16(struct surf *src, int x, int y, int w, int h, int mode)
     return v;
 }
 
+enum { MIRROR_X = 1, MIRROR_Y = 2 };
+
 static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, int dh,
                       struct surf *src, int sx, int sy, int sw, int sh,
-                      u32 code, const struct brush_fill *brush, int same)
+                      u32 code, const struct brush_fill *brush, int same, int mirror)
 {
-    int simple = iabs(sw - dw) <= 1 && iabs(sh - dh) <= 1;
-    int direct = !same && !simple && code == 0xCC && dd->stretch != HALFTONE;
+    int simple = !mirror && iabs(sw - dw) <= 1 && iabs(sh - dh) <= 1;
+    int direct = !mirror && !same && !simple && code == 0xCC && dd->stretch != HALFTONE;
     int combine = !simple && !direct && (sw > dw || sh > dh) &&
                   (dd->stretch == BLACKONWHITE || dd->stretch == WHITEONBLACK);
     u32 mask = simple || direct || src->gmask == 0x7E0 ? 0xFFFF : 0x7FFF;
     struct blit_axis start = stretch_axis16(clip->left - dx, sw, dw, 1, simple);
-    struct blit_axis v = stretch_axis16(clip->top - dy, sh, dh, 0, simple);
+    /* SE reverses the destination rows before sampling, but reverses
+     * the source columns after sampling. Keep both accumulators forward
+     * so the reduction groups still end at the same relative samples. */
+    int up = mirror & MIRROR_Y;
+    int top = up ? dy + dh - clip->bottom : clip->top - dy;
+    struct blit_axis v = stretch_axis16(top, sh, dh, 0, simple);
     /* A packed SRCCOPY starts with the vertical rounding rule in the
      * first column. At an odd visible X it emits its first word twice. */
     int first = start.pos;
     if (direct && clip->left == dx && sw > dw)
         first = (sw - 1 - dw / 2) / dw;
     int repeat = direct && (clip->left & 1);
-    for (int y = clip->top; y < clip->bottom; y++, blit_advance(&v, dh)) {
+    for (int i = 0; i < clip->bottom - clip->top; i++, blit_advance(&v, dh)) {
+        int y = up ? clip->bottom - 1 - i : clip->top + i;
         int yy = sy + v.pos;
         if ((u32)yy >= (u32)src->h)
             continue;
@@ -1726,13 +1734,20 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
             int leading = x - clip->left <= repeat;
             if (!leading)
                 blit_advance(&u, dw);
-            int xx = sx + (leading ? first : u.pos);
+            int col = leading ? first : u.pos;
+            int xx = sx + (mirror & MIRROR_X ? sw - 1 - col : col);
             if ((u32)xx >= (u32)src->w)
                 continue;
             u32 value;
             if (combine) {
                 int w = sample_count(&u), h = sample_count(&v);
-                if (same && (xx < w - 1 || yy < h - 1))
+                if (mirror & MIRROR_X) {
+                    /* The reflected endpoint is the left of the group. */
+                    if (w > src->w - xx)
+                        continue;
+                    xx += w - 1;
+                }
+                if ((same || mirror) && (xx < w - 1 || yy < h - 1))
                     continue;
                 value = combine16(src, xx, yy, w, h, dd->stretch);
             } else {
@@ -1848,11 +1863,6 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
             }
             continue;
         }
-        if (stretch && sdc && raw && src->bpp == 16 && src != ds && !fx && !fy &&
-            (src->gmask == 0x03E0 || src->gmask == 0x07E0)) {
-            stretch16(dd, &x, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL, 0);
-            continue;
-        }
         struct blit_axis first_x = blit_start((back_x ? x.right - 1 : x.left) - dx, sw, dw, fx, back_x);
         struct blit_axis v = blit_start((back_y ? x.bottom - 1 : x.top) - dy, sh, dh, fy, back_y);
         for (int yi = 0; yi < x.bottom - x.top; yi++, blit_advance(&v, dh)) {
@@ -1885,18 +1895,19 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
 /* On one surface even SRCCOPY uses the raster operation sampler. All
  * visible rectangles read the original source, including where they
  * overlap earlier writes. Preserve only the part inside the bitmap. */
-static BOOL blit_same16(struct dc *d, int dx, int dy, int dw, int dh,
-                        int sx, int sy, int sw, int sh, DWORD rop)
+static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src,
+                   int sx, int sy, int sw, int sh, DWORD rop, int mirror)
 {
-    struct surf *src = d->s, *saved = NULL;
+    int same = src == d->s;
+    struct surf *saved = NULL;
     RECT bounds = { 0, 0, src->w, src->h }, from = { sx, sy, sx + sw, sy + sh };
     RECT to = { dx, dy, dx + dw, dy + dh }, visible, overlap;
     rl_box(&d->eff, &visible);
     if (!rc_and(&to, &to, &visible) || !rc_and(&from, &from, &bounds))
         return TRUE;
-    int stretch = dw != sw || dh != sh;
+    int stretch = mirror || dw != sw || dh != sh;
     /* A single unscaled rectangle already has an overlap-safe walk. */
-    if ((stretch || d->eff.n > 1) && rc_and(&overlap, &from, &to)) {
+    if (same && (stretch || d->eff.n > 1) && rc_and(&overlap, &from, &to)) {
         int w = from.right - from.left, h = from.bottom - from.top;
         saved = surf_new(w, h, 16, NULL, 0);
         if (!saved)
@@ -1918,6 +1929,10 @@ static BOOL blit_same16(struct dc *d, int dx, int dy, int dw, int dh,
     }
     if (!saved)
         begin(d);
+    if (src->is_screen && !d->s->is_screen) {
+        cursor_hide();
+        drv_sync();
+    }
     u32 code = rop >> 16 & 0xFF;
     struct brush_fill f;
     int with_brush = uses_brush(code);
@@ -1926,7 +1941,7 @@ static BOOL blit_same16(struct dc *d, int dx, int dy, int dw, int dh,
     for (int i = 0; i < d->eff.n; i++) {
         RECT clip;
         if (rc_and(&clip, &to, &d->eff.r[i]))
-            stretch16(d, &clip, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL, 1);
+            stretch16(d, &clip, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL, same, mirror);
     }
     surf_free(saved);
     return TRUE;
@@ -1939,15 +1954,25 @@ static BOOL blit_edges16(struct dc *d, int dx, int dy, int dw, int dh,
                          int sx, int sy, int sw, int sh, DWORD rop)
 {
     int w = imin(sw, dw), h = imin(sh, dh);
-    if (!blit_same16(d, dx, dy, w, h, sx, sy, w, h, rop))
+    if (!blit16(d, dx, dy, w, h, d->s, sx, sy, w, h, rop, 0))
         return FALSE;
-    if (dw > w && !blit_same16(d, dx + w, dy, 1, h, sx + w - 1, sy, 1, h, rop))
+    if (dw > w && !blit16(d, dx + w, dy, 1, h, d->s, sx + w - 1, sy, 1, h, rop, 0))
         return FALSE;
-    if (dh > h && !blit_same16(d, dx, dy + h, w, 1, sx, sy + h - 1, w, 1, rop))
+    if (dh > h && !blit16(d, dx, dy + h, w, 1, d->s, sx, sy + h - 1, w, 1, rop, 0))
         return FALSE;
     if (dw > w && dh > h)
-        return blit_same16(d, dx + w, dy + h, 1, 1, sx + w - 1, sy + h - 1, 1, 1, rop);
+        return blit16(d, dx + w, dy + h, 1, 1, d->s, sx + w - 1, sy + h - 1, 1, 1, rop, 0);
     return TRUE;
+}
+
+/* A negative extent includes its starting pixel on the stretch path.
+ * Equal signed sizes take the ordinary BitBlt path on both axes. */
+static int extent16(int *origin, int size, int stretch)
+{
+    if (size >= 0)
+        return size;
+    *origin += size + stretch;
+    return (int)(0u - (u32)size);
 }
 
 EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop)
@@ -1963,12 +1988,20 @@ EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx
     int dw = lx(d, x + w) - X, dh = ly(d, y + h) - Y;
     int iw = s ? lx(s, sx + sw) - SX : sw, ih = s ? ly(s, sy + sh) - SY : sh;
     int stretch = dw != iw || dh != ih;
-    if (s && s->s == d->s && d->s->bpp == 16 && (stretch || d->eff.n > 1) &&
-        dw > 0 && dh > 0 && iw > 0 && ih > 0 && uses_src(rop >> 16 & 0xFF) &&
+    if (s && (stretch || (s->s == d->s && d->eff.n > 1)) && uses_src(rop >> 16 & 0xFF) &&
+        d->s->bpp == 16 && s->s->bpp == 16 && s->s->gmask == d->s->gmask &&
         (d->s->gmask == 0x03E0 || d->s->gmask == 0x07E0)) {
-        if (stretch && iabs(dw - iw) <= 1 && iabs(dh - ih) <= 1)
+        int mirror = ((dw < 0) != (iw < 0) ? MIRROR_X : 0) |
+                     ((dh < 0) != (ih < 0) ? MIRROR_Y : 0);
+        dw = extent16(&X, dw, stretch);
+        dh = extent16(&Y, dh, stretch);
+        iw = extent16(&SX, iw, stretch);
+        ih = extent16(&SY, ih, stretch);
+        if (dw <= 0 || dh <= 0 || iw <= 0 || ih <= 0)
+            return TRUE;
+        if (s->s == d->s && stretch && !mirror && iabs(dw - iw) <= 1 && iabs(dh - ih) <= 1)
             return blit_edges16(d, X, Y, dw, dh, SX, SY, iw, ih, rop);
-        return blit_same16(d, X, Y, dw, dh, SX, SY, iw, ih, rop);
+        return blit16(d, X, Y, dw, dh, s->s, SX, SY, iw, ih, rop, mirror);
     }
     blit(d, X, Y, dw, dh, s ? s->s : NULL, s, SX, SY, iw, ih, rop);
     return TRUE;

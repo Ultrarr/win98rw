@@ -811,6 +811,14 @@ incomplete source group must leave its destination word unchanged.
 Finally move an unscaled rectangle down one row through a split
 clip and check all the words again.
 
+GUITEST /T checks 181–187 cover [mirrored 16-bit copies](cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp).
+Reflect an expansion on both axes, reduce in place with AND and
+XOR around a hole, then compare equal and unequal negative widths.
+Use OR to reduce fourteen columns to one. Leave the destination word
+unchanged for a group extending past the right edge of the source.
+Finally reverse a row in place, including the spare bit check for
+RGB555.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
