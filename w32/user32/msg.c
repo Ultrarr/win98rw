@@ -1377,7 +1377,10 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
     }
     if (ev < 0) {
         track_mouse(t, hit);
-        SendMessageA(t->h, WM_SETCURSOR, (WPARAM)t->h, MAKELPARAM(hit, WM_MOUSEMOVE));
+        if (capture_w && track_cursor)
+            SetCursor(track_cursor);    /* moving or sizing: its pointer stays */
+        else
+            SendMessageA(t->h, WM_SETCURSOR, (WPARAM)t->h, MAKELPARAM(hit, WM_MOUSEMOVE));
         if (hit == HTCLIENT)
             post(t->h, WM_MOUSEMOVE, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));
         else
@@ -2333,36 +2336,8 @@ void process_paints(void)
     }
 }
 
-void track_drag(struct wnd *w, int hit, int x0, int y0)
-{
-    mouse_init();
-    if (!mouse_ok)
-        return;
-    RECT start = w->wr;
-    RECT pr = w->parent->cr;
-    SendMessageA(w->h, WM_ENTERSIZEMOVE, 0, 0);
-    for (;;) {
-        int x, y, b = mouse_read(&x, &y);
-        if (!(b & 1))
-            break;
-        if (x != mouse_x || y != mouse_y) {
-            mouse_x = x; mouse_y = y;
-            int dx = x - x0, dy = y - y0;
-            RECT r = start;
-            if (hit == HTCAPTION) rc_off(&r, dx, dy);
-            if (hit == HTLEFT || hit == HTTOPLEFT || hit == HTBOTTOMLEFT) r.left = imin(r.left + dx, r.right - 100);
-            if (hit == HTRIGHT || hit == HTTOPRIGHT || hit == HTBOTTOMRIGHT) r.right = imax(r.right + dx, r.left + 100);
-            if (hit == HTTOP || hit == HTTOPLEFT || hit == HTTOPRIGHT) r.top = imin(r.top + dy, r.bottom - 30);
-            if (hit == HTBOTTOM || hit == HTBOTTOMLEFT || hit == HTBOTTOMRIGHT) r.bottom = imax(r.bottom + dy, r.top + 30);
-            SetWindowPos(w->h, NULL, r.left - pr.left, r.top - pr.top, r.right - r.left, r.bottom - r.top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-            process_paints();
-        }
-        yield();
-    }
-    mouse_btn &= ~1;
-    SendMessageA(w->h, WM_EXITSIZEMOVE, 0, 0);
-}
+/* the buttons down now (size_move: let go while nobody looked) */
+int mouse_buttons_down(void) { return mouse_btn; }
 
 /* modal mouse tracking (scroll bars, buttons): the buttons held now, with
  * the cursor kept up to date; mouse_release() forgets a left button that
@@ -2374,13 +2349,30 @@ int mouse_hold(int *x, int *y)
         *x = mouse_x; *y = mouse_y;
         return 0;
     }
+    if (mouse_kernel) {
+        /* no DOS driver to ask: the kernel's events since the last look */
+        mouse_poll_kernel();
+        *x = mouse_x; *y = mouse_y;
+        yield();
+        return mouse_btn;
+    }
     int b = mouse_read(x, y);
     mouse_x = *x; mouse_y = *y;
     yield();
     return b;
 }
 
-void mouse_release(void) { mouse_btn &= ~1; }
+void mouse_release(void)
+{
+    mouse_btn &= ~1;
+    if (mouse_kernel) {
+        /* the kernel's events came as messages: the loop has had them */
+        MSG m;
+        while (PeekMessageA(&m, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE | PM_NOYIELD) ||
+               PeekMessageA(&m, NULL, WM_NCMOUSEMOVE, WM_NCMBUTTONDBLCLK, PM_REMOVE | PM_NOYIELD))
+            ;
+    }
+}
 
 /* a process (tid 0: W98RW_UserProcessEnd) or a thread (W98RW_UserThreadEnd)
  * ended: its messages, timers and waits go */

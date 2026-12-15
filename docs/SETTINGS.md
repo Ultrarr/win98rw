@@ -75,6 +75,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `D3DHAL` | `0`, `1` | D3DIM, DDRAW | the software device shown as a HAL ([directx/d3d.md](directx/d3d.md)) |
 | `D3DTEXMEM` | KiB, default 0 (by free memory) | D3DIM | the budget for texture copies |
 | `TRUETYPE` | `1`, `0` | GDI32 | the system's text (menus, captions, dialogs, the shell) in TrueType; `0`: the raster fonts. Read at the next start of win98rw: the stock fonts are made once ([NLS.md](NLS.md#truetype)) |
+| `DRAGFULL` | `AUTO`, `1`, `0` | USER32 | "Show window contents while dragging" (`SPI_GETDRAGFULLWINDOWS`): `1` a window moving or sizing is redrawn at every step, `0` only an outline moves; `AUTO` (the default): `1` on a Pentium or later, `0` on a 486 ([MOUSE.md](MOUSE.md#moving-and-sizing-windows)) |
 | Advanced | | | |
 | `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32, VDD | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`). Set before W98RW to give the mode to Windows 98 drivers via VDD as well. `off` disables graphics in GDI32. |
 | `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |

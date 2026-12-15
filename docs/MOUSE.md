@@ -29,6 +29,47 @@ While DirectInput has the mouse exclusively, or while a DOS VM has the
 whole screen (after display event 2 or 8, until event 1), the events
 are read but make no messages and do not move the cursor.
 
+### Moving and sizing windows
+
+`w32/user32/sizemove.c`. As in Windows 98, a press on a window's caption
+or sizing border goes through `WM_SYSCOMMAND`: `DefWindowProc`'s
+`WM_NCLBUTTONDOWN` sends `SC_MOVE + HTCAPTION` for the caption and
+`SC_SIZE + WMSZ_LEFT .. WMSZ_BOTTOMRIGHT` for the border's edges and
+corners, so a program can take the command for itself, or send it to
+drag a window without a caption. Move and Size in the system menu
+(Alt+Space) send `SC_MOVE` and `SC_SIZE` with no edge: the keyboard
+moves the window then.
+
+`DefWindowProc`'s `SC_MOVE` and `SC_SIZE` run a modal loop on the
+thread's queue with the window holding the capture, so it works the
+same with the kernel's driver and with a DOS driver:
+
+- `WM_ENTERSIZEMOVE` first, `WM_EXITSIZEMOVE` last; `WM_GETMINMAXINFO`
+  once when sizing, whose tracking limits hold for every step;
+- each step sends `WM_MOVING` or `WM_SIZING` (the edge in `wParam`) with
+  the new rectangle in screen coordinates, which the window may change;
+- the left button let go or Enter ends it; Esc or the right button puts
+  the window back where it was;
+- the arrow keys move the pointer 8 pixels (1 with Ctrl). For Size from
+  the keyboard the first arrow picks the edge, an arrow across it the
+  corner, and the pointer jumps there;
+- the pointer keeps the move or size arrows (no `WM_SETCURSOR` while the
+  loop runs) and, for a child window, stays in its parent;
+- other messages (timers, posted messages, paints) are dispatched.
+
+"Show window contents while dragging" (`SPI_GETDRAGFULLWINDOWS`, setting
+`DRAGFULL` on the win98rw Settings page, [SETTINGS.md](SETTINGS.md)):
+on, the window moves at every step and the windows it uncovers paint
+then; off, an outline (the frame's width, inverted through a half-tone
+brush) moves and the window moves once, at the end. The default
+(`AUTO`) is on with a Pentium or later and off on a 486, where repainting
+the windows below at every step is slow. `SPI_SETDRAGFULLWINDOWS`
+changes it until win98rw restarts.
+
+A maximized or minimized window does not move, as in Windows 98; Move
+and Size are grey in its system menu, and Size is grey for a window
+without a sizing border.
+
 The kernel's driver stops when the Win32 side ends and while a DOS
 program started from the desktop has the machine (`DOSRUN.md`); USER32
 starts it again with the desktop.
@@ -144,7 +185,13 @@ services for that case ([VCPI.md](VCPI.md#the-mouse)).
 - `DITEST /T` (test image): while DirectInput has the mouse exclusively
   the cursor does not move; afterwards `scripts/qemu-input.py` moves the
   mouse by 10, 20 and −5, 0 through the QEMU monitor, and the cursor must
-  go 15 right and 40 down (the first move doubled).
+  go 15 right and 40 down (the first move doubled). Then the mouse drags
+  DITEST's window by its caption and its bottom right corner (the
+  window must follow the pointer exactly, with `SC_MOVE + HTCAPTION`,
+  `SC_SIZE + WMSZ_BOTTOMRIGHT`, `WM_MOVING`, `WM_SIZING` and one
+  `WM_ENTERSIZEMOVE`/`WM_EXITSIZEMOVE` pair), the keyboard moves it with
+  the outline (three Right, one Down, Enter: 24 and 8 pixels), and Esc
+  puts it back.
 - `DOSPRMPT /T` runs `MOUSTEST /T` (`tests/moustest.asm`) in its window:
   MOUSTEST checks the driver's answers and the drawn text cursor, then
   waits while DOSPRMPT moves the pointer to column 10, row 5, clicks and

@@ -22,6 +22,10 @@ STEPS = {
               ('mouse_button 0', 0.3), ('mouse_move 0 0 1', 0.3)],
     # USER32's cursor: 10 right and 20 down, then 5 left
     'cursor': [('mouse_move 10 20', 0.3), ('mouse_move -5 0', 0.3)],
+    # moving and sizing a window: the left button held over two small
+    # moves (each under 7 counts: no acceleration)
+    'drag': [('mouse_button 1', 0.3), ('mouse_move 5 3', 0.3), ('mouse_move 5 3', 0.3), ('mouse_button 0', 0.3)],
+    'size': [('mouse_button 1', 0.3), ('mouse_move 6 4', 0.3), ('mouse_move 6 4', 0.3), ('mouse_button 0', 0.3)],
     # USBTEST: the same on the USB mouse (the last one plugged in gets
     # the monitor's movements), U, S, B on the USB keyboard
     'usbmouse': [('mouse_move 10 20', 0.3), ('mouse_move -5 0', 0.3), ('mouse_move 0 0 1', 0.3)],

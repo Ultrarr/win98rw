@@ -107,6 +107,10 @@ static void pump(void)
 /* the window messages of t_keys' keys */
 static int msg_a_down, msg_a_repeat, msg_a_up, msg_shift, msg_right_ext;
 static char typed[64];
+static WPARAM last_sc, last_wmsz;
+static int n_enter, n_exit, n_moving, n_sizing;
+static POINT out_at;                    /* a pixel of the outline, (x + y) even: inverted */
+static COLORREF out_px[4];             /* it and its right neighbour before, then during */
 static int ntyped;
 
 static int same(const GUID *a, const GUID *b)
@@ -717,6 +721,104 @@ static void t_cursor(void)
     note("cursor: ok");
 }
 
+/* moving and sizing (USER32's SC_MOVE and SC_SIZE loop): the mouse
+ * drags the caption, then the bottom right corner (qemu-input.py's steps
+ * "drag" and "size": left button down, two moves, up); the keyboard
+ * moves the window (Move in the system menu: arrows, Enter) with the
+ * outline, and Esc puts it back */
+static void wait_exit(int n)
+{
+    DWORD t0 = GetTickCount();
+    while (n_exit < n && GetTickCount() - t0 < 20000) {
+        pump();
+        Sleep(20);
+    }
+}
+
+static void t_drag(void)
+{
+    RECT r0, r;
+    POINT p0, p;
+    SystemParametersInfoA(SPI_SETDRAGFULLWINDOWS, TRUE, NULL, 0);
+    SetForegroundWindow(win);
+    GetWindowRect(win, &r0);
+    SetCursorPos(r0.left + 120, r0.top + GetSystemMetrics(SM_CYFRAME) + GetSystemMetrics(SM_CYCAPTION) / 2);
+    pump();
+    GetCursorPos(&p0);
+    CHECK(SendMessageA(win, WM_NCHITTEST, 0, MAKELPARAM(p0.x, p0.y)) == HTCAPTION, "the pointer is not on the caption");
+    n_enter = n_exit = n_moving = n_sizing = 0;
+    note("input drag");
+    wait_exit(1);
+    GetCursorPos(&p);
+    GetWindowRect(win, &r);
+    note("drag: pointer %d, %d -> %d, %d, window %d, %d -> %d, %d", (int)p0.x, (int)p0.y, (int)p.x, (int)p.y,
+         (int)r0.left, (int)r0.top, (int)r.left, (int)r.top);
+    CHECK(n_enter == 1 && n_exit == 1, "WM_ENTERSIZEMOVE %d, WM_EXITSIZEMOVE %d", n_enter, n_exit);
+    CHECK(last_sc == SC_MOVE + HTCAPTION, "WM_SYSCOMMAND %x, want SC_MOVE + HTCAPTION", (unsigned)last_sc);
+    CHECK(n_moving >= 1, "no WM_MOVING");
+    CHECK(p.x != p0.x && r.left - r0.left == p.x - p0.x && r.top - r0.top == p.y - p0.y,
+          "the window did not follow the pointer");
+    CHECK(r.right - r.left == r0.right - r0.left && r.bottom - r.top == r0.bottom - r0.top, "moving sized the window");
+
+    /* the bottom right corner */
+    r0 = r;
+    SetCursorPos(r0.right - 2, r0.bottom - 2);
+    pump();
+    GetCursorPos(&p0);
+    CHECK(SendMessageA(win, WM_NCHITTEST, 0, MAKELPARAM(p0.x, p0.y)) == HTBOTTOMRIGHT, "the pointer is not on the corner");
+    n_enter = n_exit = n_moving = n_sizing = 0;
+    note("input size");
+    wait_exit(1);
+    GetCursorPos(&p);
+    GetWindowRect(win, &r);
+    note("size: %d x %d -> %d x %d", (int)(r0.right - r0.left), (int)(r0.bottom - r0.top),
+         (int)(r.right - r.left), (int)(r.bottom - r.top));
+    CHECK(last_sc == SC_SIZE + WMSZ_BOTTOMRIGHT, "WM_SYSCOMMAND %x, want SC_SIZE + WMSZ_BOTTOMRIGHT", (unsigned)last_sc);
+    CHECK(n_sizing >= 1 && last_wmsz == WMSZ_BOTTOMRIGHT, "WM_SIZING %d, edge %d", n_sizing, (int)last_wmsz);
+    CHECK(r.left == r0.left && r.top == r0.top && r.right - r0.right == p.x - p0.x && r.bottom - r0.bottom == p.y - p0.y,
+          "the corner did not follow the pointer");
+
+    /* the keyboard, with the outline: 3 steps right, 1 down, Enter */
+    SystemParametersInfoA(SPI_SETDRAGFULLWINDOWS, FALSE, NULL, 0);
+    BOOL full = TRUE;
+    SystemParametersInfoA(SPI_GETDRAGFULLWINDOWS, 0, &full, 0);
+    CHECK(!full, "SPI_SETDRAGFULLWINDOWS FALSE did not hold");
+    r0 = r;
+    n_enter = n_exit = n_moving = 0;
+    out_at.x = r0.left + 24 + 40; out_at.y = r0.top + 8 + 1;
+    out_at.x += (out_at.x + out_at.y) & 1;
+    HDC dc = GetDC(NULL);
+    out_px[0] = GetPixel(dc, out_at.x, out_at.y);
+    out_px[1] = GetPixel(dc, out_at.x + 1, out_at.y);
+    ReleaseDC(NULL, dc);
+    PostMessageA(win, WM_SYSCOMMAND, SC_MOVE, 0);
+    keybd_event(VK_RIGHT, 0x4D, 0, 0);
+    keybd_event(VK_RIGHT, 0x4D, 0, 0);
+    keybd_event(VK_RIGHT, 0x4D, 0, 0);
+    keybd_event(VK_DOWN, 0x50, 0, 0);
+    PostMessageA(win, WM_APP, 0, 0);
+    keybd_event(VK_RETURN, 0x1C, 0, 0);
+    wait_exit(1);
+    GetWindowRect(win, &r);
+    note("keys: window %d, %d -> %d, %d", (int)r0.left, (int)r0.top, (int)r.left, (int)r.top);
+    CHECK(n_exit == 1 && n_moving == 4, "keyboard move: WM_EXITSIZEMOVE %d, WM_MOVING %d", n_exit, n_moving);
+    CHECK(r.left - r0.left == 24 && r.top - r0.top == 8, "the keyboard did not move the window");
+    note("outline: %x %x -> %x %x", (unsigned)out_px[0], (unsigned)out_px[1], (unsigned)out_px[2], (unsigned)out_px[3]);
+    CHECK(out_px[2] != out_px[0] && out_px[3] == out_px[1], "no half-tone outline where the window goes");
+
+    /* Esc: back where it was */
+    r0 = r;
+    n_exit = 0;
+    PostMessageA(win, WM_SYSCOMMAND, SC_MOVE, 0);
+    keybd_event(VK_LEFT, 0x4B, 0, 0);
+    keybd_event(VK_ESCAPE, 0x01, 0, 0);
+    wait_exit(1);
+    GetWindowRect(win, &r);
+    CHECK(n_exit == 1 && EqualRect(&r, &r0), "Esc did not put the window back");
+    SystemParametersInfoA(SPI_SETDRAGFULLWINDOWS, TRUE, NULL, 0);
+    note("drag: ok");
+}
+
 static void live(void)
 {
     IDirectInputDevice_Unacquire(kbd);  /* the checks leave them acquired */
@@ -777,6 +879,24 @@ static void live(void)
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     switch (m) {
+    case WM_SYSCOMMAND:
+        if (h == win)
+            last_sc = wp;
+        break;
+    case WM_APP: {                      /* inside the keyboard move: the outline */
+        HDC dc = GetDC(NULL);
+        out_px[2] = GetPixel(dc, out_at.x, out_at.y);
+        out_px[3] = GetPixel(dc, out_at.x + 1, out_at.y);
+        ReleaseDC(NULL, dc);
+        return 0;
+    }
+    case WM_ENTERSIZEMOVE: n_enter += h == win; break;
+    case WM_EXITSIZEMOVE: n_exit += h == win; break;
+    case WM_MOVING: n_moving += h == win; break;
+    case WM_SIZING:
+        if (h == win)
+            n_sizing++, last_wmsz = wp;
+        break;
     case WM_KEYDOWN:
         if (wp == 'A')
             (lp & 0x40000000) ? msg_a_repeat++ : msg_a_down++;
@@ -831,8 +951,10 @@ void __stdcall start(void)
     t_keys();
     t_mouse();
     t_foreground();
-    if (on_w98rw)
+    if (on_w98rw) {
         t_cursor();
+        t_drag();
+    }
     t_release();
     note("PASS");
     finish(0);

@@ -2487,10 +2487,15 @@ static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
 {
     int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
     switch (hit) {
-    case HTCAPTION: case HTLEFT: case HTRIGHT: case HTTOP: case HTBOTTOM:
+    /* the caption moves the window, the sizing border sizes it: as
+     * Windows, through WM_SYSCOMMAND (SC_MOVE + HTCAPTION, SC_SIZE + the
+     * WMSZ_ edge), which a program may take for itself */
+    case HTCAPTION:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_MOVE + HTCAPTION, lp);
+        return 0;
+    case HTLEFT: case HTRIGHT: case HTTOP: case HTBOTTOM:
     case HTTOPLEFT: case HTTOPRIGHT: case HTBOTTOMLEFT: case HTBOTTOMRIGHT:
-        if (!(w->style & WS_MAXIMIZE) || hit != HTCAPTION)
-            track_drag(w, hit, x, y);
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_SIZE + (hit - HTLEFT + WMSZ_LEFT), lp);
         return 0;
     case HTCLOSE:
         SendMessageA(w->h, WM_SYSCOMMAND, SC_CLOSE, lp);
@@ -2618,6 +2623,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         case SC_MAXIMIZE: ShowWindow(h, SW_MAXIMIZE); break;
         case SC_RESTORE: ShowWindow(h, SW_RESTORE); break;
         case SC_KEYMENU: case SC_MOUSEMENU: menu_sys_command(w, wp, lp); break;
+        case SC_MOVE: case SC_SIZE: size_move(w, wp, lp); break;
         }
         return 0;
     case WM_SYSKEYDOWN:

@@ -132,7 +132,10 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
         if (pv) *(BOOL *)pv = FALSE;
         return TRUE;
     case SPI_GETDRAGFULLWINDOWS:
-        if (pv) *(BOOL *)pv = TRUE;
+        if (pv) *(BOOL *)pv = drag_full_windows();
+        return TRUE;
+    case SPI_SETDRAGFULLWINDOWS:
+        set_drag_full_windows((int)ui);
         return TRUE;
     case SPI_GETKEYBOARDDELAY: if (pv) *(int *)pv = 1; return TRUE;
     case SPI_GETKEYBOARDSPEED: if (pv) *(DWORD *)pv = 31; return TRUE;
@@ -145,7 +148,7 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
     case SPI_GETHIGHCONTRAST:
         return FALSE;
     case SPI_GETSCREENSAVETIMEOUT: if (pv) *(int *)pv = 0; return TRUE;
-    case SPI_SETDESKWALLPAPER: case SPI_SETSCREENSAVEACTIVE: case SPI_SETBEEP: case SPI_SETDRAGFULLWINDOWS:
+    case SPI_SETDESKWALLPAPER: case SPI_SETSCREENSAVEACTIVE: case SPI_SETBEEP:
     case SPI_SETKEYBOARDDELAY: case SPI_SETKEYBOARDSPEED: case SPI_SETDOUBLECLICKTIME: case SPI_SETMOUSE:
     case SPI_SETSCREENSAVETIMEOUT: case SPI_SETICONTITLELOGFONT:
         return TRUE;
