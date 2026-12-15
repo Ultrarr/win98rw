@@ -6,7 +6,11 @@
 # that works on Windows 98 and not on win98rw is a bug to fix, not an entry.
 
 # kernel32
+kernel32 console testCtrlHandler        Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
 kernel32 console testWaitForConsoleInput  Windows 98 has no RegisterWaitForSingleObject: the wait for its callback never ends (it hangs there too)
+kernel32 console test_CreateProcessCUI  Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
+kernel32 console test_CtrlHandlerSubsystem  Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
+kernel32 console test_FreeConsole       Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
 kernel32 console test_ReadConsole       waits for keyboard input on Windows 98 too (it hangs there)
 kernel32 debugger test_debugger         Windows 98 crashes in it too (CreateRemoteThread)
 kernel32 debugger test_kill_on_exit       Windows 98 crashes in it too
