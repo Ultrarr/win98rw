@@ -20,6 +20,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <io.h>
+#include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,6 +60,48 @@ static int summary(const char *line, const char *test, int *run, int *fails, int
         return 0;
     p = strstr(p, "), ");           /* "1 failure), " or "2 failures), " */
     return p && sscanf(p + 3, "%d skipped", skips) == 1;
+}
+
+/* Ends what a test left running: the processes it started (a client or
+ * server of a cross-process test) and theirs, once the test itself has
+ * ended, by itself or by its time limit. Left running, such a process
+ * keeps its windows and its conversations, and a later test that
+ * broadcasts or waits for input waits for it until its own time limit
+ * (user32 dde's clients, then input). Returns how many it ended. */
+static int end_left(DWORD pid)
+{
+    DWORD tree[64];
+    int n = 1, ended = 0, grew = 1;
+    tree[0] = pid;
+    while (grew) {
+        grew = 0;
+        HANDLE sh = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (sh == INVALID_HANDLE_VALUE)
+            break;
+        PROCESSENTRY32 pe;
+        pe.dwSize = sizeof pe;
+        for (BOOL more = Process32First(sh, &pe); more; more = Process32Next(sh, &pe)) {
+            int known = 0, parent = 0;
+            for (int i = 0; i < n; i++) {
+                known |= tree[i] == pe.th32ProcessID;
+                parent |= tree[i] == pe.th32ParentProcessID;
+            }
+            if (known || !parent || pe.th32ProcessID == GetCurrentProcessId() || n == 64)
+                continue;
+            tree[n++] = pe.th32ProcessID;
+            grew = 1;
+            HANDLE ph = OpenProcess(PROCESS_TERMINATE | SYNCHRONIZE, FALSE, pe.th32ProcessID);
+            if (ph) {
+                outf("WINETEST: ending process %lx (%s) the test left running\r\n", pe.th32ProcessID, pe.szExeFile);
+                TerminateProcess(ph, 0xDEAD);
+                WaitForSingleObject(ph, 5000);
+                CloseHandle(ph);
+                ended++;
+            }
+        }
+        CloseHandle(sh);
+    }
+    return ended;
 }
 
 /* how a test ended, from worst to best: NOSTART < TIMEOUT < CRASH < a count */
@@ -160,6 +203,7 @@ static int run(const char *exe, const char *test, int allowed, int secs)
     }
     DWORD code = 0, pid = pi.dwProcessId;
     GetExitCodeProcess(pi.hProcess, &code);
+    end_left(pid);
     CloseHandle(pi.hProcess);
     CloseHandle(pi.hThread);
     CloseHandle(f);
