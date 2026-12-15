@@ -168,6 +168,7 @@ is no longer shared.
 | `ata.c`, `bcache.c`, `fat.c`, `kfs.c`, `kfs.h`, `kio.c` | the kernel's own disks ([cleanroom/disk.md](cleanroom/disk.md)): the IDE/ATA driver (PIO, DMA, LBA28/48, CHS, by IRQ 14/15) and ATAPI CD-ROM drives ([cleanroom/isofs.md](cleanroom/isofs.md)), the shared disk cache with lazy writes, FAT12/16/32, reads that give their caller up while the drive works (`kio.c`), and the glue: DOS's redirector calls (INT 2Fh AH=11h) for the served drives in every VM, INT 13h/25h/26h from the cache, volume locks that hand a drive back to DOS, MSCDEX's INT 2Fh calls for the CD-ROM drives, and the Win32 file calls (vendor API 420h–42Fh) |
 | `pci.c` | PCI configuration space (`pci_read`, `pci_write`) for the kernel's drivers: disks, USB, CONFIGMG, the WDM layer |
 | `console.c`, `lib.c` | kernel log (port E9h in `/T` mode, a ring in memory, `panic`), a small libc |
+| `apm.c`, `apmcall.asm` | the APM BIOS ([cleanroom/apm.md](cleanroom/apm.md)): its 32-bit interface the loader connected, its events once a second from the timer, standby and suspend with the PICs, the PIT and the clocks set again on waking; vendor API 460h–463h |
 | `klog.c` | the kernel log in `C:\W98RW.LOG` on a kernel-managed IDE disk, made at start, written through the cache every 2 s and when the desktop ends, by polling on a panic ([TESTING.md](TESTING.md#the-kernel-log)) |
 
 ### w32/

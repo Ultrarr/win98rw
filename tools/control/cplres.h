@@ -218,5 +218,6 @@
 #define S_OPT_COMWATCHDOG 1264
 #define S_OPT_COMBREAK 1268
 #define S_OPT_PANICREBOOT 1272
+#define S_OPT_APM 1276
 
 #endif

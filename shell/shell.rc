@@ -36,6 +36,7 @@ BEGIN
     IDS_MS_DOS_PROMPT,  "MS-DOS Prompt"
     IDS_RUN_ITEM,       "Run..."
     IDS_SHUT_DOWN_ITEM, "Shut Down..."
+    IDS_STANDBY_ITEM,   "Stand By"
     IDS_NO_MEMORY,      "There is not enough memory to run %s.\n\nQuit one or more programs, and then try again."
 END
 
@@ -56,5 +57,6 @@ BEGIN
     IDS_MS_DOS_PROMPT,  "Сеанс MS-DOS"
     IDS_RUN_ITEM,       "Выполнить..."
     IDS_SHUT_DOWN_ITEM, "Завершение работы..."
+    IDS_STANDBY_ITEM,   "Ждущий режим"
     IDS_NO_MEMORY,      "Недостаточно памяти для запуска %s.\n\nЗакройте одну или несколько программ и повторите попытку."
 END

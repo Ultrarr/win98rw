@@ -774,8 +774,9 @@ Left:
   speaker's timer ([BENCH.md](BENCH.md#games))
 - [ ] Extend [86Box tests](../86box/README.md) beyond the existing
   Parkan and Half-Life CD audio checks and the NFS II SE profiles.
-- [ ] Power management (APM): the battery's charge
-  (`GetSystemPowerStatus` says "on mains, battery unknown"), standby
+- [x] Power management (APM): the battery's charge, standby and suspend,
+  `WM_POWERBROADCAST` ([cleanroom/apm.md](cleanroom/apm.md)); still to
+  check on a laptop: the lid, the sleep key and the devices after waking
 - [ ] PC Card (PCMCIA, CardBus) sockets: no driver, so no CF card in an
   adapter, CD-ROM drive or floppy drive on a card
 - [ ] Real drawing speed (the blitters) on 86Box and the laptops

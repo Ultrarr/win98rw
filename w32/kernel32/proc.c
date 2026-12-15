@@ -39,6 +39,7 @@ static const volatile struct {
     u32 cad, stuck;                 /* Ctrl+Alt+Del presses, the watchdog's stuck thread */
     u32 input;                      /* the kernel's input queue: its next event number */
     u32 irqs[16];                   /* interrupts counted per IRQ a ring-3 driver took (405h) */
+    u32 power;                      /* APM events the kernel posted (kernel/apm.c, 462h) */
 } *hint;
 
 /* 64 KiB for a new process until its program runs: the DLLs' DllMain
@@ -510,6 +511,40 @@ EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
         run_hooks();
     }
     return hint->cad;
+}
+
+/* USER32's power thread waits here, not run at all, until the count of
+ * the kernel's APM events is no longer seen; it returns the new count
+ * (kernel/apm.c, vendor 462h reads the events). The first such wait tells
+ * the kernel that the BIOS's standby and suspend requests are answered
+ * here. Without APM it never returns. */
+EXPORT DWORD WINAPI W98RW_WaitPower(DWORD seen)
+{
+    u32 b = 0;
+    if (!have_vendor || !hint || k32_vcall(0x460, &b, NULL, NULL, NULL, NULL)) {
+        for (;;)
+            k32_wait(INFINITE, 0);
+    }
+    struct thread *t = k32_self();
+    while (hint->power == seen) {
+        t->waiting = 1;
+        nwaiting++;
+        u32 c = 8, d = seen;
+        b = 0xFFFFFFFFu;
+        while (k32_vcall(0x318, &b, &c, &d, NULL, NULL) == 1) {
+            idle();
+            run_hooks();
+            b = 0xFFFFFFFFu;
+            c = 8 | 2;
+            d = seen;
+        }
+        t->waiting = 0;
+        nwaiting--;
+        proc_reap();
+        take_sent();
+        run_hooks();
+    }
+    return hint->power;
 }
 
 /* For USER32: where the kernel's input queue keeps its next event number

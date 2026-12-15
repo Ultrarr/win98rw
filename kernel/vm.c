@@ -743,6 +743,7 @@ void vm_irq0(struct regs *r)
     input_timer();                  /* a test press of Ctrl+Alt+Del */
     usb_tick();                     /* USB mice, keyboards, serial, ports (usb.c) */
     com_tick();                     /* the serial port (com.c) */
+    apm_timer();                    /* the APM BIOS's events (apm.c) */
     kbd_inject_tick();              /* keys the test agent typed (usbhid.c) */
     dpmi_vif_watch(r);              /* a DOS VM's client that left interrupts off */
     if (v->close_req && v->id != 1 && !in_dos(v) && ((r->eflags & EFL_VM) || v->dh)) {
