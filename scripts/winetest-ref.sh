@@ -11,7 +11,8 @@
 # OUT.LST   where the results go, in tests/wine/winetest.lst's format
 #           (default $b/wine/win98.lst); the log is $b/logs/winetest-ref.log
 # WINETEST_LIST= runs another list (some of the tests) instead of
-# tests/wine/winetest.lst. Needs `scripts/winetest.sh fetch build` first. The tests go to
+# tests/wine/winetest.lst; WINETEST_ARGS= and WINETEST_REPORT_SUCCESS= see
+# below. Needs `scripts/winetest.sh fetch build` first. The tests go to
 # C:\WINETEST with the list, a batch file in the StartUp folder starts
 # WINETEST.EXE /T, and the
 # runner writes its results to port E9h (QEMU's debug console), which
@@ -52,7 +53,14 @@ while [[ -s $w/tmp/remaining.lst ]]; do
     sed 's/$/\r/' "$w/tmp/remaining.lst" > "$w/tmp/WINETEST.LST"
     mcopy -o -i "$p" "$w"/*_T.EXE "$w/WINETEST.EXE" "$w/tmp/WINETEST.LST" ::/WINETEST/
     # started from the StartUp folder (WIN.INI's run= takes no arguments)
-    printf '@ECHO OFF\r\nC:\\WINETEST\\WINETEST.EXE /T\r\n' > "$w/tmp/WINETEST.BAT"
+    # WINETEST_ARGS=/A: every line of each test's output, to see where it
+    # stops; WINETEST_REPORT_SUCCESS=1: each check that passes too, so the
+    # last line names the check a crash or hang comes after (tests/wine/skip.lst)
+    {
+        printf '@ECHO OFF\r\n'
+        [[ -n ${WINETEST_REPORT_SUCCESS:-} ]] && printf 'SET WINETEST_REPORT_SUCCESS=%s\r\n' "$WINETEST_REPORT_SUCCESS"
+        printf 'C:\\WINETEST\\WINETEST.EXE /T %s\r\n' "${WINETEST_ARGS:-}"
+    } > "$w/tmp/WINETEST.BAT"
     mcopy -o -i "$p" "$w/tmp/WINETEST.BAT" "::/WINDOWS/Start Menu/Programs/StartUp/"
     part="$log.part"
     rm -f "$part"

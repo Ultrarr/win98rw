@@ -151,6 +151,34 @@ record follows win98rw's own documented choices.
 The last such run is kept in `tests/wine/win98.lst` (copy
 `build/wine/win98.lst` there when it is run again); it holds only results.
 
+## Parts left out
+
+A test that crashes or hangs checks nothing after that point, and a
+test that floods its output with one failure per character or per event
+runs into its time limit. Where Windows 98 fails in the same place, the
+part is not something win98rw has to do, and it only hides the rest of
+the test. `tests/wine/skip.lst` names such parts: a module, a test, a
+function its `START_TEST` calls and why. `tools/wineskip.py` turns each
+call into `if (0) f(...); else skip(...)` before the build (in Wine's
+tree from the committed text, so taking an entry out restores the
+call), so the rest of the test runs and the log says what was left out.
+
+An entry needs Windows 98 to fail in the same function. To find it, run
+the test on both systems with every line of output and every passing
+check printed, so the last line names the check the crash or hang comes
+after:
+
+```
+WINETEST_ARGS=/A WINETEST_REPORT_SUCCESS=1 WINETEST_LIST=some.lst \
+    scripts/winetest-ref.sh WIN98.IMG
+```
+
+and, for win98rw, the same list on `build/wine.img` with `WINETEST /T /A`
+and `SET WINETEST_REPORT_SUCCESS=1` in its `AUTOEXEC.BAT`. A part that
+works on Windows 98 and not on win98rw stays in and keeps its record: it
+is a bug to fix, not an entry. Taking a part out can let a test reach a
+later bug of ours, so a new entry comes with a full run and new records.
+
 ## What they find today
 
 At the time of writing (Wine 11.0, `winetest.lst`):

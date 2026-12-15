@@ -75,6 +75,9 @@ tree_build() {
         (cd "$o" && "$w/tree/configure" -q --enable-archs=i386 "${opts[@]}" >/dev/null)
     fi
     for m in $tree_modules; do targets+=("dlls/$m/tests/i386-windows/${m}_test-stripped.exe"); done
+    # the parts tests/wine/skip.lst leaves out, patched into the tree's
+    # tests (from their committed text, so make rebuilds only what changed)
+    python3 "$root/tools/wineskip.py" tree "$w/tree" "$root/tests/wine/skip.lst" $tree_modules
     # the tests' objects again when tests/wine/tree.h changes (make does
     # not see it: it comes in by the command line)
     if [[ ! $o/tree.stamp -nt $root/tests/wine/tree.h ]]; then
@@ -134,7 +137,7 @@ build() {
     for m in $modules; do
         local objs=() list="$w/obj/${m}_list.c" f up=${m^^}
         # up to date: no source, compat.h or support.c newer than the program
-        if [[ -f $w/${up}_T.EXE && -z $(find "$w/src/$m" "$root/tests/wine/compat.h" "$root/tests/wine/support.c" "$root/tests/wine/include" -newer "$w/${up}_T.EXE" -name '*.[ch]') ]]; then
+        if [[ -f $w/${up}_T.EXE && -z $(find "$w/src/$m" "$root/tests/wine/compat.h" "$root/tests/wine/support.c" "$root/tests/wine/include" "$root/tests/wine/skip.lst" -newer "$w/${up}_T.EXE" \( -name '*.[ch]' -o -name skip.lst \)) ]]; then
             continue
         fi
         {
@@ -157,6 +160,10 @@ build() {
             fi
             # MinGW's ksmedia.h and strmif.h define the same types unless
             # strmif.h (through dmo.h) comes first
+            # the parts tests/wine/skip.lst leaves out
+            if python3 "$root/tools/wineskip.py" copy "$src" "$w/tmp/skip-$f" "$m" "$root/tests/wine/skip.lst"; then
+                src="$w/tmp/skip-$f"
+            fi
             [[ $m/$f == dsound/dsound8.c ]] && extra=(-include dmo.h)
             $mingw -c "${cflags[@]}" "${extra[@]}" -I"$w/src/$m" -o "$w/obj/${m}_${f%.c}.o" "$src"
             objs+=("$w/obj/${m}_${f%.c}.o")
