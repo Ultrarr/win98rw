@@ -71,3 +71,5 @@ comctl32 treeview test_WM_PAINT         Windows 98 crashes in it too
 
 # dsound
 dsound duplex test_COM                  Windows 98 crashes in it too
+dsound dsound test_implicit_mta         Windows 98 fails it too: it checks the apartment with CoGetApartmentType, a Windows 7 call (support.c gives E_NOTIMPL where OLE32 lacks it)
+dsound dsound8 test_implicit_mta        Windows 98 fails it too: it checks the apartment with CoGetApartmentType, a Windows 7 call (support.c gives E_NOTIMPL where OLE32 lacks it)
