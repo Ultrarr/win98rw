@@ -486,14 +486,17 @@ Done:
   images (#196); animated pointers (`.ani`) and OLE32's `DoDragDrop` with
   its move and copy pointers (#198); the animated starting pointer and
   start feedback for programs started from the shell (#199).
+- The notification area: programs' icons from `Shell_NotifyIcon` next to
+  the clock (16x16 copies kept by the shell), their tips, the mouse to the
+  program as its callback message, icons of ended programs dropped,
+  `TaskbarCreated` when the shell starts; tips over the battery and the
+  clock (the date).
 
 Left:
 
 - [ ] DOS window: emulation of INT 10h output in text modes for BIOSes
   with their own mode state; a graphics cursor drawn by the mouse driver
   for full-screen graphics programs; serial mice
-- [ ] The notification area (SHELL32 accepts `Shell_NotifyIcon`, the
-  taskbar shows nothing yet)
 - [ ] Device Manager: changing a device's resources, hardware profiles
   other than the first, "Update Driver"
 

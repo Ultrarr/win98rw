@@ -20,7 +20,9 @@
 #define IDS_SHUT_DOWN_ITEM  14
 #define IDS_NO_MEMORY       15  /* "...%s...": a program that found no memory to start */
 #define IDS_STANDBY_ITEM    16  /* the Start menu's Stand By (with APM) */
-#define IDS_SHELL_LAST      16
+#define IDS_BATTERY_LEFT    17  /* "...%s...": the battery's tip, the charge in percent */
+#define IDS_BATTERY_AC      18  /* the same on mains power */
+#define IDS_SHELL_LAST      18
 
 /* icons (icons/, icons/README.md): SHELL.EXE's own, the Start button's,
  * the desktop items' and the language indicator's */

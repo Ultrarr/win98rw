@@ -1,5 +1,6 @@
 /* SHELL.EXE - the win98rw desktop: wallpaper-free desktop with shortcuts,
- * a taskbar with a Start button, task buttons and a clock. An ordinary
+ * a taskbar with a Start button, task buttons, the notification area and
+ * a clock. An ordinary
  * Win32 GUI program that imports only KERNEL32, USER32 and GDI32 and uses
  * no C runtime, so it costs a few pages of RAM and no CPU while idle:
  *  - task buttons are updated from shell hook messages when USER32 has
@@ -42,6 +43,7 @@
 #define TIMER_TEST 3
 #define TIMER_START 4
 #define TIMER_RUNONCE 5
+#define TIMER_TIP 6         /* the pointer rested on an icon or the clock: its tip */
 static void runonce_check(void);
 #define ICON_W 75           /* desktop shortcut grid */
 #define ICON_H 70
@@ -753,6 +755,7 @@ static const char *start_label;
 
 /* Window layout of the bar, computed in bar_layout() */
 static int start_w, clock_w, lang_w, pow_w, task_x, task_w, task_slot;
+static int bar_metrics_ok;   /* the widths above are measured */
 
 /* ---- the battery (APM, kernel/apm.c) ------------------------------------
  * Next to the clock while the machine has a battery: a small battery
@@ -773,6 +776,145 @@ static int power_read(void)
     if (!have_apm || !GetSystemPowerStatus(&power)) return 0;
     return old.BatteryLifePercent != power.BatteryLifePercent || old.BatteryFlag != power.BatteryFlag ||
            old.ACLineStatus != power.ACLineStatus;
+}
+
+
+/* ---- the notification area (Shell_NotifyIcon) ---------------------------
+ * The programs' icons in the clock's box, the newest on the left, as in
+ * Windows 98. SHELL32 hands each NIM_ADD, NIM_MODIFY and NIM_DELETE over as
+ * WM_COPYDATA (w32/shell32/shell32.c) with a 16x16 icon, which we copy. The
+ * mouse over an icon goes to its window as the icon's callback message
+ * (wParam: the icon's id, lParam: the mouse message). An icon whose window
+ * is gone is dropped when the mouse finds it and at each minute. When the
+ * shell starts, "TaskbarCreated" tells the programs that were running to
+ * add their icons again. */
+#define MAX_TRAY 32
+#define TRAY_SLOT 18            /* a 16x16 icon and the room between two */
+#define TRAY_SIG 0x34753423     /* SHELL32's signature in the WM_COPYDATA */
+struct tray_msg { DWORD sig, msg; NOTIFYICONDATAA nid; };
+static struct tray { HWND w; UINT id, cbmsg; HICON icon; char tip[64]; } tray[MAX_TRAY];
+static int ntray;               /* icons, shown or not (no picture yet) */
+static int tray_w;              /* the icons' part of the clock's box */
+static UINT taskbar_created_msg;
+
+/* the pointer rests on: an icon (its index), the clock or the battery */
+#define HOT_NONE  (-1)
+#define HOT_CLOCK 1000
+#define HOT_POWER 1001
+static int hot = HOT_NONE;
+static HWND tipwnd;
+static char tiptext[128];
+static void tip_hide(void);
+static void tip_show(void);
+
+static int tray_find(HWND w, UINT id)
+{
+    for (int i = 0; i < ntray; i++)
+        if (tray[i].w == w && tray[i].id == id) return i;
+    return -1;
+}
+
+static int tray_shown(void)
+{
+    int n = 0;
+    for (int i = 0; i < ntray; i++) n += tray[i].icon != NULL;
+    return n;
+}
+
+/* the icon drawn at place k from the left (the newest first) */
+static int tray_at_place(int k)
+{
+    for (int i = ntray - 1; i >= 0; i--)
+        if (tray[i].icon && !k--) return i;
+    return -1;
+}
+
+static void tray_remove(int i)
+{
+    if (tray[i].icon) DestroyIcon(tray[i].icon);
+    for (; i < ntray - 1; i++) tray[i] = tray[i + 1];
+    ntray--;
+    if (hot >= 0 && hot < MAX_TRAY) {   /* the indexes moved */
+        hot = HOT_NONE;
+        tip_hide();
+    }
+}
+
+/* the icons changed: the whole bar when the box's width changed (the task
+ * buttons get another width), else only the box */
+static void tray_changed(int width)
+{
+    RECT r;
+    GetClientRect(bar, &r);
+    if (width) bar_metrics_ok = 0;
+    else r.left = r.right - clock_w - 2;
+    InvalidateRect(bar, &r, FALSE);
+}
+
+static BOOL tray_cmd(DWORD msg, const NOTIFYICONDATAA *n)
+{
+    if (msg > NIM_DELETE) return FALSE;
+    int i = tray_find(n->hWnd, n->uID), was = tray_shown();
+    if (msg == NIM_ADD) {
+        if (i >= 0 || ntray >= MAX_TRAY || !IsWindow(n->hWnd)) return FALSE;
+        i = ntray++;
+        memset(&tray[i], 0, sizeof tray[i]);
+        tray[i].w = n->hWnd;
+        tray[i].id = n->uID;
+    } else if (i < 0) {
+        return FALSE;
+    }
+    if (msg == NIM_DELETE) {
+        tray_remove(i);
+    } else {
+        if (n->uFlags & NIF_MESSAGE) tray[i].cbmsg = n->uCallbackMessage;
+        if (n->uFlags & NIF_ICON) {
+            if (tray[i].icon) DestroyIcon(tray[i].icon);
+            tray[i].icon = n->hIcon ? CopyIcon(n->hIcon) : NULL;
+        }
+        if (n->uFlags & NIF_TIP) {
+            scpy(tray[i].tip, n->szTip, sizeof tray[i].tip);
+            if (hot == i && tipwnd && IsWindowVisible(tipwnd)) tip_show();   /* the new text at once */
+        }
+    }
+    tray_changed(tray_shown() != was);
+    return TRUE;
+}
+
+/* the mouse over icon i: its window hears of it, if it still exists */
+static void tray_notify(int i, UINT m)
+{
+    if (!IsWindow(tray[i].w)) {
+        tray_remove(i);
+        tray_changed(1);
+        return;
+    }
+    /* posted: the program's window may belong to a hung program, and
+     * the message's numbers need nothing from our address space */
+    if (tray[i].cbmsg && !PostMessageA(tray[i].w, tray[i].cbmsg, tray[i].id, m)) {
+        tray_remove(i);
+        tray_changed(1);
+    }
+}
+
+/* at each minute: the icons of windows that ended without NIM_DELETE */
+static void tray_sweep(void)
+{
+    int gone = 0;
+    for (int i = ntray - 1; i >= 0; i--)
+        if (!IsWindow(tray[i].w)) { tray_remove(i); gone = 1; }
+    if (gone) tray_changed(1);
+}
+
+/* "85%" */
+static void pct_text(int pc, char *t)
+{
+    int n = 0;
+    if (pc >= 100) t[n++] = '1';
+    if (pc >= 10) t[n++] = (char)('0' + pc / 10 % 10);
+    t[n++] = (char)('0' + pc % 10);
+    t[n++] = '%';
+    t[n] = 0;
 }
 
 static int is_task(HWND w)
@@ -899,8 +1041,6 @@ static int clock_text(const SYSTEMTIME *st, char *c, int n)
 /* The fixed part of the layout: the widths of the Start button, the clock
  * and the keyboard layout indicator. Measured once (bar_metrics_ok) and
  * again when the language or a setting changes. */
-static int bar_metrics_ok;
-
 static void bar_metrics(HDC dc)
 {
     SIZE sz;
@@ -928,6 +1068,9 @@ static void bar_metrics(HDC dc)
         lang_w = sz.cx + 10 > 23 ? sz.cx + 10 : 23;     /* text or a 16x16 flag */
         clock_w += lang_w;
     }
+    int shown = tray_shown();
+    tray_w = shown ? shown * TRAY_SLOT + 4 : 0;
+    clock_w += tray_w;
     pow_w = 0;
     if (battery_shown()) {
         GetTextExtentPoint32A(dc, "100%", 4, &sz);
@@ -1007,7 +1150,10 @@ static void bar_paint(HDC dc, const RECT *clip)
         char c[32];
         clock_text(&st, c, sizeof c);
         edge3d(dc, cx, y, clock_w, bh, 1, 1);
-        text(dc, c, cx + lang_w + pow_w, y, clock_w - lang_w - pow_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        for (int k = 0, i; (i = tray_at_place(k)) >= 0; k++)
+            DrawIconEx(dc, cx + 4 + k * TRAY_SLOT, y + (bh - 16) / 2, tray[i].icon, 16, 16, 0, NULL, DI_NORMAL);
+        cx += tray_w;           /* then the layout, the battery and the time */
+        text(dc, c, cx + lang_w + pow_w, y, clock_w - tray_w - lang_w - pow_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         if (pow_w) {            /* the battery: an outline, its tip, the charge */
             int bx = cx + lang_w + 5, by = y + (bh - 8) / 2, pc = power.BatteryLifePercent;
             RECT o = { bx, by, bx + 12, by + 8 }, tip = { bx + 12, by + 2, bx + 14, by + 6 };
@@ -1021,12 +1167,7 @@ static void bar_paint(HDC dc, const RECT *clip)
             if (f.right > f.left) FillRect(dc, &f, b);
             DeleteObject(b);
             char t[8];
-            int n = 0;
-            if (pc >= 100) t[n++] = '1';
-            if (pc >= 10) t[n++] = (char)('0' + pc / 10 % 10);
-            t[n++] = (char)('0' + pc % 10);
-            t[n++] = '%';
-            t[n] = 0;
+            pct_text(pc, t);
             text(dc, t, bx + 16, y, pow_w - 16, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         }
         int lang = LOWORD((DWORD)(UINT_PTR)GetKeyboardLayout(0)) & 0x3FF;
@@ -1044,6 +1185,116 @@ static void bar_paint(HDC dc, const RECT *clip)
         }
     }
     SelectObject(dc, old);
+}
+
+/* ---- tips over the notification area ----------------------------------
+ * The pointer resting half a second on an icon shows the program's tip, on
+ * the battery the charge, on the clock the date, as Windows 98 does. Moving
+ * on to another of them changes the tip at once; leaving the bar or a
+ * click hides it. A window of our own: no COMCTL32 for the shell. */
+
+/* what lies under x on the bar: an icon (its index), the battery, the clock */
+static int hot_at(int x)
+{
+    RECT cr;
+    GetClientRect(bar, &cr);
+    int cx = cr.right - 2 - clock_w;
+    if (!bar_metrics_ok || x < cx || x >= cr.right - 2) return HOT_NONE;
+    if (x < cx + tray_w) {
+        int k = x - cx - 4;
+        return k >= 0 ? tray_at_place(k / TRAY_SLOT) : HOT_NONE;
+    }
+    int b = cx + tray_w + lang_w;
+    if (x < b) return HOT_NONE;         /* the keyboard layout */
+    if (pow_w && x < b + pow_w) return HOT_POWER;
+    return HOT_CLOCK;
+}
+
+static int tip_text(char *b, int n)
+{
+    b[0] = 0;
+    if (hot >= 0 && hot < ntray) {
+        scpy(b, tray[hot].tip, n);
+    } else if (hot == HOT_CLOCK) {
+        if (GetDateFormatA(LOCALE_USER_DEFAULT, DATE_LONGDATE, NULL, NULL, b, n) <= 0) b[0] = 0;
+    } else if (hot == HOT_POWER && battery_shown()) {
+        char pc[8];
+        pct_text(power.BatteryLifePercent, pc);
+        fmt1(b, n, power.ACLineStatus == 1 ? str(IDS_BATTERY_AC, "%s, on AC power") : str(IDS_BATTERY_LEFT, "%s remaining"), pc);
+    }
+    return b[0] != 0;
+}
+
+static void tip_hide(void)
+{
+    if (bar) KillTimer(bar, TIMER_TIP);
+    if (tipwnd && IsWindowVisible(tipwnd)) ShowWindow(tipwnd, SW_HIDE);
+}
+
+static void tip_show(void)
+{
+    if (!tip_text(tiptext, sizeof tiptext)) { tip_hide(); return; }
+    if (!tipwnd)
+        tipwnd = CreateWindowExA(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, "W98RWTip", "", WS_POPUP, 0, 0, 1, 1, NULL, NULL, inst, NULL);
+    if (!tipwnd) return;
+    SetWindowTextA(tipwnd, tiptext);
+    HDC dc = GetDC(tipwnd);
+    HGDIOBJ o = SelectObject(dc, font);
+    RECT r = { 0, 0, 0, 0 };
+    DrawTextA(dc, tiptext, -1, &r, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+    SelectObject(dc, o);
+    ReleaseDC(tipwnd, dc);
+    int w = r.right + 8, h = r.bottom + 4;
+    POINT pt;
+    RECT br;
+    GetCursorPos(&pt);
+    GetWindowRect(bar, &br);
+    int x = pt.x;
+    if (x + w > scr_w) x = scr_w - w;
+    if (x < 0) x = 0;
+    SetWindowPos(tipwnd, HWND_TOPMOST, x, br.top - h - 2, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    InvalidateRect(tipwnd, NULL, FALSE);
+}
+
+static LRESULT CALLBACK tip_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    switch (m) {
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        RECT r;
+        HDC dc = BeginPaint(w, &ps);
+        GetClientRect(w, &r);
+        FillRect(dc, &r, GetSysColorBrush(COLOR_INFOBK));
+        FrameRect(dc, &r, GetSysColorBrush(COLOR_WINDOWFRAME));
+        HGDIOBJ o = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, GetSysColor(COLOR_INFOTEXT));
+        text(dc, tiptext, 4, 0, r.right - 4, r.bottom, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        SelectObject(dc, o);
+        EndPaint(w, &ps);
+        return 0;
+    }
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+/* the pointer moved over the bar at x */
+static void bar_hover(int x)
+{
+    int h = hot_at(x);
+    if (h != hot) {
+        int shown = tipwnd && IsWindowVisible(tipwnd);
+        hot = h;
+        if (h == HOT_NONE) tip_hide();
+        else if (shown) tip_show();
+        else SetTimer(bar, TIMER_TIP, 500, NULL);
+    }
+    TRACKMOUSEEVENT t = { sizeof t, TME_LEAVE, bar, 0 };
+    TrackMouseEvent(&t);
 }
 
 /* the task buttons need painting: all of them, or from button i on */
@@ -1203,10 +1454,140 @@ static int test_start_folder(void)
     return ok;
 }
 
+/* The notification area (part of SHELL /T, before the rest): an icon
+ * through SHELL32 as a program adds it (its own handle destroyed at once),
+ * its room on the bar, the mouse to its window, its tip and a change of it,
+ * the clock's tip, NIM_DELETE, the icon of a window that went away, and
+ * TaskbarCreated to the programs' windows. Failures 20 to 29. */
+#define TRAY_TEST_MSG (WM_APP + 7)
+static HWND tray_twnd;
+static UINT tray_last_m, tray_last_id, tray_created;
+static int tray_test_step, tray_test_done;
+static BOOL (WINAPI *tray_notify_fn)(DWORD, PNOTIFYICONDATAA);
+
+static LRESULT CALLBACK tray_test_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == TRAY_TEST_MSG) { tray_last_id = (UINT)wp; tray_last_m = (UINT)lp; return 0; }
+    if (taskbar_created_msg && m == taskbar_created_msg) { tray_created++; return 0; }
+    return DefWindowProcA(w, m, wp, lp);
+}
+
+static BOOL tray_test_cmd(DWORD msg, UINT id, UINT flags, HICON icon, const char *tip)
+{
+    NOTIFYICONDATAA nd;
+    memset(&nd, 0, sizeof nd);
+    nd.cbSize = NOTIFYICONDATAA_V1_SIZE;
+    nd.hWnd = tray_twnd;
+    nd.uID = id;
+    nd.uFlags = flags;
+    nd.uCallbackMessage = TRAY_TEST_MSG;
+    nd.hIcon = icon;
+    if (tip) scpy(nd.szTip, tip, sizeof nd.szTip);
+    return tray_notify_fn(msg, &nd);
+}
+
+/* the x of the middle of the icon at place k, of the clock */
+static int tray_test_x(int k) { RECT r; GetClientRect(bar, &r); return r.right - 2 - clock_w + 4 + k * TRAY_SLOT + 8; }
+
+static int tip_is(const char *want)
+{
+    char got[128];
+    return tipwnd && IsWindowVisible(tipwnd) && GetWindowTextA(tipwnd, got, sizeof got) > 0 && !lstrcmpA(got, want);
+}
+
+static void tray_tick(void)
+{
+    char want[128];
+    RECT r;
+    switch (tray_test_step++) {
+    case 0: {
+        HMODULE sh = LoadLibraryA("SHELL32.DLL");
+        tray_notify_fn = sh ? (BOOL (WINAPI *)(DWORD, PNOTIFYICONDATAA))(void *)GetProcAddress(sh, "Shell_NotifyIconA") : NULL;
+        WNDCLASSA wc;
+        memset(&wc, 0, sizeof wc);
+        wc.lpfnWndProc = tray_test_proc;
+        wc.hInstance = inst;
+        wc.lpszClassName = "W98RWTrayTest";
+        RegisterClassA(&wc);
+        tray_twnd = CreateWindowExA(0, "W98RWTrayTest", "Tray test", WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, inst, NULL);
+        if (!tray_notify_fn || !tray_twnd) { test_end(20, "no Shell_NotifyIconA or no window"); return; }
+        HICON ic = CopyIcon(res_icon(IDI_DOS, 32));
+        if (!tray_test_cmd(NIM_ADD, 5, NIF_MESSAGE | NIF_ICON | NIF_TIP, ic, "W98RW tray test")) {
+            test_end(20, "NIM_ADD failed");
+            return;
+        }
+        DestroyIcon(ic);                /* the taskbar keeps a copy */
+        if (tray_test_cmd(NIM_ADD, 5, NIF_ICON, ic, NULL)) { test_end(20, "NIM_ADD of the same icon twice"); return; }
+        if (ntray != 1 || !tray[0].icon || tray[0].icon == ic || lstrcmpA(tray[0].tip, "W98RW tray test")) {
+            test_end(21, "the icon is not kept");
+            return;
+        }
+        UpdateWindow(bar);              /* measures the bar again */
+        if (!bar_metrics_ok || tray_w != TRAY_SLOT + 4 || hot_at(tray_test_x(0)) != 0) {
+            test_end(22, "no room for the icon on the bar");
+            return;
+        }
+        SendMessageA(bar, WM_MOUSEMOVE, 0, MAKELPARAM(tray_test_x(0), 10));
+        SendMessageA(bar, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(tray_test_x(0), 10));
+        return;
+    }
+    case 1:
+        if (tray_last_id != 5 || tray_last_m != WM_LBUTTONDOWN) { test_end(23, "the click did not reach the icon's window"); return; }
+        SendMessageA(bar, WM_MOUSEMOVE, 0, MAKELPARAM(tray_test_x(0) + 1, 10));   /* the click hid the tip: rest again */
+        hot = HOT_NONE;
+        SendMessageA(bar, WM_MOUSEMOVE, 0, MAKELPARAM(tray_test_x(0), 10));
+        return;
+    case 2:                             /* 300 ms later: no tip yet */
+        return;
+    case 3:                             /* 600 ms after the pointer came to rest */
+        if (!tip_is("W98RW tray test")) { test_end(24, "no tip over the icon"); return; }
+        if (!tray_test_cmd(NIM_MODIFY, 5, NIF_TIP, NULL, "Changed") || !tip_is("Changed")) {
+            test_end(25, "NIM_MODIFY of the tip");
+            return;
+        }
+        if (tray_test_cmd(NIM_MODIFY, 6, NIF_TIP, NULL, "None")) { test_end(25, "NIM_MODIFY of an icon that is not there"); return; }
+        GetClientRect(bar, &r);
+        SendMessageA(bar, WM_MOUSEMOVE, 0, MAKELPARAM(r.right - 8, 10));
+        if (GetDateFormatA(LOCALE_USER_DEFAULT, DATE_LONGDATE, NULL, NULL, want, sizeof want) <= 0 || !tip_is(want)) {
+            test_end(26, "the clock's tip is not the date");
+            return;
+        }
+        SendMessageA(bar, WM_MOUSELEAVE, 0, 0);
+        if (tipwnd && IsWindowVisible(tipwnd)) { test_end(26, "the tip stays after the mouse left"); return; }
+        /* a second icon goes and comes back as the program says */
+        if (!tray_test_cmd(NIM_ADD, 6, NIF_ICON, res_icon(IDI_RUN, 16), NULL) || ntray != 2 ||
+            !tray_test_cmd(NIM_DELETE, 6, 0, NULL, NULL) || ntray != 1 || tray_test_cmd(NIM_DELETE, 6, 0, NULL, NULL)) {
+            test_end(27, "NIM_DELETE");
+            return;
+        }
+        /* the window ends without NIM_DELETE: its icon goes at the minute */
+        DestroyWindow(tray_twnd);
+        tray_sweep();
+        UpdateWindow(bar);
+        if (ntray || tray_w) { test_end(28, "the icon of a window that went away stays"); return; }
+        /* a shell that starts says so to the programs */
+        tray_twnd = CreateWindowExA(0, "W98RWTrayTest", "Tray test", WS_OVERLAPPED, 0, 0, 10, 10, NULL, NULL, inst, NULL);
+        tray_created = 0;
+        if (taskbar_created_msg != RegisterWindowMessageA("TaskbarCreated")) { test_end(29, "no TaskbarCreated message"); return; }
+        SendNotifyMessageA(HWND_BROADCAST, taskbar_created_msg, 0, 0);
+        return;
+    default:
+        if (tray_created != 1) { test_end(29, "TaskbarCreated did not reach the programs"); return; }
+        DestroyWindow(tray_twnd);
+        tray_twnd = NULL;
+        tray_test_done = 1;
+        return;
+    }
+}
+
 static void test_tick(void)
 {
     RECT r;
     char want[128], got[128];
+    if (!tray_test_done) {
+        tray_tick();
+        return;
+    }
     switch (test_step++) {
     case 0:
         if (!startmenu || GetMenuItemCount(startmenu) < 1) { test_end(1, "empty Start menu"); return; }
@@ -1377,6 +1758,25 @@ static void bar_fullscreen_check(void)
         SetWindowPos(bar, HWND_TOPMOST, 0, 0, 0, 0, sw);
 }
 
+/* a left click on the bar at x: Start, the keyboard layout or a task */
+static void bar_click(HWND w, int x)
+{
+    if (x < 2 + start_w) { open_start(); return; }
+    RECT cr;
+    GetClientRect(w, &cr);
+    int lx = cr.right - 2 - clock_w + tray_w;
+    if (lang_w && x >= lx && x < lx + lang_w) {
+        ActivateKeyboardLayout((HKL)HKL_NEXT, 0);
+        bar_metrics_ok = 0;
+        InvalidateRect(w, NULL, FALSE);
+        return;
+    }
+    if (x >= task_x && task_slot > 0) {
+        int i = (x - task_x) / task_slot;
+        if (i < ntasks && (x - task_x) % task_slot < task_w) task_click(i);
+    }
+}
+
 static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 {
     if (dosmode_msg && m == dosmode_msg) {
@@ -1450,27 +1850,37 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_MOUSEACTIVATE:      /* clicking the bar leaves the active task active */
         return MA_NOACTIVATE;
-    case WM_LBUTTONDOWN: {
+    case WM_MOUSEMOVE: case WM_LBUTTONDOWN: case WM_LBUTTONUP: case WM_LBUTTONDBLCLK:
+    case WM_RBUTTONDOWN: case WM_RBUTTONUP: case WM_RBUTTONDBLCLK:
+    case WM_MBUTTONDOWN: case WM_MBUTTONUP: case WM_MBUTTONDBLCLK: {
         int x = (short)LOWORD(lp);
-        if (x < 2 + start_w) { open_start(); return 0; }
-        RECT cr;
-        GetClientRect(w, &cr);
-        int lx = cr.right - 2 - clock_w;
-        if (lang_w && x >= lx && x < lx + lang_w) {
-            ActivateKeyboardLayout((HKL)HKL_NEXT, 0);
-            bar_metrics_ok = 0;
-            InvalidateRect(w, NULL, FALSE);
+        if (m == WM_MOUSEMOVE) bar_hover(x);
+        else tip_hide();
+        int h = hot_at(x);
+        if (h >= 0 && h < MAX_TRAY) {       /* a notification icon: its program's */
+            tray_notify(h, m);
             return 0;
         }
-        if (x >= task_x && task_slot > 0) {
-            int i = (x - task_x) / task_slot;
-            if (i < ntasks && (x - task_x) % task_slot < task_w) task_click(i);
+        if (m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK) {
+            bar_click(w, x);
+            return 0;
         }
+        break;
+    }
+    case WM_MOUSELEAVE:
+        hot = HOT_NONE;
+        tip_hide();
         return 0;
+    case WM_COPYDATA: {         /* SHELL32's Shell_NotifyIcon */
+        const COPYDATASTRUCT *cd = (const COPYDATASTRUCT *)lp;
+        const struct tray_msg *t = cd ? (const struct tray_msg *)cd->lpData : NULL;
+        if (!t || cd->dwData != 1 || cd->cbData < 8 + NOTIFYICONDATAA_V1_SIZE || t->sig != TRAY_SIG) return FALSE;
+        return tray_cmd(t->msg, &t->nid);
     }
     case WM_TIMER:
         if (wp == TIMER_CLOCK) {
             clock_arm();
+            tray_sweep();
             bar_fullscreen_check();
             if (power_read()) {
                 bar_metrics_ok = 0;
@@ -1480,6 +1890,9 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             GetClientRect(w, &r);
             r.left = r.right - clock_w - 2;
             InvalidateRect(w, &r, FALSE);
+        } else if (wp == TIMER_TIP) {
+            KillTimer(w, TIMER_TIP);
+            tip_show();
         } else if (wp == TIMER_TEST) {
             test_tick();
         } else if (wp == TIMER_START) {
@@ -1963,7 +2376,8 @@ void __stdcall start(void)
     }
     if (!boldfont) boldfont = font;
 
-    if (!reg("Progman", desk_proc, CS_DBLCLKS, 0) || !reg("Shell_TrayWnd", bar_proc, 0, 0) ||
+    if (!reg("Progman", desk_proc, CS_DBLCLKS, 0) || !reg("Shell_TrayWnd", bar_proc, CS_DBLCLKS, 0) ||
+        !reg("W98RWTip", tip_proc, CS_SAVEBITS, 0) ||
         !reg("W98RWRun", run_proc, 0, COLOR_3DFACE) || !reg("W98RWTest", DefWindowProcA, 0, COLOR_WINDOW))
         ExitProcess(2);
 
@@ -2009,6 +2423,11 @@ void __stdcall start(void)
     ShowWindow(bar, SW_SHOWNA);
     UpdateWindow(desk);
     UpdateWindow(bar);
+
+    /* the programs that were running put their icons back, as after
+     * Explorer's restart in Windows 98 */
+    taskbar_created_msg = RegisterWindowMessageA("TaskbarCreated");
+    SendNotifyMessageA(HWND_BROADCAST, taskbar_created_msg, 0, 0);
 
     if (testmode) SetTimer(bar, TIMER_TEST, 300, NULL);
 
