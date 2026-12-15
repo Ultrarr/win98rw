@@ -279,17 +279,19 @@ EXPORT BOOL WINAPI SetTextJustification(HDC h, int extra, int breaks)
 
 /* ------------------------------------------------------ the gamma ramp */
 
-/* Kept for the screen, not applied: our display drivers have no gamma
- * hardware path (our choice; DirectDraw's gamma control does put the
- * ramp into the DAC on an 8 bpp screen). Starts as the identity. */
+/* A hosted driver owns the ramp. Keep the software ramp for the
+ * built-in display path, starting with the identity. */
 static WORD gamma[3][256];
 static int gamma_set;
 
 EXPORT BOOL WINAPI GetDeviceGammaRamp(HDC dc, LPVOID r)
 {
+    struct dc *d = dc_get(dc);
     WORD *o = r;
-    if (!dc || !o)
+    if (!d || d->s != &screen || !o)
         return FALSE;
+    if (drv_on)
+        return drv_gamma(FALSE, r);
     for (int c = 0; c < 3; c++)
         for (int i = 0; i < 256; i++)
             o[c * 256 + i] = gamma_set ? gamma[c][i] : (WORD)(i * 0x101);
@@ -298,9 +300,12 @@ EXPORT BOOL WINAPI GetDeviceGammaRamp(HDC dc, LPVOID r)
 
 EXPORT BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID r)
 {
+    struct dc *d = dc_get(dc);
     const WORD *s = r;
-    if (!dc || !s)
+    if (!d || d->s != &screen || !s)
         return FALSE;
+    if (drv_on)
+        return drv_gamma(TRUE, r);
     for (int c = 0; c < 3; c++)
         for (int i = 0; i < 256; i++)
             gamma[c][i] = s[c * 256 + i];

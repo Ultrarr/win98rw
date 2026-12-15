@@ -80,6 +80,8 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         done
         grep -q 'DISPCHK: display HAL 0' "$log" || ok=0
         grep -q 'DISPCHK: display HAL 1' "$log" || ok=0
+        [[ $(grep -c 'DISPCHK: gamma 8 bpp, get 0, PASS' "$log") == 4 ]] || ok=0
+        [[ $(grep -c 'DISPCHK: gamma 16 bpp, get 1, PASS' "$log") == 4 ]] || ok=0
         [[ $(grep -c 'DISPCHK: DirectDraw released' "$log") == 2 ]] || ok=0
         [[ $(grep -c 'DISPCHK: PASS' "$log") == 4 ]] || ok=0
         # the tones SNDTEST played, in QEMU's recording of the card, and

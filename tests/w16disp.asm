@@ -16,7 +16,11 @@
 
 CODE_AT equ     200h
 DATA_AT equ     800h
+%ifdef RECT_HEAP
+NONRES_AT equ   1400h
+%else
 NONRES_AT equ   1000h
+%endif
 
 %ifdef HIGH_COLOR
 DEPTH   equ     16
@@ -98,9 +102,11 @@ enttab: db      5, 0FFh
         dw      exttextout
 %ifdef RECT_HEAP
         db      16, 0                   ; skip ordinals 15 through 30
-        db      1, 0FFh
+        db      2, 0FFh
         db      3, 0CDh, 3Fh, 1
         dw      reenable
+        db      3, 0CDh, 3Fh, 1
+        dw      gamma_ramp
 %endif
         db      0
 enttab_end:
@@ -139,6 +145,39 @@ disable:
         jmp     0:0FFFFh
 fix_disable equ $ - 4
 %ifdef RECT_HEAP
+; DDIGammaRamp(lpDevice, set, lpRamp). Keep the entry callable at
+; both depths so ignoring the changing dpCaps1 will fail the test.
+gamma_ramp:
+        prologue
+        push    si
+        push    di
+        mov     eax, [bp + 12]
+        cmp     eax, [pdev]
+        jne     .bad
+        les     di, [bp + 6]
+        mov     si, ramp
+        mov     cx, 3 * 256
+        cmp     word [bp + 10], 0
+        je      .read
+.write: mov     al, [es:di + 1]
+        mov     [si], al
+        inc     si
+        add     di, 2
+        loop    .write
+        jmp     .ok
+.read:  xor     ax, ax
+.next:  mov     ah, [si]
+        inc     si
+        stosw
+        loop    .next
+.ok:    mov     ax, 1
+        jmp     .out
+.bad:   xor     ax, ax
+.out:   xor     dx, dx
+        pop     di
+        pop     si
+        epilogue 10
+
 reenable:
         prologue
         push    di
@@ -182,6 +221,11 @@ reenable:
         mov     dx, 1                   ; MINIDRIVER, RGB555
 .set:   les     di, [bp + 6]            ; lpGDIInfo
         mov     [es:di + 12], bx
+        mov     word [es:di + 94], 0    ; dpCaps1
+        cmp     bx, 16
+        jne     .device
+        mov     word [es:di + 94], 20h  ; C1_GAMMA_RAMP
+.device:
         les     di, [bp + 10]           ; lpDevice
         mov     [es:di + 6], cx
         mov     [es:di + 9], bl
@@ -293,6 +337,9 @@ enable: prologue
         mov     word [es:di + 14], 1    ; planes
         mov     word [es:di + 24], COLORS
         mov     word [es:di + 26], 30h  ; dpDEVICEsize: a DIBENGINE
+%ifdef HIGH_COLOR
+        mov     word [es:di + 94], 20h  ; C1_GAMMA_RAMP
+%endif
         mov     ax, 6Eh
         jmp     .out
 .device:                                ; EnableDevice: the "screen"
@@ -590,6 +637,14 @@ bmi:    dd      40, 640, -480
         db      i, i, i, 0              ; a grey ramp
 %assign i i + 1
 %endrep
+%ifdef RECT_HEAP
+ramp:
+%assign i 0
+%rep 3 * 256
+        db      i & 255
+%assign i i + 1
+%endrep
+%endif
 data_end:
 
         section nonres start=NONRES_AT vstart=0
