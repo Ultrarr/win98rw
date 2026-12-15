@@ -16,7 +16,8 @@
  *    folder/document/program icons.
  *  - SHFileOperation: copy, move, rename and delete of files and trees.
  *  - Shell_NotifyIcon: the notification area of SHELL.EXE, through
- *    WM_COPYDATA to its Shell_TrayWnd window, as on Windows 95/98.
+ *    WM_COPYDATA to its Shell_TrayWnd window, as on Windows 95/98; the
+ *    icon goes over as a 16x16 copy.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "shell.h"
@@ -637,7 +638,11 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 
 /* Windows 95/98's taskbar takes tray icons as WM_COPYDATA, dwData 1: a
  * signature, the NIM_* message, then the NOTIFYICONDATA (v1, 88 bytes).
- * SHELL.EXE's Shell_TrayWnd shows them next to the clock. */
+ * SHELL.EXE's Shell_TrayWnd shows them next to the clock and keeps its own
+ * copy of the icon, so the program may destroy its handle afterwards.
+ * The copy is made here at 16x16, in the program's process, where the
+ * icon's resource can still be read at that size (a 32x32 icon from
+ * LoadIcon gets its own small image instead of a scaled one). */
 struct tray_msg {
     DWORD sig, msg;
     NOTIFYICONDATAA nid;
@@ -658,9 +663,20 @@ EXPORT BOOL WINAPI Shell_NotifyIconA(DWORD msg, PNOTIFYICONDATAA nid)
         n = NOTIFYICONDATAA_V1_SIZE;
     memcpy(&m.nid, nid, n);
     m.nid.cbSize = NOTIFYICONDATAA_V1_SIZE;
+    m.nid.szTip[sizeof m.nid.szTip - 1] = 0;
+    HICON small = NULL;
+    if ((m.nid.uFlags & NIF_ICON) && m.nid.hIcon && (small = CopyImage(m.nid.hIcon, IMAGE_ICON, 16, 16, 0)))
+        m.nid.hIcon = small;
     COPYDATASTRUCT cd = { 1, sizeof m.sig + sizeof m.msg + NOTIFYICONDATAA_V1_SIZE, &m };
-    return (BOOL)SendMessageA(t, WM_COPYDATA, (WPARAM)nid->hWnd, (LPARAM)&cd);
+    BOOL r = (BOOL)SendMessageA(t, WM_COPYDATA, (WPARAM)nid->hWnd, (LPARAM)&cd);
+    if (small)
+        DestroyIcon(small);             /* the taskbar copied it */
+    return r;
 }
+
+/* Windows 95's name for it, without the A */
+#undef Shell_NotifyIcon
+EXPORT BOOL WINAPI Shell_NotifyIcon(DWORD msg, PNOTIFYICONDATAA nid) { return Shell_NotifyIconA(msg, nid); }
 
 EXPORT HRESULT WINAPI SHGetDataFromIDListA(IShellFolder *folder, LPCITEMIDLIST l, int fmt, void *out, int n)
 {

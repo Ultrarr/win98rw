@@ -599,8 +599,14 @@ EXPORT BOOL WINAPI DrawIcon(HDC dc, int x, int y, HICON h) { return DrawIconEx(d
 
 EXPORT HANDLE WINAPI CopyImage(HANDLE h, UINT type, int cx, int cy, UINT f)
 {
-    if (type == IMAGE_ICON || type == IMAGE_CURSOR)
+    if (type == IMAGE_ICON || type == IMAGE_CURSOR) {
+        /* at another size: the resource's image of that size when the
+         * icon came from one (this process's module), else the same image */
+        struct icon *ic = I(h);
+        if (ic && cx > 0 && cy > 0 && (cx != ic->w || cy != ic->h))
+            h = (HICON)(ICON_BASE + (u32)(icon_at_size(ic, cx, cy) - icons) * 4);
         return CopyIcon(h);
+    }
     if (type == IMAGE_BITMAP) {
         BITMAP bm;
         if (!GetObjectA(h, sizeof bm, &bm))
