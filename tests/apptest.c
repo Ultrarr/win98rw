@@ -345,7 +345,18 @@ static DLGTEMPLATE *make_tmpl(DWORD style, int font)
     return t;
 }
 
-static INT_PTR CALLBACK empty_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp) { return m == WM_INITDIALOG; }
+static HFONT sent_font, during_set, at_init;
+
+static INT_PTR CALLBACK font_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_SETFONT) {
+        sent_font = (HFONT)wp;
+        during_set = (HFONT)SendMessageA(d, WM_GETFONT, 0, 0);
+    }
+    if (m == WM_INITDIALOG)
+        at_init = (HFONT)SendMessageA(d, WM_GETFONT, 0, 0);
+    return m == WM_INITDIALOG;
+}
 
 static void user(void)
 {
@@ -373,9 +384,14 @@ static void user(void)
           kbd_noremove * 10 + kbd_action);
 
     /* DS_SETFONT: dialog units come from the dialog's own font */
-    HWND sys = CreateDialogIndirectParamA(NULL, make_tmpl(WS_POPUP, 0), NULL, empty_dlg, 0);
-    HWND sml = CreateDialogIndirectParamA(NULL, make_tmpl(WS_POPUP, 1), NULL, empty_dlg, 0);
+    HWND sys = CreateDialogIndirectParamA(NULL, make_tmpl(WS_POPUP, 0), NULL, font_dlg, 0);
+    CHECK(21, sys && !sent_font && !at_init && !SendMessageA(sys, WM_GETFONT, 0, 0), "no template font", sent_font);
+    HWND sml = CreateDialogIndirectParamA(NULL, make_tmpl(WS_POPUP, 1), NULL, font_dlg, 0);
     CHECK(21, sys && sml, "CreateDialogIndirectParamA", 0);
+    HFONT font = (HFONT)SendMessageA(sml, WM_GETFONT, 0, 0);
+    CHECK(21, font && font == sent_font && font == during_set && font == at_init, "dialog template font", font);
+    SendMessageA(sml, WM_SETFONT, (WPARAM)GetStockObject(ANSI_FIXED_FONT), 0);
+    CHECK(21, (HFONT)SendMessageA(sml, WM_GETFONT, 0, 0) == font, "dialog keeps template font", font);
     RECT a = { 0, 0, 4, 8 }, b = { 0, 0, 4, 8 };
     MapDialogRect(sys, &a);
     MapDialogRect(sml, &b);

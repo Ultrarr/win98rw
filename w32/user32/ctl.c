@@ -635,6 +635,8 @@ EXPORT LRESULT WINAPI DefDlgProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             PostMessageA(h, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED), (LPARAM)c);
         return 0;
     }
+    case WM_GETFONT:
+        return GetWindowLongA(h, DWL_FONT_);
     case DM_GETDEFID: {
         int id = GetWindowLongA(h, DWL_DEFID_);
         return id ? MAKELONG(id, DC_HASDEFID) : 0;
@@ -661,7 +663,7 @@ EXPORT BOOL WINAPI EndDialog(HWND h, INT_PTR r)
     if (!W(h))
         return FALSE;
     SetWindowLongA(h, DWL_RESULT_, (LONG)r);
-    SetWindowLongA(h, DWL_ENDED_, 1);
+    SetWindowWord(h, DWL_ENDED_, 1);
     ShowWindow(h, SW_HIDE);
     return TRUE;
 }
@@ -858,7 +860,7 @@ INT_PTR modal_loop(HWND dlg, HWND owner)
     if (!IsWindowVisible(dlg))
         ShowWindow(dlg, SW_SHOW);
     MSG m;
-    while (W(dlg) && !GetWindowLongA(dlg, DWL_ENDED_)) {
+    while (W(dlg) && !GetWindowWord(dlg, DWL_ENDED_)) {
         if (!GetMessageA(&m, NULL, 0, 0)) {
             PostQuitMessage((int)m.wParam);
             break;

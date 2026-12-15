@@ -611,8 +611,11 @@ Next display work on emulators, in order:
    win98rw now agree on PCI and AGP. The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
    cover the same formats as SE. The [colour key comparison](cleanroom/ati-base.md#colour-keys-on-offscreen-copies)
    found a lost transparency value on video memory copies. Passing the
-   resolved source key fixes Blt and BltFast on PCI. Compare destination
-   keys and combined keys in games before narrowing HEL support. Keep
+   resolved source key fixes Blt and BltFast on PCI. [Worms Armageddon](GAMES.md#worms-armageddon-on-rage-pro-pci)
+   now reaches match setup after the USER32 dialog font fix. Its menus
+   use source keys. Jazz 2 used no keys through Dungeon Dilemma.
+   Look for games that use destination or combined keys before narrowing
+   HEL support. Keep
    the device certification flag and the AGP test on SE separate.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
