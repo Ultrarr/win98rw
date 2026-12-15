@@ -2350,11 +2350,55 @@ static void t_video_samples(IDirectDrawSurface *src, IDirectDrawSurface *dst)
     RECT from = { 0, 0, 3, 3 }, one = { 2, 2, 3, 3 }, four = { 2, 2, 6, 6 };
     HR(IDirectDrawSurface_Blt(dst, &one, src, &from, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(dst, 2, 2, 1) == 0x12, "video reduction to centre pixel");
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwAlphaSrcConstBitDepth = 8;
+    fx.dwAlphaSrcConst = 128;
+    fx.ddckSrcColorkey.dwColorSpaceLowValue = fx.ddckSrcColorkey.dwColorSpaceHighValue = 254;
+    DWORD alpha = DDBLT_ALPHASRCCONSTOVERRIDE;
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, alpha, &fx), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 0x23, "plain reduction with alpha");
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, alpha | DDBLT_KEYSRCOVERRIDE, &fx), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 1, "leading edge with alpha and key");
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, DDBLT_DDFX, &fx), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 1, "leading edge with empty DDFX");
     HR(IDirectDrawSurface_Blt(dst, &four, src, &from, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(dst, 3, 2, 1) == 2 && px(dst, 4, 2, 1) == 2, "video expansion 0 1 1 2");
     RECT tall = { 0, 0, 6, 12 }, wide = { 3, 2, 15, 8 };
     HR(IDirectDrawSurface_Blt(dst, &wide, src, &tall, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(dst, 3, 2, 1) == 1 && px(dst, 14, 7, 1) == 0xA6, "video rows at double width");
+}
+
+static void t_hal_alpha(HMODULE th, IDirectDrawSurface *src, IDirectDrawSurface *dst, int rect_heap)
+{
+    halcounts_fn alpha = (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Alpha");
+    CHECK(alpha != NULL, "missing W16THAL_Alpha");
+    DWORD flags = DDBLT_ALPHASRCCONSTOVERRIDE | DDBLT_ALPHADESTCONSTOVERRIDE;
+    DDBLTFX fx = { 0 };
+    fx.dwAlphaSrcConstBitDepth = fx.dwAlphaDestConstBitDepth = 8;
+    fx.dwAlphaSrcConst = 127;
+    fx.dwAlphaDestConst = 128;
+    fill(dst, NULL, 0x35);
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_ALPHASRCCONSTOVERRIDE, NULL), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_ALPHADESTCONSTOVERRIDE, NULL), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, flags, &fx), DDERR_INVALIDPARAMS);
+    CHECK(px(dst, 0, 0, 1) == 0x35, "invalid alpha changed destination");
+    fx.dwSize = sizeof fx;
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, flags, &fx), DD_OK);
+    DWORD got[5];
+    alpha(got);
+    CHECK((got[0] & flags) == flags, "missing constant alpha flags");
+    CHECK(got[1] == (rect_heap ? 8 : 0) && got[2] == (rect_heap ? 127 : 0) &&
+          got[3] == (rect_heap ? 8 : 0) && got[4] == (rect_heap ? 128 : 0), "HAL alpha constants");
+    CHECK(fx.dwAlphaSrcConstBitDepth == 8 && fx.dwAlphaDestConstBitDepth == 8 &&
+          fx.dwAlphaSrcConst == 127 && fx.dwAlphaDestConst == 128, "changed caller's alpha constants");
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_ALPHASRC, NULL), DD_OK);
+    alpha(got);
+    CHECK(got[0] & DDBLT_ALPHASRC, "pixel alpha did not reach the driver");
+    RECT small = { 0, 0, 8, 8 };
+    /* Both fixtures accept a single video destination key. Neither
+     * driver can stretch it. */
+    HR(IDirectDrawSurface_Blt(dst, &small, src, NULL, DDBLT_KEYDESTOVERRIDE, &fx), DDERR_NOSTRETCHHW);
 }
 
 static void t_hal(IDirectDraw *dd)
@@ -2422,6 +2466,9 @@ static void t_hal(IDirectDraw *dd)
     CHECK(!hw.dwFXCaps && !hw.dwPalCaps && !hw.dwZBufferBitDepths &&
           !(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER), "HEL flags in driver result");
     CHECK(!hw.dwSSBFXCaps && !hw.dwSVBFXCaps && !hw.dwVSBFXCaps, "HEL effects in driver result");
+    CHECK(!!(hw.dwCaps & DDCAPS_ALPHA) == rect_heap &&
+          hw.dwAlphaBltConstBitDepths == (rect_heap ? DDBD_8 : 0) && !emu.dwAlphaBltConstBitDepths,
+          "HAL constant alpha caps");
     check_hel_stretch(&emu);
     CHECK(hw.dwVidMemTotal == heap_bytes && hw.dwVidMemFree == heap_bytes &&
           !emu.dwVidMemTotal && !emu.dwVidMemFree, "driver heap %u/%u, HEL %u/%u",
@@ -2559,6 +2606,7 @@ static void t_hal(IDirectDraw *dd)
     HR(IDirectDrawSurface_BltFast(a, 0, 0, b, NULL, both), DDERR_UNSUPPORTED);
     CHECK(ddcalls() == before && px(a, 24, 12, 1) == 0x33, "rejected BltFast changed video surface");
     t_video_samples(a, m);
+    t_hal_alpha(th, a, b, rect_heap);
 
     /* vertical blank and blit status */
     counts(c0);

@@ -587,6 +587,9 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     struct bsurf ss = bs_of(s);
     DWORD mirror = (flags & DDBLT_DDFX) ? fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
     int stretch = dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top);
+    if (stretch && keys.dst && d->in_vram && s->in_vram && native_active() &&
+        !(ddrv->caps.dwCaps & DDCAPS_BLTSTRETCH))
+        return DDERR_NOSTRETCHHW;
     RECT overlap;
     int shared = ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr));
     int general = clips || mirror || stretch ||
@@ -613,7 +616,7 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
         }
     }
     if (general)
-        return blt_general(&ds, dr, &ss, sr, mirror, keys, mask, clips);
+        return blt_general(&ds, dr, &ss, sr, flags, mirror, keys, mask, clips);
     if (keys.src)
         blt_srckey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, key, mask);
     else
