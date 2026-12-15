@@ -31,6 +31,7 @@
 #include <mmddk.h>
 #include <prsht.h>
 #include <commctrl.h>
+#include <commdlg.h>
 #include <cfgmgr32.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +57,7 @@ enum {
     ID_LIST = 200, ID_LIST2, ID_APPLY, ID_TEST, ID_EDIT, ID_EDIT2, ID_BROWSE, ID_INSTALL, ID_SWAP,
     ID_LANG_EN, ID_LANG_RU, ID_KEY_ALT, ID_KEY_CTRL, ID_KEY_NONE, ID_LAYOUT_RU, ID_RUDDER, ID_JOYSTATE,
     ID_JOYCAL, ID_FIND, ID_GRP_GEN, ID_GRP_ADV, ID_HELP, ID_DEFAULT, ID_VALUE, ID_PROPS, ID_TREE, ID_REMOVE,
+    ID_WP_LIST, ID_WP_CENTER, ID_WP_TILE, ID_WP_STRETCH, ID_WP_COLOR,
 };
 enum { TIMER_TEST = 1, TIMER_JOY = 2 };
 
@@ -67,8 +69,12 @@ static int note = LBN_SELCHANGE;       /* WM_COMMAND's notification (the test's 
 static char windir[MAX_PATH];
 
 /* page state */
-static struct cpl_display modes[64];
+static struct cpl_display modes[64], cur_mode;
 static int nmodes;
+#define MAXWP 48
+static struct cpl_desktop desk;         /* the wallpaper and background the page shows */
+static char wp_path[MAXWP][MAX_PATH];   /* the wallpaper list's files; 0 is (None) */
+static int nwp;
 static struct cpl_mouse mouse;
 #define MAXDEVS 128
 static struct cpl_dev devs[MAXDEVS];
@@ -161,11 +167,49 @@ static void add_mode(int w, int h, int bpp)
         modes[nmodes++] = (struct cpl_display){ w, h, bpp };
 }
 
+/* The Display page is also the desktop's Properties (SHELL.EXE's
+ * shortcut menu runs CONTROL display): the screen mode, and the wallpaper
+ * with its layout and the background colour. The wallpaper list has the
+ * .BMP files of the Windows directory, as Windows 98's has, and the one
+ * in use; Browse adds another. Apply writes the registry and tells the
+ * shell with SPI_SETDESKWALLPAPER and SetSysColors; the mode changes only
+ * when another one is selected. */
+static void wp_add(const char *path)
+{
+    for (int i = 1; i < nwp; i++)
+        if (!_stricmp(wp_path[i], path))
+            return;
+    if (nwp >= MAXWP)
+        return;
+    snprintf(wp_path[nwp], sizeof wp_path[0], "%s", path);
+    const char *n = path;
+    if (!_strnicmp(path, windir, strlen(windir)) && !strchr(path + strlen(windir), '\\'))
+        n = path + strlen(windir);          /* the Windows directory's: the name alone */
+    lb_add(ID_WP_LIST, n);
+    nwp++;
+}
+
+static int wp_find(const char *path)
+{
+    for (int i = 1; i < nwp; i++)
+        if (!_stricmp(wp_path[i], path))
+            return i;
+    return 0;
+}
+
+static void wp_style_show(void)
+{
+    static const int id[3] = { ID_WP_CENTER, ID_WP_TILE, ID_WP_STRETCH };
+    for (int i = 0; i < 3; i++)
+        SendMessageA(item(id[i]), BM_SETCHECK, desk.style == i ? BST_CHECKED : BST_UNCHECKED, 0);
+}
+
 static void display_page(void)
 {
     struct cpl_display cur;
     reg_begin();
     cpl_get_display(&cur);
+    cpl_get_desktop(&desk);
     nmodes = 0;
     BOOL (WINAPI *enumds)(LPCSTR, DWORD, DEVMODEA *) =
         (BOOL (WINAPI *)(LPCSTR, DWORD, DEVMODEA *))(void *)user_fn("EnumDisplaySettingsA");
@@ -177,6 +221,7 @@ static void display_page(void)
         cur.h = (int)dm.dmPelsHeight;
         cur.bpp = (int)dm.dmBitsPerPel;
     }
+    cur_mode = cur;
     for (DWORD i = 0; enumds && i < 200; i++) {
         memset(&dm, 0, sizeof dm);
         dm.dmSize = sizeof dm;
@@ -191,9 +236,9 @@ static void display_page(void)
             for (int k = 0; k < 3; k++)
                 add_mode(wh[i][0], wh[i][1], bpp[k]);
     }
-    label(T(S_DSP_LABEL), X0, 16, 380);
-    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 38, 240, 200, ID_LIST);
-    char b[64];
+    label(T(S_DSP_LABEL), X0, 12, 380);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 32, 240, 100, ID_LIST);
+    char b[MAX_PATH + 8];
     int sel = -1;
     for (int i = 0; i < nmodes; i++) {
         snprintf(b, sizeof b, T(S_DSP_MODE), modes[i].w, modes[i].h, modes[i].bpp);
@@ -203,21 +248,109 @@ static void display_page(void)
     }
     lb_set(ID_LIST, sel);
     snprintf(b, sizeof b, T(S_DSP_NOW), cur.w, cur.h, cur.bpp);
-    label(b, X0, 248, 300);
-    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 260, 38, 100, 26, ID_APPLY);
+    label(b, X0, 134, 300);
+    add("BUTTON", T(S_APPLY), BS_PUSHBUTTON, X0 + 260, 32, 140, 26, ID_APPLY);
+    add("BUTTON", T(S_WP_COLOR), BS_PUSHBUTTON, X0 + 260, 66, 140, 26, ID_WP_COLOR);
+
+    label(T(S_WP_LABEL), X0, 158, 240);
+    add("LISTBOX", "", WS_BORDER | WS_VSCROLL | LBS_NOTIFY, X0, 178, 240, 112, ID_WP_LIST);
+    nwp = 1;
+    wp_path[0][0] = 0;
+    lb_add(ID_WP_LIST, T(S_WP_NONE));
+    WIN32_FIND_DATAA fd;
+    snprintf(b, sizeof b, "%s*.BMP", windir);
+    HANDLE f = FindFirstFileA(b, &fd);
+    if (f != INVALID_HANDLE_VALUE) {
+        do {
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                snprintf(b, sizeof b, "%s%s", windir, fd.cFileName);
+                wp_add(b);
+            }
+        } while (FindNextFileA(f, &fd));
+        FindClose(f);
+    }
+    if (desk.wallpaper[0])
+        wp_add(desk.wallpaper);
+    lb_set(ID_WP_LIST, wp_find(desk.wallpaper));
+    add("BUTTON", T(S_WP_BROWSE), BS_PUSHBUTTON, X0 + 260, 178, 140, 26, ID_BROWSE);
+    label(T(S_WP_HOW), X0 + 260, 212, 140);
+    add("BUTTON", T(S_WP_CENTER), BS_RADIOBUTTON | WS_GROUP, X0 + 260, 230, 140, 18, ID_WP_CENTER);
+    add("BUTTON", T(S_WP_TILE), BS_RADIOBUTTON, X0 + 260, 250, 140, 18, ID_WP_TILE);
+    add("BUTTON", T(S_WP_STRETCH), BS_RADIOBUTTON, X0 + 260, 270, 140, 18, ID_WP_STRETCH);
+    wp_style_show();
+}
+
+static void wp_browse(void)
+{
+    HMODULE m = LoadLibraryA("COMDLG32.DLL");
+    BOOL (WINAPI *open)(LPOPENFILENAMEA) = m ? (BOOL (WINAPI *)(LPOPENFILENAMEA))(void *)GetProcAddress(m, "GetOpenFileNameA") : NULL;
+    if (!open)
+        return;
+    char filter[128], file[MAX_PATH] = "";
+    snprintf(filter, sizeof filter, "%s", T(S_WP_FILTER));
+    for (char *p = filter; *p; p++)
+        if (*p == '|')
+            *p = 0;
+    OPENFILENAMEA o;
+    memset(&o, 0, sizeof o);
+    o.lStructSize = sizeof o;
+    o.hwndOwner = mainwnd;
+    o.lpstrFilter = filter;
+    o.lpstrFile = file;
+    o.nMaxFile = sizeof file;
+    o.lpstrInitialDir = windir;
+    o.Flags = OFN_FILEMUSTEXIST | OFN_HIDEREADONLY;
+    if (!open(&o))
+        return;
+    wp_add(file);
+    lb_set(ID_WP_LIST, wp_find(file));
+}
+
+static void wp_color(void)
+{
+    HMODULE m = LoadLibraryA("COMDLG32.DLL");
+    BOOL (WINAPI *choose)(LPCHOOSECOLORA) = m ? (BOOL (WINAPI *)(LPCHOOSECOLORA))(void *)GetProcAddress(m, "ChooseColorA") : NULL;
+    static COLORREF custom[16];
+    if (!choose)
+        return;
+    CHOOSECOLORA c;
+    memset(&c, 0, sizeof c);
+    c.lStructSize = sizeof c;
+    c.hwndOwner = mainwnd;
+    c.rgbResult = (COLORREF)desk.color;
+    c.lpCustColors = custom;
+    c.Flags = CC_RGBINIT;
+    if (choose(&c))
+        desk.color = c.rgbResult;
 }
 
 static void display_apply(void)
 {
-    int i = lb_sel(ID_LIST);
-    if (i < 0 || i >= nmodes) {
-        say(T(S_DSP_CHOOSE));
-        return;
-    }
+    int i = lb_sel(ID_LIST), w = lb_sel(ID_WP_LIST);
+    int mode = i >= 0 && i < nmodes &&
+               (modes[i].w != cur_mode.w || modes[i].h != cur_mode.h || modes[i].bpp != cur_mode.bpp);
+    snprintf(desk.wallpaper, sizeof desk.wallpaper, "%s", w > 0 && w < nwp ? wp_path[w] : "");
     reg_begin();
-    cpl_set_display(&modes[i]);
+    if (mode)
+        cpl_set_display(&modes[i]);
+    cpl_set_desktop(&desk);
     if (!reg_end())
         return;
+    /* the shell takes the colour and the picture at once */
+    BOOL (WINAPI *setcol)(int, const INT *, const COLORREF *) =
+        (BOOL (WINAPI *)(int, const INT *, const COLORREF *))(void *)user_fn("SetSysColors");
+    BOOL (WINAPI *spi)(UINT, UINT, PVOID, UINT) =
+        (BOOL (WINAPI *)(UINT, UINT, PVOID, UINT))(void *)user_fn("SystemParametersInfoA");
+    INT idx = COLOR_BACKGROUND;
+    COLORREF rgb = (COLORREF)desk.color;
+    if (setcol && GetSysColor(COLOR_BACKGROUND) != rgb)
+        setcol(1, &idx, &rgb);
+    if (spi)
+        spi(SPI_SETDESKWALLPAPER, 0, desk.wallpaper, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+    if (!mode) {
+        say(T(S_WP_SAVED));
+        return;
+    }
     LONG (WINAPI *change)(DEVMODEA *, DWORD) =
         (LONG (WINAPI *)(DEVMODEA *, DWORD))(void *)user_fn("ChangeDisplaySettingsA");
     DEVMODEA dm;
@@ -227,9 +360,10 @@ static void display_apply(void)
     dm.dmPelsHeight = (DWORD)modes[i].h;
     dm.dmBitsPerPel = (DWORD)modes[i].bpp;
     dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL;
-    if (change && change(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL && change(&dm, 0) == DISP_CHANGE_SUCCESSFUL)
+    if (change && change(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL && change(&dm, 0) == DISP_CHANGE_SUCCESSFUL) {
+        cur_mode = modes[i];
         say(T(S_DSP_CHANGED));
-    else
+    } else
         say(T(S_DSP_NEXT));
 }
 
@@ -1436,6 +1570,27 @@ static void test_tick(void)
         show_page(PG_DISPLAY);
         if (nmodes < 1 || lb_count(ID_LIST) != nmodes)
             return test_end(1, "display modes");
+        {   /* the wallpaper's layout and the background colour through the
+             * page, the mode left as it is; then the user's settings back */
+            struct cpl_desktop was = desk, now;
+            if (lb_count(ID_WP_LIST) != nwp || nwp < 1)
+                return test_end(36, "wallpaper list");
+            command(ID_WP_STRETCH);
+            desk.color = RGB(10, 20, 30);
+            lb_set(ID_WP_LIST, 0);
+            command(ID_APPLY);
+            cpl_load(windir);
+            cpl_get_desktop(&now);
+            if (now.style != CPL_WP_STRETCH || now.color != RGB(10, 20, 30) || now.wallpaper[0] ||
+                GetSysColor(COLOR_BACKGROUND) != RGB(10, 20, 30))
+                return test_end(37, "wallpaper settings not saved");
+            reg_begin();
+            cpl_set_desktop(&was);
+            reg_end();
+            INT idx = COLOR_BACKGROUND;
+            COLORREF rgb = (COLORREF)was.color;
+            SetSysColors(1, &idx, &rgb);
+        }
         break;
     case 1:
         show_page(PG_SOUND);
@@ -1707,6 +1862,11 @@ static void command(int id)
     }
     switch (page * 1000 + id) {
     case PG_DISPLAY * 1000 + ID_APPLY: display_apply(); break;
+    case PG_DISPLAY * 1000 + ID_BROWSE: wp_browse(); break;
+    case PG_DISPLAY * 1000 + ID_WP_COLOR: wp_color(); break;
+    case PG_DISPLAY * 1000 + ID_WP_CENTER: desk.style = CPL_WP_CENTER; wp_style_show(); break;
+    case PG_DISPLAY * 1000 + ID_WP_TILE: desk.style = CPL_WP_TILE; wp_style_show(); break;
+    case PG_DISPLAY * 1000 + ID_WP_STRETCH: desk.style = CPL_WP_STRETCH; wp_style_show(); break;
     case PG_SOUND * 1000 + ID_APPLY: sound_apply(); break;
     case PG_SOUND * 1000 + ID_TEST: sound_test(); break;
     case PG_MOUSE * 1000 + ID_APPLY: mouse_apply(); break;

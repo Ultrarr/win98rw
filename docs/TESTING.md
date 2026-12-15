@@ -212,6 +212,18 @@ Switching works only between VMs in text mode. Every VM has a DPMI
 host of its own, so a DOS/4GW program runs in any of them
 ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)).
 
+VMTEST once hung on the Pentium III profile (2 of 90 local boots in
+#10, on QEMU 8.2): a VM looped at F000:D3D2, in the IRQ stack switch of
+SeaBIOS 1.16.3. It no longer happens. From 2026-12-03 to 2026-12-11 CI
+booted the full test sequence on the Pentium III profile for all three
+builds about 740 times (QEMU 11.1) without a VMTEST hang. On 2026-12-15
+the full sequence on that profile passed VMTEST on 104 of 104 boots:
+36 on QEMU 8.2 and 56 on QEMU 11.1 with the P2/Crusoe build, 12 on QEMU
+11.1 with the Pentium MMX build. The kernel does not switch VMs while
+one is inside the ROM BIOS (`in_bios` in `kernel/vm.c`). To check
+again, boot the sequence repeatedly:
+`REPEAT=30 PROFILES=pentium3 TEST_GROUPS=main make CPU=p2 test`.
+
 ## EMS and upper memory
 
 Every DOS VM gets expanded memory and upper memory blocks of its own
@@ -870,6 +882,15 @@ taskbar with a Start button. The menu and shortcuts come from
   folder, F8 deletes, F10 exits (all keys in
   [../apps/fm/README.md](../apps/fm/README.md));
 - Start → Shut Down returns to DOS;
+- the desktop's menu: a right click on an empty spot of the desktop (or
+  the Menu key, or Shift+F10) shows Refresh and Properties; on a desktop
+  item, Open. Properties opens Control Panel → Display: pick a picture
+  under Wallpaper (the `.BMP` files of `C:\WINDOWS`, or Browse...), then
+  Center, Tile or Stretch, and Background color...; Apply shows it on the
+  desktop at once and keeps it for the next start. Please note how long
+  a stretched 640x480 picture takes to appear on the slowest laptops and
+  whether moving windows over the wallpaper feels slower than over the
+  plain colour;
 - colour depth: Control Panel → Display, pick 640x480 (or the screen's
   size) with 16 bits, then 32 (or 24) bits, Apply. The screen changes at
   once, the taskbar and windows are repainted in true colour, FM and the

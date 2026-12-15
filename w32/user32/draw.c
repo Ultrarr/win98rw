@@ -99,10 +99,101 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     return 0;
 }
 
+/* ------------------------------------------------------------ wallpaper */
+/* The wallpaper's file name, one for all programs (USER32's data is
+ * shared). Windows 98 keeps it in HKCU\Control Panel\Desktop Wallpaper,
+ * "(None)" or "" for none; the way it is laid out (TileWallpaper,
+ * WallpaperStyle) is in the same key, where the display settings write
+ * it. The shell draws it: SPI_SETDESKWALLPAPER tells every top-level
+ * window with WM_SETTINGCHANGE, and the shell reads the key again. */
+#define DESKTOP_KEY "Control Panel\\Desktop"
+static char wallpaper[MAX_PATH];
+static int wallpaper_read;
+
+static HKEY desktop_key(int create)
+{
+    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *mk)(HKEY, LPCSTR, PHKEY) = a ? (void *)GetProcAddress(a, "RegCreateKeyA") : NULL;
+    HKEY k = NULL;
+    if (create ? !mk || mk(HKEY_CURRENT_USER, DESKTOP_KEY, &k) : !open || open(HKEY_CURRENT_USER, DESKTOP_KEY, 0, KEY_READ, &k))
+        return NULL;
+    return k;
+}
+
+static void desktop_key_close(HKEY k)
+{
+    LONG (WINAPI *close)(HKEY) = (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegCloseKey");
+    if (close)
+        close(k);
+}
+
+static void wallpaper_set(const char *s)
+{
+    int i = 0;
+    if (s && lstrcmpiA(s, "(None)"))
+        for (; s[i] && i < MAX_PATH - 1; i++)
+            wallpaper[i] = s[i];
+    wallpaper[i] = 0;
+}
+
+/* the registry's wallpaper (at the first question, and for
+ * SPI_SETDESKWALLPAPER with no name, as in Windows 98) */
+static void wallpaper_load(void)
+{
+    char b[MAX_PATH];
+    HKEY k = desktop_key(0);
+    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) =
+        k ? (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegQueryValueExA") : NULL;
+    DWORD type = 0, cb = sizeof b - 1;
+    if (!query || query(k, "Wallpaper", NULL, &type, (BYTE *)b, &cb) || type != REG_SZ)
+        cb = 0;
+    b[cb < sizeof b ? cb : sizeof b - 1] = 0;
+    if (k)
+        desktop_key_close(k);
+    wallpaper_set(b);
+    wallpaper_read = 1;
+}
+
+static BOOL wallpaper_change(const char *s, UINT wi)
+{
+    if (!s || s == (const char *)-1)        /* SETWALLPAPER_DEFAULT: the registry's again */
+        wallpaper_load();
+    else {
+        wallpaper_set(s);
+        wallpaper_read = 1;
+    }
+    if (s && s != (const char *)-1 && (wi & SPIF_UPDATEINIFILE)) {
+        HKEY k = desktop_key(1);
+        LONG (WINAPI *set)(HKEY, LPCSTR, DWORD, DWORD, const BYTE *, DWORD) =
+            k ? (void *)GetProcAddress(GetModuleHandleA("ADVAPI32.DLL"), "RegSetValueExA") : NULL;
+        const char *v = wallpaper[0] ? wallpaper : "(None)";
+        BOOL ok = set && !set(k, "Wallpaper", 0, REG_SZ, (const BYTE *)v, (DWORD)lstrlenA(v) + 1);
+        if (k)
+            desktop_key_close(k);
+        if (!ok)
+            return FALSE;
+    }
+    if (wi & SPIF_SENDCHANGE) {
+        DWORD_PTR r;
+        SendMessageTimeoutA(HWND_BROADCAST, WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0, SMTO_ABORTIFHUNG, 2000, &r);
+    }
+    return TRUE;
+}
+
 EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
 {
     wnd_init();
     switch (a) {
+    case SPI_SETDESKWALLPAPER:
+        return wallpaper_change(pv, wi);
+    case SPI_GETDESKWALLPAPER:          /* ui: the buffer's size */
+        if (!pv || !ui)
+            return FALSE;
+        if (!wallpaper_read)
+            wallpaper_load();
+        lstrcpynA(pv, wallpaper, (int)ui);
+        return TRUE;
     case SPI_GETWORKAREA:
         if (work_set) *(RECT *)pv = work;
         else rc_set((RECT *)pv, 0, 0, scr_w, scr_h);
@@ -148,7 +239,7 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
     case SPI_GETHIGHCONTRAST:
         return FALSE;
     case SPI_GETSCREENSAVETIMEOUT: if (pv) *(int *)pv = 0; return TRUE;
-    case SPI_SETDESKWALLPAPER: case SPI_SETSCREENSAVEACTIVE: case SPI_SETBEEP:
+    case SPI_SETSCREENSAVEACTIVE: case SPI_SETBEEP:
     case SPI_SETKEYBOARDDELAY: case SPI_SETKEYBOARDSPEED: case SPI_SETDOUBLECLICKTIME: case SPI_SETMOUSE:
     case SPI_SETSCREENSAVETIMEOUT: case SPI_SETICONTITLELOGFONT:
         return TRUE;

@@ -46,8 +46,8 @@ these paths work.
    and cut [TextOutA time by 25%](BENCH.md#gdi-drawing-on-the-86box-laptop-profiles)
    on both 86Box profiles tested. Heap validation (#287) and allocating
    temporary file records on demand (#288) together [saved 4 KiB](BENCH.md#kernel32-and-temporary-files).
-   The [two intermittent faults](#known-problems) need the full test
-   order to reproduce. Legacy file reads and file copies now let other
+   The [shared heap fault](#known-problems) needs the full test order
+   to reproduce. Legacy file reads and file copies now let other
    threads run during disk reads. Measure remaining waits, especially
    writes and the module loader, before changing their locking.
 2. **Windows 98 display drivers.** Bring up S3 and ATI through the
@@ -444,10 +444,16 @@ Done:
   `Start Menu\Programs` folder (installers' shortcuts and their folders,
   read each time the menu opens, #232). No C runtime, no CPU use when
   idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98. The
-  taskbar goes behind a full-screen window (#214).
+  taskbar goes behind a full-screen window (#214). The desktop's
+  wallpaper (centred, tiled or stretched, from
+  `HKCU\Control Panel\Desktop` and `SPI_SETDESKWALLPAPER`) and
+  background colour, kept as a bitmap in the screen's format so a repaint
+  is a few blits; the desktop's shortcut menu (Open on an item; Refresh
+  and Properties, which opens Control Panel → Display).
 - `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
   windows ([../apps/fm/README.md](../apps/fm/README.md)).
-- `CONTROL.EXE` (#22, #25, #95): Display, Sound, Mouse, Game controllers,
+- `CONTROL.EXE` (#22, #25, #95): Display (with the wallpaper, its layout
+  and the background colour), Sound, Mouse, Game controllers,
   Language, Drivers, win98rw Settings (#167, [SETTINGS.md](SETTINGS.md))
   and Device Manager pages; settings in the registry.
 - The Device Manager (#182, #183): every device of `HKLM\Enum` in a tree
@@ -846,11 +852,6 @@ Left:
 
 ## Known problems
 
-- A rare VMTEST hang on the Pentium III profile (historically about
-  1 in 50–100 boots) left the VM in SeaBIOS's stack switch (F000:D3D2,
-  IF=0). On 2026-12-14 VMTEST alone passed on 120 fresh QEMU boots
-  with the #285 kernel built for Pentium MMX with Clang, emulating a
-  Pentium III with 64 MiB. Recheck with the full CI boot sequence.
 - The first megabyte is the DOS VM's. A Win32 program's data selector
   (DS, ES, SS, made by W32RUN) is expand-down and refuses offsets 0-3FFh,
   as Windows 98's stops programs below 4 MiB: a write through a null
