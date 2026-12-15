@@ -52,9 +52,11 @@ Add a separate IDE disk per driver and save the BIOS settings
 before unattended boots. Both profiles used existing board NVR
 settings. A fresh P3B-F configuration did not reach DOS in the
 first trial. See the [driver probes](../docs/TESTING.md#ati-rage-pro-on-86box)
-for Windows 98 SE and BASE results on win98rw. The same PCI profile
-also has a [Windows 98 SE control](../docs/TESTING.md#windows-98-se-control-on-rage-pro-pci)
-for both driver packages. Use [DISPCHK](../docs/TESTING.md#desktop-mode-and-readback-on-both-systems)
+for Windows 98 SE and BASE results on win98rw. Both driver packages
+also have Windows 98 SE controls on
+[PCI](../docs/TESTING.md#windows-98-se-control-on-rage-pro-pci) and
+[AGP](../docs/TESTING.md#windows-98-se-control-on-rage-pro-agp).
+Use [DISPCHK](../docs/TESTING.md#desktop-mode-and-readback-on-both-systems)
 to check the mode and read back the colours. For the [NFS II SE
 comparison](../docs/BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
 on PCI, start ATIR3 at 8 bpp to let it take back the primary after

@@ -596,6 +596,14 @@ Next display work on emulators, in order:
    Two creations and both GART values passed on PCI. The
    [GetCaps comparison](cleanroom/ati-base.md#capabilities-and-video-memory)
    matches SE at 8 bpp on PCI. /T also passes on Rage Pro AGP.
+   Both profiles have [SE controls](TESTING.md#windows-98-se-control-on-rage-pro-agp).
+   On PCI all [memory queries and creations](cleanroom/ati-base.md#local-and-nonlocal-video-memory)
+   match SE. On AGP, SE exposes 28 MiB of nonlocal memory. Check
+   how the installed Windows 98 chipset driver registers with the
+   VMM before enabling any GART services or advertising this heap.
+   [Default placement and fallback](cleanroom/ati-base.md#default-placement-and-low-video-memory)
+   match on both buses. Check DDCREATE_EMULATIONONLY next. The pitch
+   now agrees with SE but GetCaps still reports the display HAL.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost
@@ -612,11 +620,11 @@ Next display work on emulators, in order:
    cover the same formats as SE. The [colour key comparison](cleanroom/ati-base.md#colour-keys-on-offscreen-copies)
    found a lost transparency value on video memory copies. Passing the
    resolved source key fixes Blt and BltFast on PCI. [Worms Armageddon](GAMES.md#worms-armageddon-on-rage-pro-pci)
-   now reaches match setup after the USER32 dialog font fix. Its menus
-   use source keys. Jazz 2 used no keys through Dungeon Dilemma.
+   now reaches the first turn of a quick match after the USER32 dialog
+   font fix. Its menus use source keys. Jazz 2 used no keys through Dungeon Dilemma.
    Look for games that use destination or combined keys before narrowing
-   HEL support. Keep
-   the device certification flag and the AGP test on SE separate.
+   HEL support. Check the device certification flag and SE gamma on
+   AGP separately.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.
    The [registration results](cleanroom/vdd.md#remaining-base-registration-queries),
