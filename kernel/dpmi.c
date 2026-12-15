@@ -1866,16 +1866,39 @@ static void as_vendor_call(struct regs *r)
             !user_range((uptr)b, sizeof *b) || (r->ecx == 0 && !user_writable((uptr)b, sizeof *b)))
             break;
         struct regs *t = &H->cts[a].regs;
+        /* A thread that waits in a vendor call is at the stub's RETF: its
+         * context is where that returns to, as the program sees it (the
+         * far return address on its flat stack). A new context there puts
+         * a new return address below the new stack pointer. */
+        int in_call = (t->cs & ~3) == (SEL_HOSTCODE & ~3) && t->eip == STUB_VENDOR + 2 &&
+                      !sel_base((u16)t->ss) && user_range(t->esp, 8);
         if (r->ecx == 0) {
             b->vec = b->err = b->cr2 = 0;
             b->eax = t->eax; b->ebx = t->ebx; b->ecx = t->ecx; b->edx = t->edx;
             b->esi = t->esi; b->edi = t->edi; b->ebp = t->ebp; b->esp = t->esp;
             b->eip = t->eip; b->eflags = t->eflags;
             b->cs = t->cs; b->ss = t->ss; b->ds = t->ds; b->es = t->es; b->fs = t->fs; b->gs = t->gs;
+            if (in_call) {
+                b->eip = *(u32 *)t->esp;
+                b->cs = *(u32 *)(t->esp + 4) & 0xFFFF;
+                b->esp = t->esp + 8;
+            }
         } else {
+            u32 esp = b->esp, eip = b->eip;
+            if (in_call) {
+                /* the code selector the context names (the program may
+                 * have written over the old frame by now) */
+                u32 cs = (b->cs & 3) == 3 && b->cs > 3 ? b->cs : *(u32 *)(t->esp + 4);
+                if (esp < 8 || !user_writable(esp - 8, 8))
+                    break;
+                esp -= 8;
+                *(u32 *)esp = eip;
+                *(u32 *)(esp + 4) = cs;
+                eip = t->eip;
+            }
             t->eax = b->eax; t->ebx = b->ebx; t->ecx = b->ecx; t->edx = b->edx;
-            t->esi = b->esi; t->edi = b->edi; t->ebp = b->ebp; t->esp = b->esp;
-            t->eip = b->eip;
+            t->esi = b->esi; t->edi = b->edi; t->ebp = b->ebp; t->esp = esp;
+            t->eip = eip;
             t->eflags = (t->eflags & ~EXC_FLAGS) | (b->eflags & EXC_FLAGS) | EFL_IF;
         }
         r->eax = 0;
@@ -1953,6 +1976,33 @@ static void as_vendor_call(struct regs *r)
         if (!h) { r->eax = 8; return; }
         r->ebx = lin;
         r->esi = h;
+        r->eax = 0;
+        return;
+    }
+    case 0x323: {
+        /* VirtualQuery: the block of the running address space (or the
+         * shared arena) that holds address EBX: EDX 1, EBX its start, ECX
+         * its bytes; none: EDX 0, EBX the page, ECX the free bytes from
+         * there up to the next block (or the end of the arena) */
+        u32 p = a & ~0xFFFu, next = a >= SHARED_LIN_BASE ? SHARED_LIN_END : CLIENT_LIN_END;
+        if (a < CLIENT_LIN_BASE || DOSHOST) break;
+        for (int b = 0; b < H->blocks_top; b++) {
+            struct blk *k = &H->blocks[b];
+            if (!k->used || (k->as != AS_SHARED && k->as != H->cur_as))
+                continue;
+            if (p >= k->lin && (p - k->lin) / 4096 < k->npages) {
+                r->ebx = k->lin;
+                r->ecx = k->npages * 4096;
+                r->edx = 1;
+                r->eax = 0;
+                return;
+            }
+            if (k->lin > p && k->lin < next)
+                next = k->lin;
+        }
+        r->ebx = p;
+        r->ecx = next - p;
+        r->edx = 0;
         r->eax = 0;
         return;
     }
@@ -3935,4 +3985,94 @@ void dpmi_set_pm_vec(u8 v, u16 sel, u32 off)
         vxd_sel[v] = sel;
         vxd_off[v] = off;
     }
+}
+
+/* ------------------------------------------------ the null-pointer page
+ * Windows 98 keeps 0-FFFh from Win32 programs: a read, write or call
+ * through a null pointer is an access violation there. Here that page
+ * is VM 1's first page, the real-mode interrupt vectors and the BIOS
+ * data: left open, a call through a null pointer runs the vectors as
+ * code (each 00 00 adds AL to the byte EAX points at), and a later DOS
+ * call of any program ends in a V86 page fault. So while the Win32
+ * client (KERNEL32's, the one with an exception dispatcher) runs in
+ * protected mode, the page's entry has no user bit; V86 code, DOS VMs
+ * and other DPMI programs get it back as they run.
+ *
+ * Code of the system DLLs (in the shared arena) and 16-bit code (Win16
+ * programs, __0040H) may still read the BIOS data, as on Windows 98:
+ * their fault opens the page for one instruction (the trap flag), and
+ * the single-step trap closes it again. */
+static u8 null_shut;                /* the entry has no user bit now */
+static u8 null_step, null_step_tf;  /* one instruction with the page open; the TF it had */
+static u32 null_step_ct;            /* of this thread */
+
+static int null_guarded(const struct regs *r)
+{
+    return H == &host0 && H->active && H->exc_eip && !(r->eflags & EFL_VM) && (r->cs & 3) == 3;
+}
+
+static void null_set(int shut)
+{
+    /* the entry of the address space running now: VMs and clients have
+     * their own page tables, so the entry is looked at, not a flag */
+    u32 *pte = mm_pte_ptr(0);
+    if (!pte || !(*pte & 1)) {
+        null_shut = 0;
+        return;
+    }
+    u32 v = shut ? *pte & ~4u : *pte | 4u;
+    if (v != *pte) {
+        *pte = v;
+        invlpg(0);
+    }
+    null_shut = (u8)shut;
+}
+
+/* cpu.c, on every way back to ring 3 or V86 */
+void dpmi_null_exit(const struct regs *r)
+{
+    int shut = null_guarded(r) && !(null_step && null_step_ct == H->ct_cur);
+    null_set(shut);
+}
+
+/* cpu.c: a page fault at cr2. 1: it was the closed page and the access
+ * may go on; 0: an ordinary fault (an access violation of the program). */
+int dpmi_null_fault(struct regs *r, u32 cr2)
+{
+    if (cr2 >= 0x1000 || !(r->err & 1))
+        return 0;
+    u32 *pte = mm_pte_ptr(0);
+    if (!pte || (*pte & 5) != 1)
+        return 0;                   /* not the closed page: an ordinary fault */
+    if (!null_guarded(r)) {
+        null_set(0);                /* V86 or another client: it is theirs */
+        return 1;
+    }
+    if (r->eip < SHARED_LIN_BASE && sel_big((u16)r->cs))
+        return 0;                   /* the program's own 32-bit code: Windows 98's fault */
+    /* a system DLL writing the interrupt vectors: a null pointer the
+     * program passed in (a structure filled at address 0); Windows 98
+     * faults there too, and VM 1 would run the garbage */
+    if ((r->err & 2) && cr2 < 0x400 && sel_big((u16)r->cs))
+        return 0;
+    if (!(null_step && null_step_ct == H->ct_cur)) {
+        null_step = 1;
+        null_step_ct = H->ct_cur;
+        null_step_tf = (r->eflags & EFL_TF) != 0;
+    }
+    r->eflags |= EFL_TF;
+    null_set(0);
+    return 1;
+}
+
+/* cpu.c: a debug trap of the client. 1: the end of such an instruction. */
+int dpmi_null_step(struct regs *r)
+{
+    if (!null_step || null_step_ct != H->ct_cur || !null_guarded(r))
+        return 0;
+    null_step = 0;
+    if (!null_step_tf)
+        r->eflags &= ~EFL_TF;
+    null_set(1);
+    return !null_step_tf;           /* the program's own single step goes on to it */
 }

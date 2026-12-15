@@ -383,7 +383,7 @@ EXPORT BOOL WINAPI SetThreadContext(HANDLE h, const CONTEXT *c)
     if (!kregs_io(t, &b, 0))
         return FALSE;
     if (ctl) {
-        b.ebp = c->Ebp; b.eip = c->Eip; b.eflags = c->EFlags; b.esp = c->Esp;
+        b.ebp = c->Ebp; b.eip = c->Eip; b.eflags = c->EFlags; b.esp = c->Esp; b.cs = c->SegCs;
     }
     if (in) {
         b.edi = c->Edi; b.esi = c->Esi; b.ebx = c->Ebx; b.edx = c->Edx; b.ecx = c->Ecx; b.eax = c->Eax;
@@ -440,7 +440,16 @@ EXPORT BOOL WINAPI SetThreadPriority(HANDLE h, int prio)
 }
 
 EXPORT BOOL WINAPI SetThreadPriorityBoost(HANDLE h, BOOL off) { (void)h; (void)off; return TRUE; }
-EXPORT DWORD_PTR WINAPI SetThreadAffinityMask(HANDLE h, DWORD_PTR m) { (void)h; (void)m; return 1; }
+/* one processor: a mask must name it, and the old mask was just it */
+EXPORT DWORD_PTR WINAPI SetThreadAffinityMask(HANDLE h, DWORD_PTR m)
+{
+    (void)h;
+    if (!(m & 1)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    return 1;
+}
 
 void proc_prio_set(struct proc *p, DWORD c)
 {
@@ -698,6 +707,8 @@ void obj_addref(u8 type, u16 ref)
         return;
     if (type == H_MAP)
         map_addref(ref);
+    else if (type == H_PIPE)
+        pipe_addref(ref);
     else if (type == H_THREAD)
         threads[ref - 1].refs++;
     else
@@ -710,6 +721,10 @@ void obj_release(u8 type, u16 ref)
         return;
     if (type == H_MAP) {
         map_release(ref);
+        return;
+    }
+    if (type == H_PIPE) {
+        pipe_release(ref);
         return;
     }
     if (type == H_THREAD) {

@@ -16,6 +16,16 @@
 #endif
 #include "../lib/mini.h"
 
+#define DS_MAXLOCK 32
+
+/* WAVEFORMATEXTENSIBLE as the DirectX 8 SDK defines it (mmreg.h/ksmedia.h). */
+typedef struct {
+    WAVEFORMATEX Format;
+    union { WORD wValidBitsPerSample; WORD wSamplesPerBlock; WORD wReserved; } Samples;
+    DWORD dwChannelMask;
+    GUID SubFormat;
+} DSWAVEFMTX;
+
 typedef signed int s32;
 
 struct dsdata {                         /* buffer memory, shared by duplicates */
@@ -32,13 +42,20 @@ struct dsbuf {
     const void *const *vtnot;           /* IDirectSoundNotify */
     const void *const *vtks;            /* IKsPropertySet: no property sets */
     LONG ref;
+    LONG iref[3];                       /* the counts of vt3d, vtnot, vtks (each its own) */
+    u8 pplay;                           /* the primary: Play called (until Stop) */
     struct dsdev *dev;
     struct dsbuf *next;
     struct dsdata *data;
     WAVEFORMATEX fmt;
+    DSWAVEFMTX xf;                      /* a WAVEFORMATEXTENSIBLE format as the program gave it */
+    u32 xf_n;                           /* its size, 0 for plain WAVEFORMATEX */
     u32 frame, frames;                  /* bytes per frame, frames in the buffer */
     DWORD flags;
     u8 primary, playing, looping, ending;
+    u8 isfloat;                         /* 32-bit float samples */
+    u8 lk_lost;                         /* more locks than kept */
+    u32 nlk, lk_off[DS_MAXLOCK], lk_n[DS_MAXLOCK];     /* locked pieces (ds.c lock_*) */
     LONG vol, pan;
     DWORD freq;
     u32 pos, frac;                      /* mix position: frame and 1/65536 */
@@ -61,6 +78,8 @@ struct dsdev {
     HWND hwnd;
     struct dsbuf *bufs, *primary;
     WAVEFORMATEX pfmt;                  /* the card's format */
+    DSWAVEFMTX afmt;          /* the format the program set on the primary buffer (afmt_n bytes) */
+    u32 afmt_n;
     u32 hw_frame;
     LONG master;                        /* primary buffer volume */
     DS3DLISTENER lis;

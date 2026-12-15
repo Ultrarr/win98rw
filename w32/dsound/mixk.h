@@ -15,12 +15,16 @@
 
 /* One buffer being mixed. Position: frame idx and 1/65536 frac; step is
  * buffer frames per output frame in 16.16. Gains are Q15, 0 to 32768. */
+/* mixsrc.bits of 32-bit float samples: 33, so that bits / 8 is still
+ * the sample's 4 bytes */
+#define MIXK_FLOAT 33
+
 struct mixsrc {
     const uint8_t *mem;
     uint32_t frames;                    /* frames in the buffer */
     uint32_t idx, frac, step;
     int32_t gl, gr;
-    uint8_t bits, ch;                   /* 8 or 16; 1 or 2 */
+    uint8_t bits, ch;                   /* 8, 16, 24, 32 or MIXK_FLOAT; 1 to 8 */
     uint8_t looping;
     uint8_t lerp;                       /* linear interpolation (else nearest) */
     uint8_t ended;                      /* out: a one-shot buffer reached its end */
@@ -32,6 +36,8 @@ struct mixsrc {
 typedef uint32_t (*mixk_fn)(struct mixsrc *s, int32_t *acc, uint32_t n);
 uint32_t mixk_c(struct mixsrc *s, int32_t *acc, uint32_t n);
 uint32_t mixk_mmx(struct mixsrc *s, int32_t *acc, uint32_t n);
+/* 1 for a format only the C kernel mixes (more than 16 bits or 2 channels) */
+int mixk_wide(const struct mixsrc *s);
 
 /* The accumulator (n stereo pairs, master gain already applied) clipped
  * to 16 bits into dst as 8 or 16 bits, mono or stereo. */

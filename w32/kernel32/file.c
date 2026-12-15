@@ -403,6 +403,8 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait)
     int c = con_obj(h);
     if (c >= 0)
         return con_read_file(c, buf, n, got);
+    if (pipe_is(h))
+        return pipe_read(h, buf, n, got);
     struct hobj *o = h_get(h, H_FILE);
     if (got)
         *got = 0;
@@ -464,6 +466,8 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
     int c = con_obj(h);
     if (c >= 0)
         return con_write_file(c, buf, n, put);
+    if (pipe_is(h))
+        return pipe_write(h, buf, n, put);
     struct hobj *o = h_get(h, H_FILE);
     if (put)
         *put = 0;
@@ -622,6 +626,8 @@ EXPORT DWORD WINAPI GetFileType(HANDLE h)
 {
     if (con_obj(h) >= 0)
         return FILE_TYPE_CHAR;
+    if (pipe_is(h))
+        return FILE_TYPE_PIPE;
     struct hobj *o = h_get(h, H_FILE);
     if (!o)
         return FILE_TYPE_UNKNOWN;

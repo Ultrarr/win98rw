@@ -1091,16 +1091,14 @@ EXPORT int WINAPI lstrcmpiW(LPCWSTR a, LPCWSTR b)
 /* Windows 98 has these as working calls, unlike most W calls */
 EXPORT LPWSTR WINAPI lstrcpyW(LPWSTR d, LPCWSTR s)
 {
-    LPWSTR r = d;
-    while ((*d++ = *s++))
-        ;
-    return r;
+    int n = d && s ? k32_probe_strlen(s, 1) : -1;
+    return n < 0 || k32_probe_copy(d, s, ((u32)n + 1) * 2) ? NULL : d;
 }
 
 EXPORT LPWSTR WINAPI lstrcatW(LPWSTR d, LPCWSTR s)
 {
-    lstrcpyW(d + strlen_w(d), s);
-    return d;
+    int dn = d && s ? k32_probe_strlen(d, 1) : -1, n = dn < 0 ? -1 : k32_probe_strlen(s, 1);
+    return n < 0 || k32_probe_copy(d + dn, s, ((u32)n + 1) * 2) ? NULL : d;
 }
 
 EXPORT int WINAPI LCMapStringW(LCID l, DWORD f, LPCWSTR s, int n, LPWSTR d, int dn)

@@ -20,7 +20,7 @@ EXPORT int WINAPI GetNumberFormatA(LCID lcid, DWORD flags, LPCSTR value, const N
 {
     char dec[8], thou[8], grp[16];
     NUMBERFMTA lf;
-    if (!value) {
+    if (!value || n < 0 || (n && !out)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return 0;
     }

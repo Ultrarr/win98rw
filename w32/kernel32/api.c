@@ -626,9 +626,23 @@ EXPORT VOID WINAPI GetSystemInfo(LPSYSTEM_INFO si)
         si->wProcessorRevision = (WORD)(0xFFA0 + (model << 4) + step);
 }
 
-EXPORT int WINAPI lstrlenA(LPCSTR s) { return s ? (int)strlen(s) : 0; }
-EXPORT LPSTR WINAPI lstrcpyA(LPSTR d, LPCSTR s) { return strcpy_(d, s); }
-EXPORT LPSTR WINAPI lstrcatA(LPSTR d, LPCSTR s) { strcpy_(d + strlen(d), s); return d; }
+/* The lstr calls take bad pointers without a fault, as Windows 98's do
+ * (they have an exception handler): 0 or NULL */
+EXPORT int WINAPI lstrlenA(LPCSTR s)
+{
+    int n = s ? k32_probe_strlen(s, 0) : 0;
+    return n < 0 ? 0 : n;
+}
+EXPORT LPSTR WINAPI lstrcpyA(LPSTR d, LPCSTR s)
+{
+    int n = d && s ? k32_probe_strlen(s, 0) : -1;
+    return n < 0 || k32_probe_copy(d, s, (u32)n + 1) ? NULL : d;
+}
+EXPORT LPSTR WINAPI lstrcatA(LPSTR d, LPCSTR s)
+{
+    int dn = d && s ? k32_probe_strlen(d, 0) : -1, n = dn < 0 ? -1 : k32_probe_strlen(s, 0);
+    return n < 0 || k32_probe_copy(d + dn, s, (u32)n + 1) ? NULL : d;
+}
 
 EXPORT LPSTR WINAPI lstrcpynA(LPSTR d, LPCSTR s, int n)
 {

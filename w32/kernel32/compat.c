@@ -115,11 +115,8 @@ EXPORT BOOL WINAPI FlushInstructionCache(HANDLE p, LPCVOID a, SIZE_T n)
 }
 EXPORT int WINAPI lstrlenW(LPCWSTR s)
 {
-    int n = 0;
-    if (s)
-        while (s[n])
-            n++;
-    return n;
+    int n = s ? k32_probe_strlen(s, 1) : 0;
+    return n < 0 ? 0 : n;
 }
 EXPORT BOOL WINAPI IsBadStringPtrW(LPCWSTR p, UINT_PTR n) { return !p && n; }
 /* ------------------------------------- what Microsoft's MSVCRT imports */
@@ -143,8 +140,6 @@ W_STUB(BOOL, RemoveDirectoryW, (LPCWSTR p))
 W_STUB(BOOL, CreateProcessW, (LPCWSTR a, LPWSTR c, LPSECURITY_ATTRIBUTES p, LPSECURITY_ATTRIBUTES t, BOOL i,
                               DWORD f, LPVOID e, LPCWSTR d, LPSTARTUPINFOW s, LPPROCESS_INFORMATION pi))
 W_STUB(BOOL, HeapWalk, (HANDLE h, LPPROCESS_HEAP_ENTRY e))
-W_STUB(BOOL, CreatePipe, (PHANDLE r, PHANDLE w, LPSECURITY_ATTRIBUTES s, DWORD n))
-W_STUB(BOOL, PeekNamedPipe, (HANDLE h, LPVOID b, DWORD n, LPDWORD rd, LPDWORD av, LPDWORD left))
 W_STUB(DWORD, ExpandEnvironmentStringsW, (LPCWSTR s, LPWSTR d, DWORD n))
 W_STUB(DWORD, GetEnvironmentVariableW, (LPCWSTR n, LPWSTR b, DWORD l))
 W_STUB(HMODULE, LoadLibraryExW, (LPCWSTR n, HANDLE f, DWORD fl))
