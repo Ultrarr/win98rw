@@ -1373,7 +1373,8 @@ EXPORT UINT WINAPI GetPaletteEntries(HPALETTE h, UINT first, UINT n, PALETTEENTR
 EXPORT UINT WINAPI SetPaletteEntries(HPALETTE h, UINT first, UINT n, const PALETTEENTRY *e)
 {
     struct gpal *p = pal(h);
-    if (!p)
+    /* The stock palette is shared by every DC and process: it stays as it is. */
+    if (!p || h == stock(DEFAULT_PALETTE))
         return 0;
     UINT k = 0;
     for (; k < n && first + k < (UINT)p->n; k++)
@@ -1384,7 +1385,8 @@ EXPORT UINT WINAPI SetPaletteEntries(HPALETTE h, UINT first, UINT n, const PALET
 EXPORT BOOL WINAPI ResizePalette(HPALETTE h, UINT n)
 {
     struct gpal *p = pal(h);
-    if (!p || n > 256)
+    /* a palette keeps at least one entry; the stock one keeps its size */
+    if (!p || !n || n > 256 || h == stock(DEFAULT_PALETTE))
         return FALSE;
     for (UINT i = (UINT)p->n; i < n; i++)
         memset(&p->e[i], 0, sizeof p->e[i]);
