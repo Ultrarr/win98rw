@@ -172,6 +172,8 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
 
 EXPORT BOOL WINAPI GetClassInfoExA(HINSTANCE h, LPCSTR name, WNDCLASSEXA *wc)
 {
+    if (!wc)
+        return FALSE;                   /* Windows 98: fails, the last error as it was */
     struct cls *c = cls_find(name);
     if (!c) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);

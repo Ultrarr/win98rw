@@ -4048,6 +4048,11 @@ int dpmi_null_fault(struct regs *r, u32 cr2)
     }
     if (r->eip < SHARED_LIN_BASE && sel_big((u16)r->cs))
         return 0;                   /* the program's own 32-bit code: Windows 98's fault */
+    /* a system DLL writing the interrupt vectors: a null pointer the
+     * program passed in (a structure filled at address 0); Windows 98
+     * faults there too, and VM 1 would run the garbage */
+    if ((r->err & 2) && cr2 < 0x400 && sel_big((u16)r->cs))
+        return 0;
     if (!(null_step && null_step_ct == H->ct_cur)) {
         null_step = 1;
         null_step_ct = H->ct_cur;

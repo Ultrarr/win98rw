@@ -20,7 +20,8 @@ its SB mode) therefore serve both `waveOut` and DirectSound.
 ## The mixer
 
 Every playing secondary buffer is mixed into a 32-bit stereo accumulator
-of 256 frames: its samples (8 or 16 bits, mono or stereo) are resampled
+of 256 frames: its samples (8, 16, 24 or 32 bits or 32-bit float, 1 to 8
+channels; see "Buffer formats") are resampled
 to the card's rate, scaled by the buffer's volume and pan (hundredths of
 dB turned into Q15 gains from a table) and by its 3D gains, and added.
 The sum is clipped to 16 bits and written into the ring as the card's
@@ -33,6 +34,41 @@ format (8 or 16 bits, mono or stereo). All of it is integer fixed point:
 
 On a 486 the mixer takes the nearest frame instead of interpolating; the
 Pentium and later CPUs interpolate linearly.
+
+### Buffer formats
+
+A buffer's format is checked as DirectSound 8 checks it (`fmt_check` in
+`ds.c`): PCM of 8, 16, 24 or 32 bits, 1 to 8 channels, `nBlockAlign`
+exact and `nAvgBytesPerSec` not 0. A plain `WAVEFORMATEX` has one or two
+channels; more need `WAVEFORMATEXTENSIBLE` (PCM or IEEE float subformat,
+valid bits not above the bits). 32-bit float also comes as
+`WAVE_FORMAT_IEEE_FLOAT`. 8- and 16-bit mono and stereo buffers go
+through the fast kernels below; any other format goes through one
+generic C loop (`run_wide`): 24- and 32-bit samples keep their top 16
+bits, float samples are scaled and clipped, and of more than two
+channels the first two (front left and right) are heard.
+`GetFormat` gives the program's format back as it was set, the whole
+`WAVEFORMATEXTENSIBLE` included. The primary buffer's `SetFormat` takes
+any format tag of that shape and keeps it for `GetFormat` (except in
+`DSSCL_WRITEPRIMARY`, where the program writes the card's own format);
+the card plays the nearest PCM format it has, at most 16-bit stereo.
+Buffer sizes are rounded up to whole frames.
+
+DirectSound 8 objects refuse 3D buffers that are stereo or have
+`DSBCAPS_CTRLPAN`; the older interfaces take both.
+
+### Locks and reference counts
+
+`Lock` keeps the pieces it gave out (up to 32 per buffer, `lock_*` in
+`ds.c`): a piece already locked cannot be locked again, a refused lock
+returns NULL pointers, and `Unlock` takes each pointer only if it starts
+a locked piece (its size is not looked at). The first pointer that does
+not ends the call with `DSERR_INVALIDPARAM`, as on Windows. Each
+interface of a buffer (`IDirectSoundBuffer`, the 3D buffer or listener,
+`IDirectSoundNotify`, `IKsPropertySet`) counts its own references; the
+buffer goes when all of them are at 0. The primary buffer is playing
+(`GetStatus`) while the program called `Play` on it (which needs
+`DSBPLAY_LOOPING`) or a sound buffer plays.
 
 ### The ring, the lead and late mixing
 

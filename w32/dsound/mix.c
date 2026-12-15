@@ -157,7 +157,7 @@ static void mix_one(struct dsdev *d, struct dsbuf *b, s32 *acc, u32 n, u32 at)
     s.step = step_of(b, d);
     s.gl = gl;
     s.gr = gr;
-    s.bits = (u8)b->fmt.wBitsPerSample;
+    s.bits = b->isfloat ? MIXK_FLOAT : (u8)b->fmt.wBitsPerSample;
     s.ch = (u8)b->fmt.nChannels;
     s.looping = b->looping;
     s.lerp = !d->nearest && s.step != 65536;

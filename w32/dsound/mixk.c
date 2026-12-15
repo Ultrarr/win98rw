@@ -16,15 +16,30 @@
 
 #define AI __attribute__((always_inline)) static inline
 
+/* One sample of channel c as 16 bits. 24- and 32-bit samples keep their
+ * top 16 bits (little endian, so the last two bytes of the sample);
+ * MIXK_FLOAT samples (32-bit IEEE float, -1 to 1) are scaled and clipped. */
 AI int smp(const uint8_t *p, int bits, int c)
 {
-    return bits == 8 ? (p[c] - 128) * 256 : ((const int16_t *)p)[c];
+    if (bits == 8)
+        return (p[c] - 128) * 256;
+    if (bits == 16)
+        return ((const int16_t *)p)[c];
+    if (bits == MIXK_FLOAT) {
+        float v = ((const float *)p)[c] * 32768.0f;
+        return v >= 32767.0f ? 32767 : v <= -32768.0f ? -32768 : v == v ? (int)v : 0;
+    }
+    p += (uint32_t)c * (uint32_t)(bits / 8) + (uint32_t)(bits / 8) - 2;
+    return (int16_t)(p[0] | p[1] << 8);
 }
 
+/* Left and right of one frame: mono goes to both; with more than two
+ * channels the first two are front left and right (the WAVEFORMATEXTENSIBLE
+ * order) and the rest are left out. */
 AI void fetch(const uint8_t *p, int bits, int ch, int *l, int *r)
 {
     *l = smp(p, bits, 0);
-    *r = ch == 2 ? smp(p, bits, 1) : *l;
+    *r = ch >= 2 ? smp(p, bits, 1) : *l;
 }
 
 uint32_t mixk_safe(const struct mixsrc *s, uint32_t n)
@@ -91,7 +106,7 @@ AI void run(const struct mixsrc *s, int32_t *acc, uint32_t k, const int bits, co
             int l2, r2, f = (int)((rel & 0xFFFF) >> 2);
             fetch(p + fb, bits, ch, &l2, &r2);
             l += (l2 - l) * f >> 14;
-            if (ch == 2)
+            if (ch >= 2)
                 r += (r2 - r) * f >> 14;
             else
                 r = l;
@@ -118,10 +133,26 @@ typedef void (*run_fn)(const struct mixsrc *, int32_t *, uint32_t);
 #define ROW(b, c) { run_##b##_##c##_0_0, run_##b##_##c##_0_1, run_##b##_##c##_1_0, run_##b##_##c##_1_1 }
 static const run_fn runs[4][4] = { ROW(8, 1), ROW(8, 2), ROW(16, 1), ROW(16, 2) };
 
+/* Any other format (24 or 32 bits, float, more than two channels): one loop with
+ * the format read at run time. */
+static void run_wide(const struct mixsrc *s, int32_t *acc, uint32_t k)
+{
+    if (s->lerp)
+        run(s, acc, k, s->bits, s->ch, 1, 0);
+    else
+        run(s, acc, k, s->bits, s->ch, 0, 0);
+}
+
+int mixk_wide(const struct mixsrc *s)
+{
+    return s->bits > 16 || s->ch > 2;
+}
+
 uint32_t mixk_c(struct mixsrc *s, int32_t *acc, uint32_t n)
 {
     s->ended = 0;
-    run_fn f = runs[(s->bits == 16) * 2 + (s->ch == 2)][s->lerp * 2 + (s->gl == 32768 && s->gr == 32768)];
+    run_fn f = mixk_wide(s) ? run_wide
+             : runs[(s->bits == 16) * 2 + (s->ch == 2)][s->lerp * 2 + (s->gl == 32768 && s->gr == 32768)];
     uint32_t done = 0;
     while (done < n) {
         uint32_t k = mixk_safe(s, n - done);
