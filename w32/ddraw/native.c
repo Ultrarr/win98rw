@@ -174,8 +174,7 @@ static int hal_can(LPDDHAL_BLTDATA d)
     DWORD src = f & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE);
     DWORD dst = f & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE);
     if (src || dst) {
-        if (!(c & DDCAPS_COLORKEY) || (src && dst &&
-            (src != DDBLT_KEYSRCOVERRIDE || dst != DDBLT_KEYDESTOVERRIDE)))
+        if (!(c & DDCAPS_COLORKEY))
             return 0;
         if ((src && !(native.caps.dwCKeyCaps & DDCKEYCAPS_SRCBLT)) ||
             (dst && !(native.caps.dwCKeyCaps & DDCKEYCAPS_DESTBLT)))
@@ -193,21 +192,23 @@ static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
     /* the HAL blits between surfaces in video memory (DDK: the HAL is
      * not given system memory surfaces unless its caps say so) */
     if (f && in_vram(d->lpDDDestSurface) && (!d->lpDDSrcSurface || in_vram(d->lpDDSrcSurface)) && hal_can(d)) {
+        DWORD flags = d->dwFlags;
         /* a copy is a SRCCOPY raster operation, as drivers expect it */
         if (d->lpDDSrcSurface && !(d->dwFlags & DDBLT_COLORFILL) && !(d->dwFlags & DDBLT_ROP)) {
             d->dwFlags |= DDBLT_ROP;
             d->bltFX.dwROP = SRCCOPY;
         }
-        /* Pass the resolved key in the callback packet. The application
-         * can also supply an explicit override for just this blit. */
+        /* Blt has validated each side. Pass stored keys in the same
+         * callback fields as explicit overrides, even with both keys. */
         if (d->dwFlags & DDBLT_KEYSRC) {
-            if (!(d->dwFlags & DDBLT_KEYSRCOVERRIDE))
-                d->bltFX.ddckSrcColorkey = d->lpDDSrcSurface->ddckCKSrcBlt;
+            d->bltFX.ddckSrcColorkey = d->lpDDSrcSurface->ddckCKSrcBlt;
             d->dwFlags = (d->dwFlags & ~DDBLT_KEYSRC) | DDBLT_KEYSRCOVERRIDE;
         }
-        if (d->dwFlags & DDBLT_KEYDEST) {
-            if (!(d->dwFlags & DDBLT_KEYDESTOVERRIDE))
-                d->bltFX.ddckDestColorkey = d->lpDDDestSurface->ddckCKDestBlt;
+        if ((d->dwFlags & DDBLT_KEYDEST) && d->lpDDSrcSurface) {
+            /* SE checks the destination flag but Blt sends the source
+             * surface's last destination value. BltFast supplies its
+             * own override. See the palette ramp in ati-base.md. */
+            d->bltFX.ddckDestColorkey = d->lpDDSrcSurface->ddckCKDestBlt;
             d->dwFlags = (d->dwFlags & ~DDBLT_KEYDEST) | DDBLT_KEYDESTOVERRIDE;
         }
         d->Blt = f;
@@ -215,6 +216,7 @@ static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
             calls++;
             return DDHAL_DRIVER_HANDLED;
         }
+        d->dwFlags = flags;      /* let the HEL resolve stored keys itself */
     }
     return hel.surf.Blt(d);
 }
@@ -543,6 +545,9 @@ int native_init(void)
     native.caps.dwCaps = hal_caps;
     native.caps.dwCaps2 = hal.ddCaps.dwCaps2 | DDCAPS2_CANRENDERWINDOWED;
     native.caps.dwCKeyCaps = hal.ddCaps.dwCKeyCaps;
+    native.caps.dwSSBCKeyCaps = hal.ddCaps.dwSSBCKeyCaps;
+    native.caps.dwSVBCKeyCaps = hal.ddCaps.dwSVBCKeyCaps;
+    native.caps.dwVSBCKeyCaps = hal.ddCaps.dwVSBCKeyCaps;
     native.caps.dwFXCaps = hal.ddCaps.dwFXCaps;
     native.caps.dwPalCaps = hal.ddCaps.dwPalCaps;
     native.caps.dwZBufferBitDepths = hal.ddCaps.dwZBufferBitDepths;

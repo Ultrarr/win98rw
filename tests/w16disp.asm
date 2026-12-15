@@ -635,7 +635,7 @@ halinfo:
         dd      8, 8, 8, 8, 8           ; alignments
         dd      1, heap
 %ifdef RECT_HEAP
-        dd      316, 04400040h, 0, 200h ; also DDCAPS_COLORKEY, DDCKEYCAPS_SRCBLT
+        dd      316, 04400040h, 0, 201h ; DDCAPS_COLORKEY, single source and destination
 %else
         dd      316, 04002840h, 0, 0    ; Blt, colour fill and FourCC overlays
 %endif

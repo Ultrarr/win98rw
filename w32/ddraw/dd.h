@@ -272,7 +272,14 @@ void dd_fill_format(DDPIXELFORMAT *pf, int bpp, DWORD r, DWORD g, DWORD b);
 void dd_unhook(struct ddraw *dd);
 void dd_unhook_all(void);
 
-/* A Blt override takes precedence over the key attached to the surface. */
+/* SE's HEL handles a single source colour. Keep the extra software
+ * comparisons when the built-in driver supplies the device itself. */
+static inline DWORD hel_key_caps(void)
+{
+    return dd_creation == DDCREATE_EMULATIONONLY || native_active() ? DDCKEYCAPS_SRCBLT : hel.caps.dwCKeyCaps;
+}
+
+/* Resolve each side of a validated copy independently. */
 static inline struct blt_keys blt_keys(const struct surface *d, const struct surface *s, DWORD f, const DDBLTFX *fx)
 {
     struct blt_keys k;
