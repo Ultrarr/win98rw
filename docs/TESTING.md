@@ -1734,6 +1734,10 @@ HALTEST also checks overlapping BltFast and partial source copies.
 DXTEST checks [clipped stretches](cleanroom/ati-base.md#clipped-stretches)
 at 8, 16 and 32 bpp, including mirrors, one-pixel intervals and
 the border around a keyed copy.
+Check that all four HEL effect masks include integer scaling on
+both axes and that W16THAL's directional masks stay zero. In an
+emulation-only session, [arithmetic stretching](cleanroom/ati-base.md#stretch-effects)
+must fail without writing pixels, including on an equal-size copy.
 
 The available byte counts come from GetCaps. No driver call count
 is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.

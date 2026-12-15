@@ -401,7 +401,7 @@ differences need operation tests before changing what DDRAW advertises.
 | dwCaps | F4C08241h | F4408240h |
 | dwCaps2 | 00000001h | 00081800h |
 | dwCKeyCaps | 00000200h | 00000200h |
-| dwFXCaps | 0003FCE3h | 000154C0h |
+| dwFXCaps | 0003FCE3h | 0003FCC0h |
 | dwZBufferBitDepths | 00000400h | 00000500h |
 | ddsCaps.dwCaps | 00421350h | 1002CB7Ch |
 
@@ -411,6 +411,61 @@ four times for the active HEL, including DDCREATE_EMULATIONONLY.
 For the active BASE HAL it returned 3A3D1h, 0, 0, 0. The disabled
 side returned four zeroes. Take the driver's directional fields
 from its own caps. The HEL's values used to leak into those fields.
+
+#### Stretch effects
+
+On Rage Pro PCI use BASE and the inbox ATIR3 package on separate
+disks. Test both at 640×480×8 and 640×480×16. Call DirectDrawCreate
+with NULL and with DDCREATE_EMULATIONONLY. Use IDirectDraw2 with
+DDSCL_NORMAL. Compare the hardware and software results of GetCaps.
+The [DDCAPS fields](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/ns-ddraw-ddcaps_dx5)
+distinguish integer scaling from arbitrary scaling.
+
+| Active side on SE | dwFXCaps | dwSSBFXCaps | dwSVBFXCaps | dwVSBFXCaps |
+| --- | --- | --- | --- | --- |
+| Driver at 8 bpp | 02AC0000h | 0 | 0 | 0 |
+| Driver at 16 bpp | 02AF5420h | 0 | 0 | 0 |
+| HEL at either depth | 0003FCE3h | 0003FCE3h | 0003FCE3h | 0003FCE3h |
+
+The disabled hardware side returned four zeroes. On win98rw take
+the three directional fields from the installed driver. These used
+to retain 000154C0h from the HEL after the primary field was replaced.
+
+For each session use system memory surfaces at 8, 16 and 32 bpp.
+Write 1 + x + 12y into a 12×12 source and set the source key to 55
+decimal. Clear a 40×40 destination to BBh before each Blt. Try the
+original size, 2× and 3× enlargement and reduction on each axis,
+mixed scaling and fractional changes to 7 or 17. At each of 20
+sizes try all combinations of the stored key and DDBLT_DDFX with
+DDBLTFX_ARITHSTRETCHY. Compare the HRESULT, first column and hash
+of the whole destination, including its border.
+
+Both drivers on SE gave the same 960 results. All 480 ordinary
+copies succeeded. All 480 requests for arithmetic stretching returned
+DDERR_NOSTRETCHHW (88760136h) and preserved the destination, even at
+1:1. The advertised arithmetic stretch bit alone cannot predict
+success. The same test on win98rw used to perform an ordinary copy
+for these requests. It now matches SE on both packages.
+
+The HEL now includes the four integer stretch and shrink flags,
+giving 0003FCC0h in all four fields. The remaining difference is
+23h. Leave the arithmetic and alpha bits out until supported. The
+test does not establish the meaning of bit 2h.
+
+Repeat with BASE, normal creation and the desktop pixel format.
+Try all four system and video memory combinations. Initialize the
+destination through Lock. All 320 arithmetic requests matched SE.
+Of the 320 ordinary calls, 21 unkeyed reductions differed on win98rw.
+Seven were video to system at each depth and seven were video to video
+at 8 bpp. W98RW_DDHalCalls did not advance for those calls. It advanced
+for all 40 ordinary video-to-video operations at 16 bpp, where all
+results matched. At 8 bpp it advanced for the two equal-size copies.
+
+Keep a second control that clears the destination with DDBLT_COLORFILL.
+On SE all 640 results were identical to the Lock run. On win98rw
+before the effect fix, five additional system-to-video results differed
+after a fill. Check completion of the preceding fill separately from
+the sampling rule.
 
 ### Software stretch sampling
 

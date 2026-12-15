@@ -627,8 +627,11 @@ Next display work on emulators, in order:
    where SE writes beyond it. Keep the experimental
    [display node notification](cleanroom/vdd.md#display-devnode-notification)
    off for ATIR3.
-   Compare the remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
-   against operations on the reference driver.
+   [Stretch effects](cleanroom/ati-base.md#stretch-effects) now match
+   the two PCI reference packages for system memory. Check reduction
+   from video memory, system-to-video copies after a fill and the
+   remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps),
+   especially alpha operations and Z-buffer depths.
    Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
