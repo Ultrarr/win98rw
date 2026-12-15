@@ -17,8 +17,6 @@ kernel32 loader test_import_resolution  Windows 98 crashes in it too
 kernel32 locale test_FoldStringW        Windows 98 has no FoldStringW: each of the 65536 characters fails twice (a timeout there too)
 kernel32 thread test_thread_actctx      Windows 98 crashes in it too (activation contexts are Windows XP's)
 kernel32 thread test_thread_description  Windows 98 crashes in it too (thread descriptions are Windows 10's)
-kernel32 virtual test_VirtualProtect    Windows 98 crashes in it too (NtProtectVirtualMemory)
-kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too
 kernel32 volume test_enum_vols          Windows 98 has no volume GUID names (FindFirstVolume; it crashes there)
 
 # user32
@@ -45,11 +43,15 @@ dsound duplex test_COM                  Windows 98 crashes in it too
 # stay in (with their crash records) until that bug is fixed:
 # - file: the next parts crash with a file mapped and leave the system so
 #   that the next program's LoadLibrary waits for ever (module times out);
+# - virtual: the next parts write where they should not (the first
+#   megabyte, VM 1's) and the kernel panics at the next DOS call;
 # - module: the next part hangs (a timeout in place of the crash);
 # - sync: the next part ends WINETEST itself (a page fault in the runner);
 # - heap: test_LocalAlloc's freed and invalid handles damage memory other
 #   programs use (every program started after it fails at once).
 #   kernel32 file test__lcreat              Windows 98 crashes in it too (NT path names)
+#   kernel32 virtual test_VirtualProtect    Windows 98 crashes in it too (NtProtectVirtualMemory)
+#   kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too
 #   kernel32 heap test_GlobalAlloc           Windows 98 crashes in it too
 #   kernel32 module testGetModuleHandleEx   Windows 98 crashes in it too (GetModuleHandleEx is Windows XP's)
 #   kernel32 module testK32GetModuleInformation  Windows 98 crashes in it too (K32GetModuleInformation is Windows 7's)
