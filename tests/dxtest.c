@@ -433,12 +433,55 @@ static void t_alpha_surfaces(IDirectDraw *dd, int video, int emulation)
     IDirectDrawSurface_Release(s);
 }
 
+/* DDCAPS2_PRIMARYGAMMA follows the display driver's ramp in the current
+ * mode, also on the disabled device of an emulation-only object (Windows
+ * 98 SE, Rage Pro). Neither HEL result reports it. GDI agrees with the
+ * device. prim: the primary's methods succeed (the driver's ramp, or the
+ * built-in 8-bit palette). */
+static void t_gamma_caps(int want, int prim)
+{
+    static DDGAMMARAMP r;
+    HDC dc = GetDC(NULL);
+    CHECK(!!GetDeviceGammaRamp(dc, &r) == want, "GDI gamma support %d", want);
+    ReleaseDC(NULL, dc);
+    for (int emu = 0; emu < 2; emu++) {
+        IDirectDraw *dd = NULL;
+        HR(DirectDrawCreate(emu ? (GUID *)DDCREATE_EMULATIONONLY : NULL, &dd, NULL), DD_OK);
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        DDCAPS hw = { 0 }, sw = { 0 };
+        hw.dwSize = sw.dwSize = sizeof hw;
+        HR(IDirectDraw_GetCaps(dd, &hw, &sw), DD_OK);
+        CHECK(!!(hw.dwCaps2 & DDCAPS2_PRIMARYGAMMA) == want && !(sw.dwCaps2 & DDCAPS2_PRIMARYGAMMA),
+              "%s primary gamma caps %x/%x", emu ? "emulation-only" : "normal",
+              (unsigned)hw.dwCaps2, (unsigned)sw.dwCaps2);
+        IDirectDrawSurface *p = mk_primary(dd, 0);
+        IDirectDrawGammaControl *gc = NULL;
+        HR(IDirectDrawSurface_QueryInterface(p, &IID_IDirectDrawGammaControl, (void **)&gc), DD_OK);
+        HRESULT want_hr = prim ? DD_OK : DDERR_INVALIDPARAMS;
+        HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &r), want_hr);
+        HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &r), want_hr);
+        IDirectDrawGammaControl_Release(gc);
+        IDirectDrawSurface_Release(p);
+        CHECK(IDirectDraw_Release(dd) == 0, "gamma caps object still referenced");
+    }
+}
+
 /* The initialized objects on the primary device share a selection.
  * A second object keeps the first selection alive after Release. */
 static void t_emulation(void)
 {
     IDirectDraw *a = NULL, *b = NULL;
     IDirectDraw2 *dd = NULL;
+    /* An 8-bit desktop: the hosted test drivers have no ramp there,
+     * the built-in desktop applies one through the palette. */
+    HDC sdc = GetDC(NULL);
+    CHECK(GetDeviceCaps(sdc, BITSPIXEL) == 8, "8-bit desktop for the gamma caps");
+    ReleaseDC(NULL, sdc);
+#ifdef DXTEST_HAL
+    t_gamma_caps(0, 0);
+#else
+    t_gamma_caps(0, 1);
+#endif
     HR(DirectDrawCreate((GUID *)DDCREATE_EMULATIONONLY, &a, NULL), DD_OK);
     HR(DirectDrawCreate(NULL, &b, NULL), DD_OK);
     IDirectDraw_Release(a);
@@ -3278,6 +3321,10 @@ void __stdcall start(void)
     IDirectDraw *dd = NULL;
 #ifdef DXTEST_HAL
     {
+        /* Before t_hal's object: an initialized object fixes the
+         * creation mode of the others. */
+        if (gamma_only)
+            t_gamma_caps(1, 1);
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
@@ -3294,6 +3341,11 @@ void __stdcall start(void)
     }
 #endif
     if (test_mode && window_only) {
+        /* The built-in desktop applies a ramp only at 8 bpp. */
+        HDC sdc = GetDC(NULL);
+        int bpp = GetDeviceCaps(sdc, BITSPIXEL);
+        ReleaseDC(NULL, sdc);
+        t_gamma_caps(0, bpp == 8);
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
         int depth = t_windowed(dd);

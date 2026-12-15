@@ -94,6 +94,7 @@ extern int driver_desktop;              /* hosted desktop even on a temporary VB
 
 int hel_init(int emulate);
 BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp);
+BOOL dd_primary_gamma(void);
 void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
 int native_active(void);                /* the driver's heap is on screen */

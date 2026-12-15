@@ -2254,7 +2254,8 @@ Both depths and the three interfaces agreed on the certification bit.
 SE set the bit on the active HEL for both packages and on the disabled
 device in emulation-only mode. In hardware-only mode the disabled HEL
 returned zero in dwCaps2. At 16 bpp the disabled device on SE also
-reported PRIMARYGAMMA, a separate difference.
+reported PRIMARYGAMMA. win98rw now reports it there too, from the
+driver's ramp in the current mode. See [gamma control](../directx/ddraw.md#gamma-control).
 
 Our choice is to advertise certification to applications for every
 driver and the active HEL. The BASE result intentionally differs from

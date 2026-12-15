@@ -279,38 +279,23 @@ EXPORT BOOL WINAPI SetTextJustification(HDC h, int extra, int breaks)
 
 /* ------------------------------------------------------ the gamma ramp */
 
-/* A hosted driver owns the ramp. Keep the software ramp for the
- * built-in display path, starting with the identity. */
-static WORD gamma[3][256];
-static int gamma_set;
-
+/* Only a hosted driver with DDIGammaRamp has a ramp. Windows 98 SE
+ * fails both calls on a driver without gamma support, so the built-in
+ * display path, which cannot apply one, fails them too. */
 EXPORT BOOL WINAPI GetDeviceGammaRamp(HDC dc, LPVOID r)
 {
     struct dc *d = dc_get(dc);
-    WORD *o = r;
-    if (!d || d->s != &screen || !o)
+    if (!d || d->s != &screen || !r || !disp_hosted())
         return FALSE;
-    if (disp_hosted())
-        return W98RW_DispGamma(FALSE, r);
-    for (int c = 0; c < 3; c++)
-        for (int i = 0; i < 256; i++)
-            o[c * 256 + i] = gamma_set ? gamma[c][i] : (WORD)(i * 0x101);
-    return TRUE;
+    return W98RW_DispGamma(FALSE, r);
 }
 
 EXPORT BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID r)
 {
     struct dc *d = dc_get(dc);
-    const WORD *s = r;
-    if (!d || d->s != &screen || !s)
+    if (!d || d->s != &screen || !r || !disp_hosted())
         return FALSE;
-    if (disp_hosted())
-        return W98RW_DispGamma(TRUE, r);
-    for (int c = 0; c < 3; c++)
-        for (int i = 0; i < 256; i++)
-            gamma[c][i] = s[c * 256 + i];
-    gamma_set = 1;
-    return TRUE;
+    return W98RW_DispGamma(TRUE, r);
 }
 
 /* Bounds accumulation: never on here, so the bounds are always empty;

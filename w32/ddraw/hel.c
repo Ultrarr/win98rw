@@ -30,6 +30,15 @@ BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp)
     return (disp.flags & W98RW_DISP_DRIVER) && disp_gamma && disp_gamma(set, ramp);
 }
 
+/* DDCAPS2_PRIMARYGAMMA follows the display driver's support in the
+ * current mode, whatever HAL serves DirectDraw. Windows 98 SE reports
+ * it on the disabled device of an emulation-only object as well. The
+ * HEL's 8-bit palette ramp on the built-in desktop is not reported. */
+BOOL dd_primary_gamma(void)
+{
+    return driver_desktop && dd_screen_gamma(FALSE, NULL);
+}
+
 #define MAX_MODES 96
 static struct w98rw_mode modes[MAX_MODES];
 static DDHALMODEINFO mode_info[MAX_MODES];

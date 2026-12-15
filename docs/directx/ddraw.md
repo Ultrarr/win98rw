@@ -196,10 +196,29 @@ ramp.
 QueryInterface can return IDirectDrawGammaControl even when both
 methods return DDERR_INVALIDPARAMS. This applies to offscreen surfaces
 and to a hosted primary in a mode without driver gamma support.
-HALTEST checks both cases on W16DISP and W16RECT at 8 bpp. The HEL can still
-apply a ramp through an 8-bit palette. DXTEST changes one red entry,
-reads the DAC and restores the original ramp after a mode change.
-At higher depths the HEL saves the primary ramp in memory.
+HALTEST checks both cases on W16DISP and W16RECT at 8 bpp.
+
+DDCAPS2_PRIMARYGAMMA follows the display driver's ramp in the current
+mode, not the HAL. Every device result reports it when the driver
+supports gamma: with the driver's HAL, with `W98RW_DDHAL=0` and on the
+disabled device of a `DDCREATE_EMULATIONONLY` object. The primary's
+methods work in all three. No HEL result reports it. Windows 98 SE
+gave the same results with both Rage Pro packages: the disabled device
+reported the flag at 16 bpp and not at 8 bpp, like the enabled one.
+See the [Rage Pro certification probe](../cleanroom/ati-base.md#directdraw-certification).
+
+Without a driver ramp Windows 98 SE fails everything. With the inbox
+Cirrus 5446 driver in QEMU, at 8 and 16 bpp, no device reported the
+flag. GetDeviceGammaRamp returned FALSE. GetGammaRamp and SetGammaRamp
+returned DDERR_INVALIDPARAMS on the primary and on an offscreen
+surface, for normal, emulation-only and hardware-only objects, in normal
+and exclusive mode. The built-in desktop matches this except at 8 bpp.
+There the HEL applies the primary's ramp through the palette and both
+methods succeed, but the flag stays clear, as on SE. DXTEST changes
+one red entry, reads the DAC and restores the original ramp after a
+mode change. Above 8 bpp the built-in desktop has nothing to apply a
+ramp to, so both methods and GDI fail. Earlier they succeeded and kept
+the ramp in memory without changing the screen.
 
 On a hosted desktop DDRAW queries GDI32's `W98RW_DispGamma` for
 [current driver support](../cleanroom/win16-display.md#gdi-gamma-ramps)
