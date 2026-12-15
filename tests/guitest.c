@@ -1347,6 +1347,66 @@ static void test_win98_extras(HWND w)
     FreeLibrary(c3);
 }
 
+/* Compare every pixel against the direct division, including clipped edges
+ * and pixels skipped because the source lies outside the bitmap. */
+static void test_stretch_blt(void)
+{
+    static const struct blt_case { int dx, dy, dw, dh, sx, sy, sw, sh, flipx, flipy; } cases[] = {
+        { 4, 4, 12, 12, 0, 0, 7, 5, 0, 0 },     /* overlapping, walk backwards */
+        { 0, 0, 5, 4, 6, 7, 10, 9, 0, 0 },      /* shrink from a clipped origin */
+        { 0, 0, 9, 7, 9, 8, 7, 8, 1, 0 },
+        { 6, 7, 9, 9, 0, 0, 6, 5, 0, 1 },
+        { 0, 0, 7, 5, 8, 6, 8, 10, 1, 1 },
+        { 0, 0, 9, 7, -2, 8, 7, 5, 0, 0 },
+        { 0, 0, 10, 7, 0, 9, 10, 5, 0, 0 },
+        { 3, 3, 10, 10, 0, 0, 10, 10, 0, 0 },   /* unscaled overlapping rows */
+        { 0, 0, 10, 5, -2, 11, 10, 5, 0, 1 },   /* flipped rows clipped on the left */
+        { 0, 0, 10, 5, 9, -2, 10, 5, 0, 0 },    /* clipped on the right and top */
+    };
+    BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), 16, -16, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+    DWORD *bits;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bm = CreateDIBSection(NULL, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    HGDIOBJ old = SelectObject(dc, bm);
+    if (!dc || !bm || !old || IntersectClipRect(dc, 1, 1, 15, 15) == ERROR)
+        fail(158, "StretchBlt setup");
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        const struct blt_case *c = &cases[i];
+        for (int p = 0; p < 256; p++)
+            bits[p] = p;
+        if (!StretchBlt(dc, c->dx, c->dy + (c->flipy ? c->dh : 0), c->dw, c->flipy ? -c->dh : c->dh,
+                        dc, c->sx + (c->flipx ? c->sw : 0), c->sy, c->flipx ? -c->sw : c->sw, c->sh, SRCCOPY))
+            fail(158, "StretchBlt");
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16, u = x - c->dx, v = y - c->dy;
+            DWORD want = p;
+            if (x >= 1 && x < 15 && y >= 1 && y < 15 && u >= 0 && u < c->dw && v >= 0 && v < c->dh) {
+                int sx = c->sx + (c->flipx ? c->dw - 1 - u : u) * c->sw / c->dw;
+                int sy = c->sy + (c->flipy ? c->dh - 1 - v : v) * c->sh / c->dh;
+                if (sx >= 0 && sx < 16 && sy >= 0 && sy < 16)
+                    want = sy * 16 + sx;
+            }
+            if (bits[p] != want) {
+                char msg[64];
+                wsprintfA(msg, "StretchBlt case %u at %d,%d: %x, want %x", i, x, y, bits[p], want);
+                fail(158, msg);
+            }
+        }
+    }
+    /* Only 14 pixels are visible, but the first offset times the source
+     * width exceeds 32 bits. At x=1 the source position is exactly 1/2. */
+    for (int x = 0; x < 16; x++)
+        bits[x] = x;
+    if (!StretchBlt(dc, -131072, 1, 131088, 1, dc, -65536, 0, 65544, 1, SRCCOPY))
+        fail(158, "StretchBlt with large clipped offset");
+    for (int x = 1; x < 15; x++)
+        if (bits[16 + x] != (DWORD)(x / 2))
+            fail(158, "StretchBlt clipped starting pixel or remainder");
+    SelectObject(dc, old);
+    DeleteObject(bm);
+    DeleteDC(dc);
+}
+
 /* GDI that was missing or faked until the stub sweep: mapping modes,
  * arcs, paths, polygon fill modes, flood fill, Bezier curves */
 static void test_gdi_curves(void)
@@ -1367,6 +1427,12 @@ static void test_gdi_curves(void)
     if (pt.x != 10 || pt.y != 10)
         fail(132, "LPtoDP with window 10x10 and viewport 20x20");
     PatBlt(m, 0, 0, 5, 5, BLACKNESS);
+    /* Both products exceed 32 bits. Ties round away from zero. */
+    SetWindowExtEx(m, 131072, -131072, NULL);
+    SetViewportExtEx(m, -65536, -65536, NULL);
+    pt.x = pt.y = 131073;
+    if (!LPtoDP(m, &pt, 1) || pt.x != -65537 || pt.y != 65537)
+        fail(132, "LPtoDP with large signed extents");
     SetMapMode(m, MM_TEXT);
     check_pixel(132, m, 9, 9, K, "PatBlt scaled by the mapping mode");
     check_pixel(132, m, 10, 10, W, "PatBlt scaled by the mapping mode");
@@ -1943,6 +2009,8 @@ void __stdcall start(void)
     test_cursors();
     test_dragdrop(w);
     test_win98_extras(w);
+    if (testmode)
+        test_stretch_blt();
     test_gdi_curves();
     test_gdi_metafiles();
 

@@ -1446,6 +1446,43 @@ static void blit_row(struct surf *ds, int y, int x, int n, struct surf *src, int
     }
 }
 
+/* Keep the quotient and remainder of offset * src / dst. Start at the
+ * clipped edge, but measure the offset from the full destination. */
+struct blit_axis {
+    int pos, step;
+    u32 rem, delta;
+};
+
+static struct blit_axis blit_start(int offset, int src, int dst, int flip, int back)
+{
+    if (flip)
+        offset = dst - 1 - offset;
+    int reverse = flip != back;
+    if (src == dst)
+        return (struct blit_axis){ offset, reverse ? -1 : 1, 0, 0 };
+
+    u32 rem = 0;
+    int pos = offset ? (int)scale_div(offset, src, dst, &rem) : 0;
+    int stride = reverse ? -src : src;
+    int step = stride / dst, delta = stride % dst;
+    /* Round a negative step down so both directions use the same carry. */
+    if (delta < 0) {
+        step--;
+        delta += dst;
+    }
+    return (struct blit_axis){ pos, step, rem, (u32)delta };
+}
+
+static inline void blit_advance(struct blit_axis *a, u32 dst)
+{
+    a->pos += a->step;
+    a->rem += a->delta;
+    if (a->rem >= dst) {
+        a->rem -= dst;
+        a->pos++;
+    }
+}
+
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
  * on dd (all surface coordinates; negative sizes mirror) */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -1519,34 +1556,39 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         rc_set(&full, dx, dy, dx + dw, dy + dh);
         if (!rc_and(&x, &dd->eff.r[i], &full))
             continue;
-        for (int yi = 0; yi < x.bottom - x.top; yi++) {
+        /* Unscaled rows share the same horizontal clipping. Skip the
+         * scaling accumulators entirely, including for bottom-up copies. */
+        int copy = code == 0xCC && raw && ds->bpp >= 8;
+        if (!stretch && !fx && (copy || ((raw || use_map) && fast_dst(ds->bpp) && fast_rop(code)))) {
+            int a = x.left, b = x.right, sa = sx + (a - dx);
+            if (sa < 0) { a -= sa; sa = 0; }
+            if (sa + (b - a) > src->w) b = a + (src->w - sa);
+            if (a >= b)
+                continue;
+            int bytes = ds->bpp / 8;
+            for (int yi = 0; yi < x.bottom - x.top; yi++) {
+                int y = back_y ? x.bottom - 1 - yi : x.top + yi;
+                int syy = sy + (fy ? dh - 1 - (y - dy) : y - dy);
+                if (syy < 0 || syy >= src->h)
+                    continue;
+                if (copy)
+                    memmove(row(ds, y) + a * bytes, row(src, syy) + sa * bytes, (unsigned)((b - a) * bytes));
+                else
+                    blit_row(ds, y, a, b - a, src, syy, sa, raw ? NULL : map, code, back_x);
+            }
+            continue;
+        }
+        struct blit_axis first_x = blit_start((back_x ? x.right - 1 : x.left) - dx, sw, dw, fx, back_x);
+        struct blit_axis v = blit_start((back_y ? x.bottom - 1 : x.top) - dy, sh, dh, fy, back_y);
+        for (int yi = 0; yi < x.bottom - x.top; yi++, blit_advance(&v, dh)) {
             int y = back_y ? x.bottom - 1 - yi : x.top + yi;
-            int ry = y - dy;
-            int syy = sy + (sh == dh ? (fy ? dh - 1 - ry : ry) : (int)((long long)(fy ? dh - 1 - ry : ry) * sh / dh));
+            int syy = sy + v.pos;
             if (syy < 0 || syy >= src->h)
                 continue;
-            if (!stretch && !fx && code == 0xCC && raw && ds->bpp >= 8) {
-                int a = x.left, b = x.right, sa = sx + (a - dx);
-                if (sa < 0) { a -= sa; sa = 0; }
-                if (sa + (b - a) > src->w) b = a + (src->w - sa);
-                if (a < b) {
-                    int bytes = ds->bpp / 8;
-                    memmove(row(ds, y) + a * bytes, row(src, syy) + sa * bytes, (unsigned)((b - a) * bytes));
-                }
-                continue;
-            }
-            if (!stretch && !fx && (raw || use_map) && fast_dst(ds->bpp) && fast_rop(code)) {
-                int a = x.left, b = x.right, sa = sx + (a - dx);
-                if (sa < 0) { a -= sa; sa = 0; }
-                if (sa + (b - a) > src->w) b = a + (src->w - sa);
-                if (a < b)
-                    blit_row(ds, y, a, b - a, src, syy, sa, raw ? NULL : map, code, back_x);
-                continue;
-            }
-            for (int xi = 0; xi < x.right - x.left; xi++) {
+            struct blit_axis u = first_x;
+            for (int xi = 0; xi < x.right - x.left; xi++, blit_advance(&u, dw)) {
                 int xx = back_x ? x.right - 1 - xi : x.left + xi;
-                int rx = xx - dx;
-                int sxx = stretch ? sx + (int)((long long)(fx ? dw - 1 - rx : rx) * sw / dw) : sx + (fx ? dw - 1 - rx : rx);
+                int sxx = sx + u.pos;
                 if (sxx < 0 || sxx >= src->w)
                     continue;
                 u32 sv = px_get(src, sxx, syy), s;
