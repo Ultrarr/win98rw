@@ -416,7 +416,10 @@ Left:
 
 - [ ] Starting a PE from the DOS prompt without the desktop (there it
   needs `W32RUN`; in a DOS window its name is enough, #228)
-- [ ] Waitable timers
+- [x] Waitable timers: `CreateWaitableTimer`, `OpenWaitableTimer`,
+  `SetWaitableTimer` with periods and completion routines (run in the
+  setting thread's alertable waits, also `MsgWaitForMultipleObjectsEx`
+  with `MWMO_ALERTABLE`), `CancelWaitableTimer` (W32TEST 135-138)
 - [ ] Programs on a CD or on drives DOS serves are read whole when they
   start, not paged in from their files
   ([SWAP.md](SWAP.md#pages-of-files))
@@ -772,8 +775,9 @@ Left:
   speaker's timer ([BENCH.md](BENCH.md#games))
 - [ ] Extend [86Box tests](../86box/README.md) beyond the existing
   Parkan and Half-Life CD audio checks and the NFS II SE profiles.
-- [ ] Power management (APM): the battery's charge
-  (`GetSystemPowerStatus` says "on mains, battery unknown"), standby
+- [x] Power management (APM): the battery's charge, standby and suspend,
+  `WM_POWERBROADCAST` ([cleanroom/apm.md](cleanroom/apm.md)); still to
+  check on a laptop: the lid, the sleep key and the devices after waking
 - [ ] PC Card (PCMCIA, CardBus) sockets: no driver, so no CF card in an
   adapter, CD-ROM drive or floppy drive on a card
 - [ ] Real drawing speed (the blitters) on 86Box and the laptops

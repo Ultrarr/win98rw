@@ -383,6 +383,7 @@ NORETURN void v86_enter_dos(void)
     klog_init();                    /* C:\W98RW.LOG (klog.c) */
     ems_init();                     /* EMS and upper memory blocks (settings: registry) */
     sndarb_init();                  /* the sound card between WINMM and DOS VMs */
+    apm_init();                     /* the APM BIOS (settings: registry) */
     vmm_init(&init);                /* VxDs, if the loader brought any */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);

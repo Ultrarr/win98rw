@@ -59,7 +59,7 @@ struct regs {
 void gdt_init(void);
 u64 seg_desc(u32 base, u32 limit, u8 access, u8 flags);
 void gdt_set(int idx, u64 desc);
-#define GDT_FIRST_FREE 16                       /* GDT entries from here are for VxDs */
+#define GDT_FIRST_FREE 16                       /* GDT entries from here are for VxDs (12-14: the APM BIOS, apm.c) */
 u16 gdt_alloc(u64 desc);                   /* 0 if the GDT is full */
 int gdt_free(u16 sel);
 u64 gdt_get(u16 sel);                     /* 0 for an LDT or unused selector */
@@ -444,9 +444,16 @@ struct sched_hint {
     volatile u32 stuck;                     /* the Win32 thread id + 1 the watchdog found stuck in a system DLL, or 0 (dpmi.c) */
     volatile u32 input;                     /* the input queue's next event number (input.c, 410h) */
     volatile u32 irqs[16];                  /* interrupts counted per IRQ a ring-3 driver took (as 405h, kdrv.c) */
-    u8 rest[4096 - 28 - 64];                /* the page holds nothing else */
+    volatile u32 power;                     /* APM events posted (apm.c, 462h) */
+    u8 rest[4096 - 28 - 64 - 4];            /* the page holds nothing else */
 };
 extern struct sched_hint sched_hint;
+
+/* apm.c: the APM BIOS (battery, standby, suspend) */
+void apm_init(void);
+void apm_timer(void);                       /* from IRQ 0: the BIOS's events, once a second */
+void apm_vendor_call(struct regs *r);       /* vendor API 460h-463h */
+extern int apm_armed;                       /* a Win32 thread waits for power events (318h ECX bit 3) */
 u64 vtd_counts(void);                       /* PIT counts since boot */
 void vtd_speaker_rate(u32 div);             /* the PIT at div counts a sample (0: normal) */
 void vtd_add_ms(u32 ms);                    /* the clock jumps ahead */

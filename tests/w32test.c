@@ -1168,6 +1168,133 @@ static void WINAPI apc_fn(ULONG_PTR arg) { apc_ran += (LONG)arg; }
  * local atoms, APCs, change notifications, comm strings, currency, and
  * the soft stub of an import we do not export (CreateFileMappingW is a
  * stub on Windows 98 too) */
+/* waitable timers: one-shot, periodic, manual and synchronization, a
+ * completion routine in an alertable wait, cancel, names, absolute time */
+static volatile LONG tapc_ran;
+static volatile DWORD tapc_hi;
+static void CALLBACK timer_apc(LPVOID arg, DWORD lo, DWORD hi)
+{
+    (void)lo;
+    tapc_ran += (LONG)(ULONG_PTR)arg;
+    tapc_hi = hi;
+}
+
+static DWORD timed_wait(HANDLE h, DWORD ms, DWORD *took)
+{
+    DWORD t0 = GetTickCount(), r = WaitForSingleObject(h, ms);
+    *took = GetTickCount() - t0;
+    return r;
+}
+
+static void timer_test(void)
+{
+    LARGE_INTEGER due;
+    DWORD took;
+    HANDLE t = CreateWaitableTimerA(NULL, TRUE, NULL);
+    if (!t || WaitForSingleObject(t, 0) != WAIT_TIMEOUT)
+        fail(135, "CreateWaitableTimer: a new timer is not signalled");
+    due.QuadPart = -500000;                     /* 50 ms from now */
+    if (!SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE) || WaitForSingleObject(t, 0) != WAIT_TIMEOUT)
+        fail(135, "SetWaitableTimer: not signalled before its time");
+    if (timed_wait(t, 3000, &took) != WAIT_OBJECT_0 || took < 30 || took > 1500)
+        fail(135, "a one-shot timer is signalled at its due time");
+    if (WaitForSingleObject(t, 0) != WAIT_OBJECT_0)
+        fail(135, "a manual-reset timer stays signalled");
+    if (!SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE) || WaitForSingleObject(t, 0) != WAIT_TIMEOUT)
+        fail(135, "setting a timer again resets it");
+    if (SetWaitableTimer(t, &due, -1, NULL, NULL, FALSE) || GetLastError() != ERROR_INVALID_PARAMETER)
+        fail(135, "a negative period is refused");
+    if (SetWaitableTimer((HANDLE)0x1234, &due, 0, NULL, NULL, FALSE))
+        fail(135, "SetWaitableTimer on a bad handle");
+    CloseHandle(t);
+
+    /* synchronization timer, periodic: one waiter per firing */
+    t = CreateWaitableTimerA(NULL, FALSE, NULL);
+    due.QuadPart = -100000;
+    if (!t || !SetWaitableTimer(t, &due, 40, NULL, NULL, FALSE))
+        fail(136, "periodic synchronization timer");
+    DWORD t0 = GetTickCount();
+    for (int i = 0; i < 3; i++)
+        if (WaitForSingleObject(t, 3000) != WAIT_OBJECT_0)
+            fail(136, "a periodic timer fires every period");
+    took = GetTickCount() - t0;
+    if (took < 70 || took > 3000)
+        fail(136, "three firings of a 10 ms + 40 ms periodic timer take about 90 ms");
+    if (WaitForSingleObject(t, 0) != WAIT_TIMEOUT)
+        fail(136, "a synchronization timer resets when a wait takes it");
+    if (!CancelWaitableTimer(t) || WaitForSingleObject(t, 200) != WAIT_TIMEOUT)
+        fail(136, "CancelWaitableTimer stops a periodic timer");
+    CloseHandle(t);
+
+    /* the completion routine runs in this thread's alertable wait only */
+    t = CreateWaitableTimerA(NULL, TRUE, NULL);
+    tapc_ran = 0;
+    tapc_hi = 0;
+    due.QuadPart = -200000;
+    if (!SetWaitableTimer(t, &due, 0, timer_apc, (LPVOID)5, FALSE))
+        fail(137, "SetWaitableTimer with a completion routine");
+    Sleep(100);
+    if (tapc_ran || WaitForSingleObject(t, 0) != WAIT_OBJECT_0 || tapc_ran)
+        fail(137, "the completion routine waits for an alertable wait");
+    if (SleepEx(0, TRUE) != WAIT_IO_COMPLETION || tapc_ran != 5 || !tapc_hi)
+        fail(137, "an alertable wait runs the completion routine with the time it fired");
+    if (SleepEx(50, TRUE) != 0 || tapc_ran != 5)
+        fail(137, "a one-shot timer's routine runs once");
+    due.QuadPart = -300000;
+    DWORD r;
+    t0 = GetTickCount();
+    if (!SetWaitableTimer(t, &due, 0, timer_apc, (LPVOID)2, FALSE) ||
+        (r = SleepEx(INFINITE, TRUE)) != WAIT_IO_COMPLETION || tapc_ran != 7)
+        fail(137, "SleepEx(INFINITE, TRUE) wakes for the completion routine");
+    took = GetTickCount() - t0;
+    if (took < 20 || took > 1500)
+        fail(137, "the completion routine runs at the timer's due time");
+    /* periodic with a routine, in WaitForSingleObjectEx on another object */
+    HANDLE ev = CreateEventA(NULL, TRUE, FALSE, NULL);
+    due.QuadPart = -100000;
+    tapc_ran = 0;
+    SetWaitableTimer(t, &due, 20, timer_apc, (LPVOID)1, FALSE);
+    for (int i = 0; i < 3; i++)
+        if (WaitForSingleObjectEx(ev, 3000, TRUE) != WAIT_IO_COMPLETION)
+            fail(137, "WaitForSingleObjectEx runs a periodic timer's routine");
+    if (tapc_ran != 3)
+        fail(137, "one call per firing");
+    /* cancel drops a call that has not run yet */
+    Sleep(60);
+    if (!CancelWaitableTimer(t) || SleepEx(100, TRUE) != 0 || tapc_ran != 3)
+        fail(137, "CancelWaitableTimer drops the routine's call");
+    CloseHandle(ev);
+    CloseHandle(t);
+
+    /* names: one namespace with the other objects */
+    t = CreateWaitableTimerA(NULL, TRUE, "W32Test Timer");
+    HANDLE t2 = OpenWaitableTimerA(TIMER_ALL_ACCESS, FALSE, "W32Test Timer");
+    SetLastError(0);
+    HANDLE t3 = CreateWaitableTimerA(NULL, TRUE, "W32Test Timer");
+    if (!t || !t2 || !t3 || GetLastError() != ERROR_ALREADY_EXISTS)
+        fail(138, "named timers: OpenWaitableTimer and CreateWaitableTimer of an existing name");
+    if (OpenWaitableTimerA(TIMER_ALL_ACCESS, FALSE, "W32Test No Timer") || CreateEventA(NULL, TRUE, FALSE, "W32Test Timer"))
+        fail(138, "OpenWaitableTimer of an unknown name, an event with a timer's name");
+    due.QuadPart = -1;
+    if (!SetWaitableTimer(t2, &due, 0, NULL, NULL, FALSE) || WaitForSingleObject(t, 1000) != WAIT_OBJECT_0)
+        fail(138, "a timer set through one handle signals the other");
+    CloseHandle(t3);
+    CloseHandle(t2);
+    /* an absolute UTC due time; one already past fires at once */
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    due.QuadPart = ((LONGLONG)ft.dwHighDateTime << 32 | ft.dwLowDateTime) + 5000000;   /* 0.5 s: the DOS clock counts 55 ms ticks */
+    if (!SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE) || WaitForSingleObject(t, 0) != WAIT_TIMEOUT ||
+        timed_wait(t, 3000, &took) != WAIT_OBJECT_0 || took < 300)
+        fail(138, "an absolute due time");
+    due.QuadPart = 1;
+    if (!SetWaitableTimer(t, &due, 0, NULL, NULL, FALSE) || WaitForSingleObject(t, 0) != WAIT_OBJECT_0)
+        fail(138, "an absolute due time in the past");
+    CloseHandle(t);
+    if (OpenWaitableTimerA(TIMER_ALL_ACCESS, FALSE, "W32Test Timer"))
+        fail(138, "the last CloseHandle frees a named timer");
+}
+
 static void win98_extras(void)
 {
     char b[64];
@@ -1538,6 +1665,7 @@ void __stdcall start(void)
     long_names();
     driver_helpers();
     win98_extras();
+    timer_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

@@ -1232,6 +1232,8 @@ static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now
         goto wake;
     if (t->wake_cad && t->cad_seen != sched_hint.cad)
         goto wake;
+    if (t->wake_power && t->power_seen != sched_hint.power)
+        goto wake;
     if (t->wake_ms == NO_DUE)
         return 0;
     if (*now == NO_DUE) {
@@ -1749,7 +1751,9 @@ static void as_vendor_call(struct regs *r)
          * ECX bit 0 = wake on a hardware interrupt, bit 1 = the same wait
          * goes on (keeps its time and what it has seen), bit 2 = wake
          * when Ctrl+Alt+Del's count (hint page) is no longer EDX (the
-         * Close Program thread; arms the kernel's Ctrl+Alt+Del, 415h). EAX = 0 when
+         * Close Program thread; arms the kernel's Ctrl+Alt+Del, 415h), bit
+         * 3 = when the APM events' count (hint page) is no longer EDX
+         * (USER32's power thread, apm.c). EAX = 0 when
          * another thread woke it, 2 when its time or an interrupt did, 1
          * when no thread can run now (the caller rests the CPU and calls
          * again) */
@@ -1771,6 +1775,11 @@ static void as_vendor_call(struct regs *r)
         if (t->wake_cad) {
             t->cad_seen = r->edx;
             input_cad_armed = 1;    /* the kernel takes Ctrl+Alt+Del from now on */
+        }
+        t->wake_power = (r->ecx >> 3) & 1;
+        if (t->wake_power) {
+            t->power_seen = r->edx;
+            apm_armed = 1;          /* the power thread answers the BIOS's requests */
         }
         t->state = CT_WAIT;
         if (ct_ready(t, &now)) {
@@ -1795,6 +1804,7 @@ static void as_vendor_call(struct regs *r)
         t->wake_ms = r->edx == NO_DUE ? NO_DUE : vtd_ms_seen() + r->edx;
         t->wake_input = 0;
         t->wake_cad = 0;
+        t->wake_power = 0;
         t->state = CT_WAIT;
         if (a < H->ct_cap && a != H->ct_cur) {
             if (H->cts[a].state == CT_WAIT) {
@@ -3419,6 +3429,8 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         klog_vendor_call(r);
     else if (r->eax >= 0x458 && r->eax < 0x45E)
         com_vendor_call(r);
+    else if (r->eax >= 0x460 && r->eax < 0x464)
+        apm_vendor_call(r);
     else
         registry_vendor_call(r);
 }

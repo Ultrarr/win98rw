@@ -172,15 +172,77 @@ EXPORT BOOL WINAPI GetComputerNameA(LPSTR b, LPDWORD n)
     return TRUE;
 }
 
-/* no APM driver yet: on mains, battery unknown */
+/* ------------------------------------------------------------ power
+ * From the APM BIOS through the kernel (kernel/apm.c, vendor 460h-463h,
+ * docs/cleanroom/apm.md). Without APM: on mains, no battery. */
+
+/* the APM connection's version (BCD, 0102h for 1.2), 0 without APM */
+EXPORT DWORD WINAPI W98RW_ApmVersion(void)
+{
+    u32 b = 0;
+    if (!k32_have_vendor() || k32_vcall(0x460, &b, NULL, NULL, NULL, NULL))
+        return 0;
+    return b & 0xFFFF;
+}
+
 EXPORT BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS s)
 {
+    u32 v = W98RW_ApmVersion(), b = 0, c = 0;
     s->ACLineStatus = 1;
     s->BatteryFlag = 128;               /* no system battery */
     s->BatteryLifePercent = 255;
+    s->SystemStatusFlag = 0;
     s->BatteryLifeTime = s->BatteryFullLifeTime = (DWORD)-1;
+    if (!v || k32_vcall(0x461, &b, &c, NULL, NULL, NULL))
+        return TRUE;
+    u8 ac = (u8)b, st = (u8)(b >> 8), fl = (u8)(b >> 16), pc = (u8)(b >> 24);
+    s->ACLineStatus = ac <= 1 ? ac : 255;   /* 2 (backup power) and FFh: unknown */
+    if (v >= 0x0101 && fl != 0xFF)
+        s->BatteryFlag = fl & 0x8F;         /* the same bits as the Win32 flags */
+    else
+        s->BatteryFlag = st == 0 ? 1 : st == 1 ? 2 : st == 2 ? 4 : st == 3 ? 8 : 255;
+    s->BatteryLifePercent = v >= 0x0101 && pc <= 100 ? pc : 255;
+    if (v >= 0x0101 && (c & 0xFFFF) != 0xFFFF)
+        s->BatteryLifeTime = c & 0x8000 ? (c & 0x7FFF) * 60 : c & 0x7FFF;
     return TRUE;
 }
+
+/* suspend (TRUE) or standby (FALSE): USER32 asks the programs first
+ * unless force, tells them, and has the machine sleep; returns when it
+ * has woken. FALSE when a program said no or there is no APM. */
+EXPORT BOOL WINAPI SetSystemPowerState(BOOL suspend, BOOL force)
+{
+    if (!W98RW_ApmVersion()) {
+        SETERR(ERROR_NOT_SUPPORTED);
+        return FALSE;
+    }
+    HMODULE u = GetModuleHandleA("USER32.DLL");
+    BOOL (WINAPI *f)(BOOL, BOOL) = u ? (void *)GetProcAddress(u, "W98RW_PowerSleep") : NULL;
+    if (f)
+        return f(suspend, force);
+    u32 b = suspend ? 2 : 1;
+    if (k32_vcall(0x463, &b, NULL, NULL, NULL, NULL)) {
+        SETERR(ERROR_GEN_FAILURE);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/* Windows 98 keeps the machine from sleeping on its idle timer while a
+ * thread says it is needed; win98rw has no idle timer (only the BIOS's
+ * requests make it sleep), so the state is only kept and returned. */
+EXPORT DWORD WINAPI SetThreadExecutionState(DWORD es)
+{
+    static DWORD state = 0x80000000u;   /* ES_CONTINUOUS */
+    DWORD old = state;
+    if (es & 0x80000000u)
+        state = es;
+    return old;
+}
+
+/* the machine woke by itself (a timer), not by the user: never here */
+EXPORT BOOL WINAPI IsSystemResumeAutomatic(void) { return FALSE; }
+EXPORT BOOL WINAPI RequestWakeupLatency(LATENCY_TIME latency) { (void)latency; return TRUE; }
 
 EXPORT int WINAPI lstrcmpW(LPCWSTR a, LPCWSTR b)
 {
