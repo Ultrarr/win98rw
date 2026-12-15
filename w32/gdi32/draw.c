@@ -309,6 +309,53 @@ static void plot(struct dc *d, int x, int y, u32 v)
     }
 }
 
+/* Win98 dithers a solid brush on a 16-bit surface. Each position
+ * in the 4 by 4 tile has a threshold from 0 to 7. Six-bit green
+ * uses the same order with pairs of thresholds sharing a level. */
+static unsigned brush_level(unsigned v, unsigned shift, unsigned threshold)
+{
+    unsigned step = 1u << shift;
+    if (v == 255)
+        return v >> shift;
+    if (v < step)
+        return v > threshold;
+    if (v < 2 * step)
+        return 1;
+    return (v - threshold - 1) >> shift;
+}
+
+static u32 brush_colour16(COLORREF c, int rgb565, unsigned threshold)
+{
+    unsigned r = brush_level(GetRValue(c), 3, threshold);
+    unsigned g = brush_level(GetGValue(c), rgb565 ? 2 : 3, threshold >> rgb565);
+    unsigned b = brush_level(GetBValue(c), 3, threshold);
+    return r << (rgb565 ? 11 : 10) | g << 5 | b;
+}
+
+/* Keep the fast solid fill when every threshold gives the same pixel. */
+static int brush_tile16(struct surf *s, COLORREF c, u32 *solid, u16 tile[16])
+{
+    static const u8 order[16] = { 0, 6, 1, 7, 4, 2, 5, 3, 1, 7, 0, 6, 5, 3, 4, 2 };
+    int rgb565 = s->gmask == 0x7E0;
+    /* A colour that rounds to black skips dithering altogether. */
+    if (!point_pixel(s, c)) {
+        *solid = 0;
+        return 0;
+    }
+    u16 shade[8];
+    shade[0] = brush_colour16(c, rgb565, 0);
+    shade[7] = brush_colour16(c, rgb565, 7);
+    if (shade[0] == shade[7]) {
+        *solid = shade[0];
+        return 0;
+    }
+    for (unsigned i = 1; i < 7; i++)
+        shade[i] = brush_colour16(c, rgb565, i);
+    for (int i = 0; i < 16; i++)
+        tile[i] = shade[order[i]];
+    return 1;
+}
+
 /* a brush pixel (pattern brushes repeat their bitmap) */
 static u32 brush_px(struct dc *d, struct brush *b, int x, int y, u32 solid)
 {
@@ -333,10 +380,15 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
     struct brush *b = o ? &o->u.brush : &nb;
     if (b->style == BS_NULL && (code == 0xF0 || code == 0x5A))
         return;
-    u32 solid = px_color(d->s, b->color);
-    if (code == 0xF0 && b->style != BS_PATTERN) { fill_rect(d, rc, solid, R2_COPYPEN); return; }
     if (code == 0x00) { fill_rect(d, rc, px_color(d->s, RGB(0, 0, 0)), R2_COPYPEN); return; }
     if (code == 0xFF) { fill_rect(d, rc, px_color(d->s, RGB(255, 255, 255)), R2_COPYPEN); return; }
+    u32 solid = px_color(d->s, b->color);
+    u16 tile[16];
+    int dither = d->s->bpp == 16 && b->style == BS_SOLID && brush_tile16(d->s, b->color, &solid, tile);
+    if (code == 0xF0 && b->style != BS_PATTERN && !dither) {
+        fill_rect(d, rc, solid, R2_COPYPEN);
+        return;
+    }
     begin(d);
     u32 m = bpp_mask(d->s->bpp);
     for (int i = 0; i < d->eff.n; i++) {
@@ -345,7 +397,13 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
             continue;
         for (int y = x.top; y < x.bottom; y++)
             for (int xx = x.left; xx < x.right; xx++) {
-                u32 p = brush_px(d, b, xx, y, solid);
+                u32 p;
+                if (dither) {
+                    unsigned tx = (unsigned)xx - d->org_x - d->brush_x;
+                    unsigned ty = (unsigned)y - d->org_y - d->brush_y;
+                    p = tile[(ty & 3) * 4 + (tx & 3)];
+                } else
+                    p = brush_px(d, b, xx, y, solid);
                 px_put(d->s, xx, y, code == 0xF0 ? p : rop3_apply(code, p, 0, px_get(d->s, xx, y)) & m);
             }
     }
