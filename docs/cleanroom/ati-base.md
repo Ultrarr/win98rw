@@ -1475,10 +1475,9 @@ value 1 becomes 15 on a copy and 16 through GetPixel.
 
 For each driver repeat on both desktop depths and both 16-bit
 formats. All 2,048 samples match for both directions of the copy
-and for the stored SetPixel words. A separate FillRect column still
-differs in 1,256 positions. For a solid brush with RGB(133,133,133)
-on a 16-bit RGB555 DIB, SE alternates 4210h and 3DEFh in the first
-row. Comparing the stored words isolates this from GetPixel.
+and for the stored SetPixel words. A separate FillRect column used
+to differ in 1,256 positions. Comparing the stored words isolates
+this from GetPixel. See [solid brushes](#solid-brushes-at-16-bpp).
 
 ### System and halftone palettes
 
@@ -1518,6 +1517,44 @@ monochrome read at 256 entries. Both drivers match SE on all 68
 lines of this comparison, including flags and partial reads. A
 second run comparing every entry on the screen DC also agrees,
 including the 236 previously different system colours at 16 bpp.
+
+### Solid brushes at 16 bpp
+
+On the two PCI installations, start at 8 bpp and create top-down
+8×8 RGB555 and RGB565 DIB sections. Select each into a compatible
+DC. Use FillRect with a solid brush and inspect the words in memory.
+For i from 0 to 255 take red = i, green = 89i + 23 and blue = 27i + 71,
+keeping the low eight bits of each. Each channel covers every level.
+For RGB(133,134,135) also try PATCOPY and PATINVERT, starting the
+latter with 52A5h in each pixel. Use SetBrushOrgEx with (k,3k) for
+k from 0 to 3. Both driver packages give the same results.
+
+Each 8×8 block repeats a 4×4 tile. Subtract the brush origin from
+the destination coordinates and take both modulo four. The rows of
+thresholds for five-bit channels are
+
+```
+0 6 1 7
+4 2 5 3
+1 7 0 6
+5 3 4 2
+```
+
+For six-bit green halve each threshold, rounding down. Use a step
+of 8 for five bits and 4 for six. If SetPixel would store black,
+the whole brush is black. Otherwise handle each channel separately.
+Input 255 gives the maximum. Below one step, use 1 only if the
+input exceeds the threshold, else 0. From one step up to but
+excluding two steps use 1 throughout. For larger inputs subtract
+the threshold and one, then divide by the step, rounding down.
+For example, RGB(133,133,133) alternates 4210h and 3DEFh in the
+first row on RGB555. Apply the raster operation to the chosen word.
+
+Check the low end separately with all combinations of red and green
+from 0 to 15 and blue from 0 to 18 in steps of three. At 16 bpp
+also compare GetPixel across the screen, a compatible colour bitmap
+and both DIB formats for 22 colours. On BASE the screen and compatible
+bitmap follow the RGB565 DIB. On ATIR3 both follow RGB555.
 
 ### Blits with and without software fallback
 

@@ -1843,6 +1843,46 @@ static void test_splash(HINSTANCE inst)
     DestroyWindow(bar);
 }
 
+/* Win98 SE DIB words for a solid RGB(133,134,135) brush. Inspect
+ * the storage directly so these tests do not depend on GetPixel. */
+static void test_brush16(HDC dc, WORD *bits, int rgb565)
+{
+    static const WORD tile[2][16] = {
+        { 0x4210, 0x3DF0, 0x4210, 0x3DEF, 0x4210, 0x4210, 0x3E10, 0x4210,
+          0x4210, 0x3DEF, 0x4210, 0x3DF0, 0x3E10, 0x4210, 0x4210, 0x4210 },
+        { 0x8430, 0x7C10, 0x8430, 0x7C0F, 0x8410, 0x8430, 0x7C10, 0x8430,
+          0x8430, 0x7C0F, 0x8430, 0x7C10, 0x7C10, 0x8430, 0x8410, 0x8430 }
+    };
+    const WORD *want = tile[rgb565];
+    RECT r = { 0, 0, 4, 4 };
+    HBRUSH b = CreateSolidBrush(RGB(133, 134, 135));
+    if (!b || !FillRect(dc, &r, b))
+        fail(164, "16-bit FillRect");
+    for (int i = 0; i < 16; i++)
+        if (bits[i] != want[i])
+            fail(164, "16-bit brush tile");
+    HGDIOBJ old = SelectObject(dc, b);
+    if (!old || !SetBrushOrgEx(dc, 1, 3, NULL) || !PatBlt(dc, 1, 0, 3, 4, PATINVERT))
+        fail(165, "offset brush");
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+            int i = y * 4 + x;
+            WORD mask = x ? want[((y + 1) & 3) * 4 + x - 1] : 0;
+            if (bits[i] != (want[i] ^ mask))
+                fail(165, "brush origin or PATINVERT");
+        }
+    SetBrushOrgEx(dc, 0, 0, NULL);
+    SelectObject(dc, old);
+    DeleteObject(b);
+    b = CreateSolidBrush(RGB(5, 1, 4));
+    if (!b || !FillRect(dc, &r, b))
+        fail(166, "dark brush");
+    DeleteObject(b);
+    for (int i = 0; i < 16; i++)
+        if (bits[i])
+            fail(166, "black brush should be uniform");
+}
+
 static void test_pixel_colours(HDC screen)
 {
     test_system_palette(screen, 1);
@@ -1875,6 +1915,7 @@ static void test_pixel_colours(HDC screen)
         fail(154, "32-bit pixel test bitmap");
     test_system_palette(src, 1);        /* fresh compatible DC */
     test_system_palette(dst, 0);        /* DIB selected on an indexed screen */
+    bi.h.biHeight = -4;
     for (int rgb565 = 0; rgb565 <= 1; rgb565++) {
         bi.h.biBitCount = 16;
         bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
@@ -1900,6 +1941,7 @@ static void test_pixel_colours(HDC screen)
         out[0] = 0x080808;
         if (!BitBlt(src, 0, 0, 1, 1, dst, 0, 0, SRCCOPY) || bits[0] != (rgb565 ? 0x0841 : 0x0421))
             fail(157, "32 to 16 bit copy");
+        test_brush16(src, bits, rgb565);
         SelectObject(src, prev);
         DeleteObject(bmp);
     }

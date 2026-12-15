@@ -673,7 +673,10 @@ Next display work on emulators, in order:
    RGB565. The same checks pass before and after primary flips.
    [System and halftone palettes](cleanroom/ati-base.md#system-and-halftone-palettes)
    now match on the screen, compatible bitmaps and DIB sections.
-   Check 16-bit brush fills separately, including the pattern origin.
+   [16-bit solid brushes](cleanroom/ati-base.md#solid-brushes-at-16-bpp)
+   reproduce the SE pattern for FillRect and PatBlt, including
+   origin changes. Check shape interiors and patterns in source
+   blits separately.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for

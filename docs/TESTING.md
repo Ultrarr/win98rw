@@ -780,6 +780,11 @@ at 8 bpp and after switching to 16 bpp. They check the order of all
 and the effect of selecting a DIB section into a compatible DC.
 The same test with GDI32 from e4d4a62 fails at check 159.
 
+GUITEST /T checks 164–166 inspect 4×4 RGB555 and RGB565 DIB sections
+after FillRect and a partial PATINVERT with a shifted brush origin.
+They compare the [stored words](cleanroom/ati-base.md#solid-brushes-at-16-bpp)
+directly, including a dark colour that must give solid black.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
