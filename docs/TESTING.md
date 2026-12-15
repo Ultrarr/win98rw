@@ -1156,6 +1156,15 @@ also hold a 40-byte header and 256 four-byte colours at 8 bpp.
 Require the initial, tested, active and restored depths for both
 runs with the Win16 driver still in control.
 
+Use `DISPCHK /D /32` on an 8 bpp desktop to request 640×480×32 and
+return to the starting mode. With `/D` the program keeps a DirectDraw
+object open and compares GetDisplayMode with a fresh screen DC at all
+four stages. The main QEMU test includes `DISPCHK /T /D /32` with
+W16RECT. Expect a pitch of 2560 in the active mode and 640 after
+restoration. HALTEST writes the bottom right pixel through GDI and
+reads it through DirectDraw, then repeats in the other direction.
+See the [BASE comparison](cleanroom/ati-base.md#the-32-bpp-desktop).
+
 Add `/G` to test [GDI gamma ramps](cleanroom/win16-display.md#gdi-gamma-ramps)
 on drivers with eight bits per channel at 16 bpp and no gamma
 support at 8 bpp. Use a test desktop. The probe writes a temporary

@@ -1,7 +1,7 @@
 /* DISPCHK.EXE - temporary desktop mode and GDI readback, Windows 98 and
  * win98rw. Log in C:\DISPCHK.LOG, or the emulator debug console with /T.
- * Request 640x480x16 by default, 640x480x8 with /8. /D keeps a
- * DirectDraw object open across the GDI mode changes. /G checks
+ * Request 640x480x16 by default, 8 bpp with /8 or 32 bpp with /32.
+ * /D checks a live DirectDraw object across the GDI changes. /G checks
  * drivers with an 8-bit-per-channel gamma ramp only at 16 bpp.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -82,7 +82,7 @@ static int gamma_test(HDC dc, int bpp)
 }
 
 /* Measure each desktop with a fresh DC. */
-static int observe(const char *label, DEVMODEA *expect)
+static int observe(const char *label, DEVMODEA *expect, LPDIRECTDRAW dd)
 {
     HDC dc = GetDC(NULL);
     if (!dc)
@@ -95,6 +95,17 @@ static int observe(const char *label, DEVMODEA *expect)
         return 0;
     wsprintfA(line, "DISPCHK: %s %dx%dx%d", label, w, h, bpp);
     note(line);
+    if (dd) {
+        DDSURFACEDESC d = { 0 };
+        d.dwSize = sizeof d;
+        HRESULT hr = IDirectDraw_GetDisplayMode(dd, &d);
+        wsprintfA(line, "DISPCHK: GetDisplayMode %08lx %lux%lux%lu pitch %ld",
+                  (DWORD)hr, d.dwWidth, d.dwHeight, d.ddpfPixelFormat.dwRGBBitCount, d.lPitch);
+        note(line);
+        if (hr != DD_OK || d.dwWidth != (DWORD)w || d.dwHeight != (DWORD)h ||
+            d.ddpfPixelFormat.dwRGBBitCount != (DWORD)bpp)
+            return 0;
+    }
     if (disp_info) {
         struct w98rw_disp d;
         if (!disp_info(&d))
@@ -149,31 +160,31 @@ static int readback(void)
     return ok;
 }
 
-static int check(int depth)
+static int check(int depth, LPDIRECTDRAW dd)
 {
     disp_info = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
     char driver[64];
     require_driver = GetEnvironmentVariableA("W98RW_DISPLAY", driver, sizeof driver) != 0;
     if (require_driver && !disp_info)
         return 0;
-    if (!observe("initial", NULL))
+    if (!observe("initial", NULL, dd))
         return 0;
     mode(&requested, 640, 480, depth);
     LONG rc = ChangeDisplaySettingsA(&requested, CDS_TEST);
     wsprintfA(line, "DISPCHK: CDS_TEST %ld", rc);
     note(line);
-    if (rc != DISP_CHANGE_SUCCESSFUL || !observe("after CDS_TEST", &original))
+    if (rc != DISP_CHANGE_SUCCESSFUL || !observe("after CDS_TEST", &original, dd))
         return 0;
     rc = ChangeDisplaySettingsA(&requested, 0);
     wsprintfA(line, "DISPCHK: change %ld", rc);
     note(line);
     if (rc != DISP_CHANGE_SUCCESSFUL)
         return 0;
-    int ok = observe("active", &requested) && readback();
+    int ok = observe("active", &requested, dd) && readback();
     rc = ChangeDisplaySettingsA(&original, 0);
     wsprintfA(line, "DISPCHK: restore %ld", rc);
     note(line);
-    return observe("restored", &original) && rc == DISP_CHANGE_SUCCESSFUL && ok && readback();
+    return observe("restored", &original, dd) && rc == DISP_CHANGE_SUCCESSFUL && ok && readback();
 }
 
 /* Load DirectDraw only for /D so the ordinary test still isolates GDI.
@@ -209,7 +220,7 @@ static int check_with_ddraw(int depth)
             }
         }
         if (ok)
-            ok = check(depth);
+            ok = check(depth, dd);
         IDirectDraw_Release(dd);
         note("DISPCHK: DirectDraw released");
     }
@@ -221,7 +232,14 @@ void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
     int n = lstrlenA(cmd), depth = 16, debug = 0, hold_dd = 0;
-    while (n >= 3 && cmd[n - 3] == ' ' && cmd[n - 2] == '/') {
+    while (n >= 3) {
+        if (n >= 4 && cmd[n - 4] == ' ' && cmd[n - 3] == '/' && cmd[n - 2] == '3' && cmd[n - 1] == '2') {
+            depth = 32;
+            n -= 4;
+            continue;
+        }
+        if (cmd[n - 3] != ' ' || cmd[n - 2] != '/')
+            break;
         if (cmd[n - 1] == 'T' || cmd[n - 1] == 't')
             debug = 1;
         else if (cmd[n - 1] == 'D' || cmd[n - 1] == 'd')
@@ -245,7 +263,7 @@ void __stdcall start(void)
         note(line);
         Sleep(2500);            /* let the shell finish Startup */
     }
-    int ok = hold_dd ? check_with_ddraw(depth) : check(depth);
+    int ok = hold_dd ? check_with_ddraw(depth) : check(depth, NULL);
     note(ok ? "DISPCHK: PASS" : "DISPCHK: FAIL");
     if (log_file)
         CloseHandle(log_file);

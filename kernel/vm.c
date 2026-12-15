@@ -1960,7 +1960,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
     case 0x17:                      /* depth for the driver's next VDD queries */
         if (!pm || vm_cur->id != 1 || vm_cur != vm_focus || (owner && owner != vm_cur))
             return 8;
-        if (cx && cx != 8 && cx != 16)
+        if (cx && cx != 8 && cx != 16 && cx != 32)
             return 7;
         display_depth = (int)cx;
         return 0;

@@ -2078,7 +2078,7 @@ static void t_hardware_only(void)
 }
 
 /* ChangeDisplaySettings while DirectDraw is open, then between two
- * opens in the same process. W16RECT can switch to RGB555 but its
+ * opens in the same process. W16RECT supports RGB555 and XRGB8888 but its
  * test HAL still describes an 8-bit heap. W16DISP refuses the mode. */
 static void t_gdi_change(void)
 {
@@ -2154,6 +2154,26 @@ static void t_gdi_change(void)
         HR(IDirectDrawSurface_GetSurfaceDesc(p, &desc), DD_OK);
         CHECK(desc.ddpfPixelFormat.dwRGBBitCount == 16 && desc.lPitch == 1280 &&
               desc.ddpfPixelFormat.dwGBitMask == 0x3E0 && calls() == (DWORD)-1, "reopened HEL primary");
+        IDirectDrawSurface_Release(p);
+        dm.dmBitsPerPel = 32;
+        CHECK(ChangeDisplaySettingsA(&dm, CDS_TEST) == DISP_CHANGE_SUCCESSFUL, "test 32 bpp desktop");
+        HR(IDirectDraw_GetDisplayMode(dd, &desc), DD_OK);
+        CHECK(desc.ddpfPixelFormat.dwRGBBitCount == 16, "CDS_TEST changed RGB555");
+        CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL, "set 32 bpp desktop");
+        p = mk_primary(dd, 0);
+        HR(IDirectDrawSurface_GetSurfaceDesc(p, &desc), DD_OK);
+        DDPIXELFORMAT *pf = &desc.ddpfPixelFormat;
+        CHECK(pf->dwRGBBitCount == 32 && desc.lPitch == 2560 && pf->dwRBitMask == 0xFF0000 &&
+              pf->dwGBitMask == 0xFF00 && pf->dwBBitMask == 0xFF && calls() == (DWORD)-1,
+              "32 bpp desktop format");
+        HDC dc = GetDC(NULL);
+        CHECK(dc && GetDeviceCaps(dc, BITSPIXEL) == 32, "32 bpp screen DC");
+        CHECK(SetPixel(dc, 639, 479, RGB(0x2B, 0xC4, 0x56)) == RGB(0x2B, 0xC4, 0x56), "32 bpp SetPixel");
+        CHECK(px(p, 639, 479, 4) == 0x2BC456, "32 bpp primary last pixel");
+        RECT last = { 639, 479, 640, 480 };
+        fill(p, &last, 0x1177BB);
+        CHECK(GetPixel(dc, 639, 479) == RGB(0x11, 0x77, 0xBB), "32 bpp GetPixel");
+        ReleaseDC(NULL, dc);
         IDirectDrawSurface_Release(p);
         CHECK(IDirectDraw_Release(dd) == 0, "reopened HEL reference");
         dm.dmBitsPerPel = 8;
