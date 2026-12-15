@@ -17,6 +17,7 @@
  * end, to standard output; the exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include <commctrl.h>
 
 static int imin_(int a, int b) { return a < b ? a : b; }
 void *memcpy(void *d, const void *s, size_t n)   /* -nostdlib: the compiler's copies come here */
@@ -313,11 +314,24 @@ static INT_PTR CALLBACK modeless_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 /* ---- the child process (GUITEST /P) and its peer window in the parent */
 
 static int child_painted;
+static LPARAM child_notified;
 static LRESULT CALLBACK child_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
+    /* the parent is the same EXE at the same address: a message to the
+     * child's window run in the parent's process (wrong) would find this
+     * procedure there too, so the procedure says where it runs */
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (m >= WM_USER + 5 && m <= WM_USER + 9 && pid != GetCurrentProcessId())
+        return -1;
     switch (m) {
     case WM_USER + 5:
         return (LRESULT)(wp * 2 + (WPARAM)lp);
+    case WM_USER + 8:                   /* SendNotifyMessage from the parent */
+        child_notified = lp;
+        return 0;
+    case WM_USER + 9:
+        return child_notified;
     case WM_USER + 6:                   /* a send back to the parent, inside a send */
         return SendMessageA((HWND)wp, WM_USER + 7, 0, 0) + 1;
     case WM_PAINT: {
@@ -346,9 +360,27 @@ static void child_main(HINSTANCE inst)
                      (HBRUSH)(COLOR_WINDOW + 1), NULL, "GuiTest" };
     if (!RegisterClassA(&wc))
         ExitProcess(90);
-    if (!CreateWindowExA(0, "GuiTest", "GUITEST child", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
-                         200, 60, 160, 120, NULL, NULL, inst, NULL))
+    HWND w = CreateWindowExA(0, "GuiTest", "GUITEST starting", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                             200, 60, 160, 120, NULL, NULL, inst, NULL);
+    if (!w)
         ExitProcess(91);
+    /* a COMCTL32 tooltip subclasses the window, as Winamp's do: its
+     * procedure is then COMCTL32's (shared), which calls ours. The
+     * parent's messages must still run here, not in the parent. */
+    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
+    void (WINAPI *init)(void) = cc ? (void (WINAPI *)(void))(void *)GetProcAddress(cc, "InitCommonControls") : NULL;
+    if (init)
+        init();
+    HWND tip = CreateWindowExA(WS_EX_TOPMOST, TOOLTIPS_CLASSA, NULL, WS_POPUP | TTS_ALWAYSTIP, 0, 0, 0, 0, w, NULL, inst, NULL);
+    TOOLINFOA ti = { 0 };
+    ti.cbSize = TTTOOLINFOA_V1_SIZE;
+    ti.uFlags = TTF_IDISHWND | TTF_SUBCLASS;
+    ti.hwnd = w;
+    ti.uId = (UINT_PTR)w;
+    ti.lpszText = "GUITEST child";
+    if (!tip || !SendMessageA(tip, TTM_ADDTOOLA, 0, (LPARAM)&ti) || GetWindowLongA(w, GWL_WNDPROC) == (LONG)child_proc)
+        ExitProcess(93);
+    SetWindowTextA(w, "GUITEST child");
     MSG m;
     while (GetMessageA(&m, NULL, 0, 0)) {
         TranslateMessage(&m);
@@ -399,6 +431,18 @@ static void test_processes(HINSTANCE inst)
         fail(67, "WM_SETTEXT/WM_GETTEXT between processes");
     if (SendMessageA(cw, WM_USER + 6, (WPARAM)peer, 0) != 99)
         fail(68, "a send back from the other process");
+    /* SendNotifyMessage to the other process's (subclassed) window: the
+     * message runs there, in the window's thread, when it next looks */
+    if (!SendNotifyMessageA(cw, WM_USER + 8, 0, 1234))
+        fail(152, "SendNotifyMessage to another process");
+    LRESULT seen = 0;
+    for (int i = 0; i < 100 && seen != 1234; i++) {
+        pump();
+        Sleep(10);
+        seen = SendMessageA(cw, WM_USER + 9, 0, 0);
+    }
+    if (seen != 1234)
+        fail(152, "SendNotifyMessage did not reach the other process's window");
     for (int i = 0; i < 20; i++) {
         pump();
         Sleep(10);
