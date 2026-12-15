@@ -78,7 +78,8 @@ For the other two BASE runs we changed just `gfxcard` in copies of
 these profiles and installed each package on a clean disk. Use
 `mach64_ragexl_pci` (1002:4752) on the Soltek board and
 `mach64_ragelt_agp` (1002:4C42) on the P3B-F.
-See [driver selection](../docs/DRIVERPACK.md#ati-display-drivers).
+See [driver selection](../docs/DRIVERPACK.md#ati-display-drivers)
+and the [ID and driver table](../docs/ATI.md) for the other ATI devices.
 None of these is a Mobility M1. Use QEMU for the desktop RV100.
 
 ## NFS II SE profiles for 86Box 6.0 build 9001

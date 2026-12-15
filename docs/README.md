@@ -73,6 +73,7 @@ together with its code.
 | Document | What it holds |
 |---|---|
 | [HARDWARE.md](HARDWARE.md) | the test laptops, their chips and tiers |
+| [ATI.md](ATI.md) | the ATI cards QEMU and 86Box emulate: PCI IDs, the Windows 98 driver each selects (BASE, EXTRA, SE), closeness to the laptops' Rage Mobility M1 and Mobility Radeon M6 |
 | [DRIVERPACK.md](DRIVERPACK.md) | opt-in: a pack of hardware makers' Windows 98 drivers on the system disk (`make system DRIVERPACK=1`) and finding drivers for the computer's devices (`DRVINST /F`, Control Panel): the index, PCI and PnP BIOS ids, the ranking |
 | [DRIVERPACK-SURVEY.md](DRIVERPACK-SURVEY.md) | static check of every driver in the pack against our interfaces (VxD services, 16-bit and Win32 imports, WDM, INF directives): what is missing, by class and by how many drivers need it; `tools/drvsurvey.py`, tables in [survey/driverpack-tables.md](survey/driverpack-tables.md) |
 | [VXD-SURVEY.md](VXD-SURVEY.md) | Windows 98's own VxDs run one by one under the kernel (`scripts/vxd-survey.sh`): which run, which fail and why, the VMM and device services they miss |

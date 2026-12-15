@@ -816,7 +816,7 @@ Next display work on emulators, in order:
    installs on QEMU RV100 and passes InquireInfo. Identify vector 2Eh
    on the Windows 98 SE and EXTRA paths before enabling display PnP by
    default. Check mini-VDD registration and EnableDevice at 8 and 16 bpp.
-   Check the [ATI IDs](DRIVERPACK.md#ati-display-drivers)
+   Check the [ATI IDs](ATI.md)
    and which driver owns the primary after mode changes.
 3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT
    stand-in. Keep the 65550 and NeoMagic NM2200 checks separate until

@@ -123,25 +123,12 @@ checkout. Use a Linux filesystem for the build's driver cache.
 
 ### ATI display drivers
 
-These are INF matches from the same pack revisions and a separate
-Windows 98 SE `DXATI.INF` index. Use vendor 1002, VGA class 030000,
-zero subsystem and revision. A dash means no device-specific match.
-
-| Device | ID | Windows 98 SE | BASE or EXTRA |
-|---|---|---|---|
-| Rage Mobility M1 (AGP) | 4C4D | — | BASE ATIi9xae |
-| Rage XL PCI | 4752 | — | BASE ATIi9xae |
-| Rage LT Pro AGP | 4C42 | — | BASE ATIi9xae |
-| Rage Pro AGP / PCI | 4742 / 4750 | ATIR3 | BASE ATIi9xae |
-| Mach64 VT2 | 5654 | ATI_M64 | — |
-| Mobility Radeon M6 | 4C59 / 4C5A | — | — |
-| Radeon 7000 (QEMU RV100) | 5159 | — | EXTRA C8_11774 |
-
-BASE version 4.13.1.2655 labels 4C4D as XPERT 98 AGP 2X. Check the
-ID and `ATI2DRAE.DRV` / `ATI2VXAE.VXD` pair. EXTRA version 4.14.01.9125
-selects `ATI2DRAG.DRV` / `ATI2VXAG.VXD` for 5159. Its ATIM6 string
-alone supplies no M6 match. Both M6 probes selected generic VBEMP.
-Look for the OEM package before testing the mobile device.
+[ATI.md](ATI.md) lists every ATI card QEMU and 86Box emulate, with its
+PCI ID, the driver DRVINST selects from these packs or Windows 98 SE
+`DXATI.INF`, and how close it is to the laptops' Rage Mobility M1 and
+Mobility Radeon M6. In short, BASE `ATIi9xae` covers the Mach64 Rage
+Pro, XL, LT Pro and 4C4D (M1). EXTRA `C8_11774` covers the Radeon 7000
+(5159) but not the M6 IDs, and EXTRA `Atii9xaa` covers the Rage 128.
 
 Use [86Box](../86box/README.md#ati-display-profiles) for Mach64.
 On both Rage Pro devices the Windows 98 SE and BASE packages
