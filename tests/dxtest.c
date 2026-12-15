@@ -1722,7 +1722,9 @@ static void t_hal(IDirectDraw *dd)
     CHECK((hw.dwCaps & (DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_CANCLIP | DDCAPS_BLTSTRETCH)) ==
           (DDCAPS_BLT | DDCAPS_BLTCOLORFILL) && (emu.dwCaps & DDCAPS_CANCLIP),
           "separate driver %x and HEL %x caps", (unsigned)hw.dwCaps, (unsigned)emu.dwCaps);
-    CHECK(!hw.dwCKeyCaps && !hw.dwFXCaps && !hw.dwPalCaps && !hw.dwZBufferBitDepths &&
+    CHECK(!!(hw.dwCaps & DDCAPS_COLORKEY) == rect_heap &&
+          hw.dwCKeyCaps == (rect_heap ? DDCKEYCAPS_SRCBLT : 0), "driver colour key flags");
+    CHECK(!hw.dwFXCaps && !hw.dwPalCaps && !hw.dwZBufferBitDepths &&
           !(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER), "HEL flags in driver result");
     CHECK(hw.dwVidMemTotal == heap_bytes && hw.dwVidMemFree == heap_bytes &&
           !emu.dwVidMemTotal && !emu.dwVidMemFree, "driver heap %u/%u, HEL %u/%u",
@@ -1784,16 +1786,41 @@ static void t_hal(IDirectDraw *dd)
           px(b, 47, 23, 1) == 0x5A && px(b, 48, 23, 1) == 0x11, "copy: %x %x %x", (unsigned)px(b, 16, 8, 1),
           (unsigned)px(b, 24, 12, 1), (unsigned)px(b, 47, 23, 1));
 
-    /* system memory and colour keys: the HEL */
+    /* System memory always uses the HEL. Only W16RECT takes source
+     * keys, and its Blt callback requires an explicit key in bltFX. */
     DWORD before = ddcalls();
     fill(m, NULL, 0x22);
     HR(IDirectDrawSurface_Blt(a, NULL, m, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(ddcalls() == before, "HAL called for a system memory blit");
     DDCOLORKEY k = { 0x5A, 0x5A };
     HR(IDirectDrawSurface_SetColorKey(b, DDCKEY_SRCBLT, &k), DD_OK);
     HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL), DD_OK);
-    CHECK(ddcalls() == before, "HAL calls for HEL blits: %u", (unsigned)(ddcalls() - before));
-    CHECK(px(a, 0, 0, 1) == 0x11 && px(a, 24, 12, 1) == 0x22, "HEL blits: %x %x", (unsigned)px(a, 0, 0, 1),
+    CHECK(ddcalls() == before + rect_heap, "HAL calls for keyed Blt: %u", (unsigned)(ddcalls() - before));
+    CHECK(px(a, 0, 0, 1) == 0x11 && px(a, 24, 12, 1) == 0x22, "source key: %x %x", (unsigned)px(a, 0, 0, 1),
           (unsigned)px(a, 24, 12, 1));
+    fill(a, NULL, 0x33);
+    before = ddcalls();
+    HR(IDirectDrawSurface_BltFast(a, 0, 0, b, NULL, DDBLTFAST_WAIT | DDBLTFAST_SRCCOLORKEY), DD_OK);
+    CHECK(ddcalls() == before + rect_heap, "HAL calls for keyed BltFast");
+    CHECK(px(a, 0, 0, 1) == 0x11 && px(a, 24, 12, 1) == 0x33, "BltFast source key");
+    DDBLTFX override = { 0 };
+    override.dwSize = sizeof override;
+    override.ddckSrcColorkey.dwColorSpaceLowValue = override.ddckSrcColorkey.dwColorSpaceHighValue = 0x11;
+    fill(a, NULL, 0x44);
+    before = ddcalls();
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYSRCOVERRIDE, &override), DD_OK);
+    CHECK(ddcalls() == before + rect_heap, "HAL calls for overridden key");
+    CHECK(px(a, 0, 0, 1) == 0x44 && px(a, 24, 12, 1) == 0x5A, "Blt override");
+    HR(IDirectDrawSurface_GetColorKey(b, DDCKEY_SRCBLT, &k), DD_OK);
+    CHECK(k.dwColorSpaceLowValue == 0x5A, "override changed surface key");
+    /* Neither driver supports destination keys or combinations. */
+    k.dwColorSpaceLowValue = k.dwColorSpaceHighValue = 0x44;
+    HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_DESTBLT, &k), DD_OK);
+    before = ddcalls();
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL), DD_OK);
+    CHECK(px(a, 0, 0, 1) == 0x11, "destination key");
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYDEST | DDBLT_KEYSRC, NULL), DD_OK);
+    CHECK(ddcalls() == before && px(a, 24, 12, 1) == 0x5A, "unsupported keys reached HAL");
 
     /* vertical blank and blit status */
     counts(c0);
