@@ -534,8 +534,80 @@ CanCreateSurface. Keep a distinct format for FourCC surfaces.
 Both packages now match SE in 130 mixed tests each. These include
 horizontal and vertical stretches, equal sizes, stored and override
 source keys, SRCCOPY, an empty DDFX and the invalid effect size.
-This does not establish general alpha blending or support for
-separate alpha surfaces.
+General alpha blending remains unadvertised in the HEL. Test the
+[surface formats](#alpha-surfaces-and-textures) independently.
+
+#### Alpha surfaces and textures
+
+Use Rage Pro PCI in 86Box, full BASE with eBMMode 01 and inbox ATIR3
+on separate installations. Start at 640×480×8 and switch to 16 bpp
+with GDI. Use DDSCL_NORMAL. Compare the same probe and ATI files on
+win98rw with W98RW_DDHAL=1 and on Windows 98 SE. Read the creation
+status and, on success, the descriptor, location, pitch, Lock, Blt
+and a second Lock for pixel readback.
+
+**Old alpha flags.** With BASE request a 33×16 DDSCAPS_ALPHA surface
+through IDirectDraw2 and IDirectDraw7. Use 1, 2, 4, 8 and 16 bits,
+the old depth field or an explicit format on DD2 and a format with
+or without a mask on DD7. Repeat in normal, hardware-only and
+emulation-only mode with default, system and video memory. Each
+interface gives 160 DDERR_INVALIDPARAMS and 20 DDERR_NODIRECTDRAWHW.
+Emulation only checks for explicit video memory first. Previously
+70 DD2 requests succeeded with the desktop RGB format.
+
+In a second test request 32×16 in normal mode. Use DDSCAPS_ALPHA
+alone, plain offscreen and texture, the latter two with and without
+DDSCAPS_ALPHA. Use the default format, DDSD_ALPHABITDEPTH alone,
+DDPF_ALPHA with and without DDSD_ALPHABITDEPTH, RGB555 and ARGB1555.
+All 132 requests per interface containing either old alpha flag give
+DDERR_INVALIDPARAMS. RGB with DDPF_ALPHAPIXELS remains valid. Together
+the two tests match SE in 720 cases, up from 104 on #378.
+
+**DDPF_ALPHA.** Set only the pixel format, omitting both old flags.
+For each package repeat the three memory choices and three creation
+modes at widths 32 and 33 with height 16. Test 1, 2, 4, 8, 16 and 32
+bits with a zero or full mask. Both drivers list zero alpha surface
+depths in GetCaps. Their CanCreateSurface replies distinguish them.
+
+| Request for local video memory | BASE | ATIR3 |
+| --- | --- | --- |
+| Plain DDPF_ALPHA | HANDLED, DD_OK | NOTHANDLED |
+| Texture DDPF_ALPHA | HANDLED, DDERR_UNSUPPORTED | HANDLED, DDERR_UNSUPPORTED |
+
+BASE accepts plain offscreen alpha in default and video memory.
+CreateSurface leaves allocation to DirectDraw. Use the mode's
+dwOffscreenAlign for packed rows. For 33 pixels at 4 bits, 17 bytes
+of samples take 24 bytes on the 8 bpp desktop and 32 on the 16 bpp
+desktop. The respective alignments are 8 and 16. ATIR3 and the HEL
+give DDERR_INVALIDPIXELFORMAT for plain alpha surfaces.
+
+Both packages accept alpha-only textures in system memory, including
+default placement after the driver declines. Preserve a zero mask.
+Round system rows up to eight bytes. Hardware only gives
+DDERR_NOTEXTUREHW for system memory. Requiring hardware placement
+of an alpha texture gives DDERR_UNSUPPORTED on these drivers.
+
+**Drawing.** Fill with 3Ah after writing 77777777h to the first DWORD.
+BASE handles the plain video fill and leaves the sentinel unchanged
+at 1, 2 and 4 bits. The system texture returns DDERR_UNSUPPORTED.
+For a separate copy check write 12345678h at the source. Check GetDC,
+Lock, Blt and BltFast. At 8, 16, 24 and 32 bits GetDC returns
+DDERR_INVALIDPIXELFORMAT. BASE copies the plain video pixels. Both
+copies on system alpha textures return DDERR_UNSUPPORTED and preserve
+the sentinel.
+
+At 1, 2 and 4 bits the 12 BASE plain video Blt cases return
+DDERR_EXCEPTION without changing the destination. Return the error
+directly. The SE run with BltFast stopped at the first 1-bit copy
+before readback. Keep DDERR_UNSUPPORTED on win98rw for packed
+BltFast and exclude this call from the paired results.
+
+**RGB texture placement.** Repeat with the desktop format, RGB555
+and ARGB1555 at widths 8, 16, 31, 32, 33, 64, 65 and 128. Single
+unmanaged textures default to the advertised texture heap. At width
+33 for RGB555, BASE returns pitch 66 and ATIR3 returns 80. A system
+row takes 72 bytes on both. Use the driver's returned pitch and
+release its allocation. These tests do not submit a hardware 3D scene.
 
 #### Alpha flags and software stretching
 

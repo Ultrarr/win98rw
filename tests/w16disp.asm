@@ -655,7 +655,7 @@ halinfo:
 %else
         dd      1, 0, 4                 ; max visible, current, FourCC count
         times 13 dd 0                   ; alignment fields and ROPs
-        dd      20000h                  ; DDSCAPS_ZBUFFER
+        dd      21000h                  ; DDSCAPS_ZBUFFER and DDSCAPS_TEXTURE
         times 45 dd 0
         dd      60
         dd      0, 0, fourcc, 0, 0

@@ -325,6 +325,108 @@ static void t_depth(IDirectDraw *dd, int video)
     IDirectDraw7_Release(dd7);
 }
 
+/* Only W16DISP accepts alpha-only offscreen surfaces. The HEL stores
+ * alpha textures in system memory on both fixtures. */
+static void t_alpha_surfaces(IDirectDraw *dd, int video, int emulation)
+{
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwWidth = 33;
+    d.dwHeight = 16;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.ddsCaps.dwCaps = DDSCAPS_ALPHA;
+    IDirectDrawSurface *s = NULL;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    d.dwFlags |= DDSD_ALPHABITDEPTH;
+    d.dwAlphaBitDepth = 8;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
+    d.dwFlags = (d.dwFlags & ~DDSD_ALPHABITDEPTH) | DDSD_PIXELFORMAT;
+    d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+    d.ddpfPixelFormat.dwFlags = DDPF_ALPHA;
+    d.ddpfPixelFormat.dwAlphaBitDepth = 8;
+    d.ddpfPixelFormat.dwRGBAlphaBitMask = 0xff;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), video ? DD_OK : DDERR_INVALIDPIXELFORMAT);
+    DDSCAPS caps;
+    if (video) {
+        HR(IDirectDrawSurface_GetCaps(s, &caps), DD_OK);
+        CHECK(caps.dwCaps == (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM),
+              "alpha offscreen placement");
+        fill(s, NULL, 0x34);
+        CHECK(px(s, 32, 15, 1) == 0x34, "driver alpha fill");
+        IDirectDrawSurface_Release(s);
+        d.ddpfPixelFormat.dwAlphaBitDepth = 2;
+        d.ddpfPixelFormat.dwRGBAlphaBitMask = 3;
+        IDirectDrawSurface *src = NULL;
+        HR(IDirectDraw_CreateSurface(dd, &d, &src, NULL), DD_OK);
+        HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+        HR(IDirectDrawSurface_Blt(s, NULL, src, NULL, DDBLT_WAIT, NULL), DDERR_EXCEPTION);
+        HR(IDirectDrawSurface_BltFast(s, 0, 0, src, NULL, DDBLTFAST_WAIT), DDERR_UNSUPPORTED);
+        IDirectDrawSurface_Release(src);
+        IDirectDrawSurface_Release(s);
+    }
+    d.ddsCaps.dwCaps |= DDSCAPS_SYSTEMMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    d.ddpfPixelFormat.dwAlphaBitDepth = 4;
+    d.ddpfPixelFormat.dwRGBAlphaBitMask = 15;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.ddsCaps.dwCaps = DDSCAPS_TEXTURE;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    LONG pitch;
+    lock(s, &pitch);
+    unlock(s);
+    CHECK(pitch == 24, "packed 4-bit alpha pitch %d", (int)pitch);
+    IDirectDrawSurface_Release(s);
+
+    IDirectDraw7 *dd7 = NULL;
+    IDirectDrawSurface7 *t = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw7, (void **)&dd7), DD_OK);
+    DDSURFACEDESC2 a = { 0 }, r = { 0 };
+    a.dwSize = r.dwSize = sizeof a;
+    a.dwWidth = d.dwWidth;
+    a.dwHeight = d.dwHeight;
+    a.dwFlags = d.dwFlags;
+    a.ddpfPixelFormat = d.ddpfPixelFormat;
+    a.ddpfPixelFormat.dwAlphaBitDepth = 8;
+    a.ddpfPixelFormat.dwRGBAlphaBitMask = 0;
+    a.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_ALPHA;
+    HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), DDERR_INVALIDPARAMS);
+    a.ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), emulation ? DDERR_NODIRECTDRAWHW : DDERR_INVALIDPARAMS);
+    a.ddsCaps.dwCaps &= ~DDSCAPS_ALPHA;
+    HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), emulation ? DDERR_NODIRECTDRAWHW : DDERR_UNSUPPORTED);
+    a.ddsCaps.dwCaps = DDSCAPS_TEXTURE;
+    HR(IDirectDraw7_CreateSurface(dd7, &a, &t, NULL), DD_OK);
+    HR(IDirectDrawSurface7_Lock(t, NULL, &r, DDLOCK_WAIT, NULL), DD_OK);
+    CHECK(r.ddsCaps.dwCaps == (DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY) && r.lPitch == 40 &&
+          r.ddpfPixelFormat.dwFlags == DDPF_ALPHA && !r.ddpfPixelFormat.dwRGBAlphaBitMask,
+          "alpha texture storage");
+    *(DWORD *)r.lpSurface = 0x12345678;
+    HR(IDirectDrawSurface7_Unlock(t, NULL), DD_OK);
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    HR(IDirectDrawSurface7_Blt(t, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DDERR_UNSUPPORTED);
+    HDC dc = NULL;
+    HR(IDirectDrawSurface7_GetDC(t, &dc), DDERR_INVALIDPIXELFORMAT);
+    IDirectDrawSurface7 *src = NULL;
+    HR(IDirectDraw7_CreateSurface(dd7, &a, &src, NULL), DD_OK);
+    HR(IDirectDrawSurface7_Blt(t, NULL, src, NULL, DDBLT_WAIT, NULL), DDERR_UNSUPPORTED);
+    HR(IDirectDrawSurface7_BltFast(t, 0, 0, src, NULL, DDBLTFAST_WAIT), DDERR_UNSUPPORTED);
+    IDirectDrawSurface7_Release(src);
+    HR(IDirectDrawSurface7_Lock(t, NULL, &r, DDLOCK_WAIT | DDLOCK_READONLY, NULL), DD_OK);
+    CHECK(*(DWORD *)r.lpSurface == 0x12345678, "failed fill changed alpha texture");
+    HR(IDirectDrawSurface7_Unlock(t, NULL), DD_OK);
+    IDirectDrawSurface7_Release(t);
+    IDirectDraw7_Release(dd7);
+
+    d.dwFlags &= ~DDSD_PIXELFORMAT;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetCaps(s, &caps), DD_OK);
+    CHECK(!!(caps.dwCaps & DDSCAPS_VIDEOMEMORY) == video, "default RGB texture placement");
+    IDirectDrawSurface_Release(s);
+}
+
 /* The initialized objects on the primary device share a selection.
  * A second object keeps the first selection alive after Release. */
 static void t_emulation(void)
@@ -346,6 +448,7 @@ static void t_emulation(void)
     check_hel_stretch(&sw);
     CHECK(sw.dwZBufferBitDepths == DDBD_16, "emulated depth mask");
     t_depth(b, 0);
+    t_alpha_surfaces(b, 0, 1);
     DDSCAPS q = { DDSCAPS_VIDEOMEMORY };
     DWORD total = 12, avail = 34;
     HR(IDirectDraw2_GetAvailableVidMem(dd, &q, &total, &avail), DDERR_NODIRECTDRAWHW);
@@ -2201,6 +2304,8 @@ static void t_hardware_only(void)
     d.dwZBufferBitDepth = 32;
     HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_UNSUPPORTED);
     d.dwFlags &= ~DDSD_ZBUFFERBITDEPTH;
+    d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
+    HR(IDirectDraw_CreateSurface(a, &d, &s, NULL), DDERR_NOTEXTUREHW);
     d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
     HR(DirectDrawCreate(NULL, &b, NULL), DD_OK);
     IDirectDraw_Release(b);
@@ -2694,6 +2799,7 @@ static void t_hal(IDirectDraw *dd)
     t_depth(dd, !rect_heap);
     counts(c);
     CHECK(c[0] == c0[0] + !rect_heap, "depth fills by the driver");
+    t_alpha_surfaces(dd, !rect_heap, 0);
     HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
     CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
     if (rect_heap) {

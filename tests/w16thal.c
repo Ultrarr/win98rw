@@ -26,8 +26,14 @@ static FLATPTR first;
  * W16DISP's linear heap. The other tests use runtime allocation. */
 static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
 {
+    const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
+    if ((s->dwFlags & DDSD_PIXELFORMAT) && s->ddpfPixelFormat.dwFlags == DDPF_ALPHA) {
+        if (s->ddpfPixelFormat.dwAlphaBitDepth != 8 && s->ddpfPixelFormat.dwAlphaBitDepth != 2)
+            return NOTHANDLED;
+        d->ddRVal = s->ddsCaps.dwCaps & DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DD_OK;
+        return HANDLED;
+    }
     if (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) {
-        const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
         d->ddRVal = (s->dwFlags & DDSD_ZBUFFERBITDEPTH) && !(s->dwFlags & DDSD_PIXELFORMAT) &&
                     s->dwZBufferBitDepth == 16 ? DD_OK : DDERR_UNSUPPORTED;
         return HANDLED;
@@ -119,6 +125,8 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
     LPDDRAWI_DDRAWSURFACE_LCL dl = d->lpDDDestSurface, sl = d->lpDDSrcSurface;
     if (!dl)
         return HANDLED;                 /* W16TEST's call with empty data */
+    if (dl->lpGbl->ddpfSurface.dwRGBBitCount < 8)
+        return NOTHANDLED;
     RECTL r = d->rDest;
     LONG w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0)

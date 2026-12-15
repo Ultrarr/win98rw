@@ -548,6 +548,9 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
 {
     struct bsurf ds = bs_of(d);
+    /* The HEL permits Lock on alpha textures, but cannot draw on them. */
+    if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
+        return DDERR_UNSUPPORTED;
     DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
     /* SE rejects the arithmetic filter even on a 1:1 copy. A caller
      * can retry without the effect to request nearest sampling. */

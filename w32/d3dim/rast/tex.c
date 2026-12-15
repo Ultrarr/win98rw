@@ -100,8 +100,11 @@ static int convert(LPDDRAWI_DDRAWSURFACE_LCL l, LPDDRAWI_DDRAWSURFACE_LCL top, i
         return 0;
     DWORD rm = f->dwRBitMask, gm = f->dwGBitMask, bm = f->dwBBitMask;
     DWORD am = (f->dwFlags & (DDPF_ALPHAPIXELS | DDPF_ALPHA)) ? f->dwRGBAlphaBitMask : 0;
-    if (f->dwFlags & DDPF_ALPHA)
-        am = am ? am : (1u << f->dwRGBBitCount) - 1, rm = gm = bm = 0;
+    if (f->dwFlags & DDPF_ALPHA) {
+        if (!am)
+            am = f->dwAlphaBitDepth >= 32 ? 0xffffffff : (1u << f->dwAlphaBitDepth) - 1;
+        rm = gm = bm = 0;
+    }
     int lum = (f->dwFlags & DDPF_LUMINANCE) != 0;
     int rs = mask_shift(rm), gs = mask_shift(gm), bs = mask_shift(bm), as = mask_shift(am);
     int rb = mask_bits(rm), gb = mask_bits(gm), bb = mask_bits(bm), ab = mask_bits(am);
