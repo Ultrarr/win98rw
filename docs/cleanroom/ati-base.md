@@ -381,14 +381,102 @@ On win98rw the paired tests now agree on all 16 creation results,
 28 video memory queries, 84 offscreen and 9 primary requests per
 entry point. Compare these separately from the following differences.
 
-- The active HEL reports dwCaps F4408240h and surface caps 1002CB7Ch
-  on win98rw, F4C08241h and 00421350h on SE.
+- The active HEL has different [software caps](#active-hel-caps).
 - GetFourCCCodes returns zero codes on both with E. With the HAL,
-  BASE on SE lists IYUV, IF09, YVU9, YV12, YUY2 and UYVY. win98rw
-  returns zero. Test surface creation and use before exposing formats.
+  [packed YUV overlays](#packed-yuv-overlays) account for two of
+  the six codes in the SE list. At 26af4cc win98rw returned zero.
 - GetModuleHandleA for ATID32AE.DLL was zero in the SE test process.
   On win98rw the first E open leaves the DLL unloaded. Once loaded by
   a hardware session, it stays mapped even during later HEL sessions.
+
+### Active HEL caps
+
+In the normal BASE session at 640×480×8, compare the second result
+of IDirectDraw2::GetCaps. Both systems reported zero video memory
+and zero FourCCs on that side, with dwPalCaps 347h. The following
+differences need operation tests before changing what DDRAW advertises.
+
+| Field | Windows 98 SE | win98rw |
+| --- | ---: | ---: |
+| dwCaps | F4C08241h | F4408240h |
+| dwCaps2 | 00000001h | 00081800h |
+| dwCKeyCaps | 00000200h | 00000603h |
+| dwFXCaps | 0003FCE3h | 000154C0h |
+| dwZBufferBitDepths | 00000400h | 00000500h |
+| ddsCaps.dwCaps | 00421350h | 1002CB7Ch |
+
+### Packed YUV overlays
+
+86Box build 11669, Rage Pro PCI, 4 MiB, 640×480×8. Open DirectDraw
+normally, query IDirectDraw2 and set DDSCL_NORMAL. Query GetCaps and
+call GetFourCCCodes with a null array, one slot and 32 slots. On SE,
+BASE lists IYUV, IF09, YVU9, YV12, YUY2 and UYVY, in that order.
+The inbox ATIR3 lists IF09, YVU9, YV12, YUY2, UYVY and VBID. With one
+slot SE returns one and copies the first code. On win98rw BASE now
+lists YUY2 and UYVY. The same count appears in the hardware caps.
+
+Ask for each of those seven codes and ZZZZ, 64×32, DDPF_FOURCC,
+with dwYUVBitCount 12 for IYUV and YV12, 9 for IF09 and YVU9, 16
+otherwise. Try OFFSCREENPLAIN and OVERLAY, each with no location,
+VIDEOMEMORY and SYSTEMMEMORY. Repeat the seven video overlays at
+68×32. For each success, compare GetSurfaceDesc with Lock, write
+29h through 30h in the first eight bytes if the pitch permits, then
+unlock and lock again for readback. Measure free bytes before,
+during and after each request with GetAvailableVidMem.
+
+All 14 packed YUY2 and UYVY results agree between BASE on SE and
+win98rw. Each successful Lock preserved all eight bytes, reported
+16 bits and returned the same pitch as the descriptor. Release
+restored the free count.
+
+| Request for either packed code | Result | Pitch | Bytes used |
+| --- | --- | ---: | ---: |
+| 64×32 offscreen, implicit or video | 10004040h surface caps | 128 | 4160 |
+| 64×32 overlay, implicit or video | 10004080h surface caps | 128 | 4160 |
+| 68×32 video overlay | 10004080h surface caps | 144 | 4672 |
+| 64×32 system offscreen | DDERR_INVALIDPIXELFORMAT | | |
+| 64×32 system overlay | DDERR_NOOVERLAYHW | | |
+
+There are two important exceptions when interpreting a successful
+offscreen request. With dwYUVBitCount **zero**, BASE on SE returned
+pitch 64 for 64 packed pixels. ATIR3 on SE returned pitch **one**
+even with 16 specified, and the reported free count remained 32
+bytes lower after release. win98rw supplies 16 bits for these codes
+and requires the allocation to cover two bytes per pixel on every row.
+
+For scanout, repeat on both 8 and 16 bpp desktops. Use a 128×64
+video overlay on a primary, with eight vertical bars of 16 pixels.
+Use these Y, U, V triples in order, storing each pair as Y U Y V or
+U Y V Y according to the code.
+
+    235 128 128     210  16 146     170 166  16     145  54  34
+    106 202 222      81  90 240      41 240 110      16 128 128
+
+Show the entire source in (32,48)–(416,240), then call
+SetOverlayPosition(208,240). Compare the 384×192 rectangles in
+86Box screenshots. Reading the primary alone misses the scaler.
+All eight pairs of images (two formats × two depths × two positions)
+matched outside the SE cursor at x=314…326, y=230…251. The bar
+centres at both positions were EBEBEB, EBEC0B, 0CEDED, 0DEE0E,
+ED0EEC, EE0E0D, 0F10EF and 101010 in RGB.
+
+The surface gained DDSCAPS_VISIBLE (1000C080h). The driver caps
+still reported maximum one, current zero. Hiding with a null
+destination on SE returned 80070057h and left the position intact.
+With the primary and null rectangles, DDOVER_HIDE succeeded, cleared
+VISIBLE and GetOverlayPosition wrote (0,0) with 88760241h.
+
+The remaining BASE codes need separate investigation. IYUV failed
+even as an explicit video overlay (8876017Ch). IF09, YVU9 and YV12
+passed overlay allocation and Lock on SE, with pitch 64 and a 4160
+byte charge at 64×32. At width 68 the pitches were 96, 96 and 80
+and the charges were 4672, 4672 and 5184 bytes. At 128×64, writing
+the same bars as Y followed by V and U, subsampled 4×4 for the
+9-bit formats and 2×2 for YV12, produced a distorted image for
+YV12 and solid magenta for the other two on SE. Show, move and
+hide all returned success. This test does not distinguish a layout
+issue from a limitation of the emulated scaler. Leave these codes
+out of the supported list until the output is verified.
 
 ### Blits with and without software fallback
 

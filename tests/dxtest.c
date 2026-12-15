@@ -1525,6 +1525,72 @@ static DWORD hal_free(IDirectDraw *dd)
     return hw.dwVidMemFree;
 }
 
+/* W16DISP supplies a duplicate, an unknown format and two packed ones. */
+static void t_hal_overlay(IDirectDraw *dd)
+{
+    const DWORD uyvy = MAKEFOURCC('U', 'Y', 'V', 'Y'), yuy2 = MAKEFOURCC('Y', 'U', 'Y', '2');
+    DWORD codes[2] = { 0, 0 }, n = 0;
+    HR(IDirectDraw_GetFourCCCodes(dd, &n, NULL), DD_OK);
+    CHECK(n == 2, "FourCC count %u", (unsigned)n);
+    n = 1;
+    HR(IDirectDraw_GetFourCCCodes(dd, &n, codes), DD_OK);
+    CHECK(n == 1 && codes[0] == uyvy && !codes[1], "short FourCC list");
+    n = 2;
+    HR(IDirectDraw_GetFourCCCodes(dd, &n, codes), DD_OK);
+    CHECK(n == 2 && codes[0] == uyvy && codes[1] == yuy2, "FourCC order");
+
+    IDirectDrawSurface *p = mk_primary(dd, 0), *s = NULL;
+    DWORD free0 = hal_free(dd);
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    d.dwWidth = 64;
+    d.dwHeight = 32;
+    d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+    d.ddpfPixelFormat.dwFlags = DDPF_FOURCC;
+    d.ddpfPixelFormat.dwFourCC = uyvy;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    LONG pitch;
+    lock(s, &pitch);
+    unlock(s);
+    CHECK(pitch == 128 && hal_free(dd) == free0 - 4160, "packed offscreen allocation");
+    IDirectDrawSurface_Release(s);
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
+    d.ddpfPixelFormat.dwFourCC = yuy2;
+    d.dwWidth = 68;                      /* driver pitch too short */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    CHECK(!s && hal_free(dd) == free0, "short YUV allocation leaked");
+    d.dwWidth = 64;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    RECT dst = { 32, 48, 224, 144 };
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, DDOVER_SHOW, NULL), DD_OK);
+    DDCAPS hw = { 0 }, emu = { 0 };
+    hw.dwSize = emu.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    CHECK(hw.dwNumFourCCCodes == 2 && !emu.dwNumFourCCCodes &&
+          hw.dwMaxVisibleOverlays == 1 && !hw.dwCurrVisibleOverlays, "overlay caps");
+    DDSCAPS caps;
+    HR(IDirectDrawSurface_GetCaps(s, &caps), DD_OK);
+    CHECK(caps.dwCaps & DDSCAPS_VISIBLE, "overlay is visible");
+    HR(IDirectDrawSurface_SetOverlayPosition(s, 208, 240), DD_OK);
+    HR(IDirectDrawSurface_SetOverlayPosition(s, 1, 1), DDERR_INVALIDPOSITION);
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, NULL, NULL, DDOVER_HIDE, NULL), DDERR_INVALIDPARAMS);
+    LONG x, y;
+    HR(IDirectDrawSurface_GetOverlayPosition(s, &x, &y), DD_OK);
+    CHECK(x == 208 && y == 240, "failed move changed position");
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetOverlayPosition(s, &x, &y), DDERR_OVERLAYNOTVISIBLE);
+    HR(IDirectDrawSurface_GetCaps(s, &caps), DD_OK);
+    CHECK(!x && !y && !(caps.dwCaps & DDSCAPS_VISIBLE), "hidden overlay state");
+    IDirectDrawSurface_Release(s);
+    IDirectDrawSurface_Release(p);
+    CHECK(hal_free(dd) == free0, "overlay allocation leaked");
+    note("driver FourCC overlays: PASS");
+}
+
 /* W16THAL returns an address inside a larger block. Check rollback
  * and runtime placement while a second request could alias that block. */
 static void t_hal_alloc(IDirectDraw *dd, HMODULE th)
@@ -2028,8 +2094,10 @@ static void t_hal(IDirectDraw *dd)
     if (rect_heap) {
         t_hal_return(dd, ddcalls);
         note("rectangular heap: PASS");
-    } else
+    } else {
         t_hal_alloc(dd, th);
+        t_hal_overlay(dd);
+    }
 }
 
 #endif

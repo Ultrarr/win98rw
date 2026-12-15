@@ -1685,7 +1685,11 @@ included the 623,360 bytes before the heap in the total. The current
 driver result excludes them. HALTEST /T with W16DISP and W16RECT
 also checks that the total stays constant while two surfaces occupy
 video memory, compares GetAvailableVidMem and checks free space on
-release. Run those tests at 8 bpp in QEMU.
+release. Run those tests at 8 bpp in QEMU. W16DISP also exercises
+the display HAL's FourCC list and overlay callbacks. Look for
+`driver FourCC overlays: PASS`. To compare displayed pixels, use the
+[colour bars on Rage Pro PCI](cleanroom/ati-base.md#packed-yuv-overlays)
+with 86Box screenshots on both systems.
 The available byte counts come from GetCaps. No driver call count
 is inferred on Windows 98 SE, which lacks W98RW_DDHalCalls.
 

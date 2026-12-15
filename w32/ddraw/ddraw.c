@@ -643,10 +643,14 @@ static HRESULT WINAPI dd_GetFourCCCodes(void *This, DWORD *n, DWORD *codes)
     CHECK_INIT(dd_from(This, NULL));
     if (!n)
         return DDERR_INVALIDPARAMS;
-    if (codes)
-        for (DWORD i = 0; i < *n && i < ddrv->nfourcc; i++)
-            codes[i] = ddrv->fourcc[i];
-    *n = ddrv->nfourcc;
+    DWORD count = ddrv->nfourcc;
+    if (codes) {
+        if (*n < count)
+            count = *n;
+        if (count)
+            memcpy(codes, ddrv->fourcc, count * sizeof *codes);
+    }
+    *n = count;
     return DD_OK;
 }
 
