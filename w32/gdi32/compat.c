@@ -290,8 +290,8 @@ EXPORT BOOL WINAPI GetDeviceGammaRamp(HDC dc, LPVOID r)
     WORD *o = r;
     if (!d || d->s != &screen || !o)
         return FALSE;
-    if (drv_on)
-        return drv_gamma(FALSE, r);
+    if (disp_hosted())
+        return W98RW_DispGamma(FALSE, r);
     for (int c = 0; c < 3; c++)
         for (int i = 0; i < 256; i++)
             o[c * 256 + i] = gamma_set ? gamma[c][i] : (WORD)(i * 0x101);
@@ -304,8 +304,8 @@ EXPORT BOOL WINAPI SetDeviceGammaRamp(HDC dc, LPVOID r)
     const WORD *s = r;
     if (!d || d->s != &screen || !s)
         return FALSE;
-    if (drv_on)
-        return drv_gamma(TRUE, r);
+    if (disp_hosted())
+        return W98RW_DispGamma(TRUE, r);
     for (int c = 0; c < 3; c++)
         for (int i = 0; i < 256; i++)
             gamma[c][i] = s[c * 256 + i];

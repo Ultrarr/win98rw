@@ -386,6 +386,12 @@ static const struct w98rw_mode *follow_desk;
  * Keep driver drawing off until the original mode has been restored. */
 static struct surf native_desk;
 
+/* The hosted desktop may be parked while DirectDraw uses VBE. */
+int disp_hosted(void)
+{
+    return drv_on || native_desk.bits;
+}
+
 static int resume_driver(void)
 {
     screen = native_desk;

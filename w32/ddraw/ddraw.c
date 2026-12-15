@@ -124,15 +124,19 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (m == WM_ACTIVATEAPP && dd) {
         EnterCriticalSection(&dd_cs);
         int minimize = 0;
-        if (!wp && excl_owner == dd && dd->set_mode && disp_owned && !dd->away) {
+        if (!wp && excl_owner == dd && !dd->away) {
             TRACE("deactivated: the desktop comes back\n");
-            dd->away_mode = dd_gbl.dwModeIndex;
-            dd_restore_mode(dd);
+            dd->away_mode = dd->set_mode && disp_owned ? dd_gbl.dwModeIndex : HEL_MODE_DESKTOP;
             dd->away = 1;
-            minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);
+            surf_lose_primary(dd);
+            if (dd->away_mode != HEL_MODE_DESKTOP) {
+                dd_restore_mode(dd);
+                minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);
+            } else
+                gamma_suspend(dd);
         } else if (wp && dd->away) {
             dd->away = 0;
-            if (excl_owner == dd) {
+            if (excl_owner == dd && dd->away_mode != HEL_MODE_DESKTOP) {
                 TRACE("activated again: mode %u\n", (unsigned)dd->away_mode);
                 DDHAL_SETMODEDATA sm = { &dd_gbl, dd->away_mode, DD_OK, NULL, TRUE, FALSE };
                 ddrv->cb.SetMode(&sm);
@@ -145,6 +149,7 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                     }
                 }
             }
+            gamma_resume(dd);
         }
         LeaveCriticalSection(&dd_cs);
         LRESULT r = CallWindowProcA(old, h, m, wp, lp);
@@ -156,8 +161,11 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     if (m == WM_NCDESTROY) {            /* the window goes: so does the hook */
         k->h = NULL;
-        if (dd)
+        if (dd) {
+            DD_LOCK();
+            gamma_suspend(dd);
             dd->hwnd = NULL;
+        }
     }
     return CallWindowProcA(old, h, m, wp, lp);
 }
@@ -404,6 +412,7 @@ static HRESULT WINAPI dd_GetDisplayMode(void *This, void *out)
 
 void dd_restore_mode(struct ddraw *dd)
 {
+    gamma_suspend(dd);
     if (!dd->set_mode) {
         if (!excl_owner || excl_owner == dd)
             hel_desktop_palette();
@@ -441,7 +450,9 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
             /* the desktop's mode already: nothing to change */
         } else {
             DDHAL_SETMODEDATA m = { &dd_gbl, (DWORD)i, DD_OK, NULL, (dd->coop & DDSCL_EXCLUSIVE) != 0, FALSE };
+            gamma_suspend(dd);
             ddrv->cb.SetMode(&m);
+            gamma_resume(dd);
             if (FAILED(m.ddRVal))
                 return m.ddRVal;
             dd->set_mode = 1;
@@ -476,6 +487,7 @@ static HRESULT WINAPI dd_RestoreDisplayMode(void *This)
     if (excl_owner && excl_owner != dd)
         return DDERR_NOEXCLUSIVEMODE;
     dd_restore_mode(dd);
+    gamma_resume(dd);
     return DD_OK;
 }
 
@@ -504,9 +516,12 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
             return DDERR_INVALIDPARAMS;
         if (excl_owner && excl_owner != dd)
             return DDERR_EXCLUSIVEMODEALREADYSET;
+        if (excl_owner != dd)
+            surf_lose_primary(dd);
         excl_owner = dd;
         dd->hwnd = hwnd;
         dd_hook(dd, hwnd);
+        gamma_resume(dd);
     } else if (flags & DDSCL_NORMAL) {
         if (excl_owner == dd) {
             excl_owner = NULL;
@@ -575,6 +590,11 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
     if (drv) {                          /* the driver: a chip's, or the HEL when there is none */
         DWORD n = drv->dwSize;
         fill_caps(&c, &ddrv->caps);
+        if (driver_desktop) {
+            c.dwCaps2 &= ~DDCAPS2_PRIMARYGAMMA;
+            if (dd_screen_gamma(FALSE, NULL))
+                c.dwCaps2 |= DDCAPS2_PRIMARYGAMMA;
+        }
         if (soft_hal()) {
             c.dwCaps |= DDCAPS_3D;
             c.ddsCaps.dwCaps |= DDSCAPS_3DDEVICE | DDSCAPS_TEXTURE | DDSCAPS_ZBUFFER | DDSCAPS_MIPMAP;

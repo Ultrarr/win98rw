@@ -27,6 +27,7 @@ void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s;
 #include "../w32/lib/w98disp.h"
 #define PROG "HALTEST"
 static int video_only;          /* /V: check offscreen video memory on either OS */
+static int gamma_only;          /* /G: compare the primary with the screen DC */
 #else
 #define PROG "DXTEST"
 #endif
@@ -1532,6 +1533,93 @@ static void t_no_gamma(IDirectDrawSurface *s)
     IDirectDrawGammaControl_Release(gc);
 }
 
+/* W16HIGH and the tested Rage Pro drivers retain the high byte of each
+ * channel. DirectDraw still returns all 16 bits of the game's request. */
+static void check_ramp(IDirectDrawGammaControl *gc, const DDGAMMARAMP *want, WORD mask)
+{
+    static DDGAMMARAMP got;
+    if (gc)
+        HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &got), DD_OK);
+    else {
+        HDC dc = GetDC(NULL);
+        CHECK(GetDeviceGammaRamp(dc, &got), "read screen gamma");
+        ReleaseDC(NULL, dc);
+    }
+    for (int i = 0; i < 256; i++)
+        if (got.red[i] != (want->red[i] & mask) || got.green[i] != (want->green[i] & mask) ||
+            got.blue[i] != (want->blue[i] & mask))
+            fail_at(++check_no, __LINE__, "%s gamma at %d: %x %x %x", gc ? "primary" : "screen",
+                    i, got.red[i], got.green[i], got.blue[i]);
+    check_no++;
+}
+
+static void t_gamma(IDirectDraw *dd)
+{
+    static DDGAMMARAMP desk, game, other, r;
+    DDCAPS hw = { 0 }, emu = { 0 };
+    hw.dwSize = emu.dwSize = sizeof hw;
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    CHECK(hw.dwCaps2 & DDCAPS2_PRIMARYGAMMA, "no primary gamma");
+    CHECK(!(emu.dwCaps2 & DDCAPS2_PRIMARYGAMMA), "HEL reports primary gamma");
+    HDC dc = GetDC(NULL);
+    CHECK(GetDeviceGammaRamp(dc, &desk), "read desktop gamma");
+    ReleaseDC(NULL, dc);
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    IDirectDrawGammaControl *gc = NULL;
+    HR(IDirectDrawSurface_QueryInterface(p, &IID_IDirectDrawGammaControl, (void **)&gc), DD_OK);
+    check_ramp(gc, &desk, 0xffff);
+    for (int i = 0; i < 256; i++) {
+        game.red[i] = (WORD)(i * 0xe3);
+        game.green[i] = (WORD)(i * 0xf1);
+        game.blue[i] = (WORD)(i * 0x101);
+    }
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &game), DD_OK);
+    check_ramp(gc, &game, 0xffff);
+    check_ramp(NULL, &desk, 0xffff);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_FULLSCREEN | DDSCL_EXCLUSIVE), DD_OK);
+    HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
+    HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &r), DDERR_SURFACELOST);
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &desk), DDERR_SURFACELOST);
+    check_ramp(NULL, &game, 0xff00);
+    HR(IDirectDrawSurface_Restore(p), DD_OK);
+    check_ramp(gc, &game, 0xffff);
+    for (int i = 0; i < 256; i++)
+        game.red[i] = game.green[i];
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &game), DD_OK);
+    check_ramp(NULL, &game, 0xff00);
+    SendMessageA(win, WM_ACTIVATEAPP, FALSE, 0);
+    check_ramp(NULL, &desk, 0xffff);
+    /* The desktop can change its colours while the game is away. */
+    other = game;
+    for (int i = 0; i < 256; i++)
+        other.blue[i] = (WORD)(i * 0xd1);
+    dc = GetDC(NULL);
+    CHECK(SetDeviceGammaRamp(dc, &other), "change desktop gamma");
+    ReleaseDC(NULL, dc);
+    SendMessageA(win, WM_ACTIVATEAPP, TRUE, 0);
+    check_ramp(NULL, &game, 0xff00);
+    HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
+    HR(IDirectDrawSurface_Restore(p), DD_OK);
+    check_ramp(gc, &game, 0xffff);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    check_ramp(gc, &game, 0xffff);
+    check_ramp(NULL, &other, 0xff00);
+    dc = GetDC(NULL);
+    CHECK(SetDeviceGammaRamp(dc, &desk), "restore desktop gamma");
+    ReleaseDC(NULL, dc);
+    check_ramp(NULL, &desk, 0xffff);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_FULLSCREEN | DDSCL_EXCLUSIVE), DD_OK);
+    HR(IDirectDrawSurface_Restore(p), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_FULLSCREEN | DDSCL_EXCLUSIVE), DD_OK);
+    HR(IDirectDrawSurface_IsLost(p), DD_OK);
+    IDirectDrawGammaControl_Release(gc);
+    check_ramp(NULL, &game, 0xff00);
+    IDirectDrawSurface_Release(p);
+    check_ramp(NULL, &desk, 0xffff);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -1539,6 +1627,10 @@ static void t_hal(IDirectDraw *dd)
     halcounts_fn counts = th ? (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Counts") : NULL;
     int on = ddcalls && ddcalls() != (DWORD)-1;
     hal_seen = ddcalls ? on : -1;
+    if (gamma_only) {
+        t_gamma(dd);
+        return;
+    }
     if (video_only) {
         /* The stock Windows 98 runtime has no win98rw counter. Compare
          * the public caps and pixel readback at the current depth. */
@@ -1789,6 +1881,8 @@ void __stdcall start(void)
 #ifdef DXTEST_HAL
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'v' && (!p[2] || p[2] == ' '))
             video_only = 1;
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'g' && (!p[2] || p[2] == ' '))
+            gamma_only = 1;
 #endif
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
@@ -1818,7 +1912,7 @@ void __stdcall start(void)
         DestroyWindow(win);
         const char *what = hal_seen < 0 ? "DirectDraw" :
                            hal_seen ? "HAL of the display driver" : "no HAL of the display driver";
-        note("%s, %d checks: PASS", video_only ? "offscreen video memory" : what, check_no);
+        note("%s, %d checks: PASS", gamma_only ? "primary gamma" : video_only ? "offscreen video memory" : what, check_no);
         finish(0);
     }
 #endif

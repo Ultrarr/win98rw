@@ -262,13 +262,14 @@ at that depth so the native HAL remained active. Verify the screen
 depth with GetDeviceCaps and read each surface's lPitch through
 GetSurfaceDesc. The primary is outside the heap in all four runs.
 
-| Driver | dwCaps on both | Total and initial free on both | dwCaps2 win98rw | dwCaps2 SE |
+| Driver | dwCaps on both | Total and initial free on both | dwCaps2 win98rw before gamma support | dwCaps2 SE |
 | --- | --- | --- | --- | --- |
 | BASE | 944AFFC1h | 3,555,328 | 0048B87Ch | 004AB87Ch |
 | ATIR3 | 14C07FC1h | 3,556,608 | 0008102Ch | 000A102Dh |
 
 SE also reported DDCAPS2_PRIMARYGAMMA for both and DDCAPS2_CERTIFIED
-for ATIR3. This test did not exercise gamma correction. In both pairs
+for ATIR3. See the [gamma probe](#gamma-on-primary-and-offscreen-surfaces)
+for the current flags. In both pairs
 the sampled colour key, effect, palette, Z depth, surface and ROP
 fields agreed. The two drivers gave the same pitches and allocation
 costs within each OS.
@@ -366,11 +367,53 @@ and both methods succeeded on the 8 bpp primary without the flag.
 With the [surface checks](../directx/ddraw.md#gamma-control) in
 place, the same probe and driver files matched by SHA-256 in each
 pair. All 32 GetGammaRamp and SetGammaRamp results matched SE across
-both drivers, depths, cooperative levels and surface types. At 16 bpp
-win98rw still keeps a per-surface ramp starting at i × 257. GDI
-has its own saved ramp and returned 8080h at index 128 throughout
-the trial. Check the display driver's GDI path before adding
-DDCAPS2_PRIMARYGAMMA to the public device caps.
+both drivers, depths, cooperative levels and surface types. After
+connecting the primary to [DDIGammaRamp](win16-display.md#gdi-gamma-ramps)
+the initial samples and the screen DC during the trial matched too.
+
+| Driver | Depth | Device dwCaps2 on SE | Device dwCaps2 on win98rw |
+| --- | --- | --- | --- |
+| BASE | 8 | 0048B87Ch | 0048B87Ch |
+| BASE | 16 | 004AB87Ch | 004AB87Ch |
+| ATIR3 | 8 | 0008102Dh | 0008102Ch |
+| ATIR3 | 16 | 000A102Dh | 000A102Ch |
+
+DDCAPS2_PRIMARYGAMMA is 00020000h. The remaining device difference
+on ATIR3 is DDCAPS2_CERTIFIED. The HEL dwCaps2 field was 00000001h
+on SE and 00081800h on win98rw in all four pairs.
+
+### Gamma and the lifetime of the primary
+
+On the same PCI profile start at 640×480×16. Save the screen ramp,
+run each case on a new DirectDraw object and verify all 768 words
+after resetting the screen DC between cases. The second trial curve
+uses the formula above with divisor 2048. Its red entry 128 reads
+7979h through DirectDraw and 7900h through GDI. Both packages gave
+the same results on SE.
+
+| Action | DirectDraw on SE | Screen DC red entry 128 on SE |
+| --- | --- | --- |
+| Set the first curve in normal mode | 7171h | 8000h |
+| Enter exclusive mode with that primary | Lost | 7100h |
+| Restore the primary | 7171h | 7100h |
+| Set the second curve and leave exclusive mode | 7979h | 8000h |
+| Start exclusive, set the second curve, release just the gamma interface | Primary valid | 7900h |
+| Release that primary | No primary | 8000h |
+| Minimize the exclusive window with the second curve active | Lost | 8000h |
+| Restore the window and set it foreground | Still lost | 7900h |
+| Restore the primary | 7979h | 7900h |
+| Switch from 16 to 8 bpp with the second curve active | Lost, gamma returns E_INVALIDARG | Read fails |
+| Switch back to 16 bpp | Still lost | 7900h |
+| Restore and release the primary after the two switches | No primary | 7900h |
+
+At 16 bpp GetGammaRamp on a lost primary returned DDERR_SURFACELOST
+(887601C2h). The two win98rw runs each matched 68 of 71 log lines,
+excluding initial desktop setup. All three differences occurred after
+the explicit 16 → 8 → 16 round trip. SE retained 7900h at primary
+release, after returning to normal and after releasing DirectDraw.
+win98rw restores the desktop curve at primary release and reads 8000h
+at all three points. Keep this case separate from Alt+Tab and the
+ordinary release test when checking other drivers.
 
 ### Escape controls
 

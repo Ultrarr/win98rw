@@ -257,10 +257,13 @@ int drv_can_resume(void) { return fn_reenable != 0; }
 
 /* DDIGammaRamp(PDEVICE, set, ramp). The function can be present at
  * both depths. Check dpCaps1 in the current GDIINFO for each call. */
-BOOL drv_gamma(BOOL set, void *ramp)
+EXPORT BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp)
 {
-    if (!drv_on || screen_away || !fn_gamma || !unmap_ls || !(gdiinfo[94] & 0x20)) /* C1_GAMMA_RAMP */
+    if (!drv_on || screen_away || (dd_owned && !dd_follow) ||
+        !fn_gamma || !unmap_ls || !(gdiinfo[94] & 0x20)) /* C1_GAMMA_RAMP */
         return FALSE;
+    if (!ramp)
+        return !set;
     u16 buf[3][256];
     if (set)
         memcpy(buf, ramp, sizeof buf);

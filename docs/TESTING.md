@@ -1145,6 +1145,16 @@ The main QEMU test runs `DISPCHK /T /G` with W16RECT and
 at both depths and change dpCaps1 on ReEnable. Expect four
 successful gamma checks at each depth across the two runs.
 
+Run `W32RUN HALTEST /T /G` with W16HIGH at its 16 bpp desktop
+depth to check [DirectDraw gamma](directx/ddraw.md#gamma-control).
+Use a disposable desktop. The test compares every component on the
+primary and the screen DC, enters exclusive mode with a live primary
+and sends WM_ACTIVATEAPP in both directions. It changes the desktop
+curve while the game is inactive and checks which curve returns
+when the game gives up exclusive access. Releasing the gamma interface
+and releasing the primary are separate checks. The QEMU test requires
+`HALTEST: primary gamma` to pass alongside both 8 bpp HAL runs.
+
 Add `/D` to open DirectDraw before testing the desktop. The probe
 holds the object until after the GDI changes and readback, then
 releases it before reporting PASS. It requests no exclusive access
