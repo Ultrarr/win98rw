@@ -1845,7 +1845,7 @@ static void test_splash(HINSTANCE inst)
 
 /* Win98 SE DIB words for a solid RGB(133,134,135) brush. Inspect
  * the storage directly so these tests do not depend on GetPixel. */
-static void test_brush16(HDC dc, WORD *bits, int rgb565)
+static void test_brush16(HDC dc, WORD *bits, int rgb565, BITMAPINFO *bi)
 {
     static const WORD tile[2][16] = {
         { 0x4210, 0x3DF0, 0x4210, 0x3DEF, 0x4210, 0x4210, 0x3E10, 0x4210,
@@ -1872,6 +1872,59 @@ static void test_brush16(HDC dc, WORD *bits, int rgb565)
                 fail(165, "brush origin or PATINVERT");
         }
     SetBrushOrgEx(dc, 0, 0, NULL);
+    /* Clip the middle of each shape to this 4 by 4 DIB. The outlines
+     * lie outside it, so this only tests the brush and the ROP. */
+    POINT box[4] = { { -6, -6 }, { 10, -6 }, { 10, 10 }, { -6, 10 } };
+    HGDIOBJ pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    int rop = SetROP2(dc, R2_XORPEN);
+    for (int shape = 0; shape < 4; shape++) {
+        for (int i = 0; i < 16; i++)
+            bits[i] = 0x52A5;
+        BOOL ok;
+        if (shape == 0) ok = Rectangle(dc, -6, -6, 10, 10);
+        else if (shape == 1) ok = Ellipse(dc, -6, -6, 10, 10);
+        else if (shape == 2) ok = Polygon(dc, box, 4);
+        else ok = RoundRect(dc, -6, -6, 10, 10, 6, 6);
+        for (int i = 0; i < 16; i++)
+            if (!ok || bits[i] != (want[i] ^ 0x52A5))
+                fail(167, "16-bit shape interior with XOR brush");
+    }
+    SetROP2(dc, rop);
+    SelectObject(dc, pen);
+
+    HDC src = CreateCompatibleDC(dc);
+    WORD *s;
+    HBITMAP bmp = CreateDIBSection(dc, bi, DIB_RGB_COLORS, (void **)&s, NULL, 0);
+    HGDIOBJ prev = SelectObject(src, bmp);
+    if (!src || !bmp || !prev)
+        fail(168, "16-bit source bitmap");
+    for (int i = 0; i < 16; i++)
+        s[i] = i & 1 ? 0xD6AD : 0xFFFF;
+    if (!SetBrushOrgEx(dc, 1, 3, NULL) || !BitBlt(dc, 0, 0, 4, 4, src, 0, 0, MERGECOPY))
+        fail(168, "MERGECOPY");
+    for (int i = 0; i < 16; i++) {
+        int j = ((i + 4) & 12) + ((i + 3) & 3);
+        if (bits[i] != (want[j] & s[i]))
+            fail(168, "MERGECOPY brush phase or mask");
+    }
+    SetBrushOrgEx(dc, 0, 0, NULL);
+    if (!StretchBlt(dc, 0, 0, 4, 4, src, 0, 0, 2, 2, SRCCOPY))
+        fail(169, "16-bit stretch");
+    for (int i = 0; i < 16; i++) {
+        if (bits[i] != s[(i >> 1) & 1])
+            fail(169, "SRCCOPY must preserve bit 15");
+        bits[i] = 0;
+    }
+    if (!StretchBlt(dc, 0, 0, 4, 4, src, 0, 0, 2, 2, PATPAINT))
+        fail(169, "PATPAINT");
+    for (int i = 0; i < 16; i++) {
+        WORD v = s[(i >> 1) & 1] & (rgb565 ? 0xFFFF : 0x7FFF);
+        if (bits[i] != (WORD)(want[i] | ~v))
+            fail(169, "PATPAINT brush or source bit 15");
+    }
+    SelectObject(src, prev);
+    DeleteObject(bmp);
+    DeleteDC(src);
     SelectObject(dc, old);
     DeleteObject(b);
     b = CreateSolidBrush(RGB(5, 1, 4));
@@ -1941,7 +1994,7 @@ static void test_pixel_colours(HDC screen)
         out[0] = 0x080808;
         if (!BitBlt(src, 0, 0, 1, 1, dst, 0, 0, SRCCOPY) || bits[0] != (rgb565 ? 0x0841 : 0x0421))
             fail(157, "32 to 16 bit copy");
-        test_brush16(src, bits, rgb565);
+        test_brush16(src, bits, rgb565, (BITMAPINFO *)&bi);
         SelectObject(src, prev);
         DeleteObject(bmp);
     }

@@ -1556,6 +1556,55 @@ also compare GetPixel across the screen, a compatible colour bitmap
 and both DIB formats for 22 colours. On BASE the screen and compatible
 bitmap follow the RGB565 DIB. On ATIR3 both follow RGB555.
 
+### Brushes in shapes and source blits
+
+On each Rage Pro PCI installation at 8 bpp, select a top-down
+16×16 RGB555 DIB into a compatible DC. Repeat with RGB565. Fill the
+words with 52A5h and select NULL_PEN. Use a solid RGB(133,134,135)
+brush at origins (0,0) and (1,3), then RGB(200,104,48) at (0,0).
+For each of the 16 SetROP2 values reset the bitmap and draw a
+rectangle, ellipse, four-point polygon or rounded rectangle with
+corners 6×6. The bounds run from (1,1) to (15,15). Check the
+central 4×4 words starting at (6,6) independently of a hash of
+all 256 words. For the hash start at zero, multiply by 31 and XOR
+the next word in row order, keeping the low 32 bits.
+
+Use the [same brush tile](#solid-brushes-at-16-bpp) as FillRect.
+Select its word at the destination coordinate relative to the brush
+origin, then apply the binary operation with the destination word.
+All 384 interiors per driver now agree with SE, up from 96. The
+whole bitmap also agrees for Rectangle and Polygon. The hashes still
+differ in 90 cases each for Ellipse and RoundRect. Check the boundary
+pixels separately.
+
+For BitBlt, start the source at (1,1) and the destination at (2,2).
+Use the same format for both DIBs. For source index i use FFFFh at
+multiples of three and 7AF1h + 31i elsewhere. Fill the 12×12
+destination from 12×12 and then use StretchBlt from 6×6. Compare
+MERGECOPY, PATPAINT, 00CA0749h, 00B8074Ah and SRCCOPY. Apply the
+ternary operation to the brush word at the destination, the sampled
+source and the original destination. All 60 cases per driver now
+agree, including the whole bitmap.
+
+Bit 15 of an RGB555 source survives SRCCOPY and unscaled operations.
+When stretching with the other tested operations, clear that bit
+on the sampled source before applying the operation. Keep all 16
+bits for RGB565. This distinction is visible with PATPAINT on a
+source of FFFFh and a zero destination. The RGB555 result has bit 15
+set, even though the brush word only uses the low 15 bits.
+
+A second comparison also covers NOTSRCCOPY, SRCAND, SRCPAINT,
+SRCINVERT, SRCERASE, NOTSRCERASE and MERGEPAINT with alternating
+high bits. Both drivers now agree with SE in all 240 cases without
+scaling or with 2× expansion in X, Y or both. The other 96 cases
+per driver, 12×12 to 6×6 and 8×8 to 12×12, still differ. To isolate
+sampling, encode each source coordinate as 8000h + 16y + x.
+Compare SRCCOPY and SRCINVERT on a zero destination, with both DIB
+orientations, even and odd origins, BLACKONWHITE and COLORONCOLOR.
+The 576 reference runs per driver agree on the rule for bit 15.
+For the RGB555 and RGB565 colour bits, check the selected rows and
+columns separately. At 12 to 6, BLACKONWHITE can combine samples.
+
 ### Blits with and without software fallback
 
 Use fresh objects in order N, H, E, releasing each before the next.

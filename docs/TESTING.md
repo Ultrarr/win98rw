@@ -785,6 +785,12 @@ after FillRect and a partial PATINVERT with a shifted brush origin.
 They compare the [stored words](cleanroom/ati-base.md#solid-brushes-at-16-bpp)
 directly, including a dark colour that must give solid black.
 
+GUITEST /T checks 167–169 use the same 16-bit DIBs. Draw the
+interior of four shapes under R2_XORPEN, mask a source with a
+shifted brush using MERGECOPY, then double the source dimensions
+with SRCCOPY and PATPAINT. Check both the brush phase and bit 15
+against the [SE comparison](cleanroom/ati-base.md#brushes-in-shapes-and-source-blits).
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
