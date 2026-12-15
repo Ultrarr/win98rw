@@ -2172,6 +2172,18 @@ static void test_stretch16(HDC screen)
             if (d[x] != high + 7 - x)
                 fail(187, "reflection read its own output");
 
+        /* A one-pixel change still uses the full stretch sampler when
+         * reflecting. Rounding X before reversing repeats column four. */
+        static const BYTE reflected[] = { 6, 5, 4, 4, 3, 2, 1, 0 };
+        static const BYTE reduced[] = { 0, 1, 2, 4, 5, 6, 7 };
+        SetStretchBltMode(dst, COLORONCOLOR);
+        if (!StretchBlt(dst, 8, 0, -8, 7, src, 0, 0, 7, 8, SRCCOPY))
+            fail(188, "reflected one-pixel size change");
+        for (int y = 0; y < 7; y++)
+            for (int x = 0; x < 8; x++)
+                if (d[y * 16 + x + 1] != high + 16 * reduced[y] + reflected[x])
+                    fail(188, "one-pixel shortcut applied to reflection");
+
         SelectObject(src, os);
         SelectObject(dst, od);
         DeleteObject(a);
