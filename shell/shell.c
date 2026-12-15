@@ -16,6 +16,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#include <ddeml.h>                  /* SHELL /T asks the Program Manager's DDE server */
 #include "shellres.h"
 #include "../apps/dosprmpt/dosprmptres.h"     /* SHELL /T checks DOSPRMPT.DLL's title */
 
@@ -1456,6 +1457,134 @@ static int test_start_folder(void)
     return ok;
 }
 
+/* The Program Manager's DDE server (SHELL32's ShellDDEInit, started by
+ * main): a client as a setup program is one makes a group with two items,
+ * which show in the Start menu's Programs; the groups and the group's
+ * items are asked for; a command nobody knows and an item for a program
+ * that is not there are refused; the item and the group are deleted. 0,
+ * or the failure: 40 to 44. */
+static HDDEDATA CALLBACK dde_test_cb(UINT type, UINT fmt, HCONV c, HSZ h1, HSZ h2, HDDEDATA d, ULONG_PTR d1, ULONG_PTR d2)
+{
+    (void)type; (void)fmt; (void)c; (void)h1; (void)h2; (void)d; (void)d1; (void)d2;
+    return 0;
+}
+
+static int has_text(const char *s, const char *what)
+{
+    int n = lstrlenA(what);
+    for (; *s; s++)
+        if (!memcmp_(s, what, n)) return 1;
+    return 0;
+}
+
+static int dde_test_request(DWORD id, HCONV c, const char *item, char *out, int max)
+{
+    HSZ h = DdeCreateStringHandleA(id, item, CP_WINANSI);
+    HDDEDATA d = DdeClientTransaction(NULL, 0, c, h, CF_TEXT, XTYP_REQUEST, 5000, NULL);
+    DWORD n = d ? DdeGetData(d, (LPBYTE)out, (DWORD)max - 1, 0) : 0;
+    out[n] = 0;
+    if (d) DdeFreeDataHandle(d);
+    DdeFreeStringHandle(id, h);
+    return d != 0;
+}
+
+static int test_dde(void)
+{
+    static char make[] = "[CreateGroup(W98RW DDE Test)][AddItem(guitest readme.txt,\"Note, Pad\")]"
+                         "[ShowGroup(W98RW DDE Test,1)][AddItem(SHELL.EXE)]";
+    static char bad[] = "[NoSuchCommand(1)]";
+    static char missing[] = "[AddItem(W98NONE.EXE)]";
+    static char del[] = "[DeleteItem(SHELL)]";
+    static char delgroup[] = "[DeleteGroup(W98RW DDE Test)]";
+    static char text[2048];
+    char dir[MAX_PATH], file[MAX_PATH], t[64];
+    DWORD id = 0, res = 0;
+    int fail = 0;
+    HMODULE sh = LoadLibraryA("SHELL32.DLL");
+    BOOL (WINAPI *special)(HWND, LPSTR, int, BOOL) =
+        sh ? (BOOL (WINAPI *)(HWND, LPSTR, int, BOOL))(void *)GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+    if (!special || !special(NULL, dir, CSIDL_PROGRAMS, TRUE)) return 40;
+    scat(dir, "\\W98RW DDE Test", sizeof dir);
+    if (DdeInitializeA(&id, dde_test_cb, APPCMD_CLIENTONLY, 0) != DMLERR_NO_ERROR) return 40;
+    HSZ pm = DdeCreateStringHandleA(id, "PROGMAN", CP_WINANSI);
+    HCONV c = DdeConnect(id, pm, pm, NULL);
+    if (!c) fail = 40;
+    /* the group and its two items: link files, and a submenu of Programs */
+    if (!fail && (!DdeClientTransaction((LPBYTE)make, sizeof make, c, 0, 0, XTYP_EXECUTE, 5000, &res) ||
+                  !(res & DDE_FACK)))
+        fail = 41;
+    if (!fail) {
+        scpy(file, dir, sizeof file);
+        scat(file, "\\Note, Pad.lnk", sizeof file);
+        if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) fail = 41;
+        scpy(file, dir, sizeof file);
+        scat(file, "\\SHELL.lnk", sizeof file);
+        if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) fail = 41;
+        HMENU m = start_build();
+        HMENU sub = m ? find_sub(m, "W98RW DDE Test", 0) : NULL;
+        int seen = 0;
+        for (int i = 0; sub && i < GetMenuItemCount(sub); i++)
+            seen += GetMenuStringA(sub, (UINT)i, t, sizeof t, MF_BYPOSITION) && sieq(t, "Note, Pad");
+        if (!sub || GetMenuItemCount(sub) != 2 || seen != 1) fail = 41;
+        if (m) DestroyMenu(m);
+    }
+    /* what a program asks to see whether its group is there */
+    if (!fail && (!dde_test_request(id, c, "Groups", text, sizeof text) || !has_text(text, "W98RW DDE Test\r\n")))
+        fail = 42;
+    if (!fail && (!dde_test_request(id, c, "W98RW DDE Test", text, sizeof text) ||
+                  memcmp_(text, "\"W98RW DDE Test\",", 17) || !has_text(text, ",2,") ||
+                  !has_text(text, "\"Note, Pad\",\"") || !has_text(text, " readme.txt\",")))
+        fail = 42;
+    if (!fail && dde_test_request(id, c, "W98RW No Such Group", text, sizeof text)) fail = 42;
+    if (!fail && DdeClientTransaction((LPBYTE)bad, sizeof bad, c, 0, 0, XTYP_EXECUTE, 5000, &res)) fail = 43;
+    if (!fail && DdeClientTransaction((LPBYTE)missing, sizeof missing, c, 0, 0, XTYP_EXECUTE, 5000, &res)) fail = 43;
+    /* how commands are written, as Windows takes and refuses them */
+    static const struct { const char *text; int ok; } forms[] = {
+        { "", 0 }, { "CreateGroup", 0 }, { "[CreateGroup", 0 }, { "[CreateGroup]", 0 }, { "[CreateGroup()]", 0 },
+        { "[sHOWgROUP(W98RW DDE Test,1)]", 1 }, { "[ShowGroup(W98RW DDE Test)]", 0 },
+        { "[AddItem(guitest,a[b,c]d)]", 0 }, { "[AddItem(guitest,\"a[b,c]d\")]", 1 },
+        { "  [  AddItem  (  guitest  ,  spaced  )  ]  ", 1 }, { "[AddItem(guitest,one)][AddItem(guitest,two)]", 1 },
+        { "[FakeCommand(test)][DeleteGroup(W98RW DDE Test)]", 0 }, { "[DeleteItem(one.lnk)]", 0 },
+        { "[DeleteItem(one)]", 1 }, { "[DeleteItem(one)]", 0 }, { "[ReplaceItem(two)]", 1 },
+        { "[ExitProgman]", 1 }, { "[ExitProgman(1)]", 1 }, { "[Reload(W98RW DDE Test)]", 1 },
+    };
+    for (unsigned i = 0; !fail && i < sizeof forms / sizeof *forms; i++) {
+        HDDEDATA r = DdeClientTransaction((LPBYTE)forms[i].text, (DWORD)lstrlenA(forms[i].text) + 1, c, 0, 0,
+                                          XTYP_EXECUTE, 5000, &res);
+        if ((r != 0) != forms[i].ok) {
+            debugcon("SHELL: DDE command ");
+            debugcon(forms[i].text);
+            debugcon(forms[i].ok ? " was refused\r\n" : " was taken\r\n");
+            fail = 43;
+        }
+    }
+    if (!fail) {
+        scpy(file, dir, sizeof file);
+        scat(file, "\\a[b,c]d.lnk", sizeof file);
+        if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) fail = 43;
+        scpy(file, dir, sizeof file);
+        scat(file, "\\spaced.lnk", sizeof file);
+        if (GetFileAttributesA(file) == INVALID_FILE_ATTRIBUTES) fail = 43;
+        scpy(file, dir, sizeof file);
+        scat(file, "\\two.lnk", sizeof file);
+        if (GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES) fail = 43;
+        scpy(file, dir, sizeof file);
+        scat(file, "\\SHELL.lnk", sizeof file);
+    }
+    if (!fail && (!DdeClientTransaction((LPBYTE)del, sizeof del, c, 0, 0, XTYP_EXECUTE, 5000, &res) ||
+                  GetFileAttributesA(file) != INVALID_FILE_ATTRIBUTES))
+        fail = 44;
+    if (c && (!DdeClientTransaction((LPBYTE)delgroup, sizeof delgroup, c, 0, 0, XTYP_EXECUTE, 5000, &res) ||
+              GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES) && !fail)
+        fail = 44;
+    if (c) DdeDisconnect(c);
+    DdeFreeStringHandle(id, pm);
+    DdeUninitialize(id);
+    if (startmenu) DestroyMenu(startmenu);
+    startmenu = start_build();          /* the old one's commands were replaced */
+    return fail;
+}
+
 /* The notification area (part of SHELL /T, before the rest): an icon
  * through SHELL32 as a program adds it (its own handle destroyed at once),
  * its room on the bar, the mouse to its window, its tip and a change of it,
@@ -1601,6 +1730,10 @@ static void test_tick(void)
     case 0:
         if (!startmenu || GetMenuItemCount(startmenu) < 1) { test_end(1, "empty Start menu"); return; }
         if (!test_start_folder()) { test_end(19, "the Start Menu folder is not in Programs"); return; }
+        {
+            int f = test_dde();
+            if (f) { test_end(f, "DDE to PROGMAN: connect 40, group and items 41, requests 42, how commands are written 43, delete 44"); return; }
+        }
         if (LoadStringA(inst, IDS_START, want, sizeof want) <= 0 ||
             LoadStringA(inst, IDS_SHELL_LAST, got, sizeof got) <= 0) {
             test_end(16, "no string resources");
@@ -1904,7 +2037,12 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             KillTimer(w, TIMER_TIP);
             tip_show();
         } else if (wp == TIMER_TEST) {
-            test_tick();
+            static int busy;        /* a step that runs a message loop (DDE) is not run again inside it */
+            if (!busy) {
+                busy = 1;
+                test_tick();
+                busy = 0;
+            }
         } else if (wp == TIMER_START) {
             starts_check();
         } else if (wp == TIMER_RUNONCE) {
@@ -2800,6 +2938,12 @@ void __stdcall start(void)
     taskbar_created_msg = RegisterWindowMessageA("TaskbarCreated");
     SendNotifyMessageA(HWND_BROADCAST, taskbar_created_msg, 0, 0);
 
+    /* setup programs make their program group by DDE to "PROGMAN", as
+     * they did with Program Manager: SHELL32 answers it in this thread */
+    HMODULE sh32 = LoadLibraryA("SHELL32.DLL");
+    void (WINAPI *dde_init)(BOOL) = sh32 ? (void (WINAPI *)(BOOL))(void *)GetProcAddress(sh32, "ShellDDEInit") : NULL;
+    if (dde_init) dde_init(TRUE);
+
     if (testmode) SetTimer(bar, TIMER_TEST, 300, NULL);
 
     /* The registry's Run entries and the programs listed in [Startup] run
@@ -2820,6 +2964,7 @@ void __stdcall start(void)
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+    if (dde_init) dde_init(FALSE);
     SystemParametersInfoA(SPI_SETWORKAREA, 0, &oldwork, SPIF_SENDCHANGE);
     ExitProcess((UINT)msg.wParam);
 }

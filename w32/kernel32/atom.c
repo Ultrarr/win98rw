@@ -57,7 +57,11 @@ EXPORT ATOM WINAPI GlobalFindAtomA(LPCSTR s)
     if (k32_atom_int(s, &a))
         return a;
     int i = atom_find(s);
-    return i < 0 ? 0 : (ATOM)(0xC000 + i);
+    if (i < 0) {
+        SETERR(ERROR_FILE_NOT_FOUND);
+        return 0;
+    }
+    return (ATOM)(0xC000 + i);
 }
 
 EXPORT ATOM WINAPI GlobalAddAtomA(LPCSTR s)

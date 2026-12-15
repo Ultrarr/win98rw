@@ -429,6 +429,61 @@ int lnk_read(const char *file, char *path, char *args, char *dir, int *show)
     return ok;
 }
 
+static int lnk_store(const struct link *l, const char *file)
+{
+    u8 *buf = mem_alloc(LNK_MAX);
+    if (!buf)
+        return 0;
+    unsigned size = lnk_build(l, buf);
+    HANDLE h = CreateFileA(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_ARCHIVE, NULL);
+    DWORD put = 0;
+    int ok = h != INVALID_HANDLE_VALUE && WriteFile(h, buf, size, &put, NULL) && put == size;
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    mem_free(buf);
+    return ok;
+}
+
+/* for the Program Manager's DDE server (progman.c): all of a link file's
+ * fields, and a link file made of them */
+int lnk_get(const char *file, struct lnk_info *o)
+{
+    struct link *l = mem_alloc(sizeof *l);
+    if (!l)
+        return 0;
+    int ok = lnk_load(l, file);
+    if (ok) {
+        strncpy_(o->path, l->path, MAX_PATH);
+        strncpy_(o->args, l->args, MAX_PATH);
+        strncpy_(o->dir, l->dir, MAX_PATH);
+        strncpy_(o->desc, l->desc, MAX_PATH);
+        strncpy_(o->icon, l->icon, MAX_PATH);
+        o->icon_idx = l->icon_idx;
+        o->show = l->show;
+        o->hotkey = l->hotkey;
+    }
+    mem_free(l);
+    return ok;
+}
+
+int lnk_put(const char *file, const struct lnk_info *in)
+{
+    struct link *l = mem_alloc(sizeof *l);
+    if (!l)
+        return 0;
+    strncpy_(l->path, in->path, MAX_PATH);
+    strncpy_(l->args, in->args, MAX_PATH);
+    strncpy_(l->dir, in->dir, MAX_PATH);
+    strncpy_(l->desc, in->desc, MAX_PATH);
+    strncpy_(l->icon, in->icon, MAX_PATH);
+    l->icon_idx = in->icon_idx;
+    l->show = in->show;
+    l->hotkey = in->hotkey;
+    int ok = lnk_store(l, file);
+    mem_free(l);
+    return ok;
+}
+
 /* --------------------------------------------------------- IPersistFile */
 
 static HRESULT WINAPI p_qi(IPersistFile *s, REFIID r, void **o) { return qi(FROM_P(s), r, o); }
@@ -465,17 +520,7 @@ static HRESULT WINAPI p_save(IPersistFile *s, LPCOLESTR f, BOOL remember)
         f = l->file;
     }
     set_w(n, f);
-    u8 *buf = mem_alloc(LNK_MAX);
-    if (!buf)
-        return E_OUTOFMEMORY;
-    unsigned size = lnk_build(l, buf);
-    HANDLE h = CreateFileA(n, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_ARCHIVE, NULL);
-    DWORD put = 0;
-    int ok = h != INVALID_HANDLE_VALUE && WriteFile(h, buf, size, &put, NULL) && put == size;
-    if (h != INVALID_HANDLE_VALUE)
-        CloseHandle(h);
-    mem_free(buf);
-    if (!ok)
+    if (!lnk_store(l, n))
         return E_FAIL;
     if (remember) {
         lstrcpynW(l->file, f, MAX_PATH);
