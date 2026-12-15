@@ -10,9 +10,9 @@
  * (320x200). W98RW_VIDEO=off keeps the text screen and draws into memory
  * (for tests and for programs that only print).
  *
- * The palette of 8 bpp modes starts as the Windows 256-colour palette: the
- * 20 static colours at 0-9 and 246-255, a 6x6x6 colour cube and 20 greys
- * between. In the deeper modes the same table stays GDI's logical palette
+ * The desktop palette has 20 static colours at 0-9 and 246-255 and
+ * 236 entries that applications can replace by realizing palettes.
+ * In the deeper modes the same table stays GDI's logical palette
  * (for 8 bpp bitmaps that use the screen's colours) and the DAC is not
  * touched.
  * The fonts are in font.c; the BIOS 8x16 and 8x8 character sets are their
@@ -52,24 +52,19 @@ static void default_pal_in(RGBQUAD *pal)
         pal[246 + i].rgbGreen = static20[10 + i][1];
         pal[246 + i].rgbBlue = static20[10 + i][2];
     }
-    int k = 10;
-    for (int r = 0; r < 6; r++)
-        for (int g = 0; g < 6; g++)
-            for (int b = 0; b < 6; b++, k++) {
-                pal[k].rgbRed = (u8)(r * 51);
-                pal[k].rgbGreen = (u8)(g * 51);
-                pal[k].rgbBlue = (u8)(b * 51);
-            }
-    for (int i = 0; k < 246; k++, i++) {
-        u8 v = (u8)(8 + i * 12);
-        pal[k].rgbRed = pal[k].rgbGreen = pal[k].rgbBlue = v;
+    /* SE starts at the second colour of a seven-level cube, red
+     * varying fastest. The high static entries cut the cube short. */
+    for (int i = 10; i < 246; i++) {
+        int n = i - 9;
+        pal[i].rgbRed = (u8)(63 + 32 * (n % 7));
+        pal[i].rgbGreen = (u8)(63 + 32 * (n / 7 % 7));
+        pal[i].rgbBlue = (u8)(63 + 32 * (n / 49));
     }
 }
 
 static void default_pal(void) { default_pal_in(screen_pal); }
 
-/* the hardware palette as the desktop starts with it (statics, colour
- * cube, greys): a program that realized its own palette has ended */
+/* Restore the desktop colours after a program with its own palette. */
 void disp_default_pal(void)
 {
     RGBQUAD q[256];

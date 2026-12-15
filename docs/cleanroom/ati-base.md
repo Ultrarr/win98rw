@@ -1423,15 +1423,63 @@ bytes are 34, 85, 34, 136, 85 and 34. All 50,688 pixels in the
 twelve comparisons agree. A screen DC keeps reading the original
 page throughout. With an explicit SetDisplayMode at each depth,
 the locked bytes and GDI page lookup match at all 48 checkpoints.
-GetPixel already differs before the first Flip. For the repeated
-byte 34, compare the following COLORREF values. Check the palette
-and RGB conversion separately from page selection.
+Before the GDI correction, GetPixel differed even before the first
+Flip. With the [pixel colour rules](#gdi-pixel-colours) below all 48
+screen DC readings also match. The marker is the repeated byte 34.
 
-| Mode | SE | win98rw |
+| Mode | SE and current win98rw COLORREF | win98rw at #390 |
 | --- | --- | --- |
 | 8 bpp, both drivers | 003F9FBFh | 0000CC00h |
 | 16 bpp, BASE | 00184828h | 00104420h |
 | 16 bpp, ATIR3 | 00189048h | 00108B41h |
+
+### GDI pixel colours
+
+On Rage Pro PCI, use the BASE defaults and then the ATIR3 driver
+from SE. Start at 640×480×8 and change the desktop to 16 bpp. On
+each system try a plain exclusive DirectDraw primary without backs.
+Lock and write 256 consecutive pixels in row 64 starting at x=32.
+Unlock, then call GetPixel on the screen DC. Repeat the GDI checks
+on a fresh desktop without loading DirectDraw.
+
+At 8 bpp write the indices 0 to 255 and compare each result with
+GetSystemPaletteEntries. Every read gives the corresponding entry.
+The two systems used to agree only on indices 0–9 and 246–255.
+For the intervening entries on SE take n = index − 9. In order
+of increasing index, red cycles fastest, then green and then blue.
+Each level is 63 plus 32 times the corresponding base-seven digit
+of n, starting at the least significant digit for red. Index 34
+gives RGB(191,159,63). Applications can replace these colours by
+realizing their own palettes.
+
+At 16 bpp BASE uses RGB565 and ATIR3 uses RGB555. Write each
+possible level of one channel at a time and mixed values. For an
+encoded channel x, let the step be 8 for five bits and 4 for six
+bits. GetPixel returns zero for zero, 255 for the maximum and
+(x + 1) × step in between. The 512 indexed and 512 high-colour
+readings across the two packages all agree with SE.
+
+Without DirectDraw, set grey levels 0–255 on the 16-bit screen and
+a compatible bitmap. Compare the return from SetPixel, the subsequent
+GetPixel and GetNearestColor. All three agree. Subtract half a step
+from the input, clamp at zero and divide by the step, rounding down,
+to get the stored channel. The first nonzero inputs are 12 and 6.
+The same conversion holds in RGB555 and RGB565 DIB sections on both
+desktop depths.
+
+BitBlt has separate rules. Copy between a 16-bit DIB and a 32-bit
+BI_RGB DIB in both directions and inspect the destination bytes.
+Narrowing drops the low bits. Widening fills the extra positions
+with copies of the lowest source bit. For example, the five-bit
+value 1 becomes 15 on a copy and 16 through GetPixel.
+
+For each driver repeat on both desktop depths and both 16-bit
+formats. All 2,048 samples match for both directions of the copy
+and for the stored SetPixel words. A separate FillRect column still
+differs in 1,256 positions, the same as before this change. Also
+compare GetSystemPaletteEntries separately at 16 bpp. Entries 10
+through 245 differ from SE in that mode. The high-colour desktop
+does not use those entries for GetPixel.
 
 ### Blits with and without software fallback
 
