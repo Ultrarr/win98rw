@@ -73,6 +73,8 @@ struct ct {
     u8 woke;                        /* 0: woken by a thread, 2: by time or an interrupt */
     u8 wake_cad;                    /* CT_WAIT: Ctrl+Alt+Del wakes it (318h ECX bit 2) */
     u32 cad_seen;                   /* then: sched_hint.cad when it began to wait */
+    u8 wake_power;                  /* CT_WAIT: an APM event wakes it (318h ECX bit 3) */
+    u32 power_seen;                 /* then: sched_hint.power when it began to wait */
     u32 wake_ms;                    /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */
     u32 wake_irqs;                  /* irq_events when it began to wait */
     u16 fs;                         /* its TEB, for the exception dispatcher */

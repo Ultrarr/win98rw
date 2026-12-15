@@ -474,6 +474,7 @@ cpu_ok:
         pop     es
         call    disk_info
         call    font_info
+        call    apm_info
         mov     word [bi_stub_off], v86_stubs
         mov     word [bi_stub_len], v86_pool - v86_stubs
         mov     ax, cs
@@ -551,6 +552,40 @@ pm32_entry:
         jmp     SEL_CODE32:KERNEL_PHYS
 
         bits    16
+; The APM BIOS (INT 15h AH=53h, docs/cleanroom/apm.md): when it has a
+; 32-bit protected-mode interface, any interface DOS left connected (an
+; APM driver such as FDAPM) is disconnected and the 32-bit one connected;
+; the kernel calls it from then on (kernel/apm.c). Nothing found: version 0.
+apm_info:
+        mov     ax, 5300h
+        xor     bx, bx
+        int     15h
+        jc      .none
+        cmp     bx, 504Dh               ; "PM"
+        jne     .none
+        test    cl, 2                   ; 32-bit protected mode supported
+        jz      .none
+        cmp     ax, 0100h
+        jb      .none
+        mov     [bi_apm_ver], ax
+        mov     [bi_apm_flags], cx
+        mov     ax, 5304h               ; disconnect (an error: none was connected)
+        xor     bx, bx
+        int     15h
+        mov     ax, 5303h
+        xor     bx, bx
+        xor     esi, esi
+        xor     edi, edi
+        int     15h
+        jc      .none
+        mov     [bi_apm_cs32], ax
+        mov     [bi_apm_entry], ebx
+        mov     [bi_apm_cs16], cx
+        mov     [bi_apm_ds], dx
+        ret
+.none:  mov     word [bi_apm_ver], 0
+        ret
+
 ; What the kernel's own disk driver needs from DOS and the BIOS
 ; (kernel/kfs.c, docs/cleanroom/disk.md): DOS writes out and forgets its
 ; disk buffers (from now on the kernel reads and writes the hard disks);
@@ -1262,6 +1297,12 @@ bi_font8hi      dd 0                    ; 8x8 128-255, 8x14, 8x16, as seg:off (0
 bi_font14       dd 0
 bi_font16       dd 0
 bi_emm_seg      dw 0                    ; EMS device header (resident, 64 bytes at offset 0)
+bi_apm_ver      dw 0                    ; APM BIOS version (5300h AX, BCD), 0: no 32-bit APM interface
+bi_apm_flags    dw 0                    ; its flags (5300h CX)
+bi_apm_cs32     dw 0                    ; 5303h: real-mode segments of the 32-bit code,
+bi_apm_cs16     dw 0                    ; the 16-bit code and the data
+bi_apm_ds       dw 0
+bi_apm_entry    dd 0                    ; offset of the 32-bit entry point
 
 ; INT 15h/87h block move descriptor table
              align 8

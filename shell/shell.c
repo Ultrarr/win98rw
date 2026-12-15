@@ -157,6 +157,8 @@ static const char *default_ini(void)
     scat(def, "=@dos\n-\n", sizeof def);
     scat(def, str(IDS_RUN_ITEM, "Run..."), sizeof def);
     scat(def, "=@run\n", sizeof def);
+    scat(def, str(IDS_STANDBY_ITEM, "Stand By"), sizeof def);
+    scat(def, "=@standby\n", sizeof def);
     scat(def, str(IDS_SHUT_DOWN_ITEM, "Shut Down..."), sizeof def);
     scat(def, "=@exit\n[Programs]\n", sizeof def);
     return def;
@@ -413,6 +415,10 @@ static void launch(const char *cmd)
         }
         return;
     }
+    if (sieq(cmd, "@standby")) {    /* the programs are asked, then the machine sleeps */
+        SetSystemPowerState(FALSE, FALSE);
+        return;
+    }
     if (sieq(cmd, "@dos")) {        /* the MS-DOS Prompt window, in our process */
         HMODULE m = LoadLibraryA("DOSPRMPT.DLL");
         HWND (WINAPI *open_dos)(LPCSTR) =
@@ -634,6 +640,8 @@ static void folder_menu(HMENU m, const char *dir, int depth)
     }
 }
 
+static int have_apm;            /* the kernel has an APM BIOS: Stand By in the Start menu */
+
 /* Builds a popup menu from a section; depth stops loops between sections */
 static HMENU build_menu(const char *section, int depth)
 {
@@ -651,6 +659,8 @@ static HMENU build_menu(const char *section, int depth)
                 AppendMenuA(sub, MF_GRAYED, 0, str(IDS_EMPTY, "(Empty)"));
             AppendMenuA(m, MF_POPUP, (UINT_PTR)sub, name);
             menu_icon(m, v);
+        } else if (sieq(v, "@standby") && !have_apm) {
+            continue;               /* no APM: the machine cannot sleep */
         } else {
             int id = add_cmd(v);
             if (id >= 0) {
@@ -742,7 +752,28 @@ static HMENU startmenu;
 static const char *start_label;
 
 /* Window layout of the bar, computed in bar_layout() */
-static int start_w, clock_w, lang_w, task_x, task_w, task_slot;
+static int start_w, clock_w, lang_w, pow_w, task_x, task_w, task_slot;
+
+/* ---- the battery (APM, kernel/apm.c) ------------------------------------
+ * Next to the clock while the machine has a battery: a small battery
+ * drawn in its colour (green, yellow when low, red when critical) and the
+ * charge in percent. Read at each minute and when USER32 says the power
+ * changed (WM_POWERBROADCAST). */
+static SYSTEM_POWER_STATUS power;
+
+static int battery_shown(void)
+{
+    return have_apm && power.BatteryFlag != 128 && power.BatteryFlag != 255 && power.BatteryLifePercent <= 100;
+}
+
+/* 1 when what is shown changes */
+static int power_read(void)
+{
+    SYSTEM_POWER_STATUS old = power;
+    if (!have_apm || !GetSystemPowerStatus(&power)) return 0;
+    return old.BatteryLifePercent != power.BatteryLifePercent || old.BatteryFlag != power.BatteryFlag ||
+           old.ACLineStatus != power.ACLineStatus;
+}
 
 static int is_task(HWND w)
 {
@@ -897,6 +928,12 @@ static void bar_metrics(HDC dc)
         lang_w = sz.cx + 10 > 23 ? sz.cx + 10 : 23;     /* text or a 16x16 flag */
         clock_w += lang_w;
     }
+    pow_w = 0;
+    if (battery_shown()) {
+        GetTextExtentPoint32A(dc, "100%", 4, &sz);
+        pow_w = 16 + sz.cx + 6;
+        clock_w += pow_w;
+    }
     SelectObject(dc, old);
     task_x = 2 + start_w + 4;
     bar_metrics_ok = 1;
@@ -970,7 +1007,28 @@ static void bar_paint(HDC dc, const RECT *clip)
         char c[32];
         clock_text(&st, c, sizeof c);
         edge3d(dc, cx, y, clock_w, bh, 1, 1);
-        text(dc, c, cx + lang_w, y, clock_w - lang_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        text(dc, c, cx + lang_w + pow_w, y, clock_w - lang_w - pow_w, bh, DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        if (pow_w) {            /* the battery: an outline, its tip, the charge */
+            int bx = cx + lang_w + 5, by = y + (bh - 8) / 2, pc = power.BatteryLifePercent;
+            RECT o = { bx, by, bx + 12, by + 8 }, tip = { bx + 12, by + 2, bx + 14, by + 6 };
+            HBRUSH k = CreateSolidBrush(GetSysColor(COLOR_BTNTEXT));
+            FrameRect(dc, &o, k);
+            FillRect(dc, &tip, k);
+            DeleteObject(k);
+            RECT f = { bx + 1, by + 1, bx + 1 + (10 * (pc > 100 ? 100 : pc) + 50) / 100, by + 7 };
+            COLORREF col = power.BatteryFlag & 4 ? RGB(255, 0, 0) : power.BatteryFlag & 2 ? RGB(255, 255, 0) : RGB(0, 160, 0);
+            HBRUSH b = CreateSolidBrush(col);
+            if (f.right > f.left) FillRect(dc, &f, b);
+            DeleteObject(b);
+            char t[8];
+            int n = 0;
+            if (pc >= 100) t[n++] = '1';
+            if (pc >= 10) t[n++] = (char)('0' + pc / 10 % 10);
+            t[n++] = (char)('0' + pc % 10);
+            t[n++] = '%';
+            t[n] = 0;
+            text(dc, t, bx + 16, y, pow_w - 16, bh, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        }
         int lang = LOWORD((DWORD)(UINT_PTR)GetKeyboardLayout(0)) & 0x3FF;
         if (lang_w && (lang == LANG_RUSSIAN || lang == LANG_ENGLISH)) {   /* the layout's flag */
             DrawIconEx(dc, cx + 5 + (lang_w - 5 - 16) / 2, y + (bh - 16) / 2,
@@ -1371,6 +1429,12 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         bar_metrics_ok = 0;
         InvalidateRect(w, NULL, FALSE);
         break;
+    case WM_POWERBROADCAST:     /* mains, battery, waking: the battery again */
+        if (power_read()) {
+            bar_metrics_ok = 0;
+            InvalidateRect(w, NULL, FALSE);
+        }
+        return TRUE;
     case WM_DISPLAYCHANGE: {    /* another screen size: the desktop, the bar and the work area follow */
         scr_w = LOWORD(lp);
         scr_h = HIWORD(lp);
@@ -1408,6 +1472,10 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (wp == TIMER_CLOCK) {
             clock_arm();
             bar_fullscreen_check();
+            if (power_read()) {
+                bar_metrics_ok = 0;
+                InvalidateRect(w, NULL, FALSE);
+            }
             RECT r;
             GetClientRect(w, &r);
             r.left = r.right - clock_w - 2;
@@ -1452,7 +1520,7 @@ static HICON item_icon(const char *cmd, int size, int menu)
 {
     if (sieq(cmd, "@dos")) return res_icon(IDI_DOS, size);
     if (sieq(cmd, "@run")) return res_icon(IDI_RUN, size);
-    if (sieq(cmd, "@exit")) return res_icon(IDI_SHUTDOWN, size);
+    if (sieq(cmd, "@exit") || sieq(cmd, "@standby")) return res_icon(IDI_SHUTDOWN, size);
     int cl = slen(cmd);
     if (cl > 4 && cmd[1] == ':' && (sieq(cmd + cl - 4, ".LNK") || sieq(cmd + cl - 4, ".URL") ||
                                     sieq(cmd + cl - 4, ".TXT") || sieq(cmd + cl - 4, ".RTF") ||
@@ -1926,6 +1994,15 @@ void __stdcall start(void)
     DWORD cp_tid;
     HANDLE cp_thread = cp ? CreateThread(NULL, 0, cp, NULL, 0, &cp_tid) : NULL;
     if (cp_thread) CloseHandle(cp_thread);
+    /* APM: USER32's power thread tells the programs (WM_POWERBROADCAST)
+     * and answers the BIOS's standby and suspend requests */
+    HMODULE k32 = GetModuleHandleA("KERNEL32.DLL");
+    DWORD (WINAPI *apm_ver)(void) = k32 ? (DWORD (WINAPI *)(void))(void *)GetProcAddress(k32, "W98RW_ApmVersion") : NULL;
+    have_apm = apm_ver && apm_ver() != 0;
+    LPTHREAD_START_ROUTINE pw = have_apm && user ? (LPTHREAD_START_ROUTINE)(void *)GetProcAddress(user, "W98RW_PowerThread") : NULL;
+    HANDLE pw_thread = pw ? CreateThread(NULL, 0, pw, NULL, 0, &cp_tid) : NULL;
+    if (pw_thread) CloseHandle(pw_thread);
+    power_read();
     clock_arm();
 
     SetWindowPos(desk, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);

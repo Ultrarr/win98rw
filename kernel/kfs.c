@@ -107,6 +107,20 @@ static void clock_init(void)
     clock_ms = vtd_ms();
 }
 
+/* The machine slept (apm.c): the time from the RTC again; seconds since
+ * 1980-01-01 */
+u32 kfs_clock_reset(void)
+{
+    clock_init();
+    return clock_base;
+}
+
+/* the time as the file system has it now: seconds since 1980-01-01 */
+u32 kfs_clock_now(void)
+{
+    return clock_base + (vtd_ms() - clock_ms) / 1000;
+}
+
 void fat_stamp(u16 *date, u16 *time)
 {
     u32 t = clock_base + (vtd_ms() - clock_ms) / 1000, days = t / 86400, sec = t % 86400;
