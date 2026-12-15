@@ -87,7 +87,8 @@ HRESULT native_place(struct surface *s)
     DWORD type = caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
     int alpha = pf->dwFlags == DDPF_ALPHA;
-    HRESULT declined = S_FALSE;
+    int packed = (pf->dwFlags & DDPF_FOURCC) && native_overlays();
+    HRESULT declined = packed ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
     if (alpha)
         declined = type == DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DDERR_INVALIDPIXELFORMAT;
     if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY &&
@@ -115,9 +116,10 @@ HRESULT native_place(struct surface *s)
     }
     LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
     DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, different, DD_OK, NULL };
-    if (can && can(&c) == DDHAL_DRIVER_HANDLED) {
+    int checked = can && can(&c) == DDHAL_DRIVER_HANDLED;
+    if (checked) {
         if (FAILED(c.ddRVal))
-            return c.ddRVal == DDERR_UNSUPPORTED && !alpha && type != DDSCAPS_TEXTURE ? S_FALSE : c.ddRVal;
+            return c.ddRVal == DDERR_UNSUPPORTED && !alpha && type != DDSCAPS_TEXTURE ? declined : c.ddRVal;
     } else if (alpha) {
         /* For alpha-only formats NOTHANDLED offers no hardware path.
          * A successful check may still leave allocation to DirectDraw. */
@@ -136,7 +138,7 @@ HRESULT native_place(struct surface *s)
     native_client = s;
     DWORD r = make(&d);
     native_client = prev;
-    HRESULT hr = S_FALSE;
+    HRESULT hr = packed ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
     if (r == DDHAL_DRIVER_HANDLED && SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem) {
         LONG pitch = s->gbl.lPitch;
         DWORD h = s->desc.dwHeight;
@@ -150,6 +152,12 @@ HRESULT native_place(struct surface *s)
         native_release(s);
     } else {
         vram_discard(s);
+        /* At 8 bpp a driver may accept packed YUV but leave a plain
+         * surface to DirectDraw. An overlay still needs a driver buffer.
+         * Never replace a short or otherwise invalid driver allocation. */
+        if (packed && type == DDSCAPS_OFFSCREENPLAIN && checked && c.ddRVal == DD_OK &&
+            r == DDHAL_DRIVER_NOTHANDLED && !s->gbl.fpVidMem)
+            hr = S_FALSE;
         if (r == DDHAL_DRIVER_HANDLED && FAILED(d.ddRVal) && d.ddRVal != DDERR_UNSUPPORTED)
             hr = d.ddRVal;
     }

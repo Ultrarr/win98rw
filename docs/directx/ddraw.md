@@ -472,7 +472,11 @@ front buffer after an overlay chain flips.
 - `GetFourCCCodes` lists supported formats in driver order. YUY2
   and UYVY need an even width and two bytes per pixel. A hosted
   [display HAL](../cleanroom/ati-base.md#packed-yuv-overlays) can
-  also place a single offscreen surface in either format.
+  also place a single offscreen surface in either format. If
+  `CanCreateSurface` explicitly accepts it and `CreateSurface`
+  returns `NOTHANDLED` without a buffer, DirectDraw allocates
+  complete rows in local video memory. The driver must still place
+  an overlay itself.
 - Overlays live in video memory. A system-memory request gives
   `DDERR_NOOVERLAYHW` on the hosted path and `DDERR_INVALIDCAPS`
   on the built-in path. Only the built-in path accepts flipping
@@ -493,6 +497,12 @@ front buffer after an overlay chain flips.
   `Release`, a mode change and the primary going away hide it.
 - `SetOverlayPosition`/`GetOverlayPosition` on a hidden overlay give
   `DDERR_OVERLAYNOTVISIBLE`. Z order calls succeed and change nothing.
+- After a [desktop depth change](../cleanroom/ati-base.md#overlay-mode-changes)
+  a lost surface gives `DDERR_SURFACELOST` for the position and colour
+  key calls. A failed position query zeros the coordinates. A failed
+  key read leaves its output intact. Packed YUV in video memory can
+  be restored at the original display depth. The overlay stays hidden
+  until the next show.
 
 Without overlay hardware (the HEL, as on Windows 98) creating one gives
 `DDERR_NOOVERLAYHW`. For the tests, `W98RW_DDOVERLAY=soft` gives a
@@ -551,6 +561,8 @@ for the difference between lock counts and frame rates.
 and FourCC codes, the formats and caps that are refused, a YUY2 chain
 shown 4 times as large through the primary's key, moved, flipped and
 filled, a UYVY overlay with the key in `DDOVERLAYFX`, hiding, one
-visible overlay at a time and the errors of each call; it reads the
-CPU-drawn overlay back from the primary. Without overlays it checks
+visible overlay at a time and the errors of each call. It also
+switches 16 → 8 → 16 with a visible YUY2 chain, restores the surfaces,
+shows the overlay again and reads the result from the primary.
+Without overlays it checks
 `DDERR_NOOVERLAYHW`.

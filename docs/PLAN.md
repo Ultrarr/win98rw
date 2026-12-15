@@ -650,9 +650,12 @@ Next display work on emulators, in order:
    Leave packed alpha BltFast unsupported after the SE timeout on BASE.
    [Overlay colour keys](cleanroom/ati-base.md#overlay-colour-keys)
    match SE on Rage Pro PCI with both packages. The 16 bpp YUY2
-   scanout also matches outside the cursor with a stored destination
-   key and with an override. Check mode changes while an overlay is
-   visible before adding chains. Check source key pixels separately.
+   scanout also matches outside the cursor with stored source and
+   destination keys and with overrides. The [mode change checks](cleanroom/ati-base.md#overlay-mode-changes)
+   cover loss, restoration and showing the overlay again. On ATIR3 at
+   8 bpp keep [full rows](cleanroom/ati-base.md#packed-yuv-overlays)
+   for packed offscreen surfaces. Check which flipping chains the
+   installed drivers actually accept and how they count free memory.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost

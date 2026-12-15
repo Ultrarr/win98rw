@@ -346,12 +346,13 @@ HRESULT ovl_get_position(struct surface *s, LONG *x, LONG *y)
 {
     if (!x || !y)
         return DDERR_INVALIDPARAMS;
+    *x = *y = 0;
+    if (surf_is_lost(s))
+        return DDERR_SURFACELOST;
     if (!(s->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY))
         return DDERR_NOTAOVERLAYSURFACE;
-    if (!s->ovl_on) {
-        *x = *y = 0;
+    if (!s->ovl_on)
         return DDERR_OVERLAYNOTVISIBLE;
-    }
     *x = s->lcl.rcOverlayDest.left;
     *y = s->lcl.rcOverlayDest.top;
     return DD_OK;

@@ -275,6 +275,29 @@ static void t_overlays(IDirectDraw *dd)
             Sleep(50);
         }
     }
+    if (soft) {
+        /* The surface format stays YUY2 when the desktop depth changes.
+         * It can only be restored at its original display depth. */
+        HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+        HR(IDirectDrawSurface_IsLost(o), DDERR_SURFACELOST);
+        x = y = -1;
+        HR(IDirectDrawSurface_GetOverlayPosition(o, &x, &y), DDERR_SURFACELOST);
+        CHECK(!x && !y, "lost overlay position");
+        HR(IDirectDrawSurface_GetColorKey(primary, DDCKEY_DESTOVERLAY, &k), DDERR_SURFACELOST);
+        HR(IDirectDrawSurface_Restore(o), DDERR_WRONGMODE);
+        HR(IDirectDrawSurface_IsLost(back), DDERR_SURFACELOST);
+        HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
+        HR(IDirectDrawSurface_Restore(primary), DD_OK);
+        HR(IDirectDrawSurface_Restore(o), DD_OK);
+        HR(IDirectDrawSurface_IsLost(back), DD_OK);
+        HR(IDirectDrawSurface_GetOverlayPosition(o, &x, &y), DDERR_OVERLAYNOTVISIBLE);
+        HR(IDirectDrawSurface_GetColorKey(primary, DDCKEY_DESTOVERLAY, &k), DD_OK);
+        CHECK(k.dwColorSpaceLowValue == KEY && k.dwColorSpaceHighValue == KEY, "key after restore");
+        paint(o, 64, 32, 0, RED, WHITE);
+        fill(primary, 0, 0, 640, 480, KEY);
+        HR(IDirectDrawSurface_UpdateOverlay(o, NULL, primary, &dr, DDOVER_SHOW | DDOVER_KEYDEST, NULL), DD_OK);
+        PX(100, 110, 0xF800);
+    }
     IDirectDrawSurface_Release(back);
     CHECK(IDirectDrawSurface_Release(o) == 0, "YUY2 overlay still referenced");
 }
