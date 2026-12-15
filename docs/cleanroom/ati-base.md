@@ -2299,6 +2299,27 @@ explicit restore and on final release. Check again after unloading
 DDRAW.DLL and waiting 400 ms. On BASE a request for the current mode
 or no SetDisplayMode leaves the temporary desktop in place.
 
+To separate a return by SetDisplayMode from RestoreDisplayMode, start
+with a saved 640×480×8 desktop and a temporary 640×480×16 desktop.
+Switch to 640×480×8 and back to 640×480×16 through DirectDraw.
+The temporary mode survives RestoreDisplayMode, DDSCL_NORMAL and
+final release. The saved depth remains 8. Repeat with the depths
+reversed, without DDSCL_NORMAL and with both cooperative calls on
+version 2. No primary or gamma interface is needed.
+
+The same rule holds after a trip to 800×600 and back. Ending at
+800×600 with the original depth still restores the saved 640×480
+desktop on release. So does switching to 800×600 again after the
+explicit return. Check the screen again 400 ms after unloading DDRAW.
+
+On BASE, repeat the gamma test with both guests starting at 8 bpp.
+At 8 bpp after RestoreDisplayMode the lost 16-bit primary still
+returns DDERR_WRONGMODE and a gamma write returns E_INVALIDARG.
+An explicit SetDisplayMode back to 16 bpp instead lets the primary
+restore. After releasing the primary, leaving exclusive through v1
+and releasing DirectDraw, the DC stays at 16 bpp with red[128] at
+7900h, or 7D00h if GDI changed the ramp before the switch.
+
 On BASE, also save a new depth during play with CDS_UPDATEREGISTRY
 and CDS_NORESET. The game remains at 800×600. RestoreDisplayMode
 returns to 640×480 with the newly saved depth in both directions.

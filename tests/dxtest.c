@@ -2634,6 +2634,25 @@ static void t_desktop_return(DWORD available)
     mode.dwSize = sizeof mode;
     HR(IDirectDraw_GetDisplayMode(dd, &mode), DD_OK);
     CHECK(mode.ddpfPixelFormat.dwRGBBitCount == 16, "restore without mode change");
+
+    /* Return to the temporary desktop ourselves. A later switch away
+     * from it must still restore the saved 8-bit desktop. */
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    CHECK(IDirectDraw_Release(dd) == 0, "round trip reference");
+    HDC screen = GetDC(NULL);
+    CHECK(GetDeviceCaps(screen, BITSPIXEL) == 16, "release after explicit mode return");
+    ReleaseDC(NULL, screen);
+
+    HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, exclusive), DD_OK);
+    HR(IDirectDraw_SetDisplayMode(dd, 800, 600, 16), DD_OK);
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 16), DD_OK);
+    HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
+    HR(IDirectDraw_GetDisplayMode(dd, &mode), DD_OK);
+    CHECK(mode.dwWidth == 640 && mode.dwHeight == 480 && mode.ddpfPixelFormat.dwRGBBitCount == 16 &&
+          mode.ddpfPixelFormat.dwGBitMask == 0x3E0, "restore after explicit mode return");
     HR(IDirectDraw_SetDisplayMode(dd, 800, 600, 16), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
     HR(IDirectDraw_GetDisplayMode(dd, &mode), DD_OK);

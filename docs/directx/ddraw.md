@@ -69,8 +69,14 @@ flag around its own `SetDisplayMode` and leaves full screen on a
 releasing DirectDraw, the screen comes back from `DLL_PROCESS_DETACH` with
 every `WM_DISPLAYCHANGE` posted (its window procedures may be gone).
 
-After a successful mode switch, `RestoreDisplayMode` and final release
-return to the saved desktop. USER32 keeps the effective desktop across
+While DirectDraw owns a different mode, `RestoreDisplayMode` and
+final release return to the saved desktop. If the application calls
+`SetDisplayMode` with the original width, height and depth, GDI takes
+the screen back in that mode. Even a temporary desktop then survives
+restore and release. A subsequent switch away from that mode still
+restores the saved desktop on release.
+
+USER32 keeps the effective desktop across
 temporary settings and accepts a new target with
 `CDS_UPDATEREGISTRY | CDS_NORESET`. A test or a DirectDraw request for
 the current mode leaves that choice alone. GDI and DirectDraw publish

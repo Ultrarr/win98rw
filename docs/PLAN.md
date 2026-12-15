@@ -769,8 +769,9 @@ Next display work on emulators, in order:
    [Return to the saved desktop](cleanroom/ati-base.md#return-to-the-saved-desktop)
    covers temporary and persistent depths, deferred changes during
    play and the cooperative level transitions on interfaces 1/2/4/7.
-   Check restoration of a primary whose depth differs from the
-   restored desktop, including its gamma curve and lost state.
+   An explicit switch back to the temporary mode keeps it on release.
+   On BASE the 16-bit primary restores after that switch and returns
+   DDERR_WRONGMODE after restoring the saved 8-bit desktop.
    The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
    cover the same formats as SE. The [colour key comparison](cleanroom/ati-base.md#colour-keys-on-offscreen-copies)
    found a lost transparency value on video memory copies. Passing the

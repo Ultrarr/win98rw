@@ -389,7 +389,15 @@ void hel_desktop_palette(void)
 static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
 {
     ovl_hide_all();                     /* the overlay's place and the primary are gone */
-    if (d->dwModeIndex == HEL_MODE_DESKTOP) {
+    /* SetDisplayMode specifies size and depth, not the pixel masks.
+     * Remember which request selects the original desktop, even when
+     * the BIOS offers RGB565 and GDI uses RGB555. Returning to that
+     * desktop explicitly leaves USER32's saved settings alone. */
+    static DWORD desktop_mode;
+    if (!disp_owned)
+        desktop_mode = (DWORD)hel_find_mode(disp.w, disp.h, disp.bpp);
+    int restore = d->dwModeIndex == HEL_MODE_DESKTOP;
+    if (restore || (disp_owned && d->dwModeIndex == desktop_mode)) {
         if (disp_owned) {
             disp_setmode(NULL, NULL);
             native_leave_mode();
@@ -398,9 +406,12 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
              * into W98RW_DDDesktopChanged and rebuilds the driver's heap.
              * Publish the final mode before any window can query it. */
             DWORD gen = mode_gen;
-            void (WINAPI *desktop)(void) =
-                (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserRestoreDesktop");
-            if (desktop) desktop();
+            if (restore) {
+                void (WINAPI *desktop)(void) =
+                    (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserRestoreDesktop");
+                if (desktop) desktop();
+            } else
+                gamma_mode_changed();
             if (mode_gen == gen) {
                 disp_info(&disp);
                 mode_gen++;

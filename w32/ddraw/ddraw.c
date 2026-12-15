@@ -465,7 +465,7 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
             ddrv->cb.SetMode(&m);
             if (FAILED(m.ddRVal))
                 return m.ddRVal;
-            dd->set_mode = 1;
+            dd->set_mode = disp_owned;
             for (struct ddraw *o = all_dd; o; o = o->next)
                 if (o != dd)
                     o->set_mode = 0;
