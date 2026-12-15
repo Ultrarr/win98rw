@@ -14,12 +14,14 @@
 #include "gdi.h"
 
 int drv_on;
-static u32 fn_reenable, driver_info;
+static u32 fn_reenable, fn_gamma, driver_info;
+static u8 gdiinfo[256];            /* refreshed by ReEnable */
 static int busy;                    /* the accelerator may still be drawing */
 static int in_call;
 
 static u32 (WINAPI *call16)(u32, const u16 *, int, void *);
 static u32 (WINAPI *map_ls)(const void *, u32);
+static void (WINAPI *unmap_ls)(u32);
 static void *(WINAPI *map_sl)(u32);
 static u32 fn_bitblt, fn_realize, fn_disable, fn_text, fn_control;
 static u32 pdev, dmode, begin_acc;
@@ -253,6 +255,31 @@ int drv_reenable(int bpp)
 
 int drv_can_resume(void) { return fn_reenable != 0; }
 
+/* DDIGammaRamp(PDEVICE, set, ramp). The function can be present at
+ * both depths. Check dpCaps1 in the current GDIINFO for each call. */
+BOOL drv_gamma(BOOL set, void *ramp)
+{
+    if (!drv_on || screen_away || !fn_gamma || !unmap_ls || !(gdiinfo[94] & 0x20)) /* C1_GAMMA_RAMP */
+        return FALSE;
+    u16 buf[3][256];
+    if (set)
+        memcpy(buf, ramp, sizeof buf);
+    else
+        memset(buf, 0, sizeof buf);
+    u32 p = map_ls(buf, sizeof buf);
+    if (!p)
+        return FALSE;
+    u16 a[5] = { hi(pdev), lo(pdev), (u16)set, hi(p), lo(p) };
+    drv_sync();
+    in_call++;
+    u16 ok = (u16)call16(fn_gamma, a, 5, NULL);
+    in_call--;
+    unmap_ls(p);
+    if (ok && !set)
+        memcpy(ramp, buf, sizeof buf);
+    return ok != 0;
+}
+
 int drv_init(void)
 {
     char name[64], tr[8];
@@ -267,6 +294,7 @@ int drv_init(void)
     u32 (WINAPI *proc)(u16, const char *) = (void *)GetProcAddress(h, "W16_GetProcAddress");
     call16 = (void *)GetProcAddress(h, "W16_CallProc");
     map_ls = (void *)GetProcAddress(h, "W16_MapLS");
+    unmap_ls = (void *)GetProcAddress(h, "W16_UnMapLS");
     map_sl = (void *)GetProcAddress(h, "W16_MapSL");
     if (!init || !load || !proc || !call16 || !map_ls || !map_sl ||
         init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1'))
@@ -278,6 +306,7 @@ int drv_init(void)
     }
     u32 fn_enable = proc(m, (const char *)5);
     fn_reenable = proc(m, (const char *)31);
+    fn_gamma = proc(m, (const char *)32);
     fn_bitblt = proc(m, (const char *)1);
     fn_disable = proc(m, (const char *)4);
     fn_realize = proc(m, (const char *)10);
@@ -288,7 +317,6 @@ int drv_init(void)
     /* Windows passes NULL for the device type, output file and mode
      * on both calls for the primary display. A device name here can
      * make a minidriver reject the first InquireInfo. */
-    static u8 gdiinfo[256];
     static short dm[16] = { 13 };   /* DRAWMODE: R2_COPYPEN */
     u32 pi = map_ls(gdiinfo, sizeof gdiinfo);
     driver_info = pi;

@@ -569,7 +569,8 @@ DIBs.
 
 ## 6. The display driver's entry points
 
-GDI calls the driver by ordinal (Windows 3.x DDK, unchanged in 9x):
+GDI calls the driver by ordinal. These include the Windows 3.x
+entries and the gamma ramp entry used on Windows 98.
 
 | Ord | Function | | Ord | Function |
 |---|---|---|---|---|
@@ -588,10 +589,11 @@ GDI calls the driver by ordinal (Windows 3.x DDK, unchanged in 9x):
 | 13 | DeviceMode | | 29 | SelectBitmap |
 | 14 | ExtTextOut | | 30 | BitmapBits |
 | 15 | GetCharWidth | | 31 | ReEnable |
-| 16 | DeviceBitmap | | 101-104 | Inquire, SetCursor, MoveCursor, CheckCursor |
+| 16 | DeviceBitmap | | 32 | [DDIGammaRamp](#gdi-gamma-ramps) |
+| | | | 101-104 | Inquire, SetCursor, MoveCursor, CheckCursor |
 
-The arguments are those of the DIBENG function of the same number
-(section 5). `Enable(lpDevice, style, lpDeviceType, lpOutputFile,
+For DIB engine calls the arguments follow the function of the same
+number in section 5. `Enable(lpDevice, style, lpDeviceType, lpOutputFile,
 lpData)`:
 
 1. GDI first calls it with style `InquireInfo` (1): the driver fills the
@@ -936,6 +938,58 @@ QEMU control, a modified W16RECT.DRV returned success with a 640-byte
 pitch at 640×480×16. ChangeDisplaySettingsA returned DISP_CHANGE_FAILED
 and DISPCHK read both fills and the copy on the restored 8-bit driver
 primary.
+
+### GDI gamma ramps
+
+The display driver advertises gamma control through C1_GAMMA_RAMP
+in GDIINFO.dpCaps1 and exports DDIGammaRamp at ordinal 32. See the
+[Cirrus manual, section 12.2](https://vgamuseum.info/images/doc/cirrus/cl-gd755x_srm.pdf#page=176),
+the public [GDI definitions](https://github.com/JHRobotics/vmdisp9x/blob/4bf7e8a170efae9dd85d73287cf2b2b75b54265d/ddk/gdidefs.h#L428-L434)
+and the [export](https://github.com/JHRobotics/vmdisp9x/blob/4bf7e8a170efae9dd85d73287cf2b2b75b54265d/makefile#L352)
+and [calling convention](https://github.com/JHRobotics/vmdisp9x/blob/4bf7e8a170efae9dd85d73287cf2b2b75b54265d/dibcall.c#L183-L198)
+in vmdisp9x.
+
+Pass a far pointer to the current PDEVICE, a Win16 BOOL (zero to
+read, one to write) and a far pointer to 1,536 bytes. Red, green
+and blue each occupy 256 consecutive WORDs. AX reports success.
+Bit 0020h of the WORD at byte 94 of GDIINFO can change on ReEnable.
+Check it again before calling. Use a temporary 16:16 mapping and
+copy a read back to the caller only on success.
+
+In 86Box 11669 on Rage Pro PCI, both ATIR3.DRV and ATI2DRAE.DRV
+exported DDIGammaRamp at both depths. The BASE installation kept
+eBMMode 01. A diagnostic GDI32 recorded dpCaps1 after Enable and
+read the initial ramp directly from the driver when advertised.
+
+| Desktop | dpCaps1 on both | Initial red entries 0, 1, 128, 255 |
+| --- | --- | --- |
+| 640×480×8 | 0B90h | No call |
+| 640×480×16 | 0BB0h | 0000h, 0100h, 8000h, FF00h |
+
+For each driver run the same GDI program on Windows 98 SE and
+win98rw. Test both 8 → 16 → 8 and 16 → 8 → 16 with
+ChangeDisplaySettingsA. Use a fresh screen DC and a memory DC
+from CreateCompatibleDC at each depth. Keep the DC alive for a
+read, write, readback and restore. Try a memory DC write and
+check that it leaves the screen ramp unchanged.
+
+* On SE, GetDeviceGammaRamp and SetDeviceGammaRamp returned FALSE
+  on the memory DC at both depths and on the 8-bit screen. The
+  failed reads left the test buffer filled with A5h.
+* On the 16-bit screen save the initial values. For entry i of
+  channel c (red 1, green 2, blue 3), write
+  257 × (i − floor(i × (255 − i) / (1024 × c))). Reading the ramp
+  returned the high byte of each entry with the low byte cleared.
+  At index 128 the three results were 7100h, 7900h and 7B00h.
+  Restoring the saved values gave an exact match in all 768 entries.
+* With GDI32 forwarding the calls, the four paired runs matched SE.
+  The test executable and the driver files matched by SHA-256 in
+  each pair. The drivers performed the conversion. GDI32 passes
+  all 16 bits of each component in both directions.
+
+The [DISPCHK gamma test](../TESTING.md#desktop-mode-and-readback-on-both-systems)
+also exercises the driver after CDS_TEST. These results concern
+the screen DC. DirectDraw has a separate primary surface ramp.
 
 ### Rage Pro DirectDraw object creation
 

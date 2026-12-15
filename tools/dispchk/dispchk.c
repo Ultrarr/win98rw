@@ -1,7 +1,8 @@
 /* DISPCHK.EXE - temporary desktop mode and GDI readback, Windows 98 and
  * win98rw. Log in C:\DISPCHK.LOG, or the emulator debug console with /T.
  * Request 640x480x16 by default, 640x480x8 with /8. /D keeps a
- * DirectDraw object open across the GDI mode changes.
+ * DirectDraw object open across the GDI mode changes. /G checks
+ * drivers with an 8-bit-per-channel gamma ramp only at 16 bpp.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0500
@@ -14,7 +15,7 @@ static HANDLE log_file;
 static DEVMODEA original, requested;
 static char line[320];
 static BOOL (WINAPI *disp_info)(struct w98rw_disp *);
-static int require_driver;
+static int require_driver, check_gamma;
 
 static void note(const char *s)
 {
@@ -40,6 +41,46 @@ static void mode(DEVMODEA *d, int w, int h, int bpp)
     d->dmBitsPerPel = bpp;
 }
 
+/* Exercise all three channels, including the low bits the driver
+ * drops. Restore the original curve even on a readback mismatch. */
+static int gamma_test(HDC dc, int bpp)
+{
+    static WORD saved[768], trial[768], got[768];
+    HDC mem = CreateCompatibleDC(dc);
+    if (!mem)
+        return 0;
+    for (int i = 0; i < 768; i++) {
+        int x = i % 256;
+        trial[i] = (WORD)((x - x * (255 - x) / (1024 * (1 + i / 256))) * 257);
+        got[i] = 0xA5A5;
+    }
+    int have = GetDeviceGammaRamp(dc, saved) != 0;
+    int ok = !GetDeviceGammaRamp(mem, got) && !SetDeviceGammaRamp(mem, trial);
+    DeleteDC(mem);
+    if (!have && bpp == 8) {
+        if (GetDeviceGammaRamp(dc, got) || SetDeviceGammaRamp(dc, trial))
+            ok = 0;
+        for (int i = 0; i < 768; i++)
+            if (got[i] != 0xA5A5)
+                ok = 0;
+    } else if (have && bpp == 16) {
+        if (!SetDeviceGammaRamp(dc, trial) || !GetDeviceGammaRamp(dc, got))
+            ok = 0;
+        for (int i = 0; i < 768; i++)
+            if (got[i] != (trial[i] & 0xFF00))
+                ok = 0;
+        if (!SetDeviceGammaRamp(dc, saved) || !GetDeviceGammaRamp(dc, got))
+            ok = 0;
+        for (int i = 0; i < 768; i++)
+            if (got[i] != saved[i])
+                ok = 0;
+    } else
+        ok = 0;
+    wsprintfA(line, "DISPCHK: gamma %d bpp, get %d, %s", bpp, have, ok ? "PASS" : "FAIL");
+    note(line);
+    return ok;
+}
+
 /* Measure each desktop with a fresh DC. */
 static int observe(const char *label, DEVMODEA *expect)
 {
@@ -48,7 +89,10 @@ static int observe(const char *label, DEVMODEA *expect)
         return 0;
     int w = GetDeviceCaps(dc, HORZRES), h = GetDeviceCaps(dc, VERTRES);
     int bpp = GetDeviceCaps(dc, BITSPIXEL) * GetDeviceCaps(dc, PLANES);
+    int gamma_ok = !check_gamma || gamma_test(dc, bpp);
     ReleaseDC(NULL, dc);
+    if (!gamma_ok)
+        return 0;
     wsprintfA(line, "DISPCHK: %s %dx%dx%d", label, w, h, bpp);
     note(line);
     if (disp_info) {
@@ -182,6 +226,8 @@ void __stdcall start(void)
             debug = 1;
         else if (cmd[n - 1] == 'D' || cmd[n - 1] == 'd')
             hold_dd = 1;
+        else if (cmd[n - 1] == 'G' || cmd[n - 1] == 'g')
+            check_gamma = 1;
         else if (cmd[n - 1] == '8')
             depth = 8;
         else

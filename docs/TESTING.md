@@ -1135,6 +1135,16 @@ also hold a 40-byte header and 256 four-byte colours at 8 bpp.
 Require the initial, tested, active and restored depths for both
 runs with the Win16 driver still in control.
 
+Add `/G` to test [GDI gamma ramps](cleanroom/win16-display.md#gdi-gamma-ramps)
+on drivers with eight bits per channel at 16 bpp and no gamma
+support at 8 bpp. Use a test desktop. The probe writes a temporary
+curve, reads all three channels, restores the original and checks
+every entry. It expects a memory DC to reject both operations.
+The main QEMU test runs `DISPCHK /T /G` with W16RECT and
+`DISPCHK /T /8 /G` with W16HIGH. Both drivers export DDIGammaRamp
+at both depths and change dpCaps1 on ReEnable. Expect four
+successful gamma checks at each depth across the two runs.
+
 Add `/D` to open DirectDraw before testing the desktop. The probe
 holds the object until after the GDI changes and readback, then
 releases it before reporting PASS. It requests no exclusive access
