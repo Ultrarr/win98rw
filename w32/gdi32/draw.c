@@ -53,6 +53,51 @@ COLORREF px_rgb(struct surf *s, u32 v)
     }
 }
 
+/* At 16 bpp the Windows 98 pixel APIs use the next step for each
+ * nonzero channel, clamped at white. SetPixel rounds to a step before
+ * subtracting one. Bitmap transfers have a different conversion. */
+static u32 point_pixel(struct surf *s, COLORREF c)
+{
+    if (s->bpp == 16) {
+        int r = GetRValue(c) - 4;
+        int g = GetGValue(c) - (s->gmask == 0x7E0 ? 2 : 4);
+        int b = GetBValue(c) - 4;
+        c = RGB(r > 0 ? r : 0, g > 0 ? g : 0, b > 0 ? b : 0);
+    }
+    return px_color(s, c);
+}
+
+static unsigned point_channel(unsigned v, unsigned shift)
+{
+    unsigned c = v ? (v + 1) << shift : 0;
+    return c < 256 ? c : 255;
+}
+
+static COLORREF point_rgb(struct surf *s, u32 v)
+{
+    if (s->bpp != 16)
+        return px_rgb(s, v);
+    int rgb565 = s->gmask == 0x7E0;
+    return RGB(point_channel(v >> (rgb565 ? 11 : 10) & 31, 3),
+               point_channel(v >> 5 & (rgb565 ? 63 : 31), rgb565 ? 2 : 3),
+               point_channel(v & 31, 3));
+}
+
+/* BitBlt into a true-colour bitmap repeats the low bit of each
+ * source channel in the vacated positions. */
+static unsigned blt_channel(unsigned v, unsigned shift)
+{
+    return (v << shift) | ((v & 1) ? (1u << shift) - 1 : 0);
+}
+
+static u32 blt_rgb16(struct surf *s, u32 v)
+{
+    int rgb565 = s->gmask == 0x7E0;
+    return blt_channel(v >> (rgb565 ? 11 : 10) & 31, 3) << 16 |
+           blt_channel(v >> 5 & (rgb565 ? 63 : 31), rgb565 ? 2 : 3) << 8 |
+           blt_channel(v & 31, 3);
+}
+
 static inline u8 *row(struct surf *s, int y) { return s->bits + y * s->pitch; }
 
 u32 px_get(struct surf *s, int x, int y)
@@ -313,12 +358,12 @@ EXPORT COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
         return CLR_INVALID;
     MF3(d, MFO_SETPIXEL, x, y, c);
     begin(d);
-    u32 v = px_color(d->s, c);
+    u32 v = point_pixel(d->s, c);
     int X = lx(d, x), Y = ly(d, y);
     if (!rl_hit(&d->eff, X, Y))
         return CLR_INVALID;
     px_put(d->s, X, Y, v);
-    return px_rgb(d->s, v);
+    return point_rgb(d->s, v);
 }
 EXPORT BOOL WINAPI SetPixelV(HDC h, int x, int y, COLORREF c) { return SetPixel(h, x, y, c) != CLR_INVALID; }
 
@@ -331,7 +376,15 @@ EXPORT COLORREF WINAPI GetPixel(HDC h, int x, int y)
     if (!rl_hit(&d->eff, X, Y))
         return CLR_INVALID;
     begin(d);
-    return px_rgb(d->s, px_get(d->s, X, Y));
+    return point_rgb(d->s, px_get(d->s, X, Y));
+}
+
+EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return CLR_INVALID;
+    return point_rgb(d->s, point_pixel(d->s, c));
 }
 
 /* ---------------------------------------------------------------- lines */
@@ -1553,6 +1606,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 if (raw) s = sv;
                 else if (use_map) s = map[sv];
                 else if (ds->bpp == 1) s = px_rgb(src, sv) == sbk ? 1 : 0;
+                else if (src->bpp == 16 && ds->bpp >= 24) s = blt_rgb16(src, sv);
                 else s = px_color(ds, px_rgb(src, sv));
                 if (code != 0xCC) {
                     u32 p = pat;

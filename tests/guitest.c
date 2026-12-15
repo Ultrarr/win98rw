@@ -1723,6 +1723,70 @@ static void test_splash(HINSTANCE inst)
     DestroyWindow(bar);
 }
 
+static void test_pixel_colours(HDC screen)
+{
+    PALETTEENTRY pal[256];
+    if (GetSystemPaletteEntries(screen, 0, 256, pal) != 256)
+        fail(153, "read desktop palette");
+    /* Samples from SE include a red rollover, a blue step and the
+     * index of the marker in the fullscreen Flip comparison. */
+    static const struct { BYTE index, r, g, b; } colours[] = {
+        { 10, 95, 63, 63 }, { 15, 255, 63, 63 }, { 16, 63, 95, 63 },
+        { 34, 191, 159, 63 }, { 58, 63, 63, 95 }, { 245, 223, 223, 191 },
+    };
+    for (unsigned i = 0; i < sizeof colours / sizeof colours[0]; i++) {
+        PALETTEENTRY p = pal[colours[i].index];
+        if (p.peRed != colours[i].r || p.peGreen != colours[i].g || p.peBlue != colours[i].b)
+            fail(153, "initial desktop colours");
+    }
+
+    HDC src = CreateCompatibleDC(screen), dst = CreateCompatibleDC(screen);
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi = { 0 };
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biPlanes = 1;
+    bi.h.biWidth = 4;
+    bi.h.biHeight = -1;
+    bi.h.biBitCount = 32;
+    DWORD *out;
+    HBITMAP wide = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&out, NULL, 0);
+    HGDIOBJ old = SelectObject(dst, wide);
+    if (!src || !wide || !old)
+        fail(154, "32-bit pixel test bitmap");
+    for (int rgb565 = 0; rgb565 <= 1; rgb565++) {
+        bi.h.biBitCount = 16;
+        bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
+        bi.masks[0] = 0xF800; bi.masks[1] = 0x7E0; bi.masks[2] = 31;
+        WORD *bits;
+        HBITMAP bmp = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+        HGDIOBJ prev = SelectObject(src, bmp);
+        if (!bmp || !prev)
+            fail(154, "16-bit pixel test bitmap");
+        bits[0] = rgb565 ? 0x0843 : 0x0443;     /* channel values 1, 2, 3 */
+        bits[1] = 0;
+        bits[2] = rgb565 ? 0xFFFF : 0x7FFF;
+        check_pixel(155, src, 0, 0, RGB(16, rgb565 ? 12 : 24, 32), "read 16-bit pixel");
+        check_pixel(155, src, 1, 0, RGB(0, 0, 0), "black");
+        check_pixel(155, src, 2, 0, RGB(255, 255, 255), "white");
+        COLORREF want = RGB(0, rgb565 ? 8 : 0, 16);
+        if (SetPixel(src, 3, 0, RGB(11, 6, 12)) != want || bits[3] != (rgb565 ? 0x21 : 1) ||
+            GetNearestColor(src, RGB(11, 6, 12)) != want)
+            fail(156, "16-bit colour thresholds");
+        check_pixel(156, src, 3, 0, want, "16-bit colour after SetPixel");
+        if (!BitBlt(dst, 0, 0, 1, 1, src, 0, 0, SRCCOPY) || out[0] != (rgb565 ? 0x0F081F : 0x0F101F))
+            fail(157, "16 to 32 bit copy");
+        out[0] = 0x080808;
+        if (!BitBlt(src, 0, 0, 1, 1, dst, 0, 0, SRCCOPY) || bits[0] != (rgb565 ? 0x0841 : 0x0421))
+            fail(157, "32 to 16 bit copy");
+        SelectObject(src, prev);
+        DeleteObject(bmp);
+    }
+    SelectObject(dst, old);
+    DeleteObject(wide);
+    DeleteDC(src);
+    DeleteDC(dst);
+    note("desktop palette and 16-bit pixels: PASS");
+}
+
 void __stdcall start(void)
 {
     for (const char *c = GetCommandLineA(); *c; c++)
@@ -1757,6 +1821,7 @@ void __stdcall start(void)
     if (sw < 320 || sh < 200 || bpp != 8)
         fail(2, "GetDeviceCaps");
     if (testmode) {
+        test_pixel_colours(sdc);
         /* QEMU's VGA: the DAC holds our palette (entry 6 is the static teal) */
         unsigned char r, g, b;
         __asm__ volatile("outb %b0, %w1" :: "a"((unsigned char)6), "d"(0x3C7));

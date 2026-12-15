@@ -1318,11 +1318,6 @@ EXPORT UINT WINAPI GetNearestPaletteIndex(HPALETTE h, COLORREF c)
     }
     return best;
 }
-EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
-{
-    DC_OR(CLR_INVALID);
-    return px_rgb(d->s, px_color(d->s, c));
-}
 EXPORT BOOL WINAPI UpdateColors(HDC h) { return TRUE; }
 
 /* ----------------------------------------------------------- device caps */

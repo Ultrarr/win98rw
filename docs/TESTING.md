@@ -767,6 +767,13 @@ or `SET W98RW_VIDEO=800x600x16` before starting (the video card needs
 such a VBE mode; without the variable the mode of the control panel's
 Display page is used, 640x480x8 at first).
 
+GUITEST /T checks 153–157 compare the initial 8 bpp system palette
+and [16-bit GDI pixels](cleanroom/ati-base.md#gdi-pixel-colours) with
+Windows 98 SE. Check the result of SetPixel, GetPixel and
+GetNearestColor and the underlying DIB words for RGB555 and RGB565.
+Copy a pixel into a 32-bit DIB and another back to 16 bits. Look for
+`desktop palette and 16-bit pixels: PASS` before the window tests.
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)

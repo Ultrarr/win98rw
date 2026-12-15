@@ -667,9 +667,12 @@ Next display work on emulators, in order:
    [Primary flipping](cleanroom/ati-base.md#primary-flipping-chains)
    on Rage Pro PCI now uses the installed driver's Flip callback.
    Both packages match SE for page placement, switching back to GDI
-   and loss and restoration on re-entry to fullscreen mode. Check
-   the separate GetPixel colour difference present before the first
-   flip, then extend game coverage.
+   and loss and restoration on re-entry to fullscreen mode.
+   [GDI colours](cleanroom/ati-base.md#gdi-pixel-colours) now match
+   for the default indexed desktop and for GetPixel on RGB555 and
+   RGB565. The same checks pass before and after primary flips.
+   Check the halftone palette and 16-bit brush fills separately.
+   Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost
