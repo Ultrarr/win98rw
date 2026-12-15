@@ -215,7 +215,7 @@ written against later Windows versions.
 |---|---|
 | kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 166 / timeout, `debugger` timeout / crash, `directory` crash / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / crash, `file` 35565 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` crash / crash, `locale` timeout / timeout, `mailslot` 91 / 56, `module` 16 / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` crash / timeout, `profile` 183 / 181, `resource` 0 / 0, `sync` 114 / crash, `thread` crash / crash, `time` 18 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 67 / 66, `virtual` 3756 / 1, `volume` 133 / crash |
 | user32 | `broadcast` 10 / 10, `class` 674 / crash, `clipboard` timeout / timeout, `combo` 125 / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` 32 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 660 / timeout, `listbox` 436 / 120, `menu` crash / timeout, `monitor` 90 / 110, `msg` timeout / 0 (the same caveat), `resource` 2 / 3, `scroll` 12 (some runs: timeout) / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 3 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
-| gdi32 | `bitmap` crash / crash, `brush` 522 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 330 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2574 / crash, `palette` 1533 / 1048, `path` 940 / 67, `pen` 432 / 704 |
+| gdi32 | `bitmap` crash / crash, `brush` 522 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 330 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2574 / crash, `palette` 1526 / 1048, `path` 940 / 67, `pen` 432 / 704 |
 | comctl32 | `animate` 6 (3 when run alone: in the full run its window class is sometimes missing) / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 18 / 4, `imagelist` crash / crash, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 425 / 37, `misc` crash / timeout, `monthcal` 44 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` crash / crash, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 3066 / 1460, `taskdialog` 3 / 3, `toolbar` 31 / 31, `tooltips` 22 / 30, `trackbar` 6 / 3, `treeview` crash / crash, `updown` 12 / 3 |
 
 Where win98rw does worse than Windows 98, by theme (the next fixes):
@@ -224,7 +224,16 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   for its child processes past its limit in the full run), `listbox`, `dce`, `sysparams` (frame metrics a pixel
   off), `combo`.
 - GDI32: `brush` (pattern brushes from `DIB_PAL_COLORS` bits), `clipping`,
-  `path`, `palette`, `gdiobj`.
+  `path`, `gdiobj`. In `palette`, all but two failures come from
+  `test_system_palette_entries`, which expects NT's answer for a device
+  without a palette (no entries copied, black in 10–245). Windows 98
+  fails it too: it copies halftone colours there
+  ([measured](../cleanroom/ati-base.md#system-and-halftone-palettes)),
+  and its own count comes almost all from that function. The test reads
+  three DCs: the screen (halftone colours), a metafile DC (on win98rw a
+  memory DC with a 1-bit bitmap, so the constant grey) and a bad handle
+  (nothing copied), and every untouched entry fails as well. The other
+  two are `DIBINDEX` colours.
 - COMCTL32: `listview` (header and edit-box message sequences,
   ownerdata notifications), `monthcal` (day-state ranges, hit test
   flags), `header` (custom height), `updown` and `trackbar` (message
