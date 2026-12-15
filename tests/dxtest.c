@@ -246,8 +246,14 @@ static void t_objects(void)
     DDCAPS c;
     memset(&c, 0, sizeof c);
     c.dwSize = sizeof c;
-    HR(IDirectDraw7_GetCaps(dd7, (DDCAPS *)&c, NULL), DD_OK);
+    DDCAPS h;
+    memset(&h, 0, sizeof h);
+    h.dwSize = sizeof h;
+    HR(IDirectDraw7_GetCaps(dd7, (DDCAPS *)&c, &h), DD_OK);
     CHECK(c.dwCaps & DDCAPS_BLT, "no DDCAPS_BLT");
+    /* the runtime marks every device windowed; the HEL is certified only */
+    CHECK((c.dwCaps2 & DDCAPS2_CANRENDERWINDOWED) && h.dwCaps2 == DDCAPS2_CERTIFIED,
+          "device and HEL dwCaps2 %x/%x", (unsigned)c.dwCaps2, (unsigned)h.dwCaps2);
     note("caps %x %x, %u KiB video memory, %u KiB free", (unsigned)c.dwCaps, (unsigned)c.dwCaps2,
          (unsigned)(c.dwVidMemTotal >> 10), (unsigned)(c.dwVidMemFree >> 10));
     c.dwSize = 12;
@@ -445,6 +451,8 @@ static void t_emulation(void)
           !sw.dwVidMemTotal && !sw.dwVidMemFree && (sw.dwCaps & DDCAPS_BLT), "emulation caps");
     CHECK((hw.dwCaps2 & DDCAPS2_CERTIFIED) && (sw.dwCaps2 & DDCAPS2_CERTIFIED),
           "disabled device and HEL certification");
+    CHECK(hw.dwCaps2 == (DDCAPS2_CANRENDERWINDOWED | DDCAPS2_CERTIFIED) && sw.dwCaps2 == DDCAPS2_CERTIFIED,
+          "emulation dwCaps2 %x/%x", (unsigned)hw.dwCaps2, (unsigned)sw.dwCaps2);
     CHECK(sw.dwCKeyCaps == DDCKEYCAPS_SRCBLT && sw.dwSSBCKeyCaps == sw.dwCKeyCaps &&
           sw.dwSVBCKeyCaps == sw.dwCKeyCaps && sw.dwVSBCKeyCaps == sw.dwCKeyCaps, "emulation colour key caps");
     check_hel_stretch(&sw);
@@ -2965,6 +2973,8 @@ static void t_hal(IDirectDraw *dd)
     CHECK(!(hw.dwCaps2 & DDCAPS2_PRIMARYGAMMA), "unexpected primary gamma");
     CHECK((hw.dwCaps2 & DDCAPS2_CERTIFIED) && (emu.dwCaps2 & DDCAPS2_CERTIFIED),
           "HAL and HEL certification");
+    CHECK((hw.dwCaps2 & DDCAPS2_CANRENDERWINDOWED) && emu.dwCaps2 == DDCAPS2_CERTIFIED,
+          "HAL and HEL dwCaps2 %x/%x", (unsigned)hw.dwCaps2, (unsigned)emu.dwCaps2);
     IDirectDraw7 *dd7 = NULL;
     DDDEVICEIDENTIFIER2 id = { 0 };
     HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw7, (void **)&dd7), DD_OK);

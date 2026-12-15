@@ -752,7 +752,11 @@ static int init_display(void)
     c->dwSize = sizeof *c;
     c->dwCaps = DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_BLTSTRETCH | DDCAPS_COLORKEY | DDCAPS_PALETTE |
                 DDCAPS_CANBLTSYSMEM | DDCAPS_BLTDEPTHFILL | DDCAPS_CANCLIP | DDCAPS_CANCLIPSTRETCHED;
-    c->dwCaps2 = DDCAPS2_CANRENDERWINDOWED | DDCAPS2_WIDESURFACES | DDCAPS2_NOPAGELOCKREQUIRED;
+    /* The device side of the VBE driver and the chip drivers built on it:
+     * its heap is linear, so a surface may be wider than the primary, and
+     * CPU blits need no page lock. The runtime adds CANRENDERWINDOWED to
+     * every device in dd_GetCaps; the HEL result reports none of these. */
+    c->dwCaps2 = DDCAPS2_WIDESURFACES | DDCAPS2_NOPAGELOCKREQUIRED;
     c->dwZBufferBitDepths = DDBD_16 | DDBD_32;
     c->dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT |
                     DDCKEYCAPS_SRCBLTCLRSPACE | DDCKEYCAPS_DESTBLTCLRSPACE;
