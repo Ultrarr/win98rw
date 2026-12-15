@@ -8,7 +8,8 @@
 /* A snapshot remembers what it was asked for and walks the live tables
  * by position (our choice: the process and module tables are small and
  * a program walks them right after taking the snapshot). Processes are
- * the running Win32 ones; modules those of the one asked for (0: this
+ * the running Win32 ones, with the process that started each and its
+ * running threads; modules those of the one asked for (0: this
  * one), its own first, then the shared DLLs. Threads are those of every
  * process; the heap list has each process's one heap, whose blocks are
  * not listed (Heap32First finds none). */
@@ -49,6 +50,16 @@ EXPORT HANDLE WINAPI CreateToolhelp32Snapshot(DWORD flags, DWORD pid)
     return INVALID_HANDLE_VALUE;
 }
 
+/* the running threads of p, as Windows 98 counts them for cntThreads */
+static DWORD proc_threads(struct proc *p)
+{
+    DWORD n = 0;
+    for (u32 i = 0; i < threads_top; i++)
+        if (threads[i].state == T_RUN && threads[i].proc == p)
+            n++;
+    return n ? n : 1;
+}
+
 static BOOL proc_entry(HANDLE h, LPPROCESSENTRY32 e, int first)
 {
     struct snap *sn = snap_get(h);
@@ -67,7 +78,8 @@ static BOOL proc_entry(HANDLE h, LPPROCESSENTRY32 e, int first)
         e->dwSize = size;
         e->cntUsage = 1;
         e->th32ProcessID = p->pid;
-        e->cntThreads = 1;
+        e->th32ParentProcessID = p->parent;
+        e->cntThreads = proc_threads(p);
         e->pcPriClassBase = 8;
         const char *path = p->path[0] ? p->path : p->exe ? p->exe->path : "";
         if (size >= sizeof *e)

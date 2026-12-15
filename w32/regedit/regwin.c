@@ -11,8 +11,13 @@
  *                         or go to its parent
  *   Tab                   between the keys and the values
  *   Del, F2, F5           delete, rename, refresh
+ *   letters               go to the next key or value whose name starts
+ *                         with what was typed (see typeahead)
  * Menus: Registry (import, export, exit), Edit (modify, new key and
- * values, delete, rename), View (refresh), Help.
+ * values, delete, rename), View (refresh), Help. A right click, Shift+F10
+ * or the menu key shows the shortcut menu of a key (expand or collapse,
+ * new, delete, rename, export, copy the key's name), of a value (modify,
+ * delete, rename) or of the empty part of the value list (new).
  *
  * Renaming a key copies it with everything under it and deletes the old
  * one, as there is no rename call in the Win32 registry API. Everything
@@ -22,7 +27,8 @@
  * Russian (regedit.rc), picked by the user's language.
  *
  * REGEDIT /T runs a self-test: it drives the window with a timer (new key,
- * values of each type, modify, rename, export, delete, import) and checks
+ * values of each type, modify, rename, export, delete, import, the
+ * shortcut menus, search by the first letters) and checks
  * each step through the registry API, not through the strings, so it works
  * in either language; it prints REGEDIT: PASS.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -57,6 +63,8 @@ static HWND mainwnd, tree, vals;
 static int split = 200, name_w = 150, dragging, vals_focus;
 static char status[600];
 static int testing, test_step, in_step, test_rc;
+static UINT test_pick;               /* the self-test's choice in the next shortcut menu */
+static unsigned test_menu;          /* the commands that menu offered, bit id - 100 */
 static const char *auto_answer;     /* the self-test's answer to the next dialog */
 static BYTE buf[65536];
 
@@ -874,6 +882,27 @@ static void import_file(void)
     message(msg, e ? MB_ICONSTOP : MB_ICONINFORMATION);
 }
 
+/* Edit > Copy Key Name: the selected key's full name as text */
+static void copy_name(void)
+{
+    struct node *n = cur_node();
+    if (!n || !n->depth || !OpenClipboard(mainwnd))
+        return;
+    EmptyClipboard();
+    size_t l = strlen(n->path) + 1;
+    HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, l);
+    char *p = g ? GlobalLock(g) : NULL;
+    if (p) {
+        memcpy(p, n->path, l);
+        GlobalUnlock(g);
+        if (!SetClipboardData(CF_TEXT, g))
+            GlobalFree(g);
+    } else if (g)
+        GlobalFree(g);
+    CloseClipboard();
+}
+
+
 static void toggle(int i)
 {
     struct node *n = node_at(i);
@@ -909,11 +938,164 @@ static void command(int id)
         else
             rename_key();
         break;
+    case IDM_EXPAND: toggle(cursel(tree)); break;
+    case IDM_COPYNAME: copy_name(); break;
     case IDM_REFRESH: refresh(); break;
     case IDM_ABOUT:
         message(T(IDS_ABOUT), MB_ICONINFORMATION);
         break;
     }
+}
+
+/* ------------------------------------------------------- shortcut menus */
+
+/* The shortcut menu of the list box lb, for a right click at the screen
+ * point lp, or for the keyboard (Shift+F10, the menu key: lp is -1). A
+ * click on a key or a value selects it first, as in Windows 98; a click
+ * in the value list below the last value clears the selection and offers
+ * only New. Commands that would do nothing there are grayed. */
+static void context_menu(HWND lb, LPARAM lp)
+{
+    if (lb != tree && lb != vals)
+        return;
+    POINT pt;
+    int i;
+    if (lp == (LPARAM)-1) {             /* the keyboard: at the selected item */
+        RECT r = { 0, 0, 0, 0 };
+        i = cursel(lb);
+        if (i >= 0)
+            SendMessageA(lb, LB_GETITEMRECT, i, (LPARAM)&r);
+        pt.x = r.left + 24;
+        pt.y = i >= 0 ? r.bottom : 0;
+        ClientToScreen(lb, &pt);
+    } else {
+        pt.x = (short)LOWORD(lp);
+        pt.y = (short)HIWORD(lp);
+        POINT c = pt;
+        ScreenToClient(lb, &c);
+        LRESULT hit = SendMessageA(lb, LB_ITEMFROMPOINT, 0, MAKELPARAM(c.x, c.y));
+        i = HIWORD(hit) ? -1 : (int)LOWORD(hit);
+        if (lb == tree && i < 0)
+            return;                     /* below the keys: no menu */
+    }
+    SetFocus(lb);
+    vals_focus = lb == vals;
+    if (lb == tree) {
+        if (i != cursel(tree))
+            select_key(i);
+    } else if (lp != (LPARAM)-1)
+        SendMessageA(vals, LB_SETCURSEL, i, 0);
+    struct node *n = cur_node();
+    struct val *v = lb == vals ? val_at(cursel(vals)) : NULL;
+    HMENU all = LoadMenuA(inst, MAKEINTRESOURCEA(IDR_POPUP));
+    if (!all || !n)
+        return;
+    int which = lb == tree ? 0 : v ? 1 : 2;
+    HMENU m = GetSubMenu(all, which);
+    UINT off = MF_BYCOMMAND | MF_GRAYED;
+    if (which == 0) {
+        if (n->open)
+            ModifyMenuA(m, IDM_EXPAND, MF_BYCOMMAND | MF_STRING, IDM_EXPAND, T(IDS_COLLAPSE));
+        if (!n->kids && !n->open)
+            EnableMenuItem(m, IDM_EXPAND, off);
+        SetMenuDefaultItem(m, IDM_EXPAND, FALSE);
+        if (!n->depth) {                /* My Computer */
+            for (UINT c = IDM_NEWKEY; c <= IDM_NEWDWORD; c++)
+                EnableMenuItem(m, c, off);
+            EnableMenuItem(m, IDM_COPYNAME, off);
+        }
+        if (n->depth < 2) {             /* My Computer and the root keys */
+            EnableMenuItem(m, IDM_DELETE, off);
+            EnableMenuItem(m, IDM_RENAME, off);
+        }
+    } else if (which == 1) {
+        SetMenuDefaultItem(m, IDM_MODIFY, FALSE);
+        if (v->unset)
+            EnableMenuItem(m, IDM_DELETE, off);
+        if (!*v->name)
+            EnableMenuItem(m, IDM_RENAME, off);
+    } else if (!n->depth)
+        for (UINT c = IDM_NEWKEY; c <= IDM_NEWDWORD; c++)
+            EnableMenuItem(m, c, off);
+    UINT id;
+    if (testing) {                      /* the self-test: what is offered, then its pick */
+        test_menu = 0;
+        for (UINT c = 101; c < 132; c++) {
+            UINT st = GetMenuState(m, c, MF_BYCOMMAND);
+            if (st != (UINT)-1 && !(st & MF_GRAYED))
+                test_menu |= 1u << (c - 100);
+        }
+        id = test_pick && (test_menu & (1u << (test_pick - 100))) ? test_pick : 0;
+        test_pick = 0;
+    } else
+        id = (UINT)TrackPopupMenu(m, TPM_LEFTALIGN | TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0,
+                                  mainwnd, NULL);
+    DestroyMenu(all);
+    if (id)
+        command((int)id);
+}
+
+/* ----------------------------------------------------------- type-ahead */
+
+/* Typing in the key tree or the value list goes to the next item whose
+ * name starts with the letters typed, as the tree and list views of
+ * Windows 98 do:
+ *   - letters typed less than a second apart make one prefix ("so" goes
+ *     to Software, past System), searched from the selected item itself,
+ *     so the selection stays while it still matches;
+ *   - a new prefix (after a pause, or in the other half) starts from the
+ *     item after the selected one, so typing one letter again and again
+ *     steps through the names starting with it; so does one letter
+ *     typed several times quickly ("sss");
+ *   - the search wraps around at the end and only sees what the list
+ *     shows (the keys of closed keys are not searched);
+ *   - case does not matter, in the user's code page (CharUpperBuff);
+ *   - when nothing matches, the selection stays.
+ * time is the message time of the key. 1 if c was used. */
+static int typeahead(HWND h, unsigned char c, DWORD time)
+{
+    static char typed[64];
+    static int len;
+    static DWORD last;
+    static HWND where;
+    if (c < 32 || (h != tree && h != vals))
+        return 0;
+    if (h != where || time - last > 1000)
+        len = 0;
+    where = h;
+    last = time;
+    if (len < (int)sizeof typed - 1)
+        typed[len++] = (char)c;
+    typed[len] = 0;
+    int same = 1;
+    for (int k = 1; k < len; k++)
+        same &= typed[k] == typed[0];
+    int plen = same ? 1 : len, n = count(h), cur = cursel(h);
+    if (!n)
+        return 1;
+    char want[64], name[300];
+    memcpy(want, typed, plen);
+    CharUpperBuffA(want, plen);
+    int start = same ? cur + 1 : cur < 0 ? 0 : cur;
+    for (int k = 0; k < n; k++) {
+        int i = ((start < 0 ? 0 : start) + k) % n;
+        if (SendMessageA(h, LB_GETTEXTLEN, i, 0) >= (LRESULT)sizeof name)
+            continue;
+        SendMessageA(h, LB_GETTEXT, i, (LPARAM)name);
+        if ((int)strlen(name) < plen)
+            continue;
+        CharUpperBuffA(name, plen);
+        if (memcmp(name, want, plen))
+            continue;
+        if (i != cur) {
+            if (h == tree)
+                select_key(i);
+            else
+                SendMessageA(vals, LB_SETCURSEL, i, 0);
+        }
+        return 1;
+    }
+    return 1;
 }
 
 /* keys the list boxes do not handle; 1 if used */
@@ -1119,6 +1301,36 @@ static int select_value(const char *name)
     return 0;
 }
 
+#define BIT(id) (1u << ((id) - 100))
+
+/* a right click on item i of a list box (i past the end: below the
+ * last item), through WM_CONTEXTMENU as USER32 sends it */
+static void rclick(HWND lb, int i, UINT pick)
+{
+    RECT r = { 0, 0, 0, 0 };
+    int n = count(lb);
+    if (i < n) {
+        SendMessageA(lb, LB_SETTOPINDEX, i, 0);
+        SendMessageA(lb, LB_GETITEMRECT, i, (LPARAM)&r);
+    } else {
+        SendMessageA(lb, LB_SETTOPINDEX, 0, 0);
+        r.left = 0;
+        r.top = r.bottom = n * ROW_H + 2 * ROW_H;
+    }
+    POINT pt = { r.left + 30, (r.top + r.bottom) / 2 };
+    ClientToScreen(lb, &pt);
+    test_pick = pick;
+    SendMessageA(mainwnd, WM_CONTEXTMENU, (WPARAM)lb, MAKELPARAM(pt.x, pt.y));
+}
+
+static int val_index(const char *name)
+{
+    for (int i = 0; i < vcount(); i++)
+        if (!_stricmp(val_at(i)->name, name))
+            return i;
+    return -1;
+}
+
 #define BASE "HKEY_LOCAL_MACHINE\\Software\\win98rw"
 #define FAIL(n, what) do { test_end(n, what); return; } while (0)
 
@@ -1139,6 +1351,7 @@ static void test_tick(void)
             FAIL(2, "opening the tree down to Software\\win98rw");
         RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\GuiTest");
         RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\GuiTest2");
+        RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\GuiMenu");
         refresh();
         break;
     case 1:                             /* Edit > New > Key, named in the rename dialog */
@@ -1239,6 +1452,99 @@ static void test_tick(void)
         RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\GuiTest2");
         remove("GUIEXP.REG");
         break;
+    case 7: {                           /* the shortcut menus */
+        const char *names[] = { "Apple", "Avocado", "Banana" };
+        if (RegCreateKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\GuiMenu", &k))
+            FAIL(18, "creating GuiMenu");
+        for (int j = 0; j < 3; j++)
+            RegSetValueExA(k, names[j], 0, REG_SZ, (const BYTE *)names[j], (DWORD)strlen(names[j]) + 1);
+        RegCloseKey(k);
+        refresh();
+        int p = select_path(BASE);
+        expand(p);
+        int i = find_child(p, "GuiMenu");
+        if (i < 0)
+            FAIL(18, "GuiMenu in the tree");
+        auto_answer = "Kid";
+        rclick(tree, i, IDM_NEWKEY);
+        if (!key_exists(BASE "\\GuiMenu\\Kid") || strcmp(sel_path(), BASE "\\GuiMenu\\Kid"))
+            FAIL(19, "a key's shortcut menu: New > Key on the key clicked");
+        /* GuiMenu had no subkeys yet: Expand is grayed */
+        if ((test_menu & (BIT(IDM_NEWSTR) | BIT(IDM_DELETE) | BIT(IDM_RENAME) | BIT(IDM_EXPORT) | BIT(IDM_COPYNAME))) !=
+                (BIT(IDM_NEWSTR) | BIT(IDM_DELETE) | BIT(IDM_RENAME) | BIT(IDM_EXPORT) | BIT(IDM_COPYNAME)) ||
+            (test_menu & (BIT(IDM_MODIFY) | BIT(IDM_EXPAND))))
+            FAIL(20, "what a key's shortcut menu offers");
+        select_key(find_child(0, "HKEY_LOCAL_MACHINE"));
+        test_pick = IDM_DELETE;         /* Shift+F10 on a root key: no Delete, no Rename */
+        SendMessageA(mainwnd, WM_CONTEXTMENU, (WPARAM)tree, (LPARAM)-1);
+        if ((test_menu & (BIT(IDM_DELETE) | BIT(IDM_RENAME))) || !(test_menu & (BIT(IDM_NEWKEY) | BIT(IDM_EXPAND))) ||
+            !key_exists("HKEY_LOCAL_MACHINE\\Software"))
+            FAIL(21, "a root key's shortcut menu");
+        select_path(BASE "\\GuiMenu");
+        test_pick = IDM_COPYNAME;
+        SendMessageA(mainwnd, WM_CONTEXTMENU, (WPARAM)tree, (LPARAM)-1);
+        b[0] = 0;
+        if (OpenClipboard(mainwnd)) {
+            HANDLE g = GetClipboardData(CF_TEXT);
+            const char *t = g ? GlobalLock(g) : NULL;
+            if (t)
+                snprintf(b, sizeof b, "%s", t);
+            if (g)
+                GlobalUnlock(g);
+            CloseClipboard();
+        }
+        if (strcmp(b, BASE "\\GuiMenu"))
+            FAIL(22, "Copy Key Name");
+        auto_answer = "Cherry";         /* below the values: only New */
+        rclick(vals, vcount(), IDM_NEWSTR);
+        if (!reg_str(BASE "\\GuiMenu", "Cherry", b, sizeof b) || (test_menu & BIT(IDM_MODIFY)) ||
+            !(test_menu & BIT(IDM_NEWDWORD)))
+            FAIL(23, "the value list's shortcut menu: New > String Value");
+        rclick(vals, val_index(""), IDM_RENAME);
+        if ((test_menu & (BIT(IDM_RENAME) | BIT(IDM_DELETE))) || !(test_menu & BIT(IDM_MODIFY)) ||
+            cursel(vals) != val_index(""))
+            FAIL(24, "the shortcut menu of (Default), not set");
+        auto_answer = "red";
+        rclick(vals, val_index("Cherry"), IDM_MODIFY);
+        if (!reg_str(BASE "\\GuiMenu", "Cherry", b, sizeof b) || strcmp(b, "red"))
+            FAIL(25, "a value's shortcut menu: Modify");
+        rclick(vals, val_index("Cherry"), IDM_DELETE);
+        if (reg_str(BASE "\\GuiMenu", "Cherry", b, sizeof b) || val_index("Cherry") >= 0)
+            FAIL(26, "a value's shortcut menu: Delete");
+        break;
+    }
+    case 8: {                           /* search by the first letters */
+        DWORD t = GetTickCount();
+        SetFocus(vals);
+        SendMessageA(vals, LB_SETCURSEL, val_index(""), 0);
+        typeahead(vals, 'a', t);
+        if (cursel(vals) != val_index("Apple"))
+            FAIL(27, "a letter goes to the first value starting with it");
+        typeahead(vals, 'a', t + 100);
+        if (cursel(vals) != val_index("Avocado"))
+            FAIL(28, "the same letter again goes to the next one");
+        typeahead(vals, 'a', t + 200);
+        if (cursel(vals) != val_index("Apple"))
+            FAIL(29, "the search wraps around");
+        typeahead(vals, 'b', t + 2000);
+        typeahead(vals, 'A', t + 4000);
+        typeahead(vals, 'v', t + 4100);
+        if (cursel(vals) != val_index("Avocado"))
+            FAIL(30, "letters typed quickly make one prefix, in either case");
+        typeahead(vals, 'x', t + 4200);
+        if (cursel(vals) != val_index("Avocado"))
+            FAIL(31, "no match keeps the selection");
+        select_path(BASE);              /* the tree, through the window's messages */
+        SetFocus(tree);
+        for (const char *c = "guim"; *c; c++)
+            PostMessageA(tree, WM_CHAR, (WPARAM)(unsigned char)*c, 0);
+        break;
+    }
+    case 9:
+        if (strcmp(sel_path(), BASE "\\GuiMenu") || val_index("Banana") < 0)
+            FAIL(32, "typing a key's name in the tree selects it and shows its values");
+        RegDeleteKeyA(HKEY_LOCAL_MACHINE, "Software\\win98rw\\GuiMenu");
+        break;
     default:
         FAIL(0, "");
     }
@@ -1274,6 +1580,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return 0;
         }
         command(LOWORD(wp));
+        return 0;
+    case WM_CONTEXTMENU:
+        context_menu((HWND)wp, lp);
         return 0;
     case WM_SIZE:
         layout();
@@ -1367,6 +1676,8 @@ int regwin_main(int test)
     int rc = 0;
     while (GetMessageA(&msg, NULL, 0, 0) > 0) {
         if (msg.message == WM_KEYDOWN && key(msg.hwnd, msg.wParam))
+            continue;
+        if (msg.message == WM_CHAR && typeahead(msg.hwnd, (unsigned char)msg.wParam, msg.time))
             continue;
         TranslateMessage(&msg);
         DispatchMessageA(&msg);

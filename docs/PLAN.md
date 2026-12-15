@@ -461,8 +461,9 @@ Done:
   `DRVINST /F` and the Drivers page find drivers for the computer's
   devices in a driver pack (`make system DRIVERPACK=1`,
   [DRIVERPACK.md](DRIVERPACK.md)).
-- `REGEDIT.EXE` (#23, #34): the window as in Windows 98, .REG import and
-  export, a text mode, the Windows 98 command line.
+- `REGEDIT.EXE` (#23, #34, #380): the window as in Windows 98, .REG
+  import and export, a text mode, the Windows 98 command line; shortcut
+  menus on keys and values, going to a name by typing its first letters.
 - `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen; the
   mouse (INT 33h from the kernel, clicks queued, #220), marking, copying
   and pasting text (#140, [MOUSE.md](MOUSE.md)); a key goes down and up
@@ -496,7 +497,6 @@ Left:
 - [ ] DOS window: emulation of INT 10h output in text modes for BIOSes
   with their own mode state; a graphics cursor drawn by the mouse driver
   for full-screen graphics programs; serial mice
-- [ ] REGEDIT: context menus, search by first letters
 - [ ] Device Manager: changing a device's resources, hardware profiles
   other than the first, "Update Driver"
 
