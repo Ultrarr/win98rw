@@ -64,8 +64,9 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 | `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CONTEST`, `CRTTEST`, `NLSTEST`, `TTTEST`, `GUITEST`, `REGTEST`, `DIOCTEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with its test DLL `W16DLG.DLL` and test program `W16APP.EXE`, `W32PROBE`, `DISKBG` |
 
 `C:\WINDOWS` and `C:\TESTS` are on the `PATH`, so a test runs from
-anywhere as `W32RUN DXTEST` (Win32 programs) or `V86TEST` (DOS
-programs). For a bare program name, W32RUN tries the regular loader
+anywhere as `DXTEST` (a Windows program typed by name at the DOS prompt
+runs through `W32RUN` by itself; `W32RUN DXTEST` does the same) or
+`V86TEST` (DOS programs). For a bare program name, W32RUN tries the regular loader
 directories and the current directory before searching `PATH`. Use
 `W32RUN C:\TESTS\DXTEST` to select that copy explicitly. System DLLs
 are found next to `KERNEL32.DLL` and in the system folder
