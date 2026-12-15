@@ -316,6 +316,7 @@ void ovl_gone(struct surface *s);                   /* destroyed: hidden */
 void ovl_hide_all(void);                            /* a mode change */
 
 /* palette.c */
+#define DD_PAL_SIZES (DDPCAPS_1BIT | DDPCAPS_2BIT | DDPCAPS_4BIT | DDPCAPS_8BIT)
 HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e, IDirectDrawPalette **out);
 struct palette *pal_from(IDirectDrawPalette *p);
 void pal_attach(struct palette *p);

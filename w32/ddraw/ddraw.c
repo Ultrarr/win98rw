@@ -605,6 +605,9 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
     if (helc) {
         DWORD n = helc->dwSize;
         fill_caps(&c, &hel.caps);
+        /* The HEL describes CreatePalette formats. PRIMARYSURFACE
+         * belongs to the device result, even on the software driver. */
+        c.dwPalCaps = DD_PAL_SIZES | DDPCAPS_8BITENTRIES | DDPCAPS_ALLOW256;
         memcpy(helc, &c, n);
         helc->dwSize = n;
     }

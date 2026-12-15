@@ -18,7 +18,7 @@ static struct palette *P(void *This) { return CONTAINING_RECORD(This, struct pal
 
 static int pal_size(DWORD caps)
 {
-    switch (caps & (DDPCAPS_1BIT | DDPCAPS_2BIT | DDPCAPS_4BIT | DDPCAPS_8BIT)) {
+    switch (caps & DD_PAL_SIZES) {
     case DDPCAPS_1BIT: return 2;
     case DDPCAPS_2BIT: return 4;
     case DDPCAPS_4BIT: return 16;
@@ -200,8 +200,7 @@ static const void *const pal_vt[7] = { p_QueryInterface, p_AddRef, p_Release, p_
 HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e, IDirectDrawPalette **out)
 {
     int n = pal_size(flags);
-    DWORD bits = flags & (DDPCAPS_1BIT | DDPCAPS_2BIT | DDPCAPS_4BIT | DDPCAPS_8BIT);
-    if (!n || (bits & (bits - 1)) || !e)
+    if (!n || !e)
         return DDERR_INVALIDPARAMS;
     if ((flags & DDPCAPS_8BITENTRIES) && n == 256)
         return DDERR_INVALIDPARAMS;

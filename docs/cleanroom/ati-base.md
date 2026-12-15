@@ -415,6 +415,55 @@ win98rw restores the desktop curve at primary release and reads 8000h
 at all three points. Keep this case separate from Alt+Tab and the
 ordinary release test when checking other drivers.
 
+For the AGP control, run the same BASE probes on win98rw with
+mach64_ragepro on the Pentium II profile. Compare against win98rw
+on mach64_ragepro_pci. All 13 file hashes matched per pair. The
+gamma probes gave identical logs at 8 bpp (23 lines), at 16 bpp
+(29 lines) and through the four lifetime cases (71 lines).
+The Windows 98 SE reference runs above used PCI.
+
+### HEL palette formats
+
+Use Rage Pro PCI, full BASE and 640×480. In each OS repeat the test
+at 8 and 16 bpp. Call IDirectDraw::GetCaps before SetCooperativeLevel,
+in normal mode and in exclusive mode without changing the depth.
+Use DDCAPS sizes 316, 364 and 380 bytes (DX3, DX5 and DX6/7).
+Compare the HEL result with and without the device output pointer.
+Both calls succeeded and returned identical HEL bytes within each
+case. The following fields stayed constant across depths and modes.
+
+| Field | Windows 98 SE | win98rw #357 |
+| --- | --- | --- |
+| Device dwPalCaps | 00000004h | 00000004h |
+| HEL dwPalCaps | 00000347h | 00000014h |
+| HEL dwCaps | F4C08241h | F4408240h |
+| HEL dwCaps2 | 00000001h | 00081800h |
+| HEL dwCKeyCaps | 00000200h | 00000603h |
+| HEL dwFXCaps | 0003FCE3h | 000154C0h |
+| HEL dwZBufferBitDepths | 00000400h | 00000500h |
+| HEL video memory, total and free | 0 / 0 | 0 / 0 |
+
+Check the meaning of dwPalCaps with CreatePalette, GetCaps on the
+palette and GetEntries. Test these eight requests at each depth in
+both cooperative levels. Use distinct RGB entries with peFlags zero
+or consecutive byte indices starting at 31. Preserve the input for
+the comparison.
+
+| Entries | RGB request | Second request | Expected readback |
+| --- | --- | --- | --- |
+| 2 | 100h | 102h, byte indices | Both exact |
+| 4 | 200h | 202h, byte indices | Both exact |
+| 16 | 001h | 003h, byte indices | Both exact |
+| 256 | 004h | 044h, ALLOW256 | RGB reserves black and white, ALLOW256 exact |
+
+SE returned the requested palette flags in all cases. With 004h
+only the six colour bytes at the endpoints changed. The corrected
+HEL advertises 347h, the union of the eight requests. The device
+still reports 4h. With the same probe and five driver files verified
+by SHA-256, all 40 log lines matched per depth after desktop setup.
+Check the remaining HEL differences against the corresponding
+operations before changing those fields.
+
 ### Escape controls
 
 Use ExtEscape on a DISPLAY DC, code 7306h. The input is six DWORDs
@@ -442,7 +491,7 @@ Forcing a success result on 70201h would disagree with the PCI control.
 3. Repeat the [paired allocation test](#driver-placement-of-offscreen-surfaces)
    when changing heap ownership or driver callbacks. Keep the
    [screen DC checks](#gamma-on-primary-and-offscreen-surfaces)
-   when working on gamma. Repeat on AGP.
+   when working on gamma. The paired SE tests are still PCI only.
    The PCI result does not prescribe the GART addresses on an AGP system.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with
