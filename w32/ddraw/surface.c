@@ -211,6 +211,16 @@ static void surf_link(struct surface *s)
     *p = s;
 }
 
+/* A HAL surface inherits the current display format unless it differs.
+ * Keep the public description complete in either case. */
+static void set_format_flag(struct surface *s)
+{
+    if (memcmp(&s->desc.ddpfPixelFormat, &dd_gbl.vmiData.ddpfDisplay, sizeof(DDPIXELFORMAT)))
+        s->lcl.dwFlags |= DDRAWISURF_HASPIXELFORMAT;
+    else
+        s->lcl.dwFlags &= ~DDRAWISURF_HASPIXELFORMAT;
+}
+
 static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMAT *pf, LONG pitch)
 {
     s->desc.dwWidth = w;
@@ -224,7 +234,7 @@ static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMA
     s->gbl.wHeight = (WORD)h;
     s->gbl.lPitch = pitch;
     s->gbl.ddpfSurface = *pf;
-    s->lcl.dwFlags |= DDRAWISURF_HASPIXELFORMAT;
+    set_format_flag(s);
 }
 
 /* Packed YUV in overlays and in offscreen surfaces placed by the HAL. */
@@ -1077,6 +1087,7 @@ static int gdi_blt(struct surface *d, const RECT *dr, struct surface *s, const R
 }
 
 #define BLT_KNOWN (DDBLT_ALPHADEST | DDBLT_ALPHASRC | DDBLT_ASYNC | DDBLT_COLORFILL | DDBLT_DDFX | \
+                   DDBLT_ALPHASRCCONSTOVERRIDE | DDBLT_ALPHADESTCONSTOVERRIDE | \
                    DDBLT_DDROPS | DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE | DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE | \
                    DDBLT_ROP | DDBLT_ROTATIONANGLE | DDBLT_ZBUFFER | DDBLT_WAIT | DDBLT_DEPTHFILL | \
                    DDBLT_DONOTWAIT | 0x00000000)
@@ -1092,7 +1103,8 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
     if (s && !s->dd)
         return DDERR_SURFACELOST;
     if ((flags & (DDBLT_COLORFILL | DDBLT_DEPTHFILL | DDBLT_ROP | DDBLT_DDFX | DDBLT_KEYSRCOVERRIDE |
-                  DDBLT_KEYDESTOVERRIDE)) && (!fx || fx->dwSize != sizeof *fx))
+                  DDBLT_KEYDESTOVERRIDE | DDBLT_ALPHASRCCONSTOVERRIDE | DDBLT_ALPHADESTCONSTOVERRIDE)) &&
+        (!fx || fx->dwSize != sizeof *fx))
         return DDERR_INVALIDPARAMS;
     if ((flags & DDBLT_COLORFILL) && (flags & DDBLT_DEPTHFILL))
         return DDERR_INVALIDPARAMS;
@@ -1690,11 +1702,13 @@ static HRESULT WINAPI s_Restore(void *This)
         r->desc.lPitch = r->gbl.lPitch = disp.pitch;
         r->gen = mode_gen;
         r->lost = 0;
+        set_format_flag(r);
         caps_mem(r);
         if (r->chain) {
             for (struct surface *b = r->chain; b != r; b = b->chain) {
                 mem_release(b);
                 b->desc.lPitch = b->gbl.lPitch = disp.pitch;
+                set_format_flag(b);
                 b->lost = 0;
             }
             if (FAILED(place_backs(r)))
@@ -1711,6 +1725,7 @@ static HRESULT WINAPI s_Restore(void *This)
             c->in_vram = 0;
             c->vram_off = 0;
             c->bits = NULL;
+            set_format_flag(c);
             if (FAILED(mem_place(c, 1, 0)) &&
                 ((c->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) || FAILED(mem_place(c, 0, 0)))) {
                 c->in_vram = 1;

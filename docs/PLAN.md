@@ -416,7 +416,10 @@ Done:
 
 Left:
 
-- [ ] Waitable timers
+- [x] Waitable timers: `CreateWaitableTimer`, `OpenWaitableTimer`,
+  `SetWaitableTimer` with periods and completion routines (run in the
+  setting thread's alertable waits, also `MsgWaitForMultipleObjectsEx`
+  with `MWMO_ALERTABLE`), `CancelWaitableTimer` (W32TEST 135-138)
 - [ ] Programs on a CD or on drives DOS serves are read whole when they
   start, not paged in from their files
   ([SWAP.md](SWAP.md#pages-of-files))
@@ -632,8 +635,12 @@ Next display work on emulators, in order:
    [video source sampling](cleanroom/ati-base.md#sampling-from-video-memory)
    and [wait after a fill](cleanroom/ati-base.md#software-copies-after-a-hardware-fill)
    bring both 640-call mixed-memory checks into agreement with SE.
-   Check the remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps),
-   especially alpha operations and Z-buffer depths.
+   The [alpha flags](cleanroom/ati-base.md#alpha-flags-on-blt) and
+   [desktop pixel format](cleanroom/ati-base.md#desktop-format-and-the-high-bit)
+   now give matching 16-bit video copies on BASE and ATIR3, including
+   the high bit on RGB565. Keep general HEL blending disabled. Check
+   [Z-buffer depths](cleanroom/ati-base.md#active-hel-caps) and separate
+   alpha surfaces against SE.
    Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for

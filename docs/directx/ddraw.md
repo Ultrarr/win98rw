@@ -290,6 +290,16 @@ can still be in progress when its Blt returns. Retry a busy reply for
 up to one second, then return `DDERR_WASSTILLDRAWING` without touching
 pixels. Copies entirely in system memory skip this check.
 
+For a hosted driver the local surface record inherits the
+[desktop format](../cleanroom/ati-base.md#desktop-format-and-the-high-bit)
+when the pixel formats match. Refresh the flag on Restore. The public
+surface description still includes the pixel format. Carry the
+[alpha flags](../cleanroom/ati-base.md#alpha-flags-on-blt) on copies
+sent to the driver. A constant override requires a valid DDBLTFX.
+When the driver advertises no constant depths, clear the requested
+constant fields in its callback packet. The HEL implements the
+observed sampling rules without advertising alpha blending.
+
 The HEL advertises integer and arbitrary scaling on each axis. An
 explicit request for [arithmetic vertical stretching](../cleanroom/ati-base.md#stretch-effects)
 returns `DDERR_NOSTRETCHHW` without changing the destination.
@@ -299,7 +309,10 @@ Other stretches use [integer sampling](../cleanroom/ati-base.md#software-stretch
 with separate rounding for rows, columns, mirrors and keyed copies.
 A [video source](../cleanroom/ati-base.md#sampling-from-video-memory)
 uses the keyed rounding rule even on a plain copy, except for the
-row choice when the width doubles.
+row choice when the width doubles. With [alpha flags](../cleanroom/ati-base.md#alpha-flags-and-software-stretching)
+the HEL uses ordinary rounding on both kinds of memory. Combining
+alpha and a key selects leading edges, as does DDBLT_DDFX even with
+no mirror.
 The HEL reuses the column indices across rows in strips of up to
 256 pixels. Each strip keeps the origin of its visible rectangle.
 The built-in driver supports mirroring, source and destination

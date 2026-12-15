@@ -541,6 +541,13 @@ video sources and destinations, and that a system memory fill skips
 the check. It also compares [video source samples](cleanroom/ati-base.md#sampling-from-video-memory)
 on reduction, expansion and a doubled width with fewer rows.
 
+HALTEST compares the [alpha fields](cleanroom/ati-base.md#alpha-flags-on-blt)
+that W16THAL receives. W16RECT advertises an 8-bit constant and
+W16DISP lists no constant depths. Check invalid DDBLTFX inputs,
+preservation of the caller's values and the HAL's copy of the
+flags and constants. The fixture also checks inheritance of the
+display format and the explicit format of FourCC surfaces.
+
 DXTEST and the two 8 bpp HALTEST fixtures check the
 [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
 in DX3, DX5 and DX7 DDCAPS buffers. They query the HEL alone and

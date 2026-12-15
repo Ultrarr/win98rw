@@ -638,11 +638,14 @@ halinfo:
         dd      8, 8, 8, 8, 8           ; alignments
         dd      1, heap
 %ifdef RECT_HEAP
-        dd      316, 04400040h, 0, 201h ; DDCAPS_COLORKEY, single source and destination
+        dd      316, 04C00040h, 0, 201h ; DDCAPS_ALPHA, DDCAPS_COLORKEY, single source and destination
+        times 4 dd 0
+        dd      800h                    ; dwAlphaBltConstBitDepths: DDBD_8
+        times 6 dd 0
 %else
         dd      316, 04002840h, 0, 0    ; Blt, colour fill and FourCC overlays
-%endif
         times 11 dd 0
+%endif
         dd      VRAM - SCREEN, VRAM - SCREEN    ; dwVidMemTotal, dwVidMemFree
 %ifdef RECT_HEAP
         times 62 dd 0

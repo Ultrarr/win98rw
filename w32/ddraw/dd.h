@@ -138,7 +138,7 @@ void blt_dstkey(const struct bsurf *d, int dx, int dy, const struct bsurf *s, in
 /* stretch (nearest), mirror (DDBLTFX_MIRROR*), with optional keys */
 struct clip_iter;
 HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
-                    DWORD fx, struct blt_keys keys, DWORD mask, struct clip_iter *clips);
+                    DWORD flags, DWORD mirror, struct blt_keys keys, DWORD mask, struct clip_iter *clips);
 
 /* ------------------------------------------------------------ objects */
 

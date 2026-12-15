@@ -283,7 +283,7 @@ static inline void *alloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_
 static inline void release(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 
 /* handles (api.c) */
-enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP };
+enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP, H_TIMER };
 HANDLE h_new(u8 type, u16 ref);
 
 /* The handle table (api.c), one for all processes (they share W32RUN's

@@ -412,6 +412,102 @@ For the active BASE HAL it returned 3A3D1h, 0, 0, 0. The disabled
 side returned four zeroes. Take the driver's directional fields
 from its own caps. The HEL's values used to leak into those fields.
 
+#### Alpha flags on Blt
+
+Use Rage Pro PCI on 86Box 11669. Compare full BASE at eBMMode=01
+and the ATIR3 driver from Windows 98 SE. Start at 640×480×8, use
+IDirectDraw2 at DDSCL_NORMAL and repeat after ChangeDisplaySettings
+to 16 bpp. On SE both drivers report zero for dwFXAlphaCaps and
+the three alpha depths for Blt. ATIR3 sets DDCAPS_ALPHA and BASE
+clears it. Neither advertises DDFXCAPS_BLTALPHA. The HEL sets that
+effect bit but lists no constant depths.
+
+With 8×8 OFFSCREENPLAIN surfaces, fill the 16-bit source with F800h
+and the destination with 001Fh using Lock. Copy with DDBLT_WAIT,
+an 8-bit alpha constant of 128 on each side and the following
+additional flags. Lock the destination and check all pixels.
+
+| Flags | Both surfaces in video memory | Either in system memory |
+| --- | --- | --- |
+| None | F800h | F800h |
+| ALPHASRCCONSTOVERRIDE | 001Fh | F800h |
+| ALPHADESTCONSTOVERRIDE | F800h | F800h |
+| Both constant overrides | 001Fh | F800h |
+| ALPHASRC alone or with its constant override | F800h | F800h |
+
+In the 8 bpp runs the equivalent copies always copied the source.
+On BASE the video-to-video result was the same for constant depths
+1, 4, 8, 16 and 32 and 18 values from 0 through FFFFFFFFh, including
+values outside the indicated range. A constant override requires
+a DDBLTFX of the right size. Missing data and size zero returned
+DDERR_INVALIDPARAMS without changing pixels.
+
+At ffe5cf5 the runtime discarded the constant flags. Passing both
+flags and the caller's constants through produced intermediate colours
+on BASE that SE never wrote. Keep the flags on the driver's copy and
+zero the corresponding constant and depth when the HAL lists no
+constant depths. Leave the caller's structure unchanged. This is
+a model of the observed results. The probes read public surfaces
+and caps and do not inspect SE's callback data.
+
+#### Desktop format and the high bit
+
+Use 56×24 video surfaces. At (x,y) write the low 16 bits of
+8241h + 431h × x + 860h × y on the source and
+7F0Ah + 861h × x + 1027h × y on the destination. Copy 48×16 from
+(3,2) to (4,1) with DDBLT_ALPHASRC. On SE, BASE (RGB565) copies
+all 768 pixels. ATIR3 (RGB555) copies the 312 pixels whose high bit
+is set and leaves the other 456 alone. Starting at zero and updating
+the hash with 65599 × hash + pixel across the whole destination in
+row order gives 716FCEE0h on ATIR3. Repeat with the source constant
+override as well. The pixel selection stays the same.
+
+The format distinction matters for ordinary copies too. Stretch
+22×10 to 16×10 at the same origins. BASE on both guests reports
+F800h, 07E0h and 001Fh for RGB. SE's first three destination pixels
+are 9B63h, A3C5h and A7F6h. With DDRAWISURF_HASPIXELFORMAT set on
+both local surface records the driver on win98rw gave 1B63h, 23C5h
+and 27F6h. Clearing that flag for the desktop format restores all
+three pixels. Use the same comparison with ddpfDisplay as for
+CanCreateSurface. Keep a distinct format for FourCC surfaces.
+
+Both packages now match SE in 130 mixed tests each. These include
+horizontal and vertical stretches, equal sizes, stored and override
+source keys, SRCCOPY, an empty DDFX and the invalid effect size.
+This does not establish general alpha blending or support for
+separate alpha surfaces.
+
+#### Alpha flags and software stretching
+
+Reuse the 24×24 [numbered surfaces](#sampling-from-video-memory)
+with BASE. Reset the entire destination before each call and compare
+its hash, the first row and column, the HRESULT and any writes outside
+the rectangle. For square copies from 8×8 to 5×5 at (2,2) the HEL on
+SE chose these source positions, relative to the top left.
+
+| Flags in addition to WAIT | Columns | Rows |
+| --- | --- | --- |
+| None, system source | 1 2 4 6 7 | 1 2 4 5 7 |
+| None, video source | 0 2 3 5 6 | 0 2 3 5 6 |
+| KEYSRC | 0 2 3 5 6 | 0 2 3 5 6 |
+| ALPHASRC or ALPHASRCCONSTOVERRIDE | 1 2 4 6 7 | 1 2 4 5 7 |
+| Either of those with KEYSRC | 0 1 3 4 6 | 0 1 3 4 6 |
+| DDFX with dwDDFX zero | 0 1 3 4 6 | 0 1 3 4 6 |
+
+The last two cases use the leading edge on each axis without
+reversing either. Repeat with 15 pairs of input and output sizes
+from 2 to 15, using 14 flag combinations per pair including a
+destination override. All 840 results at 8 bpp matched for the
+four memory combinations. At 16 bpp the three combinations with a
+system surface matched on all 630 calls. The driver takes the fourth.
+
+For two video surfaces also try a stored destination key of FDh
+and an inline override. At 8 bpp BASE has no DDCAPS_BLTSTRETCH.
+SE rejects stretches with either destination key using
+DDERR_NOSTRETCHHW, including when a source key is present. Equal
+sizes still work. At 16 bpp the driver accepts both sizes. The
+separate test matched on 330 calls including both depths.
+
 #### Stretch effects
 
 On Rage Pro PCI use BASE and the inbox ATIR3 package on separate
