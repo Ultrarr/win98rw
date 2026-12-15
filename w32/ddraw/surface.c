@@ -62,8 +62,14 @@ void desc_from1(DDSURFACEDESC2 *d, const DDSURFACEDESC *s)
         d->ddpfPixelFormat.dwSize = sizeof d->ddpfPixelFormat;
         d->ddpfPixelFormat.dwFlags = DDPF_ZBUFFER;
         d->ddpfPixelFormat.dwZBufferBitDepth = s->dwZBufferBitDepth;
-        d->ddpfPixelFormat.dwZBitMask = s->dwZBufferBitDepth >= 32 ? 0xFFFFFFFF : (1u << s->dwZBufferBitDepth) - 1;
         d->dwFlags |= DDSD_PIXELFORMAT;
+    }
+    /* The old descriptor can give just a depth, even when expressed
+     * through DDPF_ZBUFFER. DDSURFACEDESC2 requires the mask. */
+    DDPIXELFORMAT *pf = &d->ddpfPixelFormat;
+    if ((d->dwFlags & DDSD_PIXELFORMAT) && (pf->dwFlags & DDPF_ZBUFFER) && !pf->dwZBitMask) {
+        DWORD bits = pf->dwZBufferBitDepth;
+        pf->dwZBitMask = bits >= 32 ? 0xFFFFFFFF : (1u << bits) - 1;
     }
 }
 
@@ -75,6 +81,10 @@ void desc_to1(DDSURFACEDESC *d, const DDSURFACEDESC2 *s)
                    "DirectDraw descriptor prefix");
     memcpy(d, s, sizeof *d);
     d->dwSize = sizeof *d;
+    if ((s->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) && (s->ddpfPixelFormat.dwFlags & DDPF_ZBUFFER)) {
+        d->dwFlags = (d->dwFlags & ~DDSD_PIXELFORMAT) | DDSD_ZBUFFERBITDEPTH;
+        d->dwZBufferBitDepth = s->ddpfPixelFormat.dwZBufferBitDepth;
+    }
 }
 
 int surf_is_lost(struct surface *s)
@@ -150,9 +160,9 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             return DDERR_OUTOFVIDEOMEMORY;
     }
     if (!s->bits) {
-        /* Windows 98 rounds plain system memory rows to eight bytes,
+        /* Windows 98 rounds plain and depth rows to eight bytes,
          * including surfaces that did not fit in video memory. */
-        if (s->desc.ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN)
+        if (s->desc.ddsCaps.dwCaps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_ZBUFFER))
             s->gbl.lPitch = s->desc.lPitch = (s->desc.lPitch + 7) & ~7;
         DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
         s->sysmem = size >= 65536 ? VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
@@ -333,6 +343,24 @@ static int accepts_key(DWORD caps, DWORD flag, int range)
     return (keys & (range ? DDCKEYCAPS_DESTBLTCLRSPACE : DDCKEYCAPS_DESTBLT)) != 0;
 }
 
+/* The HEL stores 16 or 32 bits per pixel, including packed stencil
+ * formats. An installed driver can offer different depths in VRAM. */
+static HRESULT depth_placement(const DDPIXELFORMAT *pf, DWORD caps, int *prefer)
+{
+    if (!pf->dwZBitMask)
+        return DDERR_INVALIDPARAMS;
+    if ((caps & DDSCAPS_SYSTEMMEMORY) && dd_creation == DDCREATE_HARDWAREONLY)
+        return DDERR_NOZBUFFERHW;
+    DWORD bits = pf->dwZBufferBitDepth;
+    if (!(caps & DDSCAPS_SYSTEMMEMORY) && native_active()) {
+        DWORD depth = bits == 16 ? DDBD_16 : bits == 32 ? DDBD_32 : bits == 24 ? DDBD_24 : 0;
+        *prefer = !(pf->dwFlags & DDPF_STENCILBUFFER) && (ddrv->caps.dwZBufferBitDepths & depth);
+        if (!*prefer && ((caps & DDSCAPS_VIDEOMEMORY) || dd_creation == DDCREATE_HARDWAREONLY))
+            return DDERR_UNSUPPORTED;
+    }
+    return *prefer || bits == 16 || bits == 32 ? DD_OK : DDERR_INVALIDPIXELFORMAT;
+}
+
 HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct surface **out)
 {
     DDSURFACEDESC2 d = *in;
@@ -368,6 +396,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     DDPIXELFORMAT pf;
     DWORD w, h;
     int primary = (caps & DDSCAPS_PRIMARYSURFACE) != 0;
+    int prefer_depth = 0;
     if (primary) {
         if (d.dwFlags & (DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT))
             return DDERR_INVALIDPARAMS;
@@ -387,6 +416,11 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         if (d.dwFlags & DDSD_PIXELFORMAT) {
             pf = d.ddpfPixelFormat;
             pf.dwSize = sizeof pf;
+            if ((caps & DDSCAPS_ZBUFFER) && (pf.dwFlags & DDPF_ZBUFFER)) {
+                HRESULT hr = depth_placement(&pf, caps, &prefer_depth);
+                if (FAILED(hr))
+                    return hr;
+            }
             if ((pf.dwFlags & DDPF_FOURCC) && native_overlays() && (caps & DDSCAPS_OVERLAY) &&
                 ((caps & DDSCAPS_SYSTEMMEMORY) || (!(caps & DDSCAPS_VIDEOMEMORY) && !ovl_format(&pf))))
                 return DDERR_NOOVERLAYHW;
@@ -465,10 +499,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     } else {
         /* overlays: rows on 16 bytes, as the chips' scalers want */
         set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) ? (LONG)((w * 2 + 15) & ~15u) : 0);
-        /* Only RGB can fall back to system memory if the HAL declines. */
-        int hardware = (dd_creation == DDCREATE_HARDWAREONLY && (caps & DDSCAPS_OFFSCREENPLAIN)) ||
+        int hardware = (dd_creation == DDCREATE_HARDWAREONLY && ((caps & DDSCAPS_OFFSCREENPLAIN) || prefer_depth)) ||
                        ((pf.dwFlags & DDPF_FOURCC) && native_overlays());
-        int prefer = caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active();
+        int prefer = prefer_depth || (caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active());
         if (hardware && (caps & DDSCAPS_SYSTEMMEMORY))
             hr = DDERR_OUTOFVIDEOMEMORY;
         else

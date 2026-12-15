@@ -26,6 +26,12 @@ static FLATPTR first;
  * W16DISP's linear heap. The other tests use runtime allocation. */
 static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
 {
+    if (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) {
+        const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
+        d->ddRVal = (s->dwFlags & DDSD_ZBUFFERBITDEPTH) && !(s->dwFlags & DDSD_PIXELFORMAT) &&
+                    s->dwZBufferBitDepth == 16 ? DD_OK : DDERR_UNSUPPORTED;
+        return HANDLED;
+    }
     if (d->lpDDSurfaceDesc->dwWidth != 66)
         return NOTHANDLED;
     d->ddRVal = DDERR_INVALIDPIXELFORMAT;
@@ -38,16 +44,16 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
     d->ddRVal = DD_OK;
     if (!d->lpDDSurfaceDesc)             /* W16TEST's empty request */
         return HANDLED;
-    /* The descriptor and the driver-local surface must agree for
-     * both inherited RGB and explicit FourCC formats. */
-    if (!!(d->lpDDSurfaceDesc->dwFlags & DDSD_PIXELFORMAT) !=
+    /* The legacy depth field also implies an explicit global format. */
+    if (!!(d->lpDDSurfaceDesc->dwFlags & (DDSD_PIXELFORMAT | DDSD_ZBUFFERBITDEPTH)) !=
         !!(d->lplpSList[0]->dwFlags & DDRAWISURF_HASPIXELFORMAT)) {
         d->ddRVal = DDERR_INVALIDPIXELFORMAT;
         return HANDLED;
     }
     DWORD w = d->lpDDSurfaceDesc->dwWidth;
     int yuv = (d->lpDDSurfaceDesc->ddpfPixelFormat.dwFlags & DDPF_FOURCC) != 0;
-    if (w < (yuv ? 64u : 65u) || w > 70 || d->lpDDSurfaceDesc->dwHeight != 32)
+    int z = (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) != 0;
+    if ((z ? w != 33 : w < (yuv ? 64u : 65u) || w > 70) || d->lpDDSurfaceDesc->dwHeight != 32)
         return HANDLED;                  /* fpVidMem still zero */
     if (w == 70)
         return NOTHANDLED;
@@ -117,7 +123,15 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
     LONG w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0)
         return NOTHANDLED;
-    if (d->dwFlags & DDBLT_COLORFILL) {
+    if ((d->dwFlags & DDBLT_DEPTHFILL) && (dl->ddsCaps.dwCaps & DDSCAPS_ZBUFFER) &&
+        dl->lpGbl->ddpfSurface.dwZBufferBitDepth == 16) {
+        for (LONG y = 0; y < h; y++) {
+            WORD *p = (WORD *)at(dl, 2 * r.left, r.top + y);
+            for (LONG x = 0; x < w; x++)
+                p[x] = (WORD)d->bltFX.dwFillDepth;
+        }
+        n_fill++;
+    } else if (d->dwFlags & DDBLT_COLORFILL) {
         BYTE c = (BYTE)d->bltFX.dwFillColor;
         for (LONG y = 0; y < h; y++) {
             BYTE *p = at(dl, r.left, r.top + y);

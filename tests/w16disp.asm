@@ -643,8 +643,9 @@ halinfo:
         dd      800h                    ; dwAlphaBltConstBitDepths: DDBD_8
         times 6 dd 0
 %else
-        dd      316, 04002840h, 0, 0    ; Blt, colour fill and FourCC overlays
-        times 11 dd 0
+        dd      316, 14002840h, 0, 0    ; Blt, colour/depth fill and FourCC overlays
+        times 10 dd 0
+        dd      400h                    ; dwZBufferBitDepths: DDBD_16
 %endif
         dd      VRAM - SCREEN, VRAM - SCREEN    ; dwVidMemTotal, dwVidMemFree
 %ifdef RECT_HEAP
@@ -653,7 +654,9 @@ halinfo:
         dd      0, 0, 0, 0, 0           ; GetDriverInfo, mode index, FOURCCs, modes
 %else
         dd      1, 0, 4                 ; max visible, current, FourCC count
-        times 59 dd 0
+        times 13 dd 0                   ; alignment fields and ROPs
+        dd      20000h                  ; DDSCAPS_ZBUFFER
+        times 45 dd 0
         dd      60
         dd      0, 0, fourcc, 0, 0
 %endif

@@ -402,7 +402,7 @@ differences need operation tests before changing what DDRAW advertises.
 | dwCaps2 | 00000001h | 00081800h |
 | dwCKeyCaps | 00000200h | 00000200h |
 | dwFXCaps | 0003FCE3h | 0003FCC0h |
-| dwZBufferBitDepths | 00000400h | 00000500h |
+| [dwZBufferBitDepths](#depth-surfaces) | 00000400h | 00000400h |
 | ddsCaps.dwCaps | 00421350h | 1002CB7Ch |
 
 The earlier HEL reported 00000603h. Check dwCKeyCaps, dwSSBCKeyCaps,
@@ -411,6 +411,66 @@ four times for the active HEL, including DDCREATE_EMULATIONONLY.
 For the active BASE HAL it returned 3A3D1h, 0, 0, 0. The disabled
 side returned four zeroes. Take the driver's directional fields
 from its own caps. The HEL's values used to leak into those fields.
+
+#### Depth surfaces
+
+On Rage Pro PCI in 86Box, compare the full BASE installation
+(eBMMode 01) and the inbox ATIR3 driver separately with Windows 98
+SE. Run each probe at 640×480×8 and again after switching to 16 bpp.
+Use the same executable and driver files in each pair. Open DirectDraw
+normally, hardware only and emulation only with DDSCL_NORMAL. For each
+selection request a 32×16 Z buffer in default, system and video memory
+at 8, 16, 24 and 32 bits per sample.
+
+IDirectDraw2 takes either DDSD_ZBUFFERBITDEPTH or a DDPF_ZBUFFER
+pixel format. GetSurfaceDesc returns flags 4Fh with the depth field
+and also fills in the pixel format. IDirectDraw7 takes a pixel format
+and returns flags 100Fh. A missing Z mask on that interface gives
+DDERR_INVALIDPARAMS, except that emulation only rejects video memory
+first. The older descriptor accepts an omitted mask.
+
+| Selection with a full depth mask | 16 bits | 32 bits | 8 or 24 bits |
+| --- | --- | --- | --- |
+| Normal, default memory | Local video | System | DDERR_INVALIDPIXELFORMAT |
+| Normal, system memory or emulation without video memory | System | System | DDERR_INVALIDPIXELFORMAT |
+| Normal, video memory or hardware only without system memory | Local video | DDERR_UNSUPPORTED | DDERR_UNSUPPORTED |
+| Hardware only, system memory | DDERR_NOZBUFFERHW | DDERR_NOZBUFFERHW | DDERR_NOZBUFFERHW |
+| Emulation only, video memory | DDERR_NODIRECTDRAWHW | DDERR_NODIRECTDRAWHW | DDERR_NODIRECTDRAWHW |
+
+The active HEL reports DDBD_16 (400h), previously 500h on win98rw.
+It accepts 32-bit storage too, including 24 bits of depth with an
+8-bit stencil. Keep the device mask separate. Both tested drivers
+advertise DDBD_16. Fill with DDBLT_DEPTHFILL | DDBLT_WAIT and
+dwFillDepth 3Ah. The first DWORD after Lock reads 003A003Ah at
+16 bits and 0000003Ah at 32 bits on the 32×16 surfaces.
+
+In a diagnostic win98rw build both drivers returned HANDLED with
+DDERR_UNSUPPORTED from CanCreateSurface for DDSD_PIXELFORMAT, and
+HANDLED with DD_OK for DDSD_ZBUFFERBITDEPTH. Changing bIsDifferentPixelFormat
+alone made no difference. Keep DDRAWISURF_HASPIXELFORMAT on the local
+surface so CreateSurface sees the depth format even at 8 bpp. Both
+drivers reported dwZBufferAlign 8. Use the returned global pitch.
+
+| Width in pixels, Z16 | BASE video pitch | ATIR3 video pitch |
+| --- | ---: | ---: |
+| 1, 7, 16, 31, 32 | 128 | 64 |
+| 33, 61, 64 | 128 | 128 |
+| 65 | 192 | 192 |
+| 319, 320 | 640 | 640 |
+| 321 | 704 | 704 |
+| 640 | 1280 | 1280 |
+| 641 | 1344 | 1344 |
+
+The two public probes agree with SE on all 144 cases per interface
+and driver, including failure codes, placement, pitch, format, Lock,
+fill and pixel readback. A separate video sweep on both drivers
+matched at 18 widths per desktop depth. Two more BASE runs matched
+at 33×16, 144 cases each. For DD2 omit the explicit Z mask. For DD7
+repeat the full mask and substitute a fixed FFFFFF00h depth mask
+and FFh stencil mask for the missing mask cases. Only the 32-bit
+request describes a complete 24+8 layout. The 16 and 32-bit system
+rows use 72 and 136 bytes. These are DirectDraw operations. The
+probes do not render a hardware 3D scene.
 
 #### Alpha flags on Blt
 
