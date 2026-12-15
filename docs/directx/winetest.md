@@ -2,7 +2,7 @@
 
 Wine's test suite checks DLLs against what Windows does, test by test.
 win98rw runs the tests for DirectDraw, Direct3D 1–7 (`ddraw`),
-DirectSound (`dsound`), Direct3D 8 (`d3d8`), Direct3D 9 (`d3d9`) and the
+DirectSound (`dsound`), DirectSound's effect DMOs (`dsdmo`), Direct3D 8 (`d3d8`), Direct3D 9 (`d3d9`) and the
 system DLLs `kernel32`, `user32`, `gdi32` and `comctl32`, and records how
 far each gets, so a change that breaks something that worked
 shows up in CI, and a change that fixes something shows up as "better".
@@ -186,7 +186,8 @@ At the time of writing (Wine 11.0, `winetest.lst`):
 | DLL | Tests that run to the end | Tests that crash | Not started |
 |---|---|---|---|
 | ddraw | `refcount` (16), `visual` (0) | `d3d` (now that Direct3D devices are made it goes further, to a viewport that does not answer `QueryInterface` for `IDirect3DViewport2` and `3`; the test then uses the null pointer), `ddraw1`, `ddraw2`, `ddraw4`, `ddraw7` (functions we lack: `CreateWindowExW` and other Unicode USER32 calls, `GetSurfaceFromDC`, the pixel format calls of GDI32), `ddrawmodes`, `dsurface` | |
-| dsound | `capture` (18 of 205: recording came with DX-3), `ds3d` (0), `ds3d8` (0), `dsound` (10: a second DirectSound object on the same device is refused, a notification at offset 0 comes late, `CoGetApartmentType`), `propset` (2) | `dsound8` (no DirectSound 8 effects: `SetFX` refuses them and the test uses the null DMO), `duplex` (`PropVariantClear`, `PeekMessageW`, `DispatchMessageW` missing; `DirectSoundFullDuplexCreate` not served) | |
+| dsound | `capture` (0), `ds3d` (0), `ds3d8` (0), `dsound` (8), `dsound8` (8), `duplex` (0), `propset` (0); the 8 left in `dsound` and `dsound8` are all `CoGetApartmentType` (a Windows 7 call) in `test_implicit_mta` | | |
+| dsdmo | `dsdmo` (0) | | |
 | d3d8 | `stateblock` (20: world matrices above 3 are not kept, vertex shader handles in state blocks), `visual` (5: windowed back buffers do not rotate on `Present`; 60 skipped, most for hardware vertex processing) | `device` (no cube textures, not even in the scratch pool; the test then uses the null pointer at `device.c:5481`) | |
 | d3d9 | `d3d9ex` (0, skipped: no `Direct3DCreate9Ex`), `stateblock` (89), `visual` (5, as d3d8; 133 skipped) | `device` (after the clip plane checks) | |
 

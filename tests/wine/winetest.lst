@@ -18,6 +18,7 @@ DSOUND_T.EXE dsound 10 300
 DSOUND_T.EXE dsound8 crash 300
 DSOUND_T.EXE duplex 0 120
 DSOUND_T.EXE propset 2 120
+DSDMO_T.EXE dsdmo crash 120
 D3D8_T.EXE device crash 300
 D3D8_T.EXE stateblock 20 300
 D3D8_T.EXE visual 5 300

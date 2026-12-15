@@ -1,0 +1,6 @@
+; DSDMO.DLL: the COM entry points (the effects are COM classes)
+LIBRARY DSDMO.DLL
+EXPORTS
+DllCanUnloadNow PRIVATE
+DllGetClassObject PRIVATE
+W98RW_FxBench
