@@ -15,6 +15,11 @@
  * the same sound. SET W98RW_DSCPU=pentium (or 486) plays everything with
  * the integer kernels. IKsPropertySet on a buffer answers that it has no
  * property sets. Capture is RECTEST's.
+ * DirectSound 8 effects: a buffer with DSBCAPS_CTRLFX takes all nine
+ * standard effects at once (SetFX), gives each one's DMO and parameter
+ * interface (GetObjectInPath), plays 0.3 s of 660 Hz through them, and
+ * each effect alone measures itself (W98RW_FxBench in DSDMO.DLL, no card
+ * needed: 22050 Hz stereo, ms of CPU per second of sound).
  * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console (port E9h).
  * Without a sound card the checks that play are skipped.
@@ -524,6 +529,114 @@ static void check_release(void)
     CHECK(65, DirectSoundCreate((LPCGUID)&IID_IDirectSound, &u, NULL) == DSERR_NODRIVER, "a GUID that is no device");
 }
 
+/* DirectSound 8 effects on a buffer: SetFX with the nine standard ones,
+ * their interfaces, a change of parameters, and playing through them */
+static const GUID *const fx_class[9] = {
+    &GUID_DSFX_STANDARD_GARGLE, &GUID_DSFX_STANDARD_CHORUS, &GUID_DSFX_STANDARD_FLANGER,
+    &GUID_DSFX_STANDARD_ECHO, &GUID_DSFX_STANDARD_DISTORTION, &GUID_DSFX_STANDARD_COMPRESSOR,
+    &GUID_DSFX_STANDARD_PARAMEQ, &GUID_DSFX_STANDARD_I3DL2REVERB, &GUID_DSFX_WAVES_REVERB,
+};
+static const GUID *const fx_iid[9] = {
+    &IID_IDirectSoundFXGargle, &IID_IDirectSoundFXChorus, &IID_IDirectSoundFXFlanger,
+    &IID_IDirectSoundFXEcho, &IID_IDirectSoundFXDistortion, &IID_IDirectSoundFXCompressor,
+    &IID_IDirectSoundFXParamEq, &IID_IDirectSoundFXI3DL2Reverb, &IID_IDirectSoundFXWavesReverb,
+};
+static const char *const fx_name[9] = {
+    "effect gargle, ms per s", "effect chorus, ms per s", "effect flanger, ms per s", "effect echo, ms per s",
+    "effect distortion, ms per s", "effect compressor, ms per s", "effect parametric EQ, ms per s",
+    "effect I3DL2 reverb, ms per s", "effect Waves reverb, ms per s",
+};
+
+static const GUID iid_unknown = { 0, 0, 0, { 0xC0, 0, 0, 0, 0, 0, 0, 0x46 } };
+
+static void check_effects(void)
+{
+    LPDIRECTSOUND8 d8;
+    OK(75, DirectSoundCreate8(NULL, &d8, NULL), "DirectSoundCreate8 for effects");
+    OK(76, IDirectSound8_SetCooperativeLevel(d8, NULL, DSSCL_PRIORITY), "SetCooperativeLevel for effects");
+    WAVEFORMATEX f;
+    fmt(&f, 22050, 16, 2);
+    DSBUFFERDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DSBCAPS_CTRLFX | DSBCAPS_GLOBALFOCUS;
+    d.dwBufferBytes = f.nAvgBytesPerSec / 10;
+    d.lpwfxFormat = &f;
+    LPDIRECTSOUNDBUFFER b;
+    CHECK(77, IDirectSound8_CreateSoundBuffer(d8, &d, &b, NULL) == DSERR_BUFFERTOOSMALL, "an effects buffer under 150 ms");
+    d.dwBufferBytes = f.nAvgBytesPerSec / 2;
+    OK(78, IDirectSound8_CreateSoundBuffer(d8, &d, &b, NULL), "CreateSoundBuffer with DSBCAPS_CTRLFX");
+    LPDIRECTSOUNDBUFFER8 b8;
+    OK(79, IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSoundBuffer8, (void **)&b8), "IDirectSoundBuffer8");
+    DSEFFECTDESC e[9];
+    DWORD res[9];
+    memset(e, 0, sizeof e);
+    for (int i = 0; i < 9; i++) {
+        e[i].dwSize = sizeof e[i];
+        e[i].guidDSFXClass = *fx_class[i];
+        res[i] = 0xDEAD;
+    }
+    OK(80, IDirectSoundBuffer8_SetFX(b8, 9, e, res), "SetFX with the nine standard effects");
+    for (int i = 0; i < 9; i++) {
+        CHECK(81, res[i] == DSFXR_LOCSOFTWARE, "an effect not in software");
+        IUnknown *u;
+        OK(82, IDirectSoundBuffer8_GetObjectInPath(b8, fx_class[i], 0, fx_iid[i], (void **)&u), "GetObjectInPath");
+        u->lpVtbl->Release(u);
+    }
+    IDirectSoundFXEcho *echo;
+    OK(83, IDirectSoundBuffer8_GetObjectInPath(b8, &GUID_All_Objects, 3, &IID_IDirectSoundFXEcho, (void **)&echo),
+       "the fourth effect's IDirectSoundFXEcho");
+    DSFXEcho ep;
+    OK(84, IDirectSoundFXEcho_GetAllParameters(echo, &ep), "echo GetAllParameters");
+    ep.fLeftDelay = 120;
+    ep.fRightDelay = 180;
+    OK(85, IDirectSoundFXEcho_SetAllParameters(echo, &ep), "echo SetAllParameters");
+    ep.fFeedback = 101;
+    CHECK(86, IDirectSoundFXEcho_SetAllParameters(echo, &ep) == E_INVALIDARG, "echo feedback above 100");
+    IDirectSoundFXEcho_Release(echo);
+    void *p1, *p2;
+    DWORD n1, n2;
+    OK(87, IDirectSoundBuffer8_Lock(b8, 0, 0, &p1, &n1, &p2, &n2, DSBLOCK_ENTIREBUFFER), "Lock");
+    unsigned ph = 0;
+    short *s = p1;
+    for (DWORD i = 0; i < n1 / 4; i++) {
+        ph += 660u * 65536u / 22050u;
+        s[2 * i] = s[2 * i + 1] = (short)(sine(ph) / 2);
+    }
+    CHECK(88, IDirectSoundBuffer8_SetFX(b8, 0, NULL, NULL) == DSERR_INVALIDCALL, "SetFX on a locked buffer");
+    OK(89, IDirectSoundBuffer8_Unlock(b8, p1, n1, p2, n2), "Unlock");
+    OK(90, IDirectSoundBuffer8_Play(b8, 0, 0, DSBPLAY_LOOPING), "Play through the effects");
+    Sleep(300);
+    DWORD st;
+    OK(91, IDirectSoundBuffer8_GetStatus(b8, &st), "GetStatus");
+    CHECK(92, st & DSBSTATUS_PLAYING, "the buffer with effects stopped");
+    OK(93, IDirectSoundBuffer8_Stop(b8), "Stop");
+    OK(94, IDirectSoundBuffer8_SetFX(b8, 0, NULL, NULL), "SetFX: no effects");
+    IUnknown *u;
+    CHECK(95, IDirectSoundBuffer8_GetObjectInPath(b8, &GUID_All_Objects, 0, &iid_unknown, (void **)&u) ==
+              DSERR_OBJECTNOTFOUND, "an effect left after SetFX(0)");
+    IDirectSoundBuffer8_Release(b8);
+    CHECK(96, IDirectSoundBuffer_Release(b) == 0, "Release of the effects buffer");
+    CHECK(97, IDirectSound8_Release(d8) == 0, "Release of DirectSound8 (effects)");
+    say("DSTEST: effects checked\r\n");
+}
+
+/* each effect's own measure (W98RW_FxBench of DSDMO.DLL): 22050 Hz
+ * stereo, its default parameters; the sound must change */
+static void check_fx_bench(void)
+{
+    typedef DWORD (WINAPI *fxb_fn)(DWORD, DWORD, DWORD, DWORD, LPDWORD);
+    HMODULE m = LoadLibraryA("DSDMO.DLL");
+    fxb_fn fb = m ? (fxb_fn)GetProcAddress(m, "W98RW_FxBench") : NULL;
+    CHECK(72, fb != NULL, "W98RW_FxBench in DSDMO.DLL");
+    for (DWORD k = 0; k < 9; k++) {
+        DWORD changed = 0, us = fb(k, 22050, 2, 250, &changed);
+        CHECK(73, us != 0xFFFFFFFFu, "W98RW_FxBench");
+        num(fx_name[k], (long)(us * 4 / 1000));
+        CHECK(74, changed, "an effect left the sound as it was");
+    }
+}
+
 /* The mixer's own measure (W98RW_DsMixBench): 16 and 32 buffers mixed
  * at 22050 and 44100 Hz, with the kernels this CPU uses; with MMX also
  * the integer ones, which must make the same sound. The time is per
@@ -567,8 +680,10 @@ void __stdcall start(void)
         check_oneshot();
         check_3d();
         check_release();
+        check_effects();
     }
     check_mixer();
+    check_fx_bench();
     char e[16];
     DWORD n = GetEnvironmentVariableA("W98RW_DSCPU", e, sizeof e);
     if (n && n < sizeof e) {

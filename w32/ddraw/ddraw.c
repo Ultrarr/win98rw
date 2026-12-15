@@ -561,7 +561,9 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     memset(c, 0, sizeof *c);
     c->dwSize = sizeof *c;
     c->dwCaps = k->dwCaps;
-    c->dwCaps2 = k->dwCaps2;
+    /* Compatibility policy for every advertised HAL and HEL. Keep the
+     * driver's own caps intact and leave a disabled HEL empty. */
+    c->dwCaps2 = k->dwCaps2 | DDCAPS2_CERTIFIED;
     c->dwCKeyCaps = k->dwCKeyCaps;
     c->dwFXCaps = k->dwFXCaps;
     c->dwAlphaBltConstBitDepths = k->dwAlphaBltConstBitDepths;
@@ -620,6 +622,8 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
             disabled_caps(&c, 1);
         else {
             fill_caps(&c, &ddrv->caps);
+            /* SE adds this to every device, the disabled one included */
+            c.dwCaps2 |= DDCAPS2_CANRENDERWINDOWED;
             if (driver_desktop) {
                 c.dwCaps2 &= ~DDCAPS2_PRIMARYGAMMA;
                 if (dd_screen_gamma(FALSE, NULL))
@@ -645,6 +649,9 @@ static HRESULT WINAPI dd_GetCaps(void *This, DDCAPS *drv, DDCAPS *helc)
             /* The HEL describes CreatePalette formats. PRIMARYSURFACE
              * belongs to the device result, even on the software driver. */
             c.dwPalCaps = DD_PAL_SIZES | DDPCAPS_8BITENTRIES | DDPCAPS_ALLOW256;
+            /* SE's active HEL reports certification alone: windowed
+             * rendering, wide surfaces and page locking describe a device. */
+            c.dwCaps2 = DDCAPS2_CERTIFIED;
         }
         memcpy(helc, &c, n);
         helc->dwSize = n;
@@ -868,6 +875,7 @@ static HRESULT WINAPI dd_GetDeviceIdentifier(void *This, void *id, DWORD flags)
     strncpy_(d.szDriver, "display", sizeof d.szDriver);
     strncpy_(d.szDescription, hal_name() ? hal_name() : "win98rw DirectDraw HEL", sizeof d.szDescription);
     d.liDriverVersion.QuadPart = ((u64)4 << 48) | ((u64)10 << 32) | 1;
+    d.dwWHQLLevel = 1;              /* same compatibility answer as GetCaps */
     memcpy(id, &d, ver == DD7 ? sizeof(DDDEVICEIDENTIFIER2) : sizeof(DDDEVICEIDENTIFIER));
     return DD_OK;
 }

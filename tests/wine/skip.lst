@@ -12,8 +12,10 @@ kernel32 console test_CreateProcessCUI  Windows 98 crashes in it too (no RtlGetC
 kernel32 console test_CtrlHandlerSubsystem  Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
 kernel32 console test_FreeConsole       Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
 kernel32 console test_ReadConsole       waits for keyboard input on Windows 98 too (it hangs there)
+kernel32 debugger test_ExitCode         Windows 98 fails it too: it reads the just-in-time debugger from WIN.INI, not the NT registry key the test sets, so each crashing child waits in its error box and the test runs out of time
 kernel32 debugger test_debugger         Windows 98 crashes in it too (CreateRemoteThread)
 kernel32 debugger test_kill_on_exit       Windows 98 crashes in it too
+kernel32 debugger test_OutputDebugString Windows 98 crashes in it too (no KERNELBASE.DLL: it calls a NULL pointer)
 kernel32 directory test_RemoveDirectoryA  Windows 98 crashes in it too (the NT PEB's current directory handle)
 kernel32 file test__lcreat              Windows 98 crashes in it too (NT path names)
 kernel32 file test_hard_link           Windows 98 crashes in it too (no NtQueryInformationFile: the name it reads was never written)

@@ -170,14 +170,21 @@ static void report(const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
     fault_box(name, rec, ctx);
 }
 
+/* A debugged process: the debugger has its second chance (dispatch), the
+ * program's filter is not asked. Else the filter, then the debugger
+ * WIN.INI's [AeDebug] names (debug.c), then the box. */
 EXPORT LONG WINAPI UnhandledExceptionFilter(EXCEPTION_POINTERS *ep)
 {
+    if (cur->dbg_tid)
+        return EXCEPTION_CONTINUE_SEARCH;
     LPTOP_LEVEL_EXCEPTION_FILTER f = cur->filter;
     if (f) {
         LONG r = f(ep);
         if (r != EXCEPTION_CONTINUE_SEARCH)
             return r;
     }
+    if (dbg_jit(ep))
+        return EXCEPTION_CONTINUE_SEARCH;
     report(ep->ExceptionRecord, ep->ContextRecord);
     return EXCEPTION_EXECUTE_HANDLER;
 }
@@ -206,6 +213,9 @@ static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
         note("k32: exception %x while handling exceptions\n", rec->ExceptionCode);
         ExitProcess(rec->ExceptionCode);
     }
+    /* a debugger has the first chance (debug.c) */
+    if (dbg_exception(rec, ctx, 1) == DBG_CONTINUE)
+        return;
     for (struct xreg *f = me->teb.seh; f != CHAIN_END; f = f->next) {
         if (!f || ((u32)f & 3) || (me->teb.stack_low && ((u32)f < me->teb.stack_low ||
             (u32)f >= me->teb.stack_top))) {
@@ -234,8 +244,11 @@ static void dispatch(EXCEPTION_RECORD *rec, CONTEXT *ctx)
         /* ExceptionContinueSearch and the nested cases: the next one */
     }
     EXCEPTION_POINTERS ep = { rec, ctx };
-    if (UnhandledExceptionFilter(&ep) == EXCEPTION_CONTINUE_EXECUTION &&
-        !(rec->ExceptionFlags & EXCEPTION_NONCONTINUABLE))
+    LONG u = UnhandledExceptionFilter(&ep);
+    if (u == EXCEPTION_CONTINUE_EXECUTION && !(rec->ExceptionFlags & EXCEPTION_NONCONTINUABLE))
+        return;
+    /* and the last chance, before the process ends */
+    if (u == EXCEPTION_CONTINUE_SEARCH && dbg_exception(rec, ctx, 0) == DBG_CONTINUE)
         return;
     ExitProcess(rec->ExceptionCode);
 }
@@ -344,6 +357,14 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     }
     switch (b->vec) {
     case 0: rec.ExceptionCode = EXCEPTION_INT_DIVIDE_BY_ZERO; break;
+    case 1: rec.ExceptionCode = EXCEPTION_SINGLE_STEP; break;
+    case 3:
+        /* INT 3: EIP is past it, the record names the instruction (our
+         * choice: going on at the context goes on after it) */
+        rec.ExceptionCode = EXCEPTION_BREAKPOINT;
+        rec.ExceptionAddress = (PVOID)(b->eip - (b->eip && !IsBadReadPtr((void *)(b->eip - 1), 1) &&
+                                                 *(u8 *)(b->eip - 1) == 0xCC ? 1 : 2));
+        break;
     case 4: rec.ExceptionCode = EXCEPTION_INT_OVERFLOW; break;
     case 5: rec.ExceptionCode = EXCEPTION_ARRAY_BOUNDS_EXCEEDED; break;
     case 6: rec.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION; break;

@@ -405,6 +405,28 @@ differences need operation tests before changing what DDRAW advertises.
 | [dwZBufferBitDepths](#depth-surfaces) | 00000400h | 00000400h |
 | ddsCaps.dwCaps | 00421350h | 1002CB7Ch |
 
+#### HEL dwCaps2
+
+The win98rw value above predates the certification change, which
+made it 00081801h. The extra bits were DDCAPS2_NOPAGELOCKREQUIRED
+(800h), DDCAPS2_WIDESURFACES (1000h) and DDCAPS2_CANRENDERWINDOWED
+(80000h). SE reported 00000001h on the active HEL for both packages,
+at 8 and 16 bpp, in normal and exclusive mode. The disabled device in
+emulation-only mode reported 00080001h, and the runtime added
+CANRENDERWINDOWED to the ATIR3 device caps. So SE treats windowed
+rendering as a device property and gives the HEL none of the three.
+
+The three bits describe the device side of our VBE driver. Its heap
+is linear, so a video memory surface may be wider than the primary.
+Its blits run on the CPU and need no page lock. Nothing in DDRAW or
+D3DIM reads these bits from the HEL result. Applications that pick
+windowed rendering or wide surfaces read the device result, which
+keeps them. Our choice: the HEL result carries DDCAPS2_CERTIFIED alone, and
+every device result gets CANRENDERWINDOWED from the runtime. Without
+a display driver HAL the device keeps WIDESURFACES and
+NOPAGELOCKREQUIRED. DXTEST checks both results in normal,
+emulation-only and HAL sessions.
+
 The earlier HEL reported 00000603h. Check dwCKeyCaps, dwSSBCKeyCaps,
 dwSVBCKeyCaps and dwVSBCKeyCaps in that order. SE returned 200h
 four times for the active HEL, including DDCREATE_EMULATIONONLY.
@@ -2201,9 +2223,44 @@ the initial samples and the screen DC during the trial matched too.
 | ATIR3 | 8 | 0008102Dh | 0008102Ch |
 | ATIR3 | 16 | 000A102Dh | 000A102Ch |
 
-DDCAPS2_PRIMARYGAMMA is 00020000h. The remaining device difference
-on ATIR3 is DDCAPS2_CERTIFIED. The HEL dwCaps2 field was 00000001h
-on SE and 00081800h on win98rw in all four pairs.
+DDCAPS2_PRIMARYGAMMA is 00020000h. Before the certification change
+the device difference on ATIR3 was DDCAPS2_CERTIFIED. The HEL dwCaps2
+field was 00000001h on SE and 00081800h on win98rw in all four pairs.
+
+### DirectDraw certification
+
+Boot 86Box with Rage Pro PCI at 640×480×8. Repeat at 16 bpp after
+ChangeDisplaySettings and before loading DDRAW. Compare identical
+probes and driver files, including ATIR3D16.DLL and ATIR3D32.DLL.
+Open and release DirectDraw in normal, hardware-only, emulation-only
+and normal mode again. Read both GetCaps outputs before setting a
+cooperative level. Check IDirectDraw4 on the first object, then open
+IDirectDraw7 with DirectDrawCreateEx and repeat GetCaps before and
+after GetDeviceIdentifier.
+
+On SE, observing the Win16 DDHAL_SetInfo argument at the emulator's
+call boundary on ATIR3 at 8 bpp gave ddCaps.dwCaps2 = 0000102Ch.
+W16HOST recorded the same value. SE returned 0008102Dh to the
+application. The runtime added CANRENDERWINDOWED and CERTIFIED.
+This establishes where the bit appears. The rule SE uses to decide
+certification remains unknown.
+
+| Active driver | SE certified | SE WHQL level | win98rw certified | win98rw WHQL level |
+| --- | --- | --- | --- | --- |
+| ATIR3 | 1 | 1 | 1 | 1 |
+| BASE | 0 | 0 | 1 | 1 |
+
+Both depths and the three interfaces agreed on the certification bit.
+SE set the bit on the active HEL for both packages and on the disabled
+device in emulation-only mode. In hardware-only mode the disabled HEL
+returned zero in dwCaps2. At 16 bpp the disabled device on SE also
+reported PRIMARYGAMMA, a separate difference.
+
+Our choice is to advertise certification to applications for every
+driver and the active HEL. The BASE result intentionally differs from
+SE. This policy neither checks signatures nor changes driver loading.
+The SDK documents the [capability bit](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/ns-ddraw-ddcaps_dx3)
+and [device identification field](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/ns-ddraw-dddeviceidentifier2).
 
 ### Gamma and the lifetime of the primary
 

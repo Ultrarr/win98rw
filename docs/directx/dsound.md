@@ -16,6 +16,21 @@ its SB mode) therefore serve both `waveOut` and DirectSound.
 | `mix.c` | the mixer around the kernels: gains, positions, the lead ahead of the card, 3D gains, notifications; kernel choice; `W98RW_DsMixBench` |
 | `mixk.h`, `mixk.c` | the integer kernels: one buffer into the accumulator, the accumulator into the ring |
 | `mixmmx.c` | the MMX kernels, the same results |
+| `fx.c` | DirectSound 8 effects: `SetFX`, `GetObjectInPath`, `AcquireResources`, the processed copy the mixer reads ([cleanroom/dsfx.md](../cleanroom/dsfx.md)) |
+
+The nine standard effects are DMOs in `DSDMO.DLL` (`w32/dsdmo/`, base
+6B400000h), registered by `w32/directx/DIRECTX.INF`.
+
+### Several DirectSound objects
+
+A process may create any number of DirectSound objects on the same
+device; they share one card (one `struct dscard` per process): the first
+object to need it opens WINMM's card, the others join, the last one to
+close it closes it. The mixer mixes the buffers of every object into the
+one ring. `SetFormat` on any primary buffer reopens the card at that
+format for all objects; `DSSCL_WRITEPRIMARY` on one stops the buffers of
+all. Another process still gets `DSERR_ALLOCATED` while the card is
+taken, as with a Windows 98 driver that is not shared.
 
 ## The mixer
 
@@ -162,6 +177,38 @@ so the 486 numbers are optimistic; a table of gains per 8-bit buffer
 would remove the multiplies there (not done yet). DSTEST prints the same
 measure on real hardware (see [TESTING.md](../TESTING.md)).
 
+## Effects
+
+A secondary buffer made with `DSBCAPS_CTRLFX` takes effects with
+`IDirectSoundBuffer8::SetFX`: chorus, compressor, distortion, echo,
+flanger, gargle, I3DL2 reverb, parametric equalizer and Waves reverb,
+all in software, any number and in any order. The mixer runs them over a
+processed copy of the buffer a little ahead of the play position, so a
+buffer with effects costs its effects plus the usual mix. The rules and
+the designs are in [cleanroom/dsfx.md](../cleanroom/dsfx.md). The
+effects work in integer arithmetic for the weak CPUs.
+
+Their cost (DSTEST 73, `W98RW_FxBench` in DSDMO.DLL: one effect on 22 kHz
+16-bit stereo sound), as a share of the CPU, measured on the 486 profile
+under `-icount` (as the mixer table above). The effects have no MMX code,
+so the Pentium MMX and Pentium III profiles run the same instructions 4
+and 16 times faster:
+
+| Effect | 486 (31 MIPS) | Pentium MMX (125 MIPS) | Pentium III (500 MIPS) |
+|---|---|---|---|
+| gargle | 5.3 % | 1.3 % | 0.3 % |
+| chorus | 15.2 % | 3.8 % | 0.9 % |
+| flanger | 15.1 % | 3.8 % | 0.9 % |
+| echo | 8.7 % | 2.2 % | 0.5 % |
+| distortion | 15.4 % | 3.9 % | 1.0 % |
+| compressor | 13.3 % | 3.3 % | 0.8 % |
+| parametric EQ | 10.1 % | 2.5 % | 0.6 % |
+| I3DL2 reverb (quality 2: 8 lines) | 57.3 % | 14.3 % | 3.6 % |
+| Waves reverb | 31.9 % | 8.0 % | 2.0 % |
+
+The I3DL2 reverb at quality 0 or 1 uses 4 delay lines instead of 8,
+for less. The cost grows with the rate: at 44 kHz it is twice as much.
+
 ## Capture
 
 Windows 98 records through DirectSound on a card without a DirectSound
@@ -216,7 +263,9 @@ without them. The primary buffer does not have it.
 and AC'97 plays looping, mixed, re-pitched, streamed and one-shot
 buffers that `scripts/wavcheck.py` finds in QEMU's recording, checks
 positions, notifications, 3D buffers and the listener, DirectSound 8,
-`IKsPropertySet`, then the mixer measure and the MMX/integer comparison.
+`IKsPropertySet`, then the mixer measure and the MMX/integer comparison,
+the effects' cost (72-74) and the effects themselves (75-97: `SetFX` with
+all nine, their parameter interfaces, refusals, a tone through them).
 
 `RECTEST` (`tests/rectest.c`) checks recording. On `test.img` and
 `sound.img` it checks the devices and buffers without recording (SB16,

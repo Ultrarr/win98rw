@@ -878,6 +878,7 @@ static struct module *load_file(const char *path, DWORD *err)
             }
             *m = *v;
             m->name = base_of(m->path);
+            m->path_at = m->path;
             m->attached = m->attach_seq = m->pinned = 0;
             m->refs = 1;
             image_link(m);
@@ -955,6 +956,7 @@ static struct module *load_file(const char *path, DWORD *err)
             strcpy_(m->path, path);
     }
     m->name = base_of(m->path);
+    m->path_at = m->path;
     if (image)
         image_link(m);
     if (shared) {
@@ -1079,6 +1081,7 @@ static int use_shared_depth(struct module *m, DWORD *err, int depth)
     else
         m->users += 0x40000000;         /* never reaches 0 again */
     m->users++;
+    dbg_dll_load(m);
     IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
     IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (dd->VirtualAddress)
@@ -1131,6 +1134,7 @@ static void unuse_shared(struct module *m)
             cur->uses[i] = cur->uses[--cur->nuses];
             if (m->users)
                 m->users--;
+            dbg_dll_unload(m);
             return;
         }
 }
@@ -1145,6 +1149,8 @@ static void mod_drop(struct module *m)
         }
     if (m->shared)
         unuse_shared(m);
+    else
+        dbg_dll_unload(m);
     if (exe_mod == m)
         exe_mod = NULL;
     dbg("k32: %s unloaded\n", m->name);
@@ -1234,8 +1240,12 @@ struct module *pe_load(const char *name, DWORD *err)
     m = find_and_load(name, err);
     if (!m)
         return NULL;
-    if (!exe_mod && !m->is_dll)
+    if (!exe_mod && !m->is_dll) {
         exe_mod = m;
+        dbg_process_start(m);           /* a debugger hears of the process first */
+    } else if (!m->shared) {
+        dbg_dll_load(m);                /* shared ones when the process takes them (use_shared) */
+    }
     if (!bind_imports(m, err)) {
         if (!*err || *err == ERROR_FILE_NOT_FOUND)
             *err = ERROR_DLL_NOT_FOUND;
@@ -1308,6 +1318,7 @@ void pe_init_self(void)
     if (n < sizeof self.path)
         strcpy_(self.path, (const char *)boot.k32path);
     self.name = base_of(self.path);
+    self.path_at = self.path;
     self.shared = 1;
     self.next = shared_mods;
     shared_mods = k32_mod = &self;

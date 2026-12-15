@@ -66,6 +66,12 @@ struct dsbuf {
     u32 nnotify;
     DS3DBUFFER p3d;
     s32 g3l, g3r;                       /* 3D gains, Q15 */
+    u8 acquired;                        /* DSBCAPS_LOCDEFER: given its resources (AcquireResources, Play) */
+    /* DirectSound 8 effects (fx.c) */
+    void *fx;                           /* struct dsfx[nfx] */
+    u32 nfx;
+    u8 *fxmem;                          /* the data after the effects, what the mixer reads */
+    u32 fx_next;                        /* the next frame the effects process */
 };
 
 struct dsdev {
@@ -73,16 +79,26 @@ struct dsdev {
     const void *const *vtunk;           /* IUnknown: a count of its own */
     LONG ref, unkref;
     LONG all;                           /* both: the device goes at 0 */
-    u8 is8, open, inited;
+    u8 is8, open, inited;               /* open: it holds the card (card.users) */
     DWORD level, speaker;
     HWND hwnd;
+    struct dsdev *next;                 /* card.devs */
     struct dsbuf *bufs, *primary;
+    DS3DLISTENER lis;
+};
+
+/* The card and the mixer, one per process: every DirectSound object of
+ * the process plays through it (each one's buffers are mixed together),
+ * as several DirectSound objects on one device share its primary buffer
+ * on Windows. */
+struct dscard {
+    struct dsdev *devs;                 /* the DirectSound objects, inited ones first opened */
+    u32 users;                          /* objects that hold the card */
     WAVEFORMATEX pfmt;                  /* the card's format */
     DSWAVEFMTX afmt;          /* the format the program set on the primary buffer (afmt_n bytes) */
     u32 afmt_n;
     u32 hw_frame;
     LONG master;                        /* primary buffer volume */
-    DS3DLISTENER lis;
     /* the mixer */
     u8 *ring;
     DWORD ring_size, guard;
@@ -92,7 +108,9 @@ struct dsdev {
     u8 nearest;                         /* 486: no interpolation */
 };
 
-extern struct dsdev *the_dev;
+extern struct dscard card;
+int card_writeprimary(void);            /* an object of the process has DSSCL_WRITEPRIMARY */
+
 
 /* Threads of a process preempt each other in program code, and DSOUND is
  * program code (a private DLL): its methods and the mixer (run from
@@ -101,6 +119,18 @@ extern CRITICAL_SECTION ds_cs;
 static inline void ds_lock(void) { EnterCriticalSection(&ds_cs); }
 static inline void ds_unlock(void) { LeaveCriticalSection(&ds_cs); }
 
+static inline void *zalloc_(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, n); }
+static inline void zfree_(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
+
+/* fx.c */
+int fx_format_ok(const WAVEFORMATEX *f, int isfloat);
+HRESULT fx_set(struct dsbuf *b, DWORD n, LPDSEFFECTDESC d, LPDWORD res);
+HRESULT fx_getobj(struct dsbuf *b, REFGUID g, DWORD idx, REFGUID iid, LPVOID *out);
+HRESULT fx_acquire(struct dsbuf *b, DWORD flags, DWORD n, LPDWORD res);
+void fx_release(struct dsbuf *b);
+void fx_ahead(struct dsbuf *b, u32 need);       /* effects over the next `need` frames */
+void fx_restart(struct dsbuf *b, int play);
+
 /* capture.c */
 int cap_guid_ours(LPCGUID g);
 const GUID *cap_device_guid(void);
@@ -108,13 +138,14 @@ HRESULT cap_new(REFIID iid, void **out, int is8);
 HRESULT duplex_new(REFIID iid, void **out);
 
 /* mix.c */
-void mix_init(struct dsdev *d);
+void mix_init(void);
 void WINAPI ds_pump(void);
-void mix_update(struct dsdev *d);       /* mix up to the lead now */
+void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
 u32 buf_play_cursor(struct dsbuf *b);   /* frames */
 s32 db_gain(LONG mb);                   /* hundredths of dB (<= 0) to Q15 */
 void buf_3d(struct dsbuf *b);           /* g3l/g3r from the 3D parameters */
 void buf_signal_stop(struct dsbuf *b);
+void buf_signal_start(struct dsbuf *b);   /* Play: notifications at the start position */
 
 /* WINMM's card (w32/winmm/sndapi.c), looked up at load */
 struct sndapi {

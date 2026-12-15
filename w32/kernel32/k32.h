@@ -105,6 +105,7 @@ struct module {
     u32 handle;         /* of the image's memory */
     char path[128];
     const char *name;   /* in path */
+    char *path_at;      /* = path: what a debugger's lpImageName points to (debug.c) */
     char lname[48];     /* the long name it was loaded by, if not 8.3 (lfn.c) */
 };
 /* a process's own modules, then the shared ones (KERNEL32, USER32, ...) */
@@ -174,6 +175,11 @@ struct proc {
     LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
     UINT error_mode;            /* SetErrorMode */
     DWORD prio_class;           /* SetPriorityClass (0: normal) */
+    /* debugging (debug.c) */
+    u32 dbg_tid;                /* the thread that debugs it (0: none) */
+    u8 dbg_kids;                /* DEBUG_PROCESS: the processes it starts are debugged too */
+    u8 dbg_new;                 /* started for its debugger: the breakpoint before its entry point is due */
+    u8 dbg_started;             /* its debugger has had CREATE_PROCESS_DEBUG_EVENT */
     u32 kstack[256];            /* first steps of a new process */
 };
 extern struct dyntab proc_tab;
@@ -226,6 +232,8 @@ struct thread {
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
     u32 dr[6];                  /* DR0-DR3, DR6, DR7 as SetThreadContext left them (not in the CPU) */
     u8 napc;                    /* QueueUserAPC calls waiting for an alertable wait */
+    u8 dbg_frozen;              /* stopped while its process's debugger looks at an event (debug.c) */
+    CONTEXT *dbg_ctx;           /* its exception's context while its debugger has it (shared heap) */
     struct { PAPCFUNC fn; ULONG_PTR arg; } apc[8];
     void *tls[TLS_SLOTS];
     struct teb teb __attribute__((aligned(16)));
@@ -247,6 +255,23 @@ void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31
 void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its threads */
 void thread_reap(void);
 void thread_kill_others(struct proc *p, u32 code);  /* all of p's threads but the running one */
+void thread_freeze(struct thread *t, int on);   /* debug.c: stopped (on) or let go for a debugger */
+struct thread *thread_by_tid(u32 tid);      /* proc.c: a running thread, or NULL */
+
+/* debugging (debug.c): what the debugged process tells its debugger */
+void dbg_process_start(struct module *exe);         /* its program is mapped */
+void dbg_dll_load(struct module *m);                /* a DLL comes into the process */
+void dbg_dll_unload(struct module *m);
+void dbg_initial_break(void);                       /* before the program's entry point */
+void dbg_thread_start(struct thread *t, u32 start); /* t runs its first instruction */
+void dbg_thread_exit(u32 code);                     /* the running thread ends (not the last) */
+void dbg_thread_killed(struct thread *t, u32 code); /* TerminateThread of another */
+void dbg_process_exit(u32 code);                    /* the running process ends */
+void dbg_process_killed(struct proc *p, u32 code);  /* another process ends it */
+void dbg_thread_gone(struct thread *t);             /* a thread ends: the processes it debugged go too */
+DWORD dbg_exception(EXCEPTION_RECORD *rec, CONTEXT *ctx, int first);  /* 0: not debugged */
+void dbg_spawned(struct proc *child, struct proc *parent);  /* proc_spawn: inherits its parent's debugger */
+LONG dbg_jit(EXCEPTION_POINTERS *ep);               /* WIN.INI [AeDebug]: 1 when a debugger attached */
 u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
 int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF */
 u32 k32_kio_handle(HANDLE h);               /* file.c: the kernel's handle behind a file handle, 0 if DOS has it */
