@@ -420,7 +420,7 @@ Done:
   (#227), `SHFileOperation` making folders, `WIN.INI`, and
   `GRPCONV.EXE` for setup programs that write program groups (#241,
   [GRPCONV.md](GRPCONV.md)).
-- DDE (#PRNUM, [cleanroom/dde.md](cleanroom/dde.md)): the `WM_DDE_*`
+- DDE (#402, [cleanroom/dde.md](cleanroom/dde.md)): the `WM_DDE_*`
   messages between processes with their memory copied, DDEML with
   clients and servers (requests, pokes, executes, advise loops,
   asynchronous transactions, conversation lists), and Program Manager's
