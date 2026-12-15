@@ -324,7 +324,6 @@ void px_put(struct surf *s, int x, int y, u32 v);
 #define ROW_CHUNK 128               /* pixels per call of the row helpers */
 void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out);  /* map: for <= 8 bpp, or NULL */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
-void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -341,7 +340,14 @@ int poly_spans(const POINT *pts, const INT *counts, int npoly, int mode, int y, 
 /* draw.c's primitives in surface coordinates, for curve.c */
 void gdi_begin(struct dc *d);
 void gdi_line(struct dc *d, int x0, int y0, int x1, int y1, int last);
-void gdi_span(struct dc *d, int x0, int x1, int y);       /* the brush, x1 excluded */
+struct brush_fill {
+    struct surf *pattern;
+    u32 solid;
+    int empty, dither;
+    u16 tile[16];
+};
+void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f);
+void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */
 /* curve.c */
 struct gpath;

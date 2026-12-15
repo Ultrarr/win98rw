@@ -233,34 +233,6 @@ static void fill_wide(struct surf *s, int x, int y, int w, int h, u32 v)
     }
 }
 
-void fill_span(struct dc *d, int x0, int x1, int y, u32 v, int rop2)
-{
-    struct surf *s = d->s;
-    if (rop2 == R2_NOP)
-        return;
-    u32 m = bpp_mask(s->bpp);
-    for (int i = 0; i < d->eff.n; i++) {
-        const RECT *r = &d->eff.r[i];
-        if (y < r->top || y >= r->bottom)
-            continue;
-        int a = imax(x0, r->left), b = imin(x1, r->right);
-        if (a >= b)
-            continue;
-        if (rop2 == R2_COPYPEN && s->bpp == 8) {
-            fill8(row(s, y) + a, s->pitch, b - a, 1, v);
-            continue;
-        }
-        if (rop2 == R2_COPYPEN && s->bpp >= 16) {
-            fill_wide(s, a, y, b - a, 1, v);
-            continue;
-        }
-        for (int x = a; x < b; x++) {
-            u32 o = rop2 == R2_COPYPEN ? v : rop2_apply(rop2, v, px_get(s, x, y)) & m;
-            px_put(s, x, y, o);
-        }
-    }
-}
-
 void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
 {
     struct surf *s = d->s;
@@ -356,16 +328,36 @@ static int brush_tile16(struct surf *s, COLORREF c, u32 *solid, u16 tile[16])
     return 1;
 }
 
-/* a brush pixel (pattern brushes repeat their bitmap) */
-static u32 brush_px(struct dc *d, struct brush *b, int x, int y, u32 solid)
+/* Prepare the brush once per primitive. Its phase always comes from the
+ * destination, even when the caller clips or reverses a scan line. */
+void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
 {
-    if (b->style != BS_PATTERN)
-        return solid;
-    struct gobj *o = obj_get(b->pattern, O_BITMAP);
-    if (!o)
-        return solid;
-    struct surf *p = o->u.bmp;
-    int px = ((x - d->org_x - d->brush_x) % p->w + p->w) % p->w, py = ((y - d->org_y - d->brush_y) % p->h + p->h) % p->h;
+    struct gobj *o = obj_get(hb, O_BRUSH);
+    struct brush *b = o ? &o->u.brush : NULL;
+    f->empty = !b || b->style == BS_NULL;
+    f->pattern = NULL;
+    f->dither = 0;
+    f->solid = b ? px_color(d->s, b->color) : 0;
+    if (!b)
+        return;
+    if (b->style == BS_PATTERN) {
+        struct gobj *bmp = obj_get(b->pattern, O_BITMAP);
+        if (bmp)
+            f->pattern = bmp->u.bmp;
+    } else if (b->style == BS_SOLID && d->s->bpp == 16)
+        f->dither = brush_tile16(d->s, b->color, &f->solid, f->tile);
+}
+
+static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
+{
+    if (!f->pattern && !f->dither)
+        return f->solid;
+    int tx = (int)((unsigned)x - d->org_x - d->brush_x);
+    int ty = (int)((unsigned)y - d->org_y - d->brush_y);
+    if (f->dither)
+        return f->tile[(ty & 3) * 4 + (tx & 3)];
+    struct surf *p = f->pattern;
+    int px = (tx % p->w + p->w) % p->w, py = (ty % p->h + p->h) % p->h;
     u32 v = px_get(p, px, py);
     if (p->bpp == 1)
         return px_color(d->s, v ? d->bk : d->text);
@@ -374,19 +366,15 @@ static u32 brush_px(struct dc *d, struct brush *b, int x, int y, u32 solid)
 
 void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
 {
-    struct gobj *o = obj_get(hb, O_BRUSH);
     u32 code = rop >> 16 & 0xFF;
-    struct brush nb = { BS_SOLID, 0, NULL, 0, 0 };
-    struct brush *b = o ? &o->u.brush : &nb;
-    if (b->style == BS_NULL && (code == 0xF0 || code == 0x5A))
-        return;
     if (code == 0x00) { fill_rect(d, rc, px_color(d->s, RGB(0, 0, 0)), R2_COPYPEN); return; }
     if (code == 0xFF) { fill_rect(d, rc, px_color(d->s, RGB(255, 255, 255)), R2_COPYPEN); return; }
-    u32 solid = px_color(d->s, b->color);
-    u16 tile[16];
-    int dither = d->s->bpp == 16 && b->style == BS_SOLID && brush_tile16(d->s, b->color, &solid, tile);
-    if (code == 0xF0 && b->style != BS_PATTERN && !dither) {
-        fill_rect(d, rc, solid, R2_COPYPEN);
+    struct brush_fill f;
+    prepare_brush(d, hb, &f);
+    if (f.empty && (code == 0xF0 || code == 0x5A))
+        return;
+    if (code == 0xF0 && !f.pattern && !f.dither) {
+        fill_rect(d, rc, f.solid, R2_COPYPEN);
         return;
     }
     begin(d);
@@ -397,13 +385,7 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop)
             continue;
         for (int y = x.top; y < x.bottom; y++)
             for (int xx = x.left; xx < x.right; xx++) {
-                u32 p;
-                if (dither) {
-                    unsigned tx = (unsigned)xx - d->org_x - d->brush_x;
-                    unsigned ty = (unsigned)y - d->org_y - d->brush_y;
-                    p = tile[(ty & 3) * 4 + (tx & 3)];
-                } else
-                    p = brush_px(d, b, xx, y, solid);
+                u32 p = brush_px(d, &f, xx, y);
                 px_put(d->s, xx, y, code == 0xF0 ? p : rop3_apply(code, p, 0, px_get(d->s, xx, y)) & m);
             }
     }
@@ -596,21 +578,36 @@ void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1)
     *x0 = b.left; *y0 = b.top; *x1 = b.right; *y1 = b.bottom;
 }
 
-static void fill_with_brush(struct dc *d, int x0, int x1, int y)
+void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
 {
-    struct gobj *o = obj_get(d->brush, O_BRUSH);
-    if (!o || o->u.brush.style == BS_NULL || x0 >= x1)
+    struct surf *s = d->s;
+    int rop2 = d->rop2;
+    if (f->empty || rop2 == R2_NOP || x0 >= x1)
         return;
-    if (o->u.brush.style == BS_PATTERN) {
-        RECT r;
-        rc_set(&r, x0, y, x1, y + 1);
-        brush_rect(d, &r, d->brush, PATCOPY);
-        return;
+    u32 m = bpp_mask(s->bpp);
+    int solid = rop2 == R2_COPYPEN && !f->pattern && !f->dither;
+    for (int i = 0; i < d->eff.n; i++) {
+        const RECT *r = &d->eff.r[i];
+        if (y < r->top || y >= r->bottom)
+            continue;
+        int a = imax(x0, r->left), b = imin(x1, r->right);
+        if (a >= b)
+            continue;
+        if (solid && s->bpp == 8) {
+            fill8(row(s, y) + a, s->pitch, b - a, 1, f->solid);
+            continue;
+        }
+        if (solid && s->bpp >= 16) {
+            fill_wide(s, a, y, b - a, 1, f->solid);
+            continue;
+        }
+        for (int x = a; x < b; x++) {
+            u32 v = brush_px(d, f, x, y);
+            u32 o = rop2 == R2_COPYPEN ? v : rop2_apply(rop2, v, px_get(s, x, y)) & m;
+            px_put(s, x, y, o);
+        }
     }
-    fill_span(d, x0, x1, y, px_color(d->s, o->u.brush.color), d->rop2);
 }
-
-void gdi_span(struct dc *d, int x0, int x1, int y) { fill_with_brush(d, x0, x1, y); }
 
 EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
 {
@@ -626,16 +623,18 @@ EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     RECT q;
     lrect(d, &q, l, t, r, b);
     int L = q.left, T = q.top, R = q.right, B = q.bottom;
+    struct brush_fill f;
+    prepare_brush(d, d->brush, &f);
     int vx0, vy0, vx1, vy1;
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     struct pen *p = cur_pen(d);
     if (!p || p->style == PS_NULL) {
         for (int y = imax(T, vy0); y < imin(B - 1, vy1); y++)
-            fill_with_brush(d, L, R - 1, y);
+            gdi_span(d, &f, L, R - 1, y);
         return TRUE;
     }
     for (int y = imax(T + 1, vy0); y < imin(B - 1, vy1); y++)
-        fill_with_brush(d, L + 1, R - 1, y);
+        gdi_span(d, &f, L + 1, R - 1, y);
     line(d, L, T, R - 1, T, 0);
     line(d, R - 1, T, R - 1, B - 1, 0);
     line(d, R - 1, B - 1, L, B - 1, 0);
@@ -676,6 +675,8 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
     int cx2 = L + R, cy2 = T + B, a2 = R - L, b2 = B - T;
     struct pen *p = cur_pen(d);
     int pen = p && p->style != PS_NULL;
+    struct brush_fill f;
+    prepare_brush(d, d->brush, &f);
     u32 v = pen ? px_color(d->s, p->color) : 0;
     int prev_l = -1, prev_r = -1;
     int vx0, vy0, vx1, vy1;
@@ -685,7 +686,7 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
         u32 q = (u32)b2 * (u32)b2 > (u32)(dy2 * dy2) ? (u32)b2 * (u32)b2 - (u32)(dy2 * dy2) : 0;
         int hw2 = b2 ? (int)((u64)a2 * (u32)isqrt(q) / (u32)b2) : a2;   /* doubled half width */
         int xl = (cx2 - hw2 + 1) / 2, xr = (cx2 + hw2) / 2;
-        fill_with_brush(d, xl + pen, xr + 1 - pen, y);
+        gdi_span(d, &f, xl + pen, xr + 1 - pen, y);
         if (pen) {
             int fl = prev_l < 0 ? xl : imin(xl, prev_l), fr = prev_r < 0 ? xr : imax(xr, prev_r);
             for (int x = imax(imin(xl, fl), vx0 - 1); x <= imin(xl, vx1); x++) plot(d, x, y, v);
@@ -727,9 +728,7 @@ EXPORT BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
         p[i].y = ly(d, pt[i].y);
     }
     begin(d);
-    struct gobj *o = obj_get(d->brush, O_BRUSH);
-    if (o && o->u.brush.style != BS_NULL)
-        fill_polys(d, p, c, n);
+    fill_polys(d, p, c, n);
     const POINT *q = p;
     for (int k = 0; k < n; q += c[k], k++)
         for (int i = 0; i < c[k]; i++)
@@ -1465,6 +1464,7 @@ EXPORT DWORD WINAPI SetMapperFlags(HDC h, DWORD f) { struct dc *d = dc_get(h); i
 /* ------------------------------------------------------------------ blits */
 
 static int uses_src(u32 code) { return ((code >> 2) ^ code) & 0x33; }
+static int uses_brush(u32 code) { return ((code >> 4) ^ code) & 0x0F; }
 
 /* The unstretched blits with the raster operations icons, masks and
  * bitmaps use (SRCCOPY, SRCAND, SRCINVERT, SRCPAINT) onto an 8, 16 or 32
@@ -1656,10 +1656,15 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         }
     }
     COLORREF sbk = sdc ? sdc->bk : RGB(255, 255, 255);
-    struct gobj *bo = obj_get(dd->brush, O_BRUSH);
-    u32 pat = bo ? px_color(ds, bo->u.brush.color) : 0;
+    struct brush_fill f;
+    int with_brush = uses_brush(code);
+    if (with_brush)
+        prepare_brush(dd, dd->brush, &f);
     u32 m = bpp_mask(ds->bpp);
     int stretch = dw != sw || dh != sh;
+    /* The Win98 stretch path feeds colour bits to the raster operation.
+     * A plain copy or an unscaled blit keeps the spare bit of RGB555. */
+    u32 raw_mask = stretch && code != 0xCC && src->bpp == 16 && src->gmask == 0x03E0 ? 0x7FFF : ~0u;
     /* overlapping copies on one surface go in the right direction */
     int back_y = src == ds && dy > sy, back_x = src == ds && dx > sx;
     for (int i = 0; i < dd->eff.n; i++) {
@@ -1703,15 +1708,13 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 if (sxx < 0 || sxx >= src->w)
                     continue;
                 u32 sv = px_get(src, sxx, syy), s;
-                if (raw) s = sv;
+                if (raw) s = sv & raw_mask;
                 else if (use_map) s = map[sv];
                 else if (ds->bpp == 1) s = px_rgb(src, sv) == sbk ? 1 : 0;
                 else if (src->bpp == 16 && ds->bpp >= 24) s = blt_rgb16(src, sv);
                 else s = px_color(ds, px_rgb(src, sv));
                 if (code != 0xCC) {
-                    u32 p = pat;
-                    if (bo && bo->u.brush.style == BS_PATTERN)
-                        p = brush_px(dd, &bo->u.brush, xx, y, pat);
+                    u32 p = with_brush ? brush_px(dd, &f, xx, y) : 0;
                     s = rop3_apply(code, p, s, px_get(ds, xx, y)) & m;
                 }
                 px_put(ds, xx, y, s);
@@ -1820,6 +1823,8 @@ EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
         return FALSE;
     begin(d);
     u32 key = px_color(sf, c);
+    struct brush_fill f;
+    prepare_brush(d, d->brush, &f);
     #define INSIDE(px, py) (rl_hit(&d->eff, px, py) && \
         ((px_get(sf, px, py) == key) == (t == FLOODFILLSURFACE)))
     if (!INSIDE(X, Y))
@@ -1862,7 +1867,7 @@ EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
                 in = ok;
             }
         }
-        fill_with_brush(d, l, r + 1, py);
+        gdi_span(d, &f, l, r + 1, py);
     }
     #undef INSIDE
     #undef DONE

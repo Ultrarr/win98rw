@@ -432,6 +432,10 @@ EXPORT BOOL WINAPI PolyDraw(HDC h, const POINT *p, const BYTE *t, int n)
 
 void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly)
 {
+    struct brush_fill f;
+    prepare_brush(d, d->brush, &f);
+    if (f.empty)
+        return;
     int total = 0, top = 0x7FFFFFFF, bottom = -0x7FFFFFFF;
     for (int k = 0; k < npoly; k++)
         total += counts[k];
@@ -448,7 +452,7 @@ void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly)
         int xs[MAXX], m = poly_spans(dev, counts, npoly, mode, y, xs);
         for (int i = 0; i + 1 < m; i += 2)
             if (xs[i + 1] > xs[i])
-                gdi_span(d, xs[i], xs[i + 1], y);
+                gdi_span(d, &f, xs[i], xs[i + 1], y);
     }
 }
 
