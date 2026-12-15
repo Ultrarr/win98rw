@@ -222,10 +222,12 @@ static HRESULT driver_update(struct surface *s, DWORD flags)
 static void set_hidden(struct surface *s)
 {
     s->ovl_on = 0;
+    s->desc.ddsCaps.dwCaps &= ~DDSCAPS_VISIBLE;
+    s->lcl.ddsCaps.dwCaps &= ~DDSCAPS_VISIBLE;
     s->ovl_dest = NULL;
     if (shown == s)
         shown = NULL;
-    if (ddrv->caps.dwCurrVisibleOverlays)
+    if (!native_overlays() && ddrv->caps.dwCurrVisibleOverlays)
         ddrv->caps.dwCurrVisibleOverlays--;
 }
 
@@ -241,11 +243,13 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
     if ((flags & (DDOVER_DDFX | DDOVER_KEYDESTOVERRIDE | DDOVER_KEYSRCOVERRIDE)) && !fx)
         return DDERR_INVALIDPARAMS;
     if (flags & DDOVER_HIDE) {
+        if (native_overlays() && !d)
+            return DDERR_INVALIDPARAMS;
         if (s->ovl_on) {
             HRESULT hr = driver_update(s, DDOVER_HIDE);
-            set_hidden(s);
             if (FAILED(hr))
                 return hr;
+            set_hidden(s);
         }
         return DD_OK;
     }
@@ -279,6 +283,7 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
     struct surface *old_dest = s->ovl_dest;
     RECT old_src = s->lcl.rcOverlaySrc, old_dst = s->lcl.rcOverlayDest;
     DWORD old_flags = s->ovl_flags;
+    DDOVERLAYFX old_fx = s->ovl_fx;
     s->lcl.rcOverlaySrc = a;
     s->lcl.rcOverlayDest = b;
     s->ovl_dest = d;
@@ -292,13 +297,18 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
         s->lcl.rcOverlayDest = old_dst;
         s->ovl_dest = old_dest;
         s->ovl_flags = old_flags;
+        s->ovl_fx = old_fx;
         return hr;
     }
     s->lcl.dwFlags |= DDRAWISURF_HASOVERLAYDATA;
     if (!s->ovl_on) {
         s->ovl_on = 1;
         shown = s;
-        ddrv->caps.dwCurrVisibleOverlays++;
+        /* SE exposes the display HAL's SetInfo count even while visible. */
+        if (!native_overlays())
+            ddrv->caps.dwCurrVisibleOverlays++;
+        s->desc.ddsCaps.dwCaps |= DDSCAPS_VISIBLE;
+        s->lcl.ddsCaps.dwCaps |= DDSCAPS_VISIBLE;
     }
     TRACE("overlay %p shown at %d,%d-%d,%d\n", s, b.left, b.top, b.right, b.bottom);
     return DD_OK;
@@ -311,14 +321,20 @@ HRESULT ovl_set_position(struct surface *s, LONG x, LONG y)
     if (!s->ovl_on)
         return DDERR_OVERLAYNOTVISIBLE;
     RECT *r = &s->lcl.rcOverlayDest;
+    RECT old = *r;
     LONG w = r->right - r->left, h = r->bottom - r->top;
     r->left = x; r->top = y; r->right = x + w; r->bottom = y + h;
-    s->lcl.lOverlayX = x;
-    s->lcl.lOverlayY = y;
-    if (!ddrv->surf.SetOverlayPosition)
-        return driver_update(s, s->ovl_flags);
     DDHAL_SETOVERLAYPOSITIONDATA p = { &dd_gbl, &s->lcl, &s->ovl_dest->lcl, x, y, DD_OK, NULL };
-    ddrv->surf.SetOverlayPosition(&p);
+    if (ddrv->surf.SetOverlayPosition)
+        ddrv->surf.SetOverlayPosition(&p);
+    else
+        p.ddRVal = driver_update(s, s->ovl_flags);
+    if (FAILED(p.ddRVal))
+        *r = old;
+    else {
+        s->lcl.lOverlayX = x;
+        s->lcl.lOverlayY = y;
+    }
     return p.ddRVal;
 }
 
@@ -328,8 +344,10 @@ HRESULT ovl_get_position(struct surface *s, LONG *x, LONG *y)
         return DDERR_INVALIDPARAMS;
     if (!(s->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY))
         return DDERR_NOTAOVERLAYSURFACE;
-    if (!s->ovl_on)
+    if (!s->ovl_on) {
+        *x = *y = 0;
         return DDERR_OVERLAYNOTVISIBLE;
+    }
     *x = s->lcl.rcOverlayDest.left;
     *y = s->lcl.rcOverlayDest.top;
     return DD_OK;

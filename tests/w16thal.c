@@ -4,7 +4,7 @@
  * pointer to memory shared with the 16-bit driver, converts it with
  * KERNEL32's MapSL and writes the addresses of its callbacks there:
  * CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus,
- * CanCreateSurface, DestroySurface.
+ * CanCreateSurface, DestroySurface, UpdateOverlay and SetOverlayPosition.
  * Blt really fills and copies 8-bit surfaces (the memory "screen" of
  * W16DISP.DRV); every callback counts its calls for the tests.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -39,7 +39,8 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
     if (!d->lpDDSurfaceDesc)             /* W16TEST's empty request */
         return HANDLED;
     DWORD w = d->lpDDSurfaceDesc->dwWidth;
-    if (w < 65 || w > 70 || d->lpDDSurfaceDesc->dwHeight != 32)
+    int yuv = (d->lpDDSurfaceDesc->ddpfPixelFormat.dwFlags & DDPF_FOURCC) != 0;
+    if (w < (yuv ? 64u : 65u) || w > 70 || d->lpDDSurfaceDesc->dwHeight != 32)
         return HANDLED;                  /* fpVidMem still zero */
     if (w == 70)
         return NOTHANDLED;
@@ -168,6 +169,23 @@ static DWORD WINAPI blt_status(DWORD *d)
     return HANDLED;
 }
 
+static DWORD WINAPI update_overlay(LPDDHAL_UPDATEOVERLAYDATA d)
+{
+    d->ddRVal = DDERR_INVALIDPARAMS;
+    if (d->lpDDSrcSurface && d->lpDDSrcSurface->lpGbl->fpVidMem &&
+        d->lpDDDestSurface && d->UpdateOverlay == update_overlay &&
+        ((d->dwFlags & DDOVER_HIDE) || (d->rSrc.right == 64 && d->rDest.left == 32)))
+        d->ddRVal = DD_OK;
+    return HANDLED;
+}
+
+/* DDHAL_SETOVERLAYPOSITIONDATA is incomplete in mingw-w64. */
+static DWORD WINAPI move_overlay(DWORD *d)
+{
+    d[5] = d[1] && d[2] && d[3] == 208 && d[4] == 240 ? DD_OK : DDERR_INVALIDPOSITION;
+    return HANDLED;
+}
+
 __declspec(dllexport) DWORD WINAPI W16THAL_Calls(void) { return calls; }
 
 /* fills, copies, locks, vertical blank waits and status queries */
@@ -194,6 +212,8 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
     shared[4] = (DWORD)blt_status;
     shared[5] = (DWORD)can_create;
     shared[6] = (DWORD)destroy_surface;
+    shared[7] = (DWORD)update_overlay;
+    shared[8] = (DWORD)move_overlay;
     driver_context = (DWORD)shared;
     return driver_context;
 }

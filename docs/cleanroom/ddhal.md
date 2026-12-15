@@ -243,12 +243,22 @@ a new mode.
 - **Release and fallback.** DDRAW tracks which surface owns each
   block allocated during CreateSurface. A declined request, an
   unsupported operation or a missing or invalid placement leaves
-  allocation to DDRAW. Other handled errors reach the caller.
+  RGB allocation to DDRAW. Other handled errors reach the caller.
   DDRAW reclaims leftover blocks on failure and after DestroySurface.
   A free in either callback can only release that surface's blocks.
   After a successful mode switch, DDRAW releases driver placements
   before replacing the old heap. Restore can request a new placement.
   Releasing a lost surface later cannot return a block in the new heap.
+- **Packed YUV.** With DDCAPS_OVERLAY, a 32-bit CreateSurface and
+  a 32-bit UpdateOverlay (0400h), take YUY2 and UYVY in driver order
+  from the flattened FourCC array, skipping duplicates. A single
+  local offscreen or overlay surface requires driver placement,
+  including on Restore. Reject a missing or short allocation. Pass
+  show and hide to UpdateOverlay and moves to SetOverlayPosition
+  (0800h), or refresh the destination through UpdateOverlay when
+  that entry is absent. Keep visibility on the surface, separate
+  from the SetInfo count reported through GetCaps. See the
+  [Rage Pro comparison](ati-base.md#packed-yuv-overlays).
 - **Callbacks used**, each only when its flag says it is 32-bit:
   Blt, when the destination (and the source, if any) are in video
   memory and the driver's own caps cover the operation (`DDCAPS_BLT`,
@@ -305,6 +315,9 @@ a new mode.
   allocation followed by an error, an undersized block, a pointer
   into another live surface and a declined CreateSurface. HALTEST
   checks the pitch, pixel contents, callback counts and free bytes.
+  The same driver supplies UYVY, TEST, UYVY and YUY2. HALTEST
+  checks the filtered list, packed allocations, short pitch rejection,
+  show, position, rollback after a failed move, hide and release.
   W16RECT.DRV advertises one source key. Its 32-bit Blt accepts the
   resolved override. HALTEST checks the callback count and the pixels
   for Blt, BltFast and a one-off override on the same source. W16DISP

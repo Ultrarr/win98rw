@@ -27,6 +27,8 @@
 #define SURFCB32_BLT 0x20
 #define SURFCB32_GETBLTSTATUS 0x100
 #define SURFCB32_GETFLIPSTATUS 0x200
+#define SURFCB32_UPDATEOVERLAY 0x400
+#define SURFCB32_SETOVERLAYPOSITION 0x800
 
 /* what W16HOST's W16_DDHalInfo returns (w16/ddhal16.c) */
 struct w16_ddhal {
@@ -75,15 +77,15 @@ void native_release(struct surface *s)
     s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
 }
 
-/* Single local offscreen surfaces. Give the driver a chance to
+/* Single local offscreen and overlay surfaces. Give the driver a chance to
  * allocate before the HEL reserves any memory.
  * CanCreateSurface may decline even when CreateSurface handles it. */
 HRESULT native_place(struct surface *s)
 {
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     DWORD caps = s->desc.ddsCaps.dwCaps;
-    if (!make || !(caps & DDSCAPS_OFFSCREENPLAIN) ||
-        (caps & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM)) ||
+    DWORD type = caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+    if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY) ||
         !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
         return S_FALSE;
 
@@ -94,7 +96,7 @@ HRESULT native_place(struct surface *s)
     desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
     desc.dwWidth = s->desc.dwWidth;
     desc.dwHeight = s->desc.dwHeight;
-    desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    desc.ddsCaps.dwCaps = type | DDSCAPS_VIDEOMEMORY;
     if (different) {
         desc.dwFlags |= DDSD_PIXELFORMAT;
         desc.ddpfPixelFormat = *pf;
@@ -314,6 +316,69 @@ static DWORD PASCAL n_SetMode(LPDDHAL_SETMODEDATA d)
     return r;
 }
 
+static DWORD PASCAL n_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
+{
+    LPDDHALSURFCB_UPDATEOVERLAY f = VSURF(UpdateOverlay, SURFCB32_UPDATEOVERLAY);
+    if (f) {
+        d->UpdateOverlay = f;
+        if (f(d) == DDHAL_DRIVER_HANDLED) {
+            calls++;
+            return DDHAL_DRIVER_HANDLED;
+        }
+    }
+    d->ddRVal = DDERR_NOOVERLAYHW;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+int native_overlays(void) { return ddrv->surf.UpdateOverlay == n_UpdateOverlay; }
+
+static DWORD PASCAL n_SetOverlayPosition(LPDDHAL_SETOVERLAYPOSITIONDATA d)
+{
+    LPDDHALSURFCB_SETOVERLAYPOSITION f = VSURF(SetOverlayPosition, SURFCB32_SETOVERLAYPOSITION);
+    if (f) {
+        d->SetOverlayPosition = f;
+        if (f(d) == DDHAL_DRIVER_HANDLED) {
+            calls++;
+            return DDHAL_DRIVER_HANDLED;
+        }
+    }
+    d->ddRVal = DDERR_NOOVERLAYHW;
+    return DDHAL_DRIVER_HANDLED;
+}
+
+/* SetInfo supplies a bounded, flattened list. Copy the formats we can
+ * store and present, since the next SetInfo can overwrite that list. */
+static void overlay_caps(const DDHALINFO *info)
+{
+    static DWORD formats[2];
+    const DDCORECAPS *c = &info->ddCaps;
+    if (!(c->dwCaps & DDCAPS_OVERLAY) || !info->lpdwFourCC ||
+        !(vsurf.dwFlags & SURFCB32_UPDATEOVERLAY) || !vsurf.UpdateOverlay ||
+        !(vcb.dwFlags & CB32_CREATESURFACE) || !vcb.CreateSurface)
+        return;
+    for (DWORD i = 0; i < c->dwNumFourCCCodes && native.nfourcc < sizeof formats / sizeof *formats; i++) {
+        DWORD code = info->lpdwFourCC[i];
+        if ((code == MAKEFOURCC('Y', 'U', 'Y', '2') || code == MAKEFOURCC('U', 'Y', 'V', 'Y')) &&
+            (!native.nfourcc || formats[0] != code))
+            formats[native.nfourcc++] = code;
+    }
+    if (!native.nfourcc)
+        return;
+    native.fourcc = formats;
+    native.caps.dwNumFourCCCodes = native.nfourcc;
+    native.caps.dwMaxVisibleOverlays = c->dwMaxVisibleOverlays;
+    native.caps.dwCurrVisibleOverlays = c->dwCurrVisibleOverlays;
+    native.caps.dwMinOverlayStretch = c->dwMinOverlayStretch;
+    native.caps.dwMaxOverlayStretch = c->dwMaxOverlayStretch;
+    native.caps.dwAlignBoundarySrc = c->dwAlignBoundarySrc;
+    native.caps.dwAlignSizeSrc = c->dwAlignSizeSrc;
+    native.caps.dwAlignBoundaryDest = c->dwAlignBoundaryDest;
+    native.caps.dwAlignSizeDest = c->dwAlignSizeDest;
+    native.surf.UpdateOverlay = n_UpdateOverlay;
+    if ((vsurf.dwFlags & SURFCB32_SETOVERLAYPOSITION) && vsurf.SetOverlayPosition)
+        native.surf.SetOverlayPosition = n_SetOverlayPosition;
+}
+
 /* ---------------------------------------------------------------- setup */
 
 static int esc(DWORD cmd, DWORD p1, void *out, int nout)
@@ -493,6 +558,7 @@ int native_init(void)
     native.surf.Unlock = n_Unlock;
     native.surf.GetBltStatus = n_GetBltStatus;
     native.surf.GetFlipStatus = n_GetFlipStatus;
+    overlay_caps(&hal);
     ddrv = &native;
     active = 1;
     dbgout("ddraw: HAL of the display driver: %s, callbacks %x/%x, %u KiB video memory\n",

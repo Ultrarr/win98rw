@@ -503,6 +503,13 @@ fix_deletedc equ $ - 4
         call    copy4
         mov     di, surfcb + 8          ; DestroySurface
         call    copy4
+%ifndef RECT_HEAP
+        mov     di, surfcb + 48         ; UpdateOverlay
+        call    copy4
+        mov     di, surfcb + 52         ; SetOverlayPosition
+        call    copy4
+        mov     [halinfo + 426], ds
+%endif
         mov     ax, [fbbase]            ; fpPrimary and the heap after the screen
         mov     dx, [fbbase + 2]
         mov     [halinfo + 16], ax
@@ -593,7 +600,7 @@ fbsel:  dw      0
 fbbase: dd      0
 pdev:   dd      0
 setinfo: dd     0
-shared: times 8 dd 0
+shared: times 9 dd 0
 s_hal:  db      'W16THAL.DLL', 0
 %ifdef RECT_HEAP
 s_entry: db     'InitZero', 0
@@ -603,7 +610,12 @@ s_entry: db     'DriverInit', 0
         align   4
 ddcb:   dd      48, 32h                 ; CreateSurface, CanCreateSurface, WaitForVerticalBlank
         times 10 dd 0
+%ifdef RECT_HEAP
 surfcb: dd      64, 129h                ; DestroySurface, Lock, Blt, GetBltStatus
+%else
+fourcc: db      'UYVY', 'TEST', 'UYVY', 'YUY2'
+surfcb: dd      64, 0D29h               ; also UpdateOverlay and SetOverlayPosition
+%endif
         times 14 dd 0
 %ifdef RECT_HEAP
 display_name: db 'DISPLAY', 0
@@ -625,13 +637,20 @@ halinfo:
 %ifdef RECT_HEAP
         dd      316, 04400040h, 0, 200h ; also DDCAPS_COLORKEY, DDCKEYCAPS_SRCBLT
 %else
-        dd      316, 04000040h, 0, 0    ; DDCAPS_BLT, DDCAPS_BLTCOLORFILL
+        dd      316, 04002840h, 0, 0    ; Blt, colour fill and FourCC overlays
 %endif
         times 11 dd 0
         dd      VRAM - SCREEN, VRAM - SCREEN    ; dwVidMemTotal, dwVidMemFree
+%ifdef RECT_HEAP
         times 62 dd 0
         dd      60
         dd      0, 0, 0, 0, 0           ; GetDriverInfo, mode index, FOURCCs, modes
+%else
+        dd      1, 0, 4                 ; max visible, current, FourCC count
+        times 59 dd 0
+        dd      60
+        dd      0, 0, fourcc, 0, 0
+%endif
         dd      1, 0, 0, 0, 0, 0        ; primary display; PDEVICE, hInstance set at run time
 bmi:    dd      40, 640, -480
         dw      1, DEPTH

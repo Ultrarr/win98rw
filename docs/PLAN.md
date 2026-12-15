@@ -604,10 +604,13 @@ Next display work on emulators, in order:
    [Default placement and fallback](cleanroom/ati-base.md#default-placement-and-low-video-memory)
    match on both buses. The [creation modes](cleanroom/ati-base.md#shared-directdraw-creation-modes)
    and [blit readback](cleanroom/ati-base.md#blits-with-and-without-software-fallback)
-   now agree with SE on the tested PCI paths. Next, compare the six
-   FourCC codes from BASE with actual offscreen and overlay creation
-   and Lock on SE. Check active HEL caps separately. Keep unsupported
-   formats out of the public list.
+   now agree with SE on the tested PCI paths.
+   [Packed YUV overlays](cleanroom/ati-base.md#packed-yuv-overlays)
+   match BASE on SE for YUY2 and UYVY allocation, Lock and scanout
+   on PCI. Leave IYUV, IF09, YVU9 and YV12 unadvertised until verified.
+   Next test the [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
+   against actual key, stretch and system-memory surface operations.
+   Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost

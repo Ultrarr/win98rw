@@ -129,6 +129,8 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
     }
     if (vram || want_vram) {
         HRESULT placed = native_place(s);
+        if ((s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) && native_overlays() && placed != DD_OK)
+            return FAILED(placed) ? placed : DDERR_INVALIDPIXELFORMAT;
         if (FAILED(placed) && vram)
             return placed;
         DWORD off = 0;
@@ -225,12 +227,12 @@ static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMA
     s->lcl.dwFlags |= DDRAWISURF_HASPIXELFORMAT;
 }
 
-/* f: a format a surface with these caps can have; a FourCC only for
- * overlays the driver shows in it (YUY2 and UYVY: 16 bits a pixel) */
+/* Packed YUV in overlays and in offscreen surfaces placed by the HAL. */
 static int format_ok(DDPIXELFORMAT *f, DWORD caps)
 {
     if (f->dwFlags & DDPF_FOURCC) {
-        if (!(caps & DDSCAPS_OVERLAY) || !ovl_format(f))
+        if (!ovl_format(f) || (!(caps & DDSCAPS_OVERLAY) &&
+            (!native_overlays() || !(caps & DDSCAPS_OFFSCREENPLAIN) || (caps & DDSCAPS_SYSTEMMEMORY))))
             return 0;
         f->dwFlags = DDPF_FOURCC;
         f->dwYUVBitCount = 16;
@@ -354,6 +356,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         if (d.dwFlags & DDSD_PIXELFORMAT) {
             pf = d.ddpfPixelFormat;
             pf.dwSize = sizeof pf;
+            if ((pf.dwFlags & DDPF_FOURCC) && native_overlays() && (caps & DDSCAPS_OVERLAY) &&
+                ((caps & DDSCAPS_SYSTEMMEMORY) || (!(caps & DDSCAPS_VIDEOMEMORY) && !ovl_format(&pf))))
+                return DDERR_NOOVERLAYHW;
             if (!format_ok(&pf, caps))
                 return DDERR_INVALIDPIXELFORMAT;
             if ((pf.dwFlags & DDPF_FOURCC) && (w & 1))
@@ -429,9 +434,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     } else {
         /* overlays: rows on 16 bytes, as the chips' scalers want */
         set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) ? (LONG)((w * 2 + 15) & ~15u) : 0);
-        /* With a display HAL, try a plain surface in the driver's heap
-         * first. Only an explicit video memory request must fit there. */
-        int hardware = dd_creation == DDCREATE_HARDWAREONLY && (caps & DDSCAPS_OFFSCREENPLAIN);
+        /* Only RGB can fall back to system memory if the HAL declines. */
+        int hardware = (dd_creation == DDCREATE_HARDWAREONLY && (caps & DDSCAPS_OFFSCREENPLAIN)) ||
+                       ((pf.dwFlags & DDPF_FOURCC) && native_overlays());
         int prefer = caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active();
         if (hardware && (caps & DDSCAPS_SYSTEMMEMORY))
             hr = DDERR_OUTOFVIDEOMEMORY;
@@ -880,7 +885,7 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
         return DDERR_SURFACELOST;
     if (s->locked)
         return DDERR_SURFACEBUSY;
-    if (s->desc.ddpfPixelFormat.dwFlags & DDPF_ZBUFFER)
+    if (s->desc.ddpfPixelFormat.dwFlags & (DDPF_ZBUFFER | DDPF_FOURCC))
         return DDERR_CANTCREATEDC;
     struct surface_dib bi;
     describe_dib(s, &bi);
@@ -1623,8 +1628,11 @@ static HRESULT WINAPI s_Restore(void *This)
             c->in_vram = 0;
             c->vram_off = 0;
             c->bits = NULL;
-            if (FAILED(mem_place(c, 1, 0)) && FAILED(mem_place(c, 0, 0)))
+            if (FAILED(mem_place(c, 1, 0)) &&
+                ((c->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) || FAILED(mem_place(c, 0, 0)))) {
+                c->in_vram = 1;
                 return DDERR_OUTOFMEMORY;
+            }
             caps_mem(c);
         }
         c->lost = 0;
