@@ -405,6 +405,98 @@ differences need operation tests before changing what DDRAW advertises.
 | dwZBufferBitDepths | 00000400h | 00000500h |
 | ddsCaps.dwCaps | 00421350h | 1002CB7Ch |
 
+### Software stretch sampling
+
+Use two OFFSCREENPLAIN | SYSTEMMEMORY surfaces, IDirectDraw2 and
+DDSCL_NORMAL on the 640×480×8 BASE desktop. On Windows 98 SE both
+normal creation and DDCREATE_EMULATIONONLY accept a single source
+key. At 8, 16 and 32 bpp, with and without this key, the same
+eight-pixel source row gave the same results in both modes. Widths
+2 through 12 exposed different choices on win98rw at 5ff8f73 for
+widths 2, 3, 5, 6 and 7 without a key, and 3 and 5 with a key.
+
+To measure both axes in one Blt, use 64×64 RGB565 surfaces. Write
+1000h + 64y + x to each source pixel. Set a source key of 7FFEh,
+outside the written range. Use Blt with DDBLT_WAIT and optionally
+DDBLT_KEYSRC and DDBLT_DDFX. Read the first output row and column
+with Lock and subtract the source origin from the decoded coordinates.
+The table shows zero-based indices at a DWORD-aligned destination.
+
+| Request | Source columns | Source rows |
+| --- | --- | --- |
+| 6×6 to 4×4 | 0 2 4 5 | 0 2 3 5 |
+| 8×8 to 5×5 | 1 2 4 6 7 | 1 2 4 5 7 |
+| 8×8 to 5×5 with source key | 0 2 3 5 6 | 0 2 3 5 6 |
+| 8×8 to 5×5 with both mirrors | 6 4 3 1 0 | 6 4 3 1 0 |
+| 8×8 to 16×4 | each twice | 0 2 4 6 |
+| 7×7 to 10×10 | 0 0 1 2 3 3 4 5 5 6 | 0 1 1 2 3 3 4 5 5 6 |
+
+An integer model that fits these observations uses source length S,
+destination length D and position i relative to the full destination.
+Use floor((i × S + bias) / D). All divisions below round down.
+
+- With either mirror, use bias zero on **both** axes. Replace i
+  with D − 1 − i on each reversed axis.
+- For enlargement, use S / 2 vertically. Horizontally use
+  max(0, S / 2 − 1) for a plain copy and (S − 1) / 2 for a keyed copy.
+- For keyed reduction, use (S / D / 2) × D + D / 2 on both axes.
+- For plain reduction, use S − D / 2 − 1 vertically and on the first
+  column, then S − D / 2 on later columns. If the width doubles
+  exactly, use D / 2 for vertical reduction.
+- At 16 bpp only, a plain stretch starting at an odd destination X
+  repeats the first column and drops the last one. Use max(0, i − 1)
+  for the horizontal position before applying the rule above.
+  Equal and exactly doubled widths, keyed copies and mirrors do
+  not have this shift. For example, 8 to 5 at X=3 reads 1 1 2 4 6.
+
+On 86Box build 11669 (Rage Pro PCI), vary the two dimensions from
+1 through 18. Compare squares, horizontal and vertical stretches in
+isolation, and crosswise stretches (W×H to H×W). With the source at
+(3,5), repeat the crosswise test at (2,4) and (3,4). The 5,184
+row and column pairs matched SE, including the keyed and mirrored
+variants. All 2,160 rows matched when moving the destination from
+X=0 through 7 at 8, 16 and 32 bpp, with six even input widths from
+6 through 16 and output widths 1 through 15. A separate comparison
+of 96 longer rows included widths 513 to 259 and 511 to 1023 at
+both even and odd X.
+
+Keep the coordinates relative to the original destination across
+clip rectangles. DXTEST checks the complete output and untouched
+border for selected cases, including a source colour that actually
+occurs. Its wide destination and clip tests also exercise the
+runtime's internal subdivisions.
+
+### Source key comparison at 32 bpp
+
+Colour comparison can hide a correctly selected pixel. In a separate
+test use 8, 16 and 32 bpp surfaces in that order, write the column
+number as the pixel, and set the source key to 7Eh. For widths 1
+through 12, stretch W×H to H×W with and without both mirrors and
+with and without the key. Of 1,728 first rows, 114 differed from SE.
+All differences occurred at 32 bpp with a key (60 without mirrors,
+54 with mirrors). For example, when stretching 7 columns to 3, SE
+left the destination at column 2 unchanged for source colour 06h.
+A control with source colours starting at 1000h, white as the key
+and a cleared destination matched in all 1,296 cases at 32 bpp
+for widths and heights 1 through 18.
+
+To isolate the comparison, fill a 40×4 source with the key value
+and toggle bit x in column x for each stored bit. Clear the
+destination to 55h before every operation. Read which columns
+were copied. Test the original size, widths 80 and 61, height 7
+and each mirror. Repeat with an override key, then with another
+key. Use 0, 7Eh, 123456h, FFFFFFh and 3175BAh truncated to the
+surface depth. Repeat in normal and emulation-only sessions.
+
+In the 8, 16, 32 bpp sequence both systems compared all bits at
+8 and 16 bpp. At 32 bpp the effective mask on SE was 00070006h,
+versus 00FFFFFFh on win98rw. Starting another SE process with only
+32 bpp surfaces gave 00FFFFFFh for the first four copies and
+00070006h for the mirrors. The first override copy used 00FFFFFFh
+again. The transition is unresolved. Keep the format's RGB mask
+on win98rw. The sampling rules above make no change to colour
+comparison.
+
 ### Packed YUV overlays
 
 86Box build 11669, Rage Pro PCI, 4 MiB, 640×480×8. Open DirectDraw

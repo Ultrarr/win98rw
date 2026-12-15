@@ -497,6 +497,90 @@ static void t_blits8(IDirectDraw *dd, DWORD mem)
     IDirectDrawSurface_Release(b);
 }
 
+/* Source coordinates observed on the Windows 98 SE HEL. In particular
+ * a 6-to-4 reduction starts at column zero but ends at column five. */
+static void t_stretch_samples(IDirectDraw *dd, int bytes)
+{
+    static const struct {
+        int side, key;
+        DWORD mirror;
+        const char *columns, *rows;
+    } cases[] = {
+        { 8, 0, 0, "7", "7" },
+        { 8, 1, 0, "4", "4" },
+        { 6, 0, 0, "0245", "0235" },
+        { 8, 0, 0, "12467", "12457" },
+        { 8, 1, 0, "02356", "02356" },
+        { 8, 1, 0, "146", "146" },
+        { 7, 0, 0, "0012334556", "0112334556" },
+        { 7, 1, 0, "0112334556", "0112334556" },
+        { 8, 0, 0, "0011223344556677", "0246" },
+        { 8, 0, DDBLTFX_MIRRORLEFTRIGHT, "64310", "0246" },
+        { 8, 0, DDBLTFX_MIRRORUPDOWN, "01346", "6420" },
+        { 8, 1, DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN, "64310", "64310" }
+    };
+    IDirectDrawSurface *src = mk_surface(dd, 10, 10, 8 * bytes, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *dst = mk_surface(dd, 20, 14, 8 * bytes, DDSCAPS_SYSTEMMEMORY);
+    LONG pitch;
+    BYTE *p = lock(src, &pitch);
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            DWORD v = 1 + x + 8 * y;
+            memcpy(p + (y + 1) * pitch + (x + 1) * bytes, &v, (unsigned)bytes);
+        }
+    unlock(src);
+    DDCOLORKEY key = { 19, 19 };
+    HR(IDirectDrawSurface_SetColorKey(src, DDCKEY_SRCBLT, &key), DD_OK);
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        int side = cases[i].side;
+        RECT sr = { 1, 1, 1 + side, 1 + side };
+        RECT dr = { 2, 2, 2 + lstrlenA(cases[i].columns), 2 + lstrlenA(cases[i].rows) };
+        DDBLTFX fx = { 0 };
+        fx.dwSize = sizeof fx;
+        fx.dwDDFX = cases[i].mirror;
+        DWORD flags = DDBLT_WAIT | (cases[i].key ? DDBLT_KEYSRC : 0) | (fx.dwDDFX ? DDBLT_DDFX : 0);
+        fill(dst, NULL, 0xEE);
+        HR(IDirectDrawSurface_Blt(dst, &dr, src, &sr, flags, &fx), DD_OK);
+        p = lock(dst, &pitch);
+        int bad = 0;
+        for (int y = 0; y < 14; y++)
+            for (int x = 0; x < 20; x++) {
+                DWORD want = 0xEE, got = 0;
+                if (x >= 2 && x < dr.right && y >= 2 && y < dr.bottom) {
+                    want = 1 + (cases[i].columns[x - 2] - '0') + 8 * (cases[i].rows[y - 2] - '0');
+                    if (cases[i].key && want == key.dwColorSpaceLowValue)
+                        want = 0xEE;
+                }
+                memcpy(&got, p + y * pitch + x * bytes, (unsigned)bytes);
+                bad += got != want;
+            }
+        unlock(dst);
+        CHECK(!bad, "stretch case %u at %d bpp changed %d wrong pixels", i, 8 * bytes, bad);
+    }
+    RECT from = { 1, 1, 9, 9 }, odd = { 3, 1, 8, 6 };
+    HR(IDirectDrawSurface_Blt(dst, &odd, src, &from, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 3, 1, bytes) == 10 && px(dst, 4, 1, bytes) == (bytes == 2 ? 10u : 11u) &&
+          px(dst, 7, 1, bytes) == (bytes == 2 ? 15u : 16u), "odd stretch origin at %d bpp", 8 * bytes);
+    IDirectDrawSurface_Release(dst);
+    IDirectDrawSurface_Release(src);
+
+    /* Cross a column table boundary. A new strip must keep the same
+     * source origin and rounding as the first strip. */
+    if (bytes == 2) {
+        src = mk_surface(dd, 513, 1, 16, DDSCAPS_SYSTEMMEMORY);
+        dst = mk_surface(dd, 259, 1, 16, DDSCAPS_SYSTEMMEMORY);
+        WORD *row = (WORD *)lock(src, NULL);
+        for (int x = 0; x < 513; x++)
+            row[x] = (WORD)x;
+        unlock(src);
+        HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_WAIT, NULL), DD_OK);
+        CHECK(px(dst, 0, 0, 2) == 1 && px(dst, 255, 0, 2) == 506 &&
+              px(dst, 256, 0, 2) == 508 && px(dst, 258, 0, 2) == 512, "wide stretch");
+        IDirectDrawSurface_Release(dst);
+        IDirectDrawSurface_Release(src);
+    }
+}
+
 /* Unaligned starts, complete MMX blocks and scalar tails. Check both
  * output rows of every input row, including the untouched border. */
 static void t_double(IDirectDraw *dd, int bytes)
@@ -596,6 +680,10 @@ static void t_clip_list(IDirectDraw *dd)
     HR(IDirectDrawSurface_Blt(dst, &shifted, src, NULL, DDBLT_WAIT | DDBLT_DDFX, &fx), DD_OK);
     CHECK(px(dst, 0, 0, 1) == 78 && px(dst, 136, 0, 1) == 10 && px(dst, 138, 0, 1) == 79,
           "mirror axis moved with the clip");
+    RECT wide = { -2147483647, 1, 2147483647, 2 };
+    HR(IDirectDrawSurface_Blt(dst, &wide, src, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 0, 1, 1) == 45 && px(dst, 136, 1, 1) == 45 && px(dst, 137, 1, 1) == 1,
+          "clipped stretch of a large destination");
     IDirectDrawSurface_Release(src);
 
     /* A write to column 2 must not change the input for column 4. */
@@ -2304,6 +2392,9 @@ void __stdcall start(void)
         t_sprite(dd, 1);
         t_sprite(dd, 2);
         t_sprite(dd, 4);
+        t_stretch_samples(dd, 1);
+        t_stretch_samples(dd, 2);
+        t_stretch_samples(dd, 4);
         t_clip_list(dd);
         t_double(dd, 1);
         t_double(dd, 2);

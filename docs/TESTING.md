@@ -519,6 +519,13 @@ palettes, flipping, lost surfaces, and prints blitter speeds. The screen
 changes modes several times, then moving sprites show for eight seconds;
 expect `DXTEST: PASS`.
 
+The [software stretch cases](cleanroom/ati-base.md#software-stretch-sampling)
+in DXTEST compare source positions against Windows 98 SE at 8, 16
+and 32 bpp. Run `W32RUN DXTEST /T` for the unattended version. This
+checks both axes, mirrors, transparency, odd origins and the area
+outside the destination. The 16-bit test also reduces a 513-pixel
+row to 259 pixels, crossing the column table boundary.
+
 DXTEST and the two 8 bpp HALTEST fixtures check the
 [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
 in DX3, DX5 and DX7 DDCAPS buffers. They query the HEL alone and
