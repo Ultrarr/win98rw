@@ -75,8 +75,8 @@ void native_release(struct surface *s)
     s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
 }
 
-/* Single local offscreen surfaces in the display format. Give the
- * driver a chance to allocate before the HEL reserves any memory.
+/* Single local offscreen surfaces. Give the driver a chance to
+ * allocate before the HEL reserves any memory.
  * CanCreateSurface may decline even when CreateSurface handles it. */
 HRESULT native_place(struct surface *s)
 {
@@ -84,19 +84,24 @@ HRESULT native_place(struct surface *s)
     DWORD caps = s->desc.ddsCaps.dwCaps;
     if (!make || !(caps & DDSCAPS_OFFSCREENPLAIN) ||
         (caps & ~(DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM)) ||
-        !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR) ||
-        memcmp(&s->desc.ddpfPixelFormat, &dd_gbl.vmiData.ddpfDisplay, sizeof(DDPIXELFORMAT)))
+        !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
         return S_FALSE;
 
+    const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+    BOOL different = memcmp(pf, &dd_gbl.vmiData.ddpfDisplay, sizeof *pf) != 0;
     DDSURFACEDESC desc = { 0 };
     desc.dwSize = sizeof desc;
     desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
     desc.dwWidth = s->desc.dwWidth;
     desc.dwHeight = s->desc.dwHeight;
     desc.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    if (different) {
+        desc.dwFlags |= DDSD_PIXELFORMAT;
+        desc.ddpfPixelFormat = *pf;
+    }
     LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
     if (can) {
-        DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, FALSE, DD_OK, NULL };
+        DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, different, DD_OK, NULL };
         if (can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
             return c.ddRVal == DDERR_UNSUPPORTED ? S_FALSE : c.ddRVal;
     }
@@ -117,7 +122,7 @@ HRESULT native_place(struct surface *s)
     if (r == DDHAL_DRIVER_HANDLED && SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem) {
         LONG pitch = s->gbl.lPitch;
         DWORD h = s->desc.dwHeight;
-        if (pitch > 0 && (DWORD)pitch >= s->desc.dwWidth * bytes_pp(disp.bpp) &&
+        if (pitch > 0 && (DWORD)pitch >= s->desc.dwWidth * bytes_pp((int)pf->dwRGBBitCount) &&
             h <= ~0u / (DWORD)pitch && vram_holds(s, s->gbl.fpVidMem, h * pitch)) {
             s->native_mem = 1;
             s->desc.lPitch = pitch;

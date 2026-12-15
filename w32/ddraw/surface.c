@@ -119,7 +119,6 @@ static void mem_release(struct surface *s)
 /* video memory if vram (or if want_vram and it fits), else system memory */
 static HRESULT mem_place(struct surface *s, int vram, int want_vram)
 {
-    DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
     /* the software HAL draws from system memory: a texture asked for in
      * video memory lives there (reading the card is slow, and a 4 MB card
      * holds the frame buffers and little else) and says it is in video
@@ -129,14 +128,17 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
         s->vram_caps = 1;
     }
     if (vram || want_vram) {
-        HRESULT placed = vram ? native_place(s) : S_FALSE;
-        if (FAILED(placed))
+        HRESULT placed = native_place(s);
+        if (FAILED(placed) && vram)
             return placed;
-        DWORD off = placed == DD_OK ? (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb :
-                    vram_surface(&s->desc.lPitch, s->desc.dwHeight, s->desc.ddsCaps.dwCaps);
+        DWORD off = 0;
+        if (placed == DD_OK)
+            off = (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb;
+        else if (placed == S_FALSE)
+            off = vram_surface(&s->desc.lPitch, s->desc.dwHeight, s->desc.ddsCaps.dwCaps);
         if (off) {
             s->gbl.lPitch = s->desc.lPitch;
-            size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
+            DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
             s->in_vram = 1;
             s->vram_off = off;
             s->bits = disp.fb + off;
@@ -146,6 +148,11 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             return DDERR_OUTOFVIDEOMEMORY;
     }
     if (!s->bits) {
+        /* Windows 98 rounds plain system memory rows to eight bytes,
+         * including surfaces that did not fit in video memory. */
+        if (s->desc.ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN)
+            s->gbl.lPitch = s->desc.lPitch = (s->desc.lPitch + 7) & ~7;
+        DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
         s->sysmem = size >= 65536 ? VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
                                   : HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size ? size : 4);
         if (!s->sysmem)
@@ -303,10 +310,15 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     *out = NULL;
     if ((caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY)) == (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))
         return DDERR_INVALIDCAPS;
+    DWORD location = caps & (DDSCAPS_LOCALVIDMEM | DDSCAPS_NONLOCALVIDMEM);
+    if (location && (!(caps & DDSCAPS_VIDEOMEMORY) || location == (DDSCAPS_LOCALVIDMEM | DDSCAPS_NONLOCALVIDMEM)))
+        return DDERR_INVALIDCAPS;
     /* a managed texture: the runtime decides where it lives */
     if ((d.dwFlags & DDSD_CAPS) && (d.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)) &&
         (!(caps & DDSCAPS_TEXTURE) || (caps & (DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY))))
         return DDERR_INVALIDCAPS;
+    if (location == DDSCAPS_NONLOCALVIDMEM)
+        return DDERR_NONONLOCALVIDMEM;      /* no nonlocal heap to allocate from */
     if (caps & DDSCAPS_FLIP) {
         if (!(caps & DDSCAPS_COMPLEX) || nback < 1)
             return DDERR_INVALIDCAPS;
@@ -414,7 +426,10 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     } else {
         /* overlays: rows on 16 bytes, as the chips' scalers want */
         set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) ? (LONG)((w * 2 + 15) & ~15u) : 0);
-        hr = mem_place(root, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
+        /* With a display HAL, try a plain surface in the driver's heap
+         * first. Only an explicit video memory request must fit there. */
+        int prefer = caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active();
+        hr = mem_place(root, (caps & DDSCAPS_VIDEOMEMORY) != 0, prefer);
     }
     if (FAILED(hr)) {
         HeapFree(GetProcessHeap(), 0, root);

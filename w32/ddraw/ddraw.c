@@ -731,10 +731,14 @@ static HRESULT WINAPI dd_GetAvailableVidMem(void *This, DDSCAPS2 *caps, DWORD *t
 {
     DD_LOCK();
     CHECK_INIT(dd_from(This, NULL));
-    if (!total && !freeb)
+    DWORD flags = caps ? caps->dwCaps : 0;
+    if ((!total && !freeb) || (flags & DDSCAPS_SYSTEMMEMORY))
         return DDERR_INVALIDPARAMS;
-    if (total) *total = vram_total();
-    if (freeb) *freeb = vram_free_bytes();
+    /* Only local heaps are registered. A nonlocal query succeeds even
+     * without an AGP heap, but none of the local bytes count towards it. */
+    int local = !(flags & DDSCAPS_NONLOCALVIDMEM);
+    if (total) *total = local ? vram_total() : 0;
+    if (freeb) *freeb = local ? vram_free_bytes() : 0;
     return DD_OK;
 }
 

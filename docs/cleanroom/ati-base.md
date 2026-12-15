@@ -1,4 +1,4 @@
-# ATI BASE on Rage Pro PCI
+# ATI BASE on Rage Pro PCI and AGP
 
 `eBMMode` selects how the 3D part of this package submits work. With
 `01` the driver tries to let the chip fetch command packets from system
@@ -23,8 +23,8 @@ is needed in win98rw to reproduce the tests.
   a queue of register writes from RAM. These are separate operations.
 - [86Box build 11669](../../86box/README.md#ati-display-profiles),
   [Rage Pro model](https://github.com/86Box/86Box/blob/79b1cbfd718bb085a8b39b1863a716bd2b9a4af5/src/video/vid_ati_mach64_ragepro.c).
-  The Windows 98 SE tests below use the PCI model, 64 MiB of RAM,
-  a 266 MHz Tillamook and a 640×480×8 desktop. The emulator processes
+  Unless marked AGP, the Windows 98 SE tests below use the PCI model,
+  64 MiB of RAM, a 266 MHz Tillamook and a 640×480×8 desktop. The emulator processes
   GUI transfers synchronously. Counts establish which path ran.
   They cannot measure CPU/GPU overlap on a physical card.
 - External observations on Windows 98 SE and win98rw at
@@ -251,6 +251,83 @@ In each pair the second surface cost the same as the first. SE
 charged pitch × height plus 64 bytes. The BASE reply on win98rw
 had dwOffscreenAlign 8 and dwAlignStrideAlign 0. These fields alone
 do not explain the 65-pixel case.
+
+### Local and nonlocal video memory
+
+Repeat the PCI test on the [SE AGP control](../TESTING.md#windows-98-se-control-on-rage-pro-agp)
+using the same BASE files and eBMMode 01. Query the two GART values
+under the active ATI driver software key before DirectDrawCreate,
+after creation and after releasing the object and unloading DDRAW.DLL.
+On SE AGP both values were initially absent. GARTAddress became
+C89EA000h and GARTPhysAddress E6000000h. Both remained present after
+unload. These addresses identify one boot. On win98rw AGP and on
+both PCI systems the two DWORDs read zero after creation.
+
+| DirectDraw at 640×480×8 | PCI, both systems | AGP, SE | AGP, win98rw |
+| --- | ---: | ---: | ---: |
+| dwCaps | 944AFCC1h | 944AFCC1h | 944AFCC1h |
+| dwCaps2 | 0048B87Ch | 0048BE7Ch | 0048B87Ch |
+| ddsCaps.dwCaps | 48621AD2h | 68621AD2h | 48621AD2h |
+| dwRops[6] | 00001000h | 00001000h | 00001000h |
+| Local bytes before allocation | 3,862,528 | 8,056,832 | 8,056,832 |
+| Nonlocal bytes before allocation | 0 | 29,360,128 | 0 |
+
+The extra SE AGP flags are DDCAPS2_NONLOCALVIDMEM,
+DDCAPS2_NONLOCALVIDMEMCAPS and DDSCAPS_NONLOCALVIDMEM. SE created
+and locked both 64×32 offscreen surfaces and textures in the requested
+heap, including the 28 MiB nonlocal heap. This test measures available
+space and placement. It did not measure transfers or texture rendering.
+The [command queue](#transfers-seen-by-the-emulator) also works on SE
+PCI where the nonlocal heap is absent.
+
+Run each IDirectDraw2 query in normal and exclusive fullscreen mode. For
+GetAvailableVidMem, initialise total and free to 12121212h and
+34343434h. For CreateSurface, record the HRESULT and on success the
+returned caps and Lock pitch. Release each surface before the next.
+
+- A SYSTEMMEMORY query returns DDERR_INVALIDPARAMS and preserves both
+  outputs. Asking for both locations returns DD_OK with two zeros.
+  NONLOCALVIDMEM alone also returns zero bytes when there is no heap.
+- For creation the [location flags](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/ns-ddraw-ddscaps)
+  require VIDEOMEMORY and are mutually exclusive. An invalid combination
+  returns DDERR_INVALIDCAPS (88760064h). A valid nonlocal request without
+  a heap returns DDERR_NONONLOCALVIDMEM (88760276h).
+- On #361 a nonlocal query counted local bytes. A successful allocation
+  could even report both flags (30004040h). On PCI the corrected runtime
+  matches 42/42 queries and 26/26 creations, up from 18 and 10. On AGP
+  32/42 and 22/26 match. The remaining cases require nonlocal memory.
+  The [VMM GART services](../../kernel/vmmpage.c) have no handler yet.
+  Keep those caps clear until the runtime can allocate from such a heap.
+
+### Default placement and low video memory
+
+Use the same two cooperative levels and an 8 bpp desktop. Create
+65×32 OFFSCREENPLAIN surfaces with no location, SYSTEMMEMORY and
+VIDEOMEMORY. Try the desktop format first, then explicit pixel formats.
+Check the returned caps, pitch and change in free local bytes.
+
+| Format | Default or video pitch | Local bytes used | System pitch |
+| --- | ---: | ---: | ---: |
+| Desktop or explicit 8 bpp | 128 | 4,160 | 72 |
+| 16 bpp | 192 | 6,208 | 136 |
+| 32 bpp | 320 | 10,304 | 264 |
+
+Hold 640×480×8 video surfaces until the next one fails. Each costs
+307,264 bytes. PCI held 12 with 175,360 bytes left. AGP held 26 with
+67,968 left. An explicit video request returned DDERR_OUTOFVIDEOMEMORY.
+The default request then used SYSTEMMEMORY on both buses, even with a
+nonlocal heap available on SE AGP. After releasing all surfaces the
+next default request used local memory again. The corrected win98rw
+results match SE for all 54 PCI and 82 AGP requests.
+
+Check system pitch separately on PCI at widths 1, 4, 5, 8, 9, 13,
+17, 19, 32, 63, 64, 65, 67, 73, 127 and 257 at 8, 16 and 32 bpp.
+Use DDSCL_NORMAL and create DirectDraw once with NULL and once with
+DDCREATE_EMULATIONONLY. All 192 SE samples across BASE and ATIR3
+rounded the row up to a multiple of eight bytes. All 96 win98rw BASE
+samples now agree on pitch. The second creation still reports BASE
+hardware caps on win98rw where SE reports dwCaps 02000000h, dwCaps2
+00080001h and surface caps 40200000h with either driver.
 
 ### Offscreen surfaces at 16 bpp
 
@@ -537,8 +614,9 @@ Forcing a success result on 70201h would disagree with the PCI control.
 3. Repeat the [paired allocation test](#driver-placement-of-offscreen-surfaces)
    when changing heap ownership or driver callbacks. Keep the
    [screen DC checks](#gamma-on-primary-and-offscreen-surfaces)
-   when working on gamma. The paired SE tests are still PCI only.
-   The PCI result does not prescribe the GART addresses on an AGP system.
+   when working on gamma. The paired SE gamma tests are still PCI only.
+   Repeat the [AGP control](#local-and-nonlocal-video-memory) when
+   adding chipset support. Do not hardcode addresses from a trace.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with
    the unmodified package. No speedup follows from the setting alone.

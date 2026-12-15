@@ -26,7 +26,7 @@ setup program where it has one.
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, the game | #197 | |
-| Worms Armageddon 3.6 | menus and a quick match in QEMU, [match setup on the 86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206 and the dialog template font | |
+| Worms Armageddon 3.6 | menus and a quick match in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206 and the dialog template font | |
 | Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 (HAL enabled or disabled) and with VBE | keep activation after the splash closes and share the Win16 log across processes | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
@@ -63,15 +63,19 @@ checks these cases. USER32 now keeps the template font with the dialog.
 With the regular DDRAW.DLL, ATI BASE, eBMMode=01 and W98RW_DDHAL=1,
 Enter advanced past the title and a click on the upper right button
 opened the terrain, teams and scheme controls. VBE alone reached the
-same screen. The earlier quick match result is from QEMU.
+same screen. On the BASE profile the single player menu also led to
+the first turn of a quick match. Worms2D was in the foreground for
+11 of the 24 captures. The test stopped during that turn.
 
 A separate run with a diagnostic DDRAW.DLL and BASE took the upper
 left button to the single player menu. The last cumulative sample
 recorded 111,168 BltFast calls. After resolving the keys for both
 Blt and BltFast, 63,909 copies used just the source key. None used a
 destination key, both keys or a range. The driver's Blt callback saw
-only colour fills. These menus do not establish what the game uses
-during a match.
+only colour fills. In a separate quick match, between the samples at
+82,681 and 131,165 ms, the BltFast count rose by 94,048. The count of
+unkeyed copies rose by the same amount. The source key count stayed
+at 60,004. No destination key, combined key or range was observed.
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 

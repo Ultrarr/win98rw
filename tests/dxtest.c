@@ -600,6 +600,18 @@ static void t_window_formats(IDirectDraw *dd, IDirectDrawSurface *primary, RECT 
     IDirectDrawSurface_Release(rgb);
 }
 
+static void t_system_pitch(IDirectDraw *dd)
+{
+    for (int bytes = 1; bytes <= 4; bytes *= 2) {
+        IDirectDrawSurface *s = mk_surface(dd, 65, 32, bytes * 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
+        LONG pitch;
+        lock(s, &pitch);
+        unlock(s);
+        CHECK(pitch == 64 * bytes + 8, "system memory pitch %d for %d bits", (int)pitch, bytes * 8);
+        IDirectDrawSurface_Release(s);
+    }
+}
+
 /* GetCaps reports the palette formats supported by the HEL separately
  * from the primary device's palette. Try each small indexed palette. */
 static void t_hel_palettes(IDirectDraw *dd)
@@ -1490,6 +1502,31 @@ static void t_hal_alloc(IDirectDraw *dd, HMODULE th)
     }
     IDirectDrawSurface_Release(a);
     CHECK(count() == initial + 0x10001 && hal_free(dd) == free0, "unbalanced driver allocation");
+
+    /* A plain surface lets the runtime choose. Use the same driver
+     * pitch as for explicit video memory, then fall back on failure. */
+    DDSCAPS got;
+    a = mk_surface(dd, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN);
+    HR(IDirectDrawSurface_GetCaps(a, &got), DD_OK);
+    lock(a, &pitch);
+    unlock(a);
+    CHECK(got.dwCaps == (caps | DDSCAPS_LOCALVIDMEM) && pitch == 128 &&
+          hal_free(dd) == free0 - (128 * 32 + 64), "default driver placement");
+    b = mk_surface(dd, 67, 32, 0, DDSCAPS_OFFSCREENPLAIN);
+    HR(IDirectDrawSurface_GetCaps(b, &got), DD_OK);
+    CHECK(got.dwCaps == (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY) &&
+          hal_free(dd) == free0 - (128 * 32 + 64), "default placement after driver failure");
+    IDirectDrawSurface_Release(b);
+    IDirectDrawSurface_Release(a);
+
+    /* The driver returns 128 bytes even for 65 16-bit pixels. Reject
+     * that pitch against the requested format on the 8-bit desktop. */
+    a = mk_surface(dd, 65, 32, 16, DDSCAPS_OFFSCREENPLAIN);
+    lock(a, &pitch);
+    unlock(a);
+    CHECK(pitch >= 130 && count() == initial + 0x30003, "short driver pitch %d", (int)pitch);
+    IDirectDrawSurface_Release(a);
+    CHECK(hal_free(dd) == free0, "default placement leaked video memory");
     note("driver surface allocation and fallback: PASS");
 }
 
@@ -1663,6 +1700,49 @@ static void t_gamma(IDirectDraw *dd)
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
 }
 
+/* Windows 98 SE with a local heap only. A query for a missing heap
+ * returns zero, but creating a surface there fails. */
+static void t_memory_location(IDirectDraw2 *dd, DWORD heap, DWORD left)
+{
+    DDSCAPS q = { DDSCAPS_OFFSCREENPLAIN | DDSCAPS_NONLOCALVIDMEM };
+    DWORD total = 1, avail = 2;
+    HR(IDirectDraw2_GetAvailableVidMem(dd, &q, &total, &avail), DD_OK);
+    CHECK(!total && !avail, "nonlocal bytes %u/%u", (unsigned)avail, (unsigned)total);
+    q.dwCaps |= DDSCAPS_VIDEOMEMORY;
+    avail = 1;
+    HR(IDirectDraw2_GetAvailableVidMem(dd, &q, NULL, &avail), DD_OK);
+    CHECK(!avail, "nonlocal free %u", (unsigned)avail);
+    q.dwCaps = DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN;
+    total = 1;
+    avail = 2;
+    HR(IDirectDraw2_GetAvailableVidMem(dd, &q, &total, &avail), DDERR_INVALIDPARAMS);
+    CHECK(total == 1 && avail == 2, "invalid query changed output");
+
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = 64;
+    d.dwHeight = 32;
+    IDirectDrawSurface *s = NULL;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_NONLOCALVIDMEM;
+    HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDCAPS);
+    d.ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_NONONLOCALVIDMEM);
+    CHECK(!s, "nonlocal surface returned");
+    d.ddsCaps.dwCaps |= DDSCAPS_LOCALVIDMEM;
+    HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDCAPS);
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_LOCALVIDMEM;
+    HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDCAPS);
+    d.ddsCaps.dwCaps |= DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw2_GetAvailableVidMem(dd, &d.ddsCaps, &total, &avail), DD_OK);
+    CHECK(total == heap && avail == left, "local heap %u/%u", (unsigned)avail, (unsigned)total);
+    HR(IDirectDraw2_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetCaps(s, &q), DD_OK);
+    CHECK(q.dwCaps == d.ddsCaps.dwCaps, "local surface caps %x", (unsigned)q.dwCaps);
+    IDirectDrawSurface_Release(s);
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -1732,6 +1812,7 @@ static void t_hal(IDirectDraw *dd)
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
 
     t_hel_palettes(dd);
+    t_system_pitch(dd);
     IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *m = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
@@ -1756,6 +1837,7 @@ static void t_hal(IDirectDraw *dd)
     DWORD total = 0, avail = 0;
     HR(IDirectDraw2_GetAvailableVidMem(dd2, &offscreen, &total, &avail), DD_OK);
     CHECK(total == heap_bytes && avail == hw.dwVidMemFree, "DD2 heap %u/%u", (unsigned)avail, (unsigned)total);
+    t_memory_location(dd2, heap_bytes, avail);
     IDirectDraw2_Release(dd2);
 
     DWORD c0[5], c[5], n0 = ddcalls();
@@ -2035,6 +2117,7 @@ void __stdcall start(void)
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
     d.dwWidth = 100;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPARAMS);
+    t_system_pitch(dd);
     t_blits8(dd, DDSCAPS_SYSTEMMEMORY);
     t_blits8(dd, DDSCAPS_VIDEOMEMORY);
     if (on_w98rw) {

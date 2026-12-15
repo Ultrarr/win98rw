@@ -1714,6 +1714,38 @@ rule out a missing driver package or an unsupported PCI ID as the
 explanation for both failures. They do not test DirectDraw or the
 actual Mobility M1.
 
+#### Windows 98 SE control on Rage Pro AGP
+
+Use a separate copy of the SE disk with the [AGP profile](../86box/README.md#ati-display-profiles)
+and saved board NVR. The control used 86Box 11669, ASUS P3B-F,
+Pentium II Deschutes 233 MHz, 64 MiB RAM and mach64_ragepro with
+8 MiB, 1002:4742 revision 5Ch.
+
+1. In the hardware wizard for the Intel 82443BX Pentium II Processor
+   to PCI bridge with GART support, use the recommended search with
+   no extra media. SE finds C:\WINDOWS\INF\MACHINE2.INF. Finish the
+   wizard and let Plug and Play select ATI 3D Rage Pro (atir3) from
+   DXATI.INF. Restart before checking the display class.
+2. Check the Driver value under
+   `Enum\PCI\VEN_1002&DEV_4742&SUBSYS_00000000&REV_5C\000800`.
+   The in-box installation used Display\0003 on this disk.
+3. Clone the booted SE disk for BASE. As in the PCI control, copy
+   the 69 files installed by ATII9XAE.INF for this adapter on win98rw.
+   Check each by SHA-256. Copy the corresponding Display\0000 and ATI
+   software keys under a free number (0004 here), preserving the AGP
+   MatchingDeviceId. Set the active instance's Driver to Display\0004.
+   Reboot and check for RAGE PRO TURBO AGP 2X. This tests an installed
+   package and does not exercise automatic INF selection for BASE.
+
+The first wizard used a local SDL build for screenshots and keyboard
+input. Both installations passed on fresh boots with unmodified 11669.
+FailReason and ErrorCode were zero. ATIR3.DRV and ATIR3.VXD reported
+MMIO 1 and Linear 0. ATI2DRAE.DRV and ATI2VXAE.VXD reported MMIO 1
+and Linear 1. From 640×480×8 both CDS_TEST and the actual switch to
+16 bpp returned zero. Red and green FillRect read back as 000000FFh
+and 0000FF00h. Run the [DirectDraw memory comparison](cleanroom/ati-base.md#local-and-nonlocal-video-memory)
+from a fresh 8 bpp desktop with BASE defaults.
+
 ### Radeon 7000 on QEMU
 
 Use a separate win98rw disk and QEMU with
