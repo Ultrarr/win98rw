@@ -728,8 +728,10 @@ Next display work on emulators, in order:
    one-pixel changes. Keep missing source groups unchanged where SE
    has no consistent result. [Mirrored 16-bit stretches](cleanroom/ati-base.md#mirrored-stretchblt-at-16-bpp)
    now match both drivers for all sign combinations, including
-   overlaps and clipped reductions. Compare StretchDIBits next,
-   then check transfers between different pixel formats.
+   overlaps and clipped reductions. [StretchDIBits](cleanroom/ati-base.md#stretchdibits-at-16-bpp)
+   matches SE for RGB555 to RGB555 and RGB565 to RGB565, including
+   a raw source that points to the selected DIB. Next compare
+   transfers between different pixel formats.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
