@@ -1190,6 +1190,70 @@ hide all returned success. This test does not distinguish a layout
 issue from a limitation of the emulated scaler. Leave these codes
 out of the supported list until the output is verified.
 
+#### Overlay colour keys
+
+Use Rage Pro PCI with full BASE (eBMMode 01) and inbox ATIR3. Run
+DirectDraw 2 in normal cooperative mode at 640×480×8, then at 16 bpp
+after a desktop depth change. Both BASE and ATIR3 report dwCKeyCaps
+0003A3D1h. Compare each package with the same files on Windows 98 SE.
+
+**Stored keys.** Test a primary and the 128×64 overlay above in YUY2
+and UYVY. On each, set both types of overlay key. Start with a null
+key, then set 1Ch, request 1Ch…2Dh with DDCKEY_COLORSPACE and clear
+again. For each SetColorKey call, read the same slot with GetColorKey.
+
+- A single colour succeeds. Without DDCKEY_COLORSPACE the low value
+  supplies both endpoints. Equal endpoints with the flag also work.
+  Different endpoints in either order give DDERR_NOCOLORKEYHW and
+  leave the single key intact. Both drivers list the YUV range flags.
+  Those bits alone do not predict support for a stored range, even
+  on the YUY2 and UYVY surfaces.
+- GetColorKey for DDCKEY_SRCOVERLAY on the primary gives
+  DDERR_INVALIDPARAMS and leaves the output untouched even when
+  SetColorKey succeeds and GetSurfaceDesc reports the key. On the
+  overlay a missing source key gives DDERR_NOCOLORKEY.
+- A destination key on a plain offscreen surface in video memory
+  gives DDERR_NOTAOVERLAYSURFACE. In system memory it gives
+  DDERR_NOCOLORKEYHW. Hardware-only creation with explicit system
+  memory fails for lack of video memory, except that a requested
+  unsupported range fails first. A separate SE client stopped after
+  setting and clearing a source overlay key on a plain video surface.
+  Exclude that sequence from the paired results.
+
+**Showing.** At each step call UpdateOverlay with DDOVER_SHOW alone,
+each stored key and each override separately, both stored keys, both
+overrides and each stored key combined with its own override. Record
+GetOverlayPosition, GetCaps and the result of hiding with a primary.
+SE rejects a missing stored key or conflicting flags on one side
+with DDERR_INVALIDPARAMS. Explicit overrides work without a stored
+key, even with different endpoints. The two packages together match
+in 128 set/read pairs and 288 show/position/hide sequences, up from
+248 matches in 416 on #381.
+
+**Creation and readback.** Repeat with YUY2, the primary and plain
+surfaces in video and system memory. Compare normal and hardware-only
+creation, plus emulation-only system memory. Supply keys at creation
+and after creation. Check 11h alone and 11h…23h at creation. After
+creation include equal, ascending and descending endpoints and read
+the descriptor after each call. The 70 creation and 184 readback
+cases per package match SE.
+
+**Destination pixels.** At 16 bpp write F81Fh in rows 48…143 and
+07E0h in rows 144…239 of the primary behind the YUY2 bars. Compare
+the 384×192 rectangle in the emulator output. In order, show without
+a key, with F81Fh stored on the primary and with an explicit 07E0h
+override. Hide after each call. Both packages show all bars, then
+only the upper half, then only the lower half. Each frame differs
+from SE in 110 pixels inside the cursor at x=314…326 and y=230…239.
+
+On BASE the stored-key call used to succeed while both halves showed
+the background. Copying the key into the local surface alone had the
+same result. Passing the value as a destination override to the HAL
+restored the upper half. Resolve each side in the callback data,
+keeping the application's stored keys. The source key tests check
+API results and callback data. They do not establish which YUV
+samples the chip makes transparent.
+
 ### Blits with and without software fallback
 
 Use fresh objects in order N, H, E, releasing each before the next.

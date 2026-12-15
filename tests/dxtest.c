@@ -1951,6 +1951,8 @@ static void t_hal_overlay(IDirectDraw *dd)
     lock(s, &pitch);
     unlock(s);
     CHECK(pitch == 128 && hal_free(dd) == free0 - 4160, "packed offscreen allocation");
+    DDCOLORKEY single = { 0x1c, 0x1c };
+    HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_DESTOVERLAY, &single), DDERR_NOTAOVERLAYSURFACE);
     IDirectDrawSurface_Release(s);
     d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
     d.ddpfPixelFormat.dwFourCC = yuy2;
@@ -1979,6 +1981,46 @@ static void t_hal_overlay(IDirectDraw *dd)
     HR(IDirectDrawSurface_GetOverlayPosition(s, &x, &y), DDERR_OVERLAYNOTVISIBLE);
     HR(IDirectDrawSurface_GetCaps(s, &caps), DD_OK);
     CHECK(!x && !y && !(caps.dwCaps & DDSCAPS_VISIBLE), "hidden overlay state");
+    dst.top += 2;                        /* W16THAL expects both keys here */
+    dst.bottom += 2;
+    DDCOLORKEY dest = { 0x1c, 0x2d }, src = { 0x37, 0x37 }, read = { 0x55, 0x77 };
+    DWORD show = DDOVER_SHOW | DDOVER_KEYDEST | DDOVER_KEYSRC;
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, DDOVER_SHOW | DDOVER_KEYDEST, NULL), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, DDOVER_SHOW | DDOVER_KEYSRC, NULL), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_SetColorKey(p, DDCKEY_DESTOVERLAY, &dest), DD_OK);
+    HR(IDirectDrawSurface_SetColorKey(p, DDCKEY_SRCOVERLAY, &src), DD_OK);
+    HR(IDirectDrawSurface_GetColorKey(p, DDCKEY_SRCOVERLAY, &read), DDERR_INVALIDPARAMS);
+    CHECK(read.dwColorSpaceLowValue == 0x55 && read.dwColorSpaceHighValue == 0x77, "failed key read");
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, show, NULL), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_SRCOVERLAY | DDCKEY_COLORSPACE, &src), DD_OK);
+    HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_SRCOVERLAY | DDCKEY_COLORSPACE, &dest), DDERR_NOCOLORKEYHW);
+    HR(IDirectDrawSurface_SetColorKey(p, DDCKEY_DESTOVERLAY | DDCKEY_COLORSPACE, &dest), DDERR_NOCOLORKEYHW);
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, show, NULL), DD_OK);
+    DDOVERLAYFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dckSrcColorkey = src;
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, show | DDOVER_KEYSRCOVERRIDE, &fx), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, show | DDOVER_KEYDESTOVERRIDE, &fx), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_GetOverlayPosition(s, &x, &y), DD_OK);
+    CHECK(x == 32 && y == 50, "failed key change moved overlay");
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
+    HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_SRCOVERLAY, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetColorKey(s, DDCKEY_SRCOVERLAY, &read), DDERR_NOCOLORKEY);
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, show, NULL), DDERR_INVALIDPARAMS);
+    DWORD mixed = DDOVER_SHOW | DDOVER_KEYDEST | DDOVER_KEYSRCOVERRIDE;
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, mixed, &fx), DD_OK);
+    HR(IDirectDrawSurface_GetColorKey(s, DDCKEY_SRCOVERLAY, &read), DDERR_NOCOLORKEY);
+    HR(IDirectDrawSurface_GetColorKey(p, DDCKEY_DESTOVERLAY, &read), DD_OK);
+    CHECK(read.dwColorSpaceLowValue == 0x1c && read.dwColorSpaceHighValue == 0x1c, "stored overlay key");
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
+    IDirectDrawSurface_Release(s);
+    d.dwFlags |= DDSD_CKSRCOVERLAY;
+    d.ddckCKSrcOverlay = dest;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOCOLORKEYHW);
+    CHECK(!s && hal_free(dd) == free0, "unsupported overlay range leaked");
+    d.ddckCKSrcOverlay = src;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, show, NULL), DD_OK);
     IDirectDrawSurface_Release(s);
     IDirectDrawSurface_Release(p);
     CHECK(hal_free(dd) == free0, "overlay allocation leaked");
@@ -2633,8 +2675,9 @@ static void t_hal(IDirectDraw *dd)
     CHECK((hw.dwCaps & (DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_CANCLIP | DDCAPS_BLTSTRETCH)) ==
           (DDCAPS_BLT | DDCAPS_BLTCOLORFILL) && (emu.dwCaps & DDCAPS_CANCLIP),
           "separate driver %x and HEL %x caps", (unsigned)hw.dwCaps, (unsigned)emu.dwCaps);
-    CHECK(!!(hw.dwCaps & DDCAPS_COLORKEY) == rect_heap &&
-          hw.dwCKeyCaps == (rect_heap ? DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT : 0) &&
+    CHECK((hw.dwCaps & DDCAPS_COLORKEY) &&
+          hw.dwCKeyCaps == (rect_heap ? DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT :
+                                        DDCKEYCAPS_SRCOVERLAY | DDCKEYCAPS_DESTOVERLAY) &&
           !hw.dwSSBCKeyCaps && !hw.dwSVBCKeyCaps && !hw.dwVSBCKeyCaps, "driver colour key flags");
     CHECK(!hw.dwFXCaps && !hw.dwPalCaps, "HEL flags in driver result");
     CHECK(hw.dwZBufferBitDepths == (rect_heap ? 0 : DDBD_16) && emu.dwZBufferBitDepths == DDBD_16 &&

@@ -643,7 +643,7 @@ halinfo:
         dd      800h                    ; dwAlphaBltConstBitDepths: DDBD_8
         times 6 dd 0
 %else
-        dd      316, 14002840h, 0, 0    ; Blt, colour/depth fill and FourCC overlays
+        dd      316, 14402840h, 0, 2010h ; Blt and fills, FourCC overlays with single source and destination keys
         times 10 dd 0
         dd      400h                    ; dwZBufferBitDepths: DDBD_16
 %endif

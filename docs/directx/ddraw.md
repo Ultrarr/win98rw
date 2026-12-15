@@ -480,9 +480,15 @@ front buffer after an overlay chain flips.
 - `UpdateOverlay` shows over the visible primary only
   (`DDERR_INVALIDSURFACETYPE` otherwise), within the driver's stretch
   limits (`dwMinOverlayStretch`, `dwMaxOverlayStretch`, 1000 = 1:1;
-  `DDERR_INVALIDPARAMS` past them). `DDOVER_KEYDEST` needs a
-  `DDCKEY_DESTOVERLAY` key on the primary (`DDERR_NOCOLORKEY`);
-  `DDOVER_KEYDESTOVERRIDE` takes the key from the `DDOVERLAYFX`.
+  `DDERR_INVALIDPARAMS` past them).
+- `DDOVER_KEYDEST` uses the primary's destination key and
+  `DDOVER_KEYSRC` uses the overlay's source key. A missing stored key
+  gives `DDERR_INVALIDPARAMS` on the hosted path and `DDERR_NOCOLORKEY`
+  on the built-in path. Each side can instead take an explicit key
+  from `DDOVERLAYFX`. Selecting both forms on one side is invalid.
+  The [display HAL](../cleanroom/ati-base.md#overlay-colour-keys)
+  receives both resolved values as overrides in its callback data.
+  This leaves the application's stored keys unchanged.
 - One overlay is visible at a time (`DDERR_OUTOFCAPS` for a second);
   `Release`, a mode change and the primary going away hide it.
 - `SetOverlayPosition`/`GetOverlayPosition` on a hidden overlay give
