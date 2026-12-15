@@ -174,6 +174,10 @@ struct privdata {
     void *data;
 };
 
+/* GTA asks for seven back buffers. DirectDraw and the driver list
+ * use the same limit for all flipping chains. */
+#define MAX_BACK 31
+
 struct surface {
     IDirectDrawSurface7 i7;
     IDirectDrawSurface4 i4;
@@ -258,10 +262,13 @@ extern struct ddraw *all_dd;
 /* A hosted HAL can call the DDRAW heap exports during CreateSurface
  * and DestroySurface. The DirectDraw lock serializes these calls. */
 extern struct surface *native_client;
+HRESULT native_overlay_chain(struct surface *root);
+HRESULT native_overlay_flip(struct surface *front, struct surface *target, DWORD flags);
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
 void native_release(struct surface *s);
 void native_leave_mode(void);
-int vram_holds(struct surface *s, FLATPTR p, DWORD size);
+int vram_claim(struct surface *owner, struct surface *s, FLATPTR p, DWORD size);
+void vram_swap_owners(struct surface *a, struct surface *b);
 void vram_discard(struct surface *s);
 
 /* ddraw.c */
@@ -324,7 +331,7 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
                    const DDOVERLAYFX *fx);
 HRESULT ovl_set_position(struct surface *s, LONG x, LONG y);
 HRESULT ovl_get_position(struct surface *s, LONG *x, LONG *y);
-void ovl_changed(struct surface *s, int flipped);   /* its pixels changed (flipped: a new front buffer) */
+HRESULT ovl_changed(struct surface *s, int flipped); /* its pixels changed (flipped: a new front buffer) */
 void ovl_gone(struct surface *s);                   /* destroyed: hidden */
 void ovl_hide_all(void);                            /* a mode change */
 

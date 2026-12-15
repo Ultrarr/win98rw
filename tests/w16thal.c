@@ -4,7 +4,7 @@
  * pointer to memory shared with the 16-bit driver, converts it with
  * KERNEL32's MapSL and writes the addresses of its callbacks there:
  * CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus,
- * CanCreateSurface, DestroySurface, UpdateOverlay and SetOverlayPosition.
+ * CanCreateSurface, DestroySurface, UpdateOverlay, SetOverlayPosition and Flip.
  * Blt really fills and copies 8-bit surfaces (the memory "screen" of
  * W16DISP.DRV); every callback counts its calls for the tests.
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -21,6 +21,8 @@ static DWORD calls, n_fill, n_copy, n_lock, n_vb, n_status;
 static DWORD driver_context;
 static DWORD made, destroyed;
 static FLATPTR first;
+static FLATPTR visible;
+static int flip_busy;
 
 /* HALTEST uses widths 65..70 to select different driver replies on
  * W16DISP's linear heap. The other tests use runtime allocation. */
@@ -71,6 +73,32 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
     typedef FLATPTR (WINAPI *alloc_fn)(LPDDRAWI_DIRECTDRAW_GBL, int, DWORD, DWORD);
     alloc_fn alloc = (alloc_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "DDHAL32_VidMemAlloc");
     LPDDRAWI_DDRAWSURFACE_GBL g = d->lplpSList[0]->lpGbl;
+    if (yuv && w == 64 && (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_FLIP)) {
+        d->ddRVal = DDERR_INVALIDOBJECT;
+        if (!alloc || !(d->lpDDSurfaceDesc->dwFlags & DDSD_BACKBUFFERCOUNT) ||
+            d->dwSCnt != d->lpDDSurfaceDesc->dwBackBufferCount + 1 || d->dwSCnt < 2)
+            return HANDLED;
+        for (DWORD i = 0; i < d->dwSCnt; i++) {
+            LPDDRAWI_DDRAWSURFACE_LCL l = d->lplpSList[i];
+            DWORD role = i == 0 ? DDSCAPS_FRONTBUFFER : i == 1 ? DDSCAPS_BACKBUFFER : 0;
+            if ((l->ddsCaps.dwCaps & (DDSCAPS_FRONTBUFFER | DDSCAPS_BACKBUFFER)) != role ||
+                !l->lpAttachList || l->lpAttachList->lpAttached != d->lplpSList[(i + 1) % d->dwSCnt] ||
+                l->lpGbl->fpVidMem || l->lpGbl->lPitch)
+                return HANDLED;
+            FLATPTR p = alloc(d->lpDD, 0, 128 * 32 + 64, 1);
+            if (!p || d->dwSCnt == 4) {  /* leave a partial allocation */
+                d->ddRVal = DDERR_OUTOFVIDEOMEMORY;
+                return HANDLED;
+            }
+            l->lpGbl->lPitch = 128;
+            l->lpGbl->fpVidMem = p + 64;
+            l->lpGbl->dwReserved1 = p;
+        }
+        if (d->dwSCnt == 5)             /* one block claimed twice */
+            d->lplpSList[1]->lpGbl->fpVidMem = g->fpVidMem;
+        d->ddRVal = DD_OK;
+        return HANDLED;
+    }
     if (!alloc || g->fpVidMem || d->dwSCnt != 1) {
         d->ddRVal = DDERR_INVALIDOBJECT;
         return HANDLED;
@@ -231,9 +259,38 @@ static DWORD WINAPI blt_status(DWORD *d)
     return HANDLED;
 }
 
+static DWORD WINAPI flip(LPDDHAL_FLIPDATA d)
+{
+    if (d->dwFlags & DDFLIP_NOVSYNC)
+        return NOTHANDLED;              /* test the UpdateOverlay fallback */
+    LPDDRAWI_DDRAWSURFACE_GBL a = d->lpSurfCurr->lpGbl, b = d->lpSurfTarg->lpGbl;
+    if (d->Flip != flip || visible != a->fpVidMem || b->fpVidMem == visible ||
+        a->dwReserved1 + 64 != a->fpVidMem || b->dwReserved1 + 64 != b->fpVidMem)
+        d->ddRVal = DDERR_INVALIDOBJECT;
+    else if ((d->dwFlags & DDFLIP_DONOTWAIT) || flip_busy++ == 0)
+        d->ddRVal = DDERR_WASSTILLDRAWING;
+    else {
+        visible = b->fpVidMem;
+        d->ddRVal = DD_OK;
+    }
+    return HANDLED;
+}
+
 static DWORD WINAPI update_overlay(LPDDHAL_UPDATEOVERLAYDATA d)
 {
     d->ddRVal = DDERR_INVALIDPARAMS;
+    if (d->lpDDSrcSurface && (d->lpDDSrcSurface->ddsCaps.dwCaps & DDSCAPS_FLIP)) {
+        FLATPTR p = d->lpDDSrcSurface->lpGbl->fpVidMem;
+        if (d->dwFlags & DDOVER_SHOW) {
+            if (visible && d->rDest.top == 52)
+                return HANDLED;          /* refuse to change the front */
+            visible = p;
+            flip_busy = 0;
+        } else if (p != visible)
+            return HANDLED;
+        else
+            visible = 0;
+    }
     /* HALTEST moves the keyed rectangle down two rows. Check that
      * both comparisons actually reached the driver, including values. */
     if ((d->dwFlags & DDOVER_SHOW) && d->rDest.top == 50) {
@@ -287,6 +344,7 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
     shared[6] = (DWORD)destroy_surface;
     shared[7] = (DWORD)update_overlay;
     shared[8] = (DWORD)move_overlay;
+    shared[9] = (DWORD)flip;
     driver_context = (DWORD)shared;
     return driver_context;
 }

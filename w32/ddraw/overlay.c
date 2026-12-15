@@ -5,9 +5,8 @@
  * what the program asks (UpdateOverlay, SetOverlayPosition, ...), keeps
  * the overlay's state in the surface (lcl.rcOverlaySrc, rcOverlayDest)
  * and calls the driver's UpdateOverlay and SetOverlayPosition, as Windows
- * 98's DirectDraw calls a display driver's HAL. After a flip of an
- * overlay chain the driver gets UpdateOverlay again, with the new front
- * buffer.
+ * 98's DirectDraw calls a display driver's HAL. When the driver does
+ * not handle Flip, show the new front buffer through UpdateOverlay.
  *
  * Which formats a driver's overlays take is in its FourCC list
  * (ddrv->fourcc); its caps say how far they stretch. Without overlay
@@ -360,14 +359,15 @@ HRESULT ovl_get_position(struct surface *s, LONG *x, LONG *y)
 
 /* the overlay's pixels changed: a flip (the driver is told where the new
  * front buffer is), an Unlock or a Blt (only the soft overlay draws) */
-void ovl_changed(struct surface *s, int flipped)
+HRESULT ovl_changed(struct surface *s, int flipped)
 {
     if (!s || !s->ovl_on)
-        return;
+        return DD_OK;
     if (flipped)
-        driver_update(s, s->ovl_flags);
-    else if (soft)
+        return driver_update(s, s->ovl_flags);
+    if (soft)
         compose(s);
+    return DD_OK;
 }
 
 /* the surface goes, or the display mode changes: off the screen */

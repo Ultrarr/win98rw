@@ -465,9 +465,16 @@ the primary: scaled, converted from YUV and only where the primary has
 the destination colour key, without changing the primary's pixels. The
 front end (`overlay.c`) checks what the program asks and keeps the
 overlay's state in the surface (`rcOverlaySrc`, `rcOverlayDest` of its
-`DDRAWI_DDRAWSURFACE_LCL`); the driver gets the DDK's `UpdateOverlay`
-and `SetOverlayPosition` calls, and `UpdateOverlay` again with the new
-front buffer after an overlay chain flips.
+`DDRAWI_DDRAWSURFACE_LCL`). The driver gets the DDK's `UpdateOverlay`
+and `SetOverlayPosition` calls.
+
+- A hosted HAL receives the [whole flipping chain](../cleanroom/ati-base.md#overlay-flipping-chains)
+  in one `CreateSurface`. A visible overlay uses the driver's 32-bit
+  `Flip` with the current and requested buffers. On a busy reply
+  `DDFLIP_WAIT` allows retries for up to one second. A missing or
+  unhandled callback uses `UpdateOverlay` with the new front.
+  A failed call leaves the previous order intact. With a null target
+  all buffers rotate. An explicit target swaps with the front.
 
 - `GetFourCCCodes` lists supported formats in driver order. YUY2
   and UYVY need an even width and two bytes per pixel. A hosted
@@ -516,8 +523,8 @@ so it is only a stand-in for the chips' overlays
 ## Not yet
 
 Close the remaining gaps in [Wine's ddraw tests](winetest.md) and reduce
-driver call overhead. Use the installed Windows 98 driver's `Flip`
-callback when available. The existing Cirrus module already sets the
+driver call overhead. Check the installed Windows 98 driver's `Flip`
+callback for primary surfaces. The existing Cirrus module already sets the
 display start directly. The flip measurement in "Against Windows 98"
 predates that change.
 

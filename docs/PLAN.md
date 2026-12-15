@@ -660,8 +660,11 @@ Next display work on emulators, in order:
    destination keys and with overrides. The [mode change checks](cleanroom/ati-base.md#overlay-mode-changes)
    cover loss, restoration and showing the overlay again. On ATIR3 at
    8 bpp keep [full rows](cleanroom/ati-base.md#packed-yuv-overlays)
-   for packed offscreen surfaces. Check which flipping chains the
-   installed drivers actually accept and how they count free memory.
+   for packed offscreen surfaces. Both packages now accept
+   [overlay chains](cleanroom/ati-base.md#overlay-flipping-chains)
+   with one or two back buffers. Placement, Flip, release and
+   restoration after a mode change agree with SE. Check primary
+   flipping separately, including GDI ownership after switching back.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost

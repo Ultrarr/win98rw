@@ -126,6 +126,17 @@ static void mem_release(struct surface *s)
     s->gbl.fpVidMem = 0;
 }
 
+static void bind_video(struct surface *s, DWORD off)
+{
+    s->gbl.lPitch = s->desc.lPitch;
+    DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
+    s->in_vram = 1;
+    s->vram_off = off;
+    s->bits = disp.fb + off;
+    dd_sync();
+    memset(s->bits, 0, size);
+}
+
 /* video memory if vram (or if want_vram and it fits), else system memory */
 static HRESULT mem_place(struct surface *s, int vram, int want_vram)
 {
@@ -162,15 +173,9 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             }
             off = vram_surface(&s->desc.lPitch, s->desc.dwHeight, caps);
         }
-        if (off) {
-            s->gbl.lPitch = s->desc.lPitch;
-            DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
-            s->in_vram = 1;
-            s->vram_off = off;
-            s->bits = disp.fb + off;
-            dd_sync();
-            memset(s->bits, 0, size);
-        } else if (vram)
+        if (off)
+            bind_video(s, off);
+        else if (vram)
             return DDERR_OUTOFVIDEOMEMORY;
     }
     if (!s->bits) {
@@ -338,9 +343,23 @@ static HRESULT place_backs(struct surface *root)
     return DD_OK;
 }
 
-/* back buffers of one flipping chain: as many as memory allows on Windows
- * 98; GTA asks for 7 (it keeps 8 pages). Ours stop at 31. */
-#define MAX_BACK 31
+static HRESULT place_overlay_chain(struct surface *root)
+{
+    HRESULT hr = native_overlay_chain(root);
+    if (FAILED(hr))
+        return hr;
+    struct surface *s = root;
+    do {
+        s->native_mem = 1;
+        s->desc.lPitch = s->gbl.lPitch;
+        bind_video(s, (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb);
+        s->gen = mode_gen;
+        s->lost = 0;
+        caps_mem(s);
+        s = s->chain;
+    } while (s != root);
+    return DD_OK;
+}
 
 /* For a copy, pass the memory caps common to both surfaces. Only
  * video-to-video copies can use the hosted driver's comparisons. */
@@ -526,6 +545,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
             return DDERR_INVALIDPARAMS;
     }
 
+    int overlay_chain = nback && (caps & DDSCAPS_OVERLAY) && !primary && native_overlays();
     /* the root */
     struct surface *root = surf_new(dd, ver);
     if (!root)
@@ -579,7 +599,9 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         int hw_only = dd_creation == DDCREATE_HARDWAREONLY;
         int hardware = plain_alpha || (hw_only && (prefer || (caps & DDSCAPS_OFFSCREENPLAIN))) ||
                        ((pf.dwFlags & DDPF_FOURCC) && native_overlays());
-        if (hardware && (caps & DDSCAPS_SYSTEMMEMORY))
+        if (overlay_chain)
+            hr = DD_OK;                 /* build the whole list first */
+        else if (hardware && (caps & DDSCAPS_SYSTEMMEMORY))
             hr = plain_alpha ? DDERR_INVALIDPIXELFORMAT : DDERR_OUTOFVIDEOMEMORY;
         else
             hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
@@ -588,9 +610,10 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         HeapFree(GetProcessHeap(), 0, root);
         return hr;
     }
-    caps_mem(root);
+    if (!overlay_chain)
+        caps_mem(root);
     /* Default placement may have fallen back to system memory. */
-    DWORD mem = root->lcl.ddsCaps.dwCaps;
+    DWORD mem = overlay_chain ? caps : root->lcl.ddsCaps.dwCaps;
     if (((d.dwFlags & DDSD_CKSRCBLT) && !accepts_key(mem, DDSD_CKSRCBLT, key_range(&d.ddckCKSrcBlt))) ||
         ((d.dwFlags & DDSD_CKDESTBLT) && !accepts_key(mem, DDSD_CKDESTBLT, key_range(&d.ddckCKDestBlt))))
         hr = DDERR_NOCOLORKEYHW;
@@ -629,7 +652,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         prev->chain = b;
         attach(prev, b, 0);
         prev = b;
-        if (!primary) {
+        if (!primary && !overlay_chain) {
             hr = mem_place(b, (caps & DDSCAPS_VIDEOMEMORY) != 0, 0);
             if (FAILED(hr)) {
                 surf_destroy(root);
@@ -641,7 +664,8 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     if (nback) {
         prev->chain = root;
         attach(prev, root, 0);
-        if (primary && FAILED(hr = place_backs(root))) {
+        if ((primary && FAILED(hr = place_backs(root))) ||
+            (overlay_chain && FAILED(hr = place_overlay_chain(root)))) {
             surf_destroy(root);
             return hr;
         }
@@ -1379,6 +1403,14 @@ static void swap_mem(struct surface *a, struct surface *b)
 {
 #define SW(f) do { __typeof__(a->f) t = a->f; a->f = b->f; b->f = t; } while (0)
     SW(bits); SW(sysmem); SW(in_vram); SW(vram_off);
+    if (a->native_mem && b->native_mem) {
+        /* The local driver data belongs to the surface. The global
+         * data describes the allocation currently backing it. */
+        vram_swap_owners(a, b);
+        SW(desc.lPitch); SW(gbl.lPitch);
+        SW(gbl.dwBlockSizeX); SW(gbl.dwBlockSizeY);
+        SW(gbl.dwReserved1);
+    }
 #undef SW
     a->gbl.fpVidMem = (FLATPTR)a->bits;
     b->gbl.fpVidMem = (FLATPTR)b->bits;
@@ -1449,6 +1481,14 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         TOUCH(f);
         return DD_OK;
     }
+    /* Flip sees the old addresses. Only a successful flip or an
+     * unhandled request can advance to the new front. */
+    HRESULT flip = S_FALSE;
+    if (f->ovl_on && f->native_mem) {
+        flip = native_overlay_flip(f, back, flags);
+        if (FAILED(flip))
+            return flip;
+    }
     if (t)
         swap_mem(f, t);
     else
@@ -1465,7 +1505,11 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
             return s_Flip(This, target_iface, flags);
         }
     }
-    ovl_changed(f, 1);                  /* an overlay chain: the chip shows the new front buffer */
+    if (flip == S_FALSE && FAILED(flip = ovl_changed(f, 1))) {
+        if (t) swap_mem(f, t);
+        else rotate(ring, n, 1);
+        return flip;
+    }
     TOUCH(f);
     return DD_OK;
 }
@@ -1849,6 +1893,8 @@ static HRESULT WINAPI s_Restore(void *This)
             pal_to_dac(r->pal, r->has_ramp ? &r->ramp : NULL);
         return DD_OK;
     }
+    if (r->chain && (r->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY) && native_overlays())
+        return place_overlay_chain(r);
     for (struct surface *c = r->dd->surfaces; c; c = c->next) {
         if (c != r && c->root != r)
             continue;
