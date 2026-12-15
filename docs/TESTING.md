@@ -212,6 +212,18 @@ Switching works only between VMs in text mode. Every VM has a DPMI
 host of its own, so a DOS/4GW program runs in any of them
 ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)).
 
+VMTEST once hung on the Pentium III profile (2 of 90 local boots in
+#10, on QEMU 8.2): a VM looped at F000:D3D2, in the IRQ stack switch of
+SeaBIOS 1.16.3. It no longer happens. From 2026-12-03 to 2026-12-11 CI
+booted the full test sequence on the Pentium III profile for all three
+builds about 740 times (QEMU 11.1) without a VMTEST hang. On 2026-12-15
+the full sequence on that profile passed VMTEST on 104 of 104 boots:
+36 on QEMU 8.2 and 56 on QEMU 11.1 with the P2/Crusoe build, 12 on QEMU
+11.1 with the Pentium MMX build. The kernel does not switch VMs while
+one is inside the ROM BIOS (`in_bios` in `kernel/vm.c`). To check
+again, boot the sequence repeatedly:
+`REPEAT=30 PROFILES=pentium3 TEST_GROUPS=main make CPU=p2 test`.
+
 ## EMS and upper memory
 
 Every DOS VM gets expanded memory and upper memory blocks of its own
