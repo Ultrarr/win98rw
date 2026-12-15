@@ -526,6 +526,34 @@ static void t_dx7(void)
     quad(v, 0, 0, 32, 32, 0.5f, 0x80FF0000);
     draw(dev, D3DPT_TRIANGLELIST, v, 6);
     PIX(rt, 10, 10, 0x8080FF, 10);
+    if (on_w98rw) {
+        /* Alpha-only texels without a mask use the entire sample. The
+         * left half fails the alpha test, the right half passes. */
+        DDSURFACEDESC2 d = { 0 };
+        d.dwSize = sizeof d;
+        d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+        d.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_SYSTEMMEMORY;
+        d.dwWidth = d.dwHeight = 4;
+        d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+        d.ddpfPixelFormat.dwFlags = DDPF_ALPHA;
+        d.ddpfPixelFormat.dwAlphaBitDepth = 32;
+        IDirectDrawSurface7 *a = NULL;
+        HR(IDirectDraw7_CreateSurface(dd, &d, &a, NULL), DD_OK);
+        LONG pitch;
+        BYTE *bits = lock7(a, &pitch);
+        for (int y = 0; y < 4; y++)
+            for (int x = 0; x < 4; x++)
+                ((DWORD *)(bits + y * pitch))[x] = x < 2 ? 0x20ffffff : 0xe0000000;
+        HR(IDirectDrawSurface7_Unlock(a, NULL), DD_OK);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, a), D3D_OK);
+        clear(dev, 0x0000ff);
+        quad(v, 0, 0, 32, 32, 0.5f, 0xffffffff);
+        draw(dev, D3DPT_TRIANGLELIST, v, 6);
+        PIX(rt, 6, 10, 0x0000ff, 0);
+        PIX(rt, 26, 10, 0, 0);
+        HR(IDirect3DDevice7_SetTexture(dev, 0, NULL), D3D_OK);
+        IDirectDrawSurface7_Release(a);
+    }
     rs(dev, D3DRENDERSTATE_ALPHATESTENABLE, FALSE);
 
     /* fog: the specular alpha of the vertices is the fog factor */

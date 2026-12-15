@@ -129,11 +129,17 @@ static void mem_release(struct surface *s)
 /* video memory if vram (or if want_vram and it fits), else system memory */
 static HRESULT mem_place(struct surface *s, int vram, int want_vram)
 {
+    DWORD caps = s->desc.ddsCaps.dwCaps;
+    int alpha = s->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA;
+    /* The HEL stores alpha-only textures. Plain alpha surfaces require
+     * explicit driver support, including when restoring a lost surface. */
+    if (alpha && !(caps & DDSCAPS_TEXTURE) && (!vram || !native_active()))
+        return DDERR_INVALIDPIXELFORMAT;
     /* the software HAL draws from system memory: a texture asked for in
      * video memory lives there (reading the card is slow, and a 4 MB card
      * holds the frame buffers and little else) and says it is in video
      * memory, as the program asked */
-    if (vram && soft_hal() && (s->desc.ddsCaps.dwCaps & DDSCAPS_TEXTURE)) {
+    if (vram && (caps & DDSCAPS_TEXTURE) && soft_hal()) {
         vram = 0;
         s->vram_caps = 1;
     }
@@ -146,8 +152,18 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
         DWORD off = 0;
         if (placed == DD_OK)
             off = (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb;
-        else if (placed == S_FALSE)
-            off = vram_surface(&s->desc.lPitch, s->desc.dwHeight, s->desc.ddsCaps.dwCaps);
+        else if (placed == S_FALSE) {
+            if (alpha && (caps & DDSCAPS_OFFSCREENPLAIN)) {
+                /* CanCreateSurface accepted the format but the runtime
+                 * allocates the rows. The alignment can change with the mode. */
+                DWORD align = dd_gbl.vmiData.dwOffscreenAlign;
+                DWORD row = row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat);
+                if (!align || align > 0x7fffffffu - row)
+                    return DDERR_OUTOFVIDEOMEMORY;
+                s->desc.lPitch = ((row + align - 1) / align) * align;
+            }
+            off = vram_surface(&s->desc.lPitch, s->desc.dwHeight, caps);
+        }
         if (off) {
             s->gbl.lPitch = s->desc.lPitch;
             DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
@@ -160,9 +176,9 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             return DDERR_OUTOFVIDEOMEMORY;
     }
     if (!s->bits) {
-        /* Windows 98 rounds plain and depth rows to eight bytes,
+        /* Windows 98 rounds plain, depth and texture rows to eight bytes,
          * including surfaces that did not fit in video memory. */
-        if (s->desc.ddsCaps.dwCaps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_ZBUFFER))
+        if (caps & (DDSCAPS_OFFSCREENPLAIN | DDSCAPS_ZBUFFER | DDSCAPS_TEXTURE))
             s->gbl.lPitch = s->desc.lPitch = (s->desc.lPitch + 7) & ~7;
         DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
         s->sysmem = size >= 65536 ? VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
@@ -237,7 +253,7 @@ static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMA
     s->desc.dwHeight = h;
     s->desc.ddpfPixelFormat = *pf;
     if (!pitch)
-        pitch = (LONG)((w * (DWORD)bytes_pp((int)pf->dwRGBBitCount) + 3) & ~3u);
+        pitch = (LONG)((row_bytes(w, pf) + 3) & ~3u);
     s->desc.lPitch = pitch;
     s->desc.dwFlags |= DDSD_WIDTH | DDSD_HEIGHT | DDSD_PITCH | DDSD_PIXELFORMAT | DDSD_CAPS;
     s->gbl.wWidth = (WORD)w;
@@ -261,6 +277,11 @@ static int format_ok(DDPIXELFORMAT *f, DWORD caps)
     }
     if (f->dwFlags & DDPF_ZBUFFER)
         return f->dwZBufferBitDepth == 16 || f->dwZBufferBitDepth == 24 || f->dwZBufferBitDepth == 32;
+    if (f->dwFlags == DDPF_ALPHA) {
+        DWORD b = f->dwAlphaBitDepth;
+        return (caps & (DDSCAPS_TEXTURE | DDSCAPS_OFFSCREENPLAIN)) &&
+               (b == 1 || b == 2 || b == 4 || b == 8 || b == 16 || b == 24 || b == 32);
+    }
     if (!(f->dwFlags & DDPF_RGB))
         return 0;
     switch (f->dwRGBBitCount) {
@@ -381,6 +402,12 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         return DDERR_INVALIDCAPS;
     if (dd_creation == DDCREATE_EMULATIONONLY && (caps & DDSCAPS_VIDEOMEMORY))
         return DDERR_NODIRECTDRAWHW;
+    /* SE rejects the old separate alpha buffer requests. DDPF_ALPHA
+     * and RGB with DDPF_ALPHAPIXELS are pixel formats of other surfaces. */
+    if ((caps & DDSCAPS_ALPHA) || (d.dwFlags & DDSD_ALPHABITDEPTH))
+        return DDERR_INVALIDPARAMS;
+    if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) && dd_creation == DDCREATE_HARDWAREONLY)
+        return DDERR_NOTEXTUREHW;
     if (location == DDSCAPS_NONLOCALVIDMEM)
         return DDERR_NONONLOCALVIDMEM;      /* no nonlocal heap to allocate from */
     if (caps & DDSCAPS_FLIP) {
@@ -499,11 +526,18 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     } else {
         /* overlays: rows on 16 bytes, as the chips' scalers want */
         set_geometry(root, w, h, &pf, (caps & DDSCAPS_OVERLAY) ? (LONG)((w * 2 + 15) & ~15u) : 0);
-        int hardware = (dd_creation == DDCREATE_HARDWAREONLY && ((caps & DDSCAPS_OFFSCREENPLAIN) || prefer_depth)) ||
+        /* Leave managed textures and the software renderer in system
+         * memory. A single ordinary texture can use the driver's heap. */
+        int prefer_texture = caps == DDSCAPS_TEXTURE && native_active() && !soft_hal() &&
+                             !(d.ddsCaps.dwCaps2 & (DDSCAPS2_TEXTUREMANAGE | DDSCAPS2_D3DTEXTUREMANAGE)) &&
+                             (ddrv->caps.ddsCaps.dwCaps & DDSCAPS_TEXTURE);
+        int plain_alpha = pf.dwFlags == DDPF_ALPHA && (caps & DDSCAPS_OFFSCREENPLAIN);
+        int prefer = prefer_texture || prefer_depth || (caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active());
+        int hw_only = dd_creation == DDCREATE_HARDWAREONLY;
+        int hardware = plain_alpha || (hw_only && (prefer || (caps & DDSCAPS_OFFSCREENPLAIN))) ||
                        ((pf.dwFlags & DDPF_FOURCC) && native_overlays());
-        int prefer = prefer_depth || (caps == DDSCAPS_OFFSCREENPLAIN && !nback && native_active());
         if (hardware && (caps & DDSCAPS_SYSTEMMEMORY))
-            hr = DDERR_OUTOFVIDEOMEMORY;
+            hr = plain_alpha ? DDERR_INVALIDPIXELFORMAT : DDERR_OUTOFVIDEOMEMORY;
         else
             hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
     }
@@ -958,6 +992,8 @@ static HRESULT WINAPI s_GetDC(void *This, HDC *out)
         return DDERR_SURFACELOST;
     if (s->locked)
         return DDERR_SURFACEBUSY;
+    if (s->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
+        return DDERR_INVALIDPIXELFORMAT;
     if (s->desc.ddpfPixelFormat.dwFlags & (DDPF_ZBUFFER | DDPF_FOURCC))
         return DDERR_CANTCREATEDC;
     struct surface_dib bi;
@@ -992,7 +1028,7 @@ static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
 
 static int same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
 {
-    if (a->dwRGBBitCount != b->dwRGBBitCount)
+    if (a->dwRGBBitCount != b->dwRGBBitCount || ((a->dwFlags ^ b->dwFlags) & DDPF_ALPHA))
         return 0;
     if (a->dwRGBBitCount <= 8)
         return 1;
@@ -1151,8 +1187,16 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
                ((flags & DDBLT_ROP) && (fx->dwROP == BLACKNESS || fx->dwROP == WHITENESS));
     if (!fill && !s)
         return DDERR_INVALIDPARAMS;
-    if (d->desc.ddpfPixelFormat.dwRGBBitCount < 8)
-        return DDERR_UNSUPPORTED;
+    if (d->desc.ddpfPixelFormat.dwRGBBitCount < 8) {
+        if (!d->in_vram || d->desc.ddpfPixelFormat.dwFlags != DDPF_ALPHA)
+            return DDERR_UNSUPPORTED;
+        /* SE returns this error for a packed alpha copy and leaves the
+         * pixels alone. Only the driver can fill these surfaces. */
+        if (!fill && s->in_vram && same_format(&d->desc.ddpfPixelFormat, &s->desc.ddpfPixelFormat))
+            return DDERR_EXCEPTION;
+        if (!(flags & DDBLT_COLORFILL))
+            return DDERR_UNSUPPORTED;
+    }
     RECT dr, sr;
     if (drect) dr = *drect;
     else rc_set(&dr, 0, 0, (int)d->desc.dwWidth, (int)d->desc.dwHeight);

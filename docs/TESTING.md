@@ -556,6 +556,14 @@ a system surface with a 72-byte pitch. DXTEST repeats the software
 case with emulation only. Both tests check the DD7 mask requirement,
 32-bit system storage and pixel readback.
 
+DXTEST and HALTEST also check [alpha surfaces](cleanroom/ati-base.md#alpha-surfaces-and-textures).
+W16DISP accepts 2-bit and 8-bit alpha-only offscreen formats and
+declines alpha textures. Exercise both the explicit refusal and the
+unhandled 4-bit case. Check legacy flag rejection, RGB texture
+placement and the contents of an alpha texture after failed drawing.
+D3DTEST uses a 32-bit alpha texture without an explicit mask. A
+software alpha test must preserve the background on just one half.
+
 DXTEST and the two 8 bpp HALTEST fixtures check the
 [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
 in DX3, DX5 and DX7 DDCAPS buffers. They query the HEL alone and

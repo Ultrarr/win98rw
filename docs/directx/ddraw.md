@@ -438,6 +438,18 @@ an update to an unrelated palette leaves the surface stamp alone.
 The separate `W98RW_DDSoftwareHAL` export gives device enumeration the
 same cached setting as `GetCaps`. See [d3d.md](d3d.md).
 
+For [alpha surfaces and textures](../cleanroom/ati-base.md#alpha-surfaces-and-textures)
+reject DDSCAPS_ALPHA and DDSD_ALPHABITDEPTH. DDPF_ALPHA alone describes
+packed samples. A plain alpha surface needs an explicit positive
+CanCreateSurface response. Use the heap's offscreen alignment when the
+driver leaves the allocation to DirectDraw. The HEL lets an application
+lock an alpha texture in system memory but rejects drawing on it.
+
+For an ordinary single texture with no requested location, try a
+hosted HAL advertising DDSCAPS_TEXTURE, then system memory if the
+driver declines. Hardware-only creation disables the fallback. Keep
+the software HAL's textures in system memory.
+
 A managed texture (`DDSCAPS2_TEXTUREMANAGE` or `D3DTEXTUREMANAGE`) must
 be a texture and must not ask for system or video memory
 (`DDERR_INVALIDCAPS` otherwise, as Wine does); it is placed in system

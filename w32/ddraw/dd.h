@@ -365,6 +365,14 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);
 
 static inline int bytes_pp(int bits) { return (bits + 7) / 8; }
 
+/* Alpha samples can share a byte. Row alignment belongs to the heap. */
+static inline DWORD row_bytes(DWORD width, const DDPIXELFORMAT *pf)
+{
+    if (pf->dwFlags == DDPF_ALPHA)
+        return (width * pf->dwAlphaBitDepth + 7) / 8;
+    return width * bytes_pp((int)pf->dwRGBBitCount);
+}
+
 /* One lock over DirectDraw (main.c), as in Windows: every method of every
  * interface holds it, so that threads of a program can share objects;
  * AcquireDDThreadLock/ReleaseDDThreadLock take the same one. Recursive

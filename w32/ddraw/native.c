@@ -77,19 +77,24 @@ void native_release(struct surface *s)
     s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
 }
 
-/* Single local offscreen, depth and overlay surfaces. Give the driver a chance to
- * allocate before the HEL reserves any memory.
+/* Give the driver a chance to allocate a single local surface before
+ * the HEL reserves any memory.
  * CanCreateSurface may decline even when CreateSurface handles it. */
 HRESULT native_place(struct surface *s)
 {
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
     DWORD caps = s->desc.ddsCaps.dwCaps;
     DWORD type = caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
-    if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY && type != DDSCAPS_ZBUFFER) ||
-        !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
-        return S_FALSE;
-
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+    int alpha = pf->dwFlags == DDPF_ALPHA;
+    HRESULT declined = S_FALSE;
+    if (alpha)
+        declined = type == DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DDERR_INVALIDPIXELFORMAT;
+    if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY &&
+                  type != DDSCAPS_ZBUFFER && type != DDSCAPS_TEXTURE) ||
+        !dd_gbl.vmiData.dwNumHeaps || !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
+        return declined;
+
     BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
     DDSURFACEDESC desc = { 0 };
     desc.dwSize = sizeof desc;
@@ -109,10 +114,14 @@ HRESULT native_place(struct surface *s)
         desc.ddpfPixelFormat = *pf;
     }
     LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
-    if (can) {
-        DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, different, DD_OK, NULL };
-        if (can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
-            return c.ddRVal == DDERR_UNSUPPORTED ? S_FALSE : c.ddRVal;
+    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, different, DD_OK, NULL };
+    if (can && can(&c) == DDHAL_DRIVER_HANDLED) {
+        if (FAILED(c.ddRVal))
+            return c.ddRVal == DDERR_UNSUPPORTED && !alpha && type != DDSCAPS_TEXTURE ? S_FALSE : c.ddRVal;
+    } else if (alpha) {
+        /* For alpha-only formats NOTHANDLED offers no hardware path.
+         * A successful check may still leave allocation to DirectDraw. */
+        return declined;
     }
 
     DDRAWI_DDRAWSURFACE_GBL old_gbl = s->gbl;
@@ -131,7 +140,7 @@ HRESULT native_place(struct surface *s)
     if (r == DDHAL_DRIVER_HANDLED && SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem) {
         LONG pitch = s->gbl.lPitch;
         DWORD h = s->desc.dwHeight;
-        if (pitch > 0 && (DWORD)pitch >= s->desc.dwWidth * bytes_pp((int)pf->dwRGBBitCount) &&
+        if (pitch > 0 && (DWORD)pitch >= row_bytes(s->desc.dwWidth, pf) &&
             h <= ~0u / (DWORD)pitch && vram_holds(s, s->gbl.fpVidMem, h * pitch)) {
             s->native_mem = 1;
             s->desc.lPitch = pitch;

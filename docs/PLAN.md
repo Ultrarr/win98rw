@@ -641,7 +641,10 @@ Next display work on emulators, in order:
    the high bit on RGB565. Keep general HEL blending disabled.
    [Depth surfaces](cleanroom/ati-base.md#depth-surfaces) now match
    SE on BASE and ATIR3 on PCI for the DirectDraw 2 and 7 creation,
-   placement and fill probes. Check separate alpha surfaces against SE.
+   placement and fill probes. [Alpha surfaces and textures](cleanroom/ati-base.md#alpha-surfaces-and-textures)
+   now distinguish the two obsolete flags from DDPF_ALPHA. Ordinary
+   RGB textures use the installed driver's heap when available.
+   Leave packed alpha BltFast unsupported after the SE timeout on BASE.
    Check overlay colour keys and mode changes before adding chains.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
