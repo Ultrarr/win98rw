@@ -677,7 +677,9 @@ Next display work on emulators, in order:
    reproduce the SE pattern for FillRect and PatBlt. The
    [shape interiors and source blits](cleanroom/ati-base.md#brushes-in-shapes-and-source-blits)
    use the same brush phase, including after origin changes.
-   Compare the remaining ellipse and rounded rectangle outlines.
+   [Ellipse and rounded rectangle outlines](cleanroom/ati-base.md#ellipse-and-rounded-rectangle-outlines)
+   match SE with the stock black and null pens, including clipped
+   drawing and XOR. Check wide and styled pens separately.
    Check StretchBlt sampling for 12 to 6 and 8 to 12 pixels,
    including the stretch mode and destination alignment.
    Continue game checks with the installed drivers.

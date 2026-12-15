@@ -348,6 +348,7 @@ struct brush_fill {
 };
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f);
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
+BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch);
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */
 /* curve.c */
 struct gpath;

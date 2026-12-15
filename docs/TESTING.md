@@ -791,6 +791,11 @@ shifted brush using MERGECOPY, then double the source dimensions
 with SRCCOPY and PATPAINT. Check both the brush phase and bit 15
 against the [SE comparison](cleanroom/ati-base.md#brushes-in-shapes-and-source-blits).
 
+GUITEST /T checks 170–173 read the RGB565 words of a 23×13 ellipse,
+an even-sized ellipse with NULL_PEN and a rounded rectangle with
+8×8 corners. The clipped XOR case checks that the pen acts on
+the [brush already on the edge](cleanroom/ati-base.md#ellipse-and-rounded-rectangle-outlines).
+
 GUITEST checks 149–151 show a topmost tool window without activating
 it, show a splash screen, then close it. The tool window must stay
 inactive. This covers the [Jazz Jackrabbit 2 startup](GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)

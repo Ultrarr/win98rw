@@ -643,16 +643,106 @@ EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
 }
 
 
-static int isqrt(u32 n)
+/* Record the leftmost pixel on each row of one quadrant. Start at the
+ * end of the longer axis, swapping the walk for wide ellipses. The
+ * midpoint between the two possible next pixels decides the minor step.
+ * Use doubled coordinates for the midpoint, so no division is needed. */
+static void ellipse_edge(u16 *edge, int rx, int ry)
 {
-    u32 r = 0, bit = 1u << 30;
-    while (bit > n) bit >>= 2;
-    while (bit) {
-        if (n >= r + bit) { n -= r + bit; r = (r >> 1) + bit; }
-        else r >>= 1;
-        bit >>= 2;
+    if (!rx || !ry) {
+        memset(edge, 0, (ry + 1) * sizeof *edge);
+        return;
     }
-    return (int)r;
+    int swap = rx > ry, a = imin(rx, ry), b = imax(rx, ry);
+    u64 aa = a * a, bb = b * b, limit = 4 * aa * bb;
+    int x = 0, y = b, previous = -1;
+    for (;;) {
+        int row = swap ? a - x : b - y;
+        if (!swap || row != previous)
+            edge[row] = swap ? b - y : a - x;
+        previous = row;
+        if (x == a && !y)
+            break;
+        if (bb * x < aa * y || !y) {
+            x++;
+            if (y && 4 * bb * x * x + aa * (2 * y - 1) * (2 * y - 1) > limit)
+                y--;
+        } else {
+            y--;
+            if (x < a && bb * (2 * x + 1) * (2 * x + 1) + 4 * aa * y * y < limit)
+                x++;
+        }
+    }
+    /* A horizontal run turning straight down shares its last pixel
+     * with the next row. Leave that pixel to the vertical run. */
+    for (int i = 1; i < ry; i++)
+        if (edge[i - 1] > edge[i] + 1 && edge[i] == edge[i + 1])
+            edge[i]++;
+}
+
+static int inset(const u16 *edge, int ry, int row, int last)
+{
+    return edge[imin(ry, imin(row, last - row))];
+}
+
+/* Zero corner dimensions select an ellipse. The same quadrant reflected
+ * at both ends leaves any extra rows and columns in the straight sides. */
+BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
+{
+    RECT q;
+    lrect(d, &q, l, t, r, b);
+    int vx0, vy0, vx1, vy1;
+    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+    int top = imax(q.top, vy0), bottom = imin(q.bottom, vy1);
+    if (top >= bottom || q.left >= vx1 || q.right <= vx0)
+        return TRUE;
+    u32 w = (u32)q.right - q.left, h = (u32)q.bottom - q.top;
+    if (w < 2 || h < 2)
+        return TRUE;
+    int rx = (w - 1) / 2, ry = (h - 1) / 2;
+    if (cw) {
+        rx = imin(rx, iabs(lwx(d, cw) / 2));
+        ry = imin(ry, iabs(lwy(d, ch) / 2));
+    }
+    /* Bound the table and midpoint products to Win9x coordinate sizes. */
+    if (rx > 32767 || ry > 32767 || h > 0x7fffffff)
+        return FALSE;
+    u16 local[128], *edge = ry < 128 ? local : mem_alloc_raw((ry + 1) * sizeof *edge);
+    if (!edge)
+        return FALSE;
+    ellipse_edge(edge, rx, ry);
+    begin(d);
+    struct pen *p = cur_pen(d);
+    int pen = p && p->style != PS_NULL;
+    struct brush_fill fill, ink = { 0 };
+    prepare_brush(d, d->brush, &fill);
+    if (pen)
+        ink.solid = px_color(d->s, p->color);
+    int last = h - 1;
+    for (int y = top; y < bottom; y++) {
+        int i = y - q.top, off = inset(edge, ry, i, last);
+        int next = i < last ? inset(edge, ry, i + 1, last) : 0;
+        /* The brush excludes the right and bottom edges. Paint it before
+         * the outline even with a pen selected, as visible under XOR. */
+        if (i < last) {
+            int start = imax(off, next - 1);
+            gdi_span(d, &fill, q.left + start, q.right - 1 - start, y);
+        }
+        if (!pen)
+            continue;
+        int left = q.left + off, right = q.right - off;
+        int prev = i ? inset(edge, ry, i - 1, last) : 0;
+        int inner = imax(off + 1, imax(prev, next));
+        if (!i || i == last || q.left + inner >= q.right - inner) {
+            gdi_span(d, &ink, left, right, y);
+        } else {
+            gdi_span(d, &ink, left, q.left + inner, y);
+            gdi_span(d, &ink, q.right - inner, right, y);
+        }
+    }
+    if (edge != local)
+        mem_free(edge);
+    return TRUE;
 }
 
 EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
@@ -665,38 +755,7 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
         POINT q[256];
         return path_add(d, q, ellipse_points(d, l, t, r, b, q, 256), 1);
     }
-    begin(d);
-    RECT q;
-    lrect(d, &q, l, t, r, b);
-    int L = q.left, T = q.top, R = q.right - 1, B = q.bottom - 1;
-    if (R < L || B < T)
-        return TRUE;
-    /* centre and radii in half pixels */
-    int cx2 = L + R, cy2 = T + B, a2 = R - L, b2 = B - T;
-    struct pen *p = cur_pen(d);
-    int pen = p && p->style != PS_NULL;
-    struct brush_fill f;
-    prepare_brush(d, d->brush, &f);
-    u32 v = pen ? px_color(d->s, p->color) : 0;
-    int prev_l = -1, prev_r = -1;
-    int vx0, vy0, vx1, vy1;
-    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
-    for (int y = imax(T, vy0 - 1); y <= imin(B, vy1); y++) {
-        int dy2 = 2 * y - cy2;                  /* doubled distance from the centre */
-        u32 q = (u32)b2 * (u32)b2 > (u32)(dy2 * dy2) ? (u32)b2 * (u32)b2 - (u32)(dy2 * dy2) : 0;
-        int hw2 = b2 ? (int)((u64)a2 * (u32)isqrt(q) / (u32)b2) : a2;   /* doubled half width */
-        int xl = (cx2 - hw2 + 1) / 2, xr = (cx2 + hw2) / 2;
-        gdi_span(d, &f, xl + pen, xr + 1 - pen, y);
-        if (pen) {
-            int fl = prev_l < 0 ? xl : imin(xl, prev_l), fr = prev_r < 0 ? xr : imax(xr, prev_r);
-            for (int x = imax(imin(xl, fl), vx0 - 1); x <= imin(xl, vx1); x++) plot(d, x, y, v);
-            for (int x = imax(xr, vx0 - 1); x <= imin(imax(xr, fr), vx1); x++) plot(d, x, y, v);
-            if (y == T || y == B)
-                for (int x = imax(xl, vx0 - 1); x <= imin(xr, vx1); x++) plot(d, x, y, v);
-        }
-        prev_l = xl; prev_r = xr;
-    }
-    return TRUE;
+    return gdi_rounded(d, l, t, r, b, 0, 0);
 }
 
 

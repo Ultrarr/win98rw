@@ -286,8 +286,15 @@ EXPORT BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh)
     MF_AGAIN(d, mf_op(d, MFO_ROUNDRECT, l, t, r, b, w, hh, 0, 0), RoundRect(h, l, t, r, b, w, hh));
     if (r < l) { int z = l; l = r; r = z; }
     if (b < t) { int z = t; t = b; b = z; }
-    w = imin(iabs(w), r - l);
-    hh = imin(iabs(hh), b - t);
+    w = iabs(w);
+    hh = iabs(hh);
+    if (!d->path_open && w >= 2 && hh >= 2) {
+        struct gobj *o = obj_get(d->pen, O_PEN);
+        if (!o || o->u.pen.style == PS_NULL || (o->u.pen.style == PS_SOLID && o->u.pen.width <= 1))
+            return gdi_rounded(d, l, t, r, b, w, hh);
+    }
+    w = imin(w, r - l);
+    hh = imin(hh, b - t);
     if (w < 2 || hh < 2)
         return Rectangle(h, l, t, r, b);
     POINT e[256], p[256];
