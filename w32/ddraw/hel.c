@@ -12,6 +12,7 @@ struct dd_driver *ddrv = &hel;
 static struct dd_driver *desktop_driver;
 DDRAWI_DIRECTDRAW_GBL dd_gbl;
 struct w98rw_disp disp;
+DDHALMODEINFO dd_mode;
 DWORD mode_gen = 1;
 int disp_owned;
 int driver_desktop;
@@ -301,8 +302,24 @@ void hel_vblank(int end)
 
 /* ------------------------------------------------------------- display */
 
-static void fill_vmi(void)
+/* System memory Blts share the selected formats across DirectDraw
+ * objects. See the 32 bpp comparison in docs/cleanroom/ati-base.md. */
+static DWORD image_depth, selected_depth;
+
+static void remember_mode(void)
 {
+    dd_mode = (DDHALMODEINFO){ (DWORD)disp.w, (DWORD)disp.h, disp.pitch, (DWORD)disp.bpp, 0, 0,
+                               disp.rmask, disp.gmask, disp.bmask, 0 };
+    image_depth = 0;
+    selected_depth = dd_mode.dwBPP;
+}
+
+static void fill_vmi(int gdi_change)
+{
+    /* A hosted emulation-only session keeps reporting its original
+     * mode after a GDI switch. The real primary and heap still move. */
+    if (!gdi_change || !driver_desktop || dd_creation != DDCREATE_EMULATIONONLY)
+        remember_mode();
     VIDMEMINFO *v = &dd_gbl.vmiData;
     v->fpPrimary = (FLATPTR)disp.fb;
     v->dwDisplayWidth = (DWORD)disp.w;
@@ -372,7 +389,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
             if (restored) restored();
             disp_info(&disp);
             mode_gen++;
-            fill_vmi();
+            fill_vmi(0);
         }
         d->ddRVal = DD_OK;
         return DDHAL_DRIVER_HANDLED;
@@ -386,7 +403,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     disp = next;
     disp_owned = 1;
     mode_gen++;
-    fill_vmi();
+    fill_vmi(0);
     void (WINAPI *dc)(int, int, int) = (void *)GetProcAddress(GetModuleHandleA("USER32.DLL"), "W98RW_UserDisplayChange");
     if (dc)
         dc(disp.w, disp.h, disp.bpp);
@@ -429,6 +446,11 @@ static DWORD PASCAL hel_CanCreateSurface(LPDDHAL_CANCREATESURFACEDATA d)
 
 static DWORD PASCAL hel_CreateSurface(LPDDHAL_CREATESURFACEDATA d)
 {
+    const DDSURFACEDESC *desc = d->lpDDSurfaceDesc;
+    DWORD caps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY;
+    if ((disp.flags & W98RW_DISP_DRIVER) && (desc->ddsCaps.dwCaps & caps) == caps &&
+        (desc->ddpfPixelFormat.dwFlags & DDPF_RGB))
+        image_depth = desc->ddpfPixelFormat.dwRGBBitCount;
     d->ddRVal = DD_OK;                      /* the front end placed the memory */
     return DDHAL_DRIVER_HANDLED;
 }
@@ -479,6 +501,32 @@ static DWORD key_mask(struct surface *s)
     }
 }
 
+/* The effective mask on SE depends on the most recent offscreen
+ * creation and mirror, even on another pair. Ordinary copies reuse
+ * the source's comparison while the masked key stays the same.
+ * Stretches and mirrors use the current mask without replacing it. */
+static DWORD source_mask(struct surface *s, DWORD *key, int plain)
+{
+    DWORD mask = 0xFFFFFF;
+    if (image_depth == 32 && selected_depth != 8) {
+        /* On an indexed desktop the observed bits match the first
+         * six WORD indices of an identity DIB_PAL_COLORS table read
+         * as three DWORD masks. */
+        if (dd_mode.dwBPP == 8)
+            mask = MAKELONG(0, 1) | MAKELONG(2, 3) | MAKELONG(4, 5);
+        else
+            mask = dd_mode.dwRBitMask | dd_mode.dwGBitMask | dd_mode.dwBBitMask;
+    }
+    if (!plain)
+        return mask;
+    *key &= mask;
+    if (s->copy_mask == 0 || s->copy_key != *key) {
+        s->copy_key = *key;
+        s->copy_mask = mask;
+    }
+    return s->copy_mask;
+}
+
 /* Both software-only blits and the hardware fallback end up here. */
 HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT *sr, DWORD flags,
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
@@ -511,17 +559,34 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
         return DDERR_INVALIDPARAMS;
     struct bsurf ss = bs_of(s);
     DWORD mirror = (flags & DDBLT_DDFX) ? fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN) : 0;
+    int stretch = dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top);
     RECT overlap;
-    if (clips || mirror || dw != (DWORD)(sr->right - sr->left) || dh != (DWORD)(sr->bottom - sr->top) ||
+    int general = clips || mirror || stretch ||
         (keys.src && keys.dst) || key_range(keys.src) || key_range(keys.dst) ||
-        ((keys.src || keys.dst) && ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr))))
-        return blt_general(&ds, dr, &ss, sr, mirror, keys, key_mask(d), clips);
-    if (keys.src)
-        blt_srckey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, keys.src->dwColorSpaceLowValue, key_mask(d));
-    else if (keys.dst)
-        blt_dstkey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, keys.dst->dwColorSpaceLowValue, key_mask(d));
-    else
+        ((keys.src || keys.dst) && ds.bits == ss.bits && (ds.pitch != ss.pitch || rc_and(&overlap, dr, sr)));
+    if (!general && !keys.src && !keys.dst) {
         blt_copy(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh);
+        return DD_OK;
+    }
+    DWORD mask = key_mask(d);
+    DWORD key = keys.src ? keys.src->dwColorSpaceLowValue : 0;
+    DWORD caps = DDSCAPS_SYSTEMMEMORY | DDSCAPS_OFFSCREENPLAIN;
+    if ((disp.flags & W98RW_DISP_DRIVER) && (mirror || (keys.src && ds.bpp == 4)) &&
+        (d->desc.ddsCaps.dwCaps & s->desc.ddsCaps.dwCaps & caps) == caps) {
+        const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+        if (mirror)
+            image_depth = selected_depth = pf->dwRGBBitCount;
+        if (ds.bpp == 4 && keys.src && !keys.dst && !key_range(keys.src) &&
+            pf->dwFlags == DDPF_RGB && d->desc.ddpfPixelFormat.dwFlags == DDPF_RGB &&
+            pf->dwRBitMask == 0xFF0000 && pf->dwGBitMask == 0xFF00 && pf->dwBBitMask == 0xFF)
+            mask = source_mask(s, &key, !general);
+    }
+    if (general)
+        return blt_general(&ds, dr, &ss, sr, mirror, keys, mask, clips);
+    if (keys.src)
+        blt_srckey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, key, mask);
+    else
+        blt_dstkey(&ds, dr->left, dr->top, &ss, sr->left, sr->top, dw, dh, keys.dst->dwColorSpaceLowValue, mask);
     return DD_OK;
 }
 
@@ -607,7 +672,7 @@ static int init_display(void)
     driver_desktop = !!(disp.flags & W98RW_DISP_DRIVER);
     disp_info = info;
     dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
-    fill_vmi();
+    fill_vmi(0);
 
     hel.name = "HEL";
     DDCORECAPS *c = &hel.caps;
@@ -661,6 +726,7 @@ int hel_init(int emulate)
 {
     if (!init_display())
         return 0;
+    remember_mode();
     if (emulate) {
         native_leave_mode();
         ddrv = &hel;
@@ -701,14 +767,16 @@ EXPORT void WINAPI W98RW_DDDesktopChanged(void)
     disp = next;
     dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
     mode_gen++;
-    fill_vmi();
+    fill_vmi(1);
     if (driver_desktop) {
         native_mode = -1;
         desktop_driver = NULL;
         ddrv = &hel;
+        if (dd_creation == DDCREATE_EMULATIONONLY)
+            return;
         for (struct ddraw *dd = all_dd; dd; dd = dd->next)
             if (dd->initialized) {
-                hel_init(dd_creation == DDCREATE_EMULATIONONLY);
+                hel_init(0);
                 break;
             }
     }

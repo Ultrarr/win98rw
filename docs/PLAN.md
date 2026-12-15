@@ -620,10 +620,11 @@ Next display work on emulators, in order:
    640×480 with BASE on both buses. Check how to enumerate modes
    offered by the installed driver beyond the VBE list.
    The [32-bit source key comparison](cleanroom/ati-base.md#source-key-comparison-at-32-bpp)
-   now isolates which key bits affect later copies, including after
-   a mirror on a separate pair. Next test whether the previous plain
-   copy and the previous stretch retain independent comparisons.
-   Verify the rule on a second display driver before changing HEL.
+   now matches BASE and ATIR3 on PCI for ordinary and stretched
+   copies, mirrors and retained system surfaces. Check clipped and
+   overlapping copies separately. Keep the experimental
+   [display node notification](cleanroom/vdd.md#display-devnode-notification)
+   off for ATIR3.
    Compare the remaining [active HEL caps](cleanroom/ati-base.md#active-hel-caps)
    against operations on the reference driver.
    Check overlay colour keys and mode changes before adding chains.

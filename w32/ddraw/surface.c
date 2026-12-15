@@ -787,6 +787,7 @@ static HRESULT WINAPI s_Lock(void *This, RECT *rect, void *desc, DWORD flags, HA
     ddrv->surf.Lock(&l);
     if (FAILED(l.ddRVal))
         return l.ddRVal;
+    s->copy_mask = 0;               /* even a read-only Lock invalidates the comparison */
     if ((flags & (DDLOCK_READONLY | DDLOCK_WRITEONLY)) == DDLOCK_READONLY)
         s->locked = SURF_READ;
     else if (rect && s->is_primary && (disp.flags & W98RW_DISP_SHADOW)) {
@@ -938,6 +939,7 @@ static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
         return DDERR_INVALIDPARAMS;
     dc_release(s);
     s->lcl.dwFlags &= ~DDRAWISURF_HASDC;
+    s->copy_mask = 0;
     TOUCH(s);
     SHOWN(s, NULL);
     return DD_OK;
@@ -1018,6 +1020,7 @@ static HRESULT do_blt(struct surface *d, const RECT *dr, struct surface *s, cons
     } else
         hr = hal_blt(d, dr, s, sr, flags, fx);
     if (SUCCEEDED(hr)) {
+        d->copy_mask = 0;
         TOUCH(d);
         SHOWN(d, dr);
         if (d->ovl_on)
@@ -1514,6 +1517,7 @@ static HRESULT WINAPI s_SetSurfaceDesc(void *This, void *desc, DWORD flags)
     s->bits = d.lpSurface;
     s->gbl.fpVidMem = (FLATPTR)s->bits;
     s->desc.lpSurface = d.lpSurface;
+    s->copy_mask = 0;
     TOUCH(s);
     return DD_OK;
 }

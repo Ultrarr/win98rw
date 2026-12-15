@@ -542,10 +542,81 @@ columns skipped. Use the offscreen system surfaces above.
 Separate controls changed just the extra pair's key from 0 to 7Eh,
 then just the original key from 123456h to 7Eh. Only the latter
 changed the 16 bpp result after the second copy. A rule based on
-whether the two keys are equal cannot explain this. On win98rw all
-2,100 comparisons in the 21-key test used 00FFFFFFh. These are
-observations about the order of calls. Keep the format's RGB mask
-until a rule predicts independent sequences.
+whether the two keys are equal cannot explain this. Before the fix
+win98rw used 00FFFFFFh for all 2,100 comparisons in the 21-key test.
+
+#### Reproducing the comparison
+
+The following model predicts the observed pixels for one source key
+on two offscreen XRGB8888 system surfaces. It describes public API
+results only. Run on Rage Pro PCI in 86Box with BASE and repeat on
+the inbox ATIR3 driver. Match the test executable and the five
+display driver files on each pair of guests.
+
+1. Start with the desktop depth selected and no image. Creating
+   an offscreen RGB system surface replaces the last image depth.
+   Releasing it does not undo this. A mirror between two such
+   surfaces sets both depths to the source depth, even with no key.
+   These two values are shared across pairs.
+2. Use 00FFFFFFh unless the last image was 32 bpp and the selected
+   depth exceeds 8 bpp. In that case use the table below. A stretch
+   or mirror uses this result immediately.
+3. For a plain copy, mask the requested key first. If this source
+   already remembers that value, reuse its previous comparison mask.
+   Otherwise remember the new value and mask. Blt, BltFast and an
+   override key share this comparison. Stretches and mirrors leave
+   it alone. Locking the source, even read-only, or filling it
+   invalidates it. Clearing the destination does not.
+
+| Reported desktop | Mask when both conditions hold |
+| --- | --- |
+| 8 bpp indexed | 00070006h |
+| 16 bpp BASE, RGB565 | 0000FFFFh |
+| 16 bpp ATIR3, RGB555 | 00007FFFh |
+| 32 bpp XRGB8888 | 00FFFFFFh |
+
+The high colour values are the union of the desktop RGB masks.
+The indexed value also has a simple numerical interpretation.
+[BITMAPINFO](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfo)
+can hold 16-bit palette indices. With indices 0 through 5, grouping
+the first six into three little-endian DWORDs as for
+[BI_BITFIELDS](https://learn.microsoft.com/en-us/windows/win32/api/wingdi/ns-wingdi-bitmapinfoheader)
+gives `00010000h | 00030002h | 00050004h = 00070006h`. This
+coincidence does not establish how SE produces the value.
+
+For a small control at 8 bpp with key zero, do a plain Blt, a mirror,
+another plain Blt and a double-width stretch. Expect 00FFFFFFh,
+00070006h, 00FFFFFFh and 00070006h. Lock the source read-only,
+unlock and repeat the plain Blt. Expect 00070006h. Create and
+release one 8 bpp surface. The stretch now uses 00FFFFFFh while the
+plain copy still uses 00070006h. The [hosted HAL test](../TESTING.md)
+also checks the individual pixel values and the exact key.
+
+Keep both surfaces alive through ChangeDisplaySettings. In a normal
+session a depth change selects the new desktop and clears the last
+image depth. It preserves the source's remembered comparison. In
+DDCREATE_EMULATIONONLY the selection and GetDisplayMode stay at
+the original depth even though GetDeviceCaps on the screen DC
+reports the new depth. Reopening DirectDraw picks up the new mode.
+The 16 → 8 → 16 → 32 → 16 test on BASE matched SE for all 40
+steps with and without creating an extra 8, 16 or 32 bpp surface
+after each change. The 8 → 16 → 32 → 16 → 8 → 32 → 8 test on
+ATIR3 matched for all 224 copies across both sessions and keys.
+Use the regular ATIR3.VXD startup. Forcing W98RW_VDD_PNP again
+reproduced the [known stop at vector 2Eh](vdd.md#display-devnode-notification)
+before the program started.
+
+Two further PCI controls compared the complete sequence of masks.
+On BASE run 16 sequences of 24 calls for both keys, switching the
+desktop from 8 to 16 to 32 and back to 8 bpp. Mix widths 20, 40,
+61 and 80, height 7, both mirror directions, BltFast and override
+keys. All 3,072 copies matched. For the second control, create
+another pair at 8, 16 or 32 bpp before the original pair or after
+its second copy. Try creation alone, setting the key, a fill and
+the three copy operations (plain, double width and mirrored) with
+and without a key. On 8 and 16 bpp desktops the four nine-call
+sequences with both keys matched SE in all 3,888 comparisons per
+driver.
 
 ### Stored keys after an error
 
