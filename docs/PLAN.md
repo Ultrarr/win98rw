@@ -428,7 +428,7 @@ Done:
   `DeleteItem`, `ReplaceItem`, `DeleteGroup` and `ShowGroup` work on the
   folders and links of the Start menu's Programs, the `Groups` request
   lists them (GUITEST 176-179, `SHELL /T` 40-44). For 16-bit programs
-  (#PRNUM): the `WM_DDE_*` messages between 16-bit and 32-bit windows
+  (#404): the `WM_DDE_*` messages between 16-bit and 32-bit windows
   (the two-word lParam, each memory block copied to the other kind of
   handle) and Win16's `DDEML.DLL` on USER32's, so a 16-bit setup
   program's commands to Program Manager make its Start menu group
