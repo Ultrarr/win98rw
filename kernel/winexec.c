@@ -24,11 +24,22 @@
  *  - a call that reaches DOS's handler with an IRET frame (a DPMI
  *    client's INT 21h, translated or not, INT 31h AX=0300h): the frame is
  *    taken off and the VM goes on at a stub that makes the INT 21h again
- *    and then returns where the frame pointed (winx_int21_entry). */
+ *    and then returns where the frame pointed (winx_int21_entry).
+ *
+ * Without the desktop (VM 1 with no protected-mode client: the DOS prompt
+ * before the shell starts or after it ended, MS-DOS mode) there is no
+ * window to ask. There the EXEC becomes one of W32RUN.COM (next to
+ * W98RW.SYS), with the program and its arguments as W32RUN's command
+ * tail; a 16-bit Windows program goes to W16RUN.EXE the same way. DOS
+ * runs W32RUN as any child: the call returns when the program has ended,
+ * and AH=4Dh gives its exit code (winx_vm1). */
 #include "kernel.h"
 #include "kfs.h"
+#include "vmmint.h"
 
 static u16 wx_seg, wx_off;          /* INT 21h, then winx_back */
+static u16 w1_seg, w1_off;          /* INT 21h, then vm1_back */
+static void vm1_back(struct regs *r);
 
 static void winx_back(struct regs *r)
 {
@@ -41,6 +52,8 @@ void winx_init(void)
 {
     if (!v86_int_stub(0x21, winx_back, &wx_seg, &wx_off))
         kprintf("winexec: no V86 stub left: DOS programs of DPMI clients run Windows programs' DOS stubs\n");
+    if (!v86_int_stub(0x21, vm1_back, &w1_seg, &w1_off))
+        kprintf("winexec: no V86 stub left: Windows programs need W32RUN without the desktop\n");
 }
 
 void winx_reset(struct vm *v)
@@ -72,7 +85,11 @@ static int get_str(uptr a, char *buf, u32 size)
  * given (0, the first Windows programs). An NE file for OS/2 (1) runs
  * its DOS part, as on Windows 98: Borland's 16-bit DPMI programs are such
  * files, with a stub that loads RTM.EXE. */
-static int is_windows(const char *full)
+static int is_windows_kind(const char *full);
+static int is_windows(const char *full) { return is_windows_kind(full) != 0; }
+
+/* 1 a PE image, 2 an NE image for Windows, 0 neither */
+static int is_windows_kind(const char *full)
 {
     u8 h[64], n[0x38];
     if (lfn_kread(full, 0, h, sizeof h) != (int)sizeof h || h[0] != 'M' || h[1] != 'Z')
@@ -82,7 +99,7 @@ static int is_windows(const char *full)
         return 0;
     if (n[0] == 'P' && n[1] == 'E' && !n[2] && !n[3])
         return 1;
-    return n[0] == 'N' && n[1] == 'E' && (n[0x36] == 0 || n[0x36] == 2 || n[0x36] == 4);
+    return n[0] == 'N' && n[1] == 'E' && (n[0x36] == 0 || n[0x36] == 2 || n[0x36] == 4) ? 2 : 0;
 }
 
 /* text: program, arguments, folder (the VM's current one) */
@@ -153,6 +170,180 @@ static void answer(struct vm *v, struct regs *r)
     winx_reset(v);
 }
 
+/* ------------------------------------------- VM 1 without the desktop */
+
+/* The frame on the caller's V86 stack while DOS runs W32RUN for it (our
+ * choice, as lfn.c's calls through DOS): the caller's registers, then
+ * W32RUN's parameter block, command tail and path. */
+#define W1_MAGIC 0x3157
+#define W1_IP 2
+#define W1_CS 4
+#define W1_FL 6
+#define W1_DS 8
+#define W1_DX 10
+#define W1_ES 12
+#define W1_BX 14
+#define W1_SP 16
+#define W1_BLK 18                   /* 14 bytes: environment, tail, two FCBs */
+#define W1_TAIL 32                  /* a length, up to 126 characters, CR */
+#define W1_PATH 160
+#define W1_ROOM 64                  /* our choice: stack the INT 21h still needs below it */
+
+static int has_blank(const char *s)
+{
+    for (; *s; s++)
+        if (*s == ' ' || *s == '\t')
+            return 1;
+    return 0;
+}
+
+static u32 cat(char *d, u32 n, u32 size, const char *s)
+{
+    while (*s && n < size)
+        d[n++] = *s++;
+    return *s ? size + 1 : n;
+}
+
+/* VM 1 has no client: the desktop is not running */
+static int vm1_applies(const struct vm *v)
+{
+    return v && v->id == 1 && w1_seg && !dpmi_vm_client((struct vm *)v);
+}
+
+/* INT 21h AX=4B00h of a Windows program in VM 1 without the desktop:
+ * the call becomes EXEC of W32RUN.COM (1), or DOS runs the file (0) */
+static int winx_vm1(struct regs *r)
+{
+    struct vm *v = vm_cur;
+    char p[128], full[264], run[160], w16[160], tail[130];
+    if (!vm1_applies(v) || !get_str(((uptr)(u16)r->v86_ds << 4) + (u16)r->edx, p, sizeof p) ||
+        lfn_full(p, full, sizeof full))
+        return 0;
+    int kind = is_windows_kind(full);
+    if (!kind)
+        return 0;
+    const char *dir = vmm_windir();
+    u32 rn = cat(run, 0, sizeof run - 1, dir);
+    rn = cat(run, rn, sizeof run - 1, "W32RUN.COM");
+    if (rn >= sizeof run || has_blank(run))
+        return 0;
+    run[rn] = 0;
+    u8 probe[2];
+    if (lfn_kread(run, 0, probe, 2) != 2) {
+        kprintf("winexec: no %s: %s runs as DOS sees it\n", run, full);
+        return 0;
+    }
+    const char *prog = !has_blank(full) ? full : !has_blank(p) ? p : NULL;
+    if (!prog)
+        return 0;
+    /* W32RUN's tail: " program arguments", or for a 16-bit Windows
+     * program " W16RUN.EXE "program" arguments" (as CreateProcess runs it) */
+    u32 n = 0;
+    tail[0] = 0;
+    n = cat(tail, n, 126, " ");
+    if (kind == 2) {
+        u32 wn = cat(w16, 0, sizeof w16 - 1, dir);
+        wn = cat(w16, wn, sizeof w16 - 1, "W16RUN.EXE");
+        if (wn >= sizeof w16 || has_blank(w16))
+            return 0;
+        w16[wn] = 0;
+        if (lfn_kread(w16, 0, probe, 2) != 2) {
+            kprintf("winexec: no %s: %s runs as DOS sees it\n", w16, full);
+            return 0;
+        }
+        n = cat(tail, n, 126, w16);
+        n = cat(tail, n, 126, " \"");
+        n = cat(tail, n, 126, prog);
+        n = cat(tail, n, 126, "\"");
+    } else
+        n = cat(tail, n, 126, prog);
+    /* the caller's arguments, the leading blanks dropped */
+    uptr blk = ((uptr)(u16)r->v86_es << 4) + (u16)r->ebx;
+    LAUNDER(blk);
+    uptr t = ((uptr)peek16(blk + 4) << 4) + peek16(blk + 2);
+    LAUNDER(t);
+    u32 tl = peek8(t), i = 1;
+    if (tl > 126)
+        tl = 126;
+    while (i <= tl && (peek8(t + i) == ' ' || peek8(t + i) == '\t'))
+        i++;
+    if (i <= tl && peek8(t + i) != '\r' && peek8(t + i))
+        n = cat(tail, n, 126, " ");
+    for (; i <= tl && n <= 126; i++) {
+        u8 c = peek8(t + i);
+        if (c == '\r' || !c)
+            break;
+        if (n == 126) {
+            n = 127;
+            break;
+        }
+        tail[n++] = (char)c;
+    }
+    if (n > 126) {
+        kprintf("winexec: %s: the command line is too long for W32RUN\n", full);
+        return 0;
+    }
+    u32 size = (W1_PATH + rn + 2) & ~1u;
+    u16 sp = (u16)r->esp;
+    if (sp < size + W1_ROOM)
+        return 0;
+    u16 nsp = (u16)(sp - size);
+    uptr b = ((uptr)(u16)r->ss << 4) + nsp;
+    LAUNDER(b);
+    poke16(b, W1_MAGIC);
+    poke16(b + W1_IP, (u16)(r->eip + 2));
+    poke16(b + W1_CS, (u16)r->cs);
+    poke16(b + W1_FL, (u16)r->eflags);
+    poke16(b + W1_DS, (u16)r->v86_ds);
+    poke16(b + W1_DX, (u16)r->edx);
+    poke16(b + W1_ES, (u16)r->v86_es);
+    poke16(b + W1_BX, (u16)r->ebx);
+    poke16(b + W1_SP, sp);
+    poke16(b + W1_BLK, peek16(blk));                   /* the caller's environment */
+    poke16(b + W1_BLK + 2, (u16)(nsp + W1_TAIL));
+    poke16(b + W1_BLK + 4, (u16)r->ss);
+    for (u32 k = 6; k < 14; k += 2)                     /* its FCBs */
+        poke16(b + W1_BLK + k, peek16(blk + k));
+    poke8(b + W1_TAIL, (u8)n);
+    for (u32 k = 0; k < n; k++)
+        poke8(b + W1_TAIL + 1 + k, (u8)tail[k]);
+    poke8(b + W1_TAIL + 1 + n, '\r');
+    for (u32 k = 0; k <= rn; k++)
+        poke8(b + W1_PATH + k, (u8)run[k]);
+    kprintf("winexec: VM 1 has no desktop: %s runs through W32RUN\n", full);
+    r->esp = (r->esp & 0xFFFF0000u) | nsp;
+    r->v86_ds = r->ss;
+    SET16(r->edx, nsp + W1_PATH);
+    r->v86_es = r->ss;
+    SET16(r->ebx, nsp + W1_BLK);
+    r->cs = w1_seg;
+    r->eip = w1_off;
+    return 1;
+}
+
+/* DOS's EXEC of W32RUN returned to the stub: the caller's registers back,
+ * EXEC's CF and AX kept */
+static void vm1_back(struct regs *r)
+{
+    u16 sp = (u16)r->esp;
+    uptr b = ((uptr)(u16)r->ss << 4) + sp;
+    LAUNDER(b);
+    if (peek16(b) != W1_MAGIC)
+        panic("winexec: the frame of W32RUN's EXEC is gone");
+    u32 cf = r->eflags & EFL_CF;
+    if (cf)
+        kprintf("winexec: DOS did not run W32RUN, error %u\n", (u16)r->eax);
+    r->eip = peek16(b + W1_IP);
+    r->cs = peek16(b + W1_CS);
+    u16 f = (u16)((peek16(b + W1_FL) & ~EFL_CF) | cf);
+    r->eflags = (r->eflags & 0xFFFF0000u) | (f & 0x0FD5u) | EFL_IOPL3 | 2;
+    r->v86_ds = peek16(b + W1_DS);
+    SET16(r->edx, peek16(b + W1_DX));
+    r->v86_es = peek16(b + W1_ES);
+    SET16(r->ebx, peek16(b + W1_BX));
+    r->esp = (r->esp & 0xFFFF0000u) | peek16(b + W1_SP);
+}
+
 /* V86 INT 21h instruction (r at it): 1 if taken */
 int winx_int21(struct regs *r)
 {
@@ -167,6 +358,8 @@ int winx_int21(struct regs *r)
             vm_yield(r);            /* not picked again until the answer */
         return 1;
     }
+    if (winx_vm1(r))
+        return 1;
     if (!exec_request(r))
         return 0;
     vm_yield(r);

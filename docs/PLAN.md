@@ -210,6 +210,8 @@ Done:
   [cleanroom/winexec.md](cleanroom/winexec.md)): a DOS program's EXEC of
   a PE or NE file starts it on the desktop, and `START [/W]` starts a
   program or document by name.
+  Without the desktop (the DOS prompt, MS-DOS mode) the same EXEC runs
+  it through `W32RUN` and waits, so its name is enough there too.
 - The DOS program that gets the machine with the desktop unloaded has
   real-mode callbacks and its interrupt handlers called from real mode,
   as a DOS VM's program has (#235).
@@ -414,8 +416,6 @@ Done:
 
 Left:
 
-- [ ] Starting a PE from the DOS prompt without the desktop (there it
-  needs `W32RUN`; in a DOS window its name is enough, #228)
 - [x] Waitable timers: `CreateWaitableTimer`, `OpenWaitableTimer`,
   `SetWaitableTimer` with periods and completion routines (run in the
   setting thread's alertable waits, also `MsgWaitForMultipleObjectsEx`
