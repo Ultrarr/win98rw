@@ -189,25 +189,32 @@ the designs are in [cleanroom/dsfx.md](../cleanroom/dsfx.md). The
 effects work in integer arithmetic for the weak CPUs.
 
 Their cost (DSTEST 73, `W98RW_FxBench` in DSDMO.DLL: one effect on 22 kHz
-16-bit stereo sound), as a share of the CPU, measured on the 486 profile
-under `-icount` (as the mixer table above). The effects have no MMX code,
-so the Pentium MMX and Pentium III profiles run the same instructions 4
-and 16 times faster:
+16-bit stereo sound), as a share of the CPU, measured under `-icount`
+(as the mixer table above; with `-rtc clock=vm`, see below) on the 486
+and Pentium MMX profiles. The effects have no MMX code, so the Pentium
+III profile runs the same instructions 4 times faster than the Pentium
+MMX:
 
 | Effect | 486 (31 MIPS) | Pentium MMX (125 MIPS) | Pentium III (500 MIPS) |
 |---|---|---|---|
 | gargle | 5.3 % | 1.3 % | 0.3 % |
-| chorus | 15.2 % | 3.8 % | 0.9 % |
-| flanger | 15.1 % | 3.8 % | 0.9 % |
-| echo | 8.7 % | 2.2 % | 0.5 % |
-| distortion | 15.4 % | 3.9 % | 1.0 % |
+| chorus | 15.2 % | 3.7 % | 0.9 % |
+| flanger | 15.1 % | 3.7 % | 0.9 % |
+| echo | 8.7 % | 2.1 % | 0.5 % |
+| distortion | 15.4 % | 3.8 % | 1.0 % |
 | compressor | 13.3 % | 3.3 % | 0.8 % |
 | parametric EQ | 10.1 % | 2.5 % | 0.6 % |
 | I3DL2 reverb (quality 2: 8 lines) | 57.3 % | 14.3 % | 3.6 % |
-| Waves reverb | 31.9 % | 8.0 % | 2.0 % |
+| Waves reverb | 31.9 % | 7.9 % | 2.0 % |
 
 The I3DL2 reverb at quality 0 or 1 uses 4 delay lines instead of 8,
 for less. The cost grows with the rate: at 44 kHz it is twice as much.
+
+Measure with the PC speaker as the card (`sound.img` without a sound
+chip) under `-icount` only with `-rtc clock=vm`: the speaker's clock
+follows the RTC (kernel/pcspk.c), and QEMU's RTC runs in host time by
+default, so when the guest's virtual time runs slower than the host the
+clock jumps ahead and DSTEST's timings fail.
 
 ## Capture
 
