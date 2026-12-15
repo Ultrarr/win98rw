@@ -609,8 +609,10 @@ Next display work on emulators, in order:
    [restores the desktop ramp](cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary)
    on release where SE retains the game curve. The BASE probes on
    win98rw now agree on PCI and AGP. The [HEL palette flags](cleanroom/ati-base.md#hel-palette-formats)
-   cover the same formats as SE. Next check source and destination
-   colour keys with actual blits and compare the HEL results. Keep
+   cover the same formats as SE. The [colour key comparison](cleanroom/ati-base.md#colour-keys-on-offscreen-copies)
+   found a lost transparency value on video memory copies. Passing the
+   resolved source key fixes Blt and BltFast on PCI. Compare destination
+   keys and combined keys in games before narrowing HEL support. Keep
    the device certification flag and the AGP test on SE separate.
    Keep the [LDT check](cleanroom/vdd.md#display-access-to-the-ldt)
    as a separate control.

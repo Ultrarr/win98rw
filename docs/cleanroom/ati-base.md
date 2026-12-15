@@ -464,6 +464,52 @@ by SHA-256, all 40 log lines matched per depth after desktop setup.
 Check the remaining HEL differences against the corresponding
 operations before changing those fields.
 
+### Colour keys on offscreen copies
+
+On 86Box Rage Pro PCI with BASE, use the same setup as the palette
+test. Create two 8×2 OFFSCREENPLAIN surfaces in system memory. Repeat
+with both in video memory. Use the desktop format and DDBLT_WAIT or
+DDBLTFAST_WAIT. Fill both rows of the source with 1 through 8. Before
+each copy set each destination row to 99, 100, 101, 102, 103, 99,
+100, 101. Lock after each operation. Set bit i of a byte if the first
+row at x = i now holds the source pixel. FFh means all eight pixels
+copied. FBh means the pixel with value 3 was transparent.
+
+Set the source key to 3 and the destination key to 100, then request
+neither, either or both on a full-surface copy. Clear the keys and
+repeat with DDCKEY_COLORSPACE and ranges 3 to 5 and 100 to 102.
+Read back the keys after setting them. Check the HRESULT as well as
+the pixels. These single-key results in video memory were the same
+at 8 and 16 bpp and in normal and exclusive mode.
+
+| Requested operation | Windows 98 SE | win98rw #359 | With resolved keys |
+| --- | --- | --- | --- |
+| No key, Blt or BltFast | FFh | FFh | FFh |
+| Source, Blt or BltFast | FBh | FFh | FBh |
+| Destination, Blt | 00h | FFh | 42h |
+| Destination, BltFast | 42h | FFh | 42h |
+| Both, Blt | FBh | FFh | 42h |
+| Both, BltFast | E_NOTIMPL, 00h | FFh | 42h |
+
+All entries without an error code returned DD_OK. The older DDRAW
+passed the surface flag to the hosted Blt callback. The callback
+completed the copy with no transparent pixels. Supplying the key
+in DDBLTFX with DDBLT_KEYSRCOVERRIDE or DDBLT_KEYDESTOVERRIDE
+lets the tested driver compare the requested value. A key supplied
+by the caller for one operation takes precedence over the surface
+key. Preserve the surface's own value for subsequent operations.
+
+SE rejected destination keys in system memory and ranges in both
+memory types with DDERR_NOCOLORKEYHW. The following GetColorKey
+returned DDERR_NOCOLORKEY. Both systems accepted a single source
+key and returned FBh on system memory. The driver dwCKeyCaps was
+0003A3D1h on both, the HEL returned 00000200h on SE and 00000603h
+on win98rw. The win98rw HEL supports ranges and both keys together.
+The video memory comparison matched 14 of 32 operations per depth
+after the change, up from 8. The unchanged system memory comparison
+matched 12 of 32. These counts include deliberately unsupported
+requests on SE. They apply only to this probe.
+
 ### Escape controls
 
 Use ExtEscape on a DISPLAY DC, code 7306h. The input is six DWORDs

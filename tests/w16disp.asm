@@ -6,7 +6,7 @@
 ; 512 KiB of "video memory" after it as the HAL's heap; the drawing
 ; functions jump straight to DIBENG, Enable and Control are its own.
 ; The 32-bit half of the HAL is W16THAL.DLL.
-; W16RECT.DRV describes the heap as 800 complete rows. With the HAL
+; W16RECT.DRV advertises source keys and 800 complete rows. With the HAL
 ; released, the same allocation also fits a 16-bit desktop for DISPCHK.
 ; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen.
 ; SPDX-License-Identifier: GPL-2.0-or-later
@@ -622,8 +622,12 @@ halinfo:
         dd      20h, 60h, 0, 8, 0, 0, 0, 0      ; ddpfDisplay: RGB, palettized 8
         dd      8, 8, 8, 8, 8           ; alignments
         dd      1, heap
-        dd      316, 04000040h, 0       ; ddCaps (DDCORECAPS): DDCAPS_BLT, DDCAPS_BLTCOLORFILL
-        times 12 dd 0
+%ifdef RECT_HEAP
+        dd      316, 04400040h, 0, 200h ; also DDCAPS_COLORKEY, DDCKEYCAPS_SRCBLT
+%else
+        dd      316, 04000040h, 0, 0    ; DDCAPS_BLT, DDCAPS_BLTCOLORFILL
+%endif
+        times 11 dd 0
         dd      VRAM - SCREEN, VRAM - SCREEN    ; dwVidMemTotal, dwVidMemFree
         times 62 dd 0
         dd      60

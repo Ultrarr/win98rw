@@ -161,8 +161,14 @@ static int hal_can(LPDDHAL_BLTDATA d)
         return 0;
     if ((f & DDBLT_ROP) && d->bltFX.dwROP != SRCCOPY)
         return 0;
-    if ((f & (DDBLT_KEYSRC | DDBLT_KEYDEST | DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE)) && !(c & DDCAPS_COLORKEY))
-        return 0;
+    DWORD src = f & (DDBLT_KEYSRC | DDBLT_KEYSRCOVERRIDE);
+    DWORD dst = f & (DDBLT_KEYDEST | DDBLT_KEYDESTOVERRIDE);
+    if (src || dst) {
+        if (!(c & DDCAPS_COLORKEY) || (src && dst))
+            return 0;
+        if (!(native.caps.dwCKeyCaps & (src ? DDCKEYCAPS_SRCBLT : DDCKEYCAPS_DESTBLT)))
+            return 0;
+    }
     if ((d->rDest.right - d->rDest.left != d->rSrc.right - d->rSrc.left ||
          d->rDest.bottom - d->rDest.top != d->rSrc.bottom - d->rSrc.top) && !(c & DDCAPS_BLTSTRETCH))
         return 0;
@@ -179,6 +185,18 @@ static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
         if (d->lpDDSrcSurface && !(d->dwFlags & DDBLT_COLORFILL) && !(d->dwFlags & DDBLT_ROP)) {
             d->dwFlags |= DDBLT_ROP;
             d->bltFX.dwROP = SRCCOPY;
+        }
+        /* Pass the resolved key in the callback packet. The application
+         * can also supply an explicit override for just this blit. */
+        if (d->dwFlags & DDBLT_KEYSRC) {
+            if (!(d->dwFlags & DDBLT_KEYSRCOVERRIDE))
+                d->bltFX.ddckSrcColorkey = d->lpDDSrcSurface->ddckCKSrcBlt;
+            d->dwFlags = (d->dwFlags & ~DDBLT_KEYSRC) | DDBLT_KEYSRCOVERRIDE;
+        }
+        if (d->dwFlags & DDBLT_KEYDEST) {
+            if (!(d->dwFlags & DDBLT_KEYDESTOVERRIDE))
+                d->bltFX.ddckDestColorkey = d->lpDDDestSurface->ddckCKDestBlt;
+            d->dwFlags = (d->dwFlags & ~DDBLT_KEYDEST) | DDBLT_KEYDESTOVERRIDE;
         }
         d->Blt = f;
         if (f(d) == DDHAL_DRIVER_HANDLED) {

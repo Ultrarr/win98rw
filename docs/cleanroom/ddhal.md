@@ -246,7 +246,12 @@ the system folder) and its entry point with dwContext,
   `DDCAPS_BLTCOLORFILL` for fills, `DDCAPS_COLORKEY` for colour keys,
   `DDCAPS_BLTSTRETCH` for different sizes; DDFX, depth, alpha and
   rotation never); a copy without a raster operation is passed as
-  `DDBLT_ROP` with `SRCCOPY`. Lock: HANDLED with `lpSurfData` is the
+  `DDBLT_ROP` with `SRCCOPY`. A keyed copy also requires
+  `DDCKEYCAPS_SRCBLT` or `DDCKEYCAPS_DESTBLT` for the selected side.
+  Pass the [resolved key](ati-base.md#colour-keys-on-offscreen-copies)
+  in bltFX with the corresponding override bit. Keep the application's
+  override when supplied. Two keys and ranges go to the HEL.
+  Lock: HANDLED with `lpSurfData` is the
   driver's pointer, NOTHANDLED (the driver only waited for its blitter)
   lets DDRAW compute it, an error other than `DDERR_UNSUPPORTED` is the
   program's. With DDLOCK_WAIT, DDRAW retries DDERR_WASSTILLDRAWING for
@@ -291,7 +296,11 @@ the system folder) and its entry point with dwContext,
   allocation followed by an error, an undersized block, a pointer
   into another live surface and a declined CreateSurface. HALTEST
   checks the pitch, pixel contents, callback counts and free bytes.
-  W16RECT.DRV also exports ReEnable, so HALTEST can exercise a
+  W16RECT.DRV advertises one source key. Its 32-bit Blt accepts the
+  resolved override. HALTEST checks the callback count and the pixels
+  for Blt, BltFast and a one-off override on the same source. W16DISP
+  leaves these operations to the HEL. W16RECT.DRV also exports
+  ReEnable, so HALTEST can exercise a
   round trip through a 16-bit VBE mode and back to the 8-bit driver.
   During DDCREATEDRIVEROBJECT it creates a DC and calls Win16 GDI.38
   (Escape) with a zero count and two pointers. The nested Control

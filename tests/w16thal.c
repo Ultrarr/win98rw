@@ -109,19 +109,21 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
         }
         n_fill++;
     } else if (sl && (d->dwFlags & DDBLT_ROP) && d->bltFX.dwROP == SRCCOPY &&
-               !(d->dwFlags & (DDBLT_KEYSRCOVERRIDE | DDBLT_KEYDESTOVERRIDE | DDBLT_KEYSRC | DDBLT_KEYDEST)) &&
+               !(d->dwFlags & (DDBLT_KEYDESTOVERRIDE | DDBLT_KEYSRC | DDBLT_KEYDEST)) &&
                d->rSrc.right - d->rSrc.left == w && d->rSrc.bottom - d->rSrc.top == h) {
         int up = sl == dl && d->rSrc.top < r.top;   /* overlapping: bottom up */
+        int keyed = (d->dwFlags & DDBLT_KEYSRCOVERRIDE) != 0;
+        BYTE key = (BYTE)d->bltFX.ddckSrcColorkey.dwColorSpaceLowValue;
         for (LONG i = 0; i < h; i++) {
             LONG y = up ? h - 1 - i : i;
             BYTE *p = at(dl, r.left, r.top + y);
             const BYTE *q = at(sl, d->rSrc.left, d->rSrc.top + y);
-            if (p < q)
-                for (LONG x = 0; x < w; x++)
+            int reverse = p > q;
+            for (LONG j = 0; j < w; j++) {
+                LONG x = reverse ? w - j - 1 : j;
+                if (!keyed || q[x] != key)
                     p[x] = q[x];
-            else
-                for (LONG x = w; x-- > 0;)
-                    p[x] = q[x];
+            }
         }
         n_copy++;
     } else

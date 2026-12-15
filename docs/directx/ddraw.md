@@ -261,7 +261,10 @@ Other stretches use nearest-neighbour sampling in 16.16 fixed point.
 Mirroring, source and destination colour keys and both together work
 at every depth. `DDCKEY_COLORSPACE` and blit overrides use inclusive
 ranges of packed pixel values or palette indices. A range goes to the
-HEL even on chips that accelerate single-key copies. Simple clipped
+HEL even on chips that accelerate single-key copies. For a hosted
+HAL, DDRAW checks which side supports the key and passes the value
+in the [driver's Blt packet](../cleanroom/ati-base.md#colour-keys-on-offscreen-copies).
+Simple clipped
 copies and fills go to the driver one rectangle at a time. For clipped stretches, mirrors and overlapping
 self-copies, the HEL walks the region with the original source and
 destination rectangles. Every piece uses the same sampling grid and
