@@ -219,6 +219,8 @@ int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *
 int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
 int kfs_vol_ours(u32 vi);
 u64 kfs_free_bytes(u32 drive);
+u32 kfs_clock_now(void);                   /* the file system's time: seconds since 1980 */
+u32 kfs_clock_reset(void);                 /* the clock from the RTC again (after sleeping): seconds since 1980 */
 void kfs_flush(void);                       /* the cache onto the disks */
 struct vol *kfs_vol(u32 drive);                   /* NULL if DOS has it */
 /* Swap and the log use raw ATA sectors. Check before even making a name. */

@@ -49,6 +49,10 @@ struct bootinfo {
     u32 serial[26];                     /* volume serial numbers of A:..Z: (INT 21h 6900h), 0 unknown */
     u32 font8, font8hi, font14, font16; /* the video BIOS's fonts (INT 10h AX=1130h), seg:off, 0 unknown */
     u16 emm_seg;                        /* 64 resident bytes for EMS's device header (ems.c) */
+    u16 apm_ver;                        /* APM BIOS version (BCD), 0: no 32-bit interface (apm.c) */
+    u16 apm_flags;                      /* INT 15h AX=5300h CX */
+    u16 apm_cs32, apm_cs16, apm_ds;     /* AX=5303h: real-mode segments of the 32-bit interface */
+    u32 apm_entry;                      /* and the offset of its entry point */
 } PACKED;
 extern struct bootinfo boot;
 #endif

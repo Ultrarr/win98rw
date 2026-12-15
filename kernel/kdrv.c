@@ -483,6 +483,7 @@ void kdrv_resume(void)
 void kdrv_client_gone(void)
 {
     pcspk_client_gone();
+    apm_armed = 0;                  /* its power thread went with it (apm.c) */
     for (u32 i = 3; i < 16; i++)
         if (kirqs[i].on)
             give_back(i);

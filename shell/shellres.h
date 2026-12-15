@@ -19,7 +19,8 @@
 #define IDS_RUN_ITEM        13
 #define IDS_SHUT_DOWN_ITEM  14
 #define IDS_NO_MEMORY       15  /* "...%s...": a program that found no memory to start */
-#define IDS_SHELL_LAST      15
+#define IDS_STANDBY_ITEM    16  /* the Start menu's Stand By (with APM) */
+#define IDS_SHELL_LAST      16
 
 /* icons (icons/, icons/README.md): SHELL.EXE's own, the Start button's,
  * the desktop items' and the language indicator's */
