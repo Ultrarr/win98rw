@@ -38,6 +38,13 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
     d->ddRVal = DD_OK;
     if (!d->lpDDSurfaceDesc)             /* W16TEST's empty request */
         return HANDLED;
+    /* The descriptor and the driver-local surface must agree for
+     * both inherited RGB and explicit FourCC formats. */
+    if (!!(d->lpDDSurfaceDesc->dwFlags & DDSD_PIXELFORMAT) !=
+        !!(d->lplpSList[0]->dwFlags & DDRAWISURF_HASPIXELFORMAT)) {
+        d->ddRVal = DDERR_INVALIDPIXELFORMAT;
+        return HANDLED;
+    }
     DWORD w = d->lpDDSurfaceDesc->dwWidth;
     int yuv = (d->lpDDSurfaceDesc->ddpfPixelFormat.dwFlags & DDPF_FOURCC) != 0;
     if (w < (yuv ? 64u : 65u) || w > 70 || d->lpDDSurfaceDesc->dwHeight != 32)
@@ -90,6 +97,14 @@ static BYTE *at(LPDDRAWI_DDRAWSURFACE_LCL l, LONG x, LONG y)
     return (BYTE *)l->lpGbl->fpVidMem + y * l->lpGbl->lPitch + x;
 }
 
+/* HALTEST inspects the callback packet independently of pixel readback. */
+static DWORD last_alpha[5];
+__declspec(dllexport) void WINAPI W16THAL_Alpha(DWORD *out)
+{
+    for (int i = 0; i < 5; i++)
+        out[i] = last_alpha[i];
+}
+
 /* Colour fills and same-size copies. Like BASE, take explicit keys
  * in the callback packet and prefer the source if both are supplied. */
 static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
@@ -113,6 +128,15 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
     } else if (sl && (d->dwFlags & DDBLT_ROP) && d->bltFX.dwROP == SRCCOPY &&
                !(d->dwFlags & (DDBLT_KEYSRC | DDBLT_KEYDEST)) &&
                d->rSrc.right - d->rSrc.left == w && d->rSrc.bottom - d->rSrc.top == h) {
+        if ((sl->dwFlags | dl->dwFlags) & DDRAWISURF_HASPIXELFORMAT) {
+            d->ddRVal = DDERR_INVALIDPIXELFORMAT;  /* expect desktop pixels */
+            return HANDLED;
+        }
+        last_alpha[0] = d->dwFlags;
+        last_alpha[1] = d->bltFX.dwAlphaSrcConstBitDepth;
+        last_alpha[2] = d->bltFX.dwAlphaSrcConst;
+        last_alpha[3] = d->bltFX.dwAlphaDestConstBitDepth;
+        last_alpha[4] = d->bltFX.dwAlphaDestConst;
         int up = sl == dl && d->rSrc.top < r.top;   /* overlapping: bottom up */
         int keyed = (d->dwFlags & DDBLT_KEYSRCOVERRIDE) != 0;
         BYTE key = (BYTE)d->bltFX.ddckSrcColorkey.dwColorSpaceLowValue;

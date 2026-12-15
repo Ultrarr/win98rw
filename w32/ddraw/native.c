@@ -90,7 +90,7 @@ HRESULT native_place(struct surface *s)
         return S_FALSE;
 
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
-    BOOL different = memcmp(pf, &dd_gbl.vmiData.ddpfDisplay, sizeof *pf) != 0;
+    BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
     DDSURFACEDESC desc = { 0 };
     desc.dwSize = sizeof desc;
     desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
@@ -154,13 +154,14 @@ void native_leave_mode(void)
     active = 0;
 }
 
-/* what the driver's caps say it does (the HEL does the rest): fills,
- * copies, stretching and colour keys; mirroring and the other effects
- * always go to the HEL (our choice) */
+/* Fills, copies, stretching and colour keys use the driver's caps.
+ * Let the driver see alpha flags on those copies. Both ATI drivers
+ * handle forms of alpha that their effect masks omit. */
 static int hal_can(LPDDHAL_BLTDATA d)
 {
     DWORD f = d->dwFlags, c = hal_caps;
-    if (f & (DDBLT_DDFX | DDBLT_DEPTHFILL | DDBLT_ZBUFFER | DDBLT_ALPHADEST | DDBLT_ALPHASRC | DDBLT_ROTATIONANGLE))
+    if ((f & (DDBLT_DEPTHFILL | DDBLT_ZBUFFER | DDBLT_ROTATIONANGLE)) ||
+        ((f & DDBLT_DDFX) && d->bltFX.dwDDFX))
         return 0;
     if (f & DDBLT_COLORFILL)
         return (c & DDCAPS_BLTCOLORFILL) != 0;
@@ -210,6 +211,16 @@ static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
              * own override. See the palette ramp in ati-base.md. */
             d->bltFX.ddckDestColorkey = d->lpDDSrcSurface->ddckCKDestBlt;
             d->dwFlags = (d->dwFlags & ~DDBLT_KEYDEST) | DDBLT_KEYDESTOVERRIDE;
+        }
+        /* Keep the constant flags but zero the callback fields if the
+         * HAL lists no constant depths. See ati-base.md. */
+        if ((flags & DDBLT_ALPHASRCCONSTOVERRIDE) && !native.caps.dwAlphaBltConstBitDepths) {
+            d->bltFX.dwAlphaSrcConstBitDepth = 0;
+            d->bltFX.dwAlphaSrcConst = 0;
+        }
+        if ((flags & DDBLT_ALPHADESTCONSTOVERRIDE) && !native.caps.dwAlphaBltConstBitDepths) {
+            d->bltFX.dwAlphaDestConstBitDepth = 0;
+            d->bltFX.dwAlphaDestConst = 0;
         }
         d->Blt = f;
         if (f(d) == DDHAL_DRIVER_HANDLED) {
@@ -566,6 +577,7 @@ int native_init(void)
     native.caps.dwSVBCKeyCaps = hal.ddCaps.dwSVBCKeyCaps;
     native.caps.dwVSBCKeyCaps = hal.ddCaps.dwVSBCKeyCaps;
     native.caps.dwFXCaps = hal.ddCaps.dwFXCaps;
+    native.caps.dwAlphaBltConstBitDepths = hal.ddCaps.dwAlphaBltConstBitDepths;
     native.caps.dwSSBFXCaps = hal.ddCaps.dwSSBFXCaps;
     native.caps.dwSVBFXCaps = hal.ddCaps.dwSVBFXCaps;
     native.caps.dwVSBFXCaps = hal.ddCaps.dwVSBFXCaps;

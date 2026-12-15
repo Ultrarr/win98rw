@@ -551,6 +551,7 @@ static void fill_caps(DDCAPS_DX7 *c, const DDCORECAPS *k)
     c->dwCaps2 = k->dwCaps2;
     c->dwCKeyCaps = k->dwCKeyCaps;
     c->dwFXCaps = k->dwFXCaps;
+    c->dwAlphaBltConstBitDepths = k->dwAlphaBltConstBitDepths;
     c->dwPalCaps = k->dwPalCaps;
     c->dwZBufferBitDepths = k->dwZBufferBitDepths;
     if (dd_creation != DDCREATE_EMULATIONONLY && (k != &hel.caps || !native_active())) {

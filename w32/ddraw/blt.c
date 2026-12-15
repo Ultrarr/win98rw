@@ -680,15 +680,16 @@ struct stretch_axis {
     int reverse, first, repeat;
 };
 
+enum sampling { SAMPLE_PLAIN, SAMPLE_KEYED, SAMPLE_EDGE };
+
 static struct stretch_axis stretch_axis(DWORD src, DWORD dst, int vertical, int double_width,
-                                        int keyed, DWORD mirror)
+                                        enum sampling rule, DWORD mirror)
 {
     struct stretch_axis a = { src, dst, 0, 0, 0, 0 };
-    if (mirror) {
-        /* Either mirror selects leading edges on both axes. */
+    if (rule == SAMPLE_EDGE) {
         a.reverse = (mirror & (vertical ? DDBLTFX_MIRRORUPDOWN : DDBLTFX_MIRRORLEFTRIGHT)) != 0;
     } else if (src > dst) {
-        if (keyed)
+        if (rule == SAMPLE_KEYED)
             a.bias = (src / dst / 2) * dst + dst / 2;
         else if (vertical && double_width)
             a.bias = dst / 2;
@@ -700,7 +701,7 @@ static struct stretch_axis stretch_axis(DWORD src, DWORD dst, int vertical, int 
         }
     } else if (vertical)
         a.bias = src / 2;
-    else if (keyed)
+    else if (rule == SAMPLE_KEYED)
         a.bias = (src - 1) / 2;
     else if (src > 1)
         a.bias = src / 2 - 1;
@@ -786,7 +787,7 @@ static void stretch_piece(const struct bsurf *d, const RECT *piece, const RECT *
 }
 
 HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s, const RECT *sr,
-                    DWORD fx, struct blt_keys keys, DWORD mask, struct clip_iter *clips)
+                    DWORD flags, DWORD fx, struct blt_keys keys, DWORD mask, struct clip_iter *clips)
 {
     RECT piece = *dr;
     if (clips && !clip_next(clips, &piece))
@@ -820,6 +821,12 @@ HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s
                        at(&src, from.left, from.top + y), sw * d->bpp, d->bpp);
     } else {
         int keyed = keys.src || keys.dst;
+        int alpha = flags & (DDBLT_ALPHASRC | DDBLT_ALPHADEST |
+                             DDBLT_ALPHASRCCONSTOVERRIDE | DDBLT_ALPHADESTCONSTOVERRIDE);
+        /* Even an empty DDFX selects leading edges on SE. Alpha flags
+         * select plain sampling unless a key is also present. */
+        enum sampling rule = ((flags & DDBLT_DDFX) || (alpha && keyed)) ? SAMPLE_EDGE :
+                             (keyed || (s->vram && !alpha)) ? SAMPLE_KEYED : SAMPLE_PLAIN;
         struct color_range sk = color_range(keys.src, mask), dk = color_range(keys.dst, mask);
         do {
             /* Project each clip rectangle once, before splitting it into
@@ -834,13 +841,13 @@ HRESULT blt_general(const struct bsurf *d, const RECT *dr, const struct bsurf *s
             }
             DWORD width = (DWORD)target.right - target.left, height = (DWORD)target.bottom - target.top;
             DWORD cols = sample.right - sample.left, rows = sample.bottom - sample.top;
-            /* SE samples video sources like keyed copies, even without
-             * a comparison. Plain doubled widths keep their own row rule. */
+            /* Plain doubled widths keep their own row rule. */
             int twice = width == 2 * cols;
-            struct stretch_axis xs = stretch_axis(cols, width, 0, 0, keyed || s->vram, fx);
-            struct stretch_axis ys = stretch_axis(rows, height, 1, twice, keyed || (s->vram && !twice), fx);
+            enum sampling rows_rule = twice && !keyed && rule == SAMPLE_KEYED ? SAMPLE_PLAIN : rule;
+            struct stretch_axis xs = stretch_axis(cols, width, 0, 0, rule, fx);
+            struct stretch_axis ys = stretch_axis(rows, height, 1, twice, rows_rule, fx);
             /* Plain 16-bit stretches at odd X repeat the first sample. */
-            if (!fx && !keyed && !s->vram && !d->vram && d->bpp == 2 &&
+            if (rule == SAMPLE_PLAIN && !s->vram && !d->vram && d->bpp == 2 &&
                 width != cols && width != 2 * cols && (target.left & 1))
                 xs.repeat = 1;
             RECT strip = piece;
