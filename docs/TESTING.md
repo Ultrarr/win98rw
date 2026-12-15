@@ -1747,8 +1747,12 @@ also checks that the total stays constant while two surfaces occupy
 video memory, compares GetAvailableVidMem and checks free space on
 release. Run those tests at 8 bpp in QEMU. W16DISP also exercises
 the display HAL's FourCC list and overlay callbacks. Look for
-`driver FourCC overlays: PASS`. To compare displayed pixels, use the
+`driver FourCC overlays: PASS`. W16THAL checks both resolved keys
+in the UpdateOverlay callback. HALTEST checks a missing key, conflicting
+flags, range rejection, creation with a key and an override after
+removing a key. To compare displayed pixels, use the
 [colour bars on Rage Pro PCI](cleanroom/ati-base.md#packed-yuv-overlays)
+and [two background colours](cleanroom/ati-base.md#overlay-colour-keys)
 with 86Box screenshots on both systems.
 
 Look for `GDI desktop change: PASS` in both HALTEST runs. W16DISP

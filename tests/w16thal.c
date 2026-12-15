@@ -229,6 +229,17 @@ static DWORD WINAPI blt_status(DWORD *d)
 static DWORD WINAPI update_overlay(LPDDHAL_UPDATEOVERLAYDATA d)
 {
     d->ddRVal = DDERR_INVALIDPARAMS;
+    /* HALTEST moves the keyed rectangle down two rows. Check that
+     * both comparisons actually reached the driver, including values. */
+    if ((d->dwFlags & DDOVER_SHOW) && d->rDest.top == 50) {
+        DWORD keys = DDOVER_KEYDESTOVERRIDE | DDOVER_KEYSRCOVERRIDE;
+        if ((d->dwFlags & (keys | DDOVER_KEYDEST | DDOVER_KEYSRC)) != keys ||
+            d->overlayFX.dckDestColorkey.dwColorSpaceLowValue != 0x1c ||
+            d->overlayFX.dckDestColorkey.dwColorSpaceHighValue != 0x1c ||
+            d->overlayFX.dckSrcColorkey.dwColorSpaceLowValue != 0x37 ||
+            d->overlayFX.dckSrcColorkey.dwColorSpaceHighValue != 0x37)
+            return HANDLED;
+    }
     if (d->lpDDSrcSurface && d->lpDDSrcSurface->lpGbl->fpVidMem &&
         d->lpDDDestSurface && d->UpdateOverlay == update_overlay &&
         ((d->dwFlags & DDOVER_HIDE) || (d->rSrc.right == 64 && d->rDest.left == 32)))

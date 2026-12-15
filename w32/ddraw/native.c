@@ -351,6 +351,17 @@ static DWORD PASCAL n_UpdateOverlay(LPDDHAL_UPDATEOVERLAYDATA d)
 {
     LPDDHALSURFCB_UPDATEOVERLAY f = VSURF(UpdateOverlay, SURFCB32_UPDATEOVERLAY);
     if (f) {
+        /* As for Blt, pass the resolved comparisons in the callback.
+         * Keeping a stored key only on the surface can leave the whole
+         * overlay transparent even when UpdateOverlay reports success. */
+        if (d->dwFlags & DDOVER_KEYDEST) {
+            d->overlayFX.dckDestColorkey = d->lpDDDestSurface->ddckCKDestOverlay;
+            d->dwFlags = (d->dwFlags & ~DDOVER_KEYDEST) | DDOVER_KEYDESTOVERRIDE;
+        }
+        if (d->dwFlags & DDOVER_KEYSRC) {
+            d->overlayFX.dckSrcColorkey = d->lpDDSrcSurface->ddckCKSrcOverlay;
+            d->dwFlags = (d->dwFlags & ~DDOVER_KEYSRC) | DDOVER_KEYSRCOVERRIDE;
+        }
         d->UpdateOverlay = f;
         if (f(d) == DDHAL_DRIVER_HANDLED) {
             calls++;

@@ -240,6 +240,9 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
         return DDERR_SURFACELOST;
     if ((flags & DDOVER_SHOW) && (flags & DDOVER_HIDE))
         return DDERR_INVALIDPARAMS;
+    if (((flags & DDOVER_KEYDEST) && (flags & DDOVER_KEYDESTOVERRIDE)) ||
+        ((flags & DDOVER_KEYSRC) && (flags & DDOVER_KEYSRCOVERRIDE)))
+        return DDERR_INVALIDPARAMS;
     if ((flags & (DDOVER_DDFX | DDOVER_KEYDESTOVERRIDE | DDOVER_KEYSRCOVERRIDE)) && !fx)
         return DDERR_INVALIDPARAMS;
     if (flags & DDOVER_HIDE) {
@@ -272,8 +275,9 @@ HRESULT ovl_update(struct surface *s, const RECT *sr, struct surface *d, const R
     if ((c->dwMinOverlayStretch && (sx < c->dwMinOverlayStretch || sy < c->dwMinOverlayStretch)) ||
         (c->dwMaxOverlayStretch && (sx > c->dwMaxOverlayStretch || sy > c->dwMaxOverlayStretch)))
         return DDERR_INVALIDPARAMS;
-    if ((flags & DDOVER_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTOVERLAY))
-        return DDERR_NOCOLORKEY;
+    if (((flags & DDOVER_KEYDEST) && !(d->desc.dwFlags & DDSD_CKDESTOVERLAY)) ||
+        ((flags & DDOVER_KEYSRC) && !(s->desc.dwFlags & DDSD_CKSRCOVERLAY)))
+        return native_overlays() ? DDERR_INVALIDPARAMS : DDERR_NOCOLORKEY;
     if (!(flags & DDOVER_SHOW) && !s->ovl_on)
         return DD_OK;                   /* new rectangles for a hidden overlay: nothing to show */
     if (flags & DDOVER_SHOW) {

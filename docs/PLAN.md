@@ -648,7 +648,11 @@ Next display work on emulators, in order:
    now distinguish the two obsolete flags from DDPF_ALPHA. Ordinary
    RGB textures use the installed driver's heap when available.
    Leave packed alpha BltFast unsupported after the SE timeout on BASE.
-   Check overlay colour keys and mode changes before adding chains.
+   [Overlay colour keys](cleanroom/ati-base.md#overlay-colour-keys)
+   match SE on Rage Pro PCI with both packages. The 16 bpp YUY2
+   scanout also matches outside the cursor with a stored destination
+   key and with an override. Check mode changes while an overlay is
+   visible before adding chains. Check source key pixels separately.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
    BASE at 8 and 16 bpp and ATIR3 at 16 bpp on PCI. /M checks lost

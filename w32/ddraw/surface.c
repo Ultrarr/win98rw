@@ -358,10 +358,51 @@ static DWORD blt_key_caps(DWORD caps)
 
 static int accepts_key(DWORD caps, DWORD flag, int range)
 {
+    /* Stored overlay keys use the display driver's comparison, even
+     * when a software Blt would accept a wider range of colours. */
+    if (flag == DDSD_CKSRCOVERLAY || flag == DDSD_CKDESTOVERLAY) {
+        DWORD keys = dd_creation == DDCREATE_EMULATIONONLY ? 0 : ddrv->caps.dwCKeyCaps;
+        if (flag == DDSD_CKSRCOVERLAY)
+            return (keys & (range ? DDCKEYCAPS_SRCOVERLAYCLRSPACE : DDCKEYCAPS_SRCOVERLAY)) != 0;
+        return (keys & (range ? DDCKEYCAPS_DESTOVERLAYCLRSPACE : DDCKEYCAPS_DESTOVERLAY)) != 0;
+    }
     DWORD keys = blt_key_caps(caps);
     if (flag == DDSD_CKSRCBLT)
         return (keys & (range ? DDCKEYCAPS_SRCBLTCLRSPACE : DDCKEYCAPS_SRCBLT)) != 0;
     return (keys & (range ? DDCKEYCAPS_DESTBLTCLRSPACE : DDCKEYCAPS_DESTBLT)) != 0;
+}
+
+/* Check the memory after placement. Removing a key needs no hardware
+ * comparison, but still requires an overlay or the primary chain. */
+static HRESULT overlay_key_surface(DWORD caps, int remove)
+{
+    if (!remove && (caps & DDSCAPS_SYSTEMMEMORY))
+        return DDERR_NOCOLORKEYHW;
+    if (dd_creation == DDCREATE_EMULATIONONLY || !(ddrv->caps.dwCaps & DDCAPS_OVERLAY))
+        return DDERR_NOOVERLAYHW;
+    if (!(caps & (DDSCAPS_OVERLAY | DDSCAPS_PRIMARYSURFACE | DDSCAPS_BACKBUFFER)))
+        return DDERR_NOTAOVERLAYSURFACE;
+    return DD_OK;
+}
+
+/* Keep the HAL's local surface in sync at creation and SetColorKey. */
+static void sync_keys(struct surface *s)
+{
+    DWORD f = s->desc.dwFlags;
+    s->lcl.dwFlags &= ~(DDRAWISURF_HASCKEYSRCBLT | DDRAWISURF_HASCKEYDESTBLT |
+                        DDRAWISURF_HASCKEYSRCOVERLAY | DDRAWISURF_HASCKEYDESTOVERLAY);
+    if (f & DDSD_CKSRCBLT)
+        s->lcl.dwFlags |= DDRAWISURF_HASCKEYSRCBLT;
+    if (f & DDSD_CKDESTBLT)
+        s->lcl.dwFlags |= DDRAWISURF_HASCKEYDESTBLT;
+    if (f & DDSD_CKSRCOVERLAY)
+        s->lcl.dwFlags |= DDRAWISURF_HASCKEYSRCOVERLAY;
+    if (f & DDSD_CKDESTOVERLAY)
+        s->lcl.dwFlags |= DDRAWISURF_HASCKEYDESTOVERLAY;
+    s->lcl.ddckCKSrcBlt = s->desc.ddckCKSrcBlt;
+    s->lcl.ddckCKDestBlt = s->desc.ddckCKDestBlt;
+    s->lcl.ddckCKSrcOverlay = s->desc.ddckCKSrcOverlay;
+    s->lcl.ddckCKDestOverlay = s->desc.ddckCKDestOverlay;
 }
 
 /* The HEL stores 16 or 32 bits per pixel, including packed stencil
@@ -402,6 +443,10 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         return DDERR_INVALIDCAPS;
     if (dd_creation == DDCREATE_EMULATIONONLY && (caps & DDSCAPS_VIDEOMEMORY))
         return DDERR_NODIRECTDRAWHW;
+    /* SE checks the requested overlay comparison before allocating. */
+    if (((d.dwFlags & DDSD_CKSRCOVERLAY) && !accepts_key(caps, DDSD_CKSRCOVERLAY, key_range(&d.ddckCKSrcOverlay))) ||
+        ((d.dwFlags & DDSD_CKDESTOVERLAY) && !accepts_key(caps, DDSD_CKDESTOVERLAY, key_range(&d.ddckCKDestOverlay))))
+        return DDERR_NOCOLORKEYHW;
     /* SE rejects the old separate alpha buffer requests. DDPF_ALPHA
      * and RGB with DDPF_ALPHAPIXELS are pixel formats of other surfaces. */
     if ((caps & DDSCAPS_ALPHA) || (d.dwFlags & DDSD_ALPHABITDEPTH))
@@ -488,16 +533,15 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         return DDERR_OUTOFMEMORY;
     root->desc.dwSize = sizeof root->desc;
     root->desc.dwFlags = d.dwFlags & (DDSD_CKDESTBLT | DDSD_CKSRCBLT | DDSD_CKDESTOVERLAY | DDSD_CKSRCOVERLAY);
-    root->desc.ddckCKDestOverlay = d.ddckCKDestOverlay;
-    root->desc.ddckCKSrcOverlay = d.ddckCKSrcOverlay;
-    if (d.dwFlags & DDSD_CKSRCBLT) {
-        root->lcl.ddckCKSrcBlt = root->desc.ddckCKSrcBlt = d.ddckCKSrcBlt;
-        root->lcl.dwFlags |= DDRAWISURF_HASCKEYSRCBLT;
-    }
-    if (d.dwFlags & DDSD_CKDESTBLT) {
-        root->lcl.ddckCKDestBlt = root->desc.ddckCKDestBlt = d.ddckCKDestBlt;
-        root->lcl.dwFlags |= DDRAWISURF_HASCKEYDESTBLT;
-    }
+    if (d.dwFlags & DDSD_CKSRCBLT)
+        root->desc.ddckCKSrcBlt = d.ddckCKSrcBlt;
+    if (d.dwFlags & DDSD_CKDESTBLT)
+        root->desc.ddckCKDestBlt = d.ddckCKDestBlt;
+    if (d.dwFlags & DDSD_CKSRCOVERLAY)
+        root->desc.ddckCKSrcOverlay = d.ddckCKSrcOverlay;
+    if (d.dwFlags & DDSD_CKDESTOVERLAY)
+        root->desc.ddckCKDestOverlay = d.ddckCKDestOverlay;
+    sync_keys(root);
     root->desc.ddsCaps = d.ddsCaps;
     root->desc.ddsCaps.dwCaps = caps;
     if (nback) {
@@ -549,10 +593,14 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
     /* Default placement may have fallen back to system memory. */
     DWORD mem = root->lcl.ddsCaps.dwCaps;
     if (((d.dwFlags & DDSD_CKSRCBLT) && !accepts_key(mem, DDSD_CKSRCBLT, key_range(&d.ddckCKSrcBlt))) ||
-        ((d.dwFlags & DDSD_CKDESTBLT) && !accepts_key(mem, DDSD_CKDESTBLT, key_range(&d.ddckCKDestBlt)))) {
+        ((d.dwFlags & DDSD_CKDESTBLT) && !accepts_key(mem, DDSD_CKDESTBLT, key_range(&d.ddckCKDestBlt))))
+        hr = DDERR_NOCOLORKEYHW;
+    else if (d.dwFlags & (DDSD_CKSRCOVERLAY | DDSD_CKDESTOVERLAY))
+        hr = overlay_key_surface(mem, 0);
+    if (FAILED(hr)) {
         mem_release(root);
         HeapFree(GetProcessHeap(), 0, root);
-        return DDERR_NOCOLORKEYHW;
+        return hr;
     }
     if (ver == 4 || ver == 7) {
         root->dd_iface = dd_iface(dd, ver == 7 ? DD7 : DD4);
@@ -1633,24 +1681,24 @@ static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
     DDCOLORKEY *k = key_slot(s, flags & ~DDCKEY_COLORSPACE, &f);
     if (!k)
         return DDERR_INVALIDPARAMS;
+    if (key && !accepts_key(s->lcl.ddsCaps.dwCaps, f, (flags & DDCKEY_COLORSPACE) && key_range(key)))
+        return DDERR_NOCOLORKEYHW;
+    if (f == DDSD_CKSRCOVERLAY || f == DDSD_CKDESTOVERLAY) {
+        HRESULT hr = overlay_key_surface(s->lcl.ddsCaps.dwCaps, !key);
+        if (FAILED(hr))
+            return hr;
+    }
     if (!key) {
+        /* Blt still sees the source's last destination value after
+         * the flag is cleared. See n_Blt. */
         s->desc.dwFlags &= ~f;
     } else {
-        if ((f == DDSD_CKSRCBLT || f == DDSD_CKDESTBLT) &&
-            !accepts_key(s->lcl.ddsCaps.dwCaps, f, (flags & DDCKEY_COLORSPACE) && key_range(key)))
-            return DDERR_NOCOLORKEYHW;
         *k = *key;
         if (!(flags & DDCKEY_COLORSPACE))
             k->dwColorSpaceHighValue = k->dwColorSpaceLowValue;
         s->desc.dwFlags |= f;
     }
-    s->lcl.ddckCKSrcBlt = s->desc.ddckCKSrcBlt;
-    s->lcl.ddckCKDestBlt = s->desc.ddckCKDestBlt;
-    s->lcl.dwFlags &= ~(DDRAWISURF_HASCKEYSRCBLT | DDRAWISURF_HASCKEYDESTBLT);
-    if (s->desc.dwFlags & DDSD_CKSRCBLT)
-        s->lcl.dwFlags |= DDRAWISURF_HASCKEYSRCBLT;
-    if (s->desc.dwFlags & DDSD_CKDESTBLT)
-        s->lcl.dwFlags |= DDRAWISURF_HASCKEYDESTBLT;
+    sync_keys(s);
     TOUCH(s);                           /* 3D drivers convert keyed textures again */
     return DD_OK;
 }
@@ -1663,7 +1711,7 @@ static HRESULT WINAPI s_GetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
         return DDERR_INVALIDPARAMS;
     DWORD f;
     DDCOLORKEY *k = key_slot(s, flags, &f);
-    if (!k)
+    if (!k || (f == DDSD_CKSRCOVERLAY && !(s->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY)))
         return DDERR_INVALIDPARAMS;
     if (!(s->desc.dwFlags & f))
         return DDERR_NOCOLORKEY;
