@@ -1966,15 +1966,22 @@ EXPORT BOOL WINAPI WaitMessage(void)
 static DWORD msgwait(DWORD n, const HANDLE *h, BOOL all, DWORD ms, DWORD mask, DWORD f)
 {
     static DWORD (WINAPI *quiet)(DWORD);
+    static DWORD (WINAPI *run_apcs)(void);
     static int looked;
     if (!looked) {
-        quiet = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_QuietWaits");
+        HMODULE k = GetModuleHandleA("KERNEL32.DLL");
+        quiet = (void *)GetProcAddress(k, "W98RW_QuietWaits");
+        run_apcs = (void *)GetProcAddress(k, "W98RW_RunApcs");
         looked = 1;
     }
     DWORD end = GetTickCount() + ms;
     DWORD me = MET();
     wnd_init();
     for (;;) {
+        /* MWMO_ALERTABLE: QueueUserAPC calls and the completion routines
+         * of waitable timers run here, and end the wait */
+        if ((f & MWMO_ALERTABLE) && run_apcs && run_apcs())
+            return WAIT_IO_COMPLETION;
         if (n) {
             DWORD r = WaitForMultipleObjects(n, h, all, 0);
             if (r != WAIT_TIMEOUT)
