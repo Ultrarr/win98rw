@@ -10,7 +10,7 @@
 #define INITGUID
 #include "ds.h"
 
-struct dsdev *the_dev;
+struct dscard card;
 struct sndapi snd;
 
 /* our device's GUID (made up for win98rw) */
@@ -139,17 +139,31 @@ static void nearest_hw(const WAVEFORMATEX *f, WAVEFORMATEX *o)
     pcm(o, 22050, 8, 1);
 }
 
-static HRESULT open_card(struct dsdev *d, const WAVEFORMATEX *want)
+/* The card is opened by the first DirectSound object of the process and
+ * closed by the last; the others share it (and its format). */
+static HRESULT card_open(const WAVEFORMATEX *want)
 {
     WAVEFORMATEX f;
     nearest_hw(want, &f);
     MMRESULT r = snd.open(&f, ds_pump);
     if (r)
         return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
-    d->pfmt = f;
+    card.pfmt = f;
+    mix_init();
+    return DS_OK;
+}
+
+static HRESULT open_card(struct dsdev *d, const WAVEFORMATEX *want)
+{
+    if (d->open)
+        return DS_OK;
+    if (!card.users) {
+        HRESULT r = card_open(want);
+        if (r)
+            return r;
+    }
+    card.users++;
     d->open = 1;
-    the_dev = d;
-    mix_init(d);
     return DS_OK;
 }
 
@@ -157,11 +171,30 @@ static void close_card(struct dsdev *d)
 {
     if (!d->open)
         return;
-    snd.close();
     d->open = 0;
-    d->ring = NULL;
-    if (the_dev == d)
-        the_dev = NULL;
+    if (--card.users)
+        return;
+    snd.close();
+    card.ring = NULL;
+}
+
+/* the card in another format (the primary buffer's SetFormat): every
+ * object's playing buffers go on from where they are */
+static HRESULT card_reformat(const WAVEFORMATEX *f)
+{
+    snd.close();
+    card.ring = NULL;
+    HRESULT r = card_open(f);
+    if (r) {                            /* the objects lose the card (DSERR_BUFFERLOST) */
+        for (struct dsdev *x = card.devs; x; x = x->next)
+            x->open = 0;
+        card.users = 0;
+        return r;
+    }
+    for (struct dsdev *x = card.devs; x; x = x->next)
+        for (struct dsbuf *b = x->bufs; b; b = b->next)
+            b->started_at = card.mixed;
+    return DS_OK;
 }
 
 /* ===================================================== sound buffers */
@@ -217,6 +250,7 @@ static void free_buf(struct dsbuf *b)
 {
     struct dsdev *d = b->dev;
     unlink_buf(b);
+    fx_release(b);
     if (b->data && --b->data->ref <= 0) {
         zfree(b->data->mem);
         zfree(b->data);
@@ -259,7 +293,7 @@ static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
     if (!c || c->dwSize < sizeof *c)
         return DSERR_INVALIDPARAM;
     c->dwFlags = b->flags | (b->primary ? 0 : DSBCAPS_LOCSOFTWARE);
-    c->dwBufferBytes = b->primary ? b->dev->ring_size : b->data->size;
+    c->dwBufferBytes = b->primary ? card.ring_size : b->data->size;
     c->dwUnlockTransferRate = 0;
     c->dwPlayCpuOverhead = 0;
     return DS_OK;
@@ -273,14 +307,14 @@ static HRESULT WINAPI b_getpos_u(void *self, LPDWORD play, LPDWORD write)
         if (!d->open)
             return DSERR_BUFFERLOST;
         u32 p = snd.played();
-        mix_update(d);
+        mix_update();
         if (play)
-            *play = p % d->ring_size;
+            *play = p % card.ring_size;
         if (write)
-            *write = (d->level == DSSCL_WRITEPRIMARY ? p + d->guard : d->mixed) % d->ring_size;
+            *write = (d->level == DSSCL_WRITEPRIMARY ? p + card.guard : card.mixed) % card.ring_size;
         return DS_OK;
     }
-    mix_update(d);
+    mix_update();
     if (play)
         *play = buf_play_cursor(b) * b->frame;
     if (write)
@@ -298,11 +332,11 @@ static HRESULT WINAPI b_getpos(void *self, LPDWORD play, LPDWORD write)
 static HRESULT WINAPI b_getformat(void *self, LPWAVEFORMATEX f, DWORD size, LPDWORD written)
 {
     struct dsbuf *b = BUF(self);
-    const WAVEFORMATEX *src = b->primary ? &b->dev->pfmt : &b->fmt;
+    const WAVEFORMATEX *src = b->primary ? &card.pfmt : &b->fmt;
     DWORD n = sizeof(WAVEFORMATEX);
-    if ((b->primary && b->dev->afmt_n && b->dev->level != DSSCL_WRITEPRIMARY) || (!b->primary && b->xf_n)) {
-        src = b->primary ? &b->dev->afmt.Format : &b->xf.Format;
-        n = b->primary ? b->dev->afmt_n : b->xf_n;
+    if ((b->primary && card.afmt_n && b->dev->level != DSSCL_WRITEPRIMARY) || (!b->primary && b->xf_n)) {
+        src = b->primary ? &card.afmt.Format : &b->xf.Format;
+        n = b->primary ? card.afmt_n : b->xf_n;
         if (f) {
             if (size < 16)
                 return DSERR_INVALIDPARAM;
@@ -335,7 +369,7 @@ static HRESULT WINAPI b_getvolume(void *self, LPLONG v)
         return DSERR_INVALIDPARAM;
     if (!(b->flags & DSBCAPS_CTRLVOLUME))
         return DSERR_CONTROLUNAVAIL;
-    *v = b->primary ? b->dev->master : b->vol;
+    *v = b->primary ? card.master : b->vol;
     return DS_OK;
 }
 
@@ -357,7 +391,7 @@ static HRESULT WINAPI b_getfreq(void *self, LPDWORD v)
         return DSERR_INVALIDPARAM;
     if (!(b->flags & DSBCAPS_CTRLFREQUENCY))
         return DSERR_CONTROLUNAVAIL;
-    *v = b->primary ? b->dev->pfmt.nSamplesPerSec : b->freq;
+    *v = b->primary ? card.pfmt.nSamplesPerSec : b->freq;
     return DS_OK;
 }
 
@@ -366,7 +400,7 @@ static HRESULT WINAPI b_getstatus_u(void *self, LPDWORD s)
     struct dsbuf *b = BUF(self);
     if (!s)
         return DSERR_INVALIDPARAM;
-    mix_update(b->dev);
+    mix_update();
     *s = 0;
     if (b->primary) {
         /* playing while the program asked for it or a sound buffer plays */
@@ -377,6 +411,8 @@ static HRESULT WINAPI b_getstatus_u(void *self, LPDWORD s)
             *s = DSBSTATUS_PLAYING | DSBSTATUS_LOOPING;
     } else if (b->playing)
         *s = DSBSTATUS_PLAYING | (b->looping ? DSBSTATUS_LOOPING : 0);
+    if (!b->primary && (b->flags & DSBCAPS_LOCDEFER) && b->acquired)
+        *s |= DSBSTATUS_LOCSOFTWARE;    /* where it plays, once it has its resources */
     if (!b->dev->open)
         *s |= DSBSTATUS_BUFFERLOST;
     return DS_OK;
@@ -447,8 +483,8 @@ static HRESULT WINAPI b_lock_u(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWO
             return DSERR_PRIOLEVELNEEDED;
         if (!d->open)
             return DSERR_BUFFERLOST;
-        mem = d->ring;
-        size = d->ring_size;
+        mem = card.ring;
+        size = card.ring_size;
     } else {
         mem = b->data->mem;
         size = b->data->size;
@@ -512,7 +548,7 @@ static HRESULT WINAPI b_play_u(void *self, DWORD r1, DWORD prio, DWORD flags)
     }
     if (d->level == DSSCL_WRITEPRIMARY)
         return DSERR_INVALIDCALL;
-    mix_update(d);
+    mix_update();
     b->looping = (flags & DSBPLAY_LOOPING) != 0;
     if (!b->playing || b->ending) {
         if (b->ending)
@@ -520,12 +556,16 @@ static HRESULT WINAPI b_play_u(void *self, DWORD r1, DWORD prio, DWORD flags)
         b->ending = 0;
         b->playing = 1;
         b->start_pos = b->pos;
-        b->started_at = d->mixed;
+        b->started_at = card.mixed;
         b->last_play = b->pos * b->frame;
         if (b->flags & DSBCAPS_CTRL3D)
             buf_3d(b);
+        b->acquired = 1;
+        if (b->nfx)
+            fx_restart(b, 1);
+        buf_signal_start(b);
     }
-    mix_update(d);
+    mix_update();
     return DS_OK;
 }
 static HRESULT WINAPI b_play(void *self, DWORD r1, DWORD prio, DWORD flags)
@@ -543,13 +583,15 @@ static HRESULT WINAPI b_setpos_u(void *self, DWORD pos)
         return DSERR_INVALIDCALL;
     if (pos >= b->data->size)
         return DSERR_INVALIDPARAM;
-    mix_update(b->dev);
+    mix_update();
     b->pos = pos / b->frame;
     b->frac = 0;
     b->ending = 0;
     b->start_pos = b->pos;
-    b->started_at = b->dev->mixed;
+    b->started_at = card.mixed;
     b->last_play = b->pos * b->frame;
+    if (b->nfx)
+        fx_restart(b, 0);
     return DS_OK;
 }
 static HRESULT WINAPI b_setpos(void *self, DWORD pos)
@@ -582,16 +624,12 @@ static HRESULT WINAPI b_setformat_u(void *self, LPCWAVEFORMATEX f)
     int plain = f->wFormatTag == WAVE_FORMAT_PCM && f->wBitsPerSample <= 16 && f->nChannels <= 2;
     if (plain && (n.nSamplesPerSec != f->nSamplesPerSec || n.wBitsPerSample != f->wBitsPerSample ||
                   n.nChannels != f->nChannels))
-        d->afmt_n = 0;
+        card.afmt_n = 0;
     else
-        d->afmt_n = fmt_keep(&d->afmt, f);
-    if (!memcmp(&n, &d->pfmt, sizeof n))
+        card.afmt_n = fmt_keep(&card.afmt, f);
+    if (!memcmp(&n, &card.pfmt, sizeof n))
         return DS_OK;
-    close_card(d);
-    HRESULT r = open_card(d, &n);
-    for (struct dsbuf *x = d->bufs; x; x = x->next)
-        x->started_at = d->mixed;
-    return r;
+    return card_reformat(&n);
 }
 static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
 {
@@ -609,7 +647,7 @@ static HRESULT WINAPI b_setvolume(void *self, LONG v)
     if (v > DSBVOLUME_MAX || v < DSBVOLUME_MIN)
         return DSERR_INVALIDPARAM;
     if (b->primary)
-        b->dev->master = v;
+        card.master = v;
     else
         b->vol = v;
     return DS_OK;
@@ -635,7 +673,7 @@ static HRESULT WINAPI b_setfreq_u(void *self, DWORD v)
         v = b->fmt.nSamplesPerSec;
     if (v < DSBFREQUENCY_MIN || v > DSBFREQUENCY_MAX)
         return DSERR_INVALIDPARAM;
-    mix_update(b->dev);
+    mix_update();
     b->freq = v;
     return DS_OK;
 }
@@ -656,7 +694,7 @@ static HRESULT WINAPI b_stop_u(void *self)
             snd.pause(TRUE);
         return DS_OK;
     }
-    mix_update(b->dev);
+    mix_update();
     if (b->playing) {
         u32 p = buf_play_cursor(b);
         b->pos = b->ending ? 0 : p;
@@ -691,14 +729,24 @@ static HRESULT WINAPI b_unlock(void *self, LPVOID p1, DWORD n1, LPVOID p2, DWORD
 static HRESULT WINAPI b_restore(void *self) { return DS_OK; }
 static HRESULT WINAPI b_setfx(void *self, DWORD n, LPDSEFFECTDESC d, LPDWORD r)
 {
-    return n ? DSERR_CONTROLUNAVAIL : DS_OK;    /* no DMO effects */
+    ds_lock();
+    HRESULT e = fx_set(BUF(self), n, d, r);
+    ds_unlock();
+    return e;
 }
-static HRESULT WINAPI b_acquire(void *self, DWORD f, DWORD n, LPDWORD r) { return DS_OK; }
+static HRESULT WINAPI b_acquire(void *self, DWORD f, DWORD n, LPDWORD r)
+{
+    ds_lock();
+    HRESULT e = fx_acquire(BUF(self), f, n, r);
+    ds_unlock();
+    return e;
+}
 static HRESULT WINAPI b_getobj(void *self, REFGUID g, DWORD i, REFGUID iid, LPVOID *o)
 {
-    if (o)
-        *o = NULL;
-    return DSERR_OBJECTNOTFOUND;
+    ds_lock();
+    HRESULT e = fx_getobj(BUF(self), g, i, iid, o);
+    ds_unlock();
+    return e;
 }
 
 const void *const buf_vt[] = {
@@ -938,8 +986,14 @@ static ULONG WINAPI d_addref(void *self)
 
 static void dev_release_check(struct dsdev *d)
 {
-    if (d->all <= 0 && !d->bufs)
-        zfree(d);
+    if (d->all > 0 || d->bufs)
+        return;
+    for (struct dsdev **p = &card.devs; *p; p = &(*p)->next)
+        if (*p == d) {
+            *p = d->next;
+            break;
+        }
+    zfree(d);
 }
 
 /* one of the counts goes down; the last reference closes the card */
@@ -1019,14 +1073,15 @@ static HRESULT WINAPI d_create_u(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOU
         return DSERR_UNINITIALIZED;
     DWORD fl = desc->dwFlags;
     if (fl & DSBCAPS_PRIMARYBUFFER) {
-        if (desc->dwBufferBytes || desc->lpwfxFormat || (fl & (DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLPOSITIONNOTIFY)))
+        if (desc->dwBufferBytes || desc->lpwfxFormat ||
+            (fl & (DSBCAPS_CTRLFREQUENCY | DSBCAPS_CTRLPOSITIONNOTIFY | DSBCAPS_CTRLFX)))
             return DSERR_INVALIDPARAM;
         if (!d->primary) {
             d->primary = new_buf(d, fl & (DSBCAPS_PRIMARYBUFFER | DSBCAPS_CTRLVOLUME | DSBCAPS_CTRLPAN | DSBCAPS_CTRL3D));
             if (!d->primary)
                 return DSERR_OUTOFMEMORY;
             d->primary->primary = 1;
-            d->primary->frame = d->pfmt.nBlockAlign;
+            d->primary->frame = card.pfmt.nBlockAlign;
             d->lis.dwSize = sizeof d->lis;
             d->lis.flDistanceFactor = DS3D_DEFAULTDISTANCEFACTOR;
             d->lis.flRolloffFactor = DS3D_DEFAULTROLLOFFFACTOR;
@@ -1054,6 +1109,14 @@ static HRESULT WINAPI d_create_u(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOU
         return DSERR_INVALIDCALL;       /* no hardware buffers */
     if (desc->dwSize == sizeof(DSBUFFERDESC1) && d->is8)
         return DSERR_INVALIDPARAM;
+    /* effects: a format they take (our choice: PCM of 8 or 16 bits or
+     * float, one or two channels), and at least DSBSIZE_FX_MIN ms */
+    if (fl & DSBCAPS_CTRLFX) {
+        if (!fx_format_ok(f, fmt_float(f)))
+            return DSERR_INVALIDPARAM;
+        if ((u64)desc->dwBufferBytes * 1000 < (u64)f->nAvgBytesPerSec * DSBSIZE_FX_MIN)
+            return DSERR_BUFFERTOOSMALL;
+    }
     struct dsbuf *b = new_buf(d, fl);
     if (!b)
         return DSERR_OUTOFMEMORY;
@@ -1133,7 +1196,7 @@ static HRESULT WINAPI d_duplicate_u(void *self, LPDIRECTSOUNDBUFFER src, LPLPDIR
     if (!src || !out)
         return DSERR_INVALIDPARAM;
     *out = NULL;
-    if (s->primary)
+    if (s->primary || (s->flags & DSBCAPS_CTRLFX))     /* a buffer with effects has no duplicates */
         return DSERR_INVALIDCALL;
     struct dsbuf *b = new_buf(d, s->flags);
     if (!b)
@@ -1169,13 +1232,14 @@ static HRESULT WINAPI d_setcoop_u(void *self, HWND h, DWORD level)
     if (!d->inited)
         return DSERR_UNINITIALIZED;
     if (level == DSSCL_WRITEPRIMARY && d->level != DSSCL_WRITEPRIMARY) {
-        mix_update(d);
-        for (struct dsbuf *b = d->bufs; b; b = b->next)
-            b->playing = b->ending = 0;
+        mix_update();
+        for (struct dsdev *x = card.devs; x; x = x->next)     /* the program writes the card's ring */
+            for (struct dsbuf *b = x->bufs; b; b = b->next)
+                b->playing = b->ending = 0;
     } else if (level != DSSCL_WRITEPRIMARY && d->level == DSSCL_WRITEPRIMARY && d->open) {
-        d->mixed = snd.played() + d->guard;
-        d->mixed = (d->mixed + d->hw_frame - 1) / d->hw_frame * d->hw_frame;
-        d->silenced = d->mixed;         /* the program's own data after it goes */
+        card.mixed = snd.played() + card.guard;
+        card.mixed = (card.mixed + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
+        card.silenced = card.mixed;         /* the program's own data after it goes */
     }
     d->level = level;
     d->hwnd = h;
@@ -1260,6 +1324,10 @@ static struct dsdev *new_dev(int is8)
         d->all = 1;
         d->is8 = (u8)is8;
         d->level = DSSCL_NORMAL;
+        ds_lock();
+        d->next = card.devs;
+        card.devs = d;
+        ds_unlock();
     }
     return d;
 }
@@ -1274,7 +1342,7 @@ static HRESULT create(LPCGUID g, void **out, int is8)
         return DSERR_OUTOFMEMORY;
     HRESULT r = d_init(d, g);
     if (r) {
-        zfree(d);
+        d_release(d);
         return r;
     }
     *out = d;
@@ -1357,7 +1425,7 @@ static ULONG WINAPI f_release(void *self) { return 1; }
 static HRESULT WINAPI f_create(void *self, IUnknown *outer, REFIID iid, void **out)
 {
     if (!out)
-        return E_POINTER;
+        return DSERR_INVALIDPARAM;
     *out = NULL;
     if (outer)
         return CLASS_E_NOAGGREGATION;
@@ -1381,7 +1449,7 @@ static struct factory fac7 = { fac_vt, 0 }, fac8 = { fac_vt, 8 }, facc = { fac_v
 EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID iid, LPVOID *out)
 {
     if (!out)
-        return E_POINTER;
+        return DSERR_INVALIDPARAM;
     *out = NULL;
     if (same(c, &CLSID_DirectSound))
         return f_qi(&fac7, iid, out);
@@ -1396,13 +1464,15 @@ EXPORT HRESULT WINAPI DllGetClassObject(REFCLSID c, REFIID iid, LPVOID *out)
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 
-EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return the_dev ? S_FALSE : S_OK; }
+EXPORT HRESULT WINAPI DllCanUnloadNow(void) { return card.devs ? S_FALSE : S_OK; }
 
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
     if (why == DLL_PROCESS_ATTACH)
         InitializeCriticalSection(&ds_cs);
-    if (why == DLL_PROCESS_DETACH && the_dev)
-        close_card(the_dev);
+    if (why == DLL_PROCESS_DETACH && card.users) {
+        snd.close();
+        card.users = 0;
+    }
     return TRUE;
 }

@@ -541,6 +541,7 @@ $(B)/COMCTL32.DLL: $(CCSRC) $(B)/comctl32.res.o w32/comctl32/cc.h w32/comctl32/r
 # name and description of each (they report DirectX 9.0c, 4.09.00.0904)
 DXDESC_DDRAW := win98rw DirectDraw
 DXDESC_DSOUND := win98rw DirectSound
+DXDESC_DSDMO := win98rw DirectSound effects
 DXDESC_D3DIM := win98rw Direct3D Immediate Mode
 DXDESC_DSETUP := win98rw DirectX Setup
 DXDESC_DPLAYX := win98rw DirectPlay
@@ -567,7 +568,7 @@ $(B)/DPNET.DLL: w32/dplay/dpnet.c w32/lib/mini.c w32/lib/mini.h $(B)/obj/ver-DPN
 # DLL at 6B000000h on WINMM's card. The COM side is built for size, the
 # mixer (mix.c and its kernels) for speed; the MMX kernels are built with
 # MMX in every CPU build and used when the CPU has it.
-DSSRC := w32/dsound/ds.c w32/dsound/capture.c w32/lib/mini.c
+DSSRC := w32/dsound/ds.c w32/dsound/capture.c w32/dsound/fx.c w32/lib/mini.c
 DSMIX := $(B)/obj/dsmix.o $(B)/obj/dsmixk.o $(B)/obj/dsmmx.o
 $(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c w32/dsound/mixk.h w32/dsound/ds.h w32/dsound/dsound.def w32/lib/mini.h $(B)/obj/ver-DSOUND.o
 	@mkdir -p $(B)/obj
@@ -575,6 +576,14 @@ $(B)/DSOUND.DLL: $(DSSRC) w32/dsound/mix.c w32/dsound/mixk.c w32/dsound/mixmmx.c
 	$(MINGW) $(GUIFLAGS) -c -o $(B)/obj/dsmixk.o w32/dsound/mixk.c
 	$(MINGW) $(GUIFLAGS) -mmmx -c -o $(B)/obj/dsmmx.o w32/dsound/mixmmx.c
 	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B000000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ $(DSSRC) $(DSMIX) $(B)/obj/ver-DSOUND.o w32/dsound/dsound.def -lwinmm -lkernel32 -lgcc
+
+# DSDMO.DLL: DirectSound 8's standard effects as DMOs (w32/dsdmo,
+# docs/directx/dsound.md "Effects"), a private DLL at 6B400000h. The COM
+# side is built for size, the sound processing (fx.c) for speed.
+$(B)/DSDMO.DLL: w32/dsdmo/dmo.c w32/dsdmo/fx.c w32/dsdmo/dsdmo.h w32/dsdmo/dsdmo.def w32/lib/mini.c w32/lib/mini.h $(B)/obj/ver-DSDMO.o
+	@mkdir -p $(B)/obj
+	$(MINGW) $(GUIFLAGS) -fno-math-errno -c -o $(B)/obj/dsdmofx.o w32/dsdmo/fx.c
+	$(MINGW) $(GUIFLAGS) -Os -fno-math-errno -Wl,--image-base,0x6B400000 -Wl,-e,_DllMain@12 -Wl,--enable-stdcall-fixup -o $@ w32/dsdmo/dmo.c w32/lib/mini.c $(B)/obj/dsdmofx.o $(B)/obj/ver-DSDMO.o w32/dsdmo/dsdmo.def -lkernel32 -lgcc
 
 # DirectInput (docs/directx/dinput.md, stage DX-4): DINPUT.DLL (3 to 7) and
 # DINPUT8.DLL, private to each process at 06D000000h and 06D200000h, both
@@ -1307,7 +1316,7 @@ images: $(B)/DISPCHK.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
-images: $(B)/USBTEST.EXE $(B)/SERTEST.EXE $(B)/W98AGENT.EXE $(B)/W98SYNC.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/GRPCONV.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32TSHR.DLL $(B)/W32TMIX.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/START.COM $(B)/WINXW.EXE $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL $(B)/LZ32.DLL $(B)/CTL3D32.DLL
+images: $(B)/USBTEST.EXE $(B)/SERTEST.EXE $(B)/W98AGENT.EXE $(B)/W98SYNC.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSDMO.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/GRPCONV.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32TSHR.DLL $(B)/W32TMIX.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/START.COM $(B)/WINXW.EXE $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL $(B)/LZ32.DLL $(B)/CTL3D32.DLL
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) MODULES="$(MODULES)" bash scripts/mksystem.sh
 
