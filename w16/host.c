@@ -35,7 +35,7 @@ static void int21_register(void);
 static const struct w16builtin *const builtins[] = { &w16_kernel, &w16_dibeng, &w16_user, &w16_ddhal, &w16_gdi,
                                                      &w16_mmsystem, &w16_toolhelp, &w16_win87em, &w16_setupx,
                                                      &w16_commctrl, &w16_ver, &w16_lzexpand, &w16_shell,
-                                                     &w16_ole2nls, &w16_keyboard, &w16_commdlg };
+                                                     &w16_ole2nls, &w16_keyboard, &w16_commdlg, &w16_ddeml };
 #define NBUILTIN (int)(sizeof builtins / sizeof builtins[0])
 static u16 *stubs[NBUILTIN];    /* per entry: offset of its stub, 0 none */
 

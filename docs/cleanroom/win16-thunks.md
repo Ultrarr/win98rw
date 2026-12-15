@@ -422,8 +422,8 @@ cdecl and varargs entries pop nothing; 255 = not known).
   caller's stack stays right. An entry whose size is not known pops 0.
 - `GetProcAddress` of such an entry, by ordinal or name, gives the same
   stub.
-- A known module with no built-in code at all (`SYSTEM`, `SOUND`,
-  `DDEML`) loads as an empty built-in, every entry stubbed.
+- A known module with no built-in code at all (`SYSTEM`, `SOUND`)
+  loads as an empty built-in, every entry stubbed.
 - `W16_CheckTables()` (an export) compares the argument sizes of the
   built-in entries with the table and logs each difference; W16TEST
   check 55 wants none.
@@ -550,6 +550,14 @@ SZDD file through LZEXPAND, a periodic MMSYSTEM timer). Check 67 calls
 95's file functions and `W16MID.DRV` through `OpenDriver`,
 `SendDriverMessage` (`DRV_USER` answers with the id it got) and
 `CloseDriver`.
+
+Checks 107-113 are DDE ([dde.md](dde.md), "16-bit programs") with the
+16-bit program `W16APP.EXE dde`: it is a client of W16TEST's DDEML
+server by `WM_DDE_*` messages and through Win16's DDEML (a request, a
+poke, an execute each), then W16TEST is a client of its 16-bit DDEML
+server and of its window that answers the messages itself. `SHELL /T`
+(failure 45) starts `W16APP.EXE progman`, which asks the shell's
+Program Manager server for a group by messages.
 
 ### 7.6 Generic thunk return values
 

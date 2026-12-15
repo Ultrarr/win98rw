@@ -82,6 +82,40 @@ static int gfind(u16 sel)
     return -1;
 }
 
+/* for the DDE messages (dde16.c): a global block with a copy of n bytes,
+ * a block's memory and size, and its release */
+u16 w16_gcopy(const void *p, u32 n)
+{
+    u16 s = galloc(n ? n : 1, 0);
+    int i = gfind(s);
+    if (i < 0)
+        return 0;
+    if (p && n)
+        memcpy((void *)glob[i].lin, p, n);
+    return ghandle(s);
+}
+
+void *w16_gmem(u16 h, u32 *size)
+{
+    int i = gfind(h);
+    if (i < 0 || !glob[i].size)
+        return 0;
+    if (size)
+        *size = glob[i].size;
+    return (void *)glob[i].lin;
+}
+
+void w16_gfree(u16 h)
+{
+    int i = gfind(h);
+    if (i < 0)
+        return;
+    for (u32 t = 0; t < glob[i].tiles; t++)
+        w16_sel_free((u16)(glob[i].sel + 8 * t));
+    mem_free((void *)glob[i].lin);
+    glob[i].sel = 0;
+}
+
 static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
 {
     return ghandle(galloc(D(f, 0), A(f, 4)));
@@ -1742,11 +1776,11 @@ const struct w16builtin *w16_builtin(const char *name)
     if (!stricmp_(name, "WIN87EM"))
         return &w16_win87em;
     static const struct w16builtin *const more[] = { &w16_commctrl, &w16_ver, &w16_lzexpand, &w16_shell,
-                                                     &w16_ole2nls, &w16_keyboard, &w16_commdlg };
+                                                     &w16_ole2nls, &w16_keyboard, &w16_commdlg, &w16_ddeml };
     for (u32 i = 0; i < sizeof more / sizeof more[0]; i++)
         if (!stricmp_(name, more[i]->name))
             return more[i];
-    /* the other system modules (SYSTEM, SOUND, DDEML): every entry a stub */
+    /* the other system modules (SYSTEM, SOUND): every entry a stub */
     static struct w16builtin empty[16];
     for (int i = 0; i < w16_nknown && i < 16; i++)
         if (!stricmp_(name, w16_known[i].name)) {

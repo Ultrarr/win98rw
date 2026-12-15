@@ -968,7 +968,7 @@ $(B)/W16MID.DRV: tests/w16mid/w16mid.c $(OW)/binl64/wcc
 $(B)/W16APP.EXE: tests/w16app/w16app.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/w16app
 	$(OWENV) wcc -q -bt=windows -ml -zW -zu -we -fo=$(B)/w16app/w16app.obj tests/w16app/w16app.c
-	$(OWENV) wlink op q system windows name $@ file $(B)/w16app/w16app.obj \
+	$(OWENV) wlink op q system windows name $@ file $(B)/w16app/w16app.obj library ddeml.lib \
 		import DIGETCLASSDEVS SETUPX.304 import DIBUILDCOMPATDRVLIST SETUPX.300 \
 		import DIBUILDCLASSDRVLIST SETUPX.301 import DICALLCLASSINSTALLER SETUPX.308 \
 		import DIDESTROYDEVICEINFOLIST SETUPX.305

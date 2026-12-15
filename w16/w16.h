@@ -145,7 +145,7 @@ void w16_lock_take(int n);
 
 extern const struct w16builtin w16_kernel, w16_dibeng, w16_user, w16_ddhal, w16_gdi, w16_mmsystem, w16_toolhelp,
     w16_win87em, w16_setupx, w16_commctrl, w16_ver, w16_lzexpand, w16_shell, w16_ole2nls, w16_keyboard,
-    w16_commdlg;
+    w16_commdlg, w16_ddeml;
 const struct w16builtin *w16_builtin(const char *name);
 extern int w16_pop;              /* bytes the current entry pops, if not argbytes */
 
@@ -162,6 +162,13 @@ int w16_file_close(u16 h);
 
 /* kernel16.c */
 u16 w16_const_sel(u32 lin);
+u16 w16_gcopy(const void *p, u32 n);     /* a global block holding a copy */
+void *w16_gmem(u16 h, u32 *size);
+void w16_gfree(u16 h);
+/* dde16.c: the WM_DDE_* messages' lParam between the 16-bit and 32-bit forms */
+int w16_is_dde(u32 m);
+u32 w16_dde_to32(HWND to, u16 m, u16 from, u32 lp16, int posted);
+u32 w16_dde_to16(HWND to, u32 m, u32 from, u32 lp);
 void w16_kernel_init(void);
 
 #endif
