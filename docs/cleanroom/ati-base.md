@@ -2230,11 +2230,11 @@ the same results on SE.
 | Restore and release the primary after the two switches | No primary | 7900h |
 
 At 16 bpp GetGammaRamp on a lost primary returned DDERR_SURFACELOST
-(887601C2h). The two win98rw runs each matched 68 of 71 log lines,
+(887601C2h). The earlier win98rw runs each matched 68 of 71 log lines,
 excluding initial desktop setup. All three differences occurred after
 the explicit 16 → 8 → 16 round trip. SE retained 7900h at primary
 release, after returning to normal and after releasing DirectDraw.
-win98rw restores the desktop curve at primary release and reads 8000h
+win98rw originally restored the desktop curve at primary release and read 8000h
 at all three points. Keep this case separate from Alt+Tab and the
 ordinary release test when checking other drivers.
 
@@ -2243,7 +2243,49 @@ mach64_ragepro on the Pentium II profile. Compare against win98rw
 on mach64_ragepro_pci. All 13 file hashes matched per pair. The
 gamma probes gave identical logs at 8 bpp (23 lines), at 16 bpp
 (29 lines) and through the four lifetime cases (71 lines).
-The Windows 98 SE reference runs above used PCI.
+
+On SE AGP the three identical executables and all five BASE files
+matched the PCI hashes. The lifetime reports on SE matched across
+buses, including the initial change to 16 bpp. All 16 gamma method
+results matched win98rw on AGP. The device dwCaps2 values on SE AGP
+were 0048BE7Ch and 004ABE7Ch. The additional 0600h flags describe
+[nonlocal video memory](#local-and-nonlocal-video-memory). The HEL
+difference above also applies on AGP.
+
+#### Separating the screen curve from the primary
+
+On SE PCI use the same 16-bit desktop and both installed packages.
+At red entry 128 the curves with divisors 1024, 2048 and 4096 give
+7100h, 7900h and 7D00h on the screen. Use an exclusive primary.
+Write the second curve through DirectDraw. Switch explicitly with
+SetDisplayMode from 16 to 8 and back to 16, then restore the lost
+primary. At each step query both the screen DC and the gamma interface.
+
+| Additional operation | Screen after Restore | Screen after a new DirectDraw write of the first curve | Screen after releasing the primary |
+| --- | --- | --- | --- |
+| None | 7900h | 7100h | 7900h |
+| Set the third curve via GDI before switching | 7D00h | 7100h | 7D00h |
+| Set the third curve via GDI just after Restore | 7900h before that write | 7100h | 7D00h |
+
+DirectDraw still reads 7979h after Restore in all three cases.
+Omitting the new DirectDraw write in the second case leaves 7D00h
+on release. A GDI-only round trip also preserves the screen curve.
+Requesting the current mode without a switch preserves the original
+desktop backup. Ordinary release then restores 8000h. In a separate
+BASE test reversing the game curves restored 7100h on release.
+
+The mode change ends DirectDraw's screen override. The next
+exclusive write saves the current screen curve. The primary keeps
+its own copy throughout. Both PCI drivers now match SE on all 125
+records of the seven cases after initial setup. The BASE lifetime
+test also matches SE on AGP through release.
+
+Keep RestoreDisplayMode separate. In a BASE PCI run SE started at
+8 bpp, switched to 16 via ChangeDisplaySettings with flags zero,
+then to 8 via DirectDraw. RestoreDisplayMode succeeded but the
+screen stayed at 8 bpp. Restoring the 16-bit primary returned
+8876024Bh. The win98rw run booted at 16 bpp. Compare like starting
+conditions before changing this behavior.
 
 ### HEL palette formats
 
