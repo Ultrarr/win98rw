@@ -82,7 +82,8 @@ static void cpu_test(int report)
         ((si.wProcessorRevision >> 8) & 15) != ((a >> 4) & 15)))
         fail(124, "GetSystemInfo processor revision");
     if (!!cx8 != !!(d & bit_CMPXCHG8B) || !!mmx != !!(d & bit_MMX) || !!tsc != !!(d & 16) ||
-        IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE) || IsProcessorFeaturePresent(~0u))
+        !!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE) != ((d & (bit_FXSAVE | bit_SSE)) == (bit_FXSAVE | bit_SSE)) ||
+        IsProcessorFeaturePresent(~0u))
         fail(125, "IsProcessorFeaturePresent");
 }
 
@@ -483,6 +484,127 @@ static EXCEPTION_DISPOSITION __cdecl catch_it(EXCEPTION_RECORD *r, void *frame, 
     c->Ebp = f->ebp;
     c->Eip = f->resume;
     return ExceptionContinueExecution;
+}
+
+/* ---------------------------------------------------------------- SSE */
+
+/* On a CPU with SSE the kernel saves the FPU with FXSAVE and sets
+ * CR4.OSFXSR (kernel/vm.c): each thread has its own XMM registers and
+ * MXCSR, a new thread starts with MXCSR 1F80h, and an unmasked SSE
+ * exception reaches the thread's handlers. */
+static DWORD sse_mxcsr(void)
+{
+    DWORD m;
+    __asm__ volatile("stmxcsr %0" : "=m"(m));
+    return m;
+}
+
+static void sse_set(DWORD m)
+{
+    __asm__ volatile("ldmxcsr %0" :: "m"(m));
+}
+
+/* XMM0-XMM7 from 32 dwords, and back */
+static void xmm_load(const DWORD *v)
+{
+    __asm__ volatile("movups 0(%0), %%xmm0\n\tmovups 16(%0), %%xmm1\n\t"
+                     "movups 32(%0), %%xmm2\n\tmovups 48(%0), %%xmm3\n\t"
+                     "movups 64(%0), %%xmm4\n\tmovups 80(%0), %%xmm5\n\t"
+                     "movups 96(%0), %%xmm6\n\tmovups 112(%0), %%xmm7" :: "r"(v) : "memory");
+}
+
+static void xmm_store(DWORD *v)
+{
+    __asm__ volatile("movups %%xmm0, 0(%0)\n\tmovups %%xmm1, 16(%0)\n\t"
+                     "movups %%xmm2, 32(%0)\n\tmovups %%xmm3, 48(%0)\n\t"
+                     "movups %%xmm4, 64(%0)\n\tmovups %%xmm5, 80(%0)\n\t"
+                     "movups %%xmm6, 96(%0)\n\tmovups %%xmm7, 112(%0)" :: "r"(v) : "memory");
+}
+
+static volatile LONG sse_bad, sse_turns;
+
+static int same32(const DWORD *a, const DWORD *b)
+{
+    for (int i = 0; i < 32; i++)
+        if (a[i] != b[i])
+            return 0;
+    return 1;
+}
+
+/* Fills the XMM registers and MXCSR with its own values, gives the CPU
+ * away many times and checks they are still there. */
+static DWORD WINAPI sse_thread(void *arg)
+{
+    DWORD seed = (DWORD)(DWORD_PTR)arg, want[32], got[32];
+    for (int i = 0; i < 32; i++)
+        want[i] = seed * 0x9E3779B9u + (DWORD)i * 0x01010101u;
+    DWORD m = seed & 1 ? 0x9F80 : 0x3F80;   /* round toward zero / down */
+    if (sse_mxcsr() != 0x1F80)
+        InterlockedIncrement((LONG *)&sse_bad);
+    sse_set(m);
+    xmm_load(want);
+    for (int k = 0; k < 200; k++) {
+        Sleep(0);
+        InterlockedIncrement((LONG *)&sse_turns);
+        xmm_store(got);
+        if (!same32(got, want) || sse_mxcsr() != m) {
+            InterlockedIncrement((LONG *)&sse_bad);
+            break;
+        }
+    }
+    return 0;
+}
+
+static void sse_invalid(void *arg)
+{
+    static const float minus_one = -1.0f;
+    float r;
+    (void)arg;
+    sse_set(0x1F80 & ~0x80u);       /* invalid operation unmasked */
+    __asm__ volatile("sqrtss %1, %%xmm0\n\tmovss %%xmm0, %0" : "=m"(r) : "m"(minus_one));
+    after = 1;
+}
+
+static void sse_test(void)
+{
+    unsigned a, b, c, d;
+    if (!__get_cpuid(1, &a, &b, &c, &d) || (d & (bit_FXSAVE | bit_SSE)) != (bit_FXSAVE | bit_SSE))
+        return;                     /* the 486, the Pentium MMX, the Crusoe: no SSE */
+    if (!IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE))
+        fail(139, "SSE: IsProcessorFeaturePresent(PF_XMMI_INSTRUCTIONS_AVAILABLE)");
+    if (sse_mxcsr() != 0x1F80)
+        fail(139, "SSE: MXCSR of the first thread is 1F80h");
+    /* this thread's registers stay its own while the others run */
+    DWORD mine[32], back[32];
+    for (int i = 0; i < 32; i++)
+        mine[i] = 0xA5A50000u + (DWORD)i;
+    sse_set(0x5F80);                /* round up */
+    xmm_load(mine);
+    HANDLE t[3];
+    for (int i = 0; i < 3; i++)
+        if (!(t[i] = CreateThread(NULL, 0, sse_thread, (void *)(DWORD_PTR)(i + 1), 0, NULL)))
+            fail(140, "SSE: CreateThread");
+    while (WaitForMultipleObjects(3, t, TRUE, 0) == WAIT_TIMEOUT) {
+        Sleep(0);
+        xmm_store(back);
+        if (!same32(back, mine) || sse_mxcsr() != 0x5F80)
+            fail(140, "SSE: XMM registers and MXCSR are kept per thread (the first thread)");
+    }
+    for (int i = 0; i < 3; i++)
+        CloseHandle(t[i]);
+    if (sse_bad || sse_turns != 600)
+        fail(140, "SSE: XMM registers and MXCSR are kept per thread, a new thread starts with 1F80h");
+    sse_set(0x1F80);
+    /* an unmasked SSE exception is #XM: STATUS_FLOAT_MULTIPLE_TRAPS.
+     * QEMU's emulated CPU raises none: it only sets the flag. */
+    after = 0;
+    int took = guarded(sse_invalid, NULL, catch_it);
+    if (!took && after && (sse_mxcsr() & 1))
+        say("W32TEST: SSE: this CPU raised no SSE exception (QEMU does not), not checked\r\n");
+    else if (took != 1 || after || seen.ExceptionCode != STATUS_FLOAT_MULTIPLE_TRAPS)
+        fail(141, "SSE: an unmasked invalid operation reaches the thread's handler");
+    sse_set(0x1F80);
+    say("W32TEST: SSE: XMM registers and MXCSR per thread\r\n");
 }
 
 /* fixes the faulting instruction's result and goes on after it */
@@ -1666,6 +1788,7 @@ void __stdcall start(void)
     driver_helpers();
     win98_extras();
     timer_test();
+    sse_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

@@ -836,6 +836,46 @@ void vm_irq_kernel(u32 irq)
 
 /* ------------------------------------------------------------------ FPU */
 
+/* CPUID 1 EDX: FXSAVE/FXRSTOR, SSE. CR4: OSFXSR, OSXMMEXCPT. */
+#define CPUID_FXSR (1u << 24)
+#define CPUID_SSE  (1u << 25)
+#define CR4_OSFXSR (1u << 9)
+#define CR4_OSXMMEXCPT (1u << 10)
+static u8 fpu_fx;                   /* images are FXSAVE's (FPU_IMG) */
+static u8 fpu_sse;                  /* SSE is on: MXCSR starts at 1F80h */
+/* the bytes of an image that hold state: FNSAVE's 108, or FXSAVE's
+ * x87/MMX and XMM part (bytes 288-511 are reserved) */
+static u32 fpu_dwords = 108 / 4;
+
+static inline void fpu_save(void *p)
+{
+    if (fpu_fx)
+        __asm__ volatile("fxsave %0" : "=m"(*(u8 (*)[FPU_IMG])p));
+    else
+        __asm__ volatile("fnsave %0" : "=m"(*(u8 (*)[108])p));
+}
+
+static inline void fpu_load(const void *p)
+{
+    if (fpu_fx)
+        __asm__ volatile("fxrstor %0" :: "m"(*(const u8 (*)[FPU_IMG])p));
+    else
+        __asm__ volatile("frstor %0" :: "m"(*(const u8 (*)[108])p));
+}
+
+/* a context that has not used the FPU yet: as after reset */
+static inline void fpu_fresh(void)
+{
+    static const u32 mxcsr = 0x1F80;
+    __asm__ volatile("fninit");
+    if (fpu_sse)
+        __asm__ volatile("ldmxcsr %0" :: "m"(mxcsr));
+}
+
+/* where VM v's FPU image is while another has the FPU: the running
+ * thread's own (vm_fpu_switch) or the VM's */
+#define FPU_AT(v) ((v)->fpu_at ? (v)->fpu_at : (v)->fpu)
+
 static void fpu_init(void)
 {
     u16 sw = 0xFFFF;
@@ -848,12 +888,35 @@ static void fpu_init(void)
     }
     if (fpu_present)
         write_cr0(read_cr0() | 2);  /* MP: WAIT also notices a switch */
+    /* A CPU with FXSAVE (Pentium II, Pentium III, Athlon and later) saves
+     * the FPU with it, and with SSE the OS says so (CR4), as Windows 98
+     * Second Edition does: programs can then use SSE, its registers go
+     * with their thread, and an unmasked SSE exception is #XM (19), which
+     * a Win32 program sees as STATUS_FLOAT_MULTIPLE_TRAPS. The 486, the
+     * Pentium MMX and the Crusoe keep FNSAVE. */
+    if (fpu_present && boot.has_cpuid && (boot.cpu_features & CPUID_FXSR)) {
+        u32 cr4, on = CR4_OSFXSR;
+        fpu_sse = (boot.cpu_features & CPUID_SSE) != 0;
+        if (fpu_sse)
+            on |= CR4_OSXMMEXCPT;
+        __asm__ volatile("mov %%cr4, %0" : "=r"(cr4));
+        cr4 |= on;
+        __asm__ volatile("mov %0, %%cr4" :: "r"(cr4));
+        fpu_fx = 1;
+        fpu_dwords = 288 / 4;
+        fpu_fresh();
+    }
     fpu_owner = vm_cur;
 }
 
 int vm_fpu_present(void)
 {
     return fpu_present;
+}
+
+int vm_fpu_sse(void)
+{
+    return fpu_sse;
 }
 
 int vm_nm(struct regs *r)
@@ -865,13 +928,13 @@ int vm_nm(struct regs *r)
     struct vm *v = vm_cur;
     if (fpu_owner != v) {
         if (fpu_owner) {
-            __asm__ volatile("fnsave %0" : "=m"(fpu_owner->fpu));
+            fpu_save(FPU_AT(fpu_owner));
             fpu_owner->fpu_valid = 1;
         }
         if (v->fpu_valid)
-            __asm__ volatile("frstor %0" :: "m"(v->fpu));
+            fpu_load(FPU_AT(v));
         else
-            __asm__ volatile("fninit");
+            fpu_fresh();
         fpu_owner = v;
     }
     return 1;
@@ -879,29 +942,46 @@ int vm_nm(struct regs *r)
 
 /* Threads of a DPMI client (dpmi.c): the running VM's FPU state goes to
  * save, load becomes its state; the FPU follows on first use as after a
- * VM switch. */
+ * VM switch. Both are FPU_IMG bytes, 16-byte aligned, and load stays
+ * where it is while its thread runs: the VM's image is there (fpu_at),
+ * so a switch copies nothing (on a CPU with FXSAVE an image is 288
+ * bytes). */
 void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid)
 {
     struct vm *v = vm_cur;
     if (!fpu_present)
         return;
-    _Static_assert(sizeof v->fpu == 108, "32-bit FNSAVE image");
     if (fpu_owner == v) {
         /* The live state goes straight to the outgoing thread. */
-        __asm__ volatile("clts\n fnsave %0" : "=m"(*(u8 (*)[sizeof v->fpu])save));
+        __asm__ volatile("clts");
+        fpu_save(save);
         *save_valid = 1;
         fpu_owner = NULL;
         write_cr0(read_cr0() | 8);
     } else {
         /* TS is already set. A thread that never used the FPU has
-         * no image to copy: vm_nm starts it with FNINIT. */
+         * no image to copy: vm_nm starts it fresh. */
         *save_valid = v->fpu_valid;
-        if (v->fpu_valid)
-            copy_dwords(save, v->fpu, sizeof v->fpu / 4);
+        if (v->fpu_valid && FPU_AT(v) != save)
+            copy_dwords(save, FPU_AT(v), fpu_dwords);
     }
-    if (load_valid)
-        copy_dwords(v->fpu, load, sizeof v->fpu / 4);
+    v->fpu_at = load_valid ? (u8 *)load : NULL;
     v->fpu_valid = load_valid;
+}
+
+/* Before the threads' images move, are cleared or freed, and before a
+ * load given to vm_fpu_switch goes: each VM's image goes back to its own
+ * place. */
+void vm_fpu_detach(void)
+{
+    for (u32 i = 0; i < MAX_VMS; i++) {
+        struct vm *v = &vms[i];
+        if (!v->fpu_at)
+            continue;
+        if (v->fpu_valid && fpu_owner != v)
+            copy_dwords(v->fpu, v->fpu_at, fpu_dwords);
+        v->fpu_at = NULL;
+    }
 }
 
 /* ------------------------------------------------- screen focus (VDD) */
@@ -1570,6 +1650,7 @@ static void reap(void)
             frame_free(v->pt);
             if (fpu_owner == v)
                 fpu_owner = NULL;
+            v->fpu_at = NULL;
             v->state = VM_FREE;
             again = 1;
         }

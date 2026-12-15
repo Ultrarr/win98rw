@@ -705,8 +705,13 @@ EXPORT BOOL WINAPI IsBadStringPtrA(LPCSTR p, UINT_PTR n) { return !p && n; }
 
 EXPORT BOOL WINAPI IsProcessorFeaturePresent(DWORD f)
 {
-    /* MMX shares the saved x87 state. FNSAVE does not preserve XMM. */
+    /* MMX shares the saved x87 state. SSE and SSE2 need the kernel's
+     * FXSAVE and CR4.OSFXSR, which it sets on every CPU that has both
+     * (kernel/vm.c fpu_init). */
+    const u32 fxsr = 1u << 24;
     switch (f) {
+    case PF_XMMI_INSTRUCTIONS_AVAILABLE: return (k32_cpu_features & (fxsr | 1u << 25)) == (fxsr | 1u << 25);
+    case PF_XMMI64_INSTRUCTIONS_AVAILABLE: return (k32_cpu_features & (fxsr | 1u << 26)) == (fxsr | 1u << 26);
     case PF_COMPARE_EXCHANGE_DOUBLE: return !!(k32_cpu_features & (1u << 8));
     case PF_MMX_INSTRUCTIONS_AVAILABLE: return !!(k32_cpu_features & (1u << 23));
     case PF_RDTSC_INSTRUCTION_AVAILABLE: return !!(k32_cpu_features & (1u << 4));

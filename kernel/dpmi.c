@@ -835,6 +835,8 @@ static int host_grow(void **t, u32 *cap, u32 esize, u32 n, u32 max)
         c *= 2;
     if (c > max)
         c = max;
+    if (*t)
+        vm_fpu_detach();            /* the threads' FPU images may move */
     void *q = *t ? heap_realloc(*t, c * esize, 1) : heap_alloc(c * esize, 1);
     if (!q)
         return 0;
@@ -1169,6 +1171,7 @@ enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT, CT_IOWAIT };
 
 void ct_reset(void)
 {
+    vm_fpu_detach();
     memset(H->cts, 0, H->ct_cap * sizeof *H->cts);
     H->cts[0].state = CT_RUN;
     H->cts[0].prio = CT_PRIO_NORMAL;
@@ -2691,6 +2694,7 @@ void host_tabs_free(struct dpmi_host *h)
 {
     heap_free(h->blocks);
     heap_free(h->as_tab);
+    vm_fpu_detach();
     heap_free(h->cts);
     h->blocks = NULL;
     h->as_tab = NULL;
