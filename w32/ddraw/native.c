@@ -22,6 +22,7 @@
 #define CB32_CANCREATESURFACE 0x20
 #define CB32_GETSCANLINE 0x80
 #define SURFCB32_DESTROYSURFACE 0x01
+#define SURFCB32_FLIP 0x02
 #define SURFCB32_LOCK 0x08
 #define SURFCB32_UNLOCK 0x10
 #define SURFCB32_BLT 0x20
@@ -57,6 +58,13 @@ static int in_vram(LPDDRAWI_DDRAWSURFACE_LCL l)
 #define VCB(name, flag) (active && (vcb.dwFlags & (flag)) ? vcb.name : NULL)
 #define VSURF(name, flag) (active && (vsurf.dwFlags & (flag)) ? vsurf.name : NULL)
 
+static void clear_placement(struct surface *s)
+{
+    s->gbl.fpVidMem = 0;
+    s->gbl.dwBlockSizeX = s->gbl.dwBlockSizeY = 0;
+    s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
+}
+
 /* While a callback runs, the heap exports tag the driver's allocations
  * with the surface. A separate identity is needed even when the next
  * mode puts the heap back at exactly the same address. */
@@ -72,9 +80,100 @@ void native_release(struct surface *s)
         native_client = prev;
     }
     vram_discard(s);
-    s->gbl.fpVidMem = 0;
-    s->gbl.dwBlockSizeX = s->gbl.dwBlockSizeY = 0;
-    s->gbl.dwReserved1 = s->lcl.dwReserved1 = 0;
+    clear_placement(s);
+}
+
+static int claim_rows(struct surface *owner, struct surface *s)
+{
+    LONG pitch = s->gbl.lPitch;
+    DWORD h = s->desc.dwHeight;
+    return s->gbl.fpVidMem && pitch > 0 && (DWORD)pitch >= row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat) &&
+           h <= ~0u / (DWORD)pitch && vram_claim(owner, s, s->gbl.fpVidMem, h * pitch);
+}
+
+/* A chain is one overlay. Drivers can refuse a second independent
+ * overlay while accepting several buffers in one CreateSurface. */
+HRESULT native_overlay_chain(struct surface *root)
+{
+    LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
+    if (!make || !dd_gbl.vmiData.dwNumHeaps ||
+        !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
+        return DDERR_NOOVERLAYHW;
+    DDSURFACEDESC desc = { 0 };
+    desc.dwSize = sizeof desc;
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT | DDSD_BACKBUFFERCOUNT;
+    desc.dwWidth = root->desc.dwWidth;
+    desc.dwHeight = root->desc.dwHeight;
+    desc.ddpfPixelFormat = root->desc.ddpfPixelFormat;
+    desc.dwBackBufferCount = root->desc.dwBackBufferCount;
+    desc.ddsCaps.dwCaps = root->desc.ddsCaps.dwCaps & ~(DDSCAPS_FRONTBUFFER | DDSCAPS_LOCALVIDMEM);
+    LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
+    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, TRUE, DD_OK, NULL };
+    if (can && can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
+        return c.ddRVal;
+
+    LPDDRAWI_DDRAWSURFACE_LCL list[MAX_BACK + 1];
+    struct surface *s = root;
+    DWORD n = 0;
+    do {
+        list[n++] = &s->lcl;
+        s->lcl.ddsCaps.dwCaps = s->desc.ddsCaps.dwCaps | DDSCAPS_LOCALVIDMEM;
+        s->gbl.fpVidMem = 0;
+        s->gbl.lPitch = 0;
+        s = s->chain;
+    } while (s != root);
+    DDHAL_CREATESURFACEDATA d = { &dd_gbl, &desc, list, n, DD_OK, NULL };
+    struct surface *prev = native_client;
+    native_client = root;
+    DWORD r = make(&d);
+    native_client = prev;
+    if (r != DDHAL_DRIVER_HANDLED || FAILED(d.ddRVal)) {
+        vram_discard(root);
+        /* A lost chain can be restored again after a failed attempt. */
+        do {
+            clear_placement(s);
+            s = s->chain;
+        } while (s != root);
+        return r == DDHAL_DRIVER_HANDLED ? d.ddRVal : DDERR_INVALIDPIXELFORMAT;
+    }
+    /* Claim the front last, so no two members can share a block. */
+    int valid = 1;
+    do {
+        s = s->chain;
+        if (!claim_rows(root, s))
+            valid = 0;
+    } while (s != root);
+    if (!valid) {
+        do {
+            s = s->chain;
+            native_release(s);
+        } while (s != root);
+        return DDERR_INVALIDPIXELFORMAT;
+    }
+    calls++;
+    return DD_OK;
+}
+
+HRESULT native_overlay_flip(struct surface *front, struct surface *target, DWORD flags)
+{
+    LPDDHALSURFCB_FLIP f = VSURF(Flip, SURFCB32_FLIP);
+    if (!f)
+        return S_FALSE;
+    DDHAL_FLIPDATA d = { &dd_gbl, &front->lcl, &target->lcl, flags, DD_OK, f, NULL, NULL };
+    DWORD handled = f(&d);
+    if (handled == DDHAL_DRIVER_HANDLED && d.ddRVal == DDERR_WASSTILLDRAWING &&
+        (flags & DDFLIP_WAIT) && !(flags & DDFLIP_DONOTWAIT)) {
+        DWORD start = GetTickCount();
+        do {
+            d.ddRVal = DD_OK;
+            handled = f(&d);
+        } while (handled == DDHAL_DRIVER_HANDLED && d.ddRVal == DDERR_WASSTILLDRAWING &&
+                 GetTickCount() - start < 1000);
+    }
+    if (handled != DDHAL_DRIVER_HANDLED)
+        return S_FALSE;
+    calls++;
+    return d.ddRVal;
 }
 
 /* Give the driver a chance to allocate a single local surface before
@@ -140,12 +239,9 @@ HRESULT native_place(struct surface *s)
     native_client = prev;
     HRESULT hr = packed ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
     if (r == DDHAL_DRIVER_HANDLED && SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem) {
-        LONG pitch = s->gbl.lPitch;
-        DWORD h = s->desc.dwHeight;
-        if (pitch > 0 && (DWORD)pitch >= row_bytes(s->desc.dwWidth, pf) &&
-            h <= ~0u / (DWORD)pitch && vram_holds(s, s->gbl.fpVidMem, h * pitch)) {
+        if (claim_rows(s, s)) {
             s->native_mem = 1;
-            s->desc.lPitch = pitch;
+            s->desc.lPitch = s->gbl.lPitch;
             calls++;
             return DD_OK;
         }

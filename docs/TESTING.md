@@ -1779,6 +1779,14 @@ removing a key. To compare displayed pixels, use the
 and [two background colours](cleanroom/ati-base.md#overlay-colour-keys)
 with 86Box screenshots on both systems.
 
+W16DISP also tests [overlay chains](cleanroom/ati-base.md#overlay-flipping-chains).
+W16THAL checks the complete attachment list, returns busy on a
+nonwaiting flip and makes the first waiting flip retry. Check the
+front byte after each call and free memory after a partial rotation.
+The test driver also fails partway through creation and returns two
+pointers into the same block in a separate request. Both failures
+must leave the original amount of video memory free.
+
 Look for `GDI desktop change: PASS` in both HALTEST runs. W16DISP
 rejects the request for 16 bpp. W16RECT changes to RGB555 while its
 test HAL still reports the 8 bpp heap. The window procedure must

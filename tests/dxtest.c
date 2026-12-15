@@ -1919,6 +1919,73 @@ static DWORD hal_free(IDirectDraw *dd)
     return hw.dwVidMemFree;
 }
 
+/* One overlay, two or three buffers. Release the three-buffer chain
+ * after a partial rotation, as in the Rage Pro comparison. */
+static void t_hal_overlay_chain(IDirectDraw *dd, IDirectDrawSurface *p, DDSURFACEDESC d)
+{
+    DWORD free0 = hal_free(dd);
+    IDirectDrawSurface *s = NULL;
+    d.dwFlags |= DDSD_BACKBUFFERCOUNT;
+    d.ddsCaps.dwCaps |= DDSCAPS_COMPLEX | DDSCAPS_FLIP;
+    d.dwBackBufferCount = 3;            /* failed after allocation */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
+    CHECK(!s && hal_free(dd) == free0, "partial chain leaked");
+    d.dwBackBufferCount = 4;            /* overlapping driver buffers */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    CHECK(!s && hal_free(dd) == free0, "aliased chain leaked");
+    for (DWORD n = 2; n <= 3; n++) {
+        d.dwBackBufferCount = n - 1;
+        d.ddpfPixelFormat.dwFourCC = n == 2 ? MAKEFOURCC('U', 'Y', 'V', 'Y') : MAKEFOURCC('Y', 'U', 'Y', '2');
+        HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+        CHECK(hal_free(dd) == free0 - n * 4160, "chain cost");
+        IDirectDrawSurface *buf[3] = { s };
+        for (DWORD i = 0; i < n; i++) {
+            if (i) {
+                DDSCAPS c = { i == 1 ? DDSCAPS_BACKBUFFER : DDSCAPS_FLIP };
+                HR(IDirectDrawSurface_GetAttachedSurface(buf[i - 1], &c, &buf[i]), DD_OK);
+            }
+            LONG pitch;
+            BYTE *bits = lock(buf[i], &pitch);
+            CHECK(pitch == 128, "overlay pitch");
+            bits[0] = (BYTE)(0x80 + i);
+            unlock(buf[i]);
+        }
+        RECT dst = { 32, 48, 224, 144 };
+        HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, DDOVER_SHOW, NULL), DD_OK);
+        HR(IDirectDrawSurface_Flip(s, NULL, DDFLIP_DONOTWAIT), DDERR_WASSTILLDRAWING);
+        for (DWORD i = 0; i <= n + 1; i++) {
+            if (i)
+                HR(IDirectDrawSurface_Flip(s, NULL, DDFLIP_WAIT), DD_OK);
+            CHECK(*lock(s, NULL) == 0x80 + i % n, "overlay front after %u flips", (unsigned)i);
+            unlock(s);
+        }
+        LONG x, y;
+        HR(IDirectDrawSurface_GetOverlayPosition(s, &x, &y), DD_OK);
+        CHECK(x == 32 && y == 48, "flip moved overlay");
+        if (n == 3) {
+            HR(IDirectDrawSurface_Flip(s, buf[2], DDFLIP_WAIT), DD_OK);
+            CHECK(*lock(s, NULL) == 0x80, "targeted flip front");
+            unlock(s);
+            CHECK(*lock(buf[1], NULL) == 0x82, "targeted flip moved the other back");
+            unlock(buf[1]);
+        }
+        HR(IDirectDrawSurface_Flip(s, NULL, DDFLIP_NOVSYNC), DD_OK);
+        BYTE current = *lock(s, NULL);
+        unlock(s);
+        CHECK(current == (n == 2 ? 0x80 : 0x82), "UpdateOverlay fallback");
+        HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
+        dst.top = 52;
+        HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, DDOVER_SHOW, NULL), DD_OK);
+        HR(IDirectDrawSurface_Flip(s, NULL, DDFLIP_NOVSYNC), DDERR_INVALIDPARAMS);
+        CHECK(*lock(s, NULL) == current, "failed flip changed the front");
+        unlock(s);
+        HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
+        for (DWORD i = n; i; i--)
+            IDirectDrawSurface_Release(buf[i - 1]);
+        CHECK(hal_free(dd) == free0, "rotated chain leaked");
+    }
+}
+
 /* W16DISP supplies a duplicate, an unknown format and two packed ones. */
 static void t_hal_overlay(IDirectDraw *dd)
 {
@@ -2030,6 +2097,7 @@ static void t_hal_overlay(IDirectDraw *dd)
     CHECK(read.dwColorSpaceLowValue == 0x1c && read.dwColorSpaceHighValue == 0x1c, "stored overlay key");
     HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
     IDirectDrawSurface_Release(s);
+    t_hal_overlay_chain(dd, p, d);
     d.dwFlags |= DDSD_CKSRCOVERLAY;
     d.ddckCKSrcOverlay = dest;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOCOLORKEYHW);

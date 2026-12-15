@@ -157,16 +157,30 @@ static void block_free(DWORD off, struct surface *owner)
 
 void vram_free(DWORD off) { block_free(off, NULL); }
 
-/* Accept only a range inside an allocation made for this surface.
- * The returned pointer may be aligned up within the block. */
-int vram_holds(struct surface *s, FLATPTR p, DWORD size)
+/* The returned pointer may be aligned up within the block. For a
+ * chain, transfer each back buffer out of the front's allocations. */
+int vram_claim(struct surface *owner, struct surface *s, FLATPTR p, DWORD size)
 {
     DWORD off = (DWORD)p - (DWORD)disp.fb;
     for (int i = 0; i < nblocks; i++)
-        if (blocks[i].owner == s && size <= blocks[i].size && off >= blocks[i].off &&
-            off - blocks[i].off <= blocks[i].size - size)
+        if (blocks[i].owner == owner && size <= blocks[i].size && off >= blocks[i].off &&
+            off - blocks[i].off <= blocks[i].size - size) {
+            blocks[i].owner = s;
             return 1;
+        }
     return 0;
+}
+
+/* The driver may have allocated more than just the visible rows.
+ * Keep all its blocks with the buffer that DestroySurface will see. */
+void vram_swap_owners(struct surface *a, struct surface *b)
+{
+    for (int i = 0; i < nblocks; i++) {
+        if (blocks[i].owner == a)
+            blocks[i].owner = b;
+        else if (blocks[i].owner == b)
+            blocks[i].owner = a;
+    }
 }
 
 /* A failed CreateSurface or a declined DestroySurface can leave

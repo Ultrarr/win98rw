@@ -1316,6 +1316,62 @@ The two packed offscreens follow the same depth rule as the overlay.
 Their own pixel format always uses 16 bits. Record the display depth
 separately to avoid restoring at the wrong depth.
 
+#### Overlay flipping chains
+
+86Box Rage Pro PCI, 4 MiB. Compare Windows 98 SE and win98rw with
+the same BASE or inbox ATIR3 files at 640×480, first 8 then 16 bpp.
+Use IDirectDraw2 with DDSCL_NORMAL and a primary. Create a 64×32
+YUY2 overlay in video memory. Repeat with FLIP, COMPLEX and
+DDSD_BACKBUFFERCOUNT, first one back buffer then two. Try UYVY
+the same way. Measure the change in GetAvailableVidMem for video
+memory before creation, while live and after release.
+
+| Back buffers | Bytes charged | Front bytes after successive Flip calls |
+| --- | ---: | --- |
+| 0 | 4160 | No flip |
+| 1 | 8320 | 66h, 80h, 66h |
+| 2 | 12480 | 66h, 44h, 80h, 66h |
+
+GetAttachedSurface(BACKBUFFER) on the front gives the first back
+buffer. For three surfaces, GetAttachedSurface(FLIP) on that buffer
+gives the third. Only the front reports a back buffer count. Only
+the first back carries BACKBUFFER. Lock each and fill all 32 rows
+of 128 bytes with 80h, 66h and 44h respectively. Show at (32,48)
+scaled to 192×96. Flip with a null target and DDFLIP_WAIT, read the
+position and lock the front after each call. Stop one flip past a
+complete rotation. Hide and release the surfaces.
+
+Both packages agree across the two systems on all 24 creations,
+56 flips and 24 free memory checks after release. The position
+stays at (32,48). Asking BASE to create a separate overlay per
+buffer gave DDERR_CURRENTLYNOTAVAIL. A single CreateSurface with
+the attached surfaces in order accepts the chain. Both drivers can
+return DDERR_WASSTILLDRAWING on the next Flip even with DDFLIP_WAIT.
+
+Repeat with a null target before showing the overlay. Once visible,
+request the last buffer explicitly for a three-surface chain, use a
+null target, request the first back and make two more untargeted
+calls. For a pair, start with a null target. Read all buffers after
+each visible flip. A hidden chain rotates too. An explicit target
+exchanges just that buffer with the front. Both packages match on
+16 hidden flips, 80 visible flips and 120 back buffer readbacks.
+
+For a scanout check at 16 bpp leave each frame on screen for
+3.6 seconds. Start with three YUY2 buffers, then two UYVY buffers.
+Capture the initial frame and one full rotation of each chain.
+Compare the 192×96 rectangle at (32,48) in 86Box screenshots.
+All 14 pairs across both drivers match pixel for pixel. The colour
+at the centre cycles through 808080h, 418237h, 008400h, 808080h
+for YUY2 and 808080h, 418237h, 808080h for UYVY.
+
+For mode changes, use a 128×64 YUY2 overlay with two back buffers
+and UYVY with one. Keep a reference to the first back. Show with
+the stored destination key and flip once. Change the desktop depth
+and repeat the loss and restore checks above. Flip while lost gives
+DDERR_SURFACELOST. After returning to the original depth, restore
+the front and check the back too. Show and flip again. All eight
+cycles agree, including the failed Restore at the other depth.
+
 ### Blits with and without software fallback
 
 Use fresh objects in order N, H, E, releasing each before the next.

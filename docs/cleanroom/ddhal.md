@@ -263,6 +263,15 @@ a new mode.
   that entry is absent. Keep visibility on the surface, separate
   from the SetInfo count reported through GetCaps. See the
   [Rage Pro comparison](ati-base.md#packed-yuv-overlays).
+- **Overlay chains.** Build the attachments first. Pass the front
+  and backs to one CreateSurface in flip order. Attribute allocations
+  to the front during the callback. Claim a separate block for each
+  back and check the front last. Require complete rows in every block
+  before using any of them. Recreate the whole list on Restore.
+  Call the driver's Flip (0002h) with current and target surfaces
+  before exchanging their memory. Rotate the heap ownership, pitch
+  and global driver data with the pixels. Keep local data with the
+  surface. See [the chain checks](ati-base.md#overlay-flipping-chains).
 - **Callbacks used**, each only when its flag says it is 32-bit:
   Blt, when the destination (and the source, if any) are in video
   memory and the driver's own caps cover the operation (`DDCAPS_BLT`,

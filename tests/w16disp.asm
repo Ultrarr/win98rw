@@ -490,7 +490,7 @@ fix_deletedc equ $ - 4
 %endif
         ; the 32-bit functions W16THAL.DLL wrote into the shared block:
         ; CreateSurface, Blt, Lock, WaitForVerticalBlank, GetBltStatus,
-        ; CanCreateSurface, DestroySurface
+        ; CanCreateSurface, DestroySurface, UpdateOverlay, SetOverlayPosition, Flip
         mov     si, shared
         mov     di, ddcb + 12           ; CreateSurface
         call    copy4
@@ -510,6 +510,8 @@ fix_deletedc equ $ - 4
         mov     di, surfcb + 48         ; UpdateOverlay
         call    copy4
         mov     di, surfcb + 52         ; SetOverlayPosition
+        call    copy4
+        mov     di, surfcb + 12         ; Flip
         call    copy4
         mov     [halinfo + 426], ds
 %endif
@@ -603,7 +605,7 @@ fbsel:  dw      0
 fbbase: dd      0
 pdev:   dd      0
 setinfo: dd     0
-shared: times 9 dd 0
+shared: times 10 dd 0
 s_hal:  db      'W16THAL.DLL', 0
 %ifdef RECT_HEAP
 s_entry: db     'InitZero', 0
@@ -617,7 +619,7 @@ ddcb:   dd      48, 32h                 ; CreateSurface, CanCreateSurface, WaitF
 surfcb: dd      64, 129h                ; DestroySurface, Lock, Blt, GetBltStatus
 %else
 fourcc: db      'UYVY', 'TEST', 'UYVY', 'YUY2'
-surfcb: dd      64, 0D29h               ; also UpdateOverlay and SetOverlayPosition
+surfcb: dd      64, 0D2Bh               ; also UpdateOverlay, SetOverlayPosition and Flip
 %endif
         times 14 dd 0
 %ifdef RECT_HEAP
