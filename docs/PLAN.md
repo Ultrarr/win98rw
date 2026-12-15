@@ -847,8 +847,10 @@ Done:
   times faster and takes half of the idle CPU. Starting a program that
   opens a window and starting FM.EXE are ahead again since #248 (they
   fell behind with the icons, #195, and the erase when a window is
-  shown, #203); making, painting and closing a window is behind again
-  on two profiles (see Left).
+  shown, #203); making, painting and closing a window, which #262 had
+  put behind on the Pentium MMX and Pentium III profiles, is ahead on
+  all three again (the frame drawn once when a window is shown, the
+  clock read in GetMessage only for a thread with timers).
 - File calls on the kernel's own disks are 1.7 to 7 times faster than
   through DOS (#124) and all faster than on Windows 98: opening a file
   and listing a folder by about 35 %, small files by more than half,
@@ -885,12 +887,6 @@ Left:
   speaker's timer ([BENCH.md](BENCH.md#games))
 - [ ] Extend [86Box tests](../86box/README.md) beyond the existing
   Parkan and Half-Life CD audio checks and the NFS II SE profiles.
-- [ ] Creating, painting and closing a window is behind Windows 98 on
-  the Pentium MMX and Pentium III profiles (1.39 ms against 1.03 ms and
-  0.34 ms against 0.26 ms) since the full run of 2026-12-13; the full
-  run after #264 still had it ahead, so the cause lies in #262 or
-  #265–#273. The message round trip takes two thirds longer since then
-  as well and is still ahead ([BENCH.md](BENCH.md#results))
 - [ ] Power management on a laptop: the battery next to the clock, the
   lid, the sleep key and the devices after waking
   ([cleanroom/apm.md](cleanroom/apm.md#7-on-real-hardware))
