@@ -27,6 +27,11 @@ static FLATPTR first;
 static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
 {
     const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
+    if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_FOURCC) &&
+        s->dwWidth == 70 && s->ddpfPixelFormat.dwFourCC == MAKEFOURCC('U', 'Y', 'V', 'Y')) {
+        d->ddRVal = DD_OK;               /* CreateSurface leaves allocation to the runtime */
+        return HANDLED;
+    }
     if ((s->dwFlags & DDSD_PIXELFORMAT) && s->ddpfPixelFormat.dwFlags == DDPF_ALPHA) {
         if (s->ddpfPixelFormat.dwAlphaBitDepth != 8 && s->ddpfPixelFormat.dwAlphaBitDepth != 2)
             return NOTHANDLED;

@@ -209,6 +209,7 @@ struct surface {
     DWORD vram_off;
     int is_primary;                 /* the visible page (front of the primary chain) */
     DWORD gen;                      /* mode_gen at creation: lost when it changes */
+    int display_bpp;                /* desktop depth at creation, independent of the FourCC */
     int lost;
     enum { SURF_UNLOCKED, SURF_READ, SURF_WRITE, SURF_WRITE_RECT } locked;
     RECT lock_rect;                 /* SURF_WRITE_RECT on a Mode X primary */

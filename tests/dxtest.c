@@ -1954,8 +1954,24 @@ static void t_hal_overlay(IDirectDraw *dd)
     DDCOLORKEY single = { 0x1c, 0x1c };
     HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_DESTOVERLAY, &single), DDERR_NOTAOVERLAYSURFACE);
     IDirectDrawSurface_Release(s);
+    d.dwWidth = 68;                      /* short driver buffer, no fallback */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.dwWidth = 70;                      /* accepted format, no driver allocation */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    BYTE *row = lock(s, &pitch);
+    CHECK(pitch == 144 && hal_free(dd) == free0 - 144 * 32, "runtime YUV allocation");
+    row[31 * pitch + 139] = 0x7b;
+    unlock(s);
+    row = lock(s, &pitch);
+    CHECK(row[31 * pitch + 139] == 0x7b, "last packed YUV byte");
+    unlock(s);
+    IDirectDrawSurface_Release(s);
     d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
     d.ddpfPixelFormat.dwFourCC = yuy2;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
     d.dwWidth = 68;                      /* driver pitch too short */
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
     CHECK(!s && hal_free(dd) == free0, "short YUV allocation leaked");
@@ -2456,6 +2472,12 @@ static void t_gdi_change(void)
     IDirectDrawSurface *v = mk_surface(dd, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
     IDirectDrawSurface *s = mk_surface(dd, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
     fill(s, NULL, 0x35);
+    DDCOLORKEY key = { 0x1c, 0x1c }, read = { 0x55, 0x77 };
+    HR(IDirectDrawSurface_SetColorKey(v, DDCKEY_SRCBLT, &key), DD_OK);
+    HR(IDirectDrawSurface_SetColorKey(s, DDCKEY_SRCBLT, &key), DD_OK);
+    LONG x = -1, y = -2;
+    HR(IDirectDrawSurface_GetOverlayPosition(v, &x, &y), DDERR_NOTAOVERLAYSURFACE);
+    CHECK(!x && !y, "position on an offscreen");
     DWORD used = hal_free(dd);
     DEVMODEA dm = { 0 };
     dm.dmSize = sizeof dm;
@@ -2473,6 +2495,15 @@ static void t_gdi_change(void)
         CHECK(notified_depth == 16 && calls() == (DWORD)-1, "stale mode or HAL in WM_DISPLAYCHANGE");
         HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
         HR(IDirectDrawSurface_IsLost(v), DDERR_SURFACELOST);
+        x = y = -1;
+        HR(IDirectDrawSurface_GetOverlayPosition(v, &x, &y), DDERR_SURFACELOST);
+        CHECK(!x && !y, "lost position");
+        HR(IDirectDrawSurface_GetColorKey(v, DDCKEY_SRCBLT, &read), DDERR_SURFACELOST);
+        HR(IDirectDrawSurface_GetColorKey(p, DDCKEY_DESTOVERLAY, &read), DDERR_SURFACELOST);
+        CHECK(read.dwColorSpaceLowValue == 0x55 && read.dwColorSpaceHighValue == 0x77, "lost key read");
+        HR(IDirectDrawSurface_SetColorKey(v, DDCKEY_SRCBLT, &read), DDERR_SURFACELOST);
+        HR(IDirectDrawSurface_GetColorKey(s, DDCKEY_SRCBLT, &read), DD_OK);
+        CHECK(read.dwColorSpaceLowValue == 0x1c, "system key after GDI change");
         HR(IDirectDrawSurface_Restore(p), DDERR_WRONGMODE);
         HR(IDirectDrawSurface_Restore(v), DDERR_WRONGMODE);
         HR(IDirectDrawSurface_IsLost(s), DD_OK);
@@ -2493,6 +2524,8 @@ static void t_gdi_change(void)
         CHECK(hal_free(dd) == available && calls() != (DWORD)-1, "HAL heap after GDI change");
         HR(IDirectDrawSurface_Restore(p), DD_OK);
         HR(IDirectDrawSurface_Restore(v), DD_OK);
+        HR(IDirectDrawSurface_GetColorKey(v, DDCKEY_SRCBLT, &read), DD_OK);
+        CHECK(read.dwColorSpaceLowValue == 0x1c, "lost surface accepted a new key");
         DWORD before = calls();
         fill(v, NULL, 0x29);
         CHECK(calls() == before + 1 && px(v, 64, 31, 1) == 0x29, "HAL fill after GDI change");

@@ -1768,7 +1768,10 @@ also checks that the total stays constant while two surfaces occupy
 video memory, compares GetAvailableVidMem and checks free space on
 release. Run those tests at 8 bpp in QEMU. W16DISP also exercises
 the display HAL's FourCC list and overlay callbacks. Look for
-`driver FourCC overlays: PASS`. W16THAL checks both resolved keys
+`driver FourCC overlays: PASS`. W16THAL accepts a 70×32 UYVY
+offscreen and leaves allocation to DirectDraw. HALTEST reads the
+last byte of the last row and checks that a short driver buffer is
+rejected. W16THAL also checks both resolved keys
 in the UpdateOverlay callback. HALTEST checks a missing key, conflicting
 flags, range rejection, creation with a key and an override after
 removing a key. To compare displayed pixels, use the
@@ -1781,8 +1784,12 @@ rejects the request for 16 bpp. W16RECT changes to RGB555 while its
 test HAL still reports the 8 bpp heap. The window procedure must
 already see the new depth in DirectDraw during `WM_DISPLAYCHANGE`.
 Check that the stale HAL stays inactive, the old video surfaces are
-lost, the system surface keeps its pixels and the heap returns at
-8 bpp. Repeat the switch between opens with DDRAW.DLL still loaded.
+lost, the system surface keeps its pixels and colour key and the heap
+returns at 8 bpp. Check that a lost surface rejects key changes and
+retains its original value on Restore. Compare the
+[overlay mode changes](cleanroom/ati-base.md#overlay-mode-changes)
+on both ATI packages. Repeat the switch between opens with DDRAW.DLL
+still loaded.
 Compare with [Rage Pro on Windows 98 SE](cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
 
 The same test toggles each source bit on 33-pixel XRGB8888 rows.

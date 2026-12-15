@@ -145,15 +145,13 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
     }
     if (vram || want_vram) {
         HRESULT placed = native_place(s);
-        if ((s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) && native_overlays() && placed != DD_OK)
-            return FAILED(placed) ? placed : DDERR_INVALIDPIXELFORMAT;
         if (FAILED(placed) && vram)
             return placed;
         DWORD off = 0;
         if (placed == DD_OK)
             off = (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb;
         else if (placed == S_FALSE) {
-            if (alpha && (caps & DDSCAPS_OFFSCREENPLAIN)) {
+            if ((alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) && (caps & DDSCAPS_OFFSCREENPLAIN)) {
                 /* CanCreateSurface accepted the format but the runtime
                  * allocates the rows. The alignment can change with the mode. */
                 DWORD align = dd_gbl.vmiData.dwOffscreenAlign;
@@ -221,6 +219,7 @@ static struct surface *surf_new(struct ddraw *dd, int ver)
     s->gamma.lpVtbl = (void *)gamma_vt;
     s->dd = dd;
     s->version = ver;
+    s->display_bpp = disp.bpp;
     s->lcl.lpGbl = &s->gbl;
     s->lcl.lpSurfMore = &s->more;
     s->more.dwSize = sizeof s->more;
@@ -1676,7 +1675,8 @@ static HRESULT WINAPI s_SetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
 {
     DD_LOCK();
     struct surface *s = surf_from(This, NULL);
-    ALIVE(s);
+    if (surf_is_lost(s))
+        return DDERR_SURFACELOST;
     DWORD f;
     DDCOLORKEY *k = key_slot(s, flags & ~DDCKEY_COLORSPACE, &f);
     if (!k)
@@ -1709,6 +1709,8 @@ static HRESULT WINAPI s_GetColorKey(void *This, DWORD flags, DDCOLORKEY *key)
     struct surface *s = surf_from(This, NULL);
     if (!key)
         return DDERR_INVALIDPARAMS;
+    if (surf_is_lost(s))
+        return DDERR_SURFACELOST;
     DWORD f;
     DDCOLORKEY *k = key_slot(s, flags, &f);
     if (!k || (f == DDSD_CKSRCOVERLAY && !(s->desc.ddsCaps.dwCaps & DDSCAPS_OVERLAY)))
@@ -1817,6 +1819,10 @@ static HRESULT WINAPI s_Restore(void *This)
         return DDERR_WRONGMODE;
     if (r->in_vram && (r->desc.ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN) &&
         (r->desc.ddpfPixelFormat.dwFlags & DDPF_RGB) && r->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp)
+        return DDERR_WRONGMODE;
+    /* Packed YUV stays 16 bits per pixel at both desktop depths. SE
+     * requires the original desktop depth for offscreens and overlays. */
+    if (r->in_vram && (r->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) && r->display_bpp != disp.bpp)
         return DDERR_WRONGMODE;
     /* the whole complex surface gets its memory back */
     if (r->is_primary) {

@@ -1156,6 +1156,23 @@ even with 16 specified, and the reported free count remained 32
 bytes lower after release. win98rw supplies 16 bits for these codes
 and requires the allocation to cover two bytes per pixel on every row.
 
+To isolate the ATIR3 case, request 128×64 explicit video offscreens
+with dwYUVBitCount 16. On SE, GetSurfaceDesc gives pitch 1 at 8 bpp
+and 256 at 16 bpp for both packed formats. A YUY2 overlay gives 256
+at either depth. Observe the callbacks separately on win98rw. At
+8 bpp CanCreateSurface accepts both offscreen formats (HANDLED,
+DD_OK). CreateSurface returns NOTHANDLED without a pointer for
+those surfaces. It supplies the overlay allocation. At 16 bpp it
+supplies all three allocations.
+
+If the driver explicitly accepts a plain packed surface and leaves
+allocation to DirectDraw, allocate local video memory with the
+mode's dwOffscreenAlign. Use pitch 256 at this width, including
+the two cases where SE reports 1. Reject a supplied buffer with
+short rows. Continue to require a driver allocation for the overlay.
+For a readback check keep all three surfaces alive, write distinct
+bytes at offset 255 of row 63 and lock each again before releasing.
+
 For scanout, repeat on both 8 and 16 bpp desktops. Use a 128×64
 video overlay on a primary, with eight vertical bars of 16 pixels.
 Use these Y, U, V triples in order, storing each pair as Y U Y V or
@@ -1250,9 +1267,54 @@ On BASE the stored-key call used to succeed while both halves showed
 the background. Copying the key into the local surface alone had the
 same result. Passing the value as a destination override to the HAL
 restored the upper half. Resolve each side in the callback data,
-keeping the application's stored keys. The source key tests check
-API results and callback data. They do not establish which YUV
-samples the chip makes transparent.
+keeping the application's stored keys.
+
+**Source pixels.** Retain the two background colours. Replace the
+first two YUY2 stripes with triples (128,128,128) and (64,64,64).
+Show without a key, with 00808080h stored on the source, then with
+a source override of 00404040h. With the stored key the background
+shows through the first stripe. With the override that stripe is
+grey again. The second stripe stays green on both systems, including
+with the override. This is a comparison of the displayed pixels.
+It does not establish the scaler's internal comparison format.
+All three 384×192 rectangles on both packages match SE outside the
+same 110 cursor pixels.
+
+#### Overlay mode changes
+
+Use the same PCI installations with the normal cooperative level.
+Create the primary and a 128×64 video overlay. Set the primary's
+destination key to 1Ch and the overlay's source key to 2Fh. Show
+using the destination key at (32,48). Switch the desktop through
+8 → 16 → 8 bpp with ChangeDisplaySettings, keeping both surfaces
+alive. Repeat from 16 bpp in the opposite order and with each of
+YUY2 and UYVY. For both packages the eight sequences agree with SE.
+
+| Call | Other depth | Back at the original depth, after Restore |
+| --- | --- | --- |
+| IsLost on either surface | DDERR_SURFACELOST | DD_OK |
+| GetOverlayPosition | DDERR_SURFACELOST, (0,0) | DDERR_OVERLAYNOTVISIBLE, (0,0) |
+| GetColorKey on either surface | DDERR_SURFACELOST, output untouched | DD_OK, original key |
+| Lock on the overlay | DDERR_SURFACELOST | DD_OK, pitch 256 |
+| Restore on either surface | DDERR_WRONGMODE | DD_OK |
+
+At the other depth, moving, showing and hiding all give
+DDERR_SURFACELOST. GetSurfaceDesc still returns the overlay format,
+pitch and key. DDSCAPS_VISIBLE is clear. Returning to the original
+depth alone leaves both surfaces lost. After restoring both, another
+show with the stored key succeeds at (32,48).
+
+Repeat with a primary, RGB offscreens in video and system memory,
+YUY2 and UYVY video offscreens and a hidden YUY2 overlay. Set a
+source Blt key on each. Read it, query a missing destination key and
+try to change the source key before and after each Restore. The
+system surface remains usable. Lost video surfaces reject key reads
+and writes. On a live surface without DDSCAPS_OVERLAY a position
+query gives DDERR_NOTAOVERLAYSURFACE and writes (0,0).
+
+The two packed offscreens follow the same depth rule as the overlay.
+Their own pixel format always uses 16 bits. Record the display depth
+separately to avoid restoring at the wrong depth.
 
 ### Blits with and without software fallback
 
