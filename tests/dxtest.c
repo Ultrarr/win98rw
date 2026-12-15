@@ -260,6 +260,15 @@ static void t_objects(void)
     IDirectDraw7_Release((IDirectDraw7 *)x);
 }
 
+static void check_hel_stretch(const DDCAPS *sw)
+{
+    DWORD integer = DDFXCAPS_BLTSTRETCHXN | DDFXCAPS_BLTSTRETCHYN |
+                    DDFXCAPS_BLTSHRINKXN | DDFXCAPS_BLTSHRINKYN;
+    CHECK((sw->dwFXCaps & integer) == integer && sw->dwSSBFXCaps == sw->dwFXCaps &&
+          sw->dwSVBFXCaps == sw->dwFXCaps && sw->dwVSBFXCaps == sw->dwFXCaps,
+          "HEL integer stretch and shrink flags");
+}
+
 /* The initialized objects on the primary device share a selection.
  * A second object keeps the first selection alive after Release. */
 static void t_emulation(void)
@@ -278,6 +287,7 @@ static void t_emulation(void)
           !sw.dwVidMemTotal && !sw.dwVidMemFree && (sw.dwCaps & DDCAPS_BLT), "emulation caps");
     CHECK(sw.dwCKeyCaps == DDCKEYCAPS_SRCBLT && sw.dwSSBCKeyCaps == sw.dwCKeyCaps &&
           sw.dwSVBCKeyCaps == sw.dwCKeyCaps && sw.dwVSBCKeyCaps == sw.dwCKeyCaps, "emulation colour key caps");
+    check_hel_stretch(&sw);
     DDSCAPS q = { DDSCAPS_VIDEOMEMORY };
     DWORD total = 12, avail = 34;
     HR(IDirectDraw2_GetAvailableVidMem(dd, &q, &total, &avail), DDERR_NODIRECTDRAWHW);
@@ -300,6 +310,11 @@ static void t_emulation(void)
     fill(dst, NULL, 20);
     fx.dwDDFX = DDBLTFX_ROTATE180;
     HR(IDirectDrawSurface_Blt(dst, NULL, s, NULL, DDBLT_DDFX, &fx), DDERR_NOROTATIONHW);
+    fx.dwDDFX = DDBLTFX_ARITHSTRETCHY;
+    RECT half = { 0, 0, 65, 16 };
+    HR(IDirectDrawSurface_Blt(dst, NULL, s, NULL, DDBLT_DDFX, &fx), DDERR_NOSTRETCHHW);
+    HR(IDirectDrawSurface_Blt(dst, NULL, s, &half, DDBLT_DDFX, &fx), DDERR_NOSTRETCHHW);
+    CHECK(px(dst, 64, 31, 1) == 20, "arithmetic stretch wrote to the destination");
     fx.ddckDestColorkey.dwColorSpaceLowValue = fx.ddckDestColorkey.dwColorSpaceHighValue = 20;
     HR(IDirectDrawSurface_Blt(dst, NULL, s, NULL, DDBLT_KEYDESTOVERRIDE, &fx), DDERR_NOCOLORKEYHW);
     CHECK(px(dst, 0, 0, 1) == 20, "failed blit changed destination");
@@ -2385,6 +2400,8 @@ static void t_hal(IDirectDraw *dd)
           !hw.dwSSBCKeyCaps && !hw.dwSVBCKeyCaps && !hw.dwVSBCKeyCaps, "driver colour key flags");
     CHECK(!hw.dwFXCaps && !hw.dwPalCaps && !hw.dwZBufferBitDepths &&
           !(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER), "HEL flags in driver result");
+    CHECK(!hw.dwSSBFXCaps && !hw.dwSVBFXCaps && !hw.dwVSBFXCaps, "HEL effects in driver result");
+    check_hel_stretch(&emu);
     CHECK(hw.dwVidMemTotal == heap_bytes && hw.dwVidMemFree == heap_bytes &&
           !emu.dwVidMemTotal && !emu.dwVidMemFree, "driver heap %u/%u, HEL %u/%u",
           (unsigned)hw.dwVidMemFree, (unsigned)hw.dwVidMemTotal, (unsigned)emu.dwVidMemFree, (unsigned)emu.dwVidMemTotal);

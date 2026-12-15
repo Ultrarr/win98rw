@@ -532,6 +532,10 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
 {
     struct bsurf ds = bs_of(d);
     DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
+    /* SE rejects the arithmetic filter even on a 1:1 copy. A caller
+     * can retry without the effect to request nearest sampling. */
+    if (s && (flags & DDBLT_DDFX) && (fx->dwDDFX & DDBLTFX_ARITHSTRETCHY))
+        return DDERR_NOSTRETCHHW;
     /* Reaching the software path means the driver declined this blit. */
     if (dd_creation == DDCREATE_HARDWAREONLY) {
         if ((flags & DDBLT_DDFX) && (fx->dwDDFX & (DDBLTFX_MIRRORLEFTRIGHT | DDBLTFX_MIRRORUPDOWN)))
@@ -686,8 +690,9 @@ static int init_display(void)
     c->dwZBufferBitDepths = DDBD_16 | DDBD_32;
     c->dwCKeyCaps = DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT |
                     DDCKEYCAPS_SRCBLTCLRSPACE | DDCKEYCAPS_DESTBLTCLRSPACE;
-    c->dwFXCaps = DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN | DDFXCAPS_BLTSTRETCHX |
-                  DDFXCAPS_BLTSTRETCHY | DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKY;
+    c->dwFXCaps = DDFXCAPS_BLTMIRRORLEFTRIGHT | DDFXCAPS_BLTMIRRORUPDOWN |
+                  DDFXCAPS_BLTSTRETCHX | DDFXCAPS_BLTSTRETCHY | DDFXCAPS_BLTSTRETCHXN | DDFXCAPS_BLTSTRETCHYN |
+                  DDFXCAPS_BLTSHRINKX | DDFXCAPS_BLTSHRINKY | DDFXCAPS_BLTSHRINKXN | DDFXCAPS_BLTSHRINKYN;
     c->dwPalCaps = DDPCAPS_8BIT | DDPCAPS_PRIMARYSURFACE;
     c->dwRops[SRCCOPY >> 21] |= 1u << ((SRCCOPY >> 16) & 31);
     c->dwRops[BLACKNESS >> 21] |= 1u << ((BLACKNESS >> 16) & 31);

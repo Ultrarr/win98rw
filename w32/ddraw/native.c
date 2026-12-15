@@ -566,6 +566,9 @@ int native_init(void)
     native.caps.dwSVBCKeyCaps = hal.ddCaps.dwSVBCKeyCaps;
     native.caps.dwVSBCKeyCaps = hal.ddCaps.dwVSBCKeyCaps;
     native.caps.dwFXCaps = hal.ddCaps.dwFXCaps;
+    native.caps.dwSSBFXCaps = hal.ddCaps.dwSSBFXCaps;
+    native.caps.dwSVBFXCaps = hal.ddCaps.dwSVBFXCaps;
+    native.caps.dwVSBFXCaps = hal.ddCaps.dwVSBFXCaps;
     native.caps.dwPalCaps = hal.ddCaps.dwPalCaps;
     native.caps.dwZBufferBitDepths = hal.ddCaps.dwZBufferBitDepths;
     native.caps.ddsCaps = hal.ddCaps.ddsCaps;

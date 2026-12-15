@@ -283,6 +283,11 @@ eight indices or four 16-bit pixels at once. The scalar loop handles
 remaining pixels and CPUs without MMX. Neither path reads back the
 destination.
 
+The HEL advertises integer and arbitrary scaling on each axis. An
+explicit request for [arithmetic vertical stretching](../cleanroom/ati-base.md#stretch-effects)
+returns `DDERR_NOSTRETCHHW` without changing the destination.
+The hosted HAL supplies its own directional effect masks.
+
 Other stretches use [integer sampling](../cleanroom/ati-base.md#software-stretch-sampling)
 with separate rounding for rows, columns, mirrors and keyed copies.
 The HEL reuses the column indices across rows in strips of up to
