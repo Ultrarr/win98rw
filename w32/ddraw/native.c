@@ -444,13 +444,14 @@ void native_resume(void)
         active = 1;
 }
 
-/* the escapes in the order of docs/cleanroom/ddhal.md section 2 */
-int native_init(void)
+static DD32BITDRIVERDATA dn;
+static DWORD driver_context;
+static struct w16_ddhal *(WINAPI *halinfo)(void);
+
+/* The DLL and callback entry points belong to the driver. Its
+ * DDHALINFO, including the heap, belongs to one desktop mode. */
+static int connect_driver(void)
 {
-    static int tried;
-    if (tried)
-        return active;
-    tried = 1;
     char off[4];                        /* W98RW_DDHAL=0: the HEL only */
     if (GetEnvironmentVariableA("W98RW_DDHAL", off, sizeof off) == 1 && off[0] == '0')
         return 0;
@@ -460,8 +461,8 @@ int native_init(void)
     u16 (WINAPI *load)(const char *) = (void *)GetProcAddress(w16, "W16_LoadModule");
     u32 (WINAPI *proc)(u16, const char *) = (void *)GetProcAddress(w16, "W16_GetProcAddress");
     u32 (WINAPI *map_ls)(const void *, u32) = (void *)GetProcAddress(w16, "W16_MapLS");
-    struct w16_ddhal *(WINAPI *halinfo)(void) = (void *)GetProcAddress(w16, "W16_DDHalInfo");
-    if (!load || !proc || !map_ls || !halinfo)
+    struct w16_ddhal *(WINAPI *get_info)(void) = (void *)GetProcAddress(w16, "W16_DDHalInfo");
+    if (!load || !proc || !map_ls || !get_info)
         return 0;
     HDC dc = GetDC(NULL);
     WORD q = DCICOMMAND;
@@ -471,7 +472,6 @@ int native_init(void)
         return 0;
     DWORD ver[3] = { 0 };
     esc(DDVERSIONINFO, DD_RUNTIME_VERSION, ver, sizeof ver);
-    static DD32BITDRIVERDATA dn;
     if (esc(DDGET32BITDRIVERNAME, 0, &dn, sizeof dn) <= 0 || !dn.szName[0]) {
         dbgout("ddraw: the display driver names no HAL DLL\n");
         return 0;
@@ -495,13 +495,24 @@ int native_init(void)
     }
     /* Some DLLs populate the shared block but return zero. Require a
      * fresh SetInfo with a usable 32-bit Blt and heap in that case. */
-    DWORD driver_context = init(dn.dwContext);
+    driver_context = init(dn.dwContext);
     u16 m = load("W16DDHAL");
     static u32 fns[4];
     fns[0] = sizeof fns;
     for (int i = 1; i <= 3; i++)
         fns[i] = m ? proc(m, (const char *)(DWORD)i) : 0;
     if (!fns[1] || esc(DDNEWCALLBACKFNS, map_ls(fns, sizeof fns), NULL, 0) <= 0)
+        return 0;
+    halinfo = get_info;
+    return 1;
+}
+
+/* Repeat DDCREATEDRIVEROBJECT after ReEnable. Never resume an old
+ * callback table if the new mode has no matching SetInfo. */
+int native_init(void)
+{
+    native.name = NULL;
+    if (!halinfo && !connect_driver())
         return 0;
     DWORD hinst = 0;
     struct w16_ddhal *h0 = halinfo();
@@ -518,13 +529,15 @@ int native_init(void)
     memcpy(heaps, hal.vmiData.pvmList, (DWORD)nh * sizeof heaps[0]);
     hal.vmiData.pvmList = heaps;
     hal.vmiData.dwNumHeaps = (DWORD)nh;
+    memset(&vcb, 0, sizeof vcb);
+    memset(&vsurf, 0, sizeof vsurf);
     if (hal.lpDDCallbacks)
         memcpy(&vcb, hal.lpDDCallbacks, hal.lpDDCallbacks->dwSize < sizeof vcb ? hal.lpDDCallbacks->dwSize : sizeof vcb);
     if (hal.lpDDSurfaceCallbacks)
         memcpy(&vsurf, hal.lpDDSurfaceCallbacks,
                hal.lpDDSurfaceCallbacks->dwSize < sizeof vsurf ? hal.lpDDSurfaceCallbacks->dwSize : sizeof vsurf);
-    if (!driver_context && (!(vsurf.dwFlags & SURFCB32_BLT) || !vsurf.Blt || hal.vmiData.lDisplayPitch != disp.pitch)) {
-        dbgout("ddraw: %s returned zero without a usable Blt at the desktop pitch\n", dn.szName);
+    if (hal.vmiData.lDisplayPitch != disp.pitch || (!driver_context && (!(vsurf.dwFlags & SURFCB32_BLT) || !vsurf.Blt))) {
+        dbgout("ddraw: %s has no usable HAL at the desktop pitch\n", dn.szName);
         return 0;
     }
     if (!take_vmi(!driver_context)) {
@@ -533,9 +546,13 @@ int native_init(void)
         return 0;
     }
 
-    /* DriverInit can return the flat driver context used by Lock and Blt.
-     * Keep the full value for the driver, including a validated zero. */
-    dd_gbl.dwReserved3 = driver_context;
+    /* Publish DriverInit's result once, including a validated zero.
+     * Subsequent SetInfo calls leave this field to the driver. */
+    static int accepted;
+    if (!accepted) {
+        dd_gbl.dwReserved3 = driver_context;
+        accepted = 1;
+    }
     native = hel;                       /* the HEL does what the HAL does not */
     native.name = dn.szName;
     /* The Win98 GetCaps driver result describes the HAL even when a

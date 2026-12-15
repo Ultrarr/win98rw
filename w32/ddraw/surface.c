@@ -1674,6 +1674,9 @@ static HRESULT WINAPI s_Restore(void *This)
     if (r->is_primary && (r->desc.dwWidth != (DWORD)disp.w || r->desc.dwHeight != (DWORD)disp.h ||
                           r->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp))
         return DDERR_WRONGMODE;
+    if (r->in_vram && (r->desc.ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN) &&
+        (r->desc.ddpfPixelFormat.dwFlags & DDPF_RGB) && r->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp)
+        return DDERR_WRONGMODE;
     /* the whole complex surface gets its memory back */
     if (r->is_primary) {
         r->in_vram = 0;

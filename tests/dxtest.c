@@ -36,6 +36,8 @@ static int gamma_only;          /* /G: compare the primary with the screen DC */
 static int on_w98rw, test_mode;
 static HANDLE logf = INVALID_HANDLE_VALUE;
 static HWND win;
+static IDirectDraw *watch_display;
+static DWORD notified_depth;
 
 static void out(const char *s)
 {
@@ -2075,6 +2077,91 @@ static void t_hardware_only(void)
     note("shared DirectDraw creation modes: PASS");
 }
 
+/* ChangeDisplaySettings while DirectDraw is open, then between two
+ * opens in the same process. W16RECT can switch to RGB555 but its
+ * test HAL still describes an 8-bit heap. W16DISP refuses the mode. */
+static void t_gdi_change(void)
+{
+    halcalls_fn calls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
+    IDirectDraw *dd = NULL;
+    HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    DWORD available = hal_free(dd);
+    int rect_heap = available == 640 * 800;
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    IDirectDrawSurface *v = mk_surface(dd, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *s = mk_surface(dd, 65, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
+    fill(s, NULL, 0x35);
+    DWORD used = hal_free(dd);
+    DEVMODEA dm = { 0 };
+    dm.dmSize = sizeof dm;
+    dm.dmFields = DM_BITSPERPEL;
+    dm.dmBitsPerPel = 16;
+    watch_display = dd;
+    notified_depth = 0;
+    LONG expect = rect_heap ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_BADMODE;
+    CHECK(ChangeDisplaySettingsA(&dm, CDS_TEST) == expect, "test desktop depth");
+    HR(IDirectDrawSurface_IsLost(p), DD_OK);
+    HR(IDirectDrawSurface_IsLost(v), DD_OK);
+    CHECK(!notified_depth && hal_free(dd) == used, "CDS_TEST changed desktop");
+    CHECK(ChangeDisplaySettingsA(&dm, 0) == expect, "set desktop depth");
+    if (rect_heap) {
+        CHECK(notified_depth == 16 && calls() == (DWORD)-1, "stale mode or HAL in WM_DISPLAYCHANGE");
+        HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
+        HR(IDirectDrawSurface_IsLost(v), DDERR_SURFACELOST);
+        HR(IDirectDrawSurface_Restore(p), DDERR_WRONGMODE);
+        HR(IDirectDrawSurface_Restore(v), DDERR_WRONGMODE);
+        HR(IDirectDrawSurface_IsLost(s), DD_OK);
+        CHECK(px(s, 64, 31, 1) == 0x35, "GDI switch changed system memory");
+        IDirectDraw *second = NULL;
+        HR(DirectDrawCreate(NULL, &second, NULL), DD_OK);
+        DDSURFACEDESC mode = { 0 };
+        mode.dwSize = sizeof mode;
+        HR(IDirectDraw_GetDisplayMode(second, &mode), DD_OK);
+        CHECK(mode.ddpfPixelFormat.dwRGBBitCount == 16 && mode.lPitch == 1280 &&
+              mode.ddpfPixelFormat.dwGBitMask == 0x3E0, "second object missed RGB555");
+        IDirectDraw_Release(second);
+        dm.dmBitsPerPel = 8;
+        CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL && notified_depth == 8,
+              "restore desktop depth");
+        CHECK(hal_free(dd) == available && calls() != (DWORD)-1, "HAL heap after GDI change");
+        HR(IDirectDrawSurface_Restore(p), DD_OK);
+        HR(IDirectDrawSurface_Restore(v), DD_OK);
+        DWORD before = calls();
+        fill(v, NULL, 0x29);
+        CHECK(calls() == before + 1 && px(v, 64, 31, 1) == 0x29, "HAL fill after GDI change");
+    } else {
+        CHECK(!notified_depth && hal_free(dd) == used, "failed change discarded the heap");
+        HR(IDirectDrawSurface_IsLost(p), DD_OK);
+        HR(IDirectDrawSurface_IsLost(v), DD_OK);
+    }
+    watch_display = NULL;
+    IDirectDrawSurface_Release(p);
+    IDirectDrawSurface_Release(v);
+    IDirectDrawSurface_Release(s);
+    CHECK(hal_free(dd) == available, "heap after desktop change");
+    CHECK(IDirectDraw_Release(dd) == 0, "desktop change kept DirectDraw alive");
+    if (rect_heap) {
+        /* No initialized objects at either switch. Open the HEL first,
+         * then require the real heap back in t_hardware_only. */
+        dm.dmBitsPerPel = 16;
+        CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL, "16 bpp between opens");
+        HR(DirectDrawCreate((GUID *)DDCREATE_EMULATIONONLY, &dd, NULL), DD_OK);
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        p = mk_primary(dd, 0);
+        DDSURFACEDESC desc = { 0 };
+        desc.dwSize = sizeof desc;
+        HR(IDirectDrawSurface_GetSurfaceDesc(p, &desc), DD_OK);
+        CHECK(desc.ddpfPixelFormat.dwRGBBitCount == 16 && desc.lPitch == 1280 &&
+              desc.ddpfPixelFormat.dwGBitMask == 0x3E0 && calls() == (DWORD)-1, "reopened HEL primary");
+        IDirectDrawSurface_Release(p);
+        CHECK(IDirectDraw_Release(dd) == 0, "reopened HEL reference");
+        dm.dmBitsPerPel = 8;
+        CHECK(ChangeDisplaySettingsA(&dm, 0) == DISP_CHANGE_SUCCESSFUL, "8 bpp between opens");
+    }
+    note("GDI desktop change: PASS");
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -2296,8 +2383,15 @@ static HRESULT app_restore = 1;
 static LPARAM display_change;           /* the last WM_DISPLAYCHANGE's size */
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    if (m == WM_DISPLAYCHANGE && h == win)
+    if (m == WM_DISPLAYCHANGE && h == win) {
         display_change = lp;
+        if (watch_display) {
+            DDSURFACEDESC mode = { 0 };
+            mode.dwSize = sizeof mode;
+            if (IDirectDraw_GetDisplayMode(watch_display, &mode) == DD_OK)
+                notified_depth = mode.ddpfPixelFormat.dwRGBBitCount;
+        }
+    }
     if (m == WM_ACTIVATEAPP && h == win) {
         got_activateapp = (int)wp;
         /* as games do: restore the surfaces when the program comes back;
@@ -2423,6 +2517,7 @@ void __stdcall start(void)
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
         if (hal_seen > 0 && GetModuleHandleA("W16THAL.DLL") && !gamma_only && !video_only) {
+            t_gdi_change();
             t_emulation();
             t_hardware_only();
         }

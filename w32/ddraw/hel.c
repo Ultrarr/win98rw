@@ -9,6 +9,7 @@
 
 struct dd_driver hel;
 struct dd_driver *ddrv = &hel;
+static struct dd_driver *desktop_driver;
 DDRAWI_DIRECTDRAW_GBL dd_gbl;
 struct w98rw_disp disp;
 DWORD mode_gen = 1;
@@ -653,12 +654,11 @@ static int init_display(void)
     return 1;
 }
 
-/* Select the callbacks only when there are no live DirectDraw clients.
+/* Select the callbacks on first open or after GDI changed its desktop.
  * An emulation-only first open must not even load the driver's HAL DLL.
  * Keep an already loaded driver for the next hardware session. */
 int hel_init(int emulate)
 {
-    static struct dd_driver *display;
     if (!init_display())
         return 0;
     if (emulate) {
@@ -666,9 +666,9 @@ int hel_init(int emulate)
         ddrv = &hel;
         return 1;
     }
-    if (display) {
-        if (ddrv != display) {
-            ddrv = display;
+    if (desktop_driver) {
+        if (ddrv != desktop_driver) {
+            ddrv = desktop_driver;
             native_resume();
         }
         return 1;
@@ -682,8 +682,36 @@ int hel_init(int emulate)
             native_mode = (int)dd_gbl.dwModeIndex;  /* fill_vmi matched size, depth and red */
     }
     ovl_soft_init();
-    display = ddrv;
+    desktop_driver = ddrv;
     return 1;
+}
+
+/* A successful ChangeDisplaySettings can outlive every DirectDraw
+ * object but leave this DLL loaded. Retire the old heap before using
+ * the new primary. The selection is shared by all live objects. */
+EXPORT void WINAPI W98RW_DDDesktopChanged(void)
+{
+    DD_LOCK();
+    struct w98rw_disp next;
+    if (!disp_info || disp_owned || dd_detaching || !disp_info(&next))
+        return;
+    ovl_hide_all();
+    native_leave_mode();
+    desk_pal_kept = 0;
+    disp = next;
+    dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
+    mode_gen++;
+    fill_vmi();
+    if (driver_desktop) {
+        native_mode = -1;
+        desktop_driver = NULL;
+        ddrv = &hel;
+        for (struct ddraw *dd = all_dd; dd; dd = dd->next)
+            if (dd->initialized) {
+                hel_init(dd_creation == DDCREATE_EMULATIONONLY);
+                break;
+            }
+    }
 }
 
 /* SetDisplayMode specifies depth alone. Prefer the native HAL's desktop

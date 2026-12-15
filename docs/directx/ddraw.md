@@ -69,6 +69,14 @@ flag around its own `SetDisplayMode` and leaves full screen on a
 releasing DirectDraw, the screen comes back from `DLL_PROCESS_DETACH` with
 every `WM_DISPLAYCHANGE` posted (its window procedures may be gone).
 
+When GDI changes the desktop through `ChangeDisplaySettings`, it
+notifies a loaded DDRAW.DLL before USER32 sends `WM_DISPLAYCHANGE`.
+DirectDraw retires the old video allocations and refreshes the mode
+even when the last object has been released. On a hosted desktop it
+[asks the driver for a new heap](../cleanroom/ddhal.md) if a live
+client uses the driver. A test, a rejected request or a request for
+the current mode leaves the surfaces intact.
+
 GDI's desktop can be 8, 16, 24 or 32 bpp (`disp.c`): the mode named in
 `HKLM\Config\0001\Display\Settings` (`Resolution`, `BitsPerPixel`,
 as Windows 98 keeps them) or `W98RW_VIDEO=WxHxBPP`, 640x480x8 when the
@@ -207,8 +215,10 @@ procedure, which can restore its surfaces.
   change) or system memory otherwise; `DDSCAPS_SYSTEMMEMORY` and
   `DDSCAPS_VIDEOMEMORY` are honoured.
 - A mode change makes the primary and every video memory surface lost
-  (`DDERR_SURFACELOST`); `Restore` gives them new memory, and the primary
-  answers `DDERR_WRONGMODE` until the mode it was made in is back.
+  (`DDERR_SURFACELOST`). `Restore` gives them new memory. The primary
+  returns `DDERR_WRONGMODE` until its dimensions and depth match again.
+  An offscreen RGB video surface also requires its original depth.
+  [System memory surfaces survive](../cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
 
 ## Blitters
 
