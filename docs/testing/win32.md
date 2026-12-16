@@ -24,6 +24,13 @@ the parent and unloads its copy. It loads the DLL once more and leaves
 it to process exit. After the parent's last FreeLibrary, reloading must
 start the count again. See the [Windows 98 SE comparison](../cleanroom/win16-display.md#dlls-with-shared-writable-sections).
 
+Check 142 copies W32TEST to `C:\W32 SP` and starts the copy with
+`CreateProcess(name, NULL, ...)`: a program name with a blank and no
+command line. The child must see its name in quotes as its whole command
+line, one word, as MechWarrior 2's `SPLASH.EXE` needs when it starts the
+game from `C:\Program Files`. The debug port shows each Win32 start as
+`CreateProcess: <command line> -> started`.
+
 W32TEST opens 30 files at once. On a disk of your own,
 `FDCONFIG.SYS` (or `CONFIG.SYS`) needs `FILES=40`
 or more, as on our images, or it stops with `FAIL 72`. `W32RUN CRTTEST`

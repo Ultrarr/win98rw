@@ -967,6 +967,25 @@ static void limits_test(void)
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     say("W32TEST: a current directory for each process\r\n");
+
+    /* CreateProcess with a program name that has blanks and no command
+     * line: the child's command line is the name in quotes, one word
+     * (MechWarrior 2's SPLASH.EXE starts its game from Program Files so) */
+    static const char spaced[] = "C:\\W32 SP\\W32TEST.EXE";
+    code = 99;
+    if ((!CreateDirectoryA("C:\\W32 SP", NULL) && GetLastError() != ERROR_ALREADY_EXISTS) ||
+        !CopyFileA(me, spaced, FALSE))
+        fail(142, "copy W32TEST to a directory with a blank");
+    if (!CreateProcessA(spaced, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(142, "CreateProcess of a path with a blank and no command line");
+    if (WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code != 0)
+        fail(142, "no command line: the child gets its quoted name as one");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    DeleteFileA(spaced);
+    RemoveDirectoryA("C:\\W32 SP");
+    say("W32TEST: a program name with a blank and no command line\r\n");
 }
 
 /* what installers lean on (Windows Installer, IExpress): 64 KiB aligned
@@ -1536,6 +1555,12 @@ void __stdcall start(void)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             testmode = 1;
     int child = 0;
+    {
+        /* started by check 142 (limits_test) with no command line */
+        char m[MAX_PATH];
+        if (GetModuleFileNameA(NULL, m, sizeof m) && !lstrcmpiA(m, "C:\\W32 SP\\W32TEST.EXE"))
+            ExitProcess(lstrcmpA(cmd, "\"C:\\W32 SP\\W32TEST.EXE\"") ? 1 : 0);
+    }
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 32) == 'c' && (p[2] | 32) == 'p' && (p[3] | 32) == 'u' &&
             (!p[4] || p[4] == ' ' || p[4] == '\t')) {
