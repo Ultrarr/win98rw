@@ -296,10 +296,22 @@ void stroke_pixel(struct stroke *s, int x, int y)
     s->k = (s->k + 1) & 31;
 }
 
-/* a wide segment: the hull of the nib at both ends, kept for stroke_end */
+/* the nib vertex (angle (k + 0.5) * 22.5 degrees, clockwise on screen
+ * from the right) for a side facing nx, ny */
+static int sector(long long nx, long long ny)
+{
+    long long ax = nx < 0 ? -nx : nx, ay = ny < 0 ? -ny : ny;
+    int q = 2 * ay < ax ? 0 : ay < ax ? 1 : ay < 2 * ax ? 2 : 3;
+    if (nx >= 0)
+        return ny >= 0 ? q : 15 - q;
+    return ny >= 0 ? 7 - q : 8 + q;
+}
+
+/* a wide segment: the nib at both ends and the band between them (a
+ * square nib: their hull), kept for stroke_end */
 static void wide(struct stroke *s, int x0, int y0, int x1, int y1)
 {
-    if (s->np + 32 > s->cap_p) {
+    if (s->np + 40 > s->cap_p) {
         int cap = s->cap_p ? s->cap_p * 2 : 256;
         POINT *p = mem_alloc_raw((unsigned)cap * sizeof *p);
         INT *c = mem_alloc_raw((unsigned)(cap / 3) * sizeof *c);
@@ -319,16 +331,52 @@ static void wide(struct stroke *s, int x0, int y0, int x1, int y1)
         s->cnt = c;
         s->cap_p = cap;
     }
-    POINT both[32];
-    for (int i = 0; i < s->nn; i++) {
-        both[i].x = x0 + s->nib[i].x;
-        both[i].y = y0 + s->nib[i].y;
-        both[s->nn + i].x = x1 + s->nib[i].x;
-        both[s->nn + i].y = y1 + s->nib[i].y;
+    if (s->nn == 4) {
+        POINT both[8];
+        for (int i = 0; i < 4; i++) {
+            both[i].x = x0 + s->nib[i].x;
+            both[i].y = y0 + s->nib[i].y;
+            both[4 + i].x = x1 + s->nib[i].x;
+            both[4 + i].y = y1 + s->nib[i].y;
+        }
+        int m = hull(both, 8, s->pts + s->np);
+        s->np += m;
+        s->cnt[s->nc++] = m;
+        return;
     }
-    int m = hull(both, 2 * s->nn, s->pts + s->np);
-    s->np += m;
-    s->cnt[s->nc++] = m;
+    /* A round nib at both ends, and between them the band from the nib
+     * vertex for the direction a side faces, by its sector of 22.5
+     * degrees with sides at slopes 1/2, 1 and 2 (not the hull: an odd
+     * nib's clamped vertices leave the band narrower). */
+    for (int e = 0; e < 2; e++) {
+        POINT *o = s->pts + s->np;
+        for (int i = 0; i < 16; i++) {
+            o[i].x = (e ? x1 : x0) + s->nib[i].x;
+            o[i].y = (e ? y1 : y0) + s->nib[i].y;
+        }
+        s->np += 16;
+        s->cnt[s->nc++] = 16;
+        if (x0 == x1 && y0 == y1)
+            return;
+    }
+    long long dx = (long long)x1 - x0, dy = (long long)y1 - y0;
+    const POINT *a = &s->nib[sector(-dy, dx)], *b = &s->nib[sector(dy, -dx)];
+    POINT *o = s->pts + s->np;
+    /* the nib's turn: its vertices go clockwise on screen */
+    o[0].x = x0 + a->x; o[0].y = y0 + a->y;
+    o[1].x = x0 + b->x; o[1].y = y0 + b->y;
+    o[2].x = x1 + b->x; o[2].y = y1 + b->y;
+    o[3].x = x1 + a->x; o[3].y = y1 + a->y;
+    long long area = 0;
+    for (int i = 0; i < 4; i++)
+        area += (long long)o[i].x * o[(i + 1) & 3].y - (long long)o[(i + 1) & 3].x * o[i].y;
+    if (area < 0) {
+        POINT t = o[1];
+        o[1] = o[3];
+        o[3] = t;
+    }
+    s->np += 4;
+    s->cnt[s->nc++] = 4;
 }
 
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
