@@ -53,27 +53,34 @@ virtual disks for write tests.
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
-| G08 | Check inventory first | [Verify the survey](#g08-driver-pack-survey) before generating the next BASE and EXTRA tables. |
+| G08 | Done | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps). |
 
 ### G08. Driver pack survey
 
-**G08a · Service inventory.** At #449 the numeric-only parser in
+**G08a · Service inventory.** Done. At #449 the numeric-only parser in
 [drvsurvey.py](../../tools/drvsurvey.py) counted 212 VMM services instead
-of 225 even though [config.c](../../kernel/config.c) still registered
-all 13 registry calls (`0x148`–`0x152`, `0x155` and `0x15E`). Resolve
-[named numbers](../../common/vendor/registry.h) only at actual registrations. Test numeric arguments, unknown names, comments
-and unused definitions on the host without a pack. Compare the sets per
-device with `d973a3e`. The historical counts are diagnostics. Test the
-specific service IDs so new services can be added.
+of 225 because [config.c](../../kernel/config.c) now registers the 13
+registry calls (`0x148`–`0x152`, `0x155` and `0x15E`) by
+[name](../../common/vendor/registry.h). The parser now resolves
+`#define` names at registration sites only, skips comments and strings,
+and stops on a name it cannot resolve. It also took built-in VxDs from a
+fixed list of files, so IFSMGR, VCDFSD and VCACHE (#170 and later) were
+reported as missing devices. It now finds every `struct ddb` that a
+`vmm_builtin` call fills. Per device the sets equal those of `d973a3e`,
+plus VXDLDR service 15 (`SVC_NOTIFY`) and the three file system devices:
+225 VMM services, 524 in all. `make check-survey` covers both
+([what is read](../DRIVERPACK-SURVEY.md#what-is-read)).
 
-**G08b · Pack report.** Once G08a passes, use the full BASE and EXTRA
-trees at the [pinned revisions](../../scripts/driverpack.list). INF files
-alone cannot supply import tables. [Build the modules and export lists](../DRIVERPACK-SURVEY.md#running-it),
-generate Markdown and JSON under `build/` and compare the counts by file
-type with the [published tables](../survey/driverpack-tables.md). Check
-parsing errors before ranking gaps by affected drivers. Record versions
-and a way to test each priority gap. Count missing imports separately
-from failures observed at run time.
+**G08b · Pack report.** Done. The report for BASE `40ba878` and EXTRA
+`71694ea` was regenerated with the corrected inventory
+([tables](../survey/driverpack-tables.md)). VxDs that link: 164 of 300
+(160 before), 16-bit 208 of 233 (201), Win32 434 of 483 (415), kernel
+mode 7 of 123 (5); no folder lost a file. IFSMGR no longer counts as
+missing in 31 files. The [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps)
+rank the rest by blocked folders, with a test for each. `SHELL_Message`,
+the boot log and the VKD's local hot keys followed (VxDs that link: 177
+of 300); the DirectSound VxD (357Eh) leads now. Missing imports are counted apart from run-time
+failures.
 
 ## Other open issues
 

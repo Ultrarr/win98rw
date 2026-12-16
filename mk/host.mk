@@ -52,7 +52,7 @@ $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c 
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST $(HOSTSAN) -o $@ $(filter %.c,$^)
 
-HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-ci
+HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-ci check-survey
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
@@ -83,3 +83,7 @@ check-mpeg: $(B)/host/mpgtest
 
 check-ci:
 	python3 -m unittest discover -s tests/host -p 'test_ci_summary.py'
+
+# drvsurvey.py's inventory of the kernel's VxD services (no driver pack)
+check-survey:
+	python3 -m unittest discover -s tests/host -p 'test_drvsurvey.py'

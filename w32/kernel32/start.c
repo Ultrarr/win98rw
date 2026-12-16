@@ -487,10 +487,22 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             ok = child ? 1 : dos_exec(comspec, args, &code);
         }
     } else if (prog_kind == 1) {
-        /* its command line as given, or the program's name */
-        const char *line = cmd && *cmd ? cmd : app;
-        while (*line == ' ' || *line == '\t')
+        /* its command line as given; without one, the program's name in
+         * quotes, so that a path with blanks stays one word for the
+         * program's own parsing (MechWarrior 2's SPLASH.EXE starts
+         * "C:\Program Files\...\MERCSWIN.EXE" as lpApplicationName with
+         * no command line, and the game takes the second word of an
+         * unquoted name for a mission file) */
+        static char own[MAX_PATH + 3];
+        const char *line = cmd;
+        while (line && (*line == ' ' || *line == '\t'))
             line++;
+        if (!line || !*line) {
+            own[0] = '"';
+            strcpy_(own + 1, name);
+            strcpy_(own + strlen(own), "\"");
+            line = own;
+        }
         if (si && si->cb >= sizeof *si && (si->dwFlags & STARTF_USESTDHANDLES) && inherit) {
             spawn_std[0] = si->hStdInput;
             spawn_std[1] = si->hStdOutput;
@@ -498,6 +510,7 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             spawn_std_set = 1;
         }
         child = proc_spawn(path, line);
+        klog("CreateProcess: %s -> %s\n", line, child ? "started" : "failed");
         spawn_std_set = 0;
         ok = child != NULL;
         DWORD pc = flags & (IDLE_PRIORITY_CLASS | BELOW_NORMAL_PRIORITY_CLASS | NORMAL_PRIORITY_CLASS |

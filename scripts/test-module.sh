@@ -102,11 +102,16 @@ disk module.img 32 -- "${main_boot[@]}" "${run[@]}" DONE
 log="$logs/test-$suite.log"
 : > "$log"
 rc=0
+# SHELL /T's Ctrl+Esc comes through the monitor (qemu-input.py)
+mon="$tmp/qemu.mon"
+python3 "$root/scripts/qemu-input.py" "$log" "$mon" &
+input=$!
 timeout 180 "${QEMU:-qemu-system-i386}" -cpu "$cpu" -m "$ram" -display none -no-reboot \
-    -nic none -monitor none -serial none \
+    -nic none -monitor "unix:$mon,server,nowait" -serial none \
     -audiodev none,id=snd -device sb16,audiodev=snd \
     -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
     -drive "file=$tmp/module.img,format=raw,if=ide" -boot c || rc=$?
+wait "$input"
 
 # isa-debug-exit returns 1 for guest success. DONE alone also prints its
 # marker when DOS could not start a program, so check every expected result.

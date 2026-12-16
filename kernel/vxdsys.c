@@ -34,13 +34,73 @@ static void sh_contention(struct sregs *f) { f->ebx = f->eax; f->eflags &= ~EFL_
 
 /* no box on the screen from ring 0: the text goes to the log, and the
  * answer is the one that lets the caller go on */
+static u32 sh_answer(u32 flags)
+{
+    u32 type = flags & 0xF;
+    return type == 2 ? IDIGNORE : (type == 3 || type == 4) ? IDYES : type == 5 ? IDCANCEL : IDOK;
+}
+
+static void sh_log(u32 text, u32 caption)
+{
+    kstr("shell: ", caption);
+    kstr(caption ? ": " : "shell: ", text);
+    kprintf("\n");
+}
+
 static void sh_sysmodal(struct sregs *f)
 {
-    u32 type = f->eax & 0xF;
-    kstr("shell: ", f->edi ? f->edi : 0);
-    kstr(f->edi ? ": " : "shell: ", f->ecx);
-    kprintf("\n");
-    f->eax = type == 2 ? IDIGNORE : (type == 3 || type == 4) ? IDYES : type == 5 ? IDCANCEL : IDOK;
+    sh_log(f->ecx, f->edi);
+    f->eax = sh_answer(f->eax);
+}
+
+/* SHELL_Message (EBX VM, EAX MB_ flags, ECX text, EDI caption, ESI
+ * callback or 0, EDX reference data): the message is logged like a
+ * system-modal one and "closed" at once with the same answer; the
+ * callback runs later, from a global event, with EAX = the answer and
+ * EDX = the reference data, as after a box the user closed. CF clear and
+ * EAX = the message's handle; CF set when no slot is free. */
+#define SH_MSGS 16
+static struct sh_msg { u32 cb, ref, answer, vm; } sh_msgs[SH_MSGS];
+static u32 sh_msg_done_proc;
+
+static void sh_msg_done(struct sregs *f)
+{
+    struct sh_msg *m = (struct sh_msg *)f->edx;
+    if (m < sh_msgs || m >= sh_msgs + SH_MSGS || !m->cb)
+        return;
+    struct cregs r = { m->answer, m->vm, 0, m->ref, 0, 0, 0 };
+    u32 cb = m->cb;
+    m->cb = 0;
+    vmm_call(cb, &r);
+}
+
+static void sh_message(struct sregs *f)
+{
+    struct sh_msg *m = NULL;
+    sh_log(f->ecx, f->edi);
+    for (u32 i = 0; i < SH_MSGS && !m; i++)
+        if (!sh_msgs[i].cb)
+            m = &sh_msgs[i];
+    if (!f->esi) {                      /* nobody to tell: nothing kept */
+        f->eax = (u32)&sh_msgs[0];
+        f->eflags &= ~EFL_CF;
+        return;
+    }
+    if (!m) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    m->cb = f->esi;
+    m->ref = f->edx;
+    m->vm = f->ebx;
+    m->answer = sh_answer(f->eax);
+    if (!vmmev_global_event(sh_msg_done_proc, (u32)m)) {
+        m->cb = 0;
+        f->eflags |= EFL_CF;
+        return;
+    }
+    f->eax = (u32)m;
+    f->eflags &= ~EFL_CF;
 }
 
 static void sh_vminfo(struct sregs *f) { f->eax = 0; f->ecx = 0; f->eflags &= ~EFL_CF; }
@@ -174,6 +234,15 @@ static void vkd_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF
 static void vkd_define(struct sregs *f) { f->eax = ++vkd_keys; f->eflags &= ~EFL_CF; }
 static void vkd_remove(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
+/* VKD_Local_Enable_Hot_Key / VKD_Local_Disable_Hot_Key (EAX key, EBX
+ * VM): no return value. A key of ours never fires in any VM, so there
+ * is no per-VM state to change; an unknown handle is logged. */
+static void vkd_local(struct sregs *f)
+{
+    if (!f->eax || f->eax > vkd_keys)
+        kprintf("vkd: hot key %x is not one of ours\n", f->eax);
+}
+
 struct ddb vkd_ddb = { .req_device = 0x0D, .name = "VKD     " };
 static u32 vkd_tab[21];
 
@@ -259,9 +328,11 @@ void vxdsys_services(void)
         { 0x00, sh_version },
         { 0x01, sh_contention },
         { 0x03, sh_sysmodal },
+        { 0x04, sh_message },
         { 0x05, sh_vminfo },
         { 0x0C, sh_ok },                /* SHELL_Update_User_Activity */
     };
+    sh_msg_done_proc = vmm_thunk(0x177FFE, sh_msg_done);
     vmm_builtin(&shell_ddb, shell_tab, sizeof shell_tab / 4, shell, sizeof shell / sizeof shell[0]);
     TAB_FN(shell_tab, 0x06, sh_zero);   /* _SHELL_PostMessage: not posted */
     TAB_FN(shell_tab, 0x0D, sh_zero);   /* _SHELL_QueryAppyTimeAvailable: no */
@@ -300,6 +371,8 @@ void vxdsys_services(void)
         { 0x00, vkd_version },
         { 0x01, vkd_define },
         { 0x02, vkd_remove },
+        { 0x03, vkd_local },            /* VKD_Local_Enable_Hot_Key */
+        { 0x04, vkd_local },            /* VKD_Local_Disable_Hot_Key */
     };
     vmm_builtin(&vkd_ddb, vkd_tab, sizeof vkd_tab / 4, vkd, sizeof vkd / sizeof vkd[0]);
 

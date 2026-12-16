@@ -119,6 +119,12 @@ original primary locks again and that the driver handles a fill
 whose last pixel reads back correctly.
 Both round trips also passed on AGP, with primary F0000000h.
 
+Since the [driver's own modes](../directx/ddraw.md) are used for
+SetDisplayMode, ATIR3 keeps the screen and its HAL at the other
+depth, as on Windows 98 SE, and HALTEST /M accepts that instead of
+the VBE suspension. It still requires the original primary, heap and
+a HAL fill after the return.
+
 For an 8-bit test set `W98RW_VIDEO=640x480x8` before W98RW and run
 `W32RUN C:\DISPCHK /8`. Use the same driver and WC settings.
 At fixed 8 and 16 bpp both buses passed GDI readback and the screen

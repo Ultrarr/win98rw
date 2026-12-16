@@ -122,7 +122,9 @@ media.
 ## Downloaded by the build
 
 These are not stored in the repository. The scripts fetch pinned
-versions, and some of them end up in the disk images that CI publishes.
+versions, and some of them end up in the disk images that CI publishes
+(as artifacts, and as `build-*` pre-releases made by the workflow
+`Release images`, which uses the default build only).
 
 | Component | License | Fetched by | Goes into |
 |---|---|---|---|

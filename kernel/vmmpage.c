@@ -488,6 +488,34 @@ static void s_no_debugger(struct sregs *f) { f->eflags |= EFL_ZF; }
 /* In_Debug_Chr: no debugger to read from: AL = 0, ZF set */
 static void s_in_debug_chr(struct sregs *f) { f->eax &= ~0xFFu; f->eflags |= EFL_ZF; }
 
+/* The boot log (Open_Boot_Log, Write_Boot_Log, Close_Boot_Log; register
+ * based): Open returns EAX = 0, success; Write takes EDX = the text and
+ * ECX = its length and puts it in the kernel's log (C:\W98RW.LOG with
+ * LOGFILE on), one line each, ends of lines dropped; Close does nothing.
+ * There is no BOOTLOG.TXT of its own (our choice). */
+static void s_open_boot_log(struct sregs *f) { f->eax = 0; }
+
+static void s_write_boot_log(struct sregs *f)
+{
+    char line[160];
+    u32 p = f->edx, n = f->ecx, k = 0;
+    if (n > sizeof line - 1)
+        n = sizeof line - 1;
+    for (u32 i = 0; i < n; i++, p++) {
+        if (p >= 0xF0000000u || ((i == 0 || !(p & 0xFFF)) && mm_lin_to_phys(p) == ~0u))
+            break;
+        char c = *(const char *)p;
+        if (!c)
+            break;
+        line[k++] = c == '\r' || c == '\n' ? ' ' : c;
+    }
+    while (k && line[k - 1] == ' ')
+        k--;
+    line[k] = 0;
+    if (k)
+        kprintf("bootlog: %s\n", line);
+}
+
 /* Get_Thread_Win32_Pri: EAX = the normal priority (our choice: 8) */
 static void s_get_win32_pri(struct sregs *f) { f->eax = 8; }
 
@@ -545,6 +573,9 @@ void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)
     reg(0xF5, s_nop);               /* _Debug_Flags_Service */
     reg(0xC1, s_no_debugger);       /* Test_Debug_Installed */
     reg(0xC4, s_in_debug_chr);
+    reg(0x188, s_open_boot_log);    /* Open_Boot_Log */
+    reg(0x189, s_write_boot_log);   /* Write_Boot_Log */
+    reg(0x18A, s_nop);              /* Close_Boot_Log */
     reg(0xE2, s_nop);               /* Clear_Mono_Screen */
     reg(0xE4, s_nop);               /* Out_Mono_String */
     reg(0x166, s_get_win32_pri);    /* Get_Thread_Win32_Pri */

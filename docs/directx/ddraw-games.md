@@ -150,10 +150,11 @@ changes.
 ## Next tasks
 
 In the #438 run, clicking the Mercenaries menu in QEMU with
-`-device sb16` stopped the menu. The log showed the ring-3 sound
-driver taking IRQ 5. Without a card both the menus and the simulation
-ran. The earlier run after #214 worked with sound. See [F05a](../plan/directx.md#f05a-mercenaries)
-for the paired check.
+`-device sb16` stopped the menu. The cause was DirectSound mixing on the
+game's main thread, which the Miles Sound System suspends from a timer
+callback before it calls DirectSound itself; the mixer has a thread of
+its own since 16 December 2026 ([the mixer's thread](dsound.md#the-mixers-thread)).
+See [F05a](../plan/directx.md#f05a-mercenaries).
 
 The [page flip fixes](ddraw.md#page-flips) in #436 changed timing,
 GetScanLine, FlipToGDISurface and the reply to a non-waiting Flip while

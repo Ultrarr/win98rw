@@ -140,6 +140,7 @@ HRESULT duplex_new(REFIID iid, void **out);
 /* mix.c */
 void mix_init(void);
 void WINAPI ds_pump(void);
+void mix_run(int on);
 void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
 u32 buf_play_cursor(struct dsbuf *b);   /* frames */
 s32 db_gain(LONG mb);                   /* hundredths of dB (<= 0) to Q15 */
@@ -153,7 +154,8 @@ struct sndapi {
     LPCSTR (WINAPI *name)(void);
     MMRESULT (WINAPI *open)(const WAVEFORMATEX *f, void (WINAPI *pump)(void));
     VOID (WINAPI *close)(void);
-    DWORD (WINAPI *played)(void);
+    DWORD (WINAPI *played)(void);       /* where the mixer may write from */
+    DWORD (WINAPI *heard)(void);        /* what the hardware played; played without one */
     LPBYTE (WINAPI *ring)(LPDWORD size, LPDWORD guard);
     VOID (WINAPI *pause)(BOOL on);
     LPCSTR (WINAPI *driver)(void);      /* may be NULL */

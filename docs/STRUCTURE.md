@@ -194,7 +194,7 @@ For example, `make test TEST_GROUPS=usb` selects the USB group.
 
 | Group | Runs |
 |---|---|
-| `main` | `test.img` as the IDE disk C: with `floppy.img` in A: and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, `fsck.fat` checks the copy of C: the run wrote to, and `scripts/klogcheck.py` compares the kernel's `C:\W98RW.LOG` on it with the debug console. A build for a newer CPU is also started on the CPU below it, where its loader must refuse. The Pentium MMX profile also boots USB copies with `UMB=AuTo`, checks BIOS access, and verifies that neither swap nor logging changes files on the stick |
+| `main` | `test.img` as the IDE disk C: with `floppy.img` in A: and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse, and presses Ctrl+Esc for `SHELL /T`, through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, `fsck.fat` checks the copy of C: the run wrote to, and `scripts/klogcheck.py` compares the kernel's `C:\W98RW.LOG` on it with the debug console. A build for a newer CPU is also started on the CPU below it, where its loader must refuse. The Pentium MMX profile also boots USB copies with `UMB=AuTo`, checks BIOS access, and verifies that neither swap nor logging changes files on the stick |
 | `usb` | `usb.img` with a USB mouse, keyboard, flash drive and FTDI serial adapter: UHCI on the 486/20 MiB and Pentium III profiles, OHCI on the Pentium III profile (`USBTEST`, [USB.md](USB.md#tests)); `scripts/qemu-input.py` moves the mouse, types and pulls the stick out and back, `scripts/usbser-peer.py` is the far end of the serial line, `fsck.fat` checks the stick |
 | `serial` | `serial.img` with QEMU's COM1 on a socket, on the 486/20 MiB and Pentium III profiles, also run by `main` (`SERTEST`, `SERDOS`, `W98AGENT`, [SERIAL.md](SERIAL.md#tests), [W98LINK.md](W98LINK.md#tests)); `scripts/serpeer.py` is the far end: it echoes 32 KiB back, then drives the agent with `scripts/w98link.py`; restarts by the watchdog, after a panic and by breaks (`scripts/serbreak.py`, [SERIAL.md](SERIAL.md#restarts)); `sync-pentium3` updates a disk twice through `W98SYNC` ([W98LINK.md](W98LINK.md#updating-the-disk)) |
 | `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA; `wdmsnd.img` with `AC97` on the 486 and Pentium III profiles (`AC97WDM.SYS` on PortCls and KS, `KSTEST`, then `SNDTEST` and `DSTEST` through WINMM's wdm backend, [WDM.md](WDM.md#sound)); `wdmrec.img` (`RECTEST /R` through the same driver) with the recorded tone, like `rec.img`; `native.img` (`SNDTEST` and `DSTEST` through WINMM's native backend and the test driver `W16SND.DRV`) on the 486 and Pentium III profiles |
@@ -277,6 +277,19 @@ takes `system.img` of the chosen CPU build from the newest successful
 quick check or full run of the branch (or from the run given), converts
 it with `qemu-img` and uploads `win98rw-system-vdi-<cpu>` with
 `system.vdi`, in about a minute.
+
+**Release images** (`.github/workflows/release.yml`, workflow `Release
+images`) runs by hand only (Actions → Release images → Run workflow,
+with a commit, branch or tag and a CPU build or `all`). It builds
+`system.img` of that commit (`make system`, no tests, with `VCREDIST`
+and `DRIVERPACK` forced off and a check that the disk has no
+`C:\VCREDIST` or `C:\DRIVERS`), converts it to `.vdi` and publishes both
+with `SHA256SUMS-<cpu>.txt` as the GitHub pre-release `build-<10-digit
+commit>`: `win98rw-<cpu>-<commit>.img` and `.vdi`. Running it again for
+the same commit replaces or adds files in that release. Release files,
+unlike artifacts, download without a GitHub account
+([Downloads without a GitHub account](testing/boot.md#downloads-without-a-github-account)).
+About 15 minutes per build.
 
 **The full run** (`.github/workflows/full.yml`, workflow `Full`) has
 every build, every group of runs, Wine's tests and the measurements

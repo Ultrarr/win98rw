@@ -119,6 +119,25 @@ DOS prompt stays; `C:\WINDOWS\W98RW` can be
 started by hand. A red `win98rw PANIC` line at any time: send a photo
 and the kernel log (next section).
 
+### Downloads without a GitHub account
+
+CI artifacts can be downloaded only when logged in to GitHub. For a
+test machine that should fetch an image with a plain URL (a browser,
+`curl -LO`, PowerShell `Invoke-WebRequest`), run the workflow **Release
+images** (Actions → Release images → Run workflow; enter a commit, a
+branch or a tag, and the CPU build or `all`;
+[STRUCTURE.md](../STRUCTURE.md#ci)). It publishes the pre-release
+`build-<commit>` with `win98rw-<cpu>-<commit>.img`, the same disk as
+`win98rw-<cpu>-<commit>.vdi` for VirtualBox, and SHA-256 sums; the job
+summary lists the download links, which have the form
+`https://github.com/Ultrarr/win98rw/releases/download/build-<commit>/win98rw-<cpu>-<commit>.img`.
+The workflow builds the commit but does not test it: the CI run of the
+commit says whether it passed. These images are built with the default
+options and hold no Microsoft files; `VCREDIST=1` and `DRIVERPACK` images
+are never published ([THIRD_PARTY.md](../../THIRD_PARTY.md)).
+Old `build-*` pre-releases can be deleted on the Releases page when no
+longer needed.
+
 ## The kernel log
 
 The kernel writes `C:\W98RW.LOG` only when C: is a writable FAT volume

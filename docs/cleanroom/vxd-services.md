@@ -29,6 +29,10 @@ them.
   **[vpicd.h]**, **[configmg.h]**, **[ios.h]**, **[vcache.h]**,
   **[mmdevldr.h]** Windows 95 DDK headers (copyright 1993-95), from the
   public mirror github.com/JackTrapper/WindowsInclude.
+- **[mssndsys]** Windows 95 DDK sample `mmedia/samples/mssndsys/vxd/
+  cnfgmgr.h` (inline wrappers of the boot log services), and
+  **[vxdwraps.h]** the Windows 98 DDK's C wrapper prototypes, both from
+  the public mirror github.com/steward-fu/wadk.
 - **[RBIL #n]** Ralf Brown's Interrupt List, release 61 text files
   (mirror github.com/sebras/rbil), table or entry number `n`.
 - **[KB Qn]** Microsoft Knowledge Base article `n`.
@@ -1475,18 +1479,25 @@ a time-out (80h); VXDTEST wants all eight bits.
 
 ## 15. SHELL, VWIN32, VTD and VKD (built in)
 
-Display drivers' VxDs link to these four Windows 98 system devices
-(`kernel/vxdsys.c`). Service numbers from `shell.inc`, `vwin32.inc`,
+Display and sound drivers' VxDs link to these four Windows 98 system
+devices (`kernel/vxdsys.c`), and sound VxDs to the boot log services
+(`kernel/vmmpage.c`). Service numbers from `shell.inc`, `vwin32.inc`,
 `vtd.inc` and `vkd.inc` of the Windows 95 DDK; registers from [DDK31:
 VTD_Get_Version], [DDK31: VTD_Begin_Min_Int_Period], [DDK31:
-SHELL_SYSMODAL_Message], [DDK31: SHELL_Resolve_Contention], [DDK95:
+SHELL_SYSMODAL_Message], [DDK31: SHELL_Message] (the callback gets
+EAX = the answer and EDX = the reference data; EBX may not be the VM),
+[DDK31: VKD_Local_Enable_Hot_Key], [DDK31: VKD_Local_Disable_Hot_Key],
+[DDK31: SHELL_Resolve_Contention], [DDK95:
 VTD_Get_Real_Time], [DDK95: VWIN32_DIOCCompletionRoutine] and [DDK95:
 OpenVxDHandle]; the C-convention prototypes from `shell.h`.
 `_VWIN32_SetWin32Event` and `_VWIN32_ResetWin32Event` take the handle in
 EAX and return a BOOL in EAX (their use in the open-source WinPcap 9x
 driver, Packet9x/VXD/Read.c); not documented in our sources:
 `_VWIN32_CloseVxDHandle`'s register (we take EAX, as for the other two)
-and `_VWIN32_WaitSingleObject`'s (left unimplemented). Everything not
+and `_VWIN32_WaitSingleObject`'s (left unimplemented). The boot log's
+registers come from [mssndsys] (`Write_Boot_Log`: EDX = the string, ECX
+= its length) and [vxdwraps.h] (`Open_Boot_Log` returns a DWORD, "0 means
+success"); what Windows 98 writes them to is not documented here. Everything not
 listed logs "not implemented" with carry set.
 
 There is no ring-0 path into USER32 here, so SHELL answers as Windows 98
@@ -1513,6 +1524,11 @@ does before the shell has started: no appy time, no posted messages.
 | VTD 7 `Get_Real_Time` | EDX:EAX = PIT counts (0.838 us) since boot |
 | VKD 1 `Define_Hot_Key`, 2 `Remove_Hot_Key` | a handle, CF clear; the key never fires (the desktop's keyboard is ring 3's) |
 | VMM 116h `Remove_IO_Handler` (EDX port) | the handler and its trap go; CF when the port has none |
+| SHELL 4 `SHELL_Message` (EBX VM, EAX MB_ flags, ECX text, EDI caption or 0, ESI callback or 0, EDX reference data) | logged like `SYSMODAL_Message`; CF clear, EAX = a handle. The box counts as closed at once with the same answer: the callback runs later, from a global event, with EAX = that answer, EBX = the VM given and EDX = the reference data. CF set when 16 messages wait for their callbacks |
+| VKD 3 `Local_Enable_Hot_Key`, 4 `Local_Disable_Hot_Key` (EAX key, EBX VM) | nothing to change (our keys never fire); a handle that `Define_Hot_Key` did not give is logged. No return value |
+| VMM 188h `Open_Boot_Log` | EAX = 0 (success) |
+| VMM 189h `Write_Boot_Log` (EDX text, ECX length) | the text, up to 159 bytes and the first NUL, ends of lines dropped, goes to the kernel's log as one `bootlog:` line (`C:\W98RW.LOG` with LOGFILE on); there is no `BOOTLOG.TXT` (our choice) |
+| VMM 18Ah `Close_Boot_Log` | nothing |
 
 **Ring-0 event handles.** KERNEL32's `OpenVxDHandle(hEvent)` returns
 the flat address of the event object, which begins with three bytes:
@@ -1522,6 +1538,10 @@ byte; KERNEL32's waits poll it, so a set from ring 0 ends a wait. The
 handle is valid while the event exists. `OpenVxDHandle` returns 0 for a
 handle that is not an event. DIOCTEST checks a set and a reset through
 a VxD, with SHELL's and VTD's versions and two `Get_Real_Time` reads.
+Its code 7 writes a boot log line, sends a `SHELL_Message` with a
+callback (which must not run inside the call and must run once, with
+IDYES for MB_YESNO and the reference data, by the next call 200 ms
+later) and defines a hot key to disable and enable locally.
 
 ## 16. NTKERN's services for VxDs
 
