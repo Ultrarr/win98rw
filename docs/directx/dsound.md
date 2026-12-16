@@ -274,6 +274,11 @@ positions, notifications, 3D buffers and the listener, DirectSound 8,
 the effects' cost (72-74) and the effects themselves (75-97: `SetFX` with
 all nine, their parameter interfaces, refusals, a tone through them).
 
+DSTEST check 58 plays a 100 ms mono 3D buffer once. It checks that the
+play cursor moves from zero by whole samples while the buffer is playing,
+then stops it and checks the status. A one-second deadline catches a
+stalled cursor. Check 42 separately measures the end of a one-shot.
+
 `RECTEST` (`tests/rectest.c`) checks recording. On `test.img` and
 `sound.img` it checks the devices and buffers without recording (SB16,
 WSS, AC'97). On `rec.img`, `RECTEST /R` records QEMU's AC'97 input, a

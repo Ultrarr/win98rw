@@ -434,7 +434,8 @@ static void check_oneshot(void)
 /* 3D: a mono buffer with CTRL3D, the listener on the primary buffer */
 static void check_3d(void)
 {
-    LPDIRECTSOUNDBUFFER b = make(50, DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME, 22050, 16, 4410, 440);
+    const DWORD size = 4410;
+    LPDIRECTSOUNDBUFFER b = make(50, DSBCAPS_CTRL3D | DSBCAPS_CTRLVOLUME, 22050, 16, size, 440);
     LPDIRECTSOUND3DBUFFER b3 = NULL;
     LPDIRECTSOUND3DLISTENER l = NULL;
     OK(51, IDirectSoundBuffer_QueryInterface(b, &IID_IDirectSound3DBuffer, (void **)&b3), "IDirectSound3DBuffer");
@@ -461,22 +462,23 @@ static void check_3d(void)
     CHECK(56, r == 2.0f, "the rolloff factor is what we set");
     CHECK(57, IDirectSound3DListener_SetRolloffFactor(l, 11.0f, DS3D_IMMEDIATE) == DSERR_INVALIDPARAM,
           "rolloff above DS3D_MAXROLLOFFFACTOR");
-    /* a 3D buffer plays (quietly, it is 5 units away) */
-    DWORD start = 0, finish = 0, state = 0;
-    OK(58, IDirectSoundBuffer_GetCurrentPosition(prim, &start, NULL), "primary position before 3D playback");
-    DWORD t0 = timeGetTime();
+    /* The device can still be playing earlier samples when Play returns.
+     * Watch the secondary cursor move during this 100 ms one-shot. */
+    DWORD play = 0, state = 0;
+    OK(58, IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL), "initial 3D play cursor");
+    CHECK(58, play == 0, "a new 3D buffer starts at zero");
     OK(58, IDirectSoundBuffer_Play(b, 0, 0, 0), "Play of a 3D buffer");
-    DWORD t1 = timeGetTime();
-    Sleep(30);
-    DWORD t2 = timeGetTime();
-    OK(58, IDirectSoundBuffer_GetStatus(b, &state), "3D buffer status");
-    OK(58, IDirectSoundBuffer_GetCurrentPosition(prim, &finish, NULL), "primary position after 3D playback");
-    num("3D Play duration in ms", (long)(t1 - t0));
-    num("3D wait in ms", (long)(t2 - t1));
-    num("3D primary position before Play", (long)start);
-    num("3D primary position after wait", (long)finish);
-    num("3D status", (long)state);
-    CHECK(58, state & DSBSTATUS_PLAYING, "a 3D buffer plays");
+    DWORD t0 = timeGetTime();
+    do {
+        OK(58, IDirectSoundBuffer_GetCurrentPosition(b, &play, NULL), "3D play cursor");
+        OK(58, IDirectSoundBuffer_GetStatus(b, &state), "3D buffer status");
+        CHECK(58, state == DSBSTATUS_PLAYING, "a 3D buffer plays once");
+        if (play)
+            break;
+        Sleep(5);
+    } while (timeGetTime() - t0 < 1000);
+    num("3D play cursor in bytes", (long)play);
+    CHECK(58, play && play < size && !(play & 1), "the 3D play cursor advances by whole samples");
     /* no property sets (an EAX program asks this and goes on without) */
     static const GUID eax20 = { 0x0306A6A8, 0xB224, 0x11D2, { 0x99, 0xE5, 0x00, 0x00, 0xE8, 0xD8, 0xC7, 0x22 } };
     LPKSPROPERTYSET ks = NULL;
@@ -491,7 +493,8 @@ static void check_3d(void)
     OK(45, IDirectSoundBuffer_QueryInterface(prim, &IID_IKsPropertySet, (void **)&ks), "IKsPropertySet of the 3D primary buffer");
     if (ks)
         IKsPropertySet_Release(ks);
-    IDirectSoundBuffer_Stop(b);
+    OK(58, IDirectSoundBuffer_Stop(b), "Stop of the 3D buffer");
+    CHECK(58, status(b) == 0, "3D buffer stopped");
     IDirectSound3DListener_Release(l);
     IDirectSound3DBuffer_Release(b3);
     IDirectSoundBuffer_Release(p3);
