@@ -1137,6 +1137,26 @@ DriverInit returned zero and DDCREATEDRIVEROBJECT succeeded with
 a fresh SetInfo. These tests do not isolate a single missing call
 in the direct probe.
 
+After the [type 11 fix](#ne-fixups-of-types-11-and-13) (86Box build
+11669, PCI, 16.12) the direct probe `W16TEST /L ATIR3.DRV /E /D` was
+traced again with W98RW_W16TRACE=1. With the VBE desktop at 8 bpp,
+ATIR3D16.DLL loaded (segment 1 at 0397h, data at 03AFh), its LibMain
+called LockSegment, GetVersion, INT 21h AX=305Fh, GetDOSEnvironment,
+GlobalAlloc, GlobalLock and GlobalSize and returned 1, ThunkConnect16
+ran and DllEntryPoint returned 1. DriverInit returned 1 and the client
+faulted at 0397:0133h during DDCREATEDRIVEROBJECT with ES = 0. No
+import was missing or unimplemented. With ATIR3 as the desktop at
+16 bpp (W98RW_DISPLAY), the same direct probe enables a second copy
+of the active driver and hangs after DriverInit returned 0, while the
+driver reads the Config Manager enumeration.
+
+The direct probe enables the display driver while another driver owns
+the screen, which Windows 98 never does, and it has no Windows 98 SE
+counterpart to compare with. DirectDraw through the active screen
+(W16TEST /D without /L, HALTEST /V, /T and /M) passes on both buses,
+so the direct probe is kept as a diagnostic only. DriverInit returning
+zero on the active screen remains the open difference.
+
 Both PCI and AGP returned primary F0000000h, pitch 1280, DD callback
 flags B2h and surface callback flags F3Bh through the active screen.
 PCI reported 42 modes and one heap. AGP reported 46 modes and two
