@@ -469,6 +469,19 @@ Blt checks for a destination key on the destination but uses the
 last destination value on the source. BltFast uses the destination's
 own value. This distinction applies to the HAL packet only.
 
+No game logged so far needs a destination key. The
+[game logs](ddraw-games.md) cover 13 programs on win98rw, several
+also on Windows 98 SE, among them Dungeon Keeper, Worms Armageddon, Diablo,
+MechWarrior 2, both Need for Speed games, Carmageddon, X-COM and
+Half-Life. None of them asked for a destination key in Blt, BltFast,
+SetColorKey or CreateSurface. None combined two keys, used a
+`DDCKEY_COLORSPACE` range or keyed an overlay. Only source keys
+appeared: SetColorKey(SRCBLT) and BltFast with `SRCCOLORKEY`. The
+destination and combined paths above are therefore checked only by
+the probes in [ati-base.md](../cleanroom/ati-base.md#blt-and-bltfast-key-combinations)
+and by DXTEST. When a program that uses them is found, log it the
+same way and compare it with SE.
+
 ## Against Windows 98
 
 DXTEST runs on the reference image as well (it writes `DXTEST.LOG` there;
