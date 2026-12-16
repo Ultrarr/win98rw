@@ -53,7 +53,7 @@ virtual disks for write tests.
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
-| G08 | Done | [Pack report](#g08-driver-pack-survey) regenerated; next are the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps) for sound VxDs. |
+| G08 | Done | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps). |
 
 ### G08. Driver pack survey
 
@@ -77,9 +77,9 @@ plus VXDLDR service 15 (`SVC_NOTIFY`) and the three file system devices:
 (160 before), 16-bit 208 of 233 (201), Win32 434 of 483 (415), kernel
 mode 7 of 123 (5); no folder lost a file. IFSMGR no longer counts as
 missing in 31 files. The [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps)
-rank the rest by blocked folders, with a test for each. The leading
-ones are the sound VxDs' `SHELL_Message`, the DirectSound VxD and the
-boot log services. Missing imports are counted apart from run-time
+rank the rest by blocked folders, with a test for each. `SHELL_Message`,
+the boot log and the VKD's local hot keys followed (VxDs that link: 177
+of 300); the DirectSound VxD (357Eh) leads now. Missing imports are counted apart from run-time
 failures.
 
 ## Other open issues

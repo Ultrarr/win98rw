@@ -134,6 +134,18 @@ void __stdcall start(void)
     CHECK(v[8] && v[9] && v[10], "Simulate_IO %lu, Unhook_V86_Int_Chain %lu, VTD_Delay %lu", v[8], v[9], v[10]);
     CHECK(v[11], "Call_When_VM_Returns");
 
+    /* services sound VxDs link to: boot log, SHELL_Message, VKD hot keys */
+    DWORD sv[7] = { 0 };
+    CHECK(DeviceIoControl(b, 7, NULL, 0, sv, sizeof sv, &n, NULL) && n == sizeof sv, "services for sound VxDs");
+    CHECK(sv[0] == 0 && sv[1] == 1, "Open_Boot_Log %lu, Write/Close_Boot_Log %lu", sv[0], sv[1]);
+    CHECK(sv[2] == 1 && sv[3] == 1, "SHELL_Message carry clear %lu, handle %lu", sv[2], sv[3]);
+    CHECK(sv[4] == 0, "the callback has not run inside the call (%lu)", sv[4]);
+    CHECK(sv[6] == 1, "VKD_Define_Hot_Key, Local_Disable/Enable_Hot_Key");
+    Sleep(200);                         /* a timer tick runs the global event */
+    CHECK(DeviceIoControl(b, 7, NULL, 0, sv, sizeof sv, &n, NULL) && n == sizeof sv, "services for sound VxDs again");
+    CHECK(sv[4] == 1 && sv[5] == 6, "SHELL_Message's callback ran %lu time(s) with IDYES and our data (%ld)",
+          sv[4], (long)sv[5]);
+
     CHECK(CloseHandle(b), "close the second handle");
     CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);
     CHECK(CloseHandle(a), "close the first handle");

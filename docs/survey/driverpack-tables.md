@@ -8,7 +8,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
-| VxD (LE) | 309 | 300 | 164 |
+| VxD (LE) | 309 | 300 | 177 |
 | 16-bit (NE: .DRV, .DLL) | 312 | 233 | 208 |
 | Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 434 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 7 |
@@ -22,7 +22,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | HDC | 35 | 1 | 22 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
 | NIC | 43 | 0 | 4 of 71 |
-| SND | 41 | 2 | 271 of 395 |
+| SND | 41 | 2 | 284 of 395 |
 
 ## VxD devices that are not there at all
 
@@ -47,12 +47,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Missing | Files that need it |
 |---|---|
-| SHELL.SHELL_Message | 55 |
-| VMM.Open_Boot_Log | 31 |
-| VMM.Write_Boot_Log | 31 |
-| VMM.Close_Boot_Log | 31 |
-| VKD.VKD_Local_Disable_Hot_Key | 14 |
-| VKD.VKD_Local_Enable_Hot_Key | 10 |
 | VMM.VMM_GetDDBList | 8 |
 | SHELL._SHELL_LocalAllocEx | 8 |
 | SHELL._SHELL_LocalFree | 8 |
@@ -107,7 +101,13 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | VMM.Wake_Up_VM | 1 |
 | VMM.Call_When_Idle | 1 |
 | VMM.Debug_Test_Valid_Handle | 1 |
-| ... 13 more | |
+| VMM.Cancel_Call_When_Idle | 1 |
+| CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data | 1 |
+| CONFIGMG._CONFIGMG_Delete_Range | 1 |
+| CONFIGMG._CONFIGMG_Free_Range_List | 1 |
+| CONFIGMG._CONFIGMG_Set_Bus_Info | 1 |
+| VMM._EnterMustComplete | 1 |
+| ... 7 more | |
 
 ## 16-bit imports missing from W16HOST
 
@@ -377,7 +377,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_dlink_dl2000 | 3 | 0 | NDIS.SYS (module), NETDI (module), SETUPX.11, SETUPX.112 |
 | base\[NIC]_icplus_ip100 | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_icplus_ip1000 | 1 | 0 | NDIS.SYS (module) |
-| base\[NIC]_intel_e100 | 5 | 1 | NDIS.SYS (module), NETDI (module), CONFIGMG.74, VMM.Close_Boot_Log |
+| base\[NIC]_intel_e100 | 5 | 1 | NDIS.SYS (module), NETDI (module), CONFIGMG.74, VMM._Call_On_My_Stack |
 | base\[NIC]_intel_pro1000 | 2 | 1 | NDIS.SYS (module) |
 | base\[NIC]_liteon_82c16x | 1 | 0 | NDIS.SYS (module) |
 | base\[NIC]_macronix_mx987xx | 0 | 0 |  |
@@ -399,26 +399,26 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_via_velocity_gbit | 7 | 0 | NDIS.SYS (module), SETUPX.319, SETUPAPI.DLL!SetupDiCallClassInstaller, SETUPAPI.DLL!SetupDiOpenDevRegKey |
 | base\[NIC]_winbond_w89c940 | 1 | 0 | NDIS.SYS (module) |
 | base\[SND]_analog_devices_ad1812 | 2 | 1 | CONFIGMG._CONFIGMG_Modify_Res_Des |
-| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 5 | SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log, VMM.Write_Boot_Log |
-| base\[SND]_analog_devices_ad1817 | 3 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
-| base\[SND]_avance_als1xx | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
-| base\[SND]_aztech_3328_pci168 | 7 | 4 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), VDMAD.VDMAD_Scatter_Lock, VDMAD.VDMAD_Scatter_Unlock |
-| base\[SND]_cmedia_cm8330 | 8 | 5 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), VMM.Close_Boot_Log, VMM.Open_Boot_Log |
-| base\[SND]_crystal_cs423x | 8 | 4 | SHELL.SHELL_Message, MMSYSTEM.808, MMSYSTEM.809, DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_ess_es1938_solo | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
-| base\[SND]_ess_isa_all | 20 | 12 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
-| base\[SND]_fortemedia_fm801 | 13 | 10 | MMSYSTEM.701, SETUPX.377, DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message |
+| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 6 | PERF 0048h (device), VMCPD 0011h (device), VMM.Install_Mult_IO_Handlers, VMM.OpenFile |
+| base\[SND]_analog_devices_ad1817 | 3 | 2 | DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_avance_als1xx | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_aztech_3328_pci168 | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), VDMAD.VDMAD_Scatter_Lock, VDMAD.VDMAD_Scatter_Unlock |
+| base\[SND]_cmedia_cm8330 | 8 | 6 | DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_crystal_cs423x | 8 | 5 | MMSYSTEM.808, MMSYSTEM.809, DSOUND (DirectSound VxD) 357Eh (device), VMM.Install_Mult_IO_Handlers |
+| base\[SND]_ess_es1938_solo | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), VMM.Unhook_PM_Fault, VMM.Unhook_V86_Fault, unknown 3AB7h (device) |
+| base\[SND]_ess_isa_all | 20 | 12 | DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_fortemedia_fm801 | 13 | 10 | MMSYSTEM.701, SETUPX.377, DSOUND (DirectSound VxD) 357Eh (device), VDMAD.VDMAD_Scatter_Lock |
 | base\[SND]_gus_pnp | 4 | 1 | MMSYSTEM.707, MMSYSTEM.708, MMSYSTEM.711, MMSYSTEM.401 |
-| base\[SND]_mediagx | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMM.Close_Boot_Log, VMM.Open_Boot_Log |
-| base\[SND]_mozart_601 | 5 | 3 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), VKD.VKD_Local_Disable_Hot_Key, VKD.VKD_Local_Enable_Hot_Key |
-| base\[SND]_opti_924 | 5 | 3 | SHELL.SHELL_Message, CONFIGMG._CONFIGMG_Get_HW_Prof_Flags, VKD.VKD_Local_Disable_Hot_Key, VKD.VKD_Local_Enable_Hot_Key |
-| base\[SND]_opti_929 | 6 | 3 | SHELL.SHELL_Message, CONFIGMG._CONFIGMG_Register_DevLoader, CONFIGMG._CONFIGMG_Set_HW_Prof_Flags |
-| base\[SND]_opti_931 | 6 | 4 | SHELL.SHELL_Message, CONFIGMG._CONFIGMG_Get_HW_Prof_Flags, DSOUND (DirectSound VxD) 357Eh (device), VKD.VKD_Local_Disable_Hot_Key |
+| base\[SND]_mediagx | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_mozart_601 | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_opti_924 | 5 | 4 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
+| base\[SND]_opti_929 | 6 | 5 | CONFIGMG._CONFIGMG_Register_DevLoader, CONFIGMG._CONFIGMG_Set_HW_Prof_Flags |
+| base\[SND]_opti_931 | 6 | 5 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags, DSOUND (DirectSound VxD) 357Eh (device) |
 | base\[SND]_rockwell_riptide_(no_modem) | 17 | 15 | CONFIGMG._CONFIGMG_Delete_Range, CONFIGMG._CONFIGMG_Enable_DevNode, CONFIGMG._CONFIGMG_Free_Range_List, CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data |
-| base\[SND]_sis_7018 | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
-| base\[SND]_via_686 | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device), PCCARD 097Ch (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key |
+| base\[SND]_sis_7018 | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), VMM._EnterMustComplete, VMM._LeaveMustComplete |
+| base\[SND]_via_686 | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device), PCCARD 097Ch (device) |
 | base\[SND]_yamaha_dsxg | 10 | 9 | CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, DSOUND (DirectSound VxD) 357Eh (device), unknown 3AB7h (device) |
-| base\[SND]_yamaha_opl3sax | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), DWCFGMG 0034h (device), SHELL.SHELL_Message, VMM.Install_Mult_IO_Handlers |
+| base\[SND]_yamaha_opl3sax | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), DWCFGMG 0034h (device), VMM.Install_Mult_IO_Handlers, VMM.Remove_Mult_IO_Handlers |
 | base\[SND]_yamaha_sw1000xg | 2 | 1 | VTD.VTD_Get_Date_And_Time |
 | extra\[GFX]_3dfx_voodoo_5 | 10 | 9 | PCI 0043h (device) |
 | extra\[GFX]_3dfx_voodoo_banshee | 11 | 11 |  |
@@ -445,17 +445,17 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | extra\[SND]_aureal_vortex_8810 | 36 | 20 | VCOMM 002Bh (device), VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree |
 | extra\[SND]_aureal_vortex_8820 | 30 | 18 | SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device), VMM.Set_Thread_Time_Out |
 | extra\[SND]_avance_logic_ac97 | 4 | 2 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
-| extra\[SND]_avance_logic_als300 | 3 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
-| extra\[SND]_avance_logic_als4000 | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VMM.Close_Boot_Log |
-| extra\[SND]_aztech_waverider_platinum_3d | 14 | 11 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), VMM.Close_Boot_Log, VMM.Open_Boot_Log |
-| extra\[SND]_cmedia_cm8329 | 2 | 1 | PCCARD 097Ch (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VKD.VKD_Local_Enable_Hot_Key |
-| extra\[SND]_cmedia_cm8338 | 12 | 8 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), VKD.VKD_Local_Disable_Hot_Key, VKD.VKD_Local_Enable_Hot_Key |
-| extra\[SND]_cmedia_cm8378 | 11 | 9 | SHELL.SHELL_Message, DSOUND (DirectSound VxD) 357Eh (device), SHELL._SHELL_ShellExecute, VKD.VKD_Local_Disable_Hot_Key |
+| extra\[SND]_avance_logic_als300 | 3 | 2 | DSOUND (DirectSound VxD) 357Eh (device) |
+| extra\[SND]_avance_logic_als4000 | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405 |
+| extra\[SND]_aztech_waverider_platinum_3d | 14 | 12 | DSOUND (DirectSound VxD) 357Eh (device), MMSYSTEM.354 |
+| extra\[SND]_cmedia_cm8329 | 2 | 1 | PCCARD 097Ch (device) |
+| extra\[SND]_cmedia_cm8338 | 12 | 9 | DSOUND (DirectSound VxD) 357Eh (device), MMSYSTEM.801, MMSYSTEM.804, MMSYSTEM.404 |
+| extra\[SND]_cmedia_cm8378 | 11 | 10 | DSOUND (DirectSound VxD) 357Eh (device), SHELL._SHELL_ShellExecute |
 | extra\[SND]_creative_sblive | 15 | 11 | MMSYSTEM.421, MMSYSTEM.514, MMSYSTEM.804, PERF 0048h (device) |
-| extra\[SND]_creative_sbpci128 | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), PERF 0048h (device), SHELL.SHELL_Message, VWIN32.VWIN32_SysErrorBox |
+| extra\[SND]_creative_sbpci128 | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
 | extra\[SND]_crystal_cs4280 | 24 | 19 | PERF 0048h (device), DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
 | extra\[SND]_crystal_cs462x | 22 | 17 | PERF 0048h (device), DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
-| extra\[SND]_ensoniq_ES1370 | 10 | 8 | DSOUND (DirectSound VxD) 357Eh (device), PERF 0048h (device), SHELL.SHELL_Message, VWIN32.VWIN32_SysErrorBox |
-| extra\[SND]_trident_4dwave | 11 | 9 | DSOUND (DirectSound VxD) 357Eh (device), SHELL.SHELL_Message, VMCPD 0011h (device), VMM.Close_Boot_Log |
+| extra\[SND]_ensoniq_ES1370 | 10 | 8 | DSOUND (DirectSound VxD) 357Eh (device), PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
+| extra\[SND]_trident_4dwave | 11 | 9 | DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device), COMMCTRL.159, GDI.377 |
 | extra\[SND]_via_vinyl_ac97 | 1 | 1 |  |
-| extra\[SND]_zoltrix_av306 | 2 | 1 | PCCARD 097Ch (device), SHELL.SHELL_Message, VKD.VKD_Local_Disable_Hot_Key, VKD.VKD_Local_Enable_Hot_Key |
+| extra\[SND]_zoltrix_av306 | 2 | 1 | PCCARD 097Ch (device) |
