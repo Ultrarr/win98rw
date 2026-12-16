@@ -32,15 +32,36 @@ static void init(void)
         lstrcpyA(path + n, "DXLOG.TXT");
     }
     file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    /* A second process of the same game (a launcher that starts the game
+     * and waits, as NFS3 does on Windows 98) finds the file open: it
+     * writes DXLOG1.TXT and so on instead */
+    char *ext = path + lstrlenA(path), tail[8];
+    if (ext - path > 4 && ext[-4] == '.')
+        ext -= 4;
+    lstrcpynA(tail, ext, sizeof tail);
+    for (char d = '1'; file == INVALID_HANDLE_VALUE && d <= '9' && ext + 9 < path + sizeof path; d++) {
+        ext[0] = d;
+        lstrcpyA(ext + 1, tail);
+        file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    }
     if (file != INVALID_HANDLE_VALUE)
         SetFilePointer(file, 0, NULL, FILE_END);
 }
 
+/* Committed about once a second: Windows 98 writes the file's size to the
+ * directory only on a commit or close, so a game that crashes or a machine
+ * that is switched off would otherwise leave an empty DXLOG.TXT */
 static void put(const char *s, int n)
 {
+    static DWORD flushed;
     DWORD w;
-    if (file != INVALID_HANDLE_VALUE)
-        WriteFile(file, s, n, &w, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(file, s, n, &w, NULL);
+    if (GetTickCount() - flushed >= 1000) {
+        FlushFileBuffers(file);
+        flushed = GetTickCount();
+    }
 }
 
 static void vlog(const char *iface, const char *fmt, va_list a)

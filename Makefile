@@ -1361,14 +1361,16 @@ test: all hosttest
 # and DINPUT8 that log the program's calls and forward them, a tool to put
 # next to a game on Windows 98 or win98rw; not on the images
 DXLOG := $(B)/dxlog/DDRAW.DLL $(B)/dxlog/DSOUND.DLL $(B)/dxlog/DINPUT.DLL $(B)/dxlog/DINPUT8.DLL
-DXLOGFLAGS := -Os -s -std=gnu11 -march=i486 -Wall -Wextra -Werror -Wno-unused-parameter -shared \
-	-Wl,--kill-at -Itools/dxlog
+# No mingw start files and msvcrt's own printf: their i686 code has CMOV,
+# which a Pentium MMX running Windows 98 cannot execute
+DXLOGFLAGS := -Os -s -std=gnu11 -march=i486 -D__USE_MINGW_ANSI_STDIO=0 -Wall -Wextra -Werror \
+	-Wno-unused-parameter -shared -nostartfiles -Wl,-e,_DllMain@12 -Wl,--kill-at -Itools/dxlog
 $(B)/dxlog/ifaces.c: tools/dxlog/gen.py
 	@mkdir -p $(B)/dxlog
 	python3 tools/dxlog/gen.py $@ $(MINGW) ddraw.h d3d.h dsound.h dinput.h
 $(B)/dxlog/%.DLL: tools/dxlog/dxlog.c tools/dxlog/dxlog.h $(B)/dxlog/ifaces.c tools/dxlog/ddraw.c tools/dxlog/dsound.c tools/dxlog/dinput.c
 	$(MINGW) $(DXLOGFLAGS) $(if $(filter DINPUT8,$*),-DDXLOG_DINPUT8) -o $@ tools/dxlog/dxlog.c $(B)/dxlog/ifaces.c \
-		tools/dxlog/$(if $(filter DINPUT%,$*),dinput,$(shell echo $* | tr A-Z a-z)).c -ldxguid -ldinput8 -luuid -lole32
+		tools/dxlog/$(if $(filter DINPUT%,$*),dinput,$(shell echo $* | tr A-Z a-z)).c -ldxguid -ldinput8 -luuid -lole32 -lmsvcrt -lkernel32
 dxlog: $(DXLOG)
 
 # Wine's conformance tests for DirectX (docs/directx/winetest.md)
