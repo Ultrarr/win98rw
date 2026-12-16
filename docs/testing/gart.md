@@ -17,7 +17,7 @@ P3B-F) and an AGP card such as the ATI Rage Pro AGP.
    (`Name`, `Path` = `PCIMP.PCI`, `Instance` = `00 00 00 00`). Images
    built from `tests/registry/base.reg` have the keys of all nine
    chipsets of Windows 98's `MACHINE.INF`.
-3. Copy `GARTTEST.EXE` from `build/` and boot. The kernel log must show
+3. `GARTTEST.EXE` and `NLPROBE.EXE` are in `C:\TESTS` on `system.img`. Boot. The kernel log must show
    `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086`.
 4. Run `GARTTEST /T` (reserve, commit, free through the vendor API) and
    `GARTTEST /A`: it commits four pages, maps the AGP aperture and
@@ -41,6 +41,11 @@ address, a pattern written and read back) and the `GARTAddress` and
 (on Windows 98 from the global object, `ddrawi.h` layout); `/R` first
 lists the display class and ATI registry keys with their values. In CI the same path runs with a test driver
 (`HALTEST /N` on `wdm.img`, [cleanroom/gart.md](../cleanroom/gart.md#7-directdraw-nonlocal-heaps)).
+
+With full BASE the kernel log fills with VDD traces and loses its
+middle; send COM1 to a pipe to keep the `gart:` lines. `PCIMP.PCI`
+needs `PCI.DLL` in `C:\WINDOWS\SYSTEM` (`ntkern: PCIMP.PCI needs
+PCI.dll` otherwise).
 
 `W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
 the miniport loads when the system has an AGP display adapter. `ON`
