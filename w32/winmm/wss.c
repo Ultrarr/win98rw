@@ -407,5 +407,5 @@ static int wss_rec_halves(u32 *n)
 
 const struct drv wss_drv = {
     "wss", wss_probe, wss_supports, wss_start, wss_stop, wss_pause, wss_pos, wss_halves, wss_mixer,
-    wss_supports, wss_rec_start, wss_rec_stop, wss_rec_pos, wss_rec_halves, 0,
+    wss_supports, wss_rec_start, wss_rec_stop, wss_rec_pos, wss_rec_halves, 0, NULL,
 };

@@ -2,8 +2,8 @@
  * (linear interpolation; nearest on a 486), scaled by volume, pan and 3D
  * gains in Q15 fixed point, summed in 32 bits and written into the card's
  * ring a little ahead of its play position ("the lead", which grows when
- * the program lets the mixer run late). It runs from WINMM's pump and
- * from our own calls. The loops over the samples are the kernels of
+ * the program lets the mixer run late). It runs on a thread of its own
+ * (mix_run) and from the program's DirectSound calls. The loops over the samples are the kernels of
  * mixk.c (integer) and mixmmx.c (MMX), picked here when DSOUND loads.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "ds.h"
@@ -262,7 +262,7 @@ u32 buf_play_cursor(struct dsbuf *b)
     struct dsdev *d = b->dev;
     if (!b->playing || !d->open)
         return b->pos;
-    u32 p = snd.played();
+    u32 p = snd.heard();
     if (b->ending) {
         if ((int)(p - b->end_at) >= 0)
             return 0;
@@ -297,10 +297,10 @@ void mix_update(void)
 {
     if (!card.users || !card.ring || card_writeprimary())
         return;
-    u32 p = snd.played();
-    /* buffers that played out */
+    u32 p = snd.played(), heard = snd.heard();
+    /* buffers that the hardware played out */
     EACH_BUF(b) {
-        if (b->playing && b->ending && (int)(p - b->end_at) >= 0) {
+        if (b->playing && b->ending && (int)(heard - b->end_at) >= 0) {
             check_notify(b, b->frames);   /* the offsets up to its end were passed */
             b->playing = b->ending = 0;
             b->pos = 0;
@@ -423,14 +423,60 @@ EXPORT DWORD WINAPI W98RW_DsMixBench(DWORD voices, DWORD rate, DWORD ms, DWORD m
 
 CRITICAL_SECTION ds_cs;
 
-/* from WINMM's pump: a thread inside a DSOUND method holds the lock and
- * mixes itself, so this one does not wait for it */
+/* from the mixer's thread: a thread inside a DSOUND method holds the lock
+ * and mixes itself, so this one does not wait for it */
 void WINAPI ds_pump(void)
 {
     if (!TryEnterCriticalSection(&ds_cs))
         return;
     mix_update();
     LeaveCriticalSection(&ds_cs);
+}
+
+/* The mixer's own thread, as Windows 98's DirectSound has one: it mixes
+ * every MIX_MS while the card is open. Mixing never runs on a thread of
+ * the program outside the program's own DirectSound calls: a program may
+ * suspend its other threads from a timer callback and then call
+ * DirectSound there (the Miles Sound System of MechWarrior 2 does), and a
+ * thread suspended while it mixed would hold the lock for ever. */
+#define MIX_MS 10
+static HANDLE mix_th;
+static volatile LONG mix_on;
+
+static DWORD WINAPI mix_thread(LPVOID arg)
+{
+    (void)arg;
+    while (mix_on) {
+        ds_pump();
+        Sleep(MIX_MS);
+    }
+    return 0;
+}
+
+/* The thread runs while the card is open and has ended when the card is
+ * closed, before the program may unload DSOUND.DLL (MechWarrior 2 does,
+ * between its menus and the simulation). */
+void mix_run(int on)
+{
+    if (on == (mix_th != NULL))
+        return;
+    if (on) {
+        mix_on = 1;
+        mix_th = CreateThread(NULL, 0, mix_thread, NULL, CREATE_SUSPENDED, NULL);
+        if (!mix_th) {
+            mix_on = 0;
+            return;                     /* the program's own calls still mix */
+        }
+        SetThreadPriority(mix_th, THREAD_PRIORITY_TIME_CRITICAL);
+        timeBeginPeriod(MIX_MS);        /* the Sleep above wakes on time */
+        ResumeThread(mix_th);
+    } else {
+        mix_on = 0;                     /* it only tries the lock, so it ends even while we hold it */
+        WaitForSingleObject(mix_th, 1000);
+        CloseHandle(mix_th);
+        mix_th = NULL;
+        timeEndPeriod(MIX_MS);
+    }
 }
 
 /* ------------------------------------------------------------- 3D sound */

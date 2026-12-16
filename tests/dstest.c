@@ -431,6 +431,60 @@ static void check_oneshot(void)
     IDirectSoundBuffer_Release(o);
 }
 
+/* A timer callback that suspends the program's main thread and then calls
+ * DirectSound, as the Miles Sound System of MechWarrior 2 does. The main
+ * thread meanwhile calls WINMM all the time (timeGetTime ran WINMM's
+ * pump, which mixed for DirectSound while holding its lock): mixing must
+ * never be left half done by a thread the program suspended, or the
+ * callback waits for the lock for ever and the main thread stays
+ * suspended. */
+static HANDLE sus_main;
+static LPDIRECTSOUNDBUFFER sus_buf[8];
+static volatile LONG sus_calls, sus_moves;
+static DWORD sus_last;
+
+static void CALLBACK sus_tick(UINT id, UINT msg, DWORD_PTR user, DWORD_PTR a, DWORD_PTR b)
+{
+    DWORD play = 0, write = 0;
+    SuspendThread(sus_main);
+    if (IDirectSoundBuffer_GetCurrentPosition(sus_buf[0], &play, &write) == DS_OK && play != sus_last) {
+        sus_last = play;
+        sus_moves++;
+    }
+    ResumeThread(sus_main);
+    sus_calls++;
+}
+
+/* eight re-pitched voices, so that the main thread is often inside the
+ * mixing when the callback suspends it */
+static void check_suspend(void)
+{
+    for (int i = 0; i < 8; i++) {
+        sus_buf[i] = make(98, DSBCAPS_GETCURRENTPOSITION2 | DSBCAPS_CTRLFREQUENCY, 22050, 16, 22050, 300 + 70 * i);
+        IDirectSoundBuffer_SetFrequency(sus_buf[i], 11025 + 1500 * i);
+    }
+    DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &sus_main, 0, FALSE,
+                    DUPLICATE_SAME_ACCESS);
+    CHECK(98, sus_main != NULL, "a handle of the main thread");
+    for (int i = 0; i < 8; i++)
+        OK(98, IDirectSoundBuffer_Play(sus_buf[i], 0, 0, DSBPLAY_LOOPING), "Play");
+    UINT id = timeSetEvent(5, 1, sus_tick, 0, TIME_PERIODIC);
+    CHECK(98, id != 0, "timeSetEvent");
+    DWORD t0 = timeGetTime(), calls = 0;
+    while (timeGetTime() - t0 < 3000)
+        calls++;
+    timeKillEvent(id);
+    for (int i = 0; i < 8; i++) {
+        IDirectSoundBuffer_Stop(sus_buf[i]);
+        IDirectSoundBuffer_Release(sus_buf[i]);
+    }
+    CloseHandle(sus_main);
+    num("timer callbacks that suspended the main thread", sus_calls);
+    num("play cursor moves seen by them", sus_moves);
+    CHECK(98, calls > 0 && sus_calls >= 100, "the timer callbacks stopped");
+    CHECK(98, sus_moves >= 20, "the buffer did not play under the callbacks");
+}
+
 /* 3D: a mono buffer with CTRL3D, the listener on the primary buffer */
 static void check_3d(void)
 {
@@ -698,6 +752,7 @@ void __stdcall start(void)
         check_silence();
         check_stream();
         check_oneshot();
+        check_suspend();
         check_3d();
         check_release();
         check_effects();

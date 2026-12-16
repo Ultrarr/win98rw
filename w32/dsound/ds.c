@@ -32,6 +32,9 @@ int snd_load(void)
     snd.name = (void *)GetProcAddress(m, "W98RW_SndName");
     snd.close = (void *)GetProcAddress(m, "W98RW_SndClose");
     snd.played = (void *)GetProcAddress(m, "W98RW_SndPlayed");
+    snd.heard = (void *)GetProcAddress(m, "W98RW_SndHeard");
+    if (!snd.heard)
+        snd.heard = snd.played;
     snd.ring = (void *)GetProcAddress(m, "W98RW_SndRing");
     snd.pause = (void *)GetProcAddress(m, "W98RW_SndPause");
     snd.open = (void *)GetProcAddress(m, "W98RW_SndOpen");
@@ -145,11 +148,12 @@ static HRESULT card_open(const WAVEFORMATEX *want)
 {
     WAVEFORMATEX f;
     nearest_hw(want, &f);
-    MMRESULT r = snd.open(&f, ds_pump);
+    MMRESULT r = snd.open(&f, NULL);   /* we mix on our own thread (mix_run) */
     if (r)
         return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
     card.pfmt = f;
     mix_init();
+    mix_run(1);
     return DS_OK;
 }
 
@@ -174,6 +178,7 @@ static void close_card(struct dsdev *d)
     d->open = 0;
     if (--card.users)
         return;
+    mix_run(0);
     snd.close();
     card.ring = NULL;
 }
@@ -182,6 +187,7 @@ static void close_card(struct dsdev *d)
  * object's playing buffers go on from where they are */
 static HRESULT card_reformat(const WAVEFORMATEX *f)
 {
+    mix_run(0);
     snd.close();
     card.ring = NULL;
     HRESULT r = card_open(f);
@@ -306,12 +312,12 @@ static HRESULT WINAPI b_getpos_u(void *self, LPDWORD play, LPDWORD write)
     if (b->primary) {
         if (!d->open)
             return DSERR_BUFFERLOST;
-        u32 p = snd.played();
+        u32 p = snd.heard(), w = snd.played();
         mix_update();
         if (play)
             *play = p % card.ring_size;
         if (write)
-            *write = (d->level == DSSCL_WRITEPRIMARY ? p + card.guard : card.mixed) % card.ring_size;
+            *write = (d->level == DSSCL_WRITEPRIMARY ? w + card.guard : card.mixed) % card.ring_size;
         return DS_OK;
     }
     mix_update();
@@ -1471,6 +1477,7 @@ EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     if (why == DLL_PROCESS_ATTACH)
         InitializeCriticalSection(&ds_cs);
     if (why == DLL_PROCESS_DETACH && card.users) {
+        mix_run(0);
         snd.close();
         card.users = 0;
     }

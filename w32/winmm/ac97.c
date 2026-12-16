@@ -319,5 +319,5 @@ static int ac97_rec_halves(u32 *n)
 
 const struct drv ac97_drv = {
     "ac97", ac97_probe, ac97_supports, ac97_start, ac97_stop, ac97_pause, ac97_pos, ac97_halves, ac97_mixer,
-    ac97_supports, ac97_rec_start, ac97_rec_stop, ac97_rec_pos, ac97_rec_halves, 1,
+    ac97_supports, ac97_rec_start, ac97_rec_stop, ac97_rec_pos, ac97_rec_halves, 1, NULL,
 };
