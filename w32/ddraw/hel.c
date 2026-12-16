@@ -511,10 +511,17 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     static DWORD desktop_mode;
     if (!disp_owned)
         desktop_mode = (DWORD)hel_find_mode(disp.w, disp.h, disp.bpp);
+    static DWORD owned_mode;            /* the mode set below while disp_owned */
     int restore = d->dwModeIndex == HEL_MODE_DESKTOP;
     /* An exclusive program keeps the display in the desktop's mode too:
-     * its flip chain stays in video memory (set_mode in ddraw.c). */
-    if (restore || (disp_owned && d->dwModeIndex == desktop_mode && !d->inexcl)) {
+     * its flip chain stays in video memory (set_mode in ddraw.c). It
+     * has returned to the desktop explicitly all the same, so giving
+     * the display back then leaves USER32's saved settings alone, as
+     * when the display was given back at that return. */
+    if (restore && disp_owned && owned_mode == desktop_mode)
+        restore = 0;
+    if (restore || d->dwModeIndex == HEL_MODE_DESKTOP ||
+        (disp_owned && d->dwModeIndex == desktop_mode && !d->inexcl)) {
         if (disp_owned) {
             disp_setmode(NULL, NULL);
             native_leave_mode();
@@ -554,6 +561,7 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     native_leave_mode();                /* the old heap and dd_gbl are still valid */
     disp = next;
     disp_owned = 1;
+    owned_mode = d->dwModeIndex;
     gamma_mode_changed();
     mode_gen++;
     fill_vmi(0);
