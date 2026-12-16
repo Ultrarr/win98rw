@@ -1380,7 +1380,7 @@ failed growth over the borrowed page, size and release.
 | 56h, 57h `_PageLock`, `_PageUnLock` | hMem, nPages, PageOff, flags | the same for allocated memory |
 | 61h `_CopyPageTable` | LinPgNum, nPages, PageBuf, flags | one page table entry per page into PageBuf; nonzero |
 | 67h `_PageCheckLinRange` | HLinPgStart, nPages, flags | how many of the pages may be used |
-| 6Ch `_MapPhysToLinear` | physical byte address, byte count, flags | linear address with the original offset within the page |
+| 6Ch `_MapPhysToLinear` | physical byte address, byte count, flags | linear address with the original offset within the page. A count of 0 maps one byte: Windows 98 SE returned a nonzero address for (F0000000h, 0) on RV100, and ATI2VXAG skips its register setup when it gets 0 |
 | 6Fh `_GetDemandPageInfo` | pDemandInfoStruc, flags | fills `DemandInfoStruc` (16 dwords: total, physical, free, unlocked, linear base, total free, fault and paging counters, paging file, committed, reserved) |
 | 6Eh `_SelectorMapFlat` | VM, selector, flags | the selector's base, -1 if invalid |
 | 60h `_ModifyPageBits`, 5Eh `_PhysIntoV86` | (VM pages) | nonzero |
@@ -1463,7 +1463,7 @@ clear); `Time_Slice_Sleep` runs what is due and returns.
 | 147h `Directed_Sys_Control` | EAX message, EBX VM, ESI the device's DDB, EDX/EDI parameters: the message to that device only |
 | 115h `_Deallocate_Device_CB_Area` | nonzero; the area stays unused |
 | CONFIGMG 0Dh, 33h, 35h, 37h, 40h, 58h (`Remove_SubTree`, `Reenumerate_DevNode`, `Reset_Children_Marks`, `Remove_Unmarked_Children`, `Disable_DevNode`, `Broadcast_Device_Change_Message`) | CR_SUCCESS: the tree is made once |
-| CONFIGMG 54h (`Call_Enumerator_Function`) | PCI configuration reads as described in [Microsoft KB 140730](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/140730). Pass the PCI devnode, function 0, byte offset, buffer, byte count and flags 0. Reads stay within the 256-byte configuration space of that function. Writes and DDC remain unsupported. |
+| CONFIGMG 54h (`Call_Enumerator_Function`) | PCI configuration reads and writes as described in [Microsoft KB 140730](https://www.betaarchive.com/wiki/index.php/Microsoft_KB_Archive/140730). Pass the PCI devnode, function 0 (read) or 1 (write), byte offset, buffer, byte count and flags 0. Access stays within the 256-byte configuration space of that function; see [configmg.md](configmg.md#pci-enumerator-functions). DDC remains unsupported. |
 | CONFIGMG 4Eh, 2Fh (`Call_At_Appy_Time`, `Load_DLVxDs`) | CR_FAILURE, no appy time or loading here |
 
 TESTVXD checks reserve, commit, commit of physical pages, the page table
@@ -1695,6 +1695,17 @@ was read. Built in: `kernel/vmm.c`, `kernel/vm.c`, `kernel/vxdsys.c`,
 | 130h `Simulate_VM_IO` | the same, EBX = the VM (callers: `Word_Output`, EBX = a VM handle) | the same |
 | 118h `Unhook_V86_Int_Chain` | EAX = interrupt, ESI = the hook given to `Hook_V86_Int_Chain`; CF if it is not there | |
 | 13Eh `VMM_GetVxDLocationList` | none | EAX = a list, ECX = entries, EDX = its size. Layout (callers: Trident walks it): per VxD its DDB address (4 bytes), number of objects (1), then for each object its address (4), size (4) and a type byte (ours: 0 the first, 1 the rest). Built-in devices: their DDB, no objects. Made again on every call |
+
+#### Get_DDB for VMM
+
+`Get_DDB` (146h) takes EAX = device id and EDI = name (0 to search
+by id) and returns the DDB in ECX. On Windows 98 SE with RV100,
+ATI2VXAG asked for id 1 and got VMM's own DDB: name `VMM     `, SDK
+version 040Ah, version 4.0Ah, the service table and Service_Size 1BEh.
+The driver then read the size and the table entry of `_GARTReserve`
+(1AEh), called it and passed the entry to `_GetVxDName`. win98rw now
+returns a DDB for VMM with the same fields over its own table (446
+services). TESTVXD checks the name, id, size and entry 1AEh.
 
 ### 18.2 VMM (C convention)
 

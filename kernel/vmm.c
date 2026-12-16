@@ -844,7 +844,9 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     (void)flags;
     if (vmm_trace)
         kprintf("vmm: _MapPhysToLinear(%x, %x)\n", phys, n);
-    if (!n || n - 1 > ~phys)
+    if (!n)                         /* Windows 98 SE maps no bytes as one */
+        n = 1;
+    if (n - 1 > ~phys)
         return 0;
     u32 end = phys + (n - 1);
     if (end < mm_top_frame() * 4096u)
@@ -945,8 +947,16 @@ static void build_services(void)
 struct slot { u32 id, addr; struct slot *next; };
 static struct slot *slots;
 
+/* The VMM's own DDB, for Get_DDB with device 1 or the name VMM. On
+ * Windows 98 SE it covers all 1BEh services; a mini-VDD checks
+ * Service_Size before it uses a newer one (vxd-services.md, "Get_DDB"). */
+static struct ddb vmm_ddb = {
+    .sdk_version = 0x040A, .req_device = 1, .major = 4, .minor = 0x0A, .name = "VMM     ",
+    .svc_table = (u32)svc_tab, .svc_size = NSVC,
+};
+
 static struct ddb *const builtins[] = {
-    &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
+    &vmm_ddb, &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
     &ios_ddb, &ifs_ddb, &vcache_ddb, &vcdfsd_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb,
 };
 

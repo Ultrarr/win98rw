@@ -52,7 +52,7 @@ Numbering (from `vxd_vdd.h`):
 | 14h | VDD_Get_DISPLAYINFO | EAX = linear buffer, ECX = size in bytes. Returns [DISPLAYINFO](#displayinfo-on-windows-98-se), EAX = 0 and CF clear on success. |
 | 15h | VDD_Do_Physical_IO | a port handler passes the access on to the hardware: AL/AX/EAX value, ECX = type (in/out, byte/word, as for I/O handlers), EDX = port |
 | 16h | VDD_Set_Sleep_Flag_Addr | |
-| 17h | VDD_EnableDevice | |
+| 17h | VDD_EnableDevice | C call: (devnode, mask) on the stack, result in EAX. Windows 98 SE returned the mask (FFh) for the display devnode; see [mini-VDD boot on RV100](#mini-vdd-boot-on-rv100) |
 
 ## 3. The protected mode API (display minidriver -> VDD)
 
@@ -294,6 +294,61 @@ init messages and gives a dynamic VxD loaded at boot no Init_Complete.
 A test build that sent both in Windows 98 SE's order changed nothing
 in InquireInfo or EnableDevice on RV100, so the kernel keeps its
 order.
+
+### Mini-VDD boot on RV100
+
+Windows 98 SE in QEMU `ati-vga,model=rv100` with EXTRA's ATI2VXAG.VXD
+was traced with a debugger: breakpoints at the mini-VDD's control
+procedure, at VDD's PM API entry and on returns into the driver's
+object ranges from VMM, VDD and CONFIGMG services. Only registers,
+stack arguments and the data the services returned were recorded.
+QEMU's `-trace 'ati_mm_*'` gave the MMIO order on both systems. These
+OS answers differed from win98rw and changed the driver's MMIO path:
+
+| Call | Windows 98 SE | win98rw before |
+|---|---|---|
+| VDD 17h `VDD_EnableDevice` (display node, FFh) | FFh, six times | 0 |
+| CONFIGMG `Call_Enumerator_Function`, function 1 | writes the bytes ([configmg.md](configmg.md#pci-enumerator-functions)) | failure |
+| PCI command register when first read | 107h | 103h, so the driver wrote it |
+| VMM `Get_DDB` with EAX = 1 | VMM's DDB ([vxd-services.md](vxd-services.md#get_ddb-for-vmm)) | 0 |
+| VDD 14h without a monitor node | info flags C0h, refresh limits 0 | 80h, 60/60 |
+| `_MapPhysToLinear` of 0 bytes | a mapping | 0, so a whole init block was skipped |
+
+### DISPLAYINFO without a monitor
+
+On that RV100 system no monitor devnode existed. The 74-byte reply had
+info flags C0h, that is MONITOR_DEVNODE_NOT_ACTIVE (40h) and
+MONITOR_INFO_NOT_VALID (80h) in the DDK's `minivdd.h` names, and both
+refresh limits zero. The driver name was `ATI2DRAG.DRV`, the mode
+640×480×8 and the desktop 280h × 1E0h. win98rw
+now gives the same flags and zero limits when it has no monitor data.
+
+With the six answers above, the mini-VDD's PNP_NEW_DEVNODE work
+(registry, PCI reads at 2 and 1Ah, the MMLIB block, PLL reads and the
+write to 44h) has the same MMIO order on both systems. TESTVXD checks
+each answer.
+
+Still different, not yet explained:
+
+- In API 83h with ECX = 5 win98rw's driver writes MMIO 33Ch (CRTC2
+  base) after 148h and 23Ch; Windows 98 SE does not.
+- API 83h ECX = 21h with EDX = 0 returns a value that looks like a V86
+  far pointer (00C9:0FBCh on SE, 2150:01A4h here); ECX = 29h returns a
+  value that looks like a checksum and differs too. The VGA BIOS at
+  C0000h is identical; the system BIOS differs only in the disk table.
+- VDD 11h returns ESI = C00691CCh, EDI = C00687B4h on SE (addresses in
+  VDD's data); win98rw returns FFFF0001h and FFFF0002h.
+- VDD 12h on SE changed EAX and ECX; win98rw leaves them.
+- The first VDD 0Eh call on SE returned with carry set.
+
+During the driver's Enable, the API 83h queries on SE were ECX = 9,
+21h, (85h), 13h, 0Fh, 3, 29h, 18h, 21h, 0Bh, 5, 6, 1Ch, 1Eh, 20h,
+**0Ch**, 85h, 21h, then 84h, 8Dh, 8Fh. win98rw's run goes from 20h to
+85h and 21h without 0Ch, opens `Rotation\01`, locks a page and
+EnableDevice returns 0. The decision between 20h and 0Ch makes no
+service call and no MMIO access, so it rests on state set earlier.
+On SE the 0Ch query had ESI = 0, EDI = an LDT selector and returned
+EAX = 1.
 
 ### First BASE registration query
 

@@ -100,6 +100,8 @@ CM_Get_DevNode_Key       equ 3Dh
 CM_Call_Enumerator_Function equ 54h
 VDD_ID                  equ 0Ah
 VDD_Get_DISPLAYINFO     equ 14h
+VDD_EnableDevice        equ 17h
+Get_DDB                 equ 146h
 MMDEVLDR_ID             equ 44Ah
 MMDEVLDR_Register_Device_Driver equ 0
 PNP_NEW_DEVNODE         equ 22h
@@ -577,6 +579,8 @@ svc_tests:
         jc      .events
         call    nt_tests
         jc      .events
+        call    vmm_ddb_tests
+        jc      .events
         or      byte [svc_bits], 40h
 .events:
         mov     edx, REF_DATA           ; a global event, then a time-out
@@ -719,8 +723,20 @@ pci_tests:
         je      .bad
         cmp     byte [display_info + 23], 0
         jne     .bad
+        ; no monitor devnode: both monitor flags and no refresh bounds
+        cmp     word [display_info + 2], 0C0h
+        jne     .bad
+        cmp     dword [display_info + 32], 0
+        jne     .bad
         cmp     dword [display_info + 4], 0
         je      .ok
+        ; VDD_EnableDevice(display node, FFh) returns the mask
+        push    dword 0FFh
+        push    dword [display_info + 4]
+        VxDCall VDD_ID, VDD_EnableDevice
+        add     esp, 8
+        cmp     eax, 0FFh
+        jne     .bad
         mov     dword [pci_data + 4], -1
         push    dword 0
         push    dword 5
@@ -734,6 +750,8 @@ pci_tests:
         jnz     .bad
         cmp     dword [pci_data + 4], 0FFFFFF03h  ; class 03, guard intact
         jne     .bad
+        call    pci_write_tests
+        jc      .bad
         ; When BAR0 holds an assigned memory range, the first memory
         ; window in CMCONFIG must start there and have a nonzero size.
         push    dword 0
@@ -780,6 +798,102 @@ pci_tests:
 .bad:   stc
         ret
 
+; The display's command register has I/O, memory and bus master on.
+; PCI_ENUM_FUNC_SET_DEVICE_INFO writes the cache line size byte alone:
+; write 08h, read the dword back, then restore the old byte.
+pci_write_tests:
+        push    dword 0
+        push    dword 2
+        push    dword pci_data
+        push    dword 4                 ; command
+        push    dword 0
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jnz     .bad
+        mov     al, [pci_data]
+        and     al, 7
+        cmp     al, 7
+        jne     .bad
+        push    dword 0
+        push    dword 4
+        push    dword pci_data
+        push    dword 0Ch
+        push    dword 0
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jnz     .bad
+        mov     eax, [pci_data]
+        mov     [pci_data + 4], eax     ; the old dword
+        mov     byte [pci_data], 8
+        push    dword 0
+        push    dword 1
+        push    dword pci_data
+        push    dword 0Ch
+        push    dword 1                 ; PCI_ENUM_FUNC_SET_DEVICE_INFO
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jnz     .bad
+        push    dword 0
+        push    dword 4
+        push    dword pci_data
+        push    dword 0Ch
+        push    dword 0
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jnz     .bad
+        mov     eax, [pci_data + 4]
+        mov     al, 8
+        cmp     [pci_data], eax         ; only byte 0Ch changed
+        jne     .bad
+        mov     al, [pci_data + 4]
+        mov     [pci_data], al
+        push    dword 0
+        push    dword 1
+        push    dword pci_data
+        push    dword 0Ch
+        push    dword 1
+        push    dword [display_info + 4]
+        VxDCall CONFIGMG_ID, CM_Call_Enumerator_Function
+        add     esp, 24
+        test    eax, eax
+        jnz     .bad
+        clc
+        ret
+.bad:   stc
+        ret
+
+; Get_DDB for device 1 returns the VMM's DDB, whose service table covers
+; the GART services (1ADh-1B2h).
+vmm_ddb_tests:
+        push    edi
+        mov     eax, 1
+        xor     edi, edi
+        VMMCall Get_DDB
+        pop     edi
+        test    ecx, ecx
+        jz      .bad
+        cmp     dword [ecx + 0Ch], 'VMM '
+        jne     .bad
+        cmp     word [ecx + 6], 1
+        jne     .bad
+        cmp     dword [ecx + 34h], 1B3h
+        jb      .bad
+        mov     eax, [ecx + 30h]
+        cmp     dword [eax + 4 * 1AEh], 0
+        je      .bad
+        clc
+        ret
+.bad:   stc
+        ret
+
 ; Ask for device addresses only. Never touch the mapped memory.
 device_map_tests:
         push    ebx
@@ -796,6 +910,14 @@ device_map_tests:
         VMMCall _MapPhysToLinear
         add     esp, 12
         add     ebx, 1400h
+        cmp     eax, ebx
+        jne     .bad
+        push    dword 0
+        push    dword 0                 ; no bytes: still an address
+        push    dword 0E2001000h
+        VMMCall _MapPhysToLinear
+        add     esp, 12
+        sub     ebx, 400h
         cmp     eax, ebx
         jne     .bad
         push    dword 0
