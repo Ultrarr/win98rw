@@ -95,6 +95,9 @@ void vmmev_run(void)
 /* For the kernel's own services: a VM time-out calling proc (VxD code or
  * a vmm_thunk) with EDX = ref; the handle, 0 if there is no room. */
 u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms) { return add(EV_TO_VM, proc, ref, vm, ms); }
+/* A global event for the kernel's own services (SHELL_Message's
+ * callback); the handle, 0 if there is no room. */
+u32 vmmev_global_event(u32 proc, u32 ref) { return add(EV_GLOBAL, proc, ref, 0, 0); }
 void vmmev_cancel_timeout(u32 h) { cancel(h, 1); }
 
 /* Schedule_Global_Event / Call_Global_Event: ESI = procedure, EDX =

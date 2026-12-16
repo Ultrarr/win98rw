@@ -22,6 +22,13 @@
 ;      (1), Simulate_IO reads port 21h as IN does (1), Unhook_V86_Int_Chain
 ;      (1), VTD_Delay waits (1), Call_When_VM_Returns' callback ran once
 ;      with CF clear when the reflected INT returned (1)
+;   7  services sound VxDs link to (6 dwords): Open_Boot_Log's EAX (0),
+;      a Write_Boot_Log line went through and Close_Boot_Log (1),
+;      SHELL_Message (MB_YESNO, with a callback) left CF clear (1) and
+;      gave a handle (1), then how many callbacks have run so far and
+;      the answer of the last one when its EDX was our reference data
+;      (else -1); VKD_Define_Hot_Key and VKD_Local_Disable/Enable_Hot_Key
+;      add a seventh dword: 1 when Define left CF clear
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -56,6 +63,7 @@ DDRAW_ID                equ 4Ah
 VMD_ID                  equ 0Ch
 V86MMGR_ID              equ 06h
 VMM_ID                  equ 01h
+VKD_ID                  equ 0Dh
 TESTVEC                 equ 0F1h
 
         section .text
@@ -116,6 +124,8 @@ dioc:
         je      .ddraw
         cmp     eax, 6
         je      vmmsvc
+        cmp     eax, 7
+        je      sndsvc
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -455,6 +465,73 @@ vmmsvc:
         xor     eax, eax
         jmp     dioc.out
 
+; code 7 (ESI = DIOCParams; ends at dioc.out)
+sndsvc:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbOutBuffer], 28
+        jb      dioc.out
+        push    esi
+        mov     edi, [esi + DP_lpvOutBuffer]
+        VxDCall VMM_ID, 188h            ; Open_Boot_Log
+        mov     [edi + 0], eax
+        mov     edx, logline
+        mov     ecx, logline_len
+        VxDCall VMM_ID, 189h            ; Write_Boot_Log
+        VxDCall VMM_ID, 18Ah            ; Close_Boot_Log
+        mov     dword [edi + 4], 1
+        VxDCall VMM_ID, 3               ; EBX = the system VM
+        mov     eax, 4                  ; MB_YESNO
+        mov     ecx, msgtext
+        mov     edi, msgcap
+        mov     esi, msgdone
+        mov     edx, 5A5Ah
+        VxDCall SHELL_ID, 4             ; SHELL_Message
+        pop     esi
+        push    esi
+        mov     edi, [esi + DP_lpvOutBuffer]
+        setnc   byte [edi + 8]
+        test    eax, eax
+        setnz   byte [edi + 12]
+        mov     eax, [mcount]
+        mov     [edi + 16], eax
+        mov     eax, [manswer]
+        mov     [edi + 20], eax
+        ; a hot key: scan code 1Fh, any shift state, no callback
+        mov     dword [edi + 24], 0
+        mov     eax, 1Fh
+        xor     ebx, ebx
+        xor     ecx, ecx
+        xor     esi, esi
+        xor     edx, edx
+        VxDCall VKD_ID, 1               ; VKD_Define_Hot_Key
+        jc      .snddone
+        mov     byte [edi + 24], 1
+        push    eax
+        VxDCall VMM_ID, 3
+        pop     eax
+        push    eax
+        VxDCall VKD_ID, 4               ; VKD_Local_Disable_Hot_Key
+        pop     eax
+        push    eax
+        VxDCall VKD_ID, 3               ; VKD_Local_Enable_Hot_Key
+        pop     eax
+        VxDCall VKD_ID, 2               ; VKD_Remove_Hot_Key
+.snddone:
+        pop     esi
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 28
+        xor     eax, eax
+        jmp     dioc.out
+
+; SHELL_Message's callback: EAX = the answer, EDX = the reference data
+msgdone:
+        inc     dword [mcount]
+        mov     dword [manswer], -1
+        cmp     edx, 5A5Ah
+        jne     .bad
+        mov     [manswer], eax
+.bad:   ret
+
 ; the V86 hook: ask to be told when the VM returns, let the VM have it
 v86hook:
         push    eax
@@ -487,3 +564,9 @@ oldip:  dw      0
 savcs:  dw      0
 savip:  dw      0
 namebuf: times 64 db 0
+mcount: dd      0
+manswer: dd     0
+logline: db     'DIOCTEST boot log line', 13, 10
+logline_len equ $ - logline
+msgtext: db     'DIOCTEST SHELL_Message', 0
+msgcap: db      'DIOCTEST', 0

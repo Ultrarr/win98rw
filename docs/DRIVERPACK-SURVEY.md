@@ -47,7 +47,7 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 164 |
+| VxD | 300 | 177 |
 | 16-bit `.DRV`/`.DLL` | 233 | 208 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 434 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 7 |
@@ -128,9 +128,12 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   provider of the driver key) show in Control Panel, Drivers,
   Properties ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
   section 9).
-- Their VxDs need `SHELL_Message` (34 folders), boot log services (22),
-  `VKD_Local_Disable_Hot_Key` (14), and the DirectSound VxD (357Eh, 32)
-  for DirectSound hardware buffers.
+- `SHELL_Message`, the boot log services and the VKD's local hot key
+  services are there ([cleanroom/vxd-services.md](cleanroom/vxd-services.md)
+  15). Their VxDs still need the DirectSound VxD (357Eh, 32 folders) for
+  DirectSound hardware buffers: for 7 folders (Analog Devices AD1817,
+  Avance ALS1xx and ALS300, C-Media CM8330, ESS ISA, MediaGX, Mozart)
+  it is the only import missing.
 
 ### Disk controllers (35 folders)
 
@@ -152,8 +155,12 @@ VxD devices that are not there at all, by number of driver files:
 DirectSound VxD 41, `APM` 17, `VMCPD` 14, `PERF` 14. `IFSMGR` (31
 before) and the DirectDraw VxD (17) are built into the kernel.
 
-VMM and device services: `SHELL_Message` 55, boot log
-(`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14.
+VMM and device services: `_SHELL_LocalAllocEx` and `_SHELL_LocalFree`,
+`VMM_GetDDBList` and `Set_Thread_Time_Out` 8 each, then
+`_CONFIGMG_Enable_DevNode`, the time slice priority services and
+`VTD_Get_Date_And_Time` 7 each. `SHELL_Message` (55), the boot log (31)
+and the VKD's local hot keys (14) were added after this survey's first
+run.
 
 16-bit: MMSYSTEM `waveOut*` (3 files each), SETUPX `Ip*` INF line
 functions and `DiOpenDevRegKey` (2). SETUPX's device installer (`Di*`),
@@ -172,11 +179,11 @@ missing; they say nothing about whether a driver that links runs.
 
 | Gap | Folders (files) | Class | How to test |
 |---|---|---|---|
-| `SHELL_Message` (0017h service 4) | 34 (55) | SND | A sound VxD from BASE (ESS, Yamaha) loads on QEMU or 86Box with the native backend; its message box calls are logged |
-| DirectSound VxD (357Eh) | 32 (41) | SND | DSTEST hardware buffers on a VxD sound driver; the driver must load without it first |
-| Boot log (VMM `Open/Write/Close_Boot_Log`) | 23 (31) | SND | The same load; the lines reach the kernel log |
+| `SHELL_Message` (0017h service 4) | 34 (55) | SND | Done: DIOCTEST code 7; a sound VxD from BASE (ESS, Yamaha) loading on QEMU or 86Box logs its messages |
+| DirectSound VxD (357Eh) | 32 (41) | SND | DSTEST hardware buffers on a VxD sound driver; the only gap left for 7 folders |
+| Boot log (VMM `Open/Write/Close_Boot_Log`) | 23 (31) | SND | Done: DIOCTEST code 7; the lines reach the kernel log |
 | `APM` VxD (0026h) | 17 (17) | HDC | Only for SATA/RAID boot controllers; APMTEST covers the BIOS side |
-| `VKD_Local_Disable/Enable_Hot_Key` | 14 (14) | SND | The same load; hot keys of a VM are a no-op without them |
+| `VKD_Local_Disable/Enable_Hot_Key` | 14 (14) | SND | Done: DIOCTEST code 7 |
 | `PERF` (0048h), `VMCPD` (0011h) | 9 (14) each | SND | Aureal, Analog Devices, ForteMedia and Creative drivers load; VMCPD answers as on a machine with an FPU |
 | `STREAM.SYS`, `DXAPI.SYS` | 2 (18) and 2 (4) | GFX | ATI Rage and Rage 128 video capture: left for later |
 | `PCI` (0043h) | 2 (2) | GFX | 3dfx Voodoo 3/5 mini-VDD on 86Box |
