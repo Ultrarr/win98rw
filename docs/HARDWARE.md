@@ -26,7 +26,7 @@ build for #7, #5, #6, #13 and the secondary tier.
 
 **Secondary tier:** the processors run the same code, but there are no
 good Windows 98 VxDs for ACPI, SATA, USB 2.0 and HD Audio; they come
-after the main tier ([PLAN.md](PLAN.md#stage-7-real-hardware-and-speed)).
+after the main tier ([Stage 7](plan/hardware.md)).
 
 86Box emulates neither the Crusoe nor these laptops. The profiles in
 `86box/` ([../86box/README.md](../86box/README.md)) use machines with the

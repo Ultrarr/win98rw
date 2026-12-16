@@ -1,0 +1,436 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Part of dxtest.c. */
+
+/* The hosted driver has no stretch callback. A video source changes
+ * how SE samples the pixels, even on a copy without a colour key. */
+static void t_video_samples(IDirectDrawSurface *src, IDirectDrawSurface *dst)
+{
+    LONG pitch;
+    BYTE *p = lock(src, &pitch);
+    for (int y = 0; y < 12; y++)
+        for (int x = 0; x < 6; x++)
+            p[y * pitch + x] = 1 + x + 16 * y;
+    unlock(src);
+    RECT from = { 0, 0, 3, 3 }, one = { 2, 2, 3, 3 }, four = { 2, 2, 6, 6 };
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 0x12, "video reduction to centre pixel");
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwAlphaSrcConstBitDepth = 8;
+    fx.dwAlphaSrcConst = 128;
+    fx.ddckSrcColorkey.dwColorSpaceLowValue = fx.ddckSrcColorkey.dwColorSpaceHighValue = 254;
+    DWORD alpha = DDBLT_ALPHASRCCONSTOVERRIDE;
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, alpha, &fx), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 0x23, "plain reduction with alpha");
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, alpha | DDBLT_KEYSRCOVERRIDE, &fx), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 1, "leading edge with alpha and key");
+    HR(IDirectDrawSurface_Blt(dst, &one, src, &from, DDBLT_DDFX, &fx), DD_OK);
+    CHECK(px(dst, 2, 2, 1) == 1, "leading edge with empty DDFX");
+    HR(IDirectDrawSurface_Blt(dst, &four, src, &from, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 3, 2, 1) == 2 && px(dst, 4, 2, 1) == 2, "video expansion 0 1 1 2");
+    RECT tall = { 0, 0, 6, 12 }, wide = { 3, 2, 15, 8 };
+    HR(IDirectDrawSurface_Blt(dst, &wide, src, &tall, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(dst, 3, 2, 1) == 1 && px(dst, 14, 7, 1) == 0xA6, "video rows at double width");
+}
+
+static void t_hal_alpha(HMODULE th, IDirectDrawSurface *src, IDirectDrawSurface *dst, int rect_heap)
+{
+    halcounts_fn alpha = (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Alpha");
+    CHECK(alpha != NULL, "missing W16THAL_Alpha");
+    DWORD flags = DDBLT_ALPHASRCCONSTOVERRIDE | DDBLT_ALPHADESTCONSTOVERRIDE;
+    DDBLTFX fx = { 0 };
+    fx.dwAlphaSrcConstBitDepth = fx.dwAlphaDestConstBitDepth = 8;
+    fx.dwAlphaSrcConst = 127;
+    fx.dwAlphaDestConst = 128;
+    fill(dst, NULL, 0x35);
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_ALPHASRCCONSTOVERRIDE, NULL), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_ALPHADESTCONSTOVERRIDE, NULL), DDERR_INVALIDPARAMS);
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, flags, &fx), DDERR_INVALIDPARAMS);
+    CHECK(px(dst, 0, 0, 1) == 0x35, "invalid alpha changed destination");
+    fx.dwSize = sizeof fx;
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, flags, &fx), DD_OK);
+    DWORD got[5];
+    alpha(got);
+    CHECK((got[0] & flags) == flags, "missing constant alpha flags");
+    CHECK(got[1] == (rect_heap ? 8 : 0) && got[2] == (rect_heap ? 127 : 0) &&
+          got[3] == (rect_heap ? 8 : 0) && got[4] == (rect_heap ? 128 : 0), "HAL alpha constants");
+    CHECK(fx.dwAlphaSrcConstBitDepth == 8 && fx.dwAlphaDestConstBitDepth == 8 &&
+          fx.dwAlphaSrcConst == 127 && fx.dwAlphaDestConst == 128, "changed caller's alpha constants");
+    HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_ALPHASRC, NULL), DD_OK);
+    alpha(got);
+    CHECK(got[0] & DDBLT_ALPHASRC, "pixel alpha did not reach the driver");
+    RECT small = { 0, 0, 8, 8 };
+    /* Both fixtures accept a single video destination key. Neither
+     * driver can stretch it. */
+    HR(IDirectDrawSurface_Blt(dst, &small, src, NULL, DDBLT_KEYDESTOVERRIDE, &fx), DDERR_NOSTRETCHHW);
+}
+
+/* HALTEST /N on wdm.img: W16AGP.DRV lists a 1 MiB nonlocal heap and
+ * DDCAPS2_NONLOCALVIDMEM, the kernel's GART reserves the heap through
+ * the test miniport. DirectDraw tells the driver where the heap is
+ * (UpdateNonLocalHeap), places DDSCAPS_NONLOCALVIDMEM surfaces in it
+ * and gives them the card's address. */
+typedef DWORD (WINAPI *nonlocal_fn)(DWORD *);
+
+static DWORD nl_free(IDirectDraw2 *dd2, DWORD *total)
+{
+    DDSCAPS q = { DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM };
+    DWORD t = 0, f = 0;
+    HR(IDirectDraw2_GetAvailableVidMem(dd2, &q, &t, &f), DD_OK);
+    if (total)
+        *total = t;
+    return f;
+}
+
+static void t_nonlocal(IDirectDraw *dd)
+{
+    HMODULE th = GetModuleHandleA("W16THAL.DLL");
+    nonlocal_fn told = th ? (nonlocal_fn)(void *)GetProcAddress(th, "W16THAL_NonLocal") : NULL;
+    CHECK(told != NULL, "W16THAL.DLL is not loaded (W98RW_DISPLAY=W16AGP.DRV)");
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    DDCAPS hw = { 0 }, emu = { 0 };
+    hw.dwSize = emu.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    CHECK((hw.dwCaps2 & DDCAPS2_NONLOCALVIDMEM) && (hw.ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM),
+          "no nonlocal caps: dwCaps2 %x, ddsCaps %x (is the GART on?)", (unsigned)hw.dwCaps2,
+          (unsigned)hw.ddsCaps.dwCaps);
+    CHECK(!(emu.dwCaps2 & DDCAPS2_NONLOCALVIDMEM), "HEL caps2 %x", (unsigned)emu.dwCaps2);
+
+    DWORD st[5];
+    DWORD heap = told(st);
+    CHECK(heap == 1 && st[0] >= 1 && st[3] >= 0xE0000000u && st[4] && !st[2],
+          "UpdateNonLocalHeap: heap %d, %u calls, %u bad, linear %x, device %x",
+          (int)heap, (unsigned)st[0], (unsigned)st[2], (unsigned)st[3], (unsigned)st[4]);
+    DWORD lin = st[3];
+
+    IDirectDraw2 *dd2 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2), DD_OK);
+    DWORD total, free0 = nl_free(dd2, &total);
+    CHECK(total == 0x100000 && free0 == total, "nonlocal memory %u total, %u free", (unsigned)total, (unsigned)free0);
+
+    IDirectDrawSurface *plain = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);
+    IDirectDrawSurface *tex = mk_surface(dd, 64, 32, 8, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);
+    IDirectDrawSurface *local = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(plain, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM | DDSCAPS_SYSTEMMEMORY)) ==
+          (DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM), "nonlocal plain caps %x", (unsigned)d.ddsCaps.dwCaps);
+    HR(IDirectDrawSurface_GetSurfaceDesc(tex, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) ==
+          (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM), "nonlocal texture caps %x", (unsigned)d.ddsCaps.dwCaps);
+    HR(IDirectDrawSurface_GetSurfaceDesc(local, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
+          "local surface caps %x", (unsigned)d.ddsCaps.dwCaps);
+    DWORD free1 = nl_free(dd2, NULL);
+    CHECK(free1 <= free0 - 2 * 64 * 32 && free1 >= free0 - 4 * 4096, "nonlocal free %u after two surfaces (was %u)",
+          (unsigned)free1, (unsigned)free0);
+
+    /* the CPU writes the heap through its linear address */
+    LONG pitch;
+    BYTE *p = lock(plain, &pitch);
+    CHECK((DWORD)p >= lin && (DWORD)p < lin + total && pitch >= 64, "nonlocal surface at %x, pitch %d",
+          (unsigned)(DWORD)p, (int)pitch);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 64; x++)
+            p[y * pitch + x] = (BYTE)(x + 3 * y);
+    unlock(plain);
+    p = lock(plain, &pitch);
+    int same = 1;
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 64; x++)
+            same &= p[y * pitch + x] == (BYTE)(x + 3 * y);
+    unlock(plain);
+    CHECK(same, "nonlocal pattern not read back");
+    BYTE *t = lock(tex, NULL);
+    CHECK((DWORD)t >= lin && (DWORD)t < lin + total && t != p, "nonlocal texture at %x", (unsigned)(DWORD)t);
+    unlock(tex);
+
+    /* local to nonlocal and back */
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwFillColor = 0x5A;
+    HR(IDirectDrawSurface_Blt(local, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DD_OK);
+    HR(IDirectDrawSurface_Blt(tex, NULL, local, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(tex, 5, 7, 1) == 0x5A && px(tex, 63, 31, 1) == 0x5A, "local to nonlocal copy");
+    HR(IDirectDrawSurface_Blt(local, NULL, plain, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(local, 5, 7, 1) == (BYTE)(5 + 21) && px(local, 63, 31, 1) == (BYTE)(63 + 93), "nonlocal to local copy");
+
+    /* more than the heap holds */
+    DDSURFACEDESC big = { 0 };
+    big.dwSize = sizeof big;
+    big.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    big.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM;
+    big.dwWidth = 1024;
+    big.dwHeight = 1100;
+    IDirectDrawSurface *none = NULL;
+    HR(IDirectDraw_CreateSurface(dd, &big, &none, NULL), DDERR_OUTOFVIDEOMEMORY);
+    CHECK(none == NULL, "surface returned on failure");
+    big.dwHeight = 900;                 /* what is left still fits */
+    HR(IDirectDraw_CreateSurface(dd, &big, &none, NULL), DD_OK);
+    if (none)
+        IDirectDrawSurface_Release(none);
+
+    told(st);
+    CHECK(st[1] > 0 && !st[2], "the driver saw %u nonlocal surfaces, %u bad", (unsigned)st[1], (unsigned)st[2]);
+    IDirectDrawSurface_Release(plain);
+    IDirectDrawSurface_Release(tex);
+    IDirectDrawSurface_Release(local);
+    DWORD free2 = nl_free(dd2, NULL);
+    CHECK(free2 == free0, "nonlocal free %u after release, want %u", (unsigned)free2, (unsigned)free0);
+    IDirectDraw2_Release(dd2);
+    note("nonlocal heap at %x, card address %x", (unsigned)lin, (unsigned)st[4]);
+}
+
+static void t_hal(IDirectDraw *dd)
+{
+    halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
+    HMODULE th = GetModuleHandleA("W16THAL.DLL");
+    halcounts_fn counts = th ? (halcounts_fn)(void *)GetProcAddress(th, "W16THAL_Counts") : NULL;
+    int on = ddcalls && ddcalls() != (DWORD)-1;
+    hal_seen = ddcalls ? on : -1;
+    if (gamma_only) {
+        t_gamma(dd);
+        return;
+    }
+    if (nonlocal_only) {
+        t_nonlocal(dd);
+        return;
+    }
+    if (video_only) {
+        /* The stock Windows 98 runtime has no win98rw counter. Compare
+         * the public caps and pixel readback at the current depth. */
+        DDCAPS hw = { 0 }, emu = { 0 };
+        hw.dwSize = emu.dwSize = sizeof hw;
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+        note("device caps %x, video memory %u total, %u free, HEL caps %x",
+             (unsigned)hw.dwCaps, (unsigned)hw.dwVidMemTotal, (unsigned)hw.dwVidMemFree, (unsigned)emu.dwCaps);
+        t_hal_vram(dd, on);
+        return;
+    }
+    for (const char *p = GetCommandLineA(); *p; p++)
+        if (p[0] == '/' && (p[1] | 32) == 'm' && (!p[2] || p[2] == ' ')) {
+            t_hal_return(dd, ddcalls);
+            return;
+        }
+    if (!counts) {                      /* another driver (by hand) */
+        HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+        if (ddcalls)
+            note("device display driver HAL %s", on ? "active" : "inactive");
+        IDirectDrawSurface *primary = mk_primary(dd, 0);
+        LONG pitch;
+        BYTE *fb = lock(primary, &pitch);
+        unlock(primary);
+        note("device primary %lx, pitch %d", (DWORD)fb, (int)pitch);
+        IDirectDrawSurface_Release(primary);
+        t_hal_vram(dd, on);
+        if (on)
+            note("device display driver handled %u calls", (unsigned)ddcalls());
+        return;
+    }
+    CHECK(on, "the display driver's HAL is not in use");
+    struct w98rw_disp display;
+    BOOL (WINAPI *info)(struct w98rw_disp *) =
+        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
+    CHECK(info && info(&display) && (display.flags & W98RW_DISP_DRIVER) && display.bpp == 8,
+          "the Win16 display driver owns the 8-bit desktop");
+    DDCAPS hw, emu;
+    memset(&hw, 0, sizeof hw);
+    memset(&emu, 0, sizeof emu);
+    hw.dwSize = emu.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    int rect_heap = hw.dwVidMemTotal == 640 * 800;
+    DWORD heap_bytes = rect_heap ? 640 * 800 : 512 * 1024;
+    CHECK((hw.dwCaps & (DDCAPS_BLT | DDCAPS_BLTCOLORFILL | DDCAPS_CANCLIP | DDCAPS_BLTSTRETCH)) ==
+          (DDCAPS_BLT | DDCAPS_BLTCOLORFILL) && (emu.dwCaps & DDCAPS_CANCLIP),
+          "separate driver %x and HEL %x caps", (unsigned)hw.dwCaps, (unsigned)emu.dwCaps);
+    CHECK((hw.dwCaps & DDCAPS_COLORKEY) &&
+          hw.dwCKeyCaps == (rect_heap ? DDCKEYCAPS_SRCBLT | DDCKEYCAPS_DESTBLT :
+                                        DDCKEYCAPS_SRCOVERLAY | DDCKEYCAPS_DESTOVERLAY) &&
+          !hw.dwSSBCKeyCaps && !hw.dwSVBCKeyCaps && !hw.dwVSBCKeyCaps, "driver colour key flags");
+    CHECK(!hw.dwFXCaps && !hw.dwPalCaps, "HEL flags in driver result");
+    CHECK(hw.dwZBufferBitDepths == (rect_heap ? 0 : DDBD_16) && emu.dwZBufferBitDepths == DDBD_16 &&
+          !!(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER) == !rect_heap, "driver and software depth masks");
+    CHECK(!hw.dwSSBFXCaps && !hw.dwSVBFXCaps && !hw.dwVSBFXCaps, "HEL effects in driver result");
+    CHECK(!!(hw.dwCaps & DDCAPS_ALPHA) == rect_heap &&
+          hw.dwAlphaBltConstBitDepths == (rect_heap ? DDBD_8 : 0) && !emu.dwAlphaBltConstBitDepths,
+          "HAL constant alpha caps");
+    check_hel_stretch(&emu);
+    CHECK(hw.dwVidMemTotal == heap_bytes && hw.dwVidMemFree == heap_bytes &&
+          !emu.dwVidMemTotal && !emu.dwVidMemFree, "driver heap %u/%u, HEL %u/%u",
+          (unsigned)hw.dwVidMemFree, (unsigned)hw.dwVidMemTotal, (unsigned)emu.dwVidMemFree, (unsigned)emu.dwVidMemTotal);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+
+    t_hel_palettes(dd);
+    t_system_pitch(dd);
+    IDirectDrawSurface *a = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *b = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *m = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_SYSTEMMEMORY);
+    CHECK(!(hw.dwCaps2 & DDCAPS2_PRIMARYGAMMA), "unexpected primary gamma");
+    CHECK((hw.dwCaps2 & DDCAPS2_CERTIFIED) && (emu.dwCaps2 & DDCAPS2_CERTIFIED),
+          "HAL and HEL certification");
+    CHECK((hw.dwCaps2 & DDCAPS2_CANRENDERWINDOWED) && emu.dwCaps2 == DDCAPS2_CERTIFIED,
+          "HAL and HEL dwCaps2 %x/%x", (unsigned)hw.dwCaps2, (unsigned)emu.dwCaps2);
+    IDirectDraw7 *dd7 = NULL;
+    DDDEVICEIDENTIFIER2 id = { 0 };
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw7, (void **)&dd7), DD_OK);
+    HR(IDirectDraw7_GetDeviceIdentifier(dd7, &id, 0), DD_OK);
+    CHECK(id.dwWHQLLevel == 1, "DD7 certification level");
+    IDirectDraw7_Release(dd7);
+    t_no_gamma(a);
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    t_no_gamma(p);
+    IDirectDrawSurface_Release(p);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(a, &d), DD_OK);
+    CHECK(d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY, "surface caps %x", (unsigned)d.ddsCaps.dwCaps);
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    CHECK(d.lPitch == (rect_heap ? 640 : 64) && hw.dwVidMemTotal == heap_bytes &&
+          hw.dwVidMemFree == heap_bytes - 2 * d.lPitch * 32,
+          "pitch %d, %u bytes of video memory free", (int)d.lPitch, (unsigned)hw.dwVidMemFree);
+    IDirectDraw2 *dd2 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2), DD_OK);
+    DDSCAPS offscreen = { DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY };
+    DWORD total = 0, avail = 0;
+    HR(IDirectDraw2_GetAvailableVidMem(dd2, &offscreen, &total, &avail), DD_OK);
+    CHECK(total == heap_bytes && avail == hw.dwVidMemFree, "DD2 heap %u/%u", (unsigned)avail, (unsigned)total);
+    t_memory_location(dd2, heap_bytes, avail);
+    IDirectDraw2_Release(dd2);
+
+    DWORD c0[5], c[5], n0 = ddcalls();
+    counts(c0);
+    RECT r = { 8, 4, 40, 20 };
+    fill(a, NULL, 0x11);
+    fill(a, &r, 0x5A);
+    counts(c);
+    CHECK(c[0] == c0[0] + 2 && ddcalls() == n0 + 2, "fills by the driver: %u, HAL calls %u", (unsigned)(c[0] - c0[0]),
+          (unsigned)(ddcalls() - n0));
+    CHECK(c[2] == c0[2], "Lock before the check");
+    HR(IDirectDrawSurface_Lock(a, NULL, &d, DDLOCK_DONOTWAIT, NULL), DDERR_WASSTILLDRAWING);
+    counts(c);
+    CHECK(c[2] == c0[2] + 1, "DDLOCK_DONOTWAIT retried");
+    CHECK(px(a, 8, 4, 1) == 0x5A && px(a, 39, 19, 1) == 0x5A && px(a, 7, 4, 1) == 0x11 && px(a, 40, 19, 1) == 0x11 &&
+          px(a, 63, 31, 1) == 0x11, "fill: %x %x %x", (unsigned)px(a, 8, 4, 1), (unsigned)px(a, 7, 4, 1),
+          (unsigned)px(a, 40, 19, 1));
+    counts(c);
+    CHECK(c[2] > c0[2], "Lock of video memory does not reach the driver");
+
+    /* a copy between video memory surfaces, then a part onto itself */
+    HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
+    RECT s1 = { 0, 0, 32, 16 }, d1 = { 16, 8, 48, 24 };
+    HR(IDirectDrawSurface_Blt(b, &d1, b, &s1, DDBLT_WAIT, NULL), DD_OK);
+    counts(c);
+    CHECK(c[1] == c0[1] + 2, "copies by the driver: %u", (unsigned)(c[1] - c0[1]));
+    CHECK(px(b, 8, 4, 1) == 0x5A && px(b, 7, 4, 1) == 0x11 && px(b, 16, 8, 1) == 0x11 && px(b, 24, 12, 1) == 0x5A &&
+          px(b, 47, 23, 1) == 0x5A && px(b, 48, 23, 1) == 0x11, "copy: %x %x %x", (unsigned)px(b, 16, 8, 1),
+          (unsigned)px(b, 24, 12, 1), (unsigned)px(b, 47, 23, 1));
+
+    /* System memory always uses the HEL. Only W16RECT takes colour
+     * keys, and its Blt callback requires an explicit key in bltFX. */
+    DWORD before = ddcalls();
+    halbusy_fn busy = (halbusy_fn)(void *)GetProcAddress(th, "W16THAL_SetBusy");
+    CHECK(busy != NULL, "missing W16THAL_SetBusy");
+    counts(c0);
+    busy(2);
+    fill(m, NULL, 0x22);
+    counts(c);
+    CHECK(c[4] == c0[4], "status poll on system memory");
+    HR(IDirectDrawSurface_Blt(a, NULL, m, NULL, DDBLT_WAIT, NULL), DD_OK);
+    counts(c);
+    CHECK(c[4] == c0[4] + 3, "completion polls on video destination: %u", (unsigned)(c[4] - c0[4]));
+    busy(1);
+    HR(IDirectDrawSurface_Blt(m, NULL, b, NULL, DDBLT_ASYNC, NULL), DD_OK);
+    counts(c);
+    CHECK(c[4] == c0[4] + 5 && px(m, 8, 4, 1) == 0x5A, "software read of busy video source");
+    fill(m, NULL, 0x22);
+    CHECK(ddcalls() == before, "HAL called for a system memory blit");
+    DDCOLORKEY k = { 0x5A, 0x5A };
+    CHECK(emu.dwCKeyCaps == DDCKEYCAPS_SRCBLT && emu.dwSSBCKeyCaps == emu.dwCKeyCaps &&
+          emu.dwSVBCKeyCaps == emu.dwCKeyCaps && emu.dwVSBCKeyCaps == emu.dwCKeyCaps, "hosted HEL colour keys");
+    HR(IDirectDrawSurface_SetColorKey(m, DDCKEY_DESTBLT, &k), DDERR_NOCOLORKEYHW);
+    DDBLTFX missing = { 0 };
+    missing.dwSize = sizeof missing;
+    missing.ddckDestColorkey = k;
+    HR(IDirectDrawSurface_Blt(a, NULL, m, NULL, DDBLT_KEYSRC | DDBLT_KEYDESTOVERRIDE, &missing), DDERR_NOCOLORKEYHW);
+    HR(IDirectDrawSurface_Blt(a, NULL, m, NULL, DDBLT_KEYSRC | DDBLT_KEYDEST, NULL), DDERR_INVALIDPARAMS);
+    CHECK(ddcalls() == before && px(a, 0, 0, 1) == 0x22, "mixed-memory invalid keys");
+    HR(IDirectDrawSurface_SetColorKey(b, DDCKEY_SRCBLT, &k), DD_OK);
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYSRC, NULL), DD_OK);
+    CHECK(ddcalls() == before + rect_heap, "HAL calls for keyed Blt: %u", (unsigned)(ddcalls() - before));
+    CHECK(px(a, 0, 0, 1) == 0x11 && px(a, 24, 12, 1) == 0x22, "source key: %x %x", (unsigned)px(a, 0, 0, 1),
+          (unsigned)px(a, 24, 12, 1));
+    fill(a, NULL, 0x33);
+    before = ddcalls();
+    HR(IDirectDrawSurface_BltFast(a, 0, 0, b, NULL, DDBLTFAST_WAIT | DDBLTFAST_SRCCOLORKEY), DD_OK);
+    CHECK(ddcalls() == before + rect_heap, "HAL calls for keyed BltFast");
+    CHECK(px(a, 0, 0, 1) == 0x11 && px(a, 24, 12, 1) == 0x33, "BltFast source key");
+    DDBLTFX override = { 0 };
+    override.dwSize = sizeof override;
+    override.ddckSrcColorkey.dwColorSpaceLowValue = override.ddckSrcColorkey.dwColorSpaceHighValue = 0x11;
+    fill(a, NULL, 0x44);
+    before = ddcalls();
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYSRCOVERRIDE, &override), DD_OK);
+    CHECK(ddcalls() == before + rect_heap, "HAL calls for overridden key");
+    CHECK(px(a, 0, 0, 1) == 0x44 && px(a, 24, 12, 1) == 0x5A, "Blt override");
+    HR(IDirectDrawSurface_GetColorKey(b, DDCKEY_SRCBLT, &k), DD_OK);
+    CHECK(k.dwColorSpaceLowValue == 0x5A, "override changed surface key");
+    /* A stored destination key on the hosted HAL goes through two
+     * different paths on SE. The HEL always uses the destination. */
+    k.dwColorSpaceLowValue = k.dwColorSpaceHighValue = 0x44;
+    HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_DESTBLT, &k), DD_OK);
+    before = ddcalls();
+    HR(IDirectDrawSurface_BltFast(a, 0, 0, m, NULL, DDBLTFAST_DESTCOLORKEY), DDERR_NOCOLORKEYHW);
+    HR(IDirectDrawSurface_Blt(a, NULL, m, NULL, DDBLT_KEYDEST, NULL), DDERR_NOCOLORKEYHW);
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYDEST, NULL), DD_OK);
+    CHECK(px(a, 0, 0, 1) == (rect_heap ? 0x44 : 0x11), "Blt destination key");
+    HR(IDirectDrawSurface_BltFast(a, 0, 0, b, NULL, DDBLTFAST_DESTCOLORKEY), DD_OK);
+    CHECK(px(a, 0, 0, 1) == 0x11, "BltFast destination key");
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_WAIT | DDBLT_KEYDEST | DDBLT_KEYSRC, NULL), DD_OK);
+    CHECK(ddcalls() == before + 3 * rect_heap && px(a, 24, 12, 1) == 0x5A, "HAL calls for destination keys");
+    k.dwColorSpaceLowValue = k.dwColorSpaceHighValue = 0x33;
+    HR(IDirectDrawSurface_SetColorKey(b, DDCKEY_DESTBLT, &k), DD_OK);
+    HR(IDirectDrawSurface_SetColorKey(b, DDCKEY_DESTBLT, NULL), DD_OK);
+    fill(a, NULL, 0x33);
+    HR(IDirectDrawSurface_Blt(a, NULL, b, NULL, DDBLT_KEYDEST, NULL), DD_OK);
+    CHECK(px(a, 0, 0, 1) == (rect_heap ? 0x11 : 0x33), "last destination key on source");
+    fill(a, NULL, 0x33);
+    before = ddcalls();
+    DWORD both = DDBLTFAST_SRCCOLORKEY | DDBLTFAST_DESTCOLORKEY;
+    HR(IDirectDrawSurface_BltFast(a, 0, 0, b, NULL, both), DDERR_UNSUPPORTED);
+    CHECK(ddcalls() == before && px(a, 24, 12, 1) == 0x33, "rejected BltFast changed video surface");
+    t_video_samples(a, m);
+    t_hal_alpha(th, a, b, rect_heap);
+
+    /* vertical blank and blit status */
+    counts(c0);
+    HR(IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetBltStatus(a, DDGBS_CANBLT), DD_OK);
+    HR(IDirectDrawSurface_GetBltStatus(m, DDGBS_ISBLTDONE), DD_OK);
+    counts(c);
+    CHECK(c[3] == c0[3] + 1 && c[4] == c0[4] + 1, "WaitForVerticalBlank %u, GetBltStatus %u",
+          (unsigned)(c[3] - c0[3]), (unsigned)(c[4] - c0[4]));
+    note("HAL of the display driver: %u calls", (unsigned)ddcalls());
+    t_hal_vram(dd, on);
+    IDirectDrawSurface_Release(m);
+    IDirectDrawSurface_Release(b);
+    IDirectDrawSurface_Release(a);
+    counts(c0);
+    t_depth(dd, !rect_heap);
+    counts(c);
+    CHECK(c[0] == c0[0] + !rect_heap, "depth fills by the driver");
+    t_alpha_surfaces(dd, !rect_heap, 0);
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    CHECK(hw.dwVidMemFree == heap_bytes, "video memory after release: %u", (unsigned)hw.dwVidMemFree);
+    if (rect_heap) {
+        t_hal_return(dd, ddcalls);
+        note("rectangular heap: PASS");
+    } else {
+        t_hal_alloc(dd, th);
+        t_hal_overlay(dd);
+        t_hal_primary(dd, th);
+    }
+}

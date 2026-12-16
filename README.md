@@ -117,6 +117,7 @@ runs the tests in QEMU on a 486, a Pentium MMX and a Pentium III;
 three builds, one per class of processor: `make` (486, runs everywhere),
 `make CPU=pmmx` and `make CPU=p2`.
 
+- [Focused builds and tests](docs/BUILD.md#focused-builds-and-tests) for one component (`make help`)
 - Build targets, tests and CI: [docs/STRUCTURE.md](docs/STRUCTURE.md#build)
 - The three CPU builds: [docs/BUILD.md](docs/BUILD.md)
 - Measurements: [docs/BENCH.md](docs/BENCH.md)

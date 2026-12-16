@@ -1,0 +1,250 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Part of dxtest.c. */
+
+static BYTE dac_read(int i, int c)
+{
+    BYTE v[3];
+    __asm__ volatile("outb %b0, %w1" :: "a"((BYTE)i), "d"(0x3C7));
+    for (int j = 0; j < 3; j++)
+        __asm__ volatile("inb %w1, %0" : "=a"(v[j]) : "d"(0x3C9));
+    return v[c];
+}
+
+/* Observe the stamps the texture cache uses without loading D3DIM. */
+static void t_palette_changes(IDirectDraw *dd, IDirectDrawSurface *p, IDirectDrawPalette *pal, PALETTEENTRY *e)
+{
+    HMODULE lib = GetModuleHandleA("DDRAW.DLL");
+    W98RW_DDSURFACELCL lcl = (W98RW_DDSURFACELCL)(void *)GetProcAddress(lib, "W98RW_DDSurfaceLcl");
+    W98RW_DDSURFACESTAMP stamp = (W98RW_DDSURFACESTAMP)(void *)GetProcAddress(lib, "W98RW_DDSurfaceStamp");
+    CHECK(lcl && stamp, "palette stamp exports");
+    LPDDRAWI_DDRAWSURFACE_LCL l = lcl(p);
+    DWORD before = stamp(l);
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 0, 256, e), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 10, 0, e), DD_OK);
+    CHECK(stamp(l) == before, "unchanged palette invalidated a surface");
+    IDirectDrawPalette *other = NULL;
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT, e, &other, NULL), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(other, 0, 0, 256, e), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(other, 0, 10, 1, &e[1]), DD_OK);
+    PALETTEENTRY entry;
+    HR(IDirectDrawPalette_GetEntries(other, 0, 0, 1, &entry), DD_OK);
+    CHECK(entry.peGreen == 0, "reserved black changed");
+    HR(IDirectDrawPalette_GetEntries(other, 0, 255, 1, &entry), DD_OK);
+    CHECK(entry.peGreen == 255, "reserved white changed");
+    CHECK(stamp(l) == before && dac_read(10, 0) == 200 >> 2, "unrelated palette changed the primary");
+    IDirectDrawPalette_Release(other);
+
+    BYTE indices[16] = { 0 }, changes[2] = { 17, 89 };
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_4BIT | DDPCAPS_8BITENTRIES, (PALETTEENTRY *)indices, &other, NULL), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(other, 0, 7, 2, (PALETTEENTRY *)changes), DD_OK);
+    HR(IDirectDrawPalette_GetEntries(other, 0, 0, 16, (PALETTEENTRY *)indices), DD_OK);
+    CHECK(!indices[6] && indices[7] == 17 && indices[8] == 89 && !indices[9], "byte palette entries");
+    IDirectDrawPalette_Release(other);
+
+    e[11].peRed = 244;
+    e[19].peBlue = 120;
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 0, 256, e), DD_OK);
+    CHECK(stamp(l) != before && dac_read(11, 0) == 61 && dac_read(19, 2) == 30 && dac_read(10, 0) == 50,
+          "sparse palette animation");
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
+    HR(IDirectDraw_SetDisplayMode(dd, 320, 200, 8), DD_OK);
+    HR(IDirectDrawSurface_Restore(p), DD_OK);
+    CHECK(dac_read(11, 0) == 61 && dac_read(19, 2) == 30, "restoring the primary lost its palette");
+
+    /* The HEL still applies gamma through the 8-bit palette. */
+    IDirectDrawGammaControl *gc = NULL;
+    static DDGAMMARAMP ramp;
+    HR(IDirectDrawSurface_QueryInterface(p, &IID_IDirectDrawGammaControl, (void **)&gc), DD_OK);
+    HR(IDirectDrawGammaControl_GetGammaRamp(gc, 0, &ramp), DD_OK);
+    WORD saved = ramp.red[244];
+    ramp.red[244] = 0x7800;
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &ramp), DD_OK);
+    CHECK(dac_read(11, 0) == 30 && dac_read(19, 2) == 30, "gamma through the palette");
+    ramp.red[244] = saved;
+    HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &ramp), DD_OK);
+    CHECK(dac_read(11, 0) == 61, "restoring the gamma ramp");
+    IDirectDrawGammaControl_Release(gc);
+}
+
+static void t_palette(IDirectDraw *dd)
+{
+    PALETTEENTRY e[256], g[256];
+    for (int i = 0; i < 256; i++) {
+        e[i].peRed = (BYTE)i; e[i].peGreen = (BYTE)(255 - i); e[i].peBlue = (BYTE)(i * 3); e[i].peFlags = 0;
+    }
+    IDirectDrawPalette *pal = NULL, *p2 = NULL;
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT, e, &p2, NULL), DD_OK);
+    HR(IDirectDrawPalette_GetEntries(p2, 0, 0, 256, g), DD_OK);
+    CHECK(g[0].peRed == 0 && g[0].peGreen == 0 && g[255].peBlue == 255 && g[255].peGreen == 255 && g[1].peGreen == 254,
+          "palette without ALLOW256: entries 0 and 255");
+    IDirectDrawPalette_Release(p2);
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, e, &pal, NULL), DD_OK);
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_4BIT, e, &p2, NULL), DDERR_INVALIDPARAMS);
+    IDirectDrawSurface *p = mk_primary(dd, 1);
+    HR(IDirectDrawSurface_SetPalette(p, pal), DD_OK);
+    CHECK(refs(pal) == 2, "palette references %u", (unsigned)refs(pal));
+    e[10].peRed = 200; e[10].peGreen = 100; e[10].peBlue = 40;
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 10, 1, &e[10]), DD_OK);
+    if (on_w98rw)
+        CHECK(dac_read(10, 0) == 200 >> 2 && dac_read(10, 1) == 100 >> 2 && dac_read(10, 2) == 40 >> 2,
+              "DAC entry 10 is %u %u %u", dac_read(10, 0), dac_read(10, 1), dac_read(10, 2));
+    if (on_w98rw)
+        t_palette_changes(dd, p, pal, e);
+    LONG pitch;
+    BYTE *b = lock(p, &pitch);
+    b[0] = 10;
+    b[pitch * 199 + 319] = 11;
+    unlock(p);
+    CHECK(px(p, 0, 0, 1) == 10 && px(p, 319, 199, 1) == 11, "8 bit primary pixels");
+    IDirectDrawSurface *second = NULL;
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS;
+    d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE;
+    HR(IDirectDraw_CreateSurface(dd, &d, &second, NULL), DDERR_PRIMARYSURFACEALREADYEXISTS);
+    IDirectDrawSurface_Release(p);
+    t_flip(dd, 1);
+    CHECK(IDirectDrawPalette_Release(pal) == 0, "palette still referenced");
+    /* Dungeon Keeper releases the palette set on its primary once more
+     * than it owns, then the primary: the palette has to stay until the
+     * primary lets go of it (on Windows 98 the freed memory goes unnoticed) */
+    if (on_w98rw) {
+        HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, e, &pal, NULL), DD_OK);
+        p = mk_primary(dd, 1);
+        HR(IDirectDrawSurface_SetPalette(p, pal), DD_OK);
+        IDirectDrawPalette_Release(pal);
+        CHECK(IDirectDrawPalette_Release(pal) == 0, "palette released once too often");
+        IDirectDrawPalette *got = NULL;
+        HR(IDirectDrawSurface_GetPalette(p, &got), DD_OK);
+        CHECK(got == pal, "the primary keeps its palette");
+        IDirectDrawSurface_Release(p);  /* frees the palette; must not crash */
+    }
+}
+
+static void t_32(IDirectDraw *dd)
+{
+    IDirectDrawSurface *a = mk_surface(dd, 16, 16, 32, DDSCAPS_SYSTEMMEMORY);
+    IDirectDrawSurface *b = mk_surface(dd, 16, 16, 32, DDSCAPS_VIDEOMEMORY);
+    LONG pitch;
+    DWORD *p = (DWORD *)lock(a, &pitch);
+    for (int i = 0; i < 16; i++)
+        p[i] = i & 1 ? 0xFF00FF00u : 0x12345678u;   /* green with junk in the X byte, and colour */
+    unlock(a);
+    DDCOLORKEY k = { 0x00FF00, 0x00FF00 };
+    HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_SRCBLT, &k), DD_OK);
+    fill(b, NULL, 0x111111);
+    HR(IDirectDrawSurface_BltFast(b, 0, 0, a, NULL, DDBLTFAST_SRCCOLORKEY), DD_OK);
+    CHECK(px(b, 1, 0, 4) == 0x111111 && px(b, 2, 0, 4) == 0x12345678u, "32 bit key ignores the X byte");
+    if (on_w98rw) {
+        DDCOLORKEY range = { 0xAA00FEFFu, 0xAA00FF01u };
+        HR(IDirectDrawSurface_SetColorKey(a, DDCKEY_SRCBLT | DDCKEY_COLORSPACE, &range), DD_OK);
+        fill(b, NULL, 0x222222);
+        HR(IDirectDrawSurface_BltFast(b, 0, 0, a, NULL, DDBLTFAST_SRCCOLORKEY), DD_OK);
+        CHECK(px(b, 1, 0, 4) == 0x222222 && px(b, 2, 0, 4) == 0x12345678u, "32 bit range ignores X");
+    }
+    HDC dc;
+    HR(IDirectDrawSurface_GetDC(b, &dc), DD_OK);
+    SetPixel(dc, 5, 5, RGB(255, 0, 0));
+    HR(IDirectDrawSurface_ReleaseDC(b, dc), DD_OK);
+    CHECK((px(b, 5, 5, 4) & 0xFFFFFF) == 0xFF0000, "GetDC 32 bit red is %x", (unsigned)px(b, 5, 5, 4));
+    IDirectDrawSurface_Release(a);
+    IDirectDrawSurface_Release(b);
+}
+
+static int mx_n, mx_360, mx_wh[8][2];
+static HRESULT WINAPI modex_cb(DDSURFACEDESC *d, void *ctx __attribute__((unused)))
+{
+    int w = (int)d->dwWidth, h = (int)d->dwHeight;
+    if (d->ddpfPixelFormat.dwRGBBitCount == 8 && (w == 320 || w == 360) && (h == 240 || h == 400 || h == 480)) {
+        if (w == 360 && h == 240)
+            mx_360 = 1;
+        if (mx_n < 8) {
+            mx_wh[mx_n][0] = w;
+            mx_wh[mx_n++][1] = h;
+        }
+    }
+    return DDENUMRET_OK;
+}
+
+static BYTE plane_read(int x, int y, int w)
+{
+    __asm__ volatile("outb %b0, %w1" :: "a"((BYTE)4), "d"(0x3CE));
+    __asm__ volatile("outb %b0, %w1" :: "a"((BYTE)(x & 3)), "d"(0x3CF));
+    return ((volatile BYTE *)0xA0000)[y * (w / 4) + x / 4];
+}
+
+static void t_modex1(IDirectDraw *dd, int w, int h)
+{
+    HR(IDirectDraw_SetDisplayMode(dd, (DWORD)w, (DWORD)h, 8), DD_OK);
+    CHECK(GetSystemMetrics(SM_CXSCREEN) == w, "screen width %d in %dx%d", GetSystemMetrics(SM_CXSCREEN), w, h);
+    IDirectDrawSurface *f = mk_primary(dd, 1), *b = NULL;
+    DDSCAPS caps = { DDSCAPS_BACKBUFFER };
+    HR(IDirectDrawSurface_GetAttachedSurface(f, &caps, &b), DD_OK);
+    DDSURFACEDESC d;
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(f, &d), DD_OK);
+    int modex = on_w98rw && (d.ddsCaps.dwCaps & DDSCAPS_MODEX);
+    note("%dx%dx8 %s", w, h, d.ddsCaps.dwCaps & DDSCAPS_MODEX ? "Mode X" : "linear");
+    LONG pitch;
+    BYTE *p = lock(f, &pitch);
+    CHECK(pitch >= w, "pitch %d", (int)pitch);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            p[y * pitch + x] = (BYTE)(x + y * 3);
+    unlock(f);
+    if (modex) {
+        int ok = 1;
+        for (int i = 0; i < 64 && ok; i++) {
+            int x = (i * 37) % w, y = (i * 53) % h;
+            ok = plane_read(x, y, w) == (BYTE)(x + y * 3);
+        }
+        CHECK(ok, "Mode X planes do not match the locked copy");
+        RECT part = { 7, 9, 12, 11 };
+        HR(IDirectDrawSurface_Lock(f, &part, &d, DDLOCK_WRITEONLY | DDLOCK_WAIT, NULL), DD_OK);
+        BYTE *q = d.lpSurface;
+        q[0] = 101;
+        q[d.lPitch + 4] = 102;
+        HR(IDirectDrawSurface_Unlock(f, q), DD_OK);
+        CHECK(plane_read(7, 9, w) == 101 && plane_read(11, 10, w) == 102 && plane_read(12, 10, w) == 42,
+              "Mode X partial unlock");
+    }
+    fill(b, NULL, 7);
+    RECT r = { 10, 10, 30, 20 };
+    fill(b, &r, 9);
+    HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+    CHECK(px(f, 5, 5, 1) == 7 && px(f, 12, 12, 1) == 9, "Mode X flip shows %u %u",
+          (unsigned)px(f, 5, 5, 1), (unsigned)px(f, 12, 12, 1));
+    if (modex)
+        CHECK(plane_read(5, 5, w) == 7 && plane_read(13, 12, w) == 9 && plane_read(w - 1, h - 1, w) == 7,
+              "Mode X planes after the flip: %u %u", plane_read(5, 5, w), plane_read(13, 12, w));
+    fill(f, &r, 11);
+    if (modex)
+        CHECK(plane_read(10, 10, w) == 11 && plane_read(29, 19, w) == 11 && plane_read(30, 19, w) == 7,
+              "Mode X Blt on the primary");
+    HDC dc;
+    HR(IDirectDrawSurface_GetDC(f, &dc), DD_OK);
+    SetPixel(dc, 2, 2, PALETTEINDEX(0));
+    HR(IDirectDrawSurface_ReleaseDC(f, dc), DD_OK);
+    if (modex)
+        CHECK(plane_read(2, 2, w) == px(f, 2, 2, 1), "Mode X GetDC");
+    IDirectDrawSurface_Release(b);
+    CHECK(IDirectDrawSurface_Release(f) == 0, "Mode X front buffer still referenced");
+}
+
+/* Mode X: the unchained VGA modes. A program sees them only with
+ * DDSCL_ALLOWMODEX; the primary is a linear copy that Unlock shows. */
+static void t_modex(IDirectDraw *dd)
+{
+    HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, NULL, modex_cb), DD_OK);
+    if (!mx_360)        /* a Mode X mode is not there without DDSCL_ALLOWMODEX */
+        HR(IDirectDraw_SetDisplayMode(dd, 360, 240, 8), DDERR_INVALIDMODE);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN | DDSCL_ALLOWMODEX), DD_OK);
+    mx_n = 0;
+    HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, NULL, modex_cb), DD_OK);
+    for (int i = 0; i < mx_n; i++)
+        t_modex1(dd, mx_wh[i][0], mx_wh[i][1]);
+    note(mx_n ? "Mode X checks done" : "no Mode X modes");
+}

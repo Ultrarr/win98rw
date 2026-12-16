@@ -1,0 +1,9 @@
+# Desktop shell
+
+`shell.c` runs the desktop, taskbar and Start menu. Pair resource IDs
+in `shellres.h` with the English and Russian strings in `shell.rc`.
+See `SHELL.INI` for startup configuration. Check `w32/shell32/` for the
+DLL side of shell APIs and `tools/control/` for settings.
+
+Use `make build-shell` and `make test-shell`. For interactive checks
+see [Shell and programs](../docs/testing/shell.md#shell-and-programs).

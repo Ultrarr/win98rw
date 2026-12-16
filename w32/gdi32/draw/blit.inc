@@ -1,0 +1,727 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Part of draw.c. */
+
+/* ------------------------------------------------------------------ blits */
+
+static int uses_src(u32 code) { return ((code >> 2) ^ code) & 0x33; }
+static int uses_brush(u32 code) { return ((code >> 4) ^ code) & 0x0F; }
+
+/* The unstretched blits with the raster operations icons, masks and
+ * bitmaps use (SRCCOPY, SRCAND, SRCINVERT, SRCPAINT) onto an 8, 16 or 32
+ * bit surface: a row at a time instead of a pixel at a time. */
+static int fast_dst(int bpp) { return bpp == 8 || bpp == 16 || bpp == 32; }
+static int fast_rop(u32 code) { return code == 0xCC || code == 0x88 || code == 0x66 || code == 0xEE; }
+
+/* n source pixels of row sy from sx, through map when there is one
+ * (ROW_CHUNK at most, gdi.h) */
+void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out)
+{
+    const u8 *p = row(s, sy);
+    int i;
+    switch (s->bpp) {
+    case 1:
+        for (i = 0; i < n; i++, sx++) out[i] = p[sx >> 3] >> (7 - (sx & 7)) & 1;
+        break;
+    case 4:
+        for (i = 0; i < n; i++, sx++) out[i] = sx & 1 ? p[sx >> 1] & 15 : p[sx >> 1] >> 4;
+        break;
+    case 8:
+        for (i = 0; i < n; i++) out[i] = p[sx + i];
+        break;
+    case 16:
+        for (i = 0; i < n; i++) out[i] = ((const u16 *)p)[sx + i];
+        break;
+    case 24:
+        for (i = 0, p += sx * 3; i < n; i++, p += 3) out[i] = (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16;
+        break;
+    default:
+        for (i = 0; i < n; i++) out[i] = ((const u32 *)p)[sx + i] & 0xFFFFFF;
+        break;
+    }
+    if (map && s->bpp <= 8)
+        for (i = 0; i < n; i++) out[i] = map[out[i]];
+}
+
+/* n pixel values onto row y of d from x */
+void px_row_put(struct surf *d, int y, int x, int n, const u32 *v)
+{
+    u8 *p = row(d, y);
+    int i;
+    switch (d->bpp) {
+    case 8:
+        for (i = 0; i < n; i++) p[x + i] = (u8)v[i];
+        break;
+    case 16:
+        for (i = 0; i < n; i++) ((u16 *)p)[x + i] = (u16)v[i];
+        break;
+    case 24:
+        for (i = 0, p += x * 3; i < n; i++, p += 3) p[0] = (u8)v[i], p[1] = (u8)(v[i] >> 8), p[2] = (u8)(v[i] >> 16);
+        break;
+    case 32:
+        for (i = 0; i < n; i++) ((u32 *)p)[x + i] = v[i];
+        break;
+    default:
+        for (i = 0; i < n; i++) px_put(d, x + i, y, v[i]);
+        break;
+    }
+}
+
+static void blit_row(struct surf *ds, int y, int x, int n, struct surf *src, int sy, int sx,
+                     const u32 *map, u32 code, int back)
+{
+    u32 v[ROW_CHUNK];
+    u8 *d = row(ds, y);
+    /* a copy within one row to the right goes from the right end */
+    int step = back ? -ROW_CHUNK : ROW_CHUNK;
+    int off = back ? ((n - 1) / ROW_CHUNK) * ROW_CHUNK : 0;
+    for (; off >= 0 && off < n; off += step) {
+        int k = n - off < ROW_CHUNK ? n - off : ROW_CHUNK, dx = x + off;
+        src_pixels(src, sy, sx + off, k, map, v);
+        switch (ds->bpp) {
+#define ROP_LOOP(T, M)                                                                  \
+        {                                                                               \
+            T *q = (T *)d + dx;                                                         \
+            switch (code) {                                                             \
+            case 0xCC: for (int i = 0; i < k; i++) q[i] = (T)(v[i] & (M)); break;       \
+            case 0x88: for (int i = 0; i < k; i++) q[i] = (T)(q[i] & v[i] & (M)); break; \
+            case 0x66: for (int i = 0; i < k; i++) q[i] = (T)((q[i] ^ v[i]) & (M)); break; \
+            default:   for (int i = 0; i < k; i++) q[i] = (T)((q[i] | v[i]) & (M)); break; \
+            }                                                                           \
+            break;                                                                      \
+        }
+        case 8: ROP_LOOP(u8, 0xFFu)
+        case 16: ROP_LOOP(u16, 0xFFFFu)
+        default: ROP_LOOP(u32, 0xFFFFFFu)
+#undef ROP_LOOP
+        }
+    }
+}
+
+/* Keep the quotient and remainder of offset * src / dst. Start at the
+ * clipped edge, but measure the offset from the full destination. */
+struct blit_axis {
+    int pos, step;
+    u32 rem, delta;
+};
+
+static struct blit_axis blit_start(int offset, int src, int dst, int flip, int back)
+{
+    if (flip)
+        offset = dst - 1 - offset;
+    int reverse = flip != back;
+    if (src == dst)
+        return (struct blit_axis){ offset, reverse ? -1 : 1, 0, 0 };
+
+    u32 rem = 0;
+    int pos = offset ? (int)scale_div(offset, src, dst, &rem) : 0;
+    int stride = reverse ? -src : src;
+    int step = stride / dst, delta = stride % dst;
+    /* Round a negative step down so both directions use the same carry. */
+    if (delta < 0) {
+        step--;
+        delta += dst;
+    }
+    return (struct blit_axis){ pos, step, rem, (u32)delta };
+}
+
+static inline void blit_advance(struct blit_axis *a, u32 dst)
+{
+    a->pos += a->step;
+    a->rem += a->delta;
+    if (a->rem >= dst) {
+        a->rem -= dst;
+        a->pos++;
+    }
+}
+
+/* StretchBlt involving a 16-bit bitmap on Windows 98. When
+ * both extents differ by at most one, GDI copies and drops or repeats
+ * the last pixel. Otherwise X and Y round opposite ways at a boundary.
+ * Keep the phase of the full rectangle when starting at a clipped edge. */
+static struct blit_axis stretch_axis16(int offset, int src, int dst, int horizontal, int simple)
+{
+    struct blit_axis a = blit_start(offset, src, dst, 0, 0);
+    if (src == dst)
+        return a;
+    int bias;
+    if (simple)
+        bias = src < dst ? src - 1 : 0;
+    else if (src < dst)
+        bias = imax(0, src / 2 - horizontal);
+    else
+        bias = imin(src - 1, src - dst / 2 - !horizontal);
+    a.rem += bias;
+    a.pos += a.rem / (u32)dst;
+    a.rem %= (u32)dst;
+    return a;
+}
+
+/* In a reduction each sample ends a group. The distance from the
+ * previous endpoint is the integer step plus the carry into this one.
+ * An expanded pixel always has a single source. */
+static inline int sample_count(const struct blit_axis *a)
+{
+    return imax(1, a->step + (a->rem < a->delta));
+}
+
+/* Pixel transfers can use bits outside COLORREF. Keep the fourth byte
+ * of a 32-bit DIB until conversion and the raster operation are done. */
+static inline u32 transfer_pixel(const u8 *p, int x, int bpp)
+{
+    if (bpp == 16)
+        return ((const u16 *)p)[x];
+    if (bpp == 32)
+        return ((const u32 *)p)[x];
+    p += x * 3;
+    return p[0] | p[1] << 8 | p[2] << 16;
+}
+
+static u32 combine16(struct surf *src, int x, int y, int w, int h, int mode)
+{
+    int left = imax(0, x - w + 1), top = imax(0, y - h + 1);
+    u32 v = mode == BLACKONWHITE ? ~0u : 0;
+    for (int j = top; j <= y; j++) {
+        const u8 *p = row(src, j);
+        if (mode == BLACKONWHITE) {
+            for (int i = left; i <= x; i++) v &= transfer_pixel(p, i, src->bpp);
+        } else {
+            for (int i = left; i <= x; i++) v |= transfer_pixel(p, i, src->bpp);
+        }
+    }
+    return v;
+}
+
+enum {
+    MIRROR_X = 1, MIRROR_Y = 2,
+    COPY_EDGES = 4, PACKED_COPY = 8,
+    SHARED_DIB = 16, LOWER_CLIPS_FIRST = 32
+};
+
+/* A group ends at the sampled pixel, except that reflection makes
+ * the sampled column the left edge. Reject incomplete reflected or
+ * in-place groups before reading them. */
+static int group16(struct surf *src, int x, int y, int w, int h, int mirror,
+                   int same, int mode, u32 *value)
+{
+    if (mirror & MIRROR_X) {
+        if (w > src->w - x)
+            return 0;
+        x += w - 1;
+    }
+    if ((same || mirror) && (x < w - 1 || y < h - 1))
+        return 0;
+    *value = combine16(src, x, y, w, h, mode);
+    return 1;
+}
+
+/* A raster stretch to 32 bpp carries colour from the preceding sample
+ * across rows and holes. Reconstruct just the pixel before this span
+ * in the full logical rectangle, without reading the destination. */
+static u32 previous_rgb16(struct surf *src, int sx, int sy, int sw, int sh,
+                          int dw, int dh, int x, int y, int mirror, int mode)
+{
+    if (!x) {
+        if (!y)
+            return 0;
+        x = dw;
+        y--;
+    }
+    struct blit_axis u = stretch_axis16(x - 1, sw, dw, 1, 0);
+    struct blit_axis v = stretch_axis16(mirror & MIRROR_Y ? dh - 1 - y : y, sh, dh, 0, 0);
+    int xx = sx + (mirror & MIRROR_X ? sw - 1 - u.pos : u.pos), yy = sy + v.pos;
+    if ((u32)xx >= (u32)src->w || (u32)yy >= (u32)src->h)
+        return 0;
+    u32 pixel;
+    if (mode) {
+        if (!group16(src, xx, yy, sample_count(&u), sample_count(&v), mirror, 0, mode, &pixel))
+            return 0;
+    } else {
+        pixel = ((const u16 *)row(src, yy))[xx];
+    }
+    return blt_rgb16(src, pixel);
+}
+
+/* Unscaled conversions between 32-bit RGB and RGB555 map the spare
+ * bit to bit 24 in either direction. Raster stretches use colour
+ * bits only. Conversion precedes the raster operation. */
+static u32 convert16(struct surf *src, struct surf *dst, u32 value, int simple)
+{
+    if (src->bpp != 16) {
+        u32 red = (value >> 8) & 0xF800, blue = (value >> 3) & 31;
+        if (dst->gmask == 0x7E0)
+            return red | ((value >> 5) & 0x7E0) | blue;
+        u32 spare = simple ? (value >> 9) & 0x8000 : 0;
+        return spare | (red >> 1) | ((value >> 6) & 0x3E0) | blue;
+    }
+    if (dst->bpp != 16) {
+        u32 spare = simple && src->gmask == 0x3E0 ? (value & 0x8000) << 9 : 0;
+        return spare | blt_rgb16(src, value);
+    }
+    /* On conversion to RGB565 a raster stretch repeats the old low
+     * green bit. A row copy leaves the new bit clear. */
+    if (src->gmask == 0x7E0)
+        return ((value >> 1) & 0x7FE0) | (value & 31);
+    return ((value & 0x7FE0) << 1) | (value & 31) | (simple ? 0 : value & 32);
+}
+
+static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, int dh,
+                      struct surf *src, int sx, int sy, int sw, int sh,
+                      u32 code, const struct brush_fill *brush, int same, int flags)
+{
+    int mirror = flags & (MIRROR_X | MIRROR_Y);
+    int simple = flags & COPY_EDGES, direct = flags & PACKED_COPY;
+    int combine = !simple && !direct && (sw > dw || sh > dh) &&
+                  (dd->stretch == BLACKONWHITE || dd->stretch == WHITEONBLACK);
+    int convert = src->gmask != dd->s->gmask;
+    int carry = dd->s->bpp == 32 && !simple;
+    u32 mask = simple || direct || src->gmask == 0x7E0 ? 0xFFFF : 0x7FFF;
+    struct blit_axis start = stretch_axis16(clip->left - dx, sw, dw, 1, simple);
+    /* SE reverses the destination rows before sampling, but reverses
+     * the source columns after sampling. Keep both accumulators forward
+     * so the reduction groups still end at the same relative samples. */
+    int up = mirror & MIRROR_Y;
+    int top = up ? dy + dh - clip->bottom : clip->top - dy;
+    struct blit_axis v = stretch_axis16(top, sh, dh, 0, simple);
+    /* A packed SRCCOPY starts with the vertical rounding rule in the
+     * first column. At an odd visible X it emits its first word twice. */
+    int first = start.pos;
+    if (direct && clip->left == dx && sw > dw)
+        first = (sw - 1 - dw / 2) / dw;
+    int repeat = direct && (clip->left & 1);
+    for (int i = 0; i < clip->bottom - clip->top; i++, blit_advance(&v, dh)) {
+        int y = up ? clip->bottom - 1 - i : clip->top + i;
+        int yy = sy + v.pos;
+        if ((u32)yy >= (u32)src->h)
+            continue;
+        const u8 *s = row(src, yy);
+        u8 *d = row(dd->s, y);
+        struct blit_axis u = start;
+        int paired = (flags & SHARED_DIB) && s == d;
+        u16 even = 0;
+        u32 prev = carry ? previous_rgb16(src, sx, sy, sw, sh, dw, dh, clip->left - dx,
+                                          y - dy, mirror, combine ? dd->stretch : 0) : 0;
+        for (int x = clip->left; x < clip->right; x++) {
+            /* On a shared scan line SE reads an aligned pair before
+             * writing either word. Only the second read can see a word
+             * we just replaced, and only if it selects the first one. */
+            if (paired && !(x & 1))
+                even = ((u16 *)d)[x];
+            int leading = x - clip->left <= repeat;
+            if (!leading)
+                blit_advance(&u, dw);
+            int col = leading ? first : u.pos;
+            int xx = sx + (mirror & MIRROR_X ? sw - 1 - col : col);
+            if ((u32)xx >= (u32)src->w)
+                continue;
+            u32 value;
+            if (combine) {
+                if (!group16(src, xx, yy, sample_count(&u), sample_count(&v),
+                             mirror, same, dd->stretch, &value))
+                    continue;
+            } else {
+                value = paired && (x & 1) && x > clip->left && xx == x - 1 ?
+                        even : transfer_pixel(s, xx, src->bpp);
+            }
+            value = convert ? convert16(src, dd->s, value, simple) : value & mask;
+            if (carry) {
+                /* Within each pair SE carries green then red from the
+                 * previous converted pixel, before the raster op. */
+                value |= (prev << (((x - dx) & 1) ? 8 : 16)) & 0xFF000000u;
+                prev = value;
+            }
+            if (code != 0xCC) {
+                u32 p = brush ? brush_px(dd, brush, x, y) : 0;
+                value = rop3_apply(code, p, value, transfer_pixel(d, x, dd->s->bpp));
+            }
+            if (dd->s->bpp == 16)
+                ((u16 *)d)[x] = (u16)value;
+            else
+                px_put(dd->s, x, y, value);
+        }
+    }
+}
+
+/* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
+ * on dd (all surface coordinates; negative sizes mirror) */
+void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
+          int sx, int sy, int sw, int sh, DWORD rop)
+{
+    u32 code = rop >> 16 & 0xFF;
+    if (!uses_src(code)) {
+        RECT r;
+        rc_set(&r, imin(dx, dx + dw), imin(dy, dy + dh), imax(dx, dx + dw), imax(dy, dy + dh));
+        brush_rect(dd, &r, dd->brush, rop);
+        return;
+    }
+    if (!dw || !dh || !sw || !sh)
+        return;
+    int fx = (dw < 0) != (sw < 0), fy = (dh < 0) != (sh < 0);
+    if (dw < 0) { dx += dw; dw = -dw; }
+    if (dh < 0) { dy += dh; dh = -dh; }
+    if (sw < 0) { sx += sw; sw = -sw; }
+    if (sh < 0) { sy += sh; sh = -sh; }
+    struct surf *ds = dd->s;
+    if ((drv_on || accel_on) && src == ds && ds->is_screen && code == 0xCC && dw == sw && dh == sh && !fx && !fy &&
+        dd->eff.n == 1) {
+        RECT x, full;
+        rc_set(&full, dx, dy, dx + dw, dy + dh);
+        if (rc_and(&x, &dd->eff.r[0], &full)) {
+            cursor_hide();
+            int ax = sx + (x.left - dx), ay = sy + (x.top - dy);
+            if (ax >= 0 && ay >= 0 && ax + (x.right - x.left) <= ds->w && ay + (x.bottom - x.top) <= ds->h) {
+                if (!drv_on && accel_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top))
+                    return;
+                if (drv_on) {
+                    drv_copy(x.left, x.top, ax, ay, x.right - x.left, x.bottom - x.top);
+                    return;
+                }
+            }
+        }
+    }
+    begin(dd);
+    if (src->is_screen && !ds->is_screen)
+        cursor_hide();
+    drv_sync();
+    /* the source pixel -> destination pixel table for palette sources */
+    u32 map[256];
+    int use_map = src->bpp <= 8;
+    int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
+              (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
+    if (use_map && !raw) {
+        int n = 1 << src->bpp;
+        /* a DC with a palette of its own: the source's colours as that
+         * palette realized shows them */
+        int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && src->bpp > 1 &&
+                  pal_screen_index(dd->pal, 0) != ~0u;
+        for (int i = 0; i < n; i++) {
+            if (src->bpp == 1 && ds->bpp != 1)
+                map[i] = px_color(ds, i ? dd->bk : dd->text);
+            else if (own)
+                map[i] = pal_screen_index(dd->pal, px_rgb(src, (u32)i));
+            else
+                map[i] = px_color(ds, px_rgb(src, (u32)i));
+        }
+    }
+    COLORREF sbk = sdc ? sdc->bk : RGB(255, 255, 255);
+    struct brush_fill f;
+    int with_brush = uses_brush(code);
+    if (with_brush)
+        prepare_brush(dd, dd->brush, &f);
+    u32 m = bpp_mask(ds->bpp);
+    int stretch = dw != sw || dh != sh;
+    /* The Win98 stretch path feeds colour bits to the raster operation.
+     * A plain copy or an unscaled blit keeps the spare bit of RGB555. */
+    u32 raw_mask = stretch && code != 0xCC && src->bpp == 16 && src->gmask == 0x03E0 ? 0x7FFF : ~0u;
+    /* overlapping copies on one surface go in the right direction */
+    int back_y = src == ds && dy > sy, back_x = src == ds && dx > sx;
+    for (int i = 0; i < dd->eff.n; i++) {
+        RECT x, full;
+        rc_set(&full, dx, dy, dx + dw, dy + dh);
+        if (!rc_and(&x, &dd->eff.r[i], &full))
+            continue;
+        /* Unscaled rows share the same horizontal clipping. Skip the
+         * scaling accumulators entirely, including for bottom-up copies. */
+        int copy = code == 0xCC && raw && ds->bpp >= 8;
+        if (!stretch && !fx && (copy || ((raw || use_map) && fast_dst(ds->bpp) && fast_rop(code)))) {
+            int a = x.left, b = x.right, sa = sx + (a - dx);
+            if (sa < 0) { a -= sa; sa = 0; }
+            if (sa + (b - a) > src->w) b = a + (src->w - sa);
+            if (a >= b)
+                continue;
+            int bytes = ds->bpp / 8;
+            for (int yi = 0; yi < x.bottom - x.top; yi++) {
+                int y = back_y ? x.bottom - 1 - yi : x.top + yi;
+                int syy = sy + (fy ? dh - 1 - (y - dy) : y - dy);
+                if (syy < 0 || syy >= src->h)
+                    continue;
+                if (copy)
+                    memmove(row(ds, y) + a * bytes, row(src, syy) + sa * bytes, (unsigned)((b - a) * bytes));
+                else
+                    blit_row(ds, y, a, b - a, src, syy, sa, raw ? NULL : map, code, back_x);
+            }
+            continue;
+        }
+        struct blit_axis first_x = blit_start((back_x ? x.right - 1 : x.left) - dx, sw, dw, fx, back_x);
+        struct blit_axis v = blit_start((back_y ? x.bottom - 1 : x.top) - dy, sh, dh, fy, back_y);
+        for (int yi = 0; yi < x.bottom - x.top; yi++, blit_advance(&v, dh)) {
+            int y = back_y ? x.bottom - 1 - yi : x.top + yi;
+            int syy = sy + v.pos;
+            if (syy < 0 || syy >= src->h)
+                continue;
+            struct blit_axis u = first_x;
+            for (int xi = 0; xi < x.right - x.left; xi++, blit_advance(&u, dw)) {
+                int xx = back_x ? x.right - 1 - xi : x.left + xi;
+                int sxx = sx + u.pos;
+                if (sxx < 0 || sxx >= src->w)
+                    continue;
+                u32 sv = px_get(src, sxx, syy), s;
+                if (raw) s = sv & raw_mask;
+                else if (use_map) s = map[sv];
+                else if (ds->bpp == 1) s = px_rgb(src, sv) == sbk ? 1 : 0;
+                else if (src->bpp == 16 && ds->bpp >= 24) s = blt_rgb16(src, sv);
+                else s = px_color(ds, px_rgb(src, sv));
+                if (code != 0xCC) {
+                    u32 p = with_brush ? brush_px(dd, &f, xx, y) : 0;
+                    s = rop3_apply(code, p, s, px_get(ds, xx, y)) & m;
+                }
+                px_put(ds, xx, y, s);
+            }
+        }
+    }
+}
+
+/* When a DIB is also its own destination, a later span may read earlier
+ * writes. Order the clip rectangles without modifying the DC's region. */
+static void dib_clip_order(const struct rl *region, u8 *order, int lower_first)
+{
+    for (int i = 0; i < region->n; i++) {
+        const RECT *r = &region->r[i];
+        int j = i;
+        while (j) {
+            const RECT *prev = &region->r[order[j - 1]];
+            if (prev->top == r->top ? prev->left <= r->left :
+                lower_first ? prev->top > r->top : prev->top < r->top)
+                break;
+            order[j] = order[j - 1];
+            j--;
+        }
+        order[j] = (u8)i;
+    }
+}
+
+/* On one surface even SRCCOPY uses the raster operation sampler. All
+ * visible rectangles read the original source, including where they
+ * overlap earlier writes. Preserve only the part inside the bitmap. */
+static BOOL blit16(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src,
+                   int sx, int sy, int sw, int sh, DWORD rop, int flags)
+{
+    int same = src == d->s && !(flags & SHARED_DIB);
+    struct surf *saved = NULL;
+    RECT bounds = { 0, 0, src->w, src->h }, from = { sx, sy, sx + sw, sy + sh };
+    RECT to = { dx, dy, dx + dw, dy + dh }, visible, overlap;
+    rl_box(&d->eff, &visible);
+    if (!rc_and(&to, &to, &visible) || !rc_and(&from, &from, &bounds))
+        return TRUE;
+    int stretch = (flags & (MIRROR_X | MIRROR_Y | SHARED_DIB)) || dw != sw || dh != sh;
+    /* A single unscaled rectangle already has an overlap-safe walk. */
+    if (same && (stretch || d->eff.n > 1) && rc_and(&overlap, &from, &to)) {
+        int w = from.right - from.left, h = from.bottom - from.top;
+        saved = surf_new(w, h, 16, NULL, 0);
+        if (!saved)
+            return FALSE;
+        saved->rmask = src->rmask;
+        saved->gmask = src->gmask;
+        saved->bmask = src->bmask;
+        begin(d);
+        for (int y = 0; y < h; y++)
+            memcpy(row(saved, y), row(src, from.top + y) + 2 * from.left, 2 * w);
+        src = saved;
+        sx -= from.left;
+        sy -= from.top;
+    }
+    if (!stretch && src->gmask == d->s->gmask) {
+        blit(d, dx, dy, dw, dh, src, d, sx, sy, sw, sh, rop);
+        surf_free(saved);
+        return TRUE;
+    }
+    if (!saved)
+        begin(d);
+    if (src->is_screen && !d->s->is_screen) {
+        cursor_hide();
+        drv_sync();
+    }
+    u32 code = rop >> 16 & 0xFF;
+    struct brush_fill f;
+    int with_brush = uses_brush(code);
+    if (with_brush)
+        prepare_brush(d, d->brush, &f);
+    u8 order[RL_MAX];
+    int reorder = (flags & SHARED_DIB) && d->eff.n > 1;
+    if (reorder)
+        dib_clip_order(&d->eff, order, flags & LOWER_CLIPS_FIRST);
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT clip;
+        if (rc_and(&clip, &to, &d->eff.r[reorder ? order[i] : i]))
+            stretch16(d, &clip, dx, dy, dw, dh, src, sx, sy, sw, sh, code, with_brush ? &f : NULL, same, flags);
+    }
+    surf_free(saved);
+    return TRUE;
+}
+
+/* A size change of at most one pixel on each axis uses ordinary blits.
+ * Each reads the bitmap left by the preceding call, including the corner
+ * when both dimensions grow. All component blits are unscaled. */
+static BOOL blit_edges16(struct dc *d, int dx, int dy, int dw, int dh,
+                         int sx, int sy, int sw, int sh, DWORD rop, int flags)
+{
+    int w = imin(sw, dw), h = imin(sh, dh);
+    if (!blit16(d, dx, dy, w, h, d->s, sx, sy, w, h, rop, flags))
+        return FALSE;
+    if (dw > w && !blit16(d, dx + w, dy, 1, h, d->s, sx + w - 1, sy, 1, h, rop, flags))
+        return FALSE;
+    if (dh > h && !blit16(d, dx, dy + h, w, 1, d->s, sx, sy + h - 1, w, 1, rop, flags))
+        return FALSE;
+    if (dw > w && dh > h)
+        return blit16(d, dx + w, dy + h, 1, 1, d->s, sx + w - 1, sy + h - 1, 1, 1, rop, flags);
+    return TRUE;
+}
+
+/* A negative extent includes its starting pixel on the stretch path.
+ * For StretchBlt alone, equal signed sizes use the BitBlt bounds. */
+static int extent16(int *origin, int size, int stretch)
+{
+    if (size >= 0)
+        return size;
+    *origin += size + stretch;
+    return (int)(0u - (u32)size);
+}
+
+static int standard16(struct surf *s)
+{
+    return s->bpp == 16 && (s->gmask == 0x03E0 || s->gmask == 0x07E0);
+}
+
+/* A raw DIB supplies pixels without a source DC. On SE the
+ * 16-bit DIB path measures Y from the bottom in both storage orders. */
+BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
+                  int sx, int sy, int sw, int sh, DWORD rop)
+{
+    int dib = src && !sdc;
+    int stretch = dw != sw || dh != sh;
+    u32 code = rop >> 16 & 0xFF;
+    if (src && (dib || stretch || src->gmask != d->s->gmask || (src == d->s && d->eff.n > 1)) &&
+        uses_src(code) && ((standard16(src) && (standard16(d->s) || d->s->bpp >= 24)) ||
+                           (standard16(d->s) && src->bpp >= 24))) {
+        int mirror = ((dw < 0) != (sw < 0) ? MIRROR_X : 0) |
+                     ((dh < 0) != (sh < 0) ? MIRROR_Y : 0);
+        int positive = dw > 0 && dh > 0 && sw > 0 && sh > 0;
+        /* StretchDIBits rejects a fully clipped destination before
+         * negative extents move the right or bottom edge by one.
+         * StretchBlt tests only the adjusted rectangle. */
+        if (dib && (dw < 0 || dh < 0)) {
+            RECT bounds;
+            rl_box(&d->eff, &bounds);
+            if ((dw < 0 && dx <= bounds.left) || (dh < 0 && dy <= bounds.top))
+                return TRUE;
+        }
+        if (dib)
+            sy = src->h - sy - sh;
+        int include = dib || stretch;
+        dw = extent16(&dx, dw, include);
+        dh = extent16(&dy, dh, include);
+        sw = extent16(&sx, sw, include);
+        sh = extent16(&sy, sh, include);
+        if (dw <= 0 || dh <= 0 || sw <= 0 || sh <= 0)
+            return TRUE;
+        /* Positive raw copies take the packed path even at a one-pixel
+         * change. Equal sizes still copy whole rows. */
+        int packed = !mirror && src != d->s && src->gmask == d->s->gmask &&
+                     code == 0xCC && d->stretch != HALFTONE;
+        int simple = !mirror && iabs(dw - sw) <= 1 && iabs(dh - sh) <= 1 &&
+                     !(dib && positive && packed && stretch);
+        int flags = mirror | (simple ? COPY_EDGES : packed ? PACKED_COPY : 0);
+        /* A raw pointer can name the selected DIB itself. SE preserves
+         * the original for the raster sampler. Row and packed copies
+         * instead read earlier writes, including across clip spans. */
+        if (dib && src->gmask == d->s->gmask && src->bits == d->s->bits && src->pitch == d->s->pitch &&
+            src->w == d->s->w && src->h == d->s->h) {
+            src = d->s;
+            if (simple || packed) {
+                flags |= SHARED_DIB;
+                if (simple ? (positive && !stretch) || dy > sy : positive)
+                    flags |= LOWER_CLIPS_FIRST;
+            }
+        }
+        if (src == d->s && stretch && simple)
+            return blit_edges16(d, dx, dy, dw, dh, sx, sy, sw, sh, rop, flags);
+        return blit16(d, dx, dy, dw, dh, src, sx, sy, sw, sh, rop, flags);
+    }
+    if (dib && src->pitch < 0)
+        sy = src->h - sy - sh;
+    blit(d, dx, dy, dw, dh, src, sdc, sx, sy, sw, sh, rop);
+    return TRUE;
+}
+
+EXPORT BOOL WINAPI StretchBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, int sw, int sh, DWORD rop)
+{
+    struct dc *d = dc_get(hd);
+    if (!d)
+        return FALSE;
+    struct dc *s = dc_get(hs);
+    if (!s && uses_src(rop >> 16 & 0xFF))
+        return FALSE;
+    MF(d, mf_blt(d, x, y, w, h, s ? hs : NULL, sx, sy, sw, sh, rop, sw != w || sh != h));
+    int X = lx(d, x), Y = ly(d, y), SX = s ? lx(s, sx) : 0, SY = s ? ly(s, sy) : 0;
+    int dw = lx(d, x + w) - X, dh = ly(d, y + h) - Y;
+    int iw = s ? lx(s, sx + sw) - SX : sw, ih = s ? ly(s, sy + sh) - SY : sh;
+    return stretch_blit(d, X, Y, dw, dh, s ? s->s : NULL, s, SX, SY, iw, ih, rop);
+}
+
+/* win98rw, for USER32's DrawIconEx: an icon at its own size, the mask
+ * ANDed and the colour XORed in one pass, as the two blits would. Only
+ * where both bitmaps are already in the surface's format (what
+ * CreateIconFromResource makes for the screen) or the mask has 1 bit;
+ * FALSE: the caller blits. */
+EXPORT BOOL WINAPI W98RW_GdiDrawIcon(HDC h, int x, int y, HBITMAP color, HBITMAP mask)
+{
+    struct dc *d = dc_get(h);
+    struct gobj *co = obj_get(color, O_BITMAP), *mo = obj_get(mask, O_BITMAP);
+    if (!d || d->mf || !co || !mo)
+        return FALSE;
+    struct surf *ds = d->s, *c = co->u.bmp, *m = mo->u.bmp;
+    int w = c->w, ht = c->h;
+    if (!fast_dst(ds->bpp) || c->bpp != ds->bpp || m->w < w || m->h < ht || (m->bpp != 1 && m->bpp != ds->bpp))
+        return FALSE;
+    if (ds->bpp <= 8 ? !(c->pal_is_screen && ds->pal_is_screen && (m->bpp == 1 || m->pal_is_screen))
+                     : c->gmask != ds->gmask || (m->bpp != 1 && m->gmask != ds->gmask))
+        return FALSE;
+    int X = lx(d, x), Y = ly(d, y);
+    if (lx(d, x + w) - X != w || ly(d, y + ht) - Y != ht)
+        return FALSE;                   /* a mapping mode that scales or mirrors */
+    begin(d);
+    u32 all = bpp_mask(ds->bpp);
+    for (int i = 0; i < d->eff.n; i++) {
+        RECT r, full;
+        rc_set(&full, X, Y, X + w, Y + ht);
+        if (!rc_and(&r, &d->eff.r[i], &full))
+            continue;
+        int a = r.left - X, n = r.right - r.left;
+        for (int yy = r.top; yy < r.bottom; yy++) {
+            const u8 *cr = row(c, yy - Y), *mr = row(m, yy - Y);
+            u8 *q = row(ds, yy);
+            if (ds->bpp == 8 && m->bpp == 1) {
+                cr += a, q += r.left;
+                for (int k = 0, sx = a; k < n; k++, sx++)
+                    q[k] = (u8)(((mr[sx >> 3] << (sx & 7)) & 0x80 ? q[k] : 0) ^ cr[k]);
+            } else if (ds->bpp == 8) {
+                cr += a, mr += a, q += r.left;
+                for (int k = 0; k < n; k++)
+                    q[k] = (u8)((q[k] & mr[k]) ^ cr[k]);
+            } else
+                for (int k = 0; k < n; k++) {
+                    int sx = a + k, dx = r.left + k;
+                    u32 mv = m->bpp == 1 ? (mr[sx >> 3] >> (7 - (sx & 7)) & 1 ? all : 0)
+                           : ds->bpp == 16 ? ((const u16 *)mr)[sx] : ((const u32 *)mr)[sx];
+                    if (ds->bpp == 16)
+                        ((u16 *)q)[dx] = (u16)((((u16 *)q)[dx] & mv) ^ ((const u16 *)cr)[sx]);
+                    else
+                        ((u32 *)q)[dx] = ((((u32 *)q)[dx] & mv) ^ ((const u32 *)cr)[sx]) & 0xFFFFFF;
+                }
+        }
+    }
+    return TRUE;
+}
+
+/* Windows 98 answers a BitBlt that worked with the number of rows, not
+ * with TRUE (the 16-bit GDI's result comes back as it is): MechWarrior 2's
+ * shell checks that its test blit of a 640x480 DIB section answered 480 */
+EXPORT BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
+{
+    BOOL r = StretchBlt(hd, x, y, w, h, hs, sx, sy, w, h, rop);
+    return r && h ? (h < 0 ? -h : h) : r;
+}
+
+EXPORT BOOL WINAPI MaskBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, HBITMAP m, int mx, int my, DWORD rop)
+{
+    return BitBlt(hd, x, y, w, h, hs, sx, sy, rop & 0xFFFFFF);
+}

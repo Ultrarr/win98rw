@@ -469,7 +469,7 @@ The earlier InquireInfo call still returned zero.
 A Win16 program on Rage Pro PCI called VDD 83h with EBX = 1,
 ECX = 5 and EDX = CS, using ATI2VXAE.VXD from BASE. On Windows
 98 SE the mini-VDD cleared carry and returned EDI = 80004000h and
-EDX = 2FFFh. [VDDLDT](../TESTING.md#display-ldt-test) changed the
+EDX = 2FFFh. [VDDLDT](../testing/rage-pro.md#display-ldt-test) changed the
 limit of a descriptor it owned twice and saw both changes through
 that address. With ECX = 4 and EDX = 0 a separate probe saw
 ESI = C8010000h and EDI = 0153F000h. It only recorded the registers

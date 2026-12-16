@@ -2,7 +2,7 @@
 
 Stage DX-2 of [plan.md](plan.md). Sources: `w32/ddraw/`, the display side
 in `w32/gdi32/ddi.c`, the shared interface `w32/lib/w98disp.h`, the test
-`tests/dxtest.c`. Written from the DirectX SDK documentation (3 to 7), the
+`tests/dxtest.c` and [its checks](../../tests/dxtest/). Written from the DirectX SDK documentation (3 to 7), the
 DDK's `ddrawi.h` and DirectDraw driver documentation, and Wine's ddraw
 tests as a description of observed behaviour. No Microsoft code was
 looked at ([CLEANROOM.md](../CLEANROOM.md)).
@@ -536,7 +536,7 @@ screen; see [page flips](#page-flips) for the cost since then.
 ## Page flips
 
 What Windows 98 SE answers was measured with
-[FLIPPROBE](../TESTING.md#comparing-flip-with-windows-98) in QEMU
+[FLIPPROBE](../testing/display.md#comparing-flip-with-windows-98) in QEMU
 (`-vga cirrus`, the inbox Cirrus Logic driver with its HAL, and an
 emulation-only object for the case without a HAL):
 

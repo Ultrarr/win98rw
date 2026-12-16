@@ -62,15 +62,17 @@ $(B)/W98RW.COM: loader/w98rw.asm
 	$(NASM) -f bin -w+all -DMIN_CPU=$(CPULEVEL) -o $@ $<
 
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest arbtest pictest dpmitest vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos serdos done
-upper = $(shell echo $(1) | tr a-z A-Z)
-TESTCOMS := $(foreach t,$(TESTS),$(B)/$(call upper,$(t)).COM)
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos serdos done
+# Convert the whole list once. Pair each FOO.COM with its own foo.asm
+# before adding the common prerequisites, so $< stays the assembly file.
+TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
+TESTASM := $(addprefix tests/,$(addsuffix .asm,$(TESTS)))
 define testrule
-$(B)/$(call upper,$(1)).COM: tests/$(1).asm tests/common.inc tests/blaster.inc
+$(1) tests/common.inc tests/blaster.inc
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -I tests/ -o $$@ $$<
 endef
-$(foreach t,$(TESTS),$(eval $(call testrule,$(t))))
+$(foreach pair,$(join $(addsuffix :,$(TESTCOMS)),$(TESTASM)),$(eval $(call testrule,$(pair))))
 
 # VxDs: NASM ELF object -> linked at 0 with relocations -> LE (tools/mkvxd.py)
 $(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
@@ -102,6 +104,7 @@ $(B)/START.COM: tools/start/start.asm
 $(B)/kernel/configmg.o $(B)/kernel/sndarb.o: common/isasound.h
 
 $(B)/kernel/vdd.o: common/vidmode.h
+$(B)/kernel/dpmi.o: $(wildcard kernel/dpmi/*.inc)
 $(B)/kernel/%.o: kernel/%.c kernel/*.h
 	@mkdir -p $(B)/kernel
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -426,7 +429,7 @@ $(eval $(call device_module,SOUND/RWSPK,audio,../winmm/spk.c,0xBE080000,-DWAVE_D
 $(eval $(call device_module,SOUND/RWOPL,audio,../winmm/fm.c,0xBE090000,-DMIDI_DRIVER=1 -D_WINMM_))
 $(eval $(call device_module,SOUND/RWMPU,audio,mpu.c,0xBE0A0000,-DMIDI_DRIVER=2 -D_WINMM_))
 
-images: $(DEVICE_DLLS)
+image-files: $(DEVICE_DLLS)
 $(B)/GDI32.DLL: w32/drivers/video.h w32/lib/drvmod.h common/vidmode.h
 $(B)/WINMM.DLL: w32/drivers/audio.h w32/lib/drvmod.h common/isasound.h
 
@@ -435,6 +438,7 @@ MODULES ?= standard
 
 VIDEO_CHIPS := $(addprefix w32/gdi32/,cirrus.c ct.c mach64.c neomagic.c radeon.c)
 GDISRC := $(filter-out $(VIDEO_CHIPS),$(wildcard w32/gdi32/*.c)) w32/lib/mini.c w32/lib/vendor.c
+$(B)/GDI32.DLL: $(wildcard w32/gdi32/draw/*.inc)
 $(B)/GDI32.DLL: $(GDISRC) w32/gdi32/gdi.h w32/gdi32/bank.h w32/lib/w98disp.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Wl,--image-base,0xBF800000 -Wl,-e,_DllMain@12 -o $@ $(GDISRC) -lkernel32 -lgcc
@@ -464,6 +468,7 @@ USERSRC := $(wildcard w32/user32/*.c) w32/lib/mini.c w32/lib/vendor.c
 $(B)/user32.res.o: w32/user32/user32.rc $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
+$(B)/USER32.DLL: $(wildcard w32/user32/wnd/*.inc) w32/user32/ddepriv.h
 $(B)/USER32.DLL: $(USERSRC) $(B)/user32.res.o w32/user32/user.h w32/lib/mini.h w32/lib/dyntab.h w32/lib/vendor.h
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF900000 -Wl,-e,_DllMain@12 -o $@ $(USERSRC) $(B)/user32.res.o -lgdi32 -lkernel32 -lgcc
@@ -774,7 +779,8 @@ DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c w32/lib/vendor.c
 $(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h w32/lib/w98d3d.h $(B)/obj/ver-DDRAW.o
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) $(B)/obj/ver-DDRAW.o -luser32 -lgdi32 -lkernel32 -luuid -lgcc
-$(B)/DXTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h
+DXCHECKS := $(filter-out tests/dxtest/hal%.inc,$(wildcard tests/dxtest/*.inc))
+$(B)/DXTEST.EXE: tests/dxtest.c $(DXCHECKS) w32/lib/w98d3d.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
@@ -786,7 +792,7 @@ $(B)/OVLTEST.EXE: tests/ovltest.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 # HALTEST.EXE: DXTEST's checks of a display driver's own HAL (test.img only)
-$(B)/HALTEST.EXE: tests/dxtest.c w32/lib/w98d3d.h w32/lib/w98disp.h
+$(B)/HALTEST.EXE: tests/dxtest.c $(wildcard tests/dxtest/*.inc) w32/lib/w98d3d.h w32/lib/w98disp.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-function \
 		-DDXTEST_HAL -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
@@ -1175,6 +1181,7 @@ $(B)/REGTEST.EXE: tests/regtest.c
 		-Wl,--disable-dynamicbase -o $@ $< -ladvapi32
 
 HOSTCC ?= gcc
+HOSTSAN ?= -fsanitize=address,undefined
 HOSTCFLAGS := -O1 -g -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
 $(B)/host/drvinst: $(DRVSRC) $(DRVHDR)
 	@mkdir -p $(B)/host
@@ -1182,7 +1189,7 @@ $(B)/host/drvinst: $(DRVSRC) $(DRVHDR)
 
 $(B)/host/cfgtest: tests/host/cfgtest.c tools/control/settings.c tools/control/settings.h tools/control/cplres.h $(filter-out tools/drvinst/main.c,$(DRVSRC)) $(DRVHDR)
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter-out tools/drvinst/main.c,$(filter %.c,$^))
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter-out tools/drvinst/main.c,$(filter %.c,$^))
 
 # mkreg: Windows 98 registry files from .REG text (the test images' SYSTEM.DAT)
 $(B)/host/mkreg: tools/mkreg/mkreg.c common/reg.c common/creg.c common/reg.h common/creg.h
@@ -1191,23 +1198,23 @@ $(B)/host/mkreg: tools/mkreg/mkreg.c common/reg.c common/creg.c common/reg.h com
 
 $(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.h common/creg.h
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
 
 $(B)/host/vflattest: tests/host/vflattest.c kernel/vflat.h
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $<
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
 
 $(B)/host/banktest: tests/host/banktest.c w32/gdi32/bank.h
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $<
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
 
 $(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h common/isasound.c common/isasound.h
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
 
 $(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.h
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
 
 $(B)/SYSTEM.DAT: tests/registry/base.reg $(B)/host/mkreg
 	$(B)/host/mkreg -s $@ -u $(B)/USER.DAT $<
@@ -1215,30 +1222,46 @@ $(B)/SYSTEM.DAT: tests/registry/base.reg $(B)/host/mkreg
 # the DirectSound mixer's integer and MMX kernels against the plain mixer
 $(B)/host/mixtest: tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c w32/dsound/mixk.h
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
 
 # the chip files no emulator in CI has, against models of their blitters
 $(B)/host/chiptest: tests/host/chiptest.c tests/host/chip/gdi.h w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c w32/gdi32/radeon.c w32/gdi32/cirrus.c
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -fsanitize=address,undefined -include tests/host/chip/gdi.h -o $@ tests/host/chiptest.c w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c w32/gdi32/radeon.c w32/gdi32/cirrus.c
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -include tests/host/chip/gdi.h -o $@ tests/host/chiptest.c w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c w32/gdi32/radeon.c w32/gdi32/cirrus.c
 
 # MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
 $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c w32/mpgfile/demux.c w32/mpgfile/mpg.h tests/host/mpghost.h
 	@mkdir -p $(B)/host
-	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST -fsanitize=address,undefined -o $@ $(filter %.c,$^)
+	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST $(HOSTSAN) -o $@ $(filter %.c,$^)
 
-hosttest: $(B)/host/vflattest $(B)/host/banktest $(B)/host/settingtest $(B)/host/cfgtest $(B)/host/cregtest $(B)/host/mixtest $(B)/host/joytest $(B)/host/mpgtest $(B)/host/chiptest $(B)/TESTVXD.VXD $(B)/host/drvinst
+HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg
+.PHONY: $(HOST_CHECKS)
+hosttest: $(HOST_CHECKS)
+
+check-kernel: $(B)/host/vflattest $(B)/host/settingtest
 	$(B)/host/vflattest
-	$(B)/host/banktest
 	$(B)/host/settingtest
+
+check-gdi32: $(B)/host/banktest $(B)/host/chiptest
+	$(B)/host/banktest
+	$(B)/host/chiptest
+
+check-drivers: $(B)/host/cfgtest $(B)/TESTVXD.VXD $(B)/host/drvinst
 	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
 	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest
 	bash tests/drivers/rttest.sh $(B)/host/drvinst $(B)/host/rttest
-	$(B)/host/cregtest
-	$(B)/host/mixtest
-	$(B)/host/joytest
-	$(B)/host/mpgtest tests/video
-	$(B)/host/chiptest
+
+check-registry: $(B)/host/cregtest
+	$<
+
+check-sound: $(B)/host/mixtest
+	$<
+
+check-input: $(B)/host/joytest
+	$<
+
+check-mpeg: $(B)/host/mpgtest
+	$< tests/video
 
 # Desktop shell: an ordinary Win32 GUI program, no C runtime (shell/);
 # its strings in English and Russian are resources (shell/shell.rc)
@@ -1258,10 +1281,15 @@ $(B)/guitest.res.o: tests/guitest.rc tools/mkres.py
 	python3 tools/mkres.py $(B)/guitest.ico $(B)/guitest.bmp
 	$(WINDRES) -I $(B) -o $@ $<
 
-$(B)/GUITEST.EXE: tests/guitest.c $(B)/guitest.res.o
-	@mkdir -p $(B)
-	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
-		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+# Keep the test at i486 on every CPU. Recompile just the changed group.
+GUISRC := tests/guitest.c $(wildcard tests/guitest/*.c)
+GUIOBJ := $(patsubst tests/%.c,$(B)/obj/%.o,$(GUISRC))
+$(GUIOBJ): $(B)/obj/%.o: tests/%.c tests/guitest/guitest.h
+	@mkdir -p $(@D)
+	$(MINGW) -Os -march=i486 -mtune=pentium -ffreestanding -fno-asynchronous-unwind-tables -Wall -c -o $@ $<
+
+$(B)/GUITEST.EXE: $(GUIOBJ) $(B)/guitest.res.o
+	$(MINGW) -s -nostdlib -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
 
 # MS-DOS Prompt: a DOS VM in a window (KERNEL32's W98RW_DosVm* functions);
@@ -1381,12 +1409,15 @@ $(B)/MBR.BIN: loader/mbr.asm
 	$(NASM) -f bin -w+all -o $@ $<
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
-images: $(B)/W16THAL.DLL $(B)/W16AGP.DRV $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16MODE.DRV $(B)/W16HIGH.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
-images: $(B)/NLPROBE.EXE $(B)/DISPCHK.EXE $(B)/FLIPPROBE.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
+image-files: $(B)/W16THAL.DLL $(B)/W16AGP.DRV $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16MODE.DRV $(B)/W16HIGH.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
+image-files: $(B)/NLPROBE.EXE $(B)/DISPCHK.EXE $(B)/FLIPPROBE.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
 # the chip drivers' tests (DX-5)
-images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/GARTTEST.EXE $(B)/TESTMP.PCI $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
+images: $(WDM) $(B)/TESTWDM.SYS $(B)/TESTMP.PCI $(WDMAUDIO) $(B)/AC97WDM.SYS
+image-files: $(B)/WDMTEST.EXE $(B)/GARTTEST.EXE $(B)/NTKTEST.VXD $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
-images: $(B)/USBTEST.EXE $(B)/SERTEST.EXE $(B)/W98AGENT.EXE $(B)/W98SYNC.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSDMO.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/GRPCONV.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32TSHR.DLL $(B)/W32TMIX.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/START.COM $(B)/WINXW.EXE $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL $(B)/LZ32.DLL $(B)/CTL3D32.DLL
+image-files: $(B)/USBTEST.EXE $(B)/SERTEST.EXE $(B)/W98AGENT.EXE $(B)/W98SYNC.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSDMO.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/GRPCONV.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32TSHR.DLL $(B)/W32TMIX.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/START.COM $(B)/WINXW.EXE $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL $(B)/LZ32.DLL $(B)/CTL3D32.DLL
+
+images: image-files
 	B=$(B) bash scripts/mkimages.sh
 	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) MODULES="$(MODULES)" bash scripts/mksystem.sh
 
@@ -1397,7 +1428,7 @@ images: $(B)/USBTEST.EXE $(B)/SERTEST.EXE $(B)/W98AGENT.EXE $(B)/W98SYNC.EXE $(B
 # or BASE,EXTRA) adds the hardware makers' Windows 98 drivers in
 # C:\DRIVERS, with the index DRVINST /F and the control panel match them
 # by (docs/DRIVERPACK.md; off by default, never in CI)
-images: $(B)/MBR.BIN $(FD)/FAT16.BIN
+image-files: $(B)/MBR.BIN $(FD)/FAT16.BIN
 system: images
 
 test: all hosttest
@@ -1441,4 +1472,6 @@ clean:
 distclean:
 	rm -rf build
 
-.PHONY: all images system cpus test hosttest winetest dxlog bench clean distclean
+include scripts/modules.mk
+
+.PHONY: all images image-files system cpus test hosttest winetest dxlog bench clean distclean

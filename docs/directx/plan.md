@@ -100,7 +100,7 @@ Test the original package on Windows 98 first, then check the same
 INF, files and device on win98rw. Fix gaps in the loader, registry,
 VDD services and HAL interfaces. Keep driver files private. Use a local
 Windows 98 installation or the vendor's package
-([../TESTING.md](../TESTING.md#native-windows-98-display-drivers-on-the-laptops)).
+([Display driver tests](../testing/display.md)).
 
 | Step | State |
 |---|---|
@@ -122,14 +122,14 @@ then the result of `EnableDevice` and both visible rectangles. Check
 `DDHALINFO` separately. In a game verify the primary address, mode and
 pitch after every mode change. A successful desktop can hide a VBE fallback.
 See [driver selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles)
-and [how to test](../TESTING.md#the-desktop-on-the-windows-98-driver).
+and [how to test](../testing/display.md#the-desktop-on-the-windows-98-driver).
 
 | Adapter | Furthest verified step | Next check |
 |---|---|---|
 | GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
-| Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../TESTING.md#s3-trio64v2dx-on-86box) on the 486 PCI control. Win16 readback passed at 16 bpp. HALTEST verified the primary and HAL after 8 → 16 → 8 and 16 → 8 → 16 bpp. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) returns to S3 for the race from an 8-bit desktop. | Check CPUs with MTRRs separately. Other depths still need VBE. |
-| ATI Rage Pro, XL and LT Pro | [ATIR3 on AGP and PCI](../TESTING.md#ati-rage-pro-on-86box) passes GDI copies, 8/16 bpp GDI changes and 16 bpp DirectDraw HAL copies with W16PTR=16 and DDRAW_WC=0. HALTEST /M passes in both directions on both buses. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci) returns to the PCI driver's 8-bit primary. With [explicit PnP](../cleanroom/vdd.md#display-devnode-notification) BASE supplies valid selectors on all four cards. Both packages pass the [Windows 98 SE control](../TESTING.md#windows-98-se-control-on-rage-pro-pci) on PCI. | [W16TEST /D](../cleanroom/win16-display.md#rage-pro-directdraw-object-creation) passes with the active GDI screen. Direct /L still faults. [Full BASE with eBMMode off](../TESTING.md#ati-base-with-ebmmode-off) passes DISPCHK /D on Rage Pro PCI and AGP and reaches the first level of Jazz 2 on PCI. The [driver context fix](../cleanroom/win16-display.md#directdraw-driver-context) restores /V and both /M round trips on both buses with that setting. Investigate [initialization with the defaults](../cleanroom/win16-display.md#base-driver-settings). |
-| ATI Radeon 7000 | [EXTRA on QEMU RV100](../TESTING.md#radeon-7000-on-qemu) installed 24 files. ATI2I9AG.DLL loaded all 72 segments. InquireInfo passed at 640x480x8 and 640x480x16. | EnableDevice returns zero at both depths. With `W98RW_VDD_PNP` the mini-VDD gets past [vector 2Eh](../cleanroom/vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0) and registers, but the PnP notification sets carry. |
+| Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../testing/s3.md) on the 486 PCI control. Win16 readback passed at 16 bpp. HALTEST verified the primary and HAL after 8 → 16 → 8 and 16 → 8 → 16 bpp. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) returns to S3 for the race from an 8-bit desktop. | Check CPUs with MTRRs separately. Other depths still need VBE. |
+| ATI Rage Pro, XL and LT Pro | [ATIR3 on AGP and PCI](../testing/rage-pro.md) passes GDI copies, 8/16 bpp GDI changes and 16 bpp DirectDraw HAL copies with W16PTR=16 and DDRAW_WC=0. HALTEST /M passes in both directions on both buses. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci) returns to the PCI driver's 8-bit primary. With [explicit PnP](../cleanroom/vdd.md#display-devnode-notification) BASE supplies valid selectors on all four cards. Both packages pass the [Windows 98 SE control](../testing/rage-pro.md#windows-98-se-control-on-rage-pro-pci) on PCI. | [W16TEST /D](../cleanroom/win16-display.md#rage-pro-directdraw-object-creation) passes with the active GDI screen. Direct /L still faults. [Full BASE with eBMMode off](../testing/rage-pro.md#ati-base-with-ebmmode-off) passes DISPCHK /D on Rage Pro PCI and AGP and reaches the first level of Jazz 2 on PCI. The [driver context fix](../cleanroom/win16-display.md#directdraw-driver-context) restores /V and both /M round trips on both buses with that setting. Investigate [initialization with the defaults](../cleanroom/win16-display.md#base-driver-settings). |
+| ATI Radeon 7000 | [EXTRA on QEMU RV100](../testing/radeon.md) installed 24 files. ATI2I9AG.DLL loaded all 72 segments. InquireInfo passed at 640x480x8 and 640x480x16. | EnableDevice returns zero at both depths. With `W98RW_VDD_PNP` the mini-VDD gets past [vector 2Eh](../cleanroom/vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0) and registers, but the PnP notification sets carry. |
 
 The S3 mini-VDD skips DDRAW service 1 when the processor has no
 variable write-combining MTRRs and service 0 reports that fact.

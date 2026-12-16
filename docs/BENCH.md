@@ -187,7 +187,7 @@ the CI runs of `main`:
 | Start of a program that opens a window | 8.5 ms | 2.6 ms | 10.4 ms | 12.1 ms | 10.3 ms | 2.7 ms | 3.5 ms | 2.9 ms |
 | Start of FM.EXE until it is ready for input | 14.9 ms | 11.9 ms | 20.4 ms | 22.2 ms | 20.5 ms | 13.1 ms | 13.1 ms | 12.8 ms |
 
-The kernel's log file (`C:\W98RW.LOG`, [TESTING.md](TESTING.md#the-kernel-log))
+The kernel's log file (`C:\W98RW.LOG`, [Kernel log](testing/boot.md#the-kernel-log))
 costs 8 KB of the memory used at the desktop and a 256 KiB write while
 the kernel starts, which is within the boot row's spread (486: 3.0 s
 without the file, 3.1 s with it, in the same local runs).
@@ -575,7 +575,7 @@ race. Lock again matched VFlatD. The same windows gave 900 / 59.972 s
 On the [486 PCI control](../86box/nfs2/libretto-20ct-s3.cfg) with
 86Box 6.0 build 9001, Am486DX4/75, 20 MiB RAM and 2 MiB video memory,
 we compared two boots of win98rw with the same i486 build and installed
-[Windows 98 SE S3 package](TESTING.md#s3-trio64v2dx-on-86box). Both
+[Windows 98 SE S3 package](testing/s3.md). Both
 loaded S3.VXD. Only the second set `W98RW_DISPLAY=C:\DRV\S3MM.DRV`.
 Use the GD5429 software rendering, sound and sampling settings above,
 with `W98RW_VIDEO=640x480x16` set before kernel start on both boots.
@@ -614,7 +614,7 @@ the rates differed by less than 0.3%. Returning to the driver's
 primary showed no measurable advantage over direct writes to linear
 VBE. The counts are primary Unlocks, not distinct frames.
 
-In a separate [HALTEST](TESTING.md#s3-trio64v2dx-on-86box) on this
+In a separate [HALTEST](testing/s3.md) on this
 control the Windows 98 SE driver handled offscreen operations through
 its HAL. DDRAW allocated two 256×256 surfaces from complete rows of the
 driver's first rectangular heap. HALTEST checked both corners after a
@@ -640,7 +640,7 @@ On the [Soltek SL-56A5](../86box/ati/rage-pro-pci.cfg) in 86Box build
 The hashes of NFS2SEN.EXE, the profiler, the menu controller, ATIR3.DRV
 and ATIR3.VXD matched on all four disks. The win98rw test disks used
 the #302 kernel and W16HOST, with GDI32 and DDRAW from #294. Use the
-[ATIR3 settings](TESTING.md#ati-rage-pro-on-86box), `W98RW_PCSPK=0`
+[ATIR3 settings](testing/rage-pro.md), `W98RW_PCSPK=0`
 and `W98RW_DDHAL=0` on win98rw. All three boots loaded ATIR3.VXD.
 Only the driver boots set `W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATIR3.DRV`.
 Set W98RW_VIDEO to the indicated desktop depth at 640×480 before
@@ -668,7 +668,7 @@ flags 10h on the desktop to 0Bh in the menu to 1Ah in the race.
 The race Lock address then matched the original driver primary.
 Returning to it changed the rates by less than 0.03% against VBE.
 This comparison exercises software DirectDraw. The [driver BitBlt
-checks](TESTING.md#ati-rage-pro-on-86box) passed after a subsequent
+checks](testing/rage-pro.md) passed after a subsequent
 fix to the PG_VM mappings.
 
 With the #305 kernel and the same ATIR3 8-bit PCI setup we repeated
@@ -690,7 +690,7 @@ The #308 repeat used the same setup and driver. At +12 s we counted
 14,561 / 59.679 = 243.989. Lock and Unlock together accounted for
 0.0531% and 0.0530% of guest time. The gap to the original Windows 98
 SE control was 1.01% and 1.06%. This software run kept DDHAL disabled.
-The [offscreen video memory check](TESTING.md#offscreen-directdraw-control)
+The [offscreen video memory check](testing/rage-pro.md#offscreen-directdraw-control)
 exercises the HAL startup path separately.
 
 After [fixing the selector bases](cleanroom/win16-display.md#rebased-display-data)
@@ -924,7 +924,7 @@ and the controller's wake time had passed. Diagnostic builds identified
 both clock reads in `SleepEx(0, TRUE)`. With no APC queued, this call
 used to check the elapsed time and return without yielding.
 
-After [checking the APC queue](TESTING.md#win32), the zero-time call
+After [checking the APC queue](testing/win32.md), the zero-time call
 now yields like Sleep(0). With the #322 kernel and the same controller,
 the wake and menu times were 5.004 and 5.030 s. The original controller
 detected the menu after 5.021, 5.024 and 5.021 s on three fresh boots.

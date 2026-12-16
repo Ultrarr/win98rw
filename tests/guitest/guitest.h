@@ -1,0 +1,48 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * GUITEST's checks all run in the order set by start() in tests/guitest.c. */
+#ifndef GUITEST_H
+#define GUITEST_H
+
+#include <windows.h>
+
+/* guitest.c */
+int len(const char *s);
+int same(const char *a, const char *b);
+void e9(const char *s);
+void fail(int n, const char *what);
+void note(const char *what);
+void check_pixel(int n, HDC dc, int x, int y, COLORREF want, const char *what);
+void pump(void);
+
+/* process.c */
+void child_main(HINSTANCE inst);
+void test_processes(HINSTANCE inst);
+void test_fault(void);
+void test_limits(HINSTANCE inst);
+void test_threads(HINSTANCE inst, HWND mine);
+void hung_main(HINSTANCE inst);
+void stuck_main(void);
+void test_hung(HWND w);
+
+/* dde.c */
+void dde_child_main(HINSTANCE inst);
+void test_dde(void);
+
+/* pointers.c */
+void test_cursors(void);
+void test_dragdrop(HWND w);
+
+/* drawing.c */
+void test_halftone(void);
+void test_stretch_blt(void);
+void test_gdi_curves(void);
+void test_gdi_metafiles(void);
+
+/* pixels.c */
+DWORD palette_hash(const PALETTEENTRY *p, UINT n);
+void test_system_palette(HDC dc, int indexed);
+void test_rounded_shapes(HDC screen);
+void test_stretch16(HDC screen);
+void test_pixel_colours(HDC screen);
+
+#endif

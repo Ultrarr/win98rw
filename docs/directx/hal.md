@@ -98,7 +98,7 @@ Limits: 8192 bytes per row, 2048 rows, pitches below 8192, 4 MiB of
 address. `W98RW_ACCEL=compat` makes a 5446 use the older chips' subset,
 so CI tests that path too. Whether the 7548 has everything the 5430
 subset assumes is still to be checked on the Libretto 20CT
-([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
+([Chip driver tests](../testing/drivers.md#chip-drivers-on-the-laptops)).
 
 ## A DOS program on the screen
 
@@ -173,7 +173,7 @@ the same register descriptions, pixel by pixel in the order the chip
 walks a rectangle, and compares with the CPU: that checks the driver's
 arithmetic (offsets, pitches, coordinates, the direction of overlapping
 copies, the key). Whether the chip agrees, the start-up check finds on
-the laptop ([TESTING.md](../TESTING.md#chip-drivers-on-the-laptops)).
+the laptop ([Chip driver tests](../testing/drivers.md#chip-drivers-on-the-laptops)).
 
 ## C&T HiQV (65550, 69000)
 

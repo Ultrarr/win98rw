@@ -1,0 +1,37 @@
+# Clean-room specifications
+
+[Rules](../CLEANROOM.md) · [Documentation](../README.md)
+
+Write specifications in words, using any source. Use only the resulting
+specifications when implementing the described behaviour. Change a
+specification together with its code.
+
+| Specification | What is written from it |
+|---|---|
+| [cleanroom/vxd-services.md](vxd-services.md) | VXDLDR, V86MMGR, semaphores, port trapping, IRQ ownership, EBDA; what display and sound VxDs link to: page services, events and time-outs, the SHELL, VWIN32, VTD, VKD, VMD, NTKERN and DirectDraw devices (`kernel/vxdldr.c`, `v86mmgr.c`, `vmmpage.c`, `vmmev.c`, `vxdsys.c`, parts of `vmm.c`, `vpicd.c`, `vm.c`) |
+| [cleanroom/vdd.md](vdd.md) | VDD, mini-VDD, VFLATD (`kernel/vdd.c`) |
+| [cleanroom/configmg.md](configmg.md) | CONFIGMG: the PCI display devnode, the 16-bit protected mode API, disabled devices, the device status and resources CFGMGR32 gives programs (`kernel/configmg.c`, `w32/cfgmgr32/`) |
+| [cleanroom/disk.md](disk.md) | the kernel's own disks: ATA, the cache, FAT, DOS's redirector interface, volume locks, the Win32 file calls (`kernel/ata.c`, `bcache.c`, `fat.c`, `kfs.c`) |
+| [cleanroom/ifsmgr.md](ifsmgr.md) | IFSMgr and VCACHE for file system drivers: registration and mounting, requests and parsed paths, Win32, DOS and ring-0 callers, hooks, events, the cache blocks (`kernel/ifsmgr.c`, `vcache.c`, `ifs.h`) |
+| [cleanroom/ems.md](ems.md) | LIM EMS 4.0 (INT 67h) as the kernel gives it, the `EMMXXXX0` device, upper memory blocks in DOS's memory chain (`kernel/ems.c`) |
+| [cleanroom/winexec.md](winexec.md) | Windows programs started from a DOS window: INT 21h AX=4B00h of a PE or NE file, `START [/W]`, the request the DOS window answers (`kernel/winexec.c`, `apps/dosprmpt/`, `tools/start/`) |
+| [cleanroom/apm.md](apm.md) | Power management through the APM BIOS: connecting its 32-bit interface, its events, standby and suspend, `GetSystemPowerStatus`, `SetSystemPowerState`, `WM_POWERBROADCAST`, vendor API 460h–463h (`loader/w98rw.asm`, `kernel/apm.c`, `w32/user32/power.c`, `shell/shell.c`) |
+| [cleanroom/gart.md](gart.md) | AGP: the VMM's GART services, Windows 98's chipset GART miniports (`GARTMiniports`, `PCIMP.PCI`) and what they import from `PCI.DLL`, vendor API 464h–467h (`kernel/gart.c`, `ntkern/ntoskrnl/pci.c`, `ntkern/pci/`) |
+| [cleanroom/dosclip.md](dosclip.md) | The clipboard of DOS programs: INT 2Fh AX=1700h-1709h, shared with Windows programs through the DOS window (`kernel/vmclip.c`, `apps/dosprmpt/`) |
+| [cleanroom/dde.md](dde.md) | DDE: the `WM_DDE_*` messages and their packed parameters between processes, DDEML over them, Program Manager's DDE commands and requests that make Start menu groups, the messages and DDEML for 16-bit programs (`w32/user32/dde.c`, `ddeml.c`, `w32/shell32/progman.c`, `w16/dde16.c`) |
+| [cleanroom/debug-api.md](debug-api.md) | The Win32 debugging API: who debugs what, the debug events and their order, exceptions with a debugger (first and last chance, the context), `INT 3` and the single step, memory of another process (vendor API 324h), the just-in-time debugger of WIN.INI `[AeDebug]` (`w32/kernel32/debug.c`, `kernel/dpmi.c`) |
+| [cleanroom/lfn.md](lfn.md) | long file names for DOS programs: INT 21h AX=71xxh on the kernel's drives, paths, searches, aliases (`kernel/lfn.c`) |
+| [cleanroom/dsfx.md](dsfx.md) | DirectSound 8 effects: `SetFX`, `GetObjectInPath`, `AcquireResources`, the processed copy in the mixer, the nine standard DMOs (chorus to Waves reverb) with their COM interfaces, parameters, envelopes and integer sound processing (`w32/dsound/fx.c`, `w32/dsdmo/`) |
+| [cleanroom/isofs.md](isofs.md) | CD-ROM drives: ATAPI, the CD-ROM DCB, ISO 9660 and Joliet, MSCDEX for DOS, why Windows 98's CDFS.VXD stays unused (`kernel/ata.c`, `ios.c`, `isofs.c`, `kfs.c`) |
+| [cleanroom/ios.md](ios.md) | the I/O supervisor for Windows 98's layered disk drivers: registration, DCBs and calldowns, requests, the kernel's disks as IOS devices, ESDI_506.PDR for the CD-ROM channel (`kernel/ios.c`, `ios.h`, `iosent.asm`) |
+| [cleanroom/dioc.md](dioc.md) | `DeviceIoControl` from Win32 programs to VxDs: `\\.\NAME` and `\\.\FILE.VXD`, `W32_DEVICEIOCONTROL`, `DIOCParams` (`kernel/dioc.c`, `w32/kernel32/api.c`) |
+| [cleanroom/win16-display.md](win16-display.md) | the Win16 host for display drivers: NE, 32↔16 transitions, KERNEL, DIBENG (`w16/`) |
+| [cleanroom/win16-thunks.md](win16-thunks.md) | flat thunks from Win32 programs to their 16-bit DLLs: `QT_Thunk`, `LoadLibrary16`, thunk compiler pairs (`ThunkConnect32`, `FT_Thunk`, `SMapLS`), the Win16 USER/GDI subset with `Death`/`Resurrection`, INT 21h of 16-bit code; what W16HOST's built-in modules give (stubs, the Win16 lock, dialogs, small modules); Win16 tasks; device property pages and the Device Manager (`w32/kernel32/thunk16.c`, `w16/`, `w32/w16run/`, `tools/control/`) |
+| [cleanroom/typelib.md](typelib.md) | type libraries in `OLEAUT32.DLL`: the MSFT format, `LoadTypeLib`, `RegisterTypeLib` and the registry keys (`w32/oleaut32/typelib.c`) |
+| [cleanroom/szdd.md](szdd.md) | files compressed by `COMPRESS.EXE` (`.DR_`, `.VX_`) on driver disks: the SZDD header and its LZSS (`tools/drvinst/szdd.c`) |
+| [cleanroom/setupx.md](setupx.md) | the Windows 95 setup engine's 16-bit SETUPX for INF installers: INF files, logical disks, `GenInstall`, the copy queue, the device installer's `Di*` functions, `InstallHinfSection`, `SUReg*` (`w16/setupx16.c`) |
+| [cleanroom/mmsystem-drivers.md](mmsystem-drivers.md) | native Windows 98 sound drivers: the 16-bit installable driver's entry points and messages, what it calls, what its VxD needs from the kernel, MIDI output and the mixer (`w32/winmm/drv16.c`, `w16/user16.c`) |
+| [cleanroom/ddhal.md](ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |
+| [cleanroom/ati-base.md](ati-base.md) | ATI's Windows 98 display driver packages on the Rage Pro, run unchanged: how the driver behaves, the controls on Windows 98 SE and where win98rw differs (`w32/ddraw/native.c`, `hel.c`, `blt.c`, `kernel/dpmivideo.c`) |
+| [cleanroom/pens.md](pens.md) | GDI pens as Windows 98 draws them: one-pixel lines and dash styles, wide pens and their nib, wide rectangles, ellipses and rounded rectangles, the polygon fill rule, wide pens in paths, `CreatePen`/`ExtCreatePen`/`GetObject` (`w32/gdi32/pen.c`, `draw.c`, `curve.c`, `obj.c`) |
+| [cleanroom/imagelist-stream.md](imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |

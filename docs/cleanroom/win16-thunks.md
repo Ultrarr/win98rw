@@ -97,7 +97,7 @@ flat DS and SS but a different ES. A string copy in the initial call
 to W16HOST then faulted. Our choice is to save ES, use the caller's
 flat DS for ES while running the C helper and restore the original ES
 on return. The saved selector is outside the 16-bit argument area.
-The [W16TEST control](../TESTING.md#win16-generic-thunk-results)
+The [W16TEST control](../testing/display.md#win16-generic-thunk-results)
 also checks this on a later call, after W16HOST initialization.
 
 `UTRegister`/`UTUnRegister` (universal thunks) are Win32s only:
@@ -594,7 +594,7 @@ win98rw returned BFF70000h for the load, BFF7217Eh for GetTickCount,
 zero for the missing export and one for FreeLibrary32W in EAX.
 DX:AX agreed with EAX on the load and both lookups. The pointer
 control kept A55Ah in the upper half of EAX. The regular
-[W16TEST checks](../TESTING.md#win16-generic-thunk-results) use
+[W16TEST checks](../testing/display.md#win16-generic-thunk-results) use
 QT_Thunk as the successful lookup and compare the result with the
 Win32 address in the current process.
 

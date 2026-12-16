@@ -258,7 +258,7 @@ missing axes, no port) and checks the joystick types and the scaling.
 Without `/T` DITEST shows the keys, the mouse and the joystick live until
 Esc; `input.img` boots into it and then the control panel's joystick
 page, for 86Box and the laptops (the checklist is in
-[TESTING.md](../TESTING.md#the-joystick-in-86box-and-on-a-laptop)).
+[Joystick tests](../testing/input.md#the-joystick-in-86box-and-on-a-laptop)).
 
 Not yet: the joystick on 86Box and real hardware, Wine's dinput tests
 (stage DX-1 builds the harness), USER32 using the kernel's mouse when

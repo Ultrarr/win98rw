@@ -1,0 +1,626 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+#include "guitest.h"
+
+/* Hash the whole table in order, including repeated colours. The values
+ * come from Win98 SE on both Rage Pro display drivers. */
+DWORD palette_hash(const PALETTEENTRY *p, UINT n)
+{
+    DWORD hash = 0;
+    for (UINT i = 0; i < n; i++)
+        hash = hash * 31 ^ RGB(p[i].peRed, p[i].peGreen, p[i].peBlue);
+    return hash;
+}
+
+void test_system_palette(HDC dc, int indexed)
+{
+    HPALETTE stock = GetStockObject(DEFAULT_PALETTE);
+    PALETTEENTRY e[256];
+    if (GetSystemPaletteEntries(NULL, 0, 1, e) ||
+        GetSystemPaletteEntries(dc, 15, 3, NULL) != 20 ||
+        GetSystemPaletteEntries(dc, 0, 256, e) != 256 ||
+        palette_hash(e, 256) != (indexed ? 0xB87F1D87 : 0xB764606B))
+        fail(159, "system palette colours or count");
+    for (int i = 0; i < 256; i++)
+        if (e[i].peFlags != (!indexed && i >= 10 && i < 246 ? PC_NOCOLLAPSE : 0))
+            fail(159, "system palette flags");
+    e[2].peRed = 42;
+    if (GetSystemPaletteEntries(dc, 254, 4, e) != 2 || e[1].peRed != 255 || e[2].peRed != 42 ||
+        GetSystemPaletteEntries(dc, 256, 1, e) != 0 ||
+        GetSystemPaletteEntries(dc, 33, 4, e) != 4 ||
+        RGB(e[1].peRed, e[1].peGreen, e[1].peBlue) != (indexed ? RGB(191, 159, 63) : RGB(51, 51, 0)))
+        fail(160, "partial system palette");
+    HPALETTE p = CreateHalftonePalette(dc);
+    if (!p || (indexed ? p == stock : p != stock) ||
+        GetPaletteEntries(p, 0, 256, e) != (indexed ? 256u : 20u) ||
+        palette_hash(e, indexed ? 256 : 20) != (indexed ? 0xB764606B : 0x3C0E671B))
+        fail(161, "halftone palette for device context");
+    if (p != stock)
+        DeleteObject(p);
+    p = CreateHalftonePalette(NULL);
+    if (!p || p == stock || GetPaletteEntries(p, 0, 256, e) != 256 ||
+        palette_hash(e, 256) != 0xB764606B)
+        fail(162, "halftone palette without a device context");
+    for (int i = 0; i < 256; i++)
+        if (e[i].peFlags != (i >= 10 && i < 246 ? PC_NOCOLLAPSE : 0))
+            fail(162, "halftone palette flags");
+    DeleteObject(p);
+}
+
+/* Win98 SE DIB words for a solid RGB(133,134,135) brush. Inspect
+ * the storage directly so these tests do not depend on GetPixel. */
+static void test_brush16(HDC dc, WORD *bits, int rgb565, BITMAPINFO *bi)
+{
+    static const WORD tile[2][16] = {
+        { 0x4210, 0x3DF0, 0x4210, 0x3DEF, 0x4210, 0x4210, 0x3E10, 0x4210,
+          0x4210, 0x3DEF, 0x4210, 0x3DF0, 0x3E10, 0x4210, 0x4210, 0x4210 },
+        { 0x8430, 0x7C10, 0x8430, 0x7C0F, 0x8410, 0x8430, 0x7C10, 0x8430,
+          0x8430, 0x7C0F, 0x8430, 0x7C10, 0x7C10, 0x8430, 0x8410, 0x8430 }
+    };
+    const WORD *want = tile[rgb565];
+    RECT r = { 0, 0, 4, 4 };
+    HBRUSH b = CreateSolidBrush(RGB(133, 134, 135));
+    if (!b || !FillRect(dc, &r, b))
+        fail(164, "16-bit FillRect");
+    for (int i = 0; i < 16; i++)
+        if (bits[i] != want[i])
+            fail(164, "16-bit brush tile");
+    HGDIOBJ old = SelectObject(dc, b);
+    if (!old || !SetBrushOrgEx(dc, 1, 3, NULL) || !PatBlt(dc, 1, 0, 3, 4, PATINVERT))
+        fail(165, "offset brush");
+    for (int y = 0; y < 4; y++)
+        for (int x = 0; x < 4; x++) {
+            int i = y * 4 + x;
+            WORD mask = x ? want[((y + 1) & 3) * 4 + x - 1] : 0;
+            if (bits[i] != (want[i] ^ mask))
+                fail(165, "brush origin or PATINVERT");
+        }
+    SetBrushOrgEx(dc, 0, 0, NULL);
+    /* Clip the middle of each shape to this 4 by 4 DIB. The outlines
+     * lie outside it, so this only tests the brush and the ROP. */
+    POINT box[4] = { { -6, -6 }, { 10, -6 }, { 10, 10 }, { -6, 10 } };
+    HGDIOBJ pen = SelectObject(dc, GetStockObject(NULL_PEN));
+    int rop = SetROP2(dc, R2_XORPEN);
+    for (int shape = 0; shape < 4; shape++) {
+        for (int i = 0; i < 16; i++)
+            bits[i] = 0x52A5;
+        BOOL ok;
+        if (shape == 0) ok = Rectangle(dc, -6, -6, 10, 10);
+        else if (shape == 1) ok = Ellipse(dc, -6, -6, 10, 10);
+        else if (shape == 2) ok = Polygon(dc, box, 4);
+        else ok = RoundRect(dc, -6, -6, 10, 10, 6, 6);
+        for (int i = 0; i < 16; i++)
+            if (!ok || bits[i] != (want[i] ^ 0x52A5))
+                fail(167, "16-bit shape interior with XOR brush");
+    }
+    SetROP2(dc, rop);
+    SelectObject(dc, pen);
+
+    HDC src = CreateCompatibleDC(dc);
+    WORD *s;
+    HBITMAP bmp = CreateDIBSection(dc, bi, DIB_RGB_COLORS, (void **)&s, NULL, 0);
+    HGDIOBJ prev = SelectObject(src, bmp);
+    if (!src || !bmp || !prev)
+        fail(168, "16-bit source bitmap");
+    for (int i = 0; i < 16; i++)
+        s[i] = i & 1 ? 0xD6AD : 0xFFFF;
+    if (!SetBrushOrgEx(dc, 1, 3, NULL) || !BitBlt(dc, 0, 0, 4, 4, src, 0, 0, MERGECOPY))
+        fail(168, "MERGECOPY");
+    for (int i = 0; i < 16; i++) {
+        int j = ((i + 4) & 12) + ((i + 3) & 3);
+        if (bits[i] != (want[j] & s[i]))
+            fail(168, "MERGECOPY brush phase or mask");
+    }
+    SetBrushOrgEx(dc, 0, 0, NULL);
+    if (!StretchBlt(dc, 0, 0, 4, 4, src, 0, 0, 2, 2, SRCCOPY))
+        fail(169, "16-bit stretch");
+    for (int i = 0; i < 16; i++) {
+        if (bits[i] != s[(i >> 1) & 1])
+            fail(169, "SRCCOPY must preserve bit 15");
+        bits[i] = 0;
+    }
+    if (!StretchBlt(dc, 0, 0, 4, 4, src, 0, 0, 2, 2, PATPAINT))
+        fail(169, "PATPAINT");
+    for (int i = 0; i < 16; i++) {
+        WORD v = s[(i >> 1) & 1] & (rgb565 ? 0xFFFF : 0x7FFF);
+        if (bits[i] != (WORD)(want[i] | ~v))
+            fail(169, "PATPAINT brush or source bit 15");
+    }
+    SelectObject(src, prev);
+    DeleteObject(bmp);
+    DeleteDC(src);
+    SelectObject(dc, old);
+    DeleteObject(b);
+    b = CreateSolidBrush(RGB(5, 1, 4));
+    if (!b || !FillRect(dc, &r, b))
+        fail(166, "dark brush");
+    DeleteObject(b);
+    for (int i = 0; i < 16; i++)
+        if (bits[i])
+            fail(166, "black brush should be uniform");
+}
+
+/* Check DIB words directly, including the side pixels where the brush
+ * and a one-pixel pen overlap. Windows 98 SE, RGB565. */
+void test_rounded_shapes(HDC screen)
+{
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi = { 0 };
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biPlanes = 1;
+    bi.h.biWidth = 24;
+    bi.h.biHeight = -16;
+    bi.h.biBitCount = 16;
+    bi.h.biCompression = BI_BITFIELDS;
+    bi.masks[0] = 0xF800; bi.masks[1] = 0x7E0; bi.masks[2] = 31;
+    WORD *p;
+    HDC dc = CreateCompatibleDC(screen);
+    HBITMAP bm = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&p, NULL, 0);
+    HGDIOBJ old = SelectObject(dc, bm);
+    if (!dc || !bm || !old)
+        fail(170, "rounded shape bitmap");
+    HGDIOBJ brush = SelectObject(dc, GetStockObject(WHITE_BRUSH));
+    HGDIOBJ pen = SelectObject(dc, GetStockObject(BLACK_PEN));
+    static const char rows[][24] = {
+        ".......#########.......",
+        "....###ooooooooo###....",
+        "...#ooooooooooooooo#...",
+        "..#ooooooooooooooooo#..",
+        ".#ooooooooooooooooooo#.",
+        "#ooooooooooooooooooooo#",
+        "#ooooooooooooooooooooo#",
+    };
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    if (!Ellipse(dc, 0, 0, 23, 13))
+        fail(170, "wide ellipse");
+    for (int y = 0; y < 16; y++)
+        for (int x = 0; x < 24; x++) {
+            char c = y < 13 && x < 23 ? rows[y <= 6 ? y : 12 - y][x] : '.';
+            if (p[y * 24 + x] != (c == '#' ? 0 : c == 'o' ? 0xFFFF : 0x52A5))
+                fail(170, "ellipse pen and brush spans");
+        }
+    SelectObject(dc, GetStockObject(NULL_PEN));
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    if (!Ellipse(dc, 0, 0, 14, 14) || p[3] != 0x52A5 || p[4] != 0xFFFF ||
+        p[8] != 0xFFFF || p[9] != 0x52A5 || p[12 * 24 + 3] != 0xFFFF || p[13 * 24 + 6] != 0x52A5)
+        fail(171, "even ellipse with null pen");
+
+    SelectObject(dc, GetStockObject(BLACK_PEN));
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    if (!RoundRect(dc, 0, 0, 16, 16, 8, 8) || p[2] != 0x52A5 || p[3] != 0 ||
+        p[24 + 2] != 0 || p[24 + 3] != 0xFFFF || p[15 * 24 + 12] != 0 || p[15 * 24 + 13] != 0x52A5)
+        fail(172, "rounded rectangle corners");
+    for (int i = 0; i < 24 * 16; i++) p[i] = 0x52A5;
+    IntersectClipRect(dc, 3, 0, 16, 16);
+    SetROP2(dc, R2_XORPEN);
+    if (!RoundRect(dc, 0, 0, 16, 16, 8, 8) || p[3] != 0xAD5A || p[12] != 0x52A5 ||
+        p[24 + 2] != 0x52A5 || p[24 + 3] != 0xAD5A || p[15 * 24 + 6] != 0x52A5)
+        fail(173, "clipped XOR brush under the outline");
+    SelectObject(dc, pen);
+    SelectObject(dc, brush);
+    SelectObject(dc, old);
+    DeleteObject(bm);
+    DeleteDC(dc);
+}
+
+/* Windows 98 SE, 16-bit DIBs. A pixel encodes its source column and
+ * row in adjacent nibbles. Check all words, including the clipped area. */
+void test_stretch16(HDC screen)
+{
+    static const BYTE odd[] = { 1, 3, 5, 7, 9, 11 }, even[] = { 0, 2, 4, 6, 8, 10 };
+    static const BYTE wide[] = { 0, 0, 1, 2, 2, 3, 4, 4, 5, 6, 6, 7 };
+    static const BYTE tall[] = { 0, 1, 1, 2, 3, 3, 4, 5, 5, 6, 7, 7 };
+    static const BYTE x8[] = { 1, 2, 4, 5, 7, 8, 10, 11 }, y8[] = { 0, 2, 3, 5, 6, 8, 9, 11 };
+    static const BYTE shifted[] = { 0, 0, 2, 4, 5, 7, 8, 10 }, extra[] = { 0, 1, 2, 3, 4, 5, 6, 7, 7 };
+    static const struct sample_case {
+        int mode, sw, sh, dw, dh, dx, clip, keep;
+        DWORD rop;
+        const BYTE *x, *y;
+    } cases[] = {
+        { BLACKONWHITE, 12, 12, 6, 6, 0, 0, 1, SRCCOPY, odd, odd },
+        { BLACKONWHITE, 12, 12, 6, 6, 0, 0, 0, SRCINVERT, even, even },
+        { WHITEONBLACK, 12, 12, 6, 6, 0, 0, 0, SRCINVERT, odd, odd },
+        { COLORONCOLOR, 8, 8, 12, 12, 0, 0, 0, SRCINVERT, wide, tall },
+        { COLORONCOLOR, 12, 12, 8, 8, 1, 0, 1, SRCCOPY, shifted, y8 },
+        { HALFTONE, 12, 12, 8, 8, 1, 0, 0, SRCCOPY, x8, y8 },
+        { BLACKONWHITE, 8, 8, 9, 9, 1, 0, 1, SRCINVERT, extra, extra },
+        { BLACKONWHITE, 12, 8, 6, 12, 0, 1, 0, SRCINVERT, even, tall },
+    };
+    HDC src = CreateCompatibleDC(screen), dst = CreateCompatibleDC(screen);
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi = {
+        { sizeof(BITMAPINFOHEADER), 16, -16, 1, 16, BI_RGB, 0, 0, 0, 0, 0 }, { 0xF800, 0x7E0, 31 }
+    };
+    for (int rgb565 = 0; rgb565 <= 1; rgb565++) {
+        WORD *s, *d;
+        bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
+        HBITMAP a = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&s, NULL, 0);
+        HBITMAP b = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&d, NULL, 0);
+        HGDIOBJ os = SelectObject(src, a), od = SelectObject(dst, b);
+        if (!src || !dst || !a || !b || !os || !od)
+            fail(174, "16-bit stretch setup");
+        for (int p = 0; p < 256; p++) s[p] = 0x8000 + p;
+        for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+            const struct sample_case *c = &cases[i];
+            for (int p = 0; p < 256; p++) d[p] = 0x52A5;
+            if (c->clip) IntersectClipRect(dst, 2, 1, 5, 10);
+            if (!SetStretchBltMode(dst, c->mode) ||
+                !StretchBlt(dst, c->dx, 0, c->dw, c->dh, src, 0, 0, c->sw, c->sh, c->rop))
+                fail(174, "16-bit stretch operation");
+            for (int p = 0; p < 256; p++) {
+                int x = p % 16 - c->dx, y = p / 16;
+                WORD want = 0x52A5;
+                if (x >= 0 && x < c->dw && y < c->dh &&
+                    (!c->clip || (x >= 2 && x < 5 && y >= 1 && y < 10))) {
+                    WORD v = (rgb565 || c->keep ? 0x8000 : 0) | (c->y[y] << 4) | c->x[x];
+                    want = c->rop == SRCCOPY ? v : want ^ v;
+                }
+                if (d[p] != want) {
+                    char msg[96];
+                    wsprintfA(msg, "RGB%d case %u at %d,%d got %x want %x", rgb565 ? 565 : 555, i, p % 16, y, d[p], want);
+                    fail(175, msg);
+                }
+            }
+            if (c->clip) SelectClipRgn(dst, NULL);
+        }
+
+        /* Even SRCCOPY within the bitmap uses the colour bits and reads
+         * the original pixels throughout a genuine stretch. */
+        WORD high = rgb565 ? 0x8000 : 0;
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        SetStretchBltMode(dst, COLORONCOLOR);
+        if (!StretchBlt(dst, 0, 0, 12, 12, dst, 0, 0, 8, 8, SRCCOPY))
+            fail(176, "in-place expansion");
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            WORD want = x < 12 && y < 12 ? high + 16 * tall[y] + wide[x] : 0x8000 + p;
+            if (d[p] != want)
+                fail(176, "in-place expansion read a changed pixel");
+        }
+
+        /* The hole splits the clip. Later pieces still need the original
+         * source. Each 2x2 group reduces to its top left word by AND. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        SetStretchBltMode(dst, BLACKONWHITE);
+        if (ExcludeClipRect(dst, 5, 4, 8, 6) == ERROR ||
+            !StretchBlt(dst, 3, 2, 6, 6, dst, 0, 0, 12, 12, SRCINVERT))
+            fail(177, "clipped in-place reduction");
+        SelectClipRgn(dst, NULL);
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16 - 3, y = p / 16 - 2;
+            WORD want = 0x8000 + p;
+            if (x >= 0 && x < 6 && y >= 0 && y < 6 && !(x >= 2 && x < 5 && y >= 2 && y < 4))
+                want ^= high + 32 * y + 2 * x;
+            if (d[p] != want)
+                fail(177, "source or clip changed across reduction spans");
+        }
+
+        /* Moving up one row and growing in both directions distinguishes
+         * the order of the right column, bottom row and final corner. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (!StretchBlt(dst, 5, 4, 8, 8, dst, 5, 5, 7, 7, SRCINVERT) ||
+            d[10 * 16 + 12] != 0x17 || d[11 * 16 + 11] != 0 || d[11 * 16 + 12] != 0x80BC)
+            fail(178, "one-pixel expansion order");
+
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (!StretchBlt(dst, 8, 8, 6, 6, dst, -1, 0, 12, 12, SRCCOPY) ||
+            d[8 * 16 + 8] != 0x8088 || d[8 * 16 + 9] != high)
+            fail(179, "partial source group at bitmap edge");
+
+        /* With a split clip, moving even an unscaled area down a row
+         * can overwrite a later rectangle's source. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (ExcludeClipRect(dst, 7, 8, 10, 11) == ERROR ||
+            !BitBlt(dst, 5, 6, 7, 7, dst, 5, 5, SRCCOPY))
+            fail(180, "split clip setup");
+        SelectClipRgn(dst, NULL);
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            int copied = x >= 5 && x < 12 && y >= 6 && y < 13 && !(x >= 7 && x < 10 && y >= 8 && y < 11);
+            if (d[p] != 0x8000 + p - (copied ? 16 : 0))
+                fail(180, "BitBlt read a previous clip rectangle");
+        }
+
+        /* With a sign change, X reflects the sampled column but Y
+         * reflects the destination row. Both negative starts count. */
+        SetStretchBltMode(dst, COLORONCOLOR);
+        for (int p = 0; p < 256; p++) d[p] = 0x52A5;
+        if (!StretchBlt(dst, 1, 12, 12, -12, src, 8, 0, -8, 8, SRCCOPY))
+            fail(181, "mirrored expansion");
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            WORD want = 0x52A5;
+            if (x >= 1 && x <= 12 && y >= 1 && y <= 12)
+                want = high + 16 * tall[12 - y] + 8 - wide[x - 1];
+            if (d[p] != want)
+                fail(181, "mirrored sample or destination origin");
+        }
+
+        /* Reversing a 2x2 group must preserve both columns for AND.
+         * The hole must not disturb sampling or the original source. */
+        SetStretchBltMode(dst, BLACKONWHITE);
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (ExcludeClipRect(dst, 1, 2, 4, 4) == ERROR ||
+            !StretchBlt(dst, 0, 0, 6, 6, dst, 11, 11, -12, -12, SRCINVERT))
+            fail(182, "mirrored reduction");
+        SelectClipRgn(dst, NULL);
+        for (int p = 0; p < 256; p++) {
+            int x = p % 16, y = p / 16;
+            WORD want = 0x8000 + p;
+            if (x < 6 && y < 6 && !(x >= 1 && x < 4 && y >= 2 && y < 4))
+                want ^= high + 32 * (5 - y) + 2 * (5 - x);
+            if (d[p] != want)
+                fail(182, "mirrored source group or split clip");
+        }
+
+        /* Equal signed lengths use BitBlt origins. Changing one length
+         * shifts both negative origins even without a reflection. */
+        for (int p = 0; p < 256; p++) d[p] = 0;
+        if (!StretchBlt(dst, 8, 0, -8, 1, src, 8, 0, -8, 1, SRCCOPY) ||
+            d[0] != 0x8000 || d[7] != 0x8007 || d[8] != 0)
+            fail(183, "equal negative widths");
+        if (!StretchBlt(dst, 8, 1, -8, 1, src, 7, 0, -7, 1, SRCCOPY) ||
+            d[16] != 0 || d[17] != 0x8001 || d[23] != 0x8007 || d[24] != 0x8007 || d[25] != 0)
+            fail(184, "unequal negative widths");
+
+        SetStretchBltMode(dst, WHITEONBLACK);
+        if (!StretchBlt(dst, 3, 2, 1, 8, src, 13, 0, -14, 5, SRCCOPY) ||
+            d[2 * 16 + 3] != high + 15 || d[9 * 16 + 3] != high + 79)
+            fail(185, "reflected group reduced to one column");
+        if (!StretchBlt(dst, 0, 2, 2, 1, src, 16, 0, -4, 1, SRCCOPY) ||
+            d[32] != 0 || d[33] != high + 15)
+            fail(186, "reflected group beyond the right edge");
+
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (!StretchBlt(dst, 7, 0, -8, 1, dst, 0, 0, 8, 1, SRCCOPY))
+            fail(187, "in-place reflection");
+        for (int x = 0; x < 8; x++)
+            if (d[x] != high + 7 - x)
+                fail(187, "reflection read its own output");
+
+        /* A one-pixel change still uses the full stretch sampler when
+         * reflecting. Rounding X before reversing repeats column four. */
+        static const BYTE reflected[] = { 6, 5, 4, 4, 3, 2, 1, 0 };
+        static const BYTE reduced[] = { 0, 1, 2, 4, 5, 6, 7 };
+        SetStretchBltMode(dst, COLORONCOLOR);
+        if (!StretchBlt(dst, 8, 0, -8, 7, src, 0, 0, 7, 8, SRCCOPY))
+            fail(188, "reflected one-pixel size change");
+        for (int y = 0; y < 7; y++)
+            for (int x = 0; x < 8; x++)
+                if (d[y * 16 + x + 1] != high + 16 * reduced[y] + reflected[x])
+                    fail(188, "one-pixel shortcut applied to reflection");
+
+        /* Raw DIB heights describe memory order. For 16-bit transfers
+         * SE measures the source rectangle from the bottom in either
+         * orientation, including top-down input with a nonzero Y. */
+        const BITMAPINFO *info = (const BITMAPINFO *)&bi;
+        if (StretchDIBits(dst, 0, 0, 8, 8, 0, 2, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[0] != 0x8060 || d[7 * 16 + 7] != 0x80D7)
+            fail(189, "top-down DIB subrectangle");
+        bi.h.biHeight = 16;
+        if (StretchDIBits(dst, 0, 0, 8, 8, 0, 2, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[0] != 0x8090 || d[7 * 16 + 7] != 0x8027)
+            fail(189, "bottom-up DIB subrectangle");
+        bi.h.biHeight = -16;
+
+        /* Matching negative widths include the starting pixel for a
+         * raw DIB, even though StretchBlt uses the BitBlt bounds. */
+        for (int p = 0; p < 256; p++) d[p] = 0;
+        if (StretchDIBits(dst, 8, 0, -8, 8, 8, 8, -8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[0] != 0 || d[1] != 0x8001 || d[8] != 0x8008 || d[9] != 0)
+            fail(190, "equal negative DIB widths");
+
+        /* Only the positive SRCCOPY takes the packed path here.
+         * SRCINVERT repeats the last column and drops the last row. */
+        static const BYTE packed[] = { 0, 1, 2, 2, 3, 4, 5, 6 };
+        if (StretchDIBits(dst, 0, 0, 8, 7, 0, 8, 7, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8)
+            fail(191, "DIB stretch row count");
+        for (int y = 0; y < 7; y++)
+            for (int x = 0; x < 8; x++)
+                if (d[y * 16 + x] != 0x8000 + 16 * reduced[y] + packed[x])
+                    fail(191, "packed DIB one-pixel change");
+        for (int p = 0; p < 256; p++) d[p] = 0x52A5;
+        if (StretchDIBits(dst, 0, 0, 8, 7, 0, 8, 7, 8, s, info, DIB_RGB_COLORS, SRCINVERT) != 8 ||
+            d[3 * 16 + 3] != (0x52A5 ^ 0x8033) || d[6 * 16 + 7] != (0x52A5 ^ 0x8066))
+            fail(192, "DIB raster operation one-pixel change");
+        if (StretchDIBits(dst, 0, 0, 8, 8, 0, 14, 8, -8, s, info, DIB_RGB_COLORS, SRCCOPY) != -8 ||
+            d[0] != high + 0xA0 || d[7 * 16 + 7] != high + 0x37)
+            fail(193, "DIB negative height or scan count");
+
+        /* The bits passed to StretchDIBits can be the destination DIB.
+         * Mirroring reads the original row even at equal magnitudes. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (StretchDIBits(dst, 7, 0, -8, 1, 0, 15, 8, 1, d, info, DIB_RGB_COLORS, SRCCOPY) != 1)
+            fail(194, "in-place DIB reflection");
+        for (int x = 0; x < 8; x++)
+            if (d[x] != high + 7 - x)
+                fail(194, "DIB reflection read a changed word");
+
+        /* An ordinary DIB copy can use earlier writes.
+         * The clipped lower band reads row 8 before the middle spans
+         * modify it, then row 10 reads the new row 9. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (ExcludeClipRect(dst, 7, 6, 10, 9) == ERROR ||
+            StretchDIBits(dst, 5, 4, 8, 8, 3, 5, 8, 8, d, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[6 * 16 + 7] != 0x8067 || d[6 * 16 + 10] != 0x8058 ||
+            d[9 * 16 + 7] != 0x8085 || d[10 * 16 + 7] != 0x8083)
+            fail(195, "clipped DIB row order");
+        SelectClipRgn(dst, NULL);
+
+        /* In a packed reduction column 7 takes the original word
+         * at 6 even though column 6 has just been written. */
+        for (int p = 0; p < 256; p++) d[p] = 0x8000 + p;
+        if (StretchDIBits(dst, 5, 4, 6, 6, 3, 1, 12, 12, d, info, DIB_RGB_COLORS, SRCCOPY) != 12 ||
+            d[4 * 16 + 5] != 0x8044 || d[4 * 16 + 6] != 0x8044 ||
+            d[4 * 16 + 7] != 0x8046 || d[4 * 16 + 8] != 0x8048)
+            fail(196, "packed DIB read order");
+
+        /* SetDIBitsToDevice still counts from the start of a top-down
+         * scan-line array even for a nonzero source Y. */
+        if (SetDIBitsToDevice(dst, 0, 0, 8, 8, 0, 2, 0, 16, s, info, DIB_RGB_COLORS) != 16 ||
+            d[0] != 0x8020 || d[7 * 16 + 7] != 0x8097)
+            fail(197, "top-down scan-line transfer");
+
+        /* Switch just the destination between RGB555 and RGB565.
+         * A whole-row copy leaves the new low green bit clear, even
+         * for white. The raster sampler repeats the old low bit. */
+        bi.h.biCompression = rgb565 ? BI_RGB : BI_BITFIELDS;
+        HBITMAP other = CreateDIBSection(screen, info, DIB_RGB_COLORS, (void **)&d, NULL, 0);
+        bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
+        if (!other || !d || SelectObject(dst, other) != b || !SetStretchBltMode(dst, COLORONCOLOR))
+            fail(198, "mixed 16-bit DIB setup");
+        for (int p = 0; p < 256; p++) s[p] = 0xFC20 | (p & 15);
+        s[15] = 0xFFFF;
+        WORD copy = rgb565 ? 0x7E00 : 0xF840;
+        WORD scaled = rgb565 ? 0x7E00 : 0xF860;
+        if (!BitBlt(dst, 0, 0, 16, 1, src, 0, 0, SRCCOPY) ||
+            d[0] != copy || d[15] != (rgb565 ? 0x7FFF : 0xFFDF))
+            fail(198, "green bits on 16-bit BitBlt");
+
+        if (StretchDIBits(dst, 0, 0, 8, 7, 0, 8, 7, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            d[3] != copy + 3 || d[7] != copy + 6)
+            fail(199, "mixed DIB one-pixel shortcut");
+        if (!StretchBlt(dst, 1, 0, 8, 8, src, 0, 0, 12, 12, SRCCOPY))
+            fail(200, "mixed 16-bit reduction");
+        for (int x = 0; x < 8; x++)
+            if (d[1 + x] != scaled + x8[x])
+                fail(200, "packed sampling during format conversion");
+        for (int x = 0; x < 8; x++) d[x] = 0x52A5;
+        if (StretchDIBits(dst, 7, 0, -8, 1, 0, 15, 8, 1, s, info, DIB_RGB_COLORS, SRCINVERT) != 1)
+            fail(201, "mixed DIB reflection");
+        for (int x = 0; x < 8; x++)
+            if (d[x] != (0x52A5 ^ (scaled + 7 - x)))
+                fail(201, "mixed DIB conversion before XOR");
+
+        /* RGB555 stores one extra bit in an unscaled 32-bit transfer.
+         * Stretching converts only the three colour channels. */
+        BITMAPINFO wide_info = { { sizeof(BITMAPINFOHEADER), 16, -16, 1, 32, BI_RGB, 0, 0, 0, 0, 0 } };
+        DWORD *pixels;
+        HBITMAP wide32 = CreateDIBSection(screen, &wide_info, DIB_RGB_COLORS, (void **)&pixels, NULL, 0);
+        if (!wide32 || !pixels || SelectObject(dst, wide32) != other)
+            fail(202, "32-bit conversion setup");
+        WORD word = rgb565 ? 0x0843 : 0x8443;
+        DWORD rgb = rgb565 ? 0x0F081F : 0x0F101F;
+        for (int p = 0; p < 256; p++) s[p] = word;
+        if (!BitBlt(dst, 0, 0, 8, 8, src, 0, 0, SRCCOPY) ||
+            pixels[0] != (rgb | (rgb565 ? 0 : 0x01000000)))
+            fail(202, "spare bit on 16 to 32-bit copy");
+        s[0] = 0;
+        if (!BitBlt(src, 0, 0, 8, 8, dst, 0, 0, SRCCOPY) || s[0] != word)
+            fail(203, "spare bit on 32 to 16-bit copy");
+
+        /* The fourth byte follows the previous converted sample.
+         * Position 4 follows a hidden pixel. Row 1 follows row 0. */
+        pixels[3] = 0x12345678;
+        if (ExcludeClipRect(dst, 2, 0, 4, 1) == ERROR ||
+            !StretchBlt(dst, 0, 0, 12, 12, src, 0, 0, 8, 8, SRCCOPY) ||
+            pixels[0] != rgb || pixels[1] != (rgb | 0x0F000000) || pixels[3] != 0x12345678 ||
+            pixels[4] != (rgb | ((rgb & 0xFF00) << 16)) || pixels[16] != pixels[4])
+            fail(204, "fourth byte across a clip and row boundary");
+        SelectClipRgn(dst, NULL);
+
+        /* Only the column added by the negative-width correction is
+         * visible. The raw DIB call tests the original bounds first. */
+        pixels[42] = 0;
+        if (IntersectClipRect(dst, 10, 2, 16, 16) == ERROR ||
+            StretchDIBits(dst, 10, 2, -7, 11, 0, 8, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            pixels[42] != 0 || !StretchBlt(dst, 10, 2, -7, 11, src, 0, 0, 8, 8, SRCCOPY) ||
+            (pixels[42] & 0xFFFFFF) != rgb)
+            fail(207, "clipping a negative width before conversion");
+        SelectClipRgn(dst, NULL);
+
+        /* A 13-pixel BGR row has one padding byte. */
+        wide_info.bmiHeader.biWidth = 13;
+        wide_info.bmiHeader.biBitCount = 24;
+        BYTE *bytes;
+        HBITMAP wide24 = CreateDIBSection(screen, &wide_info, DIB_RGB_COLORS, (void **)&bytes, NULL, 0);
+        if (!wide24 || !bytes || SelectObject(dst, wide24) != wide32)
+            fail(205, "24-bit conversion setup");
+        bytes[39] = 0xA5;
+        s[1] = 0;
+        if (StretchDIBits(dst, 1, 0, 12, 12, 0, 8, 8, 8, s, info, DIB_RGB_COLORS, SRCCOPY) != 8 ||
+            bytes[3] != 31 || bytes[4] != (rgb565 ? 8 : 16) || bytes[5] != 15 ||
+            bytes[6] != 31 || bytes[9] != 0 || bytes[39] != 0xA5 || bytes[43] != 31)
+            fail(205, "24-bit stretch or padding");
+        if (!SetStretchBltMode(src, COLORONCOLOR) ||
+            StretchDIBits(src, 0, 0, 8, 8, 1, 4, 12, 12, bytes, &wide_info, DIB_RGB_COLORS, SRCCOPY) != 12 ||
+            s[0] != (word & 0x7FFF) || s[1] != 0 || s[2] != (word & 0x7FFF))
+            fail(206, "24-bit reduction to 16 bits");
+        SelectObject(dst, od);
+        DeleteObject(wide24);
+        DeleteObject(wide32);
+
+        SelectObject(src, os);
+        DeleteObject(other);
+        DeleteObject(a);
+        DeleteObject(b);
+    }
+    DeleteDC(src);
+    DeleteDC(dst);
+}
+
+void test_pixel_colours(HDC screen)
+{
+    test_system_palette(screen, 1);
+    PALETTEENTRY pal[256];
+    if (GetSystemPaletteEntries(screen, 0, 256, pal) != 256)
+        fail(153, "read desktop palette");
+    /* Samples from SE include a red rollover, a blue step and the
+     * index of the marker in the fullscreen Flip comparison. */
+    static const struct { BYTE index, r, g, b; } colours[] = {
+        { 10, 95, 63, 63 }, { 15, 255, 63, 63 }, { 16, 63, 95, 63 },
+        { 34, 191, 159, 63 }, { 58, 63, 63, 95 }, { 245, 223, 223, 191 },
+    };
+    for (unsigned i = 0; i < sizeof colours / sizeof colours[0]; i++) {
+        PALETTEENTRY p = pal[colours[i].index];
+        if (p.peRed != colours[i].r || p.peGreen != colours[i].g || p.peBlue != colours[i].b)
+            fail(153, "initial desktop colours");
+    }
+
+    HDC src = CreateCompatibleDC(screen), dst = CreateCompatibleDC(screen);
+    struct { BITMAPINFOHEADER h; DWORD masks[3]; } bi = { 0 };
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biPlanes = 1;
+    bi.h.biWidth = 4;
+    bi.h.biHeight = -1;
+    bi.h.biBitCount = 32;
+    DWORD *out;
+    HBITMAP wide = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&out, NULL, 0);
+    HGDIOBJ old = SelectObject(dst, wide);
+    if (!src || !wide || !old)
+        fail(154, "32-bit pixel test bitmap");
+    test_system_palette(src, 1);        /* fresh compatible DC */
+    test_system_palette(dst, 0);        /* DIB selected on an indexed screen */
+    bi.h.biHeight = -4;
+    for (int rgb565 = 0; rgb565 <= 1; rgb565++) {
+        bi.h.biBitCount = 16;
+        bi.h.biCompression = rgb565 ? BI_BITFIELDS : BI_RGB;
+        bi.masks[0] = 0xF800; bi.masks[1] = 0x7E0; bi.masks[2] = 31;
+        WORD *bits;
+        HBITMAP bmp = CreateDIBSection(screen, (BITMAPINFO *)&bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+        HGDIOBJ prev = SelectObject(src, bmp);
+        if (!bmp || !prev)
+            fail(154, "16-bit pixel test bitmap");
+        bits[0] = rgb565 ? 0x0843 : 0x0443;     /* channel values 1, 2, 3 */
+        bits[1] = 0;
+        bits[2] = rgb565 ? 0xFFFF : 0x7FFF;
+        check_pixel(155, src, 0, 0, RGB(16, rgb565 ? 12 : 24, 32), "read 16-bit pixel");
+        check_pixel(155, src, 1, 0, RGB(0, 0, 0), "black");
+        check_pixel(155, src, 2, 0, RGB(255, 255, 255), "white");
+        COLORREF want = RGB(0, rgb565 ? 8 : 0, 16);
+        if (SetPixel(src, 3, 0, RGB(11, 6, 12)) != want || bits[3] != (rgb565 ? 0x21 : 1) ||
+            GetNearestColor(src, RGB(11, 6, 12)) != want)
+            fail(156, "16-bit colour thresholds");
+        check_pixel(156, src, 3, 0, want, "16-bit colour after SetPixel");
+        if (!BitBlt(dst, 0, 0, 1, 1, src, 0, 0, SRCCOPY) || out[0] != (rgb565 ? 0x0F081F : 0x0F101F))
+            fail(157, "16 to 32 bit copy");
+        out[0] = 0x080808;
+        if (!BitBlt(src, 0, 0, 1, 1, dst, 0, 0, SRCCOPY) || bits[0] != (rgb565 ? 0x0841 : 0x0421))
+            fail(157, "32 to 16 bit copy");
+        test_brush16(src, bits, rgb565, (BITMAPINFO *)&bi);
+        SelectObject(src, prev);
+        DeleteObject(bmp);
+    }
+    SelectObject(dst, old);
+    DeleteObject(wide);
+    DeleteDC(src);
+    DeleteDC(dst);
+    note("desktop palette and 16-bit pixels: PASS");
+}

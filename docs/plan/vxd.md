@@ -1,0 +1,52 @@
+# Stage 3. VxD drivers
+
+[All stages](../PLAN.md#stages) · [Work order](../PLAN.md#work-order)
+
+Done:
+
+- LE loader, INT 20h dynamic links patched in place, the VMM service
+  table with Windows 98 numbering: 224 of its 446 numbers are
+  implemented, an unknown service is logged by name and returns CF
+  (`kernel/vmm.c`, names in `kernel/vmmsvc.h`), VM control blocks and life cycle messages, V86 and PM
+  APIs; `tools/mkvxd.py` builds our own VxDs from ELF (#7, #8, #10, #39).
+- Built into the kernel instead of the Windows 98 ones: VPICD and VDMAD
+  (#9), CONFIGMG and MMDEVLDR (#11), VXDLDR and V86MMGR (#33), VDD with
+  the mini-VDD table (#39), CONFIGMG's display devnode (#64). Written
+  from the specifications in [cleanroom/](../cleanroom/).
+- Configuration as in Windows 98: `SYSTEM.INI` (`[386Enh] device=`) and
+  the registry; CONFIGMG finds a device's driver through
+  `HKLM\Enum\<id>\Driver` and loads it (#17).
+- The Windows 98 `SB16.VXD` gets the card as a Plug and Play device, and
+  DOS programs in a DOS window play through it.
+- `DeviceIoControl` from Win32 programs to VxDs (#134,
+  [cleanroom/dioc.md](../cleanroom/dioc.md)).
+- What the display and sound VxDs of hardware makers link to: page
+  services, events and time-outs (#147), the SHELL, VWIN32, VTD, VKD, VMD
+  and DirectDraw devices (#149, #154, #157), NTKERN's services for plain
+  VxDs (#150), nested execution into a protected-mode driver (#158)
+  ([cleanroom/vxd-services.md](../cleanroom/vxd-services.md)).
+- `scripts/vxd-survey.sh DIR` runs each VxD of a local Windows 98 on its
+  own ([VXD-SURVEY.md](../VXD-SURVEY.md)). Last run (2026-12-08, after
+  #184): of 49 VxDs in `SYSTEM` and `SYSTEM\VMM32`, 23 run alone and 26
+  with VCOMM loaded first; 7 are built into the kernel; the rest are
+  networking and modems, two devices of the `VMM32.VXD` bundle (VFAT,
+  VFD), `PCI`, two joystick minidrivers, and two that need more than the
+  loader's 1 KiB global V86 data pool (`NDIS2SUP`, `VRTWD.386`).
+  `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS: 15
+  of the 19 drivers there register; `CDFS` fails its init, and our IOS
+  does not load `SCSIPORT.PDR`, `HSFLOP.PDR` or `RMM.PDR`.
+- IFSMgr, VCACHE and VCDFSD are built in (#163, #164); what they do is
+  under stage 2.
+
+Left:
+
+- [ ] Windows 98's CDFS and UDF (CDFS fails its init after VCDFSD's
+  service 1, which nothing public describes); Windows 98's CD-ROM
+  drivers under IOS (ESDI_506, CDVSD, VOLTRACK): their requests (IOS
+  queueing, synchronous internal requests); UDF discs; VFAT for FAT
+  volumes the kernel does not serve (floppies)
+- [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
+  SB16 child drivers (msopl, msmpu401)
+- [ ] Real-mode initialisation, a bigger global V86 data pool
+- [ ] Selectors as in 9x (flat code 28h, data 30h), if some VxD relies on
+  them

@@ -1,0 +1,45 @@
+# AGP memory
+
+[Manual testing](../TESTING.md) · [What to send](../TESTING.md#what-to-send)
+
+## AGP GART on 86Box
+
+This checks the kernel's GART services with the chipset miniport of
+Windows 98 itself ([cleanroom/gart.md](../cleanroom/gart.md)). QEMU has no
+AGP chipset, so CI runs a fake miniport (`TESTMP.PCI` on `wdm.img`);
+the real one needs 86Box with an Intel 440BX board (for example the ASUS
+P3B-F) and an AGP card such as the ATI Rage Pro AGP.
+
+1. Copy `PCIMP.PCI` from `C:\WINDOWS\SYSTEM` of your own Windows 98 to
+   `C:\WINDOWS\SYSTEM` of the win98rw disk. It is not part of win98rw.
+2. Make sure the disk's registry has the key
+   `HKLM\System\CurrentControlSet\Services\VxD\PCI\GARTMiniports\71908086`
+   (`Name`, `Path` = `PCIMP.PCI`, `Instance` = `00 00 00 00`). Images
+   built from `tests/registry/base.reg` have the keys of all nine
+   chipsets of Windows 98's `MACHINE.INF`.
+3. Copy `GARTTEST.EXE` from `build/` and boot. The kernel log must show
+   `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086`.
+4. Run `GARTTEST /T` (reserve, commit, free through the vendor API) and
+   `GARTTEST /A`: it commits four pages, maps the AGP aperture and
+   checks that the aperture shows the same memory as the committed
+   pages, both ways. It prints `GARTTEST: PASS`.
+
+Result on 86Box (build 11669, P3B-F, Rage Pro AGP, 2026-12-16): the log
+shows `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086, instance
+0, features 0, aperture base e4000000`, `GARTTEST /A` passes (aperture
+E6000000h, four pages both ways), and `GARTTEST /T` passes with a
+chipset miniport since the test stopped expecting the two reservations
+to be adjacent.
+
+`NLPROBE.EXE` (`tools/nlprobe/`) shows what DirectDraw makes of the
+driver's nonlocal heap on either system: HAL caps, local and nonlocal
+total and free bytes, surfaces created in each heap (caps, pitch,
+address, a pattern written and read back) and the `GARTAddress` and
+`GARTPhysAddress` values ATI's drivers write under
+`HKLM\Software\ATI Technologies\Driver\NNNN\3DHAL`. It appends to
+`C:\NLPROBE.LOG`. In CI the same path runs with a test driver
+(`HALTEST /N` on `wdm.img`, [cleanroom/gart.md](../cleanroom/gart.md#7-directdraw-nonlocal-heaps)).
+
+`W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
+the miniport loads when the system has an AGP display adapter. `ON`
+loads it on any board with a known host bridge, `OFF` never.

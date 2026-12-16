@@ -4,7 +4,7 @@ Which third-party programs have been run on win98rw, how far each one
 got, what it needed from us and what is still wrong with it. The speed of
 some of them against Windows 98 is in [BENCH.md](BENCH.md#games); how to
 check Winamp, IrfanView and GTA by hand is in
-[TESTING.md](TESTING.md#winamp-and-irfanview).
+[Winamp and IrfanView](testing/games.md#winamp-and-irfanview).
 Which DirectDraw features the Windows games use is in
 [directx/ddraw-games.md](directx/ddraw-games.md).
 
@@ -16,7 +16,7 @@ the automatic tests; the pull request numbers say where.
 
 Unless a row says otherwise, a program was run in QEMU on the Pentium
 MMX profile (32 or 64 MiB, a Sound Blaster 16) from the system disk
-(`make CPU=pmmx system SYSTEM_MB=...` for room, [TESTING.md](TESTING.md#the-system-disk)),
+(`make CPU=pmmx system SYSTEM_MB=...` for room, [System disk](testing/boot.md#the-system-disk)),
 with its CD image in QEMU's CD-ROM drive, and installed with its own
 setup program where it has one.
 
@@ -123,7 +123,7 @@ lookup of its 16-bit partner by name alone also reproduced it.
 W16HOST kept the address of its log in shared data but allocated the
 buffer on the first caller's private heap. Logging a failed lookup in
 another process could overwrite that process's data. The buffer now
-uses the shared heap. [W16TEST](TESTING.md#w16host-log-ownership)
+uses the shared heap. [W16TEST](testing/display.md#w16host-log-ownership)
 checks its ownership. In a separate run the launcher saw the log
 grow from 109 to 155 bytes after starting Jazz2.exe. The new entry
 named ATIR3D16.DLL. The initial lookup by name failed and the retry
@@ -142,7 +142,7 @@ Dilemma at 640×480×8. All 21 screen samples were readable. Compare
 the level and response to input since the background scrolls.
 
 On #342 we compared the full BASE package with the
-[2D control](TESTING.md#ati-base-2d-control) on two new PCI disks.
+[2D control](testing/rage-pro.md#ati-base-2d-control) on two new PCI disks.
 The 129 game files, startup commands, controller and system binaries
 matched. Both used explicit display PnP, W98RW_PCSPK=0 and
 W98RW_DDHAL=1 at 640×480×8. Only the name of ATI3DRAE.DLL changed.
@@ -167,7 +167,7 @@ trace did not establish hardware blits in the game.
 With the [shared DLL loader](cleanroom/win16-display.md#dlls-with-shared-writable-sections)
 on #345 the full BASE installation reached a different fault. The
 game reported a read of C024B000h while checking video modes.
-Setting [eBMMode to 00](TESTING.md#ati-base-with-ebmmode-off) before
+Setting [eBMMode to 00](testing/rage-pro.md#ati-base-with-ebmmode-off) before
 the first display start let the same game reach Dungeon Dilemma
 with ATI3DRAE.DLL in place and W98RW_DDHAL=1. The 129 game files,
 controller, display drivers and system binaries matched the failing
@@ -186,7 +186,7 @@ start of the level. They do not measure the cost of command submission.
 
 A separate run with a diagnostic DDRAW.DLL logged a successful
 WaitForVerticalBlank through ATID32AE.DLL and reached the same
-level. The separate [video memory tests](TESTING.md#ati-base-with-ebmmode-off)
+level. The separate [video memory tests](testing/rage-pro.md#ati-base-with-ebmmode-off)
 now pass with the driver context preserved. Hardware blits in
 Jazz 2 remain unconfirmed.
 

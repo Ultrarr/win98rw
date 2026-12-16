@@ -677,7 +677,7 @@ copy, kept outside the repository:
   On QEMU's standard VGA BIOS neither answers. What it expects to find
   is to be learnt (**(verify)**: the DDK's notes on the generic frame
   buffer driver).
-- On the [86Box 486 PCI control](../TESTING.md#s3-trio64v2dx-on-86box)
+- On the [86Box 486 PCI control](../testing/s3.md)
   the Windows 98 SE S3 display driver obtained USER.602
   (`SetCheckCursorTimer`) through GetProcAddress after VDD call 82h.
   At the host entry the first word was 55. With the unknown-arity
@@ -804,7 +804,7 @@ AX=4F14h (a NeoMagic VBE OEM function; QEMU's BIOS answers 100h), and
 
 ### Rage Pro in 86Box build 11669
 
-The [AGP and PCI probes](../TESTING.md#ati-rage-pro-on-86box)
+The [AGP and PCI probes](../testing/rage-pro.md)
 used two clean installations of each package, one per bus. These
 later results differ from the earlier tests above. The values
 below are observations from the VDD and Win16 calls and the
@@ -851,7 +851,7 @@ both returned zero and W16TEST exited normally. On Rage Pro PCI with
 notification disabled the same kernel reproduced the fault. The driver
 still has no working PDEVICE.
 
-On the [Windows 98 SE control](../TESTING.md#windows-98-se-control-on-rage-pro-pci)
+On the [Windows 98 SE control](../testing/rage-pro.md#windows-98-se-control-on-rage-pro-pci)
 both packages passed a 16-bit GDI readback. SHA-256 matched across
 systems for ATIR3.DRV, ATIR3.VXD and ATIR3HAL.DLL and for ATI2DRAE.DRV,
 ATI2VXAE.VXD and ATI2I9AE.DLL. Both active display keys recorded
@@ -881,7 +881,7 @@ W16TEST check 72 uses a synthetic USE32 segment, a Win16 GetVersion
 import, an internal 16:32 pointer, an additive 32-bit offset and a
 selector in the last word. It requires no ATI files.
 
-In a separate [GDI test](../TESTING.md#ati-rage-pro-on-86box) on both
+In a separate [GDI test](../testing/rage-pro.md) on both
 buses, DISPCHK observed W98RW_DISP_DRIVER before, during and after a
 same-depth request. The primary stayed at F0000000h, pitch 1280, red
 mask 7C00h. FillRect followed by GetPixel returned both exact colours.
@@ -924,7 +924,7 @@ On returning from DirectDraw's 8-bit VBE mode, ReEnable read 8 and
 GDI rejected the resulting format. A boot explicitly requesting 16
 bpp passed. GDI now publishes the saved desktop depth to the VDD
 before ReEnable on return from VBE. It still checks the returned
-depth, pitch and masks. See the [gamma test](../TESTING.md#desktop-mode-and-readback-on-both-systems).
+depth, pitch and masks. See the [gamma test](../testing/display.md#desktop-mode-and-readback-on-both-systems).
 
 With the [primary display arguments](#primary-display-enable-arguments)
 used by Windows 98 SE, the BASE driver on Rage Pro PCI requested
@@ -960,7 +960,7 @@ case restore the old depth and call ReEnable again.
 ### Display modes of the driver
 
 Which modes Windows 98 SE offers with an installed display driver,
-and where it takes them from. Observed with [MODEPROBE](../TESTING.md#display-modes-of-the-installed-driver)
+and where it takes them from. Observed with [MODEPROBE](../testing/display.md#display-modes-of-the-installed-driver)
 on the QuickInstall reference in QEMU `-vga cirrus` (CL-GD5446, 4 MiB),
 driver CIRRUSMM.DRV from DXCIRRUS.INF, then on win98rw with the same
 files.
@@ -1066,7 +1066,7 @@ check that it leaves the screen ramp unchanged.
   each pair. The drivers performed the conversion. GDI32 passes
   all 16 bits of each component in both directions.
 
-The [DISPCHK gamma test](../TESTING.md#desktop-mode-and-readback-on-both-systems)
+The [DISPCHK gamma test](../testing/display.md#desktop-mode-and-readback-on-both-systems)
 also exercises the driver after CDS_TEST. These results concern
 the screen DC. [DirectDraw](../directx/ddraw.md#gamma-control) keeps
 the application's exact values on the primary and forwards exclusive
@@ -1129,7 +1129,7 @@ usual DirectX version resource gave the same DriverInit result.
 
 The PCI trace also showed two VirtualAlloc requests with NULL address,
 sizes 28h and 138A8h, flags 08003000h and protection 4. The
-[Windows 98 SE control](../TESTING.md#shared-virtualalloc-on-windows-98)
+[Windows 98 SE control](../testing/win32.md#shared-virtualalloc-on-windows-98)
 showed that these are shared allocations. KERNEL32 now places them
 in the shared arena. On repeat, the driver's VirtualFree calls used
 B90F4000h and B90F6000h instead of 00790000h and 007A0000h.
@@ -1378,7 +1378,7 @@ The first InquireInfo now reached the E0FFFCE4h read and returned
 PDEVICE. EnableDevice returned 1. GDI32 and the direct driver test
 now omit the string mapping and pass three null far pointers.
 
-At 16 bpp the [direct test](../TESTING.md#ati-base-primary-display)
+At 16 bpp the [direct test](../testing/rage-pro.md#ati-base-primary-display)
 on the regular emulator got PDEVICE size 58h, type 5250h and pitch
 1280. PATCOPY and SRCCOPY passed the pixel checks. The direct path
 and an active GDI screen exercise different callbacks in DriverInit.
@@ -1437,7 +1437,7 @@ different registration call (ECX = 4). The test loader is local
 to the experiment. Active BASE object creation with the full
 package remains open.
 
-On a [2D test disk](../TESTING.md#ati-base-2d-control) with the
+On a [2D test disk](../testing/rage-pro.md#ati-base-2d-control) with the
 ordinary loader, only the name of ATI3DRAE.DLL changed. On both
 PCI and AGP the active display now returned E0007870h from
 DriverInit and passed W16TEST /D. The successful path on PCI
@@ -1475,7 +1475,7 @@ imports bound to private addresses cannot be reused across
 processes. The two high builds passed the counter and unload
 checks. The low control still has separate data on win98rw.
 Sharing individual sections of private images remains open.
-See the [W32TEST checks](../TESTING.md#shared-dll-data).
+See the [W32TEST checks](../testing/win32.md#shared-dll-data).
 
 With the full BASE installation, the same DISPCHK /D on PCI at
 640×480×8 now passes the previous fault at 00749B66h. During
@@ -1501,7 +1501,7 @@ to 00 on that disk still gave the read fault at C024B000h.
 Two fresh copies ran DISPCHK /D at 640×480×8 with the same
 REGEDIT command before the display started. With eBMMode = 01 in
 the class key, DirectDrawCreate faulted at the same address.
-With [00 in that key](../TESTING.md#ati-base-with-ebmmode-off),
+With [00 in that key](../testing/rage-pro.md#ati-base-with-ebmmode-off),
 DirectDrawCreate succeeded. Both desktop depths passed DISPCHK
 in both directions on Rage Pro PCI and AGP, LT Pro AGP and XL PCI
 with the full package.
@@ -1585,7 +1585,7 @@ initialization fault precedes this step.
 
 ### ReEnable after DriverInit
 
-On Rage Pro PCI with the [BASE 2D control](../TESTING.md#ati-base-2d-control)
+On Rage Pro PCI with the [BASE 2D control](../testing/rage-pro.md#ati-base-2d-control)
 at 640×480×16, a test program kept a DirectDraw object open and
 called ChangeDisplaySettingsA for 8 bpp, then 16 bpp. It used
 DM_BITSPERPEL alone. There was no exclusive mode or VBE switch.
@@ -1614,7 +1614,7 @@ on exit. A successful change alone cannot establish HAL operation.
 
 ### Changing depth with DirectDraw open on Windows 98 SE
 
-On Rage Pro PCI the same [DISPCHK /D](../TESTING.md#desktop-mode-and-readback-on-both-systems)
+On Rage Pro PCI the same [DISPCHK /D](../testing/display.md#desktop-mode-and-readback-on-both-systems)
 binary started at 640×480×8 on both systems. The five BASE display
 files matched by SHA-256. On separate copies we changed only the
 name of ATI3DRAE.DLL to keep it out of the load path.
@@ -1651,4 +1651,3 @@ A one-byte buffer gave ERROR_MORE_DATA (234), type REG_BINARY and
 size 4 without a partial copy. We translate missing entries at the
 Win16 boundary only. With the former device name argument the
 helper saw 1012 for each option and InquireInfo still returned zero.
-

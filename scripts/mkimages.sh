@@ -8,6 +8,7 @@
 # configuration. A new test goes into the test set (and, if it needs a
 # folder of its own, into a folder of it) and into the AUTOEXEC.BAT of the
 # disk whose run starts it; scripts/test-qemu.sh looks for its PASS line.
+# With --test NAME, build just the temporary disk for scripts/test-module.sh.
 #
 #   build/test.img        AUTOEXEC runs W98RW /T and all the tests with /T
 #                         (scripts/test-qemu.sh "main": QEMU with a Sound
@@ -51,6 +52,42 @@ fd="$root/build/freedos"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# disk IMAGE [EXTRA-MIB] -- AUTOEXEC-LINES...: the test set plus what is in
+# $tmp/add (copied over it; made empty again afterwards) on a new disk
+disk_dir=$b
+disk() {
+    local img=$1 extra=16
+    shift
+    [[ $1 != -- ]] && { extra=$1; shift; }
+    shift
+    local t="$tmp/disk"
+    rm -rf "$t"
+    cp -a "$set" "$t"
+    [[ -d "$tmp/add" ]] && cp -a "$tmp/add/." "$t/"
+    printf '%s\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' "$fdconfig" > "$t/FDCONFIG.SYS"
+    printf '%s\r\n' "$@" > "$t/AUTOEXEC.BAT"
+    mkdisk_from "$disk_dir/$img" "$t" W98RW-TEST "$extra"
+    rm -rf "$t" "$tmp/add"
+    mkdir -p "$tmp/add"
+}
+mkdir -p "$tmp/add"
+
+set="$tmp/set"
+mkdir -p "$set"
+main_boot=('@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'SET W98RW_IDEDMA=ON' 'SET W98RW_UMB=D000-E6FF' 'W98RW /T TESTVXD.VXD')
+install_drivers=('W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN DRVINST /T /Q /F /A C:\PACK')
+fdconfig=$'FILES=40\r\nLASTDRIVE=Z'
+if [[ ${1:-} == --test && ( $2 == kernel || $2 == dpmi ) ]]; then
+    cp "$b/W98RW.COM" "$b/W98RW.SYS" "$b/TESTVXD.VXD" "$b/DONE.COM" "$set/"
+    if [[ $2 == dpmi ]]; then
+        cp "$b/DPMITEST.COM" "$set/"
+    else
+        cp "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/EMSTEST.COM" "$b/PICTEST.COM" "$set/"
+    fi
+    source "$root/scripts/test-module.sh" "$2"
+    exit 0
+fi
+
 # The test set: in C:\ (the current directory of the tests, and the
 # Windows directory: W98RW's configuration is the directory of W98RW.COM)
 set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
@@ -71,17 +108,17 @@ set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
 for f in "${set_files[@]/#/$b/}" "$b/host/drvinst" "$b/IOSTEST.VXD" "$fd/boot.img"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
-set="$tmp/set"
-mkdir -p "$set"
 cp -r "$b/drivers" "$set/DRIVERS"
 cp "${set_files[@]/#/$b/}" "$root/apps/fm/FM.INI" "$root/tests/drivers/TESTDRV.INF" "$root/tests/registry/REGTEST.REG" "$set/"
 printf 'win98rw hard disk test\r\n' > "$set/HDTEST.TXT"     # HDTEST reads it
 
 # Folders of their own, where a test needs one:
-# C:\TT: TrueType (TTTEST adds the fonts next to it and removes them again)
-mkdir -p "$set/TT"
-cp "$b/TTTEST.EXE" "$b/W98TTF.DLL" "$b/ttf/LSANS.TTF" "$b/ttf/LSANSB.TTF" "$b/ttf/LSANSI.TTF" \
-    "$b/ttf/LSANSBI.TTF" "$b/ttf/LSERIF.TTF" "$b/ttf/LMONO.TTF" "$set/TT/"
+if [[ ${1:-} != --test ]]; then
+    # C:\TT: TrueType (TTTEST adds the fonts next to it and removes them again)
+    mkdir -p "$set/TT"
+    cp "$b/TTTEST.EXE" "$b/W98TTF.DLL" "$b/ttf/LSANS.TTF" "$b/ttf/LSANSB.TTF" "$b/ttf/LSANSI.TTF" \
+        "$b/ttf/LSANSBI.TTF" "$b/ttf/LSERIF.TTF" "$b/ttf/LMONO.TTF" "$set/TT/"
+fi
 # C:\FS: the kernel's file system checks (FSTEST, and FSLOCK, which DOS runs
 # under FSTEST's volume lock)
 mkdir -p "$set/FS"
@@ -104,14 +141,15 @@ for d in EXACT CLASS OLD NEW; do
 done
 mkdir -p "$set/PACK/NEW/DISK1/FILES"
 python3 "$root/scripts/mkszdd.py" "$root/tests/drivers/pack/PACKTEST.TXT" "$set/PACK/NEW/DISK1/FILES/PACKTEST.TX_"
-# C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
-# scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS
-# window, a DPMI client of the window's VM next to the desktop's
-mkdir -p "$set/W4G"
-printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
-printf '@ECHO OFF\r\nSET DOS4G=QUIET\r\nSET PATH=C:\\W4G;%%PATH%%\r\nWMAKE -h -f C:\\W4G\\T.MAK\r\n' > "$set/W4G/W4GTEST.BAT"
-cp "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$set/W4G/"
-
+if [[ ${1:-} != --test ]]; then
+    # C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
+    # scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS
+    # window, a DPMI client of the window's VM next to the desktop's
+    mkdir -p "$set/W4G"
+    printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
+    printf '@ECHO OFF\r\nSET DOS4G=QUIET\r\nSET PATH=C:\\W4G;%%PATH%%\r\nWMAKE -h -f C:\\W4G\\T.MAK\r\n' > "$set/W4G/W4GTEST.BAT"
+    cp "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$set/W4G/"
+fi
 # The Windows directory's configuration, made the way a user makes it:
 # DRVINST installs TESTDRV.INF (TESTVXD.VXD as the driver of the Sound
 # Blaster node) into SYSTEM.INI and the base registry (SYSTEM.DAT and
@@ -131,32 +169,11 @@ cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
 "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/tests/registry/SETTINGS.INF"
 cp -r "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" "$win/SYSTEM" "$win/INF" "$set/"
 
-# disk IMAGE [EXTRA-MIB] -- AUTOEXEC-LINES...: the test set plus what is in
-# $tmp/add (copied over it; made empty again afterwards) on a new disk
-fdconfig='FILES=40'
-disk() {
-    local img=$1 extra=16
-    shift
-    [[ $1 != -- ]] && { extra=$1; shift; }
-    shift
-    local t="$tmp/disk"
-    rm -rf "$t"
-    cp -a "$set" "$t"
-    [[ -d "$tmp/add" ]] && cp -a "$tmp/add/." "$t/"
-    printf '%s\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' "$fdconfig" > "$t/FDCONFIG.SYS"
-    printf '%s\r\n' "$@" > "$t/AUTOEXEC.BAT"
-    mkdisk_from "$b/$img" "$t" W98RW-TEST "$extra"
-    rm -rf "$t" "$tmp/add"
-    mkdir -p "$tmp/add"
-}
-mkdir -p "$tmp/add"
-
 # test.img, the main run: all the tests on the Sound Blaster 16, with an
 # IOS driver where IOS looks for them, SYSTEM\IOSUBSYS (IOSTEST.VXD). Room
 # for what the tests write: REGTEST's hive, FSTEST's files, DRUNTEST's
 # image of the desktop. LASTDRIVE=Z as on the system disk: 26 current
 # directories, which each VM must still have of its own (VMTEST)
-fdconfig=$'FILES=40\r\nLASTDRIVE=Z'
 mkdir -p "$tmp/add/SYSTEM/IOSUBSYS"
 cp "$b/IOSTEST.VXD" "$tmp/add/SYSTEM/IOSUBSYS/"
 cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/PENPROBE.EXE" "$tmp/add/"
@@ -164,11 +181,15 @@ cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/PENPROBE.EXE" "$tmp/add/"
 cp -r "$win" "$tmp/modewin"
 "$b/host/drvinst" /Q /D "$tmp/modewin" "$root/tests/drivers/MODETEST.INF" 'ROOT\W98RW0002'
 cp "$tmp/modewin/SYSTEM.DAT" "$tmp/add/"
-disk test.img 96 -- '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'SET W98RW_IDEDMA=ON' 'SET W98RW_UMB=D000-E6FF' 'W98RW /T TESTVXD.VXD' \
+if [[ ${1:-} == --test ]]; then
+    source "$root/scripts/test-module.sh" "${2:?missing test name}"
+    exit 0
+fi
+disk test.img 96 -- "${main_boot[@]}" \
     'V86TEST /T' 'HDTEST /T' 'XMSTEST /T' 'EMSTEST /T' 'VCPITEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' \
     'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'ARBTEST /T' 'WINXW from batch' 'WINXTEST /T /N' 'W32RUN W32TEST /T' 'W32RUN DIOCTEST /T' 'W32RUN CONTEST /T' \
     'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN C:\TT\TTTEST /T' 'SET PATH=C:\TT;%PATH%' 'W32RUN TTTEST /T /OFF' \
-    'W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN DRVINST /T /Q /F /A C:\PACK' 'W32RUN GUITEST /T' 'W32RUN PENPROBE /T /C' \
+    "${install_drivers[@]}" 'W32RUN GUITEST /T' 'W32RUN PENPROBE /T /C' \
     'W32RUN DRUNTEST /T' 'W32RUN SWAPTEST /T' 'W32RUN APMTEST /T' 'W32RUN DBGTEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' \
     'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' \
     'W32RUN C:\FS\FSTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'SET W98RW_SOUND=auto' 'W32RUN SNDTEST /T' \

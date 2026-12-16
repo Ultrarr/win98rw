@@ -1,0 +1,364 @@
+# Native Windows 98 display drivers on the laptops
+
+[Manual testing](../TESTING.md) · [What to send](../TESTING.md#what-to-send)
+
+This checks whether a display driver of Windows 98 itself runs under
+win98rw: `W16TEST` loads the 16-bit driver (`.DRV`) through our
+`W16HOST.DLL`, calls its `Enable` and draws a red rectangle and a copy of
+it through the driver. Windows 98 files are not part of the project: take
+them from your own copy.
+
+| Laptop | Chip | Windows 98 files | INF and device id |
+|---|---|---|---|
+| Libretto 20CT | Cirrus CL-GD7548 | `CIRRUSMM.DRV`, `CIRRUS.VXD` | `DXCIRRUS.INF`, `PCI\VEN_1013&DEV_0038` |
+| Libretto 70CT | C&T 65550 | `CHIPS.DRV`, `CHIPS.VXD` | `DXCHIPS.INF`, `PCI\VEN_102C&DEV_00E0` |
+| VAIO C1X | NeoMagic NM2200 | vendor driver: `NMGC5.DRV`, `NMGC5VDD.VXD` | `NMGC5.INF`, `PCI\VEN_10C8&DEV_0005` |
+| VAIO Z505LE, C1VP | ATI Rage Mobility M1 | vendor driver: `ATI2DRAE.DRV`, `ATI2VXAE.VXD`, `ATI2I9AE.DLL` | `ATII9XAE.INF`, `PCI\VEN_1002&DEV_4C4D` |
+
+The Windows 98 files are in `C:\WINDOWS\SYSTEM` and `C:\WINDOWS\INF` of
+an installed Windows 98, or in the CAB archives of the CD (`EXTRACT /A
+D:\WIN98\BASE4.CAB CHIPS.DRV` walks the whole archive set). Windows 98
+has no driver for the NeoMagic NM2200 or the Rage Mobility; the vendors'
+Windows 98 packages have them:
+
+- NeoMagic (Sony's `VCD_NM_41015203.EXE`, a ZIP): the files lie in
+  `Video\` uncompressed. Use `NMGC5VDD.VXD` only (the INF also names a
+  second mini-VDD, `NMGC5VD2.VXD`, which is not needed here).
+- ATI (`wme-j5-30-1-b02.exe`, ATI's Mach64 package for Rage Pro to Rage
+  Mobility): unpack it with 7-Zip on another computer; in `ATIDrive\`
+  the files are compressed (`ATI2DRAE.DR_`, `ATI2VXAE.VX_`,
+  `ATI2I9AE.DL_`), and 7-Zip unpacks those too (rename the last letter
+  back: `.DRV`, `.VXD`, `.DLL`). `ATI2I9AE.DLL` must lie next to
+  `ATI2DRAE.DRV`: the driver loads it at `Enable`. The other ATI package
+  (`i37vid01.exe`, `Mobile9x\ATIDrive\`) has an older driver for the
+  M1 only, `ATI2DRAB.DRV` with `ATI2VXAB.VXD`, `ATI2I9AB.DLL` and
+  `ATII9XAB.INF`: try it if the first one fails. If DRVINST says the
+  INF has no device with id `4C4D`, the laptop's chip is another
+  Mobility. Check the actual ID (for example `4C52`) and send the
+  `configmg:` line containing `PCI\VEN_1002` from the current kernel log
+  or the ID from `W32RUN DRVINST /F`. The loader's `W98RW /T` switch is
+  for QEMU only.
+
+Checked in emulators: the Cirrus 5446 in QEMU works (the same
+`CIRRUSMM.DRV` as for the 7548). On [Rage Pro in 86Box](rage-pro.md)
+the Windows 98 SE driver passes a fixed-depth GDI check with two
+experimental settings. ATI's `ATI2DRAE.DRV` still fails to enable.
+There is no emulation of the C&T, NeoMagic or Rage Mobility
+chips (the NeoMagic driver loads in QEMU, its mini-VDD wants the chip's
+BIOS).
+
+Preparation (once, on another computer): copy the driver's files (the
+INF, the `.DRV`, the `.VXD` and ATI's `.DLL`) into one folder on the
+card, here `C:\DRV`. The mini-VDD must be named on the `W98RW` command
+line, so each step starts with F5 at `Starting FreeDOS` (which skips
+`AUTOEXEC.BAT`, so nothing is on the `PATH`) and full paths. The example
+is the Libretto 70CT:
+
+1. Boot with F5 and write the driver into the registry:
+
+       C:\WINDOWS\W98RW
+       C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST C:\DRV\DXCHIPS.INF PCI\VEN_102C&DEV_00E0
+
+   Expect `Installed: driver key Display\0000`.
+2. Reboot with F5 again, and run:
+
+       C:\WINDOWS\W98RW C:\DRV\CHIPS.VXD
+       C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\CHIPS.LOG /L C:\DRV\CHIPS.DRV /E
+
+What happens:
+
+- **Success**: the screen switches to 640x480 and shows a red rectangle
+  and its copy to the right and below. Send a photo and the file
+  `C:\DRV\CHIPS.LOG`; reboot after the photo.
+- **Failure**: `W16TEST: ...` lines on the screen, for example
+  `Enable(EnableDevice) returned 0x00000000`. Send them and the file
+  `C:\DRV\CHIPS.LOG`: it holds the available Win16 trace and, if the driver reports an error
+  itself, the lines `RegSetValueEx(..., ErrorCode ...)` and
+  `ErrorMessage` with its text.
+- `win98rw PANIC` in red: a photo of the screen.
+
+For another laptop the INF, the device id and the `.VXD`/`.DRV` names
+change as in the table. `DRVINST /L C:\DRV\NAME.INF` lists an INF's
+devices with their ids; the mini-VDD (`.VXD`) and the driver (`.DRV`)
+are in its `minivdd` and `drv` lines.
+
+With `/F`, W16TEST saves and flushes the results before loading the
+driver, before each Enable call, before drawing and before the group
+of DirectDraw escapes. If the client faults, the last `W16TEST: entering`
+line identifies the pending stage. The trace in that file ends before
+the stage. Check W98RW.LOG for the fault. On normal completion the
+final log replaces the intermediate one. A successful process exit
+alone only confirms that the module loaded. Check both Enable results.
+
+## W16HOST log ownership
+
+The regular `W16TEST /T` run on win98rw requests a missing module
+to produce a log entry even without /V. Check 78 uses HeapValidate
+to confirm that the buffer returned by W16_GetLog belongs to the
+shared heap. The display driver can start logging in the shell and
+a [game](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci) can append to
+that same log when it loads a Win16 module.
+
+## NE segment sizes
+
+The regular W16TEST run checks three exported data segments in
+W16TEST.DRV. A 30-byte request must expose 32 bytes, 31 must expose
+64 and 65535 must expose 65568. Check 79 tests GetSelectorLimit
+and check 80 tests GlobalSize. The old loader failed check 79 with
+1Dh instead of 1Fh. See [NE segment allocation](../cleanroom/win16-display.md#ne-segment-allocation).
+
+## Win16 generic thunk results
+
+Run W16TEST /T with its usual test files. Checks 100–105 compare
+the full register result with the Pascal return value and the
+Win32 module and export addresses. They cover KERNEL.513–516,
+including a missing export and the preserved high word of EAX on
+GetVDMPointer32W. The [SE control](../cleanroom/win16-thunks.md#76-generic-thunk-return-values)
+documents which registers each check can rely on. With the previous
+W16HOST.DLL the same test failed check 101 with EAX = A55A0000h.
+
+Check 106 repeats the [QT_Thunk](../cleanroom/win16-thunks.md#2-kernel32-the-32---16-side)
+subtraction from check 37 with a mapped Win16 data selector in ES.
+It checks both the result of 52 minus 9 and the returned selector.
+The previous KERNEL32.DLL faulted in memset on this second call.
+
+## Win16 static imports
+
+W16TEST check 81 prepares a temporary Windows directory under W16IMP
+in the working directory. W16TEST.DRV imports W16DLG, with W16DLG.DLL
+in its SYSTEM subdirectory. After loading the driver, check 82 looks
+up the imported module by its resident name before any explicit load
+by file name. The test restores WINDIR and keeps the copies until
+the version resource test has reopened the DLL. The earlier loader
+failed check 82. See [static imports](../cleanroom/win16-display.md#static-imports-from-the-system-directory).
+
+## Display modes of the installed driver
+
+`build/MODEPROBE.EXE` (from `make images`) logs the modes a system
+offers: the `MODES` keys of every display driver in the registry,
+`EnumDisplaySettings`, `CDS_TEST` on each listed mode and on eleven
+other sizes, and `IDirectDraw2::EnumDisplayModes` in normal mode, with
+refresh rates and in exclusive mode with `DDSCL_ALLOWMODEX`. `/S` then
+sets every GDI mode with ChangeDisplaySettings and logs the screen DC's
+size and depth, then restores. `/X` sets every exclusive DirectDraw mode
+and logs GetDisplayMode and a Lock of the primary. On Windows 98 put it
+in the StartUp folder: without switches it does all of that and appends
+to `C:\MODEPROBE.LOG`. Every line also goes to port E9h (QEMU's debug
+console). On win98rw use `W32RUN MODEPROBE /T /S /X`.
+
+The main QEMU disk runs it on W16MODE.DRV, a test driver that takes the
+resolution from VDD on ReEnable and has a ValidateMode (8, 16 and
+32 bpp up to 1200 KiB, never 24 bpp). DRVINST installs
+`tests/drivers/MODETEST.INF` into that disk's registry with eleven
+modes. The test wants seven GDI modes, 640×480×4 with
+DISP_CHANGE_RESTART, CDS_TEST through ValidateMode (1152×864×8 is
+accepted although unlisted), DirectDraw and GDI setting 800×600 and
+1024×768 through the driver, and the desktop restored at 640×480×8.
+
+The [Windows 98 SE comparison](../cleanroom/win16-display.md#display-modes-of-the-driver)
+used the QuickInstall image in QEMU `-vga cirrus` with CIRRUSMM.DRV.
+For win98rw, install DXCIRRUS.INF for `PCI\VEN_1013&DEV_00B8` with the
+host DRVINST into the disk's registry, copy the driver files, and run
+
+    W98RW /T CIRRUS.VXD
+    SET W98RW_DISPLAY=C:\SYSTEM\CIRRUSMM.DRV
+    W32RUN MODEPROBE /T /S /X
+
+`W16TEST /V` prints the HAL's mode table (`W16TEST: mode ...`).
+
+## Desktop mode and readback on both systems
+
+Build `build/DISPCHK.EXE` with `make images`. On a test desktop run it
+from a writable system disk or put it in the Windows 98 StartUp folder.
+It replaces `C:\DISPCHK.LOG` on each run. On win98rw in QEMU use
+`W32RUN DISPCHK /T` for port E9h output instead. The ATI test disk
+runs this on the RV100 after ACCTEST with a 32-bit starting depth.
+The main test disk runs it after HALTEST with W16RECT.DRV for
+8 → 16 → 8 and W16HIGH.DRV with /8 for 16 → 8 → 16. Both read the
+depth through VDD_GET_DISPLAY_CONFIG on ReEnable. W16HIGH starts
+with a 30h-byte PDEVICE and checks that the original selector can
+also hold a 40-byte header and 256 four-byte colours at 8 bpp.
+Require the initial, tested, active and restored depths for both
+runs with the Win16 driver still in control.
+
+Use `DISPCHK /I` to test just the initial desktop. It opens a screen
+DC, checks driver ownership on win98rw when W98RW_DISPLAY is set,
+then tests two fills and SRCCOPY. It skips ChangeDisplaySettings,
+including CDS_TEST, even if /8 or /32 is present. The main QEMU disk
+runs `DISPCHK /T /I` twice in succession with W16RECT.DRV. Expect
+two opening markers and seven DISPCHK passes in all, with only the
+five mode tests issuing CDS_TEST.
+
+Use `DISPCHK /D /32` on an 8 bpp desktop to request 640×480×32 and
+return to the starting mode. With `/D` the program keeps a DirectDraw
+object open and compares GetDisplayMode with a fresh screen DC at all
+four stages. The main QEMU test includes `DISPCHK /T /D /32` with
+W16RECT. Expect a pitch of 2560 in the active mode and 640 after
+restoration. HALTEST writes the bottom right pixel through GDI and
+reads it through DirectDraw, then repeats in the other direction.
+See the [BASE comparison](../cleanroom/ati-base.md#the-32-bpp-desktop).
+
+Add `/G` to test [GDI gamma ramps](../cleanroom/win16-display.md#gdi-gamma-ramps)
+on drivers with eight bits per channel at 16 bpp and no gamma
+support at 8 bpp. Use a test desktop. The probe writes a temporary
+curve, reads all three channels, restores the original and checks
+every entry. It expects a memory DC to reject both operations.
+The main QEMU test runs `DISPCHK /T /G` with W16RECT and
+`DISPCHK /T /8 /G` with W16HIGH. Both drivers export DDIGammaRamp
+at both depths and change dpCaps1 on ReEnable. Expect four
+successful gamma checks at each depth across the two runs.
+
+Run `W32RUN HALTEST /T /G` with W16HIGH at its 16 bpp desktop
+depth to check [DirectDraw gamma](../directx/ddraw.md#gamma-control).
+Use a disposable desktop. The test compares every component on the
+primary and the screen DC, enters exclusive mode with a live primary
+and sends WM_ACTIVATEAPP in both directions. It changes the desktop
+curve while the game is inactive and checks which curve returns
+when the game gives up exclusive access. Releasing the gamma interface
+and releasing the primary are separate checks.
+
+HALTEST /G first opens a normal and an emulation-only object and
+expects DDCAPS2_PRIMARYGAMMA on both device results, never on the HEL
+results, and working primary gamma on both. The other runs check the
+same objects without the flag: HALTEST on the 8-bit W16DISP and
+W16RECT desktops (both methods fail), DXTEST on the built-in 8-bit
+desktop (the palette applies the ramp) and DXTEST /W at 16 bpp (both
+methods fail, as does GDI). See [primary gamma without a driver
+ramp](../directx/ddraw.md#gamma-control).
+
+### Comparing pens with Windows 98
+
+`build/PENPROBE.EXE` (`make images`) draws 178 cases of styled and wide
+pens on a 40×40 DIB section and logs a CRC per case, with `/A` the
+pictures as text, and what `ExtCreatePen`, `CreatePen` and `GetObject`
+answer. Without switches it writes `C:\PENPROBE.LOG` (appended) with the
+pictures, for a run from the Windows 98 StartUp folder; `/T` logs to
+port E9h only. The main run (test.img) runs `PENPROBE /T /C`, which
+checks every line against `tools/penprobe/penref.h` (the Windows 98 SE
+results, and win98rw's own for the known differences) and ends
+`PENPROBE: PASS`. After a deliberate change to drawing, remake the file
+with `tools/penprobe/mkref.py WIN98.LOG WIN98RW.LOG` from a Windows 98
+log and a win98rw `/A` log. The rules and the remaining differences are
+in [cleanroom/pens.md](../cleanroom/pens.md).
+
+### Comparing Flip with Windows 98
+
+Build `build/FLIPPROBE.EXE` with `make images`. On the default device
+and on an emulation-only one (`DDCREATE_EMULATIONONLY`) it logs what
+FlipToGDISurface answers with no primary, a single primary and a flip
+chain, 400 GetScanLine and GetVerticalBlankStatus results, and Flip
+without `DDFLIP_WAIT` right after a flip: GetFlipStatus, Lock, Blt and
+GetDC of the back buffer meanwhile, 200 such flips in a row and a flip
+after WaitForVerticalBlank, at 640×480×8 and 320×200×8 with one and two
+back buffers. Without switches it appends to `C:\FLIPPROBE.LOG` (for the
+Windows 98 StartUp folder); every line also goes to port E9h. On
+win98rw use `W32RUN FLIPPROBE /T`. The results are in
+[directx/ddraw.md](../directx/ddraw.md#page-flips). QEMU's VGA turns the
+retrace bit over on every read of port 3DAh, so the counts of refused
+flips there depend on how often a driver reads it, not on time.
+
+### Comparing primary gamma with Windows 98
+
+Build `build/GAMPROBE.EXE` with `make images`. It logs both GetCaps
+dwCaps2 values and the IDirectDrawGammaControl results on a primary
+and a 64×32 offscreen surface for normal, emulation-only and
+hardware-only creation, in normal and exclusive mode. `/8` or `/16`
+first switches the desktop to 640×480 at that depth. Without switches
+it runs both depths in turn, so on Windows 98 put it in the StartUp
+folder and read `C:\GAMPROBE.LOG` (appended) afterwards. The lines also go
+to port E9h, the QEMU debug console. On win98rw use `W32RUN GAMPROBE
+/T /16` and so on, with W98RW_DISPLAY and W98RW_DDHAL as needed.
+
+For the Windows 98 SE control in QEMU we installed the QuickInstall
+image named in the [bench method](../BENCH.md) on a 2 GB disk and booted it
+with `-vga cirrus`, using the inbox Cirrus Logic 5446 PCI driver. Run
+it under the Rage Pro profiles in 86Box for a driver with a ramp.
+
+W16HIGH uses RGB565 to match the 16-bit VBE mode on QEMU when
+DirectDraw returns from 8 bpp. W16RECT still exercises RGB555.
+HALTEST sets distinct ramps on the primary and through GDI, switches
+16 → 8 → 16 and checks that restoring the primary preserves both
+curves. After one further DirectDraw write, releasing the primary
+must restore the GDI curve. Check all 768 components, allowing the
+driver to drop the low byte only on the screen. The QEMU test requires
+`HALTEST: primary gamma` to pass alongside both 8 bpp HAL runs.
+
+Add `/D` to open DirectDraw before testing the desktop. The probe
+holds the object until after the GDI changes and readback, then
+releases it before reporting PASS. It requests no exclusive access
+and creates no DirectDraw surfaces. Without /D the executable has
+no dependency on DDRAW.DLL.
+
+On win98rw the probe logs whether the display driver's HAL is active
+at creation. If W98RW_DDHAL explicitly selects 0 or 1, check for
+that value in the log. A mismatch fails the test. The Windows 98
+runtime has no W98RW_DDHalCalls export, so there the log shows
+the result of DirectDrawCreate and the same GDI checks. The main
+QEMU test repeats the W16RECT case with /D and both HAL settings.
+
+The probe records the initial mode, tests 640×480×16 (640×480×8
+with `/8`) with CDS_TEST and
+requests it with ChangeDisplaySettingsA without updating the registry.
+It checks the actual width, height and depth with a fresh screen DC,
+fills a red source rectangle and a green destination and reads a pixel
+from each. It then copies all 200×120 pixels with BitBlt (SRCCOPY).
+A pass requires both initial COLORREFs (000000FFh and 0000FF00h),
+red samples in both rectangles after copying and a return to the
+initial width, height and depth. The mode must stay unchanged after
+CDS_TEST. Both fills and the copy are checked again after restoration.
+Run on an idle
+desktop because another window painting over the test area can spoil
+the readback. On win98rw the probe uses W98RW_DispInfo to log the
+frame buffer, pitch, red mask and driver flag. When W98RW_DISPLAY is
+set, it requires the Win16 driver to own the screen at all three stages.
+On Windows 98 check the active driver and device separately. The
+SYSTEM.INI description can be stale.
+
+## The desktop on the Windows 98 driver
+
+GDI32 can use such a driver as the screen instead of a VESA mode
+(checked with the Cirrus driver in QEMU `-vga cirrus`). With the driver
+installed in the registry as in the [driver setup](#native-windows-98-display-drivers-on-the-laptops), after F5:
+
+    C:\WINDOWS\W98RW C:\DRV\CIRRUS.VXD
+    SET W98RW_DISPLAY=C:\DRV\CIRRUSMM.DRV
+    C:\WINDOWS\W32RUN C:\WINDOWS\SHELL.EXE
+
+The driver sets the mode and does screen to screen copies. It also
+handles solid fills and plain text at 8 bpp. GDI32 draws the rest. Without the
+variable, or if the driver does not load, GDI32 uses VESA as before.
+
+For the 86Box GD5429 VLB (1 MiB), install `DXCIRRUS.INF *PNP0914`
+with DRVINST on the first boot. Include SUPERVGA.DRV with CIRRUSMM.DRV,
+CIRRUS.VXD and CIRRUSMM.DLL. Check that W98RW starts only once on
+the next boot, with CIRRUS.VXD on its command line. An earlier INSTALL
+in FDCONFIG.SYS without the VxD will preempt it. Check W98RW.LOG for
+the mini-VDD, chip id 40, 1024 KiB and the GD5429 VFlatD base.
+For this test set `W98RW_VIDEO=640x480x8` before starting W98RW.
+W16TEST /E should give a 640x480x8 PDEVICE (type 5250h, pitch 640),
+a red rectangle and its copy. For NFS II SE compare the race's 8-bit
+primary Lock address against the VFlatD base in the same boot's log.
+The 16-bit intro uses a separate VBE shadow.
+
+`SET W98RW_W16TRACE=1` logs the driver's calls to the debug console.
+
+The driver's DirectDraw HAL ([cleanroom/ddhal.md](../cleanroom/ddhal.md))
+can be looked at without the desktop. With `CIRRUSMM.DLL` next to the
+driver, after the same `W98RW` line,
+
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /L C:\DRV\CIRRUSMM.DRV /N /D
+
+enables the driver, makes the DirectDraw escapes, loads the HAL DLL,
+calls its `DriverInit` and prints the `DDHALINFO` the driver hands over
+(callback tables, heaps, caps). Nothing is checked; for a laptop's
+driver send the output (or the `/F` file) as above.
+
+With the variable set, DirectDraw programs use the driver's HAL for
+surfaces in video memory at the desktop's mode:
+
+    SET W98RW_DISPLAY=C:\DRV\CIRRUSMM.DRV
+    C:\WINDOWS\W32RUN C:\TESTS\HALTEST /T
+
+prints `ddraw: HAL of the display driver: ...` and the speed of blits in
+video memory through it (`SET W98RW_DDHAL=0` for the same numbers by our
+HEL); `DXTEST /T` the same way runs all DirectDraw checks on it.

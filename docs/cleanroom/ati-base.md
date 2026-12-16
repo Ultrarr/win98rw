@@ -76,14 +76,14 @@ identifies the package if different driver revisions give other results.
 
 ## Windows 98 SE controls
 
-Use a fresh copy of the [installed SE guest](../TESTING.md#windows-98-se-control-on-rage-pro-pci)
+Use a fresh copy of the [installed SE guest](../testing/rage-pro.md#windows-98-se-control-on-rage-pro-pci)
 per run. On the test disk the active adapter used
 `HKLM\Software\ATI Technologies\Driver\0004\3DHAL`. Verify the index
 first. Leave the default alone for one run. On the other copy, set
 only the one-byte `eBMMode` there to 00 after the display has started
 and before loading DDRAW.DLL. On win98rw the display copies settings
 from the class key at startup. Use the
-[separate win98rw procedure](../TESTING.md#ati-base-with-ebmmode-off).
+[separate win98rw procedure](../testing/rage-pro.md#ati-base-with-ebmmode-off).
 
 Read the values before and after DirectDrawCreate and after Release
 and FreeLibrary. OpMode and both GART values were initially absent.
@@ -254,7 +254,7 @@ do not explain the 65-pixel case.
 
 ### Local and nonlocal video memory
 
-Repeat the PCI test on the [SE AGP control](../TESTING.md#windows-98-se-control-on-rage-pro-agp)
+Repeat the PCI test on the [SE AGP control](../testing/rage-pro.md#windows-98-se-control-on-rage-pro-agp)
 using the same BASE files and eBMMode 01. Query the two GART values
 under the active ATI driver software key before DirectDrawCreate,
 after creation and after releasing the object and unloading DDRAW.DLL.
@@ -300,7 +300,7 @@ returned caps and Lock pitch. Release each surface before the next.
   reserves a driver's nonlocal heap and sets these caps once the heap is
   reserved ([gart.md section 7](gart.md#7-directdraw-nonlocal-heaps)).
   BASE on AGP does not open the desktop on win98rw at present
-  ([TESTING.md](../TESTING.md#ati-base-with-the-default-settings)), so
+  ([TESTING.md](../testing/rage-pro.md#ati-base-with-the-default-settings)), so
   this table has not been measured again.
 
 ### Default placement and low video memory
@@ -335,7 +335,7 @@ either package. The following test isolates that difference.
 
 ### Shared DirectDraw creation modes
 
-On the [PCI control](../TESTING.md#windows-98-se-control-on-rage-pro-pci)
+On the [PCI control](../testing/rage-pro.md#windows-98-se-control-on-rage-pro-pci)
 with BASE and the 8 bpp desktop, load DDRAW.DLL once per run. Repeat
 with [DirectDrawCreate](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-directdrawcreate),
 [DirectDrawCreateEx](https://learn.microsoft.com/en-us/windows/win32/api/ddraw/nf-ddraw-directdrawcreateex)
@@ -2213,7 +2213,7 @@ increments are specific to these measurements. Keep the dwCaps2
 differences and the [rectangular heap](ddhal.md#8-heap-manager-exported-by-ddrawdll)
 test separate.
 
-See the [2D results](../TESTING.md#ati-base-with-the-default-settings)
+See the [2D results](../testing/rage-pro.md#ati-base-with-the-default-settings)
 and [Jazz 2](../GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci). None of
 these tests submits a 3D scene.
 
@@ -2557,7 +2557,7 @@ Forcing a success result on 70201h would disagree with the PCI control.
 
 ### Second desktop on Rage Pro PCI
 
-Use [two separate W32RUN clients](../TESTING.md#reopening-the-rage-pro-desktop)
+Use [two separate W32RUN clients](../testing/rage-pro.md#reopening-the-rage-pro-desktop)
 at 640×480×8 on the same boot. The first returns to DOS text mode.
 With BASE on 86Box 11669, the second gets through mini-VDD
 [registration](vdd.md#repeating-base-registration) but stalls before

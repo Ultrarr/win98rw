@@ -1,0 +1,209 @@
+# Sound
+
+[Manual testing](../TESTING.md) · [What to send](../TESTING.md#what-to-send)
+
+## Sound Blaster 16 from DOS
+
+In 86Box add a Sound Blaster 16 sound card (port 220h, IRQ 5, DMA 1 and
+5) and run
+
+    SET BLASTER=A220 I5 D1 H5 P330 T6
+    SBTEST
+    SBTEST /V
+
+Expect `SBTEST: PASS` both times (with `/V` the test runs in a new VM).
+SBTEST checks only SB16-compatible cards (DSP 4.xx): on the laptops' ESS
+AudioDrive and OPL3-SA it stops with code 2. With the Windows 98
+`SB16.VXD` driver (from your own copy of Windows 98): start the kernel
+as `W98RW SB16.VXD`, then `SBTEST /V`.
+
+## Sound in Win32 programs (WINMM)
+
+`W32RUN SNDTEST` checks our `WINMM.DLL`: timers (`timeGetTime`,
+`timeSetEvent`), `waveOut` sound output, `PlaySound`, the mixer and
+`mmio`. WINMM looks for a card in this order:
+
+| Chip | Laptops | How it is found | In QEMU |
+|---|---|---|---|
+| AC'97 on Intel ICH, SiS 7012, nVidia nForce, AMD 768/8111 | Libretto U100, tc1100 | by PCI | `-device AC97` |
+| WSS: AD1848, CS4231, OPL3-SA2/SA3 (YMF711/715/719) | Libretto 70CT | codec at 530h/604h/E80h/F40h (+4); IRQ and DMA are found by a trial playback or set with `SET W98RW_WSS=A530 I5 D1` | `-device cs4231a` |
+| ESS AudioDrive ES688/ES1688/ES18xx in native mode | VAIO C1X (ES1879) | like a Sound Blaster, plus identification with command E7h | none |
+| Yamaha DS-XG (YMF724–754) in SB Pro mode | Z505LE, C1VP | by PCI, if legacy audio is enabled in the BIOS | none |
+| Sound Blaster 2.0/Pro/16 | — | `BLASTER` or 220h | `-device sb16` |
+| PC speaker | Libretto 20CT (no sound chip) | always, when nothing above answers | `-machine pcspk-audiodev=...` (tones only, see below) |
+
+`SET W98RW_SOUND=sb` (or `wdm`, `native`, `wss`, `ac97`, `spk`, `none`) selects the driver
+explicitly; `SET W98RW_AC97=48` forbids variable rate on the AC'97 codec
+(if it is broken there: then WINMM and DirectSound convert everything to
+48 kHz themselves). The kernel log shows what was found: `winmm: Crystal
+CS4231 codec at 534, IRQ 9, DMA 3`, `winmm: Intel ICH4 AC'97 at ...` and
+so on.
+
+A Sound Blaster needs the `BLASTER` variable, as above. The program plays
+in sequence: 0.5 s of a 1000 Hz tone, then about 0.8 s of a 500 Hz tone
+(with a pause and a repeat) and about 0.6 s of a 750 Hz tone; there must
+be no clicks or gaps. Expect `SNDTEST: PASS`; without a card,
+`no sound card, wave checks skipped`.
+
+MIDI: the FM synthesizer (OPL2 or OPL3 at 388h: Sound Blaster, ESS,
+OPL3-SA, DS-XG in SB mode) becomes a MIDI device, the MPU-401 the next
+one; `MIDI_MAPPER` plays on the first (`SET W98RW_MIDI=mpu` puts the
+MPU-401 first). The instruments are our own: one for each of the 16
+General MIDI families and six drums, so it sounds modest. At the end
+SNDTEST plays a flute C6 (0.6 s), then an E5 that is bent up two
+semitones with the pitch wheel halfway through; the log shows
+`winmm: OPL3 FM synthesizer at 388` and `SNDTEST: FM notes played`;
+without a synthesizer, `no FM synthesizer, MIDI checks skipped`.
+`SET W98RW_FM=2` treats the chip as an OPL2 (9 voices, mono),
+`SET W98RW_FM=0` leaves it alone.
+
+Then SNDTEST plays music the way games do. Through a MIDI stream
+(`midiStream*`): a G5 for 0.5 s and an A5 for 0.5 s at double tempo.
+Through the MCI sequencer (it reads .MID files of format 0 and 1 and
+RIFF RMID): an E6, 0.6 s, from a small SNDTEST.MID it writes; the log
+shows `SNDTEST: MIDI stream and MCI sequencer played`. Through MCI
+`waveaudio` (PCM .WAV files): 0.4 s and 0.2 s of a 1400 Hz tone, and
+`SNDTEST: MCI wave audio played`. AVI files play through the `avivideo`
+driver (see [Video](graphics.md#video)). CD audio through MCI (`cdaudio`) is checked
+by CDW32 on the system images' CD (see the IFS run): QEMU's drive has one
+data track and no audio, so the checks are the table of contents, the
+time formats and a silent play that ends after its length.
+
+## PC speaker
+
+Without a sound chip (the Libretto 20CT, or 86Box's `libretto-20ct.cfg`
+profile) WINMM plays through the PC speaker. Wave sound and DirectSound
+play as 8-bit mono up to 18643 Hz: other formats are converted down, 22
+and 44 kHz to 16 kHz. The speaker is driven by pulse width
+(`kernel/pcspk.c`): while sound plays, the timer interrupts 18643 times a
+second and each tick sets the speaker's duty cycle to the next sample.
+That costs processor time while something plays (on a 486 DX4/75 we
+expect about a tenth) and nothing otherwise. `SET W98RW_PCSPK=80` lowers
+the carrier to 14915 Hz (fewer interrupts; 40 to 149 PIT counts a tick,
+64 by default), `SET W98RW_PCSPK=0` turns the speaker off as a sound
+device. The kernel log shows `pcspk: 11025 Hz samples on a 18643 Hz
+carrier` when a sound starts.
+
+MIDI without an FM synthesizer goes to the speaker too: one note at a
+time as a square wave (`PC Speaker MIDI`, drums left out), while no wave
+sound plays. `Beep(hz, ms)` plays its tone; `MessageBeep` plays the
+event's sound from the sound scheme if there is one, else a short beep.
+
+On the speaker SNDTEST plays the same tones as on a card (the volume is
+lower and there is some hiss), then a silent stretch of 7 s in which it
+prints `processor taken by the speaker's samples, percent N` (a rough
+measure: the share of a busy loop lost while the speaker ticks; please
+send us the number from the 20CT or from 86Box) and checks the clock
+against the RTC, then a 1500 Hz Beep (0.3 s), A4, C6 over it and A4
+again on the MIDI device, and the MIDI stream and sequencer tunes.
+
+QEMU's speaker plays only square waves, so the samples cannot be heard
+there (the automatic tests read them back from the kernel's log). In
+86Box they can: it emulates the speaker's output as it is.
+
+## Native Windows 98 sound drivers
+
+WINMM can play through a sound card's own Windows 98 driver: the 16-bit
+`.DRV` that its INF installs, loaded by `W16HOST.DLL`, with the card's VxD
+loaded by the kernel ([cleanroom/mmsystem-drivers.md](../cleanroom/mmsystem-drivers.md)).
+The backend is `native`, tried after `wdm` and before our own chip
+drivers; it takes the first wave driver the registry lists under a
+`MEDIA` class key. `SET W98RW_SOUND=native` asks for it by name;
+`SET W98RW_DRV16=FILE.DRV` names the driver by hand (it then runs without
+a device node unless the registry has one). The log shows
+`winmm: <device name> (native)`.
+
+Device nodes for the driver's VxD: a PCI card whose driver key names a VxD
+gets one from its PCI resources; a Sound Blaster from `BLASTER`; a Windows
+Sound System codec from `SET W98RW_WSS=A530 I9 D3` (`ROOT\*PNPB007\0000`).
+Install the card with `DRVINST` from its INF first.
+
+Testing locally with Windows 98's own drivers (never commit them): take
+the Sound Blaster 16 section of the CD's `WAVE.INF` with `SB16.VXD`,
+`SB16SND.DRV`, `SBFM.DRV` and `CSPMAN.DLL`, install it with `DRVINST`
+into a scratch `WINDOWS` directory on a hard disk image, then run
+`SNDTEST` and `DSTEST` with `BLASTER=A220 I5 D1 H5 P330 T6` and QEMU
+`-device sb16`.
+Observed: the Sound Blaster 16 driver plays in QEMU and SNDTEST passes;
+its latency check (43: sound within 100 ms after a `Sleep`) sometimes
+fails because that driver queues more ahead. QEMU's `es1370` drops byte
+writes (no interrupts for byte-writing drivers) and its `cs4231a` has no
+WSS ID port, so those native drivers cannot be checked in QEMU.
+
+In CI, `native.img` (group `sound`) runs `SNDTEST` and `DSTEST` through
+the hand-made test driver `W16SND.DRV` (`tests/w16snd.asm`): no hardware,
+it marks headers done by `timeGetTime` and answers `GETPOS`. A second
+test driver, `W16MID.DRV` (`tests/w16mid/`, C), loaded through
+`W98RW_DRV16MORE`, has a MIDI output device and a mixer: SNDTEST checks
+117-123 send it short and long MIDI messages, set its volume, and see the
+wave volume reach its mixer.
+
+## DirectSound
+
+`W32RUN DSTEST` checks our `DSOUND.DLL` on the same card: the primary
+buffer and its format, secondary buffers, mixing two buffers, frequency,
+volume and pan, duplicates, streaming through the write cursor, 3D
+buffers and the listener. You hear in sequence: about 0.6 s of a 440 Hz
+tone, 0.5 s of a 440 + 1500 Hz chord, 0.5 s of an 880 Hz tone (the same
+data at double frequency), 0.7 s of a 2000 Hz tone and 0.3 s of a
+1200 Hz tone. Expect `DSTEST: PASS`. While DirectSound holds the card,
+`waveOutOpen` from another program gets `MMSYSERR_ALLOCATED`, as in
+Windows 98 without a DirectSound driver.
+
+At the end DSTEST measures the mixer (no card needed): lines
+`DSTEST: mixer, 16 voices at 22050 Hz, ms per s N` for 16 and 32 voices
+at 22 and 44 kHz give the milliseconds of CPU one second of sound takes
+(100 is 10 % of the CPU). On a CPU with MMX each line is followed by
+`the same with the integer kernels`, and both kernels must make the same
+sound. `SET W98RW_DSCPU=pentium` (or `486`) forces the integer kernels;
+the log shows the choice as `dsound: mixer MMX`.
+
+On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
+`DSTEST: mixer` lines: they show what the MMX kernels gain on a real
+Pentium MMX and Crusoe, which `-icount` in QEMU does not model
+([directx/dsound.md](../directx/dsound.md)).
+
+## Recording
+
+QEMU can only record through AC'97, so the other chips need the laptops.
+
+- `W32RUN RECTEST` checks the input device, a `waveIn` stream and a
+  DirectSound capture buffer without recording; expect `RECTEST: PASS`
+  and a line `RECTEST: input <chip> Wave In`.
+- `W32RUN RECTEST /P` records 3 seconds from the microphone (say
+  something) and plays them back; you should hear yourself. The line
+  `peak (of 32767)` says how loud the recording was: near 0 means the
+  input was silent (a muted or other input on that chip).
+
+Please send the log and whether you heard the recording, for each laptop
+with sound: 70CT (OPL3-SA, WSS), C1X (ESS), Z505LE and C1VP/C1MW (DS-XG
+in SB mode), U100, tc1100 and the other AC'97 ones. The Sound Blaster,
+ESS and WSS chips cannot play and record at once: on them a recording
+while something plays gets `MMSYSERR_ALLOCATED`.
+
+## DirectMusic
+
+`W32RUN DMTEST` lists the DirectMusic ports, loads a MIDI file and a DLS
+collection from memory and plays them through the performance
+([directx/dmusic.md](../directx/dmusic.md)). You hear: about 0.6 s of D5 on
+a flute-like tone (587 Hz) from the software synthesizer, 0.6 s of a
+1837 Hz sine (the DLS instrument), then 0.6 s of D5 on the FM chip. It
+prints the length of the first segment (about 8496000, in 100 ns units:
+0.6 s at 120 beats a minute and 0.25 s at 240) and the synthesizer's CPU
+load in tenths of a per cent. Expect `DMTEST: PASS`; without an FM chip
+it says its FM checks were skipped.
+
+`SET W98RW_DMPORT=synth` (or `fm`, `mpu`) chooses the default port;
+without it the synthesizer is the default on CPUs with MMX and the FM
+chip below. `SET W98RW_DMLATENCY=80` sets how far ahead (20–400 ms) the
+synthesizer writes into its DirectSound buffer.
+
+On the laptops (QEMU's CPU speed says nothing here):
+
+- [ ] Libretto 70CT, VAIO C1X, Z505 (and the 20CT for the FM part): run
+  `W32RUN DMTEST` and send the `CPU load` line. You should hear both
+  synthesizer notes clean (no crackle) and the FM note.
+- [ ] The same with `SET W98RW_DMLATENCY=40`: still no crackle?
+- [ ] If Windows 98's `GM.DLS` is on the disk and the registry's
+  `GMFilePath` names it, a game's MIDI music should sound with those
+  instruments, not the built-in set.

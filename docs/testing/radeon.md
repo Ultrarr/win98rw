@@ -1,0 +1,124 @@
+# Radeon 7000 on QEMU
+
+[Manual testing](../TESTING.md) · [What to send](../TESTING.md#what-to-send)
+
+Use a separate win98rw disk and QEMU with
+`-vga none -device ati-vga,model=rv100,vgamem_mb=128,guest_hwcursor=true`.
+Copy EXTRA's `[GFX]_ati_radeon_7-8-9xxx_3.06` (revision 71694ea) to
+`C:\RV`, keeping `B_11914` next to `C8_11774.INF`. Check the PCI
+match and install the model for 1002:5159.
+
+    C:\WINDOWS\W98RW
+    C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST /F C:\RV
+    C:\WINDOWS\W32RUN C:\WINDOWS\DRVINST C:\RV\C8_11774.INF PCI\VEN_1002&DEV_5159
+
+DRVINST installed 24 files into DISPLAY\0000's configuration. With
+the disk path ignored, it found the model but missed all 24 files.
+Reboot and run the display probe.
+
+    SET W98RW_PCSPK=0
+    SET W98RW_VIDEO=640x480x8
+    C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATI2VXAG.VXD
+    C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\RVE.LOG /L C:\WINDOWS\SYSTEM\ATI2DRAG.DRV /E /D
+
+Repeat at 640x480x16. Check RVE.LOG as well as the exit code.
+The old 32-segment limit rejected ATI2I9AG.DLL and InquireInfo
+returned zero. With all 72 segments loaded, LibMain returned 1
+for both the DRV and DLL. The two runs now give these results.
+
+| Mode | InquireInfo AX | PDEVICE bytes requested | EnableDevice AX |
+|---|---|---|---|
+| 640x480x8 | 006Eh | 0488h | 0 |
+| 640x480x16 | 006Eh | 0088h | 0 |
+
+ATI2VXAG.VXD loaded, but there was no mini-VDD registration report
+and the VDD API 83h calls showed no REGISTER_DISPLAY_DRIVER callback.
+Both probes ended with an empty PDEVICE. The vendor display path
+is still unavailable.
+
+W16TEST.DRV exercises the same segment count without vendor files.
+Its automatic data, fixed exports and internal selector relocations
+use segment 72. The old loader fails check 04. W16TEST /T now
+passes on QEMU with both 486 and Pentium III CPUs.
+
+The regular boot above does not send PNP_NEW_DEVNODE to the display
+mini-VDD. To send it, name the mini-VDD for the boot as well.
+
+    SET W98RW_VDD_PNP=ATI2VXAG.VXD
+
+The VxD finds 1002:5159 through the BIOS Find PCI Device call, maps
+8000h bytes at FEBF0000h and calls KeQueryPerformanceCounter by
+[INT 2Eh](../cleanroom/vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0).
+Windows 98 SE makes the same call at the same point. Before the kernel
+handled it, the boot stopped at vector 46 (2Eh) with EAX 800000ECh.
+With `W98RW /T` the log shows two `INT 2Eh 800000ec
+KeQueryPerformanceCounter` lines. Then `configmg: mini-VDD ATI2VXAG.VXD
+PNP_NEW_DEVNODE: CR 0, CF 1`, 20 of 62 mini-VDD functions registered
+and GET_CHIP_ID 51591002h. With the node, the VDD API 83h calls from
+ATI2DRAG.DRV reach REGISTER_DISPLAY_DRIVER. InquireInfo at 640x480x8
+returned 10FF006Eh instead of 006Eh and EnableDevice still returned 0.
+The notification remains experimental. Keep it separate from the
+normal EnableDevice result.
+
+To find the call on Windows 98 SE, install the same package there on
+QEMU RV100 and boot with `-s -S`. Stop gdb at the address of IDT
+entry 2Eh and record EAX, the stack words and where execution returns.
+Record only registers, stack words and addresses, never code bytes.
+
+To compare the mini-VDD's work with Windows 98 SE, run both systems
+with `-trace 'ati_mm_*' -D file` and diff the MMIO order. On SE, set
+hardware breakpoints at the mini-VDD's control procedure and on
+returns into its object ranges from VMM, VDD and CONFIGMG services
+(service tables at DDB+30h), and log the client registers at EBP.
+The six differences this found are in
+[mini-VDD boot on RV100](../cleanroom/vdd.md#mini-vdd-boot-on-rv100).
+After the fixes the PNP_NEW_DEVNODE MMIO order matches SE, but
+EnableDevice still returns 0: the driver skips API 83h query 0Ch.
+
+`-trace pci_cfg_read -trace pci_cfg_write` on both systems compares
+configuration space as drivers see it; diff the last bus scan (the
+mini-VDD's PCI BIOS B108h reads, 16 bytes per function, twice). To
+see which service calls a driver makes before a point, a QEMU TCG
+plugin that logs the data addresses read by instructions inside the
+driver's object range shows the reads of VMM's service table (one per
+call) without reading code. Hooking VMM service 17Dh (`_lmemcpy`) and
+logging its three stack arguments showed where the RV100 mini-VDD
+takes its BIOS tables from on QEMU: conventional memory, not a video
+BIOS ([RV100 video BIOS tables](../cleanroom/vdd.md#rv100-video-bios-tables-on-qemu)).
+That is why EnableDevice differs from SE there, so Radeon 7000
+EnableDevice cannot be compared with SE on QEMU.
+
+TESTVXD checks those answers on every PCI display: VDD_EnableDevice
+returns its mask for the display node, DISPLAYINFO has info flags C0h
+and zero refresh limits, the command register has bits 0 to 2 set, an
+enumerator write of one byte changes only that byte, `Get_DDB` with
+id 1 gives VMM's DDB with entry 1AEh, and `_MapPhysToLinear` of zero
+bytes maps. All of them count towards VXDTEST check 15.
+
+To test VxD selector lifetime, load TESTVXD at boot and run
+DPMITEST, VMTEST and VXDTEST in that order. TESTVXD allocates a
+selector at Sys_VM_Init. VXDTEST check 15 asks the driver to read
+back its descriptor and free it. Running VXDTEST without a preceding
+protected-mode client skips the client exit that exposed the bug.
+
+With `W98RW /T`, the VMM page selftest aliases two pages of a test
+allocation by copying the frame number of the second into the first
+entry. It checks that only the second still maps its own RAM and that
+freeing the block returns both original frames exactly once.
+
+TESTVXD requests the same two device pages twice through
+`_MapPhysToLinear` and checks an unaligned subrange ending at the
+page boundary. It then extends that request by one byte and verifies
+the third physical page with `_CopyPageTable`. These checks never
+read or write device memory. They contribute to VXDTEST check 15.
+
+With a PCI display, TESTVXD also checks an unaligned read spanning
+the class code and a rejected read crossing the 256-byte boundary.
+For a display with an
+assigned memory BAR0, TESTVXD compares it with the first memory base
+from CM_Get_Alloc_Log_Conf and checks for a nonzero length. The video test disks
+install VDDTEST.INF. The Cirrus boot checks that display notification
+is off by default. The ATI boot selects TESTVXD.VXD by name and checks
+the load type and devnode against DISPLAYINFO. Before accepting
+the node, TESTVXD also checks that the earlier VDD service 14h reply
+already contained the `w16disp.drv` name installed by VDDTEST.INF.
