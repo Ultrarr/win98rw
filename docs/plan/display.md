@@ -35,7 +35,7 @@ active GDI screen.
    general protection fault. Compare the mini-VDD reply and selector
    at the first divergence. With explicit display PnP the stop at
    `DF:2380` after VDD 87h was the null-pointer page closed to the
-   driver's USE32 segment: fixed in #PRNUM, W16TEST 114. Repeat the
+   driver's USE32 segment: fixed in #462, W16TEST 114. Repeat the
    explicit PnP run, then the defaults. Keep [A06](games.md#a-directdraw-and-gdi)
    separate. If the desktop opens, take the C06b measurements.
 2. **C01b · Stock ATIR3.** The `EnableDevice` stop in #444 predates the
