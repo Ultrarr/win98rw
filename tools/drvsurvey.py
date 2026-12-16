@@ -94,49 +94,127 @@ def company(data):
 
 # ------------------------------------------------------------ what we have
 
-def our_vxd_services():
-    """{device id: set(service numbers)} the kernel registers."""
+class SurveyError(Exception):
+    """The kernel sources could not be read as the survey expects."""
+
+NUM = r'(?:0[xX][0-9A-Fa-f]+|\d+)[uUlL]*'
+ARG = r'(' + NUM + r'|[A-Za-z_]\w*)'     # a service number: literal or name
+MACRO = re.compile(r'[A-Z_][A-Z0-9_]*')
+
+def strip_comments(t, strings=True):
+    """C text with comments (and, with strings, the insides of string and
+    character literals) blanked out, so that neither looks like a
+    registration; line numbers are kept."""
+    def blank(m):
+        s = m.group(0)
+        if s[0] in '"\'':
+            if not strings:
+                return s
+            return s[0] + ' ' * (len(s) - 2) + s[-1]
+        return re.sub(r'[^\n]', ' ', s)
+    return re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|/\*.*?\*/|//[^\n]*', blank, t, flags=re.S)
+
+def c_defines(path, seen=None):
+    """{name: (value text, file:line)} of the object-like #defines of a C
+    file and of the "..." headers it includes, the file's own last."""
+    seen = set() if seen is None else seen
+    path = os.path.normpath(path)
+    if path in seen or not os.path.exists(path):
+        return {}
+    seen.add(path)
+    with open(path, encoding='latin-1') as fh:
+        t = strip_comments(fh.read(), strings=False)
+    defs = {}
+    for m in re.finditer(r'^\s*#\s*include\s+"([^"]+)"', t, re.M):
+        defs.update(c_defines(os.path.join(os.path.dirname(path), m.group(1)), seen))
+    for m in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+([^\n]*?)[ \t]*$', t, re.M):
+        defs[m.group(1)] = (m.group(2), '%s:%d' % (os.path.basename(path), t.count('\n', 0, m.start()) + 1))
+    return defs
+
+def service_number(arg, defs, where, errors):
+    """The number a registration's first argument names, or None when it
+    is no constant (a run-time index such as svc_tab[n] in a loop). A
+    macro name that is not defined, or not as a number, is an error."""
+    chain = []
+    while True:
+        arg = arg.strip()
+        while arg.startswith('(') and arg.endswith(')'):
+            arg = arg[1:-1].strip()
+        if re.fullmatch(NUM, arg):
+            return int(arg.rstrip('uUlL'), 0)
+        if not chain and not MACRO.fullmatch(arg):
+            return None
+        if not MACRO.fullmatch(arg) or arg in chain:
+            errors.append('%s: %s is not a service number' % (where, ' -> '.join(chain + [arg])))
+            return None
+        if arg not in defs:
+            errors.append('%s: unknown service name %s' % (where, ' -> '.join(chain + [arg])))
+            return None
+        chain.append(arg)
+        arg = defs[arg][0]
+
+def our_vxd_services(root=None):
+    """{device id: set(service numbers)} the kernel registers. Service
+    numbers may be written as literals or as #define names (the file's
+    own or those of headers it includes, common/vendor/*.h among them);
+    names are resolved only where a service is registered. Raises
+    SurveyError when a registration names a number that cannot be
+    resolved."""
+    root = root or ROOT
     have = collections.defaultdict(set)
-    kdir = os.path.join(ROOT, 'kernel')
+    errors = []
+    kdir = os.path.join(root, 'kernel')
+
+    def source(f):
+        path = os.path.join(kdir, f)
+        with open(path, encoding='latin-1') as fh:
+            return strip_comments(fh.read()), c_defines(path)
+
+    def add(dev, arg, t, m, f, defs):
+        where = '%s:%d' % (f, t.count('\n', 0, m.start()) + 1)
+        n = service_number(arg, defs, where, errors)
+        if n is not None:
+            have[dev].add(n)
+
     files = {'vpicd.c': 3, 'vdmad.c': 4, 'v86mmgr.c': 6, 'vxdldr.c': 0x27, 'vdd.c': 0x0A,
              'ios.c': 0x10, 'configmg.c': 0x33}
     for f in ('vmm.c', 'vmmpage.c', 'vmmev.c', 'config.c'):
-        t = open(os.path.join(kdir, f)).read()
-        for m in re.finditer(r'\b(?:reg|creg)\(\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(\w+)', t):
-            have[1].add(int(m.group(1), 0))
-        for m in re.finditer(r'\bsvc_tab\[\s*(0x[0-9A-Fa-f]+|\d+)\s*\]\s*=\s*([^;]+);', t):
+        t, defs = source(f)
+        for m in re.finditer(r'\b(?:reg|creg)\(\s*' + ARG + r'\s*,\s*(\w+)', t):
+            add(1, m.group(1), t, m, f, defs)
+        for m in re.finditer(r'\bsvc_tab\[\s*' + ARG + r'\s*\]\s*=\s*([^;]+);', t):
             if 'unimpl' not in m.group(2):
-                have[1].add(int(m.group(1), 0))
+                add(1, m.group(1), t, m, f, defs)
     for f, dev in files.items():
-        t = open(os.path.join(kdir, f)).read()
-        t = re.sub(r'/\*.*?\*/', '', t, flags=re.S)
-        for m in re.finditer(r'\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*(\w+)\s*\}', t):
-            fn = m.group(2)
-            if 'unimpl' in fn:
+        t, defs = source(f)
+        for m in re.finditer(r'\{\s*' + ARG + r'\s*,\s*(\w+)\s*\}', t):
+            if 'unimpl' in m.group(2):
                 continue
-            line = t[t.rfind('\n', 0, m.start()):m.start()]
             d = 0x44A if f == 'configmg.c' and re.search(r'\bmms?\b|mm_', t[max(0, m.start() - 300):m.start()].split(';')[-1]) else dev
-            have[d].add(int(m.group(1), 0))
-        for m in re.finditer(r'\b(\w*tab)\[\s*(0x[0-9A-Fa-f]+|\d+)\s*\]\s*=\s*([^;]+);', t):
+            add(d, m.group(1), t, m, f, defs)
+        for m in re.finditer(r'\b(\w*tab)\[\s*' + ARG + r'\s*\]\s*=\s*([^;]+);', t):
             if 'unimpl' in m.group(3):
                 continue
             d = 0x44A if m.group(1).startswith('mm') else dev
-            have[d].add(int(m.group(2), 0))
+            add(d, m.group(2), t, m, f, defs)
     # kernel/vxdsys.c: several devices, one table each (named after it)
-    t = re.sub(r'/\*.*?\*/', '', open(os.path.join(kdir, 'vxdsys.c')).read(), flags=re.S)
+    t, defs = source('vxdsys.c')
     sysdev = {'shell': 0x17, 'vwin32': 0x2A, 'vtd': 0x05, 'vkd': 0x0D, 'vmd': 0x0C, 'ddraw': 0x4A}
     for m in re.finditer(r'struct builtin_svc (\w+)\[\]\s*=\s*\{(.*?)\};', t, re.S):
-        for e in re.finditer(r'\{\s*(0x[0-9A-Fa-f]+|\d+)\s*,\s*\w+\s*\}', m.group(2)):
-            have[sysdev[m.group(1)]].add(int(e.group(1), 0))
-    for m in re.finditer(r'TAB_FN\((\w+)_tab,\s*(0x[0-9A-Fa-f]+|\d+)', t):
-        have[sysdev[m.group(1)]].add(int(m.group(2), 0))
+        for e in re.finditer(r'\{\s*' + ARG + r'\s*,\s*\w+\s*\}', m.group(2)):
+            add(sysdev[m.group(1)], e.group(1), t, m, 'vxdsys.c', defs)
+    for m in re.finditer(r'TAB_FN\((\w+)_tab,\s*' + ARG, t):
+        add(sysdev[m.group(1)], m.group(2), t, m, 'vxdsys.c', defs)
     # NTKERN.VXD's service table (ntkern/vxd/ddb.asm), which the kernel
     # loads for a VxD that links to it
-    t = open(os.path.join(ROOT, 'ntkern', 'vxd', 'ddb.asm')).read()
+    with open(os.path.join(root, 'ntkern', 'vxd', 'ddb.asm')) as fh:
+        t = fh.read()
     tab = re.search(r'^services:\n(.*?)^NSERVICES', t, re.M | re.S)
     if tab:
         for i, _ in enumerate(re.findall(r'^\s+dd\s+\w+', tab.group(1), re.M)):
             have[0x4B].add(i)
+    if errors:
+        raise SurveyError('\n'.join(errors))
     return have
 
 def our_vmm_names():
@@ -484,7 +562,10 @@ def main():
     ap.add_argument('--names', help='directory with Wine .spec files of the 16-bit modules, for ordinal names')
     a = ap.parse_args()
 
-    vxd_have = our_vxd_services()
+    try:
+        vxd_have = our_vxd_services()
+    except SurveyError as e:
+        sys.exit('drvsurvey: kernel service registrations:\n%s' % e)
     vmm_names = our_vmm_names()
     dev_names, svc_names = ddk_names(a.ddk)
     dlls = our_dlls()

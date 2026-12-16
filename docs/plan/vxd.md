@@ -53,20 +53,24 @@ virtual disks for write tests.
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
-| G08 | Check inventory first | [Verify the survey](#g08-driver-pack-survey) before generating the next BASE and EXTRA tables. |
+| G08 | G08a done, G08b next | [Regenerate the pack report](#g08-driver-pack-survey) for BASE and EXTRA with the corrected inventory. |
 
 ### G08. Driver pack survey
 
-**G08a · Service inventory.** At #449 the numeric-only parser in
+**G08a · Service inventory.** Done. At #449 the numeric-only parser in
 [drvsurvey.py](../../tools/drvsurvey.py) counted 212 VMM services instead
-of 225 even though [config.c](../../kernel/config.c) still registered
-all 13 registry calls (`0x148`–`0x152`, `0x155` and `0x15E`). Resolve
-[named numbers](../../common/vendor/registry.h) only at actual registrations. Test numeric arguments, unknown names, comments
-and unused definitions on the host without a pack. Compare the sets per
-device with `d973a3e`. The historical counts are diagnostics. Test the
-specific service IDs so new services can be added.
+of 225 because [config.c](../../kernel/config.c) now registers the 13
+registry calls (`0x148`–`0x152`, `0x155` and `0x15E`) by
+[name](../../common/vendor/registry.h). The parser now resolves
+`#define` names at registration sites only, skips comments and strings,
+and stops on a name it cannot resolve. Per device the sets equal those
+of `d973a3e`, plus VXDLDR service 15 (`SVC_NOTIFY`), which no earlier
+survey counted: 225 VMM services, 433 in all. `make check-survey` covers
+literals, names, comments, unused definitions, unknown names and the
+specific registry, profile and VXDLDR service IDs
+([what is read](../DRIVERPACK-SURVEY.md#what-is-read)).
 
-**G08b · Pack report.** Once G08a passes, use the full BASE and EXTRA
+**G08b · Pack report.** Use the full BASE and EXTRA
 trees at the [pinned revisions](../../scripts/driverpack.list). INF files
 alone cannot supply import tables. [Build the modules and export lists](../DRIVERPACK-SURVEY.md#running-it),
 generate Markdown and JSON under `build/` and compare the counts by file

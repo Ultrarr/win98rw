@@ -24,6 +24,17 @@ certainly fails to load, or fails when it reaches that call.
 | Kernel mode (PE .SYS/.MPD) | import directory | NTOSKRNL.EXE, HAL.DLL, and the ReactOS PortCls/KS/DRMK `.spec` exports |
 | INF | directives of every install section | the directives DRVINST handles |
 
+The kernel's services are found where they are registered (`reg`,
+`creg`, `svc_tab[...]`, the `builtin_svc` tables, `TAB_FN`). A service
+number may be a literal or a `#define` name of the file or of a header it
+includes, such as the registry services of
+[common/vendor/registry.h](../common/vendor/registry.h); comments and
+strings are skipped, and a name that does not resolve to a number stops
+the survey with its file and line. `make check-survey` tests this on the
+host without a pack: literals, names, comments, unused definitions,
+unknown names and the specific registry, profile and VXDLDR services of
+the real tree.
+
 Only files a Windows 98 INF of their folder copies are judged; setup
 programs, tools and NT-only drivers are counted and left out. Files whose
 version information names Microsoft are not examined

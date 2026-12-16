@@ -44,7 +44,7 @@ build directories. Compare with Windows 98 SE on the same profile.
 |---|---|---|
 | 86Box | [C01a · Rage Pro AGP with full BASE](plan/display.md#c01-rage-pro) | Recheck the **first** desktop with the installed defaults. If it opens, measure [C06b · nonlocal memory](plan/display.md#c06-nonlocal-video-memory). Otherwise isolate the first fault and use the next run for ATIR3 after #446. |
 | QEMU | [F05a · MechWarrior 2 Mercenaries](plan/directx.md#f05a-mercenaries) | Compare the same menu click with and without SB16. Follow up with a full [Worms match and X-COM flips](plan/games.md#b-games) after #447 and #436. |
-| Host | [G08a → G08b · driver pack survey](plan/vxd.md#g08-driver-pack-survey) | Verify the VMM service inventory after #449 before ranking missing imports in BASE and EXTRA. |
+| Host | [G08b · driver pack survey](plan/vxd.md#g08-driver-pack-survey) | The service inventory is fixed (G08a). Regenerate the BASE and EXTRA report and rank missing imports by affected drivers. |
 
 A reproducible kernel hang or heap corruption takes priority. Use the next
 diagnostic build for [H01 · the original Wine sequence](plan/win32.md#h-stability-and-compatibility).
