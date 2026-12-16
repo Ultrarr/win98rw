@@ -277,6 +277,24 @@ EAX = 0 and carry set, registers 20 of the 62 mini-VDD functions and
 answers GET_CHIP_ID with 51591002h. Since carry is set it gets no
 CONFIG_START. ATIR3.VXD has not been tried again.
 
+On Windows 98 SE in QEMU with the same package, a debugger stop at
+ATI2VXAG's control procedure showed this order of messages:
+
+1. Sys_Dynamic_Device_Init (1Bh), carry clear.
+2. PNP_NEW_DEVNODE (22h) with the display node in EBX and EDX = 2
+   (DLVXD_LOAD_DRIVER). It returned EAX = 0 with carry set, the same
+   answer win98rw gets.
+3. Init_Complete (2) and Sys_VM_Init (3), both with carry clear.
+4. Begin_PM_App (15h), messages 31h and 33h, and the thread messages
+   (1Dh–21h).
+
+So the mini-VDD declines the node on Windows 98 SE as well and never
+receives CONFIG_START itself. win98rw sends PNP_NEW_DEVNODE after the
+init messages and gives a dynamic VxD loaded at boot no Init_Complete.
+A test build that sent both in Windows 98 SE's order changed nothing
+in InquireInfo or EnableDevice on RV100, so the kernel keeps its
+order.
+
 ### First BASE registration query
 
 On the Rage Pro PCI profile at 640×480×8, a trace of the call from
