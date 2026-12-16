@@ -104,6 +104,13 @@ consumes its DMA about four times faster than real time, so the game's
 mixer runs four times as often and mouse input lags in the menus. With
 `-audiodev none` it does not, so the lag comes from that backend.
 
+Menu colours: done 16 December 2026 (#460). After #436 the menus at
+640x480x8 came out green: the exclusive object now sets the desktop's
+own mode, and the colours the game realizes with GDI no longer reached
+the DAC. GDI's palette is now the screen's palette while GDI draws in
+DirectDraw's 8-bit mode ([GDI in DirectDraw's mode](../directx/ddraw.md#display)).
+Bisected on CI builds with QEMU `-vga std`; DXTEST `t_gdi_palette8`.
+
 ## K. Hardware 3D
 
 After [laptop validation](hardware.md#j-laptop-preparation), compare

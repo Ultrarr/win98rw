@@ -566,6 +566,7 @@ void __stdcall start(void)
     if (has_640_24)
         t_24(dd);
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    t_gdi_palette8();
     t_vram(dd, 1);
     t_vram_heap(dd);
     t_speed(dd, 640, 480, 8);

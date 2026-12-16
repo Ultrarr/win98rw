@@ -446,6 +446,31 @@ EXPORT BOOL WINAPI W98RW_DispInfo(struct w98rw_disp *d)
     return TRUE;
 }
 
+/* GDI follows DirectDraw's mode: setting it reset the DAC, and GDI's
+ * system palette (the desktop's colours, or what a program realizes or
+ * puts in DirectDraw's palette meanwhile) is the screen's palette there.
+ * The desktop's colours are kept here and come back with the desktop. */
+static RGBQUAD follow_pal[256];
+static int follow_pal_kept;
+
+static void follow_palette(void)
+{
+    if (!follow_pal_kept) {
+        memcpy(follow_pal, screen_pal, sizeof follow_pal);
+        follow_pal_kept = 1;
+    }
+    if (screen.bpp == 8)
+        dac_load(0, 256, screen_pal);
+}
+
+static void unfollow_palette(void)
+{
+    if (!follow_pal_kept)
+        return;
+    follow_pal_kept = 0;
+    disp_set_pal(0, 256, follow_pal);
+}
+
 /* DirectDraw takes the display and sets mode m, or gives it back (m NULL) */
 EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_disp *d)
 {
@@ -459,6 +484,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
             disp_unfollow();
             dd_follow = 0;
             dd_owned = 0;
+            unfollow_palette();
             cur_mode = NULL;
             cursor_update();
             return TRUE;            /* USER32's W98RW_UserScreenRestored sets GDI's mode */
@@ -482,6 +508,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
     u8 *fb;
     if (kd && disp_follow(kd)) {
         dd_owned = dd_follow = 1;
+        follow_palette();
         cursor_update();
         mem_free(mx_shadow);
         mx_shadow = NULL;
@@ -496,6 +523,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         return FALSE;
     if ((!dd_owned || dd_follow) && disp_follow(k)) {
         dd_owned = dd_follow = 1;
+        follow_palette();
         cursor_update();
         mem_free(mx_shadow);
         mx_shadow = NULL;
@@ -506,6 +534,7 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         disp_unfollow();
         dd_follow = 0;
         dd_owned = 0;
+        unfollow_palette();
     }
     if (!dd_owned) {
         if (screen.is_screen) {
@@ -663,7 +692,10 @@ EXPORT void WINAPI W98RW_DispSetPalette(int first, int n, const PALETTEENTRY *e)
         q[i].rgbRed = e[i].peRed; q[i].rgbGreen = e[i].peGreen; q[i].rgbBlue = e[i].peBlue;
         q[i].rgbReserved = 0;
     }
-    if (dd_owned)
+    /* GDI draws on the screen (its desktop, or DirectDraw's mode that it
+     * follows): the colours become the system palette that GDI matches
+     * to. Behind a shadow only the DAC changes. */
+    if (dd_owned && !dd_follow)
         dac_load(first, n, q);
     else
         disp_set_pal(first, n, q);
