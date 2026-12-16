@@ -179,6 +179,15 @@ works on Windows 98 and not on win98rw stays in and keeps its record: it
 is a bug to fix, not an entry. Taking a part out can let a test reach a
 later bug of ours, so a new entry comes with a full run and new records.
 
+A part that tests a call of a later Windows (2000, XP, Vista, 7), which
+Windows 98 does not export, fails there as well: the test programs reach
+such calls through `tests/wine/late.lst`, whose stubs fail as a missing
+function does. Such a part is an entry too when nearly all its failures
+come from that call (console fonts and titles, timer queues,
+`VerifyVersionInfo`, mount points, activation contexts, raw input, the
+font calls of Windows 2000, `CoGetApartmentType`). A part that only
+touches such a call among others stays in.
+
 ## What they find today
 
 At the time of writing (Wine 11.0, `winetest.lst`):
