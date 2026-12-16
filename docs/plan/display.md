@@ -1,0 +1,94 @@
+# Stage 6. Installed display drivers
+
+[Work order](../PLAN.md#work-order) · [ATI models and packages](../ATI.md) · [2D and games](games.md)
+
+Use the driver selected for the guest PCI ID. Record the commit, emulator
+build, board, CPU, RAM, video memory, BIOS settings, package version,
+environment overrides and initial depth. Compare the two systems on the
+same profile. The [86Box PCI and AGP profiles](../../86box/README.md#ati-display-profiles)
+also differ in board, CPU and video memory.
+
+## C. Rage and AGP
+
+| ID | State | Next result or control |
+|---|---|---|
+| C01 | First | Repeat [full BASE and ATIR3](#c01-rage-pro) on Rage Pro PCI and AGP. Keep the `eBMMode=00` control separate. |
+| C02 | Partial | LT Pro AGP `1002:4C42` is the closest M1 stand-in. BASE passed `/D` from 8 bpp and `/T` at 16 bpp. Check both depth transitions, `/V`, `/M`, restore and a game against C01. |
+| C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
+| C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
+| C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
+| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) needs the C01a desktop. C06c covers blit flags and automatic placement. |
+| C07 | Partial | For each package compare normal startup with explicit `W98RW_VDD_PNP`. Record event order, replies and display readiness before considering a default change. |
+| C08 | Partial (#446) | `W98RW_W16PTR` was removed. Test the need for display PnP and `W98RW_DDRAW_WC=0` one at a time. Retire an override only after the normal path passes on the affected profiles. |
+
+### C01. Rage Pro
+
+Use 86Box 11669 without a sound card. Start each independent probe on a
+fresh disk copy. Keep a direct `/L` test separate from a test on the
+active GDI screen.
+
+1. **C01a · Full BASE.** Recheck the [first desktop](../testing/rage-pro.md#ati-base-with-the-default-settings)
+   on P3B-F with Rage Pro AGP `1002:4742` at 640×480×8, `eBMMode=01`
+   and `ATI3DRAE.DLL` present. Compare with SE and use PCI `1002:4750`
+   as a control. On 16 December 2026, with GART both on and off,
+   loading selector `0016h` after VDD 83h (`ECX=475C0001h`) caused a
+   general protection fault. Compare the mini-VDD reply and selector
+   at the first divergence. Keep [A06](games.md#a-directdraw-and-gdi)
+   separate. If the desktop opens, take the C06b measurements.
+2. **C01b · Stock ATIR3.** The `EnableDevice` stop in #444 predates the
+   [NE type 11/13 correction](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
+   in #446. W16TEST 72 covers the fixups. Repeat the [driver test](../testing/rage-pro.md)
+   on PCI and AGP, initially without `W98RW_VDD_PNP` and with `W98RW_DDRAW_WC=0`.
+   Run the explicit PnP control separately. This can proceed if C01a stops.
+
+For each bus and package record both depths, `EnableDevice`, PDEVICE type
+and pitch, pixel readback after PATCOPY and SRCCOPY, active `W16TEST /D`,
+`DISPCHK /D` and [HALTEST](../testing/rage-pro.md#offscreen-directdraw-control)
+`/V`, `/T` and `/M /T` starting at 8 and 16 bpp. Record HAL, HEL or VBE
+use and primary ownership after the return to the desktop. At a failure
+keep the smallest reproducer and mark the remaining checks untested.
+
+### C06. Nonlocal video memory
+
+**C06a.** [HALTEST /N](../cleanroom/gart.md#7-directdraw-nonlocal-heaps)
+on `wdm.img` exercises the test heap in the video group
+(`make test TEST_GROUPS=video`). A passing chipset test alone cannot
+establish what the installed display driver exposes.
+
+**C06b.** On P3B-F with `PCIMP.PCI` and full BASE, run [NLPROBE](../testing/gart.md)
+at 640×480×8 on both systems. Capture `GARTAddress` and `GARTPhysAddress`
+before and after `DirectDrawCreate` and after release. Compare caps, total
+and free bytes, surface and texture creation, Lock and readback. Check
+copies in both directions, memory return and mode changes separately.
+[SE exposed 28 MiB](../cleanroom/ati-base.md#local-and-nonlocal-video-memory)
+on this profile. Derive the size and address from the reservation.
+Use PCI and `W98RW_GART=OFF` as controls. Without a reservation the
+runtime must leave the nonlocal heap flags clear.
+
+**C06c.** Compare direction-specific nonlocal blit caps and automatic
+placement against the operations the installed driver actually accepts.
+
+## D. Radeon and Mobility
+
+| ID | State | Next result or control |
+|---|---|---|
+| D01 | Done (#417) | Check the guest ID against the [package table](../ATI.md) before every comparison. |
+| D02 | Done (#427) | The INT 2Eh request `800000ECh` is handled. Keep `KeQueryPerformanceCounter` in VXDTEST 15. |
+| D03 | Checked with explicit PnP (#427, #430) | RV100 `1002:5159` with EXTRA registers 20 of 62 functions. SE also returns `CR=0, CF=1` and omits `CONFIG_START` for this mini-VDD. Track automatic selection in C07. |
+| D04 | Needs an ATI video BIOS (#432, #442) | [QEMU RV100](../testing/radeon.md) reads [tables from DOS memory](../cleanroom/vdd.md#rv100-video-bios-tables-on-qemu). Use a comparable BIOS on both systems instead of tuning memory contents. Require `EnableDevice` and a valid PDEVICE at 8 and 16 bpp. |
+| D05 | After D04 | Check GDI pixel readback and both mode transitions. |
+| D06 | After D05 | Test primary ownership, Lock, copies and restore through the installed HAL. The built-in `ati.img` path is a separate control. |
+| D07 | After D06 | Log a software-rendered game through play, focus changes and exit. |
+| D08 | Ready for INF review | M1 `4C4D` and LT Pro `4C42` share BASE `MACXW4`. Find an OEM INF for M6 `4C59/4C5A`. EXTRA for `5159` lacks these IDs. Record the limits of comparisons for panels, power and chip-specific behaviour. |
+
+## E. Other display drivers
+
+| ID | State | Next result |
+|---|---|---|
+| E01 | After ATI unless shared | Compare S3 `DDRAW.VXD` service 1 with and without WC MTRRs. Keep the 486 control and require paired evidence before changing the ABI. |
+| E02 | After ATI modes | [Trio64V2/DX](../testing/s3.md) passed copies on the 486. Repeat `/M /T` after #424 and #429 and identify the driver or VBE at the intermediate depth. |
+| E03 | Needs a package | Find an exact C&T 69000 `102C:00C0` INF. Verify selection and installation separately from generic VBEMP. |
+| E04 | Profiles ready | Reuse the [70CT stand-ins](../../86box/README.md#nfs-ii-se-profiles-for-86box-60-build-9001) at 120 and 166 MHz with the same board and GPU. Check boot, GDI and modes. |
+| E05 | Regression check | On the Libretto 20 profile with GD5429 check VFlatD, banked VBE, surface loss and return to 8 bpp. |
+| E06 | Needs devices | Test C&T 65550 `102C:00E0` and NeoMagic NM2200 `10C8:0005` with matching models and packages. Neither 69000 nor Cirrus validates them. |
+| E07 | With [G07](vxd.md#g-storage-and-driver-packs) | For each PCI ID report INF selection, installation, registration, desktop, GDI, HAL and game separately. Keep a version and reproducer for each result. |

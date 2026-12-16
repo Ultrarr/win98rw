@@ -51,7 +51,7 @@ but another chip or package. **Far** means no useful overlap.
 
 | Model option | Chip | ID | Driver selected | M1 / M6 | win98rw state |
 |---|---|---|---|---|---|
-| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [Installs, InquireInfo passes, EnableDevice returns 0; with `W98RW_VDD_PNP` the mini-VDD registers](testing/radeon.md). Our own 2D path `radeon.c` passes the `ati.img` CI test |
+| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [EXTRA installs and passes InquireInfo](testing/radeon.md). Explicit PnP registers the mini-VDD. [EnableDevice needs a comparable video BIOS](plan/display.md#d-radeon-and-mobility). The built-in `radeon.c` passes a separate `ati.img` test. |
 | `rage128p` (default) | Rage 128 Pro (PF) | 1002:5046 | EXTRA Atii9xaa | far / far | Not tried |
 
 QEMU sets no subsystem ID and revision 0. Use `vgamem_mb=128` with
@@ -65,8 +65,8 @@ There is no AGP and no GART.
 | Device (`gfxcard`) | Chip | ID | Driver selected (also) | M1 / M6 | win98rw state |
 |---|---|---|---|---|---|
 | `mach64_ragelt_agp` | Rage LT Pro AGP (LB), subsystem 69871002 | 1002:4C42 | BASE ATIi9xae | **core** / far | Partial: BASE installs and passes several of the Rage Pro checks ([TESTING.md](testing/rage-pro.md)) |
-| `mach64_ragepro` | 3D Rage Pro AGP 2X (GB) | 1002:4742 | BASE ATIi9xae (DXATI atir3) | family / far | ATIR3 and BASE work in the main scenarios ([ati-base.md](cleanroom/ati-base.md)) |
-| `mach64_ragepro_pci` | 3D Rage Pro PCI (GP) | 1002:4750 | BASE ATIi9xae (DXATI atir3) | family / far | ATIR3 and BASE work in the main scenarios. This is the reference profile |
+| `mach64_ragepro` | 3D Rage Pro AGP 2X (GB) | 1002:4742 | BASE ATIi9xae (DXATI atir3) | family / far | [Full BASE faults at first desktop](testing/rage-pro.md#ati-base-with-the-default-settings) with `eBMMode=01` on recheck. [Retest ATIR3 after #446](plan/display.md#c01-rage-pro). |
+| `mach64_ragepro_pci` | 3D Rage Pro PCI (GP) | 1002:4750 | BASE ATIi9xae (DXATI atir3) | family / far | [PCI control](testing/rage-pro.md#ati-base-with-the-default-settings) for full BASE. Boot afresh for each run. Earlier ATIR3 results need the same recheck as AGP. |
 | `mach64_ragexl_pci` | Rage XL PCI (GR), subsystem 80081002 | 1002:4752 | BASE ATIi9xae | family / far | Partial, like LT Pro |
 | `mach64_ragepro_onboard` | Rage Pro Turbo AGP, board | 1002:4742 | BASE ATIi9xae (DXATI atir3) | family / far | Board video only, not tried |
 | `mach64_ragepro_gd_onboard` | 3D Rage Pro AGP 1X (GD), board | 1002:4744 | BASE ATIi9xae (DXATI atir3) | family / far | Board video only, not tried |
@@ -95,9 +95,10 @@ M1 or M6.
 
 86Box has no Radeon. The AGP models are `mach64_ragepro`,
 `mach64_ragelt_agp`, the Rage IIC AGP cards, the board Rage Pro
-cards and the Rage 128 Pro. On Rage Pro the
-[non-local memory](cleanroom/ati-base.md#local-and-nonlocal-video-memory)
-depends on GART support, which win98rw does not have yet.
+cards and the Rage 128 Pro. The [440BX miniport](testing/gart.md) passes
+the aperture tests on win98rw. [SE exposed 28 MiB](cleanroom/ati-base.md#local-and-nonlocal-video-memory)
+on Rage Pro AGP. The [paired measurement](plan/display.md#c06-nonlocal-video-memory)
+on win98rw still needs the full BASE desktop.
 
 ## The laptop chips
 

@@ -38,15 +38,46 @@ Done:
 - IFSMgr, VCACHE and VCDFSD are built in (#163, #164); what they do is
   under stage 2.
 
-Left:
+## G. Storage and driver packs
 
-- [ ] Windows 98's CDFS and UDF (CDFS fails its init after VCDFSD's
-  service 1, which nothing public describes); Windows 98's CD-ROM
-  drivers under IOS (ESDI_506, CDVSD, VOLTRACK): their requests (IOS
-  queueing, synchronous internal requests); UDF discs; VFAT for FAT
-  volumes the kernel does not serve (floppies)
+The [built-in disk and file systems](kernel.md) already serve the boot
+volume. Exercise other volumes through shared interfaces. Use copies of
+virtual disks for write tests.
+
+| ID | State | Next result |
+|---|---|---|
+| G01 | Start with IOS | Follow ESDI_506, CDVSD and VOLTRACK [requests](../cleanroom/ios.md) after registration. Verify queueing and synchronous completion. |
+| G02 | Alongside G01 | [Mount a second volume](../cleanroom/ifsmgr.md) and check reads, writes, errors and release from Win32, DOS and ring 0. |
+| G03 | After G01 and G02 | A shared FAT driver over IOS should read long names on the extra volume, then write and remount. Check the file system on a disk copy. |
+| G04 | Separate control | Establish when stock VFAT starts on a separate volume. Write and reopen the same file from DOS and Win32. |
+| G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
+| G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
+| G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
+| G08 | Check inventory first | [Verify the survey](#g08-driver-pack-survey) before generating the next BASE and EXTRA tables. |
+
+### G08. Driver pack survey
+
+**G08a · Service inventory.** At #449 the numeric-only parser in
+[drvsurvey.py](../../tools/drvsurvey.py) counted 212 VMM services instead
+of 225 even though [config.c](../../kernel/config.c) still registered
+all 13 registry calls (`0x148`–`0x152`, `0x155` and `0x15E`). Resolve
+[named numbers](../../common/vendor/registry.h) only at actual registrations. Test numeric arguments, unknown names, comments
+and unused definitions on the host without a pack. Compare the sets per
+device with `d973a3e`. The historical counts are diagnostics. Test the
+specific service IDs so new services can be added.
+
+**G08b · Pack report.** Once G08a passes, use the full BASE and EXTRA
+trees at the [pinned revisions](../../scripts/driverpack.list). INF files
+alone cannot supply import tables. [Build the modules and export lists](../DRIVERPACK-SURVEY.md#running-it),
+generate Markdown and JSON under `build/` and compare the counts by file
+type with the [published tables](../survey/driverpack-tables.md). Check
+parsing errors before ranking gaps by affected drivers. Record versions
+and a way to test each priority gap. Count missing imports separately
+from failures observed at run time.
+
+## Other open issues
+
 - [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
   SB16 child drivers (msopl, msmpu401)
-- [ ] Real-mode initialisation, a bigger global V86 data pool
 - [ ] Selectors as in 9x (flat code 28h, data 30h), if some VxD relies on
   them

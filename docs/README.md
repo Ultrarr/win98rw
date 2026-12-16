@@ -5,7 +5,7 @@
 | Task | Start here |
 |---|---|
 | Understand the system | [Boot and address space](STRUCTURE.md), [directories](STRUCTURE.md#directories), [settings](SETTINGS.md) |
-| Choose work | [Priorities](PLAN.md#work-order), [stages](PLAN.md#stages), [known problems](PLAN.md#known-problems), [decisions](PLAN.md#decisions) |
+| Choose work | [Next checks](PLAN.md#next-checks), [tasks A–K](PLAN.md#work-by-area), [stages](PLAN.md#stages), [known problems](PLAN.md#known-problems), [decisions](PLAN.md#decisions) |
 | Check a change | [Automatic tests](structure/tests.md), [CI](STRUCTURE.md#ci), [manual checks](TESTING.md), [benchmarks](BENCH.md) |
 | Work from a specification | [Clean-room rules](CLEANROOM.md), [specifications](cleanroom/README.md), [third-party code](../THIRD_PARTY.md) |
 
@@ -17,14 +17,24 @@
 | Drivers | [VxDs](plan/vxd.md), [WDM](WDM.md), [driver pack](DRIVERPACK.md) | [Installation](testing/drivers.md), [USB](USB.md), [serial](SERIAL.md) |
 | Windows | [Win32](structure/w32.md), [Win16](structure/w16.md), [stage 4](plan/win32.md) | [Win32](testing/win32.md), [display drivers](testing/display.md), [localisation](NLS.md) |
 | Desktop | [Shell and applications](plan/shell.md), [file manager](../apps/fm/README.md) | [Shell and registry](testing/shell.md), [DOS windows](DOSGFX.md) |
-| DirectX | [Components](directx/README.md), [driver status](plan/directx.md), [DX stages](directx/plan.md) | [Graphics](testing/graphics.md), [sound](testing/sound.md), [input](testing/input.md), [games](GAMES.md) |
+| DirectX | [Components](directx/README.md), [drivers](plan/display.md), [2D and games](plan/games.md), [sound](plan/directx.md#f-sound), [DX stages](directx/plan.md) | [Graphics](testing/graphics.md), [sound](testing/sound.md), [input](testing/input.md), [games](GAMES.md) |
 | Hardware | [Laptops](HARDWARE.md), [stage 7](plan/hardware.md), [86Box](../86box/README.md) | [Disks and logs](testing/boot.md), [Rage Pro](testing/rage-pro.md), [Radeon](testing/radeon.md), [S3](testing/s3.md) |
 
 ## Keeping the documentation current
 
+Use [PLAN.md](PLAN.md#work-order) to choose work and the linked page
+for the task itself. Keep the ID when the state changes. A suffix such
+as C06b identifies a check with its own prerequisites. Keep each outcome
+in one place and link to its evidence.
+
+For a comparison record the commit, profile, input, driver or application
+version, first difference from Windows 98 SE and checks still unrun.
+A test with a substitute device covers only that device. Preserve earlier
+results with their conditions when a later run disagrees.
+
 | When you | Update |
 |---|---|
-| finish a notable piece of work | its [stage page](PLAN.md#stages): move it from "Left" to "Done" with the PR number, and check the stage table at the top and "Known problems" (a DirectX stage: the table in [directx/plan.md](directx/plan.md)) |
+| complete a task or identify a blocker | Update its [task row](PLAN.md#work-by-area) in the same PR. Include the PR number or evidence, remaining checks and prerequisites. Revise [priorities](PLAN.md#work-order), [stage status](PLAN.md#stages) and [known problems](PLAN.md#known-problems) when affected. For a change to a DirectX capability, check the [DX stages](directx/plan.md) too. |
 | add a directory, module, test, DLL base, environment variable or CI job | [system overview](STRUCTURE.md) or its linked module and test tables |
 | add a disk image or a check to do by hand | the relevant [manual test page](TESTING.md) |
 | change what is measured, or measure again | [BENCH.md](BENCH.md); if a row changes sides against Windows 98, also the speed lines of [../README.md](../README.md), [stage 7](plan/hardware.md) and the comparison |

@@ -29,7 +29,7 @@
 | `dioc.c` | `DeviceIoControl` from Win32 programs to VxDs ([cleanroom/dioc.md](../cleanroom/dioc.md)): opening a loaded VxD by name or loading a dynamic one from the image KERNEL32 read, the `W32_DEVICEIOCONTROL` message with its `DIOCParams` (vendor API 440h–443h) |
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
-| `vmmpage.c` | Page reservation and commit (`_PageReserve`, `_PageCommitPhys`, `_LinPageLock`, `_CopyPageTable`), AGP GART stubs, registry path, string and debug services |
+| `vmmpage.c` | Page reservation and commit (`_PageReserve`, `_PageCommitPhys`, `_LinPageLock`, `_CopyPageTable`), registration of [GART services](../cleanroom/gart.md#4-the-vmm-services) implemented in `gart.c`, registry path, string and debug services |
 | `vmmev.c` | Global/VM/priority events and time-outs, run from IRQ 0 |
 | `vxdsys.c` | SHELL (17h), VWIN32 (2Ah), VTD (05h), VKD (0Dh) and DDRAW (4Ah, write combining) services that display drivers' VxDs link to; ring-0 event handles |
 | `vpicd.c` (03h), `vdmad.c` (04h), `v86mmgr.c` (06h), `vdd.c` (0Ah), `vxdldr.c` (27h), `configmg.c` (33h, and MMDEVLDR 44Ah; device nodes for the PCI display adapters and the BIOS fixed disks, with their `HKLM\Enum` and `HKEY_DYN_DATA\Config Manager\Enum` keys) | VxDs built into the kernel |

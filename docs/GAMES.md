@@ -33,7 +33,7 @@ setup program where it has one.
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
 | Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, the map, level 1 | #211 | |
-| MechWarrior 2: Mercenaries | setup, the Smacker intro, menu, Instant Action | #214 | the setup takes the CD-ROM drive for slower than 2X (Next still works) |
+| MechWarrior 2: Mercenaries | setup, Smacker intro, menu and Instant Action in the earlier run. [#438 recheck](directx/ddraw-games.md#next-tasks) reached the sim without a sound card | #214 | [SB16 menu stop](plan/directx.md#f05a-mercenaries) under investigation. Setup rates the CD-ROM drive below 2X but Next works. |
 | Age of Wonders | InstallShield 5 setup, the launcher, the intro video (Indeo 3), menu, a campaign scenario | #215, #218 | |
 | Need for Speed II SE | intro, menu and race on the software renderer, including the 86Box GD5429 VLB with banked VBE and CIRRUSMM.DRV ([measurements](BENCH.md#nfs-ii-se-on-the-86box-gd5429)) | #223, #244, #279, #280 | |
 | Need for Speed III | intro, menu, a race on the software renderer | #223, #244 | |
@@ -84,8 +84,10 @@ at 60,004. No destination key, combined key or range was observed.
 Fresh copies of the Soltek 56A5 profile in 86Box build 11669 used a
 Mobile Pentium MMX 266, 64 MiB RAM, 640×480×8 and no sound card.
 The 129 game files (version 1.23), controller and ATIR3 files matched
-by SHA-256. On win98rw we set W98RW_PCSPK=0, W98RW_W16PTR=16 (now the
-default loader behaviour) and W98RW_DDRAW_WC=0. The ATIR3 driver came from Windows 98 SE.
+by SHA-256. On win98rw we set `W98RW_PCSPK=0`, `W98RW_W16PTR=16` and
+`W98RW_DDRAW_WC=0`. The [loader](cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
+now handles those fixups without the removed W16PTR switch. The ATIR3
+driver came from Windows 98 SE.
 
 A startup program launched Jazz2.exe. On win98rw the DDWndClass
 window was visible but the taskbar had the foreground in all 16

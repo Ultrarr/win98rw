@@ -89,7 +89,7 @@ for input, WDM and USB.
 | Build | Run |
 |---|---|
 | `make build-input` | `make test TEST_GROUPS=main PROFILES=pentium` |
-| `make build-wdm` | `make test TEST_GROUPS=video` for edu, `make test TEST_GROUPS=sound` for WDM audio |
+| `make build-wdm` | `make test TEST_GROUPS=video` for edu and [GARTTEST and HALTEST /N](testing/gart.md), `make test TEST_GROUPS=sound` for WDM audio |
 | `make build-usb` | `make test TEST_GROUPS=usb` |
 
 Use `make test` for integration, including host checks, the full startup

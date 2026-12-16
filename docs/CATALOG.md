@@ -7,7 +7,8 @@
 | Document | What it holds |
 |---|---|
 | [../README.md](../README.md) | what the project is, what works, how to try and build it, trademarks and license |
-| [PLAN.md](PLAN.md) | status: stages, what is done, what is left, known problems, decisions |
+| [PLAN.md](PLAN.md) | [Next checks](PLAN.md#next-checks), [tasks A–K](PLAN.md#work-by-area), stages, known problems and decisions |
+| [2D and games](plan/games.md), [display drivers](plan/display.md) | Per-task results, dependencies and remaining checks for DirectDraw, GDI, games and installed display drivers |
 | [STRUCTURE.md](STRUCTURE.md) | the code: boot, address space and DLL bases, directories and modules, build targets, automatic tests, CI |
 | [SETTINGS.md](SETTINGS.md) | win98rw's own switches: the registry key, `SET W98RW_*` overrides, who reads them, the list, how to add one |
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |

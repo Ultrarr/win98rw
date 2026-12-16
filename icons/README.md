@@ -111,10 +111,10 @@ between a floppy and a hard disk, 170 globe to folder (download). Wide
 clips are 272x60 (304x60: 163, 164, 169) at 15 frames a second, the small
 ones 10.
 
-They were made for win98rw with an image generator (the brief: the project document "Ролики
-SHELL32"), as 8-bit indexed PNG frames with one palette per clip and a
-solid silver (192,192,192) background, the top left pixel the control
-takes for `ACS_TRANSPARENT`. `tools/mkavi.py` makes each clip from its
+The project's SHELL32 animation brief guided image generation for
+win98rw. Each clip uses 8-bit indexed PNG frames with a shared palette
+and a solid silver (192,192,192) background. The control uses the top
+left pixel for `ACS_TRANSPARENT`. `tools/mkavi.py` makes each clip from its
 frames: a key frame, then only the changed pixels (RLE8 deltas), about
 100 KB for all 14. The frames are kept outside the repository (the
 project's files, `shell32-avi/`); to change a clip, run

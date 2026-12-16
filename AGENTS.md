@@ -8,6 +8,9 @@ in those paths. Expand to callers and shared headers when needed.
 - Boot starts in `loader/` and enters `kernel/`. `w32/w32run.asm` starts
   KERNEL32. `w32/` holds the Win32 DLLs, `w16/` the Win16 host and `ntkern/`
   the WDM layer. The desktop and programs live in `shell/`, `apps/` and `tools/`.
+- Choose work in [PLAN.md](docs/PLAN.md#work-order). Open the linked
+  task and its evidence. Keep the ID stable and update the task in the
+  same PR when the result changes.
 - Use the [short index](docs/README.md) for subsystem maps, specifications
   and [tests](docs/structure/tests.md). Follow the [clean-room rules](docs/CLEANROOM.md).
   Write code from specifications, public documentation and observable

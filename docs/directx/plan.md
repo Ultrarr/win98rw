@@ -7,7 +7,8 @@ part works is in its own document (the last column); the background is in
 [driver-model.md](driver-model.md) (how drivers are reached) and
 [hardware.md](hardware.md) (the chips).
 
-## Where the plan stands (2026-12-13)
+<a id="where-the-plan-stands-2026-12-13"></a>
+## Where the plan stands
 
 Keep the software paths and existing [optional modules](../BUILD.md#optional-device-modules)
 as fallbacks. For a new chip, run its Windows 98 driver through the
@@ -19,7 +20,7 @@ installed drivers comes last.
 |---|---|---|---|
 | DX-0 prerequisites in Win32 and the kernel | done, with MCI CD audio on the kernel's CD-ROM drives (#225) | CD audio heard on a real drive (the emulators in CI have no audio tracks) | [../STRUCTURE.md](../STRUCTURE.md) |
 | DX-1 identity, stubs, tests | done: COM activation, the DirectX keys and versions, DSETUP and DirectPlay without a network, Wine's tests, the call logger | the failures Wine's tests still find | [files.md](files.md), [winetest.md](winetest.md), [dxlog.md](dxlog.md) |
-| DX-2 DirectDraw 1–7 | done on the HEL, with overlay surfaces for the chips that have overlays | reduce call overhead, use the installed driver's flip callback when supported, measure on laptops | [ddraw.md](ddraw.md) |
+| DX-2 DirectDraw 1–7 | HEL, driver Flip, mode changes, local heaps and a tested nonlocal path | [Games and 2D](../plan/games.md), [nonlocal memory on ATI](../plan/display.md#c06-nonlocal-video-memory) | [ddraw.md](ddraw.md) |
 | DX-3 DirectSound 1–8 | done on the software mixer, with capture | check hardware mixing through Yamaha's Windows 98 DS-XG driver and test recording on the laptops | [dsound.md](dsound.md) |
 | DX-4 DirectInput 3–8 | done: keyboard, mouse, game port joysticks, action maps | the joystick checked in 86Box and on hardware | [dinput.md](dinput.md) |
 | DX-5 Existing 2D acceleration | Cirrus Logic, C&T HiQV, NeoMagic, ATI Mach64 and Radeon (#87, #102, #119–#122) | retain as fallback and compare with installed drivers on matching hardware | [hal.md](hal.md) |
@@ -27,7 +28,7 @@ installed drivers comes last.
 | DX-7 Hardware 3D | deferred to the final stage | use the installed driver's Direct3D callbacks | [DX-7](#dx-7-hardware-3d) |
 | DX-8 Direct3D 8 and 9 | done on the software rasterizer, with vertex shaders 1.1 and 2.0 | pixel shaders, cube and volume textures, an SSE path for shaders, hardware vertex processing (with DX-7), DX8 games on the laptops | [d3d8.md](d3d8.md) |
 | DX-9 the rest | Video for Windows, ACM, MCI AVI, DirectShow, MPEG-1, DirectMusic (first part) and retained mode done | DirectMusic bands, styles and wave tracks; MPEG audio layers I and III; what Egor's games need | [video.md](video.md), [dmusic.md](dmusic.md), [d3drm.md](d3drm.md) |
-| DX-10 native Windows 98 drivers | Cirrus desktop and HAL, GD5429 VFlatD mapping and return to 8 bpp after a banked VBE mode | S3 screen registration, ATI initialization, driver mode changes, CreateSurface, overlays | [86Box checks](#display-driver-checks-in-86box) |
+| DX-10 native Windows 98 drivers | Cirrus, S3 and ATI have working paths on specific profiles. Native and WDM sound have separate checks | [Display tasks C–E](../plan/display.md) and [sound tasks F](../plan/directx.md#f-sound) | [Display checks](#display-driver-checks-in-86box) |
 
 ## Principles
 
@@ -109,7 +110,7 @@ Windows 98 installation or the vendor's package
 | DIB engine built into W16HOST: devices, pens and brushes, BitBlt with every ROP3, text, stretching, the software cursor, 1–32 bpp | done (#40, #79) |
 | The driver's `Enable`; GDI32 draws solid fills, screen copies and text through the driver, the rest into the frame buffer (`W98RW_DISPLAY`) | done for `CIRRUSMM.DRV` (#58, #62, #66) |
 | CONFIGMG's PCI display devnode and 16-bit protected mode API ([../cleanroom/configmg.md](../cleanroom/configmg.md)) | done (#64) |
-| DirectDraw over the driver's own HAL: the DirectDraw escapes, the 16-bit `DDHAL_*` functions, the 32-bit HAL DLL behind DDRAW's `native.c` ([../cleanroom/ddhal.md](../cleanroom/ddhal.md)) | done for `CIRRUSMM.DLL` (#85, #105): blits, locks and vertical blank in video memory, the HEL does the rest. Open: mode changes through the driver (until then the HAL is off outside the desktop's mode), the driver's CreateSurface, overlays |
+| DirectDraw over the driver's HAL through the DirectDraw escapes, Win16 `DDHAL_*` functions and `native.c` ([DDHAL](../cleanroom/ddhal.md)) | Cirrus blits, locks and vertical blank (#85, #105). On supported configurations the runtime also uses [driver modes](ddraw.md#display), [primary flips](ddraw.md#page-flips), [overlays](ddraw.md#overlays) and [nonlocal memory](../cleanroom/gart.md#7-directdraw-nonlocal-heaps). Check each capability on its own driver. |
 | Laptop drivers | Windows 98 supplies Cirrus 7548 (`CIRRUSMM.DRV`) and C&T 65550 (`CHIPS.DRV`). NeoMagic NM2200 and Rage Mobility M1 need vendor drivers (`NMGC5.DRV`, `ATI2DRAE.DRV`; #88). Emulated substitutes cannot validate those chips. |
 
 The host still needs support for sound VxDs that expose a DirectSound
@@ -128,8 +129,9 @@ and [how to test](../testing/display.md#the-desktop-on-the-windows-98-driver).
 |---|---|---|
 | GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
 | Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../testing/s3.md) on the 486 PCI control. Win16 readback passed at 16 bpp. HALTEST verified the primary and HAL after 8 → 16 → 8 and 16 → 8 → 16 bpp. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) returns to S3 for the race from an 8-bit desktop. | Check CPUs with MTRRs separately. Other depths still need VBE. |
-| ATI Rage Pro, XL and LT Pro | [ATIR3 on AGP and PCI](../testing/rage-pro.md) passes GDI copies, 8/16 bpp GDI changes and 16 bpp DirectDraw HAL copies with [SE-style type 11 fixups](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13) and DDRAW_WC=0. HALTEST /M passes in both directions on both buses. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci) returns to the PCI driver's 8-bit primary. With [explicit PnP](../cleanroom/vdd.md#display-devnode-notification) BASE supplies valid selectors on all four cards. Both packages pass the [Windows 98 SE control](../testing/rage-pro.md#windows-98-se-control-on-rage-pro-pci) on PCI. | [W16TEST /D](../cleanroom/win16-display.md#rage-pro-directdraw-object-creation) passes with the active GDI screen. Direct /L still faults. [Full BASE with eBMMode off](../testing/rage-pro.md#ati-base-with-ebmmode-off) passes DISPCHK /D on Rage Pro PCI and AGP and reaches the first level of Jazz 2 on PCI. The [driver context fix](../cleanroom/win16-display.md#directdraw-driver-context) restores /V and both /M round trips on both buses with that setting. Investigate [initialization with the defaults](../cleanroom/win16-display.md#base-driver-settings). |
-| ATI Radeon 7000 | [EXTRA on QEMU RV100](../testing/radeon.md) installed 24 files. ATI2I9AG.DLL loaded all 72 segments. InquireInfo passed at 640x480x8 and 640x480x16. | EnableDevice returns zero at both depths. With `W98RW_VDD_PNP` the mini-VDD gets past [vector 2Eh](../cleanroom/vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0) and registers, but the PnP notification sets carry. |
+| Rage Pro PCI and AGP | [Earlier ATIR3 runs](../testing/rage-pro.md) passed GDI, HAL copies and depth changes. [Full BASE](../testing/rage-pro.md#ati-base-with-the-default-settings) passes on PCI. A later AGP run faults before the first desktop with `eBMMode=01`. The [00 control](../testing/rage-pro.md#ati-base-with-ebmmode-off) is distinct. | [C01](../plan/display.md#c01-rage-pro) covers the AGP fault and ATIR3 after #446. [C06b](../plan/display.md#c06-nonlocal-video-memory) needs the full AGP desktop. |
+| Rage LT Pro AGP and XL PCI | Both passed [DISPCHK /D from 8 bpp](../testing/rage-pro.md#ati-base-with-the-default-settings) with BASE. | [C02 and C03](../plan/display.md#c-rage-and-agp) extend the mode and HAL checks. |
+| Radeon 7000 (QEMU control) | [EXTRA on RV100](../testing/radeon.md) installs and passes InquireInfo. Explicit PnP registers 20 functions. SE also sets carry and skips CONFIG_START. | [D04](../plan/display.md#d-radeon-and-mobility) needs an ATI video BIOS to compare EnableDevice. |
 
 The S3 mini-VDD skips DDRAW service 1 when the processor has no
 variable write-combining MTRRs and service 0 reports that fact.

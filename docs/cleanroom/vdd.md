@@ -275,7 +275,11 @@ which Windows 98 SE answers too; see
 With it, ATI2VXAG.VXD on RV100 returns from PNP_NEW_DEVNODE with
 EAX = 0 and carry set, registers 20 of the 62 mini-VDD functions and
 answers GET_CHIP_ID with 51591002h. Since carry is set it gets no
-CONFIG_START. ATIR3.VXD has not been tried again.
+CONFIG_START. In the [ATIR3 recheck](../testing/rage-pro.md)
+on 86Box 11669, both buses reached PNP_NEW_DEVNODE and registered 29
+of 62 functions with EAX = 0 and carry set. The later EnableDevice
+fault occurred with and without notification. That run predates the
+[common NE fixup change](win16-display.md#ne-fixups-of-types-11-and-13).
 
 On Windows 98 SE in QEMU with the same package, a debugger stop at
 ATI2VXAG's control procedure showed this order of messages:
