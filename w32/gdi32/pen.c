@@ -283,6 +283,19 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
     }
 }
 
+/* one pixel of a 1-pixel pen, the style counter moving on by one */
+void stroke_pixel(struct stroke *s, int x, int y)
+{
+    if (!s->d || s->failed)
+        return;
+    int k = s->k - 8 * (s->k >> 2);     /* as a line one pixel long */
+    if (s->mask >> (k & 31) & 1)
+        gdi_plot(s->d, x, y, s->fg);
+    else if (s->opaque)
+        gdi_plot(s->d, x, y, s->bg);
+    s->k = (s->k + 1) & 31;
+}
+
 /* a wide segment: the hull of the nib at both ends, kept for stroke_end */
 static void wide(struct stroke *s, int x0, int y0, int x1, int y1)
 {
