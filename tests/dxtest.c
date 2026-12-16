@@ -2173,6 +2173,13 @@ static void t_hal_planar(IDirectDraw *dd, IDirectDrawSurface *p)
     d.ddpfPixelFormat.dwFourCC = yvu9;   /* the driver's own refusal */
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
     CHECK(!s && hal_free(dd) == free0, "refused planar leaked");
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY;  /* no location: system memory is tried last */
+    d.dwHeight = 16;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOOVERLAYHW);
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
+    d.dwHeight = 32;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
     d.dwWidth = 70;                      /* the runtime places all three planes */
     d.ddpfPixelFormat.dwFourCC = yv12;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);

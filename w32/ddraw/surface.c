@@ -643,6 +643,11 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         else
             hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
     }
+    /* With no location given, Windows 98 tries system memory after a
+     * full video memory, where an overlay cannot live (BASE's IYUV). */
+    if (hr == DDERR_OUTOFVIDEOMEMORY && (caps & DDSCAPS_OVERLAY) &&
+        !(d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)))
+        hr = DDERR_NOOVERLAYHW;
     if (FAILED(hr)) {
         HeapFree(GetProcessHeap(), 0, root);
         return hr;

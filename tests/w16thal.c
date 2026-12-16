@@ -78,7 +78,8 @@ static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
         return HANDLED;
     }
     if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_FOURCC) &&
-        s->ddpfPixelFormat.dwFourCC == MAKEFOURCC('Y', 'V', 'U', '9') && (s->ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN)) {
+        s->ddpfPixelFormat.dwFourCC == MAKEFOURCC('Y', 'V', 'U', '9') &&
+        ((s->ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN) || s->dwHeight == 16)) {
         d->ddRVal = DDERR_OUTOFVIDEOMEMORY;     /* like IYUV on the Rage Pro's BASE driver */
         return HANDLED;
     }
