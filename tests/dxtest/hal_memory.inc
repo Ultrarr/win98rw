@@ -526,8 +526,16 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, other), DD_OK);
     HR(IDirectDrawSurface_IsLost(stale), DDERR_SURFACELOST);
     HR(IDirectDrawSurface_IsLost(keep), DDERR_SURFACELOST);
-    CHECK(info(&mode) && mode.bpp == (int)other && !(mode.flags & W98RW_DISP_DRIVER) &&
-          calls() == (DWORD)-1, "HAL still active on VBE");
+    /* A driver that lists the other depth among its modes (ATIR3)
+     * keeps the screen and its HAL there, as on Windows 98 SE
+     * (docs/directx/ddraw.md); otherwise the mode is VBE's and
+     * the driver is suspended. */
+    CHECK(info(&mode) && mode.bpp == (int)other, "other depth: bpp %d", info(&mode) ? mode.bpp : -1);
+    int driver_other = (mode.flags & W98RW_DISP_DRIVER) != 0;
+    if (driver_other)
+        CHECK(calls() != (DWORD)-1, "driver at the other depth without its HAL");
+    else
+        CHECK(calls() == (DWORD)-1, "HAL still active on VBE");
     if (other == 16 && (mode.flags & W98RW_DISP_PAN) && mode.vram_size >= 2u * mode.pitch * mode.h) {
         IDirectDrawSurface *front = mk_primary(dd, 1), *back = NULL;
         DDSCAPS caps = { DDSCAPS_BACKBUFFER };
@@ -575,5 +583,6 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
     IDirectDrawSurface_Release(tile);
     HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
-    note("device mode return %d -> %d -> %d, primary %lx: PASS", desk.bpp, (int)other, desk.bpp, (DWORD)fb);
+    note("device mode return %d -> %d (%s) -> %d, primary %lx: PASS", desk.bpp, (int)other,
+         driver_other ? "driver" : "VBE", desk.bpp, (DWORD)fb);
 }
