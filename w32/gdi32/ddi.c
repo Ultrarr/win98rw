@@ -557,7 +557,12 @@ mode_is_set:
     if (k->flags & W98RW_MODE_DRIVER) {     /* what the driver set: its PDEVICE */
         cur.pitch = screen.pitch;
         cur.rmask = screen.rmask; cur.gmask = screen.gmask; cur.bmask = screen.bmask;
+        /* the card's memory, not just the screen: DirectDraw's heap
+         * lies behind it when the driver gives no table of its own */
         cur.vram_size = (DWORD)(screen.pitch * screen.h);
+        if (vram_bytes > cur.vram_size)
+            cur.vram_size = vram_bytes > 64u << 20 ? 64u << 20 : vram_bytes;
+        cur.vram_size = accel_vlb_vram(fb, cur.vram_size);
     } else
         cur.vram_size = accel_vlb_vram(fb, vram_of(k));
     cur.flags = W98RW_DISP_DD;

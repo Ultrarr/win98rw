@@ -293,15 +293,49 @@ procedure, which can restore its surfaces.
   Call `Flip` with the old addresses. Exchange allocations only on
   success. `FlipToGDISurface` can select the original desktop page
   anywhere in the ring. Give it back before releasing the pages.
-- Offscreen surfaces go to video memory when there is room (a first-fit
-  heap in the video memory after the visible page, reset on every mode
-  change) or system memory otherwise; `DDSCAPS_SYSTEMMEMORY` and
-  `DDSCAPS_VIDEOMEMORY` are honoured.
+- Offscreen surfaces go to video memory when there is room or system
+  memory otherwise; `DDSCAPS_SYSTEMMEMORY` and `DDSCAPS_VIDEOMEMORY` are
+  honoured. The heap (the driver's, or the video memory after the
+  visible page) is managed as on [Windows 98 SE](#video-memory-heap):
+  best fit, 4-byte blocks, as many surfaces as fit, reset on every mode
+  change. After a driver mode change DirectDraw asks the driver for the
+  new mode's heap.
 - A mode change makes the primary and every video memory surface lost
-  (`DDERR_SURFACELOST`). `Restore` gives them new memory. The primary
-  returns `DDERR_WRONGMODE` until its dimensions and depth match again.
-  An offscreen RGB video surface also requires its original depth.
+  (`DDERR_SURFACELOST`). `Restore` gives them new memory, but only in
+  the display mode (size and depth) they were made in; any other mode
+  gives `DDERR_WRONGMODE`, as for the primary.
   [System memory surfaces survive](../cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
+
+## Video memory heap
+
+`VMPROBE.EXE` (tools/vmprobe) compared the heap with Windows 98 SE on
+CIRRUSMM in QEMU (`-vga cirrus`, 4 MiB, 640×480×8 exclusive mode):
+
+- Blocks are the surface's rows (pitch × height) rounded to 4 bytes and
+  start on 4 bytes: 33×7 costs 252 bytes and a 1×1 surface goes right
+  after it. Release gives every byte back and joins neighbours.
+- Placement is best fit: the smallest free block that holds the request,
+  the lowest address among equals. A 64×32 request goes into a 64×64
+  hole rather than a larger joined block at a lower address.
+- Video memory fills to the last block (922 surfaces of 64×64 on SE).
+  Then explicit video requests give `DDERR_OUTOFVIDEOMEMORY` and requests
+  without a location go to system memory. Two holes that are not
+  neighbours do not hold a request larger than either.
+- After `SetDisplayMode` the driver reports a new heap for the mode.
+  Surfaces made in another mode, the same depth included, stay lost:
+  `Restore` gives `DDERR_WRONGMODE` until that mode comes back, then
+  puts them back in video memory.
+
+win98rw used to keep at most 64 blocks (the 64th surface took the rest
+of the heap), place first fit on 64-byte blocks, keep the 640×480 heap
+description after a driver mode change (no video memory at 800×600)
+and restore a surface of another mode into system memory. All four now
+follow SE. One difference remains: CIRRUSMM's heap starts 86 KiB
+(640×480×8) to 107 KiB (800×600×8) later on SE than on win98rw, so SE
+reports less video memory. The driver chooses that start; what it
+reserves there was not traced. DXTEST checks the heap at 640×480×8
+("video memory heap"). VMPROBE logs to `C:\VMPROBE.LOG` from the
+StartUp folder, or to the debug port with `/T`.
 
 ## Blitters
 

@@ -1748,7 +1748,8 @@ A pass requires two complete reports with Win16
 driver 1, pitch 640, red and green read back correctly, a red copy
 and PASS. On stock 86Box 11669 ATIR3 passed twice. With BASE the
 first report passed and the second stopped at `opening initial desktop`
-in DISPCHK.LOG. See the [scan line comparison](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
+in DISPCHK.LOG. Windows 98 SE with BASE hangs the same way on its
+second start from DOS. See the [scan line comparison](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
 
 #### ATI BASE with the default settings
 

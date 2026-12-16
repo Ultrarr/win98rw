@@ -231,6 +231,8 @@ static struct surface *surf_new(struct ddraw *dd, int ver)
     s->dd = dd;
     s->version = ver;
     s->display_bpp = disp.bpp;
+    s->display_w = disp.w;
+    s->display_h = disp.h;
     s->lcl.lpGbl = &s->gbl;
     s->lcl.lpSurfMore = &s->more;
     s->more.dwSize = sizeof s->more;
@@ -1924,12 +1926,11 @@ static HRESULT WINAPI s_Restore(void *This)
     if (r->is_primary && (r->desc.dwWidth != (DWORD)disp.w || r->desc.dwHeight != (DWORD)disp.h ||
                           r->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp))
         return DDERR_WRONGMODE;
-    if (r->in_vram && (r->desc.ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN) &&
-        (r->desc.ddpfPixelFormat.dwFlags & DDPF_RGB) && r->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp)
-        return DDERR_WRONGMODE;
-    /* Packed YUV stays 16 bits per pixel at both desktop depths. SE
-     * requires the original desktop depth for offscreens and overlays. */
-    if (r->in_vram && (r->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC) && r->display_bpp != disp.bpp)
+    /* SE restores a surface in video memory only in the display mode
+     * it was made in: another size or depth gives DDERR_WRONGMODE,
+     * whatever the surface's own format (VMPROBE, Cirrus; packed YUV
+     * on the Rage Pro). */
+    if (r->in_vram && (r->display_w != disp.w || r->display_h != disp.h || r->display_bpp != disp.bpp))
         return DDERR_WRONGMODE;
     /* the whole complex surface gets its memory back */
     if (r->is_primary) {
