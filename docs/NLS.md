@@ -26,9 +26,10 @@ time (from the open Unicode tables that ship with Python).
 
   Without these keys the system is US English (1252/437, 0409h). The test
   registry (`tests/registry/base.reg`) is Russian.
-- Locales 0409h and 0419h: `GetLocaleInfoA`, `GetDateFormatA` (genitive
-  month name after the day number: «30 ноября 2026 г.»),
-  `GetTimeFormatA`, `CompareStringA/W` (Ё after Е), `LCMapStringA/W`,
+- Locales 0409h and 0419h support `GetLocaleInfoA`, `GetDateFormatA`
+  (the Russian month name takes the genitive after the day number),
+  `GetTimeFormatA`, `CompareStringA/W` (Cyrillic Yo, U+0401, sorts after
+  E, U+0415), `LCMapStringA/W`,
   `GetStringTypeA/W`, `lstrcmpiA/W`, `GetUserDefaultLangID` and friends.
 - `FindResource` picks the resource in the user's language, then the same
   primary language, neutral, English.
@@ -158,9 +159,9 @@ With the switch off GDI32 still loads the DLL to know the fonts (about
 
 `w32/user32/kbd.c`. Keys come from the kernel's queue of scan codes
 (`w32/user32/msg.c`), and USER32 gives them the US layout's characters;
-while the Russian layout is active, the characters come from the ЙЦУКЕН
-table (code page 1251), and the virtual key codes stay the same, as in
-Windows.
+while the Russian layout is active, the JCUKEN table supplies the
+characters in code page 1251. The virtual key codes stay the same, as
+in Windows.
 
 - Layouts and the switching hotkey are kept where Windows 98 keeps them:
 
@@ -181,8 +182,9 @@ Windows.
 - `GetKeyboardLayout`, `GetKeyboardLayoutList`, `ActivateKeyboardLayout`
   (including `HKL_NEXT`/`HKL_PREV`), `LoadKeyboardLayoutA`,
   `GetKeyboardLayoutNameA`; `VkKeyScanA` knows the Russian letters;
-  Alt+letter gives the letter of the active layout (for mnemonics such as
-  «&Файл»).
+  Alt+letter uses the active layout for menu mnemonics. For example,
+  the A key (scan code 1Eh) selects a Russian File menu whose mnemonic
+  is Cyrillic Ef (U+0424).
 - SHELL shows En/Ru next to the clock; a click switches.
 
 ## USER32's own words
