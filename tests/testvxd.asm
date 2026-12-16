@@ -799,9 +799,27 @@ pci_tests:
         ret
 
 ; The display's command register has I/O, memory and bus master on.
+; So has every other PCI function: Windows 98 SE turns bus mastering on
+; in all of them, the host bridge (bus 0, device 0) included.
 ; PCI_ENUM_FUNC_SET_DEVICE_INFO writes the cache line size byte alone:
 ; write 08h, read the dword back, then restore the old byte.
 pci_write_tests:
+        mov     dx, 0CF8h
+        in      eax, dx
+        push    eax
+        mov     eax, 80000004h          ; bus 0, device 0, function 0, command
+        out     dx, eax
+        mov     dl, 0FCh
+        in      ax, dx
+        mov     dl, 0F8h
+        mov     cx, ax
+        pop     eax
+        out     dx, eax
+        cmp     cx, 0FFFFh              ; no host bridge there
+        je      .host_done
+        test    cl, 4
+        jz      .bad
+.host_done:
         push    dword 0
         push    dword 2
         push    dword pci_data
