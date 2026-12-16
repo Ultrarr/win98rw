@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Types keys and moves the mouse in QEMU for DITEST (tests/ditest.c) and
-USBTEST (tests/usbtest.c, which also has its flash drive pulled and put
-back).
+"""Types keys and moves the mouse in QEMU for DITEST (tests/ditest.c),
+SHELL /T (shell/shell.c: Ctrl+Esc) and USBTEST (tests/usbtest.c, which
+also has its flash drive pulled and put back).
 
 Usage: qemu-input.py LOG SOCKET
 Follows the debug console log LOG; when a line "DITEST: input <step>" (or
-"USBTEST: input <step>") appears it sends that step's commands to the QEMU monitor at the unix
+"SHELL: input <step>", "USBTEST: input <step>") appears it sends that step's commands to the QEMU monitor at the unix
 socket SOCKET (-monitor unix:SOCKET,server,nowait). Ends when QEMU closes
 the monitor. SPDX-License-Identifier: GPL-2.0-or-later
 """
@@ -29,6 +29,8 @@ STEPS = {
     # USBTEST: the same on the USB mouse (the last one plugged in gets
     # the monitor's movements), U, S, B on the USB keyboard
     'usbmouse': [('mouse_move 10 20', 0.3), ('mouse_move -5 0', 0.3), ('mouse_move 0 0 1', 0.3)],
+    # SHELL /T: Ctrl+Esc opens the Start menu
+    'ctrlesc': [('sendkey ctrl-esc', 0.4)],
     'usbkeys': [('sendkey u', 0.4), ('sendkey s', 0.4), ('sendkey b', 0.4)],
     # the flash drive pulled out and, two seconds later, put back
     'usbunplug': [('device_del stick', 2.0), ('device_add usb-storage,drive=st,id=stick2', 0.5)],
@@ -73,7 +75,7 @@ def main():
         while '\n' in buf:
             line, buf = buf.split('\n', 1)
             line = line.strip()
-            for who in ('DITEST: input ', 'USBTEST: input '):
+            for who in ('DITEST: input ', 'USBTEST: input ', 'SHELL: input '):
                 if line.startswith(who):
                     break
             else:
