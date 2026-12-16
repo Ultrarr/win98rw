@@ -18,6 +18,7 @@
 #include "winmm.h"
 #include <mmddk.h>
 #include "../../common/joy.h"
+#include "../../common/vendor/drivers.h"
 
 #define NJOY 16                     /* joyGetNumDevs: what the API can address */
 
@@ -153,7 +154,7 @@ static struct jdev *dev(UINT id)
 static unsigned read_port(unsigned mask, u16 t[4], u8 *buttons)
 {
     u32 b = mask, c = 0, d = 0;
-    if (vendor(0x414, &b, &c, &d, 0)) {
+    if (vendor(W98RW_INPUT_GAMEPORT, &b, &c, &d, 0)) {
         t[0] = t[1] = t[2] = t[3] = JOY_NOAXIS;
         *buttons = 0;
         return 0;

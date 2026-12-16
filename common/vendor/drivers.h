@@ -1,0 +1,38 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * W98RW vendor API function numbers in EAX. */
+#ifndef W98RW_VENDOR_DRIVERS_H
+#define W98RW_VENDOR_DRIVERS_H
+
+/* Ring 3 drivers and the PC speaker (kernel/kdrv.c, kernel/pcspk.c). */
+#define W98RW_KDRV_VERSION             0x400
+#define W98RW_CLOCK                    0x401
+#define W98RW_LINEAR_TO_PHYS           0x402
+#define W98RW_IRQ_CLAIM                0x403
+#define W98RW_IRQ_RELEASE              0x404
+#define W98RW_IRQ_COUNT                0x405
+#define W98RW_SPK_PLAY                 0x406
+#define W98RW_SPK_STOP                 0x407
+#define W98RW_SPK_STATUS               0x408
+#define W98RW_SPK_CONTROL              0x409
+#define W98RW_SPK_TONE                 0x40A
+#define W98RW_SPK_TAP                  0x40B
+#define W98RW_MAP_PHYS                 0x40C
+#define W98RW_ALLOC_DMA                0x40D
+#define W98RW_UNMAP_PHYS               0x40E
+
+/* Input queue and hardware (kernel/input.c). */
+#define W98RW_INPUT_VERSION            0x410
+#define W98RW_INPUT_READ               0x411
+#define W98RW_INPUT_STATE              0x412
+#define W98RW_INPUT_PS2_MOUSE          0x413
+#define W98RW_INPUT_GAMEPORT           0x414
+#define W98RW_INPUT_CTRL_ALT_DEL       0x415
+
+/* Sound card ownership and CD audio (kernel/sndarb.c, kernel/kdrv.c). */
+#define W98RW_SOUND_TRAP_PORTS         0x418
+#define W98RW_SOUND_ACQUIRE            0x419
+#define W98RW_SOUND_RELEASE            0x41A
+#define W98RW_SOUND_OWNER              0x41B
+#define W98RW_CD_AUDIO                 0x41C
+
+#endif

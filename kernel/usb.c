@@ -17,6 +17,7 @@
 #include "kernel.h"
 #include "vmmint.h"
 #include "usb.h"
+#include "../common/vendor/serial.h"
 
 struct usb_dev usb_devs[USB_MAX_DEV];
 struct usb_hc usb_hcs[USB_MAX_HC];
@@ -544,11 +545,11 @@ void usb_tick(void)
  *   452h-457h  serial adapters (usbser.c) */
 void usb_vendor_call(struct regs *r)
 {
-    if (r->eax >= 0x452) {
+    if (r->eax >= W98RW_USBSER_STATUS) {
         usbser_vendor_call(r);
         return;
     }
-    if (r->eax == 0x450) {
+    if (r->eax == W98RW_USB_STATUS) {
         u32 n = 0;
         for (u32 i = 0; i < USB_MAX_DEV; i++)
             n += usb_devs[i].used;
@@ -560,7 +561,7 @@ void usb_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    if (r->eax == 0x451) {
+    if (r->eax == W98RW_USB_DEVICES) {
         uptr buf = dpmi_sel_base((u16)r->ds) + r->esi;
         u32 room = r->ecx, n = 0;
         if (room > USB_MAX_DEV)

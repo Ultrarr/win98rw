@@ -60,6 +60,7 @@
 #include "bootinfo.h"
 #include "kfs.h"
 #include "ios.h"
+#include "../common/vendor/drivers.h"
 #pragma GCC optimize("Os")         /* calls from drivers, rarely: size matters */
 
 #define KIRQ_OPS 6
@@ -322,28 +323,28 @@ static void cd_audio_call(struct regs *r)
 void kdrv_vendor_call(struct regs *r)
 {
     u32 irq = r->ebx;
-    if (r->eax >= 0x418 && r->eax <= 0x41B) {
+    if (r->eax >= W98RW_SOUND_TRAP_PORTS && r->eax <= W98RW_SOUND_OWNER) {
         sndarb_vendor_call(r);      /* sndarb.c */
         return;
     }
-    if (r->eax == 0x41C) {
+    if (r->eax == W98RW_CD_AUDIO) {
         cd_audio_call(r);
         return;
     }
-    if (r->eax >= 0x410) {
+    if (r->eax >= W98RW_INPUT_VERSION) {
         input_vendor_call(r);       /* input.c */
         return;
     }
-    if (r->eax >= 0x406 && r->eax <= 0x40B) {
+    if (r->eax >= W98RW_SPK_PLAY && r->eax <= W98RW_SPK_TAP) {
         pcspk_vendor_call(r);       /* pcspk.c */
         return;
     }
     switch (r->eax) {
-    case 0x400:
+    case W98RW_KDRV_VERSION:
         r->ebx = 1;
         r->eax = 0;
         return;
-    case 0x401: {
+    case W98RW_CLOCK: {
         r->ebx = vtd_ms();
         u64 c = vtd_counts();
         r->ecx = (u32)c;
@@ -351,7 +352,7 @@ void kdrv_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x402: {
+    case W98RW_LINEAR_TO_PHYS: {
         u32 p = mm_lin2phys(dpmi_sel_base((u16)r->ds) + r->ebx);
         if (p == 0xFFFFFFFFu)
             break;
@@ -359,7 +360,7 @@ void kdrv_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x403: {
+    case W98RW_IRQ_CLAIM: {
         if (irq < 3 || irq > 15 || r->ecx > KIRQ_OPS)
             break;
         if (kirqs[irq].on || vpicd_line_busy(irq) || (irq == 12 && input_mouse_on())) {
@@ -401,20 +402,20 @@ void kdrv_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x404:
+    case W98RW_IRQ_RELEASE:
         if (irq < 3 || irq > 15 || !kirqs[irq].on)
             break;
         give_back(irq);
         r->eax = 0;
         return;
-    case 0x405:
+    case W98RW_IRQ_COUNT:
         if (irq > 15)
             break;
         r->ebx = kirqs[irq].count;
         r->ecx = kirqs[irq].last_ms;
         r->eax = 0;
         return;
-    case 0x40C: {
+    case W98RW_MAP_PHYS: {
         if (!r->ecx || r->edx > 2 || (u64)r->ebx + r->ecx > 0x100000000ull)
             break;
         u32 got = r->edx, cache = 0x18;         /* uncached: PCD and PWT */
@@ -434,7 +435,7 @@ void kdrv_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x40D: {
+    case W98RW_ALLOC_DMA: {
         u32 n = (r->ecx + 4095) / 4096;
         if (!n || n > 1024)
             break;
@@ -452,7 +453,7 @@ void kdrv_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x40E:
+    case W98RW_UNMAP_PHYS:
         if (!dpmi_unmap_shared(r->ebx))
             break;
         r->eax = 0;

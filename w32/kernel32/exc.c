@@ -19,6 +19,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 /* the host's block (struct exc_block in kernel/dpmi.c) */
 struct exc_block {
@@ -115,7 +116,7 @@ static void __attribute__((noreturn)) resume(CONTEXT *ctx)
     b.esi = ctx->Esi; b.edi = ctx->Edi; b.ebp = ctx->Ebp; b.esp = ctx->Esp;
     b.eip = ctx->Eip; b.eflags = ctx->EFlags;
     u32 ebx = (u32)&b;
-    k32_vcall(0x317, &ebx, NULL, NULL, NULL, NULL);
+    k32_vcall(W98RW_CONTINUE_EXCEPTION, &ebx, NULL, NULL, NULL, NULL);
     note("k32: cannot continue after an exception\n");
     ExitProcess(255);
 }
@@ -406,7 +407,7 @@ static u8 spare_stack[0x4000] __attribute__((aligned(16)));
 void exc_init(void)
 {
     u32 ebx = (u32)exc_entry, ecx = (u32)spare_stack + sizeof spare_stack;
-    k32_vcall(0x316, &ebx, &ecx, NULL, NULL, NULL);
+    k32_vcall(W98RW_SET_EXCEPTION_HANDLER, &ebx, &ecx, NULL, NULL, NULL);
 }
 
 /* ------------------------------------------------------ RaiseException */

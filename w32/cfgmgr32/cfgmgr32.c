@@ -17,6 +17,7 @@
 #include "../lib/mini.h"
 #include "../lib/vendor.h"
 #include <cfgmgr32.h>
+#include "../../common/vendor/devices.h"
 
 /* CMCONFIG (the DDK's configmg.h; the kernel's layout) */
 struct __attribute__((packed)) cmconfig {
@@ -41,7 +42,7 @@ struct nodeinfo {
 static int node_info(DEVINST dn, struct nodeinfo *ni)
 {
     u32 b = dn;
-    return dn && vendor(0x449, &b, NULL, NULL, (u32)ni) == 0;
+    return dn && vendor(W98RW_CM_NODE_INFO, &b, NULL, NULL, (u32)ni) == 0;
 }
 
 /* Handles: a logical configuration is its node with the low bit set
@@ -84,7 +85,7 @@ EXPORT CONFIGRET WINAPI CM_Locate_DevNodeA(PDEVINST dn, DEVINSTID_A id, ULONG fl
         return CR_INVALID_POINTER;
     *dn = 0;
     u32 b = 0;
-    if (!id || !*id || vendor(0x448, &b, NULL, NULL, (u32)id) || !b)
+    if (!id || !*id || vendor(W98RW_CM_LOCATE_DEVNODE, &b, NULL, NULL, (u32)id) || !b)
         return CR_NO_SUCH_DEVNODE;
     *dn = b;
     return CR_SUCCESS;

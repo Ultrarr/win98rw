@@ -9,6 +9,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 struct w32boot boot;
 u8 *xb;
@@ -415,7 +416,7 @@ int k32_commit(u32 lin, u32 size, int on)
     u32 b = lin, c = size, d = (u32)on;
     if (!k32_have_vendor() || !size)
         return 1;
-    return k32_vcall(0x305, &b, &c, &d, NULL, NULL) != 8;
+    return k32_vcall(W98RW_SET_COMMIT, &b, &c, &d, NULL, NULL) != 8;
 }
 
 void dpmi_free(u32 h)

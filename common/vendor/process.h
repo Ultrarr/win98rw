@@ -1,0 +1,43 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * W98RW vendor API function numbers in EAX. */
+#ifndef W98RW_VENDOR_PROCESS_H
+#define W98RW_VENDOR_PROCESS_H
+
+/* Address spaces, file mappings and thread context (kernel/dpmi/vendor.inc, kernel/fmap.c). */
+#define W98RW_AS_CREATE                0x300
+#define W98RW_AS_SWITCH                0x301
+#define W98RW_AS_FREE                  0x302
+#define W98RW_AS_CURRENT               0x303
+#define W98RW_ALLOC_SHARED             0x304
+#define W98RW_SET_COMMIT               0x305
+#define W98RW_FMAP_MAP                 0x306
+#define W98RW_FMAP_DIRTY               0x307
+#define W98RW_FMAP_STATS               0x308
+#define W98RW_THREAD_CONTEXT           0x309
+
+/* Threads, exceptions and scheduling (kernel/dpmi/vendor.inc). */
+#define W98RW_THREAD_CREATE            0x310
+#define W98RW_THREAD_EXIT              0x311
+#define W98RW_YIELD                    0x312
+#define W98RW_THREAD_CURRENT           0x313
+#define W98RW_THREAD_TERMINATE         0x314
+#define W98RW_THREAD_SET_RUNNABLE      0x315
+#define W98RW_SET_EXCEPTION_HANDLER    0x316
+#define W98RW_CONTINUE_EXCEPTION       0x317
+#define W98RW_WAIT                     0x318
+#define W98RW_WAKE                     0x319
+#define W98RW_WAKE_AND_WAIT            0x31A
+#define W98RW_WAKE_AND_SWITCH          0x31B
+#define W98RW_SCHED_HINT               0x31C
+#define W98RW_THREAD_SET_PRIORITY      0x31D
+#define W98RW_SET_WIN16_INT21          0x31E
+#define W98RW_SET_TIMER_PERIOD         0x31F
+
+/* DOS handover and virtual memory (kernel/dosrun.c, kernel/dpmi/vendor.inc). */
+#define W98RW_DOSRUN_ARM               0x320
+#define W98RW_DOSRUN_INFO              0x321
+#define W98RW_QUERY_COMMIT             0x322
+#define W98RW_QUERY_BLOCK              0x323
+#define W98RW_COPY_PROCESS_MEMORY      0x324
+
+#endif

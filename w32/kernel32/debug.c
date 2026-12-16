@@ -20,6 +20,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 #ifndef STATUS_DEBUGGER_INACTIVE
 #define STATUS_DEBUGGER_INACTIVE 0xC0000354
@@ -493,7 +494,7 @@ EXPORT BOOL WINAPI ContinueDebugEvent(DWORD pid, DWORD tid, DWORD status)
 static int remote_module(struct proc *p, const struct module *m, struct module *out)
 {
     u32 as = p->as, n = sizeof *out, w = 0, src = (u32)m, dst = (u32)out;
-    if (k32_vcall(0x324, &as, &n, &w, &src, &dst) || n != sizeof *out)
+    if (k32_vcall(W98RW_COPY_PROCESS_MEMORY, &as, &n, &w, &src, &dst) || n != sizeof *out)
         return 0;
     return 1;
 }

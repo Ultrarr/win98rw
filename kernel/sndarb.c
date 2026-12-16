@@ -25,6 +25,7 @@
  * the user about the contention.) */
 #include "kernel.h"
 #include "../common/isasound.h"
+#include "../common/vendor/drivers.h"
 #pragma GCC optimize("Os")
 
 #define MAX_RANGES 8
@@ -150,12 +151,12 @@ void sndarb_exit(struct vm *v, u16 psp)
 void sndarb_vendor_call(struct regs *r)
 {
     switch (r->eax) {
-    case 0x418:
+    case W98RW_SOUND_TRAP_PORTS:
         if (!off)
             add_range(r->ebx, r->ecx);
         r->eax = 0;
         return;
-    case 0x419:
+    case W98RW_SOUND_ACQUIRE:
         if (holder && holder != WINMM) {
             if (!vm_alive(&vms[holder - 1])) {
                 set_holder(0, 0);   /* (a VM that ended without telling) */
@@ -169,12 +170,12 @@ void sndarb_vendor_call(struct regs *r)
         set_holder(WINMM, 0);
         r->eax = 0;
         return;
-    case 0x41A:
+    case W98RW_SOUND_RELEASE:
         if (winmm_refs && !--winmm_refs && holder == WINMM)
             set_holder(0, 0);
         r->eax = 0;
         return;
-    case 0x41B:
+    case W98RW_SOUND_OWNER:
         r->ebx = holder;
         r->ecx = winmm_refs;
         r->eax = 0;

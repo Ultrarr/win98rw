@@ -22,6 +22,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 #include "../lib/vendor.h"
+#include "../../common/vendor/platform.h"
 
 #ifndef PBT_APMQUERYSUSPEND
 #define PBT_APMQUERYSUSPEND 0x0000
@@ -68,13 +69,13 @@ static BOOL go_to_sleep(BOOL suspend, BOOL force, int request)
         broadcast(suspend ? PBT_APMQUERYSUSPENDFAILED : PBT_APMQUERYSTANDBYFAILED, 0);
         if (request) {
             b = 5;                  /* the BIOS's request is refused */
-            vendor(0x463, &b, NULL, NULL, 0);
+            vendor(W98RW_APM_SET_STATE, &b, NULL, NULL, 0);
         }
         return FALSE;
     }
     broadcast(suspend ? PBT_APMSUSPEND : PBT_APMSTANDBY, 0);
     b = suspend ? 2 : 1;
-    if (vendor(0x463, &b, NULL, NULL, 0)) {
+    if (vendor(W98RW_APM_SET_STATE, &b, NULL, NULL, 0)) {
         SetLastError(ERROR_GEN_FAILURE);
         return FALSE;
     }
@@ -133,7 +134,7 @@ EXPORT DWORD WINAPI W98RW_PowerThread(LPVOID unused)
         DWORD last = wait(next);
         while (next != last) {
             unsigned b = next, c = 0;
-            if (vendor(0x462, &b, &c, NULL, 0))
+            if (vendor(W98RW_APM_EVENT, &b, &c, NULL, 0))
                 break;
             if (c - next > 16)
                 next = c - 16;      /* the ring went round: the oldest are gone */

@@ -16,6 +16,8 @@
  * through the same table the display adapter uses.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../common/vendor/drivers.h"
+#include "../common/vendor/platform.h"
 
 typedef unsigned int u32;
 
@@ -89,12 +91,12 @@ static int has_arg(char c)
 static void aperture(void)
 {
     u32 dev = 0, d;
-    u32 lin = vendor(0x464, 16, PG_WRITECOMBINED, &dev);
+    u32 lin = vendor(W98RW_GART_RESERVE, 16, PG_WRITECOMBINED, &dev);
     CHECK(lin && dev, "reserve 16 pages: %x, aperture %x", lin, dev);
     d = 4;
-    CHECK(vendor(0x465, lin, 3, &d) == 1 && d == dev + 3 * 4096, "commit 4 at page 3: %x", d);
+    CHECK(vendor(W98RW_GART_COMMIT, lin, 3, &d) == 1 && d == dev + 3 * 4096, "commit 4 at page 3: %x", d);
     u32 b = dev, c = 16 * 4096, e = 0, ap;
-    { u32 a = 0x40C, s = 0;
+    { u32 a = W98RW_MAP_PHYS, s = 0;
       __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(e), "+S"(s) : [ep] "m"(ventry) : "memory", "cc", "edi");
       CHECK(a == 0, "40Ch on the aperture %x failed: %x", dev, a); }
     ap = b;
@@ -114,9 +116,9 @@ static void aperture(void)
     for (u32 w = 0; w < 1024; w++)
         CHECK(page(lin, 5)[w] == ~w, "page 5 word %u written through the aperture reads %x", w, page(lin, 5)[w]);
     b = ap;
-    { u32 a = 0x40E, z = 0, s = 0;
+    { u32 a = W98RW_UNMAP_PHYS, z = 0, s = 0;
       __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(z), "+d"(z), "+S"(s) : [ep] "m"(ventry) : "memory", "cc", "edi"); }
-    CHECK(vendor(0x467, lin, 0, NULL) == 1, "free");
+    CHECK(vendor(W98RW_GART_FREE, lin, 0, NULL) == 1, "free");
     note("aperture %x: 4 pages written at %x read the same through the aperture, and back", dev, lin);
 }
 
@@ -129,14 +131,14 @@ void __stdcall start(void)
         ExitProcess(0);
     }
     u32 dev = 0, dev2 = 0, d;
-    u32 lin = vendor(0x464, 16, PG_UNCACHED, &dev);
+    u32 lin = vendor(W98RW_GART_RESERVE, 16, PG_UNCACHED, &dev);
     CHECK(lin && !(lin & 0xFFF) && dev && !(dev & 0xFFF), "reserve 16 pages: %x, aperture %x", lin, dev);
-    u32 lin2 = vendor(0x464, 8, PG_WRITECOMBINED, &dev2);
+    u32 lin2 = vendor(W98RW_GART_RESERVE, 8, PG_WRITECOMBINED, &dev2);
     CHECK(lin2 && lin2 != lin && dev2 && !(dev2 & 0xFFF) &&
           (dev2 >= dev + 16 * 4096 || dev2 + 8 * 4096 <= dev), "second reservation: %x, aperture %x overlaps %x", lin2, dev2, dev);
 
     d = 3;
-    CHECK(vendor(0x465, lin, 2, &d) == 1 && d == dev + 2 * 4096, "commit 3 at page 2: aperture %x", d);
+    CHECK(vendor(W98RW_GART_COMMIT, lin, 2, &d) == 1 && d == dev + 2 * 4096, "commit 3 at page 2: aperture %x", d);
     fake = *page(lin, 2) == (0x47410000u | 2);
     note("%s miniport", fake ? "the test" : "a chipset");
     for (u32 i = 2; i < 5; i++)
@@ -148,27 +150,27 @@ void __stdcall start(void)
         CHECK(page(lin, 2)[i] == i * 2654435761u, "page 2 word %u reads %x", i, page(lin, 2)[i]);
 
     d = 5;                      /* pages 1 and 5 are new, 2-4 stay as they are */
-    CHECK(vendor(0x465, lin, 1, &d) == 1 && d == dev + 4096, "commit 5 at page 1: aperture %x", d);
+    CHECK(vendor(W98RW_GART_COMMIT, lin, 1, &d) == 1 && d == dev + 4096, "commit 5 at page 1: aperture %x", d);
     CHECK(*page(lin, 1) == MARK(1) && *page(lin, 5) == MARK(5), "new pages 1, 5: %x %x", *page(lin, 1), *page(lin, 5));
     CHECK(page(lin, 2)[7] == 7 * 2654435761u, "page 2 was mapped again: %x", page(lin, 2)[7]);
 
     d = 1;
-    CHECK(vendor(0x466, lin, 2, &d) == 1, "uncommit page 2");
+    CHECK(vendor(W98RW_GART_UNCOMMIT, lin, 2, &d) == 1, "uncommit page 2");
     d = 1;
-    CHECK(vendor(0x465, lin, 2, &d) == 1 && *page(lin, 2) == MARK(2) && page(lin, 2)[7] == 0,
+    CHECK(vendor(W98RW_GART_COMMIT, lin, 2, &d) == 1 && *page(lin, 2) == MARK(2) && page(lin, 2)[7] == 0,
           "page 2 committed again: %x %x", *page(lin, 2), page(lin, 2)[7]);
 
     d = 2;
-    CHECK(vendor(0x465, lin, 15, &d) == 0, "commit past the end succeeded");
+    CHECK(vendor(W98RW_GART_COMMIT, lin, 15, &d) == 0, "commit past the end succeeded");
     d = 1;
-    CHECK(vendor(0x465, lin + 4096, 0, &d) == 0, "commit on an address that is not a reservation succeeded");
+    CHECK(vendor(W98RW_GART_COMMIT, lin + 4096, 0, &d) == 0, "commit on an address that is not a reservation succeeded");
 
     d = 2;
-    CHECK(vendor(0x465, lin2, 0, &d) == 1 && *page(lin2, 0) == MARK(0) && *page(lin2, 1) == MARK(1),
+    CHECK(vendor(W98RW_GART_COMMIT, lin2, 0, &d) == 1 && *page(lin2, 0) == MARK(0) && *page(lin2, 1) == MARK(1),
           "second reservation: %x %x", *page(lin2, 0), *page(lin2, 1));
 
-    CHECK(vendor(0x467, lin, 0, NULL) == 1, "free");
-    CHECK(vendor(0x467, lin, 0, NULL) == 0, "freed twice");
+    CHECK(vendor(W98RW_GART_FREE, lin, 0, NULL) == 1, "free");
+    CHECK(vendor(W98RW_GART_FREE, lin, 0, NULL) == 0, "freed twice");
     note("reserved %x and %x at %x and %x, committed, uncommitted, freed; the second is left to the end of the process",
          lin, lin2, dev, dev2);
     note("PASS");

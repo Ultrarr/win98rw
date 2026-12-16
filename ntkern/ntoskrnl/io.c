@@ -10,6 +10,7 @@
 #include "ntk.h"
 #include <initguid.h>
 #include <wdmguid.h>
+#include "../../common/vendor/devices.h"
 
 #define NTKM_INITED 1                   /* DllInitialize was called */
 
@@ -2107,9 +2108,9 @@ static void vcall(struct ntk_vcall *c)
     USHORT fs = ntk_fs_enter();
     ntk_depth++;
     NTSTATUS s = STATUS_INVALID_PARAMETER;
-    if (c->fn == 0x430) {
+    if (c->fn == W98RW_WDM_OPEN) {
         s = vc_open(c);
-    } else if (c->fn == 0x438) {
+    } else if (c->fn == W98RW_WDM_INTERFACE) {
         s = vc_interface(c);
     } else {
         FILE_OBJECT *f = ob_from_handle((HANDLE)c->ebx, OBT_FILE);
@@ -2121,22 +2122,22 @@ static void vcall(struct ntk_vcall *c)
         }
         ULONG_PTR info = 0;
         switch (c->fn) {
-        case 0x431:
+        case W98RW_WDM_CLOSE:
             close_file(f);
             async_drop(f);
             ZwClose((HANDLE)c->ebx);
             s = STATUS_SUCCESS;
             break;
-        case 0x435:
+        case W98RW_WDM_OPEN_RELATIVE:
             s = vc_open_related(f, c);
             break;
-        case 0x436:
+        case W98RW_WDM_IOCTL_ASYNC:
             s = vc_async(f, c);
             break;
-        case 0x437:
+        case W98RW_WDM_RESULT:
             s = vc_async_result(f, c);
             break;
-        case 0x432: {
+        case W98RW_WDM_IOCTL: {
             const uint32_t *a = (const uint32_t *)c->esi;
             if (!kapi->user_ok(c->esi, 16))
                 break;
@@ -2147,11 +2148,11 @@ static void vcall(struct ntk_vcall *c)
             c->ecx = info;
             break;
         }
-        case 0x433:
-        case 0x434:
+        case W98RW_WDM_READ:
+        case W98RW_WDM_WRITE:
             if (c->ecx && !kapi->user_ok(c->esi, c->ecx))
                 break;
-            s = vc_request(f, c->fn == 0x433 ? IRP_MJ_READ : IRP_MJ_WRITE, 0,
+            s = vc_request(f, c->fn == W98RW_WDM_READ ? IRP_MJ_READ : IRP_MJ_WRITE, 0,
                            (PVOID)c->esi, c->ecx, (PVOID)c->esi, c->ecx, &info, UserMode);
             c->ecx = info;
             break;

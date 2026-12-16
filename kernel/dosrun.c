@@ -30,6 +30,7 @@
  * handover did (struct dosrun_info). */
 #include "dpmi.h"
 #include "kfs.h"
+#include "../common/vendor/process.h"
 
 struct dosrun_info {
     u32 flags;                      /* 1 it happened, 2 on disk, 4 the file failed: in memory */
@@ -430,7 +431,7 @@ void dosrun_back(void)
 
 void dosrun_vendor(struct regs *r)
 {
-    if (r->eax == 0x320) {
+    if (r->eax == W98RW_DOSRUN_ARM) {
         dr_armed = r->ebx & 1;
         dr_want = r->ebx & 6;
         dr_min_kb = r->ecx;

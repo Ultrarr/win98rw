@@ -69,6 +69,7 @@
 #include "../common/joy.h"
 #include "usb.h"
 #include "bootinfo.h"
+#include "../common/vendor/drivers.h"
 
 
 #define RING 256u
@@ -425,13 +426,13 @@ void input_vendor_call(struct regs *r)
 {
     uptr buf = dpmi_sel_base((u16)r->ds) + r->esi;
     switch (r->eax) {
-    case 0x410:
+    case W98RW_INPUT_VERSION:
         sched_hint.input = next_seq;
         r->ebx = 1;
         r->ecx = next_seq;
         r->eax = 0;
         return;
-    case 0x411: {
+    case W98RW_INPUT_READ: {
         u32 room = r->ecx;
         if (room > 4096 || (room && !umem((u32)buf, room * sizeof(struct kin_ev))))
             break;
@@ -452,7 +453,7 @@ void input_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x412: {
+    case W98RW_INPUT_STATE: {
         if (!umem((u32)buf, 52))
             break;
         u32 f = irq_off();
@@ -469,7 +470,7 @@ void input_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x413:
+    case W98RW_INPUT_PS2_MOUSE:
         if (r->ebx > 1)
             break;
         if (r->ebx) {
@@ -481,10 +482,10 @@ void input_vendor_call(struct regs *r)
             r->eax = 0;
         }
         return;
-    case 0x414:
+    case W98RW_INPUT_GAMEPORT:
         joy_read(r);
         return;
-    case 0x415:
+    case W98RW_INPUT_CTRL_ALT_DEL:
         if (r->ebx == 1) {
             if (!boot.testmode || !r->ecx) {
                 r->eax = 1;

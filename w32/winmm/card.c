@@ -12,6 +12,7 @@
 #include "winmm.h"
 #include "../lib/drvmod.h"
 #include "../drivers/audio.h"
+#include "../../common/vendor/drivers.h"
 
 struct card card;
 
@@ -74,13 +75,13 @@ void delay_ms(u32 ms)
 int irq_take(u8 irq, const struct ackop *ops, u32 n)
 {
     u32 b = irq, c = n;
-    return vendor(0x403, &b, &c, NULL, (u32)ops) == 0;
+    return vendor(W98RW_IRQ_CLAIM, &b, &c, NULL, (u32)ops) == 0;
 }
 
 void irq_give(u8 irq)
 {
     u32 b = irq;
-    vendor(0x404, &b, NULL, NULL, 0);
+    vendor(W98RW_IRQ_RELEASE, &b, NULL, NULL, 0);
 }
 
 u32 irq_count(u8 irq)
@@ -97,7 +98,7 @@ u32 irq_count(u8 irq)
     if (irq < 16 && cnt[irq])
         return *cnt[irq];
     u32 b = irq;
-    return vendor(0x405, &b, NULL, NULL, 0) == 0 ? b : 0;
+    return vendor(W98RW_IRQ_COUNT, &b, NULL, NULL, 0) == 0 ? b : 0;
 }
 
 /* -------------------------------------------------------------- ISA DMA */
@@ -228,13 +229,13 @@ int pci_find(const u32 *ids, u32 *dev, u32 *id)
 void arb_ports(u32 base, u32 n)
 {
     u32 b = base, c = n;
-    vendor(0x418, &b, &c, NULL, 0);
+    vendor(W98RW_SOUND_TRAP_PORTS, &b, &c, NULL, 0);
 }
 
 int arb_take(void)
 {
     u32 b = 0;
-    if (vendor(0x419, &b, NULL, NULL, 0) != 170)
+    if (vendor(W98RW_SOUND_ACQUIRE, &b, NULL, NULL, 0) != 170)
         return 1;                       /* ours (or a kernel without the arbiter) */
     dbgout("winmm: the sound card is in use by DOS VM %u\n", b);
     return 0;
@@ -242,7 +243,7 @@ int arb_take(void)
 
 void arb_give(void)
 {
-    vendor(0x41A, NULL, NULL, NULL, 0);
+    vendor(W98RW_SOUND_RELEASE, NULL, NULL, NULL, 0);
 }
 
 /* ----------------------------------------------------------- the card */
@@ -314,7 +315,7 @@ static void dos_free(u16 sel)
 static u32 phys_of(void *p)
 {
     u32 b = (u32)p;
-    return vendor(0x402, &b, NULL, NULL, 0) == 0 ? b : (u32)p;
+    return vendor(W98RW_LINEAR_TO_PHYS, &b, NULL, NULL, 0) == 0 ? b : (u32)p;
 }
 
 static int crosses(u32 phys, u32 n) { return (phys >> 16) != ((phys + n - 1) >> 16); }

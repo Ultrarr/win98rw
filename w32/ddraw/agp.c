@@ -9,6 +9,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "dd.h"
 #include "../lib/vendor.h"
+#include "../../common/vendor/platform.h"
 
 /* The DDK's VMEMHEAP (dmemmgr.h): drivers read fpGARTLin and fpGARTDev
  * through a nonlocal surface's lpVidMemHeap. Our allocator keeps its
@@ -60,7 +61,7 @@ void agp_release(void)
 {
     if (agp_active()) {
         unsigned lin = (unsigned)heap.fpGARTLin;
-        vendor(0x467, &lin, NULL, NULL, 0);
+        vendor(W98RW_GART_FREE, &lin, NULL, NULL, 0);
         dbgout("ddraw: nonlocal heap at %x released\n", lin);
     }
     if (committed)
@@ -89,7 +90,7 @@ int agp_setup(const VIDMEM *t)
         return 0;
     unsigned n = (bytes + 4095) >> 12, flags = (t->dwFlags & VIDMEM_ISWC) ? PG_WRITECOMBINED : PG_UNCACHED;
     unsigned dev = 0, lin = n;
-    unsigned got = vendor(0x464, &lin, &flags, &dev, 0);
+    unsigned got = vendor(W98RW_GART_RESERVE, &lin, &flags, &dev, 0);
     if (!got || got == 1 || !dev) {
         dbgout("ddraw: no GART for a nonlocal heap of %u KiB\n", n * 4);
         return 0;
@@ -99,7 +100,7 @@ int agp_setup(const VIDMEM *t)
     max_blocks = 64;
     blocks = HeapAlloc(GetProcessHeap(), 0, (DWORD)max_blocks * sizeof *blocks);
     if (!committed || !blocks) {
-        vendor(0x467, &lin, NULL, NULL, 0);
+        vendor(W98RW_GART_FREE, &lin, NULL, NULL, 0);
         agp_release();
         return 0;
     }
@@ -147,7 +148,7 @@ static int commit(DWORD off, DWORD n)
         while (k <= last && !committed[k])
             k++;
         unsigned lin = (unsigned)heap.fpGARTLin, pg = p, cnt = k - p;
-        if (vendor(0x465, &lin, &pg, &cnt, 0) != 1)
+        if (vendor(W98RW_GART_COMMIT, &lin, &pg, &cnt, 0) != 1)
             return 0;
         for (DWORD i = p; i < k; i++)
             committed[i] = 1;

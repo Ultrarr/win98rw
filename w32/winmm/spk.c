@@ -15,6 +15,7 @@
  * (vendor API 40Ah), while no samples play.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../../common/vendor/drivers.h"
 
 static u32 pdiv = 64, played, fresh;
 
@@ -33,7 +34,7 @@ static int spk_probe(void)
             pdiv = n;
     }
     u32 b = 0, c = 0, d = 0;
-    if (vendor(0x408, &b, &c, &d, 0))   /* a kernel without the speaker API */
+    if (vendor(W98RW_SPK_STATUS, &b, &c, &d, 0))   /* a kernel without the speaker API */
         return 0;
     strncpy_(card.name, "PC Speaker", sizeof card.name);
     card.mid = MM_MICROSOFT;
@@ -60,7 +61,7 @@ static int spk_start(const struct pcm *f)
 {
     u32 b = card.ring_phys, c = card.ring_size, d = f->rate | volume() << 16;
     played = fresh = 0;
-    if (vendor(0x406, &b, &c, &d, pdiv))
+    if (vendor(W98RW_SPK_PLAY, &b, &c, &d, pdiv))
         return MMSYSERR_NODRIVER;
     char e[16];
     if (env_get("W98RW_PCSPKTAP", e, sizeof e)) {  /* the tests: the counts to the kernel log */
@@ -68,23 +69,23 @@ static int spk_start(const struct pcm *f)
         for (const char *p = e; *p >= '0' && *p <= '9'; p++)
             n = n * 10 + (u32)(*p - '0');
         if (n)
-            vendor(0x40B, &n, NULL, NULL, 0);   /* after 406h, which ends a tap still going */
+            vendor(W98RW_SPK_TAP, &n, NULL, NULL, 0);   /* after 406h, which ends a tap still going */
     }
     return MMSYSERR_NOERROR;
 }
 
-static void spk_stop(void) { vendor(0x407, NULL, NULL, NULL, 0); }
+static void spk_stop(void) { vendor(W98RW_SPK_STOP, NULL, NULL, NULL, 0); }
 
 static void spk_pause(int on)
 {
     u32 b = volume(), c = (u32)on;
-    vendor(0x409, &b, &c, NULL, 0);
+    vendor(W98RW_SPK_CONTROL, &b, &c, NULL, 0);
 }
 
 static void query(void)
 {
     u32 b = 0;
-    if (!vendor(0x408, &b, NULL, NULL, 0))
+    if (!vendor(W98RW_SPK_STATUS, &b, NULL, NULL, 0))
         played = b;
 }
 
@@ -142,7 +143,7 @@ static void sound_top(void)
     u32 hz = key == 0xFF ? 0 : note_hz(key), ms = 0xFFFFFFFFu;
     if (hz && (hz < 19 || hz > 20000))
         hz = 0;
-    vendor(0x40A, &hz, &ms, NULL, 0);
+    vendor(W98RW_SPK_TONE, &hz, &ms, NULL, 0);
 }
 
 static void drop(u8 key, u8 ch)

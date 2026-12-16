@@ -18,6 +18,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 #include "cptab.h"
+#include "../../common/vendor/registry.h"
 
 u32 k32_kcall(u32 fn, const u32 *args);    /* proc.c: the kernel's registry */
 size_t strlen_w(const WCHAR *s);
@@ -43,12 +44,12 @@ int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n)
 {
     u32 k = 0, type = 0, cb = n - 1;
     u32 a[6] = { (u32)root, (u32)key, (u32)&k };
-    if (k32_kcall(0x148, a))
+    if (k32_kcall(VMM_REG_OPEN_KEY, a))
         return 0;
     u32 q[6] = { k, (u32)name, 0, (u32)&type, (u32)out, (u32)&cb };
-    u32 r = k32_kcall(0x151, q);
+    u32 r = k32_kcall(VMM_REG_QUERY_VALUE_EX, q);
     u32 c[1] = { k };
-    k32_kcall(0x149, c);
+    k32_kcall(VMM_REG_CLOSE_KEY, c);
     if (r || type != REG_SZ)
         return 0;
     out[cb < n ? cb : n - 1] = 0;
@@ -59,12 +60,12 @@ int k32_setting(const char *name, char *out, u32 n)
 {
     u32 k = 0, type = 0, cb = n - 1;
     u32 a[6] = { (u32)HKEY_LOCAL_MACHINE, (u32)"Software\\win98rw\\Settings", (u32)&k };
-    if (n < 12 || k32_kcall(0x148, a))
+    if (n < 12 || k32_kcall(VMM_REG_OPEN_KEY, a))
         return 0;
     u32 q[6] = { k, (u32)name, 0, (u32)&type, (u32)out, (u32)&cb };
-    u32 r = k32_kcall(0x151, q);
+    u32 r = k32_kcall(VMM_REG_QUERY_VALUE_EX, q);
     u32 c[1] = { k };
-    k32_kcall(0x149, c);
+    k32_kcall(VMM_REG_CLOSE_KEY, c);
     if (r)
         return 0;
     if (type == REG_DWORD && cb == 4) {

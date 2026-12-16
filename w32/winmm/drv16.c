@@ -33,6 +33,7 @@
  * program.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../../common/vendor/devices.h"
 
 typedef u32 segptr;
 #define HI(x) ((u16)((u32)(x) >> 16))
@@ -196,7 +197,7 @@ static int find_node(const char *drv, char *id, u32 len)
                     continue;
                 snprintf_(id, len, "%s\\%s\\%s", a, b, c);
                 u32 dn = 0;
-                if (vendor(0x448, &dn, NULL, NULL, (u32)id) == 0 && dn) {
+                if (vendor(W98RW_CM_LOCATE_DEVNODE, &dn, NULL, NULL, (u32)id) == 0 && dn) {
                     n.devnode = dn;
                     return 1;
                 }

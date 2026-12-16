@@ -70,7 +70,7 @@
  *         KRNL386 does on Windows (our choice: per address space) */
 
 /* vendor calls that change no thread: the hint stays */
-#define HINT_KEEPS(fn) ((fn) == 0x312 || (fn) == 0x313 || (fn) == 0x31C)
+#define HINT_KEEPS(fn) ((fn) == W98RW_YIELD || (fn) == W98RW_THREAD_CURRENT || (fn) == W98RW_SCHED_HINT)
 
 static void as_vendor_call(struct regs *r)
 {
@@ -79,7 +79,7 @@ static void as_vendor_call(struct regs *r)
     if (!HINT_KEEPS(r->eax))
         sched_hint.alone = 0;
     switch (r->eax) {
-    case 0x310: {
+    case W98RW_THREAD_CREATE: {
         u32 as = r->edx == 0xFFFFFFFFu ? H->cur_as : r->edx;
         u32 n = 1;
         while (n < H->ct_cap && H->cts[n].state != CT_FREE)
@@ -107,7 +107,7 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x311: {
+    case W98RW_THREAD_EXIT: {
         int n = ct_next_any(0, NULL, 1);
         if (n < 0) break;               /* the last one ends with the client */
         if (H->exc_spare_ct == (int)H->ct_cur)
@@ -116,7 +116,7 @@ static void as_vendor_call(struct regs *r)
         ct_switch(r, (u32)n);
         return;
     }
-    case 0x312: {
+    case W98RW_YIELD: {
         int w = 1, n = ct_next(0, &w);
         r->eax = (u32)w;
         if (n >= 0) {
@@ -127,7 +127,7 @@ static void as_vendor_call(struct regs *r)
         sched_hint.alone = H->ct_cur + 1;
         return;
     }
-    case 0x31C: {
+    case W98RW_SCHED_HINT: {
         int b = block_new();
         u32 lin = b < 0 ? 0 : shared_take(1);
         if (!lin || !mm_map_user(lin, V2P(&sched_hint), 0)) { r->eax = 8; return; }
@@ -139,7 +139,7 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x318: {
+    case W98RW_WAIT: {
         /* wait for messages: EBX = ms to wake after (NO_DUE: none),
          * ECX bit 0 = wake on a hardware interrupt, bit 1 = the same wait
          * goes on (keeps its time and what it has seen), bit 2 = wake
@@ -185,7 +185,7 @@ static void as_vendor_call(struct regs *r)
             ct_switch(r, (u32)n);       /* back here once it is woken */
         return;
     }
-    case 0x31A: {
+    case W98RW_WAKE_AND_WAIT: {
         /* send: wake thread EBX, give it the CPU at once and wait as 318h
          * does (EDX = ms, by the clock as last seen: a guard, not a
          * timer) until a thread wakes this one. With 31Bh a message sent
@@ -215,7 +215,7 @@ static void as_vendor_call(struct regs *r)
             ct_handoff(r, (u32)n);
         return;
     }
-    case 0x31B:
+    case W98RW_WAKE_AND_SWITCH:
         /* reply: wake thread EBX if it waits and give it the CPU at once;
          * this one stays ready to run */
         r->eax = 0;
@@ -226,18 +226,18 @@ static void as_vendor_call(struct regs *r)
             ct_handoff(r, a);
         }
         return;
-    case 0x319:                     /* wake thread EBX, or every waiting one (-1) */
+    case W98RW_WAKE:                     /* wake thread EBX, or every waiting one (-1) */
         if (a == 0xFFFFFFFFu)
             ct_wake_all(H);
         else if (a < H->ct_top)
             ct_wake(H, a);
         r->eax = 0;
         return;
-    case 0x313:
+    case W98RW_THREAD_CURRENT:
         r->ebx = H->ct_cur;
         r->eax = 0;
         return;
-    case 0x31F:
+    case W98RW_SET_TIMER_PERIOD:
         /* the multimedia timers' resolution (WINMM: timeBeginPeriod, its
          * timers): EBX = ms the PIT should tick at most, 0 = none. Windows
          * 98 speeds the timer up the same way; the scheduler sees a thread
@@ -248,12 +248,12 @@ static void as_vendor_call(struct regs *r)
         vtd_recalc();
         r->eax = 0;
         return;
-    case 0x31E:
+    case W98RW_SET_WIN16_INT21:
         H->as_tab[H->cur_as].i21_sel = LO16(r->ecx) ? (u16)(LO16(r->ecx) | 3) : 0;
         H->as_tab[H->cur_as].i21_off = r->edx;
         r->eax = 0;
         return;
-    case 0x309: {
+    case W98RW_THREAD_CONTEXT: {
         struct exc_block *b = (struct exc_block *)sel_ptr((u16)r->ds, r->edx);
         if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
             !user_range((uptr)b, sizeof *b) || (r->ecx == 0 && !user_writable((uptr)b, sizeof *b)))
@@ -297,19 +297,19 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x31D:
+    case W98RW_THREAD_SET_PRIORITY:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE || r->ecx < 1 || r->ecx > 31) break;
         H->cts[a].prio = (u8)r->ecx;
         r->eax = 0;
         return;
-    case 0x314:
+    case W98RW_THREAD_TERMINATE:
         if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE) break;
         if (H->exc_spare_ct == (int)a)
             H->exc_spare_ct = -1;
         H->cts[a].state = CT_FREE;
         r->eax = 0;
         return;
-    case 0x315:
+    case W98RW_THREAD_SET_RUNNABLE:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE) break;
         H->cts[a].state = r->ecx ? CT_RUN : CT_SUSPENDED;
         r->eax = 0;
@@ -321,7 +321,7 @@ static void as_vendor_call(struct regs *r)
                 H->cts[a].state = CT_RUN;
         }
         return;
-    case 0x316:
+    case W98RW_SET_EXCEPTION_HANDLER:
         H->exc_spare = r->ecx;
         H->exc_eip = r->ebx;
         H->exc_cs = (u16)(*(u32 *)sel_ptr((u16)r->ss, r->esp + 4) | 3);
@@ -329,7 +329,7 @@ static void as_vendor_call(struct regs *r)
         H->cts[H->ct_cur].fs = (u16)r->fs;
         r->eax = 0;
         return;
-    case 0x317: {
+    case W98RW_CONTINUE_EXCEPTION: {
         const struct exc_block *b = (const struct exc_block *)sel_ptr((u16)r->ds, r->ebx);
         if (!H->exc_eip || !user_range((uptr)b, sizeof *b))
             break;
@@ -342,29 +342,29 @@ static void as_vendor_call(struct regs *r)
         r->ss = r->ds = r->es = H->exc_ds;
         return;
     }
-    case 0x300:
+    case W98RW_AS_CREATE:
         a = as_new();
         r->eax = a ? 0 : 8;
         r->ebx = a;
         return;
-    case 0x301:
+    case W98RW_AS_SWITCH:
         if (a >= H->as_cap || !H->as_tab[a].used) break;
         as_switch(a);
         r->eax = 0;
         return;
-    case 0x320: case 0x321:
+    case W98RW_DOSRUN_ARM: case W98RW_DOSRUN_INFO:
         dosrun_vendor(r);
         return;
-    case 0x302:
+    case W98RW_AS_FREE:
         if (!a || a >= H->as_cap || !H->as_tab[a].used || a == H->cur_as) break;
         as_drop(a);
         r->eax = 0;
         return;
-    case 0x303:
+    case W98RW_AS_CURRENT:
         r->ebx = H->cur_as;
         r->eax = 0;
         return;
-    case 0x304: {
+    case W98RW_ALLOC_SHARED: {
         u32 lin, h = (u32)mem_alloc_at(a, 1, !(r->ecx & 1), &lin);
         if (!h) { r->eax = 8; return; }
         r->ebx = lin;
@@ -372,7 +372,7 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x323: {
+    case W98RW_QUERY_BLOCK: {
         /* VirtualQuery: the block of the running address space (or the
          * shared arena) that holds address EBX: EDX 1, EBX its start, ECX
          * its bytes; none: EDX 0, EBX the page, ECX the free bytes from
@@ -399,13 +399,13 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x324:
+    case W98RW_COPY_PROCESS_MEMORY:
         if (DOSHOST || a >= H->as_cap || !H->as_tab[a].used)
             break;
         r->ecx = as_copy(a, r->esi, r->edi, r->ecx, r->edx & 1);
         r->eax = 0;
         return;
-    case 0x322: {
+    case W98RW_QUERY_COMMIT: {
         u32 n = r->ecx, on = 0;
         if ((a & 0xFFF) || !n || DOSHOST || !block_holds(a, n)) break;
         n = mm_commit_run(a, n, &on);
@@ -415,16 +415,16 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x306: case 0x307: {
+    case W98RW_FMAP_MAP: case W98RW_FMAP_DIRTY: {
         u32 n = r->ecx;
         if ((a & 0xFFF) || !n || n > CLIENT_LIN_END / 4096 || DOSHOST || !block_holds(a, n)) break;
         fmap_vendor(r, a, n);
         return;
     }
-    case 0x308:
+    case W98RW_FMAP_STATS:
         fmap_vendor(r, 0, 0);
         return;
-    case 0x305: {
+    case W98RW_SET_COMMIT: {
         u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;
         if (!(r->edx & 1)) {

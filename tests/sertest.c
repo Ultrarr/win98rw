@@ -20,6 +20,8 @@
  * check, 0 = pass. Without /T it reports the port (real hardware).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../common/vendor/drivers.h"
+#include "../common/vendor/serial.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -84,7 +86,7 @@ static u8 back[ECHO_N];
  * text in the ring to go out. COM1 inserts CR before a bare LF. */
 static int boot_log_sent(void)
 {
-    struct vr log = { 0x45B, 4, sizeof back, 0, (u32)back, 0 };
+    struct vr log = { W98RW_COM_CONTROL, 4, sizeof back, 0, (u32)back, 0 };
     if (vcall(&log) || !log.c)
         return 0;
     u32 bytes = log.c;
@@ -93,7 +95,7 @@ static int boot_log_sent(void)
             bytes++;
     u32 start = GetTickCount();
     do {
-        struct vr counters = { 0x45B, 2, 0, 0, 0, 0 };
+        struct vr counters = { W98RW_COM_CONTROL, 2, 0, 0, 0, 0 };
         if (vcall(&counters))
             return 0;
         if (counters.di >= bytes)
@@ -110,10 +112,10 @@ struct ev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
 static void keys_mouse(void)
 {
     static u8 st[52];
-    struct vr r = { 0x412, 0, 0, 0, (u32)st, 0 };
+    struct vr r = { W98RW_INPUT_STATE, 0, 0, 0, (u32)st, 0 };
     CHECK(vcall(&r) == 0, "412h failed");
     int sx0 = *(int *)(st + 36), sy0 = *(int *)(st + 40);
-    r = (struct vr){ 0x410, 0, 0, 0, 0, 0 };
+    r = (struct vr){ W98RW_INPUT_VERSION, 0, 0, 0, 0, 0 };
     vcall(&r);
     u32 seq = r.c;
     int want = 0, moved = 0;        /* bits: K down, K up, O down, O up */
@@ -121,13 +123,13 @@ static void keys_mouse(void)
     for (u32 t = 0; t < 300 && (want != 15 || !moved); t++) {
         Sleep(100);
         static struct ev evs[64];
-        r = (struct vr){ 0x411, seq, 64, 0, (u32)evs, 0 };
+        r = (struct vr){ W98RW_INPUT_READ, seq, 64, 0, (u32)evs, 0 };
         vcall(&r);
         seq = r.b;
         for (u32 i = 0; i < r.c; i++)
             if (evs[i].type == 1 || evs[i].type == 2)
                 want |= evs[i].code == 0x25 ? (evs[i].type == 1 ? 1 : 2) : evs[i].code == 0x18 ? (evs[i].type == 1 ? 4 : 8) : 0;
-        r = (struct vr){ 0x412, 0, 0, 0, (u32)st, 0 };
+        r = (struct vr){ W98RW_INPUT_STATE, 0, 0, 0, (u32)st, 0 };
         vcall(&r);
         moved = *(int *)(st + 36) - sx0 == 5 && *(int *)(st + 40) - sy0 == 20;
     }
@@ -154,7 +156,7 @@ void __stdcall start(void)
     if (keys)
         keys_mouse();
     if (restart) {
-        struct vr w = { 0x45B, restart == 'w' ? 5 : 6, 2, 0, 0, 0 };
+        struct vr w = { W98RW_COM_CONTROL, restart == 'w' ? 5 : 6, 2, 0, 0, 0 };
         if (restart == 'b')
             note("waiting for three breaks");
         else {
@@ -164,11 +166,11 @@ void __stdcall start(void)
         Sleep(30000);
         CHECK(0, "still running after 30 s");
     }
-    struct vr r = { 0x458, 0, 0, 0, 0, 0 };
+    struct vr r = { W98RW_COM_STATUS, 0, 0, 0, 0, 0 };
     CHECK(vcall(&r) == 0, "458h failed");
     if (given) {
         CHECK(r.b == 0, "458h: the port %x is still the kernel's after SERDOS", r.b);
-        struct vr w = { 0x459, 0, 1, 0, (u32)"x", 0 };
+        struct vr w = { W98RW_COM_WRITE, 0, 1, 0, (u32)"x", 0 };
         CHECK(vcall(&w) == 21 && w.c == 0, "459h on a given-up port: %u, %u bytes", w.a, w.c);
         note("the port is the DOS program's: PASS");
         ExitProcess(0);
@@ -185,17 +187,17 @@ void __stdcall start(void)
 
     CHECK(boot_log_sent(), "the boot log did not reach COM1");
     static const char hello[] = "SERTEST: out of COM1\r\n";
-    struct vr w = { 0x459, 0, sizeof hello - 1, 0, (u32)hello, 0 };
+    struct vr w = { W98RW_COM_WRITE, 0, sizeof hello - 1, 0, (u32)hello, 0 };
     CHECK(vcall(&w) == 0 && w.c == sizeof hello - 1, "459h took %u", w.c);
 
     /* the echo: the log stops, so only our bytes go out from here */
-    struct vr l = { 0x45B, 0, 0, 0, 0, 0 };
+    struct vr l = { W98RW_COM_CONTROL, 0, 0, 0, 0, 0 };
     CHECK(vcall(&l) == 0, "45Bh 0 failed");
     Sleep(300);                     /* what the log still had in the buffer goes out */
-    struct vr c0 = { 0x45B, 2, 0, 0, 0, 0 };
+    struct vr c0 = { W98RW_COM_CONTROL, 2, 0, 0, 0, 0 };
     vcall(&c0);
     static const char mark[] = "SERTEST: echo\r\n";
-    w = (struct vr){ 0x459, 0, sizeof mark - 1, 0, (u32)mark, 0 };
+    w = (struct vr){ W98RW_COM_WRITE, 0, sizeof mark - 1, 0, (u32)mark, 0 };
     CHECK(vcall(&w) == 0 && w.c == sizeof mark - 1, "459h took %u of the mark", w.c);
     static u8 data[1024];
     u32 sent = 0, got = 0, t0 = GetTickCount(), idle = GetTickCount();
@@ -204,11 +206,11 @@ void __stdcall start(void)
             u32 n = ECHO_N - sent > sizeof data ? sizeof data : ECHO_N - sent;
             for (u32 i = 0; i < n; i++)
                 data[i] = pat(sent + i);
-            w = (struct vr){ 0x459, 0, n, 0, (u32)data, 0 };
+            w = (struct vr){ W98RW_COM_WRITE, 0, n, 0, (u32)data, 0 };
             CHECK(vcall(&w) == 0, "459h failed at %u", sent);
             sent += w.c;
         }
-        struct vr rd = { 0x45A, 0, ECHO_N - got, 0, (u32)(back + got), 0 };
+        struct vr rd = { W98RW_COM_READ, 0, ECHO_N - got, 0, (u32)(back + got), 0 };
         CHECK(vcall(&rd) == 0, "45Ah failed");
         got += rd.c;
         if (rd.c)
@@ -219,14 +221,14 @@ void __stdcall start(void)
     u32 ms = GetTickCount() - t0;
     for (u32 i = 0; i < ECHO_N; i++)
         CHECK(back[i] == pat(i), "echo byte %u: %x, want %x", i, back[i], pat(i));
-    struct vr c1 = { 0x45B, 2, 0, 0, 0, 0 };
+    struct vr c1 = { W98RW_COM_CONTROL, 2, 0, 0, 0, 0 };
     vcall(&c1);
-    struct vr lost = { 0x45B, 3, 0, 0, 0, 0 };
+    struct vr lost = { W98RW_COM_CONTROL, 3, 0, 0, 0, 0 };
     vcall(&lost);
     CHECK(c1.c > c0.c, "no interrupts during the echo");
     CHECK(lost.c == 0, "%u bytes lost in the receive ring", lost.c);
     note("echo of %u bytes in %u ms, %u interrupts, %u line errors", ECHO_N, ms, c1.c - c0.c, c1.d - c0.d);
-    l = (struct vr){ 0x45B, 1, 0, 0, 0, 0 };
+    l = (struct vr){ W98RW_COM_CONTROL, 1, 0, 0, 0, 0 };
     CHECK(vcall(&l) == 0, "45Bh 1 failed");
     note("PASS");
     ExitProcess(0);

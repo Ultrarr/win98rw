@@ -17,6 +17,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <mmsystem.h>
+#include "../common/vendor/drivers.h"
 
 static int testmode;
 static HANDLE out;
@@ -184,7 +185,7 @@ static unsigned arb_holder(void)
         ep.sel = es;
         ep.off = edi;
     }
-    unsigned a = 0x41B, b = 0, c = 0, d = 0, si = 0;
+    unsigned a = W98RW_SOUND_OWNER, b = 0, c = 0, d = 0, si = 0;
     __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(si)
                      : [ep] "m"(ep) : "memory", "cc", "edi");
     return a ? ~0u : b;

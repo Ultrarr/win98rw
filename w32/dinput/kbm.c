@@ -6,6 +6,7 @@
  * (W98RW_InputExclusive), which hides the cursor for an exclusive mouse.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "di.h"
+#include "../../common/vendor/drivers.h"
 
 struct kev { u32 seq, ms; u8 type, code; s16 dx, dy, dz; };
 struct kstate { u8 keys[32]; u32 seq; int sx, sy, sz; u8 buttons, flags, pad[2]; };
@@ -13,7 +14,7 @@ struct kstate { u8 keys[32]; u32 seq; int sx, sy, sz; u8 buttons, flags, pad[2];
 static int kstate(struct kstate *s)
 {
     memset(s, 0, sizeof *s);
-    return vendor(0x412, NULL, NULL, NULL, (u32)s) == 0;
+    return vendor(W98RW_INPUT_STATE, NULL, NULL, NULL, (u32)s) == 0;
 }
 
 /* sequence numbers for input that does not come from the kernel queue
@@ -23,7 +24,7 @@ static DWORD own_seq;
 DWORD di_seq(void)
 {
     u32 b = 0, c = 0;
-    if (vendor(0x410, &b, &c, NULL, 0) == 0 && (int)(c - own_seq) > 0)
+    if (vendor(W98RW_INPUT_VERSION, &b, &c, NULL, 0) == 0 && (int)(c - own_seq) > 0)
         own_seq = c;
     return own_seq++;
 }
@@ -66,7 +67,7 @@ static int kernel_events(struct didev *d, void (*fn)(struct didev *, const struc
     int lost = 0;
     for (int round = 0; round < 64; round++) {
         u32 b = d->kseq, c = 32, x = 0;
-        if (vendor(0x411, &b, &c, &x, (u32)ev) != 0)
+        if (vendor(W98RW_INPUT_READ, &b, &c, &x, (u32)ev) != 0)
             return lost;
         d->kseq = b;
         if (x) {
@@ -207,7 +208,7 @@ static int mouse_source(void)
         msrc = 2;
     else {
         u32 on = 1;
-        msrc = vendor(0x413, &on, NULL, NULL, 0) == 0 ? 1 : 0;
+        msrc = vendor(W98RW_INPUT_PS2_MOUSE, &on, NULL, NULL, 0) == 0 ? 1 : 0;
     }
     return msrc;
 }

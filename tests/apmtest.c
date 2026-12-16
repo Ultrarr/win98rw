@@ -14,6 +14,7 @@
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../common/vendor/platform.h"
 
 typedef unsigned int u32;
 
@@ -135,7 +136,7 @@ static void clock_runs(const char *after)
 static void bios_event(u32 code)
 {
     u32 b = 0x10000 | code;
-    CHECK(vendor(0x463, &b, NULL, NULL, 0) == 0, "463h event %x", code);
+    CHECK(vendor(W98RW_APM_SET_STATE, &b, NULL, NULL, 0) == 0, "463h event %x", code);
 }
 
 void __stdcall start(void)
@@ -147,14 +148,14 @@ void __stdcall start(void)
     DWORD v = apm_ver();
     CHECK(v >= 0x0100 && v <= 0x0102, "APM version %x", v);
     u32 b = 0;
-    CHECK(vendor(0x460, &b, NULL, NULL, 0) == 0 && (b & 0xFFFF) == v && (b >> 16 & 2), "460h: %x", b);
+    CHECK(vendor(W98RW_APM_VERSION, &b, NULL, NULL, 0) == 0 && (b & 0xFFFF) == v && (b >> 16 & 2), "460h: %x", b);
     note("APM %u.%u, BIOS flags %x", v >> 8, v & 0xFF, b >> 16);
 
     SYSTEM_POWER_STATUS s;
     CHECK(GetSystemPowerStatus(&s), "GetSystemPowerStatus");
     u32 c = 0;
     b = 0;
-    CHECK(vendor(0x461, &b, &c, NULL, 0) == 0, "461h");
+    CHECK(vendor(W98RW_APM_STATUS, &b, &c, NULL, 0) == 0, "461h");
     note("530Ah: AC %x status %x flag %x %u%%, time %x; AC %u flag %u %u%% life %d",
          b & 0xFF, b >> 8 & 0xFF, b >> 16 & 0xFF, b >> 24, c, s.ACLineStatus, s.BatteryFlag,
          s.BatteryLifePercent, (int)s.BatteryLifeTime);
