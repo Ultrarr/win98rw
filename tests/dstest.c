@@ -462,9 +462,21 @@ static void check_3d(void)
     CHECK(57, IDirectSound3DListener_SetRolloffFactor(l, 11.0f, DS3D_IMMEDIATE) == DSERR_INVALIDPARAM,
           "rolloff above DS3D_MAXROLLOFFFACTOR");
     /* a 3D buffer plays (quietly, it is 5 units away) */
+    DWORD start = 0, finish = 0, state = 0;
+    OK(58, IDirectSoundBuffer_GetCurrentPosition(prim, &start, NULL), "primary position before 3D playback");
+    DWORD t0 = timeGetTime();
     OK(58, IDirectSoundBuffer_Play(b, 0, 0, 0), "Play of a 3D buffer");
+    DWORD t1 = timeGetTime();
     Sleep(30);
-    CHECK(58, status(b) & DSBSTATUS_PLAYING, "a 3D buffer plays");
+    DWORD t2 = timeGetTime();
+    OK(58, IDirectSoundBuffer_GetStatus(b, &state), "3D buffer status");
+    OK(58, IDirectSoundBuffer_GetCurrentPosition(prim, &finish, NULL), "primary position after 3D playback");
+    num("3D Play duration in ms", (long)(t1 - t0));
+    num("3D wait in ms", (long)(t2 - t1));
+    num("3D primary position before Play", (long)start);
+    num("3D primary position after wait", (long)finish);
+    num("3D status", (long)state);
+    CHECK(58, state & DSBSTATUS_PLAYING, "a 3D buffer plays");
     /* no property sets (an EAX program asks this and goes on without) */
     static const GUID eax20 = { 0x0306A6A8, 0xB224, 0x11D2, { 0x99, 0xE5, 0x00, 0x00, 0xE8, 0xD8, 0xC7, 0x22 } };
     LPKSPROPERTYSET ks = NULL;
