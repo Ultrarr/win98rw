@@ -280,6 +280,11 @@ static int reloc_segment(struct w16mod *m, int s)
          * 13"). ATIR3.DRV calls GlobalAlloc through such a slot with a
          * 16:16 call from its USE32 segment. */
         u8 kind = stype & 0x0F;
+        /* Type 9 has no defined layout; Windows 98 SE loads such a
+         * module and leaves the slot untouched, for every fixup kind
+         * (same section). ATIR3.DRV has one, importing DIBENG.8. */
+        if (kind == 9)
+            continue;
         if (kind == 11)
             kind = 3;
         else if (kind == 13)

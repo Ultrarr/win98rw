@@ -912,6 +912,14 @@ checks a USE32 segment with a Win16 GetVersion import through a far
 call, an internal pointer, an additive 32-bit offset and a selector,
 including the words after each slot. It requires no ATI files.
 
+Source type 9 has no defined layout. ATIR3.DRV has one such fixup,
+an import of DIBENG.8 by ordinal in segment 13. A second probe DLL
+with type 9 slots (import by ordinal and by name, internal, additive,
+in a USE32 and a 16-bit segment) loaded on Windows 98 SE, and every
+type 9 slot kept its initial bytes while the type 3 and type 5
+controls in the same table were applied. The loader skips type 9 the
+same way. Check 72 includes a type 9 slot that must stay unchanged.
+
 In a separate [GDI test](../testing/rage-pro.md) on both
 buses, DISPCHK observed W98RW_DISP_DRIVER before, during and after a
 same-depth request. The primary stayed at F0000000h, pitch 1280, red
