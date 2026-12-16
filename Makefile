@@ -52,7 +52,7 @@ CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
-KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o ems.o sndarb.o dpmi.o dpmi21.o dpmivideo.o dosrun.o p6emu.o heap.o le.o vmm.o vmmpage.o vmmev.o vxdsys.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o com.o ios.o iosent.o ifsmgr.o vcache.o isofs.o lfn.o kio.o winexec.o vmclip.o lz4.o swap.o klog.o apm.o apmcall.o vcpi.o vcpisw.o fmap.o pci.o lib.o) \
+KOBJS := $(addprefix $(B)/kernel/,entry.o isr.o main.o cpu.o pic.o mm.o v86.o vpic.o vtd.o vdmad.o vm.o vmouse.o vvga.o xms.o ems.o sndarb.o dpmi.o dpmi21.o dpmivideo.o dosrun.o p6emu.o heap.o le.o vmm.o vmmpage.o vmmev.o vxdsys.o vpicd.o configmg.o ntk.o vxdldr.o dioc.o v86mmgr.o config.o regapi.o vxdcall.o console.o vdd.o kdrv.o pcspk.o input.o ata.o bcache.o fat.o kfs.o usb.o uhci.o ohci.o usbhid.o usbmsd.o usbser.o com.o ios.o iosent.o ifsmgr.o vcache.o isofs.o lfn.o kio.o winexec.o vmclip.o lz4.o swap.o klog.o apm.o apmcall.o vcpi.o vcpisw.o fmap.o pci.o gart.o lib.o) \
 	$(B)/kernel/reg.o $(B)/kernel/creg.o $(B)/kernel/ini.o $(B)/kernel/joy.o $(B)/kernel/isasound.o
 
 all: images $(B)/W32PROBE.EXE $(B)/FM.EXE $(B)/CONTROL.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL
@@ -202,7 +202,7 @@ DDKINC := $(shell printf '\043include <ntdef.h>\n' | $(MINGW) -E -x c - 2>/dev/n
 NTKFLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-attributes -Wno-multichar \
 	-ffreestanding -fno-builtin-printf -fno-tree-loop-distribute-patterns -fno-stack-protector \
 	-fno-asynchronous-unwind-tables -D_CRTIMP= -I$(DDKINC)
-NTKSRC := $(addprefix ntkern/ntoskrnl/,ke.c ob.c mm.c reg.c io.c rtl.c printf.c se.c init.c hal.c wine/iomgr.c)
+NTKSRC := $(addprefix ntkern/ntoskrnl/,ke.c ob.c mm.c reg.c io.c rtl.c printf.c se.c init.c hal.c pci.c wine/iomgr.c)
 NTKOBJ := $(patsubst ntkern/ntoskrnl/%.c,$(B)/ntoskrnl/%.o,$(NTKSRC))
 $(B)/ntoskrnl/%.o: ntkern/ntoskrnl/%.c ntkern/ntoskrnl/ntk.h kernel/ntkapi.h ntkern/vxd/ntkern.h ntkern/ntoskrnl/wine/wine/debug.h
 	@mkdir -p $(dir $@)
@@ -216,7 +216,12 @@ $(B)/NTOSKRNL.EXE: $(NTKOBJ) $(B)/ntoskrnl/ntoskrnl.def
 $(B)/HAL.DLL: ntkern/hal/hal.c ntkern/hal/hal.def
 	$(MINGW) -shared -nostdlib -nostartfiles -s -Os -o $@ $^ -Wl,--subsystem,native -Wl,-e,_HalW98Entry@12 \
 		-Wl,--image-base,0x10000 -Wl,--enable-reloc-section
-WDM := $(B)/NTKERN.VXD $(B)/NTOSKRNL.EXE $(B)/HAL.DLL
+# PCI.DLL: what a chipset's GART miniport imports (docs/cleanroom/gart.md),
+# forwarded to NTOSKRNL.EXE like HAL.DLL
+$(B)/PCI.DLL: ntkern/pci/pci.c ntkern/pci/pci.def
+	$(MINGW) -shared -nostdlib -nostartfiles -s -Os -o $@ $^ -Wl,--subsystem,native -Wl,-e,_PciW98Entry@12 \
+		-Wl,--image-base,0x10000 -Wl,--enable-reloc-section
+WDM := $(B)/NTKERN.VXD $(B)/NTOSKRNL.EXE $(B)/HAL.DLL $(B)/PCI.DLL
 # KS.SYS, PORTCLS.SYS and DRMK.SYS: ReactOS's kernel streaming, PortCls and
 # its DRM stubs (docs/WDM.md), from the pinned sources scripts/reactos.sh
 # fetches into $(RS), built with ReactOS's own headers. They do not depend
@@ -827,6 +832,22 @@ $(B)/KDRVTEST.EXE: tests/kdrvtest.c
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# GARTTEST.EXE and TESTMP.PCI: AGP memory through the kernel's GART
+# services on a pretend GART miniport for QEMU's host bridge
+# (docs/cleanroom/gart.md); the miniport imports PCI.DLL like Windows 98's
+$(B)/GARTTEST.EXE: tests/garttest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(B)/gart/libpci.a: tests/gart/pcilib.def
+	@mkdir -p $(B)/gart
+	$(patsubst %gcc,%dlltool,$(MINGW)) -d $< -l $@
+$(B)/TESTMP.PCI: tests/gart/testmp.c tests/gart/testmp.def $(B)/gart/libpci.a
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-Wno-multichar -shared -Wl,--subsystem,native -Wl,-e,_DriverEntry@8 -Wl,--image-base,0x10000 \
+		-Wl,--enable-reloc-section -o $@ tests/gart/testmp.c tests/gart/testmp.def -L$(B)/gart -lpci -lntoskrnl -lgcc
+
 # WDMTEST.EXE and TESTWDM.SYS: a WDM driver on QEMU's edu device, and a
 # program using it (docs/WDM.md); the driver is built like any WDM driver,
 # against mingw-w64's DDK headers and import libraries
@@ -1346,7 +1367,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16MODE.DRV $(B)/W16HIGH.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
 images: $(B)/DISPCHK.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
 # the chip drivers' tests (DX-5)
-images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
+images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/GARTTEST.EXE $(B)/TESTMP.PCI $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
 images: $(B)/USBTEST.EXE $(B)/SERTEST.EXE $(B)/W98AGENT.EXE $(B)/W98SYNC.EXE $(B)/W32PROBE.EXE $(B)/DISKBG.EXE $(FONTS) $(B)/NLSTEST.EXE $(B)/WINMM.DLL $(B)/SNDTEST.EXE $(B)/DSOUND.DLL $(B)/DSDMO.DLL $(B)/DSTEST.EXE $(B)/RECTEST.EXE $(B)/DINPUT.DLL $(B)/DINPUT8.DLL $(B)/DITEST.EXE $(DMDLLS) $(B)/DMTEST.EXE $(B)/W16HOST.DLL $(B)/W16TEST.EXE $(B)/W16TEST.DRV $(B)/W16DLG.DLL $(B)/W16MID.DRV $(B)/W16APP.EXE $(B)/W16RUN.EXE $(B)/ADVAPI32.DLL $(B)/REGEDIT.EXE $(B)/REGSVR32.EXE $(B)/GRPCONV.EXE $(B)/REGTEST.EXE $(B)/SYSTEM.DAT $(B)/SHELL.EXE $(B)/CONTROL.EXE $(B)/FM.EXE $(B)/DOSPRMPT.EXE $(B)/DOSPRMPT.DLL $(B)/DRVINST.EXE $(B)/host/drvinst $(B)/W32RUN.COM $(B)/KERNEL32.DLL $(B)/W32TEST.EXE $(B)/W32TDLL.DLL $(B)/W32TDL2.DLL $(B)/W32TSHR.DLL $(B)/W32TMIX.DLL $(B)/W32PROP.DLL $(B)/CONTEST.EXE $(B)/MSVCRT.DLL $(B)/CRTDLL.DLL $(B)/CRTTEST.EXE $(B)/GDI32.DLL $(B)/USER32.DLL $(B)/GUITEST.EXE $(B)/DDRAW.DLL $(B)/DXTEST.EXE $(B)/D3DIM.DLL $(B)/D3DTEST.EXE $(B)/D3D8.DLL $(B)/D3D8TEST.EXE $(B)/D3D9.DLL $(B)/D3D9TEST.EXE $(B)/D3DRM.DLL $(B)/D3DXOF.DLL $(B)/RMTEST.EXE $(B)/MSVFW32.DLL $(B)/AVIFIL32.DLL $(B)/AVITEST.EXE $(B)/COMCTL32.DLL $(B)/COMDLG32.DLL $(B)/SHELL32.DLL $(B)/OLE32.DLL $(B)/OLEAUT32.DLL $(B)/CFGMGR32.DLL $(B)/SETUPAPI.DLL $(B)/SHLWAPI.DLL $(B)/OLEDLG.DLL $(B)/VERSION.DLL $(B)/WSOCK32.DLL $(B)/WINSPOOL.DRV $(B)/APPTEST.EXE $(B)/FSTEST.EXE $(B)/COMTEST.EXE $(B)/COMTDLL.DLL $(B)/DSETUP.DLL $(B)/DPLAYX.DLL $(B)/DPLAY.DLL $(B)/DPNET.DLL $(B)/W98RW.COM $(B)/W98RW.SYS $(B)/NEWVM.COM $(B)/DOSMOUSE.COM $(B)/START.COM $(B)/WINXW.EXE $(B)/TESTVXD.VXD $(B)/IOSTEST.VXD $(B)/IFSTEST.VXD $(B)/IFSW32.EXE $(B)/CDW32.EXE $(B)/DIOCTEST.VXD $(B)/DIOCTEST.EXE $(TESTCOMS) $(FD)/boot.img $(B)/MSACM32.DLL $(B)/MCIAVI32.DLL $(B)/QUARTZ.DLL $(B)/AMSTREAM.DLL $(B)/QZTEST.EXE $(B)/MPGFILE.DLL $(B)/SHDOCVW.DLL $(B)/RPCRT4.DLL $(B)/IMM32.DLL $(B)/MPR.DLL $(B)/NTDLL.DLL $(B)/LZ32.DLL $(B)/CTL3D32.DLL
 	B=$(B) bash scripts/mkimages.sh

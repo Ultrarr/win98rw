@@ -67,7 +67,7 @@ set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
     W32TEST.EXE W32TDLL.DLL W32TDL2.DLL W32TSHR.DLL W32TMIX.DLL W32PROP.DLL CONTEST.EXE CRTTEST.EXE NLSTEST.EXE DIOCTEST.EXE GUITEST.EXE DRUNTEST.EXE SWAPTEST.EXE APMTEST.EXE DBGTEST.EXE BIGIMG.EXE
     REGTEST.EXE APPTEST.EXE COMTEST.EXE COMTDLL.DLL SNDTEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE
     DXTEST.EXE HALTEST.EXE MODEPROBE.EXE D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE KDRVTEST.EXE ACCTEST.EXE OVLTEST.EXE
-    KSTEST.EXE WDMTEST.EXE USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE IFSW32.EXE CDW32.EXE)
+    KSTEST.EXE WDMTEST.EXE GARTTEST.EXE USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE IFSW32.EXE CDW32.EXE)
 for f in "${set_files[@]/#/$b/}" "$b/host/drvinst" "$b/IOSTEST.VXD" "$fd/boot.img"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -240,21 +240,28 @@ disk ati.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=TestVxD.VxD' 'SET W98RW_DDRAW_WC=
 # The WDM disks: the configuration of the test set with a WDM driver
 # installed by DRVINST, NTKERN.VXD, NTOSKRNL.EXE and HAL.DLL in SYSTEM, the
 # drivers in SYSTEM32\DRIVERS (docs/WDM.md)
-wdmconf() { # INF hardware-id file-it-must-install
-    local w="$tmp/wdmwin"
+wdmconf() { # INF hardware-id file-it-must-install [INF hardware-id]...
+    local w="$tmp/wdmwin" f=$3
     rm -rf "$w"
     cp -r "$win" "$w"
     "$b/host/drvinst" /Q /D "$w" "$src/$1" "$2"
-    cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$w/SYSTEM/"
-    [[ -f "$w/SYSTEM32/DRIVERS/$3" ]] || { echo "$1 did not install $3" >&2; exit 1; }
+    shift 3
+    while (( $# >= 2 )); do
+        "$b/host/drvinst" /Q /D "$w" "$src/$1" "$2"
+        shift 2
+    done
+    cp "$b/NTKERN.VXD" "$b/NTOSKRNL.EXE" "$b/HAL.DLL" "$b/PCI.DLL" "$w/SYSTEM/"
+    [[ -f "$w/SYSTEM32/DRIVERS/$f" ]] || { echo "the INF did not install $f" >&2; exit 1; }
     cp -r "$w/SYSTEM.INI" "$w/SYSTEM.DAT" "$w/USER.DAT" "$w/SYSTEM" "$w/INF" "$w/SYSTEM32" "$tmp/add/"
 }
 # wdm.img: TESTWDM.SYS on QEMU's edu device (DevLoader=*NTKERN), WDMTEST
 # talks to it. NTKTEST.VXD, a static VxD on NTKERN's VxD services, makes
-# the kernel load NTKERN.VXD early
-cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$src/"
-wdmconf TESTWDM.INF 'PCI\VEN_1234&DEV_11E8' TESTWDM.SYS
-disk wdm.img -- '@ECHO OFF' 'W98RW /T NTKTEST.VXD' 'W32RUN WDMTEST /T' 'DONE'
+# the kernel load NTKERN.VXD early. TESTMP.INF installs the test GART
+# miniport for QEMU's host bridge (docs/cleanroom/gart.md); QEMU has no
+# AGP display adapter, so W98RW_GART=ON asks for it, and GARTTEST uses it
+cp "$root/tests/wdm/TESTWDM.INF" "$b/TESTWDM.SYS" "$root/tests/gart/TESTMP.INF" "$b/TESTMP.PCI" "$src/"
+wdmconf TESTWDM.INF 'PCI\VEN_1234&DEV_11E8' TESTWDM.SYS TESTMP.INF 'PCI\VEN_8086&DEV_1237'
+disk wdm.img -- '@ECHO OFF' 'SET W98RW_GART=ON' 'W98RW /T NTKTEST.VXD' 'W32RUN WDMTEST /T' 'W32RUN GARTTEST /T' 'DONE'
 # wdmsnd.img: kernel streaming and PortCls on QEMU's AC'97: DRVINST
 # installs AC97WDM.INF (AC97WDM.SYS with KS.SYS, PORTCLS.SYS and
 # DRMK.SYS); KSTEST plays a tone through the driver's pin, SNDTEST and

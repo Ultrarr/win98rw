@@ -24,6 +24,22 @@
  * W98RW_NTK_START later). */
 #define W98RW_NTK_SERVICES 0x70000001u
 
+/* System_Control message: EDX = struct ntk_kapi *, ESI = struct ntk_gart *.
+ * NTKERN loads the chipset's GART miniport (a PE image that imports
+ * PCI.DLL, NTOSKRNL.EXE and HAL.DLL, as Windows 98's PCI.VXD loads it)
+ * and returns its entry points; kernel/gart.c calls them. CF set if the
+ * miniport did not load. */
+#define W98RW_NTK_GART 0x70000002u
+
+/* The GART miniport interface of the Windows 98 DDK (pci.h, gart.h):
+ * every function is cdecl and takes the handle and the miniport's
+ * reference data first. */
+struct ntk_gart {
+    const char *path;               /* in: the file the registry names */
+    unsigned entry;                 /* out: DriverEntry */
+    unsigned init, exit, reset, reserve, map, flush, unmap, free_;   /* out: PCIMP_GART* */
+};
+
 #define NTK_MAX_RES 8
 struct ntk_dev {
     char id[96];                    /* PCI\VEN_v&DEV_d&SUBSYS_s&REV_r\BUS_b&DEV_d&FUNC_f */
@@ -97,6 +113,12 @@ struct ntk_kapi {
     /* [phys, phys + len) gets caching type `type` (1: write combining)
      * through a variable MTRR: 1 done, 0 not possible */
     int (*cache_range)(unsigned phys, unsigned len, unsigned type);
+    /* PCI.DLL for GART miniports (kernel/gart.c): the bus and device/
+     * function of a handle the kernel gave the miniport, 0 if it is not
+     * one; pages for the miniport (PCIPAGE* flags of the DDK's pci.h) */
+    int (*gart_handle)(const void *h, unsigned *bus, unsigned *devfn);
+    unsigned (*gart_pages)(unsigned n, unsigned align, unsigned flags);
+    void (*gart_pages_free)(unsigned lin);
 };
 
 #endif
