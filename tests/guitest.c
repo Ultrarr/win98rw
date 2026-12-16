@@ -742,6 +742,34 @@ static void test_win98_extras(HWND w)
     FreeLibrary(c3);
 }
 
+static void test_edit_codes(HWND parent, HINSTANCE inst)
+{
+    for (int i = 0; i < 4; i++) {
+        DWORD style = (i & 1 ? ES_MULTILINE : 0) | (i & 2 ? ES_WANTRETURN : 0);
+        HWND ed = CreateWindowExA(0, "Edit", "", WS_CHILD | style, 0, 0, 100, 60, parent, NULL, inst, NULL);
+        MSG key = { 0 };
+        key.hwnd = ed;
+        key.message = WM_CHAR;
+        key.wParam = VK_TAB;
+        LRESULT code = DLGC_WANTCHARS | DLGC_HASSETSEL | DLGC_WANTARROWS;
+        if (style & ES_MULTILINE)
+            code |= DLGC_WANTALLKEYS;
+        if (!ed || SendMessageA(ed, WM_GETDLGCODE, 0, 0) != code ||
+            SendMessageA(ed, WM_GETDLGCODE, VK_TAB, (LPARAM)&key) != code)
+            fail(32, "EDIT dialog code");
+        if (!IsDialogMessageA(parent, &key) || GetWindowTextLengthA(ed))
+            fail(32, "dialog Tab in EDIT");
+        key.wParam = VK_RETURN;
+        if (!IsDialogMessageA(parent, &key))
+            fail(32, "dialog Enter in EDIT");
+        char text[8];
+        GetWindowTextA(ed, text, sizeof text);
+        if (!same(text, i == 3 ? "\r\n" : ""))
+            fail(32, "EDIT dialog Enter and ES_WANTRETURN");
+        DestroyWindow(ed);
+    }
+}
+
 /* the three COMBOBOX styles, with the keyboard and a mouse on the list */
 static void test_combo(HWND w, HINSTANCE inst)
 {
@@ -1046,6 +1074,7 @@ void __stdcall start(void)
     DestroyWindow(sw2);
 
     /* controls */
+    test_edit_codes(w, inst);
     HWND ed = CreateWindowExA(WS_EX_CLIENTEDGE, "Edit", "hello", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 60, 120, 24, w, (HMENU)10, inst, NULL);
     char tx[32];
     if (!ed || GetWindowTextA(ed, tx, sizeof tx) != 5 || !same(tx, "hello"))

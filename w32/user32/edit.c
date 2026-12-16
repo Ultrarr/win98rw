@@ -646,10 +646,8 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_GETDLGCODE: {
         LRESULT r = DLGC_WANTCHARS | DLGC_HASSETSEL | DLGC_WANTARROWS;
-        const MSG *msg = (const MSG *)lp;
-        if (multi(w) && msg && (msg->message == WM_KEYDOWN || msg->message == WM_CHAR) && msg->wParam == VK_RETURN &&
-            (w->style & ES_WANTRETURN))
-            r |= DLGC_WANTMESSAGE;
+        if (multi(w))
+            r |= DLGC_WANTALLKEYS;
         return r;
     }
     case WM_KEYDOWN:
