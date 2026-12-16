@@ -49,12 +49,15 @@ void obj_free(struct gobj *o)
         obj_low = (int)(o - objs);
 }
 
-static HPEN new_pen(int style, int width, COLORREF c)
+/* width: logical (0 draws one pixel); wy: what GetObject gives as
+ * lopnWidth.y; ext: ExtCreatePen's type, end cap and join */
+static HPEN new_pen(int style, int width, COLORREF c, int wy, DWORD ext)
 {
     HGDIOBJ h = obj_new(O_PEN);
     if (h) {
         struct pen *p = &obj_get(h, 0)->u.pen;
-        p->style = style & PS_STYLE_MASK; p->width = width < 1 ? 1 : width; p->color = c;
+        p->style = style & PS_STYLE_MASK; p->width = width; p->color = c;
+        p->wy = wy; p->ext = ext;
     }
     return h;
 }
@@ -98,9 +101,9 @@ static void make_stock(void)
     stocks[DKGRAY_BRUSH] = new_brush(BS_SOLID, RGB(64, 64, 64), 0, NULL);
     stocks[BLACK_BRUSH] = new_brush(BS_SOLID, RGB(0, 0, 0), 0, NULL);
     stocks[NULL_BRUSH] = new_brush(BS_NULL, 0, 0, NULL);
-    stocks[WHITE_PEN] = new_pen(PS_SOLID, 1, RGB(255, 255, 255));
-    stocks[BLACK_PEN] = new_pen(PS_SOLID, 1, RGB(0, 0, 0));
-    stocks[NULL_PEN] = new_pen(PS_NULL, 1, 0);
+    stocks[WHITE_PEN] = new_pen(PS_SOLID, 0, RGB(255, 255, 255), 0, 0);
+    stocks[BLACK_PEN] = new_pen(PS_SOLID, 0, RGB(0, 0, 0), 0, 0);
+    stocks[NULL_PEN] = new_pen(PS_NULL, 0, 0, 0, 0);
     LOGFONTA lf;
     memset(&lf, 0, sizeof lf);
     lf.lfHeight = 16; lf.lfWeight = FW_BOLD; lf.lfCharSet = ANSI_CHARSET;
@@ -150,11 +153,18 @@ EXPORT HGDIOBJ WINAPI GetStockObject(int i)
 
 /* ------------------------------------------------------------ creation */
 
-EXPORT HPEN WINAPI CreatePen(int style, int width, COLORREF c) { return new_pen(style, width, c); }
-EXPORT HPEN WINAPI CreatePenIndirect(const LOGPEN *l) { return new_pen((int)l->lopnStyle, l->lopnWidth.x, l->lopnColor); }
+EXPORT HPEN WINAPI CreatePen(int style, int width, COLORREF c) { return new_pen(style, width, c, 0, 0); }
+EXPORT HPEN WINAPI CreatePenIndirect(const LOGPEN *l) { return new_pen((int)l->lopnStyle, l->lopnWidth.x, l->lopnColor, 0, 0); }
+/* As on Windows 98: no PS_USERSTYLE, PS_ALTERNATE or styles past them,
+ * and no hatched brush. A cosmetic pen is one pixel whatever the width;
+ * a geometric one reads back its width in both lopnWidth fields. */
 EXPORT HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *lb, DWORD n, const DWORD *st)
 {
-    return new_pen((int)(style & PS_STYLE_MASK), (int)width, lb ? lb->lbColor : 0);
+    DWORD s = style & PS_STYLE_MASK;
+    if (!lb || s == PS_USERSTYLE || s > PS_USERSTYLE || lb->lbStyle == BS_HATCHED)
+        return NULL;
+    int w = (style & PS_GEOMETRIC) ? (int)width : 0;
+    return new_pen((int)s, w, lb->lbColor, w, style & ~PS_STYLE_MASK);
 }
 EXPORT HBRUSH WINAPI CreateSolidBrush(COLORREF c) { return new_brush(BS_SOLID, c, 0, NULL); }
 /* hatches past HS_DIAGCROSS, up to HS_API_MAX, give a solid brush */
@@ -786,7 +796,7 @@ EXPORT int WINAPI GetObjectA(HGDIOBJ h, int n, void *out)
     switch (o->type) {
     case O_PEN: {
         LOGPEN l;
-        l.lopnStyle = (UINT)o->u.pen.style; l.lopnWidth.x = o->u.pen.width; l.lopnWidth.y = 0; l.lopnColor = o->u.pen.color;
+        l.lopnStyle = (UINT)o->u.pen.style; l.lopnWidth.x = o->u.pen.width; l.lopnWidth.y = o->u.pen.wy; l.lopnColor = o->u.pen.color;
         if (!out) return sizeof l;
         memcpy(out, &l, (unsigned)imin(n, sizeof l));
         return imin(n, sizeof l);

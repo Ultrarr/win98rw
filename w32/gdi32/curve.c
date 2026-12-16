@@ -182,12 +182,30 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
  * calls it is drawn with */
 #define MF_AGAIN(d, record, call) do { if ((d)->mf) { record; return MF_QUIET(d, BOOL, call); } } while (0)
 
+/* a wide PS_INSIDEFRAME pen: the box shrinks by half the pen, so that
+ * the outline stays inside it */
+static void inside_frame(struct dc *d, int *l, int *t, int *r, int *b)
+{
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    if (d->path_open || !o || o->u.pen.style != PS_INSIDEFRAME)
+        return;
+    int w = pen_width(d, &o->u.pen), a = w / 2, c = w - a;
+    if (w <= 1)
+        return;
+    int sx = (*r < *l) ? -1 : 1, sy = (*b < *t) ? -1 : 1;
+    *l += sx * iabs(dwx(d, a));
+    *r -= sx * iabs(dwx(d, c));
+    *t += sy * iabs(dwy(d, a));
+    *b -= sy * iabs(dwy(d, c));
+}
+
 EXPORT BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_ARC, l, t, r, b, x1, y1, x2, y2), Arc(h, l, t, r, b, x1, y1, x2, y2));
+    inside_frame(d, &l, &t, &r, &b);
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return Polyline(h, p, n);
@@ -199,6 +217,7 @@ EXPORT BOOL WINAPI ArcTo(HDC h, int l, int t, int r, int b, int x1, int y1, int 
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_ARCTO, l, t, r, b, x1, y1, x2, y2), ArcTo(h, l, t, r, b, x1, y1, x2, y2));
+    inside_frame(d, &l, &t, &r, &b);
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return PolylineTo(h, p, (DWORD)n);  /* a line from the current position to its start */
@@ -210,6 +229,7 @@ EXPORT BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_PIE, l, t, r, b, x1, y1, x2, y2), Pie(h, l, t, r, b, x1, y1, x2, y2));
+    inside_frame(d, &l, &t, &r, &b);
     POINT p[ARCMAX + 1];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     p[n].x = (l + r) / 2;
@@ -223,6 +243,7 @@ EXPORT BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int 
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_CHORD, l, t, r, b, x1, y1, x2, y2), Chord(h, l, t, r, b, x1, y1, x2, y2));
+    inside_frame(d, &l, &t, &r, &b);
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return Polygon(h, p, n);
@@ -290,8 +311,19 @@ EXPORT BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh)
     hh = iabs(hh);
     if (!d->path_open && w >= 2 && hh >= 2) {
         struct gobj *o = obj_get(d->pen, O_PEN);
-        if (!o || o->u.pen.style == PS_NULL || (o->u.pen.style == PS_SOLID && o->u.pen.width <= 1))
+        const struct pen *p = o ? &o->u.pen : NULL;
+        int pw = p && p->style != PS_NULL ? pen_width(d, p) : 1;
+        if (!p || p->style == PS_NULL || (pw <= 1 && (p->style == PS_SOLID || p->style == PS_INSIDEFRAME)))
             return gdi_rounded(d, l, t, r, b, w, hh);
+        if (pw > 1) {
+            /* the brush inside, then the pen's ring */
+            HGDIOBJ keep = d->pen;
+            d->pen = GetStockObject(NULL_PEN);
+            gdi_rounded(d, l, t, r, b, w, hh);
+            d->pen = keep;
+            gdi_ring(d, l, t, r, b, w, hh, p, pw);
+            return TRUE;
+        }
     }
     w = imin(w, r - l);
     hh = imin(hh, b - t);
@@ -441,26 +473,7 @@ void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly)
 {
     struct brush_fill f;
     prepare_brush(d, d->brush, &f);
-    if (f.empty)
-        return;
-    int total = 0, top = 0x7FFFFFFF, bottom = -0x7FFFFFFF;
-    for (int k = 0; k < npoly; k++)
-        total += counts[k];
-    for (int i = 0; i < total; i++) {
-        top = imin(top, dev[i].y);
-        bottom = imax(bottom, dev[i].y);
-    }
-    int mode = d->polyfill == WINDING ? WINDING : ALTERNATE;
-    int vx0, vy0, vx1, vy1;
-    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
-    top = imax(top, vy0);
-    bottom = imin(bottom, vy1);
-    for (int y = top; y < bottom; y++) {
-        int xs[MAXX], m = poly_spans(dev, counts, npoly, mode, y, xs);
-        for (int i = 0; i + 1 < m; i += 2)
-            if (xs[i + 1] > xs[i])
-                gdi_span(d, &f, xs[i], xs[i + 1], y);
-    }
+    fill98(d, dev, counts, npoly, d->polyfill == WINDING ? WINDING : ALTERNATE, &f);
 }
 
 /* ---------------------------------------------------------------- paths */
@@ -599,19 +612,199 @@ static struct gpath *closed_path(struct dc *d)
     return d->path;
 }
 
-static void stroke(struct dc *d, struct gpath *g)
+/* A path stroked with a wide pen is outlined as geometry, as Windows 98
+ * does: each segment a band as wide as the pen, the pen's end cap at the
+ * ends of an open figure and its join at every corner (CreatePen's pens:
+ * round), all filled as one area. The corners are rounded to whole pixels
+ * and filled by the polygon rule (pen.c); this is close to Windows 98
+ * but not exact (docs/cleanroom/pens.md). */
+struct geo { double *p; INT *c; int np, nc, cap, failed; };
+
+static void geo_add(struct geo *g, const double *xy, int n)
 {
-    gdi_begin(d);
-    int start = 0;
-    for (int i = 0; i < g->n; i++) {
-        if (g->t[i] == PT_MOVETO) {
-            start = i;
+    if (g->failed || n < 3)
+        return;
+    if (g->np + n > g->cap) {
+        int cap = (g->cap ? g->cap * 2 : 512) + n;
+        double *p = mem_alloc_raw((unsigned)cap * 2 * sizeof *p);
+        INT *c = mem_alloc_raw((unsigned)(cap / 3 + 1) * sizeof *c);
+        if (!p || !c) {
+            mem_free(p);
+            mem_free(c);
+            g->failed = 1;
+            return;
+        }
+        if (g->np) {
+            memcpy(p, g->p, (unsigned)g->np * 2 * sizeof *p);
+            memcpy(c, g->c, (unsigned)g->nc * sizeof *c);
+        }
+        mem_free(g->p);
+        mem_free(g->c);
+        g->p = p;
+        g->c = c;
+        g->cap = cap;
+    }
+    /* all the same way round, so that WINDING makes their union */
+    double area = 0;
+    for (int i = 0; i < n; i++) {
+        int j = (i + 1) % n;
+        area += xy[2 * i] * xy[2 * j + 1] - xy[2 * j] * xy[2 * i + 1];
+    }
+    for (int i = 0; i < n; i++) {
+        int k = area < 0 ? n - 1 - i : i;
+        g->p[2 * (g->np + i)] = xy[2 * k];
+        g->p[2 * (g->np + i) + 1] = xy[2 * k + 1];
+    }
+    g->np += n;
+    g->c[g->nc++] = n;
+}
+
+static void geo_disc(struct geo *g, double x, double y, double h)
+{
+    double xy[64];
+    int n = h < 4 ? 8 : h < 16 ? 16 : 32;
+    double s1, c1, s = 0, c = 1;
+    sin_cos(TWO_PI / n, &s1, &c1);
+    for (int k = 0; k < n; k++) {
+        xy[2 * k] = x + h * c;
+        xy[2 * k + 1] = y + h * s;
+        double nc = c * c1 - s * s1, ns = s * c1 + c * s1;
+        c = nc;
+        s = ns;
+    }
+    geo_add(g, xy, n);
+}
+
+/* the unit normal of a -> b times h (0 for a point) */
+static void normal(const POINT *a, const POINT *b, double h, double *nx, double *ny)
+{
+    double dx = b->x - a->x, dy = b->y - a->y, l = sq_root(dx * dx + dy * dy);
+    *nx = l > 0 ? -dy / l * h : 0;
+    *ny = l > 0 ? dx / l * h : 0;
+}
+
+static void geo_figure(struct geo *g, const POINT *p, int n, int closed, double h, DWORD ext)
+{
+    DWORD cap = ext & PS_ENDCAP_MASK, join = ext & PS_JOIN_MASK;
+    /* drop repeated points */
+    int m = 0;
+    POINT *q = mem_alloc_raw((unsigned)(n + 1) * sizeof *q);
+    if (!q) {
+        g->failed = 1;
+        return;
+    }
+    for (int i = 0; i < n; i++)
+        if (!m || p[i].x != q[m - 1].x || p[i].y != q[m - 1].y)
+            q[m++] = p[i];
+    if (closed && m > 1 && q[m - 1].x == q[0].x && q[m - 1].y == q[0].y)
+        m--;
+    if (m == 1) {
+        if (cap == PS_ENDCAP_ROUND)
+            geo_disc(g, q[0].x, q[0].y, h);
+        mem_free(q);
+        return;
+    }
+    int segs = closed ? m : m - 1;
+    for (int i = 0; i < segs; i++) {
+        const POINT *a = &q[i], *b = &q[(i + 1) % m];
+        double nx, ny, ex = 0, ey = 0, sx = 0, sy = 0;
+        normal(a, b, h, &nx, &ny);
+        if (!closed && cap == PS_ENDCAP_SQUARE) {
+            /* the band goes on by h past an end of the figure */
+            if (i == 0) { sx = -ny; sy = nx; }
+            if (i == segs - 1) { ex = ny; ey = -nx; }
+        }
+        double xy[8] = { a->x + nx + sx, a->y + ny + sy, b->x + nx + ex, b->y + ny + ey,
+                         b->x - nx + ex, b->y - ny + ey, a->x - nx + sx, a->y - ny + sy };
+        geo_add(g, xy, 4);
+    }
+    if (!closed && cap == PS_ENDCAP_ROUND) {
+        geo_disc(g, q[0].x, q[0].y, h);
+        geo_disc(g, q[m - 1].x, q[m - 1].y, h);
+    }
+    /* the joins: every inner corner, and all of a closed figure's */
+    for (int i = closed ? 0 : 1; i < (closed ? m : m - 1); i++) {
+        const POINT *a = &q[(i + m - 1) % m], *v = &q[i], *b = &q[(i + 1) % m];
+        if (join == PS_JOIN_ROUND) {
+            geo_disc(g, v->x, v->y, h);
             continue;
         }
-        gdi_line(d, g->p[i - 1].x + d->org_x, g->p[i - 1].y + d->org_y, g->p[i].x + d->org_x, g->p[i].y + d->org_y, 0);
-        if (g->t[i] & PT_CLOSEFIGURE)
-            gdi_line(d, g->p[i].x + d->org_x, g->p[i].y + d->org_y, g->p[start].x + d->org_x, g->p[start].y + d->org_y, 0);
+        double n1x, n1y, n2x, n2y;
+        normal(a, v, h, &n1x, &n1y);
+        normal(v, b, h, &n2x, &n2y);
+        /* the outer side: where the turn opens */
+        double turn = (double)(v->x - a->x) * (b->y - v->y) - (double)(v->y - a->y) * (b->x - v->x);
+        if (turn > 0) { n1x = -n1x; n1y = -n1y; n2x = -n2x; n2y = -n2y; }
+        double xy[8] = { v->x, v->y, v->x + n1x, v->y + n1y, 0, 0, v->x + n2x, v->y + n2y };
+        int k = 3;
+        if (join == PS_JOIN_MITER) {
+            /* the point where the two outer edges meet, unless it is more
+             * than ten half widths from the vertex (then a bevel) */
+            double mx = n1x + n2x, my = n1y + n2y, l2 = mx * mx + my * my;
+            if (l2 > 0) {
+                double kf = 2 * h * h / l2, tx = mx * kf, ty = my * kf;
+                if (tx * tx + ty * ty <= 100 * h * h) {
+                    xy[4] = v->x + tx;
+                    xy[5] = v->y + ty;
+                    k = 4;
+                }
+            }
+        }
+        if (k == 3) {
+            xy[4] = xy[6];
+            xy[5] = xy[7];
+        }
+        geo_add(g, xy, k);
     }
+    mem_free(q);
+}
+
+/* the polygons rounded to whole pixels, filled as Windows 98 fills */
+static void geo_fill(struct dc *d, const struct geo *g, const struct brush_fill *ink)
+{
+    POINT *p = mem_alloc_raw((unsigned)g->np * sizeof *p);
+    if (!p)
+        return;
+    for (int i = 0; i < g->np; i++) {
+        p[i].x = round_(g->p[2 * i]);
+        p[i].y = round_(g->p[2 * i + 1]);
+    }
+    fill98(d, p, g->c, g->nc, WINDING, ink);
+    mem_free(p);
+}
+
+static void stroke(struct dc *d, struct gpath *g)
+{
+    /* each figure a polyline (closed when the path closes it) */
+    POINT *dev = mem_alloc_raw((unsigned)g->n * sizeof *dev);
+    if (!dev)
+        return;
+    for (int i = 0; i < g->n; i++) {
+        dev[i].x = g->p[i].x + d->org_x;
+        dev[i].y = g->p[i].y + d->org_y;
+    }
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    int w = o && o->u.pen.style != PS_NULL ? pen_width(d, &o->u.pen) : 1;
+    struct geo geo = { 0 };
+    for (int i = 0, start = 0; i < g->n; i++) {
+        if (i + 1 < g->n && g->t[i + 1] != PT_MOVETO)
+            continue;
+        int closed = (g->t[i] & PT_CLOSEFIGURE) != 0;
+        if (w > 1)
+            geo_figure(&geo, dev + start, i + 1 - start, closed, w / 2.0, o->u.pen.ext);
+        else
+            stroke_poly(d, dev + start, i + 1 - start, closed);
+        start = i + 1;
+    }
+    if (geo.nc && !geo.failed) {
+        struct brush_fill ink = { 0 };
+        ink.solid = px_color(d->s, o->u.pen.color);
+        gdi_begin(d);
+        geo_fill(d, &geo, &ink);
+    }
+    mem_free(geo.p);
+    mem_free(geo.c);
+    mem_free(dev);
 }
 
 static void fill(struct dc *d, struct gpath *g)
