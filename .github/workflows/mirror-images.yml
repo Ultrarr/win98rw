@@ -1,0 +1,51 @@
+# Copies the two Docker Hub images CI needs into ghcr.io/ultrarr/...:
+# BuildKit (docker/setup-buildx-action's builder) and the Ubuntu base of the
+# toolchain Dockerfile. Anonymous Docker Hub pulls from shared runners hit
+# its rate limit ("toomanyrequests"), while ghcr.io pulls with GITHUB_TOKEN
+# have none. build-test.yml and release.yml use only these copies.
+#
+# Runs when this file changes and by hand (Actions -> Mirror CI images).
+# The copies stay as they are until then, so a new ubuntu:24.04 on Docker Hub
+# does not invalidate the toolchain layer cache by itself.
+name: Mirror CI images
+
+on:
+  push:
+    paths: [.github/workflows/mirror-images.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: mirror-images
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # imagetools copies the whole multi-arch index without pulling layers
+      # into the local daemon; retried because Docker Hub may refuse a while.
+      - name: Copy images
+        run: |
+          set -u
+          copy() {
+            for i in 1 2 3 4 5 6; do
+              docker buildx imagetools create -t "$2" "$1" && return 0
+              echo "copy $1 failed (try $i), waiting"; sleep $((i * 60))
+            done
+            return 1
+          }
+          copy docker.io/moby/buildkit:buildx-stable-1 ghcr.io/ultrarr/buildkit:buildx-stable-1
+          copy docker.io/library/ubuntu:24.04 ghcr.io/ultrarr/ubuntu:24.04
+          docker buildx imagetools inspect ghcr.io/ultrarr/buildkit:buildx-stable-1 | head -3
+          docker buildx imagetools inspect ghcr.io/ultrarr/ubuntu:24.04 | head -3
