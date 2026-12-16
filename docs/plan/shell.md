@@ -66,10 +66,12 @@ Done:
   clock on a machine with an APM BIOS, with Stand By in the Start menu
   (#376, stage 7).
 
-Left:
+## H. Desktop tools
 
-- [ ] DOS window: emulation of INT 10h output in text modes for BIOSes
-  with their own mode state; a graphics cursor drawn by the mouse driver
-  for full-screen graphics programs; serial mice
-- [ ] Device Manager: changing a device's resources, hardware profiles
-  other than the first, "Update Driver"
+| ID | State | Next result |
+|---|---|---|
+| H06 | Device Manager in use | Exercise Update Driver, resource changes and hardware profiles beyond the first. Check the result after reboot and run `make test-shell`. |
+| H07 | DOS windows in use | Reproduce BIOS-specific INT 10h text output, mouse cursor or serial mouse issues with a named program. Check window and full-screen transitions. Keep forced full screen for planar and VESA modes in the [known limits](../PLAN.md#known-problems). |
+
+See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
+and Win16 diagnostics.

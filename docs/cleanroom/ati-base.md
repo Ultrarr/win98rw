@@ -2623,9 +2623,10 @@ extra mode switches are part of win98rw.
 3. Repeat the [paired allocation test](#driver-placement-of-offscreen-surfaces)
    when changing heap ownership or driver callbacks. Keep the
    [screen DC checks](#gamma-on-primary-and-offscreen-surfaces)
-   when working on gamma. The paired SE gamma tests are still PCI only.
-   Repeat the [AGP control](#local-and-nonlocal-video-memory) when
-   adding chipset support. Do not hardcode addresses from a trace.
+   when working on gamma. The [ramp lifetime check](#gamma-and-the-lifetime-of-the-primary)
+   also covers BASE on AGP. Repeat the [AGP memory comparison](#local-and-nonlocal-video-memory)
+   when the full BASE desktop opens with the [440BX miniport](../testing/gart.md).
+   Do not hardcode addresses from a trace.
 4. Treat the triangle counts as a Windows 98 SE reference for later
    3D work. The current milestone is DirectDraw compatibility with
    the unmodified package. No speedup follows from the setting alone.

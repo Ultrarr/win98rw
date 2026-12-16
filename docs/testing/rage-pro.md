@@ -197,10 +197,11 @@ KeQueryPerformanceCounter` calls, answers PNP_NEW_DEVNODE with CR 0 and
 carry set, and registers 29 of 62 functions (chip ID 64h). Its
 GET_TOTAL_VRAM_SIZE returns carry set, so the kernel reports 0 KiB,
 although the driver writes VideoMemory 800000h to the registry.
-InquireInfo returns 6Eh in AX as before, and EnableDevice still ends in
-a general protection fault in the driver's code segment, at the same
-place with and without the setting on both buses. The setting does not
-change that stage.
+InquireInfo returned 6Eh in AX as before. EnableDevice faulted in
+the driver's code segment at the same place with and without the
+setting on both buses. This run (#444) predates the [NE fixup
+change](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
+in #446. [C01b](../plan/display.md#c01-rage-pro) covers the retest.
 
 The standalone W16TEST checks 68–71 and 83–85 exercise the
 [Win16 selector calls](../cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
@@ -348,7 +349,8 @@ or off, also with the 2026-12-15 build) found that Rage Pro AGP with
 the full installation no longer opens the desktop: with the default
 settings the driver loads selector 0016h, the raw value the mini-VDD
 returned for VDD function 83h (ECX 475C0001h), and stops with #GP. That
-is not explained yet; PCI is not affected. Check for display HAL 1, both mode changes, the two colours
+remains open in [C01a](../plan/display.md#c01-rage-pro). PCI is unaffected.
+For a working desktop check display HAL 1, both mode changes, the two colours
 and SRCCOPY, DirectDraw released and PASS. PCI also passed from
 640x480x16 with /D /8. In the VMM trace check that _LinPageLock
 and _LinPageUnLock have the same start page and count of 1,024.

@@ -1422,9 +1422,12 @@ pages stay separate. Empty or wrapping requests return zero.
 ### 14.2 AGP
 
 1ADh `_RegisterGARTHandler`, 1AEh `_GARTReserve`, 1AFh `_GARTCommit`,
-1B0h `_GARTUnCommit`, 1B1h `_GARTFree`, 1B2h `_GARTMemAttributes`: there
-is no GART driver, so each returns 0, the failure a display driver sees on
-Windows 98 without AGP support; drivers then keep to local video memory.
+1B0h `_GARTUnCommit`, 1B1h `_GARTFree` and 1B2h `_GARTMemAttributes`
+are [GART services](gart.md#4-the-vmm-services). The VMM registers all
+six entries. win98rw uses the host bridge's chipset miniport and rejects
+registration of a replacement handler. Without a working miniport,
+reservations fail and the display driver keeps to local video memory.
+See the [440BX and test miniport checks](../testing/gart.md).
 
 ### 14.3 Events and time-outs (register based)
 

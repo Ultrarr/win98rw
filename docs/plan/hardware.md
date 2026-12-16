@@ -24,6 +24,12 @@ Done:
   ([BENCH.md](../BENCH.md#games)): Doom II's and Quake II's time demos are
   within 1 to 2 % of Windows 98 (#240), Need for Speed II SE's race
   draws 6 to 8 % less with sound and 1 % less without (#244).
+- [Optional modules](../BENCH.md#optional-device-modules) reduce the
+  default image (#283). Restoring GDI32 to `-O2` (#284) added 44 KiB on
+  the QEMU desktop and cut [TextOutA time](../BENCH.md#gdi-drawing-on-the-86box-laptop-profiles)
+  by 25% on the two tested 86Box profiles. [Heap checks and temporary
+  file records](../BENCH.md#kernel32-and-temporary-files) together saved
+  4 KiB (#287, #288).
 - The IDE driver works by interrupt (#170): the cache is written back in
   the background, and on a disk throttled to 1 MB/s a program keeps
   97–99 % of the CPU during the write-back instead of 80 %
@@ -44,17 +50,39 @@ Done:
   and suspend, `WM_POWERBROADCAST`. Checked in QEMU, whose BIOS has no
   battery and comes straight back from standby.
 
-Left:
+## I. Performance
 
-- [ ] Running on the laptops ([HARDWARE.md](../HARDWARE.md)), the main tier
-  first; the manual checks are collected in [TESTING.md](../TESTING.md)
-- [ ] Need for Speed II SE's race with sound: WINMM's mixing and the PC
-  speaker's timer ([BENCH.md](../BENCH.md#games))
-- [ ] Extend [86Box tests](../../86box/README.md) beyond the existing
-  Parkan and Half-Life CD audio checks and the NFS II SE profiles.
-- [ ] Power management on a laptop: the battery next to the clock, the
-  lid, the sleep key and the devices after waking
-  ([cleanroom/apm.md](../cleanroom/apm.md#7-on-real-hardware))
-- [ ] PC Card (PCMCIA, CardBus) sockets: no driver, so no CF card in an
-  adapter, CD-ROM drive or floppy drive on a card
-- [ ] Real drawing speed (the blitters) on 86Box and the laptops
+Keep the [paired measurements](../BENCH.md) in full CI. Investigate a
+measured regression on the same profile and display path. Compatibility
+with installed drivers and games comes first.
+
+| ID | State | Next result or control |
+|---|---|---|
+| I01 | On a measured delay | Profile thread switches after separating disk waits, timer cost and application polling. |
+| I02 | On a hot call | Use a real trace to identify frequent calls. Map the [named vendor functions](../../common/vendor/) to their numbers and registers. Renaming alone has no runtime benefit. |
+| I03 | Monitor in CI | Creating, painting and closing a window was faster than SE on all three profiles in [Full for #449](https://github.com/Ultrarr/win98rw/actions/runs/49803858308). Reopen only on a repeatable slowdown. |
+| I04 | Out of scope | Retain the HAL/HEL split. No general DirectDraw rewrite is planned. |
+| I05 | On a measured delay | Account for the [Flip timing](../directx/ddraw.md#page-flips) in #436. Time Lock/Unlock, copy, wait and presentation separately on one display path. |
+| I06 | Memory control | Record free memory after boot, peak use and the balance after restart. Include the 486 with 20 MiB. |
+| I07 | NFS II SE tuning deferred | Repeat the [software race](../BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci) without a sound card or game audio, with `W98RW_PCSPK=0`. Record the pre-W32RUN mode and primary owner. Keep the 640×480×16 control separate from the ATIR3 8-bit desktop, 16-bit menu and 8-bit race. |
+| I08 | After compatibility | Compare the same scenes and blitter operations on available [86Box profiles](../../86box/README.md). List CPU, GPU and sound substitutions. Leave Crusoe unscored pending explicit approval. |
+
+For I03 the measured times in milliseconds for win98rw and SE were
+[3.47 vs 5.90 on 486](https://github.com/Ultrarr/win98rw/actions/runs/49803858308/job/153442695799),
+[0.89 vs 1.03 on Pentium MMX](https://github.com/Ultrarr/win98rw/actions/runs/49803858308/job/153442696462)
+and [0.22 vs 0.26 on Pentium III](https://github.com/Ultrarr/win98rw/actions/runs/49803858308/job/153442696575).
+Keep these results separate from the earlier benchmark tables.
+
+## J. Laptop preparation
+
+Use copies of virtual disks. Exercise early boot failure reporting,
+CF geometry, low memory and resume where the emulator supports them.
+Extend [86Box tests](../../86box/README.md) beyond the existing CD audio
+and race controls. For each [target laptop](../HARDWARE.md) list its
+drivers and the PCMCIA and CardBus services needed for storage devices.
+Check battery status, the lid, sleep keys, the panel and device recovery
+[on the actual machine](../cleanroom/apm.md#7-on-real-hardware) when possible.
+
+Writing physical media and testing on laptops need explicit authorization.
+Start with the main tier and record [manual results](../TESTING.md)
+per device. [Hardware 3D](directx.md#k-hardware-3d) follows validation.

@@ -1,10 +1,9 @@
 # win98rw Settings
 
-win98rw's own switches (which disk driver, which sound driver, logs for
-finding faults, and so on) are kept in the registry and set on the
-**win98rw Settings** page of the Control Panel (`CONTROL settings`).
-Each one can still be given as a DOS environment variable, which wins
-over the registry.
+The **win98rw Settings** page of the Control Panel (`CONTROL settings`)
+stores its switches in the registry. DOS environment variables override
+those values. A few [diagnostic switches](#diagnostic-switches-outside-the-control-panel)
+have no control on the page.
 
 ## Where a setting lives
 
@@ -80,8 +79,6 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | Advanced | | | |
 | `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32, VDD | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`). Set before W98RW to give the mode to Windows 98 drivers via VDD as well. `off` disables graphics in GDI32. |
 | `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
-| `VDD_PNP` | `NAME.VXD`, default off | CONFIGMG | Experimental. Before W98RW, name the installed, explicitly loaded mini-VDD to receive the display devnode. Tested with [ATI2VXAE.VXD](testing/rage-pro.md). ATIR3.VXD and ATI2VXAG.VXD can halt the guest. |
-| `DDRAW_WC` | `0`, default automatic | DDRAW.VXD | Set before W98RW to withhold physical write combining from mini-VDDs. Leaves CPU detection and other memory mapping interfaces unchanged. |
 | `DRV16` | `FILE.DRV` | WINMM | the native sound backend's driver, chosen by hand |
 | `IOS` | `ON`, `OFF` | kernel | Windows 98 IOS port drivers at start ([cleanroom/ios.md](cleanroom/ios.md)) |
 | `SWAPFILE` | path, `C:\pagefile.swap` | kernel | where the swap file is (a FAT drive of the kernel's IDE disks) |
@@ -118,7 +115,21 @@ Use an explicit `0` in the environment to disable
 `NOPNPBIOS`, `LINKS`, `IFSLOG`, `IOSLOG` or `W16TRACE` even if the registry
 sets it to `1`.
 
-`BLASTER` stays a plain DOS variable: DOS programs read it too.
+## Diagnostic switches outside the Control Panel
+
+Set the following in DOS before starting `W98RW`. Both use the kernel's
+normal environment and registry lookup.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `W98RW_VDD_PNP=NAME.VXD` | Off | CONFIGMG offers the enabled display node to a loaded mini-VDD matching the installed `*vdd` entry and this name. Compare [BASE and ATIR3](testing/rage-pro.md) separately. On [Radeon](testing/radeon.md) the mini-VDD registers but declines the node, as on SE. |
+| `W98RW_DDRAW_WC=0` | Automatic | DDRAW.VXD withholds physical write combining from mini-VDDs. CPU detection and other mapping interfaces are unchanged. |
+
+The old `W98RW_W16PTR` override was removed in #446.
+[NE fixups 11 and 13](cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
+now follow the same rules for every module.
+
+`BLASTER` stays a plain DOS variable because DOS programs read it too.
 `W98RW_DRV16MORE=FILE.DRV` (WINMM: one more 16-bit driver of the card
 for MIDI output and the mixer, [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md))
 is for tests and is not on the page.

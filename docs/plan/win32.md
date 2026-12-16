@@ -191,7 +191,26 @@ Done:
   and data included (#282,
   [memory measurement](../BENCH.md#registry-tree-memory)).
 
-Left:
+## H. Stability and compatibility
+
+The Win32 debug API (#414), SSE state on capable CPUs (#418), shared DLL
+import rebinding (#419), menu and animation fixes (#423, #435), and
+multiline EDIT dialog codes (#445) are in place. Prioritize a reproducible
+failure in an active driver or game.
+
+| ID | State | Next result |
+|---|---|---|
+| H01 | Next diagnostic run | Replay the original Wine sequence through the D3D9 state block test with [K32_HEAPCHECK](../testing/win32.md#heap-damage) in a separate clean build. Five isolated runs were clean. Capture the first damaged block and minimize the sequence, or record the commit, order and repeat count if it does not recur. |
+| H02 | Measure first | Compare another thread's progress during reads, cached writes and writes past the cache. Record blocked time and verify the file contents. |
+| H03 | Separate loader check | Measure DLL loader waits and internal reads. Test concurrent loads, unload, failed imports and retry. The lifetime fix in #419 does not measure blocking. |
+| H04 | Driver and installer cases | Keep W16TEST 72 for NE fixups 11 and 13 (#446). Repeat [ATIR3](display.md#c01-rage-pro) and reduce new differences to a small Win16 test. |
+| H05 | On regression | Start at the first Wine `WORSE` result or program failure and compare with SE. Review changes to skips separately from API fixes. Keep the H01 sequence reproducible. |
+
+[H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
+windows. The [reliability notes](../PLAN.md#reliability) cover limits
+shared with the kernel.
+
+## Other gaps
 
 - [ ] Programs on a CD or on drives DOS serves are read whole when they
   start, not paged in from their files

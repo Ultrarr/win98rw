@@ -67,9 +67,9 @@ from a hard disk or CF card straight into its desktop.
   mode, DirectMusic, Video for Windows, DirectShow and MPEG-1.
 - **Display drivers.** Our own 2D drivers (blitter, hardware cursor,
   video overlay) for the Cirrus Logic, C&T, NeoMagic, ATI Mach64 and
-  Radeon chips of the test laptops. The Windows 98 Cirrus display driver
-  also runs: it sets the mode, draws for GDI and serves DirectDraw
-  through its own HAL.
+  Radeon chips of the test laptops. On selected profiles, Windows 98
+  drivers for Cirrus, S3 and ATI draw the desktop and serve DirectDraw
+  through their HAL. See the [tested configurations and limits](docs/directx/plan.md#display-driver-checks-in-86box).
 - **Shell and programs.** A desktop with wallpaper, a taskbar with a
   Start menu, a notification area and the battery's charge (APM, with
   standby), a two-panel file manager, a control panel with a Device
@@ -81,15 +81,12 @@ from a hard disk or CF card straight into its desktop.
 - **Speed.** Measured against Windows 98 in every full CI run: the desktop
   comes up in a third to two thirds of the time and takes about a
   quarter of the memory. Starting a small program, sending messages and
-  making file calls are faster. Creating, painting and closing a window
-  takes less time on the 486 profile and about a third more on the
-  Pentium MMX and Pentium III profiles. Doom II and Quake II
+  making file calls are faster. [Creating, painting and closing a window](docs/plan/hardware.md#i-performance)
+  also takes less time on all three QEMU profiles. Doom II and Quake II
   run within 1 to 2 % of their speed on
   Windows 98 ([docs/BENCH.md](docs/BENCH.md)).
 
-What is done and what is left: [docs/PLAN.md](docs/PLAN.md). How the code
-is organised: [docs/STRUCTURE.md](docs/STRUCTURE.md). All documents:
-[docs/README.md](docs/README.md).
+[Plan and next checks](docs/PLAN.md#work-order) · [System structure](docs/STRUCTURE.md) · [Documentation index](docs/README.md)
 
 ## Trying it
 

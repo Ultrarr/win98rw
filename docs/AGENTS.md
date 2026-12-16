@@ -3,8 +3,9 @@
 Start with [the index](README.md) and its [update rules](README.md#keeping-the-documentation-current).
 Keep each fact in one place and link to it.
 
-- `plan/` holds completed and remaining work per stage. `PLAN.md` keeps
-  the summary, priorities, known problems and decisions.
+- `PLAN.md` sets the work order and links to the task rows in `plan/`.
+  Keep one status row per task. Update its result, evidence and remaining
+  steps there. Change the summary when a priority or blocker changes.
 - `structure/` maps source files and automated tests. `STRUCTURE.md`
   covers boot, address space, the build and CI.
 - `testing/` holds manual checks by subsystem. `TESTING.md` indexes them

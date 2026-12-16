@@ -136,7 +136,8 @@ installed on separate win98rw disks. See [the runtime checks](testing/rage-pro.m
 for where each stopped after the reboot.
 The [QEMU video test](../scripts/test-qemu.sh) runs the built-in
 RV100 path. The separate [EXTRA test](testing/radeon.md)
-installed all 24 files on RV100. The display probe still fails.
+installed all 24 files on RV100. InquireInfo passes. Comparing
+EnableDevice needs a [matching video BIOS](plan/display.md#d-radeon-and-mobility).
 
 ## The index
 

@@ -339,6 +339,14 @@ reserves there was not traced. DXTEST checks the heap at 640×480×8
 ("video memory heap"). VMPROBE logs to `C:\VMPROBE.LOG` from the
 StartUp folder, or to the debug port with `/T`.
 
+A driver may also report a [nonlocal heap](../cleanroom/gart.md#7-directdraw-nonlocal-heaps).
+DirectDraw reserves it through the chipset miniport and commits pages for
+surfaces requested with `DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM`.
+Without a reservation it clears the nonlocal caps and returns
+`DDERR_NONONLOCALVIDMEM` for an otherwise valid nonlocal request.
+[HALTEST /N and NLPROBE](../testing/gart.md) distinguish the simulated
+heap from one supplied by an installed driver.
+
 ## Blitters
 
 Chosen once at load (`blt_init`) from CPUID:
@@ -709,8 +717,10 @@ so it is only a stand-in for the chips' overlays
 ## Not yet
 
 Close the remaining gaps in [Wine's ddraw tests](winetest.md) and reduce
-driver call overhead. Check primary flipping on other installed HALs
-and compare the desktop palette and GDI colour conversion on Rage Pro.
+driver call overhead where measurements warrant it. Check primary
+flipping on other installed HALs. The [Rage Pro colour](../cleanroom/ati-base.md#gdi-pixel-colours)
+and [palette](../cleanroom/ati-base.md#system-and-halftone-palettes)
+comparisons provide controls for [2D and game checks](../plan/games.md).
 The flip rows in "Against Windows 98" predate the page flip fixes
 described under [page flips](#page-flips).
 

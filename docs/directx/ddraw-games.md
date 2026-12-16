@@ -73,11 +73,11 @@ What is known from earlier runs and from the executables.
 - **Colour keys are source keys only.** Dungeon Keeper and Worms copy with
   a source key, Worms also from video memory into the back buffer. Need for Speed II SE sets a
   source key on its primary chain but never copies with it. No game here
-  uses a destination key, a key range or both keys at once, so task A03
-  needs other games.
+  uses a destination key, a key range or both keys at once.
+  [A03](../plan/games.md#a-directdraw-and-gdi) remains covered by synthetic probes.
 - **Overlays, gamma, colour controls and clippers are unused** in these
   scenes. Both Need for Speed executables contain the string `YUY2`. Whether
-  they use an overlay when a HAL offers one is open (see the tasks below).
+  they use an overlay when a HAL offers one is open ([B09](../plan/games.md#b-games)).
 - **Modes:** 640x480 in 8 and 16 bits, and 320x200x8 (Dungeon Keeper's
   movies, X-COM, Carmageddon, MechWarrior 2). Six of the thirteen pass
   `DDSCL_ALLOWMODEX`.
@@ -105,7 +105,7 @@ with the length of the run, apart from these differences:
 | X-COM UFO Defense | every second Flip without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING` (437 of 875); the game tries again | every Flip succeeded until 16 December 2026 | Windows 98's driver reports a flip that is still pending. Ours does too now ([page flips](ddraw.md#page-flips)) |
 | Half-Life 1.0 | FlipToGDISurface with no primary surface returns `DDERR_NOTFOUND` | returned `DD_OK` until 16 December 2026; `DDERR_NOTFOUND` now | fixed with [page flips](ddraw.md#page-flips) |
 | Jazz Jackrabbit 2 | 57 frames per second, about 6 WaitForVerticalBlank and 3.6 IsLost per frame; most of the frame time is the Blt from system memory into the back buffer in video memory | 291 frames per second, about 7 WaitForVerticalBlank and 10 IsLost per frame | with the HAL the back buffer sits in video memory, and QEMU's Cirrus copy into it is slow; the game polls more when frames are faster |
-| Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returned `DD_OK` until 16 December 2026, `DDERR_HWNDALREADYSET` now; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first was a real difference in our DirectDraw, fixed (task 5 below); the second is the HEL's smaller video memory |
+| Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returned `DD_OK` until 16 December 2026, `DDERR_HWNDALREADYSET` now; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first was a real difference in our DirectDraw, fixed in [#447](ddraw.md#against-windows-98); the second is the HEL's smaller video memory |
 | Carmageddon | not compared: the reference install has no sound driver, so the game stops after DirectDrawCreate, as it does here without a card | | |
 | Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h); most likely Windows 98 binds that DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger. Not yet confirmed |
 
@@ -149,30 +149,18 @@ changes.
 
 ## Next tasks
 
-Each of these needs its own thread:
+In the #438 run, clicking the Mercenaries menu in QEMU with
+`-device sb16` stopped the menu. The log showed the ring-3 sound
+driver taking IRQ 5. Without a card both the menus and the simulation
+ran. The earlier run after #214 worked with sound. See [F05a](../plan/directx.md#f05a-mercenaries)
+for the paired check.
 
-1. MechWarrior 2 hangs on win98rw when its main menu is clicked with a
-   Sound Blaster 16 (QEMU `-device sb16`): the menu stops while the
-   kernel log shows IRQ 5 taken by the ring-3 sound driver. Without a
-   sound card the menus and the sim run. It ran with sound after #214, so
-   this looks like a regression.
-2. Run Need for Speed II SE and III under the logger on the 86Box ATI
-   profiles with `W98RW_DDHAL=1`. Check whether either game uses video
-   memory or a `YUY2` overlay when the driver reports one (A05, B06).
-3. Find games with destination or combined colour keys for A03. None of
-   the thirteen games above uses them.
-4. Done 16 December 2026 ([page flips](ddraw.md#page-flips)): Flip
-   costs 10 µs as on Windows 98; GetScanLine answers as Windows 98
-   without a HAL; FlipToGDISurface returns `DDERR_NOTFOUND` without a
-   primary and `DDERR_NOTFLIPPABLE` with a single one; a Flip without
-   `DDFLIP_WAIT` is refused while the previous flip is pending. Log
-   X-COM again to see its retries.
-5. Done 16 December 2026 ([against Windows 98](ddraw.md#against-windows-98)):
-   SetCooperativeLevel(exclusive) with another window on an object that
-   is already exclusive returns `DDERR_HWNDALREADYSET`, as on Windows 98
-   SE, with or without surfaces, palettes or clippers; `DDSCL_NORMAL`
-   first frees the object for a new window. DXTEST checks it on both
-   systems.
+The [page flip fixes](ddraw.md#page-flips) in #436 changed timing,
+GetScanLine, FlipToGDISurface and the reply to a non-waiting Flip while
+one is pending. [Exclusive mode](ddraw.md#against-windows-98) in #447
+now rejects a second window on the same exclusive object until
+`DDSCL_NORMAL` frees it. DXTEST covers the calls. [B03, B04 and B09](../plan/games.md#b-games)
+track the full Worms match, X-COM retries and the two NFS runs on ATI.
 
 ## Repeating a log
 

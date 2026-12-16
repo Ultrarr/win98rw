@@ -2,8 +2,10 @@
 
 What DirectX is on Windows 95/98, what a game expects from it, how the
 original runtime talks to drivers, and how win98rw provides it. This is
-the index of the DirectX documents; where each stage stands is in
-[plan.md](plan.md).
+the DirectX document index. See [DX-0 through DX-10](plan.md) for
+capabilities and the [project work order](../PLAN.md#work-order) for
+the current [game](../plan/games.md), [display](../plan/display.md) and
+[sound](../plan/directx.md#f-sound) checks.
 
 Background, written before the code:
 

@@ -29,48 +29,42 @@ wizards.
 
 ## Work order
 
-The numbered stages below group work by subsystem. For the next changes
-use this order (2026-12-14). For a specific device, reuse an existing
-Windows 98 driver. We can write [system drivers](#decisions) shared
-across devices, including a FAT file system driver that uses IOS.
+Start with the [next checks](#next-checks) or choose an [area](#work-by-area).
+Each linked task gives its status, prerequisites and completion checks.
+In C06b, C is the area, 06 the task and b one step. The numbered
+[stages](#stages) group subsystems. A pass applies only to the driver,
+bus and profile tested.
 
-Prioritize compatibility with installed drivers and games. Use short
-startup, drawing and mode change checks from [GAMES.md](GAMES.md)
-where possible. Defer further NFS II SE tuning and refactoring until
-these paths work.
+### Next checks
 
-1. **Kernel and memory.** The registry now uses less memory (#282).
-   Five existing display drivers and six sound and MIDI drivers now
-   ship as [optional modules](BUILD.md#optional-device-modules) (#283).
-   Restoring GDI32 to `-O2` (#284) cost [44 KiB on the QEMU desktop](BENCH.md#optional-device-modules)
-   and cut [TextOutA time by 25%](BENCH.md#gdi-drawing-on-the-86box-laptop-profiles)
-   on both 86Box profiles tested. Heap validation (#287) and allocating
-   temporary file records on demand (#288) together [saved 4 KiB](BENCH.md#kernel32-and-temporary-files).
-   The [shared heap fault](#known-problems) needs the full test order
-   to reproduce. Legacy file reads and file copies now let other
-   threads run during disk reads. Measure remaining waits, especially
-   writes and the module loader, before changing their locking.
-2. **Windows 98 display drivers.** Bring up S3 and ATI through the
-   existing driver interfaces. Check mode changes and surface creation
-   through the driver's DirectDraw HAL.
-3. **2D and games.** Check drawing, primary ownership and performance on
-   matched emulator profiles. Compare with Windows 98 and record any
-   software fallback.
-4. **Sound.** Profile WINMM, DirectSound and PC speaker costs separately.
-   Test existing sound VxDs and WDM packages.
-5. **Driver packs and storage.** Test BASE, EXTRA and Windows 98 drivers
-   from installation through use. Extend [IOS](cleanroom/ios.md) and
-   [IFSMgr](cleanroom/ifsmgr.md) so file system drivers can serve more
-   volumes through the same block I/O interface.
-6. **Application compatibility.** Close Win32 and Win16 gaps exposed by
-   games, installers and Wine tests. Finish the shell tools.
-7. **Laptop preparation.** Provide the power management, PCMCIA and
-   CardBus services that existing drivers need. Prepare boot media and
-   diagnostics.
-8. **Laptop validation.** Stay on emulators until hardware testing is
-   explicitly started. Recheck each target device on its own machine.
-9. **Hardware 3D comes last.** Use the installed driver's Direct3D
-   interface. Keep software rendering available throughout.
+These three checks can run independently. Use separate disk copies and
+build directories. Compare with Windows 98 SE on the same profile.
+
+| Where | Start here | What decides the next step |
+|---|---|---|
+| 86Box | [C01a · Rage Pro AGP with full BASE](plan/display.md#c01-rage-pro) | Recheck the **first** desktop with the installed defaults. If it opens, measure [C06b · nonlocal memory](plan/display.md#c06-nonlocal-video-memory). Otherwise isolate the first fault and use the next run for ATIR3 after #446. |
+| QEMU | [F05a · MechWarrior 2 Mercenaries](plan/directx.md#f05a-mercenaries) | Compare the same menu click with and without SB16. Follow up with a full [Worms match and X-COM flips](plan/games.md#b-games) after #447 and #436. |
+| Host | [G08a → G08b · driver pack survey](plan/vxd.md#g08-driver-pack-survey) | Verify the VMM service inventory after #449 before ranking missing imports in BASE and EXTRA. |
+
+A reproducible kernel hang or heap corruption takes priority. Use the next
+diagnostic build for [H01 · the original Wine sequence](plan/win32.md#h-stability-and-compatibility).
+Keep isolated checks and full test order distinct.
+
+### Work by area
+
+| Area | Order and scope |
+|---|---|
+| [A · 2D and GDI](plan/games.md#a-directdraw-and-gdi) · [B · games](plan/games.md#b-games) | Keep the paired graphics checks as controls. Follow real calls through a scene, a mode or focus change, exit and restart. |
+| [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Prioritize Rage Pro and LT Pro, then XL. Prepare Mobility packages in parallel. Radeon drawing depends on a suitable video BIOS. |
+| [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
+| [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Follow failures in applications, drivers and installers. Measure loader and disk waits before changing locks. |
+| [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Stay on emulators until hardware testing is explicitly authorized. |
+| [K · hardware 3D](plan/directx.md#k-hardware-3d) | Last, after laptop validation. Use the installed driver's callbacks and keep software rendering available. |
+
+For a change, start with the [module guide](README.md) and the
+[smallest relevant check](BUILD.md#focused-builds-and-tests). Update
+the task and its [evidence](README.md#keeping-the-documentation-current)
+in the same PR.
 
 ## Stages
 
@@ -79,12 +73,12 @@ Open a stage number for completed work and remaining tasks.
 | # | Stage | Status |
 |---|---|---|
 | <a id="stage-1-test-bench"></a>[1](plan/bench.md) | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done |
+| <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | Boot and disk paths work. Handling the outer client's protected-mode interrupts while a nested DPMI client runs remains open |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; left: Windows 98's CDFS and VFAT, real-mode initialisation |
 | <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
 | <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
-| <a id="stage-6-directx-and-drivers"></a>[6](plan/directx.md) | DirectX 1–9 and display and sound drivers | software rendering, existing 2D acceleration and sound playback work. Open work includes native display drivers beyond Cirrus, laptop WDM sound and finally hardware 3D through vendor drivers |
-| <a id="stage-7-real-hardware-and-speed"></a>[7](plan/hardware.md) | Real hardware and speed | in QEMU ahead of Windows 98 on boot time, memory, program start, messages and file calls; creating, painting and closing a window is behind it on the Pentium MMX and Pentium III profiles; games within a few percent of it; a system disk for CF/SD cards; the kernel log in a file on it; power management through the APM BIOS; a serial test link to another computer; left: the window row and the laptops themselves |
+| <a id="stage-6-directx-and-drivers"></a>[6](plan/directx.md) | DirectX 1–9 and display and sound drivers | Software rendering and sound work. Cirrus, S3 and ATI have installed-driver results on specific profiles. See the [display matrix](plan/display.md), [games](plan/games.md) and [sound checks](plan/directx.md#f-sound) |
+| <a id="stage-7-real-hardware-and-speed"></a>[7](plan/hardware.md) | Real hardware and speed | [Creating, painting and closing a window](plan/hardware.md#i-performance) takes less time than on Windows 98 SE on all three QEMU profiles. CF/SD images, logging, APM and a serial link are available. Laptop validation remains open |
 
 ## Reliability
 
@@ -139,6 +133,12 @@ Left:
   never comes back, #188)
 
 ## Known problems
+
+- [Rage Pro AGP with BASE](plan/display.md#c01-rage-pro) can fault on the
+  first desktop. The [second BASE client on PCI](plan/games.md#a-directdraw-and-gdi)
+  also hangs on SE in 86Box 11669. Use fresh boots for independent runs.
+- [Mercenaries with SB16](plan/directx.md#f05a-mercenaries) can stop at
+  the menu. The cause is still open.
 
 - The first megabyte is the DOS VM's. A Win32 program's data selector
   (DS, ES, SS, made by W32RUN) is expand-down and refuses offsets 0-3FFh,
@@ -205,11 +205,16 @@ Left:
   Windows 98 (WinDirect, `QT_Thunk`, Win16 USER and GDI for GTA), not
   through NT-style substitutes; the NT kernel layer (WDM) is there only
   for drivers.
+- **Vendor calls.** Keep the [named function numbers](../common/vendor/)
+  at the call sites and the registers visible. Preserve the Windows 98
+  calling convention where it applies. Keep the existing HAL and HEL
+  split and [DirectDraw certification policy](cleanroom/ati-base.md#directdraw-certification).
 - **Win16:** 16-bit Windows 1–3 applications are not a goal. What
   Windows 98 drivers and their installers need in 16-bit code (MMSYSTEM
   MIDI, COMMCTRL, SETUPX, vendor setup programs) is built in.
-- **Settings:** all of win98rw's own switches are on the win98rw
-  Settings page of the Control Panel ([SETTINGS.md](SETTINGS.md)).
+- **Settings.** Use the [Control Panel](SETTINGS.md) for normal settings.
+  Keep [diagnostic overrides](SETTINGS.md#diagnostic-switches-outside-the-control-panel)
+  separate.
   Unloading the desktop for a DOS game is off by default; TrueType for
   the system's text is on.
 - **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
