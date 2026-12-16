@@ -104,6 +104,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `DDTRACE`, `D3DTRACE` | `0`, `1` | DDRAW; D3DIM, D3D8, D3D9 | call logs |
 | `D3DRMTRACE` | `0`, `1`, `2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
 | `NTKTRACE` | `0`, `1`, `2` | NTOSKRNL | the WDM layer's messages ([WDM.md](WDM.md)) |
+| `REGTRACE` | `0`, `1` | kernel | each registry open, create, query and write a Win32 program makes, with the key path, value name and result, in the kernel log (`reg: ...`) |
 | `LINKS` | `0`, `1` | kernel | every VMM/VxD service a VxD links to, in order |
 | `IFSLOG`, `IOSLOG`, `LFNLOG`, `USBLOG` | `0`, `1` | kernel | every file system driver call, IOS request, long file name call from DOS, USB transfer |
 | `PCSPKTAP` | number | WINMM | tests: the speaker's counts to the kernel log |
