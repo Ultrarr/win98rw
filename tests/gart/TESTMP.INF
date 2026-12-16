@@ -1,0 +1,40 @@
+; TESTMP.INF - the CI test's GART miniport (tests/gart/testmp.c) for QEMU's
+; i440FX host bridge, installed as a chipset maker installs one for
+; Windows 98: the file in SYSTEM, its name under GARTMiniports for the
+; bridge's device and vendor ID (docs/cleanroom/gart.md)
+
+[Version]
+Signature="$CHICAGO$"
+Class=System
+Provider=%W98RW%
+
+[Manufacturer]
+%W98RW%=W98RW.Mfg
+
+[W98RW.Mfg]
+%Bridge%=TESTMP, PCI\VEN_8086&DEV_1237
+
+[DestinationDirs]
+TESTMP.Copy=11
+
+[SourceDisksNames]
+1="win98rw test",,0
+
+[SourceDisksFiles]
+TESTMP.PCI=1
+
+[TESTMP]
+CopyFiles=TESTMP.Copy
+AddReg=TESTMP.AddReg
+
+[TESTMP.Copy]
+TESTMP.PCI
+
+[TESTMP.AddReg]
+HKLM,System\CurrentControlSet\Services\VxD\PCI\GARTMiniports\12378086,Name,,"win98rw test GART"
+HKLM,System\CurrentControlSet\Services\VxD\PCI\GARTMiniports\12378086,Path,,"TESTMP.PCI"
+HKLM,System\CurrentControlSet\Services\VxD\PCI\GARTMiniports\12378086,Instance,1,03,00,00,00
+
+[Strings]
+W98RW="win98rw"
+Bridge="i440FX host bridge (test GART)"

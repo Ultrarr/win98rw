@@ -129,6 +129,8 @@ static int k_reg_set(void *k, const char *n, u32 t, const void *d, u32 l) { retu
 static int k_reg_delete_value(void *k, const char *n) { return reg_delete_value(k, n); }
 static int k_reg_delete_key(void *k) { return reg_delete_key(k); }
 
+static int k_gart_handle(const void *h, unsigned *bus, unsigned *devfn) { return gart_handle(h, bus, devfn); }
+
 static const struct ntk_kapi kapi = {
     .version = NTK_API_VERSION,
     .size = sizeof(struct ntk_kapi),
@@ -163,6 +165,9 @@ static const struct ntk_kapi kapi = {
     .reg_delete_key = k_reg_delete_key,
     .pcr_selector = pcr_selector,
     .cache_range = kdrv_cache_range,
+    .gart_handle = k_gart_handle,
+    .gart_pages = gart_pages,
+    .gart_pages_free = gart_pages_free,
 };
 
 /* NTKERN's VxD services (docs/WDM.md, "Services for VxDs"). Display
@@ -211,6 +216,28 @@ void ntk_services(void)
     }
     ntk_ddb = dd;
     kprintf("ntk: NTKERN loaded for VxD services\n");
+}
+
+/* gart.c, while the system starts: NTKERN loads the GART miniport g->path
+ * and fills in its entry points. 1 if it did. */
+int ntk_gart(struct ntk_gart *g)
+{
+    if (!vmm_boot_io())
+        return 0;
+    if (!ntk_ddb) {
+        struct ddb *dd = NULL;
+        u32 h, e;
+        ntk_loading = 1;
+        e = vxdldr_load("NTKERN.VXD", VXDLDR_INIT_DEVICE, &dd, &h);
+        ntk_loading = 0;
+        if (e) {
+            kprintf("ntk: NTKERN.VXD not loaded for the GART miniport (VXDLDR error %u)\n", e);
+            return 0;
+        }
+        ntk_ddb = dd;
+    }
+    u32 eax = 0;
+    return vmm_control(ntk_ddb, W98RW_NTK_GART, 0, (u32)&kapi, (u32)g, 0, &eax);
 }
 
 /* configmg_boot: load NTKERN.VXD and hand it the devices */

@@ -1,0 +1,11 @@
+LIBRARY TESTMP.PCI
+EXPORTS
+    DriverEntry=DriverEntry@8
+    PCIMP_GARTInit
+    PCIMP_GARTExit
+    PCIMP_GARTReset
+    PCIMP_GARTReserve
+    PCIMP_GARTMap
+    PCIMP_GARTFlush
+    PCIMP_GARTUnMap
+    PCIMP_GARTFree

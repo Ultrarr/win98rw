@@ -751,6 +751,7 @@ static void cleanup(void)
         klog_sync();                /* the log file, before the last flush */
         kfs_client_gone();
         kdrv_client_gone();
+        gart_as_gone(-2);
         input_client_gone();
         vm_owner_gone();            /* before its frame buffer mapping goes */
         vflat_reset();
@@ -1171,6 +1172,7 @@ static u32 as_copy(u32 a, u32 src, u32 dst, u32 n, int to_other)
 /* Frees address space a (not the current one) with its memory. */
 static void as_drop(u32 a)
 {
+    gart_as_gone((int)a);           /* its AGP memory (DirectDraw's nonlocal heaps) */
     u32 keep = H->cur_as;
     as_switch(a);
     for (int i = 0; i < H->blocks_top; i++) {
@@ -3543,6 +3545,8 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         com_vendor_call(r);
     else if (r->eax >= 0x460 && r->eax < 0x464)
         apm_vendor_call(r);
+    else if (r->eax >= 0x464 && r->eax < 0x468)
+        gart_vendor_call(r, (int)H->cur_as);
     else
         registry_vendor_call(r);
 }
