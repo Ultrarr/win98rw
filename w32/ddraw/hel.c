@@ -521,7 +521,9 @@ static DWORD PASCAL hel_Lock(LPDDHAL_LOCKDATA d)
     LPDDRAWI_DDRAWSURFACE_GBL g = d->lpDDSurface->lpGbl;
     BYTE *p = (BYTE *)g->fpVidMem;
     if (d->bHasRect) {
-        int b = bytes_pp((int)of(d->lpDDSurface)->desc.ddpfPixelFormat.dwRGBBitCount);
+        /* in planar YUV the rectangle is in the Y plane */
+        const DDPIXELFORMAT *pf = &of(d->lpDDSurface)->desc.ddpfPixelFormat;
+        int b = yuv_planar_shift(pf) ? 1 : bytes_pp((int)pf->dwRGBBitCount);
         p += d->rArea.top * g->lPitch + d->rArea.left * b;
     }
     d->lpSurfData = p;
@@ -595,6 +597,10 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     struct bsurf ds = bs_of(d);
     /* The HEL permits Lock on alpha textures, but cannot draw on them. */
     if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
+        return DDERR_UNSUPPORTED;
+    /* Nor on planar YUV or a FourCC of unknown layout: only the driver
+     * knows where their samples are. Packed YUV copies as 16 bits. */
+    if (!yuv_copyable(&d->desc.ddpfPixelFormat) || (s && !yuv_copyable(&s->desc.ddpfPixelFormat)))
         return DDERR_UNSUPPORTED;
     DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
     /* SE rejects the arithmetic filter even on a 1:1 copy. A caller

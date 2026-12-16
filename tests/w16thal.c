@@ -71,9 +71,16 @@ static DWORD create_primary(LPDDHAL_CREATESURFACEDATA d)
 static DWORD WINAPI can_create(LPDDHAL_CANCREATESURFACEDATA d)
 {
     const DDSURFACEDESC *s = d->lpDDSurfaceDesc;
-    if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_FOURCC) &&
-        s->dwWidth == 70 && s->ddpfPixelFormat.dwFourCC == MAKEFOURCC('U', 'Y', 'V', 'Y')) {
+    DWORD code = s->ddpfPixelFormat.dwFourCC;
+    if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_FOURCC) && s->dwWidth == 70 &&
+        code != MAKEFOURCC('Y', 'U', 'Y', '2')) {
         d->ddRVal = DD_OK;               /* CreateSurface leaves allocation to the runtime */
+        return HANDLED;
+    }
+    if ((s->dwFlags & DDSD_PIXELFORMAT) && (s->ddpfPixelFormat.dwFlags & DDPF_FOURCC) &&
+        s->ddpfPixelFormat.dwFourCC == MAKEFOURCC('Y', 'V', 'U', '9') &&
+        ((s->ddsCaps.dwCaps & DDSCAPS_OFFSCREENPLAIN) || s->dwHeight == 16)) {
+        d->ddRVal = DDERR_OUTOFVIDEOMEMORY;     /* like IYUV on the Rage Pro's BASE driver */
         return HANDLED;
     }
     if ((s->dwFlags & DDSD_PIXELFORMAT) && s->ddpfPixelFormat.dwFlags == DDPF_ALPHA) {
@@ -147,7 +154,11 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
         d->ddRVal = DDERR_INVALIDOBJECT;
         return HANDLED;
     }
-    g->lPitch = 128;
+    /* planar YUV: rows of Y at 16 bytes, the block of the packed size,
+     * as the Rage Pro's BASE driver allocates them */
+    DWORD code = d->lpDDSurfaceDesc->ddpfPixelFormat.dwFourCC;
+    int planar = yuv && (code == MAKEFOURCC('Y', 'V', '1', '2') || code == MAKEFOURCC('Y', 'V', 'U', '9'));
+    g->lPitch = planar ? (LONG)((w + 15) & ~15u) : 128;
     if (w == 69) {                       /* belongs to another surface */
         g->fpVidMem = first;
         return HANDLED;
@@ -202,8 +213,8 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
     LPDDRAWI_DDRAWSURFACE_LCL dl = d->lpDDDestSurface, sl = d->lpDDSrcSurface;
     if (!dl)
         return HANDLED;                 /* W16TEST's call with empty data */
-    if (dl->lpGbl->ddpfSurface.dwRGBBitCount < 8)
-        return NOTHANDLED;
+    if (dl->lpGbl->ddpfSurface.dwRGBBitCount < 8 || (dl->lpGbl->ddpfSurface.dwFlags & DDPF_FOURCC))
+        return NOTHANDLED;              /* no YUV drawing: the runtime decides */
     RECTL r = d->rDest;
     LONG w = r.right - r.left, h = r.bottom - r.top;
     if (w <= 0 || h <= 0)

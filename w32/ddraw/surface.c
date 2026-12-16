@@ -162,16 +162,22 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
         if (placed == DD_OK)
             off = (DWORD)s->gbl.fpVidMem - (DWORD)disp.fb;
         else if (placed == S_FALSE) {
+            DWORD rows = s->desc.dwHeight;
             if ((alpha || (s->desc.ddpfPixelFormat.dwFlags & DDPF_FOURCC)) && (caps & DDSCAPS_OFFSCREENPLAIN)) {
                 /* CanCreateSurface accepted the format but the runtime
-                 * allocates the rows. The alignment can change with the mode. */
+                 * allocates the rows. The alignment can change with the mode.
+                 * Planar YUV takes whole rows for its chroma planes too. */
                 DWORD align = dd_gbl.vmiData.dwOffscreenAlign;
                 DWORD row = row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat);
                 if (!align || align > 0x7fffffffu - row)
                     return DDERR_OUTOFVIDEOMEMORY;
                 s->desc.lPitch = ((row + align - 1) / align) * align;
+                DWORD size = surface_bytes(s->desc.dwWidth, rows, s->desc.lPitch, &s->desc.ddpfPixelFormat);
+                if (!size)
+                    return DDERR_OUTOFVIDEOMEMORY;
+                rows = (size + (DWORD)s->desc.lPitch - 1) / (DWORD)s->desc.lPitch;
             }
-            off = vram_surface(&s->desc.lPitch, s->desc.dwHeight, caps);
+            off = vram_surface(&s->desc.lPitch, rows, caps);
         }
         if (off)
             bind_video(s, off);
@@ -267,16 +273,21 @@ static void set_geometry(struct surface *s, DWORD w, DWORD h, const DDPIXELFORMA
     set_format_flag(s);
 }
 
-/* Packed YUV in overlays and in offscreen surfaces placed by the HAL. */
+/* The driver's FourCC formats in overlays and in offscreen surfaces
+ * placed by the HAL. Known YUV layouts get their bit count (packed 16,
+ * YV12 and IYUV 12, YVU9 and IF09 9); other codes keep the program's. */
 static int format_ok(DDPIXELFORMAT *f, DWORD caps)
 {
     if (f->dwFlags & DDPF_FOURCC) {
         if (!ovl_format(f) || (!(caps & DDSCAPS_OVERLAY) &&
             (!native_overlays() || !(caps & DDSCAPS_OFFSCREENPLAIN) || (caps & DDSCAPS_SYSTEMMEMORY))))
             return 0;
+        DWORD bits = yuv_bits(f);
         f->dwFlags = DDPF_FOURCC;
-        f->dwYUVBitCount = 16;
-        f->dwYBitMask = f->dwUBitMask = f->dwVBitMask = f->dwYUVAlphaBitMask = 0;
+        if (bits) {
+            f->dwYUVBitCount = bits;
+            f->dwYBitMask = f->dwUBitMask = f->dwVBitMask = f->dwYUVAlphaBitMask = 0;
+        }
         return 1;
     }
     if (f->dwFlags & DDPF_ZBUFFER)
@@ -632,6 +643,11 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         else
             hr = mem_place(root, hardware || (caps & DDSCAPS_VIDEOMEMORY), prefer);
     }
+    /* With no location given, Windows 98 tries system memory after a
+     * full video memory, where an overlay cannot live (BASE's IYUV). */
+    if (hr == DDERR_OUTOFVIDEOMEMORY && (caps & DDSCAPS_OVERLAY) &&
+        !(d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_SYSTEMMEMORY)))
+        hr = DDERR_NOOVERLAYHW;
     if (FAILED(hr)) {
         HeapFree(GetProcessHeap(), 0, root);
         return hr;
@@ -1128,6 +1144,8 @@ static HRESULT WINAPI s_ReleaseDC(void *This, HDC dc)
 
 static int same_format(const DDPIXELFORMAT *a, const DDPIXELFORMAT *b)
 {
+    if ((a->dwFlags | b->dwFlags) & DDPF_FOURCC)
+        return (a->dwFlags & b->dwFlags & DDPF_FOURCC) && a->dwFourCC == b->dwFourCC;
     if (a->dwRGBBitCount != b->dwRGBBitCount || ((a->dwFlags ^ b->dwFlags) & DDPF_ALPHA))
         return 0;
     if (a->dwRGBBitCount <= 8)
