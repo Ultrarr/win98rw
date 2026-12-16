@@ -53,7 +53,7 @@ virtual disks for write tests.
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
-| G08 | G08a done, G08b next | [Regenerate the pack report](#g08-driver-pack-survey) for BASE and EXTRA with the corrected inventory. |
+| G08 | Done | [Pack report](#g08-driver-pack-survey) regenerated; next are the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps) for sound VxDs. |
 
 ### G08. Driver pack survey
 
@@ -71,14 +71,16 @@ plus VXDLDR service 15 (`SVC_NOTIFY`) and the three file system devices:
 225 VMM services, 524 in all. `make check-survey` covers both
 ([what is read](../DRIVERPACK-SURVEY.md#what-is-read)).
 
-**G08b · Pack report.** Use the full BASE and EXTRA
-trees at the [pinned revisions](../../scripts/driverpack.list). INF files
-alone cannot supply import tables. [Build the modules and export lists](../DRIVERPACK-SURVEY.md#running-it),
-generate Markdown and JSON under `build/` and compare the counts by file
-type with the [published tables](../survey/driverpack-tables.md). Check
-parsing errors before ranking gaps by affected drivers. Record versions
-and a way to test each priority gap. Count missing imports separately
-from failures observed at run time.
+**G08b · Pack report.** Done. The report for BASE `40ba878` and EXTRA
+`71694ea` was regenerated with the corrected inventory
+([tables](../survey/driverpack-tables.md)). VxDs that link: 164 of 300
+(160 before), 16-bit 208 of 233 (201), Win32 434 of 483 (415), kernel
+mode 7 of 123 (5); no folder lost a file. IFSMGR no longer counts as
+missing in 31 files. The [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps)
+rank the rest by blocked folders, with a test for each. The leading
+ones are the sound VxDs' `SHELL_Message`, the DirectSound VxD and the
+boot log services. Missing imports are counted apart from run-time
+failures.
 
 ## Other open issues
 

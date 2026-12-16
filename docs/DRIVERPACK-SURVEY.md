@@ -47,17 +47,18 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 160 |
-| 16-bit `.DRV`/`.DLL` | 233 | 201 |
-| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 415 |
-| Kernel mode `.SYS`/`.MPD` | 123 | 5 |
+| VxD | 300 | 164 |
+| 16-bit `.DRV`/`.DLL` | 233 | 208 |
+| Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 434 |
+| Kernel mode `.SYS`/`.MPD` | 123 | 7 |
 
-Driver folders whose every judged file links: 21 of 161: 18 display
-drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA driver),
-`[GFX]_mediagx`, `[GFX]_powervr_pcx1_pcx2`, 3dfx Voodoo 1, Voodoo 2 and
-Banshee, Intel 740, Rendition Verite 1000, S3 Savage 3D, Savage 4 and
-Savage 2000, `[GFX]_s3_unichrome_k8`, SiS 559x, 6326 and the unified
-3.57 driver, XGI Volari and Volari Reactor), the AHCI driver
+Driver folders whose every judged file links: 25 of the 153 with judged
+files: 22 display drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA
+driver), `[GFX]_mediagx`, `[GFX]_powervr_pcx1_pcx2`, 3dfx Voodoo 1,
+Voodoo 2, Voodoo Rush and Banshee, Intel 740, Rendition Verite 1000, S3
+Savage 3D, Savage 4, Savage 2000 and Trio3D/2X, `[GFX]_s3_unichrome_k8`,
+SiS 559x, 6326 and the unified 3.57 driver, Trident 9320–9753 and
+9385/9382, XGI Volari and Volari Reactor), the AHCI driver
 (`[HDC]_rloew_generic_ahci`) and two WDM sound drivers
 (`[SND]_andrew-hoffman_hdaudio`, `[SND]_via_vinyl_ac97`). Win32 files
 that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
@@ -78,8 +79,9 @@ DirectDraw/Direct3D HAL DLL. GDI32 can already run such a driver through
 W16HOST (`W98RW_DISPLAY`, the Cirrus driver), so this is the closest
 class.
 
-Of the judged display files, 482 of 582 link: 43 of 44 display `.DRV`
-files, 85 of 100 VxDs, 323 of 364 Win32 files. Done for them: the DIBENG
+Of the judged display files, 514 of 582 link: 44 of 44 display `.DRV`
+files, 48 of 51 other 16-bit files, 86 of 100 VxDs, 334 of 364 Win32
+files, 2 of 23 kernel-mode files. Done for them: the DIBENG
 entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
 `DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
 calls, VMM page services and AGP GART (answered as on a machine without
@@ -106,8 +108,7 @@ What still blocks:
 
 1. Video capture (ATI All-in-Wonder, Rage 128): `STREAM.SYS` and
    `DXAPI.SYS` (18 files), left for later.
-2. Single VxDs: `IFSMGR` (S3 Trio3D/2X, 3Dlabs Wildcat, Trident Blade),
-   V86 page hooks and mapping (Trident Blade), the vendors' own devices
+2. Single VxDs: V86 page hooks and mapping (Trident Blade), the vendors' own devices
    (PowerVR Kyro, Trident, Cirrus 546x), `PCI` (0043h, 3dfx Voodoo 3/5),
    `_VWIN32_WaitSingleObject` (GeForce).
 3. Win32: `DCIMAN32.DLL`, SETUPAPI INF functions in setup programs,
@@ -127,8 +128,9 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   provider of the driver key) show in Control Panel, Drivers,
   Properties ([cleanroom/win16-thunks.md](cleanroom/win16-thunks.md),
   section 9).
-- Their VxDs need `SHELL_Message`, boot log services,
-  and the DirectSound VxD (357Eh) for DirectSound hardware buffers.
+- Their VxDs need `SHELL_Message` (34 folders), boot log services (22),
+  `VKD_Local_Disable_Hot_Key` (14), and the DirectSound VxD (357Eh, 32)
+  for DirectSound hardware buffers.
 
 ### Disk controllers (35 folders)
 
@@ -147,20 +149,42 @@ not through WDM.
 ## Most needed, all classes
 
 VxD devices that are not there at all, by number of driver files:
-DirectSound VxD 41, `IFSMGR` 31, DirectDraw VxD 17, `APM` 17, `VMCPD`
-14, `PERF` 14.
+DirectSound VxD 41, `APM` 17, `VMCPD` 14, `PERF` 14. `IFSMGR` (31
+before) and the DirectDraw VxD (17) are built into the kernel.
 
 VMM and device services: `SHELL_Message` 55, boot log
 (`Open/Write/Close_Boot_Log`) 31, `VKD_Local_Disable_Hot_Key` 14.
 
-16-bit: USER `OpenDriver`/`SendDriverMessage`, KERNEL `FindFirstFile`
-and MMSYSTEM wave and mixer functions (3-4 files each). SETUPX's device
-installer (`Di*`), its registry functions (`SUReg*`) and the property
-sheet pages (COMMCTRL 160/161) are there
-([cleanroom/setupx.md](cleanroom/setupx.md), sections 5 and 7).
+16-bit: MMSYSTEM `waveOut*` (3 files each), SETUPX `Ip*` INF line
+functions and `DiOpenDevRegKey` (2). SETUPX's device installer (`Di*`),
+its registry functions (`SUReg*`) and the property sheet pages (COMMCTRL
+160/161) are there ([cleanroom/setupx.md](cleanroom/setupx.md), sections
+5 and 7).
 
-Win32: SETUPAPI device installer functions (7), OLE32
-`CoRegisterMessageFilter`, `CreateILockBytesOnHGlobal` (7).
+## Priority gaps
+
+Report of 16.12.2026: pack BASE `40ba878` + EXTRA `71694ea`, our DLLs
+from the `build-de1189522d` system image (the export tables do not
+change with #456), kernel and W16HOST sources at #457. Gaps are ranked by
+the driver folders they block, outside network (NDIS, NETDI) and
+SCSIPORT miniports, which are out of scope. These are imports that are
+missing; they say nothing about whether a driver that links runs.
+
+| Gap | Folders (files) | Class | How to test |
+|---|---|---|---|
+| `SHELL_Message` (0017h service 4) | 34 (55) | SND | A sound VxD from BASE (ESS, Yamaha) loads on QEMU or 86Box with the native backend; its message box calls are logged |
+| DirectSound VxD (357Eh) | 32 (41) | SND | DSTEST hardware buffers on a VxD sound driver; the driver must load without it first |
+| Boot log (VMM `Open/Write/Close_Boot_Log`) | 23 (31) | SND | The same load; the lines reach the kernel log |
+| `APM` VxD (0026h) | 17 (17) | HDC | Only for SATA/RAID boot controllers; APMTEST covers the BIOS side |
+| `VKD_Local_Disable/Enable_Hot_Key` | 14 (14) | SND | The same load; hot keys of a VM are a no-op without them |
+| `PERF` (0048h), `VMCPD` (0011h) | 9 (14) each | SND | Aureal, Analog Devices, ForteMedia and Creative drivers load; VMCPD answers as on a machine with an FPU |
+| `STREAM.SYS`, `DXAPI.SYS` | 2 (18) and 2 (4) | GFX | ATI Rage and Rage 128 video capture: left for later |
+| `PCI` (0043h) | 2 (2) | GFX | 3dfx Voodoo 3/5 mini-VDD on 86Box |
+
+Failures observed at run time with drivers that link are tracked where
+they were seen, not here: Rage Pro with BASE on the first desktop and
+ATIR3's video memory size ([plan/display.md](plan/display.md)),
+`MSSBLST.VXD` on an SB16 ([plan/vxd.md](plan/vxd.md#other-open-issues)).
 
 ## INF directives
 
@@ -182,7 +206,15 @@ tools/drvsurvey.py PACK --ddk DDK_INC_DIR --names WINE_DLLS_DIR \
     --md docs/survey/driverpack-tables.md [--json OUT]
 ```
 
+Without the toolchain, the DLLs can come from a published system image
+instead of `make`: copy every `.DLL`, `.DRV` and `.EXE` of a `build-<sha>`
+release image (FAT partition at sector 63, e.g. `mcopy -s -i IMG@@32256`)
+into `build/`. Only their export tables are read; the kernel and W16HOST
+are read from the sources. The DDK names come from the `.INC` files of
+github.com/JackTrapper/WindowsInclude, the 16-bit names from the `.spec`
+files under `dlls/` of a Wine tree.
+
 `PACK` is the driver library tree (or `C:\DRIVERS` from
 `scripts/driverpack.sh`). `--ddk` and `--names` only add names to the
-report (DDK `.INC` files, e.g. `ddk/` of github.com/jhrobotics/vmdisp9x;
+report (DDK `.INC` files, e.g. github.com/JackTrapper/WindowsInclude;
 Wine's 16-bit `.spec` files).
