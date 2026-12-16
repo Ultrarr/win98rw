@@ -361,8 +361,13 @@ void vdd_report(void)
     memset(&c, 0, sizeof c);
     u32 fl;
     if (mini_call(MV_GET_TOTAL_VRAM_SIZE, &c, &fl) && (fl & EFL_CF)) {
+        /* ATIR3.VXD answers with ECX = 0 this early; only VFlatD on a
+         * Cirrus chip uses the size (docs/cleanroom/vdd.md) */
         video_bytes = c.ecx;
-        kprintf("vdd: video memory %u KiB\n", c.ecx >> 10);
+        if (c.ecx)
+            kprintf("vdd: video memory %u KiB\n", c.ecx >> 10);
+        else
+            kprintf("vdd: the mini-VDD does not know its video memory yet\n");
     }
 }
 

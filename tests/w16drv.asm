@@ -716,7 +716,8 @@ nonres_end:
 
 ; Call a Win16 import with a 16:16 return address from 32-bit code.
 ; Windows 98 SE applies fixup type 11 as a 16:16 pointer and type 13 as
-; a 16-bit offset, leaving the words after them as they were.
+; a 16-bit offset, leaving the words after them as they were, and
+; leaves a slot of type 9 untouched.
         section use32code start=USE32_AT vstart=0
         bits    32
 version32:
@@ -732,6 +733,8 @@ version32:
         cmp     word [cs:data_ptr + 4], 0C33Ch
         jne     .bad
         cmp     dword [cs:added_off], 10000h + hello
+        jne     .bad
+        cmp     dword [cs:type9_slot], 1234FFFFh
         jne     .bad
         call    word far [cs:version_ptr]
         retfw
@@ -752,9 +755,10 @@ version_ptr dw  0FFFFh, 0FFFFh, 0A55Ah, 0A55Ah
 data_ptr dw     0FFFFh, 0FFFFh, 0C33Ch
 added_off dd    10000h
 last_sel dw     0FFFFh
+type9_slot dw   0FFFFh, 1234h
 use32_end:
         section use32reloc follows=use32code align=1 vstart=0
-        dw      5
+        dw      6
         db      2, 1
         dw      zero_sel, 1, 183        ; KERNEL.__0000H
         db      11, 1
@@ -765,3 +769,5 @@ use32_end:
         dw      added_off, DATA_SEG, hello
         db      2, 0
         dw      last_sel, DATA_SEG, 0
+        db      9, 1
+        dw      type9_slot, 1, 3        ; no defined layout: untouched

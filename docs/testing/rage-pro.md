@@ -201,8 +201,10 @@ ATI2VXAG.VXD gets through the notification on QEMU RV100
 `W98RW_VDD_PNP=ATIR3.VXD` it now makes 16 `INT 2Eh 800000ec
 KeQueryPerformanceCounter` calls, answers PNP_NEW_DEVNODE with CR 0 and
 carry set, and registers 29 of 62 functions (chip ID 64h). Its
-GET_TOTAL_VRAM_SIZE returns carry set, so the kernel reports 0 KiB,
-although the driver writes VideoMemory 800000h to the registry.
+GET_TOTAL_VRAM_SIZE returns carry set (handled) with ECX = 0, so the
+kernel reported 0 KiB, although the driver writes VideoMemory 800000h
+to the registry. The size is not used for ATI chips; see
+[vdd.md](../cleanroom/vdd.md).
 InquireInfo returned 6Eh in AX as before. EnableDevice faulted in
 the driver's code segment at the same place with and without the
 setting on both buses. This run (#444) predates the [NE fixup

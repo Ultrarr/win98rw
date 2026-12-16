@@ -53,11 +53,11 @@ virtual disks for write tests.
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
-| G08 | Done | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps). |
+| G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps). |
 
 ### G08. Driver pack survey
 
-**G08a · Service inventory.** Done. At #449 the numeric-only parser in
+**G08a · Service inventory.** Done (#457). At #449 the numeric-only parser in
 [drvsurvey.py](../../tools/drvsurvey.py) counted 212 VMM services instead
 of 225 because [config.c](../../kernel/config.c) now registers the 13
 registry calls (`0x148`–`0x152`, `0x155` and `0x15E`) by
@@ -71,15 +71,12 @@ plus VXDLDR service 15 (`SVC_NOTIFY`) and the three file system devices:
 225 VMM services, 524 in all. `make check-survey` covers both
 ([what is read](../DRIVERPACK-SURVEY.md#what-is-read)).
 
-**G08b · Pack report.** Done. The report for BASE `40ba878` and EXTRA
-`71694ea` was regenerated with the corrected inventory
-([tables](../survey/driverpack-tables.md)). VxDs that link: 164 of 300
-(160 before), 16-bit 208 of 233 (201), Win32 434 of 483 (415), kernel
-mode 7 of 123 (5); no folder lost a file. IFSMGR no longer counts as
-missing in 31 files. The [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps)
-rank the rest by blocked folders, with a test for each. `SHELL_Message`,
-the boot log and the VKD's local hot keys followed (VxDs that link: 177
-of 300); the DirectSound VxD (357Eh) leads now. Missing imports are counted apart from run-time
+**G08b · Pack report.** Done (#457, #458). [Tables](../survey/driverpack-tables.md)
+for BASE `40ba878` and EXTRA `71694ea` with our DLLs of `build-de1189522d`
+and the kernel at #458: VxDs that link 177 of 300, 16-bit 208 of 233,
+Win32 434 of 483, kernel mode 7 of 123. The [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps)
+rank the rest by blocked folders, with a test for each; the DirectSound
+VxD (357Eh) leads. Missing imports are counted apart from run-time
 failures.
 
 ## Other open issues
