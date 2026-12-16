@@ -488,7 +488,12 @@ DXTEST runs on the reference image as well (it writes `DXTEST.LOG` there;
 on Windows it logs every difference and goes on). Observed there and
 followed here: `SetCooperativeLevel` accepts `DDSCL_NORMAL` together with
 `DDSCL_FULLSCREEN` (taken as normal) or with `DDSCL_EXCLUSIVE` (taken as
-exclusive); a second primary surface on the same object is
+exclusive); an object that is exclusive keeps its window, so
+`DDSCL_EXCLUSIVE` with another window is `DDERR_HWNDALREADYSET` whether or
+not it has surfaces, palettes or clippers and even when the first window
+is gone, while `DDSCL_NORMAL` with any window is taken and frees the
+object for a new exclusive window (the refused call leaves the mode and
+the window as they were); a second primary surface on the same object is
 `DDERR_PRIMARYSURFACEALREADYEXISTS`. Windows 98's own Cirrus Logic driver
 has 5-5-5 at 640x480x16, ours 5-6-5.
 

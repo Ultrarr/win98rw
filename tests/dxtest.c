@@ -480,6 +480,7 @@ void __stdcall start(void)
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL | DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);   /* exclusive */
     HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DDERR_INVALIDPARAMS);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    t_coop_window();
     t_hel_palettes(dd);
     d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
     d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX;

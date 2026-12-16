@@ -66,6 +66,46 @@ static void t_objects(void)
     IDirectDraw7_Release((IDirectDraw7 *)x);
 }
 
+/* An exclusive object stays on its window: Windows 98 SE refuses
+ * EXCLUSIVE with another window (DDERR_HWNDALREADYSET) whether or not
+ * surfaces, palettes or clippers exist and even after the first window
+ * is destroyed; NORMAL with any window is taken and frees the object
+ * for a new exclusive window (Worms starts a match this way). */
+static void t_coop_window(void)
+{
+    const DWORD ex = DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN;
+    HWND w2 = CreateWindowExA(0, "dxtest", "DXTEST 2", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64, NULL, NULL,
+                              GetModuleHandleA(NULL), NULL);
+    HWND w3 = CreateWindowExA(0, "dxtest", "DXTEST 3", WS_POPUP | WS_VISIBLE, 0, 0, 64, 64, NULL, NULL,
+                              GetModuleHandleA(NULL), NULL);
+    IDirectDraw *dd = NULL;
+    PALETTEENTRY pe[256];
+    memset(pe, 0, sizeof pe);
+    HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, ex), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w2, ex), DDERR_HWNDALREADYSET);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w2, ex | DDSCL_NOWINDOWCHANGES), DDERR_HWNDALREADYSET);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, ex), DD_OK);            /* still on the first window */
+    IDirectDrawPalette *pal = NULL;
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, pe, &pal, NULL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w2, ex), DDERR_HWNDALREADYSET);
+    if (pal)
+        IDirectDrawPalette_Release(pal);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w2, ex), DDERR_HWNDALREADYSET);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w2, DDSCL_NORMAL), DD_OK);   /* leaves exclusive mode */
+    HR(IDirectDraw_SetCooperativeLevel(dd, w3, ex), DD_OK);
+    if (w3)
+        DestroyWindow(w3);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w2, ex), DDERR_HWNDALREADYSET);
+    HR(IDirectDraw_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, w2, ex), DD_OK);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object of the window checks still referenced");
+    if (w2)
+        DestroyWindow(w2);
+    pump();
+}
+
 static void check_hel_stretch(const DDCAPS *sw)
 {
     DWORD integer = DDFXCAPS_BLTSTRETCHXN | DDFXCAPS_BLTSTRETCHYN |

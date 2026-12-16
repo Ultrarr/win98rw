@@ -531,6 +531,13 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
             return DDERR_INVALIDPARAMS;
         if (excl_owner && excl_owner != dd)
             return DDERR_EXCLUSIVEMODEALREADYSET;
+        /* Windows 98 keeps an exclusive object on its window: another
+         * window is refused, with or without surfaces, palettes or
+         * clippers and even when the first window is gone, until the
+         * object goes back to NORMAL. The mode and window stay as they
+         * were (Worms starts a match this way and goes on). */
+        if (excl_owner == dd && dd->hwnd != hwnd)
+            return DDERR_HWNDALREADYSET;
         if (excl_owner != dd)
             surf_lose_primary(dd);
         excl_owner = dd;
