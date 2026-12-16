@@ -12,14 +12,14 @@ also differ in board, CPU and video memory.
 
 | ID | State | Next result or control |
 |---|---|---|
-| C01 | First | Repeat [full BASE and ATIR3](#c01-rage-pro) on Rage Pro PCI and AGP. Keep the `eBMMode=00` control separate. |
+| C01 | Done (#446, #456, #459, #462, #464) | [ATIR3 and full BASE](#c01-rage-pro) pass on Rage Pro PCI and AGP with the default start. Keep the `eBMMode=00` control separate. |
 | C02 | Partial | LT Pro AGP `1002:4C42` is the closest M1 stand-in. BASE passed `/D` from 8 bpp and `/T` at 16 bpp. Check both depth transitions, `/V`, `/M`, restore and a game against C01. |
 | C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
-| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) needs the C01a desktop. C06c covers blit flags and automatic placement. |
-| C07 | Partial | For each package compare normal startup with explicit `W98RW_VDD_PNP`. Record event order, replies and display readiness before considering a default change. |
-| C08 | Partial (#446) | `W98RW_W16PTR` was removed. Test the need for display PnP and `W98RW_DDRAW_WC=0` one at a time. Retire an override only after the normal path passes on the affected profiles. |
+| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured: the GART works, but BASE lists no nonlocal heap on win98rw (C06d). C06c covers blit flags and automatic placement. |
+| C07 | Partial (#464) | The kernel now offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro pass with it. Repeat on LT Pro AGP, XL PCI and Radeon (QEMU RV100). |
+| C08 | Partial (#446, #464) | `W98RW_W16PTR` was removed and display PnP is the default. Full BASE on Rage Pro AGP passed `DISPCHK /D` without `W98RW_DDRAW_WC=0`; test that on PCI, with ATIR3 and on Pentium II before retiring the override. |
 
 ### C01. Rage Pro
 
@@ -33,13 +33,39 @@ active GDI screen.
    as a control. On 16 December 2026, with GART both on and off,
    loading selector `0016h` after VDD 83h (`ECX=475C0001h`) caused a
    general protection fault. Compare the mini-VDD reply and selector
-   at the first divergence. Keep [A06](games.md#a-directdraw-and-gdi)
+   at the first divergence. With explicit display PnP the stop at
+   `DF:2380` after VDD 87h was the null-pointer page closed to the
+   driver's USE32 segment: fixed in #462, W16TEST 114. With explicit
+   PnP and `W98RW_DDRAW_WC=0` the first desktop, `DISPCHK /D` and
+   HALTEST `/V` and `/T` now pass on AGP and PCI. Keep [A06](games.md#a-directdraw-and-gdi)
    separate. If the desktop opens, take the C06b measurements.
+
+   **Done (#462, #464).** The selector `0016h` came from the mini-VDD
+   never getting the display node: Windows 98 SE offers it at every
+   boot, win98rw did so only with `W98RW_VDD_PNP`. With the node as the
+   default (build 310914d, 86Box 11669, no override of display PnP),
+   `DISPCHK /D` from 8 bpp passed on AGP and PCI with
+   `W98RW_DDRAW_WC=0` and on AGP with no settings at all; HALTEST `/V`
+   and `/T` at 16 bpp passed on AGP (7,749,632 bytes, 94,800 copies/s).
 2. **C01b · Stock ATIR3.** The `EnableDevice` stop in #444 predates the
    [NE type 11/13 correction](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
    in #446. W16TEST 72 covers the fixups. Repeat the [driver test](../testing/rage-pro.md)
    on PCI and AGP, initially without `W98RW_VDD_PNP` and with `W98RW_DDRAW_WC=0`.
    Run the explicit PnP control separately. This can proceed if C01a stops.
+
+   **Done (#446, #456, #459).** On 86Box 11669 with CI builds e7dadd9 and
+   #456, without `W98RW_W16PTR`, with `W98RW_DDRAW_WC=0`, AGP and PCI:
+   `EnableDevice` AX = 1 at 8 bpp (pitch 280h) and 16 bpp (pitch 500h),
+   PDEVICE type 5250h; PATCOPY/SRCCOPY readback passes at 16 bpp;
+   DISPCHK passes 8 → 16 → 8; active `W16TEST /D`, HALTEST `/V` and `/T`
+   pass (HAL, primary F0000000h, pitch 1280); `/M` passes from 8 and
+   16 bpp with the driver and its HAL kept at the other depth (#456).
+   The explicit PnP control gives the same results. NE fixup type 9
+   and the mini-VDD's zero VRAM size are explained in #459. Open: the
+   direct `/L` probe [faults](../cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
+   (no Windows counterpart). `DriverInit` returns zero on the active
+   screen on SE as well ([DIPROBE](../cleanroom/win16-display.md#driverinit-on-the-active-screen));
+   only the DDVERSIONINFO escape result differs (−1 on SE, 0 here).
 
 For each bus and package record both depths, `EnableDevice`, PDEVICE type
 and pitch, pixel readback after PATCOPY and SRCCOPY, active `W16TEST /D`,
@@ -64,6 +90,25 @@ copies in both directions, memory return and mode changes separately.
 on this profile. Derive the size and address from the reservation.
 Use PCI and `W98RW_GART=OFF` as controls. Without a reservation the
 runtime must leave the nonlocal heap flags clear.
+
+Measured (#465, 86Box 11669, build dc1f6e1, 640×480×8, no display
+overrides but `W98RW_DDRAW_WC=0`). The kernel loads `PCIMP.PCI` (it
+needs `PCI.DLL` in SYSTEM), the driver reserves 1,024 GART pages
+through VDD 83h `ECX=1Eh` (linear E0008000h, aperture E6000000h) and
+`GARTTEST /A` passes. DirectDraw still has 8,056,832 local bytes and no
+nonlocal heap: caps2 48B87Dh, nonlocal requests fail with
+`DDERR_NONONLOCALVIDMEM`, `GARTAddress` E0008000h, `GARTPhysAddress` 0.
+SE on the same profile: caps2 48BE7Ch, 29,360,128 nonlocal bytes,
+C89EA000h and E6000000h, and an untyped texture goes to nonlocal
+memory. PCI and `W98RW_GART=OFF` leave the flags clear on win98rw, as
+required. `W16TEST /D` shows why: on AGP and PCI the 16-bit DDHALINFO
+lists one heap, the local one (`F084F800h`–`F0FFE7FFh` on AGP), with
+caps2 40B87Ch, so the runtime has no nonlocal template. 32 MiB of
+aperture less the driver's 4 MiB is SE's 28 MiB.
+
+**C06d.** Find which answer makes BASE list a nonlocal heap on SE:
+the VDD 83h `1Eh`/`1Fh` replies, the DDRAW VxD, the registry or a later
+`DDHAL_SetInfo`. Copies, memory return and mode changes wait for it.
 
 **C06c.** Compare direction-specific nonlocal blit caps and automatic
 placement against the operations the installed driver actually accepts.

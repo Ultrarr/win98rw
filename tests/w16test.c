@@ -921,6 +921,9 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(m, (const char *)13), 0, 0, 0);
     if ((r & 0xFFFF) != 0x5F03)
         fail(72, "Win16 import and internal pointer in USE32 code", r);
+    r = W16_CallProc(W16_GetProcAddress(m, (const char *)17), 0, 0, 0);
+    if ((r & 0xFFFF) < 0x200 || (r & 0xFFFF) > 0x280)
+        fail(114, "BIOS data at 0:413h from USE32 code of a 16-bit module", r);
     r = W16_CallProc(W16_GetProcAddress(m, (const char *)4), 0, 0, 0);
     if (r != 0xA0000)
         fail(9, "__A000H", r);

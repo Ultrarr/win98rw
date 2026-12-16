@@ -912,6 +912,14 @@ checks a USE32 segment with a Win16 GetVersion import through a far
 call, an internal pointer, an additive 32-bit offset and a selector,
 including the words after each slot. It requires no ATI files.
 
+Source type 9 has no defined layout. ATIR3.DRV has one such fixup,
+an import of DIBENG.8 by ordinal in segment 13. A second probe DLL
+with type 9 slots (import by ordinal and by name, internal, additive,
+in a USE32 and a 16-bit segment) loaded on Windows 98 SE, and every
+type 9 slot kept its initial bytes while the type 3 and type 5
+controls in the same table were applied. The loader skips type 9 the
+same way. Check 72 includes a type 9 slot that must stay unchanged.
+
 In a separate [GDI test](../testing/rage-pro.md) on both
 buses, DISPCHK observed W98RW_DISP_DRIVER before, during and after a
 same-depth request. The primary stayed at F0000000h, pitch 1280, red
@@ -1129,10 +1137,54 @@ DriverInit returned zero and DDCREATEDRIVEROBJECT succeeded with
 a fresh SetInfo. These tests do not isolate a single missing call
 in the direct probe.
 
+After the [type 11 fix](#ne-fixups-of-types-11-and-13) (86Box build
+11669, PCI, 16.12) the direct probe `W16TEST /L ATIR3.DRV /E /D` was
+traced again with W98RW_W16TRACE=1. With the VBE desktop at 8 bpp,
+ATIR3D16.DLL loaded (segment 1 at 0397h, data at 03AFh), its LibMain
+called LockSegment, GetVersion, INT 21h AX=305Fh, GetDOSEnvironment,
+GlobalAlloc, GlobalLock and GlobalSize and returned 1, ThunkConnect16
+ran and DllEntryPoint returned 1. DriverInit returned 1 and the client
+faulted at 0397:0133h during DDCREATEDRIVEROBJECT with ES = 0. No
+import was missing or unimplemented. With ATIR3 as the desktop at
+16 bpp (W98RW_DISPLAY), the same direct probe enables a second copy
+of the active driver and hangs after DriverInit returned 0, while the
+driver reads the Config Manager enumeration.
+
+The direct probe enables the display driver while another driver owns
+the screen, which Windows 98 never does, and it has no Windows 98 SE
+counterpart to compare with. DirectDraw through the active screen
+(W16TEST /D without /L, HALTEST /V, /T and /M) passes on both buses,
+so the direct probe is kept as a diagnostic only. DriverInit returns
+zero on the active screen on Windows 98 SE as well; see
+[DriverInit on the active screen](#driverinit-on-the-active-screen).
+
 Both PCI and AGP returned primary F0000000h, pitch 1280, DD callback
 flags B2h and surface callback flags F3Bh through the active screen.
 PCI reported 42 modes and one heap. AGP reported 46 modes and two
 heaps. The first heap started at F0098300h on both.
+
+### DriverInit on the active screen
+
+`DIPROBE.EXE` (`tools/diprobe`) repeats the start of the HAL from Win32
+on a DISPLAY DC, as DDRAW.DLL does: ExtEscape QUERYESCSUPPORT(DCICOMMAND),
+DCICOMMAND DDVERSIONINFO and DDGET32BITDRIVERNAME, LoadLibrary of the
+named DLL and a call of its entry with the returned context, twice.
+On 86Box build 11669 with stock ATIR3 at 640×480×16 (16.12):
+
+| Result | Windows 98 SE, AGP and PCI | win98rw, AGP and PCI |
+|---|---|---|
+| QUERYESCSUPPORT(DCICOMMAND) | 255 | 255 |
+| DDVERSIONINFO | −1, HAL version 0 | 0, HAL version 0 |
+| DDGET32BITDRIVERNAME | 1, ATIR3D32.DLL, DriverInit | the same |
+| DriverInit | 0 | 0 |
+
+Both passes gave the same results. So ATIR3's DriverInit returns zero
+on Windows 98 SE too, and DirectDraw continues with DDNEWCALLBACKFNS
+and DDCREATEDRIVEROBJECT. During DriverInit on win98rw, ATIR3D16.DLL
+loads, connects its thunk, creates a DC and makes six GDI.38 Escape
+calls; no import is missing. The DDVERSIONINFO result differs: −1 on
+SE and 0 on win98rw, with no output on either. DDRAW.DLL does not use
+this result, so the difference is recorded but not changed.
 
 ### Win16 Escape during DriverInit
 

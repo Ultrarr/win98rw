@@ -497,7 +497,10 @@ static u32 GetObject16(struct w16frame *f)
  * supply two far pointers and a zero count. Control has no lengths. */
 static u32 Escape16(struct w16frame *f)
 {
-    return (u16)G(int, W98RW_GdiEscape16, (int, u32, u32), A(f, 10), D(f, 4), D(f, 0));
+    int r = G(int, W98RW_GdiEscape16, (int, u32, u32), A(f, 10), D(f, 4), D(f, 0));
+    if (w16_trace)                  /* the code and result, for driver traces */
+        w16_log("Escape(%x, count %x, %x, %x) -> %x", A(f, 10), A(f, 8), D(f, 4), D(f, 0), r & 0xFFFF);
+    return (u16)r;
 }
 
 

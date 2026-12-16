@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   actions: write   # the toolchain layer cache; starting full.yml
+  packages: read   # BuildKit and base image copies on ghcr.io
 
 concurrency:
   group: ci-${{ github.head_ref || github.ref_name }}

@@ -42,7 +42,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # BuildKit and the Ubuntu base come from our ghcr.io copies
+      # (mirror-images.yml): anonymous Docker Hub pulls hit its rate limit.
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
       - uses: docker/setup-buildx-action@v3
+        with:
+          driver-opts: image=ghcr.io/ultrarr/buildkit:buildx-stable-1
 
       # The compiler stage (GCC, binutils, mingw-w64, NASM from source) takes
       # about half an hour, the QEMU stage a few minutes; their layers are
@@ -53,6 +63,7 @@ jobs:
           context: .
           load: true
           tags: win98rw-tools
+          build-args: BASE=ghcr.io/ultrarr/ubuntu:24.04
           cache-from: type=gha,scope=tools
           cache-to: type=gha,scope=tools,mode=max
 

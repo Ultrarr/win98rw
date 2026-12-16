@@ -153,7 +153,13 @@ I/O handlers for its ports.
   200 ports of its chip, many above 400h) and Disable_Global_Trapping.
   It runs INT 10h AX=A012h and AX=A006h through Exec_VxD_Int, fills 29
   of 62 dispatch entries, answers GET_CHIP_ID with 64h and
-  GET_TOTAL_VRAM_SIZE with ECX = 0, CF set.
+  GET_TOTAL_VRAM_SIZE with ECX = 0, CF set. That is a handled call
+  with no size yet at the end of Device_Init, when the kernel asks.
+  The kernel uses the size only for VFlatD on a Cirrus chip (chip ID
+  40h), so it logs that the size is not known and nothing else
+  changes. The display driver itself writes VideoMemory 800000h and
+  DirectDraw gets its heaps from the driver (HALTEST /V: 3,556,608
+  bytes free on PCI, 7,750,912 on AGP).
 - `ATIR3.DRV` calls API 83h with ECX = 5, EDX = 570000h (its code
   selector and an offset). The mini-VDD answers through the client
   registers: Client_EDX = 1FFFh and Client_EDI = the linear address of
@@ -255,8 +261,8 @@ driver using the [PnP driver convention](vxd-services.md#112-notes-for-our-kerne
 EBX is the same devnode as in DISPLAYINFO, EDX is DLVXD_LOAD_DRIVER.
 Only deliver CONFIG_START on success with a registered handler. Report
 the dispatch table after the notification even when the driver declines
-the node. Until the failures below are resolved, require the user to
-select the installed file explicitly at boot.
+the node. The kernel does this at every boot, as Windows 98 SE does;
+`W98RW_VDD_PNP=0` turns it off.
 
 On 86Box build 11669, ATI2VXAE.VXD returned EAX = 0 with carry set
 and left additional dispatch entries in place. Its API 83h answers
@@ -293,7 +299,9 @@ ATI2VXAG's control procedure showed this order of messages:
    (1Dh–21h).
 
 So the mini-VDD declines the node on Windows 98 SE as well and never
-receives CONFIG_START itself. win98rw sends PNP_NEW_DEVNODE after the
+receives CONFIG_START itself. The notification still matters: without
+it ATI2VXAE.VXD answered the BASE registration queries with raw values
+and ATI2DRAE.DRV stopped with #GP on selector 0016h. win98rw sends PNP_NEW_DEVNODE after the
 init messages and gives a dynamic VxD loaded at boot no Init_Complete.
 A test build that sent both in Windows 98 SE's order changed nothing
 in InquireInfo or EnableDevice on RV100, so the kernel keeps its
