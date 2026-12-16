@@ -770,6 +770,28 @@ static void test_edit_codes(HWND parent, HINSTANCE inst)
     }
 }
 
+static HWND test_edit(HWND w, HINSTANCE inst)
+{
+    test_edit_codes(w, inst);
+    HWND ed = CreateWindowExA(WS_EX_CLIENTEDGE, "Edit", "hello", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 60, 120, 24, w, (HMENU)10, inst, NULL);
+    char tx[32];
+    if (!ed || GetWindowTextA(ed, tx, sizeof tx) != 5 || !same(tx, "hello"))
+        fail(32, "EDIT text");
+    SetFocus(ed);
+    SendMessageA(ed, EM_SETSEL, 0, -1);
+    SendMessageA(ed, WM_CHAR, 'X', 0);
+    SendMessageA(ed, WM_CHAR, 'y', 0);
+    GetWindowTextA(ed, tx, sizeof tx);
+    if (!same(tx, "Xy") || got_command != 10 || cmd_code != EN_CHANGE)
+        fail(33, "EDIT typing");
+    SendMessageA(ed, WM_KEYDOWN, VK_HOME, 0);
+    SendMessageA(ed, WM_CHAR, '[', 0);
+    GetWindowTextA(ed, tx, sizeof tx);
+    if (!same(tx, "[Xy"))
+        fail(34, "EDIT caret");
+    return ed;
+}
+
 /* the three COMBOBOX styles, with the keyboard and a mouse on the list */
 static void test_combo(HWND w, HINSTANCE inst)
 {
@@ -910,10 +932,12 @@ void __stdcall start(void)
             *(volatile int *)0xB0000010 = 1;     /* no handler: the failure box */
     note("Win32 GUI program running");
     HINSTANCE inst = GetModuleHandleA(NULL);
-    int testmode = 0;
+    int testmode = 0, edit_only = 0;
     for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 't')
             testmode = 1;
+        else if (c[0] == '/' && !lstrcmpiA(c, "/C:edit"))
+            edit_only = 1;
 
     /* the screen */
     HDC sdc = GetDC(NULL);
@@ -927,7 +951,7 @@ void __stdcall start(void)
     }
     if (sw < 320 || sh < 200 || bpp != 8)
         fail(2, "GetDeviceCaps");
-    if (testmode) {
+    if (testmode && !edit_only) {
         test_pixel_colours(sdc);
         test_rounded_shapes(sdc);
         test_stretch16(sdc);
@@ -944,7 +968,8 @@ void __stdcall start(void)
         fail(3, "GetSystemMetrics");
     ReleaseDC(NULL, sdc);
 
-    test_splash(inst);
+    if (!edit_only)
+        test_splash(inst);
 
     /* a class and a window */
     WNDCLASSA wc = { CS_HREDRAW | CS_VREDRAW, main_proc, 0, 0, inst, NULL, LoadCursorA(NULL, (LPCSTR)IDC_ARROW),
@@ -955,6 +980,11 @@ void __stdcall start(void)
     HWND w = CreateWindowExA(0, "GuiTest", "GUI test", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 10, 10, ww, wh, NULL, NULL, inst, NULL);
     if (!w)
         fail(5, "CreateWindowExA");
+    if (edit_only) {
+        test_edit(w, inst);
+        DestroyWindow(w);
+        finish("GUITEST: EDIT: PASS\r\n", 0);
+    }
     if (got_create != 1 || !got_size)
         fail(6, "WM_CREATE/WM_SIZE");
     RECT cr;
@@ -1074,23 +1104,8 @@ void __stdcall start(void)
     DestroyWindow(sw2);
 
     /* controls */
-    test_edit_codes(w, inst);
-    HWND ed = CreateWindowExA(WS_EX_CLIENTEDGE, "Edit", "hello", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 60, 120, 24, w, (HMENU)10, inst, NULL);
+    HWND ed = test_edit(w, inst);
     char tx[32];
-    if (!ed || GetWindowTextA(ed, tx, sizeof tx) != 5 || !same(tx, "hello"))
-        fail(32, "EDIT text");
-    SetFocus(ed);
-    SendMessageA(ed, EM_SETSEL, 0, -1);
-    SendMessageA(ed, WM_CHAR, 'X', 0);
-    SendMessageA(ed, WM_CHAR, 'y', 0);
-    GetWindowTextA(ed, tx, sizeof tx);
-    if (!same(tx, "Xy") || got_command != 10 || cmd_code != EN_CHANGE)
-        fail(33, "EDIT typing");
-    SendMessageA(ed, WM_KEYDOWN, VK_HOME, 0);
-    SendMessageA(ed, WM_CHAR, '[', 0);
-    GetWindowTextA(ed, tx, sizeof tx);
-    if (!same(tx, "[Xy"))
-        fail(34, "EDIT caret");
     HWND cb = CreateWindowExA(0, "Button", "check", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX, 10, 90, 100, 20, w, (HMENU)11, inst, NULL);
     SendMessageA(cb, BM_CLICK, 0, 0);
     if (SendMessageA(cb, BM_GETCHECK, 0, 0) != BST_CHECKED || got_command != 11 || cmd_code != BN_CLICKED)

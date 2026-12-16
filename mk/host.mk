@@ -1,0 +1,85 @@
+HOSTCC ?= gcc
+HOSTSAN ?= -fsanitize=address,undefined
+HOSTCFLAGS := -O1 -g -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
+$(B)/host/drvinst: $(DRVSRC) $(DRVHDR)
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(DRVSRC)
+
+$(B)/host/cfgtest: tests/host/cfgtest.c tools/control/settings.c tools/control/settings.h tools/control/cplres.h $(filter-out tools/drvinst/main.c,$(DRVSRC)) $(DRVHDR)
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter-out tools/drvinst/main.c,$(filter %.c,$^))
+
+# mkreg: Windows 98 registry files from .REG text (the test images' SYSTEM.DAT)
+$(B)/host/mkreg: tools/mkreg/mkreg.c common/reg.c common/creg.c common/reg.h common/creg.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -o $@ $(filter %.c,$^)
+
+$(B)/host/cregtest: tests/host/cregtest.c common/reg.c common/creg.c common/reg.h common/creg.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
+
+$(B)/host/vflattest: tests/host/vflattest.c kernel/vflat.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
+
+$(B)/host/banktest: tests/host/banktest.c w32/gdi32/bank.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
+
+$(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h common/isasound.c common/isasound.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
+
+$(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
+
+$(B)/SYSTEM.DAT: tests/registry/base.reg $(B)/host/mkreg
+	$(B)/host/mkreg -s $@ -u $(B)/USER.DAT $<
+
+# the DirectSound mixer's integer and MMX kernels against the plain mixer
+$(B)/host/mixtest: tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c w32/dsound/mixk.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
+
+# the chip files no emulator in CI has, against models of their blitters
+$(B)/host/chiptest: tests/host/chiptest.c tests/host/chip/gdi.h w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c w32/gdi32/radeon.c w32/gdi32/cirrus.c
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -include tests/host/chip/gdi.h -o $@ tests/host/chiptest.c w32/gdi32/mach64.c w32/gdi32/ct.c w32/gdi32/neomagic.c w32/gdi32/radeon.c w32/gdi32/cirrus.c
+
+# MPGFILE's MPEG-1 decoders against FFmpeg's decoding of the test files
+$(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c w32/mpgfile/demux.c w32/mpgfile/mpg.h tests/host/mpghost.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST $(HOSTSAN) -o $@ $(filter %.c,$^)
+
+HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-ci
+.PHONY: $(HOST_CHECKS)
+hosttest: $(HOST_CHECKS)
+
+check-kernel: $(B)/host/vflattest $(B)/host/settingtest
+	$(B)/host/vflattest
+	$(B)/host/settingtest
+
+check-gdi32: $(B)/host/banktest $(B)/host/chiptest
+	$(B)/host/banktest
+	$(B)/host/chiptest
+
+check-drivers: $(B)/host/cfgtest $(B)/TESTVXD.VXD $(B)/host/drvinst
+	$(B)/host/cfgtest $(B)/host/scratch tests/drivers/TESTDRV.INF $(B)/TESTVXD.VXD
+	bash tests/drivers/packtest.sh $(B)/host/drvinst $(B)/host/packtest
+	bash tests/drivers/rttest.sh $(B)/host/drvinst $(B)/host/rttest
+
+check-registry: $(B)/host/cregtest
+	$<
+
+check-sound: $(B)/host/mixtest
+	$<
+
+check-input: $(B)/host/joytest
+	$<
+
+check-mpeg: $(B)/host/mpgtest
+	$< tests/video
+
+check-ci:
+	python3 -m unittest discover -s tests/host -p 'test_ci_summary.py'

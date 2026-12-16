@@ -1,0 +1,45 @@
+name: Focused
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Guest suite to build and boot
+        type: choice
+        required: true
+        options:
+          - kernel
+          - dpmi
+          - kernel32
+          - gdi32
+          - user32
+          - user32-edit
+          - ddraw
+          - ddraw-hal
+          - d3d
+          - w16
+          - sound
+          - sound-native
+          - sound-ac97
+          - registry
+          - shell
+          - serial
+      cpu:
+        description: CPU build
+        type: choice
+        required: true
+        options: ['486', pmmx, p2]
+
+permissions:
+  contents: read
+  actions: write
+
+jobs:
+  focused:
+    name: ${{ inputs.suite }} (${{ inputs.cpu }})
+    uses: ./.github/workflows/build-test.yml
+    with:
+      cpu: ${{ inputs.cpu }}
+      dir: ${{ inputs.cpu == '486' && 'build' || format('build/{0}', inputs.cpu) }}
+      suite: ${{ inputs.suite }}
+      suffix: -${{ inputs.suite }}-${{ inputs.cpu }}

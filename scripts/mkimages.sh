@@ -8,7 +8,7 @@
 # configuration. A new test goes into the test set (and, if it needs a
 # folder of its own, into a folder of it) and into the AUTOEXEC.BAT of the
 # disk whose run starts it; scripts/test-qemu.sh looks for its PASS line.
-# With --test NAME, build just the temporary disk for scripts/test-module.sh.
+# With --test NAME FILE..., stage only the files from scripts/modules.mk.
 #
 #   build/test.img        AUTOEXEC runs W98RW /T and all the tests with /T
 #                         (scripts/test-qemu.sh "main": QEMU with a Sound
@@ -77,14 +77,56 @@ mkdir -p "$set"
 main_boot=('@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' 'SET W98RW_IDEDMA=ON' 'SET W98RW_UMB=D000-E6FF' 'W98RW /T TESTVXD.VXD')
 install_drivers=('W32RUN DRVINST /T /Q TESTDRV.INF ROOT\W98RW0001' 'W32RUN DRVINST /T /Q /F /A C:\PACK')
 fdconfig=$'FILES=40\r\nLASTDRIVE=Z'
-if [[ ${1:-} == --test && ( $2 == kernel || $2 == dpmi ) ]]; then
-    cp "$b/W98RW.COM" "$b/W98RW.SYS" "$b/TESTVXD.VXD" "$b/DONE.COM" "$set/"
-    if [[ $2 == dpmi ]]; then
-        cp "$b/DPMITEST.COM" "$set/"
-    else
-        cp "$b/V86TEST.COM" "$b/XMSTEST.COM" "$b/EMSTEST.COM" "$b/PICTEST.COM" "$set/"
+
+sound_boot=('@ECHO OFF' 'SET W98RW_PCSPKTAP=9000' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' \
+    'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE')
+native_boot=('@ECHO OFF' 'W98RW /T' 'SET W98RW_SOUND=native' 'SET W98RW_DRV16=W16SND.DRV' \
+    'SET W98RW_DRV16MORE=W16MID.DRV' 'W32RUN SNDTEST /T' \
+    'W32RUN DSTEST /T' 'DONE')
+serial_boot=('@ECHO OFF' 'W98RW /T' 'W32RUN SERTEST /T' 'W32RUN W98AGENT /T' 'SERDOS /T' 'W32RUN SERTEST /T /G' 'DONE')
+
+stage_pack() {
+    # C:\PACK: the driver pack test (docs/DRIVERPACK.md): INFs for QEMU's i440FX
+    # host bridge and PIIX3 and a file compressed as COMPRESS.EXE does; DRVINST
+    # /F makes the index on the machine and installs the best drivers
+    for d in EXACT CLASS OLD NEW; do
+        mkdir -p "$set/PACK/$d"
+        cp "$root/tests/drivers/pack/$d/"*.INF "$set/PACK/$d/"
+    done
+    mkdir -p "$set/PACK/NEW/DISK1/FILES"
+    python3 "$root/scripts/mkszdd.py" "$root/tests/drivers/pack/PACKTEST.TXT" "$set/PACK/NEW/DISK1/FILES/PACKTEST.TX_"
+}
+
+stage_windows() {
+    # The Windows directory's configuration, made the way a user makes it:
+    # DRVINST installs TESTDRV.INF (TESTVXD.VXD as the driver of the Sound
+    # Blaster node) into SYSTEM.INI and the base registry (SYSTEM.DAT and
+    # USER.DAT from tests/registry/base.reg), DIRECTX.INF the DirectX
+    # version and COM classes, SHDOCVW.INF the WebBrowser control,
+    # SHELL32.INF the shell link class and
+    # SETTINGS.INF a win98rw setting the kernel must find (docs/SETTINGS.md).
+    win="$tmp/win"; src="$tmp/src"
+    mkdir -p "$win" "$src"
+    cp "$root/tests/drivers/TESTDRV.INF" "$b/TESTVXD.VXD" "$src/"
+    printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
+    cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
+    "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
+    "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
+    "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
+    "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shell32/SHELL32.INF"
+    "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/tests/registry/SETTINGS.INF"
+    cp -r "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" "$win/SYSTEM" "$win/INF" "$set/"
+}
+
+if [[ ${1:-} == --test ]]; then
+    suite=${2:?missing test name}
+    shift 2
+    if (( ! $# )); then
+        # Direct invocations use the same prerequisites as make test-NAME.
+        make -C "$root" B="$b" CPU="$build_cpu" "test-$suite"
+        exit 0
     fi
-    source "$root/scripts/test-module.sh" "$2"
+    source "$root/scripts/test-module.sh" "$suite" "$@"
     exit 0
 fi
 
@@ -113,12 +155,10 @@ cp "${set_files[@]/#/$b/}" "$root/apps/fm/FM.INI" "$root/tests/drivers/TESTDRV.I
 printf 'win98rw hard disk test\r\n' > "$set/HDTEST.TXT"     # HDTEST reads it
 
 # Folders of their own, where a test needs one:
-if [[ ${1:-} != --test ]]; then
-    # C:\TT: TrueType (TTTEST adds the fonts next to it and removes them again)
-    mkdir -p "$set/TT"
-    cp "$b/TTTEST.EXE" "$b/W98TTF.DLL" "$b/ttf/LSANS.TTF" "$b/ttf/LSANSB.TTF" "$b/ttf/LSANSI.TTF" \
-        "$b/ttf/LSANSBI.TTF" "$b/ttf/LSERIF.TTF" "$b/ttf/LMONO.TTF" "$set/TT/"
-fi
+# C:\TT: TrueType (TTTEST adds the fonts next to it and removes them again)
+mkdir -p "$set/TT"
+cp "$b/TTTEST.EXE" "$b/W98TTF.DLL" "$b/ttf/LSANS.TTF" "$b/ttf/LSANSB.TTF" "$b/ttf/LSANSI.TTF" \
+    "$b/ttf/LSANSBI.TTF" "$b/ttf/LSERIF.TTF" "$b/ttf/LMONO.TTF" "$set/TT/"
 # C:\FS: the kernel's file system checks (FSTEST, and FSLOCK, which DOS runs
 # under FSTEST's volume lock)
 mkdir -p "$set/FS"
@@ -132,42 +172,15 @@ cp "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b/MCIAVI32.DLL" "$b/AVI
     "$b/QUARTZ.DLL" "$b/AMSTREAM.DLL" "$b/QZTEST.EXE" "$b/MPGFILE.DLL" \
     "$root/tests/video/CVID.AVI" "$root/tests/video/MSVC.AVI" "$root/tests/video/RLE.AVI" "$root/tests/video/IV32.AVI" \
     "$root/tests/video/MPEG1.MPG" "$root/tests/video/MPEG1.REF" "$set/VIDEO/"
-# C:\PACK: the driver pack test (docs/DRIVERPACK.md): INFs for QEMU's i440FX
-# host bridge and PIIX3 and a file compressed as COMPRESS.EXE does; DRVINST
-# /F makes the index on the machine and installs the best drivers
-for d in EXACT CLASS OLD NEW; do
-    mkdir -p "$set/PACK/$d"
-    cp "$root/tests/drivers/pack/$d/"*.INF "$set/PACK/$d/"
-done
-mkdir -p "$set/PACK/NEW/DISK1/FILES"
-python3 "$root/scripts/mkszdd.py" "$root/tests/drivers/pack/PACKTEST.TXT" "$set/PACK/NEW/DISK1/FILES/PACKTEST.TX_"
-if [[ ${1:-} != --test ]]; then
-    # C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
-    # scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS
-    # window, a DPMI client of the window's VM next to the desktop's
-    mkdir -p "$set/W4G"
-    printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
-    printf '@ECHO OFF\r\nSET DOS4G=QUIET\r\nSET PATH=C:\\W4G;%%PATH%%\r\nWMAKE -h -f C:\\W4G\\T.MAK\r\n' > "$set/W4G/W4GTEST.BAT"
-    cp "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$set/W4G/"
-fi
-# The Windows directory's configuration, made the way a user makes it:
-# DRVINST installs TESTDRV.INF (TESTVXD.VXD as the driver of the Sound
-# Blaster node) into SYSTEM.INI and the base registry (SYSTEM.DAT and
-# USER.DAT from tests/registry/base.reg), DIRECTX.INF the DirectX
-# version and COM classes, SHDOCVW.INF the WebBrowser control,
-# SHELL32.INF the shell link class and
-# SETTINGS.INF a win98rw setting the kernel must find (docs/SETTINGS.md).
-win="$tmp/win"; src="$tmp/src"
-mkdir -p "$win" "$src"
-cp "$root/tests/drivers/TESTDRV.INF" "$b/TESTVXD.VXD" "$src/"
-printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
-cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
-"$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
-"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
-"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
-"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shell32/SHELL32.INF"
-"$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/tests/registry/SETTINGS.INF"
-cp -r "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" "$win/SYSTEM" "$win/INF" "$set/"
+stage_pack
+# C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
+# scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS
+# window, a DPMI client of the window's VM next to the desktop's
+mkdir -p "$set/W4G"
+printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
+printf '@ECHO OFF\r\nSET DOS4G=QUIET\r\nSET PATH=C:\\W4G;%%PATH%%\r\nWMAKE -h -f C:\\W4G\\T.MAK\r\n' > "$set/W4G/W4GTEST.BAT"
+cp "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$set/W4G/"
+stage_windows
 
 # test.img, the main run: all the tests on the Sound Blaster 16, with an
 # IOS driver where IOS looks for them, SYSTEM\IOSUBSYS (IOSTEST.VXD). Room
@@ -181,10 +194,6 @@ cp "$b/DISPCHK.EXE" "$b/W16HIGH.DRV" "$b/PENPROBE.EXE" "$tmp/add/"
 cp -r "$win" "$tmp/modewin"
 "$b/host/drvinst" /Q /D "$tmp/modewin" "$root/tests/drivers/MODETEST.INF" 'ROOT\W98RW0002'
 cp "$tmp/modewin/SYSTEM.DAT" "$tmp/add/"
-if [[ ${1:-} == --test ]]; then
-    source "$root/scripts/test-module.sh" "${2:?missing test name}"
-    exit 0
-fi
 disk test.img 96 -- "${main_boot[@]}" \
     'V86TEST /T' 'HDTEST /T' 'XMSTEST /T' 'EMSTEST /T' 'VCPITEST /T' 'PICTEST /T' 'DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K' 'VMTEST /T' \
     'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'ARBTEST /T' 'WINXW from batch' 'WINXTEST /T /N' 'W32RUN W32TEST /T' 'W32RUN DIOCTEST /T' 'W32RUN CONTEST /T' \
@@ -223,8 +232,7 @@ disk input.img -- '@ECHO OFF' 'W98RW' 'IF ERRORLEVEL 1 GOTO END' 'W32RUN DITEST'
 # the AdLib (the FM port). Without a chip it plays on the PC speaker:
 # W98RW_PCSPKTAP puts the first half second of each sound's pulse widths
 # in the log (QEMU's speaker does not play them; scripts/pcspk2wav.py)
-disk sound.img -- '@ECHO OFF' 'SET W98RW_PCSPKTAP=9000' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' \
-    'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE'
+disk sound.img -- "${sound_boot[@]}"
 # rec.img: RECTEST /R records QEMU's AC'97 input (a tone fed by
 # scripts/test-qemu.sh), the second time with the codec at 48 kHz only
 disk rec.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W98RW_AC97=48' 'W32RUN RECTEST /T /R' 'DONE'
@@ -232,9 +240,7 @@ disk rec.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W
 # (w32/winmm/drv16.c) with the hand-made W16SND.DRV, a "card" that plays
 # by the clock, and W16MID.DRV (MIDI output and mixer, in C): SNDTEST and
 # DSTEST through them, no sound chip needed
-disk native.img -- '@ECHO OFF' 'W98RW /T' 'SET W98RW_SOUND=native' 'SET W98RW_DRV16=W16SND.DRV' \
-    'SET W98RW_DRV16MORE=W16MID.DRV' 'W32RUN SNDTEST /T' \
-    'W32RUN DSTEST /T' 'DONE'
+disk native.img -- "${native_boot[@]}"
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
 # (W98RW_ACCEL=compat: pattern fills, no colour keys), and DirectDraw
@@ -311,7 +317,7 @@ fdconfig='FILES=40'
 # the test agent W98AGENT driven from the far end (docs/W98LINK.md) until
 # it is told to quit, then SERDOS drives the port from DOS and SERTEST /G
 # finds it given up
-disk serial.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN SERTEST /T' 'W32RUN W98AGENT /T' 'SERDOS /T' 'W32RUN SERTEST /T /G' 'DONE'
+disk serial.img -- "${serial_boot[@]}"
 
 # build/cd.iso: the disc in the CD-ROM drive of the ifs run, read by the
 # kernel's ATAPI driver and ISO 9660 file system (kernel/isofs.c) from DOS

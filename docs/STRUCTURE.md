@@ -98,7 +98,7 @@ third-party programs that were run: [GAMES.md](GAMES.md).
 | C0000000– | all physical memory; the kernel from C0100000 |
 | F0000000–FF7FFFFF | device memory mapped by the kernel (frame buffers) |
 
-The bases are set in the `Makefile` (`--image-base`).
+The bases are set in [mk/](../mk/) (`--image-base`).
 
 A DLL that does not fit at its base is relocated into process memory and
 is no longer shared.
@@ -142,6 +142,12 @@ Everything is built in a container from the `Dockerfile` (toolchain:
 `scripts/toolchain.sh` and `.env`, QEMU: `scripts/qemu.sh` and `.env`,
 host packages: `scripts/deps.sh`). Without the container you need Linux
 with these packages and compilers in `PATH`.
+
+The [Makefile](../Makefile) includes [mk/toolchain.mk](../mk/toolchain.mk)
+for CPU selection, flags and object rules. The subsystem rules live in
+`mk/kernel.mk`, `mk/win16.mk`, `mk/win32.mk`, `mk/directx.mk`, `mk/media.mk`,
+`mk/drivers.mk`, `mk/wdm.mk` and `mk/apps.mk`. Guest probes, host checks
+and disk dependencies are in `mk/tests.mk`, `mk/host.mk` and `mk/images.mk`.
 
 | `make` target | What it does |
 |---|---|
@@ -214,7 +220,7 @@ a few, in its configuration (the WDM disks have a driver installed). To
 add a test:
 
 1. build its program in `make images` (the `images:` prerequisites in
-   the `Makefile`) and add it to `set_files` in `scripts/mkimages.sh`, or
+   `mk/images.mk`) and add it to `set_files` in `scripts/mkimages.sh`, or
    copy it into a folder of the test set there if it needs one;
 2. add its `/T` line to the `AUTOEXEC.BAT` of the disk whose run should
    start it (the `disk NAME.img -- lines...` calls), or add a new disk
@@ -250,6 +256,14 @@ build booted in QEMU: it builds the container (the compiler and QEMU
 layers are cached in GitHub Actions; the first build takes about half an
 hour), caches FreeDOS and runs `make test` (the host tests and
 `scripts/test-qemu.sh`) for its build, groups of runs and profiles.
+
+**Focused** ([focused.yml](../.github/workflows/focused.yml)) runs by
+hand on a selected ref. Choose a [guest suite and CPU](BUILD.md#focused-builds-and-tests).
+It reuses the toolchain and the log upload from `build-test.yml`.
+The job summary shows failed profiles, the guest check and reproduction
+command where available. Wine regressions use the guest's baseline
+verdict. Counts of repeated messages refer to lines present in the saved
+log, which the guest can truncate. The artifacts keep the original logs.
 
 **The quick check** (`.github/workflows/ci.yml`, workflow `CI`) runs on
 every PR and every push to `main`, in about 6 minutes: the Pentium MMX

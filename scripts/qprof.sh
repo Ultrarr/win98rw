@@ -29,7 +29,7 @@ cc -O2 -shared -fPIC -I"$inc" $(pkg-config --cflags glib-2.0) -o "$out/qprof.so"
 # symbols: the Makefile's own commands without -s, into $out/sym
 cd "$root"
 for t in KERNEL32.DLL USER32.DLL GDI32.DLL SHELL.EXE W32PROBE.EXE FM.EXE; do
-    make -B -n CPU="$build_cpu" B="$b" "$b/$t" 2>/dev/null | sed -e :a -e '/\\$/N; s/\\\n//; ta' | grep -E 'gcc' |
+    make -B -n CPU="$build_cpu" B="$b" "$b/$t" 2>/dev/null | sed -e :a -e '/\\$/N; s/\\\n//; ta' | grep -E 'gcc' | grep -v ' -c ' |
         sed -e 's/ -s / /' -e "s#[[:space:]]-o $b/$t # -o $out/sym/$t #" -e "s# -o \\\$@ # -o $out/sym/$t #" |
         bash >/dev/null 2>&1 || echo "no symbols for $t" >&2
     [[ -f $out/sym/$t ]] && ${MINGW_NM:-i686-w64-mingw32-nm} -n "$out/sym/$t" > "$out/sym/$t.nm"

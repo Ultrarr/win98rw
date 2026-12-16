@@ -1,6 +1,44 @@
-# Sourced by mkimages.sh --test NAME after staging the regular test files.
-# Work in its temporary directory so a short run cannot replace test.img.
+# Sourced by mkimages.sh --test NAME FILE... in an empty staging directory.
 suite=$1
+shift
+for file in "$@"; do
+    case $file in
+        drivers/*)
+            dst="DRIVERS/${file#drivers/}"
+            mkdir -p "$set/${dst%/*}"
+            cp "$b/$file" "$set/$dst" ;;
+        *) cp "$b/$file" "$set/" ;;
+    esac
+done
+case $suite in
+    kernel|dpmi) ;;
+    *) stage_windows ;;
+esac
+case $suite in
+    registry|w16|shell)
+        stage_pack
+        cp "$root/tests/drivers/TESTDRV.INF" "$set/" ;;
+esac
+
+# Reuse the integration runner for its WAV checks, native driver checks,
+# serial peers and restart tests. Keep the full images and logs separate.
+disk_dir=$tmp
+logs=${LOGS:-$b/logs}
+mkdir -p "$logs"
+case $suite in
+    sound-native|sound-ac97|serial)
+        fdconfig='FILES=40'
+        case $suite in
+            sound-native) disk native.img -- "${native_boot[@]}" ;;
+            sound-ac97) disk sound.img -- "${sound_boot[@]}" ;;
+            serial)
+                disk serial.img -- "${serial_boot[@]}"
+                cp "$b/SERTEST.EXE" "$tmp/" ;;  # also sent by W98SYNC
+        esac
+        B="$tmp" LOGS="$logs/test-$suite" TEST_GROUPS="$suite" bash "$root/scripts/test-qemu.sh"
+        exit 0 ;;
+esac
+
 case $suite in
     kernel)
         run=('V86TEST /T' 'XMSTEST /T' 'EMSTEST /T' 'PICTEST /T')
@@ -11,6 +49,9 @@ case $suite in
     kernel32)
         run=('W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN DBGTEST /T')
         expect=('W32TEST: PASS' 'CONTEST: PASS' 'DBGTEST: PASS') ;;
+    user32-edit)
+        run=('W32RUN GUITEST /T /C:edit')
+        expect=('GUITEST: EDIT: PASS') ;;
     gdi32|user32)
         run=('W32RUN GUITEST /T')
         expect=('GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: PASS')
@@ -22,6 +63,13 @@ case $suite in
         run=('W32RUN DXTEST /T' 'SET W98RW_VIDEO=640x480x16' 'W32RUN DXTEST /T /W'
              'SET W98RW_VIDEO=' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T')
         expect=('DXTEST: PASS' 'DXTEST: windowed 16 bpp: PASS' 'HALTEST: HAL of the display driver, [0-9]+ checks: PASS') ;;
+    ddraw-hal)
+        run=('SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /V'
+             'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T'
+             'SET W98RW_DISPLAY=W16HIGH.DRV' 'W32RUN HALTEST /T /G')
+        expect=('HALTEST: offscreen video memory, [0-9]+ checks: PASS' 'HALTEST: rectangular heap: PASS'
+                'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
+                'HALTEST: driver planar YUV: PASS') ;;
     d3d)
         run=('W32RUN D3DTEST /T' 'W32RUN D3D8TEST /T' 'W32RUN D3D9TEST /T')
         expect=('D3DTEST: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS') ;;
@@ -30,13 +78,15 @@ case $suite in
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'W16TEST: PASS') ;;
     sound)
         run=('SET W98RW_SOUND=auto' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T')
-        expect=('SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS') ;;
+        expect=('SNDTEST: device Sound Blaster 16' 'SNDTEST: PASS' 'DSTEST: PASS' 'RECTEST: PASS') ;;
     registry)
+        cp "$root/tests/registry/REGTEST.REG" "$set/"
         run=("${install_drivers[@]}" 'W32RUN REGEDIT /S REGTEST.REG'
              'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported'
              'W32RUN REGTEST /T' 'W32RUN REGEDIT /T')
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'REGTEST: PASS' 'REGEDIT: PASS') ;;
     shell)
+        cp "$b/SHELL.INI" "$root/apps/fm/FM.INI" "$set/"
         run=("${install_drivers[@]}" 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN APPTEST /T')
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'SHELL: PASS' 'APPTEST: PASS') ;;
     *) echo "Unknown test suite: $suite" >&2; exit 2 ;;
@@ -47,11 +97,8 @@ case $build_cpu in
     pmmx) cpu=pentium,mmx=on ram=32 ;;
     p2)   cpu=pentium3 ram=64 ;;
 esac
-disk_dir=$tmp
-disk module.img 96 -- "${main_boot[@]}" "${run[@]}" DONE
+disk module.img 32 -- "${main_boot[@]}" "${run[@]}" DONE
 
-logs=${LOGS:-$b/logs}
-mkdir -p "$logs"
 log="$logs/test-$suite.log"
 : > "$log"
 rc=0
@@ -72,6 +119,13 @@ for marker in "${expect[@]}" 'ALL TESTS DONE'; do
 done
 if [[ $suite == dpmi && $(grep -c 'dpmi: bad client memory' "$log") -lt 2 ]]; then
     echo "Missing DPMITEST /B or /K fault" >&2
+    ok=0
+fi
+if [[ $suite == ddraw-hal && $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") != 2 ]]; then
+    echo "Missing HALTEST /T on W16DISP or W16RECT" >&2
+    ok=0
+fi
+if grep -Eq '^[A-Z0-9]+: FAIL' "$log"; then
     ok=0
 fi
 if ((rc != 1 || !ok)); then

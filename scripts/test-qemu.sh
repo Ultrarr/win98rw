@@ -209,7 +209,13 @@ fi
 # synthesizer's notes, recorded to a file of its own (on the codec's
 # audiodev QEMU would mix it in, and the codec's DMA would run ahead after
 # its pauses).
-want sound && for snd in cs4231a AC97; do
+sound_cards=()
+if want sound; then
+    sound_cards=(cs4231a AC97)
+elif want sound-ac97; then
+    sound_cards=(AC97)
+fi
+for snd in "${sound_cards[@]}"; do
     for p in "486 20" "pentium3 64"; do
         set -- $p
         cpu=$1 ram=$2 name="${snd,,}-${1%%,*}-${2}m"
@@ -229,6 +235,9 @@ want sound && for snd in cs4231a AC97; do
         [[ $(grep -c 'RECTEST: PASS' "$log") -eq 2 ]] || ok=0
         [[ $(grep -c 'SNDTEST: FM notes played' "$log") -eq 2 ]] || ok=0
         [[ $(grep -c 'SNDTEST: MIDI stream and MCI sequencer played' "$log") -eq 2 ]] || ok=0
+        if [[ $snd == AC97 ]]; then
+            grep -q "SNDTEST: device Intel 82801AA AC'97" "$log" || ok=0
+        fi
         grep -q 'DMTEST: PASS' "$log" && grep -q 'DMTEST: FM notes played' "$log" || ok=0
         grep -q 'ALL TESTS DONE' "$log" || ok=0
         grep -q 'mm: no memory from 00f00000 to 16 MiB' "$log" || ok=0    # W98RW /H
@@ -247,7 +256,7 @@ done
 # WINMM's backend for native 16-bit Windows 98 sound drivers with the
 # hand-made W16SND.DRV (native.img): no chip, the driver plays by the
 # clock; SNDTEST and DSTEST through wodMessage
-want sound && for p in "486 20" "pentium3 64"; do
+{ want sound || want sound-native; } && for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="native-${1%%,*}-${2}m"
     [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue

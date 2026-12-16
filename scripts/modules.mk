@@ -1,7 +1,8 @@
-# Short local iterations. Keep all compiler flags and prerequisites in Makefile.
-WINDOWS_SUITES := kernel32 gdi32 user32 ddraw d3d w16 sound registry shell
+# Short local iterations. Keep all compiler flags and prerequisites in mk/.
+MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d w16 sound registry shell serial
+WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit
 SUITES := kernel dpmi $(WINDOWS_SUITES)
-BUILDS := $(SUITES) input wdm usb serial
+BUILDS := kernel dpmi $(MODULES_WITH_TESTS) input wdm usb
 .PHONY: help $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
 
 help:
@@ -29,12 +30,39 @@ build-wdm: $(WDM) $(addprefix $(B)/,TESTWDM.SYS WDMTEST.EXE TESTMP.PCI GARTTEST.
 build-usb: $(addprefix $(B)/,W98RW.SYS USBTEST.EXE)
 build-serial: $(addprefix $(B)/,W98RW.SYS SERTEST.EXE SERDOS.COM)
 
-# DOS probes only need the kernel, a FreeDOS disk and the test VxD.
-test-kernel: build-kernel
-test-dpmi: build-dpmi
-test-kernel test-dpmi: $(addprefix $(B)/,W98RW.COM TESTVXD.VXD DONE.COM MBR.BIN) $(FD)/FAT16.BIN
+# A suite lists paths relative to B. Use the same list for building and
+# staging so leftovers from a full build cannot change the guest.
+BOOT_FILES := W98RW.COM W98RW.SYS TESTVXD.VXD DONE.COM
+WIN_FILES := W32RUN.COM KERNEL32.DLL ADVAPI32.DLL USER32.DLL GDI32.DLL $(notdir $(FONTS))
+GUI_FILES := GUITEST.EXE COMCTL32.DLL OLE32.DLL MPR.DLL LZ32.DLL CTL3D32.DLL DOSPRMPT.EXE DPMITEST.COM
+HAL_FILES := DDRAW.DLL HALTEST.EXE W16HOST.DLL W16THAL.DLL W16DISP.DRV
+SOUND_FILES := WINMM.DLL DSOUND.DLL DSDMO.DLL OLE32.DLL SNDTEST.EXE DSTEST.EXE
+INSTALL_FILES := MSVCRT.DLL DRVINST.EXE
 
-# Use the current DLLs, drivers and registry even after a cross-module change.
-$(addprefix test-,$(WINDOWS_SUITES)): image-files
-$(addprefix test-,$(SUITES)): test-%:
-	B=$(B) CPU=$(CPU) bash scripts/mkimages.sh --test $*
+FILES_kernel := V86TEST.COM XMSTEST.COM EMSTEST.COM PICTEST.COM
+FILES_dpmi := DPMITEST.COM
+FILES_kernel32 := W32TEST.EXE CONTEST.EXE DBGTEST.EXE W32TDLL.DLL W32TDL2.DLL W32TSHR.DLL W32TMIX.DLL
+FILES_gdi32 := $(GUI_FILES) PENPROBE.EXE
+FILES_user32 := $(GUI_FILES)
+FILES_user32-edit := GUITEST.EXE
+FILES_ddraw := $(HAL_FILES) DXTEST.EXE
+FILES_ddraw-hal := $(HAL_FILES) W16RECT.DRV W16HIGH.DRV
+FILES_d3d := DDRAW.DLL D3DIM.DLL D3D8.DLL D3D9.DLL D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE
+FILES_w16 := $(INSTALL_FILES) W16HOST.DLL W16TEST.EXE W16TEST.DRV W16DLG.DLL W16APP.EXE W16RUN.EXE \
+             COMCTL32.DLL WINMM.DLL VERSION.DLL LZ32.DLL DDRAW.DLL W16THAL.DLL drivers/SOUND/RWSB.DLL
+FILES_sound := $(SOUND_FILES) RECTEST.EXE drivers/SOUND/RWSB.DLL drivers/SOUND/RWOPL.DLL drivers/SOUND/RWMPU.DLL
+FILES_sound-native := $(SOUND_FILES) W16HOST.DLL W16SND.DRV W16MID.DRV
+FILES_sound-ac97 := $(SOUND_FILES) RECTEST.EXE drivers/SOUND/RWAC97.DLL drivers/SOUND/RWOPL.DLL \
+                    DMTEST.EXE $(notdir $(DMDLLS))
+FILES_registry := $(INSTALL_FILES) REGEDIT.EXE REGTEST.EXE COMDLG32.DLL
+FILES_shell := $(INSTALL_FILES) SHELL.EXE CONTROL.EXE APPTEST.EXE FM.EXE REGEDIT.EXE DOSPRMPT.EXE DOSPRMPT.DLL \
+               GRPCONV.EXE W32PROP.DLL BIGIMG.EXE GUITEST.EXE XMSTEST.COM W16HOST.DLL W16APP.EXE W16RUN.EXE \
+               COMCTL32.DLL COMDLG32.DLL SHELL32.DLL OLE32.DLL OLEAUT32.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV \
+               CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL WINMM.DLL drivers/SOUND/RWSB.DLL
+FILES_serial := SERTEST.EXE SERDOS.COM W98AGENT.EXE W98SYNC.EXE
+
+$(addprefix test-,$(WINDOWS_SUITES)): $(B)/host/drvinst $(B)/SYSTEM.DAT
+guest_files = $(BOOT_FILES) $(if $(filter $1,$(WINDOWS_SUITES)),$(WIN_FILES)) $(FILES_$1)
+$(foreach s,$(SUITES),$(eval test-$(s): $(addprefix $(B)/,$(call guest_files,$(s)))))
+$(addprefix test-,$(SUITES)): test-%: $(B)/MBR.BIN $(FD)/FAT16.BIN
+	B=$(B) CPU=$(CPU) bash scripts/mkimages.sh --test $* $(call guest_files,$*)
