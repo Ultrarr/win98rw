@@ -575,6 +575,8 @@ svc_tests:
         jc      .events
         call    pci_tests
         jc      .events
+        call    nt_tests
+        jc      .events
         or      byte [svc_bits], 40h
 .events:
         mov     edx, REF_DATA           ; a global event, then a time-out
@@ -605,6 +607,67 @@ time_out:
         jne     .r
         or      byte [svc_bits], 80h
 .r:     ret
+
+; A Windows NT kernel function by number through INT 2Eh, as ATI's
+; mini-VDDs call it: KeQueryPerformanceCounter (0ECh, bit 31 set as they
+; set it) through a stub. It returns the PIT count in EDX:EAX and stores
+; the frequency, 1193182, if it gets a pointer. The stub's caller gets
+; control back with the argument removed (stdcall) and EBX, ESI, EDI and
+; EBP as they were. CF set on failure.
+nt_tests:
+        push    ebx
+        push    esi
+        push    edi
+        push    ebp
+        mov     dword [nt_freq], 0DEADBEEFh
+        mov     dword [nt_freq + 4], 0DEADBEEFh
+        mov     ebx, 11111111h
+        mov     esi, 22222222h
+        mov     edi, 33333333h
+        mov     ebp, 44444444h
+        mov     [nt_esp], esp
+        push    dword nt_freq
+        call    nt_qpc
+        cmp     esp, [nt_esp]
+        jne     .bad
+        cmp     ebx, 11111111h
+        jne     .bad
+        cmp     esi, 22222222h
+        jne     .bad
+        cmp     edi, 33333333h
+        jne     .bad
+        cmp     ebp, 44444444h
+        jne     .bad
+        cmp     dword [nt_freq], 1193182
+        jne     .bad
+        cmp     dword [nt_freq + 4], 0
+        jne     .bad
+        mov     esi, eax                ; the first count
+        mov     edi, edx
+        push    dword 0                 ; no frequency wanted
+        call    nt_qpc
+        cmp     esp, [nt_esp]
+        jne     .bad
+        sub     eax, esi                ; the count does not go back
+        sbb     edx, edi
+        jc      .bad
+        pop     ebp
+        pop     edi
+        pop     esi
+        pop     ebx
+        clc
+        ret
+.bad:   mov     esp, [nt_esp]
+        pop     ebp
+        pop     edi
+        pop     esi
+        pop     ebx
+        stc
+        ret
+
+nt_qpc: mov     eax, 800000ECh
+        int     2Eh
+        ud2                             ; never reached: the call returns to nt_qpc's caller
 
 ; Test VDD_Get_DISPLAYINFO independently of the Win16 PM entry, then
 ; read the PCI class across a dword boundary if there is a display node.
@@ -1552,6 +1615,8 @@ callback    resd 1
 irq8        resd 1
 svc0_prev   resd 1
 saved_sel   resd 1
+nt_freq     resd 2
+nt_esp      resd 1
 hw_ints     resd 1
 virt_ints   resd 1
 eois        resd 1
