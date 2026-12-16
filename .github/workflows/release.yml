@@ -1,0 +1,186 @@
+name: Release images
+
+# The system disk of one commit as a GitHub pre-release, by hand only:
+# Actions → Release images → Run workflow (docs/testing/boot.md,
+# "Downloads without a GitHub account"). Release assets download without
+# logging in, unlike the artifacts of CI runs, so a test machine can fetch
+# them with a plain URL. Builds the commit itself (no tests) with the
+# default options: no VCREDIST and no DRIVERPACK, so the release carries
+# no Microsoft or hardware makers' files (THIRD_PARTY.md, "Not included").
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Commit, branch or tag to build (empty: the branch chosen above)'
+        type: string
+        default: ''
+      cpu:
+        description: 'CPU build (all: 486, pmmx and p2)'
+        type: choice
+        options: [pmmx, '486', p2, all]
+        default: pmmx
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.ref || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    outputs:
+      sha: ${{ steps.sha.outputs.sha }}
+      short: ${{ steps.sha.outputs.short }}
+      cpus: ${{ steps.cpus.outputs.cpus }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          fetch-depth: 1
+      - id: sha
+        run: |
+          sha=$(git rev-parse HEAD)
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "short=${sha:0:10}" >> "$GITHUB_OUTPUT"
+      - id: cpus
+        env:
+          CPU: ${{ inputs.cpu }}
+        run: |
+          if [ "$CPU" = all ]; then echo 'cpus=["486","pmmx","p2"]'; else echo "cpus=[\"$CPU\"]"; fi >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: resolve
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: ${{ fromJSON(needs.resolve.outputs.cpus) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      # the same toolchain container and caches as build-test.yml
+      - name: Build toolchain container
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: win98rw-tools
+          cache-from: type=gha,scope=tools
+
+      - name: Cache FreeDOS base
+        uses: actions/cache/restore@v4
+        with:
+          path: build/freedos
+          key: freedos-${{ hashFiles('scripts/freedos.env', 'scripts/freedos.sh') }}
+
+      - name: Cache ReactOS sources
+        uses: actions/cache/restore@v4
+        with:
+          path: build/reactos-src
+          key: reactos-${{ hashFiles('scripts/reactos.env', 'scripts/reactos.sh', 'tools/xdkgen.py', 'ntkern/reactos/patches/*.patch') }}
+
+      - name: Cache DOS/4GW test program
+        uses: actions/cache/restore@v4
+        with:
+          path: build/dos4gw
+          key: dos4gw-${{ hashFiles('scripts/dos4gw.env', 'scripts/dos4gw.sh') }}
+
+      - name: Cache Open Watcom for Win16
+        uses: actions/cache/restore@v4
+        with:
+          path: build/ow
+          key: ow-${{ hashFiles('scripts/dos4gw.env', 'scripts/ow.sh') }}
+
+      # VCREDIST and DRIVERPACK are set empty on purpose: those images
+      # carry third-party files that must not be published
+      - name: Build the system disk
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/src" -w /src win98rw-tools \
+            make "CPU=$CPU" VCREDIST= DRIVERPACK= -j"$(nproc)" system 2>&1 | tail -n 200
+
+      - name: Check the disk holds no optional third-party files
+        env:
+          CPU: ${{ matrix.cpu }}
+        run: |
+          if [ "$CPU" = 486 ]; then b=build; else b=build/$CPU; fi
+          docker run --rm -v "$PWD:/src" -w /src win98rw-tools \
+            mdir -/ -b -i "$b/system.img@@32256" ::/ > files.txt
+          if grep -i -E '^::/(VCREDIST|DRIVERS)(/|$)' files.txt; then
+            echo "system.img has VCREDIST or DRIVERS: not publishing it" >&2; exit 1
+          fi
+          wc -l < files.txt
+
+      - name: Convert and name the files
+        env:
+          CPU: ${{ matrix.cpu }}
+          SHORT: ${{ needs.resolve.outputs.short }}
+        run: |
+          if [ "$CPU" = 486 ]; then b=build; else b=build/$CPU; fi
+          sudo apt-get -o Acquire::Retries=3 update >/dev/null
+          sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-utils >/dev/null
+          mkdir out
+          cp "$b/system.img" "out/win98rw-$CPU-$SHORT.img"
+          qemu-img convert -f raw -O vdi "out/win98rw-$CPU-$SHORT.img" "out/win98rw-$CPU-$SHORT.vdi"
+          (cd out && sha256sum * > "SHA256SUMS-$CPU.txt")
+          ls -l out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.cpu }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: [resolve, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: out
+          merge-multiple: true
+
+      - name: Create or update the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          SHORT: ${{ needs.resolve.outputs.short }}
+          REF: ${{ inputs.ref || github.ref_name }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          tag=build-$SHORT
+          cat > notes.md <<EOF
+          Disk images of commit [\`$SHORT\`]($SERVER/$REPO/commit/$SHA) (built from \`$REF\` by the workflow *Release images*, run [$GITHUB_RUN_ID]($SERVER/$REPO/actions/runs/$GITHUB_RUN_ID)). Not tested by this workflow: check the CI run of the commit.
+
+          - \`win98rw-<cpu>-$SHORT.img\`: the system disk, for a CF/SD card, QEMU or 86Box
+          - \`win98rw-<cpu>-$SHORT.vdi\`: the same disk for VirtualBox (IDE controller)
+          - \`SHA256SUMS-<cpu>.txt\`: checksums
+
+          How to use them: [docs/testing/boot.md]($SERVER/$REPO/blob/$SHA/docs/testing/boot.md#the-system-disk).
+          The images hold no Microsoft files. Third-party components and their licences, with where their sources are: [THIRD_PARTY.md]($SERVER/$REPO/blob/$SHA/THIRD_PARTY.md); the source of win98rw itself is the commit above.
+          EOF
+          if gh release view "$tag" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$tag" -R "$REPO" --clobber out/*
+          else
+            gh release create "$tag" -R "$REPO" --target "$SHA" --prerelease \
+              --title "Build $SHORT" --notes-file notes.md out/*
+          fi
+          {
+            echo "Release: $SERVER/$REPO/releases/tag/$tag"
+            echo
+            for f in out/*; do echo "- $SERVER/$REPO/releases/download/$tag/$(basename "$f")"; done
+          } | tee -a "$GITHUB_STEP_SUMMARY"
