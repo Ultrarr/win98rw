@@ -17,7 +17,7 @@ P3B-F) and an AGP card such as the ATI Rage Pro AGP.
    (`Name`, `Path` = `PCIMP.PCI`, `Instance` = `00 00 00 00`). Images
    built from `tests/registry/base.reg` have the keys of all nine
    chipsets of Windows 98's `MACHINE.INF`.
-3. Copy `GARTTEST.EXE` from `build/` and boot. The kernel log must show
+3. `GARTTEST.EXE` and `NLPROBE.EXE` are in `C:\TESTS` on `system.img`. Boot. The kernel log must show
    `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086`.
 4. Run `GARTTEST /T` (reserve, commit, free through the vendor API) and
    `GARTTEST /A`: it commits four pages, maps the AGP aperture and
