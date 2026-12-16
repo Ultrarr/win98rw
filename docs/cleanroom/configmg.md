@@ -127,6 +127,22 @@ Both strings fit exactly when the buffer included the trailing zero.
 These observations cover children of `HKEY_DYN_DATA\Config Manager\Enum`
 and the stored PCI instance. Other dynamic providers were not tested.
 
+### PCI enumerator functions
+
+CONFIGMG's `Call_Enumerator_Function` on a PCI devnode takes the
+function, a byte offset, a buffer, a byte count and flags 0 (Microsoft
+KB 140730). Function 0 reads configuration space. Function 1
+(`PCI_ENUM_FUNC_SET_DEVICE_INFO`) writes it: on Windows 98 SE with
+RV100 the mini-VDD ATI2VXAG wrote 4 bytes at offset 0Ch and the call
+succeeded. win98rw writes the named bytes only (a read-modify-write
+of each dword) and fails other functions, nonzero flags and ranges
+beyond 256 bytes.
+
+When the mini-VDD first read the command register on SE it was 107h:
+I/O, memory and bus master on. win98rw's register was 103h and the
+driver then wrote it itself. The kernel now sets bits 0 to 2 for the
+display node before any driver runs.
+
 ## 2. The protected mode API (INT 2Fh AX=1684h, BX=33h)
 
 A 16-bit display driver asks for CONFIGMG's protected mode entry point

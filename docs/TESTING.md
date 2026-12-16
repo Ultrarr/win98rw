@@ -2164,6 +2164,23 @@ QEMU RV100 and boot with `-s -S`. Stop gdb at the address of IDT
 entry 2Eh and record EAX, the stack words and where execution returns.
 Record only registers, stack words and addresses, never code bytes.
 
+To compare the mini-VDD's work with Windows 98 SE, run both systems
+with `-trace 'ati_mm_*' -D file` and diff the MMIO order. On SE, set
+hardware breakpoints at the mini-VDD's control procedure and on
+returns into its object ranges from VMM, VDD and CONFIGMG services
+(service tables at DDB+30h), and log the client registers at EBP.
+The six differences this found are in
+[mini-VDD boot on RV100](cleanroom/vdd.md#mini-vdd-boot-on-rv100).
+After the fixes the PNP_NEW_DEVNODE MMIO order matches SE, but
+EnableDevice still returns 0: the driver skips API 83h query 0Ch.
+
+TESTVXD checks those answers on every PCI display: VDD_EnableDevice
+returns its mask for the display node, DISPLAYINFO has info flags C0h
+and zero refresh limits, the command register has bits 0 to 2 set, an
+enumerator write of one byte changes only that byte, `Get_DDB` with
+id 1 gives VMM's DDB with entry 1AEh, and `_MapPhysToLinear` of zero
+bytes maps. All of them count towards VXDTEST check 15.
+
 To test VxD selector lifetime, load TESTVXD at boot and run
 DPMITEST, VMTEST and VXDTEST in that order. TESTVXD allocates a
 selector at Sys_VM_Init. VXDTEST check 15 asks the driver to read
