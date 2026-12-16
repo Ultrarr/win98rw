@@ -389,6 +389,12 @@ void be_close(struct be *b)
 HRESULT be_reset(struct be *b, const struct be_params *p)
 {
     free_surfaces(b);
+    /* An exclusive DirectDraw object refuses another window
+     * (DDERR_HWNDALREADYSET), so a reset onto a new window goes
+     * through the normal level first */
+    HWND was = b->p.focus ? b->p.focus : b->p.hwnd, now = p->focus ? p->focus : p->hwnd;
+    if (was != now)
+        IDirectDraw7_SetCooperativeLevel(b->dd, was, DDSCL_NORMAL);
     HRESULT hr = open_surfaces(b, p);
     if (FAILED(hr))
         free_surfaces(b);

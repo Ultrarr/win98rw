@@ -105,7 +105,7 @@ with the length of the run, apart from these differences:
 | X-COM UFO Defense | every second Flip without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING` (437 of 875); the game tries again | every Flip succeeded until 16 December 2026 | Windows 98's driver reports a flip that is still pending. Ours does too now ([page flips](ddraw.md#page-flips)) |
 | Half-Life 1.0 | FlipToGDISurface with no primary surface returns `DDERR_NOTFOUND` | returned `DD_OK` until 16 December 2026; `DDERR_NOTFOUND` now | fixed with [page flips](ddraw.md#page-flips) |
 | Jazz Jackrabbit 2 | 57 frames per second, about 6 WaitForVerticalBlank and 3.6 IsLost per frame; most of the frame time is the Blt from system memory into the back buffer in video memory | 291 frames per second, about 7 WaitForVerticalBlank and 10 IsLost per frame | with the HAL the back buffer sits in video memory, and QEMU's Cirrus copy into it is slow; the game polls more when frames are faster |
-| Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returns `DD_OK`; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first is a real difference in our DirectDraw (task 5 below); the second is the HEL's smaller video memory |
+| Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returned `DD_OK` until 16 December 2026, `DDERR_HWNDALREADYSET` now; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first was a real difference in our DirectDraw, fixed (task 5 below); the second is the HEL's smaller video memory |
 | Carmageddon | not compared: the reference install has no sound driver, so the game stops after DirectDrawCreate, as it does here without a card | | |
 | Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h); most likely Windows 98 binds that DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger. Not yet confirmed |
 
@@ -167,10 +167,12 @@ Each of these needs its own thread:
    primary and `DDERR_NOTFLIPPABLE` with a single one; a Flip without
    `DDFLIP_WAIT` is refused while the previous flip is pending. Log
    X-COM again to see its retries.
-5. SetCooperativeLevel(exclusive) with a new window on an object that was
-   set exclusive for another window: Windows 98 SE returns
-   `DDERR_HWNDALREADYSET`, ours `DD_OK` (Worms does it when a match
-   starts). Find the exact rule with a DXTEST check and match it.
+5. Done 16 December 2026 ([against Windows 98](ddraw.md#against-windows-98)):
+   SetCooperativeLevel(exclusive) with another window on an object that
+   is already exclusive returns `DDERR_HWNDALREADYSET`, as on Windows 98
+   SE, with or without surfaces, palettes or clippers; `DDSCL_NORMAL`
+   first frees the object for a new window. DXTEST checks it on both
+   systems.
 
 ## Repeating a log
 
