@@ -261,8 +261,8 @@ driver using the [PnP driver convention](vxd-services.md#112-notes-for-our-kerne
 EBX is the same devnode as in DISPLAYINFO, EDX is DLVXD_LOAD_DRIVER.
 Only deliver CONFIG_START on success with a registered handler. Report
 the dispatch table after the notification even when the driver declines
-the node. Until the failures below are resolved, require the user to
-select the installed file explicitly at boot.
+the node. The kernel does this at every boot, as Windows 98 SE does;
+`W98RW_VDD_PNP=0` turns it off.
 
 On 86Box build 11669, ATI2VXAE.VXD returned EAX = 0 with carry set
 and left additional dispatch entries in place. Its API 83h answers
@@ -299,7 +299,9 @@ ATI2VXAG's control procedure showed this order of messages:
    (1Dh–21h).
 
 So the mini-VDD declines the node on Windows 98 SE as well and never
-receives CONFIG_START itself. win98rw sends PNP_NEW_DEVNODE after the
+receives CONFIG_START itself. The notification still matters: without
+it ATI2VXAE.VXD answered the BASE registration queries with raw values
+and ATI2DRAE.DRV stopped with #GP on selector 0016h. win98rw sends PNP_NEW_DEVNODE after the
 init messages and gives a dynamic VxD loaded at boot no Init_Complete.
 A test build that sent both in Windows 98 SE's order changed nothing
 in InquireInfo or EnableDevice on RV100, so the kernel keeps its

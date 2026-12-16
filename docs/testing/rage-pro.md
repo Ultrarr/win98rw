@@ -354,11 +354,11 @@ With [display buffer support](../cleanroom/vdd.md#the-display-directory-query)
 on 86Box 11669, Rage Pro PCI and AGP, LT Pro AGP and XL PCI all passed
 from 8 bpp. A recheck on 2026-12-16 (both 86Box builds, GART on
 or off, also with the 2026-12-15 build) found that Rage Pro AGP with
-the full installation no longer opens the desktop. Without
-`W98RW_VDD_PNP` the driver loads selector 0016h, the raw value the
+the full installation no longer opens the desktop. Without the
+display node the driver loads selector 0016h, the raw value the
 mini-VDD returned for VDD function 83h (ECX 475C0001h), and stops with
-#GP on PCI and AGP alike; that start remains open in
-[C01a](../plan/display.md#c01-rage-pro). With
+#GP on PCI and AGP alike. The kernel now offers the node at every boot
+([C01a](../plan/display.md#c01-rage-pro)). With
 `W98RW_VDD_PNP=ATI2VXAE.VXD` and `W98RW_DDRAW_WC=0` the selectors are
 right, and after VDD function 87h the driver's USE32 code read a
 descriptor through a selector with base 0 at linear 234h. The
@@ -367,7 +367,9 @@ segment as Win32 code and the read became a page fault; the kernel now
 opens the page to every USE32 segment that is not flat (W16TEST 114).
 With that fix and the two settings, DISPCHK /D passed from 8 bpp on
 Rage Pro AGP and PCI, and HALTEST /V and /T passed at 16 bpp on both
-buses (AGP 7,749,632 bytes free, PCI 3,555,328).
+buses (AGP 7,749,632 bytes free, PCI 3,555,328). The same checks
+passed with the node as the default and `W98RW_VDD_PNP` unset, and
+`DISPCHK /D` on AGP also without `W98RW_DDRAW_WC=0`.
 For a working desktop check display HAL 1, both mode changes, the two colours
 and SRCCOPY, DirectDraw released and PASS. PCI also passed from
 640x480x16 with /D /8. In the VMM trace check that _LinPageLock

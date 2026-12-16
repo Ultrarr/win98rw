@@ -12,14 +12,14 @@ also differ in board, CPU and video memory.
 
 | ID | State | Next result or control |
 |---|---|---|
-| C01 | C01b Done (#446, #456, #459); C01a partial (#462) | [ATIR3](#c01-rage-pro) passes on Rage Pro PCI and AGP. Full BASE (C01a) passes with explicit display PnP; the default start is left. Keep the `eBMMode=00` control separate. |
+| C01 | Done (#446, #456, #459, #462, #PRNUM) | [ATIR3 and full BASE](#c01-rage-pro) pass on Rage Pro PCI and AGP with the default start. Keep the `eBMMode=00` control separate. |
 | C02 | Partial | LT Pro AGP `1002:4C42` is the closest M1 stand-in. BASE passed `/D` from 8 bpp and `/T` at 16 bpp. Check both depth transitions, `/V`, `/M`, restore and a game against C01. |
 | C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
-| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) needs the C01a desktop. C06c covers blit flags and automatic placement. |
-| C07 | Partial | For each package compare normal startup with explicit `W98RW_VDD_PNP`. Record event order, replies and display readiness before considering a default change. |
-| C08 | Partial (#446) | `W98RW_W16PTR` was removed. Test the need for display PnP and `W98RW_DDRAW_WC=0` one at a time. Retire an override only after the normal path passes on the affected profiles. |
+| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) can run on the C01a desktop now. C06c covers blit flags and automatic placement. |
+| C07 | Partial (#PRNUM) | The kernel now offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro pass with it. Repeat on LT Pro AGP, XL PCI and Radeon (QEMU RV100). |
+| C08 | Partial (#446, #PRNUM) | `W98RW_W16PTR` was removed and display PnP is the default. Full BASE on Rage Pro AGP passed `DISPCHK /D` without `W98RW_DDRAW_WC=0`; test that on PCI, with ATIR3 and on Pentium II before retiring the override. |
 
 ### C01. Rage Pro
 
@@ -37,9 +37,16 @@ active GDI screen.
    `DF:2380` after VDD 87h was the null-pointer page closed to the
    driver's USE32 segment: fixed in #462, W16TEST 114. With explicit
    PnP and `W98RW_DDRAW_WC=0` the first desktop, `DISPCHK /D` and
-   HALTEST `/V` and `/T` now pass on AGP and PCI. Left: the start
-   without `W98RW_VDD_PNP` (selector `0016h`), then C06b. Keep [A06](games.md#a-directdraw-and-gdi)
+   HALTEST `/V` and `/T` now pass on AGP and PCI. Keep [A06](games.md#a-directdraw-and-gdi)
    separate. If the desktop opens, take the C06b measurements.
+
+   **Done (#462, #PRNUM).** The selector `0016h` came from the mini-VDD
+   never getting the display node: Windows 98 SE offers it at every
+   boot, win98rw did so only with `W98RW_VDD_PNP`. With the node as the
+   default (build 310914d, 86Box 11669, no override of display PnP),
+   `DISPCHK /D` from 8 bpp passed on AGP and PCI with
+   `W98RW_DDRAW_WC=0` and on AGP with no settings at all; HALTEST `/V`
+   and `/T` at 16 bpp passed on AGP (7,749,632 bytes, 94,800 copies/s).
 2. **C01b · Stock ATIR3.** The `EnableDevice` stop in #444 predates the
    [NE type 11/13 correction](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
    in #446. W16TEST 72 covers the fixups. Repeat the [driver test](../testing/rage-pro.md)
