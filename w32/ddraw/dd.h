@@ -117,6 +117,7 @@ void hel_shown(const RECT *r);          /* Mode X: the primary's copy changed in
 #define SHOWN(s, r) do { if ((s)->is_primary && (disp.flags & W98RW_DISP_SHADOW)) hel_shown(r); } while (0)
 int hel_find_mode(DWORD w, DWORD h, DWORD bpp);
 int hel_nmodes(void);
+void hel_driver_modes(const DDHALMODEINFO *t, DWORD n);   /* the display driver's HAL mode table */
 DWORD hel_vga_caps(void);
 const DDHALMODEINFO *hel_mode(int i);
 

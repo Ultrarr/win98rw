@@ -2095,7 +2095,8 @@ before any mode change. From the first return to 8 bpp the remaining
 109 rows matched on each bus. On PCI the two systems also passed
 DISPCHK /D /32 including the screen to screen SRCCOPY and return to
 8 bpp. These tests cover a GDI desktop change at a fixed resolution.
-Enumeration of additional driver modes remains separate.
+Enumeration of the driver's other modes is described in
+[Display modes of the driver](win16-display.md#display-modes-of-the-driver).
 
 ### Offscreen surfaces at 16 bpp
 

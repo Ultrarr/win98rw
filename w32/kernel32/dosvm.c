@@ -31,6 +31,15 @@ EXPORT BOOL WINAPI W98RW_DisplayDepth(DWORD bpp)
     return !d9(0xD917, 0, bpp, 0, 0, NULL, NULL, NULL, NULL);
 }
 
+/* Select the resolution and depth returned by VDD to a Win16 display
+ * driver (ReEnable reads them). bpp 0: the boot mode again. */
+EXPORT BOOL WINAPI W98RW_DisplayMode(DWORD w, DWORD h, DWORD bpp)
+{
+    if (w > 0xFFFF || h > 0xFFFF)
+        return FALSE;
+    return !d9(0xD917, 0, bpp, bpp ? h << 16 | w : 0, 0, NULL, NULL, NULL, NULL);
+}
+
 /* Events for the display owner (poll them when idle): 1 the screen is yours
  * again (set your mode, repaint), 2 VM *vm wants full screen (set text mode
  * 3, then W98RW_DosVmFullScreen), 4 a DOS window's VM ended, 8 a VM went

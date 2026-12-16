@@ -1279,6 +1279,40 @@ by file name. The test restores WINDIR and keeps the copies until
 the version resource test has reopened the DLL. The earlier loader
 failed check 82. See [static imports](cleanroom/win16-display.md#static-imports-from-the-system-directory).
 
+### Display modes of the installed driver
+
+`build/MODEPROBE.EXE` (from `make images`) logs the modes a system
+offers: the `MODES` keys of every display driver in the registry,
+`EnumDisplaySettings`, `CDS_TEST` on each listed mode and on eleven
+other sizes, and `IDirectDraw2::EnumDisplayModes` in normal mode, with
+refresh rates and in exclusive mode with `DDSCL_ALLOWMODEX`. `/S` then
+sets every GDI mode with ChangeDisplaySettings and logs the screen DC's
+size and depth, then restores. `/X` sets every exclusive DirectDraw mode
+and logs GetDisplayMode and a Lock of the primary. On Windows 98 put it
+in the StartUp folder: without switches it does all of that and appends
+to `C:\MODEPROBE.LOG`. Every line also goes to port E9h (QEMU's debug
+console). On win98rw use `W32RUN MODEPROBE /T /S /X`.
+
+The main QEMU disk runs it on W16MODE.DRV, a test driver that takes the
+resolution from VDD on ReEnable and has a ValidateMode (8, 16 and
+32 bpp up to 1200 KiB, never 24 bpp). DRVINST installs
+`tests/drivers/MODETEST.INF` into that disk's registry with eleven
+modes. The test wants seven GDI modes, 640×480×4 with
+DISP_CHANGE_RESTART, CDS_TEST through ValidateMode (1152×864×8 is
+accepted although unlisted), DirectDraw and GDI setting 800×600 and
+1024×768 through the driver, and the desktop restored at 640×480×8.
+
+The [Windows 98 SE comparison](cleanroom/win16-display.md#display-modes-of-the-driver)
+used the QuickInstall image in QEMU `-vga cirrus` with CIRRUSMM.DRV.
+For win98rw, install DXCIRRUS.INF for `PCI\VEN_1013&DEV_00B8` with the
+host DRVINST into the disk's registry, copy the driver files, and run
+
+    W98RW /T CIRRUS.VXD
+    SET W98RW_DISPLAY=C:\SYSTEM\CIRRUSMM.DRV
+    W32RUN MODEPROBE /T /S /X
+
+`W16TEST /V` prints the HAL's mode table (`W16TEST: mode ...`).
+
 ### Desktop mode and readback on both systems
 
 Build `build/DISPCHK.EXE` with `make images`. On a test desktop run it

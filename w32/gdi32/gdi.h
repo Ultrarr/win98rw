@@ -44,8 +44,11 @@ void cursor_update(void);       /* DirectDraw took the display or gave it back *
 extern int drv_on;
 int drv_init(void);
 int drv_reenable(int bpp);
+int drv_reenable_mode(int w, int h, int bpp, int resume);
+int drv_validate(int w, int h, int bpp);
 int drv_can_resume(void);
 int disp_hosted(void);
+int disp_driver_modes(const struct w98rw_mode **list);  /* disp.c: -1 none */
 BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp);
 int drv_escape(int code, int n, const void *in, int no, void *out);
 void drv_exit(void);

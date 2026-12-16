@@ -957,6 +957,67 @@ CDS_TEST does not change the VDD setting or probe the driver by
 switching modes. A driver can still refuse the actual change. In that
 case restore the old depth and call ReEnable again.
 
+### Display modes of the driver
+
+Which modes Windows 98 SE offers with an installed display driver,
+and where it takes them from. Observed with [MODEPROBE](../TESTING.md#display-modes-of-the-installed-driver)
+on the QuickInstall reference in QEMU `-vga cirrus` (CL-GD5446, 4 MiB),
+driver CIRRUSMM.DRV from DXCIRRUS.INF, then on win98rw with the same
+files.
+
+The list lives in the driver's software key, as its INF writes it:
+`Class\Display\NNNN\MODES\<bpp>\<width>,<height>`. The key's default
+value can list refresh rates (`"60,75"`). The values `drv` and `vdd`
+name another driver for that one mode. DXCIRRUS gives 4 bpp to
+VGA.DRV this way. The INF also writes `DDMODES` keys (low resolutions
+at 8 and 16 bpp). None of the probes below reported those sizes, so
+the list does not come from there.
+
+The driver exports `ValidateMode` by name, ordinal 700 by convention
+(CIRRUSMM and ATIR3 both do; [vmdisp9x](https://github.com/JHRobotics/vmdisp9x/blob/4bf7e8a170efae9dd85d73287cf2b2b75b54265d/ddk/valmode.h)
+has the public declaration). It takes a far pointer to four Win16
+UINTs: structure size, depth, width, height. It returns 0 for yes,
+1 wrong hardware, 2 too little memory, 3 the DAC cannot do the depth,
+4 another reason. It needs no PDEVICE.
+
+| Call | Windows 98 SE on CIRRUSMM |
+| --- | --- |
+| `EnumDisplaySettings` | the registry modes, sorted by depth, then width, then height: 640×480×4; 640×480, 800×600, 1024×768, 1280×1024 at 8 and 16 bpp; 640×480, 800×600, 1024×768 at 24 bpp. Missing: 1600×1200 at 8 and 16 bpp, 1280×1024×24 and every 32 bpp mode, all present in the registry. `dmDisplayFrequency` 0, `dmFields` 001C0020h. `ENUM_CURRENT_SETTINGS` also gives 0 Hz. |
+| `ChangeDisplaySettings(CDS_TEST)` | 0 for 320×200, 320×240 and 640×400 at 8 bpp, 640×480×24, 800×600×24 and 1280×1024×16; −2 (BADMODE) for 512×384×8, 1152×864×8, 1600×1200×8 and 2048×1536×32; 1 (RESTART) for 640×480×4. |
+| `ChangeDisplaySettings(0)` | every listed mode is set and the screen DC reports it; 640×480×4 returns 1 and changes nothing. |
+| `EnumDisplayModes` | 20 modes in the order of the HAL's `DDHALINFO.lpModeInfo` (8 and 16 bpp by size, then 320×200, 320×240, 640×400, then 24 bpp from large to small). The HAL table has 23 entries. The three 32 bpp ones are left out. 16 bpp is 5-6-5 only. 24 bpp masks are FFFFFFFFh, as in the HAL table. No Mode X even with `DDSCL_ALLOWMODEX`. 0 Hz throughout. The same in normal and exclusive mode. |
+| `SetDisplayMode` | all 20 modes succeed. The primary's Lock reports the mode's pitch and DDSCAPS 1000C200h (no `DDSCAPS_MODEX`, also at 320×240). |
+
+On win98rw the same files with ValidateMode called directly gave the
+same yes and no answers for every size above. So the rules are:
+
+- the GDI list is the registry list, keeping what ValidateMode
+  accepts. A mode another driver serves stays listed;
+- CDS_TEST is ValidateMode, whether or not the registry lists the
+  mode. A mode another driver serves gives DISP_CHANGE_RESTART;
+- with a HAL, the DirectDraw list is the HAL's table, keeping what
+  ValidateMode accepts. The 32 bpp entries fail ValidateMode here.
+
+Our implementation (GDI32 `disp.c`): GDI32 finds the instance whose
+`DEFAULT\drv` is the file named by `W98RW_DISPLAY`, reads its `MODES`
+and asks ValidateMode. `EnumDisplaySettings` gives that list as above.
+To change the resolution, GDI32 tells the VDD the new mode
+([vdd.md section 7](vdd.md#7-our-choices-for-the-first-version)) and calls
+ReEnable. ReEnable reads it from `VDD_GET_DISPLAY_CONFIG`. GDI32 then
+checks the PDEVICE as for a depth change. DirectDraw takes the HAL table
+through ValidateMode when the driver has a HAL. Otherwise it takes the
+registry list, 320×200×8 and the Mode X sizes the VBE list lacks. It
+sets a mode the driver validates through the driver. It uses VBE only
+when the driver refuses. Without a `MODES` key for the driver the VBE
+list stays in use, as before.
+
+Differences that remain: our 24 and 32 bpp DirectDraw masks are
+FF0000h, FF00h, FFh, not the HAL's FFFFFFFFh. The registry's empty
+default value under a mode key, present on Windows 98, is not written
+by our DRVINST. Refresh rates are not used. Without a HAL table the
+DirectDraw list can contain Mode X sizes. Windows 98 was not observed
+in that case.
+
 ### GDI gamma ramps
 
 The display driver advertises gamma control through C1_GAMMA_RAMP

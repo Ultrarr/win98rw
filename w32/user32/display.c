@@ -1,6 +1,7 @@
 /* USER32.DLL for win98rw: display settings. EnumDisplaySettings lists the
  * desktop modes of GDI32's display driver part (the card's VESA modes from
- * 640x480 up, one 16 bpp mode per size), the current one and the one in the
+ * 640x480 up, one 16 bpp mode per size; with a hosted Windows 98 driver
+ * the registry modes it validates), the current one and the one in the
  * registry; ChangeDisplaySettings sets a mode at once (GDI32's
  * W98RW_GdiSetMode), tells every top-level window with WM_DISPLAYCHANGE
  * and repaints the desktop, and with CDS_UPDATEREGISTRY keeps it in
@@ -11,18 +12,33 @@
 #include "user.h"
 #include "../lib/w98disp.h"
 
-#define MAX_DMODES 64
+#define MAX_DMODES 96
 static struct { WORD w, h, bpp; } dmodes[MAX_DMODES];
 static int ndmodes = -1;
+static int driver_list;             /* the modes are the display driver's */
 
 static void list_modes(void)
 {
     if (ndmodes >= 0)
         return;
     ndmodes = 0;
-    W98RW_DISPMODES get = (W98RW_DISPMODES)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispModes");
+    HMODULE g = GetModuleHandleA("GDI32.DLL");
+    W98RW_DISPMODES get = (W98RW_DISPMODES)(void *)GetProcAddress(g, "W98RW_DispModes");
+    W98RW_DISPMODES drv = (W98RW_DISPMODES)(void *)GetProcAddress(g, "W98RW_DispDriverModes");
     static struct w98rw_mode m[96];
-    int n = get ? get(m, 96) : 0;
+    /* A hosted Windows 98 driver: its registry list as Windows 98 gives
+     * it, sorted by depth and size, including a mode served by another
+     * driver (VGA.DRV at 4 bpp, which needs a restart). */
+    int n = drv ? drv(m, 96) : -1;
+    if (n >= 0) {
+        driver_list = 1;
+        for (int i = 0; i < n && i < 96 && ndmodes < MAX_DMODES; i++) {
+            dmodes[ndmodes].w = m[i].w; dmodes[ndmodes].h = m[i].h; dmodes[ndmodes].bpp = m[i].bpp;
+            ndmodes++;
+        }
+        return;
+    }
+    n = get ? get(m, 96) : 0;
     if (n > 96)
         n = 96;
     for (int i = 0; i < n; i++) {
@@ -139,6 +155,9 @@ EXPORT BOOL WINAPI EnumDisplaySettingsA(LPCSTR dev, DWORD mode, DEVMODEA *dm)
     wnd_init();
     if (mode == ENUM_CURRENT_SETTINGS) {
         fill_dm(dm, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), screen_bpp());
+        list_modes();
+        if (driver_list)
+            dm->dmDisplayFrequency = 0;     /* as Windows 98 SE on CIRRUSMM.DRV */
         return TRUE;
     }
     if (mode == ENUM_REGISTRY_SETTINGS) {
@@ -155,6 +174,13 @@ EXPORT BOOL WINAPI EnumDisplaySettingsA(LPCSTR dev, DWORD mode, DEVMODEA *dm)
     if (mode >= (DWORD)ndmodes)
         return FALSE;
     fill_dm(dm, dmodes[mode].w, dmodes[mode].h, dmodes[mode].bpp);
+    if (driver_list) {
+        /* Windows 98 SE on CIRRUSMM.DRV: no refresh rate, and these
+         * fields (docs/cleanroom/win16-display.md, "Display modes of the
+         * driver") */
+        dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | 0x20;
+        dm->dmDisplayFrequency = 0;
+    }
     return TRUE;
 }
 

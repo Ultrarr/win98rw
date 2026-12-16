@@ -9,6 +9,10 @@
 ; W16RECT.DRV advertises source keys and 800 complete rows. With the HAL
 ; released, the same allocation also fits a 16 or 32 bpp desktop.
 ; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen.
+; W16MODE.DRV is W16RECT.DRV that also takes the resolution VDD reports
+; on ReEnable and exports ValidateMode (by name, as Windows 98 looks it
+; up): 8, 16 and 32 bpp when the screen fits the 1200 KiB "video
+; memory", VALMODE_NO_NODAC at 24 bpp (MODEPROBE, docs/TESTING.md).
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -102,11 +106,19 @@ enttab: db      5, 0FFh
         dw      exttextout
 %ifdef RECT_HEAP
         db      16, 0                   ; skip ordinals 15 through 30
+%ifdef MODES
+        db      3, 0FFh
+%else
         db      2, 0FFh
+%endif
         db      3, 0CDh, 3Fh, 1
         dw      reenable
         db      3, 0CDh, 3Fh, 1
         dw      gamma_ramp
+%ifdef MODES
+        db      3, 0CDh, 3Fh, 1         ; 33: ValidateMode, found by name
+        dw      validatemode
+%endif
 %endif
         db      0
 enttab_end:
@@ -193,6 +205,22 @@ reenable:
         test    ax, ax
         jz      .out
         movzx   bx, byte [displayinfo + 31]
+%ifdef MODES
+        ; the resolution VDD reports, if the screen fits the memory
+        movzx   eax, word [displayinfo + 24]
+        mov     [mode_w], ax
+        movzx   ecx, word [displayinfo + 26]
+        mov     [mode_h], cx
+        imul    eax, ecx
+        movzx   ecx, bx
+        shr     ecx, 3
+        imul    eax, ecx
+        cmp     eax, VRAM
+        jbe     .fits
+        xor     ax, ax
+        jmp     .out
+.fits:
+%endif
 %ifdef HIGH_COLOR
         ; An 8 bpp PDEVICE needs a DIBENGINE and a full BITMAPINFO.
         ; Refuse the switch if the original selector cannot hold both.
@@ -225,14 +253,38 @@ reenable:
 %ifdef HIGH_COLOR
         mov     dx, FLAGS               ; same masks on returning to the desktop
 %endif
-.set:   les     di, [bp + 6]            ; lpGDIInfo
+.set:
+%ifdef MODES
+        mov     ax, bx
+        shr     ax, 3
+        mov     cx, [mode_w]
+        imul    cx, ax                  ; the pitch
+%endif
+        les     di, [bp + 6]            ; lpGDIInfo
         mov     [es:di + 12], bx
+%ifdef MODES
+        mov     ax, [mode_w]
+        mov     [es:di + 8], ax
+        mov     [bmi + 4], ax
+        mov     word [bmi + 6], 0
+        mov     ax, [mode_h]
+        mov     [es:di + 10], ax
+        neg     ax
+        mov     [bmi + 8], ax
+        mov     word [bmi + 10], -1
+%endif
         mov     word [es:di + 94], 0    ; dpCaps1
         cmp     bx, 16
         jne     .device
         mov     word [es:di + 94], 20h  ; C1_GAMMA_RAMP
 .device:
         les     di, [bp + 10]           ; lpDevice
+%ifdef MODES
+        mov     ax, [mode_w]
+        mov     [es:di + 2], ax
+        mov     ax, [mode_h]
+        mov     [es:di + 4], ax
+%endif
         mov     [es:di + 6], cx
         mov     [es:di + 9], bl
         mov     [es:di + 14], cx
@@ -242,6 +294,38 @@ reenable:
 .out:   xor     dx, dx
         pop     di
         epilogue 8
+
+%ifdef MODES
+; UINT ValidateMode(DISPVALMODE FAR *): size, bpp, width, height
+validatemode:
+        prologue
+        push    di
+        les     di, [bp + 6]
+        mov     bx, [es:di + 2]
+        mov     ax, 3                   ; VALMODE_NO_NODAC
+        cmp     bx, 24
+        je      .out
+        mov     ax, 4                   ; VALMODE_NO_UNKNOWN
+        cmp     bx, 8
+        je      .size
+        cmp     bx, 16
+        je      .size
+        cmp     bx, 32
+        jne     .out
+.size:  movzx   eax, word [es:di + 4]
+        movzx   ecx, word [es:di + 6]
+        imul    eax, ecx
+        movzx   ecx, bx
+        shr     ecx, 3
+        imul    eax, ecx
+        cmp     eax, VRAM
+        mov     ax, 2                   ; VALMODE_NO_NOMEM
+        ja      .out
+        xor     ax, ax                  ; VALMODE_YES
+.out:   xor     dx, dx
+        pop     di
+        epilogue 4
+%endif
 
 ; Windows 98 VDD_GET_DISPLAY_CONFIG, including the layout used by
 ; ATIR3 and ATI2DRAE. A failed check makes ReEnable fail in DISPCHK.
@@ -631,6 +715,8 @@ request: dw     1234h
 reply:  dw      0
 vdd_api: dd     0
 displayinfo: times 74 db 0
+mode_w: dw      640
+mode_h: dw      480
         align   4
 heap:   dd      2, 0, 640, 40h, 0, 800  ; offscreen plain allowed on the second pass
 %else
@@ -687,5 +773,9 @@ data_end:
         section nonres start=NONRES_AT vstart=0
 nonres: db      13, 'DISPLAY: test'
         dw      0
+%ifdef MODES
+        db      12, 'VALIDATEMODE'
+        dw      33
+%endif
         db      0
 nonres_end:

@@ -1556,6 +1556,127 @@ static void test_lock_update(void)
         fail(127, "LockWindowUpdate");
 }
 
+/* Showing a window erases its children at once only if it clips them
+ * (WS_CLIPCHILDREN); otherwise they wait for the parent's WM_PAINT. A
+ * child that erases with BeginPaint (Half-Life's menu buttons) keeps its
+ * WM_PAINT in the second case. */
+static int se_erased;
+static LRESULT CALLBACK se_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_ERASEBKGND) {
+        PAINTSTRUCT ps;
+        se_erased++;
+        BeginPaint(h, &ps);
+        EndPaint(h, &ps);
+        return 1;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void test_show_erase(HINSTANCE inst)
+{
+    WNDCLASSA wc = { 0, se_proc, 0, 0, inst, NULL, NULL, NULL, NULL, "GTSHOWER" };
+    RegisterClassA(&wc);
+    int ok = 1;
+    for (int clip = 0; clip < 2; clip++) {
+        HWND p = CreateWindowExA(0, "STATIC", "show", WS_POPUP | (clip ? WS_CLIPCHILDREN : 0), 0, 0, 60, 60, NULL, NULL, NULL, NULL);
+        HWND c = CreateWindowExA(0, "GTSHOWER", "", WS_CHILD | WS_VISIBLE, 10, 10, 20, 20, p, NULL, inst, NULL);
+        se_erased = 0;
+        ShowWindow(p, SW_SHOWNA);
+        RECT r;
+        int pending = GetUpdateRect(c, &r, FALSE);
+        ok &= clip ? se_erased == 1 && !pending : se_erased == 0 && pending;
+        DestroyWindow(p);
+    }
+    UnregisterClassA("GTSHOWER", inst);
+    if (!ok)
+        fail(208, "children erased when the parent is shown");
+}
+
+/* SysAnimate32 with a run-length encoded clip: frames after the first
+ * are decoded as RLE (delta frames over the picture before), and
+ * ACS_TRANSPARENT shows the parent's WM_CTLCOLORSTATIC brush where the
+ * frame has the colour of the clip's first pixel (Half-Life's menu logo) */
+static HBRUSH an_red;
+static LRESULT CALLBACK an_parent(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_CTLCOLORSTATIC)
+        return (LRESULT)an_red;
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void put32(BYTE *p, DWORD v) { memcpy(p, &v, 4); }
+static int avi_chunk(BYTE *p, const char *id, const void *d, DWORD n)
+{
+    memcpy(p, id, 4);
+    put32(p + 4, n);
+    memcpy(p + 8, d, n);
+    return 8 + (int)n + (int)(n & 1);
+}
+
+static void test_animate(HINSTANCE inst)
+{
+    /* 4x2, bottom up: 0 = black, 1 = blue, 2 = green. Frame 0 all blue,
+     * frame 1 one green pixel at (1, bottom), frame 2 two at the top left */
+    static const BYTE f0[] = { 4, 1, 0, 0, 4, 1, 0, 1 }, f1[] = { 0, 2, 1, 0, 1, 2, 0, 1 }, f2[] = { 0, 0, 2, 2, 0, 1 };
+    struct { BITMAPINFOHEADER h; RGBQUAD c[3]; } fmt = { { sizeof(BITMAPINFOHEADER), 4, 2, 1, 8, BI_RLE8, 0, 0, 0, 3, 0 },
+                                                       { { 0, 0, 0, 0 }, { 255, 0, 0, 0 }, { 0, 255, 0, 0 } } };
+    BYTE avih[56] = { 0 }, file[512], movi[128], hdrl[256];
+    put32(avih, 100000);
+    int n = 0, m = 0;
+    memcpy(hdrl, "hdrl", 4);
+    n = 4 + avi_chunk(hdrl + 4, "avih", avih, sizeof avih);
+    BYTE strl[128];
+    memcpy(strl, "strl", 4);
+    int sn = 4 + avi_chunk(strl + 4, "strf", &fmt, sizeof fmt);
+    n += avi_chunk(hdrl + n, "LIST", strl, (DWORD)sn);
+    memcpy(movi, "movi", 4);
+    m = 4 + avi_chunk(movi + 4, "00db", f0, sizeof f0);
+    m += avi_chunk(movi + m, "00dc", f1, sizeof f1);
+    m += avi_chunk(movi + m, "00dc", f2, sizeof f2);
+    int len = 12;
+    memcpy(file, "RIFF", 4);
+    memcpy(file + 8, "AVI ", 4);
+    len += avi_chunk(file + len, "LIST", hdrl, (DWORD)n);
+    len += avi_chunk(file + len, "LIST", movi, (DWORD)m);
+    put32(file + 4, (DWORD)len - 8);
+    char path[MAX_PATH];
+    GetTempPathA(sizeof path - 16, path);
+    lstrcatA(path, "GTANIM.AVI");
+    HANDLE fh = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    DWORD wr = 0;
+    int ok = fh != INVALID_HANDLE_VALUE && WriteFile(fh, file, (DWORD)len, &wr, NULL) && wr == (DWORD)len;
+    if (fh != INVALID_HANDLE_VALUE)
+        CloseHandle(fh);
+    HMODULE cc = LoadLibraryA("COMCTL32.DLL");
+    void (WINAPI *init)(void) = cc ? (void (WINAPI *)(void))(void *)GetProcAddress(cc, "InitCommonControls") : NULL;
+    if (init)
+        init();
+    an_red = CreateSolidBrush(RGB(255, 0, 0));
+    WNDCLASSA wc = { 0, an_parent, 0, 0, inst, NULL, NULL, NULL, NULL, "GTANPAR" };
+    RegisterClassA(&wc);
+    HWND p = CreateWindowExA(WS_EX_TOPMOST, "GTANPAR", "", WS_POPUP | WS_VISIBLE, 0, 0, 40, 20, NULL, NULL, inst, NULL);
+    for (int tr = 0; ok && tr < 2; tr++) {
+        HWND a = CreateWindowExA(0, ANIMATE_CLASSA, "", WS_CHILD | WS_VISIBLE | (tr ? ACS_TRANSPARENT : 0), 0, 0, 4, 2, p, NULL, inst, NULL);
+        ok &= a && SendMessageA(a, ACM_OPENA, 0, (LPARAM)path) && SendMessageA(a, ACM_PLAY, 1, MAKELONG(2, 2));
+        SendMessageA(a, ACM_STOP, 0, 0);
+        InvalidateRect(a, NULL, FALSE);
+        UpdateWindow(a);
+        HDC dc = GetDC(a);
+        COLORREF top0 = GetPixel(dc, 0, 0), top2 = GetPixel(dc, 2, 0), bot0 = GetPixel(dc, 0, 1), bot1 = GetPixel(dc, 1, 1);
+        ReleaseDC(a, dc);
+        COLORREF blue = tr ? RGB(255, 0, 0) : RGB(0, 0, 255);
+        ok &= top0 == RGB(0, 255, 0) && bot1 == RGB(0, 255, 0) && top2 == blue && bot0 == blue;
+        DestroyWindow(a);
+    }
+    DestroyWindow(p);
+    UnregisterClassA("GTANPAR", inst);
+    DeleteObject(an_red);
+    DeleteFileA(path);
+    if (!ok)
+        fail(209, "SysAnimate32: RLE frames after the first, ACS_TRANSPARENT");
+}
+
 /* CreateHalftonePalette: 256 colours, the default palette's 20 static ones
  * at both ends, black and white among them */
 static void test_halftone(void)
@@ -2901,6 +3022,8 @@ void __stdcall start(void)
     test_props(w);
     test_last_popup();
     test_lock_update();
+    test_show_erase(inst);
+    test_animate(inst);
     test_halftone();
     test_mpr();
     test_cursors();

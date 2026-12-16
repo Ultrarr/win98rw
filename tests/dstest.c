@@ -379,7 +379,12 @@ static void check_stream(void)
 
     DWORD t0 = timeGetTime();
     OK(33, IDirectSoundBuffer_Play(s, 0, 0, DSBPLAY_LOOPING), "Play of the stream");
-    while (timeGetTime() - t0 < 700) {
+    /* until the refills went once through the end, or 2 s. Not a fixed
+     * 0.7 s: with the PC speaker the clock counts its IRQ 0 ticks, and when
+     * ticks are lost (QEMU under load, interrupts off too long) the kernel
+     * puts the clock ahead by the RTC once a second, so timeGetTime can jump
+     * by 100 ms or more while the play cursor moves at the sound's pace */
+    while (timeGetTime() - t0 < 2000 && (fed < size + 2048 || !wraps)) {
         Sleep(20);
         OK(34, IDirectSoundBuffer_GetCurrentPosition(s, &play, &write), "GetCurrentPosition");
         /* refill everything from where we stopped up to the play cursor */
@@ -397,7 +402,7 @@ static void check_stream(void)
         next = (next + n) % size;
         fed += n;
     }
-    num("bytes streamed in 0.7 s", (long)fed);
+    num("bytes streamed", (long)fed);
     num("wrapped locks", (long)wraps);
     CHECK(36, fed >= 22050 && wraps >= 1, "the stream was not fed through the end");
     /* 0.7 s of a 0.5 s buffer passed its middle at least once */

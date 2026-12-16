@@ -1,0 +1,36 @@
+; The mode list of W16MODE.DRV (MODEPROBE on test.img): what Windows 98
+; reads from the driver's software key, MODES\<bpp>\<width>,<height>.
+; The driver's ValidateMode keeps 8, 16 and 32 bpp up to 1200 KiB and
+; refuses 24 bpp; VGA.DRV serves 4 bpp (a restart on Windows 98).
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=Display
+
+[Manufacturer]
+win98rw=Models
+
+[Models]
+"Test display (modes)"=Display,ROOT\W98RW0002
+
+[Display]
+AddReg=Display.AddReg,Modes.AddReg
+
+[Display.AddReg]
+HKR,,DevLoader,,*vdd
+HKR,DEFAULT,drv,,w16mode.drv
+
+[Modes.AddReg]
+HKR,"MODES\4\640,480",drv,,vga.drv
+HKR,"MODES\4\640,480",vdd,,*vdd
+HKR,"MODES\8\640,480",,,"60,75"
+HKR,"MODES\8\800,600"
+HKR,"MODES\8\1024,768"
+HKR,"MODES\8\1280,1024"
+HKR,"MODES\16\640,480"
+HKR,"MODES\16\800,600"
+HKR,"MODES\16\1024,768"
+HKR,"MODES\24\640,480"
+HKR,"MODES\32\640,480"
+HKR,"MODES\32\800,600"

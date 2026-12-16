@@ -1204,6 +1204,7 @@ static void clear_shift(struct vm *v)
 
 static struct vm *owner;            /* display owner: the GUI */
 static int display_depth;
+static u32 display_res;              /* GDI's resolution, height << 16 | width, or 0 */
 static int owner_pm;                /* registered from protected mode */
 static u32 owner_ev;
 #define EV_SCREEN 1                 /* the screen is the owner's again */
@@ -1787,6 +1788,7 @@ u16 vm_psp(void) { return sda_lin ? peek16(sda_lin + 0x10) : 0; }
 
 struct vm *vm_display_owner(void) { return owner; }
 int vm_display_depth(void) { return display_depth; }
+u32 vm_display_res(void) { return display_res; }
 
 u8 *vm_text(struct vm *v, u32 off)
 {
@@ -1965,6 +1967,7 @@ static void drop_owner(void)
 void vm_owner_gone(void)
 {
     display_depth = 0;
+    display_res = 0;
     if (owner && owner_pm)
         drop_owner();
 }
@@ -2039,12 +2042,21 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
             vm_close(t);
         }
         return 0;
-    case 0x17:                      /* depth for the driver's next VDD queries */
+    case 0x17:                      /* mode for the driver's next VDD queries */
+        /* ECX depth (0: the boot setting, and the boot resolution too),
+         * EDX height << 16 | width (0: keep the resolution) */
         if (!pm || vm_cur->id != 1 || vm_cur != vm_focus || (owner && owner != vm_cur))
             return 8;
-        if (cx && cx != 8 && cx != 16 && cx != 32)
+        if (cx && cx != 8 && cx != 16 && cx != 24 && cx != 32)
+            return 7;
+        if (r->edx && ((r->edx & 0xFFFF) < 320 || (r->edx & 0xFFFF) > 4096 ||
+                       (r->edx >> 16) < 200 || (r->edx >> 16) > 4096))
             return 7;
         display_depth = (int)cx;
+        if (!cx)
+            display_res = 0;
+        else if (r->edx)
+            display_res = r->edx;
         return 0;
     case 0x09:
         if (!(r->ecx & 1)) {

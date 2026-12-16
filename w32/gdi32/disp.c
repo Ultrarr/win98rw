@@ -29,6 +29,7 @@ int screen_ready;
 u8 font16[256 * 16], font8[256 * 8];
 static int mode_set;
 static BOOL (WINAPI *display_depth)(DWORD);
+static BOOL (WINAPI *display_mode)(DWORD, DWORD, DWORD);
 static const struct w98rw_mode *desk_mode;  /* the desktop's VBE mode; NULL: 13h or none */
 int dac_vga = 1;
 
@@ -201,6 +202,198 @@ static int reg_display(const char *name, char *out, DWORD n)
     return 1;
 }
 
+/* ------------------------------------------- the display driver's modes */
+
+/* Windows 98 lists the desktop modes of an installed display driver
+ * from its software key, as the driver's INF wrote them:
+ * Class\Display\NNNN\MODES\<bpp>\<width>,<height> (the default value
+ * lists refresh rates; values drv and vdd name another driver for that
+ * mode, such as VGA.DRV at 4 bpp). It keeps those the driver's
+ * ValidateMode accepts. Ours: the instance whose DEFAULT\drv is the
+ * file named by W98RW_DISPLAY. See docs/cleanroom/win16-display.md,
+ * "Display modes of the driver". */
+static struct w98rw_mode reg_modes[96];
+static int nreg_modes = -1, reg_found;
+
+static const char *base_name(const char *p)
+{
+    const char *b = p;
+    for (; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            b = p + 1;
+    return b;
+}
+
+static int dec(const char **p)
+{
+    int v = 0, n = 0;
+    while (**p >= '0' && **p <= '9' && n++ < 6)
+        v = v * 10 + *(*p)++ - '0';
+    return n ? v : -1;
+}
+
+static int reg_mode_cmp(const struct w98rw_mode *a, const struct w98rw_mode *b)
+{
+    if (a->bpp != b->bpp)
+        return a->bpp < b->bpp ? -1 : 1;
+    if (a->w != b->w)
+        return a->w < b->w ? -1 : 1;
+    return a->h < b->h ? -1 : a->h > b->h;
+}
+
+static void add_reg_mode(int w, int h, int bpp, int other)
+{
+    if (nreg_modes >= (int)(sizeof reg_modes / sizeof reg_modes[0]))
+        return;
+    struct w98rw_mode m;
+    memset(&m, 0, sizeof m);
+    m.w = (WORD)w; m.h = (WORD)h; m.bpp = (WORD)bpp;
+    m.pitch = (DWORD)(w * ((bpp + 7) / 8));
+    if (bpp == 16) {                    /* the drivers' usual choice; the PDEVICE says on setting */
+        m.rmask = 0xF800; m.gmask = 0x07E0; m.bmask = 0x001F;
+    } else if (bpp >= 24) {
+        m.rmask = 0xFF0000; m.gmask = 0x00FF00; m.bmask = 0x0000FF;
+    }
+    m.flags = W98RW_MODE_DRIVER | (other ? W98RW_MODE_OTHERDRV : 0);
+    int i = nreg_modes;
+    for (int k = 0; k < nreg_modes; k++)
+        if (!reg_mode_cmp(&reg_modes[k], &m))
+            return;
+    while (i > 0 && reg_mode_cmp(&reg_modes[i - 1], &m) > 0) {
+        reg_modes[i] = reg_modes[i - 1];
+        i--;
+    }
+    reg_modes[i] = m;
+    nreg_modes++;
+}
+
+static void join_key(char *out, unsigned n, const char *a, const char *b)
+{
+    unsigned i = 0;
+    for (; *a && i + 1 < n; a++)
+        out[i++] = *a;
+    if (i + 1 < n)
+        out[i++] = '\\';
+    for (; *b && i + 1 < n; b++)
+        out[i++] = *b;
+    out[i] = 0;
+}
+
+static void scan_reg_modes(void)
+{
+    if (nreg_modes >= 0)
+        return;
+    nreg_modes = 0;
+    char want[64], v[64], inst[16], sub[96], bpp[16], res[32];
+    DWORD n = GetEnvironmentVariableA("W98RW_DISPLAY", want, sizeof want);
+    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = a ? (void *)GetProcAddress(a, "RegQueryValueExA") : NULL;
+    LONG (WINAPI *enumk)(HKEY, DWORD, LPSTR, DWORD) = a ? (void *)GetProcAddress(a, "RegEnumKeyA") : NULL;
+    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
+    HKEY c, k;
+    if (!n || n >= sizeof want || !open || !query || !enumk || !close ||
+        open(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\Display", 0, KEY_READ, &c))
+        return;
+    const char *drv = base_name(want);
+    int found = 0;
+    for (DWORD i = 0; !found && !enumk(c, i, inst, sizeof inst); i++) {
+        DWORD t = 0, cb = sizeof v - 1;
+        join_key(sub, sizeof sub, inst, "DEFAULT");
+        if (open(c, sub, 0, KEY_READ, &k))
+            continue;
+        LONG r = query(k, "drv", NULL, &t, (BYTE *)v, &cb);
+        close(k);
+        if (r || t != REG_SZ)
+            continue;
+        v[cb < sizeof v ? cb : sizeof v - 1] = 0;
+        if (stricmp_(base_name(v), drv))
+            continue;
+        found = reg_found = 1;
+        join_key(sub, sizeof sub, inst, "MODES");
+        HKEY m;
+        if (open(c, sub, 0, KEY_READ, &m))
+            break;
+        for (DWORD b = 0; !enumk(m, b, bpp, sizeof bpp); b++) {
+            const char *p = bpp;
+            int depth = dec(&p);
+            HKEY bk;
+            if (depth <= 0 || *p || open(m, bpp, 0, KEY_READ, &bk))
+                continue;
+            for (DWORD j = 0; !enumk(bk, j, res, sizeof res); j++) {
+                p = res;
+                int w = dec(&p), h = *p == ',' ? (p++, dec(&p)) : -1;
+                if (w < 320 || h < 200 || *p)
+                    continue;
+                /* a mode served by another driver (VGA.DRV at 4 bpp) */
+                int other = 0;
+                if (!open(bk, res, 0, KEY_READ, &k)) {
+                    cb = sizeof v - 1;
+                    if (!query(k, "drv", NULL, &t, (BYTE *)v, &cb) && t == REG_SZ && cb) {
+                        v[cb < sizeof v ? cb : sizeof v - 1] = 0;
+                        other = v[0] && stricmp_(base_name(v), drv);
+                    }
+                    close(k);
+                }
+                if (other) {
+                    add_reg_mode(w, h, depth, 1);
+                    continue;
+                }
+                if (depth != 8 && depth != 16 && depth != 24 && depth != 32)
+                    continue;
+                int ok = drv_validate(w, h, depth);
+                if (ok <= 0)            /* yes, or no ValidateMode to ask */
+                    add_reg_mode(w, h, depth, 0);
+            }
+            close(bk);
+        }
+        close(m);
+    }
+    close(c);
+    dbgout("gdi: %d desktop modes of display driver %s\n", nreg_modes, drv);
+}
+
+/* The modes a hosted display driver offers for the desktop, as
+ * Windows 98's EnumDisplaySettings lists them; -1 without such a
+ * driver or without a registry list for it (then the VBE list is the
+ * card's list). */
+int disp_driver_modes(const struct w98rw_mode **list)
+{
+    if (!disp_hosted() || !drv_can_resume())
+        return -1;
+    scan_reg_modes();
+    *list = reg_modes;
+    return reg_found ? nreg_modes : -1;
+}
+
+EXPORT int WINAPI W98RW_DispDriverModes(struct w98rw_mode *out, int max)
+{
+    disp_init();
+    const struct w98rw_mode *l;
+    int n = disp_driver_modes(&l);
+    for (int i = 0; i < n && i < max; i++)
+        out[i] = l[i];
+    return n;
+}
+
+/* The hosted driver's ValidateMode for w x h x bpp: 0 yes, 1-4 the
+ * VALMODE_NO reasons, -1 without a hosted driver or the export. */
+EXPORT int WINAPI W98RW_DispValidate(int w, int h, int bpp)
+{
+    disp_init();
+    return disp_hosted() && drv_can_resume() ? drv_validate(w, h, bpp) : -1;
+}
+
+/* a registry mode that belongs to another driver (Windows 98: restart) */
+static int other_driver_mode(int w, int h, int bpp)
+{
+    scan_reg_modes();
+    for (int i = 0; i < nreg_modes; i++)
+        if (reg_modes[i].w == w && reg_modes[i].h == h && reg_modes[i].bpp == bpp)
+            return (reg_modes[i].flags & W98RW_MODE_OTHERDRV) != 0;
+    return 0;
+}
+
 /* the mode to start in: 0 for none (W98RW_VIDEO=off) */
 static int start_mode(int *w, int *h, int *bpp)
 {
@@ -288,6 +481,7 @@ void disp_init(void)
     HMODULE k = GetModuleHandleA("KERNEL32.DLL");
     rm_int = (void *)GetProcAddress(k, "W98RW_RealModeInt");
     display_depth = (void *)GetProcAddress(k, "W98RW_DisplayDepth");
+    display_mode = (void *)GetProcAddress(k, "W98RW_DisplayMode");
     xfer = (void *)GetProcAddress(k, "W98RW_TransferBuffer");
     map_phys = (void *)GetProcAddress(k, "W98RW_MapPhysical");
     default_pal();
@@ -389,6 +583,23 @@ int disp_hosted(void)
     return drv_on || native_desk.bits;
 }
 
+/* VDD_GET_DISPLAY_CONFIG answers w x h x bpp from now on */
+static int vdd_mode(int w, int h, int bpp)
+{
+    if (display_mode)
+        return display_mode((DWORD)w, (DWORD)h, (DWORD)bpp) != 0;
+    return display_depth && display_depth((DWORD)bpp);
+}
+
+/* The driver could not set a mode, not even the old one: VBE. */
+static int driver_lost(int w, int h, int bpp)
+{
+    drv_exit();
+    if (display_depth)
+        display_depth(0);
+    return vbe_mode(disp_find(w, h, bpp));
+}
+
 static int resume_driver(void)
 {
     screen = native_desk;
@@ -398,14 +609,41 @@ static int resume_driver(void)
     drv_on = 1;
     /* Enable can select a different depth from the boot setting.
      * ReEnable reads the requested mode from VDD_GET_DISPLAY_CONFIG. */
-    if (display_depth)
-        display_depth(screen.bpp);
+    vdd_mode(screen.w, screen.h, screen.bpp);
     if (drv_reenable(screen.bpp))
         return 1;
-    drv_exit();
-    if (display_depth)
-        display_depth(0);
-    return vbe_mode(disp_find(screen.w, screen.h, screen.bpp));
+    return driver_lost(screen.w, screen.h, screen.bpp);
+}
+
+/* DirectDraw has the driver in a mode of its own; drv_desk is the
+ * desktop to go back to. */
+static struct surf drv_desk;
+static int drv_away;
+
+/* The driver sets w x h x bpp through VDD and ReEnable. On failure the
+ * mode on the screen before is set again. */
+static int driver_mode(int w, int h, int bpp)
+{
+    int ow = screen.w, oh = screen.h, ob = screen.bpp;
+    if (!drv_can_resume() || !vdd_mode(w, h, bpp))
+        return 0;
+    if (drv_reenable_mode(w, h, bpp, 0))
+        return 1;
+    dbgout("gdi: display driver refused %dx%dx%d\n", w, h, bpp);
+    if (!vdd_mode(ow, oh, ob) || !drv_reenable_mode(ow, oh, ob, 0))
+        driver_lost(ow, oh, ob);
+    return 0;
+}
+
+/* back from DirectDraw's driver mode to the desktop's, exactly */
+static int driver_back(void)
+{
+    struct surf d = drv_desk;
+    drv_away = 0;
+    if (vdd_mode(d.w, d.h, d.bpp) && drv_reenable_mode(d.w, d.h, d.bpp, 0) && screen.pitch == d.pitch &&
+        screen.gmask == d.gmask)
+        return 1;
+    return driver_lost(d.w, d.h, d.bpp);
 }
 
 int disp_follow(const struct w98rw_mode *k)
@@ -413,20 +651,36 @@ int disp_follow(const struct w98rw_mode *k)
     if (!mode_set || !rm_int || !map_phys || !screen.is_screen)
         return 0;
     if (drv_on || native_desk.bits) {
-        if ((k->flags & (W98RW_MODE_X | W98RW_MODE_13H)) || !drv_can_resume() ||
-            (k->bpp != 8 && k->bpp != 16))
+        if ((k->flags & (W98RW_MODE_X | W98RW_MODE_13H)) || !drv_can_resume())
             return 0;
-        const struct surf *desk = drv_on ? &screen : &native_desk;
+        int by_driver = (k->flags & W98RW_MODE_DRIVER) != 0;
+        if (!by_driver && k->bpp != 8 && k->bpp != 16)
+            return 0;
+        const struct surf *desk = drv_away ? &drv_desk : drv_on ? &screen : &native_desk;
         cursor_hide();
         drv_sync();
-        if (k->bpp == desk->bpp && k->w == desk->w && k->h == desk->h && k->pitch == (u32)desk->pitch &&
+        if (k->bpp == desk->bpp && k->w == desk->w && k->h == desk->h &&
+            (by_driver || k->pitch == (u32)desk->pitch) &&
             (k->bpp == 8 || (k->rmask == desk->rmask && k->gmask == desk->gmask && k->bmask == desk->bmask))) {
             if (!drv_on && !resume_driver())
                 return 0;
+            if (drv_away && !driver_back())
+                return 0;
+        } else if (by_driver) {
+            /* Windows 98 sets the modes of the driver's list through
+             * the driver, as ChangeDisplaySettings does. */
+            if (!drv_on && !resume_driver())
+                return 0;
+            if (!drv_away)
+                drv_desk = screen;
+            if (!driver_mode(k->w, k->h, k->bpp))
+                return 0;
+            drv_away = 1;
         } else {
             if (drv_on)
-                native_desk = screen;
+                native_desk = drv_away ? drv_desk : screen;
             drv_on = 0;
+            drv_away = 0;
             if (!vbe_mode(k)) {
                 resume_driver();
                 return 0;
@@ -460,9 +714,13 @@ ready:
  * (or DirectDraw sets its own and GDI draws into a shadow) */
 void disp_unfollow(void)
 {
-    if (native_desk.bits) {
+    if (native_desk.bits || drv_away) {
         cursor_hide();
-        resume_driver();
+        drv_sync();
+        if (native_desk.bits)
+            resume_driver();
+        else
+            driver_back();
         cursor_forget();
         return;
     }
@@ -489,18 +747,26 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
         return 0;
     if (!mode_set || !rm_int || !map_phys)
         return -2;
-    BOOL (WINAPI *depth)(DWORD) = NULL;
-    if (drv_on) {
-        if (!drv_can_resume() || w != screen.w || h != screen.h || (bpp != 8 && bpp != 16 && bpp != 32))
+    int hosted = drv_on;
+    if (hosted) {
+        /* Windows 98 asks the driver's ValidateMode. A mode the registry
+         * gives to another driver needs a restart there, and changes
+         * nothing. Without ValidateMode only the depth can change. */
+        if (!drv_can_resume() || (!display_mode && (w != screen.w || h != screen.h)) ||
+            (!display_mode && !display_depth))
             return -2;
-        depth = display_depth;
-        if (!depth)
+        if (other_driver_mode(w, h, bpp))
+            return 1;                   /* DISP_CHANGE_RESTART */
+        if (bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+            return -2;
+        int v = drv_validate(w, h, bpp);
+        if (v > 0 || (v < 0 && ((w != screen.w || h != screen.h) || bpp == 24)))
             return -2;
     }
-    /* ReEnable sets the driver's own mode. Its depth need not be
-     * present in the BIOS list used by the VBE path. */
-    const struct w98rw_mode *m = depth ? NULL : disp_find(w, h, bpp);
-    if (!depth && !m)
+    /* ReEnable sets the driver's own mode. It need not be present in
+     * the BIOS list used by the VBE path. */
+    const struct w98rw_mode *m = hosted ? NULL : disp_find(w, h, bpp);
+    if (!hosted && !m)
         return -2;
     if (test)
         return 0;
@@ -509,16 +775,9 @@ EXPORT LONG WINAPI W98RW_GdiSetMode(int w, int h, int bpp, BOOL test)
     const struct w98rw_mode *old = desk_mode;
     cursor_hide();
     drv_sync();
-    if (depth) {
-        if (!depth(bpp))
-            return -1;
-        if (!drv_reenable(bpp)) {
-            /* Even a successful call may leave the old format in place. */
-            if (!depth(screen.bpp) || !drv_reenable(screen.bpp)) {
-                drv_exit();
-                depth(0);
-                vbe_mode(disp_find(w, h, screen.bpp));
-            }
+    if (hosted) {
+        if (!driver_mode(w, h, bpp)) {
+            /* the old mode again, or VBE when the driver lost it */
             cursor_forget();
             dac_write(0, 256);
             display_owner(1);

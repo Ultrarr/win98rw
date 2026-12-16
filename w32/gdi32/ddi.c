@@ -369,13 +369,57 @@ EXPORT void WINAPI W98RW_DispUpdate(const RECT *r)
         bank_update(r);
 }
 
+/* With a hosted display driver that has a registry list, its modes
+ * (those it validates) and the VGA modes; else the card's VBE list. */
 EXPORT int WINAPI W98RW_DispModes(struct w98rw_mode *out, int max)
 {
     disp_init();
     vbe_scan();
-    for (int i = 0; i < vbe_nmodes && i < max; i++)
-        out[i] = vbe_modes[i];
-    return vbe_nmodes;
+    const struct w98rw_mode *l;
+    int nd = disp_driver_modes(&l), n = 0;
+    if (nd < 0) {
+        for (int i = 0; i < vbe_nmodes && i < max; i++)
+            out[i] = vbe_modes[i];
+        return vbe_nmodes;
+    }
+    for (int i = 0; i < nd; i++)
+        if (!(l[i].flags & W98RW_MODE_OTHERDRV)) {
+            if (n < max)
+                out[n] = l[i];
+            n++;
+        }
+    /* the VGA modes the runtime adds: 320x200x8 and Mode X */
+    for (int i = 0; i < vbe_nmodes; i++)
+        if ((vbe_modes[i].flags & (W98RW_MODE_13H | W98RW_MODE_X)) ||
+            (vbe_modes[i].w == 320 && vbe_modes[i].h == 200 && vbe_modes[i].bpp == 8)) {
+            if (n < max)
+                out[n] = vbe_modes[i];
+            n++;
+        }
+    return n;
+}
+
+/* a mode the hosted driver sets for DirectDraw (it validates it) */
+static const struct w98rw_mode *driver_mode_for(const struct w98rw_mode *m)
+{
+    static struct w98rw_mode k;
+    const struct w98rw_mode *l;
+    int nd = disp_driver_modes(&l);
+    if (nd < 0 || (m->flags & (W98RW_MODE_13H | W98RW_MODE_X)) ||
+        (m->bpp != 8 && m->bpp != 16 && m->bpp != 24 && m->bpp != 32))
+        return NULL;
+    int v = drv_validate(m->w, m->h, m->bpp), listed = 0;
+    for (int i = 0; i < nd; i++)
+        if (l[i].w == m->w && l[i].h == m->h && l[i].bpp == m->bpp && !(l[i].flags & W98RW_MODE_OTHERDRV))
+            listed = 1;
+    if (v > 0 || (v < 0 && !listed))
+        return NULL;
+    memset(&k, 0, sizeof k);
+    k.w = m->w; k.h = m->h; k.bpp = m->bpp;
+    k.pitch = (DWORD)m->w * ((m->bpp + 7) / 8);
+    k.rmask = m->rmask; k.gmask = m->gmask; k.bmask = m->bmask;
+    k.flags = W98RW_MODE_DRIVER;
+    return &k;
 }
 
 EXPORT BOOL WINAPI W98RW_DispInfo(struct w98rw_disp *d)
@@ -433,9 +477,21 @@ EXPORT BOOL WINAPI W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_di
         if (vbe_modes[i].w == m->w && vbe_modes[i].h == m->h && vbe_modes[i].bpp == m->bpp &&
             (!m->rmask || vbe_modes[i].rmask == m->rmask))
             k = &vbe_modes[i];
+    /* the driver's own mode first, VBE when the driver refuses it */
+    const struct w98rw_mode *kd = (!dd_owned || dd_follow) ? driver_mode_for(m) : NULL;
+    u8 *fb;
+    if (kd && disp_follow(kd)) {
+        dd_owned = dd_follow = 1;
+        cursor_update();
+        mem_free(mx_shadow);
+        mx_shadow = NULL;
+        fb = screen.bits;
+        k = kd;
+        goto mode_is_set;
+    }
     if (!k || !rm_int)
         return FALSE;
-    u8 *fb = vbe_map(k);
+    fb = vbe_map(k);
     if (!fb)
         return FALSE;
     if ((!dd_owned || dd_follow) && disp_follow(k)) {
@@ -498,7 +554,12 @@ mode_is_set:
     cur.w = k->w; cur.h = k->h; cur.bpp = k->bpp; cur.pitch = (int)k->pitch;
     cur.rmask = k->rmask; cur.gmask = k->gmask; cur.bmask = k->bmask;
     cur.fb = fb;
-    cur.vram_size = accel_vlb_vram(fb, vram_of(k));
+    if (k->flags & W98RW_MODE_DRIVER) {     /* what the driver set: its PDEVICE */
+        cur.pitch = screen.pitch;
+        cur.rmask = screen.rmask; cur.gmask = screen.gmask; cur.bmask = screen.bmask;
+        cur.vram_size = (DWORD)(screen.pitch * screen.h);
+    } else
+        cur.vram_size = accel_vlb_vram(fb, vram_of(k));
     cur.flags = W98RW_DISP_DD;
     if (dd_follow)
         cur.flags |= W98RW_DISP_GDI;

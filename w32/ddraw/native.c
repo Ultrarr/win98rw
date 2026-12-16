@@ -748,6 +748,7 @@ int native_init(void)
     native.surf.GetBltStatus = n_GetBltStatus;
     native.surf.GetFlipStatus = n_GetFlipStatus;
     overlay_caps(&hal);
+    hel_driver_modes(hal.lpModeInfo, hal.dwNumModes);
     ddrv = &native;
     active = 1;
     dbgout("ddraw: HAL of the display driver: %s, callbacks %x/%x, %u KiB video memory\n",
