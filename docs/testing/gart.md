@@ -39,11 +39,20 @@ address, a pattern written and read back) and the `GARTAddress` and
 `HKLM\Software\ATI Technologies\Driver\NNNN\3DHAL`. It appends to
 `C:\NLPROBE.LOG`. It also lists DirectDraw's heap list for the driver
 (on Windows 98 from the global object, `ddrawi.h` layout); `/R` first
-lists the display class and ATI registry keys with their values. In CI the same path runs with a test driver
+lists the display class and ATI registry keys with their values; `/P`
+dumps the PCI configuration space of buses 0 and 1 before and after
+`DirectDrawCreate` (the bridge's aperture registers and both AGP
+capability blocks, ports CF8h/CFCh, which Windows 98 SE also lets a
+Win32 program use). In CI the same path runs with a test driver
 (`HALTEST /N` on `wdm.img`, [cleanroom/gart.md](../cleanroom/gart.md#7-directdraw-nonlocal-heaps)).
 
 With full BASE the kernel log fills with VDD traces and loses its
-middle; send COM1 to a pipe to keep the `gart:` lines. `PCIMP.PCI`
+middle; send COM1 to a pipe to keep the `gart:` lines. 86Box has no
+debug port, so set `W98RW_TRACE=2` to get the DDRAW and Win16 traces
+into the same log (`w32: ...` lines) and `W98RW_REGTRACE=1` for the
+registry reads of the 32-bit driver DLLs. Together with
+`W98RW_W16TRACE=1` the log overflows; `W98RW_TRACE=2` with
+`W98RW_DDTRACE=1` alone keeps COM1 complete. `PCIMP.PCI`
 needs `PCI.DLL` in `C:\WINDOWS\SYSTEM` (`ntkern: PCIMP.PCI needs
 PCI.dll` otherwise).
 

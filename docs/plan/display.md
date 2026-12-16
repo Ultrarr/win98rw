@@ -17,7 +17,7 @@ also differ in board, CPU and video memory.
 | C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
-| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured: the GART works, but BASE lists no nonlocal heap on win98rw (C06d). C06c covers blit flags and automatic placement. |
+| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured: the GART works, but BASE lists no nonlocal heap on win98rw (C06d, Partial (#PR): GART translation and AGP enable match SE). C06c covers blit flags and automatic placement. |
 | C07 | Partial (#464) | The kernel now offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro pass with it. Repeat on LT Pro AGP, XL PCI and Radeon (QEMU RV100). |
 | C08 | Partial (#446, #464) | `W98RW_W16PTR` was removed and display PnP is the default. Full BASE on Rage Pro AGP passed `DISPCHK /D` without `W98RW_DDRAW_WC=0`; test that on PCI, with ATIR3 and on Pentium II before retiring the override. |
 
@@ -109,6 +109,23 @@ aperture less the driver's 4 MiB is SE's 28 MiB.
 **C06d.** Find which answer makes BASE list a nonlocal heap on SE:
 the VDD 83h `1Eh`/`1Fh` replies, the DDRAW VxD, the registry or a later
 `DDHAL_SetInfo`. Copies, memory return and mode changes wait for it.
+
+Partial (#PR). Two differences from SE are fixed and measured on the
+C06b profile. `GARTPhysAddress` is now E6000000h as on SE: the
+driver translates `GARTAddress` through the
+[read-only directory view](../cleanroom/vdd.md#the-display-directory-query),
+which now maps committed GART pages to their aperture address. The
+AGP command registers now match SE at boot (440BX A8h = 302h, Rage
+Pro 58h = 07000302h, [gart.md](../cleanroom/gart.md#agp-enable)).
+The 16-bit DDHALINFO still lists one heap with caps 0, where SE's
+local heap excludes `DDSCAPS_NONLOCALVIDMEM`. Ruled out on win98rw:
+the `DDRAW.DLL` file version (4.06 to 4.09 give the same result) and
+the 32-bit driver's registry reads (`W98RW_REGTRACE=1`: only
+`DDHAL\AGPEmulate` and `3DHAL\noagpwc`, both absent, see
+[ati-base.md](../cleanroom/ati-base.md#local-and-nonlocal-video-memory)).
+Next: the mini-VDD's 83h replies before `DDHAL_SetInfo` on SE, and
+VDD API BFh, which win98rw does not provide and the driver calls once
+per mode.
 
 **C06c.** Compare direction-specific nonlocal blit caps and automatic
 placement against the operations the installed driver actually accepts.

@@ -229,7 +229,7 @@ static void trace_call(u32 fn, const u32 *a, u32 e)
     key_path(key(a[0]), p, sizeof p);
     const char *sub = a[1] ? (const char *)a[1] : "";
     if (fn == VMM_REG_QUERY_VALUE_EX) {
-        u32 t = a[3] ? *(u32 *)a[3] : 0, n = a[5] ? *(u32 *)a[5] : 0, d = 0;
+        u32 t = a[3] && !e ? *(u32 *)a[3] : 0, n = a[5] && !e ? *(u32 *)a[5] : 0, d = 0;
         if (!e && a[4] && n >= 4)
             d = *(u32 *)a[4];
         kprintf("reg: query %s [%s] -> %u, type %u, %u bytes, %x\n", p, sub, e, t, n, d);
