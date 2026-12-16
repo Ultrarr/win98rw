@@ -21,6 +21,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include "../../common/lz4.h"
+#include "../../common/vendor/serial.h"
 
 typedef unsigned int u32;
 typedef unsigned short u16;
@@ -98,7 +99,7 @@ static u32 vcall(struct vr *r)
 
 static void log_raw(int on)
 {
-    struct vr r = { 0x45B, (u32)on, 0, 0, 0, 0 };
+    struct vr r = { W98RW_COM_CONTROL, (u32)on, 0, 0, 0, 0 };
     vcall(&r);
 }
 
@@ -130,7 +131,7 @@ static void wr32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(
 static void send_all(const u8 *p, u32 n)
 {
     while (n) {
-        struct vr r = { 0x459, 0, n, 0, (u32)p, 0 };
+        struct vr r = { W98RW_COM_WRITE, 0, n, 0, (u32)p, 0 };
         if (vcall(&r))
             return;                 /* the port is gone */
         p += r.c;
@@ -452,7 +453,7 @@ static void do_keys(u8 seq, const u8 *p, u32 n)
         /* a key's make and break codes stay together: the kernel's queue
          * drains a byte per timer tick */
         for (u32 t = 0;; t++) {
-            struct vr r = { 0x45C, 0, k, 0, (u32)(p + at), 0 };
+            struct vr r = { W98RW_COM_KEYS, 0, k, 0, (u32)(p + at), 0 };
             u32 e = vcall(&r);
             if (!e)
                 break;
@@ -471,7 +472,7 @@ static void do_mouse(u8 seq, const u8 *p, u32 n)
 {
     if (n < 16)
         return fail(seq, ERROR_INVALID_PARAMETER);
-    struct vr r = { 0x45D, rd32(p), rd32(p + 4), rd32(p + 8), rd32(p + 12), 0 };
+    struct vr r = { W98RW_COM_MOUSE, rd32(p), rd32(p + 4), rd32(p + 8), rd32(p + 12), 0 };
     vcall(&r);
     reply(T_MOUSE | 0x80, seq, 0);
 }
@@ -479,7 +480,7 @@ static void do_mouse(u8 seq, const u8 *p, u32 n)
 /* the kernel log from a position: the next position, then the text */
 static void do_log(u8 seq, const u8 *p, u32 n)
 {
-    struct vr r = { 0x45B, 4, CHUNK, n >= 4 ? rd32(p) : 0, (u32)(pay + 4), 0 };
+    struct vr r = { W98RW_COM_CONTROL, 4, CHUNK, n >= 4 ? rd32(p) : 0, (u32)(pay + 4), 0 };
     if (vcall(&r))
         return fail(seq, ERROR_NOT_SUPPORTED);
     wr32(pay, r.d);
@@ -490,7 +491,7 @@ static void do_log(u8 seq, const u8 *p, u32 n)
 static void drain(void)
 {
     for (int i = 0; i < 100; i++) {
-        struct vr r = { 0x458, 0, 0, 0, 0, 0 };
+        struct vr r = { W98RW_COM_STATUS, 0, 0, 0, 0, 0 };
         if (vcall(&r) || r.di >= 8192)
             break;
         Sleep(20);
@@ -507,7 +508,7 @@ static void do_reboot(u8 seq, const u8 *p, u32 n)
     log_raw(1);
     if (!hard)
         ExitWindowsEx(EWX_REBOOT | EWX_FORCE, 0);
-    struct vr r = { 0x456, 0, 0, 0, 0, 0 };
+    struct vr r = { W98RW_KLOG_FLUSH, 0, 0, 0, 0, 0 };
     vcall(&r);                      /* the log file and the disk cache out */
     __asm__ volatile("outb %b0, $0x64" :: "a"((u8)0xFE));
     ExitProcess(0);
@@ -520,7 +521,7 @@ static u32 wd_last;
 
 static void watchdog(u32 s)
 {
-    struct vr r = { 0x45B, 5, s, 0, 0, 0 };
+    struct vr r = { W98RW_COM_CONTROL, 5, s, 0, 0, 0 };
     vcall(&r);
     wd_s = s;
     wd_last = GetTickCount();
@@ -609,7 +610,7 @@ void __stdcall start(void)
         ExitProcess(2);
     if (!vendor_init())
         ExitProcess(3);
-    struct vr st = { 0x458, 0, 0, 0, 0, 0 };
+    struct vr st = { W98RW_COM_STATUS, 0, 0, 0, 0, 0 };
     if (vcall(&st) || !st.b) {
         note("no serial port");
         ExitProcess(1);
@@ -626,7 +627,7 @@ void __stdcall start(void)
     note("on the serial port at %x, %u baud", st.b, st.s);
     u32 crc_bad = 0, idle = 0;
     for (;;) {
-        struct vr r = { 0x45A, 0, sizeof rx - rx_n, 0, (u32)(rx + rx_n), 0 };
+        struct vr r = { W98RW_COM_READ, 0, sizeof rx - rx_n, 0, (u32)(rx + rx_n), 0 };
         if (vcall(&r)) {
             note("the serial port is gone");
             ExitProcess(1);

@@ -19,6 +19,7 @@
 #include "../lib/vendor.h"
 #include "../lib/drvmod.h"
 #include "../drivers/video.h"
+#include "../../common/vendor/drivers.h"
 #pragma GCC optimize("Os")        /* waits on port I/O: size matters, not speed */
 
 int accel_on;                       /* GDI draws through the accelerator */
@@ -76,7 +77,7 @@ static int pci_display(struct pci_dev *p)
 void *kdrv_map(u32 phys, u32 size, u32 cache)
 {
     u32 b = phys, c = size, d = cache;
-    return vendor(0x40C, &b, &c, &d, 0) ? NULL : (void *)b;
+    return vendor(W98RW_MAP_PHYS, &b, &c, &d, 0) ? NULL : (void *)b;
 }
 
 /* ------------------------------------------------------------- lock */

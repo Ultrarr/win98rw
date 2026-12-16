@@ -4,6 +4,7 @@
  * installable drivers).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../../common/vendor/process.h"
 
 /* KERNEL32's clock: the kernel's (vendor 401h), read from its hint page
  * without a call when the PIT runs at 1 ms (k32_ms) */
@@ -455,7 +456,7 @@ static void res_update(void)
     if (m != res_told) {
         res_told = m;
         u32 b = m;
-        vendor(0x31F, &b, NULL, NULL, 0);
+        vendor(W98RW_SET_TIMER_PERIOD, &b, NULL, NULL, 0);
     }
 }
 

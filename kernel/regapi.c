@@ -27,6 +27,7 @@
 #include "vmmint.h"
 #include "../common/reg.h"
 #include "../common/creg.h"
+#include "../common/vendor/registry.h"
 
 static char reg_dir[128];
 static u32 dirty;                   /* bit 0 HKLM, bit 1 HKU */
@@ -208,7 +209,7 @@ void registry_vendor_call(struct regs *r)
     memcpy(a, (const void *)r->ebx, sizeof a);
     int ok = 1;
     switch (fn) {
-    case 0x100:
+    case W98RW_REG_HIVE_INFO:
         if (umem(a[0], sizeof reg_dir) && uopt(a[1], 4)) {
             memcpy((void *)a[0], reg_dir, sizeof reg_dir);
             if (a[1])
@@ -216,7 +217,7 @@ void registry_vendor_call(struct regs *r)
             e = 0;
         }
         goto out;
-    case 0x101: {
+    case W98RW_REG_HIVE_IMAGE: {
         if (a[0] > 1 || !umem(a[2], 4))
             goto out;
         u32 cap = *(u32 *)a[2];
@@ -227,24 +228,24 @@ void registry_vendor_call(struct regs *r)
         e = !need ? 8 : a[1] && need > cap ? 234 : 0;   /* NOT_ENOUGH_MEMORY, MORE_DATA */
         goto out;
     }
-    case 0x102:
+    case W98RW_REG_HIVE_SAVED:
         dirty &= ~(1u << (a[0] & 1));
         e = 0;
         goto out;
-    case 0x103:
+    case W98RW_REG_CLOSE_ALL:
         nhk = 0;
         e = 0;
         goto out;
-    case 0x148: case 0x14A: ok = ustr(a[1]) && umem(a[2], 4); break;
-    case 0x149: case 0x155: break;
-    case 0x14B: case 0x14F: ok = ustr(a[1]); break;
-    case 0x14C: ok = umem(a[2], a[3] ? a[3] : 1); break;
-    case 0x14D: ok = ustr(a[1]) && ubuf(a[2], a[3]); break;
-    case 0x14E: ok = ustr(a[1]) && ustr(a[3]); break;
-    case 0x150: ok = a[2] && ubuf(a[2], a[3]) && uopt(a[5], 4) && ubuf(a[6], a[7]); break;
-    case 0x151: ok = ustr(a[1]) && uopt(a[3], 4) && ubuf(a[4], a[5]); break;
-    case 0x152: ok = ustr(a[1]) && (a[4] ? umem(a[4], a[5] ? a[5] : 1) : !a[5]); break;
-    case 0x15E:
+    case VMM_REG_OPEN_KEY: case VMM_REG_CREATE_KEY: ok = ustr(a[1]) && umem(a[2], 4); break;
+    case VMM_REG_CLOSE_KEY: case VMM_REG_FLUSH_KEY: break;
+    case VMM_REG_DELETE_KEY: case VMM_REG_DELETE_VALUE: ok = ustr(a[1]); break;
+    case VMM_REG_ENUM_KEY: ok = umem(a[2], a[3] ? a[3] : 1); break;
+    case VMM_REG_QUERY_VALUE: ok = ustr(a[1]) && ubuf(a[2], a[3]); break;
+    case VMM_REG_SET_VALUE: ok = ustr(a[1]) && ustr(a[3]); break;
+    case VMM_REG_ENUM_VALUE: ok = a[2] && ubuf(a[2], a[3]) && uopt(a[5], 4) && ubuf(a[6], a[7]); break;
+    case VMM_REG_QUERY_VALUE_EX: ok = ustr(a[1]) && uopt(a[3], 4) && ubuf(a[4], a[5]); break;
+    case VMM_REG_SET_VALUE_EX: ok = ustr(a[1]) && (a[4] ? umem(a[4], a[5] ? a[5] : 1) : !a[5]); break;
+    case VMM_REG_QUERY_INFO_KEY:
         ok = ubuf(a[1], a[2]) && uopt(a[11], 8);
         for (int i = 4; i < 11; i++)
             ok = ok && uopt(a[i], 4);
@@ -259,7 +260,7 @@ void registry_vendor_call(struct regs *r)
         e = E_BADKEY;
         goto out;
     }
-    if (fn == 0x14B) {              /* the handles below it go with the key */
+    if (fn == VMM_REG_DELETE_KEY) {              /* the handles below it go with the key */
         struct rkey *k = reg_open(key(a[0]), (const char *)a[1], 0);
         if (k)
             forget_tree(k);
@@ -269,9 +270,9 @@ void registry_vendor_call(struct regs *r)
      * a value set to what it holds) does not make the hive due for
      * writing: programs do both all the time */
     int same = 0;
-    if (fn == 0x14A) {
+    if (fn == VMM_REG_CREATE_KEY) {
         same = reg_open(key(a[0]), (const char *)a[1], 0) != NULL;
-    } else if (fn == 0x152) {
+    } else if (fn == VMM_REG_SET_VALUE_EX) {
         struct rval *v = reg_value(key(a[0]), a[1] ? (const char *)a[1] : "");
         int sz = a[3] == REG_SZ || a[3] == REG_EXPAND_SZ;
         u32 len = a[5] + (sz && (!a[5] || ((const u8 *)a[4])[a[5] - 1]) ? 1 : 0);
@@ -280,12 +281,13 @@ void registry_vendor_call(struct regs *r)
             same = v->data[i] == ((const u8 *)a[4])[i];
     }
     e = config_reg_call(fn, a);
-    if (!e && (fn == 0x148 || fn == 0x14A))
+    if (!e && (fn == VMM_REG_OPEN_KEY || fn == VMM_REG_CREATE_KEY))
         remember(*(u32 *)a[2]);
-    if (!e && fn == 0x149)
+    if (!e && fn == VMM_REG_CLOSE_KEY)
         forget(a[0]);
-    if (!e && !same && (fn == 0x14A || fn == 0x14E || fn == 0x14F || fn == 0x152))
-        mark(fn == 0x14A ? *(u32 *)a[2] : a[0]);
+    if (!e && !same && (fn == VMM_REG_CREATE_KEY || fn == VMM_REG_SET_VALUE ||
+                        fn == VMM_REG_DELETE_VALUE || fn == VMM_REG_SET_VALUE_EX))
+        mark(fn == VMM_REG_CREATE_KEY ? *(u32 *)a[2] : a[0]);
 out:
     r->eax = e;
 }

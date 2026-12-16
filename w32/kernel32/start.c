@@ -5,6 +5,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 /* Win32 children are processes of their own (proc.c): CreateProcessA
  * returns at once and the child runs whenever its parent waits. DOS
@@ -178,7 +179,7 @@ static void dosrun_arm(int on)
         }
         si = path[0] ? (u32)path : 0;
     }
-    k32_vcall(0x320, &b, &c, &d, &si, NULL);
+    k32_vcall(W98RW_DOSRUN_ARM, &b, &c, &d, &si, NULL);
 }
 
 /* what the last handover did, for tests and measurements: flags (1 it
@@ -189,7 +190,7 @@ static void dosrun_arm(int on)
 EXPORT BOOL WINAPI W98RW_DosRunInfo(DWORD info[8])
 {
     u32 si = (u32)info;
-    return k32_have_vendor() && !k32_vcall(0x321, NULL, NULL, NULL, &si, NULL);
+    return k32_have_vendor() && !k32_vcall(W98RW_DOSRUN_INFO, NULL, NULL, NULL, &si, NULL);
 }
 
 /* INT 21h AX=4B00h: path and command tail in the transfer buffer */

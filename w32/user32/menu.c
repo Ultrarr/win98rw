@@ -6,6 +6,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "user.h"
 #include "../lib/vendor.h"
+#include "../../common/vendor/serial.h"
 
 struct mitem {
     UINT type, state, id;
@@ -1466,7 +1467,7 @@ EXPORT BOOL WINAPI ExitWindowsEx(UINT f, DWORD reserved)
     for (struct wnd *w = desktop->child; w; w = w->next)
         SendMessageTimeoutA(w->h, WM_ENDSESSION, TRUE, 0, SMTO_ABORTIFHUNG, HUNG_MS, &yes);
     if (f & EWX_REBOOT) {
-        vendor(0x456, NULL, NULL, NULL, 0);     /* the kernel's log file and disk cache out first */
+        vendor(W98RW_KLOG_FLUSH, NULL, NULL, NULL, 0);     /* the kernel's log file and disk cache out first */
         __asm__ volatile("outb %b0, $0x64" :: "a"((u8)0xFE));     /* keyboard controller reset */
     }
     ExitProcess(0);

@@ -10,6 +10,7 @@
 #include "vmmint.h"
 #include "../common/reg.h"
 #include "../common/ini.h"
+#include "../common/vendor/registry.h"
 
 void *cfg_alloc(uint32_t n) { return heap_alloc(n ? n : 1, 0); }
 void cfg_free(void *p) { if (p) heap_free(p); }
@@ -380,20 +381,24 @@ static u32 c_create_dyn(u32 h, const char *sub, u32 a, u32 b, u32 c, u32 *res)
 u32 config_reg_call(u32 n, const u32 *a)
 {
     switch (n) {
-    case 0x148: return c_open(a[0], (const char *)a[1], (u32 *)a[2]);
-    case 0x149: return c_close(a[0]);
-    case 0x14A: return c_create(a[0], (const char *)a[1], (u32 *)a[2]);
-    case 0x14B: return c_delete_key(a[0], (const char *)a[1]);
-    case 0x14C: return c_enum_key(a[0], a[1], (char *)a[2], a[3]);
-    case 0x14D: return c_query_value(a[0], (const char *)a[1], (char *)a[2], (u32 *)a[3]);
-    case 0x14E: return c_set_value(a[0], (const char *)a[1], a[2], (const char *)a[3], a[4]);
-    case 0x14F: return c_delete_value(a[0], (const char *)a[1]);
-    case 0x150: return c_enum_value(a[0], a[1], (char *)a[2], (u32 *)a[3], 0, (u32 *)a[5], (void *)a[6], (u32 *)a[7]);
-    case 0x151: return c_query_value_ex(a[0], (const char *)a[1], 0, (u32 *)a[3], (void *)a[4], (u32 *)a[5]);
-    case 0x152: return c_set_value_ex(a[0], (const char *)a[1], 0, a[3], (const void *)a[4], a[5]);
-    case 0x155: return c_flush(a[0]);
-    case 0x15E: return c_query_info(a[0], (char *)a[1], (u32 *)a[2], 0, (u32 *)a[4], (u32 *)a[5], (u32 *)a[6],
-                                    (u32 *)a[7], (u32 *)a[8], (u32 *)a[9], (u32 *)a[10], (u32 *)a[11]);
+    case VMM_REG_OPEN_KEY: return c_open(a[0], (const char *)a[1], (u32 *)a[2]);
+    case VMM_REG_CLOSE_KEY: return c_close(a[0]);
+    case VMM_REG_CREATE_KEY: return c_create(a[0], (const char *)a[1], (u32 *)a[2]);
+    case VMM_REG_DELETE_KEY: return c_delete_key(a[0], (const char *)a[1]);
+    case VMM_REG_ENUM_KEY: return c_enum_key(a[0], a[1], (char *)a[2], a[3]);
+    case VMM_REG_QUERY_VALUE: return c_query_value(a[0], (const char *)a[1], (char *)a[2], (u32 *)a[3]);
+    case VMM_REG_SET_VALUE: return c_set_value(a[0], (const char *)a[1], a[2], (const char *)a[3], a[4]);
+    case VMM_REG_DELETE_VALUE: return c_delete_value(a[0], (const char *)a[1]);
+    case VMM_REG_ENUM_VALUE:
+        return c_enum_value(a[0], a[1], (char *)a[2], (u32 *)a[3], 0, (u32 *)a[5], (void *)a[6], (u32 *)a[7]);
+    case VMM_REG_QUERY_VALUE_EX:
+        return c_query_value_ex(a[0], (const char *)a[1], 0, (u32 *)a[3], (void *)a[4], (u32 *)a[5]);
+    case VMM_REG_SET_VALUE_EX:
+        return c_set_value_ex(a[0], (const char *)a[1], 0, a[3], (const void *)a[4], a[5]);
+    case VMM_REG_FLUSH_KEY: return c_flush(a[0]);
+    case VMM_REG_QUERY_INFO_KEY:
+        return c_query_info(a[0], (char *)a[1], (u32 *)a[2], 0, (u32 *)a[4],
+                            (u32 *)a[5], (u32 *)a[6], (u32 *)a[7], (u32 *)a[8], (u32 *)a[9], (u32 *)a[10], (u32 *)a[11]);
     }
     return 1;                       /* ERROR_INVALID_FUNCTION */
 }
@@ -406,19 +411,19 @@ void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(
     reg(0xB1, s_boolean);           /* Get_Profile_Boolean */
     reg(0xB3, s_string);            /* Get_Profile_String */
     reg(0xB4, s_next_string);       /* Get_Next_Profile_String */
-    creg(0x148, c_open);            /* _RegOpenKey */
-    creg(0x149, c_close);
-    creg(0x14A, c_create);
-    creg(0x14B, c_delete_key);
-    creg(0x14C, c_enum_key);
-    creg(0x14D, c_query_value);
-    creg(0x14E, c_set_value);
-    creg(0x14F, c_delete_value);
-    creg(0x150, c_enum_value);
-    creg(0x151, c_query_value_ex);
-    creg(0x152, c_set_value_ex);
-    creg(0x155, c_flush);
-    creg(0x15E, c_query_info);
+    creg(VMM_REG_OPEN_KEY, c_open);   /* _RegOpenKey */
+    creg(VMM_REG_CLOSE_KEY, c_close);
+    creg(VMM_REG_CREATE_KEY, c_create);
+    creg(VMM_REG_DELETE_KEY, c_delete_key);
+    creg(VMM_REG_ENUM_KEY, c_enum_key);
+    creg(VMM_REG_QUERY_VALUE, c_query_value);
+    creg(VMM_REG_SET_VALUE, c_set_value);
+    creg(VMM_REG_DELETE_VALUE, c_delete_value);
+    creg(VMM_REG_ENUM_VALUE, c_enum_value);
+    creg(VMM_REG_QUERY_VALUE_EX, c_query_value_ex);
+    creg(VMM_REG_SET_VALUE_EX, c_set_value_ex);
+    creg(VMM_REG_FLUSH_KEY, c_flush);
+    creg(VMM_REG_QUERY_INFO_KEY, c_query_info);
     creg(0x176, c_create_dyn);
     creg(0x16F, c_get_registry_key);
 }

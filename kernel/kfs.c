@@ -43,6 +43,7 @@
 #include "usb.h"
 #include "ifs.h"
 #include "ios.h"
+#include "../common/vendor/files.h"
 
 extern u8 kfs_upcase[128];
 static u8 drv_vol[26];              /* drive -> vols index + 1 */
@@ -2607,11 +2608,11 @@ static int ifs_vendor(struct regs *r, u32 base)
     int k = 0;
     int byh = h >= IFS_HANDLE0 && h < IFS_HANDLE0 + 0x1000;
     switch (r->eax) {
-    case 0x421: case 0x428: case 0x42A:
+    case W98RW_FS_OPEN: case W98RW_FS_PATH: case W98RW_FS_FIND_FIRST:
         if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
             return 0;
         break;
-    case 0x429:
+    case W98RW_FS_RENAME:
         if (!ustr(base + r->esi, a, sizeof a) || !ifs_full(a))
             return 0;
         if (!ustr(base + r->edi, b, sizeof b)) {
@@ -2619,24 +2620,25 @@ static int ifs_vendor(struct regs *r, u32 base)
             return 1;
         }
         break;
-    case 0x42B: {
+    case W98RW_FS_FIND_NEXT: {
         u32 p = base + r->edi;
         if (!ucheck(p, sizeof(struct kfind), 1) || ((struct kfind *)p)->magic != KFIND_IFS)
             return 0;
         break;
     }
-    case 0x42C: case 0x42E:
+    case W98RW_FS_SPACE: case W98RW_FS_VOLUME:
         if (r->ebx >= 26 || kfs_vol(r->ebx) || !ifs_drive(r->ebx))
             return 0;
         break;
-    case 0x42D:
+    case W98RW_FS_COMMIT:
         if (!byh) {
             if (!r->ebx)
                 ifs_flush();
             return 0;
         }
         break;
-    case 0x422: case 0x423: case 0x424: case 0x425: case 0x426: case 0x427: case 0x42F:
+    case W98RW_FS_CLOSE: case W98RW_FS_READ: case W98RW_FS_WRITE: case W98RW_FS_SEEK:
+    case W98RW_FS_INFO: case W98RW_FS_SET_TIME: case W98RW_FS_ADDREF:
         if (!byh)
             return 0;
         break;
@@ -2644,7 +2646,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         return 0;
     }
     switch (r->eax) {
-    case 0x421:
+    case W98RW_FS_OPEN:
         if (path_device(a)) {
             k = KFS_DOS;
             break;
@@ -2653,10 +2655,10 @@ static int ifs_vendor(struct regs *r, u32 base)
         if (!k)
             r->ebx = h;
         break;
-    case 0x422: k = ifs_close(h); break;
-    case 0x423: case 0x424: {
+    case W98RW_FS_CLOSE: k = ifs_close(h); break;
+    case W98RW_FS_READ: case W98RW_FS_WRITE: {
         u32 n = r->ecx, p = base + r->esi, done = 0, *pos = ifs_pos(h);
-        int wr = r->eax == 0x424;
+        int wr = r->eax == W98RW_FS_WRITE;
         if (!pos) {
             k = E_HANDLE;
             break;
@@ -2672,7 +2674,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         r->ecx = done;
         break;
     }
-    case 0x425: {
+    case W98RW_FS_SEEK: {
         u32 *pos = ifs_pos(h), size = 0;
         if (!pos) {
             k = E_HANDLE;
@@ -2694,7 +2696,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         r->ecx = *pos;
         break;
     }
-    case 0x426: {
+    case W98RW_FS_INFO: {
         u32 p = base + r->esi;
         struct ifs_stat st;
         if (!ucheck(p, sizeof(struct kinfo), 1)) {
@@ -2712,8 +2714,8 @@ static int ifs_vendor(struct regs *r, u32 base)
         ki->index = st.index;
         break;
     }
-    case 0x427: k = ifs_set_time(h, r->ecx); break;
-    case 0x428:
+    case W98RW_FS_SET_TIME: k = ifs_set_time(h, r->ecx); break;
+    case W98RW_FS_PATH:
         if (r->ebx <= 1 && path_device(a)) {
             k = KFS_DOS;
             break;
@@ -2736,8 +2738,8 @@ static int ifs_vendor(struct regs *r, u32 base)
         default: k = 1;
         }
         break;
-    case 0x429: k = ifs_rename(a, b, 1); break;
-    case 0x42A: case 0x42B: {
+    case W98RW_FS_RENAME: k = ifs_rename(a, b, 1); break;
+    case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
         u32 p = base + r->edi;
         if (!ucheck(p, sizeof(struct kfind), 1)) {
             k = E_ACC;
@@ -2745,7 +2747,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         }
         struct kfind *kf = (struct kfind *)p;
         struct ifs_found f;
-        if (r->eax == 0x42A) {
+        if (r->eax == W98RW_FS_FIND_FIRST) {
             memset(kf, 0, sizeof *kf);
             kf->magic = KFIND_IFS;
             kf->drive = (u32)(a[0] - 'A');
@@ -2766,7 +2768,7 @@ static int ifs_vendor(struct regs *r, u32 base)
             ifs_kfind(kf, &f);
         break;
     }
-    case 0x42C: {
+    case W98RW_FS_SPACE: {
         u32 spc, bps, total, fr;
         if (!(k = ifs_space(r->ebx, &spc, &bps, &total, &fr))) {
             r->ebx = spc;
@@ -2776,8 +2778,8 @@ static int ifs_vendor(struct regs *r, u32 base)
         }
         break;
     }
-    case 0x42D: k = ifs_commit(h); break;
-    case 0x42E: {
+    case W98RW_FS_COMMIT: k = ifs_commit(h); break;
+    case W98RW_FS_VOLUME: {
         u32 p = base + r->esi, serial;
         if (!ucheck(p, 11, 1)) {
             k = E_ACC;
@@ -2789,7 +2791,7 @@ static int ifs_vendor(struct regs *r, u32 base)
         }
         break;
     }
-    case 0x42F: k = ifs_ref(h); break;
+    case W98RW_FS_ADDREF: k = ifs_ref(h); break;
     }
     r->eax = (u32)k;
     return 1;
@@ -2804,7 +2806,7 @@ void kfs_vendor_call(struct regs *r)
     if (ifs_vendor(r, base))
         return;
     switch (r->eax) {
-    case 0x420: {
+    case W98RW_FS_DRIVES: {
         u32 m = ifs_drive_mask();
         for (u32 d = 0; d < 26; d++)
             if (kfs_on && kfs_vol(d))
@@ -2812,7 +2814,7 @@ void kfs_vendor_call(struct regs *r)
         r->ebx = m;
         break;
     }
-    case 0x421: {
+    case W98RW_FS_OPEN: {
         if (!ustr(base + r->esi, a, sizeof a)) {
             k = E_PNF;
             break;
@@ -2847,7 +2849,7 @@ void kfs_vendor_call(struct regs *r)
         r->ecx = taken;
         break;
     }
-    case 0x422:
+    case W98RW_FS_CLOSE:
         if (!(h = handle(r->ebx))) {
             k = E_HANDLE;
             break;
@@ -2855,13 +2857,13 @@ void kfs_vendor_call(struct regs *r)
         if (!--h->used)
             node_put(&nodes[h->node]);
         break;
-    case 0x423: case 0x424: {
+    case W98RW_FS_READ: case W98RW_FS_WRITE: {
         if (!(h = handle(r->ebx))) {
             k = E_HANDLE;
             break;
         }
         u32 n = r->ecx, p = base + r->esi, done = 0;
-        int wr = r->eax == 0x424;
+        int wr = r->eax == W98RW_FS_WRITE;
         if ((wr && !(h->mode & 3)) || (!wr && (h->mode & 3) == 1)) {
             k = E_ACC;
             break;
@@ -2884,7 +2886,7 @@ void kfs_vendor_call(struct regs *r)
         r->ecx = done;
         break;
     }
-    case 0x425: {
+    case W98RW_FS_SEEK: {
         if (!(h = handle(r->ebx))) {
             k = E_HANDLE;
             break;
@@ -2903,7 +2905,7 @@ void kfs_vendor_call(struct regs *r)
         r->ecx = h->pos;
         break;
     }
-    case 0x426: {
+    case W98RW_FS_INFO: {
         if (!(h = handle(r->ebx))) {
             k = E_HANDLE;
             break;
@@ -2923,7 +2925,7 @@ void kfs_vendor_call(struct regs *r)
         ki->index = f->pos.sec << 4 | f->pos.off / 32;
         break;
     }
-    case 0x427: {
+    case W98RW_FS_SET_TIME: {
         if (!(h = handle(r->ebx))) {
             k = E_HANDLE;
             break;
@@ -2934,7 +2936,7 @@ void kfs_vendor_call(struct regs *r)
         f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
         break;
     }
-    case 0x428: {
+    case W98RW_FS_PATH: {
         if (!ustr(base + r->esi, a, sizeof a)) {
             k = E_PNF;
             break;
@@ -2968,7 +2970,7 @@ void kfs_vendor_call(struct regs *r)
         }
         break;
     }
-    case 0x429:
+    case W98RW_FS_RENAME:
         if (!ustr(base + r->esi, a, sizeof a) || !ustr(base + r->edi, b, sizeof b)) {
             k = E_PNF;
             break;
@@ -2979,21 +2981,21 @@ void kfs_vendor_call(struct regs *r)
             k = bad ? E_NAME : op_rename(a, b, ln);
         }
         break;
-    case 0x42A: case 0x42B: {
+    case W98RW_FS_FIND_FIRST: case W98RW_FS_FIND_NEXT: {
         u32 p = base + r->edi;
         if (!ucheck(p, sizeof(struct kfind), 1)) {
             k = E_ACC;
             break;
         }
         struct kfind *kf = (struct kfind *)p;
-        if (r->eax == 0x42A && !ustr(base + r->esi, a, sizeof a)) {
+        if (r->eax == W98RW_FS_FIND_FIRST && !ustr(base + r->esi, a, sizeof a)) {
             k = E_PNF;
             break;
         }
         struct dirent e;
         struct dpos pos;
         struct vol *v = NULL;
-        KIO_TRY(r, k = find_step(r->eax == 0x42A ? a : NULL, (u8)r->ecx, kf, &v, &e, &pos), return);
+        KIO_TRY(r, k = find_step(r->eax == W98RW_FS_FIND_FIRST ? a : NULL, (u8)r->ecx, kf, &v, &e, &pos), return);
         if (k)
             break;
         struct fnode *f = node_find((u32)(v - vols), &pos);
@@ -3011,7 +3013,7 @@ void kfs_vendor_call(struct regs *r)
         kf->lname[0] = 0;
         break;
     }
-    case 0x42C: {
+    case W98RW_FS_SPACE: {
         struct vol *v = kfs_vol(r->ebx);
         if (!v) {
             k = E_DRIVE;
@@ -3025,7 +3027,7 @@ void kfs_vendor_call(struct regs *r)
         r->esi = total;
         break;
     }
-    case 0x42D:
+    case W98RW_FS_COMMIT:
         if (r->ebx) {
             if (!(h = handle(r->ebx))) {
                 k = E_HANDLE;
@@ -3035,7 +3037,7 @@ void kfs_vendor_call(struct regs *r)
         }
         flush_all();
         break;
-    case 0x42E: {
+    case W98RW_FS_VOLUME: {
         struct vol *v = kfs_vol(r->ebx);
         u32 p = base + r->esi;
         if (!v) {
@@ -3058,7 +3060,7 @@ void kfs_vendor_call(struct regs *r)
         r->edx = v->type;
         break;
     }
-    case 0x42F:
+    case W98RW_FS_ADDREF:
         if (!(h = handle(r->ebx))) {
             k = E_HANDLE;
             break;

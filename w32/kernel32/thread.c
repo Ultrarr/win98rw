@@ -13,6 +13,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 struct dyntab thread_tab = DYNTAB_INIT(struct thread, MAX_THREADS);
 /* One more than the highest slot ever used: the table is memory on demand,
@@ -92,7 +93,7 @@ static void user_thread_end(DWORD tid);
 static void kill_kernel_thread(struct thread *t)
 {
     u32 k = t->kid;
-    k32_vcall(0x314, &k, NULL, NULL, NULL, NULL);
+    k32_vcall(W98RW_THREAD_TERMINATE, &k, NULL, NULL, NULL, NULL);
 }
 
 void thread_kill_others(struct proc *p, u32 code)
@@ -202,7 +203,7 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
     *--sp = (u32)fn;
     *--sp = 0;                          /* thread_entry's return address */
     u32 eip = (u32)thread_entry, esp = (u32)sp, edx = 0xFFFFFFFFu, esi = t->fs, edi = 0;
-    if (k32_vcall(0x310, &eip, &esp, &edx, &esi, &edi)) {
+    if (k32_vcall(W98RW_THREAD_CREATE, &eip, &esp, &edx, &esi, &edi)) {
         t->state = T_DONE;
         k32_reap_due = 1;
         CloseHandle(th);
@@ -214,7 +215,7 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
     if (flags & CREATE_SUSPENDED) {
         t->suspend = 1;
         u32 k = t->kid, c = 0;
-        k32_vcall(0x315, &k, &c, NULL, NULL, NULL);
+        k32_vcall(W98RW_THREAD_SET_RUNNABLE, &k, &c, NULL, NULL, NULL);
     }
     if (id)
         *id = t->tid;
@@ -239,7 +240,7 @@ EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
     k32_reap_due = 1;
     obj_wake();                         /* its handle is signalled now */
     u32 b = code;
-    k32_vcall(0x311, &b, NULL, NULL, NULL, NULL);
+    k32_vcall(W98RW_THREAD_EXIT, &b, NULL, NULL, NULL, NULL);
     ExitProcess(code);                  /* the host refused: cannot happen */
 }
 
@@ -283,7 +284,7 @@ EXPORT BOOL WINAPI GetExitCodeThread(HANDLE h, LPDWORD code)
 static void set_running(struct thread *t, int run)
 {
     u32 k = t->kid, c = (u32)run;
-    k32_vcall(0x315, &k, &c, NULL, NULL, NULL);
+    k32_vcall(W98RW_THREAD_SET_RUNNABLE, &k, &c, NULL, NULL, NULL);
 }
 
 /* A thread a debugger has stopped (debug.c) runs again only once the
@@ -333,7 +334,7 @@ struct kregs {                          /* struct exc_block of kernel/dpmi.c */
 static int kregs_io(struct thread *t, struct kregs *b, u32 write)
 {
     u32 k = t->kid, w = write, p = (u32)b;
-    return k32_vcall(0x309, &k, &w, &p, NULL, NULL) == 0;
+    return k32_vcall(W98RW_THREAD_CONTEXT, &k, &w, &p, NULL, NULL) == 0;
 }
 
 EXPORT BOOL WINAPI GetThreadContext(HANDLE h, LPCONTEXT c)
@@ -472,7 +473,7 @@ static u32 prio_level(struct thread *t)
 void thread_prio_apply(struct thread *t)
 {
     u32 k = t->kid, l = prio_level(t);
-    k32_vcall(0x31D, &k, &l, NULL, NULL, NULL);
+    k32_vcall(W98RW_THREAD_SET_PRIORITY, &k, &l, NULL, NULL, NULL);
 }
 
 EXPORT BOOL WINAPI SetThreadPriority(HANDLE h, int prio)

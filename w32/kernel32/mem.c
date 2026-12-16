@@ -4,6 +4,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 #define proc_heap (cur->heap)
 #define MAX_REGIONS 16384          /* VirtualAlloc reservations, of all processes */
@@ -172,7 +173,7 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
     /* memory KERNEL32 took for itself (heaps, stacks, views): the kernel's
      * block that holds it, or the free range there */
     u32 kb = p, ksize = 0, held = 0;
-    if (!g && !m && k32_have_vendor() && k32_vcall(0x323, &kb, &ksize, &held, NULL, NULL))
+    if (!g && !m && k32_have_vendor() && k32_vcall(W98RW_QUERY_BLOCK, &kb, &ksize, &held, NULL, NULL))
         ksize = 0;
     if (g || m || held) {
         u32 b = g ? g->base : m ? m->base : kb, s = g ? g->size : m ? m->size : ksize;
@@ -185,7 +186,7 @@ EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_
         if ((g && !g->owner) || (!g && !m)) {
             /* consecutive pages of the same commit state */
             u32 at = p, pages = mi->RegionSize >> 12, committed = 0;
-            if (k32_have_vendor() && !k32_vcall(0x322, &at, &pages, &committed, NULL, NULL)) {
+            if (k32_have_vendor() && !k32_vcall(W98RW_QUERY_COMMIT, &at, &pages, &committed, NULL, NULL)) {
                 mi->RegionSize = pages << 12;
                 if (!committed) {
                     mi->State = MEM_RESERVE;

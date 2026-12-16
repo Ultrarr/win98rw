@@ -48,6 +48,7 @@
  * the kernel's look, in case the VM was between its write to 70h and its
  * read of 71h. (Our choice; the clock of Windows 9x counts timer ticks.) */
 #include "kernel.h"
+#include "../common/vendor/drivers.h"
 
 struct pcspk_fast pcspk = { .k = 1 };
 /* isr.asm's PS_* offsets */
@@ -198,7 +199,7 @@ void pcspk_client_gone(void) { stop(); }
 void pcspk_vendor_call(struct regs *r)
 {
     switch (r->eax) {
-    case 0x406: {
+    case W98RW_SPK_PLAY: {
         u32 phys = r->ebx, n = r->ecx, rate = r->edx & 0xFFFF, v = r->edx >> 16, div = r->esi ? r->esi : 64;
         u32 top = mm_total_frames() * 4096;
         if (!n || phys >= top || n > top - phys || div < 40 || div > 255 || !rate || v > 256)
@@ -231,17 +232,17 @@ void pcspk_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x407:
+    case W98RW_SPK_STOP:
         stop();
         r->eax = 0;
         return;
-    case 0x408:
+    case W98RW_SPK_STATUS:
         r->ebx = pcspk.played;
         r->ecx = pcspk.on != 0;
         r->edx = pcspk_div;
         r->eax = 0;
         return;
-    case 0x409:
+    case W98RW_SPK_CONTROL:
         if (r->ebx > 256)
             break;
         vol = r->ebx;
@@ -251,7 +252,7 @@ void pcspk_vendor_call(struct regs *r)
         }
         r->eax = 0;
         return;
-    case 0x40B:
+    case W98RW_SPK_TAP:
         if (!r->ebx || r->ebx > 65536 || tap_n)
             break;
         if (!tapbuf && !(tapbuf = heap_alloc(65536, 0)))
@@ -261,7 +262,7 @@ void pcspk_vendor_call(struct regs *r)
         pcspk.tap_left = r->ebx;
         r->eax = 0;
         return;
-    case 0x40A: {
+    case W98RW_SPK_TONE: {
         if (pcspk.on) {
             r->eax = 5;
             return;

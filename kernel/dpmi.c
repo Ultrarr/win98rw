@@ -23,6 +23,12 @@
 #include "usb.h"
 #include "kfs.h"
 #include "bootinfo.h"
+#include "../common/vendor/devices.h"
+#include "../common/vendor/drivers.h"
+#include "../common/vendor/files.h"
+#include "../common/vendor/platform.h"
+#include "../common/vendor/process.h"
+#include "../common/vendor/serial.h"
 
 /* The system LDT occupies the first two pages, with no other data on them. */
 struct dpmi_host host0 __attribute__((aligned(4096)));
@@ -380,25 +386,25 @@ u16 client_psp(void)
  * KERNEL32 into the kernel comes through here. */
 static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r)
 {
-    if (r->eax >= 0x300 && r->eax < 0x400)
+    if (r->eax >= W98RW_AS_CREATE && r->eax < W98RW_KDRV_VERSION)
         as_vendor_call(r);
-    else if (r->eax >= 0x400 && r->eax < 0x420)
+    else if (r->eax >= W98RW_KDRV_VERSION && r->eax < W98RW_FS_DRIVES)
         kdrv_vendor_call(r);
-    else if (r->eax >= 0x420 && r->eax < 0x430)
+    else if (r->eax >= W98RW_FS_DRIVES && r->eax < W98RW_WDM_OPEN)
         kfs_vendor_call(r);
-    else if (r->eax >= 0x430 && r->eax < 0x440)
+    else if (r->eax >= W98RW_WDM_OPEN && r->eax < W98RW_VXD_OPEN)
         ntk_vendor_call(r);
-    else if (r->eax >= 0x440 && r->eax < 0x44A)
+    else if (r->eax >= W98RW_VXD_OPEN && r->eax < W98RW_CM_LIMIT)
         dioc_vendor_call(r);
-    else if (r->eax >= 0x450 && r->eax < 0x456)
+    else if (r->eax >= W98RW_USB_STATUS && r->eax < W98RW_KLOG_FLUSH)
         usb_vendor_call(r);
-    else if (r->eax == 0x456)
+    else if (r->eax == W98RW_KLOG_FLUSH)
         klog_vendor_call(r);
-    else if (r->eax >= 0x458 && r->eax < 0x45E)
+    else if (r->eax >= W98RW_COM_STATUS && r->eax < W98RW_COM_LIMIT)
         com_vendor_call(r);
-    else if (r->eax >= 0x460 && r->eax < 0x464)
+    else if (r->eax >= W98RW_APM_VERSION && r->eax < W98RW_GART_RESERVE)
         apm_vendor_call(r);
-    else if (r->eax >= 0x464 && r->eax < 0x468)
+    else if (r->eax >= W98RW_GART_RESERVE && r->eax < W98RW_GART_LIMIT)
         gart_vendor_call(r, (int)H->cur_as);
     else
         registry_vendor_call(r);

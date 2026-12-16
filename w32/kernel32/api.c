@@ -10,6 +10,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/devices.h"
+#include "../../common/vendor/files.h"
+#include "../../common/vendor/process.h"
 
 void pe_init_self(void);
 
@@ -94,7 +97,7 @@ HANDLE h_dup(HANDLE h, struct proc *owner)
     }
     if (o->type == H_FILE && o->code == KIO) {     /* one more reference to the kernel's */
         u32 b = o->dos;
-        if (k32_vcall(0x42F, &b, NULL, NULL, NULL, NULL)) {
+        if (k32_vcall(W98RW_FS_ADDREF, &b, NULL, NULL, NULL, NULL)) {
             h_free(o);
             return NULL;
         }
@@ -181,10 +184,10 @@ EXPORT BOOL WINAPI CloseHandle(HANDLE h)
     if (o->code == WDM) {
         u32 b = wdm_handle(o);
         wdm_forget(b);
-        k32_vcall(0x431, &b, NULL, NULL, NULL, NULL);
+        k32_vcall(W98RW_WDM_CLOSE, &b, NULL, NULL, NULL, NULL);
     } else if (o->code == VXD) {
         u32 b = o->dos;
-        k32_vcall(0x442, &b, NULL, NULL, NULL, NULL);
+        k32_vcall(W98RW_VXD_CLOSE, &b, NULL, NULL, NULL, NULL);
     } else if (o->code == KIO)
         kio_close(o->dos);
     else if (o->dos > 2) {
@@ -311,7 +314,7 @@ static BOOL other_memory(HANDLE p, u32 src, u32 dst, SIZE_T n, SIZE_T *done, int
         return FALSE;
     }
     u32 as = q->as, c = n, w = (u32)write;
-    if (n && k32_vcall(0x324, &as, &c, &w, &src, &dst)) {
+    if (n && k32_vcall(W98RW_COPY_PROCESS_MEMORY, &as, &c, &w, &src, &dst)) {
         SETERR(ERROR_INVALID_HANDLE);
         return FALSE;
     }

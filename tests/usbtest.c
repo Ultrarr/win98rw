@@ -20,6 +20,8 @@
  * check, 0 = pass. Without /T it lists the devices (real hardware).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../common/vendor/drivers.h"
+#include "../common/vendor/serial.h"
 
 typedef unsigned int u32;
 typedef unsigned char u8;
@@ -78,7 +80,7 @@ static u32 vendor(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, void *esi)
 /* the HID report counters: 450h's ESI (mice) and EDI (keyboards) */
 static void hid_counts(u32 *mouse, u32 *kbd)
 {
-    u32 a = 0x450, b = 0, c = 0, d = 0, s = 0, di = 0;
+    u32 a = W98RW_USB_STATUS, b = 0, c = 0, d = 0, s = 0, di = 0;
     __asm__ volatile("lcall *%[ep]" : "+a"(a), "+b"(b), "+c"(c), "+d"(d), "+S"(s), "+D"(di)
                      : [ep] "m"(ventry) : "memory", "cc");
     *mouse = s;
@@ -186,12 +188,12 @@ void __stdcall start(void)
         ExitProcess(0);
     }
     u32 b = 0, c = 0, d = 0;
-    CHECK(vendor(0x450, &b, &c, &d, NULL) == 0, "450h failed");
+    CHECK(vendor(W98RW_USB_STATUS, &b, &c, &d, NULL) == 0, "450h failed");
     note("%u controller(s), %u device(s), %u mouse", b, c, d);
     CHECK(b >= 1, "no USB controller");
     static u8 list[16 * 16];
     c = 16;
-    CHECK(vendor(0x451, NULL, &c, NULL, list) == 0, "451h failed");
+    CHECK(vendor(W98RW_USB_DEVICES, NULL, &c, NULL, list) == 0, "451h failed");
     for (u32 i = 0; i < c; i++) {
         const u8 *e = list + i * 16;
         note("device %u: %04x:%04x class %x, hub %u port %u%s, drivers %x", e[7], e[0] | e[1] << 8, e[2] | e[3] << 8,
@@ -240,15 +242,15 @@ void __stdcall start(void)
 
     /* ------------------------------------------------- the serial port */
     b = c = d = 0;
-    CHECK(vendor(0x452, &b, &c, &d, NULL) == 0 && b == 1 && d == 1, "452h: %u adapters, log %u", b, d);
+    CHECK(vendor(W98RW_USBSER_STATUS, &b, &c, &d, NULL) == 0 && b == 1 && d == 1, "452h: %u adapters, log %u", b, d);
     static const char hello[] = "USBTEST: out of the USB serial port\r\n";
     c = sizeof hello - 1;
-    CHECK(vendor(0x453, NULL, &c, NULL, (void *)hello) == 0 && c == sizeof hello - 1, "453h wrote %u", c);
+    CHECK(vendor(W98RW_USBSER_WRITE, NULL, &c, NULL, (void *)hello) == 0 && c == sizeof hello - 1, "453h wrote %u", c);
     char in[64];
     u32 got = 0;
     for (u32 t = 0; t < 30 && got < 4; t++) {
         c = sizeof in - 1 - got;
-        CHECK(vendor(0x454, NULL, &c, NULL, in + got) == 0, "454h failed");
+        CHECK(vendor(W98RW_USBSER_READ, NULL, &c, NULL, in + got) == 0, "454h failed");
         got += c;
         if (got < 4)
             wait_ms(100);
@@ -262,13 +264,13 @@ void __stdcall start(void)
     u32 m0, k0, m1, k1;
     hid_counts(&m0, &k0);
     static u8 st[52];
-    CHECK(vendor(0x412, NULL, NULL, NULL, st) == 0, "412h failed");
+    CHECK(vendor(W98RW_INPUT_STATE, NULL, NULL, NULL, st) == 0, "412h failed");
     int sx0 = *(int *)(st + 36), sy0 = *(int *)(st + 40), sz0 = *(int *)(st + 44);
     note("input usbmouse");
     int ok = 0;
     for (u32 t = 0; t < 100 && !ok; t++) {
         wait_ms(100);
-        vendor(0x412, NULL, NULL, NULL, st);
+        vendor(W98RW_INPUT_STATE, NULL, NULL, NULL, st);
         ok = *(int *)(st + 36) - sx0 == 5 && *(int *)(st + 40) - sy0 == 20 && *(int *)(st + 44) - sz0 == 120;
     }
     hid_counts(&m1, &k1);
@@ -278,7 +280,7 @@ void __stdcall start(void)
     note("USB mouse: %u reports", m1 - m0);
 
     b = c = 0;
-    vendor(0x410, &b, &c, NULL, NULL);
+    vendor(W98RW_INPUT_VERSION, &b, &c, NULL, NULL);
     u32 seq = c;
     note("input usbkeys");
     int want = 0;                   /* bits: U, S, B down */
@@ -287,7 +289,7 @@ void __stdcall start(void)
         static struct ev evs[64];
         b = seq;
         c = 64;
-        vendor(0x411, &b, &c, NULL, evs);
+        vendor(W98RW_INPUT_READ, &b, &c, NULL, evs);
         seq = b;
         for (u32 i = 0; i < c; i++)
             if (evs[i].type == 1)

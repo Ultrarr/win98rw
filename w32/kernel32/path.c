@@ -5,6 +5,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/files.h"
 
 static BOOL path_call(u32 ax, LPCSTR name)
 {
@@ -132,7 +133,7 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
         lp = (u32)&ln;              /* to a long name */
     if (kio_path(from, a) && (lp || kio_path(to, b))) {
         u32 si = (u32)a, di = (u32)b;
-        u32 e = k32_vcall(0x429, NULL, NULL, &lp, &si, &di);
+        u32 e = k32_vcall(W98RW_FS_RENAME, NULL, NULL, &lp, &si, &di);
         lfn_changed();
         if (e == 0x0F)
             kio_drives(1);
@@ -450,7 +451,7 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
     }
     if (drv < 26 && (kio_drives(0) & (1u << drv))) {
         u32 b = drv, c = 0, d = 0, si = 0;
-        u32 e = k32_vcall(0x42C, &b, &c, &d, &si, NULL);
+        u32 e = k32_vcall(W98RW_FS_SPACE, &b, &c, &d, &si, NULL);
         if (!e) {
             /* as Windows 98 answers it: no more than 2 GB of either */
             u32 per = b * c, most = per ? 0x7FFFFFFFu / per : 0;
@@ -630,7 +631,7 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
             return INVALID_HANDLE_VALUE;
         }
         u32 c = 0x37;
-        u32 e = kio_call(0x42A | wait, NULL, &c, NULL, full, &f->k);
+        u32 e = kio_call(W98RW_FS_FIND_FIRST | wait, NULL, &c, NULL, full, &f->k);
         if (e != 0x0F) {
             if (e) {
                 HeapFree(GetProcessHeap(), 0, f);
@@ -686,7 +687,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIN
         return FALSE;
     struct find *f = find_of(h);
     if (f->kio) {
-        if (kio_call(0x42B | K32_WAITS(), NULL, NULL, NULL, NULL, &f->k)) {
+        if (kio_call(W98RW_FS_FIND_NEXT | K32_WAITS(), NULL, NULL, NULL, NULL, &f->k)) {
             SETERR(ERROR_NO_MORE_FILES);
             return FALSE;
         }
@@ -716,7 +717,7 @@ EXPORT BOOL WINAPI FindClose(HANDLE h)
     struct find *f = find_of(h);
     if (f->kio && f->k.magic == KFIND_IFS && f->k.dir) {
         u32 b = f->k.dir;
-        k32_vcall(0x422, &b, NULL, NULL, NULL, NULL);   /* the driver's search ends */
+        k32_vcall(W98RW_FS_CLOSE, &b, NULL, NULL, NULL, NULL);   /* the driver's search ends */
     }
     HeapFree(GetProcessHeap(), 0, f);
     h_free(o);
@@ -1056,7 +1057,7 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
     if (drv < 26 && (kio_drives(0) & (1u << drv))) {
         char lab[12];
         u32 b = drv, c = 0, d = 0, si = (u32)lab;
-        if (!k32_vcall(0x42E, &b, &c, &d, &si, NULL)) {
+        if (!k32_vcall(W98RW_FS_VOLUME, &b, &c, &d, &si, NULL)) {
             int k = 11;
             while (k && (lab[k - 1] == ' ' || !lab[k - 1]))
                 k--;

@@ -6,6 +6,8 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/devices.h"
+#include "../../common/vendor/files.h"
 
 LOCALCALL DWORD dos_err(u32 ax)
 {
@@ -61,7 +63,7 @@ u32 kio_drives(int fresh)
     static u32 mask, known;
     if (!known || fresh) {
         u32 b = 0;
-        mask = k32_have_vendor() && !k32_vcall(0x420, &b, NULL, NULL, NULL, NULL) ? b : 0;
+        mask = k32_have_vendor() && !k32_vcall(W98RW_FS_DRIVES, &b, NULL, NULL, NULL, NULL) ? b : 0;
         known = 1;
     }
     return mask;
@@ -74,7 +76,7 @@ LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, vo
     fn &= ~KIO_MAYWAIT;
     if (e == 0x0F)
         kio_drives(1);              /* locked by a DOS program, or gone: DOS from now on */
-    if (fn == 0x428 || fn == 0x429 || (fn == 0x421 && (access & 3)))
+    if (fn == W98RW_FS_PATH || fn == W98RW_FS_RENAME || (fn == W98RW_FS_OPEN && (access & 3)))
         lfn_changed();              /* the directories may have changed */
     return e;
 }
@@ -148,7 +150,7 @@ u32 kio_open_ro(const char *dos_name)
     if (!kio_path_as(dos_name, full, 0))
         return 0;
     u32 b = 0x20, c = 1, d = 0;     /* read, deny write; open only */
-    return kio_call(0x421, &b, &c, &d, full, NULL) ? 0 : b;
+    return kio_call(W98RW_FS_OPEN, &b, &c, &d, full, NULL) ? 0 : b;
 }
 
 u32 kio_read(u32 kh, void *dst, u32 n)
@@ -156,7 +158,7 @@ u32 kio_read(u32 kh, void *dst, u32 n)
     u32 done = 0;
     while (done < n) {
         u32 b = kh, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c;
-        if (kio_call(0x423, &b, &c, NULL, (u8 *)dst + done, NULL))
+        if (kio_call(W98RW_FS_READ, &b, &c, NULL, (u8 *)dst + done, NULL))
             break;
         done += c;
         if (c < want)
@@ -168,14 +170,14 @@ u32 kio_read(u32 kh, void *dst, u32 n)
 int kio_seek(u32 kh, u32 pos)
 {
     u32 c = pos, d = 0;
-    return kio_call(0x425, &kh, &c, &d, NULL, NULL) ? -1 : 0;
+    return kio_call(W98RW_FS_SEEK, &kh, &c, &d, NULL, NULL) ? -1 : 0;
 }
 
 /* size and DOS date << 16 | time */
 int kio_stat(u32 kh, u32 *size, u32 *datetime)
 {
     u32 ki[6] = { 0 };
-    if (kio_call(0x426, &kh, NULL, NULL, ki, NULL))
+    if (kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL))
         return -1;
     *datetime = ki[2];
     *size = ki[1];
@@ -208,7 +210,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
         return -1;
     u32 b = op, c = ecx ? *ecx : 0, d = 0;
     u32 si = (u32)full;
-    u32 e = k32_vcall(0x428 | (di ? 0 : wait), &b, &c, &d, &si, &di);
+    u32 e = k32_vcall(W98RW_FS_PATH | (di ? 0 : wait), &b, &c, &d, &si, &di);
     if (e == 0x0F) {
         kio_drives(1);
         return -1;
@@ -227,7 +229,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
 
 void kio_close(u32 kh)
 {
-    k32_vcall(0x422, &kh, NULL, NULL, NULL, NULL);
+    k32_vcall(W98RW_FS_CLOSE, &kh, NULL, NULL, NULL, NULL);
 }
 
 static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DWORD flags, u32 wait);
@@ -354,7 +356,7 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
         lp = &ln;                   /* a new file with a long name */
     if (lp || kio_path(name, full)) {
         u32 b = mode, c = action, d = flags & 7;
-        u32 e = kio_call(0x421 | (lp ? 0 : wait), &b, &c, &d, full, lp);
+        u32 e = kio_call(W98RW_FS_OPEN | (lp ? 0 : wait), &b, &c, &d, full, lp);
         if (!e) {
             if ((mode & 3) || c != 1)
                 ini_changed();
@@ -411,7 +413,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait)
     if (!o)
         return FALSE;
     if (o->code == WDM)
-        return wdm_rw(o, 0x433, buf, n, got);
+        return wdm_rw(o, W98RW_WDM_READ, buf, n, got);
     if (o->code == VXD) {
         SETERR(ERROR_INVALID_FUNCTION);
         return FALSE;
@@ -422,7 +424,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait)
             if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
                 return FALSE;       /* closed meanwhile */
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
-            u32 e = kio_call(0x423 | wait, &b, &c, &all, (u8 *)buf + done, NULL);
+            u32 e = kio_call(W98RW_FS_READ | wait, &b, &c, &all, (u8 *)buf + done, NULL);
             done += c;
             if (got)
                 *got = done;
@@ -474,7 +476,7 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
     if (!o)
         return FALSE;
     if (o->code == WDM)
-        return wdm_rw(o, 0x434, buf, n, put);
+        return wdm_rw(o, W98RW_WDM_WRITE, buf, n, put);
     if (o->code == VXD) {
         SETERR(ERROR_INVALID_FUNCTION);
         return FALSE;
@@ -487,7 +489,7 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
             if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
                 return FALSE;       /* closed meanwhile */
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
-            u32 e = kio_call(0x424, &b, &c, &all, (const u8 *)buf + done, NULL);
+            u32 e = kio_call(W98RW_FS_WRITE, &b, &c, &all, (const u8 *)buf + done, NULL);
             done += c;
             if (put)
                 *put = done;
@@ -533,7 +535,7 @@ EXPORT DWORD WINAPI SetFilePointer(HANDLE h, LONG dist, PLONG high, DWORD how)
     }
     if (o->code == KIO) {
         u32 b = o->dos, c = (u32)dist, d = how & 3;
-        u32 e = how > 2 ? 1 : kio_call(0x425, &b, &c, &d, NULL, NULL);
+        u32 e = how > 2 ? 1 : kio_call(W98RW_FS_SEEK, &b, &c, &d, NULL, NULL);
         if (e) {
             SETERR(dos_err(e));
             return INVALID_SET_FILE_POINTER;
@@ -562,7 +564,7 @@ struct kinfo { u32 attr, size, datetime, drive, serial, index; };
 
 static int kio_info(u32 kh, struct kinfo *ki)
 {
-    return (int)kio_call(0x426, &kh, NULL, NULL, ki, NULL);
+    return (int)kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL);
 }
 
 EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
@@ -596,7 +598,7 @@ EXPORT BOOL WINAPI SetEndOfFile(HANDLE h)
         return FALSE;
     if (o->code == KIO) {
         u32 b = o->dos, c = 0;
-        u32 e = kio_call(0x424, &b, &c, NULL, NULL, NULL);
+        u32 e = kio_call(W98RW_FS_WRITE, &b, &c, NULL, NULL, NULL);
         if (e)
             SETERR(dos_err(e));
         return !e;
@@ -613,7 +615,7 @@ EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
         return FALSE;
     if (o->code == KIO) {
         u32 b = o->dos;
-        kio_call(0x42D, &b, NULL, NULL, NULL, NULL);
+        kio_call(W98RW_FS_COMMIT, &b, NULL, NULL, NULL, NULL);
         return TRUE;
     }
     struct rm r = { 0 };
@@ -712,7 +714,7 @@ EXPORT BOOL WINAPI SetFileTime(HANDLE h, const FILETIME *c, const FILETIME *a, c
     }
     if (o->code == KIO) {
         u32 b = o->dos, cx = (u32)date << 16 | time;
-        u32 e = kio_call(0x427, &b, &cx, NULL, NULL, NULL);
+        u32 e = kio_call(W98RW_FS_SET_TIME, &b, &cx, NULL, NULL, NULL);
         if (e)
             SETERR(dos_err(e));
         return !e;

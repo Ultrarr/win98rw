@@ -35,6 +35,7 @@
  * mm_user_hold), so that does not happen in practice. */
 #include "kernel.h"
 #include "kfs.h"
+#include "../common/vendor/process.h"
 
 #define MAX_FILES 64
 #define AHEAD 63                    /* sectors read after a page's first one (32 KiB in all) */
@@ -359,17 +360,17 @@ static u32 written(uptr lin, u32 n)
 void fmap_vendor(struct regs *r, u32 lin, u32 npages)
 {
     switch (r->eax) {
-    case 0x306: {
+    case W98RW_FMAP_MAP: {
         int k = map_pages(lin, npages, r->edx & 0x7FFFFFFFu, r->esi, r->edi, (r->edx >> 31) != 0);
         r->eax = k < 0 ? 8 : 0;
         r->ecx = k < 0 ? 0 : (u32)k;
         return;
     }
-    case 0x307:
+    case W98RW_FMAP_DIRTY:
         r->edx = written(lin, npages);
         r->eax = 0;
         return;
-    case 0x308: {
+    case W98RW_FMAP_STATS: {
         r->ebx = st_read;
         r->ecx = st_segs;
         r->edx = st_fail;

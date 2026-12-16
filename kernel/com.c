@@ -39,6 +39,7 @@
  * Programs use the link through the vendor API (458h-45Dh, below). */
 #include "kernel.h"
 #include "bootinfo.h"
+#include "../common/vendor/serial.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
 
@@ -419,7 +420,7 @@ void com_vendor_call(struct regs *r)
     uptr buf = dpmi_sel_base((u16)r->ds) + r->esi;
     int up = state == ON && !given;
     switch (r->eax) {
-    case 0x458:
+    case W98RW_COM_STATUS:
         r->ebx = up ? base : 0;
         r->ecx = up ? rx_n : 0;
         r->edx = up ? (u32)(log_on ? 1 : 0) | (inb(base + 6) & 0x10 ? 2 : 0) | (by_irq ? 4 : 0) | (fifo ? 8 : 0) : 0;
@@ -427,7 +428,7 @@ void com_vendor_call(struct regs *r)
         r->edi = up ? TXN - tx_n : 0;
         r->eax = 0;
         return;
-    case 0x459: {
+    case W98RW_COM_WRITE: {
         u32 n = r->ecx;
         if (!umem(buf, n, 0))
             break;
@@ -445,7 +446,7 @@ void com_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x45A: {
+    case W98RW_COM_READ: {
         u32 n = r->ecx;
         if (!umem(buf, n, 1))
             break;
@@ -467,7 +468,7 @@ void com_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x45B:
+    case W98RW_COM_CONTROL:
         if (r->ebx == 2) {
             r->ecx = n_irqs;
             r->edx = n_errs;
@@ -500,7 +501,7 @@ void com_vendor_call(struct regs *r)
             break;
         r->eax = 0;
         return;
-    case 0x45C: {
+    case W98RW_COM_KEYS: {
         u32 n = r->ecx;
         u8 k[32];
         if (n > sizeof k || !umem(buf, n, 0))
@@ -509,7 +510,7 @@ void com_vendor_call(struct regs *r)
         r->eax = kbd_inject(k, n) ? 0 : 8;
         return;
     }
-    case 0x45D:
+    case W98RW_COM_MOUSE:
         input_usb_mouse((s32)r->ebx, (s32)r->ecx, (s32)r->esi, (u8)(r->edx & 7));
         r->eax = 0;
         return;

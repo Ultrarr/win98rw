@@ -13,6 +13,7 @@
 #include "kernel.h"
 #include "vmmint.h"
 #include "usb.h"
+#include "../common/vendor/serial.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
 
@@ -256,13 +257,13 @@ void usbser_vendor_call(struct regs *r)
     uptr buf = dpmi_sel_base((u16)r->ds) + r->esi;
     struct ser *s = ports[0];
     switch (r->eax) {
-    case 0x452:
+    case W98RW_USBSER_STATUS:
         r->ebx = (u32)(ports[0] != NULL) + (ports[1] != NULL);
         r->ecx = rx_n;
         r->edx = s && log_on;
         r->eax = 0;
         return;
-    case 0x453: {
+    case W98RW_USBSER_WRITE: {
         u32 n = r->ecx;
         if (n > 4096 || !umem(buf, n))
             break;
@@ -277,7 +278,7 @@ void usbser_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x454: {
+    case W98RW_USBSER_READ: {
         u32 n = r->ecx;
         if (!umem(buf, n))
             break;
@@ -291,7 +292,7 @@ void usbser_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
-    case 0x455:
+    case W98RW_USBSER_LOG:
         if (r->ebx > 1)
             break;
         log_on = r->ebx;

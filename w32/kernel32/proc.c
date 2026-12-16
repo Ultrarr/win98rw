@@ -22,6 +22,9 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/drivers.h"
+#include "../../common/vendor/platform.h"
+#include "../../common/vendor/process.h"
 
 struct dyntab proc_tab = DYNTAB_INIT(struct proc, MAX_PROCS);
 static u32 gen;
@@ -104,7 +107,7 @@ void proc_init(void)
     if (!(eax & 0xFF) && es) {
         k32_vendor.sel = es;
         k32_vendor.off = edi;
-        if (vcall(0x303, &as, NULL) == 0 && vcall(0x313, &kid, NULL) == 0)
+        if (vcall(W98RW_AS_CURRENT, &as, NULL) == 0 && vcall(W98RW_THREAD_CURRENT, &kid, NULL) == 0)
             have_vendor = 1;
     }
     tab_grow(&proc_tab, 1);
@@ -119,7 +122,7 @@ void proc_init(void)
     procs[0].as_live = 1;
     t->kid = kid;
     u32 h = 0;
-    if (k32_vcall(0x31C, &h, &k32_cpu_sig, &k32_cpu_features, NULL, NULL) == 0)
+    if (k32_vcall(W98RW_SCHED_HINT, &h, &k32_cpu_sig, &k32_cpu_features, NULL, NULL) == 0)
         hint = (void *)h;
     exc_init();
 }
@@ -140,7 +143,7 @@ static int kclock(u32 *ms, u64 *counts)
 {
     if (have_clock == 0 || !have_vendor)
         return 0;
-    u32 eax = 0x401, b = 0, c = 0, d = 0;
+    u32 eax = W98RW_CLOCK, b = 0, c = 0, d = 0;
     __asm__ volatile("lcall *%[ep]" : "+a"(eax), "+b"(b), "+c"(c), "+d"(d)
                      : [ep] "m"(k32_vendor) : "memory", "cc", "esi", "edi");
     if (eax) {
@@ -225,7 +228,7 @@ static void run_hooks(void)
 void *shared_alloc_as(u32 size, u32 *handle, int reserve)
 {
     u32 b = size, c = (u32)reserve, h = 0;
-    if (!have_vendor || k32_vcall(0x304, &b, &c, NULL, &h, NULL))
+    if (!have_vendor || k32_vcall(W98RW_ALLOC_SHARED, &b, &c, NULL, &h, NULL))
         return NULL;
     if (handle)
         *handle = h;
@@ -248,7 +251,7 @@ void proc_reap(void)
             continue;
         if (p->as_live) {
             u32 as = p->as;
-            vcall(0x302, &as, NULL);
+            vcall(W98RW_AS_FREE, &as, NULL);
             p->as_live = 0;
         }
         if (!p->refs)
@@ -312,7 +315,7 @@ void k32_yield(void)
         return;
     }
     u32 b = 0;
-    if (k32_alone() || vcall(0x312, &b, NULL))
+    if (k32_alone() || vcall(W98RW_YIELD, &b, NULL))
         idle();
     proc_reap();
     take_sent();
@@ -363,7 +366,7 @@ u32 k32_wait(u32 ms, int input)
     t->waiting = 1;
     nwaiting++;
     u32 b = ms, c = input ? 1 : 0, e;
-    while ((e = k32_vcall(0x318, &b, &c, NULL, NULL, NULL)) == 1) {
+    while ((e = k32_vcall(W98RW_WAIT, &b, &c, NULL, NULL, NULL)) == 1) {
         idle();                     /* nothing runs: other VMs may */
         run_hooks();
         b = ms;
@@ -403,7 +406,7 @@ void k32_wake(u32 tid)
         struct thread *t = thread_of(tid);
         if (t && t->waiting) {
             u32 k = t->kid;
-            k32_vcall(0x319, &k, NULL, NULL, NULL, NULL);
+            k32_vcall(W98RW_WAKE, &k, NULL, NULL, NULL, NULL);
         }
         return;
     }
@@ -411,7 +414,7 @@ void k32_wake(u32 tid)
         struct thread *t = &threads[i];
         if (t->state == T_RUN && t->waiting && (!tid || t->tid == tid)) {
             u32 k = t->kid;
-            k32_vcall(0x319, &k, NULL, NULL, NULL, NULL);
+            k32_vcall(W98RW_WAKE, &k, NULL, NULL, NULL, NULL);
             if (tid)
                 return;
         }
@@ -433,13 +436,13 @@ u32 k32_send_wait(u32 tid, u32 ms)
     t->waiting = 1;
     nwaiting++;
     u32 b = to->kid, c = 0, d = ms, e;
-    e = k32_vcall(0x31A, &b, NULL, &d, NULL, NULL);
+    e = k32_vcall(W98RW_WAKE_AND_WAIT, &b, NULL, &d, NULL, NULL);
     while (e == 1) {
         idle();                     /* nothing runs: other VMs may */
         run_hooks();
         b = ms;
         c = 2;                      /* the same wait goes on */
-        e = k32_vcall(0x318, &b, &c, NULL, NULL, NULL);
+        e = k32_vcall(W98RW_WAIT, &b, &c, NULL, NULL, NULL);
     }
     t->waiting = 0;
     nwaiting--;
@@ -454,7 +457,7 @@ void k32_reply(u32 tid)
     struct thread *to = nwaiting ? thread_of(tid) : NULL;
     if (to && to->waiting && to != k32_self()) {
         u32 k = to->kid;
-        k32_vcall(0x31B, &k, NULL, NULL, NULL, NULL);
+        k32_vcall(W98RW_WAKE_AND_SWITCH, &k, NULL, NULL, NULL, NULL);
     }
 }
 
@@ -500,7 +503,7 @@ EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
         t->waiting = 1;
         nwaiting++;
         u32 b = 0xFFFFFFFFu, c = 4, d = seen;
-        while (k32_vcall(0x318, &b, &c, &d, NULL, NULL) == 1) {
+        while (k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL) == 1) {
             idle();
             run_hooks();
             b = 0xFFFFFFFFu;
@@ -524,7 +527,7 @@ EXPORT DWORD WINAPI W98RW_WaitCtrlAltDel(DWORD seen)
 EXPORT DWORD WINAPI W98RW_WaitPower(DWORD seen)
 {
     u32 b = 0;
-    if (!have_vendor || !hint || k32_vcall(0x460, &b, NULL, NULL, NULL, NULL)) {
+    if (!have_vendor || !hint || k32_vcall(W98RW_APM_VERSION, &b, NULL, NULL, NULL, NULL)) {
         for (;;)
             k32_wait(INFINITE, 0);
     }
@@ -534,7 +537,7 @@ EXPORT DWORD WINAPI W98RW_WaitPower(DWORD seen)
         nwaiting++;
         u32 c = 8, d = seen;
         b = 0xFFFFFFFFu;
-        while (k32_vcall(0x318, &b, &c, &d, NULL, NULL) == 1) {
+        while (k32_vcall(W98RW_WAIT, &b, &c, &d, NULL, NULL) == 1) {
             idle();
             run_hooks();
             b = 0xFFFFFFFFu;
@@ -571,7 +574,7 @@ EXPORT const volatile u32 *WINAPI W98RW_IrqCountAddr(DWORD irq)
 EXPORT BOOL WINAPI W98RW_TestCtrlAltDel(DWORD ms)
 {
     u32 b = 1, c = ms;
-    return have_vendor && !k32_vcall(0x415, &b, &c, NULL, NULL, NULL);
+    return have_vendor && !k32_vcall(W98RW_INPUT_CTRL_ALT_DEL, &b, &c, NULL, NULL, NULL);
 }
 
 /* The same, and the thread loops here, in system code, until then: the
@@ -592,7 +595,7 @@ void k32_pass(void)
 {
     u32 b = 0;
     if (have_vendor && !k32_alone())
-        vcall(0x312, &b, NULL);
+        vcall(W98RW_YIELD, &b, NULL);
 }
 
 /* Sleep: Sleep(0) only lets the threads that can run go first; a longer
@@ -611,7 +614,7 @@ static void k32_sleep_in(u32 ms)
     if (!ms) {
         u32 b = 0;
         if (have_vendor && !k32_alone())
-            vcall(0x312, &b, NULL);
+            vcall(W98RW_YIELD, &b, NULL);
         proc_reap();
         take_sent();
         run_hooks();
@@ -687,7 +690,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
         if (env)
             memcpy(env, me->env, n + 1);
     }
-    if (!p || !env || strlen(path) >= sizeof p->path || vcall(0x300, &as, NULL)) {
+    if (!p || !env || strlen(path) >= sizeof p->path || vcall(W98RW_AS_CREATE, &as, NULL)) {
         if (p && env && me->env_own)
             HeapFree(W98RW_SharedHeap(), 0, env);
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
@@ -730,7 +733,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->cmdline[n] = 0;
     struct thread *t = thread_new(p);
     if (!t) {
-        vcall(0x302, &as, NULL);
+        vcall(W98RW_AS_FREE, &as, NULL);
         if (p->env_own)
             HeapFree(W98RW_SharedHeap(), 0, p->env);
         p->state = P_FREE;
@@ -740,9 +743,9 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     u32 *sp = p->kstack + sizeof p->kstack / 4;
     *--sp = 0;                          /* child_boot's return address */
     u32 eip = (u32)child_boot, esp = (u32)sp, edx = as, esi = t->fs, edi = 0;
-    if (k32_vcall(0x310, &eip, &esp, &edx, &esi, &edi)) {
+    if (k32_vcall(W98RW_THREAD_CREATE, &eip, &esp, &edx, &esi, &edi)) {
         t->state = T_FREE;
-        vcall(0x302, &as, NULL);
+        vcall(W98RW_AS_FREE, &as, NULL);
         if (p->env_own)
             HeapFree(W98RW_SharedHeap(), 0, p->env);
         p->state = P_FREE;
@@ -797,7 +800,7 @@ void proc_exit(u32 code)
     t->exit_code = code;
     t->state = T_DONE;
     k32_reap_due = 1;
-    vcall(0x311, &code, NULL);          /* does not return */
+    vcall(W98RW_THREAD_EXIT, &code, NULL);          /* does not return */
     k32_exit_to_dos(code & 0xFF);
 }
 

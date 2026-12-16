@@ -23,6 +23,7 @@
 #include "ntkapi.h"
 #include "settings.h"
 #include "../common/reg.h"
+#include "../common/vendor/platform.h"
 
 #define PG_UNCACHED 1u              /* the flags of the VMM's GART services */
 #define PG_WRITECOMBINED 2u
@@ -402,18 +403,18 @@ void gart_vendor_call(struct regs *r, int as)
     char drv[16];
     u32 dev = 0;
     switch (r->eax) {
-    case 0x464:
+    case W98RW_GART_RESERVE:
         r->eax = reserve(configmg_display_node(drv, sizeof drv), r->ebx, 0, &dev, r->ecx, as);
         r->edx = dev;
         return;
-    case 0x465:
+    case W98RW_GART_COMMIT:
         r->eax = owned(r->ebx, as) ? commit(r->ebx, r->ecx, r->edx, &dev, GC_ZEROINIT) : 0;
         r->edx = dev;
         return;
-    case 0x466:
+    case W98RW_GART_UNCOMMIT:
         r->eax = owned(r->ebx, as) ? uncommit(r->ebx, r->ecx, r->edx) : 0;
         return;
-    case 0x467:
+    case W98RW_GART_FREE:
         r->eax = owned(r->ebx, as) ? release(r->ebx) : 0;
         return;
     }

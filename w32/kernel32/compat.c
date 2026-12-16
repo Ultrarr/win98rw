@@ -7,6 +7,8 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/drivers.h"
+#include "../../common/vendor/platform.h"
 
 /* a * b / c rounded to the nearest integer (halves away from zero);
  * -1 when c is 0 or the result does not fit, as documented */
@@ -63,7 +65,7 @@ EXPORT BOOL WINAPI FreeEnvironmentStringsW(LPWCH p)
 EXPORT BOOL WINAPI W98RW_SpeakerTone(DWORD hz, DWORD ms)
 {
     u32 b = hz, c = ms;
-    return k32_have_vendor() && k32_vcall(0x40A, &b, &c, NULL, NULL, NULL) == 0;
+    return k32_have_vendor() && k32_vcall(W98RW_SPK_TONE, &b, &c, NULL, NULL, NULL) == 0;
 }
 
 /* A tone for ms milliseconds; returns when it ends. Windows 98 itself
@@ -175,7 +177,7 @@ EXPORT BOOL WINAPI GetComputerNameA(LPSTR b, LPDWORD n)
 EXPORT DWORD WINAPI W98RW_ApmVersion(void)
 {
     u32 b = 0;
-    if (!k32_have_vendor() || k32_vcall(0x460, &b, NULL, NULL, NULL, NULL))
+    if (!k32_have_vendor() || k32_vcall(W98RW_APM_VERSION, &b, NULL, NULL, NULL, NULL))
         return 0;
     return b & 0xFFFF;
 }
@@ -188,7 +190,7 @@ EXPORT BOOL WINAPI GetSystemPowerStatus(LPSYSTEM_POWER_STATUS s)
     s->BatteryLifePercent = 255;
     s->SystemStatusFlag = 0;
     s->BatteryLifeTime = s->BatteryFullLifeTime = (DWORD)-1;
-    if (!v || k32_vcall(0x461, &b, &c, NULL, NULL, NULL))
+    if (!v || k32_vcall(W98RW_APM_STATUS, &b, &c, NULL, NULL, NULL))
         return TRUE;
     u8 ac = (u8)b, st = (u8)(b >> 8), fl = (u8)(b >> 16), pc = (u8)(b >> 24);
     s->ACLineStatus = ac <= 1 ? ac : 255;   /* 2 (backup power) and FFh: unknown */
@@ -216,7 +218,7 @@ EXPORT BOOL WINAPI SetSystemPowerState(BOOL suspend, BOOL force)
     if (f)
         return f(suspend, force);
     u32 b = suspend ? 2 : 1;
-    if (k32_vcall(0x463, &b, NULL, NULL, NULL, NULL)) {
+    if (k32_vcall(W98RW_APM_SET_STATE, &b, NULL, NULL, NULL, NULL)) {
         SETERR(ERROR_GEN_FAILURE);
         return FALSE;
     }

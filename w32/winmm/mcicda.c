@@ -21,6 +21,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include "mci.h"
+#include "../../common/vendor/drivers.h"
 
 #define MAX_CDA 2
 #define LEAD_IN 150                     /* frames before track 1 */
@@ -77,7 +78,7 @@ void mcicda_process_end(DWORD pid)
 static u32 drive_cmd(struct cda *c, const u8 *cdb, void *buf, u32 n)
 {
     u32 d = (u32)(c->drive - 'A'), len = n, ptr = (u32)buf;
-    return vendor(0x41C, &d, &len, &ptr, (u32)cdb);
+    return vendor(W98RW_CD_AUDIO, &d, &len, &ptr, (u32)cdb);
 }
 
 static u32 msf_frames(const u8 *p) { return ((u32)p[1] * 60 + p[2]) * 75 + p[3]; }

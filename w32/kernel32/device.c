@@ -4,6 +4,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/devices.h"
 
 /* ------------------------------------------- WDM devices (430h-434h) */
 
@@ -24,14 +25,14 @@ static void touch(const void *p, u32 n)
 LOCALCALL HANDLE wdm_open(const char *dev)
 {
     u32 b = 0, si = (u32)dev;
-    u32 e = k32_have_vendor() ? k32_vcall(0x430, &b, NULL, NULL, &si, NULL) : ERROR_FILE_NOT_FOUND;
+    u32 e = k32_have_vendor() ? k32_vcall(W98RW_WDM_OPEN, &b, NULL, NULL, &si, NULL) : ERROR_FILE_NOT_FOUND;
     if (e) {
         SETERR(e);
         return INVALID_HANDLE_VALUE;
     }
     HANDLE h = h_new(H_FILE, (u16)((b >> 2) & 0x3FFF));
     if (h == INVALID_HANDLE_VALUE) {
-        k32_vcall(0x431, &b, NULL, NULL, NULL, NULL);
+        k32_vcall(W98RW_WDM_CLOSE, &b, NULL, NULL, NULL, NULL);
         SETERR(ERROR_TOO_MANY_OPEN_FILES);
         return h;
     }
@@ -64,7 +65,7 @@ int wdm_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout
     touch(out, nout);
     u32 args[4] = { (u32)in, nin, (u32)out, nout };
     u32 b = wdm_handle(&handles[i]), c = code, si = (u32)args;
-    u32 e = k32_vcall(0x432, &b, &c, NULL, &si, NULL);
+    u32 e = k32_vcall(W98RW_WDM_IOCTL, &b, &c, NULL, &si, NULL);
     if (got)
         *got = c;
     SETERR(e);
@@ -82,14 +83,14 @@ EXPORT HANDLE WINAPI W98RW_DeviceCreateRelative(HANDLE parent, const void *name,
     }
     touch(name, bytes);
     u32 b = wdm_handle(&handles[i]), c = bytes, si = (u32)name;
-    u32 e = k32_vcall(0x435, &b, &c, NULL, &si, NULL);
+    u32 e = k32_vcall(W98RW_WDM_OPEN_RELATIVE, &b, &c, NULL, &si, NULL);
     if (e) {
         SETERR(e);
         return INVALID_HANDLE_VALUE;
     }
     HANDLE h = h_new(H_FILE, (u16)((b >> 2) & 0x3FFF));
     if (h == INVALID_HANDLE_VALUE) {
-        k32_vcall(0x431, &b, NULL, NULL, NULL, NULL);
+        k32_vcall(W98RW_WDM_CLOSE, &b, NULL, NULL, NULL, NULL);
         SETERR(ERROR_TOO_MANY_OPEN_FILES);
         return h;
     }
@@ -111,7 +112,7 @@ EXPORT DWORD WINAPI W98RW_DeviceInterface(const GUID *cls, DWORD index, LPSTR bu
     touch(cls, sizeof *cls);
     touch(buf, size);
     u32 c = index, d = size, si = (u32)cls, di = (u32)buf;
-    u32 e = k32_have_vendor() ? k32_vcall(0x438, NULL, &c, &d, &si, &di) : ERROR_NO_MORE_ITEMS;
+    u32 e = k32_have_vendor() ? k32_vcall(W98RW_WDM_INTERFACE, NULL, &c, &d, &si, &di) : ERROR_NO_MORE_ITEMS;
     SETERR(e);
     return e == 0 || e == ERROR_INSUFFICIENT_BUFFER ? d : 0;
 }
@@ -132,7 +133,7 @@ int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWOR
     touch(out, nout);
     u32 args[4] = { (u32)in, nin, (u32)out, nout };
     u32 b = wdm_handle(&handles[i]), c = code, d = 0, si = (u32)args;
-    u32 e = k32_vcall(0x436, &b, &c, &d, &si, NULL);
+    u32 e = k32_vcall(W98RW_WDM_IOCTL_ASYNC, &b, &c, &d, &si, NULL);
     if (e == ERROR_IO_PENDING) {
         int k = 0;
         while (k < MAX_PENDING && pending[k].o)
@@ -175,7 +176,7 @@ EXPORT BOOL WINAPI GetOverlappedResult(HANDLE h, LPOVERLAPPED o, LPDWORD got, BO
     }
     for (;;) {
         u32 b = pending[k].h, c = pending[k].id;
-        u32 e = k32_vcall(0x437, &b, &c, NULL, NULL, NULL);
+        u32 e = k32_vcall(W98RW_WDM_RESULT, &b, &c, NULL, NULL, NULL);
         if (e == ERROR_IO_PENDING) {
             if (!wait) {
                 SETERR(ERROR_IO_INCOMPLETE);
@@ -244,7 +245,7 @@ static HANDLE vxd_handle(u32 b)
 {
     HANDLE h = h_new(H_FILE, (u16)b);
     if (h == INVALID_HANDLE_VALUE) {
-        k32_vcall(0x442, &b, NULL, NULL, NULL, NULL);
+        k32_vcall(W98RW_VXD_CLOSE, &b, NULL, NULL, NULL, NULL);
         SETERR(ERROR_TOO_MANY_OPEN_FILES);
         return h;
     }
@@ -297,7 +298,7 @@ static HANDLE vxd_load(const char *file, DWORD flags)
     }
     u32 b = 0, c = n, d = ((flags & FILE_FLAG_DELETE_ON_CLOSE) ? 1 : 0) | (u32)(cur - procs) << 1;
     u32 si = (u32)img, di = (u32)path;
-    u32 e = k32_vcall(0x441, &b, &c, &d, &si, &di);
+    u32 e = k32_vcall(W98RW_VXD_LOAD_OPEN, &b, &c, &d, &si, &di);
     HeapFree(GetProcessHeap(), 0, img);
     if (e) {
         SETERR(e);
@@ -316,7 +317,7 @@ LOCALCALL HANDLE vxd_open(const char *dev, DWORD flags)
         return vxd_load(dev, flags);
     if (strlen(dev) <= 8) {
         u32 b = 0, d = (u32)(cur - procs) << 1, si = (u32)dev;
-        u32 e = k32_vcall(0x440, &b, NULL, &d, &si, NULL);
+        u32 e = k32_vcall(W98RW_VXD_OPEN, &b, NULL, &d, &si, NULL);
         if (!e)
             return vxd_handle(b);
         if (e != ERROR_FILE_NOT_FOUND) {
@@ -342,7 +343,7 @@ int vxd_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout
     touch(out, nout);
     u32 args[6] = { (u32)in, nin, (u32)out, nout, (u32)o, (u32)h };
     u32 b = handles[i].dos, c = code, si = (u32)args;
-    u32 e = k32_vcall(0x443, &b, &c, NULL, &si, NULL);
+    u32 e = k32_vcall(W98RW_VXD_IOCTL, &b, &c, NULL, &si, NULL);
     if (got)
         *got = e ? 0 : c;
     if (o) {                        /* done before it returns (dioc.c) */

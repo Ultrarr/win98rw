@@ -38,6 +38,7 @@
 #include "user.h"
 #include "ddepriv.h"
 #include "../lib/vendor.h"
+#include "../../common/vendor/drivers.h"
 
 #define QLEN 512
 #define QCAP (QLEN / 2)             /* posted messages one thread may have waiting */
@@ -909,7 +910,7 @@ static int kernel_keys(u8 keys[32])
 {
     static int broken;
     u8 buf[52];
-    if (broken || vendor(0x412, NULL, NULL, NULL, (u32)buf)) {
+    if (broken || vendor(W98RW_INPUT_STATE, NULL, NULL, NULL, (u32)buf)) {
         broken = 1;
         return 0;
     }
@@ -1040,7 +1041,7 @@ static void kin_init(void)
     if (kin_keys >= 0)
         return;
     u32 b = 0, c = 0;
-    kin_keys = vendor(0x410, &b, &c, NULL, 0) == 0;
+    kin_keys = vendor(W98RW_INPUT_VERSION, &b, &c, NULL, 0) == 0;
     if (!kin_keys)
         return;
     if (!mouse_kernel)
@@ -1347,7 +1348,8 @@ static void mouse_init(void)
     if (!mouse_ok) {
         /* no DOS driver: the kernel's, from its next event on */
         u32 on = 1, b = 0, c = 0;
-        if (vendor(0x413, &on, NULL, NULL, 0) == 0 && vendor(0x410, &b, &c, NULL, 0) == 0) {
+        if (vendor(W98RW_INPUT_PS2_MOUSE, &on, NULL, NULL, 0) == 0 &&
+            vendor(W98RW_INPUT_VERSION, &b, &c, NULL, 0) == 0) {
             mouse_ok = mouse_kernel = 1;
             mouse_seq = c;
         }
@@ -1557,7 +1559,7 @@ static void mouse_poll_kernel(void)
     struct kmev e[32];
     for (int round = 0; round < 8; round++) {
         u32 from = mouse_seq, n = 32, lost = 0;
-        if (vendor(0x411, &from, &n, &lost, (u32)e))
+        if (vendor(W98RW_INPUT_READ, &from, &n, &lost, (u32)e))
             return;
         mouse_seq = from;
         int x = mouse_x, y = mouse_y, moved = 0, keys = 0;

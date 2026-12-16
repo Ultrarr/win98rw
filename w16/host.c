@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "w16.h"
 #include "../w32/lib/vendor.h"
+#include "../common/vendor/process.h"
 
 #define STACK_SIZE 0x8000u
 #define THUNK_SIZE 0x10000u
@@ -399,7 +400,7 @@ static void int21_register(void)
         return;
     }
     u32 c = thunk_sel, d = int21_stub;
-    vendor(0x31E, NULL, &c, &d, 0);
+    vendor(W98RW_SET_WIN16_INT21, NULL, &c, &d, 0);
 }
 
 /* the 16-bit entry point of entry idx of built-in module b */

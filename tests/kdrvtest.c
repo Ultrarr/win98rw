@@ -13,6 +13,7 @@
  * check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
+#include "../common/vendor/drivers.h"
 
 typedef unsigned int u32;
 
@@ -98,7 +99,7 @@ static int pci_find(u32 id)
 static u32 map(u32 phys, u32 size, u32 type, u32 *got)
 {
     u32 b = phys, c = size, d = type;
-    u32 r = vendor(0x40C, &b, &c, &d, 0);
+    u32 r = vendor(W98RW_MAP_PHYS, &b, &c, &d, 0);
     CHECK(r == 0, "40Ch failed: %x", r);
     *got = c;
     return b;
@@ -107,7 +108,7 @@ static u32 map(u32 phys, u32 size, u32 type, u32 *got)
 static void unmap(u32 lin)
 {
     u32 b = lin;
-    CHECK(vendor(0x40E, &b, NULL, NULL, 0) == 0, "40Eh on %x failed", lin);
+    CHECK(vendor(W98RW_UNMAP_PHYS, &b, NULL, NULL, 0) == 0, "40Eh on %x failed", lin);
 }
 
 static void frame_buffer(void)
@@ -142,7 +143,7 @@ static void frame_buffer(void)
 static u32 irq_count(u32 irq)
 {
     u32 b = irq;
-    CHECK(vendor(0x405, &b, NULL, NULL, 0) == 0, "405h");
+    CHECK(vendor(W98RW_IRQ_COUNT, &b, NULL, NULL, 0) == 0, "405h");
     return b;
 }
 
@@ -178,7 +179,7 @@ static void edu(void)
     struct { unsigned char op, pad; unsigned short port; u32 val; } ops[1] = { { 10, 0, 0x24, 0x64 } };
     u32 b = irq, c = 1, d = bar;
     CHECK(irq >= 3 && irq <= 15 && irq != 8, "edu on IRQ %u", irq);
-    u32 e = vendor(0x403, &b, &c, &d, (u32)ops);
+    u32 e = vendor(W98RW_IRQ_CLAIM, &b, &c, &d, (u32)ops);
     CHECK(e == 0, "403h for IRQ %u gave %u", irq, e);
     u32 n0 = irq_count(irq);
     r[0x60 / 4] = 0x1;                  /* raise */
@@ -189,11 +190,11 @@ static void edu(void)
     u32 lin = 0, phys = 0, limit = 1u << 28;    /* edu reaches 28 address bits */
     c = 4096;
     d = limit;
-    e = vendor(0x40D, &lin, &c, &d, 0);
+    e = vendor(W98RW_ALLOC_DMA, &lin, &c, &d, 0);
     phys = c;
     CHECK(e == 0 && lin && phys && phys + 4096 <= limit, "40Dh gave %u, %x at %x", e, lin, phys);
     u32 b2 = lin + 4095;
-    CHECK(vendor(0x402, &b2, NULL, NULL, 0) == 0 && b2 == phys + 4095, "402h on the DMA block gave %x", b2);
+    CHECK(vendor(W98RW_LINEAR_TO_PHYS, &b2, NULL, NULL, 0) == 0 && b2 == phys + 4095, "402h on the DMA block gave %x", b2);
     volatile unsigned char *buf = (volatile unsigned char *)lin;
     for (int i = 0; i < 4096; i++)
         buf[i] = (unsigned char)(i * 7 + 3);
@@ -212,7 +213,7 @@ static void edu(void)
         CHECK(buf[i] == (unsigned char)(i * 7 + 3), "DMA byte %d is %u", i, buf[i]);
     unmap(lin);
     b = irq;
-    CHECK(vendor(0x404, &b, NULL, NULL, 0) == 0, "404h");
+    CHECK(vendor(W98RW_IRQ_RELEASE, &b, NULL, NULL, 0) == 0, "404h");
     unmap((u32)r);
     note("interrupt and DMA through edu on IRQ %u: %u interrupts, 4 KiB at %x", irq, irq_count(irq) - n0, phys);
 }
@@ -221,7 +222,7 @@ void __stdcall start(void)
 {
     CHECK(vendor_init(), "no W98RW vendor entry");
     u32 b = 0;
-    CHECK(vendor(0x400, &b, NULL, NULL, 0) == 0 && b >= 1, "400h");
+    CHECK(vendor(W98RW_KDRV_VERSION, &b, NULL, NULL, 0) == 0 && b >= 1, "400h");
     frame_buffer();
     edu();
     note("PASS");

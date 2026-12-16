@@ -19,6 +19,7 @@
 #define _ADVAPI32_
 #include <windows.h>
 #include "../lib/vendor.h"
+#include "../../common/vendor/registry.h"
 
 #define EXPORT __declspec(dllexport)
 typedef unsigned int u32;
@@ -80,13 +81,13 @@ static LONG save_hive(const char *dir, u32 hive)
     copy(dat, dir); copy(dat + n, base[hive]); copy(dat + n + slen(base[hive]), ".DAT");
     copy(old, dir); copy(old + n, base[hive]); copy(old + n + slen(base[hive]), ".DA0");
     DWORD len = 0;
-    LONG r = K(0x101, hive, 0, &len);
+    LONG r = K(W98RW_REG_HIVE_IMAGE, hive, 0, &len);
     if (r)
         return r;
     void *buf = HeapAlloc(GetProcessHeap(), 0, len);
     if (!buf)
         return ERROR_OUTOFMEMORY;
-    r = K(0x101, hive, buf, &len);
+    r = K(W98RW_REG_HIVE_IMAGE, hive, buf, &len);
     if (!r && !write_file(tmp, buf, len)) {
         /* the disk may be too full for the new copy beside the backup:
            the backup (.DA0) goes first, then once more */
@@ -108,7 +109,7 @@ static LONG save_hive(const char *dir, u32 hive)
         DeleteFileA(dat);
     if (!MoveFileA(tmp, dat))
         return ERROR_REGISTRY_IO_FAILED;
-    K(0x102, hive);
+    K(W98RW_REG_HIVE_SAVED, hive);
     return ERROR_SUCCESS;
 }
 
@@ -116,7 +117,7 @@ static LONG save_changed(void)
 {
     char dir[128];
     DWORD dirty = 0;
-    LONG r = K(0x100, dir, &dirty), r2 = ERROR_SUCCESS;
+    LONG r = K(W98RW_REG_HIVE_INFO, dir, &dirty), r2 = ERROR_SUCCESS;
     if (r)
         return r;
     for (u32 h = 0; h < 2; h++)
@@ -210,7 +211,7 @@ EXPORT LONG WINAPI W98RW_GetHive(DWORD hive, BYTE *buf, DWORD *len)
 {
     if (!len || hive > 1)
         return ERROR_INVALID_PARAMETER;
-    return K(0x101, hive, buf, len);
+    return K(W98RW_REG_HIVE_IMAGE, hive, buf, len);
 }
 
 /* ---------------------------------------------------------- registry */
@@ -220,7 +221,7 @@ EXPORT LONG WINAPI RegOpenKeyA(HKEY k, LPCSTR sub, PHKEY out)
     if (!out)
         return ERROR_INVALID_PARAMETER;
     *out = NULL;
-    return K(0x148, k, sub, out);
+    return K(VMM_REG_OPEN_KEY, k, sub, out);
 }
 
 EXPORT LONG WINAPI RegOpenKeyExA(HKEY k, LPCSTR sub, DWORD opt, REGSAM sam, PHKEY out)
@@ -234,7 +235,7 @@ EXPORT LONG WINAPI RegCreateKeyA(HKEY k, LPCSTR sub, PHKEY out)
     if (!out)
         return ERROR_INVALID_PARAMETER;
     *out = NULL;
-    return wrote(K(0x14A, k, sub, out));
+    return wrote(K(VMM_REG_CREATE_KEY, k, sub, out));
 }
 
 EXPORT LONG WINAPI RegCreateKeyExA(HKEY k, LPCSTR sub, DWORD res, LPSTR cls, DWORD opt, REGSAM sam,
@@ -257,22 +258,22 @@ EXPORT LONG WINAPI RegCreateKeyExA(HKEY k, LPCSTR sub, DWORD res, LPSTR cls, DWO
     return r;
 }
 
-EXPORT LONG WINAPI RegCloseKey(HKEY k) { return K(0x149, k); }
+EXPORT LONG WINAPI RegCloseKey(HKEY k) { return K(VMM_REG_CLOSE_KEY, k); }
 
 EXPORT LONG WINAPI RegDeleteKeyA(HKEY k, LPCSTR sub)
 {
     if (!sub || !*sub)
         return ERROR_BADKEY;        /* the key itself: not on 9x */
-    return wrote(K(0x14B, k, sub));
+    return wrote(K(VMM_REG_DELETE_KEY, k, sub));
 }
 
-EXPORT LONG WINAPI RegDeleteValueA(HKEY k, LPCSTR name) { return wrote(K(0x14F, k, name ? name : "")); }
+EXPORT LONG WINAPI RegDeleteValueA(HKEY k, LPCSTR name) { return wrote(K(VMM_REG_DELETE_VALUE, k, name ? name : "")); }
 
 EXPORT LONG WINAPI RegEnumKeyA(HKEY k, DWORD i, LPSTR name, DWORD cch)
 {
     if (!name)
         return ERROR_INVALID_PARAMETER;
-    return K(0x14C, k, i, name, cch);
+    return K(VMM_REG_ENUM_KEY, k, i, name, cch);
 }
 
 EXPORT LONG WINAPI RegEnumKeyExA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWORD res, LPSTR cls,
@@ -281,7 +282,7 @@ EXPORT LONG WINAPI RegEnumKeyExA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWO
     (void)res;
     if (!name || !cch)
         return ERROR_INVALID_PARAMETER;
-    LONG r = K(0x14C, k, i, name, *cch);
+    LONG r = K(VMM_REG_ENUM_KEY, k, i, name, *cch);
     if (r == ERROR_SUCCESS)
         *cch = slen(name);
     if (cls && ccls && *ccls)
@@ -299,12 +300,12 @@ EXPORT LONG WINAPI RegEnumValueA(HKEY k, DWORD i, LPSTR name, LPDWORD cch, LPDWO
     (void)res;
     if (!name || !cch || (data && !cb))
         return ERROR_INVALID_PARAMETER;
-    return K(0x150, k, i, name, cch, 0, type, data, cb);
+    return K(VMM_REG_ENUM_VALUE, k, i, name, cch, 0, type, data, cb);
 }
 
 EXPORT LONG WINAPI RegQueryValueA(HKEY k, LPCSTR sub, LPSTR data, PLONG cb)
 {
-    return K(0x14D, k, sub, data, cb);
+    return K(VMM_REG_QUERY_VALUE, k, sub, data, cb);
 }
 
 EXPORT LONG WINAPI RegQueryValueExA(HKEY k, LPCSTR name, LPDWORD res, LPDWORD type, LPBYTE data, LPDWORD cb)
@@ -312,14 +313,14 @@ EXPORT LONG WINAPI RegQueryValueExA(HKEY k, LPCSTR name, LPDWORD res, LPDWORD ty
     (void)res;
     if (data && !cb)
         return ERROR_INVALID_PARAMETER;
-    return K(0x151, k, name ? name : "", 0, type, data, cb);
+    return K(VMM_REG_QUERY_VALUE_EX, k, name ? name : "", 0, type, data, cb);
 }
 
 EXPORT LONG WINAPI RegSetValueA(HKEY k, LPCSTR sub, DWORD type, LPCSTR data, DWORD cb)
 {
     if (type != REG_SZ || !data)
         return ERROR_INVALID_PARAMETER;
-    return wrote(K(0x14E, k, sub, type, data, cb));
+    return wrote(K(VMM_REG_SET_VALUE, k, sub, type, data, cb));
 }
 
 EXPORT LONG WINAPI RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type, const BYTE *data, DWORD cb)
@@ -327,7 +328,7 @@ EXPORT LONG WINAPI RegSetValueExA(HKEY k, LPCSTR name, DWORD res, DWORD type, co
     (void)res;
     if (cb && !data)
         return ERROR_INVALID_PARAMETER;
-    return wrote(K(0x152, k, name ? name : "", 0, type, data, cb));
+    return wrote(K(VMM_REG_SET_VALUE_EX, k, name ? name : "", 0, type, data, cb));
 }
 
 EXPORT LONG WINAPI RegQueryInfoKeyA(HKEY k, LPSTR cls, LPDWORD ccls, LPDWORD res, LPDWORD subkeys,
@@ -335,12 +336,12 @@ EXPORT LONG WINAPI RegQueryInfoKeyA(HKEY k, LPSTR cls, LPDWORD ccls, LPDWORD res
                                      LPDWORD maxvdata, LPDWORD secdesc, PFILETIME ft)
 {
     (void)res;
-    return K(0x15E, k, cls, ccls, 0, subkeys, maxsub, maxcls, values, maxvname, maxvdata, secdesc, ft);
+    return K(VMM_REG_QUERY_INFO_KEY, k, cls, ccls, 0, subkeys, maxsub, maxcls, values, maxvname, maxvdata, secdesc, ft);
 }
 
 EXPORT LONG WINAPI RegFlushKey(HKEY k)
 {
-    LONG r = K(0x155, k);
+    LONG r = K(VMM_REG_FLUSH_KEY, k);
     if (r)
         return r;
     changed = 0;
@@ -548,7 +549,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID res)
     (void)h; (void)res;
     if (why == DLL_PROCESS_DETACH && vendor_have()) {
         save_changed();
-        K(0x103, 0);
+        K(W98RW_REG_CLOSE_ALL, 0);
     }
     return TRUE;
 }

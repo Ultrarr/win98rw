@@ -20,6 +20,7 @@
  * Our design. */
 #include "kernel.h"
 #include "vmmint.h"
+#include "../common/vendor/devices.h"
 
 #define W32_DEVICEIOCONTROL 0x23
 #define DIOC_OPEN 0
@@ -118,7 +119,7 @@ void dioc_vendor_call(struct regs *r)
     u32 base = dpmi_sel_base((u16)r->ds), e = E_PARAM;
     u32 tag = r->edx >> 1;          /* the process (our choice: KERNEL32 passes its index) */
     switch (r->eax) {
-    case 0x448: {                   /* the CONFIGMG device node of an id (WINMM, native drivers) */
+    case W98RW_CM_LOCATE_DEVNODE: {   /* the CONFIGMG device node of an id (WINMM, native drivers) */
         char id[96];
         if (!user_str(base + r->esi, id, sizeof id))
             break;
@@ -126,7 +127,7 @@ void dioc_vendor_call(struct regs *r)
         e = r->ebx ? 0 : E_FILE_NOT_FOUND;
         break;
     }
-    case 0x449: {                   /* a node's status, problem and CMCONFIG (CFGMGR32): EBX node, ESI buffer of 224 */
+    case W98RW_CM_NODE_INFO: {        /* a node's status, problem and CMCONFIG (CFGMGR32): EBX node, ESI buffer of 224 */
         u32 p = base + r->esi, st = 0, pr = 0;
         u8 cfg[216];
         if (!user_ok(p, 224))
@@ -141,7 +142,7 @@ void dioc_vendor_call(struct regs *r)
         e = 0;
         break;
     }
-    case 0x440: {
+    case W98RW_VXD_OPEN: {
         char name[16];
         if (!user_str(base + r->esi, name, sizeof name))
             break;
@@ -163,7 +164,7 @@ void dioc_vendor_call(struct regs *r)
             r->ebx = (u32)(d - tab) + 1;
         break;
     }
-    case 0x441: {
+    case W98RW_VXD_LOAD_OPEN: {
         char name[80];
         u32 f = base + r->esi, n = r->ecx;
         if (!n || !user_ok(f, n) || !user_str(base + r->edi, name, sizeof name))
@@ -190,7 +191,7 @@ void dioc_vendor_call(struct regs *r)
             r->ebx = (u32)(d - tab) + 1;
         break;
     }
-    case 0x442: {
+    case W98RW_VXD_CLOSE: {
         struct dioc *d = of(r->ebx);
         if (!d) {
             e = E_INVALID_HANDLE;
@@ -204,7 +205,7 @@ void dioc_vendor_call(struct regs *r)
         e = 0;
         break;
     }
-    case 0x443: {
+    case W98RW_VXD_IOCTL: {
         struct dioc *d = of(r->ebx);
         if (!d) {
             e = E_INVALID_HANDLE;

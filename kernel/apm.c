@@ -40,6 +40,7 @@
 #include "bootinfo.h"
 #include "kfs.h"
 #include "settings.h"
+#include "../common/vendor/platform.h"
 #pragma GCC optimize("Os")         /* rarely called: size matters */
 
 /* GDT 12-14: the BIOS's 32-bit code, 16-bit code and data, in this order
@@ -230,24 +231,24 @@ void apm_vendor_call(struct regs *r)
         return;
     }
     switch (r->eax) {
-    case 0x460:
+    case W98RW_APM_VERSION:
         r->ebx = ver | (u32)boot.apm_flags << 16;
         r->eax = 0;
         return;
-    case 0x461:
+    case W98RW_APM_STATUS:
         e = status(&a);
         r->ebx = (a.ebx >> 8 & 0xFF) | (a.ebx & 0xFF) << 8 | (a.ecx >> 8 & 0xFF) << 16 | (a.ecx & 0xFF) << 24;
         r->ecx = a.edx & 0xFFFF;
         r->eax = e;
         return;
-    case 0x462: {
+    case W98RW_APM_EVENT: {
         u32 n = r->ebx, last = sched_hint.power;
         r->ebx = n < last && last - n <= RING ? ring[n % RING] : 0;
         r->ecx = last;
         r->eax = 0;
         return;
     }
-    case 0x463:
+    case W98RW_APM_SET_STATE:
         if (r->ebx == 1 || r->ebx == 2) {
             r->eax = apm_sleep(r->ebx, 1);
             return;

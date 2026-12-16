@@ -14,6 +14,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 struct module *shared_mods, *k32_mod;
 HANDLE WINAPI W98RW_SharedHeap(void);
@@ -781,7 +782,7 @@ static int paged(struct src *f, u32 base, u32 size, IMAGE_NT_HEADERS32 *nt, u32 
         if (len > end - va)
             len = end - va;
         u32 b = base + va, c = (len + 4095) / 4096, d = h, si = pos, di = len;
-        if (k32_vcall(0x306, &b, &c, &d, &si, &di))
+        if (k32_vcall(W98RW_FMAP_MAP, &b, &c, &d, &si, &di))
             return 0;                       /* the pages handed over so far stay the file's */
     }
     return 1;

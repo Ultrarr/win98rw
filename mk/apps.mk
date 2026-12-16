@@ -13,7 +13,7 @@ $(B)/FM.EXE: apps/fm/fm.c apps/fm/fmres.h $(B)/fm.res.o
 		-Wl,--no-insert-timestamp -s -o $@ $< $(B)/fm.res.o -lkernel32 -luser32 -lgdi32 -lgcc
 
 # W98AGENT.EXE, the test agent on the kernel's serial port (docs/W98LINK.md)
-$(B)/W98AGENT.EXE: apps/w98agent/agent.c common/lz4.c common/lz4.h
+$(B)/W98AGENT.EXE: apps/w98agent/agent.c common/lz4.c common/lz4.h common/vendor/serial.h
 	@mkdir -p $(B)
 	$(MINGW) -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-ffreestanding -fno-builtin -fno-tree-loop-distribute-patterns -nostdlib \

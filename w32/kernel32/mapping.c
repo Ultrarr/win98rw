@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/process.h"
 
 /* ------------------------------------------------------ file mappings
  * A mapping holds one copy of its bytes; every view of it is a pointer
@@ -45,7 +46,7 @@ static void map_flush(struct map *m)
     u32 pages = (m->size + 4095) / 4096;
     for (u32 p = 0; p < pages; p += 32) {
         u32 b = (u32)m->mem + p * 4096, c = pages - p < 32 ? pages - p : 32, d = 0;
-        if (k32_vcall(0x307, &b, &c, &d, NULL, NULL))
+        if (k32_vcall(W98RW_FMAP_DIRTY, &b, &c, &d, NULL, NULL))
             d = ~0u;
         for (u32 i = 0; i < c; i++)
             if (d >> i & 1) {
@@ -173,7 +174,8 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
     }
     if (!m->loaded) {
         u32 b = (u32)m->mem, c = (m->size + 4095) / 4096, d = k32_kio_handle(m->file), si = 0, di = m->size;
-        if (d && pe_file_pages() && k32_vcall(0x306, &b, &c, &d, &si, &di) == 0 && c == (m->size + 4095) / 4096) {
+        if (d && pe_file_pages() && k32_vcall(W98RW_FMAP_MAP, &b, &c, &d, &si, &di) == 0 &&
+            c == (m->size + 4095) / 4096) {
             m->paged = 1;
         } else {
             DWORD got = 0;

@@ -28,6 +28,7 @@
 #include "ifs.h"
 #include "cptab.h"
 #include "ifsfsd.h"
+#include "../common/vendor/registry.h"
 
 #pragma GCC diagnostic ignored "-Waddress-of-packed-member"
 
@@ -78,19 +79,19 @@ static u32 reg_cp(const char *name, u32 dflt)
 {
     u32 key = 0;
     u32 a[6] = { 0x80000002u, (u32)"System\\CurrentControlSet\\Control\\Nls\\CodePage", (u32)&key };
-    if (config_reg_call(0x148, a))
+    if (config_reg_call(VMM_REG_OPEN_KEY, a))
         return dflt;
     char buf[16];
     u32 type = 0, n = sizeof buf - 1;
     u32 q[6] = { key, (u32)name, 0, (u32)&type, (u32)buf, (u32)&n };
     u32 v = 0;
-    if (!config_reg_call(0x151, q) && n < sizeof buf) {
+    if (!config_reg_call(VMM_REG_QUERY_VALUE_EX, q) && n < sizeof buf) {
         buf[n] = 0;
         for (u32 i = 0; buf[i] >= '0' && buf[i] <= '9'; i++)
             v = v * 10 + (u32)(buf[i] - '0');
     }
     u32 c[1] = { key };
-    config_reg_call(0x149, c);
+    config_reg_call(VMM_REG_CLOSE_KEY, c);
     return v == 437 || v == 850 || v == 866 || v == 1250 || v == 1251 || v == 1252 ? v : dflt;
 }
 

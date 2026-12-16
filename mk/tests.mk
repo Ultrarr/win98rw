@@ -153,7 +153,7 @@ $(B)/W32TEST.EXE: tests/w32test.c
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
 
-$(B)/SNDTEST.EXE: tests/sndtest.c
+$(B)/SNDTEST.EXE: tests/sndtest.c common/vendor/drivers.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
@@ -237,13 +237,13 @@ $(B)/DRUNTEST.EXE: tests/druntest.c
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
 # SERTEST.EXE: the kernel's serial port (kernel/com.c, docs/SERIAL.md)
-$(B)/SERTEST.EXE: tests/sertest.c
+$(B)/SERTEST.EXE: tests/sertest.c common/vendor/drivers.h common/vendor/serial.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
 # USBTEST.EXE: the kernel's USB stack (kernel/usb*.c, docs/USB.md)
-$(B)/USBTEST.EXE: tests/usbtest.c
+$(B)/USBTEST.EXE: tests/usbtest.c common/vendor/drivers.h common/vendor/serial.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
@@ -255,13 +255,13 @@ $(B)/DBGTEST.EXE: tests/dbgtest.c
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
 # APMTEST.EXE: power management through the APM BIOS (kernel/apm.c)
-$(B)/APMTEST.EXE: tests/apmtest.c
+$(B)/APMTEST.EXE: tests/apmtest.c common/vendor/platform.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
 # KDRVTEST.EXE: the kernel's services for ring-3 chip drivers (kernel/kdrv.c)
-$(B)/KDRVTEST.EXE: tests/kdrvtest.c
+$(B)/KDRVTEST.EXE: tests/kdrvtest.c common/vendor/drivers.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
@@ -269,7 +269,7 @@ $(B)/KDRVTEST.EXE: tests/kdrvtest.c
 # GARTTEST.EXE and TESTMP.PCI: AGP memory through the kernel's GART
 # services on a pretend GART miniport for QEMU's host bridge
 # (docs/cleanroom/gart.md); the miniport imports PCI.DLL like Windows 98's
-$(B)/GARTTEST.EXE: tests/garttest.c
+$(B)/GARTTEST.EXE: tests/garttest.c common/vendor/drivers.h common/vendor/platform.h
 	@mkdir -p $(B)
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
