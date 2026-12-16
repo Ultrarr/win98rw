@@ -1388,6 +1388,22 @@ with `tools/penprobe/mkref.py WIN98.LOG WIN98RW.LOG` from a Windows 98
 log and a win98rw `/A` log. The rules and the remaining differences are
 in [cleanroom/pens.md](cleanroom/pens.md).
 
+#### Comparing Flip with Windows 98
+
+Build `build/FLIPPROBE.EXE` with `make images`. On the default device
+and on an emulation-only one (`DDCREATE_EMULATIONONLY`) it logs what
+FlipToGDISurface answers with no primary, a single primary and a flip
+chain, 400 GetScanLine and GetVerticalBlankStatus results, and Flip
+without `DDFLIP_WAIT` right after a flip: GetFlipStatus, Lock, Blt and
+GetDC of the back buffer meanwhile, 200 such flips in a row and a flip
+after WaitForVerticalBlank, at 640×480×8 and 320×200×8 with one and two
+back buffers. Without switches it appends to `C:\FLIPPROBE.LOG` (for the
+Windows 98 StartUp folder); every line also goes to port E9h. On
+win98rw use `W32RUN FLIPPROBE /T`. The results are in
+[directx/ddraw.md](directx/ddraw.md#page-flips). QEMU's VGA turns the
+retrace bit over on every read of port 3DAh, so the counts of refused
+flips there depend on how often a driver reads it, not on time.
+
 #### Comparing primary gamma with Windows 98
 
 Build `build/GAMPROBE.EXE` with `make images`. It logs both GetCaps

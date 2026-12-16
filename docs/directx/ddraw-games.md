@@ -102,10 +102,10 @@ with the length of the run, apart from these differences:
 | Game | Windows 98 SE | win98rw | What it means |
 |---|---|---|---|
 | Age of Wonders | 16-bit mode and surfaces are 5-5-5 (`7c00/3e0/1f`) | 5-6-5 (`f800/7e0/1f`) | the pixel format comes from the display driver (Cirrus in Windows 98, VBE here); the game follows the primary's format either way |
-| X-COM UFO Defense | every second Flip without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING` (437 of 875); the game tries again | every Flip succeeds | Windows 98's driver reports a flip that is still pending; ours finishes the flip at once |
-| Half-Life 1.0 | FlipToGDISurface with no primary surface returns `DDERR_NOTFOUND` | returns `DD_OK` | a real difference in our DirectDraw (task 6 below) |
+| X-COM UFO Defense | every second Flip without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING` (437 of 875); the game tries again | every Flip succeeded until 16 December 2026 | Windows 98's driver reports a flip that is still pending. Ours does too now ([page flips](ddraw.md#page-flips)) |
+| Half-Life 1.0 | FlipToGDISurface with no primary surface returns `DDERR_NOTFOUND` | returned `DD_OK` until 16 December 2026; `DDERR_NOTFOUND` now | fixed with [page flips](ddraw.md#page-flips) |
 | Jazz Jackrabbit 2 | 57 frames per second, about 6 WaitForVerticalBlank and 3.6 IsLost per frame; most of the frame time is the Blt from system memory into the back buffer in video memory | 291 frames per second, about 7 WaitForVerticalBlank and 10 IsLost per frame | with the HAL the back buffer sits in video memory, and QEMU's Cirrus copy into it is slow; the game polls more when frames are faster |
-| Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returns `DD_OK`; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first is a real difference in our DirectDraw (task 8 below); the second is the HEL's smaller video memory |
+| Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returns `DD_OK`; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first is a real difference in our DirectDraw (task 5 below); the second is the HEL's smaller video memory |
 | Carmageddon | not compared: the reference install has no sound driver, so the game stops after DirectDrawCreate, as it does here without a card | | |
 | Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h); most likely Windows 98 binds that DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger. Not yet confirmed |
 
@@ -120,19 +120,23 @@ that games poll every frame, on both systems with the same profile (QEMU
 |---|---|---|
 | IsLost | 754 | 932 |
 | GetVerticalBlankStatus | 1,467 | 1,224 |
-| GetScanLine | 1,490 (`DD_OK`) | 1,096 (`DDERR_UNSUPPORTED`) |
-| WaitForVerticalBlank(BLOCKBEGIN) | 1,473 | 1,299 |
-| Lock + Unlock of the back buffer | 7,689 | 4,244 |
-| Flip(WAIT) | 9,931 | 934,266 |
+| GetScanLine | 1,490 (`DD_OK`) | 1,009 (`DDERR_UNSUPPORTED`) |
+| WaitForVerticalBlank(BLOCKBEGIN) | 1,473 | 1,333 |
+| Lock + Unlock of the back buffer | 7,689 | 3,658 |
+| Flip(WAIT) | 9,931 | 10,448 (934,266 before 16 December 2026) |
 
 QEMU's VGA does not emulate the retrace in time, so WaitForVerticalBlank
 returns at once on both systems; the numbers are the cost of the call, not
 of a frame. The polling calls cost the same within a microsecond: Jazz 2's
-17 polls per frame are about 20 µs. Two rows differ: GetScanLine is not
-supported by our HEL (Windows 98's Cirrus HAL reads the scan line), and a
-Flip costs about 0.93 ms against 10 µs, because our VBE path changes the
-display start through BIOS function 4F07h in a V86 call while the Cirrus
-driver writes the CRTC start address registers.
+17 polls per frame are about 20 µs. GetScanLine is not supported by our
+HEL, as on Windows 98 without a display driver's HAL (Windows 98's
+Cirrus HAL answers line 0 in QEMU). A Flip cost about 0.93 ms until 16
+December 2026: not the BIOS call, as first thought, but a copy of the
+whole screen, because the back buffer of a program that kept the
+desktop's mode was in system memory and after the first flip the page
+at the start of video memory was taken for system memory. Through VBE
+4F07h (QEMU std VGA) a flip costs 25 µs. See
+[page flips](ddraw.md#page-flips).
 
 ## The logger and Direct3D
 
@@ -157,22 +161,16 @@ Each of these needs its own thread:
    memory or a `YUY2` overlay when the driver reports one (A05, B06).
 3. Find games with destination or combined colour keys for A03. None of
    the thirteen games above uses them.
-4. Flip costs about 94 times as much as on Windows 98 (0.93 ms against
-   10 µs) on the VBE path: set the display start without a V86 BIOS call
-   where the mode allows it, measured with `DDCOST.EXE`.
-5. GetScanLine returns `DDERR_UNSUPPORTED` in our HEL and `DD_OK` with the
-   Cirrus HAL on Windows 98. Find what Windows 98 returns with no HAL
-   (an emulation-only device, as in A02), then match it.
-6. FlipToGDISurface with no primary surface: return `DDERR_NOTFOUND` as
-   Windows 98 SE does, with a DXTEST check (Half-Life calls it).
-7. Flip without `DDFLIP_WAIT` right after a Flip returns
-   `DDERR_WASSTILLDRAWING` on Windows 98 until the flip has happened. Ours
-   never does. Decide whether to report a pending flip once flips wait for
-   the vertical blank on real hardware.
-8. SetCooperativeLevel(exclusive) with a new window on an object that was
-   set exclusive for another window: Windows 98 SE returns `DDERR_HWNDALREADYSET`, ours
-   `DD_OK` (Worms does it when a match starts). Find the exact rule with a
-   DXTEST check and match it.
+4. Done 16 December 2026 ([page flips](ddraw.md#page-flips)): Flip
+   costs 10 µs as on Windows 98; GetScanLine answers as Windows 98
+   without a HAL; FlipToGDISurface returns `DDERR_NOTFOUND` without a
+   primary and `DDERR_NOTFLIPPABLE` with a single one; a Flip without
+   `DDFLIP_WAIT` is refused while the previous flip is pending. Log
+   X-COM again to see its retries.
+5. SetCooperativeLevel(exclusive) with a new window on an object that was
+   set exclusive for another window: Windows 98 SE returns
+   `DDERR_HWNDALREADYSET`, ours `DD_OK` (Worms does it when a match
+   starts). Find the exact rule with a DXTEST check and match it.
 
 ## Repeating a log
 
