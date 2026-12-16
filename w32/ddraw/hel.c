@@ -50,9 +50,12 @@ static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFr
 /* ------------------------------------------------- the video memory heap */
 
 /* blocks after the visible page, first fit; offsets from disp.fb */
-#define MAX_BLOCKS 64
-static struct { DWORD off, size; int used; struct surface *owner; } blocks[MAX_BLOCKS];
-static int nblocks;
+/* The heap's blocks in address order, as many as there are surfaces
+ * (Windows 98 fills 4 MiB with 922 surfaces of 64x64 bytes). */
+struct vblock { DWORD off, size; int used; struct surface *owner; };
+static struct vblock block0[64], *blocks = block0;
+static int nblocks, max_blocks = 64;
+#define VRAM_GRAIN 4                    /* sizes and starts, as SE places 33x7 then 1x1 */
 static DWORD heap_start, heap_end;
 static DWORD rect_pitch;
 
@@ -95,29 +98,51 @@ void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect)
     set_heap(start, end, rect);
 }
 
+static int more_blocks(void)
+{
+    if (nblocks < max_blocks)
+        return 1;
+    if (max_blocks > 0x100000)
+        return 0;
+    struct vblock *n = HeapAlloc(GetProcessHeap(), 0, (DWORD)max_blocks * 2 * sizeof *n);
+    if (!n)
+        return 0;
+    memcpy(n, blocks, (DWORD)nblocks * sizeof *n);
+    if (blocks != block0)
+        HeapFree(GetProcessHeap(), 0, blocks);
+    blocks = n;
+    max_blocks *= 2;
+    return 1;
+}
+
+/* Best fit, as Windows 98 SE places surfaces (VMPROBE): the smallest
+ * free block that holds the request, the lowest address among equals. */
 static DWORD vram_alloc(DWORD size, struct surface *owner)
 {
-    if (!size || size > ~63u)
+    if (!size || size > ~(DWORD)(VRAM_GRAIN - 1))
         return 0;
-    size = (size + 63) & ~63u;
-    for (int i = 0; i < nblocks; i++) {
-        if (blocks[i].used || blocks[i].size < size)
-            continue;
-        if (blocks[i].size > size && nblocks < MAX_BLOCKS) {
-            for (int j = nblocks; j > i + 1; j--)
-                blocks[j] = blocks[j - 1];
-            nblocks++;
-            blocks[i + 1].off = blocks[i].off + size;
-            blocks[i + 1].size = blocks[i].size - size;
-            blocks[i + 1].used = 0;
-            blocks[i + 1].owner = NULL;
-            blocks[i].size = size;
-        }
-        blocks[i].used = 1;
-        blocks[i].owner = owner;
-        return blocks[i].off;
+    size = (size + VRAM_GRAIN - 1) & ~(DWORD)(VRAM_GRAIN - 1);
+    int i = -1;
+    for (int k = 0; k < nblocks; k++)
+        if (!blocks[k].used && blocks[k].size >= size && (i < 0 || blocks[k].size < blocks[i].size))
+            i = k;
+    if (i < 0)
+        return 0;
+    if (blocks[i].size > size) {
+        if (!more_blocks())
+            return 0;
+        for (int j = nblocks; j > i + 1; j--)
+            blocks[j] = blocks[j - 1];
+        nblocks++;
+        blocks[i + 1].off = blocks[i].off + size;
+        blocks[i + 1].size = blocks[i].size - size;
+        blocks[i + 1].used = 0;
+        blocks[i + 1].owner = NULL;
+        blocks[i].size = size;
     }
-    return 0;
+    blocks[i].used = 1;
+    blocks[i].owner = owner;
+    return blocks[i].off;
 }
 
 DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps)
@@ -234,7 +259,7 @@ static FLATPTR heap_take(DWORD size, DWORD align)
 {
     if (!size)
         return 0;
-    if (align <= 64) {                  /* every block starts on 64 */
+    if (align <= VRAM_GRAIN) {          /* every block starts on the grain */
         DWORD off = vram_alloc(size, native_client);
         return off ? (FLATPTR)(disp.fb + off) : 0;
     }
@@ -521,7 +546,9 @@ static DWORD PASCAL hel_Lock(LPDDHAL_LOCKDATA d)
     LPDDRAWI_DDRAWSURFACE_GBL g = d->lpDDSurface->lpGbl;
     BYTE *p = (BYTE *)g->fpVidMem;
     if (d->bHasRect) {
-        int b = bytes_pp((int)of(d->lpDDSurface)->desc.ddpfPixelFormat.dwRGBBitCount);
+        /* in planar YUV the rectangle is in the Y plane */
+        const DDPIXELFORMAT *pf = &of(d->lpDDSurface)->desc.ddpfPixelFormat;
+        int b = yuv_planar_shift(pf) ? 1 : bytes_pp((int)pf->dwRGBBitCount);
         p += d->rArea.top * g->lPitch + d->rArea.left * b;
     }
     d->lpSurfData = p;
@@ -595,6 +622,10 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     struct bsurf ds = bs_of(d);
     /* The HEL permits Lock on alpha textures, but cannot draw on them. */
     if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
+        return DDERR_UNSUPPORTED;
+    /* Nor on planar YUV or a FourCC of unknown layout: only the driver
+     * knows where their samples are. Packed YUV copies as 16 bits. */
+    if (!yuv_copyable(&d->desc.ddpfPixelFormat) || (s && !yuv_copyable(&s->desc.ddpfPixelFormat)))
         return DDERR_UNSUPPORTED;
     DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
     /* SE rejects the arithmetic filter even on a 1:1 copy. A caller

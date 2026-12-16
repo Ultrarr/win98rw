@@ -382,9 +382,9 @@ On win98rw the paired tests now agree on all 16 creation results,
 entry point. Compare these separately from the following differences.
 
 - The active HEL has different [software caps](#active-hel-caps).
-- GetFourCCCodes returns zero codes on both with E. With the HAL,
-  [packed YUV overlays](#packed-yuv-overlays) account for two of
-  the six codes in the SE list. At 26af4cc win98rw returned zero.
+- GetFourCCCodes returns zero codes on both with E. With the HAL
+  both list the six codes of [packed](#packed-yuv-overlays) and
+  [planar YUV overlays](#planar-yuv-overlays).
 - GetModuleHandleA for ATID32AE.DLL was zero in the SE test process.
   On win98rw the first E open leaves the DLL unloaded. Once loaded by
   a hardware session, it stays mapped even during later HEL sessions.
@@ -1146,8 +1146,10 @@ normally, query IDirectDraw2 and set DDSCL_NORMAL. Query GetCaps and
 call GetFourCCCodes with a null array, one slot and 32 slots. On SE,
 BASE lists IYUV, IF09, YVU9, YV12, YUY2 and UYVY, in that order.
 The inbox ATIR3 lists IF09, YVU9, YV12, YUY2, UYVY and VBID. With one
-slot SE returns one and copies the first code. On win98rw BASE now
-lists YUY2 and UYVY. The same count appears in the hardware caps.
+slot SE returns one and copies the first code. win98rw lists the
+same six codes in the same order (see
+[planar YUV overlays](#planar-yuv-overlays)). The same count appears
+in the hardware caps.
 
 Ask for each of those seven codes and ZZZZ, 64×32, DDPF_FOURCC,
 with dwYUVBitCount 12 for IYUV and YV12, 9 for IF09 and YVU9, 16
@@ -1226,8 +1228,50 @@ the same bars as Y followed by V and U, subsampled 4×4 for the
 9-bit formats and 2×2 for YV12, produced a distorted image for
 YV12 and solid magenta for the other two on SE. Show, move and
 hide all returned success. This test does not distinguish a layout
-issue from a limitation of the emulated scaler. Leave these codes
-out of the supported list until the output is verified.
+issue from a limitation of the emulated scaler. See
+[planar YUV overlays](#planar-yuv-overlays) for how DirectDraw
+treats these codes.
+
+#### Planar YUV overlays
+
+Windows 98 SE gives the driver's FourCC list unchanged, including a
+code DirectDraw has no layout for (ATIR3's VBID), and lets the
+driver's CanCreateSurface and CreateSurface decide (IYUV above). So
+win98rw lists every code of a hosted driver, in its order, without
+duplicates, and passes requests for any of them to the driver.
+
+DirectDraw still checks what it can. For YUY2 and UYVY it stores
+16 bits. For YV12 and IYUV it stores 12 and for YVU9 and IF09 9. It
+takes the planar layout as a Y plane of the driver's pitch, then
+two chroma planes at half the pitch and height (a quarter for the
+9-bit codes; IF09 adds one bit per 4×4 block). The driver's block
+must cover every plane. BASE's blocks above do: 4160 bytes at pitch
+64 hold the 3072 of 64×32 YV12. A rectangle passed to Lock is in
+the Y plane. The HEL does not fill or copy planar YUV or a code it
+does not know. Without a driver buffer for an accepted offscreen
+request, the runtime places all planes, for a known layout only.
+For an unknown code the driver's buffer is taken as it is.
+
+**Comparison.** The same probe as in the packed YUV test, 86Box build
+11669, Rage Pro PCI, full BASE, 640×480 at 8 and 16 bpp (identical
+results). win98rw lists IYUV, IF09, YVU9, YV12, YUY2 and UYVY; with one
+slot it returns IYUV. For the eight codes (the six, VBID and ZZZZ),
+64×32 offscreen and overlay surfaces with each location and the 68×32
+video overlays, 58 of 60 rows match SE. IF09, YVU9 and YV12 overlays
+get pitch 64 and use 4160 bytes; at width 68 pitch 96, 96 and 80 and
+4672, 4672 and 5184 bytes; Lock agrees and the written bytes read back.
+Offscreen requests for them give DDERR_INVALIDPIXELFORMAT, system
+memory overlays DDERR_NOOVERLAYHW. IYUV fails in the driver with
+DDERR_OUTOFVIDEOMEMORY when video memory is named. With no location
+SE then reports DDERR_NOOVERLAYHW, as if system memory had been tried
+next; win98rw now does the same. The one row left: VBID, which BASE
+does not list, as an explicit video offscreen gives E_NOTIMPL on SE
+and DDERR_INVALIDPIXELFORMAT on win98rw.
+
+The regression test is the test HAL (W16DISP.DRV with W16THAL.DLL),
+which lists a duplicate, an unknown code, two packed and two planar
+codes, refuses YVU9 offscreen surfaces and allocates planar buffers
+as BASE does; HALTEST prints "driver planar YUV: PASS".
 
 #### Overlay colour keys
 
@@ -2542,10 +2586,27 @@ state and bitmap contents.
   consecutive `DISPCHK /I` runs produced identical reports. Rebuilding
   the same sources without this change reproduced the bitmap stall.
 
-This isolates the wait on this emulator and profile. The low-byte
-experiment leaves the high bits alone and does not establish how a
-physical chip handles VGA overflow bits or other resolutions. Keep
-the stock emulator results separate. No guest driver changes or
+**Windows 98 SE control.** Boot the SE reference disk with the same
+BASE files on the same Rage Pro PCI profile. Start Windows, leave it
+for real-mode DOS with `RUNDLL USER.EXE,ExitWindowsExec` and start
+Windows again. (ExitWindowsEx with EWX_SHUTDOWN powers the machine
+off through APM instead.) On traced 86Box 11669 the first start
+passes and the second hangs. The trace has the same sequence as on
+win98rw: zero read from CRTC_V_TOTAL_DISP after POST, 01DF020Ch
+written, 01DF020Ch read again from text mode, then CRTC_VLINE_CRNT_VLINE
+polled with lines 0 to 448 until the trace limit. On the build with
+the CRTC 12h change SE starts twice. The win98rw controls on the same
+day: BASE hangs on the second client on the traced build and on a
+plain rebuild of 11669, passes twice with the change; ATIR3 and VBE
+pass twice on the stock build. The second client's kernel log ends
+with a successful mini-VDD registration and shows no fault.
+
+The wait is therefore the BASE driver's own loop on this emulator,
+which leaves V_DISP at the driver's 479 while the text raster ends at
+line 448; SE behaves the same, so win98rw needs no change. The
+low-byte experiment leaves the high bits alone and does not establish
+how a physical chip handles VGA overflow bits or other resolutions.
+Keep the stock emulator results separate. No guest driver changes or
 extra mode switches are part of win98rw.
 
 ## Handoff to the implementer

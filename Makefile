@@ -150,6 +150,13 @@ $(B)/MODEPROBE.EXE: tools/modeprobe/modeprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
 
+# DirectDraw video memory management on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/VMPROBE.EXE: tools/vmprobe/vmprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Primary gamma caps and results on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/GAMPROBE.EXE: tools/gamprobe/gamprobe.c
 	@mkdir -p $(B)
@@ -1337,7 +1344,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16MODE.DRV $(B)/W16HIGH.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
-images: $(B)/DISPCHK.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/PENPROBE.EXE
+images: $(B)/DISPCHK.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF

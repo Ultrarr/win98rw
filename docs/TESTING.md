@@ -1632,9 +1632,12 @@ explicit PnP boot above. With the buffer passed in EAX, Reference Clock
 changed from `????` to `598` and Hardware Table Length from 0 to 2,
 matching Windows 98 SE. Both Enable calls still returned zero.
 
-Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
-the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
-when given the display node in diagnostic boots.
+Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD in normal use.
+Both used to stop the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
+when given the display node. The kernel now answers that call, and
+ATI2VXAG.VXD gets through the notification on QEMU RV100
+([Radeon 7000 on QEMU](#radeon-7000-on-qemu)). ATIR3.VXD has not been
+tried again.
 
 The standalone W16TEST checks 68–71 and 83–85 exercise the
 [Win16 selector calls](cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
@@ -1760,7 +1763,8 @@ A pass requires two complete reports with Win16
 driver 1, pitch 640, red and green read back correctly, a red copy
 and PASS. On stock 86Box 11669 ATIR3 passed twice. With BASE the
 first report passed and the second stopped at `opening initial desktop`
-in DISPCHK.LOG. See the [scan line comparison](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
+in DISPCHK.LOG. Windows 98 SE with BASE hangs the same way on its
+second start from DOS. See the [scan line comparison](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
 
 #### ATI BASE with the default settings
 
@@ -2137,13 +2141,28 @@ use segment 72. The old loader fails check 04. W16TEST /T now
 passes on QEMU with both 486 and Pentium III CPUs.
 
 The regular boot above does not send PNP_NEW_DEVNODE to the display
-mini-VDD. In a separate diagnostic kernel, passing the PCI display
-node with DLVXD_LOAD_DRIVER exposed a [page handle issue](cleanroom/vxd-services.md#141-pages-c-convention).
-After that fix, CONFIGMG 54h still failed. With PCI reads enabled
-the BIOS Find PCI Device call received 1002:5159, the VxD mapped
-8000h bytes at FEBF0000h and the kernel stopped at vector 46
-(2Eh) with EAX 800000ECh. The notification remains experimental.
-Keep this failure separate from the normal EnableDevice result.
+mini-VDD. To send it, name the mini-VDD for the boot as well.
+
+    SET W98RW_VDD_PNP=ATI2VXAG.VXD
+
+The VxD finds 1002:5159 through the BIOS Find PCI Device call, maps
+8000h bytes at FEBF0000h and calls KeQueryPerformanceCounter by
+[INT 2Eh](cleanroom/vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0).
+Windows 98 SE makes the same call at the same point. Before the kernel
+handled it, the boot stopped at vector 46 (2Eh) with EAX 800000ECh.
+With `W98RW /T` the log shows two `INT 2Eh 800000ec
+KeQueryPerformanceCounter` lines. Then `configmg: mini-VDD ATI2VXAG.VXD
+PNP_NEW_DEVNODE: CR 0, CF 1`, 20 of 62 mini-VDD functions registered
+and GET_CHIP_ID 51591002h. With the node, the VDD API 83h calls from
+ATI2DRAG.DRV reach REGISTER_DISPLAY_DRIVER. InquireInfo at 640x480x8
+returned 10FF006Eh instead of 006Eh and EnableDevice still returned 0.
+The notification remains experimental. Keep it separate from the
+normal EnableDevice result.
+
+To find the call on Windows 98 SE, install the same package there on
+QEMU RV100 and boot with `-s -S`. Stop gdb at the address of IDT
+entry 2Eh and record EAX, the stack words and where execution returns.
+Record only registers, stack words and addresses, never code bytes.
 
 To test VxD selector lifetime, load TESTVXD at boot and run
 DPMITEST, VMTEST and VXDTEST in that order. TESTVXD allocates a

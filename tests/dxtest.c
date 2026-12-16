@@ -1785,6 +1785,99 @@ static void t_vram(IDirectDraw *dd, int bytes)
     IDirectDrawSurface_Release(b);
 }
 
+/* The video memory heap as Windows 98 SE keeps it (VMPROBE on Cirrus):
+ * as many surfaces as fit, best fit into the holes, every byte back on
+ * release, and Restore only in the display mode a surface was made in. */
+static DWORD heap_free(IDirectDraw *dd)
+{
+    DDCAPS hw = { 0 };
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    return hw.dwVidMemFree;
+}
+
+static void t_vram_heap(IDirectDraw *dd)
+{
+    enum { MAXN = 4096, SLOT = 256 * 64 };
+    IDirectDrawSurface **s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, MAXN * sizeof *s);
+    BYTE **at = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, MAXN * sizeof *at);
+    CHECK(s && at, "heap test memory");
+    if (!s || !at)
+        return;
+    DWORD free0 = heap_free(dd), n = 0;
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = 256;
+    d.dwHeight = 64;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    HRESULT hr;
+    while (n < MAXN && (hr = IDirectDraw_CreateSurface(dd, &d, &s[n], NULL)) == DD_OK) {
+        LONG pitch;
+        at[n] = lock(s[n], &pitch);
+        unlock(s[n]);
+        n++;
+    }
+    CHECK(n > 64 && n < MAXN && hr == DDERR_OUTOFVIDEOMEMORY && heap_free(dd) < SLOT,
+          "filled video memory with %u surfaces, then %x, %u bytes left", (unsigned)n, (unsigned)hr,
+          (unsigned)heap_free(dd));
+    int packed = 1;
+    for (DWORD i = 1; i < n; i++)
+        packed &= at[i] == at[i - 1] + SLOT;
+    CHECK(packed, "surfaces placed one after another");
+    DWORD left = heap_free(dd), holes = 0;
+    for (DWORD i = 1; i < n; i += 2, holes++) {
+        IDirectDrawSurface_Release(s[i]);
+        s[i] = NULL;
+    }
+    CHECK(heap_free(dd) == left + holes * SLOT, "released holes");
+    IDirectDrawSurface *x = NULL;
+    d.dwWidth = 512;                     /* two holes apart are not one block */
+    HR(IDirectDraw_CreateSurface(dd, &d, &x, NULL), DDERR_OUTOFVIDEOMEMORY);
+    if (n >= 8) {
+        IDirectDrawSurface_Release(s[0]);
+        IDirectDrawSurface_Release(s[2]);
+        s[0] = s[2] = NULL;              /* four slots in one block at the start */
+        d.dwWidth = 256;
+        HR(IDirectDraw_CreateSurface(dd, &d, &x, NULL), DD_OK);
+        LONG pitch;
+        BYTE *p = lock(x, &pitch);
+        unlock(x);
+        CHECK(p == at[5], "best fit: the hole of surface 5, not the first block (%d slots)",
+              (int)((p - at[0]) / SLOT));
+        IDirectDrawSurface_Release(x);
+        d.dwWidth = 1024;
+        HR(IDirectDraw_CreateSurface(dd, &d, &x, NULL), DD_OK);
+        p = lock(x, &pitch);
+        unlock(x);
+        CHECK(p == at[0], "joined holes");
+        IDirectDrawSurface_Release(x);
+    }
+    for (DWORD i = 0; i < n; i++)
+        if (s[i])
+            IDirectDrawSurface_Release(s[i]);
+    CHECK(heap_free(dd) == free0, "every byte back: %u of %u", (unsigned)heap_free(dd), (unsigned)free0);
+    /* odd sizes take whole 4-byte rows, nothing more */
+    IDirectDrawSurface *a = mk_surface(dd, 33, 7, 8, DDSCAPS_VIDEOMEMORY);
+    CHECK(heap_free(dd) == free0 - 36 * 7, "33x7 costs %u", (unsigned)(free0 - heap_free(dd)));
+    IDirectDrawSurface_Release(a);
+
+    IDirectDrawSurface *v = mk_surface(dd, 64, 64, 8, DDSCAPS_VIDEOMEMORY);
+    HR(IDirectDraw_SetDisplayMode(dd, 800, 600, 8), DD_OK);
+    HR(IDirectDrawSurface_IsLost(v), DDERR_SURFACELOST);
+    HR(IDirectDrawSurface_Restore(v), DDERR_WRONGMODE);    /* same depth, other size */
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    HR(IDirectDrawSurface_Restore(v), DD_OK);
+    DDSCAPS c;
+    HR(IDirectDrawSurface_GetCaps(v, &c), DD_OK);
+    CHECK(c.dwCaps & DDSCAPS_VIDEOMEMORY, "restored into video memory");
+    IDirectDrawSurface_Release(v);
+    CHECK(heap_free(dd) == free0, "restored surface released");
+    HeapFree(GetProcessHeap(), 0, s);
+    HeapFree(GetProcessHeap(), 0, at);
+    note("video memory heap: %u surfaces: PASS", (unsigned)n);
+}
+
 /* 24 bpp: three bytes a pixel, fills, copies, keys and GDI */
 #define px24(s, x, y) px(s, x, y, 3)
 
@@ -2107,19 +2200,120 @@ static void t_hal_overlay_chain(IDirectDraw *dd, IDirectDrawSurface *p, DDSURFAC
     }
 }
 
-/* W16DISP supplies a duplicate, an unknown format and two packed ones. */
+/* Planar YUV and a code of unknown layout, as the driver allocates
+ * them (W16THAL: pitch on 16 bytes in a block of the packed size). */
+static void t_hal_planar(IDirectDraw *dd, IDirectDrawSurface *p)
+{
+    const DWORD yv12 = MAKEFOURCC('Y', 'V', '1', '2'), yvu9 = MAKEFOURCC('Y', 'V', 'U', '9');
+    DWORD free0 = hal_free(dd);
+    IDirectDrawSurface *s = NULL, *t = NULL;
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+    d.dwWidth = 64;
+    d.dwHeight = 32;
+    d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
+    d.ddpfPixelFormat.dwFlags = DDPF_FOURCC;
+    d.ddpfPixelFormat.dwFourCC = yv12;
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_SYSTEMMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOOVERLAYHW);
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    DDSURFACEDESC got = { 0 };
+    got.dwSize = sizeof got;
+    HR(IDirectDrawSurface_GetSurfaceDesc(s, &got), DD_OK);
+    CHECK(got.lPitch == 64 && got.ddpfPixelFormat.dwFlags == DDPF_FOURCC && got.ddpfPixelFormat.dwFourCC == yv12 &&
+          got.ddpfPixelFormat.dwYUVBitCount == 12 && hal_free(dd) == free0 - 4160,
+          "YV12 overlay pitch %d bits %u", (int)got.lPitch, (unsigned)got.ddpfPixelFormat.dwYUVBitCount);
+    LONG pitch;
+    BYTE *bits = lock(s, &pitch);
+    bits[0] = 0x10;                      /* Y */
+    bits[64 * 32] = 0x20;                /* V */
+    bits[64 * 32 + 32 * 16 + 32 * 16 - 1] = 0x30;   /* the last U byte */
+    unlock(s);
+    RECT r = { 8, 4, 16, 8 };
+    DDSURFACEDESC l = { 0 };
+    l.dwSize = sizeof l;
+    HR(IDirectDrawSurface_Lock(s, &r, &l, DDLOCK_WAIT, NULL), DD_OK);
+    CHECK((BYTE *)l.lpSurface == bits + 4 * 64 + 8, "planar rectangle in the Y plane");
+    unlock(s);
+    bits = lock(s, NULL);
+    CHECK(bits[0] == 0x10 && bits[64 * 32] == 0x20 && bits[64 * 32 + 1023] == 0x30, "planar readback");
+    unlock(s);
+    RECT dst = { 32, 48, 160, 112 };
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, &dst, DDOVER_SHOW, NULL), DD_OK);
+    HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
+    /* the HEL does not know where the planes' samples go */
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    HR(IDirectDrawSurface_Blt(s, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DDERR_UNSUPPORTED);
+    d.ddpfPixelFormat.dwFourCC = yvu9;
+    HR(IDirectDraw_CreateSurface(dd, &d, &t, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetSurfaceDesc(t, &got), DD_OK);
+    CHECK(got.lPitch == 64 && got.ddpfPixelFormat.dwYUVBitCount == 9, "YVU9 overlay");
+    HR(IDirectDrawSurface_Blt(s, NULL, t, NULL, DDBLT_WAIT, NULL), DDERR_UNSUPPORTED);
+    IDirectDrawSurface_Release(t);
+    t = NULL;
+    HR(IDirectDrawSurface_Blt(s, NULL, s, NULL, DDBLT_WAIT, NULL), DDERR_UNSUPPORTED);
+    IDirectDrawSurface_Release(s);
+    s = NULL;
+    CHECK(hal_free(dd) == free0, "planar overlays leaked");
+    d.dwWidth = 68;                      /* the driver's block is short */
+    d.ddpfPixelFormat.dwFourCC = yv12;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.dwWidth = 64;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    d.ddpfPixelFormat.dwFourCC = yvu9;   /* the driver's own refusal */
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
+    CHECK(!s && hal_free(dd) == free0, "refused planar leaked");
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY;  /* no location: system memory is tried last */
+    d.dwHeight = 16;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOOVERLAYHW);
+    d.ddsCaps.dwCaps = DDSCAPS_OVERLAY | DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_OUTOFVIDEOMEMORY);
+    d.dwHeight = 32;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+    d.dwWidth = 70;                      /* the runtime places all three planes */
+    d.ddpfPixelFormat.dwFourCC = yv12;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    bits = lock(s, &pitch);
+    CHECK(pitch == 72 && hal_free(dd) == free0 - 72 * 48, "runtime planar allocation %d", (int)pitch);
+    bits[72 * 32 + 36 * 16 * 2 - 1] = 0x5a;
+    unlock(s);
+    IDirectDrawSurface_Release(s);
+    s = NULL;
+    d.ddpfPixelFormat.dwFourCC = MAKEFOURCC('T', 'E', 'S', 'T');
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_INVALIDPIXELFORMAT);
+    d.dwWidth = 64;                      /* unknown layout: the driver's word */
+    d.ddpfPixelFormat.dwYUVBitCount = 7;
+    HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DD_OK);
+    HR(IDirectDrawSurface_GetSurfaceDesc(s, &got), DD_OK);
+    CHECK(got.lPitch == 128 && got.ddpfPixelFormat.dwYUVBitCount == 7, "unknown FourCC kept");
+    HR(IDirectDrawSurface_Blt(s, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DDERR_UNSUPPORTED);
+    IDirectDrawSurface_Release(s);
+    CHECK(hal_free(dd) == free0, "FourCC surfaces leaked");
+    note("driver planar YUV: PASS");
+}
+
+/* W16DISP supplies a duplicate, an unknown format, two packed and two
+ * planar ones. All but the duplicate are listed, in driver order. */
 static void t_hal_overlay(IDirectDraw *dd)
 {
     const DWORD uyvy = MAKEFOURCC('U', 'Y', 'V', 'Y'), yuy2 = MAKEFOURCC('Y', 'U', 'Y', '2');
-    DWORD codes[2] = { 0, 0 }, n = 0;
+    const DWORD want[5] = { uyvy, MAKEFOURCC('T', 'E', 'S', 'T'), MAKEFOURCC('Y', 'V', '1', '2'), yuy2,
+                            MAKEFOURCC('Y', 'V', 'U', '9') };
+    DWORD codes[6] = { 0 }, n = 0;
     HR(IDirectDraw_GetFourCCCodes(dd, &n, NULL), DD_OK);
-    CHECK(n == 2, "FourCC count %u", (unsigned)n);
+    CHECK(n == 5, "FourCC count %u", (unsigned)n);
     n = 1;
     HR(IDirectDraw_GetFourCCCodes(dd, &n, codes), DD_OK);
     CHECK(n == 1 && codes[0] == uyvy && !codes[1], "short FourCC list");
-    n = 2;
+    n = 6;
     HR(IDirectDraw_GetFourCCCodes(dd, &n, codes), DD_OK);
-    CHECK(n == 2 && codes[0] == uyvy && codes[1] == yuy2, "FourCC order");
+    int order = n == 5 && !codes[5];
+    for (DWORD i = 0; i < 5; i++)
+        order &= codes[i] == want[i];
+    CHECK(order, "FourCC order");
 
     IDirectDrawSurface *p = mk_primary(dd, 0), *s = NULL;
     DWORD free0 = hal_free(dd);
@@ -2170,7 +2364,7 @@ static void t_hal_overlay(IDirectDraw *dd)
     DDCAPS hw = { 0 }, emu = { 0 };
     hw.dwSize = emu.dwSize = sizeof hw;
     HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
-    CHECK(hw.dwNumFourCCCodes == 2 && !emu.dwNumFourCCCodes &&
+    CHECK(hw.dwNumFourCCCodes == 5 && !emu.dwNumFourCCCodes &&
           hw.dwMaxVisibleOverlays == 1 && !hw.dwCurrVisibleOverlays, "overlay caps");
     DDSCAPS caps;
     HR(IDirectDrawSurface_GetCaps(s, &caps), DD_OK);
@@ -2219,6 +2413,7 @@ static void t_hal_overlay(IDirectDraw *dd)
     HR(IDirectDrawSurface_UpdateOverlay(s, NULL, p, NULL, DDOVER_HIDE, NULL), DD_OK);
     IDirectDrawSurface_Release(s);
     t_hal_overlay_chain(dd, p, d);
+    t_hal_planar(dd, p);
     d.dwFlags |= DDSD_CKSRCOVERLAY;
     d.ddckCKSrcOverlay = dest;
     HR(IDirectDraw_CreateSurface(dd, &d, &s, NULL), DDERR_NOCOLORKEYHW);
@@ -3469,6 +3664,7 @@ void __stdcall start(void)
         t_24(dd);
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
     t_vram(dd, 1);
+    t_vram_heap(dd);
     t_speed(dd, 640, 480, 8);
     t_modex(dd);
 

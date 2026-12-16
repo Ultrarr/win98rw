@@ -199,6 +199,7 @@ void vmm_init(struct regs *init);
 void vmm_client_enter(struct regs *r);
 int vmm_nesting(void);                      /* V86 code runs inside a VxD call */
 void vmm_int20(struct regs *r);
+void vmm_int2e(struct regs *r);                 /* a kernel function by number from a VxD */
 int vmm_v86_int(struct regs *r, u8 vec);
 int vmm_int2f(struct regs *r);
 void vmm_vm_created(struct vm *v);

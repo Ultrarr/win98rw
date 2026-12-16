@@ -87,8 +87,14 @@ static int claim_rows(struct surface *owner, struct surface *s)
 {
     LONG pitch = s->gbl.lPitch;
     DWORD h = s->desc.dwHeight;
-    return s->gbl.fpVidMem && pitch > 0 && (DWORD)pitch >= row_bytes(s->desc.dwWidth, &s->desc.ddpfPixelFormat) &&
-           h <= ~0u / (DWORD)pitch && vram_claim(owner, s, s->gbl.fpVidMem, h * pitch);
+    const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+    DWORD size = surface_bytes(s->desc.dwWidth, h, pitch, pf);
+    /* A FourCC whose layout DirectDraw does not know: the driver vouches
+     * for the size, the block must still belong to this surface. */
+    if ((pf->dwFlags & DDPF_FOURCC) && !yuv_bits(pf))
+        return s->gbl.fpVidMem && pitch > 0 && vram_claim(owner, s, s->gbl.fpVidMem, 1);
+    return s->gbl.fpVidMem && size && (DWORD)pitch >= row_bytes(s->desc.dwWidth, pf) &&
+           vram_claim(owner, s, s->gbl.fpVidMem, size);
 }
 
 /* One CreateSurface for the whole ring. The driver already owns
@@ -205,8 +211,8 @@ HRESULT native_place(struct surface *s)
     DWORD type = caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
     const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
     int alpha = pf->dwFlags == DDPF_ALPHA;
-    int packed = (pf->dwFlags & DDPF_FOURCC) && native_overlays();
-    HRESULT declined = packed ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
+    int yuv = (pf->dwFlags & DDPF_FOURCC) && native_overlays();
+    HRESULT declined = yuv ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
     if (alpha)
         declined = type == DDSCAPS_TEXTURE ? DDERR_UNSUPPORTED : DDERR_INVALIDPIXELFORMAT;
     if (!make || (type != DDSCAPS_OFFSCREENPLAIN && type != DDSCAPS_OVERLAY &&
@@ -256,7 +262,7 @@ HRESULT native_place(struct surface *s)
     native_client = s;
     DWORD r = make(&d);
     native_client = prev;
-    HRESULT hr = packed ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
+    HRESULT hr = yuv ? DDERR_INVALIDPIXELFORMAT : S_FALSE;
     if (r == DDHAL_DRIVER_HANDLED && SUCCEEDED(d.ddRVal) && s->gbl.fpVidMem) {
         if (claim_rows(s, s)) {
             s->native_mem = 1;
@@ -267,10 +273,10 @@ HRESULT native_place(struct surface *s)
         native_release(s);
     } else {
         vram_discard(s);
-        /* At 8 bpp a driver may accept packed YUV but leave a plain
-         * surface to DirectDraw. An overlay still needs a driver buffer.
-         * Never replace a short or otherwise invalid driver allocation. */
-        if (packed && type == DDSCAPS_OFFSCREENPLAIN && checked && c.ddRVal == DD_OK &&
+        /* At 8 bpp a driver may accept YUV of a known layout but leave a
+         * plain surface to DirectDraw. An overlay still needs a driver
+         * buffer. Never replace a short or otherwise invalid allocation. */
+        if (yuv && yuv_bits(pf) && type == DDSCAPS_OFFSCREENPLAIN && checked && c.ddRVal == DD_OK &&
             r == DDHAL_DRIVER_NOTHANDLED && !s->gbl.fpVidMem)
             hr = S_FALSE;
         if (r == DDHAL_DRIVER_HANDLED && FAILED(d.ddRVal) && d.ddRVal != DDERR_UNSUPPORTED)
@@ -465,8 +471,17 @@ static DWORD PASCAL n_SetMode(LPDDHAL_SETMODEDATA d)
 {
     DWORD gen = mode_gen;
     DWORD r = ((LPDDHAL_SETMODE)hel.cb.SetMode)(d);
-    if (gen != mode_gen && !active && (disp.flags & W98RW_DISP_DRIVER))
+    if (gen != mode_gen && !active && (disp.flags & W98RW_DISP_DRIVER)) {
         native_resume();
+        /* The driver set another size or depth (ReEnable): its
+         * DDHALINFO, heap included, is for that mode. Ask again, as
+         * Windows 98 does after a mode change, or keep the HEL. */
+        const char *name = native.name;
+        if (!active && name && !native_init()) {
+            native.name = name;         /* the desktop's table can come back */
+            ddrv = &native;
+        }
+    }
     return r;
 }
 
@@ -515,16 +530,20 @@ static DWORD PASCAL n_SetOverlayPosition(LPDDHAL_SETOVERLAYPOSITIONDATA d)
  * store and present, since the next SetInfo can overwrite that list. */
 static void overlay_caps(const DDHALINFO *info)
 {
-    static DWORD formats[2];
+    static DWORD formats[32];
     const DDCORECAPS *c = &info->ddCaps;
     if (!(c->dwCaps & DDCAPS_OVERLAY) || !info->lpdwFourCC ||
         !(vsurf.dwFlags & SURFCB32_UPDATEOVERLAY) || !vsurf.UpdateOverlay ||
         !(vcb.dwFlags & CB32_CREATESURFACE) || !vcb.CreateSurface)
         return;
+    /* Every code in driver order, as Windows 98 lists the driver's own
+     * (BASE: IYUV IF09 YVU9 YV12 YUY2 UYVY; ATIR3 adds VBID). The
+     * driver decides which of them it can allocate and show. */
     for (DWORD i = 0; i < c->dwNumFourCCCodes && native.nfourcc < sizeof formats / sizeof *formats; i++) {
-        DWORD code = info->lpdwFourCC[i];
-        if ((code == MAKEFOURCC('Y', 'U', 'Y', '2') || code == MAKEFOURCC('U', 'Y', 'V', 'Y')) &&
-            (!native.nfourcc || formats[0] != code))
+        DWORD code = info->lpdwFourCC[i], k = 0;
+        while (k < native.nfourcc && formats[k] != code)
+            k++;
+        if (code && k == native.nfourcc)
             formats[native.nfourcc++] = code;
     }
     if (!native.nfourcc)

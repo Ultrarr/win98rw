@@ -51,7 +51,7 @@ but another chip or package. **Far** means no useful overlap.
 
 | Model option | Chip | ID | Driver selected | M1 / M6 | win98rw state |
 |---|---|---|---|---|---|
-| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [Installs, InquireInfo passes, EnableDevice returns 0](TESTING.md#radeon-7000-on-qemu). Our own 2D path `radeon.c` passes the `ati.img` CI test |
+| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [Installs, InquireInfo passes, EnableDevice returns 0; with `W98RW_VDD_PNP` the mini-VDD registers](TESTING.md#radeon-7000-on-qemu). Our own 2D path `radeon.c` passes the `ati.img` CI test |
 | `rage128p` (default) | Rage 128 Pro (PF) | 1002:5046 | EXTRA Atii9xaa | far / far | Not tried |
 
 QEMU sets no subsystem ID and revision 0. Use `vgamem_mb=128` with

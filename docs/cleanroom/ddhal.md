@@ -253,11 +253,14 @@ a new mode.
   After a successful mode switch, DDRAW releases driver placements
   before replacing the old heap. Restore can request a new placement.
   Releasing a lost surface later cannot return a block in the new heap.
-- **Packed YUV.** With DDCAPS_OVERLAY, a 32-bit CreateSurface and
-  a 32-bit UpdateOverlay (0400h), take YUY2 and UYVY in driver order
-  from the flattened FourCC array, skipping duplicates. A single
-  local offscreen or overlay surface requires driver placement,
-  including on Restore. Reject a missing or short allocation. Pass
+- **YUV formats.** With DDCAPS_OVERLAY, a 32-bit CreateSurface and
+  a 32-bit UpdateOverlay (0400h), take every code in driver order
+  from the flattened FourCC array, skipping duplicates and zero. A
+  single local offscreen or overlay surface requires driver placement,
+  including on Restore. Reject a missing or short allocation: for
+  packed and planar YUV the block must hold the rows of every plane
+  at the driver's pitch, for an unknown code it only has to belong
+  to the surface. Pass
   show and hide to UpdateOverlay and moves to SetOverlayPosition
   (0800h), or refresh the destination through UpdateOverlay when
   that entry is absent. Keep visibility on the surface, separate
@@ -372,6 +375,9 @@ linear heap. Rectangular heaps support surface allocation only. The heap
 index names a `VIDMEM` in `vmiData.pvmList` of the `DDRAWI_DIRECTDRAW_GBL`
 the callbacks are given; only that heap allocates (others answer 0). Its
 `lpHeap` points at a marker that `VidMemFree` checks. Blocks come from
-the same first-fit list as surfaces; a start alignment above 64 bytes
-takes a larger block and returns an aligned address inside it, which
-`VidMemFree` frees by the block that holds it.
+the same best-fit list as surfaces (4-byte blocks, see
+[the heap comparison](../directx/ddraw.md#video-memory-heap)); a start
+alignment above 4 bytes takes a larger block and returns an aligned
+address inside it, which `VidMemFree` frees by the block that holds it.
+After a mode change through the driver DirectDraw repeats
+DDCREATEDRIVEROBJECT and takes the new DDHALINFO and heap.
