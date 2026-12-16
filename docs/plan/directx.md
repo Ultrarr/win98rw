@@ -35,7 +35,7 @@ Next display work on emulators, in order:
    while testing ATI. Keep the existing calling convention.
 2. [Windows 98 SE and BASE](../testing/rage-pro.md) install on
    Rage Pro AGP and PCI. With explicit display PnP, BASE returns valid
-   selectors on both cards, Rage XL and LT Pro. With W98RW_W16PTR=16
+   selectors on both cards, Rage XL and LT Pro. With [type 11 fixups applied as on SE](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
    and DDRAW WC disabled, ATIR3 passes the 16 bpp GDI check on
    PCI and AGP. [Software NFS II SE on PCI](../BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
    returns to the driver's 8-bit primary. [Long gaps after Unlock](../BENCH.md#time-from-unlock-to-the-next-lock)

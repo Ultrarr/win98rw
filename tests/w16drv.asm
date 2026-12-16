@@ -713,28 +713,31 @@ nonres: db      15, 'W16 test driver'
 nonres_end:
 
 ; Call a Win16 import with a 16:16 return address from 32-bit code.
-; Check the two pointer forms separately before making the call.
+; Windows 98 SE applies fixup type 11 as a 16:16 pointer and type 13 as
+; a 16-bit offset, leaving the words after them as they were.
         section use32code start=USE32_AT vstart=0
         bits    32
 version32:
         cmp     word [cs:version_ptr + 2], 0
         je      .bad
-        cmp     word [cs:version_ptr + 4], 0A55Ah
+        cmp     dword [cs:version_ptr + 4], 0A55AA55Ah
         jne     .bad
-        cmp     dword [cs:data_ptr], hello
+        cmp     word [cs:data_ptr], hello
+        jne     .bad
+        mov     ax, [cs:data_ptr + 2]
+        cmp     ax, [cs:last_sel]
+        jne     .bad
+        cmp     word [cs:data_ptr + 4], 0C33Ch
         jne     .bad
         cmp     dword [cs:added_off], 10000h + hello
-        jne     .bad
-        mov     ax, [cs:data_ptr + 4]
-        cmp     ax, [cs:last_sel]
         jne     .bad
         call    word far [cs:version_ptr]
         retfw
 .bad:   xor     eax, eax
         xor     edx, edx
         retfw
-version_ptr dw  0FFFFh, 0, 0A55Ah       ; keep the word after the short import
-data_ptr dw     0FFFFh, 0, 0
+version_ptr dw  0FFFFh, 0FFFFh, 0A55Ah, 0A55Ah
+data_ptr dw     0FFFFh, 0FFFFh, 0C33Ch
 added_off dd    10000h
 last_sel dw     0FFFFh
 use32_end:

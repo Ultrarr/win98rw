@@ -858,7 +858,9 @@ one run per build.
 #### ATIR3 startup and paired races
 
 On the same Soltek PCI profile, we used the ATIR3 8 bpp desktop,
-`W98RW_W16PTR=16`, `W98RW_DDRAW_WC=0` and `W98RW_DDHAL=1`.
+`W98RW_W16PTR=16` (now the default, see
+[NE fixups of types 11 and 13](cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)),
+`W98RW_DDRAW_WC=0` and `W98RW_DDHAL=1`.
 We requested 640×480×16 before W32RUN. The game, profiler and both
 ATIR3 files matched across the disks by SHA-256. The controller
 matched within each pair. For #322 the controller also logged when

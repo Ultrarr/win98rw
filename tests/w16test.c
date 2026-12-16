@@ -870,11 +870,6 @@ void __stdcall start(void)
             fail(78, "W16HOST log on the shared heap", len);
     }
 
-    /* The short Win16 import is confined to the synthetic test module. */
-    char saved[32];
-    DWORD prev = GetEnvironmentVariableA("W98RW_W16PTR", saved, sizeof saved);
-    if (prev >= sizeof saved || !SetEnvironmentVariableA("W98RW_W16PTR", "16"))
-        fail(72, "select Win16 import convention", prev);
     /* Give the driver a private Windows directory. Its static import
      * W16DLG is in SYSTEM and absent from the driver's directory. */
     char windir[MAX_PATH], root[MAX_PATH];
@@ -889,7 +884,6 @@ void __stdcall start(void)
         fail(81, "prepare Win16 system import", GetLastError());
     u16 m = W16_LoadModule("W16IMP\\W16TEST.DRV");
     SetEnvironmentVariableA("WINDIR", old ? windir : NULL);
-    SetEnvironmentVariableA("W98RW_W16PTR", prev ? saved : NULL);
     if (!m)
         fail(4, "W16TEST.DRV not loaded", 0);
     if (!W16_LoadModule("W16DLG"))

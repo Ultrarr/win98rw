@@ -41,7 +41,6 @@ For the experimental ATIR3 probe on a separate test disk, use
     SET W98RW_PCSPK=0
     SET W98RW_VIDEO=640x480x16
     SET W98RW_DDRAW_WC=0
-    SET W98RW_W16PTR=16
     C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
     C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\ATI.LOG /L C:\WINDOWS\SYSTEM\ATIR3.DRV /E /P
 
@@ -264,7 +263,6 @@ seen on Windows 98 SE.
     SET W98RW_DDHAL=1
     SET W98RW_W16TRACE=1
     SET W98RW_LINKS=1
-    SET W98RW_W16PTR=16
     SET W98RW_VDD_PNP=ATI2VXAE.VXD
     SET W98RW_DDRAW_WC=0
     C:\WINDOWS\W98RW /T C:\WINDOWS\SYSTEM\ATI2VXAE.VXD
@@ -312,7 +310,7 @@ from a writable disk with no old FIRST.LOG or SECOND.LOG.
     REN C:\DISPCHK.LOG SECOND.LOG
 
 Repeat on the ATIR3 installation with ATIR3.DRV and ATIR3.VXD,
-omitting W98RW_VDD_PNP. Keep W98RW_W16PTR=16 and W98RW_DDRAW_WC=0
+omitting W98RW_VDD_PNP. Keep W98RW_DDRAW_WC=0
 on both boots. Set these variables before starting W98RW.
 A pass requires two complete reports with Win16
 driver 1, pitch 640, red and green read back correctly, a red copy
