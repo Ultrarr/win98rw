@@ -313,6 +313,8 @@ static u32 GetFileVersionInfoSize16(struct w16frame *f)
     else if (is_pe(b, n))
         r = CALL("VERSION.DLL", DWORD, GetFileVersionInfoSizeA, (LPCSTR, LPDWORD), path, NULL);
     mem_free(b);
+    if (w16_trace)
+        w16_log("GetFileVersionInfoSize(%s) -> %u", path, r);
     return r;
 }
 
@@ -339,6 +341,8 @@ static u32 GetFileVersionInfo16(struct w16frame *f)
         r = CALL("VERSION.DLL", BOOL, GetFileVersionInfoA, (LPCSTR, DWORD, DWORD, LPVOID), path, 0, len, out);
     }
     mem_free(b);
+    if (w16_trace)
+        w16_log("GetFileVersionInfo(%s, %u) -> %u", path, len, r);
     return r;
 }
 
@@ -416,6 +420,11 @@ static u32 VerQueryValue16(struct w16frame *f)
     *out = SEGPTR(SELOF(blk), OFFOF(blk) + (u32)(v - b));
     if (olen)
         *olen = (u16)vl;
+    if (w16_trace) {
+        const u32 *d = (const u32 *)v;
+        w16_log("VerQueryValue(%s) -> %u bytes: \"%.32s\" %x %x %x %x %x", sub, vl, sub[0] == '\\' && sub[1] == 'S' ? (const char *)v : "", vl > 3 ? d[0] : 0,
+                vl > 7 ? d[1] : 0, vl > 11 ? d[2] : 0, vl > 15 ? d[3] : 0, vl > 19 ? d[4] : 0);
+    }
     return 1;
 }
 

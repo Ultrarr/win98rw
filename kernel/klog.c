@@ -34,6 +34,7 @@
  * settings) turns it off. */
 #include "kernel.h"
 #include "kfs.h"
+#include "../common/vendor/serial.h"
 
 u32 con_ring_copy(u32 *pos, char *buf, u32 n);  /* console.c */
 u32 con_ring_end(void);
@@ -234,9 +235,24 @@ void klog_panic(void)
     write_tail(1);
 }
 
-/* the vendor API's 456h (USER32's ExitWindowsEx before a restart) */
+/* the vendor API's 456h (USER32's ExitWindowsEx before a restart) and
+ * 457h (a program's trace line, KERNEL32 with W98RW_TRACE=2) */
 void klog_vendor_call(struct regs *r)
 {
+    if (r->eax == W98RW_KLOG_WRITE) {
+        char b[256];
+        u32 n = r->ecx < sizeof b - 1 ? r->ecx : sizeof b - 1;
+        r->eax = 1;
+        if (!mm_user_ok(r->ebx, n, 0))
+            return;
+        memcpy(b, (const void *)r->ebx, n);
+        while (n && (b[n - 1] == '\n' || b[n - 1] == '\r'))
+            n--;
+        b[n] = 0;
+        kprintf("w32: %s\n", b);
+        r->eax = 0;
+        return;
+    }
     klog_sync();
     kfs_flush();
     r->eax = 0;

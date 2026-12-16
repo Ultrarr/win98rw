@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 #include "../../common/vendor/process.h"
+#include "../../common/vendor/serial.h"
 
 struct w32boot boot;
 u8 *xb;
@@ -171,6 +172,10 @@ static void vlog(int con, const char *fmt, __builtin_va_list ap)
     int n = vsnprintf_(b, sizeof b, fmt, ap);
     for (char *p = b; *p; p++)
         __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    if (trace == 2 && k32_have_vendor()) {   /* W98RW_TRACE=2: the kernel log too (emulators without port E9h) */
+        u32 t = (u32)b, l = (u32)(n < (int)sizeof b ? n : (int)sizeof b - 1);
+        k32_vcall(W98RW_KLOG_WRITE, &t, &l, NULL, NULL, NULL);
+    }
     if (con) {
         DWORD w;
         WriteFile(GetStdHandle(STD_ERROR_HANDLE), b, n < (int)sizeof b ? n : (int)sizeof b - 1, &w, NULL);
@@ -462,13 +467,13 @@ u32 k32_main(struct w32boot *b)
     int set = 0;
     for (const char *e = (const char *)((u32)boot.envseg << 4); *e; e += strlen(e) + 1)
         if (!memcmp(e, "W98RW_TRACE=", 12)) {
-            trace = e[12] == '1';
+            trace = e[12] == '1' ? 1 : e[12] == '2' ? 2 : 0;
             set = 1;
         }
     k32_init_api();
     char tv[16];
     if (!set && k32_setting("TRACE", tv, sizeof tv))  /* the registry's (docs/SETTINGS.md) */
-        trace = tv[0] == '1';
+        trace = tv[0] == '1' ? 1 : tv[0] == '2' ? 2 : 0;
     const char *cmd = (const char *)boot.cmdline;
     char prog[128];
     u32 n = 0;

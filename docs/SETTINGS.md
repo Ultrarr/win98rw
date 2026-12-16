@@ -98,7 +98,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `COMBREAK` | `ON`, `OFF` | kernel | three breaks on the serial line within 3 s restart the machine |
 | `PANICREBOOT` | seconds, default 0 (off) | kernel | a panic restarts the machine after that long |
 | `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [Kernel log](testing/boot.md#the-kernel-log) |
-| `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
+| `TRACE` | `0`, `1`, `2` | KERNEL32 | loader messages and every program's debug output (OutputDebugString, the other `*TRACE` logs) on the debug console (port E9h); `2` also puts each line in the kernel log as `w32: ...`, for emulators without that port (86Box: the COM1 log) |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |
 | `W16TRACE` | `0`, `1` | GDI32, WINMM, W16HOST | the 16-bit drivers' calls |
 | `DDTRACE`, `D3DTRACE` | `0`, `1` | DDRAW; D3DIM, D3D8, D3D9 | call logs |
