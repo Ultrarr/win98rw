@@ -157,6 +157,13 @@ $(B)/VMPROBE.EXE: tools/vmprobe/vmprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Nonlocal (AGP) video memory on Windows 98 and win98rw (docs/cleanroom/gart.md).
+$(B)/NLPROBE.EXE: tools/nlprobe/nlprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Primary gamma caps and results on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/GAMPROBE.EXE: tools/gamprobe/gamprobe.c
 	@mkdir -p $(B)
@@ -756,7 +763,7 @@ $(B)/ttf/LSANS.TTF: scripts/ttfonts.sh
 # driver interface (w32/lib/w98disp.h); DXTEST.EXE checks it. Built for
 # size except the blitters (blt.c asks for -O2): less memory for what is
 # rarely called
-DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c
+DDSRC := $(wildcard w32/ddraw/*.c) w32/lib/mini.c w32/lib/vendor.c
 $(B)/DDRAW.DLL: $(DDSRC) w32/ddraw/dd.h w32/lib/mini.h w32/lib/w98disp.h w32/lib/w98d3d.h $(B)/obj/ver-DDRAW.o
 	@mkdir -p $(B)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x6A000000 -Wl,-e,_DllMain@12 -o $@ $(DDSRC) $(B)/obj/ver-DDRAW.o -luser32 -lgdi32 -lkernel32 -luuid -lgcc
@@ -1056,6 +1063,9 @@ $(B)/W16RECT.DRV: tests/w16disp.asm
 $(B)/W16MODE.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -DRECT_HEAP -DMODES -o $@ $<
+$(B)/W16AGP.DRV: tests/w16disp.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -DAGP -o $@ $<
 $(B)/W16HIGH.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -DRECT_HEAP -DHIGH_COLOR -o $@ $<
@@ -1364,8 +1374,8 @@ $(B)/MBR.BIN: loader/mbr.asm
 	$(NASM) -f bin -w+all -o $@ $<
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
-images: $(B)/W16THAL.DLL $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16MODE.DRV $(B)/W16HIGH.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
-images: $(B)/DISPCHK.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
+images: $(B)/W16THAL.DLL $(B)/W16AGP.DRV $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16MODE.DRV $(B)/W16HIGH.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
+images: $(B)/NLPROBE.EXE $(B)/DISPCHK.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/GARTTEST.EXE $(B)/TESTMP.PCI $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF

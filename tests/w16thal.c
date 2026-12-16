@@ -26,6 +26,86 @@ static int flip_busy;
 static FLATPTR page;
 static DWORD runtime_pages;
 
+/* W16AGP.DRV's nonlocal heap: GetDriverInfo answers
+ * GUID_MiscellaneousCallbacks with UpdateNonLocalHeap, which records
+ * where DirectDraw put the heap. CreateSurface and Lock check the
+ * addresses of nonlocal surfaces against it. */
+static const GUID misc_guid = { 0xEFD60CC0, 0x49E7, 0x11D0, { 0x88, 0x9D, 0x00, 0xAA, 0x00, 0xBB, 0xB7, 0x6A } };
+static DWORD nl_heap = (DWORD)-1, nl_updates, nl_seen, nl_bad;
+static FLATPTR nl_lin, nl_dev;
+
+typedef struct {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    DWORD dwHeap;
+    FLATPTR fpGARTLin, fpGARTDev;
+    ULONG_PTR reserved;
+    HRESULT ddRVal;
+    void *UpdateNonLocalHeap;
+} NLHEAPDATA;
+
+static DWORD WINAPI update_nonlocal(NLHEAPDATA *d)
+{
+    nl_updates++;
+    const VIDMEM *v = d->dwHeap < d->lpDD->vmiData.dwNumHeaps ? &d->lpDD->vmiData.pvmList[d->dwHeap] : NULL;
+    nl_heap = d->dwHeap;
+    nl_lin = d->fpGARTLin;
+    nl_dev = d->fpGARTDev;
+    /* the heap DirectDraw lists at that index is the reserved one */
+    if (!v || !(v->dwFlags & VIDMEM_ISNONLOCAL) || v->fpStart != d->fpGARTLin || !d->fpGARTDev)
+        nl_bad++;
+    d->ddRVal = DD_OK;
+    return HANDLED;
+}
+
+static DWORD WINAPI get_driver_info(LPDDHAL_GETDRIVERINFODATA d)
+{
+    const BYTE *a = (const BYTE *)&d->guidInfo, *b = (const BYTE *)&misc_guid;
+    for (int i = 0; i < 16; i++)
+        if (a[i] != b[i]) {
+            d->ddRVal = DDERR_CURRENTLYNOTAVAIL;
+            return HANDLED;
+        }
+    DWORD *cb = d->lpvData;             /* DDHAL_DDMISCELLANEOUSCALLBACKS */
+    if (!cb || d->dwExpectedSize < 16) {
+        d->ddRVal = DDERR_INVALIDPARAMS;
+        return HANDLED;
+    }
+    cb[0] = 16;
+    cb[1] = 2;                          /* DDHAL_MISCCB32_UPDATENONLOCALHEAP */
+    cb[2] = 0;
+    cb[3] = (DWORD)update_nonlocal;
+    d->dwActualSize = 16;
+    d->ddRVal = DD_OK;
+    return HANDLED;
+}
+
+/* a nonlocal surface: its memory is in the heap, the card's address
+ * (SURFACE_PHYSICALVIDMEM) is the same offset in the aperture */
+static void check_nonlocal(LPDDRAWI_DDRAWSURFACE_LCL l)
+{
+    if (!(l->ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM))
+        return;
+    nl_seen++;
+    LPDDRAWI_DDRAWSURFACE_GBL g = l->lpGbl;
+    LPDDRAWI_DDRAWSURFACE_GBL_MORE m = GET_LPDDRAWSURFACE_GBL_MORE(g);
+    const FLATPTR *h = (const FLATPTR *)g->lpVidMemHeap;      /* VMEMHEAP: fpGARTLin, fpGARTDev at 5, 6 */
+    if (!g->fpVidMem || !m || !h || h[5] != nl_lin || h[6] != nl_dev || g->fpVidMem < nl_lin ||
+        m->fpPhysicalVidMem != nl_dev + (g->fpVidMem - nl_lin))
+        nl_bad++;
+}
+
+/* heap index (-1: never told), updates, nonlocal surfaces seen, bad */
+__declspec(dllexport) DWORD WINAPI W16THAL_NonLocal(DWORD *out)
+{
+    out[0] = nl_updates;
+    out[1] = nl_seen;
+    out[2] = nl_bad;
+    out[3] = (DWORD)nl_lin;
+    out[4] = (DWORD)nl_dev;
+    return nl_heap;
+}
+
+
 /* Select who allocates the next back buffer. Report which address
  * the most recent primary flip put on screen, even after Release. */
 __declspec(dllexport) FLATPTR WINAPI W16THAL_Page(DWORD runtime)
@@ -108,6 +188,14 @@ static DWORD WINAPI create_surface(LPDDHAL_CREATESURFACEDATA d)
         return HANDLED;
     if (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE)
         return create_primary(d);
+    if (d->lpDDSurfaceDesc->ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM) {
+        /* the runtime allocates: the heap must already be known */
+        LPDDRAWI_DDRAWSURFACE_LCL l = d->lplpSList[0];
+        if (!(l->ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM) || l->lpGbl->fpVidMem || !nl_updates ||
+            l->lpGbl->lpVidMemHeap == NULL)
+            nl_bad++;
+        return HANDLED;                  /* fpVidMem still zero */
+    }
     /* The legacy depth field also implies an explicit global format. */
     if (!!(d->lpDDSurfaceDesc->dwFlags & (DDSD_PIXELFORMAT | DDSD_ZBUFFERBITDEPTH)) !=
         !!(d->lplpSList[0]->dwFlags & DDRAWISURF_HASPIXELFORMAT)) {
@@ -213,6 +301,9 @@ static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
     LPDDRAWI_DDRAWSURFACE_LCL dl = d->lpDDDestSurface, sl = d->lpDDSrcSurface;
     if (!dl)
         return HANDLED;                 /* W16TEST's call with empty data */
+    check_nonlocal(dl);
+    if (sl)
+        check_nonlocal(sl);
     if (dl->lpGbl->ddpfSurface.dwRGBBitCount < 8 || (dl->lpGbl->ddpfSurface.dwFlags & DDPF_FOURCC))
         return NOTHANDLED;              /* no YUV drawing: the runtime decides */
     RECTL r = d->rDest;
@@ -277,6 +368,11 @@ static DWORD WINAPI lock(LPDDHAL_LOCKDATA d)
     if (!d->lpDD || d->lpDD->dwReserved3 != driver_context) {
         d->ddRVal = DDERR_INVALIDOBJECT;
         return HANDLED;
+    }
+    check_nonlocal(d->lpDDSurface);
+    if (d->lpDDSurface->ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM) {
+        d->ddRVal = DD_OK;
+        return NOTHANDLED;
     }
     n_lock++;
     if (n_lock <= 2) {
@@ -413,6 +509,7 @@ __declspec(dllexport) DWORD WINAPI DriverInit(DWORD context)
     shared[7] = (DWORD)update_overlay;
     shared[8] = (DWORD)move_overlay;
     shared[9] = (DWORD)flip;
+    shared[10] = (DWORD)get_driver_info;
     driver_context = (DWORD)shared;
     return driver_context;
 }

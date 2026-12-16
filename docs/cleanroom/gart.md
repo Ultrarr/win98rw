@@ -156,7 +156,8 @@ The kernel takes `PCI.VXD`'s part.
   `GARTTEST /T` reserves, commits overlapping ranges, uncommits, commits
   again, checks the marks at the linear addresses, and leaves one
   reservation for the end of the process. The log must show the
-  miniport's calls and no `BAD`.
+  miniport's calls and no `BAD`. Then `HALTEST /N` runs DirectDraw over
+  `W16AGP.DRV` (section 7).
 - **86Box** (Rage Pro AGP on the ASUS P3B-F, 440BX): with `PCIMP.PCI`
   from Windows 98 in `C:\WINDOWS\SYSTEM`, the kernel log names the
   miniport, and `GARTTEST /A` writes four committed pages at their linear
@@ -174,3 +175,57 @@ The kernel takes `PCI.VXD`'s part.
   (16 pages at E5C00000h), a write-combining one from the start of the
   upper half. Reservations with different flags are therefore not
   adjacent in the aperture.
+
+## 7. DirectDraw nonlocal heaps
+
+Source: the DirectDraw DDK's "AGP Support" pages (heaps, surface
+allocation, `UpdateNonLocalHeap`) and `ddrawi.h`/`dmemmgr.h`.
+
+- **The driver's side.** A display driver with AGP memory lists a heap
+  in `DDHALINFO.vmiData` with `VIDMEM_ISNONLOCAL` (8), and
+  `VIDMEM_ISWC` (10h) when it wants write combining. Only the size
+  counts: `fpEnd - fpStart + 1`; the start means nothing. It sets
+  `DDCAPS2_NONLOCALVIDMEM` (200h) and `DDSCAPS_NONLOCALVIDMEM` in its
+  caps, and `DDCAPS2_NONLOCALVIDMEMCAPS` (400h) when its nonlocal blits
+  have caps of their own.
+- **The runtime's side.** When the driver lists such a heap and the
+  system has a GART, DirectDraw reserves that much address space through
+  the GART (write combining for `VIDMEM_ISWC`), commits pages as surfaces
+  need them and calls the driver's `GetDriverInfo` with
+  `GUID_MiscellaneousCallbacks`. If the driver returns
+  `UpdateNonLocalHeap`, DirectDraw calls it with the heap's index and two
+  addresses: `fpGARTLin`, the linear address programs see, and
+  `fpGARTDev`, the address the card uses in the aperture. Without a GART
+  the runtime clears the three nonlocal caps; a request for nonlocal
+  memory then fails with `DDERR_NONONLOCALVIDMEM`.
+- **Surfaces.** Only a request that names `DDSCAPS_NONLOCALVIDMEM` (with
+  `DDSCAPS_VIDEOMEMORY`) goes to the heap. The driver's
+  `CreateSurface` sees the caps and the heap in `lpVidMemHeap`; it may
+  take the block itself (`HeapVidMemAllocAligned`), otherwise the
+  runtime allocates it. The surface's `fpVidMem` is the linear address,
+  its `lpVidMemHeap` points to a `VMEMHEAP` whose `fpGARTLin` and
+  `fpGARTDev` drivers read, and the "global more" part (the DWORD before
+  the surface's global data) holds `fpPhysicalVidMem`, the card's
+  address (`SURFACE_PHYSICALVIDMEM`).
+- **win98rw** (`w32/ddraw/agp.c`, `native.c`). The heap is reserved
+  through vendor API 464h when the driver's HAL starts and freed (467h)
+  at a mode change or when the driver goes; pages are committed with
+  465h the first time a block reaches them. The allocator is best fit
+  with the driver's offscreen or texture alignment (at least 8 bytes).
+  `GetAvailableVidMem` with `DDSCAPS_NONLOCALVIDMEM` returns the heap's
+  size and free bytes. The caps stay clear until the heap is reserved.
+- **Windows 98 SE** with ATI's BASE driver on a Rage Pro AGP (86Box,
+  P3B-F): a 28 MiB nonlocal heap (29,360,128 bytes), and the driver
+  writes `GARTAddress` C89EA000h and `GARTPhysAddress` E6000000h under its
+  `3DHAL` key only after `DirectDrawCreate`, which fits the driver
+  learning them from `UpdateNonLocalHeap`
+  ([ati-base.md](ati-base.md#local-and-nonlocal-video-memory)).
+- **Test** (`wdm.img`): `W16AGP.DRV` is `tests/w16disp.asm` with a
+  1 MiB heap (`19h`: linear, nonlocal, write combining). Its HAL DLL
+  `W16THAL.DLL` answers `GetDriverInfo`, records `UpdateNonLocalHeap`
+  and checks every nonlocal surface it is given (address in the heap,
+  `VMEMHEAP` addresses, card address = `fpGARTDev` + offset).
+  `HALTEST /N` checks the caps, the heap's total and free bytes, creates
+  a nonlocal plain surface and texture, writes and reads them, copies
+  local to nonlocal and back, gets `DDERR_OUTOFVIDEOMEMORY` for a
+  surface larger than the heap and all the bytes back after release.

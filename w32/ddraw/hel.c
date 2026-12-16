@@ -46,6 +46,8 @@ static int nmodes;
 static int native_mode = -1;
 static VIDMEM heap_desc;
 static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFree) */
+static VIDMEM heap_list[2];             /* dd_gbl's: the local heap, then the nonlocal one */
+static int nonlocal_index = -1;
 
 /* ------------------------------------------------- the video memory heap */
 
@@ -78,9 +80,25 @@ static void set_heap(DWORD start, DWORD end, const VIDMEM *rect)
         heap_desc.fpEnd = (FLATPTR)(disp.fb + heap_end - 1);
         heap_desc.lpHeap = (LPVMEMHEAP)&heap_mark;
     }
-    dd_gbl.vmiData.dwNumHeaps = heap_end > heap_start ? 1 : 0;
-    dd_gbl.vmiData.pvmList = &heap_desc;
+    hel_publish_heaps();
 }
+
+/* Drivers index dd_gbl's list (DDHAL32_VidMemAlloc, UpdateNonLocalHeap). */
+void hel_publish_heaps(void)
+{
+    int n = 0;
+    if (heap_end > heap_start)
+        heap_list[n++] = heap_desc;
+    nonlocal_index = -1;
+    if (agp_heap()) {
+        nonlocal_index = n;
+        heap_list[n++] = *agp_heap();
+    }
+    dd_gbl.vmiData.dwNumHeaps = (DWORD)n;
+    dd_gbl.vmiData.pvmList = heap_list;
+}
+
+int hel_nonlocal_index(void) { return nonlocal_index; }
 
 static void heap_reset(void)
 {
@@ -282,7 +300,8 @@ static void heap_give(FLATPTR p)
 EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void *alignment, LPLONG pitch)
 {
     const SURFALIGN *a = alignment;
-    if (!our_heap(v) || !w || !h)
+    int nonlocal = agp_owns(v);
+    if ((!nonlocal && !our_heap(v)) || !w || !h)
         return 0;
     DWORD pa = a && a->dwPitchAlignment ? a->dwPitchAlignment : 1;
     if (w > ~0u - (pa - 1))
@@ -293,7 +312,8 @@ EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void 
     FLATPTR r;
     {
         DD_LOCK();
-        r = heap_take(p * h, a ? a->dwStartAlignment : 0);
+        r = nonlocal ? agp_alloc(p * h, a ? a->dwStartAlignment : 0)
+                     : heap_take(p * h, a ? a->dwStartAlignment : 0);
     }
     if (r && pitch)
         *pitch = (LONG)p;
@@ -303,10 +323,11 @@ EXPORT FLATPTR WINAPI HeapVidMemAllocAligned(LPVIDMEM v, DWORD w, DWORD h, void 
 
 EXPORT void WINAPI VidMemFree(LPVMEMHEAP heap, FLATPTR p)
 {
-    if ((void *)heap != (void *)&heap_mark)
-        return;
     DD_LOCK();
-    heap_give(p);
+    if (heap && heap == agp_vmemheap())
+        agp_free(p);
+    else if ((void *)heap == (void *)&heap_mark)
+        heap_give(p);
 }
 
 EXPORT FLATPTR WINAPI DDHAL32_VidMemAlloc(LPDDRAWI_DIRECTDRAW_GBL dd, int n, DWORD w, DWORD h)
@@ -318,9 +339,13 @@ EXPORT FLATPTR WINAPI DDHAL32_VidMemAlloc(LPDDRAWI_DIRECTDRAW_GBL dd, int n, DWO
 
 EXPORT void WINAPI DDHAL32_VidMemFree(LPDDRAWI_DIRECTDRAW_GBL dd, int n, FLATPTR p)
 {
-    if (!dd || n < 0 || (DWORD)n >= dd->vmiData.dwNumHeaps || !our_heap(&dd->vmiData.pvmList[n]))
+    if (!dd || n < 0 || (DWORD)n >= dd->vmiData.dwNumHeaps)
         return;
-    VidMemFree((LPVMEMHEAP)&heap_mark, p);
+    const VIDMEM *v = &dd->vmiData.pvmList[n];
+    if (agp_owns(v))
+        VidMemFree(agp_vmemheap(), p);
+    else if (our_heap(v))
+        VidMemFree((LPVMEMHEAP)&heap_mark, p);
 }
 
 /* ------------------------------------------------------ vertical blank */

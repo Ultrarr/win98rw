@@ -408,7 +408,8 @@ want video && for p in "486 20" "pentium3 64"; do
         'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
         'WDMTEST: driver checks 3ff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
         'WDMTEST: PASS' 'TESTMP: GARTInit instance 3, bridge 0:0 id 12378086' 'gart: win98rw test GART (TESTMP.PCI) for host bridge 12378086' \
-        'TESTMP: map 3 at +2000' 'GARTTEST: the test miniport' 'GARTTEST: PASS' 'TESTMP: free 8, ' 'ALL TESTS DONE'; do
+        'TESTMP: map 3 at +2000' 'GARTTEST: the test miniport' 'GARTTEST: PASS' 'TESTMP: free 8, ' \
+        'HALTEST: nonlocal heap at e' 'HALTEST: nonlocal video memory, [0-9]* checks: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
     grep -q 'TESTMP: .*: BAD' "$log" && { ok=0; echo "    TESTMP found a wrong GART entry"; }

@@ -1781,7 +1781,12 @@ ATI3DRAE.DLL. Do not import OPTIONS.REG. For 8 bpp use
 
 With [display buffer support](cleanroom/vdd.md#the-display-directory-query)
 on 86Box 11669, Rage Pro PCI and AGP, LT Pro AGP and XL PCI all passed
-from 8 bpp. Check for display HAL 1, both mode changes, the two colours
+from 8 bpp. A recheck on 2026-12-16 (both 86Box builds, GART on
+or off, also with the 2026-12-15 build) found that Rage Pro AGP with
+the full installation no longer opens the desktop: with the default
+settings the driver loads selector 0016h, the raw value the mini-VDD
+returned for VDD function 83h (ECX 475C0001h), and stops with #GP. That
+is not explained yet; PCI is not affected. Check for display HAL 1, both mode changes, the two colours
 and SRCCOPY, DirectDraw released and PASS. PCI also passed from
 640x480x16 with /D /8. In the VMM trace check that _LinPageLock
 and _LinPageUnLock have the same start page and count of 1,024.
@@ -2359,6 +2364,15 @@ shows `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086, instance
 E6000000h, four pages both ways), and `GARTTEST /T` passes with a
 chipset miniport since the test stopped expecting the two reservations
 to be adjacent.
+
+`NLPROBE.EXE` (`tools/nlprobe/`) shows what DirectDraw makes of the
+driver's nonlocal heap on either system: HAL caps, local and nonlocal
+total and free bytes, surfaces created in each heap (caps, pitch,
+address, a pattern written and read back) and the `GARTAddress` and
+`GARTPhysAddress` values ATI's drivers write under
+`HKLM\Software\ATI Technologies\Driver\NNNN\3DHAL`. It appends to
+`C:\NLPROBE.LOG`. In CI the same path runs with a test driver
+(`HALTEST /N` on `wdm.img`, [cleanroom/gart.md](cleanroom/gart.md#7-directdraw-nonlocal-heaps)).
 
 `W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
 the miniport loads when the system has an AGP display adapter. `ON`

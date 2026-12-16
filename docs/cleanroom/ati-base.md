@@ -296,8 +296,12 @@ returned caps and Lock pitch. Release each surface before the next.
   could even report both flags (30004040h). On PCI the corrected runtime
   matches 42/42 queries and 26/26 creations, up from 18 and 10. On AGP
   32/42 and 22/26 match. The remaining cases require nonlocal memory.
-  The [VMM GART services](../../kernel/vmmpage.c) have no handler yet.
-  Keep those caps clear until the runtime can allocate from such a heap.
+  Since the kernel has GART services ([gart.md](gart.md)) the runtime
+  reserves a driver's nonlocal heap and sets these caps once the heap is
+  reserved ([gart.md section 7](gart.md#7-directdraw-nonlocal-heaps)).
+  BASE on AGP does not open the desktop on win98rw at present
+  ([TESTING.md](../TESTING.md#ati-base-with-the-default-settings)), so
+  this table has not been measured again.
 
 ### Default placement and low video memory
 

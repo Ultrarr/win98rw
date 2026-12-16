@@ -19,6 +19,20 @@
 
 /* DDK structures that mingw-w64's ddrawi.h leaves out, as the DDK
  * documentation describes them */
+#ifndef DDHAL_MISCCB32_UPDATENONLOCALHEAP
+#define DDHAL_MISCCB32_GETAVAILDRIVERMEMORY 0x00000001
+#define DDHAL_MISCCB32_UPDATENONLOCALHEAP 0x00000002
+#define DDHAL_MISCCB32_GETHEAPALIGNMENT 0x00000004
+typedef struct _DDHAL_UPDATENONLOCALHEAPDATA {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    DWORD dwHeap;
+    FLATPTR fpGARTLin;
+    FLATPTR fpGARTDev;
+    ULONG_PTR ulPolicyMaxBytes;     /* dwReserved in the Windows 98 DDK */
+    HRESULT ddRVal;
+    LPDDHAL_UPDATENONLOCALHEAP UpdateNonLocalHeap;
+} DDHAL_UPDATENONLOCALHEAPDATA;
+#endif
 #ifndef DDWAITVB_I_TESTVB
 #define DDWAITVB_I_TESTVB 0x80000006
 #define DDUNSUPPORTEDMODE ((DWORD)-1)
@@ -96,6 +110,22 @@ int hel_init(int emulate);
 BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp);
 BOOL dd_primary_gamma(void);
 void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
+void hel_publish_heaps(void);           /* dd_gbl's heap list: local, then nonlocal */
+int hel_nonlocal_index(void);           /* the nonlocal heap's place in that list, -1: none */
+
+/* agp.c: the nonlocal (AGP) heap a driver describes, reserved through the GART */
+int agp_setup(const VIDMEM *templ);
+void agp_release(void);
+int agp_active(void);
+const VIDMEM *agp_heap(void);
+LPVMEMHEAP agp_vmemheap(void);
+int agp_owns(const VIDMEM *v);
+int agp_contains(FLATPTR p);
+FLATPTR agp_device_address(FLATPTR p);
+FLATPTR agp_alloc(DWORD bytes, DWORD align);
+void agp_free(FLATPTR p);
+DWORD agp_total(void);
+DWORD agp_free_bytes(void);
 int native_init(void);                  /* native.c: the display driver's own HAL, if any */
 int native_active(void);                /* the driver's heap is on screen */
 int native_overlays(void);              /* driver owns overlay storage and callbacks */
@@ -205,13 +235,16 @@ struct surface {
 
     DDSURFACEDESC2 desc;            /* caps, size, pitch, pixel format, keys */
     DDRAWI_DDRAWSURFACE_LCL lcl;    /* what drivers see */
+    LPDDRAWI_DDRAWSURFACE_GBL_MORE gbl_more_ptr;  /* the DWORD before gbl (GET_LPDDRAWSURFACE_GBL_MORE) */
     DDRAWI_DDRAWSURFACE_GBL gbl;
+    DDRAWI_DDRAWSURFACE_GBL_MORE gbl_more;  /* fpPhysicalVidMem of a nonlocal surface */
     DDRAWI_DDRAWSURFACE_MORE more;
     BYTE *bits;                     /* == gbl.fpVidMem */
     void *sysmem;                   /* our allocation */
     int client_mem;                 /* SetSurfaceDesc gave the memory */
     int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
     int native_mem;                 /* a hosted HAL placed this surface */
+    int nonlocal;                   /* in the AGP heap (agp.c) at bits */
     int hal_flip;                   /* the display HAL switches the primary pages */
     DWORD primary_mem;              /* requested location, before caps_mem reports the actual one */
     int vram_caps;                  /* a video memory texture the software HAL keeps in system memory */
@@ -271,6 +304,9 @@ extern struct surface *native_client;
 HRESULT native_chain(struct surface *root);
 HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags);
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
+int native_nonlocal(void);              /* a nonlocal heap is in place */
+HRESULT native_place_nonlocal(struct surface *s);
+void native_release_nonlocal(struct surface *s);
 void native_release(struct surface *s);
 void native_leave_mode(void);
 int vram_claim(struct surface *owner, struct surface *s, FLATPTR p, DWORD size);
