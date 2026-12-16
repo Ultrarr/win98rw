@@ -191,8 +191,17 @@ Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD in normal use.
 Both used to stop the guest at [vector 2Eh](../cleanroom/vdd.md#display-devnode-notification)
 when given the display node. The kernel now answers that call, and
 ATI2VXAG.VXD gets through the notification on QEMU RV100
-([Radeon 7000 on QEMU](radeon.md)). ATIR3.VXD has not been
-tried again.
+([Radeon 7000 on QEMU](radeon.md)). ATIR3.VXD was tried again on
+86Box build 11669 (16.12, AGP and PCI, 640×480×8): with
+`W98RW_VDD_PNP=ATIR3.VXD` it now makes 16 `INT 2Eh 800000ec
+KeQueryPerformanceCounter` calls, answers PNP_NEW_DEVNODE with CR 0 and
+carry set, and registers 29 of 62 functions (chip ID 64h). Its
+GET_TOTAL_VRAM_SIZE returns carry set, so the kernel reports 0 KiB,
+although the driver writes VideoMemory 800000h to the registry.
+InquireInfo returns 6Eh in AX as before, and EnableDevice still ends in
+a general protection fault in the driver's code segment, at the same
+place with and without the setting on both buses. The setting does not
+change that stage.
 
 The standalone W16TEST checks 68–71 and 83–85 exercise the
 [Win16 selector calls](../cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
