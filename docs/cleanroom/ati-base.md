@@ -1000,9 +1000,8 @@ The 16 → 8 → 16 → 32 → 16 test on BASE matched SE for all 40
 steps with and without creating an extra 8, 16 or 32 bpp surface
 after each change. The 8 → 16 → 32 → 16 → 8 → 32 → 8 test on
 ATIR3 matched for all 224 copies across both sessions and keys.
-Use the regular ATIR3.VXD startup. Forcing W98RW_VDD_PNP again
-reproduced the [known stop at vector 2Eh](vdd.md#display-devnode-notification)
-before the program started.
+Use the regular ATIR3.VXD startup, which now includes the
+[display node notification](vdd.md#display-devnode-notification).
 
 Two further PCI controls compared the complete sequence of masks.
 On BASE run 16 sequences of 24 calls for both keys, switching the

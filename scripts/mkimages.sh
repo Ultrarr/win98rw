@@ -247,13 +247,14 @@ disk native.img -- "${native_boot[@]}"
 # without it (W98RW_DDHAL=0) for the HEL's speed on the same card; first
 # KDRVTEST, the kernel's services for chip drivers (with QEMU's edu device);
 # OVLTEST with overlays drawn by the CPU (W98RW_DDOVERLAY=soft)
-# Install a display mini-VDD on both disks. Only ati.img opts in to PnP.
+# Install a display mini-VDD on both disks. ati.img gets the display node
+# by default; video.img turns that off (W98RW_VDD_PNP=0).
 cp -r "$win" "$tmp/vddwin"
 for id in 'PCI\VEN_1013&DEV_00B8' 'PCI\VEN_1002&DEV_5159'; do
     "$b/host/drvinst" /Q /D "$tmp/vddwin" "$root/tests/drivers/VDDTEST.INF" "$id"
 done
 cp "$tmp/vddwin/SYSTEM.DAT" "$tmp/add/"
-disk video.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RUN ACCTEST /T' 'W32RUN GUITEST /T' \
+disk video.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=0' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RUN ACCTEST /T' 'W32RUN GUITEST /T' \
     'W32RUN DXTEST /T' 'W32RUN D3DTEST /T' 'SET W98RW_DDOVERLAY=soft' 'W32RUN OVLTEST /T' 'SET W98RW_DDOVERLAY=' \
     'SET W98RW_ACCEL=compat' 'W32RUN GUITEST /T' 'W32RUN DXTEST /T' 'SET W98RW_ACCEL=' 'SET W98RW_DDHAL=0' \
     'W32RUN DXTEST /T' 'SET W98RW_DDHAL=' 'DONE'
@@ -261,7 +262,7 @@ disk video.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN KDRVTEST /T' 'W32RU
 # no 8-bit modes, so the desktop starts at 16 bits. Use a 32-bit desktop
 # for DISPCHK so that both the change and restore switch depths.
 cp "$tmp/vddwin/SYSTEM.DAT" "$b/DISPCHK.EXE" "$tmp/add/"
-disk ati.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=TestVxD.VxD' 'SET W98RW_DDRAW_WC=0' 'W98RW /T TESTVXD.VXD' 'W32RUN DIOCTEST /T' \
+disk ati.img -- '@ECHO OFF' 'SET W98RW_DDRAW_WC=0' 'W98RW /T TESTVXD.VXD' 'W32RUN DIOCTEST /T' \
     'W32RUN ACCTEST /T' 'SET W98RW_VIDEO=640x480x32' 'W32RUN DISPCHK /T' 'SET W98RW_VIDEO=' 'W32RUN D3DTEST /T' 'DONE'
 
 # The WDM disks: the configuration of the test set with a WDM driver

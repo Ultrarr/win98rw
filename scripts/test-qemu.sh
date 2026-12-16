@@ -352,6 +352,7 @@ want video && for p in "486 20" "pentium3 64"; do
         'ddraw: Cirrus Logic CL-GD5446 not used (emulation only)' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
+    # W98RW_VDD_PNP=0 on this disk: no display node for the mini-VDD
     if grep -q 'mini-VDD .* PNP_NEW_DEVNODE' "$log"; then ok=0; echo '    unexpected display PnP'; fi
     [[ $(grep -c 'GUITEST: PASS' "$log") -eq 2 ]] || ok=0
     # the blitter did the work: copies and fills in both DXTEST runs that use it

@@ -42,7 +42,7 @@ build directories. Compare with Windows 98 SE on the same profile.
 
 | Where | Start here | What decides the next step |
 |---|---|---|
-| 86Box | [C01a · Rage Pro AGP with full BASE](plan/display.md#c01-rage-pro) | With explicit display PnP the first desktop opens (#462); measure [C06b · nonlocal memory](plan/display.md#c06-nonlocal-video-memory) on it. Then find why the default start loads selector `0016h` after VDD 83h. |
+| 86Box | [C06b · nonlocal memory](plan/display.md#c06-nonlocal-video-memory) | C01a is done: full BASE opens the desktop on Rage Pro AGP with the default start. Run NLPROBE on it and compare with SE. |
 | QEMU | [F05a · MechWarrior 2 Mercenaries](plan/directx.md#f05a-mercenaries) | Compare the same menu click with and without SB16. Follow up with a full [Worms match and X-COM flips](plan/games.md#b-games) after #447 and #436. |
 | Host | [Driver pack priority gaps](DRIVERPACK-SURVEY.md#priority-gaps) | The sound VxDs' SHELL, boot log and VKD services are there. The DirectSound VxD (357Eh) is the only gap left for 7 sound folders. Load a BASE sound VxD (ESS ISA) on QEMU next. |
 
