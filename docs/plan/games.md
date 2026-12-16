@@ -21,7 +21,8 @@ means Windows 98 Second Edition on the matching profile.
 
 Other controls include the system palette (#412), [page flips](../directx/ddraw.md#page-flips),
 `GetScanLine` and `FlipToGDISurface` (#436), explicit desktop return in
-both HALTEST runs (#440) and exclusive access with a different window (#447).
+both HALTEST runs (#440), exclusive access with a different window (#447)
+and GDI's palette in DirectDraw's 8-bit mode (#460, done).
 
 ## B. Games
 
