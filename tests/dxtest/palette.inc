@@ -123,6 +123,36 @@ static void t_palette(IDirectDraw *dd)
     }
 }
 
+/* An exclusive program in an 8-bit mode that draws with GDI and has no
+ * DirectDraw palette on a primary (MechWarrior 2's menus at 640x480x8,
+ * even when the desktop already is 640x480x8) realizes its logical
+ * palette: the colours reach the system palette and the DAC, as on
+ * Windows 98. */
+static void t_gdi_palette8(void)
+{
+    struct { WORD ver, n; PALETTEENTRY e[2]; } lp = { 0x300, 2, { { 12, 200, 36, PC_NOCOLLAPSE }, { 240, 64, 8, PC_NOCOLLAPSE } } };
+    HPALETTE hp = CreatePalette((LOGPALETTE *)&lp);
+    HDC dc = GetDC(win);
+    HPALETTE old = SelectPalette(dc, hp, FALSE);
+    UINT mapped = RealizePalette(dc);
+    CHECK(mapped != GDI_ERROR && mapped >= 1, "RealizePalette in DirectDraw's 8-bit mode: %u", mapped);
+    PALETTEENTRY sys[256];
+    UINT got = GetSystemPaletteEntries(dc, 0, 256, sys);
+    int at = -1;
+    for (UINT i = 0; i < got && at < 0; i++)
+        if (sys[i].peRed == 12 && sys[i].peGreen == 200 && sys[i].peBlue == 36)
+            at = (int)i;
+    CHECK(at >= 0, "realized colour not in the system palette (%u entries)", got);
+    if (on_w98rw && at >= 0)
+        CHECK(dac_read(at, 0) == 12 >> 2 && dac_read(at, 1) == 200 >> 2 && dac_read(at, 2) == 36 >> 2,
+              "DAC entry %d is %u %u %u, not the realized colour", at, dac_read(at, 0), dac_read(at, 1),
+              dac_read(at, 2));
+    SelectPalette(dc, old, FALSE);
+    RealizePalette(dc);
+    ReleaseDC(win, dc);
+    DeleteObject(hp);
+}
+
 static void t_32(IDirectDraw *dd)
 {
     IDirectDrawSurface *a = mk_surface(dd, 16, 16, 32, DDSCAPS_SYSTEMMEMORY);
