@@ -5,7 +5,10 @@
 # The compilers (scripts/toolchain.env) and QEMU (scripts/qemu.env) are
 # built from source in their own stages, so those layers are rebuilt only
 # when their versions change.
-FROM ubuntu:24.04 AS base
+# CI passes BASE=ghcr.io/ultrarr/ubuntu:24.04 (a copy made by
+# .github/workflows/mirror-images.yml) so it never pulls from Docker Hub.
+ARG BASE=ubuntu:24.04
+FROM ${BASE} AS base
 COPY scripts/deps.sh /tmp/deps.sh
 RUN bash /tmp/deps.sh && rm -rf /var/lib/apt/lists/* /tmp/deps.sh
 RUN git config --global --add safe.directory '*'
