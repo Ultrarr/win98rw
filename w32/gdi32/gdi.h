@@ -152,7 +152,10 @@ void vbe_set_vram_bytes(u32 n); /* less: a chip driver keeps the end for itself 
 
 /* objects (obj.c) */
 enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC, O_EMF, O_WMF };
-struct pen { int style, width; COLORREF color; };
+/* style: PS_SOLID..PS_INSIDEFRAME (and what CreatePen took past them);
+ * width: logical, 0 for a cosmetic pen; wy: LOGPEN's lopnWidth.y;
+ * ext: ExtCreatePen's type, end cap and join bits */
+struct pen { int style, width; COLORREF color; int wy; DWORD ext; };
 struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; int own; };   /* own: the pattern goes with it */
 /* a raster font: a font resource of a .FON file, or a BIOS character set */
 struct face {
@@ -341,16 +344,35 @@ static inline int lpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->w
 int poly_spans(const POINT *pts, const INT *counts, int npoly, int mode, int y, int *xs);
 /* draw.c's primitives in surface coordinates, for curve.c */
 void gdi_begin(struct dc *d);
-void gdi_line(struct dc *d, int x0, int y0, int x1, int y1, int last);
 struct brush_fill {
     struct surf *pattern;
     u32 solid;
     int empty, dither;
     u16 tile[16];
 };
+void gdi_plot(struct dc *d, int x, int y, u32 v);    /* one pixel, clipped, in the DC's ROP2 */
+/* pen.c: lines as Windows 98 draws them, and its polygon fill */
+struct stroke {
+    struct dc *d;
+    int w, k, opaque, failed;   /* device width; the style counter */
+    u32 fg, bg, mask;
+    struct brush_fill ink;
+    int vx0, vy0, vx1, vy1;
+    int nn;                     /* the nib (wide pens) */
+    POINT nib[16];
+    POINT *pts;                 /* wide: the segments' hulls */
+    INT *cnt;
+    int np, nc, cap_p;
+};
+int pen_width(struct dc *d, const struct pen *p);
+int stroke_begin(struct dc *d, struct stroke *s);   /* 0: nothing to draw */
+void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1);
+void stroke_end(struct stroke *s);
+void stroke_poly(struct dc *d, const POINT *p, int n, int closed);
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f);
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
 BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch);
+void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const struct pen *p, int w);
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */
 /* curve.c */
 struct gpath;
@@ -358,6 +380,7 @@ void path_free(struct dc *d);
 int path_add(struct dc *d, const POINT *p, int n, int close);   /* logical points, a new figure */
 int path_lineto(struct dc *d, int x, int y);
 void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly);  /* surface coordinates */
+void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f);
 int ellipse_points(struct dc *d, int l, int t, int r, int b, POINT *out, int max);
 
 static inline int lx(struct dc *d, int x) { return lpx(d, x) + d->org_x; }

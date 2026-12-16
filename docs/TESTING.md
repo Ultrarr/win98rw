@@ -1339,6 +1339,21 @@ desktop (the palette applies the ramp) and DXTEST /W at 16 bpp (both
 methods fail, as does GDI). See [primary gamma without a driver
 ramp](directx/ddraw.md#gamma-control).
 
+#### Comparing pens with Windows 98
+
+`build/PENPROBE.EXE` (`make images`) draws 117 cases of styled and wide
+pens on a 40×40 DIB section and logs a CRC per case, with `/A` the
+pictures as text, and what `ExtCreatePen`, `CreatePen` and `GetObject`
+answer. Without switches it writes `C:\PENPROBE.LOG` (appended) with the
+pictures, for a run from the Windows 98 StartUp folder; `/T` logs to
+port E9h only. The main run (test.img) runs `PENPROBE /T /C`, which
+checks every line against `tools/penprobe/penref.h` (the Windows 98 SE
+results, and win98rw's own for the known differences) and ends
+`PENPROBE: PASS`. After a deliberate change to drawing, remake the file
+with `tools/penprobe/mkref.py WIN98.LOG WIN98RW.LOG` from a Windows 98
+log and a win98rw `/A` log. The rules and the remaining differences are
+in [cleanroom/pens.md](cleanroom/pens.md).
+
 #### Comparing primary gamma with Windows 98
 
 Build `build/GAMPROBE.EXE` with `make images`. It logs both GetCaps

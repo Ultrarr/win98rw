@@ -66,6 +66,7 @@ together with its code.
 | [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md) | native Windows 98 sound drivers: the 16-bit installable driver's entry points and messages, what it calls, what its VxD needs from the kernel, MIDI output and the mixer (`w32/winmm/drv16.c`, `w16/user16.c`) |
 | [cleanroom/ddhal.md](cleanroom/ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |
 | [cleanroom/ati-base.md](cleanroom/ati-base.md) | ATI's Windows 98 display driver packages on the Rage Pro, run unchanged: how the driver behaves, the controls on Windows 98 SE and where win98rw differs (`w32/ddraw/native.c`, `hel.c`, `blt.c`, `kernel/dpmivideo.c`) |
+| [cleanroom/pens.md](cleanroom/pens.md) | GDI pens as Windows 98 draws them: one-pixel lines and dash styles, wide pens and their nib, wide rectangles, ellipses and rounded rectangles, the polygon fill rule, wide pens in paths, `CreatePen`/`ExtCreatePen`/`GetObject` (`w32/gdi32/pen.c`, `draw.c`, `curve.c`, `obj.c`) |
 | [cleanroom/imagelist-stream.md](cleanroom/imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |
 
 ## Hardware and measurements
