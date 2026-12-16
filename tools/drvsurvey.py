@@ -176,8 +176,6 @@ def our_vxd_services(root=None):
         if n is not None:
             have[dev].add(n)
 
-    files = {'vpicd.c': 3, 'vdmad.c': 4, 'v86mmgr.c': 6, 'vxdldr.c': 0x27, 'vdd.c': 0x0A,
-             'ios.c': 0x10, 'configmg.c': 0x33}
     for f in ('vmm.c', 'vmmpage.c', 'vmmev.c', 'config.c'):
         t, defs = source(f)
         for m in re.finditer(r'\b(?:reg|creg)\(\s*' + ARG + r'\s*,\s*(\w+)', t):
@@ -185,26 +183,71 @@ def our_vxd_services(root=None):
         for m in re.finditer(r'\bsvc_tab\[\s*' + ARG + r'\s*\]\s*=\s*([^;]+);', t):
             if 'unimpl' not in m.group(2):
                 add(1, m.group(1), t, m, f, defs)
-    for f, dev in files.items():
+    # The built-in VxDs: every "struct ddb X = { .req_device = N }" whose
+    # table a vmm_builtin(&X, TAB, n, ARRAY, ns) call fills. A service is
+    # there when ARRAY (the builtin_svc array defined last before the
+    # call) lists it, or when the file stores a handler into TAB[N]
+    # directly, through a function-like macro whose body does (TAB_FN,
+    # C(n, f)), or from a { N, fn } array in a loop (TAB[A[i].n] = ...).
+    # Handlers named *unimpl* are the kernel's "not implemented" thunks.
+    for f in sorted(os.listdir(kdir)):
+        if not f.endswith('.c'):
+            continue
         t, defs = source(f)
-        for m in re.finditer(r'\{\s*' + ARG + r'\s*,\s*(\w+)\s*\}', t):
-            if 'unimpl' in m.group(2):
+        ddbs = {}
+        for m in re.finditer(r'\bstruct\s+ddb\s+(\w+)\s*=\s*\{([^;]*?)\};', t, re.S):
+            r = re.search(r'\.req_device\s*=\s*' + ARG, m.group(2))
+            if r:
+                ddbs[m.group(1)] = (r.group(1), m)
+        tabs = {}
+        for m in re.finditer(r'\bvmm_builtin\(\s*&(\w+)\s*,\s*(\w+)\s*,[^,]+,\s*(\w+)\s*,', t):
+            if m.group(1) not in ddbs:
                 continue
-            d = 0x44A if f == 'configmg.c' and re.search(r'\bmms?\b|mm_', t[max(0, m.start() - 300):m.start()].split(';')[-1]) else dev
-            add(d, m.group(1), t, m, f, defs)
-        for m in re.finditer(r'\b(\w*tab)\[\s*' + ARG + r'\s*\]\s*=\s*([^;]+);', t):
-            if 'unimpl' in m.group(3):
+            arg, dm = ddbs[m.group(1)]
+            dev = service_number(arg, defs, '%s:%d' % (f, t.count('\n', 0, dm.start()) + 1), errors)
+            if dev is None:
                 continue
-            d = 0x44A if m.group(1).startswith('mm') else dev
-            add(d, m.group(2), t, m, f, defs)
-    # kernel/vxdsys.c: several devices, one table each (named after it)
-    t, defs = source('vxdsys.c')
-    sysdev = {'shell': 0x17, 'vwin32': 0x2A, 'vtd': 0x05, 'vkd': 0x0D, 'vmd': 0x0C, 'ddraw': 0x4A}
-    for m in re.finditer(r'struct builtin_svc (\w+)\[\]\s*=\s*\{(.*?)\};', t, re.S):
-        for e in re.finditer(r'\{\s*' + ARG + r'\s*,\s*\w+\s*\}', m.group(2)):
-            add(sysdev[m.group(1)], e.group(1), t, m, 'vxdsys.c', defs)
-    for m in re.finditer(r'TAB_FN\((\w+)_tab,\s*' + ARG, t):
-        add(sysdev[m.group(1)], m.group(2), t, m, 'vxdsys.c', defs)
+            if dev == 1:
+                continue                # VMM: reg/creg/svc_tab above
+            tabs[m.group(2)] = dev
+            arrays = list(re.finditer(r'\bbuiltin_svc\s+' + re.escape(m.group(3)) +
+                                      r'\s*\[\]\s*=\s*\{(.*?)\};', t[:m.start()], re.S))
+            if not arrays:
+                errors.append('%s:%d: builtin_svc array %s not found' %
+                              (f, t.count('\n', 0, m.start()) + 1, m.group(3)))
+                continue
+            a = arrays[-1]
+            for e in re.finditer(r'\{\s*' + ARG + r'\s*,\s*(\w+)\s*\}', a.group(1)):
+                if 'unimpl' not in e.group(2):
+                    add(dev, e.group(1), t, e, f, defs)
+        if not tabs:
+            continue
+        tabre = '|'.join(map(re.escape, tabs))
+        # TAB[N] = handler;
+        for m in re.finditer(r'(?<![\w.>])(' + tabre + r')\[\s*' + ARG + r'\s*\]\s*=(?!=)\s*([^;]+);', t):
+            if 'unimpl' not in m.group(3):
+                add(tabs[m.group(1)], m.group(2), t, m, f, defs)
+        # TAB_FN(TAB, N, fn) and #define M(n, f) TAB[n] = ...
+        for m in re.finditer(r'\bTAB_FN\(\s*(' + tabre + r')\s*,\s*' + ARG + r'\s*,\s*(\w+)', t):
+            if 'unimpl' not in m.group(3):
+                add(tabs[m.group(1)], m.group(2), t, m, f, defs)
+        for d in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)\((\w+)\s*,\s*(\w+)\)\s*\(?\s*(' +
+                             tabre + r')\[\s*\2\s*\]\s*=', t, re.M):
+            if d.group(1) == 'TAB_FN':
+                continue
+            for m in re.finditer(r'\b' + re.escape(d.group(1)) + r'\(\s*' + ARG + r'\s*,\s*(\w+)', t[d.end():]):
+                if 'unimpl' not in m.group(2):
+                    add(tabs[d.group(4)], m.group(1), t[d.end():], m, f, defs)
+        # TAB[A[i].n] = A[i].fn; over "{ N, fn }" entries of A
+        for m in re.finditer(r'(?<![\w.>])(' + tabre + r')\[\s*(\w+)\[\s*\w+\s*\]\.\w+\s*\]\s*=', t):
+            arrays = list(re.finditer(r'\b' + re.escape(m.group(2)) + r'\s*\[\]\s*=\s*\{(.*?)\};',
+                                      t[:m.start()], re.S))
+            if not arrays:
+                errors.append('%s:%d: array %s not found' % (f, t.count('\n', 0, m.start()) + 1, m.group(2)))
+                continue
+            for e in re.finditer(r'\{\s*' + ARG + r'\s*,\s*(\w+)\s*\}', arrays[-1].group(1)):
+                if 'unimpl' not in e.group(2):
+                    add(tabs[m.group(1)], e.group(1), t, e, f, defs)
     # NTKERN.VXD's service table (ntkern/vxd/ddb.asm), which the kernel
     # loads for a VxD that links to it
     with open(os.path.join(root, 'ntkern', 'vxd', 'ddb.asm')) as fh:

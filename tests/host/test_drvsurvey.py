@@ -98,18 +98,71 @@ class InventoryTest(unittest.TestCase):
     def test_device_tables_with_names(self):
         tree = FakeTree(self, kernel__vxdldr_c="""
 #define SVC_NOTIFY 15
+struct ddb vxdldr_ddb = { .req_device = 0x27, .name = "VXDLDR  " };
+void vxdldr_services(void)
+{
     static const struct builtin_svc s[] = {
         { 0, s_get_version },
         { SVC_NOTIFY, s_notify },
     };
+    vmm_builtin(&vxdldr_ddb, vxdldr_tab, NSVC, s, sizeof s / sizeof s[0]);
+}
 """, kernel__vxdsys_c="""
+#define TAB_FN(tab, n, fn) ((tab)[n] = (u32)(fn))
 #define VTD_GET 2
-struct builtin_svc vtd[] = { { 0, a }, { VTD_GET, b } };
-TAB_FN(vtd_tab, 0x7, c)
+struct ddb vtd_ddb = { .req_device = 0x05, .name = "VTD     " };
+    static const struct builtin_svc vtd[] = { { 0, a }, { VTD_GET, b } };
+    vmm_builtin(&vtd_ddb, vtd_tab, sizeof vtd_tab / 4, vtd, 2);
+    TAB_FN(vtd_tab, 0x7, c);
+    TAB_FN(vtd_tab, 0x8, vtd_unimpl);
 """)
         have = tree.services()
         self.assertEqual(have[0x27], {0, 15})
         self.assertEqual(have[0x05], {0, 2, 7})
+
+    def test_any_builtin_device(self):
+        # a device in a file the survey has no list for, with two
+        # builtin_svc arrays of the same name, a C(n, f) macro, direct
+        # stores, a { n, fn } array stored in a loop and unimpl thunks
+        tree = FakeTree(self, kernel__newdev_c="""
+#define NSVC 0x80
+#define DEV_ID 0x40
+#define SVC_OPEN 0x32
+struct ddb a_ddb = { .req_device = DEV_ID, .name = "A       " };
+struct ddb b_ddb = { .req_device = 0x41, .name = "B       " };
+static u32 a_tab[NSVC], b_tab[8];
+void a_services(void)
+{
+    static const struct builtin_svc s[] = { { 0x00, a0 }, { SVC_OPEN, a1 } };
+    vmm_builtin(&a_ddb, a_tab, NSVC, s, 2);
+    for (u32 i = 0; i < NSVC; i++)
+        a_tab[i] = vmm_thunk(0x400000 | i, a_unimpl);
+#define C(n, f) a_tab[n] = (u32)(f)
+    C(0x01, c_mount);
+    C(0x02, a_unimpl);
+    a_tab[0x10] = (u32)c_x;
+    if (a_tab[0x11] == 0) a_tab[0x12] = (u32)a_unimpl;
+    static const struct { u32 n; const void *fn; } c[] = { { 0x20, c_y }, { 0x21, c_z } };
+    for (u32 i = 0; i < 2; i++)
+        a_tab[c[i].n] = (u32)c[i].fn;
+}
+void b_services(void)
+{
+    static const struct builtin_svc s[] = { { 0, b0 }, { 3, b3 } };
+    vmm_builtin(&b_ddb, b_tab, 8, s, 2);
+}
+""")
+        have = tree.services()
+        self.assertEqual(have[0x40], {0x00, 0x32, 0x01, 0x10, 0x20, 0x21})
+        self.assertEqual(have[0x41], {0, 3})
+
+    def test_builtin_without_its_array_is_an_error(self):
+        tree = FakeTree(self, kernel__newdev_c="""
+struct ddb a_ddb = { .req_device = 0x40 };
+    vmm_builtin(&a_ddb, a_tab, 8, missing, 1);
+""")
+        with self.assertRaises(drvsurvey.SurveyError):
+            tree.services()
 
 
 class KernelTest(unittest.TestCase):
@@ -129,6 +182,12 @@ class KernelTest(unittest.TestCase):
 
     def test_vxdldr_notify(self):
         self.assertIn(15, self.have[0x27])
+
+    def test_builtin_file_system_devices(self):
+        # IFSMGR, VCDFSD and VCACHE (kernel/ifsmgr.c, vcache.c)
+        for dev, svcs in ((0x40, (0x00, 0x01, 0x32, 0x35)), (0x41, (0,)), (0x48B, (0, 1, 4))):
+            for svc in svcs:
+                self.assertIn(svc, self.have[dev], '%xh.%x' % (dev, svc))
 
     def test_vmm_floor(self):
         # 225 VMM services at d973a3e (#448); may grow, must not shrink

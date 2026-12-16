@@ -63,11 +63,12 @@ of 225 because [config.c](../../kernel/config.c) now registers the 13
 registry calls (`0x148`–`0x152`, `0x155` and `0x15E`) by
 [name](../../common/vendor/registry.h). The parser now resolves
 `#define` names at registration sites only, skips comments and strings,
-and stops on a name it cannot resolve. Per device the sets equal those
-of `d973a3e`, plus VXDLDR service 15 (`SVC_NOTIFY`), which no earlier
-survey counted: 225 VMM services, 433 in all. `make check-survey` covers
-literals, names, comments, unused definitions, unknown names and the
-specific registry, profile and VXDLDR service IDs
+and stops on a name it cannot resolve. It also took built-in VxDs from a
+fixed list of files, so IFSMGR, VCDFSD and VCACHE (#170 and later) were
+reported as missing devices. It now finds every `struct ddb` that a
+`vmm_builtin` call fills. Per device the sets equal those of `d973a3e`,
+plus VXDLDR service 15 (`SVC_NOTIFY`) and the three file system devices:
+225 VMM services, 524 in all. `make check-survey` covers both
 ([what is read](../DRIVERPACK-SURVEY.md#what-is-read)).
 
 **G08b · Pack report.** Use the full BASE and EXTRA

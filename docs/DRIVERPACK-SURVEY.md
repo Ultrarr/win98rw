@@ -18,22 +18,25 @@ certainly fails to load, or fails when it reaches that call.
 
 | Kind | Read | Compared with |
 |---|---|---|
-| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM, VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD, DDRAW) and VxDs of the pack itself |
+| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM and every built-in VxD: VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, IFSMGR, VCDFSD, VCACHE, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD, VMOUSE, DDRAW) and VxDs of the pack itself |
 | 16-bit (NE) | module reference table, relocation records | W16HOST built-in modules (`w16/*.c`); entries whose handler is `unimpl` count as missing |
 | Win32 (PE) | import directory | export tables of our built DLLs |
 | Kernel mode (PE .SYS/.MPD) | import directory | NTOSKRNL.EXE, HAL.DLL, and the ReactOS PortCls/KS/DRMK `.spec` exports |
 | INF | directives of every install section | the directives DRVINST handles |
 
-The kernel's services are found where they are registered (`reg`,
-`creg`, `svc_tab[...]`, the `builtin_svc` tables, `TAB_FN`). A service
+The kernel's services are found where they are registered: VMM's by
+`reg`, `creg` and `svc_tab[...]`; every other built-in VxD from its
+`struct ddb` and the `vmm_builtin` call that fills its table, with the
+`builtin_svc` array it passes, direct stores into that table, `TAB_FN`
+and similar macros, and `{ n, fn }` arrays stored in a loop. A service
 number may be a literal or a `#define` name of the file or of a header it
 includes, such as the registry services of
 [common/vendor/registry.h](../common/vendor/registry.h); comments and
 strings are skipped, and a name that does not resolve to a number stops
 the survey with its file and line. `make check-survey` tests this on the
 host without a pack: literals, names, comments, unused definitions,
-unknown names and the specific registry, profile and VXDLDR services of
-the real tree.
+unknown names, devices in any kernel file and the specific registry,
+profile, VXDLDR, IFSMGR, VCDFSD and VCACHE services of the real tree.
 
 Only files a Windows 98 INF of their folder copies are judged; setup
 programs, tools and NT-only drivers are counted and left out. Files whose
