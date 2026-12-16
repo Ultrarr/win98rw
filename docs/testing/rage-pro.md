@@ -365,6 +365,9 @@ descriptor through a selector with base 0 at linear 234h. The
 [null-pointer page](../STRUCTURE.md) shut since #411 treated that
 segment as Win32 code and the read became a page fault; the kernel now
 opens the page to every USE32 segment that is not flat (W16TEST 114).
+With that fix and the two settings, DISPCHK /D passed from 8 bpp on
+Rage Pro AGP and PCI, and HALTEST /V and /T passed at 16 bpp on both
+buses (AGP 7,749,632 bytes free, PCI 3,555,328).
 For a working desktop check display HAL 1, both mode changes, the two colours
 and SRCCOPY, DirectDraw released and PASS. PCI also passed from
 640x480x16 with /D /8. In the VMM trace check that _LinPageLock

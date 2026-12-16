@@ -35,8 +35,10 @@ active GDI screen.
    general protection fault. Compare the mini-VDD reply and selector
    at the first divergence. With explicit display PnP the stop at
    `DF:2380` after VDD 87h was the null-pointer page closed to the
-   driver's USE32 segment: fixed in #462, W16TEST 114. Repeat the
-   explicit PnP run, then the defaults. Keep [A06](games.md#a-directdraw-and-gdi)
+   driver's USE32 segment: fixed in #462, W16TEST 114. With explicit
+   PnP and `W98RW_DDRAW_WC=0` the first desktop, `DISPCHK /D` and
+   HALTEST `/V` and `/T` now pass on AGP and PCI. Left: the start
+   without `W98RW_VDD_PNP` (selector `0016h`), then C06b. Keep [A06](games.md#a-directdraw-and-gdi)
    separate. If the desktop opens, take the C06b measurements.
 2. **C01b · Stock ATIR3.** The `EnableDevice` stop in #444 predates the
    [NE type 11/13 correction](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
