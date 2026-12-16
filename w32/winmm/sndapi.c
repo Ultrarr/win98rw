@@ -1,11 +1,10 @@
 /* The card for our DSOUND.DLL (win98rw exports): DirectSound opens the
- * card at its primary format and mixes into the ring itself, from its pump
- * that WINMM runs with its own (docs/directx/plan.md, DX-3).
+ * card at its primary format and mixes into the ring itself, on a thread
+ * of its own (docs/directx/dsound.md, "The mixer's thread").
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 
-void (WINAPI *ext_pump)(void);
-DWORD ext_pid;
+DWORD ext_pid;                          /* the process DirectSound opened the card for */
 
 static int pcm(const WAVEFORMATEX *f, struct pcm *p)
 {
@@ -32,8 +31,9 @@ EXPORT LPCSTR WINAPI W98RW_SndName(void) { return card_probe() ? card.name : NUL
  * driver plays its DMA buffer. */
 EXPORT LPCSTR WINAPI W98RW_SndDriver(void) { return card_probe() ? card.drv->id : NULL; }
 
-/* Opens the card at format f for this process; pump runs from WINMM's
- * pump in this process while it is open. */
+/* Opens the card at format f for this process. pump is not called (it
+ * was, from WINMM's pump, until DirectSound got a thread of its own); the
+ * argument stays for the export's signature. */
 EXPORT MMRESULT WINAPI W98RW_SndOpen(const WAVEFORMATEX *f, void (WINAPI *pump)(void))
 {
     struct pcm p;
@@ -42,7 +42,7 @@ EXPORT MMRESULT WINAPI W98RW_SndOpen(const WAVEFORMATEX *f, void (WINAPI *pump)(
     MMRESULT r = card_open(&p);
     if (r)
         return r;
-    ext_pump = pump;
+    (void)pump;
     ext_pid = me();
     pump_soon();
     return MMSYSERR_NOERROR;
@@ -50,8 +50,7 @@ EXPORT MMRESULT WINAPI W98RW_SndOpen(const WAVEFORMATEX *f, void (WINAPI *pump)(
 
 EXPORT VOID WINAPI W98RW_SndClose(void)
 {
-    if (ext_pump && ext_pid == me()) {
-        ext_pump = NULL;
+    if (ext_pid == me()) {
         ext_pid = 0;
         card_close();
     }
@@ -77,8 +76,7 @@ EXPORT VOID WINAPI W98RW_SndPause(BOOL on) { card_pause(on ? 1 : 0); }
 
 void ext_process_end(DWORD pid)
 {
-    if (ext_pump && ext_pid == pid) {
-        ext_pump = NULL;
+    if (ext_pid && ext_pid == pid) {
         ext_pid = 0;
         card_close();
     }

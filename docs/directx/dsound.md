@@ -108,6 +108,25 @@ card plays silence there and not the sound of one ring ago, and the
 buffers skip what the card played meanwhile. DSTEST check 29 looks at
 the ring for it.
 
+### The mixer's thread
+
+The mixer runs on a thread of DSOUND's own in each process that has the
+card open (`mix_run` in `mix.c`), every 10 ms at the highest priority,
+as Windows 98's DirectSound has a mixer thread of its own. The program's
+DirectSound calls also mix, under the same lock, before they answer.
+Nothing else does: until 16 December 2026 WINMM's pump mixed for
+DirectSound on whichever thread of the program entered WINMM
+(`timeGetTime`, the idle hook). A program may suspend its main thread
+from a timer callback and then call DirectSound from the callback. The
+Miles Sound System of MechWarrior 2 does this every 5 ms. When the main
+thread was suspended in the middle of mixing, it held DirectSound's
+lock, so the callback waited for ever and the main thread stayed
+suspended: the game's menu stopped with a Sound Blaster 16. The mixer's
+thread only tries the lock and comes back 10 ms later when a program's
+thread holds it. While the card is open DSOUND asks for a 10 ms timer
+period (`timeBeginPeriod`), so that the thread wakes on time. DSTEST
+check 98 is that timer callback.
+
 ### Kernels
 
 The loops over the samples are separate functions, the kernels
@@ -273,6 +292,9 @@ positions, notifications, 3D buffers and the listener, DirectSound 8,
 `IKsPropertySet`, then the mixer measure and the MMX/integer comparison,
 the effects' cost (72-74) and the effects themselves (75-97: `SetFX` with
 all nine, their parameter interfaces, refusals, a tone through them).
+Check 98 suspends the main thread from a 5 ms timer callback and calls
+`GetCurrentPosition` there while the main thread keeps calling WINMM
+([the mixer's thread](#the-mixers-thread)).
 
 DSTEST check 58 plays a 100 ms mono 3D buffer once. It checks that the
 play cursor moves from zero by whole samples while the buffer is playing,

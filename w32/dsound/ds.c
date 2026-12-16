@@ -145,11 +145,12 @@ static HRESULT card_open(const WAVEFORMATEX *want)
 {
     WAVEFORMATEX f;
     nearest_hw(want, &f);
-    MMRESULT r = snd.open(&f, ds_pump);
+    MMRESULT r = snd.open(&f, NULL);   /* we mix on our own thread (mix_run) */
     if (r)
         return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
     card.pfmt = f;
     mix_init();
+    mix_run(1);
     return DS_OK;
 }
 
@@ -174,6 +175,7 @@ static void close_card(struct dsdev *d)
     d->open = 0;
     if (--card.users)
         return;
+    mix_run(0);
     snd.close();
     card.ring = NULL;
 }
@@ -182,6 +184,7 @@ static void close_card(struct dsdev *d)
  * object's playing buffers go on from where they are */
 static HRESULT card_reformat(const WAVEFORMATEX *f)
 {
+    mix_run(0);
     snd.close();
     card.ring = NULL;
     HRESULT r = card_open(f);
@@ -1471,6 +1474,7 @@ EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
     if (why == DLL_PROCESS_ATTACH)
         InitializeCriticalSection(&ds_cs);
     if (why == DLL_PROCESS_DETACH && card.users) {
+        mix_run(0);
         snd.close();
         card.users = 0;
     }

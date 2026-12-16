@@ -140,6 +140,7 @@ HRESULT duplex_new(REFIID iid, void **out);
 /* mix.c */
 void mix_init(void);
 void WINAPI ds_pump(void);
+void mix_run(int on);
 void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
 u32 buf_play_cursor(struct dsbuf *b);   /* frames */
 s32 db_gain(LONG mb);                   /* hundredths of dB (<= 0) to Q15 */

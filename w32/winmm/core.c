@@ -69,10 +69,6 @@ void pump(void)
     last_pump = now_ms();
     wave_pump();
     wavein_pump();
-    extern void (WINAPI *ext_pump)(void);
-    extern DWORD ext_pid;
-    if (ext_pump && ext_pid == pid)
-        ext_pump();                     /* DirectSound's mixer */
     sound_pump();
     stream_pump();
     /* timers last: their callbacks see the wave state up to date */
@@ -83,8 +79,7 @@ void pump(void)
 
 static void WINAPI idle_hook(void)
 {
-    extern DWORD ext_pid;
-    if (want && (wave_busy() || wavein_busy() || timers_busy() || sound_busy() || streams_busy() || ext_pid == me()))
+    if (want && (wave_busy() || wavein_busy() || timers_busy() || sound_busy() || streams_busy()))
         pump();
 }
 

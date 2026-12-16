@@ -89,18 +89,20 @@ from a successful game run.
 
 ### F05a. Mercenaries
 
-Recheck the [menu stop](../directx/ddraw-games.md#next-tasks) seen in
-#438. Use QEMU, Pentium MMX, Cirrus, the same `MERCSWIN.EXE`, disk copies
-and input with `W98RW_PCSPK=0`. Change only `-device sb16` between runs.
-Start without logging. If it stops, correlate the first difference in
-input, waits and playback with [DDRAW and DSOUND logs](../directx/dxlog.md).
-Identify which sound path is active. An IRQ 5 entry alone does not
-establish the cause.
+Done 16 December 2026. The [menu stop](../directx/ddraw-games.md#next-tasks)
+seen in #438 was a deadlock: WINMM's pump mixed for DirectSound on the
+game's main thread, and the Miles Sound System's 5 ms timer callback
+suspends that thread and then calls DirectSound, which waited for the
+lock the suspended thread held. DirectSound now mixes on a thread of its
+own ([the mixer's thread](../directx/dsound.md#the-mixers-thread)); DSTEST
+check 98 repeats the callback. Checked on QEMU 11.1 (Windows host),
+Pentium MMX build, `-vga std`, `-device sb16`: menu, Instant Action, the
+simulation, Abort Mission and a second launch, and the no-card control.
 
-Check that the menu accepts input, Instant Action starts and exits with
-sound, and the no-card control still works. Add a small test for a
-confirmed bug. If it no longer reproduces, record the configuration and
-repeat count. DSTEST 58 in #445 tests playback progress independently.
+With QEMU's `dsound` audio backend on a Windows host the Sound Blaster 16
+consumes its DMA about four times faster than real time, so the game's
+mixer runs four times as often and mouse input lags in the menus. With
+`-audiodev none` it does not, so the lag comes from that backend.
 
 ## K. Hardware 3D
 
