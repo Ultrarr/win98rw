@@ -1061,6 +1061,58 @@ void vmm_int20(struct regs *r)
     r->eip = at;
 }
 
+/* INT 2Eh from ring 0: a VxD calls a Windows NT kernel function by
+ * number (docs/cleanroom/vxd-services.md, "Kernel functions by number").
+ * EAX = the number; bit 31 may be set. The caller came through a stub, so
+ * the stub's return address is on the stack right after the interrupt
+ * frame and the function's arguments follow it. The function runs here
+ * and the interrupt returns through nt_ret_tab, which returns to the
+ * stub's caller and removes the arguments, as a direct stdcall would. */
+extern char nt_ret_tab[];
+
+static u64 nt_query_performance_counter(const u32 *a)
+{
+    if (a[0]) {                     /* LARGE_INTEGER *Frequency, may be NULL */
+        poke32(a[0], 1193182);
+        poke32(a[0] + 4, 0);
+    }
+    return vtd_counts();
+}
+
+static const struct nt_fn {
+    u32 n;
+    u8 nargs;
+    const char *name;
+    u64 (*fn)(const u32 *args);
+} nt_fns[] = {
+    { 0xEC, 1, "KeQueryPerformanceCounter", nt_query_performance_counter },
+};
+
+void vmm_int2e(struct regs *r)
+{
+    u32 n = r->eax & 0x7FFFFFFFu;
+    const u32 *sp = &r->esp;        /* ring 0: the stack goes on where the frame ends */
+    const struct nt_fn *f = NULL;
+    for (u32 i = 0; i < sizeof nt_fns / sizeof nt_fns[0] && !f; i++)
+        if (nt_fns[i].n == n)
+            f = &nt_fns[i];
+    if (!f) {
+        dump_regs(r);
+        panic("vmm: kernel function %x by INT 2Eh at %p (from %p) is not implemented", r->eax, r->eip - 2,
+              sp[0]);
+    }
+    static u32 logged;
+    if (vmm_trace && logged < 16) {
+        logged++;
+        kprintf("vmm: INT 2Eh %x %s from %p\n", r->eax, f->name, sp[0]);
+    }
+    u64 v = f->fn(sp + 1);
+    r->eax = (u32)v;
+    r->edx = (u32)(v >> 32);
+    r->ecx = r->eax;                /* not preserved: Windows 98 SE leaves the low half there */
+    r->eip = (u32)nt_ret_tab + 4u * f->nargs;
+}
+
 /* ------------------------------------------------- control, V86 API */
 
 static int control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)

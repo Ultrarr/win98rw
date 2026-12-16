@@ -269,7 +269,13 @@ from the client registers alone. See the [Win16 results](win16-display.md#rage-p
 
 Separate diagnostic boots offering the node to ATIR3.VXD on Rage Pro
 and ATI2VXAG.VXD on QEMU RV100 stopped in ring 0 at vector 2Eh with
-EAX = 800000ECh. The service contract is unknown.
+EAX = 800000ECh. That is a call of KeQueryPerformanceCounter by number,
+which Windows 98 SE answers too; see
+[kernel functions by number](vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0).
+With it, ATI2VXAG.VXD on RV100 returns from PNP_NEW_DEVNODE with
+EAX = 0 and carry set, registers 20 of the 62 mini-VDD functions and
+answers GET_CHIP_ID with 51591002h. Since carry is set it gets no
+CONFIG_START. ATIR3.VXD has not been tried again.
 
 ### First BASE registration query
 

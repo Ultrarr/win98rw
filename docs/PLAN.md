@@ -818,9 +818,12 @@ Next display work on emulators, in order:
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
-   installs on QEMU RV100 and passes InquireInfo. Identify vector 2Eh
-   on the Windows 98 SE and EXTRA paths before enabling display PnP by
-   default. Check mini-VDD registration and EnableDevice at 8 and 16 bpp.
+   installs on QEMU RV100 and passes InquireInfo. Vector 2Eh was a
+   ring 0 call of KeQueryPerformanceCounter by number, which the kernel
+   now answers as Windows 98 SE does. With `W98RW_VDD_PNP` the mini-VDD
+   now takes the display node and registers. Make the node start
+   (CONFIG_START) before enabling display PnP by default. Check
+   EnableDevice at 8 and 16 bpp.
    Check the [ATI IDs](ATI.md)
    and which driver owns the primary after mode changes.
 3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT

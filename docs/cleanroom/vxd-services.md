@@ -1563,6 +1563,52 @@ and a work item runs in the caller; services 6, 11 and 13 return 0;
 `MmWriteCombined` (2) and `MmUSWCCached` (5) take a free variable MTRR,
 the other types succeed without a change.
 
+### 16.1 Kernel functions by number (INT 2Eh in ring 0)
+
+No DDK document describes this; everything here was observed on Windows
+98 SE in QEMU (RV100 with the EXTRA Radeon package), with the debugger
+stopping at the vector's handler and at the places execution came back
+to. Only registers, stack words and the addresses execution passed
+through were recorded.
+
+- Ring 0 code executes `INT 2Eh` with a function number in EAX. The
+  vector is a level 0 interrupt gate. VMM itself does this at boot
+  (about 40 places), and so does ATI2VXAG.VXD (Radeon, EXTRA). On
+  win98rw, ATIR3.VXD (Rage Pro, BASE) stopped at this vector with the
+  same EAX = 800000ECh.
+- The `INT 2Eh` sits in a stub that follows a 5-byte instruction. The
+  stub is called; its return address is the dword right above the
+  interrupt frame and the function's arguments follow it.
+- Execution never resumes after the `INT 2Eh`. Windows resolves the
+  number on the first call, changes the call site (the stub or the
+  caller's call to it) and runs it again; later calls from that site no
+  longer reach the vector.
+- The function then returns to the stub's caller. Functions that take
+  arguments remove them (stdcall); others take them in ECX (fastcall).
+- Bit 31 of EAX was set at some sites and not at others; the same number
+  with and without it reached the same function.
+
+| EAX (bit 31 cleared) | Stack arguments | What was seen |
+|---|---|---|
+| 0ECh | 1 | KeQueryPerformanceCounter: the argument points to 8 bytes that get 1193182 (high dword 0); EDX:EAX = a count that grows at that rate (ECX = EAX, EDX = 0 at boot) |
+| 0EBh, 10Eh, 10Fh, 138h, 5Dh, 68h | 0 | VMM's own calls; 10Fh with ECX = 2 returned 0, 10Eh then got ECX = 0. Not identified |
+| 5Ch | 2 | VMM; not identified |
+| 52h | 3 | VMM; not identified |
+| 108h, 18Eh | 5 | 108h from a VxD outside VMM with (5, 0, 0, pointer, 20h); 18Eh from VMM. Not identified |
+
+The RV100 boot of ATI2VXAG.VXD reaches 0ECh while it handles
+PNP_NEW_DEVNODE, after the BIOS Find PCI Device calls and the 8000h-byte
+mapping of the register BAR.
+
+Notes for our kernel: the kernel handles ring 0 `INT 2Eh` itself
+(`vmm_int2e`). It does not change the caller's code: it runs the
+function and returns to the stub's caller through a `RET n` for the
+function's argument count, so every call takes the vector. Only 0ECh is
+implemented, from the PIT count the kernel keeps (`vtd_counts`), with
+ECX = EAX as observed. Another number stops the kernel with a message
+naming it and the stub's caller; add a function only once its behaviour
+is observed.
+
 ## 17. The DirectDraw device's services for display VxDs
 
 Device 4Ah is the DirectDraw device (`DDS_DEVICE_ID` in `vmm.inc` of the
@@ -1754,3 +1800,5 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
 28. The format of `_GetVxDName`'s buffer; the type byte of
     `VMM_GetVxDLocationList`'s objects; whether `VTD_Delay` caps the
     delay; what `VMD_Get_Mouse_Data` returns without a mouse.
+29. Ring 0 `INT 2Eh` (16.1): the table of function numbers, what bit
+    31 of EAX selects, and how the call site is changed.
