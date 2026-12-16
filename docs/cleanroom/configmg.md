@@ -143,6 +143,20 @@ I/O, memory and bus master on. win98rw's register was 103h and the
 driver then wrote it itself. The kernel now sets bits 0 to 2 for the
 display node before any driver runs.
 
+That is not special to the display. QEMU's `-trace pci_cfg_write` on
+Windows 98 SE (i440FX, PIIX3, PIIX3 IDE, PIIX4 PM, ATI RV100) shows one
+pass over bus 0 during boot that reads each function's class, status
+and header type, then the command register, and writes it back with
+bit 2 (bus master) added: 103h became 107h on all five functions, the
+host bridge included, whatever their class and whether a driver is
+installed for them. The write carries the command word only (status
+bits 0). Drivers that scan the bus see this: ATI2VXAG reads bytes 0 to
+0Fh of every bus 0 function through PCI BIOS B108h, twice, and with
+win98rw's old 03h in the host bridge, PIIX3 and PM command bytes those
+reads were the only difference from SE. `configmg_pci` now sets bit 2
+in every function it finds, before any driver runs; TESTVXD checks the
+host bridge.
+
 ## 2. The protected mode API (INT 2Fh AX=1684h, BX=33h)
 
 A 16-bit display driver asks for CONFIGMG's protected mode entry point

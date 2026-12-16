@@ -1148,6 +1148,11 @@ void configmg_pci(void)
                 u32 id = pci_read(bus, dev, fn, 0);
                 if ((id & 0xFFFF) == 0xFFFF)
                     continue;
+                /* Windows 98 SE's PCI enumerator turns bus mastering on in
+                 * every function it finds, host bridge included; drivers
+                 * that scan the bus see it (configmg.md). Status bits are
+                 * written as 0, which leaves them as they are. */
+                pci_write(bus, dev, fn, 4, (pci_read(bus, dev, fn, 4) & 0xFFFF) | 4);
                 u32 cls = pci_read(bus, dev, fn, 8) >> 16;
                 if (cls == 0x0604 && nb < 8)        /* PCI-to-PCI bridge */
                     buses[nb++] = pci_read(bus, dev, fn, 0x18) >> 8 & 0xFF;

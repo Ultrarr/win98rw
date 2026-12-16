@@ -2174,6 +2174,19 @@ The six differences this found are in
 After the fixes the PNP_NEW_DEVNODE MMIO order matches SE, but
 EnableDevice still returns 0: the driver skips API 83h query 0Ch.
 
+`-trace pci_cfg_read -trace pci_cfg_write` on both systems compares
+configuration space as drivers see it; diff the last bus scan (the
+mini-VDD's PCI BIOS B108h reads, 16 bytes per function, twice). To
+see which service calls a driver makes before a point, a QEMU TCG
+plugin that logs the data addresses read by instructions inside the
+driver's object range shows the reads of VMM's service table (one per
+call) without reading code. Hooking VMM service 17Dh (`_lmemcpy`) and
+logging its three stack arguments showed where the RV100 mini-VDD
+takes its BIOS tables from on QEMU: conventional memory, not a video
+BIOS ([RV100 video BIOS tables](cleanroom/vdd.md#rv100-video-bios-tables-on-qemu)).
+That is why EnableDevice differs from SE there, so Radeon 7000
+EnableDevice cannot be compared with SE on QEMU.
+
 TESTVXD checks those answers on every PCI display: VDD_EnableDevice
 returns its mask for the display node, DISPLAYINFO has info flags C0h
 and zero refresh limits, the command register has bits 0 to 2 set, an
