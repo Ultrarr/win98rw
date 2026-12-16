@@ -796,6 +796,14 @@ EXPORT BOOL WINAPI IsDialogMessageA(HWND dlg, MSG *msg)
     if (msg->message == WM_KEYDOWN || msg->message == WM_CHAR) {
         LRESULT code = SendMessageA(msg->hwnd, WM_GETDLGCODE, msg->wParam, (LPARAM)msg);
         int want_all = (code & DLGC_WANTALLKEYS) || (code & DLGC_WANTMESSAGE);
+        /* A multiline EDIT reports WANTALLKEYS even without a message.
+         * Route its dialog keys here, keeping a subclass's own answer. */
+        struct wnd *target = W(msg->hwnd);
+        if (target && target->proc == edit_proc && (target->style & ES_MULTILINE)) {
+            int ctrl = (GetKeyState(VK_CONTROL) & 0x80) != 0;
+            want_all = (msg->wParam == VK_RETURN && ((target->style & ES_WANTRETURN) || ctrl)) ||
+                       (msg->wParam == VK_TAB && ctrl);
+        }
         int shift = (GetKeyState(VK_SHIFT) & 0x80) != 0;
         switch (msg->wParam) {
         case VK_TAB:
