@@ -928,8 +928,9 @@ void dpmi_set_pm_vec(u8 v, u16 sel, u32 off)
  * protected mode, the page's entry has no user bit; V86 code, DOS VMs
  * and other DPMI programs get it back as they run.
  *
- * Code of the system DLLs (in the shared arena) and 16-bit code (Win16
- * programs, __0040H) may still read the BIOS data, as on Windows 98:
+ * Code of the system DLLs (in the shared arena) and 16-bit modules
+ * (Win16 programs, __0040H, display drivers' USE32 segments too) may
+ * still read the BIOS data, as on Windows 98:
  * their fault opens the page for one instruction (the trap flag), and
  * the single-step trap closes it again. */
 static u8 null_shut;                /* the entry has no user bit now */
@@ -978,12 +979,16 @@ int dpmi_null_fault(struct regs *r, u32 cr2)
         null_set(0);                /* V86 or another client: it is theirs */
         return 1;
     }
-    if (r->eip < SHARED_LIN_BASE && sel_big((u16)r->cs))
+    /* Win32 code runs in the flat code segment; a USE32 segment of a
+     * 16-bit module is not the program's (ATI2DRAE.DRV reads there
+     * through a selector with base 0 while it sets a mode) */
+    int flat32 = sel_big((u16)r->cs) && !sel_base((u16)r->cs);
+    if (r->eip < SHARED_LIN_BASE && flat32)
         return 0;                   /* the program's own 32-bit code: Windows 98's fault */
     /* a system DLL writing the interrupt vectors: a null pointer the
      * program passed in (a structure filled at address 0); Windows 98
      * faults there too, and VM 1 would run the garbage */
-    if ((r->err & 2) && cr2 < 0x400 && sel_big((u16)r->cs))
+    if ((r->err & 2) && cr2 < 0x400 && flat32)
         return 0;
     if (!(null_step && null_step_ct == H->ct_cur)) {
         null_step = 1;

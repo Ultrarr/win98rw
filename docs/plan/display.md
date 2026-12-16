@@ -33,7 +33,10 @@ active GDI screen.
    as a control. On 16 December 2026, with GART both on and off,
    loading selector `0016h` after VDD 83h (`ECX=475C0001h`) caused a
    general protection fault. Compare the mini-VDD reply and selector
-   at the first divergence. Keep [A06](games.md#a-directdraw-and-gdi)
+   at the first divergence. With explicit display PnP the stop at
+   `DF:2380` after VDD 87h was the null-pointer page closed to the
+   driver's USE32 segment: fixed in #PRNUM, W16TEST 114. Repeat the
+   explicit PnP run, then the defaults. Keep [A06](games.md#a-directdraw-and-gdi)
    separate. If the desktop opens, take the C06b measurements.
 2. **C01b · Stock ATIR3.** The `EnableDevice` stop in #444 predates the
    [NE type 11/13 correction](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
