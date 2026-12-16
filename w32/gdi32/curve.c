@@ -39,7 +39,7 @@ static void sin_cos(double x, double *s, double *c)
 static int round_(double v) { return v >= 0 ? (int)(v + 0.5) : -(int)(-v + 0.5); }
 
 /* an angle-like value in [0, 4) that grows with the true angle */
-static double pseudo(double x, double y)
+double gdi_pseudo(double x, double y)
 {
     double ax = x < 0 ? -x : x, ay = y < 0 ? -y : y;
     if (ax + ay == 0)
@@ -135,8 +135,8 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
     int cw = d->arcdir == AD_CLOCKWISE;
     /* angles as the parameter of the ellipse, counterclockwise on screen */
     double a = e.a > 0 ? e.a : 1, bb = e.b > 0 ? e.b : 1;
-    double ps = pseudo((sx - e.cx) / a, -(sy - e.cy) / bb);
-    double pe = pseudo((ex - e.cx) / a, -(ey - e.cy) / bb);
+    double ps = gdi_pseudo((sx - e.cx) / a, -(sy - e.cy) / bb);
+    double pe = gdi_pseudo((ex - e.cx) / a, -(ey - e.cy) / bb);
     double span = cw ? ps - pe : pe - ps;
     while (span <= 0)
         span += 4;                  /* the same point twice: the whole ellipse */
@@ -147,7 +147,7 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
     double best = 5;
     int first = 0;
     for (int k = 0; k < e.n; k++) {
-        double pk = pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
+        double pk = gdi_pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
         double off = cw ? ps - pk : pk - ps;
         while (off < 0)
             off += 4;
@@ -160,7 +160,7 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
     }
     for (int i = 0; i < e.n && n < max - 1; i++) {
         int k = cw ? (first - i + e.n) % e.n : (first + i) % e.n;
-        double pk = pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
+        double pk = gdi_pseudo((xs[k] - e.cx) / a, -(ys[k] - e.cy) / bb);
         double off = cw ? ps - pk : pk - ps;
         while (off < 0)
             off += 4;
@@ -184,12 +184,12 @@ static int arc_points(struct dc *d, int l, int t, int r, int b, int x1, int y1, 
 
 /* a wide PS_INSIDEFRAME pen: the box shrinks by half the pen, so that
  * the outline stays inside it */
-static void inside_frame(struct dc *d, int *l, int *t, int *r, int *b)
+static void inside_frame(struct dc *d, int *l, int *t, int *r, int *b, int ring)
 {
     struct gobj *o = obj_get(d->pen, O_PEN);
     if (d->path_open || !o || o->u.pen.style != PS_INSIDEFRAME)
         return;
-    int w = pen_width(d, &o->u.pen), a = w / 2, c = w - a;
+    int w = pen_width(d, &o->u.pen), a = w / 2, c = ring ? a : w - a;
     if (w <= 1)
         return;
     int sx = (*r < *l) ? -1 : 1, sy = (*b < *t) ? -1 : 1;
@@ -199,13 +199,242 @@ static void inside_frame(struct dc *d, int *l, int *t, int *r, int *b)
     *b -= sy * iabs(dwy(d, c));
 }
 
+/* Windows 98 draws arcs, pies and chords with a 1-pixel pen as a part of
+ * the outline Ellipse draws: from the outline pixel nearest the point
+ * where the start radial meets the ellipse, counterclockwise on screen
+ * whatever the arc direction, to the one nearest the end radial's point.
+ * Pies and chords draw their lines from those points (in half pixels,
+ * their offsets from the centre cut toward it), and the pie's centre is
+ * the box's, rounded down. */
+#ifndef ARC_END
+#define ARC_END 0
+#endif
+struct ring_arc { POINT *ring; int n, i, m; POINT ps, pe, c; RECT q; };
+
+static int thin_pen(struct dc *d)
+{
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    return !d->path_open && o && o->u.pen.style != PS_NULL && pen_width(d, &o->u.pen) <= 1;
+}
+
+/* a wide pen of CreatePen: the outline pixels joined as a polyline */
+static int ring_pen(struct dc *d)
+{
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    return !d->path_open && o && o->u.pen.style != PS_NULL && !o->u.pen.ext;
+}
+
+static int ring_arc(struct dc *d, int l, int t, int r, int b, int x1, int y1, int x2, int y2,
+                    struct ring_arc *ra)
+{
+    RECT q;
+    lrect(d, &q, l, t, r, b);
+    ra->ring = gdi_ell_ring(&q, 0, 0, &ra->n);
+    ra->q = q;
+    if (!ra->ring || !ra->n) {
+        mem_free(ra->ring);
+        return 0;
+    }
+    double cx = (q.left + q.right) / 2.0, cy = (q.top + q.bottom) / 2.0;
+    double a = (q.right - q.left) / 2.0, bb = (q.bottom - q.top) / 2.0;
+    int xs[2] = { lx(d, x1), lx(d, x2) }, ys[2] = { ly(d, y1), ly(d, y2) }, at[2];
+    for (int k = 0; k < 2; k++) {
+        double dx = xs[k] - cx, dy = ys[k] - cy, s = dx * dx / (a * a) + dy * dy / (bb * bb);
+        double px = cx + a, py = cy;
+        if (s > 0) {
+            double f = 1 / sq_root(s);
+            px = cx + dx * f;
+            py = cy + dy * f;
+        }
+        /* the point for the lines and styled arcs: twice its offset
+         * from the centre cut toward it, then halved rounding up */
+        POINT *pt = k ? &ra->pe : &ra->ps;
+        pt->x = (q.left + q.right + (int)(2 * (px - cx)) + 1) >> 1;
+        pt->y = (q.top + q.bottom + (int)(2 * (py - cy)) + 1) >> 1;
+        /* the nearest pixel centre; ties to the lower right */
+        px += 0.01;
+        py += 0.01;
+        double best = 0;
+        at[k] = 0;
+        for (int i = 0; i < ra->n; i++) {
+            double ex = ra->ring[i].x + 0.5 - px, ey = ra->ring[i].y + 0.5 - py, e = ex * ex + ey * ey;
+            if (!i || e < best) {
+                best = e;
+                at[k] = i;
+            }
+        }
+    }
+    ra->i = at[0];
+    ra->m = (at[1] - at[0] + ra->n) % ra->n;
+    ra->c.x = (q.left + q.right - 1) >> 1;
+    ra->c.y = (q.top + q.bottom - 1) >> 1;
+    return 1;
+}
+
+/* the outline pixels from the start; with_end: the end one too */
+static void ring_draw(struct stroke *s, const struct ring_arc *ra, int with_end)
+{
+    int m = ra->m ? ra->m + with_end : ra->n;
+    for (int k = 0; k < m; k++) {
+        const POINT *p = &ra->ring[(ra->i + k) % ra->n];
+        stroke_pixel(s, p->x, p->y);
+    }
+}
+
+/* With a styled pen Windows 98 draws the outline as a polyline through
+ * its pixels: a vertex where the step from pixel to pixel changes, and
+ * at the pixels of the top and bottom rows and the left and right
+ * columns that struct axes names (two each). Pixels k0 to k0 + m (mod n)
+ * of the outline in box q. */
+struct axes { int top[2], bottom[2], left[2], right[2]; };
+
+/* an ellipse: the middle column (rounded down) of the top and bottom
+ * rows, the middle row of the left side and the row under it on the
+ * right side; a rounded rectangle with corners cw x ch (smaller than the
+ * box): the corners' middle columns and rows, some one further on */
+static void ring_axes(const RECT *q, int cw, int ch, struct axes *x)
+{
+    int ell = cw <= 0 || (cw >= q->right - q->left && ch >= q->bottom - q->top);
+    if (ell) {
+        cw = q->right - q->left;
+        ch = q->bottom - q->top;
+    }
+    cw = imin(cw, q->right - q->left);
+    ch = imin(ch, q->bottom - q->top);
+    int ax0 = (2 * q->right - cw - 1) >> 1, ax1 = (2 * q->left + cw - 1) >> 1;
+    int ay0 = (2 * q->top + ch - 1) >> 1, ay1 = (2 * q->bottom - ch - 1) >> 1;
+    if (ell) {
+        x->top[0] = x->top[1] = x->bottom[0] = x->bottom[1] = ax0;
+        x->left[0] = x->left[1] = ay0;
+        x->right[0] = ay0;              /* where it starts */
+        x->right[1] = ay0 + 1;
+    } else {
+        x->top[0] = ax0;
+        x->top[1] = ax1 + 1;
+        x->bottom[0] = ax1 + 1;
+        x->bottom[1] = ax0;
+        x->left[0] = ay0 + 1;
+        x->left[1] = ay1;
+        x->right[0] = ay0 + 1;          /* where it starts */
+        x->right[1] = ay1;
+    }
+}
+
+static void ring_poly(struct stroke *s, const POINT *ring, int n, int k0, int m, const RECT *q,
+                      const struct axes *x)
+{
+    const POINT *a = &ring[k0 % n];
+    for (int k = 1; k <= m; k++) {
+        const POINT *p = &ring[(k0 + k) % n];
+        if (k < m) {
+            const POINT *pp = &ring[(k0 + k - 1) % n], *pn = &ring[(k0 + k + 1) % n];
+            int turn = pn->x - p->x != p->x - pp->x || pn->y - p->y != p->y - pp->y;
+            int axis = (p->y == q->top && (p->x == x->top[0] || p->x == x->top[1])) ||
+                       (p->y == q->bottom - 1 && (p->x == x->bottom[0] || p->x == x->bottom[1])) ||
+                       (p->x == q->left && (p->y == x->left[0] || p->y == x->left[1])) ||
+                       (p->x == q->right - 1 && (p->y == x->right[0] || p->y == x->right[1]));
+            if (!turn && !axis)
+                continue;
+        }
+        stroke_seg(s, a->x, a->y, p->x, p->y);
+        a = p;
+    }
+}
+
+static int styled(struct dc *d)
+{
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    return o && o->u.pen.style >= PS_DASH && o->u.pen.style <= PS_DASHDOTDOT;
+}
+
+/* a styled arc: from the start point to the end point, both rounded,
+ * through the outline pixels between them */
+static void ring_styled_arc(struct stroke *s, const struct ring_arc *ra)
+{
+    const POINT *f = &ra->ring[ra->i], *z = &ra->ring[(ra->i + ra->m) % ra->n];
+    if (ra->ps.x != f->x || ra->ps.y != f->y)
+        stroke_seg(s, ra->ps.x, ra->ps.y, f->x, f->y);
+    struct axes x;
+    ring_axes(&ra->q, 0, 0, &x);
+    ring_poly(s, ra->ring, ra->n, ra->i, ra->m ? ra->m : ra->n, &ra->q, &x);
+    if (ra->pe.x != z->x || ra->pe.y != z->y)
+        stroke_seg(s, z->x, z->y, ra->pe.x, ra->pe.y);
+}
+
+/* a styled 1-pixel outline of an ellipse or rounded rectangle,
+ * counterclockwise from the right side */
+void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch)
+{
+    RECT q;
+    lrect(d, &q, l, t, r, b);
+    if (cw) {
+        cw = iabs(lwx(d, cw));
+        ch = iabs(lwy(d, ch));
+    }
+    int n;
+    POINT *ring = gdi_ell_ring(&q, cw, ch, &n);
+    struct stroke s;
+    if (ring && n && stroke_begin(d, &s)) {
+        struct axes x;
+        ring_axes(&q, cw, ch, &x);
+        int k0 = 0;
+        for (int k = 0; k < n; k++)
+            if (ring[k].x == q.right - 1 && ring[k].y == x.right[0])
+                k0 = k;
+        ring_poly(&s, ring, n, k0, n, &q, &x);
+    }
+    mem_free(ring);
+}
+
+/* the brush of a pie or chord: the flattened polygon, counterclockwise */
+static void ring_fill(HDC h, struct dc *d, POINT *p, int n)
+{
+    HGDIOBJ keep = d->pen;
+    d->pen = GetStockObject(NULL_PEN);
+    Polygon(h, p, n);
+    d->pen = keep;
+}
+
 EXPORT BOOL WINAPI Arc(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2)
 {
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_ARC, l, t, r, b, x1, y1, x2, y2), Arc(h, l, t, r, b, x1, y1, x2, y2));
-    inside_frame(d, &l, &t, &r, &b);
+    struct ring_arc ra;
+    if (thin_pen(d)) {
+        struct stroke s;
+        if (ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra)) {
+            if (stroke_begin(d, &s)) {
+                if (styled(d)) {
+                    ring_styled_arc(&s, &ra);
+                    stroke_pixel(&s, ra.pe.x, ra.pe.y);
+                } else {
+                    ring_draw(&s, &ra, 0);
+                }
+            }
+            mem_free(ra.ring);
+        }
+        return TRUE;
+    }
+    inside_frame(d, &l, &t, &r, &b, ring_pen(d));
+    if (ring_pen(d)) {
+        struct stroke s;
+        if (ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra)) {
+            if (stroke_begin(d, &s)) {
+                int m = ra.m ? ra.m + 1 : ra.n;
+                for (int k = 1; k < m; k++) {
+                    const POINT *a = &ra.ring[(ra.i + k - 1) % ra.n], *z = &ra.ring[(ra.i + k) % ra.n];
+                    stroke_seg(&s, a->x, a->y, z->x, z->y);
+                }
+                if (m == 1)
+                    stroke_seg(&s, ra.ring[ra.i].x, ra.ring[ra.i].y, ra.ring[ra.i].x, ra.ring[ra.i].y);
+                stroke_end(&s);
+            }
+            mem_free(ra.ring);
+        }
+        return TRUE;
+    }
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return Polyline(h, p, n);
@@ -217,7 +446,7 @@ EXPORT BOOL WINAPI ArcTo(HDC h, int l, int t, int r, int b, int x1, int y1, int 
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_ARCTO, l, t, r, b, x1, y1, x2, y2), ArcTo(h, l, t, r, b, x1, y1, x2, y2));
-    inside_frame(d, &l, &t, &r, &b);
+    inside_frame(d, &l, &t, &r, &b, 0);
     POINT p[ARCMAX];
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return PolylineTo(h, p, (DWORD)n);  /* a line from the current position to its start */
@@ -229,8 +458,32 @@ EXPORT BOOL WINAPI Pie(HDC h, int l, int t, int r, int b, int x1, int y1, int x2
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_PIE, l, t, r, b, x1, y1, x2, y2), Pie(h, l, t, r, b, x1, y1, x2, y2));
-    inside_frame(d, &l, &t, &r, &b);
     POINT p[ARCMAX + 1];
+    struct ring_arc ra;
+    if (thin_pen(d)) {
+        int dir = d->arcdir;
+        d->arcdir = AD_COUNTERCLOCKWISE;
+        int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
+        d->arcdir = dir;
+        p[n].x = (l + r) / 2;
+        p[n].y = (t + b) / 2;
+        ring_fill(h, d, p, n + 1);
+        struct stroke s;
+        if (ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra)) {
+            if (stroke_begin(d, &s)) {
+                if (styled(d))
+                    ring_styled_arc(&s, &ra);
+                else
+                    ring_draw(&s, &ra, 1);
+                stroke_seg(&s, ra.pe.x, ra.pe.y, ra.c.x, ra.c.y);
+                stroke_seg(&s, ra.c.x, ra.c.y, ra.ps.x, ra.ps.y);
+                stroke_pixel(&s, ra.ps.x, ra.ps.y);
+            }
+            mem_free(ra.ring);
+        }
+        return TRUE;
+    }
+    inside_frame(d, &l, &t, &r, &b, 0);
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     p[n].x = (l + r) / 2;
     p[n].y = (t + b) / 2;
@@ -243,8 +496,29 @@ EXPORT BOOL WINAPI Chord(HDC h, int l, int t, int r, int b, int x1, int y1, int 
     if (!d)
         return FALSE;
     MF_AGAIN(d, mf_op(d, MFO_CHORD, l, t, r, b, x1, y1, x2, y2), Chord(h, l, t, r, b, x1, y1, x2, y2));
-    inside_frame(d, &l, &t, &r, &b);
     POINT p[ARCMAX];
+    struct ring_arc ra;
+    if (thin_pen(d)) {
+        int dir = d->arcdir;
+        d->arcdir = AD_COUNTERCLOCKWISE;
+        int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
+        d->arcdir = dir;
+        ring_fill(h, d, p, n);
+        struct stroke s;
+        if (ring_arc(d, l, t, r, b, x1, y1, x2, y2, &ra)) {
+            if (stroke_begin(d, &s)) {
+                if (styled(d))
+                    ring_styled_arc(&s, &ra);
+                else
+                    ring_draw(&s, &ra, 1);
+                stroke_seg(&s, ra.pe.x, ra.pe.y, ra.ps.x, ra.ps.y);
+                stroke_pixel(&s, ra.ps.x, ra.ps.y);
+            }
+            mem_free(ra.ring);
+        }
+        return TRUE;
+    }
+    inside_frame(d, &l, &t, &r, &b, 0);
     int n = arc_points(d, l, t, r, b, x1, y1, x2, y2, p, ARCMAX);
     return Polygon(h, p, n);
 }
@@ -315,6 +589,14 @@ EXPORT BOOL WINAPI RoundRect(HDC h, int l, int t, int r, int b, int w, int hh)
         int pw = p && p->style != PS_NULL ? pen_width(d, p) : 1;
         if (!p || p->style == PS_NULL || (pw <= 1 && (p->style == PS_SOLID || p->style == PS_INSIDEFRAME)))
             return gdi_rounded(d, l, t, r, b, w, hh);
+        if (pw <= 1 && styled(d)) {
+            HGDIOBJ keep = d->pen;
+            d->pen = GetStockObject(NULL_PEN);
+            gdi_rounded(d, l, t, r, b, w, hh);
+            d->pen = keep;
+            gdi_styled_ring(d, l, t, r, b, w, hh);
+            return TRUE;
+        }
         if (pw > 1) {
             /* the brush inside, then the pen's ring */
             HGDIOBJ keep = d->pen;

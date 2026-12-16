@@ -723,7 +723,8 @@ static int er_span(const struct ell_rows *e, int y, int *x0, int *x1)
 /* A wide pen's outline of an ellipse (cw < 0) or a rounded rectangle
  * (corners cw x ch, logical): the ring between the brush areas w/2 out
  * and in (corners grown and shrunk by w), or for PS_INSIDEFRAME between
- * the outline of the box and the outline w further in. */
+ * the outline of the box and the outline w further in (corners shrunk
+ * by 2w). */
 void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const struct pen *p, int w)
 {
     RECT q;
@@ -738,7 +739,7 @@ void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const st
     if (p->style == PS_INSIDEFRAME)
         ok = er_init(&out, q.left, q.top, q.right, q.bottom, 0, cw, ch) &&
              er_init(&in, q.left + w, q.top + w, q.right - w, q.bottom - w, 0,
-                     ell ? -1 : imax(0, cw - w), ell ? -1 : imax(0, ch - w));
+                     ell ? -1 : imax(0, cw - 2 * w), ell ? -1 : imax(0, ch - 2 * w));
     else
         ok = er_init(&out, q.left - a, q.top - a, q.right + c, q.bottom + c, 1,
                      ell ? -1 : cw + w, ell ? -1 : ch + w) &&
@@ -826,6 +827,68 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     return TRUE;
 }
 
+/* The pixels of the 1-pixel outline Ellipse (or RoundRect with device
+ * corners cw x ch, cw > 0) draws in the device box q, in order
+ * counterclockwise on screen, starting from the right: sorted by the
+ * angle of each pixel's centre about the centre of the box. Windows 98
+ * draws 1-pixel arcs, pies and chords as parts of it. */
+POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
+{
+    *count = 0;
+    u32 w = (u32)q->right - q->left, h = (u32)q->bottom - q->top;
+    if (q->right - q->left < 2 || q->bottom - q->top < 2 || w > 0xFFFF || h > 0xFFFF)
+        return NULL;
+    int rx = (w - 1) / 2, ry = (h - 1) / 2, last = h - 1;
+    if (cw > 0) {
+        rx = imin(rx, cw / 2);
+        ry = imin(ry, ch / 2);
+    }
+    u16 *edge = mem_alloc_raw((ry + 1) * sizeof *edge);
+    struct rp { double k; POINT p; } *v = mem_alloc_raw(2 * (w + h + 4) * sizeof *v);
+    if (!edge || !v) {
+        mem_free(edge);
+        mem_free(v);
+        return NULL;
+    }
+    ellipse_edge(edge, rx, ry);
+    double cx = (q->left + q->right) / 2.0, cy = (q->top + q->bottom) / 2.0;
+    int n = 0;
+    for (int i = 0; i <= last; i++) {
+        int off = inset(edge, ry, i, last);
+        int prev = i ? inset(edge, ry, i - 1, last) : 0, next = i < last ? inset(edge, ry, i + 1, last) : 0;
+        int inner = imax(off + 1, imax(prev, next));
+        int a0 = q->left + off, a1 = q->left + inner, b0 = q->right - inner, b1 = q->right - off;
+        if (!i || i == last || a1 >= b0) {
+            a1 = b1;
+            b0 = b1;
+        }
+        for (int pass = 0; pass < 2; pass++)
+            for (int x = pass ? b0 : a0; x < (pass ? b1 : a1); x++) {
+                v[n].p.x = x;
+                v[n].p.y = q->top + i;
+                v[n++].k = gdi_pseudo(x + 0.5 - cx, cy - (q->top + i + 0.5));
+            }
+    }
+    mem_free(edge);
+    /* Shell sort by angle (gaps 3k+1) */
+    int gap = 1;
+    while (gap < n / 3)
+        gap = 3 * gap + 1;
+    for (; gap > 0; gap /= 3)
+        for (int i = gap; i < n; i++) {
+            struct rp t = v[i];
+            int j = i;
+            for (; j >= gap && v[j - gap].k > t.k; j -= gap)
+                v[j] = v[j - gap];
+            v[j] = t;
+        }
+    POINT *out = (POINT *)v;            /* POINTs packed over the front of it */
+    for (int i = 0; i < n; i++)
+        out[i] = v[i].p;
+    *count = n;
+    return out;
+}
+
 EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
 {
     struct dc *d = dc_get(h);
@@ -838,6 +901,14 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
     }
     struct pen *p = cur_pen(d);
     int w = p && p->style != PS_NULL ? pen_width(d, p) : 1;
+    if (w <= 1 && p && p->style >= PS_DASH && p->style <= PS_DASHDOTDOT) {
+        HGDIOBJ keep = d->pen;
+        d->pen = GetStockObject(NULL_PEN);
+        gdi_rounded(d, l, t, r, b, 0, 0);
+        d->pen = keep;
+        gdi_styled_ring(d, l, t, r, b, 0, 0);
+        return TRUE;
+    }
     if (w <= 1)
         return gdi_rounded(d, l, t, r, b, 0, 0);
     /* a wide pen: the brush inside, then a ring */

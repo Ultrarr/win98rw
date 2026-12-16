@@ -453,6 +453,100 @@ static void api(void)
 }
 
 /* a pen's width and style under a scaling mapping mode */
+/* arcs, pies and chords along the outline of the ellipse, both arc
+ * directions; styled ellipses and rounded rectangles; odd round nibs */
+static void curves(void)
+{
+    static char name[64];
+    static const int c24[24] = { 1000, 966, 866, 707, 500, 259, 0, -259, -500, -707, -866, -966,
+                                 -1000, -966, -866, -707, -500, -259, 0, 259, 500, 707, 866, 966 };
+    static const RECT box[3] = { { 3, 3, 37, 37 }, { 2, 9, 38, 31 }, { 9, 2, 31, 38 } };
+    static const int ks[5] = { 0, 5, 9, 14, 19 };
+    for (int b = 0; b < 3; b++)
+        for (int i = 0; i < 5; i++)
+            for (int dir = 0; dir < 2; dir++) {
+                if (dir && i > 1)
+                    continue;
+                const RECT *r = &box[b];
+                int cx = (r->left + r->right) / 2, cy = (r->top + r->bottom) / 2;
+                int k = ks[i], k2 = (k + 7) % 24;
+                clear();
+                SetArcDirection(dc, dir ? AD_CLOCKWISE : AD_COUNTERCLOCKWISE);
+                use(CreatePen(PS_SOLID, 1, RED));
+                Arc(dc, r->left, r->top, r->right, r->bottom, cx + c24[k] / 25, cy - c24[(k + 18) % 24] / 25,
+                    cx + c24[k2] / 25, cy - c24[(k2 + 18) % 24] / 25);
+                SetArcDirection(dc, AD_COUNTERCLOCKWISE);
+                wsprintfA(name, "arc-%d-%d%s", b, k, dir ? "-cw" : "");
+                report(name);
+            }
+    clear();
+    use(CreatePen(PS_SOLID, 1, RED));
+    Pie(dc, 3, 3, 37, 37, 37, 6, 6, 37);
+    report("pie");
+    clear();
+    use(CreatePen(PS_SOLID, 1, RED));
+    Chord(dc, 3, 3, 37, 37, 37, 6, 6, 37);
+    report("chord");
+    clear();
+    use(CreatePen(PS_SOLID, 1, RED));
+    Arc(dc, 3, 3, 37, 37, 37, 20, 37, 20);
+    report("arc-full");
+    clear();
+    SetBkMode(dc, OPAQUE);
+    use(CreatePen(PS_DASH, 1, RED));
+    Arc(dc, 3, 3, 37, 37, 37, 6, 6, 37);
+    report("arc-dash");
+    clear();
+    SetBkMode(dc, OPAQUE);
+    use(CreatePen(PS_DOT, 1, RED));
+    Pie(dc, 3, 3, 37, 37, 37, 6, 6, 37);
+    report("pie-dot");
+    /* styled outlines, background colour shown */
+    static const int st[3] = { PS_DASH, PS_DOT, PS_DASHDOT };
+    for (int k = 0; k < 3; k++)
+        for (int b = 0; b < 3; b++) {
+            const RECT *r = &box[b];
+            clear();
+            SetBkMode(dc, OPAQUE);
+            use(CreatePen(st[k], 1, RED));
+            Ellipse(dc, r->left, r->top, r->right, r->bottom);
+            wsprintfA(name, "sell-%s-%d", style_name[st[k]], b);
+            report(name);
+            clear();
+            SetBkMode(dc, OPAQUE);
+            use(CreatePen(st[k], 1, RED));
+            RoundRect(dc, r->left, r->top, r->right, r->bottom, 16, 12);
+            wsprintfA(name, "srr-%s-%d", style_name[st[k]], b);
+            report(name);
+        }
+    clear();
+    SetBkMode(dc, OPAQUE);
+    use(CreatePen(PS_DASH, 1, RED));
+    RoundRect(dc, 3, 3, 37, 37, 6, 6);
+    report("srr-small");
+    clear();
+    SetBkMode(dc, OPAQUE);
+    use(CreatePen(PS_DASH, 1, RED));
+    RoundRect(dc, 3, 3, 37, 37, 60, 60);
+    report("srr-big");
+    /* odd widths of 7 and more: a dot and lines from it */
+    static const int d[4][2] = { { 16, 3 }, { 14, 7 }, { 10, 14 }, { 4, 16 } };
+    for (int w = 7; w <= 11; w += 2) {
+        clear();
+        use(CreatePen(PS_SOLID, w, RED));
+        seg(20, 20, 20, 20);
+        wsprintfA(name, "dot-w%d", w);
+        report(name);
+        for (int j = 0; j < 4; j++) {
+            clear();
+            use(CreatePen(PS_SOLID, w, RED));
+            seg(14, 14, 14 + d[j][0], 14 + d[j][1]);
+            wsprintfA(name, "odd-w%d-%d", w, j);
+            report(name);
+        }
+    }
+}
+
 static void mapping(void)
 {
     static char name[64];
@@ -527,6 +621,7 @@ void __stdcall start(void)
     shapes();
     ext();
     mapping();
+    curves();
     api();
     note("PENPROBE: done");
     if (check) {
