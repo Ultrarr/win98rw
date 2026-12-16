@@ -219,7 +219,7 @@ static struct w16mod *modref(struct w16mod *m, u16 i)
     return w16_find(name);
 }
 
-static int reloc_segment(struct w16mod *m, int s, int short_imports)
+static int reloc_segment(struct w16mod *m, int s)
 {
     struct w16seg *sg = &m->seg[s];
     const u8 *st = hdr(m, h16(m, NE_SEGTAB) + 8 * s);
@@ -273,19 +273,20 @@ static int reloc_segment(struct w16mod *m, int s, int short_imports)
             w16_log("%s: bad relocation %x %x %x", m->name, ftype, a, b);
             continue;
         }
-        /* Some USE32 callers store a Win16 entry in a type 11 import
-         * slot and pass a 16:16 return address. Only adapt our Win16
-         * stubs, never internal pointers, data or additive references. */
+        /* Windows 98 SE applies a 16:32 pointer (11) as a 16:16 pointer
+         * and a 32-bit offset (13) as a 16-bit offset, in USE32 and
+         * 16-bit segments alike: the words after them stay as they are
+         * (docs/cleanroom/win16-display.md, "NE fixups of types 11 and
+         * 13"). ATIR3.DRV calls GlobalAlloc through such a slot with a
+         * 16:16 call from its USE32 segment. */
         u8 kind = stype & 0x0F;
-        if (short_imports && kind == 11 && !(ftype & 4) && (ftype & 3) &&
-            (sg->flags & (SEGF_USE32 | SEGF_DATA)) == SEGF_USE32 &&
-            target && SELOF(target) == w16_thunk_sel())
+        if (kind == 11)
             kind = 3;
+        else if (kind == 13)
+            kind = 5;
         /* The chain itself needs a word, even at a byte fixup. */
         u32 width = 2;
-        if (kind == 11)
-            width = 6;
-        else if (kind == 3 || kind == 13)
+        if (kind == 3)
             width = 4;
         else if (kind == 0 && (ftype & 4))
             width = 1;
@@ -310,14 +311,6 @@ static int reloc_segment(struct w16mod *m, int s, int short_imports)
             case 5:                 /* offset */
                 v = (ftype & 4) ? rd16(mem + off) : 0;
                 put16_(mem + off, (u16)(OFFOF(target) + v));
-                break;
-            case 11:                /* 16:32 pointer */
-            case 13:                /* 32-bit offset */
-                v = ((ftype & 4) ? rd32(mem + off) : 0) + OFFOF(target);
-                put16_(mem + off, (u16)v);
-                put16_(mem + off + 2, (u16)(v >> 16));
-                if (kind == 11)
-                    put16_(mem + off + 4, SELOF(target));
                 break;
             default:
                 w16_log("%s: relocation type %u (fixup %x, %s.%u, seg %d at %x)", m->name, stype, ftype, (ftype & 3) == 1 && modref(m, a) ? modref(m, a)->name : "?", b, s + 1, off);
@@ -614,12 +607,9 @@ struct w16mod *w16_load(const char *path)
         if (!load_import(name, dir))
             w16_log("%s: imported module %s not found", m->name, name);
     }
-    char ptr[3];
-    int short_imports = GetEnvironmentVariableA("W98RW_W16PTR", ptr, sizeof ptr) == 2 &&
-                        ptr[0] == '1' && ptr[1] == '6';
     for (int s = 0; s < m->nseg; s++)
         if (m->seg[s].flags & SEGF_RELOC)
-            reloc_segment(m, s, short_imports);
+            reloc_segment(m, s);
     patch_prologues(m);                 /* an EXE too: one instance per process (task16.c) */
 
     /* LibMain: DI = instance, DS = data, CX = heap size, ES:SI = the

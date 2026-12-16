@@ -84,8 +84,8 @@ at 60,004. No destination key, combined key or range was observed.
 Fresh copies of the Soltek 56A5 profile in 86Box build 11669 used a
 Mobile Pentium MMX 266, 64 MiB RAM, 640×480×8 and no sound card.
 The 129 game files (version 1.23), controller and ATIR3 files matched
-by SHA-256. On win98rw we set W98RW_PCSPK=0, W98RW_W16PTR=16 and
-W98RW_DDRAW_WC=0. The ATIR3 driver came from Windows 98 SE.
+by SHA-256. On win98rw we set W98RW_PCSPK=0, W98RW_W16PTR=16 (now the
+default loader behaviour) and W98RW_DDRAW_WC=0. The ATIR3 driver came from Windows 98 SE.
 
 A startup program launched Jazz2.exe. On win98rw the DDWndClass
 window was visible but the taskbar had the foreground in all 16

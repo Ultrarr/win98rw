@@ -873,13 +873,44 @@ set. At the protection fault at DF:06AAh the stack began with two words
 address in that import slot the Win16 dispatcher saw GlobalAlloc
 returning to DF:06B2h, then GlobalLock. No code bytes were interpreted.
 
-With `W98RW_W16PTR=16` and `W98RW_DDRAW_WC=0`, both the PCI and AGP
+With the import slot written as a 16:16 pointer (then the opt-in
+`W98RW_W16PTR=16`) and `W98RW_DDRAW_WC=0`, both the PCI and AGP
 installations returned AX = 1 from EnableDevice, PDEVICE type 5250h,
 640×480×16, pitch 1280. The first pixels of the two BitBlt rectangles
-were zero. Keep the opt-in separate from verification of drawing.
-W16TEST check 72 uses a synthetic USE32 segment, a Win16 GetVersion
-import, an internal 16:32 pointer, an additive 32-bit offset and a
-selector in the last word. It requires no ATI files.
+were zero. The loader now does this for every module, as Windows 98 SE
+does; see the next section.
+
+### NE fixups of types 11 and 13
+
+The NE format names relocation source type 11 a 16:32 pointer and
+type 13 a 32-bit offset. We measured how Windows 98 SE applies them
+with our own probe DLL (NEFIX.DLL, built with NASM) and a Win32 caller
+that loads it through LoadLibrary16, reads each slot through MapSL and
+writes the bytes to the debug port. Each slot was filled with FFh
+followed by the marker 5Ah A5h before loading. The DLL had a USE32
+segment and a 16-bit segment, each with slots for:
+
+* type 11, import by ordinal (KERNEL.3), by name and of a
+  GlobalAlloc-style entry (KERNEL.15),
+* type 11 to an internal entry point, and additive (initial offset 4),
+* type 13, import and internal,
+* type 3 as a control.
+
+Results on Windows 98 SE, the same in both segment kinds:
+
+* Type 11 writes 4 bytes exactly as type 3: offset, then selector.
+  The next word keeps its FFFFh and the marker is untouched.
+* Additive type 11 adds the target offset to the initial word and
+  writes the selector.
+* Type 13 writes only the low 16-bit offset. The high word stays FFFFh.
+
+The loader (`w16/ne.c`) applies type 11 as type 3 and type 13 as
+type 5. It previously wrote a 32-bit offset and the selector, so a
+16:16 far call through the slot loaded selector 0. ATIR3.DRV makes
+such a call to GlobalAlloc from its USE32 segment. W16TEST check 72
+checks a USE32 segment with a Win16 GetVersion import through a far
+call, an internal pointer, an additive 32-bit offset and a selector,
+including the words after each slot. It requires no ATI files.
 
 In a separate [GDI test](../testing/rage-pro.md) on both
 buses, DISPCHK observed W98RW_DISP_DRIVER before, during and after a
