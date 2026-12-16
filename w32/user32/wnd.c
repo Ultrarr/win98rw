@@ -1151,7 +1151,7 @@ static void repaint_whole(struct wnd *w)
 
 /* SetWindowPos that shows, moves or sizes a window of this thread draws
  * its frame and erases its background before it returns, the children's
- * too (WM_NCPAINT, WM_ERASEBKGND); WM_PAINT comes later, from the queue.
+ * too if it has WS_CLIPCHILDREN (WM_NCPAINT, WM_ERASEBKGND); WM_PAINT comes later, from the queue.
  * So does Windows (other threads' windows get it as WM_SYNCPAINT; not
  * with SWP_DEFERERASE), and programs draw into a window with GetDC right
  * after ShowWindow: InstallShield 5's full-screen wizard panel paints its
@@ -1181,7 +1181,12 @@ static void erase_now_x(struct wnd *w, int kids)
         if (!W(h))
             return;
     }
-    if (kids)
+    /* the children only under a parent that clips them: under one that
+     * does not, they wait for the parent's WM_PAINT, which draws over
+     * them and then has them paint again. Half-Life's menu buttons erase
+     * with BeginPaint in WM_ERASEBKGND; erased this early, the button
+     * was left valid and never got the WM_PAINT that draws its label. */
+    if (kids && (w->style & WS_CLIPCHILDREN))
         for (struct wnd *c = w->child; c; c = c->next)
             erase_now(c);
 }
