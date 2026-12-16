@@ -681,7 +681,7 @@ s_mod32: db     'W16NONE.DLL', 0        ; there is none: nothing preloaded
 s_td32: db      'THK_SLDATA32', 0
         align   4
 setinfo: dd     0
-shared: times 10 dd 0                   ; the 32-bit DLL writes its functions here
+shared: times 12 dd 0                   ; the 32-bit DLL writes its functions here
 ddcb:   dd      48, 2                   ; DDHAL_DDCALLBACKS: CreateSurface is 32-bit
         times 10 dd 0
 surfcb: dd      64, 20h                 ; DDHAL_DDSURFACECALLBACKS: Blt

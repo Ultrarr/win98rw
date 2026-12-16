@@ -28,6 +28,7 @@ void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s;
 #define PROG "HALTEST"
 static int video_only;          /* /V: check offscreen video memory on either OS */
 static int gamma_only;          /* /G: compare the primary with the screen DC */
+static int nonlocal_only;       /* /N: W16AGP.DRV's nonlocal (AGP) heap */
 #else
 #define PROG "DXTEST"
 #endif
@@ -3160,6 +3161,123 @@ static void t_hal_alpha(HMODULE th, IDirectDrawSurface *src, IDirectDrawSurface 
     HR(IDirectDrawSurface_Blt(dst, &small, src, NULL, DDBLT_KEYDESTOVERRIDE, &fx), DDERR_NOSTRETCHHW);
 }
 
+/* HALTEST /N on wdm.img: W16AGP.DRV lists a 1 MiB nonlocal heap and
+ * DDCAPS2_NONLOCALVIDMEM, the kernel's GART reserves the heap through
+ * the test miniport. DirectDraw tells the driver where the heap is
+ * (UpdateNonLocalHeap), places DDSCAPS_NONLOCALVIDMEM surfaces in it
+ * and gives them the card's address. */
+typedef DWORD (WINAPI *nonlocal_fn)(DWORD *);
+
+static DWORD nl_free(IDirectDraw2 *dd2, DWORD *total)
+{
+    DDSCAPS q = { DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM };
+    DWORD t = 0, f = 0;
+    HR(IDirectDraw2_GetAvailableVidMem(dd2, &q, &t, &f), DD_OK);
+    if (total)
+        *total = t;
+    return f;
+}
+
+static void t_nonlocal(IDirectDraw *dd)
+{
+    HMODULE th = GetModuleHandleA("W16THAL.DLL");
+    nonlocal_fn told = th ? (nonlocal_fn)(void *)GetProcAddress(th, "W16THAL_NonLocal") : NULL;
+    CHECK(told != NULL, "W16THAL.DLL is not loaded (W98RW_DISPLAY=W16AGP.DRV)");
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    DDCAPS hw = { 0 }, emu = { 0 };
+    hw.dwSize = emu.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    CHECK((hw.dwCaps2 & DDCAPS2_NONLOCALVIDMEM) && (hw.ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM),
+          "no nonlocal caps: dwCaps2 %x, ddsCaps %x (is the GART on?)", (unsigned)hw.dwCaps2,
+          (unsigned)hw.ddsCaps.dwCaps);
+    CHECK(!(emu.dwCaps2 & DDCAPS2_NONLOCALVIDMEM), "HEL caps2 %x", (unsigned)emu.dwCaps2);
+
+    DWORD st[5];
+    DWORD heap = told(st);
+    CHECK(heap == 1 && st[0] >= 1 && st[3] >= 0xE0000000u && st[4] && !st[2],
+          "UpdateNonLocalHeap: heap %d, %u calls, %u bad, linear %x, device %x",
+          (int)heap, (unsigned)st[0], (unsigned)st[2], (unsigned)st[3], (unsigned)st[4]);
+    DWORD lin = st[3];
+
+    IDirectDraw2 *dd2 = NULL;
+    HR(IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2), DD_OK);
+    DWORD total, free0 = nl_free(dd2, &total);
+    CHECK(total == 0x100000 && free0 == total, "nonlocal memory %u total, %u free", (unsigned)total, (unsigned)free0);
+
+    IDirectDrawSurface *plain = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);
+    IDirectDrawSurface *tex = mk_surface(dd, 64, 32, 8, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);
+    IDirectDrawSurface *local = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface_GetSurfaceDesc(plain, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM | DDSCAPS_SYSTEMMEMORY)) ==
+          (DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM), "nonlocal plain caps %x", (unsigned)d.ddsCaps.dwCaps);
+    HR(IDirectDrawSurface_GetSurfaceDesc(tex, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) ==
+          (DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM), "nonlocal texture caps %x", (unsigned)d.ddsCaps.dwCaps);
+    HR(IDirectDrawSurface_GetSurfaceDesc(local, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
+          "local surface caps %x", (unsigned)d.ddsCaps.dwCaps);
+    DWORD free1 = nl_free(dd2, NULL);
+    CHECK(free1 <= free0 - 2 * 64 * 32 && free1 >= free0 - 4 * 4096, "nonlocal free %u after two surfaces (was %u)",
+          (unsigned)free1, (unsigned)free0);
+
+    /* the CPU writes the heap through its linear address */
+    LONG pitch;
+    BYTE *p = lock(plain, &pitch);
+    CHECK((DWORD)p >= lin && (DWORD)p < lin + total && pitch >= 64, "nonlocal surface at %x, pitch %d",
+          (unsigned)(DWORD)p, (int)pitch);
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 64; x++)
+            p[y * pitch + x] = (BYTE)(x + 3 * y);
+    unlock(plain);
+    p = lock(plain, &pitch);
+    int same = 1;
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 64; x++)
+            same &= p[y * pitch + x] == (BYTE)(x + 3 * y);
+    unlock(plain);
+    CHECK(same, "nonlocal pattern not read back");
+    BYTE *t = lock(tex, NULL);
+    CHECK((DWORD)t >= lin && (DWORD)t < lin + total && t != p, "nonlocal texture at %x", (unsigned)(DWORD)t);
+    unlock(tex);
+
+    /* local to nonlocal and back */
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    fx.dwFillColor = 0x5A;
+    HR(IDirectDrawSurface_Blt(local, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx), DD_OK);
+    HR(IDirectDrawSurface_Blt(tex, NULL, local, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(tex, 5, 7, 1) == 0x5A && px(tex, 63, 31, 1) == 0x5A, "local to nonlocal copy");
+    HR(IDirectDrawSurface_Blt(local, NULL, plain, NULL, DDBLT_WAIT, NULL), DD_OK);
+    CHECK(px(local, 5, 7, 1) == (BYTE)(5 + 21) && px(local, 63, 31, 1) == (BYTE)(63 + 93), "nonlocal to local copy");
+
+    /* more than the heap holds */
+    DDSURFACEDESC big = { 0 };
+    big.dwSize = sizeof big;
+    big.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    big.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM;
+    big.dwWidth = 1024;
+    big.dwHeight = 1100;
+    IDirectDrawSurface *none = NULL;
+    HR(IDirectDraw_CreateSurface(dd, &big, &none, NULL), DDERR_OUTOFVIDEOMEMORY);
+    CHECK(none == NULL, "surface returned on failure");
+    big.dwHeight = 900;                 /* what is left still fits */
+    HR(IDirectDraw_CreateSurface(dd, &big, &none, NULL), DD_OK);
+    if (none)
+        IDirectDrawSurface_Release(none);
+
+    told(st);
+    CHECK(st[1] > 0 && !st[2], "the driver saw %u nonlocal surfaces, %u bad", (unsigned)st[1], (unsigned)st[2]);
+    IDirectDrawSurface_Release(plain);
+    IDirectDrawSurface_Release(tex);
+    IDirectDrawSurface_Release(local);
+    DWORD free2 = nl_free(dd2, NULL);
+    CHECK(free2 == free0, "nonlocal free %u after release, want %u", (unsigned)free2, (unsigned)free0);
+    IDirectDraw2_Release(dd2);
+    note("nonlocal heap at %x, card address %x", (unsigned)lin, (unsigned)st[4]);
+}
+
 static void t_hal(IDirectDraw *dd)
 {
     halcalls_fn ddcalls = (halcalls_fn)(void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDHalCalls");
@@ -3169,6 +3287,10 @@ static void t_hal(IDirectDraw *dd)
     hal_seen = ddcalls ? on : -1;
     if (gamma_only) {
         t_gamma(dd);
+        return;
+    }
+    if (nonlocal_only) {
+        t_nonlocal(dd);
         return;
     }
     if (video_only) {
@@ -3526,6 +3648,8 @@ void __stdcall start(void)
             video_only = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'g' && (!p[2] || p[2] == ' '))
             gamma_only = 1;
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'n' && (!p[2] || p[2] == ' '))
+            nonlocal_only = 1;
 #endif
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
@@ -3556,7 +3680,7 @@ void __stdcall start(void)
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
-        if (hal_seen > 0 && GetModuleHandleA("W16THAL.DLL") && !gamma_only && !video_only) {
+        if (hal_seen > 0 && GetModuleHandleA("W16THAL.DLL") && !gamma_only && !video_only && !nonlocal_only) {
             t_gdi_change();
             t_emulation();
             t_hardware_only();
@@ -3564,7 +3688,8 @@ void __stdcall start(void)
         DestroyWindow(win);
         const char *what = hal_seen < 0 ? "DirectDraw" :
                            hal_seen ? "HAL of the display driver" : "no HAL of the display driver";
-        note("%s, %d checks: PASS", gamma_only ? "primary gamma" : video_only ? "offscreen video memory" : what, check_no);
+        note("%s, %d checks: PASS", gamma_only ? "primary gamma" : video_only ? "offscreen video memory" :
+             nonlocal_only ? "nonlocal video memory" : what, check_no);
         finish(0);
     }
 #endif
