@@ -357,20 +357,76 @@ static inline BYTE in3da(void)
     return v;
 }
 
-int hel_in_vblank(void) { return (in3da() & 8) != 0; }
+/* A page flip moves the display start at once; the CRTC takes the new
+ * start at the next vertical retrace, so until then the old front
+ * buffer is still on the screen and the flip is pending (as a Windows
+ * 98 display driver reports it). It is done once a change from the
+ * display period into vertical blank has been seen after the flip, or
+ * after 20 ms for cards that do not show the retrace. */
+static struct {
+    int pending, seen_display;
+    DWORD when;
+    const BYTE *old_front;          /* still shown while pending */
+    const BYTE *shown;              /* the page of the last flip, in mode mode_gen */
+    DWORD gen;
+} flip;
+
+static int seen_vblank(BYTE st, int clock)
+{
+    if (!flip.pending)
+        return 1;
+    if (!(st & 8))
+        flip.seen_display = 1;
+    else if (flip.seen_display)
+        flip.pending = 0;
+    if (flip.pending && clock && GetTickCount() - flip.when > 20)
+        flip.pending = 0;
+    return !flip.pending;
+}
+
+int hel_in_vblank(void)
+{
+    BYTE st = in3da();
+    seen_vblank(st, 1);
+    return (st & 8) != 0;
+}
 
 /* the VGA status register: bit 3 is the vertical retrace. Bounded, for
- * cards that do not show it. */
+ * cards that do not show it. Both waits pass from display into the
+ * blank, or from the blank through display back into it. */
 void hel_vblank(int end)
 {
     int n = 200000;
     if (end) {
-        while (!(in3da() & 8) && --n) ;
+        while (!(in3da() & 8) && --n)
+            flip.seen_display = 1;
+        flip.pending = flip.pending && !flip.seen_display;
         while ((in3da() & 8) && --n) ;
     } else {
         while ((in3da() & 8) && --n) ;
         while (!(in3da() & 8) && --n) ;
+        flip.pending = 0;
     }
+}
+
+/* the last flip has reached the screen; wait (bounded by the 20 ms of
+ * seen_vblank) when asked to */
+int hel_flip_done(int wait)
+{
+    if (!flip.pending)
+        return 1;
+    if (!wait)
+        return seen_vblank(in3da(), 1);
+    /* the clock only now and then: the retrace normally ends the wait */
+    for (unsigned n = 1; !seen_vblank(in3da(), !(n & 255)); n++) ;
+    return 1;
+}
+
+/* memory that the pending flip still shows: drawing waits for it */
+void hel_flip_wait_page(const void *bits)
+{
+    if (flip.pending && bits == flip.old_front)
+        hel_flip_done(1);
 }
 
 /* ------------------------------------------------------------- display */
@@ -456,7 +512,9 @@ static DWORD PASCAL hel_SetMode(LPDDHAL_SETMODEDATA d)
     if (!disp_owned)
         desktop_mode = (DWORD)hel_find_mode(disp.w, disp.h, disp.bpp);
     int restore = d->dwModeIndex == HEL_MODE_DESKTOP;
-    if (restore || (disp_owned && d->dwModeIndex == desktop_mode)) {
+    /* An exclusive program keeps the display in the desktop's mode too:
+     * its flip chain stays in video memory (set_mode in ddraw.c). */
+    if (restore || (disp_owned && d->dwModeIndex == desktop_mode && !d->inexcl)) {
         if (disp_owned) {
             disp_setmode(NULL, NULL);
             native_leave_mode();
@@ -527,9 +585,12 @@ static DWORD PASCAL hel_WaitForVerticalBlank(LPDDHAL_WAITFORVERTICALBLANKDATA d)
     return DDHAL_DRIVER_HANDLED;
 }
 
+/* VGA has no scan line counter. Windows 98 SE without a display
+ * driver's HAL (an emulation-only object, FLIPPROBE) answers
+ * DDERR_UNSUPPORTED every time, in the blank as well. */
 static DWORD PASCAL hel_GetScanLine(LPDDHAL_GETSCANLINEDATA d)
 {
-    d->ddRVal = hel_in_vblank() ? DDERR_VERTICALBLANKINPROGRESS : DDERR_UNSUPPORTED;
+    d->ddRVal = DDERR_UNSUPPORTED;
     return DDHAL_DRIVER_HANDLED;
 }
 
@@ -570,6 +631,7 @@ static DWORD PASCAL hel_Lock(LPDDHAL_LOCKDATA d)
 {
     LPDDRAWI_DDRAWSURFACE_GBL g = d->lpDDSurface->lpGbl;
     BYTE *p = (BYTE *)g->fpVidMem;
+    hel_flip_wait_page(p);
     if (d->bHasRect) {
         /* in planar YUV the rectangle is in the Y plane */
         const DDPIXELFORMAT *pf = &of(d->lpDDSurface)->desc.ddpfPixelFormat;
@@ -645,6 +707,7 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
                 const DDBLTFX *fx, struct blt_keys keys, struct clip_iter *clips)
 {
     struct bsurf ds = bs_of(d);
+    hel_flip_wait_page(d->bits);        /* not into the page still on the screen */
     /* The HEL permits Lock on alpha textures, but cannot draw on them. */
     if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
         return DDERR_UNSUPPORTED;
@@ -749,12 +812,22 @@ static DWORD PASCAL hel_Flip(LPDDHAL_FLIPDATA d)
         d->ddRVal = DDERR_UNSUPPORTED;      /* the front end copies instead */
         return DDHAL_DRIVER_HANDLED;
     }
-    if (!(d->dwFlags & DDFLIP_NOVSYNC))
-        hel_vblank(0);
+    int vsync = !(d->dwFlags & DDFLIP_NOVSYNC);
+    if (vsync && !hel_flip_done((d->dwFlags & DDFLIP_WAIT) != 0)) {
+        d->ddRVal = DDERR_WASSTILLDRAWING;
+        return DDHAL_DRIVER_HANDLED;
+    }
     if (!disp_setstart((DWORD)(p - disp.fb))) {
         disp.flags &= ~W98RW_DISP_PAN;
         d->ddRVal = DDERR_UNSUPPORTED;
+        return DDHAL_DRIVER_HANDLED;
     }
+    flip.pending = vsync;
+    flip.seen_display = 0;
+    flip.when = GetTickCount();
+    flip.old_front = flip.gen == mode_gen && flip.shown ? flip.shown : disp.fb;
+    flip.shown = p;
+    flip.gen = mode_gen;
     return DDHAL_DRIVER_HANDLED;
 }
 
@@ -766,7 +839,7 @@ static DWORD PASCAL hel_Status(LPDDHAL_GETBLTSTATUSDATA d)
 
 static DWORD PASCAL hel_FlipStatus(LPDDHAL_GETFLIPSTATUSDATA d)
 {
-    d->ddRVal = DD_OK;                      /* Flip waited for the vertical blank itself */
+    d->ddRVal = hel_flip_done(0) ? DD_OK : DDERR_WASSTILLDRAWING;
     return DDHAL_DRIVER_HANDLED;
 }
 

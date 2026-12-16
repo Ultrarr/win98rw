@@ -35,6 +35,24 @@
 226 ICON "icons/file-help.ico"
 227 ICON "icons/file-cdaudio.ico"
 
+// The animations programs open with Animate_Open(shell32, n): search
+// (150-152, 166), file operations (160-165, 167-170). Pictures and how
+// they were made: icons/README.md "Animations".
+150 AVI "icons/avi/150.avi"
+151 AVI "icons/avi/151.avi"
+152 AVI "icons/avi/152.avi"
+160 AVI "icons/avi/160.avi"
+161 AVI "icons/avi/161.avi"
+162 AVI "icons/avi/162.avi"
+163 AVI "icons/avi/163.avi"
+164 AVI "icons/avi/164.avi"
+165 AVI "icons/avi/165.avi"
+166 AVI "icons/avi/166.avi"
+167 AVI "icons/avi/167.avi"
+168 AVI "icons/avi/168.avi"
+169 AVI "icons/avi/169.avi"
+170 AVI "icons/avi/170.avi"
+
 LANGUAGE 0x09, 0x01
 IDD_BROWSE DIALOG 0, 0, 200, 170
 STYLE DS_MODALFRAME | WS_POPUP | WS_CAPTION | WS_SYSMENU

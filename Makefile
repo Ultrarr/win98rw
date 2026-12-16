@@ -128,7 +128,7 @@ $(B)/W98RW.SYS: $(B)/kernel.elf
 MINGW ?= i686-w64-mingw32-gcc
 # The icons (icons/, icons/README.md) are resources of the programs and
 # DLLs that show them; windres finds them from the top directory.
-ICONS := $(wildcard icons/*.ico icons/cursors/*.cur icons/toolbars/*.bmp)
+ICONS := $(wildcard icons/*.ico icons/cursors/*.cur icons/toolbars/*.bmp icons/avi/*.avi)
 WINDRES ?= $(patsubst %gcc,%windres,$(MINGW))
 $(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
 	@mkdir -p $(B)
@@ -163,6 +163,13 @@ $(B)/NLPROBE.EXE: tools/nlprobe/nlprobe.c
 	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Flip, FlipToGDISurface and GetScanLine on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/FLIPPROBE.EXE: tools/flipprobe/flipprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
 # Primary gamma caps and results on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/GAMPROBE.EXE: tools/gamprobe/gamprobe.c
@@ -1375,7 +1382,7 @@ $(B)/MBR.BIN: loader/mbr.asm
 
 # the DirectDraw HAL DLL of the test drivers (DX-10)
 images: $(B)/W16THAL.DLL $(B)/W16AGP.DRV $(B)/W16DISP.DRV $(B)/W16RECT.DRV $(B)/W16MODE.DRV $(B)/W16HIGH.DRV $(B)/W16SND.DRV $(B)/HALTEST.EXE
-images: $(B)/NLPROBE.EXE $(B)/DISPCHK.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
+images: $(B)/NLPROBE.EXE $(B)/DISPCHK.EXE $(B)/FLIPPROBE.EXE $(B)/GAMPROBE.EXE $(B)/MODEPROBE.EXE $(B)/VMPROBE.EXE $(B)/PENPROBE.EXE
 # the chip drivers' tests (DX-5)
 images: $(WDM) $(B)/TESTWDM.SYS $(B)/WDMTEST.EXE $(B)/GARTTEST.EXE $(B)/TESTMP.PCI $(B)/NTKTEST.VXD $(WDMAUDIO) $(B)/AC97WDM.SYS $(B)/KSUSER.DLL $(B)/KSTEST.EXE $(B)/KDRVTEST.EXE $(B)/ACCTEST.EXE $(B)/OVLTEST.EXE $(B)/DRUNTEST.EXE $(B)/SWAPTEST.EXE $(B)/APMTEST.EXE $(B)/DBGTEST.EXE $(B)/BIGIMG.EXE
 images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF

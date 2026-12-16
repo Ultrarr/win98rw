@@ -1548,7 +1548,13 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         waits = 1;
     struct surface *back = t ? t : f->chain, *ring[MAX_BACK + 1];
     int n = ring_of(f, ring);
-    if (f->is_primary && !f->hal_flip && (!back->in_vram || !(disp.flags & W98RW_DISP_PAN))) {
+    /* The page at the start of the frame buffer keeps in_vram 0 (it is
+     * the primary's own memory), yet it moves along the ring like any
+     * other page: any page in the card's memory can be shown by moving
+     * the display start. */
+    int back_on_card = back->in_vram ||
+                       (disp.fb && back->bits >= disp.fb && back->bits < disp.fb + disp.vram_size);
+    if (f->is_primary && !f->hal_flip && (!back_on_card || !(disp.flags & W98RW_DISP_PAN))) {
         /* copy the back buffer to the screen; the back buffers keep turning */
         for (int i = 0; i < waits; i++)
             hel_vblank(0);
@@ -1562,6 +1568,11 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         TOUCH(f);
         return DD_OK;
     }
+    /* The previous page flip may not have reached the screen yet: as
+     * with a Windows 98 display driver, a Flip without DDFLIP_WAIT then
+     * fails with DDERR_WASSTILLDRAWING, and one with it waits. */
+    if (f->is_primary && !f->hal_flip && waits && !hel_flip_done((flags & DDFLIP_WAIT) != 0))
+        return DDERR_WASSTILLDRAWING;
     /* Flip sees the old addresses. Only a successful flip or an
      * unhandled request can advance to the new front. */
     HRESULT flip = S_FALSE;
@@ -1581,6 +1592,11 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         for (int i = 1; i < waits; i++)
             hel_vblank(0);
         ddrv->surf.Flip(&d);
+        if (d.ddRVal == DDERR_WASSTILLDRAWING) {
+            if (t) swap_mem(f, t);
+            else rotate(ring, n, 1);
+            return d.ddRVal;
+        }
         if (FAILED(d.ddRVal)) {
             /* the card cannot pan after all: undo, then copy from now on */
             if (t) swap_mem(f, t);
