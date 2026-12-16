@@ -471,8 +471,17 @@ static DWORD PASCAL n_SetMode(LPDDHAL_SETMODEDATA d)
 {
     DWORD gen = mode_gen;
     DWORD r = ((LPDDHAL_SETMODE)hel.cb.SetMode)(d);
-    if (gen != mode_gen && !active && (disp.flags & W98RW_DISP_DRIVER))
+    if (gen != mode_gen && !active && (disp.flags & W98RW_DISP_DRIVER)) {
         native_resume();
+        /* The driver set another size or depth (ReEnable): its
+         * DDHALINFO, heap included, is for that mode. Ask again, as
+         * Windows 98 does after a mode change, or keep the HEL. */
+        const char *name = native.name;
+        if (!active && name && !native_init()) {
+            native.name = name;         /* the desktop's table can come back */
+            ddrv = &native;
+        }
+    }
     return r;
 }
 

@@ -1785,6 +1785,99 @@ static void t_vram(IDirectDraw *dd, int bytes)
     IDirectDrawSurface_Release(b);
 }
 
+/* The video memory heap as Windows 98 SE keeps it (VMPROBE on Cirrus):
+ * as many surfaces as fit, best fit into the holes, every byte back on
+ * release, and Restore only in the display mode a surface was made in. */
+static DWORD heap_free(IDirectDraw *dd)
+{
+    DDCAPS hw = { 0 };
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    return hw.dwVidMemFree;
+}
+
+static void t_vram_heap(IDirectDraw *dd)
+{
+    enum { MAXN = 4096, SLOT = 256 * 64 };
+    IDirectDrawSurface **s = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, MAXN * sizeof *s);
+    BYTE **at = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, MAXN * sizeof *at);
+    CHECK(s && at, "heap test memory");
+    if (!s || !at)
+        return;
+    DWORD free0 = heap_free(dd), n = 0;
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = 256;
+    d.dwHeight = 64;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
+    HRESULT hr;
+    while (n < MAXN && (hr = IDirectDraw_CreateSurface(dd, &d, &s[n], NULL)) == DD_OK) {
+        LONG pitch;
+        at[n] = lock(s[n], &pitch);
+        unlock(s[n]);
+        n++;
+    }
+    CHECK(n > 64 && n < MAXN && hr == DDERR_OUTOFVIDEOMEMORY && heap_free(dd) < SLOT,
+          "filled video memory with %u surfaces, then %x, %u bytes left", (unsigned)n, (unsigned)hr,
+          (unsigned)heap_free(dd));
+    int packed = 1;
+    for (DWORD i = 1; i < n; i++)
+        packed &= at[i] == at[i - 1] + SLOT;
+    CHECK(packed, "surfaces placed one after another");
+    DWORD left = heap_free(dd), holes = 0;
+    for (DWORD i = 1; i < n; i += 2, holes++) {
+        IDirectDrawSurface_Release(s[i]);
+        s[i] = NULL;
+    }
+    CHECK(heap_free(dd) == left + holes * SLOT, "released holes");
+    IDirectDrawSurface *x = NULL;
+    d.dwWidth = 512;                     /* two holes apart are not one block */
+    HR(IDirectDraw_CreateSurface(dd, &d, &x, NULL), DDERR_OUTOFVIDEOMEMORY);
+    if (n >= 8) {
+        IDirectDrawSurface_Release(s[0]);
+        IDirectDrawSurface_Release(s[2]);
+        s[0] = s[2] = NULL;              /* four slots in one block at the start */
+        d.dwWidth = 256;
+        HR(IDirectDraw_CreateSurface(dd, &d, &x, NULL), DD_OK);
+        LONG pitch;
+        BYTE *p = lock(x, &pitch);
+        unlock(x);
+        CHECK(p == at[5], "best fit: the hole of surface 5, not the first block (%d slots)",
+              (int)((p - at[0]) / SLOT));
+        IDirectDrawSurface_Release(x);
+        d.dwWidth = 1024;
+        HR(IDirectDraw_CreateSurface(dd, &d, &x, NULL), DD_OK);
+        p = lock(x, &pitch);
+        unlock(x);
+        CHECK(p == at[0], "joined holes");
+        IDirectDrawSurface_Release(x);
+    }
+    for (DWORD i = 0; i < n; i++)
+        if (s[i])
+            IDirectDrawSurface_Release(s[i]);
+    CHECK(heap_free(dd) == free0, "every byte back: %u of %u", (unsigned)heap_free(dd), (unsigned)free0);
+    /* odd sizes take whole 4-byte rows, nothing more */
+    IDirectDrawSurface *a = mk_surface(dd, 33, 7, 8, DDSCAPS_VIDEOMEMORY);
+    CHECK(heap_free(dd) == free0 - 36 * 7, "33x7 costs %u", (unsigned)(free0 - heap_free(dd)));
+    IDirectDrawSurface_Release(a);
+
+    IDirectDrawSurface *v = mk_surface(dd, 64, 64, 8, DDSCAPS_VIDEOMEMORY);
+    HR(IDirectDraw_SetDisplayMode(dd, 800, 600, 8), DD_OK);
+    HR(IDirectDrawSurface_IsLost(v), DDERR_SURFACELOST);
+    HR(IDirectDrawSurface_Restore(v), DDERR_WRONGMODE);    /* same depth, other size */
+    HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
+    HR(IDirectDrawSurface_Restore(v), DD_OK);
+    DDSCAPS c;
+    HR(IDirectDrawSurface_GetCaps(v, &c), DD_OK);
+    CHECK(c.dwCaps & DDSCAPS_VIDEOMEMORY, "restored into video memory");
+    IDirectDrawSurface_Release(v);
+    CHECK(heap_free(dd) == free0, "restored surface released");
+    HeapFree(GetProcessHeap(), 0, s);
+    HeapFree(GetProcessHeap(), 0, at);
+    note("video memory heap: %u surfaces: PASS", (unsigned)n);
+}
+
 /* 24 bpp: three bytes a pixel, fills, copies, keys and GDI */
 #define px24(s, x, y) px(s, x, y, 3)
 
@@ -3571,6 +3664,7 @@ void __stdcall start(void)
         t_24(dd);
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, 8), DD_OK);
     t_vram(dd, 1);
+    t_vram_heap(dd);
     t_speed(dd, 640, 480, 8);
     t_modex(dd);
 

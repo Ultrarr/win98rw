@@ -375,6 +375,9 @@ linear heap. Rectangular heaps support surface allocation only. The heap
 index names a `VIDMEM` in `vmiData.pvmList` of the `DDRAWI_DIRECTDRAW_GBL`
 the callbacks are given; only that heap allocates (others answer 0). Its
 `lpHeap` points at a marker that `VidMemFree` checks. Blocks come from
-the same first-fit list as surfaces; a start alignment above 64 bytes
-takes a larger block and returns an aligned address inside it, which
-`VidMemFree` frees by the block that holds it.
+the same best-fit list as surfaces (4-byte blocks, see
+[the heap comparison](../directx/ddraw.md#video-memory-heap)); a start
+alignment above 4 bytes takes a larger block and returns an aligned
+address inside it, which `VidMemFree` frees by the block that holds it.
+After a mode change through the driver DirectDraw repeats
+DDCREATEDRIVEROBJECT and takes the new DDHALINFO and heap.
