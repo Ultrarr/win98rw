@@ -67,7 +67,13 @@ While DirectDraw has a linear mode of 8, 16, 24 or 32 bpp set, GDI takes
 that mode as its own and draws on the screen, as in Windows 98: a game's
 GDI windows (Half-Life 1.0's main menu, a message box) show over its
 full-screen mode, and its full-screen window covers the desktop (the
-taskbar goes behind it). `W98RW_DispInfo` reports such a mode with
+taskbar goes behind it). In such an 8-bit mode GDI's system palette is
+the screen's palette: the mode change loads it into the DAC, a palette
+the program realizes reaches the DAC, and a DirectDraw palette on the
+primary becomes the system palette GDI matches colours to. MechWarrior 2
+draws its 640x480x8 menus with GDI under an exclusive DirectDraw object
+that has no palette (DXTEST `t_gdi_palette8`). The desktop's colours
+come back when DirectDraw gives the screen back. `W98RW_DispInfo` reports such a mode with
 `W98RW_DISP_GDI`, and HEL repaints every window after the change. In Mode
 X, mode 13h and other depths GDI draws into a shadow buffer of the
 desktop's size and does not touch the DAC. `DispSetMode(NULL)` gives the

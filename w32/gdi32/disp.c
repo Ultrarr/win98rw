@@ -131,9 +131,13 @@ int screen_index(COLORREF c)
     return best;
 }
 
+/* GDI's palette reaches the DAC while GDI draws on the screen: on its
+ * own desktop, and in a DirectDraw mode it follows (dd_follow). An
+ * exclusive program that draws its 8-bit screen with GDI (MechWarrior 2's
+ * menus) realizes its palette there, as on Windows 98. */
 static void dac_write(int first, int n)
 {
-    if (!mode_set || dd_owned || screen.bpp != 8)
+    if (!mode_set || (dd_owned && !dd_follow) || screen.bpp != 8)
         return;
     dac_load(first, n, &screen_pal[first]);
 }
