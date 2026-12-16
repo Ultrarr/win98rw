@@ -422,7 +422,11 @@ static u32 VerQueryValue16(struct w16frame *f)
         *olen = (u16)vl;
     if (w16_trace) {
         const u32 *d = (const u32 *)v;
-        w16_log("VerQueryValue(%s) -> %u bytes: \"%.32s\" %x %x %x %x %x", sub, vl, sub[0] == '\\' && sub[1] == 'S' ? (const char *)v : "", vl > 3 ? d[0] : 0,
+        char t[33] = "";
+        if (sub[0] == '\\' && (sub[1] | 0x20) == 's')       /* a string value */
+            for (u32 i = 0; i < 32 && i < vl && v[i] >= ' '; i++)
+                t[i] = (char)v[i], t[i + 1] = 0;
+        w16_log("VerQueryValue(%s) -> %u bytes: \"%s\" %x %x %x %x %x", sub, vl, t, vl > 3 ? d[0] : 0,
                 vl > 7 ? d[1] : 0, vl > 11 ? d[2] : 0, vl > 15 ? d[3] : 0, vl > 19 ? d[4] : 0);
     }
     return 1;
