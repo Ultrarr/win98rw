@@ -8,16 +8,26 @@
 # kernel32
 kernel32 console testCtrlHandler        Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
 kernel32 console testWaitForConsoleInput  Windows 98 has no RegisterWaitForSingleObject: the wait for its callback never ends (it hangs there too)
+kernel32 console test_AttachConsole_child  Windows 98 fails it too: it tests AttachConsole (Windows XP), which Windows 98 lacks
 kernel32 console test_CreateProcessCUI  Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
 kernel32 console test_CtrlHandlerSubsystem  Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
 kernel32 console test_FreeConsole       Windows 98 crashes in it too (no RtlGetCurrentPeb: it reads the NT PEB through a null pointer)
+kernel32 console test_GetConsoleFontSize  Windows 98 fails it too: it tests GetConsoleFontSize and GetCurrentConsoleFont (Windows XP), which Windows 98 lacks
+kernel32 console test_GetConsoleOriginalTitleA  Windows 98 fails it too: it tests GetConsoleOriginalTitleA (Windows Vista), which Windows 98 lacks
+kernel32 console test_GetConsoleOriginalTitleW  Windows 98 fails it too: it tests GetConsoleOriginalTitleW (Windows Vista), which Windows 98 lacks
+kernel32 console test_GetCurrentConsoleFont  Windows 98 fails it too: it tests GetCurrentConsoleFont (Windows XP), which Windows 98 lacks
 kernel32 console test_ReadConsole       waits for keyboard input on Windows 98 too (it hangs there)
+kernel32 console test_SetCurrentConsoleFontEx  Windows 98 fails it too: it tests SetCurrentConsoleFontEx (Windows Vista), which Windows 98 lacks
+kernel32 console test_console_as_root_directory  Windows 98 fails it too: it tests an NT path through RtlInitUnicodeString (ntdll), which Windows 98 lacks
+kernel32 console test_new_screen_buffer_color_attributes  Windows 98 fails it too: it tests Get/SetConsoleScreenBufferInfoEx (Windows Vista), which Windows 98 lacks
 kernel32 debugger test_ExitCode         Windows 98 fails it too: it reads the just-in-time debugger from WIN.INI, not the NT registry key the test sets, so each crashing child waits in its error box and the test runs out of time
+kernel32 debugger test_OutputDebugString Windows 98 crashes in it too (no KERNELBASE.DLL: it calls a NULL pointer)
 kernel32 debugger test_debugger         Windows 98 crashes in it too (CreateRemoteThread)
 kernel32 debugger test_kill_on_exit       Windows 98 crashes in it too
-kernel32 debugger test_OutputDebugString Windows 98 crashes in it too (no KERNELBASE.DLL: it calls a NULL pointer)
 kernel32 directory test_RemoveDirectoryA  Windows 98 crashes in it too (the NT PEB's current directory handle)
+kernel32 file test_ReplaceFileA        Windows 98 fails it too: it tests ReplaceFileA (Windows 2000), which Windows 98 lacks
 kernel32 file test__lcreat              Windows 98 crashes in it too (NT path names)
+kernel32 file test_eof                 Windows 98 fails it too: it tests GetFileSizeEx (Windows 2000), which Windows 98 lacks
 kernel32 file test_hard_link           Windows 98 crashes in it too (no NtQueryInformationFile: the name it reads was never written)
 kernel32 file test_symbolic_link         Windows 98 crashes in it too (symbolic links are Windows Vista's)
 kernel32 heap test_GlobalAlloc           Windows 98 crashes in it too
@@ -40,30 +50,44 @@ kernel32 sync test_WaitForSingleObject  Windows 98 crashes in it too (calls NtWa
 kernel32 sync test_alertable_wait      Windows 98 crashes in it too (its thread calls NtWaitForMultipleObjects, which its NTDLL does not have)
 kernel32 sync test_apc_deadlock        Windows 98 crashes in it too (its thread calls NtAllocateVirtualMemory, which its NTDLL does not have)
 kernel32 sync test_slist                Windows 98 crashes in it too (interlocked singly linked lists are Windows XP's)
+kernel32 sync test_timer_queue         Windows 98 fails it too: it tests timer queues, CreateTimerQueue and its relatives (Windows 2000), which Windows 98 lacks
+kernel32 thread test_CreateRemoteThreadEx_affinity  Windows 98 crashes in it too (reads the NT PEB through RtlGetCurrentPeb, which its NTDLL does not have)
 kernel32 thread test_thread_actctx      Windows 98 crashes in it too (activation contexts are Windows XP's)
 kernel32 thread test_thread_description  Windows 98 crashes in it too (thread descriptions are Windows 10's)
 kernel32 thread test_thread_processor   Windows 98 crashes in it too (calls NtSetInformationThread, which its NTDLL does not have)
-kernel32 thread test_CreateRemoteThreadEx_affinity  Windows 98 crashes in it too (reads the NT PEB through RtlGetCurrentPeb, which its NTDLL does not have)
+kernel32 time test_GetSystemTimeAsFileTime  Windows 98 fails it too: it tests it against NtQuerySystemTime (ntdll), which Windows 98 lacks
+kernel32 time test_processor_idle_cycle_time  Windows 98 fails it too: it tests QueryIdleProcessorCycleTime (Windows Vista), which Windows 98 lacks
+kernel32 version test_VerifyVersionInfo  Windows 98 fails it too: it tests VerifyVersionInfo (Windows 2000), which Windows 98 lacks
 kernel32 virtual test_CreateFileMapping  Windows 98 crashes in it too (NtQuerySection)
 kernel32 virtual test_MapViewOfFile     Windows 98 crashes in it too (calls NtQuerySection, which its NTDLL does not have)
 kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too
 kernel32 virtual test_VirtualProtect    Windows 98 crashes in it too (NtProtectVirtualMemory)
+kernel32 volume test_GetVolumeNameForVolumeMountPointA  Windows 98 fails it too: it tests volume mount points, GetVolumeNameForVolumeMountPoint (Windows 2000), which Windows 98 lacks
 kernel32 volume test_enum_vols          Windows 98 has no volume GUID names (FindFirstVolume; it crashes there)
 kernel32 volume test_mountmgr_query_points  Windows 98 crashes in it too (no NtDeviceIoControlFile: realloc of 0xCCCCCCCC bytes, then a null pointer)
 
 # user32
+user32 class test_actctx_classes       Windows 98 fails it too: it tests window classes in activation contexts (Windows XP), which Windows 98 lacks
 user32 class test_class_name           Windows 98 crashes in it too (RegisterClassExW fails there: no window, then a null class name)
+user32 class test_comctl32_class       Windows 98 fails it too: it tests COMCTL32 6 classes through activation contexts (Windows XP), which Windows 98 lacks
 user32 class test_uxtheme               Windows 98 has no UXTHEME.DLL (it crashes there)
 user32 class test_wndproc_forwards     Windows 98 crashes in it too (no RtlImageDirectoryEntryToData: the export table it reads is never found)
 user32 clipboard test_messages          Windows 98 hangs in it too
 user32 cursoricon test_monochrome_icon  Windows 98 hangs in it too
 user32 dde test_dde_aw_transaction      Windows 98 crashes in it too
 user32 edit test_fontsize               Windows 98 hangs in it too
+user32 input test_DefRawInputProc      Windows 98 fails it too: it tests raw input, DefRawInputProc (Windows XP), which Windows 98 lacks
+user32 input test_rawinput             Windows 98 fails it too: it tests raw input, RegisterRawInputDevices (Windows XP), which Windows 98 lacks
 user32 menu test_menu_add_string        Windows 98 hangs in it too
 user32 msg test_mdi_messages            Windows 98 crashes in it too
 
 # gdi32
 gdi32 bitmap test_createdibitmap        Windows 98 crashes in it too
+gdi32 font test_AddFontMemResource     Windows 98 fails it too: it tests AddFontMemResourceEx (Windows 2000), which Windows 98 lacks
+gdi32 font test_GetCharWidthI          Windows 98 fails it too: it tests GetCharWidthI (Windows 2000), which Windows 98 lacks
+gdi32 font test_GetFontUnicodeRanges   Windows 98 fails it too: it tests GetFontUnicodeRanges (Windows 2000), which Windows 98 lacks
+gdi32 font test_GetGlyphIndices        Windows 98 fails it too: it tests GetGlyphIndicesW (Windows 2000), which Windows 98 lacks
+gdi32 font test_long_names             Windows 98 fails it too: it tests fonts added with AddFontResourceExA (Windows 2000), which Windows 98 lacks
 
 # comctl32
 comctl32 imagelist test_color_table     Windows 98 crashes in it too
