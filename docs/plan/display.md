@@ -51,8 +51,9 @@ active GDI screen.
    The explicit PnP control gives the same results. NE fixup type 9
    and the mini-VDD's zero VRAM size are explained in #459. Open: the
    direct `/L` probe [faults](../cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
-   (no Windows counterpart); `DriverInit` returns zero on the active
-   screen, not yet compared with SE.
+   (no Windows counterpart). `DriverInit` returns zero on the active
+   screen on SE as well ([DIPROBE](../cleanroom/win16-display.md#driverinit-on-the-active-screen));
+   only the DDVERSIONINFO escape result differs (−1 on SE, 0 here).
 
 For each bus and package record both depths, `EnableDevice`, PDEVICE type
 and pitch, pixel readback after PATCOPY and SRCCOPY, active `W16TEST /D`,

@@ -1154,13 +1154,37 @@ The direct probe enables the display driver while another driver owns
 the screen, which Windows 98 never does, and it has no Windows 98 SE
 counterpart to compare with. DirectDraw through the active screen
 (W16TEST /D without /L, HALTEST /V, /T and /M) passes on both buses,
-so the direct probe is kept as a diagnostic only. DriverInit returning
-zero on the active screen remains the open difference.
+so the direct probe is kept as a diagnostic only. DriverInit returns
+zero on the active screen on Windows 98 SE as well; see
+[DriverInit on the active screen](#driverinit-on-the-active-screen).
 
 Both PCI and AGP returned primary F0000000h, pitch 1280, DD callback
 flags B2h and surface callback flags F3Bh through the active screen.
 PCI reported 42 modes and one heap. AGP reported 46 modes and two
 heaps. The first heap started at F0098300h on both.
+
+### DriverInit on the active screen
+
+`DIPROBE.EXE` (`tools/diprobe`) repeats the start of the HAL from Win32
+on a DISPLAY DC, as DDRAW.DLL does: ExtEscape QUERYESCSUPPORT(DCICOMMAND),
+DCICOMMAND DDVERSIONINFO and DDGET32BITDRIVERNAME, LoadLibrary of the
+named DLL and a call of its entry with the returned context, twice.
+On 86Box build 11669 with stock ATIR3 at 640×480×16 (16.12):
+
+| Result | Windows 98 SE, AGP and PCI | win98rw, AGP and PCI |
+|---|---|---|
+| QUERYESCSUPPORT(DCICOMMAND) | 255 | 255 |
+| DDVERSIONINFO | −1, HAL version 0 | 0, HAL version 0 |
+| DDGET32BITDRIVERNAME | 1, ATIR3D32.DLL, DriverInit | the same |
+| DriverInit | 0 | 0 |
+
+Both passes gave the same results. So ATIR3's DriverInit returns zero
+on Windows 98 SE too, and DirectDraw continues with DDNEWCALLBACKFNS
+and DDCREATEDRIVEROBJECT. During DriverInit on win98rw, ATIR3D16.DLL
+loads, connects its thunk, creates a DC and makes six GDI.38 Escape
+calls; no import is missing. The DDVERSIONINFO result differs: −1 on
+SE and 0 on win98rw, with no output on either. DDRAW.DLL does not use
+this result, so the difference is recorded but not changed.
 
 ### Win16 Escape during DriverInit
 

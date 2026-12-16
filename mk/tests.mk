@@ -53,6 +53,13 @@ $(B)/VMPROBE.EXE: tools/vmprobe/vmprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
+# DirectDraw HAL start (DriverInit) from Win32 on the active screen, both systems.
+$(B)/DIPROBE.EXE: tools/diprobe/diprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Nonlocal (AGP) video memory on Windows 98 and win98rw (docs/cleanroom/gart.md).
 $(B)/NLPROBE.EXE: tools/nlprobe/nlprobe.c
 	@mkdir -p $(B)
