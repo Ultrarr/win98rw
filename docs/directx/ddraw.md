@@ -550,14 +550,24 @@ and `SetOverlayPosition` calls.
   A failed call leaves the previous order intact. With a null target
   all buffers rotate. An explicit target swaps with the front.
 
-- `GetFourCCCodes` lists supported formats in driver order. YUY2
-  and UYVY need an even width and two bytes per pixel. A hosted
-  [display HAL](../cleanroom/ati-base.md#packed-yuv-overlays) can
-  also place a single offscreen surface in either format. If
-  `CanCreateSurface` explicitly accepts it and `CreateSurface`
-  returns `NOTHANDLED` without a buffer, DirectDraw allocates
-  complete rows in local video memory. The driver must still place
-  an overlay itself.
+- `GetFourCCCodes` lists supported formats in driver order. A hosted
+  [display HAL](../cleanroom/ati-base.md#planar-yuv-overlays) gives
+  every code of its list, as on Windows 98, without duplicates; the
+  built-in drivers give YUY2 and UYVY. FourCC widths must be even.
+  DirectDraw knows these layouts and stores their bit count: YUY2 and
+  UYVY (16, two bytes per pixel), YV12 and IYUV (12) and YVU9 and IF09
+  (9). The planar ones are a Y plane of `lPitch` bytes per row, then
+  two chroma planes with the pitch and height divided by 2 (by 4 for
+  the 9-bit ones; IF09 adds one bit per 4×4 block); `Lock` with a
+  rectangle points into the Y plane. A driver buffer must cover all
+  planes. Other codes keep the program's bit count and the driver's
+  buffer is taken as it is. The HEL does not fill or copy planar YUV
+  or unknown codes (`DDERR_UNSUPPORTED`); the driver's `Blt` can.
+- A hosted HAL can also place a single offscreen surface in these
+  formats. If `CanCreateSurface` explicitly accepts it and
+  `CreateSurface` returns `NOTHANDLED` without a buffer, DirectDraw
+  allocates complete rows for all planes in local video memory, for
+  a known layout only. The driver must still place an overlay itself.
 - Overlays live in video memory. A system-memory request gives
   `DDERR_NOOVERLAYHW` on the hosted path and `DDERR_INVALIDCAPS`
   on the built-in path. Only the built-in path accepts flipping

@@ -705,7 +705,7 @@ ddcb:   dd      48, 32h                 ; CreateSurface, CanCreateSurface, WaitF
 %ifdef RECT_HEAP
 surfcb: dd      64, 129h                ; DestroySurface, Lock, Blt, GetBltStatus
 %else
-fourcc: db      'UYVY', 'TEST', 'UYVY', 'YUY2'
+fourcc: db      'UYVY', 'TEST', 'UYVY', 'YV12', 'YUY2', 'YVU9'
 surfcb: dd      64, 0D2Bh               ; also UpdateOverlay, SetOverlayPosition and Flip
 %endif
         times 14 dd 0
@@ -744,7 +744,7 @@ halinfo:
         dd      60
         dd      0, 0, 0, 0, 0           ; GetDriverInfo, mode index, FOURCCs, modes
 %else
-        dd      1, 0, 4                 ; max visible, current, FourCC count
+        dd      1, 0, 6                 ; max visible, current, FourCC count
         times 13 dd 0                   ; alignment fields and ROPs
         dd      21010h                  ; DDSCAPS_ZBUFFER, DDSCAPS_TEXTURE and DDSCAPS_FLIP
         times 45 dd 0

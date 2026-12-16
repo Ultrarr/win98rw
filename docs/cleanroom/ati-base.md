@@ -1226,8 +1226,34 @@ the same bars as Y followed by V and U, subsampled 4×4 for the
 9-bit formats and 2×2 for YV12, produced a distorted image for
 YV12 and solid magenta for the other two on SE. Show, move and
 hide all returned success. This test does not distinguish a layout
-issue from a limitation of the emulated scaler. Leave these codes
-out of the supported list until the output is verified.
+issue from a limitation of the emulated scaler. See
+[planar YUV overlays](#planar-yuv-overlays) for how DirectDraw
+treats these codes.
+
+#### Planar YUV overlays
+
+Windows 98 SE gives the driver's FourCC list unchanged, including a
+code DirectDraw has no layout for (ATIR3's VBID), and lets the
+driver's CanCreateSurface and CreateSurface decide (IYUV above). So
+win98rw lists every code of a hosted driver, in its order, without
+duplicates, and passes requests for any of them to the driver.
+
+DirectDraw still checks what it can. For YUY2 and UYVY it stores
+16 bits. For YV12 and IYUV it stores 12 and for YVU9 and IF09 9. It
+takes the planar layout as a Y plane of the driver's pitch, then
+two chroma planes at half the pitch and height (a quarter for the
+9-bit codes; IF09 adds one bit per 4×4 block). The driver's block
+must cover every plane. BASE's blocks above do: 4160 bytes at pitch
+64 hold the 3072 of 64×32 YV12. A rectangle passed to Lock is in
+the Y plane. The HEL does not fill or copy planar YUV or a code it
+does not know. Without a driver buffer for an accepted offscreen
+request, the runtime places all planes, for a known layout only.
+For an unknown code the driver's buffer is taken as it is.
+
+The regression test is the test HAL (W16DISP.DRV with W16THAL.DLL),
+which lists a duplicate, an unknown code, two packed and two planar
+codes, refuses YVU9 offscreen surfaces and allocates planar buffers
+as BASE does; HALTEST prints "driver planar YUV: PASS".
 
 #### Overlay colour keys
 
