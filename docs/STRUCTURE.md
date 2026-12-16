@@ -278,6 +278,19 @@ quick check or full run of the branch (or from the run given), converts
 it with `qemu-img` and uploads `win98rw-system-vdi-<cpu>` with
 `system.vdi`, in about a minute.
 
+**Release images** (`.github/workflows/release.yml`, workflow `Release
+images`) runs by hand only (Actions → Release images → Run workflow,
+with a commit, branch or tag and a CPU build or `all`). It builds
+`system.img` of that commit (`make system`, no tests, with `VCREDIST`
+and `DRIVERPACK` forced off and a check that the disk has no
+`C:\VCREDIST` or `C:\DRIVERS`), converts it to `.vdi` and publishes both
+with `SHA256SUMS-<cpu>.txt` as the GitHub pre-release `build-<10-digit
+commit>`: `win98rw-<cpu>-<commit>.img` and `.vdi`. Running it again for
+the same commit replaces or adds files in that release. Release files,
+unlike artifacts, download without a GitHub account
+([Downloads without a GitHub account](testing/boot.md#downloads-without-a-github-account)).
+About 15 minutes per build.
+
 **The full run** (`.github/workflows/full.yml`, workflow `Full`) has
 every build, every group of runs, Wine's tests and the measurements
 against Windows 98 and the previous full run. It runs:

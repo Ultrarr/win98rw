@@ -96,6 +96,10 @@ Every CI run publishes `system.img`, a disk image with the whole system
 it to a CF or SD card in an IDE adapter, or attach it to QEMU or 86Box,
 and it boots into the desktop; there is no install step. Details, the
 other images and the manual checks: [docs/TESTING.md](docs/TESTING.md).
+Artifacts need a GitHub login; the workflow **Release images** (run by
+hand) publishes `system.img` and a VirtualBox `.vdi` of any commit as a
+pre-release that downloads without one
+([docs/testing/boot.md](docs/testing/boot.md#downloads-without-a-github-account)).
 
     qemu-system-i386 -cpu pentium3 -m 64 -hda system.img
 
