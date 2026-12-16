@@ -12,7 +12,7 @@ also differ in board, CPU and video memory.
 
 | ID | State | Next result or control |
 |---|---|---|
-| C01 | C01b Done (#446, #456, #459); C01a open | [ATIR3](#c01-rage-pro) passes on Rage Pro PCI and AGP. Repeat full BASE (C01a). Keep the `eBMMode=00` control separate. |
+| C01 | C01b Done (#446, #456, #459); C01a partial (#462) | [ATIR3](#c01-rage-pro) passes on Rage Pro PCI and AGP. Full BASE (C01a) passes with explicit display PnP; the default start is left. Keep the `eBMMode=00` control separate. |
 | C02 | Partial | LT Pro AGP `1002:4C42` is the closest M1 stand-in. BASE passed `/D` from 8 bpp and `/T` at 16 bpp. Check both depth transitions, `/V`, `/M`, restore and a game against C01. |
 | C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
@@ -33,7 +33,12 @@ active GDI screen.
    as a control. On 16 December 2026, with GART both on and off,
    loading selector `0016h` after VDD 83h (`ECX=475C0001h`) caused a
    general protection fault. Compare the mini-VDD reply and selector
-   at the first divergence. Keep [A06](games.md#a-directdraw-and-gdi)
+   at the first divergence. With explicit display PnP the stop at
+   `DF:2380` after VDD 87h was the null-pointer page closed to the
+   driver's USE32 segment: fixed in #462, W16TEST 114. With explicit
+   PnP and `W98RW_DDRAW_WC=0` the first desktop, `DISPCHK /D` and
+   HALTEST `/V` and `/T` now pass on AGP and PCI. Left: the start
+   without `W98RW_VDD_PNP` (selector `0016h`), then C06b. Keep [A06](games.md#a-directdraw-and-gdi)
    separate. If the desktop opens, take the C06b measurements.
 2. **C01b · Stock ATIR3.** The `EnableDevice` stop in #444 predates the
    [NE type 11/13 correction](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)

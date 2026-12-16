@@ -125,6 +125,8 @@ enttab: db      7, 0FFh
         dw      0
 %assign s s+1
 %endrep
+        db      1, 2, 1                 ; ordinal 17 in the USE32 segment
+        dw      low32
         db      0
 enttab_end:
 
@@ -739,6 +741,16 @@ version32:
 .bad:   xor     eax, eax
         xor     edx, edx
         retfw
+; Read the BIOS memory size at 0:413h through __0000H from 32-bit code
+; of a 16-bit module, as ATI2DRAE.DRV reads through a selector with
+; base 0: the null-pointer page is closed only to Win32 code.
+low32:  push    es
+        mov     es, [cs:zero_sel]
+        movzx   eax, word [es:413h]
+        pop     es
+        xor     edx, edx
+        retfw
+zero_sel dw     0FFFFh
 version_ptr dw  0FFFFh, 0FFFFh, 0A55Ah, 0A55Ah
 data_ptr dw     0FFFFh, 0FFFFh, 0C33Ch
 added_off dd    10000h
@@ -746,7 +758,9 @@ last_sel dw     0FFFFh
 type9_slot dw   0FFFFh, 1234h
 use32_end:
         section use32reloc follows=use32code align=1 vstart=0
-        dw      5
+        dw      6
+        db      2, 1
+        dw      zero_sel, 1, 183        ; KERNEL.__0000H
         db      11, 1
         dw      version_ptr, 1, 3       ; KERNEL.GetVersion
         db      11, 0
