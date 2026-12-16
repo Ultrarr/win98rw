@@ -9,6 +9,9 @@
  * and the ATI keys with their values before DirectDrawCreate, and the
  * heap list DirectDraw keeps for the driver (VIDMEMINFO in the global
  * object, found by the display size; layout from the DDK's ddrawi.h).
+ * /P dumps the configuration space of every PCI function on buses 0
+ * and 1 (mechanism 1, ports CF8h/CFCh) before and after DirectDrawCreate:
+ * the AGP bridge's aperture registers and both AGP capability blocks.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0500
@@ -196,6 +199,38 @@ static void surface(const char *name, DWORD caps, DWORD w, DWORD h)
     IDirectDrawSurface_Release(s);
 }
 
+static DWORD pci_read(int bus, int dev, int fn, int reg)
+{
+    DWORD a = 0x80000000u | (DWORD)bus << 16 | (DWORD)dev << 11 | (DWORD)fn << 8 | (DWORD)reg, v;
+    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"(0xCF8));
+    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"(0xCFC));
+    return v;
+}
+
+static void pci_dump(const char *when)
+{
+    for (int bus = 0; bus < 2; bus++)
+        for (int dev = 0; dev < 32; dev++)
+            for (int fn = 0; fn < 8; fn++) {
+                DWORD id = pci_read(bus, dev, fn, 0);
+                if ((id & 0xFFFF) == 0xFFFF) {
+                    if (!fn)
+                        break;
+                    continue;
+                }
+                for (int r = 0; r < 256; r += 32) {
+                    DWORD v[8];
+                    for (int i = 0; i < 8; i++)
+                        v[i] = pci_read(bus, dev, fn, r + i * 4);
+                    wsprintfA(line, "NLPROBE: pci %s %d:%d.%d %02x: %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx",
+                              when, bus, dev, fn, r, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+                    note(line);
+                }
+                if (!fn && !(pci_read(bus, dev, 0, 12) & 0x800000))
+                    break;                  /* single function */
+            }
+}
+
 void WINAPI start(void)
 {
     log_file = CreateFileA("C:\\NLPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
@@ -204,10 +239,14 @@ void WINAPI start(void)
     else
         SetFilePointer(log_file, 0, NULL, FILE_END);
     const char *cmd = GetCommandLineA();
-    int regs = 0;
+    int regs = 0, pci = 0;
     for (const char *c = cmd; *c; c++)
         if (c[0] == '/' && (c[1] == 'R' || c[1] == 'r'))
             regs = 1;
+        else if (c[0] == '/' && (c[1] == 'P' || c[1] == 'p'))
+            pci = 1;
+    if (pci)
+        pci_dump("before");
     if (regs) {
         dump_key(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\Display", 3);
         dump_key(HKEY_LOCAL_MACHINE, "Software\\ATI Technologies", 4);
@@ -224,6 +263,8 @@ void WINAPI start(void)
     IDirectDraw_Release(d1);
     IDirectDraw2_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL);
     gart_values("created");
+    if (pci)
+        pci_dump("created");
     DDCAPS hw = { 0 }, em = { 0 };
     hw.dwSize = em.dwSize = sizeof hw;
     IDirectDraw2_GetCaps(dd, &hw, &em);
