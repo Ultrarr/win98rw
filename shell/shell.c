@@ -1374,8 +1374,9 @@ static void task_click(int i)
 
 /* ---- SHELL /T: self test for CI ---------------------------------------- */
 /* Driven by a timer: a top-level window must get a task button through the
- * shell hook (or polling) and lose it when destroyed, Ctrl+Esc's
- * SC_TASKLIST must open the Start menu and EndMenu close it, and the work
+ * shell hook (or polling) and lose it when destroyed, SC_TASKLIST and a
+ * real Ctrl+Esc (typed by scripts/qemu-input.py after "SHELL: input
+ * ctrlesc") must open the Start menu and EndMenu close it, and the work
  * area must leave room for the bar, a folder of the Start Menu folder must
  * show in Programs. The strings must come from our
  * resources in the user's language, DOSPRMPT.DLL's from its own (the
@@ -1787,16 +1788,27 @@ static void test_tick(void)
         if (!start_down) { test_end(5, "SC_TASKLIST did not open the Start menu"); return; }
         EndMenu();
         return;
-    case 3:
+    case 3: {
+        /* Ctrl+Esc pressed for real: the test runner types it through the
+         * QEMU monitor (scripts/qemu-input.py), USER32 turns it into
+         * SC_TASKLIST for the shell hook window. Up to 20 s for the key. */
+        static int tries;
+        if (start_down) { EndMenu(); return; }
+        if (!tries) debugcon("SHELL: input ctrlesc\n");
+        if (++tries > 66) { test_end(50, "Ctrl+Esc did not open the Start menu"); return; }
+        test_step--;
+        return;
+    }
+    case 4:
         if (start_down) { test_end(6, "Start menu did not close"); return; }
         DestroyWindow(test_wnd);
         return;
-    case 4:
+    case 5:
         if (has_task(test_wnd)) { test_end(7, "task button left after DestroyWindow"); return; }
         test_wnd = NULL;
         launch("GUITEST.EXE /P");   /* a Win32 program: a process of its own */
         return;
-    case 5: {
+    case 6: {
         /* its window gets a task button; a click on it activates the window
          * of the other process, WM_CLOSE ends it */
         static int tries;
@@ -1816,7 +1828,7 @@ static void test_tick(void)
         PostMessageA(test_wnd, WM_CLOSE, 0, 0);
         return;
     }
-    case 6: {
+    case 7: {
         static int tries;
         if (IsWindow(test_wnd)) {
             if (++tries > 100) { test_end(15, "GUITEST.EXE /P did not end on WM_CLOSE"); return; }
@@ -1827,13 +1839,13 @@ static void test_tick(void)
         test_wnd = NULL;
         return;
     }
-    case 7:
+    case 8:
         /* a program whose image does not fit in memory and the swap file
          * (tests/bigimg.c, 1.75 GB of zeros): it ends at once, and the
          * shell says that memory is short */
         launch("BIGIMG.EXE");
         return;
-    case 8: {
+    case 9: {
         static int tries;
         static char text[256];
         HWND box = FindWindowA(NULL, "BIGIMG.EXE");
@@ -1853,7 +1865,7 @@ static void test_tick(void)
         if (!seen) { test_end(18, "BIGIMG.EXE: the box does not name the program"); return; }
         return;
     }
-    case 9: {
+    case 10: {
         /* CreateProcessA: a missing program fails, a DOS program runs (text
          * mode and back) and its exit code arrives */
         static char none[] = "NOSUCH.EXE", dos[] = "XMSTEST.COM";
@@ -1881,7 +1893,7 @@ static void test_tick(void)
         launch("@dos");             /* the Start menu's MS-DOS Prompt */
         return;
     }
-    case 10: {
+    case 11: {
         /* the DOS window has a task button; EXIT ends its VM and the window */
         static const BYTE exit_keys[] = { 0x12, 0x2D, 0x17, 0x14, 0x1C };   /* e x i t Enter */
         test_wnd = FindWindowA("W98RW_DosPrompt", NULL);
@@ -1901,7 +1913,7 @@ static void test_tick(void)
         if (!IsWindow(test_wnd)) {
             test_wnd = NULL;
             test_end(0, "");
-        } else if (test_step > 10 + 100) {
+        } else if (test_step > 11 + 100) {
             test_end(12, "MS-DOS Prompt did not end on EXIT");
         }
         return;
