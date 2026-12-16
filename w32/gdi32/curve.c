@@ -203,8 +203,9 @@ static void inside_frame(struct dc *d, int *l, int *t, int *r, int *b, int ring)
  * the outline Ellipse draws: from the outline pixel nearest the point
  * where the start radial meets the ellipse, counterclockwise on screen
  * whatever the arc direction, to the one nearest the end radial's point.
- * Pies and chords draw their lines from those points rounded, and the
- * pie's centre is the box's, rounded down. */
+ * Pies and chords draw their lines from those points (in half pixels,
+ * their offsets from the centre cut toward it), and the pie's centre is
+ * the box's, rounded down. */
 #ifndef ARC_END
 #define ARC_END 0
 #endif
@@ -245,9 +246,11 @@ static int ring_arc(struct dc *d, int l, int t, int r, int b, int x1, int y1, in
             px = cx + dx * f;
             py = cy + dy * f;
         }
+        /* the point for the lines and styled arcs: twice its offset
+         * from the centre cut toward it, then halved rounding up */
         POINT *pt = k ? &ra->pe : &ra->ps;
-        pt->x = round_(px);
-        pt->y = round_(py);
+        pt->x = (q.left + q.right + (int)(2 * (px - cx)) + 1) >> 1;
+        pt->y = (q.top + q.bottom + (int)(2 * (py - cy)) + 1) >> 1;
         /* the nearest pixel centre; ties to the lower right */
         px += 0.01;
         py += 0.01;
