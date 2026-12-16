@@ -17,7 +17,7 @@ also differ in board, CPU and video memory.
 | C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
-| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) can run on the C01a desktop now. C06c covers blit flags and automatic placement. |
+| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured: the GART works, but BASE lists no nonlocal heap on win98rw (C06d). C06c covers blit flags and automatic placement. |
 | C07 | Partial (#464) | The kernel now offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro pass with it. Repeat on LT Pro AGP, XL PCI and Radeon (QEMU RV100). |
 | C08 | Partial (#446, #464) | `W98RW_W16PTR` was removed and display PnP is the default. Full BASE on Rage Pro AGP passed `DISPCHK /D` without `W98RW_DDRAW_WC=0`; test that on PCI, with ATIR3 and on Pentium II before retiring the override. |
 
@@ -90,6 +90,25 @@ copies in both directions, memory return and mode changes separately.
 on this profile. Derive the size and address from the reservation.
 Use PCI and `W98RW_GART=OFF` as controls. Without a reservation the
 runtime must leave the nonlocal heap flags clear.
+
+Measured (#PRNUM, 86Box 11669, build dc1f6e1, 640×480×8, no display
+overrides but `W98RW_DDRAW_WC=0`). The kernel loads `PCIMP.PCI` (it
+needs `PCI.DLL` in SYSTEM), the driver reserves 1,024 GART pages
+through VDD 83h `ECX=1Eh` (linear E0008000h, aperture E6000000h) and
+`GARTTEST /A` passes. DirectDraw still has 8,056,832 local bytes and no
+nonlocal heap: caps2 48B87Dh, nonlocal requests fail with
+`DDERR_NONONLOCALVIDMEM`, `GARTAddress` E0008000h, `GARTPhysAddress` 0.
+SE on the same profile: caps2 48BE7Ch, 29,360,128 nonlocal bytes,
+C89EA000h and E6000000h, and an untyped texture goes to nonlocal
+memory. PCI and `W98RW_GART=OFF` leave the flags clear on win98rw, as
+required. `W16TEST /D` shows why: on AGP and PCI the 16-bit DDHALINFO
+lists one heap, the local one (`F084F800h`–`F0FFE7FFh` on AGP), with
+caps2 40B87Ch, so the runtime has no nonlocal template. 32 MiB of
+aperture less the driver's 4 MiB is SE's 28 MiB.
+
+**C06d.** Find which answer makes BASE list a nonlocal heap on SE:
+the VDD 83h `1Eh`/`1Fh` replies, the DDRAW VxD, the registry or a later
+`DDHAL_SetInfo`. Copies, memory return and mode changes wait for it.
 
 **C06c.** Compare direction-specific nonlocal blit caps and automatic
 placement against the operations the installed driver actually accepts.

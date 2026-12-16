@@ -40,6 +40,11 @@ address, a pattern written and read back) and the `GARTAddress` and
 `C:\NLPROBE.LOG`. In CI the same path runs with a test driver
 (`HALTEST /N` on `wdm.img`, [cleanroom/gart.md](../cleanroom/gart.md#7-directdraw-nonlocal-heaps)).
 
+With full BASE the kernel log fills with VDD traces and loses its
+middle; send COM1 to a pipe to keep the `gart:` lines. `PCIMP.PCI`
+needs `PCI.DLL` in `C:\WINDOWS\SYSTEM` (`ntkern: PCIMP.PCI needs
+PCI.dll` otherwise).
+
 `W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
 the miniport loads when the system has an AGP display adapter. `ON`
 loads it on any board with a known host bridge, `OFF` never.
