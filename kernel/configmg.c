@@ -1259,18 +1259,21 @@ static void start_node(struct devnode *d, struct ddb *dd, const char *file)
     kprintf("configmg: %s started by %s: CR %x\n", d->id, file, cr);
 }
 
-/* Only notify a loaded mini-VDD explicitly named for this boot. Some
- * display drivers still fault during PnP (docs/TESTING.md). Never pick
- * a VxD by load order, or use the display setting to load a new one. */
+/* Offer the enabled display node to the loaded mini-VDD that its
+ * software key names, as Windows 98 SE does at boot (docs/cleanroom/
+ * vdd.md, "Display devnode notification"): ATI BASE gives its display
+ * driver valid selectors only after it. W98RW_VDD_PNP=0 turns this
+ * off; a file name limits it to that mini-VDD. Never pick a VxD by load
+ * order, or use the display setting to load a new one. */
 static void display_boot(struct ddb *const *devs, const char *const *files, u32 n)
 {
     const char *name = vmm_getenv("W98RW_VDD_PNP");
-    if (!name || !*name || !display_dn || dev_disabled(display_dn->id))
+    if ((name && name[0] == '0' && !name[1]) || !display_dn || dev_disabled(display_dn->id))
         return;
     struct rkey *sk = config_dev_key(display_dn->id, 1, NULL, 0);
     const char *loader = reg_str(sk, "DevLoader");
     const char *mini = reg_str(reg_open(sk, "DEFAULT", 0), "minivdd");
-    if (!loader || !same_file(loader, "*vdd") || !mini || !same_file(mini, name))
+    if (!loader || !same_file(loader, "*vdd") || !mini || (name && *name && !same_file(mini, name)))
         return;
     for (u32 i = 0; i < n; i++)
         if (files[i] && same_file(mini, files[i])) {
