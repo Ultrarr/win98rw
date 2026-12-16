@@ -350,6 +350,35 @@ service call and no MMIO access, so it rests on state set earlier.
 On SE the 0Ch query had ESI = 0, EDI = an LDT selector and returned
 EAX = 1.
 
+### RV100 video BIOS tables on QEMU
+
+QEMU's `ati-vga` carries SeaVGABIOS, not an ATI video BIOS. A trace of
+VMM `_lmemcpy` calls made by ATI2VXAG at boot (arguments only) shows
+how the mini-VDD reads its BIOS tables there: it copies 2 bytes from
+linear 48h, 1 byte from linear 2, then 6Ah bytes from the address the
+first word gave (F841h, the offset of the INT 12h vector), and follows
+pointers from that block. So its BIOS image base is linear 0, and what
+it parses is the system VM's conventional memory: the interrupt vector
+table and whatever DOS keeps at those offsets. The calls are the same
+on Windows 98 SE and win98rw up to the third; the fourth source is
+4242h on SE and EB43h on win98rw, after which SE makes 127 copies
+(a table at 7DA0h) and win98rw 5.
+
+What the mini-VDD builds from this (in its first InquireInfo
+structure: 500h at offset 3Ch on SE, 1F4h here, and a capability flag) decides
+whether API 83h ECX = 20h is followed by 0Ch, and so whether
+EnableDevice succeeds (see [Mini-VDD boot on RV100](#mini-vdd-boot-on-rv100)).
+The differences in 83h ECX = 21h and 29h listed there come from the
+same reads. Everything else the driver reads before that point matched
+SE: MMIO, PCI configuration space through CONFIGMG and PCI BIOS, VMM
+and VDD answers, and the registry.
+
+The data is not an OS interface: on real hardware the same reads would
+find a different image, and on QEMU SE succeeds only because of what
+its own DOS left at those addresses. win98rw does not imitate SE's
+conventional memory layout for this. A Radeon 7000 check of
+EnableDevice needs a machine with an ATI video BIOS.
+
 ### First BASE registration query
 
 On the Rage Pro PCI profile at 640×480×8, a trace of the call from
