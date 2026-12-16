@@ -149,8 +149,10 @@ Pentium III/64 MiB profiles, with QEMU's COM1 on a socket whose far end
 is `scripts/serpeer.py`.
 
 - `SERTEST /T` (`tests/sertest.c`): the port at 3F8h, by IRQ, with a
-  FIFO; a line out; then, with the log stopped, 32 KiB sent and echoed
-  back by the peer, compared byte for byte, with no byte lost.
+  FIFO. Before writing its own line the test waits up to five seconds for
+  the transmit counter to cover the boot log, including CR LF conversion.
+  It then stops the log and sends 32 KiB. The peer echoes them back and
+  SERTEST compares them byte for byte, with no byte lost.
 - `SERDOS /T` (`tests/serdos.asm`): a DOS program reads the line status
   and writes a line by polling. The kernel gives the port up.
 - `SERTEST /T /G`: the kernel reports no port and refuses to send.
