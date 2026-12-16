@@ -1,0 +1,12 @@
+; PCI.DLL (docs/cleanroom/gart.md): what a GART miniport imports, forwarded
+; to NTOSKRNL.EXE (ntkern/ntoskrnl/pci.c)
+LIBRARY PCI.DLL
+EXPORTS
+    PCIAllocatePages=NTOSKRNL.PCIAllocatePages
+    PCIFreePages=NTOSKRNL.PCIFreePages
+    PCIGetHandleInfo=NTOSKRNL.PCIGetHandleInfo
+    PCIGetVersion=NTOSKRNL.PCIGetVersion
+    PCILinToPhys=NTOSKRNL.PCILinToPhys
+    PCIReadConfig=NTOSKRNL.PCIReadConfig
+    PCISetPhysicalCacheTypeRange=NTOSKRNL.PCISetPhysicalCacheTypeRange
+    PCIWriteConfig=NTOSKRNL.PCIWriteConfig

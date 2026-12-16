@@ -1375,7 +1375,7 @@ ramp](directx/ddraw.md#gamma-control).
 
 #### Comparing pens with Windows 98
 
-`build/PENPROBE.EXE` (`make images`) draws 117 cases of styled and wide
+`build/PENPROBE.EXE` (`make images`) draws 178 cases of styled and wide
 pens on a 40×40 DIB section and logs a CRC per case, with `/A` the
 pictures as text, and what `ExtCreatePen`, `CreatePen` and `GetObject`
 answer. Without switches it writes `C:\PENPROBE.LOG` (appended) with the
@@ -1387,6 +1387,22 @@ results, and win98rw's own for the known differences) and ends
 with `tools/penprobe/mkref.py WIN98.LOG WIN98RW.LOG` from a Windows 98
 log and a win98rw `/A` log. The rules and the remaining differences are
 in [cleanroom/pens.md](cleanroom/pens.md).
+
+#### Comparing Flip with Windows 98
+
+Build `build/FLIPPROBE.EXE` with `make images`. On the default device
+and on an emulation-only one (`DDCREATE_EMULATIONONLY`) it logs what
+FlipToGDISurface answers with no primary, a single primary and a flip
+chain, 400 GetScanLine and GetVerticalBlankStatus results, and Flip
+without `DDFLIP_WAIT` right after a flip: GetFlipStatus, Lock, Blt and
+GetDC of the back buffer meanwhile, 200 such flips in a row and a flip
+after WaitForVerticalBlank, at 640×480×8 and 320×200×8 with one and two
+back buffers. Without switches it appends to `C:\FLIPPROBE.LOG` (for the
+Windows 98 StartUp folder); every line also goes to port E9h. On
+win98rw use `W32RUN FLIPPROBE /T`. The results are in
+[directx/ddraw.md](directx/ddraw.md#page-flips). QEMU's VGA turns the
+retrace bit over on every read of port 3DAh, so the counts of refused
+flips there depend on how often a driver reads it, not on time.
 
 #### Comparing primary gamma with Windows 98
 
@@ -1781,7 +1797,12 @@ ATI3DRAE.DLL. Do not import OPTIONS.REG. For 8 bpp use
 
 With [display buffer support](cleanroom/vdd.md#the-display-directory-query)
 on 86Box 11669, Rage Pro PCI and AGP, LT Pro AGP and XL PCI all passed
-from 8 bpp. Check for display HAL 1, both mode changes, the two colours
+from 8 bpp. A recheck on 2026-12-16 (both 86Box builds, GART on
+or off, also with the 2026-12-15 build) found that Rage Pro AGP with
+the full installation no longer opens the desktop: with the default
+settings the driver loads selector 0016h, the raw value the mini-VDD
+returned for VDD function 83h (ECX 475C0001h), and stops with #GP. That
+is not explained yet; PCI is not affected. Check for display HAL 1, both mode changes, the two colours
 and SRCCOPY, DirectDraw released and PASS. PCI also passed from
 640x480x16 with /D /8. In the VMM trace check that _LinPageLock
 and _LinPageUnLock have the same start page and count of 1,024.
@@ -2343,6 +2364,48 @@ surfaces in video memory at the desktop's mode:
 prints `ddraw: HAL of the display driver: ...` and the speed of blits in
 video memory through it (`SET W98RW_DDHAL=0` for the same numbers by our
 HEL); `DXTEST /T` the same way runs all DirectDraw checks on it.
+
+## AGP GART on 86Box
+
+This checks the kernel's GART services with the chipset miniport of
+Windows 98 itself ([cleanroom/gart.md](cleanroom/gart.md)). QEMU has no
+AGP chipset, so CI runs a fake miniport (`TESTMP.PCI` on `wdm.img`);
+the real one needs 86Box with an Intel 440BX board (for example the ASUS
+P3B-F) and an AGP card such as the ATI Rage Pro AGP.
+
+1. Copy `PCIMP.PCI` from `C:\WINDOWS\SYSTEM` of your own Windows 98 to
+   `C:\WINDOWS\SYSTEM` of the win98rw disk. It is not part of win98rw.
+2. Make sure the disk's registry has the key
+   `HKLM\System\CurrentControlSet\Services\VxD\PCI\GARTMiniports\71908086`
+   (`Name`, `Path` = `PCIMP.PCI`, `Instance` = `00 00 00 00`). Images
+   built from `tests/registry/base.reg` have the keys of all nine
+   chipsets of Windows 98's `MACHINE.INF`.
+3. Copy `GARTTEST.EXE` from `build/` and boot. The kernel log must show
+   `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086`.
+4. Run `GARTTEST /T` (reserve, commit, free through the vendor API) and
+   `GARTTEST /A`: it commits four pages, maps the AGP aperture and
+   checks that the aperture shows the same memory as the committed
+   pages, both ways. It prints `GARTTEST: PASS`.
+
+Result on 86Box (build 11669, P3B-F, Rage Pro AGP, 2026-12-16): the log
+shows `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086, instance
+0, features 0, aperture base e4000000`, `GARTTEST /A` passes (aperture
+E6000000h, four pages both ways), and `GARTTEST /T` passes with a
+chipset miniport since the test stopped expecting the two reservations
+to be adjacent.
+
+`NLPROBE.EXE` (`tools/nlprobe/`) shows what DirectDraw makes of the
+driver's nonlocal heap on either system: HAL caps, local and nonlocal
+total and free bytes, surfaces created in each heap (caps, pitch,
+address, a pattern written and read back) and the `GARTAddress` and
+`GARTPhysAddress` values ATI's drivers write under
+`HKLM\Software\ATI Technologies\Driver\NNNN\3DHAL`. It appends to
+`C:\NLPROBE.LOG`. In CI the same path runs with a test driver
+(`HALTEST /N` on `wdm.img`, [cleanroom/gart.md](cleanroom/gart.md#7-directdraw-nonlocal-heaps)).
+
+`W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
+the miniport loads when the system has an AGP display adapter. `ON`
+loads it on any board with a known host bridge, `OFF` never.
 
 ## What to send
 

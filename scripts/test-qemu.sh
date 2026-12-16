@@ -74,6 +74,11 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         grep -q 'DXTEST: windowed 16 bpp: PASS' "$log" || ok=0
         grep -q 'W16TEST: GDI driver object: PASS' "$log" || ok=0
         grep -q 'HALTEST: rectangular heap: PASS' "$log" || ok=0
+        # HALTEST runs on W16DISP and on W16RECT: both must pass, and only
+        # the W16RECT run checks the return to the desktop
+        (( $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") >= 2 )) || ok=0
+        grep -q 'HALTEST: DirectDraw desktop return: PASS' "$log" || ok=0
+        grep -q 'HALTEST: FAIL' "$log" && ok=0
         grep -q 'HALTEST: offscreen video memory, [0-9]* checks: PASS' "$log" || ok=0
         grep -q 'HALTEST: primary gamma, [0-9]* checks: PASS' "$log" || ok=0
         grep -q 'HALTEST: driver planar YUV: PASS' "$log" || ok=0
@@ -407,9 +412,12 @@ want video && for p in "486 20" "pentium3 64"; do
     for want in 'ntk: NTKERN loaded for VxD services' 'NTKTEST: at Device_Init, without NTOSKRNL: passed 0000003f, failed 00000000' \
         'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
         'WDMTEST: driver checks 3ff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
-        'WDMTEST: PASS' 'ALL TESTS DONE'; do
+        'WDMTEST: PASS' 'TESTMP: GARTInit instance 3, bridge 0:0 id 12378086' 'gart: win98rw test GART (TESTMP.PCI) for host bridge 12378086' \
+        'TESTMP: map 3 at +2000' 'GARTTEST: the test miniport' 'GARTTEST: PASS' 'TESTMP: free 8, ' \
+        'HALTEST: nonlocal heap at e' 'HALTEST: nonlocal video memory, [0-9]* checks: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
+    grep -q 'TESTMP: .*: BAD' "$log" && { ok=0; echo "    TESTMP found a wrong GART entry"; }
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "
     else

@@ -1288,6 +1288,7 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
     display_boot(devs, files, n);
     vdd_report();
     blaster_boot(devs, files, n);
+    gart_boot();                    /* AGP: the chipset's GART miniport, if there is one */
     ntk_boot();                     /* the WDM devices, if there are any */
 }
 

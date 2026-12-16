@@ -371,9 +371,13 @@ int pen_width(struct dc *d, const struct pen *p);
 int stroke_begin(struct dc *d, struct stroke *s);   /* 0: nothing to draw */
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1);
 void stroke_end(struct stroke *s);
+void stroke_pixel(struct stroke *s, int x, int y);   /* 1-pixel pens */
 void stroke_poly(struct dc *d, const POINT *p, int n, int closed);
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f);
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
+POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count);   /* mem_free it */
+void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch);
+double gdi_pseudo(double x, double y);
 BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch);
 void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const struct pen *p, int w);
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */

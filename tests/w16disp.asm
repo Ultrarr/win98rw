@@ -13,6 +13,8 @@
 ; on ReEnable and exports ValidateMode (by name, as Windows 98 looks it
 ; up): 8, 16 and 32 bpp when the screen fits the 1200 KiB "video
 ; memory", VALMODE_NO_NODAC at 24 bpp (MODEPROBE, docs/TESTING.md).
+; W16AGP.DRV is W16DISP.DRV with a 1 MiB nonlocal (AGP) heap template,
+; DDCAPS2_NONLOCALVIDMEM and W16THAL.DLL's GetDriverInfo (HALTEST /N).
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -602,6 +604,11 @@ fix_deletedc equ $ - 4
         call    copy4
         mov     [halinfo + 426], ds
 %endif
+%ifdef AGP
+        mov     si, shared + 40         ; GetDriverInfo
+        mov     di, halinfo + 416
+        call    copy4
+%endif
         mov     ax, [fbbase]            ; fpPrimary and the heap after the screen
         mov     dx, [fbbase + 2]
         mov     [halinfo + 16], ax
@@ -692,7 +699,7 @@ fbsel:  dw      0
 fbbase: dd      0
 pdev:   dd      0
 setinfo: dd     0
-shared: times 10 dd 0
+shared: times 12 dd 0
 s_hal:  db      'W16THAL.DLL', 0
 %ifdef RECT_HEAP
 s_entry: db     'InitZero', 0
@@ -721,20 +728,31 @@ mode_h: dw      480
 heap:   dd      2, 0, 640, 40h, 0, 800  ; offscreen plain allowed on the second pass
 %else
 heap:   dd      1, 0, 0, 0, 0, 0        ; VIDMEM: linear, set at run time
+%ifdef AGP
+        dd      19h, 0, 0FFFFFh, 0, 0, 0        ; nonlocal, write combining: 1 MiB anywhere
+%endif
 %endif
 halinfo:
         dd      460, ddcb, surfcb, 0
         dd      0, 0, 640, 480, 640     ; vmiData: fpPrimary set at run time
         dd      20h, 60h, 0, 8, 0, 0, 0, 0      ; ddpfDisplay: RGB, palettized 8
         dd      8, 8, 8, 8, 8           ; alignments
+%ifdef AGP
+        dd      2, heap
+%else
         dd      1, heap
+%endif
 %ifdef RECT_HEAP
         dd      316, 04C00040h, 0, 201h ; DDCAPS_ALPHA, DDCAPS_COLORKEY, single source and destination
         times 4 dd 0
         dd      800h                    ; dwAlphaBltConstBitDepths: DDBD_8
         times 6 dd 0
 %else
+%ifdef AGP
+        dd      316, 14402840h, 200h, 2010h     ; and DDCAPS2_NONLOCALVIDMEM
+%else
         dd      316, 14402840h, 0, 2010h ; Blt and fills, FourCC overlays with single source and destination keys
+%endif
         times 10 dd 0
         dd      400h                    ; dwZBufferBitDepths: DDBD_16
 %endif
@@ -746,12 +764,20 @@ halinfo:
 %else
         dd      1, 0, 6                 ; max visible, current, FourCC count
         times 13 dd 0                   ; alignment fields and ROPs
+%ifdef AGP
+        dd      20021010h               ; also DDSCAPS_NONLOCALVIDMEM
+%else
         dd      21010h                  ; DDSCAPS_ZBUFFER, DDSCAPS_TEXTURE and DDSCAPS_FLIP
+%endif
         times 45 dd 0
         dd      60
         dd      0, 0, fourcc, 0, 0
 %endif
+%ifdef AGP
+        dd      5, 0, 0, 0, 0, 0        ; primary display, GetDriverInfo set; PDEVICE, hInstance at run time
+%else
         dd      1, 0, 0, 0, 0, 0        ; primary display; PDEVICE, hInstance set at run time
+%endif
 bmi:    dd      40, 640, -480
         dw      1, DEPTH
         dd      0, 0, 0, 0, 256, 0

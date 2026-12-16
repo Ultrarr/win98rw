@@ -277,8 +277,10 @@ procedure, which can restore its surfaces.
 
 - The primary is the visible page. With exclusive mode and a VBE mode the
   back buffers of a flip chain go to video memory after it and `Flip`
-  moves the display start (4F07h) after waiting for the vertical retrace
-  (VGA status register 3DAh, bit 3; `DDFLIP_NOVSYNC` skips the wait).
+  moves the display start (the chip driver's registers, or 4F07h). An
+  exclusive program takes the display in the desktop's own mode too, so
+  its chain is in video memory there as well. The flip reaches the
+  screen at the next vertical retrace; see [page flips](#page-flips).
   Without 4F07h (mode 13h, some BIOSes) the back buffers are in system
   memory and `Flip` copies. A chain is all video or all system memory.
   A chain has up to 31 back buffers (GTA asks for 7) as far as memory
@@ -467,6 +469,19 @@ Blt checks for a destination key on the destination but uses the
 last destination value on the source. BltFast uses the destination's
 own value. This distinction applies to the HAL packet only.
 
+No game logged so far needs a destination key. The
+[game logs](ddraw-games.md) cover 13 programs on win98rw, several
+also on Windows 98 SE, among them Dungeon Keeper, Worms Armageddon, Diablo,
+MechWarrior 2, both Need for Speed games, Carmageddon, X-COM and
+Half-Life. None of them asked for a destination key in Blt, BltFast,
+SetColorKey or CreateSurface. None combined two keys, used a
+`DDCKEY_COLORSPACE` range or keyed an overlay. Only source keys
+appeared: SetColorKey(SRCBLT) and BltFast with `SRCCOLORKEY`. The
+destination and combined paths above are therefore checked only by
+the probes in [ati-base.md](../cleanroom/ati-base.md#blt-and-bltfast-key-combinations)
+and by DXTEST. When a program that uses them is found, log it the
+same way and compare it with SE.
+
 ## Against Windows 98
 
 DXTEST runs on the reference image as well (it writes `DXTEST.LOG` there;
@@ -514,11 +529,59 @@ Windows 98. Calls the chip does cost more instructions than on Windows
 video memory 27 %). Keyed sprites from system memory, which no chip
 driver does on either system, are a little faster than on Windows 98
 since the block loop above; about a quarter of their instructions is the
-work around each call (the lock, the checks, the chip driver). A flip costs
-a VBE call (4F07h) through V86 mode, about 200,000 instructions in QEMU;
-Windows 98's driver writes the CRTC start address directly. A game flips
-at most once per frame, so this matters little, but a chip driver can set
-the start address itself.
+work around each call (the lock, the checks, the chip driver). The flip
+rows were measured when every flip after the first copied the whole
+screen; see [page flips](#page-flips) for the cost since then.
+
+## Page flips
+
+What Windows 98 SE answers was measured with
+[FLIPPROBE](../TESTING.md#comparing-flip-with-windows-98) in QEMU
+(`-vga cirrus`, the inbox Cirrus Logic driver with its HAL, and an
+emulation-only object for the case without a HAL):
+
+| Call | SE with the Cirrus HAL | SE emulation only | win98rw |
+|---|---|---|---|
+| FlipToGDISurface, no primary of this object (also before any cooperative level) | `DDERR_NOTFOUND` | `DDERR_NOTFOUND` | the same |
+| FlipToGDISurface, a primary that is no flip chain | `DDERR_NOTFLIPPABLE` | `DDERR_NOTFLIPPABLE` | the same |
+| FlipToGDISurface, a flip chain, flipped or not | `DD_OK` | `DD_OK` | the same |
+| GetScanLine | `DD_OK` with line 0, or `DDERR_VERTICALBLANKINPROGRESS` | `DDERR_UNSUPPORTED` every time, in the blank too | `DDERR_UNSUPPORTED` without a hosted HAL; a hosted HAL's own answer |
+| Flip without `DDFLIP_WAIT` right after a flip | `DDERR_WASSTILLDRAWING` | `DD_OK` (it copies) | `DDERR_WASSTILLDRAWING` when the chain is in video memory |
+| 200 such flips in a row | 100 refused | none refused | 133 refused |
+| Lock, Blt, GetDC of the new back buffer meanwhile | `DD_OK` | `DD_OK` | `DD_OK` |
+
+The page flip of the HEL (`hel_Flip`) moves the display start at once.
+The CRTC takes a new start address at the vertical retrace, so the old
+front buffer stays on the screen until then and the flip is pending, as
+a Windows 98 display driver reports it. It counts as done once the
+status register (3DAh, bit 3) has been seen going from the display
+period into the blank after the flip, or after 20 ms for cards that do
+not show the retrace. Meanwhile:
+
+- `Flip` without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING`; with it,
+  it waits for the retrace and then flips. `DDFLIP_NOVSYNC` (DirectX 7)
+  flips at once and leaves nothing pending. X-COM retries such a flip.
+- `GetFlipStatus` answers `DDERR_WASSTILLDRAWING`.
+- `Lock` and a CPU `Blt` into the page that is still on the screen
+  wait for the retrace and then succeed, as on SE, where both return
+  `DD_OK`.
+- `WaitForVerticalBlank` and `GetVerticalBlankStatus` see the retrace
+  as well, so a flip after `WaitForVerticalBlank` is accepted.
+
+QEMU's VGA turns the retrace bit over on every read, so the share of
+refused flips in a row depends on how many reads a driver makes per
+call: SE's Cirrus driver is refused every second time (X-COM: 437 of 875
+on SE), ours two times in three, and SE also refuses a flip right after
+WaitForVerticalBlank. On a real card the time to the next retrace
+decides.
+
+Before 16 December 2026 an exclusive program that kept the desktop's
+mode got its back buffers in system memory, and after the first flip
+the page at the start of video memory was taken for system memory, so
+every later flip copied the whole screen: 0.93 ms per flip at
+640×480×8 on the Pentium MMX profile against 10 µs on SE
+([dev-scripts/ddcost](../../dev-scripts/ddcost/README.md)). Now a flip
+costs 10.4 µs with the Cirrus chip driver and 25 µs through VBE 4F07h (std VGA).
 
 ## What our choices are
 
@@ -643,8 +706,8 @@ so it is only a stand-in for the chips' overlays
 Close the remaining gaps in [Wine's ddraw tests](winetest.md) and reduce
 driver call overhead. Check primary flipping on other installed HALs
 and compare the desktop palette and GDI colour conversion on Rage Pro.
-The flip measurement in "Against Windows 98" predates both the Cirrus
-module setting the display start and the hosted HAL primary flips.
+The flip rows in "Against Windows 98" predate the page flip fixes
+described under [page flips](#page-flips).
 
 ## Tests
 
@@ -653,6 +716,10 @@ to check the windowed primary on a 16-bit desktop. It reads pixels
 after stretching an 8-bit image, changing its palette, and presenting
 RGB565 with a caller-supplied pitch. The regular 640x480x16 speed
 test reports three consecutive 100 ms flip rates alongside the total.
+At 640x480x16 DXTEST also checks the [page flip](#page-flips) answers:
+a Flip without `DDFLIP_WAIT` right after a flip is refused, accepted
+after WaitForVerticalBlank, FlipToGDISurface without a primary or with
+a single one, and GetScanLine.
 
 `DXTEST /T` (on `test.img`, three QEMU profiles, once with the CPU's
 blitters and once with `W98RW_DDCPU=pentium`): interfaces and reference

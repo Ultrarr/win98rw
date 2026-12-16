@@ -201,6 +201,112 @@ HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags)
     return d.ddRVal;
 }
 
+int native_nonlocal(void) { return active && agp_active(); }
+
+/* An explicit request for nonlocal video memory (DDSCAPS_NONLOCALVIDMEM).
+ * The driver checks it and may take the block itself from the nonlocal
+ * heap (HeapVidMemAllocAligned); otherwise DirectDraw allocates it there.
+ * The surface's lpVidMemHeap names the heap and its "global more" part
+ * the address the card uses (SURFACE_PHYSICALVIDMEM). */
+HRESULT native_place_nonlocal(struct surface *s)
+{
+    if (!native_nonlocal())
+        return DDERR_NONONLOCALVIDMEM;
+    DWORD caps = s->desc.ddsCaps.dwCaps;
+    DWORD type = caps & ~(DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_NONLOCALVIDMEM);
+    const DDPIXELFORMAT *pf = &s->desc.ddpfPixelFormat;
+    BOOL different = (s->lcl.dwFlags & DDRAWISURF_HASPIXELFORMAT) != 0;
+    DDSURFACEDESC desc = { 0 };
+    desc.dwSize = sizeof desc;
+    desc.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    desc.dwWidth = s->desc.dwWidth;
+    desc.dwHeight = s->desc.dwHeight;
+    desc.ddsCaps.dwCaps = type | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM;
+    if (different) {
+        desc.dwFlags |= DDSD_PIXELFORMAT;
+        desc.ddpfPixelFormat = *pf;
+    }
+    LPDDHAL_CANCREATESURFACE can = VCB(CanCreateSurface, CB32_CANCREATESURFACE);
+    DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, different, DD_OK, NULL };
+    if (can && can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
+        return c.ddRVal;
+
+    DDRAWI_DDRAWSURFACE_GBL old_gbl = s->gbl;
+    DDRAWI_DDRAWSURFACE_LCL old_lcl = s->lcl;
+    s->lcl.ddsCaps.dwCaps = desc.ddsCaps.dwCaps;
+    s->gbl.fpVidMem = 0;
+    s->gbl.lPitch = 0;
+    s->gbl.lpVidMemHeap = agp_vmemheap();
+    LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
+    DWORD r = DDHAL_DRIVER_NOTHANDLED;
+    DDHAL_CREATESURFACEDATA d = { &dd_gbl, &desc, NULL, 1, DD_OK, NULL };
+    LPDDRAWI_DDRAWSURFACE_LCL list[] = { &s->lcl };
+    d.lplpSList = list;
+    if (make) {
+        struct surface *prev = native_client;
+        native_client = s;
+        r = make(&d);
+        native_client = prev;
+    }
+    if (r == DDHAL_DRIVER_HANDLED && FAILED(d.ddRVal)) {
+        s->gbl = old_gbl;
+        s->lcl = old_lcl;
+        return d.ddRVal;
+    }
+    FLATPTR p = s->gbl.fpVidMem;
+    int by_driver = p && agp_contains(p) && s->gbl.lPitch > 0;
+    if (!by_driver) {
+        DWORD align = dd_gbl.vmiData.dwOffscreenAlign;
+        if (type & DDSCAPS_TEXTURE)
+            align = dd_gbl.vmiData.dwTextureAlign ? dd_gbl.vmiData.dwTextureAlign : align;
+        if (align < 8)
+            align = 8;
+        DWORD row = row_bytes(s->desc.dwWidth, pf);
+        if (!row || row > 0x7fffffffu - align)
+            p = 0;
+        else {
+            LONG pitch = (LONG)((row + align - 1) / align * align);
+            DWORD size = surface_bytes(s->desc.dwWidth, s->desc.dwHeight, pitch, pf);
+            s->gbl.lPitch = pitch;
+            p = size ? agp_alloc(size, align) : 0;
+        }
+    }
+    if (!p) {
+        if (r == DDHAL_DRIVER_HANDLED) {        /* the driver knows the surface: let it go */
+            LPDDHALSURFCB_DESTROYSURFACE f = VSURF(DestroySurface, SURFCB32_DESTROYSURFACE);
+            if (f) {
+                DDHAL_DESTROYSURFACEDATA x = { &dd_gbl, &s->lcl, DD_OK, NULL };
+                f(&x);
+            }
+        }
+        s->gbl = old_gbl;
+        s->lcl = old_lcl;
+        return DDERR_OUTOFVIDEOMEMORY;
+    }
+    s->desc.lPitch = s->gbl.lPitch;
+    s->gbl.fpVidMem = p;
+    s->gbl.lpVidMemHeap = agp_vmemheap();
+    s->gbl_more.fpPhysicalVidMem = agp_device_address(p);
+    s->bits = (BYTE *)p;
+    s->nonlocal = by_driver ? 2 : 1;
+    s->native_mem = r == DDHAL_DRIVER_HANDLED;
+    calls++;
+    return DD_OK;
+}
+
+/* Back to the heap (mem_release): the runtime's own blocks; the driver
+ * frees what it took when DestroySurface tells it. */
+void native_release_nonlocal(struct surface *s)
+{
+    if (s->native_mem)
+        native_release(s);
+    if (s->nonlocal == 1 && s->gen == mode_gen)
+        agp_free((FLATPTR)s->bits);     /* (after a mode change the heap is new) */
+    s->nonlocal = 0;
+    s->gbl.lpVidMemHeap = NULL;
+    s->gbl_more.fpPhysicalVidMem = 0;
+}
+
 /* Give the driver a chance to allocate a single local surface before
  * the HEL reserves any memory.
  * CanCreateSurface may decline even when CreateSurface handles it. */
@@ -626,6 +732,38 @@ void native_resume(void)
         active = 1;
 }
 
+/* GetDriverInfo(GUID_MiscellaneousCallbacks) -> UpdateNonLocalHeap with
+ * the heap's index in dd_gbl's list and its two addresses. */
+static void tell_nonlocal_heap(void)
+{
+    if (!(hal.dwFlags & DDHALINFO_GETDRIVERINFOSET) || !hal.GetDriverInfo)
+        return;
+    DDHAL_DDMISCELLANEOUSCALLBACKS misc;
+    memset(&misc, 0, sizeof misc);
+    misc.dwSize = sizeof misc;
+    DDHAL_GETDRIVERINFODATA q;
+    memset(&q, 0, sizeof q);
+    q.dwSize = sizeof q;
+    q.guidInfo = GUID_MiscellaneousCallbacks;
+    q.dwExpectedSize = sizeof misc;
+    q.lpvData = &misc;
+    q.dwContext = dd_gbl.dwReserved3;
+    if (hal.GetDriverInfo(&q) != DDHAL_DRIVER_HANDLED || q.ddRVal != DD_OK ||
+        !(misc.dwFlags & DDHAL_MISCCB32_UPDATENONLOCALHEAP) || !misc.UpdateNonLocalHeap)
+        return;
+    const VIDMEM *v = agp_heap();
+    const DWORD *h = (const DWORD *)v->lpHeap;    /* VMEMHEAP: fpGARTLin at 5, fpGARTDev at 6 */
+    DDHAL_UPDATENONLOCALHEAPDATA u;
+    memset(&u, 0, sizeof u);
+    u.lpDD = &dd_gbl;
+    u.dwHeap = (DWORD)hel_nonlocal_index();
+    u.fpGARTLin = h[5];
+    u.fpGARTDev = h[6];
+    u.UpdateNonLocalHeap = misc.UpdateNonLocalHeap;
+    DWORD r = misc.UpdateNonLocalHeap(&u);
+    dbgout("ddraw: UpdateNonLocalHeap(%u, %x, %x) -> %u, %x\n", u.dwHeap, u.fpGARTLin, u.fpGARTDev, r, u.ddRVal);
+}
+
 static DD32BITDRIVERDATA dn;
 static DWORD driver_context;
 static struct w16_ddhal *(WINAPI *halinfo)(void);
@@ -707,6 +845,13 @@ int native_init(void)
         return 0;
     }
     hal = h->info;
+    for (DWORD i = 0; i < hal.vmiData.dwNumHeaps && hal.vmiData.pvmList; i++) {
+        const VIDMEM *v = &hal.vmiData.pvmList[i];
+        dbgout("ddraw: driver heap %u: flags %x, %x-%x, caps %x alt %x\n", i, v->dwFlags,
+               (DWORD)v->fpStart, (DWORD)v->fpEnd, v->ddsCaps.dwCaps, v->ddsCapsAlt.dwCaps);
+    }
+    dbgout("ddraw: driver caps %x caps2 %x ddscaps %x\n", hal.ddCaps.dwCaps, hal.ddCaps.dwCaps2,
+           hal.ddCaps.ddsCaps.dwCaps);
     int nh = hal.vmiData.dwNumHeaps < 4 ? (int)hal.vmiData.dwNumHeaps : 4;
     memcpy(heaps, hal.vmiData.pvmList, (DWORD)nh * sizeof heaps[0]);
     hal.vmiData.pvmList = heaps;
@@ -735,6 +880,23 @@ int native_init(void)
         dd_gbl.dwReserved3 = driver_context;
         accepted = 1;
     }
+    /* A nonlocal heap template: DirectDraw reserves it through the GART
+     * and tells the driver where it is. Without one the runtime turns
+     * the driver's nonlocal caps off, as the DDK describes. */
+    DWORD nl_caps2 = 0, nl_ddscaps = 0;
+    agp_release();
+    if (hal.ddCaps.dwCaps2 & DDCAPS2_NONLOCALVIDMEM)
+        for (DWORD i = 0; i < hal.vmiData.dwNumHeaps; i++) {
+            const VIDMEM *v = &hal.vmiData.pvmList[i];
+            if ((v->dwFlags & VIDMEM_ISNONLOCAL) && !(v->dwFlags & VIDMEM_HEAPDISABLED) && agp_setup(v))
+                break;
+        }
+    hel_publish_heaps();
+    if (agp_active()) {
+        nl_caps2 = hal.ddCaps.dwCaps2 & (DDCAPS2_NONLOCALVIDMEM | DDCAPS2_NONLOCALVIDMEMCAPS);
+        nl_ddscaps = hal.ddCaps.ddsCaps.dwCaps & DDSCAPS_NONLOCALVIDMEM;
+        tell_nonlocal_heap();
+    }
     native = hel;                       /* the HEL does what the HAL does not */
     native.name = dn.szName;
     /* The Win98 GetCaps driver result describes the HAL even when a
@@ -742,7 +904,8 @@ int native_init(void)
      * rendering and the VGA modes available through GDI. */
     hal_caps = hal.ddCaps.dwCaps;
     native.caps.dwCaps = hal_caps;
-    native.caps.dwCaps2 = hal.ddCaps.dwCaps2 | DDCAPS2_CANRENDERWINDOWED;
+    native.caps.dwCaps2 = (hal.ddCaps.dwCaps2 & ~(DDCAPS2_NONLOCALVIDMEM | DDCAPS2_NONLOCALVIDMEMCAPS)) |
+                          nl_caps2 | DDCAPS2_CANRENDERWINDOWED;
     native.caps.dwCKeyCaps = hal.ddCaps.dwCKeyCaps;
     native.caps.dwSSBCKeyCaps = hal.ddCaps.dwSSBCKeyCaps;
     native.caps.dwSVBCKeyCaps = hal.ddCaps.dwSVBCKeyCaps;
@@ -755,6 +918,7 @@ int native_init(void)
     native.caps.dwPalCaps = hal.ddCaps.dwPalCaps;
     native.caps.dwZBufferBitDepths = hal.ddCaps.dwZBufferBitDepths;
     native.caps.ddsCaps = hal.ddCaps.ddsCaps;
+    native.caps.ddsCaps.dwCaps = (native.caps.ddsCaps.dwCaps & ~DDSCAPS_NONLOCALVIDMEM) | nl_ddscaps;
     memcpy(native.caps.dwRops, hal.ddCaps.dwRops, sizeof native.caps.dwRops);
     native.caps.ddsCaps.dwCaps |= hel_vga_caps();
     native.caps.dwVidMemTotal = heap_hi > heap_lo ? heap_hi - heap_lo : 0;

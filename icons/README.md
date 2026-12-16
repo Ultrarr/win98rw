@@ -95,3 +95,27 @@ properties, help, find, replace, print), `tb-view` (13) and `tb-hist` (5),
 in the order of Windows' `STD_*`, `VIEW_*` and `HIST_*` numbers. Strips of
 16x16 and 24x24 cells, 16 colours, silver (192,192,192) is transparent;
 `*_16x15.bmp` are the small ones cut to 16x15, the default toolbar size.
+
+## Animations (`avi/`)
+
+SHELL32's AVI resources, which programs play with the animation control
+(`Animate_Open(shell32, n)`, `w32/comctl32/animate.c`), under the numbers
+Windows uses: 150 a torch over a folder (file search), 151 a magnifier over
+a page (search going on, 16x16), 152 a magnifier over a monitor (computer
+search, 16x16), 160 a page flies folder to folder (move), 161 the same with
+the page left behind (copy), 162 folder to waste basket, 163 a page leaves
+the waste basket and is gone (emptying it), 164 a page leaves a folder and
+is gone (delete), 165 pages over a folder change (attributes), 166 a
+magnifier over a turning globe (32x32), 167-169 move, copy and delete
+between a floppy and a hard disk, 170 globe to folder (download). Wide
+clips are 272x60 (304x60: 163, 164, 169) at 15 frames a second, the small
+ones 10.
+
+They were made for win98rw with an image generator (the brief: the project document "Ролики
+SHELL32"), as 8-bit indexed PNG frames with one palette per clip and a
+solid silver (192,192,192) background, the top left pixel the control
+takes for `ACS_TRANSPARENT`. `tools/mkavi.py` makes each clip from its
+frames: a key frame, then only the changed pixels (RLE8 deltas), about
+100 KB for all 14. The frames are kept outside the repository (the
+project's files, `shell32-avi/`); to change a clip, run
+`tools/mkavi.py icons/avi/N.avi FPS frames/N_*.png`.

@@ -109,7 +109,9 @@ static struct surface *chain_root(struct surface *s) { return s->root ? s->root 
 
 static void mem_release(struct surface *s)
 {
-    if (s->native_mem)
+    if (s->nonlocal)
+        native_release_nonlocal(s);
+    else if (s->native_mem)
         native_release(s);
     else if (s->in_vram && s->vram_off && s->gen == mode_gen)
         vram_free(s->vram_off);         /* (after a mode change the heap is new) */
@@ -150,6 +152,15 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
      * video memory lives there (reading the card is slow, and a 4 MB card
      * holds the frame buffers and little else) and says it is in video
      * memory, as the program asked */
+    if (caps & DDSCAPS_NONLOCALVIDMEM) {
+        /* asked for by name: the AGP heap or nothing */
+        HRESULT hr = native_place_nonlocal(s);
+        if (SUCCEEDED(hr)) {
+            memset(s->bits, 0, (DWORD)s->gbl.lPitch * s->desc.dwHeight);
+            s->gen = mode_gen;
+        }
+        return hr;
+    }
     if (vram && (caps & DDSCAPS_TEXTURE) && soft_hal()) {
         vram = 0;
         s->vram_caps = 1;
@@ -203,8 +214,13 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
 
 static void caps_mem(struct surface *s)
 {
-    const DWORD mem = DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
+    const DWORD mem = DDSCAPS_SYSTEMMEMORY | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM | DDSCAPS_NONLOCALVIDMEM;
     DWORD *c = &s->desc.ddsCaps.dwCaps;
+    if (s->nonlocal) {
+        *c = (*c & ~mem) | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM;
+        s->lcl.ddsCaps.dwCaps = *c;
+        return;
+    }
     int screen = s->is_primary && dd_creation != DDCREATE_EMULATIONONLY && !(*c & DDSCAPS_SYSTEMMEMORY);
     DWORD real = s->in_vram || screen ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : DDSCAPS_SYSTEMMEMORY;
     *c = (*c & ~mem) | (s->vram_caps ? DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM : real);
@@ -236,6 +252,8 @@ static struct surface *surf_new(struct ddraw *dd, int ver)
     s->lcl.lpGbl = &s->gbl;
     s->lcl.lpSurfMore = &s->more;
     s->more.dwSize = sizeof s->more;
+    s->gbl_more_ptr = &s->gbl_more;
+    s->gbl_more.dwSize = sizeof s->gbl_more;
     s->gbl.lpDD = &dd_gbl;
     s->uniq = 1;
     return s;
@@ -509,7 +527,7 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
         return DDERR_INVALIDPARAMS;
     if ((caps & DDSCAPS_TEXTURE) && (caps & DDSCAPS_SYSTEMMEMORY) && dd_creation == DDCREATE_HARDWAREONLY)
         return DDERR_NOTEXTUREHW;
-    if (location == DDSCAPS_NONLOCALVIDMEM)
+    if (location == DDSCAPS_NONLOCALVIDMEM && !native_nonlocal())
         return DDERR_NONONLOCALVIDMEM;      /* no nonlocal heap to allocate from */
     if (caps & DDSCAPS_FLIP) {
         if (!(caps & DDSCAPS_COMPLEX) || nback < 1)
@@ -1530,7 +1548,13 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         waits = 1;
     struct surface *back = t ? t : f->chain, *ring[MAX_BACK + 1];
     int n = ring_of(f, ring);
-    if (f->is_primary && !f->hal_flip && (!back->in_vram || !(disp.flags & W98RW_DISP_PAN))) {
+    /* The page at the start of the frame buffer keeps in_vram 0 (it is
+     * the primary's own memory), yet it moves along the ring like any
+     * other page: any page in the card's memory can be shown by moving
+     * the display start. */
+    int back_on_card = back->in_vram ||
+                       (disp.fb && back->bits >= disp.fb && back->bits < disp.fb + disp.vram_size);
+    if (f->is_primary && !f->hal_flip && (!back_on_card || !(disp.flags & W98RW_DISP_PAN))) {
         /* copy the back buffer to the screen; the back buffers keep turning */
         for (int i = 0; i < waits; i++)
             hel_vblank(0);
@@ -1544,6 +1568,11 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         TOUCH(f);
         return DD_OK;
     }
+    /* The previous page flip may not have reached the screen yet: as
+     * with a Windows 98 display driver, a Flip without DDFLIP_WAIT then
+     * fails with DDERR_WASSTILLDRAWING, and one with it waits. */
+    if (f->is_primary && !f->hal_flip && waits && !hel_flip_done((flags & DDFLIP_WAIT) != 0))
+        return DDERR_WASSTILLDRAWING;
     /* Flip sees the old addresses. Only a successful flip or an
      * unhandled request can advance to the new front. */
     HRESULT flip = S_FALSE;
@@ -1563,6 +1592,11 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
         for (int i = 1; i < waits; i++)
             hel_vblank(0);
         ddrv->surf.Flip(&d);
+        if (d.ddRVal == DDERR_WASSTILLDRAWING) {
+            if (t) swap_mem(f, t);
+            else rotate(ring, n, 1);
+            return d.ddRVal;
+        }
         if (FAILED(d.ddRVal)) {
             /* the card cannot pan after all: undo, then copy from now on */
             if (t) swap_mem(f, t);
