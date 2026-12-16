@@ -29,7 +29,7 @@ def dec(v, tab):
     for b in range(32):
         if v>>b & 1: out.append(tab.get(1<<b, hex(1<<b)))
     return '|'.join(out) or '0'
-line=re.compile(r'^\s*(\d+)\s+([0-9a-f]+)\s+(?:([0-9a-f]{8})\s+)?(\S+?)\((.*)\) = (\S+)\s*$')
+line=re.compile(r'^\s*(\d+)\s+([0-9a-f]+)\s+(?:([0-9a-fA-F]{8})\s+)?(\S+?)\((.*)\) = (\S+)\s*$')
 def args(s):
     d={}
     for m in re.finditer(r'(\*?\w+)=(\{[^}]*\}|[^,]+)', s): d[m.group(1).lstrip('*')]=m.group(2).strip()

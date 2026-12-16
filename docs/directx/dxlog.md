@@ -26,6 +26,22 @@ make dxlog        # build/dxlog/DDRAW.DLL, DSOUND.DLL, DINPUT.DLL, DINPUT8.DLL
 3. Run the game. The log is `DXLOG.TXT` in the game's folder, or the file
    the environment variable `DXLOG` names.
 
+On Windows 98:
+
+- The DLLs are built without the mingw start files and with msvcrt's own
+  `printf`, because the mingw runtime has CMOV instructions, which the
+  Pentium MMX lacks. A game under an older build stopped with an illegal
+  instruction.
+- Windows 98 writes a file's size to the directory only when the file is
+  committed or closed, so the logger commits the log about once a second.
+  A game that crashes, or a machine that is switched off, still leaves the
+  log up to the last second.
+- When a second process of the game loads the logger while the first one
+  holds `DXLOG.TXT`, it writes `DXLOG1.TXT` (up to `DXLOG9.TXT`).
+- A DLL that the game loads later and that imports `DDRAW.DLL` may be bound
+  to the system's module, which the logger has loaded, and its calls are
+  then not logged. Need for Speed III's renderer looked like this.
+
 On win98rw, `D3DIM.DLL` finds our DirectDraw under the name `DDRAW_.DLL`
 when the module named `DDRAW.DLL` is the logger, so a game under the logger
 still gets Direct3D.
