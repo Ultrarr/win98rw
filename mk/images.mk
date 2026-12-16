@@ -1,0 +1,85 @@
+# a DOS/4GW program for the DPMI test in a DOS window (scripts/dos4gw.sh)
+build/dos4gw/DOS4GW.EXE: scripts/dos4gw.env scripts/dos4gw.sh
+	bash scripts/dos4gw.sh
+images: build/dos4gw/DOS4GW.EXE
+
+$(FD)/boot.img:
+	bash scripts/freedos.sh
+$(FD)/FAT16.BIN: $(FD)/boot.img
+	bash scripts/freedos.sh
+
+# the master boot record of the system disk (scripts/mksystem.sh)
+$(B)/MBR.BIN: loader/mbr.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -o $@ $<
+
+# Graphics and hardware probes
+image-files: $(addprefix $(B)/,W16THAL.DLL W16AGP.DRV W16DISP.DRV W16RECT.DRV W16MODE.DRV W16HIGH.DRV)
+image-files: $(B)/W16SND.DRV $(B)/HALTEST.EXE
+image-files: $(addprefix $(B)/,NLPROBE.EXE DISPCHK.EXE FLIPPROBE.EXE GAMPROBE.EXE MODEPROBE.EXE VMPROBE.EXE PENPROBE.EXE)
+images: $(WDM) $(B)/TESTWDM.SYS $(B)/TESTMP.PCI $(WDMAUDIO) $(B)/AC97WDM.SYS
+image-files: $(addprefix $(B)/,WDMTEST.EXE GARTTEST.EXE NTKTEST.VXD KSUSER.DLL KSTEST.EXE KDRVTEST.EXE ACCTEST.EXE)
+image-files: $(addprefix $(B)/,OVLTEST.EXE DRUNTEST.EXE SWAPTEST.EXE APMTEST.EXE DBGTEST.EXE BIGIMG.EXE)
+images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
+image-files: $(addprefix $(B)/,USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE W32PROBE.EXE DISKBG.EXE)
+image-files: $(FONTS) $(B)/NLSTEST.EXE
+
+# Audio and input
+image-files: $(addprefix $(B)/,WINMM.DLL SNDTEST.EXE DSOUND.DLL DSDMO.DLL DSTEST.EXE RECTEST.EXE)
+image-files: $(addprefix $(B)/,DINPUT.DLL DINPUT8.DLL DITEST.EXE)
+image-files: $(DMDLLS) $(B)/DMTEST.EXE
+
+# Win16, registry and desktop
+image-files: $(addprefix $(B)/,W16HOST.DLL W16TEST.EXE W16TEST.DRV W16DLG.DLL W16MID.DRV W16APP.EXE W16RUN.EXE)
+image-files: $(addprefix $(B)/,ADVAPI32.DLL REGEDIT.EXE REGSVR32.EXE GRPCONV.EXE REGTEST.EXE SYSTEM.DAT)
+image-files: $(addprefix $(B)/,SHELL.EXE CONTROL.EXE FM.EXE DOSPRMPT.EXE DOSPRMPT.DLL DRVINST.EXE host/drvinst)
+
+# Win32 and DirectX
+image-files: $(addprefix $(B)/,W32RUN.COM KERNEL32.DLL W32TEST.EXE W32TDLL.DLL W32TDL2.DLL W32TSHR.DLL W32TMIX.DLL)
+image-files: $(addprefix $(B)/,W32PROP.DLL CONTEST.EXE MSVCRT.DLL CRTDLL.DLL CRTTEST.EXE GDI32.DLL USER32.DLL GUITEST.EXE)
+image-files: $(addprefix $(B)/,DDRAW.DLL DXTEST.EXE D3DIM.DLL D3DTEST.EXE D3D8.DLL D3D8TEST.EXE D3D9.DLL D3D9TEST.EXE)
+image-files: $(addprefix $(B)/,D3DRM.DLL D3DXOF.DLL RMTEST.EXE MSVFW32.DLL AVIFIL32.DLL AVITEST.EXE)
+image-files: $(addprefix $(B)/,COMCTL32.DLL COMDLG32.DLL SHELL32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL)
+image-files: $(addprefix $(B)/,SHLWAPI.DLL OLEDLG.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV APPTEST.EXE FSTEST.EXE)
+image-files: $(addprefix $(B)/,COMTEST.EXE COMTDLL.DLL DSETUP.DLL DPLAYX.DLL DPLAY.DLL DPNET.DLL)
+
+# Kernel, DOS and VxDs
+image-files: $(addprefix $(B)/,W98RW.COM W98RW.SYS NEWVM.COM DOSMOUSE.COM START.COM WINXW.EXE)
+image-files: $(addprefix $(B)/,TESTVXD.VXD IOSTEST.VXD IFSTEST.VXD IFSW32.EXE CDW32.EXE DIOCTEST.VXD DIOCTEST.EXE)
+image-files: $(TESTCOMS) $(FD)/boot.img
+
+# Multimedia and compatibility DLLs
+image-files: $(addprefix $(B)/,MSACM32.DLL MCIAVI32.DLL QUARTZ.DLL AMSTREAM.DLL QZTEST.EXE MPGFILE.DLL SHDOCVW.DLL)
+image-files: $(addprefix $(B)/,RPCRT4.DLL IMM32.DLL MPR.DLL NTDLL.DLL LZ32.DLL CTL3D32.DLL)
+
+image-files: $(B)/MBR.BIN $(FD)/FAT16.BIN
+
+images: image-files
+	B=$(B) bash scripts/mkimages.sh
+	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) MODULES="$(MODULES)" bash scripts/mksystem.sh
+
+# build/system.img, the system disk for a CF/SD card or a laptop's hard
+# disk (docs/TESTING.md); SYSTEM_MB=n sets its size in MiB (default 120)
+# and VCREDIST=1 adds Microsoft's Visual C++ runtime installers in
+# C:\VCREDIST (docs/VCREDIST.md; off by default, never in CI); DRIVERPACK=1 (or all,
+# or BASE,EXTRA) adds the hardware makers' Windows 98 drivers in
+# C:\DRIVERS, with the index DRVINST /F and the control panel match them
+# by (docs/DRIVERPACK.md; off by default, never in CI)
+system: images
+
+test: all hosttest
+	B=$(B) CPU=$(CPU) bash scripts/test-qemu.sh
+
+# Wine's conformance tests for DirectX (docs/directx/winetest.md)
+winetest: images
+	B=$(B) CPU=$(CPU) bash scripts/winetest.sh
+
+# Speed and memory against Windows 98 in QEMU (docs/BENCH.md)
+bench: images
+	B=$(B) CPU=$(CPU) bash scripts/bench.sh
+
+# The images of all three CPU builds: build/, build/pmmx/, build/p2/
+cpus:
+	$(MAKE) CPU=486 B=build images
+	$(MAKE) CPU=pmmx B=build/pmmx images
+	$(MAKE) CPU=p2 B=build/p2 images

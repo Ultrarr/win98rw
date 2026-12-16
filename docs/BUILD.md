@@ -35,49 +35,66 @@ its probes. It creates no disks. You can combine targets or name a single
 output, e.g. `make CPU=pmmx build/pmmx/DDRAW.DLL`. Keep a separate output
 directory per CPU when overriding `B=`.
 
+The [top-level Makefile](../Makefile) includes the rules in [mk/](../mk/).
+GCC writes a `.d` file with the headers and included source fragments of
+each kernel and Win32 object. The object path includes the build variant,
+so `DINPUT` and `DINPUT8` can compile the same sources with different flags.
+The first build still needs the generated headers declared in the rules.
+After a build, use `make -n -W w32/user32/edit.c build/USER32.DLL` to see
+the rebuild plan without changing a timestamp.
+
 `check-NAME` runs on the build machine. The host checks cover `kernel` (VFlatD and settings),
 `gdi32` (banks and chip models), `drivers` (configuration and installer),
-`registry` (CREG), `sound` (mixer), `input` (joystick) and `mpeg` (decoders).
+`registry` (CREG), `sound` (mixer), `input` (joystick), `mpeg` (decoders) and `ci` (job summaries).
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
 output directory, e.g. `make B=build/plain HOSTSAN= check-input`.
 
-`test-NAME` stages the current guest files, builds one temporary disk and
-boots it once on the CPU build's matching QEMU profile. The DOS
-suites (`kernel` and `dpmi`) need only FreeDOS, the loader, kernel and
-probes. Windows suites build the shared guest file set on the first
-run. They skip the extra WDM, TrueType and DOS/4GW fixtures. Later
-runs reuse the compiled files. The test checks the expected log
-markers, completion and QEMU exit status. See `B/logs/test-NAME.log`
-(or set `LOGS=`). `QEMU=` selects the emulator.
+`test-NAME` builds only the prerequisites in [scripts/modules.mk](../scripts/modules.mk)
+and copies that list to a fresh temporary disk. A DLL left over from
+another run cannot fill a gap in the list. The DOS suites need only the
+FreeDOS base, the loader, kernel and probes. Windows suites share a small
+runtime and the test registry. The regular images stay in place.
 
-| Name for `build-` and `test-` | Guest checks |
+Most suites boot once on the matching profile and write `B/logs/test-NAME.log`.
+`sound-native`, `sound-ac97` and `serial` reuse the integration runner and
+write per-profile logs in `B/logs/test-NAME/`. These three use the 486 and
+Pentium III profiles compatible with the build, configurable via `PROFILES`.
+For example, `make test-sound-native CPU=486 PROFILES=486` boots only
+the 486. `LOGS=` sets the log directory and `QEMU=` selects the emulator.
+Success requires the expected markers and emulator exit status.
+
+| Guest target | Checks |
 |---|---|
-| `kernel` | V86TEST, XMSTEST, EMSTEST and PICTEST |
-| `dpmi` | DPMITEST, including /B and /K |
-| `kernel32` | W32TEST and CONTEST |
-| `gdi32`, `user32` | Both run the same GUITEST, including process, DDE and drawing checks |
-| `ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
-| `d3d` | D3DTEST, D3D8TEST and D3D9TEST |
-| `w16` | Driver installation and W16TEST |
-| `sound` | SNDTEST, DSTEST and RECTEST on the emulated Sound Blaster |
-| `registry` | Driver setup, RegEdit import/export, REGTEST and REGEDIT /T |
-| `shell` | Driver setup, CONTROL, SHELL and APPTEST |
+| `test-kernel` | V86TEST, XMSTEST, EMSTEST and PICTEST |
+| `test-dpmi` | DPMITEST including /B and /K |
+| `test-kernel32` | W32TEST, CONTEST and DBGTEST |
+| `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C also run for GDI32 |
+| `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |
+| `test-ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
+| `test-ddraw-hal` | HALTEST on W16DISP, W16RECT and W16HIGH including offscreen memory, desktop return and gamma |
+| `test-d3d` | D3DTEST, D3D8TEST and D3D9TEST |
+| `test-w16` | Driver installation and W16TEST |
+| `test-sound` | SNDTEST, DSTEST and RECTEST on Sound Blaster 16 |
+| `test-sound-native` | SNDTEST and DSTEST on the 16-bit W16SND and W16MID drivers |
+| `test-sound-ac97` | AC'97 and AdLib, two sample rate modes, DMTEST and both recorded WAV checks |
+| `test-registry` | Driver setup, RegEdit import/export, REGTEST and REGEDIT /T |
+| `test-shell` | Driver setup, CONTROL, SHELL and APPTEST |
+| `test-serial` | SERTEST, W98AGENT and SERDOS with a host peer, plus the restart and sync tests on Pentium III |
 
-Four more builds use the existing [integration groups](STRUCTURE.md#tests)
-because they need dedicated peripherals or host input.
+Select a suite and CPU in **Actions → Focused → Run workflow** for a
+[single CI run](STRUCTURE.md#ci). Use the [integration groups](STRUCTURE.md#tests)
+for input, WDM and USB.
 
 | Build | Run |
 |---|---|
 | `make build-input` | `make test TEST_GROUPS=main PROFILES=pentium` |
 | `make build-wdm` | `make test TEST_GROUPS=video` for edu, `make test TEST_GROUPS=sound` for WDM audio |
 | `make build-usb` | `make test TEST_GROUPS=usb` |
-| `make build-serial` | `make test TEST_GROUPS=serial` |
 
 Use `make test` for integration, including host checks, the full startup
-order, additional hardware, disk checks and audio comparisons. `PROFILES`
-and `TEST_GROUPS` apply to this integration runner. The quick CI command
-is `make CPU=pmmx test TEST_GROUPS=main PROFILES=pentium`.
+order, additional hardware, disk checks and audio comparisons. The quick
+CI command is `make CPU=pmmx test TEST_GROUPS=main PROFILES=pentium`.
 
 ## Processor information at run time
 

@@ -79,6 +79,31 @@ static u8 pat(u32 i) { return (u8)(i * 7 + 3 + (i >> 8) * 13); }
 
 static u8 back[ECHO_N];
 
+/* A small disk can boot as far as SERTEST before com_tick first queues
+ * the kernel log. Before writing anything ourselves, wait for the boot
+ * text in the ring to go out. COM1 inserts CR before a bare LF. */
+static int boot_log_sent(void)
+{
+    struct vr log = { 0x45B, 4, sizeof back, 0, (u32)back, 0 };
+    if (vcall(&log) || !log.c)
+        return 0;
+    u32 bytes = log.c;
+    for (u32 i = 0; i < log.c; i++)
+        if (back[i] == '\n' && (!i || back[i - 1] != '\r'))
+            bytes++;
+    u32 start = GetTickCount();
+    do {
+        struct vr counters = { 0x45B, 2, 0, 0, 0, 0 };
+        if (vcall(&counters))
+            return 0;
+        if (counters.di >= bytes)
+            return 1;
+        Sleep(10);
+    } while (GetTickCount() - start < 5000);
+    note("COM1 did not send %u bytes of boot log", bytes);
+    return 0;
+}
+
 struct ev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
 
 /* the keys and the mouse the agent was asked to make */
@@ -158,6 +183,7 @@ void __stdcall start(void)
     CHECK(r.b == 0x3F8 && r.s == 115200, "458h: port %x, %u baud", r.b, r.s);
     CHECK((r.d & 0xD) == 0xD, "458h flags %x: want log, IRQ, FIFO", r.d);
 
+    CHECK(boot_log_sent(), "the boot log did not reach COM1");
     static const char hello[] = "SERTEST: out of COM1\r\n";
     struct vr w = { 0x459, 0, sizeof hello - 1, 0, (u32)hello, 0 };
     CHECK(vcall(&w) == 0 && w.c == sizeof hello - 1, "459h took %u", w.c);

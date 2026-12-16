@@ -1,0 +1,430 @@
+# DOS test programs: tests/foo.asm -> build/FOO.COM
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos serdos done
+# Convert the whole list once. Pair each FOO.COM with its own foo.asm
+# before adding the common prerequisites, so $< stays the assembly file.
+TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
+TESTASM := $(addprefix tests/,$(addsuffix .asm,$(TESTS)))
+define testrule
+$(1) tests/common.inc tests/blaster.inc
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -I tests/ -o $$@ $$<
+endef
+$(foreach pair,$(join $(addsuffix :,$(TESTCOMS)),$(TESTASM)),$(eval $(call testrule,$(pair))))
+
+# VxDs: NASM ELF object -> linked at 0 with relocations -> LE (tools/mkvxd.py)
+$(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/testvxd.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
+	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
+
+# IOSTEST.VXD: an IOS value-added driver, loaded by the kernel's IOS from
+# test.img's C:\SYSTEM\IOSUBSYS (kernel/ios.c)
+$(B)/IOSTEST.VXD: tests/iostest.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/iostest.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/iostest.elf $(B)/iostest.o
+	python3 tools/mkvxd.py --dynamic $(B)/iostest.elf $@ IOSTEST
+
+$(B)/W32PROBE.EXE: tools/w32probe/w32probe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+# Same desktop test on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/DISPCHK.EXE: tools/dispchk/dispchk.c w32/lib/w98disp.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Display modes on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/MODEPROBE.EXE: tools/modeprobe/modeprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
+
+# DirectDraw video memory management on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/VMPROBE.EXE: tools/vmprobe/vmprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Nonlocal (AGP) video memory on Windows 98 and win98rw (docs/cleanroom/gart.md).
+$(B)/NLPROBE.EXE: tools/nlprobe/nlprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Flip, FlipToGDISurface and GetScanLine on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/FLIPPROBE.EXE: tools/flipprobe/flipprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Primary gamma caps and results on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/GAMPROBE.EXE: tools/gamprobe/gamprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Styled and wide pens drawn as on Windows 98; PENPROBE /C is the check
+# in the main run (docs/cleanroom/pens.md).
+$(B)/PENPROBE.EXE: tools/penprobe/penprobe.c tools/penprobe/penref.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# DISKBG.EXE: what a program keeps of the CPU while the cache goes to the
+# disk, and the disk's read speed (docs/BENCH.md, "The disk by interrupt")
+$(B)/DISKBG.EXE: tools/diskbg/diskbg.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/DITEST.EXE: tests/ditest.c common/joy.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldinput8 -ldinput -lwinmm -ladvapi32 -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
+
+$(B)/DSTEST.EXE: tests/dstest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldsound -lwinmm -lkernel32 -lgcc
+
+# RECTEST.EXE: waveIn and DirectSound capture; /R records QEMU's input
+$(B)/RECTEST.EXE: tests/rectest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ldsound -lwinmm -lkernel32 -lgcc
+
+$(B)/DMTEST.EXE: tests/dmtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lole32 -luuid -lwinmm -lkernel32 -lgcc
+
+$(B)/CRTTEST.EXE: tests/crttest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -Wall -Wl,--major-os-version,4 -Wl,--minor-os-version,0 \
+		-Wl,--subsystem,console:4.0 -Wl,--disable-dynamicbase -o $@ $<
+
+# the DLLs W32TEST loads: one that can refuse to load, one whose import is missing
+TDLLFLAGS := -shared -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+	-Wl,-e,_DllMain@12 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase
+$(B)/W32TDLL.DLL: tests/w32tdll.c
+	@mkdir -p $(B)
+	$(MINGW) $(TDLLFLAGS) -o $@ $< -lkernel32
+# Force relocation. Vary sharing of the counter in .bss. Depending on
+# the MinGW toolchain .idata may be read-only, so mark it shared in both.
+$(B)/W32TSHR.DLL: TDLLBSS := ,share
+$(B)/W32TSHR.DLL $(B)/W32TMIX.DLL: tests/w32tdll.c
+	@mkdir -p $(B)
+	$(MINGW) $(TDLLFLAGS) -Wl,--image-base,0xC1000000 -o $@ $< -lkernel32
+	$(MINGW:gcc=objcopy) --set-section-flags .bss=alloc$(TDLLBSS) \
+		--set-section-flags .data=alloc,load,data,contents,share \
+		--set-section-flags .idata=alloc,load,data,contents,share $@
+# W32PROP.DLL: a 32-bit device property page provider for CONTROL /T
+$(B)/W32PROP.DLL: tests/w32prop/w32prop.c
+	@mkdir -p $(B)
+	$(MINGW) $(TDLLFLAGS) -Wl,--kill-at -o $@ $< -luser32 -lcomctl32 -lkernel32
+# Name the test import library directly. Searching B for -lkernel32 can
+# pick up the guest DLL before the toolchain import library.
+$(B)/libnosuch.a: tests/nosuch.def
+	@mkdir -p $(B)
+	$(MINGW:gcc=dlltool) -d $< -l $@
+$(B)/W32TDL2.DLL: tests/w32tdll.c $(B)/libnosuch.a
+	$(MINGW) $(TDLLFLAGS) -DNEEDS_MISSING -o $@ $^ -lkernel32
+
+$(B)/W32TEST.EXE: tests/w32test.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
+
+$(B)/SNDTEST.EXE: tests/sndtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lwinmm -lkernel32 -lgcc
+
+# WINXW.EXE: the Win32 program WINXTEST.COM starts from a DOS window
+$(B)/WINXW.EXE: tests/winxw.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
+
+$(B)/CONTEST.EXE: tests/contest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
+
+# national language support: code pages, locales, resources by language, fonts
+$(B)/nlstest.res.o: tests/nlstest.rc
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+$(B)/NLSTEST.EXE: tests/nlstest.c $(B)/nlstest.res.o
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
+
+# TrueType fonts (w32/gdi32/ttf.c, W98TTF.DLL); the Liberation fonts it
+# uses come from scripts/ttfonts.sh
+$(B)/TTTEST.EXE: tests/tttest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lgdi32 -lkernel32
+$(B)/ttf/LSANS.TTF: scripts/ttfonts.sh
+	B=$(B) bash scripts/ttfonts.sh
+	@touch $@
+
+DXCHECKS := $(filter-out tests/dxtest/hal%.inc,$(wildcard tests/dxtest/*.inc))
+$(B)/DXTEST.EXE: tests/dxtest.c $(DXCHECKS) w32/lib/w98d3d.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+# OVLTEST.EXE: DirectDraw overlays (video.img, with W98RW_DDOVERLAY=soft)
+$(B)/OVLTEST.EXE: tests/ovltest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+# HALTEST.EXE: DXTEST's checks of a display driver's own HAL (test.img only)
+$(B)/HALTEST.EXE: tests/dxtest.c $(wildcard tests/dxtest/*.inc) w32/lib/w98d3d.h w32/lib/w98disp.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-function \
+		-DDXTEST_HAL -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+# ACCTEST.EXE: our chip drivers' 2D accelerator (w32/gdi32/accel.c)
+$(B)/ACCTEST.EXE: tests/acctest.c w32/lib/w98disp.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lgdi32 -luser32 -lkernel32 -lgcc
+# SWAPTEST.EXE: paging to the swap file (kernel/swap.c, docs/SWAP.md)
+$(B)/SWAPTEST.EXE: tests/swaptest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# BIGIMG.EXE: an image too big for any memory (the shell's no-memory box)
+$(B)/BIGIMG.EXE: tests/bigimg.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32 -lgcc
+# DRUNTEST.EXE: a DOS program with DPMI gets the machine (docs/DOSRUN.md)
+$(B)/DRUNTEST.EXE: tests/druntest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# SERTEST.EXE: the kernel's serial port (kernel/com.c, docs/SERIAL.md)
+$(B)/SERTEST.EXE: tests/sertest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# USBTEST.EXE: the kernel's USB stack (kernel/usb*.c, docs/USB.md)
+$(B)/USBTEST.EXE: tests/usbtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# DBGTEST.EXE: the Win32 debugging API (w32/kernel32/debug.c)
+$(B)/DBGTEST.EXE: tests/dbgtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# APMTEST.EXE: power management through the APM BIOS (kernel/apm.c)
+$(B)/APMTEST.EXE: tests/apmtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# KDRVTEST.EXE: the kernel's services for ring-3 chip drivers (kernel/kdrv.c)
+$(B)/KDRVTEST.EXE: tests/kdrvtest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# GARTTEST.EXE and TESTMP.PCI: AGP memory through the kernel's GART
+# services on a pretend GART miniport for QEMU's host bridge
+# (docs/cleanroom/gart.md); the miniport imports PCI.DLL like Windows 98's
+$(B)/GARTTEST.EXE: tests/garttest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(B)/gart/libpci.a: tests/gart/pcilib.def
+	@mkdir -p $(B)/gart
+	$(patsubst %gcc,%dlltool,$(MINGW)) -d $< -l $@
+$(B)/TESTMP.PCI: tests/gart/testmp.c tests/gart/testmp.def $(B)/gart/libpci.a
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-Wno-multichar -shared -Wl,--subsystem,native -Wl,-e,_DriverEntry@8 -Wl,--image-base,0x10000 \
+		-Wl,--enable-reloc-section -o $@ tests/gart/testmp.c tests/gart/testmp.def -L$(B)/gart -lpci -lntoskrnl -lgcc
+
+# WDMTEST.EXE and TESTWDM.SYS: a WDM driver on QEMU's edu device, and a
+# program using it (docs/WDM.md); the driver is built like any WDM driver,
+# against mingw-w64's DDK headers and import libraries
+$(B)/WDMTEST.EXE: tests/wdmtest.c tests/wdm/testwdm.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# DIOCTEST.EXE and DIOCTEST.VXD: DeviceIoControl from Win32 to a VxD
+# (docs/cleanroom/dioc.md)
+$(B)/DIOCTEST.EXE: tests/dioctest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(B)/DIOCTEST.VXD: tests/dioctest.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/dioctest.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/dioctest.elf $(B)/dioctest.o
+	python3 tools/mkvxd.py --dynamic $(B)/dioctest.elf $@ DIOCTEST
+$(B)/KSTEST.EXE: tests/kstest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
+# IFSTEST.VXD: a file system driver for IFSMgr (tests/ifstest.c); IFSW32.EXE
+# reads its files from Win32
+$(B)/IFSTEST.VXD: tests/ifstest.asm tests/ifstest.c tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)/ifstest
+	$(NASM) -f elf32 -w+all -o $(B)/ifstest/ifstesta.o tests/ifstest.asm
+	$(CC) $(CFLAGS) -Os -c -o $(B)/ifstest/ifstest.o tests/ifstest.c
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/ifstest/ifstest.elf \
+		$(B)/ifstest/ifstesta.o $(B)/ifstest/ifstest.o $(LIBGCC32)
+	python3 tools/mkvxd.py $(B)/ifstest/ifstest.elf $@ IFSTEST
+$(B)/IFSW32.EXE: tests/ifsw32.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $<
+# CDW32.EXE: a CD-ROM through the kernel's ATAPI driver and ISO 9660 (kernel/isofs.c)
+$(B)/CDW32.EXE: tests/cdw32.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $< -lwinmm
+# NTKTEST.VXD: a static VxD calling NTKERN's VxD services (tests/ntktest.c)
+$(B)/NTKTEST.VXD: tests/ntktest.asm tests/ntktest.c tests/wdm/testwdm.h tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)/ntktest
+	$(NASM) -f elf32 -w+all -o $(B)/ntktest/ntktesta.o tests/ntktest.asm
+	$(CC) $(CFLAGS) -Os -Itests -c -o $(B)/ntktest/ntktest.o tests/ntktest.c
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/ntktest/ntktest.elf \
+		$(B)/ntktest/ntktesta.o $(B)/ntktest/ntktest.o $(LIBGCC32)
+	python3 tools/mkvxd.py $(B)/ntktest/ntktest.elf $@ NTKTEST
+$(B)/TESTWDM.SYS: tests/wdm/testwdm.c tests/wdm/testwdm.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-Wno-unused-parameter -Wno-multichar -I$(DDKINC) -shared -Wl,--subsystem,native -Wl,-e,_DriverEntry@8 \
+		-Wl,--image-base,0x10000 -Wl,--enable-reloc-section -o $@ $< -lntoskrnl -lhal -lgcc
+
+$(B)/D3DTEST.EXE: tests/d3dtest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lddraw -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+$(B)/D3D8TEST.EXE: tests/d3d8test.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d8 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+$(B)/D3D9TEST.EXE: tests/d3d9test.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3d9 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+
+$(B)/RMTEST.EXE: tests/rmtest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror -Wno-unused-parameter \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -ld3drm -lddraw -luser32 -lgdi32 -lkernel32 -ldxguid -luuid -lgcc
+
+# FSTEST.EXE: Win32 files on the kernel's own disk, with FSLOCK.COM (the
+# volume lock); both on the test run's IDE disk, in C:\FS
+$(B)/FSTEST.EXE: tests/fstest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $<
+
+# APPTEST.EXE: the calls Winamp 2 and IrfanView need, on all the new DLLs
+$(B)/apptest.res.o: tests/apptest.rc
+	@mkdir -p $(B)
+	$(WINDRES) -o $@ $<
+
+$(B)/APPTEST.EXE: tests/apptest.c $(B)/apptest.res.o
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \
+		-Wno-cast-function-type -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $^ -lcomctl32 -lcomdlg32 -lshell32 -lole32 -luuid -lversion -lwsock32 \
+		-lwinspool -luser32 -lgdi32
+
+# COMTEST.EXE: COM activation in OLE32, with COMTDLL.DLL as the server
+$(B)/COMTDLL.DLL: tests/comtdll.c tests/comtest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TDLLFLAGS) -Wl,--kill-at -o $@ $< -ladvapi32 -lkernel32 -luuid
+$(B)/COMTEST.EXE: tests/comtest.c tests/comtest.h
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $< -lole32 -loleaut32 -lshell32 -luser32 -ladvapi32 -lversion -luuid
+
+$(B)/REGTEST.EXE: tests/regtest.c
+	@mkdir -p $(B)
+	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation \
+		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
+		-Wl,--disable-dynamicbase -o $@ $< -ladvapi32
+
+$(B)/guitest.res.o: tests/guitest.rc tools/mkres.py
+	@mkdir -p $(B)
+	python3 tools/mkres.py $(B)/guitest.ico $(B)/guitest.bmp
+	$(WINDRES) -I $(B) -o $@ $<
+
+# Keep the test at i486 on every CPU. Recompile just the changed group.
+GUISRC := tests/guitest.c $(wildcard tests/guitest/*.c)
+GUIOBJ := $(patsubst tests/%.c,$(B)/obj/%.o,$(GUISRC))
+DEPFILES += $(GUIOBJ:.o=.d)
+$(GUIOBJ): $(B)/obj/%.o: tests/%.c mk/tests.mk mk/toolchain.mk
+	@mkdir -p $(@D)
+	$(MINGW) -Os -march=i486 -mtune=pentium -ffreestanding -fno-asynchronous-unwind-tables -Wall $(DEPFLAGS) -c -o $@ $<
+
+$(B)/GUITEST.EXE: $(GUIOBJ) $(B)/guitest.res.o
+	$(MINGW) -s -nostdlib -e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $^ -luser32 -lgdi32 -lkernel32
+
+$(B)/AVITEST.EXE: tests/avitest.c tests/video/frames.h tests/video/iv32.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lavifil32 -lmsvfw32 -lmsacm32 -lwinmm -luser32 -lgdi32 -lkernel32 -luuid -lgcc
+$(B)/QZTEST.EXE: tests/qztest.c tests/video/frames.h
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lole32 -lddraw -lavifil32 -lmsvfw32 -luser32 -lgdi32 -lkernel32 -lstrmiids -luuid -lgcc
