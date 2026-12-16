@@ -12,7 +12,7 @@ also differ in board, CPU and video memory.
 
 | ID | State | Next result or control |
 |---|---|---|
-| C01 | C01b Done (#446, #456, #459); C01a open | [ATIR3](#c01-rage-pro) passes on Rage Pro PCI and AGP. Repeat full BASE (C01a). Keep the `eBMMode=00` control separate. |
+| C01 | C01b Done (#446, #456, #459); C01a partial (#462) | [ATIR3](#c01-rage-pro) passes on Rage Pro PCI and AGP. Full BASE (C01a) passes with explicit display PnP; the default start is left. Keep the `eBMMode=00` control separate. |
 | C02 | Partial | LT Pro AGP `1002:4C42` is the closest M1 stand-in. BASE passed `/D` from 8 bpp and `/T` at 16 bpp. Check both depth transitions, `/V`, `/M`, restore and a game against C01. |
 | C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
