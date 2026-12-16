@@ -91,7 +91,7 @@ on this profile. Derive the size and address from the reservation.
 Use PCI and `W98RW_GART=OFF` as controls. Without a reservation the
 runtime must leave the nonlocal heap flags clear.
 
-Measured (#PRNUM, 86Box 11669, build dc1f6e1, 640×480×8, no display
+Measured (#465, 86Box 11669, build dc1f6e1, 640×480×8, no display
 overrides but `W98RW_DDRAW_WC=0`). The kernel loads `PCIMP.PCI` (it
 needs `PCI.DLL` in SYSTEM), the driver reserves 1,024 GART pages
 through VDD 83h `ECX=1Eh` (linear E0008000h, aperture E6000000h) and
