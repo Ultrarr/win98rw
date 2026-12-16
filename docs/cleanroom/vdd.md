@@ -153,7 +153,13 @@ I/O handlers for its ports.
   200 ports of its chip, many above 400h) and Disable_Global_Trapping.
   It runs INT 10h AX=A012h and AX=A006h through Exec_VxD_Int, fills 29
   of 62 dispatch entries, answers GET_CHIP_ID with 64h and
-  GET_TOTAL_VRAM_SIZE with ECX = 0, CF set.
+  GET_TOTAL_VRAM_SIZE with ECX = 0, CF set. That is a handled call
+  with no size yet at the end of Device_Init, when the kernel asks.
+  The kernel uses the size only for VFlatD on a Cirrus chip (chip ID
+  40h), so it logs that the size is not known and nothing else
+  changes. The display driver itself writes VideoMemory 800000h and
+  DirectDraw gets its heaps from the driver (HALTEST /V: 3,556,608
+  bytes free on PCI, 7,750,912 on AGP).
 - `ATIR3.DRV` calls API 83h with ECX = 5, EDX = 570000h (its code
   selector and an offset). The mini-VDD answers through the client
   registers: Client_EDX = 1FFFh and Client_EDI = the linear address of

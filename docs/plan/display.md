@@ -12,7 +12,7 @@ also differ in board, CPU and video memory.
 
 | ID | State | Next result or control |
 |---|---|---|
-| C01 | First | Repeat [full BASE and ATIR3](#c01-rage-pro) on Rage Pro PCI and AGP. Keep the `eBMMode=00` control separate. |
+| C01 | C01b Done (#446, #456, #459); C01a open | [ATIR3](#c01-rage-pro) passes on Rage Pro PCI and AGP. Repeat full BASE (C01a). Keep the `eBMMode=00` control separate. |
 | C02 | Partial | LT Pro AGP `1002:4C42` is the closest M1 stand-in. BASE passed `/D` from 8 bpp and `/T` at 16 bpp. Check both depth transitions, `/V`, `/M`, restore and a game against C01. |
 | C03 | Partial | Repeat the missing checks on XL PCI `1002:4752` as a second PCI control. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
@@ -40,6 +40,19 @@ active GDI screen.
    in #446. W16TEST 72 covers the fixups. Repeat the [driver test](../testing/rage-pro.md)
    on PCI and AGP, initially without `W98RW_VDD_PNP` and with `W98RW_DDRAW_WC=0`.
    Run the explicit PnP control separately. This can proceed if C01a stops.
+
+   **Done (#446, #456, #459).** On 86Box 11669 with CI builds e7dadd9 and
+   #456, without `W98RW_W16PTR`, with `W98RW_DDRAW_WC=0`, AGP and PCI:
+   `EnableDevice` AX = 1 at 8 bpp (pitch 280h) and 16 bpp (pitch 500h),
+   PDEVICE type 5250h; PATCOPY/SRCCOPY readback passes at 16 bpp;
+   DISPCHK passes 8 → 16 → 8; active `W16TEST /D`, HALTEST `/V` and `/T`
+   pass (HAL, primary F0000000h, pitch 1280); `/M` passes from 8 and
+   16 bpp with the driver and its HAL kept at the other depth (#456).
+   The explicit PnP control gives the same results. NE fixup type 9
+   and the mini-VDD's zero VRAM size are explained in #459. Open: the
+   direct `/L` probe [faults](../cleanroom/win16-display.md#rage-pro-directdraw-object-creation)
+   (no Windows counterpart); `DriverInit` returns zero on the active
+   screen, not yet compared with SE.
 
 For each bus and package record both depths, `EnableDevice`, PDEVICE type
 and pitch, pixel readback after PATCOPY and SRCCOPY, active `W16TEST /D`,
