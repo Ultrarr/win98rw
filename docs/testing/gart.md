@@ -37,7 +37,9 @@ total and free bytes, surfaces created in each heap (caps, pitch,
 address, a pattern written and read back) and the `GARTAddress` and
 `GARTPhysAddress` values ATI's drivers write under
 `HKLM\Software\ATI Technologies\Driver\NNNN\3DHAL`. It appends to
-`C:\NLPROBE.LOG`. In CI the same path runs with a test driver
+`C:\NLPROBE.LOG`. It also lists DirectDraw's heap list for the driver
+(on Windows 98 from the global object, `ddrawi.h` layout); `/R` first
+lists the display class and ATI registry keys with their values. In CI the same path runs with a test driver
 (`HALTEST /N` on `wdm.img`, [cleanroom/gart.md](../cleanroom/gart.md#7-directdraw-nonlocal-heaps)).
 
 `W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
