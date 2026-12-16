@@ -11,6 +11,8 @@
 #define W98RW_MODE_13H   2      /* VGA mode 13h at A0000h, 64 KiB, no panning */
 #define W98RW_MODE_X     4      /* VGA unchained 256 colours (Mode X): four planes at A0000h */
 #define W98RW_MODE_BANK  8      /* VBE window A at A0000h, linear shadow */
+#define W98RW_MODE_DRIVER 16    /* the hosted display driver sets it (ReEnable); pitch and masks are its guess */
+#define W98RW_MODE_OTHERDRV 32  /* listed in the registry for another driver (VGA.DRV): needs a restart */
 
 /* one video mode. bpp is 8, 16, 24 or 32; a 5-5-5 mode is 16 with those
  * masks, as DirectDraw describes it. num: the VBE mode number, 13h for VGA
@@ -39,6 +41,11 @@ struct w98rw_disp {
 
 /* GDI32 exports:
  *   int  W98RW_DispModes(struct w98rw_mode *out, int max)    how many modes; copies up to max
+ *   int  W98RW_DispDriverModes(struct w98rw_mode *out, int max)
+ *        the hosted display driver's desktop modes (registry MODES the
+ *        driver validates), -1 without such a driver
+ *   int  W98RW_DispValidate(int w, int h, int bpp)  the driver's ValidateMode:
+ *        0 yes, 1-4 no, -1 no driver or export
  *   BOOL W98RW_DispInfo(struct w98rw_disp *d)                 the current mode
  *   BOOL W98RW_DispSetMode(const struct w98rw_mode *m, struct w98rw_disp *d)
  *        takes the display for DirectDraw and sets m; m NULL gives it back to
@@ -49,6 +56,7 @@ struct w98rw_disp {
  *        of the linear fb to the screen
  */
 typedef int (WINAPI *W98RW_DISPMODES)(struct w98rw_mode *, int);
+typedef int (WINAPI *W98RW_DISPVALIDATE)(int, int, int);
 typedef BOOL (WINAPI *W98RW_DISPINFO)(struct w98rw_disp *);
 typedef BOOL (WINAPI *W98RW_DISPSETMODE)(const struct w98rw_mode *, struct w98rw_disp *);
 typedef BOOL (WINAPI *W98RW_DISPSETSTART)(DWORD);

@@ -886,6 +886,59 @@ int hel_find_mode(DWORD w, DWORD h, DWORD bpp)
     return found;
 }
 
+/* With the display driver's HAL, Windows 98 SE lists the HAL's mode
+ * table (DDHALINFO.lpModeInfo) in the driver's order, keeping the modes
+ * its ValidateMode accepts. Our table follows, with the masks of
+ * deeper modes made canonical (CIRRUSMM reports FFFFFFFFh for 24 and
+ * 32 bpp); GDI32's driver sets them (W98RW_MODE_DRIVER). Not while
+ * DirectDraw has a mode of its own: the indices would move. */
+void hel_driver_modes(const DDHALMODEINFO *t, DWORD n)
+{
+    W98RW_DISPVALIDATE val =
+        (W98RW_DISPVALIDATE)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispValidate");
+    if (!val || !t || !n || disp_owned)
+        return;
+    int k = 0;
+    for (DWORD i = 0; i < n && k < MAX_MODES; i++) {
+        const DDHALMODEINFO *h = &t[i];
+        DWORD b = h->dwBPP;
+        if ((b != 8 && b != 16 && b != 24 && b != 32) || !h->dwWidth || !h->dwHeight || h->dwWidth > 0xFFFF ||
+            h->dwHeight > 0xFFFF || val((int)h->dwWidth, (int)h->dwHeight, (int)b) > 0)
+            continue;
+        struct w98rw_mode *m = &modes[k];
+        DDHALMODEINFO *o = &mode_info[k];
+        memset(m, 0, sizeof *m);
+        *o = *h;
+        o->wFlags = (WORD)(b == 8 ? DDMODEINFO_PALETTIZED : 0);
+        o->wRefreshRate = 0;
+        if (b == 8)
+            o->dwRBitMask = o->dwGBitMask = o->dwBBitMask = 0;
+        else if (b == 16 && h->dwGBitMask != 0x3E0) {
+            o->dwRBitMask = 0xF800; o->dwGBitMask = 0x7E0; o->dwBBitMask = 0x1F;
+        } else if (b == 16) {
+            o->dwRBitMask = 0x7C00; o->dwBBitMask = 0x1F;
+        } else {
+            o->dwRBitMask = 0xFF0000; o->dwGBitMask = 0xFF00; o->dwBBitMask = 0xFF;
+        }
+        o->dwAlphaBitMask = 0;
+        m->w = (WORD)h->dwWidth; m->h = (WORD)h->dwHeight; m->bpp = (WORD)b;
+        m->pitch = (DWORD)h->lPitch;
+        m->rmask = o->dwRBitMask; m->gmask = o->dwGBitMask; m->bmask = o->dwBBitMask;
+        m->flags = W98RW_MODE_DRIVER;
+        k++;
+    }
+    if (!k)
+        return;
+    nmodes = k;
+    native_mode = -1;
+    dd_gbl.dwNumModes = (DWORD)nmodes;
+    dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
+    for (int i = 0; i < nmodes; i++)
+        if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
+            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || mode_info[i].dwRBitMask == disp.rmask))
+            dd_gbl.dwModeIndex = (DWORD)i;
+}
+
 int hel_nmodes(void) { return nmodes; }
 const DDHALMODEINFO *hel_mode(int i) { return &mode_info[i]; }
 

@@ -91,6 +91,19 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         [[ $(grep -c 'DISPCHK: opening initial desktop' "$log") == 2 ]] || ok=0
         [[ $(grep -c 'DISPCHK: CDS_TEST 0' "$log") == 5 ]] || ok=0
         [[ $(grep -c 'DISPCHK: PASS' "$log") == 7 ]] || ok=0
+        # MODEPROBE on W16MODE.DRV: the registry modes its ValidateMode
+        # accepts, CDS_TEST through ValidateMode, DirectDraw and GDI
+        # changing the resolution through ReEnable (docs/TESTING.md)
+        for want in 'MODEPROBE: gdi count 7' 'MODEPROBE: gdi 0 640x480x4 0 Hz' 'MODEPROBE: gdi 3 1024x768x8 0 Hz' \
+            'MODEPROBE: gdi 6 640x480x32 0 Hz' 'MODEPROBE: test 640x480x4 1' 'MODEPROBE: test 640x480x24 -2' \
+            'MODEPROBE: test 1152x864x8 0' 'MODEPROBE: test 1280x1024x16 -2' 'MODEPROBE: ddx 800x600x16 pitch 1600' \
+            'MODEPROBE: ddset 800x600x16 00000000 get 00000000 800x600x16 pitch 1600 lock 00000000 800x600 pitch 1600' \
+            'MODEPROBE: ddset 1024x768x8 00000000 get 00000000 1024x768x8 pitch 1024 lock 00000000 1024x768 pitch 1024' \
+            'MODEPROBE: ddrestore 00000000' 'MODEPROBE:   after set screen 1024x768x8' \
+            'MODEPROBE:   after set screen 640x480x32' 'MODEPROBE: restored screen 640x480x8' 'MODEPROBE: done'; do
+            grep -q "$want" "$log" || ok=0
+        done
+        ! grep -q 'MODEPROBE: ddx 1280x1024\|MODEPROBE: ddx 640x480x24' "$log" || ok=0
         # the tones SNDTEST played, in QEMU's recording of the card, and
         # the sound of AVITEST's MCI plays (CVID.AVI 660 Hz, RLE.AVI 550 Hz,
         # MPEG1.MPG 1650 Hz; MSVC.AVI's 880 Hz adds to SNDTEST's)

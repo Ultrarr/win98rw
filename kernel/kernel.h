@@ -378,6 +378,7 @@ u8 *vm_text(struct vm *v, u32 off);         /* a byte of its text video memory (
 void vm_text_dirty(struct vm *v, u32 off);  /* tell the DOS window it changed */
 struct vm *vm_display_owner(void);          /* the GUI, or NULL */
 int vm_display_depth(void);                 /* GDI override, or 0 at startup */
+u32 vm_display_res(void);                   /* GDI override, height << 16 | width, or 0 */
 
 /* vvga.c: the virtual VGA of a DOS window's VM */
 struct vvga {

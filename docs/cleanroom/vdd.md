@@ -471,9 +471,12 @@ reserve physical RAM. Release the range when the system client ends.
   8 bits per pixel, 96 DPI. They read the kernel's `W98RW_VIDEO`
   override with the same mode parser as GDI32. The Display page's
   registry values still only set GDI32's default. For a Win16 driver
-  desktop, GDI32 can change the depth returned by both calls before
-  invoking ReEnable. Our private INT 2Fh AX=D917h takes ECX=8, 16,
-  32 or 0 (boot setting) from the foreground system VM in protected mode.
+  desktop, GDI32 can change the depth and resolution returned by both
+  calls before invoking ReEnable. Our private INT 2Fh AX=D917h takes
+  ECX=8, 16, 24, 32 or 0 (boot setting) from the foreground system VM
+  in protected mode. EDX holds height << 16 | width, or 0 to keep the
+  resolution; ECX=0 also restores the boot resolution. KERNEL32 exports
+  this as `W98RW_DisplayDepth(bpp)` and `W98RW_DisplayMode(w, h, bpp)`.
   The override lasts until changed or the desktop DPMI client exits.
   This is independent of registering a frame buffer with AX=D909h.
   A mini-VDD can put it above the user address range accepted there,

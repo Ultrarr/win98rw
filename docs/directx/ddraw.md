@@ -136,7 +136,15 @@ availability of ReEnable without calling it. Only the actual change
 can confirm driver support. GDI32 asks VDD to report the new depth,
 calls ReEnable and checks the returned primary. A driver may support
 [a depth missing from the VBE list](../cleanroom/ati-base.md#the-32-bpp-desktop).
-The BIOS list still governs enumeration and temporary VBE modes.
+When the driver's software key has a `MODES` list, enumeration follows
+[Windows 98](../cleanroom/win16-display.md#display-modes-of-the-driver):
+`EnumDisplaySettings` gives the registry modes the driver's ValidateMode
+accepts, `CDS_TEST` asks ValidateMode, and a new resolution is set through
+the VDD and ReEnable. `EnumDisplayModes` gives the HAL's mode table
+filtered the same way, or the registry list, 320x200x8 and Mode X
+without a HAL. DirectDraw sets these modes through the driver and falls
+back to VBE only when the driver refuses. Without such a list the BIOS
+list governs enumeration and temporary VBE modes.
 On the banked
 GD5429, GDI can temporarily use
 VBE for other DirectDraw modes. To return to the driver's 8 bpp mode,
