@@ -603,7 +603,12 @@ static u32 RegCreateKey16(struct w16frame *f)
     return (u32)r;
 }
 
-static u32 RegCloseKey16(struct w16frame *f) { return (u32)RegCloseKey((HKEY)D(f, 0)); }
+static u32 RegCloseKey16(struct w16frame *f)
+{
+    if (w16_trace)
+        w16_log("RegCloseKey(%x)", D(f, 0));
+    return (u32)RegCloseKey((HKEY)D(f, 0));
+}
 
 static u32 RegQueryValue16(struct w16frame *f)    /* (hkey, sub, buf, pcb) */
 {
@@ -706,8 +711,21 @@ static u32 RegEnumKey16(struct w16frame *f)       /* (hkey, index, buf, cb) */
     return r;
 }
 
-static u32 RegDeleteKey16(struct w16frame *f) { return (u32)RegDeleteKeyA((HKEY)D(f, 4), reg_name(D(f, 0))); }
-static u32 RegDeleteValue16(struct w16frame *f) { return (u32)RegDeleteValueA((HKEY)D(f, 4), reg_name(D(f, 0))); }
+static u32 RegDeleteKey16(struct w16frame *f)
+{
+    LONG r = RegDeleteKeyA((HKEY)D(f, 4), reg_name(D(f, 0)));
+    if (w16_trace)
+        w16_log("RegDeleteKey(%x, %s) -> %d", D(f, 4), P(f, 0) ? P(f, 0) : "", (int)r);
+    return (u32)r;
+}
+
+static u32 RegDeleteValue16(struct w16frame *f)
+{
+    LONG r = RegDeleteValueA((HKEY)D(f, 4), reg_name(D(f, 0)));
+    if (w16_trace)
+        w16_log("RegDeleteValue(%x, %s) -> %d", D(f, 4), P(f, 0) ? P(f, 0) : "", (int)r);
+    return (u32)r;
+}
 static u32 RegFlushKey16(struct w16frame *f) { return (u32)RegFlushKey((HKEY)D(f, 0)); }
 
 static u32 RegSetValue16(struct w16frame *f)      /* (hkey, sub, type, data, cb) */
@@ -732,6 +750,8 @@ static u32 RegEnumValue16(struct w16frame *f)
                 memcpy(P(f, 4), data, cd);
         }
     }
+    if (w16_trace)
+        w16_log("RegEnumValue(%x, %u) -> %d %s", D(f, 28), D(f, 24), (int)r, r ? "" : name);
     if (!r || r == 234) {
         if (pcn)
             *pcn = cn;

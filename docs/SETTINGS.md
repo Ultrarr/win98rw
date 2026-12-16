@@ -123,6 +123,7 @@ normal environment and registry lookup.
 | Variable | Default | Effect |
 |---|---|---|
 | `W98RW_VDD_PNP=0` or `NAME.VXD` | On, any name | CONFIGMG offers the enabled display node to the loaded mini-VDD that the installed `*vdd` entry names, as Windows 98 SE does. `0` turns this off; a name limits it to that mini-VDD. Compare [BASE and ATIR3](testing/rage-pro.md) separately. On [Radeon](testing/radeon.md) the mini-VDD registers but declines the node, as on SE. |
+| `W98RW_W16LOG=file` | Off | W16HOST traces Win16 calls (registry, loading, unimplemented functions) and appends the trace to this file, for emulators without the debug console. |
 | `W98RW_DDRAW_WC=0` | Automatic | DDRAW.VXD withholds physical write combining from mini-VDDs. CPU detection and other mapping interfaces are unchanged. |
 
 The old `W98RW_W16PTR` override was removed in #446.
