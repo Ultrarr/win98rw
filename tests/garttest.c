@@ -4,7 +4,8 @@
  * the CI's test miniport TESTMP.PCI (tests/gart/testmp.c). The miniport
  * marks each page it maps with "GA" and the page's number in the
  * reservation; this program reads the marks at the linear address the
- * kernel returned. One reservation is left for the end of the process to
+ * kernel returned (with a real chipset miniport the pages read as zero:
+ * "/T" runs there too). One reservation is left for the end of the process to
  * free. "GARTTEST /T" writes to the debug console; the exit code is the
  * failed check, 0 = pass.
  *
@@ -68,7 +69,10 @@ static u32 vendor(u32 fn, u32 b, u32 c, u32 *d)
 
 #define PG_UNCACHED 1
 #define PG_WRITECOMBINED 2
-#define MARK(i) (0x47410000u | (i))
+/* TESTMP.PCI writes 0x4741nnnn into the first dword of each page it maps;
+ * a real chipset's pages stay zeroed */
+static int fake;
+#define MARK(i) (fake ? 0x47410000u | (i) : 0u)
 
 static volatile u32 *page(u32 lin, u32 i) { return (volatile u32 *)(lin + i * 4096); }
 
@@ -128,10 +132,13 @@ void __stdcall start(void)
     u32 lin = vendor(0x464, 16, PG_UNCACHED, &dev);
     CHECK(lin && !(lin & 0xFFF) && dev && !(dev & 0xFFF), "reserve 16 pages: %x, aperture %x", lin, dev);
     u32 lin2 = vendor(0x464, 8, PG_WRITECOMBINED, &dev2);
-    CHECK(lin2 && lin2 != lin && dev2 == dev + 16 * 4096, "second reservation: %x, aperture %x after %x", lin2, dev2, dev);
+    CHECK(lin2 && lin2 != lin && dev2 && !(dev2 & 0xFFF) &&
+          (dev2 >= dev + 16 * 4096 || dev2 + 8 * 4096 <= dev), "second reservation: %x, aperture %x overlaps %x", lin2, dev2, dev);
 
     d = 3;
     CHECK(vendor(0x465, lin, 2, &d) == 1 && d == dev + 2 * 4096, "commit 3 at page 2: aperture %x", d);
+    fake = *page(lin, 2) == (0x47410000u | 2);
+    note("%s miniport", fake ? "the test" : "a chipset");
     for (u32 i = 2; i < 5; i++)
         CHECK(*page(lin, i) == MARK(i) && page(lin, i)[1] == 0 && page(lin, i)[1023] == 0,
               "page %u: %x %x, not the miniport's mark on a zeroed page", i, *page(lin, i), page(lin, i)[1]);

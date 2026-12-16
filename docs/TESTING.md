@@ -2353,6 +2353,13 @@ P3B-F) and an AGP card such as the ATI Rage Pro AGP.
    checks that the aperture shows the same memory as the committed
    pages, both ways. It prints `GARTTEST: PASS`.
 
+Result on 86Box (build 11669, P3B-F, Rage Pro AGP, 2026-12-16): the log
+shows `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086, instance
+0, features 0, aperture base e4000000`, `GARTTEST /A` passes (aperture
+E6000000h, four pages both ways), and `GARTTEST /T` passes with a
+chipset miniport since the test stopped expecting the two reservations
+to be adjacent.
+
 `W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
 the miniport loads when the system has an AGP display adapter. `ON`
 loads it on any board with a known host bridge, `OFF` never.

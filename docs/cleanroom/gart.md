@@ -165,3 +165,12 @@ The kernel takes `PCI.VXD`'s part.
   linear address. 86Box translates the processor's aperture accesses
   through the chipset's table, so this checks the entries the miniport
   wrote. Results: [TESTING.md](../TESTING.md#agp-gart-on-86box).
+- What `PCIMP.PCI` does on the 440BX (86Box, 2026-12-16): it sets the
+  aperture at E4000000h, 64 MiB, a table of 16384 entries, reports no
+  features (the kernel flushes the cache itself), and splits the
+  aperture into two 32 MiB halves with `PCISetPhysicalCacheTypeRange`:
+  E4000000h uncached (type 0) and E6000000h write combining (type 2).
+  An uncached reservation comes from the top of the lower half
+  (16 pages at E5C00000h), a write-combining one from the start of the
+  upper half. Reservations with different flags are therefore not
+  adjacent in the aperture.
