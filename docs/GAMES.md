@@ -5,6 +5,8 @@ got, what it needed from us and what is still wrong with it. The speed of
 some of them against Windows 98 is in [BENCH.md](BENCH.md#games); how to
 check Winamp, IrfanView and GTA by hand is in
 [TESTING.md](TESTING.md#winamp-and-irfanview).
+Which DirectDraw features the Windows games use is in
+[directx/ddraw-games.md](directx/ddraw-games.md).
 
 None of these programs is in the repository or in a CI artifact: each
 was run from its owner's own copy (a CD image or an installed folder).

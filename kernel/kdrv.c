@@ -220,6 +220,15 @@ static u32 wc_range(u32 phys, u32 size, u32 *cache)
     return 1;
 }
 
+/* PTE caching bits for write-combined RAM pages (gart.c): through the
+ * PAT where it is there, else uncached (an MTRR cannot cover scattered
+ * pages) */
+u32 kdrv_wc_bits(void)
+{
+    wc_init();
+    return wc_how == 1 ? 0x08 : 0x18;
+}
+
 /* The variable MTRRs (Pentium Pro and later; also on CPUs that pick the
  * PAT above): their number, 0 if write combining cannot be set there. */
 static u32 mtrr_count(void)

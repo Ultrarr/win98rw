@@ -50,9 +50,12 @@ static DWORD heap_mark;                 /* what heap_desc.lpHeap names (VidMemFr
 /* ------------------------------------------------- the video memory heap */
 
 /* blocks after the visible page, first fit; offsets from disp.fb */
-#define MAX_BLOCKS 64
-static struct { DWORD off, size; int used; struct surface *owner; } blocks[MAX_BLOCKS];
-static int nblocks;
+/* The heap's blocks in address order, as many as there are surfaces
+ * (Windows 98 fills 4 MiB with 922 surfaces of 64x64 bytes). */
+struct vblock { DWORD off, size; int used; struct surface *owner; };
+static struct vblock block0[64], *blocks = block0;
+static int nblocks, max_blocks = 64;
+#define VRAM_GRAIN 4                    /* sizes and starts, as SE places 33x7 then 1x1 */
 static DWORD heap_start, heap_end;
 static DWORD rect_pitch;
 
@@ -95,29 +98,51 @@ void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect)
     set_heap(start, end, rect);
 }
 
+static int more_blocks(void)
+{
+    if (nblocks < max_blocks)
+        return 1;
+    if (max_blocks > 0x100000)
+        return 0;
+    struct vblock *n = HeapAlloc(GetProcessHeap(), 0, (DWORD)max_blocks * 2 * sizeof *n);
+    if (!n)
+        return 0;
+    memcpy(n, blocks, (DWORD)nblocks * sizeof *n);
+    if (blocks != block0)
+        HeapFree(GetProcessHeap(), 0, blocks);
+    blocks = n;
+    max_blocks *= 2;
+    return 1;
+}
+
+/* Best fit, as Windows 98 SE places surfaces (VMPROBE): the smallest
+ * free block that holds the request, the lowest address among equals. */
 static DWORD vram_alloc(DWORD size, struct surface *owner)
 {
-    if (!size || size > ~63u)
+    if (!size || size > ~(DWORD)(VRAM_GRAIN - 1))
         return 0;
-    size = (size + 63) & ~63u;
-    for (int i = 0; i < nblocks; i++) {
-        if (blocks[i].used || blocks[i].size < size)
-            continue;
-        if (blocks[i].size > size && nblocks < MAX_BLOCKS) {
-            for (int j = nblocks; j > i + 1; j--)
-                blocks[j] = blocks[j - 1];
-            nblocks++;
-            blocks[i + 1].off = blocks[i].off + size;
-            blocks[i + 1].size = blocks[i].size - size;
-            blocks[i + 1].used = 0;
-            blocks[i + 1].owner = NULL;
-            blocks[i].size = size;
-        }
-        blocks[i].used = 1;
-        blocks[i].owner = owner;
-        return blocks[i].off;
+    size = (size + VRAM_GRAIN - 1) & ~(DWORD)(VRAM_GRAIN - 1);
+    int i = -1;
+    for (int k = 0; k < nblocks; k++)
+        if (!blocks[k].used && blocks[k].size >= size && (i < 0 || blocks[k].size < blocks[i].size))
+            i = k;
+    if (i < 0)
+        return 0;
+    if (blocks[i].size > size) {
+        if (!more_blocks())
+            return 0;
+        for (int j = nblocks; j > i + 1; j--)
+            blocks[j] = blocks[j - 1];
+        nblocks++;
+        blocks[i + 1].off = blocks[i].off + size;
+        blocks[i + 1].size = blocks[i].size - size;
+        blocks[i + 1].used = 0;
+        blocks[i + 1].owner = NULL;
+        blocks[i].size = size;
     }
-    return 0;
+    blocks[i].used = 1;
+    blocks[i].owner = owner;
+    return blocks[i].off;
 }
 
 DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps)
@@ -234,7 +259,7 @@ static FLATPTR heap_take(DWORD size, DWORD align)
 {
     if (!size)
         return 0;
-    if (align <= 64) {                  /* every block starts on 64 */
+    if (align <= VRAM_GRAIN) {          /* every block starts on the grain */
         DWORD off = vram_alloc(size, native_client);
         return off ? (FLATPTR)(disp.fb + off) : 0;
     }
@@ -521,7 +546,9 @@ static DWORD PASCAL hel_Lock(LPDDHAL_LOCKDATA d)
     LPDDRAWI_DDRAWSURFACE_GBL g = d->lpDDSurface->lpGbl;
     BYTE *p = (BYTE *)g->fpVidMem;
     if (d->bHasRect) {
-        int b = bytes_pp((int)of(d->lpDDSurface)->desc.ddpfPixelFormat.dwRGBBitCount);
+        /* in planar YUV the rectangle is in the Y plane */
+        const DDPIXELFORMAT *pf = &of(d->lpDDSurface)->desc.ddpfPixelFormat;
+        int b = yuv_planar_shift(pf) ? 1 : bytes_pp((int)pf->dwRGBBitCount);
         p += d->rArea.top * g->lPitch + d->rArea.left * b;
     }
     d->lpSurfData = p;
@@ -595,6 +622,10 @@ HRESULT hel_blt(struct surface *d, const RECT *dr, struct surface *s, const RECT
     struct bsurf ds = bs_of(d);
     /* The HEL permits Lock on alpha textures, but cannot draw on them. */
     if (d->desc.ddpfPixelFormat.dwFlags == DDPF_ALPHA)
+        return DDERR_UNSUPPORTED;
+    /* Nor on planar YUV or a FourCC of unknown layout: only the driver
+     * knows where their samples are. Packed YUV copies as 16 bits. */
+    if (!yuv_copyable(&d->desc.ddpfPixelFormat) || (s && !yuv_copyable(&s->desc.ddpfPixelFormat)))
         return DDERR_UNSUPPORTED;
     DWORD dw = (DWORD)dr->right - (DWORD)dr->left, dh = (DWORD)dr->bottom - (DWORD)dr->top;
     /* SE rejects the arithmetic filter even on a 1:1 copy. A caller
@@ -884,6 +915,59 @@ int hel_find_mode(DWORD w, DWORD h, DWORD bpp)
         }
     }
     return found;
+}
+
+/* With the display driver's HAL, Windows 98 SE lists the HAL's mode
+ * table (DDHALINFO.lpModeInfo) in the driver's order, keeping the modes
+ * its ValidateMode accepts. Our table follows, with the masks of
+ * deeper modes made canonical (CIRRUSMM reports FFFFFFFFh for 24 and
+ * 32 bpp); GDI32's driver sets them (W98RW_MODE_DRIVER). Not while
+ * DirectDraw has a mode of its own: the indices would move. */
+void hel_driver_modes(const DDHALMODEINFO *t, DWORD n)
+{
+    W98RW_DISPVALIDATE val =
+        (W98RW_DISPVALIDATE)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispValidate");
+    if (!val || !t || !n || disp_owned)
+        return;
+    int k = 0;
+    for (DWORD i = 0; i < n && k < MAX_MODES; i++) {
+        const DDHALMODEINFO *h = &t[i];
+        DWORD b = h->dwBPP;
+        if ((b != 8 && b != 16 && b != 24 && b != 32) || !h->dwWidth || !h->dwHeight || h->dwWidth > 0xFFFF ||
+            h->dwHeight > 0xFFFF || val((int)h->dwWidth, (int)h->dwHeight, (int)b) > 0)
+            continue;
+        struct w98rw_mode *m = &modes[k];
+        DDHALMODEINFO *o = &mode_info[k];
+        memset(m, 0, sizeof *m);
+        *o = *h;
+        o->wFlags = (WORD)(b == 8 ? DDMODEINFO_PALETTIZED : 0);
+        o->wRefreshRate = 0;
+        if (b == 8)
+            o->dwRBitMask = o->dwGBitMask = o->dwBBitMask = 0;
+        else if (b == 16 && h->dwGBitMask != 0x3E0) {
+            o->dwRBitMask = 0xF800; o->dwGBitMask = 0x7E0; o->dwBBitMask = 0x1F;
+        } else if (b == 16) {
+            o->dwRBitMask = 0x7C00; o->dwBBitMask = 0x1F;
+        } else {
+            o->dwRBitMask = 0xFF0000; o->dwGBitMask = 0xFF00; o->dwBBitMask = 0xFF;
+        }
+        o->dwAlphaBitMask = 0;
+        m->w = (WORD)h->dwWidth; m->h = (WORD)h->dwHeight; m->bpp = (WORD)b;
+        m->pitch = (DWORD)h->lPitch;
+        m->rmask = o->dwRBitMask; m->gmask = o->dwGBitMask; m->bmask = o->dwBBitMask;
+        m->flags = W98RW_MODE_DRIVER;
+        k++;
+    }
+    if (!k)
+        return;
+    nmodes = k;
+    native_mode = -1;
+    dd_gbl.dwNumModes = (DWORD)nmodes;
+    dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
+    for (int i = 0; i < nmodes; i++)
+        if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
+            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || mode_info[i].dwRBitMask == disp.rmask))
+            dd_gbl.dwModeIndex = (DWORD)i;
 }
 
 int hel_nmodes(void) { return nmodes; }

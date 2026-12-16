@@ -26,6 +26,26 @@ make dxlog        # build/dxlog/DDRAW.DLL, DSOUND.DLL, DINPUT.DLL, DINPUT8.DLL
 3. Run the game. The log is `DXLOG.TXT` in the game's folder, or the file
    the environment variable `DXLOG` names.
 
+On Windows 98:
+
+- The DLLs are built without the mingw start files and with msvcrt's own
+  `printf`, because the mingw runtime has CMOV instructions, which the
+  Pentium MMX lacks. A game under an older build stopped with an illegal
+  instruction.
+- Windows 98 writes a file's size to the directory only when the file is
+  committed or closed, so the logger commits the log about once a second.
+  A game that crashes, or a machine that is switched off, still leaves the
+  log up to the last second.
+- When a second process of the game loads the logger while the first one
+  holds `DXLOG.TXT`, it writes `DXLOG1.TXT` (up to `DXLOG9.TXT`).
+- A DLL that the game loads later and that imports `DDRAW.DLL` may be bound
+  to the system's module, which the logger has loaded, and its calls are
+  then not logged. Need for Speed III's renderer looked like this.
+
+On win98rw, `D3DIM.DLL` finds our DirectDraw under the name `DDRAW_.DLL`
+when the module named `DDRAW.DLL` is the logger, so a game under the logger
+still gets Direct3D.
+
 The copies stay on the user's machine: they are Microsoft's files and do
 not go into the repository or to anyone else. A log is ours to keep and
 share: it only holds the calls.
@@ -38,8 +58,10 @@ A line of the log:
 
 milliseconds since the logger loaded, the thread, the interface pointer the
 program holds, the method with its arguments, the result. Rectangles,
-GUIDs (by interface name where known), surface descriptions and sound
-buffer descriptions are spelled out; other pointers and numbers are in
+GUIDs (by interface name where known), surface descriptions (with the
+pixel format, FourCC and colour keys when their flags say they are set),
+colour keys, the main fields of a `DDBLTFX` and sound buffer descriptions
+are spelled out; other pointers and numbers are in
 hex; an out parameter shows what the program got. The DLLs' own functions
 (`DirectDrawCreate`, `DirectSoundCreate8`, `DirectInput8Create`,
 `DllGetClassObject` for objects made through COM, ...) are logged too.
@@ -67,3 +89,15 @@ Limits: calls the game makes through pointers it got from an enumeration
 callback (`EnumAttachedSurfaces`, `EnumSurfaces`) go to the real object
 directly and are not logged; interfaces the headers do not declare
 (DirectMusic, DirectPlay, Direct3D 8) are passed through unlogged.
+
+## Summarizing a log
+
+```
+python3 tools/dxlog/summary.py DXLOG.TXT
+```
+
+counts the DirectDraw calls of a log by what they ask for: the interfaces,
+the cooperative level, the display modes, the surfaces created (caps by
+name), colour keys, Blt and BltFast flags with the kind of source and
+destination surface, Flip and Lock flags, the other calls and the calls that
+failed. [ddraw-games.md](ddraw-games.md) was made this way.

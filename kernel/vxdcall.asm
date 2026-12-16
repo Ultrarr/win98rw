@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp
+        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp, nt_ret_tab
 
 ; u32 vxd_call(u32 proc, struct cregs *c)
 ; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
@@ -145,3 +145,16 @@ k_longjmp:
         mov     ebp, [edx + 12]
         mov     esp, [edx + 16]
         jmp     dword [edx + 20]
+
+; Returns of the kernel functions a VxD calls by number through INT 2Eh
+; (vmm_int2e): the interrupt returns to entry n, which takes the stub's
+; return address and n dword arguments off the stack, as the function
+; itself would (stdcall). Entries are 4 bytes apart.
+        align   4
+nt_ret_tab:
+%assign n 0
+%rep 9
+        ret     n * 4
+        align   4, db 0CCh
+%assign n n + 1
+%endrep

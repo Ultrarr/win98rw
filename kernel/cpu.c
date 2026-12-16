@@ -208,6 +208,10 @@ static void dispatch(struct regs *r)
         vmm_int20(r);               /* VxD dynalink (VMMCall/VxDCall) */
         return;
     }
+    if (r->vec == 0x2E && !from_v86 && !from_client) {
+        vmm_int2e(r);               /* a Windows NT kernel function by number */
+        return;
+    }
     if (r->vec >= IRQ_BASE && r->vec < IRQ_BASE + 16) {
         u32 irq = r->vec - IRQ_BASE;
         if (!irq && pcspk.pass) {

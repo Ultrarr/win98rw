@@ -408,7 +408,9 @@ Done:
   (#213), `SendNotifyMessage`, `SendMessageCallback` and `ReplyMessage`
   that do not wait (#243), `WM_DISPLAYCHANGE` sent during the mode
   change (#215), registered messages across processes (#211), the
-  background erased when a window is shown (#203), any number of window
+  background erased when a window is shown (#203; its children only
+  under a parent with `WS_CLIPCHILDREN`, so Half-Life's skill buttons
+  get their `WM_PAINT`), any number of window
   properties (#197).
 - KERNEL32's loader and threads as programs rely on them: PE headers
   wherever the DOS stub puts them (#211), `DllMain`'s `lpReserved` and a
@@ -760,7 +762,9 @@ Next display work on emulators, in order:
    [Two successive clients](TESTING.md#reopening-the-rage-pro-desktop)
    pass on ATIR3. On 86Box 11669 the second BASE client waits for
    [a scan line outside the text mode](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
-   Keep separate BASE boots until the stock emulator passes both runs.
+   Windows 98 SE hangs the same way when it restarts from DOS, so this
+   is the emulator's Rage Pro model, not win98rw. Keep separate BASE
+   boots until the stock emulator passes both runs.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
@@ -816,9 +820,12 @@ Next display work on emulators, in order:
    [Both packages pass on Windows 98 SE](TESTING.md#windows-98-se-control-on-rage-pro-pci)
    on the PCI profile, including ATIR3 with Linear = 0.
    [EXTRA's Radeon 7000](TESTING.md#radeon-7000-on-qemu)
-   installs on QEMU RV100 and passes InquireInfo. Identify vector 2Eh
-   on the Windows 98 SE and EXTRA paths before enabling display PnP by
-   default. Check mini-VDD registration and EnableDevice at 8 and 16 bpp.
+   installs on QEMU RV100 and passes InquireInfo. Vector 2Eh was a
+   ring 0 call of KeQueryPerformanceCounter by number, which the kernel
+   now answers as Windows 98 SE does. With `W98RW_VDD_PNP` the mini-VDD
+   now takes the display node and registers. Make the node start
+   (CONFIG_START) before enabling display PnP by default. Check
+   EnableDevice at 8 and 16 bpp.
    Check the [ATI IDs](ATI.md)
    and which driver owns the primary after mode changes.
 3. Find an INF for C&T 69000 (102C:00C0) before testing the 70CT

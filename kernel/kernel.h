@@ -199,6 +199,7 @@ void vmm_init(struct regs *init);
 void vmm_client_enter(struct regs *r);
 int vmm_nesting(void);                      /* V86 code runs inside a VxD call */
 void vmm_int20(struct regs *r);
+void vmm_int2e(struct regs *r);                 /* a kernel function by number from a VxD */
 int vmm_v86_int(struct regs *r, u8 vec);
 int vmm_int2f(struct regs *r);
 void vmm_vm_created(struct vm *v);
@@ -378,6 +379,7 @@ u8 *vm_text(struct vm *v, u32 off);         /* a byte of its text video memory (
 void vm_text_dirty(struct vm *v, u32 off);  /* tell the DOS window it changed */
 struct vm *vm_display_owner(void);          /* the GUI, or NULL */
 int vm_display_depth(void);                 /* GDI override, or 0 at startup */
+u32 vm_display_res(void);                   /* GDI override, height << 16 | width, or 0 */
 
 /* vvga.c: the virtual VGA of a DOS window's VM */
 struct vvga {
@@ -685,6 +687,25 @@ int input_mouse_on(void);
 u16 kdrv_lines(void);                       /* the IRQs ring-3 drivers took */
 int kdrv_has_wc_ranges(void);
 int kdrv_cache_range(u32 phys, u32 size, u32 type);   /* 1: write combining by MTRR */
+u32 kdrv_wc_bits(void);                     /* PTE bits for write-combined RAM (else uncached) */
+
+/* gart.c: AGP's GART through the chipset's miniport (docs/cleanroom/gart.md) */
+void gart_boot(void);                       /* CONFIGMG, before ntk_boot */
+int gart_ready(void);
+int gart_handle(const void *h, u32 *bus, u32 *devfn);
+u32 gart_pages(u32 n, u32 align, u32 flags);
+void gart_pages_free(u32 lin);
+u32 gart_svc_register(u32 handler);
+u32 gart_svc_reserve(u32 devobj, u32 n, u32 align, u32 *pdev, u32 flags);
+u32 gart_svc_commit(u32 lin, u32 off, u32 n, u32 *pdev, u32 flags);
+u32 gart_svc_uncommit(u32 lin, u32 off, u32 n);
+u32 gart_svc_free(u32 lin);
+u32 gart_svc_attributes(u32 lin, u32 *pflags);
+void gart_vendor_call(struct regs *r, int as);   /* vendor API 464h-467h */
+void gart_as_gone(int as);                  /* -2: all Win32 callers */
+u32 vmmpage_reserve(u32 n);
+int vmmpage_commit(u32 lin, u32 n);
+void vmmpage_decommit(u32 lin, u32 n);
 
 /* ntk.c: the kernel's side of the WDM layer (ntkapi.h) */
 struct ntk_dev;
@@ -693,6 +714,8 @@ void ntk_boot(void);                        /* loads NTKERN.VXD if a device need
 struct le_image;
 int ntk_links(const struct le_image *img);  /* the VxD links to NTKERN's services */
 void ntk_services(void);                    /* loads NTKERN.VXD for them (while starting) */
+struct ntk_gart;
+int ntk_gart(struct ntk_gart *g);           /* loads a GART miniport (gart.c) */
 int ntk_irq(u32 irq);                       /* 1 if NTKERN has the line */
 void ntk_tick(void);                        /* from IRQ 0 */
 void vmmev_run(void);                       /* vmmev.c: VxD events and time-outs that are due */

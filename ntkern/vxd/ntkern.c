@@ -527,6 +527,32 @@ static int start(const struct ntk_kapi *api, const struct ntk_devs *devs)
     return ntkern_result ? 0 : 1;
 }
 
+/* A GART miniport (kernel/gart.c): it imports PCI.DLL, NTOSKRNL.EXE and
+ * HAL.DLL. NTOSKRNL needs only the kernel's table for what a miniport
+ * calls (W98NtkAttach); it starts no devices here. */
+static int gart(const struct ntk_kapi *api, struct ntk_gart *g)
+{
+    if (services(api))
+        return 1;
+    struct ntk_module *nt = ntk_load("NTOSKRNL.EXE");
+    u32 attach = nt ? ntk_export(nt, "W98NtkAttach") : 0;
+    if (!attach) {
+        k->log("ntkern: NTOSKRNL.EXE has no W98NtkAttach\n");
+        return 1;
+    }
+    ((void (*)(const struct ntk_kapi *, const struct ntk_loader *))attach)(api, &loader);
+    struct ntk_module *m = ntk_load(g->path);
+    if (!m)
+        return 1;
+    static const char *const names[] = { "DriverEntry", "PCIMP_GARTInit", "PCIMP_GARTExit", "PCIMP_GARTReset",
+                                         "PCIMP_GARTReserve", "PCIMP_GARTMap", "PCIMP_GARTFlush",
+                                         "PCIMP_GARTUnMap", "PCIMP_GARTFree" };
+    unsigned *out[] = { &g->entry, &g->init, &g->exit, &g->reset, &g->reserve, &g->map, &g->flush, &g->unmap, &g->free_ };
+    for (u32 i = 0; i < sizeof names / sizeof *names; i++)
+        *out[i] = ntk_export(m, names[i]);
+    return 0;
+}
+
 int ntkern_control(u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
 {
     (void)ebx; (void)edi;
@@ -540,6 +566,8 @@ int ntkern_control(u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
         return start((const struct ntk_kapi *)edx, (const struct ntk_devs *)esi);
     case W98RW_NTK_SERVICES:
         return services((const struct ntk_kapi *)edx);
+    case W98RW_NTK_GART:
+        return gart((const struct ntk_kapi *)edx, (struct ntk_gart *)esi);
     }
     return 0;
 }

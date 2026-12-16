@@ -32,15 +32,36 @@ static void init(void)
         lstrcpyA(path + n, "DXLOG.TXT");
     }
     file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    /* A second process of the same game (a launcher that starts the game
+     * and waits, as NFS3 does on Windows 98) finds the file open: it
+     * writes DXLOG1.TXT and so on instead */
+    char *ext = path + lstrlenA(path), tail[8];
+    if (ext - path > 4 && ext[-4] == '.')
+        ext -= 4;
+    lstrcpynA(tail, ext, sizeof tail);
+    for (char d = '1'; file == INVALID_HANDLE_VALUE && d <= '9' && ext + 9 < path + sizeof path; d++) {
+        ext[0] = d;
+        lstrcpyA(ext + 1, tail);
+        file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    }
     if (file != INVALID_HANDLE_VALUE)
         SetFilePointer(file, 0, NULL, FILE_END);
 }
 
+/* Committed about once a second: Windows 98 writes the file's size to the
+ * directory only on a commit or close, so a game that crashes or a machine
+ * that is switched off would otherwise leave an empty DXLOG.TXT */
 static void put(const char *s, int n)
 {
+    static DWORD flushed;
     DWORD w;
-    if (file != INVALID_HANDLE_VALUE)
-        WriteFile(file, s, n, &w, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(file, s, n, &w, NULL);
+    if (GetTickCount() - flushed >= 1000) {
+        FlushFileBuffers(file);
+        flushed = GetTickCount();
+    }
 }
 
 static void vlog(const char *iface, const char *fmt, va_list a)
@@ -196,23 +217,80 @@ const char *log_rect(const RECT *r)
     return keep(b);
 }
 
+/* the pixel format and colour keys of a surface description, when its
+ * flags say they are filled in: " pf 41 rgb f800/7e0/1f", " fourcc YUY2",
+ * " cksrc 0-0" */
+static int log_pf_keys(char *b, int n, DWORD flags, const DDPIXELFORMAT *pf, const DDCOLORKEY *k)
+{
+    int at = 0;
+    if (flags & DDSD_PIXELFORMAT) {
+        if (pf->dwFlags & DDPF_FOURCC) {
+            char c[5];
+            memcpy(c, &pf->dwFourCC, 4);
+            c[4] = 0;
+            at += snprintf(b + at, n - at, " fourcc %s", c);
+        } else {
+            at += snprintf(b + at, n - at, " pf %lx", pf->dwFlags);
+            if (pf->dwFlags & DDPF_RGB)
+                at += snprintf(b + at, n - at, " rgb %lx/%lx/%lx", pf->dwRBitMask, pf->dwGBitMask, pf->dwBBitMask);
+        }
+    }
+    /* DDSD_CKDESTOVERLAY 2000, CKDESTBLT 4000, CKSRCOVERLAY 8000, CKSRCBLT 10000; the keys follow in the same order */
+    static const char *const names[] = { "ckdestovl", "ckdest", "cksrcovl", "cksrc" };
+    for (int i = 0; i < 4 && at < n; i++)
+        if (flags & (DDSD_CKDESTOVERLAY << i))
+            at += snprintf(b + at, n - at, " %s %lx-%lx", names[i], k[i].dwColorSpaceLowValue,
+                           k[i].dwColorSpaceHighValue);
+    return at;
+}
+
 const char *log_ddsd(const DDSURFACEDESC *d)
 {
-    char b[160];
+    char b[256];
     if (!d)
         return "NULL";
-    snprintf(b, sizeof b, "{flags %lx %lux%lu caps %lx bpp %lu}", d->dwFlags, d->dwWidth, d->dwHeight,
-             d->ddsCaps.dwCaps, d->ddpfPixelFormat.dwRGBBitCount);
+    int at = snprintf(b, sizeof b, "{flags %lx %lux%lu caps %lx bpp %lu", d->dwFlags, d->dwWidth, d->dwHeight,
+                      d->ddsCaps.dwCaps, d->ddpfPixelFormat.dwRGBBitCount);
+    at += log_pf_keys(b + at, sizeof b - at - 2, d->dwFlags, &d->ddpfPixelFormat, &d->ddckCKDestOverlay);
+    snprintf(b + at, sizeof b - at, "}");
     return keep(b);
 }
 
 const char *log_ddsd2(const DDSURFACEDESC2 *d)
 {
-    char b[160];
+    char b[256];
     if (!d)
         return "NULL";
-    snprintf(b, sizeof b, "{flags %lx %lux%lu caps %lx %lx bpp %lu}", d->dwFlags, d->dwWidth, d->dwHeight,
-             d->ddsCaps.dwCaps, d->ddsCaps.dwCaps2, d->ddpfPixelFormat.dwRGBBitCount);
+    int at = snprintf(b, sizeof b, "{flags %lx %lux%lu caps %lx %lx bpp %lu", d->dwFlags, d->dwWidth,
+                      d->dwHeight, d->ddsCaps.dwCaps, d->ddsCaps.dwCaps2, d->ddpfPixelFormat.dwRGBBitCount);
+    at += log_pf_keys(b + at, sizeof b - at - 2, d->dwFlags, &d->ddpfPixelFormat, &d->ddckCKDestOverlay);
+    snprintf(b + at, sizeof b - at, "}");
+    return keep(b);
+}
+
+const char *log_ckey(const DDCOLORKEY *k)
+{
+    char b[48];
+    if (!k)
+        return "NULL";
+    if (IsBadReadPtr(k, sizeof *k))
+        return "?";
+    snprintf(b, sizeof b, "{%lx-%lx}", k->dwColorSpaceLowValue, k->dwColorSpaceHighValue);
+    return keep(b);
+}
+
+/* the fields of a DDBLTFX that a game commonly fills: the fill colour, the
+ * raster operation, the mirroring and the override keys */
+const char *log_bltfx(const DDBLTFX *f)
+{
+    char b[128];
+    if (!f)
+        return "NULL";
+    if (IsBadReadPtr(f, sizeof *f))
+        return "?";
+    snprintf(b, sizeof b, "{fill %lx rop %lx ddfx %lx ckdest %lx-%lx cksrc %lx-%lx}", f->dwFillColor, f->dwROP,
+             f->dwDDFX, f->ddckDestColorkey.dwColorSpaceLowValue, f->ddckDestColorkey.dwColorSpaceHighValue,
+             f->ddckSrcColorkey.dwColorSpaceLowValue, f->ddckSrcColorkey.dwColorSpaceHighValue);
     return keep(b);
 }
 

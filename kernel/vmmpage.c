@@ -2,7 +2,7 @@
  * More VMM services for VxDs: the page services of the Windows 95 memory
  * manager that display mini-VDDs use (reserving linear space, committing
  * memory or a frame buffer's physical pages into it, locking, copying page
- * table entries), _SelectorMapFlat, the AGP GART services (no GART here),
+ * table entries), _SelectorMapFlat, the AGP GART services (gart.c),
  * _GetRegistryPath, string helpers and the debug services.
  * Specification: docs/cleanroom/vxd-services.md, section 14.
  *
@@ -277,6 +277,17 @@ static u32 c_page_commit_contig(u32 page, u32 n, u32 flags, u32 align, u32 minp,
     return phys;
 }
 
+/* for gart.c: system linear space (0 if none), memory for it (user
+ * writable, zeroed), and that memory given back */
+u32 vmmpage_reserve(u32 n)
+{
+    u32 lin = c_page_reserve(PR_SYSTEM, n, 0);
+    return lin == (u32)-1 ? 0 : lin;
+}
+
+int vmmpage_commit(u32 lin, u32 n) { return (int)c_page_commit(lin >> 12, n, 0, 0, PC_WRITEABLE | PC_USER); }
+void vmmpage_decommit(u32 lin, u32 n) { c_page_decommit(lin >> 12, n, 0); }
+
 /* _PageFree of a reservation (vmm.c's c_page_free asks first): its
  * pages decommitted and the space given back. 1 if it was one. */
 int vmmpage_free(u32 h)
@@ -515,14 +526,14 @@ void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)
      * adapter memory and never trap it (our choice): nonzero */
     creg(0x60, c_one);
     creg(0x5E, c_one);
-    /* AGP: no GART driver, so every GART service fails, as in Windows 98
-     * on a machine without one */
-    creg(0x1AD, c_zero);            /* _RegisterGARTHandler */
-    creg(0x1AE, c_zero);            /* _GARTReserve */
-    creg(0x1AF, c_zero);            /* _GARTCommit */
-    creg(0x1B0, c_zero);            /* _GARTUnCommit */
-    creg(0x1B1, c_zero);            /* _GARTFree */
-    creg(0x1B2, c_zero);            /* _GARTMemAttributes */
+    /* AGP (gart.c): through the chipset's GART miniport; without one
+     * every GART service fails, as in Windows 98 on a machine without AGP */
+    creg(0x1AD, gart_svc_register); /* _RegisterGARTHandler */
+    creg(0x1AE, gart_svc_reserve);  /* _GARTReserve */
+    creg(0x1AF, gart_svc_commit);   /* _GARTCommit */
+    creg(0x1B0, gart_svc_uncommit); /* _GARTUnCommit */
+    creg(0x1B1, gart_svc_free);     /* _GARTFree */
+    creg(0x1B2, gart_svc_attributes); /* _GARTMemAttributes */
     creg(0x16E, c_get_registry_path);
     creg(0x17D, c_lmemcpy);
     creg(0x18E, c_lstrcmpi);

@@ -50,6 +50,7 @@ together with its code.
 | [cleanroom/ems.md](cleanroom/ems.md) | LIM EMS 4.0 (INT 67h) as the kernel gives it, the `EMMXXXX0` device, upper memory blocks in DOS's memory chain (`kernel/ems.c`) |
 | [cleanroom/winexec.md](cleanroom/winexec.md) | Windows programs started from a DOS window: INT 21h AX=4B00h of a PE or NE file, `START [/W]`, the request the DOS window answers (`kernel/winexec.c`, `apps/dosprmpt/`, `tools/start/`) |
 | [cleanroom/apm.md](cleanroom/apm.md) | Power management through the APM BIOS: connecting its 32-bit interface, its events, standby and suspend, `GetSystemPowerStatus`, `SetSystemPowerState`, `WM_POWERBROADCAST`, vendor API 460h–463h (`loader/w98rw.asm`, `kernel/apm.c`, `w32/user32/power.c`, `shell/shell.c`) |
+| [cleanroom/gart.md](cleanroom/gart.md) | AGP: the VMM's GART services, Windows 98's chipset GART miniports (`GARTMiniports`, `PCIMP.PCI`) and what they import from `PCI.DLL`, vendor API 464h–467h (`kernel/gart.c`, `ntkern/ntoskrnl/pci.c`, `ntkern/pci/`) |
 | [cleanroom/dosclip.md](cleanroom/dosclip.md) | The clipboard of DOS programs: INT 2Fh AX=1700h-1709h, shared with Windows programs through the DOS window (`kernel/vmclip.c`, `apps/dosprmpt/`) |
 | [cleanroom/dde.md](cleanroom/dde.md) | DDE: the `WM_DDE_*` messages and their packed parameters between processes, DDEML over them, Program Manager's DDE commands and requests that make Start menu groups, the messages and DDEML for 16-bit programs (`w32/user32/dde.c`, `ddeml.c`, `w32/shell32/progman.c`, `w16/dde16.c`) |
 | [cleanroom/debug-api.md](cleanroom/debug-api.md) | The Win32 debugging API: who debugs what, the debug events and their order, exceptions with a debugger (first and last chance, the context), `INT 3` and the single step, memory of another process (vendor API 324h), the just-in-time debugger of WIN.INI `[AeDebug]` (`w32/kernel32/debug.c`, `kernel/dpmi.c`) |
@@ -66,6 +67,7 @@ together with its code.
 | [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md) | native Windows 98 sound drivers: the 16-bit installable driver's entry points and messages, what it calls, what its VxD needs from the kernel, MIDI output and the mixer (`w32/winmm/drv16.c`, `w16/user16.c`) |
 | [cleanroom/ddhal.md](cleanroom/ddhal.md) | DirectDraw over a display driver's own HAL: the escapes, the 16-bit side, the HAL DLL (`w16/ddhal16.c`, `w32/ddraw/native.c`) |
 | [cleanroom/ati-base.md](cleanroom/ati-base.md) | ATI's Windows 98 display driver packages on the Rage Pro, run unchanged: how the driver behaves, the controls on Windows 98 SE and where win98rw differs (`w32/ddraw/native.c`, `hel.c`, `blt.c`, `kernel/dpmivideo.c`) |
+| [cleanroom/pens.md](cleanroom/pens.md) | GDI pens as Windows 98 draws them: one-pixel lines and dash styles, wide pens and their nib, wide rectangles, ellipses and rounded rectangles, the polygon fill rule, wide pens in paths, `CreatePen`/`ExtCreatePen`/`GetObject` (`w32/gdi32/pen.c`, `draw.c`, `curve.c`, `obj.c`) |
 | [cleanroom/imagelist-stream.md](cleanroom/imagelist-stream.md) | the stream `ImageList_Write` makes and `ImageList_Read` takes back (`w32/comctl32/imagelist.c`) |
 
 ## Hardware and measurements
@@ -100,6 +102,7 @@ together with its code.
 | add a disk image or a check to do by hand | [TESTING.md](TESTING.md) |
 | change what is measured, or measure again | [BENCH.md](BENCH.md); if a row changes sides against Windows 98, also the speed lines of [../README.md](../README.md), stage 7 of [PLAN.md](PLAN.md) and the comparison |
 | run a game or another third-party program, or fix what one showed | its row in [GAMES.md](GAMES.md) |
+| log which DirectDraw features a game uses | its row in [directx/ddraw-games.md](directx/ddraw-games.md) |
 | add third-party code, data or a download | [../THIRD_PARTY.md](../THIRD_PARTY.md), in the same pull request |
 | describe how a component works | its own document (as in `directx/`); PLAN.md gets only the status and a link |
 

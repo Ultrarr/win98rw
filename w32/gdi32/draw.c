@@ -430,7 +430,7 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
 /* ---------------------------------------------------------------- lines */
 
 void gdi_begin(struct dc *d) { begin(d); }
-void gdi_line(struct dc *d, int x0, int y0, int x1, int y1, int last);
+void gdi_plot(struct dc *d, int x, int y, u32 v) { plot(d, x, y, v); }
 
 static struct pen *cur_pen(struct dc *d)
 {
@@ -438,56 +438,15 @@ static struct pen *cur_pen(struct dc *d)
     return o ? &o->u.pen : NULL;
 }
 
-static void line(struct dc *d, int x0, int y0, int x1, int y1, int last)
+/* one line on its own (LineTo): the style starts again */
+static void line(struct dc *d, int x0, int y0, int x1, int y1)
 {
-    struct pen *p = cur_pen(d);
-    if (!p || p->style == PS_NULL)
-        return;
-    begin(d);
-    u32 v = px_color(d->s, p->color);
-    int w = p->width > 1 ? iabs(lwx(d, p->width)) : 1;  /* a wide pen's width is logical */
-    if (w < 1)
-        w = 1;
-    int h0 = w / 2;
-    if (w == 1 && p->style != PS_DASH && p->style != PS_DOT && p->style != PS_ALTERNATE &&
-        p->style != PS_DASHDOT && (x0 == x1 || y0 == y1) && (x0 != x1 || y0 != y1 || last)) {
-        /* horizontal or vertical solid line: a one pixel high or wide
-         * rectangle (the end point only when last) */
-        RECT r;
-        int e = last ? 1 : 0;
-        if (y0 == y1)
-            rc_set(&r, x0 < x1 ? x0 : x1 + 1 - e, y0, x0 < x1 ? x1 + e : x0 + 1, y0 + 1);
-        else
-            rc_set(&r, x0, y0 < y1 ? y0 : y1 + 1 - e, x0 + 1, y0 < y1 ? y1 + e : y0 + 1);
-        fill_rect(d, &r, v, d->rop2);
-        return;
-    }
-    int dx = iabs(x1 - x0), dy = -iabs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1, e = dx + dy;
-    int dash = 0;
-    for (;;) {
-        if (x0 == x1 && y0 == y1 && !last)
-            break;
-        int on = 1;
-        if (p->style == PS_DASH) on = (dash % 24) < 18;
-        else if (p->style == PS_DOT || p->style == PS_ALTERNATE) on = (dash % 6) < 3;
-        else if (p->style == PS_DASHDOT) on = (dash % 33) < 18 || ((dash % 33) >= 24 && (dash % 33) < 27);
-        dash++;
-        if (on) {
-            if (w == 1)
-                plot(d, x0, y0, v);
-            else
-                for (int yy = 0; yy < w; yy++)
-                    for (int xx = 0; xx < w; xx++)
-                        plot(d, x0 - h0 + xx, y0 - h0 + yy, v);
-        }
-        if (x0 == x1 && y0 == y1)
-            break;
-        int e2 = 2 * e;
-        if (e2 >= dy) { e += dy; x0 += sx; }
-        if (e2 <= dx) { e += dx; y0 += sy; }
+    struct stroke s;
+    if (stroke_begin(d, &s)) {
+        stroke_seg(&s, x0, y0, x1, y1);
+        stroke_end(&s);
     }
 }
-void gdi_line(struct dc *d, int x0, int y0, int x1, int y1, int last) { line(d, x0, y0, x1, y1, last); }
 
 EXPORT BOOL WINAPI MoveToEx(HDC h, int x, int y, POINT *o)
 {
@@ -512,7 +471,7 @@ EXPORT BOOL WINAPI LineTo(HDC h, int x, int y)
         if (!path_lineto(d, x, y))
             return FALSE;
     } else {
-        line(d, lx(d, d->cur.x), ly(d, d->cur.y), lx(d, x), ly(d, y), 0);
+        line(d, lx(d, d->cur.x), ly(d, d->cur.y), lx(d, x), ly(d, y));
     }
     d->cur.x = x; d->cur.y = y;
     return TRUE;
@@ -526,8 +485,12 @@ EXPORT BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
     MF(d, mf_poly(d, MFO_POLYLINE, p, n));
     if (d->path_open)
         return path_add(d, p, n, 0);
-    for (int i = 1; i < n; i++)
-        line(d, lx(d, p[i - 1].x), ly(d, p[i - 1].y), lx(d, p[i].x), ly(d, p[i].y), 0);
+    struct stroke s;
+    if (stroke_begin(d, &s)) {
+        for (int i = 1; i < n; i++)
+            stroke_seg(&s, lx(d, p[i - 1].x), ly(d, p[i - 1].y), lx(d, p[i].x), ly(d, p[i].y));
+        stroke_end(&s);
+    }
     return TRUE;
 }
 
@@ -635,10 +598,33 @@ EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     }
     for (int y = imax(T + 1, vy0); y < imin(B - 1, vy1); y++)
         gdi_span(d, &f, L + 1, R - 1, y);
-    line(d, L, T, R - 1, T, 0);
-    line(d, R - 1, T, R - 1, B - 1, 0);
-    line(d, R - 1, B - 1, L, B - 1, 0);
-    line(d, L, B - 1, L, T, 0);
+    int w = pen_width(d, p);
+    if (w > 1) {
+        /* a wide pen: a frame with square corners whatever the nib,
+         * centred on the outline or (PS_INSIDEFRAME) inside the box */
+        int a = w / 2, c = w - a, ol, ot, or_, ob, il, it, ir, ib;
+        if (p->style == PS_INSIDEFRAME) {
+            ol = L; ot = T; or_ = R; ob = B;
+            il = L + w; it = T + w; ir = R - w; ib = B - w;
+        } else {
+            ol = L - a; ot = T - a; or_ = R - 1 + c; ob = B - 1 + c;
+            il = L + c; it = T + c; ir = R - 1 - a; ib = B - 1 - a;
+        }
+        struct brush_fill ink = { 0 };
+        ink.solid = px_color(d->s, p->color);
+        for (int y = imax(ot, vy0); y < imin(ob, vy1); y++) {
+            if (y < it || y >= ib || il >= ir) {
+                gdi_span(d, &ink, ol, or_, y);
+            } else {
+                gdi_span(d, &ink, ol, il, y);
+                gdi_span(d, &ink, ir, or_, y);
+            }
+        }
+        return TRUE;
+    }
+    /* one pixel: a polyline round the box, the style running on */
+    POINT o[4] = { { L, T }, { R - 1, T }, { R - 1, B - 1 }, { L, B - 1 } };
+    stroke_poly(d, o, 4, 1);
     return TRUE;
 }
 
@@ -683,6 +669,102 @@ static void ellipse_edge(u16 *edge, int rx, int ry)
 static int inset(const u16 *edge, int ry, int row, int last)
 {
     return edge[imin(ry, imin(row, last - row))];
+}
+
+/* The rows of an ellipse in the box l, t, r, b: its outline and what it
+ * encloses (outline), or what a brush fills (brush: no right or bottom
+ * edge); cw, ch: the corner ellipse of a rounded rectangle (cw < 0: the
+ * whole box). Wide pens draw the ring between two of them. */
+struct ell_rows { int l, t, r, b, ry, last, brush; u16 *edge, local[128]; };
+
+static int er_init(struct ell_rows *e, int l, int t, int r, int b, int brush, int cw, int ch)
+{
+    e->edge = NULL;
+    e->l = l; e->t = t; e->r = r; e->b = b; e->brush = brush;
+    u32 w = (u32)r - l, h = (u32)b - t;
+    if (r - l < 2 || b - t < 2 || w > 0xFFFF || h > 0xFFFF)
+        return 0;
+    int rx = (w - 1) / 2;
+    e->ry = (h - 1) / 2;
+    e->last = h - 1;
+    if (cw >= 0) {                      /* a rounded rectangle's corners */
+        rx = imin(rx, cw / 2);
+        e->ry = imin(e->ry, imax(ch, 0) / 2);
+        if (!rx || !e->ry)
+            rx = e->ry = 0;
+    }
+    e->edge = e->ry < 128 ? e->local : mem_alloc_raw((e->ry + 1) * sizeof *e->edge);
+    if (!e->edge)
+        return 0;
+    ellipse_edge(e->edge, rx, e->ry);
+    return 1;
+}
+
+static void er_free(struct ell_rows *e)
+{
+    if (e->edge && e->edge != e->local)
+        mem_free(e->edge);
+    e->edge = NULL;
+}
+
+static int er_span(const struct ell_rows *e, int y, int *x0, int *x1)
+{
+    int i = y - e->t;
+    if (!e->edge || i < 0 || i > e->last || (e->brush && i == e->last))
+        return 0;
+    int off = inset(e->edge, e->ry, i, e->last);
+    if (e->brush)
+        off = imax(off, inset(e->edge, e->ry, i + 1, e->last) - 1);
+    *x0 = e->l + off;
+    *x1 = e->brush ? e->r - 1 - off : e->r - off;
+    return *x0 < *x1;
+}
+
+/* A wide pen's outline of an ellipse (cw < 0) or a rounded rectangle
+ * (corners cw x ch, logical): the ring between the brush areas w/2 out
+ * and in (corners grown and shrunk by w), or for PS_INSIDEFRAME between
+ * the outline of the box and the outline w further in (corners shrunk
+ * by 2w). */
+void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const struct pen *p, int w)
+{
+    RECT q;
+    lrect(d, &q, l, t, r, b);
+    if (cw >= 0) {
+        cw = iabs(lwx(d, cw));
+        ch = iabs(lwy(d, ch));
+    }
+    int a = w / 2, c = w - a, ell = cw < 0;
+    struct ell_rows out, in;
+    int ok;
+    if (p->style == PS_INSIDEFRAME)
+        ok = er_init(&out, q.left, q.top, q.right, q.bottom, 0, cw, ch) &&
+             er_init(&in, q.left + w, q.top + w, q.right - w, q.bottom - w, 0,
+                     ell ? -1 : imax(0, cw - 2 * w), ell ? -1 : imax(0, ch - 2 * w));
+    else
+        ok = er_init(&out, q.left - a, q.top - a, q.right + c, q.bottom + c, 1,
+                     ell ? -1 : cw + w, ell ? -1 : ch + w) &&
+             er_init(&in, q.left + c, q.top + c, q.right - a, q.bottom - a, 1,
+                     ell ? -1 : imax(0, cw - w), ell ? -1 : imax(0, ch - w));
+    if (ok) {
+        struct brush_fill ink = { 0 };
+        ink.solid = px_color(d->s, p->color);
+        int vx0, vy0, vx1, vy1;
+        gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+        begin(d);
+        for (int y = imax(vy0, out.t); y < imin(vy1, out.b); y++) {
+            int x0, x1, i0, i1;
+            if (!er_span(&out, y, &x0, &x1))
+                continue;
+            if (er_span(&in, y, &i0, &i1)) {
+                gdi_span(d, &ink, x0, i0, y);
+                gdi_span(d, &ink, i1, x1, y);
+            } else {
+                gdi_span(d, &ink, x0, x1, y);
+            }
+        }
+    }
+    er_free(&out);
+    er_free(&in);
 }
 
 /* Zero corner dimensions select an ellipse. The same quadrant reflected
@@ -745,6 +827,68 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     return TRUE;
 }
 
+/* The pixels of the 1-pixel outline Ellipse (or RoundRect with device
+ * corners cw x ch, cw > 0) draws in the device box q, in order
+ * counterclockwise on screen, starting from the right: sorted by the
+ * angle of each pixel's centre about the centre of the box. Windows 98
+ * draws 1-pixel arcs, pies and chords as parts of it. */
+POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
+{
+    *count = 0;
+    u32 w = (u32)q->right - q->left, h = (u32)q->bottom - q->top;
+    if (q->right - q->left < 2 || q->bottom - q->top < 2 || w > 0xFFFF || h > 0xFFFF)
+        return NULL;
+    int rx = (w - 1) / 2, ry = (h - 1) / 2, last = h - 1;
+    if (cw > 0) {
+        rx = imin(rx, cw / 2);
+        ry = imin(ry, ch / 2);
+    }
+    u16 *edge = mem_alloc_raw((ry + 1) * sizeof *edge);
+    struct rp { double k; POINT p; } *v = mem_alloc_raw(2 * (w + h + 4) * sizeof *v);
+    if (!edge || !v) {
+        mem_free(edge);
+        mem_free(v);
+        return NULL;
+    }
+    ellipse_edge(edge, rx, ry);
+    double cx = (q->left + q->right) / 2.0, cy = (q->top + q->bottom) / 2.0;
+    int n = 0;
+    for (int i = 0; i <= last; i++) {
+        int off = inset(edge, ry, i, last);
+        int prev = i ? inset(edge, ry, i - 1, last) : 0, next = i < last ? inset(edge, ry, i + 1, last) : 0;
+        int inner = imax(off + 1, imax(prev, next));
+        int a0 = q->left + off, a1 = q->left + inner, b0 = q->right - inner, b1 = q->right - off;
+        if (!i || i == last || a1 >= b0) {
+            a1 = b1;
+            b0 = b1;
+        }
+        for (int pass = 0; pass < 2; pass++)
+            for (int x = pass ? b0 : a0; x < (pass ? b1 : a1); x++) {
+                v[n].p.x = x;
+                v[n].p.y = q->top + i;
+                v[n++].k = gdi_pseudo(x + 0.5 - cx, cy - (q->top + i + 0.5));
+            }
+    }
+    mem_free(edge);
+    /* Shell sort by angle (gaps 3k+1) */
+    int gap = 1;
+    while (gap < n / 3)
+        gap = 3 * gap + 1;
+    for (; gap > 0; gap /= 3)
+        for (int i = gap; i < n; i++) {
+            struct rp t = v[i];
+            int j = i;
+            for (; j >= gap && v[j - gap].k > t.k; j -= gap)
+                v[j] = v[j - gap];
+            v[j] = t;
+        }
+    POINT *out = (POINT *)v;            /* POINTs packed over the front of it */
+    for (int i = 0; i < n; i++)
+        out[i] = v[i].p;
+    *count = n;
+    return out;
+}
+
 EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
 {
     struct dc *d = dc_get(h);
@@ -755,7 +899,25 @@ EXPORT BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
         POINT q[256];
         return path_add(d, q, ellipse_points(d, l, t, r, b, q, 256), 1);
     }
-    return gdi_rounded(d, l, t, r, b, 0, 0);
+    struct pen *p = cur_pen(d);
+    int w = p && p->style != PS_NULL ? pen_width(d, p) : 1;
+    if (w <= 1 && p && p->style >= PS_DASH && p->style <= PS_DASHDOTDOT) {
+        HGDIOBJ keep = d->pen;
+        d->pen = GetStockObject(NULL_PEN);
+        gdi_rounded(d, l, t, r, b, 0, 0);
+        d->pen = keep;
+        gdi_styled_ring(d, l, t, r, b, 0, 0);
+        return TRUE;
+    }
+    if (w <= 1)
+        return gdi_rounded(d, l, t, r, b, 0, 0);
+    /* a wide pen: the brush inside, then a ring */
+    HGDIOBJ keep = d->pen;
+    d->pen = GetStockObject(NULL_PEN);
+    gdi_rounded(d, l, t, r, b, 0, 0);
+    d->pen = keep;
+    gdi_ring(d, l, t, r, b, -1, -1, p, w);
+    return TRUE;
 }
 
 
@@ -790,8 +952,7 @@ EXPORT BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
     fill_polys(d, p, c, n);
     const POINT *q = p;
     for (int k = 0; k < n; q += c[k], k++)
-        for (int i = 0; i < c[k]; i++)
-            line(d, q[i].x, q[i].y, q[(i + 1) % c[k]].x, q[(i + 1) % c[k]].y, 0);
+        stroke_poly(d, q, c[k], 1);
     mem_free(p);
     return TRUE;
 }

@@ -91,7 +91,7 @@ Details: [fonts/README.md](fonts/README.md).
 
 ### Icons
 
-`icons/` (icons, `cursors/` and `toolbars/`) were made for win98rw: generated with an image model from
+`icons/` (icons, `cursors/`, `toolbars/` and the animations in `avi/`) were made for win98rw: generated with an image model from
 the project's own brief (original pictures, no third-party artwork, no
 trademarks) and cut to exact pixels and palettes. They are ours, under
 the repository's license. Details: [icons/README.md](icons/README.md).

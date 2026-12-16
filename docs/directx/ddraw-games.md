@@ -1,0 +1,173 @@
+# DirectDraw features used by games
+
+Which parts of DirectDraw the tested games use, and how far each one runs
+on win98rw. The table is the starting point for the game checks of stage B
+and for finding games that exercise a particular feature (colour keys,
+overlays, gamma). How far each game got and what it needed from us is in
+[GAMES.md](../GAMES.md); this page is only about DirectDraw.
+
+## How the table was made
+
+Two sources, both from the program's side only:
+
+- **Call logs.** The [call logger](dxlog.md) sat between the game and our
+  `DDRAW.DLL` on win98rw (QEMU, Pentium MMX, 64 MiB, `-vga cirrus`, no HAL,
+  `W98RW_PCSPK=0`). A log holds every DirectDraw call of the scenes listed
+  in the table, with its arguments and result.
+  [`tools/dxlog/summary.py`](../../tools/dxlog/summary.py) turns a log into
+  the counts below. A log shows what the game did with the caps our HEL
+  reported. With a HAL that reports video memory, overlays or gamma the same
+  game may take another path.
+- **The executable's imports and data.** Which DirectDraw functions a
+  module imports, or names for `GetProcAddress`. Interface IDs found in the
+  data only show that the module was linked with them. Many games link all of
+  `dxguid.lib`, so an ID does not prove that the game asks for it.
+
+The logs, the summaries and the scripts that drove the games are kept with
+the project's shared files, not in the repository (the games are not ours).
+
+## Games with a call log
+
+| Game | Scenes logged | Interfaces | Cooperative level | Modes | Surfaces | How a frame reaches the screen | Colour keys | Other |
+|---|---|---|---|---|---|---|---|---|
+| Need for Speed II SE (`NFS2SEN.EXE`) | intro, menu, a race | DirectDraw 2, Surface 1 | full screen, exclusive, Mode X allowed | 640x480x16 (menu), 640x480x8 (race) | primary flip chain with one back buffer, created with `DDSCAPS_SYSTEMMEMORY` | menu: Lock of the back buffer, Flip(WAIT); race: Lock/Unlock of the primary, about 20 per frame, no Flip | `SetColorKey(SRCBLT)` on the primary chain; no keyed copy | IsLost before each Flip, FlipToGDISurface, 8-bit palette |
+| Need for Speed III (`nfs3.exe`, software) | intro, menu, a race | DirectDraw 2, Surface 2 and 3 | full screen, exclusive | 640x480x16 | primary only (the second time with `DDSCAPS_VIDEOMEMORY`) | Lock/Unlock of the primary | none | GetAvailableVidMem, GetCaps, EnumDisplayModes |
+| Quake II 3.24 (`ref_soft.dll`) | the time demo | DirectDraw 1 | full screen, exclusive | 640x480x8 | primary flip chain, one 640x480 system memory surface | BltFast(WAIT) from system memory to the primary; the flip chain is never flipped | none | palette, 126 SetEntries |
+| Jazz Jackrabbit 2 1.23 | menus, the first level | DirectDraw 2, Surface 1; asks for Direct3D 2 at start | full screen, exclusive, reboot allowed | 640x480x8 | primary flip chain, one 640x480x8 system memory surface | Blt(WAIT) from system memory to the back buffer, Flip(WAIT) | none | WaitForVerticalBlank(BEGIN) about 7 and IsLost about 10 times per frame; GetAvailableVidMem |
+| Age of Wonders | the main menu | DirectDraw 2, Surface 1 and 2 | full screen, exclusive, Mode X allowed, reboot allowed, no window changes | 640x480x16 (5-6-5) | primary only, one 640x480x16 system memory surface | the CPU copies its own surface into the locked primary | none | WaitForVerticalBlank(BEGIN) once per frame |
+| Dungeon Keeper (`KEEPER95.EXE`) | intro movies, the main menu | DirectDraw 1 | full screen, exclusive, Mode X allowed; normal between parts | 640x480x8, 320x200x8 | primary (alone and as a flip chain), 640x480, 320x200 and 52x40 system memory surfaces | BltFast(WAIT) from system memory to the primary or back buffer; Flip(WAIT) in 320x200 | source key `{FF-FF}` on two 52x40 surfaces; BltFast with `SRCCOLORKEY` between system memory surfaces | colour fills with Blt; GetVerticalBlankStatus polled |
+| Fallout 1.2 (`FALLOUTW.EXE`) | intro movies, the main menu | DirectDraw 1 | full screen, exclusive | 640x480x8 | primary, six 432x320x8 system memory surfaces | Blt without flags from system memory to the primary; Lock of the primary for the menu | none | 19,260 palette SetEntries (fades) |
+| X-COM UFO Defense (Windows 95) | the menus, the globe | DirectDraw 1 | full screen, exclusive, Mode X allowed | 320x200x8 | primary flip chain | Lock of the back buffer, Flip without `DDFLIP_WAIT` | none | one palette |
+| Carmageddon (`CARM95.EXE`) | menus up to the race selection | DirectDraw 1 | full screen, exclusive, Mode X allowed, reboot allowed | 320x200x8 | primary flip chain with `DDSCAPS_SYSTEMMEMORY`; the back buffer is found with EnumAttachedSurfaces, so its Locks are not in the log | the CPU draws the back buffer, Flip(WAIT) | none | IsLost, 42,000 palette SetEntries; needs a sound card, or DirectSoundCreate fails and the game reports a DirectDraw error |
+| Half-Life 1.0 (`hl.exe -soft`) | the main menu | DirectDraw 1, 2 and 4, Surface 3 and 4 (probes) | normal for probing, then full screen, exclusive | 640x480x16 (set twice) | none in the menu | the menu is drawn with GDI; a game needs CD audio | none | FlipToGDISurface with no primary; SetCooperativeLevel(NULL, exclusive) fails with `E_INVALIDARG`, as on Windows 98 |
+
+No call in these logs failed, apart from Half-Life's probe above. Jazz 2
+asked for Direct3D 2 and got it after the logger fix described
+[below](#the-logger-and-direct3d). None of the ten used a clipper, an overlay, gamma or colour controls, GetDC on a surface,
+a destination colour key, a key range, or a copy between two video memory
+surfaces.
+
+## Games without a call log yet
+
+What is known from earlier runs and from the executables.
+
+| Game | DX | What is known | Status ([GAMES.md](../GAMES.md)) |
+|---|---|---|---|
+| Worms Armageddon 3.6 | 6 | Team17's `DirectX2D.dll` imports `DirectDrawCreate` and `DirectDrawEnumerateA`. A diagnostic DDRAW counted BltFast with a source key (63,909 in the menus) and without a key, colour fills with Blt, no destination key, combined key or range ([details](../GAMES.md#worms-armageddon-on-rage-pro-pci)) | menus and a quick match |
+| Diablo 1.08 | 3 | 640x480x8 with a palette | setup and game |
+| MechWarrior 2: Mercenaries | 5 | software renderer | setup, intro, Instant Action |
+| Dune Runner (Windows) | 5 | a race in a 320x240 window | menus, a race |
+| Parkan | 3–5 | `NGI32.DLL` loads DirectDraw by name (`DirectDrawCreate`, `DirectDrawEnumerate`) | intro and cockpit (86Box, CD audio check) |
+| Half-Life 1.0 (software), in a game | 6 | `sw.dll` draws; only the menu is logged (a game needs CD audio, which QEMU cannot give from an ISO) | menus, a new game on 86Box |
+| GTA 1 (Windows) | 3 | SciTech MGL: WinDirect through Win16, DirectDraw for the modes | menu and game |
+| Carmageddon 2 (software) | 6 | not run: SafeDisc 1 | launcher only |
+
+## What the table says
+
+- **Everything is drawn by the CPU.** Every logged game draws into system
+  memory or into a locked primary or back buffer. The driver sees display
+  modes, Lock, Flip, colour fills and copies from system memory. Hardware
+  copies between video memory surfaces were not used by any of them in our
+  HEL configuration.
+- **Colour keys are source keys only.** Dungeon Keeper and Worms copy with
+  a source key between system memory surfaces. Need for Speed II SE sets a
+  source key on its primary chain but never copies with it. No game here
+  uses a destination key, a key range or both keys at once, so task A03
+  needs other games.
+- **Overlays, gamma, colour controls and clippers are unused** in these
+  scenes. Both Need for Speed executables contain the string `YUY2`. Whether
+  they use an overlay when a HAL offers one is open (see the tasks below).
+- **Modes:** 640x480 in 8 and 16 bits, and 320x200x8 (Dungeon Keeper's
+  movies, X-COM, Carmageddon). Five of the ten pass `DDSCL_ALLOWMODEX`.
+- **Busy waiting.** Jazz 2 calls WaitForVerticalBlank(BEGIN) about seven
+  times and IsLost about ten times per frame, 350,000 and 540,000 calls in
+  three minutes. Dungeon Keeper polls GetVerticalBlankStatus. The cost of
+  these calls counts on a slow machine.
+- **Unusual requests that work:** a primary flip chain with
+  `DDSCAPS_SYSTEMMEMORY` (Need for Speed II SE), a second primary with
+  `DDSCAPS_VIDEOMEMORY` (Need for Speed III), a flip chain that is never
+  flipped (Quake II).
+
+## Windows 98 SE side by side
+
+The same scenes were logged on Windows 98 SE (QuickInstall micro ISO, the
+same QEMU profile, Windows 98's own Cirrus Logic driver with its HAL), with
+the logger in front of the system's `DDRAW.DLL`. For eight games both logs
+hold the same calls with the same flags, surface descriptions and results,
+in the same order; only the counts differ with the length of the run. The
+differences:
+
+| Game | Windows 98 SE | win98rw | What it means |
+|---|---|---|---|
+| Age of Wonders | 16-bit mode and surfaces are 5-5-5 (`7c00/3e0/1f`) | 5-6-5 (`f800/7e0/1f`) | the pixel format comes from the display driver (Cirrus in Windows 98, VBE here); the game follows the primary's format either way |
+| X-COM UFO Defense | every second Flip without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING` (437 of 875); the game tries again | every Flip succeeds | Windows 98's driver reports a flip that is still pending; ours finishes the flip at once |
+| Half-Life 1.0 | FlipToGDISurface with no primary surface returns `DDERR_NOTFOUND` | returns `DD_OK` | a real difference in our DirectDraw (task 6 below) |
+| Jazz Jackrabbit 2 | 57 frames per second, about 6 WaitForVerticalBlank and 3.6 IsLost per frame; most of the frame time is the Blt from system memory into the back buffer in video memory | 291 frames per second, about 7 WaitForVerticalBlank and 10 IsLost per frame | with the HAL the back buffer sits in video memory, and QEMU's Cirrus copy into it is slow; the game polls more when frames are faster |
+| Carmageddon | not compared: the reference install has no sound driver, so the game stops after DirectDrawCreate, as it does here without a card | | |
+| Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h); most likely Windows 98 binds that DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger. Not yet confirmed |
+
+## Cost of polling calls
+
+[`dev-scripts/ddcost`](../../dev-scripts/ddcost/README.md) times the calls
+that games poll every frame, on both systems with the same profile (QEMU
+`pentium,mmx` 64 MiB, `-vga cirrus`, `-icount shift=3,sleep=off`,
+640x480x8 with a flip chain). Nanoseconds per call:
+
+| Call | Windows 98 SE | win98rw |
+|---|---|---|
+| IsLost | 754 | 932 |
+| GetVerticalBlankStatus | 1,467 | 1,224 |
+| GetScanLine | 1,490 (`DD_OK`) | 1,096 (`DDERR_UNSUPPORTED`) |
+| WaitForVerticalBlank(BLOCKBEGIN) | 1,473 | 1,299 |
+| Lock + Unlock of the back buffer | 7,689 | 4,244 |
+| Flip(WAIT) | 9,931 | 934,266 |
+
+QEMU's VGA does not emulate the retrace in time, so WaitForVerticalBlank
+returns at once on both systems; the numbers are the cost of the call, not
+of a frame. The polling calls cost the same within a microsecond: Jazz 2's
+17 polls per frame are about 20 µs. Two rows differ: GetScanLine is not
+supported by our HEL (Windows 98's Cirrus HAL reads the scan line), and a
+Flip costs about 0.93 ms against 10 µs, because our VBE path changes the
+display start through BIOS function 4F07h in a V86 call while the Cirrus
+driver writes the CRTC start address registers.
+
+## The logger and Direct3D
+
+Under the logger the module named `DDRAW.DLL` is the logger itself, and our
+DirectDraw is its copy `DDRAW_.DLL`. `D3DIM.DLL` looked for our exports in
+`DDRAW.DLL` only. It refused to load, so every request for Direct3D failed
+with `E_NOINTERFACE` (seen with Jazz 2). `D3DIM.DLL` now falls back to
+`DDRAW_.DLL` when `DDRAW.DLL` lacks them. Without the logger nothing
+changes.
+
+## Next tasks
+
+Each of these needs its own thread:
+
+1. Log Diablo (a level), Worms Armageddon (a full match) and MechWarrior 2
+   on win98rw and Windows 98 SE.
+2. Run Need for Speed II SE and III under the logger on the 86Box ATI
+   profiles with `W98RW_DDHAL=1`. Check whether either game uses video
+   memory or a `YUY2` overlay when the driver reports one (A05, B06).
+3. Find games with destination or combined colour keys for A03. None of
+   the ten games above uses them.
+4. Flip costs about 94 times as much as on Windows 98 (0.93 ms against
+   10 µs) on the VBE path: set the display start without a V86 BIOS call
+   where the mode allows it, measured with `DDCOST.EXE`.
+5. GetScanLine returns `DDERR_UNSUPPORTED` in our HEL and `DD_OK` with the
+   Cirrus HAL on Windows 98. Find what Windows 98 returns with no HAL
+   (an emulation-only device, as in A02), then match it.
+6. FlipToGDISurface with no primary surface: return `DDERR_NOTFOUND` as
+   Windows 98 SE does, with a DXTEST check (Half-Life calls it).
+7. Flip without `DDFLIP_WAIT` right after a Flip returns
+   `DDERR_WASSTILLDRAWING` on Windows 98 until the flip has happened. Ours
+   never does. Decide whether to report a pending flip once flips wait for
+   the vertical blank on real hardware.
+
+## Repeating a log
+
+1. `make dxlog`, then copy `build/dxlog/DDRAW.DLL` and our `DDRAW.DLL` (as
+   `DDRAW_.DLL`) into the game's folder ([dxlog.md](dxlog.md)).
+2. Start the game from a test disk and drive it to the scene.
+3. Copy `DXLOG.TXT` from the disk and run
+   `python3 tools/dxlog/summary.py DXLOG.TXT`.

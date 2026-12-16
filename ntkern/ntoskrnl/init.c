@@ -24,6 +24,16 @@ void ntk_stub(const char *name)
     ntk_log("ntoskrnl: %s is not implemented\n", name);
 }
 
+/* NTKERN, for a GART miniport (kernel/gart.c): the kernel's table for
+ * the pool, the log and PCI.DLL; no devices, no scheduler */
+void __cdecl W98NtkAttach(const struct ntk_kapi *k, const struct ntk_loader *l)
+{
+    if (!kapi) {
+        kapi = k;
+        ldr = l;
+    }
+}
+
 /* the number of devices started */
 int __cdecl W98NtkInit(const struct ntk_kapi *k, const struct ntk_loader *l, const struct ntk_devs *devs)
 {

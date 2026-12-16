@@ -727,8 +727,11 @@ static u32 cm_status(u32 *status, u32 *problem, u32 dn, u32 fl)
 static u32 cm_success(void) { return CR_SUCCESS; }
 static u32 cm_failure(void) { return CR_FAILURE; }
 
-/* CONFIGMG_Call_Enumerator_Function, PCI_ENUM_FUNC_GET_DEVICE_INFO.
- * The offset and count are in bytes, including for unaligned requests. */
+/* CONFIGMG_Call_Enumerator_Function on a PCI devnode:
+ * PCI_ENUM_FUNC_GET_DEVICE_INFO (0) reads and PCI_ENUM_FUNC_SET_DEVICE_INFO
+ * (1) writes its configuration space. The offset and count are in bytes,
+ * including for unaligned requests. A write changes only the bytes it
+ * names (configmg.md, "PCI enumerator functions"). */
 static u32 cm_call_enum(u32 dn, u32 func, u32 off, u8 *buf, u32 len, u32 flags)
 {
     struct devnode *d = dn_of(dn);
@@ -736,18 +739,25 @@ static u32 cm_call_enum(u32 dn, u32 func, u32 off, u8 *buf, u32 len, u32 flags)
         return CR_INVALID_DEVNODE;
     if (vmm_trace)
         kprintf("configmg: enumerator dn=%x fn=%x offset=%x count=%x flags=%x\n", dn, func, off, len, flags);
-    if (!d->pci || func || flags || off >= 256 || len > 256 - off)
+    if (!d->pci || func > 1 || flags || off >= 256 || len > 256 - off)
         return CR_FAILURE;
     if (!buf)
         return CR_INVALID_POINTER;
     u32 saved = inl(0xCF8);
     while (len) {
-        u32 value = pci_read(d->bus, d->dev, d->fn, off & ~3u);
+        u32 reg = off & ~3u;
+        u32 value = pci_read(d->bus, d->dev, d->fn, reg);
         do {
-            *buf++ = (u8)(value >> ((off & 3) * 8));
+            u32 shift = (off & 3) * 8;
+            if (func)
+                value = (value & ~(0xFFu << shift)) | (u32)*buf++ << shift;
+            else
+                *buf++ = (u8)(value >> shift);
             off++;
             len--;
         } while (len && (off & 3));
+        if (func)
+            pci_write(d->bus, d->dev, d->fn, reg, value);
     }
     outl(0xCF8, saved);
     return CR_SUCCESS;
@@ -993,6 +1003,9 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
     if (!d)
         return;
     pci_boot_conf(d, bus, dev, fn, NULL);
+    /* Windows 98 SE has I/O, memory and bus master on when the display
+     * mini-VDD first reads the command register (configmg.md) */
+    pci_write(bus, dev, fn, 4, pci_read(bus, dev, fn, 4) | 7);
     dyn_key(d);
     pnp_match(d->id, id);
     if (!display_dn)
@@ -1270,6 +1283,7 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
     display_boot(devs, files, n);
     vdd_report();
     blaster_boot(devs, files, n);
+    gart_boot();                    /* AGP: the chipset's GART miniport, if there is one */
     ntk_boot();                     /* the WDM devices, if there are any */
 }
 

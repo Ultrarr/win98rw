@@ -14,7 +14,7 @@
 #include "gdi.h"
 
 int drv_on;
-static u32 fn_reenable, fn_gamma, driver_info;
+static u32 fn_reenable, fn_gamma, fn_validate, driver_info;
 static u8 gdiinfo[256];            /* refreshed by ReEnable */
 static int busy;                    /* the accelerator may still be drawing */
 static int in_call;
@@ -211,7 +211,7 @@ int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *
 /* Enable and ReEnable both describe the new primary in the PDEVICE.
  * Validate the entire new format before publishing any part of it.
  * A depth of zero accepts the driver's initial mode. */
-static int read_primary(int depth, int resume)
+static int read_primary(int w0, int h0, int depth, int resume)
 {
     if (*(const u16 *)pdev_mem != 0x5250)
         return 0;
@@ -219,9 +219,10 @@ static int read_primary(int depth, int resume)
     int bpp = pdev_mem[9], pitch = *(const int *)(pdev_mem + DE_DELTA);
     if (!pitch)
         pitch = *(const u16 *)(pdev_mem + 6);
-    if ((bpp != 8 && bpp != 16 && bpp != 32) || !w || !h || pitch < w * (bpp / 8) || pitch > 0x7FFFFFFF / h)
+    if ((bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32) || !w || !h || pitch < w * (bpp / 8) ||
+        pitch > 0x7FFFFFFF / h)
         return 0;
-    if (depth && (bpp != depth || w != screen.w || h != screen.h))
+    if (depth && (bpp != depth || w != w0 || h != h0))
         return 0;
     int rgb565 = (*(const u16 *)(pdev_mem + DE_FLAGS) & DE_565) != 0;
     if (resume && (pitch != screen.pitch || (bpp == 16 && rgb565 != (screen.gmask == 0x07E0))))
@@ -236,7 +237,7 @@ static int read_primary(int depth, int resume)
     screen.pitch = pitch;
     screen.bits = base + off;
     screen.bpp = bpp;
-    if (bpp == 32) {
+    if (bpp >= 24) {
         screen.rmask = 0xFF0000;
         screen.gmask = 0x00FF00;
         screen.bmask = 0x0000FF;
@@ -255,8 +256,42 @@ static int read_primary(int depth, int resume)
  * A return from DirectDraw requires the exact previous format. */
 int drv_reenable(int bpp)
 {
+    return drv_reenable_mode(screen.w, screen.h, bpp, bpp == screen.bpp);
+}
+
+/* ReEnable at w x h x bpp, which VDD_GET_DISPLAY_CONFIG must already
+ * report. resume: the pitch and colour layout must stay as they are. */
+int drv_reenable_mode(int w, int h, int bpp, int resume)
+{
     u16 a[4] = { hi(pdev), lo(pdev), hi(driver_info), lo(driver_info) };
-    return fn_reenable && (u16)call16(fn_reenable, a, 4, NULL) && read_primary(bpp, bpp == screen.bpp);
+    return fn_reenable && (u16)call16(fn_reenable, a, 4, NULL) && read_primary(w, h, bpp, resume);
+}
+
+/* The driver's ValidateMode (exported by name, ordinal 700 by
+ * convention) with a DISPVALMODE of four Win16 UINTs: size, depth,
+ * width, height. VALMODE_YES 0, WRONGDRV 1, NOMEM 2, NODAC 3, UNKNOWN 4;
+ * -1 when the driver has no such export. Windows calls it whether or
+ * not the driver is the current one, so the call needs no PDEVICE. */
+int drv_validate(int w, int h, int bpp)
+{
+    static u16 vm[4];
+    static u32 vm16;
+    if (!fn_validate)
+        return -1;
+    if (!vm16)
+        vm16 = map_ls(vm, sizeof vm);
+    if (!vm16)
+        return -1;
+    vm[0] = sizeof vm;
+    vm[1] = (u16)bpp;
+    vm[2] = (u16)w;
+    vm[3] = (u16)h;
+    u16 a[2] = { hi(vm16), lo(vm16) };
+    drv_sync();
+    in_call++;
+    u16 r = (u16)call16(fn_validate, a, 2, NULL);
+    in_call--;
+    return r;
 }
 
 int drv_can_resume(void) { return fn_reenable != 0; }
@@ -316,6 +351,7 @@ int drv_init(void)
     u32 fn_enable = proc(m, (const char *)5);
     fn_reenable = proc(m, (const char *)31);
     fn_gamma = proc(m, (const char *)32);
+    fn_validate = proc(m, "ValidateMode");
     fn_bitblt = proc(m, (const char *)1);
     fn_disable = proc(m, (const char *)4);
     fn_realize = proc(m, (const char *)10);
@@ -347,7 +383,7 @@ int drv_init(void)
     if (!pdev)
         return 0;
     u16 b[9] = { hi(pdev), lo(pdev), 0 };
-    if (!(u16)call16(fn_enable, b, 9, NULL) || !read_primary(0, 0)) {
+    if (!(u16)call16(fn_enable, b, 9, NULL) || !read_primary(0, 0, 0, 0)) {
         dbgout("gdi: display driver %s: Enable failed\n", name);
         return 0;
     }

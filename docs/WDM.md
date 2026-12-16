@@ -50,6 +50,7 @@ Measured sizes: `NTKERN.VXD` is 6 KB, `NTOSKRNL.EXE` 85 KB on disk
 | IRPs, MDLs, device stacks, lookaside lists | `ntkern/ntoskrnl/wine/iomgr.c` | Wine, `dlls/ntoskrnl.exe/ntoskrnl.c`, LGPL-2.1-or-later ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
 | Objects and handles, registry (over the kernel's registry), pool and memory, Rtl, C runtime, SEH, `DbgPrint` | `ob.c`, `reg.c`, `mm.c`, `rtl.c`, `printf.c` | ours |
 | HAL: ports, registers, stall, bus data, interrupt vectors, adapters | `ntkern/ntoskrnl/hal.c`; `HAL.DLL` only forwards to it (`ntkern/hal/hal.def`) | ours |
+| `PCI.DLL`: what a chipset's AGP GART miniport imports (configuration space, its handle, pages, caching) | `ntkern/ntoskrnl/pci.c`; `PCI.DLL` only forwards to it (`ntkern/pci/pci.def`). NTKERN loads the miniport for the kernel ([cleanroom/gart.md](cleanroom/gart.md)) | ours, after the Windows 98 DDK's `pci.h` |
 | `IoCreateFile` with relative opens (KS pins), security and loader-resource stubs | `io.c`, `se.c` | ours |
 | `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS`: kernel streaming and the audio port class | built from `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls` (without its `miniport_dmus.cpp` and `miniport_fmsynth.cpp`) and `drivers/wdm/audio/drm/drmk` of ReactOS at the commit in `scripts/reactos.env` (`scripts/reactos.sh` fetches them) | ReactOS, GPL-2.0 ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
 | PortCls's own MIDI miniports (`PcNewMiniport`): the MPU-401 UART and the FM synthesizer, whose engine is WINMM's `fm.c` | `ntkern/portcls/` | ours |
@@ -154,7 +155,9 @@ When it loads:
   still be read. A VxD loaded later, after the system has started, gets
   the "not implemented" stub for each NTKERN service.
 - Only `NTKERN.VXD` is loaded for this: 6 KB. `NTOSKRNL.EXE` and
-  `HAL.DLL` still load only for a WDM device. A system without such
+  `HAL.DLL` still load only for a WDM device or for an AGP chipset
+  (GART) miniport, which also loads `PCI.DLL`
+  ([cleanroom/gart.md](cleanroom/gart.md)). A system without such
   VxDs and without WDM drivers loads nothing.
 - When a WDM device is there too, the same `NTKERN.VXD` starts
   `NTOSKRNL.EXE` at the end of the boot. From then on, the file and

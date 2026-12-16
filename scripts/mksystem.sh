@@ -66,7 +66,7 @@ media=(CVID.AVI MSVC.AVI RLE.AVI IV32.AVI MPEG1.MPG MPEG1.REF)
 # (DRVINST /F from the driver pack, or the laptop's own driver): in
 # C:\WINDOWS\SYSTEM, and kernel streaming and PortCls for sound drivers in
 # C:\WINDOWS\SYSTEM32\DRIVERS
-wdm=(NTKERN.VXD NTOSKRNL.EXE HAL.DLL KSUSER.DLL)
+wdm=(NTKERN.VXD NTOSKRNL.EXE HAL.DLL PCI.DLL KSUSER.DLL)
 wdmdrv=(KS.SYS PORTCLS.SYS DRMK.SYS)
 for f in "${sys[@]/#/$b/}" "${ttf[@]/#/$b/ttf/}" "${dx[@]/#/$b/}" "${wdm[@]/#/$b/}" "${wdmdrv[@]/#/$b/}" "${tests[@]/#/$b/}" "${media[@]/#/$root/tests/video/}" \
          "$root/apps/fm/FM.INI" "$root/tests/registry/REGTEST.REG" "$b/MBR.BIN" "$b/SYSTEM.DAT" "$b/USER.DAT" \

@@ -136,7 +136,15 @@ availability of ReEnable without calling it. Only the actual change
 can confirm driver support. GDI32 asks VDD to report the new depth,
 calls ReEnable and checks the returned primary. A driver may support
 [a depth missing from the VBE list](../cleanroom/ati-base.md#the-32-bpp-desktop).
-The BIOS list still governs enumeration and temporary VBE modes.
+When the driver's software key has a `MODES` list, enumeration follows
+[Windows 98](../cleanroom/win16-display.md#display-modes-of-the-driver):
+`EnumDisplaySettings` gives the registry modes the driver's ValidateMode
+accepts, `CDS_TEST` asks ValidateMode, and a new resolution is set through
+the VDD and ReEnable. `EnumDisplayModes` gives the HAL's mode table
+filtered the same way, or the registry list, 320x200x8 and Mode X
+without a HAL. DirectDraw sets these modes through the driver and falls
+back to VBE only when the driver refuses. Without such a list the BIOS
+list governs enumeration and temporary VBE modes.
 On the banked
 GD5429, GDI can temporarily use
 VBE for other DirectDraw modes. To return to the driver's 8 bpp mode,
@@ -285,15 +293,49 @@ procedure, which can restore its surfaces.
   Call `Flip` with the old addresses. Exchange allocations only on
   success. `FlipToGDISurface` can select the original desktop page
   anywhere in the ring. Give it back before releasing the pages.
-- Offscreen surfaces go to video memory when there is room (a first-fit
-  heap in the video memory after the visible page, reset on every mode
-  change) or system memory otherwise; `DDSCAPS_SYSTEMMEMORY` and
-  `DDSCAPS_VIDEOMEMORY` are honoured.
+- Offscreen surfaces go to video memory when there is room or system
+  memory otherwise; `DDSCAPS_SYSTEMMEMORY` and `DDSCAPS_VIDEOMEMORY` are
+  honoured. The heap (the driver's, or the video memory after the
+  visible page) is managed as on [Windows 98 SE](#video-memory-heap):
+  best fit, 4-byte blocks, as many surfaces as fit, reset on every mode
+  change. After a driver mode change DirectDraw asks the driver for the
+  new mode's heap.
 - A mode change makes the primary and every video memory surface lost
-  (`DDERR_SURFACELOST`). `Restore` gives them new memory. The primary
-  returns `DDERR_WRONGMODE` until its dimensions and depth match again.
-  An offscreen RGB video surface also requires its original depth.
+  (`DDERR_SURFACELOST`). `Restore` gives them new memory, but only in
+  the display mode (size and depth) they were made in; any other mode
+  gives `DDERR_WRONGMODE`, as for the primary.
   [System memory surfaces survive](../cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
+
+## Video memory heap
+
+`VMPROBE.EXE` (tools/vmprobe) compared the heap with Windows 98 SE on
+CIRRUSMM in QEMU (`-vga cirrus`, 4 MiB, 640×480×8 exclusive mode):
+
+- Blocks are the surface's rows (pitch × height) rounded to 4 bytes and
+  start on 4 bytes: 33×7 costs 252 bytes and a 1×1 surface goes right
+  after it. Release gives every byte back and joins neighbours.
+- Placement is best fit: the smallest free block that holds the request,
+  the lowest address among equals. A 64×32 request goes into a 64×64
+  hole rather than a larger joined block at a lower address.
+- Video memory fills to the last block (922 surfaces of 64×64 on SE).
+  Then explicit video requests give `DDERR_OUTOFVIDEOMEMORY` and requests
+  without a location go to system memory. Two holes that are not
+  neighbours do not hold a request larger than either.
+- After `SetDisplayMode` the driver reports a new heap for the mode.
+  Surfaces made in another mode, the same depth included, stay lost:
+  `Restore` gives `DDERR_WRONGMODE` until that mode comes back, then
+  puts them back in video memory.
+
+win98rw used to keep at most 64 blocks (the 64th surface took the rest
+of the heap), place first fit on 64-byte blocks, keep the 640×480 heap
+description after a driver mode change (no video memory at 800×600)
+and restore a surface of another mode into system memory. All four now
+follow SE. One difference remains: CIRRUSMM's heap starts 86 KiB
+(640×480×8) to 107 KiB (800×600×8) later on SE than on win98rw, so SE
+reports less video memory. The driver chooses that start; what it
+reserves there was not traced. DXTEST checks the heap at 640×480×8
+("video memory heap"). VMPROBE logs to `C:\VMPROBE.LOG` from the
+StartUp folder, or to the debug port with `/T`.
 
 ## Blitters
 
@@ -542,14 +584,24 @@ and `SetOverlayPosition` calls.
   A failed call leaves the previous order intact. With a null target
   all buffers rotate. An explicit target swaps with the front.
 
-- `GetFourCCCodes` lists supported formats in driver order. YUY2
-  and UYVY need an even width and two bytes per pixel. A hosted
-  [display HAL](../cleanroom/ati-base.md#packed-yuv-overlays) can
-  also place a single offscreen surface in either format. If
-  `CanCreateSurface` explicitly accepts it and `CreateSurface`
-  returns `NOTHANDLED` without a buffer, DirectDraw allocates
-  complete rows in local video memory. The driver must still place
-  an overlay itself.
+- `GetFourCCCodes` lists supported formats in driver order. A hosted
+  [display HAL](../cleanroom/ati-base.md#planar-yuv-overlays) gives
+  every code of its list, as on Windows 98, without duplicates; the
+  built-in drivers give YUY2 and UYVY. FourCC widths must be even.
+  DirectDraw knows these layouts and stores their bit count: YUY2 and
+  UYVY (16, two bytes per pixel), YV12 and IYUV (12) and YVU9 and IF09
+  (9). The planar ones are a Y plane of `lPitch` bytes per row, then
+  two chroma planes with the pitch and height divided by 2 (by 4 for
+  the 9-bit ones; IF09 adds one bit per 4×4 block); `Lock` with a
+  rectangle points into the Y plane. A driver buffer must cover all
+  planes. Other codes keep the program's bit count and the driver's
+  buffer is taken as it is. The HEL does not fill or copy planar YUV
+  or unknown codes (`DDERR_UNSUPPORTED`); the driver's `Blt` can.
+- A hosted HAL can also place a single offscreen surface in these
+  formats. If `CanCreateSurface` explicitly accepts it and
+  `CreateSurface` returns `NOTHANDLED` without a buffer, DirectDraw
+  allocates complete rows for all planes in local video memory, for
+  a known layout only. The driver must still place an overlay itself.
 - Overlays live in video memory. A system-memory request gives
   `DDERR_NOOVERLAYHW` on the hosted path and `DDERR_INVALIDCAPS`
   on the built-in path. Only the built-in path accepts flipping

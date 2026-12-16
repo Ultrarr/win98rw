@@ -52,7 +52,7 @@ Numbering (from `vxd_vdd.h`):
 | 14h | VDD_Get_DISPLAYINFO | EAX = linear buffer, ECX = size in bytes. Returns [DISPLAYINFO](#displayinfo-on-windows-98-se), EAX = 0 and CF clear on success. |
 | 15h | VDD_Do_Physical_IO | a port handler passes the access on to the hardware: AL/AX/EAX value, ECX = type (in/out, byte/word, as for I/O handlers), EDX = port |
 | 16h | VDD_Set_Sleep_Flag_Addr | |
-| 17h | VDD_EnableDevice | |
+| 17h | VDD_EnableDevice | C call: (devnode, mask) on the stack, result in EAX. Windows 98 SE returned the mask (FFh) for the display devnode; see [mini-VDD boot on RV100](#mini-vdd-boot-on-rv100) |
 
 ## 3. The protected mode API (display minidriver -> VDD)
 
@@ -269,7 +269,86 @@ from the client registers alone. See the [Win16 results](win16-display.md#rage-p
 
 Separate diagnostic boots offering the node to ATIR3.VXD on Rage Pro
 and ATI2VXAG.VXD on QEMU RV100 stopped in ring 0 at vector 2Eh with
-EAX = 800000ECh. The service contract is unknown.
+EAX = 800000ECh. That is a call of KeQueryPerformanceCounter by number,
+which Windows 98 SE answers too; see
+[kernel functions by number](vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0).
+With it, ATI2VXAG.VXD on RV100 returns from PNP_NEW_DEVNODE with
+EAX = 0 and carry set, registers 20 of the 62 mini-VDD functions and
+answers GET_CHIP_ID with 51591002h. Since carry is set it gets no
+CONFIG_START. ATIR3.VXD has not been tried again.
+
+On Windows 98 SE in QEMU with the same package, a debugger stop at
+ATI2VXAG's control procedure showed this order of messages:
+
+1. Sys_Dynamic_Device_Init (1Bh), carry clear.
+2. PNP_NEW_DEVNODE (22h) with the display node in EBX and EDX = 2
+   (DLVXD_LOAD_DRIVER). It returned EAX = 0 with carry set, the same
+   answer win98rw gets.
+3. Init_Complete (2) and Sys_VM_Init (3), both with carry clear.
+4. Begin_PM_App (15h), messages 31h and 33h, and the thread messages
+   (1Dh–21h).
+
+So the mini-VDD declines the node on Windows 98 SE as well and never
+receives CONFIG_START itself. win98rw sends PNP_NEW_DEVNODE after the
+init messages and gives a dynamic VxD loaded at boot no Init_Complete.
+A test build that sent both in Windows 98 SE's order changed nothing
+in InquireInfo or EnableDevice on RV100, so the kernel keeps its
+order.
+
+### Mini-VDD boot on RV100
+
+Windows 98 SE in QEMU `ati-vga,model=rv100` with EXTRA's ATI2VXAG.VXD
+was traced with a debugger: breakpoints at the mini-VDD's control
+procedure, at VDD's PM API entry and on returns into the driver's
+object ranges from VMM, VDD and CONFIGMG services. Only registers,
+stack arguments and the data the services returned were recorded.
+QEMU's `-trace 'ati_mm_*'` gave the MMIO order on both systems. These
+OS answers differed from win98rw and changed the driver's MMIO path:
+
+| Call | Windows 98 SE | win98rw before |
+|---|---|---|
+| VDD 17h `VDD_EnableDevice` (display node, FFh) | FFh, six times | 0 |
+| CONFIGMG `Call_Enumerator_Function`, function 1 | writes the bytes ([configmg.md](configmg.md#pci-enumerator-functions)) | failure |
+| PCI command register when first read | 107h | 103h, so the driver wrote it |
+| VMM `Get_DDB` with EAX = 1 | VMM's DDB ([vxd-services.md](vxd-services.md#get_ddb-for-vmm)) | 0 |
+| VDD 14h without a monitor node | info flags C0h, refresh limits 0 | 80h, 60/60 |
+| `_MapPhysToLinear` of 0 bytes | a mapping | 0, so a whole init block was skipped |
+
+### DISPLAYINFO without a monitor
+
+On that RV100 system no monitor devnode existed. The 74-byte reply had
+info flags C0h, that is MONITOR_DEVNODE_NOT_ACTIVE (40h) and
+MONITOR_INFO_NOT_VALID (80h) in the DDK's `minivdd.h` names, and both
+refresh limits zero. The driver name was `ATI2DRAG.DRV`, the mode
+640×480×8 and the desktop 280h × 1E0h. win98rw
+now gives the same flags and zero limits when it has no monitor data.
+
+With the six answers above, the mini-VDD's PNP_NEW_DEVNODE work
+(registry, PCI reads at 2 and 1Ah, the MMLIB block, PLL reads and the
+write to 44h) has the same MMIO order on both systems. TESTVXD checks
+each answer.
+
+Still different, not yet explained:
+
+- In API 83h with ECX = 5 win98rw's driver writes MMIO 33Ch (CRTC2
+  base) after 148h and 23Ch; Windows 98 SE does not.
+- API 83h ECX = 21h with EDX = 0 returns a value that looks like a V86
+  far pointer (00C9:0FBCh on SE, 2150:01A4h here); ECX = 29h returns a
+  value that looks like a checksum and differs too. The VGA BIOS at
+  C0000h is identical; the system BIOS differs only in the disk table.
+- VDD 11h returns ESI = C00691CCh, EDI = C00687B4h on SE (addresses in
+  VDD's data); win98rw returns FFFF0001h and FFFF0002h.
+- VDD 12h on SE changed EAX and ECX; win98rw leaves them.
+- The first VDD 0Eh call on SE returned with carry set.
+
+During the driver's Enable, the API 83h queries on SE were ECX = 9,
+21h, (85h), 13h, 0Fh, 3, 29h, 18h, 21h, 0Bh, 5, 6, 1Ch, 1Eh, 20h,
+**0Ch**, 85h, 21h, then 84h, 8Dh, 8Fh. win98rw's run goes from 20h to
+85h and 21h without 0Ch, opens `Rotation\01`, locks a page and
+EnableDevice returns 0. The decision between 20h and 0Ch makes no
+service call and no MMIO access, so it rests on state set earlier.
+On SE the 0Ch query had ESI = 0, EDI = an LDT selector and returned
+EAX = 1.
 
 ### First BASE registration query
 
@@ -471,9 +550,12 @@ reserve physical RAM. Release the range when the system client ends.
   8 bits per pixel, 96 DPI. They read the kernel's `W98RW_VIDEO`
   override with the same mode parser as GDI32. The Display page's
   registry values still only set GDI32's default. For a Win16 driver
-  desktop, GDI32 can change the depth returned by both calls before
-  invoking ReEnable. Our private INT 2Fh AX=D917h takes ECX=8, 16,
-  32 or 0 (boot setting) from the foreground system VM in protected mode.
+  desktop, GDI32 can change the depth and resolution returned by both
+  calls before invoking ReEnable. Our private INT 2Fh AX=D917h takes
+  ECX=8, 16, 24, 32 or 0 (boot setting) from the foreground system VM
+  in protected mode. EDX holds height << 16 | width, or 0 to keep the
+  resolution; ECX=0 also restores the boot resolution. KERNEL32 exports
+  this as `W98RW_DisplayDepth(bpp)` and `W98RW_DisplayMode(w, h, bpp)`.
   The override lasts until changed or the desktop DPMI client exits.
   This is independent of registering a frame buffer with AX=D909h.
   A mini-VDD can put it above the user address range accepted there,

@@ -131,6 +131,7 @@ enum {
 
 #define DI_REFRESH_MAX_ONLY 0x200
 #define DI_MONITOR_NOT_VALID 0x080
+#define DI_MONITOR_NOT_ACTIVE 0x040     /* no monitor devnode, no refresh data */
 
 /* Both VDD interfaces echo the requested length and write only complete
  * groups of fields. Even the 32-byte mode group needs a 34-byte request. */
@@ -148,7 +149,10 @@ static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
     struct displayinfo d;
     memset(&d, 0, sizeof d);
     d.hdr_size = hdr_size;
-    d.info_flags = DI_MONITOR_NOT_VALID;
+    /* We have no monitor devnode. Windows 98 SE then sets both monitor
+     * flags and leaves the refresh bounds zero (vdd.md, "DISPLAYINFO
+     * without a monitor"). */
+    d.info_flags = DI_MONITOR_NOT_ACTIVE | DI_MONITOR_NOT_VALID;
     d.devnode = configmg_display_node(d.driver, sizeof d.driver);
     int width = 640, height = 480, depth = 8;
     const char *mode = vmm_getenv("W98RW_VIDEO");
@@ -157,13 +161,16 @@ static void fill_displayinfo(void *buf, u32 size, u16 hdr_size)
     int requested = vm_display_depth();
     if (requested)
         depth = requested;
+    u32 res = vm_display_res();
+    if (res) {
+        width = (int)(res & 0xFFFF);
+        height = (int)(res >> 16);
+    }
     d.xres = (u16)width;
     d.yres = (u16)height;
     d.dpi = 96;
     d.planes = 1;
     d.bpp = (u8)depth;
-    d.refresh_max = 60;
-    d.refresh_min = 60;
     d.desktop_x = d.xres;
     d.desktop_y = d.yres;
     memcpy(buf, &d, size);
@@ -302,6 +309,16 @@ void vdd_pm_api(struct regs *r)
 
 /* ----------------------------------------------------------------- setup */
 
+/* VDD_EnableDevice (17h), a C call: (devnode, mask) -> the mask for the
+ * display devnode. Windows 98 SE returned FFh for (display node, FFh) on
+ * every call the ATI mini-VDD made (vdd.md, "VDD_EnableDevice"). Another
+ * devnode gets 0 (our choice). */
+static u32 c_enable_device(u32 devnode, u32 mask)
+{
+    char name[16];
+    return devnode && devnode == configmg_display_node(name, sizeof name) ? mask : 0;
+}
+
 struct ddb vdd_ddb = { .req_device = 0x0A, .name = "VDD     " };
 static u32 vdd_tab[0x18];
 
@@ -318,10 +335,11 @@ void vdd_services(void)
         { 0x13, s_ok },
         { 0x14, s_get_displayinfo },
         { 0x15, s_physical_io },
-        { 0x16, s_ok }, { 0x17, s_ok },
+        { 0x16, s_ok },
     };
     vmm_builtin(&vdd_ddb, vdd_tab, sizeof vdd_tab / sizeof vdd_tab[0], s, sizeof s / sizeof s[0]);
     vdd_ddb.pm_api = 1;             /* served by vdd_pm_api, not VxD code */
+    vdd_tab[0x17] = (u32)c_enable_device;
 }
 
 /* after the VxDs' Device_Init: what the mini-VDD gave us */

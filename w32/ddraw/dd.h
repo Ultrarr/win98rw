@@ -117,6 +117,7 @@ void hel_shown(const RECT *r);          /* Mode X: the primary's copy changed in
 #define SHOWN(s, r) do { if ((s)->is_primary && (disp.flags & W98RW_DISP_SHADOW)) hel_shown(r); } while (0)
 int hel_find_mode(DWORD w, DWORD h, DWORD bpp);
 int hel_nmodes(void);
+void hel_driver_modes(const DDHALMODEINFO *t, DWORD n);   /* the display driver's HAL mode table */
 DWORD hel_vga_caps(void);
 const DDHALMODEINFO *hel_mode(int i);
 
@@ -218,6 +219,7 @@ struct surface {
     int is_primary;                 /* the visible page (front of the primary chain) */
     DWORD gen;                      /* mode_gen at creation: lost when it changes */
     int display_bpp;                /* desktop depth at creation, independent of the FourCC */
+    int display_w, display_h;       /* and its size: video memory belongs to that mode */
     int lost;
     enum { SURF_UNLOCKED, SURF_READ, SURF_WRITE, SURF_WRITE_RECT } locked;
     RECT lock_rect;                 /* SURF_WRITE_RECT on a Mode X primary */
@@ -379,12 +381,69 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void **out);
 
 static inline int bytes_pp(int bits) { return (bits + 7) / 8; }
 
-/* Alpha samples can share a byte. Row alignment belongs to the heap. */
+/* Planar YUV: a full Y plane, then V and U (U and V for IYUV and I420)
+ * subsampled in both directions with the given shift, each plane using
+ * the pitch shifted by the same amount. 0 for any other format. */
+static inline int yuv_planar_shift(const DDPIXELFORMAT *pf)
+{
+    if (!(pf->dwFlags & DDPF_FOURCC))
+        return 0;
+    switch (pf->dwFourCC) {
+    case MAKEFOURCC('Y', 'V', '1', '2'):
+    case MAKEFOURCC('I', 'Y', 'U', 'V'):
+    case MAKEFOURCC('I', '4', '2', '0'):
+        return 1;
+    case MAKEFOURCC('Y', 'V', 'U', '9'):
+    case MAKEFOURCC('I', 'F', '0', '9'):
+        return 2;
+    }
+    return 0;
+}
+
+/* Alpha samples can share a byte. Row alignment belongs to the heap.
+ * For planar YUV this is the Y plane's row. */
 static inline DWORD row_bytes(DWORD width, const DDPIXELFORMAT *pf)
 {
     if (pf->dwFlags == DDPF_ALPHA)
         return (width * pf->dwAlphaBitDepth + 7) / 8;
+    if (yuv_planar_shift(pf))
+        return width;
     return width * bytes_pp((int)pf->dwRGBBitCount);
+}
+
+/* Bytes a surface of h rows at this pitch covers, all planes counted.
+ * IF09 adds one bit per 4x4 block after the chroma planes. 0 if too big. */
+static inline DWORD surface_bytes(DWORD width, DWORD h, LONG pitch, const DDPIXELFORMAT *pf)
+{
+    if (pitch <= 0 || (h && h > 0x7fffffffu / (DWORD)pitch))
+        return 0;
+    DWORD n = h * (DWORD)pitch;
+    int k = yuv_planar_shift(pf);
+    if (k) {
+        DWORD p = (DWORD)pitch >> k, rows = (h + (1u << k) - 1) >> k;
+        n += 2 * p * rows;
+        if (pf->dwFourCC == MAKEFOURCC('I', 'F', '0', '9'))
+            n += (((width + 3) / 4) * rows + 7) / 8;
+    }
+    return n;
+}
+
+/* The bit count DirectDraw stores for a known YUV FourCC, 0 if unknown. */
+static inline DWORD yuv_bits(const DDPIXELFORMAT *pf)
+{
+    switch (pf->dwFourCC) {
+    case MAKEFOURCC('Y', 'U', 'Y', '2'):
+    case MAKEFOURCC('U', 'Y', 'V', 'Y'):
+        return 16;
+    }
+    int k = yuv_planar_shift(pf);
+    return k == 1 ? 12 : k == 2 ? 9 : 0;
+}
+
+/* Not FourCC, or packed YUV the HEL can copy as 16-bit pixels. */
+static inline int yuv_copyable(const DDPIXELFORMAT *pf)
+{
+    return !(pf->dwFlags & DDPF_FOURCC) || yuv_bits(pf) == 16;
 }
 
 /* One lock over DirectDraw (main.c), as in Windows: every method of every

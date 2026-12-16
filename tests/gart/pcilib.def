@@ -1,0 +1,11 @@
+; import library for TESTMP.PCI: PCI.DLL's exports (docs/cleanroom/gart.md)
+LIBRARY PCI.DLL
+EXPORTS
+    PCIAllocatePages
+    PCIFreePages
+    PCIGetHandleInfo
+    PCIGetVersion
+    PCILinToPhys
+    PCIReadConfig
+    PCISetPhysicalCacheTypeRange
+    PCIWriteConfig

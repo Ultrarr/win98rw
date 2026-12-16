@@ -231,5 +231,6 @@
 #define S_OPT_PANICREBOOT 1272
 #define S_OPT_APM 1276
 #define S_OPT_DRAGFULL 1280
+#define S_OPT_GART 1284
 
 #endif

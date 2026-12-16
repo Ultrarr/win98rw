@@ -1279,6 +1279,40 @@ by file name. The test restores WINDIR and keeps the copies until
 the version resource test has reopened the DLL. The earlier loader
 failed check 82. See [static imports](cleanroom/win16-display.md#static-imports-from-the-system-directory).
 
+### Display modes of the installed driver
+
+`build/MODEPROBE.EXE` (from `make images`) logs the modes a system
+offers: the `MODES` keys of every display driver in the registry,
+`EnumDisplaySettings`, `CDS_TEST` on each listed mode and on eleven
+other sizes, and `IDirectDraw2::EnumDisplayModes` in normal mode, with
+refresh rates and in exclusive mode with `DDSCL_ALLOWMODEX`. `/S` then
+sets every GDI mode with ChangeDisplaySettings and logs the screen DC's
+size and depth, then restores. `/X` sets every exclusive DirectDraw mode
+and logs GetDisplayMode and a Lock of the primary. On Windows 98 put it
+in the StartUp folder: without switches it does all of that and appends
+to `C:\MODEPROBE.LOG`. Every line also goes to port E9h (QEMU's debug
+console). On win98rw use `W32RUN MODEPROBE /T /S /X`.
+
+The main QEMU disk runs it on W16MODE.DRV, a test driver that takes the
+resolution from VDD on ReEnable and has a ValidateMode (8, 16 and
+32 bpp up to 1200 KiB, never 24 bpp). DRVINST installs
+`tests/drivers/MODETEST.INF` into that disk's registry with eleven
+modes. The test wants seven GDI modes, 640×480×4 with
+DISP_CHANGE_RESTART, CDS_TEST through ValidateMode (1152×864×8 is
+accepted although unlisted), DirectDraw and GDI setting 800×600 and
+1024×768 through the driver, and the desktop restored at 640×480×8.
+
+The [Windows 98 SE comparison](cleanroom/win16-display.md#display-modes-of-the-driver)
+used the QuickInstall image in QEMU `-vga cirrus` with CIRRUSMM.DRV.
+For win98rw, install DXCIRRUS.INF for `PCI\VEN_1013&DEV_00B8` with the
+host DRVINST into the disk's registry, copy the driver files, and run
+
+    W98RW /T CIRRUS.VXD
+    SET W98RW_DISPLAY=C:\SYSTEM\CIRRUSMM.DRV
+    W32RUN MODEPROBE /T /S /X
+
+`W16TEST /V` prints the HAL's mode table (`W16TEST: mode ...`).
+
 ### Desktop mode and readback on both systems
 
 Build `build/DISPCHK.EXE` with `make images`. On a test desktop run it
@@ -1338,6 +1372,21 @@ W16RECT desktops (both methods fail), DXTEST on the built-in 8-bit
 desktop (the palette applies the ramp) and DXTEST /W at 16 bpp (both
 methods fail, as does GDI). See [primary gamma without a driver
 ramp](directx/ddraw.md#gamma-control).
+
+#### Comparing pens with Windows 98
+
+`build/PENPROBE.EXE` (`make images`) draws 178 cases of styled and wide
+pens on a 40×40 DIB section and logs a CRC per case, with `/A` the
+pictures as text, and what `ExtCreatePen`, `CreatePen` and `GetObject`
+answer. Without switches it writes `C:\PENPROBE.LOG` (appended) with the
+pictures, for a run from the Windows 98 StartUp folder; `/T` logs to
+port E9h only. The main run (test.img) runs `PENPROBE /T /C`, which
+checks every line against `tools/penprobe/penref.h` (the Windows 98 SE
+results, and win98rw's own for the known differences) and ends
+`PENPROBE: PASS`. After a deliberate change to drawing, remake the file
+with `tools/penprobe/mkref.py WIN98.LOG WIN98RW.LOG` from a Windows 98
+log and a win98rw `/A` log. The rules and the remaining differences are
+in [cleanroom/pens.md](cleanroom/pens.md).
 
 #### Comparing primary gamma with Windows 98
 
@@ -1583,9 +1632,12 @@ explicit PnP boot above. With the buffer passed in EAX, Reference Clock
 changed from `????` to `598` and Hardware Table Length from 0 to 2,
 matching Windows 98 SE. Both Enable calls still returned zero.
 
-Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD. Both stopped
-the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
-when given the display node in diagnostic boots.
+Leave the setting unset for ATIR3.VXD and ATI2VXAG.VXD in normal use.
+Both used to stop the guest at [vector 2Eh](cleanroom/vdd.md#display-devnode-notification)
+when given the display node. The kernel now answers that call, and
+ATI2VXAG.VXD gets through the notification on QEMU RV100
+([Radeon 7000 on QEMU](#radeon-7000-on-qemu)). ATIR3.VXD has not been
+tried again.
 
 The standalone W16TEST checks 68–71 and 83–85 exercise the
 [Win16 selector calls](cleanroom/win16-display.md#win16-selectors-on-windows-98-se)
@@ -1711,7 +1763,8 @@ A pass requires two complete reports with Win16
 driver 1, pitch 640, red and green read back correctly, a red copy
 and PASS. On stock 86Box 11669 ATIR3 passed twice. With BASE the
 first report passed and the second stopped at `opening initial desktop`
-in DISPCHK.LOG. See the [scan line comparison](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
+in DISPCHK.LOG. Windows 98 SE with BASE hangs the same way on its
+second start from DOS. See the [scan line comparison](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
 
 #### ATI BASE with the default settings
 
@@ -2088,13 +2141,45 @@ use segment 72. The old loader fails check 04. W16TEST /T now
 passes on QEMU with both 486 and Pentium III CPUs.
 
 The regular boot above does not send PNP_NEW_DEVNODE to the display
-mini-VDD. In a separate diagnostic kernel, passing the PCI display
-node with DLVXD_LOAD_DRIVER exposed a [page handle issue](cleanroom/vxd-services.md#141-pages-c-convention).
-After that fix, CONFIGMG 54h still failed. With PCI reads enabled
-the BIOS Find PCI Device call received 1002:5159, the VxD mapped
-8000h bytes at FEBF0000h and the kernel stopped at vector 46
-(2Eh) with EAX 800000ECh. The notification remains experimental.
-Keep this failure separate from the normal EnableDevice result.
+mini-VDD. To send it, name the mini-VDD for the boot as well.
+
+    SET W98RW_VDD_PNP=ATI2VXAG.VXD
+
+The VxD finds 1002:5159 through the BIOS Find PCI Device call, maps
+8000h bytes at FEBF0000h and calls KeQueryPerformanceCounter by
+[INT 2Eh](cleanroom/vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0).
+Windows 98 SE makes the same call at the same point. Before the kernel
+handled it, the boot stopped at vector 46 (2Eh) with EAX 800000ECh.
+With `W98RW /T` the log shows two `INT 2Eh 800000ec
+KeQueryPerformanceCounter` lines. Then `configmg: mini-VDD ATI2VXAG.VXD
+PNP_NEW_DEVNODE: CR 0, CF 1`, 20 of 62 mini-VDD functions registered
+and GET_CHIP_ID 51591002h. With the node, the VDD API 83h calls from
+ATI2DRAG.DRV reach REGISTER_DISPLAY_DRIVER. InquireInfo at 640x480x8
+returned 10FF006Eh instead of 006Eh and EnableDevice still returned 0.
+The notification remains experimental. Keep it separate from the
+normal EnableDevice result.
+
+To find the call on Windows 98 SE, install the same package there on
+QEMU RV100 and boot with `-s -S`. Stop gdb at the address of IDT
+entry 2Eh and record EAX, the stack words and where execution returns.
+Record only registers, stack words and addresses, never code bytes.
+
+To compare the mini-VDD's work with Windows 98 SE, run both systems
+with `-trace 'ati_mm_*' -D file` and diff the MMIO order. On SE, set
+hardware breakpoints at the mini-VDD's control procedure and on
+returns into its object ranges from VMM, VDD and CONFIGMG services
+(service tables at DDB+30h), and log the client registers at EBP.
+The six differences this found are in
+[mini-VDD boot on RV100](cleanroom/vdd.md#mini-vdd-boot-on-rv100).
+After the fixes the PNP_NEW_DEVNODE MMIO order matches SE, but
+EnableDevice still returns 0: the driver skips API 83h query 0Ch.
+
+TESTVXD checks those answers on every PCI display: VDD_EnableDevice
+returns its mask for the display node, DISPLAYINFO has info flags C0h
+and zero refresh limits, the command register has bits 0 to 2 set, an
+enumerator write of one byte changes only that byte, `Get_DDB` with
+id 1 gives VMM's DDB with entry 1AEh, and `_MapPhysToLinear` of zero
+bytes maps. All of them count towards VXDTEST check 15.
 
 To test VxD selector lifetime, load TESTVXD at boot and run
 DPMITEST, VMTEST and VXDTEST in that order. TESTVXD allocates a
@@ -2245,6 +2330,39 @@ surfaces in video memory at the desktop's mode:
 prints `ddraw: HAL of the display driver: ...` and the speed of blits in
 video memory through it (`SET W98RW_DDHAL=0` for the same numbers by our
 HEL); `DXTEST /T` the same way runs all DirectDraw checks on it.
+
+## AGP GART on 86Box
+
+This checks the kernel's GART services with the chipset miniport of
+Windows 98 itself ([cleanroom/gart.md](cleanroom/gart.md)). QEMU has no
+AGP chipset, so CI runs a fake miniport (`TESTMP.PCI` on `wdm.img`);
+the real one needs 86Box with an Intel 440BX board (for example the ASUS
+P3B-F) and an AGP card such as the ATI Rage Pro AGP.
+
+1. Copy `PCIMP.PCI` from `C:\WINDOWS\SYSTEM` of your own Windows 98 to
+   `C:\WINDOWS\SYSTEM` of the win98rw disk. It is not part of win98rw.
+2. Make sure the disk's registry has the key
+   `HKLM\System\CurrentControlSet\Services\VxD\PCI\GARTMiniports\71908086`
+   (`Name`, `Path` = `PCIMP.PCI`, `Instance` = `00 00 00 00`). Images
+   built from `tests/registry/base.reg` have the keys of all nine
+   chipsets of Windows 98's `MACHINE.INF`.
+3. Copy `GARTTEST.EXE` from `build/` and boot. The kernel log must show
+   `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086`.
+4. Run `GARTTEST /T` (reserve, commit, free through the vendor API) and
+   `GARTTEST /A`: it commits four pages, maps the AGP aperture and
+   checks that the aperture shows the same memory as the committed
+   pages, both ways. It prints `GARTTEST: PASS`.
+
+Result on 86Box (build 11669, P3B-F, Rage Pro AGP, 2026-12-16): the log
+shows `gart: Intel 440BX (PCIMP.PCI) for host bridge 71908086, instance
+0, features 0, aperture base e4000000`, `GARTTEST /A` passes (aperture
+E6000000h, four pages both ways), and `GARTTEST /T` passes with a
+chipset miniport since the test stopped expecting the two reservations
+to be adjacent.
+
+`W98RW_GART` (page "win98rw Settings", row GART) is `AUTO` by default:
+the miniport loads when the system has an AGP display adapter. `ON`
+loads it on any board with a known host bridge, `OFF` never.
 
 ## What to send
 
