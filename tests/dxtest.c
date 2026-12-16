@@ -1248,11 +1248,44 @@ static void t_flip(IDirectDraw *dd, int backs)
     HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
     CHECK(px(f, 5, 5, bytes) == (backs > 1 ? 3u : (d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) ? 1u : 2u),
           "second flip shows %u", (unsigned)px(f, 5, 5, bytes));
+    if (d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) {
+        /* A page flip reaches the screen at the next vertical blank. Until
+         * then a Flip without DDFLIP_WAIT is refused, as a Windows 98
+         * display driver does (FLIPPROBE; X-COM retries), unless 20 ms
+         * have passed. */
+        DWORD t0 = GetTickCount();
+        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+        HRESULT again = IDirectDrawSurface_Flip(f, NULL, 0);
+        CHECK(again == DDERR_WASSTILLDRAWING || (again == DD_OK && GetTickCount() - t0 > 20),
+              "Flip(0) right after a flip: %x", (unsigned)again);
+        HR(IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL), DD_OK);
+        HR(IDirectDrawSurface_GetFlipStatus(f, DDGFS_ISFLIPDONE), DD_OK);
+        HR(IDirectDrawSurface_Flip(f, NULL, 0), DD_OK);
+        HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
+    }
     HR(IDirectDraw_FlipToGDISurface(dd), DD_OK);
     if (b2)
         IDirectDrawSurface_Release(b2);
     IDirectDrawSurface_Release(b);
     CHECK(IDirectDrawSurface_Release(f) == 0, "front buffer still referenced");
+}
+
+/* FlipToGDISurface and GetScanLine as Windows 98 SE answers them
+ * (FLIPPROBE): without a primary surface DDERR_NOTFOUND (Half-Life
+ * calls it so), with a primary that is no flip chain
+ * DDERR_NOTFLIPPABLE; GetScanLine without a display driver's HAL is
+ * DDERR_UNSUPPORTED, in the vertical blank as well. */
+static void t_flip_gdi(IDirectDraw *dd)
+{
+    HR(IDirectDraw_FlipToGDISurface(dd), DDERR_NOTFOUND);
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    HR(IDirectDraw_FlipToGDISurface(dd), DDERR_NOTFLIPPABLE);
+    HR(IDirectDrawSurface_Flip(p, NULL, 0), DDERR_NOTFLIPPABLE);
+    CHECK(IDirectDrawSurface_Release(p) == 0, "primary still referenced");
+    HR(IDirectDraw_FlipToGDISurface(dd), DDERR_NOTFOUND);
+    DWORD line = 0;
+    for (int i = 0; i < 4; i++)
+        HR(IDirectDraw_GetScanLine(dd, &line), DDERR_UNSUPPORTED);
 }
 
 static int rgb16(int r, int g, int b) { return (r >> 3) << 11 | (g >> 2) << 5 | b >> 3; }
@@ -3638,6 +3671,7 @@ void __stdcall start(void)
          (unsigned)d.ddpfPixelFormat.dwBBitMask);
     t_flip(dd, 1);
     t_flip(dd, 2);
+    t_flip_gdi(dd);
     t_vram(dd, 2);
     t_alttab(dd, desk_w, desk_bpp);
     if (has_640_16) {
