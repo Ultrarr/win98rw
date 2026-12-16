@@ -33,6 +33,7 @@ on:
 permissions:
   contents: read
   actions: write
+  packages: read   # BuildKit and base image copies on ghcr.io
 
 jobs:
   focused:
