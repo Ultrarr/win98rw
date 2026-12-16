@@ -45,7 +45,8 @@ the rebuild plan without changing a timestamp.
 
 `check-NAME` runs on the build machine. The host checks cover `kernel` (VFlatD and settings),
 `gdi32` (banks and chip models), `drivers` (configuration and installer),
-`registry` (CREG), `sound` (mixer), `input` (joystick), `mpeg` (decoders) and `ci` (job summaries).
+`registry` (CREG), `sound` (mixer), `input` (joystick), `mpeg` (decoders), `ci` (job summaries)
+and `survey` (the VxD services [drvsurvey.py](../tools/drvsurvey.py) finds registered).
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
 output directory, e.g. `make B=build/plain HOSTSAN= check-input`.
