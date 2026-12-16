@@ -1,0 +1,199 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Part of wnd.c. */
+
+/* ------------------------------------------------------------- activation */
+
+/* WM_ACTIVATEAPP when the active window moves to another thread: FALSE to
+ * the top-level windows of the thread that had it (lParam: the new
+ * thread), TRUE to those of the new one (lParam: the old thread). Windows
+ * of the calling thread get it sent; those of other threads get it posted
+ * (our choice: no cross-process round trip for every activation, the
+ * other thread sees it in order with its other messages). */
+static DWORD app_tid;                   /* the thread that has the active window (0: none yet) */
+
+/* The foreground lock of Windows 98 (SetForegroundWindow in the SDK): a
+ * process may take the active window from another process only if it
+ * is the foreground process, got the last user input, was started by
+ * one of those two, the foreground's thread is hung or gone, or the
+ * user has not touched the keyboard or mouse for the lock's timeout
+ * (Windows 98's ForegroundLockTimeout default, 200 s). Otherwise its
+ * window is shown where it is asked but stays inactive (an installer's
+ * last dialog does not pause the video it has just started). The
+ * user's own switches (a click, Alt+Tab, Close Program) always go. */
+DWORD fg_input_pid, fg_input_ms;        /* the process that got the last key or button (msg.c) */
+#define FG_LOCK_MS 200000u
+
+static DWORD parent_of(DWORD pid)
+{
+    static DWORD (WINAPI *get)(DWORD);
+    if (!get)
+        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessParent");
+    return get && pid ? get(pid) : 0;
+}
+
+static int may_take_foreground(struct wnd *w, int how)
+{
+    struct wnd *a = active_w;
+    if ((how & ACT_USER) || !w || !a || w->pid == a->pid || a->destroying || !ISVIS(a))
+        return 1;
+    DWORD me = GetCurrentProcessId(), up = parent_of(me);
+    if (me == a->pid || me == fg_input_pid || (up && (up == a->pid || up == fg_input_pid)))
+        return 1;
+    if (!a->tid || thread_hung(a->tid))
+        return 1;
+    return GetTickCount() - fg_input_ms > FG_LOCK_MS;
+}
+static void activate_app(DWORD tid, BOOL on, DWORD other)
+{
+    HWND list[64];
+    int n = 0;
+    if (!tid)
+        return;
+    for (struct wnd *s = desktop->child; s && n < 64; s = s->next)
+        if (s->tid == tid)
+            list[n++] = s->h;
+    for (int i = 0; i < n; i++) {
+        if (!W(list[i]))
+            continue;                   /* gone under an earlier call */
+        if (tid == MET())
+            SendMessageA(list[i], WM_ACTIVATEAPP, on, (LPARAM)other);
+        else
+            post(list[i], WM_ACTIVATEAPP, on, (LPARAM)other);
+    }
+}
+
+/* activation messages to a window of another thread go without waiting
+ * for it (that thread handles them in its own loop, as in Windows 98):
+ * one that sleeps or is hung does not hold up the thread that activates */
+static void act_send(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return;
+    if (!w->tid || w->tid == MET())
+        SendMessageA(h, m, wp, lp);
+    else
+        SendNotifyMessageA(h, m, wp, lp);
+}
+
+void activate(struct wnd *w, int how)
+{
+    int mouse = how & ACT_CLICK;
+    while (w && (w->style & WS_CHILD))
+        w = w->parent;
+    if (w == desktop)
+        w = NULL;
+    if (w == active_w)
+        return;
+    if (!may_take_foreground(w, how))
+        return;
+    /* a CBT hook hears of it first and may forbid it */
+    if (w) {
+        CBTACTIVATESTRUCT ca = { mouse != 0, active_w ? active_w->h : NULL };
+        HWND h = w->h;
+        if (hooks_cbt(HCBT_ACTIVATE, (WPARAM)h, (LPARAM)&ca) || !(w = W(h)))
+            return;
+    }
+    if (w && w->pid != fg_input_pid)
+        fg_input_pid = w->pid;          /* the new foreground process has the input's right now */
+    struct wnd *old = active_w;
+    if (old && W(old->h)) {
+        act_send(old->h, WM_NCACTIVATE, FALSE, 0);
+        act_send(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
+    }
+    active_w = w;
+    for (struct wnd *o = w; o; o = o->owner)
+        o->last_popup = w->h;
+    DWORD ntid = w ? w->tid : 0, otid = app_tid;
+    if (!w) {
+        if (ntid != app_tid) {
+            app_tid = ntid;
+            activate_app(otid, FALSE, ntid);
+        }
+        if (focus_w) {
+            struct wnd *f = focus_w;
+            focus_w = NULL;
+            if (W(f->h))
+                act_send(f->h, WM_KILLFOCUS, 0, 0);
+        }
+        return;
+    }
+    /* the order of Windows: the palette (now in the foreground, it can go
+     * into the hardware; GDI32 realizes the palettes of background windows
+     * without changing it), to the top, WM_ACTIVATEAPP, WM_NCACTIVATE,
+     * WM_ACTIVATE (whose default sets the focus) */
+    HWND h = w->h;
+    act_send(h, WM_QUERYNEWPALETTE, 0, 0);
+    if (!(w = W(h)))
+        return;
+    if (w != desktop->child && ISVIS(w))
+        SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (ntid != app_tid) {
+        app_tid = ntid;
+        activate_app(otid, FALSE, ntid);
+        activate_app(ntid, TRUE, otid);
+    }
+    if (!(w = W(h)))
+        return;
+    act_send(h, WM_NCACTIVATE, TRUE, 0);
+    act_send(h, WM_ACTIVATE, mouse ? WA_CLICKACTIVE : WA_ACTIVE, (LPARAM)(old ? old->h : NULL));
+    if ((w = W(h)) != NULL && w->shell)
+        shell_notify(HSHELL_WINDOWACTIVATED, h);
+}
+
+EXPORT HWND WINAPI SetActiveWindow(HWND h)
+{
+    HWND o = active_w ? active_w->h : NULL;
+    struct wnd *w = W(h);
+    if (h && !w)
+        return NULL;
+    activate(w, 0);
+    return o;
+}
+EXPORT HWND WINAPI GetActiveWindow(void) { return active_w ? active_w->h : NULL; }
+EXPORT HWND WINAPI GetForegroundWindow(void) { return GetActiveWindow(); }
+EXPORT BOOL WINAPI SetForegroundWindow(HWND h) { SetActiveWindow(h); return TRUE; }
+EXPORT HWND WINAPI GetFocus(void) { return focus_w ? focus_w->h : NULL; }
+
+EXPORT HWND WINAPI SetFocus(HWND h)
+{
+    struct wnd *w = W(h), *o = focus_w;
+    HWND oh = o ? o->h : NULL;
+    if (h && !w)
+        return NULL;
+    if (w == o)
+        return oh;
+    if (w) {
+        struct wnd *top = w;
+        while (top->style & WS_CHILD)
+            top = top->parent;
+        if (top != active_w)
+            activate(top, 0);
+        if (top != active_w)            /* the foreground lock kept it inactive */
+            return NULL;
+    }
+    if (hooks_cbt(HCBT_SETFOCUS, (WPARAM)h, (LPARAM)oh) || (h && !(w = W(h))))
+        return NULL;                /* a CBT hook forbade it */
+    focus_w = w;
+    if (o && W(oh))
+        SendMessageA(oh, WM_KILLFOCUS, (WPARAM)h, 0);
+    if (w && focus_w == w)
+        SendMessageA(h, WM_SETFOCUS, (WPARAM)oh, 0);
+    return oh;
+}
+
+EXPORT HWND WINAPI GetCapture(void) { return capture_w ? capture_w->h : NULL; }
+EXPORT HWND WINAPI SetCapture(HWND h)
+{
+    HWND o = GetCapture();
+    capture_w = W(h);
+    return o;
+}
+EXPORT BOOL WINAPI ReleaseCapture(void)
+{
+    struct wnd *o = capture_w;
+    capture_w = NULL;
+    if (o && W(o->h))
+        SendMessageA(o->h, WM_CAPTURECHANGED, 0, 0);
+    return TRUE;
+}

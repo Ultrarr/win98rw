@@ -1,0 +1,479 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Part of dpmi.c. */
+
+u32 mm_period;                       /* PIT counts the Win32 programs' timers want (31Fh), 0: none */
+
+/* ------------------------------------------------------------ threads */
+
+/* Threads of the client (made by KERNEL32 through the vendor API): each
+ * is a saved ring-3 protected-mode context with its own FPU state, in one
+ * of the address spaces. Thread 0 is the client as it entered protected
+ * mode. KERNEL32 switches between them when one waits (312h, round robin
+ * over all of them); the timer switches to the next one while a thread
+ * runs the program's own code (from CLIENT_LIN_BASE to the shared arena),
+ * so the system DLLs above it are never interrupted and need no locks
+ * (our choice). When a quantum ends, the ready thread of the highest
+ * priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
+ * robin among equals; one that has waited CT_STARVED ms runs before them
+ * all, once. A thread that starts to wait (318h) hands the CPU on by
+ * priority too (ct_next_wait). Yields (312h) go round robin, whatever
+ * the priority: a thread that polls (a critical section held by another)
+ * must let the others run (our choice). The timer also lets a thread of
+ * a higher priority in at once when its wait ends (dpmi_preempt). */
+#define CT_QUANTUM 20               /* ms */
+#define CT_STARVED 2000             /* ms */
+/* CT_IOWAIT: given up in a call that waits for the disk (kio.c), its
+ * registers back at the call; it runs (and makes the call again) when a
+ * background request of the disk ends. */
+enum { CT_FREE, CT_RUN, CT_SUSPENDED, CT_WAIT, CT_IOWAIT };
+
+void ct_reset(void)
+{
+    vm_fpu_detach();
+    memset(H->cts, 0, H->ct_cap * sizeof *H->cts);
+    H->cts[0].state = CT_RUN;
+    H->cts[0].prio = CT_PRIO_NORMAL;
+    H->ct_cur = 0;
+    H->ct_top = 1;
+    sched_hint.alone = 0;
+}
+
+/* r (the frame we return to) becomes thread n's context. The quantum
+ * goes on: for a thread that hands the CPU to the one it waits for (31Ah,
+ * 31Bh), which works on its behalf. */
+static struct ct *ct_handoff(struct regs *r, u32 n)
+{
+    struct ct *o = &H->cts[H->ct_cur], *t = &H->cts[n];
+    /* These switches are between protected-mode clients. The four
+     * V86 segment registers are not part of their interrupt frame. */
+    enum { bytes = __builtin_offsetof(struct regs, v86_es) };
+    _Static_assert(bytes % 4 == 0, "protected-mode frame in dwords");
+    copy_dwords(&o->regs, r, bytes / 4);
+    vm_fpu_switch(o->fpu, &o->fpu_valid, t->fpu, t->fpu_valid);
+    as_switch(t->as);
+    copy_dwords(r, &t->regs, bytes / 4);
+    H->ct_cur = n;
+    return t;
+}
+
+/* the same, and thread n gets a quantum of its own */
+static void ct_switch(struct regs *r, u32 n)
+{
+    struct ct *t = ct_handoff(r, n);
+    H->ct_since = t->ran_ms = vtd_ms_seen();
+}
+
+/* A thread waiting for messages (318h) does not run until it is woken
+ * (319h), its time comes or, if it asked for it, a hardware interrupt
+ * other than the timer arrives (input, a sound card). So an idle GUI
+ * program costs nothing while another one works, instead of a trip
+ * through its message loop at every yield. */
+#define NO_DUE 0xFFFFFFFFu
+/* Only scans without a clock sample need the slack check. Keep this
+ * path out of the per-thread test in the timer and wait loops. */
+static __attribute__((noinline)) int ct_due(u32 due, u32 *now)
+{
+    if ((int)(due - vtd_ms_seen()) > (int)vtd_ms_slack())
+        return 0;
+    *now = vtd_ms();
+    return (int)(*now - due) >= 0;
+}
+
+static inline __attribute__((always_inline)) int ct_ready(struct ct *t, u32 *now)
+{
+    if (t->state == CT_RUN)
+        return 1;
+    if (t->state == CT_IOWAIT && t->io_gen != kio_gen) {
+        t->state = CT_RUN;          /* its call is made again */
+        return 1;
+    }
+    if (t->state != CT_WAIT)
+        return 0;
+    if (t->wake_input && t->wake_irqs != irq_events)
+        goto wake;
+    if (t->wake_cad && t->cad_seen != sched_hint.cad)
+        goto wake;
+    if (t->wake_power && t->power_seen != sched_hint.power)
+        goto wake;
+    if (t->wake_ms == NO_DUE)
+        return 0;
+    if (*now == NO_DUE) {
+        if (!ct_due(t->wake_ms, now))
+            return 0;
+    } else if ((int)(*now - t->wake_ms) < 0)
+        return 0;
+wake:
+    t->state = CT_RUN;
+    t->woke = 2;
+    t->regs.eax = 2;                /* what its 318h returns when it runs again */
+    return 1;
+}
+
+/* the next thread that may run after the current one (same address space
+ * only if same_as); -1 if none. *wrapped: the search passed thread 0.
+ * any: a waiting thread too when none can run (one has to be current). */
+static int ct_next_any(int same_as, int *wrapped, int any)
+{
+    u32 now = NO_DUE;
+    int waiting = -1;
+    while (H->ct_top > 1 && H->cts[H->ct_top - 1].state == CT_FREE && H->ct_top - 1 != H->ct_cur)
+        H->ct_top--;
+    for (u32 k = 1; k < H->ct_top; k++) {
+        u32 j = H->ct_cur + k < H->ct_top ? H->ct_cur + k : H->ct_cur + k - H->ct_top;
+        if (H->cts[j].state == CT_FREE || (same_as && H->cts[j].as != H->cts[H->ct_cur].as))
+            continue;
+        if (!ct_ready(&H->cts[j], &now)) {
+            if ((H->cts[j].state == CT_WAIT || H->cts[j].state == CT_IOWAIT) && waiting < 0)
+                waiting = (int)j;
+            continue;
+        }
+        if (wrapped)
+            *wrapped = j <= H->ct_cur;
+        return (int)j;
+    }
+    if (any && waiting >= 0) {
+        if (wrapped)
+            *wrapped = 1;
+        if (H->cts[waiting].state == CT_IOWAIT)
+            H->cts[waiting].state = CT_RUN;     /* it makes its call again and waits there */
+        return waiting;
+    }
+    return -1;
+}
+
+static int ct_next(int same_as, int *wrapped) { return ct_next_any(same_as, wrapped, 0); }
+
+/* When a quantum ends: the ready thread that runs next by priority (see
+ * above), or -1 when the current one goes on (nothing ready of its
+ * priority or higher). With all threads at one priority, as ct_next. */
+static int ct_next_prio(u32 now)
+{
+    int best = -1, best_p = H->cts[H->ct_cur].prio;
+    for (u32 k = 1; k < H->ct_top; k++) {
+        u32 j = H->ct_cur + k < H->ct_top ? H->ct_cur + k : H->ct_cur + k - H->ct_top;
+        if (H->cts[j].state == CT_FREE || !ct_ready(&H->cts[j], &now))
+            continue;
+        int p = (int)(now - H->cts[j].ran_ms) >= CT_STARVED ? 32 : H->cts[j].prio;
+        if (p > best_p || (p == best_p && best < 0)) {
+            best = (int)j;
+            best_p = p;
+        }
+    }
+    return best;
+}
+
+/* When the current thread starts to wait (318h): the ready thread of the
+ * highest priority, and of those the one that got the CPU longest ago
+ * (one starved for CT_STARVED ms counts as the highest); -1 if none. As
+ * Windows does when a thread blocks: with plain round robin here, a
+ * time-critical thread that waits for its next tick handed the CPU back
+ * to the busy thread it had just interrupted, and a waiting thread of the
+ * same priority as that one never got its turn (Need for Speed II's
+ * timer thread, behind its spinning main thread). */
+static int ct_next_wait(u32 now)
+{
+    u32 seen = now == NO_DUE ? vtd_ms_seen() : now;
+    struct ct *base = H->cts, *end = base + H->ct_top, *cur = base + H->ct_cur;
+    struct ct *best = NULL;
+    int best_p = -1;
+    u32 best_age = 0;
+    /* Walk the array in round-robin order. Only the winner needs an index. */
+    for (struct ct *t = cur + 1; ; t++) {
+        if (t == end)
+            t = base;
+        if (t == cur)
+            break;
+        if (!ct_ready(t, &now))
+            continue;
+        u32 age = seen - t->ran_ms;
+        int p = (int)age >= CT_STARVED ? 32 : t->prio;
+        if (p > best_p || (p == best_p && age > best_age)) {
+            best = t;
+            best_p = p;
+            best_age = age;
+        }
+    }
+    return best ? (int)(best - base) : -1;
+}
+
+static void ct_wake(struct dpmi_host *h, u32 i)
+{
+    struct ct *t = &h->cts[i];
+    if (t->state == CT_WAIT) {
+        t->state = CT_RUN;
+        t->woke = 0;
+        if (i != h->ct_cur)
+            t->regs.eax = 0;
+    }
+}
+
+static void ct_wake_all(struct dpmi_host *h)
+{
+    for (u32 i = 0; i < h->ct_top; i++)
+        ct_wake(h, i);
+}
+
+/* Every waiting thread of the Win32 programs (host0) runs again, as 319h
+ * with -1: for an event set from ring 0 (VWIN32), which KERNEL32's
+ * blocked waits do not hear of otherwise. */
+void dpmi_wake_all(void)
+{
+    if (host0.active)
+        ct_wake_all(&host0);
+}
+
+/* kio.c: the running thread waits for the disk (a background read, gen
+ * as kio_gen was): if another thread can run, it does, and this one's
+ * registers go back to its call (rewind bytes, EAX as made). 0 if none
+ * can (the caller then waits as before, or gives the whole VM up). */
+int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
+{
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth)
+        return 0;
+    struct ct *t = &H->cts[H->ct_cur];
+    int n = ct_next_wait(NO_DUE);
+    if (n < 0)
+        return 0;
+    t->state = CT_IOWAIT;
+    t->io_gen = gen;
+    r->eip -= rewind;
+    r->eax = eax;
+    ct_switch(r, (u32)n);
+    return 1;
+}
+
+/* kio.c, at the drive's interrupt: a thread whose wait for the disk
+ * ended, of the running one's priority or higher, gets the CPU now, if
+ * the running thread may be preempted here (as on the timer) */
+int dpmi_io_wake(struct regs *r)
+{
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE)
+        return 0;
+    int best = -1;
+    u32 bp = H->cts[H->ct_cur].prio;
+    for (u32 j = 0; j < H->ct_top; j++)
+        if (j != H->ct_cur && H->cts[j].state == CT_IOWAIT && H->cts[j].io_gen != kio_gen &&
+            H->cts[j].prio >= bp) {
+            best = (int)j;
+            bp = H->cts[j].prio;
+        }
+    if (best < 0)
+        return 0;
+    H->cts[best].state = CT_RUN;
+    ct_switch(r, (u32)best);
+    return 1;
+}
+
+/* vm.c: a thread of the Win32 programs other than the current one can
+ * run (VM 1 given up for the disk runs again then) */
+int dpmi_host0_ready(void)
+{
+    struct dpmi_host *h = &host0;
+    u32 now = NO_DUE;
+    if (!h->active)
+        return 0;
+    for (u32 i = 0; i < h->ct_top; i++)
+        if (i != h->ct_cur && h->cts[i].state != CT_FREE && ct_ready(&h->cts[i], &now))
+            return 1;
+    return 0;
+}
+
+/* cpu.c: a page fault of the running thread in the program's own code,
+ * where the timer could switch threads anyway: it may wait for the disk
+ * as another thread runs (kio.c) */
+int dpmi_fault_may_wait(const struct regs *r)
+{
+    return !DOSHOST && H->active && vm_cur == dpmi_vm && !H->depth && !(r->eflags & EFL_VM) &&
+           (r->cs & 3) == 3 && (r->eflags & EFL_IF) && r->eip >= CLIENT_LIN_BASE && r->eip < SHARED_LIN_BASE;
+}
+
+/* The earliest time a waiting thread wakes, NO_DUE if none has one. */
+static u32 ct_first_due(void)
+{
+    u32 due = NO_DUE, now = vtd_ms_seen();
+    for (u32 i = 0; i < H->ct_top; i++)
+        if (H->cts[i].state == CT_WAIT && H->cts[i].wake_ms != NO_DUE &&
+            (due == NO_DUE || (int)(H->cts[i].wake_ms - now) < (int)(due - now)))
+            due = H->cts[i].wake_ms;
+    return due;
+}
+
+/* The watchdog. The timer never preempts a thread inside the system
+ * DLLs, so one that loops there (a bug of ours) holds up every program.
+ * When the timer finds the same thread in the shared area on every tick
+ * for WD_MS, with no vendor call (a wait, a yield, a message handed over)
+ * in between, the kernel says so in its log once and leaves the thread's
+ * id + 1 in the hint page (stuck). Ctrl+Alt+Del pressed meanwhile ends
+ * that thread's process: the thread gets an exception that KERNEL32 does
+ * not offer to the program's handlers (EXC_KILL, exc.c), as Windows 98's
+ * Close Program ends a program that does not answer. Without the
+ * watchdog only a restart would help; the system DLLs' state may be left
+ * half changed, so this is the last resort, not a cure. */
+#define WD_MS 5000
+#define EXC_KILL 0x200u             /* in vec: end the process, ask no handler */
+static u32 wd_ct = 0xFFFFFFFFu, wd_calls, wd_since, wd_cad, wd_told;
+static int exc_push(struct regs *r, u32 vec);
+
+static void watchdog(struct regs *r)
+{
+    if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || r->eip < SHARED_LIN_BASE || H->depth) {
+        wd_ct = 0xFFFFFFFFu;        /* in the program's code, DOS or the kernel */
+        sched_hint.stuck = 0;
+        return;
+    }
+    u32 now = vtd_ms_seen();
+    if (wd_ct != H->ct_cur || wd_calls != H->vcalls) {
+        wd_ct = H->ct_cur;
+        wd_calls = H->vcalls;
+        wd_since = now;
+        wd_cad = sched_hint.cad;
+        wd_told = 0;
+        sched_hint.stuck = 0;
+        return;
+    }
+    if (now - wd_since < WD_MS)
+        return;
+    if (!wd_told) {
+        wd_told = 1;
+        sched_hint.stuck = wd_ct + 1;
+        kprintf("watchdog: thread %u has been in system code for %u s, at %x:%x; Ctrl+Alt+Del ends it\n",
+                wd_ct, (now - wd_since) / 1000, r->cs, r->eip);
+    }
+    if (sched_hint.cad != wd_cad && (r->eflags & EFL_IF) && exc_push(r, EXC_KILL)) {
+        kprintf("watchdog: thread %u ended by Ctrl+Alt+Del\n", wd_ct);
+        wd_ct = 0xFFFFFFFFu;
+        sched_hint.stuck = 0;
+    }
+}
+
+static int user_range(uptr lin, u32 n);
+
+/* the timer, while the client's VM runs: another thread, of any process,
+ * gets the CPU after a quantum in the program's own code. So a program
+ * that computes without waiting for messages does not stop the others,
+ * and the work a thread has left after answering a message (31Bh) is
+ * done at the latest then. */
+void dpmi_preempt(struct regs *r, u32 now)
+{
+    if (!DOSHOST && H->active && vm_cur == dpmi_vm)
+        watchdog(r);
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        !(r->eflags & EFL_IF))
+        return;
+    u32 eip = r->eip;
+    /* Just back from the vendor API, at its RETF: the timer's interrupt,
+     * held while the call ran, comes in here. A thread that calls the
+     * kernel in a loop (Need for Speed II reads DirectInput while it waits
+     * for its timer thread) is mostly found here, so where the RETF
+     * returns to counts. */
+    if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && eip == STUB_VENDOR + 2 && !sel_base((u16)r->ss) &&
+        user_range(r->esp, 8))
+        eip = *(u32 *)r->esp;
+    if (eip < CLIENT_LIN_BASE || eip >= SHARED_LIN_BASE)
+        return;
+    if (now - H->ct_since < CT_QUANTUM) {
+        /* before the quantum ends: only for a thread of a higher priority
+         * whose wait just ended (its time came), as Windows lets a timer
+         * thread in at once (WINMM's timer thread, ticking a game's clock
+         * at 100 Hz, behind a main thread that computes) */
+        struct ct *base = H->cts, *end = base + H->ct_top;
+        u32 cp = base[H->ct_cur].prio;
+        for (struct ct *t = base; t < end; t++)
+            if (t->prio > cp && (t->state == CT_WAIT || t->state == CT_IOWAIT) &&
+                ct_ready(t, &now)) {
+                ct_switch(r, (u32)(t - base));
+                return;
+            }
+        return;
+    }
+    int n = ct_next_prio(now);
+    if (n >= 0)
+        ct_switch(r, (u32)n);
+    else
+        H->ct_since = H->cts[H->ct_cur].ran_ms = now;  /* it goes on: a new quantum */
+}
+
+/* ------------------------------------------------- client exceptions */
+
+/* What the host leaves on the faulting thread's stack for KERNEL32's
+ * exception dispatcher (316h), and what 317h continues from. */
+struct exc_block {
+    u32 vec, err, cr2;
+    u32 eax, ebx, ecx, edx, esi, edi, ebp, esp, eip, eflags;
+    u32 cs, ss, ds, es, fs, gs;
+};
+#define EXC_FLAGS (EFL_CF | 0x4 | 0x10 | 0x40 | 0x80 | EFL_TF | 0x400 | EFL_OF | EFL_AC)
+
+static int user_writable(uptr lin, u32 n);
+
+/* lin..lin+n is mapped program memory (the boot stack is in the shared arena) */
+static int user_range(uptr lin, u32 n)
+{
+    if (lin < CLIENT_LIN_BASE || lin + n < lin || lin + n > 0xC0000000u)
+        return 0;
+    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
+        if (!mm_user_access(p, 0))
+            return 0;
+    return 1;
+}
+
+/* the mapped range (user_range) can be written by the program */
+static int user_writable(uptr lin, u32 n)
+{
+    for (uptr p = lin & ~0xFFFu; p < lin + n; p += 0x1000)
+        if (!mm_user_access(p, 1))
+            return 0;
+    return 1;
+}
+
+#define EXC_NO_STACK 0x100u         /* in vec: delivered on the spare stack */
+
+/* A fault in a thread of a Win32 program goes to KERNEL32's dispatcher,
+ * on the thread's own stack: [ESP] a zero return address, [ESP+4] the
+ * block's address, then the block. A thread whose stack cannot take it
+ * (ESP is garbage, or the stack ran out) gets it on KERNEL32's spare
+ * stack with EXC_NO_STACK set, and KERNEL32 ends its process there; one
+ * thread at a time, until that thread has ended. 0: not ours to deliver. */
+static int exc_deliver(struct regs *r)
+{
+    /* 1 (a single step or a debug register's breakpoint) and 3 (INT 3)
+     * too: a debugger of the program sees them as exceptions */
+    static const u8 ok[] = { 0, 1, 3, 4, 5, 6, 12, 13, 14, 16, 17, 19 };
+    int known = 0;
+    for (u32 i = 0; i < sizeof ok; i++)
+        known |= r->vec == ok[i];
+    return known && exc_push(r, r->vec);
+}
+
+/* exception vec (or EXC_KILL) for the current thread, at r */
+static int exc_push(struct regs *r, u32 vec)
+{
+    if (!H->exc_eip || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !H->cl.bits32 ||
+        sel_base((u16)r->ss) || sel_base(H->exc_ds))
+        return 0;
+    u32 sp = (r->esp - sizeof(struct exc_block) - 8) & ~3u, flag = 0;
+    if (!user_range(sp, sizeof(struct exc_block) + 8) || !user_writable(sp, sizeof(struct exc_block) + 8)) {
+        sp = (H->exc_spare - sizeof(struct exc_block) - 8) & ~3u;
+        if (!H->exc_spare || H->exc_spare_ct >= 0 || !user_range(sp, sizeof(struct exc_block) + 8))
+            return 0;               /* nowhere to deliver: the whole client ends */
+        H->exc_spare_ct = (int)H->ct_cur;
+        flag = EXC_NO_STACK;
+    }
+    struct exc_block *b = (struct exc_block *)(sp + 8);
+    b->vec = vec | flag; b->err = vec == EXC_KILL ? 0 : r->err; b->cr2 = vec == 14 ? fault_addr : 0;
+    b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
+    b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;
+    b->eip = r->eip; b->eflags = r->eflags;
+    b->cs = r->cs; b->ss = r->ss; b->ds = r->ds; b->es = r->es; b->fs = r->fs; b->gs = r->gs;
+    ((u32 *)sp)[0] = 0;
+    ((u32 *)sp)[1] = (u32)b;
+    r->esp = sp;
+    r->eip = H->exc_eip;
+    r->cs = H->exc_cs;
+    r->ds = r->es = H->exc_ds;
+    if (H->cts[H->ct_cur].fs)
+        r->fs = H->cts[H->ct_cur].fs;
+    r->eflags &= ~(EFL_TF | 0x400u | EFL_AC);
+    return 1;
+}

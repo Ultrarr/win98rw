@@ -132,10 +132,10 @@ Pro, XL, LT Pro and 4C4D (M1). EXTRA `C8_11774` covers the Radeon 7000
 
 Use [86Box](../86box/README.md#ati-display-profiles) for Mach64.
 On both Rage Pro devices the Windows 98 SE and BASE packages
-installed on separate win98rw disks. See [the runtime checks](TESTING.md#ati-rage-pro-on-86box)
+installed on separate win98rw disks. See [the runtime checks](testing/rage-pro.md)
 for where each stopped after the reboot.
 The [QEMU video test](../scripts/test-qemu.sh) runs the built-in
-RV100 path. The separate [EXTRA test](TESTING.md#radeon-7000-on-qemu)
+RV100 path. The separate [EXTRA test](testing/radeon.md)
 installed all 24 files on RV100. The display probe still fails.
 
 ## The index
@@ -314,7 +314,7 @@ with them depends on the class:
   ([WDM.md](WDM.md)).
 - Display drivers are used by GDI32 when `W98RW_DISPLAY` names their
   `.DRV` (as with the Cirrus driver,
-  [TESTING.md](TESTING.md#native-windows-98-display-drivers-on-the-laptops)).
+  [Display driver tests](testing/display.md)).
 - CONFIGMG makes up to four PCI VxD nodes for functions with a
   `Driver=*.vxd` entry outside the display and `DevLoader=*NTKERN` paths.
   At boot it looks for the named VxD among the loaded drivers, then

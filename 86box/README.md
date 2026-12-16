@@ -17,7 +17,7 @@ sound cards. Device names were checked against the 86Box sources (master,
 
 - **20CT:** 86Box has no CL-GD7548; the general profile uses a GD5428 on
   VLB. Like the laptop it has no sound card: sound comes from the PC
-  speaker ([TESTING.md](../docs/TESTING.md#pc-speaker)).
+  speaker ([TESTING.md](../docs/testing/sound.md#pc-speaker)).
 - **70CT:** no F65550, so the later C&T 69000 is used. The YMF711
   (OPL3-SA2) is replaced by the YMF719 (OPL3-SA3) from the same family.
 - **C1X:** 86Box has no NeoMagic at all, so the general profile uses a Cirrus PCI card.
@@ -51,26 +51,26 @@ boots. Use the guest log to check what the BIOS assigned on yours.
 Add a separate IDE disk per driver and save the BIOS settings
 before unattended boots. Both profiles used existing board NVR
 settings. A fresh P3B-F configuration did not reach DOS in the
-first trial. See the [driver probes](../docs/TESTING.md#ati-rage-pro-on-86box)
+first trial. See the [driver probes](../docs/testing/rage-pro.md)
 for Windows 98 SE and BASE results on win98rw. Both driver packages
 also have Windows 98 SE controls on
-[PCI](../docs/TESTING.md#windows-98-se-control-on-rage-pro-pci) and
-[AGP](../docs/TESTING.md#windows-98-se-control-on-rage-pro-agp).
-Use [DISPCHK](../docs/TESTING.md#desktop-mode-and-readback-on-both-systems)
+[PCI](../docs/testing/rage-pro.md#windows-98-se-control-on-rage-pro-pci) and
+[AGP](../docs/testing/rage-pro.md#windows-98-se-control-on-rage-pro-agp).
+Use [DISPCHK](../docs/testing/display.md#desktop-mode-and-readback-on-both-systems)
 to check the mode and read back the colours. For the [NFS II SE
 comparison](../docs/BENCH.md#nfs-ii-se-on-the-86box-rage-pro-pci)
 on PCI, start ATIR3 at 8 bpp to let it take back the primary after
 the 16-bit menu. A 16-bit ATIR3 desktop leaves the race on VBE.
 
 On Rage Pro PCI with full BASE, use a fresh boot for each independent
-win98rw display test on build 11669. The [second W32RUN](../docs/TESTING.md#reopening-the-rage-pro-desktop)
+win98rw display test on build 11669. The [second W32RUN](../docs/testing/rage-pro.md#reopening-the-rage-pro-desktop)
 can stall after the first returns to text mode. ATIR3 passes the
 same pair. Keep any modified emulator separate from the stock results.
 
 For [Jazz Jackrabbit 2](../docs/GAMES.md#jazz-jackrabbit-2-on-rage-pro-pci)
 with DDHAL, start the PCI profile at 640×480×8. The complete ATIR3
 and BASE installations both reach Dungeon Dilemma. Keep the
-[2D test disk](../docs/TESTING.md#ati-base-2d-control) as a separate
+[2D test disk](../docs/testing/rage-pro.md#ati-base-2d-control) as a separate
 BASE control. The 2D test still uses the original Win16
 driver, mini-VDD and ATID32AE.DLL.
 
@@ -122,7 +122,7 @@ guest second in the race. This does not measure distinct displayed frames.
 
 For the [GD5429 comparison](../docs/BENCH.md#nfs-ii-se-on-the-86box-gd5429)
 install the Windows 98 SE driver on a copy as described in
-[TESTING.md](../docs/TESTING.md#the-desktop-on-the-windows-98-driver).
+[TESTING.md](../docs/testing/display.md#the-desktop-on-the-windows-98-driver).
 Start the kernel once with `CIRRUS.VXD` in both runs. Leave
 `W98RW_DISPLAY` unset for the VBE control. Set it to
 `C:\DRV\CIRRUSMM.DRV` before W32RUN for the driver run. To reproduce
@@ -134,7 +134,7 @@ race's primary Lock address against the VFlatD base in that boot's
 
 On the [S3 control](../docs/BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx)
 keep 16 bpp at kernel start and use the
-[S3 driver procedure](../docs/TESTING.md#s3-trio64v2dx-on-86box).
+[S3 driver procedure](../docs/testing/s3.md).
 Record W98RW_DispInfo flags as well as addresses. The same virtual
 address in different boots can come from different drivers.
 
@@ -152,7 +152,7 @@ the driver flag clears during the intro and returns in the race.
    starts straight into the desktop, as on a laptop with the image on a
    CF card. The disk settings and the test disks (`interactive.img`,
    `input.img`, attached as the hard disk in the same way) are
-   described in [TESTING.md](../docs/TESTING.md#the-system-disk).
+   described in [TESTING.md](../docs/testing/boot.md#the-system-disk).
 4. 86Box asks for the board and video card ROM files if your ROM set does
    not have them.
 

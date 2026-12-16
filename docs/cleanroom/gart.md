@@ -165,7 +165,7 @@ The kernel takes `PCI.VXD`'s part.
   40Ch), then writes one through the aperture and reads it back at the
   linear address. 86Box translates the processor's aperture accesses
   through the chipset's table, so this checks the entries the miniport
-  wrote. Results: [TESTING.md](../TESTING.md#agp-gart-on-86box).
+  wrote. Results: [AGP GART](../testing/gart.md#agp-gart-on-86box).
 - What `PCIMP.PCI` does on the 440BX (86Box, 2026-12-16): it sets the
   aperture at E4000000h, 64 MiB, a table of 16384 entries, reports no
   features (the kernel flushes the cache itself), and splits the

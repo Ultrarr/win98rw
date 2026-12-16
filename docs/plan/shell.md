@@ -1,0 +1,75 @@
+# Stage 5. Shell and programs
+
+[All stages](../PLAN.md#stages) · [Work order](../PLAN.md#work-order)
+
+Done:
+
+- `SHELL.EXE` (#18, #28): a desktop with shortcuts, a taskbar with the
+  Start button, task buttons, a clock and the En/Ru indicator; menu,
+  shortcuts and autostart from `SHELL.INI`; Programs also lists the
+  `Start Menu\Programs` folder (installers' shortcuts and their folders,
+  read each time the menu opens, #232). No C runtime, no CPU use when
+  idle. Window classes `Progman` and `Shell_TrayWnd`, as in 95/98. The
+  taskbar goes behind a full-screen window (#214). The desktop's
+  wallpaper (centred, tiled or stretched, from
+  `HKCU\Control Panel\Desktop` and `SPI_SETDESKWALLPAPER`) and
+  background colour, kept as a bitmap in the screen's format so a repaint
+  is a few blits; the desktop's shortcut menu (Open on an item; Refresh
+  and Properties, which opens Control Panel → Display) (#386).
+- `FM.EXE` (#19, #26): a two-panel file manager instead of Explorer
+  windows ([../apps/fm/README.md](../../apps/fm/README.md)).
+- `CONTROL.EXE` (#22, #25, #95): Display (with the wallpaper, its layout
+  and the background colour), Sound, Mouse, Game controllers,
+  Language, Drivers, win98rw Settings (#167, [SETTINGS.md](../SETTINGS.md))
+  and Device Manager pages; settings in the registry.
+- The Device Manager (#182, #183): every device of `HKLM\Enum` in a tree
+  by class, a device's Properties with Windows 98's General (status,
+  "Disable in this hardware profile"), Driver and Resources pages and the
+  driver's own property pages, and Remove
+  ([cleanroom/configmg.md](../cleanroom/configmg.md),
+  [cleanroom/win16-thunks.md](../cleanroom/win16-thunks.md) §9).
+- `DRVINST.EXE` (#17, #144, #152): installs a driver from a Windows 95/98
+  INF the way the Windows 98 device installer does, and removes it;
+  `DRVINST /F` and the Drivers page find drivers for the computer's
+  devices in a driver pack (`make system DRIVERPACK=1`,
+  [DRIVERPACK.md](../DRIVERPACK.md)).
+- `REGEDIT.EXE` (#23, #34, #380): the window as in Windows 98, .REG
+  import and export, a text mode, the Windows 98 command line; shortcut
+  menus on keys and values, going to a name by typing its first letters.
+- `DOSPRMPT.EXE` (#32): the MS-DOS window, Alt+Enter for full screen; the
+  mouse (INT 33h from the kernel, clicks queued, #220), marking, copying
+  and pasting text (#140, [MOUSE.md](../MOUSE.md)); a key goes down and up
+  in the VM when it does on the keyboard (#224), the title the program
+  sets (#237), the offer of MS-DOS mode (#210).
+- Graphics in the DOS window: a virtual VGA for modes 4-6, 0Dh-13h and
+  mode X, planar memory and the video BIOS emulated, Alt+Enter both ways
+  (#155, [DOSGFX.md](../DOSGFX.md)); mode sets of DPMI programs, which go
+  to the full screen when they draw planar graphics from protected mode
+  (#194); what games probe: the retrace bit by the clock (#221), the
+  VGA's registers read back (#226), the VBE window function and
+  protected-mode table (#202, #224), files read into EGA memory (#222).
+- The desktop's mouse without a DOS driver: USER32 reads the kernel's PS/2
+  driver or a USB mouse (#140, #156, [MOUSE.md](../MOUSE.md)).
+- Icons (#195, [../icons/README.md](../../icons/README.md)): the system icons,
+  folders, drives and file types, our programs', the Start button, desktop
+  items, task buttons and title bars; 16 or 256 colours by the screen;
+  programs' own icons read from their EXE files. The Start menu and the
+  Control Panel's page buttons, the mouse pointers and COMCTL32's toolbar
+  images (#196); animated pointers (`.ani`) and OLE32's `DoDragDrop` with
+  its move and copy pointers (#198); the animated starting pointer and
+  start feedback for programs started from the shell (#199).
+- The notification area: programs' icons from `Shell_NotifyIcon` next to
+  the clock (16x16 copies kept by the shell), their tips, the mouse to the
+  program as its callback message, icons of ended programs dropped,
+  `TaskbarCreated` when the shell starts; tips over the battery and the
+  clock (the date) (#382). The battery's charge is shown next to the
+  clock on a machine with an APM BIOS, with Stand By in the Start menu
+  (#376, stage 7).
+
+Left:
+
+- [ ] DOS window: emulation of INT 10h output in text modes for BIOSes
+  with their own mode state; a graphics cursor drawn by the mouse driver
+  for full-screen graphics programs; serial mice
+- [ ] Device Manager: changing a device's resources, hardware profiles
+  other than the first, "Update Driver"

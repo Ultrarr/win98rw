@@ -1,0 +1,261 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later
+ * Part of wnd.c. */
+
+/* ------------------------------------------------------ default procedure */
+
+static LRESULT nc_lbutton(struct wnd *w, int hit, LPARAM lp)
+{
+    int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+    switch (hit) {
+    /* the caption moves the window, the sizing border sizes it: as
+     * Windows, through WM_SYSCOMMAND (SC_MOVE + HTCAPTION, SC_SIZE + the
+     * WMSZ_ edge), which a program may take for itself */
+    case HTCAPTION:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_MOVE + HTCAPTION, lp);
+        return 0;
+    case HTLEFT: case HTRIGHT: case HTTOP: case HTBOTTOM:
+    case HTTOPLEFT: case HTTOPRIGHT: case HTBOTTOMLEFT: case HTBOTTOMRIGHT:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_SIZE + (hit - HTLEFT + WMSZ_LEFT), lp);
+        return 0;
+    case HTCLOSE:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_CLOSE, lp);
+        return 0;
+    case HTSYSMENU:                     /* the title bar icon: the system menu */
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_KEYMENU, ' ');
+        return 0;
+    case HTMAXBUTTON:
+        SendMessageA(w->h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
+        return 0;
+    case HTMINBUTTON:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_MINIMIZE, lp);
+        return 0;
+    case HTMENU:
+        SendMessageA(w->h, WM_SYSCOMMAND, SC_MOUSEMENU, lp);
+        return 0;
+    case HTVSCROLL:
+        sb_track(w, SB_VERT, x, y);
+        return 0;
+    case HTHSCROLL:
+        sb_track(w, SB_HORZ, x, y);
+        return 0;
+    }
+    return 0;
+}
+
+EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return 0;
+    switch (m) {
+    case WM_NCCREATE:
+        if (lp && ((CREATESTRUCTA *)lp)->lpszName && !IS_INTRESOURCE(((CREATESTRUCTA *)lp)->lpszName))
+            wnd_set_text(w, ((CREATESTRUCTA *)lp)->lpszName);
+        return TRUE;
+    case WM_NCCALCSIZE: {
+        RECT *r = wp ? &((NCCALCSIZE_PARAMS *)lp)->rgrc[0] : (RECT *)lp;
+        if (r) {
+            RECT c;
+            std_client(w, r, &c);
+            *r = c;
+        }
+        return 0;
+    }
+    case WM_NCPAINT:
+        nc_draw(w);
+        return 0;
+    case WM_NCACTIVATE:
+        /* the caption is drawn as wParam says, here (no WM_NCPAINT, as in Windows);
+         * not when the whole frame is about to be drawn anyway (a window being
+         * shown by its own thread: SetWindowPos draws it before it returns) */
+        if (visible_chain(w) && !EqualRect(&w->wr, &w->cr) && !(w->need_nc && w->tid == GetCurrentThreadId())) {
+            if (wp) nc_as_active = w; else nc_as_inactive = w;
+            nc_draw(w);
+            nc_as_active = nc_as_inactive = NULL;
+        }
+        return TRUE;
+    case WM_NCHITTEST:
+        return hit_test(w, (short)LOWORD(lp), (short)HIWORD(lp));
+    case WM_NCLBUTTONDOWN:
+        return nc_lbutton(w, (int)wp, lp);
+    case WM_NCLBUTTONDBLCLK:
+        if (wp == HTVSCROLL || wp == HTHSCROLL)
+            return nc_lbutton(w, (int)wp, lp);
+        if (wp == HTSYSMENU)
+            SendMessageA(h, WM_SYSCOMMAND, SC_CLOSE, lp);
+        if (wp == HTCAPTION && (w->style & WS_MAXIMIZEBOX))
+            SendMessageA(h, WM_SYSCOMMAND, (w->style & WS_MAXIMIZE) ? SC_RESTORE : SC_MAXIMIZE, lp);
+        return 0;
+    case WM_ERASEBKGND: {
+        HBRUSH b = w->cls->wc.hbrBackground;
+        if (!b)
+            return 0;
+        if ((u32)b <= COLOR_MENUBAR + 1)
+            b = sysbrush((int)(u32)b - 1);
+        RECT r;
+        GetClientRect(h, &r);
+        FillRect((HDC)wp, &r, b);
+        return 1;
+    }
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        BeginPaint(h, &ps);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_SETTEXT:
+        wnd_set_text(w, (const char *)lp);
+        if (has_caption(w)) {
+            w->need_nc = 1;
+            nc_paint(w);
+        }
+        if (w->shell)
+            shell_notify(HSHELL_REDRAW, h);
+        return TRUE;
+    case WM_GETTEXT: {
+        if (!wp || !lp)
+            return 0;
+        strncpy_((char *)lp, w->text, (unsigned)wp);
+        return (LRESULT)strlen((char *)lp);
+    }
+    case WM_GETTEXTLENGTH:
+        return (LRESULT)strlen(w->text);
+    case WM_SETICON: {
+        HICON old = w->icon[wp == ICON_BIG];
+        w->icon[wp == ICON_BIG] = (HICON)lp;
+        if (has_caption(w)) {
+            w->need_nc = 1;
+            nc_paint(w);
+        }
+        if (w->shell)
+            shell_notify(HSHELL_REDRAW, h);
+        return (LRESULT)old;
+    }
+    case WM_GETICON:                    /* ICON_SMALL2 falls back on the big one and the class's */
+        if (wp == ICON_BIG || wp == ICON_SMALL)
+            return (LRESULT)w->icon[wp == ICON_BIG];
+        return (LRESULT)(w->icon[0] ? w->icon[0] : w->icon[1] ? w->icon[1] : w->cls->wc.hIconSm);
+    case WM_CLOSE:
+        DestroyWindow(h);
+        return 0;
+    case WM_SYSCOMMAND:
+        switch (wp & 0xFFF0) {
+        case SC_CLOSE: SendMessageA(h, WM_CLOSE, 0, 0); break;
+        case SC_MINIMIZE: ShowWindow(h, SW_MINIMIZE); break;
+        case SC_MAXIMIZE: ShowWindow(h, SW_MAXIMIZE); break;
+        case SC_RESTORE: ShowWindow(h, SW_RESTORE); break;
+        case SC_KEYMENU: case SC_MOUSEMENU: menu_sys_command(w, wp, lp); break;
+        case SC_MOVE: case SC_SIZE: size_move(w, wp, lp); break;
+        }
+        return 0;
+    case WM_SYSKEYDOWN:
+        if (wp == VK_F4 && (lp & (1 << 29)))
+            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_CLOSE, 0);
+        else if (wp == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000))
+            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
+        else if (wp == VK_F10)
+            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
+        return 0;
+    /* A right click (or the Menu key, or Shift+F10 above) asks the window
+     * for its shortcut menu; a child that does not show one passes the
+     * request to its parent. */
+    case WM_RBUTTONUP: {
+        POINT pt = { (short)LOWORD(lp), (short)HIWORD(lp) };
+        ClientToScreen(h, &pt);
+        SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, MAKELPARAM(pt.x, pt.y));
+        return 0;
+    }
+    case WM_NCRBUTTONUP:
+        if (wp != HTCAPTION && wp != HTSYSMENU)
+            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, lp);
+        return 0;
+    case WM_CONTEXTMENU:
+        if ((w->style & WS_CHILD) && GetParent(h))
+            SendMessageA(GetParent(h), WM_CONTEXTMENU, wp, lp);
+        return 0;
+    case WM_SYSCHAR:
+        if (wp != VK_RETURN && wp != VK_ESCAPE && wp != VK_TAB)
+            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, (LPARAM)(u8)wp);
+        return 0;
+    case WM_ACTIVATE:
+        if (LOWORD(wp) != WA_INACTIVE && !w->iconic)
+            SetFocus(h);
+        return 0;
+    case WM_MOUSEACTIVATE:
+        if ((w->style & WS_CHILD) && w->parent != desktop)
+            return SendMessageA(w->parent->h, WM_MOUSEACTIVATE, wp, lp);
+        return MA_ACTIVATE;
+    case WM_SETCURSOR: {
+        if ((w->style & WS_CHILD) && w->parent != desktop && SendMessageA(w->parent->h, WM_SETCURSOR, wp, lp))
+            return TRUE;
+        /* the client: the class's pointer (none: the program sets it);
+         * a frame: the resize arrows; elsewhere the arrow */
+        LPCSTR id;
+        switch ((short)LOWORD(lp)) {
+        case HTCLIENT: {                /* the window under the pointer is wp's, not ours if asked by a child */
+            struct wnd *t = W((HWND)wp) ? W((HWND)wp) : w;
+            if (t->cls->wc.hCursor) {
+                SetCursor(t->cls->wc.hCursor);
+                return TRUE;
+            }
+            return FALSE;
+        }
+        case HTLEFT: case HTRIGHT: id = IDC_SIZEWE; break;
+        case HTTOP: case HTBOTTOM: id = IDC_SIZENS; break;
+        case HTTOPLEFT: case HTBOTTOMRIGHT: id = IDC_SIZENWSE; break;
+        case HTTOPRIGHT: case HTBOTTOMLEFT: id = IDC_SIZENESW; break;
+        default: id = IDC_ARROW; break;
+        }
+        SetCursor(LoadCursorA(NULL, id));
+        return TRUE;
+    }
+    case WM_WINDOWPOSCHANGING: {
+        /* a new size keeps within the window's tracking limits */
+        WINDOWPOS *p = (WINDOWPOS *)lp;
+        if (!(p->flags & SWP_NOSIZE) && has_minmax(w->style)) {
+            MINMAXINFO mm;
+            minmax_default(&mm);
+            SendMessageA(h, WM_GETMINMAXINFO, 0, (LPARAM)&mm);
+            minmax_clamp(&mm, &p->cx, &p->cy);
+        }
+        return 0;
+    }
+    case WM_WINDOWPOSCHANGED: {
+        /* the client area moved: WM_MOVE; then if it changed size: WM_SIZE */
+        WINDOWPOS *p = (WINDOWPOS *)lp;
+        if (!(p->flags & 0x1000))           /* SWP_NOCLIENTMOVE */
+            SendMessageA(h, WM_MOVE, 0, MAKELPARAM(w->cr.left - w->parent->cr.left, w->cr.top - w->parent->cr.top));
+        if (!(p->flags & 0x800) && (w = W(h)) != NULL)  /* SWP_NOCLIENTSIZE */
+            SendMessageA(h, WM_SIZE, w->iconic ? SIZE_MINIMIZED : (w->style & WS_MAXIMIZE) ? SIZE_MAXIMIZED : SIZE_RESTORED,
+                         w->iconic ? 0 : MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+        return 0;
+    }
+    case WM_CTLCOLORMSGBOX: case WM_CTLCOLOREDIT: case WM_CTLCOLORLISTBOX: case WM_CTLCOLORBTN:
+    case WM_CTLCOLORDLG: case WM_CTLCOLORSCROLLBAR: case WM_CTLCOLORSTATIC: {
+        int edit = m == WM_CTLCOLOREDIT || m == WM_CTLCOLORLISTBOX;
+        SetTextColor((HDC)wp, syscolor(COLOR_WINDOWTEXT));
+        SetBkColor((HDC)wp, syscolor(edit ? COLOR_WINDOW : COLOR_BTNFACE));
+        return (LRESULT)sysbrush(edit ? COLOR_WINDOW : COLOR_BTNFACE);
+    }
+    case WM_GETMINMAXINFO: case WM_SHOWWINDOW: case WM_CANCELMODE:
+        return 0;
+    case WM_NOTIFYFORMAT:
+        return lp == NF_QUERY ? NFR_ANSI : 0;
+    case WM_QUERYENDSESSION: case WM_QUERYOPEN:
+        return TRUE;
+    case WM_GETFONT:
+        return 0;
+    case WM_KEYUP:
+        if (wp == VK_APPS)
+            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
+        return 0;
+    case WM_KEYDOWN: case WM_CHAR: case WM_SYSKEYUP:
+        return 0;
+    }
+    return 0;
+}
+
+EXPORT LRESULT WINAPI CallWindowProcA(WNDPROC p, HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    return p ? p(h, m, wp, lp) : 0;
+}

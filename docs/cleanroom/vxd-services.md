@@ -1661,7 +1661,7 @@ checks both results of service 0 against the processor and still calls
 service 1 on a CPU without MTRRs. That entry stays linkable. A PAT
 entry for one mapping cannot change a physical range for every mapping.
 
-On the [86Box 486 PCI control](../TESTING.md#s3-trio64v2dx-on-86box)
+On the [86Box 486 PCI control](../testing/s3.md)
 S3.VXD queried service 0 before asking for type 2 on the 2 MiB frame
 buffer. Reporting the missing capability lets it skip the request.
 Changing the error from service 1 alone did not help. The calling

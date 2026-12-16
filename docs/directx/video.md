@@ -436,7 +436,7 @@ out of order as well.
 
 On Windows 98, run `AVITEST /AVI` with the four AVI files to skip the
 MPEG test and avoid registering MPGFILE.DLL. AVITEST writes `AVITEST.LOG`
-there. See [the file list for a full run](../TESTING.md#video).
+there. See [the file list for a full run](../testing/graphics.md#video).
 
 `QZTEST /T` (after AVITEST) registers QUARTZ.DLL as setup would, makes
 the graph through `CoCreateInstance` and renders `CVID.AVI` into a child

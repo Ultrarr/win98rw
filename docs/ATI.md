@@ -51,7 +51,7 @@ but another chip or package. **Far** means no useful overlap.
 
 | Model option | Chip | ID | Driver selected | M1 / M6 | win98rw state |
 |---|---|---|---|---|---|
-| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [Installs, InquireInfo passes, EnableDevice returns 0; with `W98RW_VDD_PNP` the mini-VDD registers](TESTING.md#radeon-7000-on-qemu). Our own 2D path `radeon.c` passes the `ati.img` CI test |
+| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [Installs, InquireInfo passes, EnableDevice returns 0; with `W98RW_VDD_PNP` the mini-VDD registers](testing/radeon.md). Our own 2D path `radeon.c` passes the `ati.img` CI test |
 | `rage128p` (default) | Rage 128 Pro (PF) | 1002:5046 | EXTRA Atii9xaa | far / far | Not tried |
 
 QEMU sets no subsystem ID and revision 0. Use `vgamem_mb=128` with
@@ -64,7 +64,7 @@ There is no AGP and no GART.
 
 | Device (`gfxcard`) | Chip | ID | Driver selected (also) | M1 / M6 | win98rw state |
 |---|---|---|---|---|---|
-| `mach64_ragelt_agp` | Rage LT Pro AGP (LB), subsystem 69871002 | 1002:4C42 | BASE ATIi9xae | **core** / far | Partial: BASE installs and passes several of the Rage Pro checks ([TESTING.md](TESTING.md#ati-rage-pro-on-86box)) |
+| `mach64_ragelt_agp` | Rage LT Pro AGP (LB), subsystem 69871002 | 1002:4C42 | BASE ATIi9xae | **core** / far | Partial: BASE installs and passes several of the Rage Pro checks ([TESTING.md](testing/rage-pro.md)) |
 | `mach64_ragepro` | 3D Rage Pro AGP 2X (GB) | 1002:4742 | BASE ATIi9xae (DXATI atir3) | family / far | ATIR3 and BASE work in the main scenarios ([ati-base.md](cleanroom/ati-base.md)) |
 | `mach64_ragepro_pci` | 3D Rage Pro PCI (GP) | 1002:4750 | BASE ATIi9xae (DXATI atir3) | family / far | ATIR3 and BASE work in the main scenarios. This is the reference profile |
 | `mach64_ragexl_pci` | Rage XL PCI (GR), subsystem 80081002 | 1002:4752 | BASE ATIi9xae | family / far | Partial, like LT Pro |
@@ -85,7 +85,7 @@ There is no AGP and no GART.
 Each Mach64 model sets the revision in the top byte of its
 `CONFIG_CHIP_ID`. The values are 5Ch for Rage Pro, 27h for XL, DCh for
 LT Pro, 48h for 3D Rage, 9Ah for GT-B and 3Ah for IIC. The
-[observed IDs](TESTING.md#ati-rage-pro-on-86box) for build 11669 are
+[observed IDs](testing/rage-pro.md) for build 11669 are
 in TESTING.md. The ISA, VLB, EISA and MCA cards (Mach8, Mach32,
 Mach64GX) have no PCI ID. DXATI installs them through legacy IDs:
 `*PNP0916` Mach64 with ati64, `*PNP090A` Mach32 with ati32 and

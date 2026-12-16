@@ -60,7 +60,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `VMDPMIMEM` | KiB, default 0 (auto) | kernel | how much memory a DOS VM's DPMI program may allocate; 0 (auto): half the RAM, at most what is free less 4 MiB, at most 64 MiB ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)) |
 | `VMXMS` | KiB, default 0 (auto) | kernel | the most free extended memory XMS reports to DOS programs; 0 (auto): at most 32767 KiB through the XMS 2.0 query (08h), as games that read it as a signed number need (Aladdin), everything through the XMS 3.0 query (88h). Allocation is not limited |
 | `IMPORTS` | `lazy`, `strict` | KERNEL32 | `strict` refuses to load a program with a missing import (by default the import fails only when called) |
-| `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([TESTING.md](TESTING.md#sound-in-win32-programs-winmm)) |
+| `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([WINMM tests](testing/sound.md#sound-in-win32-programs-winmm)) |
 | `MIDI` | `fm`, `mpu` | WINMM | which MIDI port `MIDI_MAPPER` plays on first |
 | `FM` | `3`, `2`, `0` | WINMM | the OPL chip as an OPL3, as an OPL2, or not used |
 | `PCSPK` | 0–149, default 64 | WINMM | PC speaker: 0 is no sound device; 40–149 PIT counts per tick of the carrier |
@@ -80,7 +80,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | Advanced | | | |
 | `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32, VDD | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`). Set before W98RW to give the mode to Windows 98 drivers via VDD as well. `off` disables graphics in GDI32. |
 | `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
-| `VDD_PNP` | `NAME.VXD`, default off | CONFIGMG | Experimental. Before W98RW, name the installed, explicitly loaded mini-VDD to receive the display devnode. Tested with [ATI2VXAE.VXD](TESTING.md#ati-rage-pro-on-86box). ATIR3.VXD and ATI2VXAG.VXD can halt the guest. |
+| `VDD_PNP` | `NAME.VXD`, default off | CONFIGMG | Experimental. Before W98RW, name the installed, explicitly loaded mini-VDD to receive the display devnode. Tested with [ATI2VXAE.VXD](testing/rage-pro.md). ATIR3.VXD and ATI2VXAG.VXD can halt the guest. |
 | `W16PTR` | `16`, default off | W16HOST | Experimental [Win16 calls from USE32 code](cleanroom/win16-display.md#rage-pro-in-86box-build-11669). For ATIR3 set `DDRAW_WC=0` before boot as well. |
 | `DDRAW_WC` | `0`, default automatic | DDRAW.VXD | Set before W98RW to withhold physical write combining from mini-VDDs. Leaves CPU detection and other memory mapping interfaces unchanged. |
 | `DRV16` | `FILE.DRV` | WINMM | the native sound backend's driver, chosen by hand |
@@ -101,7 +101,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `COMWATCHDOG` | seconds, default 0 (off) | W98AGENT | the agent arms the kernel's watchdog: the machine restarts when the agent stops answering it for that long ([SERIAL.md](SERIAL.md#restarts)) |
 | `COMBREAK` | `ON`, `OFF` | kernel | three breaks on the serial line within 3 s restart the machine |
 | `PANICREBOOT` | seconds, default 0 (off) | kernel | a panic restarts the machine after that long |
-| `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [TESTING.md](TESTING.md#the-kernel-log) |
+| `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [Kernel log](testing/boot.md#the-kernel-log) |
 | `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |
 | `W16TRACE` | `0`, `1` | GDI32, WINMM, W16HOST | the 16-bit drivers' calls |

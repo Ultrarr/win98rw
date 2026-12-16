@@ -86,7 +86,7 @@
   `C:\W98RW.LOG` раз в 2 секунды, при выходе из рабочего стола и при
   сбое (журнал прошлого запуска остаётся в `C:\W98RW.OLD`), так что
   причину сбоя на ноутбуке видно без COM-порта
-  ([TESTING.md](TESTING.md#the-kernel-log), `kernel/klog.c`). В Windows 98
+  ([журнал ядра](testing/boot.md#the-kernel-log), `kernel/klog.c`). В Windows 98
   есть только `BOOTLOG.TXT`, и то лишь о загрузке.
 - **Три сборки под процессоры** (486, Pentium MMX, Pentium II/Crusoe,
   [BUILD.md](BUILD.md)) и ядра под MMX/SSE в микшере и блиттерах. Windows 98
@@ -340,7 +340,7 @@
 - 3D-ускорителей нет: Direct3D работает на программном растеризаторе.
 - Из родных драйверов экрана Windows 98 в работе проверены Cirrus (QEMU),
   S3 Trio64V2/DX и ATI Rage Pro (86Box, не во всех режимах:
-  [PLAN.md](PLAN.md#stage-6-directx-and-drivers)),
+  [этап 6](plan/directx.md)),
   из родных 16-битных драйверов звука только Sound Blaster 16, из
   звуковых драйверов WDM драйвер AC'97 из тестов и HD Audio из пака;
   остальные ждут ноутбуков.

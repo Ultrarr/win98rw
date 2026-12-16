@@ -6,6 +6,8 @@ flags of the kernel, the system DLLs and the system programs differ, and
 the loader of each build refuses to start on a processor that is too old
 for it.
 
+## Choosing a CPU
+
 | Build | `make` | Output | Compiler flags | Needs | For |
 |---|---|---|---|---|---|
 | 486 | `make` (`CPU=486`) | `build/` | `-march=i486 -mtune=i486` | a 486 | Libretto 20CT; any supported CPU (Pentium without MMX, AMD 5x86, Cyrix) |
@@ -16,7 +18,68 @@ for it.
 `make CPU=p2 bench` test and measure one build; the scripts take the same
 `CPU=` (and `B=` for another build folder, see `scripts/cpu.sh`).
 
-### Processor information at run time
+## Focused builds and tests
+
+Run these from the repository root in the [build environment](../README.md#building-and-testing).
+Use `make help` to list the targets. For example, after changing a GDI blit
+you can check the following in order.
+
+```sh
+make CPU=pmmx build-gdi32     # compile GDI32, its chip modules, GUITEST and ACCTEST
+make CPU=pmmx check-gdi32     # run the bank and chip tests on the host
+make CPU=pmmx test-gdi32      # boot a temporary disk and run GUITEST
+```
+
+`build-NAME` uses the ordinary Makefile rules for just the component and
+its probes. It creates no disks. You can combine targets or name a single
+output, e.g. `make CPU=pmmx build/pmmx/DDRAW.DLL`. Keep a separate output
+directory per CPU when overriding `B=`.
+
+`check-NAME` runs on the build machine. The host checks cover `kernel` (VFlatD and settings),
+`gdi32` (banks and chip models), `drivers` (configuration and installer),
+`registry` (CREG), `sound` (mixer), `input` (joystick) and `mpeg` (decoders).
+`make hosttest` runs them all. The default uses AddressSanitizer and
+UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
+output directory, e.g. `make B=build/plain HOSTSAN= check-input`.
+
+`test-NAME` stages the current guest files, builds one temporary disk and
+boots it once on the CPU build's matching QEMU profile. The DOS
+suites (`kernel` and `dpmi`) need only FreeDOS, the loader, kernel and
+probes. Windows suites build the shared guest file set on the first
+run. They skip the extra WDM, TrueType and DOS/4GW fixtures. Later
+runs reuse the compiled files. The test checks the expected log
+markers, completion and QEMU exit status. See `B/logs/test-NAME.log`
+(or set `LOGS=`). `QEMU=` selects the emulator.
+
+| Name for `build-` and `test-` | Guest checks |
+|---|---|
+| `kernel` | V86TEST, XMSTEST, EMSTEST and PICTEST |
+| `dpmi` | DPMITEST, including /B and /K |
+| `kernel32` | W32TEST and CONTEST |
+| `gdi32`, `user32` | Both run the same GUITEST, including process, DDE and drawing checks |
+| `ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
+| `d3d` | D3DTEST, D3D8TEST and D3D9TEST |
+| `w16` | Driver installation and W16TEST |
+| `sound` | SNDTEST, DSTEST and RECTEST on the emulated Sound Blaster |
+| `registry` | Driver setup, RegEdit import/export, REGTEST and REGEDIT /T |
+| `shell` | Driver setup, CONTROL, SHELL and APPTEST |
+
+Four more builds use the existing [integration groups](STRUCTURE.md#tests)
+because they need dedicated peripherals or host input.
+
+| Build | Run |
+|---|---|
+| `make build-input` | `make test TEST_GROUPS=main PROFILES=pentium` |
+| `make build-wdm` | `make test TEST_GROUPS=video` for edu, `make test TEST_GROUPS=sound` for WDM audio |
+| `make build-usb` | `make test TEST_GROUPS=usb` |
+| `make build-serial` | `make test TEST_GROUPS=serial` |
+
+Use `make test` for integration, including host checks, the full startup
+order, additional hardware, disk checks and audio comparisons. `PROFILES`
+and `TEST_GROUPS` apply to this integration runner. The quick CI command
+is `make CPU=pmmx test TEST_GROUPS=main PROFILES=pentium`.
+
+## Processor information at run time
 
 The build sets a minimum CPU. On each boot W98RW.COM checks EFLAGS.ID
 before using CPUID and passes the signature and feature bits from leaf 1
