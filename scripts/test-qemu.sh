@@ -630,7 +630,10 @@ serrun() { # name cpu ram
     else
         echo "FAIL $name (qemu exit $rc)"; fail=1; summary+="$name 0/1  "
         sed 's/^/    /' "$log"
-        echo "    --- COM1:"; strings -n 6 "$ser" | tail -40 | sed 's/^/    /'
+        # the start (the boot log) and the end (the echo's pattern, then SERDOS's line)
+        echo "    --- COM1, $(stat -c %s "$ser" 2>/dev/null || echo 0) bytes, the start:"
+        head -c 4096 "$ser" | strings -n 6 | head -40 | sed 's/^/    /'
+        echo "    --- COM1, the end:"; strings -n 6 "$ser" | tail -12 | sed 's/^/    /'
     fi
 }
 # Restarts the kernel decides on (docs/SERIAL.md, "Restarts"): a copy of
