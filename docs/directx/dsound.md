@@ -127,6 +127,14 @@ thread holds it. While the card is open DSOUND asks for a 10 ms timer
 period (`timeBeginPeriod`), so that the thread wakes on time. DSTEST
 check 98 is that timer callback.
 
+On a WDM driver WINMM hands the ring to the driver in 20 ms pieces, up
+to three ahead of the hardware. The mixer writes after what was handed
+over (`W98RW_SndPlayed`), but the play cursor and the end of a one-shot
+buffer follow what the hardware played (`W98RW_SndHeard`). With the
+mixer running every 10 ms the pieces are always handed over early, and
+a one-shot buffer ended about 50 ms before the hardware reached its end
+until the two were told apart (DSTEST check 42 on `wdmsnd`).
+
 ### Kernels
 
 The loops over the samples are separate functions, the kernels

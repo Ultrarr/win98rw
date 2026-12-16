@@ -65,6 +65,9 @@ struct drv {
     u32 (*rec_pos)(void);
     int (*rec_halves)(u32 *n);
     u8 duplex;
+    /* bytes of the ring before pos() that the hardware has not played yet
+     * (a driver that is handed pieces ahead of its hardware), or NULL */
+    u32 (*ahead)(void);
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
 extern struct drv drv16_drv;

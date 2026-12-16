@@ -154,7 +154,8 @@ struct sndapi {
     LPCSTR (WINAPI *name)(void);
     MMRESULT (WINAPI *open)(const WAVEFORMATEX *f, void (WINAPI *pump)(void));
     VOID (WINAPI *close)(void);
-    DWORD (WINAPI *played)(void);
+    DWORD (WINAPI *played)(void);       /* where the mixer may write from */
+    DWORD (WINAPI *heard)(void);        /* what the hardware played; played without one */
     LPBYTE (WINAPI *ring)(LPDWORD size, LPDWORD guard);
     VOID (WINAPI *pause)(BOOL on);
     LPCSTR (WINAPI *driver)(void);      /* may be NULL */

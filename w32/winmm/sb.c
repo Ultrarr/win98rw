@@ -482,5 +482,5 @@ static int sb_rec_halves(u32 *n)
 
 const struct drv sb_drv = {
     "sb", sb_probe, sb_supports, sb_start, sb_stop, sb_pause, sb_pos, sb_halves, sb_mixer,
-    sb_rec_supports, sb_rec_start, sb_rec_stop, sb_rec_pos, sb_rec_halves, 0,
+    sb_rec_supports, sb_rec_start, sb_rec_stop, sb_rec_pos, sb_rec_halves, 0, NULL,
 };

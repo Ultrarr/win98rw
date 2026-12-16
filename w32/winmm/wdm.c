@@ -419,6 +419,15 @@ static void wdm_pause(int on)
         set_state(out.pin, on ? KSSTATE_PAUSE : KSSTATE_RUN);
 }
 
+/* what the driver was given and the hardware has not played */
+static u32 wdm_ahead(void)
+{
+    u32 hw;
+    if (!out.pin || !played(&out, &hw) || (int)(out.sent - hw) <= 0)
+        return 0;
+    return out.sent - hw < out.size ? out.sent - hw : 0;
+}
+
 /* the ring up to the next piece is the driver's */
 static u32 wdm_pos(void)
 {
@@ -898,5 +907,5 @@ void wdm_midi_send(const u8 *b, u32 n)
 
 struct drv wdm_drv = {
     "wdm", wdm_probe, wdm_supports, wdm_start, wdm_stop, wdm_pause, wdm_pos, NULL, wdm_mixer,
-    wdm_rec_supports, wdm_rec_start, wdm_rec_stop, wdm_rec_pos, NULL, 1,
+    wdm_rec_supports, wdm_rec_start, wdm_rec_stop, wdm_rec_pos, NULL, 1, wdm_ahead,
 };

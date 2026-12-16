@@ -63,6 +63,16 @@ EXPORT DWORD WINAPI W98RW_SndPlayed(void)
     return card.played;
 }
 
+/* ring bytes the hardware played since the open: W98RW_SndPlayed less
+ * what a driver was handed ahead of its hardware (WDM); the same on the
+ * chips that play the ring themselves */
+EXPORT DWORD WINAPI W98RW_SndHeard(void)
+{
+    card_update();
+    u32 a = card.open && card.drv->ahead ? card.drv->ahead() : 0;
+    return card.played - a;
+}
+
 EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)
 {
     if (size)

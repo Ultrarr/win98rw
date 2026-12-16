@@ -1059,7 +1059,7 @@ static void more_unload(void)
 
 struct drv drv16_drv = {
     "native", drv16_probe, drv16_supports, drv16_start, drv16_stop, drv16_pause, drv16_pos, NULL, NULL,
-    drv16_rec_supports, drv16_rec_start, drv16_rec_stop, drv16_rec_pos, NULL, 0,
+    drv16_rec_supports, drv16_rec_start, drv16_rec_stop, drv16_rec_pos, NULL, 0, NULL,
 };
 
 /* The DPMI client ends (W32RUN exits): the driver's code goes with it,

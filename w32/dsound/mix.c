@@ -262,7 +262,7 @@ u32 buf_play_cursor(struct dsbuf *b)
     struct dsdev *d = b->dev;
     if (!b->playing || !d->open)
         return b->pos;
-    u32 p = snd.played();
+    u32 p = snd.heard();
     if (b->ending) {
         if ((int)(p - b->end_at) >= 0)
             return 0;
@@ -297,10 +297,10 @@ void mix_update(void)
 {
     if (!card.users || !card.ring || card_writeprimary())
         return;
-    u32 p = snd.played();
-    /* buffers that played out */
+    u32 p = snd.played(), heard = snd.heard();
+    /* buffers that the hardware played out */
     EACH_BUF(b) {
-        if (b->playing && b->ending && (int)(p - b->end_at) >= 0) {
+        if (b->playing && b->ending && (int)(heard - b->end_at) >= 0) {
             check_notify(b, b->frames);   /* the offsets up to its end were passed */
             b->playing = b->ending = 0;
             b->pos = 0;

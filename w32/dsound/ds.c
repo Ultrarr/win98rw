@@ -32,6 +32,9 @@ int snd_load(void)
     snd.name = (void *)GetProcAddress(m, "W98RW_SndName");
     snd.close = (void *)GetProcAddress(m, "W98RW_SndClose");
     snd.played = (void *)GetProcAddress(m, "W98RW_SndPlayed");
+    snd.heard = (void *)GetProcAddress(m, "W98RW_SndHeard");
+    if (!snd.heard)
+        snd.heard = snd.played;
     snd.ring = (void *)GetProcAddress(m, "W98RW_SndRing");
     snd.pause = (void *)GetProcAddress(m, "W98RW_SndPause");
     snd.open = (void *)GetProcAddress(m, "W98RW_SndOpen");
@@ -309,12 +312,12 @@ static HRESULT WINAPI b_getpos_u(void *self, LPDWORD play, LPDWORD write)
     if (b->primary) {
         if (!d->open)
             return DSERR_BUFFERLOST;
-        u32 p = snd.played();
+        u32 p = snd.heard(), w = snd.played();
         mix_update();
         if (play)
             *play = p % card.ring_size;
         if (write)
-            *write = (d->level == DSSCL_WRITEPRIMARY ? p + card.guard : card.mixed) % card.ring_size;
+            *write = (d->level == DSSCL_WRITEPRIMARY ? w + card.guard : card.mixed) % card.ring_size;
         return DS_OK;
     }
     mix_update();
