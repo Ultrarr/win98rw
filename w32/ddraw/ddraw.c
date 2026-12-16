@@ -458,9 +458,13 @@ static HRESULT set_mode(struct ddraw *dd, DWORD w, DWORD h, DWORD bpp, DWORD ref
         return DDERR_INVALIDMODE;
     }
     if ((DWORD)i != dd_gbl.dwModeIndex || !disp_owned) {
-        if (!disp_owned && (DWORD)i == dd_gbl.dwModeIndex) {
+        if (!disp_owned && (DWORD)i == dd_gbl.dwModeIndex && !(dd->coop & DDSCL_EXCLUSIVE)) {
             /* the desktop's mode already: nothing to change */
         } else {
+            /* An exclusive program takes the display even in the
+             * desktop's own mode, as with any other mode: its flip
+             * chain then lies in video memory and Flip moves the
+             * display start instead of copying the back buffer. */
             DDHAL_SETMODEDATA m = { &dd_gbl, (DWORD)i, DD_OK, NULL, (dd->coop & DDSCL_EXCLUSIVE) != 0, FALSE };
             ddrv->cb.SetMode(&m);
             if (FAILED(m.ddRVal))
@@ -706,8 +710,20 @@ static HRESULT WINAPI dd_FlipToGDISurface(void *This)
     DD_LOCK();
     struct ddraw *dd = dd_from(This, NULL);
     CHECK_INIT(dd);
-    struct surface *p = surf_primary();
-    if (!p || p->dd != dd || p->bits == disp.fb)
+    /* Windows 98 SE (FLIPPROBE, with and without its HAL): no primary
+     * surface of this object is DDERR_NOTFOUND, a primary that is not
+     * a flip chain DDERR_NOTFLIPPABLE, a flip chain DD_OK. */
+    struct surface *p = NULL;
+    for (struct surface *s = dd->surfaces; s && !p; s = s->next)
+        if (s->is_primary)
+            p = s;
+    if (!p)
+        return DDERR_NOTFOUND;
+    if (surf_is_lost(p))
+        return DD_OK;                       /* nothing on the screen to give back */
+    if (!(p->desc.ddsCaps.dwCaps & DDSCAPS_FLIP) || !p->chain)
+        return DDERR_NOTFLIPPABLE;
+    if (p->bits == disp.fb)
         return DD_OK;
     if (p->hal_flip)
         return surf_gdi_page(p);
@@ -715,11 +731,12 @@ static HRESULT WINAPI dd_FlipToGDISurface(void *This)
         if (c->bits == disp.fb) {           /* swap the memory back */
             BYTE *b = p->bits;
             DWORD o = p->vram_off;
-            p->bits = c->bits; p->vram_off = c->vram_off;
-            c->bits = b; c->vram_off = o;
+            int v = p->in_vram;
+            p->bits = c->bits; p->vram_off = c->vram_off; p->in_vram = c->in_vram;
+            c->bits = b; c->vram_off = o; c->in_vram = v;
             p->gbl.fpVidMem = (FLATPTR)p->bits;
             c->gbl.fpVidMem = (FLATPTR)c->bits;
-            DDHAL_FLIPDATA f = { &dd_gbl, &c->lcl, &p->lcl, 0, DD_OK, NULL, NULL, NULL };
+            DDHAL_FLIPDATA f = { &dd_gbl, &c->lcl, &p->lcl, DDFLIP_WAIT, DD_OK, NULL, NULL, NULL };
             ddrv->surf.Flip(&f);
             break;
         }
