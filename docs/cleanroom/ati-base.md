@@ -2586,10 +2586,27 @@ state and bitmap contents.
   consecutive `DISPCHK /I` runs produced identical reports. Rebuilding
   the same sources without this change reproduced the bitmap stall.
 
-This isolates the wait on this emulator and profile. The low-byte
-experiment leaves the high bits alone and does not establish how a
-physical chip handles VGA overflow bits or other resolutions. Keep
-the stock emulator results separate. No guest driver changes or
+**Windows 98 SE control.** Boot the SE reference disk with the same
+BASE files on the same Rage Pro PCI profile. Start Windows, leave it
+for real-mode DOS with `RUNDLL USER.EXE,ExitWindowsExec` and start
+Windows again. (ExitWindowsEx with EWX_SHUTDOWN powers the machine
+off through APM instead.) On traced 86Box 11669 the first start
+passes and the second hangs. The trace has the same sequence as on
+win98rw: zero read from CRTC_V_TOTAL_DISP after POST, 01DF020Ch
+written, 01DF020Ch read again from text mode, then CRTC_VLINE_CRNT_VLINE
+polled with lines 0 to 448 until the trace limit. On the build with
+the CRTC 12h change SE starts twice. The win98rw controls on the same
+day: BASE hangs on the second client on the traced build and on a
+plain rebuild of 11669, passes twice with the change; ATIR3 and VBE
+pass twice on the stock build. The second client's kernel log ends
+with a successful mini-VDD registration and shows no fault.
+
+The wait is therefore the BASE driver's own loop on this emulator,
+which leaves V_DISP at the driver's 479 while the text raster ends at
+line 448; SE behaves the same, so win98rw needs no change. The
+low-byte experiment leaves the high bits alone and does not establish
+how a physical chip handles VGA overflow bits or other resolutions.
+Keep the stock emulator results separate. No guest driver changes or
 extra mode switches are part of win98rw.
 
 ## Handoff to the implementer

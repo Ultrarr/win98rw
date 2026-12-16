@@ -762,7 +762,9 @@ Next display work on emulators, in order:
    [Two successive clients](TESTING.md#reopening-the-rage-pro-desktop)
    pass on ATIR3. On 86Box 11669 the second BASE client waits for
    [a scan line outside the text mode](cleanroom/ati-base.md#second-desktop-on-rage-pro-pci).
-   Keep separate BASE boots until the stock emulator passes both runs.
+   Windows 98 SE hangs the same way when it restarts from DOS, so this
+   is the emulator's Rage Pro model, not win98rw. Keep separate BASE
+   boots until the stock emulator passes both runs.
    Continue game checks with the installed drivers.
    [Driver placement](cleanroom/ati-base.md#driver-placement-of-offscreen-surfaces)
    now matches the SE offscreen pitches and allocation costs for
