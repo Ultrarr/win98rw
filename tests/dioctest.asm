@@ -36,6 +36,10 @@
 ;      DSOUND_RegisterDeviceDriver for a stand-in driver object, 1 when
 ;      ESP is back where it was after the C calls, the HRESULT for a null
 ;      object, then DSOUND_DeregisterDeviceDriver for our object, twice
+;   10 a page of this VxD's (_PageAllocate PG_SYS) and a flat ring-3 data
+;      selector from _Allocate_LDT_Selector, as ATI's Radeon mini-VDD
+;      gives its ATI2CQAG.DLL (2 dwords: the page's linear address, the
+;      selector); after that the page may be a DeviceIoControl buffer
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -108,6 +112,19 @@ control:
         cmp     eax, SYS_DYNAMIC_DEVICE_EXIT
         jne     .other
         inc     dword [counts + 12]
+        cmp     dword [fpage], 0        ; code 10's page and selector
+        je      .other
+        VxDCall VMM_ID, 3
+        push    0
+        push    dword [fsel]
+        push    ebx
+        VxDCall VMM_ID, 79h             ; _Free_LDT_Selector
+        add     esp, 12
+        push    0
+        push    dword [fhand]
+        VxDCall VMM_ID, 55h             ; _PageFree
+        add     esp, 8
+        mov     dword [fpage], 0
 .other:
         clc
         ret
@@ -140,6 +157,8 @@ dioc:
         je      dssvc
         cmp     eax, 9
         je      picsvc
+        cmp     eax, 10
+        je      flatsvc
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -656,6 +675,49 @@ picsvc:
         xor     eax, eax
         jmp     dioc.out
 
+; code 10 (ESI = DIOCParams; ends at dioc.out)
+flatsvc:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbOutBuffer], 8
+        jb      dioc.out
+        mov     edi, [esi + DP_lpvOutBuffer]
+        cmp     dword [fpage], 0
+        jne     .have
+        push    esi
+        push    edi
+        push    0                       ; flags
+        push    0                       ; PhysAddr
+        push    0                       ; maxPhys
+        push    0                       ; minPhys
+        push    0                       ; AlignMask
+        push    0                       ; VM
+        push    1                       ; PG_SYS
+        push    1                       ; nPages
+        VxDCall VMM_ID, 53h             ; _PageAllocate
+        add     esp, 32
+        mov     [fhand], eax
+        mov     [fpage], edx
+        VxDCall VMM_ID, 3               ; EBX = the system VM
+        push    0                       ; flags
+        push    1                       ; count
+        push    0000FFFFh               ; low dword: base 0, limit FFFFFh
+        push    00CFF200h               ; high dword: 4 KB units, DPL 3, data, writable
+        push    ebx
+        VxDCall VMM_ID, 78h             ; _Allocate_LDT_Selector
+        add     esp, 20
+        mov     [fsel], eax
+        pop     edi
+        pop     esi
+.have:
+        mov     eax, [fpage]
+        mov     [edi], eax
+        movzx   eax, word [fsel]
+        mov     [edi + 4], eax
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 8
+        xor     eax, eax
+        jmp     dioc.out
+
 ; the mask-change procedure: EAX = the IRQ, EBX = the VM, ECX = 0 when
 ; the VM unmasks it
 maskchg:
@@ -725,6 +787,9 @@ mcalls: dd      0
 mlast:  dd      0
 eois:   dd      0
 irqh:   dd      0
+fpage:  dd      0
+fhand:  dd      0
+fsel:   dd      0
 ; VPICD_IRQ_Descriptor: IRQ 3, no options, Hw_Int, Virt_Int, EOI,
 ; Mask_Change, IRET procedures, IRET time-out
 irqdesc: dw     3, 0

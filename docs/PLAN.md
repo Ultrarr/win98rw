@@ -42,7 +42,7 @@ build directories. Compare with Windows 98 SE on the same profile.
 
 | Where | Start here | What decides the next step |
 |---|---|---|
-| 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 now runs an ATI Radeon 7000 BIOS on QEMU; [SE stops at the CP start there](testing/radeon.md#with-an-ati-video-bios), win98rw at query 83h/2 (no PCI GART). |
+| 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
 | QEMU | [B · games](plan/games.md#b-games) | Worms ran its menus and a full match in QEMU and on BASE PCI (B03 Done); X-COM flips as on SE and reached combat (B04 Partial); next the Diablo and Dungeon Keeper levels from installed copies (B04), then B05. |
 | Host | [Driver pack priority gaps](DRIVERPACK-SURVEY.md#priority-gaps) | ES1688 (BASE, ESS) registers its DirectSound HAL on 86Box and its IRQ 7 reaches the driver ([G09b](plan/vxd.md#g09-directsound-vxd), Done); next: DSOUND.DLL buffers through a registered `IDsDriver` (G09c). Wave playback with ES1688 on 86Box is an open issue there. |
 
