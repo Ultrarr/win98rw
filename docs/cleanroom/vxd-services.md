@@ -1678,7 +1678,7 @@ test VxD keeps ESP aside around the call): service 0 returns EAX =
 0101h with carry clear; service 1 returns 0 for an uncached range,
 `STATUS_NOT_SUPPORTED` (C00000BBh) for a high dword of 1, and leaves no
 argument bytes on the stack. win98rw answered 0400h, C000000Dh and
-left 16 bytes until #PR. With the caller-pops service, `ATIR3.VXD`
+left 16 bytes until #478. With the caller-pops service, `ATIR3.VXD`
 (Windows 98's Rage Pro mini-VDD) faulted on the AGP Pentium II
 profile: its next `RET` took the frame buffer address (the first
 argument) as return address, EIP = CR2 = E2000000h. The Pentium MMX PCI
