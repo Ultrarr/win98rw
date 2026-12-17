@@ -1310,7 +1310,10 @@ static u32 GetCurrentTask16(struct w16frame *f) { (void)f; return (u16)GetCurren
 
 static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /* DOS 7.10, Windows 3.95 */
 
-#define WINFLAGS 0x0429         /* WF_PMODE, WF_CPU486, WF_ENHANCED, WF_80x87 */
+/* As Windows 98 SE answers on a Pentium-class board (2C29h, observed;
+ * docs/cleanroom/win16-display.md): WF_PMODE, WF_CPU486, WF_ENHANCED,
+ * WF_80x87, WF_PAGING (800h) and 2000h. */
+#define WINFLAGS 0x2C29
 
 static u32 GetWinFlags16(struct w16frame *f) { (void)f; return WINFLAGS; }
 

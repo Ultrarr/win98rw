@@ -226,7 +226,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 127* | GetPrivateProfileInt | 14 | (section, key, default, file) |
 | 128, 129 | Get/WritePrivateProfileString | 22, 16 | |
 | 131 | GetDOSEnvironment | 0 | DX:AX = an empty environment |
-| 132, 178 | GetWinFlags, `__WINFLAGS` | 0, constant | WF_PMODE, WF_CPU486, WF_ENHANCED, WF_80x87 (our choice of CPU bit) |
+| 132, 178 | GetWinFlags, `__WINFLAGS` | 0, constant | 2C29h as Windows 98 SE gives it: WF_PMODE, WF_CPU486, WF_ENHANCED, WF_80x87, WF_PAGING (800h) and 2000h |
 | 149 | GetVersionEx | 4 | fills an OSVERSIONINFO of the size it states: 4.10, build 040A07CEh, platform 1 (Windows) |
 | 166 | WinExec | 6 | refused (returns 2) |
 | 170* | AllocCStoDSAlias | 2 | a data selector with the same base and limit |
@@ -1324,8 +1324,8 @@ DX=475Ch. Setting CX=80h produced the same reply. Passing the
 returned BX, CX and DX to A012h gave AX=BX=0, CX=1 and DX=6800h.
 Carry was clear in all three cases on both guests. GetVersion
 returned 070A5F03h and DOS3Call with AH=30h returned AX=0A07h on
-both. GetWinFlags differed (2C29h on Windows, 0429h on win98rw)
-but did not appear in the helper's startup trace. Matching the
+both. GetWinFlags gave 2C29h on Windows, the value win98rw returns too; it
+did not appear in the helper's startup trace. Matching the
 segment handle results still left InquireInfo at zero.
 
 ### Win16 selectors on Windows 98 SE
