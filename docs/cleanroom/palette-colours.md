@@ -6,7 +6,8 @@ primary goes. Written from what Windows 98 SE draws on the Rage Pro
 BASE driver at 640×480×8, measured with PALPROBE; `w32/gdi32/draw.c`
 (`static_index`, `dc_color`, `brush_tile8`), `obj.c`
 (`pal_screen_index`, `RealizePalette`) and `w32/ddraw/hel.c`
-(`hel_set_palette`) are written from it.
+(`hel_set_palette`), `draw.c` `bmp_color` and `draw/blit.inc` are written
+from it.
 
 ## How it was measured
 
@@ -44,7 +45,7 @@ colour of a brush that is not dithered:
   logical palette selected: the entry where `RealizePalette` put entry
   i; an i past the palette's end counts as entry 0.
 - `PALETTERGB` with the default palette: as a plain RGB colour. With a
-  logical palette: the nearest of its entries.
+  logical palette: as a bitmap's colour (below).
 - A plain RGB colour ignores the selected logical palette.
 
 ## Dithered brushes
@@ -71,6 +72,26 @@ average over the tile is the colour asked for (to 1/64 per channel).
 Colours that are multiples of 8 below 80h, and of the 0/80h/FFh grid,
 give tiles that repeat every 4 pixels.
 
+## Bitmaps
+
+`StretchDIBits`, `SetDIBitsToDevice`, `BitBlt` from a DIB section or a
+device bitmap, and `CreateDIBitmap`/`SetDIBits` into a bitmap of the
+screen's format (PALPROBE `/B`). Bitmaps are never dithered.
+
+- With the default palette, a pixel of a bitmap with more than 8 bits
+  takes the nearest of the 16 VGA colours and C0C0C0 by plain Euclidean
+  distance. A tie goes to the first of: 808080, C0C0C0, the dark colours
+  from entry 6 down to 1, the bright colours from entry 255 down to 249,
+  black. (0, 0, 40h) is 000080h's blue, (0, 80h, FFh) is 008080h.
+- With the default palette, an entry of a bitmap's colour table (1 to 8
+  bits per pixel) takes the nearest of all 20 static colours, the lower
+  entry on a tie: (0, 0, 40h) is black there.
+- With a logical palette selected and realized, either kind of colour
+  takes the nearest entry of the logical palette alone (never a static
+  colour, not even for black or white), measured from the middle of the
+  colour's 15-bit cell ((v AND F8h) OR 4 per channel), the first entry
+  on a tie. `PALETTERGB` uses the same rule.
+
 ## DirectDraw's palette
 
 - In exclusive mode the primary's palette goes only into the DAC. GDI's
@@ -88,8 +109,5 @@ give tiles that repeat every 4 pixels.
   in the system palette until something realizes a palette; win98rw
   puts the desktop's palette back (Fallout's installer leaves the
   desktop unreadable otherwise).
-- How SE maps the colours of a bitmap (`BitBlt`, `StretchDIBits`) to
-  the default palette was not measured; win98rw matches bitmap colours
-  to all 256 entries of the system palette.
 - Rounding was checked on the measured grid only: a colour between grid
   points can differ from SE by one tile position.

@@ -387,19 +387,19 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     int use_map = src->bpp <= 8;
     int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
               (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
+    /* a DC with a palette of its own: the source's colours as that
+     * palette realized shows them */
+    int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && src->bpp > 1 &&
+              pal_screen_index(dd->pal, 0) != ~0u;
     if (use_map && !raw) {
         int n = 1 << src->bpp;
-        /* a DC with a palette of its own: the source's colours as that
-         * palette realized shows them */
-        int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && src->bpp > 1 &&
-                  pal_screen_index(dd->pal, 0) != ~0u;
         for (int i = 0; i < n; i++) {
             if (src->bpp == 1 && ds->bpp != 1)
-                map[i] = px_color(ds, i ? dd->bk : dd->text);
+                map[i] = dc_color(dd, i ? dd->bk : dd->text);
             else if (own)
                 map[i] = pal_screen_index(dd->pal, px_rgb(src, (u32)i));
             else
-                map[i] = px_color(ds, px_rgb(src, (u32)i));
+                map[i] = bmp_color(ds, px_rgb(src, (u32)i), 1);
         }
     }
     COLORREF sbk = sdc ? sdc->bk : RGB(255, 255, 255);
@@ -459,7 +459,8 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 else if (use_map) s = map[sv];
                 else if (ds->bpp == 1) s = px_rgb(src, sv) == sbk ? 1 : 0;
                 else if (src->bpp == 16 && ds->bpp >= 24) s = blt_rgb16(src, sv);
-                else s = px_color(ds, px_rgb(src, sv));
+                else if (own) s = pal_screen_index(dd->pal, px_rgb(src, sv));
+                else s = bmp_color(ds, px_rgb(src, sv), 0);
                 if (code != 0xCC) {
                     u32 p = with_brush ? brush_px(dd, &f, xx, y) : 0;
                     s = rop3_apply(code, p, s, px_get(ds, xx, y)) & m;

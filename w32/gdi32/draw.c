@@ -84,6 +84,32 @@ int static_index(COLORREF c)
     return best;
 }
 
+/* A bitmap's colours on the 8-bit screen with the default palette, as
+ * Windows 98 SE draws them (PALPROBE /B): never dithered. The colour
+ * table of a bitmap of up to 8 bits per pixel takes the nearest of all 20
+ * static colours, the lower entry on a tie; a pixel of a bitmap with more
+ * bits takes the nearest of the 16 VGA colours and C0C0C0, a tie going to
+ * the first of 808080, C0C0C0, the dark colours from entry 6 down, the
+ * bright ones from 255 down, black. */
+static const u8 bmp_order[16] = { 248, 7, 6, 5, 4, 3, 2, 1, 255, 254, 253, 252, 251, 250, 249, 0 };
+static struct { u32 key; u8 idx; } bmp_cache[1024];
+static u32 bmp_gen;
+
+static int bmp_static(COLORREF c, int table)
+{
+    int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
+    int best = 0;
+    u32 bd = ~0u;
+    for (int k = 0; k < (table ? 20 : 16); k++) {
+        int i = table ? static_entry(k) : bmp_order[k];
+        const RGBQUAD *q = &screen_pal[i];
+        int dr = r - q->rgbRed, dg = g - q->rgbGreen, db = b - q->rgbBlue;
+        u32 d = (u32)(dr * dr + dg * dg + db * db);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
 /* the 8-bit screen with its static colours (not SYSPAL_NOSTATIC) */
 static int static_screen(const struct surf *s)
 {
@@ -107,6 +133,28 @@ u32 dc_color(struct dc *d, COLORREF c)
             return (c & 0xFFFF) < 20 ? (u32)static_entry((int)(c & 0xFFFF)) : 0;
     }
     return (u32)static_index(c & 0xFFFFFF);
+}
+
+/* c, a colour of a bitmap (table: from its colour table), as a pixel of
+ * dst */
+u32 bmp_color(struct surf *dst, COLORREF c, int table)
+{
+    if (!static_screen(dst))
+        return px_color(dst, c);
+    c &= 0xFFFFFF;
+    if (table)
+        return (u32)bmp_static(c, 1);
+    if (bmp_gen != screen_pal_gen + 1) {
+        memset(bmp_cache, 0, sizeof bmp_cache);
+        bmp_gen = screen_pal_gen + 1;
+    }
+    u32 h = (c * 2654435761u) >> 22, key = c | 0x80000000u;
+    if (bmp_cache[h].key == key)
+        return bmp_cache[h].idx;
+    int i = bmp_static(c, 0);
+    bmp_cache[h].key = key;
+    bmp_cache[h].idx = (u8)i;
+    return (u32)i;
 }
 
 /* Windows 98 SE dithers a solid RGB brush on the 8-bit screen in an 8 by
