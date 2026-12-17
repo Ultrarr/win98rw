@@ -1339,9 +1339,15 @@ static void open_start(void)
     start_down = 1;
     InvalidateRect(bar, &sr, FALSE);
     UpdateWindow(bar);
+    /* first to the front: a full-screen program behind gives the display
+     * back as it loses it; the WM_DISPLAYCHANGE that brings the bar back
+     * to the desktop's bottom is taken before the bar's place is read */
+    SetForegroundWindow(bar);
+    MSG dm;
+    while (PeekMessageA(&dm, NULL, WM_DISPLAYCHANGE, WM_DISPLAYCHANGE, PM_REMOVE))
+        DispatchMessageA(&dm);
     RECT r;
     GetWindowRect(bar, &r);
-    SetForegroundWindow(bar);
     HMENU fresh = start_build();       /* with what installers added meanwhile */
     if (fresh && GetMenuItemCount(fresh) > 0) {
         if (startmenu) DestroyMenu(startmenu);
@@ -1819,12 +1825,35 @@ static void test_tick(void)
             test_step--;
             return;
         }
-        GetWindowThreadProcessId(test_wnd, &pid);
-        if (pid == GetCurrentProcessId()) { test_end(13, "GUITEST.EXE /P runs in our process"); return; }
-        for (int i = 0; i < ntasks; i++)
-            if (tasks[i] == test_wnd && active != test_wnd)
-                task_click(i);
-        if (GetForegroundWindow() != test_wnd) { test_end(14, "task button did not activate GUITEST.EXE"); return; }
+        static int phase, keys;
+        if (!phase) {
+            GetWindowThreadProcessId(test_wnd, &pid);
+            if (pid == GetCurrentProcessId()) { test_end(13, "GUITEST.EXE /P runs in our process"); return; }
+            for (int i = 0; i < ntasks; i++)
+                if (tasks[i] == test_wnd && active != test_wnd)
+                    task_click(i);
+            if (GetForegroundWindow() != test_wnd) { test_end(14, "task button did not activate GUITEST.EXE"); return; }
+            phase = 1;
+            test_step--;
+            return;
+        }
+        /* Ctrl+Esc while the other process's window is in front: the key
+         * is the user's input to the shell, so the Start menu takes the
+         * foreground (a full-screen game behind it loses it) */
+        if (phase == 1) {
+            if (!start_down) {
+                if (!keys) debugcon("SHELL: input ctrlesc2\n");
+                if (++keys > 66) { test_end(51, "Ctrl+Esc over another program did not open the Start menu"); return; }
+                test_step--;
+                return;
+            }
+            if (GetForegroundWindow() != bar) { test_end(52, "Ctrl+Esc over another program: the Start menu did not take the foreground"); return; }
+            phase = 2;
+            EndMenu();
+            test_step--;
+            return;
+        }
+        if (start_down) { test_step--; return; }
         PostMessageA(test_wnd, WM_CLOSE, 0, 0);
         return;
     }

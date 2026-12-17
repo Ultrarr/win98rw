@@ -204,7 +204,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 353 | lstrcpyn | 10 | (dest, src, n): at most n - 1 characters and a zero; returns dest |
 | 357, 358, 359 | MapSL, MapLS, UnMapLS | 4 | 16:16 -> flat; flat -> a new 64 KiB data selector (offset 0); frees it |
 | 518 | _CallProcEx32W | variable | (nParams, convert, proc, p1, ..., pn), C convention (the caller pops): bit i of convert marks parameter i + 1 as a 16:16 pointer to translate; the top bit of nParams (CPEX_DEST_CDECL) changes nothing here |
-| 15 | GlobalAlloc | 6 | (flags, size) -> even handle, 40h requests zero initialization |
+| 15 | GlobalAlloc | 6 | (flags, size) -> even handle, 40h requests zero initialization; DX = the flags, with 2 (moveable) added for 2000h (DDESHARE), as Windows 98 SE leaves it |
 | 16 | GlobalReAlloc | 8 | (handle, size, flags) -> handle, contents kept up to the smaller size. May change handle on growth. GMEM_MODIFY changes flags only |
 | 17 | GlobalFree | 2 | 0 on success |
 | 18 | GlobalLock | 2 | DX:AX = (handle + 1):0 for an allocated block, zero for a discarded block |
@@ -233,8 +233,8 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 171 | AllocDStoCSAlias | 2 | the reverse |
 | 174*, 181, 182, 190*, 195*, 179, 194, 183, 193 | `__A000H`, `__B000H`, `__B800H`, `__E000H`, `__C000H`, `__D000H`, `__F000H`, `__0000H`, `__0040H` | constants | selectors (64 KiB) for those real-mode segments, written by offset or selector fixups |
 | 113, 114 | `__AHSHIFT`, `__AHINCR` | constants | 3 and 8 |
-| 175*, 176* | AllocSelector, FreeSelector | 2 | AllocSelector(0) = empty selector, else a copy |
-| 177* | PrestoChangoSelector | 4 | (source, destination): destination = source with code and data swapped |
+| 175*, 176* | AllocSelector, FreeSelector | 2 | AllocSelector(0) = empty selector, else a copy; DX unchanged |
+| 177* | PrestoChangoSelector | 4 | (source, destination): destination = source with code and data swapped; ES comes back 0, DX unchanged; source 0: destination gets base 0 and limit 0, result 0 |
 | 184*, 185* | GlobalDOSAlloc, GlobalDOSFree | 4, 2 | conventional memory: DX = segment, AX = selector |
 | 186*, 187*, 188, 189* | Get/SetSelectorBase, Get/SetSelectorLimit | 2, 6, 2, 6 | The getters return a DWORD. SetSelectorBase returns the selector on success. [SetSelectorLimit](#win16-selectors-on-windows-98-se) clears AX and preserves DX. |
 | 196 | SelectorAccessRights | 6 | (selector, 0 get / 1 set, rights) |

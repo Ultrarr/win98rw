@@ -873,6 +873,19 @@ void kbd_shift_state(u8 fl, int key);   /* kbd.c */
 u8 kbd_char(u8 scan, u8 ch, u8 fl);
 int kbd_scan_of(u8 c);
 
+/* Ctrl+Esc: SC_TASKLIST to the shell hook window. The key is the user's
+ * input to the shell, so the shell's process may take the foreground
+ * (open the Start menu over a full-screen game, which then gets
+ * WM_ACTIVATEAPP FALSE), as in Windows 98; without that right the foreground
+ * lock kept the game active and the menu opened behind it. */
+static void tasklist_key(void)
+{
+    struct wnd *s = W(shell_hook);
+    fg_input_pid = s->pid;
+    fg_input_ms = GetTickCount();
+    post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
+}
+
 /* Alt+Tab (Shift+Alt+Tab back) goes to the next task window: the windows
  * of the taskbar in Z order when Alt went down, so that tapping Alt+Tab
  * goes back and forth between the last two and holding Alt walks the list;
@@ -1008,7 +1021,7 @@ static void kbd_poll_bios(void)
             continue;
         }
         if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
-            post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
+            tasklist_key();
             continue;
         }
         char_of[(rs & 0x7F) | (ext ? 0x80 : 0)] = ch;
@@ -1174,7 +1187,7 @@ static void kin_key(u8 d, int down)
         return;
     }
     if (vk == VK_ESCAPE && ctrl && shell_hook && W(shell_hook)) {
-        post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
+        tasklist_key();
         return;
     }
     u8 ch = us_char(d, fl);

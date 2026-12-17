@@ -1243,6 +1243,22 @@ void __stdcall start(void)
         r = W16_CallProc(getlimit, &sel, 1, 0);
         if (r)
             fail(71, "limit of a freed selector", r);
+        /* registers as Windows 98 SE leaves them (VDSPROBE, ES1688.DRV):
+         * GlobalAlloc's DX = the flags, a shared block moveable;
+         * AllocSelector leaves DX alone; PrestoChangoSelector with source
+         * 0 returns 0 and both clear ES */
+        u16 ga[3] = { 0x2040, 0, 0x7E };
+        u32 h = W16_CallProc(W16_GetProcAddress(kern, (const char *)15), ga, 3, 0);
+        regs = (struct w16regs){ .edx = 0xBEEF };
+        u16 s2 = (u16)(r = W16_CallProc(W16_GetProcAddress(kern, (const char *)175), &arg, 1, &regs));
+        u16 nul[2] = { 0, s2 };
+        regs = (struct w16regs){ .edx = 0xBEEF, .es = (u16)(test1 >> 16) };
+        u32 p0 = W16_CallProc(W16_GetProcAddress(kern, (const char *)177), nul, 2, &regs);
+        if (!(u16)h || h >> 16 != 0x2042 || r >> 16 != 0xBEEF || p0 || regs.es)
+            fail(116, "GlobalAlloc/AllocSelector/PrestoChangoSelector(0) registers as in SE", p0 | (u32)regs.es << 16);
+        W16_CallProc(W16_GetProcAddress(kern, (const char *)176), &s2, 1, 0);
+        u16 hf = (u16)h;
+        W16_CallProc(W16_GetProcAddress(kern, (const char *)17), &hf, 1, 0);
     }
     u32 control = W16_GetProcAddress(m, "CONTROL");
     static u16 qin = 3075;

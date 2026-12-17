@@ -6,9 +6,12 @@
 /* WM_ACTIVATEAPP when the active window moves to another thread: FALSE to
  * the top-level windows of the thread that had it (lParam: the new
  * thread), TRUE to those of the new one (lParam: the old thread). Windows
- * of the calling thread get it sent; those of other threads get it posted
- * (our choice: no cross-process round trip for every activation, the
- * other thread sees it in order with its other messages). */
+ * of the calling thread get it sent. FALSE to another thread is sent too,
+ * as in Windows 98, with a time limit (a hung thread is skipped): a
+ * full-screen DirectDraw program gives the display back in it, and the
+ * new foreground must not draw or place a menu on the program's mode.
+ * TRUE to another thread is posted (our choice: no round trip; that
+ * thread sees it in order with its other messages). */
 static DWORD app_tid;                   /* the thread that has the active window (0: none yet) */
 
 /* The foreground lock of Windows 98 (SetForegroundWindow in the SDK): a
@@ -57,7 +60,10 @@ static void activate_app(DWORD tid, BOOL on, DWORD other)
             continue;                   /* gone under an earlier call */
         if (tid == MET())
             SendMessageA(list[i], WM_ACTIVATEAPP, on, (LPARAM)other);
-        else
+        else if (!on) {
+            DWORD_PTR r;
+            SendMessageTimeoutA(list[i], WM_ACTIVATEAPP, FALSE, (LPARAM)other, SMTO_ABORTIFHUNG, 2000, &r);
+        } else
             post(list[i], WM_ACTIVATEAPP, on, (LPARAM)other);
     }
 }

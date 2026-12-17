@@ -4,7 +4,9 @@
  * its own frequency; scripts/wavcheck.py finds them in QEMU's recording
  * (-audiodev wav) afterwards. Prints "SNDTEST: PASS"; the exit code is the
  * number of the failed check. With /T the output also goes to the QEMU
- * debug console (port E9h). Without a sound card (no BLASTER) the wave
+ * debug console (port E9h). /W skips the timer checks, which a slow
+ * emulator can fail on Windows 98 too, to compare a driver's wave checks
+ * with it. Without a sound card (no BLASTER) the wave
  * checks are skipped.
  *
  * On the PC speaker (no sound chip: QEMU's pcspk) the same wave checks run
@@ -775,13 +777,18 @@ static void check_native_midi(void)
     say("SNDTEST: native MIDI device and mixer\r\n");
 }
 
+static int wave_only;    /* /W: no timer checks (comparing a sound driver with Windows 98 on an emulator) */
+
 void __stdcall start(void)
 {
     out = GetStdHandle(STD_OUTPUT_HANDLE);
     for (const char *p = GetCommandLineA(); *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             testmode = 1;
-    check_timers();
+        else if (p[0] == '/' && (p[1] | 0x20) == 'w')
+            wave_only = 1;
+    if (!wave_only)
+        check_timers();
     if (waveOutGetNumDevs() == 0) {
         say("SNDTEST: no sound card, wave checks skipped\r\n");
     } else {
