@@ -4,7 +4,8 @@
  * logs what comes back to C:\VDSPROBE.LOG: all registers, CF, the bytes
  * of the buffers that changed, and the BIOS data byte 40:7Bh (bit 5 =
  * VDS present). Then the same with BX and ES:DI zero. For comparing
- * Windows 98 SE with win98rw (docs/plan/vxd.md, G09b).
+ * Windows 98 SE with win98rw (docs/plan/vxd.md, G09b). It also logs what
+ * GlobalAlloc leaves in AX and DX for a fixed and a moveable block.
  * Built with Open Watcom (mk/win16.mk).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
@@ -99,6 +100,29 @@ int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         _llseek(log_file, 0, 2);
     wsprintf(line, "VDSPROBE: 40:7Bh = %02x, Windows version %lx, flags %lx", bda[0x7B], GetVersion(), GetWinFlags());
     note();
+    {   /* KERNEL's GlobalAlloc: AX and DX for a fixed and a moveable block */
+        static const unsigned short fl[2] = { 0x2040, 0x0042 };
+        int i;
+        for (i = 0; i < 2; i++) {
+            unsigned short ax_, dx_, flg = fl[i];
+            static HGLOBAL (FAR PASCAL *ga)(UINT, DWORD);
+            ga = GlobalAlloc;
+            _asm {
+                mov ax, flg
+                push ax
+                xor ax, ax
+                push ax
+                mov ax, 7Eh
+                push ax
+                mov dx, 0BEEFh
+                call dword ptr ga
+                mov ax_, ax
+                mov dx_, dx
+            }
+            wsprintf(line, "VDSPROBE: GlobalAlloc(%x, 7e): ax=%x dx=%x", flg, ax_, dx_);
+            note();
+        }
+    }
     one("8102h with buffers", 0x8102, 1);
     one("8102h", 0x8102, 0);
     lstrcpy(line, "VDSPROBE: done");

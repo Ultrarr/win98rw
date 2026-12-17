@@ -116,12 +116,16 @@ void w16_gfree(u16 h)
     glob[i].sel = 0;
 }
 
+/* A fixed block's handle is its selector, and DX holds the selector of
+ * the block as well (ES1688.DRV copies code into a fixed block through
+ * DX); a moveable block's handle is the selector with bit 0 clear. */
 static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
 {
-    u16 h = ghandle(galloc(D(f, 0), A(f, 4)));
+    u16 flags = A(f, 4), sel = galloc(D(f, 0), flags);
+    u16 h = (flags & 0x0002) ? ghandle(sel) : sel;  /* GMEM_MOVEABLE */
     if (w16_trace)
-        w16_log("GlobalAlloc(%x, %x) -> %x", A(f, 4), D(f, 0), h);
-    return h;
+        w16_log("GlobalAlloc(%x, %x) -> %x", flags, D(f, 0), h);
+    return (flags & 0x0002) ? h : (u32)sel << 16 | h;
 }
 
 static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
