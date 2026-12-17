@@ -84,7 +84,7 @@ from a successful game run.
 | F02 | WDM follow-up | Reproduce the [HDA first sound](../WDM.md#drivers-from-the-driver-pack) ending about 50 ms early in QEMU. Compare position, recording and completion. Keep AC'97 as a control. Repeat on laptop packages when available. |
 | F03 | Needs a MIDI source | Follow real input to `midiIn*`. Verify event times, buffers, stop, reset and close. |
 | F04 | By interface | Test `IMiniportDMus` and timestamped WDM events. Track [DirectMusic](../directx/dmusic.md) bands, styles and wave tracks separately as applications require them. |
-| F05 | First | Resolve [F05a](#f05a-mercenaries). Then verify sound, input and device release across mode changes and focus loss in a DirectDraw and DirectSound game. |
+| F05 | Done (#PRNUM) | Resolve [F05a](#f05a-mercenaries). Then verify sound, input and device release across mode changes and focus loss in a DirectDraw and DirectSound game ([F05b](#f05b-focus-loss)). |
 | F06 | After stable playback | Time WINMM, the DirectSound mixer and PC speaker timer separately on the same scene, including a sound-off control. |
 
 ### F05a. Mercenaries
@@ -110,6 +110,31 @@ own mode, and the colours the game realizes with GDI no longer reached
 the DAC. GDI's palette is now the screen's palette while GDI draws in
 DirectDraw's 8-bit mode ([GDI in DirectDraw's mode](../directx/ddraw.md#display)).
 Bisected on CI builds with QEMU `-vga std`; DXTEST `t_gdi_palette8`.
+
+### F05b. Focus loss
+
+Done 17 December 2026 (#PRNUM). MechWarrior 2 Mercenaries on QEMU
+(Pentium MMX build, `-vga std`, `-device sb16`, sound recorded with
+`-audiodev wav`): sound in the intro, menus and the 320x200 simulation,
+the mode changes, input, Ctrl+Esc out of the menu and the simulation and
+back by the taskbar button, and the card free after the game (DSTEST
+plays). Three faults were ours and are fixed:
+
+- Ctrl+Esc did not leave the game: the shell's process was not allowed
+  the foreground ([Windows 98's foreground lock](win32.md#h-stability-and-compatibility)).
+  The key now counts as the shell's input; `SHELL /T` check 52.
+- After Ctrl+Esc from the simulation the desktop took the game's palette:
+  `WM_ACTIVATEAPP(FALSE)` to another thread was posted, so the shell drew
+  before DirectDraw gave the display back. It is now sent, with a time
+  limit, as in Windows 98; DXTEST checks it from another thread.
+- The Start menu then opened at the top left: the shell read the bar's
+  place before the `WM_DISPLAYCHANGE` that moves it back.
+
+The simulation's DirectSound sound stops while the game is in the
+background and comes back with it; the menu music, which does not go
+through DirectSound, keeps playing, as WINMM output does on Windows 98.
+Alt+Tab with the game as the only task window does nothing, as on
+Windows 98.
 
 ## K. Hardware 3D
 
