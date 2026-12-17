@@ -217,6 +217,19 @@ static void aud(void)
                 p += wsprintf(p, " %02x", abuf[i + o]);
             note();
         }
+        for (i = 0; i < sizeof ablk; i += 16) {    /* what changed in the DS:SI block */
+            char *p = line;
+            int ch = 0;
+            for (o = 0; o < 16 && i + o < sizeof ablk; o++)
+                if (ablk[i + o])
+                    ch = 1;
+            if (!ch)
+                continue;
+            p += wsprintf(p, "VDSPROBE:   DS:SI+%03x:", i);
+            for (o = 0; o < 16 && i + o < sizeof ablk; o++)
+                p += wsprintf(p, " %02x", ablk[i + o]);
+            note();
+        }
     }
 }
 
