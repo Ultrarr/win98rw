@@ -43,7 +43,8 @@ static int scan_pci(struct hw_dev *d, int max)
         __asm__ volatile("outl %0, %w1" :: "a"(save), "Nd"(0xCF8));
         return 0;                           /* no PCI */
     }
-    int buses[16] = { 0 }, nb = 1, n = 0;
+    /* each bus: the bridge in front of it (bus, dev << 3 | fn), -1 for bus 0 */
+    int buses[16] = { 0 }, up_bus[16] = { -1 }, up_devfn[16] = { 0 }, nb = 1, n = 0;
     for (int bi = 0; bi < nb; bi++)
         for (int dev = 0; dev < 32; dev++) {
             int nf = (pci_rd(buses[bi], dev, 0, 0) & 0xFFFF) == 0xFFFF ? 0
@@ -56,13 +57,28 @@ static int scan_pci(struct hw_dev *d, int max)
                 unsigned long sub = hdr == 0 ? pci_rd(buses[bi], dev, fn, 0x2C) : 0;
                 if (hdr == 1 && nb < 16) {          /* PCI-to-PCI bridge: its secondary bus */
                     int sec = (int)(pci_rd(buses[bi], dev, fn, 0x18) >> 8 & 0xFF);
-                    if (sec)
+                    if (sec) {
+                        up_bus[nb] = bi;
+                        up_devfn[nb] = dev << 3 | fn;
                         buses[nb++] = sec;
+                    }
+                }
+                /* behind a bridge, Windows 98 names the function by the
+                 * device/function bytes from it up to the root bus, then
+                 * the root bus number: 000800 for 01:00.0 behind 00:01.0 */
+                char path[40] = "";
+                if (buses[bi]) {
+                    int k = sprintf(path, "%02X", dev << 3 | fn), b = bi;
+                    for (int hops = 0; up_bus[b] >= 0 && hops < 16 && k < 34; hops++) {
+                        k += sprintf(path + k, "%02X", up_devfn[b]);
+                        b = up_bus[b];
+                    }
+                    sprintf(path + k, "%02X", buses[b] & 0xFF);
                 }
                 if (n < max)
                     hw_pci_ids(&d[n++], (unsigned)(id & 0xFFFF), (unsigned)(id >> 16),
                                sub, (unsigned)(cr & 0xFF),
-                               cr >> 8, buses[bi], dev, fn);
+                               cr >> 8, buses[bi], dev, fn, path);
             }
         }
     __asm__ volatile("outl %0, %w1" :: "a"(save), "Nd"(0xCF8));

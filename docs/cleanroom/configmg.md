@@ -13,7 +13,25 @@ Windows 98's PCI enumerator names a device
 
     PCI\VEN_vvvv&DEV_dddd&SUBSYS_ssssssss&REV_rr\BUS_bb&DEV_dd&FUNC_ff
 
-(hex, upper case). The kernel makes one such node for the first PCI
+(hex, upper case) on bus 0. A function behind a PCI-to-PCI bridge gets
+a different instance: the device/function byte (`dev << 3 | fn`, two hex
+digits) of the function, then that of each bridge on the way up, then
+the root bus number. Windows 98 SE on the 86Box P3B-F names the AGP Rage
+Pro at 01:00.0, behind the 440BX AGP bridge 00:01.0,
+
+    PCI\VEN_1002&DEV_4742&SUBSYS_00000000&REV_5C\000800
+
+and a registry from a board with a hub-to-PCI bridge at 00:1E.0 (devfn
+F0h) has its cards at `00F000`, `08F000`, `48F000`, `49F000` (MSFN
+forum, "How to extract info about PCI devices from Registry files"). No
+deeper bridge chain was seen; the kernel extends the same rule. The
+ATI BASE display driver reads this name back through
+`HKEY_DYN_DATA\Config Manager\Enum\*\HardWareKey` at boot (its data
+segment holds it); before the kernel used the path form it got
+`BUS_01&DEV_00&FUNC_00` there. DRVINST's hardware scan (`/F`) names
+functions the same way.
+
+The kernel makes one such node for the first PCI
 device of class 03h (display) on bus 0 or on a bus right behind a
 PCI-to-PCI bridge of bus 0 (the AGP slot). Its boot configuration holds
 the memory and I/O ranges of its base address registers (sized by

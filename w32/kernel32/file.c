@@ -490,6 +490,8 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
                 return FALSE;       /* closed meanwhile */
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
             u32 e = kio_call(W98RW_FS_WRITE, &b, &c, &all, (const u8 *)buf + done, NULL);
+            if (e)                  /* the kernel wrote nothing of this piece */
+                c = 0;
             done += c;
             if (put)
                 *put = done;

@@ -334,6 +334,35 @@ heap with flags 19h (linear, nonlocal, write combining) and caps
 10000214h. Reporting the `DDRAW.DLL` version as 4.08, 4.07 or 4.06
 instead of 4.09 changes nothing.
 
+### Driver data before DirectDrawCreate
+
+`NLPROBE /D` saved the 7F00h bytes of `ATI2DRAE.DRV`'s data segment on
+the C06b AGP profile, on SE (atirefagpvendor) and on win98rw, before and
+after `DirectDrawCreate`. The strings match up to the registry paths
+(SE `Display\0004`, win98rw `DISPLAY\0000`) and the PCI instance. About
+400 words differ before `DirectDrawCreate`; examples, win98rw / SE:
+
+| Offset | win98rw | SE |
+| --- | --- | --- |
+| 2FA4h | 00000004h | 01000004h |
+| 2FD8h | 00100004h | 00181010h |
+| 2FDCh, 2FE0h, 046Ch | 0 / 0 / FFFFFFFFh | 00F00140h each |
+| 3000h–303Ch | zero | filled |
+| 4A0Ch | 00475C00h | 00475C03h |
+| 7AF0h | 0 | 3 |
+| 0680h | 0 | AA55AA55h |
+
+Some of these are desktop state (cursor, brush); others look like
+bus or capability flags. During `DirectDrawCreate` only SE adds the
+aperture address (0148h = E6000000h in four 800h blocks) and the heap
+pointers, which follow from its second heap. So the driver decides at
+`Enable`, from what it reads at boot (VDD and mini-VDD replies, BIOS
+INT 10h A0xxh and INT 1Ah PCI calls, registry, CONFIGMG), not from
+the escapes of `DirectDrawCreate`. The driver walks
+`HKEY_DYN_DATA\Config Manager\Enum` and reads each `HardWareKey`; the
+PCI instance it finds is now SE's `000800`, which changed none of the
+flags above.
+
 ### Default placement and low video memory
 
 Use the same two cooperative levels and an 8 bpp desktop. Create

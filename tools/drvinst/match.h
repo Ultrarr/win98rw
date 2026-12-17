@@ -54,9 +54,11 @@ int hw_scan(struct hw_dev *d, int max);
  *   *PNP0B00 or ESS1879                       a PnP BIOS / ISA id
  * Returns 0, -1 if the text is not one of those. */
 int hw_from_text(struct hw_dev *d, const char *text);
-/* A PCI function's ids and Enum key (cls: class, subclass, interface). */
+/* A PCI function's ids and Enum key (cls: class, subclass, interface).
+ * path: the instance of a function behind a PCI-to-PCI bridge (such as
+ * 000800), NULL or "" on bus 0 (BUS_bb&DEV_dd&FUNC_ff). */
 void hw_pci_ids(struct hw_dev *d, unsigned ven, unsigned dev, unsigned long sub, unsigned rev,
-                unsigned long cls, int bus, int slot, int fn);
+                unsigned long cls, int bus, int slot, int fn, const char *path);
 /* A PnP BIOS node: compressed EISA ids (the first the node's own). */
 void hw_pnp_ids(struct hw_dev *d, const unsigned long *eisa, int n, int handle, unsigned long type);
 /* Driver= of each device's Enum key, from the registry reg.c holds. */
