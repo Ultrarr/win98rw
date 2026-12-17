@@ -158,6 +158,7 @@ void mm_swap_pdes(u32 *save, const u32 *load, u32 first, u32 n);
 void mm_free_pdes(u32 *pdes, u32 n);
 u32 mm_lin2phys(uptr lin);                  /* 0xFFFFFFFF if not mapped */
 int mm_directory_pair(u32 lin, u32 phys);
+int mm_ring3_range(uptr lin, u32 n, int write);   /* every page ring 3's to read (write), any address */
 int mm_mapped_range(uptr lin, u32 n);       /* n bytes below the kernel, all mapped */
 u32 mm_pte_get(uptr lin);                   /* the page table entry, 0 without a table */
 int mm_pte_set(uptr lin, u32 v);            /* 0 if no memory for a page table */

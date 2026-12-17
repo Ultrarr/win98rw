@@ -129,6 +129,21 @@ void __stdcall start(void)
           "an unknown code");
     CHECK(!ReadFile(a, buf, 4, &n, NULL), "no ReadFile on a VxD");
 
+    /* buffers in the VxD's own memory once it gave ring 3 a flat
+     * selector, as ATI2CQAG.DLL hands its Radeon mini-VDD */
+    DWORD fl[2] = { 0, 0 };
+    n = 0;
+    CHECK(DeviceIoControl(a, 10, NULL, 0, fl, sizeof fl, &n, NULL) && n == 8 && fl[0] >= 0x80000000u && fl[1],
+          "a VxD page and a flat selector (%lx, %lx)", fl[0], fl[1]);
+    if (fl[0] >= 0x80000000u) {
+        char *vp = (char *)fl[0];
+        for (int i = 0; i < 6; i++)
+            vp[i] = (char)('g' + i);
+        n = 0;
+        CHECK(DeviceIoControl(a, 1, vp, 6, vp + 16, 16, &n, NULL) && n == 6 && same(vp + 16, "lkjihg", 6),
+              "buffers in the VxD's page (error %lu)", GetLastError());
+    }
+
     HANDLE b = open_vxd("\\\\.\\dioctest", 0);
     CHECK(b != INVALID_HANDLE_VALUE, "open by device name while loaded");
     CHECK(counts(b, &c) && c.inits == 1 && c.opens == 2, "second open: init %lu, opens %lu", c.inits, c.opens);

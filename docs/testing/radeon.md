@@ -95,21 +95,35 @@ With that BIOS and EXTRA installed as above, on 17 December 2026 (QEMU
   `\\.\ATI2VXAG.VXD` opened while SYSTEM.INI already loaded it
   ([dioc.md](../cleanroom/dioc.md#2-names)), `_PageAllocate` with
   maxPhys 100000h and ring-3 access to VxD memory after a flat DPL 3
-  selector ([vxd-services.md](../cleanroom/vxd-services.md)). Query 2
-  then fails (EAX unchanged) and EnableDevice returns 0 at 8 bpp.
+  selector ([vxd-services.md](../cleanroom/vxd-services.md)).
 - Windows 98 SE on the same QEMU and BIOS: the MMIO order equals
   win98rw's up to the command processor start. Then SE programs the PCI
   GART (`AIC_CNTL` 1D0h on, table at 1D8h, aperture F8000000h-FBFFFFFFh
-  at 1DCh/1E0h) and puts the CP ring at F8000000h; win98rw programs no
-  GART and puts the ring in video memory (F7EFF000h, 718h = D000F000h).
-  SE then polls MMIO 7B0h in ring 0 for ever during boot: QEMU has no
-  command processor, so SE does not reach its desktop on this card
-  either.
+  at 1DCh/1E0h), puts the CP ring at F8000000h and polls MMIO 7B0h in
+  ring 0 for ever during boot: QEMU has no command processor, so SE does
+  not reach its desktop on this card either.
+- The GART decision is made by `ATI2CQAG.DLL`, from its DeviceIoControl
+  calls to `ATI2VXAG.VXD`. win98rw's kernel refused the calls whose
+  buffers lie in the VxD's own pages (FC7h, FB3h, FBBh), so the DLL put
+  the ring in video memory (718h = D000F000h), query 2 failed and
+  EnableDevice returned 0. With such buffers accepted
+  ([dioc.md](../cleanroom/dioc.md#4-calls)) win98rw makes the same calls
+  as SE (FC7h, FBAh, FB3h, three FBBh for 1, 7 and 2 MiB of the
+  aperture), programs the same PCI GART and CP registers (only physical
+  addresses differ) and then waits on 7B0h like SE.
 
-So EnableDevice on QEMU RV100 still cannot be compared to the end: SE
-needs a CP that QEMU lacks. The next OS difference to find is why
-win98rw's mini-VDD chooses no PCI GART; the input that decides it comes
-before the first AIC_CNTL write, after the identical MMIO.
+So on QEMU RV100 EnableDevice now matches SE as far as SE itself gets;
+the rest needs a command processor that QEMU lacks.
+
+To see which DeviceIoControl calls a driver's DLL makes on SE, set a
+hardware breakpoint at the VxD's control procedure (DDB+18h) for EAX =
+23h, log the DIOCParams (code, buffers, sizes) and set a breakpoint at
+the return address to log EAX and the output buffer. Where both systems
+run the same DLL, a QEMU TCG plugin that keeps the addresses and values
+the DLL's instructions load since its last read of the DeviceIoControl
+import slot shows where the two runs part (the first differing
+instruction address) and the value read just before, without reading
+code.
 
 To find the call on Windows 98 SE, install the same package there on
 QEMU RV100 and boot with `-s -S`. Stop gdb at the address of IDT

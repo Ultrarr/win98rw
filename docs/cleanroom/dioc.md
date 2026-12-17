@@ -97,7 +97,22 @@ Codes the system sends itself:
 programs share the linear address space with the kernel's VxDs, and the
 call runs in the program's context. KERNEL32 touches every page of both
 buffers first, so they are present while the VxD reads and writes them.
-The kernel checks that they lie below the kernel and are mapped.
+The kernel checks that they lie below the kernel and are mapped, or that
+ring 3 could use every page itself.
+
+Windows 98 SE passes the pointers to the VxD without a check. ATI's
+`ATI2CQAG.DLL` (Radeon 7000 EXTRA package) relies on that: once its
+mini-VDD `ATI2VXAG.VXD` has given ring 3 a flat DPL 3 selector, which
+opens VxD memory to ring 3 ([vxd-services.md](vxd-services.md)), the DLL
+passes buffers inside the VxD's own allocations at C0000000h and above.
+Measured on QEMU RV100 with a real video BIOS: codes FC7h (32-byte output
+in a VxD page), FB3h (input in a VxD page) and FBBh (64-byte output in a
+VxD page) before the driver sets up its PCI GART. Refusing them made the
+driver give up the GART, put the command processor's ring in video
+memory and fail EnableDevice. Our choice: such a buffer is accepted when
+every page is user accessible; the rest of the kernel stays refused.
+DIOCTEST checks it with DIOCTEST.VXD code 10 (a VxD page and a flat
+selector) and a reversed copy between two halves of that page.
 
 Our choice: the VxD is always called synchronously, with
 `lpoOverlapped` = 0, also when the program passed an `OVERLAPPED`. The

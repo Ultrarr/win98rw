@@ -1000,6 +1000,21 @@ int mm_user_ok(uptr lin, u32 n, int write)
     return 1;
 }
 
+/* n bytes at any address that ring 3 itself may read (write): VxD memory
+ * a mini-VDD has opened to ring 3 counts (vmm.c), the rest of the kernel
+ * does not. */
+int mm_ring3_range(uptr lin, u32 n, int write)
+{
+    if (!n || n - 1 > ~lin)
+        return 0;
+    for (uptr a = lin & ~0xFFFu;; a += 4096) {
+        if (!mm_user_access(a, write))
+            return 0;
+        if (a >= ((lin + n - 1) & ~0xFFFu))
+            return 1;
+    }
+}
+
 /* n bytes below the kernel that are mapped, for whichever ring */
 int mm_mapped_range(uptr lin, u32 n)
 {
