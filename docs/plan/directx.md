@@ -84,7 +84,7 @@ from a successful game run.
 | F02 | WDM follow-up | Reproduce the [HDA first sound](../WDM.md#drivers-from-the-driver-pack) ending about 50 ms early in QEMU. Compare position, recording and completion. Keep AC'97 as a control. Repeat on laptop packages when available. |
 | F03 | Needs a MIDI source | Follow real input to `midiIn*`. Verify event times, buffers, stop, reset and close. |
 | F04 | By interface | Test `IMiniportDMus` and timestamped WDM events. Track [DirectMusic](../directx/dmusic.md) bands, styles and wave tracks separately as applications require them. |
-| F05 | Done (#PRNUM) | Resolve [F05a](#f05a-mercenaries). Then verify sound, input and device release across mode changes and focus loss in a DirectDraw and DirectSound game ([F05b](#f05b-focus-loss)). |
+| F05 | Done (#475) | Resolve [F05a](#f05a-mercenaries). Then verify sound, input and device release across mode changes and focus loss in a DirectDraw and DirectSound game ([F05b](#f05b-focus-loss)). |
 | F06 | After stable playback | Time WINMM, the DirectSound mixer and PC speaker timer separately on the same scene, including a sound-off control. |
 
 ### F05a. Mercenaries
@@ -113,7 +113,7 @@ Bisected on CI builds with QEMU `-vga std`; DXTEST `t_gdi_palette8`.
 
 ### F05b. Focus loss
 
-Done 17 December 2026 (#PRNUM). MechWarrior 2 Mercenaries on QEMU
+Done 17 December 2026 (#475). MechWarrior 2 Mercenaries on QEMU
 (Pentium MMX build, `-vga std`, `-device sb16`, sound recorded with
 `-audiodev wav`): sound in the intro, menus and the 320x200 simulation,
 the mode changes, input, Ctrl+Esc out of the menu and the simulation and

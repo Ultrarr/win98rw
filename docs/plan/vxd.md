@@ -54,7 +54,7 @@ virtual disks for write tests.
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
 | G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps) (G09). |
-| G09 | Partial (#469, #474, #PRNUM) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link; a BASE sound VxD on 86Box registers its HAL, then DirectSound plays through it. |
+| G09 | Partial (#469, #474, #475) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link; a BASE sound VxD on 86Box registers its HAL, then DirectSound plays through it. |
 
 ### G08. Driver pack survey
 
@@ -90,7 +90,7 @@ VxDs that link rise from 177 to 199 of 300; sound folders with every file
 complete from 2 to 9 (AD1817, ALS1xx, ALS300, CM8330, ESS ISA, MediaGX,
 Mozart). Our DSOUND.DLL does not use a registered `IDsDriver` yet.
 
-**G09b · A HAL registers.** Partial (#469, #470, #471, #472, #473, #474, #PRNUM).
+**G09b · A HAL registers.** Partial (#469, #470, #471, #472, #473, #474, #475).
 Load a BASE sound VxD on 86Box (ESS AudioDrive) and see its `dsound:
 register driver` line; this also confirms the C convention on a real
 caller. Done so far, compared run by run with Windows 98 SE on the same
