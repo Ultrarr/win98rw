@@ -493,6 +493,7 @@ void pcspk_client_gone(void);
 /* vdmad.c */
 void vdmad_init(void);
 void vdmad_trap(int on);
+int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16));   /* INT 4Bh AX=81xxh */
 
 /* dpmi.c */
 extern struct vm *dpmi_vm;

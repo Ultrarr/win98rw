@@ -164,6 +164,41 @@ void __stdcall start(void)
     CHECK((ax & 0xFFFF) == 0 && (bx & 0xFFFF) == 0x040A && (cx & 0xFFFF) == 3, "INT 2Fh 160Ah: %04lx %04lx %04lx",
           ax & 0xFFFF, bx & 0xFFFF, cx & 0xFFFF);
 
+    /* Virtual DMA Services (INT 4Bh) to Windows code, as VDMAD gives them
+     * (ES1688.DRV's LibMain asks for the version) */
+    static BYTE region[8192];
+    struct { DWORD size, off; WORD sel, id; DWORD phys; } dds;
+    WORD dsel;
+    DWORD si = 0, di = 0;
+    BYTE cf;
+    __asm__ volatile("mov %%ds, %0" : "=r"(dsel));
+    ax = 0x8102;
+    __asm__ volatile("int $0x4b; setc %3" : "+a"(ax), "+S"(si), "+D"(di), "=m"(cf) : : "ebx", "ecx", "edx", "memory");
+    CHECK(!cf && (ax & 0xFFFF) == 0x0100 && (si & 0xFFFF) == 1 && (di & 0xFFFF) == 0,
+          "VDS Get Version: %04lx, buffer %04lx:%04lx, CF %u", ax & 0xFFFF, si & 0xFFFF, di & 0xFFFF, cf);
+    dds.size = 4096; dds.off = (DWORD)region; dds.sel = dsel; dds.id = 0xFFFF; dds.phys = 0;
+    ax = 0x8103;
+    __asm__ volatile("push %%es; push %%ds; pop %%es; int $0x4b; pop %%es; setc %1"
+                     : "+a"(ax), "=m"(cf) : "D"(&dds), "d"(0) : "ebx", "ecx", "esi", "memory");
+    CHECK(!cf && dds.phys && dds.phys != 0xFFFFFFFFu && (dds.id == 0 || dds.id == 1),
+          "VDS Lock: CF %u, id %u, physical %lx", cf, dds.id, dds.phys);
+    ax = 0x8104;
+    __asm__ volatile("push %%es; push %%ds; pop %%es; int $0x4b; pop %%es; setc %1"
+                     : "+a"(ax), "=m"(cf) : "D"(&dds), "d"(0) : "ebx", "ecx", "esi", "memory");
+    CHECK(!cf, "VDS Unlock: CF %u", cf);
+    dds.size = 4096; dds.id = 0; dds.phys = 0;
+    ax = 0x8107;
+    __asm__ volatile("push %%es; push %%ds; pop %%es; int $0x4b; pop %%es; setc %1"
+                     : "+a"(ax), "=m"(cf) : "D"(&dds), "d"(0) : "ebx", "ecx", "esi", "memory");
+    CHECK(!cf && dds.id == 1 && dds.phys && dds.phys + 4096 <= 0x1000000,
+          "VDS Request DMA Buffer: CF %u, id %u, physical %lx", cf, dds.id, dds.phys);
+    for (int i = 0; i < 2; i++) {
+        ax = 0x8108;
+        __asm__ volatile("push %%es; push %%ds; pop %%es; int $0x4b; pop %%es; setc %1"
+                         : "+a"(ax), "=m"(cf) : "D"(&dds), "d"(0) : "ebx", "ecx", "esi", "memory");
+        CHECK(i ? cf && (ax & 0xFF) == 0x0A : !cf, "VDS Release DMA Buffer %d: CF %u, %02lx", i, cf, ax & 0xFF);
+    }
+
     CHECK(CloseHandle(b), "close the second handle");
     CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);
     CHECK(CloseHandle(a), "close the first handle");

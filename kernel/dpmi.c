@@ -580,6 +580,11 @@ int dpmi_trap(struct regs *r)
             }
             return 1;
         }
+        /* Virtual DMA Services to the system VM's Windows code, as
+         * VDMAD gives them on Windows 98 (ES1688.DRV asks for them) */
+        if (vec == 0x4B && !DOSHOST && ((r->eax >> 8) & 0xFF) == 0x81 &&
+            vds_call(r, sel_base((u16)r->es) + (sel_big((u16)r->cs) ? r->edi : LO16(r->edi)), sel_base))
+            return 1;
         if (vec == 0x2F && LO16(r->eax) == 0x1683) {   /* current VM id */
             SET16(r->ebx, DOSHOST ? H->vm->id : dpmi_vm ? dpmi_vm->id : 1);
             return 1;
