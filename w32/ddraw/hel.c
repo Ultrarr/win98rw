@@ -363,9 +363,17 @@ static inline BYTE in3da(void)
  * buffer is still on the screen and the flip is pending (as a Windows
  * 98 display driver reports it). It is done once a change from the
  * display period into vertical blank has been seen after the flip, or
- * after 20 ms for cards that do not show the retrace. */
+ * after 20 ms for cards that do not show the retrace.
+ *
+ * Apart from that, a Flip without DDFLIP_WAIT right after an accepted
+ * flip is refused once, however long ago that flip was and whatever
+ * was called in between (Lock, GetFlipStatus, WaitForVerticalBlank),
+ * as Windows 98's Cirrus Logic driver answers in QEMU. The refused call
+ * looks at the retrace a few times; the next Flip(0) is refused only if
+ * the flip is still pending. X-COM tries again at once. */
 static struct {
     int pending, seen_display;
+    int refuse;                     /* the next Flip(0) is refused once */
     DWORD when;
     const BYTE *old_front;          /* still shown while pending */
     const BYTE *shown;              /* the page of the last flip, in mode mode_gen */
@@ -421,6 +429,19 @@ int hel_flip_done(int wait)
     /* the clock only now and then: the retrace normally ends the wait */
     for (unsigned n = 1; !seen_vblank(in3da(), !(n & 255)); n++) ;
     return 1;
+}
+
+/* may a new vsync flip go ahead: the last one is done, and a flip
+ * without DDFLIP_WAIT is not the first one after an accepted flip */
+int hel_flip_may(int wait)
+{
+    if (!wait && flip.refuse && flip.gen == mode_gen) {
+        flip.refuse = 0;
+        /* a few reads of the status register, bounded */
+        for (int n = 0; n < 16 && !hel_flip_done(0); n++) ;
+        return 0;
+    }
+    return hel_flip_done(wait);
 }
 
 /* memory that the pending flip still shows: drawing waits for it */
@@ -849,7 +870,7 @@ static DWORD PASCAL hel_Flip(LPDDHAL_FLIPDATA d)
         return DDHAL_DRIVER_HANDLED;
     }
     int vsync = !(d->dwFlags & DDFLIP_NOVSYNC);
-    if (vsync && !hel_flip_done((d->dwFlags & DDFLIP_WAIT) != 0)) {
+    if (vsync && !hel_flip_may((d->dwFlags & DDFLIP_WAIT) != 0)) {
         d->ddRVal = DDERR_WASSTILLDRAWING;
         return DDHAL_DRIVER_HANDLED;
     }
@@ -859,6 +880,7 @@ static DWORD PASCAL hel_Flip(LPDDHAL_FLIPDATA d)
         return DDHAL_DRIVER_HANDLED;
     }
     flip.pending = vsync;
+    flip.refuse = vsync;
     flip.seen_display = 0;
     flip.when = GetTickCount();
     flip.old_front = flip.gen == mode_gen && flip.shown ? flip.shown : disp.fb;
