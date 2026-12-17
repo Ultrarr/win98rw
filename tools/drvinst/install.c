@@ -1045,6 +1045,64 @@ static void keep_inf(struct drv_ctx *c, char *name, size_t cap)
     snprintf(name, cap, "%s", base);
 }
 
+/* A legacy ISA device (a ROOT hardware id) with a LogConfig: the
+ * resources the kernel gives its node (docs/cleanroom/configmg.md,
+ * "Legacy devices from the registry"), as text in the Enum key's
+ * "Resources" value: "IO 220-22F,388-38B IRQ 7 DMA 1". The factory
+ * default (<section>.FactDef) if the INF has one, else the first choice
+ * of each line of its first LogConfig section, as Windows 98 does
+ * without a conflict. A value already there (set by hand) is kept. */
+static void legacy_resources(struct drv_ctx *c, struct rkey *ek, const char *section, const char *hwid)
+{
+    if (strchr(hwid, '\\') || reg_str(ek, "Resources"))
+        return;
+    char name[200];
+    snprintf(name, sizeof name, "%s.FactDef", section);
+    struct inf_sect *ls = inf_section(c->inf, name);
+    if (!ls) {
+        const char *lc = inf_value(c->inf, section, "LogConfig");
+        ls = lc ? inf_section(c->inf, lc) : 0;
+    }
+    if (!ls)
+        return;
+    char io[160] = "", irq[16] = "", dma[16] = "", out[220];
+    for (int i = 0; i < ls->n; i++) {
+        struct inf_line *l = &ls->l[i];
+        if (!l->key || !l->nf || !*l->f[0])
+            continue;
+        const char *v = l->f[0];
+        char one[40];
+        if (ieq(l->key, "IOConfig")) {
+            unsigned long a, b, len;
+            const char *at = strchr(v, '@');
+            if (at) {                       /* len@min-max%align: the lowest */
+                len = strtoul(v, 0, 16);
+                a = strtoul(at + 1, 0, 16);
+                b = a + len - 1;
+            } else {                        /* start-end(mask) */
+                a = strtoul(v, 0, 16);
+                const char *d = strchr(v, '-');
+                b = d ? strtoul(d + 1, 0, 16) : a;
+            }
+            snprintf(one, sizeof one, "%s%lX-%lX", *io ? "," : "", a, b);
+            if (strlen(io) + strlen(one) < sizeof io)
+                strcat(io, one);
+        } else if (ieq(l->key, "IRQConfig") && !*irq) {
+            const char *n = v[0] == 'S' || v[0] == 's' ? strchr(v, ':') : 0;
+            snprintf(irq, sizeof irq, "%lu", strtoul(n ? n + 1 : v, 0, 10));
+        } else if (ieq(l->key, "DMAConfig") && strlen(dma) < 8) {
+            const char *n = strchr(v, ':');
+            snprintf(one, sizeof one, "%s%lu", *dma ? "," : "", strtoul(n ? n + 1 : v, 0, 10));
+            strcat(dma, one);
+        }
+    }
+    snprintf(out, sizeof out, "IO %s%s%s%s%s", io, *irq ? " IRQ " : "", irq, *dma ? " DMA " : "", dma);
+    if (*io) {
+        reg_set_str(ek, "Resources", out);
+        say(c, "  resources of %s: %s", hwid, out);
+    }
+}
+
 const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char *hwid,
                         char *key, int keycap)
 {
@@ -1120,6 +1178,7 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     reg_set_str(ek, "HardwareID", hwid);
     reg_set_str(ek, "DeviceDesc", m->desc);
     reg_set_str(ek, "Mfg", m->mfg);
+    legacy_resources(c, ek, m->section, hwid);
     reg_set_str(hkr, "DriverDesc", m->desc);
     const char *prov = inf_value(inf, "Version", "Provider");
     if (prov)

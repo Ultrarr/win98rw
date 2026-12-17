@@ -68,6 +68,19 @@ static void test_sound(void)
     cfg = parse_isa_sound("A220X P", SOUND_FIRST);
     assert(sound_get(&cfg, SOUND_BASE, 0) == 0x220);
     assert(sound_get(&cfg, SOUND_MPU, 0x330) == 0x330);
+
+    struct isa_res r;
+    assert(parse_isa_resources("IO 220-22F,388-38B,330-331 IRQ 7 DMA 1", &r));
+    assert(r.nio == 3 && r.io[0] == 0x220 && r.iolen[0] == 16 && r.io[1] == 0x388 && r.iolen[1] == 4);
+    assert(r.io[2] == 0x330 && r.iolen[2] == 2 && r.irq == 7 && r.ndma == 1 && r.dma[0] == 1);
+    assert(parse_isa_resources("io 530-537 irq 10 dma 0,3", &r) && r.irq == 10 && r.ndma == 2 && r.dma[1] == 3);
+    assert(parse_isa_resources("IO 201 IRQ 5", &r) && r.iolen[0] == 1 && !r.ndma);
+    assert(!parse_isa_resources("IO 220-22F DMA 1", &r));          /* no IRQ */
+    assert(!parse_isa_resources("IO 22F-220 IRQ 5", &r));          /* backwards */
+    assert(!parse_isa_resources("IRQ 16 IO 220", &r));
+    assert(!parse_isa_resources("IO 220X IRQ 5", &r));
+    assert(!parse_isa_resources("220 IRQ 5", &r));                /* no keyword */
+    assert(!parse_isa_resources(NULL, &r));
 }
 
 int main(void)

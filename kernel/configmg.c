@@ -10,6 +10,8 @@
  *
  *   HTREE\ROOT\0                   the root
  *     ROOT\*PNPB003\0000           a Sound Blaster, from BLASTER=A I D H P T
+ *     ROOT\<id>\0000              a legacy card installed by hand, from the
+ *                                  Resources value of its Enum key
  *
  * and the node is offered to its driver from the registry (below): the
  * VxD gets PNP_NEW_DEVNODE with
@@ -1299,7 +1301,7 @@ void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)
  * its boot and allocated configuration; its driver comes from the
  * registry and is loaded if it is not yet. */
 static void driver_of(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n);
-struct isares { u16 io[3], iolen[3]; u8 nio, irq, dma[2], ndma; };
+struct isares { u16 io[4], iolen[4]; u8 nio, irq, dma[2], ndma; };
 
 static void isa_node(const char *pnp, const struct isares *rs, struct ddb *const *devs, const char *const *files,
                      u32 n)
@@ -1366,6 +1368,49 @@ static int sound_resources(const struct isa_sound *cfg, struct isares *rs, u16 p
     return 1;
 }
 
+/* Legacy devices installed by hand (DRVINST /H *ESS1681): every
+ * HKLM\Enum\ROOT\<id>\0000 with a Driver and a Resources value gets a
+ * node with those resources, unless the id has one already (BLASTER,
+ * W98RW_WSS). docs/cleanroom/configmg.md, "Legacy devices from the
+ * registry". */
+static void root_devices(struct ddb *const *devs, const char *const *files, u32 n)
+{
+    struct rkey *rk = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum\\ROOT", 0);
+    for (u32 i = 0; rk; i++) {
+        struct rkey *dk = reg_subkey(rk, i);
+        if (!dk)
+            break;
+        struct rkey *ik = reg_open(dk, "0000", 0);
+        const char *res = reg_str(ik, "Resources");
+        char pnp[128], id[80] = "ROOT\\";
+        if (!res || !reg_str(ik, "Driver") || reg_key_path(dk, pnp, sizeof pnp) == 0)
+            continue;
+        const char *leaf = pnp;
+        for (const char *p = pnp; *p; p++)
+            if (*p == '\\')
+                leaf = p + 1;
+        u32 k = 5;
+        for (const char *p = leaf; *p && k < sizeof id - 6; p++) id[k++] = *p;
+        for (const char *p = "\\0000"; *p; p++) id[k++] = *p;
+        id[k] = 0;
+        struct isa_res ir;
+        if (configmg_node_of(id))
+            continue;
+        if (!parse_isa_resources(res, &ir)) {
+            kprintf("configmg: %s: cannot read Resources \"%s\"\n", id, res);
+            continue;
+        }
+        struct isares rs = { .nio = ir.nio, .irq = ir.irq, .ndma = ir.ndma };
+        for (u32 j = 0; j < ir.nio; j++)
+            rs.io[j] = ir.io[j], rs.iolen[j] = ir.iolen[j];
+        for (u32 j = 0; j < ir.ndma; j++)
+            rs.dma[j] = ir.dma[j];
+        kprintf("configmg: %s: I/O %x, IRQ %u, DMA %u (registry)\n", id, rs.io[0], rs.irq,
+                rs.ndma ? rs.dma[0] : 0xFFu);
+        isa_node(leaf, &rs, devs, files, n);
+    }
+}
+
 /* The Sound Blaster from BLASTER=A I D H P T (*PNPB003: base, MPU-401,
  * AdLib ports, IRQ, 8- and 16-bit DMA), and a Windows Sound System codec
  * from W98RW_WSS=A I D (*PNPB007: the codec's 8 ports with the AdLib
@@ -1398,6 +1443,7 @@ static void blaster_boot(struct ddb *const *devs, const char *const *files, u32 
                 rs.io[0], rs.irq, rs.dma[0]);
         isa_node("*PNPB007", &rs, devs, files, n);
     }
+    root_devices(devs, files, n);
 }
 
 /* ------------------------------------------------------------- PM API */

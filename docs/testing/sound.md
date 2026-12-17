@@ -115,7 +115,9 @@ a device node unless the registry has one). The log shows
 
 Device nodes for the driver's VxD: a PCI card whose driver key names a VxD
 gets one from its PCI resources; a Sound Blaster from `BLASTER`; a Windows
-Sound System codec from `SET W98RW_WSS=A530 I9 D3` (`ROOT\*PNPB007\0000`).
+Sound System codec from `SET W98RW_WSS=A530 I9 D3` (`ROOT\*PNPB007\0000`);
+another legacy card installed by hand from the `Resources` DRVINST wrote
+from its INF ([configmg.md](../cleanroom/configmg.md#5-legacy-devices-from-the-registry)).
 Install the card with `DRVINST` from its INF first.
 
 Testing locally with Windows 98's own drivers (never commit them): take

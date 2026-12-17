@@ -130,10 +130,10 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   section 9).
 - `SHELL_Message`, the boot log services and the VKD's local hot key
   services are there ([cleanroom/vxd-services.md](cleanroom/vxd-services.md)
-  15). Their VxDs still need the DirectSound VxD (357Eh, 32 folders) for
-  DirectSound hardware buffers: for 7 folders (Analog Devices AD1817,
-  Avance ALS1xx and ALS300, C-Media CM8330, ESS ISA, MediaGX, Mozart)
-  it is the only import missing.
+  15), and so is the DirectSound device (357Eh) their HAL registers with
+  (section 20), which completed 7 folders (Analog Devices AD1817, Avance
+  ALS1xx and ALS300, C-Media CM8330, ESS ISA, MediaGX, Mozart).
+  DirectSound does not use a registered HAL yet ([plan G09](plan/vxd.md#g09-directsound-vxd)).
 
 ### Disk controllers (35 folders)
 
@@ -152,8 +152,8 @@ not through WDM.
 ## Most needed, all classes
 
 VxD devices that are not there at all, by number of driver files:
-DirectSound VxD 41, `APM` 17, `VMCPD` 14, `PERF` 14. `IFSMGR` (31
-before) and the DirectDraw VxD (17) are built into the kernel.
+`APM` 17, `VMCPD` 14, `PERF` 14. `IFSMGR` (31 before), the DirectDraw
+VxD (17) and the DirectSound VxD (41) are built into the kernel.
 
 VMM and device services: `_SHELL_LocalAllocEx` and `_SHELL_LocalFree`,
 `VMM_GetDDBList` and `Set_Thread_Time_Out` 8 each, then
@@ -172,7 +172,8 @@ its registry functions (`SUReg*`) and the property sheet pages (COMMCTRL
 
 Report of 16.12.2026: pack BASE `40ba878` + EXTRA `71694ea`, our DLLs
 from the `build-de1189522d` system image (the export tables do not
-change with #456), kernel and W16HOST sources at #457. Gaps are ranked by
+change with #456), kernel and W16HOST sources at #457; the DirectSound device rows were
+redone with the kernel of #469. Gaps are ranked by
 the driver folders they block, outside network (NDIS, NETDI) and
 SCSIPORT miniports, which are out of scope. These are imports that are
 missing; they say nothing about whether a driver that links runs.
@@ -180,7 +181,7 @@ missing; they say nothing about whether a driver that links runs.
 | Gap | Folders (files) | Class | How to test |
 |---|---|---|---|
 | `SHELL_Message` (0017h service 4) | 34 (55) | SND | Done: DIOCTEST code 7; a sound VxD from BASE (ESS, Yamaha) loading on QEMU or 86Box logs its messages |
-| DirectSound VxD (357Eh) | 32 (41) | SND | DSTEST hardware buffers on a VxD sound driver; the only gap left for 7 folders |
+| DirectSound VxD (357Eh) | 32 (41) | SND | Done: DIOCTEST code 8, 7 folders complete; DSTEST hardware buffers on a VxD sound driver ([G09](plan/vxd.md#g09-directsound-vxd)) |
 | Boot log (VMM `Open/Write/Close_Boot_Log`) | 23 (31) | SND | Done: DIOCTEST code 7; the lines reach the kernel log |
 | `APM` VxD (0026h) | 17 (17) | HDC | Only for SATA/RAID boot controllers; APMTEST covers the BIOS side |
 | `VKD_Local_Disable/Enable_Hot_Key` | 14 (14) | SND | Done: DIOCTEST code 7 |

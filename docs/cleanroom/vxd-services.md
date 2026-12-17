@@ -1781,6 +1781,37 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
   simulates to a PM address of a client that has ended is skipped with a
   log line instead of jumping into freed selectors.
 
+## 20. The DirectSound device's services for sound VxDs
+
+Device 357Eh is the DirectSound device (DirectX's `DSOUND.VXD`). 41 VxDs
+of the driver pack's sound folders link to it, always to services 1 and
+2 and to nothing else (dynamic links counted by `tools/drvsurvey.py`).
+Built in: `kernel/vxdsys.c`.
+
+Sources: the Windows 98 DDK reference pages of the two functions and the
+`IDsDriver` interface of a public `dsdriver.h` (Wine's). No Microsoft code was read; the
+callers' code was not read either.
+
+- **Service 0, `Get_Version`** (register based): EAX = 0400h, carry
+  clear, as every built-in device answers. No pack VxD links to it.
+- **Service 1, `DSOUND_RegisterDeviceDriver(PIDSDRIVER pIDsDriver,
+  DWORD dwFlags)`** (C convention, the caller pops 8 bytes; HRESULT in
+  EAX). A sound VxD with a DirectSound HAL passes its ring-0
+  `IDsDriver` object when its card starts. The device keeps the object
+  and the flags for DirectSound (our DSOUND.DLL does not use them yet:
+  [plan G09](../plan/vxd.md#g-storage-and-driver-packs)). Our device
+  calls none of the object's methods when it is registered. A null
+  object, or one already registered, gets `DSERR_INVALIDPARAM`
+  (80070057h); more than 8 objects get `DSERR_OUTOFMEMORY` (8007000Eh).
+- **Service 2, `DSOUND_DeregisterDeviceDriver(PIDSDRIVER pIDsDriver,
+  DWORD dwFlags)`** (C convention, the caller pops 8 bytes; HRESULT in
+  EAX). Called when the card stops or the VxD unloads. Takes the object
+  back; an object that is not registered gets `DSERR_INVALIDPARAM`.
+- Both log a line `dsound: register driver ...` in the kernel log.
+
+The error values, the limit of 8 and the answer for an object registered
+twice are our choice: Windows 98 is not documented on them (point 30).
+
 ## Summary of points marked "not documented"
 
 1. VXDLDR_GetVersion value in Windows 98 (and the V86 API's DX value).
@@ -1836,3 +1867,6 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
     delay; what `VMD_Get_Mouse_Data` returns without a mouse.
 29. Ring 0 `INT 2Eh` (16.1): the table of function numbers, what bit
     31 of EAX selects, and how the call site is changed.
+30. The DirectSound device (20): what Windows 98 returns for a null or
+    twice-registered `IDsDriver`, whether it calls the object's methods
+    while registering it, and what `dwFlags` may hold.
