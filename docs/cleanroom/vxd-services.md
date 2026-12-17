@@ -984,6 +984,15 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    VPICD masks the line itself a masked bit says nothing). The system
    VM's virtual mask follows, the VxD's Mask_Change_Proc is called, and
    the real PIC is set back to VPICD's state. DIOCTEST code 9.
+10. A Win16 driver's interrupt handler (INT 31h 0205h from 16-bit code,
+   ES1688.DRV for IRQ 7) is 16-bit: in Windows 98 the system VM's client
+   is 16-bit, so the handler gets a 16-bit frame on a 16-bit stack and
+   returns with a 16-bit IRET. Our system client is 32-bit (Win32
+   threads), so when such a handler (its code selector is 16-bit) takes
+   an interrupt that stopped 32-bit code, the host runs it on a 16-bit
+   stack of its own with a frame that returns to a 16-bit host stub,
+   which restores the interrupted state; interrupting 16-bit code on a
+   16-bit stack, it gets its 16-bit frame there.
 
 ---
 
