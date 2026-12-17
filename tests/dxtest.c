@@ -433,6 +433,10 @@ static void t_driver_palette(void)
     UINT n = RealizePalette(dc);
     CHECK(ExtEscape(dc, 0x7018, 0, NULL, sizeof r2, (LPSTR)r2) > 0 && r2[0] > r[0],
           "a realized palette (%u colours) did not reach the driver: SetPalette calls %u -> %u", n, r[0], r2[0]);
+    /* the colours red first (a COLORREF), as ATI BASE shows them */
+    if (r2[1] >= 10 && r2[1] < 246)
+        CHECK((r2[3] & 0xFF) == 0x12 && (r2[3] >> 8) == 0x34 && (r2[4] & 0xFF) >= 0x40 && (r2[4] & 0xFF) < 0x54,
+              "SetPalette colour %04x%04x is not red, green, blue", r2[4], r2[3]);
     note("driver palette: %u SetPalette calls, the last from %u, %u colours", r2[0], r2[1], r2[2]);
     SelectPalette(dc, old, FALSE);
     RealizePalette(dc);

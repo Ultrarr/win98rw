@@ -324,7 +324,7 @@ EXPORT BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp)
     return ok != 0;
 }
 
-/* SetPalette(start, count, lpRGBQUADs): the colours into the hardware,
+/* SetPalette(start, count, lpColors): the colours into the hardware,
  * as Windows 98's GDI gives them to the display driver. A chip whose
  * DAC is not reached through the VGA ports in its own modes (the Mach64
  * family) needs this. 0: no driver, or it has no SetPalette. */
@@ -332,9 +332,16 @@ int drv_set_palette(int first, int n, const RGBQUAD *pal)
 {
     if (!drv_on || screen_away || !fn_setpal || !unmap_ls || n <= 0)
         return 0;
-    RGBQUAD buf[256];
-    memcpy(buf, pal, (unsigned)n * sizeof *pal);
-    u32 p = map_ls(buf, (u32)n * sizeof *pal);
+    /* red first, as in a COLORREF: ATI BASE (Rage Pro) shows red and
+     * blue swapped when given RGBQUADs */
+    u8 buf[256 * 4];
+    for (int i = 0; i < n; i++) {
+        buf[i * 4] = pal[i].rgbRed;
+        buf[i * 4 + 1] = pal[i].rgbGreen;
+        buf[i * 4 + 2] = pal[i].rgbBlue;
+        buf[i * 4 + 3] = 0;
+    }
+    u32 p = map_ls(buf, (u32)n * 4);
     if (!p)
         return 0;
     u16 a[4] = { (u16)first, (u16)n, hi(p), lo(p) };

@@ -702,7 +702,8 @@ copy, kept outside the repository:
   IRETD. W16TEST.DRV installs a temporary INT 2Fh hook, checks both
   returns and restores the original vector.
 - Colours at 8 bpp go to the driver's `SetPalette(start, count,
-  lpRGBQUADs)` (ordinal 22) when it exports one, as GDI on Windows 98
+  lpColors)` (ordinal 22) when it exports one, four bytes each, red,
+  green, blue, 0 (ATI BASE showed red and blue swapped with RGBQUADs), as GDI on Windows 98
   gives them; only a driver without it gets VBE 4F09h or the VGA DAC
   ports. A Mach64 (Rage Pro, ATI BASE in 86Box) does not show colours
   written to the VGA ports in its own modes. W16RECT.DRV counts the
