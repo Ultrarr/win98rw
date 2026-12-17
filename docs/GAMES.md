@@ -109,8 +109,14 @@ BltFast(WAIT) instead of asking the driver again
 With #484 the menus draw on the 86Box screen with the HAL on: logo,
 panels, Quit and stars. A capture through GDI inside the guest still
 shows them black, because with a hardware flip chain GDI reads the page
-it draws on, not the page on screen (VSPROBE shows the same for every
-other flip).
+it draws on, not the page on screen. Windows 98 SE on the same profile
+(ATI BASE from the vendor disk) does the same: the menu is drawn on
+screen, the GDI capture is black apart from the dialog's white frame
+around the logo (static 1753), which win98rw's capture lacks. VSPROBE on
+SE returned the same BltFast, Flip and read-back results; its GetPixel
+after a flip gives GDI's own palette colours, never the DirectDraw
+palette's, where win98rw follows the DirectDraw palette (#460). SE's
+caps2 lacks `DDCAPS2_CERTIFIED`, which win98rw sets for every driver.
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 
