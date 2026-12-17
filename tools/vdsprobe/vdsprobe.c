@@ -95,6 +95,7 @@ static void one(const char *what, unsigned long a, int ptrs)
  * the command line in hex, else HKEY_DYN_DATA).
  * Logs the registers and the buffer. */
 static unsigned char abuf[64];
+static unsigned char ablk[0x222];          /* the driver passes such a block at DS:SI */
 static unsigned long devnode;
 
 /* KERNEL's registry calls of Windows 95/98 (by ordinal, mk/win16.mk) */
@@ -169,8 +170,11 @@ static void aud(void)
     for (k = 0; k < 2; k++) {
         unsigned short bseg = FP_SEG((void far *)abuf), boff = FP_OFF((void far *)abuf);
         unsigned long kk = k;
+        /* as ES1688.DRV: the buffer zeroed but for A7h in its first byte */
         for (i = 0; i < sizeof abuf; i++)
-            abuf[i] = 0xA5;
+            abuf[i] = k ? 0 : 0xA5;
+        if (k)
+            abuf[0] = 0xA7;
         _asm {
             .386
             push es
@@ -188,7 +192,8 @@ static void aud(void)
             mov ecx, devnode
         nodn:
             mov edx, kk
-            xor esi, esi
+            mov esi, offset ablk
+            and esi, 0FFFFh
             xor edi, edi
             clc
             call dword ptr entry
