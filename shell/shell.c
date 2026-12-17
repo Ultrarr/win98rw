@@ -45,6 +45,7 @@
 #define TIMER_START 4
 #define TIMER_RUNONCE 5
 #define TIMER_TIP 6         /* the pointer rested on an icon or the clock: its tip */
+#define TIMER_FS 7          /* a window went away while the bar was behind a full-screen one */
 static void runonce_check(void);
 #define ICON_W 75           /* desktop shortcut grid */
 #define ICON_H 70
@@ -1753,6 +1754,9 @@ static void tray_tick(void)
 static int desk_test_done;
 static void desk_tick(void);
 
+static int bar_behind;
+static void bar_fullscreen_check(void);
+
 static void test_tick(void)
 {
     RECT r;
@@ -1854,6 +1858,12 @@ static void test_tick(void)
             return;
         }
         if (start_down) { test_step--; return; }
+        /* the other program's window covers the screen: the bar goes
+         * behind it, and comes back when the program ends (case 7) */
+        SetWindowPos(test_wnd, NULL, 0, 0, scr_w, scr_h, SWP_NOZORDER);
+        SetForegroundWindow(test_wnd);
+        bar_fullscreen_check();
+        if (!bar_behind) { test_end(53, "the bar did not go behind a full-screen window"); return; }
         PostMessageA(test_wnd, WM_CLOSE, 0, 0);
         return;
     }
@@ -1865,6 +1875,12 @@ static void test_tick(void)
             return;
         }
         if (has_task(test_wnd)) { test_end(15, "task button left after GUITEST.EXE ended"); return; }
+        static int back;
+        if (bar_behind || !(GetWindowLongA(bar, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
+            if (++back > 10) { test_end(54, "the bar stayed behind after the full-screen program ended"); return; }
+            test_step--;
+            return;
+        }
         test_wnd = NULL;
         return;
     }
@@ -1953,7 +1969,6 @@ static void test_tick(void)
  * full-screen game), as Windows 98's taskbar does, and comes back on top
  * when another window is active. Checked on activation and with the
  * clock, since a game often sizes its window after it got active. */
-static int bar_behind;
 static void bar_fullscreen_check(void)
 {
     HWND f = GetForegroundWindow();
@@ -2006,7 +2021,14 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         HWND was = active;
         switch (wp & 0x7fff) {
         case HSHELL_WINDOWCREATED: task_add(t); break;
-        case HSHELL_WINDOWDESTROYED: task_icon_forget(t); task_remove(t); if (active == t) active = NULL; break;
+        case HSHELL_WINDOWDESTROYED:
+            task_icon_forget(t);
+            task_remove(t);
+            if (active == t) active = NULL;
+            /* a full-screen game that ends may leave no window active (no
+             * HSHELL_WINDOWACTIVATED follows): look again once it is gone */
+            if (bar_behind) SetTimer(w, TIMER_FS, 200, NULL);
+            break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); bar_fullscreen_check(); break;
         case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;
         case HSHELL_LANGUAGE: bar_metrics_ok = 0; InvalidateRect(w, NULL, FALSE); return 0;
@@ -2106,6 +2128,9 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             GetClientRect(w, &r);
             r.left = r.right - clock_w - 2;
             InvalidateRect(w, &r, FALSE);
+        } else if (wp == TIMER_FS) {
+            KillTimer(w, TIMER_FS);
+            bar_fullscreen_check();
         } else if (wp == TIMER_TIP) {
             KillTimer(w, TIMER_TIP);
             tip_show();
