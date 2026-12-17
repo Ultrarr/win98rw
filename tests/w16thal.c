@@ -295,12 +295,21 @@ __declspec(dllexport) void WINAPI W16THAL_Alpha(DWORD *out)
 
 /* Colour fills and same-size copies. Like BASE, take explicit keys
  * in the callback packet and prefer the source if both are supplied. */
+/* the next n blits answer DDERR_WASSTILLDRAWING, as a busy blitter does */
+static DWORD blt_busy;
+__declspec(dllexport) void WINAPI W16THAL_SetBltBusy(DWORD n) { blt_busy = n; }
+
 static DWORD WINAPI blt(LPDDHAL_BLTDATA d)
 {
     calls += 0x100;
     LPDDRAWI_DDRAWSURFACE_LCL dl = d->lpDDDestSurface, sl = d->lpDDSrcSurface;
     if (!dl)
         return HANDLED;                 /* W16TEST's call with empty data */
+    if (blt_busy) {
+        blt_busy--;
+        d->ddRVal = DDERR_WASSTILLDRAWING;
+        return HANDLED;
+    }
     check_nonlocal(dl);
     if (sl)
         check_nonlocal(sl);

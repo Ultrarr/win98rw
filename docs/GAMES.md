@@ -100,9 +100,12 @@ while the game's frames were right: GDI32 wrote the 8 bpp palette only
 to the VGA DAC ports, which the Rage Pro does not show in ATI BASE's
 modes. GDI32 now gives the colours to the driver's `SetPalette`, red
 first (#481); the match and the desktop after Quit then matched the
-guest's own captures. Still open on this profile: the front-end menus
-stay black on screen and in GDI captures; only the star strip and the
-cursor show. DDRAW reports HAL version 0 and a 300 KiB heap there.
+guest's own captures. The front-end menus then stayed black on screen
+and in GDI captures, but drew with `W98RW_DDHAL=0`. VSPROBE showed why:
+BASE's Blt callback answers `DDERR_WASSTILLDRAWING` for a copy right
+after the fill of its source, and DDRAW passed that to Worms'
+BltFast(WAIT) instead of asking the driver again
+([busy blitter](directx/ddraw.md#hardware-blits-and-a-busy-blitter)).
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 

@@ -257,6 +257,26 @@ win98rw use `W32RUN FLIPPROBE /T`. The results are in
 retrace bit over on every read of port 3DAh, so the counts of refused
 flips there depend on how often a driver reads it, not on time.
 
+### Off-screen video memory to the screen
+
+Build `build/VSPROBE.EXE` with `make images`. Full screen at 640×480×8
+with a 256-colour palette, it fills a 240×150 off-screen surface in
+video memory and in system memory four ways (Lock, colour fill, GetDC
+with FillRect, GetDC with StretchDIBits) and copies it to the primary
+three ways (Blt, BltFast, GDI BitBlt between the surfaces' DCs). Then
+it draws as Worms Armageddon's menus do: a flip chain with and without
+`DDSCAPS_3DDEVICE`, BltFast(WAIT) from a 240×150 and a 640×480
+surface into the back buffer with and without the source key, and
+Flip(WAIT) with the back buffer as target. Each line gives the value
+wanted, every result, the bytes read back through Lock and GDI's
+GetPixel. It runs on the default device and on an emulation-only one.
+Without switches it appends to `C:\VSPROBE.LOG`; every line also goes
+to the debugger output (`W98RW_TRACE=2` puts it in the kernel log on
+86Box). After a flip GetPixel reads the page GDI draws on, so with a
+hardware flip chain it shows every other frame. On the Rage Pro's BASE
+HAL it found the blitter's busy answer reaching the program
+([ddraw.md](../directx/ddraw.md#hardware-blits-and-a-busy-blitter)).
+
 ### Comparing primary gamma with Windows 98
 
 Build `build/GAMPROBE.EXE` with `make images`. It logs both GetCaps
