@@ -28,7 +28,7 @@ setup program where it has one.
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, the game | #197 | |
-| Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481) | the intro stage stays black (QEMU); the menus stay black on Rage Pro BASE |
+| Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 (HAL enabled or disabled) and with VBE | keep activation after the splash closes and share the Win16 log across processes | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
@@ -106,6 +106,11 @@ BASE's Blt callback answers `DDERR_WASSTILLDRAWING` for a copy right
 after the fill of its source, and DDRAW passed that to Worms'
 BltFast(WAIT) instead of asking the driver again
 ([busy blitter](directx/ddraw.md#hardware-blits-and-a-busy-blitter)).
+With #484 the menus draw on the 86Box screen with the HAL on: logo,
+panels, Quit and stars. A capture through GDI inside the guest still
+shows them black, because with a hardware flip chain GDI reads the page
+it draws on, not the page on screen (VSPROBE shows the same for every
+other flip).
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 
