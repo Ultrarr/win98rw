@@ -10,6 +10,11 @@
  * (Fallout), and on the desktop afterwards. The log goes to
  * C:\PALPROBE.LOG (appended) and the debugger output, or the debugger
  * output alone with /T.
+ * /D instead measures colour matching on the 8-bit desktop: for a grid of
+ * RGB colours the 8x8 pattern a solid brush fills (each pixel as the
+ * static colour GetPixel returns: a-j entries 0-9, k-t entries 246-255,
+ * ? another), GetNearestColor and SetPixel, and the same with
+ * PALETTERGB, PALETTEINDEX and a realized logical palette.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #include <windows.h>
@@ -147,13 +152,121 @@ static void done_primary(void)
     prim = NULL;
 }
 
+
+/* /D: colour matching on the 8-bit desktop */
+static PALETTEENTRY sp_e[256];
+
+static char static_of(COLORREF c)
+{
+    for (int k = 0; k < 20; k++) {
+        int i = k < 10 ? k : 236 + k;
+        if (RGB(sp_e[i].peRed, sp_e[i].peGreen, sp_e[i].peBlue) == (c & 0xFFFFFF))
+            return (char)('a' + k);
+    }
+    return '?';
+}
+
+static int index_of(COLORREF c)
+{
+    for (int i = 0; i < 256; i++)
+        if (RGB(sp_e[i].peRed, sp_e[i].peGreen, sp_e[i].peBlue) == (c & 0xFFFFFF))
+            return i;
+    return -1;
+}
+
+/* the 8x8 pattern of a brush of c filled at x,y (brush origin 0,0) */
+static void pattern(HDC dc, const char *what, COLORREF c, int x, int y)
+{
+    char pat[65];
+    HBRUSH b = CreateSolidBrush(c);
+    RECT r = { x, y, x + 8, y + 8 };
+    FillRect(dc, &r, b);
+    DeleteObject(b);
+    GdiFlush();
+    for (int j = 0; j < 8; j++)
+        for (int i = 0; i < 8; i++)
+            pat[j * 8 + i] = static_of(GetPixel(dc, x + i, y + j));
+    pat[64] = 0;
+    COLORREF nc = GetNearestColor(dc, c);
+    COLORREF sp = SetPixel(dc, x + 9, y, c);
+    COLORREF gp = GetPixel(dc, x + 9, y);
+    wsprintfA(line, "D %s %08lx at %d,%d: nearest %06lx (%d) setpixel %06lx get %06lx (%d) %s", what,
+              (unsigned long)c, x, y, (unsigned long)(nc & 0xFFFFFF), index_of(nc), (unsigned long)(sp & 0xFFFFFF),
+              (unsigned long)(gp & 0xFFFFFF), index_of(gp), pat);
+    note(line);
+}
+
+static void desktop_matching(void)
+{
+    HDC dc = GetDC(win);
+    GetSystemPaletteEntries(dc, 0, 256, sp_e);
+    wsprintfA(line, "D bits %d, statics:", GetDeviceCaps(dc, BITSPIXEL));
+    for (int k = 0; k < 20; k++) {
+        int i = k < 10 ? k : 236 + k;
+        wsprintfA(line + lstrlenA(line), " %06lx", rgb(&sp_e[i]));
+    }
+    note(line);
+    static const int lv[9] = { 0, 32, 64, 96, 128, 160, 192, 224, 255 };
+    for (int r = 0; r < 9; r++)
+        for (int g = 0; g < 9; g++)
+            for (int b = 0; b < 9; b++)
+                pattern(dc, "rgb", RGB(lv[r], lv[g], lv[b]), 0, 0);
+    for (int v = 0; v < 256; v += 8) {
+        pattern(dc, "grey", RGB(v, v, v), 0, 0);
+        pattern(dc, "red", RGB(v, 0, 0), 0, 0);
+        pattern(dc, "blue", RGB(0, 0, v), 0, 0);
+    }
+    /* brush alignment: the same colours away from the origin */
+    pattern(dc, "rgb", RGB(96, 160, 32), 3, 5);
+    pattern(dc, "rgb", RGB(96, 160, 32), 16, 8);
+    pattern(dc, "grey", RGB(100, 100, 100), 3, 5);
+    pattern(dc, "rgb", 0x00e829cd, 0, 0);
+    pattern(dc, "rgb", 0x00749d19, 0, 0);
+    /* PALETTERGB and PALETTEINDEX with the default palette */
+    pattern(dc, "palrgb", 0x02000000 | RGB(96, 160, 32), 0, 0);
+    pattern(dc, "palrgb", 0x02000000 | RGB(100, 100, 100), 0, 0);
+    static const int pi[] = { 0, 7, 9, 10, 11, 15, 19, 20, 21, 100, 245, 246, 255 };
+    for (int i = 0; i < (int)(sizeof pi / sizeof pi[0]); i++)
+        pattern(dc, "palindex", PALETTEINDEX(pi[i]), 0, 0);
+    /* a realized logical palette in the DC */
+    struct { WORD v, n; PALETTEENTRY e[64]; } lp;
+    lp.v = 0x300;
+    lp.n = 64;
+    for (int i = 0; i < 64; i++) {
+        COLORREF k = colour(i);
+        lp.e[i].peRed = GetRValue(k);
+        lp.e[i].peGreen = GetGValue(k);
+        lp.e[i].peBlue = GetBValue(k);
+        lp.e[i].peFlags = 0;
+    }
+    HPALETTE hp = CreatePalette((LOGPALETTE *)&lp);
+    HPALETTE old = SelectPalette(dc, hp, FALSE);
+    UINT n = RealizePalette(dc);
+    GetSystemPaletteEntries(dc, 0, 256, sp_e);
+    wsprintfA(line, "D realized %u: entry 0 %06lx at system %d", n, (unsigned long)colour(0), index_of(colour(0)));
+    note(line);
+    pattern(dc, "own rgb", colour(5), 0, 0);
+    pattern(dc, "own palrgb", 0x02000000 | colour(5), 0, 0);
+    pattern(dc, "own palindex", PALETTEINDEX(5), 0, 0);
+    pattern(dc, "own palindex", PALETTEINDEX(70), 0, 0);
+    pattern(dc, "own rgb", RGB(96, 160, 32), 0, 0);
+    pattern(dc, "own palrgb", 0x02000000 | RGB(96, 160, 32), 0, 0);
+    SelectPalette(dc, old, FALSE);
+    RealizePalette(dc);
+    DeleteObject(hp);
+    ReleaseDC(win, dc);
+}
+
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    int t = 0;
-    for (const char *p = cmd; *p; p++)
+    int t = 0, dmode = 0;
+    for (const char *p = cmd; *p; p++) {
         if ((*p == '/' || *p == '-') && (p[1] | 32) == 't')
             t = 1;
+        if ((*p == '/' || *p == '-') && (p[1] | 32) == 'd')
+            dmode = 1;
+    }
     if (!t) {
         log_file = CreateFileA("C:\\PALPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
                                FILE_ATTRIBUTE_NORMAL, NULL);
@@ -171,6 +284,12 @@ void __stdcall start(void)
     win = CreateWindowExA(WS_EX_TOPMOST, "palprobe", "PALPROBE", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL,
                           wc.hInstance, NULL);
     pump();
+    if (dmode) {
+        desktop_matching();
+        DestroyWindow(win);
+        note("PALPROBE: done");
+        ExitProcess(0);
+    }
     syspal("desktop");
     brushes("desktop");
     HRESULT hr = DirectDrawCreate(NULL, &dd, NULL);
