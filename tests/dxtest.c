@@ -410,6 +410,41 @@ static void t_alttab(IDirectDraw *dd, DWORD desk_w, DWORD desk_bpp)
     note("Alt+Tab checks done");
 }
 
+#ifdef DXTEST_HAL
+/* GDI gives a display driver its colours through SetPalette, as Windows
+ * 98 does: a Mach64's DAC is not reached through the VGA ports in the
+ * driver's modes. W16RECT.DRV counts the calls (escape 7018h). */
+static void t_driver_palette(void)
+{
+    HDC dc = GetDC(NULL);
+    WORD r[5], r2[5];
+    if (ExtEscape(dc, 0x7018, 0, NULL, sizeof r, (LPSTR)r) <= 0 || GetDeviceCaps(dc, BITSPIXEL) != 8) {
+        ReleaseDC(NULL, dc);
+        return;                     /* not W16RECT.DRV at 8 bpp */
+    }
+    CHECK(r[0] > 0, "GDI gave the display driver no SetPalette call");
+    struct { WORD ver, n; PALETTEENTRY e[20]; } lp = { 0x300, 20, { { 0 } } };
+    for (int i = 0; i < 20; i++) {
+        lp.e[i].peRed = 0x12; lp.e[i].peGreen = 0x34; lp.e[i].peBlue = (BYTE)(0x40 + i);
+        lp.e[i].peFlags = PC_NOCOLLAPSE;
+    }
+    HPALETTE pal = CreatePalette((LOGPALETTE *)&lp);
+    HPALETTE old = SelectPalette(dc, pal, FALSE);
+    UINT n = RealizePalette(dc);
+    CHECK(ExtEscape(dc, 0x7018, 0, NULL, sizeof r2, (LPSTR)r2) > 0 && r2[0] > r[0],
+          "a realized palette (%u colours) did not reach the driver: SetPalette calls %u -> %u", n, r[0], r2[0]);
+    /* the colours red first (a COLORREF), as ATI BASE shows them */
+    if (r2[1] >= 10 && r2[1] < 246)
+        CHECK((r2[3] & 0xFF) == 0x12 && (r2[3] >> 8) == 0x34 && (r2[4] & 0xFF) >= 0x40 && (r2[4] & 0xFF) < 0x54,
+              "SetPalette colour %04x%04x is not red, green, blue", r2[4], r2[3]);
+    note("driver palette: %u SetPalette calls, the last from %u, %u colours", r2[0], r2[1], r2[2]);
+    SelectPalette(dc, old, FALSE);
+    RealizePalette(dc);
+    DeleteObject(pal);
+    ReleaseDC(NULL, dc);
+}
+#endif
+
 void __stdcall start(void)
 {
     on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
@@ -450,6 +485,8 @@ void __stdcall start(void)
          * creation mode of the others. */
         if (gamma_only)
             t_gamma_caps(1, 1);
+        if (on_w98rw && !gamma_only && !video_only && !nonlocal_only)
+            t_driver_palette();
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");

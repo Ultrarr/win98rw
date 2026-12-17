@@ -145,6 +145,8 @@ static void dac_write(int first, int n)
 /* colours first..first+n-1 into the DAC */
 void dac_load(int first, int n, const RGBQUAD *pal)
 {
+    if (drv_set_palette(first, n, pal))
+        return;
     if (!dac_vga) {
         /* VBE 4F09 for a RAMDAC that is not VGA compatible; a BIOS that
          * lacks it (QEMU's) gets the VGA ports */
