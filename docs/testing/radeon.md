@@ -115,6 +115,12 @@ With that BIOS and EXTRA installed as above, on 17 December 2026 (QEMU
 So on QEMU RV100 EnableDevice now matches SE as far as SE itself gets;
 the rest needs a command processor that QEMU lacks.
 
+One layout difference remains and does not change this path: SE places
+the mini-VDD's PG_VM allocations (`_PageAllocate` type 0 for the system
+VM, e.g. 4 pages at 823E8000h) and its 32768-page `PR_SYSTEM`
+reservation for the frame buffer (823EC000h) in the shared arena below
+C0000000h; win98rw places both at C0000000h and above.
+
 To see which DeviceIoControl calls a driver's DLL makes on SE, set a
 hardware breakpoint at the VxD's control procedure (DDB+18h) for EAX =
 23h, log the DIOCParams (code, buffers, sizes) and set a breakpoint at
