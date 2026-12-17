@@ -992,7 +992,11 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    an interrupt that stopped 32-bit code, the host runs it on a 16-bit
    stack of its own with a frame that returns to a 16-bit host stub,
    which restores the interrupted state; interrupting 16-bit code on a
-   16-bit stack, it gets its 16-bit frame there.
+   16-bit stack, it gets its 16-bit frame there. The handler sends its
+   EOI to the real PIC (IOPL 3), which VPICD never sees, so the return
+   from the handler counts as the system VM's virtual EOI: a VxD that
+   virtualises the IRQ gets its EOI_Proc then. DIOCTEST code 9 steps 3
+   and 4.
 
 ---
 
