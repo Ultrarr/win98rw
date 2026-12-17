@@ -91,9 +91,55 @@ static void one(const char *what, unsigned long a, int ptrs)
 
 /* The ESS AudioDrive VxD's protected-mode API (device 33F6h), as
  * ES1688.DRV calls it after DRV_OPEN: EAX = 1, EDX = 0 (version, ECX = 2),
- * then EDX = 1 with ES:BX = a 32-byte buffer (ECX = the devnode; 0 here).
+ * then EDX = 1 with ES:BX = a 32-byte buffer and ECX = the devnode (from
+ * the command line in hex, else HKEY_DYN_DATA).
  * Logs the registers and the buffer. */
 static unsigned char abuf[64];
+static unsigned long devnode;
+
+/* KERNEL's registry calls of Windows 95/98 (by ordinal, mk/win16.mk) */
+extern long FAR PASCAL K_RegOpenKey(unsigned long, LPCSTR, unsigned long FAR *);
+extern long FAR PASCAL K_RegEnumKey(unsigned long, unsigned long, LPSTR, unsigned long);
+extern long FAR PASCAL K_RegQueryValueEx(unsigned long, LPCSTR, unsigned long FAR *, unsigned long FAR *,
+                                         LPBYTE, unsigned long FAR *);
+extern long FAR PASCAL K_RegCloseKey(unsigned long);
+
+static unsigned long hexval(LPCSTR p)
+{
+    unsigned long v = 0;
+    for (; *p; p++) {
+        char c = *p;
+        if (c >= '0' && c <= '9') v = v << 4 | (c - '0');
+        else if ((c | 0x20) >= 'a' && (c | 0x20) <= 'f') v = v << 4 | ((c | 0x20) - 'a' + 10);
+        else break;
+    }
+    return v;
+}
+
+/* The CONFIGMG devnode of ROOT\*ESS1681\0000: the key under
+ * HKEY_DYN_DATA\Config Manager\Enum whose HardWareKey names it */
+static unsigned long find_devnode(void)
+{
+    unsigned long en, k, i, n, type;
+    static char name[64], hw[128];
+    if (K_RegOpenKey(0x80000006UL, "Config Manager\\Enum", &en))
+        return 0;
+    for (i = 0; !K_RegEnumKey(en, i, name, sizeof name); i++) {
+        if (K_RegOpenKey(en, name, &k))
+            continue;
+        n = sizeof hw;
+        hw[0] = 0;
+        if (!K_RegQueryValueEx(k, "HardWareKey", NULL, &type, (LPBYTE)hw, &n) && !lstrcmpi(hw, "ROOT\\*ESS1681\\0000")) {
+            K_RegCloseKey(k);
+            K_RegCloseKey(en);
+            return hexval(name);
+        }
+        K_RegCloseKey(k);
+    }
+    K_RegCloseKey(en);
+    return 0;
+}
+
 static void aud(void)
 {
     unsigned short s = 0, o = 0, i, k;
@@ -112,6 +158,10 @@ static void aud(void)
         pop es
     }
     entry = (unsigned long)s << 16 | o;
+    if (!devnode)
+        devnode = find_devnode();
+    wsprintf(line, "VDSPROBE: devnode of ROOT\\*ESS1681\\0000: %lx", devnode);
+    note();
     wsprintf(line, "VDSPROBE: AUDDRV entry %04x:%04x", s, o);
     note();
     if (!entry)
@@ -133,6 +183,10 @@ static void aud(void)
             mov ecx, kk
             xor ecx, 1
             shl ecx, 1
+            cmp kk, 1
+            jne short nodn
+            mov ecx, devnode
+        nodn:
             mov edx, kk
             xor esi, esi
             xor edi, edi
@@ -165,7 +219,8 @@ int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {
     OFSTRUCT of;
     unsigned char far *bda = (unsigned char far *)MK_FP((unsigned short)&_0040H, 0);
-    (void)inst; (void)prev; (void)cmd; (void)show;
+    (void)inst; (void)prev; (void)show;
+    devnode = hexval(cmd);          /* VDSPROBE [devnode in hex] */
     log_file = OpenFile("C:\\VDSPROBE.LOG", &of, OF_READWRITE);
     if (log_file == HFILE_ERROR)
         log_file = OpenFile("C:\\VDSPROBE.LOG", &of, OF_CREATE | OF_READWRITE);
