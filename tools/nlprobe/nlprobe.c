@@ -265,6 +265,15 @@ static void escapes(const char *when)
         wsprintfA(what, "%x", e[i].code);
         hexdump(what, out, e[i].nout);
     }
+    /* DDVERSIONINFO as DirectDraw sends it (DCICOMMAND 3075, DCICMD
+     * with DD_VERSION 200h), for three runtime versions */
+    static const DWORD vers[] = { 0x500, 0x600, 0x700 };
+    for (unsigned i = 0; i < 3; i++) {
+        DWORD cmd[5] = { 13, vers[i], 0, 0x200, 0 }, v[3] = { 0x11111111, 0x22222222, 0x33333333 };
+        int r = ExtEscape(dc, 3075, sizeof cmd, (LPCSTR)cmd, sizeof v, (LPSTR)v);
+        wsprintfA(line, "NLPROBE: DDVERSIONINFO %lx %s -> %d: %08lx %08lx %08lx", vers[i], when, r, v[0], v[1], v[2]);
+        note(line);
+    }
     DeleteDC(dc);
 }
 

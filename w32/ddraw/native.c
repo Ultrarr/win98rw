@@ -791,7 +791,18 @@ static int connect_driver(void)
     if (!r)
         return 0;
     DWORD ver[3] = { 0 };
-    esc(DDVERSIONINFO, DD_RUNTIME_VERSION, ver, sizeof ver);
+    DWORD rtv = DD_RUNTIME_VERSION;
+    {   /* diagnostic (C06d): W98RW_DDRTVER=<hex> sends another runtime version */
+        char t[12];
+        DWORD n = GetEnvironmentVariableA("W98RW_DDRTVER", t, sizeof t);
+        if (n && n < sizeof t) {
+            rtv = 0;
+            for (char *p = t; *p; p++)
+                rtv = rtv * 16 + (DWORD)(*p <= '9' ? *p - '0' : (*p | 32) - 'a' + 10);
+        }
+    }
+    int vr = esc(DDVERSIONINFO, rtv, ver, sizeof ver);
+    dbgout("ddraw: DDVERSIONINFO %x -> %d, HAL version %x\n", rtv, vr, ver[0]);
     if (esc(DDGET32BITDRIVERNAME, 0, &dn, sizeof dn) <= 0 || !dn.szName[0]) {
         dbgout("ddraw: the display driver names no HAL DLL\n");
         return 0;
@@ -837,7 +848,13 @@ int native_init(void)
     DWORD hinst = 0;
     struct w16_ddhal *h0 = halinfo();
     DWORD before = h0 ? h0->calls : 0;
-    if (esc(DDCREATEDRIVEROBJECT, 0, &hinst, sizeof hinst) <= 0)
+    DWORD p1 = 0;
+    {   /* diagnostic (C06d): W98RW_DDCREATEP1=1 passes DriverInit's result */
+        char t[4];
+        if (GetEnvironmentVariableA("W98RW_DDCREATEP1", t, sizeof t) == 1 && t[0] == '1')
+            p1 = driver_context;
+    }
+    if (esc(DDCREATEDRIVEROBJECT, p1, &hinst, sizeof hinst) <= 0)
         return 0;
     struct w16_ddhal *h = halinfo();
     if (!h || h->calls == before) {
