@@ -12,6 +12,12 @@
  * /P dumps the configuration space of every PCI function on buses 0
  * and 1 (mechanism 1, ports CF8h/CFCh) before and after DirectDrawCreate:
  * the AGP bridge's aperture registers and both AGP capability blocks.
+ * /E sends the ATI display driver the escapes its own DLLs use to read
+ * the driver's state (7302h, 73F0h, 7306h function 14000Bh, 7313h), with
+ * the inputs seen on win98rw (W98RW_ESCTRACE), before and after
+ * DirectDrawCreate, and dumps the replies. /D saves the driver's data
+ * segment (the 32 KiB around the shared block that escape 73F0h names)
+ * to C:\NLDS-BEFORE.BIN and C:\NLDS-CREATED.BIN, to compare driver state.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0500
@@ -231,6 +237,78 @@ static void pci_dump(const char *when)
             }
 }
 
+static void hexdump(const char *what, const BYTE *b, int n)
+{
+    for (int o = 0; o < n; o += 32) {
+        char *q = line + wsprintfA(line, "NLPROBE: %s +%02x:", what, o);
+        for (int i = o; i < n && i < o + 32; i += 4)
+            q += wsprintfA(q, " %08lx", *(const DWORD *)(b + i));
+        note(line);
+    }
+}
+
+/* the driver's replies to the escapes of its own DLLs */
+static void escapes(const char *when)
+{
+    HDC dc = CreateDCA("DISPLAY", NULL, NULL, NULL);
+    static BYTE out[256];
+    static const struct { int code, nin, nout; DWORD in[4]; } e[] = {
+        { 0x7302, 4, 152, { 0x98 } },
+        { 0x73F0, 4, 92, { 0x5C } },
+        { 0x7306, 16, 8, { 0x10, 0x14000B, 0, 0 } },
+        { 0x7313, 0, 4, { 0 } },
+    };
+    for (unsigned i = 0; i < sizeof e / sizeof e[0]; i++) {
+        memset(out, 0, sizeof out);
+        int r = ExtEscape(dc, e[i].code, e[i].nin, e[i].nin ? (LPCSTR)e[i].in : NULL, e[i].nout, (LPSTR)out);
+        wsprintfA(line, "NLPROBE: escape %x %s -> %d", e[i].code, when, r);
+        note(line);
+        char what[16];
+        wsprintfA(what, "%x", e[i].code);
+        hexdump(what, out, e[i].nout);
+    }
+    /* DDVERSIONINFO as DirectDraw sends it (DCICOMMAND 3075, DCICMD
+     * with DD_VERSION 200h), for three runtime versions */
+    static const DWORD vers[] = { 0x500, 0x600, 0x700 };
+    for (unsigned i = 0; i < 3; i++) {
+        DWORD cmd[5] = { 13, vers[i], 0, 0x200, 0 }, v[3] = { 0x11111111, 0x22222222, 0x33333333 };
+        int r = ExtEscape(dc, 3075, sizeof cmd, (LPCSTR)cmd, sizeof v, (LPSTR)v);
+        wsprintfA(line, "NLPROBE: DDVERSIONINFO %lx %s -> %d: %08lx %08lx %08lx", vers[i], when, r, v[0], v[1], v[2]);
+        note(line);
+    }
+    DeleteDC(dc);
+}
+
+/* the display driver's data as its DLLs see it: the page the shared
+ * block of escape 73F0h lies in, 32 KiB */
+static void save_ds(const char *when)
+{
+    HDC dc = CreateDCA("DISPLAY", NULL, NULL, NULL);
+    DWORD in = 0x5C, out[23] = { 0 };
+    int r = ExtEscape(dc, 0x73F0, 4, (LPCSTR)&in, sizeof out, (LPSTR)out);
+    DeleteDC(dc);
+    DWORD base = out[2] & ~0xFFFu;
+    wsprintfA(line, "NLPROBE: data %s: escape %d, shared block %lx, base %lx", when, r, out[2], base);
+    note(line);
+    if (r <= 0 || !base || IsBadReadPtr((void *)base, 0x7F00))
+        return;
+    char name[40];
+    wsprintfA(name, "C:\\NLDS-%s.BIN", when);
+    HANDLE f = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    /* through a buffer of our own: WriteFile from the driver's pages
+     * reached the disk empty on win98rw */
+    static BYTE copy[0x7F00];
+    for (DWORD i = 0; i < sizeof copy; i++)
+        copy[i] = ((const BYTE *)base)[i];
+    DWORD n;
+    WriteFile(f, copy, sizeof copy, &n, NULL);
+    CloseHandle(f);
+    wsprintfA(line, "NLPROBE: data %s: %lu bytes in %s", when, n, name);
+    note(line);
+}
+
 void WINAPI start(void)
 {
     log_file = CreateFileA("C:\\NLPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
@@ -239,12 +317,20 @@ void WINAPI start(void)
     else
         SetFilePointer(log_file, 0, NULL, FILE_END);
     const char *cmd = GetCommandLineA();
-    int regs = 0, pci = 0;
+    int regs = 0, pci = 0, esc = 0, ds = 0;
     for (const char *c = cmd; *c; c++)
         if (c[0] == '/' && (c[1] == 'R' || c[1] == 'r'))
             regs = 1;
         else if (c[0] == '/' && (c[1] == 'P' || c[1] == 'p'))
             pci = 1;
+        else if (c[0] == '/' && (c[1] == 'E' || c[1] == 'e'))
+            esc = 1;
+        else if (c[0] == '/' && (c[1] == 'D' || c[1] == 'd'))
+            ds = 1;
+    if (ds)
+        save_ds("BEFORE");
+    if (esc)
+        escapes("before");
     if (pci)
         pci_dump("before");
     if (regs) {
@@ -263,6 +349,10 @@ void WINAPI start(void)
     IDirectDraw_Release(d1);
     IDirectDraw2_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL);
     gart_values("created");
+    if (esc)
+        escapes("created");
+    if (ds)
+        save_ds("CREATED");
     if (pci)
         pci_dump("created");
     DDCAPS hw = { 0 }, em = { 0 };

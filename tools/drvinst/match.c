@@ -200,7 +200,7 @@ static const char *class_name(unsigned long cls)
  * hardware ids from the most to the least precise, then the class code
  * ids as compatible ids. */
 void hw_pci_ids(struct hw_dev *d, unsigned ven, unsigned dev, unsigned long sub, unsigned rev,
-                unsigned long cls, int bus, int slot, int fn)
+                unsigned long cls, int bus, int slot, int fn, const char *path)
 {
     char b[80];
     memset(d, 0, sizeof *d);
@@ -221,9 +221,13 @@ void hw_pci_ids(struct hw_dev *d, unsigned ven, unsigned dev, unsigned long sub,
     add_id(d, b);
     snprintf(b, sizeof b, "PCI\\CC_%04lX", (cls >> 8) & 0xFFFF);
     add_id(d, b);
-    snprintf(d->instance, sizeof d->instance,
-             "PCI\\VEN_%04X&DEV_%04X&SUBSYS_%08lX&REV_%02X\\BUS_%02X&DEV_%02X&FUNC_%02X",
-             ven, dev, sub, rev, bus & 0xFF, slot & 0xFF, fn & 0xFF);
+    if (path && *path)          /* behind a PCI-to-PCI bridge (hwscan.c) */
+        snprintf(d->instance, sizeof d->instance, "PCI\\VEN_%04X&DEV_%04X&SUBSYS_%08lX&REV_%02X\\%s",
+                 ven, dev, sub, rev, path);
+    else
+        snprintf(d->instance, sizeof d->instance,
+                 "PCI\\VEN_%04X&DEV_%04X&SUBSYS_%08lX&REV_%02X\\BUS_%02X&DEV_%02X&FUNC_%02X",
+                 ven, dev, sub, rev, bus & 0xFF, slot & 0xFF, fn & 0xFF);
     snprintf(d->what, sizeof d->what, "PCI %04X:%04X %s", ven, dev, class_name(cls));
 }
 
@@ -267,7 +271,7 @@ int hw_from_text(struct hw_dev *d, const char *t)
         int k = sscanf(t + 4, "%x:%x:%lx:%x:%lx", &ven, &dev, &sub, &rev, &cls);
         if (k < 2)
             return -1;
-        hw_pci_ids(d, ven, dev, sub, rev, cls, 0, 0, 0);
+        hw_pci_ids(d, ven, dev, sub, rev, cls, 0, 0, 0, NULL);
         snprintf(d->what, sizeof d->what, "PCI %04X:%04X (given)", ven, dev);
         return 0;
     }

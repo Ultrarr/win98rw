@@ -252,7 +252,25 @@ EXPORT DWORD WINAPI GetPrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR def,
     return r;
 }
 
+static UINT profile_int(LPCSTR sec, LPCSTR key, INT def, LPCSTR file);
+
+/* W98RW_ESCTRACE=1 also logs these reads: display drivers' DLLs take
+ * options from INI files (docs/cleanroom/ati-base.md) */
 EXPORT UINT WINAPI GetPrivateProfileIntA(LPCSTR sec, LPCSTR key, INT def, LPCSTR file)
+{
+    UINT r = profile_int(sec, key, def, file);
+    static int on = -1;
+    if (on < 0) {
+        char t[4];
+        on = GetEnvironmentVariableA("W98RW_ESCTRACE", t, sizeof t) == 1 && t[0] == '1';
+    }
+    if (on)
+        dbg("profile: [%s] %s in %s (default %d) -> %d\n", sec ? sec : "(null)", key ? key : "(null)",
+            file ? file : "(null)", def, (int)r);
+    return r;
+}
+
+static UINT profile_int(LPCSTR sec, LPCSTR key, INT def, LPCSTR file)
 {
     char v[32];
     if (!GetPrivateProfileStringA(sec, key, "", v, sizeof v, file))

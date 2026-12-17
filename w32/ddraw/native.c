@@ -791,7 +791,8 @@ static int connect_driver(void)
     if (!r)
         return 0;
     DWORD ver[3] = { 0 };
-    esc(DDVERSIONINFO, DD_RUNTIME_VERSION, ver, sizeof ver);
+    int vr = esc(DDVERSIONINFO, DD_RUNTIME_VERSION, ver, sizeof ver);
+    dbgout("ddraw: DDVERSIONINFO %x -> %d, HAL version %x\n", DD_RUNTIME_VERSION, vr, ver[0]);
     if (esc(DDGET32BITDRIVERNAME, 0, &dn, sizeof dn) <= 0 || !dn.szName[0]) {
         dbgout("ddraw: the display driver names no HAL DLL\n");
         return 0;

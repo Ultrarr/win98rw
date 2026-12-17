@@ -417,6 +417,53 @@ EXPORT int WINAPI W98RW_GdiEscape16(int code, u32 pi, u32 po)
 /* Win32 buffers use a block the driver can reach, up to 4 KiB each way.
  * Escape, which has no output size, gets no output back. */
 #define ESC_MAX 4096
+static void esc_trace_more(int code, int n, const void *in, int no, const void *out);
+
+/* W98RW_ESCTRACE=1: each escape a 32-bit caller sends the display
+ * driver, with the first input and output DWORDs (docs/cleanroom/ati-base.md) */
+static void esc_trace(int code, int n, const void *in, int no, const void *out, int r)
+{
+    static int on = -1;
+    if (on < 0) {
+        char t[4];
+        on = GetEnvironmentVariableA("W98RW_ESCTRACE", t, sizeof t) == 1 && t[0] == '1';
+    }
+    if (!on)
+        return;
+    esc_trace_more(code, n, in, no, out);
+    const u32 *a = in, *b = out;
+    u32 iv[6] = { 0 }, ov[6] = { 0 };
+    for (int i = 0; i < 6 && a && (i + 1) * 4 <= n; i++)
+        iv[i] = a[i];
+    for (int i = 0; i < 6 && b && (i + 1) * 4 <= no; i++)
+        ov[i] = b[i];
+    dbgout("gdi: escape %x in %d [%x %x %x %x %x %x] out %d -> %d [%x %x %x %x %x %x]\n", code, n, iv[0], iv[1],
+           iv[2], iv[3], iv[4], iv[5], no, r, ov[0], ov[1], ov[2], ov[3], ov[4], ov[5]);
+}
+
+/* the buffers an ATI 7306h request points to (size, pointer pairs at
+ * DWORDs 2-3 and 4-5), after the call, and the rest of a long reply */
+static void esc_trace_more(int code, int n, const void *in, int no, const void *out)
+{
+    const u32 *a = in;
+    for (int k = 2; code == 0x7306 && a && k + 1 < 6 && (k + 2) * 4 <= n; k += 2) {
+        u32 len = a[k], p = a[k + 1];
+        if (!p || !len || len > 64 || p < 0x10000u || IsBadReadPtr((void *)p, len))
+            continue;
+        const u32 *v = (const u32 *)p;
+        for (u32 o = 0; o < len / 4; o += 8)
+            dbgout("gdi: escape %x buffer %x +%x: %x %x %x %x %x %x %x %x\n", code, p, o * 4, v[o],
+                   o + 1 < len / 4 ? v[o + 1] : 0, o + 2 < len / 4 ? v[o + 2] : 0, o + 3 < len / 4 ? v[o + 3] : 0,
+                   o + 4 < len / 4 ? v[o + 4] : 0, o + 5 < len / 4 ? v[o + 5] : 0, o + 6 < len / 4 ? v[o + 6] : 0,
+                   o + 7 < len / 4 ? v[o + 7] : 0);
+    }
+    const u32 *b = out;
+    for (int o = 6; b && (o + 1) * 4 <= no && o < 64; o += 8)
+        dbgout("gdi: escape %x out +%x: %x %x %x %x %x %x %x %x\n", code, o * 4, b[o], (o + 2) * 4 <= no ? b[o + 1] : 0,
+               (o + 3) * 4 <= no ? b[o + 2] : 0, (o + 4) * 4 <= no ? b[o + 3] : 0, (o + 5) * 4 <= no ? b[o + 4] : 0,
+               (o + 6) * 4 <= no ? b[o + 5] : 0, (o + 7) * 4 <= no ? b[o + 6] : 0, (o + 8) * 4 <= no ? b[o + 7] : 0);
+}
+
 int drv_escape(int code, int n, const void *in, int no, void *out)
 {
     static u8 *buf;
@@ -436,6 +483,7 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
     int r = W98RW_GdiEscape16(code, pi, po);
     if (out && no)
         memcpy(out, buf + ESC_MAX, (u32)no);
+    esc_trace(code, n, in, no, out, r);
     return r;
 }
 
