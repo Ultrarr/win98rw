@@ -28,6 +28,7 @@
 #include "../common/reg.h"
 #include "../common/creg.h"
 #include "../common/vendor/registry.h"
+#include "settings.h"
 
 static char reg_dir[128];
 static u32 dirty;                   /* bit 0 HKLM, bit 1 HKU */
@@ -199,6 +200,47 @@ static int ubuf(u32 buf, u32 pcb)   /* buf of *pcb bytes; either may be 0 */
 #define E_PARAM 87
 #define E_BADKEY 1010
 
+/* W98RW_REGTRACE=1: programs' opens, queries and writes in the kernel
+ * log, with the key's path, the value's name and what came back */
+static void key_path(struct rkey *k, char *b, u32 cap)
+{
+    struct rkey *ks[12];
+    u32 n = 0, o = 0;
+    for (; k && k->name && n < 12; k = k->parent)
+        ks[n++] = k;
+    b[0] = 0;
+    while (n--) {
+        for (const char *c = ks[n]->name; *c && o + 2 < cap; c++)
+            b[o++] = *c;
+        if (n && o + 2 < cap)
+            b[o++] = '\\';
+    }
+    b[o] = 0;
+}
+
+static void trace_call(u32 fn, const u32 *a, u32 e)
+{
+    static const char *const nm[] = { "open", "close", "create", "delete", "enum", "query",
+                                      "set", "delete value", "enum value", "query", "set" };
+    if (fn < VMM_REG_OPEN_KEY || fn > VMM_REG_SET_VALUE_EX || fn == VMM_REG_CLOSE_KEY ||
+        fn == VMM_REG_ENUM_KEY || fn == VMM_REG_ENUM_VALUE)
+        return;
+    char p[160];
+    key_path(key(a[0]), p, sizeof p);
+    const char *sub = a[1] ? (const char *)a[1] : "";
+    if (fn == VMM_REG_QUERY_VALUE_EX) {
+        u32 t = a[3] && !e ? *(u32 *)a[3] : 0, n = a[5] && !e ? *(u32 *)a[5] : 0, d = 0;
+        if (!e && a[4] && n >= 4)
+            d = *(u32 *)a[4];
+        kprintf("reg: query %s [%s] -> %u, type %u, %u bytes, %x\n", p, sub, e, t, n, d);
+    } else if (fn == VMM_REG_SET_VALUE_EX) {
+        kprintf("reg: set %s [%s] type %u, %u bytes, %x -> %u\n", p, sub, a[3], a[5],
+                a[4] && a[5] >= 4 ? *(const u32 *)a[4] : 0, e);
+    } else {
+        kprintf("reg: %s %s \\ %s -> %u\n", nm[fn - VMM_REG_OPEN_KEY], p, sub, e);
+    }
+}
+
 void registry_vendor_call(struct regs *r)
 {
     u32 fn = r->eax, a[12], e = E_PARAM;
@@ -281,6 +323,11 @@ void registry_vendor_call(struct regs *r)
             same = v->data[i] == ((const u8 *)a[4])[i];
     }
     e = config_reg_call(fn, a);
+    static int tr = -1;
+    if (tr < 0)
+        tr = vmm_flag("W98RW_REGTRACE");
+    if (tr)
+        trace_call(fn, a, e);
     if (!e && (fn == VMM_REG_OPEN_KEY || fn == VMM_REG_CREATE_KEY))
         remember(*(u32 *)a[2]);
     if (!e && fn == VMM_REG_CLOSE_KEY)

@@ -2,13 +2,16 @@
  * A display driver can ask its mini-VDD for the page directory, then
  * translate individual table addresses through the same VDD call. Give
  * the desktop a separate read-only directory. Its only translations
- * are shared buffers locked by the display mini-VDD. See
+ * are shared buffers locked by the display mini-VDD and committed GART
+ * pages, which translate to their address in the AGP aperture. See
  * docs/cleanroom/ati-base.md. */
 #include "dpmi.h"
 
 #define FIRST (SHARED_DYN_BASE >> 22)
 #define GROUPS ((SHARED_DYN_END - SHARED_DYN_BASE) >> 22)
 #define PRESENT_RO 5u
+#define XG 16                       /* tables for GART ranges: 64 MiB */
+#define SLOTS (2 + GROUPS + XG)
 
 /* Slot 0 is the directory, slot 1 an empty table for every other
  * address (including zero). Allocate the rest a table at a time.
@@ -16,8 +19,9 @@
  * allocation and kept until the desktop exits, so a cached table
  * address remains valid through unlock and reuse. */
 static struct {
-    u32 base, frame[2 + GROUPS];
+    u32 base, frame[SLOTS];
     u32 *refs[GROUPS];
+    u32 xpde[XG];                   /* directory index of GART slot 2 + GROUPS + i */
 } view;
 
 static u32 *data(u32 slot) { return P2V(view.frame[slot]); }
@@ -45,14 +49,51 @@ static int directory(void)
 {
     if (view.base)
         return 1;
-    view.base = dpmi_video_reserve(2 + GROUPS);
+    view.base = dpmi_video_reserve(SLOTS);
     if (!view.base || !add_slot(0) || !add_slot(1)) {
         dpmi_video_reset();
         return 0;
     }
     for (u32 i = 0; i < 1024; i++)
         data(0)[i] = view.frame[1] | PRESENT_RO;
+    gart_view_replay();
     return 1;
+}
+
+/* The table for a GART directory index, allocated on demand (0: none
+ * free). Shared buffers have their own tables. */
+static u32 *gart_table(u32 pde, int alloc)
+{
+    if (pde >= FIRST && pde < FIRST + GROUPS)
+        return 0;
+    for (u32 i = 0; i < XG; i++)
+        if (view.frame[2 + GROUPS + i] && view.xpde[i] == pde)
+            return data(2 + GROUPS + i);
+    if (!alloc)
+        return 0;
+    for (u32 i = 0; i < XG; i++)
+        if (!view.frame[2 + GROUPS + i]) {
+            if (!add_slot(2 + GROUPS + i))
+                return 0;
+            view.xpde[i] = pde;
+            data(0)[pde] = view.frame[2 + GROUPS + i] | PRESENT_RO;
+            return data(2 + GROUPS + i);
+        }
+    return 0;
+}
+
+/* gart.c: n pages at lin are mapped through the GART from aperture
+ * address dev, or no longer mapped (dev 0). */
+void dpmi_video_gart(u32 lin, u32 n, u32 dev)
+{
+    if (!view.base)
+        return;
+    for (u32 i = 0; i < n; i++) {
+        u32 a = lin + i * 4096;
+        u32 *t = gart_table(a >> 22, dev != 0);
+        if (t)
+            t[(a >> 12) & 1023] = dev ? (dev + i * 4096) | PRESENT_RO : 0;
+    }
 }
 
 /* Match the returned pair, or the exact translation of one of our
@@ -67,7 +108,7 @@ void dpmi_video_reply(struct regs *r, u32 arg)
         r->esi = view.base;
         r->edi = view.frame[0];
     } else if (view.base && arg && r->edi == (u32)P2V(arg)) {
-        for (u32 i = 1; i < 2 + GROUPS; i++)
+        for (u32 i = 1; i < SLOTS; i++)
             if (arg == view.frame[i]) {
                 r->edi = view.base + i * 4096;
                 return;
@@ -165,7 +206,7 @@ void dpmi_video_forget(u32 lin, u32 n)
     for (u32 g = 0; g < GROUPS; g++)
         if (view.refs[g])
             frame_free(V2P(view.refs[g]));
-    for (u32 i = 0; i < 2 + GROUPS; i++)
+    for (u32 i = 0; i < SLOTS; i++)
         if (view.frame[i])
             frame_free(view.frame[i]);
     memset(&view, 0, sizeof view);
@@ -189,6 +230,20 @@ int dpmi_video_selftest(u32 lin)
         data(1)[0] || data(0)[FIRST] != (view.frame[2] | PRESENT_RO) ||
         data(2)[1023] != (a | PRESENT_RO) || data(3)[0] != (b | PRESENT_RO) ||
         data(3)[1] || shared_buffer(view.base >> 12, 1) || shared_buffer(pg, 4))
+        return 0;
+    /* GART pages across a directory boundary translate to the aperture;
+     * the shared range keeps its own tables. */
+    u32 g = SLOTS - XG;
+    dpmi_video_gart(0xE03FF000u, 2, 0xE6000000u);
+    dpmi_video_gart(SHARED_DYN_BASE, 1, 0xE6000000u);
+    r.edi = (u32)data(g + 1);
+    dpmi_video_reply(&r, view.frame[g + 1]);
+    if (data(0)[0x380] != (view.frame[g] | PRESENT_RO) || data(g)[1023] != (0xE6000000u | PRESENT_RO) ||
+        data(g + 1)[0] != (0xE6001000u | PRESENT_RO) || r.edi != view.base + (g + 1) * 4096 ||
+        data(2)[0])
+        return 0;
+    dpmi_video_gart(0xE03FF000u, 2, 0);
+    if (data(g)[1023] || data(g + 1)[0] || data(0)[0x381] != (view.frame[g + 1] | PRESENT_RO))
         return 0;
     dpmi_video_unlock(pg, 2);
     if (data(2)[1023] || !dpmi_video_locked(lin + 4096) || !data(3)[0])

@@ -189,6 +189,19 @@ void w16_log(const char *fmt, ...)
     vsnprintf_(b, sizeof b, fmt, ap);
     __builtin_va_end(ap);
     dbgout("w16: %s\n", b);
+    /* W98RW_W16LOG=file: the trace also goes to that file (appended),
+     * for emulators without the debug console */
+    char path[MAX_PATH];
+    if (GetEnvironmentVariableA("W98RW_W16LOG", path, sizeof path) - 1u < sizeof path - 1) {
+        HANDLE fh = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, 0, NULL);
+        if (fh != INVALID_HANDLE_VALUE) {
+            DWORD w;
+            SetFilePointer(fh, 0, NULL, FILE_END);
+            WriteFile(fh, b, (DWORD)strlen(b), &w, NULL);
+            WriteFile(fh, "\r\n", 2, &w, NULL);
+            CloseHandle(fh);
+        }
+    }
     /* W16HOST is shared. The same address in the first caller's
      * private heap can belong to a later caller's own data. */
     if (!log_buf)
@@ -340,6 +353,9 @@ static int init(void)
     if (inited)
         return inited > 0 ? 0 : -1;
     inited = -1;
+    char logp[4];
+    if (GetEnvironmentVariableA("W98RW_W16LOG", logp, sizeof logp))
+        w16_trace = 1;
     __asm__ volatile("movw %%cs, %0" : "=m"(w16_flat_cs));
     __asm__ volatile("movw %%ds, %0" : "=m"(w16_flat_ds));
     __asm__ volatile("movw %%ss, %0" : "=m"(w16_flat_ss));

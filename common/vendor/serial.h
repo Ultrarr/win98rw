@@ -13,6 +13,8 @@
 
 /* Kernel log and COM port (kernel/klog.c, kernel/com.c). */
 #define W98RW_KLOG_FLUSH               0x456
+/* EBX = text, ECX = its length (at most 255): one line of the kernel log */
+#define W98RW_KLOG_WRITE               0x457
 #define W98RW_COM_STATUS               0x458
 #define W98RW_COM_WRITE                0x459
 #define W98RW_COM_READ                 0x45A

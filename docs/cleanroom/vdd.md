@@ -526,8 +526,15 @@ address of one of these tables, the client gets its read-only alias.
 The live directory and page tables remain private. No adapter ID or
 vendor subcommand selects this behavior.
 
+Committed GART pages are the second source. On SE the driver's
+translation of its `GARTAddress` gives the aperture address of the
+first page (E6000000h on 86Box's P3B-F). So each committed page of a
+[GART reservation](gart.md#5-win98rw) appears in the view as its
+aperture address, present and read-only; uncommitting removes it. Up to
+16 tables (64 MiB) serve these ranges.
+
 Only a successful display registration lock on pages of one ordinary
-shared allocation can supply entries. Each frame must be writable user
+shared allocation can supply the other entries. Each frame must be writable user
 RAM and pinned. The entries carry just the frame address and read-only
 present/user flags. The lock counts remain in the kernel. Overlapping
 locks keep an entry until the last unlock. Decommit or free clears all

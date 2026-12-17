@@ -398,7 +398,7 @@ static inline __attribute__((always_inline)) void vendor_dispatch(struct regs *r
         dioc_vendor_call(r);
     else if (r->eax >= W98RW_USB_STATUS && r->eax < W98RW_KLOG_FLUSH)
         usb_vendor_call(r);
-    else if (r->eax == W98RW_KLOG_FLUSH)
+    else if (r->eax == W98RW_KLOG_FLUSH || r->eax == W98RW_KLOG_WRITE)
         klog_vendor_call(r);
     else if (r->eax >= W98RW_COM_STATUS && r->eax < W98RW_COM_LIMIT)
         com_vendor_call(r);

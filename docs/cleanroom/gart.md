@@ -126,6 +126,21 @@ The kernel takes `PCI.VXD`'s part.
   calling convention of an export does not matter. The handle is a block
   of the kernel's; `PCIGetHandleInfo` answers bus 0, device/function 0
   for it.
+- **AGP enable.** <a id="agp-enable"></a>Once the GART is reset the
+  kernel turns AGP on, target first: in the host bridge's AGP capability
+  the command register (capability + 8) gets the fastest rate both the
+  bridge and the display adapter report (status bits 0–2), sideband
+  addressing if both have it (bit 9) and AGP_ENABLE (bit 8); the
+  adapter's command register gets the same plus, in bits 31–24, the
+  smaller of the two request queue depths. Windows 98 SE on 86Box's
+  P3B-F with a Rage Pro AGP had set both before any display driver ran:
+  440BX A8h = 302h (status 1F000203h), Rage Pro 58h = 07000302h (status
+  07000203h); win98rw now writes the same values. Fast writes and 4 GiB
+  addressing are not observed there and stay off.
+- **The display's address translation.** Committed GART pages appear in
+  the display driver's [read-only directory view](vdd.md#the-display-directory-query)
+  with their aperture address, which is what ATI's BASE driver records
+  as `GARTPhysAddress` (SE: E6000000h for the first page).
 - **PCI.DLL.** `PCIAllocatePages` gives physically contiguous zeroed
   pages, mapped uncached for `PCIPAGECACHEDISABLE` (the alignment is
   taken as a page count). `PCISetPhysicalCacheTypeRange` sets write

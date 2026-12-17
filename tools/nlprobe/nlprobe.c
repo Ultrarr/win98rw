@@ -5,7 +5,13 @@
  * values the ATI drivers record under
  * HKLM\Software\ATI Technologies\Driver\NNNN\3DHAL. Normal cooperative
  * level on the current desktop. The log goes to C:\NLPROBE.LOG (appended)
- * and the emulator debug console.
+ * and the emulator debug console. /R also lists the display class keys
+ * and the ATI keys with their values before DirectDrawCreate, and the
+ * heap list DirectDraw keeps for the driver (VIDMEMINFO in the global
+ * object, found by the display size; layout from the DDK's ddrawi.h).
+ * /P dumps the configuration space of every PCI function on buses 0
+ * and 1 (mechanism 1, ports CF8h/CFCh) before and after DirectDrawCreate:
+ * the AGP bridge's aperture registers and both AGP capability blocks.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0500
@@ -72,6 +78,74 @@ static void gart_values(const char *when)
     RegCloseKey(root);
 }
 
+/* every value under a key, then its subkeys (depth-limited) */
+static void dump_key(HKEY parent, const char *path, int depth)
+{
+    HKEY k;
+    if (RegOpenKeyExA(parent, path, 0, KEY_READ, &k))
+        return;
+    char name[128];
+    BYTE data[64];
+    for (DWORD i = 0;; i++) {
+        DWORD nn = sizeof name, nd = sizeof data, t = 0;
+        LONG r = RegEnumValueA(k, i, name, &nn, NULL, &t, data, &nd);
+        if (r == ERROR_NO_MORE_ITEMS || i > 200)
+            break;
+        if (r && r != ERROR_MORE_DATA)
+            continue;
+        int n = wsprintfA(line, "NLPROBE: reg %s\\%s =", path, name);
+        if (t == REG_SZ && !r) {
+            data[sizeof data - 1] = 0;
+            wsprintfA(line + n, " \"%s\"", (char *)data);
+        } else {
+            n += wsprintfA(line + n, " t%lu n%lu", t, nd);
+            for (DWORD j = 0; !r && j < nd && j < 16 && n < (int)sizeof line - 4; j++)
+                n += wsprintfA(line + n, " %02x", data[j]);
+        }
+        note(line);
+    }
+    for (DWORD i = 0; depth > 0 && i < 64 && !RegEnumKeyA(k, i, name, sizeof name); i++) {
+        char sub[300];
+        if (lstrlenA(path) + lstrlenA(name) + 2 < (int)sizeof sub) {
+            wsprintfA(sub, "%s\\%s", path, name);
+            dump_key(parent, sub, depth - 1);
+        }
+    }
+    RegCloseKey(k);
+}
+
+/* DDRAWI_DIRECTDRAW_INT -> lpLcl (+4) -> lpGbl (+4); in the global object
+ * VIDMEMINFO holds fpPrimary, dwFlags, dwDisplayWidth, dwDisplayHeight,
+ * lDisplayPitch, a 32-byte DDPIXELFORMAT, five alignments, dwNumHeaps and
+ * pvmList (VIDMEM: dwFlags, fpStart, fpEnd or dwWidth, ddsCaps,
+ * ddsCapsAlt, lpHeap or dwHeight). */
+static void heap_list(IDirectDraw2 *obj, DWORD w, DWORD h)
+{
+    DWORD *in = (DWORD *)obj;
+    if (IsBadReadPtr(in, 8) || IsBadReadPtr((void *)in[1], 8))
+        return;
+    DWORD *gbl = (DWORD *)((DWORD *)in[1])[1];
+    if (IsBadReadPtr(gbl, 4096)) {
+        note("NLPROBE: heaps: no global object");
+        return;
+    }
+    for (int i = 1; i < 1000; i++) {
+        if (gbl[i + 1] != w || gbl[i + 2] != h || gbl[i + 4] != 32)
+            continue;
+        DWORD n = gbl[i + 4 + 8 + 5], *v = (DWORD *)gbl[i + 4 + 8 + 6];
+        wsprintfA(line, "NLPROBE: heaps at +%x: primary %lx flags %lx pitch %ld, %lu heaps", i * 4, gbl[i - 1],
+                  gbl[i], (LONG)gbl[i + 3], n);
+        note(line);
+        for (DWORD j = 0; j < n && j < 8 && !IsBadReadPtr(v, 24); j++, v += 6) {
+            wsprintfA(line, "NLPROBE: heap %lu: flags %lx start %lx end %lx caps %lx alt %lx heap %lx", j, v[0], v[1],
+                      v[2], v[3], v[4], v[5]);
+            note(line);
+        }
+        return;
+    }
+    note("NLPROBE: heaps: VIDMEMINFO not found");
+}
+
 static void avail(const char *name, DWORD caps)
 {
     DDSCAPS c = { caps };
@@ -125,6 +199,38 @@ static void surface(const char *name, DWORD caps, DWORD w, DWORD h)
     IDirectDrawSurface_Release(s);
 }
 
+static DWORD pci_read(int bus, int dev, int fn, int reg)
+{
+    DWORD a = 0x80000000u | (DWORD)bus << 16 | (DWORD)dev << 11 | (DWORD)fn << 8 | (DWORD)reg, v;
+    __asm__ volatile("outl %0, %w1" :: "a"(a), "Nd"(0xCF8));
+    __asm__ volatile("inl %w1, %0" : "=a"(v) : "Nd"(0xCFC));
+    return v;
+}
+
+static void pci_dump(const char *when)
+{
+    for (int bus = 0; bus < 2; bus++)
+        for (int dev = 0; dev < 32; dev++)
+            for (int fn = 0; fn < 8; fn++) {
+                DWORD id = pci_read(bus, dev, fn, 0);
+                if ((id & 0xFFFF) == 0xFFFF) {
+                    if (!fn)
+                        break;
+                    continue;
+                }
+                for (int r = 0; r < 256; r += 32) {
+                    DWORD v[8];
+                    for (int i = 0; i < 8; i++)
+                        v[i] = pci_read(bus, dev, fn, r + i * 4);
+                    wsprintfA(line, "NLPROBE: pci %s %d:%d.%d %02x: %08lx %08lx %08lx %08lx %08lx %08lx %08lx %08lx",
+                              when, bus, dev, fn, r, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]);
+                    note(line);
+                }
+                if (!fn && !(pci_read(bus, dev, 0, 12) & 0x800000))
+                    break;                  /* single function */
+            }
+}
+
 void WINAPI start(void)
 {
     log_file = CreateFileA("C:\\NLPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
@@ -132,6 +238,19 @@ void WINAPI start(void)
         log_file = NULL;
     else
         SetFilePointer(log_file, 0, NULL, FILE_END);
+    const char *cmd = GetCommandLineA();
+    int regs = 0, pci = 0;
+    for (const char *c = cmd; *c; c++)
+        if (c[0] == '/' && (c[1] == 'R' || c[1] == 'r'))
+            regs = 1;
+        else if (c[0] == '/' && (c[1] == 'P' || c[1] == 'p'))
+            pci = 1;
+    if (pci)
+        pci_dump("before");
+    if (regs) {
+        dump_key(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\Display", 3);
+        dump_key(HKEY_LOCAL_MACHINE, "Software\\ATI Technologies", 4);
+    }
     gart_values("before");
     IDirectDraw *d1;
     HRESULT hr = DirectDrawCreate(NULL, &d1, NULL);
@@ -144,6 +263,8 @@ void WINAPI start(void)
     IDirectDraw_Release(d1);
     IDirectDraw2_SetCooperativeLevel(dd, NULL, DDSCL_NORMAL);
     gart_values("created");
+    if (pci)
+        pci_dump("created");
     DDCAPS hw = { 0 }, em = { 0 };
     hw.dwSize = em.dwSize = sizeof hw;
     IDirectDraw2_GetCaps(dd, &hw, &em);
@@ -155,6 +276,7 @@ void WINAPI start(void)
     IDirectDraw2_GetDisplayMode(dd, &m);
     wsprintfA(line, "NLPROBE: desktop %lux%lux%lu", m.dwWidth, m.dwHeight, m.ddpfPixelFormat.dwRGBBitCount);
     note(line);
+    heap_list(dd, m.dwWidth, m.dwHeight);
     avail("video", DDSCAPS_VIDEOMEMORY);
     avail("local", DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
     avail("nonlocal", DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM);

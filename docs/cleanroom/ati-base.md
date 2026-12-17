@@ -303,6 +303,37 @@ returned caps and Lock pitch. Release each surface before the next.
   ([TESTING.md](../testing/rage-pro.md#ati-base-with-the-default-settings)), so
   this table has not been measured again.
 
+What BASE does on AGP before it describes its heaps, on win98rw with
+`W98RW_TRACE=2`, `W98RW_DDTRACE=1` and `W98RW_REGTRACE=1` (86Box P3B-F,
+eBMMode 01, NLPROBE):
+
+1. During `DirectDrawCreate`, `ATID32AE.DLL` loads. It reads `DDHAL`
+   values (DebugLevel, ColorControl, PageFlipping and other overlay
+   options) and opens `DDHAL\AGPEmulate` four times; on win98rw the key is
+   absent (not yet checked on SE).
+2. `ATI3DRAE.DLL` loads, reads `3DHAL` (D3DPixelCentre, PBFlag,
+   GuardBand, PalTex, eBMMode, noagpwc; only PBFlag and eBMMode exist),
+   writes `OpMode` 0 and asks the mini-VDD for the GART through VDD 83h
+   `ECX=1Eh` (reserve, reply EAX = linear address, ECX = aperture
+   address) and `1Fh` (commit, EAX = 1).
+3. It writes `GARTAddress`, translates it through the directory view
+   and writes `GARTPhysAddress`, then translates the command buffer page
+   by page (VDD 83h `ECX=0Fh`) and writes `OpMode` 0 again.
+4. The 16-bit driver checks `DDRAW.DLL`'s version (`GetFileVersionInfo`,
+   52 bytes), calls VDD API BFh once per mode (win98rw does not provide
+   it), writes `DDMemBegin`/`DDMemEnd` and calls `DDHAL_SetInfo`.
+
+With the [directory view](vdd.md#the-display-directory-query) mapping
+GART pages and [AGP enabled](gart.md#agp-enable) at boot, steps 1–3 end
+as on SE (`GARTAddress` E0008000h, `GARTPhysAddress` E6000000h; the
+PCI configuration of bridge, AGP bridge and adapter equals SE's apart
+from the table base). The SetInfo of step 4 still lists one local heap
+with caps 0 and caps2 40B87Ch. SE's runtime keeps two: the local one
+with `DDSCAPS_NONLOCALVIDMEM` excluded (caps 20000000h) and a 28 MiB
+heap with flags 19h (linear, nonlocal, write combining) and caps
+10000214h. Reporting the `DDRAW.DLL` version as 4.08, 4.07 or 4.06
+instead of 4.09 changes nothing.
+
 ### Default placement and low video memory
 
 Use the same two cooperative levels and an 8 bpp desktop. Create

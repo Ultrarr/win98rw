@@ -217,6 +217,17 @@ void dbgout(const char *fmt, ...)
     __builtin_va_start(ap, fmt);
     vsnprintf_(b, sizeof b, fmt, ap);
     __builtin_va_end(ap);
+    /* W98RW_TRACE=2: through KERNEL32, which also puts the line in the
+     * kernel log (emulators without the debug port) */
+    static int via_k32 = -1;
+    if (via_k32 < 0) {
+        char t[4];
+        via_k32 = GetEnvironmentVariableA("W98RW_TRACE", t, sizeof t) == 1 && t[0] == '2';
+    }
+    if (via_k32) {
+        OutputDebugStringA(b);
+        return;
+    }
     for (char *p = b; *p; p++)
         __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
 }

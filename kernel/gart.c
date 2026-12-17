@@ -134,26 +134,60 @@ void gart_pages_free(u32 lin)
 
 /* ------------------------------------------------------------- boot */
 
-/* An AGP display adapter: a display controller with the AGP capability
- * (ID 2) in its capability list. */
-static int agp_display(void)
+/* The offset of a function's AGP capability (ID 2), 0 if it has none. */
+static u32 agp_cap(u32 bus, u32 dev)
+{
+    if (!(pci_read(bus, dev, 0, 4) >> 16 & 0x10))               /* no capability list */
+        return 0;
+    u32 p = pci_read(bus, dev, 0, 0x34) & 0xFC;
+    for (u32 guard = 0; p && guard < 48; guard++) {
+        u32 c = pci_read(bus, dev, 0, p);
+        if ((c & 0xFF) == 2)
+            return p;
+        p = c >> 8 & 0xFC;
+    }
+    return 0;
+}
+
+/* An AGP display adapter: a display controller with the AGP capability.
+ * *where gets bus << 16 | dev << 8 | capability offset. */
+static int agp_display(u32 *where)
 {
     for (u32 bus = 0; bus < 8; bus++)
         for (u32 dev = 0; dev < 32; dev++) {
             u32 id = pci_read(bus, dev, 0, 0);
             if ((id & 0xFFFF) == 0xFFFF || (pci_read(bus, dev, 0, 8) >> 24) != 0x03)
                 continue;
-            if (!(pci_read(bus, dev, 0, 4) >> 16 & 0x10))       /* no capability list */
-                continue;
-            u32 p = pci_read(bus, dev, 0, 0x34) & 0xFC;
-            for (u32 guard = 0; p && guard < 48; guard++) {
-                u32 c = pci_read(bus, dev, 0, p);
-                if ((c & 0xFF) == 2)
-                    return 1;
-                p = c >> 8 & 0xFC;
+            u32 c = agp_cap(bus, dev);
+            if (c) {
+                if (where)
+                    *where = bus << 16 | dev << 8 | c;
+                return 1;
             }
         }
     return 0;
+}
+
+/* AGP on, as Windows 98 SE leaves it before any display driver asks:
+ * the host bridge (target) first, then the adapter (master), each with
+ * the fastest rate both report and sideband addressing if both have it;
+ * the master's request depth is the smaller of the two queue sizes.
+ * Status bits: 0-2 rates, 9 SBA, 31-24 RQ. Command: 8 AGP_ENABLE. */
+static void agp_enable(void)
+{
+    u32 m, t = agp_cap(0, 0);
+    if (!t || !agp_display(&m))
+        return;
+    u32 mb = m >> 16, md = m >> 8 & 0xFF, mc = m & 0xFF;
+    u32 ts = pci_read(0, 0, 0, t + 4), ms = pci_read(mb, md, 0, mc + 4);
+    u32 rates = ts & ms & 7, rate = rates & 4 ? 4 : rates & 2 ? 2 : rates & 1;
+    if (!rate)
+        return;
+    u32 cmd = rate | 0x100 | (ts & ms & 0x200);
+    u32 rq = (ts >> 24) < (ms >> 24) ? ts >> 24 : ms >> 24;
+    pci_write(0, 0, 0, t + 8, cmd);
+    pci_write(mb, md, 0, mc + 8, rq << 24 | cmd);
+    kprintf("gart: AGP command %x (bridge), %x (adapter %u:%u)\n", cmd, rq << 24 | cmd, mb, md);
 }
 
 static void hex4(char *d, u32 v)
@@ -179,7 +213,7 @@ void gart_boot(void)
     const char *path = reg_str(k, "Path");
     if (!path || !*path)
         return;
-    if (!force && !agp_display()) {
+    if (!force && !agp_display(0)) {
         kprintf("gart: %s has a miniport (%s) but there is no AGP display adapter\n", name, path);
         return;
     }
@@ -219,6 +253,7 @@ void gart_boot(void)
         return;
     }
     ready = 1;
+    agp_enable();
     kprintf("gart: %s (%s) for host bridge %s, instance %u, features %x, aperture base %x\n",
             reg_str(k, "Name") ? reg_str(k, "Name") : "?", file, name, instance, features,
             pci_read(0, 0, 0, 0x10) & ~0xFu);
@@ -285,6 +320,7 @@ static void unmap(struct gres *r, u32 off, u32 n)
             r->on[k++] = 0;
         const u32 a[5] = { (u32)&bridge, ref, k - i, r->map, i * 4096 };
         mcall(mp.unmap, 5, a);
+        dpmi_video_gart(r->lin + i * 4096, k - i, 0);
         vmmpage_decommit(r->lin + i * 4096, k - i);
         i = k;
     }
@@ -325,6 +361,7 @@ static u32 commit(u32 lin, u32 off, u32 n, u32 *pdev, u32 flags)
         mcall(mp.map, 6, m);
         if (mp.flush)
             mcall(mp.flush, 6, m);
+        dpmi_video_gart(a0, k - i, r->dev + i * 4096);
         i = k - 1;
     }
     if (pdev)
@@ -353,6 +390,16 @@ static u32 release(u32 lin)
     heap_free(r->on);
     *r = res[--nres];
     return 1;
+}
+
+/* The display's read-only directory view (dpmivideo.c) translates
+ * committed pages to their aperture address; it asks when it is made. */
+void gart_view_replay(void)
+{
+    for (u32 j = 0; j < nres; j++)
+        for (u32 i = 0; i < res[j].n; i++)
+            if (res[j].on[i])
+                dpmi_video_gart(res[j].lin + i * 4096, 1, res[j].dev + i * 4096);
 }
 
 /* VMM services 1ADh-1B2h (vmmpage.c registers them) */

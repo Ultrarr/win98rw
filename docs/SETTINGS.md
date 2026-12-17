@@ -98,12 +98,13 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `COMBREAK` | `ON`, `OFF` | kernel | three breaks on the serial line within 3 s restart the machine |
 | `PANICREBOOT` | seconds, default 0 (off) | kernel | a panic restarts the machine after that long |
 | `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [Kernel log](testing/boot.md#the-kernel-log) |
-| `TRACE` | `0`, `1` | KERNEL32 | loader messages on the debug console |
+| `TRACE` | `0`, `1`, `2` | KERNEL32 | loader messages and every program's debug output (OutputDebugString, the other `*TRACE` logs) on the debug console (port E9h); `2` also puts each line in the kernel log as `w32: ...`, for emulators without that port (86Box: the COM1 log) |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |
 | `W16TRACE` | `0`, `1` | GDI32, WINMM, W16HOST | the 16-bit drivers' calls |
 | `DDTRACE`, `D3DTRACE` | `0`, `1` | DDRAW; D3DIM, D3D8, D3D9 | call logs |
 | `D3DRMTRACE` | `0`, `1`, `2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
 | `NTKTRACE` | `0`, `1`, `2` | NTOSKRNL | the WDM layer's messages ([WDM.md](WDM.md)) |
+| `REGTRACE` | `0`, `1` | kernel | each registry open, create, query and write a Win32 program makes, with the key path, value name and result, in the kernel log (`reg: ...`) |
 | `LINKS` | `0`, `1` | kernel | every VMM/VxD service a VxD links to, in order |
 | `IFSLOG`, `IOSLOG`, `LFNLOG`, `USBLOG` | `0`, `1` | kernel | every file system driver call, IOS request, long file name call from DOS, USB transfer |
 | `PCSPKTAP` | number | WINMM | tests: the speaker's counts to the kernel log |
@@ -123,6 +124,7 @@ normal environment and registry lookup.
 | Variable | Default | Effect |
 |---|---|---|
 | `W98RW_VDD_PNP=0` or `NAME.VXD` | On, any name | CONFIGMG offers the enabled display node to the loaded mini-VDD that the installed `*vdd` entry names, as Windows 98 SE does. `0` turns this off; a name limits it to that mini-VDD. Compare [BASE and ATIR3](testing/rage-pro.md) separately. On [Radeon](testing/radeon.md) the mini-VDD registers but declines the node, as on SE. |
+| `W98RW_W16LOG=file` | Off | W16HOST traces Win16 calls (registry, loading, unimplemented functions) and appends the trace to this file, for emulators without the debug console. |
 | `W98RW_DDRAW_WC=0` | Automatic | DDRAW.VXD withholds physical write combining from mini-VDDs. CPU detection and other mapping interfaces are unchanged. |
 
 The old `W98RW_W16PTR` override was removed in #446.
