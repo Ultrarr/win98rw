@@ -415,6 +415,18 @@ can still be in progress when its Blt returns. Retry a busy reply for
 up to one second, then return `DDERR_WASSTILLDRAWING` without touching
 pixels. Copies entirely in system memory skip this check.
 
+### Hardware blits and a busy blitter
+
+A display driver's Blt callback may answer `DDERR_WASSTILLDRAWING`
+while its previous fill or copy still runs: ATI BASE on the Rage Pro
+does so for a copy right after the colour fill of its source, with or
+without a source key. With `DDBLT_WAIT` (BltFast: `DDBLTFAST_WAIT`)
+DirectDraw calls the driver again for up to one second, as it does for
+Lock and Flip; without it the program gets the busy answer. Worms
+Armageddon builds every menu panel that way and checks the result, so
+its menus stayed black on BASE until the runtime waited (VSPROBE on
+86Box; HALTEST's busy blitter check).
+
 For a hosted driver the local surface record inherits the
 [desktop format](../cleanroom/ati-base.md#desktop-format-and-the-high-bit)
 when the pixel formats match. Refresh the flag on Restore. The public

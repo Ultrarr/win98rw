@@ -476,7 +476,21 @@ static DWORD PASCAL n_Blt(LPDDHAL_BLTDATA d)
             d->bltFX.dwAlphaDestConst = 0;
         }
         d->Blt = f;
-        if (f(d) == DDHAL_DRIVER_HANDLED) {
+        DWORD handled = f(d);
+        /* A busy blitter answers DDERR_WASSTILLDRAWING (BASE's Rage Pro
+         * HAL while its previous fill or copy runs). With DDBLT_WAIT
+         * DirectDraw asks again, as for Lock and Flip; a program's
+         * BltFast(WAIT) never sees the busy answer on Windows 98. */
+        if (handled == DDHAL_DRIVER_HANDLED && d->ddRVal == DDERR_WASSTILLDRAWING &&
+            (d->dwFlags & DDBLT_WAIT) && !(d->dwFlags & DDBLT_DONOTWAIT)) {
+            DWORD start = GetTickCount();
+            do {
+                d->ddRVal = DD_OK;
+                handled = f(d);
+            } while (handled == DDHAL_DRIVER_HANDLED && d->ddRVal == DDERR_WASSTILLDRAWING &&
+                     GetTickCount() - start < 1000);
+        }
+        if (handled == DDHAL_DRIVER_HANDLED) {
             calls++;
             return DDHAL_DRIVER_HANDLED;
         }

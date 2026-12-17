@@ -329,6 +329,24 @@ static void t_hal(IDirectDraw *dd)
           px(b, 47, 23, 1) == 0x5A && px(b, 48, 23, 1) == 0x11, "copy: %x %x %x", (unsigned)px(b, 16, 8, 1),
           (unsigned)px(b, 24, 12, 1), (unsigned)px(b, 47, 23, 1));
 
+    /* A busy blitter: with DDBLT_WAIT DirectDraw asks the driver again
+     * (BASE's Rage Pro HAL, Worms' menus), without it the program gets
+     * the busy answer. */
+    halbusy_fn bltbusy = (halbusy_fn)(void *)GetProcAddress(th, "W16THAL_SetBltBusy");
+    CHECK(bltbusy != NULL, "missing W16THAL_SetBltBusy");
+    counts(c0);
+    bltbusy(2);
+    HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, DDBLT_WAIT, NULL), DD_OK);
+    bltbusy(3);
+    HR(IDirectDrawSurface_BltFast(b, 0, 0, a, NULL, DDBLTFAST_WAIT), DD_OK);
+    bltbusy(1);
+    HR(IDirectDrawSurface_Blt(b, NULL, a, NULL, 0, NULL), DDERR_WASSTILLDRAWING);
+    bltbusy(1);
+    HR(IDirectDrawSurface_BltFast(b, 0, 0, a, NULL, DDBLTFAST_NOCOLORKEY), DDERR_WASSTILLDRAWING);
+    bltbusy(0);
+    counts(c);
+    CHECK(c[1] == c0[1] + 2 && px(b, 8, 4, 1) == 0x5A, "busy blitter: %u copies", (unsigned)(c[1] - c0[1]));
+
     /* System memory always uses the HEL. Only W16RECT takes colour
      * keys, and its Blt callback requires an explicit key in bltFX. */
     DWORD before = ddcalls();
