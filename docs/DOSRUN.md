@@ -284,7 +284,10 @@ get none of this.
 
 A DOS VM other than VM 1 answers INT 2Fh AX=1600h with Windows 4.10 in
 enhanced mode (and 160Ah alike), as a Windows 98 DOS box does: setup
-programs then write their Windows shortcuts. Such a VM also takes
+programs then write their Windows shortcuts. Windows code in VM 1 (16-bit
+drivers, Win32 programs: protected-mode clients of the system's DPMI
+host) gets the same answer, as on Windows 98 (ES1688.DRV refuses to
+start without it); VM 1's DOS programs see plain DOS. Such a VM also takes
 INT 2Fh AX=1681h/1682h (a critical section: the VM is not switched out
 until the matching 1682h, or 2 s at most, our limit) and AX=168Eh (DX=0/1
 set the program's or the VM's title from ES:DI, 79 and 31 characters at
