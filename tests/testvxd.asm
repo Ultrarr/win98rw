@@ -991,6 +991,24 @@ device_map_tests:
 ; with _CopyPageTable, _PageDecommit and _PageFree. CF on failure.
 page_tests:
         push    ebx
+        ; maxPhys 100000h pages is all of 4 GiB: ATI's Radeon mini-VDD
+        ; asks so with PAGEUSEALIGN | PAGEFIXED (an overflow refused it)
+        push    dword 0Ah
+        push    dword pte_buf
+        push    dword 100000h
+        times 3 push dword 0
+        push    dword 1                 ; PG_SYS
+        push    dword 1
+        VMMCall _PageAllocate
+        add     esp, 32
+        test    eax, eax
+        jz      .bad
+        push    dword 0
+        push    eax
+        VMMCall _PageFree
+        add     esp, 8
+        test    eax, eax
+        jz      .bad
         ; PG_VM blocks are usable immediately. A display mini-VDD can
         ; then replace a single page without losing its neighbour.
         VMMCall Get_Cur_VM_Handle

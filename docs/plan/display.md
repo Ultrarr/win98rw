@@ -165,7 +165,7 @@ memory kind in local memory where SE uses the nonlocal heap first
 | D01 | Done (#417) | Check the guest ID against the [package table](../ATI.md) before every comparison. |
 | D02 | Done (#427) | The INT 2Eh request `800000ECh` is handled. Keep `KeQueryPerformanceCounter` in VXDTEST 15. |
 | D03 | Checked with explicit PnP (#427, #430) | RV100 `1002:5159` with EXTRA registers 20 of 62 functions. SE also returns `CR=0, CF=1` and omits `CONFIG_START` for this mini-VDD. Track automatic selection in C07. |
-| D04 | Needs an ATI video BIOS (#432, #442) | [QEMU RV100](../testing/radeon.md) reads [tables from DOS memory](../cleanroom/vdd.md#rv100-video-bios-tables-on-qemu). Use a comparable BIOS on both systems instead of tuning memory contents. Require `EnableDevice` and a valid PDEVICE at 8 and 16 bpp. |
+| D04 | Partial (#432, #442, #492): real BIOS on QEMU | [QEMU RV100](../testing/radeon.md#with-an-ati-video-bios) runs an ATI Radeon 7000 BIOS with a QEMU PLL patch. Four OS differences in EnableDevice fixed; query 83h/2 still fails: win98rw's mini-VDD sets up no PCI GART where SE does. SE itself hangs at the CP start (QEMU has no CP), so the end of EnableDevice cannot be compared on QEMU. Next: the input that decides the PCI GART. Require `EnableDevice` and a valid PDEVICE at 8 and 16 bpp. |
 | D05 | After D04 | Check GDI pixel readback and both mode transitions. |
 | D06 | After D05 | Test primary ownership, Lock, copies and restore through the installed HAL. The built-in `ati.img` path is a separate control. |
 | D07 | After D06 | Log a software-rendered game through play, focus changes and exit. |

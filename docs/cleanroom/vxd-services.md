@@ -1330,6 +1330,17 @@ selector of DPL 3 a base at or above C0000000h, the mapped pages it
 covers (up to 4 MB) are opened to ring 3, and the kernel logs it; other
 system pages stay closed.
 
+A flat DPL 3 selector (base below C0000000h, limit into the system
+arena) from `_Allocate_LDT_Selector` or `_Allocate_GDT_Selector` opens
+the memory VxDs own instead: the objects of every loaded VxD, the blocks
+`_PageAllocate` gave them and their `_MapPhysToLinear` device mappings,
+then and from then on. `ATI2VXAG.VXD` (EXTRA's Radeon package)
+allocates a flat code and data selector at boot. The 16-bit display
+driver runs USE32 code on them and calls `ATI2CQAG.DLL`, which reads the
+VxD's data, writes pages the VxD allocated and draws through the frame
+buffer address the mini-VDD returns. Our kernel's own memory stays
+closed. The kernel logs `vmm: a VxD gave ring 3 a flat selector`.
+
 ## 14. Services of the driver pack's display VxDs
 
 The mini-VDDs and other VxDs of the driver pack's display drivers
@@ -1403,7 +1414,7 @@ failed growth over the borrowed page, size and release.
 
 | VMM service | Arguments | Result |
 |---|---|---|
-| 53h `_PageAllocate` | nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr, flags | EAX = handle, EDX = linear address, both zero on failure |
+| 53h `_PageAllocate` | nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr, flags | EAX = handle, EDX = linear address, both zero on failure. minPhys and maxPhys are page numbers; maxPhys 100000h (ATI2VXAG with `PAGEUSEALIGN`) is all of 4 GiB |
 | 11Dh `_PageReserve` | page, nPages, flags | linear address of nPages of reserved space, -1 on failure. page = `PR_PRIVATE` 80000400h, `PR_SHARED` 80060000h, `PR_SYSTEM` 80080000h, or a page number; `PR_4MEG` (1) aligns to 4 MB |
 | 11Eh `_PageCommit` | page, nPages, hpd, PagerData, flags | memory for reserved pages; `PC_WRITEABLE` 20000h, `PC_USER` 40000h; nonzero on success |
 | 128h `_PageCommitPhys` | page, nPages, physpg, flags | the physical pages from physpg (`PC_INCR` 40000000h: consecutive, else all the same) at reserved pages; nonzero |

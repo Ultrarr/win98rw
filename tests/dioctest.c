@@ -100,6 +100,20 @@ void __stdcall start(void)
     h = open_vxd("\\\\.\\DIOCTEST", 0);
     CHECK(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND, "by name before it is loaded");
 
+    /* a VxD SYSTEM.INI or W98RW loaded at boot, opened by its file name:
+     * that device, not a second copy (ATI's Radeon driver opens its
+     * mini-VDD so) */
+    h = open_vxd("\\\\.\\TESTVXD", 0);
+    if (h != INVALID_HANDLE_VALUE) {
+        CloseHandle(h);
+        h = open_vxd("\\\\.\\TESTVXD.VXD", 0);
+        if (h != INVALID_HANDLE_VALUE || GetLastError() != ERROR_FILE_NOT_FOUND) {
+            CHECK(h != INVALID_HANDLE_VALUE, "the boot-time TESTVXD by its file name (error %lu)", GetLastError());
+            if (h != INVALID_HANDLE_VALUE)
+                CloseHandle(h);
+        }
+    }
+
     HANDLE a = open_vxd("\\\\.\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);
     CHECK(a != INVALID_HANDLE_VALUE, "load DIOCTEST.VXD");
     CHECK(counts(a, &c), "counters");

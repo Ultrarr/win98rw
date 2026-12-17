@@ -112,6 +112,8 @@ static int apply(struct le_ctx *c, u32 page_lin, const u8 *rec, const u8 *rend, 
     return 1;
 }
 
+static void track(struct le_image *img);
+
 int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
 {
     struct le_ctx c = { file, 0, len, img, 0, 0 };
@@ -190,11 +192,57 @@ int le_load(const u8 *file, u32 len, const char *name, struct le_image *img)
             c.nsel ? " (some to 16-bit selectors)" : "", img->ddb);
     for (u32 i = 0; i < nobj; i++)
         kprintf("le:   object %u at %p, %u bytes, flags %x\n", i + 1, img->base[i], img->size[i], img->flags[i]);
+    track(img);
     return 1;
+}
+
+/* The loaded images, for le_open_to_ring3. A VxD that gives ring 3 a
+ * flat DPL 3 selector (base below the system arena, limit into it) lets
+ * ring-3 code reach its memory, as on Windows 98, where the system arena
+ * is user accessible: ATI's Radeon mini-VDD does, and its ATI2CQAG.DLL
+ * reads the VxD's data. From then on every VxD's objects are opened. */
+#define LE_TRACKED 64
+static struct le_image *loaded[LE_TRACKED];
+static int ring3_open;
+
+static void img_user(struct le_image *img, int on)
+{
+    for (u32 i = 0; i < img->nobj; i++)
+        if (img->base[i]) {
+            if (on)
+                mm_user_range(img->base[i], img->frames[i] * 4096);
+            else
+                mm_kernel_range(img->base[i], img->frames[i] * 4096);
+        }
+}
+
+static void track(struct le_image *img)
+{
+    for (u32 i = 0; i < LE_TRACKED; i++)
+        if (!loaded[i]) {
+            loaded[i] = img;
+            break;
+        }
+    if (ring3_open)
+        img_user(img, 1);
+}
+
+void le_open_to_ring3(void)
+{
+    if (ring3_open)
+        return;
+    ring3_open = 1;
+    for (u32 i = 0; i < LE_TRACKED; i++)
+        if (loaded[i])
+            img_user(loaded[i], 1);
 }
 
 void le_unload(struct le_image *img)
 {
+    for (u32 i = 0; i < LE_TRACKED; i++)
+        if (loaded[i] == img)
+            loaded[i] = NULL;
+    img_user(img, 0);
     for (u32 i = 0; i < img->nobj; i++)
         if (img->base[i])
             frame_free_contig(V2P(img->base[i]), img->frames[i]);

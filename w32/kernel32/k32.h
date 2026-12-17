@@ -241,9 +241,22 @@ struct thread {
 extern struct dyntab thread_tab;
 #define threads ((struct thread *)thread_tab.base)
 extern u32 threads_top;                     /* slots in use end here */
+struct thread *k32_self_slow(void);    /* thread.c: FS is not a TEB */
 static inline struct thread *k32_self(void)
 {
     struct thread *t;
+    u32 lim;
+    u8 ok;
+    /* FS is the TEB selector, except where a driver's own 32-bit code
+     * (a 16-bit display driver's USE32 segment on its VxD's flat
+     * selectors) calls KERNEL32 with FS = its flat data selector, which
+     * Windows 98 accepts: the kernel's thread id names the thread then */
+    __asm__ volatile("movw %%fs, %w0\n\t"
+                     "lsll %0, %0\n\t"
+                     "setz %1"
+                     : "=r"(lim), "=q"(ok) :: "cc");
+    if (__builtin_expect(!ok || lim != sizeof(struct teb) - 1, 0))
+        return k32_self_slow();
     __asm__ volatile("movl %%fs:0x104, %0" : "=r"(t));
     return t;
 }

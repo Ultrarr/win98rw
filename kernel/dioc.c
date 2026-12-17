@@ -174,7 +174,16 @@ void dioc_vendor_call(struct regs *r)
             e = E_TOO_MANY;
             break;
         }
-        struct ddb *dd;
+        struct ddb *dd = vxdldr_static_of((const u8 *)f, n);
+        if (dd && dd->control) {        /* loaded at boot: that one, it stays */
+            d->ddb = dd;
+            d->ldr = 0;
+            d->unload = 0;
+            e = open_it(d, tag);
+            if (!e)
+                r->ebx = (u32)(d - tab) + 1;
+            break;
+        }
         u32 h, le = vxdldr_load_image((const u8 *)f, n, name, &dd, &h);
         if (le) {
             kprintf("dioc: %s not loaded (VXDLDR error %u)\n", name, le);
