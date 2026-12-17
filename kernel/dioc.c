@@ -50,6 +50,12 @@ static struct dioc {
 /* the program's memory (below the kernel, mapped) */
 static int user_ok(u32 p, u32 n) { return mm_mapped_range(p, n); }
 
+/* A DeviceIoControl buffer: mapped below the kernel, or memory ring 3
+ * may use itself. Windows 98 passes the pointers to the VxD unchecked;
+ * ATI's ATI2CQAG.DLL hands its mini-VDD buffers inside the VxD's own
+ * allocations (docs/cleanroom/dioc.md). */
+static int buf_ok(u32 p, u32 n, int write) { return mm_mapped_range(p, n) || mm_ring3_range(p, n, write); }
+
 static int user_str(u32 p, char *buf, u32 cap)
 {
     for (u32 i = 0; i < cap; i++) {
@@ -224,7 +230,7 @@ void dioc_vendor_call(struct regs *r)
             break;
         const u32 *a = (const u32 *)(base + r->esi);
         u32 in = a[0] ? base + a[0] : 0, out = a[2] ? base + a[2] : 0;
-        if ((a[1] && (!in || !user_ok(in, a[1]))) || (a[3] && (!out || !user_ok(out, a[3]))))
+        if ((a[1] && (!in || !buf_ok(in, a[1], 0))) || (a[3] && (!out || !buf_ok(out, a[3], 1))))
             break;
         d->hwin32 = a[5];
         u32 got = 0;

@@ -1582,8 +1582,10 @@ static HRESULT WINAPI s_Flip(void *This, void *target_iface, DWORD flags)
     }
     /* The previous page flip may not have reached the screen yet: as
      * with a Windows 98 display driver, a Flip without DDFLIP_WAIT then
-     * fails with DDERR_WASSTILLDRAWING, and one with it waits. */
-    if (f->is_primary && !f->hal_flip && waits && !hel_flip_done((flags & DDFLIP_WAIT) != 0))
+     * fails with DDERR_WASSTILLDRAWING, and one with it waits. The first
+     * Flip without it after an accepted flip is refused anyway, as by
+     * Windows 98's Cirrus Logic driver (hel_flip_may). */
+    if (f->is_primary && !f->hal_flip && waits && !hel_flip_may((flags & DDFLIP_WAIT) != 0))
         return DDERR_WASSTILLDRAWING;
     /* Flip sees the old addresses. Only a successful flip or an
      * unhandled request can advance to the new front. */
