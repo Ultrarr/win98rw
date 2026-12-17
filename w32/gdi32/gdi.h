@@ -47,6 +47,7 @@ int drv_reenable(int bpp);
 int drv_reenable_mode(int w, int h, int bpp, int resume);
 int drv_validate(int w, int h, int bpp);
 int drv_can_resume(void);
+int drv_set_palette(int first, int n, const RGBQUAD *pal);
 int disp_hosted(void);
 int disp_driver_modes(const struct w98rw_mode **list);  /* disp.c: -1 none */
 BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp);

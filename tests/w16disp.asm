@@ -107,7 +107,11 @@ enttab: db      5, 0FFh
         db      3, 0CDh, 3Fh, 1
         dw      exttextout
 %ifdef RECT_HEAP
-        db      16, 0                   ; skip ordinals 15 through 30
+        db      7, 0                    ; skip ordinals 15 through 21
+        db      1, 0FFh
+        db      3, 0CDh, 3Fh, 1         ; 22: SetPalette
+        dw      setpalette
+        db      8, 0                    ; skip ordinals 23 through 30
 %ifdef MODES
         db      3, 0FFh
 %else
@@ -191,6 +195,20 @@ gamma_ramp:
         pop     di
         pop     si
         epilogue 10
+
+; SetPalette(start, count, lpRGBQUADs): what GDI gave the "hardware",
+; read back with escape 7018h (DISPCHK /8)
+setpalette:
+        prologue
+        inc     word [palcalls]
+        mov     ax, [bp + 12]
+        mov     [palfirst], ax
+        mov     ax, [bp + 10]
+        mov     [palcount], ax
+        les     bx, [bp + 6]
+        mov     eax, [es:bx]
+        mov     [palrgb], eax
+        epilogue 8
 
 reenable:
         prologue
@@ -484,7 +502,20 @@ control:
         push    di
         mov     ax, [bp + 14]
 %ifdef RECT_HEAP
-        cmp     ax, 7017h              ; our private escape, count zero
+        cmp     ax, 7018h              ; SetPalette calls: count, first, n, first RGBQUAD
+        jne     .zesc
+        les     bx, [bp + 6]
+        mov     ax, [palcalls]
+        mov     [es:bx], ax
+        mov     ax, [palfirst]
+        mov     [es:bx + 2], ax
+        mov     ax, [palcount]
+        mov     [es:bx + 4], ax
+        mov     eax, [palrgb]
+        mov     [es:bx + 6], eax
+        mov     ax, 1
+        jmp     .out
+.zesc:  cmp     ax, 7017h              ; our private escape, count zero
         jne     .query
         les     bx, [bp + 10]
         mov     ax, [es:bx]
@@ -787,6 +818,10 @@ bmi:    dd      40, 640, -480
 %assign i i + 1
 %endrep
 %ifdef RECT_HEAP
+palcalls: dw    0
+palfirst: dw    0
+palcount: dw    0
+palrgb: dd      0
 ramp:
 %assign i 0
 %rep 3 * 256

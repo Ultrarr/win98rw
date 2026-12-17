@@ -14,7 +14,7 @@
 #include "gdi.h"
 
 int drv_on;
-static u32 fn_reenable, fn_gamma, fn_validate, driver_info;
+static u32 fn_reenable, fn_gamma, fn_validate, fn_setpal, driver_info;
 static u8 gdiinfo[256];            /* refreshed by ReEnable */
 static int busy;                    /* the accelerator may still be drawing */
 static int in_call;
@@ -324,6 +324,28 @@ EXPORT BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp)
     return ok != 0;
 }
 
+/* SetPalette(start, count, lpRGBQUADs): the colours into the hardware,
+ * as Windows 98's GDI gives them to the display driver. A chip whose
+ * DAC is not reached through the VGA ports in its own modes (the Mach64
+ * family) needs this. 0: no driver, or it has no SetPalette. */
+int drv_set_palette(int first, int n, const RGBQUAD *pal)
+{
+    if (!drv_on || screen_away || !fn_setpal || !unmap_ls || n <= 0)
+        return 0;
+    RGBQUAD buf[256];
+    memcpy(buf, pal, (unsigned)n * sizeof *pal);
+    u32 p = map_ls(buf, (u32)n * sizeof *pal);
+    if (!p)
+        return 0;
+    u16 a[4] = { (u16)first, (u16)n, hi(p), lo(p) };
+    drv_sync();
+    in_call++;
+    call16(fn_setpal, a, 4, NULL);
+    in_call--;
+    unmap_ls(p);
+    return 1;
+}
+
 int drv_init(void)
 {
     char name[64], tr[8];
@@ -351,6 +373,7 @@ int drv_init(void)
     u32 fn_enable = proc(m, (const char *)5);
     fn_reenable = proc(m, (const char *)31);
     fn_gamma = proc(m, (const char *)32);
+    fn_setpal = proc(m, (const char *)22);
     fn_validate = proc(m, "ValidateMode");
     fn_bitblt = proc(m, (const char *)1);
     fn_disable = proc(m, (const char *)4);
