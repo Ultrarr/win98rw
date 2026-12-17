@@ -423,6 +423,30 @@ static void s_load_device(struct sregs *f)
 {
     struct dyn *d = NULL;
     u32 e = f->edx ? load((const char *)f->edx, f->eax, &d) : ERR_FILE_OPEN_ERROR;
+    if (e && f->edx) {
+        /* a device the kernel has built in (DSOUND.VXD, which sound VxDs
+         * load): no file, but the device is there, as it would be once
+         * Windows 98 had loaded the file. EDX = 0: no handle to unload. */
+        const char *p = (const char *)f->edx, *b = p;
+        for (; *p; p++)
+            if (*p == '\\' || *p == '/' || *p == ':')
+                b = p + 1;
+        char nm[9];
+        u32 n = 0;
+        while (n < 8 && b[n] && b[n] != '.') {
+            nm[n] = b[n];
+            n++;
+        }
+        nm[n] = 0;
+        struct ddb *bi = n ? vmm_dev_by_name(nm) : NULL;
+        if (bi && vmm_is_builtin(bi)) {
+            kprintf("vxdldr: %s is built in: %.8s\n", (const char *)f->edx, bi->name);
+            f->eax = (u32)bi;
+            f->edx = 0;
+            f->eflags &= ~EFL_CF;
+            return;
+        }
+    }
     result(f, e);
     if (!e) {
         f->eax = d->di.ddb;

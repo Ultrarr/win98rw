@@ -68,6 +68,7 @@ const char *vmm_windir(void);               /* "A:\" style, with the backslash *
 /* vmm.c: devices that VXDLDR loads and unloads */
 struct ddb *vmm_dev_by_id(u32 id);          /* loaded or built in, NULL if none */
 struct ddb *vmm_dev_by_name(const char *name);  /* by DDB name, without case */
+int vmm_is_builtin(const struct ddb *d);       /* one of the kernel's own devices */
 int vmm_add_device(struct ddb *d, const char *file);    /* 0 if the table is full */
 void vmm_remove_device(struct ddb *d);
 int vmm_dyn_control(struct ddb *d, u32 msg);    /* Sys_Dynamic_Device_Init/Exit: 1 if ok */

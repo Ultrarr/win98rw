@@ -70,6 +70,7 @@ V86MMGR_ID              equ 06h
 VMM_ID                  equ 01h
 VKD_ID                  equ 0Dh
 DSOUND_ID               equ 357Eh
+VXDLDR_ID               equ 27h
 TESTVEC                 equ 0F1h
 
         section .text
@@ -534,7 +535,7 @@ sndsvc:
 ; code 8 (ESI = DIOCParams; ends at dioc.out)
 dssvc:
         mov     eax, 122
-        cmp     dword [esi + DP_cbOutBuffer], 24
+        cmp     dword [esi + DP_cbOutBuffer], 32
         jb      dioc.out
         mov     edi, [esi + DP_lpvOutBuffer]
         VxDCall DSOUND_ID, 0            ; Get_Version
@@ -563,10 +564,18 @@ dssvc:
         VxDCall DSOUND_ID, 2            ; no longer registered
         add     esp, 8
         mov     [edi + 20], eax
+        mov     eax, 1                  ; VXDLDR_INIT_DEVICE
+        mov     edx, dsname
+        VxDCall VXDLDR_ID, 1            ; VXDLDR_LoadDevice: the built-in device
+        setc    byte [edi + 28]
+        and     dword [edi + 28], 0FFh
+        mov     [edi + 24], eax
         mov     ebx, [esi + DP_lpcbBytesReturned]
-        mov     dword [ebx], 24
+        mov     dword [ebx], 32
         xor     eax, eax
         jmp     dioc.out
+
+dsname: db "C:\WINDOWS\SYSTEM\DSOUND.VXD", 0
 
 ; SHELL_Message's callback: EAX = the answer, EDX = the reference data
 msgdone:

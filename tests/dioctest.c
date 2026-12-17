@@ -147,12 +147,13 @@ void __stdcall start(void)
           sv[4], (long)sv[5]);
 
     /* the DirectSound device a sound VxD with a DirectSound HAL registers with */
-    DWORD ds[6] = { 0 };
+    DWORD ds[8] = { 0 };
     CHECK(DeviceIoControl(b, 8, NULL, 0, ds, sizeof ds, &n, NULL) && n == sizeof ds, "DirectSound VxD services");
     CHECK(ds[0] == 0x400, "DSOUND version %lx", ds[0]);
     CHECK(ds[1] == 0 && ds[2] == 1, "DSOUND_RegisterDeviceDriver %lx, C call leaves ESP %lu", ds[1], ds[2]);
     CHECK(ds[3] == 0x80070057u, "a null driver object %lx", ds[3]);
     CHECK(ds[4] == 0 && ds[5] == 0x80070057u, "DSOUND_DeregisterDeviceDriver %lx, again %lx", ds[4], ds[5]);
+    CHECK(ds[6] && !ds[7], "VXDLDR_LoadDevice of the built-in DSOUND.VXD: DDB %lx, CF %lu", ds[6], ds[7]);
 
     /* INT 2Fh AX=1600h from Windows code: enhanced mode, 4.10 (sound
      * drivers' LibMain checks it, ES1688.DRV) */

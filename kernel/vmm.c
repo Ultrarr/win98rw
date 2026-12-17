@@ -961,6 +961,14 @@ static struct ddb *const builtins[] = {
     &ios_ddb, &ifs_ddb, &vcache_ddb, &vcdfsd_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb, &dsound_ddb,
 };
 
+int vmm_is_builtin(const struct ddb *d)
+{
+    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+        if (builtins[i] == d)
+            return 1;
+    return 0;
+}
+
 static int builtin_id(u32 id)
 {
     for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
