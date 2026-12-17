@@ -230,6 +230,17 @@ for the two system-specific devnode handles. The driver read the
 monitor's Driver value, but InquireInfo still returned zero after
 the DAL queries. This only tests the contents of the 85h reply.
 
+`VDDPROBE.EXE` (`tools/vddprobe`, Win16) repeats the call on the AGP
+board and adds the functions BASE calls around `DDHAL_SetInfo`. On SE
+the 85h reply with ECX = 4Ah matched the PCI result above (flags 0,
+refresh 59–125 Hz, monitor node, `++` polarities); win98rw returns
+flags C0h and no monitor data. Function BFh, which BASE calls once per
+mode with EBX = 1 and ECX = 4Ah, is not provided by the SE VDD either:
+all registers come back unchanged with carry clear and the buffer is
+untouched, as on win98rw (and C0h behaves the same). 8Dh from a
+program returned EAX = 0 on SE and 1 on win98rw; the display driver's
+own call during Enable is the case our answer is made for.
+
 On the same Windows 98 SE system a test VxD called service 14h with
 the system VM handle in EBX, EDX=0 and separate 96-byte buffers filled
 with A5h in EAX and EDI. Only the buffer addressed by EAX changed.

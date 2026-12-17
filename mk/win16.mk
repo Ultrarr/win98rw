@@ -84,3 +84,9 @@ $(B)/W16HIGH.DRV: tests/w16disp.asm
 $(B)/W16SND.DRV: tests/w16snd.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
+# VDDPROBE.EXE: a Win16 program that logs the VDD's PM API replies
+# (functions 85h, BFh, 8Dh) on Windows 98 and win98rw (C06d)
+$(B)/VDDPROBE.EXE: tools/vddprobe/vddprobe.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/vddprobe
+	$(OWENV) wcc -q -bt=windows -ml -3 -zW -we -fo=$(B)/vddprobe/vddprobe.obj tools/vddprobe/vddprobe.c
+	$(OWENV) wlink op q system windows name $@ file $(B)/vddprobe/vddprobe.obj
