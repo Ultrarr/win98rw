@@ -56,6 +56,7 @@ struct virq {
     u8 on, mode, in_phys;
     u16 stub_seg, stub_off;         /* IRET_Proc: where the VM's IRET lands */
     u32 count;                      /* Get_Virtualization_Count */
+    u32 hw_seen;                    /* interrupts from the hardware (trace) */
 };
 
 static struct virq virqs[16];
@@ -172,6 +173,8 @@ int vpicd_hw_int(u32 irq, int in_vm)
     }
     if (!q->on)
         return 0;
+    if (vmm_trace && (q->hw_seen++ < 4 || !(q->hw_seen & 1023)))
+        kprintf("vpicd: IRQ %u from the hardware (%u), to %08x\n", irq, q->hw_seen, q->d.hw_int);
     q->in_phys = 1;
     set_hw(q);
     phys_eoi(irq);
@@ -357,6 +360,8 @@ u8 vpicd_mask_write(u32 n, u8 v)
         }
         if (!q->on && owner[irq] == vm && (vm->vmask & bit))
             release_if_done(irq);
+        if (q->on && ((old ^ vm->vmask) & bit) && vmm_trace)
+            kprintf("vpicd: VM %u %s IRQ %u\n", vm->id, vm->vmask & bit ? "masks" : "unmasks", irq);
         if (q->on && ((old ^ vm->vmask) & bit) && q->d.mask_change)
             cb2(q->d.mask_change, h_of(irq), vmm_handle(vm), (vm->vmask & bit) != 0);
         v = phys_masked(q) ? v | (u8)(1u << i) : v & (u8)~(1u << i);
@@ -466,7 +471,7 @@ static void s_virtualize(struct sregs *f)
         kprintf("vpicd: no V86 stub left for the IRET_Proc of IRQ %u\n", irq);
     virtualized |= (u16)(1u << irq);
     set_hw(q);
-    kprintf("vpicd: IRQ %u virtualized\n", irq);
+    kprintf("vpicd: IRQ %u virtualized, PIC mask %02x %02x\n", irq, inb(0x21), inb(0xA1));
     f->eax = h_of(irq);
     f->eflags &= ~EFL_CF;
 }
@@ -557,6 +562,10 @@ static void set_mode(struct sregs *f, u8 mode)
         return;
     q->mode = mode;
     set_hw(q);
+    if (vmm_trace)
+        kprintf("vpicd: IRQ %u %s, PIC mask %02x %02x\n", irq_of(q),
+                mode == FORCE_MASK ? "physically masked" : mode == FORCE_UNMASK ? "physically unmasked" : "auto masked",
+                inb(0x21), inb(0xA1));
     f->eflags &= ~EFL_CF;
 }
 static void s_phys_mask(struct sregs *f) { set_mode(f, FORCE_MASK); }
