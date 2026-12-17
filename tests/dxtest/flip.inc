@@ -29,18 +29,22 @@ static void t_flip(IDirectDraw *dd, int backs)
     CHECK(px(f, 5, 5, bytes) == (backs > 1 ? 3u : (d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) ? 1u : 2u),
           "second flip shows %u", (unsigned)px(f, 5, 5, bytes));
     if (d.ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY) {
-        /* A page flip reaches the screen at the next vertical blank. Until
-         * then a Flip without DDFLIP_WAIT is refused, as a Windows 98
-         * display driver does (FLIPPROBE; X-COM retries), unless 20 ms
-         * have passed. */
-        DWORD t0 = GetTickCount();
+        /* The first Flip without DDFLIP_WAIT after an accepted flip is
+         * refused, however long ago that flip was and whatever came
+         * between, as Windows 98's Cirrus Logic driver answers in QEMU
+         * (FLIPPROBE, "70 ms apart"); X-COM tries again at once. */
         HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
-        HRESULT again = IDirectDrawSurface_Flip(f, NULL, 0);
-        CHECK(again == DDERR_WASSTILLDRAWING || (again == DD_OK && GetTickCount() - t0 > 20),
-              "Flip(0) right after a flip: %x", (unsigned)again);
+        HR(IDirectDrawSurface_Flip(f, NULL, 0), DDERR_WASSTILLDRAWING);
         HR(IDirectDraw_WaitForVerticalBlank(dd, DDWAITVB_BLOCKBEGIN, NULL), DD_OK);
         HR(IDirectDrawSurface_GetFlipStatus(f, DDGFS_ISFLIPDONE), DD_OK);
         HR(IDirectDrawSurface_Flip(f, NULL, 0), DD_OK);
+        Sleep(70);
+        HR(IDirectDrawSurface_GetFlipStatus(f, DDGFS_ISFLIPDONE), DD_OK);
+        HR(IDirectDrawSurface_Flip(f, NULL, 0), DDERR_WASSTILLDRAWING);
+        int tries = 1;
+        while (IDirectDrawSurface_Flip(f, NULL, 0) == DDERR_WASSTILLDRAWING && tries < 100000)
+            tries++;
+        CHECK(tries < 100000, "Flip(0) never accepted after a refusal");
         HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
     }
     HR(IDirectDraw_FlipToGDISurface(dd), DD_OK);

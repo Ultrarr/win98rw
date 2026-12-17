@@ -119,6 +119,84 @@ static void scanlines(const char *what)
     note(line);
 }
 
+/* Flips paced like a game's frames (X-COM: about 70 ms apart): is the
+ * first Flip(0) of a frame refused although the last flip is long done,
+ * alone and with a Lock of the back buffer before it; and how long a
+ * Lock(back, WAIT) takes right after a flip. */
+static unsigned long us_since(LARGE_INTEGER a)
+{
+    LARGE_INTEGER f, z;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&z);
+    return (unsigned long)((z.QuadPart - a.QuadPart) * 1000000 / f.QuadPart);
+}
+
+static int flip_retry(IDirectDrawSurface *p, int *tries)
+{
+    HRESULT hr = IDirectDrawSurface_Flip(p, NULL, 0);
+    int n = 1;
+    while (hr == DDERR_WASSTILLDRAWING && n < 100000) {
+        hr = IDirectDrawSurface_Flip(p, NULL, 0);
+        n++;
+    }
+    if (n > *tries)
+        *tries = n;
+    return n > 1;
+}
+
+static void lock_back(IDirectDrawSurface *b, DWORD flags)
+{
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    if (b && IDirectDrawSurface_Lock(b, NULL, &d, flags, NULL) == DD_OK)
+        IDirectDrawSurface_Unlock(b, NULL);
+}
+
+static void paced(IDirectDrawSurface *p, IDirectDrawSurface *b, const char *what)
+{
+    int alone = 0, locked = 0, nowait = 0, status = 0, t1 = 0, t2 = 0, t3 = 0;
+    IDirectDrawSurface_Flip(p, NULL, DDFLIP_WAIT);
+    for (int i = 0; i < 20; i++) {
+        Sleep(70);
+        if (IDirectDrawSurface_GetFlipStatus(p, DDGFS_ISFLIPDONE) == DDERR_WASSTILLDRAWING)
+            status++;
+        Sleep(1);
+        alone += flip_retry(p, &t1);
+    }
+    for (int i = 0; i < 20; i++) {
+        Sleep(70);
+        lock_back(b, DDLOCK_WAIT);
+        locked += flip_retry(p, &t2);
+    }
+    for (int i = 0; i < 20; i++) {
+        Sleep(70);
+        lock_back(b, 0);
+        nowait += flip_retry(p, &t3);
+    }
+    /* right after an accepted Flip(0): the Lock of the back buffer */
+    unsigned long lk = 0, lk0 = 0;
+    int after = 0;
+    for (int i = 0; i < 20; i++) {
+        Sleep(70);
+        flip_retry(p, &(int){ 0 });
+        LARGE_INTEGER a;
+        QueryPerformanceCounter(&a);
+        lock_back(b, DDLOCK_WAIT);
+        lk += us_since(a);
+        after += IDirectDrawSurface_Flip(p, NULL, 0) == DDERR_WASSTILLDRAWING;
+        flip_retry(p, &(int){ 0 });
+        QueryPerformanceCounter(&a);
+        lock_back(b, 0);
+        lk0 += us_since(a);
+        flip_retry(p, &(int){ 0 });
+    }
+    wsprintfA(line, "FLIPPROBE: %s: %s: 20 frames 70 ms apart: first Flip(0) refused alone %d (most tries %d, ISFLIPDONE busy %d), "
+              "after Lock(back, WAIT) %d (%d), after Lock(back) %d (%d); right after a flip Lock(back, WAIT) %lu us, "
+              "Lock(back) %lu us, Flip(0) after that Lock(back, WAIT) refused %d",
+              dev, what, alone, t1, status, locked, t2, nowait, t3, lk / 20, lk0 / 20, after);
+    note(line);
+}
+
 /* Flips without DDFLIP_WAIT: how often the previous one is still
  * pending, and what else reports it. */
 static void pending(IDirectDrawSurface *p, const char *what)
@@ -193,6 +271,7 @@ static void pending(IDirectDrawSurface *p, const char *what)
               "Flip(0) after WaitForVerticalBlank %08lx", dev, what, ok, busy, other, (unsigned long)oth, tries, us,
               (unsigned long)hr, (unsigned long)vb);
     note(line);
+    paced(p, b, what);
     IDirectDrawSurface_Flip(p, NULL, DDFLIP_WAIT);
     if (b)
         IDirectDrawSurface_Release(b);

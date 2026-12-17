@@ -250,7 +250,10 @@ chain, 400 GetScanLine and GetVerticalBlankStatus results, and Flip
 without `DDFLIP_WAIT` right after a flip: GetFlipStatus, Lock, Blt and
 GetDC of the back buffer meanwhile, 200 such flips in a row and a flip
 after WaitForVerticalBlank, at 640×480×8 and 320×200×8 with one and two
-back buffers. Without switches it appends to `C:\FLIPPROBE.LOG` (for the
+back buffers. The "70 ms apart" line paces 20 frames like a game: how
+often the first Flip without `DDFLIP_WAIT` of a frame is refused, alone,
+after GetFlipStatus and after a Lock of the back buffer, and whether a
+Lock right after a flip clears the refusal. Without switches it appends to `C:\FLIPPROBE.LOG` (for the
 Windows 98 StartUp folder); every line also goes to port E9h. On
 win98rw use `W32RUN FLIPPROBE /T`. The results are in
 [directx/ddraw.md](../directx/ddraw.md#page-flips). QEMU's VGA turns the
