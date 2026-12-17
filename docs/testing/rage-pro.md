@@ -380,6 +380,17 @@ frame buffer: the Pentium II has MTRRs, so the request is made there
 only, and the service left its arguments for the caller to pop, which
 ATIR3.VXD does not
 ([vxd-services.md section 17](../cleanroom/vxd-services.md#17-the-directdraw-devices-services-for-display-vxds)).
+With #478 (build 0a1e53a) ATIR3 on AGP passes `DISPCHK /D` and
+HALTEST `/V` (7,750,912 bytes) and `/T` (109,093 copies/s, primary
+F0800000h) without the override; `DIOCTEST /P` reports no argument
+bytes left after service 1, as on Windows 98 SE.
+
+The four parent disks (`atiafull`, `atibase`, `atiasys`, `atistock`)
+were lost on 17 December 2026 and rebuilt from the 14 December
+`system.img` grown to 1200 MiB (63/16/2438), the BASE files and the
+exported registries, or one `DRVINST C:\DRV\DXATI.INF` install boot
+for ATIR3. They have no `GAMES` folder; the four `DISPCHK /D` checks
+above pass on them.
 For a working desktop check display HAL 1, both mode changes, the two colours
 and SRCCOPY, DirectDraw released and PASS. PCI also passed from
 640x480x16 with /D /8. In the VMM trace check that _LinPageLock

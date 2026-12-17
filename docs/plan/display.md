@@ -19,7 +19,7 @@ also differ in board, CPU and video memory.
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
 | C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured: the GART works, but BASE lists no nonlocal heap on win98rw (C06d, Partial (#467): GART translation and AGP enable match SE). C06c covers blit flags and automatic placement. |
 | C07 | Partial (#464) | The kernel now offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro pass with it. Repeat on LT Pro AGP, XL PCI and Radeon (QEMU RV100). |
-| C08 | Partial (#446, #464, #478) | `W98RW_W16PTR` was removed and display PnP is the default. Without `W98RW_DDRAW_WC=0` BASE passes on AGP (Pentium II) and PCI, ATIR3 on PCI; ATIR3 on AGP stopped because DDRAW.VXD service 1 did not pop its arguments as SE's does (fixed in #478). Repeat ATIR3 on AGP, then keep the override only as a diagnostic. |
+| C08 | Done (#446, #464, #478) | `W98RW_W16PTR` was removed and display PnP is the default. Without `W98RW_DDRAW_WC=0` and `W98RW_VDD_PNP` (build 0a1e53a): BASE passes `DISPCHK /D` on AGP (Pentium II) and PCI, HALTEST `/V` and `/T` on PCI; ATIR3 passes on PCI and, after #478 (DDRAW.VXD service 1 pops its arguments as on SE), on AGP (`/D`, HALTEST `/V`, `/T` 109,093 copies/s). `W98RW_DDRAW_WC=0` stays a diagnostic. |
 
 ### C01. Rage Pro
 
