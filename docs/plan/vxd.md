@@ -54,7 +54,7 @@ virtual disks for write tests.
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
 | G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps) (G09). |
-| G09 | Partial (#469, #474, #475) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link; a BASE sound VxD on 86Box registers its HAL, then DirectSound plays through it. |
+| G09 | Partial (#469, #474, #475, #477) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link (G09a), a BASE sound VxD on 86Box registers its HAL (G09b); left: DirectSound plays through it (G09c). |
 
 ### G08. Driver pack survey
 
@@ -90,34 +90,41 @@ VxDs that link rise from 177 to 199 of 300; sound folders with every file
 complete from 2 to 9 (AD1817, ALS1xx, ALS300, CM8330, ESS ISA, MediaGX,
 Mozart). Our DSOUND.DLL does not use a registered `IDsDriver` yet.
 
-**G09b · A HAL registers.** Partial (#469, #470, #471, #472, #473, #474, #475).
+**G09b · A HAL registers.** Done (#469, #470, #471, #472, #473, #474, #475, #477).
 Load a BASE sound VxD on 86Box (ESS AudioDrive) and see its `dsound:
 register driver` line; this also confirms the C convention on a real
-caller. Done so far, compared run by run with Windows 98 SE on the same
-86Box machine (logs on the test PC, `win98works\g09b\run-*`):
-ES1688.VXD loads from the registry node and starts (#469); ES1688.DRV's
-LibMain wanted Virtual DMA Services (INT 4Bh 8102h, found with
-`W98RW_DPMITRACE`) and now passes with Get Version answered as SE
-answers it ([vds.md](../cleanroom/vds.md), VDSPROBE); WINMM gets
-`DRV_OPEN`; the VxD's load of `dsound.vxd` now finds the built-in device.
-The first wave call stopped with a general protection fault after
-`GlobalAlloc`, `AllocSelector(0)` and `PrestoChangoSelector(0, new)`.
-VDSPROBE measured on SE what these calls leave in registers: GlobalAlloc's
-DX = the flags (DDESHARE counted moveable), DX left alone by the other
-two, ES cleared by PrestoChangoSelector, and a source of 0 refused with 0.
-With the same answers (W16TEST check 116) the fault is gone: ES1688.DRV
-starts, and WINMM sees "ESS AudioDrive Playback (220)", the record
-device and four mixer lines. Left: SNDTEST's buffers never come back.
-The driver polls its VxD for the DMA count, which runs down, but no
-end-of-buffer interrupt (IRQ 7) seems to reach it. Next: follow IRQ 7
-through VPICD with a lighter trace (`W16TRACE` floods the log), and
-compare with SE on the same machine.
+caller. Compared run by run with Windows 98 SE on the same 86Box machine
+(logs on the test PC, `win98works\g09b\run-*`): ES1688.VXD loads from
+the registry node, starts and registers its `IDsDriver` with the
+built-in DSOUND device (`dsound: register driver ...: 0`, #469, #474).
+ES1688.DRV's LibMain wanted Virtual DMA Services, answered as SE answers
+them ([vds.md](../cleanroom/vds.md), VDSPROBE). Its first wave call
+faulted until KERNEL's GlobalAlloc, AllocSelector and
+PrestoChangoSelector left registers as on SE (W16TEST check 116, #475);
+WINMM then sees "ESS AudioDrive Playback (220)", the record device and
+four mixer lines. IRQ 7 then never reached the driver: it unmasks the
+line by writing the PIC itself (IOPL 3 here, trapped in Windows), and its
+16-bit handler got a 32-bit frame. Since #477 the kernel takes such PIC
+writes as the system VM's mask, a 16-bit handler gets a 16-bit frame and
+stack, and its return is the VxD's EOI
+([vxd-services.md](../cleanroom/vxd-services.md) section 8.2 notes 9
+and 10, DIOCTEST code 9); legacy ISA nodes also get their
+`HKEY_DYN_DATA\Config Manager\Enum` key, as on SE. Where it stops:
+after the first interrupts the driver clears its DMA buffer with a 16-bit
+`rep stos` through the VxD's selector and runs past its 32 KiB limit
+(offset 8000h; buffer size and selector limit are the same as SE's, read
+with VDSPROBE). SE gave no working wave control on this machine either
+(SNDTEST /W ends in a fatal exception 0D there), so wave playback with
+ES1688 on 86Box is left open below.
 
 **G09c · Hardware buffers.** DSOUND.DLL creates buffers through the
 registered `IDsDriver` (ring-0 calls from ring 3), DSTEST plays on it.
 
 ## Other open issues
 
+- [ ] ES1688.DRV wave playback on 86Box: after the first IRQ 7 the driver
+  clears past its 32 KiB DMA selector (G09b); needs a working Windows 98 SE
+  wave control on the same machine first
 - [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
   SB16 child drivers (msopl, msmpu401)
 - [ ] Selectors as in 9x (flat code 28h, data 30h), if some VxD relies on
