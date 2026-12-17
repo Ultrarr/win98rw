@@ -14,11 +14,17 @@ match and install the model for 1002:5159.
 
 DRVINST installed 24 files into DISPLAY\0000's configuration. With
 the disk path ignored, it found the model but missed all 24 files.
-Reboot and run the display probe.
+Reboot and run the display probe. The kernel is already resident
+from `FDCONFIG.SYS` on `system.img`, so load the mini-VDD through
+`SYSTEM.INI`:
+
+    [386Enh]
+    device=C:\WINDOWS\SYSTEM\ATI2VXAG.VXD
+
+and in `AUTOEXEC.BAT`
 
     SET W98RW_PCSPK=0
     SET W98RW_VIDEO=640x480x8
-    C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATI2VXAG.VXD
     C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\RVE.LOG /L C:\WINDOWS\SYSTEM\ATI2DRAG.DRV /E /D
 
 Repeat at 640x480x16. Check RVE.LOG as well as the exit code.
@@ -41,10 +47,15 @@ Its automatic data, fixed exports and internal selector relocations
 use segment 72. The old loader fails check 04. W16TEST /T now
 passes on QEMU with both 486 and Pentium III CPUs.
 
-The regular boot above does not send PNP_NEW_DEVNODE to the display
-mini-VDD. To send it, name the mini-VDD for the boot as well.
-
-    SET W98RW_VDD_PNP=ATI2VXAG.VXD
+Since #464 the regular boot sends PNP_NEW_DEVNODE to the display
+mini-VDD named by the display key (`DevLoader=*vdd`,
+`DEFAULT\minivdd`). `SET W98RW_VDD_PNP=0` turns it off. A check on
+17 December 2026 (build 2b4e8ca, QEMU, Pentium III, EXTRA 71694ea)
+gave the same results without any setting as the explicit
+`W98RW_VDD_PNP=ATI2VXAG.VXD` did before: `PNP_NEW_DEVNODE: CR 0, CF 1`,
+20 of 62 functions registered and InquireInfo 10FF006Eh at 640x480x8.
+With `W98RW_VDD_PNP=0` there was no notification and InquireInfo
+returned 006Eh. EnableDevice returned 0 in both runs (D04).
 
 The VxD finds 1002:5159 through the BIOS Find PCI Device call, maps
 8000h bytes at FEBF0000h and calls KeQueryPerformanceCounter by
