@@ -74,6 +74,13 @@ $(B)/FLIPPROBE.EXE: tools/flipprobe/flipprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Off-screen video memory surfaces to the primary on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/VSPROBE.EXE: tools/vsprobe/vsprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Primary gamma caps and results on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/GAMPROBE.EXE: tools/gamprobe/gamprobe.c
 	@mkdir -p $(B)
