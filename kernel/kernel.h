@@ -162,6 +162,7 @@ int mm_mapped_range(uptr lin, u32 n);       /* n bytes below the kernel, all map
 u32 mm_pte_get(uptr lin);                   /* the page table entry, 0 without a table */
 int mm_pte_set(uptr lin, u32 v);            /* 0 if no memory for a page table */
 void mm_user_range(uptr lin, u32 len);    /* system pages behind a DPL 3 selector */
+void mm_kernel_range(uptr lin, u32 len);  /* undoes mm_user_range */
 #define LZ4_WORK (4u + (4096u << 2))
 u32 lz4_pack(const u8 *src, u32 n, u8 *dst, u32 cap, u32 *work);   /* lz4.c: size, 0 if over cap */
 int lz4_unpack(const u8 *src, u32 n, u8 *dst, u32 out);  /* 0, or -1 if damaged */
@@ -191,6 +192,7 @@ struct le_image {
 };
 int le_load(const u8 *file, u32 len, const char *name, struct le_image *img);
 void le_unload(struct le_image *img);         /* frees the objects */
+void le_open_to_ring3(void);                  /* every VxD's objects ring-3 accessible, from now on */
 
 /* vmm.c: VMM services for VxDs */
 extern int vmm_active;

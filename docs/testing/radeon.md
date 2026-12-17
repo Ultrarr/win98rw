@@ -72,6 +72,45 @@ The notification remains experimental. The [SE control](../cleanroom/vdd.md#disp
 also returns CR 0 with carry set and skips CONFIG_START for this
 mini-VDD. Keep registration separate from the [EnableDevice comparison](../plan/display.md#d-radeon-and-mobility).
 
+## With an ATI video BIOS
+
+QEMU's `ati-vga` takes a real RV100 video BIOS with
+`romfile=`. A Radeon 7000 BIOS for 1002:5159 (an ATI reference board of
+February 2001, 52 KiB) POSTs only on a QEMU that models the PLL
+registers: unpatched 11.1 loops in POST polling `PLL_TEST_CNTL` through
+`CLOCK_CNTL_DATA`. The patch, the recipe and the provenance of the ROMs
+are kept outside this repository with the other driver-specific lab
+material; no ROM is stored here.
+
+With that BIOS and EXTRA installed as above, on 17 December 2026 (QEMU
+11.1 patched, Pentium III, 64 and 128 MiB):
+
+- win98rw: InquireInfo 10FF006Eh as before. EnableDevice now runs the
+  driver's whole start: the DAL, `ATI2CQAG.DLL` (loaded with
+  `LoadLibraryEx32W` and called from the driver's USE32 code), API 83h
+  queries 9, 21h, 13h, 0Fh, 3, 29h, 18h, 21h, 0Bh, 5, 6, 1Ch, 1Eh, 20h,
+  21h, 1Bh and 2. Four OS differences stopped it on the way and are
+  fixed: KERNEL32 called with FS = a flat data selector
+  ([win16-thunks.md](../cleanroom/win16-thunks.md#8-win16-tasks-16-bit-windows-programs)),
+  `\\.\ATI2VXAG.VXD` opened while SYSTEM.INI already loaded it
+  ([dioc.md](../cleanroom/dioc.md#2-names)), `_PageAllocate` with
+  maxPhys 100000h and ring-3 access to VxD memory after a flat DPL 3
+  selector ([vxd-services.md](../cleanroom/vxd-services.md)). Query 2
+  then fails (EAX unchanged) and EnableDevice returns 0 at 8 bpp.
+- Windows 98 SE on the same QEMU and BIOS: the MMIO order equals
+  win98rw's up to the command processor start. Then SE programs the PCI
+  GART (`AIC_CNTL` 1D0h on, table at 1D8h, aperture F8000000h-FBFFFFFFh
+  at 1DCh/1E0h) and puts the CP ring at F8000000h; win98rw programs no
+  GART and puts the ring in video memory (F7EFF000h, 718h = D000F000h).
+  SE then polls MMIO 7B0h in ring 0 for ever during boot: QEMU has no
+  command processor, so SE does not reach its desktop on this card
+  either.
+
+So EnableDevice on QEMU RV100 still cannot be compared to the end: SE
+needs a CP that QEMU lacks. The next OS difference to find is why
+win98rw's mini-VDD chooses no PCI GART; the input that decides it comes
+before the first AIC_CNTL write, after the identical MMIO.
+
 To find the call on Windows 98 SE, install the same package there on
 QEMU RV100 and boot with `-s -S`. Stop gdb at the address of IDT
 entry 2Eh and record EAX, the stack words and where execution returns.

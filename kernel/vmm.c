@@ -737,6 +737,27 @@ static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, 
     return r;
 }
 
+/* Once a VxD has given ring 3 a flat DPL 3 selector, the memory VxDs own
+ * is user accessible, as Windows 98's system arena is: their objects
+ * (le.c) and what _PageAllocate gives them. ATI's Radeon mini-VDD hands
+ * such selectors to its ATI2CQAG.DLL, which reads the VxD's data and
+ * writes pages the VxD allocated. Our own kernel memory stays closed. */
+static int sys_open;
+static void maps_user_all(void);
+
+static void vmm_open_to_ring3(void)
+{
+    if (sys_open)
+        return;
+    sys_open = 1;
+    kprintf("vmm: a VxD gave ring 3 a flat selector: VxD memory is user accessible\n");
+    le_open_to_ring3();
+    for (struct page_block *b = page_blocks; b; b = b->next)
+        mm_user_range(b->lin, b->pages * 4096);
+    vmmpage_open_to_ring3();
+    maps_user_all();
+}
+
 static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags)
 {
     (void)vm;
@@ -747,11 +768,13 @@ static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp,
      * using _PageCommitPhys. Never change the kernel's direct RAM map. */
     if (type == PG_VM && !(flags & (PAGEUSEALIGN | PAGECONTIG))) {
         u32 lin = vmmpage_alloc(n);
+        if (lin && sys_open)
+            mm_user_range(lin, n * 4096);
         return (u64)lin << 32 | lin;
     }
     if (flags & (PAGEUSEALIGN | PAGECONTIG)) {
         u32 a = (flags & PAGEUSEALIGN) ? align + 1 : 1;
-        u32 lim = (flags & PAGEUSEALIGN) && maxp ? (maxp + 1) * 4096 : 0xFFFFFFFFu;
+        u32 lim = (flags & PAGEUSEALIGN) && maxp && maxp < 0xFFFFFu ? (maxp + 1) * 4096 : 0xFFFFFFFFu;
         phys = frame_alloc_aligned(n, a ? a : 1, 0, lim);
         if (phys && phys / 4096 < minp) {
             frame_free_contig(phys, n);
@@ -775,6 +798,8 @@ static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp,
     b->pages = n;
     b->next = page_blocks;
     page_blocks = b;
+    if (sys_open)
+        mm_user_range(b->lin, n * 4096);
     return (u64)b->lin << 32 | b->lin;
 }
 
@@ -788,6 +813,7 @@ static u32 c_page_free(u32 hmem, u32 flags)
     if (!b)
         return 0;
     *p = b->next;
+    mm_kernel_range(b->lin, b->pages * 4096);
     frame_free_contig(V2P(b->lin), b->pages);
     heap_free(b);
     return 1;
@@ -849,9 +875,18 @@ struct device_mapping {
     struct device_mapping *next;
 };
 
+/* the device mappings user accessible too (vmm_open_to_ring3): a mini-VDD
+ * hands the frame buffer's linear address to its ring-3 code */
+static struct device_mapping *mappings;
+static void map_user(const struct device_mapping *m) { mm_user_range(m->lin, m->last - m->first + 1); }
+static void maps_user_all(void)
+{
+    for (struct device_mapping *m = mappings; m; m = m->next)
+        map_user(m);
+}
+
 static u32 c_map_phys(u32 phys, u32 n, u32 flags)
 {
-    static struct device_mapping *mappings;
     (void)flags;
     if (vmm_trace)
         kprintf("vmm: _MapPhysToLinear(%x, %x)\n", phys, n);
@@ -882,6 +917,8 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     m->lin = lin & ~0xFFFu;
     m->next = NULL;
     *p = m;
+    if (sys_open)
+        map_user(m);
     return lin;
 }
 
@@ -2707,6 +2744,8 @@ static u64 c_build_desc(u32 base, u32 limit, u32 type, u32 size, u32 flags)
     return seg_desc(base, limit, (u8)type, (u8)((size >> 4) & 0xF));
 }
 
+static void vmm_open_to_ring3(void);
+
 /* A present DPL 3 code/data descriptor onto the system arena: its pages
  * are opened to ring 3 (mm_user_range) */
 static void desc_user(u64 d)
@@ -2720,6 +2759,10 @@ static void desc_user(u64 d)
         limit = limit << 12 | 0xFFF;
     if ((hi & 0xC00) == 0x400)      /* expand-down data: skip */
         return;
+    if (base < KBASE && (u64)base + limit >= KBASE) {
+        vmm_open_to_ring3();        /* a flat selector: the VxDs' memory, as on Windows 98 */
+        return;
+    }
     mm_user_range(base, limit + 1 ? limit + 1 : 0xFFFFFFFFu);
 }
 
