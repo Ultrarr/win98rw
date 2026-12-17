@@ -183,6 +183,36 @@ static void t_static_colours(void)
         CHECK(same, "brush %06lx on the 8-bit desktop: pixel %d,%d is %06lx, not %06lx", (unsigned long)br[i].c,
               at & 7, at >> 3, (unsigned long)px, (unsigned long)st[br[i].pat[at] - 'a']);
     }
+    /* bitmaps are not dithered: a 24-bit pixel and a colour table entry
+     * take a static colour each by their own rule (PALPROBE /B) */
+    static const struct { COLORREF c, px24, table; } bm[] = {
+        { RGB(0, 0, 64), 0x800000, 0 },             /* a tie: 000080 from 24 bits, black from a table */
+        { RGB(0, 128, 255), 0x808000, 0x808000 },
+        { RGB(192, 224, 255), 0xffffff, 0xf0caa6 },
+        { RGB(64, 160, 224), 0xffff00, 0xf0caa6 },
+    };
+    for (int i = 0; i < (int)(sizeof bm / sizeof bm[0]); i++) {
+        struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+        memset(&bi, 0, sizeof bi);
+        bi.h.biSize = sizeof bi.h;
+        bi.h.biWidth = 1;
+        bi.h.biHeight = 1;
+        bi.h.biPlanes = 1;
+        bi.h.biBitCount = 24;
+        BYTE px[4] = { GetBValue(bm[i].c), GetGValue(bm[i].c), GetRValue(bm[i].c), 0 };
+        StretchDIBits(mdc, 0, 0, 1, 1, 0, 0, 1, 1, px, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
+        COLORREF got = GetPixel(mdc, 0, 0);
+        CHECK(got == bm[i].px24, "24-bit pixel %06lx on the 8-bit desktop: %06lx, not %06lx", (unsigned long)bm[i].c,
+              (unsigned long)got, (unsigned long)bm[i].px24);
+        bi.h.biBitCount = 8;
+        bi.h.biClrUsed = 1;
+        bi.c[0].rgbRed = GetRValue(bm[i].c); bi.c[0].rgbGreen = GetGValue(bm[i].c); bi.c[0].rgbBlue = GetBValue(bm[i].c);
+        BYTE zero[4] = { 0 };
+        StretchDIBits(mdc, 0, 0, 1, 1, 0, 0, 1, 1, zero, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
+        got = GetPixel(mdc, 0, 0);
+        CHECK(got == bm[i].table, "colour table %06lx on the 8-bit desktop: %06lx, not %06lx", (unsigned long)bm[i].c,
+              (unsigned long)got, (unsigned long)bm[i].table);
+    }
     SelectObject(mdc, old);
     DeleteObject(bmp);
     DeleteDC(mdc);

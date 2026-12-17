@@ -15,6 +15,12 @@
  * static colour GetPixel returns: a-j entries 0-9, k-t entries 246-255,
  * ? another), GetNearestColor and SetPixel, and the same with
  * PALETTERGB, PALETTEINDEX and a realized logical palette.
+ * /B measures how bitmaps take the screen's colours there: a 216x216
+ * picture of 729 RGB colours in 8x8 blocks drawn with StretchDIBits (24
+ * and 8 bits per pixel), SetDIBitsToDevice, BitBlt from a DIB section and
+ * from CreateDIBitmap, and StretchDIBits with a realized logical palette;
+ * each block's pattern as for /D, a ? followed by the entry when it is
+ * not a static colour.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #include <windows.h>
@@ -257,15 +263,156 @@ static void desktop_matching(void)
     ReleaseDC(win, dc);
 }
 
+/* /B: bitmaps on the 8-bit desktop */
+#define BW 216
+static BYTE *bits24;
+
+static void bitmap_colours(void)
+{
+    static const int lv[9] = { 0, 32, 64, 96, 128, 160, 192, 224, 255 };
+    for (int k = 0; k < 729; k++) {
+        int bx = k % 27, by = k / 27;
+        BYTE r = (BYTE)lv[k / 81], g = (BYTE)lv[k / 9 % 9], b = (BYTE)lv[k % 9];
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++) {
+                BYTE *p = bits24 + (by * 8 + y) * BW * 3 + (bx * 8 + x) * 3;
+                p[0] = b; p[1] = g; p[2] = r;
+            }
+    }
+}
+
+static void read_blocks(HDC dc, const char *what)
+{
+    char pat[200];
+    for (int k = 0; k < 729; k++) {
+        int bx = k % 27, by = k / 27, n = 0, other = -1;
+        for (int y = 0; y < 8; y++)
+            for (int x = 0; x < 8; x++) {
+                COLORREF c = GetPixel(dc, bx * 8 + x, by * 8 + y);
+                char ch = static_of(c);
+                if (ch == '?' && other < 0)
+                    other = index_of(c);
+                pat[n++] = ch;
+            }
+        pat[n] = 0;
+        BYTE *p = bits24 + by * 8 * BW * 3 + bx * 8 * 3;
+        COLORREF want = RGB(p[2], p[1], p[0]);
+        COLORREF got = GetPixel(dc, bx * 8, by * 8);
+        wsprintfA(line, "B %s %06lx: first %06lx (%d) %s", what, (unsigned long)want, (unsigned long)(got & 0xFFFFFF),
+                  index_of(got), pat);
+        note(line);
+    }
+}
+
+static void clear(HDC dc)
+{
+    RECT r = { 0, 0, BW + 8, BW + 8 };
+    FillRect(dc, &r, (HBRUSH)GetStockObject(BLACK_BRUSH));
+}
+
+static void desktop_bitmaps(void)
+{
+    HDC dc = GetDC(win);
+    GetSystemPaletteEntries(dc, 0, 256, sp_e);
+    wsprintfA(line, "B bits %d, stretch mode %d", GetDeviceCaps(dc, BITSPIXEL), GetStretchBltMode(dc));
+    note(line);
+    struct { BITMAPINFOHEADER h; RGBQUAD c[256]; } bi;
+    memset(&bi, 0, sizeof bi);
+    bi.h.biSize = sizeof bi.h;
+    bi.h.biWidth = BW;
+    bi.h.biHeight = -BW;
+    bi.h.biPlanes = 1;
+    bi.h.biBitCount = 24;
+    void *dsbits = NULL;
+    HBITMAP ds = CreateDIBSection(dc, (BITMAPINFO *)&bi, DIB_RGB_COLORS, &dsbits, NULL, 0);
+    if (!ds || !dsbits) {
+        note("B no DIB section");
+        ReleaseDC(win, dc);
+        return;
+    }
+    bits24 = dsbits;
+    bitmap_colours();
+    GdiFlush();
+
+    clear(dc);
+    StretchDIBits(dc, 0, 0, BW, BW, 0, 0, BW, BW, bits24, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
+    read_blocks(dc, "stretch24");
+
+    clear(dc);
+    SetDIBitsToDevice(dc, 0, 0, BW, BW, 0, 0, 0, BW, bits24, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+    read_blocks(dc, "setdib24");
+
+    HDC mdc = CreateCompatibleDC(dc);
+    HGDIOBJ old = SelectObject(mdc, ds);
+    clear(dc);
+    BitBlt(dc, 0, 0, BW, BW, mdc, 0, 0, SRCCOPY);
+    read_blocks(dc, "bitblt-dibsection");
+    SelectObject(mdc, old);
+
+    HBITMAP ddb = CreateDIBitmap(dc, &bi.h, CBM_INIT, bits24, (BITMAPINFO *)&bi, DIB_RGB_COLORS);
+    old = SelectObject(mdc, ddb);
+    clear(dc);
+    BitBlt(dc, 0, 0, BW, BW, mdc, 0, 0, SRCCOPY);
+    read_blocks(dc, "bitblt-ddb");
+    SelectObject(mdc, old);
+    DeleteObject(ddb);
+    DeleteDC(mdc);
+
+    /* 8 bits per pixel with a colour table of the same 729 colours' first 256 */
+    static BYTE b8[BW * BW];
+    for (int y = 0; y < BW; y++)
+        for (int x = 0; x < BW; x++) {
+            int k = (y / 8) * 27 + x / 8;
+            b8[y * BW + x] = (BYTE)(k & 255);
+        }
+    for (int i = 0; i < 256; i++) {
+        BYTE *p = bits24 + (i / 27) * 8 * BW * 3 + (i % 27) * 8 * 3;
+        bi.c[i].rgbBlue = p[0]; bi.c[i].rgbGreen = p[1]; bi.c[i].rgbRed = p[2];
+    }
+    bi.h.biBitCount = 8;
+    bi.h.biClrUsed = 256;
+    clear(dc);
+    StretchDIBits(dc, 0, 0, BW, BW, 0, 0, BW, BW, b8, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
+    read_blocks(dc, "stretch8");   /* blocks 256 on repeat the first 256 colours */
+    bi.h.biBitCount = 24;
+    bi.h.biClrUsed = 0;
+
+    /* a realized 64-colour logical palette */
+    struct { WORD v, n; PALETTEENTRY e[64]; } lp;
+    lp.v = 0x300;
+    lp.n = 64;
+    for (int i = 0; i < 64; i++) {
+        COLORREF k = colour(i);
+        lp.e[i].peRed = GetRValue(k);
+        lp.e[i].peGreen = GetGValue(k);
+        lp.e[i].peBlue = GetBValue(k);
+        lp.e[i].peFlags = 0;
+    }
+    HPALETTE hp = CreatePalette((LOGPALETTE *)&lp);
+    HPALETTE op = SelectPalette(dc, hp, FALSE);
+    RealizePalette(dc);
+    GetSystemPaletteEntries(dc, 0, 256, sp_e);
+    clear(dc);
+    StretchDIBits(dc, 0, 0, BW, BW, 0, 0, BW, BW, bits24, (BITMAPINFO *)&bi, DIB_RGB_COLORS, SRCCOPY);
+    read_blocks(dc, "own-stretch24");
+    SelectPalette(dc, op, FALSE);
+    RealizePalette(dc);
+    DeleteObject(hp);
+    DeleteObject(ds);
+    ReleaseDC(win, dc);
+}
+
 void __stdcall start(void)
 {
     const char *cmd = GetCommandLineA();
-    int t = 0, dmode = 0;
+    int t = 0, dmode = 0, bmode = 0;
     for (const char *p = cmd; *p; p++) {
         if ((*p == '/' || *p == '-') && (p[1] | 32) == 't')
             t = 1;
         if ((*p == '/' || *p == '-') && (p[1] | 32) == 'd')
             dmode = 1;
+        if ((*p == '/' || *p == '-') && (p[1] | 32) == 'b')
+            bmode = 1;
     }
     if (!t) {
         log_file = CreateFileA("C:\\PALPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS,
@@ -284,8 +431,11 @@ void __stdcall start(void)
     win = CreateWindowExA(WS_EX_TOPMOST, "palprobe", "PALPROBE", WS_POPUP | WS_VISIBLE, 0, 0, 640, 480, NULL, NULL,
                           wc.hInstance, NULL);
     pump();
-    if (dmode) {
-        desktop_matching();
+    if (dmode || bmode) {
+        if (dmode)
+            desktop_matching();
+        if (bmode)
+            desktop_bitmaps();
         DestroyWindow(win);
         note("PALPROBE: done");
         ExitProcess(0);

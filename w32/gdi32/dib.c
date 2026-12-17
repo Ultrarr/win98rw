@@ -372,7 +372,7 @@ static void pal_map(struct surf *dst, struct surf *src, u32 *map)
             e = &pal_cache.e[pal_cache.next];
             pal_cache.next ^= 1;
             for (int i = 0; i < n; i++)
-                e->map[i] = px_color(dst, px_rgb(src, (u32)i));
+                e->map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
             e->ok = 1;
             e->sbpp = src->bpp;
             e->npal = src->npal;
@@ -386,7 +386,7 @@ static void pal_map(struct surf *dst, struct surf *src, u32 *map)
         return;
     }
     for (int i = 0; i < n; i++)
-        map[i] = px_color(dst, px_rgb(src, (u32)i));
+        map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
 }
 
 /* rows of src into dst, converted to dst's colours (a table for palette
@@ -423,7 +423,7 @@ static void convert_rows(struct surf *dst, int dy0, struct surf *src, int sy0, i
             src_pixels(src, sy0 + y, x, k, pal ? map : NULL, v);
             if (!pal && !same)
                 for (int i = 0; i < k; i++)
-                    v[i] = px_color(dst, px_rgb(src, v[i]));
+                    v[i] = bmp_color(dst, px_rgb(src, v[i]), 0);
             px_row_put(dst, dy0 + y, x, k, v);
         }
     }

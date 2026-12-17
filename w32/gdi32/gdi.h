@@ -327,7 +327,8 @@ int mf_is_wmf(const struct dc *d);
 /* drawing (draw.c): coordinates are surface coordinates */
 u32 px_color(struct surf *s, COLORREF c);
 u32 dc_color(struct dc *d, COLORREF c);       /* c as a pixel of d: the palette screen's matching */
-int static_index(COLORREF c);   /* the static colour Windows 98 takes for an RGB colour */
+int static_index(COLORREF c);
+u32 bmp_color(struct surf *dst, COLORREF c, int table);   /* a bitmap's colour c (table: from a colour table) on dst */   /* the static colour Windows 98 takes for an RGB colour */
 COLORREF px_rgb(struct surf *s, u32 v);
 u32 px_get(struct surf *s, int x, int y);
 void px_put(struct surf *s, int x, int y, u32 v);

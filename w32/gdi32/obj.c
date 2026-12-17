@@ -1270,20 +1270,16 @@ u32 pal_screen_index(HGDIOBJ hp, COLORREF c)
     u8 *ok = p->map15 + 32768;
     if (ok[key >> 3] & (1 << (key & 7)))
         return p->map15[key];
+    /* Windows 98 SE (PALPROBE /B): the nearest entry of the logical
+     * palette alone, never a static colour, by plain distance from the
+     * middle of the colour's 15-bit cell; the first entry on a tie */
+    r = (r & 0xF8) | 4; g = (g & 0xF8) | 4; b = (b & 0xF8) | 4;
     u32 bd = ~0u;
     int best = 0;
     for (int i = 0; i < n && bd; i++) {
-        if (pal_slot(p, i, first) != first + i)
-            continue;                       /* a static or explicit one: the screen's colour counts */
         int dr = r - p->e[i].peRed, dg = g - p->e[i].peGreen, db = b - p->e[i].peBlue;
-        u32 d = (u32)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
-        if (d < bd) { bd = d; best = first + i; }
-    }
-    for (int k = 0; k < 20 && !nostatic && bd; k++) {
-        int i = k < 10 ? k : 236 + k;
-        int dr = r - screen_pal[i].rgbRed, dg = g - screen_pal[i].rgbGreen, db = b - screen_pal[i].rgbBlue;
-        u32 d = (u32)(dr * dr * 3 + dg * dg * 4 + db * db * 2);
-        if (d < bd) { bd = d; best = i; }
+        u32 d = (u32)(dr * dr + dg * dg + db * db);
+        if (d < bd) { bd = d; best = pal_slot(p, i, first); }
     }
     p->map15[key] = (u8)best;
     ok[key >> 3] |= (u8)(1 << (key & 7));
