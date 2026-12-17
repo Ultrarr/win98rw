@@ -123,9 +123,10 @@ the `DDRAW.DLL` file version (4.06 to 4.09 give the same result) and
 the 32-bit driver's registry reads (`W98RW_REGTRACE=1`: only
 `DDHAL\AGPEmulate` and `3DHAL\noagpwc`, both absent, see
 [ati-base.md](../cleanroom/ati-base.md#local-and-nonlocal-video-memory)).
-Next: the mini-VDD's 83h replies before `DDHAL_SetInfo` on SE, and
-VDD API BFh, which win98rw does not provide and the driver calls once
-per mode.
+VDD API BFh, which the driver calls once per mode, is not provided on
+SE either ([VDDPROBE](../cleanroom/vdd.md#displayinfo-on-windows-98-se)).
+Left: the monitor data SE gives in DISPLAYINFO and the mini-VDD's 83h
+replies before `DDHAL_SetInfo` on SE.
 
 **C06c.** Compare direction-specific nonlocal blit caps and automatic
 placement against the operations the installed driver actually accepts.
