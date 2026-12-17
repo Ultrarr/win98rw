@@ -118,7 +118,10 @@ void w16_gfree(u16 h)
 
 static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
 {
-    return ghandle(galloc(D(f, 0), A(f, 4)));
+    u16 h = ghandle(galloc(D(f, 0), A(f, 4)));
+    if (w16_trace)
+        w16_log("GlobalAlloc(%x, %x) -> %x", A(f, 4), D(f, 0), h);
+    return h;
 }
 
 static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
@@ -265,6 +268,8 @@ static u32 AllocSelector16(struct w16frame *f)
         w16_sel_free(sel);
         return 0;
     }
+    if (w16_trace)
+        w16_log("AllocSelector(%x) -> %x", s, sel);
     return sel;
 }
 
@@ -272,6 +277,8 @@ static u32 AllocSelector16(struct w16frame *f)
 static u32 PrestoChangoSelector16(struct w16frame *f)
 {
     u16 dst = A(f, 0), src = A(f, 2);
+    if (w16_trace)
+        w16_log("PrestoChangoSelector(%x, %x)", src, dst);
     int code = (w16_sel_rights(src) & 0x08) != 0;
     set_rights(dst, code ? 0xF3 : 0xFB);
     w16_sel_set(dst, w16_sel_base(src), w16_sel_limit(src));

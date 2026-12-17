@@ -13,6 +13,8 @@ DMA port traps instead).
 - The Virtual DMA Services specification as summarised in Ralf Brown's
   Interrupt List (INT 4Bh, AX=8102h-810Ch): function numbers, registers,
   the DMA descriptor (DDS) and extended DDS layouts, flags and error codes.
+- VDSPROBE (`tools/vdsprobe`) on Windows 98 SE in 86Box (G09b run 12):
+  the Get Version registers and 40:7Bh below.
 - Behaviour seen in 86Box (G09b, `docs/plan/vxd.md`): ES1688.DRV's LibMain
   calls INT 4Bh AX=8102h with nothing else in between and gives up (its
   "Driver Alert", string 3) when the call returns unchanged. On Windows 98
@@ -32,7 +34,7 @@ offset into the first page).
 
 | AX | Function | What we do |
 |---|---|---|
-| 8102h | Get Version | AX = 0100h (1.0), BX = CX = 0 (product and revision: not measured on Windows 98), SI:DI = 64 KiB (the DMA buffer), DX = 0 flags; CF clear |
+| 8102h | Get Version | as Windows 98 SE answers a Win16 program (VDSPROBE): AX = 0100h (1.0), BX = 3 (product), CX = 0200h (revision), SI:DI = 1FE00h (largest buffer), DX = 0 flags; CF clear |
 | 8103h | Lock DMA Region | the region's pages are pinned; if they are physically contiguous below 16 MiB and do not cross the boundary DX asks for (bit 4: 64 KiB, bit 5: 128 KiB) the DDS gets their physical address and buffer id 0. Otherwise, unless DX bit 2 forbids it, the region goes through the DMA buffer (id 1, copied in with DX bit 1). Errors 1 (not contiguous) and 2 (crosses the boundary) put the usable size in the DDS |
 | 8104h | Unlock DMA Region | with a buffer: copied out with DX bit 1, then freed |
 | 8105h | Scatter/Gather Lock | the region's physical runs (or page table entries); error 9 when the table is too short, the used count tells how many are needed |
@@ -44,5 +46,12 @@ offset into the first page).
 
 Errors: CF set, AL = code. Other functions are reflected as before.
 
-The buffer is the one VDMAD gives VxDs (`VDMAD_Request_Buffer`), so one
-user at a time between both.
+The buffer is the one VDMAD gives VxDs (`VDMAD_Request_Buffer`), 128 KiB
+below 16 MiB, so one user at a time between both.
+
+## The BIOS data byte 40:7Bh
+
+On Windows 98 SE a Win16 program reads 3Ch there (bits 3 and 5 set, bit 5
+= VDS present); win98rw leaves the BIOS's value (14h on 86Box). Setting the
+bits would make DOS programs call VDS in V86 mode, which is not answered,
+so `W98RW_VDSBDA=1` sets them only as an experiment.

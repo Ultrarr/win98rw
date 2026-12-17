@@ -961,6 +961,14 @@ static struct ddb *const builtins[] = {
     &ios_ddb, &ifs_ddb, &vcache_ddb, &vcdfsd_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb, &dsound_ddb,
 };
 
+int vmm_is_builtin(const struct ddb *d)
+{
+    for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
+        if (builtins[i] == d)
+            return 1;
+    return 0;
+}
+
 static int builtin_id(u32 id)
 {
     for (u32 i = 0; i < sizeof builtins / sizeof builtins[0]; i++)
@@ -1289,15 +1297,28 @@ int vmm_pm_api(struct regs *r, u32 i)
         r->v86_fs = r->fs & 0xFFFF;
         r->v86_gs = r->gs & 0xFFFF;
     }
-    u32 ax_in = r->eax, bx_in = r->ebx, cx_in = r->ecx, dx_in = r->edx;
+    u32 ax_in = r->eax, bx_in = r->ebx, cx_in = r->ecx, dx_in = r->edx, si_in = r->esi, di_in = r->edi;
+    u32 v86_in[2] = { r->v86_es, r->v86_ds };
+    /* the 16 bytes at ES:BX, before and after (a caller's structure) */
+    const u8 *esbx = pmapi_logging() && !(r->eflags & EFL_VM) && (r->es & 0xFFFC) ?
+                     (const u8 *)(dpmi_sel_base((u16)r->es) + (r->ebx & 0xFFFF)) : NULL;
+    u8 before[32];
+    if (esbx)
+        memcpy(before, esbx, 32);
     call(pmapi[i]->pm_api, &c);
     if (pmapi_logging()) {
         char nm[9];
         for (int k = 0; k < 8; k++)
             nm[k] = pmapi[i]->name[k];
         nm[8] = 0;
-        kprintf("vmm: PM API of %s: EAX %x EBX %x ECX %x EDX %x -> EAX %x EBX %x ECX %x EDX %x CF %u\n", nm,
-                ax_in, bx_in, cx_in, dx_in, r->eax, r->ebx, r->ecx, r->edx, r->eflags & EFL_CF ? 1 : 0);
+        kprintf("vmm: PM API of %s: EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x -> EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x CF %u\n", nm,
+                ax_in, bx_in, cx_in, dx_in, si_in, di_in, v86_in[1] & 0xFFFF, v86_in[0] & 0xFFFF, r->eax, r->ebx, r->ecx, r->edx,
+                r->esi, r->edi, r->v86_ds & 0xFFFF, r->v86_es & 0xFFFF, r->eflags & EFL_CF ? 1 : 0);
+        if (esbx) {
+            const u32 *b = (const u32 *)before, *a = (const u32 *)esbx;
+            kprintf("vmm:   ES:BX %x %x %x %x %x %x %x %x\n", b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+            kprintf("vmm:      -> %x %x %x %x %x %x %x %x\n", a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+        }
     }
     if (!(r->eflags & EFL_VM)) {
         r->es = r->v86_es & 0xFFFF;
@@ -2101,11 +2122,28 @@ static void s_list_remove(struct sregs *f)
 
 static void s_list_dealloc(struct sregs *f) { heap_free(HDR(f->eax)); }
 
+static void list_trace(const char *what, struct sregs *f)
+{
+    if (!vmm_trace)
+        return;
+    if (f->eax) {
+        const u32 *d = (const u32 *)f->eax;
+        kprintf("vmm: %s(%x) -> %x: %x %x %x %x %x %x\n", what, f->esi, f->eax, d[0], d[1], d[2], d[3], d[4], d[5]);
+        if (d[0] >= 0xC0000000u && d[0] < 0xC1000000u)     /* a node that points at a heap block */
+            for (u32 i = 0; i < 32; i += 8) {
+                const u32 *b = (const u32 *)d[0] + i;
+                kprintf("vmm:   [%x+%x] %x %x %x %x %x %x %x %x\n", d[0], i * 4, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+            }
+    } else
+        kprintf("vmm: %s(%x) -> 0\n", what, f->esi);
+}
+
 static void s_list_first(struct sregs *f)
 {
     struct lnode *n = ((struct list *)f->esi)->head;
     f->eax = n ? NODE(n) : 0;
     SETF(f, EFL_ZF, !n);
+    list_trace("List_Get_First", f);
 }
 
 static void s_list_next(struct sregs *f)
@@ -2113,6 +2151,7 @@ static void s_list_next(struct sregs *f)
     struct lnode *n = HDR(f->eax)->next;
     f->eax = n ? NODE(n) : 0;
     SETF(f, EFL_ZF, !n);
+    list_trace("List_Get_Next", f);
 }
 
 static void s_list_remove_first(struct sregs *f)
@@ -3036,7 +3075,7 @@ void vmm_init(struct regs *init)
     static struct vxdsrc src[MAX_VXDS];
     u32 n = boot.vxd_count;
     cur_frame = init;
-    vmm_trace = boot.testmode;
+    vmm_trace = boot.testmode || vmm_flag("W98RW_VMMTRACE");
     boot_io = 1;
     build_services();
     register_more();

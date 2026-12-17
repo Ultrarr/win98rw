@@ -188,6 +188,14 @@ hints:
   loaded [DDK95: Device Driver Loading]: IOS itself avoids double loads.
 - `VXDLDR_ERR_DUPLICATE_DEVICE` exists [vxdldr.h].
 
+**Devices the kernel has built in.** Sound VxDs load DSOUND.VXD by file
+name (ES1688.VXD tries `dsound.vxd`, then `SYSTEM\`, `VMM32\` and
+`IOSUBSYS\`; seen on 86Box, G09b). Our DirectSound device is built in
+(section 20), so there is no file. When no file is found and the name
+without path and extension is a built-in device's DDB name, LoadDevice
+succeeds with that DDB and EDX = 0 (no handle; our choice: Windows 98
+would have loaded the file and returned the loaded device).
+
 ### 1.4 VXDLDR_DevInitSucceeded and VXDLDR_DevInitFailed
 
 - Input: EDX = device handle as returned by LoadDevice [DDK95:

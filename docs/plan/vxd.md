@@ -54,7 +54,7 @@ virtual disks for write tests.
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
 | G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps) (G09). |
-| G09 | Partial (#469) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link; a BASE sound VxD on 86Box registers its HAL, then DirectSound plays through it. |
+| G09 | Partial (#469, #474) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link; a BASE sound VxD on 86Box registers its HAL, then DirectSound plays through it. |
 
 ### G08. Driver pack survey
 
@@ -90,9 +90,25 @@ VxDs that link rise from 177 to 199 of 300; sound folders with every file
 complete from 2 to 9 (AD1817, ALS1xx, ALS300, CM8330, ESS ISA, MediaGX,
 Mozart). Our DSOUND.DLL does not use a registered `IDsDriver` yet.
 
-**G09b · A HAL registers.** Load a BASE sound VxD on 86Box (ESS
-AudioDrive) and see its `dsound: register driver` line; this also
-confirms the C convention on a real caller.
+**G09b · A HAL registers.** Partial (#469, #470, #471, #472, #473, #474).
+Load a BASE sound VxD on 86Box (ESS AudioDrive) and see its `dsound:
+register driver` line; this also confirms the C convention on a real
+caller. Done so far, compared run by run with Windows 98 SE on the same
+86Box machine (logs on the test PC, `win98works\g09b\run-*`):
+ES1688.VXD loads from the registry node and starts (#469); ES1688.DRV's
+LibMain wanted Virtual DMA Services (INT 4Bh 8102h, found with
+`W98RW_DPMITRACE`) and now passes with Get Version answered as SE
+answers it ([vds.md](../cleanroom/vds.md), VDSPROBE); WINMM gets
+`DRV_OPEN`; the VxD's load of `dsound.vxd` now finds the built-in device.
+Left: the driver's first wave call stops with a general protection fault:
+after its VxD's configuration call (PM API EDX=1, which gives the same
+layout on SE: ports, the DMA buffer's address, a GDT selector) it calls
+`AllocSelector(0)`, `PrestoChangoSelector(0, new)` and copies 7Eh bytes
+of code to selector 0, so a selector it expects from the system is 0.
+Not from GlobalAlloc (SE: handle even, DX = flags, measured), not from
+the VxD's answer. Next: trace what the driver reads between the VxD call
+and `AllocSelector` (memory reads are not traced yet), and compare with
+SE.
 
 **G09c · Hardware buffers.** DSOUND.DLL creates buffers through the
 registered `IDsDriver` (ring-0 calls from ring 3), DSTEST plays on it.

@@ -22,6 +22,7 @@
  * There is one virtual state for all VMs, as there is one controller. */
 #include "kernel.h"
 #include "vmmint.h"
+#include "settings.h"
 
 static u8 ff[2];                    /* flip-flop: 1 = high byte next */
 static u16 addr[8], count[8];
@@ -209,7 +210,8 @@ void vdmad_init(void)
 #define ERR_COPY_RANGE     0xB
 #define ERR_BAD_CHANNEL    0xC
 
-#define BUF_SIZE 0x10000u
+#define BUF_SIZE 0x20000u          /* 128 KiB below 16 MiB, aligned */
+#define VDS_MAX  0x1FE00u          /* the largest buffer VDS reports (SE) */
 static u32 buf_phys, buf_user;      /* the DMA buffer below 16 MiB */
 
 static int ch_of_h(struct sregs *f, u32 h)
@@ -595,6 +597,11 @@ void vdmad_services(void)
     vmm_builtin(&vdmad_ddb, vdmad_tab, sizeof vdmad_tab / sizeof vdmad_tab[0], s, sizeof s / sizeof s[0]);
     if (!buf_phys)
         buf_phys = frame_alloc_aligned(BUF_SIZE / 4096, BUF_SIZE / 4096, 0, 0x1000000);
+    /* W98RW_VDSBDA (experiment, G09b): the BIOS data byte 40:7Bh as on
+     * Windows 98 SE (bits 3 and 5, VDS present). Off by default: DOS
+     * programs would then call VDS in V86 mode, which is not answered. */
+    if (vmm_flag("W98RW_VDSBDA"))
+        *(volatile u8 *)P2V(0x47B) |= 0x28;
 }
 
 /* ------------------------------------------- Virtual DMA Services (VDS) */
@@ -622,10 +629,10 @@ int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16))
     switch (fn) {
     case 0x02:                      /* Get Version */
         r->eax = (r->eax & 0xFFFF0000u) | 0x0100;
-        r->ebx = (r->ebx & 0xFFFF0000u);
-        r->ecx = (r->ecx & 0xFFFF0000u);
-        r->esi = (r->esi & 0xFFFF0000u) | (BUF_SIZE >> 16);
-        r->edi = (r->edi & 0xFFFF0000u) | (BUF_SIZE & 0xFFFF);
+        r->ebx = (r->ebx & 0xFFFF0000u) | 3;        /* product and revision as on */
+        r->ecx = (r->ecx & 0xFFFF0000u) | 0x0200;   /* Windows 98 SE */
+        r->esi = (r->esi & 0xFFFF0000u) | (VDS_MAX >> 16);
+        r->edi = (r->edi & 0xFFFF0000u) | (VDS_MAX & 0xFFFF);
         r->edx = (r->edx & 0xFFFF0000u);
         break;
     case 0x03: {                    /* Lock DMA Region */
