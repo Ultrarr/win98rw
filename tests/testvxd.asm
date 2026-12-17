@@ -889,7 +889,9 @@ pci_write_tests:
         ret
 
 ; Get_DDB for device 1 returns the VMM's DDB, whose service table covers
-; the GART services (1ADh-1B2h).
+; the GART services (1ADh-1B2h). _GetVxDName names the entry of
+; _GARTReserve after the VMM module, as Windows 98 SE does: ATI's
+; mini-VDDs report AGP to their display driver only then.
 vmm_ddb_tests:
         push    edi
         mov     eax, 1
@@ -905,8 +907,18 @@ vmm_ddb_tests:
         cmp     dword [ecx + 34h], 1B3h
         jb      .bad
         mov     eax, [ecx + 30h]
-        cmp     dword [eax + 4 * 1AEh], 0
-        je      .bad
+        mov     eax, [eax + 4 * 1AEh]
+        test    eax, eax
+        jz      .bad
+        mov     dword [id_buf], 0
+        push    dword id_buf
+        push    eax
+        VMMCall 17Eh                    ; _GetVxDName
+        add     esp, 8
+        cmp     eax, id_buf
+        jne     .bad
+        cmp     dword [id_buf], 'VMM('
+        jne     .bad
         clc
         ret
 .bad:   stc

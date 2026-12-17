@@ -17,7 +17,7 @@ also differ in board, CPU and video memory.
 | C03 | Done (#482) | XL PCI `1002:4752` passed the same checks as C02, including Jazz 2. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
-| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured: the GART works, but BASE lists no nonlocal heap on win98rw (C06d, Partial (#467): GART translation and AGP enable match SE). C06c covers blit flags and automatic placement. |
+| C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured. C06d Done (#467, #476, #PRNUM): BASE on AGP lists SE's 28 MiB nonlocal heap. C06c covers blit flags and automatic placement. |
 | C07 | Done (#464, #483) | The kernel offers the display node to the installed mini-VDD at every boot, as SE; `W98RW_VDD_PNP=0` turns it off. BASE and ATIR3 on Rage Pro, and BASE on LT Pro AGP and XL PCI (C02, C03), pass with it. On [QEMU RV100](../testing/radeon.md) the default boot gives the same `CR 0, CF 1` and 20 registered functions as SE; EnableDevice stays with D04. |
 | C08 | Done (#446, #464, #478) | `W98RW_W16PTR` was removed and display PnP is the default. Without `W98RW_DDRAW_WC=0` and `W98RW_VDD_PNP` (build 0a1e53a): BASE passes `DISPCHK /D` on AGP (Pentium II) and PCI, HALTEST `/V` and `/T` on PCI; ATIR3 passes on PCI and, after #478 (DDRAW.VXD service 1 pops its arguments as on SE), on AGP (`/D`, HALTEST `/V`, `/T` 109,093 copies/s). `W98RW_DDRAW_WC=0` stays a diagnostic. |
 
@@ -141,6 +141,12 @@ already differs from SE before `DirectDrawCreate` in about 400 words,
 among them bus-type looking flags, so the choice is made when the
 desktop is enabled, not during `DirectDrawCreate`
 ([ati-base.md](../cleanroom/ati-base.md#driver-data-before-directdrawcreate)).
+
+Done (#PRNUM). The mini-VDD's AGP answer (query 16h) was the cause:
+SE 3, win98rw 0, because `_GetVxDName` gave no name for VMM's
+`_GARTReserve` entry ([ati-base.md](../cleanroom/ati-base.md#the-agp-query-to-the-mini-vdd)).
+With the kernel naming it after VMM, BASE lists the nonlocal heap and
+DirectDraw has 29,360,128 nonlocal bytes as on SE.
 
 **C06c.** Compare direction-specific nonlocal blit caps and automatic
 placement against the operations the installed driver actually accepts.

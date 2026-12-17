@@ -1768,7 +1768,8 @@ version 040Ah, version 4.0Ah, the service table and Service_Size 1BEh.
 The driver then read the size and the table entry of `_GARTReserve`
 (1AEh), called it and passed the entry to `_GetVxDName`. win98rw now
 returns a DDB for VMM with the same fields over its own table (446
-services). TESTVXD checks the name, id, size and entry 1AEh.
+services). TESTVXD checks the name, id, size and entry 1AEh, and
+that `_GetVxDName` names that entry `VMM(`.
 
 ### 18.2 VMM (C convention)
 
@@ -1778,7 +1779,7 @@ services). TESTVXD checks the name, id, size and entry 1AEh.
 | 132h `_ContextSwitch` | the new context | returns the old one; nothing changes |
 | FAh `_BlockOnID` | ID, flags | no ring-0 threads to switch to (whatever wakes the caller runs at interrupt time): waits for the next interrupt and returns; callers test their condition again (callers: Intel 740 loops on a lock). Our choice |
 | 127h `_SignalID` | ID | nothing to wake (see above) |
-| 17Eh `_GetVxDName` | linear address, buffer | `PVOID` result (`vxdwraps.h`): the buffer, holding "NAME(nn)+oooooooo" (object from 01, offset in hex; the format is our choice), or 0 and an empty string if no VxD holds the address |
+| 17Eh `_GetVxDName` | linear address, buffer | `PVOID` result (`vxdwraps.h`): the buffer, holding "NAME(nn)+oooooooo" (object from 01, offset in hex; the format is our choice). An address in the kernel (built-in devices, their DDBs and service entries; the kernel plays VMM32) is named `VMM(01)+` its offset from C0000000h: ATI's mini-VDDs pass VMM's `_GARTReserve` entry and report AGP only if it is named. Otherwise 0 and an empty string |
 
 ### 18.3 Other devices
 
