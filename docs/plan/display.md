@@ -128,7 +128,7 @@ SE either ([VDDPROBE](../cleanroom/vdd.md#displayinfo-on-windows-98-se)).
 Left: the monitor data SE gives in DISPLAYINFO and the mini-VDD's 83h
 replies before `DDHAL_SetInfo` on SE.
 
-Also ruled out (#PR): the escapes the ATI DLLs send before SetInfo (the
+Also ruled out (#476): the escapes the ATI DLLs send before SetInfo (the
 read escapes 7302h, 73F0h, 7306h, 7313h give SE's replies apart from
 addresses), their INI reads (all defaults, no `ATIDDRAW.INI` on either
 system), the runtime version in `DDVERSIONINFO` (5.00 to 8.00), the
