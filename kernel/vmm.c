@@ -1289,15 +1289,17 @@ int vmm_pm_api(struct regs *r, u32 i)
         r->v86_fs = r->fs & 0xFFFF;
         r->v86_gs = r->gs & 0xFFFF;
     }
-    u32 ax_in = r->eax, bx_in = r->ebx, cx_in = r->ecx, dx_in = r->edx;
+    u32 ax_in = r->eax, bx_in = r->ebx, cx_in = r->ecx, dx_in = r->edx, si_in = r->esi, di_in = r->edi;
+    u32 v86_in[2] = { r->v86_es, r->v86_ds };
     call(pmapi[i]->pm_api, &c);
     if (pmapi_logging()) {
         char nm[9];
         for (int k = 0; k < 8; k++)
             nm[k] = pmapi[i]->name[k];
         nm[8] = 0;
-        kprintf("vmm: PM API of %s: EAX %x EBX %x ECX %x EDX %x -> EAX %x EBX %x ECX %x EDX %x CF %u\n", nm,
-                ax_in, bx_in, cx_in, dx_in, r->eax, r->ebx, r->ecx, r->edx, r->eflags & EFL_CF ? 1 : 0);
+        kprintf("vmm: PM API of %s: EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x -> EAX %x EBX %x ECX %x EDX %x ESI %x EDI %x DS %x ES %x CF %u\n", nm,
+                ax_in, bx_in, cx_in, dx_in, si_in, di_in, v86_in[1] & 0xFFFF, v86_in[0] & 0xFFFF, r->eax, r->ebx, r->ecx, r->edx,
+                r->esi, r->edi, r->v86_ds & 0xFFFF, r->v86_es & 0xFFFF, r->eflags & EFL_CF ? 1 : 0);
     }
     if (!(r->eflags & EFL_VM)) {
         r->es = r->v86_es & 0xFFFF;
@@ -3036,7 +3038,7 @@ void vmm_init(struct regs *init)
     static struct vxdsrc src[MAX_VXDS];
     u32 n = boot.vxd_count;
     cur_frame = init;
-    vmm_trace = boot.testmode;
+    vmm_trace = boot.testmode || vmm_flag("W98RW_VMMTRACE");
     boot_io = 1;
     build_services();
     register_more();
