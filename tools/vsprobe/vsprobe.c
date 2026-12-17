@@ -4,7 +4,11 @@
  * each way a program fills it (Lock, colour fill Blt, GetDC + FillRect,
  * GetDC + StretchDIBits) followed by each way to the screen (Blt,
  * BltFast, GDI BitBlt into the primary's DC). The surface byte and the
- * primary byte are read back through Lock. Runs on the default device
+ * primary byte are read back through Lock. Then the way Worms
+ * Armageddon's menus draw: a flip chain (with and without
+ * DDSCAPS_3DDEVICE), BltFast(WAIT) from video memory into the back
+ * buffer with and without a source colour key, Flip(WAIT) with the back
+ * buffer as the target override, and the front buffer read back. Runs on the default device
  * and on an emulation-only one (DDCREATE_EMULATIONONLY). The log goes
  * to C:\VSPROBE.LOG (appended) and the emulator debug console, or the
  * console alone with /T.
@@ -168,6 +172,96 @@ static HRESULT show(IDirectDrawSurface *s, int how, int x, int y)
     return hr;
 }
 
+/* the menus' path: BltFast into the back buffer, Flip with the back
+ * buffer as target */
+static void flips(DWORD extra, const char *what, IDirectDrawPalette *pal)
+{
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_BACKBUFFERCOUNT;
+    d.ddsCaps.dwCaps = DDSCAPS_PRIMARYSURFACE | DDSCAPS_FLIP | DDSCAPS_COMPLEX | extra;
+    d.dwBackBufferCount = 1;
+    IDirectDrawSurface *front = NULL, *back = NULL;
+    HRESULT hr = IDirectDraw_CreateSurface(dd, &d, &front, NULL);
+    DDSCAPS bc = { DDSCAPS_BACKBUFFER }, fc = { 0 };
+    if (!hr)
+        IDirectDrawSurface_GetAttachedSurface(front, &bc, &back);
+    if (front)
+        IDirectDrawSurface_GetCaps(front, &fc);
+    wsprintfA(line, "VSPROBE: %s: flip chain %s: %08lx, caps %08lx, back %p", dev, what, (unsigned long)hr,
+              (unsigned long)fc.dwCaps, back);
+    note(line);
+    if (!back) {
+        if (front)
+            IDirectDrawSurface_Release(front);
+        return;
+    }
+    if (pal)
+        IDirectDrawSurface_SetPalette(front, pal);
+    DDBLTFX fx = { 0 };
+    fx.dwSize = sizeof fx;
+    IDirectDrawSurface_Blt(front, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    IDirectDrawSurface_Blt(back, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+    HRESULT f0 = IDirectDrawSurface_Flip(front, NULL, DDFLIP_WAIT);
+    static const int ws[] = { 240, 640 }, hs[] = { 150, 480 };
+    int k = extra ? 60 : 40;
+    for (int big = 0; big < 2; big++)
+        for (int key = 0; key < 2; key++, k++) {
+            DDSURFACEDESC o = { 0 };
+            o.dwSize = sizeof o;
+            o.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+            o.dwWidth = (DWORD)ws[big];
+            o.dwHeight = (DWORD)hs[big];
+            o.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN;
+            IDirectDrawSurface *s = NULL;
+            HRESULT ch = IDirectDraw_CreateSurface(dd, &o, &s, NULL);
+            DDSCAPS sc = { 0 };
+            if (!s) {
+                wsprintfA(line, "VSPROBE: %s: %s %dx%d off-screen: %08lx", dev, what, ws[big], hs[big],
+                          (unsigned long)ch);
+                note(line);
+                continue;
+            }
+            IDirectDrawSurface_GetCaps(s, &sc);
+            IDirectDrawSurface_Blt(s, NULL, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &fx);
+            DDSURFACEDESC l = { 0 };
+            l.dwSize = sizeof l;
+            HRESULT fh = IDirectDrawSurface_Lock(s, NULL, &l, DDLOCK_WAIT | DDLOCK_WRITEONLY, NULL);
+            if (!fh) {
+                /* k inside, the key colour 0 around a 4-pixel border */
+                for (DWORD y = 4; y + 4 < l.dwHeight; y++)
+                    memset((BYTE *)l.lpSurface + y * l.lPitch + 4, k, l.dwWidth - 8);
+                fh = IDirectDrawSurface_Unlock(s, NULL);
+            }
+            DDCOLORKEY ck = { 0, 0 };
+            HRESULT kh = IDirectDrawSurface_SetColorKey(s, DDCKEY_SRCBLT, &ck);
+            int x = big ? 0 : 200, y = big ? 0 : 100;
+            RECT r = { 0, 0, ws[big], hs[big] };
+            HRESULT bh = IDirectDrawSurface_BltFast(back, (DWORD)x, (DWORD)y, s, &r,
+                                                    DDBLTFAST_WAIT | (key ? DDBLTFAST_SRCCOLORKEY : 0));
+            HRESULT b1;
+            int bv = peek(back, x + 20, y + 20, &b1);
+            HRESULT fl = IDirectDrawSurface_Flip(front, back, DDFLIP_WAIT);
+            HRESULT p1;
+            int pv = peek(front, x + 20, y + 20, &p1);
+            HDC dc = GetDC(NULL);
+            COLORREF scr = GetPixel(dc, x + 20, y + 20);
+            ReleaseDC(NULL, dc);
+            wsprintfA(line, "VSPROBE: %s: %s %dx%d caps %08lx, BltFast%s -> back, Flip(back): want %d, fill %08lx, "
+                      "key %08lx, BltFast %08lx, back %d (%08lx), Flip %08lx, front %d (%08lx), GDI screen %06lx "
+                      "(want %06lx)",
+                      dev, what, ws[big], hs[big], (unsigned long)sc.dwCaps, key ? " SRCCOLORKEY" : "", k,
+                      (unsigned long)fh, (unsigned long)kh, (unsigned long)bh, bv, (unsigned long)b1,
+                      (unsigned long)fl, pv, (unsigned long)p1, (unsigned long)(scr & 0xFFFFFF),
+                      (unsigned long)colour(k));
+            note(line);
+            IDirectDrawSurface_Release(s);
+        }
+    wsprintfA(line, "VSPROBE: %s: %s first Flip(NULL) %08lx", dev, what, (unsigned long)f0);
+    note(line);
+    IDirectDrawSurface_Release(front);
+}
+
 static void device(GUID *guid, const char *name)
 {
     static const char *const fills[] = { "Lock", "colour fill", "GetDC FillRect", "GetDC StretchDIBits" };
@@ -235,10 +329,12 @@ static void device(GUID *guid, const char *name)
             }
         IDirectDrawSurface_Release(s);
     }
-    if (pal)
-        IDirectDrawPalette_Release(pal);
     IDirectDrawSurface_Release(prim);
     prim = NULL;
+    flips(0, "plain", pal);
+    flips(DDSCAPS_3DDEVICE, "3DDEVICE", pal);
+    if (pal)
+        IDirectDrawPalette_Release(pal);
 out:
     IDirectDraw_RestoreDisplayMode(dd);
     IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL);
