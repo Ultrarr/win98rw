@@ -175,6 +175,8 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
     CHECK(streq(reg_str(e, "Driver"), "MEDIA\\0000"));
     CHECK(streq(reg_str(e, "Class"), "MEDIA"));
     CHECK(streq(reg_str(e, "DeviceDesc"), "win98rw test sound device"));
+    CHECK(streq(reg_str(e, "Resources"), "IO 220-22F IRQ 5 DMA 1"));       /* TestSB.LC0 */
+    CHECK(!reg_value(reg_open_path("HKLM\\Enum\\ROOT\\W98RW0001\\0000", 0), "Resources")); /* no LogConfig */
     struct rkey *d = reg_open_path("HKLM\\System\\CurrentControlSet\\Services\\Class\\MEDIA\\0000", 0);
     CHECK(streq(reg_str(d, "Driver"), "testvxd.vxd"));
     CHECK(streq(reg_str(d, "DevLoader"), "mmdevldr.vxd"));

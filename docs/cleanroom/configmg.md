@@ -1,4 +1,4 @@
-# CONFIGMG: the display devnode, the 16-bit API, disabled devices, CFGMGR32
+# CONFIGMG: the display devnode, the 16-bit API, disabled devices, CFGMGR32, legacy devices
 
 What the configuration manager (VxD id 33h) offers Windows 98 display
 drivers beyond the services of [vxd-services.md](vxd-services.md). Written
@@ -257,3 +257,31 @@ kernel's nodes:
   a descriptor is `52440000h` + 2 x a slot of a 64-entry ring.
 - Parent, child and sibling walks still find nothing.
 
+## 5. Legacy devices from the registry
+
+A legacy ISA card that Windows 98's detection would find (an ESS
+AudioDrive, an OPTi or Crystal codec) is installed by hand with
+`DRVINST /H *ESS1681` (or `DRVINST ESSAUDIO.INF *ESS1681`). Windows 98
+keeps the INF's choices (`LogConfig`, `.FactDef`) under the Enum key and
+arbitrates them; that binary format is not documented and we do not
+arbitrate. Our own format instead:
+
+- DRVINST writes a string `Resources` into `HKLM\Enum\ROOT\<id>\0000`
+  when the device's install section has a `LogConfig`: the
+  `<section>.FactDef` resources if the INF has that section, else the
+  first choice of every line of the first `LogConfig` section, e.g.
+  `IO 220-22F,388-38B,330-331 IRQ 7 DMA 1` (hex ports, decimal IRQ and
+  DMA; at most 4 port ranges and 2 DMA channels). A value already there
+  is kept, so it can be edited to match the card's jumpers.
+- At boot, after the `BLASTER` and `W98RW_WSS` nodes, CONFIGMG makes a
+  node `ROOT\<id>\0000` for every such key that also has `Driver`, with
+  those resources as its boot and allocated configuration, unless a node
+  of that id exists already. Its driver is started as for the Sound
+  Blaster (`PNP_NEW_DEVNODE`, then `CONFIG_START`); the log says
+  `configmg: ROOT\<id>\0000: I/O ..., IRQ ..., DMA ... (registry)`.
+- A value that does not read (no IRQ, a range backwards) is logged and
+  the device gets no node.
+
+Tests: `cfgtest` (the value from TESTDRV.INF's `LogConfig`),
+`settingtest` (the parser in `common/isasound.c`), and the sound runs on
+QEMU, which set no `BLASTER` and so get the Sound Blaster node this way.

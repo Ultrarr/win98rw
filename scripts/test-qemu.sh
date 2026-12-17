@@ -238,6 +238,9 @@ for snd in "${sound_cards[@]}"; do
         if [[ $snd == AC97 ]]; then
             grep -q "SNDTEST: device Intel 82801AA AC'97" "$log" || ok=0
         fi
+        # no BLASTER here: the Sound Blaster node comes from the Resources
+        # DRVINST wrote from TESTDRV.INF's LogConfig (configmg.md)
+        grep -q 'configmg: ROOT.\*PNPB003.0000: I/O 220, IRQ 5, DMA 1 (registry)' "$log" || ok=0
         grep -q 'DMTEST: PASS' "$log" && grep -q 'DMTEST: FM notes played' "$log" || ok=0
         grep -q 'ALL TESTS DONE' "$log" || ok=0
         grep -q 'mm: no memory from 00f00000 to 16 MiB' "$log" || ok=0    # W98RW /H

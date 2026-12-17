@@ -323,7 +323,9 @@ with them depends on the class:
   skips that start. Check the `configmg:` log lines for load errors.
 - A PnP BIOS match alone does not create a kernel node. CONFIGMG handles
   the Sound Blaster (`BLASTER`) and the Windows Sound System codec
-  (`W98RW_WSS`) separately.
+  (`W98RW_WSS`) separately. Other legacy ISA cards installed by hand
+  (`DRVINST /H *ESS1681`) get a node from the `Resources` DRVINST writes
+  from the INF ([configmg.md](cleanroom/configmg.md#5-legacy-devices-from-the-registry)).
 
 ## Compatibility
 
