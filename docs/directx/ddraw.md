@@ -649,6 +649,14 @@ not show the retrace. Meanwhile:
 - `Flip` without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING`; with it,
   it waits for the retrace and then flips. `DDFLIP_NOVSYNC` (DirectX 7)
   flips at once and leaves nothing pending. X-COM retries such a flip.
+- The first `Flip` without `DDFLIP_WAIT` after an accepted flip fails
+  with `DDERR_WASSTILLDRAWING` even when that flip is long done: frames
+  70 ms apart, a `WaitForVerticalBlank`, a `GetFlipStatus` that answers
+  `DD_OK` or a `Lock` of the back buffer in between change nothing. The
+  refused call looks at the retrace, and the next `Flip` is refused only
+  while the flip is still pending. Windows 98 SE's Cirrus Logic driver in
+  QEMU answers the same (FLIPPROBE, "70 ms apart"). X-COM therefore sees
+  one refusal per frame and flips on its second try, as on SE.
 - `GetFlipStatus` answers `DDERR_WASSTILLDRAWING`.
 - `Lock` and a CPU `Blt` into the page that is still on the screen
   wait for the retrace and then succeed, as on SE, where both return
@@ -658,10 +666,10 @@ not show the retrace. Meanwhile:
 
 QEMU's VGA turns the retrace bit over on every read, so the share of
 refused flips in a row depends on how many reads a driver makes per
-call: SE's Cirrus driver is refused every second time (X-COM: 437 of 875
-on SE), ours two times in three, and SE also refuses a flip right after
-WaitForVerticalBlank. On a real card the time to the next retrace
-decides.
+call. Back to back, both systems refuse every second Flip without
+`DDFLIP_WAIT` (X-COM: 437 of 875 on SE, 218,159 of 436,319 here). On a
+real card the time to the next retrace decides how often the second try
+is refused as well.
 
 Before 16 December 2026 an exclusive program that kept the desktop's
 mode got its back buffers in system memory, and after the first flip
