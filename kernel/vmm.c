@@ -2124,7 +2124,8 @@ static void s_list_dealloc(struct sregs *f) { heap_free(HDR(f->eax)); }
 
 static void list_trace(const char *what, struct sregs *f)
 {
-    if (!vmm_trace)
+    static u32 n;
+    if (!vmm_trace || ++n > 32)         /* a driver may walk its list for every call */
         return;
     if (f->eax) {
         const u32 *d = (const u32 *)f->eax;

@@ -569,12 +569,13 @@ static void set_mode(struct sregs *f, u8 mode)
     struct virq *q = h_arg(f);
     if (!q)
         return;
+    u8 b21 = inb(0x21), bA1 = inb(0xA1);
     q->mode = mode;
     set_hw(q);
     if (vmm_trace)
-        kprintf("vpicd: IRQ %u %s, PIC mask %02x %02x\n", irq_of(q),
+        kprintf("vpicd: IRQ %u %s, PIC mask %02x %02x (was %02x %02x)\n", irq_of(q),
                 mode == FORCE_MASK ? "physically masked" : mode == FORCE_UNMASK ? "physically unmasked" : "auto masked",
-                inb(0x21), inb(0xA1));
+                inb(0x21), inb(0xA1), b21, bA1);
     f->eflags &= ~EFL_CF;
 }
 static void s_phys_mask(struct sregs *f) { set_mode(f, FORCE_MASK); }
