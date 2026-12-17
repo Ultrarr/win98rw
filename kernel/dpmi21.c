@@ -148,7 +148,7 @@ static void done_xl(struct regs *r, const struct regs *v, struct ctx *c)
     u8 op = H->xl.op;
     int cf = v->eflags & EFL_CF;
     u32 ax = LO16(v->eax);
-    if (dpmi_trace)
+    if (dpmi_trace > 0)
         kprintf("dpmi:  -> ax=%x bx=%x cx=%x dx=%x cf=%u (translated)\n", v->eax, v->ebx, v->ecx, v->edx, cf);
     if (op == X_READ || op == X_WRITE) {
         if (!cf) {

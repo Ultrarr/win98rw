@@ -112,10 +112,11 @@ static void rm_return(struct regs *r)
 static void done_int(struct regs *r, const struct regs *v, struct ctx *c)
 {
     (void)c;
+    int idle = LO16(r->eax) == 0x1680;  /* the call's AX: no trace for the idle call */
     r->eax = v->eax; r->ebx = v->ebx; r->ecx = v->ecx; r->edx = v->edx;
     r->esi = v->esi; r->edi = v->edi; r->ebp = v->ebp;
     r->eflags = (r->eflags & ~FLAG_MASK) | (v->eflags & FLAG_MASK);
-    if (dpmi_trace)
+    if (dpmi_trace > 0 && !idle)
         kprintf("dpmi:  -> ax=%x bx=%x cx=%x dx=%x si=%x di=%x es=%x cf=%u\n", v->eax, v->ebx, v->ecx, v->edx, v->esi, v->edi, v->v86_es, v->eflags & 1);
 }
 

@@ -89,6 +89,12 @@ $(B)/W16HIGH.DRV: tests/w16disp.asm
 $(B)/W16SND.DRV: tests/w16snd.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
+# VDSPROBE.EXE: a Win16 program that logs the Virtual DMA Services
+# answer to INT 4Bh AX=8102h on Windows 98 and win98rw (G09b)
+$(B)/VDSPROBE.EXE: tools/vdsprobe/vdsprobe.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/vdsprobe
+	$(OWENV) wcc -q -bt=windows -ml -3 -zW -we -fo=$(B)/vdsprobe/vdsprobe.obj tools/vdsprobe/vdsprobe.c
+	$(OWENV) wlink op q system windows name $@ file $(B)/vdsprobe/vdsprobe.obj
 # VDDPROBE.EXE: a Win16 program that logs the VDD's PM API replies
 # (functions 85h, BFh, 8Dh) on Windows 98 and win98rw (C06d)
 $(B)/VDDPROBE.EXE: tools/vddprobe/vddprobe.c $(OW)/binl64/wcc

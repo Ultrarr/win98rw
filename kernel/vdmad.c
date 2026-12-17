@@ -596,3 +596,151 @@ void vdmad_services(void)
     if (!buf_phys)
         buf_phys = frame_alloc_aligned(BUF_SIZE / 4096, BUF_SIZE / 4096, 0, 0x1000000);
 }
+
+/* ------------------------------------------- Virtual DMA Services (VDS) */
+
+/* INT 4Bh AX=81xxh from the system VM's protected-mode code (16-bit
+ * drivers such as ES1688.DRV, which gives up when Get Version is not
+ * answered). The system VM's memory is not translated by the port traps
+ * (its clients program the controller directly), so a locked region's
+ * physical address is the real one. dds is the linear address of the DMA
+ * descriptor at ES:DI (size 0, offset 4, selector 8, buffer id 0Ah,
+ * physical address 0Ch; the extended one adds available 10h, used 12h
+ * and the region or page table entries from 14h), sel_base a selector's
+ * base. Spec: docs/cleanroom/vds.md. Returns 0 for a function it does
+ * not know (the caller then reflects the interrupt as before). */
+static u32 dds_region(const u8 *d, u32 (*sel_base)(u16))
+{
+    return sel_base(*(const u16 *)(d + 8)) + *(const u32 *)(d + 4);
+}
+
+int vds_call(struct regs *r, u32 dds, u32 (*sel_base)(u16))
+{
+    u8 *d = (u8 *)dds;
+    u32 fn = r->eax & 0xFF, fl = r->edx & 0xFFFF, err = 0;
+    struct sregs f = { 0 };
+    switch (fn) {
+    case 0x02:                      /* Get Version */
+        r->eax = (r->eax & 0xFFFF0000u) | 0x0100;
+        r->ebx = (r->ebx & 0xFFFF0000u);
+        r->ecx = (r->ecx & 0xFFFF0000u);
+        r->esi = (r->esi & 0xFFFF0000u) | (BUF_SIZE >> 16);
+        r->edi = (r->edi & 0xFFFF0000u) | (BUF_SIZE & 0xFFFF);
+        r->edx = (r->edx & 0xFFFF0000u);
+        break;
+    case 0x03: {                    /* Lock DMA Region */
+        u32 lin = dds_region(d, sel_base), n = *(u32 *)d;
+        f.esi = lin; f.ecx = n; f.edx = fl;
+        s_lock(&f);
+        *(u16 *)(d + 0x0A) = 0;
+        if (!(f.eflags & EFL_CF)) {
+            *(u32 *)(d + 0x0C) = f.edx;
+            break;
+        }
+        err = f.eax & 0xFF;
+        if (!(fl & 0x04) && (err == ERR_NOT_CONTIGUOUS || err == ERR_NOT_ALIGNED)) {
+            f.ecx = n;              /* the region through the buffer */
+            f.eflags = 0;
+            s_request_buffer(&f);
+            if (!(f.eflags & EFL_CF)) {
+                *(u16 *)(d + 0x0A) = (u16)f.ebx;
+                *(u32 *)(d + 0x0C) = f.edx;
+                if (fl & 0x02)
+                    memcpy(P2V(buf_phys), (void *)lin, n);
+                err = 0;
+                break;
+            }
+            err = f.eax & 0xFF;
+        } else
+            *(u32 *)d = f.ecx;      /* how much would do */
+        break;
+    }
+    case 0x04:                      /* Unlock DMA Region */
+    case 0x08:                      /* Release DMA Buffer */
+        if (*(u16 *)(d + 0x0A)) {
+            if (*(u16 *)(d + 0x0A) != 1 || !buf_user) {
+                err = ERR_INVALID_BUFFER;
+                break;
+            }
+            if (fl & 0x02)
+                memcpy((void *)dds_region(d, sel_base), P2V(buf_phys), *(u32 *)d);
+            buf_user = 0;
+        } else if (fn == 0x08)
+            err = ERR_INVALID_BUFFER;
+        break;
+    case 0x05: {                    /* Scatter/Gather Lock Region */
+        u32 lin = dds_region(d, sel_base), n = *(u32 *)d, done = 0;
+        u16 avail = *(u16 *)(d + 0x10), used = 0;
+        u32 *e = (u32 *)(d + 0x14);
+        int ptes = fl & 0x40;
+        while (done < n) {
+            u32 step = 4096 - ((lin + done) & 0xFFF), p = mm_lin2phys(lin + done);
+            if (step > n - done)
+                step = n - done;
+            if (p == 0xFFFFFFFFu) {
+                err = ERR_LOCK_FAILED;
+                break;
+            }
+            if (ptes) {             /* page table entries, offset in BX */
+                if (!done)
+                    r->ebx = (r->ebx & 0xFFFF0000u) | ((lin + done) & 0xFFF);
+                if (used < avail)
+                    e[used] = (p & ~0xFFFu) | 1;
+                used++;
+            } else if (used && used <= avail && e[2 * (used - 1)] + e[2 * (used - 1) + 1] == p)
+                e[2 * (used - 1) + 1] += step;
+            else {
+                if (used < avail) {
+                    e[2 * used] = p;
+                    e[2 * used + 1] = step;
+                }
+                used++;
+            }
+            done += step;
+        }
+        *(u16 *)(d + 0x12) = used;
+        if (!err && used > avail)
+            err = 9;                /* more regions than the table holds */
+        break;
+    }
+    case 0x06:                      /* Scatter/Gather Unlock Region */
+        break;
+    case 0x07: {                    /* Request DMA Buffer */
+        f.ecx = *(u32 *)d;
+        s_request_buffer(&f);
+        if (f.eflags & EFL_CF) {
+            err = f.eax & 0xFF;
+            break;
+        }
+        *(u16 *)(d + 0x0A) = (u16)f.ebx;
+        *(u32 *)(d + 0x0C) = f.edx;
+        if (fl & 0x02)
+            memcpy(P2V(buf_phys), (void *)dds_region(d, sel_base), *(u32 *)d);
+        break;
+    }
+    case 0x09:                      /* Copy Into DMA Buffer, BX:CX = offset */
+    case 0x0A: {                    /* Copy Out Of DMA Buffer */
+        f.ebx = *(u16 *)(d + 0x0A);
+        f.esi = dds_region(d, sel_base);
+        f.edi = ((r->ebx & 0xFFFF) << 16) | (r->ecx & 0xFFFF);
+        f.ecx = *(u32 *)d;
+        copy_buf(&f, fn == 0x09);
+        if (f.eflags & EFL_CF)
+            err = f.eax & 0xFF;
+        break;
+    }
+    case 0x0B:                      /* Disable DMA Translation, BX = channel */
+    case 0x0C:                      /* Enable: nothing is translated here */
+        if ((r->ebx & 0xFFFF) > 7)
+            err = ERR_BAD_CHANNEL;
+        break;
+    default:
+        return 0;
+    }
+    if (err) {
+        r->eax = (r->eax & ~0xFFu) | err;
+        r->eflags |= EFL_CF;
+    } else
+        r->eflags &= ~EFL_CF;
+    return 1;
+}

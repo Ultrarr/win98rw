@@ -16,7 +16,7 @@ static void int31(struct regs *r)
     if (fn == 0x0300 && (u8)r->ebx == 0x21 && vm_count > 1 &&
         vm_dos_gate(r, peek8(sel_ptr((u16)r->es, rd(r, r->edi)) + 29), 2))
         return;
-    if (dpmi_trace)
+    if (dpmi_trace > 0)
         kprintf("int31 %x bx=%x cx=%x dx=%x\n", fn, LO16(r->ebx), LO16(r->ecx), LO16(r->edx));
     switch (fn) {
     case 0x0000: {                  /* allocate LDT descriptors */
