@@ -28,7 +28,7 @@ setup program where it has one.
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, the game | #197 | |
-| Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU; the first turn on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479) | the intro stage stays black (QEMU) |
+| Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481) | the intro stage stays black (QEMU); the menus stay black on Rage Pro BASE |
 | Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 (HAL enabled or disabled) and with VBE | keep activation after the splash closes and share the Win16 log across processes | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
@@ -92,6 +92,17 @@ in the same session reached the menu again. The taskbar stayed hidden
 after Quit until Ctrl+Esc: it had gone behind the full-screen window and
 no window became active when the game ended. The shell now looks again
 once such a window is gone (SHELL /T check 54).
+
+The same day the BASE PCI profile ran the same flow on the new builds:
+splash, menus, a quick match until one team was gone, the menu, Quit
+and a second start, with no fault. The colours on screen were wrong
+while the game's frames were right: GDI32 wrote the 8 bpp palette only
+to the VGA DAC ports, which the Rage Pro does not show in ATI BASE's
+modes. GDI32 now gives the colours to the driver's `SetPalette`, red
+first (#481); the match and the desktop after Quit then matched the
+guest's own captures. Still open on this profile: the front-end menus
+stay black on screen and in GDI captures; only the star strip and the
+cursor show. DDRAW reports HAL version 0 and a 300 KiB heap there.
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 
