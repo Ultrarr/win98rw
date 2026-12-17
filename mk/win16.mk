@@ -48,6 +48,11 @@ $(B)/W16MID.DRV: tests/w16mid/w16mid.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/w16mid
 	$(OWENV) wcc -q -bt=windows -bd -ml -zW -zu -we -fo=$(B)/w16mid/w16mid.obj tests/w16mid/w16mid.c
 	$(OWENV) wlink op q system windows_dll name $@ file $(B)/w16mid/w16mid.obj
+# W16FAIL.DLL: a 16-bit DLL whose LibMain fails, for W16TEST
+$(B)/W16FAIL.DLL: tests/w16fail.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/w16fail
+	$(OWENV) wcc -q -bt=windows -bd -ml -zW -zu -we -fo=$(B)/w16fail/w16fail.obj tests/w16fail.c
+	$(OWENV) wlink op q system windows_dll name $@ file $(B)/w16fail/w16fail.obj
 # W16APP.EXE: a 16-bit Windows program in C, run as a Win16 task
 $(B)/W16APP.EXE: tests/w16app/w16app.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/w16app

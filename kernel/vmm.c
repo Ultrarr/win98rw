@@ -20,6 +20,7 @@
 #include "bootinfo.h"
 #include "vmmsvc.h"
 #include "vmmint.h"
+#include "settings.h"
 #include "ifs.h"
 #include <stddef.h>
 
@@ -1231,6 +1232,14 @@ void vmm_v86_api_addr(struct ddb *d, u16 *seg_out, u16 *off_out)
  * i of the DPMI host's 16-bit stubs belongs to pmapi[i]. */
 #define MAX_PMAPI 8
 static struct ddb *pmapi[MAX_PMAPI];
+static int pmapi_log = -1;          /* W98RW_PMAPILOG: entries asked for and calls of loaded VxDs */
+
+static int pmapi_logging(void)
+{
+    if (pmapi_log < 0)
+        pmapi_log = vmm_flag("W98RW_PMAPILOG");
+    return pmapi_log;
+}
 static struct ddb vflat_ddb = { .req_device = 0x11f, .name = "VFLATD  ", .pm_api = 1 };
 
 int vmm_pm_api_slot(u32 id)
@@ -1238,6 +1247,9 @@ int vmm_pm_api_slot(u32 id)
     struct ddb *d = dev_by_id(id);
     if (!d && id == vflat_ddb.req_device && vflat_available())
         d = &vflat_ddb;
+    if (pmapi_logging())
+        kprintf("vmm: PM API entry of device %x asked for: %s\n", id,
+                !d ? "no such device" : d->pm_api ? "given" : "the device has none");
     if (!d || !d->pm_api)
         return -1;
     for (u32 i = 0; i < MAX_PMAPI; i++)
@@ -1277,7 +1289,16 @@ int vmm_pm_api(struct regs *r, u32 i)
         r->v86_fs = r->fs & 0xFFFF;
         r->v86_gs = r->gs & 0xFFFF;
     }
+    u32 ax_in = r->eax, bx_in = r->ebx, cx_in = r->ecx, dx_in = r->edx;
     call(pmapi[i]->pm_api, &c);
+    if (pmapi_logging()) {
+        char nm[9];
+        for (int k = 0; k < 8; k++)
+            nm[k] = pmapi[i]->name[k];
+        nm[8] = 0;
+        kprintf("vmm: PM API of %s: EAX %x EBX %x ECX %x EDX %x -> EAX %x EBX %x ECX %x EDX %x CF %u\n", nm,
+                ax_in, bx_in, cx_in, dx_in, r->eax, r->ebx, r->ecx, r->edx, r->eflags & EFL_CF ? 1 : 0);
+    }
     if (!(r->eflags & EFL_VM)) {
         r->es = r->v86_es & 0xFFFF;
         r->ds = r->v86_ds & 0xFFFF;

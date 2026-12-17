@@ -71,6 +71,7 @@
 | `OVLTEST` | `tests/ovltest.c` | DirectDraw overlays: caps, FourCC codes, YUY2 and UYVY surfaces, UpdateOverlay with destination keys and stretching, moving, flipping, hiding, errors; with `W98RW_DDOVERLAY=soft` the overlay drawn by the CPU, read back from the primary |
 | `DXTEST` | `tests/dxtest.c`, [`tests/dxtest/`](../../tests/dxtest/) | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `W16DLG.DLL` | `tests/w16dlg/` (Open Watcom C, `scripts/ow.sh`) | a 16-bit DLL in C that W16TEST calls: a dialog box, GDI, VER, LZEXPAND, MMSYSTEM timers |
+| `W16FAIL.DLL` | `tests/w16fail.c` (Open Watcom C) | a 16-bit DLL whose LibMain fails: W16TEST loads it twice and both loads must fail |
 | `W16APP.EXE` | `tests/w16app/` (Open Watcom C) | a 16-bit Windows program W16TEST starts with CreateProcess: a Win16 task with a window and a message loop; SETUPX's device installation; DDE with W16TEST in both directions and, started by `SHELL /T`, a group made through Program Manager's DDE server |
 | `W16MID.DRV` | `tests/w16mid/` (Open Watcom C) | a 16-bit MIDI output and mixer driver (modMessage, mxdMessage) for WINMM's native backend in CI |
 | `W16SND.DRV` | `tests/w16snd.asm` | a hand-made 16-bit wave driver (DriverProc, wodMessage) for WINMM's native backend in CI |

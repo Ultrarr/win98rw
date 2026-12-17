@@ -339,6 +339,7 @@ static u16 load_drv(const char *file)
             continue;
         dbgout("winmm: native driver %s, device node %s (%x)\n", path, n.dev_id, n.devnode);
         h = w_load(path);
+        break;                          /* the file is there: once, even if it fails */
     }
     return h;
 }

@@ -635,8 +635,12 @@ struct w16mod *w16_load(const char *path)
         if (w16_trace)
             w16_log("%s: LibMain returned %x", m->name, r.eax & 0xFFFF);
         if (!(r.eax & 0xFFFF)) {
+            /* as on Windows 98, LoadLibrary fails and the module goes:
+             * a second load runs LibMain again instead of handing out a
+             * module that refused to start */
             w16_log("%s: LibMain failed", m->name);
-            return 0;
+            w16_sel_free(m->hmod);
+            goto fail;
         }
     }
 
@@ -657,8 +661,9 @@ struct w16mod *w16_load(const char *path)
     return m;
 
 fail:
-    /* No imports have run yet. Do not leave a partial module for a
-     * second LoadLibrary to find after running out of selectors. */
+    /* Do not leave a partial module for a second LoadLibrary to find
+     * (after running out of selectors, or a LibMain that failed; the
+     * modules it imported stay loaded). */
     if (m->seg) {
         for (int s = 0; s < m->nseg; s++) {
             w16_sel_free(m->seg[s].sel);
