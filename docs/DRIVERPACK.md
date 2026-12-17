@@ -169,7 +169,9 @@ After you add drivers to `C:\DRIVERS`, run `DRVINST /X C:\DRIVERS`.
   `PCI\VEN_v&DEV_d&SUBSYS_s&REV_r`, `PCI\VEN_v&DEV_d&SUBSYS_s`,
   `PCI\VEN_v&DEV_d&REV_r`, `PCI\VEN_v&DEV_d`; compatible ids
   `PCI\VEN_v&CC_ccsspp`, `PCI\VEN_v&CC_ccss`, `PCI\CC_ccsspp`,
-  `PCI\CC_ccss`. Its key is `HKLM\Enum\PCI\VEN_v&DEV_d&SUBSYS_s&REV_r\BUS_b&DEV_d&FUNC_f`,
+  `PCI\CC_ccss`. Its key is `HKLM\Enum\PCI\VEN_v&DEV_d&SUBSYS_s&REV_r\BUS_b&DEV_d&FUNC_f`
+  on bus 0 and `...\REV_r\<path>` behind a bridge (such as `000800` for
+  an AGP card, [cleanroom/configmg.md](cleanroom/configmg.md) section 1),
   the one the kernel's CONFIGMG uses for the device node.
 - **PnP BIOS**: the system board's device nodes (Plug and Play BIOS
   Specification 1.0A): the `$PnP` installation structure in F0000h-FFFFFh,
@@ -271,7 +273,7 @@ them.
 `DRVINST /I device /M section file.INF` installs the model whose install
 section is `section` (an INF may give one hardware id to several models)
 for the device whose key below `HKLM\Enum` is `device` (such as
-`PCI\VEN_1002&DEV_4C4D\BUS_01&DEV_00&FUNC_00`), instead of the node the
+`PCI\VEN_1002&DEV_4C4D\000800`), instead of the node the
 hardware id would name. SETUPX's `DiInstallDevice` installs a 16-bit
 installer's chosen driver this way
 ([cleanroom/setupx.md](cleanroom/setupx.md), section 5).
