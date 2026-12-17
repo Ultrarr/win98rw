@@ -27,7 +27,10 @@ API (INT 2Fh AX=1684h) and gets the devnode from the messages below.
 A `.DRV` is an NE DLL. MMSYSTEM loads it like any DLL (LibMain runs with
 DI = instance, DS = data segment, CX = heap size, ES:SI = command line;
 C start-up code reads the command line, so ES:SI must point to an empty
-string) and calls these exported names:
+string). A LibMain that returns 0 makes the load fail and the module is
+freed; the driver gets no messages (ES1688.DRV does this when it cannot
+work with its VxD, after its own message box). MMSYSTEM then calls these
+exported names:
 
 | Export | Arguments (Pascal, pushed left to right) | Use |
 |---|---|---|

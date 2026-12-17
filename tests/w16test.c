@@ -1486,6 +1486,9 @@ void __stdcall start(void)
     u16 wd = W16_LoadModule("W16DLG.DLL");
     if (!wd)
         fail(56, "W16DLG.DLL not loaded", 0);
+    /* a DLL whose LibMain fails is not loaded, the second time either */
+    if (W16_LoadModule("W16FAIL.DLL") || W16_LoadModule("W16FAIL.DLL"))
+        fail(115, "W16FAIL.DLL loaded although its LibMain failed", 0);
     u16 dp[1] = { 0 };
     r = W16_CallProc(W16_GetProcAddress(wd, "DLGTEST"), dp, 1, 0) & 0xFFFF;
     if (r != 42)
