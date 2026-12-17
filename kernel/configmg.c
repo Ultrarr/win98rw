@@ -1324,7 +1324,9 @@ static void isa_node(const char *pnp, const struct isares *rs, struct ddb *const
         for (u32 i = 0; i < rs->ndma; i++)
             add_dma(l, rs->dma[i]);
     }
+    dyn_key(d);                     /* as every node in Windows 98 */
     driver_of(d, devs, files, n);
+    dyn_key(d);                     /* its Problem after the driver */
 }
 
 /* the registry's driver for the node, loaded if it is not yet, starts it */
