@@ -138,7 +138,7 @@ struct dpmi_host {
      * own with a 16-bit frame; the interrupted state is kept here */
     u16 irq16_sel;
     u32 ni16;
-    struct { u32 eip, cs, eflags, ss, esp; } i16[8];
+    struct { u32 eip, cs, eflags, ss, esp, irq; } i16[8];
     u16 ldt_ro_sel;                 /* the "MS-DOS" extensions' LDT selector, 0 none yet */
     u8 ldt_shared;                  /* the LDT's pages are open to ring 3 (until the host goes) */
     int active;                     /* a client runs */

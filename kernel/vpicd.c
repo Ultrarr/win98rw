@@ -327,6 +327,15 @@ static void virtual_eoi(struct vm *v, u32 irq)
     }
 }
 
+/* A system-VM handler of a virtualized IRQ returned (dpmi.c, 16-bit
+ * handlers): its EOI went to the real PIC, so this is the virtual EOI */
+void vpicd_handler_done(u32 irq)
+{
+    struct vm *v = vm_cur;
+    if (irq < 16 && virqs[irq].on && (v->visr & (1u << irq)))
+        virtual_eoi(v, irq);
+}
+
 static u32 lowest(u32 bits) { u32 i = 0; while (!(bits >> i & 1)) i++; return i; }
 
 /* An EOI command from the VM: virtual if it ends one of our interrupts. */

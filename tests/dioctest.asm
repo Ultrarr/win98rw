@@ -582,8 +582,9 @@ dssvc:
 ; mask-change procedure, as a sound VxD does; the Win32 side writes the
 ; PIC's mask port itself between the steps (ring 3, as a .DRV does).
 ; in[0] = 0: virtualize and mask it physically; 1: VPICD's status of it
-; for the system VM, then auto masking; 2: the status again, then back
-; to default behaviour. out: [0] CF of the step, [4] status (ECX),
+; for the system VM, then auto masking; 3: request it in the system VM;
+; 4: [4] = EOI_Proc calls; 2: the status again, then back to default
+; behaviour. out: [0] CF of the step, [4] status (ECX),
 ; [8] mask-change calls, [12] the last call's ECX
 picsvc:
         mov     eax, 122
@@ -595,6 +596,10 @@ picsvc:
         mov     ebx, [esi + DP_lpvInBuffer]
         mov     ebx, [ebx]
         mov     dword [edi + 4], 0
+        cmp     ebx, 3
+        je      .request
+        cmp     ebx, 4
+        je      .eois
         cmp     ebx, 0
         jne     .status
         mov     dword [mcalls], 0
@@ -607,6 +612,15 @@ picsvc:
         jc      .picout
         mov     [irqh], eax
         VxDCall VPICD_ID, 8             ; VPICD_Physically_Mask
+        jmp     .picout
+.request:
+        VxDCall VMM_ID, 3               ; EBX = the system VM
+        mov     eax, [irqh]
+        VxDCall VPICD_ID, 2             ; VPICD_Set_Int_Request
+        jmp     .picout
+.eois:
+        mov     eax, [eois]
+        mov     [edi + 4], eax
         jmp     .picout
 .status:
         push    ebx
@@ -639,6 +653,12 @@ picsvc:
 maskchg:
         inc     dword [mcalls]
         mov     [mlast], ecx
+        ret
+
+; the EOI procedure: the system VM's handler is done; the request ends
+eoiproc:
+        inc     dword [eois]
+        VxDCall VPICD_ID, 3             ; VPICD_Clear_Int_Request (EAX, EBX)
         ret
 
 ; the hardware interrupt procedure: never comes (nothing on IRQ 3)
@@ -694,11 +714,12 @@ fakedrv: dd     0                       ; stands in for an IDsDriver; never call
 manswer: dd     0
 mcalls: dd      0
 mlast:  dd      0
+eois:   dd      0
 irqh:   dd      0
 ; VPICD_IRQ_Descriptor: IRQ 3, no options, Hw_Int, Virt_Int, EOI,
 ; Mask_Change, IRET procedures, IRET time-out
 irqdesc: dw     3, 0
-        dd      hwint, 0, 0, maskchg, 0, 500
+        dd      hwint, 0, eoiproc, maskchg, 0, 500
         dd      0
 logline: db     'DIOCTEST boot log line', 13, 10
 logline_len equ $ - logline
