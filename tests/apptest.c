@@ -403,6 +403,47 @@ static void user(void)
     DestroyWindow(sys);
     DestroyWindow(sml);
 
+    /* DS_3DLOOK as on Windows 98 SE (Worms Armageddon's menu, 86Box):
+     * a bordered control gets a client edge instead, the dialog
+     * WS_CLIPSIBLINGS and WS_EX_CONTROLPARENT */
+    {
+        static WORD t3[32];
+        memset(t3, 0, sizeof t3);
+        DLGTEMPLATE *t = (DLGTEMPLATE *)t3;
+        t->style = WS_POPUP | DS_3DLOOK;
+        t->cdit = 1;
+        t->cx = 100;
+        t->cy = 50;
+        WORD *q = (WORD *)(t + 1) + 3;      /* no menu, class or title */
+        q = (WORD *)(((DWORD)q + 3) & ~3u);
+        DLGITEMTEMPLATE *it = (DLGITEMTEMPLATE *)q;
+        it->style = WS_CHILD | WS_VISIBLE | WS_BORDER | SS_LEFT;
+        it->dwExtendedStyle = WS_EX_TRANSPARENT;
+        it->cx = 40;
+        it->cy = 20;
+        it->id = 1753;
+        q = (WORD *)(it + 1);
+        *q++ = 0xFFFF;
+        *q++ = 0x0082;                      /* STATIC */
+        *q++ = 0;                           /* no text, no creation data */
+        *q++ = 0;
+        HWND d3 = CreateDialogIndirectParamA(NULL, t, NULL, font_dlg, 0);
+        HWND st = d3 ? GetDlgItem(d3, 1753) : NULL;
+        LONG cs = st ? GetWindowLongA(st, GWL_STYLE) : 0, cx = st ? GetWindowLongA(st, GWL_EXSTYLE) : 0;
+        CHECK(60, st && !(cs & WS_BORDER) && (cx & (WS_EX_CLIENTEDGE | WS_EX_TRANSPARENT)) ==
+                      (WS_EX_CLIENTEDGE | WS_EX_TRANSPARENT), "DS_3DLOOK control edge", cs);
+        RECT cr, wr;
+        if (st) {
+            GetClientRect(st, &cr);
+            GetWindowRect(st, &wr);
+        }
+        CHECK(60, st && wr.right - wr.left - cr.right == 4, "DS_3DLOOK client edge width", cr.right);
+        CHECK(60, d3 && (GetWindowLongA(d3, GWL_STYLE) & WS_CLIPSIBLINGS) &&
+                      (GetWindowLongA(d3, GWL_EXSTYLE) & WS_EX_CONTROLPARENT), "DS_3DLOOK dialog styles",
+              d3 ? GetWindowLongA(d3, GWL_EXSTYLE) : 0);
+        DestroyWindow(d3);
+    }
+
     /* WH_CBT: MFC creates every window under it */
     HHOOK cb = SetWindowsHookExA(WH_CBT, cbt_hook, NULL, GetCurrentThreadId());
     HWND cw = CreateWindowExA(0, "STATIC", "", WS_CHILD, 0, 0, 10, 10, mainw, NULL, NULL, (LPVOID)0x5A5A);

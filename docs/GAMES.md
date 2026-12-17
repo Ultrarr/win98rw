@@ -111,8 +111,13 @@ panels, Quit and stars. A capture through GDI inside the guest still
 shows them black, because with a hardware flip chain GDI reads the page
 it draws on, not the page on screen. Windows 98 SE on the same profile
 (ATI BASE from the vendor disk) does the same: the menu is drawn on
-screen, the GDI capture is black apart from the dialog's white frame
-around the logo (static 1753), which win98rw's capture lacks. VSPROBE on
+screen, the GDI capture is black apart from a sunken edge around the
+logo (static 1753). The dialog has `DS_3DLOOK`; for such a dialog SE's
+dialog manager turns each control's `WS_BORDER` into
+`WS_EX_CLIENTEDGE` (the logo static: style 50020100, extended 224
+against win98rw's 50820100 and 24, whose 1-pixel border is black on
+black) and gives the dialog `WS_CLIPSIBLINGS` and
+`WS_EX_CONTROLPARENT`. USER32 now does the same (APPTEST check 60). VSPROBE on
 SE returned the same BltFast, Flip and read-back results; its GetPixel
 after a flip gives GDI's own palette colours, never the DirectDraw
 palette's, where win98rw follows the DirectDraw palette (#460). SE's

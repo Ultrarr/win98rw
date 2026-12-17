@@ -133,6 +133,12 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         wex = (wex | WS_EX_CONTROLPARENT) & ~WS_EX_DLGMODALFRAME, ws &= ~(WS_CAPTION | WS_SYSMENU | WS_THICKFRAME);
     if (modal)
         ws &= ~WS_CHILD, ws |= WS_POPUP;
+    /* DS_3DLOOK (Windows 98 SE, Worms Armageddon's menu): a top-level
+     * dialog gets WS_CLIPSIBLINGS and WS_EX_CONTROLPARENT, and below
+     * each control's WS_BORDER becomes WS_EX_CLIENTEDGE. */
+    int look3d = (style & DS_3DLOOK) != 0;
+    if (look3d && !(ws & WS_CHILD))
+        ws |= WS_CLIPSIBLINGS, wex |= WS_EX_CONTROLPARENT;
     RECT r = { 0, 0, dlu_x(cx), dlu_y(cy) };
     AdjustWindowRectEx(&r, ws, hm != NULL, wex);
     int ww = r.right - r.left, wh = r.bottom - r.top;
@@ -189,6 +195,8 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
         WORD extra = *p;
         const void *data = extra ? p : NULL;
         p = (const WORD *)((const BYTE *)(p + 1) + extra);
+        if (look3d && (cs & WS_BORDER))
+            cs &= ~WS_BORDER, cex |= WS_EX_CLIENTEDGE;
         HWND c = CreateWindowExA(cex | WS_EX_NOPARENTNOTIFY, ccls_id ? ctl_class(ccls_id) : ccls,
                                  text_id ? (LPCSTR)text_id : text, cs | WS_CHILD, dlu_x(x), dlu_y(y), dlu_x(cx),
                                  dlu_y(cy), d, (HMENU)id, inst, (LPVOID)data);
