@@ -22,6 +22,7 @@ static W98RW_DISPINFO disp_info;
 static W98RW_DISPSETMODE disp_setmode;
 static W98RW_DISPSETSTART disp_setstart;
 static W98RW_DISPSETPALETTE disp_setpal;
+static W98RW_DISPSETDAC disp_setdac;
 static W98RW_DISPUPDATE disp_update;
 static W98RW_DISPGAMMA disp_gamma;
 
@@ -470,27 +471,54 @@ void hel_shown(const RECT *r)
         disp_update(r);
 }
 
-/* A program that keeps the desktop's own 8-bit mode (Fallout, its
- * installer) sets its colours into GDI's palette: the desktop's are kept
- * here from the first change and come back when it is done
- * (hel_desktop_palette), as Windows realizes the system palette again */
+/* Where a primary's palette goes, as on Windows 98 SE (PALPROBE):
+ * - in exclusive mode only into the DAC; GDI's system palette (what
+ *   GetSystemPaletteEntries reports and GDI matches colours to) keeps
+ *   the desktop's colours;
+ * - otherwise its entries 0-235 go into GDI's system palette at 10-245:
+ *   the 20 static colours stay.
+ * A program that keeps the desktop's own 8-bit mode without exclusive
+ * mode (Fallout's installer) changes GDI's palette: the desktop's colours
+ * are kept here from the first change and come back when it is done
+ * (hel_desktop_palette), as Windows realizes the system palette again. */
 static PALETTEENTRY desk_pal[256];
 static int desk_pal_kept;
 
 void hel_set_palette(int first, int n, const PALETTEENTRY *e)
 {
+    if (excl_owner && disp_setdac) {
+        disp_setdac(first, n, e);
+        return;
+    }
     if (!disp_setpal)
         return;
+    /* DirectDraw entries 0-235 land at 10-245 (PALPROBE on SE: DD 0 at
+     * 10, 90 at 100, 235 at 245) */
+    int end = first + n;
+    if (end > 236)
+        end = 236;
+    if (end <= first)
+        return;
+    first += 10;
+    end += 10;
     if (!disp_owned && !desk_pal_kept && disp.bpp == 8) {
         HDC dc = GetDC(NULL);
         desk_pal_kept = GetSystemPaletteEntries(dc, 0, 256, desk_pal) == 256;
         ReleaseDC(NULL, dc);
     }
-    disp_setpal(first, n, e);
+    disp_setpal(first, end - first, e);
+}
+
+/* GDI's palette back in the DAC on the desktop's own mode */
+void hel_gdi_dac(void)
+{
+    if (disp_setdac && !disp_owned && disp.bpp == 8)
+        disp_setdac(0, 256, NULL);
 }
 
 void hel_desktop_palette(void)
 {
+    hel_gdi_dac();
     if (!desk_pal_kept)
         return;
     desk_pal_kept = 0;
@@ -864,6 +892,7 @@ static int init_display(void)
     disp_setmode = (W98RW_DISPSETMODE)(void *)GetProcAddress(g, "W98RW_DispSetMode");
     disp_setstart = (W98RW_DISPSETSTART)(void *)GetProcAddress(g, "W98RW_DispSetStart");
     disp_setpal = (W98RW_DISPSETPALETTE)(void *)GetProcAddress(g, "W98RW_DispSetPalette");
+    disp_setdac = (W98RW_DISPSETDAC)(void *)GetProcAddress(g, "W98RW_DispSetDac");
     disp_update = (W98RW_DISPUPDATE)(void *)GetProcAddress(g, "W98RW_DispUpdate");
     disp_gamma = (W98RW_DISPGAMMA)(void *)GetProcAddress(g, "W98RW_DispGamma");
     W98RW_DISPINFO info = (W98RW_DISPINFO)(void *)GetProcAddress(g, "W98RW_DispInfo");

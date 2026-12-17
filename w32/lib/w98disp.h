@@ -61,6 +61,7 @@ typedef BOOL (WINAPI *W98RW_DISPINFO)(struct w98rw_disp *);
 typedef BOOL (WINAPI *W98RW_DISPSETMODE)(const struct w98rw_mode *, struct w98rw_disp *);
 typedef BOOL (WINAPI *W98RW_DISPSETSTART)(DWORD);
 typedef void (WINAPI *W98RW_DISPSETPALETTE)(int, int, const PALETTEENTRY *);
+typedef void (WINAPI *W98RW_DISPSETDAC)(int, int, const PALETTEENTRY *);
 typedef void (WINAPI *W98RW_DISPUPDATE)(const RECT *);
 /* A NULL ramp on a read tests support in the current driver mode. */
 typedef BOOL (WINAPI *W98RW_DISPGAMMA)(BOOL set, void *ramp);

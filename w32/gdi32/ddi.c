@@ -681,6 +681,32 @@ shown:
 
 /* the DAC for DirectDraw's palette; while GDI has the screen, GDI's
  * palette (so GDI keeps matching colours to it) */
+/* An exclusive DirectDraw program's palette reaches only the DAC: GDI's
+ * system palette (what GetSystemPaletteEntries reports and GDI matches
+ * colours to) stays as it was, as on Windows 98 SE. NULL puts GDI's
+ * palette back into the DAC. */
+EXPORT void WINAPI W98RW_DispSetDac(int first, int n, const PALETTEENTRY *e)
+{
+    RGBQUAD q[256];
+    if (first < 0 || first >= 256 || n <= 0)
+        return;
+    if (first + n > 256)
+        n = 256 - first;
+    if ((dd_owned ? cur.bpp : screen.bpp) != 8)
+        return;
+    if (!e) {
+        if (dd_owned && !dd_follow)
+            return;                 /* behind a shadow GDI's palette is not the screen's */
+        dac_load(first, n, &screen_pal[first]);
+        return;
+    }
+    for (int i = 0; i < n; i++) {
+        q[i].rgbRed = e[i].peRed; q[i].rgbGreen = e[i].peGreen; q[i].rgbBlue = e[i].peBlue;
+        q[i].rgbReserved = 0;
+    }
+    dac_load(first, n, q);
+}
+
 EXPORT void WINAPI W98RW_DispSetPalette(int first, int n, const PALETTEENTRY *e)
 {
     RGBQUAD q[256];

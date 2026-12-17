@@ -1317,7 +1317,7 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
         disp_set_pal(first, n, q);
         pal_pid = GetCurrentProcessId();
     }
-    return (UINT)n;
+    return (UINT)p->n;              /* every entry of the logical palette, as Windows 98 SE */
 }
 
 /* USER32, when process pid ends: if it was the last to put its colours

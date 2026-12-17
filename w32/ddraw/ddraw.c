@@ -134,8 +134,10 @@ static LRESULT CALLBACK dd_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (dd->away_mode != HEL_MODE_DESKTOP) {
                 dd_restore_mode(dd);
                 minimize = !(dd->coop & DDSCL_NOWINDOWCHANGES);
-            } else
+            } else {
                 gamma_suspend(dd);
+                hel_gdi_dac();      /* the desktop shows in its own colours */
+            }
         } else if (wp && dd->away) {
             dd->away = 0;
             if (excl_owner == dd && dd->away_mode != HEL_MODE_DESKTOP) {
