@@ -1294,9 +1294,9 @@ int vmm_pm_api(struct regs *r, u32 i)
     /* the 16 bytes at ES:BX, before and after (a caller's structure) */
     const u8 *esbx = pmapi_logging() && !(r->eflags & EFL_VM) && (r->es & 0xFFFC) ?
                      (const u8 *)(dpmi_sel_base((u16)r->es) + (r->ebx & 0xFFFF)) : NULL;
-    u8 before[16];
+    u8 before[32];
     if (esbx)
-        memcpy(before, esbx, 16);
+        memcpy(before, esbx, 32);
     call(pmapi[i]->pm_api, &c);
     if (pmapi_logging()) {
         char nm[9];
@@ -1308,7 +1308,8 @@ int vmm_pm_api(struct regs *r, u32 i)
                 r->esi, r->edi, r->v86_ds & 0xFFFF, r->v86_es & 0xFFFF, r->eflags & EFL_CF ? 1 : 0);
         if (esbx) {
             const u32 *b = (const u32 *)before, *a = (const u32 *)esbx;
-            kprintf("vmm:   ES:BX %x %x %x %x -> %x %x %x %x\n", b[0], b[1], b[2], b[3], a[0], a[1], a[2], a[3]);
+            kprintf("vmm:   ES:BX %x %x %x %x %x %x %x %x\n", b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+            kprintf("vmm:      -> %x %x %x %x %x %x %x %x\n", a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
         }
     }
     if (!(r->eflags & EFL_VM)) {
@@ -2120,6 +2121,11 @@ static void list_trace(const char *what, struct sregs *f)
     if (f->eax) {
         const u32 *d = (const u32 *)f->eax;
         kprintf("vmm: %s(%x) -> %x: %x %x %x %x %x %x\n", what, f->esi, f->eax, d[0], d[1], d[2], d[3], d[4], d[5]);
+        if (d[0] >= 0xC0000000u && d[0] < 0xC1000000u)     /* a node that points at a heap block */
+            for (u32 i = 0; i < 32; i += 8) {
+                const u32 *b = (const u32 *)d[0] + i;
+                kprintf("vmm:   [%x+%x] %x %x %x %x %x %x %x %x\n", d[0], i * 4, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]);
+            }
     } else
         kprintf("vmm: %s(%x) -> 0\n", what, f->esi);
 }
