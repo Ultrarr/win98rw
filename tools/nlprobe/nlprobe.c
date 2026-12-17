@@ -297,8 +297,13 @@ static void save_ds(const char *when)
     HANDLE f = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return;
+    /* through a buffer of our own: WriteFile from the driver's pages
+     * reached the disk empty on win98rw */
+    static BYTE copy[0x7F00];
+    for (DWORD i = 0; i < sizeof copy; i++)
+        copy[i] = ((const BYTE *)base)[i];
     DWORD n;
-    WriteFile(f, (void *)base, 0x7F00, &n, NULL);
+    WriteFile(f, copy, sizeof copy, &n, NULL);
     CloseHandle(f);
     wsprintfA(line, "NLPROBE: data %s: %lu bytes in %s", when, n, name);
     note(line);
