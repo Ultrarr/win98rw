@@ -298,7 +298,7 @@ static int dd_wc_enabled(void)
 static void dd_version(struct sregs *f)
 {
     if (dd_wc_enabled() && kdrv_has_wc_ranges()) {
-        f->eax = 0x0400;
+        f->eax = 0x0101;            /* Windows 98 SE's DDRAW.VXD on a Pentium II */
         f->eflags &= ~EFL_CF;
     } else {
         f->eax = 0;
@@ -308,9 +308,14 @@ static void dd_version(struct sregs *f)
         kprintf("ddraw: physical write combining %s\n", f->eax ? "supported" : "unavailable");
 }
 
-static u32 dd_cache_type(u32 lo, u32 hi, u32 len, u32 type)
+/* The service pops its 16 bytes of arguments (Windows 98 SE, DIOCTEST
+ * code 5): ATIR3.VXD relies on it, the C callers that pop as well
+ * restore ESP from their frame. */
+static u32 __attribute__((stdcall)) dd_cache_type(u32 lo, u32 hi, u32 len, u32 type)
 {
-    if (hi || !len || len - 1 > ~lo || type > 5)
+    if (hi)
+        return STATUS_NOT_SUPPORTED;    /* above 4 GB, as SE */
+    if (!len || len - 1 > ~lo || type > 5)
         return STATUS_INVALID_PARAMETER;
     if (type == 2 || type == 5)
         return dd_wc_enabled() && kdrv_cache_range(lo, len, 1) ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;

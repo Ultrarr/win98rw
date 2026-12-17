@@ -1686,8 +1686,9 @@ PCISetPhysicalCacheTypeRange() Parameters and Return Values" with the
   (VBEMP, SM712, Savage) or a non-zero AX (3dfx, ALi, Intel 740) before
   they use service 1; a driver that finds no device keeps the frame
   buffer's caching as it is.
-- **Service 1, set the caching of a physical range** (C convention, the
-  caller pops 16 bytes). Arguments, first to last: the `PHYSICAL_ADDRESS`
+- **Service 1, set the caching of a physical range** (the service pops
+  its 16 bytes of arguments, as `stdcall`; the C callers of the pack
+  that also add 16 to ESP restore it from their frame pointer). Arguments, first to last: the `PHYSICAL_ADDRESS`
   as two dwords (low, high: every caller pushes 0 for the high one), the
   length in bytes, a `MEMORY_CACHING_TYPE`. Returns an `NTSTATUS` in EAX
   (3dfx and ALi store it; nobody else looks). The callers pass the
@@ -1698,20 +1699,26 @@ PCISetPhysicalCacheTypeRange() Parameters and Return Values" with the
   NTKERN's `_NtKernSetPhysicalCacheTypeRange` (section 16) and
   `PCISetPhysicalCacheTypeRange` of PCI miniports (KB244665).
 
+Measured on Windows 98 SE (86Box P3B-F, Pentium II, `DIOCTEST /P`: a
+test VxD keeps ESP aside around the call): service 0 returns EAX =
+0101h with carry clear; service 1 returns 0 for an uncached range,
+`STATUS_NOT_SUPPORTED` (C00000BBh) for a high dword of 1, and leaves no
+argument bytes on the stack. win98rw answered 0400h, C000000Dh and
+left 16 bytes until #478. With the caller-pops service, `ATIR3.VXD`
+(Windows 98's Rage Pro mini-VDD) faulted on the AGP Pentium II
+profile: its next `RET` took the frame buffer address (the first
+argument) as return address, EIP = CR2 = E2000000h. The Pentium MMX PCI
+profile has no MTRRs, so service 0 said no and the call never came.
+
 Our diagnostic override `W98RW_DDRAW_WC=0` withholds this optional
 capability independently of the CPU. Service 0 reports EAX = 0 and
 carry set. Service 1 still validates its arguments and rejects valid
-write-combining requests with STATUS_UNSUCCESSFUL. The calling convention
-and other clients of the physical cache API are unchanged. On 86Box
-Rage Pro AGP with a Pentium II, ATIR3.VXD called service 1 and the
-guest later faulted with the frame buffer address as EIP and the
-remaining range arguments on the stack. With service 0 reporting no
-support, the driver skipped service 1 and EnableDevice completed.
+write-combining requests with STATUS_UNSUCCESSFUL.
 
 | Service | Ours |
 |---|---|
-| 0 `Get_Version` | EAX = 0400h, CF clear if the processor supports variable write-combining MTRRs. Otherwise EAX = 0, CF set. Our choice of version and capability check. |
-| 1 (low, high, length, type) | type 2 or 5 (`MmUSWCCached`): write combining through a free variable MTRR (aligned power of two, as for NTKERN), `STATUS_SUCCESS`, else `STATUS_UNSUCCESSFUL` (no MTRRs: 486, Pentium, Pentium MMX); types 0, 1, 3, 4: `STATUS_SUCCESS`, nothing changes (device memory stays uncached, RAM write-back; our choice, as NTKERN); a high dword other than 0, a length of 0, a range past 4 GB or a type above 5: `STATUS_INVALID_PARAMETER` (C000000Dh) |
+| 0 `Get_Version` | EAX = 0101h (as SE), CF clear if the processor supports variable write-combining MTRRs. Otherwise EAX = 0, CF set (our choice; SE without MTRRs not measured). |
+| 1 (low, high, length, type) | type 2 or 5 (`MmUSWCCached`): write combining through a free variable MTRR (aligned power of two, as for NTKERN), `STATUS_SUCCESS`, else `STATUS_UNSUCCESSFUL` (no MTRRs: 486, Pentium, Pentium MMX); types 0, 1, 3, 4: `STATUS_SUCCESS`, nothing changes (device memory stays uncached, RAM write-back; our choice, as NTKERN); a high dword other than 0: `STATUS_NOT_SUPPORTED` (C00000BBh, as SE); a length of 0, a range past 4 GB or a type above 5: `STATUS_INVALID_PARAMETER` (C000000Dh, our choice). Pops its arguments. |
 
 The rest of the table logs "not implemented" with carry set. DIOCTEST
 checks both results of service 0 against the processor and still calls
@@ -1721,9 +1728,8 @@ entry for one mapping cannot change a physical range for every mapping.
 On the [86Box 486 PCI control](../testing/s3.md)
 S3.VXD queried service 0 before asking for type 2 on the 2 MiB frame
 buffer. Reporting the missing capability lets it skip the request.
-Changing the error from service 1 alone did not help. The calling
-convention on a CPU where the driver does call service 1 still needs
-checking. The existing C callers continue to pop their own arguments.
+Changing the error from service 1 alone did not help.
+
 ## 18. Single VMM, VMD, V86MMGR and VTD services of display VxDs
 
 What the driver pack's display VxDs still linked to after section 17,
