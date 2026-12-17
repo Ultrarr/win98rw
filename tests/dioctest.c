@@ -173,8 +173,9 @@ void __stdcall start(void)
     BYTE cf;
     __asm__ volatile("mov %%ds, %0" : "=r"(dsel));
     ax = 0x8102;
-    __asm__ volatile("int $0x4b; setc %3" : "+a"(ax), "+S"(si), "+D"(di), "=m"(cf) : : "ebx", "ecx", "edx", "memory");
-    CHECK(!cf && (ax & 0xFFFF) == 0x0100 && (si & 0xFFFF) == 1 && (di & 0xFFFF) == 0,
+    bx = 0;
+    __asm__ volatile("int $0x4b; setc %4" : "+a"(ax), "+b"(bx), "+S"(si), "+D"(di), "=m"(cf) : : "ecx", "edx", "memory");
+    CHECK(!cf && (ax & 0xFFFF) == 0x0100 && (si & 0xFFFF) == 1 && (di & 0xFFFF) == 0xFE00 && (bx & 0xFFFF) == 3,
           "VDS Get Version: %04lx, buffer %04lx:%04lx, CF %u", ax & 0xFFFF, si & 0xFFFF, di & 0xFFFF, cf);
     dds.size = 4096; dds.off = (DWORD)region; dds.sel = dsel; dds.id = 0xFFFF; dds.phys = 0;
     ax = 0x8103;
