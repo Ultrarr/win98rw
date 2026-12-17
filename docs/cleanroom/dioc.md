@@ -32,7 +32,12 @@ and copy protection do the same.
   then the Windows SYSTEM directory, then the Windows directory (our
   choice of order). The VxD is loaded (or counted once more if a VxD of
   the same module name is loaded), gets `Sys_Dynamic_Device_Init` on its
-  first load, and is then opened.
+  first load, and is then opened. When SYSTEM.INI (or `W98RW`) loaded a
+  VxD of that module name at boot, that device is opened and the file is
+  not loaded again. ATI's Radeon package opens its mini-VDD
+  `\\.\ATI2VXAG.VXD` from `ATI2CQAG.DLL` while the same VxD runs from
+  `SYSTEM.INI`; a second copy refused `Sys_Dynamic_Device_Init` and
+  EnableDevice failed. DIOCTEST checks it with the boot-time TESTVXD.
 - Otherwise X is a device name: the loaded VxD (static, dynamic, or
   built into the kernel) whose DDB name is X, compared without case and
   blank-padded to 8 characters. If none is loaded, the value X under

@@ -309,6 +309,25 @@ static void context_test(void)
         fail(101, "GetThreadContext of the calling thread");
 }
 
+/* KERNEL32 called with FS = the flat data selector, as the USE32 code of
+ * ATI's Radeon display driver calls it (through ATI2CQAG.DLL): the
+ * thread is still found, as on Windows 98 */
+static void flat_fs_test(void)
+{
+    DWORD id = GetCurrentThreadId(), got = 0, err = 0;
+    unsigned short fs = 0;
+    __asm__ volatile("movw %%fs, %0" : "=r"(fs));
+    SetLastError(1234);
+    __asm__ volatile("movw %%ds, %%ax\n\t"
+                     "movw %%ax, %%fs" ::: "eax");
+    got = GetCurrentThreadId();
+    err = GetLastError();
+    SetLastError(5678);
+    __asm__ volatile("movw %0, %%fs" :: "r"(fs));
+    if (got != id || err != 1234 || GetLastError() != 5678)
+        fail(143, "KERNEL32 with FS = the flat data selector");
+}
+
 static void threads_test(void)
 {
     DWORD id = 0, code = 0;
@@ -1760,6 +1779,7 @@ void __stdcall start(void)
     shared_virtual_test();
 
     threads_test();
+    flat_fs_test();
     fpu_threads();
     context_test();
     seh_test();

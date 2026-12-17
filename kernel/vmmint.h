@@ -83,6 +83,7 @@ void vxdldr_unload_handle(u32 handle);
 /* A dynamic VxD from a file image in memory (KERNEL32 read it): loaded and
  * initialised, or counted once more if it is loaded. */
 u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle);
+struct ddb *vxdldr_static_of(const u8 *f, u32 len);  /* the boot-time device an image names, or NULL */
 u32 vxdldr_release(u32 handle);
 int vxdldr_module(u32 i, u32 *ddb, u32 *nobj, u32 *base, u32 *size);  /* 0 after the last */             /* one load less; the last one unloads */
 
@@ -104,6 +105,7 @@ u32 config_reg_call(u32 n, const u32 *args);
 void config_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)(struct sregs *)));
 u32 vmmpage_alloc(u32 n);                  /* PG_VM block with replaceable page mappings */
+void vmmpage_open_to_ring3(void);             /* its _PageAllocate blocks user accessible */
 u32 vmmpage_alloc_count(u32 h);
 int vmmpage_owned(u32 lin);
 int vmmpage_selftest(void);

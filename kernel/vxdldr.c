@@ -312,6 +312,19 @@ static u32 load(const char *file, u32 flags, struct dyn **out)
     return e;
 }
 
+/* The device an image would load when SYSTEM.INI already loaded it at
+ * boot: Windows 98 opens that one for CreateFile("\\.\NAME.VXD")
+ * instead of loading the file again (ATI's Radeon driver opens its
+ * mini-VDD so). NULL when the module is not a boot-time device. */
+struct ddb *vxdldr_static_of(const u8 *f, u32 len)
+{
+    u32 mflags = 0;
+    char mod[33];
+    if (!le_header(f, len, &mflags, mod, sizeof mod) || by_name(mod))
+        return NULL;
+    return vmm_dev_by_name(mod);
+}
+
 u32 vxdldr_load_image(const u8 *f, u32 len, const char *file, struct ddb **ddb, u32 *handle)
 {
     reap();

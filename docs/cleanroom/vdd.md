@@ -400,7 +400,10 @@ The data is not an OS interface: on real hardware the same reads would
 find a different image, and on QEMU SE succeeds only because of what
 its own DOS left at those addresses. win98rw does not imitate SE's
 conventional memory layout for this. A Radeon 7000 check of
-EnableDevice needs a machine with an ATI video BIOS.
+EnableDevice needs a machine with an ATI video BIOS. With an ATI Radeon 7000 BIOS on QEMU (see
+[testing/radeon.md](../testing/radeon.md#with-an-ati-video-bios)) the
+driver takes the real tables and goes on to query 83h/2 on both
+systems.
 
 ### First BASE registration query
 

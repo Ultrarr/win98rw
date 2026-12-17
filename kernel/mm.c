@@ -728,6 +728,23 @@ void mm_user_range(uptr lin, u32 len)
     }
 }
 
+/* The pages of lin (len bytes) are the system's alone again: freed VxD
+ * objects that mm_user_range had opened */
+void mm_kernel_range(uptr lin, u32 len)
+{
+    if (lin < KBASE || !len)
+        return;
+    for (uptr a = lin & ~0xFFFu; a < lin + len && a >= KBASE; a += 4096) {
+        u32 *pte = pte_of(a);
+        if (pte && (*pte & 4)) {
+            *pte &= ~4u;
+            invlpg(a);
+        }
+        if (a > 0xFFFFE000u)
+            break;
+    }
+}
+
 /* Device memory (a frame buffer, say) at 0xF0000000 and up, uncached. */
 #define DEV_LIN 0xF0000000u
 #define DEV_END 0xFF800000u

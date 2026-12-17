@@ -1465,3 +1465,18 @@ EXPORT VOID WINAPI UninitializeCriticalSection(LPCRITICAL_SECTION cs) { DeleteCr
  * program put them; a section in shared memory works across processes
  * as it is (the owner is a thread id). */
 EXPORT VOID WINAPI MakeCriticalSectionGlobal(LPCRITICAL_SECTION cs) { (void)cs; }
+
+/* k32_self when FS is not a TEB selector. A 16-bit display driver's USE32
+ * code (ATI's Radeon driver, on the flat selectors its VxD allocated) calls
+ * 32-bit DLLs and through them KERNEL32 with FS = its own flat data
+ * selector; Windows 98's KERNEL32 serves those calls. The kernel's id of
+ * the running thread (313h) finds ours. */
+struct thread *k32_self_slow(void)
+{
+    u32 kid = 0;
+    if (k32_have_vendor() && k32_vcall(W98RW_THREAD_CURRENT, &kid, NULL, NULL, NULL, NULL) == 0)
+        for (u32 i = 0; i < threads_top; i++)
+            if (threads[i].state == T_RUN && threads[i].kid == kid)
+                return &threads[i];
+    return threads_top ? &threads[0] : NULL;
+}

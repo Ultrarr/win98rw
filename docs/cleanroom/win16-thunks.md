@@ -640,6 +640,14 @@ data segment) and the Windows 3.1 SDK on `WinMain`.
   (the TEB of the thread that called into 16-bit code) are saved and
   restored with each 32 -> 16 call, so a call back from 16-bit code
   runs as the thread that made it.
+- **Flat calls with another FS.** A 16-bit driver may run USE32 code on
+  flat selectors its VxD allocated and call 32-bit DLLs directly, with
+  FS = its flat data selector (EXTRA's `ATI2DRAG.DRV` through
+  `ATI2CQAG.DLL`, which calls `CreateFileA`). Windows 98's KERNEL32
+  serves such calls. Ours finds the thread by FS while FS is a TEB
+  selector (limit of a TEB), else by the kernel's id of the running
+  thread (vendor call 313h). W32TEST check 143 calls KERNEL32 with FS =
+  DS.
 - **Messages passed on.** When a 16-bit window procedure gets a message
   whose structure W16HOST copied to 16 bits (`WM_CREATE`, `WM_NCCREATE`,
   `WM_GETMINMAXINFO`, `WM_DRAWITEM`, `WM_MEASUREITEM`) and hands the same

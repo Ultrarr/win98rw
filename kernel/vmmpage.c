@@ -202,6 +202,14 @@ u32 vmmpage_alloc(u32 n)
     return lin;
 }
 
+/* every _PageAllocate block here user accessible (vmm.c, sys_open) */
+void vmmpage_open_to_ring3(void)
+{
+    for (u32 i = 0; i < nrsv; i++)
+        if (rsv[i].allocated)
+            mm_user_range(rsv[i].lin, rsv[i].n * 4096);
+}
+
 u32 vmmpage_alloc_count(u32 h)
 {
     int i = rsv_of(h, 1);
@@ -254,7 +262,7 @@ static u32 c_page_commit_contig(u32 page, u32 n, u32 flags, u32 align, u32 minp,
     u32 *frames = (flags & PCC_NOLIN) ? NULL : owned_frames(lin, n);
     if (!(flags & PCC_NOLIN) && !frames)
         return 0;
-    u32 lim = maxp ? (maxp + 1) * 4096 : 0xFFFFFFFFu;
+    u32 lim = maxp && maxp < 0xFFFFFu ? (maxp + 1) * 4096 : 0xFFFFFFFFu;    /* 100000h pages: all 4 GiB */
     u32 phys = frame_alloc_aligned(n, align + 1, 0, lim);
     if (!phys)
         return 0;
