@@ -31,6 +31,8 @@ STEPS = {
     'usbmouse': [('mouse_move 10 20', 0.3), ('mouse_move -5 0', 0.3), ('mouse_move 0 0 1', 0.3)],
     # SHELL /T: Ctrl+Esc opens the Start menu
     'ctrlesc': [('sendkey ctrl-esc', 0.4)],
+    # SHELL /T: Ctrl+Esc again, with another program's window in front
+    'ctrlesc2': [('sendkey ctrl-esc', 0.4)],
     'usbkeys': [('sendkey u', 0.4), ('sendkey s', 0.4), ('sendkey b', 0.4)],
     # the flash drive pulled out and, two seconds later, put back
     'usbunplug': [('device_del stick', 2.0), ('device_add usb-storage,drive=st,id=stick2', 0.5)],
