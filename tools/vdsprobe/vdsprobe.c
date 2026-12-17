@@ -233,6 +233,52 @@ static void aud(void)
     }
 }
 
+/* KERNEL's selector calls as ES1688.DRV makes them after its GlobalAlloc
+ * (AllocSelector(0), then PrestoChangoSelector with source 0 into the
+ * new selector): AX, DX and ES that each leaves, DX and ES preset to
+ * BEEFh and the data segment */
+static unsigned short w2(void FAR *fn, unsigned short a, unsigned short b, int two)
+{
+    unsigned short ax_, dx_, es_;
+    _asm {
+        push es
+        cmp two, 0
+        je one_arg
+        push a
+    one_arg:
+        push b
+        mov dx, 0BEEFh
+        push ds
+        pop es
+        call dword ptr fn
+        mov ax_, ax
+        mov dx_, dx
+        mov es_, es
+        pop es
+    }
+    wsprintf(line, "VDSPROBE: %s(%x%s%x): ax=%x dx=%x es=%x", two ? "PrestoChangoSelector" : "AllocSelector",
+             two ? a : b, two ? ", " : "", two ? b : 0, ax_, dx_, es_);
+    if (!two)
+        wsprintf(line, "VDSPROBE: AllocSelector(%x): ax=%x dx=%x es=%x", b, ax_, dx_, es_);
+    note();
+    return ax_;
+}
+
+static void sels(void)
+{
+    unsigned short s1, s2, h;
+    h = (unsigned short)GlobalAlloc(0x2040, 0x7E);
+    s1 = w2((void FAR *)AllocSelector, 0, 0, 0);
+    w2((void FAR *)PrestoChangoSelector, 0, s1, 1);
+    wsprintf(line, "VDSPROBE: after it: base %lx limit %lx", GetSelectorBase(s1), GetSelectorLimit(s1));
+    note();
+    s2 = w2((void FAR *)AllocSelector, 0, 0, 0);
+    w2((void FAR *)PrestoChangoSelector, h, s2, 1);
+    wsprintf(line, "VDSPROBE: h %x: base %lx limit %lx; copy %x: base %lx limit %lx", h, GetSelectorBase(h | 1),
+             GetSelectorLimit(h | 1), s2, GetSelectorBase(s2), GetSelectorLimit(s2));
+    note();
+}
+
 int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {
     OFSTRUCT of;
@@ -269,6 +315,7 @@ int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             note();
         }
     }
+    sels();
     aud();
     one("8102h with buffers", 0x8102, 1);
     one("8102h", 0x8102, 0);

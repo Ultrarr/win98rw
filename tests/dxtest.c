@@ -308,6 +308,7 @@ static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
  * TestCooperativeLevel, the window minimized; then the program's mode
  * again, Restore in WM_ACTIVATEAPP, the primary drawable */
 static HWND other;
+static volatile int other_saw;
 static DWORD WINAPI other_thread(LPVOID ev)
 {
     other = CreateWindowExA(0, "dxtest", "other", WS_OVERLAPPEDWINDOW, 60, 60, 200, 120,
@@ -315,8 +316,15 @@ static DWORD WINAPI other_thread(LPVOID ev)
     ShowWindow(other, SW_SHOWNOACTIVATE);
     SetEvent((HANDLE)ev);
     MSG m;
-    while (GetMessageA(&m, NULL, 0, 0))
+    while (GetMessageA(&m, NULL, 0, 0)) {
+        if (!m.hwnd && m.message == WM_APP) {     /* activate the other window from this thread */
+            SetForegroundWindow(other);
+            other_saw = got_activateapp;
+            SetEvent((HANDLE)m.lParam);
+            continue;
+        }
         DispatchMessageA(&m);
+    }
     DestroyWindow(other);
     return 0;
 }
@@ -371,6 +379,28 @@ static void t_alttab(IDirectDraw *dd, DWORD desk_w, DWORD desk_bpp)
     HR(IDirectDrawSurface_Lock(p, NULL, &d, DDLOCK_WAIT, NULL), DD_OK);
     CHECK(*(WORD *)d.lpSurface == 0x1F, "the primary after coming back: %x", *(WORD *)d.lpSurface);
     IDirectDrawSurface_Unlock(p, NULL);
+    /* the other thread activates its window (Ctrl+Esc opens the shell's
+     * Start menu this way): the full-screen program has had
+     * WM_ACTIVATEAPP(FALSE), and the desktop's mode is back, by the time
+     * that thread's SetForegroundWindow returns, so what it draws next
+     * (a menu placed on the screen) sees the desktop */
+    got_activateapp = -1;
+    other_saw = -2;
+    HANDLE done = CreateEventA(NULL, FALSE, FALSE, NULL);
+    PostThreadMessageA(tid, WM_APP, 0, (LPARAM)done);
+    for (int i = 0; i < 500 && WaitForSingleObject(done, 10) != WAIT_OBJECT_0; i++)
+        pump();
+    CloseHandle(done);
+    CHECK(other_saw == 0, "WM_ACTIVATEAPP(FALSE) before another thread's SetForegroundWindow returns: %d", other_saw);
+    CHECK(IsIconic(win), "the full-screen window is minimized when another thread activates");
+    ShowWindow(win, SW_RESTORE);
+    SetForegroundWindow(win);
+    pump();
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
+    CHECK(d.dwWidth == 640 && d.ddpfPixelFormat.dwRGBBitCount == 16, "the program's mode after the second switch: %ux%u",
+          (unsigned)d.dwWidth, (unsigned)d.ddpfPixelFormat.dwRGBBitCount);
     PostThreadMessageA(tid, WM_QUIT, 0, 0);
     WaitForSingleObject(t, 5000);
     CloseHandle(t);
