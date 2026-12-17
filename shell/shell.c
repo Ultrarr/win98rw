@@ -1339,9 +1339,15 @@ static void open_start(void)
     start_down = 1;
     InvalidateRect(bar, &sr, FALSE);
     UpdateWindow(bar);
+    /* first to the front: a full-screen program behind gives the display
+     * back as it loses it; the WM_DISPLAYCHANGE that brings the bar back
+     * to the desktop's bottom is taken before the bar's place is read */
+    SetForegroundWindow(bar);
+    MSG dm;
+    while (PeekMessageA(&dm, NULL, WM_DISPLAYCHANGE, WM_DISPLAYCHANGE, PM_REMOVE))
+        DispatchMessageA(&dm);
     RECT r;
     GetWindowRect(bar, &r);
-    SetForegroundWindow(bar);
     HMENU fresh = start_build();       /* with what installers added meanwhile */
     if (fresh && GetMenuItemCount(fresh) > 0) {
         if (startmenu) DestroyMenu(startmenu);
