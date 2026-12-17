@@ -200,14 +200,14 @@ int stroke_begin(struct dc *d, struct stroke *s)
     const struct pen *p = &o->u.pen;
     s->d = d;
     s->w = pen_width(d, p);
-    s->fg = px_color(d->s, p->color);
+    s->fg = dc_color(d, p->color);
     s->ink.solid = s->fg;
     if (s->w > 1) {
         s->nn = nib(s->w, s->nib);
     } else {
         s->mask = p->style >= PS_DASH && p->style <= PS_DASHDOTDOT ? masks[p->style] : 0xFFFFFFFF;
         s->opaque = d->bkmode == OPAQUE;
-        s->bg = px_color(d->s, d->bk);
+        s->bg = dc_color(d, d->bk);
     }
     gdi_vis_box(d, &s->vx0, &s->vy0, &s->vx1, &s->vy1);
     gdi_begin(d);

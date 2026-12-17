@@ -217,6 +217,7 @@ struct gpal {
     PALETTEENTRY e[256];
     u8 *map15;              /* 15-bit colour -> screen index as realized (32 KiB), then 4 KiB of "known" bits */
 };
+int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in force */
 u32 pal_screen_index(HGDIOBJ hp, COLORREF c);   /* where c lands with hp realized; ~0: no own palette */
 struct gobj {
     u8 type, stock;
@@ -325,6 +326,8 @@ int mf_is_wmf(const struct dc *d);
 
 /* drawing (draw.c): coordinates are surface coordinates */
 u32 px_color(struct surf *s, COLORREF c);
+u32 dc_color(struct dc *d, COLORREF c);       /* c as a pixel of d: the palette screen's matching */
+int static_index(COLORREF c);   /* the static colour Windows 98 takes for an RGB colour */
 COLORREF px_rgb(struct surf *s, u32 v);
 u32 px_get(struct surf *s, int x, int y);
 void px_put(struct surf *s, int x, int y, u32 v);
@@ -352,7 +355,7 @@ struct brush_fill {
     struct surf *pattern;
     u32 solid;
     int empty, dither;
-    u16 tile[16];
+    u16 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
 };
 void gdi_plot(struct dc *d, int x, int y, u32 v);    /* one pixel, clipped, in the DC's ROP2 */
 /* pen.c: lines as Windows 98 draws them, and its polygon fill */

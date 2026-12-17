@@ -1,0 +1,95 @@
+# Colours on the 8-bit screen, as Windows 98 matches and dithers them
+
+Which pixel GDI writes for a colour on a 256-colour screen (and on
+bitmaps compatible with it), and where DirectDraw's palette on the
+primary goes. Written from what Windows 98 SE draws on the Rage Pro
+BASE driver at 640×480×8, measured with PALPROBE; `w32/gdi32/draw.c`
+(`static_index`, `dc_color`, `brush_tile8`), `obj.c`
+(`pal_screen_index`, `RealizePalette`) and `w32/ddraw/hel.c`
+(`hel_set_palette`) are written from it.
+
+## How it was measured
+
+`tools/palprobe/palprobe.c` (PALPROBE.EXE), see
+[testing/display.md](../testing/display.md#gdi-colours-under-a-directdraw-palette).
+`/D` fills an 8×8 rectangle with a solid brush for 729 RGB colours
+(every channel 0, 20h, 40h ... E0h, FFh), ramps of grey, red and blue in
+steps of 8, three colours away from the brush origin and three odd
+colours, and reads every pixel back with `GetPixel`; it also logs
+`GetNearestColor`, `SetPixel` and the same for `PALETTERGB`,
+`PALETTEINDEX` and a realized 64-entry logical palette. The run without
+`/D` covers DirectDraw (below).
+
+## The static colours
+
+The static colours are system palette entries 0–9 and 246–255:
+000000, 800000, 008000, 808000, 000080, 800080, 008080, C0C0C0, C0DCC0,
+A6CAF0, FFFBF0, A0A0A4, 808080, FF0000, 00FF00, FFFF00, 0000FF, FF00FF,
+00FFFF, FFFFFF (RGB). Entries 10–245 belong to the program whose
+palette is in the foreground and change with it, so GDI never matches a
+plain RGB colour to them.
+
+## Solid colours
+
+Pens, text, `SetPixel`, `GetNearestColor`, flood fill keys and the
+colour of a brush that is not dithered:
+
+- A plain RGB colour equal to one of the 20 static colours takes that
+  entry. Otherwise it takes the nearest of the 16 VGA colours and
+  C0C0C0 (entries 0–7 and 248–255) by plain Euclidean distance, the
+  lower entry on a tie (404040 goes to black). C0DCC0, A6CAF0, FFFBF0
+  and A0A0A4 are taken only by an exact match.
+- `PALETTEINDEX(i)` with the default palette: entries 0–9 for i 0–9,
+  246–255 for i 10–19, black (entry 0) for every other i. With a
+  logical palette selected: the entry where `RealizePalette` put entry
+  i; an i past the palette's end counts as entry 0.
+- `PALETTERGB` with the default palette: as a plain RGB colour. With a
+  logical palette: the nearest of its entries.
+- A plain RGB colour ignores the selected logical palette.
+
+## Dithered brushes
+
+A solid brush of a plain RGB colour that is not a static colour is an
+8×8 tile of static colours, aligned on the brush origin. Each tile
+position (x, y) has a rank from 0 to 63:
+
+    rank = 4 × R4[y mod 4][x mod 4] + R2[y div 4 mod 2][x div 4 mod 2]
+    R4 = 15  7 13  5      R2 = 3 1
+          3 11  1  9           0 2
+         12  4 14  6
+          0  8  2 10
+
+For a colour whose largest channel m is at most 80h, a channel v is 80h
+at the positions whose rank is below v/2 and 0 elsewhere. For a brighter
+colour, nb = ⌊64(m − 128)/127⌋ ranks (0 … nb−1) get 0/FFh colours and
+the others 0/80h colours. A channel v is *full* when
+127v ≥ 128(255 − m); then it is FFh at ranks below
+⌊64(127v − 128(255 − m))/(255 × 127)⌋ and 80h at ranks from nb on. A
+channel that is not full is 0 below nb and 80h from nb up to nb + ⌊v/2⌋.
+Each position's three channels make one of the 16 VGA colours. The
+average over the tile is the colour asked for (to 1/64 per channel).
+Colours that are multiples of 8 below 80h, and of the 0/80h/FFh grid,
+give tiles that repeat every 4 pixels.
+
+## DirectDraw's palette
+
+- In exclusive mode the primary's palette goes only into the DAC. GDI's
+  system palette (`GetSystemPaletteEntries`, and the colours above)
+  stays the desktop's, also after `SetEntries`.
+- In normal mode entries 0–235 of the palette go into the system
+  palette at 10–245; the static colours stay.
+- A logical palette realized in exclusive mode changes entries 10–245
+  and the DAC. `RealizePalette` returns the logical palette's size (256
+  for a full one).
+
+## Limits
+
+- After a normal-mode program releases DirectDraw, SE keeps its colours
+  in the system palette until something realizes a palette; win98rw
+  puts the desktop's palette back (Fallout's installer leaves the
+  desktop unreadable otherwise).
+- How SE maps the colours of a bitmap (`BitBlt`, `StretchDIBits`) to
+  the default palette was not measured; win98rw matches bitmap colours
+  to all 256 entries of the system palette.
+- Rounding was checked on the measured grid only: a colour between grid
+  points can differ from SE by one tile position.

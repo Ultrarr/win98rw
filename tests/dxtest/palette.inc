@@ -135,6 +135,60 @@ static void t_palette(IDirectDraw *dd)
     }
 }
 
+/* GDI's colours on the 8-bit desktop, as Windows 98 SE gives them
+ * (PALPROBE /D): an RGB colour takes the nearest of the 16 VGA colours and
+ * light grey, PALETTEINDEX with the default palette a static colour or
+ * black, and a solid RGB brush is dithered with static colours in an 8 by
+ * 8 tile. */
+static void t_static_colours(void)
+{
+    static const COLORREF st[20] = { 0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000,
+                                     0xc0c0c0, 0xc0dcc0, 0xf0caa6, 0xf0fbff, 0xa4a0a0, 0x808080, 0x0000ff,
+                                     0x00ff00, 0x00ffff, 0xff0000, 0xff00ff, 0xffff00, 0xffffff };
+    HDC sdc = GetDC(NULL);
+    if (GetDeviceCaps(sdc, BITSPIXEL) != 8) {
+        ReleaseDC(NULL, sdc);
+        return;
+    }
+    static const struct { COLORREF c, want; } nc[] = {
+        { 0xe829cd, 0xff00ff }, { 0x749d19, 0x808000 }, { 0xa0a0a0, 0xc0c0c0 }, { 0x400000, 0 },
+        { 0xc0dcc0, 0xc0dcc0 }, { 0x20a060, 0x008080 }, { PALETTEINDEX(11), 0xa4a0a0 },
+        { PALETTEINDEX(100), 0 }, { PALETTEINDEX(7), 0xc0c0c0 }, { 0x02646464, 0x808080 },
+    };
+    for (int i = 0; i < (int)(sizeof nc / sizeof nc[0]); i++) {
+        COLORREF got = GetNearestColor(sdc, nc[i].c);
+        CHECK(got == nc[i].want, "GetNearestColor(%06lx) on the 8-bit desktop: %06lx, not %06lx",
+              (unsigned long)nc[i].c, (unsigned long)got, (unsigned long)nc[i].want);
+    }
+    HDC mdc = CreateCompatibleDC(sdc);
+    HBITMAP bmp = CreateCompatibleBitmap(sdc, 16, 16);
+    HBITMAP old = SelectObject(mdc, bmp);
+    static const struct { COLORREF c; const char *pat; } br[] = {
+        { 0xe829cd, "mrmrmrmrrqrrrqrrqrmrqrmrtrrrtrrrmrmrmrmrrrrrrqrrqrmrqrmrtrrrtrrr" },
+        { 0x749d19, "gggmgggmmgogogoggmgggmgmsgogsgoggggmgggmogogmgoggmgmgmggsgogsgog" },
+        { 0x602020, "aeaeaeaememememeaeaeaeaememememeaeaeaeaememememeaeaeaeaememememe" },
+    };
+    for (int i = 0; i < (int)(sizeof br / sizeof br[0]); i++) {
+        HBRUSH b = CreateSolidBrush(br[i].c);
+        RECT r = { 0, 0, 8, 8 };
+        FillRect(mdc, &r, b);
+        DeleteObject(b);
+        int same = 1, at = -1;
+        COLORREF px = 0;
+        for (int k = 0; k < 64 && same; k++) {
+            px = GetPixel(mdc, k & 7, k >> 3);
+            same = px == st[br[i].pat[k] - 'a'];
+            at = k;
+        }
+        CHECK(same, "brush %06lx on the 8-bit desktop: pixel %d,%d is %06lx, not %06lx", (unsigned long)br[i].c,
+              at & 7, at >> 3, (unsigned long)px, (unsigned long)st[br[i].pat[at] - 'a']);
+    }
+    SelectObject(mdc, old);
+    DeleteObject(bmp);
+    DeleteDC(mdc);
+    ReleaseDC(NULL, sdc);
+}
+
 /* A palette on the primary of a program in normal mode on an 8-bit
  * desktop puts its entries 0-235 into GDI's system palette at 10-245:
  * the 20 static colours stay, as on Windows 98 SE (PALPROBE). */

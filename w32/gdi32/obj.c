@@ -1214,6 +1214,11 @@ EXPORT HPALETTE WINAPI SelectPalette(HDC h, HPALETTE p, BOOL bg)
 }
 
 static int nostatic;
+
+int pal_nostatic(void)
+{
+    return nostatic;
+}
 static DWORD pal_pid;                /* who put colours into the hardware palette last */
 
 static void pal_changed(struct gpal *p)
@@ -1257,7 +1262,7 @@ u32 pal_screen_index(HGDIOBJ hp, COLORREF c)
         return ~0u;
     int first = nostatic ? 0 : 10, n = imin(p->n, nostatic ? 256 : 236);
     if (c & 0x01000000)                     /* PALETTEINDEX */
-        return (u32)((int)(c & 0xFFFF) < n ? pal_slot(p, (int)(c & 0xFFFF), first) : 0);
+        return (u32)pal_slot(p, (int)(c & 0xFFFF) < n ? (int)(c & 0xFFFF) : 0, first);   /* past the end: entry 0, as SE */
     int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
     u32 key = (u32)(r >> 3) << 10 | (u32)(g >> 3) << 5 | (u32)(b >> 3);
     if (!p->map15 && !(p->map15 = mem_alloc(32768 + 4096)))

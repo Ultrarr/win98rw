@@ -528,6 +528,7 @@ void __stdcall start(void)
     HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
     DWORD desk_w = d.dwWidth, desk_h = d.dwHeight, desk_bpp = d.ddpfPixelFormat.dwRGBBitCount;
     note("desktop %ux%ux%u", (unsigned)desk_w, (unsigned)desk_h, (unsigned)desk_bpp);
+    t_static_colours();
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     d.dwFlags = DDSD_CAPS;
