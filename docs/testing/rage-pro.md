@@ -370,6 +370,16 @@ Rage Pro AGP and PCI, and HALTEST /V and /T passed at 16 bpp on both
 buses (AGP 7,749,632 bytes free, PCI 3,555,328). The same checks
 passed with the node as the default and `W98RW_VDD_PNP` unset, and
 `DISPCHK /D` on AGP also without `W98RW_DDRAW_WC=0`.
+
+Without `W98RW_DDRAW_WC=0` (C08, build 8ca2425, no other settings):
+BASE passed `DISPCHK /D` on PCI and AGP and HALTEST `/V` and `/T` at
+16 bpp on PCI (3,555,328 bytes, 86,693 copies/s); ATIR3 passed the same
+on PCI (99,573 copies/s). ATIR3 on AGP stopped the kernel at EIP = CR2
+= E2000000h right after asking DDRAW.VXD for write combining on its
+frame buffer: the Pentium II has MTRRs, so the request is made there
+only, and the service left its arguments for the caller to pop, which
+ATIR3.VXD does not
+([vxd-services.md section 17](../cleanroom/vxd-services.md#17-the-directdraw-devices-services-for-display-vxds)).
 For a working desktop check display HAL 1, both mode changes, the two colours
 and SRCCOPY, DirectDraw released and PASS. PCI also passed from
 640x480x16 with /D /8. In the VMM trace check that _LinPageLock

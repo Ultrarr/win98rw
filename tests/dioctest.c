@@ -13,6 +13,7 @@
 #include <windows.h>
 
 static int check_no;
+static HANDLE plog = INVALID_HANDLE_VALUE;   /* DIOCTEST /P's log */
 
 static void out(const char *s)
 {
@@ -20,6 +21,8 @@ static void out(const char *s)
         __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
     DWORD w;
     WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), s, (DWORD)lstrlenA(s), &w, NULL);
+    if (plog != INVALID_HANDLE_VALUE)
+        WriteFile(plog, s, (DWORD)lstrlenA(s), &w, NULL);
 }
 
 static void note(const char *fmt, ...)
@@ -57,11 +60,40 @@ static HANDLE open_vxd(const char *name, DWORD flags)
     return CreateFileA(name, 0, 0, NULL, OPEN_EXISTING, flags, NULL);
 }
 
+/* DIOCTEST /P: only the DirectDraw device's results, for a comparison
+ * on Windows 98 (the other checks are win98rw's), also written to
+ * C:\DIOCTEST.LOG; ends with "DIOCTEST: done". DIOCTEST.VXD next to the
+ * program or in C:\. */
+static void probe_ddraw(void)
+{
+    plog = CreateFileA("C:\\DIOCTEST.LOG", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    HANDLE h = open_vxd("\\\\.\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);
+    if (h == INVALID_HANDLE_VALUE)
+        h = open_vxd("\\\\.\\C:\\DIOCTEST.VXD", FILE_FLAG_DELETE_ON_CLOSE);
+    DWORD dd[6] = { 0 }, n = 0;
+    if (h == INVALID_HANDLE_VALUE)
+        note("cannot load DIOCTEST.VXD, error %lu", GetLastError());
+    else if (!DeviceIoControl(h, 5, NULL, 0, dd, sizeof dd, &n, NULL))
+        note("DeviceIoControl 5 failed, error %lu", GetLastError());
+    else
+        note("DDRAW Get_Version %lx carry %lu; service 1 uncached %lx, above 4 GB %lx; MTRR WC %lu; "
+             "argument bytes left after service 1: %lu (%lu bytes returned)",
+             dd[0], dd[1], dd[2], dd[3], dd[4], dd[5], n);
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    note("done");
+    ExitProcess(0);
+}
+
 void __stdcall start(void)
 {
     struct counts c;
     DWORD n;
     char buf[16];
+
+    for (const char *cl = GetCommandLineA(); *cl; cl++)
+        if (cl[0] == '/' && (cl[1] | 32) == 'p')
+            probe_ddraw();
 
     HANDLE h = open_vxd("\\\\.\\NOSUCH.VXD", 0);
     CHECK(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND, "a missing VxD file");
@@ -114,14 +146,15 @@ void __stdcall start(void)
     CloseHandle(ev);
 
     /* the DirectDraw device that display VxDs ask for write combining */
-    DWORD dd[5] = { 0 };
+    DWORD dd[6] = { 0 };
     CHECK(DeviceIoControl(b, 5, NULL, 0, dd, sizeof dd, &n, NULL) && n == sizeof dd, "DDRAW device services");
     char wc[2];
     BOOL disabled = GetEnvironmentVariableA("W98RW_DDRAW_WC", wc, sizeof wc) == 1 && wc[0] == '0';
     BOOL advertised = dd[4] && !disabled;
-    CHECK(dd[0] == (advertised ? 0x400u : 0u) && dd[1] == (DWORD)!advertised,
+    CHECK(dd[0] == (advertised ? 0x101u : 0u) && dd[1] == (DWORD)!advertised,
           "DDRAW version %lx, carry %lu, physical WC %lu, disabled %d", dd[0], dd[1], dd[4], disabled);
-    CHECK(dd[2] == 0 && dd[3] == 0xC000000Du, "uncached range %lx, above 4 GB %lx", dd[2], dd[3]);
+    CHECK(dd[2] == 0 && dd[3] == 0xC00000BBu, "uncached range %lx, above 4 GB %lx", dd[2], dd[3]);
+    CHECK(dd[5] == 0, "DDRAW service 1 pops its arguments: %lu bytes left", dd[5]);
 
     /* VMM, VMD, V86MMGR and VTD services display VxDs link to */
     DWORD v[12] = { 0 };

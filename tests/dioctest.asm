@@ -12,8 +12,10 @@
 ;   4  input: the same; resets it (_VWIN32_ResetWin32Event), returns EAX
 ;   5  the DirectDraw device (4Ah): Get_Version's EAX and carry, then
 ;      the NTSTATUS of its service 1 (set the caching of a physical range)
-;      for an uncached range and for one above 4 GB, and the processor's
-;      physical write-combining capability (5 dwords)
+;      for an uncached range and for one above 4 GB, the processor's
+;      physical write-combining capability, and the argument bytes left
+;      on the stack after service 1 (0: the service pops its 16 bytes,
+;      as Windows 98 SE's DDRAW.VXD does) (6 dwords)
 ;   6  VMM and VMD services display VxDs use (12 dwords): VMD version,
 ;      mouse owner = system VM (1), VMD_Get_Mouse_Data's AX, memory
 ;      context (1), _GetVxDName of this code (1), this VxD in
@@ -214,7 +216,7 @@ dioc:
         jmp     .out
 .ddraw:
         mov     eax, 122
-        cmp     dword [esi + DP_cbOutBuffer], 20
+        cmp     dword [esi + DP_cbOutBuffer], 24
         jb      .out
         mov     edi, [esi + DP_lpvOutBuffer]
         VxDCall DDRAW_ID, 0             ; Get_Version
@@ -223,19 +225,25 @@ dioc:
         neg     eax
         mov     [edi + 4], eax
         push    esi
+        ; ESP is kept aside around each call, so the result holds both
+        ; when the service pops its arguments and when the caller must
+        mov     [ddesp], esp
         push    dword 0                 ; MmNonCached
         push    dword 100000h           ; 1 MiB
         push    dword 0
         push    dword 0E0000000h        ; at 3.5 GiB
         VxDCall DDRAW_ID, 1
-        add     esp, 16
+        mov     ecx, [ddesp]
+        sub     ecx, esp                ; argument bytes still on the stack
+        mov     esp, [ddesp]
         mov     [edi + 8], eax
+        mov     [edi + 20], ecx
         push    dword 2                 ; MmWriteCombined
         push    dword 100000h
         push    dword 1                 ; above 4 GiB
         push    dword 0
         VxDCall DDRAW_ID, 1
-        add     esp, 16
+        mov     esp, [ddesp]
         mov     [edi + 12], eax
         ; Independently determine whether a variable WC range is possible.
         mov     dword [edi + 16], 0
@@ -269,7 +277,7 @@ dioc:
 .dddone:
         pop     esi
         mov     ebx, [esi + DP_lpcbBytesReturned]
-        mov     dword [ebx], 20
+        mov     dword [ebx], 24
         xor     eax, eax
         jmp     .out
 .counters:
@@ -611,6 +619,7 @@ vmreturned:
 
         section .data
 counts: dd      0, 0, 0, 0
+ddesp:  dd      0
 rcount: dd      0
 rflags: dd      0
 oldcs:  dw      0
