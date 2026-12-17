@@ -222,6 +222,8 @@ static void dispatch(struct regs *r)
             irq_events++;           /* wakes threads waiting for input (dpmi.c) */
             sched_hint.alone = 0;
         }
+        if (!irq)
+            vpicd_sync_sys();       /* the system VM's direct PIC mask writes */
         if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {
             if ((ata_lines >> irq & 1) && (from_v86 || from_client))
                 kio_irq_wake(r);    /* a thread or VM whose read just ended */

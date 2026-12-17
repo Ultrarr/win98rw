@@ -155,6 +155,27 @@ void __stdcall start(void)
     CHECK(ds[4] == 0 && ds[5] == 0x80070057u, "DSOUND_DeregisterDeviceDriver %lx, again %lx", ds[4], ds[5]);
     CHECK(ds[6] && !ds[7], "VXDLDR_LoadDevice of the built-in DSOUND.VXD: DDB %lx, CF %lu", ds[6], ds[7]);
 
+    /* a VxD's IRQ and the PIC mask written by Windows code itself, which
+     * runs with IOPL 3 here (ES1688.DRV unmasks its IRQ so): VPICD takes
+     * it as the system VM's mask write and tells the VxD */
+    DWORD pin = 0, po[4] = { 0 };
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && n == sizeof po && !po[0], "VPICD_Virtualize_IRQ 3");
+    BYTE m;
+    __asm__ volatile("inb $0x21, %0" : "=a"(m));
+    CHECK(m & 8, "IRQ 3 physically masked: PIC %x", m);
+    __asm__ volatile("outb %0, $0x21" :: "a"((BYTE)(m & ~8)));      /* unmask it at the PIC */
+    pin = 1;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Get_Complete_Status");
+    CHECK(!(po[1] & 0x10) && po[2] == 1 && po[3] == 0,
+          "the system VM unmasked IRQ 3 at the PIC: status %lx, mask-change calls %lu (ECX %lu)", po[1], po[2], po[3]);
+    __asm__ volatile("inb $0x21, %0" : "=a"(m));
+    CHECK(!(m & 8), "auto masking unmasks IRQ 3 at the PIC: %x", m);
+    __asm__ volatile("outb %0, $0x21" :: "a"((BYTE)(m | 8)));       /* and masks it again */
+    pin = 2;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Get_Complete_Status again");
+    CHECK((po[1] & 0x14) == 0x14 && po[2] == 2 && po[3] != 0,
+          "the system VM masked IRQ 3 at the PIC: status %lx, mask-change calls %lu (ECX %lu)", po[1], po[2], po[3]);
+
     /* INT 2Fh AX=1600h from Windows code: enhanced mode, 4.10 (sound
      * drivers' LibMain checks it, ES1688.DRV) */
     DWORD ax = 0x1600, bx = 0, cx = 0;

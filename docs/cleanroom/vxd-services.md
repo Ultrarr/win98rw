@@ -971,6 +971,19 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    the way it does while another VM runs: masked, ended at the PIC and
    requested in the owner, which gets it after the tick's EOI.
 8. Once a VxD virtualises the IRQ, none of this applies to it.
+9. The system VM's protected-mode code (16-bit drivers, Win32 programs)
+   runs with IOPL 3 here, so its `OUT 21h`/`OUT 0A1h` are not trapped
+   and change the real PIC (Windows traps them as the system VM's
+   virtual mask). A 16-bit sound driver unmasks its IRQ that way, and its
+   VxD masks and unmasks around register access according to the system
+   VM's mask and the VxD's Mask_Change_Proc (ES1688). For a virtualised
+   IRQ the kernel therefore compares the real PIC with the state VPICD
+   set, on every timer tick, every interrupt and before VPICD answers a
+   VxD: unmasked at the PIC means the system VM unmasked it; masked
+   while VPICD had it unmasked means the system VM masked it (while
+   VPICD masks the line itself a masked bit says nothing). The system
+   VM's virtual mask follows, the VxD's Mask_Change_Proc is called, and
+   the real PIC is set back to VPICD's state. DIOCTEST code 9.
 
 ---
 
