@@ -971,6 +971,32 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    the way it does while another VM runs: masked, ended at the PIC and
    requested in the owner, which gets it after the tick's EOI.
 8. Once a VxD virtualises the IRQ, none of this applies to it.
+9. The system VM's protected-mode code (16-bit drivers, Win32 programs)
+   runs with IOPL 3 here, so its `OUT 21h`/`OUT 0A1h` are not trapped
+   and change the real PIC (Windows traps them as the system VM's
+   virtual mask). A 16-bit sound driver unmasks its IRQ that way, and its
+   VxD masks and unmasks around register access according to the system
+   VM's mask and the VxD's Mask_Change_Proc (ES1688). For a virtualised
+   IRQ the kernel therefore compares the real PIC with the state VPICD
+   set, on every timer tick, every interrupt and before VPICD answers a
+   VxD: unmasked at the PIC means the system VM unmasked it; masked
+   while VPICD had it unmasked means the system VM masked it (while
+   VPICD masks the line itself a masked bit says nothing). The system
+   VM's virtual mask follows, the VxD's Mask_Change_Proc is called, and
+   the real PIC is set back to VPICD's state. DIOCTEST code 9.
+10. A Win16 driver's interrupt handler (INT 31h 0205h from 16-bit code,
+   ES1688.DRV for IRQ 7) is 16-bit: in Windows 98 the system VM's client
+   is 16-bit, so the handler gets a 16-bit frame on a 16-bit stack and
+   returns with a 16-bit IRET. Our system client is 32-bit (Win32
+   threads), so when such a handler (its code selector is 16-bit) takes
+   an interrupt that stopped 32-bit code, the host runs it on a 16-bit
+   stack of its own with a frame that returns to a 16-bit host stub,
+   which restores the interrupted state; interrupting 16-bit code on a
+   16-bit stack, it gets its 16-bit frame there. The handler sends its
+   EOI to the real PIC (IOPL 3), which VPICD never sees, so the return
+   from the handler counts as the system VM's virtual EOI: a VxD that
+   virtualises the IRQ gets its EOI_Proc then. DIOCTEST code 9 steps 3
+   and 4.
 
 ---
 

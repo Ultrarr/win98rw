@@ -297,6 +297,10 @@ arbitrate. Our own format instead:
   of that id exists already. Its driver is started as for the Sound
   Blaster (`PNP_NEW_DEVNODE`, then `CONFIG_START`); the log says
   `configmg: ROOT\<id>\0000: I/O ..., IRQ ..., DMA ... (registry)`.
+- Every such node (and the `BLASTER`/`W98RW_WSS` ones) gets its dynamic key
+  `HKEY_DYN_DATA\Config Manager\Enum\<node handle>` with `HardWareKey`,
+  `Problem` and `Status`, as on Windows 98 SE, where a Win16 driver or a
+  probe finds the node of `ROOT\*ESS1681\0000` that way (VDSPROBE, G09b).
 - A value that does not read (no IRQ, a range backwards) is logged and
   the device gets no node.
 

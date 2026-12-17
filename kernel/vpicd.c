@@ -136,6 +136,45 @@ static void cb2(u32 proc, u32 h, u32 vmh, u32 ecx)
     vmm_call(proc, &c);
 }
 
+/* The system VM's protected-mode code (16-bit drivers of Windows) runs
+ * with IOPL 3, so its writes to the PIC's mask ports are not trapped as
+ * a DOS VM's are: they reach the PIC directly. In Windows 98 VPICD sees
+ * them as the system VM's virtual mask (a .DRV unmasks its IRQ with
+ * IN/OUT 21h, its VxD masks and unmasks around register access by that).
+ * For a virtualized IRQ we compare the PIC with what VPICD set and take
+ * a difference as the system VM's mask write: unmasked at the PIC = the
+ * VM unmasked it; masked while VPICD had it unmasked = the VM masked it
+ * (a masked bit says nothing while VPICD masks the line itself). Checked
+ * on the timer tick, on every interrupt and before VPICD answers a VxD. */
+void vpicd_sync_sys(void)
+{
+    if (!virtualized)
+        return;
+    u16 hw = (u16)(inb(0x21) | inb(0xA1) << 8);
+    struct vm *s = &vms[0];
+    for (u32 irq = 3; irq < 16; irq++) {
+        u16 bit = (u16)(1u << irq);
+        struct virq *q = &virqs[irq];
+        if (!(virtualized & bit) || (klines & bit))
+            continue;
+        int hw_m = (hw & bit) != 0, exp_m = phys_masked(q);
+        if (hw_m == exp_m)
+            continue;
+        u16 old = s->vmask;
+        if (!hw_m)
+            s->vmask &= (u16)~bit;
+        else if (!q->in_phys && q->mode != FORCE_MASK)
+            s->vmask |= bit;
+        if (s->vmask != old) {
+            if (vmm_trace)
+                kprintf("vpicd: VM 1 %s IRQ %u at the PIC\n", s->vmask & bit ? "masks" : "unmasks", irq);
+            if (q->d.mask_change)
+                cb2(q->d.mask_change, h_of(irq), vmm_handle(s), (s->vmask & bit) != 0);
+        }
+        set_hw(q);
+    }
+}
+
 /* ------------------------------------------------- hardware and VMs */
 
 static void phys_eoi(u32 irq)
@@ -151,6 +190,7 @@ static void phys_eoi(u32 irq)
 int vpicd_hw_int(u32 irq, int in_vm)
 {
     struct virq *q = &virqs[irq];
+    vpicd_sync_sys();
     if ((klines >> irq & 1) && (ata_irq(irq, in_vm) || com_irq(irq) || kdrv_irq(irq))) {
         phys_eoi(irq);
         return 1;
@@ -285,6 +325,15 @@ static void virtual_eoi(struct vm *v, u32 irq)
         q->in_phys = 0;
         set_hw(q);
     }
+}
+
+/* A system-VM handler of a virtualized IRQ returned (dpmi.c, 16-bit
+ * handlers): its EOI went to the real PIC, so this is the virtual EOI */
+void vpicd_handler_done(u32 irq)
+{
+    struct vm *v = vm_cur;
+    if (irq < 16 && virqs[irq].on && (v->visr & (1u << irq)))
+        virtual_eoi(v, irq);
 }
 
 static u32 lowest(u32 bits) { u32 i = 0; while (!(bits >> i & 1)) i++; return i; }
@@ -498,6 +547,7 @@ static void s_clear_request(struct sregs *f)
 
 static void s_phys_eoi(struct sregs *f)
 {
+    vpicd_sync_sys();
     struct virq *q = h_arg(f);
     if (!q)
         return;
@@ -528,23 +578,34 @@ static u32 status(const struct virq *q, u32 irq, const struct vm *v)
     return s;
 }
 
+static void trace_status(const char *what, const struct virq *q, u32 s)
+{
+    static u32 n;
+    if (vmm_trace && n++ < 64)
+        kprintf("vpicd: %s of IRQ %u -> %x\n", what, irq_of(q), s);
+}
+
 static void s_complete_status(struct sregs *f)
 {
+    vpicd_sync_sys();
     struct virq *q = h_arg(f);
     struct vm *v = vm_arg(f);
     if (q && v) {
         f->ecx = status(q, irq_of(q), v);
         f->eflags &= ~EFL_CF;
+        trace_status("Get_Complete_Status", q, f->ecx);
     }
 }
 
 static void s_get_status(struct sregs *f)
 {
+    vpicd_sync_sys();
     struct virq *q = h_arg(f);
     struct vm *v = vm_arg(f);
     if (q && v) {
         f->ecx = status(q, irq_of(q), v) & (STAT_IRET_PENDING | STAT_IN_SERVICE | STAT_VIRT_MASK | STAT_VIRT_REQ | STAT_VIRT_DEV_REQ);
         f->eflags &= ~EFL_CF;
+        trace_status("Get_Status", q, f->ecx);
     }
 }
 
@@ -557,15 +618,17 @@ static void s_test_phys(struct sregs *f)
 
 static void set_mode(struct sregs *f, u8 mode)
 {
+    vpicd_sync_sys();
     struct virq *q = h_arg(f);
     if (!q)
         return;
+    u8 b21 = inb(0x21), bA1 = inb(0xA1);
     q->mode = mode;
     set_hw(q);
     if (vmm_trace)
-        kprintf("vpicd: IRQ %u %s, PIC mask %02x %02x\n", irq_of(q),
+        kprintf("vpicd: IRQ %u %s, PIC mask %02x %02x (was %02x %02x)\n", irq_of(q),
                 mode == FORCE_MASK ? "physically masked" : mode == FORCE_UNMASK ? "physically unmasked" : "auto masked",
-                inb(0x21), inb(0xA1));
+                inb(0x21), inb(0xA1), b21, bA1);
     f->eflags &= ~EFL_CF;
 }
 static void s_phys_mask(struct sregs *f) { set_mode(f, FORCE_MASK); }
@@ -574,9 +637,12 @@ static void s_auto_mask(struct sregs *f) { set_mode(f, AUTO); }
 
 static void s_irq_status(struct sregs *f)
 {
+    vpicd_sync_sys();
     u32 irq = f->eax & 0xF;
     f->ecx = status(virqs[irq].on ? &virqs[irq] : NULL, irq, vm_cur);
     SETF(f, EFL_CF, virqs[irq].on);
+    if (virqs[irq].on)
+        trace_status("Get_IRQ_Complete_Status", &virqs[irq], f->ecx);
 }
 
 static void s_handle_to_irq(struct sregs *f)

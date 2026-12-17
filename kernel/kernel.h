@@ -562,6 +562,8 @@ u8 vvga_text_dac(u32 i);              /* byte i (index * 3 + R/G/B) of the text 
 u32 vpic_prio(u32 irq);                     /* 0 is the most urgent: IRQ 0, 1, 8-15, 3-7 */
 /* vpicd.c: VPICD services for VxDs */
 int vpicd_hw_int(u32 irq, int in_vm);       /* 1 if a VxD or a VM's virtual PIC takes it */
+void vpicd_handler_done(u32 irq);           /* a 16-bit system-VM IRQ handler returned: virtual EOI */
+void vpicd_sync_sys(void);                  /* the system VM's direct PIC mask writes for virtualized IRQs */
 u16 vpicd_ready(struct vm *v);              /* IRQs requested for v, not masked */
 void vpicd_simulate(struct regs *r, u32 irq);   /* one of them into vm_cur */
 void vpicd_boot_mask(u16 mask);             /* the PIC masks the BIOS left */

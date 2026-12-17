@@ -15,6 +15,7 @@
 #define STUB_PMCB 0x600             /* VxD PM callbacks: INT 30h ; RETF */
 #define STUB_PMAPI 0x740            /* VxD PM API entries, 16-bit: INT 30h ; RETF */
 #define MAX_PMAPI 8
+#define STUB_IRQ16 0x760            /* end of a 16-bit hardware interrupt handler run on the IRQ stack: INT 30h */
 #define STUB_NEST 0x7E0             /* end of a VxD's nested execution: INT 30h */
 #define STUB_CBRET 0x7E4            /* end of a real-mode callback (0303h): INT 30h */
 #define STUB_UPRET 0x7E8            /* end of an interrupt taken from real mode */
@@ -132,6 +133,12 @@ struct dpmi_host {
     u32 exc_spare;                  /* top of its stack for a thread whose own is unusable */
     int exc_spare_ct;               /* the thread on it now */
     u16 nest_sel;
+    /* 16-bit hardware interrupt handlers of the system client (Win16
+     * drivers) interrupting 32-bit code: run on a 16-bit stack of their
+     * own with a 16-bit frame; the interrupted state is kept here */
+    u16 irq16_sel;
+    u32 ni16;
+    struct { u32 eip, cs, eflags, ss, esp, irq; } i16[8];
     u16 ldt_ro_sel;                 /* the "MS-DOS" extensions' LDT selector, 0 none yet */
     u8 ldt_shared;                  /* the LDT's pages are open to ring 3 (until the host goes) */
     int active;                     /* a client runs */

@@ -65,8 +65,84 @@ static void irq_return(struct regs *r)
     r->eflags = pm_fl((fl & ~(EFL_VM | 0x4000u)) | 2);
 }
 
+/* A 16-bit handler (a Win16 driver's, set with 0205h) of the system
+ * client takes a hardware interrupt. In Windows 98 the system VM's client
+ * is 16-bit: the handler gets a 16-bit frame on a 16-bit stack and returns
+ * with a 16-bit IRET. Here it runs on the 16-bit stack it interrupted, or
+ * on a stack of its own when it stopped 32-bit code, and its IRET lands on
+ * STUB_IRQ16 (in the 16-bit host stub segment), which puts back the
+ * interrupted state. The handler's EOI goes to the real PIC (IOPL 3), not
+ * to VPICD as in Windows, so the end of the handler counts as the virtual
+ * EOI: a VxD that virtualizes the IRQ gets its EOI_Proc then. */
+#define IRQ16_STACK 0x2000
+static int irq16_push(struct regs *r, u8 vec)
+{
+    u16 hs = (u16)H->pmvec_sel[vec];
+    if (DOSHOST || !sel_host16 || sel_big(hs) || H->ni16 == sizeof H->i16 / sizeof H->i16[0])
+        return 0;
+    u16 ss;
+    u32 sp;
+    if (!sel_big((u16)r->ss) && r->eip <= 0xFFFF) {
+        ss = (u16)r->ss;
+        sp = LO16(r->esp);
+        if (sp < 64)
+            return 0;
+    } else {
+        if (!H->irq16_sel) {
+            u32 f = frame_alloc_contig(IRQ16_STACK / 4096);
+            if (!f)
+                return 0;
+            u32 lin = (u32)P2V(f);
+            mm_user_range(lin, IRQ16_STACK);
+            H->irq16_sel = new_sel(lin, IRQ16_STACK - 1, 0xF2, 0);
+            if (!H->irq16_sel)
+                return 0;
+        }
+        ss = H->irq16_sel;
+        sp = IRQ16_STACK - 16;
+    }
+    struct vm *v = vm_cur;
+    u32 irq = (vec & 0xF8) == v->vbase[0] ? vec - v->vbase[0] : (vec & 0xF8) == v->vbase[1] ? vec - v->vbase[1] + 8 : 16;
+    H->i16[H->ni16].eip = r->eip;
+    H->i16[H->ni16].cs = r->cs;
+    H->i16[H->ni16].eflags = r->eflags;
+    H->i16[H->ni16].ss = r->ss;
+    H->i16[H->ni16].esp = r->esp;
+    H->i16[H->ni16].irq = irq;
+    H->ni16++;
+    uptr base = sel_base(ss);
+    sp -= 6;
+    poke16(base + sp, STUB_IRQ16);
+    poke16(base + sp + 2, sel_host16);
+    poke16(base + sp + 4, (u16)cur_flags(r));
+    r->ss = ss;
+    r->esp = sp;
+    r->eflags &= ~(EFL_IF | EFL_TF);
+    r->cs = hs;
+    r->eip = H->pmvec_off[vec];
+    return 1;
+}
+
+static void irq16_return(struct regs *r)
+{
+    if (!H->ni16) {
+        client_terminate(r, 0xFF);
+        return;
+    }
+    H->ni16--;
+    r->eip = H->i16[H->ni16].eip;
+    r->cs = H->i16[H->ni16].cs;
+    r->eflags = H->i16[H->ni16].eflags;
+    r->ss = H->i16[H->ni16].ss;
+    r->esp = H->i16[H->ni16].esp;
+    if (H->i16[H->ni16].irq < 16)
+        vpicd_handler_done(H->i16[H->ni16].irq);
+}
+
 int dpmi_irq(struct regs *r, u8 vec)
 {
+    if (!is_default(vec) && irq16_push(r, vec))
+        return 1;
     if (DOSHOST && !is_default(vec)) {
         /* two frames: the interrupted code's, and one that returns to
          * STUB_IRQRET, which takes the first one off with its vif */

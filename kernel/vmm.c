@@ -727,7 +727,17 @@ u32 vmm_page_count(u32 h)
 /* _PageAllocate(nPages, pType, VM, AlignMask, minPhys, maxPhys, PhysAddr,
  * flags): EAX = handle, EDX = linear address. All pages are locked and in
  * the shared arena; handle and address are the same. */
+static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags);
 static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags)
+{
+    u64 r = c_page_alloc1(n, type, vm, align, minp, maxp, phys_out, flags);
+    if (vmm_trace && (type != PG_VM || (flags & (PAGEUSEALIGN | PAGECONTIG))))
+        kprintf("vmm: _PageAllocate(%u, %u, align %x, phys %x-%x, flags %x) -> %x phys %x\n", n, type, align, minp, maxp,
+                flags, (u32)r, r && phys_out && (flags & PAGEUSEALIGN) ? *phys_out : 0);
+    return r;
+}
+
+static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags)
 {
     (void)vm;
     u32 phys;
@@ -2124,7 +2134,8 @@ static void s_list_dealloc(struct sregs *f) { heap_free(HDR(f->eax)); }
 
 static void list_trace(const char *what, struct sregs *f)
 {
-    if (!vmm_trace)
+    static u32 n;
+    if (!vmm_trace || ++n > 32)         /* a driver may walk its list for every call */
         return;
     if (f->eax) {
         const u32 *d = (const u32 *)f->eax;

@@ -453,6 +453,10 @@ int dpmi_trap(struct regs *r)
     }
     if (r->vec == 13 && (r->err & 2)) { /* INT n hit a DPL-0 gate */
         u8 vec = (u8)(r->err >> 3);
+        if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip == STUB_IRQ16) {
+            irq16_return(r);
+            return 1;
+        }
         if (sel_host16 && (r->cs & ~3) == (sel_host16 & ~3) && r->eip == STUB_NEST) {
             vmm_nest_pm_return(r);  /* returns only when there was no nesting */
             return 0;
@@ -864,6 +868,8 @@ void dpmi_init(void)
     p[STUB_RAW + 1] = 0x30;
     p[STUB_NEST] = 0xCD;
     p[STUB_NEST + 1] = 0x30;
+    p[STUB_IRQ16] = 0xCD;
+    p[STUB_IRQ16 + 1] = 0x30;
     p[STUB_CBRET] = p[STUB_UPRET] = p[STUB_IRQRET] = 0xCD;
     p[STUB_CBRET + 1] = p[STUB_UPRET + 1] = p[STUB_IRQRET + 1] = 0x30;
     p[STUB_VENDOR] = 0xCD;
