@@ -1080,7 +1080,7 @@ static void stroke(struct dc *d, struct gpath *g)
     }
     if (geo.nc && !geo.failed) {
         struct brush_fill ink = { 0 };
-        ink.solid = px_color(d->s, o->u.pen.color);
+        ink.solid = dc_color(d, o->u.pen.color);
         gdi_begin(d);
         geo_fill(d, &geo, &ink);
     }

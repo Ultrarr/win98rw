@@ -185,7 +185,7 @@ EXPORT BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
             il = L + c; it = T + c; ir = R - 1 - a; ib = B - 1 - a;
         }
         struct brush_fill ink = { 0 };
-        ink.solid = px_color(d->s, p->color);
+        ink.solid = dc_color(d, p->color);
         for (int y = imax(ot, vy0); y < imin(ob, vy1); y++) {
             if (y < it || y >= ib || il >= ir) {
                 gdi_span(d, &ink, ol, or_, y);
@@ -321,7 +321,7 @@ void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const st
                      ell ? -1 : imax(0, cw - w), ell ? -1 : imax(0, ch - w));
     if (ok) {
         struct brush_fill ink = { 0 };
-        ink.solid = px_color(d->s, p->color);
+        ink.solid = dc_color(d, p->color);
         int vx0, vy0, vx1, vy1;
         gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
         begin(d);
@@ -373,7 +373,7 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     struct brush_fill fill, ink = { 0 };
     prepare_brush(d, d->brush, &fill);
     if (pen)
-        ink.solid = px_color(d->s, p->color);
+        ink.solid = dc_color(d, p->color);
     int last = h - 1;
     for (int y = top; y < bottom; y++) {
         int i = y - q.top, off = inset(edge, ry, i, last);

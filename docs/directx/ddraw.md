@@ -111,10 +111,9 @@ and done the same way here:
   realizes a palette).
 
 DXTEST checks the first three (`t_palette`, `t_normal_palette`,
-`t_gdi_palette8`). Still different from SE: on the 8-bit desktop SE
-matches a brush's RGB colour only to the 20 static colours and dithers
-the rest, and `PALETTEINDEX` with the default palette gives index 0;
-GDI32 here matches to all 256 entries.
+`t_gdi_palette8`). How GDI matches and dithers colours on the 8-bit
+screen is in [cleanroom/palette-colours.md](../cleanroom/palette-colours.md)
+(DXTEST `t_static_colours`).
 Programs rely on the order: Age of Wonders' DirectDraw wrapper raises a
 flag around its own `SetDisplayMode` and leaves full screen on a
 `WM_DISPLAYCHANGE` that comes without it. When a program ends without

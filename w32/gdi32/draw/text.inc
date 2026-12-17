@@ -101,7 +101,7 @@ static int drv_draw_text(struct dc *d, struct font *f, int x, int y, const char 
         }
     cursor_hide();
     for (int k = 0; k < np; k++)
-        if (!drv_text(&part[k], x, y, s, n, adv, px_color(d->s, d->text), fc, f->bold))
+        if (!drv_text(&part[k], x, y, s, n, adv, dc_color(d, d->text), fc, f->bold))
             return 0;           /* the font or the string, so the first call */
     return 1;
 }
@@ -355,7 +355,7 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
     begin(d);
     if (!xm_ok)
         xm_init();
-    u32 fg = px_color(d->s, d->text);
+    u32 fg = dc_color(d, d->text);
     int right = x + w;
     const struct gtab *gt = fc->tt ? face_glyphs(fc) : NULL;
     if (gt && !dx && d->extra >= 0) {   /* TrueType: the bits may reach past the advance */
@@ -434,12 +434,12 @@ EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LP
     if (rc)
         lrect(d, &cl, rc->left, rc->top, rc->right, rc->bottom);
     if (rc && (opt & ETO_OPAQUE))
-        fill_rect(d, &cl, px_color(d->s, d->bk), R2_COPYPEN);
+        fill_rect(d, &cl, dc_color(d, d->bk), R2_COPYPEN);
     if (d->bkmode == OPAQUE && !(opt & ETO_OPAQUE)) {
         rc_set(&box, X, Y, X + w, Y + f->face->h);
         if (rc && (opt & ETO_CLIPPED))
             rc_and(&box, &box, &cl);
-        fill_rect(d, &box, px_color(d->s, d->bk), R2_COPYPEN);
+        fill_rect(d, &box, dc_color(d, d->bk), R2_COPYPEN);
     }
     draw_text(d, f, X, Y, s, (int)n, dx, w, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
     if (d->align & TA_UPDATECP) {

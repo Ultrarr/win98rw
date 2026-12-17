@@ -289,9 +289,14 @@ colours; after `SetEntries` on entry 100; exclusive with a realized
 menus); normal mode with a DirectDraw palette on the primary; the
 desktop afterwards. The log goes to `C:\PALPROBE.LOG` (appended) and
 the debugger output, or to the debugger output alone with `/T`. Run it
-once per boot on ATI BASE (one DirectDraw program per boot). The
+once per boot on ATI BASE (one DirectDraw program per boot). `/D`
+measures colour matching and brush dithering on the 8-bit desktop
+instead (no DirectDraw); its lines start with `D` and give each brush's
+8×8 pattern as letters for the 20 static colours. On SE, start it from a
+batch file in StartUp: `WIN.INI` `run=` drops the arguments. The
 results are in
-[directx/ddraw.md](../directx/ddraw.md#the-primarys-palette-and-gdi).
+[directx/ddraw.md](../directx/ddraw.md#the-primarys-palette-and-gdi)
+and [cleanroom/palette-colours.md](../cleanroom/palette-colours.md).
 
 ### Comparing primary gamma with Windows 98
 

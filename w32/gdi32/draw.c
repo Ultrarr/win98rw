@@ -53,6 +53,107 @@ COLORREF px_rgb(struct surf *s, u32 v)
     }
 }
 
+/* ------------------------------------------- the 8-bit screen's colours */
+
+/* Windows 98 SE on a palette screen (PALPROBE /D): a plain RGB colour
+ * takes the nearest of the 16 VGA colours and light grey (entries 0-7 and
+ * 248-255), Euclidean distance, the lower entry on a tie; an exact match
+ * of any of the 20 static colours takes that one. The program's own
+ * colours in entries 10-245 are not used, as they change with the
+ * palette in the foreground. */
+static int static_entry(int k) { return k < 10 ? k : 236 + k; }
+
+int static_index(COLORREF c)
+{
+    int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
+    for (int k = 0; k < 20; k++) {
+        const RGBQUAD *q = &screen_pal[static_entry(k)];
+        if (q->rgbRed == r && q->rgbGreen == g && q->rgbBlue == b)
+            return static_entry(k);
+    }
+    int best = 0;
+    u32 bd = ~0u;
+    for (int k = 0; k < 20; k++) {
+        if (k == 8 || k == 9 || k == 10 || k == 11)
+            continue;                   /* c0dcc0 a6caf0 fffbf0 a0a0a4: exact matches only */
+        const RGBQUAD *q = &screen_pal[static_entry(k)];
+        int dr = r - q->rgbRed, dg = g - q->rgbGreen, db = b - q->rgbBlue;
+        u32 d = (u32)(dr * dr + dg * dg + db * db);
+        if (d < bd) { bd = d; best = static_entry(k); }
+    }
+    return best;
+}
+
+/* the 8-bit screen with its static colours (not SYSPAL_NOSTATIC) */
+static int static_screen(const struct surf *s)
+{
+    return s->bpp == 8 && s->pal_is_screen && !pal_nostatic();
+}
+
+/* c as a pixel of DC d. On the 8-bit screen: PALETTEINDEX picks an entry
+ * of the DC's logical palette where RealizePalette puts it (with the
+ * default palette entries 0-19 are the static colours, the rest black);
+ * PALETTERGB the nearest entry of the logical palette; a plain RGB colour
+ * a static colour (static_index). */
+u32 dc_color(struct dc *d, COLORREF c)
+{
+    if (!static_screen(d->s))
+        return px_color(d->s, c);
+    if (c & 0x03000000) {
+        u32 v = pal_screen_index(d->pal, c & 0x02000000 ? c & 0xFFFFFF : c);
+        if (v != ~0u)
+            return v;
+        if (c & 0x01000000)
+            return (c & 0xFFFF) < 20 ? (u32)static_entry((int)(c & 0xFFFF)) : 0;
+    }
+    return (u32)static_index(c & 0xFFFFFF);
+}
+
+/* Windows 98 SE dithers a solid RGB brush on the 8-bit screen in an 8 by
+ * 8 tile of static colours (PALPROBE /D). Each position has a rank from 0
+ * to 63. A colour with no channel above 80h mixes the 0/80h colours: a
+ * channel v is 80h where the rank is below v/2. A brighter colour, whose
+ * largest channel is m, gives the ranks below 64(m-128)/127 to the 0/FFh
+ * colours and the rest to the 0/80h ones: with a = (255-m)/127 a channel
+ * v takes a*min(128, v/a) from the dark part and the rest from the
+ * bright part, each a threshold on the rank. */
+static const u8 rank4[16] = { 15, 7, 13, 5, 3, 11, 1, 9, 12, 4, 14, 6, 0, 8, 2, 10 };
+static const u8 rank2[4] = { 3, 1, 0, 2 };
+
+static int dither_channel(int v, int m, int nb, int rank)
+{
+    int full = 127 * v >= 128 * (255 - m);      /* v/a reaches 128 */
+    if (rank < nb) {
+        int cnt = full ? 64 * (127 * v - 128 * (255 - m)) / (255 * 127) : 0;
+        return rank < cnt ? 255 : 0;
+    }
+    return full || rank < nb + v / 2 ? 128 : 0;
+}
+
+static int brush_tile8(COLORREF c, u32 *solid, u16 tile[64])
+{
+    *solid = (u32)static_index(c);
+    int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
+    const RGBQUAD *q = &screen_pal[*solid];
+    if (q->rgbRed == r && q->rgbGreen == g && q->rgbBlue == b)
+        return 0;                               /* a static colour itself */
+    int m = r > g ? r : g;
+    m = m > b ? m : b;
+    int nb = m > 128 ? 64 * (m - 128) / 127 : 0;
+    for (int y = 0; y < 8; y++)
+        for (int x = 0; x < 8; x++) {
+            int rank = 4 * rank4[(y & 3) * 4 + (x & 3)] + rank2[(y >> 2) * 2 + (x >> 2)];
+            int pr = dither_channel(r, m, nb, rank), pg = dither_channel(g, m, nb, rank),
+                pb = dither_channel(b, m, nb, rank);
+            tile[y * 8 + x] = (u16)static_index(RGB(pr, pg, pb));
+        }
+    for (int i = 1; i < 64; i++)
+        if (tile[i] != tile[0])
+            return 8;
+    *solid = tile[0];
+    return 0;
+}
+
 /* At 16 bpp the Windows 98 pixel APIs use the next step for each
  * nonzero channel, clamped at white. SetPixel rounds to a step before
  * subtracting one. Bitmap transfers have a different conversion. */
@@ -337,7 +438,7 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     f->empty = !b || b->style == BS_NULL;
     f->pattern = NULL;
     f->dither = 0;
-    f->solid = b ? px_color(d->s, b->color) : 0;
+    f->solid = b ? dc_color(d, b->color) : 0;
     if (!b)
         return;
     if (b->style == BS_PATTERN) {
@@ -345,7 +446,9 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
         if (bmp)
             f->pattern = bmp->u.bmp;
     } else if (b->style == BS_SOLID && d->s->bpp == 16)
-        f->dither = brush_tile16(d->s, b->color, &f->solid, f->tile);
+        f->dither = brush_tile16(d->s, b->color, &f->solid, f->tile) ? 4 : 0;
+    else if (b->style == BS_SOLID && !(b->color & 0x03000000) && static_screen(d->s))
+        f->dither = brush_tile8(b->color & 0xFFFFFF, &f->solid, f->tile);
 }
 
 static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
@@ -354,13 +457,15 @@ static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
         return f->solid;
     int tx = (int)((unsigned)x - d->org_x - d->brush_x);
     int ty = (int)((unsigned)y - d->org_y - d->brush_y);
+    if (f->dither == 8)
+        return f->tile[(ty & 7) * 8 + (tx & 7)];
     if (f->dither)
         return f->tile[(ty & 3) * 4 + (tx & 3)];
     struct surf *p = f->pattern;
     int px = (tx % p->w + p->w) % p->w, py = (ty % p->h + p->h) % p->h;
     u32 v = px_get(p, px, py);
     if (p->bpp == 1)
-        return px_color(d->s, v ? d->bk : d->text);
+        return dc_color(d, v ? d->bk : d->text);
     return px_color(d->s, px_rgb(p, v));
 }
 
@@ -398,7 +503,7 @@ EXPORT COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
         return CLR_INVALID;
     MF3(d, MFO_SETPIXEL, x, y, c);
     begin(d);
-    u32 v = point_pixel(d->s, c);
+    u32 v = static_screen(d->s) ? dc_color(d, c) : point_pixel(d->s, c);
     int X = lx(d, x), Y = ly(d, y);
     if (!rl_hit(&d->eff, X, Y))
         return CLR_INVALID;
@@ -424,7 +529,7 @@ EXPORT COLORREF WINAPI GetNearestColor(HDC h, COLORREF c)
     struct dc *d = dc_get(h);
     if (!d)
         return CLR_INVALID;
-    return point_rgb(d->s, point_pixel(d->s, c));
+    return point_rgb(d->s, static_screen(d->s) ? dc_color(d, c) : point_pixel(d->s, c));
 }
 
 /* Share the inline pixel and raster operation helpers above. */
@@ -447,7 +552,7 @@ EXPORT BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
     if (!rl_hit(&d->eff, X, Y) || X < 0 || Y < 0 || X >= sf->w || Y >= sf->h)
         return FALSE;
     begin(d);
-    u32 key = px_color(sf, c);
+    u32 key = dc_color(d, c);
     struct brush_fill f;
     prepare_brush(d, d->brush, &f);
     #define INSIDE(px, py) (rl_hit(&d->eff, px, py) && \
