@@ -118,10 +118,12 @@ void w16_gfree(u16 h)
 
 static u32 GlobalAlloc16(struct w16frame *f)      /* (flags, size) */
 {
-    u16 h = ghandle(galloc(D(f, 0), A(f, 4)));
+    u16 flags = A(f, 4), h = ghandle(galloc(D(f, 0), flags));
     if (w16_trace)
-        w16_log("GlobalAlloc(%x, %x) -> %x", A(f, 4), D(f, 0), h);
-    return h;
+        w16_log("GlobalAlloc(%x, %x) -> %x", flags, D(f, 0), h);
+    /* DX as Windows 98 SE leaves it (VDSPROBE): the flags, with
+     * GMEM_MOVEABLE for a shared (DDESHARE) block, which is moveable */
+    return h ? (u32)(flags | (flags & GMEM_DDESHARE ? GMEM_MOVEABLE : 0)) << 16 | h : 0;
 }
 
 static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
@@ -270,19 +272,26 @@ static u32 AllocSelector16(struct w16frame *f)
     }
     if (w16_trace)
         w16_log("AllocSelector(%x) -> %x", s, sel);
-    return sel;
+    return (f->edx & 0xFFFF) << 16 | sel;      /* DX left alone, as in Windows 98 SE */
 }
 
-/* (src, dst): dst gets src's base and limit, code <-> data swapped */
+/* (src, dst): dst gets src's base and limit, code <-> data swapped. As
+ * Windows 98 SE does (VDSPROBE): ES comes back 0, DX is left alone, and
+ * a source of 0 leaves dst with base 0 and limit 0 and returns 0 (DX 0) */
 static u32 PrestoChangoSelector16(struct w16frame *f)
 {
     u16 dst = A(f, 0), src = A(f, 2);
     if (w16_trace)
         w16_log("PrestoChangoSelector(%x, %x)", src, dst);
+    f->es = 0;
+    if (!(src & ~3u)) {
+        w16_sel_set(dst, 0, 0);
+        return 0;
+    }
     int code = (w16_sel_rights(src) & 0x08) != 0;
     set_rights(dst, code ? 0xF3 : 0xFB);
     w16_sel_set(dst, w16_sel_base(src), w16_sel_limit(src));
-    return dst;
+    return (f->edx & 0xFFFF) << 16 | dst;
 }
 
 static u32 GetSelectorBase16(struct w16frame *f)
