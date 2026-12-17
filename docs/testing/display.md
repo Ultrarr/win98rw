@@ -292,7 +292,10 @@ the debugger output, or to the debugger output alone with `/T`. Run it
 once per boot on ATI BASE (one DirectDraw program per boot). `/D`
 measures colour matching and brush dithering on the 8-bit desktop
 instead (no DirectDraw); its lines start with `D` and give each brush's
-8×8 pattern as letters for the 20 static colours. On SE, start it from a
+8×8 pattern as letters for the 20 static colours. `/B` draws a
+216×216 picture of 729 colours with StretchDIBits (24 and 8 bpp),
+SetDIBitsToDevice, BitBlt from a DIB section and from a device bitmap,
+and with a realized logical palette, and logs each 8×8 block. On SE, start it from a
 batch file in StartUp: `WIN.INI` `run=` drops the arguments. The
 results are in
 [directx/ddraw.md](../directx/ddraw.md#the-primarys-palette-and-gdi)
