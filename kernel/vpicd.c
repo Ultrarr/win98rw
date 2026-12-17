@@ -528,6 +528,13 @@ static u32 status(const struct virq *q, u32 irq, const struct vm *v)
     return s;
 }
 
+static void trace_status(const char *what, const struct virq *q, u32 s)
+{
+    static u32 n;
+    if (vmm_trace && n++ < 64)
+        kprintf("vpicd: %s of IRQ %u -> %x\n", what, irq_of(q), s);
+}
+
 static void s_complete_status(struct sregs *f)
 {
     struct virq *q = h_arg(f);
@@ -535,6 +542,7 @@ static void s_complete_status(struct sregs *f)
     if (q && v) {
         f->ecx = status(q, irq_of(q), v);
         f->eflags &= ~EFL_CF;
+        trace_status("Get_Complete_Status", q, f->ecx);
     }
 }
 
@@ -545,6 +553,7 @@ static void s_get_status(struct sregs *f)
     if (q && v) {
         f->ecx = status(q, irq_of(q), v) & (STAT_IRET_PENDING | STAT_IN_SERVICE | STAT_VIRT_MASK | STAT_VIRT_REQ | STAT_VIRT_DEV_REQ);
         f->eflags &= ~EFL_CF;
+        trace_status("Get_Status", q, f->ecx);
     }
 }
 
@@ -577,6 +586,8 @@ static void s_irq_status(struct sregs *f)
     u32 irq = f->eax & 0xF;
     f->ecx = status(virqs[irq].on ? &virqs[irq] : NULL, irq, vm_cur);
     SETF(f, EFL_CF, virqs[irq].on);
+    if (virqs[irq].on)
+        trace_status("Get_IRQ_Complete_Status", &virqs[irq], f->ecx);
 }
 
 static void s_handle_to_irq(struct sregs *f)
