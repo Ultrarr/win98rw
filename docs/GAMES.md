@@ -28,7 +28,7 @@ setup program where it has one.
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, the game | #197 | |
-| Worms Armageddon 3.6 | menus and a quick match in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206 and the dialog template font | |
+| Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU; the first turn on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 (HAL enabled or disabled) and with VBE | keep activation after the splash closes and share the Win16 log across processes | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
@@ -78,6 +78,20 @@ only colour fills. In a separate quick match, between the samples at
 82,681 and 131,165 ms, the BltFast count rose by 94,048. The count of
 unkeyed copies rose by the same amount. The source key count stayed
 at 60,004. No destination key, combined key or range was observed.
+
+On 17.12 (B03) the same files ran from a second QEMU disk (D:\WA) on
+the P-MMX build 456fb9978f: Pentium III, 64 MiB, Cirrus, no sound card,
+`W98RW_DDTRACE=1`. After the intro stage (a black screen that only Esc
+leaves, after a while) came the main menu, the single player menu and a
+quick match. Turns, explosions, water and the camera ran until one team
+was gone, and the game went back to its menus. The match set the
+cooperative level again (flags 4018h, then 4010h back in the menus) and
+the display mode each time; no call failed, and there was no
+`DDERR_HWNDALREADYSET`. Quit restored the desktop's mode. A second start
+in the same session reached the menu again. The taskbar stayed hidden
+after Quit until Ctrl+Esc: it had gone behind the full-screen window and
+no window became active when the game ended. The shell now looks again
+once such a window is gone (SHELL /T check 54).
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI
 
@@ -245,6 +259,12 @@ mode.
 - **QEMU's standard VGA lists 72 VBE modes**, more than Warcraft II's
   buffer holds; QEMU's Cirrus card lists fewer
   ([DOSGFX.md](DOSGFX.md#vbe-protected-mode-interface)).
+
+- **The guest clock in QEMU on the Windows test PC.** While Worms ran,
+  the taskbar clock moved one minute in about 19 and the game's timers
+  ran as slowly. The kernel's time is the PIT periods it counts; when the
+  emulator delivers timer interrupts late at a fast PIT rate, the time in
+  between is lost. Measure timing on 86Box or QEMU on Linux.
 
 ## Adding a program
 
