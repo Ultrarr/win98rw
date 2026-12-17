@@ -277,6 +277,22 @@ hardware flip chain it shows every other frame. On the Rage Pro's BASE
 HAL it found the blitter's busy answer reaching the program
 ([ddraw.md](../directx/ddraw.md#hardware-blits-and-a-busy-blitter)).
 
+### GDI colours under a DirectDraw palette
+
+Build `build/PALPROBE.EXE` with `make images`. It logs the system
+palette (`GetSystemPaletteEntries`: a checksum and some entries) and,
+for six solid brushes, `GetNearestColor`, the index the brush writes
+into the primary (read back through Lock) and `GetPixel`. Phases: the
+desktop; exclusive 640×480×8 with a DirectDraw palette of distinct
+colours; after `SetEntries` on entry 100; exclusive with a realized
+256-colour GDI palette and no DirectDraw palette (MechWarrior 2's
+menus); normal mode with a DirectDraw palette on the primary; the
+desktop afterwards. The log goes to `C:\PALPROBE.LOG` (appended) and
+the debugger output, or to the debugger output alone with `/T`. Run it
+once per boot on ATI BASE (one DirectDraw program per boot). The
+results are in
+[directx/ddraw.md](../directx/ddraw.md#the-primarys-palette-and-gdi).
+
 ### Comparing primary gamma with Windows 98
 
 Build `build/GAMPROBE.EXE` with `make images`. It logs both GetCaps

@@ -575,6 +575,7 @@ void __stdcall start(void)
         t_double(dd, 2);
     }
     t_windowed(dd);
+    t_normal_palette(dd);
     note("windowed checks done");
 
     /* full screen */

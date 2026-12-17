@@ -23,7 +23,7 @@ looked at ([CLEANROOM.md](../CLEANROOM.md)).
   |  Flip, WaitForVerticalBlank, GetScanLine, Get*Status, palettes,
   |  the video memory heap; blitters (blt.c)
  GDI32 display driver (ddi.c): W98RW_DispModes / DispInfo / DispSetMode /
-    DispSetStart / DispSetPalette; VBE 4F00-4F09, mode 13h, the VGA DAC
+    DispSetStart / DispSetPalette / DispSetDac; VBE 4F00-4F09, mode 13h, the VGA DAC
 ```
 
 The front end uses the DDK's structures and callback signatures for
@@ -68,12 +68,13 @@ that mode as its own and draws on the screen, as in Windows 98: a game's
 GDI windows (Half-Life 1.0's main menu, a message box) show over its
 full-screen mode, and its full-screen window covers the desktop (the
 taskbar goes behind it). In such an 8-bit mode GDI's system palette is
-the screen's palette: the mode change loads it into the DAC, a palette
-the program realizes reaches the DAC, and a DirectDraw palette on the
-primary becomes the system palette GDI matches colours to. MechWarrior 2
+the screen's palette: the mode change loads it into the DAC and a palette
+the program realizes reaches the DAC. MechWarrior 2
 draws its 640x480x8 menus with GDI under an exclusive DirectDraw object
 that has no palette (DXTEST `t_gdi_palette8`). The desktop's colours
-come back when DirectDraw gives the screen back. `W98RW_DispInfo` reports such a mode with
+come back when DirectDraw gives the screen back. Where a DirectDraw
+palette on the primary goes is described in
+[The primary's palette and GDI](#the-primarys-palette-and-gdi). `W98RW_DispInfo` reports such a mode with
 `W98RW_DISP_GDI`, and HEL repaints every window after the change. In Mode
 X, mode 13h and other depths GDI draws into a shadow buffer of the
 desktop's size and does not touch the DAC. `DispSetMode(NULL)` gives the
@@ -83,6 +84,36 @@ desktop, sends `WM_DISPLAYCHANGE` and repaints. Every mode change
 (`SetDisplayMode`, giving the screen back, `ChangeDisplaySettings`) sends
 `WM_DISPLAYCHANGE` to the calling thread's top-level windows before it
 returns, as Windows 98 does, and posts it to the other threads' windows.
+
+### The primary's palette and GDI
+
+Measured with PALPROBE on Windows 98 SE
+([testing/display.md](../testing/display.md#gdi-colours-under-a-directdraw-palette)),
+and done the same way here:
+
+- In exclusive mode a DirectDraw palette on the primary goes only into
+  the DAC (`W98RW_DispSetDac` in GDI32). GDI's system palette, which
+  `GetSystemPaletteEntries` reports and GDI matches colours to, keeps
+  the colours it had, and `SetEntries` does not change it either. A
+  GDI brush on the screen therefore writes the index of the nearest
+  desktop colour, whatever the DirectDraw palette shows there.
+- In normal mode the palette goes into GDI's system palette at entries
+  10–245 only; the 20 static colours stay.
+- A program that realizes a GDI palette in exclusive mode changes
+  entries 10–245 and the DAC; `RealizePalette` returns the number of
+  entries of the logical palette (256 for a full one), not the 236
+  slots it used.
+- When the program leaves exclusive mode, is switched away from on the
+  desktop's own mode, or releases DirectDraw, GDI's palette goes back
+  into the DAC. After a normal-mode program the desktop's palette is
+  set again (SE keeps the program's colours there until something
+  realizes a palette).
+
+DXTEST checks the first three (`t_palette`, `t_normal_palette`,
+`t_gdi_palette8`). Still different from SE: on the 8-bit desktop SE
+matches a brush's RGB colour only to the 20 static colours and dithers
+the rest, and `PALETTEINDEX` with the default palette gives index 0;
+GDI32 here matches to all 256 entries.
 Programs rely on the order: Age of Wonders' DirectDraw wrapper raises a
 flag around its own `SetDisplayMode` and leaves full screen on a
 `WM_DISPLAYCHANGE` that comes without it. When a program ends without

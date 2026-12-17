@@ -120,7 +120,10 @@ black) and gives the dialog `WS_CLIPSIBLINGS` and
 `WS_EX_CONTROLPARENT`. USER32 now does the same (APPTEST check 60). VSPROBE on
 SE returned the same BltFast, Flip and read-back results; its GetPixel
 after a flip gives GDI's own palette colours, never the DirectDraw
-palette's, where win98rw follows the DirectDraw palette (#460). SE's
+palette's; PALPROBE showed why (an exclusive program's DirectDraw
+palette reaches only the DAC, GDI's system palette stays the desktop's),
+and GDI32 now does the same
+([ddraw.md](directx/ddraw.md#the-primarys-palette-and-gdi)). SE's
 caps2 lacks `DDCAPS2_CERTIFIED`, which win98rw sets for every driver.
 
 ### Jazz Jackrabbit 2 on Rage Pro PCI

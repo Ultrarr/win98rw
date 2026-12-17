@@ -84,8 +84,20 @@ static void t_palette(IDirectDraw *dd)
     IDirectDrawSurface *p = mk_primary(dd, 1);
     HR(IDirectDrawSurface_SetPalette(p, pal), DD_OK);
     CHECK(refs(pal) == 2, "palette references %u", (unsigned)refs(pal));
+    /* in exclusive mode the colours reach only the DAC: GDI's system
+     * palette keeps what it had, as on Windows 98 SE (PALPROBE) */
+    PALETTEENTRY sys0[256], sys1[256];
+    HDC sdc = GetDC(NULL);
+    UINT nsys = GetSystemPaletteEntries(sdc, 0, 256, sys0);
     e[10].peRed = 200; e[10].peGreen = 100; e[10].peBlue = 40;
     HR(IDirectDrawPalette_SetEntries(pal, 0, 10, 1, &e[10]), DD_OK);
+    int same = nsys == 256 && GetSystemPaletteEntries(sdc, 0, 256, sys1) == 256;
+    for (int i = 0; same && i < 256; i++)
+        same = sys0[i].peRed == sys1[i].peRed && sys0[i].peGreen == sys1[i].peGreen && sys0[i].peBlue == sys1[i].peBlue;
+    CHECK(same,
+          "an exclusive DirectDraw palette changed GDI's system palette (entry 10 %u %u %u)",
+          sys1[10].peRed, sys1[10].peGreen, sys1[10].peBlue);
+    ReleaseDC(NULL, sdc);
     if (on_w98rw)
         CHECK(dac_read(10, 0) == 200 >> 2 && dac_read(10, 1) == 100 >> 2 && dac_read(10, 2) == 40 >> 2,
               "DAC entry 10 is %u %u %u", dac_read(10, 0), dac_read(10, 1), dac_read(10, 2));
@@ -123,6 +135,41 @@ static void t_palette(IDirectDraw *dd)
     }
 }
 
+/* A palette on the primary of a program in normal mode on an 8-bit
+ * desktop changes GDI's system palette at entries 10-245 only: the 20
+ * static colours stay, as on Windows 98 SE (PALPROBE). */
+static void t_normal_palette(IDirectDraw *dd)
+{
+    HDC sdc = GetDC(NULL);
+    PALETTEENTRY sys0[256], sys1[256], e[256];
+    if (GetDeviceCaps(sdc, BITSPIXEL) != 8 || GetSystemPaletteEntries(sdc, 0, 256, sys0) != 256) {
+        ReleaseDC(NULL, sdc);
+        return;
+    }
+    for (int i = 0; i < 256; i++) {
+        e[i].peRed = (BYTE)i; e[i].peGreen = (BYTE)(255 - i); e[i].peBlue = 7; e[i].peFlags = 0;
+    }
+    IDirectDrawPalette *pal = NULL;
+    HR(IDirectDraw_CreatePalette(dd, DDPCAPS_8BIT | DDPCAPS_ALLOW256, e, &pal, NULL), DD_OK);
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    HR(IDirectDrawSurface_SetPalette(p, pal), DD_OK);
+    HR(IDirectDrawPalette_SetEntries(pal, 0, 0, 256, e), DD_OK);
+    CHECK(GetSystemPaletteEntries(sdc, 0, 256, sys1) == 256, "system palette");
+    int statics = 1, colours = 1;
+    for (int i = 0; i < 256; i++) {
+        const PALETTEENTRY *want = i < 10 || i > 245 ? &sys0[i] : &e[i];
+        if (sys1[i].peRed != want->peRed || sys1[i].peGreen != want->peGreen || sys1[i].peBlue != want->peBlue)
+            *(i < 10 || i > 245 ? &statics : &colours) = 0;
+    }
+    CHECK(statics, "a DirectDraw palette in normal mode changed the static colours (0: %u %u %u)",
+          sys1[0].peRed, sys1[0].peGreen, sys1[0].peBlue);
+    CHECK(colours, "a DirectDraw palette in normal mode: entry 100 is %u %u %u",
+          sys1[100].peRed, sys1[100].peGreen, sys1[100].peBlue);
+    IDirectDrawSurface_Release(p);
+    IDirectDrawPalette_Release(pal);
+    ReleaseDC(NULL, sdc);
+}
+
 /* An exclusive program in an 8-bit mode that draws with GDI and has no
  * DirectDraw palette on a primary (MechWarrior 2's menus at 640x480x8,
  * even when the desktop already is 640x480x8) realizes its logical
@@ -135,7 +182,7 @@ static void t_gdi_palette8(void)
     HDC dc = GetDC(win);
     HPALETTE old = SelectPalette(dc, hp, FALSE);
     UINT mapped = RealizePalette(dc);
-    CHECK(mapped != GDI_ERROR && mapped >= 1, "RealizePalette in DirectDraw's 8-bit mode: %u", mapped);
+    CHECK(mapped == 2, "RealizePalette in DirectDraw's 8-bit mode: %u", mapped);
     PALETTEENTRY sys[256];
     UINT got = GetSystemPaletteEntries(dc, 0, 256, sys);
     int at = -1;
@@ -147,10 +194,24 @@ static void t_gdi_palette8(void)
         CHECK(dac_read(at, 0) == 12 >> 2 && dac_read(at, 1) == 200 >> 2 && dac_read(at, 2) == 36 >> 2,
               "DAC entry %d is %u %u %u, not the realized colour", at, dac_read(at, 0), dac_read(at, 1),
               dac_read(at, 2));
+    /* every entry of a full logical palette counts, as on Windows 98 SE */
+    static struct { WORD ver, n; PALETTEENTRY e[256]; } full = { 0x300, 256, { { 0 } } };
+    for (int i = 0; i < 256; i++) {
+        full.e[i].peRed = (BYTE)i; full.e[i].peGreen = (BYTE)(i ^ 0x55); full.e[i].peBlue = (BYTE)(255 - i);
+    }
+    HPALETTE hf = CreatePalette((LOGPALETTE *)&full);
+    SelectPalette(dc, hf, FALSE);
+    mapped = RealizePalette(dc);
+    CHECK(mapped == 256, "RealizePalette of 256 colours: %u", mapped);
+    got = GetSystemPaletteEntries(dc, 0, 256, sys);
+    CHECK(got == 256 && sys[0].peRed == 0 && sys[0].peGreen == 0 && sys[255].peRed == 255 && sys[255].peBlue == 255,
+          "the static colours changed: %u %u %u / %u %u %u", sys[0].peRed, sys[0].peGreen, sys[0].peBlue,
+          sys[255].peRed, sys[255].peGreen, sys[255].peBlue);
     SelectPalette(dc, old, FALSE);
     RealizePalette(dc);
     ReleaseDC(win, dc);
     DeleteObject(hp);
+    DeleteObject(hf);
 }
 
 static void t_32(IDirectDraw *dd)
