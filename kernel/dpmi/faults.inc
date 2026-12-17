@@ -219,7 +219,7 @@ static void client_fault_end(struct regs *r)
         }
     }
     uptr sp = sel_ptr((u16)r->ss, r->esp);
-    for (u32 i = 0; i < (dpmi_trace ? 64u : 8u) && readable(sp + 2 * i, 16); i += 8)
+    for (u32 i = 0; i < (dpmi_trace > 0 ? 64u : 8u) && readable(sp + 2 * i, 16); i += 8)
         kprintf("stack: %x %x %x %x %x %x %x %x\n", peek16(sp + 2 * i), peek16(sp + 2 * i + 2),
                 peek16(sp + 2 * i + 4), peek16(sp + 2 * i + 6), peek16(sp + 2 * i + 8),
                 peek16(sp + 2 * i + 10), peek16(sp + 2 * i + 12), peek16(sp + 2 * i + 14));

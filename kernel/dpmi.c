@@ -20,6 +20,7 @@
  * program; p6emu.c, Pentium Pro instructions for older CPUs.
  */
 #include "dpmi.h"
+#include "settings.h"
 #include "usb.h"
 #include "kfs.h"
 #include "bootinfo.h"
@@ -38,7 +39,7 @@ struct dpmi_host *H = &host0;
 static u32 video_ldt;
 
 struct vm *dpmi_vm;
-int dpmi_trace = 0;
+int dpmi_trace = -1;            /* -1: not read from the settings yet */
 
 static u32 vxd_sel[256], vxd_off[256];  /* Set_PM_Int_Vector before a client ran */
 
@@ -533,6 +534,11 @@ int dpmi_trap(struct regs *r)
                 client_terminate(r, 0xFF);
             return 1;
         }
+        if (dpmi_trace < 0)            /* W98RW_DPMITRACE: every INT a client makes */
+            dpmi_trace = vmm_flag("W98RW_DPMITRACE");
+        if (dpmi_trace > 0 && vec != 0x31)
+            kprintf("dpmi: INT %x ax=%x bx=%x cx=%x dx=%x es:di=%x:%x at %x:%x%s\n", vec, LO16(r->eax), LO16(r->ebx), LO16(r->ecx), LO16(r->edx),
+                    LO16(r->es), LO16(r->edi), LO16(r->cs), r->eip, DOSHOST ? " (DOS VM)" : "");
         if (vec == 0x21 && is_default(0x21) && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
             return 1;
         /* INT n is two bytes; only INT3 (CCh) and INTO (CEh) are one */
@@ -542,8 +548,6 @@ int dpmi_trap(struct regs *r)
          * EIP past the instruction (KERNEL32's dispatcher, a debugger) */
         if (vec == 3 && is_default(3) && H->exc_eip && sel_big((u16)r->cs) && exc_push(r, 3))
             return 1;
-        if (dpmi_trace && vec != 0x31)
-            kprintf("dpmi: INT %x ax=%x bx=%x cx=%x dx=%x es:di=%x:%x\n", vec, LO16(r->eax), LO16(r->ebx), LO16(r->ecx), LO16(r->edx), LO16(r->es), LO16(r->edi));
         if (vec == 0x31) {
             int31(r);
             return 1;
@@ -556,7 +560,7 @@ int dpmi_trap(struct regs *r)
             return 1;
         if (vec == 0x2F && LO16(r->eax) == 0x1684) {   /* a VxD's PM API entry */
             int i = vmm_pm_api_slot(LO16(r->ebx));
-            if (dpmi_trace)
+            if (dpmi_trace > 0)
                 kprintf("dpmi: PM API entry of VxD %x: %s\n", LO16(r->ebx), i >= 0 ? "yes" : "none");
             r->es = i >= 0 && sel_host16 ? sel_host16 : 0;
             SET16(r->edi, i >= 0 && sel_host16 ? STUB_PMAPI + (u32)i * 4 : 0);

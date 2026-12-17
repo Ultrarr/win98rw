@@ -244,7 +244,7 @@ static int vendor_entry(struct regs *r)
     }
     if (handed_over() || DOSHOST)
         return 0;                   /* a DOS program (the desktop out, or in a DOS VM): not for it */
-    if (dpmi_trace)
+    if (dpmi_trace > 0)
         kprintf("dpmi: vendor API %c%c%c%c%c%c\n", peek8(p), peek8(p + 1), peek8(p + 2), peek8(p + 3), peek8(p + 4), peek8(p + 5));
     for (u32 i = 0; i < sizeof name; i++)
         if (peek8(p + i) != (u8)name[i])
