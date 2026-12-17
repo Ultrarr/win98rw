@@ -18,6 +18,10 @@
  * DirectDrawCreate, and dumps the replies. /D saves the driver's data
  * segment (the 32 KiB around the shared block that escape 73F0h names)
  * to C:\NLDS-BEFORE.BIN and C:\NLDS-CREATED.BIN, to compare driver state.
+ * /B (C06c) logs the blit caps per direction (system, video, nonlocal),
+ * blits a pattern in each direction between nonlocal, local and system
+ * memory with Blt and BltFast and reads it back, and shows where
+ * surfaces without a location go, also once local video memory is full.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0500
@@ -205,6 +209,142 @@ static void surface(const char *name, DWORD caps, DWORD w, DWORD h)
     IDirectDrawSurface_Release(s);
 }
 
+/* C06c: a 64x32 surface in the given memory, filled with a pattern
+ * (seed) or zero */
+static IDirectDrawSurface *mk(DWORD where, BYTE seed)
+{
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    d.dwWidth = 64;
+    d.dwHeight = 32;
+    d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | where;
+    IDirectDrawSurface *s = NULL;
+    if (IDirectDraw2_CreateSurface(dd, &d, &s, NULL))
+        return NULL;
+    DDSURFACEDESC l = { 0 };
+    l.dwSize = sizeof l;
+    if (!IDirectDrawSurface_Lock(s, NULL, &l, DDLOCK_WAIT, NULL)) {
+        for (DWORD y = 0; y < 32; y++)
+            for (DWORD x = 0; x < (DWORD)l.lPitch; x++)
+                ((BYTE *)l.lpSurface)[y * l.lPitch + x] = seed ? (BYTE)(x * 7 + y * 13 + seed) : 0;
+        IDirectDrawSurface_Unlock(s, NULL);
+    }
+    return s;
+}
+
+/* bytes of the 64x32 area (at the surface's depth) that differ */
+static DWORD differ(IDirectDrawSurface *a, IDirectDrawSurface *b, DWORD bpp)
+{
+    DDSURFACEDESC la = { 0 }, lb = { 0 };
+    la.dwSize = lb.dwSize = sizeof la;
+    DWORD bad = 0;
+    if (IDirectDrawSurface_Lock(a, NULL, &la, DDLOCK_WAIT, NULL))
+        return 0xFFFFFFFF;
+    if (IDirectDrawSurface_Lock(b, NULL, &lb, DDLOCK_WAIT, NULL)) {
+        IDirectDrawSurface_Unlock(a, NULL);
+        return 0xFFFFFFFF;
+    }
+    for (DWORD y = 0; y < 32; y++)
+        for (DWORD x = 0; x < 64 * bpp / 8; x++)
+            bad += ((BYTE *)la.lpSurface)[y * la.lPitch + x] != ((BYTE *)lb.lpSurface)[y * lb.lPitch + x];
+    IDirectDrawSurface_Unlock(b, NULL);
+    IDirectDrawSurface_Unlock(a, NULL);
+    return bad;
+}
+
+static void blits(DWORD bpp)
+{
+    static const struct { const char *name; DWORD caps; } mem[] = {
+        { "nonlocal", DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM },
+        { "local", DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM },
+        { "system", DDSCAPS_SYSTEMMEMORY },
+    };
+    for (int i = 0; i < 3; i++)
+        for (int j = 0; j < 3; j++) {
+            if (i == 2 && j == 2)
+                continue;
+            for (int fast = 0; fast < 2; fast++) {
+                IDirectDrawSurface *src = mk(mem[i].caps, (BYTE)(17 + i)), *dst = mk(mem[j].caps, 0);
+                HRESULT hr = 0x7FFFFFFF;
+                DWORD bad = 0xFFFFFFFF, sc = 0, dc = 0;
+                if (src && dst) {
+                    DDSCAPS c;
+                    IDirectDrawSurface_GetCaps(src, &c);
+                    sc = c.dwCaps;
+                    IDirectDrawSurface_GetCaps(dst, &c);
+                    dc = c.dwCaps;
+                    if (fast)
+                        hr = IDirectDrawSurface_BltFast(dst, 0, 0, src, NULL, DDBLTFAST_WAIT);
+                    else
+                        hr = IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_WAIT, NULL);
+                    if (!hr)
+                        bad = differ(src, dst, bpp);
+                }
+                wsprintfA(line, "NLPROBE: blit %s %s -> %s: %08lx, %ld bytes differ (caps %lx -> %lx)",
+                          fast ? "BltFast" : "Blt", mem[i].name, mem[j].name, hr, (long)bad, sc, dc);
+                note(line);
+                if (src)
+                    IDirectDrawSurface_Release(src);
+                if (dst)
+                    IDirectDrawSurface_Release(dst);
+            }
+        }
+}
+
+/* where a surface without a location goes; then the same with local
+ * video memory taken up by 256x256 surfaces */
+static void placement(void)
+{
+    static const struct { const char *name; DWORD caps; } k[] = {
+        { "plain", DDSCAPS_OFFSCREENPLAIN }, { "texture", DDSCAPS_TEXTURE },
+        { "plain video", DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY },
+        { "texture video", DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY },
+    };
+    IDirectDrawSurface *fill[256];
+    int n = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        if (pass)
+            for (; n < 256; n++) {
+                DDSURFACEDESC d = { 0 };
+                d.dwSize = sizeof d;
+                d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+                d.dwWidth = d.dwHeight = 256;
+                d.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
+                if (IDirectDraw2_CreateSurface(dd, &d, &fill[n], NULL))
+                    break;
+            }
+        for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++) {
+            DDSURFACEDESC d = { 0 };
+            d.dwSize = sizeof d;
+            d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+            d.dwWidth = 256;
+            d.dwHeight = 256;
+            d.ddsCaps.dwCaps = k[i].caps;
+            IDirectDrawSurface *s = NULL;
+            HRESULT hr = IDirectDraw2_CreateSurface(dd, &d, &s, NULL);
+            DDSCAPS c = { 0 };
+            if (!hr)
+                IDirectDrawSurface_GetCaps(s, &c);
+            DWORD tl = 0, fl = 0, tn = 0, fn = 0;
+            DDSCAPS cl = { DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM }, cn = { DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM };
+            IDirectDraw2_GetAvailableVidMem(dd, &cl, &tl, &fl);
+            IDirectDraw2_GetAvailableVidMem(dd, &cn, &tn, &fn);
+            wsprintfA(line, "NLPROBE: place %s%s 256x256 (%lx): %08lx caps %lx, free local %lu nonlocal %lu",
+                      pass ? "full " : "", k[i].name, k[i].caps, hr, c.dwCaps, fl, fn);
+            note(line);
+            if (s)
+                IDirectDrawSurface_Release(s);
+        }
+        if (pass) {
+            wsprintfA(line, "NLPROBE: place: %d local 256x256 surfaces filled video memory", n);
+            note(line);
+        }
+    }
+    while (n--)
+        IDirectDrawSurface_Release(fill[n]);
+}
+
 static DWORD pci_read(int bus, int dev, int fn, int reg)
 {
     DWORD a = 0x80000000u | (DWORD)bus << 16 | (DWORD)dev << 11 | (DWORD)fn << 8 | (DWORD)reg, v;
@@ -317,7 +457,7 @@ void WINAPI start(void)
     else
         SetFilePointer(log_file, 0, NULL, FILE_END);
     const char *cmd = GetCommandLineA();
-    int regs = 0, pci = 0, esc = 0, ds = 0;
+    int regs = 0, pci = 0, esc = 0, ds = 0, blt = 0;
     for (const char *c = cmd; *c; c++)
         if (c[0] == '/' && (c[1] == 'R' || c[1] == 'r'))
             regs = 1;
@@ -327,6 +467,8 @@ void WINAPI start(void)
             esc = 1;
         else if (c[0] == '/' && (c[1] == 'D' || c[1] == 'd'))
             ds = 1;
+        else if (c[0] == '/' && (c[1] == 'B' || c[1] == 'b'))
+            blt = 1;
     if (ds)
         save_ds("BEFORE");
     if (esc)
@@ -378,6 +520,20 @@ void WINAPI start(void)
     surface("texture video", DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY, 64, 32);
     surface("texture", DDSCAPS_TEXTURE, 64, 32);
     surface("plain nonlocal big", DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY | DDSCAPS_NONLOCALVIDMEM, 1024, 1024);
+    if (blt) {
+        wsprintfA(line, "NLPROBE: blit caps HAL caps %lx ckey %lx fx %lx; SVB %lx/%lx/%lx/%lx VSB %lx/%lx/%lx/%lx "
+                  "SSB %lx/%lx/%lx/%lx NLVB %lx/%lx/%lx/%lx",
+                  hw.dwCaps, hw.dwCKeyCaps, hw.dwFXCaps, hw.dwSVBCaps, hw.dwSVBCKeyCaps, hw.dwSVBFXCaps, hw.dwSVBRops[0],
+                  hw.dwVSBCaps, hw.dwVSBCKeyCaps, hw.dwVSBFXCaps, hw.dwVSBRops[0], hw.dwSSBCaps, hw.dwSSBCKeyCaps,
+                  hw.dwSSBFXCaps, hw.dwSSBRops[0], hw.dwNLVBCaps, hw.dwNLVBCaps2, hw.dwNLVBCKeyCaps, hw.dwNLVBFXCaps);
+        note(line);
+        wsprintfA(line, "NLPROBE: blit caps NLVB rops %lx %lx %lx %lx %lx %lx %lx %lx; HAL caps2 %lx",
+                  hw.dwNLVBRops[0], hw.dwNLVBRops[1], hw.dwNLVBRops[2], hw.dwNLVBRops[3], hw.dwNLVBRops[4],
+                  hw.dwNLVBRops[5], hw.dwNLVBRops[6], hw.dwNLVBRops[7], hw.dwCaps2);
+        note(line);
+        blits(m.ddpfPixelFormat.dwRGBBitCount);
+        placement();
+    }
     IDirectDraw2_Release(dd);
     gart_values("released");
     note("NLPROBE: done");
