@@ -363,6 +363,26 @@ the escapes of `DirectDrawCreate`. The driver walks
 PCI instance it finds is now SE's `000800`, which changed none of the
 flags above.
 
+### The AGP query to the mini-VDD
+
+`VDDPROBE /A` replays on a running desktop the mini-VDD queries (VDD
+API 83h, EBX = 1) that BASE makes before `DDHAL_SetInfo`. On SE query
+16h (EDX = the display devnode) returns ECX = 3; win98rw returned 0.
+The driver keeps this value at 7AF0h. To answer it, `ATI2VXAE.VXD`
+takes VMM's DDB with `Get_DDB(1)`, reads the `_GARTReserve` entry of
+its service table and passes it to `_GetVxDName`. Only when that names
+a module does it go on: it reserves a GART page, reads the card's PCI
+configuration at 4, 34h and 50h (the AGP capability) and answers 3.
+win98rw's built-in services are in the kernel, not in a loaded VxD, so
+`_GetVxDName` returned no name and the mini-VDD answered 0. The kernel
+now [names kernel addresses after VMM](vxd-services.md#182-vmm-c-convention).
+With that, on the C06b profile (86Box 11669, build 0a1e53a with the
+new kernel) BASE lists a second heap (flags 19h, 0–1BFFFFFh), the
+runtime reserves 7,168 GART pages for it, and NLPROBE reports
+29,360,128 nonlocal bytes as on SE, caps2 48BE7Dh (SE 48BE7Ch; bit 0
+is the HEL's [CERTIFIED](#active-hel-caps)), and creates plain and
+texture surfaces in nonlocal memory with correct readback.
+
 ### Default placement and low video memory
 
 Use the same two cooperative levels and an 8 bpp desktop. Create

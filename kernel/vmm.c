@@ -1977,6 +1977,7 @@ static int vxd_mod(u32 i, struct vxdmod *m)
 /* _GetVxDName(address, buffer): "NAME(nn)+oooooooo" for the object nn
  * (from 01) and offset of a VxD the address is in; returns the buffer,
  * or 0 (and an empty string) if no VxD has it. */
+#define KBASE_LIN 0xC0000000u
 static u32 c_get_vxd_name(u32 lin, u32 buf)
 {
     struct vxdmod m;
@@ -1986,8 +1987,22 @@ static u32 c_get_vxd_name(u32 lin, u32 buf)
             if (lin - m.base[k] < m.size[k]) {
                 if (b)
                     c_sprintf(b, "%s(%02X)+%08X", m.name, k + 1, lin - m.base[k]);
+                if (vmm_trace)
+                    kprintf("vmm: _GetVxDName(%x) -> %s\n", lin, b ? b : m.name);
                 return buf;
             }
+    /* The built-in devices, their DDBs and service entry points are in
+     * the kernel, which plays VMM32.VXD: Windows 98 names an address
+     * there after the VMM module (vxd-services.md, "_GetVxDName"). */
+    if (lin >= KBASE_LIN && lin - KBASE_LIN < mm_total_frames() * 4096u) {
+        if (b)
+            c_sprintf(b, "VMM(01)+%08X", lin - KBASE_LIN);
+        if (vmm_trace)
+            kprintf("vmm: _GetVxDName(%x) -> VMM(01)+%08X\n", lin, lin - KBASE_LIN);
+        return buf;
+    }
+    if (vmm_trace)
+        kprintf("vmm: _GetVxDName(%x) -> none\n", lin);
     if (b)
         b[0] = 0;
     return 0;
@@ -2329,14 +2344,17 @@ static void s_get_ddb(struct sregs *f)
         }
         if (match) {
             f->ecx = (u32)d;
-            return;
+            break;
         }
     }
-    if (f->eax & 0xFFFF) {
+    if (!f->ecx && (f->eax & 0xFFFF)) {
         struct ddb *d = dev_by_id(f->eax & 0xFFFF);
         if (d)
             f->ecx = (u32)d;
     }
+    if (vmm_trace)
+        kprintf("vmm: Get_DDB(%x, %.8s) -> %x\n", f->eax & 0xFFFF,
+                f->edi ? (const char *)f->edi : "", f->ecx);
 }
 
 /* Get_Machine_Info: AX = DOS version, EBX = GMIF_* flags | model,
