@@ -128,6 +128,20 @@ SE either ([VDDPROBE](../cleanroom/vdd.md#displayinfo-on-windows-98-se)).
 Left: the monitor data SE gives in DISPLAYINFO and the mini-VDD's 83h
 replies before `DDHAL_SetInfo` on SE.
 
+Also ruled out (#PR): the escapes the ATI DLLs send before SetInfo (the
+read escapes 7302h, 73F0h, 7306h, 7313h give SE's replies apart from
+addresses), their INI reads (all defaults, no `ATIDDRAW.INI` on either
+system), the runtime version in `DDVERSIONINFO` (5.00 to 8.00), the
+first parameter of `DDCREATEDRIVEROBJECT`, and the PCI instance name:
+SE calls the AGP card `PCI\...\000800`, win98rw called it
+`BUS_01&DEV_00&FUNC_00`; the kernel now uses SE's name
+([configmg.md](../cleanroom/configmg.md#1-the-display-adapters-devnode)),
+with no change to the heaps. The driver's data segment (`NLPROBE /D`)
+already differs from SE before `DirectDrawCreate` in about 400 words,
+among them bus-type looking flags, so the choice is made when the
+desktop is enabled, not during `DirectDrawCreate`
+([ati-base.md](../cleanroom/ati-base.md#driver-data-before-directdrawcreate)).
+
 **C06c.** Compare direction-specific nonlocal blit caps and automatic
 placement against the operations the installed driver actually accepts.
 

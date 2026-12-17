@@ -52,7 +52,15 @@ debug port, so set `W98RW_TRACE=2` to get the DDRAW and Win16 traces
 into the same log (`w32: ...` lines) and `W98RW_REGTRACE=1` for the
 registry reads of the 32-bit driver DLLs. Together with
 `W98RW_W16TRACE=1` the log overflows; `W98RW_TRACE=2` with
-`W98RW_DDTRACE=1` alone keeps COM1 complete. `PCIMP.PCI`
+`W98RW_DDTRACE=1` alone keeps COM1 complete. `W98RW_ESCTRACE=1` logs
+each display escape a 32-bit caller sends (code, first input and output
+words, result; for ATI's 7306h requests also the buffers they point to)
+and every `GetPrivateProfileInt` read with its default. `NLPROBE /E`
+replays the read escapes of the ATI DLLs (7302h, 73F0h, 7306h, 7313h)
+and `DDVERSIONINFO` before and after `DirectDrawCreate`; `NLPROBE /D`
+saves the 16-bit driver's data segment (base from the 73F0h reply,
+7F00h bytes) to `C:\NLDS-BEFORE.BIN` and `C:\NLDS-CREATED.BIN`, for a
+word-by-word comparison with SE. `PCIMP.PCI`
 needs `PCI.DLL` in `C:\WINDOWS\SYSTEM` (`ntkern: PCIMP.PCI needs
 PCI.dll` otherwise).
 
