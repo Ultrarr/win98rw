@@ -417,6 +417,27 @@ EXPORT int WINAPI W98RW_GdiEscape16(int code, u32 pi, u32 po)
 /* Win32 buffers use a block the driver can reach, up to 4 KiB each way.
  * Escape, which has no output size, gets no output back. */
 #define ESC_MAX 4096
+/* W98RW_ESCTRACE=1: each escape a 32-bit caller sends the display
+ * driver, with the first input and output DWORDs (docs/cleanroom/ati-base.md) */
+static void esc_trace(int code, int n, const void *in, int no, const void *out, int r)
+{
+    static int on = -1;
+    if (on < 0) {
+        char t[4];
+        on = GetEnvironmentVariableA("W98RW_ESCTRACE", t, sizeof t) == 1 && t[0] == '1';
+    }
+    if (!on)
+        return;
+    const u32 *a = in, *b = out;
+    u32 iv[6] = { 0 }, ov[6] = { 0 };
+    for (int i = 0; i < 6 && a && (i + 1) * 4 <= n; i++)
+        iv[i] = a[i];
+    for (int i = 0; i < 6 && b && (i + 1) * 4 <= no; i++)
+        ov[i] = b[i];
+    dbgout("gdi: escape %x in %d [%x %x %x %x %x %x] out %d -> %d [%x %x %x %x %x %x]\n", code, n, iv[0], iv[1],
+           iv[2], iv[3], iv[4], iv[5], no, r, ov[0], ov[1], ov[2], ov[3], ov[4], ov[5]);
+}
+
 int drv_escape(int code, int n, const void *in, int no, void *out)
 {
     static u8 *buf;
@@ -436,6 +457,7 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
     int r = W98RW_GdiEscape16(code, pi, po);
     if (out && no)
         memcpy(out, buf + ESC_MAX, (u32)no);
+    esc_trace(code, n, in, no, out, r);
     return r;
 }
 
