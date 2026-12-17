@@ -15,7 +15,9 @@
  * /E sends the ATI display driver the escapes its own DLLs use to read
  * the driver's state (7302h, 73F0h, 7306h function 14000Bh, 7313h), with
  * the inputs seen on win98rw (W98RW_ESCTRACE), before and after
- * DirectDrawCreate, and dumps the replies.
+ * DirectDrawCreate, and dumps the replies. /D saves the driver's data
+ * segment (the 32 KiB around the shared block that escape 73F0h names)
+ * to C:\NLDS-BEFORE.BIN and C:\NLDS-CREATED.BIN, to compare driver state.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
 #define DIRECTDRAW_VERSION 0x0500
@@ -277,6 +279,31 @@ static void escapes(const char *when)
     DeleteDC(dc);
 }
 
+/* the display driver's data as its DLLs see it: the page the shared
+ * block of escape 73F0h lies in, 32 KiB */
+static void save_ds(const char *when)
+{
+    HDC dc = CreateDCA("DISPLAY", NULL, NULL, NULL);
+    DWORD in = 0x5C, out[23] = { 0 };
+    int r = ExtEscape(dc, 0x73F0, 4, (LPCSTR)&in, sizeof out, (LPSTR)out);
+    DeleteDC(dc);
+    DWORD base = out[2] & ~0xFFFu;
+    wsprintfA(line, "NLPROBE: data %s: escape %d, shared block %lx, base %lx", when, r, out[2], base);
+    note(line);
+    if (r <= 0 || !base || IsBadReadPtr((void *)base, 0x7F00))
+        return;
+    char name[40];
+    wsprintfA(name, "C:\\NLDS-%s.BIN", when);
+    HANDLE f = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return;
+    DWORD n;
+    WriteFile(f, (void *)base, 0x7F00, &n, NULL);
+    CloseHandle(f);
+    wsprintfA(line, "NLPROBE: data %s: %lu bytes in %s", when, n, name);
+    note(line);
+}
+
 void WINAPI start(void)
 {
     log_file = CreateFileA("C:\\NLPROBE.LOG", GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
@@ -285,7 +312,7 @@ void WINAPI start(void)
     else
         SetFilePointer(log_file, 0, NULL, FILE_END);
     const char *cmd = GetCommandLineA();
-    int regs = 0, pci = 0, esc = 0;
+    int regs = 0, pci = 0, esc = 0, ds = 0;
     for (const char *c = cmd; *c; c++)
         if (c[0] == '/' && (c[1] == 'R' || c[1] == 'r'))
             regs = 1;
@@ -293,6 +320,10 @@ void WINAPI start(void)
             pci = 1;
         else if (c[0] == '/' && (c[1] == 'E' || c[1] == 'e'))
             esc = 1;
+        else if (c[0] == '/' && (c[1] == 'D' || c[1] == 'd'))
+            ds = 1;
+    if (ds)
+        save_ds("BEFORE");
     if (esc)
         escapes("before");
     if (pci)
@@ -315,6 +346,8 @@ void WINAPI start(void)
     gart_values("created");
     if (esc)
         escapes("created");
+    if (ds)
+        save_ds("CREATED");
     if (pci)
         pci_dump("created");
     DDCAPS hw = { 0 }, em = { 0 };
