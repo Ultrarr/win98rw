@@ -5,7 +5,8 @@
  * of the buffers that changed, and the BIOS data byte 40:7Bh (bit 5 =
  * VDS present). Then the same with BX and ES:DI zero. For comparing
  * Windows 98 SE with win98rw (docs/plan/vxd.md, G09b). It also logs what
- * GlobalAlloc leaves in AX and DX for a fixed and a moveable block.
+ * GlobalAlloc leaves in AX and DX for a fixed and a moveable block, and
+ * what the ESS AudioDrive VxD's API gives ES1688.DRV (see aud()).
  * Built with Open Watcom (mk/win16.mk).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
@@ -88,6 +89,78 @@ static void one(const char *what, unsigned long a, int ptrs)
     }
 }
 
+/* The ESS AudioDrive VxD's protected-mode API (device 33F6h), as
+ * ES1688.DRV calls it after DRV_OPEN: EAX = 1, EDX = 0 (version, ECX = 2),
+ * then EDX = 1 with ES:BX = a 32-byte buffer (ECX = the devnode; 0 here).
+ * Logs the registers and the buffer. */
+static unsigned char abuf[64];
+static void aud(void)
+{
+    unsigned short s = 0, o = 0, i, k;
+    unsigned long entry;
+    _asm {
+        push es
+        push di
+        xor di, di
+        mov es, di
+        mov ax, 1684h
+        mov bx, 33F6h
+        int 2Fh
+        mov s, es
+        mov o, di
+        pop di
+        pop es
+    }
+    entry = (unsigned long)s << 16 | o;
+    wsprintf(line, "VDSPROBE: AUDDRV entry %04x:%04x", s, o);
+    note();
+    if (!entry)
+        return;
+    for (k = 0; k < 2; k++) {
+        unsigned short bseg = FP_SEG((void far *)abuf), boff = FP_OFF((void far *)abuf);
+        unsigned long kk = k;
+        for (i = 0; i < sizeof abuf; i++)
+            abuf[i] = 0xA5;
+        _asm {
+            .386
+            push es
+            push si
+            push di
+            push bp
+            mov es, bseg
+            movzx ebx, boff
+            mov eax, 1
+            mov ecx, kk
+            xor ecx, 1
+            shl ecx, 1
+            mov edx, kk
+            xor esi, esi
+            xor edi, edi
+            clc
+            call dword ptr entry
+            pushfd
+            pop dword ptr rfl
+            mov ra, eax
+            mov rb, ebx
+            mov rc, ecx
+            mov rd, edx
+            pop bp
+            pop di
+            pop si
+            pop es
+        }
+        wsprintf(line, "VDSPROBE: AUDDRV EDX=%lx: eax=%lx ebx=%lx ecx=%lx edx=%lx cf=%d", kk, ra, rb, rc, rd, (int)(rfl & 1));
+        note();
+        for (i = 0; i < sizeof abuf; i += 16) {
+            char *p = line;
+            p += wsprintf(p, "VDSPROBE:   +%02x:", i);
+            for (o = 0; o < 16; o++)
+                p += wsprintf(p, " %02x", abuf[i + o]);
+            note();
+        }
+    }
+}
+
 int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {
     OFSTRUCT of;
@@ -123,6 +196,7 @@ int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
             note();
         }
     }
+    aud();
     one("8102h with buffers", 0x8102, 1);
     one("8102h", 0x8102, 0);
     lstrcpy(line, "VDSPROBE: done");
