@@ -122,6 +122,36 @@ static void t_nonlocal(IDirectDraw *dd)
     HR(IDirectDrawSurface_GetSurfaceDesc(local, &d), DD_OK);
     CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
           "local surface caps %x", (unsigned)d.ddsCaps.dwCaps);
+    /* C06c: a texture that names no memory kind goes to the AGP heap
+     * first, as on Windows 98; LOCALVIDMEM keeps it local, and a plain
+     * surface reaches the AGP heap only by name */
+    DWORD nl_before = nl_free(dd2, NULL);
+    IDirectDrawSurface *tex_any = mk_surface(dd, 64, 32, 8, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY);
+    IDirectDrawSurface *tex_local = mk_surface(dd, 64, 32, 8, DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM);
+    IDirectDrawSurface *plain_any = mk_surface(dd, 64, 32, 8, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
+    HR(IDirectDrawSurface_GetSurfaceDesc(tex_any, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_NONLOCALVIDMEM,
+          "video texture caps %x, want nonlocal", (unsigned)d.ddsCaps.dwCaps);
+    HR(IDirectDrawSurface_GetSurfaceDesc(tex_local, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
+          "local texture caps %x", (unsigned)d.ddsCaps.dwCaps);
+    HR(IDirectDrawSurface_GetSurfaceDesc(plain_any, &d), DD_OK);
+    CHECK((d.ddsCaps.dwCaps & (DDSCAPS_NONLOCALVIDMEM | DDSCAPS_LOCALVIDMEM)) == DDSCAPS_LOCALVIDMEM,
+          "video plain caps %x, want local", (unsigned)d.ddsCaps.dwCaps);
+    DWORD nl_after = nl_free(dd2, NULL);
+    CHECK(nl_after <= nl_before - 64 * 32 && nl_after >= nl_before - 2 * 4096,
+          "nonlocal free %u after the video texture (was %u)", (unsigned)nl_after, (unsigned)nl_before);
+    IDirectDrawSurface_Release(tex_any);
+    IDirectDrawSurface_Release(tex_local);
+    IDirectDrawSurface_Release(plain_any);
+    CHECK(nl_free(dd2, NULL) == nl_before, "nonlocal free %u after the video texture went, want %u",
+          (unsigned)nl_free(dd2, NULL), (unsigned)nl_before);
+    /* blits between system and video memory are described by the driver
+     * (W16AGP.DRV lists none), not by the HEL */
+    CHECK(!hw.dwSVBCaps && !hw.dwVSBCaps && !hw.dwSSBCaps && !hw.dwSVBRops[0] && !hw.dwSSBRops[0],
+          "SVB %x VSB %x SSB %x caps, SVB rops %x: want the driver's (0)", (unsigned)hw.dwSVBCaps,
+          (unsigned)hw.dwVSBCaps, (unsigned)hw.dwSSBCaps, (unsigned)hw.dwSVBRops[0]);
+
     DWORD free1 = nl_free(dd2, NULL);
     CHECK(free1 <= free0 - 2 * 64 * 32 && free1 >= free0 - 4 * 4096, "nonlocal free %u after two surfaces (was %u)",
           (unsigned)free1, (unsigned)free0);

@@ -353,6 +353,32 @@ Without a reservation it clears the nonlocal caps and returns
 [HALTEST /N and NLPROBE](../testing/gart.md) distinguish the simulated
 heap from one supplied by an installed driver.
 
+Placement with a nonlocal heap follows SE on Rage Pro AGP with BASE
+(`NLPROBE /B`, 8 and 16 bpp, 86Box 440BX):
+
+| Request | SE and win98rw |
+|---|---|
+| `TEXTURE`, `TEXTURE \| VIDEOMEMORY` | nonlocal first, even with local memory free; local when the nonlocal heap is full |
+| `TEXTURE \| VIDEOMEMORY \| LOCALVIDMEM` | local only |
+| `OFFSCREENPLAIN`, with or without `VIDEOMEMORY` | local; never nonlocal unless `NONLOCALVIDMEM` is named |
+| plain surface with local memory full | system memory without a location, `DDERR_OUTOFVIDEOMEMORY` with `VIDEOMEMORY` |
+
+The driver's heap descriptions did not decide this: BASE lists the local
+heap with caps 0 and the nonlocal heap with caps 214h, so both accept
+textures. Mipmap levels and attached surfaces follow the memory of the
+first surface. Textures that the runtime keeps in system memory
+(managed textures, the software Direct3D HAL) stay there. With no
+nonlocal heap, placement is unchanged. Whether SE tries local memory or
+fails when the nonlocal heap is full was not measured. HALTEST /N checks
+the first three rows on `W16AGP.DRV`.
+
+The blit caps for each direction (`dwSVBCaps`, `dwVSBCaps`, `dwSSBCaps`
+and their ROP masks) are the driver's when a driver HAL is active, as on
+SE (BASE: SVB `DDCAPS_BLT` only, VSB and SSB none). win98rw used to
+report the HEL's caps for all three. Copies in every direction between
+system, local and nonlocal memory read back correctly on both systems,
+because the runtime emulates what the driver does not list.
+
 ## Blitters
 
 Chosen once at load (`blt_init`) from CPUID:
