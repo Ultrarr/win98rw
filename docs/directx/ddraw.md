@@ -97,8 +97,9 @@ and done the same way here:
   the colours it had, and `SetEntries` does not change it either. A
   GDI brush on the screen therefore writes the index of the nearest
   desktop colour, whatever the DirectDraw palette shows there.
-- In normal mode the palette goes into GDI's system palette at entries
-  10–245 only; the 20 static colours stay.
+- In normal mode the palette's entries 0–235 go into GDI's system
+  palette at 10–245 (DirectDraw entry 0 at 10, 90 at 100); the 20 static
+  colours stay.
 - A program that realizes a GDI palette in exclusive mode changes
   entries 10–245 and the DAC; `RealizePalette` returns the number of
   entries of the logical palette (256 for a full one), not the 236

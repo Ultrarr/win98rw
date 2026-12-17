@@ -136,8 +136,8 @@ static void t_palette(IDirectDraw *dd)
 }
 
 /* A palette on the primary of a program in normal mode on an 8-bit
- * desktop changes GDI's system palette at entries 10-245 only: the 20
- * static colours stay, as on Windows 98 SE (PALPROBE). */
+ * desktop puts its entries 0-235 into GDI's system palette at 10-245:
+ * the 20 static colours stay, as on Windows 98 SE (PALPROBE). */
 static void t_normal_palette(IDirectDraw *dd)
 {
     HDC sdc = GetDC(NULL);
@@ -157,7 +157,7 @@ static void t_normal_palette(IDirectDraw *dd)
     CHECK(GetSystemPaletteEntries(sdc, 0, 256, sys1) == 256, "system palette");
     int statics = 1, colours = 1;
     for (int i = 0; i < 256; i++) {
-        const PALETTEENTRY *want = i < 10 || i > 245 ? &sys0[i] : &e[i];
+        const PALETTEENTRY *want = i < 10 || i > 245 ? &sys0[i] : &e[i - 10];
         if (sys1[i].peRed != want->peRed || sys1[i].peGreen != want->peGreen || sys1[i].peBlue != want->peBlue)
             *(i < 10 || i > 245 ? &statics : &colours) = 0;
     }

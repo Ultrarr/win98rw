@@ -475,8 +475,8 @@ void hel_shown(const RECT *r)
  * - in exclusive mode only into the DAC; GDI's system palette (what
  *   GetSystemPaletteEntries reports and GDI matches colours to) keeps
  *   the desktop's colours;
- * - otherwise into GDI's system palette, entries 10-245 only: the 20
- *   static colours stay.
+ * - otherwise its entries 0-235 go into GDI's system palette at 10-245:
+ *   the 20 static colours stay.
  * A program that keeps the desktop's own 8-bit mode without exclusive
  * mode (Fallout's installer) changes GDI's palette: the desktop's colours
  * are kept here from the first change and come back when it is done
@@ -492,15 +492,15 @@ void hel_set_palette(int first, int n, const PALETTEENTRY *e)
     }
     if (!disp_setpal)
         return;
+    /* DirectDraw entries 0-235 land at 10-245 (PALPROBE on SE: DD 0 at
+     * 10, 90 at 100, 235 at 245) */
     int end = first + n;
-    if (first < 10) {
-        e += 10 - first;
-        first = 10;
-    }
-    if (end > 246)
-        end = 246;
+    if (end > 236)
+        end = 236;
     if (end <= first)
         return;
+    first += 10;
+    end += 10;
     if (!disp_owned && !desk_pal_kept && disp.bpp == 8) {
         HDC dc = GetDC(NULL);
         desk_pal_kept = GetSystemPaletteEntries(dc, 0, 256, desk_pal) == 256;
