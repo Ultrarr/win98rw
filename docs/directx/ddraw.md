@@ -210,12 +210,23 @@ buffer. A read-only lock still goes through the driver but leaves the
 surface stamp, overlays and VGA planes alone. For a partial write in
 Mode X, `Unlock` uses the rectangle saved by `Lock`.
 
+### Clippers and windowed programs
+
 For an explicit clip list, `GetClipList` and `Blt` walk all the rectangles
-in the clipper's private copy. `IsClipListChanged` checks whether the
-list has been replaced since the last full read. A window clipper
-compares its current visible client rectangle to the saved one. A
-destination clipper makes `BltFast` return `DDERR_UNSUPPORTED` before
-any write.
+in the clipper's private copy. A window clipper uses the visible part of
+the window's client area: the window DC's visible region
+(`GetRandomRgn(SYSRGN)`) moved to screen coordinates and cut to the
+screen, so windows above it are left out, top to bottom and left to
+right as Windows 98 SE lists them. Colour fills, keyed and other HEL
+copies through it leave a covering window alone, as SE does. With a
+rectangle `GetClipList` writes only the pieces inside it, but the size it
+asks for and `rcBound` describe the whole list and `*size` is left as
+the caller gave it. `IsClipListChanged` answers `TRUE` every time, for a
+window and for a list, before and after `GetClipList`, as SE does. A
+destination clipper makes `BltFast` return `DDERR_BLTFASTCANTCLIP`
+before any write, and a clipper with neither a window nor a list makes
+`Blt` return `DDERR_NOCLIPLIST`. These results come from
+[WCLPROBE](../testing/display.md#a-windows-clipper-on-the-shared-primary).
 
 For an HWND clipper on the desktop primary, GDI handles plain copies
 and stretches between indexed 8-bit, RGB555, RGB565 and conventional

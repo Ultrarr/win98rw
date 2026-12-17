@@ -295,8 +295,8 @@ struct clipper {
     int initialized;
     HWND hwnd;
     RGNDATA *list;
-    int fetched;                    /* GetClipList has filled a buffer */
-    RECT last_window;               /* client area at the last complete GetClipList */
+    RGNDATA *vis;                   /* the window's visible client area, screen coordinates */
+    DWORD vis_cap;                  /* rectangles vis has room for */
 };
 
 extern struct ddraw *excl_owner;    /* the object in exclusive mode */
@@ -394,9 +394,10 @@ void pal_to_dac(struct palette *p, const DDGAMMARAMP *ramp);
 /* clipper.c */
 HRESULT clip_create(DWORD flags, IDirectDrawClipper **out, int init);
 struct clipper *clip_from(IDirectDrawClipper *c);
-/* Borrow the list under DD_LOCK, or take one snapshot of the window. */
+/* Borrow the list under DD_LOCK, or take one snapshot of the window's
+ * visible region into the clipper. */
 struct clip_iter {
-    RECT bound, window;
+    RECT bound, whole;
     const RECT *next;
     DWORD left;
 };

@@ -57,7 +57,11 @@ A line of the log:
 ```
 
 milliseconds since the logger loaded, the thread, the interface pointer the
-program holds, the method with its arguments, the result. Rectangles,
+program holds, the method with its arguments, the result. A call that
+repeats the previous line exactly (Dune Runner polls `IsLost` in a loop
+between frames) is counted instead: the next different line is preceded
+by `repeated N more times`, and the summary adds N to that method. Without
+this, one Dune Runner session filled the disk with 95 MB of `IsLost`. Rectangles,
 GUIDs (by interface name where known), surface descriptions (with the
 pixel format, FourCC and colour keys when their flags say they are set),
 colour keys, the main fields of a `DDBLTFX` and sound buffer descriptions

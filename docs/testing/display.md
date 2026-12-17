@@ -260,6 +260,32 @@ win98rw use `W32RUN FLIPPROBE /T`. The results are in
 retrace bit over on every read of port 3DAh, so the counts of refused
 flips there depend on how often a driver reads it, not on time.
 
+### A window's clipper on the shared primary
+
+Build `build/WCLPROBE.EXE` with `make images`. On the 640×480×8 desktop
+it opens a 260×200 window and a topmost 120×90 popup over part of its
+client area, then works through `DDSCL_NORMAL`, the primary and a
+clipper set to the window. It logs the clip list relative to the client
+origin, `IsClipListChanged` around a move of the popup, and for each
+kind of `Blt` to the primary (colour fill, copy, stretch, source key,
+`DDBLT_ROP` `SRCCOPY`, a destination wider than the client area) which
+of four points takes the fill value: inside the client area, under the
+popup, in the window frame and on the desktop (`F` changed, `.` not).
+It also logs `BltFast` and `Lock` through the clipper, a clipper without
+a window, a clipper with its own list (`GetClipList` with a rectangle,
+a buffer that is too small, `SetClipList` while a window is set), and the
+list of a window that is partly off the screen, uncovered, minimized
+and hidden. Each part runs on the default device and on an
+emulation-only one. Without switches it appends to `C:\WCLPROBE.LOG`
+(for the Windows 98 StartUp folder); every line also goes to port E9h.
+On win98rw run `W32RUN WCLPROBE /T`, for example as the `Probe=` entry
+of `SHELL.INI` on a copy of `bench.img`.
+
+Windows 98 SE (QuickInstall with `CIRRUSMM.DRV` in QEMU `-vga cirrus`)
+and win98rw now give the same results except for the client area's
+height (173 lines on SE, 174 on win98rw: the caption). See
+[ddraw.md](../directx/ddraw.md#clippers-and-windowed-programs).
+
 ### Off-screen video memory to the screen
 
 Build `build/VSPROBE.EXE` with `make images`. Full screen at 640×480×8

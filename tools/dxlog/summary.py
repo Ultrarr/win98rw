@@ -36,9 +36,16 @@ def args(s):
     return d
 surf={}
 cnt=collections.Counter(); fails=collections.Counter(); feat=collections.defaultdict(collections.Counter)
+rep=re.compile(r'^\s*\d+\s+[0-9a-f]+\s+repeated (\d+) more times')
+prev=None
 for raw in open(sys.argv[1], encoding='latin1'):
+    r=rep.match(raw)
+    if r and prev:
+        cnt[prev]+=int(r.group(1))
+        continue
     m=line.match(raw)
     if not m: continue
+    prev=m.group(4)
     _,_,_,meth,a,res=m.groups(); A=args(a); short=meth.split('::')[-1]
     iface=meth.split('::')[0] if '::' in meth else ''
     cnt[meth]+=1

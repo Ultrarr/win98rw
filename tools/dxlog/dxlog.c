@@ -64,16 +64,38 @@ static void put(const char *s, int n)
     }
 }
 
+/* A call that repeats the previous line exactly (a game polling IsLost
+ * in a loop) is counted, not written: the next different line is
+ * preceded by "repeated N more times". */
+static char last[1024];
+static int last_n;
+static DWORD repeats;
+
 static void vlog(const char *iface, const char *fmt, va_list a)
 {
-    char b[1024];
+    char b[1100];
     init();
     EnterCriticalSection(&cs);
     int n = snprintf(b, sizeof b, "%8lu %4lx ", GetTickCount() - t0, GetCurrentThreadId() & 0xFFFF);
+    int body = n;
     if (iface)
         n += snprintf(b + n, sizeof b - n, "%s ", iface);
     int m = vsnprintf(b + n, sizeof b - n - 2, fmt, a);
     n = m < 0 || n + m > (int)sizeof b - 3 ? (int)sizeof b - 3 : n + m;
+    if (n - body == last_n && !memcmp(b + body, last, (size_t)last_n)) {
+        repeats++;
+        LeaveCriticalSection(&cs);
+        return;
+    }
+    if (repeats) {
+        char r[64];
+        int k = snprintf(r, sizeof r, "%8lu %4lx repeated %lu more times\r\n", GetTickCount() - t0,
+                         GetCurrentThreadId() & 0xFFFF, repeats);
+        put(r, k);
+        repeats = 0;
+    }
+    last_n = n - body < (int)sizeof last ? n - body : 0;
+    memcpy(last, b + body, (size_t)last_n);
     b[n++] = '\r';
     b[n++] = '\n';
     put(b, n);
