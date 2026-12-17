@@ -29,6 +29,11 @@
 ;      the answer of the last one when its EDX was our reference data
 ;      (else -1); VKD_Define_Hot_Key and VKD_Local_Disable/Enable_Hot_Key
 ;      add a seventh dword: 1 when Define left CF clear
+;   8  the DirectSound device (357Eh), as a sound VxD with a DirectSound
+;      HAL uses it (6 dwords): Get_Version's EAX, the HRESULTs of
+;      DSOUND_RegisterDeviceDriver for a stand-in driver object, 1 when
+;      ESP is back where it was after the C calls, the HRESULT for a null
+;      object, then DSOUND_DeregisterDeviceDriver for our object, twice
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -64,6 +69,7 @@ VMD_ID                  equ 0Ch
 V86MMGR_ID              equ 06h
 VMM_ID                  equ 01h
 VKD_ID                  equ 0Dh
+DSOUND_ID               equ 357Eh
 TESTVEC                 equ 0F1h
 
         section .text
@@ -126,6 +132,8 @@ dioc:
         je      vmmsvc
         cmp     eax, 7
         je      sndsvc
+        cmp     eax, 8
+        je      dssvc
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -523,6 +531,43 @@ sndsvc:
         xor     eax, eax
         jmp     dioc.out
 
+; code 8 (ESI = DIOCParams; ends at dioc.out)
+dssvc:
+        mov     eax, 122
+        cmp     dword [esi + DP_cbOutBuffer], 24
+        jb      dioc.out
+        mov     edi, [esi + DP_lpvOutBuffer]
+        VxDCall DSOUND_ID, 0            ; Get_Version
+        mov     [edi + 0], eax
+        mov     ebx, esp
+        push    1
+        push    fakedrv
+        VxDCall DSOUND_ID, 1            ; DSOUND_RegisterDeviceDriver
+        add     esp, 8
+        mov     [edi + 4], eax
+        cmp     esp, ebx
+        sete    byte [edi + 8]
+        and     dword [edi + 8], 0FFh
+        push    0
+        push    0
+        VxDCall DSOUND_ID, 1            ; a null object
+        add     esp, 8
+        mov     [edi + 12], eax
+        push    1
+        push    fakedrv
+        VxDCall DSOUND_ID, 2            ; DSOUND_DeregisterDeviceDriver
+        add     esp, 8
+        mov     [edi + 16], eax
+        push    1
+        push    fakedrv
+        VxDCall DSOUND_ID, 2            ; no longer registered
+        add     esp, 8
+        mov     [edi + 20], eax
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 24
+        xor     eax, eax
+        jmp     dioc.out
+
 ; SHELL_Message's callback: EAX = the answer, EDX = the reference data
 msgdone:
         inc     dword [mcount]
@@ -565,6 +610,7 @@ savcs:  dw      0
 savip:  dw      0
 namebuf: times 64 db 0
 mcount: dd      0
+fakedrv: dd     0                       ; stands in for an IDsDriver; never called
 manswer: dd     0
 logline: db     'DIOCTEST boot log line', 13, 10
 logline_len equ $ - logline

@@ -320,6 +320,76 @@ static u32 dd_cache_type(u32 lo, u32 hi, u32 len, u32 type)
 struct ddb ddraw_ddb = { .req_device = 0x4A, .name = "DDRAW   " };
 static u32 ddraw_tab[4];
 
+/* --------------------------------------------------- DirectSound (357Eh)
+ *
+ * A sound VxD with a DirectSound HAL hands its IDsDriver object to the
+ * DirectSound device when its card starts and takes it back when the card
+ * stops: service 1 DSOUND_RegisterDeviceDriver(pIDsDriver, dwFlags) and
+ * service 2 DSOUND_DeregisterDeviceDriver(pIDsDriver, dwFlags), C calls
+ * that return an HRESULT (docs/cleanroom/vxd-services.md §20). The device
+ * keeps the objects for DirectSound; it calls none of their methods here.
+ * Service 0, Get_Version, is not linked by any pack VxD but is answered as
+ * every device's is. */
+#define DS_OK 0u
+#define DSERR_INVALIDPARAM 0x80070057u
+#define DSERR_OUTOFMEMORY 0x8007000Eu
+#define DS_DRIVERS 8
+
+static struct { u32 drv, flags; } ds_drivers[DS_DRIVERS];
+
+static void ds_version(struct sregs *f)
+{
+    f->eax = 0x0400;
+    f->eflags &= ~EFL_CF;
+}
+
+static u32 ds_register(u32 drv, u32 flags)
+{
+    u32 r = DSERR_INVALIDPARAM;
+    if (drv) {
+        int i, free = -1;
+        for (i = 0; i < DS_DRIVERS && ds_drivers[i].drv != drv; i++)
+            if (free < 0 && !ds_drivers[i].drv)
+                free = i;
+        if (i == DS_DRIVERS && free >= 0) {
+            ds_drivers[free].drv = drv;
+            ds_drivers[free].flags = flags;
+            r = DS_OK;
+        } else if (i == DS_DRIVERS) {
+            r = DSERR_OUTOFMEMORY;
+        }
+    }
+    kprintf("dsound: register driver %x flags %x: %x\n", drv, flags, r);
+    return r;
+}
+
+static u32 ds_deregister(u32 drv, u32 flags)
+{
+    u32 r = DSERR_INVALIDPARAM;
+    for (int i = 0; drv && i < DS_DRIVERS; i++)
+        if (ds_drivers[i].drv == drv) {
+            ds_drivers[i].drv = 0;
+            r = DS_OK;
+        }
+    kprintf("dsound: deregister driver %x flags %x: %x\n", drv, flags, r);
+    return r;
+}
+
+/* The n-th registered IDsDriver (ring-0 address), 0 past the end. */
+u32 dsound_vxd_driver(int n, u32 *flags)
+{
+    for (int i = 0; i < DS_DRIVERS; i++)
+        if (ds_drivers[i].drv && n-- == 0) {
+            if (flags)
+                *flags = ds_drivers[i].flags;
+            return ds_drivers[i].drv;
+        }
+    return 0;
+}
+
+struct ddb dsound_ddb = { .req_device = 0x357E, .name = "DSOUND  " };
+static u32 dsound_tab[4];
+
 /* ------------------------------------------------------------- tables */
 
 void vxdsys_services(void)
@@ -388,4 +458,11 @@ void vxdsys_services(void)
     };
     vmm_builtin(&ddraw_ddb, ddraw_tab, sizeof ddraw_tab / 4, ddraw, sizeof ddraw / sizeof ddraw[0]);
     TAB_FN(ddraw_tab, 0x01, dd_cache_type);
+
+    static const struct builtin_svc dsound[] = {
+        { 0x00, ds_version },
+    };
+    vmm_builtin(&dsound_ddb, dsound_tab, sizeof dsound_tab / 4, dsound, sizeof dsound / sizeof dsound[0]);
+    TAB_FN(dsound_tab, 0x01, ds_register);
+    TAB_FN(dsound_tab, 0x02, ds_deregister);
 }

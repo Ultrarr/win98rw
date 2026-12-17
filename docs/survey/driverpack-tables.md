@@ -8,7 +8,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
-| VxD (LE) | 309 | 300 | 177 |
+| VxD (LE) | 309 | 300 | 199 |
 | 16-bit (NE: .DRV, .DLL) | 312 | 233 | 208 |
 | Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 434 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 7 |
@@ -22,13 +22,12 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | HDC | 35 | 1 | 22 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
 | NIC | 43 | 0 | 4 of 71 |
-| SND | 41 | 2 | 284 of 395 |
+| SND | 41 | 9 | 306 of 395 |
 
 ## VxD devices that are not there at all
 
 | Missing | Files that need it |
 |---|---|
-| DSOUND (DirectSound VxD) 357Eh | 41 |
 | APM 0026h | 17 |
 | VMCPD 0011h | 14 |
 | PERF 0048h | 14 |
@@ -400,25 +399,25 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_winbond_w89c940 | 1 | 0 | NDIS.SYS (module) |
 | base\[SND]_analog_devices_ad1812 | 2 | 1 | CONFIGMG._CONFIGMG_Modify_Res_Des |
 | base\[SND]_analog_devices_ad1815_ad1816 | 7 | 6 | PERF 0048h (device), VMCPD 0011h (device), VMM.Install_Mult_IO_Handlers, VMM.OpenFile |
-| base\[SND]_analog_devices_ad1817 | 3 | 2 | DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_avance_als1xx | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_aztech_3328_pci168 | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), VDMAD.VDMAD_Scatter_Lock, VDMAD.VDMAD_Scatter_Unlock |
-| base\[SND]_cmedia_cm8330 | 8 | 6 | DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_crystal_cs423x | 8 | 5 | MMSYSTEM.808, MMSYSTEM.809, DSOUND (DirectSound VxD) 357Eh (device), VMM.Install_Mult_IO_Handlers |
-| base\[SND]_ess_es1938_solo | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), VMM.Unhook_PM_Fault, VMM.Unhook_V86_Fault, unknown 3AB7h (device) |
-| base\[SND]_ess_isa_all | 20 | 12 | DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_fortemedia_fm801 | 13 | 10 | MMSYSTEM.701, SETUPX.377, DSOUND (DirectSound VxD) 357Eh (device), VDMAD.VDMAD_Scatter_Lock |
+| base\[SND]_analog_devices_ad1817 | 3 | 3 |  |
+| base\[SND]_avance_als1xx | 4 | 4 |  |
+| base\[SND]_aztech_3328_pci168 | 7 | 6 | VDMAD.VDMAD_Scatter_Lock, VDMAD.VDMAD_Scatter_Unlock |
+| base\[SND]_cmedia_cm8330 | 8 | 8 |  |
+| base\[SND]_crystal_cs423x | 8 | 5 | MMSYSTEM.808, MMSYSTEM.809, VMM.Install_Mult_IO_Handlers, VMM.Remove_Mult_IO_Handlers |
+| base\[SND]_ess_es1938_solo | 7 | 6 | VMM.Unhook_PM_Fault, VMM.Unhook_V86_Fault, unknown 3AB7h (device) |
+| base\[SND]_ess_isa_all | 20 | 20 |  |
+| base\[SND]_fortemedia_fm801 | 13 | 10 | MMSYSTEM.701, SETUPX.377, VDMAD.VDMAD_Scatter_Lock, VMCPD 0011h (device) |
 | base\[SND]_gus_pnp | 4 | 1 | MMSYSTEM.707, MMSYSTEM.708, MMSYSTEM.711, MMSYSTEM.401 |
-| base\[SND]_mediagx | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device) |
-| base\[SND]_mozart_601 | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_mediagx | 4 | 4 |  |
+| base\[SND]_mozart_601 | 5 | 5 |  |
 | base\[SND]_opti_924 | 5 | 4 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
 | base\[SND]_opti_929 | 6 | 5 | CONFIGMG._CONFIGMG_Register_DevLoader, CONFIGMG._CONFIGMG_Set_HW_Prof_Flags |
-| base\[SND]_opti_931 | 6 | 5 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags, DSOUND (DirectSound VxD) 357Eh (device) |
+| base\[SND]_opti_931 | 6 | 5 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
 | base\[SND]_rockwell_riptide_(no_modem) | 17 | 15 | CONFIGMG._CONFIGMG_Delete_Range, CONFIGMG._CONFIGMG_Enable_DevNode, CONFIGMG._CONFIGMG_Free_Range_List, CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data |
-| base\[SND]_sis_7018 | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), VMM._EnterMustComplete, VMM._LeaveMustComplete |
-| base\[SND]_via_686 | 4 | 3 | DSOUND (DirectSound VxD) 357Eh (device), PCCARD 097Ch (device) |
-| base\[SND]_yamaha_dsxg | 10 | 9 | CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, DSOUND (DirectSound VxD) 357Eh (device), unknown 3AB7h (device) |
-| base\[SND]_yamaha_opl3sax | 5 | 4 | DSOUND (DirectSound VxD) 357Eh (device), DWCFGMG 0034h (device), VMM.Install_Mult_IO_Handlers, VMM.Remove_Mult_IO_Handlers |
+| base\[SND]_sis_7018 | 5 | 4 | VMM._EnterMustComplete, VMM._LeaveMustComplete |
+| base\[SND]_via_686 | 4 | 3 | PCCARD 097Ch (device) |
+| base\[SND]_yamaha_dsxg | 10 | 9 | CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, unknown 3AB7h (device) |
+| base\[SND]_yamaha_opl3sax | 5 | 4 | DWCFGMG 0034h (device), VMM.Install_Mult_IO_Handlers, VMM.Remove_Mult_IO_Handlers, unknown 3AB7h (device) |
 | base\[SND]_yamaha_sw1000xg | 2 | 1 | VTD.VTD_Get_Date_And_Time |
 | extra\[GFX]_3dfx_voodoo_5 | 10 | 9 | PCI 0043h (device) |
 | extra\[GFX]_3dfx_voodoo_banshee | 11 | 11 |  |
@@ -441,21 +440,21 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | extra\[HDC]_mediagx | 0 | 0 |  |
 | extra\[HDC]_via_ata_pata | 2 | 0 | SCSIPORT.SYS (module), APM 0026h (device), VXDLDR._PELDR_GetEntryPoint, VXDLDR._PELDR_GetModuleHandle |
 | extra\[SND]_andrew-hoffman_hdaudio | 1 | 1 |  |
-| extra\[SND]_aureal_vortex_2 | 34 | 20 | VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device) |
-| extra\[SND]_aureal_vortex_8810 | 36 | 20 | VCOMM 002Bh (device), VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree |
-| extra\[SND]_aureal_vortex_8820 | 30 | 18 | SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device), VMM.Set_Thread_Time_Out |
-| extra\[SND]_avance_logic_ac97 | 4 | 2 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
-| extra\[SND]_avance_logic_als300 | 3 | 2 | DSOUND (DirectSound VxD) 357Eh (device) |
-| extra\[SND]_avance_logic_als4000 | 4 | 2 | DSOUND (DirectSound VxD) 357Eh (device), MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405 |
-| extra\[SND]_aztech_waverider_platinum_3d | 14 | 12 | DSOUND (DirectSound VxD) 357Eh (device), MMSYSTEM.354 |
+| extra\[SND]_aureal_vortex_2 | 34 | 21 | VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device) |
+| extra\[SND]_aureal_vortex_8810 | 36 | 21 | VCOMM 002Bh (device), VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree |
+| extra\[SND]_aureal_vortex_8820 | 30 | 19 | SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device), VMM.Set_Thread_Time_Out |
+| extra\[SND]_avance_logic_ac97 | 4 | 3 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
+| extra\[SND]_avance_logic_als300 | 3 | 3 |  |
+| extra\[SND]_avance_logic_als4000 | 4 | 3 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
+| extra\[SND]_aztech_waverider_platinum_3d | 14 | 13 | MMSYSTEM.354 |
 | extra\[SND]_cmedia_cm8329 | 2 | 1 | PCCARD 097Ch (device) |
-| extra\[SND]_cmedia_cm8338 | 12 | 9 | DSOUND (DirectSound VxD) 357Eh (device), MMSYSTEM.801, MMSYSTEM.804, MMSYSTEM.404 |
-| extra\[SND]_cmedia_cm8378 | 11 | 10 | DSOUND (DirectSound VxD) 357Eh (device), SHELL._SHELL_ShellExecute |
+| extra\[SND]_cmedia_cm8338 | 12 | 10 | MMSYSTEM.801, MMSYSTEM.804, MMSYSTEM.404, MMSYSTEM.405 |
+| extra\[SND]_cmedia_cm8378 | 11 | 10 | SHELL._SHELL_ShellExecute |
 | extra\[SND]_creative_sblive | 15 | 11 | MMSYSTEM.421, MMSYSTEM.514, MMSYSTEM.804, PERF 0048h (device) |
-| extra\[SND]_creative_sbpci128 | 7 | 6 | DSOUND (DirectSound VxD) 357Eh (device), PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
-| extra\[SND]_crystal_cs4280 | 24 | 19 | PERF 0048h (device), DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
-| extra\[SND]_crystal_cs462x | 22 | 17 | PERF 0048h (device), DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
-| extra\[SND]_ensoniq_ES1370 | 10 | 8 | DSOUND (DirectSound VxD) 357Eh (device), PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
-| extra\[SND]_trident_4dwave | 11 | 9 | DSOUND (DirectSound VxD) 357Eh (device), VMCPD 0011h (device), COMMCTRL.159, GDI.377 |
+| extra\[SND]_creative_sbpci128 | 7 | 6 | PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
+| extra\[SND]_crystal_cs4280 | 24 | 19 | PERF 0048h (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
+| extra\[SND]_crystal_cs462x | 22 | 17 | PERF 0048h (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
+| extra\[SND]_ensoniq_ES1370 | 10 | 8 | PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
+| extra\[SND]_trident_4dwave | 11 | 9 | VMCPD 0011h (device), COMMCTRL.159, GDI.377, KERNEL.55 |
 | extra\[SND]_via_vinyl_ac97 | 1 | 1 |  |
 | extra\[SND]_zoltrix_av306 | 2 | 1 | PCCARD 097Ch (device) |

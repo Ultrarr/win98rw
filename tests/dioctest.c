@@ -146,6 +146,14 @@ void __stdcall start(void)
     CHECK(sv[4] == 1 && sv[5] == 6, "SHELL_Message's callback ran %lu time(s) with IDYES and our data (%ld)",
           sv[4], (long)sv[5]);
 
+    /* the DirectSound device a sound VxD with a DirectSound HAL registers with */
+    DWORD ds[6] = { 0 };
+    CHECK(DeviceIoControl(b, 8, NULL, 0, ds, sizeof ds, &n, NULL) && n == sizeof ds, "DirectSound VxD services");
+    CHECK(ds[0] == 0x400, "DSOUND version %lx", ds[0]);
+    CHECK(ds[1] == 0 && ds[2] == 1, "DSOUND_RegisterDeviceDriver %lx, C call leaves ESP %lu", ds[1], ds[2]);
+    CHECK(ds[3] == 0x80070057u, "a null driver object %lx", ds[3]);
+    CHECK(ds[4] == 0 && ds[5] == 0x80070057u, "DSOUND_DeregisterDeviceDriver %lx, again %lx", ds[4], ds[5]);
+
     CHECK(CloseHandle(b), "close the second handle");
     CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);
     CHECK(CloseHandle(a), "close the first handle");

@@ -44,7 +44,7 @@ build directories. Compare with Windows 98 SE on the same profile.
 |---|---|---|
 | 86Box | [C06d · BASE nonlocal heap](plan/display.md#c06-nonlocal-video-memory) | `GARTPhysAddress` and the AGP command registers now match SE, yet the 16-bit DDHALINFO still lists no nonlocal heap. Left to compare with SE: the monitor data in DISPLAYINFO and the mini-VDD's 83h replies. |
 | QEMU | [F05a · MechWarrior 2 Mercenaries](plan/directx.md#f05a-mercenaries) | Compare the same menu click with and without SB16. Follow up with a full [Worms match and X-COM flips](plan/games.md#b-games) after #447 and #436. |
-| Host | [Driver pack priority gaps](DRIVERPACK-SURVEY.md#priority-gaps) | The sound VxDs' SHELL, boot log and VKD services are there. The DirectSound VxD (357Eh) is the only gap left for 7 sound folders. Load a BASE sound VxD (ESS ISA) on QEMU next. |
+| Host | [Driver pack priority gaps](DRIVERPACK-SURVEY.md#priority-gaps) | The sound VxDs' SHELL, boot log, VKD and DirectSound (357Eh, [G09](plan/vxd.md#g09-directsound-vxd)) services are there. Next: a BASE sound VxD (ESS) registers its DirectSound HAL on 86Box. |
 
 A reproducible kernel hang or heap corruption takes priority. Use the next
 diagnostic build for [H01 · the original Wine sequence](plan/win32.md#h-stability-and-compatibility).

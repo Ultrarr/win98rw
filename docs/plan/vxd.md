@@ -53,7 +53,8 @@ virtual disks for write tests.
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
-| G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps). |
+| G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps) (G09). |
+| G09 | Partial (#469) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link; a BASE sound VxD on 86Box registers its HAL, then DirectSound plays through it. |
 
 ### G08. Driver pack survey
 
@@ -78,6 +79,23 @@ Win32 434 of 483, kernel mode 7 of 123. The [priority gaps](../DRIVERPACK-SURVEY
 rank the rest by blocked folders, with a test for each; the DirectSound
 VxD (357Eh) leads. Missing imports are counted apart from run-time
 failures.
+
+### G09. DirectSound VxD
+
+**G09a · Services.** Done (#469). The kernel has the DirectSound device
+(357Eh) with `DSOUND_RegisterDeviceDriver` and
+`DSOUND_DeregisterDeviceDriver` ([vxd-services.md](../cleanroom/vxd-services.md)
+section 20), checked by DIOCTEST code 8. In the [pack report](../survey/driverpack-tables.md)
+VxDs that link rise from 177 to 199 of 300; sound folders with every file
+complete from 2 to 9 (AD1817, ALS1xx, ALS300, CM8330, ESS ISA, MediaGX,
+Mozart). Our DSOUND.DLL does not use a registered `IDsDriver` yet.
+
+**G09b · A HAL registers.** Load a BASE sound VxD on 86Box (ESS
+AudioDrive) and see its `dsound: register driver` line; this also
+confirms the C convention on a real caller.
+
+**G09c · Hardware buffers.** DSOUND.DLL creates buffers through the
+registered `IDsDriver` (ring-0 calls from ring 3), DSTEST plays on it.
 
 ## Other open issues
 
