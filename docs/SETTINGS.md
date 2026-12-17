@@ -108,7 +108,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `LINKS` | `0`, `1` | kernel | every VMM/VxD service a VxD links to, in order |
 | `IFSLOG`, `IOSLOG`, `LFNLOG`, `USBLOG` | `0`, `1` | kernel | every file system driver call, IOS request, long file name call from DOS, USB transfer |
 | `PMAPILOG` | `0`, `1` | kernel | every VxD protected-mode API entry a program asks for (INT 2Fh AX=1684h) and every call into a loaded VxD's API, with registers in and out (`vmm: PM API ...`) |
-| `DPMITRACE` | `0`, `1` | kernel | every software interrupt a protected-mode program or 16-bit driver makes (except INT 31h), with registers and the caller's address (`dpmi: INT ...`); DOS machines' programs are marked `(DOS VM)`. Very long: for one program's start-up |
+| `DPMITRACE` | `0`, `1` | kernel | every software interrupt a protected-mode program or 16-bit driver makes (except INT 31h and the idle call INT 2Fh AX=1680h), with registers and the caller's address (`dpmi: INT ...`); DOS machines' programs are marked `(DOS VM)`. Very long: for one program's start-up |
 | `PCSPKTAP` | number | WINMM | tests: the speaker's counts to the kernel log |
 
 For `UMB`, `SOUND` and `DMPORT`, an explicit `auto` (any case) selects

@@ -536,7 +536,7 @@ int dpmi_trap(struct regs *r)
         }
         if (dpmi_trace < 0)            /* W98RW_DPMITRACE: every INT a client makes */
             dpmi_trace = vmm_flag("W98RW_DPMITRACE");
-        if (dpmi_trace > 0 && vec != 0x31)
+        if (dpmi_trace > 0 && vec != 0x31 && !(vec == 0x2F && LO16(r->eax) == 0x1680))   /* not the idle call */
             kprintf("dpmi: INT %x ax=%x bx=%x cx=%x dx=%x es:di=%x:%x at %x:%x%s\n", vec, LO16(r->eax), LO16(r->ebx), LO16(r->ecx), LO16(r->edx),
                     LO16(r->es), LO16(r->edi), LO16(r->cs), r->eip, DOSHOST ? " (DOS VM)" : "");
         if (vec == 0x21 && is_default(0x21) && vm_dos_gate(r, (u8)(r->eax >> 8), 0))
