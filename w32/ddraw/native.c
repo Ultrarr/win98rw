@@ -935,6 +935,14 @@ int native_init(void)
     native.caps.ddsCaps = hal.ddCaps.ddsCaps;
     native.caps.ddsCaps.dwCaps = (native.caps.ddsCaps.dwCaps & ~DDSCAPS_NONLOCALVIDMEM) | nl_ddscaps;
     memcpy(native.caps.dwRops, hal.ddCaps.dwRops, sizeof native.caps.dwRops);
+    /* Blits between system and video memory are the driver's to describe:
+     * Win98 reports its SVB/VSB/SSB caps and rops, not the HEL's. */
+    native.caps.dwSVBCaps = hal.ddCaps.dwSVBCaps;
+    native.caps.dwVSBCaps = hal.ddCaps.dwVSBCaps;
+    native.caps.dwSSBCaps = hal.ddCaps.dwSSBCaps;
+    memcpy(native.caps.dwSVBRops, hal.ddCaps.dwSVBRops, sizeof native.caps.dwSVBRops);
+    memcpy(native.caps.dwVSBRops, hal.ddCaps.dwVSBRops, sizeof native.caps.dwVSBRops);
+    memcpy(native.caps.dwSSBRops, hal.ddCaps.dwSSBRops, sizeof native.caps.dwSSBRops);
     native.caps.ddsCaps.dwCaps |= hel_vga_caps();
     native.caps.dwVidMemTotal = heap_hi > heap_lo ? heap_hi - heap_lo : 0;
     native.cb.SetMode = (LPDDHAL_SETMODE)n_SetMode;

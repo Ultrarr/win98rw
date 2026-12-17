@@ -165,6 +165,16 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
         vram = 0;
         s->vram_caps = 1;
     }
+    /* With an AGP heap in place, Windows 98 puts a texture that names
+     * no memory kind (no LOCALVIDMEM) in nonlocal memory first, even
+     * while local memory is free, and uses local memory only when the
+     * AGP heap is full. Other surfaces go there only by name. */
+    if ((vram || want_vram) && (caps & DDSCAPS_TEXTURE) && !(caps & DDSCAPS_LOCALVIDMEM) && native_nonlocal() &&
+        SUCCEEDED(native_place_nonlocal(s))) {
+        memset(s->bits, 0, (DWORD)s->gbl.lPitch * s->desc.dwHeight);
+        s->gen = mode_gen;
+        return DD_OK;
+    }
     if (vram || want_vram) {
         HRESULT placed = native_place(s);
         if (FAILED(placed) && vram)

@@ -60,7 +60,11 @@ replays the read escapes of the ATI DLLs (7302h, 73F0h, 7306h, 7313h)
 and `DDVERSIONINFO` before and after `DirectDrawCreate`; `NLPROBE /D`
 saves the 16-bit driver's data segment (base from the 73F0h reply,
 7F00h bytes) to `C:\NLDS-BEFORE.BIN` and `C:\NLDS-CREATED.BIN`, for a
-word-by-word comparison with SE. `PCIMP.PCI`
+word-by-word comparison with SE. `NLPROBE /B` logs the blit caps for
+each direction, copies a pattern with `Blt` and `BltFast` between
+system, local and nonlocal memory and reads it back, then shows where
+textures and plain surfaces land with and without a memory kind, also
+after local memory is filled (C06c). `PCIMP.PCI`
 needs `PCI.DLL` in `C:\WINDOWS\SYSTEM` (`ntkern: PCIMP.PCI needs
 PCI.dll` otherwise).
 

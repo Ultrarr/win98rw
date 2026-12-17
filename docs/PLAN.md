@@ -42,7 +42,7 @@ build directories. Compare with Windows 98 SE on the same profile.
 
 | Where | Start here | What decides the next step |
 |---|---|---|
-| 86Box | [C06d · BASE nonlocal heap](plan/display.md#c06-nonlocal-video-memory) | `GARTPhysAddress` and the AGP command registers now match SE, yet the 16-bit DDHALINFO still lists no nonlocal heap. Left to compare with SE: the monitor data in DISPLAYINFO and the mini-VDD's 83h replies. |
+| 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). Next on 86Box: D04 needs a comparable ATI video BIOS on both systems. |
 | QEMU | [B · games](plan/games.md#b-games) | Worms ran its menus and a full match in QEMU and on BASE PCI (B03 Done); next X-COM flips after #436 (B04). |
 | Host | [Driver pack priority gaps](DRIVERPACK-SURVEY.md#priority-gaps) | ES1688 (BASE, ESS) registers its DirectSound HAL on 86Box and its IRQ 7 reaches the driver ([G09b](plan/vxd.md#g09-directsound-vxd), Done); next: DSOUND.DLL buffers through a registered `IDsDriver` (G09c). Wave playback with ES1688 on 86Box is an open issue there. |
 
