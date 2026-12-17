@@ -428,6 +428,30 @@ at 16 bpp on Rage Pro PCI and AGP, LT Pro AGP and XL PCI. On PCI
 Jazz 2 again started the CASTLE1 game loop at 8 bpp. All 21 samples
 were readable, including those after movement and jump input.
 
+### LT Pro AGP and XL PCI with the default start
+
+On 17 December 2026 (build 0a1e53a, 86Box 11669, P3B-F with a
+Pentium II for LT Pro AGP `1002:4C42`, the PCI profile for XL
+`1002:4752`) BASE was installed with `DRVINST` from `ATII9XAE.INF` and
+started without `W98RW_DDRAW_WC` or `W98RW_VDD_PNP`. Each check used a
+fresh disk. Both cards passed:
+
+| Check | LT Pro AGP | XL PCI |
+|---|---|---|
+| `DISPCHK /D` from 8 bpp (8 → 16 → 8) | pass, primary F0800000h | pass, primary F0800000h |
+| HALTEST `/V` at 16 bpp | pass, 7,749,632 bytes free, pitch 512 | pass, same values |
+| HALTEST `/T` at 16 bpp | 95,013 copies/s, 92,053 fills/s | 86,720 copies/s, 86,720 fills/s |
+| HALTEST `/M` 8 → 16 → 8 | pass | pass |
+| HALTEST `/M` 16 → 8 → 16 | pass | pass |
+| Jazz 2 at 8 bpp | CASTLE1, 16/16 samples | CASTLE1, 16/16 samples |
+
+Jazz 2 1.23 at 640×480×8 on the BASE desktop reached the CASTLE1
+game loop on both cards. All 16 samples had the game in front, and
+the last four showed the level. JAZZ2.LOG reported 8168 KB of video
+memory and found DirectDraw and Direct3D.
+
+No log had a panic or a fault.
+
 ## ATI BASE with eBMMode off
 
 The [Windows 98 SE reference](../cleanroom/ati-base.md#windows-98-se-controls)
