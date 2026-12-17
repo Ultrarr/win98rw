@@ -417,12 +417,16 @@ want video && for p in "486 20" "pentium3 64"; do
     (( $(qemu_level "$cpu") < cpu_level )) && continue
     [[ $cpu == 486 ]] && cpu=486,+apic
     rm -f "$log"
+    # a second display card behind a PCI-to-PCI bridge at 00:10.0: its
+    # node is named by the device/function path, 00 80 00 (configmg.md)
     timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none -device edu \
+        -device pci-bridge,chassis_nr=1,id=br,addr=0x10 -device secondary-vga,bus=br,addr=0 \
         -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$b/wdm.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
-    for want in 'ntk: NTKERN loaded for VxD services' 'NTKTEST: at Device_Init, without NTOSKRNL: passed 0000003f, failed 00000000' \
+    for want in 'configmg: PCI.VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02.008000 (node' \
+        'ntk: NTKERN loaded for VxD services' 'NTKTEST: at Device_Init, without NTOSKRNL: passed 0000003f, failed 00000000' \
         'ntk: NTKERN started 1 device(s)' 'TESTWDM: interrupt and DPC: ok' 'TESTWDM: DMA: ok' \
         'WDMTEST: driver checks 3ff passed, 0 failed' 'NTKTEST: through NTOSKRNL and TESTWDM.SYS: passed 0000007f, failed 00000000' \
         'WDMTEST: PASS' 'TESTMP: GARTInit instance 3, bridge 0:0 id 12378086' 'gart: win98rw test GART (TESTMP.PCI) for host bridge 12378086' \

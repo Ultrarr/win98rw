@@ -852,7 +852,7 @@ void configmg_services(void)
 /* ------------------------------------------------- PCI display adapter */
 
 /* The display adapter on the PCI bus gets a node as Windows 98's PCI
- * enumerator names it, PCI\VEN_v&DEV_d&SUBSYS_s&REV_r\BUS_b&DEV_d&FUNC_f,
+ * enumerator names it (pci_node_id),
  * with its address ranges, I/O ranges and IRQ as the boot configuration,
  * and the dynamic key HKEY_DYN_DATA\Config Manager\Enum\<node handle>
  * (HardWareKey, Problem, Status) through which a display minidriver finds
@@ -908,7 +908,19 @@ static void pnp_match(const char *node, u32 id)
     }
 }
 
-/* The node id Windows 98's PCI enumerator gives a function. */
+/* The PCI-to-PCI bridges configmg_pci found: secondary bus number, and
+ * the bus and device/function (dev << 3 | fn) of the bridge itself. */
+#define MAX_PCIBUS 8
+static struct { u8 bus, up_bus, up_devfn; } pcibus[MAX_PCIBUS];
+static u32 npcibus;
+
+/* The node id Windows 98's PCI enumerator gives a function. On bus 0 the
+ * instance is BUS_00&DEV_dd&FUNC_ff; behind a PCI-to-PCI bridge it is
+ * the path of device/function bytes (dev << 3 | fn, two hex digits each)
+ * from the function up through each bridge, then the root bus number:
+ * the AGP card at 01:00.0 behind the 440BX bridge 00:01.0 is 000800,
+ * cards behind a hub-to-PCI bridge at 00:1E.0 are 00F000, 08F000 ...
+ * (configmg.md). */
 static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
 {
     u32 id = pci_read(bus, dev, fn, 0), sub = pci_read(bus, dev, fn, 0x2C);
@@ -919,7 +931,8 @@ static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
                             "\\BUS_", 0, "&DEV_", 0, "&FUNC_", 0 };
     u32 vals[] = { id & 0xFFFF, id >> 16, sub, rev, bus, dev, fn };
     int digs[] = { 4, 4, 8, 2, 2, 2, 2 };
-    for (u32 i = 0; i < 14; i++) {
+    u32 last = bus ? 8 : 14;            /* behind a bridge: the path instead */
+    for (u32 i = 0; i < last; i++) {
         const char *t = parts[i];
         if (!t) {
             hex_to(h, vals[i / 2], digs[i / 2]);
@@ -927,6 +940,27 @@ static void pci_node_id(u32 bus, u32 dev, u32 fn, char *n, u32 cap)
         }
         while (*t && k < cap - 1)
             n[k++] = *t++;
+    }
+    if (bus) {
+        u32 devfn = dev << 3 | fn, hops = 0;
+        if (k < cap - 1)
+            n[k++] = '\\';
+        for (;;) {
+            hex_to(h, devfn, 2);
+            for (const char *t = h; *t && k < cap - 1; )
+                n[k++] = *t++;
+            u32 i = 0;
+            while (i < npcibus && pcibus[i].bus != bus)
+                i++;
+            if (!bus || i == npcibus || ++hops > MAX_PCIBUS) {
+                hex_to(h, bus, 2);      /* the root bus */
+                for (const char *t = h; *t && k < cap - 1; )
+                    n[k++] = *t++;
+                break;
+            }
+            devfn = pcibus[i].up_devfn;
+            bus = pcibus[i].up_bus;
+        }
     }
     n[k] = 0;
 }
@@ -1156,8 +1190,15 @@ void configmg_pci(void)
                  * written as 0, which leaves them as they are. */
                 pci_write(bus, dev, fn, 4, (pci_read(bus, dev, fn, 4) & 0xFFFF) | 4);
                 u32 cls = pci_read(bus, dev, fn, 8) >> 16;
-                if (cls == 0x0604 && nb < 8)        /* PCI-to-PCI bridge */
-                    buses[nb++] = pci_read(bus, dev, fn, 0x18) >> 8 & 0xFF;
+                if (cls == 0x0604 && nb < 8) {      /* PCI-to-PCI bridge */
+                    u32 sec = pci_read(bus, dev, fn, 0x18) >> 8 & 0xFF;
+                    if (sec && npcibus < MAX_PCIBUS) {
+                        pcibus[npcibus].bus = (u8)sec;
+                        pcibus[npcibus].up_bus = (u8)bus;
+                        pcibus[npcibus++].up_devfn = (u8)(dev << 3 | fn);
+                        buses[nb++] = sec;
+                    }
+                }
                 else if ((cls >> 8) == 0x03)        /* display controller */
                     pci_display_node(bus, dev, fn);
                 else
