@@ -562,6 +562,20 @@ int dpmi_trap(struct regs *r)
             SET16(r->edi, i >= 0 && sel_host16 ? STUB_PMAPI + (u32)i * 4 : 0);
             return 1;
         }
+        /* Windows' version to the system VM's Windows code (16-bit
+         * drivers, Win32 programs): 4.10 in enhanced mode, as on Windows
+         * 98. ES1688.DRV's LibMain gives up without it. Its DOS programs
+         * still see plain DOS (vm.c). */
+        if (vec == 0x2F && !DOSHOST && (LO16(r->eax) == 0x1600 || LO16(r->eax) == 0x160A)) {
+            if (LO16(r->eax) == 0x1600)
+                SET16(r->eax, 0x0A04);
+            else {
+                SET16(r->eax, 0);
+                SET16(r->ebx, 0x040A);
+                SET16(r->ecx, 3);
+            }
+            return 1;
+        }
         if (vec == 0x2F && LO16(r->eax) == 0x1683) {   /* current VM id */
             SET16(r->ebx, DOSHOST ? H->vm->id : dpmi_vm ? dpmi_vm->id : 1);
             return 1;

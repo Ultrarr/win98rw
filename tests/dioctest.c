@@ -154,6 +154,16 @@ void __stdcall start(void)
     CHECK(ds[3] == 0x80070057u, "a null driver object %lx", ds[3]);
     CHECK(ds[4] == 0 && ds[5] == 0x80070057u, "DSOUND_DeregisterDeviceDriver %lx, again %lx", ds[4], ds[5]);
 
+    /* INT 2Fh AX=1600h from Windows code: enhanced mode, 4.10 (sound
+     * drivers' LibMain checks it, ES1688.DRV) */
+    DWORD ax = 0x1600, bx = 0, cx = 0;
+    __asm__ volatile("int $0x2f" : "+a"(ax), "+b"(bx), "+c"(cx) : : "edx", "memory");
+    CHECK((ax & 0xFFFF) == 0x0A04, "INT 2Fh 1600h: %04lx", ax & 0xFFFF);
+    ax = 0x160A;
+    __asm__ volatile("int $0x2f" : "+a"(ax), "+b"(bx), "+c"(cx) : : "edx", "memory");
+    CHECK((ax & 0xFFFF) == 0 && (bx & 0xFFFF) == 0x040A && (cx & 0xFFFF) == 3, "INT 2Fh 160Ah: %04lx %04lx %04lx",
+          ax & 0xFFFF, bx & 0xFFFF, cx & 0xFFFF);
+
     CHECK(CloseHandle(b), "close the second handle");
     CHECK(counts(a, &c) && c.closes == 1, "closes %lu", c.closes);
     CHECK(CloseHandle(a), "close the first handle");
