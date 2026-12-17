@@ -1381,6 +1381,8 @@ static HRESULT WINAPI s_Blt(void *This, RECT *drect, void *src_iface, RECT *srec
         return do_blt(d, &dr, s, &sr, flags, fx, NULL);
     }
     /* clip: each piece of the destination with its part of the source */
+    if (!d->clip->hwnd && !d->clip->list)
+        return DDERR_NOCLIPLIST;        /* as Windows 98 SE */
     RECT bound, p;
     rc_set(&bound, 0, 0, (int)d->desc.dwWidth, (int)d->desc.dwHeight);
     if (!rc_and(&bound, &bound, &dr))
@@ -1434,7 +1436,7 @@ static HRESULT WINAPI s_BltFast(void *This, DWORD x, DWORD y, void *src_iface, R
     if (!rect_ok(&sr, s))
         return DDERR_INVALIDRECT;
     if (d->clip)
-        return DDERR_UNSUPPORTED;       /* BltFast cannot clip */
+        return DDERR_BLTFASTCANTCLIP;   /* as Windows 98 SE */
     DWORD w = (DWORD)(sr.right - sr.left), h = (DWORD)(sr.bottom - sr.top);
     if (x >= d->desc.dwWidth || y >= d->desc.dwHeight || w > d->desc.dwWidth - x || h > d->desc.dwHeight - y)
         return DDERR_INVALIDRECT;

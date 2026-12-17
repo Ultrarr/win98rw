@@ -27,16 +27,22 @@ static void t_clip_list(IDirectDraw *dd)
     CHECK(size == sizeof out, "required clip list size %u", (unsigned)size);
     HR(IDirectDrawClipper_GetClipList(c, NULL, (RGNDATA *)&out, &size), DD_OK);
     CHECK(out.h.nCount == COUNT && out.h.rcBound.right == 139 && out.r[69].left == 138, "clip list tail");
-    WINBOOL changed;
+    /* Windows 98 SE always answers TRUE (WCLPROBE) */
+    WINBOOL changed = FALSE;
     HR(IDirectDrawClipper_IsClipListChanged(c, &changed), DD_OK);
-    CHECK(!changed, "fresh clip list changed");
+    CHECK(changed, "fresh clip list not reported as changed");
     in.r[69].bottom = 1;
     HR(IDirectDrawClipper_SetClipList(c, (RGNDATA *)&in, 0), DD_OK);
+    changed = FALSE;
     HR(IDirectDrawClipper_IsClipListChanged(c, &changed), DD_OK);
     CHECK(changed, "change at the end of the clip list missed");
+    /* With a rectangle SE writes only the pieces inside it, keeps the
+     * whole list's bounds and leaves *size alone. */
     RECT tail = { 126, 1, 140, 2 };
+    size = sizeof out + 4;
     HR(IDirectDrawClipper_GetClipList(c, &tail, (RGNDATA *)&out, &size), DD_OK);
-    CHECK(out.h.nCount == 6 && out.h.rcBound.left == 126 && out.h.rcBound.right == 137, "filtered clip tail");
+    CHECK(out.h.nCount == 6 && out.r[0].left == 126 && out.h.rcBound.left == 0 && out.h.rcBound.right == 139 &&
+          size == sizeof out + 4, "filtered clip tail");
 
     IDirectDrawSurface *dst = mk_surface(dd, 140, 2, 8, DDSCAPS_SYSTEMMEMORY);
     fill(dst, NULL, 1);
@@ -50,7 +56,7 @@ static void t_clip_list(IDirectDraw *dd)
     for (int x = 0; x < 70; x++)
         pixels[x] = (BYTE)(10 + x);
     unlock(src);
-    HR(IDirectDrawSurface_BltFast(dst, 0, 0, src, NULL, DDBLTFAST_WAIT), DDERR_UNSUPPORTED);
+    HR(IDirectDrawSurface_BltFast(dst, 0, 0, src, NULL, DDBLTFAST_WAIT), DDERR_BLTFASTCANTCLIP);
     CHECK(px(dst, 1, 0, 1) == 1, "BltFast wrote outside the clip list");
     HR(IDirectDrawSurface_Blt(dst, NULL, src, NULL, DDBLT_WAIT, NULL), DD_OK);
     CHECK(px(dst, 0, 0, 1) == 10 && px(dst, 68, 1, 1) == 44 && px(dst, 138, 0, 1) == 79 &&
@@ -222,22 +228,42 @@ static int t_windowed(IDirectDraw *dd)
         WINBOOL ch = FALSE;
         DWORD sz = 0;
         struct { RGNDATAHEADER h; RECT r[16]; } rg;
-        RECT wr;
-        GetWindowRect(win, &wr);
         HR(IDirectDrawClipper_GetClipList(c, NULL, NULL, &sz), DD_OK);
         sz = sizeof rg;
         HR(IDirectDrawClipper_GetClipList(c, NULL, (RGNDATA *)&rg, &sz), DD_OK);
         CHECK(rg.h.nCount == 1, "clip list of the window: %u rects", (unsigned)rg.h.nCount);
+        /* Windows 98 SE answers TRUE even right after GetClipList */
         HR(IDirectDrawClipper_IsClipListChanged(c, &ch), DD_OK);
-        CHECK(!ch, "clip list changed right after GetClipList");
-        SetWindowPos(win, NULL, wr.left + 8, wr.top + 8, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        HR(IDirectDrawClipper_IsClipListChanged(c, &ch), DD_OK);
-        CHECK(ch, "clip list not changed after the window moved");
-        SetWindowPos(win, NULL, wr.left, wr.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        CHECK(ch, "clip list not reported as changed after GetClipList");
+        /* A window above ours: the list leaves it out, and neither a
+         * colour fill nor a copy through the clipper draws on it. */
+        POINT co = { 0, 0 };
+        ClientToScreen(win, &co);
+        HWND cover = CreateWindowExA(WS_EX_TOPMOST, "STATIC", "", WS_POPUP | WS_VISIBLE, co.x + 20, co.y + 20, 16, 16,
+                                     NULL, NULL, NULL, NULL);
+        pump();
         sz = sizeof rg;
         HR(IDirectDrawClipper_GetClipList(c, NULL, (RGNDATA *)&rg, &sz), DD_OK);
-        HR(IDirectDrawClipper_IsClipListChanged(c, &ch), DD_OK);
-        CHECK(!ch, "clip list changed after a fresh GetClipList");
+        CHECK(rg.h.nCount == 4 && rg.r[1].top == co.y + 20 && rg.r[1].right == co.x + 20 &&
+              rg.r[2].left == co.x + 36, "clip list around a covering window: %u rects", (unsigned)rg.h.nCount);
+        HDC sdc = GetDC(NULL);
+        COLORREF under = GetPixel(sdc, co.x + 28, co.y + 28);
+        DDBLTFX cfx;
+        memset(&cfx, 0, sizeof cfx);
+        cfx.dwSize = sizeof cfx;
+        cfx.dwFillColor = 1;
+        RECT cr = { co.x, co.y, co.x + 60, co.y + 60 };
+        HR(IDirectDrawSurface_Blt(p, &cr, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &cfx), DD_OK);
+        CHECK(GetPixel(sdc, co.x + 28, co.y + 28) == under, "colour fill drew on the covering window");
+        CHECK(GetPixel(sdc, co.x + 5, co.y + 5) != under, "colour fill missed the window");
+        ReleaseDC(NULL, sdc);
+        DestroyWindow(cover);
+        pump();
+        IDirectDrawClipper_SetHWnd(c, 0, NULL);
+        HR(IDirectDrawSurface_Blt(p, &cr, NULL, NULL, DDBLT_COLORFILL | DDBLT_WAIT, &cfx), DDERR_NOCLIPLIST);
+        IDirectDrawClipper_SetHWnd(c, 0, win);
+        InvalidateRect(win, NULL, TRUE);
+        UpdateWindow(win);
     }
     int bpp = (int)d.ddpfPixelFormat.dwRGBBitCount;
     IDirectDrawSurface *s = mk_surface(dd, 32, 32, 0, DDSCAPS_OFFSCREENPLAIN);

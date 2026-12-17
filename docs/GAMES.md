@@ -42,7 +42,7 @@ setup program where it has one.
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer | #225 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base | nothing | battles were not tried |
-| Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232 | the race runs in a 320x240 window; the "bail out" question is not shown |
+| Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. SE with the Cirrus driver races full screen at 320x240. With `W98RW_DISPLAY=CIRRUSMM.DRV` the intro and menus show red and blue swapped and the race does not start (black screen); the "bail out" question is not shown |
 
 ### Worms Armageddon on Rage Pro PCI
 
