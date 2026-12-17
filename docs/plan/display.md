@@ -13,8 +13,8 @@ also differ in board, CPU and video memory.
 | ID | State | Next result or control |
 |---|---|---|
 | C01 | Done (#446, #456, #459, #462, #464) | [ATIR3 and full BASE](#c01-rage-pro) pass on Rage Pro PCI and AGP with the default start. Keep the `eBMMode=00` control separate. |
-| C02 | Done (#PRNUM) | LT Pro AGP `1002:4C42` is the closest M1 stand-in. With the default start BASE [passed](../testing/rage-pro.md#lt-pro-agp-and-xl-pci-with-the-default-start) `DISPCHK /D`, HALTEST `/V`, `/T` and `/M` in both directions, and Jazz 2 reached the CASTLE1 game loop at 8 bpp. |
-| C03 | Done (#PRNUM) | XL PCI `1002:4752` passed the same checks as C02, including Jazz 2. |
+| C02 | Done (#482) | LT Pro AGP `1002:4C42` is the closest M1 stand-in. With the default start BASE [passed](../testing/rage-pro.md#lt-pro-agp-and-xl-pci-with-the-default-start) `DISPCHK /D`, HALTEST `/V`, `/T` and `/M` in both directions, and Jazz 2 reached the CASTLE1 game loop at 8 bpp. |
+| C03 | Done (#482) | XL PCI `1002:4752` passed the same checks as C02, including Jazz 2. |
 | C04 | Done (#434) | The [host bridge selects the miniport](../cleanroom/gart.md) through `GARTMiniports`. Registration and loading of `PCIMP.PCI` are covered. |
 | C05 | Done on 440BX (#434) | Both [GARTTEST runs](../testing/gart.md) passed on 86Box, including reads and writes through the aperture. QEMU uses `TESTMP.PCI`. |
 | C06 | Implemented (#439) | C06a passed with a 1 MiB test heap. [C06b](#c06-nonlocal-video-memory) is measured: the GART works, but BASE lists no nonlocal heap on win98rw (C06d, Partial (#467): GART translation and AGP enable match SE). C06c covers blit flags and automatic placement. |
