@@ -51,7 +51,7 @@ but another chip or package. **Far** means no useful overlap.
 
 | Model option | Chip | ID | Driver selected | M1 / M6 | win98rw state |
 |---|---|---|---|---|---|
-| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [EXTRA installs and passes InquireInfo](testing/radeon.md). Explicit PnP registers the mini-VDD. [EnableDevice needs a comparable video BIOS](plan/display.md#d-radeon-and-mobility). The built-in `radeon.c` passes a separate `ati.img` test. |
+| `rv100` | Radeon 7000 / VE (RV100 "QY") | 1002:5159 | EXTRA C8_11774 `RV100_ENU` | far / **core** | [EXTRA installs and passes InquireInfo](testing/radeon.md). The default boot registers the mini-VDD as on SE (D03). [EnableDevice needs a comparable video BIOS](plan/display.md#d-radeon-and-mobility). The built-in `radeon.c` passes a separate `ati.img` test. |
 | `rage128p` (default) | Rage 128 Pro (PF) | 1002:5046 | EXTRA Atii9xaa | far / far | Not tried |
 
 QEMU sets no subsystem ID and revision 0. Use `vgamem_mb=128` with

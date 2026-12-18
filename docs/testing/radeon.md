@@ -57,6 +57,27 @@ gave the same results without any setting as the explicit
 With `W98RW_VDD_PNP=0` there was no notification and InquireInfo
 returned 006Eh. EnableDevice returned 0 in both runs (D04).
 
+## Mini-VDD registration (D03)
+
+Rechecked on 18 December 2026 for D03 (build 99d1910, the `pmmx`
+release image, QEMU 11.1.0 without a video BIOS ROM, Pentium III,
+64 MiB, EXTRA 71694ea). One installed disk, then one fresh copy per
+case with the setting placed before `INSTALL=` in `FDCONFIG.SYS`. The
+kernel lines are in `C:\W98RW.LOG`; W16TEST's are on the debug console.
+
+| Case | `PNP_NEW_DEVNODE` | Registered | CONFIG_START | InquireInfo at 640x480x8 |
+|---|---|---|---|---|
+| no setting | CR 0, CF 1 | 20 of 62, chip id 51591002h | none | 10FF006Eh |
+| `W98RW_VDD_PNP=ATI2VXAG.VXD` | CR 0, CF 1 | 20 of 62 | none | 10FF006Eh |
+| `W98RW_VDD_PNP=0` | not sent | none | none | 006Eh |
+
+The first two rows are Windows 98 SE's answer from the
+[debugger trace](../cleanroom/vdd.md#display-devnode-notification):
+`PNP_NEW_DEVNODE` with EDX = 2 returns EAX = 0 with carry set and no
+CONFIG_START follows. EnableDevice returned 0 in all three (D04). The
+script that builds the disks and checks the three cases is kept with
+the other driver-specific lab material outside this repository.
+
 The VxD finds 1002:5159 through the BIOS Find PCI Device call, maps
 8000h bytes at FEBF0000h and calls KeQueryPerformanceCounter by
 [INT 2Eh](../cleanroom/vxd-services.md#161-kernel-functions-by-number-int-2eh-in-ring-0).
