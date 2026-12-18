@@ -93,6 +93,18 @@ void vmmev_run(void)
     running = 0;
 }
 
+/* From code that blocks in ring 0 waiting for a driver (IOS's synchronous
+ * requests): what is due runs even inside another event's callback, as
+ * events are serviced while Windows 98 blocks a thread on a semaphore
+ * (the callback may itself be what waits, VOLTRACK's are). */
+void vmmev_run_blocked(void)
+{
+    int was = running;
+    running = 0;
+    vmmev_run();
+    running = was;
+}
+
 /* For the kernel's own services: a VM time-out calling proc (VxD code or
  * a vmm_thunk) with EDX = ref; the handle, 0 if there is no room. */
 u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms) { return add(EV_TO_VM, proc, ref, vm, ms); }

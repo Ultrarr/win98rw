@@ -141,10 +141,15 @@ As the DDK describes, by the DRP's registration type:
   the lowest layer number (the top) first, a new entry above the
   entries of its own group. The DCB's demand flags take the inserted
   driver's flags.
-- Expansion areas. Our choice: each entry's expansion area is an offset
-  from the start of the IOP, after the IOP itself (BCh bytes) and the
-  expansion areas inserted before it; `DCB_expansion_length` counts them
-  all. IOS itself takes the first 34 x 8 bytes of the expansion for its
+- Expansion areas lie before the IOP (the DDK): an entry's
+  `DCB_cd_expan_off` is negative, the distance from the start of the IOP
+  back to its area, and `DCB_expansion_length` counts all areas. A
+  packet is therefore `DCB_expansion_length` bytes of expansion, the IOP
+  header (64h bytes) and the IOR; the IOR is at
+  `DCB_expansion_length + 64h` from the start of the block (the delta a
+  driver passes to `ISP_CREATE_IOP`). Each new area goes below the
+  previous ones, rounded up to 4 bytes. Our choice: IOS itself takes the
+  first 34 x 8 bytes (110h) of the expansion, nearest the IOP, for its
   own scatter/gather list, so `DCB_expansion_length` starts at 110h.
 - A driver passes a request down by adding the entry size (14h) to
   `IOP_calldown_ptr` and calling the entry's routine with the IOP on the
@@ -182,15 +187,42 @@ As the DDK describes, by the DRP's registration type:
   so that an IOP sent with `ILB_internal_request` completes like one
   sent with `IOS_SendCommand`.
 - `ILB_internal_request` (EDI the IOP, EBX a DCB, EDX a calldown routine
-  or 0): to the entry below the given routine, or to the top. Our
-  choice: the IOP's physical and original DCB are set to the given DCB
-  and its physical DCB unless they already name a known DCB. An IOP
-  whose callback stack is empty (one sent again after it completed)
-  gets IOS's own completion entry back first.
+  or 0): with 0 to the top of the calldown list, else to the entry below
+  the given routine (the DDK). With `IORF_SYNC_COMMAND` it returns only
+  when the request has completed (the DDK; drivers free the IOP right
+  after the call), so IOS waits for `IORF_SYNC_CMD_DONE` as for
+  `IOS_SendCommand`. Our choice: the IOP's physical and original DCB are
+  set to the given DCB and its physical DCB unless they already name a
+  known DCB. An IOP whose callback stack is empty (one sent again after
+  it completed) gets IOS's own completion entry back first.
+- Waiting. While IOS waits for a synchronous request it keeps
+  interrupts on, polls its timers and runs VMM global events that are
+  due, even when it waits from inside such an event: `VOLTRACK` does its
+  media work in global events and sends synchronous requests from them,
+  and the completion of one may need another event. `Wait_Semaphore`
+  and `_BlockOnID` in ring 0 do the same. The timer interrupt
+  acknowledges the PIC before it runs events, and does not run them
+  again while they run.
+- Queueing (the DDK). A physical DCB whose `DCB_queue_freeze` is non-zero
+  does not get new requests from `IOS_SendCommand`; they wait in IOS's
+  queue for the DCB, in order, until `IOS_Send_Next_Command` or an
+  `IOR_RESTART_QUEUE` request for it. A request with
+  `IORF_BYPASS_QUEUE` goes down at once. A synchronous request that
+  waits in the queue still returns only when it has completed. Our
+  choice: up to 8 DCBs at a time have queued requests; past that a
+  request goes down at once.
 - `ILB_io_criteria_rtn` and `ILB_int_io_criteria_rtn` turn the client's
   block counts into byte counts and answer whether the request meets the
   DCB's demands (physical, contiguous pages); `ILB_enqueue_iop` and
-  `ILB_dequeue_iop` keep a FIFO per physical DCB; `ILB_Wait_10th_Sec`
+  `ILB_dequeue_iop` keep the driver's queue of a DCB, as two queues
+  (the DDK): with `DCB_q_algo` 0 one FIFO; with 1 (sorted) an elevator
+  on the IOR start sector: an ascending and a descending queue,
+  `DCB_DEV_QUE_DESCEND` telling which is current; a request ahead of the
+  current position (the start of the last request taken) in the current
+  direction joins the current queue in sector order, any other the
+  other queue; when the current one is
+  empty the other becomes current. Our choice: the links are in
+  `IOP_reserved`, the position in the DCB's block device data; `ILB_Wait_10th_Sec`
   waits 100 ms; `ILB_dprintf_rtn` does nothing (as in the retail IOS).
 - Timers: drivers whose DRP feature code asks for them get
   `AEP_HALF_SEC`, `AEP_1_SEC`, `AEP_2_SECS` or `AEP_4_SECS` when that
@@ -245,18 +277,37 @@ into the first hard disk's calldown list with an expansion area, then at
 `AEP_BOOT_COMPLETE` checks: `ISP_GET_FIRST_NEXT_DCB`, `ISP_CREATE_IOP`,
 a synchronous read of sector 0 (55AAh at its end, passing through its
 calldown and callback with its expansion area intact), an asynchronous
-read with `IOR_callback` and its handle, a write and read-back, and
-`ILB_internal_request`. It prints `IOSTEST: PASS` or the number of the
+read with `IOR_callback` and its handle, a write and read-back,
+`ILB_internal_request`, and the order in which `ILB_dequeue_iop` hands
+back requests from `ILB_enqueue_iop` on a DCB of its own, FIFO and
+sorted (check 8). It prints `IOSTEST: PASS` or the number of the
 check that failed.
 
 With Windows 98's drivers copied into `SYSTEM\IOSUBSYS` (locally, never
 committed) `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`, `VOLTRACK`
 and `SCSI1HLP` register over the kernel's disk and IOSTEST still
 passes, and `ESDI_506.PDR` finds QEMU's ATAPI CD-ROM drive on the
-secondary channel with the CD-ROM drivers inserted above it (their
-requests are not served correctly yet, see [isofs.md](isofs.md)).
+secondary channel with the CD-ROM drivers inserted above it. With
+`ESDI_506.PDR`, `CDTSD`, `CDVSD` and `VOLTRACK` in the `ifs` run the
+system boots, `VOLTRACK`'s synchronous internal requests from its
+global events return, and the FSD tests pass; `CDVSD`'s SCSI requests
+at configuration (MODE SENSE pages 2Ah and 01h) reach the drive and
+complete. The CD-ROM volume is not mounted yet, see "Not yet".
 
 ## 12. Not yet
+
+- Windows 98's CD-ROM stack on the drive `ESDI_506.PDR` finds (observed
+  in QEMU): `CDTSD` answers `IORS_INVALID_COMMAND` (16h) to every request
+  that reaches it on the CD-ROM DCB (`IOR_READ`, `IOR_COMPUTE_GEOM`,
+  `IOR_MEDIA_CHECK_RESET`, `VOLTRACK`'s internal read of 0 sectors);
+  the DCB still has no geometry (`DCB_DEV_INVALID_GEOM`, 0 sectors).
+  `CDVSD`'s second registration (layers 13 and 14) asks
+  `ISP_INSERT_CALLDOWN` with a DCB that IOS does not know, so it is
+  refused, and its `ISP_REGISTRY_READ` fails. IOS does not yet send
+  `AEP_ASSOCIATE_DCB`, `AEP_CREATE_VRP` or `AEP_MOUNT_NOTIFY`, and
+  `IRS_REAL_MODE_HANDOFF` and `IRS_MOUNT_NOTIFY` do nothing; one of
+  these is the likely missing step. The kernel's own ATAPI driver and
+  FSD serve the CD-ROM drive meanwhile ([isofs.md](isofs.md)).
 
 - IFSMgr and VCACHE: nothing mounts the volumes the TSDs describe; the
   kernel's file system serves the kernel's disks, and DOS (MSCDEX) the

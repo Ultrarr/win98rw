@@ -151,9 +151,10 @@ and VCDFSD (device 41h) for their versions, then calls VCDFSD's service
 (observed). VCDFSD is built in with its version (0400h) and logs calls
 to its other services; nothing public describes them, so CDFS.VXD stays
 unused. Windows 98's own CD-ROM drivers under IOS (ESDI_506, CDVSD,
-CDTSD, VOLTRACK) load and give the drive a letter, but their requests
-are not served correctly yet (IOS's queueing and synchronous internal
-requests), so the kernel's FSD does not mount their volumes.
+CDTSD, VOLTRACK) load and give the drive a letter, and IOS now queues
+and completes their requests (synchronous internal requests included),
+but CDTSD rejects the requests on the CD-ROM DCB, so the kernel's FSD
+does not mount their volumes ([ios.md](ios.md), "Not yet").
 
 ## Tests
 
