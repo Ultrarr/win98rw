@@ -108,7 +108,79 @@ with the length of the run, apart from these differences:
 | Jazz Jackrabbit 2 | 57 frames per second, about 6 WaitForVerticalBlank and 3.6 IsLost per frame; most of the frame time is the Blt from system memory into the back buffer in video memory | 291 frames per second, about 7 WaitForVerticalBlank and 10 IsLost per frame | with the HAL the back buffer sits in video memory, and QEMU's Cirrus copy into it is slow; the game polls more when frames are faster |
 | Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returned `DD_OK` until 16 December 2026, `DDERR_HWNDALREADYSET` now; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first was a real difference in our DirectDraw, fixed in [#447](ddraw.md#against-windows-98); the second is the HEL's smaller video memory |
 | Carmageddon | not compared: the reference install has no sound driver, so the game stops after DirectDrawCreate, as it does here without a card | | |
-| Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h). Windows 98 binds such a DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger; confirmed with 3DMark2000 ([below](#a-direct3d-7-scene-3dmark2000)) |
+| Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h). Windows 98 binds such a DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger; confirmed with 3DMark2000 ([below](#a-direct3d-7-scene-3dmark2000)). With the import renamed the logs match ([on the Rage Pro](#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)) |
+
+## Need for Speed II SE and III on the Rage Pro PCI
+
+Plan item B09. Both games ran on 86Box's Soltek SL-56A5 (Mobile Pentium
+MMX 266, 64 MiB, Rage Pro PCI 1002:4750 with 4 MiB, no sound card, an
+empty ATAPI CD-ROM drive). Windows 98 SE (QuickInstall micro, DX 8.1)
+installed its own ATIR3 driver on the first boot. win98rw (main at
+9b672a7, the Pentium MMX build) got the same 15 ATIR3 files through
+`DRVINST C:\DRV\DXATI.INF PCI\VEN_1002&DEV_4750` and started with
+`W98RW_PCSPK=0`, `W98RW_VIDEO=640x480x8`, `W98RW_DDHAL=1`,
+`W98RW_DISPLAY=C:\WINDOWS\SYSTEM\ATIR3.DRV` and `ATIR3.VXD` on the
+`W98RW` line. The kernel log named `atir3d32.dll` as the HAL of the
+display driver. The games came from the same installed folders on both
+disks, with the [logger](dxlog.md) in front of DirectDraw.
+
+| | Windows 98 SE | win98rw |
+|---|---|---|
+| NFS II SE scenes | intro, menu, a race, pause menu, exit to Windows | the same |
+| NFS II SE calls | 952,817 | 543,717 (a shorter race) |
+| NFS III scenes | menu, a race, pause menu, exit to Windows | the same |
+| NFS III calls (both logs) | 36,617 | 36,253 |
+
+The calls, flags, surface descriptions and results are the same on both
+systems apart from the counts. The points the plan asked for:
+
+- **Memory placement.** NFS II SE asks for a primary flip chain with
+  `DDSCAPS_SYSTEMMEMORY` (caps `a18h`). Both systems give a primary at
+  the start of the frame buffer and the back buffer in system memory
+  (caps `81ch`), in the 16-bit menu and the 8-bit race alike. NFS III
+  makes a `VIDEOMEMORY` primary only (caps `1000c200h`, local video
+  memory) and draws into it with Lock. Its `GetCaps` driver result is
+  the same on both: caps `14c07dc1h`, caps2 `8102dh`, colour key caps
+  `3a3d1h`, FX caps `2ac0000h`, 3AFF00h bytes of video memory, all
+  free, and so is `GetAvailableVidMem`. The HEL result keeps the known
+  [difference](../cleanroom/ati-base.md#active-hel-caps) (`F4C08241h`
+  and FX `3FCE3h` on SE, `F4408240h` and `3FCC0h` here); neither game
+  acts on it.
+- **Primary ownership.** Every Lock of the primary returned the first
+  byte of the frame buffer: `C6E5C000h` (NFS II SE) and `C6E62000h`
+  (NFS III) on SE, the linear address `F0000000h` on win98rw.
+  `FlipToGDISurface` is called four times on both, before each mode
+  change and at exit.
+- **YUY2.** Neither game creates an overlay or a FourCC surface on
+  either system, so the Rage Pro's YUY2 overlay is not used. NFS III's
+  movies set 320x240x16 once on both.
+- **The late DLL load in III.** `NFS3.EXE` itself only probes DirectDraw
+  (a normal-mode primary, then Release). The renderer chosen in the
+  registry (`Thrash Driver=softtri`) is `SOFTTRIA.DLL`, loaded after
+  the start, and it does all the drawing. To log it on SE, its import
+  of `DDRAW.dll` was renamed to `DDLOG.dll` in a copy of the DLL and
+  the logger was put next to it under that name as well; see
+  [dxlog.md](dxlog.md#building-and-using-it). On SE the renderer's
+  calls then went to `DXLOG2.TXT` (a short second load of the logger
+  at the start takes `DXLOG1.TXT`). On win98rw the renamed copy got the
+  logger in `DDRAW.DLL` as its "real" DLL (see the `LoadLibrary` point
+  below), so the calls are in `DXLOG.TXT`. The installed registry picks
+  the software renderer; `D3DA.DLL`, the Direct3D renderer, was not
+  selected and did not run.
+
+Found on the way and left for separate work:
+
+- win98rw's mouse did not move, neither the desktop pointer nor NFS III's
+  menu cursor, when 86Box moved its PS/2 mouse; SE's did. The keyboard
+  worked, so both runs were driven by keys.
+- KERNEL32 returns an already loaded module of the same base name for
+  `LoadLibrary` with a full path to another file. SE loads the other
+  file (the logger in the game's folder got SE's `C:\WINDOWS\SYSTEM\DDRAW.DLL`
+  this way, and win98rw gave it back itself, hence `DDRAW_.DLL`).
+- A second `CreateFile` for writing of a file that the same process
+  holds open with `FILE_SHARE_READ` succeeds on win98rw (the two logger
+  copies wrote into one file); the logger now takes a named mutex per
+  file, so its copies keep apart on both systems.
 
 ## A Direct3D 7 scene: 3DMark2000
 
@@ -195,8 +267,9 @@ The [page flip fixes](ddraw.md#page-flips) in #436 changed timing,
 GetScanLine, FlipToGDISurface and the reply to a non-waiting Flip while
 one is pending. [Exclusive mode](ddraw.md#against-windows-98) in #447
 now rejects a second window on the same exclusive object until
-`DDSCL_NORMAL` frees it. DXTEST covers the calls. [B03, B04 and B09](../plan/games.md#b-games)
-track the full Worms match, X-COM retries and the two NFS runs on ATI.
+`DDSCL_NORMAL` frees it. DXTEST covers the calls. [B03 and B04](../plan/games.md#b-games)
+track the full Worms match and X-COM retries; the two NFS runs on ATI
+(B09) are [above](#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci).
 
 ## Repeating a log
 

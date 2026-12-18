@@ -15,6 +15,29 @@ static HANDLE file = INVALID_HANDLE_VALUE;
 static DWORD t0;
 static HMODULE self;
 
+/* A log file no other logger holds. Windows 98 refuses a second open of a
+ * file one handle holds for writing, also in the same process (two copies
+ * of the logger: DDRAW.DLL and DDLOG.DLL in front of a DLL the game loads
+ * later). A named mutex per file says the same on any system, so the
+ * second copy goes on to DXLOG1.TXT either way. */
+static HANDLE open_log(const char *path)
+{
+    char name[MAX_PATH + 8] = "dxlog:";
+    int k = 6;
+    for (const char *p = path; *p && k < (int)sizeof name - 1; p++)
+        name[k++] = *p == '\\' ? '/' : (*p >= 'a' && *p <= 'z' ? *p - 32 : *p);
+    name[k] = 0;
+    HANDLE m = CreateMutexA(NULL, FALSE, name);
+    if (m && GetLastError() == ERROR_ALREADY_EXISTS) {
+        CloseHandle(m);
+        return INVALID_HANDLE_VALUE;
+    }
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    if (f == INVALID_HANDLE_VALUE && m)
+        CloseHandle(m);
+    return f;               /* the mutex stays with the process while the log is open */
+}
+
 static void init(void)
 {
     if (ready)
@@ -31,7 +54,7 @@ static void init(void)
             n--;
         lstrcpyA(path + n, "DXLOG.TXT");
     }
-    file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+    file = open_log(path);
     /* A second process of the same game (a launcher that starts the game
      * and waits, as NFS3 does on Windows 98) finds the file open: it
      * writes DXLOG1.TXT and so on instead */
@@ -42,7 +65,7 @@ static void init(void)
     for (char d = '1'; file == INVALID_HANDLE_VALUE && d <= '9' && ext + 9 < path + sizeof path; d++) {
         ext[0] = d;
         lstrcpyA(ext + 1, tail);
-        file = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_ALWAYS, 0, NULL);
+        file = open_log(path);
     }
     if (file != INVALID_HANDLE_VALUE)
         SetFilePointer(file, 0, NULL, FILE_END);
@@ -298,6 +321,33 @@ const char *log_ckey(const DDCOLORKEY *k)
     if (IsBadReadPtr(k, sizeof *k))
         return "?";
     snprintf(b, sizeof b, "{%lx-%lx}", k->dwColorSpaceLowValue, k->dwColorSpaceHighValue);
+    return keep(b);
+}
+
+/* a DWORD the call wrote back (GetAvailableVidMem, GetScanLine, ...) */
+const char *log_dword(const DWORD *d)
+{
+    char b[24];
+    if (!d)
+        return "NULL";
+    if (IsBadReadPtr(d, sizeof *d))
+        return "?";
+    snprintf(b, sizeof b, "{%lx}", *d);
+    return keep(b);
+}
+
+/* the parts of a DDCAPS that say where surfaces can go: the caps words,
+ * the video memory and the surface caps */
+const char *log_ddcaps(const DDCAPS *c)
+{
+    char b[128];
+    if (!c)
+        return "NULL";
+    if (IsBadReadPtr(c, sizeof(DWORD) * 16))
+        return "?";
+    snprintf(b, sizeof b, "{caps %lx caps2 %lx ck %lx fx %lx vidmem %lx free %lx ddscaps %lx}",
+             c->dwCaps, c->dwCaps2, c->dwCKeyCaps, c->dwFXCaps, c->dwVidMemTotal, c->dwVidMemFree,
+             c->ddsCaps.dwCaps);
     return keep(b);
 }
 

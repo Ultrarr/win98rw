@@ -40,7 +40,13 @@ On Windows 98:
   holds `DXLOG.TXT`, it writes `DXLOG1.TXT` (up to `DXLOG9.TXT`).
 - A DLL that the game loads later and that imports `DDRAW.DLL` may be bound
   to the system's module, which the logger has loaded, and its calls are
-  then not logged. Need for Speed III's renderer looked like this.
+  then not logged. Need for Speed III's renderer (`SOFTTRIA.DLL`) and
+  3DMark2000's `grphmfc.dll` are like this. Rename the import in a copy
+  of that DLL to a name of the same length, `DDLOG.dll` (win98helpers
+  has a script for it), and put a copy of the logger next to it as
+  `DDLOG.DLL`. Each copy of the logger writes its own file: a named
+  mutex per file name keeps a second copy in the same process off a
+  file the first one holds, and it takes `DXLOG1.TXT` and so on.
 
 On win98rw, `D3DIM.DLL` finds our DirectDraw under the name `DDRAW_.DLL`
 when the module named `DDRAW.DLL` is the logger, so a game under the logger
@@ -64,7 +70,9 @@ by `repeated N more times`, and the summary adds N to that method. Without
 this, one Dune Runner session filled the disk with 95 MB of `IsLost`. Rectangles,
 GUIDs (by interface name where known), surface descriptions (with the
 pixel format, FourCC and colour keys when their flags say they are set),
-colour keys, the main fields of a `DDBLTFX` and sound buffer descriptions
+colour keys, the main fields of a `DDBLTFX`, the caps words and video
+memory of a `DDCAPS` (`GetCaps`), a `DWORD` the call writes back
+(`GetAvailableVidMem`, `GetScanLine`) and sound buffer descriptions
 are spelled out; other pointers and numbers are in
 hex; an out parameter shows what the program got. The DLLs' own functions
 (`DirectDrawCreate`, `DirectSoundCreate8`, `DirectInput8Create`,

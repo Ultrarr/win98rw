@@ -107,6 +107,10 @@ def fmt(t, n):
         return '%s', 'log_ddsd2((const DDSURFACEDESC2 *)%s)' % n
     if nt in ('LPDDCOLORKEY', 'DDCOLORKEY*'):
         return '%s', 'log_ckey((const DDCOLORKEY *)%s)' % n
+    if nt in ('LPDWORD', 'DWORD*'):
+        return '%s', 'log_dword((const DWORD *)%s)' % n
+    if nt in ('LPDDCAPS', 'DDCAPS*'):
+        return '%s', 'log_ddcaps((const DDCAPS *)%s)' % n
     if nt in ('LPDDBLTFX', 'DDBLTFX*'):
         return '%s', 'log_bltfx((const DDBLTFX *)%s)' % n
     if nt in ('LPCDSBUFFERDESC', 'LPDSBUFFERDESC', 'DSBUFFERDESC*'):
