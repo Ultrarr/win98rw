@@ -269,6 +269,11 @@ The block cache service FSDs use for their buffers (`vcache.h`), with
   extended gets a logical DCB of its own and a drive letter after the
   ones DOS and the kernel use, so an FSD can mount it.
 
+- For a selected primary FAT partition, IOS uses the letter KFS
+  recorded. The [built-in FAT FSD](fatfsd.md) handles it when no
+  higher-priority driver takes it. Rename passes the destination's
+  original case in `ir_uFName`.
+
 ### Stock VFAT on a second volume
 
 G04, 2026-12-19, QEMU 11.1.93 (Pentium III, 64 MiB, Cirrus, two IDE
@@ -312,7 +317,8 @@ VxD preemption boundaries do no work in the cooperative kernel.
 ## 10. Tests
 
 The `fatfsd` QEMU test checks DOS drive selection and IOS partition
-routing without a Windows driver (Pentium MMX in main, 486 and Pentium III
+routing, then [long names and remount](fatfsd.md#repeat-the-fat16-test)
+without a Windows driver (Pentium MMX in main, 486 and Pentium III
 in system). IFSTEST checks name conversion, FCB bounds, VM pages and
 device versions. IOSTEST checks a BlockDev list and callback registers.
 

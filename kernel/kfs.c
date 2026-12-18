@@ -600,6 +600,111 @@ static int node_truncate(struct fnode *f, u32 size)
     return 0;
 }
 
+/* ------------------------------------------ the FAT code for an FSD
+ * fatfsd.c serves FAT volumes that IOS gives to IFSMgr with the same FAT
+ * code and file nodes as the kernel's own drives: the volume is a slot of
+ * vols[] with no drive letter of the kernel's, on a disk number that
+ * reaches the volume through IOS (DISK_IOS0 on, fatfsd.c). */
+
+static int vol_open_files(u32 i);
+
+int kfs_fsd_mount(u32 dev, u32 sectors)
+{
+    if (!kfs_on)
+        return -1;
+    u32 i = 0;
+    while (i < nvols && !(vols[i].dead && !vol_open_files(i)))
+        i++;
+    if (i >= FAT_MAX_VOL)
+        return -1;
+    struct vol *v = &vols[i], keep = *v;
+    if (fat_mount(dev, 0, sectors, v)) {
+        *v = keep;
+        return -1;
+    }
+    v->drive = 0xFF;
+    v->dead = 0;
+    if (i == nvols)
+        nvols++;
+    return (int)i;
+}
+
+/* the volume goes (a new mount of its drive): its nodes and changes
+ * are written, the nodes dropped (IFSMgr forgot their handles) */
+void kfs_fsd_unmount(u32 vi)
+{
+    if (vi >= nvols)
+        return;
+    for (u32 k = 0; k < nodes_top; k++)
+        if (nodes[k].used && nodes[k].vol == vi) {
+            node_sync(&nodes[k]);
+            nodes[k].used = 0;
+        }
+    fat_flush_info(&vols[vi]);
+    bc_flush((int)vols[vi].dev);
+    bc_drop(vols[vi].dev);
+    vols[vi].dead = 1;
+}
+
+void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e) { return node_get(vi, p, e); }
+int kfs_fsd_open_at(u32 vi, const struct dpos *p) { return node_find(vi, p) != NULL; }
+void kfs_fsd_put(void *n) { node_put(n); }
+int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done) { return node_read(n, pos, buf, len, done); }
+
+int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done)
+{
+    int k = node_write(n, pos, buf, len, done);
+    write_paced(*done);
+    return k;
+}
+
+int kfs_fsd_trunc(void *n, u32 size) { return node_truncate(n, size); }
+
+void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime, u32 *first)
+{
+    struct fnode *f = n;
+    *size = f->size;
+    *attr = f->attr;
+    *datetime = (u32)f->date << 16 | f->time;
+    *first = f->first;
+}
+
+void kfs_fsd_set_time(void *n, u32 datetime)
+{
+    struct fnode *f = n;
+    f->date = (u16)(datetime >> 16);
+    f->time = (u16)datetime;
+    f->flags |= F_DIRTY | F_STAMP;
+    nodes_dirty = 1;
+}
+
+/* an attribute change by name while the file is open: the node's copy too */
+void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr)
+{
+    struct fnode *f = node_find(vi, p);
+    if (f)
+        f->attr = attr;
+}
+
+/* the file's entry and the volume's sectors onto the disk */
+int kfs_fsd_commit(void *n)
+{
+    struct fnode *f = n;
+    int k = node_sync(f);
+    fat_flush_info(&vols[f->vol]);
+    return bc_flush((int)vols[f->vol].dev) ? E_GEN : k;
+}
+
+int kfs_fsd_flush(u32 vi)
+{
+    int error = 0;
+    for (u32 k = 0; k < nodes_top; k++)
+        if (nodes[k].used && nodes[k].vol == vi && node_sync(&nodes[k]))
+            error = E_GEN;
+    fat_flush_info(&vols[vi]);
+    return bc_flush((int)vols[vi].dev) ? E_GEN : error;
+}
+
 /* ---------------------------------------------------------------- paths */
 
 struct target {
@@ -3449,6 +3554,8 @@ u64 disk_sectors(u32 dev)
 {
     if (dev < ATA_MAX)
         return dev < ata_count ? ata[dev].sectors : 0;
+    if (dev >= DISK_IOS0)
+        return iosdisk_sectors(dev);
     return usbmsd_sectors(dev - DISK_USB0);
 }
 
@@ -3462,6 +3569,8 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
         return -1;
     if (dev < ATA_MAX)
         return ata_rw(dev, lba, n, buf, write);
+    if (dev >= DISK_IOS0)
+        return iosdisk_rw(dev, lba, n, buf, write);
     return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);
 }
 
@@ -3584,7 +3693,7 @@ int kfs_disk_busy(u32 dev)
 /* FAT volumes left to a file system driver (W98RW_FATFSD=letters): IOS
  * makes their partitions logical DCBs with DOS's letter (ios.c) */
 #define FSD_LEFT_MAX 8
-static struct { u8 dev, letter; u32 start; } fsd_left[FSD_LEFT_MAX];
+static struct { u8 dev, letter; u32 start, sectors; } fsd_left[FSD_LEFT_MAX];
 static u32 nfsd, fsd_letters;
 
 int kfs_fsd_part(u32 dev, u32 start)
@@ -3593,6 +3702,16 @@ int kfs_fsd_part(u32 dev, u32 start)
         if (fsd_left[i].dev == dev && fsd_left[i].start == start)
             return fsd_left[i].letter;
     return -1;
+}
+
+/* Only mount volumes explicitly set aside by kfs. The original mount
+ * checked the BPB length against the enclosing partition. */
+u32 kfs_fsd_sectors(u32 drive, u32 start)
+{
+    for (u32 i = 0; i < nfsd; i++)
+        if (fsd_left[i].letter == drive && fsd_left[i].start == start)
+            return fsd_left[i].sectors;
+    return 0;
 }
 
 static u32 letters_of(const char *s)
@@ -3710,6 +3829,7 @@ void kfs_init(void)
              * hands its requests to IFSMgr once the driver mounted it */
             fsd_left[nfsd].dev = (u8)v->dev;
             fsd_left[nfsd].letter = (u8)hit;
+            fsd_left[nfsd].sectors = v->sectors;
             fsd_left[nfsd++].start = v->start;
             poke16(V(c + 0x43), (u16)(fl | 0x8000));
             kprintf("kfs: %c: FAT%u on ata%u at sector %u is left to a file system driver (W98RW_FATFSD)\n",

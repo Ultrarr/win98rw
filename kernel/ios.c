@@ -651,8 +651,13 @@ static void __attribute__((used)) kport(struct iop *iop)
             u32 buf = c ? c[i].buf : s[i].buf;
             if (n > left)
                 n = left;
-            int e = write ? bc_write(dev, (u32)lba, n, (const void *)buf)
-                          : bc_read(dev, (u32)lba, n, (void *)buf);
+            /* inside the cache (the kernel's FAT driver of a volume
+             * IOS serves, fatfsd.c, writing or filling its sectors): the
+             * disk itself, the cache cannot be entered twice and holds
+             * those sectors already */
+            int e = bc_busy() ? disk_rw(dev, lba, n, (void *)buf, write)
+                    : write ? bc_write(dev, (u32)lba, n, (const void *)buf)
+                            : bc_read(dev, (u32)lba, n, (void *)buf);
             if (e) {
                 r->status = IORS_MEDIA_ERROR;
                 break;
@@ -1588,8 +1593,8 @@ static void c_requestor(struct irs *p)
         kprintf("ios: IOS_Requestor_Service %u -> %x\n", p->func, p->result);
 }
 
-/* Drive letters for the partitions of the kernel's disks that are not
- * FAT (the kernel's file system serves those, or DOS does): a logical
+/* Drive letters for non-FAT partitions and FAT partitions explicitly
+ * left to a file system driver (W98RW_FATFSD): a logical
  * DCB each, as a type-specific driver would make, so that an installable
  * file system can mount them. Our choice: primary partitions only, and
  * only those no driver gave a DCB already. */

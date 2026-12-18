@@ -259,7 +259,7 @@ static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
     u32 k = missing_run(dev, lba, 1 + ahead, RUN);
-    if (kio_probing && probe_miss(dev, lba, k))
+    if (kio_probing && dev < DISK_IOS0 && probe_miss(dev, lba, k))
         return NULL;
     return fill(dev, lba, k);
 }
@@ -305,7 +305,7 @@ static int bc_read_(u32 dev, u32 lba, u32 n, void *dst)
          * unless the transfer is big */
         int keep = !big(n);
         u32 k = missing_run(dev, lba, n, keep ? RUN : 256);
-        if (kio_probing) {
+        if (kio_probing && dev < DISK_IOS0) {
             if (probe_miss(dev, lba, k))
                 return -1;
             /* in a slot: kept as the call would keep it; the call reads
