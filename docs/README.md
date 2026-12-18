@@ -18,7 +18,7 @@
 | Windows | [Win32](structure/w32.md), [Win16](structure/w16.md), [stage 4](plan/win32.md) | [Win32](testing/win32.md), [display drivers](testing/display.md), [localisation](NLS.md) |
 | Desktop | [Shell and applications](plan/shell.md), [file manager](../apps/fm/README.md) | [Shell and registry](testing/shell.md), [DOS windows](DOSGFX.md) |
 | DirectX | [Components](directx/README.md), [drivers](plan/display.md), [2D and games](plan/games.md), [sound](plan/directx.md#f-sound), [DX stages](directx/plan.md) | [Graphics](testing/graphics.md), [sound](testing/sound.md), [input](testing/input.md), [games](GAMES.md) |
-| Hardware | [Laptops](HARDWARE.md), [stage 7](plan/hardware.md), [86Box](../86box/README.md) | [Disks and logs](testing/boot.md), [Rage Pro](testing/rage-pro.md), [Radeon](testing/radeon.md), [S3](testing/s3.md) |
+| Hardware | [Laptops](HARDWARE.md), [stage 7](plan/hardware.md), [86Box](../86box/README.md) | [Disks and logs](testing/boot.md), [Rage Pro](testing/rage-pro.md), [Radeon](testing/radeon.md), [S3](testing/s3.md), [C&T 69000](testing/chips.md) |
 
 ## Keeping the documentation current
 

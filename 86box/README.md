@@ -99,7 +99,9 @@ They keep the general-purpose profiles above available for other games.
 86Box lacks all three laptop video chips. The Cirrus preserves the VLB
 interface. The C&T preserves the HiQV family but uses PCI. The S3 is a
 PCI stand-in and cannot validate the NeoMagic driver. Compare the two
-Soltek 70CT profiles to keep the board and GPU fixed. The 120 MHz setup
+Soltek 70CT profiles to keep the board and GPU fixed
+([E04 results](../docs/testing/chips.md); 86Box master after 0d6c6389
+needs a [fix](../docs/testing/chips.md#86box-master-and-the-69000) for the 69000). The 120 MHz setup
 uses a 60 MHz bus and a 2x multiplier. The NuPRO model requires a 66 MHz bus.
 
 Follow the disk setup below using a separate copy per VM. Use the 486
