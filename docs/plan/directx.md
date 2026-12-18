@@ -81,7 +81,7 @@ from a successful game run.
 | ID | State | Next result |
 |---|---|---|
 | F01 | Done (#509) | Use the [SB16 package](../testing/sound.md#native-windows-98-sound-drivers) as a control. On the next available matching device check installation, playback, recording and release with its VxD and `.DRV`. [Yamaha DS-XG](../testing/sound.md#yamaha-ds-xg-ymf744-on-86box) (YMF744, the Z505LE chip) on 86Box: installation, playback, recording and release as SE. |
-| F02 | WDM follow-up | Reproduce the [HDA first sound](../WDM.md#drivers-from-the-driver-pack) ending about 50 ms early in QEMU. Compare position, recording and completion. Keep AC'97 as a control. Repeat on laptop packages when available. |
+| F02 | Done (#510) | Reproduce the [HDA first sound](../WDM.md#drivers-from-the-driver-pack) ending about 50 ms early in QEMU. Compare position, recording and completion. Keep AC'97 as a control. Repeat on laptop packages when available. [Against SE](../testing/sound.md#hd-audio-hdasys-on-qemu): positions and `WOM_DONE` follow the hardware (SNDTEST 36); open: 11025 Hz stereo pin, 22.05 kHz mono recording at half speed. |
 | F03 | Needs a MIDI source | Follow real input to `midiIn*`. Verify event times, buffers, stop, reset and close. |
 | F04 | By interface | Test `IMiniportDMus` and timestamped WDM events. Track [DirectMusic](../directx/dmusic.md) bands, styles and wave tracks separately as applications require them. |
 | F05 | Done (#452, #460, #475) | [Mercenaries](#f05a-mercenaries) passes the menu check. [F05b](#f05b-focus-loss) covers sound, input and device release across mode changes and focus loss. |

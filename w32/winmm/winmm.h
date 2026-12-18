@@ -135,6 +135,7 @@ int card_open(const struct pcm *f);     /* starts the ring playing silence; 0 = 
 void card_close(void);
 void card_pause(int on);
 void card_update(void);                 /* card.played from the chip's position */
+u32 card_heard(void);                   /* card.played less what a driver holds ahead of its hardware */
 void card_mixer_apply(void);            /* card.vol_* and mute to the chip */
 u32 ring_space(void);                   /* bytes that may be written after card.written */
 void ring_put(const void *src, u32 n);  /* at card.written, wraps; advances it */

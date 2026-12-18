@@ -324,8 +324,10 @@ it. `W98RW_SOUND=wdm` asks for it by name, another name skips it.
   never more than three pieces ahead of where the hardware is
   (`KSAUDIO_POSITION`), so the latency is about 60 ms. KERNEL32 hands
   the data to the kernel when a piece is sent, so the ring can be written
-  again behind it. Closing waits until the hardware played what was
-  sent.
+  again behind it. `waveOutGetPosition`, `WOM_DONE` and DirectSound's
+  play cursor follow what the hardware played, not what was sent
+  (`card_heard`), as on Windows 98 SE ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)).
+  Closing waits until the hardware played what was sent.
 - **Recording** queues four reads of 20 ms into the recording ring; the
   ring holds data up to the end of the last read that finished.
 - **The mixer** is the driver's topology filter, the one of the same
@@ -368,7 +370,7 @@ Checked by hand on QEMU (not in CI, the pack is not downloaded there):
 
 | Driver | Device | Result |
 |---|---|---|
-| `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | loads, starts, plays through WINMM and DirectSound; `DSTEST` passes, `SNDTEST` sees its first sound end 50 ms early and QEMU's recording has it shorter. It uses `MFENCE`, so it needs an SSE2 processor (every laptop with HD Audio has one) |
+| `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | loads, starts, plays through WINMM and DirectSound; `DSTEST` passes; positions and `WOM_DONE` follow the hardware as on SE, QEMU's capture has every sound whole ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)); `SNDTEST` FAIL 40: the pin refuses 11025 Hz stereo. It uses `MFENCE`, so it needs an SSE2 processor (every laptop with HD Audio has one) |
 | `[SND]_via_vinyl_ac97` | QEMU has no VIA AC'97 on a PC | not run |
 
 ## Next

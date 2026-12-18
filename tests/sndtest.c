@@ -108,6 +108,7 @@ static void fmt(WAVEFORMATEX *f, unsigned rate, int bits, int ch)
 }
 
 static int spk;                             /* the wave device is the PC speaker */
+static int wdm;                             /* WINMM's WDM backend (docs/WDM.md) */
 static volatile int tick_count, opens, dones, closes;
 
 static void CALLBACK on_timer(UINT id, UINT m, DWORD_PTR user, DWORD_PTR a, DWORD_PTR b)
@@ -226,10 +227,22 @@ static void check_play16(void)
     for (int i = 0; i < 5; i++)
         CHECK(27, waveOutWrite(h, &hd[i], sizeof hd[i]) == 0, "waveOutWrite");
     CHECK(28, waveOutClose(h) == WAVERR_STILLPLAYING, "close while playing");
-    while (dones < 5 && timeGetTime() - t0 < 3000)
+    long lead = -1000;                      /* how far the position ran ahead of the time */
+    while (dones < 5 && timeGetTime() - t0 < 3000) {
+        MMTIME at;
+        at.wType = TIME_SAMPLES;
+        waveOutGetPosition(h, &at, sizeof at);
+        long d = (long)(at.u.sample * 1000 / 22050) - (long)(timeGetTime() - t0);
+        if (d > lead)
+            lead = d;
         Sleep(5);
+    }
     DWORD t = timeGetTime() - t0;
     num("0.5 s of 16-bit mono played in ms", (long)t);
+    num("the position ahead of the time at most, ms", lead);
+    /* a WDM driver holds pieces ahead of its hardware: the position and
+     * WOM_DONE follow what was heard, as on Windows 98 SE (F02) */
+    CHECK(36, !wdm || (lead <= 10 && t >= 500), "the position or WOM_DONE ran ahead of the sound");
     CHECK(29, dones == 5, "not all buffers came back");
     CHECK(30, t >= 450 && t <= 800, "playing took the wrong time");
     MMTIME mt;
@@ -280,7 +293,8 @@ static void check_play8(void)
     waveOutGetPosition(h, &b, sizeof b);
     num("samples played before the pause", (long)a.u.sample);
     /* (the speaker loses samples with the ticks QEMU drops) */
-    CHECK(43, a.u.sample == b.u.sample && a.u.sample > 300 * 11025 / 1000 + (spk ? 0 : 11025 / 20),
+    /* (a WDM driver plays what it holds before the new buffer, docs/WDM.md) */
+    CHECK(43, a.u.sample == b.u.sample && a.u.sample > 300 * 11025 / 1000 + (spk || wdm ? 0 : 11025 / 20),
           "the position moved while paused");
     waveOutRestart(h);
     Sleep(60);
@@ -815,6 +829,7 @@ void __stdcall start(void)
         say(wc.szPname);
         say("\r\n");
         spk = wc.szPname[0] == 'P' && wc.szPname[3] == 'S' && wc.szPname[5] == 'e';  /* "PC Speaker" */
+        wdm = wc.szPname[0] == 'W' && wc.szPname[1] == 'D' && wc.szPname[2] == 'M';  /* "WDM Audio" */
         if (!spk && !wave_only)
             check_mixer();
         check_play16();
