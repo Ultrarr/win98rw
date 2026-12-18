@@ -1669,6 +1669,7 @@ static void vm_exit(struct regs *r)
     struct vm *v = vm_cur;
     if (v->id == 1) { api_fail(r, 1); return; }
     dpmi_vm_exit(v);                /* its DPMI client and host, if any */
+    kfs_vm_gone(v);                 /* its files and searches on FSD drives */
     sndarb_exit(v, 0);              /* the sound card, if it had it */
     kprintf("vm: VM %u exits\n", v->id);
     vpicd_vm_gone(v);

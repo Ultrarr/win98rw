@@ -1071,10 +1071,31 @@ static u32 sft_ifs(u32 sft)
 }
 
 /* DOS searches: the FSD's searches, a few at a time (DOS never says it
- * is done with one): the oldest gives way */
+ * is done with one): the oldest gives way, and a program's end with it */
 #define IFS_DFIND 8
-static struct { u32 h, seq, used; } dfind[IFS_DFIND];
+static struct { u32 h, seq, used; struct vm *vm; u16 psp; } dfind[IFS_DFIND];
 static u32 dfind_seq;
+
+static void dfind_end(struct vm *v, int all, u16 psp)
+{
+    for (u32 k = 0; k < IFS_DFIND; k++)
+        if (dfind[k].h && dfind[k].vm == v && (all || dfind[k].psp == psp)) {
+            ifs_close(dfind[k].h);
+            dfind[k].h = 0;
+        }
+}
+
+/* a DOS program ended: its FSD searches go (its files DOS closes itself) */
+void kfs_prog_end(u16 psp) { dfind_end(vm_cur, 0, psp); }
+
+/* a DOS VM ended: what it had open on FSD drives goes, its searches, the
+ * files of its SFT and what KERNEL32 or a DOS extender opened there */
+void kfs_vm_gone(struct vm *v)
+{
+    dfind_end(v, 1, 0);
+    lfn_vm_gone(v);
+    ifs_release(-1, (u32)(v - vms) + 1);
+}
 
 static int fcb_match(const u8 *pat, const u8 *name)
 {
@@ -1154,6 +1175,8 @@ static int ifs_dfirst(const char *full, u8 attr, u32 sdb, u32 out)
     }
     dfind[k].seq = ++dfind_seq;
     dfind[k].used = dfind_seq;
+    dfind[k].vm = vm_cur;
+    dfind[k].psp = vm_psp();
     poke8(V(sdb), (u8)(0x80 | (full[0] - 'A')));
     for (u32 i = 0; i < 11; i++)
         poke8(V(sdb + 1 + i), pat[i]);
@@ -2652,8 +2675,10 @@ static int ifs_vendor(struct regs *r, u32 base)
             break;
         }
         k = ifs_open(a, r->ebx, r->ecx, r->edx & 0xFF, 1, &h, &r->ecx);
-        if (!k)
+        if (!k) {
+            ifs_owner(h, IFS_W32);
             r->ebx = h;
+        }
         break;
     case W98RW_FS_CLOSE: k = ifs_close(h); break;
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
@@ -2756,7 +2781,8 @@ static int ifs_vendor(struct regs *r, u32 base)
                 kf->dir = 0;
                 if (k == E_NOMORE)
                     k = E_FNF;
-            }
+            } else
+                ifs_owner(kf->dir, IFS_W32);
         } else if (!kf->dir)
             k = E_NOMORE;
         else if ((k = ifs_find_next(kf->dir, &f)) != 0) {
@@ -3084,6 +3110,7 @@ void kfs_client_gone(void)
             kh[i].used = 0;
             node_put(&nodes[kh[i].node]);
         }
+    ifs_release(IFS_W32, 0);        /* and its files and searches on FSD drives */
     if (kfs_on)
         flush_all();
 }

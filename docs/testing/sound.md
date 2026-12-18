@@ -263,6 +263,27 @@ enabled and gets an error, so its FM device is not listed (SE lists
 the same call with `MMSYSERR_INVALPARAM` (0Bh) as well, for every device,
 so what SBFM gets during its own load is not known.
 
+## DirectMusic pins of a WDM driver (F04)
+
+`DMKSTEST` sends timed DirectMusic events through the DirectMusic port
+of `AC97WDM.SYS` and reads them back from its loop miniport
+([WDM.md](../WDM.md#directmusic-pins)). In CI it runs on `wdmsnd.img`
+(QEMU `-device AC97`); expect `DMKSTEST: PASS`, with each event back 0.5
+to 1 ms after its time.
+
+Windows 98 SE runs the same driver with its own KS and PortCls (private
+win98helpers repository, `templates/qemu/f04`: `AC97SE.INF` copies only
+`AC97WDM.SYS`; the New Hardware wizard installs it on the first boot,
+DMKSTEST runs from `WIN.INI` on the second; the driver's E9h trace goes
+to QEMU's debug console). Same as win98rw: the filter and its pins (SE's
+paths end in the lower-case reference string, `\dmusloop`, and the filter
+is in the render and capture categories), the render events at their
+presentation time (1 to 4 ms late), the master clock on the base of
+`QueryPerformanceCounter`, state changes one state at a time, a service
+group asked of the miniport. Different: SE's reads of the capture pin
+never complete with this miniport (`DMKSTEST /D` lists what was tried);
+open.
+
 ## HD Audio (`HDA.SYS`) on QEMU
 
 F02: the driver pack's `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, WDM,

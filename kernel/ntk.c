@@ -168,6 +168,7 @@ static const struct ntk_kapi kapi = {
     .gart_handle = k_gart_handle,
     .gart_pages = gart_pages,
     .gart_pages_free = gart_pages_free,
+    .w32_event_set = vwin32_event_set,
 };
 
 /* NTKERN's VxD services (docs/WDM.md, "Services for VxDs"). Display

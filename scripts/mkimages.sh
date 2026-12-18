@@ -144,9 +144,9 @@ set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
     V86TEST.COM XMSTEST.COM EMSTEST.COM VCPITEST.COM ARBTEST.COM PICTEST.COM DPMITEST.COM VMTEST.COM DOSWTEST.COM MOUSTEST.COM GFXTEST.COM VXDTEST.COM
     SBTEST.COM HDTEST.COM IFSDOS.COM CDDOS.COM LFNDOS.COM WINXTEST.COM CLIPTEST.COM SERDOS.COM START.COM WINXW.EXE
     W32TEST.EXE W32TDLL.DLL W32TDL2.DLL W32TSHR.DLL W32TMIX.DLL W32PROP.DLL CONTEST.EXE CRTTEST.EXE NLSTEST.EXE DIOCTEST.EXE GUITEST.EXE DRUNTEST.EXE SWAPTEST.EXE APMTEST.EXE DBGTEST.EXE BIGIMG.EXE
-    REGTEST.EXE APPTEST.EXE COMTEST.EXE COMTDLL.DLL SNDTEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE
+    REGTEST.EXE APPTEST.EXE COMTEST.EXE COMTDLL.DLL SNDTEST.EXE MIDITEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE
     DXTEST.EXE HALTEST.EXE MODEPROBE.EXE DEVPROBE.EXE D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE KDRVTEST.EXE ACCTEST.EXE OVLTEST.EXE
-    KSTEST.EXE WDMTEST.EXE GARTTEST.EXE USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE IFSW32.EXE CDW32.EXE)
+    KSTEST.EXE DMKSTEST.EXE WDMTEST.EXE GARTTEST.EXE USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE IFSW32.EXE CDW32.EXE)
 for f in "${set_files[@]/#/$b/}" "$b/host/drvinst" "$b/IOSTEST.VXD" "$fd/boot.img"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -295,11 +295,12 @@ disk wdm.img -- '@ECHO OFF' 'SET W98RW_GART=ON' 'W98RW /T NTKTEST.VXD' 'W32RUN W
     'SET W98RW_DISPLAY=W16AGP.DRV' 'W32RUN HALTEST /N' 'DONE'
 # wdmsnd.img: kernel streaming and PortCls on QEMU's AC'97: DRVINST
 # installs AC97WDM.INF (AC97WDM.SYS with KS.SYS, PORTCLS.SYS and
-# DRMK.SYS); KSTEST plays a tone through the driver's pin, SNDTEST and
+# DRMK.SYS); KSTEST plays a tone through the driver's pin, DMKSTEST sends
+# timed DirectMusic events through its DirectMusic loop, SNDTEST and
 # DSTEST play through WINMM's WDM backend
 cp "$root/tests/wdm/AC97WDM.INF" "$b/AC97WDM.SYS" "$b/KS.SYS" "$b/PORTCLS.SYS" "$b/DRMK.SYS" "$src/"
 wdmconf AC97WDM.INF 'PCI\VEN_8086&DEV_2415' PORTCLS.SYS
-disk wdmsnd.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+disk wdmsnd.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'W32RUN DMKSTEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 # wdmrec.img: the same driver records QEMU's AC'97 input for RECTEST /R
 # through WINMM's WDM backend (scripts/test-qemu.sh feeds it a tone)
 wdmconf AC97WDM.INF 'PCI\VEN_8086&DEV_2415' PORTCLS.SYS
@@ -339,7 +340,7 @@ python3 "$root/scripts/mkiso.py" "$b/cd.iso" W98RW_CD "CDTEST.TXT=$tmp/cd/text" 
 # checks ring 0 on C: and there, and VCACHE; IFSW32 the files from Win32,
 # IFSDOS from DOS. LFNDOS: long file names for DOS programs (INT 21h
 # AX=71xxh) on C: and the CD.
-disk ifs.img -- '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'CDDOS /T' 'W32RUN CDW32 /T' 'LFNDOS /T' 'DONE'
+disk ifs.img -- '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'IFSDOS /T /Z' 'CDDOS /T' 'W32RUN CDW32 /T' 'LFNDOS /T' 'DONE'
 python3 - "$b/ifs-disk.img" <<'PY'
 import struct, sys
 start, size = 63, 2048
@@ -350,18 +351,18 @@ dt = ((2026 - 1980) << 9 | 12 << 5 | 5) << 16 | (12 << 11 | 0 << 5)
 ents, data, nxt = [], {}, 8
 def add(name, alt, attr, parent, body=b''):
     global nxt
-    start = nxt if body else 0
+    start, cap = (nxt, (len(body) + 511) // 512) if body else (0, 0)
     if body:
         data[nxt] = body
-        nxt += (len(body) + 511) // 512
-    ents.append(struct.pack('<36s13sBBBIII', name.encode(), alt.encode(), attr, parent, 0, start, len(body), dt))
+        nxt += cap
+    ents.append(struct.pack('<36s13sBBBIII', name.encode(), alt.encode(), attr, parent, cap, start, len(body), dt))
 add('IFS VOLUME', '', 0x08, 0)
 add('README.TXT', '', 0x20, 0, b'Hello from the IFSTEST file system driver.\r\n')
 add('Long File Name.txt', 'LONGFI~1.TXT', 0x20, 0, b'A long name, served by an FSD.\r\n')
 add('SUB', '', 0x10, 0)
 add('INNER.TXT', '', 0x20, 4, b'Inside SUB: 0123456789\r\n')
 p = start * 512
-img[p:p + 12] = b'W98RWIFS' + struct.pack('<I', len(ents))
+img[p:p + 16] = b'W98RWIFS' + struct.pack('<II', len(ents), nxt)
 blob = b''.join(ents)
 img[p + 512:p + 512 + len(blob)] = blob
 for s, body in data.items():

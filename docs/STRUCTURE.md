@@ -238,6 +238,9 @@ Useful when debugging:
   Windows 98) and see which services it is missing; with `--iosubsys`
   each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it; last
   results in [VXD-SURVEY.md](VXD-SURVEY.md);
+- `scripts/drvcheck.sh [PROFILE...]`: install the driver pack's drivers
+  on a copy of `system.img` in QEMU, restart and run a check for each
+  device's class ([DRIVERPACK.md](DRIVERPACK.md#installing-on-a-disk-copy));
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 

@@ -1,0 +1,786 @@
+diff --git a/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp b/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp
+index 9455d3f..0683da9 100644
+--- a/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp
++++ b/drivers/wdm/audio/backpln/portcls/pin_dmus.cpp
+@@ -11,7 +11,7 @@
+ #define NDEBUG
+ #include <debug.h>
+ 
+-class CPortPinDMus : public CUnknownImpl<IPortPinDMus>
++class CPortPinDMus : public CUnknownImpl<IPortPinDMus, IServiceSink>
+ {
+ public:
+     STDMETHODIMP QueryInterface( REFIID InterfaceId, PVOID* Interface);
+@@ -24,9 +24,31 @@ public:
+      CPortPinDMus(IUnknown * OuterUnknown){}
+      virtual ~CPortPinDMus(){}
+ 
++    /* win98rw: the DirectMusic path of an IMiniportDMus miniport */
++    VOID Sequence();
++    VOID Captured(PDMUS_KERNEL_EVENT Events);
++
+ protected:
+     VOID TransferMidiDataToDMus();
+     VOID TransferMidiData();
++    NTSTATUS WriteEvents(PIRP Irp, ULONG OutLength);
++    NTSTATUS QueueRead(PIRP Irp);
++    VOID FillReads();
++    VOID Flush(BOOLEAN CancelReads);
++    VOID FreeChain(PDMUS_KERNEL_EVENT Event);
++
++    KSPIN_LOCK m_Lock;
++    KTIMER m_Timer;
++    KDPC m_Dpc;
++    BOOLEAN m_Lists;
++    PDMUS_KERNEL_EVENT m_Queue;          /* render: events not yet given to the miniport, by time */
++    ULONGLONG m_BytePosition;
++    struct CaptureSink *m_Sink;
++    struct PinAllocator *m_Allocator;
++    struct PinClock *m_Clock;
++    PDMUS_KERNEL_EVENT m_Got, m_GotLast; /* capture: events not yet read, in order */
++    ULONG m_GotOffset;                   /* of the first: bytes already read */
++    LIST_ENTRY m_Reads;                  /* capture: IOCTL_KS_READ_STREAM requests waiting */
+ 
+     IPortDMus * m_Port;
+     IPortFilterDMus * m_Filter;
+@@ -71,12 +93,132 @@ typedef struct
+     KSSTATE State;
+ }SETSTREAM_CONTEXT, *PSETSTREAM_CONTEXT;
+ 
++/* win98rw: the DirectMusic path. A pin of an IMiniportDMus miniport
++ * gives the miniport DMUS_KERNEL_EVENTs (dmusicks.h) made from what a
++ * program writes in DirectMusic's format (KSDATAFORMAT_SUBTYPE_DIRECTMUSIC:
++ * DMUS_EVENTHEADERs after the stream header's presentation time), each
++ * stamped with the time it is to be played (ullPresTime100ns, the
++ * header's time plus the event's rtDelta). The pin keeps them in time
++ * order and hands them over SchedulePreFetch ahead of that time, which
++ * the miniport chose in NewStream; while the pin is not running they
++ * wait, and stopping it drops them. Events the miniport captures come
++ * back to a sink of the pin's and are read in the same format, each
++ * stamped with its time from the miniport. The pin is the miniport's
++ * allocator (IAllocatorMXF) and its master clock: the performance
++ * counter in 100 ns units, the same as QueryPerformanceCounter. Written
++ * from the Windows DDK documentation of IMiniportDMus, IMXF,
++ * IAllocatorMXF, IMasterClock and DMUS_KERNEL_EVENT. */
++#define DMUS_HEADER_SIZE 20                     /* DMUS_EVENTHEADER, packed to 4 */
++#define DMUS_EVENT_STRUCTURED 1
++#define DMUS_PAD(n) (((n) + 7) & ~7u)
++
++typedef struct
++{
++    ULONG cbEvent;
++    ULONG dwChannelGroup;
++    ULONG rtDeltaLow, rtDeltaHigh;              /* REFERENCE_TIME, 4-aligned */
++    ULONG dwFlags;
++} DMUS_EVENT_HEADER;
++
++/* the capture sink: what the miniport's capture stream sends on */
++struct CaptureSink : public IMXF
++{
++    CPortPinDMus *Pin;
++    LONG Refs;
++
++    STDMETHODIMP QueryInterface(REFIID iid, PVOID *out)
++    {
++        if (IsEqualGUIDAligned(iid, IID_IUnknown) || IsEqualGUIDAligned(iid, IID_IMXF))
++        {
++            *out = PVOID(PMXF(this));
++            AddRef();
++            return STATUS_SUCCESS;
++        }
++        *out = NULL;
++        return STATUS_UNSUCCESSFUL;
++    }
++    STDMETHODIMP_(ULONG) AddRef() { return InterlockedIncrement(&Refs); }
++    STDMETHODIMP_(ULONG) Release()
++    {
++        LONG n = InterlockedDecrement(&Refs);
++        if (!n)
++            delete this;
++        return n;
++    }
++    STDMETHODIMP_(NTSTATUS) SetState(KSSTATE) { return STATUS_SUCCESS; }
++    STDMETHODIMP_(NTSTATUS) PutMessage(PDMUS_KERNEL_EVENT Events)
++    {
++        if (Pin)
++            Pin->Captured(Events);
++        return STATUS_SUCCESS;
++    }
++    STDMETHODIMP_(NTSTATUS) ConnectOutput(PMXF) { return STATUS_NOT_SUPPORTED; }
++    STDMETHODIMP_(NTSTATUS) DisconnectOutput(PMXF) { return STATUS_NOT_SUPPORTED; }
++};
++
++/* the pin's allocator and master clock, as objects of their own: the pin
++ * does not derive from IAllocatorMXF or IMasterClock, so a pointer to it
++ * is neither */
++struct PinAllocator : public IAllocatorMXF
++{
++    CPortPinDMus *Pin;
++    STDMETHODIMP QueryInterface(REFIID iid, PVOID *out)
++    {
++        if (IsEqualGUIDAligned(iid, IID_IUnknown) || IsEqualGUIDAligned(iid, IID_IMXF) ||
++            IsEqualGUIDAligned(iid, IID_IAllocatorMXF))
++        {
++            *out = PVOID(PAllocatorMXF(this));
++            return STATUS_SUCCESS;
++        }
++        *out = NULL;
++        return STATUS_UNSUCCESSFUL;
++    }
++    STDMETHODIMP_(ULONG) AddRef() { return 2; }       /* lives as long as the pin */
++    STDMETHODIMP_(ULONG) Release() { return 1; }
++    STDMETHODIMP_(NTSTATUS) SetState(KSSTATE State) { return Pin->SetState(State); }
++    STDMETHODIMP_(NTSTATUS) PutMessage(PDMUS_KERNEL_EVENT Event) { return Pin->PutMessage(Event); }
++    STDMETHODIMP_(NTSTATUS) ConnectOutput(PMXF Sink) { return Pin->ConnectOutput(Sink); }
++    STDMETHODIMP_(NTSTATUS) DisconnectOutput(PMXF Sink) { return Pin->DisconnectOutput(Sink); }
++    STDMETHODIMP_(NTSTATUS) GetMessage(PDMUS_KERNEL_EVENT *Event) { return Pin->GetMessage(Event); }
++    STDMETHODIMP_(USHORT) GetBufferSize() { return Pin->GetBufferSize(); }
++    STDMETHODIMP_(NTSTATUS) GetBuffer(PBYTE *Buffer) { return Pin->GetBuffer(Buffer); }
++    STDMETHODIMP_(NTSTATUS) PutBuffer(PBYTE Buffer) { return Pin->PutBuffer(Buffer); }
++};
++
++struct PinClock : public IMasterClock
++{
++    CPortPinDMus *Pin;
++    STDMETHODIMP QueryInterface(REFIID iid, PVOID *out)
++    {
++        if (IsEqualGUIDAligned(iid, IID_IUnknown))
++        {
++            *out = PVOID(PUNKNOWN(this));
++            return STATUS_SUCCESS;
++        }
++        *out = NULL;
++        return STATUS_UNSUCCESSFUL;
++    }
++    STDMETHODIMP_(ULONG) AddRef() { return 2; }
++    STDMETHODIMP_(ULONG) Release() { return 1; }
++    STDMETHODIMP_(NTSTATUS) GetTime(REFERENCE_TIME *Time) { return Pin->GetTime(Time); }
++};
++
++static VOID NTAPI SequenceDpc(PKDPC, PVOID Context, PVOID, PVOID)
++{
++    ((CPortPinDMus *)Context)->Sequence();
++}
++
+ //==================================================================================================================================
+ NTSTATUS
+ NTAPI
+ CPortPinDMus::GetTime(OUT REFERENCE_TIME  *prtTime)
+ {
+-    UNIMPLEMENTED;
++    LARGE_INTEGER Frequency;
++    LARGE_INTEGER Count = KeQueryPerformanceCounter(&Frequency);
++    if (Frequency.QuadPart <= 0)
++        Frequency.QuadPart = 1193182;
++    *prtTime = Count.QuadPart / Frequency.QuadPart * 10000000 +
++               Count.QuadPart % Frequency.QuadPart * 10000000 / Frequency.QuadPart;
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -125,11 +267,8 @@ NTAPI
+ CPortPinDMus::PutBuffer(
+     IN PBYTE pBuffer)
+ {
+-    PDMUS_KERNEL_EVENT_WITH_TAG Event = (PDMUS_KERNEL_EVENT_WITH_TAG)pBuffer;
+-
+-    m_IrpQueue->ReleaseMappingWithTag(Event->Tag);
+-
+-    ExFreeToNPagedLookasideList(&m_LookAsideBuffer, pBuffer);
++    if (pBuffer)
++        ExFreeToNPagedLookasideList(&m_LookAsideBuffer, pBuffer);
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -138,8 +277,24 @@ NTAPI
+ CPortPinDMus::SetState(
+     IN KSSTATE State)
+ {
+-    UNIMPLEMENTED;
+-    return STATUS_NOT_IMPLEMENTED;
++    return STATUS_SUCCESS;
++}
++
++/* an event the miniport is done with, and the rest of its chain: the
++ * events, their buffers and the events of packages */
++VOID
++CPortPinDMus::FreeChain(PDMUS_KERNEL_EVENT Event)
++{
++    while (Event)
++    {
++        PDMUS_KERNEL_EVENT Next = Event->pNextEvt;
++        if (PACKAGE_EVT(Event))
++            FreeChain(Event->uData.pPackageEvt);
++        else if (!SHORT_EVT(Event) && Event->uData.pbData)
++            ExFreeToNPagedLookasideList(&m_LookAsideBuffer, Event->uData.pbData);
++        ExFreeToNPagedLookasideList(&m_LookAsideEvent, Event);
++        Event = Next;
++    }
+ }
+ 
+ NTSTATUS
+@@ -147,7 +302,7 @@ NTAPI
+ CPortPinDMus::PutMessage(
+     IN PDMUS_KERNEL_EVENT pDMKEvt)
+ {
+-    ExFreeToNPagedLookasideList(&m_LookAsideEvent, pDMKEvt);
++    FreeChain(pDMKEvt);
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -156,8 +311,7 @@ NTAPI
+ CPortPinDMus::ConnectOutput(
+     IN PMXF sinkMXF)
+ {
+-    UNIMPLEMENTED;
+-    return STATUS_NOT_IMPLEMENTED;
++    return STATUS_NOT_SUPPORTED;
+ }
+ 
+ NTSTATUS
+@@ -165,8 +319,299 @@ NTAPI
+ CPortPinDMus::DisconnectOutput(
+     IN PMXF sinkMXF)
+ {
+-    UNIMPLEMENTED;
+-    return STATUS_NOT_IMPLEMENTED;
++    return STATUS_NOT_SUPPORTED;
++}
++
++/* render: hand the miniport what is due, then wait for the next event */
++VOID
++CPortPinDMus::Sequence()
++{
++    KIRQL Irql;
++    REFERENCE_TIME Now;
++    PDMUS_KERNEL_EVENT Due = NULL, *Tail = &Due;
++
++    KeAcquireSpinLock(&m_Lock, &Irql);
++    GetTime(&Now);
++    if (m_State == KSSTATE_RUN)
++    {
++        while (m_Queue && m_Queue->ullPresTime100ns <= Now + (LONGLONG)m_SchedulePreFetch)
++        {
++            *Tail = m_Queue;
++            Tail = &m_Queue->pNextEvt;
++            m_Queue = m_Queue->pNextEvt;
++        }
++        *Tail = NULL;
++        if (m_Queue)
++        {
++            LARGE_INTEGER Wait;
++            LONGLONG Left = m_Queue->ullPresTime100ns - (LONGLONG)m_SchedulePreFetch - Now;
++            Wait.QuadPart = -(Left > 10000 ? Left : 10000);
++            KeSetTimer(&m_Timer, Wait, &m_Dpc);
++        }
++    }
++    KeReleaseSpinLock(&m_Lock, Irql);
++    if (Due && m_Mxf)
++        m_Mxf->PutMessage(Due);
++}
++
++/* render: IOCTL_KS_WRITE_STREAM's events into the queue, by time; an
++ * event of more bytes than a buffer holds goes as incomplete pieces */
++NTSTATUS
++CPortPinDMus::WriteEvents(PIRP Irp, ULONG OutLength)
++{
++    NTSTATUS Status = KsProbeStreamIrp(Irp, KSSTREAM_WRITE | KSPROBE_ALLOCATEMDL | KSPROBE_PROBEANDLOCK | KSPROBE_SYSTEMADDRESS, 0);
++    PKSSTREAM_HEADER Header = (PKSSTREAM_HEADER)Irp->AssociatedIrp.SystemBuffer;
++    PMDL Mdl = Irp->MdlAddress;
++    ULONG Left = OutLength;
++    PDMUS_KERNEL_EVENT New = NULL, *Tail = &New;
++
++    while (NT_SUCCESS(Status) && Header && Left >= sizeof(KSSTREAM_HEADER) && Header->Size >= sizeof(KSSTREAM_HEADER) &&
++           Header->Size <= Left)
++    {
++        PUCHAR Data = Header->DataUsed && Mdl ? (PUCHAR)MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority) : NULL;
++        ULONG Used = Data ? Header->DataUsed : 0, Offset = 0;
++        LONGLONG Base = Header->PresentationTime.Time;
++        if (Header->PresentationTime.Numerator && Header->PresentationTime.Denominator &&
++            Header->PresentationTime.Numerator != Header->PresentationTime.Denominator)
++            Base = Base * Header->PresentationTime.Numerator / Header->PresentationTime.Denominator;
++        while (NT_SUCCESS(Status) && Offset + DMUS_HEADER_SIZE <= Used)
++        {
++            DMUS_EVENT_HEADER *Event = (DMUS_EVENT_HEADER *)(Data + Offset);
++            ULONG Count = Event->cbEvent, Done = 0;
++            if (Count > Used - Offset - DMUS_HEADER_SIZE)
++                break;
++            PUCHAR Bytes = Data + Offset + DMUS_HEADER_SIZE;
++            LONGLONG Time = Base + (LONGLONG)(((ULONGLONG)Event->rtDeltaHigh << 32) | Event->rtDeltaLow);
++            do
++            {
++                PDMUS_KERNEL_EVENT k;
++                ULONG Piece = Count - Done;
++                if (Piece > PAGE_SIZE)
++                    Piece = PAGE_SIZE;
++                Status = GetMessage(&k);
++                if (!NT_SUCCESS(Status))
++                    break;
++                k->cbStruct = sizeof(DMUS_KERNEL_EVENT);
++                k->cbEvent = (USHORT)Piece;
++                k->usChannelGroup = (USHORT)Event->dwChannelGroup;
++                k->ullPresTime100ns = Time;
++                k->ullBytePosition = m_BytePosition;
++                m_BytePosition += Piece;
++                if (Piece <= sizeof(PBYTE))
++                    RtlCopyMemory(k->uData.abData, Bytes + Done, Piece);
++                else if (NT_SUCCESS(Status = GetBuffer(&k->uData.pbData)))
++                    RtlCopyMemory(k->uData.pbData, Bytes + Done, Piece);
++                else
++                {
++                    ExFreeToNPagedLookasideList(&m_LookAsideEvent, k);
++                    break;
++                }
++                Done += Piece;
++                if (Done < Count)
++                    SET_INCOMPLETE_EVT(k);
++                *Tail = k;
++                Tail = &k->pNextEvt;
++            } while (Done < Count);
++            Offset += DMUS_PAD(DMUS_HEADER_SIZE + Count);
++        }
++        Left -= Header->Size;
++        Header = (PKSSTREAM_HEADER)((PUCHAR)Header + Header->Size);
++        if (Mdl)
++            Mdl = Mdl->Next;
++    }
++    *Tail = NULL;
++
++    /* into the queue after the events of the same time or earlier */
++    KIRQL Irql;
++    KeAcquireSpinLock(&m_Lock, &Irql);
++    while (New)
++    {
++        PDMUS_KERNEL_EVENT k = New, *At = &m_Queue;
++        New = New->pNextEvt;
++        while (*At && (*At)->ullPresTime100ns <= k->ullPresTime100ns)
++            At = &(*At)->pNextEvt;
++        k->pNextEvt = *At;
++        *At = k;
++    }
++    KeReleaseSpinLock(&m_Lock, Irql);
++    if (m_State == KSSTATE_RUN)
++        Sequence();
++    return Status;
++}
++
++/* capture: the miniport's events, kept in order until a read takes them */
++VOID
++CPortPinDMus::Captured(PDMUS_KERNEL_EVENT Events)
++{
++    KIRQL Irql;
++    if (!Events)
++        return;
++    KeAcquireSpinLock(&m_Lock, &Irql);
++    if (m_State == KSSTATE_STOP)
++    {
++        KeReleaseSpinLock(&m_Lock, Irql);
++        FreeChain(Events);
++        return;
++    }
++    if (m_GotLast)
++        m_GotLast->pNextEvt = Events;
++    else
++        m_Got = Events;
++    for (m_GotLast = Events; m_GotLast->pNextEvt; m_GotLast = m_GotLast->pNextEvt)
++        ;
++    KeReleaseSpinLock(&m_Lock, Irql);
++    FillReads();
++}
++
++static VOID NTAPI CancelRead(PDEVICE_OBJECT, PIRP Irp)
++{
++    IoReleaseCancelSpinLock(Irp->CancelIrql);
++    CPortPinDMus *Pin = (CPortPinDMus *)Irp->Tail.Overlay.DriverContext[0];
++    KIRQL Irql;
++    KSPIN_LOCK *Lock = (KSPIN_LOCK *)Irp->Tail.Overlay.DriverContext[1];
++    KeAcquireSpinLock(Lock, &Irql);
++    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
++    KeReleaseSpinLock(Lock, Irql);
++    (void)Pin;
++    Irp->IoStatus.Status = STATUS_CANCELLED;
++    Irp->IoStatus.Information = 0;
++    IoCompleteRequest(Irp, IO_NO_INCREMENT);
++}
++
++/* capture: an IOCTL_KS_READ_STREAM waits for events */
++NTSTATUS
++CPortPinDMus::QueueRead(PIRP Irp)
++{
++    NTSTATUS Status = KsProbeStreamIrp(Irp, KSSTREAM_READ | KSPROBE_ALLOCATEMDL | KSPROBE_PROBEANDLOCK | KSPROBE_SYSTEMADDRESS, 0);
++    if (!NT_SUCCESS(Status))
++        return Status;
++    KIRQL Irql;
++    Irp->Tail.Overlay.DriverContext[0] = this;
++    Irp->Tail.Overlay.DriverContext[1] = &m_Lock;
++    IoMarkIrpPending(Irp);
++    KeAcquireSpinLock(&m_Lock, &Irql);
++    InsertTailList(&m_Reads, &Irp->Tail.Overlay.ListEntry);
++    KeReleaseSpinLock(&m_Lock, Irql);
++    IoSetCancelRoutine(Irp, CancelRead);
++    FillReads();
++    return STATUS_PENDING;
++}
++
++/* capture: the first waiting read gets the events that fit, a stream
++ * header's presentation time being the first one's, and completes */
++VOID
++CPortPinDMus::FillReads()
++{
++    for (;;)
++    {
++        KIRQL Irql;
++        PDMUS_KERNEL_EVENT Taken = NULL, *Tail = &Taken;
++        KeAcquireSpinLock(&m_Lock, &Irql);
++        if (!m_Got || IsListEmpty(&m_Reads))
++        {
++            KeReleaseSpinLock(&m_Lock, Irql);
++            return;
++        }
++        PLIST_ENTRY Entry = m_Reads.Flink;
++        PIRP Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
++        if (!IoSetCancelRoutine(Irp, NULL))
++        {
++            /* being cancelled: CancelRead takes it off the list */
++            KeReleaseSpinLock(&m_Lock, Irql);
++            return;
++        }
++        RemoveEntryList(Entry);
++        PKSSTREAM_HEADER Header = (PKSSTREAM_HEADER)Irp->AssociatedIrp.SystemBuffer;
++        PUCHAR Data = Irp->MdlAddress ? (PUCHAR)MmGetSystemAddressForMdlSafe(Irp->MdlAddress, NormalPagePriority) : NULL;
++        ULONG Room = Data ? Header->FrameExtent : 0, Used = 0;
++        LONGLONG Base = m_Got->ullPresTime100ns;
++        while (m_Got)
++        {
++            PDMUS_KERNEL_EVENT k = m_Got;
++            ULONG Count = k->cbEvent - m_GotOffset;
++            BOOLEAN Part = FALSE;
++            if (DMUS_PAD(DMUS_HEADER_SIZE + Count) > Room - Used)
++            {
++                /* more than a whole read holds: as much as fits, the rest in the next */
++                if (Used || Room < DMUS_HEADER_SIZE + 8)
++                    break;
++                Count = (Room - DMUS_HEADER_SIZE) & ~7u;
++                Part = TRUE;
++            }
++            DMUS_EVENT_HEADER *Event = (DMUS_EVENT_HEADER *)(Data + Used);
++            ULONGLONG Delta = (ULONGLONG)(k->ullPresTime100ns - Base);
++            PUCHAR Bytes = SHORT_EVT(k) ? k->uData.abData : k->uData.pbData;
++            Event->cbEvent = Count;
++            Event->dwChannelGroup = k->usChannelGroup;
++            Event->rtDeltaLow = (ULONG)Delta;
++            Event->rtDeltaHigh = (ULONG)(Delta >> 32);
++            Event->dwFlags = !m_GotOffset && !Part && Count && Count <= 3 && Bytes && Bytes[0] >= 0x80 && Bytes[0] < 0xF0 ?
++                             DMUS_EVENT_STRUCTURED : 0;
++            if (Count && Bytes)
++                RtlCopyMemory(Data + Used + DMUS_HEADER_SIZE, Bytes + m_GotOffset, Count);
++            Used += DMUS_PAD(DMUS_HEADER_SIZE + Count);
++            if (Part)
++            {
++                m_GotOffset += Count;
++                break;
++            }
++            m_GotOffset = 0;
++            m_Got = k->pNextEvt;
++            *Tail = k;
++            Tail = &k->pNextEvt;
++        }
++        *Tail = NULL;
++        if (!m_Got)
++            m_GotLast = NULL;
++        KeReleaseSpinLock(&m_Lock, Irql);
++        FreeChain(Taken);
++        Header->DataUsed = Used;
++        Header->PresentationTime.Time = Base;
++        Header->PresentationTime.Numerator = 1;
++        Header->PresentationTime.Denominator = 1;
++        Header->OptionsFlags = KSSTREAM_HEADER_OPTIONSF_TIMEVALID;
++        Irp->IoStatus.Status = STATUS_SUCCESS;
++        Irp->IoStatus.Information = Header->Size;
++        IoCompleteRequest(Irp, IO_NO_INCREMENT);
++    }
++}
++
++/* stop: queued render events are dropped; on close, waiting reads end */
++VOID
++CPortPinDMus::Flush(BOOLEAN CancelReads)
++{
++    KIRQL Irql;
++    KeAcquireSpinLock(&m_Lock, &Irql);
++    PDMUS_KERNEL_EVENT Queue = m_Queue, Got = m_Got;
++    m_Queue = m_Got = m_GotLast = NULL;
++    m_GotOffset = 0;
++    KeReleaseSpinLock(&m_Lock, Irql);
++    KeCancelTimer(&m_Timer);
++    FreeChain(Queue);
++    FreeChain(Got);
++    while (CancelReads)
++    {
++        KeAcquireSpinLock(&m_Lock, &Irql);
++        if (IsListEmpty(&m_Reads))
++        {
++            KeReleaseSpinLock(&m_Lock, Irql);
++            break;
++        }
++        PIRP Irp = CONTAINING_RECORD(m_Reads.Flink, IRP, Tail.Overlay.ListEntry);
++        if (!IoSetCancelRoutine(Irp, NULL))
++        {
++            KeReleaseSpinLock(&m_Lock, Irql);
++            continue;
++        }
++        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
++        KeReleaseSpinLock(&m_Lock, Irql);
++        PKSSTREAM_HEADER Header = (PKSSTREAM_HEADER)Irp->AssociatedIrp.SystemBuffer;
++        if (Header)
++            Header->DataUsed = 0;
++        Irp->IoStatus.Status = STATUS_CANCELLED;
++        Irp->IoStatus.Information = 0;
++        IoCompleteRequest(Irp, IO_NO_INCREMENT);
++    }
+ }
+ 
+ //==================================================================================================================================
+@@ -277,9 +722,9 @@ CPortPinDMus::RequestService()
+     {
+         TransferMidiData();
+     }
+-    else if (m_Mxf)
++    else if (m_Mxf && m_Capture == DMUS_STREAM_MIDI_RENDER)
+     {
+-        TransferMidiDataToDMus();
++        Sequence();
+     }
+ }
+ 
+@@ -295,7 +740,13 @@ CPortPinDMus::QueryInterface(
+     if (IsEqualGUIDAligned(refiid, IID_IIrpTarget) ||
+         IsEqualGUIDAligned(refiid, IID_IUnknown))
+     {
+-        *Output = PVOID(PUNKNOWN(this));
++        *Output = PVOID(PUNKNOWN((IPortPinDMus *)this));
++        PUNKNOWN(*Output)->AddRef();
++        return STATUS_SUCCESS;
++    }
++    else if (IsEqualGUIDAligned(refiid, IID_IServiceSink))
++    {
++        *Output = PVOID(PSERVICESINK(this));
+         PUNKNOWN(*Output)->AddRef();
+         return STATUS_SUCCESS;
+     }
+@@ -323,19 +774,127 @@ CPortPinDMus::NewIrpTarget(
+     return STATUS_UNSUCCESSFUL;
+ }
+ 
++/* win98rw: a MIDI pin of an IMiniportMidi miniport plays what is
++ * written to it. KSPROPERTY_CONNECTION_STATE goes to the stream;
++ * IOCTL_KS_WRITE_STREAM's headers each hold KSMUSICFORMAT events (a
++ * time from the previous event in ms, a byte count, the bytes, padded
++ * to four), which go to the stream's Write in order, after their time;
++ * the request completes when all were written. */
++typedef struct { ULONG TimeDeltaMs, ByteCount; } MIDI_EVENT;     /* KSMUSICFORMAT */
++
+ NTSTATUS
+ NTAPI
+ CPortPinDMus::DeviceIoControl(
+     IN PDEVICE_OBJECT DeviceObject,
+     IN PIRP Irp)
+ {
+-    UNIMPLEMENTED;
++    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
++    ULONG Code = IoStack->Parameters.DeviceIoControl.IoControlCode;
++    ULONG InLength = IoStack->Parameters.DeviceIoControl.InputBufferLength;
++    ULONG OutLength = IoStack->Parameters.DeviceIoControl.OutputBufferLength;
++    NTSTATUS Status = STATUS_NOT_SUPPORTED;
++    ULONG Information = 0;
++
++    if (Code == IOCTL_KS_PROPERTY && InLength >= sizeof(KSPROPERTY))
++    {
++        PKSPROPERTY Property = (PKSPROPERTY)IoStack->Parameters.DeviceIoControl.Type3InputBuffer;
++        PKSSTATE State = (PKSSTATE)Irp->UserBuffer;
++        if (Property && IsEqualGUIDAligned(Property->Set, KSPROPSETID_Connection) &&
++            Property->Id == KSPROPERTY_CONNECTION_STATE)
++        {
++            if (OutLength < sizeof(KSSTATE) || !State)
++                Status = STATUS_BUFFER_TOO_SMALL;
++            else if (Property->Flags & KSPROPERTY_TYPE_SET)
++            {
++                if (m_Mxf)
++                {
++                    /* through every state between, one at a time, as
++                     * Windows 98 SE's port tells a DirectMusic miniport
++                     * (PAUSE then STOP reaches it as PAUSE, ACQUIRE, STOP) */
++                    Status = STATUS_SUCCESS;
++                    while (NT_SUCCESS(Status) && m_State != *State)
++                    {
++                        KSSTATE Next = (KSSTATE)(m_State < *State ? m_State + 1 : m_State - 1);
++                        Status = m_Mxf->SetState(Next);
++                        if (NT_SUCCESS(Status))
++                            m_State = Next;
++                    }
++                }
++                else
++                    Status = m_MidiStream ? m_MidiStream->SetState(*State) : STATUS_NOT_SUPPORTED;
++                if (NT_SUCCESS(Status))
++                {
++                    m_State = *State;
++                    if (m_Mxf && m_State == KSSTATE_STOP)
++                        Flush(FALSE);
++                    else if (m_Mxf && m_State == KSSTATE_RUN && m_Capture == DMUS_STREAM_MIDI_RENDER)
++                        Sequence();
++                }
++            }
++            else
++            {
++                *State = m_State;
++                Information = sizeof(KSSTATE);
++                Status = STATUS_SUCCESS;
++            }
++        }
++    }
++    else if (Code == IOCTL_KS_WRITE_STREAM && m_Mxf && m_Capture == DMUS_STREAM_MIDI_RENDER)
++    {
++        Status = WriteEvents(Irp, OutLength);
++        Information = OutLength;
++    }
++    else if (Code == IOCTL_KS_READ_STREAM && m_Mxf && m_Capture == DMUS_STREAM_MIDI_CAPTURE)
++    {
++        Status = QueueRead(Irp);
++        if (Status == STATUS_PENDING)
++            return Status;
++    }
++    else if (Code == IOCTL_KS_WRITE_STREAM && m_MidiStream && !m_Capture)
++    {
++        Status = KsProbeStreamIrp(Irp, KSSTREAM_WRITE | KSPROBE_ALLOCATEMDL | KSPROBE_PROBEANDLOCK | KSPROBE_SYSTEMADDRESS, 0);
++        PKSSTREAM_HEADER Header = (PKSSTREAM_HEADER)Irp->AssociatedIrp.SystemBuffer;
++        PMDL Mdl = Irp->MdlAddress;
++        ULONG Left = OutLength;
++        while (NT_SUCCESS(Status) && Header && Left >= sizeof(KSSTREAM_HEADER) && Header->Size >= sizeof(KSSTREAM_HEADER) &&
++               Header->Size <= Left)
++        {
++            PUCHAR Data = Header->DataUsed && Mdl ? (PUCHAR)MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority) : NULL;
++            ULONG Used = Data ? Header->DataUsed : 0, Offset = 0;
++            while (Offset + sizeof(MIDI_EVENT) <= Used)
++            {
++                MIDI_EVENT *Event = (MIDI_EVENT *)(Data + Offset);
++                ULONG Count = Event->ByteCount, Done = 0, Tries = 0;
++                if (Count > Used - Offset - sizeof(MIDI_EVENT))
++                    break;
++                if (Event->TimeDeltaMs)
++                {
++                    LARGE_INTEGER Delay;
++                    Delay.QuadPart = -(LONGLONG)Event->TimeDeltaMs * 10000;
++                    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
++                }
++                while (Done < Count && Tries++ < 100)
++                {
++                    ULONG Written = 0;
++                    if (!NT_SUCCESS(m_MidiStream->Write(Data + Offset + sizeof(MIDI_EVENT) + Done, Count - Done, &Written)))
++                        break;
++                    Done += Written;
++                }
++                Offset += (sizeof(MIDI_EVENT) + Count + 3) & ~3u;
++            }
++            Left -= Header->Size;
++            Header = (PKSSTREAM_HEADER)((PUCHAR)Header + Header->Size);
++            if (Mdl)
++                Mdl = Mdl->Next;
++        }
++        Information = OutLength;
++    }
+ 
+-    Irp->IoStatus.Information = 0;
+-    Irp->IoStatus.Status = STATUS_UNSUCCESSFUL;
++    Irp->IoStatus.Information = Information;
++    Irp->IoStatus.Status = Status;
+     IoCompleteRequest(Irp, IO_NO_INCREMENT);
+ 
+-    return STATUS_UNSUCCESSFUL;
++    return Status;
+ }
+ 
+ NTSTATUS
+@@ -391,6 +950,37 @@ CPortPinDMus::Close(
+         m_MidiStream->Release();
+     }
+ 
++    if (m_Mxf)
++    {
++        while (m_State != KSSTATE_STOP)
++        {
++            m_State = (KSSTATE)(m_State - 1);
++            m_Mxf->SetState(m_State);
++        }
++        Flush(TRUE);
++        if (m_Sink)
++        {
++            m_Mxf->DisconnectOutput(PMXF(m_Sink));
++            m_Sink->Pin = NULL;
++            m_Sink->Release();
++            m_Sink = NULL;
++        }
++        m_Mxf->Release();
++        m_Mxf = NULL;
++    }
++    if (m_Allocator)
++        delete m_Allocator;
++    if (m_Clock)
++        delete m_Clock;
++    m_Allocator = NULL;
++    m_Clock = NULL;
++    if (m_Lists)
++    {
++        ExDeleteNPagedLookasideList(&m_LookAsideEvent);
++        ExDeleteNPagedLookasideList(&m_LookAsideBuffer);
++        m_Lists = FALSE;
++    }
++
+     Status = m_Port->QueryInterface(IID_ISubdevice, (PVOID*)&SubDevice);
+     if (NT_SUCCESS(Status))
+     {
+@@ -551,7 +1141,23 @@ CPortPinDMus::Init(
+     }
+     else
+     {
+-        Status = m_Miniport->NewStream(&m_Mxf, NULL, NonPagedPool, ConnectDetails->PinId, Type, m_Format, &m_ServiceGroup, PAllocatorMXF(this), PMASTERCLOCK(this),&m_SchedulePreFetch);
++        KeInitializeSpinLock(&m_Lock);
++        KeInitializeTimer(&m_Timer);
++        KeInitializeDpc(&m_Dpc, SequenceDpc, this);
++        InitializeListHead(&m_Reads);
++        ExInitializeNPagedLookasideList(&m_LookAsideEvent, NULL, NULL, 0, sizeof(DMUS_KERNEL_EVENT_WITH_TAG), TAG_PORTCLASS, 0);
++        ExInitializeNPagedLookasideList(&m_LookAsideBuffer, NULL, NULL, 0, PAGE_SIZE, TAG_PORTCLASS, 0);
++        m_Lists = TRUE;
++        m_Allocator = new (NonPagedPool, TAG_PORTCLASS) PinAllocator;
++        m_Clock = new (NonPagedPool, TAG_PORTCLASS) PinClock;
++        if (!m_Allocator || !m_Clock)
++            return STATUS_INSUFFICIENT_RESOURCES;
++        m_Allocator->Pin = this;
++        m_Clock->Pin = this;
++        m_State = KSSTATE_STOP;
++        m_Capture = Type;
++        m_SchedulePreFetch = 0;
++        Status = m_Miniport->NewStream(&m_Mxf, NULL, NonPagedPool, ConnectDetails->PinId, Type, m_Format, &m_ServiceGroup, m_Allocator, m_Clock, &m_SchedulePreFetch);
+ 
+         DPRINT("CPortPinDMus::Init Status %x\n", Status);
+ 
+@@ -560,16 +1166,18 @@ CPortPinDMus::Init(
+ 
+         if (Type == DMUS_STREAM_MIDI_CAPTURE)
+         {
+-            Status = m_Mxf->ConnectOutput(PMXF(this));
++            m_Sink = new (NonPagedPool, TAG_PORTCLASS) CaptureSink;
++            if (!m_Sink)
++                return STATUS_INSUFFICIENT_RESOURCES;
++            m_Sink->Pin = this;
++            m_Sink->Refs = 1;
++            Status = m_Mxf->ConnectOutput(PMXF(m_Sink));
+             if (!NT_SUCCESS(Status))
+             {
+                 DPRINT("IMXF_ConnectOutput failed with Status %x\n", Status);
+                 return Status;
+             }
+         }
+-
+-        ExInitializeNPagedLookasideList(&m_LookAsideEvent, NULL, NULL, 0, sizeof(DMUS_KERNEL_EVENT_WITH_TAG), TAG_PORTCLASS, 0);
+-        ExInitializeNPagedLookasideList(&m_LookAsideBuffer, NULL, NULL, 0, PAGE_SIZE, TAG_PORTCLASS, 0);
+     }
+ 
+     if (m_ServiceGroup)

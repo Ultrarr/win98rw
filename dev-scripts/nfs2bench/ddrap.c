@@ -32,6 +32,40 @@ static DWORD unlocked_at, returned_at;
 static int have_unlock;
 #endif
 
+#ifdef NFS2_PHASE
+#ifndef NFS2_PROFILE
+#error NFS2_PHASE requires NFS2_PROFILE
+#endif
+/* Marks one window of the race for the qprof plugin (tools/qprof): the
+ * instruction MOV EAX, 4D5250xxh starts phase xx, xx = 0 stops counting.
+ * The race starts at the first report with eight or more full Locks of
+ * a 640x480x8 primary; phase 1 covers PHASE_LEN ms of game time from
+ * PHASE_SKIP ms after that. soundcost.sh reads the PHASEMARK lines. */
+#ifndef PHASE_SKIP
+#define PHASE_SKIP 20000
+#endif
+#ifndef PHASE_LEN
+#define PHASE_LEN 60000
+#endif
+static DWORD race_ms, phase_state;
+static void phase_step(DWORD ms, DWORD nlocks, DWORD depth)
+{
+    char d[48];
+    int n;
+    if (!race_ms && depth == 8 && nlocks >= 8)
+        race_ms = ms ? ms : 1;
+    if (!race_ms || phase_state == 2 || ms - race_ms < PHASE_SKIP + (phase_state ? PHASE_LEN : 0))
+        return;
+    if (phase_state++ == 0)
+        __asm__ volatile("movl $0x4D525001, %%eax" ::: "eax", "memory");
+    else
+        __asm__ volatile("movl $0x4D525000, %%eax" ::: "eax", "memory");
+    n = wsprintfA(d, "PHASEMARK %lu %lu %lu\r\n", phase_state == 1 ? 1ul : 0ul, ms, unlp);
+    for (int i = 0; i < n; i++)
+        __asm__ volatile("outb %0, $0xE9" :: "a"(d[i]));
+}
+#endif
+
 #ifdef NFS2_PROFILE
 /* The NFS2SEN software renderer locks one primary at a time. Check
  * for a full-surface Lock and matching Unlock in the log reader. */
@@ -78,6 +112,9 @@ static void report(DWORD ms, HANDLE h)
     WriteFile(h, s, n, &written, NULL);
     for (int i = 0; i < n; i++)
         __asm__ volatile("outb %0, $0xE9" :: "a"(s[i]));
+#ifdef NFS2_PHASE
+    phase_step(ms, locks - rects, bpp);
+#endif
     prev_clock = clock;
     locks = rects = errors = allblt = fastblt = lock_ticks = unlock_ticks = held = flags_seen = 0;
 }

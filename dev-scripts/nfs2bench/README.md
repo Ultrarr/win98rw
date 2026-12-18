@@ -147,3 +147,31 @@ locations at callback delivery. A callback may be delayed or follow
 a thread switch. It cannot measure time in the kernel or identify a
 particular game routine. Keep separate runs without the timer for
 performance comparisons.
+
+## Sound cost by part
+
+`soundcost.sh` profiles one race window with the qprof plugin
+(`tools/qprof`) and splits the window's instructions by component: the
+game, DirectSound's mixer, WINMM and its device driver, the kernel's
+IRQ 0 entry and PC speaker code, and the rest
+([BENCH.md](../../docs/BENCH.md#sound-on-the-race), plan item F06).
+
+    QEMU_PLUGIN_H=/dir/of/qemu-plugin.h bash dev-scripts/nfs2bench/soundcost.sh off   # control
+    bash dev-scripts/nfs2bench/soundcost.sh spk      # PC speaker
+    bash dev-scripts/nfs2bench/soundcost.sh sb16     # Sound Blaster 16
+    bash dev-scripts/nfs2bench/soundcost.sh ac97     # AC'97
+
+It uses `build/pmmx/system.img` (or the image given second) and relinks
+the build's DLLs without `-s` for symbols, as `scripts/qprof.sh` does.
+DDRAP is built with `-DNFS2_PROFILE -DNFS2_PHASE`: 20 s after the race
+starts (`PHASE_SKIP`) it runs the plugin's phase marker and counts 60 s
+of game time (`PHASE_LEN`), printing `PHASEMARK 1|0 t_ms unlocks` to
+port E9h. `soundcost.py` reads the plugin's output and prints shares by
+part, by source file and by function. Each setup takes about 6 minutes;
+runs in parallel need their own `WORK`. The `-icount` counts are exact,
+but the menu walk is by screenshots, so the window falls on a slightly
+different part of the race each time.
+
+Both scripts start QEMU with `-rtc ...,clock=vm`. With the PC speaker the
+kernel keeps its clock to the RTC, and QEMU's RTC otherwise follows the
+host: under the plugin, game time then ran ahead of guest time.

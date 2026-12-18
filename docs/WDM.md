@@ -81,10 +81,13 @@ buffer), and it copies at most one notification frame per interrupt. The
 patch writes the data right ahead of the hardware, as much as the
 queued writes hold, turns what the hardware just played into silence,
 and makes `KSPROPERTY_AUDIO_POSITION`'s `PlayOffset` the bytes the
-hardware played. `portcls-midi-pin.patch`: the pin of a MIDI port
-answered no request; with the patch it takes `KSPROPERTY_CONNECTION_STATE`
-and `IOCTL_KS_WRITE_STREAM`, whose `KSMUSICFORMAT` events go to the
-miniport's stream in order, after their time. `portcls-subdevice-ref.patch`:
+hardware played. `portcls-dmus-pin.patch`: the pin of a MIDI or
+DirectMusic port answered no request. With the patch, a pin of an
+`IMiniportMidi` miniport takes `KSPROPERTY_CONNECTION_STATE` and
+`IOCTL_KS_WRITE_STREAM`, whose `KSMUSICFORMAT` events go to the
+miniport's stream in order, after their time; a pin of an
+`IMiniportDMus` miniport has the DirectMusic path described under
+[DirectMusic pins](#directmusic-pins). `portcls-subdevice-ref.patch`:
 `PcRegisterSubdevice` let go of the port it registered, so a port the
 adapter released afterwards (as drivers do) was freed while its filter
 could still be opened; the create item now keeps the reference.
@@ -211,7 +214,11 @@ are synchronous, and so are the codes other than the two below with one.
 
 `IOCTL_KS_WRITE_STREAM` and `IOCTL_KS_READ_STREAM` with an `OVERLAPPED`
 run asynchronously. The kernel copies the `KSSTREAM_HEADER`s and their
-data into pool memory and sends a kernel-mode IRP. The program's
+data into pool memory and sends a kernel-mode IRP. The `OVERLAPPED`'s
+event is reset before the request starts and set when the IRP completes
+(KERNEL32 passes it as a ring-0 handle, `OpenVxDHandle`, and NTOSKRNL
+sets it through the kernel's VWIN32 from a completion routine), as on
+Windows 98, so a program may wait for the event alone. The program's
 `GetOverlappedResult` asks with 437h (waiting, it sleeps 1 ms between
 asks); on completion the headers are copied back, and for a read the
 data too. `CancelIo` and closing the handle drop the requests still
@@ -279,8 +286,8 @@ QEMU's AdLib at 388h, as the WDM drivers of ISA-era chips do.
 `KSTEST.EXE` (`tests/kstest.c`) plays the way a program does without
 WINMM:
 
-- finds the render filters through SETUPAPI (the wave filter and the
-  FM synthesizer) and opens the wave filter;
+- finds the render filters through SETUPAPI (the wave filter, the FM
+  synthesizer and the DirectMusic loop) and opens the wave filter;
 - counts its pins with `KSPROPERTY_PIN_CTYPES`;
 - creates pin 0 with `KsCreatePin` and runs it;
 - writes 1.5 s of 1000 Hz and 1 s of 500 Hz in 100 ms frames, four
@@ -299,6 +306,29 @@ synthesizer's MIDI pin. `wdmrec.img` runs
 `RECTEST /R` through the driver's capture pin (waveIn, DirectSound
 capture, both directions at once) with a tone on QEMU's ALSA input, as
 `rec.img` does for WINMM's own AC'97 driver.
+
+The driver's fourth subdevice, "DMusLoop" (`tests/wdm/dmloop.cpp`), is a
+DirectMusic port with an `IMiniportDMus` miniport that needs no
+hardware: whatever the port hands it on its render pin (pin 0) comes back
+on its capture pin (pin 3), stamped with the master clock's time then,
+and every event and state change goes to the debug port E9h with its
+time. `DMKSTEST.EXE` (`tests/dmkstest.c`) opens both pins in DirectMusic's
+format and checks:
+
+- an event for time 0 comes back at once, which also places the master
+  clock against `QueryPerformanceCounter` (the same, to 0.1 ms);
+- events 200, 250 and 300 ms ahead in one write come back at their times
+  (within 30 ms; about 1 ms late in QEMU), with their channel groups,
+  bytes and `DMUS_EVENT_STRUCTURED`;
+- of two writes, the one due first comes back first;
+- a 12-byte system exclusive whole, and a 5000-byte one in pieces that
+  join up (the port cuts what is longer than a page);
+- an event still waiting when the render pin stops does not come back,
+  and the pin works after it runs again;
+- reads still waiting when the capture pin closes end.
+
+`DMKSTEST /D` instead tries four ways of handing back what was captured
+and reports which reads ended (for Windows 98 SE, below).
 
 AC97WDM tells PortCls a notification frame of 8 periods: ReactOS's
 PortCls copies at most one frame per interrupt, and QEMU finishes several
@@ -355,6 +385,54 @@ it. `W98RW_SOUND=wdm` asks for it by name, another name skips it.
 
 DirectSound plays through WINMM's ring, so it works on the driver too.
 
+### DirectMusic pins
+
+A pin of a port whose miniport is an `IMiniportDMus` (written from the
+Windows DDK documentation of `IMiniportDMus`, `IMXF`, `IAllocatorMXF`,
+`IMasterClock` and `DMUS_KERNEL_EVENT`; ReactOS's PortCls had only its
+skeleton):
+
+- **Format.** `KSDATAFORMAT_SUBTYPE_DIRECTMUSIC` both ways: the stream
+  header's presentation time is the base, then `DMUS_EVENTHEADER`s
+  (`cbEvent`, `dwChannelGroup`, `rtDelta`, `dwFlags`) with their bytes,
+  each padded to 8 bytes.
+- **Render.** Each event becomes a `DMUS_KERNEL_EVENT` from the pin's
+  allocator, its `ullPresTime100ns` the base plus `rtDelta`; an event of
+  more than a page goes as pieces marked incomplete. The pin keeps them
+  in time order and hands them to the miniport's stream
+  `SchedulePreFetch` ahead of their time (what the miniport chose in
+  `NewStream`) from a timer, only while it runs. The write completes
+  once its events are queued. Stopping the pin drops what waits.
+- **Capture.** The miniport's capture stream gets a sink of the pin's
+  (`ConnectOutput`). What it sends there waits, in order, for
+  `IOCTL_KS_READ_STREAM`s; a waiting read takes what fits and completes,
+  its presentation time the first event's. An event bigger than a read
+  goes into several. Reads still waiting end when the pin closes.
+- **Allocator and clock.** The pin gives the miniport an allocator
+  (events, and page buffers for longer ones; `PutMessage` frees a whole
+  chain with its buffers and packages) and a master clock: the
+  performance counter in 100 ns, the same base as `QueryPerformanceCounter`.
+  ReactOS passed the pin itself as both, which is neither interface, so
+  the first `GetTime` called into the pin's IRP methods.
+- **State.** A change goes to the miniport one state at a time (PAUSE to
+  STOP as PAUSE, ACQUIRE, STOP), as Windows 98 SE's port does it.
+
+Windows 98 SE, with its own KS and PortCls, runs `AC97WDM.SYS` and
+DMKSTEST as well (QEMU, [the F04 recipe](testing/sound.md#directmusic-pins-of-a-wdm-driver-f04)).
+What it showed: the port asks a service group of the miniport in `Init`
+and `NewStream` (without one the pin is not created, `ERROR_GEN_FAILURE`);
+render events reach the miniport at their presentation time, 1 to 4 ms
+late in QEMU, on the same clock as `QueryPerformanceCounter`; state
+changes come one state at a time. SE's capture sink takes the events the
+miniport sends it (`STATUS_SUCCESS`), but none of DMKSTEST's reads ever
+completes there: neither a whole event, nor one per byte or one
+incomplete event, with `Notify` of the miniport's service group or of
+none, nor 300 events. At STOP the reads but the first end aborted; the
+first stays until the program ends. What SE's port waits for is not
+known yet (a master clock set on the pins, as DirectMusic may do, is the
+next thing to try: `KsCreateClock` on the "Microsoft Proxy Clock" with no
+name fails with error 2).
+
 ### Drivers from the driver pack
 
 `system.img` carries the WDM layer (`NTKERN.VXD`, `NTOSKRNL.EXE`,
@@ -371,13 +449,16 @@ Checked by hand on QEMU (not in CI, the pack is not downloaded there):
 | Driver | Device | Result |
 |---|---|---|
 | `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | loads, starts, plays through WINMM and DirectSound; `DSTEST` passes; positions and `WOM_DONE` follow the hardware as on SE, QEMU's capture has every sound whole ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)); `SNDTEST` FAIL 40: the pin refuses 11025 Hz stereo. It uses `MFENCE`, so it needs an SSE2 processor (every laptop with HD Audio has one) |
-| `[SND]_via_vinyl_ac97` | QEMU has no VIA AC'97 on a PC | not run |
+| `[SND]_via_vinyl_ac97` (`VINYL97.SYS`, `VinylCmp.inf`) | `-device AC97`: the INF also names Intel's `8086:2415`, and DRVINST `/F` ranks it over `VALCX95.INF` (newer date) | installs, loads and plays through WINMM and DirectSound ([installed on a disk copy](DRIVERPACK.md#installing-on-a-disk-copy), 18 December 2026); `SNDTEST` FAIL 36: 0.5 s of sound completes in 13 ms; `DSTEST` FAIL 42: a one-shot buffer does not stop at its end. Not compared with SE |
 
 ## Next
 
 1. **Real drivers.** The WDM drivers of the test laptops' sound chips
    (HD Audio on the VAIOs and the LOOX, the U100's AD1981B). Each missing
    kernel function is logged by name, which shows what to add next.
-2. **MIDI input** and DirectMusic's own kernel path (`IMiniportDMus`,
-   the DMus pin's events with their times): neither is there yet. The
+2. **DirectMusic's kernel ports.** The DirectMusic pins work
+   ([above](#directmusic-pins)), but our DMUSIC.DLL does not list a WDM
+   driver's DirectMusic pins as ports yet, and PortCls's own MPU-401
+   miniport (`CLSID_MiniportDriverDMusUART`) is still an `IMiniportMidi`
+   without input. MIDI input of a WDM driver is not there either. The
    MPU-401 miniport is not checked on QEMU, which has no MPU-401.

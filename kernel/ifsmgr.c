@@ -59,6 +59,7 @@ static struct ivol {
 static struct ih {
     u8 kind;                        /* 0 free, 1 file, 2 search, 3 a kernel (kfs) file for ring 0 */
     u8 refs, drive, lfn;
+    u8 vm, who;                     /* the VM that opened it (its number + 1) and IFS_DOS, _W32 or _R0 */
     u32 fh, pos, size, mode;
     void *kf;                       /* kind 3 */
     struct hndlfunc hf;
@@ -509,6 +510,8 @@ static struct ih *ih_new(u32 d)
             memset(&ihs[i], 0, sizeof ihs[i]);
             ihs[i].drive = (u8)d;
             ihs[i].refs = 1;
+            ihs[i].vm = (u8)pid();
+            ihs[i].who = IFS_DOS;
             return &ihs[i];
         }
     return NULL;
@@ -727,6 +730,35 @@ int ifs_close(u32 h)
         mcall(ih, HM_CLOSE, IFSFN_FINDCLOSE, &ir);
     ih->kind = 0;
     return 0;
+}
+
+void ifs_owner(u32 h, int who)
+{
+    struct ih *ih = ih_get(h);
+    if (ih)
+        ih->who = (u8)who;
+}
+
+/* Handles whose owner went away: closed whatever their references, as
+ * Windows 98 closes a process's files and a VM's when they end
+ * (docs/cleanroom/ifsmgr.md, section 6). who: IFS_W32 for KERNEL32's
+ * (any VM), or -1 with vm for everything of a VM but ring 0's. */
+u32 ifs_release(int who, u32 vm)
+{
+    u32 n = 0;
+    for (u32 i = 0; i < MAX_IH; i++) {
+        struct ih *ih = &ihs[i];
+        if (!ih->kind || (who >= 0 ? ih->who != who : ih->who == IFS_R0 || ih->vm != vm))
+            continue;
+        ih->refs = 1;
+        ifs_close(ih_num(ih));
+        n++;
+    }
+    if (n && who >= 0)
+        kprintf("ifs: %u handle%s of Win32 released\n", n, n == 1 ? "" : "s");
+    else if (n)
+        kprintf("ifs: %u handle%s of VM %u released\n", n, n == 1 ? "" : "s", vm);
+    return n;
 }
 
 /* -------------------------------------------------------- time stamps */
@@ -1486,6 +1518,7 @@ static void s_ring0_fileio(struct sregs *f)
                 break;
             }
             ih->kind = 3;
+            ih->who = IFS_R0;
             ih->kf = kf;
             ih->mode = mode;
             f->eax = ih_num(ih);
@@ -1494,6 +1527,7 @@ static void s_ring0_fileio(struct sregs *f)
         }
         if ((e = ifs_open(a, mode, action, attr, 1, &h, &taken)) != 0)
             break;
+        ifs_owner(h, IFS_R0);
         f->eax = h;
         f->ecx = taken;
         break;
@@ -1550,6 +1584,7 @@ static void s_ring0_fileio(struct sregs *f)
         if (e)
             break;
         ih->kind = 2;
+        ih->who = IFS_R0;
         ih->fh = fh;
         f->eax = ih_num(ih);
         break;

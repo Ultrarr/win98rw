@@ -47,12 +47,12 @@ virtual disks for write tests.
 | ID | State | Next result |
 |---|---|---|
 | G01 | Start with IOS | Follow ESDI_506, CDVSD and VOLTRACK [requests](../cleanroom/ios.md) after registration. Verify queueing and synchronous completion. |
-| G02 | Alongside G01 | [Mount a second volume](../cleanroom/ifsmgr.md) and check reads, writes, errors and release from Win32, DOS and ring 0. |
+| G02 | Done (#516) | [Mount a second volume](../cleanroom/ifsmgr.md) and check reads, writes, errors and release from Win32, DOS and ring 0. [The test FSD's volume](../cleanroom/ifsmgr.md#10-tests) on the second IDE disk: files written from ring 0, DOS and Win32 are read by the next caller; errors match in all three; a Win32 process, KERNEL32, a DOS program and a DOS VM that end with files and searches open release them (they stayed open before). |
 | G03 | After G01 and G02 | A shared FAT driver over IOS should read long names on the extra volume, then write and remount. Check the file system on a disk copy. |
 | G04 | Separate control | Establish when stock VFAT starts on a separate volume. Write and reopen the same file from DOS and Win32. |
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
-| G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
+| G07 | Done (#517) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. [Installation on a disk copy](../DRIVERPACK.md#installing-on-a-disk-copy) is automated (`scripts/drvcheck.sh`): DRVINST `/F /A` on QEMU, the driver key, INF and files against host DRVINST, `fsck.fat`, then a restart with a display or sound check. QEMU VGA with BASE `boxv9x` passes after two display fixes; ES1370, Vinyl AC'97 and HDA install as selected, their sound checks fail (open issues below). |
 | G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated. [G09a](#g09-directsound-vxd) updates the totals for the DirectSound VxD. |
 | G09 | Partial (#469, #474, #475, #477) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link (G09a), a BASE sound VxD on 86Box registers its HAL (G09b); left: DirectSound plays through it (G09c). |
 
@@ -120,6 +120,15 @@ ES1688 on 86Box is left open below.
 registered `IDsDriver` (ring-0 calls from ring 3), DSTEST plays on it.
 
 ## Other open issues
+
+- [ ] An installed display driver needs its mini-VDD in `SYSTEM.INI`
+  `device=` (or on the `W98RW` line) and its `.DRV` in `W98RW_DISPLAY`
+  after a restart; Windows 98's VDD loads the mini-VDD named by the
+  driver key ([DRIVERPACK.md](../DRIVERPACK.md#what-loads-an-installed-driver), G07)
+- [ ] ES1370 with `EAPCI95.INF` (G07): after the restart the `.DRV` reports
+  "cannot load MIDI waveset" in a message box; the `.ECW` files are installed
+- [ ] Vinyl AC'97 WDM on QEMU's AC'97 (G07): SNDTEST 36 (0.5 s completes in
+  13 ms) and DSTEST 42 (a one-shot buffer does not stop); not compared with SE
 
 - [ ] ES1688.DRV wave playback on 86Box: after the first IRQ 7 the driver
   clears past its 32 KiB DMA selector (G09b); needs a working Windows 98 SE

@@ -22,6 +22,10 @@
  * own FM synthesizer miniport (PcNewMiniport), given the ports in a
  * resource list of its own. Without the chip the subdevice is left out.
  *
+ * The subdevice "DMusLoop" is a DirectMusic port with a miniport of its
+ * own that needs no hardware (dmloop.cpp): the test of PortCls's
+ * IMiniportDMus path, its events and their times.
+ *
  * Written from the Windows DDK documentation of the PortCls interfaces,
  * Intel's ICH data sheets and the AC'97 2.3 specification (the same as
  * w32/winmm/ac97.c).
@@ -67,6 +71,8 @@ void *operator new(size_t n)
 void operator delete(void *p) { if (p) ExFreePool(p); }
 void operator delete(void *p, size_t) { if (p) ExFreePool(p); }
 extern "C" void __cxa_pure_virtual(void) { for (;;) ; }
+
+#include "dmloop.cpp"
 
 /* ---------------------------------------------------- the filter */
 
@@ -644,6 +650,20 @@ static NTSTATUS NTAPI start_device(PDEVICE_OBJECT dev, PIRP irp, PRESOURCELIST r
             f = PcRegisterSubdevice(dev, (PWCHAR)L"FMSynth", mport);
         LOG("FM synthesizer: %x\n", f);
     }
+    /* the DirectMusic loop (dmloop.cpp), needing no hardware */
+    PPORT dport = NULL;
+    DMLoop *loop = NT_SUCCESS(s) ? new DMLoop : NULL;
+    if (loop) {
+        NTSTATUS d = PcNewPort(&dport, CLSID_PortDMus);
+        if (NT_SUCCESS(d))
+            d = dport->Init(dev, irp, PUNKNOWN(PMINIPORTDMUS(loop)), NULL, res);
+        if (NT_SUCCESS(d))
+            d = PcRegisterSubdevice(dev, (PWCHAR)L"DMusLoop", dport);
+        LOG("DirectMusic loop: %x\n", d);
+        if (dport)
+            dport->Release();
+        loop->Release();
+    }
     if (fm)
         fm->Release();
     if (mport)
@@ -661,13 +681,14 @@ static NTSTATUS NTAPI start_device(PDEVICE_OBJECT dev, PIRP irp, PRESOURCELIST r
 
 static NTSTATUS NTAPI add_device(PDRIVER_OBJECT drv, PDEVICE_OBJECT pdo)
 {
-    return PcAddAdapterDevice(drv, pdo, start_device, 3, 0);
+    return PcAddAdapterDevice(drv, pdo, start_device, 4, 0);
 }
 
 extern "C" NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
 {
     describe();
     describe_topology();
+    describe_dmloop();
     LOG("DriverEntry\n");
     return PcInitializeAdapterDriver(drv, path, (PDRIVER_ADD_DEVICE)add_device);
 }

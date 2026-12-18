@@ -704,6 +704,7 @@ void gart_view_replay(void);                 /* dpmivideo.c's directory view */
 int gart_handle(const void *h, u32 *bus, u32 *devfn);
 u32 gart_pages(u32 n, u32 align, u32 flags);
 void gart_pages_free(u32 lin);
+int vwin32_event_set(u32 h);       /* vxdsys.c: a Win32 event by its ring-0 handle */
 u32 gart_svc_register(u32 handler);
 u32 gart_svc_reserve(u32 devobj, u32 n, u32 align, u32 *pdev, u32 flags);
 u32 gart_svc_commit(u32 lin, u32 off, u32 n, u32 *pdev, u32 flags);
