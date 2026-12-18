@@ -2021,6 +2021,7 @@ static u32 c_block_on_id(u32 id, u32 flags)
     (void)id; (void)flags;
     u32 fl;
     __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
+    vmmev_run_blocked();            /* what would signal it may be an event */
     if (fl & EFL_IF)
         __asm__ volatile("sti");
     return 0;
@@ -2356,6 +2357,7 @@ static void s_wait_sem(struct sregs *f)
         u32 start = vtd_ms();
         while (s->tokens <= 0) {
             __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+            vmmev_run_blocked();    /* what would signal it may be an event */
             if (vtd_ms() - start > SEM_DEADLOCK_MS)
                 sem_deadlock(f, "nothing signalled it");
         }

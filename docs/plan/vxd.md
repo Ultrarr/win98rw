@@ -50,7 +50,7 @@ virtual disks for write tests.
 
 | ID | State | Next result |
 |---|---|---|
-| G01 | Start with IOS | Follow ESDI_506, CDVSD and VOLTRACK [requests](../cleanroom/ios.md) after registration. Verify queueing and synchronous completion. |
+| G01 | Partial (#518) | Follow ESDI_506, CDVSD and VOLTRACK [requests](../cleanroom/ios.md) after registration. Verify queueing and synchronous completion. Synchronous `ILB_internal_request`, events during waits, the IOS queue (freeze, restart, bypass), FIFO and sorted driver queues and expansion areas before the IOP now follow the DDK; with the Windows 98 CD-ROM stack the system boots without a crash or hang. Left: CDTSD rejects every request on the CD-ROM DCB and CDVSD's layer 13 insert names an unknown DCB, so the stack does not mount the CD ([Not yet](../cleanroom/ios.md#12-not-yet)). |
 | G02 | Done (#516) | [Mount a second volume](../cleanroom/ifsmgr.md) and check reads, writes, errors and release from Win32, DOS and ring 0. [The test FSD's volume](../cleanroom/ifsmgr.md#10-tests) on the second IDE disk: files written from ring 0, DOS and Win32 are read by the next caller; errors match in all three; a Win32 process, KERNEL32, a DOS program and a DOS VM that end with files and searches open release them (they stayed open before). |
 | G03 | After G01 and G02 | A shared FAT driver over IOS should read long names on the extra volume, then write and remount. Check the file system on a disk copy. |
 | G04 | Separate control | Establish when stock VFAT starts on a separate volume. Write and reopen the same file from DOS and Win32. |
