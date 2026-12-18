@@ -342,6 +342,32 @@ shows it on the Cirrus driver, in the desktop's mode and in a larger one:
   page a `Flip` shows. A window painted behind a flipping program stays
   off the screen until it flips back (`FlipToGDISurface`).
 
+[LOSTPROBE](../testing/display.md#lost-surfaces-and-restore) adds what
+happens to the surfaces themselves (Cirrus driver, 4 MiB, SE against
+win98rw on VBE):
+
+- Away, in the game's own mode or in the desktop's, the primary, its back
+  buffer and every offscreen surface in video memory are lost; system
+  memory surfaces are not and keep their bytes. `Lock`, `GetDC`, `Blt`
+  (either way), `BltFast` and a colour fill answer `DDERR_SURFACELOST`;
+  `GetSurfaceDesc` succeeds. `Restore` and `RestoreAllSurfaces` answer
+  `DDERR_WRONGMODE` until the program is active again.
+- After the return the surfaces stay lost until restored. `Restore` of
+  the primary brings its back buffers back with it.
+- `RestoreAllSurfaces` goes through the surfaces in the order they were
+  made and stops at the first that cannot be restored (made in another
+  mode): its error is the result and the later surfaces stay lost.
+- Neither a new nor a restored surface in video memory is cleared: it
+  holds whatever bytes were there, often an older surface's. A mode
+  change clears only the visible page (VBE mode numbers with bit 15),
+  so the primary comes back black. The program has to redraw.
+- `GetAvailableVidMem` and `dwVidMemTotal` count the heap, not the card:
+  with nothing allocated the total equals the free bytes, and both
+  change with the mode. Every byte comes back when the surfaces are
+  released, when a DirectDraw object is released before its surfaces
+  (they stay usable, not lost), and when a process ends without
+  releasing anything, whether it had set a mode of its own or not.
+
 Known differences: the focus and active window are global in win98rw,
 not per thread. SE parks a minimized window at 3000,3000 and leaves it
 topmost; win98rw keeps its rectangle and drops the topmost style. SE
@@ -349,7 +375,11 @@ keeps the primary valid when a program leaves exclusive mode in the
 desktop's own mode; win98rw loses it, because the exclusive program
 had taken the display. The taskbar checks for a window that covers
 the screen when activation changes and once a minute; SE also reacts
-when an active window grows to the screen size.
+when an active window grows to the screen size. SE sends the game's
+window `WM_ACTIVATEAPP FALSE` twice on Alt+Tab away, win98rw once; a
+window of a process that ends gets one from win98rw and none on SE.
+win98rw's software mouse pointer leaves its pixels in a primary read
+back after a mode change; SE's Cirrus pointer is in hardware.
 
 ## Surfaces and memory
 
@@ -383,7 +413,8 @@ when an active window grows to the screen size.
 - A mode change makes the primary and every video memory surface lost
   (`DDERR_SURFACELOST`). `Restore` gives them new memory, but only in
   the display mode (size and depth) they were made in; any other mode
-  gives `DDERR_WRONGMODE`, as for the primary.
+  gives `DDERR_WRONGMODE`, as for the primary. The new memory is not
+  cleared ([lost surfaces](#threads-alt-tab-and-lost-surfaces)).
   [System memory surfaces survive](../cleanroom/ati-base.md#desktop-changes-with-directdraw-loaded).
 
 ## Video memory heap

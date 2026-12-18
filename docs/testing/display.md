@@ -320,6 +320,38 @@ pictures (all blocks at full screen, after the return and again from
 the window; none on the desktop) and the same call results and
 states, apart from the [known differences](../directx/ddraw.md#threads-alt-tab-and-lost-surfaces).
 
+### Lost surfaces and Restore
+
+Build `build/LOSTPROBE.EXE` with `make images`. Window A takes exclusive
+mode; window B is a task window on a second thread. With a flip chain,
+two offscreen surfaces in video memory (64×64, 256×256) and one in
+system memory, each filled with its own byte, the probe goes away with
+Alt+Tab and back, once in 800×600×8 and once in the desktop's 640×480×8.
+Away and after the return it logs `IsLost` of every surface, the results
+of `Lock`, `GetDC`, `Blt` both ways, `BltFast`, a colour fill and
+`GetSurfaceDesc` on the lost ones, `Restore`, `RestoreAllSurfaces`,
+`TestCooperativeLevel`, the free and total video memory, GDI's mode and
+how many bytes of each surface still hold the fill. Then a mode change
+by the program itself, `RestoreAllSurfaces` with a surface of another
+mode made before a restorable one, and a surface that outlives its
+DirectDraw object. The probe also starts itself as child processes:
+`/M` logs the free video memory of a fresh process, `/L` and `/K` end
+without releasing a flip chain and five surfaces, in a mode of their own
+and in the desktop's.
+
+The probe writes `@ALTTAB` and `@SHOT name` and waits;
+`tools/fsprobe/fsdrive.py MONITOR_SOCKET DEBUGCON_LOG OUT_DIR` answers
+them. On win98rw run `W32RUN LOSTPROBE /T` (the `Probe=` entry of
+`SHELL.INI` on a copy of `system.img`); on Windows 98 put `LOSTPROBE.EXE`
+in the StartUp folder and its switches, if any, in `C:\LOSTPROBE.ARG`.
+The log goes to port E9h and, without `/T`, to `C:\LOSTPROBE.LOG`.
+
+Windows 98 SE (QuickInstall, Cirrus driver, QEMU `-vga cirrus`,
+Pentium MMX, 64 MB) and win98rw (VBE) give the same results apart from
+the sizes of the heaps (4 and 16 MiB cards) and the
+[known differences](../directx/ddraw.md#threads-alt-tab-and-lost-surfaces);
+what SE does is listed there.
+
 ### Surface descriptors from Lock and GetSurfaceDesc
 
 Build `build/LOCKPROBE.EXE` with `make images`. On the desktop, with

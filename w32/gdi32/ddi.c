@@ -314,9 +314,18 @@ int vbe_set(const struct w98rw_mode *m)
     accel_vlb_leave();
     struct rm s = { 0 };
     int banked = m->flags & W98RW_MODE_BANK;
-    s.eax = 0x4F02; s.ebx = (u32)m->num | (banked ? 0 : 0x4000);
+    /* VBE 2.0 bit 15 keeps the card's memory: only the visible page is
+     * cleared, as on Windows 98 SE, where an offscreen surface keeps its
+     * bytes across a mode change (LOSTPROBE). Clearing all of a 16 MiB
+     * card through the BIOS also cost time on every mode change. */
+    s.eax = 0x4F02; s.ebx = (u32)m->num | (banked ? 0 : 0xC000);
     if (rm_int(0x10, &s) || (s.eax & 0xFFFF) != 0x004F)
         return 0;
+    if (!banked) {
+        u8 *fb = vbe_map(m);
+        if (fb)
+            memset(fb, 0, m->pitch * m->h);
+    }
     if (banked) {
         u32 last = (m->pitch * m->h - 1) >> 16;
         if ((last && !bank_select(last * bank_step)) || !bank_select(0))
