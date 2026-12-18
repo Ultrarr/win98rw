@@ -47,7 +47,7 @@ virtual disks for write tests.
 | ID | State | Next result |
 |---|---|---|
 | G01 | Start with IOS | Follow ESDI_506, CDVSD and VOLTRACK [requests](../cleanroom/ios.md) after registration. Verify queueing and synchronous completion. |
-| G02 | Alongside G01 | [Mount a second volume](../cleanroom/ifsmgr.md) and check reads, writes, errors and release from Win32, DOS and ring 0. |
+| G02 | Done (#PR) | [Mount a second volume](../cleanroom/ifsmgr.md) and check reads, writes, errors and release from Win32, DOS and ring 0. [The test FSD's volume](../cleanroom/ifsmgr.md#10-tests) on the second IDE disk: files written from ring 0, DOS and Win32 are read by the next caller; errors match in all three; a Win32 process, KERNEL32, a DOS program and a DOS VM that end with files and searches open release them (they stayed open before). |
 | G03 | After G01 and G02 | A shared FAT driver over IOS should read long names on the extra volume, then write and remount. Check the file system on a disk copy. |
 | G04 | Separate control | Establish when stock VFAT starts on a separate volume. Write and reopen the same file from DOS and Win32. |
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |

@@ -704,6 +704,13 @@ void lfn_exit(u16 psp)
             find_free(&finds[i]);
 }
 
+void lfn_vm_gone(struct vm *v)
+{
+    for (u32 i = 0; i < NFIND; i++)
+        if (finds[i].used && finds[i].vm == v)
+            find_free(&finds[i]);
+}
+
 static int name_match(const struct find *s, const struct ent *x)
 {
     u16 n[256];

@@ -77,6 +77,7 @@ int v86_trap(struct regs *r)
             vm_vcpi_end(vm_psp());          /* it may have ended for want of VCPI */
             vm_prog_end(vm_psp());
             lfn_exit(vm_psp());
+            kfs_prog_end(vm_psp());
             sndarb_exit(vm_cur, vm_psp());
         }
         if (vec == 0x10 && vbe_int10(r))
@@ -166,6 +167,7 @@ int v86_trap(struct regs *r)
     vm_vcpi_end(vm_psp());
     vm_prog_end(vm_psp());
     lfn_exit(vm_psp());
+    kfs_prog_end(vm_psp());
     sndarb_exit(vm_cur, vm_psp());
     r->eax = 0x4CFFu;
     r->eflags |= EFL_IF;

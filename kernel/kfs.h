@@ -260,6 +260,10 @@ void lfn_init(void);
 int lfn_int21(struct regs *r);              /* at the INT 21h instruction */
 int lfn_int21_entry(struct regs *r);        /* at the handler, the IRET frame on the stack */
 void lfn_exit(u16 psp);
+struct vm;
+void lfn_vm_gone(struct vm *v);             /* a DOS VM ended: its long name searches go */
+void kfs_prog_end(u16 psp);                 /* a DOS program ended: its FSD searches go */
+void kfs_vm_gone(struct vm *v);             /* a DOS VM ended: its FSD files and searches go */
 int lfn_full(const char *path, char *out, u32 size);    /* a DOS program's path made full */
 int lfn_kread(const char *full, u32 pos, void *buf, u32 n);   /* bytes of a file on the kernel's drives, -1 */
 int lfn_kernel_short(const char *path, char *out, u32 size, u8 attr, int make);   /* a long name's 8.3 path, made if need be */                     /* a program ended: its searches go */
