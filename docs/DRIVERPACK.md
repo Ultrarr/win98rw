@@ -321,8 +321,13 @@ with them depends on the class:
   AC'97 drivers of `EXTRA`) are started by the kernel at the next boot
   ([WDM.md](WDM.md)).
 - Display drivers are used by GDI32 when `W98RW_DISPLAY` names their
-  `.DRV` (as with the Cirrus driver,
-  [Display driver tests](testing/display.md)).
+  `.DRV` with its path (as with the Cirrus driver,
+  [Display driver tests](testing/display.md)). The kernel does not load
+  the mini-VDD that the driver key's `DEFAULT\minivdd` names, as Windows
+  98's VDD does: it has to be on the `W98RW` command line or in a
+  `device=` line of `SYSTEM.INI [386Enh]`. Only then does the kernel offer
+  it the display node. Without the mini-VDD a driver that asks the VDD
+  for its devnode, such as BOXV9X, fails in LibMain.
 - CONFIGMG makes up to four PCI VxD nodes for functions with a
   `Driver=*.vxd` entry outside the display and `DevLoader=*NTKERN` paths.
   At boot it looks for the named VxD among the loaded drivers, then
@@ -333,6 +338,56 @@ with them depends on the class:
   (`W98RW_WSS`) separately. Other legacy ISA cards installed by hand
   (`DRVINST /H *ESS1681`) get a node from the `Resources` DRVINST writes
   from the INF ([configmg.md](cleanroom/configmg.md#5-legacy-devices-from-the-registry)).
+
+## Installing on a disk copy
+
+`scripts/drvcheck.sh` installs drivers from the pack the way a user does
+and checks them after a restart, on QEMU, for one device of each class
+it has a driver for (task [G07](plan/vxd.md#g-storage-and-driver-packs)).
+It is run by hand: CI does not fetch the pack.
+
+    make CPU=pmmx system images      # system.img, DEVPROBE, DISPCHK, DONE.COM
+    CPU=pmmx bash scripts/drvcheck.sh [vga es1370 ac97 hda]
+
+Without `DRVCHECK_PACK` it fetches BASE and EXTRA (classes GFX, SND,
+MBD) into `build/pmmx/drvcheck/pack`; `DRVCHECK_IMG` takes another
+system disk, such as a release image. For each profile, in
+`build/pmmx/drvcheck/PROFILE/`:
+
+1. a sparse copy of `system.img` is drive C:, the pack drive D:
+   (read-only through QEMU's snapshot);
+2. the first boot runs `DRVINST /F /A D:\DRIVERS`, as Control Panel's
+   "Find drivers" does, and DONE.COM ends QEMU;
+3. on the host the device's driver key must name the INF that host
+   DRVINST `/F` selects for the same PCI ids from the same pack (DRVINST
+   keeps it as `WINDOWS\INF\OEMn.INF`, compared byte for byte), the
+   drivers it copied must be on the disk with their data and
+   `fsck.fat -n` must find the file system clean. `reg.diff` and
+   `files.diff` are what changed;
+4. the second boot is the restart and runs the class check: for a
+   display adapter `DEVPROBE` and `DISPCHK /I` on the installed `.DRV`
+   (with its mini-VDD and `W98RW_DISPLAY` set as above), for a sound
+   card `SNDTEST /T` and `DSTEST /T`, through the installed driver
+   (WINMM's `wdm` or `native` backend, not its own chip drivers).
+
+`summary.txt` has one PASS or FAIL line per step; `install.log` and
+`check.log` are the debug console of the two boots. On 18 December 2026,
+main at 23dfe0c with the two fixes below, Pentium MMX build, QEMU 8.2:
+
+| Profile | Device | Driver selected and installed | Restart and class check |
+|---|---|---|---|
+| `vga` | QEMU VGA `1234:1111` | BASE `boxv9x.inf`, QEMU SVGA PCI | PASS: `BOXVMINI.DRV` owns the 640×480×8 desktop, `DISPCHK /I` reads back what it wrote |
+| `es1370` | Ensoniq `1274:5000` | EXTRA `EAPCI95.INF` (`EAPCI.VXD`, `EAPCI95.DRV`, 11 files) | FAIL: the `.DRV` loads with its node, then shows "cannot load MIDI waveset" and waits for a click |
+| `ac97` | Intel AC'97 `8086:2415` | EXTRA `VinylCmp.inf` (WDM), newer than `VALCX95.INF` | FAIL: plays through WDM, but SNDTEST 36 (0.5 s done in 13 ms) and DSTEST 42 |
+| `hda` | Intel HDA `8086:2668` | EXTRA `HDA.inf` (WDM) by `PCI\CC_0403` | FAIL: SNDTEST 40, the pin refuses 11025 Hz stereo, known since [F02](WDM.md#drivers-from-the-driver-pack); DSTEST passes |
+
+Installation, selection, files and the file system passed on all four.
+The first runs found two faults on the display path, now fixed: the
+display node gave `CM_Get_First_Log_Conf(ALLOC_LOG_CONF)` nothing, so
+BOXV9X's LibMain found no frame buffer ([configmg.md](cleanroom/configmg.md#2-the-protected-mode-api-int-2fh-ax1684h-bx33h)),
+and DIBENG's `CreateDIBPDevice` made its screen bottom-up
+([win16-display.md](cleanroom/win16-display.md)). The sound results are
+open issues of [G07](plan/vxd.md#other-open-issues).
 
 ## Compatibility
 
