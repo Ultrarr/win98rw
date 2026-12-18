@@ -217,7 +217,7 @@ without a vendor driver. SetSelectorLimit clears AX and preserves DX.
 GetSelectorLimit returns zero on an empty selector, 12345h after
 PrestoChangoSelector supplies a data type and the test sets the limit
 again, and zero after FreeSelector. Freeing the selector held in ES
-clears ES. Look for the full line `W16TEST: PASS` in the log. The
+clears ES, with FreeSelector (85) and GlobalDOSFree (118). Look for the full line `W16TEST: PASS` in the log. The
 GDI driver object test runs separately with /D.
 Check 73 changes the base of an allocated selector
 through DPMI 0007h, outside W16HOST. W16_MapSL must return the new

@@ -343,11 +343,12 @@ static u32 GlobalDOSAlloc16(struct w16frame *f)
     return ((ax & 0xFFFF) << 16) | (dx & 0xFFFF);
 }
 
+/* 0 when freed, else the selector (Windows 98). A caller that still has
+ * the selector in DS or ES gets 0 there on return, as after FreeSelector. */
 static u32 GlobalDOSFree16(struct w16frame *f)
 {
-    u32 ax = 0x0101, dx = A(f, 0);
-    __asm__ volatile("int $0x31" : "+a"(ax), "+d"(dx) :: "memory", "cc", "ebx", "ecx");
-    return 0;
+    u16 sel = A(f, 0);
+    return w16_dos_free(sel) ? sel : 0;
 }
 
 /* -------------------------------------------------------------- modules */

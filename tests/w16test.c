@@ -1269,6 +1269,18 @@ void __stdcall start(void)
         W16_CallProc(W16_GetProcAddress(kern, (const char *)176), &sel, 1, &regs);
         if (regs.es)
             fail(85, "FreeSelector left ES loaded", regs.es);
+        /* GlobalDOSFree of the block in ES (the S3 Trio64 driver,
+         * S3MM.DRV, during DirectDrawCreate): ES comes back 0, as after
+         * FreeSelector, not the freed selector that faults on POP ES */
+        {
+            u16 para[2] = { 0, 64 };        /* DWORD 64 bytes, high word first */
+            u32 dos = W16_CallProc(W16_GetProcAddress(kern, (const char *)184), para, 2, 0);
+            u16 dsel = (u16)dos;
+            struct w16regs dr = { .es = dsel };
+            u32 fr = dsel ? W16_CallProc(W16_GetProcAddress(kern, (const char *)185), &dsel, 1, &dr) & 0xFFFF : 1;
+            if (!dsel || fr || dr.es)
+                fail(118, "GlobalDOSFree of the block in ES (result, ES)", fr | (u32)dr.es << 16);
+        }
         W16_CallProc(limit, set, 3, 0);
         r = W16_CallProc(getlimit, &sel, 1, 0);
         if (r)

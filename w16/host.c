@@ -299,6 +299,20 @@ void w16_sel_free(u16 sel)
         ++sel_frees;
 }
 
+/* GlobalDOSFree: DPMI 0101h frees the DOS block and its selector. The
+ * caller's DS or ES may still hold it (check_segments). 0 when freed. */
+int w16_dos_free(u16 sel)
+{
+    u32 ax = 0x0101, dx = sel, cf;
+    __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
+                     : "=c"(cf), "+a"(ax), "+d"(dx) :: "memory", "cc", "ebx");
+    if (cf)
+        return -1;
+    alias_base[sel >> 3] = 0;
+    ++sel_frees;
+    return 0;
+}
+
 u32 w16_sel_base(u16 sel)
 {
     u32 bx = sel, cx = 0, dx = 0;
