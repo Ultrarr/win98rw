@@ -236,12 +236,32 @@ Windows 98 SE with its own Sound Blaster 16 driver (`SB16SND.DRV`,
 
 win98rw with the same driver: the Sound Blaster 16 package of SE
 (`SB16AWE.INF`, `*PNPB003`) installs with `DRVINST`, its VxD starts, and
-WINMM lists "SB16 MIDI In [330]" and "SB16 MIDI Out [330]". Opening
-either, the driver answers `MMSYSERR_BADDEVICEID` before it touches the
-MPU-401 (86Box's port log shows only the reset at boot), whatever the
-device number; the wave devices open. `SBFM.DRV` asks the MIDI driver
-through `midiOutMessage(0, 804h)` and gets an error, so its FM device is
-not listed either (SE has both). This is the open part of F03.
+WINMM lists "SB16 MIDI In [330]" and "SB16 MIDI Out [330]".
+`MIDITEST /S`: PASS, with the stamps of SE to the millisecond (102, 152,
+202 ... ms for script times 100, 150, 200 ...).
+
+What it took, found with a logging stand-in for `SB16SND.DRV` on both
+systems (a 16-bit driver of the F03 recipe that writes each message
+MMSYSTEM sends, with its result, and passes it on to the real driver):
+
+- The 16-bit `MIDIOPENDESC` has a WORD before `dnDevNode`, as the wave
+  one has: SE passes the devnode at offset 12. At offset 10 SB16SND did
+  not find its node and answered `MMSYSERR_BADDEVICEID` to every open.
+- SB16SND sets `MHDR_INQUEUE` itself and refuses a buffer that already
+  has it (`MIDIERR_STILLPLAYING`).
+- SB16.VXD passes the input on from a VMM event scheduled in its
+  interrupt handler. Events ran only on the timer tick, 55 ms apart
+  while no program asks for a faster timer, so the stamps came up to
+  55 ms late; they now run when the VxD's interrupt returns.
+- As SE, WINMM opens the driver with the devnode in `DRV_OPEN`'s lParam2
+  and passes the devices' `MediaResources` name in GETNUMDEVS
+  ([cleanroom/mmsystem-drivers.md](../cleanroom/mmsystem-drivers.md#21-driverproc-messages)).
+
+Still different: `SBFM.DRV` asks `midiOutMessage(0, 804h)` while it is
+enabled and gets an error, so its FM device is not listed (SE lists
+"SB16 MIDI Out [330]" and the FM one). From a Win16 program SE answers
+the same call with `MMSYSERR_INVALPARAM` (0Bh) as well, for every device,
+so what SBFM gets during its own load is not known.
 
 ## HD Audio (`HDA.SYS`) on QEMU
 

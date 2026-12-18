@@ -4,7 +4,8 @@
  * Specification: docs/cleanroom/vxd-services.md, section 14.
  *
  * Our model (a choice): an event or time-out is a slot; the timer
- * interrupt (vm_irq0) and Time_Slice_Sleep run what is due, oldest first,
+ * interrupt (vm_irq0), the end of a hardware interrupt a VxD took while
+ * a VM ran (cpu.c) and Time_Slice_Sleep run what is due, oldest first,
  * with interrupts off, as IOS's time-outs run (ios.c). Events never run
  * inside the service that schedules them, so the Call_* services always
  * return a handle, and the conditions of priority events (PEF_WAIT_*)

@@ -1495,8 +1495,13 @@ Callbacks get EBX = the VM (the current one for global events and
 time-outs), EDX = the reference data, EBP = that VM's client registers;
 time-outs also ECX = how many ms late. Our choices: the timer interrupt
 (and a ring 0 wait's timer tick) runs whatever is due in the order it
-was made, with interrupts off; nothing runs inside the scheduling call,
-so the Call_ services always return a handle; priority conditions and
+was made, with interrupts off, and so does the return from a hardware
+interrupt that a VxD's VPICD handler took while a VM ran: an event that
+the handler scheduled runs then, not up to a timer period later
+(SB16.VXD passes MIDI input on to SB16SND.DRV from an event, and
+SB16SND stamps each message then: with the events on the tick alone and
+the PIT at 55 ms, the stamps were up to 55 ms late, where SE's are on
+time); nothing runs inside the scheduling call, so the Call_ services always return a handle; priority conditions and
 time-outs of priority events are not needed (the callback sees CF
 clear); `Time_Slice_Sleep` runs what is due and returns.
 

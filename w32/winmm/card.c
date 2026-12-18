@@ -255,6 +255,7 @@ int card_probe(void)
     if (!arb_take())
         return 0;                       /* a DOS VM has the card: not now */
     card.probed = 1;
+    card.probing = 1;
     char want[16];
     env_get("W98RW_SOUND", want, sizeof want);  /* wdm, native, sb, wss, ac97, spk or none */
     if (!stricmp_(want, "auto"))
@@ -283,6 +284,7 @@ int card_probe(void)
         }
         break;
     }
+    card.probing = 0;
     arb_give();
     return card.present;
 }
