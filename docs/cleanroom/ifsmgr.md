@@ -179,6 +179,16 @@ Every call builds an IOREQ in IFSMgr's memory:
   the kernel's FAT drives the open, read, write, size and close go to
   the kernel's file system (our choice: that is where those files are).
   Errors set the carry with the code in EAX.
+- Release. Each handle remembers the VM that opened it and whether DOS,
+  KERNEL32 or a VxD holds it. When KERNEL32 ends (its DPMI client goes),
+  its files and searches on FSD drives are closed whatever their
+  references, with `CLOSE_FINAL`; a Win32 process that ends before it
+  has its handles closed by KERNEL32 itself. A DOS program's files DOS
+  closes at its end; its FindFirst searches end with it (our choice: DOS
+  never says that it is done with one). When a DOS VM ends, everything it
+  had open there goes: its SFT's files, its DOS and long name searches,
+  what a DOS extender or KERNEL32 opened in it. Ring-0 handles stay until
+  their VxD closes them.
 
 ## 7. Services for FSDs
 
@@ -270,3 +280,15 @@ its files, lists its root and changes into a directory through DOS;
 `IFSW32.EXE` through KERNEL32 (long names, aliases, patterns, a write in
 place, seeks, duplicated handles, attributes, free space).
 `W98RW_IFSLOG=1` logs every call to an FSD.
+
+The FSD also creates, grows, cuts, deletes and renames files and makes
+and removes directories, and writes its directory back at once, so the
+three callers hand files to each other: ring 0 writes `R0.TXT`, which
+IFSDOS reads and deletes; IFSDOS writes `DOS.TXT`, which IFSW32 reads
+and deletes. Each checks the errors (no file, no path, the name taken,
+read-only, open while being deleted, a full file) and the release: the
+FSD's `IFSSTAT.TXT`, which is not in its directory, reads `F=nn S=nn`,
+its open files and searches. It must read `F=00 S=00` at the start,
+after a DOS program (`IFSDOS /C`) and a forked DOS VM end with files and
+searches open, after a Win32 child process does, and, in `IFSDOS /Z`,
+after IFSW32's own process ends with a file and a search open.

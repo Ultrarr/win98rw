@@ -3,11 +3,20 @@
  *
  * The volume format is our own (scripts/mkimages.sh writes it into a
  * partition of type 7Fh of build/ifs.img): sector 0 of the partition holds
- * "W98RWIFS" and the number of entries; 64-byte entries follow from
- * sector 1: the name (ASCII, up to 35 characters), the 8.3 alias if the
- * name is not one, the attributes, the parent (0 the root, else the
- * directory's entry number + 1), the first sector, the size and the DOS
- * time stamp. Files may be written in place, within their size.
+ * "W98RWIFS", the number of entries and the first sector no file has
+ * yet; 64-byte entries follow from sector 1: the name (ASCII, up to 35
+ * characters; empty: a deleted entry), the 8.3 alias if the name is not
+ * one, the attributes, the parent (0 the root, else the directory's entry
+ * number + 1), the sectors the file may fill, the first sector, the size
+ * and the DOS time stamp. A new file gets 16 sectors after the last
+ * file's; its size grows and shrinks within them (a longer write is
+ * short, then fails with ERROR_DISK_FULL). Deleted files leave their
+ * sectors unused. Files are created, deleted and renamed, directories made
+ * and removed; the directory goes back to the disk at once.
+ *
+ * IFSSTAT.TXT in the root is not in the directory: it reads as
+ * "F=nn S=nn\r\n", the files (not itself) and searches open on the FSD,
+ * so that programs can see what their ends released.
  *
  * The FSD reads and writes its sectors with IOS_SendCommand on the
  * volume's VRP, as a real FSD does; name matching is IFSMgr_MetaMatch's.
@@ -63,7 +72,7 @@ struct PK byhandle {
 struct PK dent {
     char name[36];
     char alt[13];
-    u8 attr, parent, pad;
+    u8 attr, parent, cap;
     u32 start, size, datetime;
 };
 _Static_assert(sizeof(struct dent) == 64, "entry");
@@ -97,6 +106,12 @@ void vc_discard(void);
 #define E_PNF 3
 #define E_ACC 5
 #define E_NOMORE 18
+#define E_SHARE 0x20
+#define E_EXISTS 0x50
+#define E_FULL 0x70
+#define VOL_SECTORS (2048 - 63)
+#define NEW_CAP 16
+#define STAT_ENT 0xFFFFu
 
 void *memset(void *d, int c, u32 n)
 {
@@ -134,9 +149,11 @@ static void dbgn(const char *s, u32 v)
 #define MAX_ENT 32
 static struct vol {
     struct vrp *vrp;
-    u32 drive, n;
+    u32 drive, n, next;
     struct dent e[MAX_ENT];
 } vol;
+static u32 open_files, open_finds;  /* what IFSSTAT.TXT tells */
+static u8 nopen[MAX_ENT];           /* each entry's open files */
 static int mounted;
 static u8 *iop;                     /* one request packet: VRP_max_req_size bytes */
 
@@ -183,7 +200,7 @@ static int walk(const u8 *pp, u32 upto)
         u32 len = *(const u16 *)(pp + off);
         const u16 *s = (const u16 *)(pp + off + 2);
         u32 i = 0;
-        while (i < vol.n && !(vol.e[i].parent == dir && named(&vol.e[i], s, (len - 2) / 2)))
+        while (i < vol.n && !(vol.e[i].name[0] && vol.e[i].parent == dir && named(&vol.e[i], s, (len - 2) / 2)))
             i++;
         if (i == vol.n)
             return -1;
@@ -193,6 +210,148 @@ static int walk(const u8 *pp, u32 upto)
     return (int)dir;
 }
 
+/* the header and the directory back to the disk */
+static int dir_flush(void)
+{
+    if (sectors(0, 1, sec, 0))
+        return -1;
+    *(u32 *)(sec + 8) = vol.n;
+    *(u32 *)(sec + 12) = vol.next;
+    if (sectors(0, 1, sec, 1))
+        return -1;
+    return sectors(1, (vol.n * 64 + 511) / 512, vol.e, 1);
+}
+
+static u32 cap_of(const struct dent *e) { return e->cap ? e->cap : (e->size + 511) / 512; }
+
+/* the last element of a parsed path: its offset, 0 for the root */
+static u32 last_elem(const u8 *pp)
+{
+    u32 last = *(const u16 *)(pp + 2);
+    return last < *(const u16 *)pp ? last : 0;
+}
+
+static int is_stat(const u8 *pp)
+{
+    static const char nm[] = "IFSSTAT.TXT";
+    u32 off = last_elem(pp);
+    if (off != 4 || *(const u16 *)(pp + off) != 2 + 2 * (sizeof nm - 1))
+        return 0;
+    const u16 *s = (const u16 *)(pp + off + 2);
+    for (u32 i = 0; i < sizeof nm - 1; i++)
+        if (up(s[i]) != (u8)nm[i])
+            return 0;
+    return 1;
+}
+
+/* a name (Unicode, n characters) and its 8.3 alias in a new entry e of
+ * directory dir: 0, or a DOS error */
+static int set_name(struct dent *e, const u16 *s, u32 n, u32 dir)
+{
+    if (!n || n > 35)
+        return E_ACC;
+    u32 dot = n, lower = 0, bad = 0;
+    for (u32 i = 0; i < n; i++) {
+        if (s[i] >= 0x80)
+            return E_ACC;
+        e->name[i] = (char)s[i];
+        if (s[i] == '.') {
+            if (dot != n)
+                bad = 1;
+            dot = i;
+        }
+        lower |= s[i] >= 'a' && s[i] <= 'z';
+        bad |= s[i] == ' ' || s[i] == '+' || s[i] == ',' || s[i] == ';' || s[i] == '=' || s[i] == '[' || s[i] == ']';
+    }
+    e->name[n] = 0;
+    memset(e->alt, 0, sizeof e->alt);
+    u32 ext = dot < n ? n - dot - 1 : 0;
+    if (!bad && dot >= 1 && dot <= 8 && ext <= 3) {
+        if (lower)                  /* 8.3 but for its case: the alias in upper case */
+            for (u32 i = 0; i < n; i++)
+                e->alt[i] = (char)up(s[i]);
+        return 0;
+    }
+    /* a long name: the first six characters that may be in an alias, ~k
+     * and the first three of its extension, the lowest k free */
+    char base[8];
+    u32 b = 0;
+    for (u32 i = 0; i < (dot < n ? dot : n) && b < 6; i++)
+        if (s[i] != ' ' && s[i] != '.' && s[i] != '+' && s[i] != ',' && s[i] != ';' && s[i] != '=' && s[i] != '[' && s[i] != ']')
+            base[b++] = (char)up(s[i]);
+    if (!b)
+        base[b++] = '_';
+    for (u32 k = 1; k < 10; k++) {
+        char a[13];
+        u32 j = 0;
+        for (u32 i = 0; i < b; i++)
+            a[j++] = base[i];
+        a[j++] = '~';
+        a[j++] = (char)('0' + k);
+        if (ext) {
+            a[j++] = '.';
+            for (u32 i = dot + 1; i < n && i < dot + 4; i++)
+                a[j++] = (char)up(s[i]);
+        }
+        a[j] = 0;
+        u16 au[13];
+        for (u32 i = 0; i <= j; i++)
+            au[i] = (u8)a[i];
+        u32 i = 0;
+        while (i < vol.n && !(vol.e[i].name[0] && vol.e[i].parent == dir && named(&vol.e[i], au, j)))
+            i++;
+        if (i == vol.n) {
+            memcpy(e->alt, a, j + 1);
+            return 0;
+        }
+    }
+    return E_ACC;
+}
+
+/* a new entry for the path's last element in its directory, named as the
+ * caller wrote it (ir_uFName): the entry, or -1 with the error in *err */
+static int make_entry(const u8 *pp, const u16 *uname, u8 attr, u32 datetime, int *err)
+{
+    u32 off = last_elem(pp);
+    int dir = walk(pp, off ? off : 0xFFFF);
+    if (!off || dir < 0 || (dir && !(vol.e[dir - 1].attr & 0x10))) {
+        *err = E_PNF;
+        return -1;
+    }
+    u32 i = 0;
+    while (i < vol.n && vol.e[i].name[0])
+        i++;
+    if (i == MAX_ENT) {
+        *err = E_ACC;               /* the directory is full */
+        return -1;
+    }
+    struct dent ne;
+    memset(&ne, 0, sizeof ne);
+    u32 un = 0, en = (*(const u16 *)(pp + off) - 2) / 2;
+    while (uname && uname[un])
+        un++;
+    if (un != en)
+        uname = (const u16 *)(pp + off + 2);     /* not the same element: the parsed one */
+    if ((*err = set_name(&ne, uname, en, (u32)dir)) != 0)
+        return -1;
+    ne.attr = attr;
+    ne.parent = (u8)dir;
+    ne.datetime = datetime;
+    if (!(attr & 0x10) && vol.next + NEW_CAP <= VOL_SECTORS) {
+        ne.start = vol.next;
+        ne.cap = NEW_CAP;
+        vol.next += NEW_CAP;
+    }
+    vol.e[i] = ne;
+    if (i == vol.n)
+        vol.n++;
+    if (dir_flush()) {
+        *err = 0x1D;
+        return -1;
+    }
+    return (int)i;
+}
+
 /* ------------------------------------------------------- handle functions */
 
 struct fil { u32 ent; };
@@ -200,9 +359,24 @@ struct srch { u32 dir, next, attr; u16 pat[64]; };
 
 static int fail(struct ioreq *ir, int e) { ir->error = (short)e; return e; }
 
+#define STAT_LEN 11
+
 static int f_read(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
+    if (f->ent == STAT_ENT) {
+        char t[STAT_LEN] = { 'F', '=', 0, 0, ' ', 'S', '=', 0, 0, '\r', '\n' };
+        u32 fc = open_files > 99 ? 99 : open_files, sc = open_finds > 99 ? 99 : open_finds;
+        t[2] = (char)('0' + fc / 10), t[3] = (char)('0' + fc % 10);
+        t[7] = (char)('0' + sc / 10), t[8] = (char)('0' + sc % 10);
+        u32 n = ir->pos >= STAT_LEN ? 0 : STAT_LEN - ir->pos;
+        if (n > ir->length)
+            n = ir->length;
+        memcpy((u8 *)ir->data, t + ir->pos, n);
+        ir->length = n;
+        ir->pos += n;
+        return 0;
+    }
     struct dent *e = &vol.e[f->ent];
     u32 pos = ir->pos, n = ir->length, done = 0;
     if (pos >= e->size)
@@ -226,14 +400,24 @@ static int f_read(struct ioreq *ir)
 static int f_write(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
+    if (f->ent == STAT_ENT)
+        return fail(ir, E_ACC);
     struct dent *e = &vol.e[f->ent];
-    u32 pos = ir->pos, n = ir->length, done = 0;
-    if (!n)
-        return pos == e->size ? 0 : fail(ir, E_ACC);   /* the size does not change */
-    if (pos >= e->size)
-        n = 0;
-    else if (n > e->size - pos)
-        n = e->size - pos;
+    u32 pos = ir->pos, n = ir->length, done = 0, room = cap_of(e) * 512;
+    if (!n) {                       /* the end of the file at pos */
+        if (pos > room)
+            return fail(ir, E_FULL);
+        if (pos != e->size) {
+            e->size = pos;
+            if (dir_flush())
+                return fail(ir, 0x1D);
+        }
+        return 0;
+    }
+    if (pos >= room)
+        return fail(ir, E_FULL);
+    if (n > room - pos)
+        n = room - pos;             /* as much as fits */
     while (done < n) {
         u32 s = (pos + done) / 512, o = (pos + done) % 512, k = 512 - o;
         if (k > n - done)
@@ -247,20 +431,32 @@ static int f_write(struct ioreq *ir)
     }
     ir->length = done;
     ir->pos = pos + done;
+    if (pos + done > e->size) {
+        e->size = pos + done;
+        if (dir_flush())
+            return fail(ir, 0x1D);
+    }
     return 0;
 }
 
 static int f_seek(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
-    ir->pos = ir->flags == 2 ? vol.e[f->ent].size + ir->pos : ir->pos;
+    u32 size = f->ent == STAT_ENT ? STAT_LEN : vol.e[f->ent].size;
+    ir->pos = ir->flags == 2 ? size + ir->pos : ir->pos;
     return 0;
 }
 
 static int f_close(struct ioreq *ir)
 {
-    if (ir->flags == 2)             /* CLOSE_FINAL */
-        ifs_ret_heap((void *)ir->fh);
+    if (ir->flags == 2) {           /* CLOSE_FINAL */
+        struct fil *f = (struct fil *)ir->fh;
+        if (f->ent != STAT_ENT && open_files) {
+            open_files--;
+            nopen[f->ent]--;
+        }
+        ifs_ret_heap(f);
+    }
     return 0;
 }
 
@@ -268,11 +464,19 @@ static int f_ok(struct ioreq *ir) { (void)ir; return 0; }
 
 static int f_times(struct ioreq *ir)
 {
-    struct dent *e = &vol.e[((struct fil *)ir->fh)->ent];
+    u32 k = ((struct fil *)ir->fh)->ent;
+    if (k == STAT_ENT) {
+        ir->aux2 = 0;
+        return 0;
+    }
+    struct dent *e = &vol.e[k];
     if (ir->flags == 0)
         ir->aux2 = e->datetime;     /* dt_time low, dt_date high, as ours */
-    else if (ir->flags == 1)
+    else if (ir->flags == 1 && e->datetime != ir->aux2) {
         e->datetime = ir->aux2;
+        if (dir_flush())
+            return fail(ir, 0x1D);
+    }
     return 0;
 }
 
@@ -286,11 +490,18 @@ static void ft(u32 *dst, u32 dt)
 static int f_enum(struct ioreq *ir)
 {
     struct fil *f = (struct fil *)ir->fh;
-    struct dent *e = &vol.e[f->ent];
     if (ir->flags != 0)             /* ENUMH_GETFILEINFO only */
         return fail(ir, 1);
     struct byhandle *b = (struct byhandle *)ir->data;
     memset(b, 0, sizeof *b);
+    if (f->ent == STAT_ENT) {
+        b->attr = 0x20;
+        b->size_lo = STAT_LEN;
+        b->links = 1;
+        b->idx_lo = STAT_ENT;
+        return 0;
+    }
+    struct dent *e = &vol.e[f->ent];
     b->attr = e->attr;
     ft(b->wtime, e->datetime);
     b->ctime[0] = b->atime[0] = b->wtime[0];
@@ -336,7 +547,7 @@ static int find_next(struct ioreq *ir)
     struct srch *s = (struct srch *)ir->fh;
     while (s->next < vol.n) {
         struct dent *e = &vol.e[s->next++];
-        if (e->parent != s->dir || !attr_ok(s->attr, e->attr))
+        if (!e->name[0] || e->parent != s->dir || !attr_ok(s->attr, e->attr))
             continue;
         u16 nm[40], al[14];
         u32 i = 0;
@@ -356,6 +567,8 @@ static int find_next(struct ioreq *ir)
 
 static int find_close(struct ioreq *ir)
 {
+    if (open_finds)
+        open_finds--;
     ifs_ret_heap((void *)ir->fh);
     return 0;
 }
@@ -370,22 +583,55 @@ static const struct hndlmisc find_misc = {
 static int v_open(struct ioreq *ir)
 {
     const u8 *pp = (const u8 *)ir->ppath;
+    u32 act = ir->options & 0xFF, taken = 1;    /* ACTION_OPENED */
+    struct hndlfunc *h = (struct hndlfunc *)ir->aux1;
+    if (is_stat(pp)) {
+        if (ir->flags & 3)
+            return fail(ir, E_ACC);
+        struct fil *f = ifs_get_heap(sizeof *f);
+        if (!f)
+            return fail(ir, 8);
+        f->ent = STAT_ENT;
+        h->read = (u32)f_read;
+        h->write = (u32)f_write;
+        h->misc = (u32)&file_misc;
+        ir->fh = (u32)f;
+        ir->pos = STAT_LEN;
+        ir->length = 0x20;
+        ir->aux2 = 0;
+        ir->options = 1;
+        return 0;
+    }
     int k = walk(pp, 0xFFFF);
     if (k < 0) {
         if (walk(pp, *(const u16 *)(pp + 2)) < 0)
             return fail(ir, E_PNF);
-        return fail(ir, (ir->options & 0x10) ? E_ACC : E_FNF);    /* nothing is created here */
+        if (!(act & 0x10))
+            return fail(ir, E_FNF);
+        int err;
+        if ((k = make_entry(pp, (const u16 *)ir->aux2, (u8)((ir->length & 0x27) | 0x20), 0, &err)) < 0)
+            return fail(ir, err);
+        k++;
+        taken = 2;                  /* ACTION_CREATED */
+    } else {
+        if (!k || (vol.e[k - 1].attr & 0x18))
+            return fail(ir, E_ACC);
+        if (!(act & 0x0F))
+            return fail(ir, E_EXISTS);
+        if ((ir->flags & 3) && (vol.e[k - 1].attr & 0x01))
+            return fail(ir, E_ACC);     /* read-only */
+        if ((act & 0x0F) == 2) {        /* replace: empty again */
+            vol.e[k - 1].size = 0;
+            if (dir_flush())
+                return fail(ir, 0x1D);
+            taken = 3;              /* ACTION_REPLACED */
+        }
     }
-    if (!k || (vol.e[k - 1].attr & 0x18))
-        return fail(ir, E_ACC);
-    if ((ir->options & 0xF) != 1)
-        return fail(ir, (ir->options & 0xF) ? E_ACC : 0x50);     /* replace: no; create new: exists */
     struct fil *f = ifs_get_heap(sizeof *f);
     if (!f)
         return fail(ir, 8);
     struct dent *e = &vol.e[k - 1];
     f->ent = (u32)k - 1;
-    struct hndlfunc *h = (struct hndlfunc *)ir->aux1;
     h->read = (u32)f_read;
     h->write = (u32)f_write;
     h->misc = (u32)&file_misc;
@@ -393,7 +639,9 @@ static int v_open(struct ioreq *ir)
     ir->pos = e->size;
     ir->length = e->attr;
     ir->aux2 = e->datetime;
-    ir->options = 1;                /* ACTION_OPENED */
+    ir->options = (u16)taken;
+    open_files++;
+    nopen[k - 1]++;
     return 0;
 }
 
@@ -426,6 +674,7 @@ static int v_findopen(struct ioreq *ir)
         ifs_ret_heap(s);
         return fail(ir, E_FNF);
     }
+    open_finds++;
     return 0;
 }
 
@@ -439,36 +688,108 @@ static int v_attrib(struct ioreq *ir)
         ir->length = e->attr;
         return 0;
     }
-    if (ir->flags == 1) {           /* SET_ATTRIBUTES: kept in memory */
+    if (ir->flags == 1) {           /* SET_ATTRIBUTES */
         e->attr = (u8)((e->attr & 0x18) | (ir->length & 0x27));
-        return 0;
+        return dir_flush() ? fail(ir, 0x1D) : 0;
     }
     return fail(ir, 1);
 }
 
+static int has_children(u32 dir)
+{
+    for (u32 i = 0; i < vol.n; i++)
+        if (vol.e[i].name[0] && vol.e[i].parent == dir)
+            return 1;
+    return 0;
+}
+
 static int v_dir(struct ioreq *ir)
 {
-    int k = walk((const u8 *)ir->ppath, 0xFFFF);
+    const u8 *pp = (const u8 *)ir->ppath;
+    int k = is_stat(pp) ? -1 : walk(pp, 0xFFFF);
     if (ir->flags == 2)             /* CHECK_DIR */
         return k == 0 || (k > 0 && (vol.e[k - 1].attr & 0x10)) ? 0 : fail(ir, E_PNF);
-    return fail(ir, E_ACC);
+    if (ir->flags == 0) {           /* CREATE_DIR */
+        if (k >= 0 || is_stat(pp))
+            return fail(ir, E_ACC);
+        int err;
+        return make_entry(pp, (const u16 *)ir->aux2, 0x10, 0, &err) < 0 ? fail(ir, err) : 0;
+    }
+    if (ir->flags == 1) {           /* DELETE_DIR */
+        if (k < 0)
+            return fail(ir, walk(pp, *(const u16 *)(pp + 2)) < 0 ? E_PNF : E_FNF);
+        if (!k || !(vol.e[k - 1].attr & 0x10) || has_children((u32)k))
+            return fail(ir, E_ACC);
+        vol.e[k - 1].name[0] = 0;
+        return dir_flush() ? fail(ir, 0x1D) : 0;
+    }
+    return fail(ir, 1);
+}
+
+static int v_delete(struct ioreq *ir)
+{
+    const u8 *pp = (const u8 *)ir->ppath;
+    if (ir->length & 0x80000000u)   /* FILE_FLAG_WILDCARDS: one file at a time here */
+        return fail(ir, E_FNF);
+    int k = is_stat(pp) ? 0 : walk(pp, 0xFFFF);
+    if (k < 0)
+        return fail(ir, walk(pp, *(const u16 *)(pp + 2)) < 0 ? E_PNF : E_FNF);
+    struct dent *e = k ? &vol.e[k - 1] : (struct dent *)0;
+    if (!e || (e->attr & 0x19))     /* a directory, the label, read-only */
+        return fail(ir, E_ACC);
+    if (nopen[k - 1])
+        return fail(ir, E_SHARE);
+    e->name[0] = 0;
+    return dir_flush() ? fail(ir, 0x1D) : 0;
+}
+
+static int v_rename(struct ioreq *ir)
+{
+    const u8 *pp = (const u8 *)ir->ppath, *p2 = (const u8 *)ir->aux1;
+    if ((ir->length | ir->pos) & 0x80000000u)
+        return fail(ir, E_FNF);
+    int k = is_stat(pp) ? 0 : walk(pp, 0xFFFF);
+    if (k < 0)
+        return fail(ir, walk(pp, *(const u16 *)(pp + 2)) < 0 ? E_PNF : E_FNF);
+    if (!k || (vol.e[k - 1].attr & 0x08) || is_stat(p2))
+        return fail(ir, E_ACC);
+    if (nopen[k - 1])
+        return fail(ir, E_SHARE);
+    u32 off = last_elem(p2);
+    int dir = walk(p2, off ? off : 0xFFFF);
+    if (!off || dir < 0 || (dir && !(vol.e[dir - 1].attr & 0x10)))
+        return fail(ir, E_PNF);
+    int t = walk(p2, 0xFFFF);
+    if (t > 0 && t != k)
+        return fail(ir, E_ACC);     /* the new name is taken */
+    for (int d = dir; d; d = vol.e[d - 1].parent)
+        if (d == k)
+            return fail(ir, E_ACC); /* a directory into itself */
+    struct dent *e = &vol.e[k - 1], old = *e;
+    e->name[0] = 0;                 /* not in the way of its own alias */
+    int err = set_name(e, (const u16 *)(p2 + off + 2), (*(const u16 *)(p2 + off) - 2) / 2, (u32)dir);
+    if (err) {
+        *e = old;
+        return fail(ir, err);
+    }
+    e->parent = (u8)dir;
+    return dir_flush() ? fail(ir, 0x1D) : 0;
 }
 
 static int v_diskinfo(struct ioreq *ir)
 {
     ir->length = 512;
-    ir->pos = 2048 - 63;
+    ir->pos = VOL_SECTORS;
     ir->options = 1;
-    ir->aux2 = 0;
+    ir->aux2 = VOL_SECTORS - vol.next;
     return 0;
 }
 
-static int v_denied(struct ioreq *ir) { return fail(ir, E_ACC); }
 static int v_nofunc(struct ioreq *ir) { return fail(ir, 1); }
 
 static const struct volfunc volfuncs = {
     IFS_VERSION, IFS_REVISION, 15,
-    { (u32)v_denied, (u32)v_dir, (u32)v_attrib, (u32)f_ok, (u32)v_diskinfo, (u32)v_open, (u32)v_denied,
+    { (u32)v_delete, (u32)v_dir, (u32)v_attrib, (u32)f_ok, (u32)v_diskinfo, (u32)v_open, (u32)v_rename,
       (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
       (u32)v_findopen, (u32)v_nofunc },
 };
@@ -494,7 +815,8 @@ static int mount(struct ioreq *ir)
         if (sec[i] != (u8)magic[i])
             return fail(ir, 1);     /* not ours */
     vol.n = *(u32 *)(sec + 8);
-    if (vol.n > MAX_ENT || sectors(1, (vol.n * 64 + 511) / 512, vol.e, 0))
+    vol.next = *(u32 *)(sec + 12);
+    if (vol.n > MAX_ENT || vol.next > VOL_SECTORS || sectors(1, (vol.n * 64 + 511) / 512, vol.e, 0))
         return fail(ir, 1);
     mounted = 1;
     ir->rh = (u32)&vol;
@@ -606,6 +928,118 @@ static void r0_checks(void)
     }
 }
 
+/* Ring0_FileIO on the FSD's drive: a call by function and registers; the
+ * carry and EAX in *e, ECX back */
+static u32 r0(u32 fn, u32 ebx, u32 ecx, u32 edx, const void *esi, int *e)
+{
+    struct rr r = { fn, ebx, ecx, edx, (u32)esi, 0, 0 };
+    ifs_ring0_io(&r);
+    *e = r.cf ? (int)r.eax : 0;
+    return r.cf ? r.ecx : (fn & 0xFF00) == 0xD500 || (fn & 0xFF00) == 0xD800 ? r.eax : r.ecx;
+}
+
+static char *on_drive(char *p) { p[0] = (char)drive_letter(); return p; }
+
+/* writes, errors and release through Ring0_FileIO (G02). R0.TXT is left
+ * for IFSDOS: 100 bytes, byte i being i * 7 + 3 */
+static void r0_write_checks(void)
+{
+    static u8 big[NEW_CAP * 512 + 512], back[700];
+    for (u32 i = 0; i < sizeof big; i++)
+        big[i] = (u8)(i * 7 + 3);
+    char newf[] = "X:\\R0NEW.TXT", r0f[] = "X:\\R0.TXT", fullf[] = "X:\\R0FULL.TXT", rd[] = "X:\\README.TXT";
+    char nosuch[] = "X:\\NOSUCH.TXT", nodir[] = "X:\\NODIR\\A.TXT";
+    on_drive(newf), on_drive(r0f), on_drive(fullf), on_drive(rd), on_drive(nosuch), on_drive(nodir);
+    int e = 0;
+    u32 n, f0 = open_files, s0 = open_finds;
+
+    /* create (taken: 2), two sectors' worth, read back, the end moved */
+    struct rr r = { 0xD500, 2, 0, 0x12, (u32)newf, 0, 0 };    /* read/write, create always */
+    ifs_ring0_io(&r);
+    check(!r.cf && r.ecx == 2, "IFSTEST: FAIL 40 R0_OPENCREATFILE create ", r.cf ? r.eax : r.ecx);
+    if (r.cf)
+        return;
+    u32 h = r.eax;
+    n = r0(0xD601, h, 600, 0, big, &e);
+    check(n == 600 && !e, "IFSTEST: FAIL 41 R0_WRITEFILE ", (u32)e);
+    n = r0(0xD800, h, 0, 0, 0, &e);
+    check(n == 600 && !e, "IFSTEST: FAIL 42 size after the write ", (u32)e);
+    n = r0(0xD600, h, 20, 590, back, &e);
+    check(n == 10 && !e && back[0] == big[590] && back[9] == big[599],
+          "IFSTEST: FAIL 43 read back at the end ", back[0]);
+    r0(0xD601, h, 0, 100, 0, &e);   /* 0 bytes: the end of the file */
+    n = r0(0xD800, h, 0, 0, 0, &e);
+    check(!e && n == 100, "IFSTEST: FAIL 44 truncated ", (u32)e);
+    check(open_files == f0 + 1, "IFSTEST: FAIL 45 open files ", open_files);
+    r0(0x4100, 0, 0, 0, newf, &e);
+    check(e == E_SHARE, "IFSTEST: FAIL 46 delete while open ", (u32)e);
+    r0(0xD700, h, 0, 0, 0, &e);
+    check(!e && open_files == f0, "IFSTEST: FAIL 47 close released ", open_files);
+    r0(0xD600, h, 4, 0, back, &e);
+    check(e == 6, "IFSTEST: FAIL 48 read on a closed handle ", (u32)e);
+    r0(0x5600, 0, 0, (u32)r0f, newf, &e);   /* R0_RENAMEFILE: ESI old, EDX new */
+    check(!e, "IFSTEST: FAIL 49 R0_RENAMEFILE ", (u32)e);
+
+    /* errors */
+    r = (struct rr){ 0xD500, 0, 0, 1, (u32)nosuch, 0, 0 };
+    ifs_ring0_io(&r);
+    check(r.cf && r.eax == E_FNF, "IFSTEST: FAIL 50 open NOSUCH.TXT ", r.eax);
+    r = (struct rr){ 0xD500, 0, 0, 1, (u32)nodir, 0, 0 };
+    ifs_ring0_io(&r);
+    check(r.cf && r.eax == E_PNF, "IFSTEST: FAIL 51 open NODIR\\A.TXT ", r.eax);
+    r = (struct rr){ 0xD500, 2, 0, 0x10, (u32)r0f, 0, 0 };    /* create new: it is there */
+    ifs_ring0_io(&r);
+    check(r.cf && r.eax == E_EXISTS, "IFSTEST: FAIL 52 create new over R0.TXT ", r.eax);
+    r = (struct rr){ 0x4301, 0, 0x21, 0, (u32)rd, 0, 0 };     /* read-only */
+    ifs_ring0_io(&r);
+    check(!r.cf, "IFSTEST: FAIL 53 R0_FILEATTRIBUTES set ", r.eax);
+    r = (struct rr){ 0xD500, 2, 0, 1, (u32)rd, 0, 0 };
+    ifs_ring0_io(&r);
+    check(r.cf && r.eax == E_ACC, "IFSTEST: FAIL 54 write open of a read-only file ", r.eax);
+    if (!r.cf)
+        r0(0xD700, r.eax, 0, 0, 0, &e);
+    r = (struct rr){ 0x4301, 0, 0x20, 0, (u32)rd, 0, 0 };
+    ifs_ring0_io(&r);
+    r0(0x4100, 0, 0, 0, nosuch, &e);
+    check(e == E_FNF, "IFSTEST: FAIL 55 delete NOSUCH.TXT ", (u32)e);
+
+    /* a full file: the write that does not fit is short, the next fails */
+    r = (struct rr){ 0xD500, 2, 0, 0x12, (u32)fullf, 0, 0 };
+    ifs_ring0_io(&r);
+    check(!r.cf, "IFSTEST: FAIL 56 create R0FULL.TXT ", r.eax);
+    if (!r.cf) {
+        h = r.eax;
+        n = r0(0xD601, h, sizeof big, 0, big, &e);
+        check(n == NEW_CAP * 512 && !e, "IFSTEST: FAIL 57 the short write ", (u32)e);
+        r0(0xD601, h, 10, NEW_CAP * 512, big, &e);
+        check(e == E_FULL, "IFSTEST: FAIL 58 a write past the room ", (u32)e);
+        r0(0xD700, h, 0, 0, 0, &e);
+        r0(0x4100, 0, 0, 0, fullf, &e);
+        check(!e, "IFSTEST: FAIL 59 delete R0FULL.TXT ", (u32)e);
+    }
+
+    /* R0.TXT for IFSDOS: 100 bytes */
+    r = (struct rr){ 0xD500, 2, 0, 0x01, (u32)r0f, 0, 0 };
+    ifs_ring0_io(&r);
+    if (!r.cf) {
+        h = r.eax;
+        n = r0(0xD601, h, 100, 0, big, &e);
+        check(n == 100 && !e, "IFSTEST: FAIL 60 R0.TXT ", (u32)e);
+        r0(0xD700, h, 0, 0, 0, &e);
+    } else
+        check(0, "IFSTEST: FAIL 60 open R0.TXT ", r.eax);
+
+    /* a search not closed is still the FSD's; R0_FINDCLOSE ends it */
+    static struct w32find fd;
+    char pat[] = "X:\\*";
+    r = (struct rr){ 0x4E00, 0, 0x37, (u32)&fd, (u32)on_drive(pat), 0, 0 };
+    ifs_ring0_io(&r);
+    check(!r.cf && open_finds == s0 + 1, "IFSTEST: FAIL 61 a search open ", open_finds);
+    if (!r.cf)
+        r0(0xDC00, r.eax, 0, 0, 0, &e);
+    check(open_files == f0 && open_finds == s0, "IFSTEST: FAIL 62 all released ", open_files << 8 | open_finds);
+}
+
 static void vcache_checks(void)
 {
     struct rr r = { 0 };
@@ -645,6 +1079,7 @@ void ifst_vm_init(void)
         return;
     }
     r0_checks();
+    r0_write_checks();
     vcache_checks();
     if (!fails)
         dbg("IFSTEST: PASS\r\n");

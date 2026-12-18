@@ -340,7 +340,7 @@ python3 "$root/scripts/mkiso.py" "$b/cd.iso" W98RW_CD "CDTEST.TXT=$tmp/cd/text" 
 # checks ring 0 on C: and there, and VCACHE; IFSW32 the files from Win32,
 # IFSDOS from DOS. LFNDOS: long file names for DOS programs (INT 21h
 # AX=71xxh) on C: and the CD.
-disk ifs.img -- '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'CDDOS /T' 'W32RUN CDW32 /T' 'LFNDOS /T' 'DONE'
+disk ifs.img -- '@ECHO OFF' 'W98RW /T IFSTEST.VXD' 'IFSDOS /T' 'W32RUN IFSW32 /T' 'IFSDOS /T /Z' 'CDDOS /T' 'W32RUN CDW32 /T' 'LFNDOS /T' 'DONE'
 python3 - "$b/ifs-disk.img" <<'PY'
 import struct, sys
 start, size = 63, 2048
@@ -351,18 +351,18 @@ dt = ((2026 - 1980) << 9 | 12 << 5 | 5) << 16 | (12 << 11 | 0 << 5)
 ents, data, nxt = [], {}, 8
 def add(name, alt, attr, parent, body=b''):
     global nxt
-    start = nxt if body else 0
+    start, cap = (nxt, (len(body) + 511) // 512) if body else (0, 0)
     if body:
         data[nxt] = body
-        nxt += (len(body) + 511) // 512
-    ents.append(struct.pack('<36s13sBBBIII', name.encode(), alt.encode(), attr, parent, 0, start, len(body), dt))
+        nxt += cap
+    ents.append(struct.pack('<36s13sBBBIII', name.encode(), alt.encode(), attr, parent, cap, start, len(body), dt))
 add('IFS VOLUME', '', 0x08, 0)
 add('README.TXT', '', 0x20, 0, b'Hello from the IFSTEST file system driver.\r\n')
 add('Long File Name.txt', 'LONGFI~1.TXT', 0x20, 0, b'A long name, served by an FSD.\r\n')
 add('SUB', '', 0x10, 0)
 add('INNER.TXT', '', 0x20, 4, b'Inside SUB: 0123456789\r\n')
 p = start * 512
-img[p:p + 12] = b'W98RWIFS' + struct.pack('<I', len(ents))
+img[p:p + 16] = b'W98RWIFS' + struct.pack('<II', len(ents), nxt)
 blob = b''.join(ents)
 img[p + 512:p + 512 + len(blob)] = blob
 for s, body in data.items():

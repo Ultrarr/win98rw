@@ -45,6 +45,12 @@ int ifs_set_time(u32 h, u32 datetime);  /* date << 16 | time */
 int ifs_commit(u32 h);
 int ifs_ref(u32 h);                 /* one more reference (DuplicateHandle) */
 int ifs_close(u32 h);               /* a file or a search; the last reference closes it */
+/* who holds a handle: DOS's redirector (the default), KERNEL32 or a VxD */
+#define IFS_DOS 0
+#define IFS_W32 1
+#define IFS_R0 2
+void ifs_owner(u32 h, int who);
+u32 ifs_release(int who, u32 vm);   /* closes KERNEL32's (who IFS_W32) or VM vm's (who -1, vm its number + 1) */
 u32 *ifs_pos(u32 h);                /* Win32's file position, NULL if not a file */
 int ifs_getattr(const char *full, int lfn, u32 *attr, u32 *size, u32 *datetime);
 int ifs_setattr(const char *full, u32 attr);
