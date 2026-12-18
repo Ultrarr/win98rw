@@ -534,6 +534,16 @@ static void check_mci(void)
     char r[64];
     CHECK(94, mciSendStringA("open cdaudio alias cd", r, sizeof r, NULL) == 0 &&
               mciSendStringA("close cd", r, sizeof r, NULL) == 0, "an MCI CD player");
+    /* device IDs as Windows 98 SE gives them (MCIPROBE): one row from 1
+     * for every type, the lowest free ID; a CD drive opens once unless
+     * every open is shareable */
+    char r2[16], r3[16];
+    CHECK(94, mciSendStringA("open cdaudio alias c1", r, sizeof r, NULL) == 0 && same(r, "1") &&
+              mciSendStringA("open cdaudio alias c2", r2, sizeof r2, NULL) == MCIERR_MUST_USE_SHAREABLE &&
+              mciSendStringA("open new type waveaudio alias w1", r2, sizeof r2, NULL) == 0 && same(r2, "2") &&
+              mciSendStringA("close c1", r, sizeof r, NULL) == 0 &&
+              mciSendStringA("open new type waveaudio alias w2", r3, sizeof r3, NULL) == 0 && same(r3, "1") &&
+              mciSendStringA("close all", r, sizeof r, NULL) == 0, "MCI device IDs");
     CHECK(94, mciSendStringA("open SNDTEST.MID type sequencer alias tune", r, sizeof r, NULL) == 0, "MCI open");
     CHECK(95, mciSendStringA("status tune time format", r, sizeof r, NULL) == 0 && same(r, "song pointer"),
           "the sequencer's time format");

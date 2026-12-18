@@ -3,8 +3,9 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #ifndef MCI_H
 #define MCI_H
-#define MDEV_BASE 0x20                  /* device IDs of driver devices */
-#define CDA_BASE 0x30                   /* device IDs of cdaudio (mcicda.c) */
+#define MCI_MAX_ID 32                   /* device IDs 1..32, shared by all types (mciid.c) */
+MCIDEVICEID mci_id_new(void);
+void mci_id_free(MCIDEVICEID id);
 HDRVR driver_open(const char *name, const char *section, LPARAM lp);
 int mcidrv_owns(MCIDEVICEID id);
 MCIDEVICEID mcidrv_by_name(const char *n);

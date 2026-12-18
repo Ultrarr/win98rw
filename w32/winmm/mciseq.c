@@ -22,7 +22,7 @@
 #include <digitalv.h>
 #include "mci.h"
 
-#define MAX_MCI 4
+#define MAX_MCI 8
 enum { E_SHORT, E_TEMPO, E_SYSEX };
 struct ev { u32 tick, msg, aux; u16 track; u8 kind; };    /* sysex: msg = length, aux = offset */
 struct tempo { u32 tick, tempo; u64 us; };
@@ -439,6 +439,7 @@ static void ended(struct seq *s)
     }
     if (s->autoclose) {
         unload(s);
+        mci_id_free(s->id);
         s->id = 0;
     }
 }
@@ -583,7 +584,7 @@ void mci_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_MCI; i++)
         if (seq[i].id && seq[i].pid == pid)
-            seq[i].id = 0;              /* the heap and the stream go with the process */
+            mci_id_free(seq[i].id), seq[i].id = 0;              /* the heap and the stream go with the process */
     mcidrv_process_end(pid);
     mcicda_process_end(pid);
 }
@@ -655,7 +656,11 @@ static MCIERROR do_open(DWORD f, MCI_OPEN_PARMSA *o)
                        : wave ? "waveaudio" : "sequencer", sizeof s->alias);
     s->fmt = s->data && !wave && !smpte(s) ? MCI_SEQ_FORMAT_SONGPTR : MCI_FORMAT_MILLISECONDS;
     s->mode = MCI_MODE_STOP;
-    s->id = (MCIDEVICEID)(s - seq + 1);
+    s->id = mci_id_new();
+    if (!s->id) {
+        unload(s);
+        return MCIERR_OUT_OF_MEMORY;
+    }
     o->wDeviceID = s->id;
     done_now(s, f, o->dwCallback);
     return 0;
@@ -667,6 +672,7 @@ static MCIERROR do_close(struct seq *s, DWORD f, DWORD_PTR cb)
     owe(s, 0, 0, MCI_NOTIFY_ABORTED);
     done_now(s, f, cb);
     unload(s);
+    mci_id_free(s->id);
     s->id = 0;
     return 0;
 }

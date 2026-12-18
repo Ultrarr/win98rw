@@ -76,9 +76,20 @@ the emulator's log of PLAY AUDIO MSF (the B06 bench in the helper
 repository). Windows 98 SE sends the start of track 3 and, as the end,
 the frame before the "to" point (34:21:10 for track 4 at 34:21:11);
 win98rw does the same since B06, and both answer `stopped` after the
-two-second play. One difference is left: the device ID that `open`
-returns is 1 on SE and 48 (`CDA_BASE` + slot) here, because each MCI
-driver of WINMM has its own range of IDs.
+two-second play.
+
+MCIPROBE (`build/MCIPROBE.EXE`) checks the device IDs MCI gives out. On
+SE every open device, of any type and in any process, gets the lowest ID
+from 1 that no open device has: cdaudio, waveaudio, the sequencer and a
+second waveaudio are 1 to 4, a second cdaudio on the same drive fails
+with `MCIERR_MUST_USE_SHAREABLE` (in a second process too), after
+closing 1 the next open is 1 again, and a child process opening a device
+while its parent holds 1 to 5 gets 6. win98rw gives the same answers
+line for line since one table of IDs (`w32/winmm/mciid.c`) serves the
+sequencer, wave audio, cdaudio and the devices of installable drivers;
+until then each had its own range (cdaudio from 48), and a second
+process could find the small tables full. SNDTEST checks the IDs and
+the second cdaudio.
 
 ## PC speaker
 

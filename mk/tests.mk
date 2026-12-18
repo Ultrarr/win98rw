@@ -88,6 +88,13 @@ $(B)/CDAPROBE.EXE: tools/cdaprobe/cdaprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lwinmm -lkernel32 -luser32 -lgcc
 
+# The device IDs MCI gives out on Windows 98 and win98rw (docs/testing/sound.md).
+$(B)/MCIPROBE.EXE: tools/mciprobe/mciprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lwinmm -lkernel32 -luser32 -lgcc
+
 # GDI's colours under a DirectDraw palette on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/PALPROBE.EXE: tools/palprobe/palprobe.c
 	@mkdir -p $(B)
