@@ -991,6 +991,18 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), c, 7, 0);
     if (r != 0x30 || de[0] != 0x50 || de[1] != 0x52)
         fail(15, "CreateDIBPDevice", r);
+    /* the same bottom-up description with VRAM (8000h) is a screen: top
+     * down, as BOXV9X's frame buffer on Windows 98 (win16-display.md) */
+    {
+        static unsigned char dev[0x30];
+        u32 pv = W16_MapLS(dev, sizeof dev);
+        u16 cv[7] = { (u16)(pb >> 16), (u16)pb, (u16)(pv >> 16), (u16)pv, (u16)(pbits >> 16), (u16)pbits, 0x8000 };
+        W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), cv, 7, 0);
+        LONG dv = *(const LONG *)(dev + 14), dm = *(const LONG *)(de + 14);
+        u32 ov = *(const u32 *)(dev + 22), om = *(const u32 *)(de + 22);
+        if (dv != 64 || dm != -64 || ov != (u16)pbits || om != (u16)pbits + 7 * 64)
+            fail(120, "CreateDIBPDevice: VRAM top-down, memory DIB bottom-up (deltas)", (u32)dv << 16 | (u16)dm);
+    }
     /* DIB_SetPaletteExt takes red, green, blue, flags (as GDI hands a
      * driver's SetPalette its colours) and keeps them in the DIB's colour
      * table blue first, with NONSTATIC and MAPTOWHITE for R + 2G + B >= 508;

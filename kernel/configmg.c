@@ -530,6 +530,16 @@ static u32 cm_first_lc(u32 *out, u32 dn, u32 fl)
 {
     struct devnode *d = dn_of(dn);
     if (!d) return CR_INVALID_DEVNODE;
+    /* A node the kernel made from its PCI functions (the display adapter)
+     * has what it has as its boot configuration only; it is also what it
+     * was given, as CM_Get_Alloc_Log_Conf reports (configmg.md). BOXV9X's
+     * LibMain looks for its frame buffer there. */
+    if ((fl & 7) == ALLOC_LOG_CONF) {
+        struct logconf *l = alloc_lc(d);
+        if (!l) return CR_NO_MORE_LOG_CONF;
+        if (out) *out = (u32)l;
+        return CR_SUCCESS;
+    }
     for (struct logconf *l = d->lc; l; l = l->next)
         if (l->flags == (fl & 7)) {
             if (out) *out = (u32)l;

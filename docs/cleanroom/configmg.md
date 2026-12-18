@@ -257,6 +257,15 @@ Functions served (others answer CR_FAILURE and are logged once): 02h-0Ah
 (status), 3Bh (allocated configuration), 3Ch-3Fh (devnode key size and
 name, read and write registry values), 44h (bus information).
 
+`CM_Get_First_Log_Conf` (1Ah, and the VxD service) with
+`ALLOC_LOG_CONF` gives a node that has no allocated configuration of
+its own its boot configuration, as 3Bh does. The display adapter's node
+has its PCI resources as the boot configuration only. BOXV9X (BASE
+`GFX010`) asks for `ALLOC_LOG_CONF` of the node `VDD_GET_DISPLAY_CONFIG`
+names in its LibMain and takes the largest memory range as its frame
+buffer; with `CR_NO_MORE_LOG_CONF` its LibMain failed
+([DRIVERPACK.md](../DRIVERPACK.md#installing-on-a-disk-copy)).
+
 `ATIR3.DRV` writes seven values under the software key's `INFO` subkey
 through function 3Fh during `Enable(InquireInfo)`: `ChipType`,
 `Revision`, `DACType` (strings), `VideoMemory` (dword, 800000h on
