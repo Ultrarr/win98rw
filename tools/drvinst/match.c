@@ -16,6 +16,7 @@
 #include "inf.h"
 #include "install.h"
 #include "../../common/reg.h"
+#include "../../common/stdvga.h"
 
 #define INDEX_NAME "DRVINDEX.TXT"
 #define INDEX_HEAD "; win98rw driver index 1"
@@ -302,7 +303,9 @@ void hw_read_drivers(struct hw_dev *d, int n)
             if (strchr(d[i].ids[0], '\\'))
                 s = reg_str(reg_open(e, k, 0), "Driver");
         }
-        snprintf(d[i].driver, sizeof d[i].driver, "%s", s ? s : "");
+        /* the kernel's standard adapter of a display card is no driver
+         * here: a driver of the pack can take its place (stdvga.h) */
+        snprintf(d[i].driver, sizeof d[i].driver, "%s", s && !stdvga_is(s) ? s : "");
     }
 }
 

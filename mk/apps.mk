@@ -24,7 +24,7 @@ $(B)/W98AGENT.EXE: apps/w98agent/agent.c common/lz4.c common/lz4.h common/vendor
 # Driver installer: a MinGW C program on our MSVCRT.DLL, and the same code
 # for the host (unit tests; the test images' SYSTEM.REG is made with it)
 APPFLAGS := -Os $(ARCH) -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation
-DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/ini.c common/creg.c common/regstore.c
+DRVSRC := tools/drvinst/main.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/ini.c common/creg.c common/regstore.c
 DRVHDR := $(wildcard tools/drvinst/*.h common/*.h)
 
 $(eval $(call pe_objects,DRVINST,$(DRVSRC),$(APPFLAGS)))
@@ -34,7 +34,7 @@ $(B)/DRVINST.EXE: $(DRVINST_OBJS)
 		-Wl,--disable-dynamicbase -o $@ $(DRVINST_OBJS)
 
 # Control panel: a Win32 GUI program with the settings and installer code
-CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/ini.c common/creg.c common/regstore.c common/joymap.c
+CPLSRC := tools/control/control.c tools/control/settings.c tools/drvinst/inf.c tools/drvinst/install.c tools/drvinst/dosedit.c tools/drvinst/szdd.c tools/drvinst/match.c tools/drvinst/hwscan.c tools/drvinst/dirlist.c common/reg.c common/stdvga.c common/ini.c common/creg.c common/regstore.c common/joymap.c
 $(B)/control.res.o: tools/control/control.rc tools/control/cplres.h $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<

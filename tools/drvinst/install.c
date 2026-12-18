@@ -28,6 +28,7 @@
 #include "szdd.h"
 #include "dosedit.h"
 #include "../../common/reg.h"
+#include "../../common/stdvga.h"
 #include "../../common/ini.h"
 #include "../../common/regstore.h"
 
@@ -1145,6 +1146,10 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     }
     char full[200];
     snprintf(full, sizeof full, CLASS_KEY "\\%s", dk);
+    /* the kernel's standard display adapter (stdvga.h) leaves nothing
+     * behind in the key the new driver takes over */
+    if (drv && stdvga_is(drv) && reg_open(hklm, full, 0))
+        reg_delete_key(reg_open(hklm, full, 0));
     struct rkey *hkr = reg_open(hklm, full, 1);
     if (!ek || !hkr)
         return "out of memory";

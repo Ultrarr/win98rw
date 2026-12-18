@@ -189,7 +189,41 @@ EXPORT BOOL WINAPI EnumDisplaySettingsExA(LPCSTR dev, DWORD mode, DEVMODEA *dm, 
     return EnumDisplaySettingsA(dev, mode, dm);
 }
 
-/* the one display adapter */
+/* The display adapter's hardware key (below HKLM\Enum) and driver key
+ * (below Services\Class): the Configuration Manager node whose hardware
+ * key is of class Display, as the kernel writes it (docs/cleanroom/
+ * configmg.md). 0 if there is none. */
+static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
+{
+    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *enumk)(HKEY, DWORD, LPSTR, DWORD) = a ? (void *)GetProcAddress(a, "RegEnumKeyA") : NULL;
+    HKEY e, k;
+    char node[32], path[300], cls[16];
+    int found = 0;
+    if (!open || !enumk || open(HKEY_DYN_DATA, "Config Manager\\Enum", 0, KEY_READ, &e))
+        return 0;
+    for (DWORD i = 0; !found && i < 512 && !enumk(e, i, node, sizeof node); i++) {
+        if (open(e, node, 0, KEY_READ, &k))
+            continue;
+        int ok = reg_get(k, "HardWareKey", hw, nhw);
+        reg_close(k);
+        if (!ok || strlen(hw) + 6 >= sizeof path)
+            continue;
+        strncpy_(path, "Enum\\", sizeof path);
+        strncpy_(path + 5, hw, sizeof path - 5);
+        if (open(HKEY_LOCAL_MACHINE, path, 0, KEY_READ, &k))
+            continue;
+        found = reg_get(k, "Class", cls, sizeof cls) && !stricmp_(cls, "Display") && reg_get(k, "Driver", drv, ndrv);
+        reg_close(k);
+    }
+    reg_close(e);
+    return found;
+}
+
+/* The one display adapter. As on Windows 98 SE, DeviceString is its
+ * driver's description, DeviceID its hardware key and DeviceKey its driver
+ * key, and the adapter is VGA compatible (docs/cleanroom/configmg.md). */
 EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR unused, DWORD i, PDISPLAY_DEVICEA d, DWORD flags)
 {
     if (i || !d || d->cb < sizeof *d - 2 * 128)
@@ -199,7 +233,24 @@ EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR unused, DWORD i, PDISPLAY_DEVICEA 
     d->cb = cb;
     strncpy_(d->DeviceName, "\\\\.\\DISPLAY1", sizeof d->DeviceName);
     strncpy_(d->DeviceString, "VESA display", sizeof d->DeviceString);
-    d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE;
+    d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_VGA_COMPATIBLE;
+    char hw[200], drv[64], key[120], desc[128];
+    if (!display_keys(hw, sizeof hw, drv, sizeof drv))
+        return TRUE;
+    strncpy_(key, "System\\CurrentControlSet\\Services\\Class\\", sizeof key);
+    strncpy_(key + strlen(key), drv, sizeof key - strlen(key));
+    HMODULE a = GetModuleHandleA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    HKEY k;
+    if (open && !open(HKEY_LOCAL_MACHINE, key, 0, KEY_READ, &k)) {
+        if (reg_get(k, "DriverDesc", desc, sizeof desc))
+            strncpy_(d->DeviceString, desc, sizeof d->DeviceString);
+        reg_close(k);
+    }
+    if (cb >= sizeof *d) {
+        strncpy_(d->DeviceID, hw, sizeof d->DeviceID);
+        strncpy_(d->DeviceKey, key, sizeof d->DeviceKey);
+    }
     return TRUE;
 }
 
@@ -354,5 +405,10 @@ EXPORT BOOL WINAPI EnumDisplayDevicesW(LPCWSTR unused, DWORD i, PDISPLAY_DEVICEW
     for (int k = 0; k < 128 && a.DeviceString[k]; k++)
         d->DeviceString[k] = (BYTE)a.DeviceString[k];
     d->StateFlags = a.StateFlags;
+    if (cb >= sizeof *d)
+        for (int k = 0; k < 128; k++) {
+            d->DeviceID[k] = (BYTE)a.DeviceID[k];
+            d->DeviceKey[k] = (BYTE)a.DeviceKey[k];
+        }
     return TRUE;
 }

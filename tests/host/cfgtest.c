@@ -9,6 +9,8 @@
 #include "../../common/reg.h"
 #include "../../common/ini.h"
 #include "../../tools/drvinst/install.h"
+#include "../../tools/drvinst/match.h"
+#include "../../common/stdvga.h"
 #include "../../tools/control/settings.h"
 
 static int fails;
@@ -501,6 +503,95 @@ static void test_options(const char *dir)
     CHECK(!cpl_get_opt("DOSRUN", v, sizeof v) && !cpl_get_opt("VCACHE", v, sizeof v) && !cpl_get_opt("PCSPK", v, sizeof v));
 }
 
+
+/* The standard display adapter the kernel writes for a PCI display card
+ * without a driver (common/stdvga.c): the ids and keys as Windows 98 SE
+ * wrote them for QEMU's VMware SVGA (docs/cleanroom/configmg.md), and a
+ * driver installed later takes the key over. */
+static void test_stdvga(const char *dir)
+{
+    static const char node[] = "PCI\\VEN_15AD&DEV_0405&SUBSYS_040515AD&REV_00\\BUS_00&DEV_02&FUNC_00";
+    char win[300], p[400], ep[200];
+    snprintf(win, sizeof win, "%s/vga/", dir);
+    snprintf(p, sizeof p, "rm -rf '%s' && mkdir -p '%s'", win, win);
+    CHECK(system(p) == 0);
+    snprintf(p, sizeof p, "%sSYSTEM.REG", win);
+    drv_write_file(p, "REGEDIT4\r\n", 10);
+    CHECK(drv_reg_load(win) == 1);
+    snprintf(ep, sizeof ep, "HKLM\\Enum\\%s", node);
+    struct rkey *ek = reg_open_path(ep, 1);
+    stdvga_ids(ek, 0x040515ADu, 0x040515ADu, 0, 0x030000);
+    CHECK(streq(reg_str(ek, "HardwareID"),
+                "PCI\\VEN_15AD&DEV_0405&SUBSYS_040515AD&REV_00,PCI\\VEN_15AD&DEV_0405&SUBSYS_040515AD,"
+                "PCI\\VEN_15AD&DEV_0405&REV_00&CC_0300,PCI\\VEN_15AD&DEV_0405&CC_030000,PCI\\VEN_15AD&DEV_0405&CC_0300"));
+    CHECK(streq(reg_str(ek, "CompatibleIDs"),
+                "PCI\\VEN_15AD&DEV_0405&REV_00,PCI\\VEN_15AD&DEV_0405,PCI\\VEN_15AD&CC_030000,PCI\\VEN_15AD&CC_0300,"
+                "PCI\\VEN_15AD,PCI\\CC_030000,PCI\\CC_0300"));
+    CHECK(streq(reg_str(ek, "HWRevision"), "000"));
+    /* present ids are left alone */
+    reg_set_str(ek, "HWRevision", "001");
+    stdvga_ids(ek, 0x040515ADu, 0x040515ADu, 0, 0x030000);
+    CHECK(streq(reg_str(ek, "HWRevision"), "001"));
+
+    CHECK(!stdvga_is(0) && !stdvga_is("Display\\0000"));
+    CHECK(streq(stdvga_install(ek), "Display\\0000"));
+    CHECK(streq(reg_str(ek, "Class"), "Display") && streq(reg_str(ek, "Mfg"), "(Standard display types)"));
+    CHECK(streq(reg_str(ek, "DeviceDesc"), STDVGA_DESC));
+    struct rkey *dk = reg_open_path("HKLM\\System\\CurrentControlSet\\Services\\Class\\Display\\0000", 0);
+    CHECK(streq(reg_str(dk, "DriverDesc"), STDVGA_DESC) && streq(reg_str(dk, "MatchingDeviceId"), "PCI\\CC_0300"));
+    CHECK(streq(reg_str(dk, "DevLoader"), "*vdd") && streq(reg_str(dk, "Ver"), "4.0"));
+    CHECK(streq(reg_str(reg_open_path("HKLM\\System\\CurrentControlSet\\Services\\Class\\Display", 0), ""),
+                "Display adapters"));
+    CHECK(stdvga_is("Display\\0000") && stdvga_is("display\\0000"));
+    /* a second card gets the next key; a key in use is not dropped */
+    struct rkey *ek2 = reg_open_path("HKLM\\Enum\\PCI\\VEN_102C&DEV_00C0&SUBSYS_00000000&REV_00\\BUS_00&DEV_03&FUNC_00", 1);
+    CHECK(streq(stdvga_install(ek2), "Display\\0001"));
+    stdvga_drop("Display\\0001");
+    CHECK(reg_open_path("HKLM\\System\\CurrentControlSet\\Services\\Class\\Display\\0001", 0) != 0);
+    reg_delete_key(ek2);
+    stdvga_drop("Display\\0001");
+    CHECK(!reg_open_path("HKLM\\System\\CurrentControlSet\\Services\\Class\\Display\\0001", 0));
+
+    /* DRVINST /F sees no driver yet */
+    struct hw_dev d;
+    memset(&d, 0, sizeof d);
+    snprintf(d.instance, sizeof d.instance, "%s", node);
+    hw_read_drivers(&d, 1);
+    CHECK(d.driver[0] == 0);
+    CHECK(drv_reg_save(win) == 0);
+
+    /* a driver for the card takes the key over and leaves nothing of the
+     * standard adapter behind */
+    snprintf(p, sizeof p, "%sVGATEST.INF", win);
+    const char *inf_text = "[Version]\r\nSignature=\"$CHICAGO$\"\r\nClass=Display\r\nProvider=win98rw\r\n"
+                           "[Manufacturer]\r\nwin98rw=M\r\n[M]\r\n\"win98rw test SVGA\"=T,PCI\\VEN_15AD&DEV_0405\r\n"
+                           "[T]\r\nAddReg=T.AddReg\r\n[T.AddReg]\r\nHKR,DEFAULT,drv,,test.drv\r\n";
+    drv_write_file(p, inf_text, (unsigned long)strlen(inf_text));
+    struct drv_ctx c;
+    memset(&c, 0, sizeof c);
+    c.windir = win;
+    c.quiet = 1;
+    c.instance = node;
+    struct inf *inf = drv_open(&c, p);
+    CHECK(inf);
+    if (!inf)
+        return;
+    int n;
+    struct drv_model *m = drv_models(inf, &n);
+    char key[100] = "";
+    CHECK(n == 1 && drv_install(&c, m, "PCI\\VEN_15AD&DEV_0405", key, sizeof key) == 0);
+    CHECK(streq(key, "Display\\0000"));
+    CHECK(drv_reg_load(win) == 1);
+    dk = reg_open_path("HKLM\\System\\CurrentControlSet\\Services\\Class\\Display\\0000", 0);
+    CHECK(streq(reg_str(dk, "DriverDesc"), "win98rw test SVGA") && !reg_str(dk, "Ver"));
+    CHECK(streq(reg_str(reg_open(dk, "DEFAULT", 0), "drv"), "test.drv") && reg_str(dk, "InfPath"));
+    CHECK(!stdvga_is("Display\\0000"));
+    hw_read_drivers(&d, 1);
+    CHECK(streq(d.driver, "Display\\0000"));
+    free(m);
+    inf_free(inf);
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -514,6 +605,7 @@ int main(int argc, char **argv)
     test_settings(argv[1]);
     test_lang(argv[1]);
     test_options(argv[1]);
+    test_stdvga(argv[1]);
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;
 }
