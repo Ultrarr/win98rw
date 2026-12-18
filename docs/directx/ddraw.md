@@ -300,6 +300,8 @@ next exclusive SetGammaRamp saves the screen curve current at that
 write, including any intervening GDI change. See the
 [Rage Pro comparison](../cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary).
 
+<a id="threads-alt-tab-and-lost-surfaces"></a>
+
 ## Threads, Alt+Tab and lost surfaces
 
 One recursive critical section guards every method of every interface and
