@@ -45,7 +45,7 @@ mtype -i $I ::/WINDOWS/SHELL.INI > $work/shell.ini; printf 'NFS=C:\\N2.BAT\r\n' 
 if [ -z "$SOUND" ]; then mtype -i $I ::/AUTOEXEC.BAT | sed 's/\r$//' | awk 'NR==2{print "SET W98RW_PCSPK=0"} {print}' | sed 's/$/\r/' > $work/ae.bat; mcopy -o -i $I $work/ae.bat ::/AUTOEXEC.BAT; fi
 # 4. run
 log=$work/klog-$tag.log; rm -f $MON $log
-qemu-system-i386 -cpu pentium,mmx=on -m 32 -icount shift=3,sleep=off -rtc base=2026-01-15T12:00:00 -vga cirrus \
+qemu-system-i386 -cpu pentium,mmx=on -m 32 -icount shift=3,sleep=off -rtc base=2026-01-15T12:00:00,clock=vm -vga cirrus \
   -display none -no-reboot -nic none -monitor unix:$MON,server,nowait -serial none -debugcon file:$log \
   -drive file=$img,format=raw,if=ide,index=0 -boot c $QEMU_EXTRA &
 q=$!

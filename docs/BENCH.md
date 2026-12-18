@@ -527,9 +527,68 @@ unlocks per second over the last 60 s of game time, counted by a
 `DDRAW.DLL` wrapper next to the game. With sound win98rw draws 6 to 8 %
 less than Windows 98, silent 1 % less. Windows 98 without a sound card
 is silent, while win98rw then plays through the PC speaker, whose
-carrier needs the timer at 18.6 kHz; that and WINMM's mixing are most of
-the difference. Windows 98 spends 98.8 % of the race's instructions in
-the game's own code, win98rw 90.3 % without a card.
+carrier needs the timer at 18.6 kHz. [Sound on the race](#sound-on-the-race)
+splits the cost by part. Windows 98 spends 98.8 % of the race's instructions in
+the game's own code, win98rw 90.3 % without a card (before #244).
+
+### Sound on the race
+
+Where the processor goes in one window of the race above, 60 s of game
+time from 20 s after the race starts, by the part of the system that runs
+(plan item [F06](plan/directx.md#f-sound)). The game plays its sound
+through DirectSound (`EACSND.DLL`); DirectSound's mixer runs on its own
+thread and writes into WINMM's ring, which a device driver plays.
+Measured on `main` after #513 with
+[`soundcost.sh`](../dev-scripts/nfs2bench/README.md#sound-cost-by-part):
+QEMU 8.2 with the qprof plugin, Pentium MMX profile, Ubuntu's GCC and
+MinGW. Under `-icount` every instruction takes the same guest time, and
+the race never halts, so a share of the instructions is a share of the
+processor. Millions of instructions per second of the window; the
+processor has 125.
+
+| Part | No sound device (`W98RW_PCSPK=0`) | PC speaker | Sound Blaster 16 | AC'97 |
+|---|---:|---:|---:|---:|
+| Primary unlocks per second | 131.3 | 123.5 | 125.6 | 125.4 |
+| The game's own code (`NFS2SEN.EXE`) | 120.96 | 116.60 | 118.22 | 118.08 |
+| the same per unlock (thousands) | 921 | 944 | 941 | 942 |
+| The game's sound library (`EACSND.DLL`) | 0.10 | 0.10 | 0.10 | 0.10 |
+| DirectSound mixer (`mix.c`, `mixk.c`, `mixmmx.c`) | 0 | 0.86 | 0.53 | 0.53 |
+| DirectSound, the rest | 0 | 0.13 | 0.13 | 0.13 |
+| WINMM and its device driver | 0.30 | 0.68 | 0.72 | 0.74 |
+| Kernel: IRQ 0 entry and the PC speaker (`isr.asm`, `pcspk.c`) | 0.11 | 1.04 | 0.17 | 0.17 |
+| Kernel, the rest | 2.50 | 4.16 | 3.64 | 3.71 |
+| KERNEL32 | 0.46 | 0.87 | 0.88 | 0.88 |
+| USER32, GDI32, DDRAW and the display driver | 0.52 | 0.50 | 0.55 | 0.59 |
+
+- Sound costs the race 4.3 % of its unlocks on a card and 5.9 % on the
+  speaker. About half of it is the system's: outside the game it takes
+  2.7 million instructions a second more on a card (2.2 % of the
+  processor) and 4.4 million on the speaker (3.5 %). The other half is
+  in the game's own code, which runs 2.2 to 2.5 % more instructions per
+  unlock with sound: the game prepares its sound itself, and this
+  measurement cannot split its code further.
+- The DirectSound mixer takes 0.4 % of the processor on a card and
+  0.7 % on the speaker, where it converts to 8-bit mono (`run_8_1_1`;
+  `run_16_2_0` on a card). Its MMX kernels are three quarters of it.
+- WINMM with its device driver adds 0.4 million a second over the
+  silent control on all three devices. Of that the drivers take 0.03 %
+  (`RWSB`), 0.05 % (`RWSPK`) and 0.14 % (`RWAC97`, nearly all of it
+  reading the play position, `ac97_pos`).
+- The PC speaker's timer: the fast path of IRQ 0 at 18.6 kHz
+  (`irq0_fast`) and `pcspk.c` take 0.87 million a second more than on a
+  card, and the kernel's dispatching 0.5 million more, together about
+  1.1 % of the processor on the Pentium MMX profile.
+- The rest of the kernel (thread switches to the mixer and WINMM
+  threads, `ct_next_wait`, `dpmi_preempt`, `isr_dispatch`) and KERNEL32's
+  waits add 1.1 to 1.7 and 0.4 million a second with any sound device.
+
+With the PC speaker the kernel's clock follows the RTC (`pcspk.c`), and
+QEMU's RTC follows the host's clock unless it is started with
+`-rtc clock=vm`. Under a profiler the host runs slower than the guest,
+so without `clock=vm` 60 s of game time were only 49 s of guest time.
+Both scripts in [`dev-scripts/nfs2bench`](../dev-scripts/nfs2bench/README.md)
+start QEMU with `clock=vm`. Without the plugin `nfs2bench.sh` gave 123.6
+before and 123.0 with it (`SOUND=1`); silent it gives 131.3.
 
 ### NFS II SE on the 86Box GD5429
 
