@@ -105,7 +105,7 @@ on win98rw still needs the full BASE desktop.
 | Laptop | Chip | IDs to expect | Driver in BASE / EXTRA / SE | Closest emulated card |
 |---|---|---|---|---|
 | VAIO Z505LE, C1VP | Rage Mobility M1 (Mach64 core, Rage Pro 3D, LCD panel) | 1002:4C4D, also 4C4E (L), 4C52 (M1 PCI) | 4C4D: BASE ATIi9xae, described as "XPERT 98 AGP 2X" with an INF comment `;Mobility`. 4C4E and 4C52 match VBEMP only. SE has none | 86Box LT Pro AGP 4C42, then Rage Pro AGP 4742 and XL 4752 |
-| VAIO C1MW, Flybook A33i | Mobility Radeon M6 (RV100 core, LY/LZ) | 1002:4C59, 4C5A | VBEMP only. C8_11774 has M6 registry values (`TVM6Flag`, an `ATIM6` string) but no M6 ID | QEMU `rv100` 5159 |
+| VAIO C1MW, Flybook A33i | Mobility Radeon M6 (RV100 core, LY/LZ) | 1002:4C59, 4C5A | VBEMP in BASE and EXTRA. C8_11774 has M6 registry values (`TVM6Flag`, an `ATIM6` string) but no M6 ID. Compaq's [OEM INF](#mobility-radeon-m6-oem-inf) names 4C59 with Compaq subsystems only. SE has none | QEMU `rv100` 5159 |
 
 **M1.** BASE uses the one install section `MACXW4` for every Mach64
 ID it lists. 4C4D, 4C42, 4742, 4750 and 4752 therefore load the same
@@ -121,17 +121,87 @@ cards.
 
 **M6.** EXTRA's Radeon package installs on the desktop RV100. It does
 not match the M6 IDs, and DRVINST falls back to VBEMP. QEMU's RV100
-runs the same `RV100_ENU` driver files that an M6 would need if an INF
-listed it, so stage D works on that pair. Hardware tests on M6 need
-the laptop maker's or ATI's mobile package, with an INF that names
-4C59 or 4C5A. A manual install of `RV100_ENU` on an M6 ID would be a
-separate experiment.
+runs the `RV100_ENU` driver family that an M6 package also uses, so
+stage D works on that pair. The one M6 package found is a laptop
+maker's and names only that maker's boards (below). A manual install
+of `RV100_ENU` or `M6_ENU` on another M6 ID would be a separate
+experiment.
 
 **Rage 128.** The Rage Mobility M3 (for example 4C46) and M4 (4D46)
 are built on the Rage 128. None of the laptops has one. QEMU's default
 model and 86Box's Rage 128 cards do have a driver in EXTRA. They test
 a third ATI driver family with GDI and DirectDraw, but they show
 nothing specific to M1 or M6.
+
+### Mobility Radeon M6 OEM INF
+
+Reviewed for plan item [D08](plan/display.md#d-radeon-and-mobility) on
+18 December 2026. Only INF metadata and version strings were read.
+
+- **Package.** Compaq SoftPaq
+  [SP20627](https://ftp.hp.com/pub/softpaq/sp20501-21000/sp20627.exe),
+  "Radeon Mobility Video Driver for Microsoft Windows 98", 1.00 Rev B,
+  for the Evo N160, N180, N600c and Presario 1722 and 2700. It
+  supersedes SP17636. `ATIDRIVE\ATII9XAG.INF` has `DriverVer`
+  01/18/2002, 4.13.9013, and release 7.66.06-020118b-2691C-Compaq.
+  SP20639 is the Italian build with the same model lines and version.
+- **Models.** Two lines, both install section `M6_ENU`:
+  `PCI\VEN_1002&DEV_4C59&SUBSYS_B1110E11` and `...&SUBSYS_B11B0E11`.
+  There is no plain 4C59 line and no 4C5A. Windows 98 matches an INF
+  ID against the device's hardware IDs, from the most precise
+  (`...&SUBSYS_xxxxxxxx&REV_xx`) to the plain `PCI\VEN_1002&DEV_4C59`,
+  so these lines match only Compaq's boards. Host DRVINST, with the
+  package staged next to BASE and EXTRA, selects `M6_ENU` for those two
+  subsystems and VBEMP (`PCI\CC_0300`) for plain 4C59, for Sony's
+  `80E7104D` from `pci.ids` and for 4C5A. The VAIO C1MW and Flybook
+  boards are not Compaq's, so the INF would not select itself there.
+- **Files.** `M6_ENU` installs on the host into a scratch folder: 48
+  files, a `DISPLAY` driver key, and the same warnings as EXTRA
+  (`msdv.inf` is not on win98rw, `ATITVO32.DLL` needs MFC42). It is the
+  RV100 family of `RV100_ENU`: the same `ATI2DRAG.DRV`, `ATI2VXAG.VXD`
+  and `ATI2I9AG.DLL` names, at 4.13.9013 against EXTRA's 4.14.01.9125
+  (October 2003). It has `ATI2Q9AG.DLL` and the older control panel
+  pages. It has no `ATI2CQAG.DLL`, the DLL that picks the PCI GART in
+  [D04](testing/radeon.md#with-an-ati-video-bios), and no
+  `ATIDDC.DLL` or `OEMDSPIF.DLL`.
+- **Registry.** `M6_AddReg` replaces EXTRA's `RV100_AddReg`. It sets
+  `PMBIOS=1` (VxD), `DALRULE_MOBILEFEATURES`,
+  `DALRULE_ENABLEDALRESUMESUPPORT`, `ExtEvent_EnablePolling` with
+  `ATI2EVXX.EXE` under `RunServices` (hot keys), panel modes such as
+  800x480, 1024x600, 1280x600 and 1400x1050, and a 1600x1200 maximum.
+  EXTRA's RV100 lines set DDC, the digital CRT and modes up to
+  2048x1536.
+
+The check is `templates/win98works/d08/d08-m6-inf.sh` in the private
+helpers repository. It downloads the SoftPaq, verifies its SHA-256,
+and repeats the selections and the file and version comparison. The
+host test pack keeps the matching rule
+(`tests/drivers/pack/SUBSYS`, [DRIVERPACK.md](DRIVERPACK.md#test)).
+
+### Limits of the emulated comparisons
+
+A result on an emulated card does not cover these parts of the
+laptop drivers:
+
+- **Panel.** Neither emulator has an LCD panel. On 86Box LT Pro the
+  panel ID is 0 and the strap reports full AGP. QEMU RV100 has only a
+  CRT. Panel modes, the `DAL` rules for panel and CRT on one
+  controller, panel scaling and switching outputs with hot keys are
+  not tested. The M6 panel modes in `M6_AddReg` never appear in a
+  QEMU mode list.
+- **Power.** Neither card emulates the chip's power states or the
+  APM or BIOS calls behind `PMBIOS` and resume support. Standby and
+  resume of the display driver need the laptop. win98rw's own
+  [APM path](plan/hardware.md) is tested separately.
+- **Chip IDs.** Code that branches on 4C4D, 4C59 or 4C5A, or on their
+  revision and subsystem, is not reached. LT Pro reports 4C42, and QEMU
+  RV100 reports 5159 with no subsystem.
+- **Driver version.** QEMU RV100 runs EXTRA 4.14.01.9125. An M6 laptop
+  with Compaq's package would run 4.13.9013, without `ATI2CQAG.DLL`.
+  So a D04–D07 result on QEMU is evidence for the family, not for
+  those binaries.
+- **Hardware units.** QEMU's ati-vga has no CP, 3D engine, overlay or
+  AGP ([QEMU](#qemu)). 86Box has no Radeon.
 
 ## Checking an ID
 

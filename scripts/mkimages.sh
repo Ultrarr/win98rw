@@ -89,7 +89,7 @@ stage_pack() {
     # C:\PACK: the driver pack test (docs/DRIVERPACK.md): INFs for QEMU's i440FX
     # host bridge and PIIX3 and a file compressed as COMPRESS.EXE does; DRVINST
     # /F makes the index on the machine and installs the best drivers
-    for d in EXACT CLASS OLD NEW; do
+    for d in EXACT CLASS OLD NEW SUBSYS; do
         mkdir -p "$set/PACK/$d"
         cp "$root/tests/drivers/pack/$d/"*.INF "$set/PACK/$d/"
     done

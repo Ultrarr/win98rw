@@ -169,7 +169,7 @@ memory kind in local memory where SE uses the nonlocal heap first
 | D05 | After D04 | Check GDI pixel readback and both mode transitions. |
 | D06 | After D05 | Test primary ownership, Lock, copies and restore through the installed HAL. The built-in `ati.img` path is a separate control. |
 | D07 | After D06 | Log a software-rendered game through play, focus changes and exit. |
-| D08 | Ready for INF review | M1 `4C4D` and LT Pro `4C42` share BASE `MACXW4`. Find an OEM INF for M6 `4C59/4C5A`. EXTRA for `5159` lacks these IDs. Record the limits of comparisons for panels, power and chip-specific behaviour. |
+| D08 | Done (#PR) | M1 `4C4D` and LT Pro `4C42` share BASE `MACXW4`. Find an OEM INF for M6 `4C59/4C5A`. EXTRA for `5159` lacks these IDs. Record the limits of comparisons for panels, power and chip-specific behaviour. [Reviewed on 18 December 2026](../ATI.md#mobility-radeon-m6-oem-inf): Compaq SoftPaq SP20627 (4.13.9013) names 4C59 only with Compaq subsystems `B1110E11` and `B11B0E11`, so another maker's M6 and every 4C5A still select VBEMP; its `M6_ENU` uses the RV100 driver family at older versions. The [limits](../ATI.md#limits-of-the-emulated-comparisons) of the M1 and M6 stand-ins are listed there. Host check: `make check-drivers` (subsystem-only models). |
 
 ## E. Other display drivers
 

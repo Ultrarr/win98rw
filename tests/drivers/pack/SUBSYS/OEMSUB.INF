@@ -1,0 +1,26 @@
+; win98rw driver pack test: a laptop maker's INF whose models name the
+; chip only together with the maker's subsystem, as Compaq's Mobility
+; Radeon M6 INF does (docs/ATI.md, D08). It must be chosen for a device
+; with that subsystem and for no other: the plain id is not in the INF.
+; QEMU's standard VGA has subsystem 1AF4:1100, so on QEMU nothing matches.
+[Version]
+Signature="$CHICAGO$"
+Class=W98RWTest
+Provider=%W98RW%
+DriverVer=01/18/2002,4.13.9013
+
+[Manufacturer]
+%W98RW%=Models
+
+[Models]
+%Oem.Desc%=OemSub,PCI\VEN_1234&DEV_1111&SUBSYS_B1110E11
+
+[OemSub]
+AddReg=Oem.AddReg
+
+[Oem.AddReg]
+HKR,,PackTest,,subsys
+
+[Strings]
+W98RW="win98rw tests"
+Oem.Desc="Test adapter (one OEM subsystem)"
