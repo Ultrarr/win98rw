@@ -14,6 +14,7 @@
 #include "gdi.h"
 
 int drv_on;
+int drv_banked;
 static u32 fn_reenable, fn_gamma, fn_validate, fn_setpal, driver_info;
 static u8 gdiinfo[256];            /* refreshed by ReEnable */
 static int busy;                    /* the accelerator may still be drawing */
@@ -33,6 +34,7 @@ static u8 *pdev_mem;
 #define DE_BITSSEL 26
 #define DE_FLAGS 28
 #define DE_565 0x0040
+#define DE_BANKEDVRAM 0x4000     /* VFlatD makes the banked frame buffer look linear */
 #define DE_BEGIN 36
 
 /* the physical brush of the DIB engine, solid, one per palette index */
@@ -224,7 +226,8 @@ static int read_primary(int w0, int h0, int depth, int resume)
         return 0;
     if (depth && (bpp != depth || w != w0 || h != h0))
         return 0;
-    int rgb565 = (*(const u16 *)(pdev_mem + DE_FLAGS) & DE_565) != 0;
+    u16 flags = *(const u16 *)(pdev_mem + DE_FLAGS);
+    int rgb565 = (flags & DE_565) != 0;
     if (resume && (pitch != screen.pitch || (bpp == 16 && rgb565 != (screen.gmask == 0x07E0))))
         return 0;
     u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
@@ -249,6 +252,8 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
+    dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
+    drv_banked = (flags & DE_BANKEDVRAM) != 0;
     return 1;
 }
 

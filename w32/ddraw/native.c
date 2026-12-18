@@ -105,7 +105,7 @@ HRESULT native_chain(struct surface *root)
     if (primary && (!(native.caps.ddsCaps.dwCaps & DDSCAPS_FLIP) || !VSURF(Flip, SURFCB32_FLIP)))
         return DDERR_NOFLIPHW;
     LPDDHAL_CREATESURFACE make = VCB(CreateSurface, CB32_CREATESURFACE);
-    if (!make || !dd_gbl.vmiData.dwNumHeaps ||
+    if ((!make && !primary) || !dd_gbl.vmiData.dwNumHeaps ||
         !(dd_gbl.vmiData.pvmList[0].dwFlags & VIDMEM_ISLINEAR))
         return primary ? DDERR_NOFLIPHW : DDERR_NOOVERLAYHW;
     DDSURFACEDESC desc = { 0 };
@@ -123,6 +123,11 @@ HRESULT native_chain(struct surface *root)
     DDHAL_CANCREATESURFACEDATA c = { &dd_gbl, &desc, !primary, DD_OK, NULL };
     if (can && can(&c) == DDHAL_DRIVER_HANDLED && FAILED(c.ddRVal))
         return c.ddRVal;
+    /* A driver that flips but has no CreateSurface (CIRRUSMM.DRV on the
+     * GD5429) leaves the back buffers to DirectDraw: Windows 98 SE takes
+     * them from the driver's heap at the display pitch (E05). */
+    if (!make)
+        return S_FALSE;
 
     LPDDRAWI_DDRAWSURFACE_LCL list[MAX_BACK + 1];
     struct surface *s = root;
@@ -918,6 +923,11 @@ int native_init(void)
      * callback can fall back to the HEL. The runtime adds windowed
      * rendering and the VGA modes available through GDI. */
     hal_caps = hal.ddCaps.dwCaps;
+    /* Windows 98 SE adds DDCAPS_BANKSWITCHED when the driver's primary
+     * is banked VRAM behind VFlatD (CIRRUSMM.DRV on the GD5429 VLB),
+     * not on the same driver with a linear 5446 (E05). */
+    if (disp.flags & W98RW_DISP_BANKED)
+        hal_caps |= DDCAPS_BANKSWITCHED;
     native.caps.dwCaps = hal_caps;
     native.caps.dwCaps2 = (hal.ddCaps.dwCaps2 & ~(DDCAPS2_NONLOCALVIDMEM | DDCAPS2_NONLOCALVIDMEMCAPS)) |
                           nl_caps2 | DDCAPS2_CANRENDERWINDOWED;

@@ -42,6 +42,7 @@ void cursor_update(void);       /* DirectDraw took the display or gave it back *
 
 /* a Windows 98 display driver as the screen (drv.c) */
 extern int drv_on;
+extern int drv_banked;      /* the driver's primary is banked VRAM made linear by VFlatD */
 int drv_init(void);
 int drv_reenable(int bpp);
 int drv_reenable_mode(int w, int h, int bpp, int resume);
