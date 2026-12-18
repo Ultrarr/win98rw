@@ -241,9 +241,11 @@ can hold byte indices with `DDPCAPS_8BITENTRIES`. A 256-entry palette
 can use `DDPCAPS_ALLOW256` to change black and white at the endpoints.
 The device result keeps the driver's own palette flags.
 
-`SetEntries` on an exclusive 8-bit primary sends the span from the first
-changed entry to the last to the DAC. On the shared desktop it sends
-the requested range, since GDI may have realized another palette.
+`SetEntries` in a mode set by DirectDraw sends the span from the first
+changed entry to the last. In the desktop's own mode it sends the
+requested range even in exclusive mode, since GDI may have realized
+another palette. The [cooperative level](#the-primarys-palette-and-gdi)
+determines which palette receives the entries.
 Restoring a lost 8-bit primary reloads its attached palette and gamma
 ramp.
 
@@ -297,6 +299,8 @@ own full-precision copy. Restoring it does not write the screen. The
 next exclusive SetGammaRamp saves the screen curve current at that
 write, including any intervening GDI change. See the
 [Rage Pro comparison](../cleanroom/ati-base.md#gamma-and-the-lifetime-of-the-primary).
+
+<a id="threads-alt-tab-and-lost-surfaces"></a>
 
 ## Threads, Alt+Tab and lost surfaces
 
@@ -719,7 +723,7 @@ emulation-only object for the case without a HAL):
 | FlipToGDISurface, a flip chain, flipped or not | `DD_OK` | `DD_OK` | the same |
 | GetScanLine | `DD_OK` with line 0, or `DDERR_VERTICALBLANKINPROGRESS` | `DDERR_UNSUPPORTED` every time, in the blank too | `DDERR_UNSUPPORTED` without a hosted HAL; a hosted HAL's own answer |
 | Flip without `DDFLIP_WAIT` right after a flip | `DDERR_WASSTILLDRAWING` | `DD_OK` (it copies) | `DDERR_WASSTILLDRAWING` when the chain is in video memory |
-| 200 such flips in a row | 100 refused | none refused | 133 refused |
+| 200 such flips in a row | 100 refused | none refused | 133 refused before #493. See the X-COM counts below for the current retry rule. |
 | Lock, Blt, GetDC of the new back buffer meanwhile | `DD_OK` | `DD_OK` | `DD_OK` |
 
 The page flip of the HEL (`hel_Flip`) moves the display start at once.
@@ -732,8 +736,9 @@ not show the retrace. Meanwhile:
 
 - `Flip` without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING`; with it,
   it waits for the retrace and then flips. `DDFLIP_NOVSYNC` (DirectX 7)
-  flips at once and leaves nothing pending. X-COM retries such a flip.
-- The first `Flip` without `DDFLIP_WAIT` after an accepted flip fails
+  flips at once and clears both the pending flip and the one-time refusal.
+- The first synchronized `Flip` without `DDFLIP_WAIT` after an accepted
+  synchronized flip in the same mode fails
   with `DDERR_WASSTILLDRAWING` even when that flip is long done: frames
   70 ms apart, a `WaitForVerticalBlank`, a `GetFlipStatus` that answers
   `DD_OK` or a `Lock` of the back buffer in between change nothing. The
@@ -741,12 +746,14 @@ not show the retrace. Meanwhile:
   while the flip is still pending. Windows 98 SE's Cirrus Logic driver in
   QEMU answers the same (FLIPPROBE, "70 ms apart"). X-COM therefore sees
   one refusal per frame and flips on its second try, as on SE.
-- `GetFlipStatus` answers `DDERR_WASSTILLDRAWING`.
+- `GetFlipStatus` answers `DDERR_WASSTILLDRAWING` only while the page
+  change is pending. It does not consume the one-time refusal.
 - `Lock` and a CPU `Blt` into the page that is still on the screen
   wait for the retrace and then succeed, as on SE, where both return
   `DD_OK`.
-- `WaitForVerticalBlank` and `GetVerticalBlankStatus` see the retrace
-  as well, so a flip after `WaitForVerticalBlank` is accepted.
+- `WaitForVerticalBlank` and `GetVerticalBlankStatus` also observe the
+  retrace. A retry after the refusal can succeed once the retrace has
+  passed. Changing display modes clears both pieces of state.
 
 QEMU's VGA turns the retrace bit over on every read, so the share of
 refused flips in a row depends on how many reads a driver makes per

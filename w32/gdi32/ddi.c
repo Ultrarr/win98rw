@@ -688,50 +688,39 @@ shown:
     return TRUE;
 }
 
-/* the DAC for DirectDraw's palette; while GDI has the screen, GDI's
- * palette (so GDI keeps matching colours to it) */
-/* An exclusive DirectDraw program's palette reaches only the DAC: GDI's
- * system palette (what GetSystemPaletteEntries reports and GDI matches
- * colours to) stays as it was, as on Windows 98 SE. NULL puts GDI's
- * palette back into the DAC. */
-EXPORT void WINAPI W98RW_DispSetDac(int first, int n, const PALETTEENTRY *e)
+/* Both palette exports accept a slice starting at e[0]. Only the
+ * system palette changes the colours GDI uses for matching. */
+static void set_dd_palette(int first, int n, const PALETTEENTRY *e, int dac_only)
 {
     RGBQUAD q[256];
     if (first < 0 || first >= 256 || n <= 0)
         return;
-    if (first + n > 256)
+    if (n > 256 - first)
         n = 256 - first;
-    if ((dd_owned ? cur.bpp : screen.bpp) != 8)
+    if (dac_only && (dd_owned ? cur.bpp : screen.bpp) != 8)
         return;
     if (!e) {
-        if (dd_owned && !dd_follow)
-            return;                 /* behind a shadow GDI's palette is not the screen's */
-        dac_load(first, n, &screen_pal[first]);
+        /* Behind a shadow the desktop palette is unrelated to the screen. */
+        if (dac_only && (!dd_owned || dd_follow))
+            dac_load(first, n, &screen_pal[first]);
         return;
     }
     for (int i = 0; i < n; i++) {
         q[i].rgbRed = e[i].peRed; q[i].rgbGreen = e[i].peGreen; q[i].rgbBlue = e[i].peBlue;
         q[i].rgbReserved = 0;
     }
-    dac_load(first, n, q);
+    if (dac_only || (dd_owned && !dd_follow))
+        dac_load(first, n, q);
+    else
+        disp_set_pal(first, n, q);
+}
+
+EXPORT void WINAPI W98RW_DispSetDac(int first, int n, const PALETTEENTRY *e)
+{
+    set_dd_palette(first, n, e, 1);
 }
 
 EXPORT void WINAPI W98RW_DispSetPalette(int first, int n, const PALETTEENTRY *e)
 {
-    RGBQUAD q[256];
-    if (first < 0 || first >= 256 || n <= 0)
-        return;
-    if (first + n > 256)
-        n = 256 - first;
-    for (int i = 0; i < n; i++) {
-        q[i].rgbRed = e[i].peRed; q[i].rgbGreen = e[i].peGreen; q[i].rgbBlue = e[i].peBlue;
-        q[i].rgbReserved = 0;
-    }
-    /* GDI draws on the screen (its desktop, or DirectDraw's mode that it
-     * follows): the colours become the system palette that GDI matches
-     * to. Behind a shadow only the DAC changes. */
-    if (dd_owned && !dd_follow)
-        dac_load(first, n, q);
-    else
-        disp_set_pal(first, n, q);
+    set_dd_palette(first, n, e, 0);
 }

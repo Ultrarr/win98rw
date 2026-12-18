@@ -69,7 +69,7 @@
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop; the hardware cursor, checked in a screenshot by `scripts/cursorshot.py` |
 | `KDRVTEST` | `tests/kdrvtest.c` | the kernel's services for chip drivers: the frame buffer mapped uncached, write combining and cached; with QEMU's edu device an interrupt acknowledged through its registers and DMA both ways through contiguous memory |
 | `OVLTEST` | `tests/ovltest.c` | DirectDraw overlays: caps, FourCC codes, YUY2 and UYVY surfaces, UpdateOverlay with destination keys and stretching, moving, flipping, hiding, errors; with `W98RW_DDOVERLAY=soft` the overlay drawn by the CPU, read back from the primary |
-| `DXTEST` | `tests/dxtest.c`, [`tests/dxtest/`](../../tests/dxtest/) | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, flip, lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
+| `DXTEST` | `tests/dxtest.c`, [`tests/dxtest/`](../../tests/dxtest/) | DirectDraw: interfaces, modes, surfaces, Blt with colour keys, stretching and clipping, GetDC, palettes, [page flips and retries](../directx/ddraw.md#page-flips), lost surfaces, Alt+Tab, Mode X, speed; a second run with `W98RW_DDCPU=pentium` |
 | `W16DLG.DLL` | `tests/w16dlg/` (Open Watcom C, `scripts/ow.sh`) | a 16-bit DLL in C that W16TEST calls: a dialog box, GDI, VER, LZEXPAND, MMSYSTEM timers |
 | `W16FAIL.DLL` | `tests/w16fail.c` (Open Watcom C) | a 16-bit DLL whose LibMain fails: W16TEST loads it twice and both loads must fail |
 | `W16APP.EXE` | `tests/w16app/` (Open Watcom C) | a 16-bit Windows program W16TEST starts with CreateProcess: a Win16 task with a window and a message loop; SETUPX's device installation; DDE with W16TEST in both directions and, started by `SHELL /T`, a group made through Program Manager's DDE server |
@@ -94,5 +94,7 @@
 |---|---|---|
 | `vflattest`, `settingtest`, `banktest` (host) | `tests/host/` | VFlatD mappings, kernel settings and banked display memory |
 | `cfgtest`, `cregtest`, `joytest`, `mixtest` (host) | `tests/host/` | registry tree, INI, DRVINST, CREG files; the game port decode on simulated reads, joystick types, scaling; DirectSound's MMX mixer kernels against the integer ones, bit for bit |
+| `make check-survey` | [test_drvsurvey.py](../../tests/host/test_drvsurvey.py) | [VxD service inventory](../DRIVERPACK-SURVEY.md#what-is-read) on synthetic and real kernel sources, including source lines for errors. No driver pack required. |
+| `make check-ci` | [test_ci_summary.py](../../tests/host/test_ci_summary.py) | CI summaries for missing markers, failures and Wine regressions |
 | `mpgtest` (host) | `tests/host/mpgtest.c` | MPGFILE's MPEG-1 video and Layer II decoders against FFmpeg's decoding of `tests/video/*.MPG`, `TONE.MP2` (`.REF` files), frames read out of order |
 | `chiptest` (host) | `tests/host/chiptest.c` | the chip files no emulator in CI has (`mach64.c`, `ct.c`, `neomagic.c`, and `radeon.c`'s overlay) against models of their blitters: offsets, pitches, directions of overlapping copies, the source key; their hardware cursors' images and registers; their video overlays' registers |

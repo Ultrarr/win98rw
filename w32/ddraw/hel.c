@@ -379,8 +379,7 @@ static struct {
     int refuse;                     /* the next Flip(0) is refused once */
     DWORD when;
     const BYTE *old_front;          /* still shown while pending */
-    const BYTE *shown;              /* the page of the last flip, in mode mode_gen */
-    DWORD gen;
+    const BYTE *shown;              /* the page of the last flip in this mode */
 } flip;
 
 static int seen_vblank(BYTE st, int clock)
@@ -410,20 +409,20 @@ void hel_vblank(int end)
 {
     int n = 200000;
     if (end) {
-        while (!(in3da() & 8) && --n)
+        while (n > 0 && !(in3da() & 8) && --n)
             flip.seen_display = 1;
         flip.pending = flip.pending && !flip.seen_display;
-        while ((in3da() & 8) && --n) ;
+        while (n > 0 && (in3da() & 8) && --n) ;
     } else {
-        while ((in3da() & 8) && --n) ;
-        while (!(in3da() & 8) && --n) ;
+        while (n > 0 && (in3da() & 8) && --n) ;
+        while (n > 0 && !(in3da() & 8) && --n) ;
         flip.pending = 0;
     }
 }
 
 /* the last flip has reached the screen; wait (bounded by the 20 ms of
  * seen_vblank) when asked to */
-int hel_flip_done(int wait)
+static int hel_flip_done(int wait)
 {
     if (!flip.pending)
         return 1;
@@ -438,7 +437,7 @@ int hel_flip_done(int wait)
  * without DDFLIP_WAIT is not the first one after an accepted flip */
 int hel_flip_may(int wait)
 {
-    if (!wait && flip.refuse && flip.gen == mode_gen) {
+    if (!wait && flip.refuse) {
         flip.refuse = 0;
         /* a few reads of the status register, bounded */
         for (int n = 0; n < 16 && !hel_flip_done(0); n++) ;
@@ -470,6 +469,9 @@ static void remember_mode(void)
 
 static void fill_vmi(int gdi_change)
 {
+    /* A new frame buffer invalidates the old pages and any pending
+     * retrace or one-shot refusal, even if its address is reused. */
+    memset(&flip, 0, sizeof flip);
     /* A hosted emulation-only session keeps reporting its original
      * mode after a GDI switch. The real primary and heap still move. */
     if (!gdi_change || !driver_desktop || dd_creation != DDCREATE_EMULATIONONLY)
@@ -518,19 +520,16 @@ void hel_set_palette(int first, int n, const PALETTEENTRY *e)
         return;
     /* DirectDraw entries 0-235 land at 10-245 (PALPROBE on SE: DD 0 at
      * 10, 90 at 100, 235 at 245) */
-    int end = first + n;
-    if (end > 236)
-        end = 236;
-    if (end <= first)
+    if (first < 0 || first >= 236 || n <= 0)
         return;
-    first += 10;
-    end += 10;
+    if (n > 236 - first)
+        n = 236 - first;
     if (!disp_owned && !desk_pal_kept && disp.bpp == 8) {
         HDC dc = GetDC(NULL);
         desk_pal_kept = GetSystemPaletteEntries(dc, 0, 256, desk_pal) == 256;
         ReleaseDC(NULL, dc);
     }
-    disp_setpal(first, end - first, e);
+    disp_setpal(first + 10, n, e);
 }
 
 /* GDI's palette back in the DAC on the desktop's own mode */
@@ -886,9 +885,8 @@ static DWORD PASCAL hel_Flip(LPDDHAL_FLIPDATA d)
     flip.refuse = vsync;
     flip.seen_display = 0;
     flip.when = GetTickCount();
-    flip.old_front = flip.gen == mode_gen && flip.shown ? flip.shown : disp.fb;
+    flip.old_front = flip.shown ? flip.shown : disp.fb;
     flip.shown = p;
-    flip.gen = mode_gen;
     return DDHAL_DRIVER_HANDLED;
 }
 

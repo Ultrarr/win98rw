@@ -425,7 +425,7 @@ CRITICAL_SECTION ds_cs;
 
 /* from the mixer's thread: a thread inside a DSOUND method holds the lock
  * and mixes itself, so this one does not wait for it */
-void WINAPI ds_pump(void)
+static void ds_pump(void)
 {
     if (!TryEnterCriticalSection(&ds_cs))
         return;

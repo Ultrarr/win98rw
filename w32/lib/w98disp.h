@@ -52,7 +52,11 @@ struct w98rw_disp {
  *        takes the display for DirectDraw and sets m; m NULL gives it back to
  *        GDI (then USER32's W98RW_UserScreenRestored repaints the desktop)
  *   BOOL W98RW_DispSetStart(DWORD offset)                     display start, bytes from fb
- *   void W98RW_DispSetPalette(int first, int n, const PALETTEENTRY *e)   the DAC
+ *   void W98RW_DispSetPalette(int first, int n, const PALETTEENTRY *e)
+ *        GDI's system palette and the DAC (only the DAC behind a shadow)
+ *   void W98RW_DispSetDac(int first, int n, const PALETTEENTRY *e)
+ *        exclusive 8-bit colours, DAC only. NULL restores GDI's colours
+ *        when GDI draws on the screen.
  *   void W98RW_DispUpdate(const RECT *r)        W98RW_DISP_SHADOW: copies r (NULL: all)
  *        of the linear fb to the screen
  */

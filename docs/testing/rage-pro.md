@@ -44,10 +44,11 @@ For the experimental ATIR3 probe on a separate test disk, use
     C:\WINDOWS\W98RW C:\WINDOWS\SYSTEM\ATIR3.VXD
     C:\WINDOWS\W32RUN C:\TESTS\W16TEST /V /F C:\DRV\ATI.LOG /L C:\WINDOWS\SYSTEM\ATIR3.DRV /E /P
 
-Leave VDD_PNP unset. On Pentium II the WC override avoids a kernel
-fault after [DDRAW service 1](../cleanroom/vxd-services.md#17-the-directdraw-devices-services-for-display-vxds).
-The other setting selects a Win16 import convention for USE32 callers.
-It is off by default. Keep the two settings local to this test.
+Leave `W98RW_VDD_PNP` unset for the default display notification.
+The WC override above reproduces the earlier control. Omit it for the
+[default start](../plan/display.md#c-rage-and-agp). Since #478,
+[DDRAW service 1](../cleanroom/vxd-services.md#17-the-directdraw-devices-services-for-display-vxds)
+removes its arguments on return. The old `W98RW_W16PTR` switch was removed.
 
 Before the PG_VM mapping fix, on both Rage Pro buses EnableDevice
 returned 1 at 640×480×16 with
