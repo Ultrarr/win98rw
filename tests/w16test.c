@@ -991,6 +991,36 @@ void __stdcall start(void)
     r = W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), c, 7, 0);
     if (r != 0x30 || de[0] != 0x50 || de[1] != 0x52)
         fail(15, "CreateDIBPDevice", r);
+    /* DIB_SetPaletteExt takes red, green, blue, flags (as GDI hands a
+     * driver's SetPalette its colours) and keeps them in the DIB's colour
+     * table blue first, with NONSTATIC and MAPTOWHITE for R + 2G + B >= 508;
+     * DIB_GetPaletteExt gives red first back with no flags (SE, DIBPROBE) */
+    {
+        static u32 bmi8[10 + 256] = { 40, 4, 4, 0x00080001, 0, 0, 0, 0, 256 };
+        static unsigned char de8[0x30], bits8[16], in[12] = { 0x11, 0x22, 0x33, 0, 127, 127, 127, 4, 0, 126, 255, 1 };
+        static unsigned char back[12];
+        static const unsigned char want[12] = { 0x33, 0x22, 0x11, 0x80, 127, 127, 127, 0x81, 255, 126, 0, 0x80 };
+        static const unsigned char want_back[12] = { 0x11, 0x22, 0x33, 0, 127, 127, 127, 0, 0, 126, 255, 0 };
+        u32 p8 = W16_MapLS(bmi8, sizeof bmi8), d8 = W16_MapLS(de8, sizeof de8), b8 = W16_MapLS(bits8, sizeof bits8);
+        u32 pin = W16_MapLS(in, sizeof in), pback = W16_MapLS(back, sizeof back);
+        u16 c8[7] = { (u16)(p8 >> 16), (u16)p8, (u16)(d8 >> 16), (u16)d8, (u16)(b8 >> 16), (u16)b8, 0 };
+        W16_CallProc(W16_GetProcAddress(dib, "CreateDIBPDevice"), c8, 7, 0);
+        u16 sp[6] = { 1, 3, (u16)(pin >> 16), (u16)pin, (u16)(d8 >> 16), (u16)d8 };
+        W16_CallProc(W16_GetProcAddress(dib, (const char *)405), sp, 6, 0);
+        const unsigned char *tab = (const unsigned char *)&bmi8[10 + 1];
+        int bad = bmi8[10] != 0;
+        for (int i = 0; i < 12; i++)
+            bad |= tab[i] != want[i];
+        if (bad)
+            fail(117, "DIB_SetPaletteExt colour table (blue first, flags)", bmi8[11]);
+        u16 gp[6] = { 1, 3, (u16)(pback >> 16), (u16)pback, (u16)(d8 >> 16), (u16)d8 };
+        W16_CallProc(W16_GetProcAddress(dib, (const char *)406), gp, 6, 0);
+        bad = 0;
+        for (int i = 0; i < 12; i++)
+            bad |= back[i] != want_back[i];
+        if (bad)
+            fail(117, "DIB_GetPaletteExt (red first, no flags)", *(u32 *)back);
+    }
     u32 pp = W16_MapLS(&phys, 4);
     u16 ci[6] = { (u16)(pd >> 16), (u16)pd, 0, 0xFF, (u16)(pp >> 16), (u16)pp };
     r = W16_CallProc(W16_GetProcAddress(dib, (const char *)2), ci, 6, 0);
