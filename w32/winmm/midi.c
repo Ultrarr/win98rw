@@ -27,7 +27,7 @@ static const struct midi_driver *fm, *uart, *speaker;
 
 static void list_devices(void)
 {
-    if (listed)
+    if (listed || card.probing)
         return;
     listed = 1;
     if (wdm_midi_probe()) {

@@ -48,7 +48,10 @@ id at bp+20. Return value in DX:AX.
 ### 2.1 DriverProc messages
 
 `DRV_LOAD` 1, `DRV_ENABLE` 2, `DRV_OPEN` 3, `DRV_CLOSE` 4, `DRV_DISABLE` 5,
-`DRV_FREE` 6. Load and open return non-zero on success. Shutdown order is
+`DRV_FREE` 6. Load and open return non-zero on success. SE opens a
+Plug and Play driver with lParam2 = the devnode, once before each class
+of its devices (MIDI, wave, mixer, auxiliary), and dwDriverIdentifier =
+the driver handle; the driver answers 1 each time. Shutdown order is
 close, disable, free. Messages a driver does not handle go to
 `DefDriverProc` (USER.255), which returns 1 for load/free/enable/disable/
 open/close and 0 for the rest.
@@ -62,7 +65,7 @@ open/close and 0 for the rest.
 | 100 `DRVM_INIT` | yes | yes | p2 = devnode (Plug and Play driver) |
 | 101 `DRVM_EXIT` | yes | yes | p2 = devnode |
 | 103 `DRVM_ENABLE` (init + 3) | yes | yes | p2 = devnode; a PnP driver starts its hardware here |
-| 3 / 50 GETNUMDEVS | yes | yes | p1 = devnode; a non-PnP driver ignores it |
+| 3 / 50 GETNUMDEVS | yes | yes | p1 = devnode; p2 = the devices' name in `MediaResources`, a string (16:16): the driver file in lower case and the class instance, `sb16snd.drv<0010>` for `MEDIA\0010`; a non-PnP driver ignores both |
 | 4 / 51 GETDEVCAPS | yes | yes | see 2.3 |
 | 5 / 52 OPEN | yes | yes | p1 = `WAVEOPENDESC16 *`, p2 = flags; dwUser points to a DWORD the driver fills with its instance |
 | 6 / 53 CLOSE | yes | yes | |
@@ -94,9 +97,10 @@ p2 = its size. Our test driver tells the two apart by p2 >= 100h.
 
 ### 2.4 Sequence the host uses
 
-`DRV_LOAD`, `DRV_ENABLE`, `DRV_OPEN` (DriverProc); then per side
-`DRVM_INIT(devnode)`, `DRVM_ENABLE(devnode)`, `GETNUMDEVS(devnode)` (a
-retry with 0 if it answers 0), `GETDEVCAPS`. Playing: open, then about
+`DRV_LOAD`, `DRV_ENABLE`, `DRV_OPEN(lParam2 = devnode)` (DriverProc,
+once); then per side `DRVM_INIT(devnode)`, `DRVM_ENABLE(devnode)`,
+`GETNUMDEVS(devnode, name)` (a retry with 0, 0 if it answers 0),
+`GETDEVCAPS`. Playing: open, then about
 20 ms pieces in 4 headers written in turn; a header with DONE set is
 refilled and written again. The position comes from GETPOS with
 `TIME_BYTES` (4). Pause latches the position it had. At process end:
@@ -172,7 +176,7 @@ entry points.
 |---|---|---|
 | 1 `MODM_GETNUMDEVS` | p1 = devnode | |
 | 2 `MODM_GETDEVCAPS` | p1 = `MDEVICECAPSEX` and p2 = devnode, or p1 = `MIDIOUTCAPS`, p2 = size | as for wave (2.3) |
-| 3 `MODM_OPEN` | dwUser = 16:16 DWORD the driver puts its instance in; p1 = `MIDIOPENDESC` (`WORD hMidi; DWORD dwCallback, dwInstance, dnDevNode, cIds`), p2 = flags | we open with `CALLBACK_NULL` |
+| 3 `MODM_OPEN` | dwUser = 16:16 DWORD the driver puts its instance in; p1 = `MIDIOPENDESC` (`WORD hMidi; DWORD dwCallback, dwInstance; WORD uMappedDeviceID; DWORD dnDevNode, cIds`: dnDevNode at offset 12, as SE passes it), p2 = flags | we open with `CALLBACK_NULL`; SB16SND answers `MMSYSERR_BADDEVICEID` (2) when dnDevNode is not its node |
 | 4 `MODM_CLOSE` | | |
 | 5 / 6 `MODM_PREPARE` / `UNPREPARE` | p1 = `MIDIHDR`, p2 = size | `MMSYSERR_NOTSUPPORTED`: MMSYSTEM marks it prepared itself |
 | 7 `MODM_DATA` | p1 = the message, status in the low byte | a whole message: running status is filled in before |
@@ -202,7 +206,7 @@ SE with the Sound Blaster 16 driver on 86Box, MIDITEST
 | 55 `MIDM_OPEN` | dwUser = 16:16 DWORD for the instance; p1 = `MIDIOPENDESC` as for output; p2 = flags | the driver reports through `DriverCallback(dwCallback, HIWORD(flags), hMidi, msg, dwInstance, p1, p2)`; a second open of the device: `MMSYSERR_ALLOCATED` |
 | 56 `MIDM_CLOSE` | | `MIDIERR_STILLPLAYING` while a buffer is queued |
 | 57 / 58 `MIDM_PREPARE` / `UNPREPARE` | p1 = `MIDIHDR`, p2 = size | `MMSYSERR_NOTSUPPORTED`: MMSYSTEM marks it prepared itself |
-| 59 `MIDM_ADDBUFFER` | p1 = `MIDIHDR` (64 bytes, as 5.1) | for system exclusives |
+| 59 `MIDM_ADDBUFFER` | p1 = `MIDIHDR` (64 bytes, as 5.1) | for system exclusives; the driver sets `MHDR_INQUEUE` itself and refuses a header that already has it (`MIDIERR_STILLPLAYING`, SB16SND), so the caller clears it |
 | 60 `MIDM_START` | | time stamps count from here |
 | 61 `MIDM_STOP` | | input is dropped until the next start; a buffer half filled comes back |
 | 62 `MIDM_RESET` | | stops and gives every queued buffer back, done |

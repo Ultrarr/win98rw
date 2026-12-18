@@ -227,6 +227,8 @@ static void dispatch(struct regs *r)
         if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {
             if ((ata_lines >> irq & 1) && (from_v86 || from_client))
                 kio_irq_wake(r);    /* a thread or VM whose read just ended */
+            if (from_v86 || from_client)
+                vmmev_run();        /* the events its VxD scheduled run now, not at the next tick */
             return;                 /* a VxD owns it, or a VM that does not run */
         }
         if ((from_v86 || from_client) && irq <= 1) {

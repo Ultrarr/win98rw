@@ -122,6 +122,8 @@ static struct {
     u16 hmod;
     segptr dproc;
     u32 drv_id;                         /* DRV_OPEN's answer */
+    char alias[40];                     /* file<NNNN>, the device's name in MediaResources */
+    segptr aliasp;
     segptr fmt;                         /* a WAVEFORMATEX of ours, 16:16 */
     WAVEFORMATEX wf;
     struct opendesc16 od;
@@ -285,7 +287,7 @@ static void side_setup(struct side *s, const char *entry)
      * counts the devices of that node (dwParam1) */
     u32 r = msg(s, DRVM_INIT, 0, n.devnode);
     msg(s, DRVM_ENABLE_, 0, n.devnode);
-    u32 num = (u16)msg(s, W_GETNUMDEVS, n.devnode, 0);
+    u32 num = (u16)msg(s, W_GETNUMDEVS, n.devnode, n.aliasp);
     if (!num)
         num = (u16)msg(s, W_GETNUMDEVS, 0, 0);
     dbgout("winmm: %s DRVM_INIT %x, %u devices\n", entry, r, num);
@@ -348,6 +350,22 @@ static u16 load_drv(const char *file)
 
 static void more_setup(void);
 
+/* A Plug and Play driver's name for its devices in MediaResources, as
+ * SE's GETNUMDEVS passes it in dwParam2: the driver file in lower case and
+ * the class instance, "sb16snd.drv<0010>" for MEDIA\0010; 16:16 */
+static segptr alias_of(const char *file, char *buf, u32 len)
+{
+    const char *b = file;
+    for (const char *p = file; *p; p++)
+        if (*p == '\\' || *p == ':')
+            b = p + 1;
+    snprintf_(buf, len, "%s<%s>", b, n.key[0] ? n.key + 6 : "0000");
+    for (char *p = buf; *p; p++)
+        if (*p >= 'A' && *p <= 'Z')
+            *p += 32;
+    return w_map(buf, len);
+}
+
 static int drv16_probe(void)
 {
     char want[80];
@@ -371,10 +389,11 @@ static int drv16_probe(void)
     n.mmtp = w_map(&n.mmt, sizeof n.mmt);
     n.fmt = w_map(&n.wf, sizeof n.wf);
     n.odp = w_map(&n.od, sizeof n.od);
+    n.aliasp = alias_of(n.file, n.alias, sizeof n.alias);
     if (n.dproc) {
         u32 r1 = call_proc(DRV_LOAD, 0, 0);
         u32 r2 = call_proc(DRV_ENABLE, 0, 0);
-        n.drv_id = call_proc(DRV_OPEN, 0, 0);
+        n.drv_id = call_proc(DRV_OPEN, 0, n.devnode);
         dbgout("winmm: DriverProc: DRV_LOAD %x, DRV_ENABLE %x, DRV_OPEN %x\n", r1, r2, n.drv_id);
         if (!r1) {
             dbgout("winmm: %s refused DRV_LOAD\n", n.file);
@@ -653,7 +672,9 @@ struct __attribute__((packed)) mcaps16 {    /* MIDIOUTCAPS */
 };
 struct __attribute__((packed)) mopen16 {    /* MIDIOPENDESC */
     u16 hmidi;
-    u32 callback, instance, devnode, ids;
+    u32 callback, instance;
+    u16 mapped_id;                      /* a WORD before dnDevNode, as in the wave one (SE) */
+    u32 devnode, ids;
 };
 struct __attribute__((packed)) mhdr16 {     /* MIDIHDR (Windows 95) */
     segptr data;
@@ -694,6 +715,8 @@ static struct mod16 {
     u16 hmod;
     segptr dproc, mod, mxd, mid;
     u32 drv_id;
+    char alias[40];
+    segptr aliasp;                      /* alias_of its file */
 } mods[NMOD];
 static u8 nmods;
 static struct mdev {
@@ -754,6 +777,7 @@ static void more_load(const char *file)
     }
     struct mod16 *m = &mods[nmods];
     m->hmod = h;
+    m->aliasp = alias_of(file, m->alias, sizeof m->alias);
     m->dproc = w_proc(h, "DriverProc");
     if (m->dproc) {
         if (!mod_proc(m, DRV_LOAD, 0, 0)) {
@@ -761,7 +785,7 @@ static void more_load(const char *file)
             return;
         }
         mod_proc(m, DRV_ENABLE, 0, 0);
-        m->drv_id = mod_proc(m, DRV_OPEN, 0, 0);
+        m->drv_id = mod_proc(m, DRV_OPEN, 0, n.devnode);
     }
     nmods++;
 }
@@ -786,7 +810,7 @@ static void midi_setup(struct mod16 *m)
         return;
     entry(m->mod, 0, DRVM_INIT, 0, 0, n.devnode);
     entry(m->mod, 0, DRVM_ENABLE_, 0, 0, n.devnode);
-    u32 num = (u16)entry(m->mod, 0, MODM_GETNUMDEVS, 0, n.devnode, 0);
+    u32 num = (u16)entry(m->mod, 0, MODM_GETNUMDEVS, 0, n.devnode, m->aliasp);
     if (!num)
         num = (u16)entry(m->mod, 0, MODM_GETNUMDEVS, 0, 0, 0);
     for (u32 d = 0; d < num && d < 16 && nmdv < NMDEV; d++) {
@@ -842,7 +866,7 @@ static void mixer_setup(struct mod16 *m)
         return;
     entry(fn, 0, DRVM_INIT, 0, 0, n.devnode);
     entry(fn, 0, DRVM_ENABLE_, 0, 0, n.devnode);
-    u32 num = (u16)entry(fn, 0, MXDM_GETNUMDEVS, 0, n.devnode, 0);
+    u32 num = (u16)entry(fn, 0, MXDM_GETNUMDEVS, 0, n.devnode, m->aliasp);
     if (!num)
         num = (u16)entry(fn, 0, MXDM_GETNUMDEVS, 0, 0, 0);
     if (!num)
@@ -977,7 +1001,7 @@ static void midin_setup(struct mod16 *m)
     }
     entry(m->mid, 0, DRVM_INIT, 0, 0, n.devnode);
     entry(m->mid, 0, DRVM_ENABLE_, 0, 0, n.devnode);
-    u32 num = (u16)entry(m->mid, 0, MIDM_GETNUMDEVS, 0, n.devnode, 0);
+    u32 num = (u16)entry(m->mid, 0, MIDM_GETNUMDEVS, 0, n.devnode, m->aliasp);
     if (!num)
         num = (u16)entry(m->mid, 0, MIDM_GETNUMDEVS, 0, 0, 0);
     for (u32 d = 0; d < num && d < 16 && nidv < NIDV; d++) {
@@ -1078,8 +1102,7 @@ u32 n16_midiin_add(int i, void *data, u32 len, int *err)
     u32 r = (u16)imsg(&idv[i], MIDM_PREPARE, hp, sizeof *h);
     if (r == MMSYSERR_NOTSUPPORTED || r == 0)       /* MMSYSTEM prepares it itself */
         h->flags |= MHDR_PREPARED;
-    h->flags &= ~MHDR_DONE;
-    h->flags |= MHDR_INQUEUE;
+    h->flags &= ~(MHDR_DONE | MHDR_INQUEUE);    /* the driver sets INQUEUE: a header that has it is refused */
     r = (u16)imsg(&idv[i], MIDM_ADDBUFFER, hp, sizeof *h);
     if (r) {
         ih_free(k);
@@ -1119,6 +1142,7 @@ static void more_setup(void)
     mods[0].hmod = n.hmod;
     mods[0].dproc = n.dproc;
     mods[0].drv_id = n.drv_id;
+    mods[0].aliasp = n.aliasp;
     nmods = 1;
     char more[80];
     if (env_get("W98RW_DRV16MORE", more, sizeof more))

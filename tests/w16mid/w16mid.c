@@ -60,7 +60,9 @@ BOOL WINAPI DriverCallback(DWORD cb, UINT flags, HANDLE dev, UINT msg, DWORD use
 #pragma pack(1)
 typedef struct {
     HANDLE hmidi;
-    DWORD callback, instance, devnode, ids;
+    DWORD callback, instance;
+    WORD mapped;                        /* dnDevNode follows a WORD, as SE passes it */
+    DWORD devnode, ids;
 } MOPEN;
 typedef struct {
     DWORD size, dest, source, id, flags, user, type, chans, conns, ctls;
@@ -372,9 +374,12 @@ DWORD FAR PASCAL __export midMessage(UINT dev, UINT msg, DWORD user, DWORD p1, D
         MIDIHDR FAR *h = (MIDIHDR FAR *)p1;
         if (user != 0x4321L)
             return MMSYSERR_INVALHANDLE;
+        if (h->dwFlags & MHDR_INQUEUE)
+            return MIDIERR_STILLPLAYING;    /* as SB16SND: the driver sets INQUEUE itself */
         if (in_nq == NIB)
             return MMSYSERR_NOMEM;
         h->dwBytesRecorded = 0;
+        h->dwFlags |= MHDR_INQUEUE;
         in_q[in_nq++] = h;
         return 0;
     }

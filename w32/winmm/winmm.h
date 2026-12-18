@@ -77,6 +77,7 @@ extern struct drv wdm_drv;            /* wdm.c: rec_start is cleared without a c
 
 struct card {
     u8 probed, present;
+    u8 probing;                         /* card_probe is starting a driver, which may call WINMM */
     const struct drv *drv;
     char name[40];
     char out_name[40], in_name[40];     /* the wave devices' own names (a native driver's), "" if none: "<name> Wave Out/In" */
