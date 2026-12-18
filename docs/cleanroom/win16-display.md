@@ -206,7 +206,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 518 | _CallProcEx32W | variable | (nParams, convert, proc, p1, ..., pn), C convention (the caller pops): bit i of convert marks parameter i + 1 as a 16:16 pointer to translate; the top bit of nParams (CPEX_DEST_CDECL) changes nothing here |
 | 15 | GlobalAlloc | 6 | (flags, size) -> even handle, 40h requests zero initialization; DX = the flags, with 2 (moveable) added for 2000h (DDESHARE), as Windows 98 SE leaves it |
 | 16 | GlobalReAlloc | 8 | (handle, size, flags) -> handle, contents kept up to the smaller size. May change handle on growth. GMEM_MODIFY changes flags only |
-| 17 | GlobalFree | 2 | 0 on success |
+| 17 | GlobalFree | 2 | 0 on success, the handle if it fails; on a GlobalDOSAlloc selector it frees the block's conventional memory as GlobalDOSFree does (W16TEST 119) |
 | 18 | GlobalLock | 2 | DX:AX = (handle + 1):0 for an allocated block, zero for a discarded block |
 | 19, 20, 21 | GlobalUnlock, GlobalSize, GlobalHandle | 2 | Unlock returned the remaining count on discardable blocks and zero on ordinary blocks. Size in bytes rounded up to 32. GlobalHandle(selector) returned DX:AX = selector:handle |
 | 111, 112 | GlobalWire, GlobalUnWire | 2 | GlobalWire counts locks on both kinds of block. GlobalUnWire returned 0 while still locked and FFFFh at zero |
@@ -235,7 +235,7 @@ Pascal `RETF`. Those imported by the observed drivers are marked *.
 | 113, 114 | `__AHSHIFT`, `__AHINCR` | constants | 3 and 8 |
 | 175*, 176* | AllocSelector, FreeSelector | 2 | AllocSelector(0) = empty selector, else a copy; DX unchanged |
 | 177* | PrestoChangoSelector | 4 | (source, destination): destination = source with code and data swapped; ES comes back 0, DX unchanged; source 0: destination gets base 0 and limit 0, result 0 |
-| 184*, 185* | GlobalDOSAlloc, GlobalDOSFree | 4, 2 | conventional memory: DX = segment, AX = selector; GlobalDOSFree returns 0 (the selector if it fails) and, like FreeSelector, gives the caller 0 in DS or ES where they held the freed selector (S3MM.DRV frees the block in ES; W16TEST 118) |
+| 184*, 185* | GlobalDOSAlloc, GlobalDOSFree | 4, 2 | conventional memory: DX = segment, AX = selector; the size is rounded up to 32 bytes (GlobalSize of a 1000-byte block is 1024); GlobalDOSFree returns 0 (the selector if it fails) and, like FreeSelector, gives the caller 0 in DS or ES where they held the freed selector (S3MM.DRV frees the block in ES; W16TEST 118) |
 | 186*, 187*, 188, 189* | Get/SetSelectorBase, Get/SetSelectorLimit | 2, 6, 2, 6 | The getters return a DWORD. SetSelectorBase returns the selector on success. [SetSelectorLimit](#win16-selectors-on-windows-98-se) clears AX and preserves DX. |
 | 196 | SelectorAccessRights | 6 | (selector, 0 get / 1 set, rights) |
 | 217*, 218, 220*, 224*, 225*, 226* | RegOpenKey, RegCreateKey, RegCloseKey, RegQueryValue, RegQueryValueEx, RegSetValueEx | 12, 12, 4, 16, 24, 24 | the registry through ADVAPI32; keys are 32-bit on both sides |

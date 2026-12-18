@@ -79,6 +79,7 @@ struct card {
     u8 probed, present;
     const struct drv *drv;
     char name[40];
+    char out_name[40], in_name[40];     /* the wave devices' own names (a native driver's), "" if none: "<name> Wave Out/In" */
     u16 mid, pid_wave, pid_mixer;       /* for the caps */
     u8 max_ch;                          /* 1 or 2 */
     u8 mix_steps;                       /* volume steps of the mixer, 0 if none */

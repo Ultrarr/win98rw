@@ -1832,6 +1832,17 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
   client enters protected mode and when it ends. A far call a VxD
   simulates to a PM address of a client that has ended is skipped with a
   log line instead of jumping into freed selectors.
+- `Map_Flat` on a protected-mode client reads the selector from the
+  client register structure (Client_ES..GS at 38h-44h, DDK reference:
+  AH and AL are offsets in that structure). A VxD that a client calls
+  through its PM API or through a callback from `Allocate_PM_Call_Back`
+  may put another selector there first and map it: the Yamaha DS-XG
+  VxD (`YDSXG.VXD`) maps a wave header from the client's ES:BX, then
+  stores the header's data selector in Client_ES and maps that too.
+  Our kernel keeps a protected-mode client's selectors outside that
+  structure, so for the length of both kinds of call it copies them
+  into Client_ES..GS and back, and the client returns with what the VxD
+  left there (`pm_slots_in`/`pm_slots_out`, test-mode selftest at boot).
 
 ## 20. The DirectSound device's services for sound VxDs
 

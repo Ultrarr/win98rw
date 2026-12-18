@@ -100,6 +100,13 @@ $(B)/VDSPROBE.EXE: tools/vdsprobe/vdsprobe.c $(OW)/binl64/wcc
 	$(OWENV) wlink op q system windows name $@ file $(B)/vdsprobe/vdsprobe.obj \
 		import K_REGOPENKEY KERNEL.217 import K_REGENUMKEY KERNEL.216 \
 		import K_REGQUERYVALUEEX KERNEL.225 import K_REGCLOSEKEY KERNEL.220
+# DOSPROBE.EXE: a Win16 program that logs what GlobalFree and
+# GlobalDOSFree do with GlobalDOSAlloc's DOS memory on Windows 98 and
+# win98rw (F01: the Yamaha DS-XG driver)
+$(B)/DOSPROBE.EXE: tools/dosprobe/dosprobe.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/dosprobe
+	$(OWENV) wcc -q -bt=windows -ml -3 -zW -we -fo=$(B)/dosprobe/dosprobe.obj tools/dosprobe/dosprobe.c
+	$(OWENV) wlink op q system windows name $@ file $(B)/dosprobe/dosprobe.obj
 # DIBPROBE.EXE: a Win16 program that logs what DIBENG's DIB_SetPaletteExt
 # does with a display driver's colours on Windows 98 and win98rw
 $(B)/DIBPROBE.EXE: tools/dibprobe/dibprobe.c $(OW)/binl64/wcc

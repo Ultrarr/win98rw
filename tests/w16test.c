@@ -1281,6 +1281,24 @@ void __stdcall start(void)
             if (!dsel || fr || dr.es)
                 fail(118, "GlobalDOSFree of the block in ES (result, ES)", fr | (u32)dr.es << 16);
         }
+        /* GlobalFree of a GlobalDOSAlloc block gives its DOS memory back,
+         * as GlobalDOSFree does (Windows 98 SE, DOSPROBE): the Yamaha
+         * DS-XG driver takes hundreds of 1000-byte blocks and frees them
+         * so. 800 of them do not fit in conventional memory at once. The
+         * size is rounded up to 32 bytes (GlobalSize 1024 on SE). */
+        {
+            u32 bad = 0;
+            for (int i = 0; i < 800 && !bad; i++) {
+                u16 para[2] = { 0, 1000 };
+                u16 dsel = (u16)W16_CallProc(W16_GetProcAddress(kern, (const char *)184), para, 2, 0);
+                u32 sz = dsel ? W16_CallProc(W16_GetProcAddress(kern, (const char *)20), &dsel, 1, 0) : 0;
+                u32 fr = dsel ? W16_CallProc(W16_GetProcAddress(kern, (const char *)17), &dsel, 1, 0) & 0xFFFF : 1;
+                if (!dsel || sz != 1024 || fr)
+                    bad = (u32)i << 16 | (sz & 0xFFFF) | (fr ? 0x8000 : 0);
+            }
+            if (bad)
+                fail(119, "GlobalFree of GlobalDOSAlloc blocks (block << 16 | GlobalSize, 8000h: GlobalFree failed)", bad);
+        }
         W16_CallProc(limit, set, 3, 0);
         r = W16_CallProc(getlimit, &sel, 1, 0);
         if (r)

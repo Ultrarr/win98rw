@@ -230,43 +230,101 @@ int vmm_v86_int(struct regs *r, u8 vec)
     return 0;
 }
 
+/* A protected-mode client's selectors in its client register structure:
+ * on Windows 98 Client_ES..GS (38h-44h) hold them, and a VxD called by the
+ * client (PM API, PM callback) may read and change them there, for itself
+ * (Map_Flat on a selector it put in Client_ES) or for the client. struct
+ * regs keeps them in es..gs, so for the length of such a call they are
+ * copied into the V86 segment slots and back. pm_slots counts the calls
+ * that are in it. */
+static u32 pm_slots;
+
+struct pm_save { u32 v86[4]; int pm; };
+
+static void pm_slots_in(struct regs *r, struct pm_save *s)
+{
+    s->pm = !(r->eflags & EFL_VM);
+    if (!s->pm)
+        return;
+    s->v86[0] = r->v86_es; s->v86[1] = r->v86_ds; s->v86[2] = r->v86_fs; s->v86[3] = r->v86_gs;
+    r->v86_es = r->es & 0xFFFF;
+    r->v86_ds = r->ds & 0xFFFF;
+    r->v86_fs = r->fs & 0xFFFF;
+    r->v86_gs = r->gs & 0xFFFF;
+    pm_slots++;
+}
+
+static void pm_slots_out(struct regs *r, const struct pm_save *s)
+{
+    if (!s->pm)
+        return;
+    r->es = r->v86_es & 0xFFFF;
+    r->ds = r->v86_ds & 0xFFFF;
+    r->fs = r->v86_fs & 0xFFFF;
+    r->gs = r->v86_gs & 0xFFFF;
+    r->v86_es = s->v86[0]; r->v86_ds = s->v86[1]; r->v86_fs = s->v86[2]; r->v86_gs = s->v86[3];
+    pm_slots--;
+}
+
 /* Map_Flat: AH, AL = offsets in the client register structure of a
  * segment register and an offset register (AL = -1: offset 0). EAX = the
  * linear address, -1 if the selector is not valid. */
-static void s_map_flat(struct sregs *f)
+static u32 map_flat(const struct regs *r, u32 ax)
 {
-    struct regs *r = client_of(vm_cur);
     const u8 *cr = (const u8 *)&r->edi;
-    u8 so = (u8)(f->eax >> 8), oo = (u8)f->eax;
+    u8 so = (u8)(ax >> 8), oo = (u8)ax;
     u32 off = oo == 0xFF ? 0 : *(const u32 *)(cr + oo);
     u16 seg;
     if (r->eflags & EFL_VM) {
         seg = *(const u16 *)(cr + so);
-        f->eax = ((u32)seg << 4) + (off & 0xFFFF);
-        return;
+        return ((u32)seg << 4) + (off & 0xFFFF);
     }
-    /* protected mode: Client_ES..GS (38h-44h) are the frame's selectors */
+    /* protected mode: Client_ES..GS (38h-44h) are the frame's selectors,
+     * in those slots while a VxD call of the client is in progress (the
+     * VxD may have put another selector there: the Yamaha DS-XG VxD maps
+     * a wave header's data so) */
     switch (so) {
     case 0x28: seg = (u16)r->cs; break;
     case 0x34: seg = (u16)r->ss; break;
-    case 0x38: seg = (u16)r->es; break;
-    case 0x3C: seg = (u16)r->ds; break;
-    case 0x40: seg = (u16)r->fs; break;
-    case 0x44: seg = (u16)r->gs; break;
-    default: f->eax = (u32)-1; return;
+    case 0x38: seg = (u16)(pm_slots ? r->v86_es : r->es); break;
+    case 0x3C: seg = (u16)(pm_slots ? r->v86_ds : r->ds); break;
+    case 0x40: seg = (u16)(pm_slots ? r->v86_fs : r->fs); break;
+    case 0x44: seg = (u16)(pm_slots ? r->v86_gs : r->gs); break;
+    default: return (u32)-1;
     }
     u32 base = dpmi_sel_base(seg);
-    if (!base && seg < 4) {
-        f->eax = (u32)-1;
-        return;
-    }
-    f->eax = base + (dpmi_ss_big(seg) ? off : off & 0xFFFF);
+    if (!base && seg < 4)
+        return (u32)-1;
+    u32 lin = base + (dpmi_ss_big(seg) ? off : off & 0xFFFF);
     static u32 logged;              /* drivers poll their VxD through it: the first few */
     if (vmm_trace && logged < 16) {
         logged++;
-        kprintf("vmm: Map_Flat %x/%x: %x:%x -> %x\n", so, oo, seg, off, f->eax);
+        kprintf("vmm: Map_Flat %x/%x: %x:%x -> %x\n", so, oo, seg, off, lin);
     }
+    return lin;
 }
+
+static void s_map_flat(struct sregs *f) { f->eax = map_flat(client_of(vm_cur), f->eax); }
+
+/* test mode: a selector a VxD put in Client_ES during a protected-mode
+ * client's call is the one Map_Flat maps, and the client gets it back
+ * in ES (the Yamaha DS-XG VxD's wave headers) */
+static int map_flat_selftest(void)
+{
+    struct regs r;
+    memset(&r, 0, sizeof r);
+    r.es = 0x0F;                    /* an LDT selector nobody has: base 0 */
+    r.ebx = 0x10;
+    struct pm_save sv;
+    pm_slots_in(&r, &sv);
+    int ok = r.v86_es == 0x0F && dpmi_sel_base(SEL_HOSTCODE);
+    r.v86_es = SEL_HOSTCODE;        /* the VxD's Client_ES */
+    ok = ok && map_flat(&r, 0x3810) == dpmi_sel_base(SEL_HOSTCODE) + 0x10;
+    pm_slots_out(&r, &sv);
+    ok = ok && r.es == SEL_HOSTCODE && !r.v86_es && map_flat(&r, 0x3810) == dpmi_sel_base(SEL_HOSTCODE) + 0x10;
+    return ok;
+}
+
 
 static void s_get_v86_vec(struct sregs *f)
 {
@@ -1337,13 +1395,8 @@ int vmm_pm_api(struct regs *r, u32 i)
     struct cregs c = { r->eax, handle(vm_cur), r->ecx, r->edx, r->esi, r->edi, (u32)&r->edi };
     /* a protected-mode caller's selectors are its Client_ES..GS, as for
      * a V86 caller its segments: the VxD may read and change them there */
-    u32 v86[4] = { r->v86_es, r->v86_ds, r->v86_fs, r->v86_gs };
-    if (!(r->eflags & EFL_VM)) {
-        r->v86_es = r->es & 0xFFFF;
-        r->v86_ds = r->ds & 0xFFFF;
-        r->v86_fs = r->fs & 0xFFFF;
-        r->v86_gs = r->gs & 0xFFFF;
-    }
+    struct pm_save sv;
+    pm_slots_in(r, &sv);
     u32 ax_in = r->eax, bx_in = r->ebx, cx_in = r->ecx, dx_in = r->edx, si_in = r->esi, di_in = r->edi;
     u32 v86_in[2] = { r->v86_es, r->v86_ds };
     /* the 16 bytes at ES:BX, before and after (a caller's structure) */
@@ -1367,13 +1420,7 @@ int vmm_pm_api(struct regs *r, u32 i)
             kprintf("vmm:      -> %x %x %x %x %x %x %x %x\n", a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
         }
     }
-    if (!(r->eflags & EFL_VM)) {
-        r->es = r->v86_es & 0xFFFF;
-        r->ds = r->v86_ds & 0xFFFF;
-        r->fs = r->v86_fs & 0xFFFF;
-        r->gs = r->v86_gs & 0xFFFF;
-        r->v86_es = v86[0]; r->v86_ds = v86[1]; r->v86_fs = v86[2]; r->v86_gs = v86[3];
-    }
+    pm_slots_out(r, &sv);
     return 1;
 }
 
@@ -1649,7 +1696,10 @@ void vmm_pm_callback(struct regs *r, u32 i)
     if (i >= npmcb)
         return;
     struct cregs c = { r->eax, handle(vm_cur), r->ecx, pmcb[i].ref, r->esi, r->edi, (u32)&r->edi };
+    struct pm_save sv;
+    pm_slots_in(r, &sv);            /* Client_ES..GS, as for a PM API call */
     call(pmcb[i].proc, &c);
+    pm_slots_out(r, &sv);
 }
 
 static void s_alloc_pm_cb(struct sregs *f)
@@ -2996,6 +3046,8 @@ static void register_more(void)
     vmmpage_services(creg, reg);    /* pages, GART, strings, debug (vmmpage.c) */
     if (boot.testmode && !vmmpage_selftest())
         panic("VMM page ownership selftest failed");
+    if (boot.testmode && !map_flat_selftest())
+        panic("Map_Flat Client_ES selftest failed");
     vmmev_services(reg);            /* events and time-outs (vmmev.c) */
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);

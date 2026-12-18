@@ -162,6 +162,42 @@ test driver, `W16MID.DRV` (`tests/w16mid/`, C), loaded through
 117-123 send it short and long MIDI messages, set its volume, and see the
 wave volume reach its mixer.
 
+### Yamaha DS-XG (YMF744) on 86Box
+
+The VAIO PCG-Z505LE's chip, Yamaha YMF744 (DS-1S, PCI 1073:0010), is
+emulated by 86Box (master, sound card `ymf744`). The driver pack's
+`[SND]_yamaha_dsxg` (`YDSXG.INF`: `YDSXG.VXD`, `YDSXG.DRV`, `CRLDS3D.VXD`,
+`VSVL.VXD`, MMDEVLDR as the loader) installs with `DRVINST /F /A` from
+the package folder; the kernel loads the three VxDs and starts the node
+(IRQ from PCI, `CR 0`), and WINMM's native backend lists `DS-XG Wave
+Playback`, `DS-XG Wave Recording`, `DS-XG Synthesizer` (128 voices) and
+five mixer lines. Bench: 86Box board 56A5, Pentium MMX 266, 64 MiB,
+Rage Pro PCI, the same disk for Windows 98 SE (which installs the same
+driver from its own copy of the pack) and for win98rw; 86Box's
+automation feeds a 1000 Hz tone at -6 dBFS into the codec input. The
+recipe and scripts are in the private helpers repository
+(`templates/cloud86box/f01`).
+
+| Check | Windows 98 SE | win98rw |
+|---|---|---|
+| SNDTEST /W | plays; FAIL 23: the driver lets a second `waveOutOpen` in | PASS (0.5 s in 510 ms, position 22050); a second open gets `MMSYSERR_ALLOCATED` from WINMM |
+| DSTEST | DirectSound through the driver's HAL (`YAMAHA DS-XG Direct Sound Driver`); FAIL 6 (a console window) | PASS, emulated over the wave driver (HAL use is [G09c](../plan/vxd.md#g09-directsound-vxd)) |
+| RECTEST /T | FAIL 93: no capture buffer from the emulated capture device | PASS (`DS-XG Wave Recording`) |
+| RECTEST /R | the tone recorded: peak 16420, 99 % at 1000 Hz; FAIL 84 (the position runs ahead of the time) | PASS: peak 16420, 99 % at 1000 Hz, position 783 ms in 808 ms; DirectSoundCapture records it too |
+| Release | - | each test ends its process; the next one loads the driver again and passes (two SNDTEST runs) |
+
+What the driver needed (fixed for F01): GlobalFree of a `GlobalDOSAlloc`
+selector frees the DOS memory (its MIDI side takes about 490 blocks of
+1000 bytes and gives back all but one, W16TEST 119); the driver is
+loaded again by the next process after the last WINMM user ends; the
+VxD's `Map_Flat` of a selector it puts in Client_ES during a PM callback
+([vxd-services.md](../cleanroom/vxd-services.md#19-what-native-sound-drivers-rely-on));
+the wave devices carry the names the driver gives them, as on SE.
+Full duplex is not tried (WINMM drives one card stream at a time).
+86Box's audio capture of this card stays silent (the YMF7xx emulation's
+output source is not one of the automation's streams), so playback is
+judged by the driver's completion times and positions.
+
 ## DirectSound
 
 `W32RUN DSTEST` checks our `DSOUND.DLL` on the same card: the primary
