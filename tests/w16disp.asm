@@ -647,12 +647,20 @@ fix_deletedc equ $ - 4
         mov     di, halinfo + 416
         call    copy4
 %endif
+%ifdef BANKED
+        call    vdd_register
+%endif
         mov     ax, [fbbase]            ; fpPrimary and the heap after the screen
         mov     dx, [fbbase + 2]
         mov     [halinfo + 16], ax
         mov     [halinfo + 18], dx
+%ifdef BANKED
+        add     ax, [offscr]            ; after what VDD_DRIVER_REGISTER keeps
+        adc     dx, [offscr + 2]
+%else
         add     ax, SCREEN & 0FFFFh
         adc     dx, SCREEN >> 16
+%endif
         mov     [heap + 4], ax
         mov     [heap + 6], dx
 %ifndef RECT_HEAP
@@ -686,6 +694,46 @@ fix_deletedc equ $ - 4
 .ret:   pop     di
         pop     si
         epilogue 14
+
+%ifdef BANKED
+; VDD_DRIVER_REGISTER (80h) as CIRRUSMM.DRV calls it after its mode set:
+; ECX = the visible screen's bytes, EDX = 0 (4-plane VGA in a window),
+; ES:DI = the routine that restores the mode. EAX = where the driver's
+; own off-screen memory may start: the heap goes there.
+vdd_register:
+        pushad
+        push    es
+        mov     ax, 1684h
+        mov     bx, 0Ah
+        int     2Fh
+        mov     ax, es
+        test    ax, ax
+        jz      .out
+        mov     [bank_vdd], di
+        mov     [bank_vdd + 2], ax
+        push    cs
+        pop     es
+        mov     di, reset_hires
+        mov     ecx, SCREEN
+        xor     edx, edx
+        mov     eax, 80h
+        call    far [bank_vdd]
+        cmp     eax, SCREEN
+        jb      .out
+        cmp     eax, VRAM
+        jae     .out
+        mov     [offscr], eax
+        mov     ecx, VRAM
+        sub     ecx, eax
+        mov     [vidmem_tf], ecx
+        mov     [vidmem_tf + 4], ecx
+.out:   pop     es
+        popad
+        ret
+
+reset_hires:
+        retf
+%endif
 
 copystr:
         lodsb
@@ -769,6 +817,10 @@ mode_h: dw      480
         align   4
 heap:   dd      2, 0, 640, 40h, 0, 800  ; offscreen plain allowed on the second pass
 %else
+%ifdef BANKED
+offscr: dd      SCREEN                  ; the heap's offset from fpPrimary
+bank_vdd: dd    0
+%endif
 heap:   dd      1, 0, 0, 0, 0, 0        ; VIDMEM: linear, set at run time
 %ifdef AGP
         dd      19h, 0, 0FFFFFh, 0, 0, 0        ; nonlocal, write combining: 1 MiB anywhere
@@ -798,6 +850,7 @@ halinfo:
         times 10 dd 0
         dd      400h                    ; dwZBufferBitDepths: DDBD_16
 %endif
+vidmem_tf:
         dd      VRAM - SCREEN, VRAM - SCREEN    ; dwVidMemTotal, dwVidMemFree
 %ifdef RECT_HEAP
         times 62 dd 0

@@ -69,7 +69,7 @@ case $suite in
              'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T'
              'SET W98RW_DISPLAY=W16HIGH.DRV' 'W32RUN HALTEST /T /G')
         expect=('HALTEST: offscreen video memory, [0-9]+ checks: PASS' 'HALTEST: rectangular heap: PASS'
-                'HALTEST: banked display driver, [0-9]+ checks: PASS'
+                'HALTEST: banked display driver, [0-9]+ checks: PASS' 'HALTEST: heap from 4b000 after VDD_DRIVER_REGISTER: PASS'
                 'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
                 'HALTEST: driver planar YUV: PASS') ;;
     d3d)
