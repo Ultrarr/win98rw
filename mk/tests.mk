@@ -79,7 +79,7 @@ $(B)/LOCKPROBE.EXE: tools/lockprobe/lockprobe.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
-		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc
 
 # The PLAY AUDIO MSF range of MCI cdaudio on Windows 98 and win98rw (docs/testing/sound.md).
 $(B)/CDAPROBE.EXE: tools/cdaprobe/cdaprobe.c
