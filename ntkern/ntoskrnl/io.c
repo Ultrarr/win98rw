@@ -1936,6 +1936,7 @@ struct async {
     KEVENT done;
     ULONG user_hdrs, nbytes;            /* the program's headers (linear) */
     UCHAR *copy;                        /* headers, then each one's data */
+    ULONG event;                        /* the OVERLAPPED's event, a ring-0 handle (0: none) */
 };
 static struct async *asyncs;
 static ULONG async_ids;
@@ -1952,10 +1953,19 @@ static void async_free(struct async *a)
     pool_free(a);
 }
 
+static NTSTATUS NTAPI async_done(DEVICE_OBJECT *dev, IRP *irp, PVOID ctx)
+{
+    struct async *a = ctx;
+    (void)dev;
+    (void)irp;
+    kapi->w32_event_set(a->event);      /* the waiter runs once this completion is over */
+    return STATUS_CONTINUE_COMPLETION;
+}
+
 static NTSTATUS vc_async(FILE_OBJECT *f, struct ntk_vcall *c)
 {
     const uint32_t *arg = (const uint32_t *)c->esi;
-    if (!kapi->user_ok(c->esi, 16))
+    if (!kapi->user_ok(c->esi, 20))
         return STATUS_INVALID_PARAMETER;
     ULONG code = c->ecx, hdrs = arg[2] ? c->base + arg[2] : 0, n = arg[3];
     c->edx = 0;
@@ -2007,6 +2017,7 @@ static NTSTATUS vc_async(FILE_OBJECT *f, struct ntk_vcall *c)
     a->user_hdrs = hdrs - c->base;
     a->nbytes = n;
     a->copy = copy;
+    a->event = arg[4];
     KeInitializeEvent(&a->done, NotificationEvent, FALSE);
     a->iosb.Status = STATUS_PENDING;
     a->next = asyncs;
@@ -2028,6 +2039,11 @@ static NTSTATUS vc_async(FILE_OBJECT *f, struct ntk_vcall *c)
     sp->FileObject = f;
     sp->Parameters.DeviceIoControl.IoControlCode = code;
     sp->Parameters.DeviceIoControl.OutputBufferLength = n;
+    /* the program's event is set when the request ends, as Windows 98
+     * sets an OVERLAPPED's event: a program may wait for it rather than
+     * ask GetOverlappedResult (DirectMusic's capture thread does) */
+    if (a->event)
+        IoSetCompletionRoutine(irp, async_done, a, TRUE, TRUE, TRUE);
     NTSTATUS s = IoCallDriver(top, irp);
     if (s != STATUS_PENDING && a->iosb.Status == STATUS_PENDING) {
         a->iosb.Status = s;             /* failed without completing it */

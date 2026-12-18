@@ -137,6 +137,17 @@ static u8 *event_of(u32 h)
     return e[0] == EV_TYPE ? e : NULL;
 }
 
+/* for NTOSKRNL: an overlapped request's event, set when the request ends */
+int vwin32_event_set(u32 h)
+{
+    u8 *e = event_of(h);
+    if (!e)
+        return 0;
+    e[2] = 1;
+    dpmi_wake_all();
+    return 1;
+}
+
 static void w32_version(struct sregs *f) { f->eax = 0x0400; f->eflags &= ~EFL_CF; }
 
 static void w32_set_event(struct sregs *f)

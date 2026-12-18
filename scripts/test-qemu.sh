@@ -453,7 +453,9 @@ done
 # AC97WDM.SYS on PortCls and KS (built from ReactOS), on QEMU's AC'97; then
 # SNDTEST and DSTEST play through WINMM's WDM backend on the same driver:
 # the mixer through its topology filter, MIDI through PortCls's FM
-# synthesizer miniport on QEMU's AdLib (recorded to a file of its own)
+# synthesizer miniport on QEMU's AdLib (recorded to a file of its own);
+# DMKSTEST sends timed DirectMusic events through the driver's DirectMusic
+# loop (PortDMus with an IMiniportDMus miniport) and reads them back
 want sound && for p in "486 20" "pentium3 64"; do
     set -- $p
     cpu=$1 ram=$2 name="wdmsnd-${1}-${2}m" log="$logs/wdmsnd-${1}-${2}m.log" wav="$logs/wdmsnd-${1}-${2}m.wav"
@@ -468,7 +470,7 @@ want sound && for p in "486 20" "pentium3 64"; do
     rc=$?
     ok=1
     # SNDTEST's wave volume 8000h/4000h reaches the codec through the topology's nodes
-    for want in 'ntk: NTKERN started 1 device(s)' 'KSTEST: PASS' 'winmm: WDM Audio (wdm)' 'SNDTEST: PASS' \
+    for want in 'ntk: NTKERN started 1 device(s)' 'KSTEST: PASS' 'AC97WDM: DirectMusic loop: 0' 'DMKSTEST: PASS' 'winmm: WDM Audio (wdm)' 'SNDTEST: PASS' \
         'winmm: WDM topology .*: volume nodes 7 0 -1 2 4, mute nodes 8 1 -1 3 5' 'AC97WDM: codec 18 = 1319' \
         'PORTCLS: FM synthesizer at 388' 'winmm: WDM MIDI .*FMSynth, pin 0, technology 4, 18 notes, volume node 1' \
         'SNDTEST: FM notes played' 'SNDTEST: MIDI stream and MCI sequencer played' 'DSTEST: PASS' 'ALL TESTS DONE'; do
