@@ -1303,6 +1303,14 @@ static u8 *screen_pal(segptr dev, int *n)
     return (u8 *)s.pal;
 }
 
+/* DIB_SetPalette(Ext) takes colours red, green, blue, flags (GDI's order
+ * for a driver's SetPalette) and keeps them in the colour table blue first
+ * (DIBColorEntry) with NONSTATIC set and MAPTOWHITE for a light colour,
+ * R + 2G + B >= 508. DIB_GetPalette(Ext) gives red, green, blue, 0 back.
+ * As Windows 98 SE's DIBENG (tools/dibprobe). */
+#define DCE_NONSTATIC 0x80
+#define DCE_MAPTOWHITE 0x01
+
 static u32 setpal(u16 start, u16 n, segptr src, segptr dev, int get)
 {
     int cnt;
@@ -1311,10 +1319,14 @@ static u32 setpal(u16 start, u16 n, segptr src, segptr dev, int get)
     if (!pal || !p)
         return 0;
     for (int i = 0; i < n && start + i < cnt; i++) {
-        if (get)
-            memcpy(p + i * 4, pal + (start + i) * 4, 4);
-        else
-            memcpy(pal + (start + i) * 4, p + i * 4, 4);
+        u8 *t = pal + (start + i) * 4, *c = p + i * 4;
+        if (get) {
+            c[0] = t[2]; c[1] = t[1]; c[2] = t[0]; c[3] = 0;
+        } else {
+            u8 r = c[0], g = c[1], b = c[2];
+            t[0] = b; t[1] = g; t[2] = r;
+            t[3] = DCE_NONSTATIC | (r + 2 * g + b >= 508 ? DCE_MAPTOWHITE : 0);
+        }
     }
     return 0;
 }

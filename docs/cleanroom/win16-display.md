@@ -703,9 +703,19 @@ copy, kept outside the repository:
   returns and restores the original vector.
 - Colours at 8 bpp go to the driver's `SetPalette(start, count,
   lpColors)` (ordinal 22) when it exports one, four bytes each, red,
-  green, blue, 0 (ATI BASE showed red and blue swapped with RGBQUADs), as GDI on Windows 98
-  gives them; only a driver without it gets VBE 4F09h or the VGA DAC
-  ports. A Mach64 (Rage Pro, ATI BASE in 86Box) does not show colours
+  green, blue, 0, as GDI on Windows 98 gives them; only a driver without
+  it gets VBE 4F09h or the VGA DAC ports. A driver that programs its DAC
+  from these bytes (ATI BASE) reads them red first. A driver that passes
+  them to `DIB_SetPaletteExt` and loads the DAC from its colour table
+  (CIRRUSMM.DRV) relies on DIBENG turning them round.
+- `DIB_SetPalette(Ext)` (ordinals 22, 405) store red, green, blue, flags
+  in the DIB's colour table as blue, green, red, then a flag byte:
+  NONSTATIC (80h) always, plus MAPTOWHITE (01h) when R + 2G + B >= 508.
+  The caller's flag byte is ignored. `DIB_GetPalette(Ext)` (ordinals 23,
+  406) give red, green, blue, 0 back. Measured on Windows 98 SE with
+  DIBPROBE (`tools/dibprobe`, `C:\DIBPROBE.LOG`): grey 127 and green
+  254 get MAPTOWHITE, grey 126, green 253 and (255, 126, 0) do not.
+  W16TEST check 117. A Mach64 (Rage Pro, ATI BASE in 86Box) does not show colours
   written to the VGA ports in its own modes. W16RECT.DRV counts the
   calls (escape 7018h, HALTEST /T).
 - GDI32 with `W98RW_DISPLAY=CIRRUSMM.DRV` (`w32/gdi32/drv.c`): the

@@ -332,8 +332,9 @@ int drv_set_palette(int first, int n, const RGBQUAD *pal)
 {
     if (!drv_on || screen_away || !fn_setpal || !unmap_ls || n <= 0)
         return 0;
-    /* red first, as in a COLORREF: ATI BASE (Rage Pro) shows red and
-     * blue swapped when given RGBQUADs */
+    /* red, green, blue, flags: GDI's order for SetPalette. A driver
+     * that keeps them through DIB_SetPaletteExt gets them blue first in
+     * its colour table from DIBENG (docs/cleanroom/win16-display.md) */
     u8 buf[256 * 4];
     for (int i = 0; i < n; i++) {
         buf[i * 4] = pal[i].rgbRed;

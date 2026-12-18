@@ -57,7 +57,7 @@ What is known from earlier runs and from the executables.
 
 | Game | DX | What is known | Status ([GAMES.md](../GAMES.md)) |
 |---|---|---|---|
-| Dune Runner (Windows) | 5 | Logged (B05): intro and menus are exclusive 640x480x8 with a flip chain, a system memory buffer, `Blt` and `Flip(WAIT)`; `IsLost` is polled in a loop. Before a race it enumerates the modes again. Without a 320x240x8 mode (the VBE desktop in QEMU) it releases its surfaces, returns to `DDSCL_NORMAL` and draws the race in a window with a DIB section and `BitBlt`, no DirectDraw. SE with `CIRRUSMM.DRV` lists 320x240 and races full screen | menus, a race |
+| Dune Runner (Windows) | 5 | Logged (B05): intro and menus are exclusive 640x480x8 with a flip chain, a system memory buffer, `Blt` and `Flip(WAIT)`; `IsLost` is polled in a loop. Before a race it enumerates the modes again. Without a 320x240x8 mode (the VBE desktop in QEMU) it releases its surfaces, returns to `DDSCL_NORMAL` and draws the race in a window with a DIB section and `BitBlt`, no DirectDraw. SE with `CIRRUSMM.DRV` lists 320x240 and races full screen; so does win98rw on that driver with its HAL (#496) | menus, a race |
 | Parkan | 3–5 | `NGI32.DLL` loads DirectDraw by name (`DirectDrawCreate`, `DirectDrawEnumerate`) | intro and cockpit (86Box, CD audio check) |
 | Half-Life 1.0 (software), in a game | 6 | `sw.dll` draws; only the menu is logged (a game needs CD audio, which QEMU cannot give from an ISO) | menus, a new game on 86Box |
 | GTA 1 (Windows) | 3 | SciTech MGL: WinDirect through Win16, DirectDraw for the modes | menu and game |
