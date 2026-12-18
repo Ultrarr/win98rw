@@ -129,6 +129,8 @@ PCI ID, the driver DRVINST selects from these packs or Windows 98 SE
 Mobility Radeon M6. In short, BASE `ATIi9xae` covers the Mach64 Rage
 Pro, XL, LT Pro and 4C4D (M1). EXTRA `C8_11774` covers the Radeon 7000
 (5159) but not the M6 IDs, and EXTRA `Atii9xaa` covers the Rage 128.
+The only M6 INF found, Compaq's, names 4C59 with two Compaq subsystems
+only ([D08](ATI.md#mobility-radeon-m6-oem-inf)).
 
 Use [86Box](../86box/README.md#ati-display-profiles) for Mach64.
 On both Rage Pro devices the Windows 98 SE and BASE packages
@@ -342,4 +344,8 @@ file compressed by `scripts/mkszdd.py`): DRVINST finds the i440FX host
 bridge and the PIIX3 on the PCI bus, makes the index on the machine,
 must rank the exact id over a newer class-code match and the newer of
 two drivers with the same id over the older, installs both and expands
-the compressed file. It prints `DRVFIND: PASS`.
+the compressed file. It prints `DRVFIND: PASS`. The host run
+(`make check-drivers`, `tests/drivers/packtest.sh`) also checks that a
+model listed only with a subsystem (`SUBSYS\OEMSUB.INF`, the shape of
+Compaq's [M6 INF](ATI.md#the-laptop-chips)) is chosen for that
+subsystem and for no other.
