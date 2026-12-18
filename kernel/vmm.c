@@ -1815,6 +1815,11 @@ static void s_hook_fault(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
+/* Run_Preemptable_Events: the events a VxD scheduled run where it allows
+ * them (VFAT asks before it waits for a request). Our events run from
+ * the timer and on the way back to a VM, so none is waiting here. */
+static void c_run_preemptable(void) {}
+
 /* Thread data slots: dword offsets into every thread control block. */
 static u32 tds_next = 0x80;
 static u32 c_alloc_tds(void)
@@ -3066,6 +3071,7 @@ static void register_more(void)
     reg(0x40, s_system_time);       /* Get_VM_Exec_Time */
     reg(0xCF, s_system_time);       /* Get_Last_Updated_System_Time */
     reg(0xD0, s_system_time);       /* Get_Last_Updated_VM_Exec_Time */
+    creg(0x1B9, c_run_preemptable); /* Run_Preemptable_Events */
     creg(0x1A7, c_heap_alloc);      /* HeapAllocateEx (like _HeapAllocate) */
     creg(0x1A8, c_heap_realloc);
     creg(0x1A9, c_heap_size);

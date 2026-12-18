@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        global  ios_call1, ios_ent_service, ios_ent_dprintf, ios_ent_wait10, ios_ent_ireq
+        global  ios_call1, ios_call2, ios_ent_service, ios_ent_dprintf, ios_ent_wait10, ios_ent_ireq
         global  ios_ent_criteria, ios_ent_icriteria, ios_ent_enqueue, ios_ent_dequeue
         extern  ios_service, ios_wait10, ios_ireq, ios_criteria, ios_icriteria
         extern  ios_enqueue, ios_dequeue
@@ -17,20 +17,31 @@
 ; calls nest, an interrupt's inside another's, so a stack of them). EAX back.
 CALL_DEPTH equ 64
 ios_call1:
+        push    dword [esp + 8]         ; the registers get the argument too
+        push    dword [esp + 12]
+        push    dword [esp + 12]
+        call    ios_call2
+        add     esp, 12
+        ret
+
+; u32 ios_call2(u32 proc, u32 arg, u32 reg): the same with ARG pushed and
+; REG in EBX, ESI and EDI
+ios_call2:
         push    ebp
         push    ebx
         push    esi
         push    edi
         mov     eax, [esp + 20]
-        mov     edi, [esp + 24]
+        mov     edi, [esp + 28]
         mov     esi, edi
         mov     ebx, edi
+        mov     edx, [esp + 24]
         mov     ecx, [depth]
         cmp     ecx, CALL_DEPTH
         jae     .deep
         mov     [saved_esp + ecx * 4], esp
         inc     dword [depth]
-        push    edi
+        push    edx
         call    eax
         dec     dword [depth]
         mov     ecx, [depth]

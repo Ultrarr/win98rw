@@ -231,6 +231,7 @@ static inline int kfs_ata_drive(u32 drive)
 }
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
 int kfs_cds_claim(u32 d);                   /* a redirected drive in DOS's table (ifsmgr.c) */
+int kfs_fsd_part(u32 dev, u32 start);       /* DOS's letter of a FAT partition left to an FSD, else -1 */
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
 int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
 u32 kfs_r0_size(void *h);

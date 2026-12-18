@@ -278,6 +278,10 @@ _Static_assert(sizeof(struct ior) == 0x58, "IOR");
 
 /* scatter/gather descriptor */
 struct sgd { u32 buf, size; };
+/* a client's list at IOR_buffer_ptr with IORF_SCATTER_GATHER: the
+ * BlockDev_Scatter_Gather layout, the count (in blocks) first, then the
+ * buffer (observed with VFAT's reads) */
+struct bdsg { u32 count, buf; };
 
 /* I/O packet: IOS's header, then the IOR */
 #define IOP_CB_DEPTH 6

@@ -343,11 +343,15 @@ static int call(u32 fn, int id, u32 drive, struct ioreq *ir)
 {
     ir->error = 0;
     ir->pid = pid();
+    if (ifs_log > 1)
+        kprintf("ifs: fn %u on %c: flags %x options %x length %x pos %x data %p aux1 %p aux2 %p rh %p fh %p\n", id,
+                'A' + drive, ir->flags, ir->options, ir->length, ir->pos, ir->data, ir->aux1, ir->aux2, ir->rh, ir->fh);
     u32 r = ((u32 (*)(u32, int, int, int, int, struct ioreq *))hook_top)(fn, id, (int)drive + 1,
             IFSFH_RES_LOCAL, BCS_WANSI, ir);
     __asm__ volatile("cld");
     if (ifs_log)
-        kprintf("ifs: fn %u on %c: -> %d (error %d)\n", id, 'A' + drive, (int)r, ir->error);
+        kprintf("ifs: fn %u on %c: -> %d (error %d, length %x, pos %x)\n", id, 'A' + drive, (int)r, ir->error,
+                ir->length, ir->pos);
     int e = ir->error ? ir->error : (int)r;
     if (e == STATUS_PENDING)
         e = 0;                      /* our FSDs finish before they return (see CompleteAsync) */
@@ -1064,6 +1068,8 @@ static int woken(u32 key)
 static void block(u32 key, int events)
 {
     u32 t0 = vtd_ms(), fl;
+    if (ifs_log)
+        kprintf("ifs: IFSMgr_Block(%p)\n", key);
     __asm__ volatile("pushfl; popl %0" : "=r"(fl));
     while (!woken(key)) {
         __asm__ volatile("sti\n hlt\n cli" ::: "memory");
@@ -1083,6 +1089,8 @@ static void c_block(u32 key) { block(key, 1); }
 static void c_block_noev(u32 key) { block(key, 0); }
 static void c_wakeup(u32 key)
 {
+    if (ifs_log)
+        kprintf("ifs: IFSMgr_Wakeup(%p)\n", key);
     for (u32 i = 0; i < nwake; i++)
         if (wakes[i] == key)
             return;
@@ -1366,6 +1374,187 @@ static u32 c_parse_one(const u16 *e)
     return n ? elem_flags(e, n) : ~0u;
 }
 
+/* FcbToShort(p83Name, pFcbName, trailDot): an 11-character FCB name
+ * (8 + 3, padded with spaces) as "NAME.EXT"; with trailDot a name with
+ * no extension ends in a dot. Unicode both. Observed with VFAT: it asks
+ * for the volume label and each directory entry. Our choice: the length
+ * of the result in bytes, the terminating zero not counted. */
+static u32 c_fcb_to_short(u16 *dst, const u16 *fcb, u32 trail_dot)
+{
+    u32 n = 0, b = 8, e = 11;
+    while (b && fcb[b - 1] == ' ')
+        b--;
+    while (e > 8 && fcb[e - 1] == ' ')
+        e--;
+    for (u32 i = 0; i < b; i++)
+        dst[n++] = fcb[i];
+    if (e > 8 || trail_dot)
+        dst[n++] = '.';
+    for (u32 i = 8; i < e; i++)
+        dst[n++] = fcb[i];
+    dst[n] = 0;
+    return n * 2;
+}
+
+/* ShortToLossyFcb(pFcbName, pName, len, flags): a name (len bytes) as an
+ * FCB name: upper case, the part before the last dot in 8 characters and
+ * the part after it in 3, characters an 8.3 name cannot hold as '_'.
+ * Observed with VFAT: "DESCRIPT.ION" at mount. Our choice: 1 when
+ * something was dropped or replaced, else 0. */
+static u32 c_short_to_lossy_fcb(u16 *fcb, const u16 *src, u32 len, u32 flags)
+{
+    (void)flags;
+    u32 n = len / 2, dot = n, lossy = 0;
+    for (u32 i = 0; i < 11; i++)
+        fcb[i] = ' ';
+    for (u32 i = 0; i < n; i++)
+        if (src[i] == '.')
+            dot = i;
+    for (u32 i = 0, k = 0; i < n; i++) {
+        u16 c = src[i];
+        if (i == dot) {
+            k = 8;
+            continue;
+        }
+        if ((i < dot && k >= 8) || (i > dot && k >= 11) || (c == '.' && i < dot)) {
+            lossy = 1;
+            continue;
+        }
+        c = upc(c);
+        if (c < 0x20 || bad83(c) || c == '"' || c == '*' || c == '/' || c == ':' || c == '<' || c == '>' ||
+            c == '?' || c == '\\' || c == '|' || (c >= 0x80 && !from_uni(c, 1))) {
+            c = '_';
+            lossy = 1;
+        }
+        fcb[k++] = c;
+    }
+    return lossy;
+}
+
+/* IFSMgr_GetConversionTablePtrs: the address of a count and six table
+ * pointers, Unicode to ANSI, Unicode to OEM, ANSI to Unicode, OEM to
+ * Unicode, the upper-case deltas and the upper-case index (layouts as
+ * Geoff Chappell's notes on the IFSMgr code page tables describe them;
+ * docs/cleanroom/ifsmgr.md). VFAT reads them itself, for example the
+ * upper-case index by character. Built from our code pages on first use. */
+#define UPC_N 0x587                 /* characters the upper-case tables cover */
+struct crange { u16 lower, higher, first, last; u32 look; };
+_Static_assert(sizeof(struct crange) == 12, "range definition");
+
+/* Unicode to one code page: one single-byte range per 256 characters
+ * that hold one of its characters, 5Fh where it has none */
+static u8 *uni_to_cp_table(int oem)
+{
+    u8 pages[256];
+    u32 np = 0;
+    for (u32 pg = 0; pg < 256; pg++) {
+        int any = pg == 0;
+        for (u32 b = 0x80; b < 256 && !any; b++)
+            any = to_uni((u8)b, oem) >> 8 == pg;
+        if (any)
+            pages[np++] = (u8)pg;
+    }
+    /* the root first, at offset 0, so no link points at it */
+    u32 hdr = np * sizeof(struct crange);
+    u8 *t = heap_alloc(hdr + np * 256, 1);
+    if (!t)
+        return NULL;
+    struct crange *r = (struct crange *)t;
+    struct crange tmp[256];
+    for (u32 i = 0; i < np; i++) {
+        tmp[i].first = (u16)(pages[i] << 8);
+        tmp[i].last = (u16)(pages[i] << 8 | 0xFF);
+        u8 *a = t + hdr + i * 256;
+        for (u32 c = 0; c < 256; c++) {
+            u16 u = (u16)(tmp[i].first + c);
+            u8 b = from_uni(u, oem);
+            a[c] = b || !u ? b : 0x5F;
+        }
+        tmp[i].look = (hdr + i * 256) << 1 | 1;
+    }
+    /* a balanced tree: the middle range of each part is the root of its
+     * subtree; slots in preorder, so the root is at offset 0 (where no
+     * link can point) */
+    u32 slot[256], next = 0;
+    u32 stack_lo[16], stack_hi[16], sp = 0;
+    stack_lo[sp] = 0; stack_hi[sp++] = np;
+    while (sp) {
+        u32 lo = stack_lo[--sp], hi = stack_hi[sp];
+        if (lo >= hi)
+            continue;
+        u32 m = (lo + hi) / 2;
+        slot[m] = next++;
+        stack_lo[sp] = lo; stack_hi[sp++] = m;
+        stack_lo[sp] = m + 1; stack_hi[sp++] = hi;
+    }
+    for (u32 k = 0; k < np; k++)
+        r[slot[k]] = tmp[k];
+    /* links: the middles of the two halves */
+    for (u32 k = 0; k < np; k++) {
+        u32 lo = 0, hi = np;
+        while (1) {                 /* find k's subtree bounds */
+            u32 m = (lo + hi) / 2;
+            if (m == k)
+                break;
+            if (k < m)
+                hi = m;
+            else
+                lo = m + 1;
+        }
+        u32 m = (lo + hi) / 2, l = (lo + m) / 2, h = (m + 1 + hi) / 2;
+        r[slot[k]].lower = lo < m ? (u16)(slot[l] * sizeof *r) : 0;
+        r[slot[k]].higher = m + 1 < hi ? (u16)(slot[h] * sizeof *r) : 0;
+    }
+    return t;
+}
+
+/* one code page to Unicode: every byte a single-byte character, one range */
+static u8 *cp_to_uni_table(int oem)
+{
+    u8 *t = heap_alloc(0x20 + sizeof(struct crange) + 512, 1);
+    if (!t)
+        return NULL;
+    memset(t, 0xFF, 0x20);
+    struct crange *r = (struct crange *)(t + 0x20);
+    r->first = 0;
+    r->last = 0xFF;
+    r->look = sizeof *r << 1;       /* from the range definitions, times two */
+    u16 *a = (u16 *)(r + 1);
+    for (u32 b = 0; b < 256; b++)
+        a[b] = to_uni((u8)b, oem);
+    return t;
+}
+
+static u32 conv_ptrs[7];
+
+static u32 c_conversion_tables(void)
+{
+    if (conv_ptrs[0])
+        return (u32)conv_ptrs;
+    u8 *idx = heap_alloc(UPC_N, 1);
+    u16 *delta = heap_alloc(256 * 2, 1);
+    if (!idx || !delta)
+        return 0;
+    u32 nd = 1;                     /* delta 0 first */
+    for (u32 c = 0; c < UPC_N; c++) {
+        u16 d = (u16)(c - upc((u16)c));
+        u32 k = 0;
+        while (k < nd && delta[k] != d)
+            k++;
+        if (k == nd && nd < 256)
+            delta[nd++] = d;
+        idx[c] = (u8)(k < nd ? k : 0);
+    }
+    conv_ptrs[1] = (u32)uni_to_cp_table(0);
+    conv_ptrs[2] = (u32)uni_to_cp_table(1);
+    conv_ptrs[3] = (u32)cp_to_uni_table(0);
+    conv_ptrs[4] = (u32)cp_to_uni_table(1);
+    conv_ptrs[5] = (u32)delta;
+    conv_ptrs[6] = (u32)idx;
+    conv_ptrs[0] = 6;
+    return (u32)conv_ptrs;
+}
+
 /* IFSMgr_FSDParsePath: ir_data a path ("X:\..." or "\..."), in the
  * system's ANSI code page (our choice) */
 static u32 c_fsd_parse(struct ioreq *ir)
@@ -1630,6 +1819,11 @@ void ifs_services(void)
         { 0x7B, s_nc },             /* IFSMgr_Ring0IsCPSingleByte: our code pages are */
     };
     ifs_log = vmm_flag("W98RW_IFSLOG");
+    {
+        const char *l = vmm_getenv("W98RW_IFSLOG");
+        if (l && l[0] == '2' && !l[1])
+            ifs_log = 2;
+    }
     vmm_builtin(&ifs_ddb, ifs_tab, NSVC, s, sizeof s / sizeof s[0]);
     ifs_ddb.init_order = 0x10100000;    /* after IOS */
     ifs_ddb.major = 4;
@@ -1665,6 +1859,9 @@ void ifs_services(void)
     C(0x42, c_bcs_to_uni);
     C(0x43, c_uni_to_upper);
     C(0x44, c_uni_char_to_oem);
+    C(0x48, c_fcb_to_short);
+    C(0x51, c_conversion_tables);
+    C(0x6E, c_short_to_lossy_fcb);
     C(0x4B, c_zero);                /* Query_PhysLock: no lock */
     C(0x4C, c_zero);                /* _VolFlush */
     C(0x4D, c_notify_arrival);
