@@ -8,13 +8,18 @@ import re
 
 # Use the QEMU runner's verdict. A guest can print DONE even if a program
 # never started, and some runs intentionally crash or reject an old CPU.
-RUN = re.compile(r"^(PASS|FAIL) ([\w.-]+)(?: |$)")
+RUN = re.compile(r"^(PASS|FAIL) ([\w.-]+)(?:[: ]|$)")
 FAILURE = re.compile(r"^([A-Z0-9]+): FAIL\b[ :#]*(\d+)?[: ]*(.*)")
 COMPONENTS = {
     "DSTEST": ("DirectSound", "tests/dstest.c", "sound"),
     "SNDTEST": ("WINMM", "tests/sndtest.c", "sound"),
     "RECTEST": ("Audio capture", "tests/rectest.c", "sound"),
     "DMTEST": ("DirectMusic", "tests/dmtest.c", ""),
+    "DMKSTEST": ("WDM DirectMusic", "tests/dmkstest.c", ""),
+    "MIDITEST": ("MIDI input", "tests/miditest.c", "sound-native"),
+    "FATDOS": ("DOS FAT", "tests/fatdos.asm", ""),
+    "FATW32": ("Win32 FAT", "tests/fatw32.c", ""),
+    "GARTTEST": ("AGP GART", "tests/garttest.c", ""),
     "GUITEST": ("USER32 / GDI32", "tests/guitest.c", "user32"),
     "DXTEST": ("DirectDraw", "tests/dxtest.c", "ddraw"),
     "HALTEST": ("DirectDraw HAL", "tests/dxtest/hal*.inc", "ddraw-hal"),
@@ -58,8 +63,13 @@ def describe_run(run, logs, suite, cpu, groups):
         target = "sound-ac97"
     elif stem in ("serial", "sync", "restart"):
         target = "serial"
+    # The two FAT boots share one verdict but have separate logs.
+    names = {run, "test-" + run}
+    fat = re.fullmatch(r"fatfsd-(486|pentium|pentium3)", run)
+    if fat:
+        names.update((run + "-write", run + "-read"))
     for log in sorted(logs.glob("**/*.log")):
-        if log.stem not in (run, "test-" + run) and not re.fullmatch(re.escape(run) + r"-\d+", log.stem):
+        if log.stem not in names and not re.fullmatch(re.escape(run) + r"-\d+", log.stem):
             continue
         yield f"Log  {log.relative_to(logs)}"
         failures = Counter(guest_failures(log))
@@ -77,6 +87,10 @@ def describe_run(run, logs, suite, cpu, groups):
         if profile and target in ("sound-native", "sound-ac97", "serial"):
             selected = f" PROFILES={profile[1]}"
         yield f"make test-{target} CPU={cpu}{selected}"
+    elif fat:
+        profile = fat[1]
+        group = "main" if profile == "pentium" else "system"
+        yield f"make test CPU={cpu} TEST_GROUPS={group} PROFILES={profile}"
     else:
         yield f"make test CPU={cpu} TEST_GROUPS='{groups}'"
 

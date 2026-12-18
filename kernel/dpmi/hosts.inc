@@ -80,11 +80,8 @@ int host_tabs_dup(struct dpmi_host *h)
 }
 
 /* How many pages of memory blocks a DOS VM's client may have: the
- * setting W98RW_VMDPMIMEM in KiB, or by default (AUTO) as a Windows 98
- * DOS box's "Auto": 16 MiB on a machine with up to 64 MiB, else all of it
- * but 5 MiB. Some programs take blocks until the host refuses and then
- * want free memory left for later (System Shock's "Not enough memory to
- * make email cursor" with no limit). */
+ * W98RW_VMDPMIMEM in KiB, rounded down to whole pages with a 1 MiB
+ * minimum. Zero selects the automatic limit below (docs/DOSRUN.md). */
 static u32 vm_dpmi_quota(void)
 {
     u32 kb = vmm_memory_kb("W98RW_VMDPMIMEM");

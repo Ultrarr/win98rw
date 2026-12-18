@@ -257,8 +257,11 @@ the DDK's INF reference). Where those say nothing, our choices:
 - `UpdateIniFields` keeps the line's own separator, drops its comment, and
   adds the line (and section) when it is missing and a new field is given;
   a new field whose old field is not there is appended.
-- On the host (making a disk image) the boot root is the directory above
-  the Windows directory.
+- On the host, DRVINST edits the boot files in the parent of the staged
+  Windows directory. Both slash styles work, including paths with a host
+  drive letter. Device lines in the staged DOS configuration refer to
+  `C:\WINDOWS\`. With win98rw's live registry, DRVINST uses the boot
+  drive root and the actual Windows directory.
 
 ### win98rw's own system INFs
 

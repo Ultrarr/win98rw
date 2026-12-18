@@ -315,6 +315,12 @@ the WDM path (no NTKERN start). The display adapter and the IDE
 channels are never disabled. `CM_Get_DevNode_Status` gives status and
 problem.
 
+In win98rw's Device Manager, disabling a device sets the profile bit.
+Enabling it clears bit 0 in both locations, even when only the global
+`ConfigFlags` value exists. Other bits are preserved.
+`test_device_flags` in [cfgtest.c](../../tests/host/cfgtest.c) covers
+both cases.
+
 ## 4. User mode: CFGMGR32 and vendor API 449h
 
 `CFGMGR32.DLL` serves the Win32 SDK's `cfgmgr32.h` calls over the

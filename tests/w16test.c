@@ -1574,7 +1574,10 @@ void __stdcall start(void)
     u16 wd = W16_LoadModule("W16DLG.DLL");
     if (!wd)
         fail(56, "W16DLG.DLL not loaded", 0);
-    /* a DLL whose LibMain fails is not loaded, the second time either */
+    /* A missing fixture would also make both loads fail. */
+    if (GetFileAttributesA("W16FAIL.DLL") == INVALID_FILE_ATTRIBUTES)
+        fail(115, "missing W16FAIL.DLL", GetLastError());
+    /* A failed LibMain must leave no handle for the next load. */
     if (W16_LoadModule("W16FAIL.DLL") || W16_LoadModule("W16FAIL.DLL"))
         fail(115, "W16FAIL.DLL loaded although its LibMain failed", 0);
     u16 dp[1] = { 0 };

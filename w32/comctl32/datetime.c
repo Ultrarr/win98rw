@@ -16,6 +16,11 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "cc.h"
 
+/* MinGW hides this message when targeting older Windows versions. */
+#ifndef DTM_GETIDEALSIZE
+#define DTM_GETIDEALSIZE (DTM_FIRST + 15)
+#endif
+
 #define DT_MAXF 48
 #define DT_CLOSE (WM_USER + 400)        /* from the drop-down calendar */
 #define DT_DROPPED (WM_USER + 401)      /* to it: you belong to a picker */

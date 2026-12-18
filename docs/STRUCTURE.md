@@ -143,7 +143,8 @@ Change the entry name when changing the corresponding ABI.
 Everything is built in a container from the `Dockerfile` (toolchain:
 `scripts/toolchain.sh` and `.env`, QEMU: `scripts/qemu.sh` and `.env`,
 host packages: `scripts/deps.sh`). Without the container you need Linux
-with these packages and compilers in `PATH`.
+with these packages, GNU Make 4.3 or later for grouped targets, and the
+compilers in `PATH`.
 
 The [Makefile](../Makefile) includes [mk/toolchain.mk](../mk/toolchain.mk)
 for CPU selection, flags and object rules. The subsystem rules live in
@@ -159,7 +160,7 @@ and disk dependencies are in `mk/tests.mk`, `mk/host.mk` and `mk/images.mk`.
 | `images` | the test disks (`scripts/mkimages.sh`) and the `system.img` system disk (`scripts/mksystem.sh`), all made by `scripts/disk.sh`, in `build/`; what each image holds: [Images](testing/boot.md#images) |
 | `system` | the same; `SYSTEM_MB=n` sets the size of `system.img`, `VCREDIST=1` adds the Visual C++ runtime installers ([VCREDIST.md](VCREDIST.md)), `DRIVERPACK=1` the driver pack ([DRIVERPACK.md](DRIVERPACK.md)) |
 | `test` | `all` + `hosttest` + QEMU test groups (`scripts/test-qemu.sh`, see [Tests](#tests)) |
-| `hosttest` | unit tests on the host under ASan/UBSan |
+| `hosttest` | [C tests](structure/tests.md#host-tests) with ASan/UBSan by default, plus Python tests for CI reports, settings and the driver survey |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |
 | `winetest` | `images` + Wine's conformance tests for DirectX and the system DLLs in QEMU (`scripts/winetest.sh`, [directx/winetest.md](directx/winetest.md)); `scripts/winetest-ref.sh` runs them on a local Windows 98 |
 | `bench` | `images` + speed and memory in QEMU against Windows 98 (`scripts/bench.sh`, [BENCH.md](BENCH.md)); `scripts/bench-win98.sh` measures a local Windows 98 the same way |
@@ -196,12 +197,12 @@ For example, `make test TEST_GROUPS=usb` selects the USB group.
 
 | Group | Runs |
 |---|---|
-| `main` | `test.img` as the IDE disk C: with `floppy.img` in A: and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse, and presses Ctrl+Esc for `SHELL /T`, through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, `fsck.fat` checks the copy of C: the run wrote to, and `scripts/klogcheck.py` compares the kernel's `C:\W98RW.LOG` on it with the debug console. A build for a newer CPU is also started on the CPU below it, where its loader must refuse. The Pentium MMX profile also boots USB copies with `UMB=AuTo`, checks BIOS access, and verifies that neither swap nor logging changes files on the stick |
+| `main` | `test.img` as the IDE disk C: with `floppy.img` in A: and a Sound Blaster 16, on three profiles: 486/20 MiB, Pentium MMX/32 MiB, Pentium III/64 MiB. `scripts/qemu-input.py` types DITEST's keys and moves its mouse, and presses Ctrl+Esc for `SHELL /T`, through the QEMU monitor, `scripts/wavcheck.py` looks for the tests' tones in QEMU's recording of the card, `fsck.fat` checks the copy of C: the run wrote to, and `scripts/klogcheck.py` compares the kernel's `C:\W98RW.LOG` on it with the debug console. A build for a newer CPU is also started on the CPU below it, where its loader must refuse. The Pentium MMX profile also boots USB copies with `UMB=AuTo`, checks BIOS access, and verifies that neither swap nor logging changes files on the stick. It also runs the [two-boot FAT16 check](cleanroom/fatfsd.md#repeat-the-fat16-test) |
 | `usb` | `usb.img` with a USB mouse, keyboard, flash drive and FTDI serial adapter: UHCI on the 486/20 MiB and Pentium III profiles, OHCI on the Pentium III profile (`USBTEST`, [USB.md](USB.md#tests)); `scripts/qemu-input.py` moves the mouse, types and pulls the stick out and back, `scripts/usbser-peer.py` is the far end of the serial line, `fsck.fat` checks the stick |
-| `serial` | `serial.img` with QEMU's COM1 on a socket, on the 486/20 MiB and Pentium III profiles, also run by `main` (`SERTEST`, `SERDOS`, `W98AGENT`, [SERIAL.md](SERIAL.md#tests), [W98LINK.md](W98LINK.md#tests)); `scripts/serpeer.py` is the far end: it echoes 32 KiB back, then drives the agent with `scripts/w98link.py`; restarts by the watchdog, after a panic and by breaks (`scripts/serbreak.py`, [SERIAL.md](SERIAL.md#restarts)); `sync-pentium3` updates a disk twice through `W98SYNC` ([W98LINK.md](W98LINK.md#updating-the-disk)) |
-| `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA; `wdmsnd.img` with `AC97` on the 486 and Pentium III profiles (`AC97WDM.SYS` on PortCls and KS, `KSTEST`, then `SNDTEST` and `DSTEST` through WINMM's wdm backend, [WDM.md](WDM.md#sound)); `wdmrec.img` (`RECTEST /R` through the same driver) with the recorded tone, like `rec.img`; `native.img` (`SNDTEST` and `DSTEST` through WINMM's native backend and the test driver `W16SND.DRV`) on the 486 and Pentium III profiles |
+| `serial` | `serial.img` with QEMU's COM1 on a socket, on the 486/20 MiB and Pentium III profiles, also run by `main` when those profiles are selected (`SERTEST`, `SERDOS`, `W98AGENT`, [SERIAL.md](SERIAL.md#tests), [W98LINK.md](W98LINK.md#tests)); `scripts/serpeer.py` is the far end: it echoes 32 KiB back, then drives the agent with `scripts/w98link.py`; restarts by the watchdog, after a panic and by breaks (`scripts/serbreak.py`, [SERIAL.md](SERIAL.md#restarts)); `sync-pentium3` updates a disk twice through `W98SYNC` ([W98LINK.md](W98LINK.md#updating-the-disk)) |
+| `sound` | `sound.img` (`SNDTEST`, `DSTEST` and `RECTEST`, each twice, and `DMTEST`) with QEMU's `cs4231a` and `AC97` and an `adlib` for FM, on the 486 and Pentium III profiles; once more with no sound device, for the PC speaker (its samples come back from the counts the kernel logs, `W98RW_PCSPKTAP`, `scripts/pcspk2wav.py`); `rec.img` (`RECTEST /R`) with `AC97` recording a tone from ALSA's file plugin, when QEMU has ALSA; `wdmsnd.img` with `AC97` on the 486 and Pentium III profiles (`AC97WDM.SYS` on PortCls and KS, `KSTEST` and `DMKSTEST`, then `SNDTEST` and `DSTEST` through WINMM's wdm backend, [WDM.md](WDM.md#sound)); `wdmrec.img` (`RECTEST /R` through the same driver) with the recorded tone, like `rec.img`; `native.img` (`SNDTEST`, `MIDITEST` and `DSTEST` through WINMM's native backend and the test drivers `W16SND.DRV` and `W16MID.DRV`) on the 486 and Pentium III profiles |
 | `video` | `video.img` on QEMU's Cirrus Logic card (`KDRVTEST`, `ACCTEST`, `GUITEST`, `DXTEST`, `D3DTEST`, `OVLTEST`, also as the older Cirrus chips and with DirectDraw on the HEL) and `ati.img` on its Radeon 7000 (`ACCTEST`, `D3DTEST`); `scripts/cursorshot.py` checks the hardware cursor in a screenshot; `wdm.img` with QEMU's `edu` device on the 486 and Pentium III profiles ([WDMTEST](WDM.md#tests), [GARTTEST and HALTEST /N](testing/gart.md) using the test miniport) |
-| `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then the tests in `C:\TESTS` run from the disk; `ifs.img` with `ifs-disk.img` as the second IDE disk on the 486 and Pentium III profiles (`IFSTEST.VXD`, `IFSDOS`, `IFSW32`) and `cd.iso` (`scripts/mkiso.py`) in the CD-ROM drive (`CDDOS`, `CDW32`, `LFNDOS`) |
+| `system` | `system.img` as the primary IDE disk: it must reach the shell on the 486 and Pentium III profiles (`scripts/sysboot.py` waits for it and takes a screenshot) and with a CF card's geometry on a BIOS without the INT 13h extensions; then a selection from `C:\TESTS` runs on the Pentium III. Both profiles also run the [two-boot FAT16 check](cleanroom/fatfsd.md#repeat-the-fat16-test); `ifs.img` with `ifs-disk.img` as the second IDE disk on the 486 and Pentium III profiles (`IFSTEST.VXD`, `IFSDOS`, `IFSW32`) and `cd.iso` (`scripts/mkiso.py`) in the CD-ROM drive (`CDDOS`, `CDW32`, `LFNDOS`) |
 
 The images these runs boot, and the ones for people (`system.img`,
 `interactive.img`, `input.img`), are described in
@@ -210,26 +211,28 @@ The images these runs boot, and the ones for people (`system.img`,
 
 ### Test disks
 
-Every run boots a hard disk image of its own as C: (the size follows
-the files; only the main run has a floppy, `floppy.img` in A:, for
-HDTEST's BIOS read). `scripts/mkimages.sh` puts the same files on
-all of them, the "test set": the kernel, the system DLLs and programs,
-the fonts, every test program, the configuration (`SYSTEM.INI` and the
-registry with `TESTDRV.INF` installed) in `C:\`, and the tests that need
-a folder of their own in it (`C:\FS`, `C:\TT`, `C:\VIDEO`, `C:\PACK`,
-`C:\W4G`). A disk differs from the others in its `AUTOEXEC.BAT` and, for
-a few, in its configuration (the WDM disks have a driver installed). To
-add a test:
+The integration disks in `scripts/mkimages.sh` boot as C:. The main run
+also uses `floppy.img` in A: for HDTEST's BIOS read. The disks share a
+test set with the kernel, system DLLs, programs, fonts, common tests,
+`SYSTEM.INI` and a registry with `TESTDRV.INF` installed. Some tests have
+their own directories (`C:\FS`, `C:\TT`, `C:\VIDEO`, `C:\PACK`, `C:\W4G`).
 
-1. build its program in `make images` (the `images:` prerequisites in
-   `mk/images.mk`) and add it to `set_files` in `scripts/mkimages.sh`, or
-   copy it into a folder of the test set there if it needs one;
-2. add its `/T` line to the `AUTOEXEC.BAT` of the disk whose run should
-   start it (the `disk NAME.img -- lines...` calls), or add a new disk
-   with a `disk` call of its own;
-3. add its PASS line to the run's list in `scripts/test-qemu.sh` (a new
-   disk needs a run there, in one of the groups);
-4. if it is useful on a laptop too, add it to `tests` in
+Each disk gets its own `AUTOEXEC.BAT` and may have extra probes or drivers.
+For example, `test.img` loads `SYSTEM\IOSUBSYS\IOSTEST.VXD`. When updating
+a test disk by hand, keep this driver and the kernel from the same build.
+The two-boot FAT16 check adds `FATDOS.COM` and `FATW32.EXE` to a copy of
+`usb.img`. [Focused tests](BUILD.md#focused-builds-and-tests) stage their
+files separately.
+
+Follow these steps to add an integration test.
+
+1. Add the program to the `image-files` or `images` prerequisites in
+   `mk/images.mk`. Put it in `set_files` in `scripts/mkimages.sh` or copy
+   it into `$tmp/add` just before the relevant `disk` call.
+2. Add the command to that disk's `AUTOEXEC.BAT` in the `disk` call.
+3. Check its PASS line in the corresponding run in `scripts/test-qemu.sh`.
+   A new disk also needs a run in one of the groups.
+4. If it is useful on a laptop too, add it to `tests` in
    `scripts/mksystem.sh` (`C:\TESTS` on the system disk).
 
 Useful when debugging:
@@ -248,7 +251,7 @@ Useful when debugging:
 
 win98rw's own switches (`W98RW_*`: disk and sound drivers, logs, test
 switches) are kept in the registry, `HKLM\Software\win98rw\Settings`,
-and set on the Control Panel's win98rw Settings page; `SET W98RW_NAME=value`
+and most can be set on the Control Panel's win98rw Settings page. `SET W98RW_NAME=value`
 before `W98RW` (the kernel's) or `W32RUN` (the others) wins over the
 registry. The list and how to add one: [SETTINGS.md](SETTINGS.md).
 `BLASTER` stays a DOS variable (the Sound Blaster node for CONFIGMG; the
@@ -266,7 +269,9 @@ hour), caches FreeDOS and runs `make test` (the host tests and
 hand on a selected ref. Choose a [guest suite and CPU](BUILD.md#focused-builds-and-tests).
 It reuses the toolchain and the log upload from `build-test.yml`.
 The job summary shows failed profiles, the guest check and reproduction
-command where available. Wine regressions use the guest's baseline
+command where available. A failed `fatfsd` run includes the write and
+remount logs when present, with the group and profile to repeat both boots.
+Wine regressions use the guest's baseline
 verdict. Counts of repeated messages refer to lines present in the saved
 log, which the guest can truncate. The artifacts keep the original logs.
 

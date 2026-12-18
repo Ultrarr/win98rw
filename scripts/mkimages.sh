@@ -2,15 +2,12 @@
 # Makes the disks of the automatic tests and of the manual checks. Each is
 # a hard disk image (scripts/disk.sh: our MBR, one FAT16 partition with
 # FreeDOS) that QEMU or 86Box boots as C:, sized to its files with room to
-# spare. They all hold the same files, the "test set" below: the kernel,
-# the system DLLs and programs, every test, the configuration; they differ
-# in AUTOEXEC.BAT (which tests run, with which settings) and a few in their
-# configuration. A new test goes into the test set (and, if it needs a
-# folder of its own, into a folder of it) and into the AUTOEXEC.BAT of the
-# disk whose run starts it; scripts/test-qemu.sh looks for its PASS line.
+# spare. The integration disks share the test set below. Each gets its
+# own AUTOEXEC.BAT and may have extra probes, drivers or configuration
+# from $tmp/add. scripts/test-qemu.sh checks each program's PASS line.
 # With --test NAME FILE..., stage only the files from scripts/modules.mk.
 #
-#   build/test.img        AUTOEXEC runs W98RW /T and all the tests with /T
+#   build/test.img        AUTOEXEC runs W98RW /T and the main test suite
 #                         (scripts/test-qemu.sh "main": QEMU with a Sound
 #                         Blaster 16, BLASTER is set, and floppy.img in A:)
 #   build/interactive.img W98RW and the DOS tests one by one, SNDTEST, DSTEST,

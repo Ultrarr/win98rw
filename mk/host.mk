@@ -34,8 +34,9 @@ $(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
 
-$(B)/SYSTEM.DAT: tests/registry/base.reg $(B)/host/mkreg
-	$(B)/host/mkreg -s $@ -u $(B)/USER.DAT $<
+# mkreg writes a matching pair, even when just one hive is missing.
+$(B)/SYSTEM.DAT $(B)/USER.DAT &: tests/registry/base.reg $(B)/host/mkreg
+	$(B)/host/mkreg -s $(B)/SYSTEM.DAT -u $(B)/USER.DAT $<
 
 # the DirectSound mixer's integer and MMX kernels against the plain mixer
 $(B)/host/mixtest: tests/host/mixtest.c w32/dsound/mixk.c w32/dsound/mixmmx.c w32/dsound/mixk.h
@@ -52,7 +53,7 @@ $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c 
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST $(HOSTSAN) -o $@ $(filter %.c,$^)
 
-HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-ci check-survey
+HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-ci check-settings check-survey
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
@@ -83,6 +84,9 @@ check-mpeg: $(B)/host/mpgtest
 
 check-ci:
 	python3 -m unittest discover -s tests/host -p 'test_ci_summary.py'
+
+check-settings:
+	python3 -m unittest discover -s tests/host -p 'test_settings.py'
 
 # drvsurvey.py's inventory of the kernel's VxD services (no driver pack)
 check-survey:
