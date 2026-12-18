@@ -418,8 +418,12 @@ our choice). What it does so far:
 
 - `CreateDIBPDevice(lpInfo, lpDevice, lpBits, wFlags)` fills a
   DIBENGINE header for a DIB; a bottom-up DIB (positive height) gets
-  the address of its top line and a negative delta. Returns the header
-  size (30h) in DX:AX and EAX.
+  the address of its top line and a negative delta. With `VRAM` (8000h)
+  in `wFlags` the surface is the screen and stays top-down whatever the
+  sign of the height: BOXV9X (BASE `GFX010`, public source) describes
+  its frame buffer with a positive height and `VRAM`, and draws the
+  right way up on Windows 98 SE (QuickInstall installs it for QEMU's
+  `-vga std`); W16TEST check 120. Returns the header size (30h) in DX:AX and EAX.
 - `DIB_Enable` with InquireInfo supplies the [initial GDIINFO](#initial-gdiinfo)
   and returns 6Eh in AX. With EnableDevice it records the screen PDEVICE.
 - `DIB_RealizeObject` for pens and brushes (solid, hatched, pattern;

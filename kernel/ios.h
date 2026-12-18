@@ -216,6 +216,8 @@ _Static_assert(sizeof(struct dcb) == 0x12B, "DCB");
 #define DCB_dmd_phys_sgd 0x00000800u
 #define DCB_dmd_phys_sgd_ptr 0x00001000u
 #define DCB_q_fi_fo 0
+#define DCB_q_sort 1
+#define DCB_DEV_QUE_DESCEND 0x00200000u
 
 /* I/O request: the client's part of the packet */
 struct PK ior {
@@ -267,6 +269,8 @@ _Static_assert(sizeof(struct ior) == 0x58, "IOR");
 #define IORS_UNCERTAIN_MEDIA 0x19
 
 #define IORF_SCATTER_GATHER 0x00000002u
+#define IORF_BYPASS_VOLTRK 0x00000008u
+#define IORF_BYPASS_QUEUE 0x00000800u
 #define IORF_SYNC_CMD_DONE 0x00000080u
 #define IORF_SYNC_COMMAND 0x00000100u
 #define IORF_CHAR_COMMAND 0x00000200u

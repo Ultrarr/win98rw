@@ -32,7 +32,9 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    refuses to run under EMM386/JemmEx and HIMEM, turns on A20, reads the
    kernel and the registry hives, switches to protected mode and jumps to
    the kernel at 1 MiB. A small part stays resident: the stubs for calls
-   from V86 and the V86MMGR buffer.
+   from V86, the V86MMGR buffer, EMS's device header and the global V86
+   data that VxDs and the kernel took during initialisation (up to 16 KiB;
+   the kernel tells the loader how much).
 2. The kernel turns on paging, maps all physical memory at 0xC0000000 and
    continues DOS in VM 1 in V86 mode. Software interrupts and IRQs are
    reflected into the VM; XMS, DPMI, VxD calls and the kernel's own API
@@ -238,6 +240,9 @@ Useful when debugging:
   Windows 98) and see which services it is missing; with `--iosubsys`
   each goes to `SYSTEM\IOSUBSYS` and the kernel's IOS loads it; last
   results in [VXD-SURVEY.md](VXD-SURVEY.md);
+- `scripts/drvcheck.sh [PROFILE...]`: install the driver pack's drivers
+  on a copy of `system.img` in QEMU, restart and run a check for each
+  device's class ([DRIVERPACK.md](DRIVERPACK.md#installing-on-a-disk-copy));
 - in `/T` mode the kernel log goes to the QEMU debug console
   (`-debugcon file:...`); do not use `/T` on real hardware.
 

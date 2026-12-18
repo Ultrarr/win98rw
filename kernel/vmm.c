@@ -922,6 +922,16 @@ static u64 c_page_alloc_info(u32 flags)
     return (u64)mm_largest_free_run() << 32 | mm_free_frames();
 }
 
+/* _GetVMPgCount(hVM, flags). Conventional memory is resident. */
+static u64 c_vm_pg_count(u32 h, u32 flags)
+{
+    (void)flags;
+    struct vm *v = vm_of(h);
+    if (!v)
+        return 0;
+    return dpmi_vm_pages(v) + (v->id == 1 ? (boot.conv_kb + 3u) / 4 : v->priv_pages);
+}
+
 static u32 c_dealloc_cb_area(u32 off, u32 flags) { (void)off; (void)flags; return 1; }
 
 /* _MapPhysToLinear mappings live for the lifetime of the VMM. Keep
@@ -1028,6 +1038,7 @@ static void build_services(void)
     creg(0x53, c_page_alloc);
     creg(0x55, c_page_free);
     creg(0x5A, c_get_free_pages);
+    creg(0x5C, c_vm_pg_count);
     creg(0x6C, c_map_phys);
     creg(0x54, c_page_realloc);
     creg(0x58, c_page_size_addr);
@@ -1061,7 +1072,27 @@ static struct ddb vmm_ddb = {
     .svc_table = (u32)svc_tab, .svc_size = NSVC,
 };
 
+/* VFAT queries the version of both devices. Paging itself
+ * belongs to swap.c. */
+static struct ddb pageswap_ddb = { .req_device = 7, .name = "PAGESWAP" };
+static struct ddb perf_ddb = { .req_device = 0x48, .name = "PERF    " };
+
+static void s_device_version(struct sregs *f)
+{
+    f->eax = 0x400;
+    f->eflags &= ~EFL_CF;
+}
+
+/* No System Monitor consumer. Decline the optional PERF request
+ * following the version query without handing out a counter handle. */
+static void s_perf_decline(struct sregs *f)
+{
+    f->eax = 0;
+    f->eflags |= EFL_CF;
+}
+
 static struct ddb *const builtins[] = {
+    &pageswap_ddb, &perf_ddb,
     &vmm_ddb, &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
     &ios_ddb, &ifs_ddb, &vcache_ddb, &vcdfsd_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb, &dsound_ddb,
 };
@@ -1818,7 +1849,7 @@ static void s_hook_fault(struct sregs *f)
 /* Run_Preemptable_Events: the events a VxD scheduled run where it allows
  * them (VFAT asks before it waits for a request). Our events run from
  * the timer and on the way back to a VM, so none is waiting here. */
-static void c_run_preemptable(void) {}
+static u32 c_preemptable(void) { return 0; }
 
 /* Thread data slots: dword offsets into every thread control block. */
 static u32 tds_next = 0x80;
@@ -2026,6 +2057,7 @@ static u32 c_block_on_id(u32 id, u32 flags)
     (void)id; (void)flags;
     u32 fl;
     __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
+    vmmev_run_blocked();            /* what would signal it may be an event */
     if (fl & EFL_IF)
         __asm__ volatile("sti");
     return 0;
@@ -2361,6 +2393,7 @@ static void s_wait_sem(struct sregs *f)
         u32 start = vtd_ms();
         while (s->tokens <= 0) {
             __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+            vmmev_run_blocked();    /* what would signal it may be an event */
             if (vtd_ms() - start > SEM_DEADLOCK_MS)
                 sem_deadlock(f, "nothing signalled it");
         }
@@ -2472,35 +2505,93 @@ static void s_psp_segment(struct sregs *f) { f->eax = (u32)boot.rm_cs; }
 
 static void s_fatal_memory(struct sregs *f) { (void)f; panic("VxD: out of memory (Fatal_Memory_Error)"); }
 
-/* Global V86 data: a pool kept resident by the loader. Temporary V86
- * data: the top of the loader's 32 KiB buffer (temp_seg), which DOS gets
- * back once VM 1 runs; the bottom of the same buffer carries the DOS calls
- * of Exec_VxD_Int, so those get less room while a temporary block exists. */
+/* Global V86 data (docs/cleanroom/vxd-services.md section 4.5): the
+ * last part of the loader's resident area, up to boot.gv86_len bytes.
+ * What the VxDs and the kernel took by the end of initialisation stays
+ * resident (vmm_gv86_close writes the length back to the loader); the
+ * rest goes back to DOS with the loader's transient part, so the area
+ * costs conventional memory only as far as it is used, as Windows 98
+ * moves its first V86 page up for each block. Temporary V86 data: the
+ * top of the loader's 32 KiB buffer (temp_seg), which DOS gets back once
+ * VM 1 runs; the bottom of the same buffer carries the DOS calls of
+ * Exec_VxD_Int, so those get less room while a temporary block exists. */
 #define TEMP_BUF 0x8000u
 #define TEMP_MAX 0x7000u            /* leaves 4 KiB for Exec_VxD_Int */
-static uptr gv86_next, gv86_end;
+#define GVDA_WORD 0x01u
+#define GVDA_DWORD 0x02u
+#define GVDA_PARA 0x04u
+#define GVDA_PAGE 0x08u
+#define GVDA_INSTANCE 0x100u
+#define GVDA_ZERO 0x200u
+#define GVDA_RECLAIM 0x400u
+#define GVDA_INQUIRE 0x800u
+static uptr gv86_base, gv86_next, gv86_end;
+static int gv86_closed;             /* initialisation is over: no more blocks */
 static u32 temp_off;                /* offset of the temporary block, 0 if none */
+
+static u32 gv86_align(u32 flags)
+{
+    if (flags & GVDA_PAGE)
+        return 4096;
+    if (flags & GVDA_PARA)
+        return 16;
+    if (flags & GVDA_DWORD)
+        return 4;
+    if (flags & GVDA_WORD)
+        return 2;
+    return 16;                      /* none asked: a paragraph (our choice) */
+}
 
 static u32 c_alloc_global_v86(u32 n, u32 flags)
 {
-    u32 a = (gv86_next + 15) & ~15u;
+    u32 al = gv86_align(flags);
+    uptr a = (gv86_next + al - 1) & ~(uptr)(al - 1);
+    if (flags & GVDA_INQUIRE)       /* the largest block now; nothing taken */
+        return gv86_closed || temp_off || !gv86_end || a >= gv86_end ? 0 : gv86_end - a;
+    if (gv86_closed) {              /* only during initialisation */
+        kprintf("vmm: _Allocate_Global_V86_Data_Area after initialisation\n");
+        return 0;
+    }
     if (temp_off) {                 /* documented: not while a temporary block exists */
         kprintf("vmm: _Allocate_Global_V86_Data_Area while a temporary block is allocated\n");
         return 0;
     }
-    if (!gv86_end || a + n > gv86_end) {
-        kprintf("vmm: _Allocate_Global_V86_Data_Area: %u bytes not available\n", n);
+    if (!n || !gv86_end || a + n > gv86_end || a + n < a) {
+        kprintf("vmm: _Allocate_Global_V86_Data_Area: %u bytes (flags %x) not available, %u left\n",
+                n, flags, gv86_end > a ? (u32)(gv86_end - a) : 0);
         return 0;
     }
+    for (uptr z = gv86_next; z < a; z++)    /* the alignment gap stays zero */
+        poke8(z, 0);
     gv86_next = a + n;
-    if (flags & 1)                  /* GVDAZeroInit */
+    if (flags & GVDA_ZERO)
         for (u32 i = 0; i < n; i++)
             poke8(a + i, 0);
+    if (flags & GVDA_INSTANCE)      /* each VM its own copy (_AddInstanceItem) */
+        vm_add_instance(a, n);
+    /* GVDAReclaim (page aligned blocks: unmap their pages) is not done:
+     * the pages stay mapped; HighSysCritOK and ForceLow change nothing,
+     * as there is only low memory here */
+    if (vmm_trace)
+        kprintf("vmm: global V86 data %u bytes (flags %x) at %x:%x, %u used\n", n, flags,
+                (u32)(a >> 4), (u32)(a & 15), (u32)(gv86_next - gv86_base));
     return a;
 }
 
 /* For the kernel: n bytes of global V86 data (0 if there is no room) */
 uptr vmm_global_v86(u32 n) { return c_alloc_global_v86(n, 0); }
+
+/* The end of initialisation: what was taken stays resident; the loader
+ * reads the length back from its boot information (v86_entry). */
+void vmm_gv86_close(void)
+{
+    u32 used = gv86_end ? (u32)(gv86_next - gv86_base) : 0;
+    gv86_closed = 1;
+    if (boot_src && boot.gv86_len) {
+        poke16((uptr)&boot_src->gv86_len, (u16)used);
+        kprintf("vmm: global V86 data: %u of %u bytes used\n", used, boot.gv86_len);
+    }
+}
 
 /* _Allocate_Temp_V86_Data_Area(bytes, flags): one block at a time, from
  * Sys_Critical_Init until Init_Complete has gone to every device and only
@@ -3047,6 +3138,11 @@ u32 vmm_read_file(const char *path, u32 *len) { return read_file(path, len); }
 
 static void register_more(void)
 {
+    static u32 pageswap_tab[1], perf_tab[2];
+    static const struct builtin_svc version[] = { { 0, s_device_version } };
+    static const struct builtin_svc perf[] = { { 0, s_device_version }, { 1, s_perf_decline } };
+    vmm_builtin(&pageswap_ddb, pageswap_tab, 1, version, 1);
+    vmm_builtin(&perf_ddb, perf_tab, 2, perf, 2);
     config_services(creg, reg);     /* profile and registry */
     vmmpage_services(creg, reg);    /* pages, GART, strings, debug (vmmpage.c) */
     if (boot.testmode && !vmmpage_selftest())
@@ -3071,7 +3167,10 @@ static void register_more(void)
     reg(0x40, s_system_time);       /* Get_VM_Exec_Time */
     reg(0xCF, s_system_time);       /* Get_Last_Updated_System_Time */
     reg(0xD0, s_system_time);       /* Get_Last_Updated_VM_Exec_Time */
-    creg(0x1B9, c_run_preemptable); /* Run_Preemptable_Events */
+    /* No preemption of a VxD by another thread in this kernel. */
+    creg(0x1A1, c_preemptable);    /* _Begin_Preemptable_Code */
+    creg(0x1A2, c_preemptable);    /* _End_Preemptable_Code */
+    creg(0x1B9, c_preemptable); /* Run_Preemptable_Events */
     creg(0x1A7, c_heap_alloc);      /* HeapAllocateEx (like _HeapAllocate) */
     creg(0x1A8, c_heap_realloc);
     creg(0x1A9, c_heap_size);
@@ -3222,7 +3321,7 @@ void vmm_init(struct regs *init)
     isofs_init();
     vxdsys_services();              /* SHELL, VWIN32, VTD, VKD, DDRAW */
     if (boot.gv86_len) {
-        gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
+        gv86_base = gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;
     }
     vm_cb_init(&vms[0]);

@@ -55,4 +55,5 @@ struct bootinfo {
     u32 apm_entry;                      /* and the offset of its entry point */
 } PACKED;
 extern struct bootinfo boot;
+extern struct bootinfo *boot_src;  /* the loader's own copy, until VM 1 runs */
 #endif

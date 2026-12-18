@@ -210,6 +210,8 @@ void vmm_vm_destroyed(struct vm *v);
 void vmm_io_traps(struct vm *v);            /* v's VxD port trapping into the TSS */
 u32 vmm_high_linear(struct vm *v);
 uptr vmm_global_v86(u32 n);           /* global V86 data for the kernel (0: no room) */
+void vmm_gv86_close(void);            /* initialisation over: the loader keeps what was used */
+void dpmi_v86_reserve(void);          /* the DPMI host's global V86 data (VBE table) */
 
 /* mm.c: VM address spaces */
 u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit);
@@ -377,6 +379,7 @@ int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
 void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
 void vm_owner_gone(void);                  /* the DPMI client ended */
 u8 *vm_inst(struct vm *v, uptr a);          /* an instance byte of any VM */
+void vm_add_instance(uptr a, u32 len);      /* V86 memory each VM has its own copy of */
 u16 vm_psp(void);                           /* the current VM's current PSP (0: unknown) */
 u8 *vm_text(struct vm *v, u32 off);         /* a byte of its text video memory (B8000h + off) */
 void vm_text_dirty(struct vm *v, u32 off);  /* tell the DOS window it changed */
@@ -545,6 +548,7 @@ int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
 int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client */
 void dpmi_vm_switch(struct vm *next);       /* vm.c: next runs now */
+u64 dpmi_vm_pages(const struct vm *v);    /* EDX:EAX = not present : allocated */
 void dpmi_vm_exit(struct vm *v);            /* vm.c: VM v ends (the running one) */
 int dpmi_vif(const struct regs *r);         /* the VM can take an interrupt now */
 int dpmi_direct(const struct regs *r);      /* a client at IOPL 3: its own EOIs and port 60h */
@@ -729,6 +733,7 @@ int ntk_gart(struct ntk_gart *g);           /* loads a GART miniport (gart.c) */
 int ntk_irq(u32 irq);                       /* 1 if NTKERN has the line */
 void ntk_tick(void);                        /* from IRQ 0 */
 void vmmev_run(void);                       /* vmmev.c: VxD events and time-outs that are due */
+void vmmev_run_blocked(void);               /* the same while ring 0 blocks inside one */
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
 void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */
 extern u32 ntk_period;                      /* PIT counts NTKERN's timers want, 0: none */

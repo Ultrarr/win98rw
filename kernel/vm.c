@@ -71,14 +71,15 @@ static void *low(uptr a) { LAUNDER(a); return (void *)a; }
 
 /* ------------------------------------------------------- instance data */
 
-static struct { uptr lin; u32 len; } inst[12];
+#define INST_ITEMS 16
+static struct { uptr lin; u32 len; } inst[INST_ITEMS];
 static u8 text_ext[5];              /* 4B9h-4BDh in text mode, see inst_init */
 static u32 ninst, inst_len;
 static uptr sda_lin, lol_lin;
 
 static void inst_add(uptr a, u32 len)
 {
-    if (ninst < 12 && inst_len + len <= INST_MAX) {
+    if (ninst < INST_ITEMS && inst_len + len <= INST_MAX) {
         inst[ninst].lin = a;
         inst[ninst++].len = len;
         inst_len += len;
@@ -86,6 +87,16 @@ static void inst_add(uptr a, u32 len)
         /* shared by all VMs: one VM's change shows in the others */
         kprintf("vm: no room for %u bytes of instance data at %x\n", len, a);
     }
+}
+
+/* A VxD's instanced global V86 data (vmm.c, GVDAInstance): VM 1 is the
+ * only VM while VxDs initialise, so the others start from its copy. */
+void vm_add_instance(uptr a, u32 len)
+{
+    if (vm_count == 1)
+        inst_add(a, len);
+    else
+        kprintf("vm: instance data at %x asked for with %u VMs, shared\n", a, vm_count);
 }
 
 static void inst_init(void)
@@ -802,19 +813,25 @@ void vm_irq0(struct regs *r)
 void vm_irq_kernel(u32 irq)
 {
     if (irq == 0) {
+        static u8 in_tick;
         vtd_ms();
         pcspk_timer();
-        if (!ata_waiting) {         /* a disk request may come from any of these */
-            ios_timer();
-            ntk_tick();
-            vmmev_run();            /* a VxD may wait for its own time-out */
-        }
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
             if (vm_alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
                 w->tick_pending++;
         }
+        /* the end of the interrupt first: what runs below may wait for
+         * the disk's or the timer's next interrupt itself (an event that
+         * sends a synchronous IOS request); it does not run nested */
         outb(0x20, 0x60);
+        if (!ata_waiting && !in_tick) { /* a disk request may come from any of these */
+            in_tick = 1;
+            ios_timer();
+            ntk_tick();
+            vmmev_run();            /* a VxD may wait for its own time-out */
+            in_tick = 0;
+        }
     } else if (irq == 1 && kbd_lose_next) {
         kbd_lose_next = 0;
         outb(0x20, 0x61);
@@ -1663,6 +1680,7 @@ static void vm_exit(struct regs *r)
     struct vm *v = vm_cur;
     if (v->id == 1) { api_fail(r, 1); return; }
     dpmi_vm_exit(v);                /* its DPMI client and host, if any */
+    kfs_vm_gone(v);                 /* its files and searches on FSD drives */
     sndarb_exit(v, 0);              /* the sound card, if it had it */
     kprintf("vm: VM %u exits\n", v->id);
     vpicd_vm_gone(v);

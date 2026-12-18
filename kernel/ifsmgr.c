@@ -59,6 +59,7 @@ static struct ivol {
 static struct ih {
     u8 kind;                        /* 0 free, 1 file, 2 search, 3 a kernel (kfs) file for ring 0 */
     u8 refs, drive, lfn;
+    u8 vm, who;                     /* the VM that opened it (its number + 1) and IFS_DOS, _W32 or _R0 */
     u32 fh, pos, size, mode;
     void *kf;                       /* kind 3 */
     struct hndlfunc hf;
@@ -513,6 +514,8 @@ static struct ih *ih_new(u32 d)
             memset(&ihs[i], 0, sizeof ihs[i]);
             ihs[i].drive = (u8)d;
             ihs[i].refs = 1;
+            ihs[i].vm = (u8)pid();
+            ihs[i].who = IFS_DOS;
             return &ihs[i];
         }
     return NULL;
@@ -731,6 +734,35 @@ int ifs_close(u32 h)
         mcall(ih, HM_CLOSE, IFSFN_FINDCLOSE, &ir);
     ih->kind = 0;
     return 0;
+}
+
+void ifs_owner(u32 h, int who)
+{
+    struct ih *ih = ih_get(h);
+    if (ih)
+        ih->who = (u8)who;
+}
+
+/* Handles whose owner went away: closed whatever their references, as
+ * Windows 98 closes a process's files and a VM's when they end
+ * (docs/cleanroom/ifsmgr.md, section 6). who: IFS_W32 for KERNEL32's
+ * (any VM), or -1 with vm for everything of a VM but ring 0's. */
+u32 ifs_release(int who, u32 vm)
+{
+    u32 n = 0;
+    for (u32 i = 0; i < MAX_IH; i++) {
+        struct ih *ih = &ihs[i];
+        if (!ih->kind || (who >= 0 ? ih->who != who : ih->who == IFS_R0 || ih->vm != vm))
+            continue;
+        ih->refs = 1;
+        ifs_close(ih_num(ih));
+        n++;
+    }
+    if (n && who >= 0)
+        kprintf("ifs: %u handle%s of Win32 released\n", n, n == 1 ? "" : "s");
+    else if (n)
+        kprintf("ifs: %u handle%s of VM %u released\n", n, n == 1 ? "" : "s", vm);
+    return n;
 }
 
 /* -------------------------------------------------------- time stamps */
@@ -1517,30 +1549,54 @@ static u32 c_append_tail(u16 *basis, u32 tail)
     return 1;
 }
 
-/* ShortToFcb(pFcbName, pName, len): a name element of len bytes as an FCB
- * name; 1 when it is a valid 8.3 name as it is (case aside), else 0 (our
- * reading). Observed with VFAT: each element of a path it looks up
- * (service 78h; 49h the same). */
+/* SE 49h: copy a Unicode element into eleven space-padded WCHARs.
+ * A dot starts the extension early. Preserve case and wildcards. */
 static u32 c_short_to_fcb(u16 *fcb, const u16 *name, u32 len)
 {
-    u32 r = !(fcb_basis(fcb, name, len) & ~BASIS_UPCASE);
-    if (ifs_log) {   /* DEBUG-G04 */
-        char a[16], b[16];
-        for (u32 i = 0; i < 11; i++) a[i] = (char)fcb[i];
-        a[11] = 0;
-        u32 i = 0;
-        for (; i < len / 2 && i < 15; i++) b[i] = (char)name[i];
-        b[i] = 0;
-        kprintf("ifs: ShortToFcb('%s', %u) -> '%s' %u\n", b, len, a, r);
+    u32 j = 0;
+    for (u32 i = 0; i < 11; i++)
+        fcb[i] = ' ';
+    while (j < len / 2 && j < 8 && name[j] != '.') {
+        fcb[j] = name[j];
+        j++;
     }
-    return r;
+    if (j < len / 2 && name[j] == '.')
+        j++;
+    for (u32 i = 8; i < 11 && j < len / 2; i++)
+        fcb[i] = name[j++];
+    return 22;
+}
+
+/* 78h writes eleven OEM bytes, not eleven WCHARs. On SE the low
+ * bit is set on success, and an invalid name starts with a null. */
+static u32 c_short_to_oem_fcb(u8 *fcb, const u16 *name, u32 len)
+{
+    u32 k = 0, last = 0, limit = 8;
+    if (!len) {
+        fcb[0] = 0;
+        return 0;
+    }
+    memset(fcb, ' ', 11);
+    for (u32 i = 0; i < len / 2; i++) {
+        u16 c = name[i];
+        if (c == '.' && k && limit == 8) {
+            limit = 11;
+            k = 8;
+            last = '.';
+        } else if (k == limit || (!ok83(c) && c != '?')) {
+            fcb[0] = 0;
+            return 0;
+        } else {
+            last = fcb[k++] = from_uni(c, 1);
+        }
+    }
+    return last | 1;
 }
 
 /* ShortToLossyFcb(pFcbName, pName, len, flags): a name (len bytes) as an
- * FCB name: upper case, the part before the last dot in 8 characters and
+ * FCB name: preserve case, the part before the last dot in 8 characters and
  * the part after it in 3, characters an 8.3 name cannot hold as '_'.
- * Observed with VFAT: "DESCRIPT.ION" at mount. Our choice: 1 when
- * something was dropped or replaced, else 0. */
+ * SE returns one for a lossless conversion (e.g. DESCRIPT.ION). */
 static u32 c_short_to_lossy_fcb(u16 *fcb, const u16 *src, u32 len, u32 flags)
 {
     (void)flags;
@@ -1560,15 +1616,14 @@ static u32 c_short_to_lossy_fcb(u16 *fcb, const u16 *src, u32 len, u32 flags)
             lossy = 1;
             continue;
         }
-        c = upc(c);
-        if (c < 0x20 || bad83(c) || c == '"' || c == '*' || c == '/' || c == ':' || c == '<' || c == '>' ||
+        if (c <= 0x20 || bad83(c) || c == '"' || c == '*' || c == '/' || c == ':' || c == '<' || c == '>' ||
             c == '?' || c == '\\' || c == '|' || (c >= 0x80 && !from_uni(c, 1))) {
             c = '_';
             lossy = 1;
         }
         fcb[k++] = c;
     }
-    return lossy;
+    return !lossy;
 }
 
 /* IFSMgr_GetConversionTablePtrs: the address of a count and six table
@@ -1674,7 +1729,7 @@ static u32 c_conversion_tables(void)
     u8 *idx = heap_alloc(UPC_N, 1);
     u16 *delta = heap_alloc(256 * 2, 1);
     if (!idx || !delta)
-        return 0;
+        goto fail;
     u32 nd = 1;                     /* delta 0 first */
     for (u32 c = 0; c < UPC_N; c++) {
         u16 d = (u16)(c - upc((u16)c));
@@ -1689,10 +1744,23 @@ static u32 c_conversion_tables(void)
     conv_ptrs[2] = (u32)uni_to_cp_table(1);
     conv_ptrs[3] = (u32)cp_to_uni_table(0);
     conv_ptrs[4] = (u32)cp_to_uni_table(1);
+    if (!conv_ptrs[1] || !conv_ptrs[2] || !conv_ptrs[3] || !conv_ptrs[4])
+        goto fail;
     conv_ptrs[5] = (u32)delta;
     conv_ptrs[6] = (u32)idx;
     conv_ptrs[0] = 6;
     return (u32)conv_ptrs;
+fail:
+    for (u32 i = 1; i <= 4; i++) {
+        if (conv_ptrs[i])
+            heap_free((void *)conv_ptrs[i]);
+        conv_ptrs[i] = 0;
+    }
+    if (idx)
+        heap_free(idx);
+    if (delta)
+        heap_free(delta);
+    return 0;
 }
 
 /* IFSMgr_FSDParsePath: ir_data a path ("X:\..." or "\..."), in the
@@ -1815,6 +1883,7 @@ static void s_ring0_fileio(struct sregs *f)
                 break;
             }
             ih->kind = 3;
+            ih->who = IFS_R0;
             ih->kf = kf;
             ih->mode = mode;
             f->eax = ih_num(ih);
@@ -1823,6 +1892,7 @@ static void s_ring0_fileio(struct sregs *f)
         }
         if ((e = ifs_open(a, mode, action, attr, 1, &h, &taken)) != 0)
             break;
+        ifs_owner(h, IFS_R0);
         f->eax = h;
         f->ecx = taken;
         break;
@@ -1879,6 +1949,7 @@ static void s_ring0_fileio(struct sregs *f)
         if (e)
             break;
         ih->kind = 2;
+        ih->who = IFS_R0;
         ih->fh = fh;
         f->eax = ih_num(ih);
         break;
@@ -2003,7 +2074,7 @@ void ifs_services(void)
     C(0x46, c_match_basis);
     C(0x47, c_append_tail);
     C(0x49, c_short_to_fcb);
-    C(0x78, c_short_to_fcb);
+    C(0x78, c_short_to_oem_fcb);
     C(0x48, c_fcb_to_short);
     C(0x51, c_conversion_tables);
     C(0x6E, c_short_to_lossy_fcb);

@@ -14,6 +14,7 @@
 #define DE_PALETTIZED 0x0002
 #define DE_565 0x0040
 #define DE_BUSY 0x0010
+#define DE_VRAM 0x8000
 
 struct dibengine {
     u16 type, width, height, widthbytes;
@@ -1390,7 +1391,11 @@ static u32 dib_create_pdev(struct w16frame *f)
     de->delta = de->widthbytes;
     de->bitssel = SELOF(bits);
     de->bitsoff = OFFOF(bits);
-    if (h > 0) {                    /* bottom-up: start at the top line */
+    /* bottom-up: start at the top line. A surface in video memory (VRAM,
+     * a minidriver's screen) is top-down whatever the sign: BOXV9X gives
+     * its frame buffer a positive height and draws top-down on Windows 98
+     * (win16-display.md). */
+    if (h > 0 && !(A(f, 0) & DE_VRAM)) {
         de->bitsoff += (u32)(h - 1) * de->widthbytes;
         de->delta = -(s32)de->widthbytes;
     }

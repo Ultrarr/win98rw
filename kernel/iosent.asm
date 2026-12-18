@@ -109,10 +109,11 @@ ios_ent_wait10:
 ios_ent_ireq:
         pushad
         cld
+        push    dword [esp + 32]        ; the caller (for the log)
         push    edx
         push    ebx
         push    edi
         call    ios_ireq
-        add     esp, 12
+        add     esp, 16
         popad
         ret

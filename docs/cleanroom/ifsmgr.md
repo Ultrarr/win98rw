@@ -27,7 +27,7 @@ In Windows 98 every file call ends in IFSMgr, which hands it to the FSD
 that mounted the volume: VFAT for FAT disks, CDFS and UDF for CD-ROMs,
 network redirectors, third-party file systems. The kernel already has a
 fast FAT file system of its own ([disk.md](disk.md)) and keeps it for
-the FAT volumes; IFSMgr adds the rest: CD-ROM drives under Windows 98's
+FAT volumes by default. IFSMgr adds the rest: CD-ROM drives under Windows 98's
 own driver stack (IOS, [ios.md](ios.md)) and any other file system an
 FSD knows. File system API hooks, which many VxDs install, get their
 place too.
@@ -179,6 +179,16 @@ Every call builds an IOREQ in IFSMgr's memory:
   the kernel's FAT drives the open, read, write, size and close go to
   the kernel's file system (our choice: that is where those files are).
   Errors set the carry with the code in EAX.
+- Release. Each handle remembers the VM that opened it and whether DOS,
+  KERNEL32 or a VxD holds it. When KERNEL32 ends (its DPMI client goes),
+  its files and searches on FSD drives are closed whatever their
+  references, with `CLOSE_FINAL`; a Win32 process that ends before it
+  has its handles closed by KERNEL32 itself. A DOS program's files DOS
+  closes at its end; its FindFirst searches end with it (our choice: DOS
+  never says that it is done with one). When a DOS VM ends, everything it
+  had open there goes: its SFT's files, its DOS and long name searches,
+  what a DOS extender or KERNEL32 opened in it. Ring-0 handles stay until
+  their VxD closes them.
 
 ## 7. Services for FSDs
 
@@ -259,7 +269,52 @@ The block cache service FSDs use for their buffers (`vcache.h`), with
   extended gets a logical DCB of its own and a drive letter after the
   ones DOS and the kernel use, so an FSD can mount it.
 
+### Stock VFAT on a second volume
+
+G04, 2026-12-19, QEMU 11.1.93 (Pentium III, 64 MiB, Cirrus, two IDE
+disks). Use disposable copies. The data disk is 64 MiB with one primary
+type 06h partition at LBA 63, FAT16, four sectors per cluster. DOS must
+identify it by a unique serial. Set `W98RW_FATFSD=D` before
+`W98RW /T VFAT.VXD` with the reference driver in the root. The kernel
+leaves D: to IOS, which supplies a logical DCB. VFAT registers at
+priority 40h. The kernel's normal FAT path still serves C:.
+
+Use the same Win32 probe and DOS commands on Windows 98 SE (QuickInstall
+micro, 98lite) and the pmmx build. After `MD D:\G04`, DOS writes
+`DOS line` and CRLF to `DOS.TXT`. Win32 reads the ten bytes, appends
+`Win32 line` and CRLF, closes and reads all 22 bytes. It creates and
+reopens `Long name from Win32.txt`, `Sub Dir\inner file.txt` and
+`BIG.BIN` (1,000 + 40,000 + 29,000 bytes, byte i = 65 + i % 23).
+Both runs passed. DOS reads both lines and `LONGNA~1.TXT`. After a DOS
+disk reset (INT 21h AH=0Dh), a second win98rw boot reads them again and
+reads `SUBDIR~1\INNERF~1.TXT`. Directory dates on win98rw are wrong.
+Short-only names repeat as alternate names where SE leaves the field
+empty. This check does not cover FAT32 or a VFAT boot disk.
+
+A ring-0 probe on SE distinguished the name services. For `G04` (six
+input bytes), 49h writes eleven space-padded WCHARs and returns 22.
+78h writes eleven **OEM bytes**, no terminator, and returns 35h. A name
+containing a space gives zero and a null first byte. Writing WCHARs for
+78h made a directory visible to DIR but unusable in a path (error 3).
+48h returns the dotted name's length in bytes. 6Eh returns one for a
+lossless conversion. 45h creates a Unicode basis (flags 1 for shortening,
+2 for substitution, 4 for case change), 46h and 47h handle numeric tails.
+51h supplies both pairs of code page tables and the uppercase tables.
+
+PAGESWAP (07h) and PERF (48h) answer version 0400h as on SE. The
+optional PERF service 1 request is declined. No counters are installed.
+VMM 5Ch takes a VM handle and flags, returning allocated pages in EAX
+and nonresident pages in EDX (see [MSJ, February 1993, GetVMPgCount](https://jacobfilipp.com/MSJ/1993-vol8/callvxd.pdf#page=12)).
+The kernel counts conventional memory and DPMI blocks, excluding device
+maps. Only the desktop client's pages are checked for absence.
+VxD preemption boundaries do no work in the cooperative kernel.
+
 ## 10. Tests
+
+The `fatfsd` QEMU test checks DOS drive selection and IOS partition
+routing without a Windows driver (Pentium MMX in main, 486 and Pentium III
+in system). IFSTEST checks name conversion, FCB bounds, VM pages and
+device versions. IOSTEST checks a BlockDev list and callback registers.
 
 `build/ifs.img` with `build/ifs-disk.img` on the second IDE position
 (`scripts/test-qemu.sh`, group "system"): `IFSTEST.VXD`, an FSD of our
@@ -269,4 +324,16 @@ ring-0 file calls on its drive and on C:, and VCACHE. `IFSDOS.COM` reads
 its files, lists its root and changes into a directory through DOS;
 `IFSW32.EXE` through KERNEL32 (long names, aliases, patterns, a write in
 place, seeks, duplicated handles, attributes, free space).
-`W98RW_IFSLOG=1` logs every call to an FSD.
+`W98RW_IFSLOG=1` logs FSD results. Use 2 for the arguments before each call too.
+
+The FSD also creates, grows, cuts, deletes and renames files and makes
+and removes directories, and writes its directory back at once, so the
+three callers hand files to each other: ring 0 writes `R0.TXT`, which
+IFSDOS reads and deletes; IFSDOS writes `DOS.TXT`, which IFSW32 reads
+and deletes. Each checks the errors (no file, no path, the name taken,
+read-only, open while being deleted, a full file) and the release: the
+FSD's `IFSSTAT.TXT`, which is not in its directory, reads `F=nn S=nn`,
+its open files and searches. It must read `F=00 S=00` at the start,
+after a DOS program (`IFSDOS /C`) and a forked DOS VM end with files and
+searches open, after a Win32 child process does, and, in `IFSDOS /Z`,
+after IFSW32's own process ends with a file and a search open.

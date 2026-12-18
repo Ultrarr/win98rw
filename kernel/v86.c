@@ -77,6 +77,7 @@ int v86_trap(struct regs *r)
             vm_vcpi_end(vm_psp());          /* it may have ended for want of VCPI */
             vm_prog_end(vm_psp());
             lfn_exit(vm_psp());
+            kfs_prog_end(vm_psp());
             sndarb_exit(vm_cur, vm_psp());
         }
         if (vec == 0x10 && vbe_int10(r))
@@ -166,6 +167,7 @@ int v86_trap(struct regs *r)
     vm_vcpi_end(vm_psp());
     vm_prog_end(vm_psp());
     lfn_exit(vm_psp());
+    kfs_prog_end(vm_psp());
     sndarb_exit(vm_cur, vm_psp());
     r->eax = 0x4CFFu;
     r->eflags |= EFL_IF;
@@ -385,6 +387,9 @@ NORETURN void v86_enter_dos(void)
     sndarb_init();                  /* the sound card between WINMM and DOS VMs */
     apm_init();                     /* the APM BIOS (settings: registry) */
     vmm_init(&init);                /* VxDs, if the loader brought any */
+    kfs_v86_reserve();              /* the kernel's own global V86 data, */
+    dpmi_v86_reserve();
+    vmm_gv86_close();               /* then the loader keeps what was used */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
     enter_v86_frame(&init.eip);

@@ -449,7 +449,7 @@ Checked by hand on QEMU (not in CI, the pack is not downloaded there):
 | Driver | Device | Result |
 |---|---|---|
 | `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | loads, starts, plays through WINMM and DirectSound; `DSTEST` passes; positions and `WOM_DONE` follow the hardware as on SE, QEMU's capture has every sound whole ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)); `SNDTEST` FAIL 40: the pin refuses 11025 Hz stereo. It uses `MFENCE`, so it needs an SSE2 processor (every laptop with HD Audio has one) |
-| `[SND]_via_vinyl_ac97` | QEMU has no VIA AC'97 on a PC | not run |
+| `[SND]_via_vinyl_ac97` (`VINYL97.SYS`, `VinylCmp.inf`) | `-device AC97`: the INF also names Intel's `8086:2415`, and DRVINST `/F` ranks it over `VALCX95.INF` (newer date) | installs, loads and plays through WINMM and DirectSound ([installed on a disk copy](DRIVERPACK.md#installing-on-a-disk-copy), 18 December 2026); `SNDTEST` FAIL 36: 0.5 s of sound completes in 13 ms; `DSTEST` FAIL 42: a one-shot buffer does not stop at its end. Not compared with SE |
 
 ## Next
 

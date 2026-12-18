@@ -5,8 +5,9 @@
 ; expansion area, and when AEP_BOOT_COMPLETE comes it sends requests to
 ; that disk through IOS: a synchronous and an asynchronous read of sector
 ; 0, a write of the same data and a read back, and one through
-; ILB_internal_request. Every request must pass its calldown routine and
-; its callback, with its expansion area intact. It says "IOSTEST: PASS"
+; ILB_internal_request, then checks ILB_enqueue_iop and ILB_dequeue_iop
+; (FIFO and sorted) on a DCB of its own. Every request must pass its
+; calldown routine and its callback, with its expansion area intact. It says "IOSTEST: PASS"
 ; (or the number of the check that failed) through Out_Debug_String.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
 ;
@@ -58,6 +59,11 @@ ISP_INSERT_CALLDOWN     equ 5
 ISP_GET_FIRST_NEXT_DCB  equ 8
 ILB_service_rtn         equ 0
 ILB_internal_request    equ 0Ch
+ILB_enqueue_iop         equ 20h
+ILB_dequeue_iop         equ 24h
+DCB_q_algo              equ 0B9h
+DCB_q_sort              equ 1
+DCB_bdd_cur_pos         equ 10Bh
 LAYER                   equ 17                  ; DRP_VSD_9
 EXPAN                   equ 16
 
@@ -163,7 +169,7 @@ request:
         mov     edi, [ebp + 8]
         inc     dword [n_req]
         mov     eax, [edi + IOP_calldown_ptr]
-        movzx   ecx, word [eax + CD_expan_off]
+        movsx   ecx, word [eax + CD_expan_off]     ; negative: the areas lie before the IOP
         mov     [expan], ecx
         mov     dword [edi + ecx], 'IOST'
         mov     dword [edi + ecx + EXPAN - 4], 'TSOI'
@@ -206,8 +212,17 @@ callback:
 
 ; IOR_callback of the asynchronous read: [esp+4] = IOR_req_req_handle
 async_done:
+        mov     eax, [iop]
+        add     eax, IOP_ior
+        cmp     ebx, eax
+        jne     .bad
+        cmp     esi, eax
+        jne     .bad
+        cmp     edi, eax
+        jne     .bad
         mov     eax, [esp + 4]
         mov     [async_handle], eax
+.bad:
         inc     dword [n_async]
         ret
 
@@ -263,12 +278,13 @@ run_tests:
         cmp     eax, [disk]
         jne     fail
         mov     byte [failed], '3'      ; 3: ISP_CREATE_IOP for the DCB's packets
-        mov     eax, [disk]
-        mov     eax, [eax + DCB_expansion_length]
-        add     eax, IOP_size
+        mov     eax, [disk]             ; the packet: the expansion areas, then the IOP
+        mov     ecx, [eax + DCB_expansion_length]
+        lea     eax, [ecx + IOP_size]
         mov     word [isp_iop + 0], ISP_CREATE_IOP
         mov     [isp_iop + 4], ax
-        mov     dword [isp_iop + 6], IOP_ior
+        lea     eax, [ecx + IOP_ior]
+        mov     [isp_iop + 6], eax
         push    isp_iop
         call    [ilb + ILB_service_rtn]
         add     esp, 4
@@ -277,6 +293,8 @@ run_tests:
         mov     eax, [isp_iop + 0Ah]
         test    eax, eax
         jz      fail
+        mov     ecx, [disk]
+        add     eax, [ecx + DCB_expansion_length]
         mov     [iop], eax
 
         mov     byte [failed], '4'      ; 4: synchronous read of sector 0
@@ -301,8 +319,8 @@ run_tests:
 
         mov     byte [failed], '5'      ; 5: asynchronous read, IOR_callback
         mov     eax, IOR_READ
-        mov     edx, IORF_VERSION_002
-        mov     ebx, buf2
+        mov     edx, IORF_VERSION_002 | 2 ; IORF_SCATTER_GATHER
+        mov     ebx, client_sg
         call    setup
         mov     dword [esi + IOR_callback], async_done
         mov     dword [esi + IOR_req_req_handle], 'HNDL'
@@ -374,6 +392,20 @@ run_tests:
         cmp     dword [n_cb_ok], 5
         jne     fail
 
+        ; 8: ILB_enqueue_iop / ILB_dequeue_iop on a DCB of our own. FIFO
+        ; first, then the sorted queue (an elevator): 30, 10, 20 come out
+        ; as 10, 20, 30; after 10 is taken, 5 lies behind the head and 15
+        ; ahead of it, so the order is 10, 15, 20, 30, 5.
+        mov     byte [failed], '8'
+        mov     esi, q_fifo
+        call    q_run
+        jne     fail
+        mov     byte [qdcb + DCB_q_algo], DCB_q_sort
+        mov     dword [qdcb + DCB_bdd_cur_pos], 0       ; the head at 0
+        mov     esi, q_sorted
+        call    q_run
+        jne     fail
+
         mov     esi, pass_msg
         VMMCall Out_Debug_String
         ret
@@ -382,7 +414,54 @@ fail:
         VMMCall Out_Debug_String
         ret
 
+; Run one queue script (ESI): bytes, n > 0 enqueues fake IOP n (start
+; sector n), 0 dequeues and compares with the next byte, FFh ends. ZF
+; set when every dequeue matched and the queue is empty at the end.
+q_run:
+        lodsb
+        cmp     al, 0FFh
+        je      .end
+        test    al, al
+        jz      .deq
+        movzx   eax, al
+        mov     edi, eax
+        imul    edi, IOP_size
+        add     edi, qiops
+        mov     [edi + IOP_ior + IOR_start_addr], eax
+        push    esi
+        push    qdcb
+        push    edi
+        call    [ilb + ILB_enqueue_iop]
+        add     esp, 8
+        pop     esi
+        jmp     q_run
+.deq:
+        push    esi
+        push    qdcb
+        call    [ilb + ILB_dequeue_iop]
+        add     esp, 4
+        pop     esi
+        test    eax, eax
+        jz      .bad
+        mov     edx, [eax + IOP_ior + IOR_start_addr]
+        lodsb                           ; the expected start sector
+        movzx   eax, al
+        cmp     edx, eax
+        jne     .bad
+        jmp     q_run
+.end:
+        push    qdcb
+        call    [ilb + ILB_dequeue_iop]
+        add     esp, 4
+        test    eax, eax
+        ret
+.bad:
+        or      esp, esp                ; ZF clear
+        ret
+
         section .data
+q_fifo: db      30, 10, 20, 0, 30, 0, 10, 0, 20, 0FFh
+q_sorted: db    30, 10, 20, 0, 10, 5, 15, 0, 15, 0, 20, 0, 30, 0, 5, 0FFh
 drp:    db      'XXXXXXXX'              ; DRP_eyecatch_str
         dd      1 << LAYER              ; DRP_LGN
         dd      aer                     ; DRP_aer
@@ -416,3 +495,6 @@ failed: db      '0', 13, 10, 0
         align   4
 buf1:   times 512 db 0
 buf2:   times 512 db 0
+client_sg: dd   1, buf2                  ; BlockDev count in blocks, then address
+qdcb:   times 130h db 0
+qiops:  times 31 * IOP_size db 0
