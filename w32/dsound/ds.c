@@ -298,7 +298,14 @@ static HRESULT WINAPI b_getcaps(void *self, LPDSBCAPS c)
     struct dsbuf *b = BUF(self);
     if (!c || c->dwSize < sizeof *c)
         return DSERR_INVALIDPARAM;
-    c->dwFlags = b->flags | (b->primary ? 0 : DSBCAPS_LOCSOFTWARE);
+    c->dwFlags = b->flags;
+    if (!b->primary)
+        c->dwFlags |= DSBCAPS_LOCSOFTWARE;
+    else if (b->dev->open && snd.driver) {
+        LPCSTR drv = snd.driver();
+        if (drv && !strcmp_(drv, "dsound"))
+            c->dwFlags |= DSBCAPS_LOCHARDWARE;
+    }
     c->dwBufferBytes = b->primary ? card.ring_size : b->data->size;
     c->dwUnlockTransferRate = 0;
     c->dwPlayCpuOverhead = 0;
@@ -1112,7 +1119,7 @@ static HRESULT WINAPI d_create_u(void *self, LPCDSBUFFERDESC desc, LPLPDIRECTSOU
     if ((fl & DSBCAPS_CTRL3D) && d->is8 && ((fl & DSBCAPS_CTRLPAN) || f->nChannels != 1))
         return DSERR_INVALIDPARAM;
     if (fl & DSBCAPS_LOCHARDWARE)
-        return DSERR_INVALIDCALL;       /* no hardware buffers */
+        return DSERR_INVALIDCALL;       /* no hardware secondary buffers */
     if (desc->dwSize == sizeof(DSBUFFERDESC1) && d->is8)
         return DSERR_INVALIDPARAM;
     /* effects: a format they take (our choice: PCM of 8 or 16 bits or
@@ -1175,7 +1182,7 @@ static HRESULT WINAPI d_getcaps(void *self, LPDSCAPS c)
     /* a card we play ourselves is a DirectSound driver, as SB16.VXD is on
      * Windows 98: the primary buffer is the ring the chip plays (Quake II
      * takes DSCAPS_EMULDRIVER for "no DirectSound driver" and leaves for
-     * waveOut); a native Windows 98 wave driver is emulation */
+     * waveOut). Only the path through wave headers is emulation. */
     LPCSTR drv = snd.driver ? snd.driver() : NULL;
     DWORD fl = (!drv || !strcmp_(drv, "native") ? DSCAPS_EMULDRIVER : 0) | DSCAPS_CONTINUOUSRATE | DSCAPS_SECONDARYMONO | DSCAPS_SECONDARYSTEREO |
                DSCAPS_SECONDARY8BIT | DSCAPS_SECONDARY16BIT;

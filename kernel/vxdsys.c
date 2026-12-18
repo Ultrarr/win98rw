@@ -347,6 +347,7 @@ static u32 ddraw_tab[4];
  * Service 0, Get_Version, is not linked by any pack VxD but is answered as
  * every device's is. */
 #define DS_OK 0u
+#define DSERR_ALLOCATED 0x8878000Au
 #define DSERR_INVALIDPARAM 0x80070057u
 #define DSERR_OUTOFMEMORY 0x8007000Eu
 #define DS_DRIVERS 8
@@ -384,6 +385,8 @@ static u32 ds_deregister(u32 drv, u32 flags)
     u32 r = DSERR_INVALIDPARAM;
     for (int i = 0; drv && i < DS_DRIVERS; i++)
         if (ds_drivers[i].drv == drv) {
+            if (dsound_in_use(drv))
+                return DSERR_ALLOCATED;  /* the primary is still mapped */
             ds_drivers[i].drv = 0;
             r = DS_OK;
         }

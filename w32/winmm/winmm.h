@@ -71,6 +71,8 @@ struct drv {
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
 extern struct drv drv16_drv;
+extern u8 *drv16_primary;               /* VxD's ring while DirectSound owns it */
+int drv16_open_primary(const struct pcm *f);
 void drv16_unload(void);
 VOID WINAPI W98RW_ProcessEnd(DWORD pid);            /* drv16.c: a native 16-bit Windows 98 driver */
 extern struct drv wdm_drv;            /* wdm.c: rec_start is cleared without a capture pin */
@@ -132,7 +134,7 @@ void arb_ports(u32 base, u32 n);        /* the card's ports, for the kernel's ar
 int arb_take(void);                     /* 0: a DOS VM has the card */
 void arb_give(void);
 int card_supports(const struct pcm *f); /* plays this format natively */
-int card_open(const struct pcm *f);     /* starts the ring playing silence; 0 = MMSYSERR_NOERROR */
+int card_open(const struct pcm *f, int directsound);     /* starts the ring playing silence; 0 = MMSYSERR_NOERROR */
 void card_close(void);
 void card_pause(int on);
 void card_update(void);                 /* card.played from the chip's position */

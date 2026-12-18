@@ -99,6 +99,8 @@ void mix_init(void)
     u32 p = snd.played() + card.guard;
     card.mixed = (p + card.hw_frame - 1) / card.hw_frame * card.hw_frame;
     card.lead = card.pfmt.nAvgBytesPerSec * LEAD_MS / 1000 / card.hw_frame * card.hw_frame;
+    if (card.lead > card.ring_size / 2)  /* a VxD can give us a smaller ring */
+        card.lead = card.ring_size / 2;
     card.nearest = nearest;
     /* silence from here on */
     memset(card.ring, card.pfmt.wBitsPerSample == 8 ? 0x80 : 0, card.ring_size);

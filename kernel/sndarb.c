@@ -175,6 +175,13 @@ void sndarb_vendor_call(struct regs *r)
             set_holder(0, 0);
         r->eax = 0;
         return;
+    case W98RW_DS_PRIMARY:
+        if (holder != WINMM || !winmm_refs) {
+            r->eax = 170;
+            return;
+        }
+        dsound_vendor_call(r);
+        return;
     case W98RW_SOUND_OWNER:
         r->ebx = holder;
         r->ecx = winmm_refs;

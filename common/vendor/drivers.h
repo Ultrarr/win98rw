@@ -34,5 +34,13 @@
 #define W98RW_SOUND_RELEASE            0x41A
 #define W98RW_SOUND_OWNER              0x41B
 #define W98RW_CD_AUDIO                 0x41C
+#define W98RW_DS_PRIMARY               0x41D
+
+/* DirectSound on a registered sound VxD (kernel/dsound.c). */
+#define W98RW_DS_OPEN                  0
+#define W98RW_DS_POSITION              1
+#define W98RW_DS_PAUSE                 2
+#define W98RW_DS_RESUME                3
+#define W98RW_DS_CLOSE                 4
 
 #endif

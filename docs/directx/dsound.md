@@ -9,6 +9,16 @@ into the card's DMA ring ahead of its play position. WINMM's chip
 drivers (Sound Blaster and ESS, WSS codecs and OPL3-SA, AC'97, DS-XG in
 its SB mode) therefore serve both `waveOut` and DirectSound.
 
+With a native driver, WINMM first asks the [registered DirectSound
+VxD](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds) for the primary on
+the wave device's node. On success `W98RW_SndRing` gives the mixer
+the VxD's mapped buffer, `W98RW_SndDriver` reports `dsound`, and
+`GetCaps` reports `DSBCAPS_LOCHARDWARE` on the primary. The mixer
+still handles the secondaries. Without a suitable primary the native
+driver gets wave headers and `GetCaps` on the device reports
+`DSCAPS_EMULDRIVER`. A format change reopens the card and tries the
+new format on the VxD again.
+
 | File | What it holds |
 |---|---|
 | `ds.c` | the COM objects: device, primary and secondary buffers, 3D buffer and listener, notifications, `IKsPropertySet`, the class factory |
@@ -92,7 +102,7 @@ buffer goes when all of them are at 0. The primary buffer is playing
 
 ### The ring, the lead and late mixing
 
-WINMM's ring is 64 KiB (`w32/winmm/card.c`; 32 KiB where DOS memory has
+The VxD chooses its ring size (32 KiB on ES1688). WINMM's own ring is 64 KiB (`w32/winmm/card.c`; 32 KiB where DOS memory has
 no 64 KiB-aligned room for it): about 0.37 s of 44.1 kHz 16-bit stereo.
 `waveOut` and MCI waveaudio fill all of it ahead of the card, up to a
 guard behind its position, so a program or a system held up for that

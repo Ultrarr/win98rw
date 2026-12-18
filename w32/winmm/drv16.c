@@ -5,7 +5,8 @@
  * and its wodMessage / widMessage entry points for the devices, with
  * 16-bit wave headers. Specification: docs/cleanroom/mmsystem-drivers.md.
  *
- * The rest of WINMM sees a chip that plays card.ring over and over
+ * A DirectSound HAL can play its own primary (drv16_open_primary).
+ * The wave path presents a chip that plays card.ring over and over
  * (card.c), as with the WDM backend (wdm.c): the ring is cut into pieces
  * of about 20 ms; each piece is copied (with the mixer's volume applied)
  * into a wave header of our own and written to the driver, NQ of them at
@@ -34,6 +35,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include "../../common/vendor/devices.h"
+#include "../../common/vendor/drivers.h"
 
 typedef u32 segptr;
 #define HI(x) ((u16)((u32)(x) >> 16))
@@ -564,6 +566,21 @@ static u32 paused_at;
 static u8 paused;
 static u32 side_pos(struct side *s);
 
+/* A DirectSound VxD supplies its own ring. Keep out.open clear so the
+ * wave pump never queues headers on top of its DMA stream. */
+u8 *drv16_primary;
+
+int drv16_open_primary(const struct pcm *f)
+{
+    u32 b = W98RW_DS_OPEN, c = n.devnode, d = f->rate;
+    if (!c || out.dev || vendor(W98RW_DS_PRIMARY, &b, &c, &d, (u32)f->bits << 16 | f->ch))
+        return 0;
+    drv16_primary = (u8 *)b;
+    card.ring_size = c;
+    paused = 0;
+    return 1;
+}
+
 static int drv16_start(const struct pcm *f)
 {
     int r = side_open(&out, f, card.ring, card.ring_size);
@@ -576,6 +593,12 @@ static int drv16_start(const struct pcm *f)
 /* what was written is played to its end before the device closes */
 static void drv16_stop(void)
 {
+    if (drv16_primary) {
+        u32 b = W98RW_DS_CLOSE;
+        vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0);
+        drv16_primary = NULL;
+        return;
+    }
     u32 t0 = now_ms();
     while (out.open && !card.paused && out.tail != out.head && now_ms() - t0 < 300) {
         struct hdr16 *h = &out.h[out.tail % NQ];
@@ -590,6 +613,12 @@ static void drv16_stop(void)
 
 static void drv16_pause(int on)
 {
+    if (drv16_primary) {
+        u32 b = on ? W98RW_DS_PAUSE : W98RW_DS_RESUME;
+        if (!vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0))
+            paused = (u8)on;
+        return;
+    }
     if (!out.open)
         return;
     if (on)
@@ -610,6 +639,12 @@ static u32 side_pos(struct side *s)
 
 static u32 drv16_pos(void)
 {
+    if (drv16_primary) {
+        u32 b = W98RW_DS_POSITION;
+        if (paused || vendor(W98RW_DS_PRIMARY, &b, NULL, NULL, 0))
+            return card.last_off;
+        return b;
+    }
     service(&out, card.owner);
     return paused ? paused_at : side_pos(&out);
 }

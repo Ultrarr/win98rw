@@ -53,6 +53,7 @@
  *         2048) of data in at DS:EDX -> EAX = 0, or the sense (key << 16 |
  *         ASC << 8 | ASCQ), 20000h no drive there, 50000h refused; for
  *         WINMM's cdaudio device (w32/winmm/mcicda.c)
+ *   41Dh  DirectSound primary buffer on a sound VxD (dsound.c)
  * Errors: EAX = 87 (bad argument). IRQs still taken when the client ends
  * are given back; its 40Ch/40Dh blocks go with its other memory (the
  * DPMI host's cleanup). */
@@ -323,7 +324,8 @@ static void cd_audio_call(struct regs *r)
 void kdrv_vendor_call(struct regs *r)
 {
     u32 irq = r->ebx;
-    if (r->eax >= W98RW_SOUND_TRAP_PORTS && r->eax <= W98RW_SOUND_OWNER) {
+    if ((r->eax >= W98RW_SOUND_TRAP_PORTS && r->eax <= W98RW_SOUND_OWNER) ||
+        r->eax == W98RW_DS_PRIMARY) {
         sndarb_vendor_call(r);      /* sndarb.c */
         return;
     }
@@ -492,6 +494,7 @@ void kdrv_resume(void)
 
 void kdrv_client_gone(void)
 {
+    dsound_close();
     pcspk_client_gone();
     apm_armed = 0;                  /* its power thread went with it (apm.c) */
     for (u32 i = 3; i < 16; i++)

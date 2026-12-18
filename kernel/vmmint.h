@@ -41,6 +41,7 @@ u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code 
 
 extern struct ddb shell_ddb, vwin32_ddb, vtd_ddb, vkd_ddb, vmd_ddb, ddraw_ddb, dsound_ddb;
 u32 dsound_vxd_driver(int n, u32 *flags);
+int dsound_in_use(u32 drv);
 void vxdsys_services(void);
 extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb, vdd_ddb;
 void vdd_services(void);

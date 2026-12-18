@@ -187,7 +187,7 @@ missing; they say nothing about whether a driver that links runs.
 | Gap | Folders (files) | Class | How to test |
 |---|---|---|---|
 | `SHELL_Message` (0017h service 4) | 34 (55) | SND | Done: DIOCTEST code 7; a sound VxD from BASE (ESS, Yamaha) loading on QEMU or 86Box logs its messages |
-| DirectSound VxD (357Eh) | 32 (41) | SND | Registration verified by DIOCTEST code 8 and ES1688. Hardware playback through a registered HAL remains open ([G09c](plan/vxd.md#g09-directsound-vxd)). |
+| DirectSound VxD (357Eh) | 32 (41) | SND | DIOCTEST code 8 checks registration. [DSTEST /H on ES1688](plan/vxd.md#g09-directsound-vxd) plays through the registered HAL's primary on 86Box. |
 | Boot log (VMM `Open/Write/Close_Boot_Log`) | 23 (31) | SND | Done: DIOCTEST code 7; the lines reach the kernel log |
 | `APM` VxD (0026h) | 17 (17) | HDC | Only for SATA/RAID boot controllers; APMTEST covers the BIOS side |
 | `VKD_Local_Disable/Enable_Hot_Key` | 14 (14) | SND | Done: DIOCTEST code 7 |

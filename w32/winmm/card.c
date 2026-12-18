@@ -384,7 +384,20 @@ u8 *card_table(u32 *phys)               /* 4 KiB after the ring, 8-byte aligned 
 
 static u8 silence(void) { return card.hw.bits == 8 ? 0x80 : 0; }
 
-int card_open(const struct pcm *f)
+static int start_playback(const struct pcm *f, int directsound)
+{
+    if (directsound && card.drv == &drv16_drv && drv16_open_primary(f))
+        return MMSYSERR_NOERROR;
+    if (!card_ring_ready())
+        return MMSYSERR_NOMEM;
+    u32 frame = pcm_frame(f);
+    card.ring_size = ring_cap / (frame * 4) * (frame * 4);  /* halves of whole frames, even sample counts */
+    memset(card.ring, silence(), ring_cap);
+    card.silenced = card.ring_size;
+    return card.drv->start(f);
+}
+
+int card_open(const struct pcm *f, int directsound)
 {
     if (!card_probe())
         return MMSYSERR_NODRIVER;
@@ -392,21 +405,16 @@ int card_open(const struct pcm *f)
         return MMSYSERR_ALLOCATED;
     if (!card_supports(f))
         return WAVERR_BADFORMAT;
-    if (!card_ring_ready())
-        return MMSYSERR_NOMEM;
     if (!arb_take())
         return MMSYSERR_ALLOCATED;
     card.hw = *f;
     u32 frame = pcm_frame(f);
     card.guard = (256 + frame - 1) / frame * frame;
-    card.ring_size = ring_cap / (frame * 4) * (frame * 4);  /* halves of whole frames, even sample counts */
-    memset(card.ring, silence(), ring_cap);
     card.played = card.written = card.last_off = 0;
-    card.silenced = card.ring_size;
     card.paused = 0;
     card.owner = me();
     card.open = 1;
-    int r = card.drv->start(f);
+    int r = start_playback(f, directsound);
     if (r) {
         card.open = 0;
         card.owner = 0;

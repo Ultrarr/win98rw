@@ -687,6 +687,8 @@ int dpmi_fault_may_wait(const struct regs *r);  /* cpu.c: a page fault may wait 
 int kdrv_irq(u32 irq);                      /* 1 if a driver took the IRQ */
 void kdrv_vendor_call(struct regs *r);
 void kdrv_client_gone(void);
+void dsound_vendor_call(struct regs *r);    /* dsound.c: a VxD's DirectSound primary (41Dh) */
+void dsound_close(void);
 void kdrv_suspend(void);                    /* a DOS program takes the machine (dpmi.c) */
 void kdrv_resume(void);
 /* input.c: keyboard and mouse queues for DirectInput (vendor API 410h-41Fh) */
