@@ -136,7 +136,6 @@ extern DWORD hal_blts, hal_fills;       /* what the chip did */
 void dd_sync(void);                     /* before the CPU touches video memory: the blitter is done */
 void hel_vblank(int end);               /* wait for the start (end: the end) of vertical blank */
 int hel_in_vblank(void);
-int hel_flip_done(int wait);              /* the last HEL page flip is on the screen */
 int hel_flip_may(int wait);               /* a new vsync flip may go ahead (Flip(0) refused once) */
 void hel_flip_wait_page(const void *bits); /* wait while a pending flip still shows bits */
 DWORD vram_surface(LONG *pitch, DWORD height, DWORD caps);   /* offset from disp.fb, 0 when full */

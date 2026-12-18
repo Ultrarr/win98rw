@@ -95,6 +95,39 @@ class InventoryTest(unittest.TestCase):
 """)
         self.assertEqual(tree.services()[1], {0x20})
 
+    def test_vmm_registrations_only(self):
+        tree = FakeTree(self, kernel__vmm_c="""
+    reg (010, s_octal);
+    creg (0x11U, c_real);
+    reg(0x12, svc_unimpl);
+    if (svc_tab[0x13] == fn) return;
+    svc_tab [0x14] = fn;
+""")
+        self.assertEqual(tree.services()[1], {8, 0x11, 0x14})
+
+    def test_invalid_octal_is_a_survey_error(self):
+        tree = FakeTree(self, kernel__vmm_c='reg(08, handler);')
+        with self.assertRaisesRegex(drvsurvey.SurveyError, 'vmm.c:1: invalid service number 08'):
+            tree.services()
+
+    def test_registration_errors_use_source_lines(self):
+        tree = FakeTree(self, kernel__newdev_c="""struct ddb dev = { .req_device = 0x40 };
+static const struct builtin_svc s[] = {
+    { UNKNOWN_BUILTIN, fn },
+};
+vmm_builtin(&dev, tab, 8, s, 1);
+#define C(n, f) tab[n] = (u32)(f)
+C(UNKNOWN_MACRO, fn);
+static const struct pair a[] = {
+    { UNKNOWN_LOOP, fn },
+};
+tab[a[i].n] = a[i].fn;
+""")
+        with self.assertRaises(drvsurvey.SurveyError) as e:
+            tree.services()
+        for line, name in [(3, 'BUILTIN'), (7, 'MACRO'), (9, 'LOOP')]:
+            self.assertIn(f'newdev.c:{line}: unknown service name UNKNOWN_{name}', str(e.exception))
+
     def test_device_tables_with_names(self):
         tree = FakeTree(self, kernel__vxdldr_c="""
 #define SVC_NOTIFY 15
@@ -113,7 +146,7 @@ void vxdldr_services(void)
 struct ddb vtd_ddb = { .req_device = 0x05, .name = "VTD     " };
     static const struct builtin_svc vtd[] = { { 0, a }, { VTD_GET, b } };
     vmm_builtin(&vtd_ddb, vtd_tab, sizeof vtd_tab / 4, vtd, 2);
-    TAB_FN(vtd_tab, 0x7, c);
+    TAB_FN (vtd_tab, 0x7, c);
     TAB_FN(vtd_tab, 0x8, vtd_unimpl);
 """)
         have = tree.services()
@@ -188,6 +221,9 @@ class KernelTest(unittest.TestCase):
         for dev, svcs in ((0x40, (0x00, 0x01, 0x32, 0x35)), (0x41, (0,)), (0x48B, (0, 1, 4))):
             for svc in svcs:
                 self.assertIn(svc, self.have[dev], '%xh.%x' % (dev, svc))
+
+    def test_directsound(self):
+        self.assertTrue({0, 1, 2} <= self.have[0x357E])
 
     def test_vmm_floor(self):
         # 225 VMM services at d973a3e (#448); may grow, must not shrink

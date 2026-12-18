@@ -11,14 +11,15 @@ the reading of them (December 2026, pinned pack commits of
 
 A driver that imports everything it needs is not proven to work: the
 calls must also behave like Windows 98's, and some driver models need a
-host we do not have at all (see below). A driver that misses an import
-certainly fails to load, or fails when it reaches that call.
+host we do not have at all (see below). A missing import can prevent a
+driver from loading or leave it with a stub at run time. The survey
+counts either case as a missing import.
 
 ## What is read
 
 | Kind | Read | Compared with |
 |---|---|---|
-| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM and every built-in VxD: VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, IFSMGR, VCDFSD, VCACHE, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD, VMOUSE, DDRAW) and VxDs of the pack itself |
+| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM and every built-in VxD: VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, IFSMGR, VCDFSD, VCACHE, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD, VMOUSE, DDRAW, DSOUND), NTKERN.VXD (`ntkern/vxd/ddb.asm`) and VxDs of the pack itself |
 | 16-bit (NE) | module reference table, relocation records | W16HOST built-in modules (`w16/*.c`); entries whose handler is `unimpl` count as missing |
 | Win32 (PE) | import directory | export tables of our built DLLs |
 | Kernel mode (PE .SYS/.MPD) | import directory | NTOSKRNL.EXE, HAL.DLL, and the ReactOS PortCls/KS/DRMK `.spec` exports |
@@ -28,15 +29,16 @@ The kernel's services are found where they are registered: VMM's by
 `reg`, `creg` and `svc_tab[...]`; every other built-in VxD from its
 `struct ddb` and the `vmm_builtin` call that fills its table, with the
 `builtin_svc` array it passes, direct stores into that table, `TAB_FN`
-and similar macros, and `{ n, fn }` arrays stored in a loop. A service
-number may be a literal or a `#define` name of the file or of a header it
+and similar macros, and `{ n, fn }` arrays stored in a loop. Handlers
+named `*unimpl*` are skipped. A service number may be a C integer literal
+or an uppercase `#define` name of the file or of a header it
 includes, such as the registry services of
 [common/vendor/registry.h](../common/vendor/registry.h); comments and
 strings are skipped, and a name that does not resolve to a number stops
 the survey with its file and line. `make check-survey` tests this on the
 host without a pack: literals, names, comments, unused definitions,
 unknown names, devices in any kernel file and the specific registry,
-profile, VXDLDR, IFSMGR, VCDFSD and VCACHE services of the real tree.
+profile, VXDLDR, IFSMGR, VCDFSD, VCACHE and DSOUND services of the real tree.
 
 Only files a Windows 98 INF of their folder copies are judged; setup
 programs, tools and NT-only drivers are counted and left out. Files whose
@@ -47,21 +49,22 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 177 |
+| VxD | 300 | 199 |
 | 16-bit `.DRV`/`.DLL` | 233 | 208 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 434 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 7 |
 
-Driver folders whose every judged file links: 25 of the 153 with judged
-files: 22 display drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA
+Of the 161 [driver folders](survey/driverpack-tables.md#by-class), 153 have
+at least one judged file. All judged files link in 32 folders. These include
+22 display drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA
 driver), `[GFX]_mediagx`, `[GFX]_powervr_pcx1_pcx2`, 3dfx Voodoo 1,
 Voodoo 2, Voodoo Rush and Banshee, Intel 740, Rendition Verite 1000, S3
 Savage 3D, Savage 4, Savage 2000 and Trio3D/2X, `[GFX]_s3_unichrome_k8`,
 SiS 559x, 6326 and the unified 3.57 driver, Trident 9320–9753 and
 9385/9382, XGI Volari and Volari Reactor), the AHCI driver
-(`[HDC]_rloew_generic_ahci`) and two WDM sound drivers
-(`[SND]_andrew-hoffman_hdaudio`, `[SND]_via_vinyl_ac97`). Win32 files
-that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
+(`[HDC]_rloew_generic_ahci`) and nine [sound drivers](#sound-41-folders).
+
+Win32 files that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
 count as linking: `make system VCREDIST=1` brings it
 ([VCREDIST.md](VCREDIST.md)), and DRVINST says when it is missing.
 
@@ -84,8 +87,8 @@ files, 48 of 51 other 16-bit files, 86 of 100 VxDs, 334 of 364 Win32
 files, 2 of 23 kernel-mode files. Done for them: the DIBENG
 entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
 `DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
-calls, VMM page services and AGP GART (answered as on a machine without
-AGP), events and time-outs, the `SHELL`, `VWIN32`, `VTD` and `VKD`
+calls, VMM page services and [AGP GART](cleanroom/gart.md) through
+the host bridge's miniport when available, events and time-outs, the `SHELL`, `VWIN32`, `VTD` and `VKD`
 devices ([cleanroom/vxd-services.md](cleanroom/vxd-services.md) 14-15),
 DDRAW's heap manager, KERNEL32 thunk helpers and ToolHelp32, and
 `NTKERN`'s VxD services (004Bh; the Matrox and PowerVR mini-VDDs use
@@ -119,9 +122,10 @@ What still blocks:
 Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
 `.SYS`.
 
-- The two WDM drivers link completely and play through WINMM's `wdm`
+- The two WDM drivers (`[SND]_andrew-hoffman_hdaudio` and
+  `[SND]_via_vinyl_ac97`) link completely and play through WINMM's `wdm`
   backend ([WDM.md](WDM.md)).
-- VxD + `.DRV` drivers play through WINMM's `native` backend, which
+- WINMM offers a `native` backend for VxD + `.DRV` drivers. It
   hosts the 16-bit installable driver in W16HOST
   ([cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md)).
   Their property sheet pages (`COMMCTRL` 160/161, the `EnumPropPages`
@@ -133,6 +137,7 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   15), and so is the DirectSound device (357Eh) their HAL registers with
   (section 20), which completed 7 folders (Analog Devices AD1817, Avance
   ALS1xx and ALS300, C-Media CM8330, ESS ISA, MediaGX, Mozart).
+  This checks imports only. The ESS driver registers its HAL, but
   DirectSound does not use a registered HAL yet ([plan G09](plan/vxd.md#g09-directsound-vxd)).
 
 ### Disk controllers (35 folders)
@@ -172,8 +177,9 @@ its registry functions (`SUReg*`) and the property sheet pages (COMMCTRL
 
 Report of 16.12.2026: pack BASE `40ba878` + EXTRA `71694ea`, our DLLs
 from the `build-de1189522d` system image (the export tables do not
-change with #456), kernel and W16HOST sources at #457; the DirectSound device rows were
-redone with the kernel of #469. Gaps are ranked by
+change with #456), W16HOST at #457 and the kernel at #458. The
+[DirectSound update](plan/vxd.md#g09-directsound-vxd) at #469 is included
+in the totals above. Gaps are ranked by
 the driver folders they block, outside network (NDIS, NETDI) and
 SCSIPORT miniports, which are out of scope. These are imports that are
 missing; they say nothing about whether a driver that links runs.
@@ -181,7 +187,7 @@ missing; they say nothing about whether a driver that links runs.
 | Gap | Folders (files) | Class | How to test |
 |---|---|---|---|
 | `SHELL_Message` (0017h service 4) | 34 (55) | SND | Done: DIOCTEST code 7; a sound VxD from BASE (ESS, Yamaha) loading on QEMU or 86Box logs its messages |
-| DirectSound VxD (357Eh) | 32 (41) | SND | Done: DIOCTEST code 8, 7 folders complete; DSTEST hardware buffers on a VxD sound driver ([G09](plan/vxd.md#g09-directsound-vxd)) |
+| DirectSound VxD (357Eh) | 32 (41) | SND | Registration verified by DIOCTEST code 8 and ES1688. Hardware playback through a registered HAL remains open ([G09c](plan/vxd.md#g09-directsound-vxd)). |
 | Boot log (VMM `Open/Write/Close_Boot_Log`) | 23 (31) | SND | Done: DIOCTEST code 7; the lines reach the kernel log |
 | `APM` VxD (0026h) | 17 (17) | HDC | Only for SATA/RAID boot controllers; APMTEST covers the BIOS side |
 | `VKD_Local_Disable/Enable_Hot_Key` | 14 (14) | SND | Done: DIOCTEST code 7 |

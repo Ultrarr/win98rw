@@ -53,7 +53,7 @@ virtual disks for write tests.
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
 | G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
 | G07 | Partial, with [E07](display.md#e-other-display-drivers) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. Automate installation on a disk copy, reboot and a class-specific test. |
-| G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated; next is the DirectSound VxD of the [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps) (G09). |
+| G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated. [G09a](#g09-directsound-vxd) updates the totals for the DirectSound VxD. |
 | G09 | Partial (#469, #474, #475, #477) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link (G09a), a BASE sound VxD on 86Box registers its HAL (G09b); left: DirectSound plays through it (G09c). |
 
 ### G08. Driver pack survey
@@ -76,8 +76,7 @@ plus VXDLDR service 15 (`SVC_NOTIFY`) and the three file system devices:
 for BASE `40ba878` and EXTRA `71694ea` with our DLLs of `build-de1189522d`
 and the kernel at #458: VxDs that link 177 of 300, 16-bit 208 of 233,
 Win32 434 of 483, kernel mode 7 of 123. The [priority gaps](../DRIVERPACK-SURVEY.md#priority-gaps)
-rank the rest by blocked folders, with a test for each; the DirectSound
-VxD (357Eh) leads. Missing imports are counted apart from run-time
+rank the rest by blocked folders. The DirectSound VxD (357Eh) led at #458. Missing imports are counted apart from run-time
 failures.
 
 ### G09. DirectSound VxD

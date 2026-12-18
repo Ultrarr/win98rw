@@ -41,10 +41,10 @@ static void t_flip(IDirectDraw *dd, int backs)
         Sleep(70);
         HR(IDirectDrawSurface_GetFlipStatus(f, DDGFS_ISFLIPDONE), DD_OK);
         HR(IDirectDrawSurface_Flip(f, NULL, 0), DDERR_WASSTILLDRAWING);
-        int tries = 1;
-        while (IDirectDrawSurface_Flip(f, NULL, 0) == DDERR_WASSTILLDRAWING && tries < 100000)
-            tries++;
-        CHECK(tries < 100000, "Flip(0) never accepted after a refusal");
+        HRESULT retry = DDERR_WASSTILLDRAWING;
+        for (int tries = 0; tries < 100000 && retry == DDERR_WASSTILLDRAWING; tries++)
+            retry = IDirectDrawSurface_Flip(f, NULL, 0);
+        HR(retry, DD_OK);
         HR(IDirectDrawSurface_Flip(f, NULL, DDFLIP_WAIT), DD_OK);
     }
     HR(IDirectDraw_FlipToGDISurface(dd), DD_OK);

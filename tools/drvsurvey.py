@@ -110,7 +110,7 @@ def strip_comments(t, strings=True):
         if s[0] in '"\'':
             if not strings:
                 return s
-            return s[0] + ' ' * (len(s) - 2) + s[-1]
+            return s[0] + re.sub(r'[^\n]', ' ', s[1:-1]) + s[-1]
         return re.sub(r'[^\n]', ' ', s)
     return re.sub(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|/\*.*?\*/|//[^\n]*', blank, t, flags=re.S)
 
@@ -141,7 +141,14 @@ def service_number(arg, defs, where, errors):
         while arg.startswith('(') and arg.endswith(')'):
             arg = arg[1:-1].strip()
         if re.fullmatch(NUM, arg):
-            return int(arg.rstrip('uUlL'), 0)
+            literal = arg.rstrip('uUlL')
+            # C octal literals have a leading zero, without Python's 'o'.
+            base = 8 if len(literal) > 1 and literal[0] == '0' and literal[1].isdigit() else 0
+            try:
+                return int(literal, base)
+            except ValueError:
+                errors.append(f'{where}: invalid service number {arg}')
+                return None
         if not chain and not MACRO.fullmatch(arg):
             return None
         if not MACRO.fullmatch(arg) or arg in chain:
@@ -170,19 +177,30 @@ def our_vxd_services(root=None):
         with open(path, encoding='latin-1') as fh:
             return strip_comments(fh.read()), c_defines(path)
 
-    def add(dev, arg, t, m, f, defs):
-        where = '%s:%d' % (f, t.count('\n', 0, m.start()) + 1)
-        n = service_number(arg, defs, where, errors)
+    def location(match, group=0):
+        line = match.string.count('\n', 0, match.start(group)) + 1
+        return f'{f}:{line}'
+
+    def add(dev, match, group=1):
+        if 'unimpl' in match.group(group + 1):
+            return
+        n = service_number(match.group(group), defs, location(match, group), errors)
         if n is not None:
             have[dev].add(n)
 
-    for f in ('vmm.c', 'vmmpage.c', 'vmmev.c', 'config.c'):
-        t, defs = source(f)
-        for m in re.finditer(r'\b(?:reg|creg)\(\s*' + ARG + r'\s*,\s*(\w+)', t):
-            add(1, m.group(1), t, m, f, defs)
-        for m in re.finditer(r'\bsvc_tab\[\s*' + ARG + r'\s*\]\s*=\s*([^;]+);', t):
-            if 'unimpl' not in m.group(2):
-                add(1, m.group(1), t, m, f, defs)
+    # Match in the complete source, even inside an array or after a
+    # macro definition, so every diagnostic uses the file's line numbers.
+    entry = re.compile(r'\{\s*' + ARG + r'\s*,\s*(\w+)\s*\}')
+
+    def add_array(dev, name, use, prefix):
+        pattern = re.compile(prefix + re.escape(name) + r'\s*\[\s*\]\s*=\s*\{(.*?)\};', re.S)
+        arrays = list(pattern.finditer(t, 0, use.start()))
+        if not arrays:
+            errors.append(f'{location(use)}: array {name} not found')
+            return
+        for item in entry.finditer(t, *arrays[-1].span(1)):
+            add(dev, item)
+
     # The built-in VxDs: every "struct ddb X = { .req_device = N }" whose
     # table a vmm_builtin(&X, TAB, n, ARRAY, ns) call fills. A service is
     # there when ARRAY (the builtin_svc array defined last before the
@@ -190,64 +208,50 @@ def our_vxd_services(root=None):
     # directly, through a function-like macro whose body does (TAB_FN,
     # C(n, f)), or from a { N, fn } array in a loop (TAB[A[i].n] = ...).
     # Handlers named *unimpl* are the kernel's "not implemented" thunks.
-    for f in sorted(os.listdir(kdir)):
-        if not f.endswith('.c'):
-            continue
+    vmm = {'vmm.c', 'vmmpage.c', 'vmmev.c', 'config.c'}
+    sources = {name for name in os.listdir(kdir) if name.endswith('.c')}
+    for f in sorted(sources | vmm):
         t, defs = source(f)
+        if f in vmm:
+            for m in re.finditer(r'\bc?reg\s*\(\s*' + ARG + r'\s*,\s*(\w+)', t):
+                add(1, m)
+            for m in re.finditer(r'\bsvc_tab\s*\[\s*' + ARG + r'\s*\]\s*=(?!=)\s*([^;]+);', t):
+                add(1, m)
+
         ddbs = {}
         for m in re.finditer(r'\bstruct\s+ddb\s+(\w+)\s*=\s*\{([^;]*?)\};', t, re.S):
-            r = re.search(r'\.req_device\s*=\s*' + ARG, m.group(2))
+            r = re.compile(r'\.req_device\s*=\s*' + ARG).search(t, *m.span(2))
             if r:
-                ddbs[m.group(1)] = (r.group(1), m)
+                ddbs[m.group(1)] = r
         tabs = {}
-        for m in re.finditer(r'\bvmm_builtin\(\s*&(\w+)\s*,\s*(\w+)\s*,[^,]+,\s*(\w+)\s*,', t):
+        for m in re.finditer(r'\bvmm_builtin\s*\(\s*&(\w+)\s*,\s*(\w+)\s*,[^,]+,\s*(\w+)\s*,', t):
             if m.group(1) not in ddbs:
                 continue
-            arg, dm = ddbs[m.group(1)]
-            dev = service_number(arg, defs, '%s:%d' % (f, t.count('\n', 0, dm.start()) + 1), errors)
-            if dev is None:
-                continue
-            if dev == 1:
+            dm = ddbs[m.group(1)]
+            dev = service_number(dm.group(1), defs, location(dm, 1), errors)
+            if dev is None or dev == 1:
                 continue                # VMM: reg/creg/svc_tab above
             tabs[m.group(2)] = dev
-            arrays = list(re.finditer(r'\bbuiltin_svc\s+' + re.escape(m.group(3)) +
-                                      r'\s*\[\]\s*=\s*\{(.*?)\};', t[:m.start()], re.S))
-            if not arrays:
-                errors.append('%s:%d: builtin_svc array %s not found' %
-                              (f, t.count('\n', 0, m.start()) + 1, m.group(3)))
-                continue
-            a = arrays[-1]
-            for e in re.finditer(r'\{\s*' + ARG + r'\s*,\s*(\w+)\s*\}', a.group(1)):
-                if 'unimpl' not in e.group(2):
-                    add(dev, e.group(1), t, e, f, defs)
+            add_array(dev, m.group(3), m, r'\bbuiltin_svc\s+')
         if not tabs:
             continue
         tabre = '|'.join(map(re.escape, tabs))
         # TAB[N] = handler;
-        for m in re.finditer(r'(?<![\w.>])(' + tabre + r')\[\s*' + ARG + r'\s*\]\s*=(?!=)\s*([^;]+);', t):
-            if 'unimpl' not in m.group(3):
-                add(tabs[m.group(1)], m.group(2), t, m, f, defs)
+        for m in re.finditer(r'(?<![\w.>])(' + tabre + r')\s*\[\s*' + ARG + r'\s*\]\s*=(?!=)\s*([^;]+);', t):
+            add(tabs[m.group(1)], m, 2)
         # TAB_FN(TAB, N, fn) and #define M(n, f) TAB[n] = ...
-        for m in re.finditer(r'\bTAB_FN\(\s*(' + tabre + r')\s*,\s*' + ARG + r'\s*,\s*(\w+)', t):
-            if 'unimpl' not in m.group(3):
-                add(tabs[m.group(1)], m.group(2), t, m, f, defs)
+        for m in re.finditer(r'\bTAB_FN\s*\(\s*(' + tabre + r')\s*,\s*' + ARG + r'\s*,\s*(\w+)', t):
+            add(tabs[m.group(1)], m, 2)
         for d in re.finditer(r'^[ \t]*#[ \t]*define[ \t]+(\w+)\((\w+)\s*,\s*(\w+)\)\s*\(?\s*(' +
-                             tabre + r')\[\s*\2\s*\]\s*=', t, re.M):
+                             tabre + r')\s*\[\s*\2\s*\]\s*=', t, re.M):
             if d.group(1) == 'TAB_FN':
                 continue
-            for m in re.finditer(r'\b' + re.escape(d.group(1)) + r'\(\s*' + ARG + r'\s*,\s*(\w+)', t[d.end():]):
-                if 'unimpl' not in m.group(2):
-                    add(tabs[d.group(4)], m.group(1), t[d.end():], m, f, defs)
+            call = re.compile(r'\b' + re.escape(d.group(1)) + r'\s*\(\s*' + ARG + r'\s*,\s*(\w+)')
+            for m in call.finditer(t, d.end()):
+                add(tabs[d.group(4)], m)
         # TAB[A[i].n] = A[i].fn; over "{ N, fn }" entries of A
-        for m in re.finditer(r'(?<![\w.>])(' + tabre + r')\[\s*(\w+)\[\s*\w+\s*\]\.\w+\s*\]\s*=', t):
-            arrays = list(re.finditer(r'\b' + re.escape(m.group(2)) + r'\s*\[\]\s*=\s*\{(.*?)\};',
-                                      t[:m.start()], re.S))
-            if not arrays:
-                errors.append('%s:%d: array %s not found' % (f, t.count('\n', 0, m.start()) + 1, m.group(2)))
-                continue
-            for e in re.finditer(r'\{\s*' + ARG + r'\s*,\s*(\w+)\s*\}', arrays[-1].group(1)):
-                if 'unimpl' not in e.group(2):
-                    add(tabs[m.group(1)], e.group(1), t, e, f, defs)
+        for m in re.finditer(r'(?<![\w.>])(' + tabre + r')\s*\[\s*(\w+)\[\s*\w+\s*\]\.\w+\s*\]\s*=(?!=)', t):
+            add_array(tabs[m.group(1)], m.group(2), m, r'\b')
     # NTKERN.VXD's service table (ntkern/vxd/ddb.asm), which the kernel
     # loads for a VxD that links to it
     with open(os.path.join(root, 'ntkern', 'vxd', 'ddb.asm')) as fh:

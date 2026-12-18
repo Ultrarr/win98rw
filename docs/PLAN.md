@@ -43,7 +43,7 @@ build directories. Compare with Windows 98 SE on the same profile.
 | Where | Start here | What decides the next step |
 |---|---|---|
 | 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| QEMU | [B · games](plan/games.md#b-games) | Worms ran its menus and a full match in QEMU and on BASE PCI (B03 Done); X-COM flips as on SE and reached combat (B04 Partial); next the Diablo and Dungeon Keeper levels from installed copies (B04), then B05. |
+| QEMU | [B · games](plan/games.md#b-games) | Worms ran its menus and a full match in QEMU and on BASE PCI (B03 Done); X-COM flips as on SE and reached combat (B04 Partial); next the Diablo and Dungeon Keeper levels from installed copies (B04). B05 through B09 are done. |
 | Host | [Driver pack priority gaps](DRIVERPACK-SURVEY.md#priority-gaps) | ES1688 (BASE, ESS) registers its DirectSound HAL on 86Box and its IRQ 7 reaches the driver ([G09b](plan/vxd.md#g09-directsound-vxd), Done); next: DSOUND.DLL buffers through a registered `IDsDriver` (G09c). Wave playback with ES1688 on 86Box is an open issue there. |
 
 A reproducible kernel hang or heap corruption takes priority. Use the next
@@ -55,7 +55,7 @@ Keep isolated checks and full test order distinct.
 | Area | Order and scope |
 |---|---|
 | [A · 2D and GDI](plan/games.md#a-directdraw-and-gdi) · [B · games](plan/games.md#b-games) | Keep the paired graphics checks as controls. Follow real calls through a scene, a mode or focus change, exit and restart. |
-| [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Prioritize Rage Pro and LT Pro, then XL. Prepare Mobility packages in parallel. Radeon drawing depends on a suitable video BIOS. |
+| [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Keep the Stage C results as controls. D04 needs an RV100 command processor. Apply the D08 package and subsystem checks before testing Mobility cards. |
 | [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
 | [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Follow failures in applications, drivers and installers. Measure loader and disk waits before changing locks. |
 | [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Stay on emulators until hardware testing is explicitly authorized. |
@@ -134,12 +134,12 @@ Left:
 
 ## Known problems
 
-- [Rage Pro AGP with BASE](plan/display.md#c01-rage-pro) can fault on the
-  first desktop. The [second BASE client on PCI](plan/games.md#a-directdraw-and-gdi)
-  also hangs on SE in 86Box 11669. Use fresh boots for independent runs.
-- [Mercenaries with SB16](plan/directx.md#f05a-mercenaries) can stop at
-  the menu. The cause is still open.
-
+- The [second BASE desktop on PCI](plan/games.md#a-directdraw-and-gdi)
+  after text mode hangs on both systems in 86Box 11669. Use fresh boots
+  for independent runs.
+- With the [ATI video BIOS on QEMU](testing/radeon.md#with-an-ati-video-bios),
+  both systems wait for the RV100 command processor during EnableDevice.
+  QEMU does not emulate it.
 - The first megabyte is the DOS VM's. A Win32 program's data selector
   (DS, ES, SS, made by W32RUN) is expand-down and refuses offsets 0-3FFh,
   as Windows 98's stops programs below 4 MiB: a write through a null

@@ -110,10 +110,10 @@ the ring for it.
 
 ### The mixer's thread
 
-The mixer runs on a thread of DSOUND's own in each process that has the
-card open (`mix_run` in `mix.c`), every 10 ms at the highest priority,
-as Windows 98's DirectSound has a mixer thread of its own. The program's
-DirectSound calls also mix, under the same lock, before they answer.
+When a process opens the card, `mix_run` in `mix.c` starts a DirectSound
+thread at `THREAD_PRIORITY_TIME_CRITICAL`. It sleeps 10 ms between
+mixing attempts. The program's DirectSound calls also mix under the same
+lock. If thread creation fails, only those calls drive the mixer.
 Nothing else does: until 16 December 2026 WINMM's pump mixed for
 DirectSound on whichever thread of the program entered WINMM
 (`timeGetTime`, the idle hook). A program may suspend its main thread

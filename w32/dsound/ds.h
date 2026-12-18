@@ -113,8 +113,8 @@ int card_writeprimary(void);            /* an object of the process has DSSCL_WR
 
 
 /* Threads of a process preempt each other in program code, and DSOUND is
- * program code (a private DLL): its methods and the mixer (run from
- * WINMM's pump, in whichever thread yields) hold ds_cs. */
+ * program code (a private DLL). Its methods hold ds_cs. The mixer
+ * thread tries the same lock and skips a busy tick. */
 extern CRITICAL_SECTION ds_cs;
 static inline void ds_lock(void) { EnterCriticalSection(&ds_cs); }
 static inline void ds_unlock(void) { LeaveCriticalSection(&ds_cs); }
@@ -139,7 +139,6 @@ HRESULT duplex_new(REFIID iid, void **out);
 
 /* mix.c */
 void mix_init(void);
-void WINAPI ds_pump(void);
 void mix_run(int on);
 void mix_update(void);                  /* mix up to the lead now (all objects' buffers) */
 u32 buf_play_cursor(struct dsbuf *b);   /* frames */

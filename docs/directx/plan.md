@@ -113,8 +113,9 @@ Windows 98 installation or the vendor's package
 | DirectDraw over the driver's HAL through the DirectDraw escapes, Win16 `DDHAL_*` functions and `native.c` ([DDHAL](../cleanroom/ddhal.md)) | Cirrus blits, locks and vertical blank (#85, #105). On supported configurations the runtime also uses [driver modes](ddraw.md#display), [primary flips](ddraw.md#page-flips), [overlays](ddraw.md#overlays) and [nonlocal memory](../cleanroom/gart.md#7-directdraw-nonlocal-heaps). Check each capability on its own driver. |
 | Laptop drivers | Windows 98 supplies Cirrus 7548 (`CIRRUSMM.DRV`) and C&T 65550 (`CHIPS.DRV`). NeoMagic NM2200 and Rage Mobility M1 need vendor drivers (`NMGC5.DRV`, `ATI2DRAE.DRV`; #88). Emulated substitutes cannot validate those chips. |
 
-The host still needs support for sound VxDs that expose a DirectSound
-HAL and for Windows 98 VJoyD mini-drivers for digital joysticks.
+The [DirectSound VxD](../plan/vxd.md#g09-directsound-vxd) accepts HAL
+registration. Playback through that HAL and support for Windows 98
+VJoyD mini-drivers for digital joysticks remain open.
 
 ### Display driver checks in 86Box
 
@@ -129,14 +130,15 @@ and [how to test](../testing/display.md#the-desktop-on-the-windows-98-driver).
 |---|---|---|
 | GD5429 VLB | Windows 98 SE CIRRUSMM.DRV passed drawing and HAL discovery. ReEnable restored the driver's 8-bit primary after the 16-bit VBE intro. [Race results](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) | Full-screen HAL operations beyond the desktop mode |
 | Trio64V2/DX PCI | [Windows 98 SE DXS3.INF](../testing/s3.md) on the 486 PCI control. Win16 readback passed at 16 bpp. HALTEST verified the primary and HAL after 8 → 16 → 8 and 16 → 8 → 16 bpp. [NFS II SE](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) returns to S3 for the race from an 8-bit desktop. | Check CPUs with MTRRs separately. Other depths still need VBE. |
-| Rage Pro PCI and AGP | [Earlier ATIR3 runs](../testing/rage-pro.md) passed GDI, HAL copies and depth changes. [Full BASE](../testing/rage-pro.md#ati-base-with-the-default-settings) passes on PCI. A later AGP run faults before the first desktop with `eBMMode=01`. The [00 control](../testing/rage-pro.md#ati-base-with-ebmmode-off) is distinct. | [C01](../plan/display.md#c01-rage-pro) covers the AGP fault and ATIR3 after #446. [C06b](../plan/display.md#c06-nonlocal-video-memory) needs the full AGP desktop. |
-| Rage LT Pro AGP and XL PCI | Both passed [DISPCHK /D from 8 bpp](../testing/rage-pro.md#ati-base-with-the-default-settings) with BASE. | [C02 and C03](../plan/display.md#c-rage-and-agp) extend the mode and HAL checks. |
-| Radeon 7000 (QEMU control) | [EXTRA on RV100](../testing/radeon.md) installs and passes InquireInfo. The default boot registers 20 functions (D03). SE also sets carry and skips CONFIG_START. | [D04](../plan/display.md#d-radeon-and-mobility) needs an ATI video BIOS to compare EnableDevice. |
+| Rage Pro PCI and AGP | [BASE and ATIR3](../plan/display.md#c01-rage-pro) pass with the default start. On AGP, BASE exposes the [28 MiB nonlocal heap](../plan/display.md#c06-nonlocal-video-memory). | Use fresh boots for [independent PCI probes](../plan/games.md#a-directdraw-and-gdi). Keep the [eBMMode=00 control](../testing/rage-pro.md#ati-base-with-ebmmode-off) separate. |
+| Rage LT Pro AGP and XL PCI | Both passed [BASE mode and HAL checks](../testing/rage-pro.md#lt-pro-agp-and-xl-pci-with-the-default-start) and reached the Jazz 2 game loop. | [C02 and C03](../plan/display.md#c-rage-and-agp) cover emulated cards. The [M1](../ATI.md) panel and power states still need hardware checks. |
+| Radeon 7000 (QEMU control) | [RV100 with EXTRA](../testing/radeon.md) registers 20 functions with default PnP. With the ATI BIOS, win98rw and SE set up the same PCI GART and command ring. | [D04](../plan/display.md#d-radeon-and-mobility) requires a model with an RV100 command processor to finish EnableDevice. |
 
 The S3 mini-VDD skips DDRAW service 1 when the processor has no
 variable write-combining MTRRs and service 0 reports that fact.
-Keep the [documented caller cleanup](../cleanroom/vxd-services.md)
-for existing clients, including `tests/dioctest.asm`. The S3 failure
+[DDRAW service 1](../cleanroom/vxd-services.md#17-the-directdraw-devices-services-for-display-vxds)
+removes its four arguments (`stdcall`). DIOCTEST saves ESP around the
+call and checks that zero argument bytes remain. The S3 failure
 after VDD function 82h was a separate Win16 call to USER.602.
 
 ## Wine

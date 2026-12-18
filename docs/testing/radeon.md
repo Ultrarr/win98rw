@@ -209,8 +209,9 @@ the class code and a rejected read crossing the 256-byte boundary.
 For a display with an
 assigned memory BAR0, TESTVXD compares it with the first memory base
 from CM_Get_Alloc_Log_Conf and checks for a nonzero length. The video test disks
-install VDDTEST.INF. The Cirrus boot checks that display notification
-is off by default. The ATI boot selects TESTVXD.VXD by name and checks
-the load type and devnode against DISPLAYINFO. Before accepting
+install VDDTEST.INF. [mkimages.sh](../../scripts/mkimages.sh) explicitly
+sets `W98RW_VDD_PNP=0` on the Cirrus disk (`video.img`), so there must be
+no display notification. The ATI disk (`ati.img`) uses default PnP.
+TESTVXD.VXD checks the load type and devnode against DISPLAYINFO. Before accepting
 the node, TESTVXD also checks that the earlier VDD service 14h reply
 already contained the `w16disp.drv` name installed by VDDTEST.INF.
