@@ -498,3 +498,11 @@ $(B)/QZTEST.EXE: tests/qztest.c tests/video/frames.h
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lole32 -lddraw -lavifil32 -lmsvfw32 -luser32 -lgdi32 -lkernel32 -lstrmiids -luuid -lgcc
+
+# MIDITEST.EXE: MIDI input (midiIn*) from W16MID.DRV or, with /S, from the
+# bench's scripted MIDI source on port EAh (86Box, docs/testing/sound.md)
+$(B)/MIDITEST.EXE: tests/miditest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lwinmm -luser32 -lkernel32 -lgcc

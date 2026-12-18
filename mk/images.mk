@@ -25,7 +25,7 @@ image-files: $(addprefix $(B)/,USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE 
 image-files: $(FONTS) $(B)/NLSTEST.EXE
 
 # Audio and input
-image-files: $(addprefix $(B)/,WINMM.DLL SNDTEST.EXE DSOUND.DLL DSDMO.DLL DSTEST.EXE RECTEST.EXE)
+image-files: $(addprefix $(B)/,WINMM.DLL SNDTEST.EXE MIDITEST.EXE DSOUND.DLL DSDMO.DLL DSTEST.EXE RECTEST.EXE)
 image-files: $(addprefix $(B)/,DINPUT.DLL DINPUT8.DLL DITEST.EXE)
 image-files: $(DMDLLS) $(B)/DMTEST.EXE
 

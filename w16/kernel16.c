@@ -1138,8 +1138,15 @@ static int bad_ptr(segptr p, u32 n, int write, int code)
     return n && (u32)OFFOF(p) + n - 1 > w16_sel_limit(sel);
 }
 
-static u32 IsBadReadPtr16(struct w16frame *f) { return (u32)bad_ptr(D(f, 2), A(f, 0), 0, 0); }
-static u32 IsBadWritePtr16(struct w16frame *f) { return (u32)bad_ptr(D(f, 2), A(f, 0), 1, 0); }
+static u32 bad_logged(segptr p, u32 n, int write)
+{
+    int r = bad_ptr(p, n, write, 0);
+    if (r && w16_trace)
+        w16_log("IsBad%sPtr(%x, %x): bad", write ? "Write" : "Read", p, n);
+    return (u32)r;
+}
+static u32 IsBadReadPtr16(struct w16frame *f) { return bad_logged(D(f, 2), A(f, 0), 0); }
+static u32 IsBadWritePtr16(struct w16frame *f) { return bad_logged(D(f, 2), A(f, 0), 1); }
 static u32 IsBadCodePtr16(struct w16frame *f) { return (u32)bad_ptr(D(f, 0), 1, 0, 1); }
 
 /* GetExePtr(handle): the module of an instance, module or segment handle */

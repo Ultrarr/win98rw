@@ -278,7 +278,7 @@ done
         -drive "file=$b/native.img,format=raw,if=ide,snapshot=on" -boot c 2>/dev/null
     rc=$?
     ok=1
-    for want in 'winmm: W16SND test wave (native)' 'SNDTEST: device W16SND test wave' 'SNDTEST: native MIDI device and mixer' 'SNDTEST: PASS' 'DSTEST: PASS' 'ALL TESTS DONE'; do
+    for want in 'winmm: W16SND test wave (native)' 'SNDTEST: device W16SND test wave' 'SNDTEST: native MIDI device and mixer' 'SNDTEST: PASS' 'MIDITEST: PASS' 'DSTEST: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || ok=0
     done
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then

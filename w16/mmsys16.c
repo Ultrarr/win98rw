@@ -45,6 +45,22 @@ static u32 DriverCallback16(struct w16frame *f)
     return 0;
 }
 
+/* MIDI input of a native driver (WINMM's drv16.c): WINMM opens the
+ * driver's input device with DCB_FUNCTION and this entry as the callback
+ * (W98RW_MIDIINCB, a private ordinal of our MMSYSTEM). The driver calls it
+ * through DriverCallback, often at interrupt time, with (hDevice, msg,
+ * dwUser, p1, p2); it goes to WINMM's hook as it is, which only queues it. */
+static void (WINAPI *midiin_hook)(u16 hdev, u16 msg, u32 user, u32 p1, u32 p2);
+
+EXPORT void WINAPI W16_SetMidiInHook(void (WINAPI *fn)(u16, u16, u32, u32, u32)) { midiin_hook = fn; }
+
+static u32 MidiInCb16(struct w16frame *f)
+{
+    if (midiin_hook)
+        midiin_hook(A(f, 14), A(f, 12), D(f, 8), D(f, 4), D(f, 0));
+    return 0;
+}
+
 /* mmio: the 16-bit calls on WINMM's buffered file I/O. A 16-bit HMMIO is
  * a slot of the handle table above; MMIOINFO is not passed on (drivers
  * read their own files with a name and flags), MMCKINFO has the same
@@ -419,6 +435,7 @@ static const struct w16entry mmsystem_e[] = {
     { 1223, 12, "mmioDescend", mmioDescend16, 0 },
     { 1224, 8, "mmioAscend", mmioAscend16, 0 },
     { 31, 22, "DriverCallback", DriverCallback16, 0 },
+    { 2001, 16, "W98RW_MIDIINCB", MidiInCb16, 0 },
     { 607, 0, "timeGetTime", timeGetTime16, 0 },
     { 32, 0, "StackEnter", nothing16, 0 },
     { 33, 0, "StackLeave", nothing16, 0 },

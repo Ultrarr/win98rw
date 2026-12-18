@@ -82,7 +82,7 @@ sound_boot=('@ECHO OFF' 'SET W98RW_PCSPKTAP=9000' 'W98RW /T /H TESTVXD.VXD' 'W32
     'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE')
 native_boot=('@ECHO OFF' 'W98RW /T' 'SET W98RW_SOUND=native' 'SET W98RW_DRV16=W16SND.DRV' \
     'SET W98RW_DRV16MORE=W16MID.DRV' 'W32RUN SNDTEST /T' \
-    'W32RUN DSTEST /T' 'DONE')
+    'W32RUN MIDITEST /T' 'W32RUN DSTEST /T' 'DONE')
 serial_boot=('@ECHO OFF' 'W98RW /T' 'W32RUN SERTEST /T' 'W32RUN W98AGENT /T' 'SERDOS /T' 'W32RUN SERTEST /T /G' 'DONE')
 
 stage_pack() {
@@ -239,8 +239,8 @@ disk sound.img -- "${sound_boot[@]}"
 disk rec.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W98RW_AC97=48' 'W32RUN RECTEST /T /R' 'DONE'
 # native.img: WINMM's backend for native 16-bit Windows 98 sound drivers
 # (w32/winmm/drv16.c) with the hand-made W16SND.DRV, a "card" that plays
-# by the clock, and W16MID.DRV (MIDI output and mixer, in C): SNDTEST and
-# DSTEST through them, no sound chip needed
+# by the clock, and W16MID.DRV (MIDI output and input and mixer, in C):
+# SNDTEST, MIDITEST and DSTEST through them, no sound chip needed
 disk native.img -- "${native_boot[@]}"
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
