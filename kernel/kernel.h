@@ -466,6 +466,7 @@ void apm_timer(void);                       /* from IRQ 0: the BIOS's events, on
 void apm_vendor_call(struct regs *r);       /* vendor API 460h-463h */
 extern int apm_armed;                       /* a Win32 thread waits for power events (318h ECX bit 3) */
 u64 vtd_counts(void);                       /* PIT counts since boot */
+u32 vtd_elapsed(u32 *last);                 /* PIT counts since *last, interrupts off */
 void vtd_speaker_rate(u32 div);             /* the PIT at div counts a sample (0: normal) */
 void vtd_add_ms(u32 ms);                    /* the clock jumps ahead */
 

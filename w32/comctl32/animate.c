@@ -8,6 +8,11 @@
  * rate, and the parent gets ACN_START and ACN_STOP in WM_COMMAND.
  * ACS_CENTER centres the frame in the window, otherwise the window takes
  * the frame's size; ACS_AUTOPLAY plays as soon as the clip is opened;
+ * the clip plays on a thread of the control's own, as the documentation
+ * says, or on a timer of the window's thread with ACS_TIMER; with the
+ * thread the program's message queue stays empty between its own
+ * messages, so its idle-time work runs while the clip plays (Half-Life's
+ * menu starts a game from MFC's idle handler under its animated logo);
  * ACS_TRANSPARENT lets the brush the parent gives for WM_CTLCOLORSTATIC
  * show where a frame has the clip's background colour (that of the first
  * pixel of frame 0); the brush may be a pattern. Written
@@ -32,6 +37,13 @@ struct an {
     int cur, from, to, left;    /* left: plays still to go, -1 for ever */
     int playing;
     u8 tcolor;                  /* ACS_TRANSPARENT: frame 0's top left pixel */
+    /* playback without ACS_TIMER: the thread and what it shares with
+     * the window's thread, all under cs */
+    CRITICAL_SECTION cs;
+    HANDLE thread, wake;        /* wake: play, stop or the window's end */
+    HWND hwnd;
+    u32 gen;                    /* changes on every play, stop and close */
+    int dead;                   /* the window is gone: the thread frees all */
 };
 
 static u32 rd32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
@@ -43,7 +55,16 @@ static void an_close(struct an *a)
     mem_free(a->at);
     mem_free(a->size);
     mem_free(a->pix);
-    memset(a, 0, sizeof *a);
+    a->file = NULL;
+    a->at = a->size = NULL;
+    a->pix = NULL;
+    a->fmt = NULL;
+    a->len = a->ncolors = a->w = a->h = a->stride = a->usec = a->nframes = a->cap = 0;
+    a->cur = a->from = a->to = a->left = 0;
+    a->playing = 0;
+    a->tcolor = 0;
+    memset(&a->bi, 0, sizeof a->bi);
+    a->gen++;
 }
 
 static int add_frame(struct an *a, u32 at, u32 n)
@@ -223,10 +244,16 @@ static void notify(HWND h, WORD code)
 
 static void stop(HWND h, struct an *a)
 {
-    if (!a->playing)
-        return;
+    EnterCriticalSection(&a->cs);
+    int was = a->playing;
     a->playing = 0;
+    a->gen++;
+    LeaveCriticalSection(&a->cs);
+    if (!was)
+        return;
     KillTimer(h, 1);
+    if (a->wake)
+        SetEvent(a->wake);
     notify(h, ACN_STOP);
 }
 
@@ -294,13 +321,19 @@ static int paint_transparent(struct an *a, HDC dc, const RECT *r, HBRUSH bk, int
     return ok;
 }
 
-static void paint(HWND h, struct an *a, HDC dc)
+/* the brush comes from the parent, which may be busy on another thread:
+ * it is asked for before the lock is taken */
+static HBRUSH background(HWND h, HDC dc)
+{
+    HBRUSH bk = (HBRUSH)SendMessageA(GetParent(h), WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)h);
+    return bk ? bk : GetSysColorBrush(COLOR_3DFACE);
+}
+
+/* under cs */
+static void paint(HWND h, struct an *a, HDC dc, HBRUSH bk)
 {
     RECT r;
     GetClientRect(h, &r);
-    HBRUSH bk = (HBRUSH)SendMessageA(GetParent(h), WM_CTLCOLORSTATIC, (WPARAM)dc, (LPARAM)h);
-    if (!bk)
-        bk = GetSysColorBrush(COLOR_3DFACE);
     if (!a->pix) {
         FillRect(dc, &r, bk);
         return;
@@ -317,6 +350,101 @@ static void paint(HWND h, struct an *a, HDC dc)
     }
 }
 
+/* the next frame to show, or -1 when the last play has ended; under cs */
+static int next_frame(struct an *a)
+{
+    int next = a->cur + 1;
+    if (next > a->to) {
+        if (a->left > 0 && --a->left == 0)
+            return -1;
+        next = a->from;
+    }
+    return next;
+}
+
+#define AN_ENDED (WM_USER + 0x7E00)     /* from the thread: the last play has ended */
+
+static void free_an(struct an *a)
+{
+    an_close(a);
+    if (a->wake)
+        CloseHandle(a->wake);
+    if (a->thread)
+        CloseHandle(a->thread);
+    DeleteCriticalSection(&a->cs);
+    mem_free(a);
+}
+
+/* a frame each clip period while playing; draws through GetDC as the
+ * window's thread would on WM_PAINT. Nothing is held while the parent is
+ * asked for its brush, so a parent that stops or closes the clip from its
+ * WM_CTLCOLORSTATIC (or is busy) never waits for this thread. */
+static DWORD WINAPI anim_thread(void *p)
+{
+    struct an *a = p;
+    for (;;) {
+        EnterCriticalSection(&a->cs);
+        if (a->dead)
+            break;
+        if (!a->playing) {
+            LeaveCriticalSection(&a->cs);
+            WaitForSingleObject(a->wake, INFINITE);
+            continue;
+        }
+        DWORD period = a->usec / 1000 ? a->usec / 1000 : 1;
+        LeaveCriticalSection(&a->cs);
+        if (WaitForSingleObject(a->wake, period) == WAIT_OBJECT_0)
+            continue;                           /* stopped, played again or closed */
+        EnterCriticalSection(&a->cs);
+        if (a->dead)
+            break;
+        if (!a->playing || !a->pix) {
+            LeaveCriticalSection(&a->cs);
+            continue;
+        }
+        int next = next_frame(a);
+        if (next < 0) {
+            a->playing = 0;
+            a->gen++;
+            LeaveCriticalSection(&a->cs);
+            PostMessageA(a->hwnd, AN_ENDED, 0, 0);
+            continue;
+        }
+        seek(a, next);
+        u32 gen = a->gen;
+        HWND h = a->hwnd;
+        LeaveCriticalSection(&a->cs);
+        HDC dc = GetDC(h);
+        if (!dc)
+            continue;
+        HBRUSH bk = background(h, dc);
+        EnterCriticalSection(&a->cs);
+        if (a->dead) {
+            ReleaseDC(h, dc);
+            break;
+        }
+        if (a->gen == gen && IsWindowVisible(h))
+            paint(h, a, dc, bk);
+        LeaveCriticalSection(&a->cs);
+        ReleaseDC(h, dc);
+    }
+    LeaveCriticalSection(&a->cs);
+    free_an(a);
+    return 0;
+}
+
+static int start_thread(HWND h, struct an *a)
+{
+    if (a->thread)
+        return 1;
+    if (!a->wake)
+        a->wake = CreateEventA(NULL, FALSE, FALSE, NULL);
+    DWORD id;
+    a->hwnd = h;
+    a->thread = a->wake ? CreateThread(NULL, 0, anim_thread, a, 0, &id) : NULL;
+    return a->thread != NULL;
+}
+
 static LRESULT play(HWND h, struct an *a, int times, int from, int to)
 {
     if (!a->pix)
@@ -327,15 +455,25 @@ static LRESULT play(HWND h, struct an *a, int times, int from, int to)
     if (from < 0 || from > to)
         return FALSE;
     stop(h, a);
+    EnterCriticalSection(&a->cs);
     a->from = from;
     a->to = to;
     a->left = times;
     seek(a, from);
+    LeaveCriticalSection(&a->cs);
     InvalidateRect(h, NULL, FALSE);
     if (!times)
         return TRUE;
+    if (!(GetWindowLongA(h, GWL_STYLE) & ACS_TIMER) && !start_thread(h, a))
+        return FALSE;
+    EnterCriticalSection(&a->cs);
     a->playing = 1;
-    SetTimer(h, 1, a->usec / 1000 ? a->usec / 1000 : 1, NULL);
+    a->gen++;
+    LeaveCriticalSection(&a->cs);
+    if (a->thread)
+        SetEvent(a->wake);
+    else
+        SetTimer(h, 1, a->usec / 1000 ? a->usec / 1000 : 1, NULL);
     notify(h, ACN_START);
     return TRUE;
 }
@@ -350,43 +488,59 @@ LRESULT WINAPI animate_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         a = mem_alloc(sizeof *a);
         if (!a)
             return FALSE;
+        InitializeCriticalSection(&a->cs);
+        a->hwnd = h;
         SET_DATA(h, a);
         return DefWindowProcA(h, m, wp, lp);
     case WM_NCDESTROY:
         KillTimer(h, 1);
-        an_close(a);
-        mem_free(a);
         SET_DATA(h, NULL);
+        if (a->thread) {                        /* the thread frees it all */
+            EnterCriticalSection(&a->cs);
+            a->dead = 1;
+            a->playing = 0;
+            LeaveCriticalSection(&a->cs);
+            SetEvent(a->wake);
+        } else
+            free_an(a);
         return DefWindowProcA(h, m, wp, lp);
     case WM_ERASEBKGND:
         return 1;
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = wp ? (HDC)wp : BeginPaint(h, &ps);
-        paint(h, a, dc);
+        HBRUSH bk = background(h, dc);
+        EnterCriticalSection(&a->cs);
+        paint(h, a, dc, bk);
+        LeaveCriticalSection(&a->cs);
         if (!wp)
             EndPaint(h, &ps);
         return 0;
     }
     case WM_TIMER: {
-        if (!a->playing)
+        if (wp != 1 || !a->playing || a->thread)
             return 0;
-        int next = a->cur + 1;
-        if (next > a->to) {
-            if (a->left > 0 && --a->left == 0) {
-                stop(h, a);
-                return 0;
-            }
-            next = a->from;
-        }
-        seek(a, next);
-        InvalidateRect(h, NULL, FALSE);
+        EnterCriticalSection(&a->cs);
+        int next = next_frame(a);
+        if (next >= 0)
+            seek(a, next);
+        LeaveCriticalSection(&a->cs);
+        if (next < 0)
+            stop(h, a);
+        else
+            InvalidateRect(h, NULL, FALSE);
         return 0;
     }
+    case AN_ENDED:                              /* ACN_STOP from the window's thread */
+        KillTimer(h, 1);
+        notify(h, ACN_STOP);
+        return 0;
     case ACM_OPENA:
     case ACM_OPENW: {
         stop(h, a);
+        EnterCriticalSection(&a->cs);
         int ok = an_open(h, a, (HINSTANCE)wp, (LPCSTR)lp, m == ACM_OPENW);
+        LeaveCriticalSection(&a->cs);
         if (ok && a->pix && (GetWindowLongA(h, GWL_STYLE) & ACS_AUTOPLAY))
             play(h, a, -1, 0, -1);
         return ok;
