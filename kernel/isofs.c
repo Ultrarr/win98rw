@@ -658,9 +658,7 @@ static int iso_mount(struct ioreq *ir)
     if (ir->flags != 0)             /* IR_FSD_MOUNT only; unmounting needs nothing */
         return 0;
     struct vrp *vr = (struct vrp *)ir->aux1;
-    /* our choice: the kernel's own CD-ROM drives only; Windows 98's CD
-     * drivers below IOS are not served yet (docs/cleanroom/isofs.md) */
-    if (!vr || vr->block_size != BLK || !ios_vrp_ours(vr))
+    if (!vr || vr->block_size != BLK || !ios_drive_cd(ir->aux2))
         return fail(ir, 1);
     struct ivol *v = NULL;
     for (u32 i = 0; i < MAX_VOL; i++)

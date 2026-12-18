@@ -91,9 +91,9 @@ programs:
   fit each VM's instance data, or the log says `vm: no room for N bytes of
   instance data`).
 - IOSTEST (`test.img`, in the kernel log as `IOSTEST: FAIL at check N`):
-  1 the hard disk's DCB was not offered to it or its calldown could not
-  be inserted, 2 `ISP_GET_FIRST_NEXT_DCB`, 3 `ISP_CREATE_IOP`, 4 a
-  synchronous read of sector 0 (status, the done flag, 55AAh, its
+  1 the hard disk's DCB was missing, EDI disagreed with the packet,
+  the insert failed or it moved the port entry, 2 `ISP_GET_FIRST_NEXT_DCB`,
+  3 `ISP_CREATE_IOP`, 4 a synchronous read of sector 0 (status, the done flag, 55AAh, its
   calldown or callback not passed), 5 an asynchronous read (no
   `IOR_callback` or a wrong handle), 6 writing sector 0 back and reading it
   again, 7 `ILB_internal_request` and its callback, 8 `ILB_enqueue_iop`

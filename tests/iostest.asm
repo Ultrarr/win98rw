@@ -29,10 +29,12 @@ AEP_dcb                 equ 0Ch
 AEP_BOOT_COMPLETE       equ 2
 AEP_CONFIG_DCB          equ 3
 DCB_expansion_length    equ 04h
+DCB_ptr_cd              equ 08h
 DCB_device_flags        equ 20h
 DCB_device_type         equ 40h
 DCB_bdd                 equ 0C3h
 DCB_DEV_PHYSICAL        equ 8000h
+CD_next                 equ 0Ch
 CD_expan_off            equ 10h
 CD_size                 equ 14h
 IOP_calldown_ptr        equ 10h
@@ -131,6 +133,8 @@ aer:
         jmp     .out
 .config:
         mov     esi, [ebx + AEP_dcb]
+        cmp     edi, esi                ; CDVSD also takes the DCB in EDI
+        jne     .bad_config
         cmp     dword [disk], 0         ; the first disk only
         jne     .out
         cmp     byte [esi + DCB_device_type], 0
@@ -138,6 +142,10 @@ aer:
         test    dword [esi + DCB_device_flags], DCB_DEV_PHYSICAL
         jz      .out
         mov     [disk], esi
+        ; Keep the port entry as a driver can do at configuration.
+        ; Inserting above it must leave the port at that address.
+        call    port_entry
+        mov     edi, eax
         mov     word [isp_cd + 0], ISP_INSERT_CALLDOWN
         mov     [isp_cd + 4], esi
         mov     dword [isp_cd + 8], request
@@ -150,7 +158,11 @@ aer:
         call    [ilb + ILB_service_rtn]
         add     esp, 4
         cmp     word [isp_cd + 2], 0
+        jne     .bad_config
+        call    port_entry
+        cmp     eax, edi
         je      .out
+.bad_config:
         mov     dword [disk], -1        ; check 1 fails
 .out:
         pop     edi
@@ -158,6 +170,15 @@ aer:
         pop     ebx
         pop     ebp
         ret
+
+; ESI = DCB. EAX = last calldown entry.
+port_entry:
+        mov     eax, [esi + DCB_ptr_cd]
+.next:  cmp     dword [eax + CD_next], 0
+        je      .last
+        mov     eax, [eax + CD_next]
+        jmp     .next
+.last:  ret
 
 ; ------------------------------------- our calldown routine and callback
 ; [esp+4] = IOP: mark our expansion area, push our callback, call down
