@@ -1,5 +1,5 @@
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos serdos done
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
 # Convert the whole list once. Pair each FOO.COM with its own foo.asm
 # before adding the common prerequisites, so $< stays the assembly file.
 TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
@@ -392,6 +392,11 @@ $(B)/IFSTEST.VXD: tests/ifstest.asm tests/ifstest.c tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/ifstest/ifstest.elf \
 		$(B)/ifstest/ifstesta.o $(B)/ifstest/ifstest.o $(LIBGCC32)
 	python3 tools/mkvxd.py $(B)/ifstest/ifstest.elf $@ IFSTEST
+$(B)/FATW32.EXE: tests/fatw32.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
 $(B)/IFSW32.EXE: tests/ifsw32.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 -march=i486 -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \

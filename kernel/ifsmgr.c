@@ -1019,6 +1019,7 @@ int ifs_rename(const char *from, const char *to, int lfn)
     q->ir.length = 0x16 | fl;
     q->ir.pos = 0x16 | fl2;         /* ir_attr2 */
     q->ir.aux1 = (u32)q->pp2;       /* ir_ppath2 */
+    q->ir.aux2 = (u32)u2;           /* ir_uFName: the new name's case (our reading) */
     e = vcall((u32)d, VFN_RENAME, IFSFN_RENAME, q);
     heap_free(q);
     return not_ready((u32)d, e);

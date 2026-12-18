@@ -8,8 +8,8 @@
  * Names are the 8.3 names DOS uses, in the 11-byte form of a directory
  * entry, upper case in the DOS code page. Long-name entries (attribute
  * 0Fh) are skipped when listing and removed with the short entry they
- * belong to when a file is deleted or renamed, as Windows 98 does; they
- * are not made. Everything goes through the disk cache (bcache.c). */
+ * belong to when a file is deleted or renamed. Long-name calls store
+ * a VFAT entry sequence. All accesses use the disk cache (bcache.c). */
 #include "kernel.h"
 #include "kfs.h"
 
@@ -835,13 +835,15 @@ static int put_long(struct vol *v, u32 dir, const struct lname *ln, const struct
     return fat_put_dirent(v, pos, e);
 }
 
-/* ln: a long name (name is then the basis of the 8.3 name), or NULL */
-int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
-                    struct dirent *e, struct dpos *pos)
+/* ln: a long name (name is then the basis of the 8.3 name), or NULL.
+ * tail 0: the caller found the 8.3 name itself free (a long name that
+ * differs from it only in case), and it is kept without a numeric tail. */
+int fat_create_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
+                     struct dirent *e, struct dpos *pos, int tail)
 {
     memset(e, 0, sizeof *e);
     memcpy(e->name, name, 11);
-    int k = ln ? short_tail(v, dir, e->name) : free_slot(v, dir, pos);
+    int k = ln && tail ? short_tail(v, dir, e->name) : ln ? 0 : free_slot(v, dir, pos);
     if (k)
         return k;
     e->attr = attr;
@@ -851,6 +853,12 @@ int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *
     e->lo = (u16)clus;
     e->hi = v->type == 32 ? (u16)(clus >> 16) : 0;
     return ln ? put_long(v, dir, ln, e, pos) : fat_put_dirent(v, pos, e);
+}
+
+int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
+                    struct dirent *e, struct dpos *pos)
+{
+    return fat_create_alias(v, dir, name, ln, attr, clus, e, pos, 1);
 }
 
 /* marks the entry and the long-name entries before it free */
@@ -898,6 +906,11 @@ static int fat_dir_empty(struct vol *v, u32 clus)
 
 int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln)
 {
+    return fat_mkdir_alias(v, dir, name, ln, 1);
+}
+
+int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
+{
     struct dirent e;
     struct dpos pos;
     int k = ln ? E_FNF : fat_lookup(v, dir, name, &e, &pos);
@@ -930,7 +943,7 @@ int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln)
     p0.idx = p0.lfn = 1;
     p0.off = 32;
     fat_put_dirent(v, &p0, &d);
-    k = fat_create_long(v, dir, name, ln, A_DIR, c, &e, &pos);
+    k = fat_create_alias(v, dir, name, ln, A_DIR, c, &e, &pos, tail);
     if (k)
         fat_free_chain(v, c);
     return k;
@@ -954,6 +967,35 @@ int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
 
 int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln)
 {
+    return fat_rename_alias(v, sdir, sname, ddir, dname, ln, 1);
+}
+
+/* Keep the alias and all metadata on a change of case. Reserve the
+ * replacement before retiring the old entry, even on a full FAT16 root.
+ * Neither unlink frees the data chain shared by the two entries. */
+int fat_recase(struct vol *v, const struct dpos *pos, const struct dirent *e, const struct lname *ln)
+{
+    if (!ln) {
+        if (pos->lfn == pos->idx)
+            return 0;
+        struct dpos old = *pos;
+        old.idx--;
+        return fat_unlink(v, &old, 0);
+    }
+    struct dpos newpos;
+    int k = put_long(v, pos->clus, ln, e, &newpos);
+    if (k)
+        return k;
+    k = fat_unlink(v, pos, 0);
+    if (k)
+        fat_unlink(v, &newpos, 0);
+    return k;
+}
+
+/* tail 0: as fat_create_alias */
+int fat_rename_alias(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
+                     int tail)
+{
     struct dirent e, x;
     struct dpos pos, xp;
     int k = fat_lookup(v, sdir, sname, &e, &pos);
@@ -963,8 +1005,10 @@ int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dna
         return E_ACC;
     u8 nn[11];
     memcpy(nn, dname, 11);
-    if (ln)
+    if (ln && tail)
         k = short_tail(v, ddir, nn);    /* the caller knows the long name is free */
+    else if (ln)
+        k = 0;                          /* and here the 8.3 name too */
     else {
         k = fat_lookup(v, ddir, dname, &x, &xp);
         if (!k)

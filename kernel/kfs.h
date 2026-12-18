@@ -58,6 +58,12 @@ int atapi_read_async(u32 i, u32 lba, u32 n, void *buf);  /* 0 started (kio_ended
 #define USBD_MAX 4
 #define DISK_USB0 ATA_MAX
 #define DISK_MAX (ATA_MAX + USBD_MAX)
+/* then volumes that IOS serves to the kernel's FAT driver for IFSMgr
+ * (fatfsd.c): sector 0 is the partition's first */
+#define DISK_IOS0 DISK_MAX
+#define IOSDISK_MAX 4
+u64 iosdisk_sectors(u32 dev);
+int iosdisk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 u64 disk_sectors(u32 dev);
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
 int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write);
@@ -186,6 +192,12 @@ struct lname {
 int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e, struct lname *ln);
 int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
                     struct dirent *e, struct dpos *pos);
+int fat_create_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
+                     struct dirent *e, struct dpos *pos, int tail);
+int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail);
+int fat_recase(struct vol *v, const struct dpos *pos, const struct dirent *e, const struct lname *ln);
+int fat_rename_alias(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln,
+                     int tail);
 int fat_put_dirent(struct vol *v, const struct dpos *pos, const struct dirent *e);
 int fat_get_dirent(struct vol *v, const struct dpos *pos, struct dirent *e);
 int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain);
@@ -232,6 +244,7 @@ static inline int kfs_ata_drive(u32 drive)
 }
 u32 kfs_dos_letters(void);                  /* drive letters DOS uses or has no room for */
 int kfs_cds_claim(u32 d);                   /* a redirected drive in DOS's table (ifsmgr.c) */
+u32 kfs_fsd_sectors(u32 drive, u32 start);
 int kfs_fsd_part(u32 dev, u32 start);       /* DOS's letter of a FAT partition left to an FSD, else -1 */
 void *kfs_r0_open(const char *full, u32 mode, u32 action, u32 attr, u32 *taken, int *err);
 int kfs_r0_rw(void *h, u32 pos, void *buf, u32 n, int write, u32 *done);
@@ -245,6 +258,20 @@ int kfs_node_readable(void *n);
 int kfs_node_runs(void *n, struct swext *ext, u32 max, u32 *cnt, u32 *dev);
 void fmap_file_changed(void *n);            /* fmap.c: a file pages come from was written */
 int bc_busy(void);                          /* bcache.c: inside a call of the cache */
+/* kfs.c for fatfsd.c: the FAT code's nodes on a volume of IFSMgr's */
+int kfs_fsd_mount(u32 dev, u32 sectors);    /* the volume's slot in vols[], -1 if not FAT */
+void kfs_fsd_unmount(u32 vi);
+void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e);   /* with a reference */
+int kfs_fsd_open_at(u32 vi, const struct dpos *p);
+void kfs_fsd_put(void *n);
+int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done);
+int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done);
+int kfs_fsd_trunc(void *n, u32 size);
+void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime, u32 *first);  /* datetime: date << 16 | time */
+void kfs_fsd_set_time(void *n, u32 datetime);
+void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr);
+int kfs_fsd_commit(void *n);
+int kfs_fsd_flush(u32 vi);
 /* kfs.c for lfn.c: full paths in 8.3 names on the kernel's FAT drives */
 int kfs_lfn_getattr(const char *full, struct dirent *e);
 int kfs_lfn_setattr(const char *full, u8 attr);

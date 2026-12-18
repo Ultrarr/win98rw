@@ -3318,6 +3318,7 @@ void vmm_init(struct regs *init)
     ifs_services();                 /* IFSMgr: file system drivers */
     vcache_services();
     vcdfsd_services();
+    fatfsd_init();
     isofs_init();
     vxdsys_services();              /* SHELL, VWIN32, VTD, VKD, DDRAW */
     if (boot.gv86_len) {

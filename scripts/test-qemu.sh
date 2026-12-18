@@ -751,7 +751,7 @@ fi
 # A second FAT16 disk. C: must stay on kfs even when requested.
 fatfsd_run() (
     set -e
-    local dir c d log rc
+    local dir c d log rc mode cpu=$1 ram=$2
     dir=$(mktemp -d "$logs/fatfsd.XXXXXX")
     trap 'rm -rf "$dir"' EXIT
     c="$dir/boot.img"
@@ -759,19 +759,49 @@ fatfsd_run() (
     cp "$b/usb.img" "$c"             # LASTDRIVE=Z
     source "$root/scripts/disk.sh"
     mkdisk "$d" 64 FATFSD
-    printf '%s\r\n' '@ECHO OFF' 'SET W98RW_FATFSD=Cd' 'W98RW /T' 'DONE' > "$dir/AUTOEXEC.BAT"
-    mcopy -o -i "$c@@32256" "$dir/AUTOEXEC.BAT" ::/
-    log="$logs/fatfsd-${1%%,*}.log"
-    rc=0
-    timeout 60 "$qemu" -cpu "$1" -m "$2" -display none -no-reboot -nic none -serial none -monitor none \
-        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
-        -drive "file=$c,format=raw,if=ide,index=0,snapshot=on" \
-        -drive "file=$d,format=raw,if=ide,index=1" -boot c || rc=$?
-    [[ $rc == 1 ]]
-    grep -q 'kfs: C: is FAT' "$log"
-    grep -q 'kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver' "$log"
-    grep -q 'ios: D: is the partition of type 6 at sector 63 of disk 1' "$log"
-    grep -q 'ALL TESTS DONE' "$log"
+    mcopy -i "$c@@32256" "$b/FATDOS.COM" "$b/FATW32.EXE" ::/
+    for mode in write read; do
+        {
+            printf '%s\r\n' '@ECHO OFF' 'SET W98RW_FATFSD=Cd' 'W98RW /T'
+            if [[ $mode == write ]]; then
+                printf '%s\r\n' 'FATDOS /T' 'W32RUN FATW32 /T' 'FATDOS /T R'
+            else
+                printf '%s\r\n' 'FATDOS /T R' 'W32RUN FATW32 /T R'
+            fi
+            printf 'DONE\r\n'
+        } > "$dir/AUTOEXEC.BAT"
+        mcopy -o -i "$c@@32256" "$dir/AUTOEXEC.BAT" ::/
+        log="$logs/fatfsd-${cpu%%,*}-$mode.log"
+        rc=0
+        timeout 60 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot -nic none -serial none -monitor none \
+            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+            -drive "file=$c,format=raw,if=ide,index=0,snapshot=on" \
+            -drive "file=$d,format=raw,if=ide,index=1" -boot c || rc=$?
+        [[ $rc == 1 ]]
+        grep -q 'kfs: C: is FAT' "$log"
+        grep -q 'kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver' "$log"
+        grep -q 'ios: D: is the partition of type 6 at sector 63 of disk 1' "$log"
+        grep -q 'ALL TESTS DONE' "$log"
+        grep -q 'fatfsd: D: FAT16 through IOS' "$log"
+        grep -q 'FATDOS: PASS' "$log"
+        if [[ $mode == write ]]; then
+            grep -q 'FATDOS: CREATED' "$log"
+            grep -q 'FATW32: PASS' "$log"
+        else
+            grep -q 'FATW32: REMOUNT PASS' "$log"
+        fi
+        # Inspect the partition without repairing it or writing through another mount.
+        dd if="$d" of="$dir/part.img" bs=512 skip=63 status=none
+        fsck.fat -n "$dir/part.img"
+        mdir -i "$dir/part.img" '::/Long Folder' > "$dir/list"
+        grep -Fq 'Shared report.txt' "$dir/list"
+        grep -Fq 'Shared result.txt' "$dir/list"
+        printf 'DOS\r\nWin32\r\n' > "$dir/want"
+        mtype -i "$dir/part.img" '::/Long Folder/Shared report.txt' | cmp - "$dir/want"
+        mtype -i "$dir/part.img" ::/LONGFO~1/SHARED~2.TXT | cmp - "$dir/want"
+        python3 -c 'import sys; sys.stdout.buffer.write(bytes(65 + i % 23 for i in range(70000)))' > "$dir/big"
+        mtype -i "$dir/part.img" '::/Long Folder/Several clusters.bin' | cmp - "$dir/big"
+    done
 )
 for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
     set -- $p
@@ -788,7 +818,7 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         echo "PASS fatfsd-${1%%,*}"; summary+="fatfsd-${1%%,*} 1/1  "
     else
         echo "FAIL fatfsd-${1%%,*}"; summary+="fatfsd-${1%%,*} 0/1  "; fail=1
-        cat "$logs/fatfsd-${1%%,*}.log"
+        cat "$logs/fatfsd-${1%%,*}-"*.log
     fi
 done
 

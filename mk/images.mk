@@ -45,7 +45,7 @@ image-files: $(addprefix $(B)/,COMTEST.EXE COMTDLL.DLL DSETUP.DLL DPLAYX.DLL DPL
 
 # Kernel, DOS and VxDs
 image-files: $(addprefix $(B)/,W98RW.COM W98RW.SYS NEWVM.COM DOSMOUSE.COM START.COM WINXW.EXE)
-image-files: $(addprefix $(B)/,TESTVXD.VXD IOSTEST.VXD IFSTEST.VXD IFSW32.EXE CDW32.EXE DIOCTEST.VXD DIOCTEST.EXE)
+image-files: $(addprefix $(B)/,TESTVXD.VXD IOSTEST.VXD IFSTEST.VXD FATW32.EXE IFSW32.EXE CDW32.EXE DIOCTEST.VXD DIOCTEST.EXE)
 image-files: $(TESTCOMS) $(FD)/boot.img
 
 # Multimedia and compatibility DLLs
