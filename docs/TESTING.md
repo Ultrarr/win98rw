@@ -23,6 +23,7 @@ Start with [the system disk](testing/boot.md#the-system-disk). For a failed chec
 | S3 | <a id="s3-trio64v2dx-on-86box"></a>[S3 Trio64V2/DX on 86Box](testing/s3.md#s3-trio64v2dx-on-86box) |
 | Cirrus GD5429 | <a id="cirrus-gd5429-on-86box"></a>[Cirrus GD5429 on 86Box](testing/gd5429.md#cirrus-gd5429-on-86box-libretto-20ct-stand-in) |
 | C&T | <a id="ct-69000-on-86box"></a>[C&T 69000 on 86Box](testing/chips.md#ct-69000-on-86box-libretto-70ct-stand-ins) |
+| Display adapters by PCI ID | <a id="display-adapters-by-pci-id"></a>[Display adapters by PCI ID](testing/display-ids.md#display-adapters-by-pci-id) · <a id="a-card-without-a-driver"></a>[A card without a driver](testing/display-ids.md#a-card-without-a-driver) |
 | AGP memory | <a id="agp-gart-on-86box"></a>[AGP GART on 86Box](testing/gart.md#agp-gart-on-86box) |
 
 ## What to send

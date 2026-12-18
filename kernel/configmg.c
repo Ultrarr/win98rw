@@ -31,6 +31,7 @@
 #include "vmmint.h"
 #include "../common/reg.h"
 #include "../common/isasound.h"
+#include "../common/stdvga.h"
 #include "ntkapi.h"
 
 #define CR_SUCCESS 0x00
@@ -883,8 +884,13 @@ static int ven_dev_of(const char *name, const char *vd)
 static void pnp_match(const char *node, u32 id)
 {
     struct rkey *e = reg_open(reg_predef(HKEY_LOCAL_MACHINE), "Enum", 0);
-    if (!e || reg_str(reg_open(e, node, 0), "Driver"))
+    /* the standard adapter (stdvga.h) gives way to an installed driver */
+    char old[24] = "";
+    const char *was = reg_str(reg_open(e, node, 0), "Driver");
+    if (!e || (was && !stdvga_is(was)))
         return;
+    if (was)
+        cpy(old, sizeof old, was);
     char hw[24] = "PCI\\VEN_";
     hex_to(hw + 8, id & 0xFFFF, 4);
     cpy(hw + 12, sizeof hw - 12, "&DEV_");
@@ -894,7 +900,7 @@ static void pnp_match(const char *node, u32 id)
         if (!hk->name || !ven_dev_of(hk->name, hw + 4))
             continue;
         for (u32 i = 0; (sub = reg_subkey(hk, i)); i++)
-            if (reg_str(sub, "Driver"))
+            if (reg_str(sub, "Driver") && !stdvga_is(reg_str(sub, "Driver")))
                 break;
         if (sub)
             break;
@@ -905,6 +911,7 @@ static void pnp_match(const char *node, u32 id)
         for (u32 j = 0; nk && (v = reg_value_at(sub, j)); j++)
             reg_set(nk, v->name, v->type, v->data, v->len);
         kprintf("configmg: %s: driver %s (installed for PCI\\%s)\n", node, reg_str(sub, "Driver"), hk->name);
+        stdvga_drop(old);
     }
 }
 
@@ -1044,6 +1051,12 @@ static void pci_display_node(u32 bus, u32 dev, u32 fn)
     pci_write(bus, dev, fn, 4, pci_read(bus, dev, fn, 4) | 7);
     dyn_key(d);
     pnp_match(d->id, id);
+    /* Windows 98's PCI enumerator's ids; with no driver, the standard
+     * adapter Windows 98 SE installs by the class code (stdvga.h) */
+    struct rkey *ek = config_dev_key(d->id, 0, NULL, 1);
+    stdvga_ids(ek, id, pci_read(bus, dev, fn, 0x2C), pci_read(bus, dev, fn, 8) & 0xFF, pci_read(bus, dev, fn, 8) >> 8);
+    if (ek && !reg_str(ek, "Driver") && stdvga_install(ek))
+        kprintf("configmg: %s: %s, driver %s\n", d->id, STDVGA_DESC, reg_str(ek, "Driver"));
     if (!display_dn)
         display_dn = d;
     kprintf("configmg: %s (node %x), IRQ %u\n", d->id, (u32)d, irq);

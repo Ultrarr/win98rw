@@ -72,6 +72,12 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
             grep -q "$want" "$log" || ok=0
         done
         grep -q 'DXTEST: windowed 16 bpp: PASS' "$log" || ok=0
+        # QEMU's VGA (1234:1111) has no driver: the standard PCI adapter
+        # of Windows 98 SE, in the registry and EnumDisplayDevices (E07);
+        # Display\0000 is the test driver W16MODE's (ROOT\W98RW0002)
+        grep -qF '"Standard PCI Graphics Adapter (VGA)" flags 15 id "PCI\VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02\BUS_00&DEV_02&FUNC_00" key "System\CurrentControlSet\Services\Class\Display\0001"' "$log" || ok=0
+        grep -qF 'Class\Display\0001\MatchingDeviceId = "PCI\CC_0300"' "$log" || ok=0
+        grep -qF '\CompatibleIDs = "PCI\VEN_1234&DEV_1111&REV_02,PCI\VEN_1234&DEV_1111,PCI\VEN_1234&CC_030000,PCI\VEN_1234&CC_0300,PCI\VEN_1234,PCI\CC_030000,PCI\CC_0300"' "$log" || ok=0
         grep -q 'W16TEST: GDI driver object: PASS' "$log" || ok=0
         grep -q 'HALTEST: rectangular heap: PASS' "$log" || ok=0
         grep -q 'HALTEST: banked display driver, [0-9]* checks: PASS' "$log" || ok=0

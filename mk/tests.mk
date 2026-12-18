@@ -46,6 +46,13 @@ $(B)/MODEPROBE.EXE: tools/modeprobe/modeprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
 
+# The display adapter's registry keys on Windows 98 and win98rw (docs/testing/display-ids.md).
+$(B)/DEVPROBE.EXE: tools/devprobe/devprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -ladvapi32 -lkernel32 -luser32 -lgcc
+
 # DirectDraw video memory management on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/VMPROBE.EXE: tools/vmprobe/vmprobe.c
 	@mkdir -p $(B)

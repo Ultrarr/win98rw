@@ -122,6 +122,62 @@ position. Our choice: when `HKLM\Enum\<full id>` has no `Driver`, the
 values of the first subkey of `HKLM\Enum\PCI\VEN_v&DEV_d` that has one
 are copied there at boot.
 
+### A display adapter without a driver
+
+Windows 98 SE was observed on QEMU with a card none of its INFs names
+by its own ids (VMware SVGA `15AD:0405`, 18 December 2026,
+[DEVPROBE](../testing/display-ids.md#a-card-without-a-driver)). At its
+first boot it installs the generic model of `MSDISP.INF` that matches the
+class code alone, `PCI\CC_0300`, without asking, and from then on the
+card has
+
+- a hardware key with the PCI enumerator's ids, for subsystem `s`,
+  revision `r` and class code `cccccc` (`cccc` without the interface
+  byte):
+  `HardwareID` = `PCI\VEN_v&DEV_d&SUBSYS_s&REV_r`,
+  `PCI\VEN_v&DEV_d&SUBSYS_s`, `PCI\VEN_v&DEV_d&REV_r&CC_cccc`,
+  `PCI\VEN_v&DEV_d&CC_cccccc`, `PCI\VEN_v&DEV_d&CC_cccc`;
+  `CompatibleIDs` = `PCI\VEN_v&DEV_d&REV_r`, `PCI\VEN_v&DEV_d`,
+  `PCI\VEN_v&CC_cccccc`, `PCI\VEN_v&CC_cccc`, `PCI\VEN_v`,
+  `PCI\CC_cccccc`, `PCI\CC_cccc`; `HWRevision` = the revision as
+  three hex digits;
+- in that key `Class` = `Display`, `ClassGUID` =
+  `{4d36e968-e325-11ce-bfc1-08002be10318}`, `DeviceDesc` = `Standard PCI
+  Graphics Adapter (VGA)`, `Mfg` = `(Standard display types)` and
+  `Driver` = the next free `Display\NNNN`;
+- a driver key with `DriverDesc` (the same name), `MatchingDeviceId` =
+  `PCI\CC_0300`, `DevLoader` = `*vdd` and `Ver` = `4.0`, plus what
+  belongs to `VGA.DRV` (`DEFAULT` with `drv` = `vga.drv`, `vdd` and
+  `Mode` = `4,640,480`; `MODES`) and to the install (`InfPath`
+  `MSDISP.INF`, `InfSection` `VGA`, `ProviderName`, `DriverDate`).
+
+`EnumDisplayDevicesA` then gives `DeviceString` = the driver key's
+`DriverDesc`, `DeviceID` = the hardware key, `DeviceKey` =
+`System\CurrentControlSet\Services\Class\Display\NNNN` and
+`StateFlags` 15h (attached, primary, VGA compatible). With the Cirrus
+driver on QEMU's 5446 the flags are the same and `DeviceString` is that
+driver's `Cirrus Logic 5446 PCI`.
+
+win98rw's kernel does the same at boot for the display node when its
+hardware key has no `Driver` after the [match above](#registry-keys-for-the-display-node)
+(`common/stdvga.c`): it writes the missing ids, the hardware key's five
+values and a driver key with `DriverDesc`, `MatchingDeviceId`,
+`DevLoader` and `Ver` (and the class key's default value `Display
+adapters`). It writes no `DEFAULT` or `MODES`: the desktop of such a card
+is GDI32's VBE path, not `VGA.DRV` at 4 bpp, and `DISPLAYINFO` keeps the
+generic driver name. Nor does it write `InfPath`: there is no INF behind
+it. That is also how the entry is recognised (`MatchingDeviceId`
+`PCI\CC_0300`, the standard name, no `InfPath`): DRVINST `/F` and the
+Control Panel's **Find drivers** list such a card as having no driver,
+so a driver of the pack can still be installed for it; DRVINST then
+empties the key before it installs into it. At boot an installed
+driver found by the match above takes the place of the standard entry,
+whose key is removed when no device uses it any more.
+`EnumDisplayDevicesA` reads the same keys as on SE, through the
+`HKEY_DYN_DATA` node whose hardware key is of class `Display`. The
+device name stays `\\.\DISPLAY1` (SE: `\\.\Display1`), the name
+`GetMonitorInfo` also gives.
+
 ### Reading dynamic device values
 
 On Windows 98 SE with BASE on Rage Pro PCI, Win16 KERNEL.225 and
