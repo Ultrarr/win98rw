@@ -173,9 +173,30 @@ static u32 GlobalReAlloc16(struct w16frame *f)    /* (h, size, flags) */
     return ghandle(old);
 }
 
+/* the selectors GlobalDOSAlloc gave out: GlobalFree releases their DOS
+ * memory as GlobalDOSFree does, as on Windows 98 SE (DOSPROBE). The
+ * Yamaha DS-XG driver takes hundreds of DOS blocks when its MIDI side
+ * starts and gives back all but one with GlobalFree. */
+static u8 dos_sels[8192 / 8];
+static int dos_sel(u16 sel) { return sel && dos_sels[sel >> 6] & (1u << ((sel >> 3) & 7)); }
+static void dos_mark(u16 sel, int on)
+{
+    if (on)
+        dos_sels[sel >> 6] |= (u8)(1u << ((sel >> 3) & 7));
+    else
+        dos_sels[sel >> 6] &= (u8)~(1u << ((sel >> 3) & 7));
+}
+
 static u32 GlobalFree16(struct w16frame *f)
 {
     int i = gfind(A(f, 0));
+    if (i < 0 && dos_sel(A(f, 0))) {
+        u16 sel = A(f, 0);
+        if (w16_dos_free(sel))
+            return sel;
+        dos_mark(sel, 0);
+        return 0;
+    }
     if (i < 0)
         return A(f, 0);
     for (u32 t = 0; t < glob[i].tiles; t++)
@@ -332,14 +353,18 @@ static u32 SelectorAccessRights16(struct w16frame *f)
     return w16_sel_rights(sel);
 }
 
-/* DOS memory: DX = paragraph, AX = selector */
+/* DOS memory: DX = paragraph, AX = selector. The size is rounded up to
+ * 32 bytes, as GlobalSize shows it on Windows 98 SE (1000 -> 1024). */
 static u32 GlobalDOSAlloc16(struct w16frame *f)
 {
-    u32 size = D(f, 0), ax = 0x0100, bx = (size + 15) >> 4, dx = 0, cf;
+    u32 size = D(f, 0), ax = 0x0100, bx = ((size + 31) & ~31u) >> 4, dx = 0, cf;
+    if (size > 0xFFFE0)
+        return 0;
     __asm__ volatile("int $0x31\n setc %b0\n movzbl %b0, %0"
                      : "=c"(cf), "+a"(ax), "+b"(bx), "=d"(dx) :: "memory", "cc");
     if (cf)
         return 0;
+    dos_mark((u16)dx, 1);
     return ((ax & 0xFFFF) << 16) | (dx & 0xFFFF);
 }
 
@@ -348,7 +373,10 @@ static u32 GlobalDOSAlloc16(struct w16frame *f)
 static u32 GlobalDOSFree16(struct w16frame *f)
 {
     u16 sel = A(f, 0);
-    return w16_dos_free(sel) ? sel : 0;
+    if (w16_dos_free(sel))
+        return sel;
+    dos_mark(sel, 0);
+    return 0;
 }
 
 /* -------------------------------------------------------------- modules */

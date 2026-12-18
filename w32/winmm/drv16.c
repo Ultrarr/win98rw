@@ -306,6 +306,8 @@ static void side_setup(struct side *s, const char *entry)
     s->caps_ch = n.caps.channels;
     if (s == &out && n.caps.name[0])
         strncpy_(card.name, n.caps.name, sizeof card.name);
+    if (n.caps.name[0])                 /* the driver's names of its devices, as SE shows them */
+        strncpy_(s == &out ? card.out_name : card.in_name, n.caps.name, sizeof card.in_name);
     if (s == &out) {
         card.mid = n.caps.mid;
         card.pid_wave = n.caps.pid;
@@ -1082,4 +1084,9 @@ void drv16_unload(void)
         call_proc(DRV_FREE, 0, 0);
     }
     n.hmod = 0;
+    if (card.drv == &drv16_drv) {       /* the next process to use WINMM loads it again */
+        card.probed = card.present = 0;
+        card.out_name[0] = card.in_name[0] = 0;
+        card.drv = NULL;
+    }
 }

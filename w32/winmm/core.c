@@ -705,16 +705,25 @@ EXPORT HTASK WINAPI mciGetCreatorTask(MCIDEVICEID id) { return NULL; }
 
 /* ------------------------------------------------------------- DLL */
 
+/* processes that have WINMM loaded: our data is shared by all of them,
+ * and so is a native 16-bit driver (drv16.c), which stays loaded until the
+ * last of them ends, as MMSYSTEM keeps its drivers on Windows 98 */
+static LONG users;
+
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
 {
     if (why == DLL_PROCESS_ATTACH) {
         BOOL (WINAPI *add)(void (WINAPI *)(void)) = (void *)kernel32("W98RW_AddIdleHook");
         if (add)
             add(idle_hook);
+        InterlockedIncrement(&users);
     }
-    if (why == DLL_PROCESS_DETACH) {    /* W32RUN ends: the devices close, the drivers go */
+    if (why == DLL_PROCESS_DETACH) {    /* a process ends: its devices close; the last one's end takes the drivers */
         W98RW_ProcessEnd(GetCurrentProcessId());
-        drv16_unload();
+        if (InterlockedDecrement(&users) <= 0) {
+            users = 0;
+            drv16_unload();
+        }
     }
     return TRUE;
 }

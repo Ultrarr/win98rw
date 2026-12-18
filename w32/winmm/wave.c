@@ -274,6 +274,8 @@ static void caps(WAVEOUTCAPSA *c, UINT id)
     c->vDriverVersion = 0x0400;
     if (id == WAVE_MAPPER)
         strncpy_(c->szPname, "Sound Mapper", sizeof c->szPname);
+    else if (card.out_name[0])
+        strncpy_(c->szPname, card.out_name, sizeof c->szPname);
     else
         snprintf_(c->szPname, sizeof c->szPname, "%s Wave Out", card.name);
     static const struct { DWORD f; u32 rate; u16 bits, ch; } fm[] = {
