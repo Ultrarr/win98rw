@@ -219,6 +219,22 @@ void n16_midi_reset(int i);
 int n16_midi_get_volume(int i, u32 *v);
 int n16_midi_set_volume(int i, u32 v);
 u32 n16_midi_message(int i, u32 m, u32 a, u32 b);
+/* MIDI input devices of a native 16-bit driver (drv16.c, midMessage) */
+int n16_midiin_count(void);
+void n16_midiin_caps(int i, MIDIINCAPSA *c);
+int n16_midiin_open(int i, u16 hdev);   /* MMSYSERR_*; input comes to midiin_from_driver */
+int n16_midiin_close(int i);
+int n16_midiin_start(int i);
+int n16_midiin_stop(int i);
+int n16_midiin_reset(int i);
+u32 n16_midiin_add(int i, void *data, u32 len, int *err);  /* the 16:16 header the driver has */
+int n16_midiin_done(int i, u32 hp);     /* bytes recorded in a header given back */
+u32 n16_midiin_message(int i, u32 m, u32 a, u32 b);
+/* ------------------------------------------------------------ midiin.c */
+void WINAPI midiin_from_driver(u16 hdev, u16 msg, u32 user, u32 p1, u32 p2);
+void midiin_pump(void);
+int midiin_busy(void);
+void midiin_process_end(DWORD pid);
 
 int fm_probe(void);
 int fm_voices(void);

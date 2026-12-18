@@ -38,7 +38,8 @@ exported names:
 | `wodMessage` | `WORD id, WORD msg, DWORD dwUser, DWORD p1, DWORD p2` (16 bytes) | wave out |
 | `widMessage` | same | wave in |
 | `modMessage`, `mxdMessage` | same | MIDI out, mixer (section 6) |
-| `midMessage`, `auxMessage` | same | MIDI in, aux (not used yet) |
+| `midMessage` | same | MIDI in (section 5.3) |
+| `auxMessage` | same | aux (not used yet) |
 
 So after the prologue (`push bp; mov bp, sp`, far return address at bp+2)
 a device entry sees p2 at bp+6, p1 at bp+10, dwUser at bp+14, msg at bp+18,
@@ -186,7 +187,49 @@ The devices come before WINMM's own (the chips belong to the driver):
 with a native driver that has MIDI devices, WINMM lists only those, as
 with a WDM driver's MIDI pin.
 
-### 5.2 `mxdMessage`
+### 5.3 `midMessage`
+
+The MIDI input devices of the same drivers (the wave driver and the
+card's `Drivers\midi` files). Message numbers and structures are those of
+the Windows 95 DDK (`mmddk.h`); the observed behaviour is from Windows 98
+SE with the Sound Blaster 16 driver on 86Box, MIDITEST
+([testing/sound.md](../testing/sound.md#midi-input-on-86box-f03)).
+
+| msg | Arguments | Notes |
+|---|---|---|
+| 53 `MIDM_GETNUMDEVS` | p1 = devnode | as for output |
+| 54 `MIDM_GETDEVCAPS` | `MDEVICECAPSEX` + devnode, or `MIDIINCAPS` (`WORD wMid, wPid, vDriverVersion; char szPname[32]; DWORD dwSupport`, 42 bytes) + size | |
+| 55 `MIDM_OPEN` | dwUser = 16:16 DWORD for the instance; p1 = `MIDIOPENDESC` as for output; p2 = flags | the driver reports through `DriverCallback(dwCallback, HIWORD(flags), hMidi, msg, dwInstance, p1, p2)`; a second open of the device: `MMSYSERR_ALLOCATED` |
+| 56 `MIDM_CLOSE` | | `MIDIERR_STILLPLAYING` while a buffer is queued |
+| 57 / 58 `MIDM_PREPARE` / `UNPREPARE` | p1 = `MIDIHDR`, p2 = size | `MMSYSERR_NOTSUPPORTED`: MMSYSTEM marks it prepared itself |
+| 59 `MIDM_ADDBUFFER` | p1 = `MIDIHDR` (64 bytes, as 5.1) | for system exclusives |
+| 60 `MIDM_START` | | time stamps count from here |
+| 61 `MIDM_STOP` | | input is dropped until the next start; a buffer half filled comes back |
+| 62 `MIDM_RESET` | | stops and gives every queued buffer back, done |
+
+What the driver reports (p1, p2 of the callback): `MIM_OPEN` 3C1h and
+`MIM_CLOSE` 3C2h (0, 0), from inside MIDM_OPEN and MIDM_CLOSE;
+`MIM_DATA` 3C3h (the message with running status filled in, status in
+the low byte; the time stamp in ms since MIDM_START); `MIM_LONGDATA`
+3C4h (the 16:16 header, the stamp of the exclusive's first byte),
+`MIM_ERROR` 3C5h and `MIM_LONGERROR` 3C6h alike. A system exclusive
+fills the queued buffers in order and each comes back when it is full or
+holds F7h, all with the same stamp. On Windows 98 SE a buffer returned
+by MIDM_RESET has `dwBytesRecorded` 0 and stamp 0, and the program sees
+those callbacks before `midiInReset` returns.
+
+How we call it: WINMM opens with `CALLBACK_FUNCTION` and, as dwCallback,
+the 16:16 address of W16HOST's private entry `MMSYSTEM.2001`
+(`W98RW_MIDIINCB`), which takes the five callback arguments and only
+puts them in WINMM's queue (the driver may call at interrupt time). The
+pump, and the calls after which a driver answers at once (open, stop,
+reset, close), hand the queue to the program: `MIM_LONGDATA`'s header is
+the program's, with `dwBytesRecorded` and `MHDR_DONE` from ours. Each
+program buffer is lent to the driver as a 16-bit header of ours over the
+program's data (a selector while the driver has it). `midiInMessage`
+passes the driver's own messages (from `DRV_USER`) on, numbers only.
+
+### 5.4 `mxdMessage`
 
 `MXDM_GETNUMDEVS` 1, `MXDM_OPEN` 3 (dwUser = 16:16 DWORD for the
 instance, p1 = `MIXEROPENDESC`: `WORD hmx; LPVOID reserved; DWORD

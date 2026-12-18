@@ -71,6 +71,7 @@ void pump(void)
     wavein_pump();
     sound_pump();
     stream_pump();
+    midiin_pump();
     /* timers last: their callbacks see the wave state up to date */
     extern void timer_pump(void);
     timer_pump();
@@ -79,7 +80,7 @@ void pump(void)
 
 static void WINAPI idle_hook(void)
 {
-    if (want && (wave_busy() || wavein_busy() || timers_busy() || sound_busy() || streams_busy()))
+    if (want && (wave_busy() || wavein_busy() || timers_busy() || sound_busy() || streams_busy() || midiin_busy()))
         pump();
 }
 
@@ -523,6 +524,7 @@ void timers_process_end(DWORD pid)
     driver_process_end(pid);
     streams_process_end(pid);
     midi_process_end(pid);
+    midiin_process_end(pid);
 }
 
 /* Milliseconds until the next timer of process pid is due: 0 when one is
@@ -670,26 +672,7 @@ EXPORT MMRESULT WINAPI midiOutGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { retu
 EXPORT MMRESULT WINAPI midiInGetErrorTextA(MMRESULT e, LPSTR b, UINT n) { return err_text(e, b, n, 0); }
 EXPORT MMRESULT WINAPI midiInGetErrorTextW(MMRESULT e, LPWSTR b, UINT n) { return err_textw(e, b, n, 0); }
 
-/* ---------------------------------------------------- MIDI input: none */
-
-EXPORT UINT WINAPI midiInGetNumDevs(void) { return 0; }
-EXPORT MMRESULT WINAPI midiInGetDevCapsA(UINT_PTR d, LPMIDIINCAPSA c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI midiInGetDevCapsW(UINT_PTR d, LPMIDIINCAPSW c, UINT n) { return MMSYSERR_BADDEVICEID; }
-EXPORT MMRESULT WINAPI midiInOpen(LPHMIDIIN h, UINT d, DWORD_PTR cb, DWORD_PTR i, DWORD fl)
-{
-    if (h)
-        *h = NULL;
-    return MMSYSERR_BADDEVICEID;
-}
-EXPORT MMRESULT WINAPI midiInClose(HMIDIIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInStart(HMIDIIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInStop(HMIDIIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInReset(HMIDIIN h) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInPrepareHeader(HMIDIIN h, LPMIDIHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInUnprepareHeader(HMIDIIN h, LPMIDIHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInAddBuffer(HMIDIIN h, LPMIDIHDR p, UINT n) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInGetID(HMIDIIN h, LPUINT id) { return MMSYSERR_INVALHANDLE; }
-EXPORT MMRESULT WINAPI midiInMessage(HMIDIIN h, UINT m, DWORD_PTR a, DWORD_PTR b) { return MMSYSERR_INVALHANDLE; }
+/* MIDI input: midiin.c */
 
 EXPORT MMRESULT WINAPI midiConnect(HMIDI a, HMIDIOUT b, LPVOID r) { return MMSYSERR_NOTSUPPORTED; }
 EXPORT MMRESULT WINAPI midiDisconnect(HMIDI a, HMIDIOUT b, LPVOID r) { return MMSYSERR_NOTSUPPORTED; }

@@ -5,6 +5,12 @@
  * line and a wave line, each with a volume and a mute control. No
  * hardware: the driver keeps what it was sent, and its own messages
  * (DRV_USER + n through midiOutMessage) give it back to SNDTEST.
+ * One MIDI input device (midMessage) plays MIDITEST's input sequences
+ * (tests/miditest.c) from a multimedia timer when midiInMessage asks
+ * (DRV_USER + 10, the sequence), and reports them through DriverCallback
+ * as a card's driver does from its interrupt: short messages with
+ * running status filled in, system exclusives into the queued buffers,
+ * time stamps in ms from midiInStart.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <mmsystem.h>
@@ -38,7 +44,24 @@
 #define CT_VOLUME 0x50030001L
 #define CT_MUTE 0x20010002L
 
+#define MIDM_GETNUMDEVS 53
+#define MIDM_GETDEVCAPS 54
+#define MIDM_OPEN 55
+#define MIDM_CLOSE 56
+#define MIDM_PREPARE 57
+#define MIDM_UNPREPARE 58
+#define MIDM_ADDBUFFER 59
+#define MIDM_START 60
+#define MIDM_STOP 61
+#define MIDM_RESET 62
+
+BOOL WINAPI DriverCallback(DWORD cb, UINT flags, HANDLE dev, UINT msg, DWORD user, DWORD p1, DWORD p2);
+
 #pragma pack(1)
+typedef struct {
+    HANDLE hmidi;
+    DWORD callback, instance, devnode, ids;
+} MOPEN;
 typedef struct {
     DWORD size, dest, source, id, flags, user, type, chans, conns, ctls;
     char sname[16], name[64];
@@ -211,6 +234,170 @@ DWORD FAR PASCAL __export mxdMessage(UINT dev, UINT msg, DWORD user, DWORD p1, D
         }
         return 0;
     }
+    }
+    return msg >= 100 ? 0 : MMSYSERR_NOTSUPPORTED;
+}
+
+/* ------------------------------------------------------- MIDI input */
+
+/* the sequences: ms after the previous event, length, bytes */
+static const BYTE seq1[] = {
+    100, 3, 0x90, 0x3C, 0x64,  50, 2, 0x3E, 0x50,  50, 2, 0xC0, 0x05,  50, 1, 0xF8,
+    50, 6, 0xF0, 0x7E, 0x7F, 0x09, 0x01, 0xF7,
+    100, 40, 0xF0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 0xF7,
+    100, 3, 0x80, 0x3C, 0x00,  50, 3, 0xE0, 0x00, 0x40,  0
+};
+static const BYTE seq2[] = { 50, 3, 0x90, 0x40, 0x64, 50, 3, 0x80, 0x40, 0x00, 0 };
+static const BYTE seq3[] = { 100, 3, 0x90, 0x41, 0x64, 0 };
+
+static MOPEN in_od;
+static DWORD in_flags, in_t0, seq_t;
+static int in_open, in_started;
+static UINT in_timer;
+static const BYTE *seq_p;
+#define NIB 8
+static MIDIHDR FAR *in_q[NIB];
+static int in_nq;
+static BYTE in_status;
+static DWORD sx_stamp;
+
+static void in_cb(UINT msg, DWORD p1, DWORD p2)
+{
+    DriverCallback(in_od.callback, HIWORD(in_flags), in_od.hmidi, msg, in_od.instance, p1, p2);
+}
+
+static void in_give_back(DWORD stamp)       /* the oldest buffer, done */
+{
+    MIDIHDR FAR *h = in_q[0];
+    int i;
+    if (!in_nq)
+        return;
+    for (i = 1; i < in_nq; i++)
+        in_q[i - 1] = in_q[i];
+    in_nq--;
+    h->dwFlags = (h->dwFlags & ~MHDR_INQUEUE) | MHDR_DONE;
+    in_cb(MIM_LONGDATA, (DWORD)h, stamp);
+}
+
+static void in_bytes(const BYTE *b, int n, DWORD stamp)
+{
+    int i;
+    if (b[0] == 0xF0) {                 /* a system exclusive through the buffers */
+        sx_stamp = stamp;
+        for (i = 0; i < n; i++) {
+            MIDIHDR FAR *h;
+            if (!in_nq)
+                return;                 /* no buffer: dropped */
+            h = in_q[0];
+            h->lpData[h->dwBytesRecorded++] = b[i];
+            if (b[i] == 0xF7 || h->dwBytesRecorded == h->dwBufferLength)
+                in_give_back(sx_stamp);
+        }
+        return;
+    }
+    {
+        DWORD m = 0;
+        if (b[0] & 0x80) {
+            if (b[0] < 0xF0)
+                in_status = b[0];
+            for (i = n - 1; i >= 0; i--)
+                m = m << 8 | b[i];
+        } else {                        /* running status, filled in */
+            for (i = n - 1; i >= 0; i--)
+                m = m << 8 | b[i];
+            m = m << 8 | in_status;
+        }
+        in_cb(MIM_DATA, m, stamp);
+    }
+}
+
+void CALLBACK __export __loadds in_tick(UINT id, UINT msg, DWORD user, DWORD a, DWORD b)
+{
+    DWORD now = timeGetTime();
+    while (seq_p && *seq_p && now - seq_t >= *seq_p) {
+        seq_t += *seq_p;
+        if (in_started)
+            in_bytes(seq_p + 2, seq_p[1], seq_t - in_t0);
+        seq_p += 2 + seq_p[1];
+    }
+    if (seq_p && !*seq_p) {
+        seq_p = 0;
+        timeKillEvent(in_timer);
+        in_timer = 0;
+    }
+}
+
+DWORD FAR PASCAL __export midMessage(UINT dev, UINT msg, DWORD user, DWORD p1, DWORD p2)
+{
+    switch (msg) {
+    case MIDM_GETNUMDEVS:
+        return 1;
+    case MIDM_GETDEVCAPS: {
+        MIDIINCAPS FAR *c = (MIDIINCAPS FAR *)p1;
+        if (p2 < sizeof *c)
+            return MMSYSERR_INVALPARAM;
+        _fmemset(c, 0, sizeof *c);
+        c->wMid = 1;
+        c->wPid = 0x78;
+        c->vDriverVersion = 0x100;
+        copy(c->szPname, "W16MID input");
+        return 0;
+    }
+    case MIDM_OPEN:
+        if (in_open)
+            return MMSYSERR_ALLOCATED;
+        in_open = 1;
+        in_od = *(MOPEN FAR *)p1;
+        in_flags = p2;
+        in_nq = 0;
+        in_started = 0;
+        *(DWORD FAR *)user = 0x4321L;
+        in_cb(MIM_OPEN, 0, 0);
+        return 0;
+    case MIDM_CLOSE:
+        if (in_nq)
+            return MIDIERR_STILLPLAYING;
+        if (in_timer)
+            timeKillEvent(in_timer);
+        in_timer = 0;
+        seq_p = 0;
+        in_open = 0;
+        in_cb(MIM_CLOSE, 0, 0);
+        return 0;
+    case MIDM_PREPARE:
+    case MIDM_UNPREPARE:
+        return MMSYSERR_NOTSUPPORTED;
+    case MIDM_ADDBUFFER: {
+        MIDIHDR FAR *h = (MIDIHDR FAR *)p1;
+        if (user != 0x4321L)
+            return MMSYSERR_INVALHANDLE;
+        if (in_nq == NIB)
+            return MMSYSERR_NOMEM;
+        h->dwBytesRecorded = 0;
+        in_q[in_nq++] = h;
+        return 0;
+    }
+    case MIDM_START:
+        in_started = 1;
+        in_t0 = timeGetTime();
+        return 0;
+    case MIDM_STOP:
+        in_started = 0;
+        if (in_nq && in_q[0]->dwBytesRecorded)
+            in_give_back(sx_stamp);
+        return 0;
+    case MIDM_RESET:
+        in_started = 0;
+        while (in_nq)
+            in_give_back(timeGetTime() - in_t0);
+        return 0;
+    case DRV_USER + 10:                 /* play sequence p1 */
+        seq_p = p1 == 1 ? seq1 : p1 == 2 ? seq2 : p1 == 3 ? seq3 : 0;
+        seq_t = timeGetTime();
+        if (seq_p && !in_timer)
+            in_timer = timeSetEvent(5, 1, in_tick, 0, TIME_PERIODIC);
+        return seq_p && in_timer ? 0 : MMSYSERR_ERROR;
     }
     return msg >= 100 ? 0 : MMSYSERR_NOTSUPPORTED;
 }

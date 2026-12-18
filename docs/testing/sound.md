@@ -160,7 +160,8 @@ it marks headers done by `timeGetTime` and answers `GETPOS`. A second
 test driver, `W16MID.DRV` (`tests/w16mid/`, C), loaded through
 `W98RW_DRV16MORE`, has a MIDI output device and a mixer: SNDTEST checks
 117-123 send it short and long MIDI messages, set its volume, and see the
-wave volume reach its mixer.
+wave volume reach its mixer. Its MIDI input device plays MIDITEST's input
+sequences ([MIDI input](#midi-input-on-86box-f03)).
 
 ### Yamaha DS-XG (YMF744) on 86Box
 
@@ -197,6 +198,50 @@ Full duplex is not tried (WINMM drives one card stream at a time).
 86Box's audio capture of this card stays silent (the YMF7xx emulation's
 output source is not one of the automation's streams), so playback is
 judged by the driver's completion times and positions.
+
+### MIDI input on 86Box (F03)
+
+`midiIn*` works through a native driver's MIDI input devices
+([cleanroom/mmsystem-drivers.md](../cleanroom/mmsystem-drivers.md#53-midmessage)).
+MIDITEST checks it with the same three input sequences from two sources:
+
+- In CI (`native.img`), `W16MID.DRV` plays them from a multimedia timer
+  and reports them through `DriverCallback` as a card's driver does.
+- On the 86Box bench, a real MIDI port: 86Box master with the bench patch
+  of the F03 recipe (private win98helpers repository,
+  `templates/cloud86box/f03`) plays a script into the card's MPU-401 input
+  when the guest sends the system exclusive `F0 7D 57 33 n F7` to a MIDI
+  port (or writes `n` to port EAh). The script times are emulated time,
+  so the stamps can be compared to the millisecond. Card: Sound Blaster 16
+  (`sb16_pnp` for SE, `sb16` with `BLASTER=A220 I5 D1 H5 P330 T6` for
+  win98rw) with `receive_input401 = 1`.
+
+Windows 98 SE with its own Sound Blaster 16 driver (`SB16SND.DRV`,
+"SB16 MIDI In [330]"), `MIDITEST /S`: PASS. What it established:
+
+- `MIM_OPEN` before `midiInOpen` returns; a second open:
+  `MMSYSERR_ALLOCATED` (4); an unprepared buffer: `MIDIERR_UNPREPARED`
+  (64); unpreparing or closing with a queued buffer:
+  `MIDIERR_STILLPLAYING` (65); `midiInGetDevCapsW` fails.
+- Short messages arrive whole, running status filled in (`3E 50` after
+  `90` comes as 00503E90h), with stamps 2 ms after the script's times;
+  the real-time F8h comes as a message of its own.
+- A 6-byte exclusive fills one 16-byte buffer; a 40-byte one fills three
+  (16, 16, 8 bytes), all three with the stamp of its first byte; flags
+  `MHDR_DONE | MHDR_PREPARED`.
+- Nothing arrives between `midiInStop` and the next `midiInStart`; after
+  the restart the stamps count from the new start.
+- `midiInReset` gives the queued buffers back, empty, with stamp 0,
+  before it returns; `MIM_CLOSE` comes from `midiInClose`.
+
+win98rw with the same driver: the Sound Blaster 16 package of SE
+(`SB16AWE.INF`, `*PNPB003`) installs with `DRVINST`, its VxD starts, and
+WINMM lists "SB16 MIDI In [330]" and "SB16 MIDI Out [330]". Opening
+either, the driver answers `MMSYSERR_BADDEVICEID` before it touches the
+MPU-401 (86Box's port log shows only the reset at boot), whatever the
+device number; the wave devices open. `SBFM.DRV` asks the MIDI driver
+through `midiOutMessage(0, 804h)` and gets an error, so its FM device is
+not listed either (SE has both). This is the open part of F03.
 
 ## HD Audio (`HDA.SYS`) on QEMU
 

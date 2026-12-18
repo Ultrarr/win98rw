@@ -47,7 +47,8 @@ $(B)/W98SYNC.EXE: tools/w98sync/w98sync.c $(OW)/binl64/wcc
 $(B)/W16MID.DRV: tests/w16mid/w16mid.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/w16mid
 	$(OWENV) wcc -q -bt=windows -bd -ml -zW -zu -we -fo=$(B)/w16mid/w16mid.obj tests/w16mid/w16mid.c
-	$(OWENV) wlink op q system windows_dll name $@ file $(B)/w16mid/w16mid.obj
+	$(OWENV) wlink op q system windows_dll name $@ file $(B)/w16mid/w16mid.obj library mmsystem.lib \
+		import DRIVERCALLBACK MMSYSTEM.31
 # W16FAIL.DLL: a 16-bit DLL whose LibMain fails, for W16TEST
 $(B)/W16FAIL.DLL: tests/w16fail.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/w16fail
