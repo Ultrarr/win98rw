@@ -430,9 +430,16 @@ static void leave_display(struct ddraw *dd, int restore)
     dd->set_mode = 0;
     if (!disp_owned)
         return;
+    int old_w = disp.w, old_h = disp.h;
     DDHAL_SETMODEDATA m = { &dd_gbl, HEL_MODE_DESKTOP, DD_OK, NULL, FALSE, FALSE };
     ddrv->cb.SetMode(&m);
     hel_desktop_palette();
+    /* the window SetDisplayMode sized to the screen is sized to the
+     * desktop again (SE, FSPROBE /B: 800x600 back to 640x480) */
+    RECT r;
+    if (dd->hwnd && !(dd->coop & DDSCL_NOWINDOWCHANGES) && (old_w != disp.w || old_h != disp.h) &&
+        GetWindowRect(dd->hwnd, &r) && !r.left && !r.top && r.right == old_w && r.bottom == old_h)
+        SetWindowPos(dd->hwnd, NULL, 0, 0, disp.w, disp.h, SWP_NOZORDER | SWP_NOACTIVATE);
     TRACE("display mode restored\n");
 }
 
@@ -550,6 +557,9 @@ static HRESULT WINAPI dd_SetCooperativeLevel(void *This, HWND hwnd, DWORD flags)
     } else if (flags & DDSCL_NORMAL) {
         if (excl_owner == dd) {
             excl_owner = NULL;
+            /* SE takes the window out of the topmost band (FSPROBE) */
+            if (dd->hwnd && IsWindow(dd->hwnd) && !(dd->coop & DDSCL_NOWINDOWCHANGES))
+                SetWindowPos(dd->hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             /* On Windows 98, an IDirectDraw (v1) cooperative level
              * transition leaves the mode for RestoreDisplayMode or
              * final Release. SetDisplayMode's interface is immaterial. */
@@ -890,6 +900,13 @@ static HRESULT WINAPI dd_TestCooperativeLevel(void *This)
         return DDERR_EXCLUSIVEMODEALREADYSET;
     if (dd->away)
         return DDERR_NOEXCLUSIVEMODE;   /* Alt+Tab took it away */
+    /* back in normal mode with a primary made in another mode (SE,
+     * FSPROBE /B: after leaving 800x600 with the surfaces kept) */
+    if (!(dd->coop & DDSCL_EXCLUSIVE))
+        for (struct surface *s = dd->surfaces; s; s = s->next)
+            if (s->is_primary && (s->desc.dwWidth != (DWORD)disp.w || s->desc.dwHeight != (DWORD)disp.h ||
+                                  s->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp))
+                return DDERR_WRONGMODE;
     return DD_OK;
 }
 

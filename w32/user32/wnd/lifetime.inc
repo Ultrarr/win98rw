@@ -361,6 +361,20 @@ static BOOL show_window(HWND h, int cmd)
             repaint_whole(w);
             activate(w, 0);
             SendMessageA(h, WM_SIZE, SIZE_RESTORED, MAKELPARAM(w->cr.right - w->cr.left, w->cr.bottom - w->cr.top));
+            /* an active window that was minimized had no focus (WM_ACTIVATE
+             * leaves it out): restored, it takes it, as on Windows 98 SE
+             * (FSPROBE: WM_SETFOCUS after WM_SIZE, keys go to it) */
+            if ((w = W(h)) == NULL)
+                return was;
+            if (w == active_w && !(w->style & WS_CHILD)) {
+                struct wnd *f = focus_w;
+                while (f && f != w)
+                    f = (f->style & WS_CHILD) ? f->parent : NULL;
+                if (!f)
+                    SetFocus(h);
+                if ((w = W(h)) == NULL)
+                    return was;
+            }
             if (!(w->style & WS_MAXIMIZE) || cmd == SW_SHOWNORMAL)
                 break;
             return was;
@@ -401,7 +415,15 @@ EXPORT BOOL WINAPI CloseWindow(HWND h) { return ShowWindow(h, SW_MINIMIZE); }
 EXPORT BOOL WINAPI IsIconic(HWND h) { struct wnd *w = W(h); return w && w->iconic; }
 EXPORT BOOL WINAPI IsZoomed(HWND h) { struct wnd *w = W(h); return w && (w->style & WS_MAXIMIZE); }
 EXPORT BOOL WINAPI IsWindow(HWND h) { return W(h) != NULL; }
-EXPORT BOOL WINAPI IsWindowVisible(HWND h) { struct wnd *w = W(h); return w && visible_chain(w); }
+/* WS_VISIBLE on the window and its parents: a minimized window is still
+ * visible (Windows 98 SE, FSPROBE) */
+EXPORT BOOL WINAPI IsWindowVisible(HWND h)
+{
+    for (struct wnd *w = W(h); w; w = w->parent)
+        if (!ISVIS(w))
+            return FALSE;
+    return W(h) != NULL;
+}
 EXPORT BOOL WINAPI IsWindowEnabled(HWND h) { struct wnd *w = W(h); return w && !(w->style & WS_DISABLED); }
 EXPORT BOOL WINAPI IsWindowUnicode(HWND h) { return FALSE; }
 EXPORT BOOL WINAPI EnableWindow(HWND h, BOOL on)

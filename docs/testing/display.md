@@ -286,6 +286,40 @@ and win98rw now give the same results except for the client area's
 height (173 lines on SE, 174 on win98rw: the caption). See
 [ddraw.md](../directx/ddraw.md#clippers-and-windowed-programs).
 
+### Leaving and regaining full screen
+
+Build `build/FSPROBE.EXE` with `make images`. Window A (a popup, the
+"game") takes exclusive mode at 640×480×8 (`/B`: 800×600×8) with one
+back buffer and a palette of its own (entry i = red i, green 3i, blue
+255−i), drawn as 16×16 colour blocks. Window B is an ordinary task
+window on a second thread. The probe logs every activation, focus,
+size, palette and key message of both windows in order, and at each
+point the foreground, active and focus windows, minimized, visible,
+topmost, the window rectangle, GDI's mode and system palette, the
+DirectDraw mode, `TestCooperativeLevel` and `IsLost`. The sequence:
+
+1. full screen; a GDI fill and an erase of window A after the Flip;
+2. Alt+Tab away: `Restore`, `Flip`, `Lock` while away; a key;
+3. Alt+Tab back: `Restore`, draw without setting the palette again, a key;
+4. to a 360×300 window in normal mode with a clipper, Alt+Tab away and back, a key;
+5. full screen again from the window;
+6. normal mode with the surfaces kept, `RestoreDisplayMode`, release.
+
+The probe writes `@ALTTAB`, `@KEY x` and `@SHOT name` and waits.
+`tools/fsprobe/fsdrive.py MONITOR_SOCKET DEBUGCON_LOG OUT_DIR` answers
+through QEMU's monitor, saves the pictures and counts how many of the
+256 blocks show the probe's palette. On win98rw run
+`W32RUN FSPROBE /T` (the `Probe=` entry of `SHELL.INI` on a copy of
+`system.img`); on Windows 98 put `FSPROBE.EXE` in the StartUp folder
+and its switches in `C:\FSPROBE.ARG`. The log goes to port E9h and,
+without `/T`, to `C:\FSPROBE.LOG`.
+
+Windows 98 SE (QuickInstall with the Cirrus driver in QEMU `-vga
+cirrus`, Pentium MMX, 64 MB) and win98rw (VBE) now give the same
+pictures (all blocks at full screen, after the return and again from
+the window; none on the desktop) and the same call results and
+states, apart from the [known differences](../directx/ddraw.md#threads-alt-tab-and-lost-surfaces).
+
 ### Surface descriptors from Lock and GetSurfaceDesc
 
 Build `build/LOCKPROBE.EXE` with `make images`. On the desktop, with

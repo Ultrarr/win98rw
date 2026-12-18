@@ -670,12 +670,12 @@ EXPORT BOOL WINAPI W98RW_DispSetStart(DWORD offset)
     }
     can_pan = 1;
 shown:
-    /* cur.fb stays at page zero for DirectDraw. A screen DC sees the
-     * page just displayed, including when the chip did the flip. */
-    if (dd_follow && screen.bits != cur.fb + offset) {
-        cursor_hide();
-        screen.bits = cur.fb + offset;
-    }
+    /* cur.fb stays at page zero for DirectDraw, and so does GDI: as on
+     * Windows 98 SE, a screen DC draws on and reads the GDI surface (the
+     * original page) whichever page a flip shows. A window painted
+     * behind a flipping program does not reach the screen until the
+     * program flips back to it (FlipToGDISurface). FSPROBE: a fill and
+     * an erase of the full-screen window after a Flip stay invisible. */
     return TRUE;
 }
 
