@@ -74,7 +74,7 @@ for raw in open(sys.argv[1], encoding='latin1'):
         feat['Blt'][k+f" {surf.get(A.get('lpDDSrcSurface'),'-')}->{surf.get(m.group(3),'?')}"]+=1
     if short=='BltFast': feat['BltFast'][dec(int(A['dwTrans'],16),FAST)+f" {surf.get(A.get('lpDDSrcSurface'),'?')}->{surf.get(m.group(3),'?')}"]+=1
     if short=='Flip': feat['Flip'][dec(int(A['dwFlags'],16),FLIP)+(' override' if A.get('lpDDSurfaceTargetOverride','0')not in('00000000','NULL') else '')]+=1
-    if short=='Lock': feat['Lock'][surf.get(m.group(3),'?')+' '+dec(int(A['dwFlags'],16),LOCK)+(' rect' if A.get('lpDestRect')!='NULL' else '')]+=1
+    if short=='Lock' and 'dwFlags' in A: feat['Lock'][surf.get(m.group(3),'?')+' '+dec(int(A['dwFlags'],16),LOCK)+(' rect' if A.get('lpDestRect')!='NULL' else '')]+=1
     if short=='BltBatch' or 'Overlay' in short or 'Gamma' in iface or 'ColorControl' in iface or short in('GetDC','ReleaseDC','IsLost','Restore','RestoreAllSurfaces','WaitForVerticalBlank','GetScanLine','GetVerticalBlankStatus','SetClipper','CreateClipper','SetHWnd','SetClipList','CreatePalette','SetPalette','SetEntries','GetCaps','FlipToGDISurface','EnumDisplayModes','GetAvailableVidMem','GetFourCCCodes','EnumSurfaces','DuplicateSurface','AddAttachedSurface','GetFlipStatus','GetBltStatus','PageLock','SetSurfaceDesc','TestCooperativeLevel','Compact','CreateDevice'):
         feat['other'][f'{meth}'+(f" flags {A['dwFlags']}" if short in('CreatePalette','WaitForVerticalBlank','EnumDisplayModes') and 'dwFlags' in A else '')+(f' = {res}' if res!='S_OK' and not re.fullmatch(r'\d+',res) else '')]+=1
 print('# calls', sum(cnt.values()))

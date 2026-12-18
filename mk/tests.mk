@@ -74,6 +74,20 @@ $(B)/FLIPPROBE.EXE: tools/flipprobe/flipprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
+# The descriptor that Lock and GetSurfaceDesc give back on Windows 98 and win98rw (docs/directx/ddraw.md).
+$(B)/LOCKPROBE.EXE: tools/lockprobe/lockprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc
+
+# The PLAY AUDIO MSF range of MCI cdaudio on Windows 98 and win98rw (docs/testing/sound.md).
+$(B)/CDAPROBE.EXE: tools/cdaprobe/cdaprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lwinmm -lkernel32 -luser32 -lgcc
+
 # GDI's colours under a DirectDraw palette on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/PALPROBE.EXE: tools/palprobe/palprobe.c
 	@mkdir -p $(B)

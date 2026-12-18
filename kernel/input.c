@@ -381,12 +381,15 @@ static void joy_read(struct regs *r)
         struct joy_edge e[JOY_MAXEDGES];
         int n = 0;
         u32 f = irq_off();
-        u64 t0 = vtd_counts();
+        /* the PIT itself: interrupts are off, and vtd_counts stands
+         * still meanwhile when the PC speaker plays samples */
+        u32 pit = 0, dt = 0;
+        vtd_elapsed(&pit);
         u16 last = 0;
         outb(0x201, 0xFF);
         for (;;) {
             u8 v = inb(0x201) & 0xF;
-            u32 dt = (u32)(vtd_counts() - t0);
+            dt += vtd_elapsed(&pit);
             u16 t16 = (u16)(dt < 0xFFFE ? dt : 0xFFFE);
             if (!n || v != e[n - 1].bits) {
                 if (n == JOY_MAXEDGES)

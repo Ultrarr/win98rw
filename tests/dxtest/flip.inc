@@ -111,7 +111,7 @@ static void t_primary2(IDirectDraw *dd)
 
     RECT area = { 17, 23, 49, 39 };
     HR(IDirectDrawSurface_Lock(front, &area, &d, DDLOCK_WAIT, NULL), DD_OK);
-    CHECK(d.dwSize == sizeof d && (d.dwFlags & DDSD_LPSURFACE) && d.lpSurface && d.lPitch >= 1280 &&
+    CHECK(d.dwSize == sizeof d && !(d.dwFlags & DDSD_LPSURFACE) && d.lpSurface && d.lPitch >= 1280 &&
           d.ddpfPixelFormat.dwRGBBitCount == 16, "DirectDraw2 primary lock descriptor");
     *(WORD *)d.lpSurface = 0x1234;
     HR(IDirectDrawSurface_Unlock(front, d.lpSurface), DD_OK);

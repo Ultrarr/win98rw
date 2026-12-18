@@ -71,6 +71,26 @@ static u32 real_count(void)
     return vtd_real_period - pcspk.sub * hw_period - (hw_period - c);
 }
 
+/* PIT counts since *last, a counter value from the call before, read
+ * from the counter itself: for a short busy wait with interrupts off.
+ * vtd_ms stands still then while the PIT ticks at the PC speaker's sample
+ * rate (the periods are counted by IRQ 0), this does not. Call it more
+ * often than once per PIT period; a period missed only makes the wait
+ * longer. *last = 0 starts a measurement. */
+u32 vtd_elapsed(u32 *last)
+{
+    outb(0x43, 0x00);
+    u32 c = inb(0x40);
+    c |= (u32)inb(0x40) << 8;
+    if (!c)
+        c = 65536;
+    if (c > hw_period)
+        c = hw_period;
+    u32 d = !*last ? 0 : *last >= c ? *last - c : *last + hw_period - c;
+    *last = c;
+    return d;
+}
+
 /* Milliseconds since boot, from the real PIT: works with interrupts off
  * as long as it is called at least once per PIT period (IRQ 0 does). */
 /* the time vtd_ms last saw, without reading the PIT: for bookkeeping

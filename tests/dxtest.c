@@ -177,6 +177,8 @@ static BYTE *lock(IDirectDrawSurface *s, LONG *pitch)
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     HR(IDirectDrawSurface_Lock(s, NULL, &d, DDLOCK_WAIT, NULL), DD_OK);
+    /* Win98 SE: the address comes back without DDSD_LPSURFACE in dwFlags */
+    CHECK(d.lpSurface && !(d.dwFlags & DDSD_LPSURFACE), "Lock flags %lx", d.dwFlags);
     if (pitch)
         *pitch = d.lPitch;
     return d.lpSurface;

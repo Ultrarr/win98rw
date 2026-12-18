@@ -304,8 +304,12 @@ static MCIERROR start(struct cda *c, u32 from, u32 to)
     c->to = to;
     c->t0 = GetTickCount();
     c->mode = MCI_MODE_PLAY;
+    /* the drive gets the last frame to play, one before "to": Windows 98
+     * SE sends 34:21:10 for a play from track 3 to track 4 at 34:21:11
+     * (CDAPROBE, docs/testing/sound.md) */
+    u32 last = to > from ? to - 1 : to;
     u8 cdb[12] = { 0x47, 0, 0, (u8)(from / 4500), (u8)(from / 75 % 60), (u8)(from % 75),
-                   (u8)(to / 4500), (u8)(to / 75 % 60), (u8)(to % 75) };
+                   (u8)(last / 4500), (u8)(last / 75 % 60), (u8)(last % 75) };
     c->real = from < to && !c->data[track_at(c, from) - 1] && !drive_cmd(c, cdb, NULL, 0);
     if (from >= to)
         ended(c);

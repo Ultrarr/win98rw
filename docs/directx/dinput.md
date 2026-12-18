@@ -84,6 +84,11 @@ mickeys) and buttons through USER32's `W98RW_MouseRaw`, at each poll
   both look the same: "no axis". Function 414h reads the port with
   interrupts off: it writes 201h and samples it, with the PIT count of
   each change, until the wanted axes have ended or 2.5 ms have passed.
+  The PIT counts come from channel 0 itself (`vtd_elapsed`), not from
+  the kernel's tick count: while WINMM plays through the PC speaker the
+  timer interrupt is the sample clock, and with interrupts off the tick
+  count stood still, so the loop never reached its 2.5 ms (Half-Life's
+  `joyGetPosEx` hung the system on 86Box, B06).
   `joy_decode` takes the time of each axis as the middle between the
   last sample before its bit fell for the last time and the first after
   (a noisy fall counts once); an axis whose bit was low at once is not a

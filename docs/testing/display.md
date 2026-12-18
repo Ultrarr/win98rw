@@ -286,6 +286,20 @@ and win98rw now give the same results except for the client area's
 height (173 lines on SE, 174 on win98rw: the caption). See
 [ddraw.md](../directx/ddraw.md#clippers-and-windowed-programs).
 
+### Surface descriptors from Lock and GetSurfaceDesc
+
+Build `build/LOCKPROBE.EXE` with `make images`. On the desktop, with
+`DDSCL_NORMAL`, it logs `dwFlags`, the pitch and whether `lpSurface` is
+set for `GetSurfaceDesc` and `Lock` of the primary (through DirectDraw
+and DirectDraw2), a 64×64 system memory surface (DirectDraw and
+DirectDraw7), the same surface after `SetSurfaceDesc` on its own memory,
+and a surface created with `DDSD_LPSURFACE`. It appends to
+`C:\LOCKPROBE.LOG` and writes every line to port E9h. Windows 98 SE
+(QuickInstall with the ATI Rage Pro driver on 86Box, 640×480×8) gives
+`100fh` and no address from `GetSurfaceDesc`, and `100fh` with the
+address from `Lock`, for every surface; see
+[ddraw.md](../directx/ddraw.md#against-windows-98).
+
 ### Off-screen video memory to the screen
 
 Build `build/VSPROBE.EXE` with `make images`. Full screen at 640×480×8

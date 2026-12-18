@@ -966,24 +966,23 @@ static int desc_ok(int slot, const void *desc)
     return desc && *(const DWORD *)desc == (slot_desc2(slot) ? sizeof(DDSURFACEDESC2) : sizeof(DDSURFACEDESC));
 }
 
-/* Fill the caller's descriptor directly. Lock only overrides the address
- * and the corresponding flag, leaving GetSurfaceDesc unchanged. */
+/* Fill the caller's descriptor directly. Win98 SE never reports
+ * DDSD_LPSURFACE: GetSurfaceDesc gives lpSurface NULL and Lock gives the
+ * address without the flag, for primary, system memory and caller's
+ * memory surfaces alike, even when SetSurfaceDesc or CreateSurface was
+ * given DDSD_LPSURFACE (LOCKPROBE, docs/directx/ddraw.md). */
 static void describe(const struct surface *s, int slot, void *desc, const DDHAL_LOCKDATA *lock)
 {
     if (slot_desc2(slot)) {
         DDSURFACEDESC2 *out = desc;
         *out = s->desc;
-        if (lock) {
-            out->dwFlags |= DDSD_LPSURFACE;
-            out->lpSurface = lock->lpSurfData;
-        }
+        out->dwFlags &= ~DDSD_LPSURFACE;
+        out->lpSurface = lock ? lock->lpSurfData : NULL;
     } else {
         DDSURFACEDESC *out = desc;
         desc_to1(out, &s->desc);
-        if (lock) {
-            out->dwFlags |= DDSD_LPSURFACE;
-            out->lpSurface = lock->lpSurfData;
-        }
+        out->dwFlags &= ~DDSD_LPSURFACE;
+        out->lpSurface = lock ? lock->lpSurfData : NULL;
     }
 }
 

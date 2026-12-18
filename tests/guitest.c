@@ -595,7 +595,8 @@ static int avi_chunk(BYTE *p, const char *id, const void *d, DWORD n)
     return 8 + (int)n + (int)(n & 1);
 }
 
-static void test_animate(HINSTANCE inst)
+/* a 4x2 clip of three frames, 100 ms each, in the temporary folder */
+static int anim_file(char *path)
 {
     /* 4x2, bottom up: 0 = black, 1 = blue, 2 = green. Frame 0 all blue,
      * frame 1 one green pixel at (1, bottom), frame 2 two at the top left */
@@ -621,14 +622,20 @@ static void test_animate(HINSTANCE inst)
     len += avi_chunk(file + len, "LIST", hdrl, (DWORD)n);
     len += avi_chunk(file + len, "LIST", movi, (DWORD)m);
     put32(file + 4, (DWORD)len - 8);
-    char path[MAX_PATH];
-    GetTempPathA(sizeof path - 16, path);
+    GetTempPathA(MAX_PATH - 16, path);
     lstrcatA(path, "GTANIM.AVI");
     HANDLE fh = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     DWORD wr = 0;
     int ok = fh != INVALID_HANDLE_VALUE && WriteFile(fh, file, (DWORD)len, &wr, NULL) && wr == (DWORD)len;
     if (fh != INVALID_HANDLE_VALUE)
         CloseHandle(fh);
+    return ok;
+}
+
+static void test_animate(HINSTANCE inst)
+{
+    char path[MAX_PATH];
+    int ok = anim_file(path);
     HMODULE cc = LoadLibraryA("COMCTL32.DLL");
     void (WINAPI *init)(void) = cc ? (void (WINAPI *)(void))(void *)GetProcAddress(cc, "InitCommonControls") : NULL;
     if (init)
@@ -656,6 +663,53 @@ static void test_animate(HINSTANCE inst)
     DeleteFileA(path);
     if (!ok)
         fail(209, "SysAnimate32: RLE frames after the first, ACS_TRANSPARENT");
+}
+
+/* SysAnimate32 plays on a thread of its own unless ACS_TIMER: the
+ * program's queue holds no WM_TIMER of the control, so PeekMessage finds
+ * it empty and MFC's idle-time work runs (Half-Life starts its game from
+ * there), while the frames still change on the screen. With ACS_TIMER
+ * the window's thread gets the control's WM_TIMER. */
+static void test_animate_thread(HINSTANCE inst)
+{
+    char path[MAX_PATH];
+    int ok = anim_file(path);
+    an_red = CreateSolidBrush(RGB(255, 0, 0));
+    WNDCLASSA wc = { 0, an_parent, 0, 0, inst, NULL, NULL, NULL, NULL, "GTANTHR" };
+    RegisterClassA(&wc);
+    HWND p = CreateWindowExA(WS_EX_TOPMOST, "GTANTHR", "", WS_POPUP | WS_VISIBLE, 0, 0, 40, 20, NULL, NULL, inst, NULL);
+    for (int tm = 0; ok && tm < 2; tm++) {
+        HWND a = CreateWindowExA(0, ANIMATE_CLASSA, "", WS_CHILD | WS_VISIBLE | (tm ? ACS_TIMER : 0), 0, 0, 4, 2, p, NULL, inst, NULL);
+        ok &= a && SendMessageA(a, ACM_OPENA, 0, (LPARAM)path) && SendMessageA(a, ACM_PLAY, (WPARAM)-1, MAKELONG(0, -1));
+        int timers = 0, empty = 0, green = 0, blue = 0;
+        DWORD t0 = GetTickCount();
+        while (ok && GetTickCount() - t0 < 700) {
+            MSG m;
+            if (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) {
+                if (m.message == WM_TIMER && m.hwnd == a)
+                    timers++;
+                DispatchMessageA(&m);
+                continue;
+            }
+            empty++;
+            HDC dc = GetDC(a);
+            COLORREF c = GetPixel(dc, 0, 0);
+            ReleaseDC(a, dc);
+            green += c == RGB(0, 255, 0);
+            blue += c == RGB(0, 0, 255);
+            Sleep(10);
+        }
+        SendMessageA(a, ACM_STOP, 0, 0);
+        ok &= green && blue;                    /* frames 2 and 0 seen */
+        ok &= tm ? timers > 0 : timers == 0 && empty > 0;
+        DestroyWindow(a);
+    }
+    DestroyWindow(p);
+    UnregisterClassA("GTANTHR", inst);
+    DeleteObject(an_red);
+    DeleteFileA(path);
+    if (!ok)
+        fail(210, "SysAnimate32 plays on its own thread, on the window's timer with ACS_TIMER");
 }
 
 /* MPR.DLL without a network: a local drive is not a connection, the rest
@@ -1130,6 +1184,7 @@ void __stdcall start(void)
     test_lock_update();
     test_show_erase(inst);
     test_animate(inst);
+    test_animate_thread(inst);
     test_halftone();
     test_mpr();
     test_cursors();

@@ -148,6 +148,16 @@ static void t_window_formats(IDirectDraw *dd, IDirectDrawSurface *primary, RECT 
     d.lpSurface = pixels;
     d.lPitch = sizeof pixels[0];
     HR(IDirectDrawSurface4_SetSurfaceDesc(rgb4, &d, 0), DD_OK);
+    /* Win98 SE (LOCKPROBE): the descriptor never reports the caller's
+     * memory; GetSurfaceDesc gives NULL, Lock the address without the flag */
+    memset(&d, 0, sizeof d);
+    d.dwSize = sizeof d;
+    HR(IDirectDrawSurface4_GetSurfaceDesc(rgb4, &d), DD_OK);
+    CHECK(!d.lpSurface && !(d.dwFlags & DDSD_LPSURFACE) && d.lPitch == sizeof pixels[0],
+          "caller's memory descriptor %lx", d.dwFlags);
+    HR(IDirectDrawSurface4_Lock(rgb4, NULL, &d, DDLOCK_WAIT, NULL), DD_OK);
+    CHECK(d.lpSurface == (void *)pixels && !(d.dwFlags & DDSD_LPSURFACE), "caller's memory lock %lx", d.dwFlags);
+    HR(IDirectDrawSurface4_Unlock(rgb4, NULL), DD_OK);
     HR(IDirectDrawSurface_Blt(primary, dr, rgb, NULL, DDBLT_WAIT, NULL), DD_OK);
     CHECK(window_pixel(29, 37) == RGB(255, 0, 0) && window_pixel(29, 29) == 0, "windowed padded RGB565");
     IDirectDrawSurface4_Release(rgb4);
