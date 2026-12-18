@@ -164,7 +164,7 @@ memory kind in local memory where SE uses the nonlocal heap first
 |---|---|---|
 | D01 | Done (#417) | Check the guest ID against the [package table](../ATI.md) before every comparison. |
 | D02 | Done (#427) | The INT 2Eh request `800000ECh` is handled. Keep `KeQueryPerformanceCounter` in VXDTEST 15. |
-| D03 | Checked with explicit PnP (#427, #430) | RV100 `1002:5159` with EXTRA registers 20 of 62 functions. SE also returns `CR=0, CF=1` and omits `CONFIG_START` for this mini-VDD. Track automatic selection in C07. |
+| D03 | Done (#427, #430, #483, #PRNUM) | RV100 `1002:5159` with EXTRA registers 20 of 62 functions. SE also returns `CR=0, CF=1` and omits `CONFIG_START` for this mini-VDD. [Rechecked on 18 December 2026](../testing/radeon.md#mini-vdd-registration-d03): the default boot and `W98RW_VDD_PNP=ATI2VXAG.VXD` give SE's answer and InquireInfo 10FF006Eh, `W98RW_VDD_PNP=0` sends no notification. |
 | D04 | Partial (#432, #442, #492, #494): matches SE as far as QEMU goes | [QEMU RV100](../testing/radeon.md#with-an-ati-video-bios) runs an ATI Radeon 7000 BIOS with a QEMU PLL patch. Five OS differences in EnableDevice fixed; win98rw now sets up the same PCI GART and CP ring as SE and waits for the CP at the same place as SE (QEMU has no CP). Require `EnableDevice` and a valid PDEVICE at 8 and 16 bpp: this needs an emulator with the RV100 command processor. |
 | D05 | After D04 | Check GDI pixel readback and both mode transitions. |
 | D06 | After D05 | Test primary ownership, Lock, copies and restore through the installed HAL. The built-in `ati.img` path is a separate control. |

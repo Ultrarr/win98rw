@@ -33,7 +33,7 @@ run. The following results are controls for those tasks.
 | [Trio64V2/DX on a 486](../testing/s3.md) | SE's driver passed pixel readback, primary Lock and HAL copies at 8 and 16 bpp. The [race](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx) returned to the 8-bit primary after the VBE intro. Keep the WC/MTRR case separate. |
 | [ATIR3 on Rage Pro](../testing/rage-pro.md) | Earlier runs with WC disabled and [SE-style fixups](../cleanroom/win16-display.md#ne-fixups-of-types-11-and-13) passed GDI depth changes, DirectDraw creation on the active screen and 16-bit HAL copies on PCI and AGP. [C01b](display.md#c01-rage-pro) repeats them on the common loader. |
 | [Full BASE](../testing/rage-pro.md#ati-base-with-the-default-settings) | PCI passed depth changes, copies and Jazz 2 with the installed defaults. On AGP an earlier pass was followed by a first-desktop fault. Keep the [override](../testing/rage-pro.md#ati-base-with-ebmmode-off) and [2D-only](../testing/rage-pro.md#ati-base-2d-control) runs separate. |
-| [Radeon 7000](../testing/radeon.md) | InquireInfo passes and explicit PnP registers the mini-VDD. SE also skips CONFIG_START. The next comparison needs [appropriate firmware](display.md#d-radeon-and-mobility). |
+| [Radeon 7000](../testing/radeon.md) | InquireInfo passes and the default boot registers the mini-VDD (D03). SE also skips CONFIG_START. The next comparison needs [appropriate firmware](display.md#d-radeon-and-mobility). |
 
 The [ATI comparison](../cleanroom/ati-base.md) records the paired tests
 for surface creation, memory placement, colour keys, flips, overlays,
