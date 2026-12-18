@@ -132,15 +132,14 @@ static void mem_release(struct surface *s)
     s->gbl.fpVidMem = 0;
 }
 
+/* The bytes stay as they were: Windows 98 SE neither clears a new
+ * surface in video memory nor a restored one (LOSTPROBE). */
 static void bind_video(struct surface *s, DWORD off)
 {
     s->gbl.lPitch = s->desc.lPitch;
-    DWORD size = (DWORD)s->desc.lPitch * s->desc.dwHeight;
     s->in_vram = 1;
     s->vram_off = off;
     s->bits = disp.fb + off;
-    dd_sync();
-    memset(s->bits, 0, size);
 }
 
 /* video memory if vram (or if want_vram and it fits), else system memory */

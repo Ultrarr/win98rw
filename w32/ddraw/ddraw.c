@@ -885,9 +885,15 @@ static HRESULT WINAPI dd_RestoreAllSurfaces(void *This)
     DD_LOCK();
     struct ddraw *dd = dd_from(This, NULL);
     CHECK_INIT(dd);
+    /* In the order the surfaces were made, up to the first that cannot
+     * be restored: its error is the result and the later ones stay lost,
+     * as on Windows 98 SE (LOSTPROBE). */
     for (struct surface *s = dd->surfaces; s; s = s->next)
-        if (!s->root && surf_is_lost(s))
-            IDirectDrawSurface7_Restore(&s->i7);
+        if (!s->root && surf_is_lost(s)) {
+            HRESULT hr = IDirectDrawSurface7_Restore(&s->i7);
+            if (FAILED(hr))
+                return hr;
+        }
     return DD_OK;
 }
 

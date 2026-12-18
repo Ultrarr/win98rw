@@ -254,9 +254,12 @@ DWORD vram_free_bytes(void)
     return n;
 }
 
-/* The native HAL reports the capacity of the heap it gave DirectDraw.
- * Its first byte can be past the visible screen and driver reservations. */
-DWORD vram_total(void) { return native_active() ? heap_end - heap_start : disp.vram_size; }
+/* The capacity of the heap, the HEL's or the one the native HAL gave
+ * DirectDraw (its first byte can be past the visible screen and driver
+ * reservations). Windows 98 SE counts the heap, not the card: with
+ * nothing allocated the total equals the free bytes, and both change
+ * with the mode (LOSTPROBE). */
+DWORD vram_total(void) { return heap_end - heap_start; }
 
 /* ----------------------------------- the heap manager for display drivers */
 

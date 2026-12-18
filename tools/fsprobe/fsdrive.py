@@ -7,7 +7,8 @@ Follows the probe's lines on the debug console (port E9h) and answers
 its requests: "@ALTTAB" sends Alt+Tab, "@KEY x" sends the key and
 "@SHOT name" saves the screen as OUT_DIR/name.png. For every picture it
 counts the 16x16 colour blocks of the probe's palette that are on the
-screen (entry i = red i, green 3i, blue 255-i). Ends at "FSPROBE: done".
+screen (entry i = red i, green 3i, blue 255-i). Ends at "FSPROBE: done"
+(or another probe's "...PROBE: done", LOSTPROBE's for one).
 Needs Pillow. Works the same for Windows 98 and win98rw.
 SPDX-License-Identifier: GPL-2.0-or-later
 """
@@ -81,7 +82,7 @@ def main():
                 os.remove(ppm)
                 w, h, hits = palette_blocks(png)
                 print(f"SHOT {name}: {w}x{h}, probe palette blocks {hits}/256", flush=True)
-            elif "FSPROBE: done" in ln:
+            elif ln.rstrip().endswith("PROBE: done"):
                 print("done", flush=True)
                 return 0
         time.sleep(0.2)
