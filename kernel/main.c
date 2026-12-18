@@ -4,6 +4,7 @@
 #include "bootinfo.h"
 
 struct bootinfo boot;
+struct bootinfo *boot_src;
 
 void kmain(struct bootinfo *bi, u32 magic)
 {
@@ -11,6 +12,7 @@ void kmain(struct bootinfo *bi, u32 magic)
         for (;;)
             hlt();
     boot = *bi;                     /* the loader's memory goes back to DOS */
+    boot_src = bi;                  /* vmm_gv86_close writes back to it */
     con_init(boot.testmode);
     kprintf("win98rw kernel: ext %u KiB, conv %u KiB, image %u bytes, cpu %x\n",
             boot.ext_kb, boot.conv_kb, boot.kernel_size, boot.cpu_sig);

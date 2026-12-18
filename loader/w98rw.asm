@@ -51,9 +51,7 @@ NEED_FEATURES equ 1 << 23                       ; MMX
 ; INT 2Fh hook). W98RW stays resident with just these bytes, as WIN.COM does.
         align   16
 v86_stubs:   times 256 db 0
-; Global V86 data areas of VxDs (_Allocate_Global_V86_Data_Area)
-v86_pool:    times 1024 db 0
-V86_POOL_LEN equ $ - v86_pool
+V86_STUBS_LEN equ $ - v86_stubs
 ; V86MMGR's API translation buffer (DOS calls on behalf of VxDs)
         align   16
 xlat_buf:    times 2048 db 0
@@ -62,6 +60,12 @@ XLAT_BUF_LEN equ $ - xlat_buf
 ; programs look for at offset 0Ah (the kernel writes it, kernel/ems.c)
         align   16
 emm_dev:     times 64 db 0
+; Global V86 data areas of VxDs (_Allocate_Global_V86_Data_Area) and of the
+; kernel. Last: only the part used by the end of initialisation stays
+; resident (the kernel writes that length to bi_gv86_len, v86_entry).
+        align   16
+v86_pool:    times 16384 db 0
+V86_POOL_LEN equ $ - v86_pool
 resident_end:
 
 SEL_CODE32 equ 08h
@@ -476,7 +480,7 @@ cpu_ok:
         call    font_info
         call    apm_info
         mov     word [bi_stub_off], v86_stubs
-        mov     word [bi_stub_len], v86_pool - v86_stubs
+        mov     word [bi_stub_len], V86_STUBS_LEN
         mov     ax, cs
         mov     [bi_stub_seg], ax
         mov     ax, cs
@@ -749,7 +753,9 @@ v86_entry:
         je      .keepenv
         mov     word [2Ch], 0
 .keepenv:
-        mov     dx, (resident_end - $$ + 100h + 15) >> 4
+        mov     dx, [bi_gv86_len]       ; what the kernel kept of the pool
+        add     dx, v86_pool - $$ + 100h + 15
+        shr     dx, 4
         mov     ax, 3100h               ; stay resident (stubs); DOS keeps running in VM 1
         int     21h
 

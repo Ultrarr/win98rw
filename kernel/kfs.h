@@ -204,6 +204,7 @@ int fat_flush_info(struct vol *v);
 
 /* kfs.c */
 void kfs_init(void);
+void kfs_v86_reserve(void);         /* global V86 data while it can be had (MSCDEX header) */
 void kfs_timer(void);
 struct regs;
 int kfs_int2f(struct regs *r);

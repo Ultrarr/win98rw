@@ -6,7 +6,9 @@ QEMU, `W98RW /T`). The list of VMM and device services the kernel does not
 have yet comes from the kernel's own log lines (`... is not implemented`,
 `device N service M is not available`).
 
-Last run: 2026-12-08, `main` after #184, QEMU 8.2 (`-cpu pentium3 -m 64`).
+Last run: 2026-12-08, `main` after #184, QEMU 8.2 (`-cpu pentium3 -m 64`);
+`NDIS2SUP` and `VRTWD.386` again on 2026-12-18 (G06, QEMU 8.2), after the
+global V86 data area grew to 16 KiB.
 Files: the VxDs of the reference Windows 98 SE install (QuickInstall
 "micro", 98lite; `docs/BENCH.md`), `WINDOWS\SYSTEM`, `WINDOWS\SYSTEM\VMM32`
 and `WINDOWS\SYSTEM\IOSUBSYS`. Never commit those files.
@@ -61,13 +63,27 @@ on the system disk.
 | `LPT`, `SERIAL`, `PARALINK` | fail alone, run with `WITH=VCOMM.VXD` | need VCOMM (device 2Bh) |
 | `UNIMODEM` | fails init, also with VCOMM | modems are out of scope |
 | `WDMMDMLD` | fails init | VXDLDR service 0Bh (the PE loader's) |
-| `NDIS2SUP` | fails init | `_Allocate_Global_V86_Data_Area` of 4096 bytes refused |
-| `VRTWD.386` | crashes (debug trap in its init) | after the same refused `_Allocate_Global_V86_Data_Area` |
+| `NDIS2SUP` | fails init | since G06 its 4096-byte page-aligned global V86 block is given; it then asks `_Allocate_Temp_V86_Data_Area` (24 bytes) in Sys_Dynamic_Device_Init, which dynamic VxDs do not get (it declares dynamic loading, so the kernel sends that message, also when loaded at boot) |
+| `VRTWD.386` | runs its init, stops at run time | since G06 its global V86 blocks (1024 and 4096 bytes) are given and it initialises (`1 VxD(s) running`); once DOS runs it calls kernel function 0EBh by `INT 2Eh`, which is not identified ([vxd-services.md](cleanroom/vxd-services.md) section 16.1), and the kernel stops there |
 | `NWLINK`, `VDHCP.386`, `VREDIR`, `WSOCK`, `WSOCK2`, `FILESEC` | fail init | network devices (NDIS 28h, 480h and up) that are not there; networking is out of scope |
 | `MSANALOG`, `MSGAME` | refuse `Sys_Dynamic_Device_Init` | joystick minidrivers, loaded through VJOYD for a device; nothing missing in the log |
 | `PCI` | refuses `Sys_Dynamic_Device_Init` | nothing missing in the log; the kernel enumerates PCI itself |
 | `VFD` | fails init | VFBACKUP (36h), a device of the `VMM32.VXD` bundle |
 | `VFAT` | hangs | PAGESWAP (07h) and PERF (48h), devices of the bundle; IFSMgr service 51h; `_GetVMPgCount` |
+
+### Real-mode initialisation
+
+A VxD may have a real-mode initialisation entry: the LE header's entry
+point (`eip` object, nonzero) in a 16-bit object, which Windows 98's
+loader calls in real mode before protected mode. The kernel's LE loader
+does not call it. Read from the LE headers only (2026-12-18, G06): of the
+set, `CONFIGMG`, `IFSMGR`, `VCACHE`, `VMOUSE` and `VMM` have one (built
+into the kernel), and `NDIS`, `NDIS2SUP`, `QEMMFIX`, `VFAT`, `VMCPD`,
+`VREDIR` and `VSERVER`. `NDIS`, `QEMMFIX`, `VMCPD` and `VSERVER` run
+without it; `VREDIR` stops for want of networking, `VFAT` for the
+devices of the bundle and `NDIS2SUP` at the temporary V86 data refused
+in Sys_Dynamic_Device_Init (table above). None of them shows a failure
+that the missing real-mode step explains, so it is not done.
 
 ## SYSTEM\IOSUBSYS (`--iosubsys`)
 
@@ -84,7 +100,8 @@ on the system disk.
 
 | Service | Asked by |
 |---|---|
-| `_Allocate_Global_V86_Data_Area` (VMM A8h): 4096 bytes asked, the loader keeps a 1 KiB pool (`loader/w98rw.asm` `v86_pool`) | `NDIS2SUP`, `VRTWD.386` |
+| `_Allocate_Temp_V86_Data_Area` (VMM A9h) during Sys_Dynamic_Device_Init (refused by design) | `NDIS2SUP` |
+| kernel function 0EBh by `INT 2Eh` | `VRTWD.386` (after its init) |
 | `_Register_Win32_Services` (VMM 129h) | `VCOMM` (it runs anyway) |
 | `Hook_Device_PM_API` (VMM 92h) | `MSMOUSE` (runs) |
 | `Call_When_Idle` (VMM 3Ah) | `VPOWERD` (runs) |
