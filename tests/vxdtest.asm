@@ -15,6 +15,7 @@
 ;     resources, name or IRQ descriptor are wrong. Without BLASTER, or with
 ;     a BLASTER set after W98RW started (not in test mode), it is skipped
 ;  15 VMM services: VXDLDR, semaphores (also a wait that an IRQ 8 ends),
+;     global V86 data (flags, kept resident after initialisation),
 ;     V86MMGR, page services, PCI reads, a kernel function by INT 2Eh, the
 ;     temporary V86 data area or local I/O
 ;     trapping of port 1E0h

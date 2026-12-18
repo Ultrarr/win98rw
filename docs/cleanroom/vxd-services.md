@@ -569,6 +569,44 @@ _Free_Temp_V86_Data_Area]. This suggests the temporary block is taken
 from the same place global V86 data is carved from (the free area at the
 top of the V86 low memory), but that is **not documented** explicitly.
 
+### 4.5 _Allocate_Global_V86_Data_Area
+
+Sources: [DDK31: _Allocate_Global_V86_Data_Area], [DDK95:
+_Add_Global_V86_Data_Area, Structure of the DOS Arena], the flag values
+of `vmm.h` (Windows 98 DDK).
+
+- C call with two arguments: number of bytes, flags. Returns EAX = the
+  ring-0 linear address of the block (below 1 MiB), or 0 on error; the
+  DDK tells callers to treat an error as fatal. Only during system
+  initialisation, not for dynamic VxDs (section 3). The bytes "should"
+  be a multiple of 4096 (a recommendation; NDIS2SUP asks 4096, VRTWD.386
+  1024 and 4096).
+- The block is in the V86 global area: the same physical memory in
+  every VM (linear = physical there), for data that a VxD shares with
+  V86 code. Most of these blocks are taken during Device_Init. Taking
+  one moves the first V86 page up, so each VM has less conventional
+  memory [DDK95: Structure of the DOS Arena; GVDAInquire below].
+- Flags [vmm.h]:
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `GVDAWordAlign` | 001h | word aligned; the four alignment flags exclude each other |
+| `GVDADWordAlign` | 002h | dword aligned |
+| `GVDAParaAlign` | 004h | paragraph aligned |
+| `GVDAPageAlign` | 008h | page aligned; the only one that allows `GVDAReclaim` |
+| `GVDAInstance` | 100h | instance data: each VM its own copy, through `_AddInstanceItem` done by the service; excludes `GVDAReclaim` |
+| `GVDAZeroInit` | 200h | zero filled; without it the contents are undefined |
+| `GVDAReclaim` | 400h | unmap the block's physical pages, map the null page there, free the pages |
+| `GVDAInquire` | 800h | take nothing: return the size of the largest block with that alignment that does not move the first V86 page (0 if every block would); the byte count is ignored |
+| `GVDAHighSysCritOK` | 1000h | the block may come from high DOS memory (UMBs), only during Sys_Critical_Init |
+| `GVDAOptInstance` | 2000h | not described |
+| `GVDAForceLow` | 4000h | not described (by its name: never from high memory) |
+
+- Not while a temporary V86 data block is allocated (section 4.4).
+- `_Add_Global_V86_Data_Area` (VMM, Windows 3.1 and later) adds a region
+  below 1 MiB, outside the VM's V86 pages, to the regions this service
+  takes blocks from; it is meant for Sys_Critical_Init.
+
 ---
 
 ## 5. What IOS and VCACHE expect, as far as public sources say
@@ -819,6 +857,21 @@ The items below describe behaviour; they do not prescribe code.
    when none is allocated.
 4. _Allocate_Global_V86_Data_Area must fail while a temporary block is
    allocated.
+5. _Allocate_Global_V86_Data_Area: blocks come from the last part of the
+   loader's resident area (16 KiB, `loader/w98rw.asm` `v86_pool`), so
+   they lie below the VMs' private memory and are global (`vm.c`). When
+   initialisation ends (`vmm_gv86_close`, before VM 1 runs) the kernel
+   writes the length used back to the loader's boot information and the
+   loader stays resident with only that much: like Windows 98, a block
+   costs conventional memory, and an unused pool costs none. Later
+   requests fail, also from the kernel, which takes its own blocks (the
+   MSCDEX device header, the VBE protected-mode table) before the end.
+   Alignment as the flags ask, a paragraph when none is given (our
+   choice); `GVDAInquire` returns what is left at that alignment;
+   `GVDAInstance` adds the block to the instance data VM 1 swaps (all
+   VMs are made later from VM 1); `GVDAReclaim` leaves the pages mapped,
+   and `GVDAHighSysCritOK` and `GVDAForceLow` change nothing, as all
+   blocks are low memory. Checked by TESTVXD (VXDTEST 15).
 
 ### 6.5 Hosting IOS and VCACHE
 

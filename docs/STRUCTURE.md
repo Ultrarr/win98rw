@@ -32,7 +32,9 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    refuses to run under EMM386/JemmEx and HIMEM, turns on A20, reads the
    kernel and the registry hives, switches to protected mode and jumps to
    the kernel at 1 MiB. A small part stays resident: the stubs for calls
-   from V86 and the V86MMGR buffer.
+   from V86, the V86MMGR buffer, EMS's device header and the global V86
+   data that VxDs and the kernel took during initialisation (up to 16 KiB;
+   the kernel tells the loader how much).
 2. The kernel turns on paging, maps all physical memory at 0xC0000000 and
    continues DOS in VM 1 in V86 mode. Software interrupts and IRQs are
    reflected into the VM; XMS, DPMI, VxD calls and the kernel's own API

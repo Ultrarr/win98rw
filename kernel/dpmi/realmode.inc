@@ -20,9 +20,9 @@ static void rmcs_load(struct regs *r, uptr s, u16 *cs, u16 *ip)
     }
 }
 
-/* INT 10h AX=4F0Ah BL=00h that the BIOS did not answer: ours, into the
- * real-mode call structure at s (ES:DI = table, CX = its length) */
-static void vbe_pm_answer(uptr s)
+/* Our VBE table in global V86 data, which can only be had while the
+ * system initialises (vmm.c): made then, whether a program asks or not */
+void dpmi_v86_reserve(void)
 {
     if (!vbe_pm_lin) {
         uptr a = vmm_global_v86(sizeof vbe_pm);
@@ -30,11 +30,19 @@ static void vbe_pm_answer(uptr s)
             for (u32 i = 0; i < sizeof vbe_pm; i++)
                 poke8(a + i, vbe_pm[i]);
         vbe_pm_lin = a ? a : 1;
-        if (a)
-            kprintf("dpmi: VBE protected-mode interface from the kernel at %x\n", a);
     }
+}
+
+/* INT 10h AX=4F0Ah BL=00h that the BIOS did not answer: ours, into the
+ * real-mode call structure at s (ES:DI = table, CX = its length) */
+static void vbe_pm_answer(uptr s)
+{
+    static int told;
+    dpmi_v86_reserve();
     if (vbe_pm_lin == 1)
         return;
+    if (!told++)
+        kprintf("dpmi: VBE protected-mode interface from the kernel at %x\n", vbe_pm_lin);
     poke32(s + 28, 0x004F);         /* EAX */
     poke32(s + 24, sizeof vbe_pm);  /* ECX */
     poke32(s, vbe_pm_lin & 0xF);    /* EDI */

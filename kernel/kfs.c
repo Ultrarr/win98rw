@@ -1397,9 +1397,8 @@ static uptr cd_hdr;                 /* 0: not made yet, 1: no room */
 static u32 cd_header(void)
 {
     if (!cd_hdr) {
-        uptr a = vmm_global_v86(CD_HDR_SIZE + 16);
+        uptr a = vmm_global_v86(CD_HDR_SIZE);  /* paragraph aligned: entries are offsets from its segment */
         if (a) {
-            a = (a + 15) & ~(uptr)15;   /* offset 0 of its segment: entries are offsets from it */
             static const u8 h[CD_HDR_SIZE] = {
                 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0xC8, 0x14, 0, 0x1F, 0,
                 'W', '9', '8', 'R', 'W', 'C', 'D', ' ', 0, 0,
@@ -1422,6 +1421,10 @@ static u32 cd_header(void)
     }
     return cd_hdr == 1 ? 0 : (u32)(cd_hdr >> 4) << 16;
 }
+
+/* Global V86 data can only be had while the system initialises: the
+ * header is made then, whether a program asks for it later or not. */
+void kfs_v86_reserve(void) { cd_header(); }
 
 /* a Red Book address (frame, second, minute, 0) of block lba */
 static u32 msf(u32 lba)

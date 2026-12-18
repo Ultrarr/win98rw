@@ -55,6 +55,7 @@ Signal_Semaphore        equ 28h
 Signal_Semaphore_No_Switch equ 131h
 Enable_Local_Trapping   equ 98h
 Disable_Local_Trapping  equ 9Ah
+_Allocate_Global_V86_Data_Area equ 0A8h
 _Allocate_Temp_V86_Data_Area equ 0A9h
 _Free_Temp_V86_Data_Area equ 0AAh
 _GetPhysPageInfo        equ 15Dh
@@ -605,6 +606,8 @@ svc_tests:
         jc      .events
         call    vmm_ddb_tests
         jc      .events
+        call    gv86_tests
+        jc      .events
         or      byte [svc_bits], 40h
 .events:
         mov     edx, REF_DATA           ; a global event, then a time-out
@@ -691,6 +694,106 @@ nt_tests:
         pop     esi
         pop     ebx
         stc
+        ret
+
+; Global V86 data during initialisation (G06): GVDAInquire takes nothing,
+; GVDAPageAlign | GVDAZeroInit gives a zeroed page below 1 MiB, GVDADWordAlign
+; a dword aligned block, the free size shrinks by what was taken, and no
+; block while a temporary one is held. gv86_page keeps a signature that
+; the V86 API (AX=0Bh) finds again once DOS runs.
+GVDA_DWORD   equ 002h
+GVDA_PAGE    equ 008h
+GVDA_ZERO    equ 200h
+GVDA_INQUIRE equ 800h
+gv86_tests:
+        push    edi
+        push    dword GVDA_INQUIRE      ; the largest block, nothing taken
+        push    dword 0
+        VMMCall _Allocate_Global_V86_Data_Area
+        add     esp, 8
+        cmp     eax, 2 * 4096
+        jb      .bad
+        mov     [gv86_free], eax
+        push    dword GVDA_INQUIRE
+        push    dword 0
+        VMMCall _Allocate_Global_V86_Data_Area
+        add     esp, 8
+        cmp     eax, [gv86_free]
+        jne     .bad
+        push    dword GVDA_PAGE | GVDA_ZERO
+        push    dword 4096
+        VMMCall _Allocate_Global_V86_Data_Area
+        add     esp, 8
+        test    eax, 0FFF00FFFh         ; page aligned, below 1 MiB
+        jnz     .bad
+        test    eax, eax
+        jz      .bad
+        mov     [gv86_page], eax
+        mov     edi, eax
+        xor     eax, eax
+        mov     ecx, 1024
+        repe    scasd                   ; zero filled
+        jne     .bad
+        mov     edi, [gv86_page]
+        mov     dword [edi], 'G06!'
+        mov     dword [edi + 4092], 'G06!'
+        push    dword GVDA_DWORD
+        push    dword 6
+        VMMCall _Allocate_Global_V86_Data_Area
+        add     esp, 8
+        test    eax, eax
+        jz      .bad
+        test    eax, 0FFF00003h
+        jnz     .bad
+        push    dword GVDA_INQUIRE
+        push    dword 0
+        VMMCall _Allocate_Global_V86_Data_Area
+        add     esp, 8
+        add     eax, 4096 + 6
+        cmp     eax, [gv86_free]
+        ja      .bad
+        push    dword 0                 ; with a temporary block: none
+        push    dword 16
+        VMMCall _Allocate_Temp_V86_Data_Area
+        add     esp, 8
+        test    eax, eax
+        jz      .bad
+        push    dword 0
+        push    dword 16
+        VMMCall _Allocate_Global_V86_Data_Area
+        add     esp, 8
+        mov     edi, eax
+        VMMCall _Free_Temp_V86_Data_Area
+        test    edi, edi
+        jnz     .bad
+        pop     edi
+        clc
+        ret
+.bad:   mov     dword [gv86_page], 0
+        pop     edi
+        stc
+        ret
+
+; After initialisation (V86 API AX=0Bh): no new block; the page still
+; holds its signature after the DOS programs before VXDTEST (VMTEST among
+; them): the loader's resident part kept it, DOS did not get it back
+gv86_late:
+        push    dword 0
+        push    dword 16
+        VMMCall _Allocate_Global_V86_Data_Area
+        add     esp, 8
+        test    eax, eax
+        jnz     .bad
+        mov     eax, [gv86_page]
+        test    eax, eax
+        jz      .bad
+        cmp     dword [eax], 'G06!'
+        jne     .bad
+        cmp     dword [eax + 4092], 'G06!'
+        jne     .bad
+        clc
+        ret
+.bad:   stc
         ret
 
 nt_qpc: mov     eax, 800000ECh
@@ -1686,7 +1789,11 @@ v86_api:
         jnz     .clear
 .lost:  and     byte [svc_bits], ~40h
 .clear: mov     dword [saved_sel], 0
-.bits:  movzx   eax, byte [svc_bits]
+.bits:  call    gv86_late
+        jnc     .gv86ok
+        and     byte [svc_bits], ~40h
+.gv86ok:
+        movzx   eax, byte [svc_bits]
         mov     [ebp + Client_EBX], ax
         ret
 .untrap:
@@ -1811,6 +1918,8 @@ svc0_prev   resd 1
 saved_sel   resd 1
 nt_freq     resd 2
 nt_esp      resd 1
+gv86_free   resd 1
+gv86_page   resd 1
 hw_ints     resd 1
 virt_ints   resd 1
 eois        resd 1

@@ -71,14 +71,15 @@ static void *low(uptr a) { LAUNDER(a); return (void *)a; }
 
 /* ------------------------------------------------------- instance data */
 
-static struct { uptr lin; u32 len; } inst[12];
+#define INST_ITEMS 16
+static struct { uptr lin; u32 len; } inst[INST_ITEMS];
 static u8 text_ext[5];              /* 4B9h-4BDh in text mode, see inst_init */
 static u32 ninst, inst_len;
 static uptr sda_lin, lol_lin;
 
 static void inst_add(uptr a, u32 len)
 {
-    if (ninst < 12 && inst_len + len <= INST_MAX) {
+    if (ninst < INST_ITEMS && inst_len + len <= INST_MAX) {
         inst[ninst].lin = a;
         inst[ninst++].len = len;
         inst_len += len;
@@ -86,6 +87,16 @@ static void inst_add(uptr a, u32 len)
         /* shared by all VMs: one VM's change shows in the others */
         kprintf("vm: no room for %u bytes of instance data at %x\n", len, a);
     }
+}
+
+/* A VxD's instanced global V86 data (vmm.c, GVDAInstance): VM 1 is the
+ * only VM while VxDs initialise, so the others start from its copy. */
+void vm_add_instance(uptr a, u32 len)
+{
+    if (vm_count == 1)
+        inst_add(a, len);
+    else
+        kprintf("vm: instance data at %x asked for with %u VMs, shared\n", a, vm_count);
 }
 
 static void inst_init(void)

@@ -2467,35 +2467,93 @@ static void s_psp_segment(struct sregs *f) { f->eax = (u32)boot.rm_cs; }
 
 static void s_fatal_memory(struct sregs *f) { (void)f; panic("VxD: out of memory (Fatal_Memory_Error)"); }
 
-/* Global V86 data: a pool kept resident by the loader. Temporary V86
- * data: the top of the loader's 32 KiB buffer (temp_seg), which DOS gets
- * back once VM 1 runs; the bottom of the same buffer carries the DOS calls
- * of Exec_VxD_Int, so those get less room while a temporary block exists. */
+/* Global V86 data (docs/cleanroom/vxd-services.md section 4.5): the
+ * last part of the loader's resident area, up to boot.gv86_len bytes.
+ * What the VxDs and the kernel took by the end of initialisation stays
+ * resident (vmm_gv86_close writes the length back to the loader); the
+ * rest goes back to DOS with the loader's transient part, so the area
+ * costs conventional memory only as far as it is used, as Windows 98
+ * moves its first V86 page up for each block. Temporary V86 data: the
+ * top of the loader's 32 KiB buffer (temp_seg), which DOS gets back once
+ * VM 1 runs; the bottom of the same buffer carries the DOS calls of
+ * Exec_VxD_Int, so those get less room while a temporary block exists. */
 #define TEMP_BUF 0x8000u
 #define TEMP_MAX 0x7000u            /* leaves 4 KiB for Exec_VxD_Int */
-static uptr gv86_next, gv86_end;
+#define GVDA_WORD 0x01u
+#define GVDA_DWORD 0x02u
+#define GVDA_PARA 0x04u
+#define GVDA_PAGE 0x08u
+#define GVDA_INSTANCE 0x100u
+#define GVDA_ZERO 0x200u
+#define GVDA_RECLAIM 0x400u
+#define GVDA_INQUIRE 0x800u
+static uptr gv86_base, gv86_next, gv86_end;
+static int gv86_closed;             /* initialisation is over: no more blocks */
 static u32 temp_off;                /* offset of the temporary block, 0 if none */
+
+static u32 gv86_align(u32 flags)
+{
+    if (flags & GVDA_PAGE)
+        return 4096;
+    if (flags & GVDA_PARA)
+        return 16;
+    if (flags & GVDA_DWORD)
+        return 4;
+    if (flags & GVDA_WORD)
+        return 2;
+    return 16;                      /* none asked: a paragraph (our choice) */
+}
 
 static u32 c_alloc_global_v86(u32 n, u32 flags)
 {
-    u32 a = (gv86_next + 15) & ~15u;
+    u32 al = gv86_align(flags);
+    uptr a = (gv86_next + al - 1) & ~(uptr)(al - 1);
+    if (flags & GVDA_INQUIRE)       /* the largest block now; nothing taken */
+        return gv86_closed || temp_off || !gv86_end || a >= gv86_end ? 0 : gv86_end - a;
+    if (gv86_closed) {              /* only during initialisation */
+        kprintf("vmm: _Allocate_Global_V86_Data_Area after initialisation\n");
+        return 0;
+    }
     if (temp_off) {                 /* documented: not while a temporary block exists */
         kprintf("vmm: _Allocate_Global_V86_Data_Area while a temporary block is allocated\n");
         return 0;
     }
-    if (!gv86_end || a + n > gv86_end) {
-        kprintf("vmm: _Allocate_Global_V86_Data_Area: %u bytes not available\n", n);
+    if (!n || !gv86_end || a + n > gv86_end || a + n < a) {
+        kprintf("vmm: _Allocate_Global_V86_Data_Area: %u bytes (flags %x) not available, %u left\n",
+                n, flags, gv86_end > a ? (u32)(gv86_end - a) : 0);
         return 0;
     }
+    for (uptr z = gv86_next; z < a; z++)    /* the alignment gap stays zero */
+        poke8(z, 0);
     gv86_next = a + n;
-    if (flags & 1)                  /* GVDAZeroInit */
+    if (flags & GVDA_ZERO)
         for (u32 i = 0; i < n; i++)
             poke8(a + i, 0);
+    if (flags & GVDA_INSTANCE)      /* each VM its own copy (_AddInstanceItem) */
+        vm_add_instance(a, n);
+    /* GVDAReclaim (page aligned blocks: unmap their pages) is not done:
+     * the pages stay mapped; HighSysCritOK and ForceLow change nothing,
+     * as there is only low memory here */
+    if (vmm_trace)
+        kprintf("vmm: global V86 data %u bytes (flags %x) at %x:%x, %u used\n", n, flags,
+                (u32)(a >> 4), (u32)(a & 15), (u32)(gv86_next - gv86_base));
     return a;
 }
 
 /* For the kernel: n bytes of global V86 data (0 if there is no room) */
 uptr vmm_global_v86(u32 n) { return c_alloc_global_v86(n, 0); }
+
+/* The end of initialisation: what was taken stays resident; the loader
+ * reads the length back from its boot information (v86_entry). */
+void vmm_gv86_close(void)
+{
+    u32 used = gv86_end ? (u32)(gv86_next - gv86_base) : 0;
+    gv86_closed = 1;
+    if (boot_src && boot.gv86_len) {
+        poke16((uptr)&boot_src->gv86_len, (u16)used);
+        kprintf("vmm: global V86 data: %u of %u bytes used\n", used, boot.gv86_len);
+    }
+}
 
 /* _Allocate_Temp_V86_Data_Area(bytes, flags): one block at a time, from
  * Sys_Critical_Init until Init_Complete has gone to every device and only
@@ -3216,7 +3274,7 @@ void vmm_init(struct regs *init)
     isofs_init();
     vxdsys_services();              /* SHELL, VWIN32, VTD, VKD, DDRAW */
     if (boot.gv86_len) {
-        gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
+        gv86_base = gv86_next = ((uptr)boot.gv86_seg << 4) + boot.gv86_off;
         gv86_end = gv86_next + boot.gv86_len;
     }
     vm_cb_init(&vms[0]);

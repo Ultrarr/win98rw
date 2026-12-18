@@ -387,6 +387,9 @@ NORETURN void v86_enter_dos(void)
     sndarb_init();                  /* the sound card between WINMM and DOS VMs */
     apm_init();                     /* the APM BIOS (settings: registry) */
     vmm_init(&init);                /* VxDs, if the loader brought any */
+    kfs_v86_reserve();              /* the kernel's own global V86 data, */
+    dpmi_v86_reserve();
+    vmm_gv86_close();               /* then the loader keeps what was used */
     registry_hives();               /* SYSTEM.DAT, USER.DAT from the loader */
     kprintf("v86: entering VM 1 at %x:%x\n", init.cs, init.eip);
     enter_v86_frame(&init.eip);

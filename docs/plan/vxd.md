@@ -30,8 +30,12 @@ Done:
   #184): of 49 VxDs in `SYSTEM` and `SYSTEM\VMM32`, 23 run alone and 26
   with VCOMM loaded first; 7 are built into the kernel; the rest are
   networking and modems, two devices of the `VMM32.VXD` bundle (VFAT,
-  VFD), `PCI`, two joystick minidrivers, and two that need more than the
-  loader's 1 KiB global V86 data pool (`NDIS2SUP`, `VRTWD.386`).
+  VFD), `PCI`, two joystick minidrivers, and two that needed more than the
+  loader's 1 KiB global V86 data pool (`NDIS2SUP`, `VRTWD.386`; G06).
+- Global V86 data as in Windows 98 (G06): up to 16 KiB from the loader's
+  resident area, with the DDK's alignment, zero, instance and inquire
+  flags; only what was used by the end of initialisation stays resident
+  ([vxd-services.md](../cleanroom/vxd-services.md) sections 4.5 and 6.4).
   `--iosubsys` puts each in `SYSTEM\IOSUBSYS` for the kernel's IOS: 15
   of the 19 drivers there register; `CDFS` fails its init, and our IOS
   does not load `SCSIPORT.PDR`, `HSFLOP.PDR` or `RMM.PDR`.
@@ -51,7 +55,7 @@ virtual disks for write tests.
 | G03 | After G01 and G02 | A shared FAT driver over IOS should read long names on the extra volume, then write and remount. Check the file system on a disk copy. |
 | G04 | Separate control | Establish when stock VFAT starts on a separate volume. Write and reopen the same file from DOS and Win32. |
 | G05 | After CD requests work | Isolate the stock CDFS init failure after VCDFSD service 1. Read a known ISO on both systems. Track UDF separately. |
-| G06 | On demand | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. |
+| G06 | Done (#PRNUM) | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. [`NDIS2SUP` and `VRTWD.386`](../VXD-SURVEY.md#system-and-systemvmm32) asked 4096 bytes of [global V86 data](../cleanroom/vxd-services.md) and the loader had 1 KiB. Now the pool is 16 KiB and only the used part stays resident (5 KiB with both, 126 bytes for the kernel alone, 1 KiB before); the flags follow the DDK (TESTVXD, VXDTEST 15). `VRTWD.386` now initialises and stops later at the unidentified `INT 2Eh` function 0EBh; `NDIS2SUP` gets its block and stops at the temporary V86 data refused in Sys_Dynamic_Device_Init. Real-mode initialisation: 7 VxDs of the set outside the kernel's built-in ones have a real-mode entry in their LE header (`NDIS`, `NDIS2SUP`, `QEMMFIX`, `VFAT`, `VMCPD`, `VREDIR`, `VSERVER`); the kernel never calls it, and none of their results traces back to that: four run, the other three stop for other reasons ([VXD-SURVEY.md](../VXD-SURVEY.md#real-mode-initialisation)). |
 | G07 | Done (#517) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. [Installation on a disk copy](../DRIVERPACK.md#installing-on-a-disk-copy) is automated (`scripts/drvcheck.sh`): DRVINST `/F /A` on QEMU, the driver key, INF and files against host DRVINST, `fsck.fat`, then a restart with a display or sound check. QEMU VGA with BASE `boxv9x` passes after two display fixes; ES1370, Vinyl AC'97 and HDA install as selected, their sound checks fail (open issues below). |
 | G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated. [G09a](#g09-directsound-vxd) updates the totals for the DirectSound VxD. |
 | G09 | Partial (#469, #474, #475, #477) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link (G09a), a BASE sound VxD on 86Box registers its HAL (G09b); left: DirectSound plays through it (G09c). |
