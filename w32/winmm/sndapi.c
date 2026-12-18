@@ -69,8 +69,7 @@ EXPORT DWORD WINAPI W98RW_SndPlayed(void)
 EXPORT DWORD WINAPI W98RW_SndHeard(void)
 {
     card_update();
-    u32 a = card.open && card.drv->ahead ? card.drv->ahead() : 0;
-    return card.played - a;
+    return card_heard();
 }
 
 EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)

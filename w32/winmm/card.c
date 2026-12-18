@@ -460,6 +460,17 @@ void card_update(void)
     card.last_off = off;
 }
 
+/* What the hardware played: card.played is what the driver took from the
+ * ring, and a driver that is handed pieces ahead of its hardware (WDM)
+ * still holds some of it. Positions and WOM_DONE follow this, as on
+ * Windows 98 SE, where WDMAUD reports the pin's play position and a
+ * buffer comes back after it was heard (docs/WDM.md). */
+u32 card_heard(void)
+{
+    u32 a = card.open && card.drv->ahead ? card.drv->ahead() : 0;
+    return card.played - a;
+}
+
 void card_scale(u8 *d, const u8 *src, u32 nb, u32 l, u32 r)
 {
     int stereo = card.hw.ch == 2;

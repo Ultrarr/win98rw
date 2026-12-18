@@ -198,6 +198,48 @@ Full duplex is not tried (WINMM drives one card stream at a time).
 output source is not one of the automation's streams), so playback is
 judged by the driver's completion times and positions.
 
+## HD Audio (`HDA.SYS`) on QEMU
+
+F02: the driver pack's `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, WDM,
+WaveCyclic) on QEMU 8.2 `-cpu coreduo -device intel-hda -device
+hda-duplex` against Windows 98 SE with the same driver, installed by its
+New Hardware wizard from the same INF (SE plays through WDMAUD and
+KMixer). F02PROBE plays four tones (22.05 kHz mono 5 × 100 ms twice,
+44.1 kHz stereo 1 × 500 ms, 22.05 kHz mono 50 ms), logs the `WOM_DONE`
+times and polls `waveOutGetPosition`; QEMU captures what the codec gets.
+Times are from the first `waveOutWrite`, for QEMU's `wav` backend (SE
+with ALSA's paced backend in brackets). The probe and recipe are in the
+private helpers repository (`templates/qemu/f02`).
+
+| | Windows 98 SE | win98rw before | win98rw now |
+|---|---|---|---|
+| last of 5 × 100 ms back (`WOM_DONE`) | 569, 576 ms (489, 493) | 440, 474 ms | 517, 544 ms (518, 526) |
+| first 100 ms back | 157 ms | 64 ms | 109, 132 ms |
+| position reaches the end | 537, 543 ms | 440, 475 ms | 518, 545 ms |
+| 1 × 500 ms back | 471 ms (446) | 481 ms | 548 ms (521) |
+| 1 × 50 ms back | 56 ms (72) | 34 ms | 89 ms (108) |
+| in QEMU's capture | 500, 470 and 20 ms (the single buffers lose 30 ms) | every tone whole | every tone whole |
+| `waveOutClose` | 8–15 ms | 45–60 ms | 45–60 ms |
+
+The early end was WINMM's: the WDM backend counted a piece as played
+when it was handed to the driver, up to three pieces (60 ms) ahead of
+the hardware, so buffers came back and the position ran that far ahead
+of the sound. Now both follow the pin's `KSAUDIO_POSITION`
+([docs/WDM.md](../WDM.md#winmm-on-a-wdm-sound-driver)). The start is a little
+later than on SE (the pin starts behind the ring's silence); SE returns
+single buffers early and cuts their start in the capture, which win98rw
+does not copy. The same backend drives AC97WDM in CI: SNDTEST check 36
+(position at most 10 ms ahead of the time, the five buffers back after
+0.5 s) saw the position 20 ms ahead before the change and 2 ms behind
+after it.
+
+Open: the pin refuses 11025 Hz stereo (SNDTEST FAIL 40; SE converts in
+KMixer). Recording 2 × 250 ms: win98rw records 44.1 and 48 kHz stereo
+in real time (buffers back at 277 and 551 ms) but 22.05 kHz mono at
+half speed (573 and 1097 ms); SE has no reference here, its capture
+stream is not paced by QEMU (both buffers back after 33 ms with every
+backend).
+
 ## DirectSound
 
 `W32RUN DSTEST` checks our `DSOUND.DLL` on the same card: the primary

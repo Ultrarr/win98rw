@@ -172,12 +172,14 @@ static void fill(struct wout *w)
 
 #define MAX_DONE 64
 
-/* Takes the played headers off the queue; their callbacks come after. */
+/* Takes the played headers off the queue; their callbacks come after.
+ * Played means heard: a WDM driver holds what it was handed ahead of its
+ * hardware (card_heard). */
 static u32 complete(struct wout *w, WAVEHDR **done)
 {
-    u32 n = 0;
+    u32 n = 0, heard = w->head ? card_heard() : 0;
     while (w->head && w->head != w->cur && w->head != w->loop && n < MAX_DONE &&
-           (int)(card.played - w->head->reserved) >= 0) {
+           (int)(heard - w->head->reserved) >= 0) {
         WAVEHDR *h = w->head;
         w->head = h->lpNext;
         if (!w->head)
@@ -503,7 +505,8 @@ EXPORT MMRESULT WINAPI waveOutRestart(HWAVEOUT h)
 
 static u32 pos_hw(struct wout *w)
 {
-    u32 end = (int)(card.played - card.written) > 0 ? card.written : card.played;
+    u32 heard = card_heard();
+    u32 end = (int)(heard - card.written) > 0 ? card.written : heard;
     u32 p = end - w->gaps - w->pos_base;
     return (int)p > 0 ? p : 0;          /* the card is still before the first data */
 }
