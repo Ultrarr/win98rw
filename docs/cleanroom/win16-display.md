@@ -633,7 +633,7 @@ numbers from `minivdd.h` (base 80h):
 
 | EAX | Function | Use |
 |---|---|---|
-| 80h | VDD_DRIVER_REGISTER | ECX = bytes of visible screen, EDX = 0 to let the VDD virtualise, ES:DI = the driver's routine to restore the desktop mode after a full screen DOS box. EAX = video memory the VDD uses, or 80h on failure |
+| 80h | VDD_DRIVER_REGISTER | ECX = bytes of visible screen, EDX = 0 to let the VDD virtualise, ES:DI = the driver's routine to restore the desktop mode after a full screen DOS box. EAX = the visible screen plus the VDD's VGA 4-plane area after it, where the driver's off-screen memory starts ([vdd.md](vdd.md#the-vga-4-plane-area)), or 80h on failure |
 | 81h | VDD_DRIVER_UNREGISTER | |
 | 82h | VDD_SAVE_DRIVER_STATE | after a mode set, the VDD records the register state |
 | 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | |

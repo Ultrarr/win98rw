@@ -9,7 +9,7 @@
 
 #define NMINI 62                    /* dispatch entries of a Windows 98 mini-VDD */
 enum {
-    MV_REGISTER_DISPLAY_DRIVER = 0, MV_SAVE_REGISTERS = 8,
+    MV_REGISTER_DISPLAY_DRIVER = 0, MV_GET_VDD_BANK = 1, MV_SAVE_REGISTERS = 8,
     MV_DISPLAY_DRIVER_DISABLING = 26, MV_PRE_CRTC_MODE_CHANGE = 28,
     MV_POST_CRTC_MODE_CHANGE = 29, MV_GET_TOTAL_VRAM_SIZE = 36, MV_GET_CHIP_ID = 42,
 };
@@ -21,7 +21,11 @@ static u32 extra_sel[8], nextra;
 static u32 chip_id, video_bytes;
 static int registering;
 int vdd_registering(void) { return registering; }
-static struct { u32 cb_sel, cb_off, screen_bytes, busy_addr; int registered; } drv;
+static struct {
+    u32 cb_sel, cb_off, screen_bytes, busy_addr;
+    u32 plane_off, plane_bytes;     /* the VGA 4-plane area after the screen, 0 = none */
+    int registered;
+} drv;
 
 static const char *const mini_names[NMINI] = {
     "REGISTER_DISPLAY_DRIVER", "GET_VDD_BANK", "SET_VDD_BANK", "RESET_BANK",
@@ -214,6 +218,41 @@ static void s_ok(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 /* ---------------------------------------------------------------- PM API */
 
+/* VDD_DRIVER_REGISTER: ask the mini-VDD where the VGA 4-plane area of
+ * windowed DOS boxes goes (GET_VDD_BANK with ECX = Client_ECX = the
+ * visible screen's bytes). It answers the area's start in ECX (on its
+ * bank boundary) and its size in EDX, or EDX = the entry ECX to refuse.
+ * The VDD keeps that memory, so the answer is the area's end. Without a
+ * mini-VDD function, or for a driver that passes EDX = -1 (4-plane
+ * programs full screen only), nothing is kept. win98rw saves DOS screens
+ * in system memory and leaves the area unused, but the driver's
+ * off-screen layout (DirectDraw heap, staging areas) is then the one it
+ * has on Windows 98. Specification: docs/cleanroom/vdd.md, 80h. */
+static u32 plane_area(struct regs *r)
+{
+    u32 screen = r->ecx;
+    drv.plane_off = drv.plane_bytes = 0;
+    if (r->edx == 0xFFFFFFFFu || !mini[MV_GET_VDD_BANK])
+        return screen;
+    struct cregs c;
+    memset(&c, 0, sizeof c);
+    c.ecx = screen;
+    c.edx = screen;
+    c.ebp = (u32)&r->edi;
+    mini_call(MV_GET_VDD_BANK, &c, 0);
+    u32 start = c.ecx, size = c.edx, end = start + size;
+    if (size == screen || size == 0 || size > 0x10000 || start < screen || end < start ||
+        (video_bytes && end > video_bytes)) {
+        kprintf("vdd: no VGA 4-plane area (ecx=%x edx=%x)\n", c.ecx, c.edx);
+        return screen;
+    }
+    drv.plane_off = start;
+    drv.plane_bytes = size;
+    kprintf("vdd: VGA 4-plane area %x-%x (eax=%x), driver memory from %x\n",
+            start, end - 1, c.eax, end);
+    return end;
+}
+
 /* the display minidriver's call: r = its client registers */
 void vdd_pm_api(struct regs *r)
 {
@@ -234,9 +273,9 @@ void vdd_pm_api(struct regs *r)
         drv.cb_sel = r->es & 0xFFFF;
         drv.cb_off = r->edi & 0xFFFF;
         drv.registered = 1;
-        /* the visible screen plus what the VDD keeps below it (nothing):
-         * the driver puts its off-screen areas after this */
-        r->eax = r->ecx;
+        /* the visible screen plus the VGA 4-plane area the mini-VDD sets
+         * up after it: the driver puts its off-screen areas after this */
+        r->eax = plane_area(r);
         break;
     case 0x81:                      /* VDD_DRIVER_UNREGISTER */
         c.eax = r->eax;

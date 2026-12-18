@@ -30,6 +30,7 @@ static int video_only;          /* /V: check offscreen video memory on either OS
 static int gamma_only;          /* /G: compare the primary with the screen DC */
 static int nonlocal_only;       /* /N: W16AGP.DRV's nonlocal (AGP) heap */
 static int banked_only;         /* /B: W16BANK.DRV, a banked driver without CreateSurface */
+static int plane_area;          /* /A with /B: a mini-VDD (TESTVXD) keeps the VGA 4-plane area */
 #else
 #define PROG "DXTEST"
 #endif
@@ -463,6 +464,8 @@ void __stdcall start(void)
             nonlocal_only = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'b' && (!p[2] || p[2] == ' '))
             banked_only = 1;
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'a' && (!p[2] || p[2] == ' '))
+            plane_area = 1;
 #endif
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;

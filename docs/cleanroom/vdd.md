@@ -63,7 +63,7 @@ returned in BX). Functions (numbers in `minivdd.h`):
 
 | EAX | Function | Behaviour |
 |---|---|---|
-| 80h | VDD_DRIVER_REGISTER | ECX = bytes in the visible screen, EDX = 0 to let the VDD virtualise (windowed DOS boxes), ES:DI = the driver's routine for restoring its mode. Out: EAX = the visible screen's bytes plus the video memory the VDD keeps for itself after it, that is where the driver may start its own off-screen areas (we keep none, so EAX = ECX: DOS screens are saved in system memory), or 80h if it fails. Observed: `CIRRUSMM.DRV` puts its text staging area at EAX + D00h; answering 0 put it on the visible screen |
+| 80h | VDD_DRIVER_REGISTER | ECX = bytes in the visible screen, EDX = 0 to let the VDD virtualise 4-plane VGA in a window (windowed DOS boxes), -1 for full screen only, ES:DI = the driver's routine for restoring its mode. Unless EDX = -1, the VDD calls the mini-VDD's GET_VDD_BANK (1) for its [VGA 4-plane area](#the-vga-4-plane-area). Out: EAX = the visible screen's bytes plus that area, that is where the driver may start its own off-screen memory, or 80h if it fails. Without the mini-VDD function, or when it refuses, EAX = ECX. Observed: `CIRRUSMM.DRV` puts its text staging area at EAX + D00h and its DirectDraw heap at EAX + 4D00h; answering 0 put the staging area on the visible screen |
 | 81h | VDD_DRIVER_UNREGISTER | the driver gives the display up (exit, or switching to VGA); the main VDD calls the mini-VDD's DISPLAY_DRIVER_DISABLING (26) |
 | 82h | VDD_SAVE_DRIVER_STATE | after the driver set its mode: the VDD records the hardware state (mini-VDD SAVE_REGISTERS (8)) |
 | 83h | VDD_REGISTER_DISPLAY_DRIVER_INFO | forwarded to the mini-VDD's REGISTER_DISPLAY_DRIVER (0) with the caller's client registers; what goes in and out is agreed between the two vendor pieces |
@@ -87,7 +87,8 @@ Numbers 0 to 48 exist in mini-VDDs for Windows 95 (`NBR_MINI_VDD_FUNCTIONS`
 | No. | Function | When the main VDD calls it |
 |---|---|---|
 | 0 | REGISTER_DISPLAY_DRIVER | API 83h |
-| 1-3 | GET_VDD_BANK, SET_VDD_BANK, RESET_BANK | banked memory for the VDD's own access to video memory |
+| 1 | GET_VDD_BANK | API 80h, see [the VGA 4-plane area](#the-vga-4-plane-area) |
+| 2, 3 | SET_VDD_BANK, RESET_BANK | map the VDD's bank of video memory at A0000h and back (win98rw does not call them) |
 | 4-7 | PRE/POST_HIRES_TO_VGA, PRE/POST_VGA_TO_HIRES | around switching between the Windows mode and a full screen VGA DOS box |
 | 8, 9 | SAVE_REGISTERS, RESTORE_REGISTERS | extended registers of the chip, per VM |
 | 10 | MODIFY_REGISTER_STATE | |
@@ -120,6 +121,33 @@ the mini-VDD; in its Device_Init the mini-VDD calls
 VDD_Get_Mini_Dispatch_Table and fills the entries it handles; then the
 main VDD calls GET_CHIP_ID. A mini-VDD may also hook INT 10h and install
 I/O handlers for its ports.
+
+
+### The VGA 4-plane area
+
+For a VGA program in a window (4-plane modes such as 12h, and the Far
+East DBCS text windows) the Windows 98 VDD draws in a 64 KiB or 32 KiB
+block of off-screen video memory through the VGA data path, banked at
+A0000h, and reads the planes back for GDI. It reserves the block when
+the display driver registers (API 80h): it calls the mini-VDD's
+GET_VDD_BANK with EBX = the Windows VM, ECX and Client_ECX = the
+visible screen's bytes and EBP = the client registers. Documented
+return: AH = the 16 KiB page of the block within the VDD's bank, EDX
+= its size (64 KiB or 32 KiB), or EDX = the entry ECX if the chip
+cannot use the VGA path while in its packed-pixel mode (no windowed
+4-plane graphics). API 80h then answers the end of the block.
+
+Observed with Windows 98 SE's `CIRRUS.VXD` on QEMU's 5446 (18 December
+2026): for ECX = 4B000h (640×480×8) it returns ECX = 50000h, EAX = 5,
+EDX = 10000h, CF clear. The block starts at the next 64 KiB boundary
+(ECX is moved to it, EAX = its bank) and the answer to the driver is
+60000h. 75300h (800×600×8) gives 80000h. win98rw takes the start from
+ECX and the size from EDX, checks that the block lies after the screen
+and inside video memory, and answers its end. It saves windowed DOS
+screens in system memory and leaves the block unused, so the driver's
+off-screen layout is the one it has on Windows 98: CIRRUSMM's
+DirectDraw heap starts at 64D00h at 640×480×8 on both systems, and the
+block stays untouched (a VRAM dump after LOSTPROBE).
 
 ## 5. Observed
 

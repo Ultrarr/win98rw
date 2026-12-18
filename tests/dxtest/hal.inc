@@ -103,6 +103,16 @@ static void t_banked(IDirectDraw *dd)
     HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
     CHECK((hw.dwCaps & DDCAPS_BANKSWITCHED) && !(emu.dwCaps & DDCAPS_BANKSWITCHED),
           "bank switched: driver %x, HEL %x", (unsigned)hw.dwCaps, (unsigned)emu.dwCaps);
+    /* W16BANK.DRV puts its heap where VDD_DRIVER_REGISTER says. With /A,
+     * TESTVXD's GET_VDD_BANK gives the VGA 4-plane area the 64 KiB bank
+     * after the 4B000h-byte screen (50000h-5FFFFh), so the heap starts at
+     * 60000h of the 4B000h + 512 KiB "video memory", as CIRRUSMM's does on
+     * Windows 98 SE. Without a mini-VDD the VDD keeps nothing. */
+    DWORD heap_from = plane_area ? 0x60000 : 640 * 480;
+    CHECK(hw.dwVidMemTotal == 640 * 480 + 512 * 1024 - heap_from,
+          "heap after VDD_DRIVER_REGISTER's answer: %u bytes, not %u", (unsigned)hw.dwVidMemTotal,
+          (unsigned)(640 * 480 + 512 * 1024 - heap_from));
+    note("heap from %x after VDD_DRIVER_REGISTER: PASS", (unsigned)heap_from);
     DWORD before = calls();
     t_hal_primary(dd, th, 1);
     CHECK(((calls() - before) & 0xFF) == 0, "CreateSurface called without being published");

@@ -99,6 +99,7 @@ CM_Get_DevNode_Key_Size equ 3Ch
 CM_Get_DevNode_Key       equ 3Dh
 CM_Call_Enumerator_Function equ 54h
 VDD_ID                  equ 0Ah
+VDD_Get_Mini_Dispatch_Table equ 0Eh
 VDD_Get_DISPLAYINFO     equ 14h
 VDD_EnableDevice        equ 17h
 Get_DDB                 equ 146h
@@ -280,7 +281,30 @@ device_init:
         call    nested_tests
         jc      fail
         call    svc_tests               ; results for V86 API AX=0Bh
+        call    mini_vdd_bank
         or      byte [stages], 2
+        clc
+        ret
+
+; As a display mini-VDD: GET_VDD_BANK, so that the main VDD keeps a 64 KiB
+; VGA 4-plane area after the screen of a driver that calls
+; VDD_DRIVER_REGISTER (W16BANK.DRV, HALTEST /B; docs/cleanroom/vdd.md)
+mini_vdd_bank:
+        VxDCall VDD_ID, VDD_Get_Mini_Dispatch_Table
+        cmp     ecx, 2
+        jb      .out
+        mov     dword [edi + 4], get_vdd_bank
+.out:   ret
+
+; ECX = Client_ECX = the visible screen's bytes. Out: the area on the next
+; 64 KiB bank boundary: ECX = its start, EAX = its bank (AH = page 0),
+; EDX = its size
+get_vdd_bank:
+        add     ecx, 0FFFFh
+        and     ecx, 0FFFF0000h
+        mov     eax, ecx
+        shr     eax, 16
+        mov     edx, 10000h
         clc
         ret
 
