@@ -123,6 +123,8 @@ EXPORT DWORD WINAPI W98RW_DeviceInterface(const GUID *cls, DWORD index, LPSTR bu
 #define MAX_PENDING 64
 static struct { LPOVERLAPPED o; u32 h, id; } pending[MAX_PENDING];
 
+DWORD WINAPI OpenVxDHandle(HANDLE h);
+
 int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got,
                     LPOVERLAPPED o)
 {
@@ -131,7 +133,11 @@ int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWOR
         return -1;
     touch(in, nin);
     touch(out, nout);
-    u32 args[4] = { (u32)in, nin, (u32)out, nout };
+    /* the event is reset before the request starts and set by the kernel
+     * when it ends (OpenVxDHandle: the kernel's VWIN32 handle) */
+    if (o->hEvent)
+        ResetEvent(o->hEvent);
+    u32 args[5] = { (u32)in, nin, (u32)out, nout, o->hEvent ? OpenVxDHandle(o->hEvent) : 0 };
     u32 b = wdm_handle(&handles[i]), c = code, d = 0, si = (u32)args;
     u32 e = k32_vcall(W98RW_WDM_IOCTL_ASYNC, &b, &c, &d, &si, NULL);
     if (e == ERROR_IO_PENDING) {
@@ -147,8 +153,6 @@ int wdm_ioctl_async(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWOR
         pending[k].id = d;
         o->Internal = 0x103;            /* STATUS_PENDING */
         o->InternalHigh = 0;
-        if (o->hEvent)
-            ResetEvent(o->hEvent);
         SETERR(ERROR_IO_PENDING);
         return 0;
     }

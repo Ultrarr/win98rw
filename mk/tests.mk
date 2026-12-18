@@ -377,6 +377,12 @@ $(B)/KSTEST.EXE: tests/kstest.c
 	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
+# DMKSTEST.EXE: DirectMusic events through AC97WDM.SYS's DirectMusic loop (docs/WDM.md)
+$(B)/DMKSTEST.EXE: tests/dmkstest.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
 # IFSTEST.VXD: a file system driver for IFSMgr (tests/ifstest.c); IFSW32.EXE
 # reads its files from Win32
 $(B)/IFSTEST.VXD: tests/ifstest.asm tests/ifstest.c tools/mkvxd.py tools/vxd.ld

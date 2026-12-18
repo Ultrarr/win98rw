@@ -119,6 +119,9 @@ struct ntk_kapi {
     int (*gart_handle)(const void *h, unsigned *bus, unsigned *devfn);
     unsigned (*gart_pages)(unsigned n, unsigned align, unsigned flags);
     void (*gart_pages_free)(unsigned lin);
+    /* sets a Win32 event by its ring-0 handle (KERNEL32's OpenVxDHandle),
+     * as VWIN32's _VWIN32_SetWin32Event; 0 if it is not one */
+    int (*w32_event_set)(unsigned h);
 };
 
 #endif
