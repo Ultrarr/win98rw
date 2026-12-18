@@ -36,6 +36,8 @@ output, e.g. `make CPU=pmmx build/pmmx/DDRAW.DLL`. Keep a separate output
 directory per CPU when overriding `B=`.
 
 The [top-level Makefile](../Makefile) includes the rules in [mk/](../mk/).
+The `SYSTEM.DAT` and `USER.DAT` rule needs GNU Make 4.3 or later. One
+invocation of `mkreg` builds both hives when either is missing.
 GCC writes a `.d` file with the headers and included source fragments of
 each kernel and Win32 object. The object path includes the build variant,
 so `DINPUT` and `DINPUT8` can compile the same sources with different flags.
@@ -45,7 +47,8 @@ the rebuild plan without changing a timestamp.
 
 `check-NAME` runs on the build machine. The host checks cover `kernel` (VFlatD and settings),
 `gdi32` (banks and chip models), `drivers` (configuration and installer),
-`registry` (CREG), `sound` (mixer), `input` (joystick), `mpeg` (decoders), `ci` (job summaries)
+`registry` (CREG), `sound` (mixer), `input` (joystick), `mpeg` (decoders), `ci` (job summaries),
+`settings` ([Control Panel options and translations](SETTINGS.md#adding-a-switch))
 and `survey` (the VxD services [drvsurvey.py](../tools/drvsurvey.py) finds registered).
 `make hosttest` runs them all. The default uses AddressSanitizer and
 UndefinedBehaviorSanitizer. On a host without those runtimes, use a separate
@@ -73,11 +76,11 @@ Success requires the expected markers and emulator exit status.
 | `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C also run for GDI32 |
 | `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |
 | `test-ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
-| `test-ddraw-hal` | HALTEST on W16DISP, W16RECT and W16HIGH including offscreen memory, desktop return and gamma |
+| `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return and gamma |
 | `test-d3d` | D3DTEST, D3D8TEST and D3D9TEST |
-| `test-w16` | Driver installation and W16TEST |
+| `test-w16` | Driver installation and W16TEST, including repeated loads of W16FAIL and opening W16MID through W16DLG |
 | `test-sound` | SNDTEST, DSTEST and RECTEST on Sound Blaster 16 |
-| `test-sound-native` | SNDTEST and DSTEST on the 16-bit W16SND and W16MID drivers |
+| `test-sound-native` | SNDTEST, MIDITEST and DSTEST on the 16-bit W16SND and W16MID drivers |
 | `test-sound-ac97` | AC'97 and AdLib, two sample rate modes, DMTEST and both recorded WAV checks |
 | `test-registry` | Driver setup, RegEdit import/export, REGTEST and REGEDIT /T |
 | `test-shell` | Driver setup, CONTROL, SHELL and APPTEST |
@@ -165,9 +168,9 @@ See [memory results](BENCH.md#optional-device-modules) and
 - **What does not change:** the hand-written assembly (loader, `W32RUN`,
   the kernel's entry code) and the toolchain's libraries (`libgcc` and the
   mingw-w64 runtime are built for the 486, `scripts/toolchain.sh`).
-  `W32PROBE.EXE` (the benchmark probe) and the test programs are i486
-  programs in every build, so the code that measures and checks the
-  system is the same on all three.
+  `mk/toolchain.mk` sets `TESTARCH` to `-march=i486 -mtune=pentium`
+  for 32-bit C probes and test programs, including `W32PROBE.EXE`, and
+  the C test drivers. They use the same instruction set on all three builds.
 - **Code chosen at run time stays.** The DirectDraw blitters, the
   DirectSound mixer and the Direct3D rasterizer still pick their loops by
   CPUID when they load (`W98RW_DDCPU`, `W98RW_D3DCPU` still force a

@@ -709,19 +709,20 @@ static void update_ini_fields(struct drv_ctx *c, const char *sect)
 
 /* ------------------------------------------------------- DOS start files */
 
-/* The root of the boot drive, where AUTOEXEC.BAT and CONFIG.SYS are:
- * C:\ for C:\WINDOWS\, the parent directory of a Windows directory on
- * the host (the image's root). With a trailing separator. */
+/* AUTOEXEC.BAT and CONFIG.SYS live at the drive root on win98rw.
+ * On the host the image root is the parent of the Windows directory,
+ * even when the host path has a drive letter. Keep a trailing separator. */
 static void boot_root(struct drv_ctx *c, char *out, size_t cap)
 {
     const char *w = c->windir;
-    if (w[0] && w[1] == ':') {
+    if (w[0] && w[1] == ':' && (regstore_live() || strlen(w) <= 3)) {
         snprintf(out, cap, "%.2s%c", w, c->sep);
         return;
     }
     snprintf(out, cap, "%s", w);
+    fixsep(c, out);
     size_t n = strlen(out);
-    while (n && (out[n - 1] == '\\' || out[n - 1] == '/'))
+    while (n > 1 && out[n - 1] == c->sep)
         out[--n] = 0;
     char *b = strrchr(out, c->sep);
     if (b)
@@ -797,7 +798,7 @@ static void update_cfgsys(struct drv_ctx *c, const char *sect)
     char path[300], dosdir[260];
     if (!root_file(c, "FDCONFIG.SYS", path, sizeof path))
         root_file(c, "CONFIG.SYS", path, sizeof path);
-    if (c->windir[0] && c->windir[1] == ':')
+    if (regstore_live() && c->windir[0] && c->windir[1] == ':')
         snprintf(dosdir, sizeof dosdir, "%s", c->windir);
     else
         snprintf(dosdir, sizeof dosdir, "C:\\WINDOWS\\");

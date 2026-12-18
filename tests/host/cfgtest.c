@@ -114,6 +114,16 @@ static void test_ini(void)
     free(t);
 }
 
+/* The installer expands directory id 11 with the host's separator.
+ * Separators in literal INF text stay as written. */
+static void system_dir(const struct drv_ctx *c, char *out, size_t cap)
+{
+    snprintf(out, cap, "%sSYSTEM", c->windir);
+    for (; *out; out++)
+        if (*out == '/')
+            *out = c->sep;
+}
+
 static void test_install(const char *dir, const char *inf_src, const char *vxd)
 {
     char win[300], src[300], p[400];
@@ -191,8 +201,9 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
     CHECK(streq(reg_str(t, "Value"), "Hello from TESTDRV.INF"));
     v = reg_value(t, "Number");
     CHECK(v && v->type == REG_DWORD && v->data[0] == 0xD2 && v->data[1] == 4);
-    char want[300];
-    snprintf(want, sizeof want, "%sSYSTEM\\testvxd.vxd", win);
+    char want[400], sys[320];
+    system_dir(&c, sys, sizeof sys);
+    snprintf(want, sizeof want, "%s\\testvxd.vxd", sys);
     CHECK(streq(reg_str(t, "Path"), want));
     v = reg_value(t, "List");
     CHECK(v && v->type == REG_MULTI_SZ && v->len == 9);
@@ -297,8 +308,9 @@ static void test_includes(const char *dir, const char *testdrv)
     free(t);
     snprintf(p, sizeof p, "%sAUTOEXEC.BAT", img);
     t = slurp(p);
-    char want[600];
-    snprintf(want, sizeof want, "@ECHO OFF\r\nPATH %sSYSTEM;C:\\WINDOWS;C:\\\r\ndosinit.exe /q\r\nC:\\WINDOWS\\W98RW\r\n:END\r\n", win);
+    char want[600], sys[320];
+    system_dir(&c, sys, sizeof sys);
+    snprintf(want, sizeof want, "@ECHO OFF\r\nPATH %s;C:\\WINDOWS;C:\\\r\ndosinit.exe /q\r\nC:\\WINDOWS\\W98RW\r\n:END\r\n", sys);
     CHECK(t && streq(t, want));
     if (t && !streq(t, want))
         printf("AUTOEXEC.BAT:\n%s", t);
@@ -458,6 +470,34 @@ static void test_lang(const char *dir)
     CHECK(l.langid == 0x419);
 }
 
+/* A device disabled globally need not have a hardware profile key. */
+static void test_device_flags(void)
+{
+    const char *id = "ROOT\\W98RWDEL\\0000";
+    const char *profile = "HKLM\\Config\\0001\\Enum\\ROOT\\W98RWDEL\\0000";
+    reg_clear();
+    struct rkey *device = reg_open_path("HKLM\\Enum\\ROOT\\W98RWDEL\\0000", 1);
+    CHECK(reg_set_dword(device, "ConfigFlags", 0x201) == 0);
+    CHECK(cpl_dev_disabled(id));
+    CHECK(cpl_set_dev_disabled(id, 0));
+    CHECK(!cpl_dev_disabled(id));
+    CHECK(!reg_open_path(profile, 0));
+    struct rval *v = reg_value(device, "ConfigFlags");
+    CHECK(v && v->type == REG_DWORD && v->len == 4 && !memcmp(v->data, "\0\2\0\0", 4));
+
+    /* Both keys can carry other flags alongside bit 0. */
+    struct rkey *k = reg_open_path(profile, 1);
+    CHECK(reg_set(k, "CSConfigFlags", REG_BINARY, "\4", 1) == 0);
+    CHECK(cpl_set_dev_disabled(id, 1));
+    CHECK(cpl_dev_disabled(id));
+    CHECK(reg_set_dword(device, "ConfigFlags", 0x201) == 0);
+    CHECK(cpl_set_dev_disabled(id, 0));
+    CHECK(!cpl_dev_disabled(id));
+    v = reg_value(k, "CSConfigFlags");
+    CHECK(v && v->len && v->data[0] == 4);
+    reg_clear();
+}
+
 /* the win98rw switches: the table and their values in the registry */
 static void test_options(const char *dir)
 {
@@ -605,6 +645,7 @@ int main(int argc, char **argv)
     test_settings(argv[1]);
     test_lang(argv[1]);
     test_options(argv[1]);
+    test_device_flags();
     test_stdvga(argv[1]);
     printf("CFGTEST: %s\n", fails ? "FAIL" : "PASS");
     return fails != 0;

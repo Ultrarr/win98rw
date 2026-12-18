@@ -329,18 +329,23 @@ const struct cpl_opt cpl_opts[] = {
     CH(COMBREAK, ADV, 1, "ON|OFF", 0),
     NUM(PANICREBOOT, ADV, 1, 0, 0, 3600),
     CH(LOGFILE, ADV, 1, "ON|OFF", 0),
-    CH(TRACE, ADV, 0, "0|1", 0),
+    CH(TRACE, ADV, 1, "0|1|2", 0),
     CH(APITRACE, ADV, 0, "0|1", 0),
     CH(W16TRACE, ADV, 0, "0|1", 0),
     CH(DDTRACE, ADV, 0, "0|1", 0),
     CH(D3DTRACE, ADV, 0, "0|1", 0),
     CH(D3DRMTRACE, ADV, 0, "0|1|2", 0),
     CH(NTKTRACE, ADV, 1, "0|1|2", 0),
+    CH(REGTRACE, ADV, 1, "0|1", 0),
+    CH(VMMTRACE, ADV, 1, "0|1", 0),
     CH(LINKS, ADV, 1, "0|1", 0),
     CH(IFSLOG, ADV, 1, "0|1", 0),
     CH(IOSLOG, ADV, 1, "0|1", 0),
     CH(LFNLOG, ADV, 1, "0|1", 0),
     CH(USBLOG, ADV, 1, "0|1", 0),
+    CH(VDSBDA, ADV, 1, "0|1", 0),
+    CH(PMAPILOG, ADV, 1, "0|1", 0),
+    CH(DPMITRACE, ADV, 1, "0|1", 0),
     NUM(PCSPKTAP, ADV, 0, 0, 0, 1000000),
 };
 const int cpl_nopts = sizeof cpl_opts / sizeof cpl_opts[0];
@@ -461,20 +466,24 @@ int cpl_set_dev_disabled(const char *id, int on)
 {
     struct rkey *k = profile_key(id, on);
     struct rval *v = reg_value(k, "CSConfigFlags");
-    unsigned char b[4] = { 0, 0, 0, 0 };
-    if (v && v->len >= 4)
-        memcpy(b, v->data, 4);
-    b[0] = (unsigned char)(on ? b[0] | 1 : b[0] & ~1);
-    if (!k)
-        return !on;
-    if (!b[0] && !b[1] && !b[2] && !b[3])
+    if (on) {
+        if (!v || !v->len) {
+            const unsigned char disabled[4] = { 1 };
+            return reg_set(k, "CSConfigFlags", REG_BINARY, disabled, sizeof disabled) == 0;
+        }
+        v->data[0] |= 1;
+        return 1;
+    }
+    /* The global flag can be the only one, even without a profile key. */
+    struct rval *c = reg_value(enum_key(id, 0), "ConfigFlags");
+    if (c && c->len)
+        c->data[0] &= (unsigned char)~1;
+    if (v && v->len) {
+        v->data[0] &= (unsigned char)~1;
+        for (unsigned i = 0; i < v->len; i++)
+            if (v->data[i])
+                return 1;
         reg_delete_value(k, "CSConfigFlags");
-    else if (reg_set(k, "CSConfigFlags", REG_BINARY, b, 4))
-        return 0;
-    if (!on) {
-        struct rval *c = reg_value(enum_key(id, 0), "ConfigFlags");
-        if (c && c->len >= 1)
-            ((unsigned char *)c->data)[0] &= (unsigned char)~1;
     }
     return 1;
 }

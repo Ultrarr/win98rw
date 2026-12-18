@@ -110,7 +110,7 @@ struct cpl_opt {
     const char *name;           /* value name; SET W98RW_<name> overrides it */
     unsigned char kind;         /* OPT_* */
     unsigned char group;        /* OPT_GENERAL or OPT_ADVANCED (logs, test switches) */
-    unsigned char boot;         /* 1: read by the kernel when it starts; 0: when a program starts */
+    unsigned char boot;         /* 1: restart win98rw or its desktop, 0: restart the program */
     const char *values;         /* OPT_CHOICE: the values, '|' between them */
     int def;                    /* OPT_CHOICE: the default's index; OPT_NUMBER: the default */
     int lo, hi;                 /* OPT_NUMBER: the range */

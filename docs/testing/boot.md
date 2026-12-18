@@ -57,9 +57,16 @@ Layout (one FAT16 partition, C:, label `WIN98RW`):
 | Path | Contents |
 |---|---|
 | `C:\` | FreeDOS (`KERNEL.SYS`, `COMMAND.COM`), `FDCONFIG.SYS`, `AUTOEXEC.BAT` |
-| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, `DOSMOUSE.COM`, `START.COM`, the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, `GRPCONV`, the fonts, `SYSTEM.INI`, `WIN.INI` and the registry (Russian); the folders installers look for: `Desktop`, `Start Menu\Programs` (shown under Start → Programs), `StartUp`, and `C:\My Documents` |
-| `C:\WINDOWS\SYSTEM` | DirectX (`DDRAW`, `DSOUND`, `DINPUT`, `D3D*`, `DM*`, `DPLAY*`, `QUARTZ` …), where Windows 98 has it: some games look for `DDRAW.DLL` there before loading it |
-| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CONTEST`, `CRTTEST`, `NLSTEST`, `TTTEST`, `GUITEST`, `REGTEST`, `DIOCTEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with its test DLL `W16DLG.DLL` and test program `W16APP.EXE`, `W32PROBE`, `DISKBG`, and for [AGP memory](gart.md) `NLPROBE` and `GARTTEST` |
+| `C:\WINDOWS` | `W98RW.COM`, `W98RW.SYS`, `W32RUN.COM`, `NEWVM.COM`, `DOSMOUSE.COM`, `START.COM`, the system DLLs, the programs `SHELL`, `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST`, `GRPCONV`, `W16RUN`, `W98AGENT`, `W98SYNC`, the fonts, `SYSTEM.INI`, `WIN.INI` and the registry (Russian); the folders installers look for: `Desktop`, `Start Menu\Programs` (shown under Start → Programs), `StartUp`, and `C:\My Documents` |
+| `C:\WINDOWS\DRIVERS` | [Optional display and sound modules](../BUILD.md#optional-device-modules). Omitted with `MODULES=minimal`. |
+| `C:\WINDOWS\SYSTEM32\DRIVERS` | `KS.SYS`, `PORTCLS.SYS` and `DRMK.SYS` for [WDM sound](../WDM.md#sound) |
+| `C:\WINDOWS\SYSTEM` | `REGSVR32.EXE`, `NTKERN.VXD`, `NTOSKRNL.EXE`, `HAL.DLL`, `PCI.DLL`, `KSUSER.DLL` and DirectX (`DDRAW`, `DSOUND`, `DINPUT`, `D3D*`, `DM*`, `DPLAY*`, `QUARTZ` …), where Windows 98 has it: some games look for `DDRAW.DLL` there before loading it |
+| `C:\TESTS` | the DOS tests (`V86TEST` … `SBTEST`, without `VXDTEST`), `W32TEST`, `CONTEST`, `CRTTEST`, `NLSTEST`, `TTTEST`, `GUITEST`, `REGTEST`, `DIOCTEST`, `APPTEST`, `COMTEST`, `FSTEST`, `SNDTEST`, `DSTEST`, `RECTEST`, `DMTEST`, `DITEST`, `DXTEST`, `HALTEST`, `ACCTEST`, `KDRVTEST`, `OVLTEST`, `DRUNTEST`, `SWAPTEST`, `D3DTEST`, `D3D8TEST`, `D3D9TEST`, `RMTEST`, `AVITEST` and `QZTEST` with their video files, `W16TEST` with `W16TEST.DRV`, `W16DLG.DLL`, `W16FAIL.DLL`, `W16MID.DRV` and `W16APP.EXE`, `W32PROBE`, `DISKBG`, `VDDPROBE`, `VDSPROBE`, and for [AGP memory](gart.md) `NLPROBE` and `GARTTEST` |
+
+The system disk does not install the test devices from `TESTDRV.INF`.
+Use [`make test-w16`](../BUILD.md#focused-builds-and-tests) for the full
+`W16TEST /T` run including SETUPX. The [display probes](display.md) can
+run directly from the system disk.
 
 `C:\WINDOWS` and `C:\TESTS` are on the `PATH`, so a test runs from
 anywhere as `DXTEST` (a Windows program typed by name at the DOS prompt
@@ -73,7 +80,7 @@ the DOS prompt after `Shut Down`, unless a section says otherwise.
 Programs of your own (Winamp, IrfanView, games) go anywhere on C:.
 
 **Size.** The image is about 120 MiB (243 cylinders of 16 heads x 63
-sectors), about 116 MiB of it free. A card sold as 128 MB holds about
+sectors). Free space depends on the modules, fonts and drivers installed. A card sold as 128 MB holds about
 122 MiB, so it fits on any card from 128 MB up; the rest of a bigger card
 stays unused. `make system SYSTEM_MB=n` makes another size (16 to 2047).
 `make system VCREDIST=1` adds Microsoft's Visual C++ runtime installers

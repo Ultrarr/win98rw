@@ -64,12 +64,13 @@ case $suite in
              'SET W98RW_VIDEO=' 'SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T')
         expect=('DXTEST: PASS' 'DXTEST: windowed 16 bpp: PASS' 'HALTEST: HAL of the display driver, [0-9]+ checks: PASS') ;;
     ddraw-hal)
+        # main_boot loads TESTVXD, which reserves a VGA bank after the screen.
         run=('SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /V'
-             'SET W98RW_DISPLAY=W16BANK.DRV' 'W32RUN HALTEST /T /B'
+             'SET W98RW_DISPLAY=W16BANK.DRV' 'W32RUN HALTEST /T /B /A'
              'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T'
              'SET W98RW_DISPLAY=W16HIGH.DRV' 'W32RUN HALTEST /T /G')
         expect=('HALTEST: offscreen video memory, [0-9]+ checks: PASS' 'HALTEST: rectangular heap: PASS'
-                'HALTEST: banked display driver, [0-9]+ checks: PASS' 'HALTEST: heap from 4b000 after VDD_DRIVER_REGISTER: PASS'
+                'HALTEST: banked display driver, [0-9]+ checks: PASS' 'HALTEST: heap from 60000 after VDD_DRIVER_REGISTER: PASS'
                 'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
                 'HALTEST: driver planar YUV: PASS') ;;
     d3d)
@@ -88,7 +89,7 @@ case $suite in
              'W32RUN REGTEST /T' 'W32RUN REGEDIT /T')
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'REGTEST: PASS' 'REGEDIT: PASS') ;;
     shell)
-        cp "$b/SHELL.INI" "$root/apps/fm/FM.INI" "$set/"
+        cp "$root/apps/fm/FM.INI" "$set/"
         run=("${install_drivers[@]}" 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN APPTEST /T')
         expect=('DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'SHELL: PASS' 'APPTEST: PASS') ;;
     *) echo "Unknown test suite: $suite" >&2; exit 2 ;;
@@ -126,6 +127,10 @@ for marker in "${expect[@]}" 'ALL TESTS DONE'; do
 done
 if [[ $suite == dpmi && $(grep -c 'dpmi: bad client memory' "$log") -lt 2 ]]; then
     echo "Missing DPMITEST /B or /K fault" >&2
+    ok=0
+fi
+if [[ $suite == w16 && $(grep -c '^w16: W16FAIL: LibMain failed' "$log") != 2 ]]; then
+    echo "Missing: two failed LibMain calls for W16FAIL.DLL" >&2
     ok=0
 fi
 if [[ $suite == ddraw-hal && $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") != 2 ]]; then

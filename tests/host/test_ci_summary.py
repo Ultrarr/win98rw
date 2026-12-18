@@ -34,6 +34,24 @@ class SummaryTest(unittest.TestCase):
         self.assertIn("Missing: GUITEST: EDIT: PASS", text)
         self.assertIn("make test-user32-edit CPU=486", text)
 
+    def test_fat_boot_logs_and_profiles(self):
+        for profile, group in (("486", "system"), ("pentium", "main"), ("pentium3", "system")):
+            with self.subTest(profile=profile):
+                run = "fatfsd-" + profile
+                self.console.write_text(f"FAIL {run}\n")
+                (self.logs / f"{run}-write.log").write_text("FATDOS: CREATED\n")
+                (self.logs / f"{run}-read.log").write_text("FATW32: FAIL read contents\n")
+                text = self.summary()
+                self.assertIn(f"{run}-write.log", text)
+                self.assertIn(f"{run}-read.log", text)
+                self.assertEqual(text.count("tests/fatw32.c"), 1)
+                self.assertIn("read contents", text)
+                self.assertIn(f"make test CPU=486 TEST_GROUPS={group} PROFILES={profile}", text)
+
+    def test_loader_refusal_counts_as_a_pass(self):
+        self.console.write_text("PASS refuse-486-20m: the loader refuses the 486\n")
+        self.assertIn("1 passed, 0 failed", self.summary())
+
     def test_wine_counts_only_regressions(self):
         wine = self.logs / "winetest.log"
         wine.write_text("WINETEST: DDRAW_T.EXE ddraw1\n"

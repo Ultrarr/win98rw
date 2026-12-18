@@ -45,10 +45,17 @@ B ?= $(if $(filter 486,$(CPU)),build,build/$(CPU))
 # FreeDOS (scripts/freedos.sh) does not depend on the target CPU
 FD := build/freedos
 
-CFLAGS := -m32 $(ARCH) -O2 -std=gnu11 -Wall -Wextra -Werror \
+KERNEL_FLAGS := -O2 -std=gnu11 -Wall -Wextra -Werror \
 	-ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
 	-fno-asynchronous-unwind-tables -fno-omit-frame-pointer -mgeneral-regs-only \
 	-fno-delete-null-pointer-checks
+CFLAGS := -m32 $(ARCH) $(KERNEL_FLAGS)
+
+# Use the toolchain's i486 baseline for probes even with another compiler
+# on PATH. A test driver must not inherit the system's CPU selection.
+TESTARCH := -march=i486 -mtune=pentium
+TESTFLAGS := -Os $(TESTARCH) -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall
+TESTVXD_FLAGS := -m32 $(TESTARCH) $(KERNEL_FLAGS)
 
 MINGW ?= i686-w64-mingw32-gcc
 # The icons (icons/, icons/README.md) are resources of the programs and

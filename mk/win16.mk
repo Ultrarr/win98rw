@@ -13,12 +13,12 @@ $(B)/W16HOST.DLL: $(W16HOST_OBJS)
 
 $(B)/W16TEST.EXE: tests/w16test.c
 	@mkdir -p $(B)
-	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+	$(MINGW) $(TESTFLAGS) \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -ladvapi32 -lkernel32
 $(B)/W16THAL.DLL: tests/w16thal.c
 	@mkdir -p $(B)
-	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -shared \
+	$(MINGW) $(TESTFLAGS) -shared \
 		-Wl,--kill-at -Wl,-e,_DllMain@12 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
 # W16DLG.DLL: a 16-bit DLL in C for W16TEST (dialogs, GDI, VER, LZEXPAND,
 # MMSYSTEM timers through W16HOST), built with Open Watcom (scripts/ow.sh)
@@ -66,7 +66,7 @@ $(B)/W16APP.EXE: tests/w16app/w16app.c $(OW)/binl64/wcc
 # .EXE; w16/task16.c), in C:\WINDOWS
 $(B)/W16RUN.EXE: w32/w16run/w16run.c
 	@mkdir -p $(B)
-	$(MINGW) -Os -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
+	$(MINGW) -Os $(ARCH) -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32
 $(B)/W16TEST.DRV: tests/w16drv.asm

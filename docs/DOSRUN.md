@@ -219,11 +219,12 @@ program in a DOS window nothing is allocated.
   code selector (a handler that switched stacks, Carmageddon), the client
   goes back to the kept frame instead of a CS of 0 (logged once).
 - Memory: a DOS VM's client may allocate `W98RW_VMDPMIMEM` KiB ("DPMI
-  memory of a DOS program" on the settings page); by default half the
-  machine's RAM, no more than what is free when the program starts less
-  4 MiB, and 64 MiB at most (16 MiB with 32 MiB of RAM, as the "Auto" of
-  a Windows 98 DOS box; late DOS games ask for 16-32 MiB). Programs that take blocks until the host refuses
-  (System Shock) then still find memory for the rest of the machine.
+  memory of a DOS program" on the settings page). The automatic limit
+  starts at half the machine's RAM, capped at 64 MiB. A second cap is
+  the free memory less 4 MiB, with a floor of 1 MiB for this cap.
+  A 32 MiB machine with at least 20 MiB free gives a client 16 MiB.
+  This leaves room for the rest of the system when a game such as
+  System Shock keeps requesting blocks until the host refuses.
   0500h still reports the machine's free memory.
 - Exceptions: handlers set with 0202h/0203h get DPMI 0.9's frame on the
   client stack (return address to the host, error code, CS:EIP, EFLAGS,

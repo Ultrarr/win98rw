@@ -107,6 +107,7 @@ $(B)/PORTCLS.SYS: $(addprefix $(B)/ros/pc/,$(addsuffix .o,$(PCSRC))) $(PCOURS) $
 	$(MINGWXX) $(ROSLINK) -o $@ $(filter %.o %.def,$^) -L$(B)/ros -lks -ldrmk -lntoskrnl -lhal -lgcc
 WDMAUDIO := $(B)/KS.SYS $(B)/PORTCLS.SYS $(B)/DRMK.SYS
 # AC97WDM.SYS: our PortCls test driver for QEMU's AC'97 (docs/WDM.md)
+$(B)/AC97WDM.SYS: private ARCH := $(TESTARCH)
 $(B)/AC97WDM.SYS: tests/wdm/ac97wdm.cpp tests/wdm/dmloop.cpp $(RS)/gen/ddk/wdm.h $(B)/ros/libportcls.a
 	@mkdir -p $(B)
 	$(MINGWXX) $(filter-out -w,$(ROSFLAGS)) -D_WIN32_WINNT=0x502 -DNTDDI_VERSION=0x05020400 -Wall -Wextra -Werror \

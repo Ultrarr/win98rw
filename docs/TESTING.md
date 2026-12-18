@@ -69,9 +69,15 @@ programs:
   Check 19 (in a DOS window): a 64 KiB block freed between two others and
   allocated again comes back at its address (first fit, as Windows 98's
   host; Fallout's sound driver keeps using a freed music buffer).
+  Checks 20–22 cover a chained timer interrupt, exception handlers and
+  coprocessor status. Check 23 in a DOS window allocates 1 MiB blocks up
+  to the client's limit and checks that the machine still has free memory.
   Check 24 allocates a specific LDT slot, loads ES and frees the slot
   through INT 31h AX=0001h. ES must be zero on return and both LSL
-  and LAR must reject the old selector.
+  and LAR must reject the old selector. Check 25 passes two stack words
+  to a real-mode procedure through 0301h. Check 26 sets, triggers, resets
+  and clears a write watchpoint. Check 27 in a DOS window exercises
+  INT 2Fh AX=1681h, 1682h and 168Eh (critical sections and the window title).
   `DPMITEST /B` is a program that breaks on
   purpose (its stack pointer is garbage when the timer interrupt
   arrives): the kernel log shows `dpmi: bad client memory at ...` and the
@@ -90,7 +96,8 @@ programs:
   synchronous read of sector 0 (status, the done flag, 55AAh, its
   calldown or callback not passed), 5 an asynchronous read (no
   `IOR_callback` or a wrong handle), 6 writing sector 0 back and reading it
-  again, 7 `ILB_internal_request`.
+  again, 7 `ILB_internal_request` and its callback, 8 `ILB_enqueue_iop`
+  and `ILB_dequeue_iop` in FIFO and sorted order on a private DCB.
 - VXDTEST (`interactive.img`): 1 TESTVXD not loaded (no entry point),
   3 wrong initialisation messages, 4 Create_VM/Destroy_VM did not arrive,
   5 and 6 hooking INT 66h, 7 port 1E0h, 8 reading VM memory through

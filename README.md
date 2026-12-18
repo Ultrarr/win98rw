@@ -90,9 +90,9 @@ from a hard disk or CF card straight into its desktop.
 
 ## Trying it
 
-Every CI run publishes `system.img`, a disk image with the whole system
-(artifact `win98rw-system-pmmx`; a full run also has `win98rw-system` and
-`win98rw-system-p2`, one per CPU build). Write
+The quick and full CI runs publish `system.img`, a disk image with the
+whole system, in `win98rw-system-pmmx`. The full run also publishes
+`win98rw-system` and `win98rw-system-p2` for the other CPU builds. Write
 it to a CF or SD card in an IDE adapter, or attach it to QEMU or 86Box,
 and it boots into the desktop; there is no install step. Details, the
 other images and the manual checks: [docs/TESTING.md](docs/TESTING.md).

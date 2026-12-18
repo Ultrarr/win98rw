@@ -27,14 +27,17 @@ Who reads them:
   `SetEnvironmentVariable(name, NULL)` removes only the variable; the
   registry's value is then seen again.
 
-Kernel settings take effect when win98rw starts again; the others when a
-program starts again (each DLL reads its switches once, when it loads).
-The page says which.
+The page tells you when to restart win98rw. Some kernel limits are read
+on demand. For example, a DOS VM gets its DPMI limit when it starts a
+client, and XMS reads its limit on each memory query. Most Win32 switches
+take effect the next time the program starts. KERNEL32 reads `TRACE` once
+per `W32RUN`, so restart the desktop to change tracing for its children.
 
 ## The switches
 
 The page has two lists: **General** and **Advanced** (switches for tests
-and logs). The table is `cpl_opts` in `tools/control/settings.c`.
+and logs). The table follows `cpl_opts` in `tools/control/settings.c`.
+The numeric ranges are the limits enforced by the Control Panel.
 
 | Name | Values (default first or as said) | Read by | What it does |
 |---|---|---|---|
@@ -56,13 +59,13 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `SNDARB` | `ON`, `OFF` | kernel | the sound card for one user at a time, a DOS program or Windows programs ([SOUNDARB.md](SOUNDARB.md)); `OFF`: everyone writes to it |
 | `DOSRUN` | `OFF`, `AUTO`, `RAM`, `DISK` | KERNEL32 | `OFF` (default): a DOS program a GUI program starts runs in a DOS window next to the desktop; the others hand it the whole machine, with the desktop's image where the kernel decides, in memory or on disk ([DOSRUN.md](DOSRUN.md)) |
 | `VMDPMI` | `ON`, `OFF` | kernel | a DPMI host in every DOS VM ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)); `OFF`: only the system VM has DPMI |
-| `VMDPMIMEM` | KiB, default 0 (auto) | kernel | how much memory a DOS VM's DPMI program may allocate; 0 (auto): half the RAM, at most what is free less 4 MiB, at most 64 MiB ([DOSRUN.md](DOSRUN.md#dpmi-in-dos-windows)) |
-| `VMXMS` | KiB, default 0 (auto) | kernel | the most free extended memory XMS reports to DOS programs; 0 (auto): at most 32767 KiB through the XMS 2.0 query (08h), as games that read it as a signed number need (Aladdin), everything through the XMS 3.0 query (88h). Allocation is not limited |
+| `VMDPMIMEM` | 0–1048576 KiB, default 0 (auto) | kernel | [DPMI memory per DOS client](DOSRUN.md#dpmi-in-dos-windows). Nonzero values are rounded down to whole 4 KiB pages with a 1 MiB minimum. |
+| `VMXMS` | 0–1048576 KiB, default 0 (auto) | kernel | the most free extended memory XMS reports to DOS programs; 0 (auto): at most 32767 KiB through the XMS 2.0 query (08h), as games that read it as a signed number need (Aladdin), everything through the XMS 3.0 query (88h). Allocation is not limited |
 | `IMPORTS` | `lazy`, `strict` | KERNEL32 | `strict` refuses to load a program with a missing import (by default the import fails only when called) |
 | `SOUND` | `auto`, `wdm`, `native`, `sb`, `wss`, `ac97`, `spk`, `none` | WINMM | the sound driver ([WINMM tests](testing/sound.md#sound-in-win32-programs-winmm)) |
 | `MIDI` | `fm`, `mpu` | WINMM | which MIDI port `MIDI_MAPPER` plays on first |
 | `FM` | `3`, `2`, `0` | WINMM | the OPL chip as an OPL3, as an OPL2, or not used |
-| `PCSPK` | 0–149, default 64 | WINMM | PC speaker: 0 is no sound device; 40–149 PIT counts per tick of the carrier |
+| `PCSPK` | 0–149, default 64 | WINMM | 0 disables the PC speaker as a wave device. Values 40–149 set the PIT counts per carrier tick. Values 1–39 leave the default unchanged. |
 | `AC97` | `AUTO`, `48` | WINMM | `48`: fixed 48 kHz on an AC'97 codec whose variable rate is broken |
 | `WSS` | text, `A530 I5 D1` | WINMM, kernel | a Windows Sound System codec's resources (also the kernel's WSS device node) |
 | `DMPORT` | `auto`, `synth`, `fm`, `mpu` | DMUSIC | the default DirectMusic port ([directx/dmusic.md](directx/dmusic.md)) |
@@ -73,7 +76,7 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `DDHAL` | `1`, `0` | DDRAW | DirectDraw on the chip driver |
 | `MODEX` | `0`, `1` | GDI32 | `1`: VGA Mode X in place of VBE modes of 320x240, 320x400, 360x240, 360x480 at 8 bpp |
 | `D3DHAL` | `0`, `1` | D3DIM, DDRAW | the software device shown as a HAL ([directx/d3d.md](directx/d3d.md)) |
-| `D3DTEXMEM` | KiB, default 0 (by free memory) | D3DIM | the budget for texture copies |
+| `D3DTEXMEM` | 0–262144 KiB, default 0 | D3DIM | the [budget for texture copies](directx/d3d.md). Zero uses a quarter of total physical memory, at least 1 MiB. |
 | `TRUETYPE` | `1`, `0` | GDI32 | the system's text (menus, captions, dialogs, the shell) in TrueType; `0`: the raster fonts. Read at the next start of win98rw: the stock fonts are made once ([NLS.md](NLS.md#truetype)) |
 | `DRAGFULL` | `AUTO`, `1`, `0` | USER32 | "Show window contents while dragging" (`SPI_GETDRAGFULLWINDOWS`): `1` a window moving or sizing is redrawn at every step, `0` only an outline moves; `AUTO` (the default): `1` on a Pentium or later, `0` on a 486 ([MOUSE.md](MOUSE.md#moving-and-sizing-windows)) |
 | Advanced | | | |
@@ -89,14 +92,14 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `D3DSPAN` | `auto`, `generic` | D3DIM | no specialised pixel loops |
 | `DDOVERLAY` | `auto`, `soft` | DDRAW | overlays drawn by the CPU when the chip has none (tests) |
 | `USBCON` | `ON`, `OFF` | kernel | the kernel log on a USB serial adapter |
-| `COM` | `ON`, `OFF`, `COM1`-`COM4` | kernel | the kernel's serial port ([SERIAL.md](SERIAL.md)): the first of COM1, COM2 that answers, none, or that one |
+| `COM` | `ON`, `OFF`, `COM1`, `COM2`, `COM3`, `COM4` | kernel | the kernel's serial port ([SERIAL.md](SERIAL.md)): the first of COM1, COM2 that answers, none, or that one |
 | `COMBAUD` | `115200`, `57600`, `38400`, `19200`, `9600` | kernel | its speed |
 | `COMFLOW` | `AUTO`, `ON`, `OFF` | kernel | RTS/CTS: once CTS is seen, always, never |
 | `COMLOG` | `ON`, `OFF` | kernel | the kernel log on the serial port |
 | `COMAGENT` | `ON`, `OFF` | W98AGENT | the serial test agent starts with the desktop ([W98LINK.md](W98LINK.md)) |
-| `COMWATCHDOG` | seconds, default 0 (off) | W98AGENT | the agent arms the kernel's watchdog: the machine restarts when the agent stops answering it for that long ([SERIAL.md](SERIAL.md#restarts)) |
+| `COMWATCHDOG` | 0–3600 seconds, default 0 (off) | W98AGENT | the agent arms the kernel's watchdog: the machine restarts when the agent stops answering it for that long ([SERIAL.md](SERIAL.md#restarts)) |
 | `COMBREAK` | `ON`, `OFF` | kernel | three breaks on the serial line within 3 s restart the machine |
-| `PANICREBOOT` | seconds, default 0 (off) | kernel | a panic restarts the machine after that long |
+| `PANICREBOOT` | 0–3600 seconds, default 0 (off) | kernel | a panic restarts the machine after that long |
 | `LOGFILE` | `ON`, `OFF` | kernel | the kernel log on a kernel-managed IDE FAT drive C: in `C:\W98RW.LOG` (the previous start's in `C:\W98RW.OLD`), see [Kernel log](testing/boot.md#the-kernel-log) |
 | `TRACE` | `0`, `1`, `2` | KERNEL32 | loader messages and every program's debug output (OutputDebugString, the other `*TRACE` logs) on the debug console (port E9h); `2` also puts each line in the kernel log as `w32: ...`, for emulators without that port (86Box: the COM1 log) |
 | `APITRACE` | `0`, `1` | KERNEL32 | every call a program or its DLLs make to another module (`api MODULE!name from address`), except calls into Delphi packages (`.DPL`, `.BPL`), which export class tables as data: slow, for finding where a program gives up |
@@ -105,13 +108,13 @@ and logs). The table is `cpl_opts` in `tools/control/settings.c`.
 | `D3DRMTRACE` | `0`, `1`, `2` | D3DRM, D3DXOF | Wine's messages: 1 FIXME/WARN/ERR, 2 TRACE as well ([directx/d3drm.md](directx/d3drm.md)) |
 | `NTKTRACE` | `0`, `1`, `2` | NTOSKRNL | the WDM layer's messages ([WDM.md](WDM.md)) |
 | `REGTRACE` | `0`, `1` | kernel | each registry open, create, query and write a Win32 program makes, with the key path, value name and result, in the kernel log (`reg: ...`) |
-| `VMMTRACE` | `0`, `1` | kernel | the VMM's service trace that test boots get (`vmm: ...` lines of selector, page and VDD services a VxD calls) |
+| `VMMTRACE` | `0`, `1` | kernel | trace VMM selector, page and VDD services (`vmm: ...`). Test boots (`W98RW /T`) always enable this trace. |
 | `LINKS` | `0`, `1` | kernel | every VMM/VxD service a VxD links to, in order |
 | `IFSLOG`, `IOSLOG`, `LFNLOG`, `USBLOG` | `0`, `1` | kernel | every file system driver call, IOS request, long file name call from DOS, USB transfer |
 | `VDSBDA` | `0`, `1` | kernel | experiment: sets the VDS bits (28h) of the BIOS data byte 40:7Bh as Windows 98 SE shows them ([vds.md](cleanroom/vds.md#the-bios-data-byte-407bh)); DOS programs would then expect VDS in V86 mode, which is not answered |
 | `PMAPILOG` | `0`, `1` | kernel | every VxD protected-mode API entry a program asks for (INT 2Fh AX=1684h) and every call into a loaded VxD's API, with registers in and out, ES and DS included (`vmm: PM API ...`) |
 | `DPMITRACE` | `0`, `1` | kernel | every software interrupt a protected-mode program or 16-bit driver makes (except INT 31h and the idle call INT 2Fh AX=1680h), with registers and the caller's address (`dpmi: INT ...`); DOS machines' programs are marked `(DOS VM)`. Very long: for one program's start-up |
-| `PCSPKTAP` | number | WINMM | tests: the speaker's counts to the kernel log |
+| `PCSPKTAP` | 0–1000000, default 0 (off) | WINMM | log the first N PC speaker pulse widths of each sound for tests |
 
 For `UMB`, `SOUND` and `DMPORT`, an explicit `auto` (any case) selects
 the same automatic choice as the default. A valid DirectMusic
@@ -129,17 +132,22 @@ normal environment and registry lookup.
 |---|---|---|
 | `W98RW_FATFSD=D` | No letters | Reserve a second primary ATA FAT partition for a registered [file system driver](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) through IOS. Letters D–Z, case insensitive (e.g. `DE`). A–C are ignored. Use a disposable disk. The [built-in FAT FSD](cleanroom/fatfsd.md) runs below the priority of stock VFAT. |
 | `W98RW_VDD_PNP=0` or `NAME.VXD` | On, any name | CONFIGMG offers the enabled display node to the loaded mini-VDD that the installed `*vdd` entry names, as Windows 98 SE does. `0` turns this off; a name limits it to that mini-VDD. Compare [BASE and ATIR3](testing/rage-pro.md) separately. On [Radeon](testing/radeon.md) the mini-VDD registers but declines the node, as on SE. |
-| `W98RW_W16LOG=file` | Off | W16HOST traces Win16 calls (registry, loading, unimplemented functions) and appends the trace to this file, for emulators without the debug console. |
 | `W98RW_DDRAW_WC=0` | Automatic | DDRAW.VXD withholds physical write combining from mini-VDDs. CPU detection and other mapping interfaces are unchanged. |
+
+Set the following before `W32RUN`. They use the Win32 lookup described above.
+
+| Variable | Default | Effect |
+|---|---|---|
+| `W98RW_W16LOG=file` | Off | W16HOST enables tracing and appends Win16 calls to the named file. |
+| `W98RW_ACCEL_VLB=0` | Automatic | Disable [legacy local bus acceleration](testing/drivers.md#chip-drivers-on-the-laptops) while keeping PCI detection. |
+| `W98RW_ESCTRACE=1` | Off | Trace [display escapes and profile reads](testing/gart.md#agp-gart-on-86box) with `W98RW_TRACE` enabled. |
+| `W98RW_DRV16MORE=FILE.DRV` | None | WINMM loads [a second 16-bit driver](cleanroom/mmsystem-drivers.md) for MIDI output and the mixer. |
 
 The old `W98RW_W16PTR` override was removed in #446.
 [NE fixups 11 and 13](cleanroom/win16-display.md#ne-fixups-of-types-11-and-13)
 now follow the same rules for every module.
 
 `BLASTER` stays a plain DOS variable because DOS programs read it too.
-`W98RW_DRV16MORE=FILE.DRV` (WINMM: one more 16-bit driver of the card
-for MIDI output and the mixer, [cleanroom/mmsystem-drivers.md](cleanroom/mmsystem-drivers.md))
-is for tests and is not on the page.
 
 ## Adding a switch
 
@@ -149,13 +157,16 @@ is for tests and is not on the page.
 2. Add a row to `cpl_opts` in `tools/control/settings.c`: `CH` (a
    choice: the values with `|` between them and the default's index),
    `NUM` (a number: default, lowest, highest) or `TXT` (free text); the
-   group (`GEN` or `ADV`) and 1 if the kernel reads it when it starts.
+   group (`GEN` or `ADV`) and 1 if the change needs a system or desktop restart.
 3. Give it the next free block in `tools/control/cplres.h`
    (`#define S_OPT_NAME 1000 + 4 * n`) and three strings in each language
    of `tools/control/control.rc`: `S_OPT_NAME` the name, `S_OPT_NAME + 1`
    one line of help, `S_OPT_NAME + 2` the choices' labels with `|`
    between them, in the order of the values (not for numbers and text).
-4. Add it to the table above.
+4. Add it to the table above. List each choice in backticks, default first.
+   For numbers, give the range and default as in `VCACHE`.
+   Run `make check-settings` to compare names, groups, choices, ranges
+   and defaults with the table and verify the labels in both languages.
 
 `make hosttest` checks the table (unique names and strings, defaults in
 range); `CONTROL /T` sets a number and a choice through the page, checks

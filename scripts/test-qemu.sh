@@ -79,6 +79,8 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         grep -qF 'Class\Display\0001\MatchingDeviceId = "PCI\CC_0300"' "$log" || ok=0
         grep -qF '\CompatibleIDs = "PCI\VEN_1234&DEV_1111&REV_02,PCI\VEN_1234&DEV_1111,PCI\VEN_1234&CC_030000,PCI\VEN_1234&CC_0300,PCI\VEN_1234,PCI\CC_030000,PCI\CC_0300"' "$log" || ok=0
         grep -q 'W16TEST: GDI driver object: PASS' "$log" || ok=0
+        # A missing or malformed DLL would also give two null handles.
+        (( $(grep -c '^w16: W16FAIL: LibMain failed' "$log") >= 2 )) || ok=0
         grep -q 'HALTEST: rectangular heap: PASS' "$log" || ok=0
         grep -q 'HALTEST: banked display driver, [0-9]* checks: PASS' "$log" || ok=0
         # TESTVXD's GET_VDD_BANK: the VDD keeps the 64 KiB after the screen
