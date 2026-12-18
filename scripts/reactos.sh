@@ -18,12 +18,13 @@ if [[ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$REACTOS_COMMIT" || ! -f
         git -C "$src" remote add origin "$REACTOS_REPO"
     fi
     git -C "$src" sparse-checkout set --no-cone "${dirs[@]/%//}"
+    # A blobless fetch defers file downloads until checkout. Retry both.
     for i in 1 2 3 4; do
-        git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$REACTOS_COMMIT" && break
+        git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$REACTOS_COMMIT" &&
+            git -C "$src" checkout -q --force "$REACTOS_COMMIT" && break
         [[ $i -eq 4 ]] && { echo "cannot fetch ReactOS $REACTOS_COMMIT" >&2; exit 1; }
         sleep $((i * 5))
     done
-    git -C "$src" checkout -q --force FETCH_HEAD
     mkdir -p "$src/gen/ddk" "$src/gen/psdk"
     for t in wdm:ddk ntddk:ddk ntifs:ddk devioctl:psdk ntdef:psdk winnt:psdk; do
         (cd "$src/sdk/include/xdk" && python3 "$root/tools/xdkgen.py" "${t%%:*}.template.h" "$src/gen/${t#*:}/${t%%:*}.h")

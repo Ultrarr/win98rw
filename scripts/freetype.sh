@@ -13,10 +13,11 @@ if [[ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" != "$FREETYPE_COMMIT" ]]; th
         git -C "$src" remote add origin "$FREETYPE_REPO"
     fi
     git -C "$src" sparse-checkout set --no-cone "${dirs[@]}"
+    # A blobless fetch defers file downloads until checkout. Retry both.
     for i in 1 2 3 4; do
-        git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$FREETYPE_COMMIT" && break
+        git -C "$src" fetch -q --depth 1 --filter=blob:none origin "$FREETYPE_COMMIT" &&
+            git -C "$src" checkout -q --force "$FREETYPE_COMMIT" && break
         [[ $i -eq 4 ]] && { echo "cannot fetch FreeType $FREETYPE_COMMIT" >&2; exit 1; }
         sleep $((i * 5))
     done
-    git -C "$src" checkout -q --force FETCH_HEAD
 fi
