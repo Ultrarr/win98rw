@@ -321,6 +321,36 @@ also restores the desktop mode and minimizes the window unless
 sets the game's mode again when needed and calls the program's window
 procedure, which can restore its surfaces.
 
+The rest follows Windows 98 SE as [FSPROBE](../testing/display.md#leaving-and-regaining-full-screen)
+shows it on the Cirrus driver, in the desktop's mode and in a larger one:
+
+- While away, `Restore` of a lost surface answers `DDERR_WRONGMODE`;
+  `Flip` and `Lock` keep answering `DDERR_SURFACELOST`. Nothing reaches
+  the screen or the DAC, so the desktop keeps its own colours.
+- A back buffer is lost whenever its primary is.
+- The second Alt+Tab activates the minimized window and sends it
+  `SC_RESTORE`. The restored window takes the focus, so keys go to the
+  game again. The palette set on the primary goes back into the DAC
+  with `Restore`.
+- `SetCooperativeLevel(DDSCL_NORMAL)` from exclusive mode takes the
+  window out of the topmost band. When the desktop's mode comes back,
+  a window that covered the old screen exactly is sized to the
+  desktop.
+- In normal mode `TestCooperativeLevel` answers `DDERR_WRONGMODE` while
+  a primary made in another mode is still there.
+- GDI draws on and reads the original page (the GDI surface) whatever
+  page a `Flip` shows. A window painted behind a flipping program stays
+  off the screen until it flips back (`FlipToGDISurface`).
+
+Known differences: the focus and active window are global in win98rw,
+not per thread. SE parks a minimized window at 3000,3000 and leaves it
+topmost; win98rw keeps its rectangle and drops the topmost style. SE
+keeps the primary valid when a program leaves exclusive mode in the
+desktop's own mode; win98rw loses it, because the exclusive program
+had taken the display. The taskbar checks for a window that covers
+the screen when activation changes and once a minute; SE also reacts
+when an active window grows to the screen size.
+
 ## Surfaces and memory
 
 - The primary is the visible page. With exclusive mode and a VBE mode the

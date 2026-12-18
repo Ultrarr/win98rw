@@ -79,7 +79,7 @@ $(B)/LOCKPROBE.EXE: tools/lockprobe/lockprobe.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
-		-Wl,--minor-os-version,0 -o $@ $< -lddraw -ldxguid -lkernel32 -luser32 -lgdi32 -lgcc
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
 # The PLAY AUDIO MSF range of MCI cdaudio on Windows 98 and win98rw (docs/testing/sound.md).
 $(B)/CDAPROBE.EXE: tools/cdaprobe/cdaprobe.c
@@ -97,6 +97,13 @@ $(B)/PALPROBE.EXE: tools/palprobe/palprobe.c
 
 # Off-screen video memory surfaces to the primary on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/VSPROBE.EXE: tools/vsprobe/vsprobe.c
+	@mkdir -p $(B)
+	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
+
+# Alt+Tab, focus and palette around full screen on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/FSPROBE.EXE: tools/fsprobe/fsprobe.c
 	@mkdir -p $(B)
 	$(MINGW) -Os -march=i486 -mtune=pentium -s -nostdlib -ffreestanding -fno-asynchronous-unwind-tables -Wall \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \

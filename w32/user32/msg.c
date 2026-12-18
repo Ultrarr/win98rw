@@ -886,18 +886,26 @@ static void tasklist_key(void)
     post(shell_hook, WM_SYSCOMMAND, SC_TASKLIST, 0);
 }
 
-/* Alt+Tab (Shift+Alt+Tab back) goes to the next task window: the windows
- * of the taskbar in Z order when Alt went down, so that tapping Alt+Tab
- * goes back and forth between the last two and holding Alt walks the list;
- * a minimized window is restored. There is no switcher box (yet). */
+/* Alt+Tab (Shift+Alt+Tab back) goes to the next task window: the active
+ * window first, then the other windows of the taskbar in Z order when Alt
+ * went down, so that tapping Alt+Tab goes back and forth between the last
+ * two and holding Alt walks the list. A minimized window is activated and
+ * then gets SC_RESTORE, as on Windows 98 SE (FSPROBE: a full-screen
+ * DirectDraw window that minimized itself, still topmost in Z order, comes
+ * back on the second Alt+Tab). There is no switcher box (yet). */
 static HWND tab_list[32];
 static int tab_n, tab_i, tab_seq;
 static void alt_tab(int back)
 {
     if (!tab_seq) {
         tab_n = tab_i = 0;
+        struct wnd *a = active_w;
+        while (a && a->owner)
+            a = a->owner;
+        if (a && SHELL_TOP(a) && (a->style & WS_VISIBLE) && !(a->style & WS_DISABLED))
+            tab_list[tab_n++] = a->h;
         for (struct wnd *s = desktop->child; s && tab_n < 32; s = s->next)
-            if (SHELL_TOP(s) && (s->style & WS_VISIBLE) && !(s->style & WS_DISABLED))
+            if (s != a && SHELL_TOP(s) && (s->style & WS_VISIBLE) && !(s->style & WS_DISABLED))
                 tab_list[tab_n++] = s->h;
         tab_seq = 1;
     }
@@ -907,10 +915,9 @@ static void alt_tab(int back)
     struct wnd *t = W(tab_list[tab_i]);
     if (!t)
         return;
-    if (t->iconic)
-        ShowWindow(t->h, SW_RESTORE);
-    else
-        activate(t, ACT_USER);
+    activate(t, ACT_USER);
+    if ((t = W(tab_list[tab_i])) != NULL && t->iconic)
+        post(t->h, WM_SYSCOMMAND, SC_RESTORE, 0);
 }
 
 /* The kernel's keyboard state (vendor API 412h, kernel/input.c): which

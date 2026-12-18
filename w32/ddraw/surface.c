@@ -91,7 +91,11 @@ int surf_is_lost(struct surface *s)
 {
     if (!s->dd)
         return 1;
-    return s->lost || ((s->in_vram || s->is_primary) && s->gen != mode_gen);
+    if (s->lost || ((s->in_vram || s->is_primary) && s->gen != mode_gen))
+        return 1;
+    /* a back buffer goes with its primary (SE, FSPROBE: both lost after
+     * Alt+Tab and after leaving exclusive mode in another mode) */
+    return s->root && s->root != s && s->root->is_primary && surf_is_lost(s->root);
 }
 
 struct surface *surf_primary(void)
@@ -1970,6 +1974,11 @@ static HRESULT WINAPI s_Restore(void *This)
     struct surface *r = chain_root(s);
     if (!surf_is_lost(r))
         return DD_OK;
+    /* SE refuses while Alt+Tab has taken exclusive mode away, before
+     * the program is activated again (FSPROBE: DDERR_WRONGMODE, and the
+     * lost surfaces stay lost for Flip and Lock) */
+    if (r->dd && r->dd->away)
+        return DDERR_WRONGMODE;
     if (r->is_primary && (r->desc.dwWidth != (DWORD)disp.w || r->desc.dwHeight != (DWORD)disp.h ||
                           r->desc.ddpfPixelFormat.dwRGBBitCount != (DWORD)disp.bpp))
         return DDERR_WRONGMODE;

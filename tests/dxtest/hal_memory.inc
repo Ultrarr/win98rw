@@ -546,7 +546,8 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
         HDC dc = GetDC(NULL);
         COLORREF color = GetPixel(dc, 20, 20);
         ReleaseDC(NULL, dc);
-        CHECK(GetBValue(color) >= 248 && !(color & 0xFFFF), "GDI pixel after flip: %lx", color);
+        /* GDI keeps the original page, the back buffer now (SE) */
+        CHECK(color == 0, "GDI pixel after flip: %lx", color);
         HR(IDirectDraw_FlipToGDISurface(dd), DD_OK);
         IDirectDrawSurface_Release(back);
         IDirectDrawSurface_Release(front);
