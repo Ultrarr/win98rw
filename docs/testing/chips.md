@@ -38,10 +38,10 @@ at 4 bpp. A VBE desktop at 8 to 24 bpp is win98rw's own fallback
 ([A04](../plan/games.md#a-directdraw-and-gdi) keeps it). An exact
 69000 INF is [E03](../plan/display.md#e-other-display-drivers).
 
-win98rw has no `Display` class key for this card, as no INF was
-installed for it. SE keeps the VGA driver under `Display\0000`.
-Selecting a generic driver for an unmatched card belongs to
-[E07](../plan/display.md#e-other-display-drivers).
+In these boots win98rw had no `Display` class key for this card, as no
+INF was installed for it, while SE kept the VGA driver under
+`Display\0000`. The kernel now writes SE's standard adapter for a card
+without a driver ([E07](display-ids.md#a-card-without-a-driver)).
 
 ### 86Box master and the 69000
 

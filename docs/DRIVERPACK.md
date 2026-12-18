@@ -209,7 +209,10 @@ prints is `kind << 12 | device position << 6 | model position`.
 
 So an exact `PCI\VEN_1002&DEV_4C4D` model of the ATI driver beats VBEMP,
 which every display adapter matches by `PCI\CC_0300`, and VBEMP is still
-there for a chip no driver knows.
+there for a chip no driver knows. The standard PCI adapter the kernel
+writes at boot for a display card without a driver counts as no driver
+here, and the new driver takes its key
+([configmg.md](cleanroom/configmg.md#a-display-adapter-without-a-driver)).
 
 The install is the same as `DRVINST file.INF id` ([TESTING.md](TESTING.md),
 installing drivers), with the device's own Enum key: files from
