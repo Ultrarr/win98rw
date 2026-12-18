@@ -35,8 +35,10 @@ static struct mdev {
 
 static struct mdev *mdev_of(MCIDEVICEID id)
 {
-    u32 i = (u32)id - MDEV_BASE;
-    return i < MAX_MDEV && md[i].id == id && md[i].pid == me() ? &md[i] : NULL;
+    for (int i = 0; id && i < MAX_MDEV; i++)
+        if (md[i].id == id && md[i].pid == me())
+            return &md[i];
+    return NULL;
 }
 
 int mcidrv_owns(MCIDEVICEID id) { return mdev_of(id) != NULL; }
@@ -73,7 +75,7 @@ void mcidrv_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_MDEV; i++)
         if (md[i].pid == pid)
-            md[i].id = 0;
+            mci_id_free(md[i].id), md[i].id = 0;
 }
 
 static const struct { UINT type; const char *name; } types[] = {
@@ -139,7 +141,9 @@ MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
     if (!d)
         return MCIERR_OUT_OF_MEMORY;
     memset(d, 0, sizeof *d);
-    d->id = (MCIDEVICEID)(MDEV_BASE + (d - md));
+    d->id = mci_id_new();
+    if (!d->id)
+        return MCIERR_OUT_OF_MEMORY;
     d->pid = me();
     d->yield = break_yield;             /* Ctrl+Break ends a wait until MCI_BREAK */
     d->ydata = VK_CANCEL;
@@ -148,7 +152,7 @@ MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
     const char *name = type, *section = "mci32";
     if (!GetPrivateProfileStringA("mci32", type, "", dll, sizeof dll, "system.ini")) {
         if (stricmp_(type, "avivideo") && stricmp_(type, "digitalvideo") && stricmp_(type, "mpegvideo")) {
-            d->id = 0;
+            mci_id_free(d->id), d->id = 0;
             return MCIERR_DEVICE_NOT_INSTALLED;
         }
         name = "mciavi32.dll";
@@ -156,7 +160,7 @@ MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
     }
     d->h = driver_open(name, section, (LPARAM)&odp);
     if (!d->h) {
-        d->id = 0;
+        mci_id_free(d->id), d->id = 0;
         return MCIERR_DEVICE_NOT_INSTALLED;
     }
     d->type = odp.wType;
@@ -180,7 +184,7 @@ MCIERROR mcidrv_open(DWORD f, MCI_OPEN_PARMSA *o, const char *type)
     MCIERROR r = (MCIERROR)SendDriverMessage(d->h, MCI_OPEN_DRIVER, f, (LPARAM)&w);
     if (r) {
         CloseDriver(d->h, 0, 0);
-        d->id = 0;
+        mci_id_free(d->id), d->id = 0;
         return r;
     }
     if (f & MCI_OPEN_ELEMENT && o->lpstrElementName)
@@ -195,7 +199,7 @@ static MCIERROR close_dev(struct mdev *d, DWORD f, DWORD_PTR p)
     MCI_GENERIC_PARMS g = { 0 };
     MCIERROR r = (MCIERROR)SendDriverMessage(d->h, MCI_CLOSE_DRIVER, f, p ? (LPARAM)p : (LPARAM)&g);
     CloseDriver(d->h, 0, 0);
-    d->id = 0;
+    mci_id_free(d->id), d->id = 0;
     return r;
 }
 

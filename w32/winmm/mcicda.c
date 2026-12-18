@@ -23,7 +23,7 @@
 #include "mci.h"
 #include "../../common/vendor/drivers.h"
 
-#define MAX_CDA 2
+#define MAX_CDA 4
 #define LEAD_IN 150                     /* frames before track 1 */
 #define MAX_TRACKS 99
 #define TOC_MS 1000                     /* a table of contents this old is read again */
@@ -33,6 +33,7 @@ static struct cda {
     DWORD pid;
     char alias[64];
     char drive;                         /* 'D' */
+    u8 share;                           /* opened with MCI_OPEN_SHAREABLE */
     DWORD fmt;                          /* MCI_FORMAT_MSF, _TMSF, _MILLISECONDS */
     DWORD mode;                         /* MCI_MODE_STOP, _PLAY, _PAUSE, _OPEN */
     u32 pos;                            /* frames: where a play starts or stood still */
@@ -53,8 +54,10 @@ static struct cda {
 
 static struct cda *cda_of(MCIDEVICEID id)
 {
-    u32 i = (u32)id - CDA_BASE;
-    return i < MAX_CDA && cd[i].id == id && cd[i].pid == me() ? &cd[i] : NULL;
+    for (int i = 0; id && i < MAX_CDA; i++)
+        if (cd[i].id == id && cd[i].pid == me())
+            return &cd[i];
+    return NULL;
 }
 
 int mcicda_owns(MCIDEVICEID id) { return cda_of(id) != NULL; }
@@ -71,7 +74,7 @@ void mcicda_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_CDA; i++)
         if (cd[i].pid == pid)
-            cd[i].id = 0;
+            mci_id_free(cd[i].id), cd[i].id = 0;
 }
 
 /* the kernel's audio commands on the drive: 0, or the sense */
@@ -347,6 +350,11 @@ MCIERROR mcicda_open(DWORD f, MCI_OPEN_PARMSA *o)
         return MCIERR_HARDWARE;
     if (f & MCI_OPEN_ALIAS && o->lpstrAlias && mcicda_by_name(o->lpstrAlias))
         return MCIERR_DUPLICATE_ALIAS;
+    /* one open of a drive at a time, in any process, unless every open
+     * says shareable (SE: MCIERR_MUST_USE_SHAREABLE, MCIPROBE) */
+    for (int i = 0; i < MAX_CDA; i++)
+        if (cd[i].id && cd[i].drive == d && (!cd[i].share || !(f & MCI_OPEN_SHAREABLE)))
+            return MCIERR_MUST_USE_SHAREABLE;
     struct cda *c = NULL;
     for (int i = 0; i < MAX_CDA && !c; i++)
         if (!cd[i].id)
@@ -365,7 +373,10 @@ MCIERROR mcicda_open(DWORD f, MCI_OPEN_PARMSA *o)
     toc(c);
     c->pos = c->start[0];
     strncpy_(c->alias, f & MCI_OPEN_ALIAS && o->lpstrAlias ? o->lpstrAlias : "cdaudio", sizeof c->alias);
-    c->id = (MCIDEVICEID)(CDA_BASE + (c - cd));
+    c->share = (u8)!!(f & MCI_OPEN_SHAREABLE);
+    c->id = mci_id_new();
+    if (!c->id)
+        return MCIERR_OUT_OF_MEMORY;
     o->wDeviceID = c->id;
     return done(c, f, (DWORD_PTR)o);
 }
@@ -374,6 +385,7 @@ static void close_dev(struct cda *c)
 {
     halt(c, 0);
     abort_owed(c, MCI_NOTIFY_ABORTED);
+    mci_id_free(c->id);
     c->id = 0;
 }
 
