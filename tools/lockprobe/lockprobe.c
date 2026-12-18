@@ -11,6 +11,10 @@
 #include <ddraw.h>
 #include <stddef.h>
 
+/* the interface IDs, here so that the probe needs no dxguid library */
+static const GUID iid_dd2 = { 0xB3A6F3E0, 0x2B43, 0x11CF, { 0xA2, 0xDE, 0x00, 0xAA, 0x00, 0xB9, 0x33, 0x56 } };
+static const GUID iid_dd7 = { 0x15e65ec0, 0x3b9c, 0x11d2, { 0xb9, 0x2f, 0x00, 0x60, 0x97, 0x97, 0xea, 0x5b } };
+
 static HANDLE log_file;
 static char line[200];
 
@@ -98,7 +102,7 @@ static void run(void)
     }
 
     IDirectDraw2 *dd2 = NULL;
-    if (!IDirectDraw_QueryInterface(dd, &IID_IDirectDraw2, (void **)&dd2)) {
+    if (!IDirectDraw_QueryInterface(dd, &iid_dd2, (void **)&dd2)) {
         s = NULL;
         if (!IDirectDraw2_CreateSurface(dd2, &d, &s, NULL)) {
             show1("primary (DirectDraw2)", s);
@@ -121,7 +125,7 @@ static void run(void)
     IDirectDraw_Release(dd);
 
     IDirectDraw7 *dd7 = NULL;
-    hr = DirectDrawCreateEx(NULL, (void **)&dd7, &IID_IDirectDraw7, NULL);
+    hr = DirectDrawCreateEx(NULL, (void **)&dd7, &iid_dd7, NULL);
     if (hr) {
         wsprintfA(line, "LOCKPROBE: DirectDrawCreateEx %08lx", (unsigned long)hr);
         note(line);
