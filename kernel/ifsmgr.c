@@ -1396,6 +1396,146 @@ static u32 c_fcb_to_short(u16 *dst, const u16 *fcb, u32 trail_dot)
     return n * 2;
 }
 
+/* a character an 8.3 name may hold (after upper-casing): not a control
+ * character, not one of "*+,./:;<=>?[\]| or space, and one the OEM code
+ * page has */
+static int ok83(u16 c)
+{
+    return c > 0x20 && !bad83(c) && c != '"' && c != '*' && c != '.' && c != '/' && c != ':' && c != '<' &&
+           c != '>' && c != '?' && c != '\\' && c != '|' && c != 0x7F && (c < 0x80 || from_uni(c, 1));
+}
+
+#define BASIS_TRUNC 0x01            /* a part was too long, or spaces or dots went */
+#define BASIS_LOSS 0x02             /* a character became '_' */
+#define BASIS_UPCASE 0x04           /* a character was upper-cased */
+
+/* the FCB name (11 characters) an element of len bytes gives, and the
+ * BASIS_* flags of what had to change; the extension is what follows the
+ * last dot, leading dots and every space and dot of the base go */
+static u32 fcb_basis(u16 *fcb, const u16 *src, u32 len)
+{
+    u32 n = len / 2, dot = n, fl = 0, k = 0;
+    for (u32 i = 0; i < 11; i++)
+        fcb[i] = ' ';
+    for (u32 i = 0; i < n; i++)
+        if (src[i] == '.')
+            dot = i;
+    u32 lead = 0;
+    while (lead < n && src[lead] == '.')
+        lead++;
+    if (dot < lead)
+        dot = n;                    /* ".profile": no extension */
+    for (u32 i = 0; i < n; i++) {
+        u16 c = src[i];
+        if (i == dot) {
+            k = 8;
+            continue;
+        }
+        if (c == ' ' || (c == '.' && i < dot)) {
+            fl |= BASIS_TRUNC;
+            continue;
+        }
+        if ((i < dot && k >= 8) || (i > dot && k >= 11)) {
+            fl |= BASIS_TRUNC;
+            continue;
+        }
+        u16 u = upc(c);
+        if (u != c)
+            fl |= BASIS_UPCASE;
+        if (!ok83(u)) {
+            u = '_';
+            fl |= BASIS_LOSS;
+        }
+        fcb[k++] = u;
+    }
+    return fl;
+}
+
+/* CreateBasis(pBasisName, pUniName, len): the basis of a short name for a
+ * long one (len bytes), as an FCB name; the BASIS_* flags. Observed with
+ * VFAT: called for each new name, then MatchBasisName against the
+ * directory's names. */
+static u32 c_create_basis(u16 *basis, const u16 *name, u32 len) { return fcb_basis(basis, name, len); }
+
+/* the numeric tail of an FCB name: n of "BASE~n", 0 if it has none */
+static u32 tail_of(const u16 *fcb, u32 *at)
+{
+    u32 e = 8;
+    while (e && fcb[e - 1] == ' ')
+        e--;
+    u32 i = e, n = 0, m = 1;
+    while (i && fcb[i - 1] >= '0' && fcb[i - 1] <= '9') {
+        n += (fcb[i - 1] - '0') * m;
+        m *= 10;
+        i--;
+    }
+    if (i == e || !i || fcb[i - 1] != '~' || fcb[i] == '0')
+        return 0;
+    *at = i - 1;
+    return n;
+}
+
+/* MatchBasisName(pBasisName, pName): whether the FCB name pName is the
+ * basis with a numeric tail; the tail, else 0 (our reading: VFAT counts
+ * the tails in use) */
+static u32 c_match_basis(const u16 *basis, const u16 *name)
+{
+    u32 at = 0, t = tail_of(name, &at);
+    if (!t)
+        return 0;
+    for (u32 i = 8; i < 11; i++)
+        if (basis[i] != name[i])
+            return 0;
+    for (u32 i = 0; i < at; i++)
+        if (basis[i] != name[i])
+            return 0;
+    return t;
+}
+
+/* AppendBasisTail(pBasisName, tail): "~tail" at the end of the base part,
+ * which is cut to make room; 0 if the tail does not fit */
+static u32 c_append_tail(u16 *basis, u32 tail)
+{
+    u16 d[8];
+    u32 nd = 0;
+    do {
+        d[nd++] = (u16)('0' + tail % 10);
+        tail /= 10;
+    } while (tail && nd < 7);
+    if (tail)
+        return 0;
+    u32 e = 8;
+    while (e && basis[e - 1] == ' ')
+        e--;
+    if (e > 8 - 1 - nd)
+        e = 8 - 1 - nd;
+    basis[e++] = '~';
+    while (nd)
+        basis[e++] = d[--nd];
+    while (e < 8)
+        basis[e++] = ' ';
+    return 1;
+}
+
+/* ShortToFcb(pFcbName, pName, len): a name element of len bytes as an FCB
+ * name; 1 when it is a valid 8.3 name as it is (case aside), else 0 (our
+ * reading). Observed with VFAT: each element of a path it looks up
+ * (service 78h; 49h the same). */
+static u32 c_short_to_fcb(u16 *fcb, const u16 *name, u32 len)
+{
+    u32 r = !(fcb_basis(fcb, name, len) & ~BASIS_UPCASE);
+    if (ifs_log) {   /* DEBUG-G04 */
+        char a[16], b[16];
+        for (u32 i = 0; i < 11; i++) a[i] = (char)fcb[i];
+        a[11] = 0;
+        u32 i = 0;
+        for (; i < len / 2 && i < 15; i++) b[i] = (char)name[i];
+        b[i] = 0;
+        kprintf("ifs: ShortToFcb('%s', %u) -> '%s' %u\n", b, len, a, r);
+    }
+    return r;
+}
+
 /* ShortToLossyFcb(pFcbName, pName, len, flags): a name (len bytes) as an
  * FCB name: upper case, the part before the last dot in 8 characters and
  * the part after it in 3, characters an 8.3 name cannot hold as '_'.
@@ -1859,6 +1999,11 @@ void ifs_services(void)
     C(0x42, c_bcs_to_uni);
     C(0x43, c_uni_to_upper);
     C(0x44, c_uni_char_to_oem);
+    C(0x45, c_create_basis);
+    C(0x46, c_match_basis);
+    C(0x47, c_append_tail);
+    C(0x49, c_short_to_fcb);
+    C(0x78, c_short_to_fcb);
     C(0x48, c_fcb_to_short);
     C(0x51, c_conversion_tables);
     C(0x6E, c_short_to_lossy_fcb);
