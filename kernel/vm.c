@@ -802,19 +802,25 @@ void vm_irq0(struct regs *r)
 void vm_irq_kernel(u32 irq)
 {
     if (irq == 0) {
+        static u8 in_tick;
         vtd_ms();
         pcspk_timer();
-        if (!ata_waiting) {         /* a disk request may come from any of these */
-            ios_timer();
-            ntk_tick();
-            vmmev_run();            /* a VxD may wait for its own time-out */
-        }
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
             if (vm_alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)
                 w->tick_pending++;
         }
+        /* the end of the interrupt first: what runs below may wait for
+         * the disk's or the timer's next interrupt itself (an event that
+         * sends a synchronous IOS request); it does not run nested */
         outb(0x20, 0x60);
+        if (!ata_waiting && !in_tick) { /* a disk request may come from any of these */
+            in_tick = 1;
+            ios_timer();
+            ntk_tick();
+            vmmev_run();            /* a VxD may wait for its own time-out */
+            in_tick = 0;
+        }
     } else if (irq == 1 && kbd_lose_next) {
         kbd_lose_next = 0;
         outb(0x20, 0x61);

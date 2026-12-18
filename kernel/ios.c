@@ -190,14 +190,16 @@ static int cd_insert(struct dcb *d, u32 req, u32 ddb, u32 expan, u32 flags, u32 
     t[at].flags = flags;
     t[at].ddb = ddb;
     t[at].lgn = (u8)lgn;
-    t[at].expan_off = (u16)(IOP_SIZE + d->c.expansion_length);
+    /* expansion areas lie before the IOP, the first one inserted next
+     * to it (below IOS's own): the offset from the IOP is negative */
     d->c.expansion_length += (expan + 3) & ~3u;
+    t[at].expan_off = (u16)-(s32)d->c.expansion_length;
     memset(&t[n + 1], 0, sizeof t[n + 1]);
     for (u32 i = 0; i <= n; i++)
         t[i].next = i < n ? (u32)&t[i + 1] : 0;
     d->c.dmd_flags |= flags;
     if (ios_log)
-        kprintf("ios: DCB %p: calldown %p at layer %u, expansion %u at %x\n", d, req, lgn, expan, t[at].expan_off);
+        kprintf("ios: DCB %p: calldown %p at layer %u, expansion %u at -%x\n", d, req, lgn, expan, (u16)-t[at].expan_off);
     return 1;
 }
 
@@ -308,7 +310,7 @@ static int sgd_add(struct sgd *s, u32 *n, u32 lin, u32 bytes, int phys)
 static int build_sgds(struct iop *iop, struct dcb *pd)
 {
     struct ior *r = &iop->ior;
-    struct sgd *s = (struct sgd *)((u8 *)iop + IOP_SIZE);
+    struct sgd *s = (struct sgd *)((u8 *)iop - SGD_AREA);
     u32 n = 0, bs = (r->flags & IORF_CHAR_COMMAND) ? 1 : blk_size(pd);
     int phys = (pd->c.dmd_flags & DCB_dmd_phys_sgd) != 0;
     u32 total = r->xfer_count * bs;
@@ -371,6 +373,70 @@ static void complete(struct iop *iop)
 void ios_poll(void);
 static struct vrp *vrp_known(u32 p);
 
+/* A synchronous request (IORF_SYNC_COMMAND): wait, with interrupts on,
+ * until it came back to IOS (IORF_SYNC_CMD_DONE); at most 30 seconds. */
+static void sync_wait(struct ior *r)
+{
+    u32 start = vtd_ms();
+    while (!(r->flags & IORF_SYNC_CMD_DONE)) {
+        __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+        ios_poll();
+        vmmev_run_blocked();
+        if (vtd_ms() - start > 30000) {
+            kprintf("ios: IOR %p (func %x) did not finish in 30 s\n", r, r->func);
+            r->status = IORS_NOT_READY;
+            break;
+        }
+    }
+}
+
+/* IOS's own queue (DCB_queue_freeze, IOR_RESTART_QUEUE,
+ * IOS_Send_Next_Command): while a physical DCB's freeze count is not
+ * zero, IOS_SendCommand holds requests that do not have
+ * IORF_BYPASS_QUEUE; IOR_RESTART_QUEUE (sent once the count is back at
+ * zero) and IOS_Send_Next_Command send what was held, in order. The
+ * held IOPs are linked through IOP_reserved[1] (our choice). */
+#define MAX_HELD_DCBS 8
+static struct { struct dcb *dcb; struct iop *head; } held[MAX_HELD_DCBS];
+
+static void start_iop(struct iop *iop);
+
+static int hold(struct dcb *pd, struct iop *iop)
+{
+    u32 i, free = MAX_HELD_DCBS;
+    for (i = 0; i < MAX_HELD_DCBS && held[i].dcb != pd; i++)
+        if (!held[i].head && free == MAX_HELD_DCBS)
+            free = i;
+    if (i == MAX_HELD_DCBS) {
+        if (free == MAX_HELD_DCBS)
+            return 0;               /* no room: sent now (our choice) */
+        i = free;
+        held[i].dcb = pd;
+    }
+    struct iop **p = &held[i].head;
+    while (*p)
+        p = (struct iop **)&(*p)->res[1];
+    iop->res[1] = 0;
+    *p = iop;
+    if (ios_log)
+        kprintf("ios: IOR %p held, DCB %p queue frozen (%u)\n", &iop->ior, pd, pd->queue_freeze);
+    return 1;
+}
+
+static void release(struct dcb *pd)
+{
+    for (u32 i = 0; i < MAX_HELD_DCBS; i++)
+        if (held[i].dcb == pd)
+            while (held[i].head && !pd->queue_freeze) {
+                struct iop *iop = held[i].head;
+                held[i].head = (struct iop *)iop->res[1];
+                iop->res[1] = 0;
+                if (ios_log)
+                    kprintf("ios: IOR %p released\n", &iop->ior);
+                start_iop(iop);
+            }
+}
+
 /* IOS_SendCommand with an IOR (IORF_VERSION_002) and the DCB's DCB_bdd */
 static void send_command(struct ior *r, u32 bdd)
 {
@@ -416,20 +482,24 @@ static void send_command(struct ior *r, u32 bdd)
         complete(iop);
         return;
     }
+    if (r->func == IOR_RESTART_QUEUE)
+        release(pd);                /* what was held goes first */
+    if (pd->queue_freeze && !(r->flags & IORF_BYPASS_QUEUE) && hold(pd, iop)) {
+        if (r->flags & IORF_SYNC_COMMAND)
+            sync_wait(r);
+        return;
+    }
+    start_iop(iop);
+    if (r->flags & IORF_SYNC_COMMAND)
+        sync_wait(r);
+}
+
+/* a request IOS_SendCommand prepared, to the top of its calldown list */
+static void start_iop(struct iop *iop)
+{
+    struct dcb *pd = (struct dcb *)iop->physical_dcb;
     iop->calldown_ptr = pd->c.ptr_cd;
     call_down(iop);
-    if (r->flags & IORF_SYNC_COMMAND) {
-        u32 start = vtd_ms();
-        while (!(r->flags & IORF_SYNC_CMD_DONE)) {
-            __asm__ volatile("sti\n hlt\n cli" ::: "memory");
-            ios_poll();
-            if (vtd_ms() - start > 30000) {
-                kprintf("ios: IOR %p (func %x) did not finish in 30 s\n", r, r->func);
-                r->status = IORS_NOT_READY;
-                break;
-            }
-        }
-    }
 }
 
 /* ------------------------------------------------ our port: ATA disks */
@@ -719,8 +789,8 @@ void __attribute__((used)) ios_service(struct isp *p)
         struct isp_iop_create *q = (void *)p;
         u32 delta = q->delta_to_ior, iop_at = delta >= 0x64 ? delta - 0x64 : 0;
         u32 size = q->size + 64;    /* our margin */
-        if (size < iop_at + IOP_SIZE + SGD_AREA)
-            size = iop_at + IOP_SIZE + SGD_AREA;
+        if (size < iop_at + IOP_SIZE)
+            size = iop_at + IOP_SIZE;
         u8 *m = heap_alloc(size, 1);
         if (!m) {
             p->result = 1;
@@ -735,6 +805,8 @@ void __attribute__((used)) ios_service(struct isp *p)
         iop->cb[0].address = (u32)ios_iop_done;
         iop->callback_ptr = (u32)&iop->cb[1];
         q->ptr = (u32)m;
+        if (ios_log)
+            kprintf("ios: ISP_CREATE_IOP size %x delta %x flags %x -> %p (IOP %p)\n", q->size, delta, q->flags, m, iop);
         break;
     }
     case ISP_ALLOC_MEM: {
@@ -750,6 +822,8 @@ void __attribute__((used)) ios_service(struct isp *p)
     case ISP_INSERT_CALLDOWN: {
         struct isp_calldown *q = (void *)p;
         struct dcb *d = (struct dcb *)q->dcb;
+        if (ios_log)
+            kprintf("ios: ISP_INSERT_CALLDOWN dcb %p req %p ddb %p expan %u flags %x lgn %u\n", q->dcb, q->req, q->ddb, q->expan_len, q->flags, q->lgn);
         if (!d || !cd_insert(d, q->req, q->ddb, q->expan_len, q->flags, q->lgn))
             p->result = 1;
         break;
@@ -877,10 +951,11 @@ void __attribute__((used)) ios_service(struct isp *p)
 
 /* ILB_internal_request: EDI = IOP, EBX = DCB, EDX = the caller's calldown
  * routine (the next one below it gets the request) or 0 (the top). */
-void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector)
+void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector, u32 caller);
+void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector, u32 caller)
 {
     if (ios_log)
-        kprintf("ios: internal request IOP %p func %x flags %x sector %u count %u buffer %p -> DCB %p after %p\n",
+        kprintf("ios: internal request from %p: IOP %p func %x flags %x sector %u count %u buffer %p -> DCB %p after %p\n", caller,
                 iop, iop->ior.func, iop->ior.flags, iop->ior.start_addr[0], iop->ior.xfer_count,
                 iop->ior.buffer_ptr, dcb, vector);
     struct dcb *pd = dcb->c.physical_dcb ? (struct dcb *)dcb->c.physical_dcb : dcb;
@@ -914,7 +989,14 @@ void __attribute__((used)) ios_ireq(struct iop *iop, struct dcb *dcb, u32 vector
     iop->calldown_ptr = (u32)&t[at];
     if (ios_log)
         kprintf("ios: -> %p (entry %u of %u at %p), physical DCB %p\n", t[at].io_address, at, n, t, iop->physical_dcb);
+    struct ior *r = &iop->ior;
+    if (r->flags & IORF_SYNC_COMMAND)
+        r->flags &= ~IORF_SYNC_CMD_DONE;
     call_down(iop);
+    if (r->flags & IORF_SYNC_COMMAND)
+        sync_wait(r);
+    if (ios_log)
+        kprintf("ios: internal request IOP %p returns, status %x\n", iop, r->status);
 }
 
 /* ILB_io_criteria_rtn and ILB_int_io_criteria_rtn: the client's block
@@ -946,7 +1028,7 @@ static u32 criteria(struct iop *iop, struct dcb *pd)
         r->flags |= IORF_PHYS_SGDS;
     }
     if (pd->c.dmd_flags & DCB_dmd_phys_sgd_ptr) {
-        u32 lo = (u32)iop, hi = lo + IOP_SIZE + pd->c.expansion_length;
+        u32 lo = (u32)iop - pd->c.expansion_length, hi = (u32)iop + IOP_SIZE + SGD_AREA;
         if ((u32)s < lo || (u32)s >= hi)
             return 1;
         r->sgd_lin_phys = phys_of((u32)s);
@@ -968,22 +1050,59 @@ u32 __attribute__((used)) ios_criteria(struct ior *r)
     return criteria(iop_of(r), d);
 }
 
-/* ILB_enqueue_iop / ILB_dequeue_iop: one FIFO per physical DCB, the head
- * in DCB_bdd_queue_asc and the links in IOP_reserved[0] (our choice). */
+/* ILB_enqueue_iop / ILB_dequeue_iop: two queues per physical DCB, as the
+ * DDK describes: DCB_bdd_queue_asc and DCB_bdd_queue_desc, the current
+ * one named by DCB_DEV_QUE_DESCEND. With DCB_q_fi_fo a request goes to
+ * the end of the current queue. With DCB_q_sort (an elevator, our reading
+ * of "special algorithm for disk") a request at or beyond the current
+ * position (DCB_bdd_cur_pos, the start of the last dequeued request) in
+ * the current direction joins the current queue in sector order, any
+ * other the other queue, so the head sweeps one way and then back. The
+ * links are in IOP_reserved[0] (our choice). Dequeueing takes the head of
+ * the current queue; when that empties it, the other becomes current. */
+static u32 q_key(struct iop *iop) { return iop->ior.start_addr[0]; }
+
 void __attribute__((used)) ios_enqueue(struct iop *iop, struct dcb *d)
 {
+    int desc = (d->c.device_flags & DCB_DEV_QUE_DESCEND) != 0;
     iop->res[0] = 0;
-    u32 *p = &d->bdd.queue_asc;
-    while (*p)
+    if (d->q_algo != DCB_q_sort) {
+        u32 *p = desc ? &d->bdd.queue_desc : &d->bdd.queue_asc;
+        while (*p)
+            p = &((struct iop *)*p)->res[0];
+        *p = (u32)iop;
+        return;
+    }
+    u32 k = q_key(iop), cur = d->bdd.cur_pos[0];
+    int to_desc = desc ? k <= cur : k < cur;    /* behind the head: the other sweep */
+    u32 *p = to_desc ? &d->bdd.queue_desc : &d->bdd.queue_asc;
+    /* ascending queue in increasing order, descending in decreasing;
+     * equal keys keep their arrival order */
+    while (*p && (to_desc ? q_key((struct iop *)*p) >= k : q_key((struct iop *)*p) <= k))
         p = &((struct iop *)*p)->res[0];
+    iop->res[0] = *p;
     *p = (u32)iop;
 }
 
 u32 __attribute__((used)) ios_dequeue(struct dcb *d)
 {
-    struct iop *iop = (struct iop *)d->bdd.queue_asc;
-    if (iop)
-        d->bdd.queue_asc = iop->res[0];
+    int desc = (d->c.device_flags & DCB_DEV_QUE_DESCEND) != 0;
+    u32 *cur = desc ? &d->bdd.queue_desc : &d->bdd.queue_asc;
+    u32 *other = desc ? &d->bdd.queue_asc : &d->bdd.queue_desc;
+    if (!*cur && *other) {          /* only the other queue has requests */
+        u32 *t = cur;
+        cur = other;
+        other = t;
+        d->c.device_flags ^= DCB_DEV_QUE_DESCEND;
+    }
+    struct iop *iop = (struct iop *)*cur;
+    if (!iop)
+        return 0;
+    *cur = iop->res[0];
+    iop->res[0] = 0;
+    d->bdd.cur_pos[0] = q_key(iop);
+    if (!*cur && *other)
+        d->c.device_flags ^= DCB_DEV_QUE_DESCEND;
     return (u32)iop;
 }
 
@@ -1328,9 +1447,10 @@ struct vrp *ios_get_vrp(u32 drive)
         v->demand_flags |= VRP_dmd_removable_supp | VRP_dmd_lock_unlock_media | VRP_dmd_load_eject_media;
     u32 sg = pd->max_sg_elements ? pd->max_sg_elements : SGD_MAX;
     v->max_sgd = (u16)(sg > 17 ? 17 : sg);
+    /* the packet: the expansion areas, then the IOP with its IOR */
     u32 size = IOP_SIZE + pd->c.expansion_length;
     v->max_req_size = (u16)(size > 0xFFFF ? 0xFFFF : size);
-    v->delta_to_ior = __builtin_offsetof(struct iop, ior);
+    v->delta_to_ior = pd->c.expansion_length + __builtin_offsetof(struct iop, ior);
     v->block_size = blk_size(pd);
     v->device_handle = (u32)&pd->bdd;
     v->partition_offset = c == &pd->c ? 0 : c->partition_start;
@@ -1386,7 +1506,7 @@ static u32 drive_cmd(u32 drive, u32 func)
     u8 *m = heap_alloc(size, 1);
     if (!m)
         return IORS_MEMORY_ERROR;
-    struct iop *iop = (struct iop *)m;
+    struct iop *iop = (struct iop *)(m + pd->c.expansion_length);
     struct ior *r = &iop->ior;
     r->func = (u16)func;
     r->flags = IORF_VERSION_002 | IORF_SYNC_COMMAND;
@@ -1622,7 +1742,15 @@ static void s_bd_complete(struct sregs *f) { complete(iop_of((struct ior *)f->es
 static void s_cf(struct sregs *f) { f->eflags |= EFL_CF; }
 static void s_nc(struct sregs *f) { f->eflags &= ~EFL_CF; }
 static void s_nop(struct sregs *f) { (void)f; }
-static void s_send_next(struct sregs *f) { (void)f; }
+/* IOS_Send_Next_Command: EDI = the DCB (or its DCB_bdd) */
+static void s_send_next(struct sregs *f)
+{
+    u32 p = f->edi;
+    struct dcb *d = is_dcb(p) ? (struct dcb *)p : (struct dcb *)(p - __builtin_offsetof(struct dcb, bdd));
+    if (!is_dcb((u32)d))
+        return;
+    release(d->c.physical_dcb ? (struct dcb *)d->c.physical_dcb : d);
+}
 static void s_signal(struct sregs *f) { vmm_signal_semaphore(f->eax); }
 static void s_idle(struct sregs *f) { f->eax = 0; }
 
