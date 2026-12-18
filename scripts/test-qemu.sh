@@ -748,6 +748,50 @@ if want main || want serial; then
         syncrun "sync-$1" "$1" "$2"
     done
 fi
+# A second FAT16 disk. C: must stay on kfs even when requested.
+fatfsd_run() (
+    set -e
+    local dir c d log rc
+    dir=$(mktemp -d "$logs/fatfsd.XXXXXX")
+    trap 'rm -rf "$dir"' EXIT
+    c="$dir/boot.img"
+    d="$dir/data.img"
+    cp "$b/usb.img" "$c"             # LASTDRIVE=Z
+    source "$root/scripts/disk.sh"
+    mkdisk "$d" 64 FATFSD
+    printf '%s\r\n' '@ECHO OFF' 'SET W98RW_FATFSD=Cd' 'W98RW /T' 'DONE' > "$dir/AUTOEXEC.BAT"
+    mcopy -o -i "$c@@32256" "$dir/AUTOEXEC.BAT" ::/
+    log="$logs/fatfsd-${1%%,*}.log"
+    rc=0
+    timeout 60 "$qemu" -cpu "$1" -m "$2" -display none -no-reboot -nic none -serial none -monitor none \
+        -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+        -drive "file=$c,format=raw,if=ide,index=0,snapshot=on" \
+        -drive "file=$d,format=raw,if=ide,index=1" -boot c || rc=$?
+    [[ $rc == 1 ]]
+    grep -q 'kfs: C: is FAT' "$log"
+    grep -q 'kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver' "$log"
+    grep -q 'ios: D: is the partition of type 6 at sector 63 of disk 1' "$log"
+    grep -q 'ALL TESTS DONE' "$log"
+)
+for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
+    set -- $p
+    if [[ $1 == pentium,* ]]; then
+        want main || continue
+    else
+        want system || continue
+    fi
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$1") < cpu_level )) && continue
+    fatfsd_run "$1" "$2"
+    rc=$?
+    if [[ $rc == 0 ]]; then
+        echo "PASS fatfsd-${1%%,*}"; summary+="fatfsd-${1%%,*} 1/1  "
+    else
+        echo "FAIL fatfsd-${1%%,*}"; summary+="fatfsd-${1%%,*} 0/1  "; fail=1
+        cat "$logs/fatfsd-${1%%,*}.log"
+    fi
+done
+
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the
 # partition of type 7Fh on the second IDE disk (ifs-disk.img), checks
 # ring-0 file calls there and on C: (ifs.img) and VCACHE; IFSDOS and IFSW32

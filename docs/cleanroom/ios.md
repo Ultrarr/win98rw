@@ -166,7 +166,10 @@ As the DDK describes, by the DRP's registration type:
   logical DCB once (`IORF_PARTITION_BIAS_ADDED`).
 - The data of a request is, in order of preference: the scatter/gather
   list IOS built or converted (byte counts), else the client's list in
-  the buffer (`IORF_SCATTER_GATHER`, block counts), else `IOR_buffer_ptr`.
+  the buffer (`IORF_SCATTER_GATHER`, BlockDev pairs of count then buffer
+  address, counts in blocks or bytes for character commands), else
+  `IOR_buffer_ptr`. IOS descriptors have the address first and byte count
+  second. The count must cover the transfer within 256 client entries.
   Our choice: `IOR_private_ios` holds the address of a list IOS made or
   converted, so the port routine can tell them apart.
 
@@ -178,7 +181,8 @@ As the DDK describes, by the DRP's registration type:
   routine at the bottom, builds the scatter/gather list (split at page
   boundaries when the DCB demands physical addresses), and calls the
   first entry. When the request comes back to IOS, it calls
-  `IOR_callback` with `IOR_req_req_handle`, or for a synchronous command
+  `IOR_callback` with `IOR_req_req_handle` on the stack and the IOR in
+  EBX, ESI and EDI (checked with VFAT and IOSTEST), or for a synchronous command
   (`IORF_SYNC_COMMAND`) sets `IORF_SYNC_CMD_DONE` and returns only then
   (our choice: waiting with interrupts on, at most 30 seconds).
 - `ISP_CREATE_IOP` returns a zeroed IOP of the requested size with the
@@ -309,9 +313,10 @@ complete. The CD-ROM volume is not mounted yet, see "Not yet".
   these is the likely missing step. The kernel's own ATAPI driver and
   FSD serve the CD-ROM drive meanwhile ([isofs.md](isofs.md)).
 
-- IFSMgr and VCACHE: nothing mounts the volumes the TSDs describe; the
-  kernel's file system serves the kernel's disks, and DOS (MSCDEX) the
-  CD-ROM drive.
+- Mounting the volumes described by the Windows 98 CD-ROM stack.
+  [Stock VFAT on D:](ifsmgr.md#stock-vfat-on-a-second-volume) uses the
+  kernel's ATA port and a logical DCB at the partition offset. The
+  normal FAT path still serves C:.
 - The real-mode drive map, the real-mode mapper (`RMM.PDR`) and safe
   INT 13h hook detection.
 - `ESDI_506.PDR` for the kernel's own channels (the kernel keeps them),

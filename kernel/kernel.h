@@ -548,6 +548,7 @@ int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
 int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client */
 void dpmi_vm_switch(struct vm *next);       /* vm.c: next runs now */
+u64 dpmi_vm_pages(const struct vm *v);    /* EDX:EAX = not present : allocated */
 void dpmi_vm_exit(struct vm *v);            /* vm.c: VM v ends (the running one) */
 int dpmi_vif(const struct regs *r);         /* the VM can take an interrupt now */
 int dpmi_direct(const struct regs *r);      /* a client at IOPL 3: its own EOIs and port 60h */

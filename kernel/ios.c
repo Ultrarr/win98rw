@@ -32,6 +32,7 @@
 extern char ios_ent_service[], ios_ent_dprintf[], ios_ent_wait10[], ios_ent_ireq[];
 extern char ios_ent_criteria[], ios_ent_icriteria[], ios_ent_enqueue[], ios_ent_dequeue[];
 u32 ios_call1(u32 proc, u32 arg);   /* proc(arg), arg also in EBX, ESI, EDI; all registers kept */
+u32 ios_call2(u32 proc, u32 arg, u32 reg);  /* proc(arg), reg in EBX, ESI, EDI */
 
 #define NSVC 0x15
 static u32 ios_tab[NSVC];
@@ -321,15 +322,18 @@ static int build_sgds(struct iop *iop, struct dcb *pd)
         return 1;
     }
     if (r->flags & IORF_SCATTER_GATHER) {
-        /* the client's list at IOR_buffer_ptr: sizes in blocks (bytes for
+        /* the client's list at IOR_buffer_ptr: counts in blocks (bytes for
          * a character command), up to the transfer count (our reading) */
-        const struct sgd *c = (const struct sgd *)r->buffer_ptr;
-        for (u32 got = 0, i = 0; got < total && i < 256; i++) {
-            u32 b = c[i].size * bs;
-            if (!b || !sgd_add(s, &n, c[i].buf, b > total - got ? total - got : b, phys))
+        const struct bdsg *c = (const struct bdsg *)r->buffer_ptr;
+        u32 left = total;
+        for (u32 i = 0; left && i < 256; i++) {
+            u32 bytes = c[i].count > left / bs ? left : c[i].count * bs;
+            if (!bytes || !sgd_add(s, &n, c[i].buf, bytes, phys))
                 return 0;
-            got += b;
+            left -= bytes;
         }
+        if (left)
+            return 0;
     } else if (!sgd_add(s, &n, r->buffer_ptr, total, phys)) {
         return 0;
     }
@@ -352,11 +356,11 @@ static void __attribute__((used)) ios_iop_done(struct iop *iop)
 {
     struct ior *r = &iop->ior;
     if (ios_log)
-        kprintf("ios: IOR %p done, status %x\n", r, r->status);
+        kprintf("ios: IOR %p done, status %x (callback %p, handle %p, flags %x)\n", r, r->status, r->callback, r->req_req_handle, r->flags);
     if (r->flags & IORF_SYNC_COMMAND)
         r->flags |= IORF_SYNC_CMD_DONE;
     else if (r->callback)
-        ios_call1(r->callback, r->req_req_handle);
+        ios_call2(r->callback, r->req_req_handle, (u32)r);
 }
 
 /* A driver completes the request: back up the callback stack. */
@@ -454,7 +458,7 @@ static void send_command(struct ior *r, u32 bdd)
     if (!is_dcb((u32)dcb)) {
         r->status = IORS_NO_DEVICE;
         if (!(r->flags & IORF_SYNC_COMMAND) && r->callback)
-            ios_call1(r->callback, r->req_req_handle);
+            ios_call2(r->callback, r->req_req_handle, (u32)r);
         return;
     }
     struct dcb *pd = (struct dcb *)dcb->c.physical_dcb;
@@ -543,23 +547,23 @@ static void kport_cd(struct iop *iop, u32 i)
         if (r->func == IOR_VERIFY)
             break;
         const struct sgd *s = (const struct sgd *)r->sgd_lin_phys;
-        u32 ns = r->num_sgds, unit = 1;
+        const struct bdsg *c = NULL;
+        u32 ns = r->num_sgds;
         struct sgd one = { r->buffer_ptr, left * 2048 };
         if (!ns || r->private_ios != r->sgd_lin_phys || (r->flags & IORF_PHYS_SGDS)) {
             if (r->flags & IORF_SCATTER_GATHER) {
-                s = (const struct sgd *)r->buffer_ptr;
+                c = (const struct bdsg *)r->buffer_ptr;
                 ns = 256;
-                unit = 2048;
             } else {
                 s = &one;
                 ns = 1;
             }
         }
         for (u32 k = 0; k < ns && left; k++) {
-            u32 n = s[k].size * unit / 2048;
+            u32 n = c ? c[k].count : s[k].size / 2048;
             if (n > left)
                 n = left;
-            e = atapi_read(i, lba, n, (void *)s[k].buf);
+            e = atapi_read(i, lba, n, (void *)(c ? c[k].buf : s[k].buf));
             if (e) {
                 r->status = cd_status(e);
                 break;
@@ -630,24 +634,25 @@ static void __attribute__((used)) kport(struct iop *iop)
         /* the descriptors IOS built or converted (in bytes), else the
          * client's list (IORF_SCATTER_GATHER, in blocks), else the buffer */
         const struct sgd *s = (const struct sgd *)r->sgd_lin_phys;
-        u32 ns = r->num_sgds, unit = 1;
+        const struct bdsg *c = NULL;
+        u32 ns = r->num_sgds;
         struct sgd one = { r->buffer_ptr, left * 512 };
         if (!ns || r->private_ios != r->sgd_lin_phys || (r->flags & IORF_PHYS_SGDS)) {
             if (r->flags & IORF_SCATTER_GATHER) {
-                s = (const struct sgd *)r->buffer_ptr;
+                c = (const struct bdsg *)r->buffer_ptr;
                 ns = 256;
-                unit = 512;
             } else {
                 s = &one;
                 ns = 1;
             }
         }
         for (u32 i = 0; i < ns && left; i++) {
-            u32 n = s[i].size * unit / 512;
+            u32 n = c ? c[i].count : s[i].size / 512;
+            u32 buf = c ? c[i].buf : s[i].buf;
             if (n > left)
                 n = left;
-            int e = write ? bc_write(dev, (u32)lba, n, (const void *)s[i].buf)
-                          : bc_read(dev, (u32)lba, n, (void *)s[i].buf);
+            int e = write ? bc_write(dev, (u32)lba, n, (const void *)buf)
+                          : bc_read(dev, (u32)lba, n, (void *)buf);
             if (e) {
                 r->status = IORS_MEDIA_ERROR;
                 break;
@@ -1612,7 +1617,8 @@ static void own_logicals(void)
             u8 type = e[4];
             u32 start = (u32)e[8] | (u32)e[9] << 8 | (u32)e[10] << 16 | (u32)e[11] << 24;
             u32 len = (u32)e[12] | (u32)e[13] << 8 | (u32)e[14] << 16 | (u32)e[15] << 24;
-            if (!type || fat_or_ext(type) || !start || !len)
+            int left = kfs_fsd_part(dev, start);    /* a FAT volume left to an FSD (W98RW_FATFSD) */
+            if (!type || (fat_or_ext(type) && left < 0) || !start || !len)
                 continue;
             int have = 0;
             for (u32 l = 0; l < 32; l++)
@@ -1620,7 +1626,7 @@ static void own_logicals(void)
                     have = 1;
             if (have)
                 continue;
-            u32 l = pick_letter();
+            u32 l = left >= 0 ? (u32)left : pick_letter();
             struct dcb_common *c = l < 26 ? heap_alloc(sizeof *c + 16, 1) : NULL;
             if (!c)
                 break;

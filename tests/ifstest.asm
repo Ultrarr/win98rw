@@ -77,6 +77,15 @@ dbg:    push    esi
         CSVC    ifs_dos_to_win32, IFSMGR_ID, 39h
         CSVC    ifs_meta_match, IFSMGR_ID, 3Dh
         CSVC    ifs_uni_to_upper, IFSMGR_ID, 43h
+        CSVC    make_basis, IFSMGR_ID, 45h
+        CSVC    match_basis, IFSMGR_ID, 46h
+        CSVC    append_tail, IFSMGR_ID, 47h
+        CSVC    fcb_short, IFSMGR_ID, 48h
+        CSVC    short_fcb, IFSMGR_ID, 49h
+        CSVC    conv_tables, IFSMGR_ID, 51h
+        CSVC    lossy_fcb, IFSMGR_ID, 6Eh
+        CSVC    oem_fcb, IFSMGR_ID, 78h
+        CSVC    vm_pages, 1, 5Ch
 
 ; register services: struct rr { eax, ebx, ecx, edx, esi, edi, cf }
 %macro RSVC 3
@@ -111,6 +120,9 @@ dbg:    push    esi
         pop     ebp
         ret
 %endmacro
+        RSVC    sys_vm, 1, 3
+        RSVC    pageswap_version, 7, 0
+        RSVC    perf_version, 48h, 0
         RSVC    ifs_get_version, IFSMGR_ID, 00h
         RSVC    ifs_ring0_io, IFSMGR_ID, 32h
         RSVC    ifs_dos_time, IFSMGR_ID, 07h

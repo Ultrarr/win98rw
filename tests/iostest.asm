@@ -212,8 +212,17 @@ callback:
 
 ; IOR_callback of the asynchronous read: [esp+4] = IOR_req_req_handle
 async_done:
+        mov     eax, [iop]
+        add     eax, IOP_ior
+        cmp     ebx, eax
+        jne     .bad
+        cmp     esi, eax
+        jne     .bad
+        cmp     edi, eax
+        jne     .bad
         mov     eax, [esp + 4]
         mov     [async_handle], eax
+.bad:
         inc     dword [n_async]
         ret
 
@@ -310,8 +319,8 @@ run_tests:
 
         mov     byte [failed], '5'      ; 5: asynchronous read, IOR_callback
         mov     eax, IOR_READ
-        mov     edx, IORF_VERSION_002
-        mov     ebx, buf2
+        mov     edx, IORF_VERSION_002 | 2 ; IORF_SCATTER_GATHER
+        mov     ebx, client_sg
         call    setup
         mov     dword [esi + IOR_callback], async_done
         mov     dword [esi + IOR_req_req_handle], 'HNDL'
@@ -486,5 +495,6 @@ failed: db      '0', 13, 10, 0
         align   4
 buf1:   times 512 db 0
 buf2:   times 512 db 0
+client_sg: dd   1, buf2                  ; BlockDev count in blocks, then address
 qdcb:   times 130h db 0
 qiops:  times 31 * IOP_size db 0

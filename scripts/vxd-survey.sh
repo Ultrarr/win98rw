@@ -18,7 +18,7 @@
 # copied into a temporary image here: never commit them or upload them.
 set -uo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
-b="$root/build"
+b="${B:-$root/build}"; [[ $b = /* ]] || b="$root/$b"
 ios=0
 [[ ${1:-} == --iosubsys ]] && { ios=1; shift; }
 dir=${1:?usage: vxd-survey.sh [--iosubsys] DIR [VXD...]}; shift

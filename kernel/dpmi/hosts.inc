@@ -198,6 +198,32 @@ static u32 *host0_pte(const struct blk *b, uptr lin, int *live)
     return &((u32 *)P2V(pde & ~0xFFFu))[(lin >> 12) & 1023];
 }
 
+/* _GetVMPgCount counts allocated client pages, including demand pages
+ * not yet present. Only the system client can be paged out. Exclude
+ * physical views and never bring a page in just to count it. */
+u64 dpmi_vm_pages(const struct vm *v)
+{
+    u32 total = 0, absent = 0;
+    if (v->id != 1) {
+        for (const struct dpmi_host *h = v->dh; h; h = h->outer)
+            total += h->dos_pages;
+    } else if (dpmi_swap_possible()) {
+        for (int i = 0; i < host0.blocks_top; i++) {
+            const struct blk *b = &host0.blocks[i];
+            if (!b->used || b->phys_map)
+                continue;
+            total += b->npages;
+            for (u32 j = 0; j < b->npages; j++) {
+                int live;
+                const u32 *pte = host0_pte(b, b->lin + j * 4096, &live);
+                if (!pte || !(*pte & 1))
+                    absent++;
+            }
+        }
+    }
+    return (u64)absent << 32 | total;
+}
+
 /* The swap file's next victim (swap.c), by the clock: the pages of the
  * system client's blocks in turn; one used since the hand last passed
  * (the accessed bit) is passed over once, with the bit cleared. Never: a

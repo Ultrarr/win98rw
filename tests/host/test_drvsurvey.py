@@ -205,6 +205,12 @@ class KernelTest(unittest.TestCase):
     def setUpClass(cls):
         cls.have = drvsurvey.our_vxd_services(str(ROOT))
 
+    def test_vfat_services(self):
+        self.assertTrue({0x45, 0x46, 0x47, 0x48, 0x49, 0x51, 0x6E, 0x78} <= self.have[0x40])
+        self.assertIn(0x5C, self.have[1])
+        self.assertIn(0, self.have[7])
+        self.assertIn(0, self.have[0x48])
+
     def test_registry_services(self):
         for svc in list(range(0x148, 0x153)) + [0x155, 0x15E, 0x16F, 0x176]:
             self.assertIn(svc, self.have[1], hex(svc))

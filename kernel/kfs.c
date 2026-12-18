@@ -3581,8 +3581,34 @@ int kfs_disk_busy(u32 dev)
     return 0;
 }
 
+/* FAT volumes left to a file system driver (W98RW_FATFSD=letters): IOS
+ * makes their partitions logical DCBs with DOS's letter (ios.c) */
+#define FSD_LEFT_MAX 8
+static struct { u8 dev, letter; u32 start; } fsd_left[FSD_LEFT_MAX];
+static u32 nfsd, fsd_letters;
+
+int kfs_fsd_part(u32 dev, u32 start)
+{
+    for (u32 i = 0; i < nfsd; i++)
+        if (fsd_left[i].dev == dev && fsd_left[i].start == start)
+            return fsd_left[i].letter;
+    return -1;
+}
+
+static u32 letters_of(const char *s)
+{
+    u32 m = 0;
+    for (; s && *s; s++) {
+        u8 c = (u8)(*s | 0x20);
+        if (c >= 'd' && c <= 'z')   /* not A:, B: or the boot drive C: */
+            m |= 1u << (c - 'a');
+    }
+    return m;
+}
+
 void kfs_init(void)
 {
+    fsd_letters = letters_of(vmm_getenv("W98RW_FATFSD"));
     const char *sw = vmm_getenv("W98RW_DISK");
     if ((sw && (sw[0] | 0x20) == 'b') || !boot.sda_seg || !boot.lol_seg) {
         kprintf("kfs: the disks stay with DOS and the BIOS\n");
@@ -3678,6 +3704,20 @@ void kfs_init(void)
         u32 dpb = LIN(peek16(V(c + 0x47)), peek16(V(c + 0x45)));
         if (dpb && (peek16(V(dpb + 2)) != 512 || peek8(V(dpb + 4)) + 1u != v->spc))
             continue;               /* DOS sees other clusters: not the same volume */
+        if (fsd_letters >> hit & 1 && v->dev < DISK_USB0 && nfsd < FSD_LEFT_MAX) {
+            /* W98RW_FATFSD: the volume is a file system driver's (stock
+             * VFAT through IOS and IFSMgr); DOS asks the kernel, which
+             * hands its requests to IFSMgr once the driver mounted it */
+            fsd_left[nfsd].dev = (u8)v->dev;
+            fsd_left[nfsd].letter = (u8)hit;
+            fsd_left[nfsd++].start = v->start;
+            poke16(V(c + 0x43), (u16)(fl | 0x8000));
+            kprintf("kfs: %c: FAT%u on ata%u at sector %u is left to a file system driver (W98RW_FATFSD)\n",
+                    'A' + hit, v->type, v->dev, v->start);
+            v->dead = 1;
+            v->drive = 0xFF;
+            continue;
+        }
         v->drive = (u8)hit;
         drv_vol[hit] = (u8)(i + 1);
         poke16(V(c + 0x43), (u16)(fl | 0x8000));    /* redirected: DOS asks us (INT 2Fh AH=11h) */

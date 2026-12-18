@@ -855,6 +855,56 @@ static void check(int ok, const char *what, u32 v)
     }
 }
 
+u32 make_basis(u16 *, const u16 *, u32);
+u32 match_basis(const u16 *, const u16 *);
+u32 append_tail(u16 *, u32);
+u32 fcb_short(u16 *, const u16 *, u32);
+u32 short_fcb(u16 *, const u16 *, u32);
+const u32 *conv_tables(void);
+u32 lossy_fcb(u16 *, const u16 *, u32, u32);
+u32 oem_fcb(u8 *, const u16 *, u32);
+u64 vm_pages(u32, u32);
+void sys_vm(struct rr *);
+void pageswap_version(struct rr *);
+void perf_version(struct rr *);
+
+static void vfat_checks(void)
+{
+    static const u16 dir[] = { 'G','0','4' }, mixed[] = { 'S','u','b',' ','D','i','r' };
+    static const u16 file[] = { 'd','o','s','.','t','x','t' };
+    u16 w[12], basis[11], name[14];
+    u8 oem[12];
+    oem[11] = 0xCC;
+    u32 n = oem_fcb(oem, dir, sizeof dir);
+    int ok = n == 0x35 && oem[11] == 0xCC;
+    for (u32 i = 0; i < 11; i++)
+        ok &= oem[i] == "G04        "[i];
+    check(ok, "IFSTEST: FAIL OEM FCB ", n);
+    check(!oem_fcb(oem, mixed, sizeof mixed) && !oem[0] && oem[11] == 0xCC, "IFSTEST: FAIL long OEM ", oem[11]);
+    w[11] = 0xCCCC;
+    n = short_fcb(w, file, sizeof file);
+    check(n == 22 && w[0] == 'd' && w[8] == 't' && w[11] == 0xCCCC, "IFSTEST: FAIL Unicode FCB ", n);
+    n = fcb_short(name, w, 0);
+    check(n == sizeof file && name[3] == '.' && name[6] == 't', "IFSTEST: FAIL dotted name ", n);
+    check(lossy_fcb(w, file, sizeof file, 0) && !lossy_fcb(w, mixed, sizeof mixed, 0), "IFSTEST: FAIL loss ", 0);
+    n = make_basis(basis, mixed, sizeof mixed);
+    check(n == 5 && basis[0] == 'S' && basis[3] == 'D', "IFSTEST: FAIL basis ", n);
+    make_basis(w, mixed, sizeof mixed);
+    append_tail(w, 1);
+    check(w[6] == '~' && w[7] == '1' && match_basis(basis, w) == 1, "IFSTEST: FAIL tail ", w[7]);
+    const u32 *t = conv_tables();
+    check(t && t[0] == 6 && t[1] && t[2] && t[3] && t[4] && t[5] && t[6] && t == conv_tables(),
+          "IFSTEST: FAIL conversion tables ", (u32)t);
+    struct rr r = { 0 };
+    sys_vm(&r);
+    u64 count = vm_pages(r.ebx, 0);
+    check((u32)count && (count >> 32) <= (u32)count && !vm_pages(0, 0), "IFSTEST: FAIL VM pages ", (u32)count);
+    pageswap_version(&r);
+    check(!r.cf && r.eax == 0x400, "IFSTEST: FAIL PAGESWAP ", r.eax);
+    perf_version(&r);
+    check(!r.cf && r.eax == 0x400, "IFSTEST: FAIL PERF ", r.eax);
+}
+
 static void r0_checks(void)
 {
     char path[40] = "X:\\README.TXT";
@@ -1078,6 +1128,7 @@ void ifst_vm_init(void)
         dbg("IFSTEST: FAIL 3 the volume was not mounted\r\n");
         return;
     }
+    vfat_checks();
     r0_checks();
     r0_write_checks();
     vcache_checks();

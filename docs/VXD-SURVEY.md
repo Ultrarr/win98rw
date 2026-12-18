@@ -69,7 +69,7 @@ on the system disk.
 | `MSANALOG`, `MSGAME` | refuse `Sys_Dynamic_Device_Init` | joystick minidrivers, loaded through VJOYD for a device; nothing missing in the log |
 | `PCI` | refuses `Sys_Dynamic_Device_Init` | nothing missing in the log; the kernel enumerates PCI itself |
 | `VFD` | fails init | VFBACKUP (36h), a device of the `VMM32.VXD` bundle |
-| `VFAT` | hangs | PAGESWAP (07h) and PERF (48h), devices of the bundle; IFSMgr service 51h; `_GetVMPgCount` |
+| `VFAT` | hung in the original survey | [G04 retest on a second FAT16 volume](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) passes, including DOS and Win32 writes. |
 
 ### Real-mode initialisation
 
@@ -80,8 +80,7 @@ does not call it. Read from the LE headers only (2026-12-18, G06): of the
 set, `CONFIGMG`, `IFSMGR`, `VCACHE`, `VMOUSE` and `VMM` have one (built
 into the kernel), and `NDIS`, `NDIS2SUP`, `QEMMFIX`, `VFAT`, `VMCPD`,
 `VREDIR` and `VSERVER`. `NDIS`, `QEMMFIX`, `VMCPD` and `VSERVER` run
-without it; `VREDIR` stops for want of networking, `VFAT` for the
-devices of the bundle and `NDIS2SUP` at the temporary V86 data refused
+without it; `VREDIR` stops for want of networking, `VFAT` now runs in G04, and `NDIS2SUP` stopped at the temporary V86 data refused
 in Sys_Dynamic_Device_Init (table above). None of them shows a failure
 that the missing real-mode step explains, so it is not done.
 
@@ -105,12 +104,10 @@ that the missing real-mode step explains, so it is not done.
 | `_Register_Win32_Services` (VMM 129h) | `VCOMM` (it runs anyway) |
 | `Hook_Device_PM_API` (VMM 92h) | `MSMOUSE` (runs) |
 | `Call_When_Idle` (VMM 3Ah) | `VPOWERD` (runs) |
-| `_GetVMPgCount` (VMM 5Ch) | `VFAT` |
 | VXDLDR 0Bh, 0Ch (PE loader) | `NDIS`, `VMCPD` (both run), `WDMMDMLD` |
 | CONFIGMG 32h | `NDIS` (runs) |
-| IFSMgr 51h | `VFAT` |
 | VCD (0Eh), service 0 | `VCOMM` (runs) |
-| devices not present: VCOMM 2Bh (when not loaded first), NDIS 28h, VFBACKUP 36h, PAGESWAP 07h, PERF 48h, 33FCh, network 480h, 488h, 493h, 496h, 497h | see the tables |
+| devices not present: VCOMM 2Bh (when not loaded first), NDIS 28h, VFBACKUP 36h, 33FCh, network 480h, 488h, 493h, 496h, 497h | see the tables |
 
 The kernel has 224 of the 446 VMM services of Windows 98
 (`kernel/vmmsvc.h` names them; the rest log `is not implemented`).
