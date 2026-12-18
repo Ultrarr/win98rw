@@ -7,6 +7,7 @@
  * CanCreateSurface, DestroySurface, UpdateOverlay, SetOverlayPosition and Flip.
  * Blt really fills and copies 8-bit surfaces (the memory "screen" of
  * W16DISP.DRV); every callback counts its calls for the tests.
+ * W16BANK.DRV publishes the same table without CreateSurface.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <ddraw.h>
@@ -423,6 +424,8 @@ static DWORD WINAPI flip(LPDDHAL_FLIPDATA d)
 {
     if (d->lpSurfCurr->ddsCaps.dwCaps & DDSCAPS_PRIMARYSURFACE) {
         FLATPTR target = d->lpSurfTarg->lpGbl->fpVidMem;
+        if (!page)                      /* W16BANK.DRV: no CreateSurface named the front */
+            page = d->lpSurfCurr->lpGbl->fpVidMem;
         if (d->Flip != flip || d->lpSurfCurr->lpGbl->fpVidMem != page || !target || target == page ||
             !(d->lpSurfTarg->ddsCaps.dwCaps & DDSCAPS_VIDEOMEMORY))
             d->ddRVal = DDERR_INVALIDOBJECT;

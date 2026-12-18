@@ -74,6 +74,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         grep -q 'DXTEST: windowed 16 bpp: PASS' "$log" || ok=0
         grep -q 'W16TEST: GDI driver object: PASS' "$log" || ok=0
         grep -q 'HALTEST: rectangular heap: PASS' "$log" || ok=0
+        grep -q 'HALTEST: banked display driver, [0-9]* checks: PASS' "$log" || ok=0
         # HALTEST runs on W16DISP and on W16RECT: both must pass, and only
         # the W16RECT run checks the return to the desktop
         (( $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") >= 2 )) || ok=0

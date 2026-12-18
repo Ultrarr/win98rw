@@ -65,9 +65,11 @@ case $suite in
         expect=('DXTEST: PASS' 'DXTEST: windowed 16 bpp: PASS' 'HALTEST: HAL of the display driver, [0-9]+ checks: PASS') ;;
     ddraw-hal)
         run=('SET W98RW_DISPLAY=W16DISP.DRV' 'W32RUN HALTEST /T' 'W32RUN HALTEST /V'
+             'SET W98RW_DISPLAY=W16BANK.DRV' 'W32RUN HALTEST /T /B'
              'SET W98RW_DISPLAY=W16RECT.DRV' 'W32RUN HALTEST /T'
              'SET W98RW_DISPLAY=W16HIGH.DRV' 'W32RUN HALTEST /T /G')
         expect=('HALTEST: offscreen video memory, [0-9]+ checks: PASS' 'HALTEST: rectangular heap: PASS'
+                'HALTEST: banked display driver, [0-9]+ checks: PASS'
                 'HALTEST: DirectDraw desktop return: PASS' 'HALTEST: primary gamma, [0-9]+ checks: PASS'
                 'HALTEST: driver planar YUV: PASS') ;;
     d3d)

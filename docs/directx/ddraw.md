@@ -763,6 +763,15 @@ every later flip copied the whole screen: 0.93 ms per flip at
 ([dev-scripts/ddcost](../../dev-scripts/ddcost/README.md)). Now a flip
 costs 10.4 µs with the Cirrus chip driver and 25 µs through VBE 4F07h (std VGA).
 
+A hosted driver whose HAL has `Flip` but no `CreateSurface` callback
+(`CIRRUSMM.DRV` on the banked GD5429) gets the back buffers of its
+primary chain from DirectDraw: they are taken from the driver's heap at
+the display pitch and flipped by the driver, as on Windows 98 SE.
+Before E05 such a chain fell back to system memory. When the driver's
+primary is banked memory behind VFlatD (`BANKEDVRAM` in its PDEVICE),
+the device caps include `DDCAPS_BANKSWITCHED`, as on SE
+([GD5429 results](../testing/gd5429.md#vflatd-banked-vbe-lost-surfaces-and-the-return-to-8-bpp-e05)).
+
 ## What our choices are
 
 Where the documentation is silent and the reference image has not been

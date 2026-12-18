@@ -80,7 +80,7 @@ static DWORD hal_free(IDirectDraw *dd)
 
 /* The display driver's current page, the surface returned by GDI and
  * the addresses seen through Lock must agree even after a busy Flip. */
-static void t_hal_primary(IDirectDraw *dd, HMODULE th)
+static void t_hal_primary(IDirectDraw *dd, HMODULE th, DWORD first)
 {
     typedef DWORD (WINAPI *page_fn)(DWORD);
     page_fn page = (page_fn)(void *)GetProcAddress(th, "W16THAL_Page");
@@ -88,7 +88,7 @@ static void t_hal_primary(IDirectDraw *dd, HMODULE th)
     DWORD excl = DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN;
     HR(IDirectDraw_SetCooperativeLevel(dd, win, excl), DD_OK);
     DWORD free0 = hal_free(dd);
-    for (DWORD runtime = 0; runtime <= 1; runtime++) {
+    for (DWORD runtime = first; runtime <= 1; runtime++) {
         page(runtime);
         DWORD left = free0 - 640 * 480 - (runtime ? 0 : 64);
         DDSURFACEDESC d = { 0 };

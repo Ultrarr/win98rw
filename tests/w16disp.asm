@@ -15,6 +15,9 @@
 ; memory", VALMODE_NO_NODAC at 24 bpp (MODEPROBE, docs/TESTING.md).
 ; W16AGP.DRV is W16DISP.DRV with a 1 MiB nonlocal (AGP) heap template,
 ; DDCAPS2_NONLOCALVIDMEM and W16THAL.DLL's GetDriverInfo (HALTEST /N).
+; W16BANK.DRV is W16DISP.DRV as CIRRUSMM.DRV is on the GD5429: its
+; PDEVICE says BANKEDVRAM (VFlatD) and its HAL has Flip but no
+; CreateSurface, so DirectDraw places the back buffers (HALTEST /B).
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -32,6 +35,10 @@ NONRES_AT equ   1000h
 DEPTH   equ     16
 COLORS  equ     -1
 FLAGS   equ     41h                     ; MINIDRIVER, RGB565 like VBE 111h on QEMU
+%elifdef BANKED
+DEPTH   equ     8
+COLORS  equ     256
+FLAGS   equ     4003h                   ; MINIDRIVER, PALETTIZED, BANKEDVRAM
 %else
 DEPTH   equ     8
 COLORS  equ     256
@@ -738,7 +745,11 @@ s_entry: db     'InitZero', 0
 s_entry: db     'DriverInit', 0
 %endif
         align   4
+%ifdef BANKED
+ddcb:   dd      48, 30h                 ; CanCreateSurface, WaitForVerticalBlank
+%else
 ddcb:   dd      48, 32h                 ; CreateSurface, CanCreateSurface, WaitForVerticalBlank
+%endif
         times 10 dd 0
 %ifdef RECT_HEAP
 surfcb: dd      64, 129h                ; DestroySurface, Lock, Blt, GetBltStatus

@@ -83,6 +83,9 @@ $(B)/W16MODE.DRV: tests/w16disp.asm
 $(B)/W16AGP.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -DAGP -o $@ $<
+$(B)/W16BANK.DRV: tests/w16disp.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -DBANKED -o $@ $<
 $(B)/W16HIGH.DRV: tests/w16disp.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -DRECT_HEAP -DHIGH_COLOR -o $@ $<

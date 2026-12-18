@@ -29,6 +29,7 @@ void *memcpy(void *d, const void *s, size_t n) { char *p = d; const char *q = s;
 static int video_only;          /* /V: check offscreen video memory on either OS */
 static int gamma_only;          /* /G: compare the primary with the screen DC */
 static int nonlocal_only;       /* /N: W16AGP.DRV's nonlocal (AGP) heap */
+static int banked_only;         /* /B: W16BANK.DRV, a banked driver without CreateSurface */
 #else
 #define PROG "DXTEST"
 #endif
@@ -460,6 +461,8 @@ void __stdcall start(void)
             gamma_only = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'n' && (!p[2] || p[2] == ' '))
             nonlocal_only = 1;
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'b' && (!p[2] || p[2] == ' '))
+            banked_only = 1;
 #endif
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
@@ -487,12 +490,13 @@ void __stdcall start(void)
          * creation mode of the others. */
         if (gamma_only)
             t_gamma_caps(1, 1);
-        if (on_w98rw && !gamma_only && !video_only && !nonlocal_only)
+        if (on_w98rw && !gamma_only && !video_only && !nonlocal_only && !banked_only)
             t_driver_palette();
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");
-        if (hal_seen > 0 && GetModuleHandleA("W16THAL.DLL") && !gamma_only && !video_only && !nonlocal_only) {
+        if (hal_seen > 0 && GetModuleHandleA("W16THAL.DLL") && !gamma_only && !video_only && !nonlocal_only &&
+            !banked_only) {
             t_gdi_change();
             t_emulation();
             t_hardware_only();
@@ -501,7 +505,7 @@ void __stdcall start(void)
         const char *what = hal_seen < 0 ? "DirectDraw" :
                            hal_seen ? "HAL of the display driver" : "no HAL of the display driver";
         note("%s, %d checks: PASS", gamma_only ? "primary gamma" : video_only ? "offscreen video memory" :
-             nonlocal_only ? "nonlocal video memory" : what, check_no);
+             nonlocal_only ? "nonlocal video memory" : banked_only ? "banked display driver" : what, check_no);
         finish(0);
     }
 #endif

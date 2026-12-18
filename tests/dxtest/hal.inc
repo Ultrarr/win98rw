@@ -82,6 +82,33 @@ static DWORD nl_free(IDirectDraw2 *dd2, DWORD *total)
     return f;
 }
 
+/* W16BANK.DRV, as CIRRUSMM.DRV on the GD5429 VLB (E05): Windows 98 SE
+ * adds DDCAPS_BANKSWITCHED for a primary behind VFlatD and, with Flip
+ * but no CreateSurface in the HAL, places the back buffers of the
+ * primary chain in the driver's heap itself. */
+static void t_banked(IDirectDraw *dd)
+{
+    HMODULE th = GetModuleHandleA("W16THAL.DLL");
+    typedef DWORD (WINAPI *calls_fn)(void);
+    calls_fn calls = th ? (calls_fn)(void *)GetProcAddress(th, "W16THAL_Calls") : NULL;
+    CHECK(calls != NULL, "W16THAL.DLL is not loaded (W98RW_DISPLAY=W16BANK.DRV)");
+    struct w98rw_disp display;
+    BOOL (WINAPI *info)(struct w98rw_disp *) =
+        (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
+    CHECK(info && info(&display) && (display.flags & (W98RW_DISP_DRIVER | W98RW_DISP_BANKED)) ==
+          (W98RW_DISP_DRIVER | W98RW_DISP_BANKED), "the banked driver's desktop: flags %x", (unsigned)display.flags);
+    HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    DDCAPS hw = { 0 }, emu = { 0 };
+    hw.dwSize = emu.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, &emu), DD_OK);
+    CHECK((hw.dwCaps & DDCAPS_BANKSWITCHED) && !(emu.dwCaps & DDCAPS_BANKSWITCHED),
+          "bank switched: driver %x, HEL %x", (unsigned)hw.dwCaps, (unsigned)emu.dwCaps);
+    DWORD before = calls();
+    t_hal_primary(dd, th, 1);
+    CHECK(((calls() - before) & 0xFF) == 0, "CreateSurface called without being published");
+    note("banked driver pages: PASS");
+}
+
 static void t_nonlocal(IDirectDraw *dd)
 {
     HMODULE th = GetModuleHandleA("W16THAL.DLL");
@@ -227,6 +254,10 @@ static void t_hal(IDirectDraw *dd)
         t_nonlocal(dd);
         return;
     }
+    if (banked_only) {
+        t_banked(dd);
+        return;
+    }
     if (video_only) {
         /* The stock Windows 98 runtime has no win98rw counter. Compare
          * the public caps and pixel readback at the current depth. */
@@ -280,6 +311,7 @@ static void t_hal(IDirectDraw *dd)
                                         DDCKEYCAPS_SRCOVERLAY | DDCKEYCAPS_DESTOVERLAY) &&
           !hw.dwSSBCKeyCaps && !hw.dwSVBCKeyCaps && !hw.dwVSBCKeyCaps, "driver colour key flags");
     CHECK(!hw.dwFXCaps && !hw.dwPalCaps, "HEL flags in driver result");
+    CHECK(!(hw.dwCaps & DDCAPS_BANKSWITCHED), "a linear driver reported as bank switched");
     CHECK(hw.dwZBufferBitDepths == (rect_heap ? 0 : DDBD_16) && emu.dwZBufferBitDepths == DDBD_16 &&
           !!(hw.ddsCaps.dwCaps & DDSCAPS_ZBUFFER) == !rect_heap, "driver and software depth masks");
     CHECK(!hw.dwSSBFXCaps && !hw.dwSVBFXCaps && !hw.dwVSBFXCaps, "HEL effects in driver result");
@@ -479,6 +511,6 @@ static void t_hal(IDirectDraw *dd)
     } else {
         t_hal_alloc(dd, th);
         t_hal_overlay(dd);
-        t_hal_primary(dd, th);
+        t_hal_primary(dd, th, 0);
     }
 }
