@@ -1,10 +1,10 @@
 # CD-ROM drives: ATAPI, ISO 9660 and MSCDEX
 
-The kernel reads CD-ROM discs itself: an ATAPI driver in `kernel/ata.c`,
-a CD-ROM DCB in IOS (`kernel/ios.c`), an ISO 9660 file system driver on
-IFSMgr's FSD interface (`kernel/isofs.c`), and MSCDEX's INT 2Fh calls
-for DOS programs (`kernel/kfs.c`). Windows 98's own CDFS.VXD is not used
-(see the last section).
+The kernel's ISO 9660 file system driver (`kernel/isofs.c`) mounts
+CD-ROM volumes through IFSMgr and IOS (`kernel/ios.c`). The kernel's
+ATAPI driver (`kernel/ata.c`) or the Windows 98 CD-ROM drivers can
+serve the reads. DOS programs use MSCDEX's INT 2Fh calls
+(`kernel/kfs.c`). Windows 98's CDFS.VXD is a separate file system.
 
 Sources, all public: ECMA-119 (ISO 9660), the Joliet specification
 (Microsoft, 1995), the ATA/ATAPI-4 standard and SFF-8020i (the PACKET
@@ -49,8 +49,11 @@ specified there.
   that is not there `IORS_NOT_READY`. Our choice: a disc that changed
   answers `IORS_UNCERTAIN_MEDIA` to the next request once, so that the
   file system mounts it again.
-- Our choice: a CD-ROM DCB whose block size the drivers leave unset has
-  2048-byte blocks (also for Windows 98's CD-ROM drivers).
+- If the drivers leave a CD-ROM's block size unset or smaller than 2048,
+  IOS assumes 2048-byte data blocks. When creating the volume parameters
+  it also sets the DCB's apparent block size and shift to 2048 and 11
+  for such drives. This keeps multi-block transfers consistent with the
+  file system's byte count.
 
 ## ISO 9660 and Joliet (isofs.c)
 
@@ -86,7 +89,8 @@ specified there.
   in the root, file attributes, CHECK_DIR, disk information (2048-byte
   sectors, the volume size, no free space). Our choice: the kernel's
   FSD registers with priority 20h, below the FSDs that VxDs register,
-  and mounts only volumes on the kernel's own CD-ROM drives.
+  and accepts a CD-ROM with 2048-byte blocks from either IOS driver
+  stack. The volume descriptors must pass the same checks on both.
 
 ## MSCDEX for DOS (kfs.c)
 
@@ -147,14 +151,12 @@ KERNEL32's `GetDriveType` asks 150Bh first, so these drives are
 
 CDFS.VXD loads and asks VMM for `Get_System_Time_Address` (added), IOS
 and VCDFSD (device 41h) for their versions, then calls VCDFSD's service
-1 and fails `Sys_Dynamic_Device_Init`, whatever that service answers
-(observed). VCDFSD is built in with its version (0400h) and logs calls
-to its other services; nothing public describes them, so CDFS.VXD stays
-unused. Windows 98's own CD-ROM drivers under IOS (ESDI_506, CDVSD,
-CDTSD, VOLTRACK) load and give the drive a letter, and IOS now queues
-and completes their requests (synchronous internal requests included),
-but CDTSD rejects the requests on the CD-ROM DCB, so the kernel's FSD
-does not mount their volumes ([ios.md](ios.md), "Not yet").
+1 and fails `Sys_Dynamic_Device_Init` (observed with `W98RW_LINKS=1`).
+VCDFSD returns its version (0400h) and logs its other calls. We have
+no public specification for service 1. With CDFS.VXD alongside the
+[G01 drivers](ios.md#g01-cd-rom-reads-on-qemu), the log shows CDFS
+unloading before `isofs:` announces the volume. A successful file read
+in that run verifies the kernel's FSD only.
 
 ## Tests
 
@@ -163,4 +165,5 @@ name, a file of 49 blocks) is in the CD-ROM drive of the `ifs` run of
 the `system` group: `CDDOS.COM` reads it from DOS (8.3 aliases, a file
 cannot be created), `CDW32.EXE` from Win32 (`GetDriveType`, long names,
 aliases, a read across blocks and from the middle, read-only checks,
-free space).
+free space). For a separate run with the CD drive empty, `CDDOS /T /E`
+checks MSCDEX's drive count and the device-not-ready error from 1505h.

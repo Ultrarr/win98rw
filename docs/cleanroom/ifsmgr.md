@@ -103,7 +103,9 @@ depend on sizes:
   calls through the redirector. A removable drive that no FSD mounted
   (an empty CD-ROM drive) gets its entry too and is mounted when a call
   needs it, at most every two seconds; an FSD's "not ready" (15h) on a
-  removable drive unmounts it (our choice).
+  removable drive unmounts it (our choice). Unmount clears the VRP's
+  FSD handle and entry so a later [CD-ROM probe](ios.md#7-requests)
+  runs without the previous file system.
 - `IFSMgr_CDROM_Attach(drive, &vrp, mount)` returns the VRP, mounting
   first when allowed; `NotifyVolumeArrival` lets the next call try a
   mount again, `NotifyVolumeRemoval` unmounts.

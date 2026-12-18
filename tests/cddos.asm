@@ -1,16 +1,17 @@
-; CDDOS.COM - DOS files on a CD-ROM that the kernel's own ATAPI driver and
-; ISO 9660 file system serve (kernel/ata.c, kernel/isofs.c, the disc is
-; build/cd.iso from scripts/mkiso.py):
+; CDDOS.COM - DOS files on a CD-ROM through IOS and the kernel's ISO 9660
+; file system (kernel/ios.c, kernel/isofs.c, build/cd.iso from scripts/mkiso.py):
 ;   - CDTEST.TXT opens on one of D: to H: and reads back as written,
 ;   - FindFirst/FindNext of X:\*.* with directories lists four entries:
 ;     BIG.BIN, CDTEST.TXT, LONGFI~1.TXT and _____~1 (a directory, the
 ;     alias of a Cyrillic name),
 ;   - X:\_____~1\INNERF~1.TXT opens and reads, a file cannot be created,
 ;   - MSCDEX's INT 2Fh 1500h and 150Bh answer and return to the caller.
-; Usage: CDDOS [/T]   /T: also log to the QEMU debug console and power
-;                     QEMU off on failure.
+; Usage: CDDOS [/T] [/E]
+;   /T also logs to the QEMU debug console and powers QEMU off on failure.
+;   /E expects an empty drive. MSCDEX must list it and report not ready.
 ; Exit codes: 0 pass, 1 no drive, 2 CDTEST.TXT, 3 the listing,
-; 4 the file in the directory, 5 a file was created, 6 MSCDEX.
+; 4 the file in the directory, 5 a file was created, 6 MSCDEX,
+; 7 audio requests, 8 the empty drive.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -21,7 +22,20 @@
 start:
         cld
         call    parse_args
-        mov     si, msg_banner
+        mov     si, 81h
+        movzx   cx, byte [80h]
+.arg:   cmp     cx, 2
+        jb      .disc
+        lodsb
+        dec     cx
+        cmp     al, '/'
+        jne     .arg
+        mov     al, [si]
+        or      al, 20h
+        cmp     al, 'e'
+        je      empty_drive
+        jmp     .arg
+.disc:  mov     si, msg_banner
         call    print
         ; ---- the drive ----
         mov     byte [path], 'D'
@@ -209,6 +223,31 @@ start:
         xor     al, al
         jmp     finish
 
+; An empty drive still has a letter. Reading its first volume descriptor
+; (INT 2Fh AX=1505h) must fail with DOS error 21, device not ready.
+empty_drive:
+        mov     ax, 1500h
+        xor     bx, bx
+        int     2Fh
+        test    bx, bx
+        jz      .bad
+        mov     ax, 1505h               ; CX = first CD-ROM drive
+        xor     dx, dx
+        push    ds
+        pop     es
+        mov     bx, sector
+        int     2Fh
+        jnc     .bad
+        cmp     ax, 21
+        jne     .bad
+        mov     si, msg_empty
+        call    print
+        xor     al, al
+        jmp     finish
+.bad:   mov     si, msg_bad_empty
+        mov     al, 8
+        jmp     fail
+
 ; the request at req to the CD's drive through MSCDEX
 devreq: mov     byte [req], 1Ah
         mov     word [req + 3], 0
@@ -245,6 +284,8 @@ msg_create  db 'CDDOS: FAIL 5 a file was created on the CD', 13, 10, 0
 msg_mscdex  db 'CDDOS: FAIL 6 MSCDEX install check (INT 2Fh 1500h, 150Bh)', 13, 10, 0
 msg_audio   db 'CDDOS: FAIL 7 CD audio requests (1510h: play, stop, audio status)', 13, 10, 0
 msg_pass    db 'CDDOS: PASS', 13, 10, 0
+msg_empty   db 'CDDOS: EMPTY PASS', 13, 10, 0
+msg_bad_empty db 'CDDOS: FAIL 8 expected an empty CD-ROM drive', 13, 10, 0
 path        db 'D:\CDTEST.TXT', 0
 pat         db 'D:\*.*', 0
 inner       db 'D:\_____~1\INNERF~1.TXT', 0
@@ -260,3 +301,6 @@ dta         times 43 db 0
 buf         times 256 db 0
 req         times 32 db 0
 ctl         times 16 db 0
+
+        section .bss
+sector      resb 2048

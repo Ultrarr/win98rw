@@ -140,7 +140,11 @@ As the DDK describes, by the DRP's registration type:
 - `ISP_INSERT_CALLDOWN` keeps the table sorted by load group number:
   the lowest layer number (the top) first, a new entry above the
   entries of its own group. The DCB's demand flags take the inserted
-  driver's flags.
+  driver's flags. The table grows backwards from a fixed terminator.
+  Only entries above the insertion point move, so the port driver can
+  retain a pointer to its entry when other layers register. Moving that
+  entry caused a page fault on an empty QEMU CD-ROM drive during error
+  recovery with Windows 98 SE's `ESDI_506.PDR`.
 - Expansion areas lie before the IOP (the DDK): an entry's
   `DCB_cd_expan_off` is negative, the distance from the start of the IOP
   back to its area, and `DCB_expansion_length` counts all areas. A
@@ -175,7 +179,7 @@ As the DDK describes, by the DRP's registration type:
 
 ## 7. Requests
 
-- `IOS_SendCommand` (ESI the IOR, EDI the DDB of a DCB): IOS sets the
+- `IOS_SendCommand` (ESI the IOR, EDI the DCB's `DCB_bdd`): IOS sets the
   IOP's physical and original DCB, a 15-second timer, the calldown
   pointer at the top of the list and the callback stack with its own
   routine at the bottom, builds the scatter/gather list (split at page
@@ -185,6 +189,11 @@ As the DDK describes, by the DRP's registration type:
   EBX, ESI and EDI (checked with VFAT and IOSTEST), or for a synchronous command
   (`IORF_SYNC_COMMAND`) sets `IORF_SYNC_CMD_DONE` and returns only then
   (our choice: waiting with interrupts on, at most 30 seconds).
+- The kernel's FSDs supply the drive number in `IOR_vol_designtr`.
+  CD-ROM probes set `IORF_BYPASS_VOLTRK` until the VRP has an FSD
+  entry. An empty drive then returns status 18h without attempting
+  to notify an FSD during mount. Reads on a mounted disc use normal
+  volume tracking.
 - `ISP_CREATE_IOP` returns a zeroed IOP of the requested size with the
   IOR at the requested delta. Our choice: its callback stack already
   holds IOS's own completion routine, with `IOP_callback_ptr` above it,
@@ -242,9 +251,9 @@ As the DDK describes, by the DRP's registration type:
 `ISP_DRIVE_LETTER_PICK` and `ISP_BROADCAST_AEP` as the DDK describes.
 Our choices:
 
-- `ISP_ASSOCIATE_DCB` with a physical DCB gives it an INT 13h unit: a
-  number below 80h counts from the first hard disk (80h). A logical DCB
-  gets a drive letter.
+- `ISP_ASSOCIATE_DCB` gives a logical DCB or the physical DCB of a
+  CD-ROM a drive letter. A physical hard disk gets an INT 13h unit.
+  A number below 80h counts from the first hard disk (80h).
 - `ISP_DRIVE_LETTER_PICK` gives the first letter from D: that is neither
   a drive of the kernel's file system nor associated nor picked before.
 - After the drivers are up, a logical DCB on one of the kernel's disks
@@ -267,18 +276,28 @@ empty, since their entries are not documented.
 
 ## 10. Calling drivers (`iosent.asm`)
 
-Drivers are called with the argument both on the stack and in EBX, ESI
-and EDI, since the DDK's examples use each. Our choice: the caller's
-stack pointer is kept in a table of its own, not in EBP, because driver
-code is free to change EBP. Entry stubs for the ILB routines keep the
-registers the DDK says they keep.
+IOS passes an IOP or event packet on the stack and in EBX, ESI and
+EDI, with one exception. For `AEP_CONFIG_DCB`, EDI holds the DCB
+named in the event. This convention is based on observations in QEMU.
+With the packet in EDI, Windows 98 SE's `CDVSD` passed the packet's
+address to `ISP_INSERT_CALLDOWN` at layer 13. Putting the DCB in EBX
+or ESI alone had the same result. With the DCB in EDI, both layers
+14 and 13 inserted on the CD-ROM DCB and reads through `CDTSD` succeeded.
+
+The client's `IOR_callback` takes a handle on the stack and the IOR
+in all three registers (section 7). IOS saves the caller's stack pointer
+in a separate table because drivers can change EBP. Entry stubs for
+the ILB routines keep the registers the DDK says they keep.
 
 ## 11. Testing
 
 `IOSTEST.VXD` (`tests/iostest.asm`) is a value-added driver in
 `SYSTEM\IOSUBSYS` of `test.img`, loaded at layer 17. It inserts itself
-into the first hard disk's calldown list with an expansion area, then at
-`AEP_BOOT_COMPLETE` checks: `ISP_GET_FIRST_NEXT_DCB`, `ISP_CREATE_IOP`,
+into the first hard disk's calldown list with an expansion area. Check 1
+also requires EDI to match the DCB in the `AEP_CONFIG_DCB` packet
+and the port entry to keep its address across the insert.
+At `AEP_BOOT_COMPLETE` the driver checks `ISP_GET_FIRST_NEXT_DCB`,
+`ISP_CREATE_IOP`,
 a synchronous read of sector 0 (55AAh at its end, passing through its
 calldown and callback with its expansion area intact), an asynchronous
 read with `IOR_callback` and its handle, a write and read-back,
@@ -296,27 +315,39 @@ secondary channel with the CD-ROM drivers inserted above it. With
 system boots, `VOLTRACK`'s synchronous internal requests from its
 global events return, and the FSD tests pass; `CDVSD`'s SCSI requests
 at configuration (MODE SENSE pages 2Ah and 01h) reach the drive and
-complete. The CD-ROM volume is not mounted yet, see "Not yet".
+complete.
+
+### G01. CD-ROM reads on QEMU
+
+Use a copy of the test disk with the four Windows 98 SE drivers above
+in `SYSTEM\IOSUBSYS`, the `ifs` test partition on the primary slave and
+`cd.iso` on the secondary master. With `W98RW_IOSLOG=1` look for five
+calldowns on the CD-ROM DCB, in order from `VOLTRACK` through `CDTSD`,
+both `CDVSD` entries and `ESDI_506.PDR`. The internal zero-sector reads
+return status 0. The first file system read requests sector 16. The
+[kernel's ISO 9660 FSD](isofs.md) mounts the 79-block Joliet disc on
+D: and IFSTEST mounts the partition on E:. Omitting the four drivers
+gives the reverse letter assignment with the kernel's ATAPI driver.
+
+Both paths passed IOSTEST, IFSTEST, IFSDOS, IFSW32, CDDOS, CDW32 and
+LFNDOS. CDW32 checks all 100000 bytes of `BIG.BIN`, including three
+16-block reads. The first mismatch was at byte 8192 when the DCB
+still described 512-byte blocks and the VRP described 2048-byte blocks.
+A separate probe with `IOR_COMPUTE_GEOM` and `IORF_BYPASS_VOLTRK` on
+a loaded drive returned success but left the DCB at 512 bytes. The
+mount path therefore sets the [data block size](isofs.md#the-cd-rom-dcb-iosc)
+when filling in the VRP. With the tray empty, use `CDDOS /T /E`
+in place of the disc tests to check that MSCDEX exposes the drive
+and returns error 21 when asked for a volume descriptor.
 
 ## 12. Not yet
 
-- Windows 98's CD-ROM stack on the drive `ESDI_506.PDR` finds (observed
-  in QEMU): `CDTSD` answers `IORS_INVALID_COMMAND` (16h) to every request
-  that reaches it on the CD-ROM DCB (`IOR_READ`, `IOR_COMPUTE_GEOM`,
-  `IOR_MEDIA_CHECK_RESET`, `VOLTRACK`'s internal read of 0 sectors);
-  the DCB still has no geometry (`DCB_DEV_INVALID_GEOM`, 0 sectors).
-  `CDVSD`'s second registration (layers 13 and 14) asks
-  `ISP_INSERT_CALLDOWN` with a DCB that IOS does not know, so it is
-  refused, and its `ISP_REGISTRY_READ` fails. IOS does not yet send
-  `AEP_ASSOCIATE_DCB`, `AEP_CREATE_VRP` or `AEP_MOUNT_NOTIFY`, and
-  `IRS_REAL_MODE_HANDOFF` and `IRS_MOUNT_NOTIFY` do nothing; one of
-  these is the likely missing step. The kernel's own ATAPI driver and
-  FSD serve the CD-ROM drive meanwhile ([isofs.md](isofs.md)).
-
-- Mounting the volumes described by the Windows 98 CD-ROM stack.
-  [Stock VFAT on D:](ifsmgr.md#stock-vfat-on-a-second-volume) uses the
-  kernel's ATA port and a logical DCB at the partition offset. The
-  normal FAT path still serves C:.
+- The stock [CDFS.VXD](isofs.md#windows-98s-cdfsvxd) file system (G05).
+  The CD-ROM test covers data reads through the stock block drivers.
+  Disc changes and audio on that stack remain unverified.
+- IOS does not yet send `AEP_ASSOCIATE_DCB`, `AEP_CREATE_VRP` or
+  `AEP_MOUNT_NOTIFY`. `IRS_REAL_MODE_HANDOFF` and `IRS_MOUNT_NOTIFY`
+  do nothing.
 - The real-mode drive map, the real-mode mapper (`RMM.PDR`) and safe
   INT 13h hook detection.
 - `ESDI_506.PDR` for the kernel's own channels (the kernel keeps them),

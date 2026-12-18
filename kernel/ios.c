@@ -31,8 +31,10 @@
 /* iosent.asm */
 extern char ios_ent_service[], ios_ent_dprintf[], ios_ent_wait10[], ios_ent_ireq[];
 extern char ios_ent_criteria[], ios_ent_icriteria[], ios_ent_enqueue[], ios_ent_dequeue[];
-u32 ios_call1(u32 proc, u32 arg);   /* proc(arg), arg also in EBX, ESI, EDI; all registers kept */
-u32 ios_call2(u32 proc, u32 arg, u32 reg);  /* proc(arg), reg in EBX, ESI, EDI */
+u32 ios_invoke(u32 proc, u32 arg, u32 reg, u32 edi);
+
+static u32 ios_call1(u32 proc, u32 arg) { return ios_invoke(proc, arg, arg, arg); }
+static u32 ios_call2(u32 proc, u32 arg, u32 reg) { return ios_invoke(proc, arg, reg, reg); }
 
 #define NSVC 0x15
 static u32 ios_tab[NSVC];
@@ -105,7 +107,8 @@ static u32 cd_count(struct dcb *d)
 /* A new, empty DCB: physical, its calldown table (CD_DEPTH + 1 entries,
  * the last one empty) after it in the same block (our choice). Drivers
  * write a little past DCB_CDROM_SIZE (the CD-ROM VSD does), so the table
- * starts 64 bytes further on, aligned. */
+ * starts 64 bytes further on, aligned. The empty table points at
+ * its terminator, leaving CD_DEPTH slots before it. */
 static struct dcb *dcb_alloc(u32 size)
 {
     if (size < DCB_ALLOC)
@@ -116,7 +119,7 @@ static struct dcb *dcb_alloc(u32 size)
         return NULL;
     struct dcb *d = (struct dcb *)m;
     d->c.physical_dcb = (u32)d;
-    d->c.ptr_cd = (u32)(m + size);
+    d->c.ptr_cd = (u32)(m + size + CD_DEPTH * sizeof(struct cd_entry));
     d->c.expansion_length = SGD_AREA;
     d->c.device_flags = DCB_DEV_PHYSICAL;
     d->c.user_drvlet = 0xFFFF;
@@ -184,8 +187,12 @@ static int cd_insert(struct dcb *d, u32 req, u32 ddb, u32 expan, u32 flags, u32 
     u32 at = 0;
     while (at < n && t[at].lgn < lgn)
         at++;
-    for (u32 i = n; i > at; i--)
-        t[i] = t[i - 1];
+    /* Keep lower drivers' entries at stable addresses when a new
+     * layer inserts above them. Grow towards the start of the table. */
+    --t;
+    for (u32 i = 0; i < at; i++)
+        t[i] = t[i + 1];
+    d->c.ptr_cd = (u32)t;
     memset(&t[at], 0, sizeof t[at]);
     t[at].io_address = req;
     t[at].flags = flags;
@@ -210,7 +217,10 @@ static u32 aer_call(struct drv *d, void *aep)
 {
     if (!d->aer || d->dead)
         return AEP_FAILURE;
-    ios_call1(d->aer, (u32)aep);
+    /* CDVSD uses EDI as the DCB for its layer 13 calldown insert.
+     * Keep the event packet on the stack for every load group. */
+    u32 edi = ((struct aep *)aep)->func == AEP_CONFIG_DCB ? ((struct aep_dcb *)aep)->dcb : (u32)aep;
+    ios_invoke(d->aer, (u32)aep, (u32)aep, edi);
     return ((struct aep *)aep)->result;
 }
 
@@ -1462,6 +1472,12 @@ struct vrp *ios_get_vrp(u32 drive)
     v->max_req_size = (u16)(size > 0xFFFF ? 0xFFFF : size);
     v->delta_to_ior = pd->c.expansion_length + __builtin_offsetof(struct iop, ior);
     v->block_size = blk_size(pd);
+    /* The CD-ROM stack can leave the disk defaults (512, shift 9).
+     * Use the same data block size for the calldown and the VRP. */
+    if (pd->c.device_type == DCB_type_cdrom && v->block_size == 2048 && pd->bdd.apparent_blk_size <= 2048) {
+        pd->bdd.apparent_blk_size = 2048;
+        pd->c.apparent_blk_shift = 11;
+    }
     v->device_handle = (u32)&pd->bdd;
     v->partition_offset = c == &pd->c ? 0 : c->partition_start;
     v->logical_handle = (u32)c;
@@ -1469,7 +1485,7 @@ struct vrp *ios_get_vrp(u32 drive)
     return v;
 }
 
-/* The kernel's own file system drivers (isofs.c): n blocks of the volume
+/* The kernel's file system drivers: n blocks of the volume
  * from block lba (relative to its partition), synchronously, as an FSD
  * does with IOS_SendCommand. 0 or the IORS status. */
 int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write)
@@ -1480,6 +1496,12 @@ int ios_vrp_io(struct vrp *v, u32 lba, u32 n, void *buf, int write)
     struct ior *r = (struct ior *)(m + v->delta_to_ior);
     r->func = write ? IOR_WRITE : IOR_READ;
     r->flags = IORF_VERSION_002 | IORF_SYNC_COMMAND | IORF_LOGICAL_START_SECTOR;
+    struct dcb_common *c = (struct dcb_common *)v->logical_handle;
+    r->vol_designtr = c->drive_lttr_equiv;
+    /* Until mount succeeds there is no FSD for VOLTRACK to notify
+     * when a probe of the CD-ROM finds an empty drive. */
+    if (c->device_type == DCB_type_cdrom && !v->fsd_entry)
+        r->flags |= IORF_BYPASS_VOLTRK;
     r->start_addr[0] = lba;
     r->xfer_count = n;
     r->buffer_ptr = (u32)buf;
@@ -2070,13 +2092,4 @@ int ios_drive_cd(u32 d)
     struct dcb_common *c;
     struct dcb *pd = drive_pdcb(d, &c);
     return pd && pd->c.device_type == DCB_type_cdrom;
-}
-
-/* the volume is on one of the kernel's own devices (kport at the bottom) */
-int ios_vrp_ours(struct vrp *v)
-{
-    struct dcb *pd = v && is_dcb(v->logical_handle) ?
-                     (struct dcb *)((struct dcb_common *)v->logical_handle)->physical_dcb : NULL;
-    u32 n = pd && is_dcb((u32)pd) ? cd_count(pd) : 0;
-    return n && cd_tab(pd)[n - 1].io_address == (u32)kport;
 }

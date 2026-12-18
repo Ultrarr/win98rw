@@ -459,6 +459,8 @@ static void unmount(u32 d)
     for (u32 i = 0; i < MAX_IH; i++)
         if (ihs[i].kind && ihs[i].kind != 3 && ihs[i].drive == d)
             ihs[i].kind = 0;
+    v->vrp->fsd_hvol = 0;
+    v->vrp->fsd_entry = 0;
     v->state = 0;
     v->tried = vtd_ms() | 1;
     kprintf("ifs: %c: not ready, unmounted\n", 'A' + d);
