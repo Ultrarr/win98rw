@@ -40,7 +40,7 @@ setup program where it has one.
 | Carmageddon (`CARM95.EXE`) | setup, menus, a race | #226 | the car gains speed very slowly in QEMU, in the DOS version too; to be checked on hardware |
 | Carmageddon 2 | setup, the registration program, the launcher | #213 | the game itself is not run: its SafeDisc 1 loader takes ring 0 by writing to the interrupt table, which the kernel does not allow, and checks the disc in a way a CD image cannot pass |
 | Parkan | its installer with the program group; the intro and the cockpit | #225, #241 | starts only from a disc with its audio tracks (86Box, a real drive); the installer divides by zero on a machine that draws a frame in under 1 ms |
-| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer | #225 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
+| Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
 
@@ -279,6 +279,10 @@ mode.
   Mortal Kombat 3) or play music from them need 86Box with a cue sheet
   or a real drive. Parkan and Half-Life passed their checks in 86Box
   (a Pentium II machine with an ATI Rage Pro and a Sound Blaster 16).
+  On a 300 MHz Pentium II Half-Life's launcher started a new game only
+  after SysAnimate32 played its logo on its own thread, as Windows
+  does (B06): with the clip on the window's timer the message queue was
+  never empty, so MFC's idle step that starts the game never ran.
 - **The Sound Blaster 16's digital sound in QEMU.** Some sound drivers do
   not find it or wait for its DMA for ever (System Shock, Another World,
   Flashback with digital effects); the same happens in plain FreeDOS on

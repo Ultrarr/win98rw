@@ -591,6 +591,18 @@ the window as they were); a second primary surface on the same object is
 `DDERR_PRIMARYSURFACEALREADYEXISTS`. Windows 98's own Cirrus Logic driver
 has 5-5-5 at 640x480x16, ours 5-6-5.
 
+Surface descriptors never report `DDSD_LPSURFACE` on Windows 98 SE
+(LOCKPROBE, B06): `GetSurfaceDesc` gives `lpSurface` NULL, and `Lock`
+gives the address without the flag in `dwFlags`, for the primary
+(DirectDraw and DirectDraw2), system memory surfaces (DirectDraw and
+DirectDraw7) and surfaces on the caller's memory, whether that memory
+came from `SetSurfaceDesc` or from `CreateSurface` with
+`DDSD_LPSURFACE`. The DXLOG runs of Half-Life (`100fh` on SE, `180fh`
+here until 18 December 2026) and of 3DMark2000's textures and back
+buffer on the Rage Pro HAL agree. win98rw follows this since B06
+(DXTEST checks the helper `Lock`, the DirectDraw2 primary and a
+caller's memory surface).
+
 Speed, the same QEMU profile for both (Pentium III, 64 MB,
 `-icount shift=1`, so a "second" is 500 million instructions;
 `-vga cirrus`, 640x480x16, DXTEST timing with `QueryPerformanceCounter`,

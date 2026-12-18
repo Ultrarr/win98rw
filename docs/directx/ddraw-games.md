@@ -39,7 +39,7 @@ the project's shared files, not in the repository (the games are not ours).
 | Fallout 1.2 (`FALLOUTW.EXE`) | intro movies, the main menu | DirectDraw 1 | full screen, exclusive | 640x480x8 | primary, six 432x320x8 system memory surfaces | Blt without flags from system memory to the primary; Lock of the primary for the menu | none | 19,260 palette SetEntries (fades) |
 | X-COM UFO Defense (Windows 95) | the menus, the globe, an interception, a landing and two turns of a ground assault | DirectDraw 1 | full screen, exclusive, Mode X allowed | 320x200x8 | primary flip chain | Lock of the back buffer, Flip without `DDFLIP_WAIT` | none | one palette |
 | Carmageddon (`CARM95.EXE`) | menus up to the race selection | DirectDraw 1 | full screen, exclusive, Mode X allowed, reboot allowed | 320x200x8 | primary flip chain with `DDSCAPS_SYSTEMMEMORY`; the back buffer is found with EnumAttachedSurfaces, so its Locks are not in the log | the CPU draws the back buffer, Flip(WAIT) | none | IsLost, 42,000 palette SetEntries; needs a sound card, or DirectSoundCreate fails and the game reports a DirectDraw error |
-| Half-Life 1.0 (`hl.exe -soft`) | the main menu | DirectDraw 1, 2 and 4, Surface 3 and 4 (probes) | normal for probing, then full screen, exclusive | 640x480x16 (set twice) | none in the menu | the menu is drawn with GDI; a game needs CD audio | none | FlipToGDISurface with no primary; SetCooperativeLevel(NULL, exclusive) fails with `E_INVALIDARG`, as on Windows 98 |
+| Half-Life 1.0 (`hl.exe -soft`) | the main menu; on 86Box with the disc's audio tracks a new game, the tram ride (B06) | DirectDraw 1, 2 and 4, Surface 3 and 4 (probes) | normal for probing, then full screen, exclusive, reboot allowed | 640x480x16 (set twice), 320x240x16 in the game | none in the menu; in the game a primary flip chain with one back buffer and a 320x240 system memory surface | the menu is drawn with GDI; in the game Lock(WAIT) of the system memory surface, BltFast(WAIT) into the back buffer, Flip(WAIT) | none | FlipToGDISurface with no primary; SetCooperativeLevel(NULL, exclusive) fails with `E_INVALIDARG`, as on Windows 98 |
 | Worms Armageddon 3.6 (`WA.EXE`, Team17's `DirectX2D.dll`) | the menus, a quick CPU match | DirectDraw 1 and 2 | full screen, exclusive; then a second object with no window changes for the match | 640x480x8 | primary flip chain (the match's with `DDSCAPS_3DDEVICE`), some 1,200 small offscreen surfaces, part of them asked for in video memory | BltFast(WAIT) into the back buffer from video memory and offscreen surfaces, with and without `SRCCOLORKEY`; Flip(WAIT) mostly with a target override | `SetColorKey(SRCBLT)` `{0-0}`; BltFast `SRCCOLORKEY` | colour fills; GetBltStatus polled; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and the game asks again without the flag |
 | Diablo 1.08 | the menus, a new hero in Tristram | DirectDraw 1 | full screen, exclusive, reboot allowed | 640x480x8 | primary only | Lock of the primary (`WAIT`, `WAIT|WRITEONLY`) | none | IsLost per Lock, WaitForVerticalBlank, GetVerticalBlankStatus |
 | MechWarrior 2: Mercenaries (`MERCSWIN.EXE`) | the menus, Instant Action in the 320x200 sim | DirectDraw 1 | full screen, exclusive, Mode X allowed | 640x480x8 (menus), 320x200x8 (sim) | primary flip chain | colour fill and Lock of the back buffer, Flip(WAIT) | none | IsLost three times a frame |
@@ -104,10 +104,45 @@ with the length of the run, apart from these differences:
 | Age of Wonders | 16-bit mode and surfaces are 5-5-5 (`7c00/3e0/1f`) | 5-6-5 (`f800/7e0/1f`) | the pixel format comes from the display driver (Cirrus in Windows 98, VBE here); the game follows the primary's format either way |
 | X-COM UFO Defense | every second Flip without `DDFLIP_WAIT` fails with `DDERR_WASSTILLDRAWING` (437 of 875); the game tries again | every Flip succeeded until 16 December 2026; from then until 17 December the flip was taken as done after 20 ms or a Lock of the back buffer, so X-COM, flipping about every 70 ms, was never refused | Windows 98's driver refuses the first Flip(0) after every accepted flip. Ours does too now: 218,159 of 436,319 refused, each followed by a successful retry ([page flips](ddraw.md#page-flips)) |
 | Half-Life 1.0 | FlipToGDISurface with no primary surface returns `DDERR_NOTFOUND` | returned `DD_OK` until 16 December 2026; `DDERR_NOTFOUND` now | fixed with [page flips](ddraw.md#page-flips) |
+| Half-Life 1.0, the tram ride (86Box `p2bls`, Pentium II 300, 128 MiB, Rage Pro PCI, B06) | the same calls, flags and results as win98rw; 13,538 flips in 272 s, 49.7 a second, on SE's Rage Pro driver | 7,792 flips in 169 s, 46.1 a second, on VBE; `Lock` gave `DDSD_LPSURFACE` in `dwFlags` (`180fh` against SE's `100fh`) until 18 December 2026 | the flag is fixed ([against Windows 98](ddraw.md#against-windows-98)). The game's CD check and music need the audio tracks: both systems play track 3 from 32:09:29 at the start of the ride |
 | Jazz Jackrabbit 2 | 57 frames per second, about 6 WaitForVerticalBlank and 3.6 IsLost per frame; most of the frame time is the Blt from system memory into the back buffer in video memory | 291 frames per second, about 7 WaitForVerticalBlank and 10 IsLost per frame | with the HAL the back buffer sits in video memory, and QEMU's Cirrus copy into it is slow; the game polls more when frames are faster |
 | Worms Armageddon | SetCooperativeLevel(exclusive) for the match's window, on the object that the menus had set exclusive for another window, fails with `DDERR_HWNDALREADYSET`; the game goes on. All video memory surfaces fit in the Cirrus card's 4 MiB | returned `DD_OK` until 16 December 2026, `DDERR_HWNDALREADYSET` now; 188 video memory surfaces fail with `DDERR_OUTOFVIDEOMEMORY` and are made again without the flag | the first was a real difference in our DirectDraw, fixed in [#447](ddraw.md#against-windows-98); the second is the HEL's smaller video memory |
 | Carmageddon | not compared: the reference install has no sound driver, so the game stops after DirectDrawCreate, as it does here without a card | | |
-| Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h); most likely Windows 98 binds that DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger. Not yet confirmed |
+| Need for Speed III | only the start-up probe is logged | the whole game | the game draws from a DLL it loads later (its EnumDisplayModes callback is at 60002480h). Windows 98 binds such a DLL's import of `DDRAW.DLL` to the system's module, which the logger has loaded, so its calls go past the logger; confirmed with 3DMark2000 ([below](#a-direct3d-7-scene-3dmark2000)) |
+
+## A Direct3D 7 scene: 3DMark2000
+
+B06 asked for a scene with confirmed DirectX 7 calls. 3DMark2000 (build
+1.1, its demo mode) uses `DirectDrawCreateEx`, `IDirectDraw7`,
+`IDirect3D7` (`EnumDevices`, `EnumZBufferFormats`, `CreateDevice` for the
+HAL device, `CreateVertexBuffer`), `IDirect3DDevice7` (texture stage
+states, `DrawIndexedPrimitiveVB`, lights, materials, `ValidateDevice`,
+`PreLoad`) and `IDirect3DVertexBuffer7`. Both systems ran it on the same
+86Box profile as Half-Life (Rage Pro PCI): SE on the Rage Pro driver's
+HAL, win98rw with `W98RW_D3DHAL=1` (the software device behind the HAL
+interface). The demo sets 640x480x16 with a flip chain marked
+`DDSCAPS_3DDEVICE` and a 16-bit Z buffer and creates about 400 mipmapped
+textures.
+
+The two logs make the same calls with the same flags in the same order;
+the differences come from the devices:
+
+| | Windows 98 SE | win98rw |
+|---|---|---|
+| primary at 640x480x16 | 5-5-5 (Rage Pro driver) | 5-6-5 (VBE) |
+| `CreateDevice` on the desktop's primary, `DDSCL_NORMAL` | fails (`8876023Ch`) on the 8 bpp desktop | succeeds; the software device draws at any depth |
+| 32-bit RGB textures | 24-bit 8-8-8, the Rage Pro's format | 32-bit 8-8-8-8 |
+| mipmap chains | down to 8x8 | down to 1x1 |
+| `ValidateDevice` | 740 of 1,713 fail (`D3DERR_UNSUPPORTEDCOLORARG`, `...ALPHAOPERATION`, `...ALPHAARG`): the Rage Pro's single texture stage | all succeed |
+| `PreLoad`, `DrawIndexedPrimitiveVB` | 349 fail with `D3DERR_OUTOFVIDEOMEMORY` (the card's video memory) | all succeed |
+| frames, with the logger | 628 flips in 181 s, 3.5 a second (hardware) | 51 flips in 188 s, 0.27 a second (software rendering on a 300 MHz Pentium II) |
+
+On SE the demo's calls come from `grphmfc.dll`, which 3DMark loads after
+the logger: its import of `DDRAW.DLL` goes to the system's module, as
+suspected for Need for Speed III above. To log it, the import name in a
+copy of `grphmfc.dll` is changed to another 9-letter name and the logger
+is put there under that name (the helper repository's B06 notes).
+win98rw binds the import to the logger in the game's folder.
 
 ## Cost of polling calls
 

@@ -69,6 +69,17 @@ by CDW32 on the system images' CD (see the IFS run): QEMU's drive has one
 data track and no audio, so the checks are the table of contents, the
 time formats and a silent play that ends after its length.
 
+CDAPROBE (`build/CDAPROBE.EXE`, `make images`) checks what MCI `cdaudio`
+sends to a drive with audio tracks: "play from 3 to 4" and "from 3 to
+3:00:02:00" in TMSF. Run it on 86Box with an image of an audio CD and
+the emulator's log of PLAY AUDIO MSF (the B06 bench in the helper
+repository). Windows 98 SE sends the start of track 3 and, as the end,
+the frame before the "to" point (34:21:10 for track 4 at 34:21:11);
+win98rw does the same since B06, and both answer `stopped` after the
+two-second play. One difference is left: the device ID that `open`
+returns is 1 on SE and 48 (`CDA_BASE` + slot) here, because each MCI
+driver of WINMM has its own range of IDs.
+
 ## PC speaker
 
 Without a sound chip (the Libretto 20CT, or 86Box's `libretto-20ct.cfg`
