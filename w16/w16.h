@@ -66,6 +66,7 @@ void w16_log(const char *fmt, ...);
 u16 w16_sel_new(u32 base, u32 limit, int code);
 u16 w16_sel_tiles(u32 base, u32 size, u32 n);
 void w16_sel_free(u16 sel);
+int w16_dos_free(u16 sel);          /* GlobalDOSFree: DPMI 0101h, counted as a free */
 u32 w16_sel_base(u16 sel);
 u32 w16_sel_limit(u16 sel);
 int w16_sel_set(u16 sel, u32 base, u32 limit);

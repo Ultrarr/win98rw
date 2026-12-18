@@ -506,16 +506,51 @@ static void t_hal_alloc(IDirectDraw *dd, HMODULE th)
     note("driver surface allocation and fallback: PASS");
 }
 
+/* What any program sees of the current mode: the depth, the device's
+ * blit caps, free video memory and the primary's address and pitch.
+ * The same line on Windows 98 SE and win98rw (HALTEST /M). */
+struct mode_view { DWORD bpp, caps, free; BYTE *fb; LONG pitch; };
+
+static void view_mode(IDirectDraw *dd, const char *when, struct mode_view *v)
+{
+    DDSURFACEDESC d = { 0 };
+    d.dwSize = sizeof d;
+    HR(IDirectDraw_GetDisplayMode(dd, &d), DD_OK);
+    DDCAPS hw = { 0 };
+    hw.dwSize = sizeof hw;
+    HR(IDirectDraw_GetCaps(dd, &hw, NULL), DD_OK);
+    IDirectDrawSurface *p = mk_primary(dd, 0);
+    v->fb = lock(p, &v->pitch);
+    unlock(p);
+    IDirectDrawSurface_Release(p);
+    v->bpp = d.ddpfPixelFormat.dwRGBBitCount;
+    v->caps = hw.dwCaps;
+    v->free = hw.dwVidMemFree;
+    note("mode %s: %ux%ux%u, device caps %x, video memory %u total, %u free, primary %x, pitch %d", when,
+         (unsigned)d.dwWidth, (unsigned)d.dwHeight, (unsigned)v->bpp, (unsigned)hw.dwCaps,
+         (unsigned)hw.dwVidMemTotal, (unsigned)v->free, (unsigned)(DWORD)v->fb, (int)v->pitch);
+}
+
 /* Borrow the display for a movie at the other depth and request the
- * original mode again, without releasing exclusive access in between. */
+ * original mode again, without releasing exclusive access in between.
+ * On Windows 98 SE (no W98RW_DispInfo, no HAL counter) the public
+ * results alone are checked and logged for comparison. */
 static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
 {
     BOOL (WINAPI *info)(struct w98rw_disp *) =
         (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
     struct w98rw_disp desk, mode;
-    CHECK(info && info(&desk) && (desk.flags & W98RW_DISP_DRIVER) && desk.w == 640 && desk.h == 480 &&
-          (desk.bpp == 8 || desk.bpp == 16) && calls && calls() != (DWORD)-1, "expected a 640x480 driver desktop");
+    struct mode_view v0, v1, v2;
+    memset(&desk, 0, sizeof desk);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_EXCLUSIVE | DDSCL_FULLSCREEN), DD_OK);
+    view_mode(dd, "desktop", &v0);
+    if (info)
+        CHECK(info(&desk) && (desk.flags & W98RW_DISP_DRIVER) && desk.w == 640 && desk.h == 480 &&
+              (desk.bpp == 8 || desk.bpp == 16) && calls && calls() != (DWORD)-1, "expected a 640x480 driver desktop");
+    else {
+        desk.bpp = (int)v0.bpp; desk.fb = v0.fb; desk.pitch = (int)v0.pitch;
+        CHECK((desk.bpp == 8 || desk.bpp == 16) && (v0.caps & DDCAPS_BLT), "expected a driver desktop with blits");
+    }
     DWORD other = desk.bpp == 8 ? 16 : 8;
     DWORD local = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY;
     DWORD free0 = hal_free(dd);
@@ -526,17 +561,30 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, other), DD_OK);
     HR(IDirectDrawSurface_IsLost(stale), DDERR_SURFACELOST);
     HR(IDirectDrawSurface_IsLost(keep), DDERR_SURFACELOST);
-    /* A driver that lists the other depth among its modes (ATIR3)
+    view_mode(dd, "other depth", &v1);
+    CHECK(v1.bpp == other, "other depth: bpp %u", (unsigned)v1.bpp);
+    /* A driver that lists the other depth among its modes (ATIR3, S3)
      * keeps the screen and its HAL there, as on Windows 98 SE
      * (docs/directx/ddraw.md); otherwise the mode is VBE's and
      * the driver is suspended. */
-    CHECK(info(&mode) && mode.bpp == (int)other, "other depth: bpp %d", info(&mode) ? mode.bpp : -1);
-    int driver_other = (mode.flags & W98RW_DISP_DRIVER) != 0;
-    if (driver_other)
-        CHECK(calls() != (DWORD)-1, "driver at the other depth without its HAL");
-    else
-        CHECK(calls() == (DWORD)-1, "HAL still active on VBE");
-    if (other == 16 && (mode.flags & W98RW_DISP_PAN) && mode.vram_size >= 2u * mode.pitch * mode.h) {
+    int driver_other = (v1.caps & DDCAPS_BLT) != 0;
+    if (info) {
+        CHECK(info(&mode) && mode.bpp == (int)other, "other depth: bpp %d", info(&mode) ? mode.bpp : -1);
+        driver_other = (mode.flags & W98RW_DISP_DRIVER) != 0;
+        if (driver_other)
+            CHECK(calls() != (DWORD)-1, "driver at the other depth without its HAL");
+        else
+            CHECK(calls() == (DWORD)-1, "HAL still active on VBE");
+    }
+    if (driver_other) {
+        /* the driver's heap at the new depth: allocate, fill, read back */
+        IDirectDrawSurface *t = mk_surface(dd, 64, 32, 0, local);
+        fill(t, NULL, 0x2A);
+        CHECK(px(t, 63, 31, (int)other / 8) == 0x2A && hal_free(dd) < v1.free, "video fill at the other depth");
+        IDirectDrawSurface_Release(t);
+        CHECK(hal_free(dd) == v1.free, "heap at the other depth after release");
+    }
+    if (info && other == 16 && (mode.flags & W98RW_DISP_PAN) && mode.vram_size >= 2u * mode.pitch * mode.h) {
         IDirectDrawSurface *front = mk_primary(dd, 1), *back = NULL;
         DDSCAPS caps = { DDSCAPS_BACKBUFFER };
         HR(IDirectDrawSurface_GetAttachedSurface(front, &caps, &back), DD_OK);
@@ -553,9 +601,10 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
         IDirectDrawSurface_Release(front);
     }
     HR(IDirectDraw_SetDisplayMode(dd, 640, 480, desk.bpp), DD_OK);
-    CHECK(info(&mode) && (mode.flags & W98RW_DISP_DRIVER) && mode.fb == desk.fb &&
-          mode.bpp == desk.bpp && mode.pitch == desk.pitch && calls() != (DWORD)-1,
-          "driver after mode change: flags %lx, fb %lx, initial %lx", mode.flags, (DWORD)mode.fb, (DWORD)desk.fb);
+    if (info)
+        CHECK(info(&mode) && (mode.flags & W98RW_DISP_DRIVER) && mode.fb == desk.fb &&
+              mode.bpp == desk.bpp && mode.pitch == desk.pitch && calls() != (DWORD)-1,
+              "driver after mode change: flags %lx, fb %lx, initial %lx", mode.flags, (DWORD)mode.fb, (DWORD)desk.fb);
     CHECK(hal_free(dd) == free0, "heap did not return with the desktop");
     IDirectDrawSurface *fresh = mk_surface(dd, 65, 32, 0, local);
     fill(fresh, NULL, 0x17);
@@ -571,19 +620,16 @@ static void t_hal_return(IDirectDraw *dd, halcalls_fn calls)
     IDirectDrawSurface_Release(fresh);
     IDirectDrawSurface_Release(keep);
     CHECK(hal_free(dd) == free0, "heap after final release");
-    IDirectDrawSurface *primary = mk_primary(dd, 0);
-    LONG pitch;
-    BYTE *fb = lock(primary, &pitch);
-    unlock(primary);
-    CHECK(fb == desk.fb && pitch == desk.pitch, "primary after mode change");
-    IDirectDrawSurface_Release(primary);
+    view_mode(dd, "returned", &v2);
+    CHECK(v2.fb == desk.fb && v2.pitch == desk.pitch && v2.bpp == (DWORD)desk.bpp && v2.caps == v0.caps,
+          "primary after mode change");
     IDirectDrawSurface *tile = mk_surface(dd, 64, 32, 0, DDSCAPS_OFFSCREENPLAIN | DDSCAPS_VIDEOMEMORY);
-    DWORD before = calls();
+    DWORD before = calls ? calls() : 0;
     fill(tile, NULL, 0x25);
-    CHECK(calls() > before && px(tile, 63, 31, desk.bpp / 8) == 0x25, "HAL fill after mode change");
+    CHECK((!calls || calls() > before) && px(tile, 63, 31, desk.bpp / 8) == 0x25, "HAL fill after mode change");
     IDirectDrawSurface_Release(tile);
     HR(IDirectDraw_RestoreDisplayMode(dd), DD_OK);
     HR(IDirectDraw_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
     note("device mode return %d -> %d (%s) -> %d, primary %lx: PASS", desk.bpp, (int)other,
-         driver_other ? "driver" : "VBE", desk.bpp, (DWORD)fb);
+         driver_other ? "driver" : "VBE", desk.bpp, (DWORD)v2.fb);
 }

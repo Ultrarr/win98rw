@@ -176,7 +176,7 @@ memory kind in local memory where SE uses the nonlocal heap first
 | ID | State | Next result |
 |---|---|---|
 | E01 | After ATI unless shared | Compare S3 `DDRAW.VXD` service 1 with and without WC MTRRs. Keep the 486 control and require paired evidence before changing the ABI. |
-| E02 | After ATI modes | [Trio64V2/DX](../testing/s3.md) passed copies on the 486. Repeat `/M /T` after #424 and #429 and identify the driver or VBE at the intermediate depth. |
+| E02 | Done (#504) | [Trio64V2/DX](../testing/s3.md#depth-change-against-windows-98-se-e02) passes `HALTEST /M /T` in both directions on the 486 and Pentium MMX boards. The intermediate depth is set by the driver (VDD and ReEnable), not VBE, as on Windows 98 SE. GlobalDOSFree now clears a freed ES (W16TEST 118). Open: win98rw reports 24,320 (8 bpp) and 14,080 (16 bpp) more free video memory than SE. |
 | E03 | Needs a package | Find an exact C&T 69000 `102C:00C0` INF. Verify selection and installation separately from generic VBEMP. |
 | E04 | Profiles ready | Reuse the [70CT stand-ins](../../86box/README.md#nfs-ii-se-profiles-for-86box-60-build-9001) at 120 and 166 MHz with the same board and GPU. Check boot, GDI and modes. |
 | E05 | Regression check | On the Libretto 20 profile with GD5429 check VFlatD, banked VBE, surface loss and return to 8 bpp. |
