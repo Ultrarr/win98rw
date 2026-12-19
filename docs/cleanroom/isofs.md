@@ -165,6 +165,37 @@ in that run verifies the kernel's FSD only. With link tracing off,
 `isofs: D: ISO 9660 + Joliet, 79 blocks` preceded the CDDOS and
 CDW32 passes on the test image.
 
+### VCDFSD comparison (G05)
+
+[RBIL table 01307](https://fd.lod.bz/rbil/interrup/windows/20_vx0041.html)
+leaves service 1 unspecified. The following observations come from
+[CDQUERY.VXD](../../tests/cdquery.asm), a static test device. Build
+`make build/CDQUERY.VXD build/CDW32.EXE` for the 486. In a disposable
+QEMU guest with `build/cd.iso`, load the probe with
+`device=C:\CDQUERY.VXD` in SYSTEM.INI's `[386Enh]` section on Windows
+98 SE or `W98RW /T CDQUERY.VXD` on win98rw. Capture port E9h. Each
+line gives the control message, then EAX and EFLAGS for service 0
+and for service 1. The probe passes the result of 0 directly to 1.
+
+| System | Service 0 | Service 1 at Device_Init and Sys_VM_Init |
+|---|---|---|
+| Windows 98 SE, QEMU Pentium II, 64 MiB | 0400h | The same nonzero address at both stages, carry clear |
+| win98rw, i486 build, QEMU qemu32 | 0400h | Zero, carry clear |
+
+The probe does not dereference the result. The address alone does
+not identify the object or its lifetime. On win98rw, trying EAX 0
+and 1 with each combination of carry and zero flags, then the address
+of a zeroed test buffer, never made CDFS stay loaded. Those experiments
+are excluded from the kernel. Services 1 through 7 only log calls and
+are excluded from the driver survey.
+
+Run `CDW32 /R /T` on SE and `W32RUN CDW32 /R /T` on win98rw. Both
+printed `CDW32: data reads: PASS` on the 79-block disc. This checks
+CDTEST.TXT, every byte of the 100,000-byte BIG.BIN, then 5,000 bytes
+from offset 70,001. The win98rw log still showed CDFS unloading and
+ISOFS mounting D:. Repeat with a confirmed CDFS mount before claiming
+that the Windows driver handles these reads.
+
 ## Tests
 
 `build/cd.iso` (made by `scripts/mkiso.py`: Joliet, a Cyrillic directory

@@ -228,6 +228,9 @@ class KernelTest(unittest.TestCase):
             for svc in svcs:
                 self.assertIn(svc, self.have[dev], '%xh.%x' % (dev, svc))
 
+    def test_vcdfsd_logging_stubs_do_not_count(self):
+        self.assertFalse(self.have[0x41] & set(range(1, 8)))
+
     def test_directsound(self):
         self.assertTrue({0, 1, 2} <= self.have[0x357E])
 
