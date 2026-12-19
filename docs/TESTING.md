@@ -26,6 +26,56 @@ Start with [the system disk](testing/boot.md#the-system-disk). For a failed chec
 | Display adapters by PCI ID | <a id="display-adapters-by-pci-id"></a>[Display adapters by PCI ID](testing/display-ids.md#display-adapters-by-pci-id) · <a id="a-card-without-a-driver"></a>[A card without a driver](testing/display-ids.md#a-card-without-a-driver) |
 | AGP memory | <a id="agp-gart-on-86box"></a>[AGP GART on 86Box](testing/gart.md#agp-gart-on-86box) |
 
+## Reusing win98helpers
+
+If you have the private `win98helpers` checkout, read its `AGENTS.md` and
+search its recipes by task ID, program and hardware profile. For 86Box,
+use `../win98helpers/lab.ps1 list` and follow the helper's `docs/lab.md`
+to create a fresh child of the matching profile. Keep the parent read-only.
+Run one emulator at a time and never launch archived templates directly.
+Without a matching lab, use the manual checks above.
+
+Keep [focused tests](BUILD.md#focused-builds-and-tests), builds and
+integration in win98rw. When the helper checkout includes `games.ps1`,
+use `../win98helpers/games.ps1 list` to find a prepared game and add
+`-Play` to list gameplay checks. The list shows disk availability and
+the last saved result. Check the scenario in the helper's `docs/games.md`
+before relying on it. Start with one game. For example,
+[B10](GAMES.md#diablo-restart-on-qemu) needs a second launch in the same
+session. A startup check alone misses the failure.
+
+From the win98rw root in PowerShell 7.2+ on Windows, with the
+[Docker toolchain](../README.md#building-and-testing) and a prepared library:
+
+```powershell
+docker run --rm -v "${PWD}:/src" -w /src win98rw-tools make CPU=pmmx system-only
+if ($LASTEXITCODE) { throw 'System build failed' }
+$revision = "$(git rev-parse HEAD) CPU=pmmx"
+if ($LASTEXITCODE) { throw 'Cannot identify the build' }
+if (git status --porcelain) { $revision += ' (local changes)' }
+$link = (Resolve-Path ./scripts/w98link.py).Path
+../win98helpers/games.ps1 run diablo -Play -LinkScript $link -System ./build/pmmx/system.img -Revision $revision -Boot
+```
+
+Passing `-LinkScript` selects the controller's serial link from the current
+worktree. Without a build argument the game uses its sealed installation. For a
+W16HOST-only change, build just `make CPU=pmmx build/pmmx/W16HOST.DLL`
+and pass `-W16Host ./build/pmmx/W16HOST.DLL` with `-Revision` on a compatible
+base. `-System` copies binaries directly under `WINDOWS` and `WINDOWS\SYSTEM`
+from a stopped image. Use a fresh installation for boot files, registry
+setup, nested drivers or removed files. Omitting `-Boot` only stages disks.
+
+Read `result.txt` first. Check the profile, revision and artifact SHA-256
+in `run.json` and record the build command and any local changes.
+To recheck saved evidence without booting, use the helper's
+`games.ps1 report diablo -Output <run>`. Compare two runs of the same
+scenario and profile with
+`games.ps1 compare diablo -Reference <before> -Output <after>`.
+
+For a Windows 98 SE comparison, run the same scenario separately and
+record the first difference. Keep media, raw logs and captures private.
+Builds and CI must work without the lab.
+
 ## What to send
 
 A photo or the text of the output, the laptop model and, if something

@@ -143,10 +143,11 @@ buffer.
 
 ## Tests
 
-Group `serial` of `scripts/test-qemu.sh`, also run with `main` (so the
-pull request check runs it): `serial.img` on the 486/20 MiB and
-Pentium III/64 MiB profiles, with QEMU's COM1 on a socket whose far end
-is `scripts/serpeer.py`.
+Use `make test-serial` to run the serial checks alone. The `serial` and
+`main` groups in `scripts/test-qemu.sh` boot `serial.img` on the selected
+486/20 MiB and Pentium III/64 MiB profiles compatible with the build.
+The [quick PR check](STRUCTURE.md#ci) selects only Pentium MMX and skips
+these tests. QEMU's COM1 connects to `scripts/serpeer.py` over a socket.
 
 - `SERTEST /T` (`tests/sertest.c`): the port at 3F8h, by IRQ, with a
   FIFO. Before writing its own line the test waits up to five seconds for

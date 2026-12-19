@@ -12,6 +12,8 @@ help:
 	@echo '  make check-NAME   NAME = $(patsubst check-%,%,$(HOST_CHECKS))'
 	@echo 'Boot one test suite in QEMU on a temporary disk:'
 	@echo '  make test-NAME    NAME = $(SUITES)'
+	@echo 'Pack the system disk for a manual run without the test disks:'
+	@echo '  make system-only  -> $(B)/system.img'
 	@echo 'CPU=$(CPU)  B=$(B)  See docs/BUILD.md for examples and full runs.'
 
 build-kernel: $(addprefix $(B)/,W98RW.COM W98RW.SYS V86TEST.COM XMSTEST.COM EMSTEST.COM PICTEST.COM)

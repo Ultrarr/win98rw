@@ -108,7 +108,7 @@ pre-release that downloads without one
 All you need is Docker:
 
     docker build -t win98rw-tools .
-    docker run --rm -v "$PWD:/src" -w /src win98rw-tools make test
+    docker run --rm -v "${PWD}:/src" -w /src win98rw-tools make test
 
 The first build of the image compiles the toolchain and QEMU from source
 (about half an hour). `make test` builds FreeDOS, the loader, the kernel,
@@ -119,6 +119,7 @@ three builds, one per class of processor: `make` (486, runs everywhere),
 `make CPU=pmmx` and `make CPU=p2`.
 
 - [Focused builds and tests](docs/BUILD.md#focused-builds-and-tests) for one component (`make help`)
+- [Manual checks](docs/TESTING.md) with just the system disk (`make system-only`)
 - Build targets, tests and CI: [docs/STRUCTURE.md](docs/STRUCTURE.md#build)
 - The three CPU builds: [docs/BUILD.md](docs/BUILD.md)
 - Measurements: [docs/BENCH.md](docs/BENCH.md)

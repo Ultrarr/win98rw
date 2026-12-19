@@ -159,6 +159,7 @@ and disk dependencies are in `mk/tests.mk`, `mk/host.mk` and `mk/images.mk`.
 | `cpus` | `images` of all three CPU builds |
 | `images` | the test disks (`scripts/mkimages.sh`) and the `system.img` system disk (`scripts/mksystem.sh`), all made by `scripts/disk.sh`, in `build/`; what each image holds: [Images](testing/boot.md#images) |
 | `system` | the same; `SYSTEM_MB=n` sets the size of `system.img`, `VCREDIST=1` adds the Visual C++ runtime installers ([VCREDIST.md](VCREDIST.md)), `DRIVERPACK=1` the driver pack ([DRIVERPACK.md](DRIVERPACK.md)) |
+| `system-only` | build the shared prerequisites and pack only `system.img` with the same options for [manual checks](TESTING.md) |
 | `test` | `all` + `hosttest` + QEMU test groups (`scripts/test-qemu.sh`, see [Tests](#tests)) |
 | `hosttest` | [C tests](structure/tests.md#host-tests) with ASan/UBSan by default, plus Python tests for CI reports, settings and the driver survey |
 | `dxlog` | the DirectX call logger in `build/dxlog/` (`tools/dxlog/`, [directx/dxlog.md](directx/dxlog.md)): `DDRAW`, `DSOUND`, `DINPUT`, `DINPUT8` that log a program's calls and pass them on, to put next to a game |
@@ -226,8 +227,9 @@ files separately.
 
 Follow these steps to add an integration test.
 
-1. Add the program to the `image-files` or `images` prerequisites in
-   `mk/images.mk`. Put it in `set_files` in `scripts/mkimages.sh` or copy
+1. In `mk/images.mk`, add the program to `image-files` if both the system
+   and test disks need it, or to `images` for test disks alone.
+   Put it in `set_files` in `scripts/mkimages.sh` or copy
    it into `$tmp/add` just before the relevant `disk` call.
 2. Add the command to that disk's `AUTOEXEC.BAT` in the `disk` call.
 3. Check its PASS line in the corresponding run in `scripts/test-qemu.sh`.

@@ -96,6 +96,12 @@ for input, WDM and USB.
 | `make build-wdm` | `make test TEST_GROUPS=video` for edu and [GARTTEST and HALTEST /N](testing/gart.md), `make test TEST_GROUPS=sound` for WDM audio |
 | `make build-usb` | `make test TEST_GROUPS=usb` |
 
+For a manual run, `make CPU=pmmx system-only` builds the prerequisites and
+packs `build/pmmx/system.img` without recreating the integration disks.
+It takes the same disk options as `make system`, which still makes all
+images. For an installed game or a prepared hardware profile, see
+[Reusing win98helpers](TESTING.md#reusing-win98helpers).
+
 Use `make test` for integration, including host checks, the full startup
 order, additional hardware, disk checks and audio comparisons. The quick
 CI command is `make CPU=pmmx test TEST_GROUPS=main PROFILES=pentium`.
@@ -140,9 +146,9 @@ The standard system image includes the following win98rw DLLs under
 | SOUND | RWAC97 (AC'97), RWWSS (Windows Sound System), RWSB (Sound Blaster and compatibles), RWSPK (PC speaker), RWOPL (OPL2/3), RWMPU (MPU-401) |
 
 ```sh
-make system                                  # MODULES=standard
-make system MODULES=minimal                   # omit all eleven
-make system MODULES="RWCIRRUS RWSB RWOPL"     # names without .DLL
+make system-only                                 # MODULES=standard
+make system-only MODULES=minimal                  # omit all eleven
+make system-only MODULES="RWCIRRUS RWSB RWOPL"    # names without .DLL
 ```
 
 The selection controls the system disk. Test images always include all
