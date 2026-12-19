@@ -807,10 +807,16 @@ void __attribute__((used)) ios_service(struct isp *p)
     }
     case ISP_CREATE_IOP: {
         struct isp_iop_create *q = (void *)p;
-        u32 delta = q->delta_to_ior, iop_at = delta >= 0x64 ? delta - 0x64 : 0;
+        u32 delta = q->delta_to_ior, header = __builtin_offsetof(struct iop, ior);
+        /* The offset is from the start of the allocation. build_sgds
+         * writes into IOS's expansion immediately before the header. */
+        q->ptr = 0;
+        if (delta < SGD_AREA + header || delta > q->size || q->size - delta < sizeof(struct ior)) {
+            p->result = 1;
+            break;
+        }
+        u32 iop_at = delta - header;
         u32 size = q->size + 64;    /* our margin */
-        if (size < iop_at + IOP_SIZE)
-            size = iop_at + IOP_SIZE;
         u8 *m = heap_alloc(size, 1);
         if (!m) {
             p->result = 1;
