@@ -1389,6 +1389,28 @@ void __stdcall start(void)
         heap[1] != 0x20000000 || heap[2] != 0x2000FFFF || hi[107] != 1 || !modes || modes[0] != 320 ||
         modes[3] != 8 || hi[43] != 1 || !fcc || fcc[0] != 0x32595559 || hi[25] != 1 || hi[109] != 1)
         fail(35, "DDHALINFO heaps, modes, FOURCCs, caps", hi[22]);
+    /* A later SetInfo can name a FOURCC list that is no longer mapped.
+     * The optional list must disappear without losing the new mode data. */
+    {
+        static u32 desc[115], mode[9] = { 640, 480 };
+        void (WINAPI *unmap)(u32) = (void *)GetProcAddress(h, "W16_UnMapLS");
+        desc[0] = sizeof desc;
+        desc[43] = 6;
+        desc[106] = W16_MapLS((void *)0xA0000000, 24);  /* unmapped, as in W32TEST 86 */
+        desc[107] = 1;
+        desc[108] = W16_MapLS(mode, sizeof mode);
+        u32 p = W16_MapLS(desc, sizeof desc);
+        if (!p || !desc[106] || !desc[108] || !unmap)
+            fail(121, "map SetInfo test data", p);
+        u16 args[3] = { (u16)(p >> 16), (u16)p, 1 };
+        r = W16_CallProc(fns[1], args, 3, 0);
+        if ((u16)r != 1 || hb[0] != 2 || !hb[1] || hi[43] || hi[106] ||
+            hi[107] != 1 || !hi[108] || *(const u32 *)hi[108] != 640)
+            fail(122, "SetInfo with an unreadable FOURCC list", r);
+        unmap(p);
+        unmap(desc[108]);
+        unmap(desc[106]);
+    }
     /* a flat thunk: KERNEL32 connects our thunk data to W16TEST.DRV's
      * THK_THUNKDATA16 and writes the QT_Thunk and FT_Prolog stubs */
     HMODULE k32 = GetModuleHandleA("KERNEL32.DLL");

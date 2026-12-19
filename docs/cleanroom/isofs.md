@@ -152,11 +152,18 @@ KERNEL32's `GetDriveType` asks 150Bh first, so these drives are
 CDFS.VXD loads and asks VMM for `Get_System_Time_Address` (added), IOS
 and VCDFSD (device 41h) for their versions, then calls VCDFSD's service
 1 and fails `Sys_Dynamic_Device_Init` (observed with `W98RW_LINKS=1`).
-VCDFSD returns its version (0400h) and logs its other calls. We have
-no public specification for service 1. With CDFS.VXD alongside the
+VCDFSD returns its version (0400h). The other handlers now log the
+service number from the VMM register frame and the input registers
+even without link tracing. On QEMU's 486 the first unimplemented
+call was service 1 with EAX = 0400h, ECX = EDX = EDI = 0. The
+handler returned EAX = 0 with carry clear. We have no public
+specification for service 1. This sequence does not establish which
+return values or side effects CDFS needs. With CDFS.VXD alongside the
 [G01 drivers](ios.md#g01-cd-rom-reads-on-qemu), the log shows CDFS
 unloading before `isofs:` announces the volume. A successful file read
-in that run verifies the kernel's FSD only.
+in that run verifies the kernel's FSD only. With link tracing off,
+`isofs: D: ISO 9660 + Joliet, 79 blocks` preceded the CDDOS and
+CDW32 passes on the test image.
 
 ## Tests
 

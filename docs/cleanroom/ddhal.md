@@ -109,6 +109,11 @@ Far Pascal (`DDAPI` is `WINAPI` in the 16-bit header):
 - `BOOL DDHAL_SetInfo(LPDDHALINFO lpDDHalInfo, BOOL reset)`: 6 bytes of
   arguments. DirectDraw copies the `DDHALINFO` and everything it points
   to; the driver may reuse its memory afterwards. Returns TRUE.
+  On win98rw the optional FOURCC array is copied with
+  `ReadProcessMemory` on the current process. If the copy fails,
+  SetInfo reports zero codes and a null list for this call. It
+  still updates the modes, heaps and callbacks. See the
+  [ATIR3 restart](../GAMES.md#level-transition-and-restart).
 - `FLATPTR DDHAL_VidMemAlloc(LPDDRAWI_DIRECTDRAW_GBL lpDD, int heap,
   DWORD dwWidth, DWORD dwHeight)`: 14 bytes; allocates from heap
   `heap` (index into `vmiData.pvmList`) a block of dwWidth bytes by

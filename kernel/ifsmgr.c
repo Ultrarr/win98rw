@@ -2114,7 +2114,8 @@ static u32 vcdfsd_tab[8];
 /* the other services: not known to us; logged so that their callers show */
 static void s_vcdfsd_other(struct sregs *f)
 {
-    kprintf("vcdfsd: service called, eax=%x ebx=%x ecx=%x edx=%x\n", f->eax, f->ebx, f->ecx, f->edx);
+    kprintf("vcdfsd: unimplemented service %x, eax=%x ebx=%x ecx=%x edx=%x esi=%x edi=%x\n",
+            f->id & 0x7fff, f->eax, f->ebx, f->ecx, f->edx, f->esi, f->edi);
     f->eax = 0;
     f->eflags &= ~EFL_CF;
 }
