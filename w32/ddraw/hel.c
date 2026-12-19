@@ -486,7 +486,7 @@ static void fill_vmi(int gdi_change)
     dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
     for (int i = 0; i < nmodes; i++)
         if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
-            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || mode_info[i].dwRBitMask == disp.rmask))
+            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || modes[i].rmask == disp.rmask))
             dd_gbl.dwModeIndex = (DWORD)i;
     heap_reset();
 }
@@ -1077,10 +1077,9 @@ int hel_find_mode(DWORD w, DWORD h, DWORD bpp)
 
 /* With the display driver's HAL, Windows 98 SE lists the HAL's mode
  * table (DDHALINFO.lpModeInfo) in the driver's order, keeping the modes
- * its ValidateMode accepts. Our table follows, with the masks of
- * deeper modes made canonical (CIRRUSMM reports FFFFFFFFh for 24 and
- * 32 bpp); GDI32's driver sets them (W98RW_MODE_DRIVER). Not while
- * DirectDraw has a mode of its own: the indices would move. */
+ * its ValidateMode accepts. GDI32's driver sets the modes
+ * (W98RW_MODE_DRIVER). Keep the indices stable while DirectDraw
+ * has a mode of its own. */
 void hel_driver_modes(const DDHALMODEINFO *t, DWORD n)
 {
     W98RW_DISPVALIDATE val =
@@ -1113,6 +1112,14 @@ void hel_driver_modes(const DDHALMODEINFO *t, DWORD n)
         m->w = (WORD)h->dwWidth; m->h = (WORD)h->dwHeight; m->bpp = (WORD)b;
         m->pitch = (DWORD)h->lPitch;
         m->rmask = o->dwRBitMask; m->gmask = o->dwGBitMask; m->bmask = o->dwBBitMask;
+        /* SE enumerates CIRRUSMM's three FFFFFFFFh masks verbatim.
+         * Keep the usable RGB masks in modes[] for setting and matching
+         * the desktop, separate from the driver's advertised format. */
+        if (b == 24 && h->dwRBitMask && h->dwGBitMask && h->dwBBitMask) {
+            o->dwRBitMask = h->dwRBitMask;
+            o->dwGBitMask = h->dwGBitMask;
+            o->dwBBitMask = h->dwBBitMask;
+        }
         m->flags = W98RW_MODE_DRIVER;
         k++;
     }
@@ -1124,7 +1131,7 @@ void hel_driver_modes(const DDHALMODEINFO *t, DWORD n)
     dd_gbl.dwModeIndex = DDUNSUPPORTEDMODE;
     for (int i = 0; i < nmodes; i++)
         if (mode_info[i].dwWidth == (DWORD)disp.w && mode_info[i].dwHeight == (DWORD)disp.h &&
-            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || mode_info[i].dwRBitMask == disp.rmask))
+            mode_info[i].dwBPP == (DWORD)disp.bpp && (disp.bpp == 8 || modes[i].rmask == disp.rmask))
             dd_gbl.dwModeIndex = (DWORD)i;
 }
 

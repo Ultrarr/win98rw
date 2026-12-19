@@ -1071,8 +1071,9 @@ sets a mode the driver validates through the driver. It uses VBE only
 when the driver refuses. Without a `MODES` key for the driver the VBE
 list stays in use, as before.
 
-Differences that remain: our 24 and 32 bpp DirectDraw masks are
-FF0000h, FF00h, FFh, not the HAL's FFFFFFFFh. The registry's empty
+DirectDraw now preserves the HAL's [24 bpp masks](../testing/gd5429.md#24-bpp-mode-masks-a04)
+in EnumDisplayModes. The 32 bpp masks remain FF0000h, FF00h, FFh
+where the HAL reports FFFFFFFFh. The registry's empty
 default value under a mode key, present on Windows 98, is not written
 by our DRVINST. Refresh rates are not used. Without a HAL table the
 DirectDraw list can contain Mode X sizes. Windows 98 was not observed

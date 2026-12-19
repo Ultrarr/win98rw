@@ -82,6 +82,18 @@ static DWORD nl_free(IDirectDraw2 *dd2, DWORD *total)
     return f;
 }
 
+static HRESULT WINAPI bank_mode(DDSURFACEDESC *d, void *ctx)
+{
+    const DDPIXELFORMAT *f = &d->ddpfPixelFormat;
+    if (f->dwRGBBitCount == 24) {
+        CHECK(f->dwRBitMask == ~0u && f->dwGBitMask == ~0u && f->dwBBitMask == ~0u,
+              "driver's 24 bpp masks: %x %x %x", (unsigned)f->dwRBitMask,
+              (unsigned)f->dwGBitMask, (unsigned)f->dwBBitMask);
+        (*(int *)ctx)++;
+    }
+    return DDENUMRET_OK;
+}
+
 /* W16BANK.DRV, as CIRRUSMM.DRV on the GD5429 VLB (E05): Windows 98 SE
  * adds DDCAPS_BANKSWITCHED for a primary behind VFlatD and, with Flip
  * but no CreateSurface in the HAL, places the back buffers of the
@@ -117,6 +129,10 @@ static void t_banked(IDirectDraw *dd)
     t_hal_primary(dd, th, 1);
     CHECK(((calls() - before) & 0xFF) == 0, "CreateSurface called without being published");
     note("banked driver pages: PASS");
+    int count = 0;
+    HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, &count, bank_mode), DD_OK);
+    CHECK(count == 1, "expected one 24 bpp driver mode, got %d", count);
+    note("banked driver mode masks: PASS");
 }
 
 static void t_nonlocal(IDirectDraw *dd)
