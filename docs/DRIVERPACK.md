@@ -402,14 +402,34 @@ audio backend and the PC speaker disabled. Run SNDTEST and DSTEST with
 
 * ES1370 installed 11 files. Before the restart, SHA-256 checks of
   `EAPCI2M.ECW` and `EAPCI4M.ECW` in `WINDOWS\SYSTEM` matched the pack.
-  `DEFAULT.ECW` matched the 2 MB bank. The driver still reported that
-  it could not load the MIDI waveset after restart.
+  `DEFAULT.ECW` matched the 2 MB bank. For the repeat use the rebuilt
+  i486 kernel and W16HOST with the updated WINMM on the Pentium MMX
+  disk. With `W98RW_W16LOG=1`, the
+  driver opened that default file and `_hread` returned all 2,257,237
+  bytes. The next [Map_Flat](cleanroom/vxd-services.md#19-what-native-sound-drivers-rely-on)
+  used a packed pointer in Client_EBP. With that mapping supported,
+  both programs reached playback without the MIDI error. This checks
+  waveset loading only. SNDTEST 29 still timed out waiting for buffers
+  and DSTEST 16 saw a stationary cursor. With `-trace enable=es1370*`,
+  QEMU rejected a 705600 Hz stream on channel 1, logged frame and
+  sample count writes and reported no audio transfers. A separate
+  [qtest run](testing/sound.md#es1370-register-check-on-qemu-g07)
+  reproduced a register access problem without a guest.
 * Vinyl AC'97 failed SNDTEST 36 with both the original WINMM and the
   [HDA fixes](testing/sound.md#hd-audio-rate-conversion-and-underruns).
   The 500 ms buffer completed in 19 and 36 ms respectively. Both runs
   failed DSTEST 16 (stationary cursor). With the updated WINMM and
   `-icount shift=4,align=off,sleep=on`, the same buffer completed in
   31 ms and DSTEST failed at 42.
+
+In a diagnostic Vinyl run the first three writes totalled 5,292
+bytes (60 ms at 22,050 Hz, stereo, 16 bits). The pin reported all
+5,292 bytes in `PlayOffset` while still paused, before `KSSTATE_RUN`.
+With the WAV backend the 500 ms tone lasted about 36 ms. A local
+experiment limiting progress by elapsed time left four requests
+pending together for over 200 ms and repeated audio. The limiter
+was discarded. Compare completion and actual playback on SE before
+changing the queue.
 
 ## Compatibility
 

@@ -1901,6 +1901,14 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
   structure, so for the length of both kinds of call it copies them
   into Client_ES..GS and back, and the client returns with what the VxD
   left there (`pm_slots_in`/`pm_slots_out`, test-mode selftest at boot).
+- The [ES1370 test](../DRIVERPACK.md#sound-checks-with-individual-packages)
+  also observed `Map_Flat` with AH = 0Ah and AL = 08h. Those offsets
+  select the high and low words of Client_EBP. The first mapping
+  used a stack selector and subsequent ones used the selector of the
+  waveset buffer. Our choice is to accept a packed 16:16 address in
+  one general register, excluding the reserved slot at 0Ch. Even with
+  a 32-bit segment only the low word contributes to the offset. The
+  boot selftest checks this case and rejects mismatched word pairs.
 
 ## 20. The DirectSound device's services for sound VxDs
 
