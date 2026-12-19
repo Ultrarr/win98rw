@@ -27,7 +27,7 @@ setup program where it has one.
 | Winamp 2.9x, IrfanView 4.44 | MP3 playing, skins, preferences; BMP and JPEG viewing | #65, #77 | Winamp's browser window stays empty (it hosts Internet Explorer) |
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
-| Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu) | #197 | |
+| Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu) | #197 | [Restart after save and load](#diablo-restart-on-qemu) failed on d9baafc (B10) |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | [level change, exit and restart](#level-transition-and-restart) in QEMU and on the 86Box Rage Pro PCI with ATIR3 (HAL enabled or disabled) | keep activation after the splash closes, share the Win16 log and handle an unreadable FOURCC list on restart | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
@@ -70,6 +70,20 @@ scenes, so its coverage does not extend to the levels below.
   the menu and 640×400 for the level, all at 8 bpp. Leaving the
   level returned to the map, then the menu. Quit restored the
   desktop. This checks the installed game without CD audio.
+
+#### Diablo restart on QEMU
+
+In a separate [B10](plan/games.md#b-games) check, use the installed
+1.08 game with its CD and start a single-player Warrior. Save in
+Tristram, walk away, load and check that the original view returns.
+Quit to the desktop and start Diablo again in the same session.
+
+On d9baafc (PMMX build, QEMU 11.1.93, Pentium III, 64 MiB, standard
+VGA, sound off) the save, load and first exit worked. The first launch
+started a second Diablo process and entered DirectDraw at 640x480x8.
+On relaunch the launcher returned 0, but neither event appeared in
+the log and the desktop remained visible for the full 15-second menu
+wait. Waiting five extra seconds before relaunch gave the same result.
 
 ### Worms Armageddon on Rage Pro PCI
 
