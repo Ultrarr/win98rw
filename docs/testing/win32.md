@@ -222,3 +222,25 @@ program that calls a method of a freed COM object crashes at once, at an
 address made of code bytes. Wine's conformance tests
 (`scripts/winetest.sh`) are a good load for it: they check the reference
 counts of the DirectX objects.
+
+### Wine sequence through D3D9 stateblock
+
+H01 uses the first 23 entries of [winetest.lst](../../tests/wine/winetest.lst)
+in file order, starting at `DDRAW_T.EXE d3d` and ending at
+`D3D9_T.EXE stateblock`, inclusive. Keep the preceding tests, including
+the ones expected to crash, in the same boot. Use a fresh build
+directory for the 486 binaries with `K32_HEAPCHECK`. Start each
+repeat from the same clean disk snapshot and compare the sequence
+of `WINETEST:` start lines with the list. Check the entire log for
+`heapcheck:`, heap damage and `WORSE`, even when the runner passes.
+
+On b63936f three separate QEMU boots ran this sequence with the
+Wine 11.0 DirectX tests. The local test disk used the system image
+as a DOS base, the rebuilt 486 modules in the root, and the startup
+commands and 32-bit desktop from [winetest.sh](../../scripts/winetest.sh).
+The emulated CPU was a Pentium III with 64 MiB and SB16. All three
+logs matched the order, ended with `WINETEST: PASS (23 tests)` and
+had no heap diagnostics or regressions. Each D3D9 stateblock run
+reported 14,463 tests, 89 failures and zero skips, matching the
+recorded allowance. This result covers the sequence through
+stateblock, not the rest of the Wine suite.

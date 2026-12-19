@@ -43,12 +43,12 @@ build directories. Compare with Windows 98 SE on the same profile.
 | Where | Start here | What decides the next step |
 |---|---|---|
 | 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| 86Box and QEMU | [B · games](plan/games.md#b-games) | Investigate the [Jazz 2 restart on Rage Pro PCI](GAMES.md#level-transition-and-restart) after a successful level change and exit (B02). QEMU passes the same sequence. B03 through B09 are done, including the [installed games](GAMES.md#installed-games-on-qemu) in B04. |
-| QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. G01 unblocks G05. Trace [CDFS.VXD initialization](cleanroom/isofs.md#windows-98s-cdfsvxd) and verify which FSD mounted the disc. |
+| 86Box and QEMU | [B · games](plan/games.md#b-games) | B02 through B09 are done, including the [Jazz 2 restart](GAMES.md#level-transition-and-restart) and [installed games](GAMES.md#installed-games-on-qemu). Extend the B01 call log when another game exercises an uncovered path. |
+| QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. The kernel mounted the G05 test disc after [CDFS.VXD initialization failed](cleanroom/isofs.md#windows-98s-cdfsvxd). Establish the contract for VCDFSD service 1. |
 
-A reproducible kernel hang or heap corruption takes priority. Use the next
-diagnostic build for [H01 · the original Wine sequence](plan/win32.md#h-stability-and-compatibility).
-Keep isolated checks and full test order distinct.
+A reproducible kernel hang or heap corruption takes priority. The
+[H01 diagnostic runs](testing/win32.md#wine-sequence-through-d3d9-stateblock)
+did not reproduce the damage. Keep the test order when investigating a recurrence.
 
 ### Work by area
 

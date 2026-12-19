@@ -200,7 +200,7 @@ failure in an active driver or game.
 
 | ID | State | Next result |
 |---|---|---|
-| H01 | Next diagnostic run | Replay the original Wine sequence through the D3D9 state block test with [K32_HEAPCHECK](../testing/win32.md#heap-damage) in a separate clean build. Five isolated runs were clean. Capture the first damaged block and minimize the sequence, or record the commit, order and repeat count if it does not recur. |
+| H01 | Done, no recurrence | After five clean isolated runs, three [ordered runs with K32_HEAPCHECK](../testing/win32.md#wine-sequence-through-d3d9-stateblock) on b63936f matched all 23 entries through D3D9 stateblock. No heap damage was reported. If it recurs, preserve the first diagnostic and minimize the preceding sequence. |
 | H02 | Measure first | Compare another thread's progress during reads, cached writes and writes past the cache. Record blocked time and verify the file contents. |
 | H03 | Separate loader check | Measure DLL loader waits and internal reads. Test concurrent loads, unload, failed imports and retry. The lifetime fix in #419 does not measure blocking. |
 | H04 | Driver and installer cases | Keep W16TEST 72 for NE fixups 11 and 13 (#446). Repeat [ATIR3](display.md#c01-rage-pro) and reduce new differences to a small Win16 test. |
