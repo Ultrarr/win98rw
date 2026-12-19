@@ -392,6 +392,25 @@ and DIBENG's `CreateDIBPDevice` made its screen bottom-up
 ([win16-display.md](cleanroom/win16-display.md)). The sound results are
 open issues of [G07](plan/vxd.md#other-open-issues).
 
+### Sound checks with individual packages
+
+On the d9baafc Pentium MMX image, install one package at a time from
+EXTRA 71694ea with DRVINST `/F /A`. Reboot QEMU with
+`-cpu pentium,mmx=on -m 64`, the corresponding sound device, the null
+audio backend and the PC speaker disabled. Run SNDTEST and DSTEST with
+`/T`. This isolates playback from driver selection.
+
+* ES1370 installed 11 files. Before the restart, SHA-256 checks of
+  `EAPCI2M.ECW` and `EAPCI4M.ECW` in `WINDOWS\SYSTEM` matched the pack.
+  `DEFAULT.ECW` matched the 2 MB bank. The driver still reported that
+  it could not load the MIDI waveset after restart.
+* Vinyl AC'97 failed SNDTEST 36 with both the original WINMM and the
+  [HDA fixes](testing/sound.md#hd-audio-rate-conversion-and-underruns).
+  The 500 ms buffer completed in 19 and 36 ms respectively. Both runs
+  failed DSTEST 16 (stationary cursor). With the updated WINMM and
+  `-icount shift=4,align=off,sleep=on`, the same buffer completed in
+  31 ms and DSTEST failed at 42.
+
 ## Compatibility
 
 Which of the pack's drivers can load on win98rw at all, and what they
