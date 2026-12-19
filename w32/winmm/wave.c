@@ -229,9 +229,10 @@ static int pick_at(const struct pcm *a, u32 rate, struct pcm *hw, int (*ok)(cons
     return 0;
 }
 
+static const u16 rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
+
 int pick_format(const struct pcm *a, struct pcm *hw, int (*ok)(const struct pcm *))
 {
-    static const u16 rates[] = { 8000, 11025, 16000, 22050, 32000, 44100, 48000 };
     const u32 n = sizeof rates / sizeof rates[0];
     if (pick_at(a, a->rate, hw, ok))
         return 1;
@@ -245,6 +246,25 @@ int pick_format(const struct pcm *a, struct pcm *hw, int (*ok)(const struct pcm 
 }
 
 static int pick_hw(const struct pcm *a, struct pcm *hw) { return pick_format(a, hw, card_supports); }
+
+/* A WDM data range can include rates the pin refuses at open. Try
+ * higher standard rates in order, using the normal waveOut converter.
+ * A format query must not open a pin, and a direct open must not retry. */
+static MMRESULT open_hw(const struct pcm *app, struct pcm *hw, DWORD flags)
+{
+    MMRESULT r = card_open(hw, 0);
+    if (r != WAVERR_BADFORMAT || card.drv != &wdm_drv || (flags & WAVE_FORMAT_DIRECT))
+        return r;
+    u32 rejected = hw->rate;
+    for (u32 i = 0; i < sizeof rates / sizeof rates[0]; i++) {
+        if (rates[i] <= rejected || !pick_at(app, rates[i], hw, card_supports))
+            continue;
+        r = card_open(hw, 0);
+        if (r != WAVERR_BADFORMAT)
+            break;
+    }
+    return r;
+}
 
 int pcm_of(const WAVEFORMATEX *f, struct pcm *p)
 {
@@ -368,7 +388,7 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
     struct wout *w = mem_alloc(sizeof *w);
     if (!w)
         return MMSYSERR_NOMEM;
-    MMRESULT r = card_open(&hw, 0);
+    MMRESULT r = open_hw(&app, &hw, flags);
     if (r) {
         mem_free(w);
         return r;

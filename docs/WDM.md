@@ -346,6 +346,11 @@ it. `W98RW_SOUND=wdm` asks for it by name, another name skips it.
 - **The pin.** The filter's pins are read with `KSPROPERTY_PIN_CTYPES`,
   `_DATAFLOW`, `_COMMUNICATION` and `_DATARANGES`. WINMM takes 16-bit
   PCM with the channels and rates of the ranges and converts the rest.
+  A range can include a rate the pin rejects. On `WAVERR_BADFORMAT`
+  from a WDM playback open, `waveOutOpen` tries higher standard rates
+  in ascending order within the advertised ranges. It converts to the
+  first format that opens. Direct opens do not retry and format queries
+  do not open the pin.
   The pin is created when a program opens the device and closed with
   it. A `KSCATEGORY_CAPTURE` filter with such a source pin is the wave
   input; without one there is none.
@@ -357,6 +362,9 @@ it. `W98RW_SOUND=wdm` asks for it by name, another name skips it.
   again behind it. `waveOutGetPosition`, `WOM_DONE` and DirectSound's
   play cursor follow what the hardware played, not what was sent
   (`card_heard`), as on Windows 98 SE ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)).
+  WaveCyclic can keep playing silence after it runs out of writes.
+  WINMM subtracts that silence from the hardware position so the
+  number of queued bytes cannot wrap on underrun and block new writes.
   Closing waits until the hardware played what was sent.
 - **Recording** queues four reads of 20 ms into the recording ring; the
   ring holds data up to the end of the last read that finished.
@@ -448,7 +456,7 @@ Checked by hand on QEMU (not in CI, the pack is not downloaded there):
 
 | Driver | Device | Result |
 |---|---|---|
-| `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | loads, starts, plays through WINMM and DirectSound; `DSTEST` passes; positions and `WOM_DONE` follow the hardware as on SE, QEMU's capture has every sound whole ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)); `SNDTEST` FAIL 40: the pin refuses 11025 Hz stereo. It uses `MFENCE`, so it needs an SSE2 processor (every laptop with HD Audio has one) |
+| `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | Loads and plays through WINMM and DirectSound. Positions and `WOM_DONE` follow the hardware as on SE ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)). SNDTEST passes with rate conversion. See [the restart checks](testing/sound.md#hd-audio-rate-conversion-and-underruns) for DSTEST timing. The driver uses `MFENCE` and needs SSE2. |
 | `[SND]_via_vinyl_ac97` (`VINYL97.SYS`, `VinylCmp.inf`) | `-device AC97`: the INF also names Intel's `8086:2415`, and DRVINST `/F` ranks it over `VALCX95.INF` (newer date) | installs, loads and plays through WINMM and DirectSound ([installed on a disk copy](DRIVERPACK.md#installing-on-a-disk-copy), 18 December 2026); `SNDTEST` FAIL 36: 0.5 s of sound completes in 13 ms; `DSTEST` FAIL 42: a one-shot buffer does not stop at its end. Not compared with SE |
 
 ## Next
