@@ -304,11 +304,18 @@ run_tests:
         lea     eax, [ecx + IOP_size]
         mov     word [isp_iop + 0], ISP_CREATE_IOP
         mov     [isp_iop + 4], ax
-        lea     eax, [ecx + IOP_ior]
-        mov     [isp_iop + 6], eax
-        push    isp_iop
-        call    [ilb + ILB_service_rtn]
-        add     esp, 4
+        ; An IOR offset of 64h leaves no room before the header for
+        ; IOS's scatter/gather list. A full-size packet still needs it.
+        mov     eax, IOP_ior
+        call    bad_delta
+        jne     fail
+        movzx   eax, word [isp_iop + 4]
+        call    bad_delta               ; the IOR itself must fit too
+        jne     fail
+        mov     eax, [disk]
+        mov     eax, [eax + DCB_expansion_length]
+        add     eax, IOP_ior
+        call    create_iop
         cmp     word [isp_iop + 2], 0
         jne     fail
         mov     eax, [isp_iop + 0Ah]
@@ -433,6 +440,23 @@ run_tests:
 fail:
         mov     esi, fail_msg
         VMMCall Out_Debug_String
+        ret
+
+; EAX = delta to the IOR. A refused packet must not return a pointer.
+bad_delta:
+        mov     dword [isp_iop + 0Ah], -1
+        call    create_iop
+        cmp     word [isp_iop + 2], 0
+        je      .bad
+        cmp     dword [isp_iop + 0Ah], 0
+        ret
+.bad:   or      esp, esp                ; ZF clear
+        ret
+create_iop:
+        mov     [isp_iop + 6], eax
+        push    isp_iop
+        call    [ilb + ILB_service_rtn]
+        add     esp, 4
         ret
 
 ; Run one queue script (ESI): bytes, n > 0 enqueues fake IOP n (start

@@ -195,7 +195,11 @@ As the DDK describes, by the DRP's registration type:
   to notify an FSD during mount. Reads on a mounted disc use normal
   volume tracking.
 - `ISP_CREATE_IOP` returns a zeroed IOP of the requested size with the
-  IOR at the requested delta. Our choice: its callback stack already
+  IOR at the requested delta. Our implementation returns an error and
+  a null pointer if the delta leaves less than 110h bytes for IOS before
+  the 64h-byte header, or the IOR does not fit in the requested size.
+  Callers must also include their drivers' expansion areas.
+  The callback stack already
   holds IOS's own completion routine, with `IOP_callback_ptr` above it,
   so that an IOP sent with `ILB_internal_request` completes like one
   sent with `IOS_SendCommand`.
@@ -297,7 +301,8 @@ into the first hard disk's calldown list with an expansion area. Check 1
 also requires EDI to match the DCB in the `AEP_CONFIG_DCB` packet
 and the port entry to keep its address across the insert.
 At `AEP_BOOT_COMPLETE` the driver checks `ISP_GET_FIRST_NEXT_DCB`,
-`ISP_CREATE_IOP`,
+`ISP_CREATE_IOP` (including rejection of a packet without expansion
+space and of an IOR offset at the end of the packet),
 a synchronous read of sector 0 (55AAh at its end, passing through its
 calldown and callback with its expansion area intact), an asynchronous
 read with `IOR_callback` and its handle, a write and read-back,
@@ -305,6 +310,12 @@ read with `IOR_callback` and its handle, a write and read-back,
 back requests from `ILB_enqueue_iop` on a DCB of its own, FIFO and
 sorted (check 8). It prints `IOSTEST: PASS` or the number of the
 check that failed.
+
+On QEMU with 20 MiB, a test image with the pre-#518 IOSTEST used a
+delta of 64h. The scatter/gather list landed before the allocation and
+the next DIOCTEST failed in the kernel heap. With the size checks the
+old IOSTEST stops at check 3 and DIOCTEST passes. With the current
+IOSTEST both pass. Rebuild the image along with the kernel.
 
 With Windows 98's drivers copied into `SYSTEM\IOSUBSYS` (locally, never
 committed) `DISKTSD`, `DISKVSD`, `CDTSD`, `CDVSD`, `APIX`, `VOLTRACK`
