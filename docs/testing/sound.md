@@ -350,6 +350,11 @@ contains about 300 ms at 1200 Hz after the 2000 Hz stream. Compare
 guest time with captured audio before changing the mixer or test
 limits. The first and last runs used the null audio backend.
 
+With the same installed disk and WAV backend, adding
+`-icount shift=4,align=off,sleep=on` gave 333 ms for SNDTEST 41
+and 408 ms for DSTEST 42. Both suites passed. This is a timing
+control. Keep the ordinary QEMU run in the comparison.
+
 ## DirectSound
 
 `W32RUN DSTEST` checks our `DSOUND.DLL` on the same card: the primary

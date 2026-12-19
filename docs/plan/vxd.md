@@ -139,8 +139,9 @@ playback on ES1688 remain separate checks.
 - [ ] Vinyl AC'97 WDM on QEMU's AC'97 (G07): SNDTEST 36 (0.5 s completes in
   13 ms) and DSTEST 42 (a one-shot buffer does not stop); not compared with SE
 - [ ] [HDA on QEMU](../testing/sound.md#hd-audio-rate-conversion-and-underruns)
-  (G07): SNDTEST now passes. Compare the guest clock and WAV duration
-  for DSTEST 42 and repeat the full driver pack run.
+  (G07): SNDTEST now passes. DSTEST 42 passes with instruction
+  counting but reports an early end with the default clock. Check
+  guest timing and repeat the full driver pack run.
 
 - [ ] ES1688.DRV wave playback on 86Box: after the first IRQ 7 the driver
   clears past its 32 KiB DMA selector (G09b); needs a working Windows 98 SE
