@@ -18,6 +18,13 @@ $(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
 	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
 
+# Standalone comparison on Windows 98 SE and win98rw (docs/cleanroom/isofs.md).
+$(B)/CDQUERY.VXD: tests/cdquery.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/cdquery.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/cdquery.elf $(B)/cdquery.o
+	python3 tools/mkvxd.py $(B)/cdquery.elf $@ CDQUERY
+
 # IOSTEST.VXD: an IOS value-added driver, loaded by the kernel's IOS from
 # test.img's C:\SYSTEM\IOSUBSYS (kernel/ios.c)
 $(B)/IOSTEST.VXD: tests/iostest.asm tools/mkvxd.py tools/vxd.ld

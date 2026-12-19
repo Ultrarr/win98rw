@@ -13,6 +13,8 @@
  *     track, as long as the volume), converts its time formats, and a
  *     play of the data track is silent and over after its length.
  * Prints "CDW32: PASS"; the exit code is the number of the failed check.
+ * /R compares CDTEST.TXT and BIG.BIN without assuming specific Joliet
+ * aliases, a code page or MCI behaviour.
  * /T also sends the result line to the QEMU debug console.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define WIN32_LEAN_AND_MEAN
@@ -65,11 +67,33 @@ static void read_all(int n, const char *p, const char *want)
 
 static unsigned char big[BIG + 16];
 
+static void read_big(char d)
+{
+    /* BIG.BIN: byte i is (i * 7 + 3) & 255 */
+    char p[MAX_PATH];
+    snprintf(p, sizeof p, "%c:\\BIG.BIN", d);
+    HANDLE h = open_r(p, GENERIC_READ, OPEN_EXISTING);
+    CHECK(11, h != INVALID_HANDLE_VALUE, "BIG.BIN", 0);
+    DWORD got = 0;
+    CHECK(12, ReadFile(h, big, BIG + 16, &got, NULL) && got == BIG, "read BIG.BIN", got);
+    for (int i = 0; i < BIG; i++)
+        CHECK(13, big[i] == (unsigned char)(i * 7 + 3), "BIG.BIN's bytes", i);
+    CHECK(14, SetFilePointer(h, 70001, NULL, FILE_BEGIN) == 70001, "SetFilePointer", 0);
+    CHECK(15, ReadFile(h, big, 5000, &got, NULL) && got == 5000, "read in the middle", got);
+    for (int i = 0; i < 5000; i++)
+        CHECK(16, big[i] == (unsigned char)((70001 + i) * 7 + 3), "the middle's bytes", i);
+    CloseHandle(h);
+}
+
 int main(int argc, char **argv)
 {
-    for (int i = 1; i < argc; i++)
+    int reads_only = 0;
+    for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "/T") || !strcmp(argv[i], "/t"))
             testmode = 1;
+        if (!strcmp(argv[i], "/R") || !strcmp(argv[i], "/r"))
+            reads_only = 1;
+    }
     char d = 0, p[MAX_PATH], q[MAX_PATH];
     for (char c = 'D'; c <= 'H' && !d; c++) {
         snprintf(p, sizeof p, "%c:\\", c);
@@ -85,6 +109,13 @@ int main(int argc, char **argv)
     CHECK(1, d, "no CD-ROM drive with CDTEST.TXT", 0);
     snprintf(p, sizeof p, "%c:\\CDTEST.TXT", d);
     read_all(2, p, text);
+    if (reads_only) {
+        read_big(d);
+        const char *ok = "CDW32: data reads: PASS\r\n";
+        fputs(ok, stdout);
+        dbgcon(ok);
+        return 0;
+    }
 
     /* the root: BIG.BIN, CDTEST.TXT, the long name, the directory */
     WIN32_FIND_DATAA fd;
@@ -128,22 +159,11 @@ int main(int argc, char **argv)
     snprintf(p, sizeof p, "%c:\\%s\\INNERF~1.TXT", d, dalt);
     read_all(10, p, inner);
 
-    /* BIG.BIN: byte i is (i * 7 + 3) & 255 */
+    read_big(d);
     snprintf(p, sizeof p, "%c:\\BIG.BIN", d);
-    HANDLE h = open_r(p, GENERIC_READ, OPEN_EXISTING);
-    CHECK(11, h != INVALID_HANDLE_VALUE, "BIG.BIN", 0);
-    DWORD got = 0;
-    CHECK(12, ReadFile(h, big, BIG + 16, &got, NULL) && got == BIG, "read BIG.BIN", got);
-    for (int i = 0; i < BIG; i++)
-        CHECK(13, big[i] == (unsigned char)(i * 7 + 3), "BIG.BIN's bytes", i);
-    CHECK(14, SetFilePointer(h, 70001, NULL, FILE_BEGIN) == 70001, "SetFilePointer", 0);
-    CHECK(15, ReadFile(h, big, 5000, &got, NULL) && got == 5000, "read in the middle", got);
-    for (int i = 0; i < 5000; i++)
-        CHECK(16, big[i] == (unsigned char)((70001 + i) * 7 + 3), "the middle's bytes", i);
-    CloseHandle(h);
 
     /* read only */
-    h = open_r(p, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
+    HANDLE h = open_r(p, GENERIC_READ | GENERIC_WRITE, OPEN_EXISTING);
     CHECK(17, h == INVALID_HANDLE_VALUE, "BIG.BIN opened for writing", 0);
     snprintf(q, sizeof q, "%c:\\NEW.TXT", d);
     h = open_r(q, GENERIC_READ | GENERIC_WRITE, CREATE_NEW);

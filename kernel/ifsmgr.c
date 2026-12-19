@@ -2111,8 +2111,9 @@ void ifs_services(void)
 struct ddb vcdfsd_ddb = { .req_device = 0x41, .name = "VCDFSD  " };
 static u32 vcdfsd_tab[8];
 
-/* the other services: not known to us; logged so that their callers show */
-static void s_vcdfsd_other(struct sregs *f)
+/* Log these calls. The unimpl name also keeps the driver survey from
+ * counting them as available services. */
+static void s_vcdfsd_unimpl(struct sregs *f)
 {
     kprintf("vcdfsd: unimplemented service %x, eax=%x ebx=%x ecx=%x edx=%x esi=%x edi=%x\n",
             f->id & 0x7fff, f->eax, f->ebx, f->ecx, f->edx, f->esi, f->edi);
@@ -2129,8 +2130,8 @@ static void s_vcdfsd_version(struct sregs *f)
 void vcdfsd_services(void)
 {
     static const struct builtin_svc s[] = {
-        { 0, s_vcdfsd_version }, { 1, s_vcdfsd_other }, { 2, s_vcdfsd_other }, { 3, s_vcdfsd_other },
-        { 4, s_vcdfsd_other }, { 5, s_vcdfsd_other }, { 6, s_vcdfsd_other }, { 7, s_vcdfsd_other },
+        { 0, s_vcdfsd_version }, { 1, s_vcdfsd_unimpl }, { 2, s_vcdfsd_unimpl }, { 3, s_vcdfsd_unimpl },
+        { 4, s_vcdfsd_unimpl }, { 5, s_vcdfsd_unimpl }, { 6, s_vcdfsd_unimpl }, { 7, s_vcdfsd_unimpl },
     };
     vmm_builtin(&vcdfsd_ddb, vcdfsd_tab, 8, s, 8);
     vcdfsd_ddb.init_order = 0x10100000;
