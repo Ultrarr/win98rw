@@ -17,10 +17,11 @@ $(B)/MBR.BIN: loader/mbr.asm
 image-files: $(addprefix $(B)/,W16THAL.DLL W16AGP.DRV W16BANK.DRV W16DISP.DRV W16RECT.DRV W16MODE.DRV W16HIGH.DRV)
 image-files: $(B)/W16SND.DRV $(B)/HALTEST.EXE
 image-files: $(addprefix $(B)/,NLPROBE.EXE DIBPROBE.EXE VDDPROBE.EXE VDSPROBE.EXE DIPROBE.EXE DISPCHK.EXE FLIPPROBE.EXE GAMPROBE.EXE MODEPROBE.EXE VMPROBE.EXE PENPROBE.EXE VSPROBE.EXE PALPROBE.EXE WCLPROBE.EXE LOCKPROBE.EXE CDAPROBE.EXE FSPROBE.EXE LOSTPROBE.EXE MCIPROBE.EXE DEVPROBE.EXE DOSPROBE.EXE)
-images: $(WDM) $(B)/TESTWDM.SYS $(B)/TESTMP.PCI $(WDMAUDIO) $(B)/AC97WDM.SYS
+system-only: $(WDM) $(WDMAUDIO)
+images: $(B)/TESTWDM.SYS $(B)/TESTMP.PCI $(B)/AC97WDM.SYS
 image-files: $(addprefix $(B)/,WDMTEST.EXE GARTTEST.EXE NTKTEST.VXD KSUSER.DLL KSTEST.EXE DMKSTEST.EXE KDRVTEST.EXE ACCTEST.EXE)
 image-files: $(addprefix $(B)/,OVLTEST.EXE DRUNTEST.EXE SWAPTEST.EXE APMTEST.EXE DBGTEST.EXE BIGIMG.EXE)
-images: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
+system-only: $(B)/W98TTF.DLL $(B)/TTTEST.EXE $(B)/ttf/LSANS.TTF
 image-files: $(addprefix $(B)/,USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE W32PROBE.EXE DISKBG.EXE)
 image-files: $(FONTS) $(B)/NLSTEST.EXE
 
@@ -54,8 +55,11 @@ image-files: $(addprefix $(B)/,RPCRT4.DLL IMM32.DLL MPR.DLL NTDLL.DLL LZ32.DLL C
 
 image-files: $(B)/MBR.BIN $(FD)/FAT16.BIN
 
-images: image-files
+images: system-only
 	B=$(B) bash scripts/mkimages.sh
+
+# Reuse the compiled files for a manual run without repacking the test disks.
+system-only: image-files
 	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) MODULES="$(MODULES)" bash scripts/mksystem.sh
 
 # build/system.img, the system disk for a CF/SD card or a laptop's hard

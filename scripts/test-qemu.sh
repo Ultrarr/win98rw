@@ -618,8 +618,8 @@ fi
 # through the interrupt-driven receive ring; then the peer drives the test
 # agent W98AGENT (scripts/w98link.py "test": files both ways, programs and
 # exit codes, keys and mouse, a screenshot, the log); SERDOS then drives the port
-# from DOS (the kernel gives it up) and its line must come out too. Part
-# of "main" (and its own group "serial"): the pull request check runs it.
+# from DOS (the kernel gives it up) and its line must come out too.
+# Both "main" and "serial" select these runs on 486 and pentium3.
 serrun() { # name cpu ram
     local name=$1 cpu=$2 ram=$3 log="$logs/$1.log" sock="$logs/$1.sock" ser="$logs/$1-com1.txt"
     local agent="$logs/$1-agent"

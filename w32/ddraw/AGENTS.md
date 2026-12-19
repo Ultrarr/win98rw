@@ -8,5 +8,6 @@
   between system and video memory. Follow display changes into GDI32
   and `w16/ddhal16.c` when the hosted HAL is involved.
 - `make build-ddraw` and `make test-ddraw` cover DXTEST and HALTEST.
+  Use `make test-ddraw-hal` for hosted drivers, banking and mode changes.
   See `tests/dxtest/` for individual checks. Add `make test-d3d` for
   texture or surface changes and `make test TEST_GROUPS=video` for chip drivers.

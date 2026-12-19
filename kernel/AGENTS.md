@@ -10,4 +10,5 @@
   [kernel map](../docs/structure/kernel.md) and [address space](../docs/STRUCTURE.md#address-space).
 - `make build-kernel build-dpmi`, `make check-kernel`. Boot `make test-kernel`
   or `make test-dpmi`. For process or thread changes also run `make test-kernel32`.
-  USB and serial have dedicated `make test TEST_GROUPS=usb` and `serial` runs.
+  Use `make test-serial` for the [serial port and restarts](../docs/SERIAL.md#tests)
+  and `make test TEST_GROUPS=usb` for USB.

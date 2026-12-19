@@ -8,3 +8,5 @@ width and argument cleanup against the [thunk specification](../docs/cleanroom/w
 
 Use `make build-w16` and `make test-w16`. For display changes also
 check `make test-ddraw` and the [driver procedures](../docs/testing/display.md).
+Use `make test-ddraw-hal` for the hosted HAL and `make test-sound-native`
+for Win16 sound drivers.
