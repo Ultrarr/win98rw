@@ -5,6 +5,7 @@
 #define COBJMACROS
 #define NTSYSAPI
 #define DECLSPEC_EXPORT
+#include <stddef.h>
 #include <windows.h>
 #ifndef ENABLE_VIRTUAL_TERMINAL_PROCESSING
 #define ENABLE_VIRTUAL_TERMINAL_PROCESSING 4
