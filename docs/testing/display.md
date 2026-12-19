@@ -90,6 +90,15 @@ the stage. Check W98RW.LOG for the fault. On normal completion the
 final log replaces the intermediate one. A successful process exit
 alone only confirms that the module loaded. Check both Enable results.
 
+## Optional FOURCC list
+
+After the normal YUY2 list in check 35, W16TEST checks 121–122
+send another `DDHAL_SetInfo` with a new mode and an alias of the
+unmapped address from W32TEST 86. The call must succeed, replace
+the mode and clear both the old FOURCC count and pointer. HALTEST
+still checks valid FOURCC lists and planar overlays. See the
+[Jazz 2 restart](../GAMES.md#level-transition-and-restart).
+
 ## W16HOST log ownership
 
 The regular `W16TEST /T` run on win98rw requests a missing module

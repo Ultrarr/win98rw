@@ -107,8 +107,11 @@ static u32 set_info(struct w16frame *f)
     const u32 *fcc = *(u32 *)(hal.info + HI_FOURCC) ? w16_lin(*(u32 *)(hal.info + HI_FOURCC)) : 0;
     if (!fcc || nf > MAXFOURCC)
         nf = fcc ? MAXFOURCC : 0;
-    if (nf)
-        memcpy(hal.fourcc, fcc, nf * 4);
+    /* ATIR3 can return a selector whose FOURCC array is no longer
+     * mapped in the next process. Copy under KERNEL32's fault probe.
+     * Keep the rest of this SetInfo, but publish no stale formats. */
+    if (nf && !ReadProcessMemory(GetCurrentProcess(), fcc, hal.fourcc, nf * sizeof *fcc, NULL))
+        nf = 0;
     *(u32 *)(hal.info + HI_NUMFOURCC) = nf;
     *(u32 *)(hal.info + HI_FOURCC) = nf ? (u32)hal.fourcc : 0;
     hal.reset = A(f, 0);

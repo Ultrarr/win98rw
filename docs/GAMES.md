@@ -29,7 +29,7 @@ setup program where it has one.
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
 | Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu) | #197 | |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
-| Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 (HAL enabled or disabled) and with VBE | keep activation after the splash closes and share the Win16 log across processes | |
+| Jazz Jackrabbit 2 | [level change, exit and restart](#level-transition-and-restart) in QEMU and on the 86Box Rage Pro PCI with ATIR3 (HAL enabled or disabled) | keep activation after the splash closes, share the Win16 log and handle an unreadable FOURCC list on restart | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
 | Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, [the map, level 1 and exit](#installed-games-on-qemu) | #211 | |
@@ -292,7 +292,22 @@ an access violation at BF72EB38h reading B89D3984h just after
 `VID: Checking for available video modes`. The same pair of
 addresses appeared on another restart after exiting at the menu.
 BF72EB38h is in the copy loop in this build of W16HOST.DLL.
-The address alone does not identify the caller.
+
+With only `W98RW_DDHAL` changed to 0 on a fresh copy of the PCI
+profile, the controller repeated the transition, exit and restart.
+The second launch reached Dungeon Dilemma. Both processes exited
+with code 0. The controller's small GDI samples had incorrect colours
+in both PCI runs. Use the game log to identify levels. These samples
+do not establish palette correctness on the display.
+
+Tracing copies in a diagnostic W16HOST identified the source as
+the optional array of six FOURCC codes in `DDHAL_SetInfo`. The same
+24-byte read succeeded in the first process and failed in the second.
+With the [guarded copy](cleanroom/ddhal.md) in a 486 build of
+W16HOST on the same Pentium MMX system image, the HAL-enabled run
+loaded Knight Cap, returned to the menu and exited. The second
+process reached Dungeon Dilemma and ran for 1,106 game ticks.
+Both processes returned 0 on the same desktop.
 
 ## DOS programs
 
