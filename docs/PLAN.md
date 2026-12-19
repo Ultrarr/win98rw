@@ -43,7 +43,7 @@ build directories. Compare with Windows 98 SE on the same profile.
 | Where | Start here | What decides the next step |
 |---|---|---|
 | 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| QEMU | [B · games](plan/games.md#b-games) | Worms ran its menus and a full match in QEMU and on BASE PCI (B03 Done); X-COM flips as on SE and reached combat (B04 Partial); next the Diablo and Dungeon Keeper levels from installed copies (B04). B05 through B09 are done. |
+| 86Box and QEMU | [B · games](plan/games.md#b-games) | Investigate the [Jazz 2 restart on Rage Pro PCI](GAMES.md#level-transition-and-restart) after a successful level change and exit (B02). QEMU passes the same sequence. B03 through B09 are done, including the [installed games](GAMES.md#installed-games-on-qemu) in B04. |
 | QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. G01 unblocks G05. Trace [CDFS.VXD initialization](cleanroom/isofs.md#windows-98s-cdfsvxd) and verify which FSD mounted the disc. |
 
 A reproducible kernel hang or heap corruption takes priority. Use the next
