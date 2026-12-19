@@ -22,7 +22,8 @@
  * needed: 22050 Hz stereo, ms of CPU per second of sound).
  * Prints "DSTEST: PASS"; the exit code is the number of the failed check.
  * With /T the output also goes to the QEMU debug console (port E9h).
- * Without a sound card the checks that play are skipped.
+ * /H requires the primary on a registered DirectSound VxD. Otherwise
+ * without a sound card the checks that play are skipped.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <mmsystem.h>
@@ -32,7 +33,7 @@
 #define E_PROP_ID_UNSUPPORTED ((HRESULT)0x80070490)
 #endif
 
-static int testmode;
+static int testmode, require_hal;
 static HANDLE out;
 
 void *memset(void *d, int c, size_t n)
@@ -185,14 +186,19 @@ static void check_create(void)
     memset(&c, 0, sizeof c);
     c.dwSize = sizeof c;
     OK(5, IDirectSound_GetCaps(ds, &c), "GetCaps");
-    /* our own chip drivers are a DirectSound driver; a native Windows 98
-     * wave driver (W98RW_SOUND=native) is emulation */
-    char sv[16];
-    DWORD nat = GetEnvironmentVariableA("W98RW_SOUND", sv, sizeof sv);
-    int emul = nat && nat < sizeof sv && !lstrcmpiA(sv, "native");
+    /* A native card may have a DirectSound HAL or just a wave driver. */
+    LPCSTR (WINAPI *driver)(void) = (void *)GetProcAddress(GetModuleHandleA("WINMM.DLL"), "W98RW_SndDriver");
+    LPCSTR id = driver ? driver() : NULL;
+    int emul = id && !lstrcmpiA(id, "native");
+    if (id) {
+        say("DSTEST: driver ");
+        say(id);
+        say("\r\n");
+    }
+    CHECK(5, !require_hal || (id && !lstrcmpiA(id, "dsound")), "DirectSound VxD required");
     DWORD want = spk ? DSCAPS_PRIMARY8BIT | DSCAPS_PRIMARYMONO : DSCAPS_PRIMARY16BIT;
     CHECK(5, (c.dwFlags & want) == want && !(c.dwFlags & DSCAPS_EMULDRIVER) == !emul &&
-          c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags, rates, DSCAPS_EMULDRIVER only for a native driver");
+          c.dwMaxSecondarySampleRate >= 44100, "GetCaps: flags, rates, DSCAPS_EMULDRIVER only over waveOut");
     OK(6, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY), "SetCooperativeLevel(PRIORITY)");
 
     DSBUFFERDESC d;
@@ -213,6 +219,25 @@ static void check_create(void)
     else
         CHECK(8, n >= 16 && (g.nSamplesPerSec == 22050 || g.nSamplesPerSec == 48000) && g.wBitsPerSample == 16 &&
               g.nChannels == 2, "the primary format is what we set");
+
+    if (require_hal) {
+        DSBCAPS caps;
+        DWORD a, b;
+        caps.dwSize = sizeof caps;
+        OK(8, IDirectSoundBuffer_GetCaps(prim, &caps), "primary GetCaps");
+        CHECK(8, (caps.dwFlags & DSBCAPS_LOCHARDWARE) && caps.dwBufferBytes, "hardware primary");
+        OK(8, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_WRITEPRIMARY), "WRITEPRIMARY");
+        OK(8, IDirectSoundBuffer_Stop(prim), "pause primary");
+        OK(8, IDirectSoundBuffer_GetCurrentPosition(prim, &a, NULL), "paused position");
+        Sleep(60);
+        OK(8, IDirectSoundBuffer_GetCurrentPosition(prim, &b, NULL), "still paused");
+        CHECK(8, a == b, "primary moved while paused");
+        OK(8, IDirectSoundBuffer_Play(prim, 0, 0, DSBPLAY_LOOPING), "resume primary");
+        Sleep(60);
+        OK(8, IDirectSoundBuffer_GetCurrentPosition(prim, &b, NULL), "resumed position");
+        CHECK(8, a != b, "primary did not resume");
+        OK(8, IDirectSound_SetCooperativeLevel(ds, NULL, DSSCL_PRIORITY), "back to PRIORITY");
+    }
 
     /* while DirectSound has the card, waveOut does not */
     HWAVEOUT wo;
@@ -743,8 +768,11 @@ void __stdcall start(void)
     for (const char *p = GetCommandLineA(); *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 't')
             testmode = 1;
+        else if (p[0] == '/' && (p[1] | 0x20) == 'h')
+            require_hal = 1;
     check_devices();
     if (devices < 2 || waveOutGetNumDevs() == 0) {
+        CHECK(2, !require_hal, "no sound card for the DirectSound VxD test");
         say("DSTEST: no sound card, DirectSound checks skipped\r\n");
     } else {
         check_create();

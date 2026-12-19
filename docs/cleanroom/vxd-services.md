@@ -1919,19 +1919,39 @@ callers' code was not read either.
   DWORD dwFlags)`** (C convention, the caller pops 8 bytes; HRESULT in
   EAX). A sound VxD with a DirectSound HAL passes its ring-0
   `IDsDriver` object when its card starts. The device keeps the object
-  and the flags for DirectSound (our DSOUND.DLL does not use them yet:
-  [plan G09](../plan/vxd.md#g-storage-and-driver-packs)). Our device
+  and the flags for [DirectSound](../directx/dsound.md). Our device
   calls none of the object's methods when it is registered. A null
   object, or one already registered, gets `DSERR_INVALIDPARAM`
   (80070057h); more than 8 objects get `DSERR_OUTOFMEMORY` (8007000Eh).
 - **Service 2, `DSOUND_DeregisterDeviceDriver(PIDSDRIVER pIDsDriver,
   DWORD dwFlags)`** (C convention, the caller pops 8 bytes; HRESULT in
   EAX). Called when the card stops or the VxD unloads. Takes the object
-  back; an object that is not registered gets `DSERR_INVALIDPARAM`.
-- Both log a line `dsound: register driver ...` in the kernel log.
+  back. An object that is not registered gets `DSERR_INVALIDPARAM`.
+  Our device returns `DSERR_ALLOCATED` while the primary is in use.
+- The kernel logs registration and deregistration separately.
 
 The error values, the limit of 8 and the answer for an object registered
-twice are our choice: Windows 98 is not documented on them (point 30).
+twice are our choice. Windows 98 is undocumented on them (point 30).
+
+**Playback.** The method layouts follow Wine's public `dsdriver.h`.
+On the [ES1688 test](../testing/sound.md#directsound-on-a-sound-vxd),
+`GetDriverDesc` returned the same DEVNODE that CONFIGMG gave WINMM,
+VxD 33F6h, device 0 and flags 9. `Open` and `GetCaps` returned success
+with all four primary format flags, one primary and no hardware mixing
+buffers. `CreateSoundBuffer` with `DSBCAPS_PRIMARYBUFFER` returned a
+32 KiB DMA ring for 22050 Hz, 16-bit stereo PCM. These are stdcall
+methods with the object as the first argument.
+
+Our vendor API 41Dh (`kernel/dsound.c`) keeps both interfaces in ring 0.
+WINMM takes the card (419h) and passes the node and PCM format of its
+first wave output device.
+The path requires `DSDDESC_DONTNEEDPRIMARYLOCK` and a driver that takes
+the format at creation. It maps only whole, contiguous pages of the
+VxD's ring (up to 64 KiB). `Play` loops, `GetPosition` gives the byte
+offset, and `Stop` pauses playback. Closing or losing the DPMI client
+unmaps the ring before `Release` and `Close`. ES1688 plays without a
+separate wave open despite `DSDDESC_DOMMSYSTEMOPEN`. This path does
+not provide wave format changes through MMSYSTEM or primary locking.
 
 ## Summary of points marked "not documented"
 

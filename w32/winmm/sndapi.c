@@ -24,12 +24,14 @@ EXPORT BOOL WINAPI W98RW_SndSupports(const WAVEFORMATEX *f)
 
 EXPORT LPCSTR WINAPI W98RW_SndName(void) { return card_probe() ? card.name : NULL; }
 
-/* The driver behind the card (W98RW_SOUND's names: sb, wss, ac97, spk,
- * wdm, native), NULL without a card. DSOUND reports DSCAPS_EMULDRIVER
- * only for "native", where the ring goes through a Windows 98 wave
- * driver's buffers; the others play the ring itself, as a DirectSound
- * driver plays its DMA buffer. */
-EXPORT LPCSTR WINAPI W98RW_SndDriver(void) { return card_probe() ? card.drv->id : NULL; }
+/* DSOUND reports DSCAPS_EMULDRIVER for "native" only while we feed a
+ * wave driver. A registered HAL plays the ring itself. */
+EXPORT LPCSTR WINAPI W98RW_SndDriver(void)
+{
+    if (drv16_primary)
+        return "dsound";
+    return card_probe() ? card.drv->id : NULL;
+}
 
 /* Opens the card at format f for this process. pump is not called (it
  * was, from WINMM's pump, until DirectSound got a thread of its own); the
@@ -39,7 +41,7 @@ EXPORT MMRESULT WINAPI W98RW_SndOpen(const WAVEFORMATEX *f, void (WINAPI *pump)(
     struct pcm p;
     if (!pcm(f, &p))
         return WAVERR_BADFORMAT;
-    MMRESULT r = card_open(&p);
+    MMRESULT r = card_open(&p, 1);
     if (r)
         return r;
     (void)pump;
@@ -78,6 +80,8 @@ EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)
         *size = card.ring_size;
     if (guard)
         *guard = card.guard;
+    if (drv16_primary)
+        return drv16_primary;
     return card.open ? card.ring : NULL;
 }
 

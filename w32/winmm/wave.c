@@ -368,7 +368,7 @@ EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DW
     struct wout *w = mem_alloc(sizeof *w);
     if (!w)
         return MMSYSERR_NOMEM;
-    MMRESULT r = card_open(&hw);
+    MMRESULT r = card_open(&hw, 0);
     if (r) {
         mem_free(w);
         return r;

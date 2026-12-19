@@ -58,7 +58,7 @@ virtual disks for write tests.
 | G06 | Done (#519) | Identify a VxD that needs real-mode initialisation or a larger global V86 data pool and show which load step becomes possible. [`NDIS2SUP` and `VRTWD.386`](../VXD-SURVEY.md#system-and-systemvmm32) asked 4096 bytes of [global V86 data](../cleanroom/vxd-services.md) and the loader had 1 KiB. Now the pool is 16 KiB and only the used part stays resident (5 KiB with both, 126 bytes for the kernel alone, 1 KiB before); the flags follow the DDK (TESTVXD, VXDTEST 15). `VRTWD.386` now initialises and stops later at the unidentified `INT 2Eh` function 0EBh; `NDIS2SUP` gets its block and stops at the temporary V86 data refused in Sys_Dynamic_Device_Init. Real-mode initialisation: 7 VxDs of the set outside the kernel's built-in ones have a real-mode entry in their LE header (`NDIS`, `NDIS2SUP`, `QEMMFIX`, `VFAT`, `VMCPD`, `VREDIR`, `VSERVER`); the kernel never calls it, and none of their results traces back to that: VFAT now runs in G04, see the results by revision ([VXD-SURVEY.md](../VXD-SURVEY.md#real-mode-initialisation)). |
 | G07 | Done (#517) | [INF selection](../DRIVERPACK.md#display-coverage-on-the-laptop-profiles) covers ten devices. [Installation on a disk copy](../DRIVERPACK.md#installing-on-a-disk-copy) is automated (`scripts/drvcheck.sh`): DRVINST `/F /A` on QEMU, the driver key, INF and files against host DRVINST, `fsck.fat`, then a restart with a display or sound check. QEMU VGA with BASE `boxv9x` passes after two display fixes; ES1370, Vinyl AC'97 and HDA install as selected, their sound checks fail (open issues below). |
 | G08 | Done (#457, #458) | [Pack report](#g08-driver-pack-survey) regenerated. [G09a](#g09-directsound-vxd) updates the totals for the DirectSound VxD. |
-| G09 | Partial (#469, #474, #475, #477) | [DirectSound VxD](#g09-directsound-vxd): sound VxDs link (G09a), a BASE sound VxD on 86Box registers its HAL (G09b); left: DirectSound plays through it (G09c). |
+| G09 | Done on ES1688 | [DirectSound VxD](#g09-directsound-vxd). Sound VxDs link (G09a), ES1688 registers its HAL (G09b) and DSTEST plays through its hardware primary in 86Box (G09c). |
 
 ### G08. Driver pack survey
 
@@ -91,7 +91,7 @@ failures.
 section 20), checked by DIOCTEST code 8. In the [pack report](../survey/driverpack-tables.md)
 VxDs that link rise from 177 to 199 of 300; sound folders with every file
 complete from 2 to 9 (AD1817, ALS1xx, ALS300, CM8330, ESS ISA, MediaGX,
-Mozart). Our DSOUND.DLL does not use a registered `IDsDriver` yet.
+Mozart).
 
 **G09b · A HAL registers.** Done (#469, #470, #471, #472, #473, #474, #475, #477).
 Load a BASE sound VxD on 86Box (ESS AudioDrive) and see its `dsound:
@@ -120,8 +120,13 @@ with VDSPROBE). SE gave no working wave control on this machine either
 (SNDTEST /W ends in a fatal exception 0D there), so wave playback with
 ES1688 on 86Box is left open below.
 
-**G09c · Hardware buffers.** DSOUND.DLL creates buffers through the
-registered `IDsDriver` (ring-0 calls from ring 3), DSTEST plays on it.
+**G09c · Hardware buffers.** Done on ES1688. [DSTEST /H](../testing/sound.md#directsound-on-a-sound-vxd)
+passed on the G09b machine. WINMM opens the registered
+[`IDsDriver`](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds)
+on its wave device's node. DSOUND.DLL mixes into the 32 KiB primary
+and all five expected tones were present in 86Box's recording. This
+driver reports no hardware secondary buffers. Other HALs and wave
+playback on ES1688 remain separate checks.
 
 ## Other open issues
 

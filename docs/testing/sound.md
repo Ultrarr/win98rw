@@ -182,7 +182,7 @@ recipe and scripts are in the private helpers repository
 | Check | Windows 98 SE | win98rw |
 |---|---|---|
 | SNDTEST /W | plays; FAIL 23: the driver lets a second `waveOutOpen` in | PASS (0.5 s in 510 ms, position 22050); a second open gets `MMSYSERR_ALLOCATED` from WINMM |
-| DSTEST | DirectSound through the driver's HAL (`YAMAHA DS-XG Direct Sound Driver`); FAIL 6 (a console window) | PASS, emulated over the wave driver (HAL use is [G09c](../plan/vxd.md#g09-directsound-vxd)) |
+| DSTEST | DirectSound through the driver's HAL (`YAMAHA DS-XG Direct Sound Driver`); FAIL 6 (a console window) | PASS over the wave driver in this run. [G09c](../plan/vxd.md#g09-directsound-vxd) covers the ES1688 HAL. |
 | RECTEST /T | FAIL 93: no capture buffer from the emulated capture device | PASS (`DS-XG Wave Recording`) |
 | RECTEST /R | the tone recorded: peak 16420, 99 % at 1000 Hz; FAIL 84 (the position runs ahead of the time) | PASS: peak 16420, 99 % at 1000 Hz, position 783 ms in 808 ms; DirectSoundCapture records it too |
 | Release | - | each test ends its process; the next one loads the driver again and passes (two SNDTEST runs) |
@@ -350,6 +350,25 @@ On real hardware (70CT, Z505LE, C1VP/C1MW, 20CT), please send the
 `DSTEST: mixer` lines: they show what the MMX kernels gain on a real
 Pentium MMX and Crusoe, which `-icount` in QEMU does not model
 ([directx/dsound.md](../directx/dsound.md)).
+
+### DirectSound on a sound VxD
+
+For [G09c](../plan/vxd.md#g09-directsound-vxd), use the G09b machine
+(86Box, Pentium MMX, ES1688 at 220h, IRQ 7, DMA 1) and a scratch disk
+with the ESS driver installed. Set `W98RW_SOUND=native` and run
+`W32RUN C:\TESTS\DSTEST.EXE /H`. Expect `DSTEST: driver dsound`,
+`DSTEST: PASS` and a kernel line `dsound: VxD 33f6 primary 32768 bytes`.
+The switch requires a hardware primary, checks pause and restart at
+`DSSCL_WRITEPRIMARY`, then runs the usual mixing, streaming and
+reopen tests. A missing card or fallback to wave headers fails this run.
+
+The ES1688 run passed at 22050 Hz, stereo, 16 bits. The play cursor
+moved 52 times in 0.6 s, the stream wrapped and the one-shot ended in
+385 ms. The 86Box recording (OpenAL Soft wave output, converted from
+extensible PCM to ordinary 16-bit PCM) passed the five tone checks
+in `scripts/wavcheck.py` with `440:400 440+1500:300 880:300 2000:450
+1200:200`. This tests the DirectSound primary. The separate
+[ES1688 waveOut issue](../plan/vxd.md#other-open-issues) remains open.
 
 ## Recording
 

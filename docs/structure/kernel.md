@@ -20,6 +20,7 @@
 | `p6emu.c` | the DPMI host's emulation of Pentium Pro instructions (CMOVcc, FCMOVcc, FCOMI) on older CPUs |
 | `swap.c` | the swap file: made when first needed, its runs on the disk, slots, paging out by the clock in batches and back in on a fault ([SWAP.md](../SWAP.md)) |
 | `fmap.c` | pages of files: programs' images and views of file mappings read from their files when first touched, segments, the vendor API's 306h-308h ([SWAP.md](../SWAP.md#pages-of-files)) |
+| `dsound.c` | [DirectSound VxD primary](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds) for WINMM (vendor API 41Dh), DMA mapping, position, playback and cleanup |
 | `kdrv.c` | services for ring-3 drivers (vendor API 400h–405h, 40Ch–40Eh, 41Ch): clock, linear to physical address, IRQs with an acknowledge program (ports or memory-mapped registers) and a counter, device memory mapped uncached or write combining (PAT, else a variable MTRR), physically contiguous memory for bus masters, the audio commands of the kernel's CD-ROM drives for WINMM's `cdaudio` (41Ch) |
 | `pcspk.c` | the PC speaker (vendor API 406h–40Bh): samples by pulse width from IRQ 0's fast path in `isr.asm` (the PIT at the carrier, the kernel's timer every k-th tick, `vtd.c`), the clock checked against the RTC while they play, tones |
 | `input.c` | the input queue for DirectInput and USER32 (vendor API 410h–414h): keys with their time from port 60h, the kernel's PS/2 mouse driver on IRQ 12, the game port read (port 201h) |

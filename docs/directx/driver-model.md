@@ -240,7 +240,8 @@ Our runtime keeps the DDK's division of work but not its 16-bit plumbing.
    - HEL: our blitters (x86/MMX), Mode X, software rasterizer, mixer
    - our chip drivers (32-bit DLLs, register level)
    - native driver host: 16-bit display driver + mini-VDD + vendor HAL DLL
-     (not started: sound VxD with IDsDriver, VJoyD mini-drivers)
+     sound VxD with IDsDriver for primary playback
+     (not started: VJoyD mini-drivers)
 ```
 
 Rules for the internal interface:
@@ -253,9 +254,10 @@ Rules for the internal interface:
    command set plus the DX8/9 additions we use. Execute buffers and
    `DrawPrimitive` (DX3/DX5) are translated by the front end. The software
    rasterizer is a DP2 provider like any driver.
-3. **DirectSound part:** an `IDsDriver`-like buffer interface. The software
-   mixer writes into one hardware buffer of a card driver; a card with
-   hardware mixing (DS-XG) gets secondary buffers directly.
+3. **DirectSound part.** The software mixer writes into the primary
+   buffer of a card driver, including a [sound VxD's
+   `IDsDriver`](dsound.md). Hardware mixing of secondary buffers
+   (for example on DS-XG) remains open.
 4. **Input:** kernel event queues (keyboard scan codes, mouse deltas,
    joystick samples) read by DINPUT and by USER32.
 5. **Mode setting:** one owner of the display (kernel display-owner API of
