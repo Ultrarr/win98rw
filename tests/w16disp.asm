@@ -648,6 +648,7 @@ fix_deletedc equ $ - 4
         call    copy4
 %endif
 %ifdef BANKED
+        mov     [halinfo + 434], ds     ; lpModeInfo
         call    vdd_register
 %endif
         mov     ax, [fbbase]            ; fpPrimary and the heap after the screen
@@ -866,12 +867,26 @@ vidmem_tf:
 %endif
         times 45 dd 0
         dd      60
-        dd      0, 0, fourcc, 0, 0
+        dd      0, 0, fourcc
+%ifdef BANKED
+        dd      2, bank_modes
+%else
+        dd      0, 0
+%endif
 %endif
 %ifdef AGP
         dd      5, 0, 0, 0, 0, 0        ; primary display, GetDriverInfo set; PDEVICE, hInstance at run time
 %else
         dd      1, 0, 0, 0, 0, 0        ; primary display; PDEVICE, hInstance set at run time
+%endif
+%ifdef BANKED
+bank_modes:
+        dd      640, 480, 640, 8
+        dw      1, 0
+        dd      0, 0, 0, 0
+        dd      320, 240, 960, 24
+        dw      0, 0
+        dd      -1, -1, -1, 0           ; CIRRUSMM's 24 bpp masks
 %endif
 bmi:    dd      40, 640, -480
         dw      1, DEPTH
