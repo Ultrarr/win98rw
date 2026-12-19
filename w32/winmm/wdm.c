@@ -80,6 +80,7 @@ struct side {
     u32 done;                           /* reading: ring offset up to which the reads finished */
     u32 head, tail;                     /* pieces sent and finished */
     u32 sent;                           /* bytes sent since the open */
+    u32 silence;                        /* bytes the hardware played past the last write */
     u32 off[NQ];                        /* where each piece in flight starts */
     KSSTREAM_HEADER hdr[NQ];
     OVERLAPPED ov[NQ];
@@ -296,7 +297,7 @@ static int side_open(struct side *s, const struct pcm *f, u8 *ring, u32 size)
     if (s->piece > size / 8 / frame * frame)
         s->piece = size / 8 / frame * frame;
     s->next = s->done = 0;
-    s->head = s->tail = s->sent = 0;
+    s->head = s->tail = s->sent = s->silence = 0;
     return MMSYSERR_NOERROR;
 }
 
@@ -355,13 +356,19 @@ static int send_piece(struct side *s, DWORD code)
     return 1;
 }
 
-/* how far the hardware played since the open (bytes), or -1 */
+/* Report how many submitted bytes the hardware played since the open. */
 static int played(struct side *s, u32 *n)
 {
     KSAUDIO_POSITION p;
     if (!prop(s->pin, &set_audio, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, NULL, 0, &p, sizeof p, NULL))
         return 0;
-    *n = (u32)p.PlayOffset;
+    /* WaveCyclic plays silence on underrun. Count only submitted
+     * bytes, or sent - played wraps and no more writes are queued. */
+    *n = (u32)p.PlayOffset - s->silence;
+    if ((int)(*n - s->sent) > 0) {
+        s->silence += *n - s->sent;
+        *n = s->sent;
+    }
     return 1;
 }
 

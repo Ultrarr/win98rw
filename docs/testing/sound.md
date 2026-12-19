@@ -319,12 +319,41 @@ does not copy. The same backend drives AC97WDM in CI: SNDTEST check 36
 0.5 s) saw the position 20 ms ahead before the change and 2 ms behind
 after it.
 
-Open: the pin refuses 11025 Hz stereo (SNDTEST FAIL 40; SE converts in
-KMixer). Recording 2 × 250 ms: win98rw records 44.1 and 48 kHz stereo
+The pin refuses 11025 Hz stereo (SNDTEST 40 in the original run).
+SE converts in KMixer. See the [WINMM retry](#hd-audio-rate-conversion-and-underruns).
+Recording 2 × 250 ms: win98rw records 44.1 and 48 kHz stereo
 in real time (buffers back at 277 and 551 ms) but 22.05 kHz mono at
 half speed (573 and 1097 ms); SE has no reference here, its capture
 stream is not paced by QEMU (both buffers back after 33 ms with every
 backend).
+
+### HD Audio rate conversion and underruns
+
+On QEMU with `-cpu coreduo -m 128 -device intel-hda -device hda-duplex`,
+install only the HDA package from EXTRA 71694ea with DRVINST
+`/F /A`, then reboot with the PC speaker disabled. Run SNDTEST /T
+and DSTEST /T. This checks playback after installation independently
+of the [full pack selection test](../DRIVERPACK.md).
+
+The Pentium MMX system image from d9baafc reproduced SNDTEST 40.
+Retrying the open at a higher rate fixed that check. After pause,
+restart and reset, the hardware position could pass the last write.
+The unsigned count of outstanding bytes then prevented more writes.
+With [underrun accounting](../WDM.md#winmm-on-a-wdm-sound-driver)
+and rate conversion, three boots passed SNDTEST. The 300 ms stereo
+buffer took 325, 330 and 335 ms. The three-loop buffer returned
+3,306 source samples each time (check 47).
+
+In the same runs DSTEST 42 reported 166, 174 and 176 ms for a
+300 ms one-shot. The middle run used the WAV backend. Its capture
+contains about 300 ms at 1200 Hz after the 2000 Hz stream. Compare
+guest time with captured audio before changing the mixer or test
+limits. The first and last runs used the null audio backend.
+
+With the same installed disk and WAV backend, adding
+`-icount shift=4,align=off,sleep=on` gave 333 ms for SNDTEST 41
+and 408 ms for DSTEST 42. Both suites passed. This is a timing
+control. Keep the ordinary QEMU run in the comparison.
 
 ## DirectSound
 

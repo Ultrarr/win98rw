@@ -382,7 +382,7 @@ main at 23dfe0c with the two fixes below, Pentium MMX build, QEMU 8.2:
 | `vga` | QEMU VGA `1234:1111` | BASE `boxv9x.inf`, QEMU SVGA PCI | PASS: `BOXVMINI.DRV` owns the 640×480×8 desktop, `DISPCHK /I` reads back what it wrote |
 | `es1370` | Ensoniq `1274:5000` | EXTRA `EAPCI95.INF` (`EAPCI.VXD`, `EAPCI95.DRV`, 11 files) | FAIL: the `.DRV` loads with its node, then shows "cannot load MIDI waveset" and waits for a click |
 | `ac97` | Intel AC'97 `8086:2415` | EXTRA `VinylCmp.inf` (WDM), newer than `VALCX95.INF` | FAIL: plays through WDM, but SNDTEST 36 (0.5 s done in 13 ms) and DSTEST 42 |
-| `hda` | Intel HDA `8086:2668` | EXTRA `HDA.inf` (WDM) by `PCI\CC_0403` | FAIL: SNDTEST 40, the pin refuses 11025 Hz stereo, known since [F02](WDM.md#drivers-from-the-driver-pack); DSTEST passes |
+| `hda` | Intel HDA `8086:2668` | EXTRA `HDA.inf` (WDM) by `PCI\CC_0403` | FAIL: SNDTEST 40, the pin refuses 11025 Hz stereo. DSTEST passed in this run. See the [later WINMM checks](testing/sound.md#hd-audio-rate-conversion-and-underruns). |
 
 Installation, selection, files and the file system passed on all four.
 The first runs found two faults on the display path, now fixed: the
@@ -391,6 +391,25 @@ BOXV9X's LibMain found no frame buffer ([configmg.md](cleanroom/configmg.md#2-th
 and DIBENG's `CreateDIBPDevice` made its screen bottom-up
 ([win16-display.md](cleanroom/win16-display.md)). The sound results are
 open issues of [G07](plan/vxd.md#other-open-issues).
+
+### Sound checks with individual packages
+
+On the d9baafc Pentium MMX image, install one package at a time from
+EXTRA 71694ea with DRVINST `/F /A`. Reboot QEMU with
+`-cpu pentium,mmx=on -m 64`, the corresponding sound device, the null
+audio backend and the PC speaker disabled. Run SNDTEST and DSTEST with
+`/T`. This isolates playback from driver selection.
+
+* ES1370 installed 11 files. Before the restart, SHA-256 checks of
+  `EAPCI2M.ECW` and `EAPCI4M.ECW` in `WINDOWS\SYSTEM` matched the pack.
+  `DEFAULT.ECW` matched the 2 MB bank. The driver still reported that
+  it could not load the MIDI waveset after restart.
+* Vinyl AC'97 failed SNDTEST 36 with both the original WINMM and the
+  [HDA fixes](testing/sound.md#hd-audio-rate-conversion-and-underruns).
+  The 500 ms buffer completed in 19 and 36 ms respectively. Both runs
+  failed DSTEST 16 (stationary cursor). With the updated WINMM and
+  `-icount shift=4,align=off,sleep=on`, the same buffer completed in
+  31 ms and DSTEST failed at 42.
 
 ## Compatibility
 
