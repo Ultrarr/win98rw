@@ -27,12 +27,12 @@ setup program where it has one.
 | Winamp 2.9x, IrfanView 4.44 | MP3 playing, skins, preferences; BMP and JPEG viewing | #65, #77 | Winamp's browser window stays empty (it hosts Internet Explorer) |
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
-| Diablo 1.08 | setup, the game | #197 | |
+| Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu) | #197 | |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | the game in QEMU, [Dungeon Dilemma on the 86Box Rage Pro PCI](#jazz-jackrabbit-2-on-rage-pro-pci) with ATIR3 (HAL enabled or disabled) and with VBE | keep activation after the splash closes and share the Win16 log across processes | |
 | Fallout (`FALLOUTW.EXE`) | setup, the movies with sound, menu, a new game | #201 | |
 | Quake II 3.24 | InstallShield 5 setup from the CD, the software renderer at 640x480 in 8 bpp, DirectSound, the time demo | #203, #205 | |
-| Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, the map, level 1 | #211 | |
+| Dungeon Keeper (`KEEPER95.EXE`) | InstallShield 3 setup, intro, menu, [the map, level 1 and exit](#installed-games-on-qemu) | #211 | |
 | MechWarrior 2: Mercenaries | setup, Smacker intro, menu and Instant Action in the earlier run. [#438 recheck](directx/ddraw-games.md#next-tasks) reached the sim without a sound card | #214 | [SB16 menu stop](plan/directx.md#f05a-mercenaries) under investigation. Setup rates the CD-ROM drive below 2X but Next works. |
 | Age of Wonders | InstallShield 5 setup, the launcher, the intro video (Indeo 3), menu, a campaign scenario | #215, #218 | |
 | Need for Speed II SE | intro, menu and race on the software renderer, including the 86Box GD5429 VLB with banked VBE and CIRRUSMM.DRV ([measurements](BENCH.md#nfs-ii-se-on-the-86box-gd5429)); intro, menu, race and exit on the 86Box Rage Pro PCI with ATIR3 and its HAL, the same DirectDraw calls as SE ([B09](directx/ddraw-games.md#need-for-speed-ii-se-and-iii-on-the-rage-pro-pci)) | #223, #244, #279, #280 | |
@@ -43,6 +43,33 @@ setup program where it has one.
 | Half-Life 1.0 | setup, the menu full screen and in a window, a new game on the software renderer: on 86Box with the audio tracks the tram ride runs with its CD music, 46 frames a second against SE's 50 (B06) | #225, B06 | a new game needs the disc's audio tracks (86Box, a real drive); the buttons of the difficulty menu show the background until the focus has passed over them |
 | X-COM Collector's Edition (UFO Defense, Terror from the Deep) | InstallShield 5 setup, both games: menu, the globe, a base; UFO Defense: an interception, a landing and a ground assault (equipment, two turns) | the first Flip without `DDFLIP_WAIT` of each frame is refused as on Windows 98 SE, and the game flips on its second try | Terror from the Deep battles not tried. A copy made without the setup needs its empty `MISSDAT` and `GAME_1`…`GAME_10` folders, or the game stops when a mission starts |
 | Dune Runner, Windows version | the CD's autorun and installer (a 16-bit DPMI program in a DOS window), its Start menu shortcuts, intro, menus, a race | #227, #228, #232, B05 | without a 320x240 mode (VBE in QEMU) the race runs in a 320x240 window drawn by GDI, as the game chooses; its menu, a window over it and Alt+Tab work. With `W98RW_DISPLAY=CIRRUSMM.DRV` (and `CIRRUSMM.DLL` in the system folder for its DirectDraw HAL) the race runs full screen at 320x240 with the right colours, as on SE with that driver (#496); without the HAL DLL it runs in the window. The "bail out" question is not shown |
+
+### Installed games on QEMU
+
+On d9baafc the Pentium MMX build ran on QEMU's Pentium III with
+64 MiB, standard VGA, a 640×480×8 desktop and sound disabled.
+Each game started on a separate copy of the system disk. The CD
+stayed in the drive. These runs used the shipping DirectDraw DLL
+without DXLOG. The [call log](directx/ddraw-games.md) covers earlier
+scenes, so its coverage does not extend to the levels below.
+
+* **Diablo** (installed product version 1.0.8.1). Run setup from
+  the CD, enter `C:\Diablo` in the empty
+  directory field and select Play Diablo. No separate update was
+  applied. Start a single-player Warrior in Tristram, walk to the
+  cathedral and take the stairs marked **Down to dungeon**. Tab
+  displayed the automap with **Level: 1**. Quit Diablo returned to
+  the desktop.
+* **Dungeon Keeper.** Use the CD data track, decline the DirectX 3
+  update and keep the default installation directory. Run
+  `"C:\Program Files\Bullfrog\Keeper\Keeper95.exe"`. After the
+  intro, Start New Game opened the campaign map. Selecting the
+  first flag loaded the dungeon heart and the treasure room
+  tutorial with 2,500 gold. The camera scrolled with the arrow
+  keys. The mode log showed 320×200 for the intro, 640×480 for
+  the menu and 640×400 for the level, all at 8 bpp. Leaving the
+  level returned to the map, then the menu. Quit restored the
+  desktop. This checks the installed game without CD audio.
 
 ### Worms Armageddon on Rage Pro PCI
 
@@ -243,6 +270,29 @@ In another run with BASE and W98RW_DDHAL=1 the last sample recorded
 4,575 Blt calls and 4,575 Flips through Dungeon Dilemma. The DirectDraw
 trace saw no BltFast, colour key, or submission to the driver's Blt
 callback. These are cumulative counts from a diagnostic build.
+
+#### Level transition and restart
+
+On d9baafc the same 129 files matched the version 1.23 set by
+SHA-256. Use the single-player defaults and type `jjnext` during
+Dungeon Dilemma to exercise level loading without playing through
+the level. In the pause menu choose Quit and confirm, then quit
+from the main menu past the credits. Keep the shell running.
+
+On the [QEMU profile above](#installed-games-on-qemu), the new
+castle scene appeared, the game returned to the menu and the
+desktop, and launching the same executable from Run reached
+Dungeon Dilemma again. The second exit also restored the desktop.
+
+On the 86Box PCI profile above with ATIR3 and `W98RW_DDHAL=1`,
+`JAZZ2.LOG` recorded the game loops for Dungeon Dilemma
+(`CASTLE1.j2l`) and Knight Cap (`castle1n.j2l`). The first process
+returned 0. The second launch from the same controller reported
+an access violation at BF72EB38h reading B89D3984h just after
+`VID: Checking for available video modes`. The same pair of
+addresses appeared on another restart after exiting at the menu.
+BF72EB38h is in the copy loop in this build of W16HOST.DLL.
+The address alone does not identify the caller.
 
 ## DOS programs
 
