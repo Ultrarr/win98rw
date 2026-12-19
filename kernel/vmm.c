@@ -267,12 +267,14 @@ static void pm_slots_out(struct regs *r, const struct pm_save *s)
 }
 
 /* Map_Flat: AH, AL = offsets in the client register structure of a
- * segment register and an offset register (AL = -1: offset 0). EAX = the
+ * selector and an offset (AL = -1: offset 0). EAX = the
  * linear address, -1 if the selector is not valid. */
 static u32 map_flat(const struct regs *r, u32 ax)
 {
     const u8 *cr = (const u8 *)&r->edi;
     u8 so = (u8)(ax >> 8), oo = (u8)ax;
+    if ((oo != 0xFF && oo > 0x44) || so > 0x46)
+        return (u32)-1;
     u32 off = oo == 0xFF ? 0 : *(const u32 *)(cr + oo);
     u16 seg;
     if (r->eflags & EFL_VM) {
@@ -290,7 +292,14 @@ static u32 map_flat(const struct regs *r, u32 ax)
     case 0x3C: seg = (u16)(pm_slots ? r->v86_ds : r->ds); break;
     case 0x40: seg = (u16)(pm_slots ? r->v86_fs : r->fs); break;
     case 0x44: seg = (u16)(pm_slots ? r->v86_gs : r->gs); break;
-    default: return (u32)-1;
+    default:
+        /* A packed 16:16 pointer in one client register (EAPCI.VXD
+         * uses Client_EBP). Skip the reserved PUSHAD slot at 0Ch. */
+        if (oo > 0x1C || (oo & 3) || oo == 0x0C || so != oo + 2)
+            return (u32)-1;
+        seg = (u16)(off >> 16);
+        off &= 0xFFFF;
+        break;
     }
     u32 base = dpmi_sel_base(seg);
     if (!base && seg < 4)
@@ -315,11 +324,16 @@ static int map_flat_selftest(void)
     memset(&r, 0, sizeof r);
     r.es = 0x0F;                    /* an LDT selector nobody has: base 0 */
     r.ebx = 0x10;
-    struct pm_save sv;
+    struct pm_save sv = { 0 };
     pm_slots_in(&r, &sv);
     int ok = r.v86_es == 0x0F && dpmi_sel_base(SEL_HOSTCODE);
     r.v86_es = SEL_HOSTCODE;        /* the VxD's Client_ES */
     ok = ok && map_flat(&r, 0x3810) == dpmi_sel_base(SEL_HOSTCODE) + 0x10;
+    /* AudioPCI passes the selector in the top half of Client_EBP.
+     * Even with a 32-bit segment it must not be added to the offset. */
+    r.ebp = ((u32)SEL_HOSTCODE << 16) | 0x7D16;
+    ok = ok && map_flat(&r, 0x0A08) == dpmi_sel_base(SEL_HOSTCODE) + 0x7D16;
+    ok = ok && map_flat(&r, 0x0A10) == (u32)-1 && map_flat(&r, 0x0E0C) == (u32)-1;
     pm_slots_out(&r, &sv);
     ok = ok && r.es == SEL_HOSTCODE && !r.v86_es && map_flat(&r, 0x3810) == dpmi_sel_base(SEL_HOSTCODE) + 0x10;
     return ok;
@@ -3148,7 +3162,7 @@ static void register_more(void)
     if (boot.testmode && !vmmpage_selftest())
         panic("VMM page ownership selftest failed");
     if (boot.testmode && !map_flat_selftest())
-        panic("Map_Flat Client_ES selftest failed");
+        panic("Map_Flat selftest failed");
     vmmev_services(reg);            /* events and time-outs (vmmev.c) */
     creg(0x7A, c_build_desc);
     creg(0x76, c_alloc_gdt);

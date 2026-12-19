@@ -134,12 +134,15 @@ playback on ES1688 remain separate checks.
   `device=` (or on the `W98RW` line) and its `.DRV` in `W98RW_DISPLAY`
   after a restart; Windows 98's VDD loads the mini-VDD named by the
   driver key ([DRIVERPACK.md](../DRIVERPACK.md#what-loads-an-installed-driver), G07)
-- [ ] ES1370 with `EAPCI95.INF` (G07) reports "cannot load MIDI waveset"
-  after restart. The [installed banks](../DRIVERPACK.md#sound-checks-with-individual-packages)
-  match the originals. Check which file the driver opens at run time.
+- [ ] ES1370 with `EAPCI95.INF` (G07) now loads the
+  [default waveset](../DRIVERPACK.md#sound-checks-with-individual-packages).
+  Repeat SNDTEST 29 and DSTEST 16 with working
+  [register accesses](../testing/sound.md#es1370-register-check-on-qemu-g07).
+  MIDI playback is unverified.
 - [ ] Vinyl AC'97 WDM on QEMU's AC'97 (G07) still completes playback
   early in [SNDTEST 36](../DRIVERPACK.md#sound-checks-with-individual-packages).
-  Compare the cursor and completion times with SE.
+  The pin reports submitted bytes as played before starting. Compare
+  request completion and captured audio with SE.
 - [ ] [HDA on QEMU](../testing/sound.md#hd-audio-rate-conversion-and-underruns)
   (G07): SNDTEST now passes. DSTEST 42 passes with instruction
   counting but reports an early end with the default clock. Check

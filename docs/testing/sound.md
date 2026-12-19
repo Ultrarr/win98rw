@@ -199,6 +199,50 @@ Full duplex is not tried (WINMM drives one card stream at a time).
 output source is not one of the automation's streams), so playback is
 judged by the driver's completion times and positions.
 
+### ES1370 register check on QEMU (G07)
+
+The [AudioPCI run](../DRIVERPACK.md#sound-checks-with-individual-packages)
+reported 5512 Hz on channel 0 and 705600 Hz on channel 1. These are
+also the rates in a [QEMU development list report](https://www.mail-archive.com/qemu-devel%40nongnu.org/msg1231502.html)
+about partial register accesses. Check the emulator independently
+of the guest driver. Start a stopped PC without a guest disk:
+
+```
+qemu-system-i386 -S -nodefaults -nic none -machine pc -display none -monitor none -qtest stdio -qtest-log none -audiodev none,id=test -device ES1370,addr=03.0,audiodev=test
+```
+
+In qtest, select PCI 00:03.0, verify the ID (50001274h), assign
+the I/O BAR at C000h and enable I/O decoding. Write the control
+register, read its upper half and change the same bits using three
+access widths. End the emulator after the last read.
+
+```
+outl 0xcf8 0x80001800
+inl 0xcfc
+outl 0xcf8 0x80001810
+outl 0xcfc 0xc001
+inl 0xcfc
+outl 0xcf8 0x80001804
+outw 0xcfc 1
+outl 0xc000 0x1e0000
+inl 0xc000
+inw 0xc002
+inb 0xc002
+outw 0xc002 0x3e
+inl 0xc000
+outb 0xc002 0x2e
+inl 0xc000
+outl 0xc000 0x3e0000
+inl 0xc000
+```
+
+On QEMU 11.1.93 (148a6f05c2), the first control read returned
+001E0000h. The word and byte reads at offset 2 returned FFFFh and
+FFh. Both partial writes left the register at 001E0000h. The final
+32-bit write changed it to 003E0000h. Repeat the sound tests with
+an emulator where the partial accesses work. This check establishes
+an emulator issue independently of any guest-side playback problems.
+
 ### MIDI input on 86Box (F03)
 
 `midiIn*` works through a native driver's MIDI input devices
@@ -354,6 +398,10 @@ With the same installed disk and WAV backend, adding
 `-icount shift=4,align=off,sleep=on` gave 333 ms for SNDTEST 41
 and 408 ms for DSTEST 42. Both suites passed. This is a timing
 control. Keep the ordinary QEMU run in the comparison.
+
+The G07 repeat with the rebuilt i486 kernel and W16HOST passed
+SNDTEST in both modes. DSTEST 42 measured 229 ms with the default
+clock (failed) and 421 ms with instruction counting (passed).
 
 ## DirectSound
 

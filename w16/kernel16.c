@@ -1085,7 +1085,13 @@ static u32 fit(segptr p, u32 n)
 
 static u32 lread16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), fit(D(f, 2), A(f, 0)), 0); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
 static u32 lwrite16(struct w16frame *f) { u32 r = rw(A(f, 6), P(f, 2), fit(D(f, 2), A(f, 0)), 1); return r == 0xFFFFFFFFu ? 0xFFFF : r; }
-static u32 hread16(struct w16frame *f) { return rw(A(f, 8), P(f, 4), fit(D(f, 4), D(f, 0)), 0); }
+static u32 hread16(struct w16frame *f)
+{
+    u32 got = rw(A(f, 8), P(f, 4), fit(D(f, 4), D(f, 0)), 0);
+    if (w16_trace)
+        w16_log("_hread(%x, %x, %x) -> %x", A(f, 8), D(f, 4), D(f, 0), got);
+    return got;
+}
 static u32 hwrite16(struct w16frame *f) { return rw(A(f, 8), P(f, 4), fit(D(f, 4), D(f, 0)), 1); }
 
 static u32 llseek16(struct w16frame *f)          /* (h, offset, origin) */
