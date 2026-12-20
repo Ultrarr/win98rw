@@ -358,6 +358,26 @@ only where retrying the operation is safe.
    Keep FSTEST and SWAPTEST passing, repeat the 486 suite and
    review the remaining compatibility checks before enabling the pass.
 
+### File system follow-up
+
+These items are independent of the scheduling decision unless a change
+introduces a new failure. Preserve the known failing controls for each.
+
+- [ ] Check [final close](../BENCH.md#h02b-holding-the-directory-sector)
+  under cache pressure, then verify rename, deletion and removal.
+- [ ] Propagate real [IFSMgr commit errors](../BENCH.md#h02b-ifsmgr-commit-results).
+  Test missing methods, DOS commits and the drive's own cache flush
+  separately. Check two files on one disk as well as two drives.
+- [ ] Fail a FAT update while [trimming an extension](../BENCH.md#h02b-partial-append-and-reserved-clusters)
+  and check both tables. Keep device change detection separate from
+  recovering a failed write on the original medium.
+- [ ] Check [ATA buffer placement](../BENCH.md#h02b-retry-desktop-and-memory)
+  when revisiting memory use. The measured extra 4 KiB is acceptable
+  for the 8 MiB minimum. Continue checking for growth across runs.
+- [ ] Keep [bounded explicit flush](../BENCH.md#h02b-flush-batch-sizes)
+  separate from the completed WriteFile switch. Check the final error
+  and the sum of write and flush times before changing flush policy.
+
 ### System DLL preemption
 
 Keep the existing shared-area exclusion by default. An explicit wait

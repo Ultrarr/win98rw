@@ -47,6 +47,9 @@ Use the fixed I09 values and fresh controls for the current H02b work.
 Finish the
 [compatibility checks](testing/win32.md#responsiveness-on-the-486) and
 resolve the remaining variation before accepting a new switch point.
+Track [independent file system issues](plan/win32.md#file-system-follow-up)
+separately. Bring one back into the critical path if the new switch
+introduces data loss or changes the visible result.
 Keep the current [normal and optional builds](testing/win32.md#comparing-write-completion-on-the-486)
 separate. The optional post-drain pass is off by default. Loader and
 driver waits are still experiments.

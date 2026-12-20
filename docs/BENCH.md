@@ -1796,6 +1796,31 @@ wrap between samples. The measurements establish clock disagreement
 even without a transfer. They do not isolate interrupt losses from
 emulator scheduling. Keep the TSC comparison separate and report both.
 
+### H02b write pass on growth9
+
+[Three rotating rounds](bench/h02b-growth9-pass.json) used fresh FAT16
+copies with 20 MiB on QEMU. The order was I09, growth9, pass14, then
+growth9, pass14, I09 and finally pass14, I09, growth9. The two current
+builds used identical W98RW.SYS. Only pass14 enabled the final pass in
+KERNEL32. The timer runs used 486 with TSC and IDE limited to 1 MiB/s.
+Each gap is the largest interval between runs of the peer during a
+2 MiB write. Totals add the write and flush from the same boot.
+
+| Build | Write gaps (ms) | Median (ms) | Write plus flush (ms) | Median (ms) | FILECTRL reads |
+|---|---|---:|---|---:|---|
+| I09 | 1635, 1630, 1636 | 1635 | 1905, 1890, 1907 | 1905 | 6, 6, 17 |
+| growth9 | 1630, 1629, 1639 | 1630 | 1899, 1882, 1913 | 1899 | 4, 6, 9 |
+| pass14 | 69, 45, 53 | 53 | 1900, 1901, 1874 | 1900 | 63, 63, 59 |
+
+The current median gap fell by 96.7%. The [earlier 43 ms](#h02b-isolated-write-repeat)
+was a separate result. Median total time changed by 1 ms. Flush gaps
+with the pass were 269, 271 and 223 ms. A synchronous flush can still
+stall a peer. FILECTRL ran separately on plain 486. Even both controls
+made progress in this series. All nine completed boots matched the
+expected two MiB on disk and ran LOADTEST. On the first pass14 attempt
+the boot loader reported a 386 before kernel entry. The table uses
+the repeated boot with unchanged settings.
+
 ### H02b isolated write repeat
 
 [Three isolated pairs per probe](bench/h02b-coop-serial.json) compare

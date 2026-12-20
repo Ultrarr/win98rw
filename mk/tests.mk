@@ -164,6 +164,7 @@ WAITFLAGS := -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 -Wl,--minor-os
 $(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c
 $(B)/INIRACE.EXE: tools/diskbg/inirace.c
 $(B)/WRITEC.EXE: tools/diskbg/writecheck.c
+$(B)/WRITEPAS.EXE: tools/diskbg/writepass.c
 $(B)/NODECAP.EXE: tools/diskbg/nodecap.c
 $(B)/FSDCAP.EXE: tools/diskbg/fsdcap.c
 $(B)/IOLIFE.EXE: tools/diskbg/iolife.c
@@ -174,7 +175,7 @@ $(B)/LOADFAIL.EXE: tools/diskbg/loadfail.c
 $(B)/LDOWNER.EXE: tools/diskbg/ldowner.c
 $(B)/WAITPROB.EXE $(B)/INIRACE.EXE $(B)/WRITEC.EXE $(B)/MEMCHECK.EXE \
 $(B)/IOLIFE.EXE $(B)/FILECTRL.EXE $(B)/LOADTEST.EXE $(B)/LOADFAIL.EXE \
-$(B)/NODECAP.EXE $(B)/FSDCAP.EXE $(B)/LDOWNER.EXE:
+$(B)/NODECAP.EXE $(B)/FSDCAP.EXE $(B)/LDOWNER.EXE $(B)/WRITEPAS.EXE:
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
 

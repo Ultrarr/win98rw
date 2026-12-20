@@ -1,0 +1,185 @@
+/* SPDX-License-Identifier: GPL-2.0-or-later */
+/* python3 tests/host/writeyield.py
+ * Use the real KERNEL32 code with a scripted vendor call and a synchronous
+ * observer in place of the scheduler. This checks ordering, not elapsed time. */
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../../common/vendor/files.h"
+
+#ifndef EXPECT_FINAL
+#define EXPECT_FINAL K32_WRITE_PASS
+#endif
+
+typedef uint8_t u8;
+typedef uint16_t u16;
+typedef uint32_t u32, DWORD, HANDLE;
+typedef DWORD *LPDWORD;
+typedef const void *LPCVOID;
+typedef void *LPOVERLAPPED;
+typedef int BOOL;
+#define LOCALCALL static
+#define EXPORT
+#define WINAPI
+enum {
+    FALSE, TRUE, H_FILE, FILE_HANDLE = 12, KERNEL_HANDLE = 17,
+    ERROR_INVALID_FUNCTION = 1, ERROR_FILE_NOT_FOUND = 2, ERROR_PATH_NOT_FOUND = 3,
+    ERROR_TOO_MANY_OPEN_FILES = 4, ERROR_ACCESS_DENIED = 5, ERROR_INVALID_HANDLE = 6,
+    ERROR_NOT_ENOUGH_MEMORY = 8, ERROR_NO_MORE_FILES = 18, ERROR_FILE_EXISTS = 80,
+    ERROR_DISK_FULL = 112, ERROR_BUSY = 170, ERROR_NOACCESS = 998
+};
+struct thread { u16 io_file; u8 io_owned; };
+struct hobj { u16 dos; u32 code; };
+struct rm { u32 eax, ebx, ecx, edx; };
+static struct thread self;
+static u32 caller_pc, last_error;
+static struct hobj *h_get(HANDLE h, int type);
+static u32 kio_call(u32 fn, u32 *b, u32 *c, u32 *d, const void *src, void *dst);
+static void k32_pass(void);
+#define k32_self() (&self)
+#define SETERR(e) (last_error = (e))
+#define ini_changed() ((void)0)
+#define con_obj(h) (-1)
+#define pipe_is(h) 0
+#define con_write_file(...) (abort(), 0)
+#define pipe_write(...) (abort(), 0)
+#define wdm_rw(...) (abort(), 0)
+static u8 xb[32768];
+#define xb_off(p) 0
+#define dos(r) (abort(), 0)
+
+/* The branch and threshold in K32_WAITS come from k32.h. Only the
+ * return address is simulated, independently of the host's pointer size. */
+#define __builtin_return_address(depth) caller_pc
+#include "writeyield.inc"
+#undef __builtin_return_address
+
+enum mode { DIRECT, SHARED, PROFILE, NO_COUNT, REUSE, CANCEL };
+struct scenario {
+    const char *name;
+    enum mode mode;
+    u32 length, drains;              /* bit i means EDX cleared by call i */
+    u32 count, error;               /* last ECX and vendor error */
+    u32 expected, total;            /* Win32 error and bytes accepted by all calls */
+};
+static const struct scenario *test;
+static struct hobj file;
+static u8 data[2 * KIO_CHUNK + 1];
+static u32 calls, passes, accepted, published, final;
+
+#define CHECK(cond) do { if (!(cond)) { \
+    fprintf(stderr, "writeyield %s: %s (call %u, pass %u)\n", test->name, #cond, calls, passes); \
+    exit(1); \
+} } while (0)
+
+static struct hobj *h_get(HANDLE h, int type)
+{
+    CHECK(!final && h == FILE_HANDLE && type == H_FILE);
+    return &file;
+}
+
+static u32 kio_call(u32 fn, u32 *b, u32 *c, u32 *d, const void *src, void *dst)
+{
+    CHECK(!final && calls == passes && calls < 3);
+    CHECK(fn == W98RW_FS_WRITE && *b == KERNEL_HANDLE);
+    CHECK(src == data + accepted && !dst && *d == test->length);
+    CHECK(test->mode == NO_COUNT || published == accepted);
+    u32 left = test->length - accepted;
+    CHECK(left && *c == (left > KIO_CHUNK ? KIO_CHUNK : left));
+    if (test->drains & (1u << calls))
+        *d = 0;
+    calls++;
+    if (left <= KIO_CHUNK) {
+        *c = test->count;
+        /* An unchanged ECX on rejection does not confirm any bytes. */
+        if (!test->error || *c < left)
+            accepted += *c;
+        return test->error;
+    }
+    accepted += *c;
+    return 0;
+}
+
+static void k32_pass(void)
+{
+    CHECK(!final && ++passes == calls);
+    CHECK(test->mode == NO_COUNT || published == accepted);
+    if (accepted == test->length) {
+        CHECK(EXPECT_FINAL && !test->expected && test->mode != SHARED && test->mode != PROFILE);
+        CHECK(test->drains & (1u << (calls - 1)));
+        CHECK(!self.io_file && !io_watches);
+        final = 1;
+        if (test->mode == REUSE)
+            file.dos++;             /* the completed call must not look up the new file */
+    } else {
+        CHECK(accepted == calls * KIO_CHUNK && self.io_file == FILE_HANDLE && io_watches == 1);
+        if (test->mode == CANCEL) {
+            unwatch(&self);         /* the original handle closed between chunks */
+            file.dos++;
+        }
+    }
+}
+
+static void run(const struct scenario *s)
+{
+    test = s;
+    caller_pc = s->mode == SHARED ? SHARED_ARENA : SHARED_ARENA - 1;
+    file = (struct hobj){ KERNEL_HANDLE, KIO };
+    last_error = calls = passes = accepted = final = 0;
+    published = ~0u;
+    BOOL ok;
+    if (s->mode == PROFILE) {
+        self.io_file = FILE_HANDLE;
+        self.io_owned = 1;
+        io_watches = 1;
+        ok = write_file(FILE_HANDLE, data, s->length, &published, 1, 0);
+        CHECK(self.io_file == FILE_HANDLE && self.io_owned && io_watches == 1);
+        unwatch(&self);
+        self.io_owned = 0;
+    } else {
+        ok = WriteFile(FILE_HANDLE, data, s->length, s->mode == NO_COUNT ? NULL : &published, NULL);
+    }
+    CHECK(!self.io_file && !io_watches);
+    CHECK(!!ok == !s->expected && last_error == s->expected);
+    u32 chunks = (s->length + KIO_CHUNK - 1) / KIO_CHUNK;
+    CHECK(calls == (s->mode == CANCEL ? 1 : chunks));
+    CHECK(accepted == s->total);
+    CHECK(published == (s->mode == NO_COUNT ? ~0u : s->total));
+    int eligible = EXPECT_FINAL && ok && chunks && s->mode != SHARED && s->mode != PROFILE &&
+                   (s->drains & (1u << (chunks - 1)));
+    CHECK(final == (u32)eligible);
+    CHECK(passes == (chunks ? chunks - 1 : 0) + final);
+}
+
+int main(void)
+{
+    _Static_assert(KIO_CHUNK == 32768, "32 KiB vendor write");
+    static const struct scenario cases[] = {
+        { "zero", DIRECT, 0, 0, 0, 0, 0, 0 },
+        { "one byte", DIRECT, 1, 1, 1, 0, 0, 1 },
+        { "full", DIRECT, 32768, 1, 32768, 0, 0, 32768 },
+        { "old kernel", DIRECT, 32768, 0, 32768, 0, 0, 32768 },
+        { "shared caller", SHARED, 32768, 1, 32768, 0, 0, 32768 },
+        { "no count", NO_COUNT, 32768, 1, 32768, 0, 0, 32768 },
+        { "final reuse", REUSE, 32768, 1, 32768, 0, 0, 32768 },
+        { "denied", DIRECT, 32768, 1, 0, 5, ERROR_ACCESS_DENIED, 0 },
+        { "unchanged ECX", DIRECT, 32768, 1, 32768, 31, ERROR_NOACCESS, 0 },
+        { "short", DIRECT, 32768, 1, 511, 0, ERROR_DISK_FULL, 511 },
+        { "no space", DIRECT, 32768, 1, 0, 0, ERROR_DISK_FULL, 0 },
+        { "prefix and error", DIRECT, 65536, 3, 511, 39, ERROR_DISK_FULL, 33279 },
+        { "second rejected", DIRECT, 65536, 3, 32768, 5, ERROR_ACCESS_DENIED, 32768 },
+        { "first drain only", DIRECT, 32769, 1, 1, 0, 0, 32769 },
+        { "last drain only", DIRECT, 32769, 2, 1, 0, 0, 32769 },
+        { "three drains", DIRECT, 65537, 7, 1, 0, 0, 65537 },
+        { "three old calls", DIRECT, 65537, 0, 1, 0, 0, 65537 },
+        { "shared multi", SHARED, 65536, 3, 32768, 0, 0, 65536 },
+        { "profile multi", PROFILE, 65536, 3, 32768, 0, 0, 65536 },
+        { "intermediate reuse", CANCEL, 65536, 3, 32768, 0, ERROR_INVALID_HANDLE, 32768 }
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i)
+        run(&cases[i]);
+    printf("writeyield: %u cases, final pass %s: PASS\n",
+           (unsigned)(sizeof cases / sizeof *cases), EXPECT_FINAL ? "on" : "off");
+    return 0;
+}

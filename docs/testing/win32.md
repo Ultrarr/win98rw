@@ -714,28 +714,40 @@ each boot with `fsck.fat -nv`.
 Build two clean directories. Use the same test inputs on both.
 
 ```sh
-make CPU=486 B=build/owned build-kernel build-kernel32
+make CPU=486 B=build/owned build-kernel build-kernel32 \
+    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=0'
 make CPU=486 B=build/pass build-kernel build-kernel32 \
-    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS'
+    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=1'
+python3 tests/host/writeyield.py
 ```
 
-Install the matching W98RW.SYS and KERNEL32.DLL together on private
-disk copies. The normal build records partial output on failure and
-checks handle lifetime across existing chunk boundaries. The optional
-build also allows a direct caller of WriteFile to give another thread
-a turn after the final successful chunk if the kernel drained cache
-blocks. Check that the kernel image is identical between the two.
-The kernel clears the size hint in EDX on that drain. ECX reports
-bytes written. The caller publishes the count before it yields.
-Test failure with a nonzero partial count and failure before the
-first byte. Check that no retry duplicates an already committed
-prefix. Internal profile writes never request the extra pass.
+Install the matching W98RW.SYS and KERNEL32.DLL together on separate
+disk copies. Require identical kernels. Both builds publish partial
+counts and check handle lifetime across chunk boundaries. With the
+pass enabled, a direct caller below the shared arena can give another
+thread a turn after the final successful chunk if the kernel drained
+cache blocks. The kernel clears the size hint in EDX on that drain.
+ECX reports bytes written. Check failure both before the first byte
+and after partial progress. Never replay a committed prefix. Internal
+profile writes never request this extra pass.
 
-Use the [file cases](#focused-file-controls) and the [two clocks](../BENCH.md#checking-the-write-clock)
+The host test compiles the actual entry point and write loop with
+simulated kernel responses. Also run a guest check on each clean disk.
+Build `make CPU=486 B=build/pass build/pass/WRITEPAS.EXE`, copy the
+probe to both disks and run `W32RUN WRITEPAS` with room for two MiB.
+The peer suspends the writer after the count reaches 32768 while its
+instruction pointer is still in KERNEL32. It closes the original handle
+and reuses its slot for a second file. Require `WRITEPASS PASS` with
+the pass enabled. The control should report `MISSED no final pass
+observed` (exit 2). A missed reuse does not test the handoff. On
+each disk check the original pattern through EOF and the replacement
+file containing just `replacement`.
+
+Run the [file cases](#focused-file-controls) and the [two clocks](../BENCH.md#checking-the-write-clock)
 on each build. Preserve a clean disk per run. For WRITEC verify the
 same written disk on the next boot. Compare the largest gap for the
 write separately from the flush and check the sum of their times in
-each run. The post-drain switch is experimental.
+each run. The extra pass does not change synchronous flushes.
 
 For a [writeback failure](../BENCH.md#h02b-writeback-retry), save the
 return value and last error before querying the file position. Retry
