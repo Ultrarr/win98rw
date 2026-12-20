@@ -115,6 +115,7 @@ check-bench:
 	python3 -m unittest discover -s tests/host -p 'test_stack.py'
 	python3 -m unittest discover -s tests/host -p 'test_vxd_peer.py'
 	python3 -m unittest discover -s tests/host -p 'test_vxd_queue.py'
+	python3 -m unittest discover -s tests/host -p 'test_vxd_burst.py'
 	python3 -m unittest discover -s tests/host -p 'test_waits.py'
 
 check-ci:

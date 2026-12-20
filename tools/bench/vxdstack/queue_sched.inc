@@ -4,27 +4,58 @@
 enum { VQ_PM = __builtin_offsetof(struct regs, v86_es) };
 _Static_assert(VQ_PM == 76, "VQ PM frame");
 
-static void vq_host(void)
+static int vq_host_ok(void)
 {
     u32 flags;
     __asm__ volatile("pushfl; popl %0" : "=r"(flags) :: "memory");
-    if ((flags & (EFL_IF | 0x400u)) || DOSHOST || !H->active || !H->cl.bits32 ||
-        !dpmi_vm || vm_cur != dpmi_vm || H->depth || H->ni16 || H->nup ||
-        H->nirqf || null_step || kio_ctx.kind || H->exc_spare_ct >= 0 ||
-        !H->as_tab || H->cur_as >= H->as_cap || !H->as_tab[H->cur_as].used ||
-        !H->cts || H->ct_cur >= H->ct_top || H->ct_top > H->ct_cap || H->ct_cap > MAX_CT ||
-        H->cts[H->ct_cur].state != CT_RUN || H->cts[H->ct_cur].as != H->cur_as)
+    return !(flags & (EFL_IF | 0x400u)) && !DOSHOST && H->active && H->cl.bits32 &&
+           dpmi_vm && vm_cur == dpmi_vm && !H->depth && !H->ni16 && !H->nup &&
+           !H->nirqf && !null_step && !kio_ctx.kind && H->exc_spare_ct < 0 &&
+           H->as_tab && H->cur_as < H->as_cap && H->as_tab[H->cur_as].used &&
+           H->cts && H->ct_cur < H->ct_top && H->ct_top <= H->ct_cap && H->ct_cap <= MAX_CT &&
+           H->cts[H->ct_cur].state == CT_RUN && H->cts[H->ct_cur].as == H->cur_as;
+}
+
+static void vq_host(void)
+{
+    if (!vq_host_ok())
         panic("VQ unexpected DPMI host");
+}
+
+static int vq_pm_ok(const struct ct *t, const struct regs *r)
+{
+    u16 ss = (u16)r->ss;
+    return t->as == H->cur_as && (r->eflags & (EFL_VM | EFL_IF | EFL_TF)) == EFL_IF &&
+           (r->cs & 3) == 3 && (ss & 3) == 3 && sel_desc(ss) && !sel_base(ss) &&
+           dpmi_ss_big(ss) && user_range(r->esp, 8) &&
+           t->fs == (u16)r->fs && sel_desc(t->fs) && sel_base(t->fs);
 }
 
 static void vq_pm(const struct ct *t, const struct regs *r)
 {
-    u16 ss = (u16)r->ss;
-    if (t->as != H->cur_as || (r->eflags & (EFL_VM | EFL_IF | EFL_TF)) != EFL_IF ||
-        (r->cs & 3) != 3 || (ss & 3) != 3 || !sel_desc(ss) || sel_base(ss) ||
-        !dpmi_ss_big(ss) || !user_range(r->esp, 8) ||
-        t->fs != (u16)r->fs || !sel_desc(t->fs) || !sel_base(t->fs))
+    if (!vq_pm_ok(t, r))
         panic("VQ invalid thread context");
+}
+
+/* IRQ0 can first reflect into the BIOS. Its eventual V86 -> PM return
+ * occupies the longer trap slot. Judge the destination after dispatch,
+ * never the vector or mode of the original entry. */
+int vq_can_irq(struct regs *r, u32 controller)
+{
+    extern u32 boot_stack_top[];
+    u32 top = (u32)boot_stack_top - 16;
+    if (!r || r != vm_frame || !vq_host_ok() || controller != H->ct_cur ||
+        vm_cur->state != VM_READY || vm_cur->tick_isr || vmm_nesting() ||
+        tss_get_esp0() != top ||
+        ((u32)r != top - VQ_PM && (u32)r != top - sizeof *r))
+        return 0;
+    const struct ct *t = &H->cts[controller];
+    if (!vq_pm_ok(t, r) || !vm_fpu_present() ||
+        (vm_cur->fpu_at && (vm_cur->fpu_at != t->fpu || !t->fpu_valid || !vm_cur->fpu_valid)))
+        return 0;
+    u16 cs = (u16)r->cs;
+    return sel_desc(cs) && !sel_base(cs) && sel_big(cs) &&
+           r->eip >= CLIENT_LIN_BASE && r->eip < SHARED_LIN_BASE && user_range(r->eip, 1);
 }
 
 static void vq_vendor(const struct ct *t, const struct regs *r, u32 eax, u32 ecx)
@@ -117,6 +148,48 @@ void vq_park(struct regs *r, u32 owner, struct waiter *w)
     vq_vendor(o, &o->regs, W98RW_VXD_IOCTL, 2);
 }
 
+static struct waiter *vq_detach(u32 id, u32 before)
+{
+    struct ct *chosen = &H->cts[id];
+    struct waiter *w = chosen->vq_call;
+    if (before == MAX_CT)
+        vq_head = chosen->vq_next;
+    else
+        H->cts[before].vq_next = chosen->vq_next;
+    if (id == vq_tail)
+        vq_tail = before;
+    chosen->vq_call = NULL;
+    chosen->vq_next = 0;
+    return w;
+}
+
+/* 314h runs before the slot is freed. A selected waiter is no longer on
+ * the list; its continuation belongs to the caller of vq_pick. */
+struct waiter *vq_unlink(u32 owner)
+{
+    vq_host();
+    struct ct *o = vq_waiter(owner);
+    u32 prev = MAX_CT, before = MAX_CT, id = vq_head;
+    for (u32 n = 0; id != MAX_CT; ++n) {
+        if (n >= H->ct_top)
+            panic("VQ cyclic queue");
+        struct ct *t = vq_waiter(id);
+        if (!t->vq_call)
+            panic("VQ detached node in queue");
+        if (id == owner)
+            before = prev;
+        prev = id;
+        id = t->vq_next;
+    }
+    if (prev != vq_tail || (!o->vq_call && o->vq_next))
+        panic("VQ invalid cancellation");
+    if (!o->vq_call)
+        return NULL;
+    if (before == MAX_CT && owner != vq_head)
+        panic("VQ owner missing from queue");
+    return vq_detach(owner, before);
+}
+
 struct waiter *vq_pick(u32 held, u32 *level)
 {
     vq_host();
@@ -141,36 +214,32 @@ struct waiter *vq_pick(u32 held, u32 *level)
     if (id != MAX_CT || prev != vq_tail || best == MAX_CT)
         panic("VQ queue length");
 
-    struct ct *chosen = &H->cts[best];
-    struct waiter *w = chosen->vq_call;
-    if (before == MAX_CT)
-        vq_head = chosen->vq_next;
-    else
-        H->cts[before].vq_next = chosen->vq_next;
-    if (best == vq_tail)
-        vq_tail = before;
-    chosen->vq_call = NULL;
-    chosen->vq_next = 0;
     /* Keep CT_VXD until No_Switch has returned to the signaller. */
     *level = high;
-    return w;
+    return vq_detach(best, before);
 }
 
-void vq_restore(struct regs *r, u32 owner)
+void vq_restore(struct regs *r, u32 owner, int irq)
 {
-    /* Code 3 already finished. Save the signaller's actual successful
-     * return at RETF and restore only the chosen owner's pending call. */
+    /* Save either the completed IOCTL or the interrupted controller
+     * before restoring the chosen owner's pending call. */
     vq_host();
     struct ct *p = &H->cts[H->ct_cur], *o = vq_waiter(owner);
     if (o->vq_call || o->vq_next)
         panic("VQ owner still queued");
-    vq_vendor(p, r, 0, 0);
+    if (irq)
+        vq_pm(p, r);
+    else
+        vq_vendor(p, r, 0, 0);
     if (sel_base(o->fs) == sel_base(p->fs))
         panic("VQ shared TEB on return");
     o->state = CT_RUN;
     vq_switch(r, owner);
     if (p->state != CT_RUN)
         panic("VQ restore switch");
-    vq_vendor(p, &p->regs, 0, 0);
+    if (irq)
+        vq_pm(p, &p->regs);
+    else
+        vq_vendor(p, &p->regs, 0, 0);
     vq_vendor(o, r, W98RW_VXD_IOCTL, 2);
 }

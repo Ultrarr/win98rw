@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * G10c, disposable QUEUEVXD and SCALEVXD guests only. One process, one semaphore,
- * one outstanding post. No teardown or cancellation while parked. */
+ * G10c/d, disposable probes only. One process, one semaphore. The
+ * controller keeps the driver and all handles live through cleanup. */
 #include "dpmi.h"
 #include <stddef.h>
 
@@ -14,7 +14,9 @@ extern u32 boot_stack_top[];
 extern char _kernel_end[];
 extern NORETURN void vq_start(void *, u32);
 extern void vq_park(struct regs *, u32, struct waiter *);
-extern void vq_restore(struct regs *, u32);
+extern void vq_restore(struct regs *, u32, int);
+extern int vq_can_irq(struct regs *, u32);
+extern struct waiter *vq_unlink(u32);
 extern struct waiter *vq_pick(u32, u32 *);
 extern int vq_empty(void);
 
@@ -22,7 +24,7 @@ struct waiter {
     struct regs trap;
     struct jbuf resume;
     struct dioc *d;
-    u32 owner, id, event, in, handle, result, got, state;
+    u32 owner, id, event, in, handle, result, got, state, terminating;
 };
 _Static_assert(sizeof(struct waiter) <= HEADER && PM == 76, "VQ header");
 _Static_assert(PAGES == 1 || PAGES == 2 || PAGES == 8, "VQ stack size");
@@ -34,6 +36,7 @@ static struct {
     struct dioc *control;
     u32 thread, as, cr3, sem, posting;
     u32 held, peak, parked, resumed, allocated, released, depth, rejected, scale;
+    u32 burst, pending, posts, irq_posts, cancelled, abandoned;
     u32 picks, levels[3];            /* original three-way SE trace only */
 } q;
 
@@ -117,23 +120,34 @@ void vq_wait(struct sregs *f, s32 tokens)
     VQ(same(&saved, f, sizeof saved));
 }
 
-/* Reserve the token. Signal_Semaphore_No_Switch must return to the
- * driver before switching. Read live priorities in FIFO order. */
+/* Count real tokens with IF clear. No scheduler operations, walking
+ * user memory or switching inside the signal service or a callback.
+ * The driver can post several times before its outer call returns. */
+static int timer_irq;
+
+void vq_irq_enter(void)
+{
+    VQ(!timer_irq);
+    timer_irq = 1;
+}
+
+void vq_irq_return(void)
+{
+    VQ(timer_irq);
+    timer_irq = 0;
+}
+
 void vq_post(struct sregs *f, s32 tokens)
 {
     if (!q.sem || f->eax != q.sem)
         return;
-    VQ(q.posting && !q.active && !q.selected && tokens == 1 && f->id == 0x10131);
-    VQ(H->ct_cur == q.thread && q.held);
-    u32 level;
-    struct waiter *best = vq_pick(q.held, &level);
-    VQ(best && best->state == PARKED);
-    best->state = CHOSEN;
-    q.selected = best;
-    if (!q.scale && q.resumed < 3) {
-        q.levels[q.resumed] = level;
-        q.picks = q.picks * 10 + best->id;
-    }
+    VQ(!q.active && !q.selected && f->id == 0x10131);
+    VQ(q.posting || (q.burst && timer_irq));
+    VQ(tokens > 0 && (u32)tokens == q.pending + 1);
+    q.pending++;
+    q.posts++;
+    if (timer_irq)
+        q.irq_posts++;
 }
 
 void vq_taken(struct sregs *f, s32 tokens)
@@ -141,7 +155,9 @@ void vq_taken(struct sregs *f, s32 tokens)
     struct waiter *w = q.active;
     if (!w)
         return;
-    VQ(w == q.selected && w->state == CHOSEN && !tokens && f->eax == q.sem);
+    VQ(w == q.selected && w->state == CHOSEN && f->eax == q.sem);
+    VQ(q.pending && (u32)tokens == q.pending - 1);
+    q.pending--;
     VQ(H->ct_cur == w->owner && inside(w, (u32)f, sizeof *f));
     w->state = TAKEN;
 }
@@ -154,6 +170,8 @@ NORETURN void vq_worker(void *ptr)
     VQ(w == q.active && w->state == TAKEN && !w->result && !w->got);
     k_longjmp(&q.boot, FINISH);
 }
+
+static void release_waiter(struct waiter *w);
 
 /* Every entry saves a fresh destination on the current boot stack.
  * On FINISH this is the signaller's dispatch with the waiter's PM frame. */
@@ -185,6 +203,17 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
     VQ(reason == FINISH && q.selected == w && w->state == TAKEN && q.held);
     r->eax = w->result;
     r->ecx = w->got;
+    if (w->terminating)
+        q.cancelled++;
+    q.selected = NULL;
+    release_waiter(w);
+    q.resumed++;
+}
+
+static void release_waiter(struct waiter *w)
+{
+    VQ(q.held && !q.active && !q.selected);
+    guards(w);
     u32 avail = mm_free_frames(), phys = mm_phys_free_frames();
     /* On the boot stack again. Measure before wiping the continuation
      * and the stack together. Do not touch w after frame_free_contig. */
@@ -195,13 +224,69 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
     u32 depth = SIZE - EDGE - off;
     if (depth > q.depth)
         q.depth = depth;
-    q.selected = NULL;
     memset(w, 0, SIZE);
     frame_free_contig(V2P((u32)w), PAGES);
     VQ(mm_free_frames() == avail + PAGES && mm_phys_free_frames() == phys + PAGES);
     q.released += PAGES;
     q.held--;
-    q.resumed++;
+}
+
+/* SE exposes the requested exit code immediately but the thread
+ * remains unsignalled while its synchronous VxD call is outstanding.
+ * Keep the thread and its priority in the queue. The paired lab DLL
+ * exits at the IOCTL boundary before returning to application code. */
+void vq_terminate(struct waiter *w)
+{
+    VQ(q.control && !q.active && !q.selected && !q.posting && !timer_irq);
+    VQ(w && w->state == PARKED && w->owner != H->ct_cur);
+    VQ(q.vm == vm_cur && q.as == H->cur_as && q.cr3 == context());
+    guards(w);
+    w->terminating = 1;
+}
+
+/* A blocked probe owns no external resources after its gate has fired.
+ * Unlink it before the host reuses its thread slot. Never re-enter a
+ * terminated caller or use its input or event on this path. */
+void vq_cancel(u32 owner_id)
+{
+    VQ(q.control && !q.active && !q.selected && !q.posting && !timer_irq);
+    VQ(q.vm == vm_cur && q.as == H->cur_as && q.cr3 == context());
+    struct waiter *w = vq_unlink(owner_id);
+    VQ(w && w->owner == owner_id && w->state == PARKED);
+    release_waiter(w);
+    q.abandoned++;
+}
+
+/* Only the boot stack may drain posts. Each completed wait leaves a
+ * real DIOC return frame in r. Save it before entering the next one. */
+static void drain(struct regs *r, int irq)
+{
+    VQ(!q.active && !q.posting && !timer_irq && !q.selected);
+    while (q.pending && q.held) {
+        u32 level;
+        struct waiter *w = vq_pick(q.held, &level);
+        VQ(w && w->state == PARKED);
+        w->state = CHOSEN;
+        q.selected = w;
+        if (!q.scale && q.resumed < 3) {
+            q.levels[q.resumed] = level;
+            q.picks = q.picks * 10 + w->id;
+        }
+        vq_restore(r, w->owner, irq);
+        transfer(r, w);
+        irq = 0;
+    }
+}
+
+/* IRQ 0 may have sent the client into the V86 BIOS. Wait until a
+ * protected-mode return to the interrupted controller is available. */
+void vq_safe_return(struct regs *r)
+{
+    if (q.burst && q.pending && q.held && !timer_irq && !q.active &&
+        !q.posting && vm_cur == q.vm && vq_can_irq(r, q.thread)) {
+        VQ(q.irq_posts && vm_frame == r && q.cr3 == context());
+        drain(r, 1);
+    }
 }
 
 static u32 stack_alloc(void)
@@ -262,7 +347,8 @@ static void start_wait(struct dioc *d, struct regs *r, u32 in)
 static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 out)
 {
     int scale = same(d->ddb->name, "SCALEVXD", 8);
-    if (!scale && !same(d->ddb->name, "QUEUEVXD", 8))
+    int burst = same(d->ddb->name, "BURSTVXD", 8);
+    if (!scale && !burst && !same(d->ddb->name, "QUEUEVXD", 8))
         return 0;
     VQ(!q.active && !q.selected && !a[4] && vm_frame == r);
     VQ((u32)r == (u32)boot_stack_top - 16 - PM);
@@ -272,13 +358,15 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
         VQ(!q.control && !q.held && d->ldr && d->unload && vq_empty());
         memset(&q, 0, sizeof q);
         q.scale = scale;
+        q.burst = burst;
         q.control = d;
         q.thread = H->ct_cur;
         q.as = H->cur_as;
         q.cr3 = context();
         q.vm = vm_cur;
     }
-    VQ(q.control && q.scale == (u32)scale && vm_cur == q.vm && H->cur_as == q.as && context() == q.cr3);
+    VQ(q.control && q.scale == (u32)scale && q.burst == (u32)burst);
+    VQ(vm_cur == q.vm && H->cur_as == q.as && context() == q.cr3);
     if (code == 2) {
         VQ(!d->ldr && !d->unload && d->tag == q.control->tag && d->ddb == q.control->ddb);
         VQ(H->ct_cur != q.thread && a[1] == 8 && user_ok(in, 8) && !out && !a[3]);
@@ -289,18 +377,27 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
     VQ(d == q.control && H->ct_cur == q.thread && !in && !a[1]);
     VQ(code == 4 || (!out && !a[3]));
     u32 got = 0;
-    q.posting = code == 3;
+    int direct = code == 3 || (burst && (code == 6 || code == 8));
+    q.posting = direct;
     r->eax = send(d, code, 0, 0, out, a[3], &got);
     q.posting = 0;
     r->ecx = got;
     VQ(!r->eax);
-    if (code == 3) {
-        struct waiter *w = q.selected;
-        VQ(w && !got);
-        vq_restore(r, w->owner);
-        transfer(r, w);
+    if (direct) {
+        VQ(!got && q.pending);
+        drain(r, 0);
     } else if (code == 5) {
-        VQ(!q.held && q.allocated == q.released && vq_empty() && q.parked == q.resumed);
+        VQ(!q.held && q.allocated == q.released && vq_empty());
+        VQ(q.parked == q.resumed + q.abandoned && q.posts == q.resumed + q.pending);
+        if (burst) {
+            VQ(!q.pending && !q.abandoned);
+            kprintf("\nVBK peak=%u parked=%u posts=%u irq=%u resumed=%u cancelled=%u "
+                    "held=%u pages=%u,%u depth=%u\n", q.peak, q.parked, q.posts, q.irq_posts,
+                    q.resumed, q.cancelled, q.held, q.allocated, q.released, q.depth);
+            q.control = NULL;
+            q.sem = 0;
+            return 1;
+        }
         kprintf("\nVQK peak=%u parked=%u resumed=%u held=%u pages=%u,%u ",
                 q.peak, q.parked, q.resumed, q.held, q.allocated, q.released);
         if (q.scale)

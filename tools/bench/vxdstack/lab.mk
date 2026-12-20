@@ -22,7 +22,13 @@ v14_guest := $(B)/$(if $(filter refusal pressure stress warm,$(v14_mode)),V14NEG
 ifeq ($(v14_mode),queue)
 VQ_STACK_PAGES ?= 1
 v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES)
-.PHONY: vq-guests vq-scale
+.PHONY: vq-guests vq-scale vq-burst vq-runtime
+vq-runtime: $(B)/KERNEL32.DLL
+# Only the queue lab's DLL knows the pending result of thread termination.
+$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
+	@mkdir -p $(@D)
+	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
+vq-burst: $(B)/VBTEST.EXE $(B)/BURSTVXD.VXD
 vq-guests: $(B)/VQTEST.EXE $(B)/QUEUEVXD.VXD
 vq-scale: $(B)/VQSCALE.EXE $(B)/SCALEVXD.VXD
 v14-lab: $(B)/W98RW.SYS vq-guests
@@ -44,6 +50,14 @@ $(B)/SCALEVXD.VXD: $(v14_tools)/scale.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -f elf32 -w+all -o $(B)/scale.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/scale.elf $(B)/scale.o
 	python3 tools/mkvxd.py --dynamic $(B)/scale.elf $@ SCALEVXD
+$(B)/VBTEST.EXE: $(v14_tools)/burst.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/BURSTVXD.VXD: $(v14_tools)/burst.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/burst.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/burst.elf $(B)/burst.o
+	python3 tools/mkvxd.py --dynamic $(B)/burst.elf $@ BURSTVXD
 else ifeq ($(v14_mode),peer)
 v14-lab: $(B)/W98RW.SYS $(B)/VXDWAIT.EXE $(B)/WAITVXD.VXD $(B)/V15CTX.EXE
 v14_objects := dioc vmm cpu dpmi

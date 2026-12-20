@@ -58,16 +58,17 @@ base=build/test.img
 boot_v14() {
     local run=$1 kernel=$2 client=$3 driver=$4 rc=0
     local exe=${V14_EXE:-DIOCTEST} vxd=${V14_DRIVER:-DIOCTEST}
+    local dll=${V14_DLL:-$d/control/KERNEL32.DLL}
     shift 4
     test ! -e "$run"
     mkdir -p "$run"
     cp "$base" "$run/guest.img"
     local disk="$run/guest.img@@32256"
     printf '%s\r\n' '@ECHO OFF' 'W98RW /T TESTVXD.VXD' "W32RUN $exe /T" 'DONE' > "$run/AUTOEXEC.BAT"
-    mcopy -o -i "$disk" "$run/AUTOEXEC.BAT" "$kernel/W98RW.SYS" "$d/control/KERNEL32.DLL" ::/
+    mcopy -o -i "$disk" "$run/AUTOEXEC.BAT" "$kernel/W98RW.SYS" "$dll" ::/
     mcopy -o -i "$disk" "$client" "::/$exe.EXE"
     mcopy -o -i "$disk" "$driver" "::/$vxd.VXD"
-    sha256sum "$base" "$kernel/W98RW.SYS" "$kernel/kernel.map" "$d/control/KERNEL32.DLL" \
+    sha256sum "$base" "$kernel/W98RW.SYS" "$kernel/kernel.map" "$dll" \
         "$client" "$driver" "$run/guest.img" > "$run/inputs.sha256"
     timeout 180 qemu-system-i386 -cpu 486 -m "${V14_RAM:-20}" -vga cirrus -display none \
         -no-reboot -nic none -serial none -monitor none -boot c \
@@ -356,3 +357,69 @@ and release, no outstanding pages at the end, and the largest observed
 fill-pattern depth per round. The 192-byte header and two 64-byte
 sentinels come out of the allocation. A sentinel detects corruption
 after the fact and cannot stop a stack overflow.
+
+## Burst signals, timer IRQ and deferred termination
+
+Use a fresh queue build directory and the Bash function in
+[Guest disks](#guest-disks). Generate both halves of the lab before
+building. A previous queue directory can contain stale generated copies.
+Use the resulting KERNEL32.DLL only with this kernel on a disposable
+guest. Its private TerminateThread request can return ERROR_IO_PENDING.
+
+```sh
+set -e
+base=build/test.img
+d=build/vxdstack
+t=tools/bench/vxdstack
+q="$d/queue"
+vb="$d/burst-runs"
+mkdir -p "$vb"
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" v14-lab vq-runtime vq-scale vq-burst
+sha256sum "$q/VBTEST.EXE" "$q/BURSTVXD.VXD" > "$vb/pair.sha256"
+```
+
+Repeat [the SE reference boot](#record-the-se-reference-first) twice
+with VBTEST.EXE in StartUp, BURSTVXD.VXD in the root and no other
+probe. Use the original SE runtime. Use fresh snapshots and separate
+logs `$vb/se1.log` and `$vb/se2.log`. Stop after `VB DONE` or `VB FAIL`.
+Set the host timeout above the boot time. There is no fallback post.
+
+```sh
+sha256sum -c "$vb/pair.sha256"
+for i in 1 2; do
+    python3 "$t/burst_check.py" se "$vb/se$i.log"
+done
+for ram in 20 8; do
+    V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VBTEST V14_DRIVER=BURSTVXD \
+        boot_v14 "$vb/rw$ram" "$q" "$q/VBTEST.EXE" "$q/BURSTVXD.VXD" -accel tcg,tb-size=16
+    for i in 1 2; do
+        python3 "$t/burst_check.py" rw "$vb/rw$ram/guest.log" --reference "$vb/se$i.log"
+    done
+done
+```
+
+The new [client](burst.c) and [driver](burst.asm) admit three waiters
+at low, high and normal priority. Check all four rounds. The client
+holds all handles through driver cleanup.
+
+1. Post three times with interrupts masked across the burst. Require
+   three P marks before the first R, then one return per ID.
+2. Arm a global timeout. Its first callback (N) posts nothing. The
+   second callback (T) checks for zero returns, then posts three times.
+   Require three IRQ0 posts on win98rw and none in the other rounds.
+3. Request termination of waiter 2 with code 77. Expect WAIT_TIMEOUT
+   on the first zero-time wait even though the exit code is visible.
+   After two posts, require 2 and 3 finished and 1 still waiting.
+   Post once more. Require driver returns from all three and application
+   returns from 1 and 3 only (mask 5).
+4. Repeat the first round with newly created threads before unloading.
+
+The checker validates these conditions on both guests, the win98rw
+kernel counters and the release of every stack. Compare every observed
+order. `--reference` reports differing permutations explicitly.
+Add `--exact-order` to reject any difference. The two SE boots can
+themselves differ when several calls are released at once. Rerun
+QUEUEVXD and SCALEVXD with the same V14_DLL override and the one-page
+kernel to check single-post behavior and memory pressure.
