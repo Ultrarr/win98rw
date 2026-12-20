@@ -83,12 +83,11 @@ the independently added COORDINATION.md files.
   cleanup before process memory teardown. Recheck W32TEST 130–134 and
   144, DLL unload and Diablo relaunch. B11 stage exit and the B12–B14
   SE comparisons remain open.
-- Device Manager originally reported H06 at 2afbf36. Its active branch
-  now starts at dev f99977c with 2a37cff and ade0a77. Use this pair once.
-  The earlier handoff log is available via
-  `git show feature/device-manager:COORDINATION.md`. Keep both sets of additions
-  to mk/tests.mk. Recheck DIOCTEST with the normal TESTVXD and the
-  guest SB16 update with the separate SBUPDATE driver.
+- Device Manager reported [PR 533](https://github.com/Ultrarr/win98rw/pull/533)
+  merged into dev as fe669b7. Do not reapply 2a37cff or ade0a77.
+  Keep both sets of additions to mk/tests.mk. Recheck DIOCTEST with
+  the normal TESTVXD and the guest SB16 update with SBUPDATE after
+  integration. The G10b results here predate that integration.
 - DOS windows reported the text and Alt+Enter checks passing after
   edits in kernel/vm.c and w32/user32/msg.c. The pointer attribute
   still differs in a window. Retest key release and relaunch before
@@ -103,6 +102,6 @@ the independently added COORDINATION.md files.
 | Owner | Current assignment or handoff |
 |---|---|
 | Games | B11 ready for reproduction. |
-| Device Manager | H06 ready for guest driver update and reboot. |
+| Device Manager | H06 and SB16 merged in dev as fe669b7. |
 | DOS windows | H07 ready for text and cursor reproduction. |
-| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b experiments confined to tools/bench/vxdstack. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |
+| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b isolated event waits passed on a private stack. Preserve the caller across a second kernel entry next. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |

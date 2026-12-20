@@ -4191,8 +4191,70 @@ three boots passed DIOCTEST and read-only FAT checks. The positive
 disk was checked separately after a low-space pause. The 48-byte
 increase on the original code 11 path includes instrumentation.
 Code 11 still used the boot stack. No call suspended on the new stack.
-Interrupt entry, nested calls, actual exhaustion and switching cost
-remain untested. Production dispatch is unchanged.
+These three boots used no interrupts on the new stack and no nested
+calls there. Production dispatch is unchanged.
+
+### G10b private stack event waits
+
+The [follow-up runs](bench/g10b-isolated.json) used the same plain 486,
+20 MiB and KERNEL32. Each of the eight functional modes ran on a fresh
+disk without instruction counting. The first seven exercised code 1
+on the new stack. Only the eighth moved code 11 there. See the
+[build and replay instructions](../tools/bench/vxdstack/README.md).
+
+| Mode | Result |
+|---|---|
+| positive | Both return paths passed. The fill pattern changed to a depth of 360 bytes. |
+| refusal | Forced error 8 with zero bytes and untouched output, then two real calls. |
+| pressure | Holding 528 pages left a longest run of seven. The real eight-page allocation failed before dispatch. Free page counts and the longest run recovered before return. The retry and short-buffer call passed. |
+| irq | IRQ 0 arrived on the new stack before driver entry. Its 68-byte frame and return address matched. Observed depth was 800 bytes. |
+| nested | A VMM service re-entered the same driver on another eight pages. Both stacks were live at once. Observed depths were 2360 and 572 bytes, including diagnostic locals. |
+| stress | Fragmentation and retry, then IRQ 0 and the nested call during the same outer request. |
+| warm | Repeated stress with two live x87 values and downward rounding across refusal, success and error 122. |
+| wait | Two time-outs signalled two code 11 waits. The driver returned four bytes on each call, with cumulative signal counts 1 and 2. |
+
+The wait test reused the same 32 KiB region after release. Both calls
+sampled ESP at 352 bytes below the usable top on entry, 368 at the
+wait, 780 on callback entry and 812 when signalling. The fill pattern
+showed changes down to 1040 and 904 bytes. The seven ESP observations
+per call agreed with the kernel's stack bounds. The client frame
+remained on the boot stack. The parameter block and byte count stayed
+on the private stack. The driver, wait and signal each restored ESP.
+Both page counters recovered within each request. The wait disk passed
+a separate read-only FAT check after a low-space pause on the host.
+
+These are observations for two serial waits. The existing event loop
+still runs until the token arrives. No peer runs in the meantime.
+The nested test uses a stateless operation and includes a 1024-byte
+snapshot buffer. Neither test bounds the stack needed for other drivers.
+The next test must preserve the original caller through another
+kernel entry without relying on the boot stack.
+
+### G10b allocation and switch cost
+
+Two more [boots](bench/g10b-isolated.json) used the same timing EXE and
+untraced driver with `-icount shift=5,sleep=off`. Each ran three warm-up
+calls and nine rounds of three 128-call blocks, rotating the order.
+The guest checked all 3459 outputs per boot. The diagnostic kernel
+also checked the stack location and page counts on each call. The
+table gives median virtual microseconds per call from the PIT counter.
+Differences are medians of the nine paired differences.
+
+| Kernel | A direct | B with allocation and release | C with allocation and switch | B−A | C−B | C−A |
+|---|---:|---:|---:|---:|---:|---:|
+| Ordinary, all slots direct | 42.383 | 42.383 | 42.376 | 0 | 0 | 0 |
+| Diagnostic | 52.237 | 89.231 | 89.932 | 36.994 | 0.701 | 37.695 |
+
+In all nine rounds the eight-page allocation and release cost more
+than the stack switch. A direct diagnostic call already includes
+extra validation. Compare slots within that kernel. The measurement
+excludes filling, scanning and clearing the stack, scheduling a peer
+and blocking. It uses one memory layout per kernel. QEMU instruction
+counting cannot predict physical 486 cycles. Compare bounded stack
+reuse with allocation per call before choosing a policy. Include
+clearing, idle memory, exhaustion and release in that comparison.
+
+All ten boots passed DIOCTEST, client exit and read-only FAT checks.
 
 ## Optional device modules
 

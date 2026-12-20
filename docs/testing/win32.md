@@ -601,8 +601,24 @@ For the first round trip, use the two synchronous code 1 calls in
 parameter block. Require the six reversed bytes with a 16-byte output
 buffer and error 122 with a four-byte buffer. Check both stack bounds,
 the original caller frame and both physical and unreserved free frame
-counts after each return. Leave code 11 on the sampled path until the
-round trip and allocation failure checks pass.
+counts after each return. Keep the code 11 control on the boot stack.
+
+For [private stack event waits](../BENCH.md#g10b-private-stack-event-waits),
+follow the [isolated build instructions](../../tools/bench/vxdstack/README.md).
+Use the unchanged client and the traced driver in both control and
+`wait`. Require two separate code 11 calls, each with a four-byte
+result, signal counts 1 then 2 and the event's EBP pointing at the
+original client frame. Compare each driver's seven ESP samples and
+its parameter and count pointers with that call's live stack and the
+kernel's own addresses. Check both page counts within each request.
+User code between calls can change the resident set.
+
+Next force a second client entry with its own return stack. Save the
+first client's trap frame, continuation and fault recovery state outside
+the shared boot stack. Return to the same owner, restore the VM and
+address space before using client pointers, and check both clients'
+buffers and registers. Require one completion per call. For a peer
+signal use WAITVXD with a deadline and reject a fallback wake.
 
 Measure idle, peak and retained pages for zero, one and four simultaneous
 suspendable calls. As a **budget example**, stacks as large as the
