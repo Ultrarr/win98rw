@@ -12,7 +12,7 @@
  *
  * The mouse: while a DOS program uses INT 33h, the pointer and buttons
  * over the window go to it (the kernel's mouse for DOS windows,
- * kernel/vmouse.c, draws its cursor in the text). Otherwise, or with
+ * kernel/vmouse.c, draws its text cursor only full screen). Otherwise, or with
  * Shift held, dragging marks a block of text, as QuickEdit does in
  * Windows 98: Enter or the right button copies it to the clipboard, Esc
  * drops it, and the right button with nothing marked pastes the
@@ -148,6 +148,7 @@ static struct dw *D;                    /* the window being handled */
 static int cw = 8, ch = 16;             /* character cell in pixels */
 static HFONT font;
 static int test_mode;                   /* DOSPRMPT /T */
+static int test_keys;                   /* /T /K: QEMU supplies the keystrokes for MOUSTEST */
 static int standalone;                  /* DOSPRMPT.EXE: quit with the last window */
 static int windows;                     /* open DOS windows */
 static HINSTANCE inst;                  /* the EXE, or the DLL (DllMain) */
@@ -1152,6 +1153,15 @@ static int screen_has(const char *s, int col0)
     return 0;
 }
 
+/* Only full-screen DOS masks the yellow X on blue under the pointer. */
+static void check_mouse_cell(int code)
+{
+    const BYTE *p = scr + 16 + (12 * 80 + 40) * 2;
+    if (!(scr[3] & 1) || scr[0] != 3 || cols != 80 || rows != 25 ||
+        (scr[11] & 3) != 3 || p[0] != 'X' || p[1] != ((scr[3] & 2) ? 0x61 : 0x1E))
+        test_fail(code, "MOUSTEST cursor over X in mode 3");
+}
+
 /* a pixel of the window's picture (a DAC index); -1 outside */
 static int gfx_px(int x, int y)
 {
@@ -1306,6 +1316,7 @@ static int gfx_step(int *step)
 static void test_step(void)
 {
     static int step, ticks;
+    static DWORD returned;
     static const char *command;
     static int sent;
     ticks++;
@@ -1372,6 +1383,72 @@ static void test_step(void)
         break;
     case 10:                            /* MOUSTEST has the mouse, its cursor shows */
         if (screen_has("MOUSTEST: READY", 1) && (scr[11] & 3) == 3 && !pend_n) {
+            check_mouse_cell(57);
+            if (!vm_has_mouse() || (!test_keys && !vm_request_full(vm)))
+                test_fail(58, "MOUSTEST full-screen request");
+            if (test_keys)
+                e9("DOSPRMPT: input dosfull\r\n");
+            step = 13, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(13, "MOUSTEST did not take the mouse");
+        }
+        break;
+    case 13:
+        if (scr[3] & 2) {
+            check_mouse_cell(59);
+            if (test_keys)
+                e9("DOSPRMPT: input dosmode\r\n");
+            else
+                type_text("f");
+            step = 14, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(60, "MOUSTEST did not go full screen");
+        }
+        break;
+    case 14:
+        if ((scr[3] & 2) && screen_has("MOUSTEST: FULL", 1)) {
+            check_mouse_cell(61);
+            if (test_keys && ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_MENU)) & 0x8000))
+                test_fail(69, "Alt or Enter still down in full screen");
+            if (test_keys)
+                e9("DOSPRMPT: input dosback\r\n");
+            else if (!vm_full(vm, FALSE))
+                test_fail(62, "MOUSTEST back into the window");
+            step = 15, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(63, "MOUSTEST did not finish the full-screen mode set");
+        }
+        break;
+    case 15:
+    case 16:
+        if (!(scr[3] & 2) && GetForegroundWindow() == main_wnd) {
+            if (test_keys) {
+                /* A repeated Enter can take the screen back after a brief
+                 * return. Wait past even the longest keyboard delay. */
+                if (step == 15) {
+                    returned = GetTickCount();
+                    step = 16;
+                }
+                if (GetTickCount() - returned < 1200)
+                    break;
+                if ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_MENU)) & 0x8000)
+                    test_fail(67, "Alt or Enter still down after Alt+Enter");
+                e9("DOSPRMPT: Alt+Enter round trip: PASS\r\n");
+            }
+            check_mouse_cell(64);
+            if (test_keys)
+                e9("DOSPRMPT: input dosread\r\n");
+            else
+                type_text("r");
+            step = 17, ticks = 0;
+        } else if (step == 16) {
+            test_fail(66, "MOUSTEST lost the window after Alt+Enter");
+        } else if (ticks > 300) {
+            test_fail(65, "MOUSTEST did not return to the foreground");
+        }
+        break;
+    case 17:                            /* DOS has sampled B800h before the mouse moves */
+        if (screen_has("MOUSTEST: BACK 1E58 6158 1E58", 1)) {
             DWORD cell = (DWORD)(cw | ch << 8);
             int x = 10 * cw + cw / 2, y = 5 * ch + ch / 2;
             if (!vm_has_mouse())
@@ -1383,7 +1460,7 @@ static void test_step(void)
             e9("DOSPRMPT: MOUSTEST has the mouse, clicked at 10, 5\r\n");
             step = 11, ticks = 0;
         } else if (ticks > 300) {
-            test_fail(13, "MOUSTEST did not take the mouse");
+            test_fail(68, "MOUSTEST did not verify the windowed cell");
         }
         break;
     case 11:
@@ -1853,7 +1930,11 @@ void __stdcall start(void)
     const char *a = args_of(GetCommandLineA());
     if ((a[0] == '/' || a[0] == '-') && (a[1] == 'T' || a[1] == 't') && (a[2] == ' ' || !a[2])) {
         test_mode = 1;
-        a += 2;
+        a = args_of(a);
+        if ((a[0] == '/' || a[0] == '-') && (a[1] == 'K' || a[1] == 'k') && (a[2] == ' ' || !a[2])) {
+            test_keys = 1;
+            a = args_of(a);
+        }
     }
     if (!DosPromptOpen(a)) {
         if (went_dos)
