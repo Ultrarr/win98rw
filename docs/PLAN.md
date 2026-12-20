@@ -96,7 +96,7 @@ at every step.
 |---|---|---|
 | 0 | [I09](plan/hardware.md#i-performance), [H02 and H03](plan/win32.md#h-stability-and-compatibility), [G10a](plan/vxd.md#blocking-vxd-calls) and [H08a](plan/win32.md#system-dll-preemption) | Save the baseline. Measure disk and loader waits separately, reproduce a VxD wait and identify safe points for another thread to enter. |
 | 1 | [H02a–b and H03a–b · disk and loader](plan/win32.md#disk-and-loader-waits) | Let other threads run at explicit points. Prove the same file contents, errors and DLL lifetime, with shorter stalls. |
-| 2 | [G10b–d · blocking VxD calls](plan/vxd.md#blocking-vxd-calls) | [WAITVXD](BENCH.md#g10b-peer-signal-and-return) resumed one parked call after a Win32 peer supplied the token in a diagnostic build. Extend this to independent waiters. Verify wake order, safe re-entry, teardown and memory cost before enabling each driver path. |
+| 2 | [G10b–d · blocking VxD calls](plan/vxd.md#blocking-vxd-calls) | [QUEUEVXD](BENCH.md#g10c-three-waiters-on-one-semaphore) matched SE for three independent callers, including reprioritization during a wait. Before enabling a driver path, verify competing signals, safe re-entry, teardown and memory cost. |
 | 3 | [H08b–d · system DLL preemption](plan/win32.md#system-dll-preemption) | Start with one measured operation. Extend timer preemption only to code whose shared state and callbacks have passed forced interleavings. |
 
 Start with explicit waits because the caller can finish updating its

@@ -4314,6 +4314,61 @@ storage independent of the boot stack, atomic waiter queues, priority
 and cancellation rules, pinning and unload protection. No production
 VxD path is enabled by this experiment.
 
+### G10c three waiters on one semaphore
+
+[Results and hashes](bench/g10c-queue.json) for
+[the queue experiment](../tools/bench/vxdstack/README.md#compare-semaphore-wake-order-with-windows-98-se-g10c)
+at `6dbd28b`. The same VQTEST.EXE and QUEUEVXD.VXD ran on three
+snapshots of the local Windows 98 SE installation and three fresh
+win98rw disks. Both used QEMU TCG, CPU 486, 20 MiB, IDE and Cirrus
+without instruction counting. The SE overlay replaced the previous
+StartUp test and its helper. Both guests returned C0000A04 from
+GetVersion, so the reference depends on the disk used for the boot.
+
+The controller started callers 1, 2 and 3 in order. The driver armed a
+50 ms event for each caller just before Wait_Semaphore. All three
+events arrived before the first post. The controller issued one
+Signal_Semaphore_No_Switch and waited for the corresponding Win32
+thread to exit before posting again. Each exit ID matched the next
+return recorded inside the driver. L, N and H denote Win32 lowest,
+normal and highest for threads 1, 2 and 3 respectively.
+
+| At entry | At signal | SE returns, 3/3 | win98rw returns, 3/3 | win98rw levels selected |
+|---|---|---|---|---|
+| NNN | NNN | 123 | 123 | 8, 8, 8 |
+| LHN | LHN | 231 | 231 | 10, 8, 6 |
+| LHN | NLH | 312 | 312 | 10, 8, 6 |
+
+The last round changed priority while all three calls were outstanding.
+Each system completed 27 waits on 27 controller signals without the
+four-second fallback. Equal priorities followed arrival order in this
+test. This observation does not establish a general SE tie rule.
+
+As a negative control the ordinary win98rw kernel ran the same pair
+once. It produced `W1G1TR1W2R2G2W3R3G3`. The fallback released the
+first caller before the second could enter. Despite the apparent 123
+order, zero controller signals and one timeout failed the first round.
+The program exited with code 1. All four win98rw disks passed read-only
+FAT checks.
+
+The private kernel keeps each driver's suspended call on a separate
+32 KiB nonpageable stack. It saves the protected-mode frame and
+continuation, freeing the boot stack for the next trap. A parked thread
+cannot be released by the next Win32 event broadcast. At a post the
+kernel reads live priorities and uses admission order to break ties.
+It switches after the signalling dispatch returns. The selected call
+consumes one token on its original stack. The diagnostic checked both
+76-byte protected-mode frames at each switch, stack boundaries and
+both free frame counts at allocation and release. Peak stack storage
+was 24 pages (96 KiB) plus metadata. Each round released all 24 pages.
+
+The queue is limited to three calls on one semaphore in one process.
+Only the diagnostic QUEUEVXD path uses it. The wait hook allows the
+entry event to run before parking. This measures ordering, with no
+claim about latency or speed on physical hardware. Immediate switching,
+competing posts, cancellation, fault recovery and driver lifetime
+during a wait remain open.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

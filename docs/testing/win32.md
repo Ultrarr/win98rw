@@ -630,6 +630,16 @@ return. To support several outstanding calls, give each its own trap
 frame, continuation and fault recovery state. Repeat with another
 address space and check both clients' buffers after resuming.
 
+For [three simultaneous waiters](../BENCH.md#g10c-three-waiters-on-one-semaphore)
+use [the same binary pair](../../tools/bench/vxdstack/README.md#compare-semaphore-wake-order-with-windows-98-se-g10c)
+on both guests. Start three threads in order, each with a separate
+handle. Require all three gate callbacks before any signal and one
+thread exit matching the VxD's record before each subsequent signal.
+Change priorities only after all three gates in the last round.
+Compare each boot with a separate SE log using `queue_check.py` with
+`--reference`. Check both frame counts at each allocation and release.
+Reject a fallback even if the returned IDs appear in the expected order.
+
 Measure idle, peak and retained pages for zero, one and four simultaneous
 suspendable calls. As a **budget example**, stacks as large as the
 [32 KiB boot stack](../../kernel/entry.asm) would cost 0, 32 and 128 KiB

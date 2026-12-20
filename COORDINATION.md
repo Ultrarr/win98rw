@@ -90,7 +90,9 @@ the independently added COORDINATION.md files.
   integration. The G10b results here predate that integration.
 - DOS windows reported [PR 534](https://github.com/Ultrarr/win98rw/pull/534)
   merged into dev as 18058e7 on top of fe669b7. Do not reapply H07.
-  Retest the windowed pointer and Alt+Enter key release after integration.
+  [PR 535](https://github.com/Ultrarr/win98rw/pull/535) added INT 33h
+  checks in c115117. Retest the windowed pointer and Alt+Enter key
+  release after integration.
 - Responsiveness has the final WriteFile pass in 08c9f6a, LOADRACE
   in b08f38d and the forced loader exit and VxD tests in f4729d4.
   Production loader waits, VxD suspension and timer preemption
@@ -102,5 +104,5 @@ the independently added COORDINATION.md files.
 |---|---|
 | Games | B11 ready for reproduction. |
 | Device Manager | H06 and SB16 merged in dev as fe669b7. |
-| DOS windows | H07 merged in dev as 18058e7. |
-| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b isolated WAITVXD switched to a peer and resumed on its original stack. General waiter queues and cancellation remain open. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |
+| DOS windows | H07 merged in dev as 18058e7 and c115117. |
+| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b isolated WAITVXD switched to a peer and resumed on its original stack. G10c isolated QUEUEVXD matched SE with three waiters and live priority changes. Competing signals and cancellation remain open. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |
