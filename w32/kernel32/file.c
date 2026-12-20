@@ -584,8 +584,8 @@ __attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DW
 {
     (void)ov;
     u32 wait = 0;
-#if K32_WRITE_PASS
-    wait = K32_WAITS();             /* H02b trial, direct callers only */
+#if !defined(K32_WRITE_PASS) || K32_WRITE_PASS
+    wait = K32_WAITS();             /* Only direct callers below the shared arena. */
 #endif
     return write_file(h, buf, n, put, 0, wait);
 }

@@ -718,7 +718,7 @@ make CPU=486 B=build/owned build-kernel build-kernel32 \
     MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=0'
 make CPU=486 B=build/pass build-kernel build-kernel32 \
     MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=1'
-python3 tests/host/writeyield.py
+python3 tests/host/writeyield.py --expect-default 1
 ```
 
 Install the matching W98RW.SYS and KERNEL32.DLL together on separate
@@ -731,8 +731,10 @@ ECX reports bytes written. Check failure both before the first byte
 and after partial progress. Never replay a committed prefix. Internal
 profile writes never request this extra pass.
 
-The host test compiles the actual entry point and write loop with
-simulated kernel responses. Also run a guest check on each clean disk.
+The default includes the final pass. Use `-DK32_WRITE_PASS=0` to
+rebuild the control. `make check-kernel` covers both explicit builds
+and the unconfigured entry point. This host check compiles the real
+write loop with simulated kernel responses. Also run a guest check on each clean disk.
 Build `make CPU=486 B=build/pass build/pass/WRITEPAS.EXE`, copy the
 probe to both disks and run `W32RUN WRITEPAS` with room for two MiB.
 The peer suspends the writer after the count reaches 32768 while its

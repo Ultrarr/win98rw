@@ -220,7 +220,7 @@ only where retrying the operation is safe.
 | ID | State | Change and acceptance check |
 |---|---|---|
 | H02a | Fix under test after H02, H03 and H08a | [Five handle reuse cases and a partial fault](../BENCH.md#file-integrity-and-progress) passed with close tracking. Both profile writers preserved all 524307 bytes after a read failure. The extra disk wait slowed lookup by 88% and missed reuse of the same file. Keep it off. The first [desktop pairs](../BENCH.md#h02a-desktop-and-compatibility) passed by median. The repeat exceeded I09's boot limit on both builds. Investigate the spread and repeat the disk timer and CPU checks. |
-| H02b | Default corrections under test after H02a | Complete the [write checks](#h02b-write-checks) in order. Keep K32_WRITE_PASS off by default. Allow a wait for cache space only between completed portions. Never replay a committed write. |
+| H02b | Final WriteFile pass enabled for direct callers | Complete the [write checks](#h02b-write-checks) in order. Retain K32_WRITE_PASS=0 as a control. Allow a wait for cache space only between completed portions. Never replay a committed write. |
 | H03a | Diagnostic only, after H02b | [Forced overlap after a private read](../BENCH.md#h03a-forced-loader-overlap) passed three boots. [An unforced 3584-byte read](../BENCH.md#h03a-progress-during-the-read) gave zero useful peer progress in all 24 runs. [A 32 KiB section read](../BENCH.md#h03a-section-read) advanced the peer on 3/3 isolated first loads at 1 MiB/s but added about 2.75 ms by median. The same probe gave zero progress under host load. Keep both experiments off. Verify owner cleanup before enabling any wait. Stage one measured loader read in private storage before publishing the module. Preserve the process loader lock's ordering and recheck module identity after a wait. Race two loads of the same DLL and load an unrelated DLL in another process. The independent process must progress. No caller may observe unresolved imports. |
 | H03b | Controls only, after H03a | [Failures, retry and exit](../BENCH.md#h03b-failure-and-retry-controls) matched SE, including a second win98rw run with delayed process callbacks. [Twelve waits before rollback](../BENCH.md#h03b-wait-before-rollback) preserved the error, visibility and retry sequence. [Owner and callback observations](../BENCH.md#h03b-loader-ownership-and-callbacks) found a pending module by name before rollback and matched all 156 process callbacks. [Three local W32TEST boots](../BENCH.md#h03b-w32test-with-forced-waits) passed 19 stops each. [Normal owner exit](../BENCH.md#h03b-normal-owner-exit) matched SE for acceptance, refusal and reload. [Forced exit](../BENCH.md#h03b-forced-owner-exit) preserved name visibility and the handle on SE and all three controls. Verify process attach separately and reload in a fresh process. Repeat [W32TEST 130–134](../testing/win32.md#shared-dll-data) for each candidate, including failed import, refused attach, retry, last unload and process exit. Compare attach/detach counts, shared and private counters and the next clean reload with SE. Run `test-kernel32` and `test-w16`, including W16FAIL. |
 
@@ -324,9 +324,11 @@ only where retrying the operation is safe.
    the existing lazy write policy.
 3. **Peer progress.** [WRITEC](../BENCH.md#file-integrity-and-progress)
    stalled despite correct bytes after reboot. The [same executable](../BENCH.md#h02b-same-writec-on-four-builds)
-   still stalled in FILECTRL on the default build. [Four rounds](../BENCH.md#h02b-reader-progress-across-four-builds)
-   found stalls on all three ordinary builds and none with the
-   optional pass on the direct write fix. A [separate trial](../BENCH.md#h02b-write-experiments)
+   still stalled in FILECTRL with the final pass disabled. [Four rounds](../BENCH.md#h02b-reader-progress-across-four-builds)
+   found stalls on all three builds without the pass and none with it
+   enabled on the direct write fix. The [current default](../BENCH.md#h02b-write-pass-on-growth9)
+   gave 63, 63 and 59 reads during the write. The control also made
+   progress in these three runs. A [separate trial](../BENCH.md#h02b-write-experiments)
    reduced the median write gap from 559 to 17 ms on the guest clock.
    The [calibrated clock](../BENCH.md#checking-the-write-clock) gave
    a 43 ms peak after a drain. The [combined repeat](../BENCH.md#h02b-isolated-write-repeat)
@@ -345,7 +347,7 @@ only where retrying the operation is safe.
    and the 256 KiB slowdown [did not repeat under tracing](../BENCH.md#h02b-time-inside-file-calls-and-switches)
    with DISKWAIT=OFF. Retain the 4845 ms copy outlier. With waits on,
    [five of six pairs](../BENCH.md#h02b-timer-repeat) had slower copies
-   on the default build. The difference [fell below 1% on snapshots](../BENCH.md#h02b-copy-on-snapshots).
+   on the earlier build without the final pass. The difference [fell below 1% on snapshots](../BENCH.md#h02b-copy-on-snapshots).
    [Nine full-copy pairs](../BENCH.md#h02b-copy-on-full-disk-copies)
    gave +2.8% against H02a. [On dwrite](../BENCH.md#h02b-direct-write-disk-and-loader)
    the _hread timer and INI gap rose in all three pairs against
@@ -353,10 +355,10 @@ only where retrying the operation is safe.
    passed with unchanged KERNEL32 exports. [Desktop and memory](../BENCH.md#h02b-default-desktop-and-memory)
    matched H02a within limits. Boot still exceeded fixed I09 on all four
    images. [Retry8](../BENCH.md#h02b-retry-desktop-and-memory)
-   met the 17 desktop limits but cost 4 KiB at idle. Verify that
-   grouping the aligned ATA buffers returns the page in guests.
+   met the 17 desktop limits but cost 4 KiB at idle. Track the page on the 8 MiB minimum configuration without blocking
+   the write or loader work on a 4 KiB difference.
    Keep FSTEST and SWAPTEST passing, repeat the 486 suite and
-   review the remaining compatibility checks before enabling the pass.
+   check the [current write pass](../BENCH.md#h02b-write-pass-on-growth9) against the control on each change.
 
 ### File system follow-up
 

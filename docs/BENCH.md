@@ -1821,6 +1821,46 @@ expected two MiB on disk and ran LOADTEST. On the first pass14 attempt
 the boot loader reported a 386 before kernel entry. The table uses
 the repeated boot with unchanged settings.
 
+### H02b final WriteFile handoff
+
+The default now gives a direct caller below the shared arena a chance
+to switch after the last successful write chunk if the kernel had to
+drain the cache. It publishes the byte count first. There is no new
+wait inside the write, on a short count or error, or on an internal
+profile write. See [the control build](testing/win32.md#comparing-write-completion-on-the-486)
+for the opt-out. A clean CPU=486 build without the switch produced the
+same W98RW.SYS, KERNEL32.DLL and WRITEPAS.EXE bytes as the tested pair
+and probe. The DLL retained its base, 299008-byte image, empty import
+list and 571 named exports with unchanged ordinals.
+
+[Fourteen boots](bench/h02b-write-pass-safety.json) used plain QEMU 486,
+20 MiB and separate FAT16 disks. On the tenth 32768-byte call the peer
+observed the published count and stopped the writer inside KERNEL32.
+After closing and reusing the Win32 slot for another file, the resumed
+call succeeded. Positions, lengths and both files matched. An alias
+kept the underlying object open throughout this test. The control
+observed no such stop in 64 calls. Five lifetime and four INI reuse
+cases matched the previous transcripts. The full disk accepted 33279
+bytes and rejected a further byte with error 112. The two MiB test
+gave 62 concurrent reads and matched every byte after reboot.
+
+All 14 disks and the nine FILECTRL disks passed read-only fsck.fat.
+The archive of results counts completed boots only. A host interruption
+and a disk-copy failure were retried on fresh copies. The host
+`check-kernel` target also ran 20 scripted write cases each with the
+pass disabled, enabled and at the actual default. Those checks use
+simulated vendor calls and do not measure guest scheduling.
+
+[Three integration boots](bench/h02b-pass14-main.json) on plain 486
+passed all 140 checks each, including FSTEST, SWAPTEST, W32TEST,
+W16TEST and two expected Win16 LibMain refusals. Input lists matched
+the I09 and retry8 runs. Each boot produced the expected watchdog
+warning and termination. Sound, kernel log and read-only FAT checks
+also passed. The local runner allowed up to 900 seconds. All three
+runs exceeded the 180-second CI limit (247.08, 239.45 and 259.58 s).
+Other host work overlapped these boots. Use the separate rotating
+series above for timing.
+
 ### H02b isolated write repeat
 
 [Three isolated pairs per probe](bench/h02b-coop-serial.json) compare
@@ -2362,8 +2402,8 @@ In every boot the verify and loader children passed, the 2 MiB on
 disk matched byte for byte and the read-only FAT check passed.
 Both earlier kernels also stalled. The difference between the two
 single runs above does not isolate a regression. The optional
-KERNEL32 used the same kernel as the third row. Keep the switch
-off by default pending the remaining write checks.
+KERNEL32 used the same kernel as the third row. This series preceded
+[the change to the default](#h02b-final-writefile-handoff).
 
 ### H02b second failure during flush
 
