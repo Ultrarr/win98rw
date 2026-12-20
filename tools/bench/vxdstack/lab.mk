@@ -4,7 +4,7 @@ v14 := build/vxdstack
 ifneq ($(CPU),486)
 $(error CPU=486 required)
 endif
-v14_modes := positive refusal pressure irq nested stress warm wait cost
+v14_modes := positive refusal pressure irq nested stress warm wait cost peer
 ifeq ($(filter $(addprefix $(v14)/,$(v14_modes)),$(B)),)
 $(error Select B=$(v14)/MODE with MODE in $(v14_modes))
 endif
@@ -19,7 +19,14 @@ v14_flags := -DV14_WAIT=$(if $(filter wait,$(v14_mode)),1,0) \
 v14_guest := $(B)/$(if $(filter refusal pressure stress warm,$(v14_mode)),V14NEG,DIOCTEST).EXE
 
 .PHONY: v14-lab
-ifeq ($(v14_mode),cost)
+ifeq ($(v14_mode),peer)
+v14-lab: $(B)/W98RW.SYS $(B)/VXDWAIT.EXE $(B)/WAITVXD.VXD $(B)/V15CTX.EXE
+v14_objects := dioc vmm cpu dpmi
+v14_include := peer.inc
+$(B)/V15CTX.EXE: $(v14_src)/peer_x87.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+else ifeq ($(v14_mode),cost)
 v14-lab: $(B)/W98RW.SYS $(B)/V14COST.EXE $(B)/DIOCTEST.VXD
 v14_objects := dioc
 v14_include := cost.inc

@@ -113,6 +113,7 @@ check-mpeg: $(B)/host/mpgtest
 check-bench:
 	python3 -m unittest discover -s tests/host -p 'test_series.py'
 	python3 -m unittest discover -s tests/host -p 'test_stack.py'
+	python3 -m unittest discover -s tests/host -p 'test_vxd_peer.py'
 	python3 -m unittest discover -s tests/host -p 'test_waits.py'
 
 check-ci:

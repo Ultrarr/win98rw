@@ -3,8 +3,10 @@
 Use these opt-in builds on disposable QEMU 486 disks. The stack checks
 move DIOCTEST code 1 to a separate stack except in the control and
 `wait` modes. Only `wait` moves the two code 11 calls. All calls
-return synchronously. The tests cannot switch to another thread while
-a driver waits or resume a faulted call.
+return synchronously. These DIOCTEST modes cannot switch to another
+thread while a driver waits or resume a faulted call. The separate
+[WAITVXD experiment](#run-a-win32-peer-while-waitvxd-waits) below
+allows a single peer to run during a wait.
 
 ## Build from the repository root
 
@@ -55,15 +57,16 @@ of the binaries and matching kernel map, and the read-only FAT report.
 base=build/test.img
 boot_v14() {
     local run=$1 kernel=$2 client=$3 driver=$4 rc=0
+    local exe=${V14_EXE:-DIOCTEST} vxd=${V14_DRIVER:-DIOCTEST}
     shift 4
     test ! -e "$run"
     mkdir -p "$run"
     cp "$base" "$run/guest.img"
     local disk="$run/guest.img@@32256"
-    printf '%s\r\n' '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN DIOCTEST /T' 'DONE' > "$run/AUTOEXEC.BAT"
+    printf '%s\r\n' '@ECHO OFF' 'W98RW /T TESTVXD.VXD' "W32RUN $exe /T" 'DONE' > "$run/AUTOEXEC.BAT"
     mcopy -o -i "$disk" "$run/AUTOEXEC.BAT" "$kernel/W98RW.SYS" "$d/control/KERNEL32.DLL" ::/
-    mcopy -o -i "$disk" "$client" ::/DIOCTEST.EXE
-    mcopy -o -i "$disk" "$driver" ::/DIOCTEST.VXD
+    mcopy -o -i "$disk" "$client" "::/$exe.EXE"
+    mcopy -o -i "$disk" "$driver" "::/$vxd.VXD"
     sha256sum "$base" "$kernel/W98RW.SYS" "$kernel/kernel.map" "$d/control/KERNEL32.DLL" \
         "$client" "$driver" "$run/guest.img" > "$run/inputs.sha256"
     timeout 180 qemu-system-i386 -cpu 486 -m 20 -vga cirrus -display none \
@@ -142,3 +145,71 @@ Use B−A for allocation and release, C−B for the stack round trip and
 C−A for both. The intervals exclude painting, scanning, scrubbing and
 logging. Instruction counting measures virtual time. Keep physical
 486 timing and full-system regressions separate.
+
+## Run a Win32 peer while WAITVXD waits
+
+Use the `boot_v14` function above with a fresh `build/test.img` as the
+source. These three runs are independent of the DIOCTEST builds. Use
+plain QEMU 486 with 20 MiB, an x87 for `contexts`, and no instruction
+counting. Start with clean control and peer build directories or reuse
+the ordinary control build from the same checkout.
+
+```sh
+set -e
+d=build/vxdstack
+t=tools/bench/vxdstack
+base=build/test.img
+make CPU=486 B="$d/control" "$d/control/W98RW.SYS" "$d/control/KERNEL32.DLL"
+python3 "$t/peer.py"
+python3 "$t/peer_x87.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$d/peer" v14-lab
+
+for mode in control peer contexts
+do
+    kernel="$d/peer"
+    client="$d/peer/VXDWAIT.EXE"
+    case "$mode" in
+        control) kernel="$d/control" ;;
+        contexts) client="$d/peer/V15CTX.EXE" ;;
+    esac
+    run="$d/peer-runs/$mode"
+    V14_EXE=VXDWAIT V14_DRIVER=WAITVXD boot_v14 \
+        "$run" "$kernel" "$client" "$d/peer/WAITVXD.VXD" -accel tcg,tb-size=16
+    python3 "$t/peer_check.py" "$mode" "$kernel/kernel.map" "$run/guest.log"
+done
+```
+
+The overrides apply only to this invocation of the helper. Each disk
+receives `WAITVXD.VXD` and the selected client as `VXDWAIT.EXE` in its
+root. Startup runs `W98RW /T TESTVXD.VXD`, `W32RUN VXDWAIT /T` and `DONE`.
+Keep the raw logs, input hashes and clean FAT reports from all three runs.
+For the [recorded series](../../../docs/BENCH.md#g10b-peer-signal-and-return),
+alternate `peer` and `contexts` three times, then boot the control.
+Use distinct run directories. The TCG option limits the host translation
+cache. It does not change the guest RAM.
+
+Every boot must first report `WTR source=timer signals=1 returns=1`
+for the 100 ms event. In the thread test, W marks entry into the wait
+and G opens the gate after 50 ms. P marks the peer's signal request,
+T the fallback timer winning after 500 ms, and R the wait returning.
+
+| Mode | Required thread result | Interpretation |
+|---|---|---|
+| `control` | `WGTRP source=timer` | The timer supplies the token. The peer runs after the wait returns. |
+| `peer` | `WGPR source=peer` | The peer signals while the owner is still in Wait_Semaphore. |
+| `contexts` | `WGPR source=peer` | The same kernel also passes the guest's independent x87, FS, TEB and TLS checks in both threads. |
+
+Require one signal and one return in each case. The diagnostic kernel
+prints a `V15` record between R and `source=peer`. The checker validates
+it against the matching map before joining the two parts. It checks the
+return to the original thread and ESP, separate stacks, consumed token
+and restored frame counts. In `contexts`, require `G10a contexts PASS`
+immediately before `G10a done`. All modes require driver unload, client
+exit zero and `ALL TESTS DONE`.
+
+This experiment parks one synchronous WAITVXD code 2 call on a 32 KiB
+stack. A second 32 KiB stack takes kernel entries from the only runnable
+peer in the same address space. The owner resumes after the peer's code 3
+dispatch finishes. The experiment stops on unexpected state. It does
+not cover arbitrary drivers, cancellation, teardown during a wait or
+recovery from a fault.
