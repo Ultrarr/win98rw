@@ -88,10 +88,9 @@ the independently added COORDINATION.md files.
   Keep both sets of additions to mk/tests.mk. Recheck DIOCTEST with
   the normal TESTVXD and the guest SB16 update with SBUPDATE after
   integration. The G10b results here predate that integration.
-- DOS windows reported the text and Alt+Enter checks passing after
-  edits in kernel/vm.c and w32/user32/msg.c. The pointer attribute
-  still differs in a window. Retest key release and relaunch before
-  changing message dispatch.
+- DOS windows reported [PR 534](https://github.com/Ultrarr/win98rw/pull/534)
+  merged into dev as 18058e7 on top of fe669b7. Do not reapply H07.
+  Retest the windowed pointer and Alt+Enter key release after integration.
 - Responsiveness has the final WriteFile pass in 08c9f6a, LOADRACE
   in b08f38d and the forced loader exit and VxD tests in f4729d4.
   Production loader waits, VxD suspension and timer preemption
@@ -103,5 +102,5 @@ the independently added COORDINATION.md files.
 |---|---|
 | Games | B11 ready for reproduction. |
 | Device Manager | H06 and SB16 merged in dev as fe669b7. |
-| DOS windows | H07 ready for text and cursor reproduction. |
-| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b isolated event waits passed on a private stack. Preserve the caller across a second kernel entry next. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |
+| DOS windows | H07 merged in dev as 18058e7. |
+| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b isolated WAITVXD switched to a peer and resumed on its original stack. General waiter queues and cancellation remain open. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |

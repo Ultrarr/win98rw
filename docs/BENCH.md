@@ -4227,8 +4227,8 @@ These are observations for two serial waits. The existing event loop
 still runs until the token arrives. No peer runs in the meantime.
 The nested test uses a stateless operation and includes a 1024-byte
 snapshot buffer. Neither test bounds the stack needed for other drivers.
-The next test must preserve the original caller through another
-kernel entry without relying on the boot stack.
+The [peer test](#g10b-peer-signal-and-return) below reserves the original
+boot stack for one caller while another thread enters the kernel.
 
 ### G10b allocation and switch cost
 
@@ -4255,6 +4255,64 @@ reuse with allocation per call before choosing a policy. Include
 clearing, idle memory, exhaustion and release in that comparison.
 
 All ten boots passed DIOCTEST, client exit and read-only FAT checks.
+
+### G10b peer signal and return
+
+The [WAITVXD results](bench/g10b-peer.json) use plain QEMU 486, 20 MiB,
+no instruction counting, the same KERNEL32 and the original WAITVXD.VXD.
+The [opt-in build](../tools/bench/vxdstack/README.md#run-a-win32-peer-while-waitvxd-waits)
+changes the kernel only on disposable disks. The normal build still
+uses the polling wait. All runs first passed the event-only case with
+one signal from the timer and one return.
+
+| Thread case | Boots | Order | Source | Signals / returns per boot |
+|---|---:|---|---|---|
+| Ordinary kernel, VXDWAIT | 1 | WGTRP | fallback timer | 1 / 1 |
+| Diagnostic kernel, same VXDWAIT | 3 | WGPR | peer | 1 / 1 |
+| Same diagnostic kernel, live x87 and thread-local state | 3 | WGPR | peer | 1 / 1 |
+
+W starts the wait. G opens a Win32 event after a requested 50 ms.
+On the ordinary kernel T wins at the 500 ms fallback, the call returns
+(R) and only then can the peer enter the driver (P). On the diagnostic
+kernel the peer actually ran in ring 3, consumed the event and issued
+its own DeviceIoControl. The peer posted one token with
+`Signal_Semaphore_No_Switch`. The kernel waited for the peer's complete
+dispatch before restoring the owner. The original Wait_Semaphore
+consumed that token and returned through the original VxD frames.
+The order matches the [SE observations](#stage-0-follow-up). The timer
+settings are requested delays. This test measures execution order only.
+
+The diagnostic used two temporary 32 KiB allocations. One held the
+driver's waiting call. The other received kernel entries from the peer
+via TSS.ESP0. The original trap and return chain stayed on the boot
+stack, reserved for the owner until resumption. Both stacks passed the
+boundary checks. Both free frame counts recovered after each request.
+The stock peer re-entered the kernel once per run. The live-context
+peer did so ten times per run. In all six runs the observed fill-pattern
+depths were 1028 bytes on the driver's stack and 1300 on the peer's
+entry stack. These include diagnostics and do not bound other paths.
+The guest joined the peer and unloaded the driver. All seven boots
+passed the client exit and read-only FAT checks.
+
+A separate DIOCTEST boot with the same diagnostic kernel kept the
+standard client and traced code 11 driver from the original control
+disk. Both time-outs returned through the boot stack with the original
+client frame. Each maximum sample was 1388 bytes below the stack top.
+The peer path stayed inactive.
+
+The first live-context test exposed an incorrect diagnostic assumption.
+A timer interrupt pending after the peer's first x87 use can enter the
+V86 BIOS. The V86 frame has four extra segment dwords. Check the
+frame against the entry mode even if DPMI changes the return mode in
+place. Require the final peer IOCTL to return through its protected
+frame. The final runs preserved both threads' x87 values and distinct
+rounding modes, FS selectors, TEB addresses and TLS values.
+
+Only one same-process waiter is supported here. The guest has no output
+buffer pending during the handoff. General use still needs per-call
+storage independent of the boot stack, atomic waiter queues, priority
+and cancellation rules, pinning and unload protection. No production
+VxD path is enabled by this experiment.
 
 ## Optional device modules
 

@@ -613,12 +613,22 @@ its parameter and count pointers with that call's live stack and the
 kernel's own addresses. Check both page counts within each request.
 User code between calls can change the resident set.
 
-Next force a second client entry with its own return stack. Save the
-first client's trap frame, continuation and fault recovery state outside
-the shared boot stack. Return to the same owner, restore the VM and
-address space before using client pointers, and check both clients'
-buffers and registers. Require one completion per call. For a peer
-signal use WAITVXD with a deadline and reject a fallback wake.
+For the [peer return](../BENCH.md#g10b-peer-signal-and-return) run the
+[three WAITVXD modes](../../tools/bench/vxdstack/README.md#run-a-win32-peer-while-waitvxd-waits).
+Keep one driver and KERNEL32 throughout. Preserve the same kernel and
+link map for both diagnostic modes. On each boot the event-only request
+must still finish from its timer. Require the second request to return
+from the peer's signal before the fallback only on the diagnostic kernel.
+Check the driver unload after joining the peer. Reject a missing or
+duplicate signal or return, a wrong thread, changed ESP, unbalanced
+pages and any watchdog or panic, even if the final marker survived.
+
+The owner keeps the original boot stack while the peer uses a separate
+ring-0 entry stack. Interrupts can switch the peer into V86. Validate
+the incoming frame size before checking the final protected-mode
+return. To support several outstanding calls, give each its own trap
+frame, continuation and fault recovery state. Repeat with another
+address space and check both clients' buffers after resuming.
 
 Measure idle, peak and retained pages for zero, one and four simultaneous
 suspendable calls. As a **budget example**, stacks as large as the
