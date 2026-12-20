@@ -20,8 +20,11 @@ v14_guest := $(B)/$(if $(filter refusal pressure stress warm,$(v14_mode)),V14NEG
 
 .PHONY: v14-lab
 ifeq ($(v14_mode),queue)
-.PHONY: vq-guests
+VQ_STACK_PAGES ?= 1
+v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES)
+.PHONY: vq-guests vq-scale
 vq-guests: $(B)/VQTEST.EXE $(B)/QUEUEVXD.VXD
+vq-scale: $(B)/VQSCALE.EXE $(B)/SCALEVXD.VXD
 v14-lab: $(B)/W98RW.SYS vq-guests
 v14_objects := dioc vmm cpu dpmi
 v14_include := queue.inc
@@ -33,6 +36,14 @@ $(B)/QUEUEVXD.VXD: $(v14_tools)/queue.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -f elf32 -w+all -o $(B)/queue.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/queue.elf $(B)/queue.o
 	python3 tools/mkvxd.py --dynamic $(B)/queue.elf $@ QUEUEVXD
+$(B)/VQSCALE.EXE: $(v14_tools)/scale.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/SCALEVXD.VXD: $(v14_tools)/scale.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/scale.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/scale.elf $(B)/scale.o
+	python3 tools/mkvxd.py --dynamic $(B)/scale.elf $@ SCALEVXD
 else ifeq ($(v14_mode),peer)
 v14-lab: $(B)/W98RW.SYS $(B)/VXDWAIT.EXE $(B)/WAITVXD.VXD $(B)/V15CTX.EXE
 v14_objects := dioc vmm cpu dpmi
@@ -54,6 +65,13 @@ endif
 $(addprefix $(B)/kernel/,$(addsuffix .o,$(v14_objects))): $(B)/kernel/%.o: $(v14_src)/%.c $(v14_tools)/$(v14_include) $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(CC) $(CFLAGS) $(DEPFLAGS) -Ikernel -I$(v14_tools) $(v14_flags) -c -o $@ $<
+
+ifeq ($(v14_mode),queue)
+# Make cannot see a changed VQ_STACK_PAGES in the command line.
+# Only dioc.o uses the setting, so always recompile it for this lab.
+.PHONY: vq-stack-size
+$(B)/kernel/dioc.o: vq-stack-size
+endif
 
 $(B)/kernel/vxdcall.o: $(v14_src)/vxdcall.asm $(v14_tools)/lab.mk
 	@mkdir -p $(@D)

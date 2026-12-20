@@ -54,24 +54,32 @@ static void vq_switch(struct regs *r, u32 next)
             panic("VQ switch frame byte %u", i);
 }
 
-/* Re-read the scheduler level at signal time. 31Dh can change it
- * while a thread is parked. Never promote a waiter merely for its age. */
-u32 vq_priority(u32 owner)
+/* One queue for the lab semaphore. Slot zero is a valid thread.
+ * Only indices survive a trip to user mode: H->cts can move. */
+static u32 vq_head = MAX_CT, vq_tail = MAX_CT;
+
+int vq_empty(void)
 {
-    vq_host();
+    if ((vq_head == MAX_CT) != (vq_tail == MAX_CT))
+        panic("VQ inconsistent endpoints");
+    return vq_head == MAX_CT;
+}
+
+static struct ct *vq_waiter(u32 owner)
+{
     if (owner >= H->ct_top || H->cts[owner].state != CT_VXD)
         panic("VQ missing waiter");
     struct ct *o = &H->cts[owner];
     vq_vendor(o, &o->regs, W98RW_VXD_IOCTL, 2);
     if (o->prio < 1 || o->prio > 31)
         panic("VQ invalid priority");
-    return o->prio;
+    return o;
 }
 
-void vq_park(struct regs *r, u32 owner)
+void vq_park(struct regs *r, u32 owner, struct waiter *w)
 {
     vq_host();
-    if (owner != H->ct_cur)
+    if (!w || owner != H->ct_cur)
         panic("VQ wrong owner");
     struct ct *o = &H->cts[owner];
     vq_vendor(o, r, W98RW_VXD_IOCTL, 2);
@@ -88,22 +96,74 @@ void vq_park(struct regs *r, u32 owner)
     if (sel_base(o->fs) == sel_base(p->fs))
         panic("VQ shared TEB");
 
-    /* CT_WAIT can be woken by the next VWIN32 event broadcast. Only
-     * the selected continuation may complete a parked 443h call. */
+    /* Append with interrupts masked. CT_WAIT's timing fields are
+     * unused while parked, and a VWIN32 broadcast cannot wake CT_VXD. */
+    if (vq_empty()) {
+        vq_head = owner;
+    } else {
+        struct ct *tail = vq_waiter(vq_tail);
+        if (!tail->vq_call || tail->vq_next != MAX_CT)
+            panic("VQ invalid tail");
+        tail->vq_next = owner;
+    }
+    vq_tail = owner;
+    o->vq_call = w;
+    o->vq_next = MAX_CT;
     o->state = CT_VXD;
     vq_switch(r, next);
-    if (o->state != CT_VXD)
+    if (o->state != CT_VXD || o->vq_call != w || o->vq_next != MAX_CT)
         panic("VQ park switch");
     vq_pm(p, r);
     vq_vendor(o, &o->regs, W98RW_VXD_IOCTL, 2);
+}
+
+struct waiter *vq_pick(u32 held, u32 *level)
+{
+    vq_host();
+    if (!level || !held || held > H->ct_top || vq_empty())
+        panic("VQ invalid selection");
+    /* A 31Dh call may have changed any priority since enqueue. Walk
+     * exactly held nodes, keeping the first at the highest live level.
+     * Check the whole chain before changing any link. */
+    u32 id = vq_head, prev = MAX_CT, best = MAX_CT, before = MAX_CT, high = 0;
+    for (u32 n = 0; n < held; ++n) {
+        struct ct *t = vq_waiter(id);
+        if (!t->vq_call)
+            panic("VQ missing continuation");
+        if (t->prio > high) {
+            best = id;
+            before = prev;
+            high = t->prio;
+        }
+        prev = id;
+        id = t->vq_next;
+    }
+    if (id != MAX_CT || prev != vq_tail || best == MAX_CT)
+        panic("VQ queue length");
+
+    struct ct *chosen = &H->cts[best];
+    struct waiter *w = chosen->vq_call;
+    if (before == MAX_CT)
+        vq_head = chosen->vq_next;
+    else
+        H->cts[before].vq_next = chosen->vq_next;
+    if (best == vq_tail)
+        vq_tail = before;
+    chosen->vq_call = NULL;
+    chosen->vq_next = 0;
+    /* Keep CT_VXD until No_Switch has returned to the signaller. */
+    *level = high;
+    return w;
 }
 
 void vq_restore(struct regs *r, u32 owner)
 {
     /* Code 3 already finished. Save the signaller's actual successful
      * return at RETF and restore only the chosen owner's pending call. */
-    (void)vq_priority(owner);
-    struct ct *p = &H->cts[H->ct_cur], *o = &H->cts[owner];
+    vq_host();
+    struct ct *p = &H->cts[H->ct_cur], *o = vq_waiter(owner);
+    if (o->vq_call || o->vq_next)
+        panic("VQ owner still queued");
     vq_vendor(p, r, 0, 0);
     if (sel_base(o->fs) == sel_base(p->fs))
         panic("VQ shared TEB on return");

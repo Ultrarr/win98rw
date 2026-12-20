@@ -1,34 +1,40 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * G10c, disposable QUEUEVXD guest only. One process, one semaphore,
+ * G10c, disposable QUEUEVXD and SCALEVXD guests only. One process, one semaphore,
  * one outstanding post. No teardown or cancellation while parked. */
 #include "dpmi.h"
 #include <stddef.h>
 
 #define VQ(x) do { if (!(x)) panic("VQ invariant %u", (u32)__LINE__); } while (0)
-enum { LIMIT = 3, PAGES = 8, SIZE = PAGES * 4096, EDGE = 64, FILL = 0xa5,
+enum { PAGES = VQ_STACK_PAGES, SIZE = PAGES * 4096, EDGE = 64, FILL = 0xa5,
+       HEADER = 192, LOW = HEADER + EDGE,
        PM = offsetof(struct regs, v86_es) };
-enum { FREE, ENTERING, PARKED, CHOSEN, TAKEN };
+enum { ENTERING, PARKED, CHOSEN, TAKEN };
 enum { YIELD = 1, FINISH };
 extern u32 boot_stack_top[];
 extern char _kernel_end[];
 extern NORETURN void vq_start(void *, u32);
-extern void vq_park(struct regs *, u32);
+extern void vq_park(struct regs *, u32, struct waiter *);
 extern void vq_restore(struct regs *, u32);
-extern u32 vq_priority(u32);
+extern struct waiter *vq_pick(u32, u32 *);
+extern int vq_empty(void);
 
 struct waiter {
     struct regs trap;
     struct jbuf resume;
     struct dioc *d;
-    u32 owner, base, id, event, in, handle, result, got, state, ticket;
+    u32 owner, id, event, in, handle, result, got, state;
 };
+_Static_assert(sizeof(struct waiter) <= HEADER && PM == 76, "VQ header");
+_Static_assert(PAGES == 1 || PAGES == 2 || PAGES == 8, "VQ stack size");
+
 static struct {
-    struct waiter slots[LIMIT], *active, *selected;
+    struct waiter *active, *selected;
     struct jbuf boot;
     struct vm *vm;
     struct dioc *control;
     u32 thread, as, cr3, sem, posting;
-    u32 held, peak, parked, resumed, allocated, released, picks, levels[LIMIT];
+    u32 held, peak, parked, resumed, allocated, released, depth, rejected, scale;
+    u32 picks, levels[3];            /* original three-way SE trace only */
 } q;
 
 int vq_active(void) { return q.active != NULL; }
@@ -61,16 +67,16 @@ static void use_frame(struct regs *r)
 
 static int inside(struct waiter *w, u32 addr, u32 size)
 {
-    return !(addr & 3) && addr >= w->base + EDGE && addr <= w->base + SIZE - EDGE - size;
+    return !(addr & 3) && addr >= (u32)w + LOW && addr <= (u32)w + SIZE - EDGE - size;
 }
 
 static void guards(struct waiter *w)
 {
-    const u8 *p = (const u8 *)w->base;
+    const u8 *p = (const u8 *)w;
     for (u32 i = 0; i < EDGE; i++)
-        VQ(p[i] == FILL && p[SIZE - 1 - i] == FILL);
+        VQ(p[HEADER + i] == FILL && p[SIZE - 1 - i] == FILL);
     for (u32 i = 0; i < SIZE; i += 4096)
-        VQ((mm_pte_get(w->base + i) & 0xfffff007u) == (V2P(w->base + i) | 3u));
+        VQ((mm_pte_get((u32)w + i) & 0xfffff007u) == (V2P((u32)w + i) | 3u));
 }
 
 static void owner(struct waiter *w)
@@ -99,7 +105,7 @@ void vq_wait(struct sregs *f, s32 tokens)
     owner(w);
     VQ(vm_frame == &w->trap && (!q.sem || q.sem == f->eax));
     q.sem = f->eax;
-    w->ticket = ++q.parked;
+    q.parked++;
     w->state = PARKED;
     struct sregs saved = *f;
     if (!k_setjmp(&w->resume))
@@ -112,31 +118,22 @@ void vq_wait(struct sregs *f, s32 tokens)
 }
 
 /* Reserve the token. Signal_Semaphore_No_Switch must return to the
- * driver before switching. A bounded scan observes priority changes
- * even when all three calls are already asleep. */
+ * driver before switching. Read live priorities in FIFO order. */
 void vq_post(struct sregs *f, s32 tokens)
 {
     if (!q.sem || f->eax != q.sem)
         return;
     VQ(q.posting && !q.active && !q.selected && tokens == 1 && f->id == 0x10131);
-    VQ(H->ct_cur == q.thread && q.resumed < LIMIT);
-    struct waiter *best = NULL;
-    u32 level = 0;
-    for (u32 i = 0; i < LIMIT; ++i) {
-        struct waiter *w = &q.slots[i];
-        if (w->state != PARKED)
-            continue;
-        u32 prio = vq_priority(w->owner);
-        if (!best || prio > level || (prio == level && w->ticket < best->ticket)) {
-            best = w;
-            level = prio;
-        }
-    }
-    VQ(best);
+    VQ(H->ct_cur == q.thread && q.held);
+    u32 level;
+    struct waiter *best = vq_pick(q.held, &level);
+    VQ(best && best->state == PARKED);
     best->state = CHOSEN;
     q.selected = best;
-    q.levels[q.resumed] = level;
-    q.picks = q.picks * 10 + best->id;
+    if (!q.scale && q.resumed < 3) {
+        q.levels[q.resumed] = level;
+        q.picks = q.picks * 10 + best->id;
+    }
 }
 
 void vq_taken(struct sregs *f, s32 tokens)
@@ -173,7 +170,7 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
             VQ(w->resume.eip >= KBASE && w->resume.eip < (u32)_kernel_end);
             k_longjmp(&w->resume, 1);
         }
-        vq_start(w, w->base + SIZE - EDGE);
+        vq_start(w, (u32)w + SIZE - EDGE);
     }
     VQ(q.active == w && same(r, &w->trap, PM));
     q.active = NULL;
@@ -181,7 +178,7 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
     owner(w);
     if (reason == YIELD) {
         VQ(w->state == PARKED && !q.selected);
-        vq_park(r, w->owner);
+        vq_park(r, w->owner, w);
         return;
     }
 
@@ -189,41 +186,73 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
     r->eax = w->result;
     r->ecx = w->got;
     u32 avail = mm_free_frames(), phys = mm_phys_free_frames();
-    memset((void *)w->base, 0, SIZE);
-    frame_free_contig(V2P(w->base), PAGES);
-    VQ(mm_free_frames() == avail + PAGES && mm_phys_free_frames() == phys + PAGES);
-    memset(w, 0, sizeof *w);
+    /* On the boot stack again. Measure before wiping the continuation
+     * and the stack together. Do not touch w after frame_free_contig. */
+    u32 off = LOW;
+    while (off < SIZE - EDGE && ((const u8 *)w)[off] == FILL)
+        off++;
+    VQ(off > LOW && off < SIZE - EDGE);
+    u32 depth = SIZE - EDGE - off;
+    if (depth > q.depth)
+        q.depth = depth;
     q.selected = NULL;
+    memset(w, 0, SIZE);
+    frame_free_contig(V2P((u32)w), PAGES);
+    VQ(mm_free_frames() == avail + PAGES && mm_phys_free_frames() == phys + PAGES);
     q.released += PAGES;
     q.held--;
     q.resumed++;
 }
 
+static u32 stack_alloc(void)
+{
+    return mm_free_frames() >= PAGES ? frame_alloc_contig(PAGES) : 0;
+}
+
+/* SCALEVXD requests one physical shortage while other calls are parked.
+ * Stay on the boot stack with interrupts off. The temporary list uses
+ * only unpromised frames. Restore it before returning to the caller. */
+static u32 shortage(u32 avail)
+{
+    VQ(q.held && avail >= PAGES && !q.rejected);
+    u32 list = 0;
+    for (u32 i = 0; i < avail; ++i) {
+        u32 page = frame_alloc();
+        VQ(page);
+        *(u32 *)P2V(page) = list;
+        list = page;
+    }
+    VQ(!mm_free_frames());
+    u32 addr = stack_alloc();
+    VQ(!addr);
+    while (list) {
+        u32 page = list;
+        list = *(u32 *)P2V(page);
+        frame_free(page);
+    }
+    return addr;
+}
+
 static void start_wait(struct dioc *d, struct regs *r, u32 in)
 {
-    struct waiter *w = NULL;
-    for (u32 i = 0; i < LIMIT; ++i) {
-        struct waiter *s = &q.slots[i];
-        if (s->state == FREE)
-            w = s;
-        else
-            VQ(s->d != d && s->owner != H->ct_cur);
-    }
     u32 avail = mm_free_frames(), phys = mm_phys_free_frames();
-    u32 addr = w && avail >= PAGES ? frame_alloc_contig(PAGES) : 0;
+    u32 id = *(u32 *)in;
+    u32 addr = q.scale && id == 0xffff ? shortage(avail) : stack_alloc();
     if (!addr) {
         VQ(mm_free_frames() == avail && mm_phys_free_frames() == phys);
+        q.rejected++;
         r->eax = E_NOT_ENOUGH_MEMORY;
         r->ecx = 0;
         return;
     }
     VQ(mm_free_frames() + PAGES == avail && mm_phys_free_frames() + PAGES == phys);
-    *w = (struct waiter){ .d = d, .owner = H->ct_cur, .base = (u32)P2V(addr),
-                          .id = *(u32 *)in, .event = *(u32 *)(in + 4), .in = in,
+    struct waiter *w = P2V(addr);
+    memset(w, FILL, SIZE);
+    *w = (struct waiter){ .d = d, .owner = H->ct_cur,
+                          .id = id, .event = *(u32 *)(in + 4), .in = in,
                           .handle = d->hwin32, .state = ENTERING };
     VQ(user_ok(w->event, 3) && !((const volatile u8 *)w->event)[2]);
     memcpy(&w->trap, r, PM);
-    memset((void *)w->base, FILL, SIZE);
     q.allocated += PAGES;
     if (++q.held > q.peak)
         q.peak = q.held;
@@ -232,22 +261,24 @@ static void start_wait(struct dioc *d, struct regs *r, u32 in)
 
 static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 out)
 {
-    if (!same(d->ddb->name, "QUEUEVXD", 8))
+    int scale = same(d->ddb->name, "SCALEVXD", 8);
+    if (!scale && !same(d->ddb->name, "QUEUEVXD", 8))
         return 0;
     VQ(!q.active && !q.selected && !a[4] && vm_frame == r);
     VQ((u32)r == (u32)boot_stack_top - 16 - PM);
     u32 code = r->ecx;
     d->hwin32 = a[5];
     if (code == 1) {
-        VQ(!q.control && !q.held && d->ldr && d->unload);
+        VQ(!q.control && !q.held && d->ldr && d->unload && vq_empty());
         memset(&q, 0, sizeof q);
+        q.scale = scale;
         q.control = d;
         q.thread = H->ct_cur;
         q.as = H->cur_as;
         q.cr3 = context();
         q.vm = vm_cur;
     }
-    VQ(q.control && vm_cur == q.vm && H->cur_as == q.as && context() == q.cr3);
+    VQ(q.control && q.scale == (u32)scale && vm_cur == q.vm && H->cur_as == q.as && context() == q.cr3);
     if (code == 2) {
         VQ(!d->ldr && !d->unload && d->tag == q.control->tag && d->ddb == q.control->ddb);
         VQ(H->ct_cur != q.thread && a[1] == 8 && user_ok(in, 8) && !out && !a[3]);
@@ -269,10 +300,14 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
         vq_restore(r, w->owner);
         transfer(r, w);
     } else if (code == 5) {
-        VQ(!q.held && q.allocated == q.released);
-        kprintf("\nVQK peak=%u parked=%u resumed=%u held=%u pages=%u,%u picks=%u prio=%u,%u,%u\n",
-                q.peak, q.parked, q.resumed, q.held, q.allocated, q.released, q.picks,
-                q.levels[0], q.levels[1], q.levels[2]);
+        VQ(!q.held && q.allocated == q.released && vq_empty() && q.parked == q.resumed);
+        kprintf("\nVQK peak=%u parked=%u resumed=%u held=%u pages=%u,%u ",
+                q.peak, q.parked, q.resumed, q.held, q.allocated, q.released);
+        if (q.scale)
+            kprintf("rejected=%u ", q.rejected);
+        else
+            kprintf("picks=%u prio=%u,%u,%u ", q.picks, q.levels[0], q.levels[1], q.levels[2]);
+        kprintf("depth=%u\n", q.depth);
         q.control = NULL;
         q.sem = 0;
     }

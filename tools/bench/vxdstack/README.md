@@ -69,7 +69,7 @@ boot_v14() {
     mcopy -o -i "$disk" "$driver" "::/$vxd.VXD"
     sha256sum "$base" "$kernel/W98RW.SYS" "$kernel/kernel.map" "$d/control/KERNEL32.DLL" \
         "$client" "$driver" "$run/guest.img" > "$run/inputs.sha256"
-    timeout 180 qemu-system-i386 -cpu 486 -m 20 -vga cirrus -display none \
+    timeout 180 qemu-system-i386 -cpu 486 -m "${V14_RAM:-20}" -vga cirrus -display none \
         -no-reboot -nic none -serial none -monitor none -boot c \
         -rtc base=2026-01-15T12:00:00 -debugcon "file:$run/guest.log" \
         -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
@@ -270,7 +270,7 @@ make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" v14-lab
 sha256sum -c "$runs/guests.sha256"
 V14_EXE=VQTEST V14_DRIVER=QUEUEVXD boot_v14 \
     "$runs/rw" "$q" "$q/VQTEST.EXE" "$q/QUEUEVXD.VXD" -accel tcg,tb-size=16
-python3 "$t/queue_check.py" rw "$runs/rw/guest.log" --reference "$runs/SE.log" \
+python3 "$t/queue_check.py" rw "$runs/rw/guest.log" --pages-per-stack 1 --reference "$runs/SE.log" \
     > "$runs/rw.json"
 ```
 
@@ -310,3 +310,49 @@ fallback and reject that log as a successful queue run.
 This test covers one process, one semaphore and one outstanding post
 at a time. It leaves cancellation, teardown during a wait, simultaneous
 posts, immediate switching and performance under load untested.
+
+## Check the dynamic queue and stack budget
+
+Use the preceding queue setup and the same SE reference log. For each
+size, save the kernel and map before switching sizes. The queue build
+always recompiles the object that chooses the allocation size.
+The default is one page. Eight pages reproduce the previous allocation
+size using the new queue. Two pages are also accepted for diagnosis.
+
+```sh
+for pages in 8 1; do
+    make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" VQ_STACK_PAGES="$pages" v14-lab vq-scale
+    sha256sum -c "$runs/guests.sha256"
+    out="$runs/pages-$pages"
+    mkdir "$out"
+    cp "$q/W98RW.SYS" "$q/kernel.map" "$out/"
+    V14_EXE=VQTEST V14_DRIVER=QUEUEVXD boot_v14 \
+        "$out/three" "$out" "$q/VQTEST.EXE" "$q/QUEUEVXD.VXD" -accel tcg,tb-size=16
+    python3 "$t/queue_check.py" rw "$out/three/guest.log" \
+        --pages-per-stack "$pages" --reference "$runs/SE.log"
+    for ram in 20 8; do
+        if [ "$ram" = 8 ] && [ "$pages" = 8 ]; then continue; fi
+        V14_RAM="$ram" V14_EXE=VQSCALE V14_DRIVER=SCALEVXD boot_v14 \
+            "$out/scale-$ram" "$out" "$q/VQSCALE.EXE" "$q/SCALEVXD.VXD" -accel tcg,tb-size=16
+        python3 "$t/queue_check.py" scale "$out/scale-$ram/guest.log" --pages-per-stack "$pages"
+    done
+done
+```
+
+Only run [VQSCALE](scale.c) and [SCALEVXD](scale.asm) on disposable
+win98rw guests with the queue hooks. They share a single worker handle.
+After the fourth admission in round one, a special request (ID 65535)
+temporarily holds every unpromised frame with interrupts disabled.
+Require error 8, zero output bytes and no extra driver entry or event.
+The following ordinary caller must be able to reuse the same gate.
+The driver has no fallback timer. Keep the external timeout.
+
+Check 40 simultaneous waiters twice. First change all priorities to
+normal and require FIFO. Then assign low, normal, high cyclically after
+arrival. Require all high IDs, then normal, then low, in arrival order
+within each group. One post must correspond to one completed Win32
+thread and one driver return. Check both frame counts at each allocation
+and release, no outstanding pages at the end, and the largest observed
+fill-pattern depth per round. The 192-byte header and two 64-byte
+sentinels come out of the allocation. A sentinel detects corruption
+after the fact and cannot stop a stack overflow.
