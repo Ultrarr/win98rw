@@ -213,3 +213,100 @@ peer in the same address space. The owner resumes after the peer's code 3
 dispatch finishes. The experiment stops on unexpected state. It does
 not cover arbitrary drivers, cancellation, teardown during a wait or
 recovery from a fault.
+
+## Compare semaphore wake order with Windows 98 SE (G10c)
+
+Build the [Win32 client](queue.c) and [dynamic VxD](queue.asm) once.
+Use the same two files for both systems, one instance per fresh boot.
+Use the Bash session with `boot_v14` from [Guest disks](#guest-disks),
+a clean queue build directory and a new output directory.
+
+```sh
+set -e
+d=build/vxdstack
+t=tools/bench/vxdstack
+q="$d/queue"
+runs="$d/queue-runs"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" vq-guests
+mkdir "$runs"
+sha256sum "$q/VQTEST.EXE" "$q/QUEUEVXD.VXD" > "$runs/guests.sha256"
+```
+
+### Record the SE reference first
+
+Use a local, disposable copy of the [SE reference installation](../../../docs/BENCH.md#the-reference-image).
+Start with an empty StartUp folder on the copy so no other probe runs.
+The example assumes an English installation on a raw IDE disk with its
+partition at sector 63. Set `SE_DISK` to that copy. The client opens
+`C:\QUEUEVXD.VXD` by absolute path. Keep the original SE runtime.
+
+```sh
+disk="${SE_DISK:?set SE_DISK to the disposable SE copy}@@32256"
+mcopy -i "$disk" "$q/QUEUEVXD.VXD" ::/
+mcopy -i "$disk" "$q/VQTEST.EXE" "::/WINDOWS/START MENU/PROGRAMS/STARTUP/"
+sha256sum "$SE_DISK" > "$runs/se-disk.sha256"
+timeout 330 qemu-system-i386 -cpu 486 -m 20 -accel tcg,tb-size=16 \
+    -vga cirrus -display none -no-reboot -nic none -serial none \
+    -monitor stdio -boot c -rtc base=2026-01-15T12:00:00 \
+    -debugcon "file:$runs/SE.log" \
+    -drive "file=$SE_DISK,format=raw,if=ide,index=0,snapshot=on"
+python3 "$t/queue_check.py" se "$runs/SE.log" > "$runs/se.json"
+```
+
+Watch port 0xE9 with `tail -F build/vxdstack/queue-runs/SE.log` in
+another terminal. Enter `quit` in the QEMU monitor after `VQ DONE` or
+`VQ FAIL`. SE stays at the desktop after the client exits. Reject a
+timeout, a failure or an incomplete run. Keep the disk identity and
+command line with the raw log. Both systems can report the same
+`GetVersion()` value.
+
+### Check the isolated win98rw kernel
+
+```sh
+base=build/test.img
+make CPU=486 B="$d/control" "$d/control/KERNEL32.DLL"
+python3 "$t/queue.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" v14-lab
+sha256sum -c "$runs/guests.sha256"
+V14_EXE=VQTEST V14_DRIVER=QUEUEVXD boot_v14 \
+    "$runs/rw" "$q" "$q/VQTEST.EXE" "$q/QUEUEVXD.VXD" -accel tcg,tb-size=16
+python3 "$t/queue_check.py" rw "$runs/rw/guest.log" --reference "$runs/SE.log" \
+    > "$runs/rw.json"
+```
+
+The ordinary build supplies KERNEL32.DLL. The generated kernel parks
+the waiting calls and records its choices in `VQK`. The `rw` check alone
+validates the kernel trace, driver unload and clean exit. Include
+`--reference` to require the same return order as SE in every round.
+Keep the map, input hashes, FAT check and both raw logs for each pair.
+
+### Read the three rounds
+
+Each round starts with one empty semaphore. The controller starts
+waiters 1, 2 and 3 in order, each on its own handle. It waits for the
+driver's delayed 50 ms event before starting the next waiter. Require
+`W1G1W2G2W3G3` before the first signal. Letters in each column below
+give the priorities of threads 1, 2 and 3 in that order. L, N and H
+mean Win32 lowest, normal and highest.
+
+| Round | At entry | At signal | What it checks |
+|---|---|---|---|
+| 1 | NNN | NNN | Observe how equal priorities are resolved. |
+| 2 | LHN | LHN | Distinguish priority selection from arrival order. |
+| 3 | LHN | NLH | Change priorities after all three gates to test when the queue reads them. |
+
+Each `P` marks one controller request for `Signal_Semaphore_No_Switch`.
+The controller joins one thread and checks its ID against the driver's
+return record (`R` and the ID) before posting again. Require three distinct returns and
+zero timeouts. The four-second fallback (`T`) can release blocked calls
+even when the controller never runs. Any such release invalidates
+the round. The SE check records the observed permutation without
+assuming a tie rule. On win98rw also check the live priority of each
+selection and the release of all three stacks. The ordinary win98rw
+kernel can serve as a negative control. While its first waiter holds
+the CPU, the controller cannot start the second waiter. Expect the
+fallback and reject that log as a successful queue run.
+
+This test covers one process, one semaphore and one outstanding post
+at a time. It leaves cancellation, teardown during a wait, simultaneous
+posts, immediate switching and performance under load untested.

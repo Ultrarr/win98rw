@@ -4,7 +4,7 @@ v14 := build/vxdstack
 ifneq ($(CPU),486)
 $(error CPU=486 required)
 endif
-v14_modes := positive refusal pressure irq nested stress warm wait cost peer
+v14_modes := positive refusal pressure irq nested stress warm wait cost peer queue
 ifeq ($(filter $(addprefix $(v14)/,$(v14_modes)),$(B)),)
 $(error Select B=$(v14)/MODE with MODE in $(v14_modes))
 endif
@@ -19,7 +19,21 @@ v14_flags := -DV14_WAIT=$(if $(filter wait,$(v14_mode)),1,0) \
 v14_guest := $(B)/$(if $(filter refusal pressure stress warm,$(v14_mode)),V14NEG,DIOCTEST).EXE
 
 .PHONY: v14-lab
-ifeq ($(v14_mode),peer)
+ifeq ($(v14_mode),queue)
+.PHONY: vq-guests
+vq-guests: $(B)/VQTEST.EXE $(B)/QUEUEVXD.VXD
+v14-lab: $(B)/W98RW.SYS vq-guests
+v14_objects := dioc vmm cpu dpmi
+v14_include := queue.inc
+$(B)/VQTEST.EXE: $(v14_tools)/queue.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/QUEUEVXD.VXD: $(v14_tools)/queue.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/queue.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/queue.elf $(B)/queue.o
+	python3 tools/mkvxd.py --dynamic $(B)/queue.elf $@ QUEUEVXD
+else ifeq ($(v14_mode),peer)
 v14-lab: $(B)/W98RW.SYS $(B)/VXDWAIT.EXE $(B)/WAITVXD.VXD $(B)/V15CTX.EXE
 v14_objects := dioc vmm cpu dpmi
 v14_include := peer.inc
