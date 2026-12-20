@@ -21,18 +21,23 @@ v14_guest := $(B)/$(if $(filter refusal pressure stress warm,$(v14_mode)),V14NEG
 .PHONY: v14-lab
 ifeq ($(v14_mode),queue)
 VQ_STACK_PAGES ?= 1
-v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES)
+VQ_PREEMPTIBLE ?= 0
+VQ_RETRY_UNLOAD ?= 0
+v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES) -DVQ_PREEMPTIBLE=$(VQ_PREEMPTIBLE) \
+             -DVQ_RETRY_UNLOAD=$(VQ_RETRY_UNLOAD)
 .PHONY: vq-guests vq-scale vq-burst vq-runtime
 vq-runtime: $(B)/KERNEL32.DLL
 # Only the queue lab's DLL knows the pending result of thread termination.
 $(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
+.PHONY: vq-life
+vq-life: $(B)/VLTEST.EXE $(B)/LIFEVXD.VXD
 vq-burst: $(B)/VBTEST.EXE $(B)/BURSTVXD.VXD
 vq-guests: $(B)/VQTEST.EXE $(B)/QUEUEVXD.VXD
 vq-scale: $(B)/VQSCALE.EXE $(B)/SCALEVXD.VXD
 v14-lab: $(B)/W98RW.SYS vq-guests
-v14_objects := dioc vmm cpu dpmi
+v14_objects := dioc vmm cpu dpmi vxdldr
 v14_include := queue.inc
 $(B)/VQTEST.EXE: $(v14_tools)/queue.c
 	@mkdir -p $(B)
@@ -50,6 +55,22 @@ $(B)/SCALEVXD.VXD: $(v14_tools)/scale.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -f elf32 -w+all -o $(B)/scale.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/scale.elf $(B)/scale.o
 	python3 tools/mkvxd.py --dynamic $(B)/scale.elf $@ SCALEVXD
+$(B)/VLTEST.EXE: $(v14_tools)/life.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/life.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/life.elf $(B)/life.o
+	python3 tools/mkvxd.py --dynamic $(B)/life.elf $@ LIFEVXD
+# Keep the guest DDB and filename, but never replace the comparison pair.
+.PHONY: vq-residency
+vq-residency: $(B)/residency/LIFEVXD.VXD $(B)/VLTEST.EXE
+$(B)/residency/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -DLIFE_RESIDENCY -f elf32 -w+all -o $(@D)/life.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(@D)/life.elf $(@D)/life.o
+	python3 tools/mkvxd.py --dynamic $(@D)/life.elf $@ LIFEVXD
 $(B)/VBTEST.EXE: $(v14_tools)/burst.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
@@ -81,8 +102,7 @@ $(addprefix $(B)/kernel/,$(addsuffix .o,$(v14_objects))): $(B)/kernel/%.o: $(v14
 	$(CC) $(CFLAGS) $(DEPFLAGS) -Ikernel -I$(v14_tools) $(v14_flags) -c -o $@ $<
 
 ifeq ($(v14_mode),queue)
-# Make cannot see a changed VQ_STACK_PAGES in the command line.
-# Only dioc.o uses the setting, so always recompile it for this lab.
+# Stack size, preemption and unload policy affect dioc.o.
 .PHONY: vq-stack-size
 $(B)/kernel/dioc.o: vq-stack-size
 endif

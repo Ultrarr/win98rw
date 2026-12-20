@@ -24,7 +24,35 @@ dioc = replace(dioc, anchor, """        if (vq_route(d, r, a, in, out))
             return;                  /* r may already belong to a different thread */
 """ + anchor)
 
-# Only the explicit queue wait and its matching No_Switch signal participate.
+anchor = "        send(d, DIOC_CLOSEHANDLE, 0, 0, 0, 0, &got);"
+dioc = replace(dioc, anchor, """        if (vq_close(d, r))
+            return;
+""" + anchor)
+
+# Close invalidates the slot immediately but a live driver call keeps
+# its storage and code. Leave the last load reference intact on refusal.
+anchor = "    return h && h <= MAX_DIOC && tab[h - 1].ddb ? &tab[h - 1] : NULL;"
+dioc = replace(dioc, anchor, """    if (q.closing && h && h <= MAX_DIOC && &tab[h - 1] == q.control)
+        return NULL;
+""" + anchor)
+loader = read("vxdldr.c")
+anchor = "static void drop(struct dyn *d, int later)\n{"
+loader = replace(loader, anchor, """extern int vq_pinned(u32);
+
+""" + anchor + """
+    if (vq_pinned((u32)d))
+        panic("VQ dropping a pinned device");""")
+# Distinguish the driver's veto (7) from the loader's own pin (9).
+anchor = "    if (!vmm_dyn_control(ddb, SYS_DYNAMIC_DEVICE_EXIT))\n        return ERR_DEVICE_REFUSED;"
+loader = replace(loader, anchor, anchor + """
+    if (vq_pinned((u32)d))
+        return ERR_DEVICE_UNLOADABLE;""")
+anchor = "    vmm_dyn_control((struct ddb *)d->di.ddb, SYS_DYNAMIC_DEVICE_EXIT);"
+loader = replace(loader, anchor, """    if (vq_pinned((u32)d))
+        return;
+""" + anchor)
+
+# The queue probes opt into semaphore handoff at the service boundary.
 vmm = read("vmm.c")
 anchor = "            if (vtd_ms() - start > SEM_DEADLOCK_MS)"
 vmm = replace(vmm, anchor, """            extern void vq_wait(struct sregs *, s32);
@@ -43,6 +71,9 @@ vmm = replace(vmm, anchor, """    if (s) {
     } else""")
 
 cpu = read("cpu.c")
+anchor = "        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {"
+cpu = replace(cpu, anchor, """        extern int vq_device_irq(u32, int);
+        if (irq > 2 && vq_device_irq(irq, from_v86 || from_client)) {""")
 anchor = "        k_longjmp(&client_jb, 1);"
 cpu = replace(cpu, anchor, """        extern int vq_active(void);
         if (vq_active())
@@ -68,6 +99,18 @@ cpu = replace(cpu, anchor, """    if (to_vm) {
 # A private continuation owns the saved 443h frame until completion
 # or cancellation. Reading its context and updating priority are safe.
 vendor = read("dpmi/vendor.inc")
+anchor = "    case W98RW_WAIT: {"
+vendor = replace(vendor, anchor, anchor + """
+        extern int vq_yield_to_waiter(struct regs *);
+        if ((r->ecx & 2) && H->cts[H->ct_cur].state == CT_WAIT) {
+            extern int vq_ready(void);
+            if (vq_ready()) {
+                H->cts[H->ct_cur].woke = 0;
+                H->cts[H->ct_cur].state = CT_RUN;
+            }
+        }
+        if (H->cts[H->ct_cur].state == CT_RUN && vq_yield_to_waiter(r))
+            return;""")
 anchor = """        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
             !user_range((uptr)b, sizeof *b)"""
 vendor = replace(vendor, anchor, """        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
@@ -78,13 +121,18 @@ anchor = """    case W98RW_THREAD_TERMINATE:
 vendor = replace(vendor, anchor, anchor + """
         if (H->cts[a].state == CT_VXD) {
             extern void vq_cancel(u32);
+            extern int vq_exiting(struct regs *, u32);
             if (r->ecx == 1) {
                 extern void vq_terminate(struct waiter *);
                 vq_terminate(H->cts[a].vq_call);
                 r->eax = 997;       /* ERROR_IO_PENDING for the lab DLL */
                 return;
             }
-            vq_cancel(a);
+            if (vq_exiting(r, a)) {
+                if (H->cts[a].state != CT_RUN)
+                    panic("VQ exit did not complete wait");
+            } else
+                vq_cancel(a);
         }""")
 anchor = """    case W98RW_THREAD_SET_RUNNABLE:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE) break;"""
@@ -97,7 +145,7 @@ dpmi += '\n#include "queue_sched.inc"\n'
 asm = read("vxdcall.asm") + "\n" + (here / "queue_start.asm").read_text(encoding="utf-8")
 
 out.mkdir(parents=True, exist_ok=True)
-for name, body in (("dioc.c", dioc), ("vmm.c", vmm), ("cpu.c", cpu), ("dpmi.c", dpmi),
+for name, body in (("dioc.c", dioc), ("vxdldr.c", loader), ("vmm.c", vmm), ("cpu.c", cpu), ("dpmi.c", dpmi),
                    ("vq_threads.inc", threads), ("vq_vendor.inc", vendor), ("vxdcall.asm", asm)):
     path = out / name
     if path.exists():

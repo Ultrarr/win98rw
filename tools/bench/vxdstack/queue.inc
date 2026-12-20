@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
- * G10c/d, disposable probes only. One process, one semaphore. The
- * controller keeps the driver and all handles live through cleanup. */
+ * G10c/d, disposable probes only. One process and semaphore at a time.
+ * LIFEVXD can close its last handle while a call still owns the driver. */
 #include "dpmi.h"
 #include <stddef.h>
 
@@ -19,6 +19,8 @@ extern int vq_can_irq(struct regs *, u32);
 extern struct waiter *vq_unlink(u32);
 extern struct waiter *vq_pick(u32, u32 *);
 extern int vq_empty(void);
+extern int vq_preempts(u32);
+extern void vq_back(struct regs *, u32);
 
 struct waiter {
     struct regs trap;
@@ -30,7 +32,8 @@ _Static_assert(sizeof(struct waiter) <= HEADER && PM == 76, "VQ header");
 _Static_assert(PAGES == 1 || PAGES == 2 || PAGES == 8, "VQ stack size");
 
 static struct {
-    struct waiter *active, *selected;
+    struct waiter *active, *selected, *signaller;
+    u32 life, handoff, immediate, line, device_irq, closing, exiting, delayed;
     struct jbuf boot;
     struct vm *vm;
     struct dioc *control;
@@ -40,7 +43,7 @@ static struct {
     u32 picks, levels[3];            /* original three-way SE trace only */
 } q;
 
-int vq_active(void) { return q.active != NULL; }
+int vq_active(void) { return q.active != NULL || (q.signaller && q.posting); }
 
 static int same(const void *p, const void *r, u32 n)
 {
@@ -120,9 +123,8 @@ void vq_wait(struct sregs *f, s32 tokens)
     VQ(same(&saved, f, sizeof saved));
 }
 
-/* Count real tokens with IF clear. No scheduler operations, walking
- * user memory or switching inside the signal service or a callback.
- * The driver can post several times before its outer call returns. */
+/* IRQ posts only record tokens. Service 28h in a thread may also
+ * hand control to a higher priority waiter before the service returns. */
 static int timer_irq;
 
 void vq_irq_enter(void)
@@ -137,15 +139,47 @@ void vq_irq_return(void)
     timer_irq = 0;
 }
 
+int vq_device_irq(u32 line, int in_vm)
+{
+    if (!q.life || (line != 3 && line != 4))
+        return vpicd_hw_int(line, in_vm);
+    VQ(!q.line);
+    q.line = line;
+    int handled = vpicd_hw_int(line, in_vm);
+    q.line = 0;
+    return handled;
+}
+
+static void signal_yield(struct sregs *f);
+
 void vq_post(struct sregs *f, s32 tokens)
 {
     if (!q.sem || f->eax != q.sem)
         return;
-    VQ(!q.active && !q.selected && f->id == 0x10131);
-    VQ(q.posting || (q.burst && timer_irq));
+    VQ(!q.active && !q.selected);
     VQ(tokens > 0 && (u32)tokens == q.pending + 1);
     q.pending++;
     q.posts++;
+    if (f->id == 0x10028) {
+        VQ(q.life && q.posting && !timer_irq && !q.line);
+        f->eflags |= EFL_IF;
+        if (vq_preempts(q.held)) {
+            /* In the SE DIOC trace the driver finishes its signal first.
+             * An explicitly preemptible service can suspend even that call. */
+            if (VQ_PREEMPTIBLE)
+                signal_yield(f);
+            else
+                q.handoff = 1;
+        }
+        return;
+    }
+    VQ(f->id == 0x10131);
+    VQ(q.posting || (q.burst && timer_irq) ||
+       (q.life && (q.line || q.delayed)));
+    if (q.line) {
+        VQ(!q.device_irq);
+        q.device_irq = q.line;
+    }
     if (timer_irq)
         q.irq_posts++;
 }
@@ -165,6 +199,12 @@ void vq_taken(struct sregs *f, s32 tokens)
 NORETURN void vq_worker(void *ptr)
 {
     struct waiter *w = ptr;
+    if (w == q.signaller) {
+        VQ(q.posting && w->owner == H->ct_cur);
+        w->result = send(w->d, 3, 0, 0, 0, 0, &w->got);
+        VQ(!w->result && !w->got);
+        k_longjmp(&q.boot, FINISH);
+    }
     VQ(w == q.active && w->state == ENTERING);
     w->result = send(w->d, 2, w->in, 8, 0, 0, &w->got);
     VQ(w == q.active && w->state == TAKEN && !w->result && !w->got);
@@ -207,12 +247,13 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
         q.cancelled++;
     q.selected = NULL;
     release_waiter(w);
+    q.held--;
     q.resumed++;
 }
 
 static void release_waiter(struct waiter *w)
 {
-    VQ(q.held && !q.active && !q.selected);
+    VQ(!q.active && !q.selected);
     guards(w);
     u32 avail = mm_free_frames(), phys = mm_phys_free_frames();
     /* On the boot stack again. Measure before wiping the continuation
@@ -228,7 +269,6 @@ static void release_waiter(struct waiter *w)
     frame_free_contig(V2P((u32)w), PAGES);
     VQ(mm_free_frames() == avail + PAGES && mm_phys_free_frames() == phys + PAGES);
     q.released += PAGES;
-    q.held--;
 }
 
 /* SE exposes the requested exit code immediately but the thread
@@ -254,6 +294,7 @@ void vq_cancel(u32 owner_id)
     struct waiter *w = vq_unlink(owner_id);
     VQ(w && w->owner == owner_id && w->state == PARKED);
     release_waiter(w);
+    q.held--;
     q.abandoned++;
 }
 
@@ -278,14 +319,24 @@ static void drain(struct regs *r, int irq)
     }
 }
 
+#include "life.inc"
+
 /* IRQ 0 may have sent the client into the V86 BIOS. Wait until a
  * protected-mode return to the interrupted controller is available. */
 void vq_safe_return(struct regs *r)
 {
-    if (q.burst && q.pending && q.held && !timer_irq && !q.active &&
+    if (q.life && q.signaller && !q.posting && vm_cur == q.vm &&
+        H->ct_cur == q.thread && H->cur_as == q.as && !(r->eflags & EFL_VM) &&
+        !H->depth && !H->ni16) {
+        signal_dispatch(r);
+        return;
+    }
+    if ((q.burst || q.life) && q.pending && q.held && !timer_irq && !q.active &&
         !q.posting && vm_cur == q.vm && vq_can_irq(r, q.thread)) {
-        VQ(q.irq_posts && vm_frame == r && q.cr3 == context());
+        VQ((q.irq_posts || q.life) && vm_frame == r && q.cr3 == context());
         drain(r, 1);
+        if (q.closing)
+            finish_close();
     }
 }
 
@@ -348,7 +399,8 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
 {
     int scale = same(d->ddb->name, "SCALEVXD", 8);
     int burst = same(d->ddb->name, "BURSTVXD", 8);
-    if (!scale && !burst && !same(d->ddb->name, "QUEUEVXD", 8))
+    int life = same(d->ddb->name, "LIFEVXD ", 8);
+    if (!scale && !burst && !life && !same(d->ddb->name, "QUEUEVXD", 8))
         return 0;
     VQ(!q.active && !q.selected && !a[4] && vm_frame == r);
     VQ((u32)r == (u32)boot_stack_top - 16 - PM);
@@ -359,16 +411,19 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
         memset(&q, 0, sizeof q);
         q.scale = scale;
         q.burst = burst;
+        q.life = life;
         q.control = d;
         q.thread = H->ct_cur;
         q.as = H->cur_as;
         q.cr3 = context();
         q.vm = vm_cur;
     }
+    VQ(q.life == (u32)life);
     VQ(q.control && q.scale == (u32)scale && q.burst == (u32)burst);
     VQ(vm_cur == q.vm && H->cur_as == q.as && context() == q.cr3);
     if (code == 2) {
-        VQ(!d->ldr && !d->unload && d->tag == q.control->tag && d->ddb == q.control->ddb);
+        VQ(life ? d == q.control : (!d->ldr && !d->unload));
+        VQ(d->tag == q.control->tag && d->ddb == q.control->ddb);
         VQ(H->ct_cur != q.thread && a[1] == 8 && user_ok(in, 8) && !out && !a[3]);
         start_wait(d, r, in);
         return 1;
@@ -377,11 +432,31 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
     VQ(d == q.control && H->ct_cur == q.thread && !in && !a[1]);
     VQ(code == 4 || (!out && !a[3]));
     u32 got = 0;
+    if (life && code == 3) {
+        start_signal(d, r);
+        return 1;
+    }
     int direct = code == 3 || (burst && (code == 6 || code == 8));
     q.posting = direct;
     r->eax = send(d, code, 0, 0, out, a[3], &got);
     q.posting = 0;
     r->ecx = got;
+    if (life) {
+        if (code == 6 || code == 7) {
+            if (r->eax == E_NOT_SUPPORTED) {
+                VQ(!q.pending && !q.device_irq);
+                return 1;
+            }
+            VQ(!r->eax && !q.line && q.device_irq == (code == 6 ? 4u : 3u));
+            VQ(q.pending == 1);
+            drain(r, 0);
+        } else if (code == 8) {
+            VQ(!r->eax && q.held == 1);
+            q.delayed = 1;
+        } else
+            VQ(!r->eax && (code == 1 || code == 5));
+        return 1;
+    }
     VQ(!r->eax);
     if (direct) {
         VQ(!got && q.pending);

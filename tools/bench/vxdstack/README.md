@@ -59,19 +59,24 @@ boot_v14() {
     local run=$1 kernel=$2 client=$3 driver=$4 rc=0
     local exe=${V14_EXE:-DIOCTEST} vxd=${V14_DRIVER:-DIOCTEST}
     local dll=${V14_DLL:-$d/control/KERNEL32.DLL}
+    local -a serial=(-serial none) startup=('@ECHO OFF')
+    if [[ ${V14_UART:-0} == 1 ]]; then
+        serial=(-serial null -serial null)
+        startup+=('SET W98RW_COM=OFF')
+    fi
     shift 4
     test ! -e "$run"
     mkdir -p "$run"
     cp "$base" "$run/guest.img"
     local disk="$run/guest.img@@32256"
-    printf '%s\r\n' '@ECHO OFF' 'W98RW /T TESTVXD.VXD' "W32RUN $exe /T" 'DONE' > "$run/AUTOEXEC.BAT"
+    printf '%s\r\n' "${startup[@]}" 'W98RW /T TESTVXD.VXD' "W32RUN $exe /T" 'DONE' > "$run/AUTOEXEC.BAT"
     mcopy -o -i "$disk" "$run/AUTOEXEC.BAT" "$kernel/W98RW.SYS" "$dll" ::/
     mcopy -o -i "$disk" "$client" "::/$exe.EXE"
     mcopy -o -i "$disk" "$driver" "::/$vxd.VXD"
     sha256sum "$base" "$kernel/W98RW.SYS" "$kernel/kernel.map" "$dll" \
         "$client" "$driver" "$run/guest.img" > "$run/inputs.sha256"
     timeout 180 qemu-system-i386 -cpu 486 -m "${V14_RAM:-20}" -vga cirrus -display none \
-        -no-reboot -nic none -serial none -monitor none -boot c \
+        -no-reboot -nic none "${serial[@]}" -monitor none -boot c \
         -rtc base=2026-01-15T12:00:00 -debugcon "file:$run/guest.log" \
         -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
         -drive "file=$run/guest.img,format=raw,if=ide,index=0" "$@" || rc=$?
@@ -221,6 +226,8 @@ Build the [Win32 client](queue.c) and [dynamic VxD](queue.asm) once.
 Use the same two files for both systems, one instance per fresh boot.
 Use the Bash session with `boot_v14` from [Guest disks](#guest-disks),
 a clean queue build directory and a new output directory.
+When changing revisions, rename the old `build/vxdstack/queue` directory
+before the first step. `make clean` leaves generated files in `src/`.
 
 ```sh
 set -e
@@ -423,3 +430,140 @@ Add `--exact-order` to reject any difference. The two SE boots can
 themselves differ when several calls are released at once. Rerun
 QUEUEVXD and SCALEVXD with the same V14_DLL override and the one-page
 kernel to check single-post behavior and memory pressure.
+
+## Check semaphore handoff, UART interrupts and last close
+
+Use [boot_v14](#guest-disks) in Bash, a clean queue build directory
+and a new run directory. If switching revisions, rename the old
+`build/vxdstack/queue` before starting. `make clean` leaves its
+generated `src/` in place. Build [VLTEST.EXE](life.c) and
+[LIFEVXD.VXD](life.asm) once for both guests. Keep the SE runtime on
+SE. Only the win98rw experiment uses the queue kernel and its matching
+KERNEL32.DLL.
+
+```sh
+set -e
+d=build/vxdstack
+t=tools/bench/vxdstack
+q="$d/queue"
+vl="$d/life-runs"
+mkdir -p "$d"
+mkdir "$vl"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" vq-life
+sha256sum "$q/VLTEST.EXE" "$q/LIFEVXD.VXD" > "$vl/pair.sha256"
+```
+
+Set `SE_DISK` to a fresh disposable copy as in
+[the SE reference boot](#record-the-se-reference-first), with an empty
+StartUp folder and C: at sector 63. Provide two emulated UARTs with
+null backends. Watch the separate E9 log and enter `quit` at the QEMU
+monitor after `VL DONE` or `VL FAIL`. Reject a timeout or incomplete log.
+
+```sh
+boot_vl_se() {
+    local image=$1 driver=$2 run=$3 disk="$1@@32256"
+    mcopy -i "$disk" "$driver" ::/
+    mcopy -i "$disk" "$q/VLTEST.EXE" "::/WINDOWS/START MENU/PROGRAMS/STARTUP/"
+    sha256sum "$image" > "$run/se-disk.sha256"
+    timeout 330 qemu-system-i386 -cpu 486 -m 20 -accel tcg,tb-size=16 \
+        -vga cirrus -display none -no-reboot -nic none -serial null -serial null \
+        -monitor stdio -boot c -rtc base=2026-01-15T12:00:00 \
+        -debugcon "file:$run/se.log" \
+        -drive "file=$image,format=raw,if=ide,index=0,snapshot=on"
+}
+boot_vl_se "${SE_DISK:?set SE_DISK to the disposable SE copy}" "$q/LIFEVXD.VXD" "$vl"
+python3 "$t/life_check.py" se "$vl/se.log" > "$vl/se.json"
+```
+
+For win98rw, `V14_UART=1` gives the helper the same two serial devices
+and inserts `SET W98RW_COM=OFF` before `W98RW /T TESTVXD.VXD`. This
+leaves the UARTs free for the probe. Other runs default to `-serial none`.
+Keep each kernel and map together before rebuilding the next variant.
+Start with both switches off. Then enable `VQ_RETRY_UNLOAD=1` with
+each handoff mode. The checker uses `--retry-unload` only for those
+two win98rw boots. The SE reference stays the same in all three runs.
+
+```sh
+base=build/test.img
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+run_vl_rw() {
+    local preempt=$1 retry=$2 driver=$3 logs=$4
+    local kernel="$vl/preempt-$1-retry-$2" run="$4/preempt-$1-retry-$2"
+    shift 4
+    local -a flags=("$@")
+    if [[ $preempt == 1 ]]; then flags+=(--preemptible); fi
+    if [[ $retry == 1 ]]; then flags+=(--retry-unload); fi
+    sha256sum -c "$logs/pair.sha256"
+    V14_UART=1 V14_RAM=20 V14_DLL="$kernel/KERNEL32.DLL" V14_EXE=VLTEST V14_DRIVER=LIFEVXD \
+        boot_v14 "$run/rw" "$kernel" "$q/VLTEST.EXE" "$driver" -accel tcg,tb-size=16
+    python3 "$t/life_check.py" rw "$run/rw/guest.log" "${flags[@]}" \
+        --reference "$logs/se.log" > "$run/rw.json"
+}
+build_vl_rw() {
+    local preempt=$1 retry=$2 out="$vl/preempt-$1-retry-$2"
+    make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" VQ_STACK_PAGES=1 \
+        VQ_PREEMPTIBLE="$preempt" VQ_RETRY_UNLOAD="$retry" v14-lab vq-runtime vq-life
+    mkdir "$out"
+    cp "$q/W98RW.SYS" "$q/kernel.map" "$q/KERNEL32.DLL" "$out/"
+    run_vl_rw "$preempt" "$retry" "$q/LIFEVXD.VXD" "$vl"
+}
+# Arguments are VQ_PREEMPTIBLE and VQ_RETRY_UNLOAD, in that order.
+build_vl_rw 0 0
+build_vl_rw 0 1
+build_vl_rw 1 1
+```
+
+Read all seven rounds alongside the raw logs and FAT reports.
+
+* In rounds 1 and 7 the waiter has higher priority. B and A surround
+  `Signal_Semaphore` (28h), R marks the driver's return from the wait,
+  X the worker's return to user code and M the controller's return.
+  The default hands off at the end of the IOCTL (`BARXM`, as observed
+  on SE). The optional `VQ_PREEMPTIBLE=1` path switches inside 28h
+  (`BRXAM`). Round 2 uses a lower-priority waiter (`BAMRX`).
+* Rounds 3 and 4 use COM1 on IRQ 4 and COM2 on IRQ 3. Require the
+  hardware callback H, a single post via 131h and release of the line
+  on win98rw. On SE, `irq=50` records an unavailable probe and a
+  fallback through 28h. Count only `irq=0` with H as hardware coverage.
+* Round 5 closes the last handle before a 400 ms timer signals the
+  waiter. Round 6 exits a child with code 42 during that wait. Inspect
+  C (close notification), U (unload request), T (timer) and R. U alone
+  cannot prove unload because the driver can refuse an early request.
+  With the default `VQ_RETRY_UNLOAD=0`, the driver stays resident after
+  the round 5 refusal. Rounds 6 and 7 reuse that instance, as on SE.
+  With `VQ_RETRY_UNLOAD=1`, expect a second U after R in round 5,
+  an actual unload record and a fresh load in each subsequent round.
+
+`--reference` reports differing traces by round, including fallback and
+close timing. Preserve these differences even when both runs complete.
+
+### Check whether the same driver stays resident
+
+Continue in the same Bash session. Set `SE_RES_DISK` to another fresh
+disposable SE copy with an empty StartUp folder. Reuse both saved
+`VQ_PREEMPTIBLE=0` kernels with their matching DLLs and the original
+VLTEST.EXE. The extra target builds a separate
+`build/vxdstack/queue/residency/LIFEVXD.VXD` under the same guest name.
+Boot SE as above and quit at the completion marker. `boot_v14` creates a
+new win98rw disk from `base`.
+
+```sh
+res="$vl/residency"
+mkdir "$res"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" vq-residency
+sha256sum -c "$vl/pair.sha256"
+driver="$q/residency/LIFEVXD.VXD"
+sha256sum "$q/VLTEST.EXE" "$driver" > "$res/pair.sha256"
+test ! "${SE_RES_DISK:?set SE_RES_DISK to a fresh SE copy}" -ef "$SE_DISK"
+boot_vl_se "$SE_RES_DISK" "$driver" "$res"
+python3 "$t/life_check.py" se "$res/se.log" --residency > "$res/se.json"
+run_vl_rw 0 0 "$driver" "$res" --residency
+run_vl_rw 0 1 "$driver" "$res" --residency
+```
+
+I marks `SYS_DYNAMIC_DEVICE_INIT`. The digit immediately before D counts
+begin calls in this image. In rounds 5 through 7 expect `I1D`, `2D`,
+`3D` on SE and the default kernel. With a retry, expect `I1D` in all
+three rounds. `--residency` applies to both logs in the comparison.
+Keep the ordinary VLTEST logs separate.

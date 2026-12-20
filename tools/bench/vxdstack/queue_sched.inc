@@ -190,22 +190,26 @@ struct waiter *vq_unlink(u32 owner)
     return vq_detach(owner, before);
 }
 
-struct waiter *vq_pick(u32 held, u32 *level)
+/* Inspect and dequeue through the same scan. An ordinary signal may
+ * preempt only if the winner outranks the running controller. */
+static u32 vq_best(u32 held, u32 *before)
 {
     vq_host();
-    if (!level || !held || held > H->ct_top || vq_empty())
+    if (held > H->ct_top || vq_empty() != !held)
         panic("VQ invalid selection");
+    if (!held)
+        return MAX_CT;
     /* A 31Dh call may have changed any priority since enqueue. Walk
      * exactly held nodes, keeping the first at the highest live level.
      * Check the whole chain before changing any link. */
-    u32 id = vq_head, prev = MAX_CT, best = MAX_CT, before = MAX_CT, high = 0;
+    u32 id = vq_head, prev = MAX_CT, best = MAX_CT, high = 0;
     for (u32 n = 0; n < held; ++n) {
         struct ct *t = vq_waiter(id);
         if (!t->vq_call)
             panic("VQ missing continuation");
         if (t->prio > high) {
             best = id;
-            before = prev;
+            *before = prev;
             high = t->prio;
         }
         prev = id;
@@ -213,9 +217,26 @@ struct waiter *vq_pick(u32 held, u32 *level)
     }
     if (id != MAX_CT || prev != vq_tail || best == MAX_CT)
         panic("VQ queue length");
+    return best;
+}
 
-    /* Keep CT_VXD until No_Switch has returned to the signaller. */
-    *level = high;
+int vq_preempts(u32 held)
+{
+    u32 before;
+    u32 best = vq_best(held, &before);
+    u32 running = H->cts[H->ct_cur].prio;
+    if (!running || running > 31)
+        panic("VQ invalid controller priority");
+    return best != MAX_CT && H->cts[best].prio > running;
+}
+
+struct waiter *vq_pick(u32 held, u32 *level)
+{
+    u32 before = MAX_CT;
+    u32 best = vq_best(held, &before);
+    if (best == MAX_CT || !level)
+        panic("VQ missing selection");
+    *level = H->cts[best].prio;
     return vq_detach(best, before);
 }
 
@@ -242,4 +263,24 @@ void vq_restore(struct regs *r, u32 owner, int irq)
     else
         vq_vendor(p, &p->regs, 0, 0);
     vq_vendor(o, r, W98RW_VXD_IOCTL, 2);
+}
+
+/* The wait completed synchronously on its private stack. Leave its
+ * real success at RETF, then continue the controller's live driver call.
+ * The caller owns the original controller registers across this pair. */
+void vq_back(struct regs *r, u32 controller)
+{
+    vq_host();
+    if (controller >= H->ct_top || controller == H->ct_cur)
+        panic("VQ wrong controller");
+    struct ct *w = &H->cts[H->ct_cur], *c = &H->cts[controller];
+    if (c->state != CT_RUN || c->as != w->as || sel_base(c->fs) == sel_base(w->fs))
+        panic("VQ invalid controller");
+    vq_vendor(w, r, 0, 0);
+    vq_vendor(c, &c->regs, 0, 0);
+    vq_switch(r, controller);
+    if (w->state != CT_RUN)
+        panic("VQ waiter lost on return");
+    vq_vendor(w, &w->regs, 0, 0);
+    vq_vendor(c, r, 0, 0);
 }
