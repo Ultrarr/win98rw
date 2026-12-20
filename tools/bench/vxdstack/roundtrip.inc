@@ -14,6 +14,10 @@
 #define V14_FILL 0xA5u
 #define V14_TEST(x) do { if (!(x)) panic("V14 invariant %u", (u32)__LINE__); } while (0)
 
+#if V14_PRESSURE
+#include "pressure.inc"
+#endif
+
 extern u32 boot_stack_top[];
 struct v14_call {
     u32 old, returned, flags, restored;       /* handoff.asm */
@@ -73,6 +77,11 @@ static void v14_pages(u32 phys)
     }
 }
 
+#if V14_IRQ
+static struct v14_call *v14_outer;
+#include "irq.inc"
+#endif
+
 /* Called immediately around the real VMM control call in the lab's vmm.c. */
 void v14_observe(struct ddb *dev, struct cregs *c, int result)
 {
@@ -91,6 +100,10 @@ void v14_observe(struct ddb *dev, struct cregs *c, int result)
         j->params = c->esi;
         j->regs = (u32)c;
         j->entered = 1;
+#if V14_IRQ
+        if (j == v14_outer && !v14_completed)
+            v14_irq_window(j);
+#endif
     } else {
         V14_TEST(j->entered == 1 && !j->exited && result == 1);
         V14_TEST(j->regs == (u32)c && j->params == c->esi);
@@ -107,6 +120,10 @@ void v14_worker(struct v14_call *j)
     j->error = send(j->device, 1, j->in, 6, j->out, j->nout, &got);
     j->bytes = got;
 }
+
+#if V14_NESTED
+#include "nested.inc"
+#endif
 
 /* One serial pair in a fresh test VM. No retry after a driver dispatch. */
 static __attribute__((noinline)) int v14_route(struct dioc *d, struct regs *r,
@@ -132,7 +149,13 @@ static __attribute__((noinline)) int v14_route(struct dioc *d, struct regs *r,
     struct v14_call j = { .device = d, .trap = r, .in = in, .out = out, .nout = a[3], .h = a[5] };
     u32 free0 = mm_free_frames(), phys0 = mm_phys_free_frames();
     /* Refuse a run backed only by swap promises in this experiment. */
-    u32 phys = ((V14_REFUSE && !v14_rejected) || free0 < V14_N) ? 0 : frame_alloc_contig(V14_N);
+    u32 phys;
+#if V14_PRESSURE
+    if (!v14_rejected)
+        phys = v14_pressure(free0, phys0);
+    else
+#endif
+        phys = ((V14_REFUSE && !v14_rejected) || free0 < V14_N) ? 0 : frame_alloc_contig(V14_N);
     if (!phys) {
         V14_TEST(!v14_live && !j.entered && v14_equal(saved, r, sizeof saved));
         V14_TEST(free0 == mm_free_frames() && phys0 == mm_phys_free_frames());
@@ -153,7 +176,14 @@ static __attribute__((noinline)) int v14_route(struct dioc *d, struct regs *r,
     memset(base, V14_FILL, V14_SIZE);
     d->hwin32 = j.h;
     v14_live = &j;
+#if V14_IRQ
+    v14_outer = &j;
+#endif
     v14_handoff(&j, j.high);
+    V14_TEST(v14_live == &j);
+#if V14_IRQ
+    v14_outer = NULL;
+#endif
     v14_live = NULL;
     V14_TEST(j.old >= top - 32768 && j.old < (u32)r && j.old == j.restored);
     V14_TEST(j.returned == j.high - 16 && !(j.flags & (EFL_IF | 0x400u)));
@@ -163,6 +193,7 @@ static __attribute__((noinline)) int v14_route(struct dioc *d, struct regs *r,
     V14_TEST(j.entered == 1 && j.exited == 1);
     V14_TEST(j.error == (j.nout == 16 ? 0u : 122u) && j.bytes == (j.nout == 16 ? 6u : 0u));
     V14_TEST(j.bytes ? v14_equal((void *)out, "fedcba", 6) : v14_equal(before, (void *)out, j.nout));
+    V14_TEST(v14_equal((const u8 *)out + j.bytes, before + j.bytes, j.nout - j.bytes));
     v14_pages(phys);
     for (u32 i = 0; i < V14_EDGE; i++)
         V14_TEST(base[i] == V14_FILL && base[V14_SIZE - 1 - i] == V14_FILL);

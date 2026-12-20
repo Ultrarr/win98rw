@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Produce isolated source copies. Never rewrite a different experiment."""
+import argparse
 from pathlib import Path
-import sys
 
 src = Path(__file__).resolve().parent
 root = src.parents[2]
-lab = root / "build/vxdstack"
-if root != Path.cwd().resolve() or len(sys.argv) != 1:
-    raise SystemExit("Run from win98rw with no arguments")
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("mode", choices=["positive", "refusal", "pressure", "irq", "nested", "stress", "warm"])
+mode = parser.parse_args().mode
+lab = root / "build/vxdstack" / mode / "src"
 
 
 def source(name):
@@ -43,6 +44,20 @@ cpu = splice(cpu, anchor, """        extern int v14_on_stack(void);
             panic("V14 unexpected client fault");
 """ + anchor)
 asm = source("kernel/vxdcall.asm") + "\n" + (src / "handoff.asm").read_text(encoding="utf-8")
+driver = source("tests/dioctest.asm")
+if mode in ("nested", "stress", "warm"):
+    from nested import prepare
+    vmm, driver = prepare(vmm, driver)
+
+if mode in ("irq", "stress", "warm"):
+    anchor = "        vm_irq_kernel(irq);\n        return;"
+    cpu = splice(cpu, anchor, """        extern void v14_irq_observe(struct regs *, int);
+        v14_irq_observe(r, 0);
+        vm_irq_kernel(irq);
+        v14_irq_observe(r, 1);
+        return;""")
+    asm += "\n" + (src / "irq.asm").read_text(encoding="utf-8")
+
 guest = source("tests/dioctest.c")
 anchor = '    n = 0;\n    CHECK(DeviceIoControl(a, 1, "abcdef", 6, buf, sizeof buf, &n, NULL)'
 guest = splice(guest, anchor, """    for (unsigned i = 0; i < sizeof buf; i++)
@@ -59,7 +74,11 @@ guest = splice(guest, anchor, """&& GetLastError() == ERROR_INSUFFICIENT_BUFFER
           && n == 0 && same(buf, "fedcba", 6),
           "the VxD's error code");""")
 
-for name, body in (("roundtrip.inc", (src / "roundtrip.inc").read_text(encoding="utf-8")),
+if mode == "warm":
+    from fpu import prepare as warm_guest
+    guest = warm_guest(guest)
+
+for name, body in (("dioctest.asm", driver),
                    ("dioc.c", dc), ("vmm.c", vmm), ("cpu.c", cpu),
                    ("vxdcall.asm", asm), ("negative.c", guest)):
     path = lab / name

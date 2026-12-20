@@ -4,30 +4,49 @@ v14 := build/vxdstack
 ifneq ($(CPU),486)
 $(error CPU=486 required)
 endif
-ifeq ($(B),$(v14)/positive)
-v14_fail := 0
-v14_guest := $(B)/DIOCTEST.EXE
-else ifeq ($(B),$(v14)/refusal)
-v14_fail := 1
-v14_guest := $(B)/V14NEG.EXE
-else
-$(error Select B=$(v14)/positive or B=$(v14)/refusal)
+v14_modes := positive refusal pressure irq nested stress warm cost
+ifeq ($(filter $(addprefix $(v14)/,$(v14_modes)),$(B)),)
+$(error Select B=$(v14)/MODE with MODE in $(v14_modes))
 endif
+v14_mode := $(notdir $(B))
+v14_src := $(B)/src
+v14_tools := tools/bench/vxdstack
+v14_flags := -DV14_REFUSE=$(if $(filter refusal,$(v14_mode)),1,0) \
+             -DV14_PRESSURE=$(if $(filter pressure stress warm,$(v14_mode)),1,0) \
+             -DV14_IRQ=$(if $(filter irq stress warm,$(v14_mode)),1,0) \
+             -DV14_NESTED=$(if $(filter nested stress warm,$(v14_mode)),1,0)
+v14_guest := $(B)/$(if $(filter refusal pressure stress warm,$(v14_mode)),V14NEG,DIOCTEST).EXE
 
 .PHONY: v14-lab
-v14-lab: $(B)/W98RW.SYS $(v14_guest) $(B)/DIOCTEST.VXD
+ifeq ($(v14_mode),cost)
+v14-lab: $(B)/W98RW.SYS $(B)/V14COST.EXE $(B)/DIOCTEST.VXD
+v14_objects := dioc
+v14_include := cost.inc
+$(B)/V14COST.EXE: $(v14_src)/guest.c $(v14_tools)/guest.inc
+else
+v14-lab: $(B)/W98RW.SYS $(v14_guest) $(B)/V14TEST.VXD
+v14_objects := dioc vmm cpu
+v14_include := roundtrip.inc
+endif
 
-$(B)/kernel/dioc.o $(B)/kernel/vmm.o $(B)/kernel/cpu.o: $(B)/kernel/%.o: $(v14)/%.c $(v14)/roundtrip.inc tools/bench/vxdstack/lab.mk
+$(addprefix $(B)/kernel/,$(addsuffix .o,$(v14_objects))): $(B)/kernel/%.o: $(v14_src)/%.c $(v14_tools)/$(v14_include) $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
-	$(CC) $(CFLAGS) $(DEPFLAGS) -Ikernel -DV14_REFUSE=$(v14_fail) -c -o $@ $<
+	$(CC) $(CFLAGS) $(DEPFLAGS) -Ikernel -I$(v14_tools) $(v14_flags) -c -o $@ $<
 
-$(B)/kernel/vxdcall.o: $(v14)/vxdcall.asm tools/bench/vxdstack/lab.mk
+$(B)/kernel/vxdcall.o: $(v14_src)/vxdcall.asm $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(NASM) -f elf32 -w+all -o $@ $<
 
-$(B)/DIOCTEST.VXD: private override NASM += -DDIOC_STACK_TRACE
-$(B)/V14NEG.EXE: $(v14)/negative.c
+# Keep the generated driver separate from the ordinary DIOCTEST target.
+$(B)/V14TEST.VXD: $(v14_src)/dioctest.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -DDIOC_STACK_TRACE -f elf32 -w+all -o $(B)/v14test.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/v14test.elf $(B)/v14test.o
+	python3 tools/mkvxd.py --dynamic $(B)/v14test.elf $@ DIOCTEST
+
+$(B)/V14NEG.EXE: $(v14_src)/negative.c
+$(B)/V14NEG.EXE $(B)/V14COST.EXE:
 	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
+	$(MINGW) -I$(v14_tools) $(TESTFLAGS) -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
