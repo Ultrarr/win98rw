@@ -1879,6 +1879,13 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
   descriptor it allocates or sets (`mm_user_range`).
 - `VDMAD_Phys_Unmask_Channel`: EDX = DMA handle, EBX = VM;
   `VDMAD_Phys_Mask_Channel`: EAX = DMA handle.
+- `VDMAD_Get_Phys_Count` (0004h, 1Ch) takes the DMA handle in EAX
+  and returns the raw 16-bit count in ECX. A transfer of N units has
+  count N - 1. The units are words on channels 5–7. Observed with
+  Windows 98 SE's `SB16.VXD` on QEMU DMA 5, the driver adds one and
+  doubles the result to find the bytes left in the DirectSound primary.
+  Converting to bytes in VDMAD too made the play cursor run twice as
+  fast and wrap halfway through the ring.
 - `Begin_Nest_Exec` while a protected-mode application runs in the VM
   executes in protected mode on a locked PM stack even if the VM was in
   V86 mode when the event came; `End_Nest_Exec` restores the mode,

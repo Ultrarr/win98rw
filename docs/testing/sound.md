@@ -143,13 +143,35 @@ from its INF ([configmg.md](../cleanroom/configmg.md#5-legacy-devices-from-the-r
 Install the card with `DRVINST` from its INF first.
 
 Testing locally with Windows 98's own drivers (never commit them): take
-the Sound Blaster 16 section of the CD's `WAVE.INF` with `SB16.VXD`,
-`SB16SND.DRV`, `SBFM.DRV` and `CSPMAN.DLL`, install it with `DRVINST`
-into a scratch `WINDOWS` directory on a hard disk image, then run
-`SNDTEST` and `DSTEST` with `BLASTER=A220 I5 D1 H5 P330 T6` and QEMU
-`-device sb16`.
-Observed: the Sound Blaster 16 driver plays in QEMU and SNDTEST passes;
-its latency check (43: sound within 100 ms after a `Sleep`) sometimes
+the Sound Blaster 16 section of the CD's `WAVE.INF` (on SE it points
+`*PNPB003` to `SB16AWE.INF`) with `SB16.VXD`, `SB16SND.DRV`, `SBFM.DRV`
+and `CSPMAN.DLL`. Install it with `DRVINST` on a scratch disk and reboot
+with `W98RW_SOUND=native`, `BLASTER=A220 I5 D1 H5 P330 T6` and QEMU
+`-audiodev wav,id=snd,path=sb16.wav -device sb16,audiodev=snd`.
+
+Run `W32RUN SNDTEST /T /W` then `W32RUN DSTEST /T /H`. Check for
+`SB16 Wave Out [220] (native)` and `DSTEST: driver dsound`. The latter
+requires the hardware primary. Check 42 times a 300 ms one-shot including
+the mixer's lead. Check its audible duration separately with the last
+tone in `python3 scripts/wavcheck.py sb16.wav 1000:400 500:500 440:400 440+1500:300 880:300 2000:450 1200:200`.
+On QEMU 486 the [VDMAD count](../cleanroom/vxd-services.md#19-what-native-sound-drivers-rely-on)
+fix changed the time for check 42 from 195 ms to 379 ms with SE's
+driver. The same run on a disk
+with `RWSB.DLL` (`W98RW_SOUND=sb`, omit `/H`) took 366 ms. Both
+recordings have 300 ms of 1200 Hz.
+
+A separate QEMU 486 experiment shortened the queue to about 18 ms
+when starting from idle. On `RWSB.DLL` the median time for check 42
+fell from 390 ms to 320 ms over four runs per setting. All eight tones
+lasted 300 ms. With `SB16.VXD`, repeated runs failed check 42 once at
+each setting. One standard run produced only 100 ms of tone. In one
+short-queue run the guest reported 254 ms despite a full 300 ms tone
+in the recording. The experiment did not establish a reliable benefit
+on both drivers. The [normal startup behavior](../directx/dsound.md#playback-start-latency)
+remains in place.
+
+The full SNDTEST also passed on earlier runs with this driver. Its
+latency check (43, sound within 100 ms after a `Sleep`) sometimes
 fails because that driver queues more ahead. QEMU's `es1370` drops byte
 writes (no interrupts for byte-writing drivers) and its `cs4231a` has no
 WSS ID port, so those native drivers cannot be checked in QEMU.

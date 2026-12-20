@@ -507,7 +507,9 @@ static void s_phys_count(struct sregs *f)
     u32 n = inb(port);
     n |= (u32)inb(port) << 8;
     ff[c] = 0;
-    f->ecx = ((n + 1) & 0xFFFF) * unit(ch);
+    /* Get_Phys_Count exposes the controller's zero-based count. The
+     * VxD adds one and converts words to bytes on a 16-bit channel. */
+    f->ecx = n;
     ok(f);
 }
 
