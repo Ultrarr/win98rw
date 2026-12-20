@@ -87,7 +87,7 @@ programmers. Implemented:
 
 | AX | Function |
 |---|---|
-| 00h, 21h | reset: AX = FFFFh, BX = 2 buttons; cursor hidden, in the middle of the screen, the full screen as the range, no handler |
+| 00h, 21h | Both resets return AX = FFFFh and BX = 0005h as in a Windows 98 SE DOS box. The cursor starts hidden at the centre, with the full screen as the range and no handler. |
 | 01h, 02h | show and hide the cursor (a counter, shown at 0) |
 | 03h | position and buttons; BH = wheel notches since the last call (toward the user positive, as CuteMouse) |
 | 04h | set the position |
@@ -98,7 +98,7 @@ programmers. Implemented:
 | 0Ch, 14h | set or swap the event handler (CX the event mask, ES:DX the handler) |
 | 0Fh | mickeys per 8 coordinates (8 and 16 by default) |
 | 10h | hide the cursor while it is in a region |
-| 11h | CuteMouse's wheel check: AX = 574Dh, CX bit 0 = a wheel |
+| 11h | The CuteMouse wheel query leaves AX, BX, CX and DX unchanged, as in Windows 98 SE. |
 | 13h | the double speed threshold (full screen only) |
 | 15h–17h | the size of the state, save and restore it |
 | 1Ah, 1Bh, 1Dh, 1Eh | sensitivity and display page: kept and returned |
@@ -194,6 +194,10 @@ services for that case ([VCPI.md](VCPI.md#the-mouse)).
   `WM_ENTERSIZEMOVE`/`WM_EXITSIZEMOVE` pair), the keyboard moves it with
   the outline (three Right, one Down, Enter: 24 and 8 pixels), and Esc
   puts it back.
+- `MOUSTEST /C` checks just the two resets and the wheel query in a DOS
+  window. It needs no input from DOSPRMPT. `MOUSTEST /T` runs the same
+  checks before setting its event handler. Check 2 covers AX and BX on
+  reset, check 3 covers all four registers on the wheel query.
 - `DOSPRMPT /T` runs `MOUSTEST /T` (`tests/moustest.asm`) in mode 03h
   (80×25). With the pointer shown over an X at column 40, row 12,
   MOUSTEST reads B800:07D0 directly. DOSPRMPT checks the same cell in
@@ -236,10 +240,11 @@ including command echo, mouse input and EXIT.
 ### H07 comparison with Windows 98 SE
 
 On the same QEMU profile, Windows 98 SE (`VER` 4.10.2222, first boot
-on standard VGA, adapter restart deferred) stopped at `MOUSTEST /T`
-check 2. INT 33h reset returned FFFFh and five buttons. The test expects
-two. A separate DOS probe, H07B.COM, used the same binary on all three
-systems without requiring a specific button count or wheel extension.
+on standard VGA, adapter restart deferred) stopped at the original
+`MOUSTEST /T` check 2. INT 33h reset returned FFFFh and five buttons.
+The old test expected two. A separate DOS probe, H07B.COM, used the same
+binary on all three systems without requiring a specific button count or
+wheel extension.
 
 Start in mode 03h, page 0. Write 1E58h at B800:07D0 and show the mouse
 at (320, 96). Press Alt+Enter, then F to run the mode set. Press
@@ -287,7 +292,28 @@ showed the cursor. In `kernel/vm.c`, `set_focus` now removes the
 software cursor before copying video memory to the window and draws
 it after mapping the incoming full-screen VM. In `kernel/vmouse.c`,
 `draw` leaves a window's text memory alone. The same H07B.COM binary
-gave the SE sequence twice, including after EXIT. Button count and
-wheel detection still differ as described above.
+gave the SE sequence twice, including after EXIT.
+
+#### INT 33h capability queries
+
+Run `MOUSTEST /C` from an MS-DOS Prompt. On the same QEMU 486 profile
+the same COM file failed check 2 on the previous win98rw kernel and
+passed on SE and the corrected kernel. A separate register trace matched
+for these calls in a window, full screen and back. It included a wheel
+query with zero inputs to distinguish preserved registers from fixed
+return values.
+
+| Call | Before the query fix | Windows 98 SE | Corrected win98rw |
+|---|---|---|---|
+| AX=0000h or 0021h, result AX BX | FFFF 0002 | FFFF 0005 | FFFF 0005 |
+| AX=0011h, BX CX DX=B55B C33C D77D, result AX BX CX DX | 574D 0000 0001 D77D | 0011 B55B C33C D77D | 0011 B55B C33C D77D |
+| AX=0011h, BX CX DX=0, result AX BX CX DX | 574D 0000 0001 0000 | 0011 0000 0000 0000 | 0011 0000 0000 0000 |
+
+The reset count describes the virtual driver. The input path still
+supplies left, right and middle buttons. The SE probe saw no wheel
+events on this setup when QEMU sent `mouse_move 0 0 1` and
+`mouse_move 0 0 -1`. win98rw keeps its existing wheel input in BH
+of function 03h and event bit 7 for programs using those extensions.
+Function 11h no longer advertises the CuteMouse signature.
 
 By hand: [TESTING.md](TESTING.md), "Shell and programs".

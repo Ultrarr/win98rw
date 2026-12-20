@@ -74,6 +74,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         grep -q 'DIOCTEST: two VMM time-outs signalled two waits: PASS' "$log" || ok=0
         grep -q 'DXTEST: windowed 16 bpp: PASS' "$log" || ok=0
         grep -q 'DOSPRMPT: Alt+Enter round trip: PASS' "$log" || ok=0
+        grep -q 'MOUSTEST: 00h/21h 5 buttons, 11h unchanged: PASS' "$log" || ok=0
         grep -q 'MOUSTEST: BACK 1E58 6158 1E58' "$log" || ok=0
         # QEMU's VGA (1234:1111) has no driver: the standard PCI adapter
         # of Windows 98 SE, in the registry and EnumDisplayDevices (E07);

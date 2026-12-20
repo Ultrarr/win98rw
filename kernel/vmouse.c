@@ -2,7 +2,7 @@
  * The mouse of a DOS window: INT 33h for the programs in the VMs the GUI
  * runs in windows, as the 9x VMM's virtual mouse gives one to every DOS
  * box. The interface is the Microsoft mouse driver's, as documented for
- * programmers (functions 00h-2Ah, plus CuteMouse's wheel extension, 11h);
+ * programmers (functions 00h-2Ah, with the DOS box's capability replies);
  * docs/MOUSE.md describes what we do.
  *
  * Each such VM's INT 33h vector points to a kernel stub, so a program
@@ -365,7 +365,7 @@ static void int33(struct regs *r)
         m->used = 1;
         m->owner_psp = vm_psp();
         SET16(r->eax, 0xFFFF);
-        SET16(r->ebx, 2);
+        SET16(r->ebx, 5);               /* Windows 98 SE DOS box, even with a PS/2 mouse */
         break;
     case 0x01:                          /* show the cursor */
         if (m->shown < 0)
@@ -444,10 +444,7 @@ static void int33(struct regs *r)
         }
         break;
     }
-    case 0x11:                          /* CuteMouse's wheel API */
-        SET16(r->eax, 0x574D);
-        SET16(r->ebx, 0);
-        SET16(r->ecx, 1);
+    case 0x11:                          /* SE leaves the CuteMouse probe registers intact */
         break;
     case 0x13:
         m->thresh = dx ? dx : 64;
