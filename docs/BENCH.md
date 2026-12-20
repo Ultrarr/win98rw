@@ -4476,6 +4476,89 @@ semaphore. It does not cover arbitrary device IRQs, immediate switching
 with Signal_Semaphore, process teardown, last close, or unloading a
 driver with a pending call. Production dispatch remains unchanged.
 
+### G10d device interrupts and process exit
+
+[Results and hashes](bench/g10d-life.json) at `514c708`.
+[VLTEST and LIFEVXD](../tools/bench/vxdstack/README.md#check-semaphore-handoff-uart-interrupts-and-last-close)
+use one shared handle, one outstanding wait and an event to tell the
+controller that the worker has entered the driver. QEMU TCG ran a 486
+with two emulated UARTs on null backends. Only win98rw disabled its
+own serial driver. Both systems ran identical copies of each guest
+pair. SE used its own system DLLs and a disposable snapshot.
+
+Two Windows 98 SE boots at 20 MiB gave the same seven traces. With
+both options off, the private win98rw kernel and KERNEL32 reproduced
+all seven in one boot each at 8 and 20 MiB. The comparison checks
+the order of guest markers. Wall time in QEMU is not a 486 latency
+measurement.
+
+| Round | Input | Windows 98 SE and default lab build |
+|---|---|---|
+| 1 | Higher priority waiter | `BARXM` |
+| 2 | Lower priority waiter | `BAMRX` |
+| 3 | COM1 transmit register empty | IRQ4, `HRX` |
+| 4 | COM2 transmit register empty | IRQ3, `HRX` |
+| 5 | Close last handle with a delayed signal pending | `SLCUKTRXJ` |
+| 6 | Child calls ExitProcess with a delayed signal pending | `SETRC`, exit 42, no X |
+| 7 | Reopen and signal a higher priority waiter | `BARXM`, close without another U |
+
+**Signal handoff.** B and A bracket Signal_Semaphore (28h) in the
+signalling driver. R follows Wait_Semaphore in the waiting driver.
+X and M are the worker and controller markers after DeviceIoControl.
+For a higher priority worker, the controller finishes 28h but the
+worker runs before M. The lab checks live priorities at the post,
+then switches on return from the signalling DIOC. The lower priority
+worker runs after M. A separate build with `VQ_PREEMPTIBLE=1` and
+`VQ_RETRY_UNLOAD=1` at 20 MiB switched inside 28h, giving `BRXAM`.
+It saved the signalling driver's live stack and resumed the same
+service frame. The difference from SE is observable in rounds 1 and 7.
+
+**Device interrupts.** The VxD requested exclusive VPICD ownership of
+one idle, masked UART interrupt at a time. The transmit-empty interrupt
+raised H and posted a single No_Switch token. Both ports returned
+success on both systems. The win98rw log also shows the hardware
+delivery into the loaded driver, a restored mask and release of each
+line. The kernel drains the token after the callback and outer call
+return. The SE trace does not establish where its scheduler switched
+inside the interrupt path.
+
+**Last close.** S follows arming a 400 ms timer. L and K bracket
+CloseHandle, C is DIOC_CLOSEHANDLE and U is SYS_DYNAMIC_DEVICE_EXIT.
+The driver vetoed U while its waiter and timer were live. The slot
+became inaccessible at close. The kernel kept the image and slot
+storage through the timer post T and wait return R. The worker then
+reached X and joined at J. In the first four rounds the same driver
+accepted U and win98rw logged an unload each time.
+
+**Exit and reopen.** E precedes ExitProcess(42) in the child. The
+kernel let the outstanding driver call finish before retiring the
+worker and releasing the child's handles. Its user code never reached
+X. A third SE boot and a separate win98rw boot at 20 MiB ran the same
+EXE with an instrumented driver. A marker on dynamic initialization
+and an in-image counter gave `I1`, `2`, `3` in rounds 5 through 7.
+The child and the original process reused the same image. The lab
+retains the last load reference after refusal. The observation on SE
+cannot identify its internal reference count.
+
+**Optional retry.** With `VQ_RETRY_UNLOAD=1` alone, the 8 and 20 MiB
+boots differed from SE in rounds 5 through 7. After R the kernel
+retried U once with no second C, released the image and loaded it
+afresh on the next open. The separate 20 MiB counter probe gave
+`I1` on every round. This policy avoids retaining this driver but
+changes the state observed by later callers.
+
+**Resource checks.** Each seven-round win98rw boot allocated and freed
+ten 4 KiB continuation pages in total, at most two live at once.
+The largest measured VLTEST depth was 1,012 bytes. BURSTVXD also passed
+all four rounds at 20 MiB on the default and retry builds. All nine
+win98rw disks passed read-only FAT checks.
+
+The path remains confined to the queue experiment. Child exit assumes
+a working delayed completion and uses a five-second watchdog. It does
+not cover external TerminateProcess, a permanently missing signal,
+concurrent independent handles or arbitrary driver callbacks. The
+ordinary kernel and KERNEL32 dispatch paths are unchanged.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

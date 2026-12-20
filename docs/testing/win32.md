@@ -662,6 +662,18 @@ state of its handle. Require all three driver returns, including the
 terminated thread, and exactly two application success markers in the
 termination round. Record differences in order across SE boots.
 
+For [device interrupts and process exit](../BENCH.md#g10d-device-interrupts-and-process-exit)
+use the [same EXE and VxD](../../tools/bench/vxdstack/README.md#check-semaphore-handoff-uart-interrupts-and-last-close)
+in both guests. Record the two markers around service 28h and both
+returns to user code. Check the lower-priority case separately. Require
+an actual UART callback on each IRQ. A fallback through 28h counts as
+no coverage. On win98rw require the physical mask to be restored,
+a single close notification, a refused unload before the timer fires
+and reuse of the resident image on the next two opens. In the retry
+variant require successful unload only after the driver returns. Require a child exit
+code of 42 with no worker application marker, then reopen. Count pages
+on both the signalling and waiting sides.
+
 Keep buffers valid across another process entering the kernel.
 [Temporary page pins](../../kernel/mm.c) are cleared on the next
 [entry from a program](../../kernel/cpu.c). Check the contents and
