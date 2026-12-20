@@ -118,6 +118,19 @@ card plays silence there and not the sound of one ring ago, and the
 buffers skip what the card played meanwhile. DSTEST check 29 looks at
 the ring for it.
 
+### Playback start latency
+
+`Play` schedules a secondary buffer after the audio already mixed into
+the primary ring. This includes any silence queued while the mixer was
+idle. We keep the same adaptive lead for the first sound and for ongoing
+playback. This gives the mixer time to recover from scheduling delays,
+reduces the risk of gaps and keeps a single mixing path.
+
+DSTEST check 42 measures the time from calling `Play` until the test
+observes that playback has stopped. This includes the wait to start
+and the time until the next status check. The [SB16 recordings](../testing/sound.md#native-windows-98-sound-drivers)
+measure the duration of the tone separately.
+
 ### The mixer's thread
 
 When a process opens the card, `mix_run` in `mix.c` starts a DirectSound

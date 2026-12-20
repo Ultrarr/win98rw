@@ -83,7 +83,7 @@ Success requires the expected markers and emulator exit status.
 | `test-sound-native` | SNDTEST, MIDITEST and DSTEST on the 16-bit W16SND and W16MID drivers |
 | `test-sound-ac97` | AC'97 and AdLib, two sample rate modes, DMTEST and both recorded WAV checks |
 | `test-registry` | Driver setup, RegEdit import/export, REGTEST and REGEDIT /T |
-| `test-shell` | Driver setup, CONTROL, SHELL and APPTEST |
+| `test-shell` | Driver setup, CONTROL, SHELL, APPTEST and [Device Manager across five boots](testing/drivers.md#h06-driver-update-and-reboot) |
 | `test-serial` | SERTEST, W98AGENT and SERDOS with a host peer, plus the restart and sync tests on Pentium III |
 
 Select a suite and CPU in **Actions → Focused → Run workflow** for a

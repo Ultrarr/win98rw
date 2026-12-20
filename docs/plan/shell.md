@@ -70,7 +70,7 @@ Done:
 
 | ID | State | Next result |
 |---|---|---|
-| H06 | Device Manager in use | Exercise Update Driver, resource changes and hardware profiles beyond the first. Check the result after reboot and run `make test-shell`. |
+| H06 | [QEMU SB16 passed](../testing/drivers.md#h06-driver-update-and-reboot) | `make test-shell` verified Update Driver, cancellation, allocated resources and profiles 0001 and 0002 across five boots on 486. Repeat in the Docker toolchain. |
 | H07 | DOS windows in use | Reproduce BIOS-specific INT 10h text output, mouse cursor or serial mouse issues with a named program. Check window and full-screen transitions. Keep forced full screen for planar and VESA modes in the [known limits](../PLAN.md#known-problems). |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
