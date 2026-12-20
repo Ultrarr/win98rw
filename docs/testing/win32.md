@@ -677,8 +677,16 @@ on both the signalling and waiting sides.
 For [termination from a parent](../BENCH.md#g10d-external-termination-and-nested-calls),
 use the [VXTEST procedure](../../tools/bench/vxdstack/README.md#check-multiple-open-handles-and-external-process-termination).
 Keep a separate record if the worker returns before the first poll is
-logged. Verify both the early exit code and the later signalled process
-handle. Require the nested callback to consume its own semaphore while
+logged. Do not require that timing to recur. To verify the
+[G10d rule](../plan/vxd.md#termination-during-a-driver-wait), test both
+orders on the 486 with a controlled signal. In the first run, let the worker
+return to the application before the parent requests termination.
+In the second, hold the signal until the parent observes a successful
+request, exit code 77 and WAIT_TIMEOUT on the process handle. Then
+release the wait. Require one driver return (R), no worker application
+marker (X), complete cleanup and a signalled process handle with code 77.
+
+Require the nested callback to consume its own semaphore while
 the original thread is still blocked. Track the stack of the waiting
 handle separately from the one making the nested call. Check both the
 first handle closing during its own wait and an unrelated handle
