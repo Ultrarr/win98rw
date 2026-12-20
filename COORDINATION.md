@@ -7,7 +7,7 @@ Use the local folder for your task and leave the original checkout alone.
 | Folder | Branch | First result |
 |---|---|---|
 | win98rw-games | feature/games | B11. Reproduce the Colin McRae Rally kernel panic, identify the first failing operation and add a regression check. |
-| win98rw-device-manager | feature/device-manager | H06. Update one driver in Device Manager and verify its binding and resources after reboot. |
+| win98rw-device-manager | codex/h06-device-manager-sb16 | H06. Update one driver in Device Manager and verify its binding and resources after reboot. |
 | win98rw-dos-windows | feature/dos-windows | H07. Reproduce a BIOS text or cursor issue across window and full-screen transitions. |
 | win98rw-responsiveness | feature/responsiveness | H02b. Check the post-write yield on the current kernel and enable it only after the safety and timing checks pass. |
 
@@ -83,7 +83,10 @@ the independently added COORDINATION.md files.
   cleanup before process memory teardown. Recheck W32TEST 130–134 and
   144, DLL unload and Diablo relaunch. B11 stage exit and the B12–B14
   SE comparisons remain open.
-- Device Manager reported H06 at 2afbf36. Keep both sets of additions
+- Device Manager originally reported H06 at 2afbf36. Its active branch
+  now starts at dev f99977c with 2a37cff and ade0a77. Use this pair once.
+  The earlier handoff log is available via
+  `git show feature/device-manager:COORDINATION.md`. Keep both sets of additions
   to mk/tests.mk. Recheck DIOCTEST with the normal TESTVXD and the
   guest SB16 update with the separate SBUPDATE driver.
 - DOS windows reported the text and Alt+Enter checks passing after
