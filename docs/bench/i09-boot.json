@@ -1,0 +1,134 @@
+{
+  "description": "Completed 486 StartUp series with 20 MiB, TSC, icount 5 and snapshots. Same-image histories describe variation only. boot_ms and start_ms use different clocks. See docs/BENCH.md.",
+  "series": {
+    "bench.img": {
+      "bench-00": {
+        "boot_ms": [2697.344, 2702.643, 2704.202],
+        "start_ms": [434, 434, 441]
+      },
+      "bench-ref": {
+        "boot_ms": [3266.688, 2696.607, 2742.652],
+        "start_ms": [994, 433, 477]
+      },
+      "bench-cr": {
+        "boot_ms": [3650.994, 2748.781, 2711.042],
+        "start_ms": [1213, 476, 439]
+      },
+      "bench-st": {
+        "boot_ms": [3981.642, 2983.789, 2968.675],
+        "start_ms": [1653, 711, 696]
+      }
+    },
+    "bench0.img": {
+      "bench0-r": {
+        "boot_ms": [5804.697, 2704.608, 3011.709],
+        "start_ms": [3484, 437, 747]
+      },
+      "bench0-new": {
+        "boot_ms": [2970.485, 2707.607, 2870.357],
+        "start_ms": [699, 442, 598]
+      },
+      "bench0-ga": {
+        "boot_ms": [4139.44, 2740.41, 2728.54],
+        "start_ms": [1538, 476, 457]
+      },
+      "bench0-ha": {
+        "boot_ms": [3486.167, 3125.528, 2926.333],
+        "start_ms": [1213, 861, 654]
+      },
+      "bench0-cd": {
+        "boot_ms": [3005.681, 2921.201, 2970.247],
+        "start_ms": [733, 649, 697]
+      }
+    },
+    "bench0g.img": {
+      "bench0g-gb": {
+        "boot_ms": [2817.127, 2739.939, 2927.737],
+        "start_ms": [545, 475, 655]
+      },
+      "bench0g-hb": {
+        "boot_ms": [5409.417, 2702.89, 2871.184],
+        "start_ms": [2917, 438, 599]
+      },
+      "bench0g-ca": {
+        "boot_ms": [2706.112, 2750.547, 2972.369],
+        "start_ms": [441, 478, 700]
+      },
+      "bench0g-st": {
+        "boot_ms": [2869.902, 2915.469, 2871.729],
+        "start_ms": [598, 643, 599]
+      }
+    },
+    "bench0c.img": {
+      "bench0c-cb": {
+        "boot_ms": [3542.343, 2724.148, 2815.598],
+        "start_ms": [1214, 452, 543]
+      },
+      "bench0c-st": {
+        "boot_ms": [3149.407, 2871.132, 2871.74],
+        "start_ms": [884, 599, 599]
+      }
+    },
+    "bench0s.img": {
+      "bench0s-st": {
+        "boot_ms": [2869.585, 2871.809, 2922.093],
+        "start_ms": [599, 600, 651]
+      }
+    }
+  },
+  "sha256": {
+    "bench-001.log": "53ce099617324c2edf9053a210b8ee74c0f081937ca4c9e1c7b47f0631c18733",
+    "bench-002.log": "6d5d39072c9a730a6696875b9e4b47fbaf8139feb7561c5cc4010e336baaab36",
+    "bench-003.log": "50a22e74e914d61ab9adbb41f115a697c1b0aeac6974db377f3490319d3d5e56",
+    "bench.img": "4d217673b4a17de8313f43dbdf2bd21b4b0c6c308d246763adce709da722cf48",
+    "bench-ref1.log": "9b2b18d4f1ba894a9b81f20c7918230ed7c5cc9fd24447770772021dae1ee0c9",
+    "bench-ref2.log": "3d361c4ca8da77200afa3e98565338a79a63ac1981077819a30c0535f526603a",
+    "bench-ref3.log": "5c2bed86e09b99cde4a5dc167c73bd423d7d7e401aee2965e2680e5053da26a8",
+    "bench-cr1.log": "bae6a827fc73351666b06f47fc92e2952b7075111a6c2c3b2ca62911d4746ab4",
+    "bench-cr2.log": "f0aef538f03ec371eb8cd0b892155ae37a62160f46018f3a8304a791db65c30f",
+    "bench-cr3.log": "fa7f39302a5d8df860a6dc02babf749e5434fec95c86b53a2478040e7b0a620f",
+    "bench0-r1.log": "6e36e0462539703993303b1ebb68e4cac22539f64d874e029cbbb54e58f73d64",
+    "bench0-r2.log": "7a6263076c8f45a919cd4db96bde2bed7914560cb46a65935251d5f474652704",
+    "bench0-r3.log": "4c13b7558b51fba7da0d6c0d5720d7899826fe29a4e346956461584101426132",
+    "bench0.img": "28d07b0640c5ef2014b7d2a3566f2fb68e7bb49bacd471dd2be3e51d8e8d6f85",
+    "bench0-new1.log": "4d5f3535854e24dd7ab95e27b221fc31080e957cebfb08109247f8bfc42ee32f",
+    "bench0-new2.log": "806d11ee0f1aaf27ecfbad0e692b20d681a66f7cff0c8d328ab1230afcf8db7e",
+    "bench0-new3.log": "86f49767b76f15674b7b4a67039035802ca147562251e9136cfe37b3ce604621",
+    "bench0-ga1.log": "735e397f7daca103125fdd8e82b9cbb01449b520aae39cab6e327f1453d1f5af",
+    "bench0-ga2.log": "a7fc893f1f3761767cd42172efa9fbd902da2403980d212da2ad5fbeda4f5da4",
+    "bench0-ga3.log": "ac9ec5a270360b01209b1b26099a205d3b1a52f49daaed07464a9a67f762df2e",
+    "bench0-ha1.log": "2f24a3e7d0cfe64c81de79c6f346bcb34faf3158b607fe460739699ea499d35a",
+    "bench0-ha2.log": "f7ab4c352b6c518c0c2b3f48488ddd7ed8adb0026b9c03357298650770e3b191",
+    "bench0-ha3.log": "27c13a571a5196fffb2743685f82e3cb6ef77d5296b15a106239aee0ecc4aa7b",
+    "bench0-cd1.log": "7684ae0be42a9b1ce11fb9d97c19b21c7c6d6d0c367375cd5a73265a39cec840",
+    "bench0-cd2.log": "25ede1ceb05db07c8a9a7fbb579a9e048a23468e49848c4ac8bbff30b43090e8",
+    "bench0-cd3.log": "7ac20c2ca0010e87a3eab7a51b3b253316a08635be84ae0ca80492ff2f101981",
+    "bench0g-gb1.log": "fa9c3a3b910f18d54ebe45ac100ee7bc206d78d467ac2bc2827c07b8daca6a43",
+    "bench0g-gb2.log": "ddfa18f9f770e93dec21461f1b38b3c76201068029dcd43705220c7d73842a0b",
+    "bench0g-gb3.log": "2ea36aefdf35a320b31d72ac086759e82af58072134ffff1d3ac0edbf394aa5b",
+    "bench0g.img": "da93b5a6897a856efd3c9c0c1873f5957544f621ef8f01767b81735451139a69",
+    "bench0g-hb1.log": "f1c8544982fa0071c642429389d9d4a82572dbc46a5c530a303d6afa8b309316",
+    "bench0g-hb2.log": "577ba885a91d16e680057d5c079dec7a3ef2353c128f44087e17b4f87517027d",
+    "bench0g-hb3.log": "7409515f5f849399262d38500581a9e2ffcd9473b9f7b213835f19055ecb683d",
+    "bench0g-ca1.log": "ede6c8019134b1eecc84b8cf3f932f841464ae3347e497719f374a410ace97c2",
+    "bench0g-ca2.log": "9de9c053252be8bc431d7cc2b84433ab4f1a3ed90773e738cb673e39fc346a9e",
+    "bench0g-ca3.log": "417cf333bd50ecbb1f2f4314cd2ec2c13597c79e0e3c2d440fa38b4c8c65fd51",
+    "bench0c-cb1.log": "73750c2b73eebc59087aab027c74161f7bf3d27b920336fa3a9f3c30e0c69a2b",
+    "bench0c-cb2.log": "551c9519771beff7048d73afe4592b75b7cf07352d261832a8bf2db740e4ea3f",
+    "bench0c-cb3.log": "01504638d87d59a2ad28457ca4fb986e0ee05e6b7312543a92801fbb0b187f01",
+    "bench0c.img": "7c78c34515bf09a8c7e239598e3486d99a5a873f8ee22948ec31c634dda47f0b",
+    "bench-st1.log": "3ec3d64ce538decec4782721d328c9f7273d29e759ebda9f922a16333bc9ab31",
+    "bench-st2.log": "c52a905dd34fa6115d6daed6a68f987c1cc982273daa8e63ba3a77edd33dfd32",
+    "bench-st3.log": "4635e8f1f83f0535d14ce3091cd8fd17ca39473214f2858dc63fae7183639b17",
+    "bench0g-st1.log": "c07bb7b7ac3bcf3dc86afd52b787a69ce8e7830de4cb973244e006576e02655c",
+    "bench0g-st2.log": "83824ebbc8b5bc95ceae865c9f2cc69456458ace0dd23e22aa5e8b10346a5251",
+    "bench0g-st3.log": "81e96f19b56c405a8979f19a1902bffc8e987b4e65035ea559611874aa85f0ef",
+    "bench0s-st1.log": "9fdf258a7ae1dc9b6abf303ce7b53d6f32ecba73b0b927d7dec2fb102ad7f6fc",
+    "bench0s-st2.log": "fe6adc0233afe70147d8b2293c41a8c9da312f2487983b0a929e9847526d3e65",
+    "bench0s-st3.log": "384eddc6ae8fa77ed4852ad22684682211ac2d3afa8f8afbced3395f123d21a5",
+    "bench0s.img": "4bea79788ff9b93056f43b60886f681a9561e0b8a235f254aa07985f073f095f",
+    "bench0c-st1.log": "65c41d1179ed5e693f7c266652c609dbfadfb09339ebcc40782a2c2c9b70c80e",
+    "bench0c-st2.log": "e4fddcb87ffac9be2693c36b84d7d46892f1a77a6d4c08c222145fbdb096a70b",
+    "bench0c-st3.log": "c866dff9d34fa7cd57b530a844aba2afbd46f7e840b42b1f0058c1dc7aeaae27"
+  }
+}

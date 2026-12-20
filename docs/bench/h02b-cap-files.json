@@ -1,0 +1,110 @@
+{
+  "description": "NODECAP and PRESS, no simulated directory failure. Plain QEMU 486 with 20 MiB on disposable FAT16 volumes. Candidate checks for a slot before creating a directory entry. See docs/BENCH.md.",
+  "cases": {
+    "vxdnode486-n1": {
+      "lines": ["NODECAP opened=124 error=4 exists=1 retry=0 retry_error=80", "NODECAP FAIL create or retry"],
+      "fsck_fat": 0,
+      "opened": 124,
+      "error": 4,
+      "exists": 1,
+      "retry": 0,
+      "retry_error": 80,
+      "exit_code": 1
+    },
+    "vxdnodeguard-n1": {
+      "lines": ["NODECAP opened=124 error=4 exists=1 retry=0 retry_error=80", "NODECAP FAIL create or retry"],
+      "fsck_fat": 0,
+      "opened": 124,
+      "error": 4,
+      "exists": 1,
+      "retry": 0,
+      "retry_error": 80,
+      "exit_code": 1
+    },
+    "vxdnodesafe-n1": {
+      "lines": ["NODECAP opened=124 error=4 exists=1 retry=0 retry_error=80", "NODECAP FAIL create or retry"],
+      "fsck_fat": 0,
+      "opened": 124,
+      "error": 4,
+      "exists": 1,
+      "retry": 0,
+      "retry_error": 80,
+      "exit_code": 1
+    },
+    "vxdnodecap-n1": {
+      "lines": ["NODECAP opened=124 error=4 exists=0 retry=1 retry_error=0", "NODECAP done"],
+      "fsck_fat": 0,
+      "opened": 124,
+      "error": 4,
+      "exists": 0,
+      "retry": 1,
+      "retry_error": 0,
+      "exit_code": 0
+    },
+    "vxdpresscap-n1": {
+      "lines": ["PRESS open=123 error=4 entry=0", "PRESS other=1 err=0 entry=1", "PRESS stale=0 files=123", "PRESS done"],
+      "fsck_fat": 0,
+      "fsck_d": 0
+    },
+    "vxdctrlcap-n1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=2", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "fsck_fat": 0
+    },
+    "vxdfull2cap-n1": {
+      "lines": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"],
+      "fsck_fat": 0
+    },
+    "vxdpersist2cap-n1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0"],
+      "fsck_fat": 0
+    },
+    "vxdverifycap-n1": {
+      "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+      "fsck_fat": 0
+    }
+  },
+  "sha256": {
+    "NODECAP.EXE": "4ccd97a70061fff66a2e4f3b575c25bd4e93948a521b1baca4d78be035c73b56",
+    "PRESS.EXE": "07d124db898467e34f61fc4167ece16fc867f83a16c71d81cd836259514f370a",
+    "capbuild.py": "35581f88c2a961ce89e2097792acefd00250c7f410a2899da80221cf32362e6b",
+    "cap-new.c": "4507748b2c7d757643660b7c91352412061300b0b77b84c27465e22d4fe94ba0",
+    "cap-old.c": "7bf0bda9fbc27b09d7cc0b703ead5a6f3ad06d5e2e9f347d3a5a544a6089f5f8",
+    "captests.py": "825da4206d931c932c1604383839659d323c07f1b962fa08683f8e52ab69b6ad",
+    "vxdnode486-n1.log": "567a3b89d651ef66ec25f70045ec62df9493bdfba468bbd4d8c56c57f1687ebf",
+    "vxdnode486.img": "e3e830adb970be29a0aaf425074ff81d77eac5b2cda55e1e2e21cfdd59c746f7",
+    "vxdnode486-n1-run.fsck": "ccbf89e1eb0a6463d285679b1ad446fa4a3d994b584a462df4c9ef995c1619fa",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdnodeguard-n1.log": "567a3b89d651ef66ec25f70045ec62df9493bdfba468bbd4d8c56c57f1687ebf",
+    "vxdnodeguard.img": "715e660ee46f0bf92f3b099db17d82760f8bbd34cf91766def72e0631086b1e3",
+    "vxdnodeguard-n1-run.fsck": "51405abc5a136531d68a54e0b1da4f87822f6d6d26834554dbeec9143aef7184",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdnodesafe-n1.log": "7d71d27ad8d254d1443c177562eacf259227ac017c1900b0de351953e9a5ffc1",
+    "vxdnodesafe.img": "a94ca5f48844995e8279fac345487f4761496dc983ed861b9a76ae3b6c7349ec",
+    "vxdnodesafe-n1-run.fsck": "9fa44c8cf0b466de2ebb7133d645ec6e25305ec787800ce1e8113ad05a003e3c",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "vxdnodecap-n1.log": "d3b6ae4a73fe70e9140645771707edb408ccc65346e8db616b9677af85e3f06a",
+    "vxdnodecap.img": "eee4e6a8e2d2f8572eb9164789640659745859859e026ecf72c38d3c4f8bd4f6",
+    "vxdnodecap-n1-run.fsck": "afbd951d5d5cc92a395d60269cbf88f582ca6f7e2cc9795284460fcabb13f438",
+    "cap/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "vxdpresscap-n1.log": "0854a204685f213c5072a7564637644bb365728656d67542d0b658cf09573eac",
+    "vxdpresscap.img": "63bd52256edcba5738d68a944ccfb02598be39912b3042543a2163cbba94732f",
+    "vxdpresscap-n1-run.fsck": "41f8dcb372cd09d7ab411ad9f77dc7900092fd0919cb968b603cb9240488c7f4",
+    "vxdpresscap-n1x-run.fsck": "a1c0ad7643da79a37f5d7c13b54e8938be6df42ac41d5fab70b2846e5b46abf8",
+    "vxdctrlcap-n1.log": "b9264bdf79b5817902ef2e2b272524c6970497629d9b111417b404f314aec3f7",
+    "vxdctrlcap.img": "0bb3dd53b957f1b8a0cdfca818dbb9364638a663f6f1a4e790488effa8b8290b",
+    "vxdctrlcap-n1-run.fsck": "7bf96ef35c5bfc60dbe3eb6bab4d2f3add257aa207148d61041e7045ce17a7f6",
+    "vxdfull2cap-n1.log": "33cc01ed2469844ad69bd3b54447d3e26beb43482d89bc2f108555d7a629e7c9",
+    "vxdfull2cap.img": "b5925bfa399a1c78ce685b6bb567f3323553fab1062ea7a4ce93aeea322bc1ad",
+    "vxdfull2cap-n1-run.fsck": "dd9d5c7e36cf516010de96c9fa9771679e2dee2f46e72efab59c4f46e2e0726d",
+    "vxdpersist2cap-n1.log": "808711df7326338161bf621303ee8790d41d1bef093a82071c3d120da2d3e06a",
+    "vxdpersist2cap.img": "d2be33d2841d02badef0e51f79391972387609368f29e087c33958fd73bc17c5",
+    "vxdpersist2cap-n1-run.fsck": "f0e8d6e27e5bb15baa29db20cffbd5246927e5078cc6ec4f4e139d425d8010e9",
+    "vxdverifycap-n1.log": "3bd279e77624a2ee4e232a15410b9c3bf7f1f0f751b0fc13550aca6412520f74",
+    "vxdverifycap.img": "6bbdc380bf2da96b1a49dc8abba17e46623a982d774077c55a1657849c5ff4fd",
+    "vxdverifycap-n1-run.fsck": "2d17163e558f431232c87a756f891762cd70c0aa5d1f713d2821c4a0171122b2"
+  }
+}

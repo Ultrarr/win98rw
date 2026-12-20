@@ -1,0 +1,66 @@
+{
+  "description": "IOLIFE on plain QEMU 486 with 20 MiB. Fresh FAT snapshot per case. ref is the pre-H02a control, guard H02a, t the isolated count and lifetime fix, c the combined trial. See docs/BENCH.md.",
+  "cases": {
+    "two": {
+      "ref": "IOLIFE FAIL mode=two writer one last=0 put=131072,32768 err=0,0",
+      "guard": "IOLIFE FAIL mode=two writer one last=0 put=131072,32768 err=0,0",
+      "t": "IOLIFE PASS mode=two verified last=0 put=32768,32768 err=6,6",
+      "c": "IOLIFE PASS mode=two verified last=0 put=32768,32768 err=6,6"
+    },
+    "public": {
+      "ref": "IOLIFE PASS mode=public verified last=0 put=32768,0 err=0,0",
+      "guard": "IOLIFE PASS mode=public verified last=0 put=32768,0 err=0,0",
+      "t": "IOLIFE PASS mode=public verified last=0 put=32768,0 err=0,0",
+      "c": "IOLIFE PASS mode=public verified last=0 put=32768,0 err=0,0"
+    },
+    "key": {
+      "ref": "IOLIFE FAIL mode=key private handle retained last=0 put=0,0 err=0,0",
+      "guard": "IOLIFE FAIL mode=key private handle retained last=0 put=0,0 err=0,0",
+      "t": "IOLIFE PASS mode=key verified last=0 put=0,0 err=0,0",
+      "c": "IOLIFE PASS mode=key verified last=0 put=0,0 err=0,0"
+    },
+    "section": {
+      "ref": "IOLIFE FAIL mode=section private handle retained last=0 put=0,0 err=0,0",
+      "guard": "IOLIFE FAIL mode=section private handle retained last=0 put=0,0 err=0,0",
+      "t": "IOLIFE PASS mode=section verified last=0 put=0,0 err=0,0",
+      "c": "IOLIFE PASS mode=section verified last=0 put=0,0 err=0,0"
+    },
+    "reject": {
+      "ref": "IOLIFE PASS mode=reject verified last=0 put=0,0 err=0,0",
+      "guard": "IOLIFE PASS mode=reject verified last=0 put=0,0 err=0,0",
+      "t": "IOLIFE PASS mode=reject verified last=0 put=0,0 err=0,0",
+      "c": "IOLIFE PASS mode=reject verified last=0 put=0,0 err=0,0"
+    }
+  },
+  "sha256": {
+    "iolife/IOLIFE.EXE": "401b4895bb04383de3861fdcc82e277fe45ffd755d59cc9af46557e669c1c3d5",
+    "vxdlifereftwo-1.log": "26fd0315dd5c2216720c26343cb5c118d2032fc11248574677f78aaa7b15dbeb",
+    "rel0/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "rel0/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdlifeguardtwo-1.log": "f2f094f2905a628aa0483ef404701b02532d6061c6bb91b8a5babc89c770ec32",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdlifettwo-1.log": "19760ab5b0d1b9f7c4d9cb5be40982ef6a239b2c247ee7dd1558dbf373eb183f",
+    "transfer/KERNEL32.DLL": "28fd2ac973450953b9daf9c6e4cab6209d43eb77e4e21dc898e383e69fdbc5d5",
+    "transfer/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdlifectwo-1.log": "ec3c5d941b0ec513286a4b00f9f6dc4e9c8797c0800c39ad3fefc1dd6fa30798",
+    "coop/KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+    "coop/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "vxdliferefpublic-1.log": "05cd799c0c3aef085e0ed675c31bfcc9fc2072fda1de1898599edd3bc868d26c",
+    "vxdlifeguardpublic-1.log": "02f7e674b2e17ffe1a5da61d84974b842f707310712ad594a7a8f90cc03f3b1f",
+    "vxdlifetpublic-1.log": "aab12cafc290a353985bcb14c194e16ab5f0880d4aa7e5960f094d79b2d6e3b2",
+    "vxdlifecpublic-1.log": "1784f047528125ae7c5eb5cd2e33c27863a33f543db7f61b1853608782ed85ff",
+    "vxdliferefkey-1.log": "2cd1f3ede9eff5fa8c0343b0de8bd83899950d6c3716eadd9c03c4dd25b9394e",
+    "vxdlifeguardkey-1.log": "864996fca97761f6626d91d3d226206d0fa836958046871ed94352e09ca0b24f",
+    "vxdlifetkey-1.log": "14705656e578f4e903fcbcd07ae9d341d1201a70a7aa17f08929f7e1743dbe35",
+    "vxdlifeckey-1.log": "8cb5a5c450a1a9b8df5e65a0dec2766b3456b671823dd670ce29adc214cb76c3",
+    "vxdliferefsection-1.log": "457a9317b6de0854edefb536b3ddfb79e6b90ad17af04117fd55f0f2e35168f5",
+    "vxdlifeguardsection-1.log": "a4ff004bee22cfd10d87b8302dae49af58afebfdd60356187cc60278c6b3fd05",
+    "vxdlifetsection-1.log": "63de30d13be3c9ef207ccd8c15c9ef3c3706bbd7e8ed7f4e5773399a8099930c",
+    "vxdlifecsection-1.log": "7a9e9acdcc31663f66d8f1180dea588225c1dc219f69f4ab5378e3ddeab5e125",
+    "vxdliferefreject-1.log": "3a411c12bb5c5e90f7d6415b5a50d33f7016c0205634936814ac2a1e1a540b34",
+    "vxdlifeguardreject-1.log": "5de09ae9613eaa3c5f4604b3f0ad69876e84491ea33945d16e25386046dd531b",
+    "vxdlifetreject-1.log": "551f81b0b9cfb469e1af54d0cec48156bee692e059e462359a0a6c9f1ba7f072",
+    "vxdlifecreject-1.log": "eed9c0ade9b7ddf569d67a52f57a9574e40b20e7255dcd58d151f9ae69c14198"
+  }
+}

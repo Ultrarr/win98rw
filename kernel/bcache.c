@@ -25,6 +25,9 @@ static u32 ndirty, dirty_since;
 static u8 bounce[RUN * 512] __attribute__((aligned(16)));   /* reads */
 static u8 wbuf[RUN * 512] __attribute__((aligned(16)));     /* bc_flush (it can run inside a read) */
 u32 bc_hits, bc_misses, bc_kb;
+#ifdef KFS_WAIT_TRACE
+u32 bc_forced, bc_direct;
+#endif
 
 static u32 hkey(u32 dev, u32 lba) { return (lba ^ (lba >> 10) ^ (dev << 7)) & (HASH - 1); }
 static struct bcb *B(u32 i) { return &bcbs[i - 1]; }
@@ -145,6 +148,10 @@ static struct bcb *take(void)
             b->lba = ~0u;
             return b;
         }
+#ifdef KFS_WAIT_TRACE
+        if (ndirty)
+            bc_forced++;
+#endif
         bc_flush(-1);               /* everything unpinned is dirty: write it out */
     }
     return NULL;
@@ -339,6 +346,9 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
 {
     const u8 *s = src;
     if (big(n) && maxbcb) {
+#ifdef KFS_WAIT_TRACE
+        bc_direct += n;
+#endif
         /* straight to the disk; sectors already in the cache get the new
          * data and are clean (the disk has it now) */
         for (u32 i = 0; i < n; i++) {

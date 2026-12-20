@@ -1,0 +1,122 @@
+{
+  "description": "H03b private process callbacks on 20 MiB QEMU 486. H02b with no optional post-drain pass. Normal and delayed callbacks. See docs/BENCH.md.",
+  "runs": {
+    "vxdcyclet-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "counts": {
+        "ready": 1,
+        "enter": 26,
+        "inside": 26,
+        "ack": 26,
+        "return": 26,
+        "joined": 1
+      },
+      "accepted": 10,
+      "refused": 6,
+      "last": 8,
+      "exit": 2
+    },
+    "vxdcyclet-2": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "counts": {
+        "ready": 1,
+        "enter": 26,
+        "inside": 26,
+        "ack": 26,
+        "return": 26,
+        "joined": 1
+      },
+      "accepted": 10,
+      "refused": 6,
+      "last": 8,
+      "exit": 2
+    },
+    "vxdcyclet-3": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "counts": {
+        "ready": 1,
+        "enter": 26,
+        "inside": 26,
+        "ack": 26,
+        "return": 26,
+        "joined": 1
+      },
+      "accepted": 10,
+      "refused": 6,
+      "last": 8,
+      "exit": 2
+    },
+    "vxdcyclew-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "counts": {
+        "ready": 1,
+        "enter": 26,
+        "inside": 26,
+        "ack": 26,
+        "return": 26,
+        "joined": 1
+      },
+      "accepted": 10,
+      "refused": 6,
+      "last": 8,
+      "exit": 2
+    },
+    "vxdcyclew-2": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "counts": {
+        "ready": 1,
+        "enter": 26,
+        "inside": 26,
+        "ack": 26,
+        "return": 26,
+        "joined": 1
+      },
+      "accepted": 10,
+      "refused": 6,
+      "last": 8,
+      "exit": 2
+    },
+    "vxdcyclew-3": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "counts": {
+        "ready": 1,
+        "enter": 26,
+        "inside": 26,
+        "ack": 26,
+        "return": 26,
+        "joined": 1
+      },
+      "accepted": 10,
+      "refused": 6,
+      "last": 8,
+      "exit": 2
+    }
+  },
+  "sha256": {
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "lfcycle/build/KERNEL32.DLL": "5bdde0bbba68fda662ceff04694b28fd7fb1ca6fd5d20cf08b3e8f7ee9a78883",
+    "lfcycle/mkcopies.py": "432651ebe63964eb6d585c4a8cd453e3d777a4b60085a3969ba8a7a79525134b",
+    "lfcycle/lfcycle.inc": "3159b7986ddbc558d9a0431b87d8e636fd779737f9f0510e1e7d56ddb3ce9e87",
+    "vxdcyclet.img": "39a6f3ae375833c0d5b79efd0027445466da9ccf255832d8f007d08ff737e4eb",
+    "vxdcyclet-1.log": "879c02f7b1759b6d1e2e9009c919c0085014cd0b4c858687dd660caa06b63651",
+    "vxdcyclet-1-run.fsck": "6ad4d8304b8f8e7de6436ba9cbb90b89d27bb97e8864992ad6eb894254549589",
+    "vxdcyclet-2.log": "e5925c514ea338b56cdd5e69c8ca2f013f1e298284d5095345355dd23b9e204a",
+    "vxdcyclet-2-run.fsck": "b14da2e78f052c9acfa44e1d8ad3d74423194469868b6067eb838064e85287a9",
+    "vxdcyclet-3.log": "25267129ffbc609cda38d4a113187f4be4a98322371e94f167a823a75ebbe065",
+    "vxdcyclet-3-run.fsck": "7351deec55d713bbc76ab3ecc2b8333539881cb5b8662876685959f9e0d28601",
+    "vxdcyclew.img": "82233b5240f24ac18f5cae33d5b10616d54819e6b20589ec6fa7fc31c5c62e40",
+    "vxdcyclew-1.log": "d77cd8fc6622d7598724effc0cd6de773714acaae2f0e8f5b89a0f9e43cef0cb",
+    "vxdcyclew-1-run.fsck": "3a2625f1fc3c403eca8006a48145091b46086c87820f503f0572df88b5c69563",
+    "vxdcyclew-2.log": "d79397cedb9d8e5a2ead7a4c3f6a8e988adc5ab20326cb58138ec52b4e9c7b8b",
+    "vxdcyclew-2-run.fsck": "f008f37690d50897f17aa5a7bad2f0b8be6a5d525e33d5c599248d25067776a1",
+    "vxdcyclew-3.log": "feb807bb9fc508f1069055c8f71e7991feb46340159817d87c55481798d0cc36",
+    "vxdcyclew-3-run.fsck": "65402881bd1a41ba9586c2d0003979c127c87faadac5b00a888875d01caf1ec2"
+  }
+}

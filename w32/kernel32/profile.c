@@ -114,8 +114,8 @@ static void ic_set(const char *path, const char *text, u32 n)
 }
 
 /* The whole file, prepared for lookups (or not); 0 if it is not there.
- * *own: the caller frees it (else it is the cached copy, which stays good
- * until the next call here or the next DOS call). */
+ * *own is 1 for caller-owned data, 0 for the cached copy or a missing
+ * file, -1 after an open succeeded but reading the profile failed. */
 static char *load(const char *file, u32 *len, int prepare, int *own)
 {
     char path[MAX_PATH];
@@ -127,18 +127,29 @@ static char *load(const char *file, u32 *len, int prepare, int *own)
         HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
         if (h == INVALID_HANDLE_VALUE)
             return 0;
-        DWORD n = GetFileSize(h, NULL), got = 0;
-        char *b = cfg_alloc(n + 1);
-        if (b && (!ReadFile(h, b, n, &got, NULL) || got != n)) {
-            cfg_free(b);
-            b = 0;
-        }
-        CloseHandle(h);
-        if (!b)
+        /* An unreadable existing file must not be rewritten as an empty
+         * profile. Only a failed open can mean a new file for a writer. */
+        DWORD n = GetFileSize(h, NULL);
+        char *b = n == INVALID_FILE_SIZE ? NULL : cfg_alloc(n + 1);
+        if (!b) {
+            DWORD err = n == INVALID_FILE_SIZE ? GetLastError() : ERROR_NOT_ENOUGH_MEMORY;
+            CloseHandle(h);
+            SETERR(err);
+            *own = -1;
             return 0;
+        }
+        if (!profile_io(h, b, n, 0)) {
+            DWORD err = GetLastError();
+            cfg_free(b);
+            SETERR(err);
+            *own = -1;
+            return 0;
+        }
         b[n] = 0;
-        ic_set(path, b, n);
-        if (!ic.raw) {          /* too large for the cache, or not a full path */
+        /* A peer may have populated the shared cache during the read. */
+        if (n <= INI_CACHE_MAX)
+            ic_set(path, b, n);
+        if (n > INI_CACHE_MAX || !ic.raw) {
             if (prepare)
                 ini_prepare(b, n);
             *len = n;
@@ -367,6 +378,8 @@ EXPORT BOOL WINAPI WritePrivateProfileSectionA(LPCSTR sec, LPCSTR lines, LPCSTR 
         for (const char *p = lines; *p; p += strlen(p) + 1)
             add += strlen(p) + 2;
     char *b = load(file, &len, 0, &own);
+    if (own < 0)
+        return FALSE;
     char *t = cfg_alloc(len + add + strlen(sec) + 8);
     u32 o = 0;
     if (!t) {
@@ -426,10 +439,7 @@ EXPORT BOOL WINAPI WritePrivateProfileSectionA(LPCSTR sec, LPCSTR lines, LPCSTR 
     }
     ini_path(file, path);
     HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    DWORD w = 0;
-    BOOL ok = h != INVALID_HANDLE_VALUE && WriteFile(h, t, o, &w, NULL) && w == o;
-    if (h != INVALID_HANDLE_VALUE)
-        CloseHandle(h);
+    BOOL ok = h != INVALID_HANDLE_VALUE && profile_io(h, t, o, 1);
     if (ok)
         ic_set(path, t, o);
     cfg_free(t);
@@ -465,6 +475,8 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
     }
     int own = 0;
     char *b = load(file, &len, 0, &own);
+    if (own < 0)
+        return FALSE;
     strcpy_(old, key);
     strcpy_(old + strlen(old), "=*");
     if (val) {
@@ -481,10 +493,7 @@ EXPORT BOOL WINAPI WritePrivateProfileStringA(LPCSTR sec, LPCSTR key, LPCSTR val
     }
     ini_path(file, path);
     HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    DWORD put = 0;
-    BOOL ok = h != INVALID_HANDLE_VALUE && WriteFile(h, t, outlen, &put, NULL) && put == outlen;
-    if (h != INVALID_HANDLE_VALUE)
-        CloseHandle(h);
+    BOOL ok = h != INVALID_HANDLE_VALUE && profile_io(h, t, outlen, 1);
     if (ok)
         ic_set(path, t, outlen);    /* writing dropped the old copy */
     cfg_free(t);

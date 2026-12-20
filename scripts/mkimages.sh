@@ -388,7 +388,9 @@ cp "$b"/ttf/*.TTF "$t/WINDOWS/FONTS/"
 cp "$b/FM.EXE" "$root/apps/fm/FM.INI" "$t/BENCH/"
 printf 'FILES=40\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$t/FDCONFIG.SYS"
 printf '@ECHO OFF\r\nW98RW\r\nW32RUN SHELL\r\n' > "$t/AUTOEXEC.BAT"
-mkdisk_from "$b/bench.img" "$t" W98RW-HD
+# DISKBG needs room for six 2 MiB reads plus the 4 MiB and 2 MiB files.
+# Keep the regular desktop benchmark's disk geometry unchanged.
+mkdisk_from "$b/bench.img" "$t" W98RW-HD "${BENCH_EXTRA_MIB:-16}"
 
 # the sizes, and the geometry 86Box asks for (16 heads, 63 sectors)
 for f in test interactive input sound rec native video ati wdm wdmsnd wdmrec usb serial ifs bench; do

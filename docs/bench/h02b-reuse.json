@@ -1,0 +1,110 @@
+{
+  "description": "H02b close and reuse on disposable win98rw FAT16 disks only. g = H02a, t = count and handle fix, c = combined with post-drain yield. All sizes and counts in bytes. See docs/BENCH.md.",
+  "cases": {
+    "vxdwrgdirect-1": {
+      "first_bytes": 32768,
+      "second_bytes": 98304,
+      "second_unchanged": false,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=98304 result= count=1 error=74565", "INIRACE output put=131072 size=32768", "INIRACE FAIL write after close error=0"],
+      "fsck_fat": 0
+    },
+    "vxdwrgback-1": {
+      "first_bytes": 131072,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=131072 alt=131072 result= count=1 error=74565", "INIRACE output put=131072 size=131072", "INIRACE FAIL write after close error=0"],
+      "fsck_fat": 0
+    },
+    "vxdwrgoutkey-1": {
+      "first_bytes": 32768,
+      "second_bytes": 491544,
+      "second_unchanged": false,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=4294967295 result= count=1 error=183", "INIRACE output put=0 size=32768", "INIRACE FAIL write after close error=0"],
+      "fsck_fat": 0
+    },
+    "vxdwrgoutsec-1": {
+      "first_bytes": 32768,
+      "second_bytes": 491544,
+      "second_unchanged": false,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=4294967295 result= count=1 error=183", "INIRACE output put=0 size=32768", "INIRACE FAIL write after close error=0"],
+      "fsck_fat": 0
+    },
+    "vxdwrtdirect-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    },
+    "vxdwrtback-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=32768 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    },
+    "vxdwrtoutkey-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    },
+    "vxdwrtoutsec-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    },
+    "vxdwrcdirect-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    },
+    "vxdwrcback-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=32768 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    },
+    "vxdwrcoutkey-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    },
+    "vxdwrcoutsec-1": {
+      "first_bytes": 32768,
+      "second_bytes": 22,
+      "second_unchanged": true,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"],
+      "fsck_fat": 0
+    }
+  },
+  "sha256": {
+    "vxdwrgdirect-1.log": "c353baf24194a85fe34401517c1b6e3dee11783a3595dc87da7555fcf8ebea12",
+    "vxdwrgback-1.log": "04f3bcec68005514b917ee3801e602d8ab051fabbf37b1c12f5fca5ac9fea5d2",
+    "vxdwrgoutkey-1.log": "90369a1938e37ee432eac36f4f3df68e12039e1dd979c78edebc81be4e7a7a7f",
+    "vxdwrgoutsec-1.log": "dea07c4f99d2079abb2d281f215951bc29f5e99525239e60f142573bd8d326d0",
+    "vxdwrtdirect-1.log": "0f646267fa00307b88ead82ed59c23aa5164517eeea63f336fec0650a0a4ef51",
+    "vxdwrtback-1.log": "5be56c7bad138f40db37b916a42b7532bcb8d1fe0292213e7883bec5d8704da6",
+    "vxdwrtoutkey-1.log": "be7bd462fe54d96241eb6504a68ef9a89a0a6705019f21424585308febd650cd",
+    "vxdwrtoutsec-1.log": "665539f63a891fee8eae71b230a99f0734ee4f6044fa574b128229388e51693a",
+    "vxdwrcdirect-1.log": "dcebf673cba3e374cd8a95e677d27ae26933e3ea159f349c80866619dafefc45",
+    "vxdwrcback-1.log": "fffe6fa28a92aa176eb8e314c6709414380d9f18f7b1b4f4ccf82f5c3dd2026e",
+    "vxdwrcoutkey-1.log": "85ae517b7c4fb1f2999c57dbf2e12b08cc3799041a307a03cf5440c1ad74f3a5",
+    "vxdwrcoutsec-1.log": "0e18cac34b998ee3c32bd0c66ad817203f4d4a3647e12d8fa76d5f12d5e884ac",
+    "probes4/WRACE.EXE": "edd869e4fa9fc1bb6defced0d489c4439ce898513200ed9355cc9b85b651b595",
+    "wrace.c": "efe44d7690dc286eb82df0b913959ac33764271d13a134600ecab947947967de",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "transfer/KERNEL32.DLL": "28fd2ac973450953b9daf9c6e4cab6209d43eb77e4e21dc898e383e69fdbc5d5",
+    "coop/KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "coop/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816"
+  }
+}

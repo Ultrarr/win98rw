@@ -1,0 +1,258 @@
+{
+  "description": "BPH diagnostic kernel held constant on copies of the I09, H02a and H02b default desktops. QEMU 486 TSC 20 MiB icount shift 5, snapshots ending at StartUp probe. Diagnostic series only. See docs/BENCH.md.",
+  "sha256": {
+    "bootphase.py": "22e94272a116f9bd229129e20f9b8882a823391ac481a76636f08cca800e34da",
+    "bphase/W98RW.SYS": "a95aaefffcc61378d1119fb75b652f7631b7342a46d55ee49dd907ab5d3d7e73",
+    "startreport.py": "526abe8fe59b064d6575825c2f3530bf839d5aded9deb7aa0c2459acabb599ba",
+    "bootcontrols.py": "1f28ef21d489ebc85eae1d09a9c691bc43bae0141569417650ccfbfb8a71f353",
+    "benchbpr.img": "f33a6497e042c1d5ef5dbcdc6d2cc8db8459c33892485998dff160dd85448e25",
+    "bench.img": "4d217673b4a17de8313f43dbdf2bd21b4b0c6c308d246763adce709da722cf48",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "benchbpg.img": "2d9b1b26d7e28ae73b9ecb9b6fc8cfa505f1a21112162c6e6c86322b2e23f561",
+    "bench0g.img": "da93b5a6897a856efd3c9c0c1873f5957544f621ef8f01767b81735451139a69",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "benchbps.img": "6a7675edf4687951c5838056ff21e5b4db080188b9e698f24420aef83ffe7710",
+    "bench0s.img": "4bea79788ff9b93056f43b60886f681a9561e0b8a235f254aa07985f073f095f",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396"
+  },
+  "order": ["rgs", "srg", "gsr"],
+  "variants": {
+    "486": {
+      "sha256": {
+        "benchbpr-d1.log": "a38a1e8211c3d878fa9638f0abc630edb73c30a67ce7c0184dcc6a9f03978aa8",
+        "benchbpr-d2.log": "0a3fe2abcae6d66bddcc27b4000153505e5d57bcb525e94d523458f0ef0624a4",
+        "benchbpr-d3.log": "7c423e54f95051bbaed35402b16cd943029151fbec9474c25a82c37bc477c5e3"
+      },
+      "samples": [
+        {
+          "boot_ms": 2718.488,
+          "start_ms": 445,
+          "entry_ms": 2263.45,
+          "ata_init_ms": 2281.65,
+          "ata_ready_ms": 2281.987,
+          "last_ms": 2494.984,
+          "calls": 128,
+          "slow": 0,
+          "ticks_ms": 32.241,
+          "max_ms": 1.144,
+          "poll_ms": 0.016,
+          "byirq_ms": 32.225,
+          "at128_ms": 2494.984,
+          "wait128_ms": 32.241,
+          "other128_ms": 199.293,
+          "after128_ms": 223.504,
+          "long_requests": {},
+          "long_sum_ms": 0.0,
+          "other_ms": 422.797,
+          "slow_accounted_for": 0
+        },
+        {
+          "boot_ms": 2737.622,
+          "start_ms": 472,
+          "entry_ms": 2255.845,
+          "ata_init_ms": 2274.045,
+          "ata_ready_ms": 2274.382,
+          "last_ms": 2704.319,
+          "calls": 194,
+          "slow": 1,
+          "ticks_ms": 74.034,
+          "max_ms": 36.406,
+          "poll_ms": 0.016,
+          "byirq_ms": 74.018,
+          "at128_ms": 2516.525,
+          "wait128_ms": 62.786,
+          "other128_ms": 197.894,
+          "after128_ms": 221.097,
+          "long_requests": {
+            "7": 36.406
+          },
+          "long_sum_ms": 36.406,
+          "other_ms": 407.743,
+          "slow_accounted_for": 1
+        },
+        {
+          "boot_ms": 2982.573,
+          "start_ms": 710,
+          "entry_ms": 2263.058,
+          "ata_init_ms": 2281.257,
+          "ata_ready_ms": 2281.594,
+          "last_ms": 2876.499,
+          "calls": 174,
+          "slow": 1,
+          "ticks_ms": 305.72,
+          "max_ms": 255.688,
+          "poll_ms": 0.016,
+          "byirq_ms": 305.704,
+          "at128_ms": 2755.567,
+          "wait128_ms": 293.156,
+          "other128_ms": 199.353,
+          "after128_ms": 227.006,
+          "long_requests": {
+            "7": 255.688
+          },
+          "long_sum_ms": 255.688,
+          "other_ms": 413.795,
+          "slow_accounted_for": 1
+        }
+      ]
+    },
+    "guard": {
+      "sha256": {
+        "benchbpg-d1.log": "b4ada4ab089a6bc22a56f78d0724187cdfbedf52a392c09e97e34d62c63ff06a",
+        "benchbpg-d2.log": "26ba02f126ed8d911f70565275ef59d38a8b61a6ba0df344ac7551a1aff7a3f2",
+        "benchbpg-d3.log": "9ec1fcec915aa93f37bd4152902b88b552cc02ac523ba81b13cabd26ddb16365"
+      },
+      "samples": [
+        {
+          "boot_ms": 2871.915,
+          "start_ms": 599,
+          "entry_ms": 2263.057,
+          "ata_init_ms": 2281.256,
+          "ata_ready_ms": 2281.594,
+          "last_ms": 2766.456,
+          "calls": 175,
+          "slow": 1,
+          "ticks_ms": 194.282,
+          "max_ms": 145.845,
+          "poll_ms": 0.016,
+          "byirq_ms": 194.266,
+          "at128_ms": 2644.374,
+          "wait128_ms": 181.543,
+          "other128_ms": 199.774,
+          "after128_ms": 227.541,
+          "long_requests": {
+            "7": 145.845
+          },
+          "long_sum_ms": 145.845,
+          "other_ms": 414.576,
+          "slow_accounted_for": 1
+        },
+        {
+          "boot_ms": 2737.983,
+          "start_ms": 473,
+          "entry_ms": 2255.348,
+          "ata_init_ms": 2273.548,
+          "ata_ready_ms": 2273.885,
+          "last_ms": 2703.822,
+          "calls": 194,
+          "slow": 1,
+          "ticks_ms": 75.267,
+          "max_ms": 36.101,
+          "poll_ms": 0.016,
+          "byirq_ms": 75.251,
+          "at128_ms": 2515.576,
+          "wait128_ms": 62.822,
+          "other128_ms": 197.406,
+          "after128_ms": 222.407,
+          "long_requests": {
+            "7": 36.101
+          },
+          "long_sum_ms": 36.101,
+          "other_ms": 407.368,
+          "slow_accounted_for": 1
+        },
+        {
+          "boot_ms": 2706.474,
+          "start_ms": 441,
+          "entry_ms": 2255.935,
+          "ata_init_ms": 2274.135,
+          "ata_ready_ms": 2274.472,
+          "last_ms": 2704.409,
+          "calls": 201,
+          "slow": 0,
+          "ticks_ms": 43.407,
+          "max_ms": 1.2,
+          "poll_ms": 0.016,
+          "byirq_ms": 43.391,
+          "at128_ms": 2483.529,
+          "wait128_ms": 29.581,
+          "other128_ms": 198.013,
+          "after128_ms": 222.945,
+          "long_requests": {},
+          "long_sum_ms": 0.0,
+          "other_ms": 407.132,
+          "slow_accounted_for": 0
+        }
+      ]
+    },
+    "safe": {
+      "sha256": {
+        "benchbps-d1.log": "4c4518d57771a70c978df4e36194d85ccce48f1d6c98aa869a267a76b251b2a9",
+        "benchbps-d2.log": "d96774641aa3256cb40b910b056771e337d00a75ee8ee63bb2a1ea5fa91020cc",
+        "benchbps-d3.log": "49ba6fcac8c2fc6b94a12edf61a5ba57a4693bc29e5177102dba7dea9daa46c8"
+      },
+      "samples": [
+        {
+          "boot_ms": 2713.145,
+          "start_ms": 449,
+          "entry_ms": 2254.977,
+          "ata_init_ms": 2273.177,
+          "ata_ready_ms": 2273.514,
+          "last_ms": 2703.503,
+          "calls": 198,
+          "slow": 0,
+          "ticks_ms": 50.808,
+          "max_ms": 1.402,
+          "poll_ms": 0.016,
+          "byirq_ms": 50.792,
+          "at128_ms": 2485.658,
+          "wait128_ms": 33.118,
+          "other128_ms": 197.563,
+          "after128_ms": 227.487,
+          "long_requests": {},
+          "long_sum_ms": 0.0,
+          "other_ms": 407.36,
+          "slow_accounted_for": 0
+        },
+        {
+          "boot_ms": 2765.145,
+          "start_ms": 492,
+          "entry_ms": 2263.203,
+          "ata_init_ms": 2281.403,
+          "ata_ready_ms": 2281.74,
+          "last_ms": 2711.677,
+          "calls": 179,
+          "slow": 1,
+          "ticks_ms": 89.131,
+          "max_ms": 36.303,
+          "poll_ms": 0.016,
+          "byirq_ms": 89.115,
+          "at128_ms": 2537.177,
+          "wait128_ms": 74.213,
+          "other128_ms": 199.761,
+          "after128_ms": 227.968,
+          "long_requests": {
+            "7": 36.303
+          },
+          "long_sum_ms": 36.303,
+          "other_ms": 412.811,
+          "slow_accounted_for": 1
+        },
+        {
+          "boot_ms": 2748.655,
+          "start_ms": 476,
+          "entry_ms": 2263.271,
+          "ata_init_ms": 2281.471,
+          "ata_ready_ms": 2281.808,
+          "last_ms": 2547.033,
+          "calls": 129,
+          "slow": 1,
+          "ticks_ms": 65.944,
+          "max_ms": 36.066,
+          "poll_ms": 0.016,
+          "byirq_ms": 65.928,
+          "at128_ms": 2526.804,
+          "wait128_ms": 65.784,
+          "other128_ms": 197.749,
+          "after128_ms": 221.851,
+          "long_requests": {
+            "7": 36.066
+          },
+          "long_sum_ms": 36.066,
+          "other_ms": 419.44,
+          "slow_accounted_for": 1
+        }
+      ]
+    }
+  }
+}

@@ -424,12 +424,26 @@ EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
     DWORD err = 0;
     /* one thread of a process at a time: a DllMain can be preempted, and
      * a load that fails takes back what it loaded */
+#ifdef K32_LOADER_TRACE
+    int trace = name && !stricmp_(name, "C:\\WAITDLL.DLL");
+    u32 start = trace ? (u32)k32_counts() : 0;
+#endif
     EnterCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    u32 wait = trace ? (u32)k32_counts() - start : 0;
+#endif
     u8 was = cur->static_load;
     cur->static_load = 0;              /* a DllMain's own LoadLibrary */
     struct module *m = name ? pe_load(name, &err) : NULL;
     cur->static_load = was;
+#ifdef K32_LOADER_TRACE
+    int refs = trace && m ? m->refs : 0;
+#endif
     LeaveCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    if (trace)
+        klog("LOADTRACE load tid=%u wait_pit=%u refs=%d\r\n", k32_self()->tid, wait, refs);
+#endif
     if (!m) {
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);
         if (k32_trace_on())
@@ -449,10 +463,21 @@ EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
     /* a DLL that only LoadLibrary holds goes when its last reference
      * does; the DLLs other modules import, and the shared system DLLs,
      * stay until the process ends */
+#ifdef K32_LOADER_TRACE
+    int trace = !stricmp_(m->path, "C:\\WAITDLL.DLL");
+    u32 start = trace ? (u32)k32_counts() : 0;
+#endif
     EnterCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    u32 wait = trace ? (u32)k32_counts() - start : 0;
+#endif
     if (!pe_unload(m) && m->refs > 1 && (m->shared || m->pinned))
         m->refs--;
     LeaveCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    if (trace)
+        klog("LOADTRACE free tid=%u wait_pit=%u\r\n", k32_self()->tid, wait);
+#endif
     return TRUE;
 }
 

@@ -1,0 +1,214 @@
+{
+  "commit": "ce08798",
+  "description": "Local diagnostic runs on QEMU 486, 20 MiB. See docs/BENCH.md. A completed run can fail checks.",
+  "sha256": {
+    "suite2.img": "298a3ccb1ed39df6e10236109a7613f898a0f82b19cacc15c650a3211431a1d1",
+    "gui.img": "1fc9c7e512a501044ea144e79023ce10f56db1f691f5acc1a5e3fe626f1ae62f",
+    "floppy.img": "fd73b7c291edc7bbeb22217ad33b21028d22cf354adb902300be4050978ddb19",
+    "486/COMCTL32.DLL": "50fad39c292e08d671f83162573a1bd711dae3b0afe91d2af1bab6f62582065b"
+  },
+  "suite": {
+    "suite-1": {
+      "sha256": "b24f28388068cdfe6bbca13d93b0103790b5cc8bc81c6a66b7b6b506dd69ad87",
+      "exit": 1,
+      "done": true,
+      "failure_lines": [
+        "GUITEST: FAIL 210: SysAnimate32 plays on its own thread, on the window's timer with ACS_TIMER",
+        "DOSPRMPT: FAIL 53: START /W WINXW EXIT 7 did not set ERRORLEVEL 7",
+        "FSTEST: FAIL 21: all the space back (got -2, error 0)",
+        "SNDTEST: FAIL 001: timeGetTime does not count milliseconds",
+        "DSTEST: FAIL 16: the play cursor does not move",
+        "DSTEST: FAIL 16: the play cursor does not move"
+      ],
+      "panics": 0,
+      "log_checks": 138,
+      "unsatisfied": [
+        "GUITEST: PASS",
+        "GUITEST: a DOS program with DPMI ran in a DOS window",
+        "GUITEST: Close Program ended a program that did not respond",
+        "watchdog: thread [0-9]* ended by Ctrl\\+Alt\\+Del",
+        "GUITEST: the watchdog ended a thread stuck in a system DLL",
+        "DOSPRMPT: PASS",
+        "DOSPRMPT: START /W waited for a Windows program",
+        "CLIPTEST: PASS",
+        "DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop",
+        "FSTEST: PASS",
+        "SNDTEST: PASS",
+        "DSTEST: PASS",
+        "DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS"
+      ],
+      "klog_exit": 0,
+      "wav_exit": 1,
+      "fat_clusters_used": 29720,
+      "inputs": [
+        "ctrlesc",
+        "ctrlesc2",
+        "cursor",
+        "drag",
+        "keys",
+        "mouse",
+        "size"
+      ],
+      "passed": [
+        "W32TEST",
+        "VXDTEST",
+        "DIOCTEST",
+        "IOSTEST",
+        "SWAPTEST",
+        "W16TEST",
+        "DXTEST",
+        "QZTEST"
+      ],
+      "watchdog_marker": false,
+      "watchdog_ends": 0,
+      "w16fail_calls": 2
+    },
+    "suite-2": {
+      "sha256": "f4c38cb3fc894b7b8df63ecc8c5b58560dfb51de036c79b614c4f679d1348baa",
+      "exit": 1,
+      "done": true,
+      "failure_lines": [
+        "GUITEST: FAIL 210: SysAnimate32 plays on its own thread, on the window's timer with ACS_TIMER",
+        "SNDTEST: FAIL 001: timeGetTime does not count milliseconds",
+        "DSTEST: FAIL 16: the play cursor does not move",
+        "DSTEST: FAIL 16: the play cursor does not move"
+      ],
+      "panics": 0,
+      "log_checks": 138,
+      "unsatisfied": [
+        "GUITEST: PASS",
+        "GUITEST: a DOS program with DPMI ran in a DOS window",
+        "GUITEST: Close Program ended a program that did not respond",
+        "watchdog: thread [0-9]* ended by Ctrl\\+Alt\\+Del",
+        "GUITEST: the watchdog ended a thread stuck in a system DLL",
+        "SNDTEST: PASS",
+        "DSTEST: PASS",
+        "DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS"
+      ],
+      "klog_exit": 0,
+      "wav_exit": 1,
+      "fat_clusters_used": 29720,
+      "inputs": [
+        "ctrlesc",
+        "ctrlesc2",
+        "cursor",
+        "drag",
+        "keys",
+        "mouse",
+        "size"
+      ],
+      "passed": [
+        "W32TEST",
+        "VXDTEST",
+        "DIOCTEST",
+        "IOSTEST",
+        "SWAPTEST",
+        "FSTEST",
+        "DOSPRMPT",
+        "W16TEST",
+        "DXTEST",
+        "QZTEST"
+      ],
+      "watchdog_marker": false,
+      "watchdog_ends": 0,
+      "w16fail_calls": 2
+    },
+    "suite-3": {
+      "sha256": "9008f6968327cfc4bc2a45731b587f5ca46bcef3eaed890c003bc2450e35cc1f",
+      "exit": 1,
+      "done": true,
+      "failure_lines": [
+        "GUITEST: FAIL 210: SysAnimate32 plays on its own thread, on the window's timer with ACS_TIMER",
+        "DOSPRMPT: FAIL 41: VCPITEST /W: no VCPI answer, or no MS-DOS mode offer after it",
+        "FSTEST: FAIL 21: all the space back (got -2, error 0)",
+        "SNDTEST: FAIL 001: timeGetTime does not count milliseconds",
+        "DSTEST: FAIL 16: the play cursor does not move",
+        "DSTEST: FAIL 16: the play cursor does not move"
+      ],
+      "panics": 0,
+      "log_checks": 138,
+      "unsatisfied": [
+        "GUITEST: PASS",
+        "GUITEST: a DOS program with DPMI ran in a DOS window",
+        "GUITEST: Close Program ended a program that did not respond",
+        "watchdog: thread [0-9]* ended by Ctrl\\+Alt\\+Del",
+        "GUITEST: the watchdog ended a thread stuck in a system DLL",
+        "DOSPRMPT: PASS",
+        "DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered",
+        "DOSPRMPT: START /W waited for a Windows program",
+        "CLIPTEST: PASS",
+        "DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop",
+        "FSTEST: PASS",
+        "SNDTEST: PASS",
+        "DSTEST: PASS",
+        "DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS"
+      ],
+      "klog_exit": 0,
+      "wav_exit": 1,
+      "fat_clusters_used": 29719,
+      "inputs": [
+        "ctrlesc",
+        "ctrlesc2",
+        "cursor",
+        "drag",
+        "keys",
+        "mouse",
+        "size"
+      ],
+      "passed": [
+        "W32TEST",
+        "VXDTEST",
+        "DIOCTEST",
+        "IOSTEST",
+        "SWAPTEST",
+        "W16TEST",
+        "DXTEST",
+        "QZTEST"
+      ],
+      "watchdog_marker": false,
+      "watchdog_ends": 0,
+      "w16fail_calls": 2
+    }
+  },
+  "gui": {
+    "gui-1": {
+      "sha256": "a38a62e9b79d3397d3ab30ce2d3d4fa0b019b855b3a06ce3eb3428cd0ef01dd6",
+      "exit": 1,
+      "done": true,
+      "failure_lines": [],
+      "panics": 0,
+      "passed": [
+        "GUITEST"
+      ],
+      "watchdog_marker": true,
+      "watchdog_ends": 1,
+      "w16fail_calls": 0
+    },
+    "gui-2": {
+      "sha256": "9bae617e5d90f5ba8af3677a1096ed956dfe25f3b4dca9a393ce2cacc5bdf02e",
+      "exit": 1,
+      "done": true,
+      "failure_lines": [],
+      "panics": 0,
+      "passed": [
+        "GUITEST"
+      ],
+      "watchdog_marker": true,
+      "watchdog_ends": 1,
+      "w16fail_calls": 0
+    },
+    "gui-3": {
+      "sha256": "32647c5fd7843ff9c77d5e882c6fcbc872d42123fe6f5669d78dba7b5c58b86b",
+      "exit": 1,
+      "done": true,
+      "failure_lines": [],
+      "panics": 0,
+      "passed": [
+        "GUITEST"
+      ],
+      "watchdog_marker": true,
+      "watchdog_ends": 1,
+      "w16fail_calls": 0
+    }
+  }
+}

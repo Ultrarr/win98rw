@@ -341,6 +341,20 @@ void __stdcall start(void)
           "CopyFile reports the read error");
     CHECK(GetFileAttributesA("DIOCCPY.TMP") == INVALID_FILE_ATTRIBUTES, "no partial copy");
 
+    /* G10a: a driver callback supplies one token per wait. A second
+     * call must wait for its own callback even on the same handle. */
+    h = open_vxd("\\\\.\\DIOCTEST", 0);
+    CHECK(h != INVALID_HANDLE_VALUE, "open for semaphore waits");
+    for (DWORD i = 1; i <= 2; ++i) {
+        DWORD signals = 0;
+        n = 0;
+        CHECK(DeviceIoControl(h, 11, NULL, 0, &signals, sizeof signals, &n, NULL) &&
+              n == sizeof signals && signals == i,
+              "wait %lu: %lu signals, %lu bytes", i, signals, n);
+    }
+    CHECK(CloseHandle(h), "close after semaphore waits");
+    note("two VMM time-outs signalled two waits: PASS");
+
     note("PASS");
     ExitProcess(0);
 }

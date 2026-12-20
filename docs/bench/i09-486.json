@@ -1,0 +1,71 @@
+{
+  "commit": "ce08798",
+  "cpu": "486",
+  "dlls": [
+    "GDI32.DLL",
+    "KERNEL32.DLL",
+    "USER32.DLL"
+  ],
+  "profiles": {
+    "486-20m": {
+      "boot_ms": 2702.643,
+      "dll_kb": 1024,
+      "file_find_us": 2999.0,
+      "file_open_us": 307.0,
+      "file_read_ms": 7.372,
+      "file_small_us": 826.3,
+      "file_write_ms": 10.45,
+      "free_kb": 15468,
+      "icount_shift": 5,
+      "idle_cpu_pct": 0.494,
+      "kernel_kb": 614,
+      "launch_exit_ms": 5.385,
+      "launch_fm_ready_ms": 52.663,
+      "launch_window_ms": 12.409,
+      "ram_mb": 20,
+      "ui_post_us": 44.3,
+      "ui_send_us": 93.5,
+      "ui_window_ms": 3.882,
+      "used_kb": 5012
+    }
+  },
+  "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+  "system": "win98rw",
+  "source": "ce087984552b46f0698f693718fb225f81339498",
+  "description": "I09 native 486 release, three runs. Profile values are medians. See docs/BENCH.md for the fixture and limits.",
+  "samples": {
+    "boot_ms": [2697.344, 2702.643, 2704.202],
+    "used_kb": [5012, 5012, 5012],
+    "free_kb": [15468, 15468, 15468],
+    "idle_cpu_pct": [0.494, 0.494, 0.462],
+    "launch_exit_ms": [5.385, 5.385, 5.385],
+    "launch_window_ms": [12.409, 12.409, 12.409],
+    "launch_fm_ready_ms": [52.663, 52.663, 52.663],
+    "ui_window_ms": [3.882, 3.882, 3.899],
+    "ui_post_us": [44.3, 44.3, 44.3],
+    "ui_send_us": [93.5, 93.5, 93.5],
+    "file_open_us": [307.0, 307.0, 307.0],
+    "file_find_us": [2999.0, 2998.8, 2999.0],
+    "file_small_us": [826.3, 826.0, 826.3],
+    "file_write_ms": [10.45, 10.45, 10.45],
+    "file_read_ms": [7.372, 7.372, 7.372],
+    "dll_kb": [1024, 1024, 1024],
+    "kernel_kb": [614, 614, 614]
+  },
+  "sha256": {
+    "bench.img": "4d217673b4a17de8313f43dbdf2bd21b4b0c6c308d246763adce709da722cf48",
+    "wait3.img": "2356dd3b24f628617e5f8fd3ba3561945c890ae2e8bae2970cde54a9537d1e19",
+    "disk32.img": "40ffcc0a95f80decebb6390fd2bf4eb0ad623a49b24556770a2f19ea30961b1b",
+    "diskoff32.img": "1687d8c6b3e57f04db9963fda9e89b6c6f95c3e1cef9c117c38677118826b1db",
+    "vxd.img": "6120e4681f2788ac777ef8a4ff2cb0adc2f81ca6b7b2ec3b5945349df8dc95aa",
+    "images-486-initial.zip": "a82bca482ddc0dfd929dc865645d5ef19e2f67ccf67a0a6f6dec042657165553",
+    "W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "W32PROBE.EXE": "85b34412a66bb221c87754d7279658d22cd5206f420af101307470b3a2d1a981",
+    "WAITPROB.EXE": "a922b0fa4a234d33e5aa496dc39eb28e299eefdcba8395d58ff400600e3db66f",
+    "WAITDLL.DLL": "9e87924d38c5f94b5c47416cafa96f3f8719f6568768e55a45528ec878312bd8",
+    "DISKBG.EXE": "40daad5bfb1964a14038767d6feaa9d2dfd4231a808d3ef6c7423c8ad8f3fd0d",
+    "WAITVXD.VXD": "d840717a67603ea5d84a69e93ea41b384fb4571ae5d35927e44fe0d9fd7a36da",
+    "VXDWAIT.EXE": "45e9c50e0e62cfb07be6c684546ae063ef7971669b1812531f8498e10e040077"
+  }
+}

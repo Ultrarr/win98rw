@@ -1,0 +1,149 @@
+{
+  "description": "Same current WRITEC executable on plain QEMU 486, 20 MiB. Verify after reboot. Only fault cases use the diagnostic kernel, with the corresponding KERNEL32. A zero read count is an observed failure.",
+  "sha256": {
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "coop/KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+    "coop/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "fresh486/WRITEC.EXE": "beecf6ed9885a0dd61a9ad2cb8ee5ae5b387264f67bd099a9114e4785a462fc5",
+    "wf/W98RW.SYS": "57afd93d46bc67e1ab7ac2e333465f3dae583e1ef50402f18be0424c33bb872d"
+  },
+  "cases": {
+    "safe": {
+      "persist": {
+        "log": "12f99e9b86d5bf0d1521987378a35e50ed7bdd5bb8bd9374b0a021168e4207e0",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC write bytes=2097152 concurrent_reads=2", "WRITEC done"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202",
+        "reads": 2
+      },
+      "verify": {
+        "log": "145e585236c3654159c5d397dce0a8375974663783f1d5c0f8ce771e12e03cfb",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202"
+      },
+      "full": {
+        "log": "32face25e99a135e152f44bdb2fd2f42a0d0776a0919558747367ba021178f6a",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"]
+      },
+      "ctrl": {
+        "log": "264463b7036b90a5eb2b113e591a00028b36a5d46df505a68be20b02bcbc0586",
+        "fsck_fat": 0,
+        "transcript": ["FILECTRL begin", "FILECTRL read pad=0 n=2 value=ok err=74565", "FILECTRL write pad=0 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=0 ok=1 err=183 n=7 value=section", "FILECTRL read pad=32768 n=2 value=ok err=74565", "FILECTRL write pad=32768 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=32768 ok=1 err=183 n=7 value=section", "FILECTRL read pad=524288 n=2 value=ok err=74565", "FILECTRL write pad=524288 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=524288 ok=1 err=183 n=7 value=section", "WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0", "FILECTRL done"],
+        "reads": 0
+      },
+      "fault": {
+        "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+        "bytes": 65536,
+        "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+        "log": "28e95f8332ce22a90465b06b78ae8ba1068cb9b7912484df97af04421ec558c8",
+        "fsck_fat": 0
+      }
+    },
+    "486": {
+      "persist": {
+        "log": "7b093b18756ff64cbae60baa144a7eec1c285f4793c97af79f667ca5ef8a892d",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC write bytes=2097152 concurrent_reads=7", "WRITEC done"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202",
+        "reads": 7
+      },
+      "verify": {
+        "log": "0e041ffb2399269af4e1aa8644cf24b019a7df8548b149f6efd1fb0cb763a927",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202"
+      },
+      "full": {
+        "log": "1853c84a57e1bceb9c81fe28c81d6ec0ed7b08f3b695dc0452ae504e355ebaad",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"]
+      },
+      "ctrl": {
+        "log": "1edec1269995fdcef16656639b70ef65554290d06dc299e6757cb310a2b819ba",
+        "fsck_fat": 0,
+        "transcript": ["FILECTRL begin", "FILECTRL read pad=0 n=2 value=ok err=74565", "FILECTRL write pad=0 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=0 ok=1 err=183 n=7 value=section", "FILECTRL read pad=32768 n=2 value=ok err=74565", "FILECTRL write pad=32768 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=32768 ok=1 err=183 n=7 value=section", "FILECTRL read pad=524288 n=2 value=ok err=74565", "FILECTRL write pad=524288 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=524288 ok=1 err=183 n=7 value=section", "WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0", "FILECTRL done"],
+        "reads": 0
+      },
+      "fault": {
+        "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=32768 pos=33279 size=33279", "WRITEC FAIL prefix at=0 got=32768 expected=33279 error=0"],
+        "bytes": 33279,
+        "sha256": "1838cd919432799ab295bf81441b9d2cf233009ffaaa24268eb83555eea09047",
+        "log": "22e0142c1265dfd4e49bcb648a57a099d784e07acd6a63fb70ba6d6583e2cc39",
+        "fsck_fat": 0
+      }
+    },
+    "guard": {
+      "persist": {
+        "log": "5987272abac4ca038a99963ffab7b308cf8604bf315388f24c3df7ee12f7432d",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202",
+        "reads": 0
+      },
+      "verify": {
+        "log": "2747bbaee081488775520d1e8f09a0f34482035c3023db4f41b7c34b407bf905",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202"
+      },
+      "full": {
+        "log": "5c03b8c09b0e74fed51fa5941d9fae53160368178698edb2a5a5718a05f3f5f3",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"]
+      },
+      "ctrl": {
+        "log": "741016d8ed1a54d62bb3adb7533de04d919371786e5766fb5e3150f2315bd15a",
+        "fsck_fat": 0,
+        "transcript": ["FILECTRL begin", "FILECTRL read pad=0 n=2 value=ok err=74565", "FILECTRL write pad=0 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=0 ok=1 err=183 n=7 value=section", "FILECTRL read pad=32768 n=2 value=ok err=74565", "FILECTRL write pad=32768 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=32768 ok=1 err=183 n=7 value=section", "FILECTRL read pad=524288 n=2 value=ok err=74565", "FILECTRL write pad=524288 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=524288 ok=1 err=183 n=7 value=section", "WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0", "FILECTRL done"],
+        "reads": 0
+      },
+      "fault": {
+        "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=32768 pos=33279 size=33279", "WRITEC FAIL prefix at=0 got=32768 expected=33279 error=0"],
+        "bytes": 33279,
+        "sha256": "1838cd919432799ab295bf81441b9d2cf233009ffaaa24268eb83555eea09047",
+        "log": "61d50f686a5924181e62e962f3a72cb2890bc2cf772ffc170eeea9f6f810bd92",
+        "fsck_fat": 0
+      }
+    },
+    "coop": {
+      "persist": {
+        "log": "9b73ec6d577e51f036fafa0dd90d827e181cb940a8a9688e8298fa0c87ff075f",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC write bytes=2097152 concurrent_reads=63", "WRITEC done"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202",
+        "reads": 63
+      },
+      "verify": {
+        "log": "6e3e2363c2a0003a7d59fead1aa42046da253f93e94562e04b37338c947865e4",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "content": "18ee3a1df7fc064a20c250cfe095bfed673a3a0144f48147ca8b14b09e3cb202"
+      },
+      "full": {
+        "log": "a367b52e2031118018d315e4c389db346e3c60905c0a2140bfdf908eb980c020",
+        "fsck_fat": 0,
+        "transcript": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"]
+      },
+      "ctrl": {
+        "log": "449a1a4c81bd9b4041665a1a1dcdfaaff31602579f63e31476325d5ec277f31c",
+        "fsck_fat": 0,
+        "transcript": ["FILECTRL begin", "FILECTRL read pad=0 n=2 value=ok err=74565", "FILECTRL write pad=0 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=0 ok=1 err=183 n=7 value=section", "FILECTRL read pad=32768 n=2 value=ok err=74565", "FILECTRL write pad=32768 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=32768 ok=1 err=183 n=7 value=section", "FILECTRL read pad=524288 n=2 value=ok err=74565", "FILECTRL write pad=524288 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=524288 ok=1 err=183 n=7 value=section", "WRITEC write bytes=2097152 concurrent_reads=63", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0", "FILECTRL done"],
+        "reads": 63
+      },
+      "fault": {
+        "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+        "bytes": 65536,
+        "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+        "log": "c34cf24369aebdc71709ebbe86a37b4a903aa2951fdaa1c815c1f345a46af5d4",
+        "fsck_fat": 0
+      }
+    }
+  }
+}

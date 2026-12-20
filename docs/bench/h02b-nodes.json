@@ -1,0 +1,150 @@
+{
+  "description": "Host node-table test. Real node routines and unmount with simulated directory read/write failures. No physical I/O or guest timings. See docs/BENCH.md.",
+  "cases": {
+    "current": {
+      "normal_sync": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 1,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      },
+      "normal_unmount": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 1,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "get_sync": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 0,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 128
+      },
+      "get_unmount": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 0,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "put_sync": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 0,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 128
+      },
+      "put_unmount": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 0,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      }
+    },
+    "retry": {
+      "normal_sync": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 1,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      },
+      "normal_unmount": {
+        "pending": 0,
+        "initial": 128,
+        "other": 1,
+        "newest": 1,
+        "retained": 0,
+        "tries": 128,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "get_sync": {
+        "pending": 128,
+        "initial": 256,
+        "other": 0,
+        "newest": 1,
+        "retained": 128,
+        "tries": 386,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      },
+      "get_unmount": {
+        "pending": 128,
+        "initial": 256,
+        "other": 0,
+        "newest": 1,
+        "retained": 0,
+        "tries": 386,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "put_sync": {
+        "pending": 128,
+        "initial": 256,
+        "other": 0,
+        "newest": 1,
+        "retained": 128,
+        "tries": 386,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      },
+      "put_unmount": {
+        "pending": 128,
+        "initial": 256,
+        "other": 0,
+        "newest": 1,
+        "retained": 0,
+        "tries": 386,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      }
+    }
+  },
+  "sha256": {
+    "nodecheck.c": "4862999f756eedeeec328c228738b0e4f799f40e6c4bbca3fd24ac40050dc8d7",
+    "nodecheck.py": "5e63309fd0af12b63184bdb3dd0e1e6ace8193ca6e4f7e104eeb1d343698837a",
+    "clonce.c": "29a3afb1add9d026a33b1f83b7345412fef809fa9c7dde3801cee6733f07fd57",
+    "kernel/kfs.c": "7bf0bda9fbc27b09d7cc0b703ead5a6f3ad06d5e2e9f347d3a5a544a6089f5f8",
+    "kernel/kfs.h": "f079de99de8ef0d8c8436e4bf5087d76e683ad60ddc0f0a33ff7ea205c0cb71b",
+    "nodes-current.inc": "0d2f25cc43766f8c71245bbbbb27de5a83046502a3088db26cfb13bccd435bd9",
+    "nodes-retry.inc": "7ddb28a3a673e85439748d4f3225919dc33a4aae7729e13d016447db03baa9a9"
+  }
+}

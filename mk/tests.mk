@@ -159,6 +159,36 @@ $(B)/PENPROBE.EXE: tools/penprobe/penprobe.c tools/penprobe/penref.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Optional responsiveness probes. Keep them off the regular system disks.
+WAITFLAGS := -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase
+$(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c
+$(B)/INIRACE.EXE: tools/diskbg/inirace.c
+$(B)/WRITEC.EXE: tools/diskbg/writecheck.c
+$(B)/NODECAP.EXE: tools/diskbg/nodecap.c
+$(B)/IOLIFE.EXE: tools/diskbg/iolife.c
+$(B)/MEMCHECK.EXE: tools/diskbg/memcheck.c
+$(B)/FILECTRL.EXE: tools/diskbg/filectrl.c
+$(B)/LOADTEST.EXE: tools/diskbg/loadtest.c
+$(B)/LOADFAIL.EXE: tools/diskbg/loadfail.c
+$(B)/WAITPROB.EXE $(B)/INIRACE.EXE $(B)/WRITEC.EXE $(B)/MEMCHECK.EXE \
+$(B)/IOLIFE.EXE $(B)/FILECTRL.EXE $(B)/LOADTEST.EXE $(B)/LOADFAIL.EXE $(B)/NODECAP.EXE:
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc
+
+$(B)/VXDWAIT.EXE: tools/diskbg/vxdwait.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -lgcc
+
+$(B)/WAITVXD.VXD: tools/diskbg/waitvxd.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -f elf32 -w+all -o $(B)/waitvxd.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/waitvxd.elf $(B)/waitvxd.o
+	python3 tools/mkvxd.py --dynamic $(B)/waitvxd.elf $@ WAITVXD
+
 # DISKBG.EXE: what a program keeps of the CPU while the cache goes to the
 # disk, and the disk's read speed (docs/BENCH.md, "The disk by interrupt")
 $(B)/DISKBG.EXE: tools/diskbg/diskbg.c
@@ -200,6 +230,30 @@ $(B)/CRTTEST.EXE: tests/crttest.c
 # the DLLs W32TEST loads: one that can refuse to load, one whose import is missing
 TDLLFLAGS := -shared $(TESTFLAGS) \
 	-Wl,-e,_DllMain@12 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase
+# Optional H03 controls. LOADFAIL publishes LFNEED.DLL only after two refusals.
+$(B)/LOADPEER.DLL: tools/diskbg/loadtest.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -DH03_PEER -Wl,--image-base,0x65000000 \
+		-e _entry@12 -o $@ $< -lkernel32 -lgcc
+# dlltool derives import symbols from -l. Keep the DLL import order
+# independent of the name and depth of the build directory.
+$(B)/lfneed.a: tools/diskbg/lfneed.def
+	@mkdir -p $(B)
+	cd $(B) && $(MINGW:gcc=dlltool) -d "$(abspath $<)" -l lfneed.a
+$(B)/LFBAD.DLL: tools/diskbg/lffixture.c $(B)/lfneed.a
+	cd $(B) && $(MINGW) $(TDLLFLAGS) -DNEEDS_PROVIDER -Wl,--image-base,0x67000000 \
+		-o $(@F) "$(abspath $<)" lfneed.a -lkernel32 -lgcc
+$(B)/LFNEED.BIN: tools/diskbg/lffixture.c
+	@mkdir -p $(B)
+	$(MINGW) $(TDLLFLAGS) -DPROVIDER -Wl,--image-base,0x66000000 -o $@ $< -lkernel32 -lgcc
+$(B)/LFSHARE.DLL: LF_BSS := ,share
+$(B)/LFSHARE.DLL $(B)/LFPRIV.DLL: tools/diskbg/lffixture.c
+	@mkdir -p $(B)
+	$(MINGW) $(TDLLFLAGS) -Wl,--image-base,0xC1000000 -o $@ $< -lkernel32 -lgcc
+	$(MINGW:gcc=objcopy) --set-section-flags .bss=alloc$(LF_BSS) \
+		--set-section-flags .data=alloc,load,data,contents,share \
+		--set-section-flags .idata=alloc,load,data,contents,share $@
+
 $(B)/W32TDLL.DLL: tests/w32tdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TDLLFLAGS) -o $@ $< -lkernel32

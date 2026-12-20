@@ -1,0 +1,280 @@
+{
+  "description": "H03a, QEMU 486 with 20 MiB. A private diagnostic forces eager sections for DSOUND.DLL only. The first 32768 bytes of .text at file offset 1024 were read and verified in the image before relocation in every sample. A prior 4096-byte header read overlaps by 3072 bytes. Cold and warm label preparation. Slow and trace use 1048576 bytes/s IDE.",
+  "interpretation": "PIT counts bracket the counter samples and one KIO call. Positive unsigned delta shows peer progress during the call. The switch message is boot-wide. Trace boots are separate. Each trace line covers all 57912 bytes of one eager load, including retries in may_wait. Timings do not describe default paged loads.",
+  "sha256": {
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "diag/W98RW.SYS": "975239aad9192ad68740f550bb7f3594d4672c1e72ccb27cbfcfa6d5b7f53091",
+    "readlong/build/KERNEL32.DLL": "d94ee8228586bc208ac988630a65123b1c5d7d3ded85087a21daf5490ae7ee66",
+    "readlong/build/READLONG.EXE": "3d96debb7237f796849c396e43edbbd58a6bc838f52929ab369610206db24310",
+    "rel0/DSOUND.DLL": "754d76d2635718503b43dbf01b629fc718b5d3bfb808a6ce7eb4fed66a8840c3",
+    "readlong/observe.inc": "ce3f580f91da802c7dc34416025a1e90eec0c9029b833d330cc90bb9e5e37b87",
+    "readlong/readlong.c": "74c50ff367e335572e880897001bf18084a6ead8dab21c004b845b4c1548093d",
+    "readlong/readlong.h": "015841a736c2add284389c3b37203389a4552504066a33ee9a563114e3dbdf30",
+    "readlong/mkcopies.py": "a299e8b2f1415dd5b502229b55a064714804c9c944d52904689cc85a97d3a5a0",
+    "readlong/observe.mk": "f405eacd4373e0116804eabf803c2ee9beae63cb734042bc705d1c91071eaf16",
+    "longstage.ps1": "328f604be01b5ad764d55544307b1db64adc371d0694bb23c9512af68433d306",
+    "long2queue.py": "3691e9b0b53d45cc24c0048171fc6c152faeb9d237ac4ff2bd49104e81b6cdcd",
+    "vxdrolc0.img": "78946d06f08d74b38e727f39f53b663ef3febf16c10cd8520991ccffbda71485",
+    "vxdrolc0-4.log": "693bca91cfc92ac771994e5e5014923d521c30f126783a360c7f49f0ad995150",
+    "vxdrolc0-5.log": "64eadfaf60a2bae0a53c0123dca319a818578f742ad3257a0ede94bf05f22cff",
+    "vxdrolc0-6.log": "f018747e053837baa10e4a6a2e81af32b855b621b9093ca235dbec03f57fbafc",
+    "vxdrolc0-normal4.log": "127577f0e77229ecb80d8f38e447b5197900d596e8fe6d7e9c344ac800d99189",
+    "vxdrolc0-normal5.log": "c4993c03cdeb08835b9b352a17335c5111ba8f1783dc473b0f60f903281967b2",
+    "vxdrolc0-normal6.log": "d973ce1eda78da467fd9ca9b05c9b01d40b3eb59bd429d52008059fd7e645b8c",
+    "vxdroltracec0.img": "41dc31ea1f1bb866923e76cfab05cad0e3ba0a2eeed119e9329089d810cabae7",
+    "vxdroltracec0-2.log": "3a6903733b953bd9fa81263f7a1d26a3f2f0f5b86da30e57d6dfcb19e44ae193",
+    "vxdrolc1.img": "3e0bdf2c08897e6376c661a66d07c7adcb61eb4e10b61ee25029043c8e5a390b",
+    "vxdrolc1-4.log": "17fd80e0ea975cdae9c715ad145097d287dc7c48b63d31a715c734ebe4cca988",
+    "vxdrolc1-5.log": "6df2b5419157325ac16960e1eadfbd4984b6752241a194981f91744ef00e085f",
+    "vxdrolc1-6.log": "28249ea9fc920db6bd3c86205256cb6a6f326752ae4fd1feeb023b8305521dfc",
+    "vxdrolc1-normal4.log": "20ace1fadc66f9b7e4e3bdef6a042080856abba3f440176dd12ef1cb5b85fd2c",
+    "vxdrolc1-normal5.log": "f87c12110d9fcf5736348bba696b8224bdd74110846b27e634d09b59c9e5f6f9",
+    "vxdrolc1-normal6.log": "0600a138f0fef32b697525bcb0335ddc9d4dff523880bb60f37efa6e354aa04f",
+    "vxdroltracec1.img": "e478a5fc5a38a17cf189630d6e2f93a8587d005e89dd71b4a7cd4772d6b97f65",
+    "vxdroltracec1-2.log": "212ed57a9a1369c40ec05e88ba1ddd215d7a63b442283fefad1fc682995ad9d5",
+    "vxdrolw0.img": "1ceb5d3f604d5b89fab913f2dc352925652d33966c26920c01f5fa8815e49663",
+    "vxdrolw0-4.log": "72e410246a2fab8d3ccde73a0db979a51f4d0122a7250683329de19679848d6b",
+    "vxdrolw0-5.log": "877aa96a49923da5ab171fc7d6e92597ee37c34db95961f0d154fda7ba426bbf",
+    "vxdrolw0-6.log": "a3003c21edbcf2ccb725f7a0461988b07c753c7b954a2fa6f2635d15cbf224ee",
+    "vxdrolw0-normal4.log": "ec22cf84a5f25bc730e29663b18feec7a32c082b2c0d860b63bae910ef3f39b1",
+    "vxdrolw0-normal5.log": "b3aa755732d41f1d08c38c64c104cefd36c10689a741611da02e8f2c8055ee05",
+    "vxdrolw0-normal6.log": "4fa412a989d57a5ab25bde9335b678e897bc4a91d146b57207b6b0d917a95a34",
+    "vxdroltracew0.img": "86264c0f205a8fbfc5a81ec2c014a6996d204658152381714624cc554cd08917",
+    "vxdroltracew0-2.log": "24a84813ead07ea275422e4ba4eda5a72cd413788d4d81a94caf33ea5aeb2aee",
+    "vxdrolw1.img": "4cfc14e7352475558fedcde2382fddaceb41028fe213bb6895b50e6f28edec2d",
+    "vxdrolw1-4.log": "a65d70e247ace97de754d093d4486acec2d0ec308a26fd94c239f45c0e9064e2",
+    "vxdrolw1-5.log": "a0a68d5a2e5d45e1723873819f65d10b2cf42ea3601ed88a5459b2c7cfb65d9a",
+    "vxdrolw1-6.log": "f5d4397ce39fe1e9b56cb936b05c15103d5d16573b358645c9ea32d8b4043047",
+    "vxdrolw1-normal4.log": "4663822e7f370c649ffa1651f44dc9b57e45b3bb054c971320e2609444750d7a",
+    "vxdrolw1-normal5.log": "2f4a48f4c3dd6cce4a6955de093e3fd505874ee78df9a813cbb45a3f8980aef6",
+    "vxdrolw1-normal6.log": "83af77cdc2f0e47baec1ba073ebcd17e3b3c5229ccaa2d3eba955c11c6dc1649",
+    "vxdroltracew1.img": "0b09b961e657efb4e7733dfcb68306366ef2c7b65399c4700d8156dac7be7934",
+    "vxdroltracew1-2.log": "64227caf22b238056927b4d3c609149d9ee59c4a9eae00e9e4994ab10494b747"
+  },
+  "cases": {
+    "slow-c0": [
+      {
+        "pit": 13585,
+        "before": 882684,
+        "after": 882684,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 7976,
+        "before": 277100,
+        "after": 277100,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 4702,
+        "before": 1130805,
+        "after": 1130805,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "normal-c0": [
+      {
+        "pit": 13087,
+        "before": 525375,
+        "after": 525375,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 5903,
+        "before": 770645,
+        "after": 770645,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 4749,
+        "before": 5789968,
+        "after": 5789968,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "trace-c0": [
+      {
+        "pit": 4453,
+        "before": 7229790,
+        "after": 7229790,
+        "delta": 0,
+        "switch_message": false,
+        "trace": ["KFSWAIT read h=1 calls=9 bytes=57912 ms=12 max_ms=4 max_pos=1024 hits=43 misses=101 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0"]
+      }
+    ],
+    "slow-c1": [
+      {
+        "pit": 11257,
+        "before": 8279656,
+        "after": 8295389,
+        "delta": 15733,
+        "switch_message": true
+      },
+      {
+        "pit": 19041,
+        "before": 152065,
+        "after": 1336188,
+        "delta": 1184123,
+        "switch_message": true
+      },
+      {
+        "pit": 10203,
+        "before": 7896830,
+        "after": 7910869,
+        "delta": 14039,
+        "switch_message": true
+      }
+    ],
+    "normal-c1": [
+      {
+        "pit": 8431,
+        "before": 12389944,
+        "after": 12389944,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 9927,
+        "before": 5858272,
+        "after": 5858272,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 9088,
+        "before": 4120666,
+        "after": 4120666,
+        "delta": 0,
+        "switch_message": true
+      }
+    ],
+    "trace-c1": [
+      {
+        "pit": 13151,
+        "before": 10450328,
+        "after": 10450328,
+        "delta": 0,
+        "switch_message": false,
+        "trace": ["KFSWAIT read h=1 calls=9 bytes=57912 ms=20 max_ms=10 max_pos=1024 hits=65 misses=43 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=1"]
+      }
+    ],
+    "slow-w0": [
+      {
+        "pit": 174,
+        "before": 16593949,
+        "after": 16593949,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 169,
+        "before": 8358210,
+        "after": 8358210,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 172,
+        "before": 498744,
+        "after": 498744,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "normal-w0": [
+      {
+        "pit": 346,
+        "before": 1479838,
+        "after": 1479838,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 166,
+        "before": 3999877,
+        "after": 3999877,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 162,
+        "before": 1751818,
+        "after": 1751818,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "trace-w0": [
+      {
+        "pit": 168,
+        "before": 4763356,
+        "after": 4763356,
+        "delta": 0,
+        "switch_message": false,
+        "trace": ["KFSWAIT read h=1 calls=9 bytes=57912 ms=11 max_ms=5 max_pos=1024 hits=43 misses=101 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0", "KFSWAIT read h=1 calls=9 bytes=57912 ms=0 max_ms=0 max_pos=0 hits=144 misses=0 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0"]
+      }
+    ],
+    "slow-w1": [
+      {
+        "pit": 384,
+        "before": 7213854,
+        "after": 7213854,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 1101,
+        "before": 7999975,
+        "after": 7999975,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 669,
+        "before": 6981019,
+        "after": 6981019,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "normal-w1": [
+      {
+        "pit": 372,
+        "before": 5400465,
+        "after": 5400465,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 365,
+        "before": 7998828,
+        "after": 7998828,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 387,
+        "before": 4432585,
+        "after": 4432585,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "trace-w1": [
+      {
+        "pit": 374,
+        "before": 3134375,
+        "after": 3134375,
+        "delta": 0,
+        "switch_message": false,
+        "trace": ["KFSWAIT read h=1 calls=9 bytes=57912 ms=23 max_ms=11 max_pos=42496 hits=43 misses=101 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0", "KFSWAIT read h=1 calls=9 bytes=57912 ms=2 max_ms=1 max_pos=1024 hits=144 misses=0 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=1"]
+      }
+    ]
+  }
+}

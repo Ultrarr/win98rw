@@ -1,0 +1,109 @@
+{
+  "description": "One FILECTRL run per guest on QEMU 486, 20 MiB, Cirrus, no icount. Profile padding in bytes before [probe] and value=ok (19 bytes). Last error preset to 74565. WRITEC uses 64 writes of 32 KiB. LOADTEST ordinary mode. See docs/BENCH.md.",
+  "observations": {
+    "se": {
+      "ini": [
+        "FILECTRL read pad=0 n=2 value=ok err=74565",
+        "FILECTRL write pad=0 ok=1 err=74565 n=7 value=changed",
+        "FILECTRL section pad=0 ok=1 err=74565 n=7 value=section",
+        "FILECTRL read pad=32768 n=2 value=ok err=74565",
+        "FILECTRL write pad=32768 ok=1 err=74565 n=7 value=changed",
+        "FILECTRL section pad=32768 ok=1 err=74565 n=7 value=section",
+        "FILECTRL read pad=524288 n=7 value=missing err=74565",
+        "FILECTRL write pad=524288 ok=0 err=74565 n=7 value=missing",
+        "FILECTRL section pad=524288 ok=0 err=74565 n=7 value=missing"
+      ],
+      "reader_blocks": 54,
+      "exit_codes": {
+        "write": 0,
+        "verify": 0,
+        "loadtest": 0
+      }
+    },
+    "ref": {
+      "ini": [
+        "FILECTRL read pad=0 n=2 value=ok err=74565",
+        "FILECTRL write pad=0 ok=1 err=183 n=7 value=changed",
+        "FILECTRL section pad=0 ok=1 err=183 n=7 value=section",
+        "FILECTRL read pad=32768 n=2 value=ok err=74565",
+        "FILECTRL write pad=32768 ok=1 err=183 n=7 value=changed",
+        "FILECTRL section pad=32768 ok=1 err=183 n=7 value=section",
+        "FILECTRL read pad=524288 n=2 value=ok err=74565",
+        "FILECTRL write pad=524288 ok=1 err=183 n=7 value=changed",
+        "FILECTRL section pad=524288 ok=1 err=183 n=7 value=section"
+      ],
+      "reader_blocks": 0,
+      "exit_codes": {
+        "write": 1,
+        "verify": 0,
+        "loadtest": 0
+      },
+      "fsck_fat": 0
+    },
+    "guard": {
+      "ini": "same as ref",
+      "reader_blocks": 0,
+      "exit_codes": {
+        "write": 1,
+        "verify": 0,
+        "loadtest": 0
+      },
+      "fsck_fat": 0
+    },
+    "paced": {
+      "ini": "same as ref",
+      "reader_blocks": 63,
+      "exit_codes": {
+        "write": 0,
+        "verify": 0,
+        "loadtest": 0
+      },
+      "fsck_fat": 0
+    },
+    "pump": {
+      "ini": "same as ref",
+      "reader_blocks": 62,
+      "exit_codes": {
+        "write": 0,
+        "verify": 0,
+        "loadtest": 0
+      },
+      "fsck_fat": 0
+    },
+    "t": {
+      "ini": "same as ref",
+      "reader_blocks": 0,
+      "exit_codes": {
+        "write": 1,
+        "verify": 0,
+        "loadtest": 0
+      },
+      "fsck_fat": 0
+    },
+    "c": {
+      "ini": "same as ref",
+      "reader_blocks": 63,
+      "exit_codes": {
+        "write": 0,
+        "verify": 0,
+        "loadtest": 0
+      },
+      "fsck_fat": 0
+    }
+  },
+  "sha256": {
+    "controls.c": "3ebb9e76f2341abe32db5cf62d3050bb0fc4c445bb95e7fd3cbfdfa12613be56",
+    "pump/FILECTRL.EXE": "490d0ae44b8bd6735bd911857c87c8d25f24ed64197d2ff0c88290f194817880",
+    "pump/LOADTEST.EXE": "f70fb14dc9e80a1a50baa3e0a5183701b481e21a1309dd3fcc8832e9d391f248",
+    "pump/LOADPEER.DLL": "b3755b1e949283a6033c4a8874bb7dd66177960bd03d4d5426870d1149370efb",
+    "rel0/WAITDLL.DLL": "9e87924d38c5f94b5c47416cafa96f3f8719f6568768e55a45528ec878312bd8",
+    "probes2/WRITEC.EXE": "33fa56aa9bd7d4897dcc5e13a4507e3f1d600bf775ef88e25bea6b36e440f202",
+    "sectrl-1.log": "90599c07e4ac28daaa7d7d60274722ad05895b3ea2aebf93e299d99a59ac4237",
+    "vxdctrlref-1.log": "66e7de3e9d8ac0a40e9a807775c9b78c7d72d7871628c7d00de72ccba08f9354",
+    "vxdctrlguard-1.log": "acc53a094660b8c38dfe3871bb44945146d83422b60904f58d6526cda7183531",
+    "vxdctrlpaced-1.log": "5e47a7e5e20263f8fac7001da85e1205febcf9eb73c68d45d6d7a65bcbdd77ff",
+    "vxdctrlpump-1.log": "daa3cebd2d8591aa387474359fe632bf1d39fd860dd40160e4876b58f1d8db17",
+    "vxdctrlt-1.log": "f7f38c2ca2c9c22126729aa0e248cd5e78a42dae643a4d2aae12dc6ea0860cad",
+    "vxdctrlc-a.log": "f71479ae368755e7bcda447f53387c81ca0529117b2d777f083adc868a43ee30"
+  }
+}

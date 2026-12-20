@@ -4,11 +4,11 @@
 
 Done:
 
-- LE loader, INT 20h dynamic links patched in place, the VMM service
-  table with Windows 98 numbering: 224 of its 446 numbers are
-  implemented, an unknown service is logged by name and returns CF
-  (`kernel/vmm.c`, names in `kernel/vmmsvc.h`), VM control blocks and life cycle messages, V86 and PM
-  APIs; `tools/mkvxd.py` builds our own VxDs from ELF (#7, #8, #10, #39).
+- LE loader, INT 20h dynamic links patched in place, VM control blocks,
+  life cycle messages, V86 and PM APIs. The VMM service table uses
+  Windows 98 numbering. For a [missing service](../VXD-SURVEY.md#vmm-service-coverage)
+  the kernel logs its name on first use and returns CF (`kernel/vmm.c`).
+  `tools/mkvxd.py` builds our own VxDs from ELF (#7, #8, #10, #39).
 - Built into the kernel instead of the Windows 98 ones: VPICD and VDMAD
   (#9), CONFIGMG and MMDEVLDR (#11), VXDLDR and V86MMGR (#33), VDD with
   the mini-VDD table (#39), CONFIGMG's display devnode (#64). Written
@@ -127,6 +127,29 @@ on its wave device's node. DSOUND.DLL mixes into the 32 KiB primary
 and all five expected tones were present in 86Box's recording. This
 driver reports no hardware secondary buffers. Other HALs and wave
 playback on ES1688 remain separate checks.
+
+### Blocking VxD calls
+
+Follow the [486 work order](../PLAN.md#responsiveness-on-the-486).
+Today [Wait_Semaphore](../../kernel/vmm.c) can handle an IRQ and
+[events](../../kernel/vmmev.c) during a wait. Neither gives a normal
+blocked caller its own stack. Keep the uncontended case cheap. Start
+with a controlled thread-context call via [DeviceIoControl](../cleanroom/dioc.md#4-calls).
+An interrupt handler can signal a waiter but must never sleep.
+
+| ID | State | Change and acceptance check |
+|---|---|---|
+| G10a | Reproduced during H02–H03 | [Gated WAITVXD](../BENCH.md#stage-0-follow-up) returned from a peer on SE and from the fallback on win98rw, 3/3 each, exactly one signal and return. VXDTEST 15 checks IRQ 8 and DIOCTEST checks two consecutive delayed event waits. Keep the peer case on a disposable timed boot until G10c passes. |
+| G10b | After H03b, H08a and G10a | [Synchronous sampling](../BENCH.md#g10b-synchronous-stack-samples) observed at least 1372 bytes in six event waits. The maximum and switch cost remain open. Give a suspendable call a bounded, nonpageable stack before entry. Preserve the caller's VM, thread, address space, registers, interrupt state and nested frames. First switch out and back for the two DIOCTEST code 1 calls with stack sentinels. Check success and a short output buffer before trying a blocking call. Measure [stack depth and buffer lifetime](../testing/win32.md#stack-and-buffer-checks-for-g10bd). Check low-memory failure before dispatch, an interrupt during the switch and exact restoration. Avoid allocating a stack for every idle Win32 thread. |
+| G10c | After G10b | Queue the waiter and check the token atomically. Follow [VMM semaphore rules](../cleanroom/vxd-services.md#3-vmm-semaphores) for priority, interrupt flags and immediate versus deferred switching. Signal before, during and after queueing, including two priorities and a nested event. One token must release exactly one waiter. An unrelated interrupt must not complete the call. |
+| G10d | After G10c | Keep the driver, buffers and caller context valid until completion. Test exit, last close, delayed completion and unload with a pending call, then reopen. Check that no stale callback runs and all waiters and stacks are released. Repeat IOSTEST, DIOCTEST and [G01 CD reads](../cleanroom/ios.md#g01-cd-rom-reads-on-qemu) with and without the SE drivers. Verify the new path ran before crediting it. |
+
+Apply [I09](../testing/win32.md#responsiveness-on-the-486) to zero,
+one and several blocked callers. Measure the uncontended service cost,
+signal-to-resume delay, stack high-water mark and extra resident pages.
+Keep boot, nested and IRQ paths on their existing rules until each has
+a separate test. A semaphore pass does not cover `_BlockOnID` or
+`_SignalID`.
 
 ## Other open issues
 

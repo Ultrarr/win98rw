@@ -28,7 +28,7 @@
 | `FATDOS`, `FATW32` | `tests/fatdos.asm`, `tests/fatw32.c` | [Second FAT16 disk through IOS](../cleanroom/fatfsd.md#repeat-the-fat16-test), DOS and Win32 long names, alias collisions, writes, a second boot, fsck and mtools |
 | `IFSTEST.VXD`, `IFSDOS`, `IFSW32` | `tests/ifstest.c`, `tests/ifstest.asm`, `tests/ifsdos.asm`, `tests/ifsw32.c` (on `ifs.img`) | IFSMgr: an FSD of our own mounts a partition of type 7Fh through the VRP and IOS; ring-0 file calls there and on C:, VCACHE blocks, VFAT name services, VM page counts and device versions; the same files from DOS (the redirector) and Win32 (long names, patterns, a write in place); creating, cutting, deleting and renaming files and directories from all three, their errors, and what the end of a Win32 process, KERNEL32, a DOS program or a DOS VM releases (`IFSSTAT.TXT`, `IFSDOS /C`, `/Z`, `IFSW32 /C`) |
 | `LFNDOS` | `tests/lfndos.asm` (on `ifs.img`, with `cd.iso`) | long file names for DOS programs (INT 21h AX=71xxh): directories, files, searches, 8.3 aliases, rename and delete on C:, long names on the CD-ROM, AX=7100h on DOS's floppy ([cleanroom/lfn.md](../cleanroom/lfn.md)) |
-| `DIOCTEST` + `DIOCTEST.VXD` | `tests/dioctest.c`, `tests/dioctest.asm` | `DeviceIoControl` to a VxD loaded by `CreateFile` and opened by name, with and without `OVERLAPPED`, unloading on the last close, ring-0 event handles through VWIN32, the SHELL, VTD, DirectDraw and DirectSound services, VXDLDR loading the built-in DSOUND.VXD, Virtual DMA Services (INT 4Bh) ([cleanroom/dioc.md](../cleanroom/dioc.md)) |
+| `DIOCTEST` + `DIOCTEST.VXD` | `tests/dioctest.c`, `tests/dioctest.asm` | `DeviceIoControl` to a VxD loaded by `CreateFile` and opened by name, with and without `OVERLAPPED`, unloading on the last close, ring-0 event handles through VWIN32, two consecutive timed semaphore waits, the SHELL, VTD, DirectDraw and DirectSound services, VXDLDR loading the built-in DSOUND.VXD, Virtual DMA Services (INT 4Bh) ([cleanroom/dioc.md](../cleanroom/dioc.md)) |
 | `NTKTEST.VXD`, `WDMTEST`, `KSTEST`, `DMKSTEST` | `tests/ntktest.asm`, `tests/ntktest.c`, `tests/wdmtest.c`, `tests/kstest.c`, `tests/dmkstest.c` (on `wdm.img`, `wdmsnd.img`) | NTKERN's services for plain VxDs, the test WDM driver from Win32, kernel streaming on `AC97WDM.SYS`, timed DirectMusic events through its DirectMusic loop (`tests/wdm/dmloop.cpp`) ([WDM.md](../WDM.md#tests)) |
 | `CDQUERY`, `CDW32 /R` | `tests/cdquery.asm`, `tests/cdw32.c` | [G05 on SE and win98rw](../cleanroom/isofs.md#vcdfsd-comparison-g05), manual. Compare VCDFSD service results and the same whole-file and seek reads on both systems. |
 | `CDDOS`, `CDW32` | `tests/cddos.asm`, `tests/cdw32.c` (on `ifs.img`, with `cd.iso`) | the CD-ROM through IOS and the kernel's ISO 9660 FSD ([driver combinations and empty drive check](../cleanroom/ios.md#g01-cd-rom-reads-on-qemu), `CDDOS /E` for the empty drive): Joliet names and 8.3 aliases from DOS and Win32, `GetDriveType`, reads across blocks, read only, free space; MSCDEX's install check and its audio requests (play, stop, resume, the Q channel, the status) on a disc without audio; MCI `cdaudio` (the table of contents, a silent play, positions, time formats) |
@@ -95,6 +95,22 @@
 | `DMTEST` | `tests/dmtest.c` | DirectMusic: ports, the loader with a MIDI file and a DLS collection from memory, segments played by the performance on the software synthesizer and on the FM port, notifications, a tempo change, a DLS download; `sound.img` only, the tones checked by `wavcheck.py` |
 | `DITEST` | `tests/ditest.c` | DirectInput 3–8: versions, interfaces, enumeration, objects, data formats, properties, cooperative levels; keys and mouse typed through the QEMU monitor by `scripts/qemu-input.py`: buffered and immediate data, notification, a DI8 action map, exclusive mouse, losing the foreground, USER32's cursor following the kernel's PS/2 mouse, dragging a window by its caption and corner and moving it from the keyboard, the same keys as window messages (repeats of a held key, WM_CHAR, Shift on its own, an extended key) and GetAsyncKeyState; a joystick configured in the registry but not plugged in, through WINMM and DirectInput |
 
+## Optional 486 probes
+
+Run these on [separate disposable images](../testing/win32.md#replaying-the-stage-0-probes).
+They are outside the main group. Some explicitly check failures in the starting build.
+
+| Test | Source | What it checks |
+|---|---|---|
+| WAITPROB and WAITDLL | [probe](../../tools/diskbg/waitprobe.c), [DLL](../../tools/diskbg/waitdll.c) | peer progress and timer delays during writes, flushes, profile reads and DLL loads |
+| VXDWAIT and WAITVXD | [caller](../../tools/diskbg/vxdwait.c), [driver](../../tools/diskbg/waitvxd.asm) | semaphore wake source and completion count |
+| MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |
+| IOLIFE | [iolife.c](../../tools/diskbg/iolife.c) | [two paused writers, thread exit and denied access](../testing/win32.md#focused-file-controls) |
+| INIRACE and WRITEC | [inirace.c](../../tools/diskbg/inirace.c), [writecheck.c](../../tools/diskbg/writecheck.c) | [handle reuse, partial writes and data after reboot](../testing/win32.md#focused-file-controls) |
+| NODECAP | [nodecap.c](../../tools/diskbg/nodecap.c) | [failed creation and reuse at the file node limit](../testing/win32.md#checking-the-file-node-limit) |
+| FILECTRL and LOADTEST | [filectrl.c](../../tools/diskbg/filectrl.c), [loadtest.c](../../tools/diskbg/loadtest.c) | [INI sizes, child exits and DLL lifetime](../testing/win32.md#portable-loader-controls) |
+| LOADFAIL | [caller](../../tools/diskbg/loadfail.c), [DLLs](../../tools/diskbg/lffixture.c), [import](../../tools/diskbg/lfneed.def) | missing import, refused attach, retry, child exit and shared data |
+
 ## Host tests
 
 | Test | Source | What it checks |
@@ -102,6 +118,7 @@
 | `vflattest`, `settingtest`, `banktest` (host) | `tests/host/` | VFlatD mappings, kernel settings and banked display memory |
 | `cfgtest`, `cregtest`, `joytest`, `mixtest` (host) | `tests/host/` | registry tree, INI, DRVINST, [device disable flags](../cleanroom/configmg.md#3-disabled-devices) and CREG files, the game port decode on simulated reads, joystick types, scaling; DirectSound's MMX mixer kernels against the integer ones, bit for bit |
 | `make check-survey` | [test_drvsurvey.py](../../tests/host/test_drvsurvey.py) | [VxD service inventory](../DRIVERPACK-SURVEY.md#what-is-read) on synthetic and real kernel sources, including source lines for errors. No driver pack required. |
+| `make check-bench` | [test_series.py](../../tests/host/test_series.py), [test_waits.py](../../tests/host/test_waits.py) | [486 comparisons](../testing/win32.md#comparing-desktop-series), incomplete guest logs, different workloads and memory samples |
 | `make check-ci` | [test_ci_summary.py](../../tests/host/test_ci_summary.py) | CI summaries for missing markers, failures and Wine regressions |
 | `make check-settings` | [test_settings.py](../../tests/host/test_settings.py) | Control Panel option groups, choices, numeric ranges and defaults against [the settings table](../SETTINGS.md#the-switches), with names, help and choice labels in both languages |
 | `mpgtest` (host) | `tests/host/mpgtest.c` | MPGFILE's MPEG-1 video and Layer II decoders against FFmpeg's decoding of `tests/video/*.MPG`, `TONE.MP2` (`.REF` files), frames read out of order |

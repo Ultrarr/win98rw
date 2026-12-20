@@ -1,0 +1,237 @@
+{
+  "description": "Host control for op_open on new names, final close and FSD unmount. FAT read or write failures only. Directory creation, lookup, cache and mounts simulated. See docs/BENCH.md.",
+  "sha256": {
+    "nodelimit.c": "ec2f6e90d570a67502b91c00e570dd66f7b4b467333f6eed6a021f15d42e1be2",
+    "nodelimit.inc": "ddac6f39c09115ffc5bc0aeb102ba870c4fa138b35d04869b5c5409422cb3ada",
+    "nodelimit.py": "c7c5a49885d8a92369c495e2df0e8998cefb300aae0c8cead782ef5b49f6a1c0",
+    "open-base.inc": "997a4ad6130b1412b3fe71763e59891ba0015a933225a835e13ab140f2720359",
+    "open-limit.inc": "ebe8e3639bb5406cc424228eb556970b731a2c5fabdc30108e7c8bbf7537bd3d",
+    "nodes-current.inc": "0d2f25cc43766f8c71245bbbbb27de5a83046502a3088db26cfb13bccd435bd9",
+    "nodes-retry.inc": "7ddb28a3a673e85439748d4f3225919dc33a4aae7729e13d016447db03baa9a9",
+    "nodes-limit.inc": "18e5b1f2f2d0c48d034448a7e4d9586a8b7a967395875b4c455258d5e25a7e37"
+  },
+  "cases": {
+    "current": {
+      "normal_serial": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "normal_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "get_serial": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "get_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "put_serial": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "put_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      }
+    },
+    "retry": {
+      "normal_serial": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "normal_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "get_serial": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 128,
+        "phantom": 1,
+        "read_rc": 4,
+        "other_rc": 4,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "get_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 128,
+        "phantom": 1,
+        "read_rc": 4,
+        "other_rc": 4,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "put_serial": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 128,
+        "phantom": 1,
+        "read_rc": 4,
+        "other_rc": 4,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      },
+      "put_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 128,
+        "phantom": 1,
+        "read_rc": 4,
+        "other_rc": 4,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 128
+      }
+    },
+    "limit": {
+      "normal_serial": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "normal_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 0,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 0,
+        "dropped": 1,
+        "dead": 1,
+        "wrong": 0
+      },
+      "get_serial": {
+        "opened": 1,
+        "refused": 127,
+        "pending": 1,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 31,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      },
+      "get_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 128,
+        "phantom": 0,
+        "read_rc": 4,
+        "other_rc": 4,
+        "unmount_rc": 31,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      },
+      "put_serial": {
+        "opened": 1,
+        "refused": 127,
+        "pending": 1,
+        "phantom": 0,
+        "read_rc": 0,
+        "other_rc": 0,
+        "unmount_rc": 31,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      },
+      "put_held": {
+        "opened": 128,
+        "refused": 0,
+        "pending": 128,
+        "phantom": 0,
+        "read_rc": 4,
+        "other_rc": 4,
+        "unmount_rc": 31,
+        "dropped": 0,
+        "dead": 0,
+        "wrong": 0
+      }
+    }
+  }
+}

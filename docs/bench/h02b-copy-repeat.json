@@ -1,0 +1,401 @@
+{
+  "description": "CopyFileA and timer repeat on fresh snapshots. QEMU 486 TSC 20 MiB, IDE 1 MiB/s without icount, waits on. Lowercase r/g/s = I09/H02a/default. Uppercase G/S use KSEG. Keep separate. See docs/BENCH.md.",
+  "order": ["rgsGS", "SGsgr", "gsrSG"],
+  "sha256": {
+    "disk32.img": "40ffcc0a95f80decebb6390fd2bf4eb0ad623a49b24556770a2f19ea30961b1b",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "copyrepeat.py": "caa0f9451357945dc9fce20fb14f3af04c87811b117aa1ee0ebdf6c04ca1ef94",
+    "copyboot.py": "ca9ca9da943602a7a11a9da4a1fac36496480d6d2b6de50e923d985dd9c942b0",
+    "segqueue.py": "8f9fdf7c7bb73f1bfc4f0eda5ec556a3d6b4e0e6b98c7324cd28cf25ac69131d",
+    "disk32g.img": "df967ed517feea8231acd159f105027739a0bbd2d99c4fae809b6b2dfe279e1b",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "disk32s.img": "1da30231f7cd321ef205fabc95ed0b96b21d0a9362adb3a622ae475dfedee043",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "diskcutg.img": "69ec3612af7a70e509392d9937958645622b9b9f0094aee0763e0f255f0885a0",
+    "iofiles/time-g/KERNEL32.DLL": "a3397db50861041b11b2b6ecaf8862e46cab75458e585f8090ae982e51c4d2ac",
+    "diskcuts.img": "af71b74dad4c5d626c2210e545cb9220270e6c9bc0c8f034681dcc76a7e37589",
+    "iofiles/time-s/KERNEL32.DLL": "58b0d328fa0c11134521dcff197ae370b6b00776f038ad55b1ee3b9579679fb6",
+    "disk32-cpf1.log": "04099029cd1ec8c35b7730243f69126fb1edbf2fb56c14cae8d8ed8a7d06710b",
+    "disk32g-cpf1.log": "66b1be3e5b6491f3a9185dc9f9cd02979a82492f1fec6005975ca1bcf822bba1",
+    "disk32s-cpf1.log": "32f2ad1de1ed65ec36e7165cb699597c70e1f55cb541c6a03c10f0eeaccaa13c",
+    "diskcutg-cpf1.log": "00788e837dfb004e71e3444b5784248be58fd1081bb134e5bfdbbbc1caa03b72",
+    "diskcuts-cpf1.log": "68430087aa27d9bba5721c7bbe60649214358200d88920927a6c3fb7e05f2412",
+    "diskcuts-cpf2.log": "086d693ab989b8e3653687282e5e6ff101d1c1fb86811f0a0a779637f8195d04",
+    "diskcutg-cpf2.log": "b7c6b450088f26ec9d275149cb85c02964ff5fc6cbc6ec5a621d62d37067f7eb",
+    "disk32s-cpf2.log": "db9b9ae120bdb09aa57b0b32fb50756c25a8a97ef8d7b671f56fb7923590ca61",
+    "disk32g-cpf2.log": "0417106280a7b05dabd186939aac0eae60ef5879f6bd2d177988eac2c6b655ad",
+    "disk32-cpf2.log": "3985ff288944dce87920be87efb80d1a57835e56d485898fe94ec673420ce47e",
+    "disk32g-cpf3.log": "6fd1b59edac690b88b1d7f40fe276a5ddf180dd5d41f9c3b32e7369ceb0eff29",
+    "disk32s-cpf3.log": "bc40e05a6daf59f29fd6a8f37be0f4905b2598f98b4c40232a5a92c6a3c120ac",
+    "disk32-cpf3.log": "e04bd961d0301deca0922dc44dda3268fe5071c933139a3bae5f94f2f6d5b6a8",
+    "diskcuts-cpf3.log": "dd1427c7c683299ce9d3a9517d603b9f9cc827968e1a04819e9015bf907bf356",
+    "diskcutg-cpf3.log": "0b0037d73b7b349d1543cc3395f72735b3ba1a091550cc115226b4d73546c315"
+  },
+  "release": {
+    "r": {
+      "disk-on": {
+        "BG.total_pct": [82, 91, 98],
+        "CopyFileA.0.ms": [3978, 4028, 4095],
+        "CopyFileA.0.cpu_pct": [56, 70, 75],
+        "CopyFileA.0.tick_late_max_ms": [58, 54, 64],
+        "CopyFileA.0.ticks": [125, 126, 121],
+        "FLUSH.ms": [2, 2, 4],
+        "READ.kb_per_s": [1048, 1048, 1048],
+        "READ.ms": [3904, 3905, 3904],
+        "ReadFile.262144.ms": [1955, 1909, 2064],
+        "ReadFile.262144.cpu_pct": [84, 86, 89],
+        "ReadFile.262144.tick_late_max_ms": [50, 47, 64],
+        "ReadFile.262144.ticks": [63, 72, 59],
+        "ReadFile.4096.ms": [1985, 1984, 1905],
+        "ReadFile.4096.cpu_pct": [73, 72, 74],
+        "ReadFile.4096.tick_late_max_ms": [46, 34, 37],
+        "ReadFile.4096.ticks": [90, 91, 84],
+        "ReadFile.65536.ms": [1918, 1978, 1917],
+        "ReadFile.65536.cpu_pct": [61, 87, 87],
+        "ReadFile.65536.tick_late_max_ms": [53, 33, 60],
+        "ReadFile.65536.ticks": [66, 72, 54],
+        "WRITE.ms": [1631, 1632, 1633],
+        "_hread.65536.ms": [1957, 1926, 1918],
+        "_hread.65536.cpu_pct": [63, 87, 88],
+        "_hread.65536.tick_late_max_ms": [44, 47, 67],
+        "_hread.65536.ticks": [66, 72, 56],
+        "_lread.4096.ms": [1907, 1908, 1908],
+        "_lread.4096.cpu_pct": [74, 76, 76],
+        "_lread.4096.tick_late_max_ms": [48, 31, 39],
+        "_lread.4096.ticks": [84, 86, 81]
+      }
+    },
+    "g": {
+      "disk-on": {
+        "BG.total_pct": [98, 148, 98],
+        "CopyFileA.0.ms": [4076, 3979, 4034],
+        "CopyFileA.0.cpu_pct": [63, 107, 66],
+        "CopyFileA.0.tick_late_max_ms": [59, 52, 54],
+        "CopyFileA.0.ticks": [123, 121, 122],
+        "FLUSH.ms": [2, 2, 4],
+        "READ.kb_per_s": [1048, 1048, 1048],
+        "READ.ms": [3904, 3904, 3905],
+        "ReadFile.262144.ms": [2007, 1938, 1910],
+        "ReadFile.262144.cpu_pct": [82, 130, 87],
+        "ReadFile.262144.tick_late_max_ms": [56, 55, 44],
+        "ReadFile.262144.ticks": [61, 64, 72],
+        "ReadFile.4096.ms": [1960, 1973, 1964],
+        "ReadFile.4096.cpu_pct": [73, 111, 73],
+        "ReadFile.4096.tick_late_max_ms": [37, 67, 38],
+        "ReadFile.4096.ticks": [88, 87, 88],
+        "ReadFile.65536.ms": [1993, 1920, 1963],
+        "ReadFile.65536.cpu_pct": [88, 130, 87],
+        "ReadFile.65536.tick_late_max_ms": [58, 83, 39],
+        "ReadFile.65536.ticks": [56, 56, 70],
+        "WRITE.ms": [1631, 1633, 1633],
+        "_hread.65536.ms": [1918, 1916, 1944],
+        "_hread.65536.cpu_pct": [62, 134, 87],
+        "_hread.65536.tick_late_max_ms": [77, 59, 43],
+        "_hread.65536.ticks": [63, 56, 70],
+        "_lread.4096.ms": [1909, 1964, 1924],
+        "_lread.4096.cpu_pct": [73, 98, 74],
+        "_lread.4096.tick_late_max_ms": [44, 53, 34],
+        "_lread.4096.ticks": [85, 93, 88]
+      }
+    },
+    "s": {
+      "disk-on": {
+        "BG.total_pct": [97, 106, 99],
+        "CopyFileA.0.ms": [4012, 4067, 4064],
+        "CopyFileA.0.cpu_pct": [74, 87, 72],
+        "CopyFileA.0.tick_late_max_ms": [52, 55, 55],
+        "CopyFileA.0.ticks": [121, 117, 120],
+        "FLUSH.ms": [3, 2, 2],
+        "READ.kb_per_s": [1048, 1048, 1048],
+        "READ.ms": [3905, 3904, 3904],
+        "ReadFile.262144.ms": [1951, 2096, 1932],
+        "ReadFile.262144.cpu_pct": [87, 97, 88],
+        "ReadFile.262144.tick_late_max_ms": [50, 77, 51],
+        "ReadFile.262144.ticks": [60, 60, 57],
+        "ReadFile.4096.ms": [1963, 1962, 1979],
+        "ReadFile.4096.cpu_pct": [74, 81, 73],
+        "ReadFile.4096.tick_late_max_ms": [35, 50, 46],
+        "ReadFile.4096.ticks": [89, 86, 89],
+        "ReadFile.65536.ms": [1961, 1923, 1918],
+        "ReadFile.65536.cpu_pct": [88, 98, 88],
+        "ReadFile.65536.tick_late_max_ms": [63, 73, 71],
+        "ReadFile.65536.ticks": [57, 55, 53],
+        "WRITE.ms": [1633, 1631, 1632],
+        "_hread.65536.ms": [1930, 1937, 1920],
+        "_hread.65536.cpu_pct": [87, 97, 88],
+        "_hread.65536.tick_late_max_ms": [73, 71, 50],
+        "_hread.65536.ticks": [60, 58, 56],
+        "_lread.4096.ms": [1907, 1907, 1908],
+        "_lread.4096.cpu_pct": [75, 84, 75],
+        "_lread.4096.tick_late_max_ms": [63, 42, 30],
+        "_lread.4096.ticks": [80, 83, 86]
+      }
+    }
+  },
+  "trace": {
+    "G": [
+      {
+        "rounds_per_100ms": 56757,
+        "tsc_per_ms": 2699031,
+        "main": {
+          "ms": 3907,
+          "residual_ms": 5.641,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3898.024,
+            "pass_ms": 2.23
+          }
+        },
+        "read": {
+          "ms": 1910,
+          "residual_ms": 3.58,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 975.677,
+            "pass_ms": 930.555
+          }
+        },
+        "copy": {
+          "ms": 3932,
+          "residual_ms": 15.07,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 839.801,
+            "pass_ms": 1184.315
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1304.945,
+            "pass_ms": 587.527
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 56769,
+        "tsc_per_ms": 2700028,
+        "main": {
+          "ms": 3905,
+          "residual_ms": 5.003,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3897.4,
+            "pass_ms": 1.726
+          }
+        },
+        "read": {
+          "ms": 1983,
+          "residual_ms": 3.443,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 736.774,
+            "pass_ms": 1242.614
+          }
+        },
+        "copy": {
+          "ms": 3934,
+          "residual_ms": 13.1,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 700.907,
+            "pass_ms": 1443.026
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1092.095,
+            "pass_ms": 684.543
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 52857,
+        "tsc_per_ms": 2700023,
+        "main": {
+          "ms": 3906,
+          "residual_ms": 5.924,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3897.184,
+            "pass_ms": 2.107
+          }
+        },
+        "read": {
+          "ms": 2248,
+          "residual_ms": 4.858,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 592.569,
+            "pass_ms": 1650.379
+          }
+        },
+        "copy": {
+          "ms": 3932,
+          "residual_ms": 12.177,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 624.117,
+            "pass_ms": 1419.923
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1245.193,
+            "pass_ms": 630.228
+          }
+        }
+      }
+    ],
+    "S": [
+      {
+        "rounds_per_100ms": 56980,
+        "tsc_per_ms": 2700017,
+        "main": {
+          "ms": 3905,
+          "residual_ms": 4.627,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3897.929,
+            "pass_ms": 1.79
+          }
+        },
+        "read": {
+          "ms": 2102,
+          "residual_ms": 4.731,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 278.164,
+            "pass_ms": 1818.919
+          }
+        },
+        "copy": {
+          "ms": 4006,
+          "residual_ms": 10.679,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 963.742,
+            "pass_ms": 1127.206
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1229.653,
+            "pass_ms": 674.283
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 57019,
+        "tsc_per_ms": 2699745,
+        "main": {
+          "ms": 3905,
+          "residual_ms": 4.596,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3897.889,
+            "pass_ms": 1.76
+          }
+        },
+        "read": {
+          "ms": 1954,
+          "residual_ms": 3.852,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 472.345,
+            "pass_ms": 1477.604
+          }
+        },
+        "copy": {
+          "ms": 3924,
+          "residual_ms": 12.02,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 748.859,
+            "pass_ms": 1319.855
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1023.253,
+            "pass_ms": 819.47
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 36343,
+        "tsc_per_ms": 2700014,
+        "main": {
+          "ms": 3904,
+          "residual_ms": 4.977,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3895.732,
+            "pass_ms": 2.533
+          }
+        },
+        "read": {
+          "ms": 2004,
+          "residual_ms": 7.603,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 859.927,
+            "pass_ms": 1136.276
+          }
+        },
+        "copy": {
+          "ms": 3926,
+          "residual_ms": 14.743,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 966.54,
+            "pass_ms": 1049.552
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1458.304,
+            "pass_ms": 436.424
+          }
+        }
+      }
+    ]
+  },
+  "intervals": {
+    "disk32-cpf1": [1797742541.0644684, 1797742603.3502038],
+    "disk32g-cpf1": [1797742603.6079628, 1797742665.0193508],
+    "disk32s-cpf1": [1797742665.2800608, 1797742723.0680583],
+    "diskcutg-cpf1": [1797742723.3383157, 1797742785.1842713],
+    "diskcuts-cpf1": [1797742785.447344, 1797742843.694943],
+    "diskcuts-cpf2": [1797742843.950224, 1797742906.352277],
+    "diskcutg-cpf2": [1797742906.607809, 1797742969.5343258],
+    "disk32s-cpf2": [1797742969.788881, 1797743030.1612785],
+    "disk32g-cpf2": [1797743030.512431, 1797743092.0883367],
+    "disk32-cpf2": [1797743092.355138, 1797743154.0794828],
+    "disk32g-cpf3": [1797743154.338427, 1797743216.506402],
+    "disk32s-cpf3": [1797743216.7728906, 1797743279.162518],
+    "disk32-cpf3": [1797743279.4204197, 1797743341.9278429],
+    "diskcuts-cpf3": [1797743342.1780636, 1797743404.005597],
+    "diskcutg-cpf3": [1797743404.2788017, 1797743462.7865589]
+  }
+}

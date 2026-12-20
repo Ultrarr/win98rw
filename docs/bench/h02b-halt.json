@@ -1,0 +1,234 @@
+{
+  "description": "Private BH7 timing on QEMU 486 TSC, icount shift 5, 20 MiB. HLT intervals include interrupt handling. Each tick is one virtual ns. See docs/BENCH.md.",
+  "order": ["rgs", "srg", "gsr"],
+  "samples": {
+    "benchbhr-z1": {
+      "boot_ms": 2762.244,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 36123583,
+          "hlt": 34916031,
+          "longest": 34916031,
+          "steps": 1,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1206784,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhg-z1": {
+      "boot_ms": 2924.467,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 200900682,
+          "hlt": 199670282,
+          "longest": 54919673,
+          "steps": 5,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1206784,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhs-z1": {
+      "boot_ms": 2764.296,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 36292991,
+          "hlt": 34914367,
+          "longest": 34904383,
+          "steps": 2,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1372160,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhs-z2": {
+      "boot_ms": 2741.161,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 36393919,
+          "hlt": 34932607,
+          "longest": 34922623,
+          "steps": 2,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1454848,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhr-z2": {
+      "boot_ms": 2761.678,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 36348415,
+          "hlt": 34928351,
+          "longest": 34918367,
+          "steps": 2,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1413504,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhg-z2": {
+      "boot_ms": 2817.606,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 91122264,
+          "hlt": 89861944,
+          "longest": 54919609,
+          "steps": 3,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1248128,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhg-z3": {
+      "boot_ms": 2872.503,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 146161585,
+          "hlt": 144777201,
+          "longest": 54929497,
+          "steps": 3,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1372160,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhs-z3": {
+      "boot_ms": 2870.817,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 145929937,
+          "hlt": 144752273,
+          "longest": 54929497,
+          "steps": 3,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1165440,
+          "ok": 1
+        }
+      ]
+    },
+    "benchbhr-z3": {
+      "boot_ms": 2928.781,
+      "requests": [
+        {
+          "call": 7,
+          "lba": 79,
+          "n": 2,
+          "write": 1,
+          "phase": 2,
+          "irq": 1,
+          "time": 200841732,
+          "hlt": 199699684,
+          "longest": 54928659,
+          "steps": 4,
+          "signals": 1,
+          "irqdelta": 1,
+          "lost": 0,
+          "head": 1124096,
+          "ok": 1
+        }
+      ]
+    }
+  },
+  "sha256": {
+    "bh7/W98RW.SYS": "46c63d71aa63dd929aed5f511ed448295e1910452182970b7ceb118381ff022d",
+    "bphref/W98RW.SYS": "a95aaefffcc61378d1119fb75b652f7631b7342a46d55ee49dd907ab5d3d7e73",
+    "bh-ata.c": "d2dce0fc4f9a4bc3165ba5e5b8700a2f313cf6db3e12e06bd7433cbc018036a4",
+    "halt7.py": "436e59efa3351de105c0bc437be5e9439efc0b355bb41fb2e46f9f5cb6adfd01",
+    "bp-main.c": "258d992254653573f5a778e92d36b922133ec76d7457fa864ed14b5945b8bfef",
+    "bp-kfs.c": "3e704928397ca9c6abb2c31a7852d830a38acc119549bdb410fb3310f123af91",
+    "startclock.py": "28b1e18161644ec9697d8de42598570889ca42aef3a905a06d0a43bfc6d60c34",
+    "benchbhr.img": "f967adae77c8e71be822de72f6b893379dad38e28f3a4cc98a60b049043f658d",
+    "benchbhg.img": "b44241f4f6d4207a01fcc0c38a7008f276142f8e14157fbf6286802339c345be",
+    "benchbhs.img": "bbd52c0b80e172c151cec4864c0d951d6d76dc565d0428d98f51d6bea913df8d",
+    "benchbhr-z1.log": "26425554d6eeddcd315d277ad610aa2deed28b3cb4679ea20dc05b2f559d6648",
+    "benchbhg-z1.log": "98dd937bf9bed541cb8d84241001fda461728ce419c89497064001c34952ab2e",
+    "benchbhs-z1.log": "5eadb6c2f7073420789df14f53b6f01679ee50da311605cb29da225f6dcb688c",
+    "benchbhs-z2.log": "a618bbb7123c1980423b14ce676c6b5da27cbd59d8d7a445351a8b5eb51c6a46",
+    "benchbhr-z2.log": "3d0fa4db2580fd3078a95430cb611327aa78c73e7eb38bb26f11d661e1f9ba28",
+    "benchbhg-z2.log": "30d774234802f4e970a08589e9f6926fbfcec62b87c9a91614ead7c9e7dc84be",
+    "benchbhg-z3.log": "56711514744e40e759d3890744ecd950e10317e1c9f86e8829068918c3abee99",
+    "benchbhs-z3.log": "6c36e6e5e8906d032b005929fd643b23b51388df2fbdedcf8898a0da54e7f666",
+    "benchbhr-z3.log": "b3dd1112587f8cf8cf89edff525dcf19efdb75a7e734f48f192c3c65c60fb1f0",
+    "haltsummary.py": "d92a12daa90e81b59be4d6f1e813e65279704f9564aeee95ee3d03f986936f5d"
+  },
+  "geometry": {
+    "partition_start_lba": 63,
+    "sector_bytes": 512,
+    "reserved_sectors": 4,
+    "sectors_per_fat": 44,
+    "first_fat_lba": 67,
+    "fat_count": 2
+  }
+}

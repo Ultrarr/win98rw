@@ -1,0 +1,178 @@
+{
+  "description": "Instrumented DISKBG on QEMU 486, 20 MiB with TSC and icount shift 5, 1 MiB/s. One spinner clock and a matched reader interval. See docs/BENCH.md.",
+  "sha256": {
+    "diskclock/gen.py": "2d12aa4721b76f78f31817112f9d4f03ab43ebeabca4d61acbfa8255c54d3bf9",
+    "diskclock/check.py": "96b7befb4fb3d613be17e49e3fd0f9a6e7cbf8b39189aa17c2242f1b93796ac8",
+    "diskclock/DISKBG.EXE": "e4f1a946ddbcb0255c39a6e6ba8cbbb9858d957bf0d14ebbc8d4a2dc712c1be6",
+    "diskclock-icm1.log": "0da3620d6df0d65ed58ede1a688ca137ac6746bbc0a90948d9cfe450b6f01f9d",
+    "diskclock.img": "28dbaa0dda394219e928f04e45e688eec11fdc379d5dab274f7b3598bddf0a08",
+    "diskclockg-icm1.log": "2c5fdc47346c405b04d8fdf80a3ccc6b7e0203759b3d609ebbb48fd7f833af35",
+    "diskclockg.img": "5701b07f6fee1edaf061e2cf1c491d2044f185419a7fb6fed99ea317fa98f26e",
+    "diskclocks-icm1.log": "7338ccc51dafedaed830bcd68ba211099f205d00646fe588da77d443f2aa53f0",
+    "diskclocks.img": "309bf7d2a0169fea127ffc34741283f8550eae35e5323b1a241b5b60a338a5fb",
+    "diskclockc-icm1.log": "c4a603cb4fa81fe0dea2d76d3a4326dddac7dd29dfdb4932cdb3067a3bec1de7",
+    "diskclockc.img": "b135db72c18e957d8ef29b71c10f59d4ce27b103655c578c910c8f541dcdf6d2",
+    "diskclockc-icm2.log": "3e251d6cc5643012bbb774f7d639896c526546ecd2a205f54c1dbadde201e265",
+    "diskclocks-icm2.log": "db511938b602a327b3e4a7438d7ab3a5023bbf9af28a6c72463598c7021e345c",
+    "diskclockg-icm2.log": "9e6f9d4364c3e68a38300c4d082852826b01263c66d49a7fe9c5fdd398ba8890",
+    "diskclock-icm2.log": "40151c8dab320b7e9b4c9badd9a61423784d4a8361a3457583e12a198802385a",
+    "diskclockg-icm3.log": "bb73e2b94c362db0e7ed76449626c1fc081e2d567155e309cdd52c8df8548313",
+    "diskclockc-icm3.log": "bf2a04cf7350de63a9a9f247e575d4ef2334c67bc8d06875fe59e061a1279203",
+    "diskclock-icm3.log": "6f64703732d0461a0dc65e479fc506d33b09e8c89c875ce456c773f6650d3ba2",
+    "diskclocks-icm3.log": "3613e908b05e1127b23c39b4aa5fc8aadd8ec2def2eff19845b9cbf5a161eb61"
+  },
+  "samples": {
+    "486": {
+      "ReadFile.4096": {
+        "read_ms": [10921.362, 8918.087, 11091.787],
+        "spin_ms": [11142.897, 9074.199, 11333.935],
+        "cpu_pct": [94, 94, 94],
+        "matched_pct": [96.226, 95.797, 96.309]
+      },
+      "ReadFile.65536": {
+        "read_ms": [11733.245, 9176.838, 11595.693],
+        "spin_ms": [11805.885, 9205.44, 11655.048],
+        "cpu_pct": [98, 97, 98],
+        "matched_pct": [98.228, 97.931, 98.207]
+      },
+      "ReadFile.262144": {
+        "read_ms": [12243.865, 12285.027, 10864.511],
+        "spin_ms": [12304.877, 12304.99, 10904.193],
+        "cpu_pct": [98, 98, 98],
+        "matched_pct": [98.653, 98.678, 98.536]
+      },
+      "_lread.4096": {
+        "read_ms": [11118.095, 11402.559, 11152.694],
+        "spin_ms": [11153.344, 11453.423, 11204.48],
+        "cpu_pct": [97, 97, 97],
+        "matched_pct": [97.741, 97.76, 97.74]
+      },
+      "_hread.65536": {
+        "read_ms": [11656.8, 11726.193, 11575.398],
+        "spin_ms": [11704.647, 11754.62, 11605.371],
+        "cpu_pct": [98, 98, 98],
+        "matched_pct": [98.219, 98.255, 98.204]
+      },
+      "CopyFileA.0": {
+        "read_ms": [28009.009, 28197.983, 27628.119],
+        "spin_ms": [28038.542, 28211.355, 27652.797],
+        "cpu_pct": [40, 42, 42],
+        "matched_pct": [40.123, 42.949, 42.814]
+      }
+    },
+    "guard": {
+      "ReadFile.4096": {
+        "read_ms": [5910.927, 11191.653, 11361.758],
+        "spin_ms": [6061.639, 11427.967, 11607.703],
+        "cpu_pct": [94, 94, 94],
+        "matched_pct": [96.204, 96.567, 96.519]
+      },
+      "ReadFile.65536": {
+        "read_ms": [6308.048, 11722.037, 11820.492],
+        "spin_ms": [6355.009, 11756.294, 11856.114],
+        "cpu_pct": [97, 98, 98],
+        "matched_pct": [97.199, 98.226, 98.239]
+      },
+      "ReadFile.262144": {
+        "read_ms": [6567.337, 12282.292, 12419.065],
+        "spin_ms": [6620.632, 12304.76, 12454.022],
+        "cpu_pct": [97, 98, 98],
+        "matched_pct": [97.687, 98.647, 98.663]
+      },
+      "_lread.4096": {
+        "read_ms": [9334.831, 11236.174, 11099.534],
+        "spin_ms": [9402.087, 11303.298, 11152.984],
+        "cpu_pct": [97, 97, 97],
+        "matched_pct": [97.394, 97.739, 97.733]
+      },
+      "_hread.65536": {
+        "read_ms": [5923.101, 11679.622, 11709.61],
+        "spin_ms": [5954.607, 11704.999, 11756.439],
+        "cpu_pct": [97, 98, 98],
+        "matched_pct": [97.037, 98.227, 98.23]
+      },
+      "CopyFileA.0": {
+        "read_ms": [15624.645, 26396.246, 28214.563],
+        "spin_ms": [15650.317, 26407.613, 28226.02],
+        "cpu_pct": [39, 42, 41],
+        "matched_pct": [39.052, 42.179, 41.812]
+      }
+    },
+    "safe": {
+      "ReadFile.4096": {
+        "read_ms": [11189.887, 10656.85, 11131.983],
+        "spin_ms": [11434.074, 10835.932, 11380.547],
+        "cpu_pct": [94, 96, 94],
+        "matched_pct": [96.308, 97.651, 96.406]
+      },
+      "ReadFile.65536": {
+        "read_ms": [11439.076, 11763.413, 11668.191],
+        "spin_ms": [11506.457, 11817.183, 11706.445],
+        "cpu_pct": [98, 97, 98],
+        "matched_pct": [98.19, 97.618, 98.221]
+      },
+      "ReadFile.262144": {
+        "read_ms": [12274.159, 12171.774, 12381.887],
+        "spin_ms": [12304.603, 12205.23, 12404.061],
+        "cpu_pct": [98, 98, 98],
+        "matched_pct": [98.658, 98.636, 98.662]
+      },
+      "_lread.4096": {
+        "read_ms": [11221.586, 11394.615, 11425.631],
+        "spin_ms": [11253.831, 11452.945, 11453.376],
+        "cpu_pct": [97, 97, 97],
+        "matched_pct": [97.74, 97.762, 97.778]
+      },
+      "_hread.65536": {
+        "read_ms": [11582.061, 11817.821, 11681.767],
+        "spin_ms": [11604.453, 11857.098, 11704.779],
+        "cpu_pct": [98, 98, 98],
+        "matched_pct": [98.216, 98.241, 98.219]
+      },
+      "CopyFileA.0": {
+        "read_ms": [27945.409, 30658.527, 28197.873],
+        "spin_ms": [27957.095, 30685.979, 28227.69],
+        "cpu_pct": [43, 38, 43],
+        "matched_pct": [43.273, 38.099, 43.374]
+      }
+    },
+    "coop": {
+      "ReadFile.4096": {
+        "read_ms": [5955.588, 11316.729, 9910.851],
+        "spin_ms": [6123.28, 11551.89, 10059.965],
+        "cpu_pct": [94, 94, 94],
+        "matched_pct": [96.217, 96.517, 96.277]
+      },
+      "ReadFile.65536": {
+        "read_ms": [6314.716, 11715.968, 7352.579],
+        "spin_ms": [6352.537, 11755.023, 7403.158],
+        "cpu_pct": [97, 98, 97],
+        "matched_pct": [97.21, 98.214, 97.506]
+      },
+      "ReadFile.262144": {
+        "read_ms": [6095.847, 12225.5, 12137.024],
+        "spin_ms": [6151.738, 12254.438, 12155.098],
+        "cpu_pct": [97, 98, 98],
+        "matched_pct": [97.882, 98.65, 98.644]
+      },
+      "_lread.4096": {
+        "read_ms": [6983.171, 11493.951, 11280.887],
+        "spin_ms": [7044.142, 11553.546, 11352.919],
+        "cpu_pct": [95, 97, 97],
+        "matched_pct": [95.792, 97.78, 97.764]
+      },
+      "_hread.65536": {
+        "read_ms": [10251.302, 11706.064, 11588.811],
+        "spin_ms": [10303.414, 11756.04, 11605.47],
+        "cpu_pct": [98, 98, 98],
+        "matched_pct": [98.067, 98.216, 98.199]
+      },
+      "CopyFileA.0": {
+        "read_ms": [27688.168, 27621.062, 27949.822],
+        "spin_ms": [27713.308, 27643.139, 27964.515],
+        "cpu_pct": [42, 42, 42],
+        "matched_pct": [42.612, 42.314, 42.165]
+      }
+    }
+  }
+}

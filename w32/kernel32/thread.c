@@ -74,6 +74,8 @@ void thread_reap(void)
         struct thread *t = &threads[i];
         if (t->state != T_DONE || t == me)
             continue;
+        if (t->io_file)             /* terminated between two chunks */
+            file_reap_io(t);
         if (t->fs) {
             sel_free(t->fs);
             t->fs = 0;

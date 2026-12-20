@@ -1,0 +1,3 @@
+LIBRARY LFNEED.DLL
+EXPORTS
+    LfProof

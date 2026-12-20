@@ -1306,7 +1306,42 @@ static int gfx_step(int *step)
 static void test_step(void)
 {
     static int step, ticks;
+    static const char *command;
+    static int sent;
     ticks++;
+    /* DosVmKeys acknowledges scan bytes queued for IRQ 1, not characters
+     * read by COMMAND.COM. The BIOS holds only 15 characters. Wait for
+     * the root prompt and the echo of each short burst, including the
+     * last one before Enter. In particular, type IF only after START /W
+     * has returned and the next prompt is on the screen. */
+    if (command) {
+        if (ticks > 300)
+            test_fail(56, "the shell did not echo the typed command");
+        if (pend_n || !have_screen || !(scr[3] & 1) || scr[5] >= rows ||
+            scr[4] != 4 + sent || scr[4] >= cols)
+            return;
+        const BYTE *line = scr + 16 + 2 * scr[5] * cols;
+        if (line[2] != ':' || line[4] != '\\' || line[6] != '>')
+            return;
+        for (int i = 0; i < sent; i++)
+            if (line[2 * (4 + i)] != (BYTE)command[i])
+                return;
+        if (command[sent] == '\r') {
+            type_text("\r");
+            command += sent + 1;
+            sent = 0;
+            if (!*command)
+                command = NULL;
+        } else {
+            char part[9];
+            int n = 0;
+            while (n < 8 && command[sent] && command[sent] != '\r')
+                part[n++] = command[sent++];
+            part[n] = 0;
+            type_text(part);
+        }
+        return;
+    }
     switch (step) {
     case 0:                             /* the shell's prompt */
         if (ticks == 1) {               /* the title: our string, any language */
@@ -1317,7 +1352,7 @@ static void test_step(void)
                 test_fail(9, "the window title is not the resource string");
         }
         if (screen_has(":\\>", 0)) {
-            type_text("echo dosprompt ok\r");
+            command = "echo dosprompt ok\r";
             step = 1, ticks = 0;
             e9("DOSPRMPT: the shell runs in the window\r\n");
         } else if (ticks > 300) {
@@ -1330,7 +1365,7 @@ static void test_step(void)
             e9("DOSPRMPT: typed keys run a command\r\n");
             if (!vm_mouse || !vm_paste)
                 test_fail(11, "W98RW_DosVmMouse, W98RW_DosVmPaste");
-            type_text("moustest /t\r");
+            command = "moustest /t\r";
         } else if (ticks > 300) {
             test_fail(2, "typed command did not run");
         }
@@ -1400,7 +1435,7 @@ static void test_step(void)
             step = 20, ticks = 0;
             if (!vm_gfx)
                 test_fail(19, "W98RW_DosVmGraphics");
-            type_text("gfxtest /t\r");
+            command = "gfxtest /t\r";
         } else if (ticks > 300) {
             test_fail(18, "the pasted command did not run");
         }
@@ -1415,7 +1450,7 @@ static void test_step(void)
         if (screen_has("GFXTEST: PASS", 1) && !(scr[3] & 0x20) && !D->f_shown_gfx) {
             e9("DOSPRMPT: GFXTEST ran in the window\r\n");
             step = 28, ticks = 0;
-            type_text("cls\rdpmitest /t\r");
+            command = "cls\rdpmitest /t\r";
         } else if (ticks > 300) {
             test_fail(37, "GFXTEST did not pass in the window");
         }
@@ -1424,7 +1459,7 @@ static void test_step(void)
         if (screen_has("DPMITEST: PASS", 1) && screen_has("In a DOS VM with a host", 1) && !pend_n) {
             e9("DOSPRMPT: DPMITEST ran in the window\r\n");
             step = 29, ticks = 0;
-            type_text("cls\rc:\\w4g\\w4gtest\r");
+            command = "cls\rc:\\w4g\\w4gtest\r";
         } else if (ticks > 400) {
             test_fail(38, "DPMITEST did not pass in the window");
         }
@@ -1435,7 +1470,7 @@ static void test_step(void)
             step = 30, ticks = 0;
             if (!vm_vcpi)
                 test_fail(40, "W98RW_DosVmVcpi");
-            type_text("cls\rvcpitest /t /w\r");
+            command = "cls\rvcpitest /t /w\r";
         } else if (ticks > 600) {
             test_fail(39, "the DOS/4GW program (C:\\W4G\\W4GTEST.BAT) did not pass in the window");
         }
@@ -1446,7 +1481,7 @@ static void test_step(void)
             step = 31, ticks = 0;
             if (!vm_winreq || !vm_windone)
                 test_fail(51, "W98RW_DosVmWinRequest");
-            type_text("cls\rwinxtest /t\r");
+            command = "cls\rwinxtest /t\r";
         } else if (ticks > 300) {
             test_fail(41, "VCPITEST /W: no VCPI answer, or no MS-DOS mode offer after it");
         }
@@ -1455,7 +1490,7 @@ static void test_step(void)
         if (screen_has("WINXTEST: PASS", 1) && wx_seen && !pend_n) {
             e9("DOSPRMPT: WINXTEST started Windows programs from the window\r\n");
             step = 32, ticks = 0;
-            type_text("cls\rstart /w winxw exit 7\rif errorlevel 7 echo start-w-ok\r");
+            command = "cls\rstart /w winxw exit 7\rif errorlevel 7 echo start-w-ok\r";
         } else if (ticks > 600) {
             test_fail(52, "WINXTEST did not pass in the window");
         }
@@ -1476,7 +1511,7 @@ static void test_step(void)
             EmptyClipboard();
             SetClipboardData(CF_TEXT, g);
             CloseClipboard();
-            type_text("cls\rcliptest /t\r");
+            command = "cls\rcliptest /t\r";
         } else if (ticks > 400) {
             test_fail(53, "START /W WINXW EXIT 7 did not set ERRORLEVEL 7");
         }
@@ -1513,7 +1548,7 @@ static void test_step(void)
     case 3:
         if (!(scr[3] & 2) && GetForegroundWindow() == main_wnd) {
             e9("DOSPRMPT: full screen and back into the window\r\n");
-            type_text("exit\r");
+            command = "exit\r";
             step = 4, ticks = 0;
         } else if (ticks > 300) {
             test_fail(6, "the window did not get the screen back");

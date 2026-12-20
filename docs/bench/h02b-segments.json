@@ -1,0 +1,397 @@
+{
+  "description": "Private KERNEL32, DISKWAIT=OFF, 20 MiB QEMU 486 TSC, 1 MiB/s IDE. Each complete 256 KiB transfer has eight kernel calls and seven passes. See docs/BENCH.md.",
+  "variants": {
+    "coop": [
+      {
+        "rounds_per_100ms": 52133,
+        "tsc_per_ms": 2697914,
+        "main": {
+          "ms": 3907,
+          "residual_ms": 4.801,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3900.697,
+            "pass_ms": 0.434
+          }
+        },
+        "read": {
+          "ms": 1925,
+          "residual_ms": 3.396,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1363.031,
+            "pass_ms": 558.296
+          }
+        },
+        "copy": {
+          "ms": 3975,
+          "residual_ms": 12.479,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1135.291,
+            "pass_ms": 921.367
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1223.889,
+            "pass_ms": 681.492
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 57087,
+        "tsc_per_ms": 2699762,
+        "main": {
+          "ms": 3904,
+          "residual_ms": 5.116,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3896.966,
+            "pass_ms": 0.552
+          }
+        },
+        "read": {
+          "ms": 2341,
+          "residual_ms": 3.901,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 269.499,
+            "pass_ms": 2067.277
+          }
+        },
+        "copy": {
+          "ms": 4845,
+          "residual_ms": 13.008,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 256.25,
+            "pass_ms": 2125.032
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 254.193,
+            "pass_ms": 2196.053
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 56659,
+        "tsc_per_ms": 2700029,
+        "main": {
+          "ms": 3903,
+          "residual_ms": 6.019,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3895.5,
+            "pass_ms": 0.475
+          }
+        },
+        "read": {
+          "ms": 1918,
+          "residual_ms": 4.192,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1069.747,
+            "pass_ms": 843.706
+          }
+        },
+        "copy": {
+          "ms": 4206,
+          "residual_ms": 14.353,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 381.953,
+            "pass_ms": 1656.927
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 504.157,
+            "pass_ms": 1648.132
+          }
+        }
+      }
+    ],
+    "guard": [
+      {
+        "rounds_per_100ms": 32368,
+        "tsc_per_ms": 2700036,
+        "main": {
+          "ms": 3903,
+          "residual_ms": 4.141,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3897.598,
+            "pass_ms": 0.621
+          }
+        },
+        "read": {
+          "ms": 1914,
+          "residual_ms": 5.509,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 972.349,
+            "pass_ms": 935.828
+          }
+        },
+        "copy": {
+          "ms": 3944,
+          "residual_ms": 17.282,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1645.28,
+            "pass_ms": 298.933
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1728.845,
+            "pass_ms": 253.302
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 56735,
+        "tsc_per_ms": 2700045,
+        "main": {
+          "ms": 3904,
+          "residual_ms": 5.08,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3897.456,
+            "pass_ms": 0.592
+          }
+        },
+        "read": {
+          "ms": 2351,
+          "residual_ms": 5.061,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 295.081,
+            "pass_ms": 2050.572
+          }
+        },
+        "copy": {
+          "ms": 4213,
+          "residual_ms": 13.003,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1176.236,
+            "pass_ms": 1004.204
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1034.164,
+            "pass_ms": 985.081
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 36655,
+        "tsc_per_ms": 2699968,
+        "main": {
+          "ms": 3903,
+          "residual_ms": 4.856,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3895.658,
+            "pass_ms": 1.214
+          }
+        },
+        "read": {
+          "ms": 2013,
+          "residual_ms": 3.893,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 792.415,
+            "pass_ms": 1216.357
+          }
+        },
+        "copy": {
+          "ms": 4445,
+          "residual_ms": 12.457,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 274.928,
+            "pass_ms": 1991.83
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 258.062,
+            "pass_ms": 1907.332
+          }
+        }
+      }
+    ],
+    "safe": [
+      {
+        "rounds_per_100ms": 55920,
+        "tsc_per_ms": 2699983,
+        "main": {
+          "ms": 3908,
+          "residual_ms": 6.136,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3900.374,
+            "pass_ms": 0.567
+          }
+        },
+        "read": {
+          "ms": 2095,
+          "residual_ms": 4.149,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1153.575,
+            "pass_ms": 936.987
+          }
+        },
+        "copy": {
+          "ms": 4055,
+          "residual_ms": 15.061,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1574.422,
+            "pass_ms": 419.228
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1581.749,
+            "pass_ms": 464.067
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 56057,
+        "tsc_per_ms": 2699817,
+        "main": {
+          "ms": 3904,
+          "residual_ms": 5.111,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3897.472,
+            "pass_ms": 0.743
+          }
+        },
+        "read": {
+          "ms": 2060,
+          "residual_ms": 6.109,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 258.851,
+            "pass_ms": 1794.718
+          }
+        },
+        "copy": {
+          "ms": 4150,
+          "residual_ms": 18.115,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1200.198,
+            "pass_ms": 773.806
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1329.413,
+            "pass_ms": 828.028
+          }
+        }
+      },
+      {
+        "rounds_per_100ms": 31317,
+        "tsc_per_ms": 2700023,
+        "main": {
+          "ms": 3904,
+          "residual_ms": 6.237,
+          "R": {
+            "chunks": 128,
+            "passes": 112,
+            "calls_ms": 3896.018,
+            "pass_ms": 0.646
+          }
+        },
+        "read": {
+          "ms": 2165,
+          "residual_ms": 4.971,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 268.421,
+            "pass_ms": 1891.329
+          }
+        },
+        "copy": {
+          "ms": 4062,
+          "residual_ms": 13.118,
+          "R": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1296.569,
+            "pass_ms": 773.555
+          },
+          "W": {
+            "chunks": 64,
+            "passes": 56,
+            "calls_ms": 1312.59,
+            "pass_ms": 665.728
+          }
+        }
+      }
+    ]
+  },
+  "sha256": {
+    "iomk.py": "8ae4ecd77bd47b097444063d1b8dedb216730afa5e594e065fd0685c48b670a6",
+    "iointerval.py": "ddb00e913a7d6d2bb14f2ccba753e482b15a4a91e1f9c1f67e7ecb708c0ab1ac",
+    "segqueue.py": "8f9fdf7c7bb73f1bfc4f0eda5ec556a3d6b4e0e6b98c7324cd28cf25ac69131d",
+    "disksegc-sw1.log": "c6dd909f52a54af01a6b7e237d988a536de63fdc91d465c48fd5de62e25de269",
+    "disksegc.img": "c32902d2b2ff59f5f5254397e748bd83e790ab37cd152ba8e56bea65145cc5eb",
+    "iofiles/time-c/KERNEL32.DLL": "6c99e1fe72bcac61bf381149958009f339f2e73f2ca07883e02719b1c691b476",
+    "coop/KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+    "coop/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "disksegg-sw1.log": "16dc8c6652d495825d0645f33e4ad1ebee6bda0ae4f5a79da85297c544f7a34b",
+    "disksegg.img": "fa0e7e840f53f21afba3a1073e2283c3cf2c7bb574facbb2bd33db3457ca423b",
+    "iofiles/time-g/KERNEL32.DLL": "a3397db50861041b11b2b6ecaf8862e46cab75458e585f8090ae982e51c4d2ac",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "disksegs-sw1.log": "be8528670382d1cee3a5634c91ad6a18df72d9e7269f8ab2f6f965b2c35b0633",
+    "disksegs.img": "c4f3ed7cc2d29d3dbee44b65c7af69be208e8aebdc8d4d89d9bcbac9d087796f",
+    "iofiles/time-s/KERNEL32.DLL": "58b0d328fa0c11134521dcff197ae370b6b00776f038ad55b1ee3b9579679fb6",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "disksegs-sw2.log": "3c73271353bc2a4a1f6b52891fbea7cb79a116ae72ad648ea3be50d2ca6f6dd6",
+    "disksegg-sw2.log": "1e5947949f019461344aff2a76ae1c2449f3bbf5a204007e4e3911e49a756a25",
+    "disksegc-sw2.log": "0fb40fa2f35ffe9e2c079c20ccb901e14edc7fddd687da7d8ab35ec0836f8d7d",
+    "disksegg-sw3.log": "c1528e54c25e186e6fff16c1f78fc593cf9e6c61b9ceb4e606facdffc7d4e2d4",
+    "disksegc-sw3.log": "dd05c979f5aca6d155c63d530445f713554a99c001adc1c850ec02e9410d1536",
+    "disksegs-sw3.log": "7c60bb52b8321b31a39d847f884b38d1a38ab500edead5e4b1cebff4029871c3"
+  }
+}

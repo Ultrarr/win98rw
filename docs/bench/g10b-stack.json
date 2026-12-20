@@ -1,0 +1,17 @@
+{
+  "description": "G10b input control. Two synchronous DIOCTEST calls on each 486 boot, 20 MiB. Depth below boot_stack_top in bytes. Sampled minimum ESP cannot account for deeper frames between samples.",
+  "cases": {
+    "vxdstack-1": ["boot_stack_top=0xc01a5000", "call=1 enter=912 wait=928 event=1340 signal=1372 sampled_max=1372 extra_from_enter=460 bytes", "call=2 enter=912 wait=928 event=1340 signal=1372 sampled_max=1372 extra_from_enter=460 bytes"],
+    "vxdstack-2": ["boot_stack_top=0xc01a5000", "call=1 enter=912 wait=928 event=1340 signal=1372 sampled_max=1372 extra_from_enter=460 bytes", "call=2 enter=912 wait=928 event=1340 signal=1372 sampled_max=1372 extra_from_enter=460 bytes"],
+    "vxdstack-3": ["boot_stack_top=0xc01a5000", "call=1 enter=912 wait=928 event=1340 signal=1372 sampled_max=1372 extra_from_enter=460 bytes", "call=2 enter=912 wait=928 event=1340 signal=1372 sampled_max=1372 extra_from_enter=460 bytes"]
+  },
+  "sha256": {
+    "stackobs/DIOCTEST.VXD": "7fc42bce06f2a79aad94a3df7e200574caaf544bb13f2ddc246783ab35665024",
+    "guard/kernel.map": "eb0ca3d54fb7a152a93a308d91d7e120a1f113d62ba6b7b1a0b69daf2a83aee3",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdstack.img": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+    "vxdstack-1.log": "02e5e0cd60705d03d3512e73598a93525050950e07bdc4dda7e930244faed293",
+    "vxdstack-2.log": "1725a4144f7c47be2f679528d80d0f17c3c8f6c1deee77a33b8ed561a80041c7",
+    "vxdstack-3.log": "02e5e0cd60705d03d3512e73598a93525050950e07bdc4dda7e930244faed293"
+  }
+}

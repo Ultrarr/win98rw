@@ -1,0 +1,96 @@
+{
+  "description": "One extra fnode in the host model when a different volume has a zero-reference dirty file. One additional allocation and one alias. Synthetic faults and remount. No release or guest changes. See docs/BENCH.md.",
+  "cases": {
+    "normal_serial": {
+      "opened": 128,
+      "refused": 0,
+      "pending": 0,
+      "phantom": 0,
+      "read_rc": 0,
+      "other_rc": 0,
+      "unmount_rc": 0,
+      "dropped": 1,
+      "dead": 1,
+      "wrong": 0,
+      "peak": 1,
+      "extra_bytes": 124
+    },
+    "normal_held": {
+      "opened": 128,
+      "refused": 0,
+      "pending": 0,
+      "phantom": 0,
+      "read_rc": 0,
+      "other_rc": 0,
+      "unmount_rc": 0,
+      "dropped": 1,
+      "dead": 1,
+      "wrong": 0,
+      "peak": 1,
+      "extra_bytes": 124
+    },
+    "get_serial": {
+      "opened": 1,
+      "refused": 127,
+      "pending": 1,
+      "phantom": 0,
+      "read_rc": 0,
+      "other_rc": 0,
+      "unmount_rc": 31,
+      "dropped": 0,
+      "dead": 0,
+      "wrong": 0,
+      "peak": 2,
+      "extra_bytes": 124
+    },
+    "get_held": {
+      "opened": 128,
+      "refused": 0,
+      "pending": 128,
+      "phantom": 0,
+      "read_rc": 4,
+      "other_rc": 0,
+      "unmount_rc": 31,
+      "dropped": 0,
+      "dead": 0,
+      "wrong": 0,
+      "peak": 129,
+      "extra_bytes": 124
+    },
+    "put_serial": {
+      "opened": 1,
+      "refused": 127,
+      "pending": 1,
+      "phantom": 0,
+      "read_rc": 0,
+      "other_rc": 0,
+      "unmount_rc": 31,
+      "dropped": 0,
+      "dead": 0,
+      "wrong": 0,
+      "peak": 2,
+      "extra_bytes": 124
+    },
+    "put_held": {
+      "opened": 128,
+      "refused": 0,
+      "pending": 128,
+      "phantom": 0,
+      "read_rc": 4,
+      "other_rc": 0,
+      "unmount_rc": 31,
+      "dropped": 0,
+      "dead": 0,
+      "wrong": 0,
+      "peak": 129,
+      "extra_bytes": 124
+    }
+  },
+  "sha256": {
+    "reserve.py": "14f51aaa420737a78345d64a7d508f21c71b66a17628be9754e7dc8ae51b6abd",
+    "spare.c": "6adb8057525a674714d90d465f0d95756a786277ded282801db368d72e8c11ce",
+    "spare.inc": "d9d648cd111f437940c83014d305472216b40e19d5f9f80cc6e1d0b35f802e21",
+    "open-spare.inc": "cf18117fd27f6aa3465b6554af9f78d97856e13596a9f77102de06d89708567d",
+    "nodes-spare.inc": "d3fcbc48639d9036d703043c893b5a8eb9b9251b9d83e6051966594ec4bf8f17"
+  }
+}

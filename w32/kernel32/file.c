@@ -292,8 +292,32 @@ LOCALCALL int file_duplicated(HANDLE h, HANDLE copy)
     return 1;
 }
 
+/* A duplicate may put even the same kernel file back at the same
+ * handle. Observe the close itself before that slot can be reused. */
+/* Several writers may be paused on one handle. A profile transfer
+ * owns its private handle. An ordinary WriteFile only borrows it. */
+static u32 io_watches;
+
+static void unwatch(struct thread *t)
+{
+    t->io_file = 0;
+    io_watches--;
+}
+
+LOCALCALL void file_reap_io(struct thread *t)
+{
+    if (t->io_owned)
+        CloseHandle((HANDLE)(u32)t->io_file);
+    else
+        unwatch(t);
+}
+
 LOCALCALL void file_closed(HANDLE h)
 {
+    if (io_watches)
+        for (u32 i = 0; i < threads_top; i++)
+            if (threads[i].io_file == (u32)h)
+                unwatch(&threads[i]);
     for (struct pending_delete **p = &deletes; *p; p = &(*p)->next) {
         struct pending_delete *d = *p;
         if (d->h != h)
@@ -400,7 +424,7 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
 
 /* The public entry knows whether its caller may be switched out. Keep
  * that decision across wrappers such as _lread and CopyFileA. */
-static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait)
+static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int profile)
 {
     int c = con_obj(h);
     if (c >= 0)
@@ -421,8 +445,11 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait)
     DWORD done = 0;
     if (o->code == KIO) {
         while (done < n) {
-            if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
-                return FALSE;       /* closed meanwhile */
+            if (done) {
+                k32_pass();
+                if ((profile && !k32_self()->io_file) || !(o = h_get(h, H_FILE)) || o->code != KIO)
+                    return FALSE;
+            }
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
             u32 e = kio_call(W98RW_FS_READ | wait, &b, &c, &all, (u8 *)buf + done, NULL);
             done += c;
@@ -459,12 +486,11 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait)
 __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
 {
     (void)ov;
-    return read_file(h, buf, n, got, K32_WAITS());
+    return read_file(h, buf, n, got, K32_WAITS(), 0);
 }
 
-EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
+static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile, u32 wait)
 {
-    (void)ov;
     int c = con_obj(h);
     if (c >= 0)
         return con_write_file(c, buf, n, put);
@@ -486,11 +512,34 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
         if (n)
             ini_changed();
         while (done < n) {
-            if (done && (k32_pass(), !(o = h_get(h, H_FILE)) || o->code != KIO))
-                return FALSE;       /* closed meanwhile */
+            if (done) {
+                if (!profile) {
+                    struct thread *t = k32_self();
+                    if (t->io_file) {
+                        SETERR(ERROR_BUSY);
+                        return FALSE;
+                    }
+                    t->io_file = (u16)(u32)h;
+                    t->io_owned = 0;
+                    io_watches++;
+                }
+                k32_pass();
+                struct thread *t = k32_self();
+                if (!t->io_file) {
+                    SETERR(ERROR_INVALID_HANDLE);
+                    return FALSE;
+                }
+                if (!profile)
+                    unwatch(t);
+                o = h_get(h, H_FILE);
+                if (!o || o->code != KIO)
+                    return FALSE;
+            }
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
             u32 e = kio_call(W98RW_FS_WRITE, &b, &c, &all, (const u8 *)buf + done, NULL);
-            if (e)                  /* the kernel wrote nothing of this piece */
+            /* A rejected request can leave ECX at the requested length.
+             * A shorter count was committed and advanced the position. */
+            if (e && c >= want)
                 c = 0;
             done += c;
             if (put)
@@ -503,6 +552,11 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
                 SETERR(ERROR_DISK_FULL);
                 return FALSE;
             }
+            /* The cache made room for more data. Between chunks we
+             * already pass. At the end only a direct caller can yield,
+             * after publishing the count and releasing all pointers. */
+            if (wait && !all && done == n)
+                k32_pass();
         }
         return TRUE;
     }
@@ -523,6 +577,48 @@ EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVER
             return n == 0;
         }
     } while (done < n);
+    return TRUE;
+}
+
+__attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
+{
+    (void)ov;
+    u32 wait = 0;
+#ifdef K32_WRITE_PASS
+    wait = K32_WAITS();             /* H02b trial, direct callers only */
+#endif
+    return write_file(h, buf, n, put, 0, wait);
+}
+
+/* Consume the handle from profile.c. Only multi-chunk kernel transfers
+ * can switch. Keep no handle or thread table pointer across a switch. */
+LOCALCALL BOOL profile_io(HANDLE h, void *buf, DWORD size, int write)
+{
+    int watch = size > KIO_CHUNK && kio_of(h);
+    DWORD done;
+    if (watch) {
+        struct thread *t = k32_self();
+        if (t->io_file) {
+            CloseHandle(h);
+            SETERR(ERROR_BUSY);
+            return FALSE;
+        }
+        t->io_file = (u16)(u32)h;
+        t->io_owned = 1;
+        io_watches++;
+    }
+    BOOL ok = write ? write_file(h, buf, size, &done, watch, 0)
+                    : read_file(h, buf, size, &done, 0, watch);
+    DWORD err = ok ? (write ? ERROR_WRITE_FAULT : ERROR_READ_FAULT) : GetLastError();
+    if (watch && !k32_self()->io_file) {
+        SETERR(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+    CloseHandle(h);
+    if (!ok || done != size) {
+        SETERR(err);
+        return FALSE;
+    }
     return TRUE;
 }
 
@@ -754,7 +850,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
     DWORD error = buf ? 0 : ERROR_NOT_ENOUGH_MEMORY;
     DWORD got, put;
     while (!error) {
-        if (!read_file(s, buf, bs, &got, wait)) {
+        if (!read_file(s, buf, bs, &got, wait, 0)) {
             error = GetLastError();
             if (!error)
                 error = ERROR_READ_FAULT;
@@ -828,7 +924,7 @@ EXPORT LONG WINAPI _llseek(HFILE h, LONG off, int origin)
 static long legacy_read(HFILE h, LPVOID buf, DWORD n, u32 wait)
 {
     DWORD got;
-    return read_file((HANDLE)(UINT_PTR)h, buf, n, &got, wait) ? (long)got : HFILE_ERROR;
+    return read_file((HANDLE)(UINT_PTR)h, buf, n, &got, wait, 0) ? (long)got : HFILE_ERROR;
 }
 
 __attribute__((noinline)) EXPORT long WINAPI _hread(HFILE h, LPVOID buf, long n)

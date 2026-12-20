@@ -37,8 +37,31 @@ bus and profile tested.
 
 ### Next checks
 
-These three checks can run independently. Use separate disk copies and
-build directories. Compare with Windows 98 SE on the same profile.
+Stage 0 of the [486 responsiveness work](#responsiveness-on-the-486)
+has a [local reference](BENCH.md#stage-0-on-the-486). Finish the
+[compatibility checks](testing/win32.md#responsiveness-on-the-486) and
+resolve the remaining variation before accepting a new switch point.
+Keep the current [normal and optional builds](testing/win32.md#comparing-write-completion-on-the-486)
+separate. The optional post-drain pass is off by default. Loader and
+driver waits are still experiments.
+
+| Task | Evidence | Next check |
+|---|---|---|
+| I09 compatibility | [Serial tests](BENCH.md#serial-compatibility-controls) passed 3/3 after two audio failures. The default build repeated the [display checks](BENCH.md#i09-on-86box) and stayed within 0.51% of both [game controls](BENCH.md#i09-game-control). | Rebuild the full fixture, [save a reference for the pinned QEMU](testing/win32.md#establishing-a-separate-desktop-reference) and run unfiltered CI. |
+| I09 timing | [All four images](BENCH.md#h02b-default-desktop-and-memory) exceeded the fixed boot limit. [Request 7](BENCH.md#h02b-request-7) wrote two FAT sectors. Outside halt intervals it took 1.142–1.461 ms on all three desktops. | Check host and virtual clock effects. Keep the original limits. |
+| H01 | [Wine DirectX](BENCH.md#h02b-wine-controls) matched on all four builds. The H01 heap sequence passed three times. | Run the remaining 100 system-library entries. |
+| H02a | The [lifetime fix](BENCH.md#h02a-desktop-and-compatibility) passed three main boots. | Keep the [SE file controls](BENCH.md#h02-controls-on-windows-98-se), including the existing large INI difference. |
+| H02b files | [Default handle, count and persistence tests](BENCH.md#h02b-default-file-checks) passed. The [normal](BENCH.md#h02b-default-compatibility) and [optional](BENCH.md#h02b-main-group-on-plain-486) builds passed three main boots each. | Follow the [write checks](plan/win32.md#h02b-write-checks). [FILECTRL](BENCH.md#h02b-same-writec-on-four-builds) still stalled without the optional switch. |
+| H02b capacity | [NODECAP](BENCH.md#h02b-capacity-check-before-create) reproduced the empty file on I09, H02a and H02b. The KFS check preserved 124 opens and allowed a retry. [Three main boots](BENCH.md#h02b-capacity-check-compatibility) passed. | Compare with SE and repeat the desktop and disk series. Repeat the [FATFSD host cases](BENCH.md#h02b-fatfsd-create-ordering) through IFSMgr. |
+| H02b recovery | [Commit errors](BENCH.md#h02b-commit-errors) were lost at two layers. [Failed background transfers](BENCH.md#h02b-failed-background-transfers) left 34680 incorrect bytes after reboot on the current cache and zero in the trial. | [One immediate retry](BENCH.md#h02b-operations-after-close) preserved rename and delete in the tested sequence. [One extra file node](BENCH.md#h02b-capacity-for-a-second-volume) allowed one file on a second volume in the model and [on the 486](BENCH.md#h02b-two-volumes-at-the-node-limit). [Remount trials](BENCH.md#h02b-remount-through-ifsmgr) retained pending changes. Test media replacement and simultaneous faults. |
+| H02b pauses | The [optional pass](BENCH.md#h02b-isolated-write-repeat) cut the median write gap from 1630 to 43 ms. [64, 128 and 256 sectors](BENCH.md#h02b-flush-batch-sizes) cut the median flush gap from 237 to 10, 63 and 123 ms. | [Concurrent reads](BENCH.md#h02b-reading-during-flush) completed 8 and 3 block checks at 64 and 128 sectors. Test close and error paths between batches. |
+| H02b controls | [Nine raw pairs](BENCH.md#h02b-copy-on-full-disk-copies) gave +2.8% against H02a and +6.0% against fixed I09. The latest I09 was slower still. | Alternate raw copies and [snapshots](BENCH.md#h02b-copy-on-snapshots) within rounds. Review the _hread timer, 4845 ms copy and [31 ms INI gap](BENCH.md#h02b-ini-repeat). |
+| H03a–b | The [isolated loader repeat](BENCH.md#h03a-section-read) showed progress only on first loads with throttled IDE at higher latency. [Rollback](BENCH.md#h03b-wait-before-rollback), [156 callbacks](BENCH.md#h03b-loader-ownership-and-callbacks) and [57 stops in W32TEST](BENCH.md#h03b-w32test-with-forced-waits) preserved the controls. | Check owner exit, competing loads and Win16 refusal before permitting a loader wait. |
+| G10a–b and H08a | [Tracing](BENCH.md#stage-0-follow-up) reproduced the wake-order difference and found shared code with a runnable peer. [Stack samples](BENCH.md#g10b-synchronous-stack-samples) give a lower bound. | Verify a synchronous stack round trip after the loader checks. Keep timer preemption separate. |
+
+The three device and game checks below can run independently. Use
+separate disk copies and build directories. Compare with Windows 98 SE
+on the same profile.
 
 | Where | Start here | What decides the next step |
 |---|---|---|
@@ -50,6 +73,27 @@ A reproducible kernel panic, hang or heap corruption takes priority. The
 [H01 diagnostic runs](testing/win32.md#wine-sequence-through-d3d9-stateblock)
 did not reproduce the damage. Keep the test order when investigating a recurrence.
 
+### Responsiveness on the 486
+
+Keep the 486 with 20 MiB usable while I/O, drivers and other programs
+are busy. Preserve Win32 and VxD calling conventions, fixed DLL bases
+and Win16 serialization. Use the [486 comparison procedure](testing/win32.md#responsiveness-on-the-486)
+at every step.
+
+| Order | Work | When to move on |
+|---|---|---|
+| 0 | [I09](plan/hardware.md#i-performance), [H02 and H03](plan/win32.md#h-stability-and-compatibility), [G10a](plan/vxd.md#blocking-vxd-calls) and [H08a](plan/win32.md#system-dll-preemption) | Save the baseline. Measure disk and loader waits separately, reproduce a VxD wait and identify safe points for another thread to enter. |
+| 1 | [H02a–b and H03a–b · disk and loader](plan/win32.md#disk-and-loader-waits) | Let other threads run at explicit points. Prove the same file contents, errors and DLL lifetime, with shorter stalls. |
+| 2 | [G10b–d · blocking VxD calls](plan/vxd.md#blocking-vxd-calls) | Let a VxD suspend a call and resume it on its own stack. Verify wake order, safe re-entry, teardown and memory cost before enabling each driver path. |
+| 3 | [H08b–d · system DLL preemption](plan/win32.md#system-dll-preemption) | Start with one measured operation. Extend timer preemption only to code whose shared state and callbacks have passed forced interleavings. |
+
+Start with explicit waits because the caller can finish updating its
+state before it yields. A VxD may wait several calls deep, so check its
+entire call chain before suspending it. Timer preemption can expose
+partly updated objects even between two instructions. Test that change
+last, separately from the new ring-0 stacks. If a baseline shows no
+stall, record the control and move on without changing that path.
+
 ### Work by area
 
 | Area | Order and scope |
@@ -57,7 +101,7 @@ did not reproduce the damage. Keep the test order when investigating a recurrenc
 | [A · 2D and GDI](plan/games.md#a-directdraw-and-gdi) · [B · games](plan/games.md#b-games) | Keep the paired graphics checks as controls. Follow real calls through a scene, a mode or focus change, exit and restart. |
 | [C · Rage and AGP](plan/display.md#c-rage-and-agp) · [D · Radeon](plan/display.md#d-radeon-and-mobility) · [E · other adapters](plan/display.md#e-other-display-drivers) | Keep the Stage C results as controls. D04 needs an RV100 command processor. Apply the D08 package and subsystem checks before testing Mobility cards. |
 | [F · sound](plan/directx.md#f-sound) · [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | Verify installation through first use. Exercise additional volumes without changing the boot disk path. |
-| [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Follow failures in applications, drivers and installers. Measure loader and disk waits before changing locks. |
+| [H · compatibility](plan/win32.md#h-stability-and-compatibility) · [desktop](plan/shell.md#h-desktop-tools) | Follow failures in applications, drivers and installers. Use the [486 work order](#responsiveness-on-the-486) for disk, loader, VxD and system DLL waits. |
 | [I · performance](plan/hardware.md#i-performance) · [J · hardware](plan/hardware.md#j-laptop-preparation) | Keep measuring in CI. Defer NFS II SE tuning. Stay on emulators until hardware testing is explicitly authorized. |
 | [K · hardware 3D](plan/directx.md#k-hardware-3d) | Last, after laptop validation. Use the installed driver's callbacks and keep software rendering available. |
 
@@ -127,10 +171,10 @@ Left:
 
 - [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
   TEB)
-- [ ] Reads the system DLLs make for themselves, the module loader's and
-  writes past the cache still wait inside the kernel; a long call inside
-  a system DLL stops the others too (the watchdog only ends one that
-  never comes back, #188)
+- [ ] Internal reads, module loads and writes past the cache can still
+  stall the desktop. VxD waits can service interrupts and events but
+  cannot suspend a ring-0 thread. A long call in shared DLL code can
+  hold up all Win32 threads. See the [ordered work](#responsiveness-on-the-486).
 
 ## Known problems
 
@@ -142,14 +186,6 @@ Left:
 - With the [ATI video BIOS on QEMU](testing/radeon.md#with-an-ati-video-bios),
   both systems wait for the RV100 command processor during EnableDevice.
   QEMU does not emulate it.
-- The first megabyte is the DOS VM's. A Win32 program's data selector
-  (DS, ES, SS, made by W32RUN) is expand-down and refuses offsets 0-3FFh,
-  as Windows 98's stops programs below 4 MiB: a write through a null
-  pointer is the program's access violation, not a new interrupt table
-  for VM 1 (W32TEST 108). Only the interrupt table is guarded, as our
-  system DLLs read the BIOS data area at 400h. QEMU does not check
-  segment limits, so there such a write still lands in VM 1 (which then
-  fails, at its next interrupt); real CPUs and 86Box check them.
 - In VM 1 `SB16.VXD` takes the program for Windows (the system VM) and
   keeps the IRQ to itself: DOS games with the sound VxD must be run in a
   DOS window.
@@ -221,10 +257,11 @@ Left:
   the system's text is on.
 - **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
 - **Modems and networking** (VCOMM, NDIS) are not planned.
-- **Memory protection** is not planned: `VirtualProtect` changes nothing
-  (all pages of a program are writable, no `PAGE_GUARD`), and of the
-  first megabyte only the interrupt table is closed to Win32 programs
-  (#264, see Known problems). The system is for offline game machines.
+- **Memory protection.** General page protection is not planned for
+  offline game machines. `VirtualProtect` changes nothing and there is
+  no `PAGE_GUARD`. The [first page](STRUCTURE.md#address-space) is
+  guarded for Win32 program code (#411), in addition to W32RUN's data
+  selector limit at 3FFh (#264).
 - **VCPI** only for a DOS program that has the machine (no desktop, no
   other VM), as Windows 98's MS-DOS mode; never in DOS windows, where
   Windows 98 has none either ([VCPI.md](VCPI.md)). A program that asks

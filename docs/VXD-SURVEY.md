@@ -109,5 +109,12 @@ that the missing real-mode step explains, so it is not done.
 | VCD (0Eh), service 0 | `VCOMM` (runs) |
 | devices not present: VCOMM 2Bh (when not loaded first), NDIS 28h, VFBACKUP 36h, 33FCh, network 480h, 488h, 493h, 496h, 497h | see the tables |
 
-The kernel has 224 of the 446 VMM services of Windows 98
-(`kernel/vmmsvc.h` names them; the rest log `is not implemented`).
+## VMM service coverage
+
+At `ce08798`, [drvsurvey.py](../tools/drvsurvey.py) counts handlers for
+232 of the 446 numbers in [vmmsvc.h](../kernel/vmmsvc.h). Reproduce
+the count from the repository root with
+`python3 -c "from tools.drvsurvey import our_vxd_services; print(len(our_vxd_services()[1]))"`.
+The [registration scan](DRIVERPACK-SURVEY.md#what-is-read) excludes
+`*unimpl*` handlers. A registered service may implement only part of
+the behaviour a driver needs. The load results above are separate tests.

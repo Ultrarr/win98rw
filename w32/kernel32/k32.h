@@ -217,6 +217,8 @@ LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);
 enum { T_FREE, T_RUN, T_DONE };
 struct thread {
     u8 state;
+    u8 io_owned;                /* a private profile handle, close on thread exit */
+    u16 io_file;                /* cleared on CloseHandle even on slot reuse */
     u32 kid;                    /* the kernel's id */
     u32 tid;                    /* Win32 thread id */
     struct proc *proc;
@@ -353,6 +355,8 @@ static inline struct hobj *h_get(HANDLE h, u8 type)
 LOCALCALL void snap_free(u32 i);              /* toolhelp.c: CloseHandle on a snapshot */
 LOCALCALL void mem_proc_end(struct proc *p);  /* mem.c: a process's VirtualAlloc reservations */
 LOCALCALL DWORD dos_err(u32 ax);              /* file.c: the Win32 error of a DOS error */
+LOCALCALL BOOL profile_io(HANDLE h, void *buf, DWORD size, int write);
+LOCALCALL void file_reap_io(struct thread *t);
 LOCALCALL void file_closed(HANDLE h);         /* file.c: FILE_FLAG_DELETE_ON_CLOSE */
 LOCALCALL int file_duplicated(HANDLE h, HANDLE copy);
 EXPORT HANDLE WINAPI W98RW_SharedHeap(void);

@@ -16,6 +16,7 @@ be exceeded); --strict then exits with status 1.
 """
 import argparse
 import json
+import math
 import os
 import re
 import struct
@@ -198,7 +199,30 @@ def compare_cell(key, new, old, rel, absd, judge):
     return txt, False
 
 
-def main():
+def invalid_metrics(row):
+    for key, *_ in METRICS:
+        value = row.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            yield key
+
+
+def check_previous(result, previous):
+    """Strict comparisons require a complete control on the same machine."""
+    for key in ("system", "cpu", "qemu"):
+        if result.get(key) != previous.get(key):
+            raise ValueError(f"previous run has a different {key}")
+    for name, row in result["profiles"].items():
+        old = previous["profiles"].get(name)
+        if not isinstance(old, dict) or old.get("hung") or old.get("incomplete"):
+            raise ValueError(f"missing or unfinished previous profile {name}")
+        for key in ("icount_shift", "ram_mb"):
+            if old.get(key) != row[key]:
+                raise ValueError(f"different {key} for {name}")
+        for key in invalid_metrics(old):
+            raise ValueError(f"missing or invalid previous {key} for {name}")
+
+
+def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--build")
     ap.add_argument("--baseline")
@@ -208,7 +232,25 @@ def main():
     ap.add_argument("--system", default="win98rw")
     ap.add_argument("--kernel-kb", type=int)
     ap.add_argument("runs", nargs="+")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
+    results = os.path.join(a.out, "results.json")
+
+    def reference(path):
+        if not path:
+            return None
+        try:
+            for dest in (results, os.path.join(a.out, "report.md")):
+                if os.path.exists(dest) and os.path.samefile(path, dest):
+                    ap.error(f"output would overwrite {path}")
+            with open(path, encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or not isinstance(data.get("profiles"), dict):
+                ap.error(f"no profiles in {path}")
+            return data
+        except (OSError, ValueError) as err:
+            ap.error(str(err))
+
+    base, prev = reference(a.baseline), reference(a.prev)
 
     res = {"system": a.system, "profiles": {}}
     if a.system == "win98rw":
@@ -234,14 +276,22 @@ def main():
         r = {k: round(v, 3) if isinstance(v, float) else v for k, v in r.items()}
         r["icount_shift"] = int(shift)
         r["ram_mb"] = int(ram)
+        if a.system == "win98rw" and a.strict:
+            missing = list(invalid_metrics(r))
+            if missing:
+                r["incomplete"] = True
+                print(f"{name}: missing or invalid measurements:", *missing)
         res["profiles"][name] = r
 
+    if a.strict and prev:
+        try:
+            check_previous(res, prev)
+        except ValueError as err:
+            ap.error(str(err))
     os.makedirs(a.out, exist_ok=True)
-    with open(os.path.join(a.out, "results.json"), "w") as f:
+    with open(results, "w") as f:
         json.dump(res, f, indent=1, sort_keys=True)
 
-    base = json.load(open(a.baseline)) if a.baseline and os.path.exists(a.baseline) else None
-    prev = json.load(open(a.prev)) if a.prev and os.path.exists(a.prev) else None
     lines, regressions, behind = [], [], []
     title = "win98rw" + (f" {res['commit']}" if res.get("commit") else "")
     if res.get("cpu"):
@@ -308,12 +358,12 @@ def main():
         head += [f"> - {x}" for x in behind]
         head.append("")
     if regressions:
-        head.append(f"> [!WARNING]\n> **Worse than the last full run on `main` on {len(regressions)} "
+        head.append(f"> [!WARNING]\n> **Review {len(regressions)} "
                     f"metric{'s' if len(regressions) > 1 else ''}:**")
         head += [f"> - {x}" for x in regressions]
         head.append("")
     if not behind and not regressions and base:
-        head.append("Ahead of Windows 98 on every metric, nothing worse than the last full run on `main`.\n")
+        head.append("No measured loss against Windows 98.\n")
     lines[2:2] = head
     with open(os.path.join(a.out, "report.md"), "w") as f:
         f.write("\n".join(lines))

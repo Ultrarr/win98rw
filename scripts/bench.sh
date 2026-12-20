@@ -30,6 +30,19 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/cpu.sh"
 out=${BENCH_OUT:-$b/bench}
 mkdir -p "$out"
+args=()
+if [[ -n ${BENCH_PREV:-} ]]; then
+    if [[ ! -f $BENCH_PREV ]]; then
+        echo "Missing previous benchmark: $BENCH_PREV" >&2
+        # A first CI run can legitimately have no earlier artifact.
+        if [[ ${BENCH_STRICT:-0} == 1 ]]; then exit 1; fi
+    elif [[ $BENCH_PREV -ef $out/results.json || $BENCH_PREV -ef $out/report.md ]]; then
+        echo "Choose a separate BENCH_OUT to preserve $BENCH_PREV" >&2
+        exit 1
+    else
+        args+=(--prev "$BENCH_PREV")
+    fi
+fi
 "$qemu" --version | head -1
 fail=0
 names=()
@@ -62,8 +75,6 @@ for p in "486 486,tsc=on 20 5" "pentium pentium,mmx=on 32 3" "pentium3 pentium3 
     echo "ran $name in $(( $(date +%s) - start )) s"
     names+=("$name:$shift:$ram:$log")
 done
-args=()
-[[ -n ${BENCH_PREV:-} && -f ${BENCH_PREV:-} ]] && args+=(--prev "$BENCH_PREV")
 [[ ${BENCH_STRICT:-0} == 1 ]] && args+=(--strict)
 python3 "$root/tools/bench/bench.py" --build "$b" --baseline "$root/docs/bench/win98.json" \
     --out "$out" "${args[@]}" "${names[@]}" || fail=1

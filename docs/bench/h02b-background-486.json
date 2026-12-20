@@ -1,0 +1,64 @@
+{
+  "description": "Diagnostic kernel on QEMU 486, 20 MiB. Actual successful ATA writes. Report transient failure to cache after first successful completion for BG2 and BG4. No claim of actual media errors. See docs/BENCH.md.",
+  "cases": {
+    "bgcurrent": {
+      "transcript": ["BGCACHE 1 Q", "BGCACHE 1 C", "BGFILE id=1 early_close=0 verified=32768", "BGCACHE 2 Q", "BGCACHE 2 C", "BGCACHE 2 T", "bcache: a background write to disk 0 failed: lost", "BGFILE id=2 early_close=0 verified=32768", "BGCACHE 3 Q", "BGCACHE 3 C", "BGFILE id=3 early_close=1 verified=32768", "BGCACHE 4 Q", "BGCACHE 4 C", "BGCACHE 4 T", "bcache: a background write to disk 0 failed: lost", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "fsck_fat": 0,
+      "files": {
+        "1": {
+          "content_sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae",
+          "events": "QC"
+        },
+        "2": {
+          "content_sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8",
+          "events": "QCT"
+        },
+        "3": {
+          "content_sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739",
+          "events": "QC"
+        },
+        "4": {
+          "content_sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c",
+          "events": "QCT"
+        }
+      }
+    },
+    "bgfixed": {
+      "transcript": ["BGCACHE 1 Q", "BGCACHE 1 C", "BGFILE id=1 early_close=0 verified=32768", "BGCACHE 2 Q", "BGCACHE 2 C", "BGCACHE 2 T", "BGCACHE 2 Q", "BGCACHE 2 C", "BGFILE id=2 early_close=0 verified=32768", "BGCACHE 3 Q", "BGCACHE 3 C", "BGFILE id=3 early_close=1 verified=32768", "BGCACHE 4 Q", "BGCACHE 4 C", "BGCACHE 4 T", "BGCACHE 4 Q", "BGCACHE 4 C", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "fsck_fat": 0,
+      "files": {
+        "1": {
+          "content_sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae",
+          "events": "QC"
+        },
+        "2": {
+          "content_sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8",
+          "events": "QCTQC"
+        },
+        "3": {
+          "content_sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739",
+          "events": "QC"
+        },
+        "4": {
+          "content_sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c",
+          "events": "QCTQC"
+        }
+      }
+    }
+  },
+  "sha256": {
+    "bgcurrent/W98RW.SYS": "2ba6115ecfb384018809f582b3069eb888389e300ff20199903963654a6acbc5",
+    "bgcurrent/BGFILE.EXE": "a6cd74ab0ddcd66814cd4439558f6ccdc7b655d0b01dc80d7f15cfb1bd8ff02f",
+    "vxdbgcurrent-1.log": "b9266f54c7076a772b2605acc4cbcada5cd2361dc511140bd826429175c964b3",
+    "vxdbgcurrent-1-run.fsck": "e58e09f0b9d8e1ecf878704eb71b7c537e7d6cc5762da540232b2862176eb171",
+    "bgcurrent.c": "51660b2186181e13cc89f46c1be61b317bc2a1df21f0c4764333f315d5674b7d",
+    "bgfile.c": "8fd403ad8829b2822dbcc6b4aa4316c73a05466367b28fd70df5839b24eb5b94",
+    "bgobserve.py": "4f295f10acebc936353c48ac98dd81ac647d9e4026f3fae84c8d872705544404",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "bgfixed/W98RW.SYS": "9562a61131f21c5c7c75f108194eab05073e886b8ba6959c65ee95216d892ef9",
+    "bgfixed/BGFILE.EXE": "a6cd74ab0ddcd66814cd4439558f6ccdc7b655d0b01dc80d7f15cfb1bd8ff02f",
+    "vxdbgfixed-1.log": "3f10d0ce381485155eeb8dc0420360c4e17720047115e85a117cc9ee0249b8ac",
+    "vxdbgfixed-1-run.fsck": "7eb62463351e3d28b8ef01fe82fe565e1182885e44e37e0f08725a7e085f1208",
+    "bgfixed.c": "a0d65f621d7e74f3345320e7e491bff2df694a737edbc627f87a6f986535c2a5"
+  }
+}

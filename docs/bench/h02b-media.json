@@ -1,0 +1,99 @@
+{
+  "description": "Dedicated QEMU 486 20 MiB disposable images with two one-shot guest write errors, one in each file with no synthetic acknowledgement. See docs/BENCH.md.",
+  "cases": {
+    "bgcurrent": {
+      "transcript": ["BGCACHE 1 Q", "ata: write error at sector 14035: status 41 error 4", "BGCACHE 1 E", "bcache: a background write to disk 0 failed: lost", "BGFILE id=1 early_close=0 verified=32768", "BGCACHE 2 Q", "BGCACHE 2 C", "BGCACHE 2 T", "bcache: a background write to disk 0 failed: lost", "BGFILE id=2 early_close=0 verified=32768", "BGCACHE 3 Q", "ata: write error at sector 14167: status 41 error 4", "BGCACHE 3 E", "bcache: a background write to disk 0 failed: lost", "BGFILE id=3 early_close=1 verified=32768", "BGCACHE 4 Q", "BGCACHE 4 C", "BGCACHE 4 T", "bcache: a background write to disk 0 failed: lost", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "fsck_fat": 0,
+      "targets": [14023, 14151],
+      "files": {
+        "1": {
+          "bytes": 32768,
+          "different": 18360,
+          "events": "QE",
+          "sha256": "ff9c703118f862ddc6dc8a778c61f6e31c125d8469dbbdb2479362f7af8ab924"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "events": "QCT",
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 16320,
+          "events": "QE",
+          "sha256": "33b5d2cec156688c44aff44d08a1e03630686b46900312559dfc9d5413fc7bfa"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "events": "QCT",
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "cold_read": {
+        "fsck_fat": 0,
+        "lines": ["BGREAD id=1 bytes=32768 wrong=18360", "BGREAD id=2 bytes=32768 wrong=0", "BGREAD id=3 bytes=32768 wrong=16320", "BGREAD id=4 bytes=32768 wrong=0"],
+        "exit_code": 1
+      }
+    },
+    "bgfixed": {
+      "transcript": ["BGCACHE 1 Q", "ata: write error at sector 14035: status 41 error 4", "BGCACHE 1 E", "BGCACHE 1 Q", "BGCACHE 1 C", "BGFILE id=1 early_close=0 verified=32768", "BGCACHE 2 Q", "BGCACHE 2 C", "BGCACHE 2 T", "BGCACHE 2 Q", "BGCACHE 2 C", "BGFILE id=2 early_close=0 verified=32768", "BGCACHE 3 Q", "ata: write error at sector 14167: status 41 error 4", "BGCACHE 3 E", "BGCACHE 3 Q", "BGCACHE 3 C", "BGFILE id=3 early_close=1 verified=32768", "BGCACHE 4 Q", "BGCACHE 4 C", "BGCACHE 4 T", "BGCACHE 4 Q", "BGCACHE 4 C", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "fsck_fat": 0,
+      "targets": [14023, 14151],
+      "files": {
+        "1": {
+          "bytes": 32768,
+          "different": 0,
+          "events": "QEQC",
+          "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "events": "QCTQC",
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 0,
+          "events": "QEQC",
+          "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "events": "QCTQC",
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "cold_read": {
+        "fsck_fat": 0,
+        "lines": ["BGREAD id=1 bytes=32768 wrong=0", "BGREAD id=2 bytes=32768 wrong=0", "BGREAD id=3 bytes=32768 wrong=0", "BGREAD id=4 bytes=32768 wrong=0"],
+        "exit_code": 0
+      }
+    }
+  },
+  "sha256": {
+    "vxdbgcurrent-medium.log": "20c638fa68d0354e206a0c5c8513d6f6741c905a4ff78bdc6ae62515bc8b5a2c",
+    "vxdbgcurrent-medium.conf": "d0d22abe7d46f84cc2d61f5cf000d9b241c4d6139c8681f4ee422c7709205faf",
+    "vxdbgcurrent-medium-run.fsck": "db2a9eb89840583e87c0bf0d2a33ee730ffbe9466dc4ecc4edd58992d1cb9e0a",
+    "bgcurrent/W98RW.SYS": "2ba6115ecfb384018809f582b3069eb888389e300ff20199903963654a6acbc5",
+    "bgcurrent/BGFILE.EXE": "a6cd74ab0ddcd66814cd4439558f6ccdc7b655d0b01dc80d7f15cfb1bd8ff02f",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdbgcurrent.img": "945a269ab34d5c6285b581e9112c7bf8534d3dc2318869bba8caba1db16949df",
+    "vxdbgfixed-medium.log": "5b5608b1d4753456702a39452c483aa0a8f296a1207dd5b4af33d3d479eb2128",
+    "vxdbgfixed-medium.conf": "d0d22abe7d46f84cc2d61f5cf000d9b241c4d6139c8681f4ee422c7709205faf",
+    "vxdbgfixed-medium-run.fsck": "59e4e542b340dfcd0fdf030316587fd4d0aaa51a0bfde526a05dbd26f5995d8b",
+    "bgfixed/W98RW.SYS": "9562a61131f21c5c7c75f108194eab05073e886b8ba6959c65ee95216d892ef9",
+    "bgfixed/BGFILE.EXE": "a6cd74ab0ddcd66814cd4439558f6ccdc7b655d0b01dc80d7f15cfb1bd8ff02f",
+    "vxdbgfixed.img": "aca565e8a4b58b82c50f23db0ff1b2605c56165e1681220de1c25e1c7c3c3db1",
+    "vxdreadbgcurrent-1.log": "e1e97d12ff02b8e977b838b17a382d32c6f469a8d7221d1b178384051013f16e",
+    "vxdreadbgcurrent-1-run.fsck": "436b025c385f7dbe76fbd3ab7be232fc27f0750b27f73ceb4d2db1d81754f45c",
+    "BGREAD.EXE": "36e3cd8ed1efddff4076b7e9cc93dcbccad7dc4840191499e0bae213f1965162",
+    "bgread.c": "546d335b1a4050fcb3d4026ae1473369c31307e78ebc735e8883d7981259cdaf",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "vxdreadbgfixed-1.log": "1a89591a3c989c65b2e31ba9db00a6dc064d9c0ac0505672222bc6673bdb4cb2",
+    "vxdreadbgfixed-1-run.fsck": "88219026e1ae2b711d87f410d6e8f80f8709838097e5ea878f480f3dbcabf46b"
+  }
+}

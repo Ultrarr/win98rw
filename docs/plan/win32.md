@@ -201,14 +201,106 @@ failure in an active driver or game.
 | ID | State | Next result |
 |---|---|---|
 | H01 | Done, no recurrence | After five clean isolated runs, three [ordered runs with K32_HEAPCHECK](../testing/win32.md#wine-sequence-through-d3d9-stateblock) on b63936f matched all 23 entries through D3D9 stateblock. No heap damage was reported. If it recurs, preserve the first diagnostic and minimize the preceding sequence. |
-| H02 | Measure first | Compare another thread's progress during reads, cached writes and writes past the cache. Record blocked time and verify the file contents. |
-| H03 | Separate loader check | Measure DLL loader waits and internal reads. Test concurrent loads, unload, failed imports and retry. The lifetime fix in #419 does not measure blocking. |
+| H02 | Traced with I09 | [49 synchronous drains per 64 writes](../BENCH.md#stage-0-follow-up) account for most of the write stall. WAIT_COLD forced 1026 misses on the internal INI read. Compare both controls on the same fixture before accepting a yield. |
+| H03 | Traced with I09 | [Cold, warm and competing loads](../BENCH.md#stage-0-follow-up) separated explicit reads, mapping, callback and lock time. Keep the loader lock across provisional imports. Require evidence of a separate desktop benefit before moving a read. |
 | H04 | Driver and installer cases | Keep W16TEST 72 for NE fixups 11 and 13 (#446). Repeat [ATIR3](display.md#c01-rage-pro) and reduce new differences to a small Win16 test. |
 | H05 | On regression | Start at the first Wine `WORSE` result or program failure and compare with SE. Review changes to skips separately from API fixes. Keep the H01 sequence reproducible. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
 shared with the kernel.
+
+### Disk and loader waits
+
+Follow the [work order](../PLAN.md#responsiveness-on-the-486). Collect
+both baselines before changing either path. Test a slow IDE disk and
+the normal cached path separately. Reuse [KIO](../cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)
+only where retrying the operation is safe.
+
+| ID | State | Change and acceptance check |
+|---|---|---|
+| H02a | Fix under test after H02, H03 and H08a | [Five handle reuse cases and a partial fault](../BENCH.md#file-integrity-and-progress) passed with close tracking. Both profile writers preserved all 524307 bytes after a read failure. The extra disk wait slowed lookup by 88% and missed reuse of the same file. Keep it off. The first [desktop pairs](../BENCH.md#h02a-desktop-and-compatibility) passed by median. The repeat exceeded I09's boot limit on both builds. Investigate the spread and repeat the disk timer and CPU checks. |
+| H02b | Default corrections under test after H02a | Complete the [write checks](#h02b-write-checks) in order. Keep K32_WRITE_PASS off by default. Allow a wait for cache space only between completed portions. Never replay a committed write. |
+| H03a | Diagnostic only, after H02b | [Forced overlap after a private read](../BENCH.md#h03a-forced-loader-overlap) passed three boots. [An unforced 3584-byte read](../BENCH.md#h03a-progress-during-the-read) gave zero useful peer progress in all 24 runs. [A 32 KiB section read](../BENCH.md#h03a-section-read) advanced the peer on 3/3 isolated first loads at 1 MiB/s but added 2.749 ms by median. The same probe gave zero progress under host load. Keep both experiments off. Verify owner cleanup before enabling any wait. Stage one measured loader read in private storage before publishing the module. Preserve the process loader lock's ordering and recheck module identity after a wait. Race two loads of the same DLL and load an unrelated DLL in another process. The independent process must progress. No caller may observe unresolved imports. |
+| H03b | Controls only, after H03a | [Failures, retry and exit](../BENCH.md#h03b-failure-and-retry-controls) matched SE, including a second win98rw run with delayed process callbacks. [Twelve waits before rollback](../BENCH.md#h03b-wait-before-rollback) preserved the error, visibility and retry sequence. [Owner and callback observations](../BENCH.md#h03b-loader-ownership-and-callbacks) found a pending module by name before rollback and matched all 156 process callbacks. [Three local W32TEST boots](../BENCH.md#h03b-w32test-with-forced-waits) passed 19 stops each. Check cleanup if the owner exits. Repeat [W32TEST 130–134](../testing/win32.md#shared-dll-data) for each candidate, including failed import, refused attach, retry, last unload and process exit. Compare attach/detach counts, shared and private counters and the next clean reload with SE. Run `test-kernel32` and `test-w16`, including W16FAIL. |
+
+#### H02b write checks
+
+1. **Counts and ownership.** Keep the committed offset and byte count
+   across a short write or a full disk. A [fault after 511 bytes](../BENCH.md#h02b-write-experiments)
+   exposed an undercount in all three trials. The isolated correction
+   passed all three. [Four output races](../BENCH.md#reusing-a-file-handle-during-output)
+   and [two writers, termination and denial](../BENCH.md#file-handles-on-thread-exit)
+   passed on both corrected variants. The [default file tests](../BENCH.md#h02b-default-file-checks)
+   preserved counts and bytes. [NODECAP](../BENCH.md#h02b-capacity-check-before-create)
+   confirmed that checking capacity in KFS prevented creation of an empty
+   file on error 4. [FATFSD](../BENCH.md#h02b-fatfsd-create-ordering)
+   also created a file on error 8 in a host model. Check both errors
+   on a guest using the FAT provider through IFSMgr.
+2. **Durability.** [Commit errors](../BENCH.md#h02b-commit-errors)
+   disappeared in both the kernel and KERNEL32. A [synchronous retry](../BENCH.md#h02b-writeback-retry)
+   preserved dirty data, metadata and the pending drive flush in a
+   private build. A [host cache trial](../BENCH.md#h02b-background-write-controls)
+   recovered all ten simulated write failures. [Two 486 boots](../BENCH.md#h02b-background-completion-on-the-486)
+   confirmed retry of reported completion failures with an open or
+   already closed handle. [Two actual emulated write errors](../BENCH.md#h02b-failed-background-transfers)
+   left 34680 wrong bytes on the current path, confirmed by cold read.
+   The trial recovered both. [Delayed metadata retry](../BENCH.md#h02b-metadata-at-final-close)
+   restored both lengths after final close but [blocked rename and delete](../BENCH.md#h02b-operations-after-close).
+   One immediate retry passed those tests. Persistent faults [exhausted all 128 nodes](../BENCH.md#h02b-file-node-limit)
+   and unmount dropped every pending update in a host model. [Checking
+   before create and unmount](../BENCH.md#h02b-admission-and-unmount)
+   preserved updates but still blocked the other volume when all files
+   were open at once. [One extra node](../BENCH.md#h02b-capacity-for-a-second-volume)
+   admitted one unrelated file in the model and [on a second ATA drive](../BENCH.md#h02b-two-volumes-at-the-node-limit)
+   with 123 pending files. Check simultaneous failures on two volumes,
+   media replacement and deletion without an intervening reopen.
+   [Returning 31 on remount](../BENCH.md#h02b-remount-through-ifsmgr)
+   let another provider take the volume in eight host cases.
+   Check one failed request followed by a successful retry, a newer
+   write to the same sector, a busy cache and a second file on the same
+   volume. Verify the [pattern](../testing/win32.md#focused-file-controls)
+   after flush, reopen, a cold boot and directly on the disk copy.
+   Require a separate read-only FAT check. Closing a file must retain
+   the existing lazy write policy.
+3. **Peer progress.** [WRITEC](../BENCH.md#file-integrity-and-progress)
+   stalled despite correct bytes after reboot. The [same executable](../BENCH.md#h02b-same-writec-on-four-builds)
+   still stalled in FILECTRL on the default build. A [separate trial](../BENCH.md#h02b-write-experiments)
+   reduced the median write gap from 559 to 17 ms on the guest clock.
+   The [calibrated clock](../BENCH.md#checking-the-write-clock) gave
+   a 43 ms peak after a drain. The [combined repeat](../BENCH.md#h02b-isolated-write-repeat)
+   peaked at 44 ms during writes and 257 ms in flush. [Batches of 64 sectors](../BENCH.md#h02b-bounded-flush)
+   cut the median peer gap during [synchronous writes](../BENCH.md#h02b-flush-phases)
+   to 7 ms but added 43 ms to the total. [Larger batches](../BENCH.md#h02b-flush-batch-sizes)
+   reduced the median overhead but increased stalls. [Reading during flush](../BENCH.md#h02b-reading-during-flush)
+   gave 8 and 3 verified reads at 64 and 128 sectors. Six cold boots
+   matched. Force close, reuse and a write failure between batches.
+   Preserve the same counts and measure total time in each run.
+4. **Regression checks.** [Copy times recovered](../BENCH.md#h02b-four-way-read-repeat)
+   and the 256 KiB slowdown [did not repeat under tracing](../BENCH.md#h02b-time-inside-file-calls-and-switches)
+   with DISKWAIT=OFF. Retain the 4845 ms copy outlier. With waits on,
+   [five of six pairs](../BENCH.md#h02b-timer-repeat) had slower copies
+   on the default build. The difference [fell below 1% on snapshots](../BENCH.md#h02b-copy-on-snapshots).
+   [Nine full-copy pairs](../BENCH.md#h02b-copy-on-full-disk-copies)
+   gave +2.8% against H02a. Check the remaining _hread timer difference. [Three main boots](../BENCH.md#h02b-default-compatibility)
+   passed with unchanged KERNEL32 exports. [Desktop and memory](../BENCH.md#h02b-default-desktop-and-memory)
+   matched H02a within limits. Boot still exceeded fixed I09 on all four
+   images. Keep FSTEST and SWAPTEST passing, repeat the 486 suite and
+   review the remaining compatibility checks before enabling the pass.
+
+### System DLL preemption
+
+Keep the existing shared-area exclusion by default. An explicit wait
+needs a review of its callers even before timer preemption starts.
+Use [the same 486 controls](../testing/win32.md#responsiveness-on-the-486)
+when enabling each new operation.
+
+| ID | State | Change and acceptance check |
+|---|---|---|
+| H08a | Sampled during H02–H03 | [Shared PCs with another process runnable](../BENCH.md#stage-0-follow-up) include vendor return sites. [Re-entry review](../testing/win32.md#where-to-trace-the-waits) covers the measured paths. Apply it again before each new switch point. |
+| H08b | After G10d | Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
+| H08c | After H08b | Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
+| H08d | After H08c | Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
 
 ## Other gaps
 
