@@ -4417,6 +4417,65 @@ They cannot establish a safe stack size for arbitrary drivers or nested
 interrupts. The one-page setting applies only to the two isolated probes.
 The test does not measure switching speed or the maximum queue length.
 
+### G10d burst signals and deferred termination
+
+[Results and hashes](bench/g10d-burst.json) at `559c01a`.
+[VBTEST and BURSTVXD](../tools/bench/vxdstack/README.md#burst-signals-timer-irq-and-deferred-termination)
+ran unchanged on two Windows 98 SE snapshots at 20 MiB and one fresh
+win98rw disk at each of 20 and 8 MiB. All used QEMU TCG, CPU 486, IDE,
+Cirrus and no instruction counting. Only win98rw used a paired private
+kernel and KERNEL32.DLL. The controller admitted threads 1, 2 and 3 in
+that order with low, high and normal priority.
+
+| Round | SE boot 1 | SE boot 2 | win98rw 20 MiB | win98rw 8 MiB |
+|---|---|---|---|---|
+| Three posts in one call | 213 | 231 | 231 | 231 |
+| Unrelated timeout, then three posts from a timer | 231 | 231 | 231 | 231 |
+| Terminate 2, post twice, check handles, post once | 231 | 231 | 231 | 231 |
+| Repeat first round with three new threads | 231 | 231 | 231 | 231 |
+
+Numbers are driver return IDs immediately after Wait_Semaphore.
+Multiple No_Switch posts allow several calls to become eligible before
+the first one returns. SE showed two permutations. The lab drains
+tokens by highest live priority, with FIFO for ties. The first SE
+permutation differed from both win98rw boots. Both exactly matched the
+second SE boot. All four boots gave three distinct returns on three
+posts in every round.
+
+In round two a global timeout posted nothing and scheduled the second
+callback. That callback checked zero returns before signalling three
+times with interrupts masked. The controller ran a busy loop between
+clock samples. On win98rw all three posts occurred during IRQ0. The
+kernel counted tokens without switching inside the callback. After
+dispatch it checked for a safe protected-mode return to the interrupted
+controller, allowing for an intervening V86 BIOS frame. The test
+observes the callback sequence on SE without inspecting its kernel.
+
+An initial SE probe expected the remaining two threads to finish on
+two signals after TerminateThread. It timed out. The driver had already
+returned to callers 2 and 3, leaving 1 blocked. The revised third round
+recorded the following sequence on both systems.
+
+1. TerminateThread on waiter 2 succeeded. GetExitCodeThread immediately
+   reported 77. A zero-time wait still returned WAIT_TIMEOUT (258).
+2. After two posts, 2 and 3 had finished. Thread 1 still waited.
+3. The last post released 1. Waiter 2 had returned from the driver and
+   never reached the application's success marker after DeviceIoControl.
+   Its final exit code was 77. Only IDs 1 and 3 set their markers.
+
+The private DLL keeps the thread handle unsignalled and the thread
+slot live until the driver returns. It then completes the forced exit
+at the IOCTL boundary. Without a signal the request can stay pending.
+All rounds released three stack pages, and both win98rw guests unloaded
+the driver. The same kernel and DLL passed QUEUEVXD at 20 MiB and both
+40-caller SCALEVXD rounds at 8 MiB. All four win98rw volumes passed
+read-only FAT checks.
+
+The probe holds the handles open and uses a single process and
+semaphore. It does not cover arbitrary device IRQs, immediate switching
+with Signal_Semaphore, process teardown, last close, or unloading a
+driver with a pending call. Production dispatch remains unchanged.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

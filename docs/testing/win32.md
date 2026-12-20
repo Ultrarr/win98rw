@@ -654,6 +654,14 @@ before metadata. Reserving one for every [possible thread](../../kernel/dpmi.h)
 would cost 32 MiB. Measure actual peak depth including IRQs. Exercise
 the wake path when all available stacks are in use.
 
+For [burst signals and termination](../BENCH.md#g10d-burst-signals-and-deferred-termination),
+use the [paired private kernel and KERNEL32](../../tools/bench/vxdstack/README.md#burst-signals-timer-irq-and-deferred-termination).
+Keep separate observations for the return from the VxD, the application
+marker after DeviceIoControl, the thread's exit code and the signalled
+state of its handle. Require all three driver returns, including the
+terminated thread, and exactly two application success markers in the
+termination round. Record differences in order across SE boots.
+
 Keep buffers valid across another process entering the kernel.
 [Temporary page pins](../../kernel/mm.c) are cleared on the next
 [entry from a program](../../kernel/cpu.c). Check the contents and
