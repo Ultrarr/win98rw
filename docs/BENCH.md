@@ -4083,6 +4083,31 @@ or that the interrupted loader call released its resources. Check
 the callback separately and repeat in a new process before enabling
 a wait. The test changed no loader code.
 
+### H03b competing loads before open
+
+[Five single boots](bench/h03b-preopen.json) used the same
+[LOADRACE probe](testing/win32.md#competing-loads-before-opening-a-dll)
+on plain QEMU 486 with 20 MiB. The Windows 98 SE snapshot, I09,
+the new WriteFile default and a traced build stopped the requesting
+thread outside LoadLibraryA. Only the final diagnostic run stopped
+inside the call, before opening the file. The second thread loaded
+WAITDLL and a separate process loaded and released LOADPEER while
+the first thread waited.
+
+All five runs agreed in both cases. When the second thread kept its
+reference, the diagnostic lookup found one attached reference. The
+first thread acquired the same handle and both releases were needed.
+When the second thread unloaded first, the lookup found no mapping.
+Both cases resolved all five imports, unloaded and reloaded cleanly.
+The two traces returned reference counts 1, 2, 1, 1, 1, 1. The four
+win98rw disks passed read-only FAT checks.
+
+The hook used a fixed path and held no open file or pending module
+across the wait. This covers rechecking the name before opening.
+It gives no timing result, no test of caller string lifetime and no
+reason to switch inside a read or interrupt process attach. The
+production loader is unchanged.
+
 ### G10b synchronous stack samples
 
 Three [plain 486 boots](bench/g10b-stack.json) recorded seven stack

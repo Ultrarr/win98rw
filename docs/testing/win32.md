@@ -881,6 +881,33 @@ timing disks free of these files.
   last release, exit and reload against [SE](../BENCH.md#h03b-failure-and-retry-controls).
   A delayed callback must return from Sleep before the count is read.
 
+#### Competing loads before opening a DLL
+
+Build `make CPU=486 B="$b" "$b"/LOADRACE.EXE` and install the EXE
+alongside WAITDLL.DLL, LOADTEST.EXE and LOADPEER.DLL on a fresh disk.
+Use `W32RUN LOADRACE` on win98rw and `LOADRACE.EXE` on SE. Run only
+one instance at a time. The named events are shared with LOADTEST.
+
+In both cases a competing thread loads WAITDLL and the independent
+LOADTEST process loads and frees LOADPEER. The first thread then calls
+LoadLibrary. In the keep case require the same handle and a live module
+after one release. In the drop case the competing thread must have
+removed its mapping before the first thread continues. Both cases
+check all five imports, final removal and a new load after release.
+Require the two E9 records ending in `peer=0 imports=5 fresh=1 remaining=0`
+in keep then drop order, followed by `LOAD14 PASS`.
+
+For a private diagnostic DLL only, `/G` moves the barrier inside
+LoadLibraryA before the first file open. The test passes K or D,
+the requesting thread ID and the stage and resume handles in H14_GATE
+as three eight-digit hexadecimal fields following the case letter.
+The designated thread must own the loader once, outside a static load.
+Check that WAITDLL is absent, release the lock, signal stage and wait
+up to eight seconds for resume. Reacquire the lock, revalidate ownership
+and look up the module afresh. Expect one attached reference for keep
+and no mapping for drop. Preserve the last error. Do not carry any
+module pointer across the wait or install this hook in the default DLL.
+
 #### Normal exit of the loading thread
 
 Build `make CPU=486 B="$b" "$b"/LDOWNER.EXE "$b"/LDGATE.DLL`.
