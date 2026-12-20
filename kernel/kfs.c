@@ -178,6 +178,18 @@ static struct fnode *node_find(u32 vi, const struct dpos *p)
     return NULL;
 }
 
+/* Check before creating a directory entry. Existing files can share
+ * their node even when the table is full. */
+int kfs_node_available(void)
+{
+    if (nodes_top < MAX_NODES)
+        return 1;
+    for (u32 i = 0; i < MAX_NODES; i++)
+        if (!nodes[i].used)
+            return 1;
+    return 0;
+}
+
 static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent *e)
 {
     struct fnode *f = node_find(vi, p);
@@ -227,8 +239,10 @@ static int node_sync(struct fnode *f)
         f->time = e.time;
     }
     e.adate = e.date;
-    f->flags &= (u8)~F_DIRTY;
-    return fat_put_dirent(v, &f->pos, &e);
+    int status = fat_put_dirent(v, &f->pos, &e);
+    if (!status)
+        f->flags &= (u8)~F_DIRTY;
+    return status;
 }
 
 static void node_put(struct fnode *f)
@@ -241,13 +255,18 @@ static void node_put(struct fnode *f)
     f->used = 0;
 }
 
-static void sync_all(void)
+/* Record which disks still owe metadata, even if the data sectors
+ * themselves can be written. A later commit can retry an open file. */
+static u32 sync_all(void)
 {
+    u32 failed = 0;
     for (u32 i = 0; i < MAX_NODES; i++)
-        if (nodes[i].used)
-            node_sync(&nodes[i]);
+        if (nodes[i].used && node_sync(&nodes[i]))
+            failed |= 1u << vols[nodes[i].vol].dev;
     for (u32 i = 0; i < nvols; i++)
-        fat_flush_info(&vols[i]);
+        if (fat_flush_info(&vols[i]))
+            failed |= 1u << vols[i].dev;
+    return failed;
 }
 
 #define RUN_TICK 64                 /* at most this many sectors per tick */
@@ -279,10 +298,10 @@ static void wait_report(void)
 }
 #endif
 
-static void flush_all(void)
+static u32 flush_all(void)
 {
-    sync_all();
-    bc_flush(-1);
+    u32 failed = sync_all();
+    return failed | bc_flush_errors(-1);
 }
 
 /* IRQ 0: a second after the first change the cache goes out: in the
@@ -546,7 +565,7 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
             break;                  /* the disk is full: a short count */
         u32 c = node_clus(f, k);
         if (!c)
-            return E_GEN;
+            goto failed;
         u32 in = p & (csize - 1), avail = csize - in, cc = c;
         while (avail < n - *done) {
             u32 nx = fat_get(v, cc);
@@ -572,7 +591,7 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
             u32 sstart = p - so;
             struct bcb *b = sstart >= old ? bc_new(v->dev, lba) : bc_get(v->dev, lba, 0);
             if (!b)
-                return E_GEN;
+                goto failed;
             if (sstart >= old)
                 memset(b->data, 0, 512);
             memcpy(b->data + so, buf + *done, m);
@@ -582,7 +601,7 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
         } else {
             u32 ns = avail / 512;
             if (bc_write(v->dev, lba, ns, buf + *done))
-                return E_GEN;
+                goto failed;
             *done += ns * 512;
         }
         if (pos + *done > f->size)
@@ -591,6 +610,33 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
     f->attr |= A_ARC;
     f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     return 0;
+
+failed:
+    /* Earlier pieces have already advanced the caller's count and the
+     * in-memory length. Publish those even if the next transfer fails. */
+    if (*done) {
+        f->attr |= A_ARC;
+        f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+        nodes_dirty = 1;
+    }
+    /* The first node_grow may have allocated the whole request. Only
+     * trim an extension. Keep everything up to the greater of the old
+     * end and the accepted prefix, including an existing partial cluster. */
+    if (pos + n > f->size && f->first && !(f->flags & F_SWAP)) {
+        if (!f->size) {
+            if (!fat_free_chain(v, f->first))
+                f->first = 0;
+        } else {
+            u32 last = node_clus(f, (f->size - 1) >> cs);
+            if (last) {
+                u32 tail = fat_get(v, last);
+                if (!fat_is_eoc(v, tail) && !fat_set(v, last, 0x0FFFFFFF))
+                    fat_free_chain(v, tail);
+            }
+        }
+        f->ck = f->cc = f->nrun = 0;
+    }
+    return E_GEN;
 }
 
 /* the file ends at size: clusters past it go, or zeros fill up to it */
@@ -887,15 +933,8 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
         return E_FNF;
     if (is_device(t.name))
         return E_ACC;
-    /* A failed create must not leave an empty directory entry. Until
-     * the high-water mark reaches the limit there is always a free slot. */
-    if (nodes_top == MAX_NODES) {
-        u32 i = 0;
-        while (i < MAX_NODES && nodes[i].used)
-            i++;
-        if (i == MAX_NODES)
-            return E_MANY;
-    }
+    if (!kfs_node_available())
+        return E_MANY;
     k = fat_create_long(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC), 0, &e, &pos);
     if (k)
         return k == E_FULL ? E_ACC : k;
@@ -3257,16 +3296,21 @@ void kfs_vendor_call(struct regs *r)
         r->esi = total;
         break;
     }
-    case W98RW_FS_COMMIT:
+    case W98RW_FS_COMMIT: {
+        /* Keep the global flush but report only errors on this disk.
+         * Handle zero requests a commit of all disks. */
+        u32 devices = ~0u;
         if (r->ebx) {
             if (!(h = handle(r->ebx))) {
                 k = E_HANDLE;
                 break;
             }
-            node_sync(&nodes[h->node]);
+            devices = 1u << vols[nodes[h->node].vol].dev;
         }
-        flush_all();
+        if (flush_all() & devices)
+            k = E_GEN;
         break;
+    }
     case W98RW_FS_VOLUME: {
         struct vol *v = kfs_vol(r->ebx);
         u32 p = base + r->esi;

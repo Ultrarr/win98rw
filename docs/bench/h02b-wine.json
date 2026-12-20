@@ -30,7 +30,11 @@
     "winedxs.img": "804d696793dd48b02aa52971a4a89ee183d15045e3f00e8570b937f60745e50c",
     "winedxs-1.log": "06db02e59858d17d8d1339342ec9fd0a1cc8cd6d3705e3f06d0ad38367b33951",
     "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
-    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816"
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "winedxcap.img": "3faea70113d1a5e5591c39369a1b9ff6c0994bf0c84727d8688b7af82744101f",
+    "winedxcap-1.log": "7f9cd8694af903462d76e9f83a37c0845a62c8b8ad21e758ecfc3d57cf4912c9",
+    "cap/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db"
   },
   "fields": ["tests", "failures", "skipped"],
   "runs": {
@@ -67,6 +71,11 @@
     "winedxs-1": {
       "count": 24,
       "build": "safe",
+      "passed": true
+    },
+    "winedxcap-1": {
+      "count": 24,
+      "build": "cap",
       "passed": true
     }
   },
@@ -111,6 +120,9 @@
     },
     "winedxheap-3": {},
     "winedxs-1": {
+      "dsound:dsound8": [5292, 0, 2]
+    },
+    "winedxcap-1": {
       "dsound:dsound8": [5292, 0, 2]
     }
   }

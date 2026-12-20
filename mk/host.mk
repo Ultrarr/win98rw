@@ -22,6 +22,17 @@ $(B)/host/vflattest: tests/host/vflattest.c kernel/vflat.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
 
+$(B)/host/cachetest: tests/host/cachetest.c kernel/bcache.c kernel/kfs.h kernel/kernel.h kernel/types.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
+
+$(B)/host/shortwrite.inc: tests/host/shortwrite.py kernel/kfs.c
+	@mkdir -p $(B)/host
+	python3 $< $@
+
+$(B)/host/shortwrite: tests/host/shortwrite.c $(B)/host/shortwrite.inc tests/host/cachetest.c kernel/fat.c kernel/bcache.c kernel/kfs.h kernel/kernel.h kernel/types.h
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -I$(B)/host -o $@ $<
+
 $(B)/host/banktest: tests/host/banktest.c w32/gdi32/bank.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
@@ -57,9 +68,11 @@ HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
-check-kernel: $(B)/host/vflattest $(B)/host/settingtest
+check-kernel: $(B)/host/vflattest $(B)/host/settingtest $(B)/host/cachetest $(B)/host/shortwrite
 	$(B)/host/vflattest
 	$(B)/host/settingtest
+	$(B)/host/cachetest
+	$(B)/host/shortwrite
 
 check-gdi32: $(B)/host/banktest $(B)/host/chiptest
 	$(B)/host/banktest

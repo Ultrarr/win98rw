@@ -165,15 +165,22 @@ $(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c
 $(B)/INIRACE.EXE: tools/diskbg/inirace.c
 $(B)/WRITEC.EXE: tools/diskbg/writecheck.c
 $(B)/NODECAP.EXE: tools/diskbg/nodecap.c
+$(B)/FSDCAP.EXE: tools/diskbg/fsdcap.c
 $(B)/IOLIFE.EXE: tools/diskbg/iolife.c
 $(B)/MEMCHECK.EXE: tools/diskbg/memcheck.c
 $(B)/FILECTRL.EXE: tools/diskbg/filectrl.c
 $(B)/LOADTEST.EXE: tools/diskbg/loadtest.c
 $(B)/LOADFAIL.EXE: tools/diskbg/loadfail.c
+$(B)/LDOWNER.EXE: tools/diskbg/ldowner.c
 $(B)/WAITPROB.EXE $(B)/INIRACE.EXE $(B)/WRITEC.EXE $(B)/MEMCHECK.EXE \
-$(B)/IOLIFE.EXE $(B)/FILECTRL.EXE $(B)/LOADTEST.EXE $(B)/LOADFAIL.EXE $(B)/NODECAP.EXE:
+$(B)/IOLIFE.EXE $(B)/FILECTRL.EXE $(B)/LOADTEST.EXE $(B)/LOADFAIL.EXE \
+$(B)/NODECAP.EXE $(B)/FSDCAP.EXE $(B)/LDOWNER.EXE:
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/LDGATE.DLL: tools/diskbg/ldowner.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -DH03_GATE_DLL -e _entry@12 -o $@ $< -lkernel32 -lgcc
 
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)

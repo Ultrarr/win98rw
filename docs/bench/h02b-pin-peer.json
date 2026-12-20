@@ -1,0 +1,147 @@
+{
+  "description": "Same FILECTRL and WRITEC in four rotating rounds. Plain 486 20 MiB. Concurrent 32 KiB reads completed during a 2 MiB write. r I09, p previous shared check, d direct update, w same kernel with the optional pass DLL. See docs/BENCH.md.",
+  "order": ["rpdw", "pdwr", "dwrp", "wrpd"],
+  "builds": {
+    "r": ["486", "486"],
+    "p": ["room", "room"],
+    "d": ["dwrite", "dwrite"],
+    "w": ["dwrite", "coop"]
+  },
+  "sha256": {
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "fresh486/WRITEC.EXE": "beecf6ed9885a0dd61a9ad2cb8ee5ae5b387264f67bd099a9114e4785a462fc5",
+    "vxdpeerr.img": "fcc0e7532f63396b140a43b3d69e9ead249fd48ebdf4ebece27ec04f9523de12",
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdpeerp.img": "8e8d29e330116cbb8b64ec2d45a88170240de97aa914627c417d7bdb90ef46bc",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "dwrite/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdpeerd.img": "0655a93d1e09663248bf4134b49dcd7a0463eabed384a0e4c017e6d4f4e87eb3",
+    "coop/KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+    "vxdpeerw.img": "784df0cd085cf9c45f4dd87cab0b0d6ad59712152e9de14ff6b12e0e87039df4",
+    "peerwrite.ps1": "c49a94366c8e6b94aeb159f5c132712fa97c4a821c1c891c2d278a717647ffda",
+    "peerwrite.py": "9374dbbd56d1f07cfeec9231b515cbffb7b992a46c7f99a13a4320537a3db4ed",
+    "diagnose.py": "e6bc7d4dbda327095a85b47e583b037449f809786de0e3cc5d77177815c1c64c",
+    "vxdpeerr-pw1.log": "e3efab719be706d556cee923da0ef19f1af2f87031ecd7a1a24a1f987cd877be",
+    "vxdpeerp-pw1.log": "b611c8205f2c4d7a13022d55d78041619a841523edbbde2456f095609674b7b9",
+    "vxdpeerd-pw1.log": "51145cedae990f18104ca03a141d1c9e53998297ebaeabf3c0658224fd2d297e",
+    "vxdpeerw-pw1.log": "d553c5b028b0250f781c0f7469cd7b3cded9fce923152a0f75f8248faa3b81a1",
+    "vxdpeerp-pw2.log": "67cc8149183dbc4fae15ac7a52debf56b9d1c417c7719b1a1139563bef4a557b",
+    "vxdpeerd-pw2.log": "7c235c1cedc774256dae1dd226b3fca87011c95fcd0ddda4e4cd07bf48ac149f",
+    "vxdpeerw-pw2.log": "67773114a3cb9f1fc37650490042e437f796f37162d8cbd912ac3e8268680b5b",
+    "vxdpeerr-pw2.log": "c0dee6ece61ceccbf15a70264317fb837198c0371da48840f0aa5300f29aeabd",
+    "vxdpeerd-pw3.log": "77ea891d6b87a9d32a98199bfdddb9cad7a17f3be1ed27d1b7932d5f65a3fbcd",
+    "vxdpeerw-pw3.log": "59dac6ab8d975e7edd5abcb7f19956660134b2738bdc7185906132f90de4c93e",
+    "vxdpeerr-pw3.log": "c1013c8bfbee379d9d9667c5c7e2fca27718706cfb39cb1edbd5c96125c027dc",
+    "vxdpeerp-pw3.log": "6f96174c2e7584d457d883fa285ae7688870efb4d20cd95cd663cd8ddb1e92b0",
+    "vxdpeerw-pw4.log": "362786262578b6604f754d9a632c5c41345d54935e053563e4358668abbbe835",
+    "vxdpeerr-pw4.log": "a503f1364cc8b5462edf3132c742f1709327beed81688f121d4fcf91b7cc097f",
+    "vxdpeerp-pw4.log": "2ae1014c7587caab126ae5196bd402ac73875e1cbef880ee7cd2d530e4bd9bfc",
+    "vxdpeerd-pw4.log": "0bd93611a4319f14ccff990c1c4170154aebb652434dc65e2de65653a6cbbd1e",
+    "vxdpeerr-pw1-run.fsck": "ea71f1c15840516b2b7dcf421ae891d6ee68dd4d38421fde1b6935c9418ed77e",
+    "vxdpeerp-pw1-run.fsck": "7e6c39b2a4893ed55fbeb0d8215f89dee520e0d2b8520b3cecb55eb13b6004c7",
+    "vxdpeerd-pw1-run.fsck": "a3158f1f1466486998ba30dc64d3f7769e4db15cde6481fbccef1721aba83b24",
+    "vxdpeerw-pw1-run.fsck": "8d1a989c88d5168ecbad11c51a258f3944a2a79d3f14f498c45eb1a2e49bb954",
+    "vxdpeerp-pw2-run.fsck": "a9d7e20f9235eed4747368ae2bd6fa4d35f5936cd1270b117281af49928015fe",
+    "vxdpeerd-pw2-run.fsck": "875d5c80e9e3095953105e9293619d135085fde130171380859a738a264e714a",
+    "vxdpeerw-pw2-run.fsck": "7aae1a7b3166f8fee2b2ffac18f012fbcf692dfb2e21885c2ecf81dd84b8486c",
+    "vxdpeerr-pw2-run.fsck": "131679b09d63838ee387592ae40c98ba176a756733e98d92bb593cf022d67758",
+    "vxdpeerd-pw3-run.fsck": "6a593ec84c2436fe918fe8678a6e810ad2321313726ce5cecb4fc476e881cf78",
+    "vxdpeerw-pw3-run.fsck": "7cefdd7ad97f45b984426e4a94311e3a18d13751949f9eac6f008ae09930573a",
+    "vxdpeerr-pw3-run.fsck": "b32d732f6e827c12687f1dd0fc961505c86ac9614e006fd3a419d21f7f54509f",
+    "vxdpeerp-pw3-run.fsck": "70a34b6f02a859bb5f45c73c912c9523de510ac24d80d03c16d470fb661a90c2",
+    "vxdpeerw-pw4-run.fsck": "3b6dda8c4072f0a6efa7372a9533bdbe57efe5eb0c88119ffac881159f1146fd",
+    "vxdpeerr-pw4-run.fsck": "56ec77548d4cd765daa39b8f7b6a2f872e369a735541fa448cd4e3bef6df962d",
+    "vxdpeerp-pw4-run.fsck": "e2e43c8b9110cf3c0fdacdd76c5acf9f5d3fd979371802c88cb5a11e2b410911",
+    "vxdpeerd-pw4-run.fsck": "199c9d96828facb77c75c158f5bd98449fc3aa3151da37d98065ddd8990a7fe5"
+  },
+  "boots": {
+    "vxdpeerr-pw1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    },
+    "vxdpeerp-pw1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    },
+    "vxdpeerd-pw1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    },
+    "vxdpeerw-pw1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=58", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 58,
+      "fsck": 0
+    },
+    "vxdpeerp-pw2": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    },
+    "vxdpeerd-pw2": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    },
+    "vxdpeerw-pw2": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=63", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 63,
+      "fsck": 0
+    },
+    "vxdpeerr-pw2": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    },
+    "vxdpeerd-pw3": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=11", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 11,
+      "fsck": 0
+    },
+    "vxdpeerw-pw3": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=62", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 62,
+      "fsck": 0
+    },
+    "vxdpeerr-pw3": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    },
+    "vxdpeerp-pw3": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=11", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 11,
+      "fsck": 0
+    },
+    "vxdpeerw-pw4": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=63", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 63,
+      "fsck": 0
+    },
+    "vxdpeerr-pw4": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=9", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 9,
+      "fsck": 0
+    },
+    "vxdpeerp-pw4": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=11", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 11,
+      "fsck": 0
+    },
+    "vxdpeerd-pw4": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0"],
+      "reads": 0,
+      "fsck": 0
+    }
+  },
+  "samples": {
+    "r": [0, 0, 0, 9],
+    "p": [0, 0, 11, 11],
+    "d": [0, 0, 11, 0],
+    "w": [58, 63, 62, 63]
+  }
+}

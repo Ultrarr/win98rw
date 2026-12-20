@@ -524,6 +524,10 @@ input set. The reader rejects diagnostic logs with additional timing
 markers such as KFSWAIT, KFLUSH and LOADTRACE, even without BENCHCFG.
 Keep those for phase analysis. For DISKBG require the calibration, all 16 background
 samples, the six transfers in order and the final done marker.
+The JSON stores the two DISKBG calibration counters in log order
+under the case name followed by `-calibration`. For example, inspect
+`disk-on-calibration` when a worker rate looks unusual. Older
+references without these fields still compare the same metrics.
 A worker rate can exceed 100% of its measured idle rate.
 
 For the [paired clocks](../BENCH.md#checking-the-write-clock), rebuild
@@ -741,6 +745,19 @@ the target file unchanged. Reopening in the original guest can read
 clean cache entries for data never written to the disk. Keep this
 negative control separate from the partial WriteFile case above.
 
+For a [direct overwrite](../BENCH.md#h02b-rejected-direct-overwrite-on-the-486)
+use three existing 96 KiB files on disposable FAT16. Flush the
+original contents. Change the first 32 KiB in one WriteFile and
+flush only the first file. Attempt a single 96 KiB WriteFile
+starting at zero with a different pattern. In a diagnostic kernel
+refuse the first direct data transfer on each file. Keep a clean
+control. Check the result, byte count, error and position, then
+compare the entire file before and after FlushFileBuffers. Repeat
+the full overwrite only on the third file. Inspect the raw files
+before reboot and verify the exact contents independently of FAT
+consistency. Refusal before submission and partial completion are
+different tests.
+
 ### Checking the file node limit
 
 Build `make CPU=486 B=build/nodes build/nodes/NODECAP.EXE`. Run the
@@ -756,12 +773,27 @@ with code 2 and supplies no evidence about a failed create.
 Keep the [capacity comparison](../BENCH.md#h02b-capacity-check-before-create)
 separate from the two-volume test. The latter holds one extra handle.
 
-To check [FATFSD](../cleanroom/fatfsd.md), repeat on a separate IDE
-volume. Set `W98RW_FATFSD=Cd` before starting W98RW. Require both
+For the [SE lower bound](../BENCH.md#h02b-capacity-on-windows-98-se),
+run the original binary first. In a separate source copy change both
+occurrences of 300 in `tools/diskbg/nodecap.c` to 8192 (array size
+and limit message). Rebuild the same target and run on a second
+fresh FAT32 snapshot. Record the E9 message for each run. Reaching
+the larger limit gives no evidence about error handling on SE.
+
+To check [FATFSD](../cleanroom/fatfsd.md), build
+`make CPU=486 B=build/nodes build/nodes/FSDCAP.EXE`. Use a second
+disposable IDE volume on D with neither FSDA.DAT nor
+`Second file through IOS.dat` present. C must have room for a new
+FILLS directory. Run `W32RUN FSDCAP` after starting the kernel.
+Set `W98RW_FATFSD=Cd` before starting W98RW. Require both
 the kernel C mount and `fatfsd: D: FAT16 through IOS`. Hold the C
 files open when attempting CREATE_NEW on D. Check both a short and a
 long name. Release one slot, look up the name and retry once. Refill
-the slot before the next case. Separately, with space in the table,
+the slot before the next case. Require both lines to show error 4,
+present=0 and retry=0, then `FSDCAP done` and exit zero. Check for
+the four bytes `test` in each file on D after shutdown.
+
+Separately, with space in the table,
 refuse one handle allocation for each name in a private build.
 Require error 8 on that request and successful creation on retry.
 Preserve existing opens and replaces at the limit when they share a
@@ -834,6 +866,25 @@ timing disks free of these files.
   must leave no visible module. Check callback counts across retry,
   last release, exit and reload against [SE](../BENCH.md#h03b-failure-and-retry-controls).
   A delayed callback must return from Sleep before the count is read.
+
+#### Normal exit of the loading thread
+
+Build `make CPU=486 B="$b" "$b"/LDOWNER.EXE "$b"/LDGATE.DLL`.
+Copy both files to the root of a disposable C drive. On win98rw
+run `W32RUN LDOWNER /T` under the same host timeout. On the SE
+reference run `LDOWNER.EXE` without the trace option. Collect
+`C:\LDOWNER.LOG` and the process exit code.
+
+LDGATE signals the main thread from process attach and waits for
+a stop request. The main thread checks the owner is still running,
+then asks it to return after LoadLibraryA. Require exit code 41
+from the worker in both cases. On success the process still holds
+one reference and the DLL records one thread detach. On refusal
+expect error 1114 and no visible module. In both cases a fresh load
+must have a zero detach count and the last unload must remove the
+name. Require `LDOWNER PASS` and process exit zero. All waits have
+a 12 s guest limit. The fixture deliberately blocks in DllMain.
+This does not test forced termination or measure load performance.
 
 ### Tracing stage 0
 

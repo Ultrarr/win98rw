@@ -1,0 +1,57 @@
+{
+  "description": "Direct transfer trial with outstanding cache references counted. Plain 486, 20 MiB, same DCOVER and KERNEL32 as earlier. Control clean. Drop refuses before submission. The partial case writes 17 sectors then return failure on the first transfer for each file. See docs/BENCH.md.",
+  "sha256": {
+    "pintrial.c": "7eb5b4765a66b7f870dc18f420188d8c05f08cc893b00c5fe77df1fc9baec2f6",
+    "pin-drop.c": "cad31eb69798324d255d0aa7b253adbbf9b8a6b542b66754e881e3368cd3816b",
+    "pin-after.c": "dfb48b041ae52d79bccb0634a98f37ba20d1b0b71920eb1cbcb72360422f8f64",
+    "DCOVER.EXE": "81f28f7eb144596944c1a861fd3c9dca01620e9f9107296f953239756fd75033",
+    "pinorder.py": "334b44450ac5593a3aced9f0a264134d68abd9743a2fa07d18e4a32b74a5812f",
+    "pinlab.py": "cc0cf393221e01018e103c335aa3b3f52ed99653ccadfdf7ce758d5391663ccc",
+    "pinbase.ps1": "50d2346d9fa14d17649dbc5f4e96cde9d21b77ffe8725e956f10af66616c3469",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdpintrial.img": "70a0f8e2ec9e7c5ff08a260e89275179efdf333c713db667c2be0086b9c7cae7",
+    "pintrial/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "vxdpintrial-da1.log": "df6f9cd26a30db48fc6a430bfbc2699b7d238264074db9159ed87c387c0abc8c",
+    "vxdpindrop.img": "1912dab444179f9a8d11497cfb66dc65577a6876055761a2903b557765ae458c",
+    "pindrop/W98RW.SYS": "578b4e764087aa110944ccc3fcd0c933c72d7755b98fa171ee5f369741c5ab00",
+    "vxdpindrop-da1.log": "dd534be86dc7ba5ed602d5675ab7a8ff399d8f0da5c23c687013fc1cd2413b85",
+    "vxdpinafter.img": "b4e4616e30aaf77046ff66edc4de28f1a595d51abf56ee16f09bc3ee51deb1dd",
+    "pinafter/W98RW.SYS": "27c75fd71cb465553a20662c6ecff9bee46aa299c9a3a5f274106cb2d70f3350",
+    "vxdpinafter-da1.log": "b09709916fa0e49387d6c311d394412fb6474128a44aa3ac0b9a7f16460fdf13",
+    "vxdpintrial-da1-run.fsck": "0a46144ee133932d4a5302129964fc2445b41d8cb07020e558bf3ef245e9485f",
+    "vxdpindrop-da1-run.fsck": "998e12cacedc606ecff5137261c6bb61c82971030f11527e49280cc800dcd693",
+    "vxdpinafter-da1-run.fsck": "5aa61eb9a7ee1c9e752e4c0fced01bc52480068821d3b57b0d3fd500d85c4557"
+  },
+  "cases": {
+    "control": {
+      "lines": ["DCOVER case=1 ok=1 error=0 count=98304 pos=98304", "DCOVER case=1 before=0 after=0", "DCOVER case=2 ok=1 error=0 count=98304 pos=98304", "DCOVER case=2 before=0 after=0", "DCOVER case=3 ok=1 error=0 count=98304 pos=98304", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "first_32k": [
+        [0, 0, 32768],
+        [0, 0, 32768],
+        [0, 0, 32768]
+      ],
+      "fsck": 0
+    },
+    "drop": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "DCOVER case=1 before=0 after=0", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "DCOVER case=2 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "first_32k": [
+        [0, 32768, 0],
+        [0, 32768, 0],
+        [0, 0, 32768]
+      ],
+      "fsck": 0
+    },
+    "after": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "DCOVER case=1 before=8704 after=8704", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "DCOVER case=2 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "first_32k": [
+        [0, 24064, 8704],
+        [0, 32768, 0],
+        [0, 0, 32768]
+      ],
+      "fsck": 0
+    }
+  }
+}

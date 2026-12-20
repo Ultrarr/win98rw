@@ -502,6 +502,7 @@ static int v_open(struct ioreq *ir)
     if (*(const u16 *)pp <= 4)
         return fail(ir, E_ACC);
     struct hit h;
+    struct fil *fl = NULL;
     int k = lookup(v, pp, 0xFFFF, &h);
     if (k == E_FNF) {
         if (!(act & 0x10))
@@ -514,10 +515,18 @@ static int v_open(struct ioreq *ir)
             return fail(ir, k);
         if (!lp && fat_lookup(v, h.parent, fcb, &h.e, &h.pos) != E_FNF)
             return fail(ir, E_ACC);     /* a short-name call's cut name is taken */
+        /* A failed open must not leave a new name behind. */
+        if (!kfs_node_available())
+            return fail(ir, E_MANY);
+        fl = heap_alloc(sizeof *fl, 1);
+        if (!fl)
+            return fail(ir, E_NOMEM);
         k = fat_create_alias(v, h.parent, fcb, lp, (u8)((ir->length & (A_RO | A_HID | A_SYS)) | A_ARC), 0,
                              &h.e, &h.pos, tail);
-        if (k)
+        if (k) {
+            heap_free(fl);
             return fail(ir, k == E_FULL ? E_ACC : k);
+        }
         taken = 2;                  /* ACTION_CREATED */
     } else if (k)
         return fail(ir, k);
@@ -529,8 +538,7 @@ static int v_open(struct ioreq *ir)
         if (((ir->flags & 3) || (act & 0x0F) == 2) && (h.e.attr & A_RO))
             return fail(ir, E_ACC);
     }
-    struct fil *fl = heap_alloc(sizeof *fl, 1);
-    if (!fl)
+    if (!fl && !(fl = heap_alloc(sizeof *fl, 1)))
         return fail(ir, E_NOMEM);
     fl->f = f;
     fl->pos = h.pos;

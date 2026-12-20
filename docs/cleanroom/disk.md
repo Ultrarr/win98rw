@@ -150,29 +150,39 @@ its channel stays with the BIOS.
   order).
 - Writes stay in memory (as VCACHE's lazy writes in Windows 98). They go
   to the disk sorted by disk and sector and merged into runs:
-  - about a second after the first change, in the background: a run of
-    up to 128 sectors is copied out of the cache (its sectors are clean
-    from then on), handed to the disk, and the kernel goes back to the
-    programs; the interrupt that ends the run starts the next one (when
-    it interrupted a program, not the kernel; else the next timer tick
-    does), and once nothing is left a FLUSH CACHE. Every other request
-    waits for the run that goes, so writes and reads reach the disk in
-    the order they were made. Where the disk cannot do this (a USB disk,
-    a polled channel) the timer writes a part at each tick (our choice:
-    at most 64 sectors or 2 ms of writing per tick, so that the clock and
-    sound do not wait);
+  - about a second after the first change, in the background. The
+    cache copies up to 128 sectors into a transfer buffer and holds
+    the entries until completion. A concurrent change dirties the
+    entry again. On error the run becomes dirty with the latest
+    contents. Other requests wait before reusing the buffer. An
+    interrupt may start the next run. The timer collects a completion
+    that could not be reported in the interrupt. Once the available
+    runs are complete, the drives get FLUSH CACHE. With a USB disk
+    or a polled channel the timer starts writes for up to 64 sectors
+    or 2 ms per tick. The same limits apply if the sorted list could
+    not be allocated. One disk request may itself take longer.
   - when a program asks (commit, INT 21h AH=0Dh, FlushFileBuffers);
   - as a program writes, once half of the cache waits to be written (our
     choice: the writer then writes about as much as it wrote);
   - when the cache needs room and everything in it is changed.
+- Background and paced writes skip a failed disk for a second.
+  Explicit flush and forced reclaim try again immediately. A failed
+  request can have written a prefix. Only successful runs count
+  towards the sectors written.
+  A full cache with no available slot can send a single sector to
+  disk directly. This too leaves a drive flush pending.
 - Closing a written file does not write it out, as in Windows 98.
 - Our choice: a transfer of an eighth of the cache or more (256 KiB at
   2 MiB; KERNEL32 passes the size of the program's whole call, section 8)
   goes between the program's buffer and the disk directly, in parts of
   8 KiB or more: kept, it would only push everything else out of the
-  cache and sort and copy every sector twice. Cached copies of sectors it
-  writes get the new data and are clean; FLUSH CACHE follows with the
-  next write-back, a flush, or a second later.
+  cache and sort and copy every sector twice. If a caller holds a sector
+  in that range, the request uses the buffered path. With no references
+  the cache skips the overlap check. After a successful direct write,
+  cached sectors get the new data and become clean. A failed transfer
+  can already have changed part of the medium, so discard clean copies
+  and retain pending writes. FLUSH CACHE follows with the next
+  write-back, a flush, or a second later.
 
 ## 4. FAT (`fat.c`)
 
@@ -334,10 +344,19 @@ DOS error code.
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record |
 | 42Ch | EBX drive: EBX sectors per cluster, ECX bytes per sector, EDX free clusters, ESI clusters |
-| 42Dh | EBX handle or 0: write out (everything with 0) |
+| 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). KERNEL32 propagates the error to FlushFileBuffers. The drive's own FLUSH CACHE status is separate. |
 | 42Eh | EBX drive, ESI -> 11 bytes: the label; ECX serial number, EDX 12, 16 or 32 |
 | 42Fh | EBX handle: one more reference (DuplicateHandle; the position is shared, as with INT 21h AH=45h) |
 
+- A failed extension can have an accepted prefix. KFS retains its
+  length for the directory update and releases clusters reserved past
+  the resulting end of the file. For an overwrite the old end still
+  counts. A second failure in the FAT update can prevent reclamation.
+  See [partial append](../BENCH.md#h02b-partial-append-and-reserved-clusters).
+- Error reporting by disk applies to KFS handles. IFSMgr uses
+  `ifs_commit`. It still ignores the provider's commit result.
+  The DOS branch of FlushFileBuffers still returns success after
+  INT 21h AH=68h without checking the carry flag.
 - A path that names a DOS device answers 100h (our choice): DOS's.
 - A drive that is not (or no longer: locked) served answers 0Fh, and
   KERNEL32 asks DOS from then on.

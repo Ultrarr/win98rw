@@ -713,8 +713,10 @@ EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
         return FALSE;
     if (o->code == KIO) {
         u32 b = o->dos;
-        kio_call(W98RW_FS_COMMIT, &b, NULL, NULL, NULL, NULL);
-        return TRUE;
+        u32 e = kio_call(W98RW_FS_COMMIT, &b, NULL, NULL, NULL, NULL);
+        if (e)
+            SETERR(dos_err(e));
+        return !e;
     }
     struct rm r = { 0 };
     r.eax = 0x6800; r.ebx = o->dos;

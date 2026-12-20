@@ -1,0 +1,65 @@
+{
+  "description": "Private 486 trial after counting cache references. 20 MiB. Direct error after 17 sectors, then a synchronous write failure after 0 or 15 sectors. Compare cache retention alone and returning the flush error. See docs/BENCH.md.",
+  "sha256": {
+    "r2-file.c": "fb127fa3fbf6c5bf59d77517a795605c67abe308dceba69de758a7d99c9d8a14",
+    "r2-kfs.c": "1c7ae2a1c4c9f3bdfa3f4267ec462549cd39b719a922ad83dac515aa05a98097",
+    "r2-probe.c": "4e0a76de1096397c09e47544953c9410ac832aeaf19dae2c0c1143537bc37eaa",
+    "R2PROBE.EXE": "a08a239c1cb509544ad215cc935926dcb04b9226ac06ca136e30c6577afd1e96",
+    "retry2prep.py": "f6eab6d8fd8bd1baa0ebb7ed603405e59032174cd2ba33d3cbfa59acccd4db80",
+    "retry2run.py": "f157c5258c242f3158fcdf3b7545250285cd0349cfa54547a41240f19acdb02f",
+    "r2stage.ps1": "6ffcbd61565349d1efa33daa58a8e1391fe7f589959142f9e85cf07761d2dd70",
+    "r2.mk": "c0ef11c0a8a6ef16b3b608730d1dea02846ecbf32390bb045183150b7fa9342e",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "r2/ctrl-s/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "pin-after.c": "dfb48b041ae52d79bccb0634a98f37ba20d1b0b71920eb1cbcb72360422f8f64",
+    "retrywrite.py": "0074d4c1a47ff6c02c0f2dc677fabcfc7e632b5d708ec24bd62d76748f908ebb",
+    "vxdr2clean.img": "9b278f6f8e786e3c3a4f9f55b4220905e245d536b8216578fbb9482d99894502",
+    "r2clean/W98RW.SYS": "b66e9d9c7e006f762ebd3a0486684e73e83c3283dda5500621bce2858c044b6e",
+    "r2/time-s/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "r2-clean.c": "b67951773cc7aebbf9650954ed084da83007fecc314172146238ca9de885c093",
+    "vxdr2clean-rt1.log": "686f62cf56847e3e5291237d59493ad3e85e05280fdd6ffee49c089e7713c830",
+    "vxdr2lost.img": "b51326b630b67959fdf5b841d50a7eb4c9d6f5a695f72116475bfa28a30a4b63",
+    "r2lost/W98RW.SYS": "73cd28e676c1fa57898df3754036fe045dc1963487d97f2be8bdbe157b978829",
+    "dwrite/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "r2-lost.c": "a5d9373ccc744ef46e65bdeb1cbc2512e678af9724b198d1052a3ee88e97e669",
+    "vxdr2lost-rt1.log": "7ad7097975d2113c9d0d47a13519f3e8d49657228ead3a85530bf4e55df20a83",
+    "vxdr2keep.img": "b2955acdfdb79a6f33eec58081b152d7ce2829d887198686e0ef65c57d30d8ff",
+    "r2keep/W98RW.SYS": "ade3d8073cd547266041e6dce65fdd4a7eb97c285a87c68699de228d8c67f59a",
+    "r2-keep.c": "12cac90c366185fdd01dfa9e92d29a430d4d20bccd6fdfa10a9813d755f888ac",
+    "vxdr2keep-rt1.log": "8ff6e5e8d593ea802f391c4f6400b9570b4d62400dc738058a81578a2068a583",
+    "vxdr2report.img": "6bd33ab78a27338a648e7968a35f9921e51c166f5d2e26f973a52d2973438535",
+    "r2report/W98RW.SYS": "071140904f9a320a7cf2fe3f09a44e9d2a717e3680c1cebabec4cecf58d844bd",
+    "r2-report.c": "12cac90c366185fdd01dfa9e92d29a430d4d20bccd6fdfa10a9813d755f888ac",
+    "vxdr2report-rt1.log": "a11a48f47418e6c7abb63cee248212e851a2569019136bc472a69fe829456608",
+    "vxdr2clean-rt1-run.fsck": "9a64a712523e4e027e0b737b880812fbf4742d41a7d382e1b7bc83279093beb2",
+    "vxdr2lost-rt1-run.fsck": "d69fd9acc001a3a708e306ea03c03a8d5f138f6d59101322a474472ed7f5223e",
+    "vxdr2keep-rt1-run.fsck": "da8a7946792160421456b1dcc210ff94e472af5cfef9fd893525fa450cee92ee",
+    "vxdr2report-rt1-run.fsck": "972251fa87d38e5588ecf908c546c32e58ed94364d6f699b9da5af1ddd463693"
+  },
+  "cases": {
+    "clean": {
+      "lines": ["DCOVER case=1 ok=1 error=0 count=98304 pos=98304", "RETRY case=1 first=1 err=0 next=1 err=0 before=0 after=0", "DCOVER case=2 ok=1 error=0 count=98304 pos=98304", "RETRY case=2 first=1 err=0 next=1 err=0 before=0 after=0", "DCOVER case=3 ok=1 error=0 count=98304 pos=98304", "RETRY case=3 first=1 err=0 next=1 err=0 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "disk_sha256": ["3d0a49d0f0f0d1e547fb65aabc9d69b2d74cb9160be557128c1f20abb06fe6c3", "3d0a49d0f0f0d1e547fb65aabc9d69b2d74cb9160be557128c1f20abb06fe6c3", "b78caeec9e68aba52e47064f3113b964a4591b8117ad80e6c1d1ad862cb7666d"],
+      "fsck": 0
+    },
+    "lost": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "RETRY case=1 first=1 err=0 next=1 err=0 before=8704 after=8704", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "RETRY refused=64 cut=0", "RETRY case=2 first=1 err=0 next=1 err=0 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "RETRY refused=64 cut=15", "RETRY case=3 first=1 err=0 next=1 err=0 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 32768, 25088],
+      "disk_sha256": ["a979e1bae1d1c494095ca567be63603dfc0e3748655ea62da55bf57ab0584012", "ff6b2be18ef45e025fbfc87666662f534775678baa1d05d3ec92b515adbc1bf5", "b2eb3d27aefb7afe7ff78ddf76f0d164cecf1ad171029411e644dd13c339b12f"],
+      "fsck": 0
+    },
+    "keep": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "RETRY case=1 first=1 err=0 next=1 err=0 before=8704 after=8704", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "RETRY refused=64 cut=0", "RETRY case=2 first=1 err=0 next=1 err=0 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "RETRY refused=64 cut=15", "RETRY case=3 first=1 err=0 next=1 err=0 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "disk_sha256": ["a979e1bae1d1c494095ca567be63603dfc0e3748655ea62da55bf57ab0584012", "641ac36c2a966315a98745057fe107d17467f30f27a5c7a2144d37726cda70d8", "b5403da9f8ba636013309af7e5226b3365e162e9320835433bd8d8390a4d87fa"],
+      "fsck": 0
+    },
+    "report": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "RETRY case=1 first=1 err=0 next=1 err=0 before=8704 after=8704", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "RETRY refused=64 cut=0", "RETRY case=2 first=0 err=31 next=1 err=0 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "RETRY refused=64 cut=15", "RETRY case=3 first=0 err=31 next=1 err=0 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "disk_sha256": ["a979e1bae1d1c494095ca567be63603dfc0e3748655ea62da55bf57ab0584012", "641ac36c2a966315a98745057fe107d17467f30f27a5c7a2144d37726cda70d8", "b5403da9f8ba636013309af7e5226b3365e162e9320835433bd8d8390a4d87fa"],
+      "fsck": 0
+    }
+  }
+}

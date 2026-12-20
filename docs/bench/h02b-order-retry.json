@@ -1,0 +1,143 @@
+{
+  "description": "Synthetic memory disk. Failed direct overwrite after 17 sectors over 64 pending sectors, one subsequent failed synchronous flush, optional newer sector, then retry. Full medium comparison, including a separate successful run. See docs/BENCH.md.",
+  "sha256": {
+    "direct-order.c": "80729a8d80187e87c8f245625c8b208b7b526e10235e1bc04abf7eab725a2d18",
+    "retrywrite.c": "1824e3d4e061dac0e5f81cc826bbb5d973e65f2c5deade2ef6de53fd0baadd79",
+    "retrycheck.c": "bf56e87dd1ff01c0d4e2e45fee80ca448cdd7a7a4110e1a1608852e191c1b564",
+    "retrywrite.py": "0074d4c1a47ff6c02c0f2dc677fabcfc7e632b5d708ec24bd62d76748f908ebb"
+  },
+  "cases": {
+    "direct": [
+      {
+        "fallback": 0,
+        "newer": 0,
+        "cut": 0,
+        "pending": 0,
+        "wrong": 32768,
+        "flushes": 1
+      },
+      {
+        "fallback": 0,
+        "newer": 0,
+        "cut": 15,
+        "pending": 0,
+        "wrong": 25088,
+        "flushes": 1
+      },
+      {
+        "fallback": 0,
+        "newer": 1,
+        "cut": 0,
+        "pending": 0,
+        "wrong": 32256,
+        "flushes": 2
+      },
+      {
+        "fallback": 0,
+        "newer": 1,
+        "cut": 15,
+        "pending": 0,
+        "wrong": 25088,
+        "flushes": 2
+      },
+      {
+        "fallback": 1,
+        "newer": 0,
+        "cut": 0,
+        "pending": 0,
+        "wrong": 512,
+        "flushes": 1
+      },
+      {
+        "fallback": 1,
+        "newer": 0,
+        "cut": 1,
+        "pending": 0,
+        "wrong": 0,
+        "flushes": 1
+      },
+      {
+        "fallback": 1,
+        "newer": 1,
+        "cut": 0,
+        "pending": 0,
+        "wrong": 0,
+        "flushes": 1
+      },
+      {
+        "fallback": 1,
+        "newer": 1,
+        "cut": 1,
+        "pending": 0,
+        "wrong": 0,
+        "flushes": 1
+      }
+    ],
+    "retry": [
+      {
+        "fallback": 0,
+        "newer": 0,
+        "cut": 0,
+        "pending": 64,
+        "wrong": 0,
+        "flushes": 2
+      },
+      {
+        "fallback": 0,
+        "newer": 0,
+        "cut": 15,
+        "pending": 64,
+        "wrong": 0,
+        "flushes": 2
+      },
+      {
+        "fallback": 0,
+        "newer": 1,
+        "cut": 0,
+        "pending": 64,
+        "wrong": 0,
+        "flushes": 2
+      },
+      {
+        "fallback": 0,
+        "newer": 1,
+        "cut": 15,
+        "pending": 64,
+        "wrong": 0,
+        "flushes": 2
+      },
+      {
+        "fallback": 1,
+        "newer": 0,
+        "cut": 0,
+        "pending": 1,
+        "wrong": 0,
+        "flushes": 2
+      },
+      {
+        "fallback": 1,
+        "newer": 0,
+        "cut": 1,
+        "pending": 1,
+        "wrong": 0,
+        "flushes": 2
+      },
+      {
+        "fallback": 1,
+        "newer": 1,
+        "cut": 0,
+        "pending": 1,
+        "wrong": 0,
+        "flushes": 2
+      },
+      {
+        "fallback": 1,
+        "newer": 1,
+        "cut": 1,
+        "pending": 1,
+        "wrong": 0,
+        "flushes": 2
+      }
+    ]
+  }
+}

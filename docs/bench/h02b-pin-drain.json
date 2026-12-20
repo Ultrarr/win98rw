@@ -1,0 +1,258 @@
+{
+  "description": "Memory disks. Two synchronous drains of up to 16 sectors each then successful flush. Issue a second run and a write to another disk. Separately hold all 256 cache entries and bypass the cache on the other disk. See docs/BENCH.md.",
+  "sha256": {
+    "pintrial.c": "7eb5b4765a66b7f870dc18f420188d8c05f08cc893b00c5fe77df1fc9baec2f6",
+    "r2-clean.c": "b67951773cc7aebbf9650954ed084da83007fecc314172146238ca9de885c093",
+    "pressure3.c": "8cdd2f0b1293a26f1b9c63cfc579b576077fc9f51927ae3a53677eb9eec1cee6",
+    "pressure3test.c": "84e0e77d40f98e3122767a0bd66a6385e374c4b4cdcec064c8f6beacba0d398e",
+    "pressure3.py": "be70d99c38005464bf2c62f4a933320cb8ff24e1bb5c46394fe1b2a55a4fc0b2"
+  },
+  "cases": {
+    "work": {
+      "drain": [
+        {
+          "cut": 0,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 4096
+        },
+        {
+          "cut": 1,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 3584
+        },
+        {
+          "cut": 7,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 512
+        },
+        {
+          "cut": 8,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 0
+        },
+        {
+          "cut": 0,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 3584
+        },
+        {
+          "cut": 1,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 3584
+        },
+        {
+          "cut": 7,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 512
+        },
+        {
+          "cut": 8,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 0
+        }
+      ],
+      "bypass": {
+        "pins": 256,
+        "attempts": 1,
+        "flushes": 0,
+        "mask": 0
+      }
+    },
+    "sync": {
+      "drain": [
+        {
+          "cut": 0,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 4096
+        },
+        {
+          "cut": 1,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 3584
+        },
+        {
+          "cut": 7,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 512
+        },
+        {
+          "cut": 8,
+          "newer": 0,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 0
+        },
+        {
+          "cut": 0,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 3584
+        },
+        {
+          "cut": 1,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 3584
+        },
+        {
+          "cut": 7,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 512
+        },
+        {
+          "cut": 8,
+          "newer": 1,
+          "attempts": 16,
+          "reported": 16,
+          "pending": 8,
+          "next": 8,
+          "wrong": 0
+        }
+      ],
+      "bypass": {
+        "pins": 256,
+        "attempts": 1,
+        "flushes": 0,
+        "mask": 0
+      }
+    },
+    "paced": {
+      "drain": [
+        {
+          "cut": 0,
+          "newer": 0,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        },
+        {
+          "cut": 1,
+          "newer": 0,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        },
+        {
+          "cut": 7,
+          "newer": 0,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        },
+        {
+          "cut": 8,
+          "newer": 0,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        },
+        {
+          "cut": 0,
+          "newer": 1,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        },
+        {
+          "cut": 1,
+          "newer": 1,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        },
+        {
+          "cut": 7,
+          "newer": 1,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        },
+        {
+          "cut": 8,
+          "newer": 1,
+          "attempts": 8,
+          "reported": 0,
+          "pending": 24,
+          "next": 16,
+          "wrong": 0
+        }
+      ],
+      "bypass": {
+        "pins": 256,
+        "attempts": 1,
+        "flushes": 1,
+        "mask": 2
+      }
+    }
+  }
+}

@@ -1,0 +1,240 @@
+{
+  "description": "FATFSD open and close on D, average emulated TSC counts per call pair after two warm-ups. QEMU 486 TSC 20 MiB, icount shift 5. 32 short and long name cycles before and after reaching and then releasing KFS capacity on C. See docs/BENCH.md.",
+  "order": ["rct", "ctr", "trc"],
+  "builds": {
+    "r": "486",
+    "c": "cap",
+    "t": "capfsd-trial"
+  },
+  "sha256": {
+    "fsdcost.c": "91455ea9cc68ea2f1b95c5fca2ba95e0b3899bfe1ea8a500f8a085301bca9121",
+    "fsdcost.py": "230202e73d2b6ff4e545aa0af83af47d04bb0c3dbb692813e3c7eec1a8b8b281",
+    "fsdcost.ps1": "e97534845263cf7732844925139323c9fa40ed26ed3063c471174680901e55ce",
+    "costboot.py": "07edaf63af68a03f26cfec4dbe8762b989abb0e4a2f8c64b77d8a94b38176361",
+    "FSDCOST.EXE": "949b2d18219dbf9acb4c723b05fe8d8bb085de179f5293c597e262efc9931b55",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "press-D3.img": "2b0dfc8caae816df8e97da1be872bb22b0e7d3029365c7b35169a02d9b4d647c",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "capfsd-trial/W98RW.SYS": "f747148011ccf729ac43972f2aaebb18a0e58dd82dc4e35a968ef1f2cfd9d248",
+    "vxdfsdcostr-ic1.log": "f747a9f4a76f4267c9420df16fb5a1f9dc0c1f3dd97a5a3404bd1bd8399ad0e4",
+    "vxdfsdcostc-ic1.log": "e665a9073036a89da1a61ce2ab0566a72184ed574a830012cfbd0e03989b5f47",
+    "vxdfsdcostt-ic1.log": "2491e8a7fee167c40a9915a91ca8c64778adf5e9b920487e22abd1c46944b24d",
+    "vxdfsdcostc-ic2.log": "681c29d42d5edccf6f7918e86da415ae27b23d6b3522faf3abeb0dd2d8a65ea5",
+    "vxdfsdcostt-ic2.log": "4c3c88a401639f6b7ed39fbb518a85627f2f4a3b0b4b07a8057e17d03b3d6ddc",
+    "vxdfsdcostr-ic2.log": "5f6d9b047a401b097cf7337fa2d6fb4f43858216ce8f394b8bcb0148f4f7cfef",
+    "vxdfsdcostt-ic3.log": "9258398c7f994ca086a81c2a330c91c266a7e1289e027920de6ad46a0081765a",
+    "vxdfsdcostr-ic3.log": "1e591466f7053b732c6abec6ad78bf3be626d3bb386f6f199095cff2f5589d18",
+    "vxdfsdcostc-ic3.log": "2c9f9f7769bf0c261e88cf33c8cd948eb3ec87ab922258a0ba0fb69310f55e0d",
+    "vxdfsdcostr-ic1-run.fsck": "ea1cb39b5fe8bd97af1459aa2934bdca5dc5d01abeb14ce9fd31a427ae98b789",
+    "vxdfsdcostr-ic1x-run.fsck": "8e1d55935ee39f69208c0ed9141407e3134fb74135fe4fcfbb345fb654e80d56",
+    "vxdfsdcostc-ic1-run.fsck": "40c2f6e5f15cc7e833772d50adda608759a5ac26095fd6698beba028a31505b2",
+    "vxdfsdcostc-ic1x-run.fsck": "7d1ddd9a905cacb0b9343873c35c736cb7814b9b146c1846187b8544ee32535e",
+    "vxdfsdcostt-ic1-run.fsck": "bb359e2aa0faa30706c6ce0a69fdde4655df2cc344564ac28871cefce55d5aa9",
+    "vxdfsdcostt-ic1x-run.fsck": "ef4ac797428a3cd34f391edfaea7dda560201f26974018c0a8005e0f78fde08b",
+    "vxdfsdcostc-ic2-run.fsck": "db83d146fcf664daedd49b7385d5570903aab40a2141c96cf9f2d7ccac516b88",
+    "vxdfsdcostc-ic2x-run.fsck": "440ffc1d3e2ae8ed27d168e5f284a6ad58c6d09fa4dd4e1ddb23d62c580a8725",
+    "vxdfsdcostt-ic2-run.fsck": "82dd644f533e207e2df86e685017bbd898bedc8cdbd283290558ff62fc3f50ba",
+    "vxdfsdcostt-ic2x-run.fsck": "6d694b6a8747c1590f5dc5a6b38ed401179b50023ee2dd253168240dc597cf0d",
+    "vxdfsdcostr-ic2-run.fsck": "9b82839da4897e19925446c6ac6b7b4327b1028843c7360b71562b7ca67daed8",
+    "vxdfsdcostr-ic2x-run.fsck": "e8ed47b93ed4ef18b797c79895d00c5e2ff8b6856e4c79034634a79d0da9787f",
+    "vxdfsdcostt-ic3-run.fsck": "46d1abeb94fa32ad883c8fade3455f3f28eafb8b449c30cbfeab6f53414f668c",
+    "vxdfsdcostt-ic3x-run.fsck": "1250de7990cba5e6ee5f6bd3c78e5ef6ad62404ea3a53fa1fadc53ddc52a75c9",
+    "vxdfsdcostr-ic3-run.fsck": "9b6f4225ba0b7def77df8cdac25f17325f30b0123834d2a31cfa879548019064",
+    "vxdfsdcostr-ic3x-run.fsck": "26e4e1d4a4c6eb9230c3aac3f4e4ccc9ddf9099cfc8764ab30562a1413131750",
+    "vxdfsdcostc-ic3-run.fsck": "ee6502ef5ad74a147f46cd96d6dba53e64266d0263e9ca996c9881879553a355",
+    "vxdfsdcostc-ic3x-run.fsck": "82c07f990e42f4a7c7108e7d69462d0fbbf34c3542da859603e26026a364f95e"
+  },
+  "cases": {
+    "vxdfsdcostr-ic1": {
+      "early.short.create": 541312,
+      "early.short.open": 412000,
+      "early.short.replace": 464608,
+      "early.long.create": 720960,
+      "early.long.open": 576992,
+      "early.long.replace": 661300,
+      "late.short.create": 568960,
+      "late.short.open": 435616,
+      "late.short.replace": 488224,
+      "late.long.create": 748552,
+      "late.long.open": 599712,
+      "late.long.replace": 680800
+    },
+    "vxdfsdcostc-ic1": {
+      "early.short.create": 544308,
+      "early.short.open": 412224,
+      "early.short.replace": 464832,
+      "early.long.create": 721184,
+      "early.long.open": 577216,
+      "early.long.replace": 661524,
+      "late.short.create": 573300,
+      "late.short.open": 435840,
+      "late.short.replace": 488896,
+      "late.long.create": 747572,
+      "late.long.open": 603509,
+      "late.long.replace": 682368
+    },
+    "vxdfsdcostt-ic1": {
+      "early.short.create": 541664,
+      "early.short.open": 412224,
+      "early.short.replace": 467604,
+      "early.long.create": 721344,
+      "early.long.open": 579988,
+      "early.long.replace": 658752,
+      "late.short.create": 571456,
+      "late.short.open": 435840,
+      "late.short.replace": 488896,
+      "late.long.create": 748437,
+      "late.long.open": 600832,
+      "late.long.replace": 682368
+    },
+    "vxdfsdcostc-ic2": {
+      "early.short.create": 544308,
+      "early.short.open": 412224,
+      "early.short.replace": 464832,
+      "early.long.create": 723956,
+      "early.long.open": 577216,
+      "early.long.replace": 658752,
+      "late.short.create": 570528,
+      "late.short.open": 438612,
+      "late.short.replace": 488896,
+      "late.long.create": 744800,
+      "late.long.open": 600832,
+      "late.long.replace": 685140
+    },
+    "vxdfsdcostt-ic2": {
+      "early.short.create": 544436,
+      "early.short.open": 412224,
+      "early.short.replace": 464832,
+      "early.long.create": 724116,
+      "early.long.open": 577216,
+      "early.long.replace": 658752,
+      "late.short.create": 571456,
+      "late.short.open": 438612,
+      "late.short.replace": 488896,
+      "late.long.create": 745760,
+      "late.long.open": 600832,
+      "late.long.replace": 685140
+    },
+    "vxdfsdcostr-ic2": {
+      "early.short.create": 541312,
+      "early.short.open": 414772,
+      "early.short.replace": 464608,
+      "early.long.create": 720960,
+      "early.long.open": 579669,
+      "early.long.replace": 658528,
+      "late.short.create": 568960,
+      "late.short.open": 438293,
+      "late.short.replace": 488224,
+      "late.long.create": 743008,
+      "late.long.open": 599712,
+      "late.long.replace": 683572
+    },
+    "vxdfsdcostt-ic3": {
+      "early.short.create": 541664,
+      "early.short.open": 414996,
+      "early.short.replace": 464832,
+      "early.long.create": 721344,
+      "early.long.open": 579893,
+      "early.long.replace": 658752,
+      "late.short.create": 571456,
+      "late.short.open": 438517,
+      "late.short.replace": 488896,
+      "late.long.create": 745760,
+      "late.long.open": 600832,
+      "late.long.replace": 685140
+    },
+    "vxdfsdcostr-ic3": {
+      "early.short.create": 541312,
+      "early.short.open": 414679,
+      "early.short.replace": 464608,
+      "early.long.create": 720960,
+      "early.long.open": 579764,
+      "early.long.replace": 658528,
+      "late.short.create": 568960,
+      "late.short.open": 435616,
+      "late.short.replace": 490901,
+      "late.long.create": 743008,
+      "late.long.open": 599712,
+      "late.long.replace": 680800
+    },
+    "vxdfsdcostc-ic3": {
+      "early.short.create": 541536,
+      "early.short.open": 414996,
+      "early.short.replace": 464832,
+      "early.long.create": 723956,
+      "early.long.open": 577216,
+      "early.long.replace": 658752,
+      "late.short.create": 570528,
+      "late.short.open": 435840,
+      "late.short.replace": 491668,
+      "late.long.create": 744800,
+      "late.long.open": 600832,
+      "late.long.replace": 687912
+    }
+  },
+  "samples": {
+    "early.short.create": {
+      "r": [541312, 541312, 541312],
+      "c": [544308, 544308, 541536],
+      "t": [541664, 544436, 541664]
+    },
+    "early.short.open": {
+      "r": [412000, 414772, 414679],
+      "c": [412224, 412224, 414996],
+      "t": [412224, 412224, 414996]
+    },
+    "early.short.replace": {
+      "r": [464608, 464608, 464608],
+      "c": [464832, 464832, 464832],
+      "t": [467604, 464832, 464832]
+    },
+    "early.long.create": {
+      "r": [720960, 720960, 720960],
+      "c": [721184, 723956, 723956],
+      "t": [721344, 724116, 721344]
+    },
+    "early.long.open": {
+      "r": [576992, 579669, 579764],
+      "c": [577216, 577216, 577216],
+      "t": [579988, 577216, 579893]
+    },
+    "early.long.replace": {
+      "r": [661300, 658528, 658528],
+      "c": [661524, 658752, 658752],
+      "t": [658752, 658752, 658752]
+    },
+    "late.short.create": {
+      "r": [568960, 568960, 568960],
+      "c": [573300, 570528, 570528],
+      "t": [571456, 571456, 571456]
+    },
+    "late.short.open": {
+      "r": [435616, 438293, 435616],
+      "c": [435840, 438612, 435840],
+      "t": [435840, 438612, 438517]
+    },
+    "late.short.replace": {
+      "r": [488224, 488224, 490901],
+      "c": [488896, 488896, 491668],
+      "t": [488896, 488896, 488896]
+    },
+    "late.long.create": {
+      "r": [748552, 743008, 743008],
+      "c": [747572, 744800, 744800],
+      "t": [748437, 745760, 745760]
+    },
+    "late.long.open": {
+      "r": [599712, 599712, 599712],
+      "c": [603509, 600832, 600832],
+      "t": [600832, 600832, 600832]
+    },
+    "late.long.replace": {
+      "r": [680800, 683572, 680800],
+      "c": [682368, 685140, 687912],
+      "t": [682368, 685140, 685140]
+    }
+  },
+  "fsck_passes": 18
+}

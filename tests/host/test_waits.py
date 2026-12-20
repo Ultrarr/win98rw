@@ -165,6 +165,18 @@ class WaitLogs(unittest.TestCase):
         rows.append("DISKBG done")
         self.log.write_text("\n".join(rows))
         self.assertEqual(waits.parse(self.log, "DISKBG")["ReadFile.4096.cpu_pct"], 20)
+        second = self.log.with_name("second.log")
+        second.write_text(self.log.read_text().replace("3741", "788").replace("999977", "999978"))
+        output = self.log.with_name("disk.json")
+        argv = ["waits.py", "disk-on", str(self.log), str(second), "--out", str(output)]
+        with patch("sys.argv", argv), redirect_stdout(io.StringIO()):
+            waits.main()
+        report = json.loads(output.read_text())
+        self.assertEqual(report["disk-on-calibration"],
+                         {"rounds_per_100ms": [3741, 788], "tsc_per_ms": [999977, 999978]})
+        metrics = waits.samples([self.log, second], "DISKBG")
+        self.assertNotIn("BASE.rounds_per_100ms", metrics)
+        self.assertEqual(waits.reference(output, "disk-on", metrics), metrics)
         for bad in (rows[:-1], rows[1:], rows[:5] + rows[6:], rows + [rows[5]],
                     rows[:2] + [rows[2].replace(" 101", "", 1)] + rows[3:],
                     rows[:2] + [rows[3], rows[2]] + rows[4:],

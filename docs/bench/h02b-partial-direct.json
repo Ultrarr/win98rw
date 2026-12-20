@@ -1,0 +1,475 @@
+{
+  "description": "Host model. Direct overwrite of 192 sectors, 64 already in cache. Disk writes the indicated prefix then signals error. Expected state is media plus earlier accepted dirty entries. Compare the immediate read, media after flush, then media and reads after a successful full retry. See docs/BENCH.md.",
+  "sha256": {
+    "partwrite.py": "2bd1587e9848949cf8c70028f9bba1ed3c80bcc0f812102ab791ae019d5132fa",
+    "partwrite.inc": "4c93ff8152214bdb330ed2b8579be7efc05ed42b617872e8c838e8182bd01408",
+    "partwrite.c": "d9c9a425dcd1f038f3738837549f09c327d09628253affab6770084dc26756aa",
+    "dc-move.c": "4ebcf0ee0a766cacef86209d2550653001385bb21eaf459053ceb3f875538fc0",
+    "dc-base.c": "9e2e2c83b6eb40840dd5459b1b2d2e457dd50e1eaff570387126bcdf0251f9c3",
+    "partwrite-forget.c": "4028e35be0060b5b3bb5b609a9ac0ce082037a0e88938620245b5ed30216b150"
+  },
+  "results": {
+    "current": {
+      "clean": {
+        "0": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "1": {
+          "stale": 63,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "32": {
+          "stale": 32,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "64": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "128": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "192": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        }
+      },
+      "clean_pinned": {
+        "0": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "1": {
+          "stale": 63,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "32": {
+          "stale": 32,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "64": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "128": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        },
+        "192": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 3
+        }
+      },
+      "dirty": {
+        "0": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      },
+      "dirty_pinned": {
+        "0": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 64,
+          "wrong_after": 64,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      }
+    },
+    "move": {
+      "clean": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 1,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 32,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      },
+      "clean_pinned": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 1,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 32,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 64,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      },
+      "dirty": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      },
+      "dirty_pinned": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      }
+    },
+    "forget": {
+      "clean": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      },
+      "clean_pinned": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 1,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 1,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 1,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 1,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 1,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      },
+      "dirty": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      },
+      "dirty_pinned": {
+        "0": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "1": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "32": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "64": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "128": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        },
+        "192": {
+          "stale": 0,
+          "wrong_after": 0,
+          "wrong_retry": 0,
+          "flushes": 2
+        }
+      }
+    }
+  }
+}
