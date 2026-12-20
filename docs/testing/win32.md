@@ -927,6 +927,32 @@ name. Require `LDOWNER PASS` and process exit zero. All waits have
 a 12 s guest limit. The fixture deliberately blocks in DllMain.
 This does not test forced termination or measure load performance.
 
+#### Forced exit inside process attach
+
+Build a separate set for [the forced owner test](../BENCH.md#h03b-process-attach-after-forced-exit).
+
+```sh
+b=build/loader486
+make CPU=486 B="$b" "$b"/forced/LDOWNER.EXE "$b"/forced/LDGATE.DLL \
+    "$b"/forced/O9REPORT.EXE
+```
+
+Use only these three files at the root of a fresh disposable disk.
+The DLL and EXE names overlap the normal test. Run `W32RUN O9REPORT`
+on win98rw or O9REPORT.EXE on the SE copy with a host timeout.
+The reporter starts LDOWNER twice, first with /F and then with /C.
+Require two zero child exits and the final `O9REPORT done` on E9.
+Compare both embedded logs with O9STOP.LOG and O9CLEAN.LOG.
+
+The first child terminates its own worker after LDGATE signals entry
+into process attach. Require worker exit 55 with entry signalled and
+success clear. After resetting the signals, the same-process retry must
+find the same handle without signalling entry or success, and the name
+must remain after release. Do not call exports on that handle. The
+second child must see no previous module and both signals on load.
+After its release the name must be absent. Check the signals and handles
+even when the observer exits successfully.
+
 ### Tracing stage 0
 
 Use fresh build directories. Keep the release image and all original

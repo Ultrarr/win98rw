@@ -80,4 +80,4 @@ separately. Keep the 486 baseline and public ABI intact.
 | Games | B11 ready for reproduction. |
 | Device Manager | H06 ready for guest driver update and reboot. |
 | DOS windows | H07 ready for text and cursor reproduction. |
-| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. H03b active in w32/kernel32/api.c and pe.c. No edits planned in ios.c, configmg.c or vm_int10. |
+| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b experiments confined to tools/bench/vxdstack. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |

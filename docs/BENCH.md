@@ -4078,10 +4078,26 @@ After FreeLibrary released the new reference the name was still
 visible. All four programs exited with zero. All three win98rw
 disk logs matched the traces and all three FAT checks passed.
 
-The repeated handle does not establish that process attach finished
-or that the interrupted loader call released its resources. Check
-the callback separately and repeat in a new process before enabling
-a wait. The test changed no loader code.
+The repeated handle alone does not establish that process attach
+finished or that the interrupted loader call released its resources.
+
+### H03b process attach after forced exit
+
+[A second probe](bench/h03b-attach-retry.json) used separate events for
+entering DLL_PROCESS_ATTACH and reaching its successful return branch.
+SE, I09, growth9 and the final WriteFile default agreed on plain QEMU
+486 with 20 MiB. Terminating the owner with exit code 55 after entry
+left the success event clear. After resetting the events, the observer
+found the name, obtained the same handle and saw neither event.
+Freeing that reference still left the name visible. No probe called
+an export of this partially initialized module.
+
+A new child started with the name absent. Its load signalled both
+events and the name disappeared after release. Both children exited
+with zero on all four systems. All three win98rw FAT checks passed.
+A handle in the original process therefore cannot prove successful
+initialization. Matching this observation does not establish that
+all allocations in the original process were reclaimed.
 
 ### H03b competing loads before open
 
@@ -4123,6 +4139,32 @@ The largest sample is a lower bound on one synchronous path. It
 misses deeper frames between samples, including IRQ entry. Do not
 size a suspendable stack from it. The instrumented VxD was confined to
 these disks. The ordinary VxD still matches the main image byte for byte.
+
+### G10b synchronous stack round trip
+
+[Three isolated boots](bench/g10b-roundtrip.json) used the same
+KERNEL32 as the WriteFile default, plain 486 and 20 MiB. The
+[diagnostic build](../tools/bench/vxdstack/README.md) ran only the
+two synchronous DIOCTEST code 1 calls on a separate 32 KiB allocation.
+The client frame and saved return state stayed on the original stack.
+Sentinels, VM, thread, address space, frame counts and ESP matched on
+return. The changed region measured 360 bytes in both calls. This
+fill-pattern measurement excludes unchanged bytes and is no upper bound.
+
+| Boot | First call | Short buffer | Code 11 maximum sample |
+|---|---|---|---:|
+| Original stack | DIOCTEST passed | DIOCTEST passed | 1372 bytes |
+| Separate stack | 6 bytes, success | 0 bytes, error 122 | 1420 bytes |
+| Refusal followed by retry | 6 bytes, success | 0 bytes, error 122 | 1420 bytes |
+
+An injected failure before the first dispatch returned error 8 and
+zero bytes without entering the driver or touching the output. All
+three boots passed DIOCTEST and read-only FAT checks. The positive
+disk was checked separately after a low-space pause. The 48-byte
+increase on the original code 11 path includes instrumentation.
+Code 11 still used the boot stack. No call suspended on the new stack.
+Interrupt entry, nested calls, actual exhaustion and switching cost
+remain untested. Production dispatch is unchanged.
 
 ## Optional device modules
 

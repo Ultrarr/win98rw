@@ -185,6 +185,19 @@ $(B)/LDGATE.DLL: tools/diskbg/ldowner.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -DH03_GATE_DLL -e _entry@12 -o $@ $< -lkernel32 -lgcc
 
+# H03b forced exit uses the same guest names as the normal exit test.
+# Stage this set separately. Keep the preferred base from the SE comparison.
+$(B)/forced/LDOWNER.EXE: tools/diskbg/ldforce.c
+$(B)/forced/O9REPORT.EXE: tools/diskbg/ldreport.c
+$(B)/forced/LDOWNER.EXE $(B)/forced/O9REPORT.EXE:
+	@mkdir -p $(@D)
+	$(MINGW) -pipe $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/forced/LDGATE.DLL: tools/diskbg/ldforce.c
+	@mkdir -p $(@D)
+	$(MINGW) -pipe $(TESTFLAGS) -Werror $(WAITFLAGS) -shared -DH03_GATE_DLL -e _entry@12 \
+		-Wl,--exclude-all-symbols,--image-base,0x6a540000 -o $@ $< -lkernel32 -luser32 -lgcc
+
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc
