@@ -1,6 +1,7 @@
 ; MOUSTEST.COM - the mouse of a DOS window (INT 33h, kernel/vmouse.c).
 ; DOSPRMPT /T types MOUSTEST /T in its window and plays the user: once this
-; program says READY (and its cursor shows in the screen header), it moves
+; program says READY, it switches to full screen, sends F, then returns
+; to the window after FULL and sends R. Both paths set mode 3 without clearing. It moves
 ; the pointer to column 10, row 5, clicks the left button there and turns
 ; the wheel one notch toward the user. This program checks the driver's
 ; answers, the text cursor drawn in the screen, the event handler's calls,
@@ -55,13 +56,13 @@ start:
         mov     al, 4
         jne     fail
 
-        ; the text cursor: (cell AND 77FFh) XOR 7700h, and back when hidden
+        ; In a window the desktop pointer leaves the text alone.
         push    0B800h
         pop     es
         mov     word [es:CELL], 1E58h   ; 'X' yellow on blue
         mov     ax, 1
         int     33h
-        cmp     word [es:CELL], 6158h
+        cmp     word [es:CELL], 1E58h
         mov     si, msg_draw
         mov     al, 5
         jne     fail
@@ -82,8 +83,43 @@ start:
         int     33h
         mov     si, msg_ready
         call    print
+        cmp     byte [testmode], 0
+        je      .click
+        xor     ah, ah                  ; DOSPRMPT sends F only in full screen
+        int     16h
+        cmp     ah, 21h
+        mov     si, msg_key
+        mov     al, 15
+        jne     fail
+        call    read_cell               ; full screen: (cell AND 77FFh) XOR 7700h
+        cmp     ax, 6158h
+        mov     si, msg_mask
+        mov     al, 19
+        jne     fail
+        call    keep_text
+        mov     si, msg_full
+        mov     al, 16
+        jne     fail
+        mov     ax, 1
+        int     33h
+        mov     si, msg_back
+        call    print
+        xor     ah, ah                  ; wait for the window, before the first mouse move
+        int     16h
+        cmp     ah, 13h
+        mov     si, msg_r
+        mov     al, 20
+        jne     fail
+        call    read_cell
+        cmp     ax, 1E58h
+        mov     si, msg_unmask
+        mov     al, 21
+        jne     fail
+        mov     si, msg_returned
+        call    print
 
         ; wait for the click and the wheel (10 s on the VM's own clock)
+.click:
         xor     ax, ax
         mov     fs, ax
         mov     ebx, [fs:46Ch]
@@ -158,14 +194,54 @@ start:
         cmp     dx, 96
         jne     fail
 
-        mov     ax, 2
-        int     33h
+        cmp     byte [testmode], 0
+        je      .reset
+        call    keep_text               ; click received back in the window
+        mov     si, msg_window
+        mov     al, 17
+        jne     fail
+.reset:
         xor     ax, ax                  ; reset: the handler goes
         int     33h
         mov     si, msg_pass
         call    print
         xor     al, al
         jmp     finish
+
+read_cell:
+        push    es
+        push    0B800h
+        pop     es
+        mov     ax, [es:CELL]
+        pop     es
+        ret
+
+; Hide the mouse, reselect mode 3 with bit 7 set and restore the BIOS
+; cursor so subsequent DOS output leaves the command history intact.
+; ZF says whether the character and attribute under the old cursor survived.
+keep_text:
+        mov     ax, 2
+        int     33h
+        push    es
+        push    0B800h
+        pop     es
+        cmp     word [es:CELL], 1E58h
+        mov     si, msg_restore
+        mov     al, 18
+        jne     fail
+        mov     ah, 3
+        xor     bh, bh
+        int     10h
+        push    dx
+        mov     ax, 0083h
+        int     10h
+        pop     dx
+        xor     bh, bh
+        mov     ah, 2
+        int     10h
+        cmp     word [es:CELL], 1E58h
+        pop     es
+        ret
 
 ; the event handler: AX events, BX buttons, CX, DX the position
 handler:
@@ -187,7 +263,7 @@ msg_novec   db  "MOUSTEST: FAIL 1: no INT 33h driver", 13, 10, 0
 msg_reset   db  "MOUSTEST: FAIL 2: reset did not answer FFFFh, 2 buttons", 13, 10, 0
 msg_wheelapi db "MOUSTEST: FAIL 3: no wheel API (11h)", 13, 10, 0
 msg_version db  "MOUSTEST: FAIL 4: version (24h) is not a PS/2 mouse", 13, 10, 0
-msg_draw    db  "MOUSTEST: FAIL 5: the text cursor is not drawn", 13, 10, 0
+msg_draw    db  "MOUSTEST: FAIL 5: showing the pointer changed X in the window", 13, 10, 0
 msg_undraw  db  "MOUSTEST: FAIL 6: hiding did not restore the cell", 13, 10, 0
 msg_ready   db  "MOUSTEST: READY", 13, 10, 0
 msg_timeout db  "MOUSTEST: FAIL 7: no click and wheel came in 10 s", 13, 10, 0
@@ -198,4 +274,13 @@ msg_pos     db  "MOUSTEST: FAIL 11: position is not 80, 40", 13, 10, 0
 msg_wheel   db  "MOUSTEST: FAIL 12: buttons/wheel not 0100h", 13, 10, 0
 msg_motion  db  "MOUSTEST: FAIL 13: motion counters", 13, 10, 0
 msg_setpos  db  "MOUSTEST: FAIL 14: set position", 13, 10, 0
+msg_key     db  "MOUSTEST: FAIL 15: expected F in full screen", 13, 10, 0
+msg_full    db  "MOUSTEST: FAIL 16: INT 10h 0083h lost X in full screen", 13, 10, 0
+msg_back    db  "MOUSTEST: FULL", 13, 10, 0
+msg_window  db  "MOUSTEST: FAIL 17: INT 10h 0083h lost X in window", 13, 10, 0
+msg_restore db  "MOUSTEST: FAIL 18: X missing before INT 10h 0083h", 13, 10, 0
+msg_mask    db  "MOUSTEST: FAIL 19: expected 6158h in full screen", 13, 10, 0
+msg_r       db  "MOUSTEST: FAIL 20: expected R back in the window", 13, 10, 0
+msg_unmask  db  "MOUSTEST: FAIL 21: expected 1E58h back in the window", 13, 10, 0
+msg_returned db "MOUSTEST: BACK 1E58 6158 1E58", 13, 10, 0
 msg_pass    db  "MOUSTEST: PASS", 13, 10, 0

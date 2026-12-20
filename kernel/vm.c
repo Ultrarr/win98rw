@@ -1166,10 +1166,9 @@ static int text_mode(struct vm *v)
     return m <= 3 || m == 7;
 }
 
-/* A DOS window made by a GUI in a graphics mode starts in text mode 3
- * (80x25, empty screen) without touching the hardware: the BIOS data of
- * mode 3 in its instance data, its own CRTC registers and screen pages. */
-static void text_reset(struct vm *v)
+/* Initialise mode 3 without touching the desktop's VGA. INT 10h AH=00h
+ * resets the page and cursor even when AL bit 7 preserves video memory. */
+static void text_reset(struct vm *v, int clear)
 {
     static const u8 bda[0x1E] = {
         0x03, 80, 0, 0x00, 0x10, 0, 0,      /* 449 mode, 44A columns, 44C page size 4 KiB, 44E start */
@@ -1182,12 +1181,15 @@ static void text_reset(struct vm *v)
     *inst_ptr(v, 0x484) = 24;               /* rows - 1 */
     *inst_ptr(v, 0x485) = 16;               /* character height */
     *inst_ptr(v, 0x486) = 0;
+    *inst_ptr(v, 0x487) = (u8)((*inst_ptr(v, 0x487) & 0x7F) | (clear ? 0 : 0x80));
     for (u32 i = 0; i < 5; i++)
         *inst_ptr(v, 0x4B9 + i) = text_ext[i];
-    for (u32 i = 0; i < 8; i++) {
-        u16 *w = P2V(v->shadow[i]);
-        for (u32 k = 0; k < 2048; k++)
-            w[k] = 0x0720;
+    if (clear) {
+        for (u32 i = 0; i < 8; i++) {
+            u16 *w = P2V(v->shadow[i]);
+            for (u32 k = 0; k < 2048; k++)
+                w[k] = 0x0720;
+        }
     }
     memset(v->crtc + 0x0C, 0, 4);
     v->crtc[0x0A] = 0x0D;
@@ -1256,6 +1258,7 @@ static int set_focus(struct vm *n, int force)
      * in its window if the virtual VGA has that mode, else it is stopped
      * there (its INT 10h waits) as before */
     if (o != owner && o->dosbox && vm_alive(o)) {
+        vmouse_focus(o, 0);         /* save the text without the software pointer */
         if (text_mode(o))
             vvga_off(o);
         else
@@ -1292,6 +1295,8 @@ static int set_focus(struct vm *n, int force)
         wake_input_waiters();
     }
     mm_set_vm_pt(vm_cur->pt);       /* flush the TLB */
+    if (n->dosbox)
+        vmouse_focus(n, 1);         /* B800h now belongs to the incoming VM */
     apply_traps();
     kprintf("vm: focus on VM %u\n", n->id);
     return 1;
@@ -1356,7 +1361,12 @@ static int hotkey(u8 b)
         mod_alt = !(b & 0x80);
     if (make == 0x1C && mod_alt && !mod_ctrl && owner && vm_focus != owner && vm_focus->dosbox) {
         /* Alt+Enter: back into the window (graphics modes stay full screen) */
-        if (!(b & 0x80) && (text_mode(vm_focus) || vvga_can_capture(vm_focus))) {
+        /* The Enter that opened full screen can come up here with Alt
+         * still down. Finish its desktop press without giving the DOS
+         * program an unmatched break or switching the screen again. */
+        if (b & 0x80)
+            input_kbd_byte(b);
+        else if (text_mode(vm_focus) || vvga_can_capture(vm_focus)) {
             /* Alt goes up on the desktop's side: the VM sees it go up now */
             kq_push(vm_focus, 0xB8);
             vm_focus->kbd_pending = 1;
@@ -1400,7 +1410,7 @@ static int kbd_fetch(struct vm *f)
         return 0;
     u8 b = inb(0x60);
     if (hotkey(b)) {
-        input_kbd_skip();           /* nor a key for the desktop's queue (input.c) */
+        input_kbd_skip();           /* discard any pending E0 prefix */
         return 0;
     }
     if (input_kbd_byte(b))
@@ -1625,7 +1635,7 @@ static void vm_fork(struct regs *r)
     c->parent = p->id;
     c->dosbox = owner && p == owner;    /* the GUI's VMs start in windows */
     if (c->dosbox && !text_mode(c))
-        text_reset(c);
+        text_reset(c, 1);
     if (c->dosbox)
         vmouse_vm_created(c);           /* its INT 33h is the kernel's */
     c->state = VM_READY;
@@ -2259,7 +2269,7 @@ int vm_int10(struct regs *r)
     if ((ax >> 8) == 0x00 && (m <= 3 || m == 7)) {
         if (vvga_on(v))
             vvga_off(v);
-        text_reset(v);
+        text_reset(v, !(ax & 0x80));
         if (m <= 1) {
             *inst_ptr(v, 0x449) = m;
             *inst_ptr(v, 0x44A) = 40;

@@ -432,6 +432,7 @@ int vmouse_deliver(struct regs *r);         /* call the current VM's event handl
 int vmouse_rm_int33(struct regs *r);        /* DPMI 0300h INT 33h done in place: 1 if it was */
 void vmouse_abs(struct vm *v, s32 px, s32 py, u32 cell, u8 buttons, s8 wheel);
 void vmouse_ps2(s32 dx, s32 dy, s32 dz, u8 buttons);   /* the kernel driver's packet */
+void vmouse_focus(struct vm *v, int full);  /* remove or draw the full-screen text cursor */
 void vmouse_mode_set(struct vm *v);         /* INT 10h AH=00h */
 void vmouse_exit(struct vm *v, u16 psp);    /* the program with this PSP ends */
 u8 vmouse_flags(struct vm *v);              /* for the DOS window: 1 used, 2 shown */

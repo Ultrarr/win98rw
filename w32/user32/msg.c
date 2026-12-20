@@ -1585,7 +1585,10 @@ static void mouse_poll_kernel(void)
         int x = mouse_x, y = mouse_y, moved = 0, keys = 0;
         for (u32 i = 0; i < n; i++) {
             if (e[i].type == 1 || e[i].type == 2) {
-                if (kin_keys > 0 && !dos_screen) {
+                /* A key pressed on the desktop (Alt+Enter in particular)
+                 * can come up after DOS takes the screen. Finish that
+                 * press, but leave keys first pressed in DOS to the VM. */
+                if (kin_keys > 0 && (!dos_screen || (e[i].type == 2 && KDOWN(e[i].code)))) {
                     if (moved) {        /* in order with the mouse */
                         mouse_moved(x, y, mouse_btn);
                         x = mouse_x; y = mouse_y; moved = 0;
@@ -1668,7 +1671,8 @@ void input_poll(void)
     }
     if (kin_keys > 0) {
         mouse_poll();               /* the keys come with the mouse's events */
-        kin_repeat();
+        if (!dos_screen)
+            kin_repeat();
         return;
     }
     kbd_poll_bios();
