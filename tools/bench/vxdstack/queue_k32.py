@@ -15,23 +15,81 @@ def replace(text, old, new):
 
 
 def generate():
-    header, thread, device = (SOURCE.joinpath(name).read_text(encoding="utf-8")
-                              for name in ("k32.h", "thread.c", "device.c"))
+    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c")
+    header, thread, device, proc, api = (SOURCE.joinpath(name).read_text(encoding="utf-8")
+                                        for name in names)
+    anchor = "    u32 as, pid, exit_code, refs;"
+    header = replace(header, anchor, """    u8 vq_kill;                 /* 1 requested by parent, 2 finishing in child */
+""" + anchor)
     anchor = "    u32 exc_sp[5];"
     header = replace(header, anchor, """    u8 vq_terminating;          /* 1 pending in a VxD, 2 completing */
 """ + anchor)
     anchor = "extern struct dyntab thread_tab;"
     header = replace(header, anchor, """/* Other KERNEL32 objects still use the original struct layout. */
+_Static_assert(__builtin_offsetof(struct proc, vq_kill) == 2 &&
+               __builtin_offsetof(struct proc, as) == 4, "VQ process padding");
 _Static_assert(__builtin_offsetof(struct thread, vq_terminating) ==
                __builtin_offsetof(struct thread, exc_depth) + 1 &&
                __builtin_offsetof(struct thread, exc_sp) ==
                __builtin_offsetof(struct thread, exc_depth) + 4, "VQ thread padding");
 void vq_terminate_self(struct thread *me) __attribute__((noreturn));
+void vq_terminate_wait(struct thread *t) __attribute__((noreturn));
 """ + anchor)
 
-    # Keep process teardown on the original 314h call with ECX=0.
-    # Only TerminateThread requests a deferred result. The first code
-    # wins and the handle stays unsignalled while the driver is blocked.
+    # Query before killing any thread. A blocked VxD must return in the
+    # child's address space, before the caller frees its slots or buffers.
+    anchor = "    dbg_process_killed(p, code);"
+    proc = replace(proc, anchor, """    if (p->vq_kill)
+        return;                         /* preserve the first request */
+    /* A host without this extension must reject EBX as a thread index. */
+    u32 as = 0x80000000u | p->as, op = 2, requested = code;
+    if (k32_vcall(W98RW_THREAD_TERMINATE, &as, &op, &requested, NULL, NULL) == ERROR_IO_PENDING) {
+        /* The lab host woke the child's controller without switching to
+         * it. Keep P_RUN until proc_end signals real completion. */
+        p->exit_code = code;
+        p->vq_kill = 1;
+        return;
+    }
+""" + anchor)
+    # SE exposes the requested code immediately but the process handle
+    # stays unsignalled through the final VxD callback and cleanup.
+    api = replace(api, "*c = !q ? o->code : q->state == P_RUN ? STILL_ACTIVE : q->exit_code;",
+                  "*c = !q ? o->code : q->state == P_RUN && !q->vq_kill ? STILL_ACTIVE : q->exit_code;")
+    # The controller may be entering its wait after SetEvent, or already
+    # suspended in 318h. Check both before executing any wait hooks.
+    anchor = "    t->waiting = 1;\n    nwaiting++;\n    u32 b = ms, c = input ? 1 : 0, e;"
+    proc = replace(proc, anchor, """    if (t->proc->vq_kill == 1)
+        vq_terminate_wait(t);
+""" + anchor)
+    anchor = "    while ((e = k32_vcall(W98RW_WAIT, &b, &c, NULL, NULL, NULL)) == 1) {"
+    proc = replace(proc, anchor, anchor + """
+        if (t->proc->vq_kill == 1)
+            break;""")
+    anchor = "    nwaiting--;\n    proc_reap();"
+    proc = replace(proc, anchor, """    nwaiting--;
+    if (t->proc->vq_kill == 1)
+        vq_terminate_wait(t);
+    proc_reap();""")
+    anchor = "/* something was signalled: the threads blocked on objects look again */"
+    thread = replace(thread, anchor, """/* The caller has unwound k32_wait. Balance the surrounding object
+ * wait too, then complete the ordinary child-side 314h/311h teardown.
+ * The forced exit never returns to the EXE or calls ExitProcess. */
+void vq_terminate_wait(struct thread *t)
+{
+    struct proc *p = t->proc;
+    p->vq_kill = 2;
+    if (t->obj_wait) {
+        t->obj_wait = 0;
+        obj_waiters--;
+    }
+    dbg_process_killed(p, p->exit_code);
+    proc_exit(p->exit_code);
+}
+
+""" + anchor)
+
+    # Child-side teardown still uses 314h with ECX=0. TerminateThread
+    # requests a deferred result with ECX=1.
     anchor = """    if (t == k32_self())
         ExitThread(code);
     if (t->state != T_RUN)
@@ -84,7 +142,7 @@ void vq_terminate_self(struct thread *me)
     struct thread *me = k32_self();
     if (me->vq_terminating == 1)
         vq_terminate_self(me);""")
-    return {"k32.h": header, "thread.c": thread, "device.c": device}
+    return {"k32.h": header, "thread.c": thread, "device.c": device, "proc.c": proc, "api.c": api}
 
 
 def main():

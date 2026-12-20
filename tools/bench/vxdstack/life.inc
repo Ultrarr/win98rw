@@ -74,7 +74,7 @@ static void start_signal(struct dioc *d, struct regs *r)
     VQ(mm_free_frames() + PAGES == avail && mm_phys_free_frames() + PAGES == phys);
     struct waiter *s = P2V(addr);
     memset(s, FILL, SIZE);
-    *s = (struct waiter){ .owner = H->ct_cur, .d = d };
+    *s = (struct waiter){ .owner = H->ct_cur, .d = d, .id = r->ecx };
     memcpy(&s->trap, r, PM);
     q.allocated += PAGES;
     q.signaller = s;
@@ -85,7 +85,7 @@ static void start_signal(struct dioc *d, struct regs *r)
  * Return 0 to the controller so its Win32 wait checks the object again. */
 int vq_ready(void)
 {
-    return q.life && q.pending && q.held && !q.signaller && vm_cur == q.vm &&
+    return q.life && !q.external && q.pending && q.held && !q.signaller && vm_cur == q.vm &&
            H->ct_cur == q.thread && H->cur_as == q.as;
 }
 
@@ -98,6 +98,39 @@ int vq_yield_to_waiter(struct regs *r)
     drain(r, 1);
     if (q.closing)
         finish_close();
+    return 1;
+}
+
+/* The parent may request termination, but cannot drain a continuation
+ * that refers to user data in a different address space. Wake the
+ * child and let its KERNEL32 perform the final 314h in that context. */
+int vq_external(u32 as, u32 *target)
+{
+    if (!q.life || !q.held || q.as != as || vm_cur != q.vm)
+        return 0;
+    VQ(H->cur_as != q.as && q.delayed && !q.signaller && q.held == 1 && !q.external);
+    q.external = 1;
+    *target = q.thread;
+    return 1;
+}
+
+/* Account for the second, synchronous wait on an independent stack.
+ * It must not consume a token or alter the outer queued continuation. */
+int vq_inner(struct sregs *f, u32 depth)
+{
+    struct waiter *s = q.signaller;
+    if (!s || s->id != 9 || !q.posting)
+        return 0;
+    VQ(q.life && s->owner == H->ct_cur && q.held == 1 && !q.pending);
+    VQ(f->eax != q.sem && inside(s, (u32)f, sizeof *f) && vm_frame == &s->trap);
+    guards(s);
+    if (depth) {
+        q.allocated++;
+        q.released++;
+        q.nested++;
+        if (depth > q.depth)
+            q.depth = depth;
+    }
     return 1;
 }
 
@@ -153,6 +186,8 @@ static void finish_close(void)
     VQ(q.life && d && d->ldr && d->unload && !q.signaller && !q.held);
     VQ(!q.pending && !q.active && !q.selected && !q.line && !timer_irq);
     VQ(vq_empty() && q.posts == 1 && q.resumed == 1 && q.allocated == q.released);
+    if (q.aliases || q.nested || q.external)
+        kprintf("\nVXK aliases=%u nested=%u external=%u", q.aliases, q.nested, q.external);
     kprintf("\nVLK irq=%u immediate=%u process=%u close=%u pages=%u,%u depth=%u\n",
             q.device_irq, q.immediate, q.exiting, q.closing, q.allocated, q.released, q.depth);
     if (!q.closing) notify_close(d);
@@ -162,12 +197,38 @@ static void finish_close(void)
     memset(&q, 0, sizeof q);
 }
 
+/* Restrict sibling lookup to dynamic opens of the very same module
+ * by this process. A closed handle can still own the live DIOC frame. */
+static int same_open(const struct dioc *a, const struct dioc *b)
+{
+    return a && b && a->ddb && a->ddb == b->ddb && a->tag == b->tag &&
+           a->ldr && a->ldr == b->ldr && a->unload && b->unload;
+}
+
 static int vq_close(struct dioc *d, struct regs *r)
 {
-    if (!q.life || d != q.control)
+    if (!q.life || !same_open(d, q.control))
         return 0;
     VQ(H->ct_cur == q.thread && H->cur_as == q.as && context() == q.cr3);
     VQ(!q.closing && !q.signaller && !q.active);
+    for (u32 i = 0; i < MAX_DIOC; ++i) {
+        struct dioc *other = &tab[i];
+        if (other == d || other == q.retired || !same_open(other, d))
+            continue;
+        notify_close(d);
+        VQ(!vxdldr_release(d->ldr));
+        if (d == q.inflight) {
+            VQ(q.held && !q.retired);
+            q.retired = d;
+        } else
+            d->ddb = NULL;
+        if (d == q.control)
+            q.control = other;
+        q.aliases++;
+        r->eax = 0;
+        return 1;
+    }
+    VQ(d == q.control);
     if (q.held) {
         VQ(q.held == 1 && q.delayed && !q.exiting);
         q.closing = 1;

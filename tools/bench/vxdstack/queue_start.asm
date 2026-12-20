@@ -22,3 +22,19 @@ vq_start:
         cli
         hlt
         jmp     .unexpected_return
+
+; Nested synchronous waits must return to the exact parent service,
+; including its original stack. EBX is callee-saved under i386 cdecl.
+        global vq_wait_stack
+        extern vq_wait_body
+vq_wait_stack:
+        push    ebx
+        mov     ebx,esp
+        mov     esp,[ebx+12]
+        and     esp,-16
+        sub     esp,12
+        push    dword [ebx+8]
+        call    vq_wait_body
+        mov     esp,ebx
+        pop     ebx
+        ret

@@ -32,7 +32,7 @@ dioc = replace(dioc, anchor, """        if (vq_close(d, r))
 # Close invalidates the slot immediately but a live driver call keeps
 # its storage and code. Leave the last load reference intact on refusal.
 anchor = "    return h && h <= MAX_DIOC && tab[h - 1].ddb ? &tab[h - 1] : NULL;"
-dioc = replace(dioc, anchor, """    if (q.closing && h && h <= MAX_DIOC && &tab[h - 1] == q.control)
+dioc = replace(dioc, anchor, """    if (h && h <= MAX_DIOC && (&tab[h - 1] == q.retired ||\n        (q.closing && &tab[h - 1] == q.control)))
         return NULL;
 """ + anchor)
 loader = read("vxdldr.c")
@@ -53,7 +53,10 @@ loader = replace(loader, anchor, """    if (vq_pinned((u32)d))
 """ + anchor)
 
 # The queue probes opt into semaphore handoff at the service boundary.
-vmm = read("vmm.c")
+vmm = replace(read("vmm.c"), "static void s_wait_sem(struct sregs *f)",
+              "void vq_wait_body(struct sregs *f)")
+anchor = "static void s_signal_sem(struct sregs *f)"
+vmm = replace(vmm, anchor, '#include "wait_stack.inc"\n\n' + anchor)
 anchor = "            if (vtd_ms() - start > SEM_DEADLOCK_MS)"
 vmm = replace(vmm, anchor, """            extern void vq_wait(struct sregs *, s32);
             vq_wait(f, s->tokens);
@@ -134,6 +137,26 @@ vendor = replace(vendor, anchor, anchor + """
             } else
                 vq_cancel(a);
         }""")
+anchor = "    case W98RW_THREAD_TERMINATE:"
+vendor = replace(vendor, anchor, anchor + """
+        if (r->ecx == 2 && (a & 0x80000000u)) {
+            extern int vq_external(u32, u32 *);
+            u32 target;
+            r->eax = 0;
+            if (vq_external(a & 0x7fffffffu, &target)) {
+                if (target >= H->ct_top || H->cts[target].as != (a & 0x7fffffffu))
+                    panic("VQ lost child");
+                struct ct *t = &H->cts[target];
+                if (t->state == CT_WAIT && ((u16)t->regs.cs != SEL_HOSTCODE ||
+                    t->regs.eip != STUB_VENDOR + 2 || t->regs.eax != 1))
+                    panic("VQ wrong child wait frame");
+                ct_wake(H, target);
+                if (H->cts[target].state != CT_RUN)
+                    panic("VQ child not runnable");
+                r->eax = 997;
+            }
+            return;
+        }""")
 anchor = """    case W98RW_THREAD_SET_RUNNABLE:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE) break;"""
 vendor = replace(vendor, anchor, anchor + """
@@ -142,10 +165,16 @@ threads = replace(read("dpmi/threads.inc"), "CT_WAIT, CT_IOWAIT };", "CT_WAIT, C
 dpmi = replace(read("dpmi.c"), '#include "dpmi/threads.inc"', '#include "vq_threads.inc"')
 dpmi = replace(dpmi, '#include "dpmi/vendor.inc"', '#include "vq_vendor.inc"')
 dpmi += '\n#include "queue_sched.inc"\n'
+ios = read("ios.c")
+anchor = "static void call_down(struct iop *iop)"
+ios = replace(ios, anchor, '#include "ios_stack.inc"\n\n' + anchor)
+ios = replace(ios, "    ios_call1(e->io_address, (u32)iop);",
+              "    vq_ios_down(e->io_address, (u32)iop);")
 asm = read("vxdcall.asm") + "\n" + (here / "queue_start.asm").read_text(encoding="utf-8")
 
+asm += "\n" + (here / "ios_stack.asm").read_text(encoding="utf-8")
 out.mkdir(parents=True, exist_ok=True)
-for name, body in (("dioc.c", dioc), ("vxdldr.c", loader), ("vmm.c", vmm), ("cpu.c", cpu), ("dpmi.c", dpmi),
+for name, body in (("dioc.c", dioc), ("ios.c", ios), ("vxdldr.c", loader), ("vmm.c", vmm), ("cpu.c", cpu), ("dpmi.c", dpmi),
                    ("vq_threads.inc", threads), ("vq_vendor.inc", vendor), ("vxdcall.asm", asm)):
     path = out / name
     if path.exists():

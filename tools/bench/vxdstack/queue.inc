@@ -36,7 +36,8 @@ static struct {
     u32 life, handoff, immediate, line, device_irq, closing, exiting, delayed;
     struct jbuf boot;
     struct vm *vm;
-    struct dioc *control;
+    struct dioc *control, *retired, *inflight;
+    u32 aliases, nested, external;
     u32 thread, as, cr3, sem, posting;
     u32 held, peak, parked, resumed, allocated, released, depth, rejected, scale;
     u32 burst, pending, posts, irq_posts, cancelled, abandoned;
@@ -112,6 +113,10 @@ void vq_wait(struct sregs *f, s32 tokens)
     VQ(vm_frame == &w->trap && (!q.sem || q.sem == f->eax));
     q.sem = f->eax;
     q.parked++;
+    if (q.life) {
+        VQ(!q.inflight);
+        q.inflight = w->d;
+    }
     w->state = PARKED;
     struct sregs saved = *f;
     if (!k_setjmp(&w->resume))
@@ -201,7 +206,7 @@ NORETURN void vq_worker(void *ptr)
     struct waiter *w = ptr;
     if (w == q.signaller) {
         VQ(q.posting && w->owner == H->ct_cur);
-        w->result = send(w->d, 3, 0, 0, 0, 0, &w->got);
+        w->result = send(w->d, w->id, 0, 0, 0, 0, &w->got);
         VQ(!w->result && !w->got);
         k_longjmp(&q.boot, FINISH);
     }
@@ -248,6 +253,12 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
     q.selected = NULL;
     release_waiter(w);
     q.held--;
+    if (q.life && !q.held)
+        q.inflight = NULL;
+    if (q.retired && !q.held) {
+        q.retired->ddb = NULL;
+        q.retired = NULL;
+    }
     q.resumed++;
 }
 
@@ -331,7 +342,7 @@ void vq_safe_return(struct regs *r)
         signal_dispatch(r);
         return;
     }
-    if ((q.burst || q.life) && q.pending && q.held && !timer_irq && !q.active &&
+    if ((q.burst || (q.life && !q.external)) && q.pending && q.held && !timer_irq && !q.active &&
         !q.posting && vm_cur == q.vm && vq_can_irq(r, q.thread)) {
         VQ((q.irq_posts || q.life) && vm_frame == r && q.cr3 == context());
         drain(r, 1);
@@ -422,17 +433,18 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
     VQ(q.control && q.scale == (u32)scale && q.burst == (u32)burst);
     VQ(vm_cur == q.vm && H->cur_as == q.as && context() == q.cr3);
     if (code == 2) {
-        VQ(life ? d == q.control : (!d->ldr && !d->unload));
+        VQ(life ? same_open(d, q.control) : (!d->ldr && !d->unload));
         VQ(d->tag == q.control->tag && d->ddb == q.control->ddb);
         VQ(H->ct_cur != q.thread && a[1] == 8 && user_ok(in, 8) && !out && !a[3]);
         start_wait(d, r, in);
         return 1;
     }
 
-    VQ(d == q.control && H->ct_cur == q.thread && !in && !a[1]);
+    VQ((life ? same_open(d, q.control) : d == q.control) &&
+       H->ct_cur == q.thread && !in && !a[1]);
     VQ(code == 4 || (!out && !a[3]));
     u32 got = 0;
-    if (life && code == 3) {
+    if (life && (code == 3 || code == 9)) {
         start_signal(d, r);
         return 1;
     }

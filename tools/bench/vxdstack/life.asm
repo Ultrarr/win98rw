@@ -63,6 +63,10 @@ control:
         jne     .busy
         cmp     dword [timer],0
         jne     .busy
+%ifdef LIFE_CROSS
+        cmp     eax,9
+        je      .nest
+%endif
         cmp     eax,3
         je      .signal
         cmp     eax,6
@@ -133,6 +137,33 @@ control:
         mov     byte [waiting],0
         jmp     .ok
 
+%ifdef LIFE_CROSS
+.nest:
+        ; Call_Global_Event can re-enter the driver before returning.
+        xor     ecx,ecx
+        vmm     25h
+        jc      .nomem
+        mov     [inner_sem],eax
+        mov     byte [visits],0
+        mov     [outer_sp],esp
+        mov     esi,nested_event
+        mov     edx,58455654h
+        mark    'N'
+        vmm     10h
+        ; If the event was deferred, let the inner wait run it. The
+        ; first handle's waiter must stay parked throughout this call.
+        mov     eax,[inner_sem]
+        mov     ecx,5
+        vmm     27h
+        mov     eax,[inner_sem]
+        vmm     26h
+        cmp     esp,[outer_sp]
+        jne     .invalid
+        cmp     byte [visits],1
+        jne     .invalid
+        mark    'n'
+        jmp     .ok
+%endif
 .signal:
         pushfd                          ; 28h can return with IF set
         mov     byte [sent],1
@@ -188,6 +219,34 @@ control:
         mov     eax,170
         jmp     .exit
 
+%ifdef LIFE_CROSS
+nested_event:
+        pushad
+        mark    'V'
+        cmp     edx,58455654h
+        jne     .bad
+        mov     edi,esp
+        mov     esi,ebx
+        vmm     1                       ; Get_Cur_VM_Handle
+        cmp     edi,esp
+        jne     .bad
+        cmp     esi,ebx
+        jne     .bad
+        inc     byte [visits]
+        mark    'v'
+        mov     eax,[inner_sem]
+        vmm     131h
+        popad
+        ret
+.bad:
+        mark    '?'
+        popad
+        ret
+        align   4
+outer_sp: dd    0
+inner_sem: dd   0
+visits: db      0
+%endif
 gate:
         pushad
         mov     byte [gated],1

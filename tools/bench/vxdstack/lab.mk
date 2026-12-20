@@ -23,12 +23,13 @@ ifeq ($(v14_mode),queue)
 VQ_STACK_PAGES ?= 1
 VQ_PREEMPTIBLE ?= 0
 VQ_RETRY_UNLOAD ?= 0
+VQ_TRACE_WAIT ?= 0
 v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES) -DVQ_PREEMPTIBLE=$(VQ_PREEMPTIBLE) \
-             -DVQ_RETRY_UNLOAD=$(VQ_RETRY_UNLOAD)
+             -DVQ_RETRY_UNLOAD=$(VQ_RETRY_UNLOAD) -DVQ_TRACE_WAIT=$(VQ_TRACE_WAIT)
 .PHONY: vq-guests vq-scale vq-burst vq-runtime
 vq-runtime: $(B)/KERNEL32.DLL
 # Only the queue lab's DLL knows the pending result of thread termination.
-$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
+$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
 .PHONY: vq-life
@@ -37,7 +38,7 @@ vq-burst: $(B)/VBTEST.EXE $(B)/BURSTVXD.VXD
 vq-guests: $(B)/VQTEST.EXE $(B)/QUEUEVXD.VXD
 vq-scale: $(B)/VQSCALE.EXE $(B)/SCALEVXD.VXD
 v14-lab: $(B)/W98RW.SYS vq-guests
-v14_objects := dioc vmm cpu dpmi vxdldr
+v14_objects := dioc vmm cpu dpmi vxdldr ios
 v14_include := queue.inc
 $(B)/VQTEST.EXE: $(v14_tools)/queue.c
 	@mkdir -p $(B)
@@ -69,6 +70,17 @@ vq-residency: $(B)/residency/LIFEVXD.VXD $(B)/VLTEST.EXE
 $(B)/residency/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
 	@mkdir -p $(@D)
 	$(NASM) -DLIFE_RESIDENCY -f elf32 -w+all -o $(@D)/life.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(@D)/life.elf $(@D)/life.o
+	python3 tools/mkvxd.py --dynamic $(@D)/life.elf $@ LIFEVXD
+# Cross-process and nested event probe, separate from the VLTEST driver.
+.PHONY: vq-cross
+vq-cross: $(B)/cross/LIFEVXD.VXD $(B)/VXTEST.EXE
+$(B)/VXTEST.EXE: $(v14_tools)/cross.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/cross/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -DLIFE_CROSS -DLIFE_RESIDENCY -f elf32 -w+all -o $(@D)/life.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(@D)/life.elf $(@D)/life.o
 	python3 tools/mkvxd.py --dynamic $(@D)/life.elf $@ LIFEVXD
 $(B)/VBTEST.EXE: $(v14_tools)/burst.c
@@ -104,7 +116,7 @@ $(addprefix $(B)/kernel/,$(addsuffix .o,$(v14_objects))): $(B)/kernel/%.o: $(v14
 ifeq ($(v14_mode),queue)
 # Stack size, preemption and unload policy affect dioc.o.
 .PHONY: vq-stack-size
-$(B)/kernel/dioc.o: vq-stack-size
+$(B)/kernel/dioc.o $(B)/kernel/vmm.o $(B)/kernel/ios.o: vq-stack-size
 endif
 
 $(B)/kernel/vxdcall.o: $(v14_src)/vxdcall.asm $(v14_tools)/lab.mk
