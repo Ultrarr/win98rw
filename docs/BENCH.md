@@ -1861,6 +1861,34 @@ runs exceeded the 180-second CI limit (247.08, 239.45 and 259.58 s).
 Other host work overlapped these boots. Use the separate rotating
 series above for timing.
 
+### H02b desktop with the final pass
+
+[Three rounds per build](bench/h02b-pass14-desktop.json) compared the
+same images as the write series. The desktop used QEMU 486 with TSC,
+20 MiB and icount shift 5. Memory checks ran on plain 486 with 20 MiB
+and a fresh writable disk each time.
+
+| Build | Boot median (ms) | Idle free (KiB) | File write (ms) | Free after ten cycles (KiB) |
+|---|---:|---:|---:|---:|
+| I09 repeat | 2759.352 | 15468 | 10.450 | 15388 |
+| growth9 | 2697.729 | 15464 | 10.512 | 15384 |
+| Final pass | 2735.565 | 15464 | 10.535 | 15384 |
+
+All 17 median checks passed against fixed I09, fresh I09 and growth9.
+Boot rose 1.40% and the small write benchmark rose 0.22% against
+growth9. Idle memory was unchanged against growth9 and cost 4 KiB
+against I09. No run ended with less free memory than after warm-up.
+In the final pass runs the changes in retained memory were −24, −24
+and 0 KiB. This series did not test the 8 MiB configuration.
+
+An 86Box run overlapped the first desktop round. The report keeps
+the excluded boot values and hashes. Round 4 repeated all three
+builds in the same order. Other QEMU guests were active during
+its I09 boot, which took 12721.672 ms and missed the individual
+limit. That sample is included in the median. Treat the figures as
+guest measurements under shared host load. No host wall-time
+speedup is inferred.
+
 ### H02b isolated write repeat
 
 [Three isolated pairs per probe](bench/h02b-coop-serial.json) compare

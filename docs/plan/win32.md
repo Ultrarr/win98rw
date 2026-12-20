@@ -355,7 +355,9 @@ only where retrying the operation is safe.
    passed with unchanged KERNEL32 exports. [Desktop and memory](../BENCH.md#h02b-default-desktop-and-memory)
    matched H02a within limits. Boot still exceeded fixed I09 on all four
    images. [Retry8](../BENCH.md#h02b-retry-desktop-and-memory)
-   met the 17 desktop limits but cost 4 KiB at idle. Track the page on the 8 MiB minimum configuration without blocking
+   met the 17 desktop limits but cost 4 KiB at idle. The [final pass](../BENCH.md#h02b-desktop-with-the-final-pass)
+   met all 17 median limits and added no page to growth9. Track the
+   existing page on the 8 MiB minimum configuration without blocking
    the write or loader work on a 4 KiB difference.
    Keep FSTEST and SWAPTEST passing, repeat the 486 suite and
    check the [current write pass](../BENCH.md#h02b-write-pass-on-growth9) against the control on each change.

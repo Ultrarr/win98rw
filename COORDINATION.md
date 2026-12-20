@@ -73,6 +73,28 @@ write plus flush time. Next address H03 loader waits, G10 VxD stacks,
 then H08 system DLL preemption. Track unrelated file system issues
 separately. Keep the 486 baseline and public ABI intact.
 
+## Integration notes from the responsiveness branch
+
+This snapshot comes from the other worktrees' logs. Check each local
+log again before merging. Combine the four owner rows when resolving
+the independently added COORDINATION.md files.
+
+- Games handed off B11 at 59ba803 and B10 at 63d097a. Preserve mapping
+  cleanup before process memory teardown. Recheck W32TEST 130–134 and
+  144, DLL unload and Diablo relaunch. B11 stage exit and the B12–B14
+  SE comparisons remain open.
+- Device Manager reported H06 at 2afbf36. Keep both sets of additions
+  to mk/tests.mk. Recheck DIOCTEST with the normal TESTVXD and the
+  guest SB16 update with the separate SBUPDATE driver.
+- DOS windows reported the text and Alt+Enter checks passing after
+  edits in kernel/vm.c and w32/user32/msg.c. The pointer attribute
+  still differs in a window. Retest key release and relaunch before
+  changing message dispatch.
+- Responsiveness has the final WriteFile pass in 08c9f6a, LOADRACE
+  in b08f38d and the forced loader exit and VxD tests in f4729d4.
+  Production loader waits, VxD suspension and timer preemption
+  remain disabled. No handoff has been merged here.
+
 ## Work log
 
 | Owner | Current assignment or handoff |
