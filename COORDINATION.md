@@ -1,0 +1,83 @@
+# Parallel work on win98rw
+
+Start with `git branch --show-current` and the matching row. The four local
+worktrees share Git history. Each has its own index, sources and build output.
+Use the local folder for your task and leave the original checkout alone.
+
+| Folder | Branch | First result |
+|---|---|---|
+| win98rw-games | feature/games | B11. Reproduce the Colin McRae Rally kernel panic, identify the first failing operation and add a regression check. |
+| win98rw-device-manager | feature/device-manager | H06. Update one driver in Device Manager and verify its binding and resources after reboot. |
+| win98rw-dos-windows | feature/dos-windows | H07. Reproduce a BIOS text or cursor issue across window and full-screen transitions. |
+| win98rw-responsiveness | feature/responsiveness | H02b. Check the post-write yield on the current kernel and enable it only after the safety and timing checks pass. |
+
+## How to coordinate
+
+The responsiveness chat coordinates integration into `dev`. The original
+`main` checkout has local work in progress. Games and Device Manager start
+at local main fde0b62. DOS windows starts at dev f99977c to retain the
+existing command echo fix. Responsiveness starts at dev plus the local
+disk changes. Do not replace another worktree's files or reuse its build
+directory. Use disposable copies of guest disks and separate emulator
+profiles. Keep private game media and Windows files outside Git.
+
+Each chat owns its row in the work log below. Before changing shared code,
+read the other worktrees' current logs directly using the folder names
+above, e.g. `../win98rw-games/COORDINATION.md`. These are separate files.
+The other chat can read your changes before you commit. Record the files,
+reproduction steps and first conflicting symbol in your row. Coordinate
+overlapping kernel, KERNEL32, USER32, VxD, test runner or plan changes
+with the integration chat. Keep unrelated fixes in the owning branch.
+Record the tested revision, result and handoff commit when ready. Avoid
+running CPU-heavy emulator tests alongside a timed 486 series. Report any
+overlap so that contaminated timings can be repeated.
+
+## First assignments
+
+### Games
+
+Follow [the game plan](docs/plan/games.md) and [game evidence](docs/GAMES.md).
+Use the existing private lab profile when available. For B11 compare startup
+on QEMU and Windows 98 SE, capture the last successful call and first fault,
+then isolate the cause. Require two clean boots and a responsive desktop
+after exit or a handled error. Track actual gameplay separately.
+Continue with B10 Diablo 1.08 save, load, exit and relaunch without reboot.
+Then handle B12 System Shock 2, B13 Need for Speed Porsche and B14 GTA
+installer. Own game-specific work and the game records.
+
+### Device Manager
+
+Start at H06 in [the desktop plan](docs/plan/shell.md) and `tools/control/`.
+Use an emulated device and a disposable guest. Record its current driver,
+device ID and resources. Exercise Update Driver, reboot and compare.
+Check cancellation and a second hardware profile. Isolate the first
+difference if settings are lost. Run `make test-shell` and record what
+was tested. Leave host devices and drivers unchanged.
+
+### DOS windows
+
+Start at H07 in [the desktop plan](docs/plan/shell.md) and
+`apps/dosprmpt/dosprmpt.c`. Record the BIOS, program and video mode.
+Compare INT 10h text, cursor position and mouse input in a window,
+full screen and back. Reduce the first discrepancy to a focused test.
+Keep planar and VESA forced full screen. Preserve the existing command
+echo test and check exit and relaunch. Coordinate DPMI changes before
+editing the shared scheduler.
+
+### Responsiveness
+
+Follow [the 486 work order](docs/PLAN.md). First compare ordinary writes
+with the post-drain yield on the same current kernel and I09. Verify file
+bytes, counts, errors, handle reuse, termination, peer progress and
+write plus flush time. Next address H03 loader waits, G10 VxD stacks,
+then H08 system DLL preemption. Track unrelated file system issues
+separately. Keep the 486 baseline and public ABI intact.
+
+## Work log
+
+| Owner | Current assignment or handoff |
+|---|---|
+| Games | B11 ready for reproduction. |
+| Device Manager | H06 ready for guest driver update and reboot. |
+| DOS windows | H07 ready for text and cursor reproduction. |
+| Responsiveness | H02b active in w32/kernel32/file.c and tools/diskbg. Check with this chat before editing the scheduler or loader. |
