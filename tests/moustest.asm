@@ -6,7 +6,8 @@
 ; the wheel one notch toward the user. This program checks the driver's
 ; answers, the text cursor drawn in the screen, the event handler's calls,
 ; the press and release counts, the motion counters and the wheel.
-; Usage: MOUSTEST [/T]
+; Usage: MOUSTEST [/T | /C]
+; /C checks just the reset and wheel queries, also on Windows 98 SE.
 ;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
@@ -36,19 +37,32 @@ start:
         pop     es
 
         xor     ax, ax                  ; reset
-        int     33h
-        cmp     ax, 0FFFFh
-        mov     si, msg_reset
-        mov     al, 2
-        jne     fail
-        cmp     bx, 2
-        jne     fail
-        mov     ax, 11h                 ; the wheel API
-        int     33h
-        cmp     ax, 574Dh
-        mov     si, msg_wheelapi
-        mov     al, 3
-        jne     fail
+        call    check_reset
+        mov     bx, 0B55Bh              ; distinguish a no-op from zeroed outputs
+        mov     cx, 0C33Ch
+        mov     dx, 0D77Dh
+        call    check_wheel
+        mov     ax, 21h                 ; software reset
+        call    check_reset
+        xor     bx, bx
+        xor     cx, cx
+        xor     dx, dx
+        call    check_wheel
+        mov     si, msg_caps
+        call    print
+        mov     si, 81h                 ; /C needs no input from DOSPRMPT
+.space: lodsb
+        cmp     al, ' '
+        je      .space
+        cmp     al, '/'
+        jne     .interactive
+        lodsb
+        or      al, 20h
+        cmp     al, 'c'
+        jne     .interactive
+        xor     al, al
+        jmp     finish
+.interactive:
         mov     ax, 24h                 ; version and type
         int     33h
         cmp     ch, 4
@@ -208,6 +222,39 @@ start:
         xor     al, al
         jmp     finish
 
+; Both reset functions in a Windows 98 SE DOS box report five buttons.
+check_reset:
+        int     33h
+        cmp     ax, 0FFFFh
+        mov     si, msg_reset
+        mov     al, 2
+        jne     fail
+        cmp     bx, 5
+        jne     fail
+        ret
+
+; The SE driver does not implement the CuteMouse wheel signature.
+check_wheel:
+        push    bx
+        push    cx
+        push    dx
+        mov     ax, 11h
+        int     33h
+        cmp     ax, 11h
+        mov     si, msg_wheelapi
+        mov     al, 3
+        jne     fail
+        pop     di
+        cmp     dx, di
+        jne     fail
+        pop     di
+        cmp     cx, di
+        jne     fail
+        pop     di
+        cmp     bx, di
+        jne     fail
+        ret
+
 read_cell:
         push    es
         push    0B800h
@@ -260,8 +307,9 @@ h_y     dw      0FFFFh
 
 msg_start   db  "MOUSTEST: INT 33h in a DOS window", 13, 10, 0
 msg_novec   db  "MOUSTEST: FAIL 1: no INT 33h driver", 13, 10, 0
-msg_reset   db  "MOUSTEST: FAIL 2: reset did not answer FFFFh, 2 buttons", 13, 10, 0
-msg_wheelapi db "MOUSTEST: FAIL 3: no wheel API (11h)", 13, 10, 0
+msg_reset   db  "MOUSTEST: FAIL 2: expected FFFFh and 5 buttons on reset", 13, 10, 0
+msg_wheelapi db "MOUSTEST: FAIL 3: 11h changed AX, BX, CX or DX", 13, 10, 0
+msg_caps    db  "MOUSTEST: 00h/21h 5 buttons, 11h unchanged: PASS", 13, 10, 0
 msg_version db  "MOUSTEST: FAIL 4: version (24h) is not a PS/2 mouse", 13, 10, 0
 msg_draw    db  "MOUSTEST: FAIL 5: showing the pointer changed X in the window", 13, 10, 0
 msg_undraw  db  "MOUSTEST: FAIL 6: hiding did not restore the cell", 13, 10, 0
