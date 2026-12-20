@@ -10,7 +10,7 @@ Which DirectDraw features the Windows games use is in
 
 None of these programs is in the repository or in a CI artifact: each
 was run from its owner's own copy (a CD image or an installed folder).
-They are checks done by hand, not automatic tests. What a program showed
+These checks run manually or in a private lab outside CI. What a program showed
 us missing went into the system and, where a test could hold it, into
 the automatic tests; the pull request numbers say where.
 
@@ -26,7 +26,10 @@ setup program where it has one.
 |---|---|---|---|
 | Winamp 2.9x, IrfanView 4.44 | MP3 playing, skins, preferences; BMP and JPEG viewing | #65, #77 | Winamp's browser window stays empty (it hosts Internet Explorer) |
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
-| Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | |
+| Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | [Anthology installer loop](#other-startup-failures) (B14) |
+| Colin McRae Rally | full installation from CD, launch on two boots | | [Kernel panic](#colin-mcrae-rally-kernel-panic) (B11) |
+| System Shock 2 | launch from a copy of the CD's SHOCK directory | | [Page fault](#other-startup-failures) (B12) |
+| Need for Speed Porsche 3.0 | game startup and a separate 3DSetup check | | [3D initialisation](#other-startup-failures) (B13) |
 | Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu) | #197 | [Restart after save and load](#diablo-restart-on-qemu) failed on d9baafc (B10) |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
 | Jazz Jackrabbit 2 | [level change, exit and restart](#level-transition-and-restart) in QEMU and on the 86Box Rage Pro PCI with ATIR3 (HAL enabled or disabled) | keep activation after the splash closes, share the Win16 log and handle an unreadable FOURCC list on restart | |
@@ -84,6 +87,47 @@ started a second Diablo process and entered DirectDraw at 640x480x8.
 On relaunch the launcher returned 0, but neither event appeared in
 the log and the desktop remained visible for the full 15-second menu
 wait. Waiting five extra seconds before relaunch gave the same result.
+
+### Startup failures on QEMU
+
+The [B11–B14 checks](plan/games.md#b-games) used d9baafc (Pentium MMX
+build), QEMU 11.1.93, Pentium III, 64 MiB, standard VGA, IDE and SB16
+with silent host audio. Each started on a separate disposable disk.
+Current main and Windows 98 SE still need matching runs. The private
+[game runner](TESTING.md#reusing-win98helpers) checks for the recorded
+failures. If one disappears, check the new outcome before claiming a pass.
+
+#### Colin McRae Rally kernel panic
+
+Run `D:\SETUP\SETUP.EXE` from the data CD, choose Full (510 MB),
+the default directory and Other – Auto detect. Keep the CD mounted.
+Start `C:\CODEMA~1\CMRALLY\RALLY.EXE` from the desktop session,
+then reboot the same disk and repeat. With the prepared installation,
+run `../win98helpers/games.ps1 run colin -Boot` from the repository root.
+
+On **both boots** the process started, the loader reported
+`IOSLINK.VXD` loaded and the kernel stopped with
+`PANIC: kernel general protection (vector 13)`. Both logs recorded
+`CS:EIP=0008:0000000c` and `err=eb7c`. Neither run produced a process
+exit or reached a stage. The load message establishes the order of
+events. The cause of the fault is still unknown.
+
+#### Other startup failures
+
+* **System Shock 2** (`shock2`). With the CD mounted, start
+  `C:\SHOCK2\SHOCK2.EXE` from the copied tree. Both launches
+  faulted at `00a7:0042424c` and exited with `0xC0000005`.
+  This run did not exercise the full installer.
+* **Need for Speed Porsche 3.0** (`nfs5`). Both launches of
+  `PORSCHE.EXE` reported that 3D graphics hardware could not be
+  initialised and returned 1. Running 3DSetup separately reported
+  a missing `OLEPRO32.DLL`. Its effect on game startup is unknown.
+* **Grand Theft Auto** (`gta`). On a clean desktop, start the
+  anthology's `D:\SETUP.EXE`. On each of two boots, dismissing
+  runtime error 216 at `000031AD` led to repeated errors at
+  `00001502`. Setup never exited normally. This check stopped
+  before installation. The earlier WinDirect result still applies
+  to the installed Windows game.
 
 ### Worms Armageddon on Rage Pro PCI
 

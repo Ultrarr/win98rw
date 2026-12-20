@@ -43,10 +43,10 @@ build directories. Compare with Windows 98 SE on the same profile.
 | Where | Start here | What decides the next step |
 |---|---|---|
 | 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| 86Box and QEMU | [B · games](plan/games.md#b-games) | Reproduce and fix the [Diablo 1.08 restart](GAMES.md#diablo-restart-on-qemu) on QEMU (B10). Keep B02 through B09 as controls. Extend the B01 call log when another game exercises an uncovered path. |
+| 86Box and QEMU | [B · games](plan/games.md#b-games) | Start with the [Colin McRae Rally kernel panic](GAMES.md#colin-mcrae-rally-kernel-panic) on QEMU (B11), then the [Diablo 1.08 restart](GAMES.md#diablo-restart-on-qemu) (B10). Check the [three other startup failures](GAMES.md#other-startup-failures) against Windows 98 SE (B12–B14). Keep B02 through B09 as controls. Extend the B01 call log when another game exercises an uncovered path. |
 | QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. [G05](cleanroom/isofs.md#vcdfsd-comparison-g05) matched SE file reads through ISOFS. Identify the object returned by VCDFSD service 1 on SE before implementing the stock CDFS path. |
 
-A reproducible kernel hang or heap corruption takes priority. The
+A reproducible kernel panic, hang or heap corruption takes priority. The
 [H01 diagnostic runs](testing/win32.md#wine-sequence-through-d3d9-stateblock)
 did not reproduce the damage. Keep the test order when investigating a recurrence.
 
@@ -134,6 +134,8 @@ Left:
 
 ## Known problems
 
+- [Colin McRae Rally](GAMES.md#colin-mcrae-rally-kernel-panic) triggered a
+  general protection fault in the kernel on both boots of d9baafc (B11).
 - The [second BASE desktop on PCI](plan/games.md#a-directdraw-and-gdi)
   after text mode hangs on both systems in 86Box 11669. Use fresh boots
   for independent runs.
