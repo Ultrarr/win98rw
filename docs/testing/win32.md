@@ -640,6 +640,13 @@ Compare each boot with a separate SE log using `queue_check.py` with
 `--reference`. Check both frame counts at each allocation and release.
 Reject a fallback even if the returned IDs appear in the expected order.
 
+Repeat with the [dynamic queue](../BENCH.md#g10c-dynamic-queue-on-486)
+and the SCALEVXD workload. Compare one and eight pages per caller on
+20 MiB. Run the one-page case on 8 MiB too. Check that four parked
+calls survive a fifth allocation returning error 8, then reach 40
+callers. Require 40 matching returns per round and zero retained stacks.
+Keep the ordinary kernel hash as a control for thread layout changes.
+
 Measure idle, peak and retained pages for zero, one and four simultaneous
 suspendable calls. As a **budget example**, stacks as large as the
 [32 KiB boot stack](../../kernel/entry.asm) would cost 0, 32 and 128 KiB

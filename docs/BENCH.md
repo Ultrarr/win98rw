@@ -4362,12 +4362,60 @@ consumes one token on its original stack. The diagnostic checked both
 both free frame counts at allocation and release. Peak stack storage
 was 24 pages (96 KiB) plus metadata. Each round released all 24 pages.
 
-The queue is limited to three calls on one semaphore in one process.
-Only the diagnostic QUEUEVXD path uses it. The wait hook allows the
+This first build limited the queue to three calls on one semaphore
+in one process. Only the diagnostic QUEUEVXD path used it. The wait hook allows the
 entry event to run before parking. This measures ordering, with no
 claim about latency or speed on physical hardware. Immediate switching,
 competing posts, cancellation, fault recovery and driver lifetime
 during a wait remain open.
+
+### G10c dynamic queue on 486
+
+[Five boots and hashes](bench/g10c-dynamic.json) at `23db0db`.
+The [dynamic queue](../tools/bench/vxdstack/README.md#check-the-dynamic-queue-and-stack-budget)
+stores the next thread index and the address of the private continuation
+in the two words otherwise used for CT_WAIT timing. The table can move
+when new threads start. The links use indices so they survive the move.
+The scheduler appends in constant time and scans the current queue at
+each signal for the first caller at the highest live priority. The
+three entries retained for the QUEUEVXD trace only record the choices.
+
+The kernel allocates a stack on entry to a suspendable test call.
+The saved frame and continuation occupy a 192-byte area in that same
+allocation. Two 64-byte sentinels leave 3776 bytes for the stack in the
+one-page build. No stack is reserved for an idle thread. Memory and
+the existing thread limit constrain admissions. Recompiling the ordinary
+486 kernel with the updated thread declaration gave the same binary.
+
+| Probe | RAM (MiB) | Pages per call | Waiting together | Peak allocation (KiB) | Max depth by round (bytes) |
+|---|---:|---:|---:|---:|---|
+| QUEUEVXD | 20 | 8 | 3 | 96 | 1016, 860, 860 |
+| QUEUEVXD | 20 | 1 | 3 | 12 | 1016, 860, 860 |
+| SCALEVXD | 20 | 8 | 40 | 1280 | 1016, 860 |
+| SCALEVXD | 20 | 1 | 40 | 160 | 1016, 860 |
+| SCALEVXD | 8 | 1 | 40 | 160 | 1016, 860 |
+
+Both sizes used the same dynamic queue. QUEUEVXD reused the original
+three-caller binaries and matched the saved SE orders 123, 231 and 312.
+SCALEVXD ran on win98rw only. Its forty callers shared one handle.
+The controller changed priorities after admission. Round one made all
+priorities equal and returned callers 1 through 40 in order. Round two
+returned IDs 3, 6, …, 39, then 2, 5, …, 38, then 1, 4, …, 40.
+Each driver return matched the thread that exited on that post.
+
+In round one of each SCALEVXD boot the kernel temporarily took all
+unpromised frames with four calls pending. An extra request returned
+error 8 with zero bytes before driver entry. Neither the entry count
+nor the next caller's gate changed. Both free frame counts recovered.
+The next caller and all remaining calls completed. Every round ended
+with an empty queue and all stack pages returned. All five boots passed
+the client exit and read-only FAT checks.
+
+Peak allocation covers just the private call allocations. The depth
+samples come from the fill pattern and include instrumentation.
+They cannot establish a safe stack size for arbitrary drivers or nested
+interrupts. The one-page setting applies only to the two isolated probes.
+The test does not measure switching speed or the maximum queue length.
 
 ## Optional device modules
 
