@@ -674,6 +674,16 @@ variant require successful unload only after the driver returns. Require a child
 code of 42 with no worker application marker, then reopen. Count pages
 on both the signalling and waiting sides.
 
+For [termination from a parent](../BENCH.md#g10d-external-termination-and-nested-calls),
+use the [VXTEST procedure](../../tools/bench/vxdstack/README.md#check-multiple-open-handles-and-external-process-termination).
+Keep a separate record if the worker returns before the first poll is
+logged. Verify both the early exit code and the later signalled process
+handle. Require the nested callback to consume its own semaphore while
+the original thread is still blocked. Track the stack of the waiting
+handle separately from the one making the nested call. Check both the
+first handle closing during its own wait and an unrelated handle
+closing while another owns the wait.
+
 Keep buffers valid across another process entering the kernel.
 [Temporary page pins](../../kernel/mm.c) are cleared on the next
 [entry from a program](../../kernel/cpu.c). Check the contents and

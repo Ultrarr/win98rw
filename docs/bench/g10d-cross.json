@@ -1,0 +1,799 @@
+{
+  "source": "34aba43",
+  "platform": "QEMU TCG 486, IDE, Cirrus, no network or icount. Two null UARTs for VXTEST. SHA-256 hashes.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "se_base": "f814fbef87b674e417cbdddd28569c3ff30dc93818b7c21c44bcfb771d8b7f51",
+  "rw_base": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "pair": {
+    "VXTEST.EXE": "e0984bc9ba7f595d0e467282493a94480ba69d556798374e3f64c87130de4620",
+    "LIFEVXD.VXD": "67763f8ee50562c2e965c61bb2fcbbffae9bf4260426a6b09810d257305d2c48"
+  },
+  "kernel": {
+    "W98RW.SYS": "57fbea147f881d7a3cebd1bee53cfddc1194a4665e976bac066883b72e6dc6ca",
+    "kernel.map": "15c2775144495d75cb13ba273f1a791052206e91e220af10e0ca962e3b29329f",
+    "KERNEL32.DLL": "588910568db844687cdaf572c68e3e3d4605d5df0154b2c4cec300c149cda65e"
+  },
+  "driver_probe": {
+    "W98RW.SYS": "3fab093ec1a770e8b2e3338a964c136ffb735590785d7ce12180787192a6d491",
+    "kernel.map": "0e90d50254084c1c980a2c4e4e28c6307d1b11ab1d8cb14e87d666aef12c3a48",
+    "KERNEL32.DLL": "588910568db844687cdaf572c68e3e3d4605d5df0154b2c4cec300c149cda65e"
+  },
+  "checker": "f6bbcea38d2f903913bb024e5ca2f226399bfb726f131c0a2d02b999e95ebd9c",
+  "boots": [
+    {
+      "guest": "SE",
+      "boot": 1,
+      "ram_MiB": 20,
+      "overlay": "0abf045b126359e07e8cc63b507d1e25cb3f6d702eb5793134c76097c669ad87",
+      "log": "877b5ce3e2a024eea98a5ee876ee3dc4c47bdf5542fd4258b555ac50b5ae9952",
+      "traces": [
+        "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1",
+        "POI1DWGS!ZTRX term=1 wait=258 code=77CU final=0 code=77",
+        "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+      ],
+      "strict_reference": false
+    },
+    {
+      "guest": "SE",
+      "boot": 2,
+      "ram_MiB": 20,
+      "overlay": "0abf045b126359e07e8cc63b507d1e25cb3f6d702eb5793134c76097c669ad87",
+      "log": "b82cdcd27f1e0f4f39df1011a94f1a85c15f73358ea5c411774ac085923933de",
+      "traces": [
+        "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1",
+        "POI1DWGS!Z term=1 wait=258 code=77TRCU final=0 code=77",
+        "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+      ],
+      "strict_reference": true
+    },
+    {
+      "guest": "SE",
+      "boot": 3,
+      "ram_MiB": 20,
+      "overlay": "0abf045b126359e07e8cc63b507d1e25cb3f6d702eb5793134c76097c669ad87",
+      "log": "b82cdcd27f1e0f4f39df1011a94f1a85c15f73358ea5c411774ac085923933de",
+      "traces": [
+        "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1",
+        "POI1DWGS!Z term=1 wait=258 code=77TRCU final=0 code=77",
+        "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+      ],
+      "strict_reference": true
+    },
+    {
+      "guest": "win98rw",
+      "test": "cross",
+      "ram_MiB": 20,
+      "log": "799e09b59623895a429760c4d3074f648b867ac8f568cc183e81574122e9c45b",
+      "staged": "5f321bb3f91c3468cfe9e64d39b10524165aaf6233e660fe7ffbb531d0c05954",
+      "post": "e9bd770d7ec3eb985c968468bc63ed287ac00f6bf64c50b17c007cd47ad72eaa",
+      "client_exit": 0,
+      "fsck": "2c00a0cd3828692b02169f1acdb5917f6866720af43c9d819cb36660dc87d93f",
+      "fsck_exit": 0,
+      "exact_matches": [
+        2,
+        3
+      ],
+      "rounds": [
+        {
+          "aliases": 1,
+          "close": 0,
+          "depth": 1012,
+          "exit": 1,
+          "external": 0,
+          "immediate": 1,
+          "init": true,
+          "irq": 0,
+          "nested": 1,
+          "pages": [
+            4,
+            4
+          ],
+          "process": 0,
+          "round": 1,
+          "session": 1,
+          "trace": "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1"
+        },
+        {
+          "aliases": 0,
+          "close": 0,
+          "code": 77,
+          "depth": 1012,
+          "external": 1,
+          "final": 0,
+          "final_code": 77,
+          "immediate": 0,
+          "init": true,
+          "irq": 0,
+          "nested": 0,
+          "pages": [
+            1,
+            1
+          ],
+          "process": 1,
+          "round": 2,
+          "session": 1,
+          "term": 1,
+          "trace": "POI1DWGS!Z term=1 wait=258 code=77TRCU final=0 code=77",
+          "wait": 258
+        },
+        {
+          "aliases": 2,
+          "close": 0,
+          "depth": 1012,
+          "exit": 1,
+          "external": 0,
+          "immediate": 1,
+          "init": true,
+          "irq": 0,
+          "nested": 1,
+          "pages": [
+            4,
+            4
+          ],
+          "process": 0,
+          "round": 3,
+          "session": 1,
+          "trace": "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+        }
+      ],
+      "depth_bytes": [
+        1012,
+        1012,
+        1012
+      ],
+      "pages_allocated": 9,
+      "pages_released": 9
+    },
+    {
+      "guest": "win98rw",
+      "test": "cross",
+      "ram_MiB": 8,
+      "log": "9c93a5049dbd12f6533afe52b9cb2f7ac235c066e207686032bad54e14b0e969",
+      "staged": "b4c991c912dd684158d98e754f244f47bb3bcf916beeba7865f23da16f4742b5",
+      "post": "e3f771d19c600a2c1358c7b62d45f9f4791430aa9b6bc48e031e48b9d6a27c06",
+      "client_exit": 0,
+      "fsck": "2c00a0cd3828692b02169f1acdb5917f6866720af43c9d819cb36660dc87d93f",
+      "fsck_exit": 0,
+      "exact_matches": [
+        2,
+        3
+      ],
+      "rounds": [
+        {
+          "aliases": 1,
+          "close": 0,
+          "depth": 1012,
+          "exit": 1,
+          "external": 0,
+          "immediate": 1,
+          "init": true,
+          "irq": 0,
+          "nested": 1,
+          "pages": [
+            4,
+            4
+          ],
+          "process": 0,
+          "round": 1,
+          "session": 1,
+          "trace": "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1"
+        },
+        {
+          "aliases": 0,
+          "close": 0,
+          "code": 77,
+          "depth": 1012,
+          "external": 1,
+          "final": 0,
+          "final_code": 77,
+          "immediate": 0,
+          "init": true,
+          "irq": 0,
+          "nested": 0,
+          "pages": [
+            1,
+            1
+          ],
+          "process": 1,
+          "round": 2,
+          "session": 1,
+          "term": 1,
+          "trace": "POI1DWGS!Z term=1 wait=258 code=77TRCU final=0 code=77",
+          "wait": 258
+        },
+        {
+          "aliases": 2,
+          "close": 0,
+          "depth": 1012,
+          "exit": 1,
+          "external": 0,
+          "immediate": 1,
+          "init": true,
+          "irq": 0,
+          "nested": 1,
+          "pages": [
+            4,
+            4
+          ],
+          "process": 0,
+          "round": 3,
+          "session": 1,
+          "trace": "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+        }
+      ],
+      "depth_bytes": [
+        1012,
+        1012,
+        1012
+      ],
+      "pages_allocated": 9,
+      "pages_released": 9
+    },
+    {
+      "guest": "win98rw",
+      "test": "life",
+      "ram_MiB": 20,
+      "log": "afacd03e4b14eb54a7e81a946a336252d5ede6419cb3487c628c3b06390fb363",
+      "staged": "04568ce4caed6d1a16d1925d70db53cb910739c1b89367b70d72f60fae770512",
+      "post": "7c06cfe8e5f97bbd83e4f5b49da2774489bcdc34c5aaeba5b9147371a2b38482",
+      "client_exit": 0,
+      "fsck": "b8b11e91880a47da4ceb4667aebaa059df3166f1d3ea1ce2eeca52ec653720f7",
+      "fsck_exit": 0,
+      "traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRXJ",
+        "PODWGSETRC",
+        "ODWGBARXMJFLCK"
+      ],
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        856,
+        856
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    },
+    {
+      "guest": "win98rw",
+      "test": "burst",
+      "ram_MiB": 8,
+      "log": "1d286c1037a84dd916562589eb06f502124308f5ecc9826a15ffeef595fef8fe",
+      "staged": "07b6778cb28fd36ede5b5c15c030b8ebe1cc78d4f8cc9c216f791790ce347f8a",
+      "post": "828a65858fed5e3dc678b44c1922fc5d33da3ea734c062431e0edead42d9a6e0",
+      "client_exit": 0,
+      "fsck": "b8b11e91880a47da4ceb4667aebaa059df3166f1d3ea1ce2eeca52ec653720f7",
+      "fsck_exit": 0,
+      "orders": [
+        "231",
+        "231",
+        "231",
+        "231"
+      ],
+      "depth_bytes": [
+        1016,
+        860,
+        860,
+        860
+      ],
+      "pages_allocated": 12,
+      "pages_released": 12
+    }
+  ],
+  "G01_win98rw": {
+    "cpu": "486",
+    "ram_mib": 20,
+    "tcg": "tb-size=16",
+    "icount": false,
+    "vga": "cirrus",
+    "timeout_s": 240,
+    "runs": {
+      "orig": {
+        "sha256": {
+          "W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+          "KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba"
+        },
+        "native": {
+          "status": "PASS",
+          "log_sha256": "304c29fb07b779c9785d68bbd18235a5012209a1b344f3f55b193a009d1d3300",
+          "cd_drive": "E",
+          "ifs_drive": "D"
+        },
+        "se": {
+          "status": "PASS",
+          "log_sha256": "969e068048765fca7d47c4e607493210164aadb1ac172eb1b0f2e0fe0dde8336",
+          "cd_drive": "D",
+          "ifs_drive": "E",
+          "calldowns": [
+            [
+              5,
+              "c13b800c",
+              "VOLTRACK.VXD"
+            ],
+            [
+              6,
+              "c13a9078",
+              "CDTSD.VXD"
+            ],
+            [
+              13,
+              "c13bd330",
+              "CDVSD.VXD"
+            ],
+            [
+              14,
+              "c13bdf93",
+              "CDVSD.VXD"
+            ],
+            [
+              22,
+              "c13b13c4",
+              "ESDI_506.PDR"
+            ]
+          ],
+          "reads": 18,
+          "sectors_of_16_block_reads": [
+            29,
+            45,
+            61,
+            29,
+            45,
+            61
+          ]
+        }
+      },
+      "default": {
+        "sha256": {
+          "W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+          "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e"
+        },
+        "native": {
+          "status": "PASS",
+          "log_sha256": "85a5f0d02a5af125fae972303cb010a753abd9065a3e82c2f6d69aa2185ca77a",
+          "cd_drive": "E",
+          "ifs_drive": "D"
+        },
+        "se": {
+          "status": "PASS",
+          "log_sha256": "b4fe899e64ecca949260ce2bf411ae951465b85c1b13d42eef61fb3e1ac630ba",
+          "cd_drive": "D",
+          "ifs_drive": "E",
+          "calldowns": [
+            [
+              5,
+              "c13b800c",
+              "VOLTRACK.VXD"
+            ],
+            [
+              6,
+              "c13a9078",
+              "CDTSD.VXD"
+            ],
+            [
+              13,
+              "c13bd330",
+              "CDVSD.VXD"
+            ],
+            [
+              14,
+              "c13bdf93",
+              "CDVSD.VXD"
+            ],
+            [
+              22,
+              "c13b13c4",
+              "ESDI_506.PDR"
+            ]
+          ],
+          "reads": 18,
+          "sectors_of_16_block_reads": [
+            29,
+            45,
+            61,
+            29,
+            45,
+            61
+          ]
+        }
+      },
+      "driver_probe": {
+        "sha256": {
+          "W98RW.SYS": "3fab093ec1a770e8b2e3338a964c136ffb735590785d7ce12180787192a6d491",
+          "KERNEL32.DLL": "588910568db844687cdaf572c68e3e3d4605d5df0154b2c4cec300c149cda65e"
+        },
+        "native": {
+          "status": "PASS",
+          "log_sha256": "244eb7f4ec842975ecb34a58edb95d0f1a8d1d78e2497bed95da7f064b9ca03f",
+          "cd_drive": "E",
+          "ifs_drive": "D",
+          "VXW": [
+            {
+              "module": "TESTVXD",
+              "flags": "0",
+              "tokens": 1,
+              "depth": 72
+            },
+            {
+              "module": "TESTVXD",
+              "flags": "0",
+              "tokens": 1,
+              "depth": 72
+            },
+            {
+              "module": "TESTVXD",
+              "flags": "1",
+              "tokens": 1,
+              "depth": 72
+            },
+            {
+              "module": "DIOCTEST",
+              "flags": "5",
+              "tokens": 0,
+              "depth": 636
+            },
+            {
+              "module": "DIOCTEST",
+              "flags": "5",
+              "tokens": 0,
+              "depth": 500
+            }
+          ],
+          "VXI_samples": [
+            {
+              "addr": "c13b614b",
+              "module": "IOSTEST.VXD",
+              "seq": 1,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b614b",
+              "module": "IOSTEST.VXD",
+              "seq": 2,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b614b",
+              "module": "IOSTEST.VXD",
+              "seq": 3,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b614b",
+              "module": "IOSTEST.VXD",
+              "seq": 4,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b614b",
+              "module": "IOSTEST.VXD",
+              "seq": 5,
+              "pages": 8,
+              "IF": 0,
+              "depth": 268
+            }
+          ],
+          "max_observed_VXI_depth": 708
+        },
+        "se": {
+          "status": "PASS",
+          "log_sha256": "8163b668671dc3d0234853fb7812a98752ec92af16ff1a1a81c4a8b4a742e3fd",
+          "cd_drive": "D",
+          "ifs_drive": "E",
+          "calldowns": [
+            [
+              5,
+              "c13b800c",
+              "VOLTRACK.VXD"
+            ],
+            [
+              6,
+              "c13a9078",
+              "CDTSD.VXD"
+            ],
+            [
+              13,
+              "c13bd330",
+              "CDVSD.VXD"
+            ],
+            [
+              14,
+              "c13bdf93",
+              "CDVSD.VXD"
+            ],
+            [
+              22,
+              "c13b13c4",
+              "ESDI_506.PDR"
+            ]
+          ],
+          "reads": 18,
+          "sectors_of_16_block_reads": [
+            29,
+            45,
+            61,
+            29,
+            45,
+            61
+          ],
+          "VXW": [
+            {
+              "module": "TESTVXD",
+              "flags": "0",
+              "tokens": 1,
+              "depth": 72
+            },
+            {
+              "module": "TESTVXD",
+              "flags": "0",
+              "tokens": 1,
+              "depth": 72
+            },
+            {
+              "module": "TESTVXD",
+              "flags": "1",
+              "tokens": 1,
+              "depth": 72
+            },
+            {
+              "module": "DIOCTEST",
+              "flags": "5",
+              "tokens": 0,
+              "depth": 636
+            },
+            {
+              "module": "DIOCTEST",
+              "flags": "5",
+              "tokens": 0,
+              "depth": 500
+            }
+          ],
+          "VXI_samples": [
+            {
+              "addr": "c13b13c4",
+              "module": "ESDI_506.PDR",
+              "seq": 1,
+              "pages": 8,
+              "IF": 1,
+              "depth": 864
+            },
+            {
+              "addr": "c13b13c4",
+              "module": "ESDI_506.PDR",
+              "seq": 2,
+              "pages": 8,
+              "IF": 0,
+              "depth": 928
+            },
+            {
+              "addr": "c13b13c4",
+              "module": "ESDI_506.PDR",
+              "seq": 3,
+              "pages": 8,
+              "IF": 0,
+              "depth": 928
+            },
+            {
+              "addr": "c13b13c4",
+              "module": "ESDI_506.PDR",
+              "seq": 4,
+              "pages": 8,
+              "IF": 0,
+              "depth": 928
+            },
+            {
+              "addr": "c13b13c4",
+              "module": "ESDI_506.PDR",
+              "seq": 5,
+              "pages": 8,
+              "IF": 0,
+              "depth": 928
+            },
+            {
+              "addr": "c13b314b",
+              "module": "IOSTEST.VXD",
+              "seq": 6,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b314b",
+              "module": "IOSTEST.VXD",
+              "seq": 7,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b314b",
+              "module": "IOSTEST.VXD",
+              "seq": 8,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b314b",
+              "module": "IOSTEST.VXD",
+              "seq": 9,
+              "pages": 8,
+              "IF": 0,
+              "depth": 708
+            },
+            {
+              "addr": "c13b314b",
+              "module": "IOSTEST.VXD",
+              "seq": 10,
+              "pages": 8,
+              "IF": 0,
+              "depth": 268
+            },
+            {
+              "addr": "c13b800c",
+              "module": "VOLTRACK.VXD",
+              "seq": 11,
+              "pages": 8,
+              "IF": 0,
+              "depth": 412
+            },
+            {
+              "addr": "c13b800c",
+              "module": "VOLTRACK.VXD",
+              "seq": 12,
+              "pages": 8,
+              "IF": 0,
+              "depth": 1004
+            },
+            {
+              "addr": "c13b800c",
+              "module": "VOLTRACK.VXD",
+              "seq": 16,
+              "pages": 8,
+              "IF": 0,
+              "depth": 180
+            }
+          ],
+          "max_observed_VXI_depth": 1004
+        }
+      }
+    },
+    "fixture": {
+      "base_sha256": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+      "iso_sha256": "2652739e291c56fbad3d9ad9026b583bc984bdb50a3c06fc6f1c5939350158db",
+      "ifs_sha256": "756e156994b3c77cb3b5001cf22f271a057a7ee9c7fb637b242ec2c9a0f5b99d",
+      "tests_sha256": {
+        "IFSTEST.VXD": "42670f43bbb7cf0e320bdb30f23e8eea532bcb24ccf6c83c4db3147c394f0dfb",
+        "IFSDOS.COM": "598eee80b0a3ee5544b830aeace160add5294795a6a03c695d9b92ec29038253",
+        "IFSW32.EXE": "9bfdd6e5ccab4b62c61c07ae08672c28e5d85ec35684f9ac434e0b1e6dfa8baa",
+        "CDDOS.COM": "0ccb33e85c4fab028efd6f3fb5f24c521a3075b6e141e8ddf8b590d4f46c7ae7",
+        "LFNDOS.COM": "9dc3656a71c67173c8339fbb90b815090461903ca083b22dd9e311190ee0b1ff",
+        "SYSTEM/IOSUBSYS/IOSTEST.VXD": "cdbfb48895710fd01bc51af308faaf01b6e67f08c877d5ba2ebe0cc3da98d13a",
+        "DIOCTEST.EXE": "d3f922479ed810ebd88be4241f2a9c2830f41f4b70f91120c6ad50e34674698a",
+        "DIOCTEST.VXD": "bddf2060f84a1e831fce586474959fc19cadaffb03dd9d48aa7e9b350f0917dc",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "CDREAD.EXE": "1a859064c3868ac9982b3a911976878be732bff2c04d2e3b004b04daeca25bb9",
+        "CDW32.EXE": "05e4426811f6b95d260d74139f1ab034dac4f5566cfd5c750dfe35b891088eeb",
+        "AUTOEXEC.BAT": "1ee54ccc872100c57972a68ea46712873c9326875eb30c977155b6081985a8a8"
+      },
+      "autoexec": [
+        "@ECHO OFF",
+        "SET W98RW_IOSLOG=1",
+        "W98RW /T IFSTEST.VXD TESTVXD.VXD",
+        "IFSDOS /T",
+        "W32RUN IFSW32 /T",
+        "IFSDOS /T /Z",
+        "CDDOS /T",
+        "W32RUN CDW32 /T",
+        "W32RUN CDREAD /T /R",
+        "LFNDOS /T",
+        "W32RUN DIOCTEST /T",
+        "DONE"
+      ],
+      "markers": [
+        "vxd: IOSTEST: PASS",
+        "vxd: IFSTEST: PASS",
+        "RESULT: PASS",
+        "IFSDOS: PASS",
+        "IFSW32: PASS",
+        "IFSDOS: ALL RELEASED",
+        "CDDOS: PASS",
+        "CDW32: PASS",
+        "CDW32: data reads: PASS",
+        "LFNDOS: PASS",
+        "DIOCTEST: two VMM time-outs signalled two waits: PASS",
+        "DIOCTEST: PASS",
+        "ALL TESTS DONE"
+      ]
+    },
+    "se_sha256": {
+      "VOLTRACK.VXD": "93a2a49f0626e73d76fc3bd22ba506517bee2693f6fdfdcd142c0dcf530ed294",
+      "CDTSD.VXD": "2e614500172ac36fd4b97baf3c4b2b41c0c5a8a5380342a24b63c52b9d8a76fd",
+      "CDVSD.VXD": "b10169e91250a33c4f47fedc1486849ee9c7436944b713ca06016d74c7dbd467",
+      "ESDI_506.PDR": "d0839b4c72eea04a6eef29b391cfae5e1840eae182b83cf5ab4c38e3b9874a25"
+    }
+  },
+  "G04_win98rw": {
+    "cpu": "486",
+    "ram_mib": 20,
+    "tcg": "tb-size=16",
+    "icount": false,
+    "vga": "cirrus",
+    "fat16": {
+      "partition_type": "06",
+      "LBA": 63,
+      "sectors_per_cluster": 4,
+      "sectors": 131040
+    },
+    "remount": false,
+    "runs": {
+      "default": {
+        "status": "PASS",
+        "sha256": {
+          "W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+          "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e"
+        },
+        "log_sha256": "3a485b5376bebbcd7f993de28793910e05dc69e29a043ea7fe8b638aa4c6c241",
+        "mount_vfat_obj1": "c13c2464",
+        "VXW": [],
+        "VXI_iostest_depths": []
+      },
+      "driver_probe": {
+        "status": "PASS",
+        "sha256": {
+          "W98RW.SYS": "3fab093ec1a770e8b2e3338a964c136ffb735590785d7ce12180787192a6d491",
+          "KERNEL32.DLL": "588910568db844687cdaf572c68e3e3d4605d5df0154b2c4cec300c149cda65e"
+        },
+        "log_sha256": "3fe5e935c07a955e60a77dab2094d27af25f45760011997f6006f7105b32e377",
+        "mount_vfat_obj1": "c13c2464",
+        "VXW": [],
+        "VXI_iostest_depths": [
+          268,
+          288,
+          268,
+          268,
+          268
+        ]
+      }
+    },
+    "autoexec": [
+      "@ECHO OFF",
+      "SET W98RW_FATFSD=D",
+      "W98RW /T VFAT.VXD",
+      "FATDOS /T",
+      "W32RUN FATW32 /T",
+      "FATDOS /T R",
+      "DONE"
+    ],
+    "markers": [
+      "VxD: loaded VFAT.VXD",
+      "vxd: IOSTEST: PASS",
+      "RESULT: PASS",
+      "FATDOS: CREATED",
+      "FATW32: PASS",
+      "dpmi: client exits with code 0",
+      "FATDOS: PASS",
+      "ALL TESTS DONE"
+    ],
+    "fixture_sha256": {
+      "VFAT.VXD": "f104a47fc069527efe19a00921893e476cd36f759e6cdb35cfab4563c6910755",
+      "FATDOS.COM": "89f5a01eaa025736945426a4df9da9cbd23b4049368bfa3a65bc3a293a8913fd",
+      "FATW32.EXE": "82a87369e7b510e923e1d5f3ae6ffe3ad521b1f90166db9da15055a9225651bb",
+      "AUTOEXEC.BAT": "acf0320649bb9f7e0f3242b1ca2e676082eaf7ba23fb5b10ff792d1f60af5120",
+      "IOSTEST.VXD": "cdbfb48895710fd01bc51af308faaf01b6e67f08c877d5ba2ebe0cc3da98d13a"
+    }
+  }
+}

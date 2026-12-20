@@ -4559,6 +4559,83 @@ not cover external TerminateProcess, a permanently missing signal,
 concurrent independent handles or arbitrary driver callbacks. The
 ordinary kernel and KERNEL32 dispatch paths are unchanged.
 
+### G10d external termination and nested calls
+
+[Traces and hashes](bench/g10d-cross.json) at `34aba43`.
+The [paired VXTEST probe](../tools/bench/vxdstack/README.md#check-multiple-open-handles-and-external-process-termination)
+ran on QEMU TCG 486. SE used 20 MiB, win98rw used 8 and 20 MiB.
+All five boots used the same EXE and VxD. The two win98rw boots
+matched the second and third SE boots in all three rounds. The
+first SE boot exposed an ordering race in round 2.
+
+| Round | Operation | Observed in both matching SE boots and both win98rw boots |
+|---|---|---|
+| 1 | Two opens. Close the handle owning the pending call. | The other handle completed a nested wait, then signalled the original call. Both closes reached the driver. Only the last requested unload. |
+| 2 | Parent calls TerminateProcess on a child with a blocked worker. | The call succeeded. GetExitCodeProcess reported 77 while a zero-time wait returned 258. After the timer, the driver returned and the child closed the device. A second poll after one second gave 0 and code 77. |
+| 3 | Three opens. The worker uses the second. Close the first, issue requests on the third. | The callback and signal completed in the same order as round 1. The last two closes succeeded. Only the third close requested unload. |
+
+An event told the parent that the child had armed its 400 ms timer.
+Z marks the instruction sequence just before TerminateProcess. The
+parent logs the first poll after the call. In the first SE boot the
+timer fired, the VxD returned and the worker reached its application
+marker X between Z and the first report. The process still exited
+with 77. The trace cannot locate X relative to the exact return from
+TerminateProcess. The checker rejects this boot as a strict reference.
+The matching boots have T and R after the first report and no X.
+These are event order observations, not latency measurements.
+
+In the private DLL the parent publishes the first exit code while the
+process handle remains unsignalled. The kernel wakes the child's
+controller. Its KERNEL32 wait path completes termination in the child's
+address space before releasing buffers, thread slots and device handles.
+This assumes the controller enters or resumes that wait path and the
+driver has an armed completion. Review publication and wakeup together
+before making KERNEL32 preemptible. Arbitrary CPU-bound targets, lost
+signals and simultaneous process exits remain open.
+
+In rounds 1 and 3 the event callback re-entered the VMM to obtain the
+current VM and signalled an independent semaphore. The nested wait
+completed before the signal to the outer worker. The kernel checked
+the nested frame, register contents, stack guards and return of the
+physical pages. A closed slot remained reserved until its outstanding
+call returned. The three rounds allocated and released 4, 1 and 4
+pages, respectively. The largest observed depth was 1,012 bytes.
+VLTEST at 20 MiB and BURSTVXD at 8 MiB passed on the same kernel
+and DLL. All four win98rw volumes passed read-only FAT checks.
+
+#### Real driver coverage
+
+The [driver runs](../tools/bench/vxdstack/README.md#real-drivers-on-a-486)
+booted win98rw with native ATAPI or the four SE IOS modules.
+The `se` columns in the JSON driver results identify the driver set
+on win98rw. The separate VXTEST reference boots above ran Windows
+98 SE itself. All driver runs used 20 MiB.
+
+The diagnostic `VQ_TRACE_WAIT=1` build switches to an eight-page stack
+on entry to an external IOS calldown and releases it on return. It
+also runs synchronous VMM semaphore waits on separate stacks. Neither
+hook transfers an arbitrary external driver's thread to the queue.
+
+* With ESDI_506.PDR, VOLTRACK.VXD, CDTSD.VXD and CDVSD.VXD loaded,
+  the CD mounted and both DOS and Win32 reads passed. Matching sampled
+  calldown addresses to loaded objects confirmed ESDI_506 at depths
+  of 864 and 928 bytes and VOLTRACK at 180, 412 and 1,004 bytes.
+  These are samples. The log alone does not establish separate stack
+  entries for CDTSD or CDVSD.
+* IOSTEST, DIOCTEST and the filesystem probes passed with both driver
+  sets. The full CDW32 run used the known 486 binary from the fixture.
+  The local runtime emitted SSE2 in the formatted output path of the
+  rebuilt client. That client passed the separate data read test
+  (`CDREAD /T /R`).
+* A separate G04 boot mounted a 64 MiB FAT16 disk through SE's VFAT.VXD.
+  DOS created the test files, Win32 accessed them and DOS verified the
+  result on the same mount. Remount was not tested.
+
+Only TESTVXD and DIOCTEST produced semaphore records in the G01
+driver runs. G04 produced none. A real driver parked during external
+termination has yet to be demonstrated. All new paths remain confined
+to the diagnostic build.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

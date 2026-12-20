@@ -60,7 +60,9 @@ boot_v14() {
     local exe=${V14_EXE:-DIOCTEST} vxd=${V14_DRIVER:-DIOCTEST}
     local dll=${V14_DLL:-$d/control/KERNEL32.DLL}
     local -a serial=(-serial none) startup=('@ECHO OFF')
-    if [[ ${V14_UART:-0} == 1 ]]; then
+    if [[ ${V14_UART:-0} == 2 ]]; then
+        serial=(-serial null -serial null)
+    elif [[ ${V14_UART:-0} == 1 ]]; then
         serial=(-serial null -serial null)
         startup+=('SET W98RW_COM=OFF')
     fi
@@ -477,7 +479,9 @@ python3 "$t/life_check.py" se "$vl/se.log" > "$vl/se.json"
 
 For win98rw, `V14_UART=1` gives the helper the same two serial devices
 and inserts `SET W98RW_COM=OFF` before `W98RW /T TESTVXD.VXD`. This
-leaves the UARTs free for the probe. Other runs default to `-serial none`.
+leaves the UARTs free for the probe. The cross-process run uses
+`V14_UART=2` with both ports and the normal serial driver settings.
+Other runs default to `-serial none`.
 Keep each kernel and map together before rebuilding the next variant.
 Start with both switches off. Then enable `VQ_RETRY_UNLOAD=1` with
 each handoff mode. The checker uses `--retry-unload` only for those
@@ -567,3 +571,161 @@ begin calls in this image. In rounds 5 through 7 expect `I1D`, `2D`,
 `3D` on SE and the default kernel. With a retry, expect `I1D` in all
 three rounds. `--residency` applies to both logs in the comparison.
 Keep the ordinary VLTEST logs separate.
+
+## Check multiple open handles and external process termination
+
+Use [boot_v14](#guest-disks) in Bash and a fresh
+`build/vxdstack/queue` directory. Save any previous queue build under
+another name first, including its generated sources. Build the pair
+once. [VXTEST.EXE](cross.c) needs the [LIFEVXD.VXD](life.asm) from
+`cross/` with both `LIFE_CROSS` and `LIFE_RESIDENCY` enabled.
+
+```sh
+set -e
+d=build/vxdstack
+t=tools/bench/vxdstack
+q="$d/queue"
+vx="$d/cross-runs"
+mkdir -p "$d"
+mkdir "$vx"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" vq-cross
+driver="$q/cross/LIFEVXD.VXD"
+sha256sum "$q/VXTEST.EXE" "$driver" > "$vx/pair.sha256"
+```
+
+Set `SE_CROSS_DISK` to a fresh disposable SE copy as in
+[the reference boot](#record-the-se-reference-first). Start with an
+empty StartUp folder and C: at sector 63. Copy only the client and
+driver to SE. For the recorded comparison both guests had two UARTs with null backends. Watch the E9
+log separately and enter `quit` at the QEMU monitor on `VX DONE` or
+`VX FAIL`. Reject timeouts and incomplete logs.
+
+```sh
+disk="${SE_CROSS_DISK:?set SE_CROSS_DISK to the disposable SE copy}@@32256"
+mcopy -i "$disk" "$driver" ::/
+mcopy -i "$disk" "$q/VXTEST.EXE" "::/WINDOWS/START MENU/PROGRAMS/STARTUP/"
+sha256sum "$SE_CROSS_DISK" > "$vx/se-disk.sha256"
+timeout 330 qemu-system-i386 -cpu 486 -m 20 -accel tcg,tb-size=16 \
+    -vga cirrus -display none -no-reboot -nic none -serial null -serial null \
+    -monitor stdio -boot c -rtc base=2026-01-15T12:00:00 \
+    -debugcon "file:$vx/se.log" \
+    -drive "file=$SE_CROSS_DISK,format=raw,if=ide,index=0,snapshot=on"
+python3 "$t/cross_check.py" se "$vx/se.log" > "$vx/se.json"
+```
+
+Generate the queue kernel and its matching KERNEL32.DLL together for
+win98rw. Use the same two guest files as on SE.
+
+```sh
+base=build/test.img
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" VQ_STACK_PAGES=1 \
+    VQ_TRACE_WAIT=0 VQ_RETRY_UNLOAD=0 VQ_PREEMPTIBLE=0 v14-lab vq-runtime
+sha256sum -c "$vx/pair.sha256"
+V14_UART=2 V14_RAM=20 V14_DLL="$q/KERNEL32.DLL" V14_EXE=VXTEST V14_DRIVER=LIFEVXD \
+    boot_v14 "$vx/rw" "$q" "$q/VXTEST.EXE" "$driver" -accel tcg,tb-size=16
+python3 "$t/cross_check.py" rw "$vx/rw/guest.log" --reference "$vx/se.log" > "$vx/rw.json"
+```
+
+* Round 1 opens the driver twice. The first close (`LCK`) must leave
+  the waiter parked. The second handle runs a nested semaphore wait
+  with one event callback (`[NVvn]`) before waking the original waiter
+  (`BARXM`). Only the final close requests unload (`LCUK`).
+* In round 2 the child arms a 400 ms timer and signals readiness.
+  The parent calls `TerminateProcess` with code 77. SE already reports
+  that code while a zero-time wait still returns 258. Expect `TRCU`
+  before the second poll one second later, with no worker return to
+  user code. The second poll must report completion and code 77.
+  If `ZTRX` precedes `term=1`, the timer and worker returned before
+  the parent logged the immediate result. Preserve this racing trace
+  separately. It cannot establish that termination suppressed the
+  worker's user-mode return.
+* Round 3 adds a third open (`Hh`). The worker waits on the second
+  handle while the controller closes the first. The third runs the
+  nested call and signals the waiter. After cleanup, closing the
+  second handle must leave the third valid for the final close
+  (`FLCKLCUK`). Require two aliases and one nested call on win98rw.
+* Require a fresh driver initialization and session 1 in each round.
+  Check `VXK` and `VLK` for balanced stack allocations and releases
+  and inspect `rw/fsck.txt`. These probes cover one parked waiter and
+  a single nested call. They do not test arbitrary process teardown
+  or multiple simultaneous nested waits.
+
+## Real drivers on a 486
+
+Use a fresh 486 integration build (`make CPU=486 B=build images`) and
+a clean queue directory. Set `SE_IOS` to the private SE
+`WINDOWS/SYSTEM/IOSUBSYS` directory. Keep proprietary files and guest
+disks out of commits. Use one fixed, 486-tested `CD_FULL` for the full
+CDW32 check. The Windows host run used the copy from its original test
+disk because the local MinGW formatting library used SSE2. The second
+invocation uses the current build's data-only check.
+
+```sh
+set -e
+t=tools/bench/vxdstack
+q=build/vxdstack/queue
+g=build/vxdstack/real-runs
+mkdir -p build/vxdstack
+mkdir "$g"
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" VQ_TRACE_WAIT=1 v14-lab vq-runtime
+printf '%s\r\n' '@ECHO OFF' 'SET W98RW_IOSLOG=1' 'W98RW /T IFSTEST.VXD TESTVXD.VXD' \
+    'IFSDOS /T' 'W32RUN IFSW32 /T' 'IFSDOS /T /Z' 'CDDOS /T' 'W32RUN CDW32 /T' \
+    'W32RUN CDREAD /T /R' 'LFNDOS /T' 'W32RUN DIOCTEST /T' 'DONE' > "$g/AUTOEXEC.BAT"
+drivers=("${SE_IOS:?set SE_IOS}"/{VOLTRACK.VXD,CDTSD.VXD,CDVSD.VXD,ESDI_506.PDR})
+for pair in build "$q"; do
+    for mode in native se; do
+        run="$g/${pair##*/}-$mode"
+        mkdir "$run"
+        cp --reflink=auto build/ifs.img "$run/c.img"
+        c="$run/c.img@@32256"
+        mcopy -o -i "$c" "$g/AUTOEXEC.BAT" "$pair/W98RW.SYS" "$pair/KERNEL32.DLL" ::/
+        mcopy -o -i "$c" "${CD_FULL:-build/CDW32.EXE}" ::/CDW32.EXE
+        mcopy -o -i "$c" build/CDW32.EXE ::/CDREAD.EXE
+        if [[ $mode == se ]]; then
+            mcopy -o -i "$c" "${drivers[@]}" ::/SYSTEM/IOSUBSYS/
+            sha256sum "${drivers[@]}" > "$run/drivers.sha256"
+        fi
+        sha256sum "$pair/W98RW.SYS" "$pair/KERNEL32.DLL" "$run/c.img" \
+            build/ifs-disk.img build/cd.iso > "$run/inputs.sha256"
+        rc=0
+        timeout 240 qemu-system-i386 -cpu 486 -m 20 -vga cirrus -accel tcg,tb-size=16 \
+            -display none -monitor none -no-reboot -nic none -serial none -boot c \
+            -rtc base=2026-01-15T12:00:00 -debugcon "file:$run/guest.log" \
+            -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+            -drive "file=$run/c.img,format=raw,if=ide,index=0,snapshot=on" \
+            -drive file=build/ifs-disk.img,format=raw,if=ide,index=1,snapshot=on \
+            -drive file=build/cd.iso,format=raw,if=ide,index=2,media=cdrom,readonly=on \
+            -drive file=build/floppy.img,format=raw,if=floppy,snapshot=on || rc=$?
+        test "$rc" = 1
+        grep -a 'ALL TESTS DONE' "$run/guest.log"
+    done
+done
+```
+
+Require IOSTEST, IFSTEST, IFSDOS, IFSW32, IFSDOS ALL RELEASED, CDDOS,
+both CDW32 passes, LFNDOS and DIOCTEST, four zero client exits and no
+exception, panic, failure or missing stack. For [G01](../../../docs/cleanroom/ios.md#g01-cd-rom-reads-on-qemu)
+expect the 79-block CD on E: with native ATAPI and D: with the SE
+drivers. On SE's driver stack, match the CD DCB's layers 5, 6, 13, 14
+and 22 to VOLTRACK, CDTSD, CDVSD twice and ESDI_506. Check the sector 16
+read and the 16-block reads at sectors 29, 45 and 61 in both CDW32 runs.
+
+Map each `VXI from` address to a loaded LE object. The first 12 calls
+and later powers of two give sampled stack depths in bytes. IOSTEST
+alone cannot establish real driver coverage. Match each `VXW from`
+to its return by address and report zero and nonzero tokens separately.
+A synchronous calldown on a private stack does not establish a parked
+driver wait or a handoff to another thread.
+
+For a separate [G04](../../../docs/cleanroom/ifsmgr.md) boot, use a fresh
+64 MiB FAT16 secondary disk (type 06h, LBA 63, four sectors per cluster)
+in place of the IFS disk and omit the CD. Put SE's `VMM32/VFAT.VXD`,
+`FATDOS.COM` and `FATW32.EXE` on C: with each kernel/DLL pair. Run
+`SET W98RW_FATFSD=D`, `W98RW /T VFAT.VXD`, `FATDOS /T`,
+`W32RUN FATW32 /T`, `FATDOS /T R` and `DONE`. Check that the D: mount
+callback belongs to VFAT and require FATDOS CREATED, FATW32 PASS and
+FATDOS PASS. This checks one boot without a remount.
