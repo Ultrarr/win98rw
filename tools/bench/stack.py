@@ -13,15 +13,23 @@ def require(ok, message):
         raise SystemExit("stackobs failed: " + message)
 
 
-def check(top, line, index):
+def check(top, line, index, *, separate=None):
     require(re.fullmatch(r"S11(?: [0-9A-F]{8}){15}", line), f"malformed row {index}")
     (signals, enter, wait, event, signal, signalled, woke, leave,
      params, count, client, params_out, count_out, client_out,
      event_client) = (int(word, 16) for word in line.split()[1:])
     require(signals == index, f"call {index} returned {signals} signals")
     samples = [enter, wait, event, signal, signalled, woke, leave]
-    require(all(top - BOOT_STACK_SIZE <= sp < top and sp % 4 == 0 for sp in samples),
-            f"call {index} outside boot stack or misaligned")
+    client_top = top
+    low = top - BOOT_STACK_SIZE
+    if separate is not None:
+        # The kernel records these addresses independently of the driver's
+        # samples. The client trap still belongs to the original boot stack.
+        low, top, expected_params, expected_count, regs = separate
+        require((params, count) == (expected_params, expected_count) and enter < regs,
+                f"call {index} driver and kernel disagree on stack locals")
+    require(all(low <= sp < top and sp % 4 == 0 for sp in samples),
+            f"call {index} outside stack or misaligned")
     require(enter == leave and wait == woke and signal == signalled,
             f"call {index} did not restore ESP")
     require(enter - wait == 16 and event - signal == 32 and wait > event,
@@ -32,8 +40,8 @@ def check(top, line, index):
     # This synchronous ring-3 call uses the initial ESP0 (v86_enter_dos).
     # The 14 DWORDs from edi through ss end at ESP0, below 16 bytes
     # reserved for V86. The five DWORDs before edi hold gs through vec.
-    require(client == top - 16 - 14 * 4, f"call {index} client frame does not match kernel.map")
-    frame = client - 5 * 4
+    require(client == client_top - 16 - 14 * 4, f"call {index} client frame does not match kernel.map")
+    frame = client - 5 * 4 if separate is None else top
     for name, ptr, size in (("DIOCParams", params, 48), ("count", count, 4)):
         require(ptr % 4 == 0 and enter < ptr <= frame - size,
                 f"call {index} unexpected {name} address")

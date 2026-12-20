@@ -8,6 +8,8 @@
 #if !defined(V14_REFUSE) || (V14_REFUSE != 0 && V14_REFUSE != 1)
 #error "Choose the lab roundtrip or refusal build explicitly"
 #endif
+#define V14_CODE (V14_WAIT ? 11u : 1u)
+#define V14_INPUT (V14_WAIT ? 0u : 6u)
 #define V14_N 8u
 #define V14_SIZE (4096u * V14_N)
 #define V14_EDGE 64u
@@ -94,8 +96,8 @@ void v14_observe(struct ddb *dev, struct cregs *c, int result)
         V14_TEST(!j->entered && c->eax == W32_DEVICEIOCONTROL);
         struct diocparams *p = (struct diocparams *)c->esi;
         V14_TEST(v14_inside(j, (u32)p, sizeof *p) && p->pgot == j->count);
-        V14_TEST(p->vm == c->ebx && p->code == 1 && p->hdevice == j->h);
-        V14_TEST(p->in == j->in && p->nin == 6 && p->out == j->out && p->nout == j->nout);
+        V14_TEST(p->vm == c->ebx && p->code == V14_CODE && p->hdevice == j->h);
+        V14_TEST(p->in == j->in && p->nin == V14_INPUT && p->out == j->out && p->nout == j->nout);
         V14_TEST(!p->overlapped && p->tag == j->device->tag && p->internal2 == (u32)dev);
         j->params = c->esi;
         j->regs = (u32)c;
@@ -107,7 +109,7 @@ void v14_observe(struct ddb *dev, struct cregs *c, int result)
     } else {
         V14_TEST(j->entered == 1 && !j->exited && result == 1);
         V14_TEST(j->regs == (u32)c && j->params == c->esi);
-        V14_TEST(c->eax == (j->nout == 16 ? 0u : 122u));
+        V14_TEST(c->eax == (V14_WAIT || j->nout == 16 ? 0u : 122u));
         j->exited = 1;
     }
 }
@@ -117,7 +119,7 @@ void v14_worker(struct v14_call *j)
     u32 got = 0;
     V14_TEST(v14_live == j && v14_inside(j, (u32)&got, sizeof got));
     j->count = (u32)&got;
-    j->error = send(j->device, 1, j->in, 6, j->out, j->nout, &got);
+    j->error = send(j->device, V14_CODE, j->in, V14_INPUT, j->out, j->nout, &got);
     j->bytes = got;
 }
 
@@ -130,11 +132,19 @@ static __attribute__((noinline)) int v14_route(struct dioc *d, struct regs *r,
                                                const u32 *a, u32 in, u32 out, u32 *error)
 {
     V14_TEST(!v14_live);
-    if (v14_completed == 2 || r->ecx != 1 || !v14_equal(d->ddb->name, "DIOCTEST", 8))
+    if (v14_completed == 2 || r->ecx != V14_CODE || !v14_equal(d->ddb->name, "DIOCTEST", 8))
         return 0;
+#if V14_WAIT
+    V14_TEST(d->ddb->control && !a[4] && a[3] == 4 && user_ok(out, 4));
+    /* Code 11 reopens the resident device by name. Its first request
+     * supplies the Win32 handle to the driver for the first time. */
+    V14_TEST(!d->ldr && !d->unload && d->hwin32 == (v14_completed ? a[5] : 0));
+    V14_TEST(!in && !a[1] && !*(const u32 *)out);
+#else
     V14_TEST(d->ldr && d->unload && d->ddb->control && d->hwin32 == a[5]);
     V14_TEST(a[1] == 6 && a[3] == (v14_completed ? 4u : 16u) && !a[4]);
     V14_TEST(user_ok(in, 6) && user_ok(out, a[3]) && v14_equal((void *)in, "abcdef", 6));
+#endif
     V14_TEST(!v14_device || v14_device == d);
     v14_device = d;
     u32 top = (u32)boot_stack_top, cr3 = v14_context();
@@ -191,8 +201,12 @@ static __attribute__((noinline)) int v14_route(struct dioc *d, struct regs *r,
     V14_TEST(H->cur_as == as && H->ct_cur == index && H->cts + index == thread);
     V14_TEST(thread->as == thread_as && thread->fs == thread_fs && v14_equal(saved, r, sizeof saved));
     V14_TEST(j.entered == 1 && j.exited == 1);
+#if V14_WAIT
+    V14_TEST(!j.error && j.bytes == 4 && *(const u32 *)out == v14_completed + 1);
+#else
     V14_TEST(j.error == (j.nout == 16 ? 0u : 122u) && j.bytes == (j.nout == 16 ? 6u : 0u));
     V14_TEST(j.bytes ? v14_equal((void *)out, "fedcba", 6) : v14_equal(before, (void *)out, j.nout));
+#endif
     V14_TEST(v14_equal((const u8 *)out + j.bytes, before + j.bytes, j.nout - j.bytes));
     v14_pages(phys);
     for (u32 i = 0; i < V14_EDGE; i++)

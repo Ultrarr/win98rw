@@ -4,14 +4,15 @@ v14 := build/vxdstack
 ifneq ($(CPU),486)
 $(error CPU=486 required)
 endif
-v14_modes := positive refusal pressure irq nested stress warm cost
+v14_modes := positive refusal pressure irq nested stress warm wait cost
 ifeq ($(filter $(addprefix $(v14)/,$(v14_modes)),$(B)),)
 $(error Select B=$(v14)/MODE with MODE in $(v14_modes))
 endif
 v14_mode := $(notdir $(B))
 v14_src := $(B)/src
 v14_tools := tools/bench/vxdstack
-v14_flags := -DV14_REFUSE=$(if $(filter refusal,$(v14_mode)),1,0) \
+v14_flags := -DV14_WAIT=$(if $(filter wait,$(v14_mode)),1,0) \
+             -DV14_REFUSE=$(if $(filter refusal,$(v14_mode)),1,0) \
              -DV14_PRESSURE=$(if $(filter pressure stress warm,$(v14_mode)),1,0) \
              -DV14_IRQ=$(if $(filter irq stress warm,$(v14_mode)),1,0) \
              -DV14_NESTED=$(if $(filter nested stress warm,$(v14_mode)),1,0)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Validate one isolated V14 boot and the two unmodified code 11 paths."""
+"""Validate one isolated V14 boot and both code 11 waits."""
 import argparse
 from pathlib import Path
 import re
@@ -13,7 +13,7 @@ def require(value, message):
 
 
 p = argparse.ArgumentParser()
-p.add_argument("mode", choices=["control", "positive", "refusal", "pressure", "irq", "nested", "stress", "warm"])
+p.add_argument("mode", choices=["control", "positive", "refusal", "pressure", "irq", "nested", "stress", "warm", "wait"])
 p.add_argument("map", type=Path)
 p.add_argument("log", type=Path)
 a = p.parse_args()
@@ -95,8 +95,20 @@ if nested:
 if a.mode == "warm":
     require(len(lines) == 7 and lines.pop(4) ==
             "DIOCTEST: V14 x87 calls=3 values=2 rounding=down restored=1", "x87 state")
-require(len(lines) == 6 and all(s.startswith("S11 ") for s in lines[4:]), "missing, extra or reordered calls")
-for i, (error, count) in enumerate(((0, 6), (122, 0)), 1):
+wait = a.mode == "wait"
+if wait:
+    sys.path.insert(0, str(root / "tools/bench"))
+    from stack import check as check_wait
+    done = "DIOCTEST: two VMM time-outs signalled two waits: PASS"
+    require(len(lines) == 6 and text.splitlines().count(done) == 1 and
+            text.rindex(lines[-1]) < text.index(done) < text.index(status[0]), "wait completion")
+    # Driver prints before the matching kernel return, once per call.
+    samples = lines[::3]
+    lines = [s for i, s in enumerate(lines) if i % 3]
+else:
+    require(len(lines) == 6 and all(s.startswith("S11 ") for s in lines[4:]), "missing, extra or reordered calls")
+results = ((0, 4), (0, 4)) if wait else ((0, 6), (122, 0))
+for i, (error, count) in enumerate(results, 1):
     pattern = (f"V14 call={i} base={addr} old={addr} back={addr} client={addr} "
                f"params={addr} countptr={addr} regs={addr} depth=([0-9]+)")
     row = re.fullmatch(pattern, lines[2*i - 2])
@@ -111,6 +123,8 @@ for i, (error, count) in enumerate(((0, 6), (122, 0)), 1):
                           lines[2*i - 1])
     require(result and 8 <= int(result.group(2)) <= int(result.group(1)) <= 5120, "result or frame budget")
     phys, free = map(int, result.groups())
+    if wait:
+        check_wait(top, samples[i - 1], i, separate=(high - depth, high, params, countptr, regs))
     if i == 1:
         if irq:
             require(high - depth <= frame < sp < min(params, countptr, regs), "IRQ frame position")
@@ -119,5 +133,6 @@ for i, (error, count) in enumerate(((0, 6), (122, 0)), 1):
             check(nested_rows, base, client, phys, free, high - depth,
                   min(params, countptr, regs), validate_slots, require)
     print(f"call={i} error={error} count={count} changed_depth={depth} bytes")
-subprocess.run(stack_check, check=True)
+if not wait:
+    subprocess.run(stack_check, check=True)
 print("V14", a.mode, "PASS")

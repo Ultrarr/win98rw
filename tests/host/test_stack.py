@@ -8,7 +8,8 @@ import unittest
 from unittest.mock import patch
 
 
-main = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/bench/stack.py"))["main"]
+stack = runpy.run_path(str(Path(__file__).resolve().parents[2] / "tools/bench/stack.py"))
+main, check = stack["main"], stack["check"]
 
 
 class StackSamples(unittest.TestCase):
@@ -66,3 +67,46 @@ class StackSamples(unittest.TestCase):
         self.link.write_text("0xc01b5000 boot_stack_top\n")
         with self.assertRaises(SystemExit):
             self.check_log(self.ok)
+
+
+class SeparateStackSamples(unittest.TestCase):
+    top = 0xC01A5000
+    row = ("S11 00000001 C13B3E50 C13B3E40 C13B3CA4 C13B3C84 C13B3C84 C13B3E40 C13B3E50 "
+           "C13B3F30 C13B3F9C C01A4FB8 C13B3F30 C13B3F9C C01A4FB8 C01A4FB8")
+    # The deepest sample is exactly at the lower edge of the changed bytes.
+    bounds = (0xC13B3C84, 0xC13B3FC0)
+    locals_ = (0xC13B3F30, 0xC13B3F9C, 0xC13B3EB4)
+
+    def test_driver_stack_with_boot_client(self):
+        with redirect_stdout(io.StringIO()) as out:
+            for i in (1, 2):
+                row = self.row.replace("00000001", f"{i:08X}")
+                check(self.top, row, i, separate=self.bounds + self.locals_)
+        self.assertEqual(out.getvalue().count("sampled_max=828"), 2)
+        with self.assertRaisesRegex(SystemExit, "outside stack"):
+            check(self.top, self.row, 1)
+
+    def test_driver_and_kernel_locals(self):
+        params, count, regs = self.locals_
+        for reported in ((params + 4, count, regs), (params, count - 4, regs),
+                         (params, count, 0xC13B3E50)):
+            with self.subTest(reported=reported), self.assertRaisesRegex(SystemExit, "disagree"):
+                check(self.top, self.row, 1, separate=self.bounds + reported)
+        # Matching addresses are still invalid if they refer to the boot stack.
+        for old, new, reported in (("C13B3F30", "C01A4D20", (0xC01A4D20, count, regs)),
+                                   ("C13B3F9C", "C01A4DA8", (params, 0xC01A4DA8, regs))):
+            with self.subTest(ptr=old), self.assertRaisesRegex(SystemExit, "unexpected .* address"):
+                check(self.top, self.row.replace(old, new), 1, separate=self.bounds + reported)
+
+    def test_client_and_event(self):
+        for row, reason in (
+                (self.row.replace("C01A4FB8", "C13B3F78"), "client frame"),
+                (self.row[:-8] + "C13B3F78", "changed event client"),
+                (self.row.replace("C13B3CA4 C13B3C84 C13B3C84", "C01A4AC4 C01A4AA4 C01A4AA4"),
+                 "outside stack"),
+                (self.row.replace("C13B3CA4", "C13B3CA8"), "unexpected nesting"),
+                (self.row.replace("C13B3C84", "C13B3C88", 1), "restore ESP")):
+            with self.subTest(reason=reason), self.assertRaisesRegex(SystemExit, reason):
+                check(self.top, row, 1, separate=self.bounds + self.locals_)
+        with self.assertRaisesRegex(SystemExit, "outside stack"):
+            check(self.top, self.row, 1, separate=(self.bounds[0] + 4, self.bounds[1]) + self.locals_)

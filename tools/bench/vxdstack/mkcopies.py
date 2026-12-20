@@ -6,7 +6,7 @@ from pathlib import Path
 src = Path(__file__).resolve().parent
 root = src.parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("mode", choices=["positive", "refusal", "pressure", "irq", "nested", "stress", "warm"])
+parser.add_argument("mode", choices=["positive", "refusal", "pressure", "irq", "nested", "stress", "warm", "wait"])
 mode = parser.parse_args().mode
 lab = root / "build/vxdstack" / mode / "src"
 
