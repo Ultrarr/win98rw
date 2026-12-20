@@ -115,6 +115,9 @@
 #define S_DM_CONFIRM 184
 #define S_DM_REMOVED 185
 #define S_DM_REMOVE_FAILED 186
+#define S_DM_UPDATE 187
+#define S_DM_MISMATCH 188
+#define S_DM_PENDING 189
 
 #define S_LNG_UI 80
 #define S_LNG_ENGLISH 81

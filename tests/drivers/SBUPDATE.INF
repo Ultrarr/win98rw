@@ -1,0 +1,30 @@
+; Second build of the Sound Blaster test driver for CONTROL.
+; SPDX-License-Identifier: GPL-2.0-or-later
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+Provider="win98rw project"
+
+[Manufacturer]
+"win98rw"=Models
+
+[Models]
+"win98rw updated sound device"=UpdateSB,*PNPB003
+
+[UpdateSB]
+CopyFiles=@sbupdate.vxd
+AddReg=Driver
+
+[DestinationDirs]
+DefaultDestDir=11
+
+[Driver]
+HKR,,DevLoader,,mmdevldr.vxd
+HKR,,Driver,,sbupdate.vxd
+
+; Include the MPU, FM ports and 16-bit DMA in the saved ISA configuration.
+[UpdateSB.HW]
+AddReg=Hardware
+
+[Hardware]
+HKR,,Resources,,"IO 220-22F,330-331,388-38B IRQ 5 DMA 1,5"

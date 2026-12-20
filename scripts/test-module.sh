@@ -146,3 +146,49 @@ if ((rc != 1 || !ok)); then
     exit 1
 fi
 echo "PASS $suite ($build_cpu, see $log)"
+
+if [[ $suite == shell ]]; then
+    # H06 needs the same SYSTEM.DAT across boots. Start from the untouched
+    # staging tree and leave BLASTER unset so the registry supplies resources.
+    # Keep the source out of VXDLDR's search path so only the installed
+    # copy in SYSTEM can satisfy the new binding.
+    mkdir "$set/UPDATE"
+    mv "$set/SBUPDATE.VXD" "$set/UPDATE/"
+    cp "$root/tests/drivers/SBUPDATE.INF" "$set/UPDATE/"
+    for n in 1 2; do
+        printf '%s\r\n' REGEDIT4 '' '[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Control\IDConfigDB]' \
+            "\"CurrentConfig\"=dword:0000000$n" > "$set/PROF$n.REG"
+    done
+    disk devices.img 32 -- '@ECHO OFF'
+    for step in 1 2 3 4 5; do
+        # TESTVXD is static. On later boots VXDLDR must find the replacement
+        # through the registry, without an explicit driver on the command line.
+        boot='W98RW /T'
+        if [[ $step == 1 ]]; then boot+=' TESTVXD.VXD'; fi
+        run=('@ECHO OFF' "$boot" "W32RUN CONTROL /T:H$step")
+        case $step in
+            2) run+=('W32RUN REGEDIT /S PROF2.REG') ;;
+            4) run+=('W32RUN REGEDIT /S PROF1.REG') ;;
+        esac
+        printf '%s\r\n' "${run[@]}" DONE > "$tmp/AUTOEXEC.BAT"
+        mcopy -o -i "$tmp/devices.img@@32256" "$tmp/AUTOEXEC.BAT" ::/
+        log="$logs/test-shell-h06-$step.log"
+        rc=0
+        timeout 90 "${QEMU:-qemu-system-i386}" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+            -nic none -monitor none -serial none -audiodev none,id=snd -device sb16,audiodev=snd \
+            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+            -drive "file=$tmp/devices.img,format=raw,if=ide" -boot c || rc=$?
+        case $step in
+            1) marker='started by testvxd.vxd: CR 0' ;;
+            4) marker='disabled in the device manager, sbupdate.vxd not started' ;;
+            *) marker='started by sbupdate.vxd: CR 0' ;;
+        esac
+        if ((rc != 1)) || ! grep -Fq "$marker" "$log" || ! grep -q '^CONTROL: PASS' "$log" ||
+            ! grep -q 'ALL TESTS DONE' "$log" || grep -q '^CONTROL: FAIL' "$log"; then
+            echo "FAIL H06 boot $step (QEMU exit $rc, see $log)" >&2
+            tail -n 30 "$log" >&2
+            exit 1
+        fi
+        echo "PASS H06 boot $step ($build_cpu, see $log)"
+    done
+fi
