@@ -214,6 +214,27 @@ static void dyn_keys(void)
     RegCloseKey(e);
 }
 
+/* EnumDisplayDevicesA with an adapter's name: its monitors on Windows 2000
+ * and later (H05: what Windows 98 SE gives) */
+static void monitors(const char *adapter)
+{
+    for (DWORD i = 0; i < 4; i++) {
+        struct { DWORD cb; char name[32], string[128]; DWORD flags; char id[128], key[128]; } d;
+        memset(&d, 0, sizeof d);
+        d.cb = sizeof d;
+        SetLastError(0);
+        if (!EnumDisplayDevicesA(adapter, i, (void *)&d, 0)) {
+            wsprintfA(line, "DEVPROBE: EnumDisplayDevices \"%s\" %lu: FALSE, error %lu", adapter, i, GetLastError());
+            note(line);
+            break;
+        }
+        d.name[31] = d.string[127] = d.id[127] = d.key[127] = 0;
+        wsprintfA(line, "DEVPROBE: EnumDisplayDevices \"%s\" %lu: \"%s\" \"%s\" flags %lx id \"%s\" key \"%s\"",
+                  adapter, i, d.name, d.string, d.flags, d.id, d.key);
+        note(line);
+    }
+}
+
 static void display_devices(void)
 {
     for (DWORD i = 0; i < 4; i++) {
@@ -229,7 +250,12 @@ static void display_devices(void)
         wsprintfA(line, "DEVPROBE: EnumDisplayDevices %lu: \"%s\" \"%s\" flags %lx id \"%s\" key \"%s\"",
                   i, d.name, d.string, d.flags, d.id, d.key);
         note(line);
+        char adapter[32];
+        lstrcpynA(adapter, d.name, sizeof adapter);
+        monitors(adapter);
     }
+    /* a name that is no adapter's (Windows 2000 and later fail it) */
+    monitors("\\\\.\\DISPLAY");
 }
 
 void __stdcall start(void)
