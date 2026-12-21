@@ -61,13 +61,55 @@ DrawPrimitives2, and observed behaviour. No Microsoft code was looked at
     tri.c triangles, tex.c textures, span.c pixel loops
 ```
 
-The core talks to the driver only through DDK structures and callbacks,
-in the form a Windows 98 video card driver receives them. In the
-[final stage](plan.md#dx-7-hardware-3d) the host will adapt the installed
-driver's callbacks to `struct d3d_driver`, keeping COM and geometry
-independent of the chip.
-Right now there are three drivers, all of them the same rasterizer with
-different GUIDs and caps: RGB, MMX and Ramp.
+The diagram shows the software path shared by RGB, MMX and Ramp.
+The display driver's execute-buffer interface branches at pipe.c
+after geometry processing. Both paths use the DDK structures.
+
+## Display driver HAL
+
+With a hosted display driver and `W98RW_DDHAL=1`, DDRAW exposes the
+current DDHALINFO and DirectDraw global object through the private
+`W98RW_DDDriver3D` export. Keep `W98RW_D3DHAL` and the `SoftwareHAL`
+registry value off. The explicit software option changes where DirectDraw
+allocates textures, so it excludes the native path.
+
+`legacy.c` checks the driver's global data, caps and callback tables
+before offering IID_IDirect3DHALDevice. It uses the execute-buffer
+interface in the [DDK callback table](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/d3dhal/ns-d3dhal-_d3dhal_callbacks)
+and [public d3dhal.h declarations](https://github.com/tpn/winsdk-10/blob/master/Include/10.0.14393.0/um/d3dhal.h).
+The tested ATI driver supplies RenderState and RenderPrimitive and
+returns 36 bytes for GUID_D3DExtendedCaps. It declines the two newer
+callback tables. COM and the CPU geometry pipeline stay in D3DIM.
+The driver receives DDRAWI surface interfaces for the target, optional
+depth surface, instruction data and packed D3DTLVERTEX stream. Texture
+handles belong to the context. DDRAW publishes the attached palette
+and colour table for indexed surfaces. DD blits clear the target and
+depth buffer. Driver errors propagate to the caller.
+
+This is a subset of the [hardware stage](plan.md#dx-7-hardware-3d).
+Use a local video memory target at a supported 16 or 32 bit depth,
+an optional 16-bit Z buffer, and one local texture stage. Stage
+operations cover select and modulate. Switching to another render
+target requires a new device. Managed texture upload, general stage
+combinations and newer native DP2 providers remain open. A successful
+HAL enumeration alone says nothing about the pixels.
+
+Run `D3DTEST /H` on a 16-bit desktop. It requests the HAL by GUID,
+checks a triangle crossing the right viewport edge on a 512x128 target,
+overlaps two panels with a local 16-bit Z buffer, then draws green on
+blue and white modulated with a red texture. Readback checks both sides
+of the crossing triangle for coordinate wrap, the background and overlay
+with depth writes on, and the centre and corner for the last two draws.
+On win98rw this mode rejects the software HAL.
+
+On the PMMX Rage Pro, with LESSEQUAL, a panel at Z=1 hid another at
+Z=0.9. The green pixel at (64,64) and the red pixel at (240,64) both
+read 83E0. The execute-buffer path caps the driver's copy of valid
+vertex depths at 65535/65536 when a Z buffer is attached. The same
+readback now gives 83E0 and FC00. Clipping, depth clears and software
+rasterisation are unchanged.
+See [the Pentium MMX comparison](../GAMES.md#rage-pro-direct3d-on-pentium-mmx)
+for driver traces and the limitations seen in games.
 
 ## How D3DIM is linked to DDRAW
 
@@ -91,7 +133,7 @@ pixels, colour key or palette change), `W98RW_DDSurfacePalette`,
 of detail of a managed texture). `W98RW_DDSoftwareHAL` supplies the
 same software HAL setting used by DirectDraw's `GetCaps`.
 
-The driver knows surfaces (textures, targets, Z buffers) by the DX7
+The software driver knows surfaces (textures, targets, Z buffers) by the DX7
 handle `lpSurfMore->dwSurfaceHandle`: the core assigns it on first use
 and tells the driver through `CreateSurfaceEx`. The same number serves as
 the `D3DTEXTUREHANDLE` in DX3/5 (our choice). Released handles form a
@@ -327,14 +369,16 @@ pixels there, apart from that rounding.
   linear mipmap filter in specialised loops. Gouraud triangles and
   vertex lighting are where Windows 98 is faster on the Pentiums (see
   "Against Windows 98").
-- Hardware drivers (stage DX-7) and the choice of "HAL": for now the
-  software rasterizer can be shown to programs as a "Direct3D HAL"
+- The explicit software option can also present the software
+  rasterizer to programs as a "Direct3D HAL"
   (`W98RW_D3DHAL=1` or `HKLM\Software\win98rw\Direct3D`,
   `SoftwareHAL`=1), for games that will not start without a HAL.
   DirectDraw then keeps textures asked for in video memory in system
   memory (they report video memory): the rasterizer reads them faster
   there, and a 4 MB card has room for the frame buffers only.
-  3DMark2000 and 3DMark99 Max run this way.
+  3DMark2000 and 3DMark99 Max run this way. For [Colin McRae Rally](../GAMES.md#colin-mcrae-rally-kernel-panic)
+  enable this on the game disk to get palettes on the stage textures
+  and readable pause text. The front end still uses Ramp.
 
 ## Speed
 

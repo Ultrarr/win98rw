@@ -286,6 +286,10 @@ struct palette {
     DWORD generation;               /* identity and changes of this palette only */
     int n;                          /* 2, 4, 16 or 256 entries */
     PALETTEENTRY e[256];
+    /* Driver view, valid for the lifetime of the attached palette. */
+    DDRAWI_DDRAWPALETTE_INT driver;
+    DDRAWI_DDRAWPALETTE_LCL local;
+    DDRAWI_DDRAWPALETTE_GBL global;
 };
 
 struct clipper {

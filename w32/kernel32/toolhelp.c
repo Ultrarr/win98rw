@@ -95,7 +95,7 @@ EXPORT BOOL WINAPI Process32First(HANDLE h, LPPROCESSENTRY32 e) { return proc_en
 EXPORT BOOL WINAPI Process32Next(HANDLE h, LPPROCESSENTRY32 e) { return proc_entry(h, e, 0); }
 
 /* the n-th module of p: its own, then the shared DLLs it uses */
-static struct module *nth_module(struct proc *p, u32 n)
+static struct module *nth_module(struct proc *p, u32 n, struct module *copy)
 {
     if (p == cur) {
         struct module *m = mod_first();
@@ -103,9 +103,17 @@ static struct module *nth_module(struct proc *p, u32 n)
             m = mod_next(m);
         return m;
     }
-    for (struct module *m = p->mods; m; m = m->next)
-        if (!n--)
-            return m;
+    /* The list nodes and their name pointers belong to p's address
+     * space. Follow the copied links and rebase the name within path. */
+    for (struct module *m = p->mods; m; m = copy->next) {
+        if (!remote_module(p, m, copy))
+            return NULL;
+        if (!n--) {
+            u32 off = (u32)copy->name - (u32)m->path;
+            copy->name = off < sizeof copy->path ? copy->path + off : NULL;
+            return copy;
+        }
+    }
     return n < p->nuses ? p->uses[n] : NULL;
 }
 
@@ -120,7 +128,8 @@ static BOOL mod_entry(HANDLE h, LPMODULEENTRY32 e, int first)
             p = &procs[i];
     if (first)
         sn->mi = 0;
-    struct module *m = p && (sn->flags & TH32CS_SNAPMODULE) ? nth_module(p, sn->mi) : NULL;
+    struct module copy;
+    struct module *m = p && (sn->flags & TH32CS_SNAPMODULE) ? nth_module(p, sn->mi, &copy) : NULL;
     if (!m) {
         SETERR(ERROR_NO_MORE_FILES);
         return FALSE;

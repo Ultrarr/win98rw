@@ -60,6 +60,7 @@ void api_proc_end(struct proc *p)
 {
     if (cwd_owner == p)
         cwd_owner = NULL;           /* DOS stays in a directory nobody claims */
+    map_proc_end(p);
     mem_proc_end(p);
     for (u32 i = 4; i < h_top; i++)
         if (handles[i].type != H_FREE && handles[i].owner == (u8)(p - procs)) {
@@ -910,17 +911,11 @@ u32 k32_run_exe(struct module *m)
     u32 sc = (nt->OptionalHeader.SizeOfStackCommit + 0xFFF) & ~0xFFFu;
     if (sc < 0x10000) sc = 0x10000;
     if (sc > ss) sc = ss;
-    u32 h, st = dpmi_reserve(0, ss, &h);
-    if (st && !k32_commit(st + ss - sc, sc, 1)) {
-        dpmi_free(h);
-        st = 0;
-    }
+    struct thread *t = k32_self();
+    u32 h, st = thread_stack(t, ss, sc, &h);
     if (!st)
         return 252;
-    struct teb *t = &k32_self()->teb;
-    t->seh = (void *)-1;
-    t->stack_top = st + ss;
-    t->stack_low = st;
+    t->teb.seh = (void *)-1;
     dbg("k32: starting %s at %x, stack %x\n", m->name, m->entry, st + ss);
     u32 code = k32_call_on_stack(m->entry, st + ss - 16);
     ExitProcess(code);

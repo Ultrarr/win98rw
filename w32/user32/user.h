@@ -121,6 +121,7 @@ void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no m
 void input_poll(void);
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;
+extern int mouse_params[3];                 /* SPI_GETMOUSE / SPI_SETMOUSE */
 int mouse_buttons_down(void);                   /* msg.c */
 extern HCURSOR track_cursor;                    /* sizemove.c: the pointer while moving or sizing */
 void size_move(struct wnd *w, WPARAM wp, LPARAM lp);    /* sizemove.c: SC_MOVE, SC_SIZE */
@@ -182,7 +183,7 @@ HFONT ctl_font(HFONT f);
 #define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA */
 INT_PTR modal_loop(HWND dlg, HWND owner);
 void mouse_restore(void);                       /* after a DOS program */
-void input_process_end(DWORD pid);              /* msg.c: DirectInput exclusive use ends */
+void input_process_end(DWORD pid);              /* msg.c: release exclusive input and cursor balance */
 void WINAPI W98RW_UserScreenRestored(void);
 void WINAPI W98RW_UserDisplayChange(int w, int h, int bpp);
 void icons_end(DWORD pid);           /* res.c: a process ended */

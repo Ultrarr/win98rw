@@ -701,7 +701,7 @@ EXPORT u32 WINAPI W16_CallProc(segptr fn, const u16 *args, int nwords, struct w1
  * as a flat pointer into the bytes, which becomes a 16:16 pointer to the
  * same place in the copy on the 16-bit stack. The copy, as the routine
  * left it, goes back to bytes. Returns DX:AX. */
-EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r)
+static u32 call_bytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r, u32 *popped)
 {
     if (init())
         return 0;
@@ -727,11 +727,27 @@ EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16
         }
     u32 saved = sp_top;
     sp_top = sp;
-    w16_call16_asm(OFFOF(fn), SELOF(fn), cur_ss, (u16)sp, r);
+    u32 end = w16_call16_asm(OFFOF(fn), SELOF(fn), cur_ss, (u16)sp, r);
     sp_top = saved;
+    if (popped && end - (sp + 4) <= n)
+        *popped = end - (sp + 4);
     memcpy(bytes, st + 4, n);
     w16_unlock();
     return ((r->edx & 0xFFFF) << 16) | (r->eax & 0xFFFF);
+}
+
+EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r)
+{
+    return call_bytes(fn, bytes, n, map, r, NULL);
+}
+
+/* QT_Thunk: the copied area may include saved values above the arguments.
+ * Only the 16-bit callee knows how many bytes to remove from the stack. */
+EXPORT u32 WINAPI W16_CallQT(segptr fn, u8 *bytes, u32 n, u32 *popped)
+{
+    struct w16regs r = {0};
+    *popped = 0;
+    return call_bytes(fn, bytes, n, 0, &r, popped);
 }
 
 /* the automatic data segment of a module, for calls that need it in DS */

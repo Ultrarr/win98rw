@@ -36,8 +36,37 @@ static BYTE *chunk(BYTE *p, const char *id, const void *data, DWORD n)
     return p + 8 + ((n + 1) & ~1u);
 }
 
+static void test_mouse_params(void)
+{
+    int saved[3], got[3], params[3] = { 6, 10, 2 }, speed;
+    POINT was, p;
+    if (!SystemParametersInfoA(SPI_GETMOUSE, 0, saved, 0) ||
+        !SystemParametersInfoA(SPI_GETMOUSESPEED, 0, &speed, 0) ||
+        speed != 10 || saved[0] || saved[1] || saved[2])
+        fail(213, "mouse defaults");
+    GetCursorPos(&was);
+    SetCursorPos(100, 100);
+    mouse_event(MOUSEEVENTF_MOVE, 67, 51, 0, 0);
+    GetCursorPos(&p);
+    if (p.x != 167 || p.y != 151)
+        fail(213, "default relative motion");
+    if (!SystemParametersInfoA(SPI_SETMOUSE, 0, params, 0) ||
+        !SystemParametersInfoA(SPI_GETMOUSE, 0, got, 0) ||
+        got[0] != 6 || got[1] != 10 || got[2] != 2)
+        fail(213, "mouse thresholds");
+    mouse_event(MOUSEEVENTF_MOVE, 6, 0, 0, 0);
+    mouse_event(MOUSEEVENTF_MOVE, 0, -10, 0, 0);
+    mouse_event(MOUSEEVENTF_MOVE, -11, 0, 0, 0);
+    GetCursorPos(&p);
+    SystemParametersInfoA(SPI_SETMOUSE, 0, saved, 0);
+    SetCursorPos(was.x, was.y);
+    if (p.x != 129 || p.y != 131)
+        fail(213, "relative motion at both thresholds");
+}
+
 void test_cursors(void)
 {
+    test_mouse_params();
     HCURSOR wait = LoadCursorA(NULL, (LPCSTR)IDC_WAIT), arrow = LoadCursorA(NULL, (LPCSTR)IDC_ARROW);
     ICONINFO ii;
     if (!wait || !arrow || wait == arrow || !GetIconInfo(wait, &ii) || ii.fIcon)

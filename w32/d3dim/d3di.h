@@ -8,9 +8,8 @@
  *     |       the program sees it, old interfaces mapped onto the DX7 model
  *   core (pipe.c, geom.c): the DrawPrimitives2 command builder and the
  *     |       geometry pipeline (transform, lighting, fog, clipping)
- *     | DrawPrimitives2 (the DDK's D3DHAL_DP2* commands), CreateSurfaceEx
- *   driver (struct d3d_driver): today the software rasterizer (rast/),
- *           later chip drivers; all of them get the same commands
+ *     | DrawPrimitives2 (rast/) or execute-buffer callbacks (legacy.c)
+ *   driver (struct d3d_driver): software rasterizer or display driver
  *
  * See docs/directx/d3d.md. Written from the DirectX SDK documentation
  * (3 to 7), the DDK's DrawPrimitives2 documentation and headers, and
@@ -53,6 +52,7 @@ extern int d3d_trace;
 #define TRACE(...) do { if (d3d_trace) dbgout("d3d: " __VA_ARGS__); } while (0)
 
 /* DDRAW.DLL's private exports */
+extern W98RW_DDDRIVER3D dd_driver3d;
 extern W98RW_DDSOFTWAREHAL dd_soft_hal;
 extern W98RW_DDSURFACELCL dd_lcl;
 extern W98RW_DDSURFACESTAMP dd_stamp;
@@ -83,8 +83,8 @@ static inline float clampf(float f, float lo, float hi) { return f < lo ? lo : f
 /* -------------------------------------------------------------- driver */
 
 /* A 3D driver ("provider"): the caps it reports and the DDK callbacks the
- * core calls. Everything that draws goes through DrawPrimitives2; texture
- * and render target surfaces are known by their DX7 surface handles
+ * core calls. A NULL DrawPrimitives2 selects the execute-buffer HAL.
+ * The DP2 path identifies textures and render targets by DX7 handles
  * (lpSurfMore->dwSurfaceHandle), given to the driver with CreateSurfaceEx
  * before first use and taken back with DestroySurface. */
 struct d3d_driver {
@@ -123,6 +123,17 @@ void tex_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL lcl);
 /* ------------------------------------------------------------- objects */
 
 struct device;
+const struct d3d_driver *legacy_driver(void);
+void tri_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD n, DWORD v[3]);
+void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD n, DWORD v[2]);
+HRESULT legacy_create(struct device *d);
+void legacy_surface_gone(LPDDRAWI_DDRAWSURFACE_LCL s);
+void legacy_destroy(struct device *d);
+HRESULT legacy_scene(struct device *d, DWORD flag);
+HRESULT legacy_draw(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np, DWORD nv);
+HRESULT legacy_clear(struct device *d, RECT *r, DWORD flags, DWORD color, float z);
+HRESULT legacy_formats(struct device *d, LPD3DENUMPIXELFORMATSCALLBACK cb,
+                       LPD3DENUMTEXTUREFORMATSCALLBACK old, void *ctx);
 struct viewport;
 
 struct d3d {
@@ -258,6 +269,7 @@ struct device {
     struct d3d *d3d;
     IUnknown *d3d_iface;                /* the Direct3D interface we hold */
     const struct d3d_driver *drv;
+    struct legacy_context *legacy;
     ULONG_PTR ctx;                      /* the driver's context */
     IUnknown *target;                   /* render target, the interface we hold */
     IUnknown *asked;                    /* a target SetRenderTarget refused: held, and what GetRenderTarget answers */

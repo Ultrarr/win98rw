@@ -85,11 +85,24 @@ it so:
     call QT_Thunk
 ```
 
-The 16-bit arguments are the bytes from the caller's ESP (above the
-return address) up to `EBP - 40h`. QT_Thunk copies them onto the 16-bit
-stack as they are (words, first pushed highest), calls the target with
-a far call, and returns `DX:AX` in EAX (also DX in EDX). The 16-bit
-routine pops its arguments; the 32-bit caller restores ESP from EBP.
+The area from the caller's ESP (above the return address) up to
+`EBP - 40h` can contain both arguments and saved values. QT_Thunk
+copies it to the 16-bit stack in the same order, calls the target
+with a far call and returns `DX:AX` in EAX (also DX in EDX). On
+return to the caller, ESP has advanced by the number of argument
+bytes the 16-bit routine popped with RETF. The caller can still use
+the saved values before restoring ESP from EBP.
+
+On Windows 98 SE, reserve the 40h bytes, push 55554444h and AAAAh,
+save ESP, push one WORD and call USER.179 (GetSystemMetrics) through
+QT_Thunk. Indices 0 and 1 returned 640 and 480 in AX. In both calls
+ESP was back at the saved address, with 4444AAAAh on top. The same
+probe on win98rw now gives the same AX, stack delta and saved value.
+The high word of EAX for this WORD result differed (019Fh on SE,
+zero here) and is outside the return value. Our choice
+is to measure SP at the return stub relative to the first argument
+and accept only a delta within the copied area. See
+[W16TEST 123](../testing/display.md#win16-generic-thunk-results).
 
 The caller can still have a Win16 data selector in ES. On 86Box the
 [Rage Pro callback](ati-base.md#where-win98rw-stops) arrived with

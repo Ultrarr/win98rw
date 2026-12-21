@@ -125,6 +125,31 @@ static void heap_test(void)
     }
 }
 
+/* Check the allocator's private padding without reading outside the
+ * requested range. Grow in place before inspecting the extra word. */
+static void heap_padding_test(void)
+{
+    HANDLE h = HeapCreate(0, 0, 0);
+    DWORD n = 0x28c0;
+    DWORD *p = h ? HeapAlloc(h, 0, n) : NULL;
+    void *q = p ? HeapAlloc(h, 0, 0x3630) : NULL;
+    if (!q || HeapSize(h, 0, p) != n)
+        fail(149, "adjacent heap allocations");
+    p[n / 4 - 1] = 42;
+    for (int i = 0; i < 2; i++) {
+        if (HeapReAlloc(h, HEAP_REALLOC_IN_PLACE_ONLY, p, n + 4) != p ||
+            HeapSize(h, 0, p) != n + 4 || p[n / 4 - 1] != 42 ||
+            (p[n / 4] && p[n / 4] != 0xfdfdfdfd))  /* heapcheck fills the pad */
+            fail(149, "heap padding after in-place growth");
+        p[n / 4] = 1;
+        if (HeapReAlloc(h, HEAP_REALLOC_IN_PLACE_ONLY, p, n) != p ||
+            HeapSize(h, 0, p) != n || !HeapValidate(h, 0, q))
+            fail(149, "heap padding after shrink");
+    }
+    if (!HeapFree(h, 0, p) || !HeapFree(h, 0, q) || !HeapValidate(h, 0, NULL) || !HeapDestroy(h))
+        fail(149, "heap padding after free");
+}
+
 static void delete_on_close_test(void)
 {
     HANDLE me = GetCurrentProcess(), copy, last;
@@ -204,8 +229,29 @@ static void fpu_threads(void)
     say("W32TEST: x87 thread contexts OK\r\n");
 }
 
+/* The linker publishes _tls_used as the executable's PE TLS directory.
+ * The second DWORD follows the template and starts zero in each thread. */
+static const DWORD tls_initial = 0x12345678;
+static DWORD tls_index = TLS_OUT_OF_INDEXES;
+static const DWORD tls_no_callbacks;
+const IMAGE_TLS_DIRECTORY32 _tls_used = {
+    (DWORD)&tls_initial, (DWORD)(&tls_initial + 1), (DWORD)&tls_index,
+    (DWORD)&tls_no_callbacks, sizeof(DWORD), 0
+};
+
+static DWORD *image_tls(void)
+{
+    DWORD **slots;
+    __asm__ volatile("movl %%fs:0x2c, %0" : "=r"(slots));
+    return slots && tls_index != TLS_OUT_OF_INDEXES ? slots[tls_index] : NULL;
+}
+
 static DWORD WINAPI th_basic(LPVOID p)
 {
+    DWORD *data = image_tls();
+    if (!data || data[0] != tls_initial || data[1])
+        return 3;
+    data[1] = 99;
     if (TlsGetValue(tls_slot) != NULL)
         return 1;                   /* a new thread's slots start empty */
     TlsSetValue(tls_slot, (LPVOID)0x5678);
@@ -331,13 +377,19 @@ static void flat_fs_test(void)
 static void threads_test(void)
 {
     DWORD id = 0, code = 0;
+    DWORD *data = image_tls();
+    if (!data || data[0] != tls_initial || data[1])
+        fail(147, "initial executable TLS template");
+    data[1] = 42;
     tls_slot = TlsAlloc();
     TlsSetValue(tls_slot, (LPVOID)0x1111);
     HANDLE h = CreateThread(NULL, 0, th_basic, (LPVOID)40, 0, &id);
     if (!h || !id || id == GetCurrentThreadId())
         fail(29, "CreateThread");
     if (WaitForSingleObject(h, 5000) != WAIT_OBJECT_0 || !GetExitCodeThread(h, &code) || code != 41)
-        fail(30, "a thread's exit code (1, 2: its TLS)");
+        fail(30, "a thread's exit code (1, 2: TlsAlloc, 3: executable TLS)");
+    if (image_tls() != data || data[1] != 42)
+        fail(147, "separate executable TLS in each thread");
     if (TlsGetValue(tls_slot) != (LPVOID)0x1111)
         fail(31, "TLS of another thread");
     CloseHandle(h);
@@ -937,6 +989,30 @@ static void loader_test(void)
     shared_dll_test();
 }
 
+/* Check 142 runs this copy from a different directory. A module
+ * snapshot must read the parent's image path, even at the same base. */
+static void parent_module_test(void)
+{
+    HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32 pe = { sizeof pe };
+    DWORD pid = 0;
+    for (BOOL ok = Process32First(s, &pe); ok; ok = Process32Next(s, &pe))
+        if (pe.th32ProcessID == GetCurrentProcessId())
+            pid = pe.th32ParentProcessID;
+    CloseHandle(s);
+    if (!pid)
+        fail(146, "parent process id");
+    s = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, pid);
+    MODULEENTRY32 m = { sizeof m };
+    int found = 0;
+    for (BOOL ok = Module32First(s, &m); ok; ok = Module32Next(s, &m))
+        if (m.th32ProcessID == pid && !lstrcmpiA(m.szModule, "W32TEST.EXE") &&
+            !lstrcmpiA(m.szExePath, "C:\\W32TEST.EXE"))
+            found = 1;
+    if (!CloseHandle(s) || !found)
+        fail(146, "module snapshot of the parent");
+}
+
 /* --- limits: files open at once, heaps made and destroyed */
 static void limits_test(void)
 {
@@ -1141,6 +1217,75 @@ static void driver_helpers(void)
         fail(90, "RtlFillMemory");
     if (LoadLibraryW(L"KERNEL32.DLL") != k)
         fail(91, "LoadLibraryW");
+}
+
+static void check_spelling(const char *pattern, const char *name, const char *alias)
+{
+    WIN32_FIND_DATAA fd;
+    HANDLE h = FindFirstFileA(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE || lstrcmpA(fd.cFileName, name) ||
+        lstrcmpA(fd.cAlternateFileName, alias))
+        fail(148, "8.3 spelling or alias");
+    if (h != INVALID_HANDLE_VALUE)
+        FindClose(h);
+}
+
+/* FAT must retain a short name's spelling across a wildcard search,
+ * a second open through the alias, and a rename to another 8.3 name. */
+static void short_case_test(void)
+{
+    const char *dir = "C:\\W32Case";
+    const char *name = "C:\\W32Case\\2abc.sav";
+    const char *alias = "C:\\W32CASE\\2ABC.SAV";
+    const char *dest = "C:\\W32Case\\Mixed.sav";
+    if (!CreateDirectoryA(dir, NULL) || CreateDirectoryA("C:\\w32case", NULL))
+        fail(148, "short directory creation and collision");
+    check_spelling("C:\\W32CASE", "W32Case", "W32CASE");
+    HANDLE h = CreateFileA(name, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !CloseHandle(h))
+        fail(148, "short file creation");
+    check_spelling("C:\\W32Case\\*.sav", "2abc.sav", "2ABC.SAV");
+    h = CreateFileA(alias, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || GetLastError() != ERROR_ALREADY_EXISTS || !CloseHandle(h))
+        fail(148, "reopen short alias");
+    if (CreateFileA("C:\\w32case\\2Abc.SAV", GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL) != INVALID_HANDLE_VALUE ||
+        GetLastError() != ERROR_FILE_EXISTS)
+        fail(148, "short file collision");
+    check_spelling(alias, "2abc.sav", "2ABC.SAV");
+    if (!MoveFileA(alias, dest))
+        fail(148, "rename preserving case");
+    check_spelling("C:\\W32CASE\\*.SAV", "Mixed.sav", "MIXED.SAV");
+    if (!DeleteFileA("C:\\W32CASE\\MIXED.SAV") || !RemoveDirectoryA(dir))
+        fail(148, "remove through short alias");
+}
+
+/* A failed lookup of a long name must not open or remove its 8.3
+ * basis. An installer may delete an old destination before writing it. */
+static void long_basis_test(void)
+{
+    static const char short_file[] = "C:\\EightChr.bin";
+    static const char long_file[] = "C:\\EightChr001.bin";
+    DWORD n;
+    WIN32_FIND_DATAA fd;
+    HANDLE h = CreateFileA(short_file, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, "a", 1, &n, NULL) || n != 1 || !CloseHandle(h))
+        fail(145, "create the 8.3 basis file");
+    if (DeleteFileA(long_file) || GetLastError() != ERROR_FILE_NOT_FOUND)
+        fail(145, "delete of a missing long name");
+    if (GetFileAttributesA(long_file) != INVALID_FILE_ATTRIBUTES ||
+        FindFirstFileA(long_file, &fd) != INVALID_HANDLE_VALUE ||
+        CreateFileA(long_file, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL) != INVALID_HANDLE_VALUE)
+        fail(145, "a missing long name matched its basis");
+    h = CreateFileA(long_file, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE || !WriteFile(h, "bb", 2, &n, NULL) || n != 2 || !CloseHandle(h))
+        fail(145, "create alongside the basis file");
+    if (!DeleteFileA(long_file))
+        fail(145, "delete by the real long name");
+    h = CreateFileA(short_file, GENERIC_READ, 0, NULL, OPEN_EXISTING, 0, NULL);
+    char b[2];
+    if (h == INVALID_HANDLE_VALUE || !ReadFile(h, b, sizeof b, &n, NULL) || n != 1 || b[0] != 'a' ||
+        !CloseHandle(h) || !DeleteFileA(short_file))
+        fail(145, "the original basis file survived");
 }
 
 /* long file names on the kernel's drives: created, found, opened by
@@ -1529,6 +1674,36 @@ static void win98_extras(void)
         fail(107, "a function Windows 98 only has as a stub fails softly");
 }
 
+/* A launcher and its child can have views at exactly the same address.
+ * The child's exit must drop its last view, leaving the parent's alive. */
+static const char mapping_name[] = "W32TEST-SharedView";
+
+static void mapping_exit_test(void)
+{
+    HANDLE h = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, mapping_name);
+    BYTE *p = h ? MapViewOfFile(h, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+    if (!p || !CloseHandle(h))
+        fail(144, "keep a view without an open mapping handle");
+    *p = 17;
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    char line[] = "W32TEST.EXE /C9";
+    DWORD code;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) ||
+        WaitForSingleObject(pi.hProcess, 10000) != WAIT_OBJECT_0 ||
+        !GetExitCodeProcess(pi.hProcess, &code) || code)
+        fail(144, "child views of a named mapping");
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    h = OpenFileMappingA(FILE_MAP_READ, FALSE, mapping_name);
+    if (!h || *p != 42 || !CloseHandle(h) || !UnmapViewOfFile(p))
+        fail(144, "parent's view after child exit");
+    h = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, mapping_name);
+    if (!h || GetLastError() == ERROR_ALREADY_EXISTS)
+        fail(144, "recreate a named mapping after the last view");
+    CloseHandle(h);
+}
+
 /* Windows 9x display HALs use this flag with VirtualAlloc. The child
  * returns the address of a shared allocation as its exit code. */
 #define MEM_SHARED_ 0x08000000u
@@ -1576,9 +1751,13 @@ void __stdcall start(void)
     int child = 0;
     {
         /* started by check 142 (limits_test) with no command line */
-        char m[MAX_PATH];
-        if (GetModuleFileNameA(NULL, m, sizeof m) && !lstrcmpiA(m, "C:\\W32 SP\\W32TEST.EXE"))
+        char m[MAX_PATH], path[MAX_PATH];
+        static const char spaced[] = "C:\\W32 SP\\W32TEST.EXE";
+        if (GetModuleFileNameA(NULL, m, sizeof m) &&
+            (!lstrcmpiA(m, spaced) || (GetLongPathNameA(m, path, sizeof path) && !lstrcmpiA(path, spaced)))) {
+            parent_module_test();
             ExitProcess(lstrcmpA(cmd, "\"C:\\W32 SP\\W32TEST.EXE\"") ? 1 : 0);
+        }
     }
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] | 32) == 'c' && (p[2] | 32) == 'p' && (p[3] | 32) == 'u' &&
@@ -1596,6 +1775,17 @@ void __stdcall start(void)
     if (child == 5) {               /* /C4: a thread whose stack is gone */
         __asm__ volatile("movl $0xA0000100, %esp\n\tpushl %eax");   /* nothing is mapped there */
         ExitProcess(98);
+    }
+    if (child == 10) {              /* /C9: mapping_exit_test */
+        HANDLE h = OpenFileMappingA(FILE_MAP_WRITE, FALSE, mapping_name);
+        BYTE *p = h ? MapViewOfFile(h, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+        if (!p || *p != 17 || !UnmapViewOfFile(p))
+            ExitProcess(1);
+        p = MapViewOfFile(h, FILE_MAP_WRITE, 0, 0, 0);
+        if (!p || !CloseHandle(h))
+            ExitProcess(2);
+        *p = 42;
+        ExitProcess(0);             /* leave the view mapped */
     }
     if (child == 9) {               /* /C8: shared_dll_test */
         if (GetModuleHandleA("W32TSHR.DLL"))
@@ -1667,6 +1857,7 @@ void __stdcall start(void)
     HeapFree(ph, 0, a);
     HeapFree(ph, 0, b);
     heap_test();
+    heap_padding_test();
 
     /* VirtualAlloc: reserve, then commit inside */
     char *v = VirtualAlloc(NULL, 0x100000, MEM_RESERVE, PAGE_READWRITE);
@@ -1777,6 +1968,7 @@ void __stdcall start(void)
     if (marker != 77)
         fail(28, "a child changed our memory");
     shared_virtual_test();
+    mapping_exit_test();
 
     threads_test();
     flat_fs_test();
@@ -1831,6 +2023,8 @@ void __stdcall start(void)
 
     installer_test();
     long_names();
+    long_basis_test();
+    short_case_test();
     driver_helpers();
     win98_extras();
     timer_test();

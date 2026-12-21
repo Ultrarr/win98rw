@@ -1,5 +1,6 @@
 /* D3DIM.DLL for win98rw: the DrawPrimitives2 command builder and the
- * drawing path.
+ * drawing path. The execute-buffer HAL uses the same state and TL
+ * vertices, with no DP2 buffer. legacy.c submits them synchronously.
  *
  * State changes become D3DDP2OP_RENDERSTATE / TEXTURESTAGESTATE commands
  * (only when the value the driver has differs), viewports and clears their
@@ -24,7 +25,7 @@
 
 void pipe_init(struct device *d)
 {
-    d->cmd = mem_alloc(CMD_MAX);
+    d->cmd = d->legacy ? NULL : mem_alloc(CMD_MAX);
     d->cmd_max = d->cmd ? CMD_MAX : 0;
     d->cmd_lcl.lpGbl = &d->cmd_gbl;
     d->cmd_gbl.fpVidMem = (FLATPTR)d->cmd;
@@ -95,6 +96,8 @@ void pipe_rs(struct device *d, DWORD rs, DWORD v)
     if (rs >= RS_MAX || d->drs[rs] == v)
         return;
     d->drs[rs] = v;
+    if (d->legacy)
+        return;
     D3DHAL_DP2RENDERSTATE s;
     s.RenderState = (D3DRENDERSTATETYPE)rs;
     s.dwState = v;
@@ -106,6 +109,8 @@ void pipe_tss(struct device *d, DWORD stage, DWORD t, DWORD v)
     if (stage >= STAGES || t >= TSS_MAX || d->dtss[stage][t] == v)
         return;
     d->dtss[stage][t] = v;
+    if (d->legacy)
+        return;
     D3DHAL_DP2TEXTURESTAGESTATE s = { (WORD)stage, (WORD)t, v };
     append_record(d, D3DDP2OP_TEXTURESTAGESTATE, &s, sizeof s);
 }
@@ -149,12 +154,18 @@ HRESULT pipe_clear(struct device *d, DWORD n, const D3DRECT *r, DWORD flags, DWO
     }
     const DWORD header = offsetof(D3DHAL_DP2CLEAR, Rects);
     D3DHAL_DP2COMMAND *cmd = NULL;
-    if (d->cmd_max < sizeof *cmd + header + sizeof(RECT))
+    if (!d->legacy && d->cmd_max < sizeof *cmd + header + sizeof(RECT))
         return DDERR_OUTOFMEMORY;
     for (DWORD i = 0; i < n; i++) {
         RECT a = { r[i].x1, r[i].y1, r[i].x2, r[i].y2 }, clipped;
         if (!rc_and(&clipped, &a, &vpr))
             continue;
+        if (d->legacy) {
+            HRESULT hr = legacy_clear(d, &clipped, flags, color, z);
+            if (FAILED(hr))
+                return hr;
+            continue;
+        }
         DWORD need = sizeof(RECT) + (cmd ? 0 : sizeof *cmd + header);
         if (d->cmd_max - d->cmd_len < need) {
             HRESULT hr = pipe_flush(d, NULL, 0, 0);
@@ -330,7 +341,7 @@ static int grow_idx(struct device *d, DWORD n)
 
 /* the vertices of triangle t, flat-shading vertex first, the winding of a
  * list (odd strip triangles are turned round) */
-static void tri_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD t, DWORD v[3])
+void tri_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD t, DWORD v[3])
 {
     DWORD a, b, c;
     switch (pt) {
@@ -349,7 +360,7 @@ static void tri_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD t, DWORD v[3])
     v[0] = a; v[1] = b; v[2] = c;
 }
 
-static void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD l, DWORD v[2])
+void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD l, DWORD v[2])
 {
     DWORD a = pt == D3DPT_LINESTRIP ? l : l * 2, b = a + 1;
     if (idx) { a = idx[a]; b = idx[b]; }
@@ -361,6 +372,8 @@ static void line_of(D3DPRIMITIVETYPE pt, const WORD *idx, DWORD l, DWORD v[2])
 static HRESULT draw_indexed(struct device *d, D3DPRIMITIVETYPE pt, const WORD *ix, DWORD np,
                             const void *base, DWORD fvf, DWORD nv)
 {
+    if (d->legacy)
+        return legacy_draw(d, pt, ix, np, nv);
     if (!d->cmd_max)
         return DDERR_OUTOFMEMORY;
     if (pt == D3DPT_POINTLIST) {
@@ -487,6 +500,8 @@ static HRESULT draw_tl(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc 
     DWORD np = prim_count(pt, idx ? ni : nv);
     if (!np)
         return D3D_OK;
+    if (d->legacy)
+        return legacy_draw(d, pt, idx, np, nv);
     DWORD fvf = s->fvf;
     const void *base = s->pos;
     if (idx)
@@ -621,7 +636,7 @@ HRESULT pipe_draw(struct device *d, D3DPRIMITIVETYPE pt, const struct vsrc *s, D
     before_draw(d);
     d->stats.dwVerticesProcessed += nv;
     if ((s->fvf & D3DFVF_POSITION_MASK) == D3DFVF_XYZRHW) {
-        if (s->pos_s != fvf_size(s->fvf)) {
+        if (d->legacy || s->pos_s != fvf_size(s->fvf)) {
             /* strided or padded: copy into our layout */
             if (!pipe_tl_reserve(d, nv))
                 return DDERR_OUTOFMEMORY;

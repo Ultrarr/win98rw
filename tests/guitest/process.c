@@ -80,6 +80,9 @@ void child_main(HINSTANCE inst)
         TranslateMessage(&m);
         DispatchMessageA(&m);
     }
+    /* Leave the pointer hidden, as some full-screen games do. */
+    ShowCursor(FALSE);
+    ShowCursor(FALSE);
     ExitProcess(child_painted ? (UINT)m.wParam + 40 : 92);
 }
 
@@ -148,6 +151,7 @@ void test_processes(HINSTANCE inst)
     HDC sdc = GetDC(NULL);
     check_pixel(69, sdc, c.x, c.y, RGB(255, 0, 0), "the child's painting");
     ReleaseDC(NULL, sdc);
+    int shown = ShowCursor(TRUE);
     PostMessageA(cw, WM_CLOSE, 0, 0);
     DWORD code = 0;
     for (int i = 0; i < 300 && WaitForSingleObject(pi.hProcess, 0) == WAIT_TIMEOUT; i++)
@@ -157,6 +161,8 @@ void test_processes(HINSTANCE inst)
         wsprintfA(b, "the child's end: exit code %d", (int)code);
         fail(70, b);
     }
+    if (ShowCursor(FALSE) != shown - 1)
+        fail(212, "the child changed the parent's cursor count on exit");
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
     DestroyWindow(peer);
@@ -284,6 +290,45 @@ void test_limits(HINSTANCE inst)
     note("3000 GDI objects and 1600 windows at once");
 }
 
+/* A broadcast handler can close the next window. The sender must skip
+ * it and still reach the remaining windows. */
+static UINT broadcast_msg;
+static HWND middle;
+static int received, stale;
+
+static LRESULT CALLBACK broadcast_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == broadcast_msg) {
+        if (h == middle)
+            stale++;
+        else if (++received == 1)
+            DestroyWindow(middle);
+        return 0;
+    }
+    return DefWindowProcA(h, m, wp, lp);
+}
+
+static void test_broadcast(HINSTANCE inst)
+{
+    WNDCLASSA wc = { 0, broadcast_proc, 0, 0, inst, NULL, NULL, NULL, NULL, "GuiTestBroadcast" };
+    broadcast_msg = RegisterWindowMessageA("GuiTestBroadcast");
+    if (!broadcast_msg || !RegisterClassA(&wc))
+        fail(211, "register broadcast test");
+    HWND w[3];
+    for (int i = 0; i < 3; i++) {
+        w[i] = CreateWindowA(wc.lpszClassName, "", WS_POPUP, 0, 0, 10, 10, NULL, NULL, inst, NULL);
+        if (!w[i])
+            fail(211, "create broadcast windows");
+    }
+    middle = w[1];
+    SendMessageA(HWND_BROADCAST, broadcast_msg, 0, 0);
+    if (IsWindow(middle) || stale || received != 2)
+        fail(211, "broadcast skipped a survivor or called a destroyed window");
+    DestroyWindow(w[0]);
+    DestroyWindow(w[2]);
+    UnregisterClassA(wc.lpszClassName, inst);
+}
+
 static LRESULT CALLBACK thr_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == WM_USER + 8)
@@ -387,6 +432,7 @@ void test_threads(HINSTANCE inst, HWND mine)
     CloseHandle(th);
     CloseHandle(thr_ready);
     CloseHandle(thr_go);
+    test_broadcast(inst);
 }
 
 /* ---- not responding: GUITEST /H stops looking for messages, GUITEST /S
