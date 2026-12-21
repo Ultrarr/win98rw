@@ -9,7 +9,11 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
     wnd_init();
-    struct cls *c = cls_find(cname);
+    /* the class of the window's module first; a program that names another
+     * instance still gets its own class of that name, as before */
+    struct cls *c = cls_find_inst(cname, inst);
+    if (!c || (c->builtin && cls_find(cname) != c))
+        c = cls_find(cname);
     if (!c) {
         /* on the debug console: which class a program expected */
         if (IS_INTRESOURCE(cname))
