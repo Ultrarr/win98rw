@@ -129,7 +129,9 @@ codes) written as `#`: `WINETEST: failures of user32:class x13 at
 class.c:360: Wrong info instance #/# for class __test__`. The first 200
 lines cannot show a new failure among thousands of recorded ones, and
 these lines reach the CI log, where a run on the previous revision gives
-the counts to compare (H05). The runner also writes `WINETEST.TXT` and, on port E9h,
+the counts to compare (H05). A test that crashes or runs out of time where its record
+has a count gets the last 40 lines of its output in the same way
+(`WINETEST: output of ...`). The runner also writes `WINETEST.TXT` and, on port E9h,
 `WINETEST-LST:` lines: the results in the list's format.
 
 ## On Windows 98
