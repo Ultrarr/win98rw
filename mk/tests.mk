@@ -379,6 +379,13 @@ $(B)/ACCTEST.EXE: tests/acctest.c w32/lib/w98disp.h
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lgdi32 -luser32 -lkernel32 -lgcc
 # SWAPTEST.EXE: paging to the swap file (kernel/swap.c, docs/SWAP.md)
+# DOSCYCLE.EXE: a DOS window opened and closed eleven times, with free memory
+# after each close (make test-dosloop: the 486 with 8 MiB)
+$(B)/DOSCYCLE.EXE: tests/doscycle.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
 $(B)/SWAPTEST.EXE: tests/swaptest.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Wextra -Werror \

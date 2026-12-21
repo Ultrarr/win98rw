@@ -49,6 +49,9 @@ case $suite in
     kernel32)
         run=('W32RUN W32TEST /T' 'W32RUN CONTEST /T' 'W32RUN DBGTEST /T')
         expect=('W32TEST: PASS' 'CONTEST: PASS' 'DBGTEST: PASS') ;;
+    dosloop)
+        run=('W32RUN DOSCYCLE')
+        expect=('DOSCYCLE: PASS') ;;
     user32-edit)
         run=('W32RUN GUITEST /T /C:edit')
         expect=('GUITEST: EDIT: PASS') ;;
@@ -100,6 +103,8 @@ case $build_cpu in
     pmmx) cpu=pentium,mmx=on ram=32 ;;
     p2)   cpu=pentium3 ram=64 ;;
 esac
+# the smallest machine the system supports: a plain 486 with 8 MiB
+[[ $suite == dosloop && $build_cpu == 486 ]] && ram=8
 disk module.img 32 -- "${main_boot[@]}" "${run[@]}" DONE
 
 log="$logs/test-$suite.log"

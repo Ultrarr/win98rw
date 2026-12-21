@@ -75,6 +75,7 @@ Success requires the expected markers and emulator exit status.
 | `test-kernel32` | W32TEST, CONTEST and DBGTEST |
 | `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C also run for GDI32 |
 | `test-user32-edit` | GUITEST /T /C:edit runs the EDIT dialog codes, Tab, Enter, typing, EN_CHANGE and caret checks |
+| `test-dosloop` | DOSCYCLE: a DOS window opened and closed ten times and once more, free memory after each close and a window that still answers; on the 486 build the machine has 8 MiB, the smallest supported |
 | `test-ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
 | `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return and gamma |
 | `test-d3d` | D3DTEST, D3D8TEST and D3D9TEST |
@@ -87,7 +88,11 @@ Success requires the expected markers and emulator exit status.
 | `test-serial` | SERTEST, W98AGENT and SERDOS with a host peer, plus the restart and sync tests on Pentium III |
 
 Select a suite and CPU in **Actions → Focused → Run workflow** for a
-[single CI run](STRUCTURE.md#ci). Use the [integration groups](STRUCTURE.md#tests)
+[single CI run](STRUCTURE.md#ci). The suite `main` there is the integration
+runner's main group instead, with **repeat** boots of each profile and
+**profiles** to choose them: `main`, `486`, repeat `3` and profiles `486`
+is `make CPU=486 PROFILES=486 TEST_GROUPS=main REPEAT=3 test`, with each
+boot's log kept (`486-20m-1.log` and so on). Use the [integration groups](STRUCTURE.md#tests)
 for input, WDM and USB.
 
 | Build | Run |
