@@ -1,0 +1,569 @@
+{
+  "platform": "QEMU TCG 486, 20 MiB, IDE, Cirrus, serial and networking disabled, icount shift=5,sleep=off.",
+  "scope": "Checked ordinary DeviceIoControl calls. Code 1 reverses six bytes, code 2 reads counters. No parked waits or private stack switches.",
+  "method": "Each boot rotates the adjacent QPC pair, reverse and counts. Base is recorded separately. Each series uses the median of three per-boot medians. Percent changes use unrounded ticks.",
+  "versions": {
+    "486": "Original 486 reference",
+    "previous": "G10d cross kernel and runtime (34aba43)",
+    "queue": "G10d controlled termination before and after caching the probe type at open",
+    "late": "Late-post fix with the same controls as the second series. Three additional boots."
+  },
+  "qpc_hz": 1193182,
+  "block": 128,
+  "warm_pairs": 3,
+  "rounds": 9,
+  "measured_calls_per_boot": 2304,
+  "sha256": {
+    "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+    "bios": "ae6f6aa973aaccc143f57aa960fb035fd9de4daee4ad0cd713322f8c259e7650",
+    "vga": "10ecbac600620eb589f0c6d98f3f32a073d745c8a7f390b1704155d46a6b59d7",
+    "fixture": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+    "perf.c": "d9ee2af00e9046818ba6ece522f229a82935c718984d723d86810e208a35aed6",
+    "gcc": "799ddf8888936648b5b184d9ce6374fc7f9b6d989edf86d0ac6c2f75ec993e09",
+    "linux/fsck.fat": "8f185d04345bdb4bc68d23f87a6dc6575301fc89bbf6ae4a0047488c9428ec85",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "previous/W98RW.SYS": "57fbea147f881d7a3cebd1bee53cfddc1194a4665e976bac066883b72e6dc6ca",
+    "previous/KERNEL32.DLL": "588910568db844687cdaf572c68e3e3d4605d5df0154b2c4cec300c149cda65e",
+    "previous/kernel.map": "15c2775144495d75cb13ba273f1a791052206e91e220af10e0ca962e3b29329f",
+    "VPTEST.EXE": "5884c210bacf5d465cd48c054a43ab4fa8be0951e9a25da13b03f22d99f71572",
+    "DIOCTEST.VXD": "bddf2060f84a1e831fce586474959fc19cadaffb03dd9d48aa7e9b350f0917dc",
+    "AUTOEXEC.BAT": "db599f38366686353a6939e5650e12e4066f6c4b71c515dda68f09f7205b58e7",
+    "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+    "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499"
+  },
+  "after_vs_before_pct": {
+    "486": {
+      "reverse": 0.0,
+      "counts": 0.0
+    },
+    "previous": {
+      "reverse": 0.0,
+      "counts": 0.0
+    },
+    "queue": {
+      "reverse": -3.2353,
+      "counts": -3.6196
+    }
+  },
+  "queue_saved_us_per_call": {
+    "reverse": 1.447024,
+    "counts": 1.440476
+  },
+  "before": {
+    "queue": {
+      "W98RW.SYS": "f535acc30aaa9dc1523de925e3626b2638e00321dd78d71ab1ae2ce33de7cdcf",
+      "KERNEL32.DLL": "f815bad16bd2bead5b64c65db8b5eb75b079a429ea4721baa1e41126b088ed11",
+      "kernel.map": "342340642c1e1ddcc8d949c34e223807a9627bd91eef6afd552c2d68c4a0dc8c"
+    },
+    "summary": {
+      "median_block_ticks": {
+        "486": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5657
+        },
+        "previous": {
+          "base": 22,
+          "reverse": 6782,
+          "counts": 6029
+        },
+        "queue": {
+          "base": 22,
+          "reverse": 6831,
+          "counts": 6078
+        }
+      },
+      "median_us_per_call": {
+        "486": {
+          "reverse": 42.02916,
+          "counts": 37.039875
+        },
+        "previous": {
+          "reverse": 44.405946,
+          "counts": 39.475589
+        },
+        "queue": {
+          "reverse": 44.726779,
+          "counts": 39.796423
+        }
+      },
+      "queue_delta_pct": {
+        "486": {
+          "reverse": 6.4184,
+          "counts": 7.4421
+        },
+        "previous": {
+          "reverse": 0.7225,
+          "counts": 0.8127
+        }
+      }
+    },
+    "boots": [
+      {
+        "tag": "1-486",
+        "ticks": {
+          "base": [22, 22, 21, 21, 21, 22, 22, 22, 21],
+          "reverse": [6419, 6419, 6419, 6420, 6419, 6419, 6525, 6419, 6420],
+          "counts": [5763, 5657, 5657, 5656, 5657, 5657, 5657, 5657, 5657]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5657
+        },
+        "log": "e92bfd409dac2eac6c94eda17c14d0bce60eb5f2f6eeee66043a7b11fbc04d78",
+        "fsck_exit": 0,
+        "fsck": "68b3893d80759d981d0c9313d65d7451b7d68752c2f35e794e2a3c353ce666e3",
+        "staged": "439fe29e13c4baf39152db90ca36404d532db183c4643c0dc8da0d22db684a29",
+        "post": "1039942978407227740a7fe92e7ec07aed43bf33cde9b8c875b1fb736665a4a6"
+      },
+      {
+        "tag": "1-previous",
+        "ticks": {
+          "base": [23, 22, 22, 23, 23, 23, 22, 23, 23],
+          "reverse": [6782, 6781, 6781, 6891, 6782, 6782, 6782, 6782, 6782],
+          "counts": [6029, 6029, 6029, 6029, 6029, 6029, 6029, 6029, 6137]
+        },
+        "median_ticks": {
+          "base": 23,
+          "reverse": 6782,
+          "counts": 6029
+        },
+        "log": "fbf083298fa897bc9caac930c2459413edc5499df4c03b41a9d611ade04dd9ee",
+        "fsck_exit": 0,
+        "fsck": "f0d239334af73c57cac7f2e4fe7e40ca017e8797efe7d9fa38244cbc20fc7e78",
+        "staged": "b7912ec659392e8a00429a4827e6897a2f53acf03fa00bbbf58a163cf67431b2",
+        "post": "bc14905bcc60b6381ac1e42a4ffa306e0061c9b087bc5a4a9c2c651e7849f82b"
+      },
+      {
+        "tag": "1-queue",
+        "ticks": {
+          "base": [23, 23, 22, 22, 23, 22, 22, 23, 23],
+          "reverse": [6831, 6831, 6831, 6939, 6831, 6831, 6830, 6830, 6831],
+          "counts": [6077, 6077, 6078, 6077, 6077, 6078, 6078, 6078, 6186]
+        },
+        "median_ticks": {
+          "base": 23,
+          "reverse": 6831,
+          "counts": 6078
+        },
+        "log": "6009374da327a1bf2627aa315c070be7688826e03b3b5caee0e621e2e1e230e2",
+        "fsck_exit": 0,
+        "fsck": "29984ccd5b00fd1eb56908adc5790a5162906906b834bef58dc0981e46c7e1eb",
+        "staged": "4da4fece8a1d2a3affaec8fdd2385b519fa4c5ae2776ee008e6604e5bdf77c53",
+        "post": "6e092f03269bd9302ff6350429adb3f28c4df3b62638956e1f1cdb95be7373a9"
+      },
+      {
+        "tag": "2-previous",
+        "ticks": {
+          "base": [22, 22, 22, 22, 23, 23, 22, 23, 22],
+          "reverse": [6781, 6782, 6782, 6887, 6782, 6782, 6782, 6782, 6782],
+          "counts": [6029, 6029, 6029, 6029, 6028, 6028, 6029, 6028, 6137]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6782,
+          "counts": 6029
+        },
+        "log": "140adf699de82fc5bc47ff0b719dc5229eb405d70573b105712f9791029daa7d",
+        "fsck_exit": 0,
+        "fsck": "f0d239334af73c57cac7f2e4fe7e40ca017e8797efe7d9fa38244cbc20fc7e78",
+        "staged": "7a2541355c712705501cd52c94e4ed4482b7aad9262db80a402bd71afef024c0",
+        "post": "eb79ff6b9b87266bc744af9b13947d083889e77e621174298735921f3a3bc7c7"
+      },
+      {
+        "tag": "2-queue",
+        "ticks": {
+          "base": [23, 22, 22, 23, 22, 22, 23, 23, 22],
+          "reverse": [6831, 6831, 6830, 6940, 6831, 6830, 6830, 6831, 6830],
+          "counts": [6078, 6078, 6078, 6078, 6078, 6078, 6078, 6077, 6186]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6831,
+          "counts": 6078
+        },
+        "log": "e1aa66046c4a2920e7ceb48a57e8d3117f059b5f49562a0fe2caec52273063b8",
+        "fsck_exit": 0,
+        "fsck": "29984ccd5b00fd1eb56908adc5790a5162906906b834bef58dc0981e46c7e1eb",
+        "staged": "9571a76edceddbdd35161336c8cafdeb5e285e0f1881ae3c81986f7708ffe5dd",
+        "post": "4f618d57a2da4d2ed08ecf6cc052fa6b768dcbe40ec6227d4d389b7a5e600402"
+      },
+      {
+        "tag": "2-486",
+        "ticks": {
+          "base": [21, 21, 22, 22, 21, 22, 22, 22, 22],
+          "reverse": [6420, 6419, 6419, 6522, 6419, 6419, 6419, 6420, 6525],
+          "counts": [5656, 5657, 5656, 5656, 5657, 5656, 5657, 5656, 5657]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5656
+        },
+        "log": "88c2c8b39a75b31df46863d91c4679041d026e59e7378cc64c32f35499fd5708",
+        "fsck_exit": 0,
+        "fsck": "68b3893d80759d981d0c9313d65d7451b7d68752c2f35e794e2a3c353ce666e3",
+        "staged": "afc0559f6df4c6e8edb62df127e6101e26741a563883db23d924a6156c32a9d1",
+        "post": "23cabe569dfe24a76d36c31444f5742a1e63bb0167c32b5997f5f4476691eec8"
+      },
+      {
+        "tag": "3-queue",
+        "ticks": {
+          "base": [22, 22, 22, 23, 22, 22, 23, 22, 22],
+          "reverse": [6830, 6935, 6830, 6831, 6831, 6830, 6939, 6831, 6830],
+          "counts": [6078, 6078, 6078, 6078, 6078, 6078, 6077, 6078, 6078]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6831,
+          "counts": 6078
+        },
+        "log": "eaedacf8836a8bbb1df62d8823e7742bc8363e5569d0542d5bd2c6cccc6027b0",
+        "fsck_exit": 0,
+        "fsck": "29984ccd5b00fd1eb56908adc5790a5162906906b834bef58dc0981e46c7e1eb",
+        "staged": "fe8960e0700af653d04c9f18920c0efd98b07b883bb933c9220141ea69c4938e",
+        "post": "ba321f0f212a68e80f5829cef858b5d0a529e403e7094a98678ecfda26f7e4b3"
+      },
+      {
+        "tag": "3-486",
+        "ticks": {
+          "base": [22, 22, 22, 22, 22, 21, 21, 21, 22],
+          "reverse": [6419, 6419, 6419, 6419, 6419, 6419, 6419, 6522, 6419],
+          "counts": [5657, 5762, 5657, 5657, 5657, 5656, 5656, 5657, 5656]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5657
+        },
+        "log": "d516bbb8871eb9e14a79e1707d056cccaa5ce21f4fcefbe28dc1480193059fb9",
+        "fsck_exit": 0,
+        "fsck": "68b3893d80759d981d0c9313d65d7451b7d68752c2f35e794e2a3c353ce666e3",
+        "staged": "6a0274fe23b0782b1c2a6c6ea5a677bad9c86fe953bb014174647f1339f14b5d",
+        "post": "44d3e27a1fb4ac6babfa8ec833e699089ae00bf08a81b059282f56b49d94ad05"
+      },
+      {
+        "tag": "3-previous",
+        "ticks": {
+          "base": [22, 23, 23, 22, 22, 22, 22, 22, 22],
+          "reverse": [6781, 6782, 6782, 6890, 6781, 6782, 6781, 6781, 6781],
+          "counts": [6029, 6029, 6029, 6029, 6029, 6029, 6029, 6029, 6029]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6781,
+          "counts": 6029
+        },
+        "log": "3fde0a7cec0ef59604148e10f5501a433d38ec20253ca5133b8b7b26e7b3f44d",
+        "fsck_exit": 0,
+        "fsck": "f0d239334af73c57cac7f2e4fe7e40ca017e8797efe7d9fa38244cbc20fc7e78",
+        "staged": "0a03fbff4658f72de237a4afc7b0322400e89f82de2d5efc51feb6a4f4832ad0",
+        "post": "2fff5fd458b3f01592a02b500fa030dc72c6b431721f190b092041b6cdb63ce7"
+      }
+    ]
+  },
+  "after": {
+    "queue": {
+      "W98RW.SYS": "76dcda241b5844962d37788992dfde798d170c714260229f305efb5f5d5e757e",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "2b7f06042aeaa4024904474c1ad29bd4dd6a9131fda02823cc87428fb87b06c4"
+    },
+    "summary": {
+      "median_block_ticks": {
+        "486": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5657
+        },
+        "previous": {
+          "base": 22,
+          "reverse": 6782,
+          "counts": 6029
+        },
+        "queue": {
+          "base": 22,
+          "reverse": 6610,
+          "counts": 5858
+        }
+      },
+      "median_us_per_call": {
+        "486": {
+          "reverse": 42.02916,
+          "counts": 37.039875
+        },
+        "previous": {
+          "reverse": 44.405946,
+          "counts": 39.475589
+        },
+        "queue": {
+          "reverse": 43.279755,
+          "counts": 38.355947
+        }
+      },
+      "queue_delta_pct": {
+        "486": {
+          "reverse": 2.9755,
+          "counts": 3.5531
+        },
+        "previous": {
+          "reverse": -2.5361,
+          "counts": -2.8363
+        }
+      }
+    },
+    "boots": [
+      {
+        "tag": "1-486",
+        "ticks": {
+          "base": [21, 21, 22, 22, 22, 22, 22, 22, 21],
+          "reverse": [6420, 6419, 6419, 6525, 6419, 6419, 6419, 6419, 6522],
+          "counts": [5656, 5657, 5656, 5657, 5657, 5657, 5657, 5657, 5657]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5657
+        },
+        "log": "39cd5699b39ecc25f35631208b52ee39a7da23d0d33706bb15259ee59b314657",
+        "fsck_exit": 0,
+        "fsck": "68b3893d80759d981d0c9313d65d7451b7d68752c2f35e794e2a3c353ce666e3",
+        "staged": "b13c8af85b92e1287ea4dfcde091b395a36b5bf584c7a8b413479ec4a2c6fab7",
+        "post": "15a86f5d0aa16c4c567b63d7dc9fcb13ad27edfb72eb96aa01a206936d30ef61"
+      },
+      {
+        "tag": "1-previous",
+        "ticks": {
+          "base": [22, 23, 23, 22, 22, 22, 23, 22, 22],
+          "reverse": [6782, 6782, 6781, 6887, 6781, 6781, 6781, 6781, 6890],
+          "counts": [6028, 6029, 6029, 6029, 6029, 6029, 6029, 6029, 6029]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6781,
+          "counts": 6029
+        },
+        "log": "4e83d0e79684a442416de7c0a106bce4cc144445fa28b64038363ece7d08ad55",
+        "fsck_exit": 0,
+        "fsck": "f0d239334af73c57cac7f2e4fe7e40ca017e8797efe7d9fa38244cbc20fc7e78",
+        "staged": "2ba30ae19503df3a851846d7d853ca47a7311901cdf3b55698eba46e7e48fd6e",
+        "post": "441f8aaa281dd2fe1f6911ae46c25681a49fcdc584d2933d70cb3df14776d59c"
+      },
+      {
+        "tag": "1-queue",
+        "ticks": {
+          "base": [22, 22, 23, 23, 22, 22, 23, 23, 22],
+          "reverse": [6610, 6611, 6610, 6719, 6611, 6610, 6611, 6610, 6718],
+          "counts": [5857, 5858, 5858, 5857, 5858, 5858, 5858, 5858, 5858]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6611,
+          "counts": 5858
+        },
+        "log": "b7871261f2205cb95c958d12e8241583a1b91acb5369e4d33607f75ec21c02e4",
+        "fsck_exit": 0,
+        "fsck": "4827374b4e6becb6e9da4fca3fd7092be92f05cbdd4b026aa6ce5e0cdf980eae",
+        "staged": "2b6cc027568117cf7dd19c5c99942218ab437ed7b1185f475e3178160af12449",
+        "post": "0324ce456f6db8ed3dd53e451414e998514bf1bbebfe715f069c7037715c9190"
+      },
+      {
+        "tag": "2-previous",
+        "ticks": {
+          "base": [22, 23, 23, 22, 22, 22, 22, 22, 23],
+          "reverse": [6781, 6782, 6782, 6890, 6782, 6782, 6781, 6782, 6782],
+          "counts": [6029, 6029, 6029, 6029, 6029, 6029, 6029, 6029, 6135]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6782,
+          "counts": 6029
+        },
+        "log": "9ea9c62c977c8291545d7ae3cd582936e440eb51699e93c2a11be8c4eb9e7383",
+        "fsck_exit": 0,
+        "fsck": "f0d239334af73c57cac7f2e4fe7e40ca017e8797efe7d9fa38244cbc20fc7e78",
+        "staged": "2fad0343730a79a92d6ed8e193a5f167ae453fbabfadc66fdd965af2c6698ceb",
+        "post": "1e28186a1794f487f5658599d88557b354edcc01e37f4164d3f7ba378e4f72a4"
+      },
+      {
+        "tag": "2-queue",
+        "ticks": {
+          "base": [22, 23, 22, 22, 22, 23, 22, 23, 22],
+          "reverse": [6610, 6610, 6610, 6610, 6611, 6611, 6716, 6610, 6610],
+          "counts": [5966, 5858, 5858, 5858, 5857, 5858, 5858, 5858, 5858]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6610,
+          "counts": 5858
+        },
+        "log": "3613d020a9cd355e437ff1aca28f6e6e098f4529e36e0a60d53998ce59386791",
+        "fsck_exit": 0,
+        "fsck": "4827374b4e6becb6e9da4fca3fd7092be92f05cbdd4b026aa6ce5e0cdf980eae",
+        "staged": "cabd850fe259dda0f2cd16a0c5f865fb00435c8d9ab35da4e0bcf52033eb0b71",
+        "post": "75c1797a444db24108b211f14a7c0101f5660018ed8bc2a225020f34a4aaff19"
+      },
+      {
+        "tag": "2-486",
+        "ticks": {
+          "base": [22, 22, 21, 21, 22, 22, 22, 22, 21],
+          "reverse": [6419, 6419, 6419, 6419, 6420, 6419, 6419, 6419, 6525],
+          "counts": [5657, 5657, 5656, 5762, 5656, 5657, 5657, 5657, 5657]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5657
+        },
+        "log": "ff0b5b310152e04e2a223a71a26d06cacddf061249d011dae01474e253e000ab",
+        "fsck_exit": 0,
+        "fsck": "68b3893d80759d981d0c9313d65d7451b7d68752c2f35e794e2a3c353ce666e3",
+        "staged": "c25dd8a7a8c398a2bce28186f3bda9fb844601b592826eb653568773404e5f11",
+        "post": "75eaafb4f72a0280e55b0599e8c2513021cd0fe10ad9a9069d753f616cede821"
+      },
+      {
+        "tag": "3-queue",
+        "ticks": {
+          "base": [22, 22, 23, 23, 23, 22, 22, 22, 22],
+          "reverse": [6610, 6611, 6716, 6611, 6610, 6610, 6610, 6610, 6610],
+          "counts": [5858, 5858, 5858, 5858, 5858, 5858, 5858, 5857, 5966]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6610,
+          "counts": 5858
+        },
+        "log": "61231ea4e3f4f2a1551e02780403ea7c0cf45f2fff1e29434f74d3ed573cb582",
+        "fsck_exit": 0,
+        "fsck": "4827374b4e6becb6e9da4fca3fd7092be92f05cbdd4b026aa6ce5e0cdf980eae",
+        "staged": "4984bf706c990098dc2f0fd069f2ba69fe0b6da2a6c1a5e525ead74de8dd4064",
+        "post": "16ee172c59ead2a71fbe18d964e2cf7fd53a094d7afaccfe2c87cb5de151d84d"
+      },
+      {
+        "tag": "3-486",
+        "ticks": {
+          "base": [21, 22, 22, 22, 22, 21, 21, 21, 22],
+          "reverse": [6419, 6420, 6419, 6419, 6419, 6420, 6525, 6419, 6419],
+          "counts": [5762, 5656, 5657, 5657, 5657, 5657, 5656, 5657, 5657]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6419,
+          "counts": 5657
+        },
+        "log": "7f7742b155602f4a7cf78a2296995bde5709b3671845d55eff347aa4bcc19759",
+        "fsck_exit": 0,
+        "fsck": "68b3893d80759d981d0c9313d65d7451b7d68752c2f35e794e2a3c353ce666e3",
+        "staged": "6d7d9ba2653e309f7337d4520a6b37a099f886f0a9dae56d43f2f4f693873e9a",
+        "post": "cb9fda4c4ea5d814b23f9eae13da11c1f5106bf26abff1b4361746cec7ddb230"
+      },
+      {
+        "tag": "3-previous",
+        "ticks": {
+          "base": [23, 23, 23, 22, 23, 23, 22, 23, 23],
+          "reverse": [6782, 6890, 6781, 6782, 6782, 6781, 6891, 6782, 6782],
+          "counts": [6029, 6029, 6029, 6029, 6029, 6029, 6029, 6028, 6029]
+        },
+        "median_ticks": {
+          "base": 23,
+          "reverse": 6782,
+          "counts": 6029
+        },
+        "log": "1929f0f25af95e707feb2ff8e34d7a16e0b37b30eebcb72124caaaff944dca84",
+        "fsck_exit": 0,
+        "fsck": "f0d239334af73c57cac7f2e4fe7e40ca017e8797efe7d9fa38244cbc20fc7e78",
+        "staged": "adb4820b8153d91216a5465ce78efd396a80d0460aaf5f4e8f44c53464f8c466",
+        "post": "6d767c0c1ad2809d3f47bc44a58e3f90db8e00ff5d0c0bd6d2e0faa07936e92a"
+      }
+    ]
+  },
+  "late": {
+    "queue": {
+      "W98RW.SYS": "b8f0e6b46b5668180d798b00949ab25fc56d2040f20512e7699a8ddf85ba7993",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "96ea896366ace3bfa7115e7cae7e669b9935f76cf6ac0241a185419bd09463ee"
+    },
+    "summary": {
+      "median_block_ticks": {
+        "base": 22,
+        "reverse": 6611,
+        "counts": 5858
+      },
+      "median_us_per_call": {
+        "reverse": 43.286303,
+        "counts": 38.355947
+      },
+      "late_delta_pct": {
+        "486": {
+          "reverse": 2.9911,
+          "counts": 3.5531
+        },
+        "previous": {
+          "reverse": -2.5214,
+          "counts": -2.8363
+        },
+        "queue": {
+          "reverse": 0.0151,
+          "counts": 0.0
+        }
+      }
+    },
+    "boots": [
+      {
+        "tag": "1-late",
+        "ticks": {
+          "base": [22, 22, 23, 23, 22, 23, 23, 23, 22],
+          "reverse": [6610, 6611, 6611, 6719, 6611, 6611, 6611, 6610, 6719],
+          "counts": [5858, 5858, 5858, 5858, 5858, 5858, 5858, 5858, 5857]
+        },
+        "median_ticks": {
+          "base": 23,
+          "reverse": 6611,
+          "counts": 5858
+        },
+        "log": "2f1d4df6c1a7b3e42fb3a5c4bbb62a1ed7bcb143368d5dd051b7323e34a4857f",
+        "fsck_exit": 0,
+        "fsck": "4827374b4e6becb6e9da4fca3fd7092be92f05cbdd4b026aa6ce5e0cdf980eae",
+        "staged": "395ab5da161eff3fd427acf629db15ddc7bc7b4b82f0bc63f0c90fe76417c355",
+        "post": "617e16f5552cab104989031d9402441b2c932773df2805ce35c4b12de335019e"
+      },
+      {
+        "tag": "2-late",
+        "ticks": {
+          "base": [22, 22, 23, 22, 22, 23, 22, 22, 23],
+          "reverse": [6610, 6610, 6611, 6718, 6610, 6611, 6611, 6610, 6611],
+          "counts": [5858, 5857, 5858, 5858, 5857, 5858, 5857, 5858, 5966]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6611,
+          "counts": 5858
+        },
+        "log": "145b266dc34021f32ebde3905d4878e9751fabe915e397efd88fdf129258b24a",
+        "fsck_exit": 0,
+        "fsck": "4827374b4e6becb6e9da4fca3fd7092be92f05cbdd4b026aa6ce5e0cdf980eae",
+        "staged": "6c86798abff7d48e0afceca4cdfcf7820f332ad4521fa4fdf7e50f050e6b2bad",
+        "post": "1f01a3e416865dfbd2450e7d8b2e25da05570c8d40a00df1ce4028742ca6737c"
+      },
+      {
+        "tag": "3-late",
+        "ticks": {
+          "base": [22, 22, 22, 22, 22, 22, 22, 22, 23],
+          "reverse": [6610, 6610, 6610, 6718, 6610, 6610, 6610, 6611, 6719],
+          "counts": [5858, 5857, 5858, 5858, 5857, 5858, 5857, 5858, 5858]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6610,
+          "counts": 5858
+        },
+        "log": "f85916715cc4ad358c29248e0057b9b04469a52d20567eb96a7906c11798d186",
+        "fsck_exit": 0,
+        "fsck": "4827374b4e6becb6e9da4fca3fd7092be92f05cbdd4b026aa6ce5e0cdf980eae",
+        "staged": "758b1b45b5e7882f6e8ddcb626cfea8aa3e6f164cb902fa782114afe174a34da",
+        "post": "c31616a099c639074a30ea294d90cb4234e74065f2484af2d6f717883b9ae7ac"
+      }
+    ]
+  }
+}

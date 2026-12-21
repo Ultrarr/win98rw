@@ -1,0 +1,112 @@
+{
+  "description": "Direct writes to a 96 KiB file in cache. QEMU 486 with TSC, 20 MiB, icount shift 5. Median emulated TSC counts for 16 successive WriteFile operations after two warmups. No explicit flush in the measured interval. See docs/BENCH.md.",
+  "order": ["rpc", "pcr", "crp"],
+  "builds": {
+    "r": "486",
+    "p": "room",
+    "c": "dcocontrol"
+  },
+  "sha256": {
+    "dctsc.py": "41d9d89e6d81697a1e31d205a6ce4ed3bc56c8a94c69ae1848808957f2ef58ca",
+    "dcbench.c": "8dd27f7a843575bc80d45779b6f37526544562c727761e08e2ba583d1647d018",
+    "dcperf.py": "5a18ec9db78ffa87d61e740a2a8873e0fd44b10f4f596294cfe25a167bd5145d",
+    "DCBENCH.EXE": "0413c6c6f6dda3049a65f2d6bac999066f445bdc53fcf235518a2c65e646a1d5",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "dcorderstage.ps1": "437066c1233c83145429239930a8874eb6aef1599fffd65290f5be9562198dcb",
+    "vxdbenchdcr.img": "72e8a3e21aa50ecc63f4bf7f3064d2bef56604748d3da6be9306076272c86fb7",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdbenchdcr-icx1.log": "cb4a45ff61f75c8a4966b7d489f3475a8198ed571ee578c1fa094482ee523250",
+    "vxdbenchdcp.img": "5479efc9c66a027ee86da137dedce818f954949ce15ac761d99dbef4bfb71cc0",
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "vxdbenchdcp-icx1.log": "9f6e378d25d66a2d4018d670be0606d6f2df315c0ab8d822c1ba37a5a79f8f97",
+    "vxdbenchdcc.img": "d27f652f99bb91fb0f9060f9cb1e4e3293c51b523535cc793e8e57c06d61aafc",
+    "dcocontrol/W98RW.SYS": "d5f60bfe58c043335e2fe8ef1532ff82e43af238f9ce96e2966ea3b6367e8bc9",
+    "vxdbenchdcc-icx1.log": "97c0636f522ebbf796accea5df9a0923db171e4ce925e4f4d4e1deeec34833ae",
+    "vxdbenchdcp-icx2.log": "63c6c8e46000c9d37af835f235dce5ac0ff1ef1df24cc6cb1d0dfd397eae9007",
+    "vxdbenchdcc-icx2.log": "28a79e13a52f532dcfbf082ec8429fa6c4ce238e7b97976f4ad29118550b272f",
+    "vxdbenchdcr-icx2.log": "7a98fded7912e6547910826f3a6437ec49b4ae9412c45d7c7fe46f496da601af",
+    "vxdbenchdcc-icx3.log": "531fc3ae8adf9a9b434e62d2af5068cbc3255615034fe1b02c7fb2e03b51ee7d",
+    "vxdbenchdcr-icx3.log": "1f3e9b90c41f5bea8bc9067a746b6d7dc1f3da566cee61369159cf92e18f6170",
+    "vxdbenchdcp-icx3.log": "c6631050bbe50222bb3e4c9b3cb3b55235f51710d7ca9b0ec76814093bb1792a",
+    "vxdbenchdcr-icx1-run.fsck": "b9c935d279b952aa711663cf2372d300252741b1773bceca794437d8087ed367",
+    "vxdbenchdcp-icx1-run.fsck": "a525ec24fb9bc6de025673faefe482ff1543184af91eeaf438f85a498dce745f",
+    "vxdbenchdcc-icx1-run.fsck": "702a6d04ccc2e1f97a9beae27b9a53190ece1381e6493d5be75d4e04337a4a8d",
+    "vxdbenchdcp-icx2-run.fsck": "60998224a1def12f9fdd34b3756bd89670e6dae4d738ae9ae6f349a5285844e4",
+    "vxdbenchdcc-icx2-run.fsck": "7118c304086b529ac2090564b0068332e8922958c5d06a616259ed0a26319552",
+    "vxdbenchdcr-icx2-run.fsck": "03496305bd42125873783c07909355e6538e1293a99082667242f8846727e993",
+    "vxdbenchdcc-icx3-run.fsck": "191a89bedc0c787745f5881268f62b0e9d261839db0b8d72b5a376b42d4350ec",
+    "vxdbenchdcr-icx3-run.fsck": "5ab795b900d567af6d3174fb6099197338569ab905b00a7a82177db91a8b8b26",
+    "vxdbenchdcp-icx3-run.fsck": "ef43a43449372c735c084e38ccac82017037012cb8c3bdd3a50fff8fa35785bc"
+  },
+  "boots": {
+    "vxdbenchdcr-icx1": {
+      "raw": [5116672, 5026848, 4901312, 4921568, 5098016, 4841920, 4911648, 4553728, 4883680, 4893536, 5269760, 4910016, 5003392, 5039520, 4627104, 4804832, 4987040, 4861984],
+      "min": 4553728,
+      "median": 4905664.0,
+      "max": 5269760,
+      "fsck": 0
+    },
+    "vxdbenchdcp-icx1": {
+      "raw": [5011072, 4856128, 4641888, 5048832, 4895744, 4654848, 4846784, 4934528, 4913664, 4858240, 4848000, 4882240, 4742208, 4900480, 4851040, 4916288, 4923392, 4930880],
+      "min": 4641888,
+      "median": 4888992.0,
+      "max": 5048832,
+      "fsck": 0
+    },
+    "vxdbenchdcc-icx1": {
+      "raw": [5085600, 5265120, 4709120, 4613248, 5091872, 5265632, 5058112, 5026688, 5089120, 5191456, 4844096, 5245568, 5173632, 5147072, 5192480, 4931840, 5315296, 4807200],
+      "min": 4613248,
+      "median": 5090496.0,
+      "max": 5315296,
+      "fsck": 0
+    },
+    "vxdbenchdcp-icx2": {
+      "raw": [4916800, 4523616, 4442464, 4324096, 4434272, 4277888, 4257024, 4526560, 4302624, 4302816, 4401728, 4208576, 4333568, 4282144, 4250944, 4397056, 4340256, 4342944],
+      "min": 4208576,
+      "median": 4328832.0,
+      "max": 4526560,
+      "fsck": 0
+    },
+    "vxdbenchdcc-icx2": {
+      "raw": [5253408, 4981184, 5312256, 5303936, 5070592, 5161664, 5224096, 5218208, 4945632, 5059520, 5183360, 5015744, 5078784, 5229152, 5225920, 4902048, 5232000, 5289664],
+      "min": 4902048,
+      "median": 5200784.0,
+      "max": 5312256,
+      "fsck": 0
+    },
+    "vxdbenchdcr-icx2": {
+      "raw": [4991424, 4986112, 4923200, 4982976, 5037216, 4906976, 4869088, 4920352, 4997984, 4937920, 5010144, 4827936, 5275232, 4617568, 5005888, 5069920, 5165792, 4944672],
+      "min": 4617568,
+      "median": 4963824.0,
+      "max": 5275232,
+      "fsck": 0
+    },
+    "vxdbenchdcc-icx3": {
+      "raw": [5450400, 5235328, 5160256, 5017568, 4998848, 5215168, 5249632, 5248608, 5092160, 5163488, 5148704, 5255296, 5213152, 5116064, 5238624, 5203616, 5169376, 5158944],
+      "min": 4998848,
+      "median": 5166432.0,
+      "max": 5255296,
+      "fsck": 0
+    },
+    "vxdbenchdcr-icx3": {
+      "raw": [5030336, 4958144, 4692768, 4928256, 5148480, 4975072, 4785792, 4942240, 4832000, 4856512, 5090400, 4996960, 4742016, 4925216, 4935360, 4835232, 4942048, 4895424],
+      "min": 4692768,
+      "median": 4926736.0,
+      "max": 5148480,
+      "fsck": 0
+    },
+    "vxdbenchdcp-icx3": {
+      "raw": [4982496, 5008192, 4745856, 5014176, 4996672, 4862176, 5056544, 4927776, 4898464, 4620192, 5062016, 4973440, 4788416, 4955200, 4951968, 4690112, 4899072, 4881024],
+      "min": 4620192,
+      "median": 4913424.0,
+      "max": 5062016,
+      "fsck": 0
+    }
+  },
+  "samples": {
+    "r": [4905664.0, 4963824.0, 4926736.0],
+    "p": [4888992.0, 4328832.0, 4913424.0],
+    "c": [5090496.0, 5200784.0, 5166432.0]
+  }
+}

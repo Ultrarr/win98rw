@@ -1,0 +1,75 @@
+{
+  "description": "i486 ELF symbols, physical memory and DMA probe buffers. Kernel addresses subtract the kernel base. See docs/BENCH.md.",
+  "layout": {
+    "486": {
+      "_image_end": 1678140,
+      "_bss_start": 1679360,
+      "_kernel_end": 2269184,
+      "bss_bytes": 589824,
+      "kernel_pages": 298,
+      "dma_test_pages": {
+        "a.0": 1941504,
+        "b.1": 1945600
+      }
+    },
+    "dwrite": {
+      "_image_end": 1678396,
+      "_bss_start": 1679360,
+      "_kernel_end": 2269184,
+      "bss_bytes": 589824,
+      "kernel_pages": 298,
+      "dma_test_pages": {
+        "a.0": 1941504,
+        "b.1": 1945600
+      }
+    },
+    "retry8": {
+      "_image_end": 1679996,
+      "_bss_start": 1683456,
+      "_kernel_end": 2273280,
+      "bss_bytes": 589824,
+      "kernel_pages": 299,
+      "dma_test_pages": {
+        "a.0": 1945600,
+        "b.1": 1949696
+      }
+    },
+    "growth9": {
+      "_image_end": 1680252,
+      "_bss_start": 1683456,
+      "_kernel_end": 2273280,
+      "bss_bytes": 589824,
+      "kernel_pages": 299,
+      "dma_test_pages": {
+        "a.0": 1945600,
+        "b.1": 1949696
+      }
+    },
+    "ata13": {
+      "_image_end": 1680252,
+      "_bss_start": 1683456,
+      "_kernel_end": 2269184,
+      "bss_bytes": 585728,
+      "kernel_pages": 298,
+      "dma_test_pages": {
+        "b.1": 1695744,
+        "a.2": 1699840
+      }
+    }
+  },
+  "sha256": {
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/kernel.elf": "0c8091c25c2284c1a17c9aa705f4833f039f66c989ca421c61dc6c540a0e9c2c",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "dwrite/kernel.elf": "27125bd37b93ea3a31d06246696b72b3994e7af51c828dc3f3bc6cd4dc26a67e",
+    "retry8/W98RW.SYS": "9ef0ecd5c7a1d562d390e89144a3cd5dacd9c65a42fcd37bf525deb813d90890",
+    "retry8/kernel.elf": "f74ca1fb5da7b9bd9ebecf63b103b64ab0a21d5bd50ff6a9a82ef697b92ee826",
+    "growth9/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "growth9/kernel.elf": "2a90091e9f45b5b4ec3d50a6f43a25bb5b97d5fccb3672958432a40723dd7898",
+    "ata13/W98RW.SYS": "4fa765d593b9354070344c61296dbe8585a39c4f445f0c3a1ea73d75b1840fbd",
+    "ata13/kernel.elf": "db762125ea6f5726531728187240bd32f597fbd8f4ab41810b2a330d8f731741",
+    "ata13orig.c": "64c6b7103eeff31109cebfc9518ce1ad30b5a6f8427f9f8fe9ffb70891d29df8",
+    "ata13.c": "36658cde5ea1703eba04bfe5e354dbe0a5887622d8d87e2658e1eb221fb2a080",
+    "align13.py": "6b05f124f560996391d9d145fd277eeb9bfcad8be182e863370819cd5c2d90a3"
+  }
+}

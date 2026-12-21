@@ -1,0 +1,71 @@
+{
+  "description": "Post-drain WriteFile handoff on growth9. Plain 486 with 20 MiB and a longer local timeout. See docs/BENCH.md.",
+  "main": {
+    "testallpass14-c1": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29722,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8add5; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 247.08,
+      "w16fail_refusals": 2,
+      "wav_ms": 38042
+    },
+    "testallpass14-c2": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29722,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8add5; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 239.45,
+      "w16fail_refusals": 2,
+      "wav_ms": 38538
+    },
+    "testallpass14-c3": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29722,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8add5; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 259.58,
+      "w16fail_refusals": 2,
+      "wav_ms": 38047
+    }
+  },
+  "sha256": {
+    "testallpass14.img": "896168ee51a8e3878bd1bab4ccb7705eac4c81ea8e4078ab8073e31cb5522306",
+    "pass14/KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+    "pass14/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "growth9/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "testallpass14-c1.log": "72d5c8a609f3948015caf7f9c871f2d720580a4b19bb81be618f7faeaa0f4ab7",
+    "testallpass14-c1.wav": "c3727a6994e4f697db30b88d0a4c3a81f20e98c8a8310baa6a3f6cdf2e77d984",
+    "testallpass14-c1-hd.fsck": "f29cc21a6d3759b9e6d0f028b25e8485e3d7683a948aaafce9106d823291ff29",
+    "testallpass14-c2.log": "c5b37965985bada26af2d355635c8973210a5dfc727029de95062641cdf2ccfb",
+    "testallpass14-c2.wav": "b29073077ad40ca2b2b0ca72184750e2ebb65de6618ed4717d1c8effd7359c33",
+    "testallpass14-c2-hd.fsck": "f29cc21a6d3759b9e6d0f028b25e8485e3d7683a948aaafce9106d823291ff29",
+    "testallpass14-c3.log": "98359a218270d01037ec088df95c8a03dbf182b4ca24887fcac55cc085678c66",
+    "testallpass14-c3.wav": "5ea43e73de443be7267c539eb7ee4ffdc2d92d97047049beb7cbb7713c472247",
+    "testallpass14-c3-hd.fsck": "f29cc21a6d3759b9e6d0f028b25e8485e3d7683a948aaafce9106d823291ff29"
+  },
+  "kernel32_pe": {
+    "arch": "i386",
+    "base": "0xbff70000",
+    "size_image": 299008,
+    "imports": [],
+    "exports": 571,
+    "names_ordinals_sha256": "c847860a2eeefd5a8e014c88d6e28f9247b6bc5f88bde524d0075144d6b03862"
+  }
+}

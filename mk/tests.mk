@@ -170,16 +170,39 @@ WAITFLAGS := -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 -Wl,--minor-os
 $(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c
 $(B)/INIRACE.EXE: tools/diskbg/inirace.c
 $(B)/WRITEC.EXE: tools/diskbg/writecheck.c
+$(B)/WRITEPAS.EXE: tools/diskbg/writepass.c
 $(B)/NODECAP.EXE: tools/diskbg/nodecap.c
+$(B)/FSDCAP.EXE: tools/diskbg/fsdcap.c
 $(B)/IOLIFE.EXE: tools/diskbg/iolife.c
 $(B)/MEMCHECK.EXE: tools/diskbg/memcheck.c
 $(B)/FILECTRL.EXE: tools/diskbg/filectrl.c
-$(B)/LOADTEST.EXE: tools/diskbg/loadtest.c
+$(B)/LOADTEST.EXE: tools/diskbg/loadtest.c tools/diskbg/loadlink.h
+$(B)/LOADRACE.EXE: tools/diskbg/loadrace.c tools/diskbg/loadlink.h
 $(B)/LOADFAIL.EXE: tools/diskbg/loadfail.c
+$(B)/LDOWNER.EXE: tools/diskbg/ldowner.c
 $(B)/WAITPROB.EXE $(B)/INIRACE.EXE $(B)/WRITEC.EXE $(B)/MEMCHECK.EXE \
-$(B)/IOLIFE.EXE $(B)/FILECTRL.EXE $(B)/LOADTEST.EXE $(B)/LOADFAIL.EXE $(B)/NODECAP.EXE:
+$(B)/IOLIFE.EXE $(B)/FILECTRL.EXE $(B)/LOADTEST.EXE $(B)/LOADRACE.EXE \
+$(B)/LOADFAIL.EXE \
+$(B)/NODECAP.EXE $(B)/FSDCAP.EXE $(B)/LDOWNER.EXE $(B)/WRITEPAS.EXE:
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/LDGATE.DLL: tools/diskbg/ldowner.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -DH03_GATE_DLL -e _entry@12 -o $@ $< -lkernel32 -lgcc
+
+# H03b forced exit uses the same guest names as the normal exit test.
+# Stage this set separately. Keep the preferred base from the SE comparison.
+$(B)/forced/LDOWNER.EXE: tools/diskbg/ldforce.c
+$(B)/forced/O9REPORT.EXE: tools/diskbg/ldreport.c
+$(B)/forced/LDOWNER.EXE $(B)/forced/O9REPORT.EXE:
+	@mkdir -p $(@D)
+	$(MINGW) -pipe $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/forced/LDGATE.DLL: tools/diskbg/ldforce.c
+	@mkdir -p $(@D)
+	$(MINGW) -pipe $(TESTFLAGS) -Werror $(WAITFLAGS) -shared -DH03_GATE_DLL -e _entry@12 \
+		-Wl,--exclude-all-symbols,--image-base,0x6a540000 -o $@ $< -lkernel32 -luser32 -lgcc
 
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)

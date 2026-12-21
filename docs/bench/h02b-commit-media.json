@@ -1,0 +1,677 @@
+{
+  "description": "Plain QEMU 486 20 MiB, two private FAT16 ATA volumes. Matched clean controls locate each data file before one-shot write errors on C, C, D, D. Flush file on C, D, C, D and retry. See docs/BENCH.md.",
+  "sha256": {
+    "commit8prep.py": "8e6320143fea8d9967df3ff6eac74b0177053d3a400d89c81835f97a2d1e7261",
+    "commit8media.py": "d0582f33a7236ecadaaeb7e04216f9ddb8820836a9f55aca93607f1d66c42d9e",
+    "c8dualboot.py": "1591114e8f8a6e109fe90fe36bf635dc7820f39632761648d5ffa3c938b8c4aa",
+    "c8dualstage.ps1": "91befdf77b26b57a60abcb4933e8e45fc74594c8b6f8ec62040dbcb719de51da",
+    "C8PROBE.EXE": "c7d23627f5583ed3b75d5df6e8f0fb7315ee92601904ddee6514adf1706999a5",
+    "commit8probe.c": "c896aa8527dbff44137fd92da8a0894f4eabccb33525083c701deaab7c2cbf3b",
+    "press-D3.img": "2b0dfc8caae816df8e97da1be872bb22b0e7d3029365c7b35169a02d9b4d647c",
+    "save7.c": "c3afbd5d3c8718bfef2bcf3312157f2060785ff81aa11ce21d9c44e24cda3655",
+    "commit8-kfs.c": "d43ba07f3dd073be76f24a41b532f7fecddbf351d232e1a90a704daceab72944",
+    "commit8-file.c": "fb127fa3fbf6c5bf59d77517a795605c67abe308dceba69de758a7d99c9d8a14",
+    "vxdc8486.img": "815ca3dc9207bf5bc362b77f8e17947a2a19c348c8114aec3101ebc113db2dea",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "vxdc8486-clean.log": "899aa31235a8dd19ea25ad9ec752d223e1397ca75b49c255d70311b33204521c",
+    "vxdc8486-clean-run.fsck": "3b0dfdf49caa682f13087858ba8f1ac173140c7bbee1cca2f3d192c54a9c109f",
+    "vxdc8486-cleanx-run.fsck": "ff0cffed74f110a16a0f4b62c4616de2a58480c52899d8a45557ec95d430124f",
+    "vxdc8486-fault.conf": "e5317cb5b8fef518e2acf57e175a8d339bf2091c3bceb126d7722bae1672114d",
+    "vxdc8486-faultx.conf": "2030a3b380121b5ca796f3f4f17c7b5ca997648b896243429303e21dbc6a3058",
+    "vxdc8486-fault.log": "67a5ba6bded565e9d1d2da5e1fb767ba463c2946cfbee5d6719762c0c6e4dd1f",
+    "vxdc8486-fault-run.fsck": "52d6a8b0dd305643e8a8bf72f5fa2bd84e140bae999b14a539260148f2bf0b87",
+    "vxdc8486-faultx-run.fsck": "d361f4b6b01f561edcb5ba09bce89998d1d3cf490376210f23cfa0a5319b968c",
+    "vxdc8dwrite.img": "b6c7e4b257b4ff6abfb87709d97ad0de5c0c8027833a26646bdb57b63eaec377",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "dwrite/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdc8dwrite-clean.log": "a013953de7648ad2f8587b1da5a1bd28af80d68cf0b99004c64436449185dc67",
+    "vxdc8dwrite-clean-run.fsck": "3007896b773454f43e29111eb5e8200f316f9d4118fa3604690c8cf4324fe316",
+    "vxdc8dwrite-cleanx-run.fsck": "c95591899e517f21941a6bc6f48737381c756f05112ef0b8685ed17e472de973",
+    "vxdc8dwrite-fault.conf": "e5317cb5b8fef518e2acf57e175a8d339bf2091c3bceb126d7722bae1672114d",
+    "vxdc8dwrite-faultx.conf": "2030a3b380121b5ca796f3f4f17c7b5ca997648b896243429303e21dbc6a3058",
+    "vxdc8dwrite-fault.log": "586de76a2725ee7f0151be107c704c0b27ee2d95d46093d69f10e4b0ec03ddd1",
+    "vxdc8dwrite-fault-run.fsck": "d10c3c5036187ffcb12945a0a0ed036c33359c924d6ee2de30249ca27dc72a44",
+    "vxdc8dwrite-faultx-run.fsck": "10326e45ce78aa00e0d75857cef1fb706664d1867648eaa7e95a45401fb5af81",
+    "vxdc8save7.img": "ee9dbab614c2abcdb85b1967efc5d299d6a27e7a8c6775e4beab75fcddffa7f7",
+    "save7/W98RW.SYS": "b030ee81f7433c89db3b2c065e4a061e65e05df91968ffb50fcc75ef9eff423a",
+    "save7/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdc8save7-clean.log": "ab87fb675229fd653431fe21d71611502e2ccf2dedf724a67fc4dfc30dd40622",
+    "vxdc8save7-clean-run.fsck": "ddc80fd237995be68963377e62c59e2668eea883846d9ccb12152498c8f3e518",
+    "vxdc8save7-cleanx-run.fsck": "07bd6c6ce29fb59f6d4371c93afbb8af7566a4db179ae867c770961b1d594837",
+    "vxdc8save7-fault.conf": "822819af78306055cfdc19e0b5743a4e7ccec91e1892a583a6329da69d06d924",
+    "vxdc8save7-faultx.conf": "2030a3b380121b5ca796f3f4f17c7b5ca997648b896243429303e21dbc6a3058",
+    "vxdc8save7-fault.log": "a0e5f2aad9f0896044afb71114ed6a5e8bd5d7a4ef062b1a414490dfda1d2f61",
+    "vxdc8save7-fault-run.fsck": "554d12f8563adee9147e48ae6ce51c1bf3213faefcf20721ada49fbbf4f84495",
+    "vxdc8save7-faultx-run.fsck": "f753285fcf307340869953fff4fb2eae670240f8bba8060756653dd9d9e20004",
+    "vxdc8c8kernel.img": "329b79ab5f69ab1a4376fed6685b617c87d101d473631fd307cf82e2c2bcbdfb",
+    "c8kernel/W98RW.SYS": "9ef0ecd5c7a1d562d390e89144a3cd5dacd9c65a42fcd37bf525deb813d90890",
+    "c8kernel/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdc8c8kernel-clean.log": "8fb61a1a185902f274b764c04e6ffa759fc87ad500f91a1f5f8460ac0e324ae1",
+    "vxdc8c8kernel-clean-run.fsck": "a63931cb35f22399d676751755e98c3191e8823b029c2bcf2ce751c92c893d0b",
+    "vxdc8c8kernel-cleanx-run.fsck": "3cffbff96f7a2eccf98a7f7735315d5ec360c2c0eddeb949958b650881e73395",
+    "vxdc8c8kernel-fault.conf": "822819af78306055cfdc19e0b5743a4e7ccec91e1892a583a6329da69d06d924",
+    "vxdc8c8kernel-faultx.conf": "2030a3b380121b5ca796f3f4f17c7b5ca997648b896243429303e21dbc6a3058",
+    "vxdc8c8kernel-fault.log": "f69371b6d3f066f772ef27a5771648a6915020aafcd1b3b6f059dc666fd44c0e",
+    "vxdc8c8kernel-fault-run.fsck": "063bfd5558b117bb8038dbfa2378cd016209df3c31dca14e909bcad7b0874e34",
+    "vxdc8c8kernel-faultx-run.fsck": "c47242719f4822354c4ea765630e9e2942e6cffbf33d4d0eb6b1930d35e9d20c",
+    "vxdc8c8dll.img": "f97e17ecb1853cffd0d67c731f2ec2196b852633c25171f9a998ce34c37f27d6",
+    "c8dll/W98RW.SYS": "b030ee81f7433c89db3b2c065e4a061e65e05df91968ffb50fcc75ef9eff423a",
+    "c8dll/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "vxdc8c8dll-clean.log": "1567a7522ccb0c9ab00e992a22074ccd0aaba31bfa7464d74b8535b9d2a08d86",
+    "vxdc8c8dll-clean-run.fsck": "6f5c970d80c9b75bacd109d0bf3ce76f2ef2469c62f3b1d74ffc2317a3e164b9",
+    "vxdc8c8dll-cleanx-run.fsck": "9d73310e89ffaf61abbdcaf628c735f9e2f08e14f55fd0938d14e66502d57abf",
+    "vxdc8c8dll-fault.conf": "822819af78306055cfdc19e0b5743a4e7ccec91e1892a583a6329da69d06d924",
+    "vxdc8c8dll-faultx.conf": "2030a3b380121b5ca796f3f4f17c7b5ca997648b896243429303e21dbc6a3058",
+    "vxdc8c8dll-fault.log": "79f5aec6bdee4712082bb47bb845a51deb5388f72182a24351325e361ba79c2e",
+    "vxdc8c8dll-fault-run.fsck": "a15379a605ef065e9702a8d64434386eaa5db2ca4b2272bd683a8a9dc621b87d",
+    "vxdc8c8dll-faultx-run.fsck": "5e17bbb1a2b5abfc203849894765403e661bb5df54370933f2dd139104400d0b",
+    "vxdc8commit8.img": "b1ee5b2b9843ed20d386e1eb5b1b8db2f44f8fef168132eb8cd1af8de8f7cd0d",
+    "commit8/W98RW.SYS": "9ef0ecd5c7a1d562d390e89144a3cd5dacd9c65a42fcd37bf525deb813d90890",
+    "commit8/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "vxdc8commit8-clean.log": "afb8ea39dc2164fc425d9202028858e15d8538042247a1a4b89ca035a1f56eea",
+    "vxdc8commit8-clean-run.fsck": "1cf9fb0a5ad64d39ebbe91e0e51a43fa7eeb6d8849eb8f2298d3ea87ffc708d2",
+    "vxdc8commit8-cleanx-run.fsck": "c1c74cb353fb6b61e87e331c74a7a009328a162d9494cad88204005ac026d812",
+    "vxdc8commit8-fault.conf": "822819af78306055cfdc19e0b5743a4e7ccec91e1892a583a6329da69d06d924",
+    "vxdc8commit8-faultx.conf": "2030a3b380121b5ca796f3f4f17c7b5ca997648b896243429303e21dbc6a3058",
+    "vxdc8commit8-fault.log": "f4801d61c6e6ca01a1a7058cb75880fcd36d336c4d10c6c6575b3a99f16fbf28",
+    "vxdc8commit8-fault-run.fsck": "fdb85c19212aa3559db968503e12c3e961a6b701b9b6ed08385d45dde21e4446",
+    "vxdc8commit8-faultx-run.fsck": "99176739521c2bd1ddada21becd13800a03483864b338d618a5c72b12194ac69"
+  },
+  "cases": {
+    "486": {
+      "clean": {
+        "targets": {},
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      },
+      "fault": {
+        "targets": {
+          "C": [14023, 14087],
+          "D": [13627, 13691]
+        },
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 18360,
+            "sha256": "ff9c703118f862ddc6dc8a778c61f6e31c125d8469dbbdb2479362f7af8ab924"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 16320,
+            "sha256": "deec65dfe3523eb82ba280b5f3276eba6facef3c460acf6d6d98694fef681de4"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 16320,
+            "sha256": "df298526636f54e4a300f2af6546ceeb0463a7e278e93b5debf2fe8d431c0d26"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 16320,
+            "sha256": "67c015daf444e5477925238b1e4931611ba6c3d479a3e96592f2be50eeca9e9c"
+          }
+        },
+        "transcript": ["ata: write error at sector 14035: status 41 error 4", "bcache: write of 68 sectors at 13987 failed: lost", "COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 14103: status 41 error 4", "bcache: write of 64 sectors at 14055 failed: lost", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13643: status 41 error 4", "bcache: write of 64 sectors at 13595 failed: lost", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13707: status 41 error 4", "bcache: write of 64 sectors at 13659 failed: lost", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      }
+    },
+    "dwrite": {
+      "clean": {
+        "targets": {},
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      },
+      "fault": {
+        "targets": {
+          "C": [14023, 14087],
+          "D": [13627, 13691]
+        },
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 18360,
+            "sha256": "ff9c703118f862ddc6dc8a778c61f6e31c125d8469dbbdb2479362f7af8ab924"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 16320,
+            "sha256": "deec65dfe3523eb82ba280b5f3276eba6facef3c460acf6d6d98694fef681de4"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 16320,
+            "sha256": "df298526636f54e4a300f2af6546ceeb0463a7e278e93b5debf2fe8d431c0d26"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 16320,
+            "sha256": "67c015daf444e5477925238b1e4931611ba6c3d479a3e96592f2be50eeca9e9c"
+          }
+        },
+        "transcript": ["ata: write error at sector 14035: status 41 error 4", "bcache: write of 68 sectors at 13987 failed: lost", "COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 14103: status 41 error 4", "bcache: write of 64 sectors at 14055 failed: lost", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13643: status 41 error 4", "bcache: write of 64 sectors at 13595 failed: lost", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13707: status 41 error 4", "bcache: write of 64 sectors at 13659 failed: lost", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      }
+    },
+    "save7": {
+      "clean": {
+        "targets": {},
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      },
+      "fault": {
+        "targets": {
+          "C": [14027, 14091],
+          "D": [13627, 13691]
+        },
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["ata: write error at sector 14039: status 41 error 4", "bcache: write of 68 sectors at 13991 failed: still dirty", "COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 14107: status 41 error 4", "bcache: write of 64 sectors at 14059 failed: still dirty", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13643: status 41 error 4", "bcache: write of 64 sectors at 13595 failed: still dirty", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13707: status 41 error 4", "bcache: write of 64 sectors at 13659 failed: still dirty", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      }
+    },
+    "c8kernel": {
+      "clean": {
+        "targets": {},
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      },
+      "fault": {
+        "targets": {
+          "C": [14027, 14091],
+          "D": [13627, 13691]
+        },
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["ata: write error at sector 14039: status 41 error 4", "bcache: write of 68 sectors at 13991 failed: still dirty", "COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 14107: status 41 error 4", "bcache: write of 64 sectors at 14059 failed: still dirty", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13643: status 41 error 4", "bcache: write of 64 sectors at 13595 failed: still dirty", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13707: status 41 error 4", "bcache: write of 64 sectors at 13659 failed: still dirty", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      }
+    },
+    "c8dll": {
+      "clean": {
+        "targets": {},
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      },
+      "fault": {
+        "targets": {
+          "C": [14027, 14091],
+          "D": [13627, 13691]
+        },
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["ata: write error at sector 14039: status 41 error 4", "bcache: write of 68 sectors at 13991 failed: still dirty", "COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 14107: status 41 error 4", "bcache: write of 64 sectors at 14059 failed: still dirty", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13643: status 41 error 4", "bcache: write of 64 sectors at 13595 failed: still dirty", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13707: status 41 error 4", "bcache: write of 64 sectors at 13659 failed: still dirty", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      }
+    },
+    "commit8": {
+      "clean": {
+        "targets": {},
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["COMMIT8 index=1 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 index=4 drive=1 ok=1 error=0 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      },
+      "fault": {
+        "targets": {
+          "C": [14027, 14091],
+          "D": [13627, 13691]
+        },
+        "files": {
+          "C1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+          },
+          "C2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+          },
+          "C3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+          },
+          "C4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+          },
+          "D1": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "cff3489fa2cce7b4c719d001a5784491a17479541448e968b3dfc070480e3f9d"
+          },
+          "D2": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "e53dd1c889554b94fff2da1e035f9cbb6cc8a4bca7937217281be1ca0692911c"
+          },
+          "D3": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "bdede3d5976bb945990617472ad35f27d2588f63a39ed62829e9c2cd6b50ce3c"
+          },
+          "D4": {
+            "bytes": 32768,
+            "different": 0,
+            "sha256": "3ecdebc3ca5e83acd4e888cfe0d392c27f4adc9444c8cf7c42963db2d8c7f3ac"
+          }
+        },
+        "transcript": ["ata: write error at sector 14039: status 41 error 4", "bcache: write of 68 sectors at 13991 failed: still dirty", "COMMIT8 index=1 drive=0 ok=0 error=31 next_c=1 next_d=1", "ata: write error at sector 14107: status 41 error 4", "bcache: write of 64 sectors at 14059 failed: still dirty", "COMMIT8 index=2 drive=1 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13643: status 41 error 4", "bcache: write of 64 sectors at 13595 failed: still dirty", "COMMIT8 index=3 drive=0 ok=1 error=0 next_c=1 next_d=1", "ata: write error at sector 13707: status 41 error 4", "bcache: write of 64 sectors at 13659 failed: still dirty", "COMMIT8 index=4 drive=1 ok=0 error=31 next_c=1 next_d=1", "COMMIT8 done"],
+        "fsck": [0, 0]
+      }
+    }
+  }
+}

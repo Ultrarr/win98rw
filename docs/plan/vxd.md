@@ -140,9 +140,9 @@ An interrupt handler can signal a waiter but must never sleep.
 | ID | State | Change and acceptance check |
 |---|---|---|
 | G10a | Reproduced during H02–H03 | [Gated WAITVXD](../BENCH.md#stage-0-follow-up) returned from a peer on SE and from the fallback on win98rw, 3/3 each, exactly one signal and return. VXDTEST 15 checks IRQ 8 and DIOCTEST checks two consecutive delayed event waits. Keep the peer case on a disposable timed boot until G10c passes. |
-| G10b | After H03b, H08a and G10a | [Synchronous sampling](../BENCH.md#g10b-synchronous-stack-samples) observed at least 1372 bytes in six event waits. The maximum and switch cost remain open. Give a suspendable call a bounded, nonpageable stack before entry. Preserve the caller's VM, thread, address space, registers, interrupt state and nested frames. First switch out and back for the two DIOCTEST code 1 calls with stack sentinels. Check success and a short output buffer before trying a blocking call. Measure [stack depth and buffer lifetime](../testing/win32.md#stack-and-buffer-checks-for-g10bd). Check low-memory failure before dispatch, an interrupt during the switch and exact restoration. Avoid allocating a stack for every idle Win32 thread. |
-| G10c | After G10b | Queue the waiter and check the token atomically. Follow [VMM semaphore rules](../cleanroom/vxd-services.md#3-vmm-semaphores) for priority, interrupt flags and immediate versus deferred switching. Signal before, during and after queueing, including two priorities and a nested event. One token must release exactly one waiter. An unrelated interrupt must not complete the call. |
-| G10d | After G10c | Keep the driver, buffers and caller context valid until completion. Test exit, last close, delayed completion and unload with a pending call, then reopen. Check that no stale callback runs and all waiters and stacks are released. Repeat IOSTEST, DIOCTEST and [G01 CD reads](../cleanroom/ios.md#g01-cd-rom-reads-on-qemu) with and without the SE drivers. Verify the new path ran before crediting it. |
+| G10b | Private stack under test | The [first round trip](../BENCH.md#g10b-synchronous-stack-round-trip) and [event waits](../BENCH.md#g10b-private-stack-event-waits) passed on disposable disks, including separate checks of fragmentation, IRQ 0, nesting and x87. Keep the stack bounded and nonpageable. [WAITVXD](../BENCH.md#g10b-peer-signal-and-return) now runs a same-process peer and resumes one suspended call in a diagnostic build. A separate TSS entry stack protects the original boot frame. G10c saves private continuations and leaves the boot stack available. Fault recovery during re-entry remains open. Verify the owning VM, thread, address space, selectors, registers, flags, nested frames and [buffer lifetime](../testing/win32.md#stack-and-buffer-checks-for-g10bd) across re-entry. Compare [allocation and reuse](../BENCH.md#g10b-allocation-and-switch-cost) including clearing, exhaustion with multiple live stacks, idle cost and peak depth. Avoid allocating a stack for every idle thread. |
+| G10c | Dynamic queue in the lab | [QUEUEVXD](../BENCH.md#g10c-three-waiters-on-one-semaphore) matched SE in three boots for equal, mixed and changing priorities with one deferred signal at a time. [SCALEVXD](../BENCH.md#g10c-dynamic-queue-on-486) passed two rounds of 40 waiters on 8 and 20 MiB with one page per active call, including a failed allocation with four callers parked. Keep the empty check and enqueue atomic. [BURSTVXD](../BENCH.md#g10d-burst-signals-and-deferred-termination) passed three deferred posts per call and per IRQ0 callback. SE return order varied after a burst. [COM1 and COM2](../BENCH.md#g10d-device-interrupts-and-process-exit) posted via IRQ4 and IRQ3. SE handed off to a higher priority thread after the service returned, before the controller returned to user mode. Keep preemption inside 28h opt-in. [VXTEST](../BENCH.md#g10d-external-termination-and-nested-calls) completed a nested event wait with another call parked. Next test signals before and during enqueue, deeper nesting and unrelated IRQs under [VMM semaphore rules](../cleanroom/vxd-services.md#3-vmm-semaphores). One token must release exactly one waiter. An unrelated interrupt must not complete the call. |
+| G10d | Deferred thread exit in the lab | [TerminateThread](../BENCH.md#g10d-burst-signals-and-deferred-termination) matched SE with a blocked waiter. The exit code appeared before the handle was signalled. Keep the driver, buffers and caller context valid until completion. [LIFEVXD](../BENCH.md#g10d-device-interrupts-and-process-exit) completed a delayed wait on child ExitProcess and preserved the driver across two opens after a refused unload on last close. An optional retry unloaded it after the wait returned. [VXTEST](../BENCH.md#g10d-external-termination-and-nested-calls) matched two SE traces for a parent terminating a child and tested two and three independent opens. A third SE boot showed a timer race. Apply the [termination rule](#termination-during-a-driver-wait) when judging this result. IOSTEST, DIOCTEST and [G01 CD reads](../cleanroom/ios.md#g01-cd-rom-reads-on-qemu) passed with and without the SE drivers. Only ESDI_506 and VOLTRACK had direct evidence of external IOS stack switches. [VCTEST](../BENCH.md#g10d-controlled-termination-on-486) matched SE return order with one and three waiters, one early return out of three and a controller spinning outside KERNEL32. All six win98rw boots released every stack page. The [late-post case](../BENCH.md#late-signal-after-reopening-the-parent-handle) kept the child and driver live through a parent close and reopen for more than 31 s. The delayed post no longer triggers a synchronous timeout. [VDTEST](../BENCH.md#g10d-overlapping-process-exits) matched SE for two simultaneous exits on separate drivers. With one signal withheld for over 31.5 s the other driver still unloaded. [Suspended controllers](#suspended-controller-reference) now finish without a parent resume. Next check disk I/O, a callback still armed during reopen, concurrent owners of one driver and safe recovery if completion never arrives. Verify the new path ran before crediting it. |
 
 Apply [I09](../testing/win32.md#responsiveness-on-the-486) to zero,
 one and several blocked callers. Measure the uncontended service cost,
@@ -150,6 +150,38 @@ signal-to-resume delay, stack high-water mark and extra resident pages.
 Keep boot, nested and IRQ paths on their existing rules until each has
 a separate test. A semaphore pass does not cover `_BlockOnID` or
 `_SignalID`.
+
+#### Termination during a driver wait
+
+For G10d the deciding event is the system accepting the termination
+request for the target process. A call that completes before acceptance
+may return to the application. If the worker is still blocked at
+acceptance, let the driver finish safely in the target address space.
+Keep its stack, buffers and module valid until it returns. Complete
+teardown without resuming the worker's application code.
+
+Keep the [SE timing variation](../BENCH.md#g10d-external-termination-and-nested-calls)
+as an observation. The parent's first log entry after TerminateProcess
+cannot identify the instant of acceptance. Use the [486 checks](../testing/win32.md#stack-and-buffer-checks-for-g10bd)
+to verify the two orderings independently.
+
+### Suspended controller reference
+
+The [suspension checks](../BENCH.md#g10d-suspended-controllers) run
+in the private G10d pair. Keep the primary thread handle distinct from
+the process handle. Check both results after termination.
+
+- [x] Park a worker in EXITVXD while the primary sleeps or runs an EXE
+  loop. Suspend the primary, request process exit and leave the post
+  outstanding until the parent has observed WAIT_TIMEOUT and code 77.
+  One post completed both cases on SE and win98rw without ResumeThread.
+- [x] Handle CT_SUSPENDED only for the designated controller at accepted
+  exit. Verify the actual state, driver return, release, primary result
+  and unload. Exercise ordinary suspension and resume separately with
+  the old thread handle held across a second child launch.
+- [ ] Test CT_IOWAIT separately. Preserve the outstanding disk call
+  until its completion and check that its callback cannot reach a
+  reused thread slot.
 
 ## Other open issues
 

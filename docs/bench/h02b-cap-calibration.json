@@ -1,0 +1,403 @@
+{
+  "description": "DISKBG controls, 486 TSC 20 MiB at 1 MiB/s. Full copies only. CPU ratios without icount are diagnostic only. See docs/BENCH.md.",
+  "boots": {
+    "disk32-npd1": {
+      "rounds_per_100ms": 56699,
+      "tsc_per_ms": 2700022,
+      "seconds": 60.05,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1969,
+        "cpu_pct": 68,
+        "tick_late_max_ms": 56,
+        "ticks": 86
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4262,
+        "cpu_pct": 83,
+        "tick_late_max_ms": 71,
+        "ticks": 118
+      }
+    },
+    "disk32s-npd1": {
+      "rounds_per_100ms": 56570,
+      "tsc_per_ms": 2700019,
+      "seconds": 59.88,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1981,
+        "cpu_pct": 73,
+        "tick_late_max_ms": 55,
+        "ticks": 85
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4233,
+        "cpu_pct": 73,
+        "tick_late_max_ms": 63,
+        "ticks": 119
+      }
+    },
+    "disk32cap-npd1": {
+      "rounds_per_100ms": 56366,
+      "tsc_per_ms": 2700012,
+      "seconds": 62.91,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1957,
+        "cpu_pct": 76,
+        "tick_late_max_ms": 73,
+        "ticks": 76
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4192,
+        "cpu_pct": 80,
+        "tick_late_max_ms": 69,
+        "ticks": 115
+      }
+    },
+    "disk32s-npd2": {
+      "rounds_per_100ms": 55701,
+      "tsc_per_ms": 2700025,
+      "seconds": 59.95,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1951,
+        "cpu_pct": 75,
+        "tick_late_max_ms": 57,
+        "ticks": 84
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4267,
+        "cpu_pct": 85,
+        "tick_late_max_ms": 74,
+        "ticks": 116
+      }
+    },
+    "disk32cap-npd2": {
+      "rounds_per_100ms": 56629,
+      "tsc_per_ms": 2700033,
+      "seconds": 61.06,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1958,
+        "cpu_pct": 75,
+        "tick_late_max_ms": 66,
+        "ticks": 88
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4372,
+        "cpu_pct": 87,
+        "tick_late_max_ms": 69,
+        "ticks": 115
+      }
+    },
+    "disk32-npd2": {
+      "rounds_per_100ms": 57022,
+      "tsc_per_ms": 2700086,
+      "seconds": 61.03,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1931,
+        "cpu_pct": 74,
+        "tick_late_max_ms": 66,
+        "ticks": 82
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4323,
+        "cpu_pct": 82,
+        "tick_late_max_ms": 64,
+        "ticks": 115
+      }
+    },
+    "disk32cap-npd3": {
+      "rounds_per_100ms": 56226,
+      "tsc_per_ms": 2700023,
+      "seconds": 60.89,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1955,
+        "cpu_pct": 73,
+        "tick_late_max_ms": 65,
+        "ticks": 84
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4244,
+        "cpu_pct": 84,
+        "tick_late_max_ms": 56,
+        "ticks": 116
+      }
+    },
+    "disk32-npd3": {
+      "rounds_per_100ms": 57075,
+      "tsc_per_ms": 2700033,
+      "seconds": 62.48,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1908,
+        "cpu_pct": 72,
+        "tick_late_max_ms": 40,
+        "ticks": 84
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4173,
+        "cpu_pct": 79,
+        "tick_late_max_ms": 60,
+        "ticks": 117
+      }
+    },
+    "disk32s-npd3": {
+      "rounds_per_100ms": 56792,
+      "tsc_per_ms": 2700023,
+      "seconds": 61.72,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1910,
+        "cpu_pct": 72,
+        "tick_late_max_ms": 38,
+        "ticks": 83
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4254,
+        "cpu_pct": 80,
+        "tick_late_max_ms": 73,
+        "ticks": 119
+      }
+    },
+    "disk32cap-kx1": {
+      "rounds_per_100ms": 56347,
+      "tsc_per_ms": 2700002,
+      "seconds": 61.12,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1986,
+        "cpu_pct": 73,
+        "tick_late_max_ms": 32,
+        "ticks": 91
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4615,
+        "cpu_pct": 89,
+        "tick_late_max_ms": 63,
+        "ticks": 115
+      }
+    },
+    "disk32s-kx1": {
+      "rounds_per_100ms": 56735,
+      "tsc_per_ms": 2700015,
+      "seconds": 62.11,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1996,
+        "cpu_pct": 64,
+        "tick_late_max_ms": 51,
+        "ticks": 91
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4496,
+        "cpu_pct": 88,
+        "tick_late_max_ms": 62,
+        "ticks": 116
+      }
+    },
+    "disk32-kx1": {
+      "rounds_per_100ms": 57019,
+      "tsc_per_ms": 2700032,
+      "seconds": 61.41,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1967,
+        "cpu_pct": 74,
+        "tick_late_max_ms": 55,
+        "ticks": 82
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4602,
+        "cpu_pct": 88,
+        "tick_late_max_ms": 60,
+        "ticks": 115
+      }
+    },
+    "disk32-kx2": {
+      "rounds_per_100ms": 57197,
+      "tsc_per_ms": 2699895,
+      "seconds": 60.56,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1946,
+        "cpu_pct": 74,
+        "tick_late_max_ms": 64,
+        "ticks": 82
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4627,
+        "cpu_pct": 88,
+        "tick_late_max_ms": 73,
+        "ticks": 117
+      }
+    },
+    "disk32cap-kx2": {
+      "rounds_per_100ms": 57119,
+      "tsc_per_ms": 2700002,
+      "seconds": 60.84,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1926,
+        "cpu_pct": 74,
+        "tick_late_max_ms": 69,
+        "ticks": 81
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4018,
+        "cpu_pct": 32,
+        "tick_late_max_ms": 40,
+        "ticks": 126
+      }
+    },
+    "disk32s-kx2": {
+      "rounds_per_100ms": 7689,
+      "tsc_per_ms": 2701978,
+      "seconds": 66.36,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1962,
+        "cpu_pct": 119,
+        "tick_late_max_ms": 46,
+        "ticks": 83
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4071,
+        "cpu_pct": 411,
+        "tick_late_max_ms": 90,
+        "ticks": 118
+      }
+    },
+    "disk32s-kx3": {
+      "rounds_per_100ms": 56982,
+      "tsc_per_ms": 2700040,
+      "seconds": 61.38,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1944,
+        "cpu_pct": 73,
+        "tick_late_max_ms": 51,
+        "ticks": 83
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4549,
+        "cpu_pct": 84,
+        "tick_late_max_ms": 68,
+        "ticks": 119
+      }
+    },
+    "disk32-kx3": {
+      "rounds_per_100ms": 57219,
+      "tsc_per_ms": 2700000,
+      "seconds": 60.17,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1907,
+        "cpu_pct": 73,
+        "tick_late_max_ms": 45,
+        "ticks": 81
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4415,
+        "cpu_pct": 84,
+        "tick_late_max_ms": 59,
+        "ticks": 117
+      }
+    },
+    "disk32cap-kx3": {
+      "rounds_per_100ms": 56789,
+      "tsc_per_ms": 2700025,
+      "seconds": 62.31,
+      "ReadFile": {
+        "chunk": 4096,
+        "bytes": 2097152,
+        "ms": 1954,
+        "cpu_pct": 73,
+        "tick_late_max_ms": 43,
+        "ticks": 87
+      },
+      "CopyFileA": {
+        "chunk": 0,
+        "bytes": 2097152,
+        "ms": 4475,
+        "cpu_pct": 85,
+        "tick_late_max_ms": 58,
+        "ticks": 115
+      }
+    }
+  },
+  "sha256": {
+    "disk32-npd1.log": "5541a08e13c77d2a3e82434504dbf004b80ac64e3bf2cf21e85b4b88bfe93901",
+    "disk32s-npd1.log": "2fc905f2892d40c2ccaed0f866bf0f8c9d570c0b2d7786d52182b5ed4e0746d3",
+    "disk32cap-npd1.log": "fff0cfc451e093e3974b6292b80f734db87be33af91b7ded598c3fd74d2b3ff0",
+    "disk32s-npd2.log": "d86b538b9939860435b59c1872fa48c6dce55568bab38cff9c33a4277fb64681",
+    "disk32cap-npd2.log": "bc7c91f7b9f7d407c52f798af15eeee2ae81d3e6e6ff43f7185f7c634ad7083c",
+    "disk32-npd2.log": "730dd7e7987483aaae42eef712355cc594686057f61deb77f2a9fb4afb75f5bc",
+    "disk32cap-npd3.log": "afdabaea5eb704641ad5d9aefdd5586bcd709bebc1db907fe8fdaa5d38620edf",
+    "disk32-npd3.log": "02d13e190843e0d2bbaa4f0d095c7c1b4789ea1e1e1776d286cd2daafe568df9",
+    "disk32s-npd3.log": "38e111b2866d1a0b354838817ec035c033441c6e305d312e7dde69ae8af3d44d",
+    "disk32cap-kx1.log": "d8a1c79779b04b11e8e507457ffdc1aa583e4eeca12d86984bb21bc9c8c11d16",
+    "disk32s-kx1.log": "04931a5d73d9df3952eb757ff3ed1d49c2676191f5ff0957f1c952723d8dd7dc",
+    "disk32-kx1.log": "0bcfef07e22921429fcdcff348e95da163570871d5bccddb8a4c3d5be3ec19fc",
+    "disk32-kx2.log": "1c4e88e660bedbf376b0d2255773b3b8a2c23724e5cf46f80e284fb6f63e1d36",
+    "disk32cap-kx2.log": "84c461cc8989799b0490618ae65ade9ea14c5a465d9d77498fa1619521e74478",
+    "disk32s-kx2.log": "8e6f0c6405b4efa0641620fcd2c48836502598d2e54a7c1a160ea239b3c5b778",
+    "disk32s-kx3.log": "8fbd240fc48692ec01d1b57a1d609131e0e0d9a323cbbffbbb590e755a8832ad",
+    "disk32-kx3.log": "9a7a3062bbd1ba33c95386b4c27fa30f6c29a3910e8a2aa3ba7ddc20b60aad16",
+    "disk32cap-kx3.log": "092f34db9c2d4254137fb8874f4fa6372dd3b438addfabd0df76c67ba234f10c"
+  }
+}

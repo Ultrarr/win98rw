@@ -1,0 +1,18 @@
+{
+  "description": "Host models for the KIO branch of FlushFileBuffers and KFS commit, using two memory disks, stub metadata and handles, real cache code, with and without the sort allocation. See docs/BENCH.md.",
+  "cases": {
+    "sorted": ["REPORT transfer ok=5 errors=7", "REPORT read_entry ok=5 errors=7", "REPORT write_entry ok=5 errors=7", "REPORT volume_info ok=5 errors=7", "PASS total=48 invalid=6"],
+    "no_list": ["REPORT transfer ok=5 errors=7", "REPORT read_entry ok=5 errors=7", "REPORT write_entry ok=5 errors=7", "REPORT volume_info ok=5 errors=7", "PASS total=48 invalid=6"]
+  },
+  "sha256": {
+    "commit8.py": "810500ae7f848771dce563193204b4ca1b7987bc32d317ecd1c6aab2767669e7",
+    "commit8-kfs.c": "d43ba07f3dd073be76f24a41b532f7fecddbf351d232e1a90a704daceab72944",
+    "commit8-kfs.h": "b0ec7b6d73641ac13838c4270b7561f13bc1f9019baee0bf3c72681acfe48c00",
+    "commit8-file.c": "fb127fa3fbf6c5bf59d77517a795605c67abe308dceba69de758a7d99c9d8a14",
+    "commit8-real.c": "530637830fddce24fd841687f33b77e78f4329cb339656e14c99a209ee871548",
+    "commitcheck2.py": "e5dfc5a09d5d0c5b6bad121758bc17b69fcf2f208ac8df3bf942f24f9ca9f450",
+    "save7.c": "c3afbd5d3c8718bfef2bcf3312157f2060785ff81aa11ce21d9c44e24cda3655",
+    "commit8/W98RW.SYS": "9ef0ecd5c7a1d562d390e89144a3cd5dacd9c65a42fcd37bf525deb813d90890",
+    "commit8/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527"
+  }
+}

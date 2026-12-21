@@ -538,6 +538,10 @@ input set. The reader rejects diagnostic logs with additional timing
 markers such as KFSWAIT, KFLUSH and LOADTRACE, even without BENCHCFG.
 Keep those for phase analysis. For DISKBG require the calibration, all 16 background
 samples, the six transfers in order and the final done marker.
+The JSON stores the two DISKBG calibration counters in log order
+under the case name followed by `-calibration`. For example, inspect
+`disk-on-calibration` when a worker rate looks unusual. Older
+references without these fields still compare the same metrics.
 A worker rate can exceed 100% of its measured idle rate.
 
 For the [paired clocks](../BENCH.md#checking-the-write-clock), rebuild
@@ -611,8 +615,51 @@ For the first round trip, use the two synchronous code 1 calls in
 parameter block. Require the six reversed bytes with a 16-byte output
 buffer and error 122 with a four-byte buffer. Check both stack bounds,
 the original caller frame and both physical and unreserved free frame
-counts after each return. Leave code 11 on the sampled path until the
-round trip and allocation failure checks pass.
+counts after each return. Keep the code 11 control on the boot stack.
+
+For [private stack event waits](../BENCH.md#g10b-private-stack-event-waits),
+follow the [isolated build instructions](../../tools/bench/vxdstack/README.md).
+Use the unchanged client and the traced driver in both control and
+`wait`. Require two separate code 11 calls, each with a four-byte
+result, signal counts 1 then 2 and the event's EBP pointing at the
+original client frame. Compare each driver's seven ESP samples and
+its parameter and count pointers with that call's live stack and the
+kernel's own addresses. Check both page counts within each request.
+User code between calls can change the resident set.
+
+For the [peer return](../BENCH.md#g10b-peer-signal-and-return) run the
+[three WAITVXD modes](../../tools/bench/vxdstack/README.md#run-a-win32-peer-while-waitvxd-waits).
+Keep one driver and KERNEL32 throughout. Preserve the same kernel and
+link map for both diagnostic modes. On each boot the event-only request
+must still finish from its timer. Require the second request to return
+from the peer's signal before the fallback only on the diagnostic kernel.
+Check the driver unload after joining the peer. Reject a missing or
+duplicate signal or return, a wrong thread, changed ESP, unbalanced
+pages and any watchdog or panic, even if the final marker survived.
+
+The owner keeps the original boot stack while the peer uses a separate
+ring-0 entry stack. Interrupts can switch the peer into V86. Validate
+the incoming frame size before checking the final protected-mode
+return. To support several outstanding calls, give each its own trap
+frame, continuation and fault recovery state. Repeat with another
+address space and check both clients' buffers after resuming.
+
+For [three simultaneous waiters](../BENCH.md#g10c-three-waiters-on-one-semaphore)
+use [the same binary pair](../../tools/bench/vxdstack/README.md#compare-semaphore-wake-order-with-windows-98-se-g10c)
+on both guests. Start three threads in order, each with a separate
+handle. Require all three gate callbacks before any signal and one
+thread exit matching the VxD's record before each subsequent signal.
+Change priorities only after all three gates in the last round.
+Compare each boot with a separate SE log using `queue_check.py` with
+`--reference`. Check both frame counts at each allocation and release.
+Reject a fallback even if the returned IDs appear in the expected order.
+
+Repeat with the [dynamic queue](../BENCH.md#g10c-dynamic-queue-on-486)
+and the SCALEVXD workload. Compare one and eight pages per caller on
+20 MiB. Run the one-page case on 8 MiB too. Check that four parked
+calls survive a fifth allocation returning error 8, then reach 40
+callers. Require 40 matching returns per round and zero retained stacks.
+Keep the ordinary kernel hash as a control for thread layout changes.
 
 Measure idle, peak and retained pages for zero, one and four simultaneous
 suspendable calls. As a **budget example**, stacks as large as the
@@ -620,6 +667,75 @@ suspendable calls. As a **budget example**, stacks as large as the
 before metadata. Reserving one for every [possible thread](../../kernel/dpmi.h)
 would cost 32 MiB. Measure actual peak depth including IRQs. Exercise
 the wake path when all available stacks are in use.
+
+For [burst signals and termination](../BENCH.md#g10d-burst-signals-and-deferred-termination),
+use the [paired private kernel and KERNEL32](../../tools/bench/vxdstack/README.md#burst-signals-timer-irq-and-deferred-termination).
+Keep separate observations for the return from the VxD, the application
+marker after DeviceIoControl, the thread's exit code and the signalled
+state of its handle. Require all three driver returns, including the
+terminated thread, and exactly two application success markers in the
+termination round. Record differences in order across SE boots.
+
+For [device interrupts and process exit](../BENCH.md#g10d-device-interrupts-and-process-exit)
+use the [same EXE and VxD](../../tools/bench/vxdstack/README.md#check-semaphore-handoff-uart-interrupts-and-last-close)
+in both guests. Record the two markers around service 28h and both
+returns to user code. Check the lower-priority case separately. Require
+an actual UART callback on each IRQ. A fallback through 28h counts as
+no coverage. On win98rw require the physical mask to be restored,
+a single close notification, a refused unload before the timer fires
+and reuse of the resident image on the next two opens. In the retry
+variant require successful unload only after the driver returns. Require a child exit
+code of 42 with no worker application marker, then reopen. Count pages
+on both the signalling and waiting sides.
+
+For [termination from a parent](../BENCH.md#g10d-external-termination-and-nested-calls),
+use the [VXTEST procedure](../../tools/bench/vxdstack/README.md#check-multiple-open-handles-and-external-process-termination).
+Keep a separate record if the worker returns before the first poll is
+logged. Do not require that timing to recur. To verify the
+[G10d rule](../plan/vxd.md#termination-during-a-driver-wait), test both
+orders on the 486 with a controlled signal. In the first run, let the worker
+return to the application before the parent requests termination.
+In the second, hold the signal until the parent observes a successful
+request, exit code 77 and WAIT_TIMEOUT on the process handle. Then
+release the wait. Require one driver return (R), no worker application
+marker (X), complete cleanup and a signalled process handle with code 77.
+
+Use [VCTEST](../../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
+for these two orders and repeat with three workers. Leave the final
+signal outstanding until a second poll still gives 258 and code 77.
+For the mixed case require exactly one X before Z and two forced
+completions. For the busy child require A before Z and the kernel's
+`active=1` on that round alone. Compare the order of driver returns
+separately from the child close relative to the parent's log. Count
+both closes, one unload after the last close, every parked page and
+each release. Run the [ordinary call comparison](../../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+separately from the functional boots.
+
+For [VDTEST](../../tools/bench/vxdstack/README.md#overlap-two-process-exits)
+wait for both driver acknowledgements, then request exit codes 77 and
+78. Both process handles must still time out. Post to child 2 alone.
+Require its driver return, process completion with 78 and unload before
+child 1 completes. Check that one peer still has one unsignalled waiter.
+Poll child 1 again for timeout and code 77 before posting to it. Both
+workers must stay out of application code. Account for one allocation
+and release per child. Repeat with the first signal withheld. Record
+the elapsed time, check that the parent can still poll and stop the
+snapshot externally after VD HELD. Never credit that stop as cleanup.
+
+Run the [suspension and handle probes](../../tools/bench/vxdstack/README.md#suspend-the-primary-thread)
+at both memory sizes. Check `suspended=1` in rounds 7 and 8 and
+`active=1` only in round 8. Do not call ResumeThread to help forced
+exit. Require the two-second process wait to succeed after the post.
+Compare the process and thread results separately. In the ordinary
+case require timeout during suspension and a successful resume.
+Hold the first thread handle across the second launch. Verify both
+thread IDs using the named events and check the first result again.
+
+Require the nested callback to consume its own semaphore while
+the original thread is still blocked. Track the stack of the waiting
+handle separately from the one making the nested call. Check both the
+first handle closing during its own wait and an unrelated handle
+closing while another owns the wait.
 
 Keep buffers valid across another process entering the kernel.
 [Temporary page pins](../../kernel/mm.c) are cleared on the next
@@ -724,28 +840,42 @@ each boot with `fsck.fat -nv`.
 Build two clean directories. Use the same test inputs on both.
 
 ```sh
-make CPU=486 B=build/owned build-kernel build-kernel32
+make CPU=486 B=build/owned build-kernel build-kernel32 \
+    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=0'
 make CPU=486 B=build/pass build-kernel build-kernel32 \
-    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS'
+    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=1'
+python3 tests/host/writeyield.py --expect-default 1
 ```
 
-Install the matching W98RW.SYS and KERNEL32.DLL together on private
-disk copies. The normal build records partial output on failure and
-checks handle lifetime across existing chunk boundaries. The optional
-build also allows a direct caller of WriteFile to give another thread
-a turn after the final successful chunk if the kernel drained cache
-blocks. Check that the kernel image is identical between the two.
-The kernel clears the size hint in EDX on that drain. ECX reports
-bytes written. The caller publishes the count before it yields.
-Test failure with a nonzero partial count and failure before the
-first byte. Check that no retry duplicates an already committed
-prefix. Internal profile writes never request the extra pass.
+Install the matching W98RW.SYS and KERNEL32.DLL together on separate
+disk copies. Require identical kernels. Both builds publish partial
+counts and check handle lifetime across chunk boundaries. With the
+pass enabled, a direct caller below the shared arena can give another
+thread a turn after the final successful chunk if the kernel drained
+cache blocks. The kernel clears the size hint in EDX on that drain.
+ECX reports bytes written. Check failure both before the first byte
+and after partial progress. Never replay a committed prefix. Internal
+profile writes never request this extra pass.
 
-Use the [file cases](#focused-file-controls) and the [two clocks](../BENCH.md#checking-the-write-clock)
+The default includes the final pass. Use `-DK32_WRITE_PASS=0` to
+rebuild the control. `make check-kernel` covers both explicit builds
+and the unconfigured entry point. This host check compiles the real
+write loop with simulated kernel responses. Also run a guest check on each clean disk.
+Build `make CPU=486 B=build/pass build/pass/WRITEPAS.EXE`, copy the
+probe to both disks and run `W32RUN WRITEPAS` with room for two MiB.
+The peer suspends the writer after the count reaches 32768 while its
+instruction pointer is still in KERNEL32. It closes the original handle
+and reuses its slot for a second file. Require `WRITEPASS PASS` with
+the pass enabled. The control should report `MISSED no final pass
+observed` (exit 2). A missed reuse does not test the handoff. On
+each disk check the original pattern through EOF and the replacement
+file containing just `replacement`.
+
+Run the [file cases](#focused-file-controls) and the [two clocks](../BENCH.md#checking-the-write-clock)
 on each build. Preserve a clean disk per run. For WRITEC verify the
 same written disk on the next boot. Compare the largest gap for the
 write separately from the flush and check the sum of their times in
-each run. The post-drain switch is experimental.
+each run. The extra pass does not change synchronous flushes.
 
 For a [writeback failure](../BENCH.md#h02b-writeback-retry), save the
 return value and last error before querying the file position. Retry
@@ -754,6 +884,19 @@ again after a cold boot. Verify that adding the reader to a copy leaves
 the target file unchanged. Reopening in the original guest can read
 clean cache entries for data never written to the disk. Keep this
 negative control separate from the partial WriteFile case above.
+
+For a [direct overwrite](../BENCH.md#h02b-rejected-direct-overwrite-on-the-486)
+use three existing 96 KiB files on disposable FAT16. Flush the
+original contents. Change the first 32 KiB in one WriteFile and
+flush only the first file. Attempt a single 96 KiB WriteFile
+starting at zero with a different pattern. In a diagnostic kernel
+refuse the first direct data transfer on each file. Keep a clean
+control. Check the result, byte count, error and position, then
+compare the entire file before and after FlushFileBuffers. Repeat
+the full overwrite only on the third file. Inspect the raw files
+before reboot and verify the exact contents independently of FAT
+consistency. Refusal before submission and partial completion are
+different tests.
 
 ### Checking the file node limit
 
@@ -770,12 +913,27 @@ with code 2 and supplies no evidence about a failed create.
 Keep the [capacity comparison](../BENCH.md#h02b-capacity-check-before-create)
 separate from the two-volume test. The latter holds one extra handle.
 
-To check [FATFSD](../cleanroom/fatfsd.md), repeat on a separate IDE
-volume. Set `W98RW_FATFSD=Cd` before starting W98RW. Require both
+For the [SE lower bound](../BENCH.md#h02b-capacity-on-windows-98-se),
+run the original binary first. In a separate source copy change both
+occurrences of 300 in `tools/diskbg/nodecap.c` to 8192 (array size
+and limit message). Rebuild the same target and run on a second
+fresh FAT32 snapshot. Record the E9 message for each run. Reaching
+the larger limit gives no evidence about error handling on SE.
+
+To check [FATFSD](../cleanroom/fatfsd.md), build
+`make CPU=486 B=build/nodes build/nodes/FSDCAP.EXE`. Use a second
+disposable IDE volume on D with neither FSDA.DAT nor
+`Second file through IOS.dat` present. C must have room for a new
+FILLS directory. Run `W32RUN FSDCAP` after starting the kernel.
+Set `W98RW_FATFSD=Cd` before starting W98RW. Require both
 the kernel C mount and `fatfsd: D: FAT16 through IOS`. Hold the C
 files open when attempting CREATE_NEW on D. Check both a short and a
 long name. Release one slot, look up the name and retry once. Refill
-the slot before the next case. Separately, with space in the table,
+the slot before the next case. Require both lines to show error 4,
+present=0 and retry=0, then `FSDCAP done` and exit zero. Check for
+the four bytes `test` in each file on D after shutdown.
+
+Separately, with space in the table,
 refuse one handle allocation for each name in a private build.
 Require error 8 on that request and successful creation on retry.
 Preserve existing opens and replaces at the limit when they share a
@@ -848,6 +1006,78 @@ timing disks free of these files.
   must leave no visible module. Check callback counts across retry,
   last release, exit and reload against [SE](../BENCH.md#h03b-failure-and-retry-controls).
   A delayed callback must return from Sleep before the count is read.
+
+#### Competing loads before opening a DLL
+
+Build `make CPU=486 B="$b" "$b"/LOADRACE.EXE` and install the EXE
+alongside WAITDLL.DLL, LOADTEST.EXE and LOADPEER.DLL on a fresh disk.
+Use `W32RUN LOADRACE` on win98rw and `LOADRACE.EXE` on SE. Run only
+one instance at a time. The named events are shared with LOADTEST.
+
+In both cases a competing thread loads WAITDLL and the independent
+LOADTEST process loads and frees LOADPEER. The first thread then calls
+LoadLibrary. In the keep case require the same handle and a live module
+after one release. In the drop case the competing thread must have
+removed its mapping before the first thread continues. Both cases
+check all five imports, final removal and a new load after release.
+Require the two E9 records ending in `peer=0 imports=5 fresh=1 remaining=0`
+in keep then drop order, followed by `LOAD14 PASS`.
+
+For a private diagnostic DLL only, `/G` moves the barrier inside
+LoadLibraryA before the first file open. The test passes K or D,
+the requesting thread ID and the stage and resume handles in H14_GATE
+as three eight-digit hexadecimal fields following the case letter.
+The designated thread must own the loader once, outside a static load.
+Check that WAITDLL is absent, release the lock, signal stage and wait
+up to eight seconds for resume. Reacquire the lock, revalidate ownership
+and look up the module afresh. Expect one attached reference for keep
+and no mapping for drop. Preserve the last error. Do not carry any
+module pointer across the wait or install this hook in the default DLL.
+
+#### Normal exit of the loading thread
+
+Build `make CPU=486 B="$b" "$b"/LDOWNER.EXE "$b"/LDGATE.DLL`.
+Copy both files to the root of a disposable C drive. On win98rw
+run `W32RUN LDOWNER /T` under the same host timeout. On the SE
+reference run `LDOWNER.EXE` without the trace option. Collect
+`C:\LDOWNER.LOG` and the process exit code.
+
+LDGATE signals the main thread from process attach and waits for
+a stop request. The main thread checks the owner is still running,
+then asks it to return after LoadLibraryA. Require exit code 41
+from the worker in both cases. On success the process still holds
+one reference and the DLL records one thread detach. On refusal
+expect error 1114 and no visible module. In both cases a fresh load
+must have a zero detach count and the last unload must remove the
+name. Require `LDOWNER PASS` and process exit zero. All waits have
+a 12 s guest limit. The fixture deliberately blocks in DllMain.
+This does not test forced termination or measure load performance.
+
+#### Forced exit inside process attach
+
+Build a separate set for [the forced owner test](../BENCH.md#h03b-process-attach-after-forced-exit).
+
+```sh
+b=build/loader486
+make CPU=486 B="$b" "$b"/forced/LDOWNER.EXE "$b"/forced/LDGATE.DLL \
+    "$b"/forced/O9REPORT.EXE
+```
+
+Use only these three files at the root of a fresh disposable disk.
+The DLL and EXE names overlap the normal test. Run `W32RUN O9REPORT`
+on win98rw or O9REPORT.EXE on the SE copy with a host timeout.
+The reporter starts LDOWNER twice, first with /F and then with /C.
+Require two zero child exits and the final `O9REPORT done` on E9.
+Compare both embedded logs with O9STOP.LOG and O9CLEAN.LOG.
+
+The first child terminates its own worker after LDGATE signals entry
+into process attach. Require worker exit 55 with entry signalled and
+success clear. After resetting the signals, the same-process retry must
+find the same handle without signalling entry or success, and the name
+must remain after release. Do not call exports on that handle. The
+second child must see no previous module and both signals on load.
+After its release the name must be absent. Check the signals and handles
+even when the observer exits successfully.
 
 ### Tracing stage 0
 

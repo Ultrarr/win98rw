@@ -1,0 +1,760 @@
+{
+  "description": "Host memory disks, synchronous pressure and simulated ATA callbacks. See docs/BENCH.md.",
+  "sha256": {
+    "pressure3.c": "8cdd2f0b1293a26f1b9c63cfc579b576077fc9f51927ae3a53677eb9eec1cee6",
+    "t-pressure3.c": "b37511f70af97a4ade99035d18d1d2f08405496c4315f77e234ca3db4bcec690",
+    "sync4.c": "6c37b9c5061f4b640d385ef19a15636146930d6efc7618501fc098efba455399",
+    "t-sync4.c": "e754dcad568f0e90d65c2b96d82b319b8d024e67c8fbfd55e6c8c4b4a515f226",
+    "save5.c": "7303d2ca5c97f34390e45bbfc15487971d445daa9e8ed2b22db9a0e31667f488",
+    "t-save5.c": "8bde16993f440c10a12ae0fa9d3227ca8941e4263d7bfb8194cde73a572567b4",
+    "pintrial.c": "7eb5b4765a66b7f870dc18f420188d8c05f08cc893b00c5fe77df1fc9baec2f6",
+    "s5bg.c": "1df65684fbef22e35840ed8beda157df4a4fe82db31532053b81501cd0938a37",
+    "save5host.py": "8b7bccb9372f2458d0f437c7a1981c08c6c36bb9d56e4d2e747f3f50d43f58aa",
+    "save5.py": "36457326b5f7645b97dc6bdd33b69e5b578e08f9663670afc1f4b9ade43ed105",
+    "sync4.py": "2c28b1a81f7fbb29d894de6494ebecd1f4de4150cdccaeb77967a79171b004bf",
+    "cache4host.py": "73745c0b22de65d2e46d476fd91de81423ef7f4fb84566da6bb8dc629c92d437",
+    "pressure3test.c": "84e0e77d40f98e3122767a0bd66a6385e374c4b4cdcec064c8f6beacba0d398e"
+  },
+  "cases": {
+    "pressure3": {
+      "LOW": {
+        "one": 8,
+        "a": 1,
+        "mask": 1,
+        "zero": 3,
+        "b": 8,
+        "budget": 1,
+        "c": 8,
+        "time": 8,
+        "h": 8
+      },
+      "START": {
+        "cost": 16,
+        "done": 0
+      },
+      "MIX": {
+        "pending": 8,
+        "good": 1,
+        "flags": 3,
+        "recovered": 1
+      },
+      "FULL": {
+        "write": 32,
+        "read": 32,
+        "pending": 256,
+        "wrong": 0,
+        "flags": 3
+      },
+      "TIMER": {
+        "pending": 16,
+        "age": 0,
+        "good": 0
+      },
+      "DRAIN": {
+        "cut": 1,
+        "newer": 1,
+        "attempts": 8,
+        "reported": 0,
+        "pending": 24,
+        "next": 16,
+        "wrong": 0
+      },
+      "BYPASS": {
+        "pins": 256,
+        "attempts": 1,
+        "flushes": 1,
+        "mask": 2
+      }
+    },
+    "sync4": {
+      "LOW": {
+        "one": 1,
+        "a": 1,
+        "mask": 1,
+        "zero": 0,
+        "b": 0,
+        "budget": 1,
+        "c": 1,
+        "time": 2,
+        "h": 2
+      },
+      "START": {
+        "cost": 1,
+        "done": 0
+      },
+      "MIX": {
+        "pending": 8,
+        "good": 1,
+        "flags": 3,
+        "recovered": 1
+      },
+      "FULL": {
+        "write": 2,
+        "read": 2,
+        "pending": 256,
+        "wrong": 0,
+        "flags": 3
+      },
+      "TIMER": {
+        "pending": 16,
+        "age": 0,
+        "good": 0
+      },
+      "DRAIN": {
+        "cut": 1,
+        "newer": 1,
+        "attempts": 8,
+        "reported": 0,
+        "pending": 24,
+        "next": 16,
+        "wrong": 0
+      },
+      "BYPASS": {
+        "pins": 256,
+        "attempts": 1,
+        "flushes": 1,
+        "mask": 2
+      }
+    },
+    "save5": {
+      "LOW": {
+        "one": 1,
+        "a": 1,
+        "mask": 1,
+        "zero": 0,
+        "b": 0,
+        "budget": 1,
+        "c": 1,
+        "time": 2,
+        "h": 2
+      },
+      "START": {
+        "cost": 1,
+        "done": 0
+      },
+      "MIX": {
+        "pending": 8,
+        "good": 1,
+        "flags": 3,
+        "recovered": 1
+      },
+      "FULL": {
+        "write": 2,
+        "read": 2,
+        "pending": 256,
+        "wrong": 0,
+        "flags": 3
+      },
+      "TIMER": {
+        "pending": 8,
+        "age": 250,
+        "good": 1
+      },
+      "DRAIN": {
+        "cut": 1,
+        "newer": 1,
+        "attempts": 8,
+        "reported": 0,
+        "pending": 24,
+        "next": 16,
+        "wrong": 0
+      },
+      "BYPASS": {
+        "pins": 256,
+        "attempts": 1,
+        "flushes": 1,
+        "mask": 2
+      }
+    }
+  },
+  "completion": {
+    "pintrial": {
+      "flush": [
+        {
+          "flush": 0,
+          "case": 0,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "flush": -1,
+          "case": 0,
+          "failures": 1,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 0,
+          "flushes": 1,
+          "wrong_sectors": 128
+        }
+      ],
+      "drain": [
+        {
+          "drained": 64,
+          "case": 1,
+          "failures": 0,
+          "dirty": 64,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "drained": 64,
+          "case": 1,
+          "failures": 1,
+          "dirty": 64,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 64,
+          "flushes": 1,
+          "wrong_sectors": 64
+        }
+      ],
+      "queued": [
+        {
+          "case": 2,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 2,
+          "failures": 1,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 0,
+          "flushes": 0,
+          "wrong_sectors": 128
+        }
+      ],
+      "rewrite_one": [
+        {
+          "case": 3,
+          "failures": 0,
+          "dirty": 1,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 129,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 3,
+          "failures": 1,
+          "dirty": 1,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 1,
+          "flushes": 1,
+          "wrong_sectors": 127
+        }
+      ],
+      "rewrite_all": [
+        {
+          "case": 4,
+          "failures": 0,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 256,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 4,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "pressure": [
+        {
+          "case": 5,
+          "failures": 0,
+          "dirty": 1280,
+          "retry": 0,
+          "left": 0,
+          "requests": 11,
+          "writes": 1408,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 5,
+          "failures": 1,
+          "dirty": 1280,
+          "retry": 0,
+          "left": 0,
+          "requests": 11,
+          "writes": 1280,
+          "flushes": 1,
+          "wrong_sectors": 128
+        }
+      ],
+      "other": [
+        {
+          "case": 6,
+          "failures": 0,
+          "dirty": 4,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 132,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 6,
+          "failures": 1,
+          "dirty": 4,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 4,
+          "flushes": 1,
+          "wrong_sectors": 128
+        }
+      ],
+      "forget": [
+        {
+          "case": 7,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 7,
+          "failures": 1,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 0,
+          "flushes": 0,
+          "wrong_sectors": 128
+        }
+      ],
+      "inline": [
+        {
+          "case": 8,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 8,
+          "failures": 1,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 0,
+          "flushes": 0,
+          "wrong_sectors": 128
+        }
+      ],
+      "declined": [
+        {
+          "case": 9,
+          "failures": 0,
+          "dirty": 64,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 9,
+          "failures": 1,
+          "dirty": 64,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 64,
+          "flushes": 1,
+          "wrong_sectors": 64
+        }
+      ],
+      "hint": [
+        {
+          "case": 10,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 256,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 10,
+          "failures": 1,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "two_holds": [
+        {
+          "case": 11,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 11,
+          "failures": 1,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 0,
+          "flushes": 0,
+          "wrong_sectors": 128
+        }
+      ]
+    },
+    "save5": {
+      "flush": [
+        {
+          "flush": 0,
+          "case": 0,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "flush": -1,
+          "case": 0,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 2,
+          "wrong_sectors": 0
+        }
+      ],
+      "drain": [
+        {
+          "drained": 64,
+          "case": 1,
+          "failures": 0,
+          "dirty": 64,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "drained": 0,
+          "case": 1,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "queued": [
+        {
+          "case": 2,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 2,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "rewrite_one": [
+        {
+          "case": 3,
+          "failures": 0,
+          "dirty": 1,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 129,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 3,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "rewrite_all": [
+        {
+          "case": 4,
+          "failures": 0,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 256,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 4,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "pressure": [
+        {
+          "case": 5,
+          "failures": 0,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 11,
+          "writes": 1408,
+          "flushes": 2,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 5,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 12,
+          "writes": 1408,
+          "flushes": 2,
+          "wrong_sectors": 0
+        }
+      ],
+      "other": [
+        {
+          "case": 6,
+          "failures": 0,
+          "dirty": 4,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 132,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 6,
+          "failures": 1,
+          "dirty": 132,
+          "retry": 0,
+          "left": 0,
+          "requests": 3,
+          "writes": 132,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "forget": [
+        {
+          "case": 7,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 7,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "inline": [
+        {
+          "case": 8,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 8,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "declined": [
+        {
+          "case": 9,
+          "failures": 0,
+          "dirty": 64,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 9,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "hint": [
+        {
+          "case": 10,
+          "failures": 0,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 256,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 10,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ],
+      "two_holds": [
+        {
+          "case": 11,
+          "failures": 0,
+          "dirty": 0,
+          "retry": 0,
+          "left": 0,
+          "requests": 1,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        },
+        {
+          "case": 11,
+          "failures": 1,
+          "dirty": 128,
+          "retry": 0,
+          "left": 0,
+          "requests": 2,
+          "writes": 128,
+          "flushes": 1,
+          "wrong_sectors": 0
+        }
+      ]
+    }
+  }
+}

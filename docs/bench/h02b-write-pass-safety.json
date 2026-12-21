@@ -1,0 +1,129 @@
+{
+  "description": "Final WriteFile handoff. Plain QEMU 486, 20 MiB on fresh FAT16 copies. Check the caller PC and byte count before reusing a slot. The control has no post-drain pass. See docs/BENCH.md.",
+  "cases": {
+    "vxdwppass14": {
+      "lines": ["WRITEPASS PASS completed before reuse calls=10 captured=10 eip=bff8ae0a put=32768 error=0 last=0"],
+      "exit": 0,
+      "file_sha256": "8fae3760670ff9ef196bec0c6c7baef4196bf69fe5e87f2a9926592d67783cbd",
+      "fsck": 0
+    },
+    "vxdwpgrowth9": {
+      "lines": ["WRITEPASS MISSED no final pass observed calls=64 captured=0 eip=00000000 put=32768 error=0 last=0"],
+      "exit": 2,
+      "file_sha256": "e1fff170e80498cdb9a4cb3bf68164f4e65295b32e644ec77ce85e2a0c644504",
+      "fsck": 0
+    },
+    "vxdlifestwop14": {
+      "lines": ["IOLIFE PASS mode=two verified last=0 put=32768,32768 err=6,6"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdlifespublicp14": {
+      "lines": ["IOLIFE PASS mode=public verified last=0 put=32768,0 err=0,0"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdlifeskeyp14": {
+      "lines": ["IOLIFE PASS mode=key verified last=0 put=0,0 err=0,0"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdlifessectionp14": {
+      "lines": ["IOLIFE PASS mode=section verified last=0 put=0,0 err=0,0"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdlifesrejectp14": {
+      "lines": ["IOLIFE PASS mode=reject verified last=0 put=0,0 err=0,0"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdwrsdirectp14": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdwrsbackp14": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=32768 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdwrsoutkeyp14": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdwrsoutsecp14": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdfull2sp14": {
+      "lines": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdpersist2sp14": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=62", "WRITEC done"],
+      "exit": 0,
+      "fsck": 0
+    },
+    "vxdreopenp14": {
+      "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+      "exit": 0,
+      "fsck": 0
+    }
+  },
+  "sha256": {
+    "safety14.py": "0f10b95b9191326b6657e8cee0c508e1a9100a4a961f41740adfa96559952041",
+    "stage14.ps1": "bdb9c03130ea8a9531cd3674690f3b2ae55861b8e3ea3c30237ff69b1a0b98c2",
+    "probes14/WRITEPAS.EXE": "cd0307a9537cbb607860024e14b5d3b689c062af65d2a77da096f49d2f4cafd6",
+    "growth9/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "growth9/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "pass14/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "pass14/KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+    "diagnose.py": "34460c3ed24c00eb2b6e8e94f56d12736dbc05ffe16108e2195e3a1f9269b795",
+    "vxdwppass14-check.log": "bfed1535d50ff7a4b4f4d926d49b51111184030ecc1f46bd7ae683b58924a496",
+    "vxdwppass14.img": "e42ce321c8059240463e861e01cfbb38a5d61dbc48f88e497f8092251c8ceff4",
+    "vxdwpgrowth9-check.log": "ecbf9e4049324e135cb3e8bd46975cd9b97def18745e7fe86f5f2786d9cf95a9",
+    "vxdwpgrowth9.img": "56f61d7ca1dbb385b5aba2e9f80939cc34a090df608d9f243564bc5d5aef3285",
+    "vxdlifestwop14-check.log": "bd9c21e0ceef9c920c39c96020dfc933605d5b2a0f0696771f4adf4d119c69da",
+    "vxdlifestwop14.img": "855de96cbabe60584e388d906ffef63ad2359456effa0e0564af3547dc7ffa27",
+    "vxdlifespublicp14-check.log": "efeefd020610bf2009a089875939bd37cd71b57ce173527f505c6bd9591444c5",
+    "vxdlifespublicp14.img": "429e72635b7d9a30cbe82d0474d4216f7fff2ca16e40dd2f327c260772166e65",
+    "vxdlifeskeyp14-check.log": "03ad6f56a471a61e2ee2cbb4d25615724c022c00edfe59a409a273dcc19ce780",
+    "vxdlifeskeyp14.img": "a0fb66fa8f47f179d174fbc6c0a87822b925525bc0f0cedce167c4dbe5c2fab0",
+    "vxdlifessectionp14-check.log": "2102edaeb22f8f5a9775d907a565fb280919023509720557fe1886401702e3cb",
+    "vxdlifessectionp14.img": "bcf2c60fcbbefd93cca497d50469aeb6d26007e9936237485af62f045f17233b",
+    "vxdlifesrejectp14-check.log": "d88920fa4bb2835455f471ed514490b4e75c8b6eef5a843f81fe720bd344e7fa",
+    "vxdlifesrejectp14.img": "afdef33260b64edbbae6927c3333c35a4848657a9592c2d51d9dcab64d395ca4",
+    "vxdwrsdirectp14-check.log": "3ab9828191b44a46f639936c7b938618e907dea3ad4b16457f0e37105e32692b",
+    "vxdwrsdirectp14.img": "d585790a46df7eb1fe6951e4f16d6e92af681a2dd674e61e8ba10baf52c7c3df",
+    "vxdwrsbackp14-check.log": "7d0dd9979cba4d2e9379eff0cf873b471f8addaac6a86e4bbdf254af677a233e",
+    "vxdwrsbackp14.img": "a6f9aa3883844c657d8e63e6576b5bcaf8ad6f861d5f1f1b24afcff2c1d17338",
+    "vxdwrsoutkeyp14-check.log": "d73e50a0cef5aef1a985a103e46011e498e650b78510782b5fa638680f888e03",
+    "vxdwrsoutkeyp14.img": "d1c19e4400ca7a5e93f3f84dcacef2ad5441c3be9f1ebc2fda12a031cdea19cb",
+    "vxdwrsoutsecp14-check.log": "5c76a1d426d0fe95598b9391f6c2cd320358f25612427bc3428658725e55d9b6",
+    "vxdwrsoutsecp14.img": "b5f2142ae62cca67580d6dd461c9bab4248ab07b7f25604a478b3e02a9a0d8e4",
+    "vxdfull2sp14-check.log": "f0b3bcc1ec81bb9fb03207478cf7fc46516021987b4e46b71869f9eca22bf39a",
+    "vxdfull2sp14.img": "3caf979107d74bd7300582850dbb120ee626664803a6d118c809a703fc27b2b1",
+    "vxdpersist2sp14-check.log": "111b2358dc3f492fc0c698d75e8b5b6d67fdc4ccb09ba051b0f5d410dfd7d438",
+    "vxdpersist2sp14.img": "da9aaaf4fb69eb518dd58d3bc95e5e07b007bd3b4974d22b91cc063548210d40",
+    "vxdreopenp14-check.log": "727de9697ee1df6dca52cb20c75e1f7b5eb9970ea99b70580a420e958b0ee3f8",
+    "vxdreopenp14.img": "b852572196ce01ff12f9c522548b18b4a0fa1d7ea1e54c53df9d49cca62d3d65",
+    "vxdwppass14-check-run.fsck": "2721ea228ecc3bd10f78382bbf5cfa51a0c36db86ba9c5f6b21580ae2323eb29",
+    "vxdwpgrowth9-check-run.fsck": "dd4f22ebd59dbcff737f886c16ae3188035dd154aecfd8dcd4284754d11be984",
+    "vxdlifestwop14-check-run.fsck": "4d0a4abc98d6ff2a21a021544880e88a8f49bd392a14d943579e74e40ff92ae7",
+    "vxdlifespublicp14-check-run.fsck": "be62dab5e713c9c4c1d814641dfe95b04bc171660bc9b6d78461f2b88f866595",
+    "vxdlifeskeyp14-check-run.fsck": "ae3a1e7192d272690cf2c8b971b7dfe612ec20c3b91dcac102de38b6d926499f",
+    "vxdlifessectionp14-check-run.fsck": "ae3a1e7192d272690cf2c8b971b7dfe612ec20c3b91dcac102de38b6d926499f",
+    "vxdlifesrejectp14-check-run.fsck": "38b364fa9c63d2737af89e9d21bac7916f02918587ffc623db3624abe9ad12dc",
+    "vxdwrsdirectp14-check-run.fsck": "1ee4c285063c2b1c4a8977b33d167bbf2321a17f9b3fc1742edfcdda910187d9",
+    "vxdwrsbackp14-check-run.fsck": "1ee4c285063c2b1c4a8977b33d167bbf2321a17f9b3fc1742edfcdda910187d9",
+    "vxdwrsoutkeyp14-check-run.fsck": "1ee4c285063c2b1c4a8977b33d167bbf2321a17f9b3fc1742edfcdda910187d9",
+    "vxdwrsoutsecp14-check-run.fsck": "1ee4c285063c2b1c4a8977b33d167bbf2321a17f9b3fc1742edfcdda910187d9",
+    "vxdfull2sp14-check-run.fsck": "7eb1fed3e48d4c0e6480fdf84e0058575ae79f3cc53c85627336e94d83118c34",
+    "vxdpersist2sp14-check-run.fsck": "ca9fa928333be1b2a784d2a9cb82fb90afe9e929f36564406deb9cc9c3c9e187",
+    "vxdreopenp14-check-run.fsck": "e46c39eb072d9533783f4df295c141a4ce0721048f1fa8a27c0a0f78767f50de"
+  }
+}

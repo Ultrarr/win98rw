@@ -1,0 +1,54 @@
+{
+  "description": "QEMU 486 20 MiB, plain CPU. DCOVER overwrites existing 96 KiB files on C. Cases 1-3 start with flushed, pending and pending 32 KiB changes. Case 3 retries the overwrite. Only orig and test refuse the first transfer. See docs/BENCH.md.",
+  "sha256": {
+    "DCOVER.EXE": "81f28f7eb144596944c1a861fd3c9dca01620e9f9107296f953239756fd75033",
+    "dcprobe.c": "49b8e1ba3bbf2c4d1a7fe1fd2b63911b5a3ee0c24c143687f52960c838cd63c5",
+    "dcstage.py": "8c03d5115a5ccfd6874742e15d5e90bb8e3b482488690337028bdd84ee1ed009",
+    "dcstage.ps1": "19e59732a2bda220c5dda2b8b36a2493adbe234c135465f7bc6e4ed81521a494",
+    "dcrun.py": "bbe22d10f5be115551cf03772061d6f3702ebbda3539926bbf7873ccf5597857",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "vxddcbase.img": "f5be3346f0595301c7239c0768a86af99da23e5a00a3efd06487e24bc0476342",
+    "vxddcbase-d1.log": "3e7a859f436918ea6f97e1ff62feb2aeeb0fba08f7262891c17c1bde3622aa56",
+    "dc-base.c": "9e2e2c83b6eb40840dd5459b1b2d2e457dd50e1eaff570387126bcdf0251f9c3",
+    "dcbase/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "vxddcmove.img": "11f8cc259d9e1d98b3d4905df094bfb2fe30860c190ccfbb042882b7652a7475",
+    "vxddcmove-d1.log": "24f439758b6166ba2fe864e0d83eac4da9d8038ff5ec4743c8b857d5a7061caa",
+    "dc-move.c": "4ebcf0ee0a766cacef86209d2550653001385bb21eaf459053ceb3f875538fc0",
+    "dcmove/W98RW.SYS": "4deeac4577a74dd90e56de8fb39b1edf0bc74bb727a6d68db278f7dfeb772c57",
+    "vxddcorig.img": "2338d3f0fa05e8da735b9d2367144201c0c100c9a91f4fa9ce6b5702f24c5062",
+    "vxddcorig-d1.log": "c245f8b10a08f41412b6855a72671491ecc46e00d22b2eb1966e536920ea7c8a",
+    "dc-orig.c": "a56dffa12cbd6035bce0d80cc2a87903c481e760c456b875e20dd6120eb559b0",
+    "dcorig/W98RW.SYS": "96164b31c1edf873d727668e554d88b431f8705bd087a4add3549a76ac6a1152",
+    "vxddctest.img": "934093ee601f51f4752ea08b305ae822aa7ce9b40dfe6fdcb06ae9d42ff30c77",
+    "vxddctest-d1.log": "98c0765efa9618610f95760f19eb625ac6191734919913f9f48c08ae3d216803",
+    "dc-test.c": "b2ae2eea779f8e90d91300df6c3d44a2e1e332aa3ef8badcceff7cf883b2acb7",
+    "dctest/W98RW.SYS": "ac246126a6a8f75abfaa6a16ff1e491fbf2571dc1f9c95683f17d8891106d1fb",
+    "vxddcbase-d1-run.fsck": "07cde378e49ee3674807bd26a6a7a4a90c060ffe42be2bf67ed572a5bdf0581f",
+    "vxddcmove-d1-run.fsck": "bf2620186209b53bc1114eff5943a43f323458e8c886eededb0f7d16dd979b0b",
+    "vxddcorig-d1-run.fsck": "f9d313d19a0acb8ca35286a042829b78751c905510e97b0ab124edc2e84b016c",
+    "vxddctest-d1-run.fsck": "fe30ecf2dc8dd038c58be8e5d3f21a85ebb323ddc15cf8c8ca89550da80072d0"
+  },
+  "cases": {
+    "vxddcbase-d1": {
+      "lines": ["DCOVER case=1 ok=1 error=0 count=98304 pos=98304", "DCOVER case=1 before=0 after=0", "DCOVER case=2 ok=1 error=0 count=98304 pos=98304", "DCOVER case=2 before=0 after=0", "DCOVER case=3 ok=1 error=0 count=98304 pos=98304", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "fsck": 0
+    },
+    "vxddcmove-d1": {
+      "lines": ["DCOVER case=1 ok=1 error=0 count=98304 pos=98304", "DCOVER case=1 before=0 after=0", "DCOVER case=2 ok=1 error=0 count=98304 pos=98304", "DCOVER case=2 before=0 after=0", "DCOVER case=3 ok=1 error=0 count=98304 pos=98304", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "fsck": 0
+    },
+    "vxddcorig-d1": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "DCOVER case=1 before=32768 after=32768", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "DCOVER case=2 before=32768 after=32768", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "DCOVER case=3 before=32768 after=32768", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 32768, 0],
+      "fsck": 0
+    },
+    "vxddctest-d1": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "DCOVER case=1 before=0 after=0", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "DCOVER case=2 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "fsck": 0
+    }
+  }
+}

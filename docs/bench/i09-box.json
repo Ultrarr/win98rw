@@ -417,5 +417,260 @@
         ]
       }
     ]
+  },
+  "cap": {
+    "commit": "ce08798+cap",
+    "sha256": {
+      "testallcap.img": "ac7144569484e65d5b3d120f52640c777a05c8bc2254e931c4f27538b189d21c",
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+      "W98RW.COM": "0332d1444a85ebb49e7770e87879b9b2067331c6a9b2c955c5931879174899df",
+      "W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+      "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+      "DRVINST.EXE": "4a7cf05f3ab5cec1e98a399d6c1ee1b29fdff67ef3588fbfafd05832fd39d005",
+      "HALTEST.EXE": "aa430c0ae1159ae9adbab87b923364da37d1ad0abf222dc5a1ac06baa32fa9ce",
+      "DISPCHK.EXE": "de27e42185087bf0d2608331f9c6d12fe195e29da209ecb0084c92a5bb6897ad",
+      "W16HOST.DLL": "780dc87fa087ed1871d024a2736e60e2097708709ad2ee9b12e11023e1477140",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DONE.COM": "b7adc45c2e471dffae2bafedd371541ac405f229391ca58f30e6100a4e24f8e7"
+    },
+    "boots": [
+      {
+        "role": "install",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "drvinst": true
+        },
+        "pass": true,
+        "guest_sha256": "95608ce2e153ca81863d5488573dbbc6848f63b115a784a964689b4349c1dea9",
+        "klog_sha256": "e3a1714f5f6c3982a4412e9f81cbed270fd1ccbf45ab2cf4f028909ce3b1d8c4",
+        "dispchk_passes": 0,
+        "haltest": []
+      },
+      {
+        "role": "driver",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "chip": true,
+          "vflatd": true,
+          "dispchk": true,
+          "initial": true,
+          "modes": true,
+          "ownership": true,
+          "ddraw": true,
+          "same_primary": true,
+          "haltest": true
+        },
+        "pass": true,
+        "guest_sha256": "8c20bf62a9a04f6d91205fa0ab5f539d379ddece2be3577d7c7e07e93ee7d966",
+        "klog_sha256": "fc1410e51a06e89eceb079266e74a74a186885954a712c46caaa81328798ae96",
+        "dispchk_passes": 3,
+        "haltest": [
+          "HALTEST: device mode return 8 -> 16 (driver) -> 8, primary b8272000: PASS",
+          "HALTEST: HAL of the display driver, 75 checks: PASS"
+        ]
+      },
+      {
+        "role": "vbe",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "chip": true,
+          "vflatd": true,
+          "dispchk": true,
+          "initial": true,
+          "modes": true,
+          "ownership": true,
+          "ddraw": true,
+          "expected_hal_refusal": true
+        },
+        "pass": true,
+        "guest_sha256": "20596d802a785f5fc4b6a7b17f1daa79911386951f2033b0b9117c6f1bca2878",
+        "klog_sha256": "82329c88a032b1fc8a42418d45877477d5314ecb60900eaaad36f3c242d8f855",
+        "dispchk_passes": 3,
+        "haltest": [
+          "HALTEST: FAIL 10 (tests/dxtest/hal_memory.inc:548): expected a 640x480 driver desktop"
+        ]
+      }
+    ]
+  },
+  "room": {
+    "commit": "ce08798+room",
+    "sha256": {
+      "testallroom.img": "aa474162deefcf8b4f9d67590d427b809d3c7abc8d09e62d5bff8841d63c5418",
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+      "W98RW.COM": "0332d1444a85ebb49e7770e87879b9b2067331c6a9b2c955c5931879174899df",
+      "W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+      "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+      "DRVINST.EXE": "4a7cf05f3ab5cec1e98a399d6c1ee1b29fdff67ef3588fbfafd05832fd39d005",
+      "HALTEST.EXE": "aa430c0ae1159ae9adbab87b923364da37d1ad0abf222dc5a1ac06baa32fa9ce",
+      "DISPCHK.EXE": "de27e42185087bf0d2608331f9c6d12fe195e29da209ecb0084c92a5bb6897ad",
+      "W16HOST.DLL": "780dc87fa087ed1871d024a2736e60e2097708709ad2ee9b12e11023e1477140",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DONE.COM": "b7adc45c2e471dffae2bafedd371541ac405f229391ca58f30e6100a4e24f8e7"
+    },
+    "boots": [
+      {
+        "role": "install",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "drvinst": true
+        },
+        "pass": true,
+        "guest_sha256": "95608ce2e153ca81863d5488573dbbc6848f63b115a784a964689b4349c1dea9",
+        "klog_sha256": "e23100cb1db7cf590e518aabea6462ac45bc45ccf9bee084b3f4424fc8f2ae99",
+        "dispchk_passes": 0,
+        "haltest": []
+      },
+      {
+        "role": "driver",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "chip": true,
+          "vflatd": true,
+          "dispchk": true,
+          "initial": true,
+          "modes": true,
+          "ownership": true,
+          "ddraw": true,
+          "same_primary": true,
+          "haltest": true
+        },
+        "pass": true,
+        "guest_sha256": "8c20bf62a9a04f6d91205fa0ab5f539d379ddece2be3577d7c7e07e93ee7d966",
+        "klog_sha256": "d4b41bb76c6272d7ba90117568af6fd1376cca88ab3b6046ee6e3996b3e1b6a4",
+        "dispchk_passes": 3,
+        "haltest": [
+          "HALTEST: device mode return 8 -> 16 (driver) -> 8, primary b8272000: PASS",
+          "HALTEST: HAL of the display driver, 75 checks: PASS"
+        ]
+      },
+      {
+        "role": "vbe",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "chip": true,
+          "vflatd": true,
+          "dispchk": true,
+          "initial": true,
+          "modes": true,
+          "ownership": true,
+          "ddraw": true,
+          "expected_hal_refusal": true
+        },
+        "pass": true,
+        "guest_sha256": "20596d802a785f5fc4b6a7b17f1daa79911386951f2033b0b9117c6f1bca2878",
+        "klog_sha256": "d5b2306d53afa1307c46b7be109fa14e65d6ea766c7076b2adfcb5fca16aa754",
+        "dispchk_passes": 3,
+        "haltest": [
+          "HALTEST: FAIL 10 (tests/dxtest/hal_memory.inc:548): expected a 640x480 driver desktop"
+        ]
+      }
+    ]
+  },
+  "dwrite": {
+    "commit": "ce08798+dwrite",
+    "sha256": {
+      "testalldwrite.img": "e9162e2b23bb3edfecf7acaccad36076946b2eeeb2181d4853f7d1d9479b236b",
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+      "W98RW.COM": "0332d1444a85ebb49e7770e87879b9b2067331c6a9b2c955c5931879174899df",
+      "W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+      "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+      "DRVINST.EXE": "4a7cf05f3ab5cec1e98a399d6c1ee1b29fdff67ef3588fbfafd05832fd39d005",
+      "HALTEST.EXE": "aa430c0ae1159ae9adbab87b923364da37d1ad0abf222dc5a1ac06baa32fa9ce",
+      "DISPCHK.EXE": "de27e42185087bf0d2608331f9c6d12fe195e29da209ecb0084c92a5bb6897ad",
+      "W16HOST.DLL": "780dc87fa087ed1871d024a2736e60e2097708709ad2ee9b12e11023e1477140",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DONE.COM": "b7adc45c2e471dffae2bafedd371541ac405f229391ca58f30e6100a4e24f8e7"
+    },
+    "boots": [
+      {
+        "role": "install",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "drvinst": true
+        },
+        "pass": true,
+        "guest_sha256": "95608ce2e153ca81863d5488573dbbc6848f63b115a784a964689b4349c1dea9",
+        "klog_sha256": "9f545b6a6e81fe95af4dfa6242ad362bc0e723e3e45be370fc3ec76b3310d4ad",
+        "dispchk_passes": 0,
+        "haltest": []
+      },
+      {
+        "role": "driver",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "chip": true,
+          "vflatd": true,
+          "dispchk": true,
+          "initial": true,
+          "modes": true,
+          "ownership": true,
+          "ddraw": true,
+          "same_primary": true,
+          "haltest": true
+        },
+        "pass": true,
+        "guest_sha256": "8c20bf62a9a04f6d91205fa0ab5f539d379ddece2be3577d7c7e07e93ee7d966",
+        "klog_sha256": "3c3a7a46f7097c14500e6f03b2643bc21baaae91d32a2937e647356bb4d36924",
+        "dispchk_passes": 3,
+        "haltest": [
+          "HALTEST: device mode return 8 -> 16 (driver) -> 8, primary b8272000: PASS",
+          "HALTEST: HAL of the display driver, 75 checks: PASS"
+        ]
+      },
+      {
+        "role": "vbe",
+        "boot": "done",
+        "checks": {
+          "done": true,
+          "no_fault": true,
+          "kernel_log": true,
+          "chip": true,
+          "vflatd": true,
+          "dispchk": true,
+          "initial": true,
+          "modes": true,
+          "ownership": true,
+          "ddraw": true,
+          "expected_hal_refusal": true
+        },
+        "pass": true,
+        "guest_sha256": "20596d802a785f5fc4b6a7b17f1daa79911386951f2033b0b9117c6f1bca2878",
+        "klog_sha256": "32eecd0060158358c162a703fb0212405af4e0006f618ea1d8eae9b36380f84e",
+        "dispchk_passes": 3,
+        "haltest": [
+          "HALTEST: FAIL 10 (tests/dxtest/hal_memory.inc:548): expected a 640x480 driver desktop"
+        ]
+      }
+    ]
   }
 }

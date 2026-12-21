@@ -584,8 +584,8 @@ __attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DW
 {
     (void)ov;
     u32 wait = 0;
-#ifdef K32_WRITE_PASS
-    wait = K32_WAITS();             /* H02b trial, direct callers only */
+#if !defined(K32_WRITE_PASS) || K32_WRITE_PASS
+    wait = K32_WAITS();             /* Only direct callers below the shared arena. */
 #endif
     return write_file(h, buf, n, put, 0, wait);
 }
@@ -713,8 +713,10 @@ EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
         return FALSE;
     if (o->code == KIO) {
         u32 b = o->dos;
-        kio_call(W98RW_FS_COMMIT, &b, NULL, NULL, NULL, NULL);
-        return TRUE;
+        u32 e = kio_call(W98RW_FS_COMMIT, &b, NULL, NULL, NULL, NULL);
+        if (e)
+            SETERR(dos_err(e));
+        return !e;
     }
     struct rm r = { 0 };
     r.eax = 0x6800; r.ebx = o->dos;

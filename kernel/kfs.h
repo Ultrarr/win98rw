@@ -90,6 +90,7 @@ void bc_hint(u32 sectors);                         /* the program's whole transf
 void bc_idle(void);                                /* kfs_timer: FLUSH CACHE after direct writes */
 int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
 int bc_write(u32 dev, u32 lba, u32 n, const void *src);
+u32 bc_flush_errors(int dev);                      /* -1: all devices, one bit per failed disk */
 int bc_flush(int dev);                             /* -1: all devices; 0 or -1 */
 u32 bc_drain(u32 max, u32 max_ms);                 /* a part of the write-back: sectors written */
 u32 bc_capacity(void);                             /* sectors the cache can hold */
@@ -260,6 +261,7 @@ int bc_busy(void);                          /* bcache.c: inside a call of the ca
 /* kfs.c for fatfsd.c: the FAT code's nodes on a volume of IFSMgr's */
 int kfs_fsd_mount(u32 dev, u32 sectors);    /* the volume's slot in vols[], -1 if not FAT */
 void kfs_fsd_unmount(u32 vi);
+int kfs_node_available(void);                /* before creating a new file */
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e);   /* with a reference */
 int kfs_fsd_open_at(u32 vi, const struct dpos *p);
 void kfs_fsd_put(void *n);

@@ -1,0 +1,40 @@
+{
+  "description": "Host memory disks. Simulate directory read failure on last close and a disk removal indication with an outstanding handle. Check kfs_disk_busy until last close. The bypass case forces reuse despite the busy indication and bypasses USB driver checks. See docs/BENCH.md.",
+  "cases": {
+    "grow9": ["CLOSE misses=1 saved=0", "USB bypass=0 attempts=1 changed=0", "USB bypass=1 attempts=0 changed=15"],
+    "dir10": ["DIR10 pressure refused before mutation; retry=1", "CLOSE misses=0 saved=4", "USB bypass=0 attempts=0 changed=0", "USB bypass=1 attempts=0 changed=0"],
+    "hint11": ["DIR10 pressure refused before mutation; retry=1", "CLOSE misses=0 saved=4", "USB bypass=0 attempts=0 changed=0", "USB bypass=1 attempts=0 changed=0"]
+  },
+  "checks": {
+    "dir10": ["bcache: write of 128 sectors at 3 failed: still dirty", "bcache: write of 128 sectors at 3 failed: still dirty", "bcache: write of 8 sectors at 3 failed: still dirty", "bcache: write of 8 sectors at 3 failed: still dirty", "dir10: one and two devices, even and odd drop, 128 entries on 8 and 128 sectors persisted after two failures: PASS", "shortwrite: append, failed extension and overwrite: PASS"],
+    "hint11": ["bcache: write of 128 sectors at 3 failed: still dirty", "bcache: write of 128 sectors at 3 failed: still dirty", "bcache: write of 8 sectors at 3 failed: still dirty", "bcache: write of 8 sectors at 3 failed: still dirty", "dir10: one and two devices, even and odd drop, 128 entries on 8 and 128 sectors persisted after two failures: PASS", "shortwrite: append, failed extension and overwrite: PASS"]
+  },
+  "sha256": {
+    "dirpressure10-grow9.c": "adb65a70b1cfd5f516067d47090c9c770231ca4f639b7ff63c945d5146145bd2",
+    "dirpressure10-dir10.c": "b9bb8f7cdfcf6e8152f266154580eef3382e49f1de9447db8d47832d944a2022",
+    "dirpressure10.py": "65e133bb63e6d957b98e3bd9db1916d1b5579a334a6970cbd01dff2eac91c7b4",
+    "dir10-gen.py": "a9250ecce7d7a81a5edc0e5cdb6cc920a3127f2d56508d97ceb5421a3be020f9",
+    "grow9-kfs.c": "01071238d020406689713108f6aa091aba712e71bb2cdfa865caa5887b78f5db",
+    "dir10-kfs.c": "4e2cb17f51a75007a2ed8752c18e11490139071abcbafcd00c4f71e9254244df",
+    "dir10-fatfsd.c": "824f18c488d024b767d657b7e3765122b02808c48ddd4c6f42c1a4558a267182",
+    "dir10-kfs.h": "4269f7821ba38bf55ced86865a5cfbb1fdf5eda5aa9f7e22bf04328a08ff8bf3",
+    "dir10-bcache.c": "0e9e7b18ec1959ae52d088829ffa3b803fffb553eb2b7e566eede7fcbf8253a2",
+    "save7.c": "c3afbd5d3c8718bfef2bcf3312157f2060785ff81aa11ce21d9c44e24cda3655",
+    "dircheck10.py": "a2cf109929d62b895917faf25dbee44363786c8c232fce1d74bfeb74d7483196",
+    "dircheck10.c": "6ebc081653479a41f50a38275b91fe479ead3a402068225f410ad3aea1b8b495",
+    "dir10/W98RW.SYS": "d15869be5b6a6cfa6690dd2c9596b0357447325c683d847f037c77aecb0d393c",
+    "dir10ctrl/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "hintpress11-grow9.c": "adb65a70b1cfd5f516067d47090c9c770231ca4f639b7ff63c945d5146145bd2",
+    "hintpress11-dir10.c": "ad40a615b1270694ca1bdabaff6226793cae1d42a3d6d09630e84b4203a9717f",
+    "hintpress11.py": "96804a2ba89cc1803c06e88546f51b20f1bcf412b45a8dd6a5f75144f59421ef",
+    "hint11-bcache.c": "449e9935706696bbc7a06759df61c319ef0a3576c04782f7d549d97f4acc510e",
+    "hint11.py": "ea4b0e9c01107c41b64e641ca56116fbd64b064e9cdb052ce9029e77f1d73355",
+    "hintcheck11.py": "a33aace73bb85cdc1f91e28b31e975b8b9c8bb4a79a53f16430eee3ce9d5b103",
+    "hintcheck11.c": "1449e799ec2c4bf903b6eeb3318f0da6014061864265310e95cfe5273d2386f1",
+    "hint11/W98RW.SYS": "9e3d0ed01fece9206921d53034c7150190e9cc0603bc41880ddc3d5a62db4c08",
+    "holdreport.py": "6c1afcc926511e5cc262a32e2c6bc5a50c29ca617bb400fa77c9d7307b3bb2e3",
+    "dirpressure10.result.json": "a007fcacf00370ff4ad73f7a1ae4089f1b5fefcda134adebb489eed95618db9b",
+    "hintpress11.result.json": "4ce62676f583c74a42c0d91e66802a50750d2e71550b91402e91d99af499f4fe",
+    "growth9/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36"
+  }
+}

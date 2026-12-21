@@ -1,0 +1,437 @@
+{
+  "cpu": "QEMU TCG 486",
+  "sha256": {
+    "W98RW.SYS": "42baf91eedef6dfbf4a5d384fe0f2d43065e63910253fcf9b0ffe649eb751456",
+    "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+    "kernel.map": "cae9e624216ebda71c5cb3229c539f53246bb0a4cefe9755fd3aff086da1fb3d"
+  },
+  "controls": {
+    "VCTEST": "SE, including the separate late-post run. Compare return order independently of the parent log and child close.",
+    "VQTEST": "SE priority and return order",
+    "VQSCALE": "win98rw pressure and relocation test only"
+  },
+  "boots": [
+    {
+      "ram_mib": 8,
+      "log": "0f21a040ff83ed053913a245d962638d8e7165bd09a3f7d0f72a70f95519482e",
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "client_exit": 0,
+      "files": {
+        "EXITVXD.VXD": "e5e5f99c8379b4a88479fbe8a337827126a3a0ab0397891bbb5525fc7b0f739b",
+        "VCTEST.EXE": "438cb924a94988437e1e9421c5e8d67a66b7dcd5bc2da18fdde4f0b54ffd78a0"
+      },
+      "se_log": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "comparison": {
+        "differences": [
+          {
+            "field": "close_before_term_log",
+            "observed": true,
+            "reference": false,
+            "round": 1
+          }
+        ],
+        "exact_order_match": false,
+        "return_order_match": true
+      },
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ]
+    },
+    {
+      "ram_mib": 20,
+      "log": "e8a670f55c22da8b403c71687e439e65e9c55c5ab2da97ad2168e973ccac38e9",
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "client_exit": 0,
+      "files": {
+        "EXITVXD.VXD": "e5e5f99c8379b4a88479fbe8a337827126a3a0ab0397891bbb5525fc7b0f739b",
+        "VCTEST.EXE": "438cb924a94988437e1e9421c5e8d67a66b7dcd5bc2da18fdde4f0b54ffd78a0"
+      },
+      "se_log": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "comparison": {
+        "differences": [
+          {
+            "field": "close_before_term_log",
+            "observed": true,
+            "reference": false,
+            "round": 1
+          }
+        ],
+        "exact_order_match": false,
+        "return_order_match": true
+      },
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ]
+    },
+    {
+      "ram_mib": 20,
+      "log": "e0696cccf581b42d3af176c64ee5d8980f8bbe6d7347b2ca1182fd5fdd047bc1",
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "client_exit": 0,
+      "files": {
+        "EXITVXD.VXD": "e5e5f99c8379b4a88479fbe8a337827126a3a0ab0397891bbb5525fc7b0f739b",
+        "VCTEST.EXE": "5c603f6623b1b7cbfa881b1ad0c8c17eda5b1c81583ec12f09131bbc6334232d"
+      },
+      "se_log": "0ec67e030bd62ec052badbdcd2c32313f9e619280435ac374cbcb4068a3aceb0",
+      "comparison": {
+        "differences": [],
+        "exact_order_match": true,
+        "ms": 31722,
+        "return_order_match": true
+      },
+      "rounds": [
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "late": 258,
+          "ms": 31835,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 6,
+          "term": 1,
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ]
+    },
+    {
+      "ram_mib": 8,
+      "log": "b1879efad900defc26230b6bd23684d713f007ac7c06af818ce437f9cff43c68",
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "client_exit": 0,
+      "files": {
+        "QUEUEVXD.VXD": "692fe8a1850df6cb7bd24024df9751f0c9f5d62ff1804852696337fea799f6e6",
+        "VQTEST.EXE": "c12ebcaf3642cca0547b3972ae766b18788cb412e238a176e79455074038358e"
+      },
+      "se_log": "4a03373577289062b6722640e044a22d1eb375c22cb3a0bb2b9e58190083343b",
+      "comparison": {
+        "match": true,
+        "orders": [
+          "123",
+          "231",
+          "312"
+        ],
+        "version": "C0000A04"
+      },
+      "rounds": [
+        {
+          "depth": 1016,
+          "enter": "NNN",
+          "held": 0,
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "peak": 3,
+          "picks": "123",
+          "prio": [
+            8,
+            8,
+            8
+          ],
+          "resumed": 3,
+          "returned": "123",
+          "round": 1,
+          "signal": "NNN"
+        },
+        {
+          "depth": 860,
+          "enter": "LHN",
+          "held": 0,
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "peak": 3,
+          "picks": "231",
+          "prio": [
+            10,
+            8,
+            6
+          ],
+          "resumed": 3,
+          "returned": "231",
+          "round": 2,
+          "signal": "LHN"
+        },
+        {
+          "depth": 860,
+          "enter": "LHN",
+          "held": 0,
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "peak": 3,
+          "picks": "312",
+          "prio": [
+            10,
+            8,
+            6
+          ],
+          "resumed": 3,
+          "returned": "312",
+          "round": 3,
+          "signal": "NLH"
+        }
+      ]
+    },
+    {
+      "ram_mib": 8,
+      "log": "b1beefb19128ded887db2abdac928a43a773847021dc890446bcdf2efcaa4175",
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "client_exit": 0,
+      "files": {
+        "SCALEVXD.VXD": "6c1e15bfa8112dfa531490bf3a31647c02d59bc6001c6a1fb6c9935c312ae9c4",
+        "VQSCALE.EXE": "ef832e7161a7bf73fb7cd88ccbd9d8d16fed4937f9703dd13733cbc07467427b"
+      },
+      "rounds": [
+        {
+          "depth": 1016,
+          "gates": 40,
+          "held": 0,
+          "joined": 40,
+          "pages": [
+            40,
+            40
+          ],
+          "parked": 40,
+          "peak": 40,
+          "posts": 40,
+          "rejected": 1,
+          "resumed": 40,
+          "returns": 40,
+          "round": 1
+        },
+        {
+          "depth": 860,
+          "gates": 40,
+          "held": 0,
+          "joined": 40,
+          "pages": [
+            40,
+            40
+          ],
+          "parked": 40,
+          "peak": 40,
+          "posts": 40,
+          "rejected": 0,
+          "resumed": 40,
+          "returns": 40,
+          "round": 2
+        }
+      ]
+    }
+  ]
+}

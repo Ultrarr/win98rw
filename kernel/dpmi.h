@@ -76,8 +76,16 @@ struct ct {
     u32 cad_seen;                   /* then: sched_hint.cad when it began to wait */
     u8 wake_power;                  /* CT_WAIT: an APM event wakes it (318h ECX bit 3) */
     u32 power_seen;                 /* then: sched_hint.power when it began to wait */
-    u32 wake_ms;                    /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */
-    u32 wake_irqs;                  /* irq_events when it began to wait */
+    union {
+        struct {
+            u32 wake_ms;            /* CT_WAIT: vtd_ms() when it wakes, or NO_DUE */
+            u32 wake_irqs;          /* irq_events when it began to wait */
+        };
+        struct {
+            u32 vq_next;            /* CT_VXD lab: index survives a move of cts */
+            struct waiter *vq_call; /* continuation in this waiter's stack allocation */
+        };
+    };
     u16 fs;                         /* its TEB, for the exception dispatcher */
     u8 prio;                        /* 1-31, CT_PRIO_NORMAL by default */
     u32 io_gen;                     /* CT_IOWAIT: kio_gen when it began to wait for the disk */

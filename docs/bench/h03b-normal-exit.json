@@ -1,0 +1,55 @@
+{
+  "description": "Cooperative loader owner exit. QEMU plain 486, 20 MiB. Request normal return during process attach, either succeed or reject, then retry after thread exit. Reference on a private SE snapshot. See docs/BENCH.md.",
+  "sha256": {
+    "ldo/LDOWNER.EXE": "ae15f824bbeb3f7c15df8d8cdcc71cab7d092bdadb15b3b86b374ea0e12ea4be",
+    "ldo/LDGATE.DLL": "8b81b2b41df5d902d1968939b60df19e7cd34949abf9a3597bdb7dc5ab7b4a63",
+    "ownerbprep.py": "2244098d544d16ac11e07bd40b37252e33c86bf34faf2dd1dac86d20f5fa22af",
+    "ownerbrun.py": "2e83bf337e595cb487689437ac5b32a59018446db584eb98a7a52b5b906fbb33",
+    "ldostage.ps1": "b24c7f096268845dd6bb2a76d026740ef58c572defd5ef75902ee24c6d436700",
+    "diagnose.py": "e6bc7d4dbda327095a85b47e583b037449f809786de0e3cc5d77177815c1c64c",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "vxdldo486.img": "c6729a6e919ab30f20a97981c73a054b0028e849bd1646382624f2257ec044f4",
+    "vxdldo486-ot1.log": "ed8fbff74ed4a1da398c041ec81ef62115391e06ec92501b94f480f8cbbe5681",
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdldoroom.img": "d76d495234da6b84c09574b26cbd56100b24786d8d744ef47e80899d3a4008bf",
+    "vxdldoroom-ot1.log": "b52ee03d075aff0bea7cee3f64797e92d7378c5a491ffc9ec376c974f73e5796",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "dwrite/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdldodwrite.img": "0eae6787f744caa3955b5787fc871f1640ff6d9997fea5ca2e9aa73d09120ec2",
+    "vxdldodwrite-ot1.log": "3709e835dc5e5003bbab1a103d03755ac759bad3e9ffd667360bb4f088f956f3",
+    "seownerb.py": "fab58f821c6543364f821b8979cd6d4a0f227107ca9b719a9b9316e76f335820",
+    "ldoreport.c": "18515ac7fa6e77be19bbb7f1c4d75c8b91be450f9fa2f6efcba39baa48e61736",
+    "LDOREPORT.EXE": "56b501faed51ec6f75f9f5a1d78c97bc220563d8cb38e21badc9e4d6481202c6",
+    "seownerb.img": "6a04d39e3d8d1221ffca9f671cbff60b0e08d76b8304198e045d4d01e280034c",
+    "seownerb-ot1.log": "6d7d5e621a766e880d61169f53460e81badca804bae6f4f5d11f1a59ab1f76b9",
+    "vxdldo486-ot1-run.fsck": "e2fb267448f8bab80817e33e71f09c10b4b1604e4c742f713b4b2785f3cc78a4",
+    "vxdldoroom-ot1-run.fsck": "b5e1176ba5fb2c056962675a97988676bc8c0af862ef9580bf87a5d4dd411048",
+    "vxdldodwrite-ot1-run.fsck": "2e65a7e2017ecf5a2a511fe38080af942c826fc77393f3255ee8683878ae3fc7"
+  },
+  "cases": {
+    "486": {
+      "lines": ["LDOWNER reject=0 exit=41 error=0 visible=1 detach=1", "LDOWNER reject=1 exit=41 error=1114 visible=0 detach=0", "LDOWNER PASS"],
+      "log_matches": true,
+      "zero_exit": true,
+      "fsck": 0
+    },
+    "room": {
+      "lines": ["LDOWNER reject=0 exit=41 error=0 visible=1 detach=1", "LDOWNER reject=1 exit=41 error=1114 visible=0 detach=0", "LDOWNER PASS"],
+      "log_matches": true,
+      "zero_exit": true,
+      "fsck": 0
+    },
+    "dwrite": {
+      "lines": ["LDOWNER reject=0 exit=41 error=0 visible=1 detach=1", "LDOWNER reject=1 exit=41 error=1114 visible=0 detach=0", "LDOWNER PASS"],
+      "log_matches": true,
+      "zero_exit": true,
+      "fsck": 0
+    },
+    "SE": {
+      "lines": ["LDOREPORT parent code=0 err=0", "LDOWNER reject=0 exit=41 error=0 visible=1 detach=1", "LDOWNER reject=1 exit=41 error=1114 visible=0 detach=0", "LDOWNER PASS"]
+    }
+  },
+  "source_sha256": "aa912f8ab110366e7d949a30d236bcfbee7fc61813d3912244bd461ecde36dd1"
+}

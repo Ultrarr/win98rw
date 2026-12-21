@@ -1,0 +1,93 @@
+{
+  "description": "FATDOS, FATW32 and same-node reopen and replace. QEMU 486 20 MiB, KFS C and FATFSD D via IOS. One write and one remount on each build. See docs/BENCH.md.",
+  "sha256": {
+    "fsdnormal.py": "809b81b8290a9aff877afa95ef6ee2ebcb856225ed103f1b57779ba606b09e1a",
+    "fsdnormalboot.py": "7a1edef5618886a3c482bd903395664b8fb5c2ec3f86766bc70863cc3aec2a99",
+    "fsdnormal.ps1": "445f1e633e03ba1a6e8020b812b1aea2e03ed96c05274f3819aa056ed59310ae",
+    "fsdalias.c": "eb9a5c45226c15953fc71c5352b922c877a0a3e72f32e000df0375f42349f6bd",
+    "FATDOS.COM": "89f5a01eaa025736945426a4df9da9cbd23b4049368bfa3a65bc3a293a8913fd",
+    "FATW32.EXE": "82a87369e7b510e923e1d5f3ae6ffe3ad521b1f90166db9da15055a9225651bb",
+    "FSDALIAS.EXE": "ab0275c6db420f78616dbfaa3e5a5ef75ce0cae5da9f4eaf7b415de839fb9fb9",
+    "press-D3.img": "2b0dfc8caae816df8e97da1be872bb22b0e7d3029365c7b35169a02d9b4d647c",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "capfsd-trial/W98RW.SYS": "f747148011ccf729ac43972f2aaebb18a0e58dd82dc4e35a968ef1f2cfd9d248",
+    "vxdfsdrwrite-nf.log": "fc7753742b03412f5487d181f5e3b7a0241a068d7ccaff6fda923b91e958c4db",
+    "vxdfsdrread-nf.log": "a57976b720d3964274eb6006a26f532eb5aed48c7382a7d87d0a64de4f0f240e",
+    "vxdfsdswrite-nf.log": "2a08e22a9fd24ca6ab8248df5ad93db44295e35ceadb5ccc8c5d74672a33a20c",
+    "vxdfsdsread-nf.log": "a9b076d4a068f7cf56a2d470f3cd2af7df0caa9e17053aefb94fe99b430c1935",
+    "vxdfsdcwrite-nf.log": "3f8841b6d9a9f3eb176b3585b1d04606f50436ec5fc74b2433a5c4af8fd05082",
+    "vxdfsdcread-nf.log": "0ebbd5ff004489e62c1370c3aa3e9e4f9d87692c3d2b800f5d37f3cb7c759a0d",
+    "vxdfsdtwrite-nf.log": "89f33c65b622df1dd59fe81b59b802f7ffcd2e13c319eba41ee88eb9c52ec0bb",
+    "vxdfsdtread-nf.log": "4f0fd3bdd9b6c6db9a749229f8af3b55d90a12fed769863b972e3371b897f675",
+    "vxdfsdrwrite-nf-run.fsck": "73e01c2b48a8b5d831f9f7efeb77d80577b1878871e94ac0c1223be3fd0983fc",
+    "vxdfsdrwrite-nfx-run.fsck": "7210e77ed5eb2d38238fbbdd8da8a6627f1552d83c29bf282de5e34dd34f1968",
+    "vxdfsdrread-nf-run.fsck": "fca0dee58b44daee7e4b81dbc3834d5296cc4a6fe507871d87aa1992f7a1143e",
+    "vxdfsdrread-nfx-run.fsck": "a79ecc07e1223d78811ac5879262a49e4343df86ff703fb2c427c8d65f822a68",
+    "vxdfsdswrite-nf-run.fsck": "f561f37dcef9033c80cee7f451e5e0b3ccafaead11864a23a811c2d86b3b727c",
+    "vxdfsdswrite-nfx-run.fsck": "0e12061f14fd6afca39e8546e97a85636a9b43bd41f1b72ae6c34e25fc6e7d88",
+    "vxdfsdsread-nf-run.fsck": "dd28c2c443d1d40ced64df4f8527a0fae5ba30fae910d5d2fbe8ab440b0f1104",
+    "vxdfsdsread-nfx-run.fsck": "fe515414cb5e9c58fe5163b9e8f51bc774696ae5b3586f3672a796782f682863",
+    "vxdfsdcwrite-nf-run.fsck": "ec3fb585d3ef97c7ef7ac1bf4fc8c661fb56389ff729d1f55b92c5862751fb46",
+    "vxdfsdcwrite-nfx-run.fsck": "6e171410d0cf1f798d3fe818d72ca0f23e2bde7af77d5f533727dc14250ed70c",
+    "vxdfsdcread-nf-run.fsck": "c46bce7730016633682aa27358757248a5aa7a5cca188b6a383a0ea2a97d8940",
+    "vxdfsdcread-nfx-run.fsck": "e6251866011bb1f7281f76b26c2a043f70911cf2821a0dbe3c5a887e66abfbd3",
+    "vxdfsdtwrite-nf-run.fsck": "7a5b51d233cda55dd6ea30bb281f39c78ee6a3d87979fa6d91c06fd3cc595388",
+    "vxdfsdtwrite-nfx-run.fsck": "c4e472d6606f6ab59e1a3d9478b3270e7e6f80f4d4f27db9bb10eddc924b0157",
+    "vxdfsdtread-nf-run.fsck": "9a589ad38ad7019864be3df6742fdfe1b019ec0bc9864333745b92aa7a59b94f",
+    "vxdfsdtread-nfx-run.fsck": "8da9743df0e3eda7b25cd98722f7b5948200e7bb36c69182806e9e4ea36bf9e3"
+  },
+  "cases": {
+    "vxdfsdrwrite-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: CREATED", "FATW32: PASS", "dpmi: client exits with code 0", "FATDOS: PASS", "FSDALIAS alias=ALIASR~1.DAT", "FSDALIAS count=123 before=3 empty=0 after=5", "FSDALIAS done", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    },
+    "vxdfsdrread-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: PASS", "FATW32: REMOUNT PASS", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    },
+    "vxdfsdswrite-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: CREATED", "FATW32: PASS", "dpmi: client exits with code 0", "FATDOS: PASS", "FSDALIAS alias=ALIASR~1.DAT", "FSDALIAS count=123 before=3 empty=0 after=5", "FSDALIAS done", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    },
+    "vxdfsdsread-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: PASS", "FATW32: REMOUNT PASS", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    },
+    "vxdfsdcwrite-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: CREATED", "FATW32: PASS", "dpmi: client exits with code 0", "FATDOS: PASS", "FSDALIAS alias=ALIASR~1.DAT", "FSDALIAS count=123 before=3 empty=0 after=5", "FSDALIAS done", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    },
+    "vxdfsdcread-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: PASS", "FATW32: REMOUNT PASS", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    },
+    "vxdfsdtwrite-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: CREATED", "FATW32: PASS", "dpmi: client exits with code 0", "FATDOS: PASS", "FSDALIAS alias=ALIASR~1.DAT", "FSDALIAS count=123 before=3 empty=0 after=5", "FSDALIAS done", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    },
+    "vxdfsdtread-nf": {
+      "lines": ["fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "FATDOS: PASS", "FATW32: REMOUNT PASS", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "alias": true,
+      "fsck": [0, 0]
+    }
+  }
+}

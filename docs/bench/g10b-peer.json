@@ -1,0 +1,339 @@
+{
+  "source": "0187d80",
+  "platform": "QEMU 486, 20 MiB, fresh raw IDE copy for each boot, no instruction counting",
+  "inputs": "SHA-256. FAT timestamps vary by copy. Identical original WAITVXD driver in all seven peer-series boots. Identical stock client for control and peer.",
+  "prototype": "One same-address-space peer. Caller retains boot frame. Two disposable 32 KiB stacks.",
+  "verification": "Guest DPMI exit 0, isa-debug-exit 1, checker with matching kernel.map and read-only fsck.fat -nv exit 0.",
+  "fixture": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "cmd": [
+    "-cpu",
+    "486",
+    "-m",
+    "20",
+    "-display",
+    "none",
+    "-no-reboot",
+    "-nic",
+    "none",
+    "-serial",
+    "none",
+    "-debugcon",
+    "file:guest.log",
+    "-boot",
+    "c",
+    "-device",
+    "isa-debug-exit,iobase=0xf4,iosize=0x01",
+    "-monitor",
+    "none",
+    "-rtc",
+    "base=2026-01-15T12:00:00",
+    "-vga",
+    "cirrus",
+    "-drive",
+    "file=guest.img,format=raw,if=ide,index=0",
+    "-accel",
+    "tcg,tb-size=16"
+  ],
+  "boots": [
+    {
+      "mode": "peer",
+      "sha256": {
+        "AUTOEXEC.BAT": "10834bcbd98e04cfcca8b969412cbf7308b232cfb69767c459281afc376adfa7",
+        "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "VXDWAIT.EXE": "7297114f0add3e1e41b565133eee49152f5b4ff87d5ff82b76f11c9c9fc4a1d6",
+        "WAITVXD.VXD": "f51e9f5239c4dadcebc72d6eda46444501fe068e2309e2ba101a83ab7cf2484a",
+        "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+        "W98RW.SYS": "3db55cf9145b024983d6b11e458212b2274082742199386c52e75d32aedea2bf"
+      },
+      "map": "2858f571399f1ebb2990514375155f6390803930b1e5462e573cefa70d8db748",
+      "result": "PASS",
+      "staged": "cc6fb39d6a33ac07901ec5707250cd8cfc41179df9de7b20a924660f9ab47e6b",
+      "exit": 1,
+      "log": "2a2cd7a58ae1dfd7122f232b09d136f67fbedf5f361b774808250be2ffb72fd3",
+      "trace": [
+        "V15 owner=0 peer=1 back=0 trap=c01a6fa4 other=c13abf64 stack=c13ac000 saved=c13b3d74 restored=c13b3d74 entries=1 signals=1 tokens=0 depth=1028 peer_depth=1300 free=4191,4191 phys=4259,4259",
+        "V15 peer WGPR PASS"
+      ],
+      "post": "7128efd6b253dc81572464466b958d69e9b3dcdf17d390070e62d2f2431beccf",
+      "fsck": "bd5c3c6e9ec2801658a785f543c8783bf034d28e41627563f75823385e65677b",
+      "guest": [
+        "G10a open",
+        "vxdldr: WAITVXD  (WAITVXD) loaded, id 0",
+        "G10a event WTR source=timer signals=1 returns=1",
+        "G10a thread WGPR",
+        " source=peer signals=1 returns=1",
+        "vxdldr: WAITVXD  unloaded",
+        "G10a done",
+        "dpmi: client exits with code 0",
+        "ALL TESTS DONE"
+      ]
+    },
+    {
+      "mode": "contexts",
+      "sha256": {
+        "AUTOEXEC.BAT": "10834bcbd98e04cfcca8b969412cbf7308b232cfb69767c459281afc376adfa7",
+        "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "VXDWAIT.EXE": "936123017ed5eae13a759420c422688ad0e0f4c6f1f5c24261ac2015b736c79d",
+        "WAITVXD.VXD": "f51e9f5239c4dadcebc72d6eda46444501fe068e2309e2ba101a83ab7cf2484a",
+        "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+        "W98RW.SYS": "3db55cf9145b024983d6b11e458212b2274082742199386c52e75d32aedea2bf"
+      },
+      "map": "2858f571399f1ebb2990514375155f6390803930b1e5462e573cefa70d8db748",
+      "result": "PASS",
+      "staged": "0934934652ee2179affed1e2ddbb62f000a4b303d42394fc422ce884725676ab",
+      "exit": 1,
+      "log": "45db341b04076544192f3fe97a8c951aa5e01e19d0ef794eab88efa3d80eeec9",
+      "trace": [
+        "V15 owner=0 peer=1 back=0 trap=c01a6fa4 other=c13abf64 stack=c13ac000 saved=c13b3d74 restored=c13b3d74 entries=10 signals=1 tokens=0 depth=1028 peer_depth=1300 free=4191,4191 phys=4259,4259",
+        "V15 contexts WGPR PASS"
+      ],
+      "post": "9b0cd7df1d3627e707fb118423387d6e33aec15146b8dc4f23f605c6fa9dc279",
+      "fsck": "7f9a9259346f9794c73fa5ab46f1b7adebe50bd206c4caabda5bbc4419b47e03",
+      "guest": [
+        "G10a open",
+        "vxdldr: WAITVXD  (WAITVXD) loaded, id 0",
+        "G10a event WTR source=timer signals=1 returns=1",
+        "G10a thread WGPR",
+        " source=peer signals=1 returns=1",
+        "vxdldr: WAITVXD  unloaded",
+        "G10a contexts PASS",
+        "G10a done",
+        "dpmi: client exits with code 0",
+        "ALL TESTS DONE"
+      ]
+    },
+    {
+      "mode": "peer",
+      "sha256": {
+        "AUTOEXEC.BAT": "10834bcbd98e04cfcca8b969412cbf7308b232cfb69767c459281afc376adfa7",
+        "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "VXDWAIT.EXE": "7297114f0add3e1e41b565133eee49152f5b4ff87d5ff82b76f11c9c9fc4a1d6",
+        "WAITVXD.VXD": "f51e9f5239c4dadcebc72d6eda46444501fe068e2309e2ba101a83ab7cf2484a",
+        "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+        "W98RW.SYS": "3db55cf9145b024983d6b11e458212b2274082742199386c52e75d32aedea2bf"
+      },
+      "map": "2858f571399f1ebb2990514375155f6390803930b1e5462e573cefa70d8db748",
+      "result": "PASS",
+      "staged": "7bcdcc5f74e3eda61f093ac2985e21d6f445a5537abc9b3d020e5f53aaed4192",
+      "exit": 1,
+      "log": "ba088b9d6e96691d14b136c8a840b9f15e37e300287e490c5c4b0581bc232fd6",
+      "trace": [
+        "V15 owner=0 peer=1 back=0 trap=c01a6fa4 other=c13abf64 stack=c13ac000 saved=c13b3d74 restored=c13b3d74 entries=1 signals=1 tokens=0 depth=1028 peer_depth=1300 free=4191,4191 phys=4259,4259",
+        "V15 peer WGPR PASS"
+      ],
+      "post": "c1f7c1580cbf52f354a60850b42dbe8435f7e3af6c8bb4a94206ebed662d6e40",
+      "fsck": "bd5c3c6e9ec2801658a785f543c8783bf034d28e41627563f75823385e65677b",
+      "guest": [
+        "G10a open",
+        "vxdldr: WAITVXD  (WAITVXD) loaded, id 0",
+        "G10a event WTR source=timer signals=1 returns=1",
+        "G10a thread WGPR",
+        " source=peer signals=1 returns=1",
+        "vxdldr: WAITVXD  unloaded",
+        "G10a done",
+        "dpmi: client exits with code 0",
+        "ALL TESTS DONE"
+      ]
+    },
+    {
+      "mode": "contexts",
+      "sha256": {
+        "AUTOEXEC.BAT": "10834bcbd98e04cfcca8b969412cbf7308b232cfb69767c459281afc376adfa7",
+        "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "VXDWAIT.EXE": "936123017ed5eae13a759420c422688ad0e0f4c6f1f5c24261ac2015b736c79d",
+        "WAITVXD.VXD": "f51e9f5239c4dadcebc72d6eda46444501fe068e2309e2ba101a83ab7cf2484a",
+        "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+        "W98RW.SYS": "3db55cf9145b024983d6b11e458212b2274082742199386c52e75d32aedea2bf"
+      },
+      "map": "2858f571399f1ebb2990514375155f6390803930b1e5462e573cefa70d8db748",
+      "result": "PASS",
+      "staged": "e36a1817e13177cd910588a19e8153bd30e5181f19e299f75ad764bd4048c1f6",
+      "exit": 1,
+      "log": "985e7288597f88715dce21225784f8fc88ad60226d8ce7e6ea37f3ab1c8a395e",
+      "trace": [
+        "V15 owner=0 peer=1 back=0 trap=c01a6fa4 other=c13abf64 stack=c13ac000 saved=c13b3d74 restored=c13b3d74 entries=10 signals=1 tokens=0 depth=1028 peer_depth=1300 free=4191,4191 phys=4259,4259",
+        "V15 contexts WGPR PASS"
+      ],
+      "post": "2d0c757a2773e60201255324c2c0ffc1509a24c7c8a32f769201e13730dff5a5",
+      "fsck": "7f9a9259346f9794c73fa5ab46f1b7adebe50bd206c4caabda5bbc4419b47e03",
+      "guest": [
+        "G10a open",
+        "vxdldr: WAITVXD  (WAITVXD) loaded, id 0",
+        "G10a event WTR source=timer signals=1 returns=1",
+        "G10a thread WGPR",
+        " source=peer signals=1 returns=1",
+        "vxdldr: WAITVXD  unloaded",
+        "G10a contexts PASS",
+        "G10a done",
+        "dpmi: client exits with code 0",
+        "ALL TESTS DONE"
+      ]
+    },
+    {
+      "mode": "peer",
+      "sha256": {
+        "AUTOEXEC.BAT": "10834bcbd98e04cfcca8b969412cbf7308b232cfb69767c459281afc376adfa7",
+        "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "VXDWAIT.EXE": "7297114f0add3e1e41b565133eee49152f5b4ff87d5ff82b76f11c9c9fc4a1d6",
+        "WAITVXD.VXD": "f51e9f5239c4dadcebc72d6eda46444501fe068e2309e2ba101a83ab7cf2484a",
+        "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+        "W98RW.SYS": "3db55cf9145b024983d6b11e458212b2274082742199386c52e75d32aedea2bf"
+      },
+      "map": "2858f571399f1ebb2990514375155f6390803930b1e5462e573cefa70d8db748",
+      "result": "PASS",
+      "staged": "ee1f7808d104890b6288958574fb33727456b5f2874cae7cc038ef197ebdb9ea",
+      "exit": 1,
+      "log": "9cdf03d9ef5981eef60063cbd890ade3f06564f3ad0be00a95f7f908b9bd20e5",
+      "trace": [
+        "V15 owner=0 peer=1 back=0 trap=c01a6fa4 other=c13abf64 stack=c13ac000 saved=c13b3d74 restored=c13b3d74 entries=1 signals=1 tokens=0 depth=1028 peer_depth=1300 free=4191,4191 phys=4259,4259",
+        "V15 peer WGPR PASS"
+      ],
+      "post": "bf63c736ac4123951e5cdfacb6bd41432f681ada5bcecfbf8abc7604ba4d525f",
+      "fsck": "bd5c3c6e9ec2801658a785f543c8783bf034d28e41627563f75823385e65677b",
+      "guest": [
+        "G10a open",
+        "vxdldr: WAITVXD  (WAITVXD) loaded, id 0",
+        "G10a event WTR source=timer signals=1 returns=1",
+        "G10a thread WGPR",
+        " source=peer signals=1 returns=1",
+        "vxdldr: WAITVXD  unloaded",
+        "G10a done",
+        "dpmi: client exits with code 0",
+        "ALL TESTS DONE"
+      ]
+    },
+    {
+      "mode": "contexts",
+      "sha256": {
+        "AUTOEXEC.BAT": "10834bcbd98e04cfcca8b969412cbf7308b232cfb69767c459281afc376adfa7",
+        "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "VXDWAIT.EXE": "936123017ed5eae13a759420c422688ad0e0f4c6f1f5c24261ac2015b736c79d",
+        "WAITVXD.VXD": "f51e9f5239c4dadcebc72d6eda46444501fe068e2309e2ba101a83ab7cf2484a",
+        "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+        "W98RW.SYS": "3db55cf9145b024983d6b11e458212b2274082742199386c52e75d32aedea2bf"
+      },
+      "map": "2858f571399f1ebb2990514375155f6390803930b1e5462e573cefa70d8db748",
+      "result": "PASS",
+      "staged": "66526d0ea8397b6935e3eea31af19e3ca52cec07ec22f165d5ac84bc8cb29820",
+      "exit": 1,
+      "log": "afd63bac6bd8a91cc8fa27851d7d2283b87b70b52b0db9d54889b7cd72272ac4",
+      "trace": [
+        "V15 owner=0 peer=1 back=0 trap=c01a6fa4 other=c13abf64 stack=c13ac000 saved=c13b3d74 restored=c13b3d74 entries=10 signals=1 tokens=0 depth=1028 peer_depth=1300 free=4191,4191 phys=4259,4259",
+        "V15 contexts WGPR PASS"
+      ],
+      "post": "acffea3971ea50a31afd6d4cb9ea454eec75031a591b645c33ccbec18364fff7",
+      "fsck": "7f9a9259346f9794c73fa5ab46f1b7adebe50bd206c4caabda5bbc4419b47e03",
+      "guest": [
+        "G10a open",
+        "vxdldr: WAITVXD  (WAITVXD) loaded, id 0",
+        "G10a event WTR source=timer signals=1 returns=1",
+        "G10a thread WGPR",
+        " source=peer signals=1 returns=1",
+        "vxdldr: WAITVXD  unloaded",
+        "G10a contexts PASS",
+        "G10a done",
+        "dpmi: client exits with code 0",
+        "ALL TESTS DONE"
+      ]
+    },
+    {
+      "mode": "control",
+      "sha256": {
+        "AUTOEXEC.BAT": "10834bcbd98e04cfcca8b969412cbf7308b232cfb69767c459281afc376adfa7",
+        "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+        "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+        "VXDWAIT.EXE": "7297114f0add3e1e41b565133eee49152f5b4ff87d5ff82b76f11c9c9fc4a1d6",
+        "WAITVXD.VXD": "f51e9f5239c4dadcebc72d6eda46444501fe068e2309e2ba101a83ab7cf2484a",
+        "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+        "W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36"
+      },
+      "map": "50b59ac917e243f5a7f6e229f4226e7d84fe6a56231c3f6243b05ae13ebfa6ea",
+      "result": "PASS",
+      "staged": "036ea007a5bfcd35503cce612817d7472f6d51193252f59a45eab712e35d22d7",
+      "exit": 1,
+      "log": "8143c65a9805e3e98ee8b92a3f903068fe15128285678ffcb3e6adf3d0187147",
+      "trace": [
+        "V15 control WGTRP PASS"
+      ],
+      "post": "d22a75412e7d737741a55b7500ec39e333556d02341ad01c12a00a86dae27bc9",
+      "fsck": "1308e0efd5e81687d553161b7020a72b404644688b125e432591911f00bbcb1b",
+      "guest": [
+        "G10a open",
+        "vxdldr: WAITVXD  (WAITVXD) loaded, id 0",
+        "G10a event WTR source=timer signals=1 returns=1",
+        "G10a thread WGTRP source=timer signals=1 returns=1",
+        "vxdldr: WAITVXD  unloaded",
+        "G10a done",
+        "dpmi: client exits with code 0",
+        "ALL TESTS DONE"
+      ]
+    }
+  ],
+  "DIOCTEST": {
+    "mode": "regression",
+    "sha256": {
+      "AUTOEXEC.BAT": "f6c3120fd3efd6e6ec344aa5e118204bf31b71eb4036043a4e5272146cab0af9",
+      "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+      "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+      "DIOCTEST.EXE": "d3f922479ed810ebd88be4241f2a9c2830f41f4b70f91120c6ad50e34674698a",
+      "DIOCTEST.VXD": "7fc42bce06f2a79aad94a3df7e200574caaf544bb13f2ddc246783ab35665024",
+      "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+      "W98RW.SYS": "3db55cf9145b024983d6b11e458212b2274082742199386c52e75d32aedea2bf"
+    },
+    "map": "2858f571399f1ebb2990514375155f6390803930b1e5462e573cefa70d8db748",
+    "result": "PASS",
+    "cmd": [
+      "-cpu",
+      "486",
+      "-m",
+      "20",
+      "-display",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-serial",
+      "none",
+      "-debugcon",
+      "file:guest.log",
+      "-boot",
+      "c",
+      "-device",
+      "isa-debug-exit,iobase=0xf4,iosize=0x01",
+      "-monitor",
+      "none",
+      "-rtc",
+      "base=2026-01-15T12:00:00",
+      "-vga",
+      "cirrus",
+      "-drive",
+      "file=guest.img,format=raw,if=ide,index=0",
+      "-accel",
+      "tcg,tb-size=16"
+    ],
+    "staged": "fcce9045829911fb6c6571469fbd670408068a06c31b37ef3ef9be6b86fed386",
+    "exit": 1,
+    "log": "d8bcd904215938bc72fe896d4da04f98530ef9a6ea683e0bfbadc911b2f8c37e",
+    "fsck": "a694861690725fe7ab03773feb83b9dca3177577d18974e6485e350713586f0c",
+    "trace": [
+      "boot_stack_top=0xc01a7000",
+      "call=1 enter=928 wait=944 event=1356 signal=1388 sampled_max=1388 extra_from_enter=460 bytes",
+      "call=2 enter=928 wait=944 event=1356 signal=1388 sampled_max=1388 extra_from_enter=460 bytes"
+    ],
+    "guest": [
+      "S11 00000001 C01A6C60 C01A6C50 C01A6AB4 C01A6A94 C01A6A94 C01A6C50 C01A6C60 C01A6D10 C01A6DA8 C01A6FB8 C01A6D10 C01A6DA8 C01A6FB8 C01A6FB8",
+      "S11 00000002 C01A6C60 C01A6C50 C01A6AB4 C01A6A94 C01A6A94 C01A6C50 C01A6C60 C01A6D10 C01A6DA8 C01A6FB8 C01A6D10 C01A6DA8 C01A6FB8 C01A6FB8",
+      "DIOCTEST: two VMM time-outs signalled two waits: PASS",
+      "DIOCTEST: PASS",
+      "dpmi: client exits with code 0",
+      "ALL TESTS DONE"
+    ]
+  }
+}

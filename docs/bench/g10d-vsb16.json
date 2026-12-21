@@ -1,0 +1,334 @@
+{
+  "scope": "G10d native Windows 98 SE SB16 driver on win98rw. One fresh QCOW2 overlay per case and pair. Functional observations only.",
+  "builds": {
+    "default14": "486 reference",
+    "previous": "486 queue lab b8f0e6b4",
+    "trace": "556e824 queue lab with VQ_TRACE_WAIT=1"
+  },
+  "boot_order": [
+    "trace",
+    "default14",
+    "previous"
+  ],
+  "case_order_per_pair": [
+    "wave",
+    "dos",
+    "ds",
+    "ds-icount"
+  ],
+  "pair_sha256": {
+    "trace": {
+      "W98RW.SYS": "f9859fe2a1fee7ff99bee49451415c67d7ccf2ba16f460e9333f63523cc09f9c",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "26f7596cdde4de9b81508918a0391778f0432e38d5deed6f1f95ae097f753fdc"
+    },
+    "default14": {
+      "W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+      "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+      "kernel.map": "50b59ac917e243f5a7f6e229f4226e7d84fe6a56231c3f6243b05ae13ebfa6ea"
+    },
+    "previous": {
+      "W98RW.SYS": "b8f0e6b46b5668180d798b00949ab25fc56d2040f20512e7699a8ddf85ba7993",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "96ea896366ace3bfa7115e7cae7e669b9935f76cf6ac0241a185419bd09463ee"
+    }
+  },
+  "fixed": {
+    "commands": [
+      "@ECHO OFF",
+      "SET BLASTER=A220 I5 D1 H5 P330 T6",
+      "SET W98RW_SOUND=native",
+      "W98RW /T",
+      "<test_command>",
+      "W32RUN DIOCTEST /T",
+      "DONE"
+    ],
+    "sha256": {
+      "SYSTEM.DAT": "1a95b3247649965940b04d0524ef57b14c376f3af83fe636c629f7bbdf917fc2",
+      "SYSTEM/SBUPDATE.VXD": "dc2605f2d777fcca12fb223b00091776e4b094d5533f23013a39cf92098b1f19",
+      "SYSTEM/CSPMAN.DLL": "09cecdf18d6f6d7bfc05b29e43404768d956480fc416177e72e04c920ebcc132",
+      "SYSTEM/SB16.VXD": "9b31740e35129bed9766f913fccad7d29adc500586c7db6e1d043ffa5a0d3674",
+      "SYSTEM/SBFM.DRV": "6a13eade0ecafaa92a5dd088c5f1a958525a433a670bda91d3452e709e448a93",
+      "SYSTEM/SB16SND.DRV": "c889721b38b55ed913240ec5817c60c20d4e539873d635fcf8b21233f1ba42cb",
+      "SYSTEM/WFM0200.ACV": "ae71d75697b12d28f820762b087e6d23be4e331391932837ad085e1060e90507",
+      "SYSTEM/WFM0200A.CSP": "fecd9e22612ca089412b30a72688544b166d8e84dee4cb09adb1359e9fedca14",
+      "SYSTEM/WFM0201.ACV": "a17ee3d88f2dbc37113a6b20882517f905245270ec988640a32e8653f52cf42a",
+      "SYSTEM/WFM0201A.CSP": "a917422449b168714a955afeabfb7ff825f5e12a79353f499530b0d410ea75b4",
+      "SYSTEM/WFM0202.ACV": "e9767e4b996a587ca4d60a4ae81bb97c8e0661c34ee011613436eab9444f3dae",
+      "SYSTEM/WFM0202A.CSP": "1a366490e6ed0c2bcec52bfe9a81dc61be51f0f3a6ba49ea815de23cb6e71671",
+      "SYSTEM/WFM0203.ACV": "e72f35da00ea237356c5140c3cfe57b1954a995e72fc70b5941a4082c9cd806d",
+      "SYSTEM/WFM0203A.CSP": "edb3a97141d29ef53ad56dcb5995cd095890c3ab9225c5211da559afc3d4153a",
+      "DIOCTEST.VXD": "bddf2060f84a1e831fce586474959fc19cadaffb03dd9d48aa7e9b350f0917dc",
+      "DIOCTEST.EXE": "d3f922479ed810ebd88be4241f2a9c2830f41f4b70f91120c6ad50e34674698a",
+      "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+      "WINMM.DLL": "eed8fff81e9b8582e58feda2a9cf3fdb65f4bf0fe9b5158247c21d24597592ff",
+      "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+      "base_disk": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+      "installed_sb16_disk": "e4691aad8f5e9a61fa0d1b6ee16665dafc5b71ac17e0126369418564ad6191d6",
+      "SNDTEST.EXE": "c26c77546a10caaef85c5e01ad160ceb77522c4093a448013d4fdd955c0372db",
+      "SBTEST.COM": "e541acdeb5b8f754990a3c175b79792545f8c6898d4cd13de5618c464b170500",
+      "DSTEST.EXE": "122f775eed03b0e50f6c2864938d1b0a1bb840cf1a8234437cc83d9475da45b6",
+      "DSOUND.DLL": "754d76d2635718503b43dbf01b629fc718b5d3bfb808a6ce7eb4fed66a8840c3"
+    },
+    "qemu_args": "-cpu 486 -m 20 -display none -no-reboot -nic none -serial none -debugcon file:guest.log -boot c -monitor none -rtc base=2026-01-15T12:00:00 -vga cirrus -accel tcg,tb-size=16 -device isa-debug-exit,iobase=0xf4,iosize=0x01 -drive file=guest.qcow2,format=qcow2,if=ide,index=0 -audiodev wav,id=audio,path=guest.wav -device sb16,audiodev=audio"
+  },
+  "cases": {
+    "wave": {
+      "test_command": "W32RUN SNDTEST /T /W",
+      "icount": null,
+      "AUTOEXEC.BAT_sha256": "aba62d84ef203a3950b4415431b70467dd83050f34b17c14fb418b015041f9c2"
+    },
+    "dos": {
+      "test_command": "SBTEST /T /V",
+      "icount": null,
+      "AUTOEXEC.BAT_sha256": "d3394c037d09a5113183e9afbf99d4f47561d94eeb6abb12f2a1c981a21493c6"
+    },
+    "ds": {
+      "test_command": "W32RUN DSTEST /T",
+      "icount": null,
+      "AUTOEXEC.BAT_sha256": "4454b436f41867de584f56d80f6e73343dbe3899f31e9c244998ec7dbdc175c1"
+    },
+    "ds-icount": {
+      "test_command": "W32RUN DSTEST /T",
+      "icount": "shift=4,align=off,sleep=on",
+      "AUTOEXEC.BAT_sha256": "4454b436f41867de584f56d80f6e73343dbe3899f31e9c244998ec7dbdc175c1"
+    }
+  },
+  "checks": {
+    "transport": "240 s limit, QEMU exit 1, ALL TESTS DONE, no panic, exception or missing stack. All 12 completed and passed qemu-img check on the overlay.",
+    "native": "ROOT\\*PNPB003\\0000 started by sb16.vxd with CR 0. All sampled hardware IRQ 5 targets were c1397640 inside SB16.VXD object 1 (c138c000, 63484 bytes). Counts describe logged samples only.",
+    "playback": "SB16 Wave Out [220] (native) in WinMM. DOS ran in a new VM with an IRQ after each 8-bit and 16-bit transfer.",
+    "one_shot_ms": "DSTEST check 42 expects 280 <= t < 500 for the 300 ms buffer on SB16.",
+    "tone_ms": "scripts/wavcheck.py total detected in 20 ms windows by frequency in Hz. Independent of guest time.",
+    "minimum_tone_ms": {
+      "wave": {
+        "1000": 400,
+        "500": 500
+      },
+      "ds_and_ds_icount": {
+        "2000": 450,
+        "1200": 200
+      }
+    },
+    "vxw": "Null for uninstrumented builds. DIOCTEST passed after the sound probe in every boot. Trace logged only DIOCTEST(01)+000008B4 twice per boot, flags 5, tokens 0, matching return address and stack=8.",
+    "interpretation": "SNDTEST /W and SBTEST /V passed on all pairs. All six DSTEST cases failed check 42 and both tone checks, including default14. No VSB16 Wait_Semaphore observed in the four instrumented boots."
+  },
+  "results": {
+    "trace": {
+      "wave": {
+        "guest": "SNDTEST: PASS (wave checks only)",
+        "dpmi_exits": [
+          0,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "mono_16bit_ms": 523,
+        "stereo_8bit_ms": 325,
+        "tone_ms": {
+          "1000": 440,
+          "500": 620
+        },
+        "wav_pass": true,
+        "vxw": {
+          "VSB16_entries": 0,
+          "DIOCTEST_depth_bytes": [
+            636,
+            500
+          ]
+        },
+        "log_sha256": "1422a4f6e8b08d7107f34ec91e9831d71529db6a2064a0ba7583885f92161c24",
+        "wav_sha256": "525efcacdbf889e43b0e8031e42ac14e8be1d9763a54230b275cf6b8e8e75126"
+      },
+      "dos": {
+        "guest": "SBTEST: PASS",
+        "dpmi_exits": [
+          0
+        ],
+        "irq5_log_samples": 2,
+        "vxw": {
+          "VSB16_entries": 0,
+          "DIOCTEST_depth_bytes": [
+            636,
+            500
+          ]
+        },
+        "log_sha256": "00218ea1e1a5b703aeca5c76da0cc00405777737074ff62d01432f6e5c9df953",
+        "wav_sha256": "d5bb8b4e049a7cc336cfd3a9edf14dce9ab18385def4c17c1c006bc6688ae9c3"
+      },
+      "ds": {
+        "guest": "DSTEST: FAIL 42: a one-shot buffer did not stop at its end",
+        "dpmi_exits": [
+          42,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "one_shot_ms": 185,
+        "tone_ms": {
+          "2000": 40,
+          "1200": 60
+        },
+        "wav_pass": false,
+        "vxw": {
+          "VSB16_entries": 0,
+          "DIOCTEST_depth_bytes": [
+            636,
+            500
+          ]
+        },
+        "log_sha256": "ca1676fc31220dcc91b526cca2bba9f62b2dc978f8f72bc0497e3b7fc6b6f188",
+        "wav_sha256": "fb5c76d3bb9f0dd07c0eb3cab0d860447cbcdcb9f006ef0b66318e601dcaa177"
+      },
+      "ds-icount": {
+        "guest": "DSTEST: FAIL 42: a one-shot buffer did not stop at its end",
+        "dpmi_exits": [
+          42,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "one_shot_ms": 190,
+        "tone_ms": {
+          "2000": 60,
+          "1200": 60
+        },
+        "wav_pass": false,
+        "vxw": {
+          "VSB16_entries": 0,
+          "DIOCTEST_depth_bytes": [
+            636,
+            500
+          ]
+        },
+        "log_sha256": "7effb08edce11ad51fb7b99465eeab096ceb306bd9b7ba463fc642ed3af06534",
+        "wav_sha256": "057b52c8558cf13da808783a0c52c260a96a31f1ae6676e751ebe73ffcd32df3"
+      }
+    },
+    "default14": {
+      "wave": {
+        "guest": "SNDTEST: PASS (wave checks only)",
+        "dpmi_exits": [
+          0,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "mono_16bit_ms": 526,
+        "stereo_8bit_ms": 328,
+        "tone_ms": {
+          "1000": 480,
+          "500": 640
+        },
+        "wav_pass": true,
+        "vxw": null,
+        "log_sha256": "2b1145f1faa3a65ed9f0c657b6247892fae4126f083cb697d5df788225007122",
+        "wav_sha256": "e9c14be3df67099d1a10d9ca6259ad2a62d6c0cde135383b63490c8b1d597036"
+      },
+      "dos": {
+        "guest": "SBTEST: PASS",
+        "dpmi_exits": [
+          0
+        ],
+        "irq5_log_samples": 2,
+        "vxw": null,
+        "log_sha256": "5a0244e18048519eb32aa622ab6d9bf173b103c9c1db13f90e13be1ba83ac213",
+        "wav_sha256": "1e080d7d0fda2db1d6731c2f0c0ebb6b0ddcd119f69d810fee47d7f84f4823d9"
+      },
+      "ds": {
+        "guest": "DSTEST: FAIL 42: a one-shot buffer did not stop at its end",
+        "dpmi_exits": [
+          42,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "one_shot_ms": 182,
+        "tone_ms": {
+          "2000": 20,
+          "1200": 0
+        },
+        "wav_pass": false,
+        "vxw": null,
+        "log_sha256": "7bf5b2ff8077caa60b0a568f02c99c6d3bfc722180cde56fde5830d9aba27de0",
+        "wav_sha256": "397c41783bf36d659c53a7ee42f2e3310e46661050b68084cbb1654713db3d86"
+      },
+      "ds-icount": {
+        "guest": "DSTEST: FAIL 42: a one-shot buffer did not stop at its end",
+        "dpmi_exits": [
+          42,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "one_shot_ms": 190,
+        "tone_ms": {
+          "2000": 60,
+          "1200": 60
+        },
+        "wav_pass": false,
+        "vxw": null,
+        "log_sha256": "dbcd4a6601e0fa05bd384a02c241aae2c4bb694ae6c068bc795133e6ae475bfb",
+        "wav_sha256": "057b52c8558cf13da808783a0c52c260a96a31f1ae6676e751ebe73ffcd32df3"
+      }
+    },
+    "previous": {
+      "wave": {
+        "guest": "SNDTEST: PASS (wave checks only)",
+        "dpmi_exits": [
+          0,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "mono_16bit_ms": 531,
+        "stereo_8bit_ms": 332,
+        "tone_ms": {
+          "1000": 460,
+          "500": 720
+        },
+        "wav_pass": true,
+        "vxw": null,
+        "log_sha256": "5c3b80ba9b1699e4774995ea2fe3ecfc3991311bfd76bf2d37153d57a9c7a939",
+        "wav_sha256": "37acf3134048760ac627402a1fd385ca6550186740fc71ffe65f63385c206da5"
+      },
+      "dos": {
+        "guest": "SBTEST: PASS",
+        "dpmi_exits": [
+          0
+        ],
+        "irq5_log_samples": 2,
+        "vxw": null,
+        "log_sha256": "1fe2054b9855a1c384a65fcef83e212e44fd6dc83e0e8669dced4a8f87e16606",
+        "wav_sha256": "f4bc39d75813df1db4bfe6ae6ad985db689db94168d734c79c1658138f8c5616"
+      },
+      "ds": {
+        "guest": "DSTEST: FAIL 42: a one-shot buffer did not stop at its end",
+        "dpmi_exits": [
+          42,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "one_shot_ms": 185,
+        "tone_ms": {
+          "2000": 0,
+          "1200": 60
+        },
+        "wav_pass": false,
+        "vxw": null,
+        "log_sha256": "7ffbecbe3679182e3c000a4376a8a6a2823d4492589de7d668a7914e864f35f0",
+        "wav_sha256": "9146bc012a39114ad31b9e52df7375b0218f2bccb6b05989076d021d46d0844e"
+      },
+      "ds-icount": {
+        "guest": "DSTEST: FAIL 42: a one-shot buffer did not stop at its end",
+        "dpmi_exits": [
+          42,
+          0
+        ],
+        "irq5_log_samples": 4,
+        "one_shot_ms": 190,
+        "tone_ms": {
+          "2000": 60,
+          "1200": 60
+        },
+        "wav_pass": false,
+        "vxw": null,
+        "log_sha256": "b94de721874d9bfb4770c037c63045ef8227c39ce6bc5b56173cf1153c604910",
+        "wav_sha256": "9f25b57e125e5f4fc96a12f87a873987fe0a16086853a05596671c8174723c87"
+      }
+    }
+  }
+}

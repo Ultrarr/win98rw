@@ -1,0 +1,85 @@
+{
+  "description": "FATFSD through IOS, two FAT16 IDE volumes. Plain QEMU 486 20 MiB. First fill KFS on C then create short and long names on D. Separate heap builds refuse the first allocation on each name. See docs/BENCH.md. Original oldheap skipped the second planned refusal. oldheap2 and trialheap2 key the first refusal to the distinct path lengths in this exact sequence.",
+  "cases": {
+    "ref": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c01743a0", "FSDCAP count=124 expected=4 error=4 present=1 retry=80", "FSDCAP count=124 expected=4 error=4 present=1 retry=80", "FSDCAP done", "dpmi: client exits with code 1"],
+      "fsck": [0, 0]
+    },
+    "old": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c0174260", "FSDCAP count=124 expected=4 error=4 present=1 retry=80", "FSDCAP count=124 expected=4 error=4 present=1 retry=80", "FSDCAP done", "dpmi: client exits with code 1"],
+      "fsck": [0, 0]
+    },
+    "now": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c0174290", "FSDCAP count=124 expected=4 error=4 present=1 retry=80", "FSDCAP count=124 expected=4 error=4 present=1 retry=80", "FSDCAP done", "dpmi: client exits with code 1"],
+      "fsck": [0, 0]
+    },
+    "trial": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c01742e0", "FSDCAP count=124 expected=4 error=4 present=0 retry=0", "FSDCAP count=124 expected=4 error=4 present=0 retry=0", "FSDCAP done", "dpmi: client exits with code 0"],
+      "fsck": [0, 0]
+    },
+    "oldheap": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c0174290", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=1 retry=80", "FSDCAP count=0 expected=8 error=0 present=1 retry=80", "FSDCAP done", "dpmi: client exits with code 1"],
+      "fsck": [0, 0]
+    },
+    "trialheap": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c01742e0", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=0 retry=0", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=0 retry=0", "FSDCAP done", "dpmi: client exits with code 0"],
+      "fsck": [0, 0]
+    },
+    "oldheap2": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c0174290", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=1 retry=80", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=1 retry=80", "FSDCAP done", "dpmi: client exits with code 1"],
+      "fsck": [0, 0]
+    },
+    "trialheap2": {
+      "transcript": ["kfs: D: FAT16 on ata1 at sector 63 is left to a file system driver (W98RW_FATFSD)", "ios: D: is the partition of type 4 at sector 63 of disk 1 (DCB c0260290)", "fatfsd: D: FAT16 through IOS, 16071 clusters of 4 sectors", "ifs: D: mounted by the FSD at c01742e0", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=0 retry=0", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=0 retry=0", "FSDCAP done", "dpmi: client exits with code 0"],
+      "fsck": [0, 0]
+    }
+  },
+  "sha256": {
+    "capfsd.py": "7aafe7a9d8a39d4bbdc8e3ac4e2272c6dbc68d7a12686dea8ac168115268b52b",
+    "capfsd.c": "519b97a7da2f1f8d43710baa40569d23429c427d3be35d499e2c2c3536e1366f",
+    "capfsdboot.py": "d1ab4b20550bc2ce90e44fe873c1cf6680cfdd86080882b57e5cd47216950f20",
+    "capfsd.ps1": "c784ed160f9b5c31bdb8438833c33ec909e6b9b8e76c6e77a3f2a4e1734c2563",
+    "FSDCAP.EXE": "0da36385ad90bae62d89c365887ed2d155dda7630369ddf6e72c42ed45c09a9a",
+    "FSDHEAP.EXE": "8957fd83fa55d1fde060065d9fb14491f5b38b3153893c8a58ecdd8320d1aae6",
+    "press-D3.img": "2b0dfc8caae816df8e97da1be872bb22b0e7d3029365c7b35169a02d9b4d647c",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "capfsd-control/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "capfsd-trial/W98RW.SYS": "f747148011ccf729ac43972f2aaebb18a0e58dd82dc4e35a968ef1f2cfd9d248",
+    "capfsd-oldheap/W98RW.SYS": "b158b92db0486fd1d6fa1ac2fc45539b9531f86491a3f26c847981ba32da2a10",
+    "capfsd-trialheap/W98RW.SYS": "fdaffb229d67d9876526b08264e456beef1e1d7db1dd71dfd909a27157e6ca16",
+    "vxdfsdref-fd1.log": "0e421c4271d68b2099117200fc0c3e3a4240f3695dbd59f5cc14e3026b0c841f",
+    "vxdfsdold-fd1.log": "6dfb25bd3564436104ca426066e96708cc137ff0c2edfaeda8d5a55e54ea9d73",
+    "vxdfsdnow-fd1.log": "4cba9c73730c82d13fe7e1bbd3251b3fec0de53363ae796e3aecbbf9301a1eaf",
+    "vxdfsdtrial-fd1.log": "58a0d56aad67726734b6de0971bbd3dcf44f77e8e8d724c84867dfc43849806d",
+    "vxdfsdoldheap-fd1.log": "f08d3fd2988a5449e9d797177f0ac90fe3dfbcb8d6a7f77d76f68548d7fb516c",
+    "vxdfsdtrialheap-fd1.log": "6701a4bc5f7599f1fb4140d34617111c5d2187de021194d8fcad7088f6253437",
+    "vxdfsdref-fd1-run.fsck": "83325fd3903feb577febf7a7acc269baa8ed3994ff2463749527c36b1b90082f",
+    "vxdfsdref-fd1x-run.fsck": "d6f50f2f95112e9ab902b3156ebf45a1afb30f600f2c721c54106de49d8a319e",
+    "vxdfsdold-fd1-run.fsck": "5676d67b7676d86c3e4d55f97b27dba3e1c6dae812d4f6e5878a980fd18720d7",
+    "vxdfsdold-fd1x-run.fsck": "fc8561a93941db09575717d681ed03b86538242a1ebc5b87a501f6df034a5666",
+    "vxdfsdnow-fd1-run.fsck": "8d6924c3a544c3744cc4da7bd713de284b1bc25d6657bfcd36bea1aa02e29ec4",
+    "vxdfsdnow-fd1x-run.fsck": "d15b3dba76bde9d7589081bf114d3ccdc331b8ea887f1f7deb5b76feb4029642",
+    "vxdfsdtrial-fd1-run.fsck": "a9abc180ab8f26efa22683b02823c2bfb3fe7745a118e0affab99a38561606a9",
+    "vxdfsdtrial-fd1x-run.fsck": "b1762946f25fc20dc55730fffaf81c7dca6bbdcd3b35983cf8aae7ae4666b275",
+    "vxdfsdoldheap-fd1-run.fsck": "abd8da6673ba2dad0cb5e4339474b168239182c087e2661b3e6b60bb61a3be4d",
+    "vxdfsdoldheap-fd1x-run.fsck": "119fd9f3fe5f97133672e76458b48b7e2847b5d2268adaca7104c5c5abbeb286",
+    "vxdfsdtrialheap-fd1-run.fsck": "e46dbf614d30c81dd61b88f5e611df6cd2834726e0f6a1d79f0cf08918c7374a",
+    "vxdfsdtrialheap-fd1x-run.fsck": "a9ab7c2ef96a373a0debb9d127802c9f56322f73feb87c3c846a946579e0c08c",
+    "capfsd-oldheap2.c": "56ad54a46d7ec22c1007469b169262317eaae37a7fdf0904606dc29133d4807e",
+    "capfsd-oldheap2/W98RW.SYS": "08e97a2c828d0e6be223c5546e22576d3c8978411d828dff29f9c4f92b20ed90",
+    "capfsd-trialheap2.c": "d14ff9b98fe7908d346e4b27b87b9e9885f2c15ae44c35b1b29fa9a0c7c9672e",
+    "capfsd-trialheap2/W98RW.SYS": "7e5a635b0bbbe26bca6331959a81574fa377c7702baaae03ca8c8bbc51361e77",
+    "capfsdretry.py": "cd2627bbea66249432d06ff1b7ef3614fb3c1ee09d3246ccab6f5854cc5e967e",
+    "capfsd2.ps1": "ee0c9c82d56219d1bfe11fea68e7f58778268bfea25423aeb10537adfdfbbefb",
+    "vxdfsdoldheap2-fd2.log": "368047949743575dc6e54d7b0f675c09e05efd540d1fab0e5ed105f434b91885",
+    "vxdfsdoldheap2-fd2-run.fsck": "61ee5a8974f672a158232d6af7f0367b3b429990847e902ca90eb03ba063413e",
+    "vxdfsdoldheap2-fd2x-run.fsck": "2b947c356eb85eb29fa01a9ef3e141fd4d2e3607f44b24e5825492a425cc61b0",
+    "vxdfsdtrialheap2-fd2.log": "258a14e72b32ed188e1ba0344e7b14a8f2b9e61f29842c044a0d665729373d6d",
+    "vxdfsdtrialheap2-fd2-run.fsck": "cceb44a2a5554517da5188ddcf8f0495f221c41673be524efc25dfce787a47e6",
+    "vxdfsdtrialheap2-fd2x-run.fsck": "d1a32d08605983ae61cf495664689f98e6f852ddd274d5a7f6d34064671ed687"
+  }
+}

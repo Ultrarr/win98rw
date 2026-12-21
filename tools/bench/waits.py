@@ -62,7 +62,7 @@ def memory(rows):
     return values
 
 
-def parse(path, probe, cold=False, dual=False):
+def parse(path, probe, cold=False, dual=False, *, with_base=False):
     lines = path.read_bytes().decode("latin-1").splitlines()
     if any("FAIL" in s or "panic:" in s.lower() or "watchdog:" in s for s in lines):
         raise ValueError(f"{path}: failed guest check")
@@ -113,6 +113,8 @@ def parse(path, probe, cold=False, dual=False):
     else:
         spec = {name: "ms cpu_pct tick_late_max_ms ticks" for name in READS}
         spec.update(WRITE="ms", BG="total_pct", FLUSH="ms", READ="kb_per_s ms")
+        if with_base:
+            spec["BASE"] = "rounds_per_100ms tsc_per_ms"
         valid = (all(rows.get(name, {}).get("bytes") == 2097152 for name in READS)
                  and rows.get("READ", {}).get("bytes") == 4194304)
         valid &= list(rows) == ["BASE", "WRITE", "BG", "FLUSH", "READ", *READS, "done"]
@@ -130,8 +132,8 @@ def parse(path, probe, cold=False, dual=False):
     return values
 
 
-def samples(paths, probe, cold=False, dual=False):
-    runs = [parse(path, probe, cold, dual) for path in paths]
+def samples(paths, probe, cold=False, dual=False, *, with_base=False):
+    runs = [parse(path, probe, cold, dual, with_base=with_base) for path in paths]
     return {k: [run[k] for run in runs] for k in runs[0]}
 
 
@@ -178,7 +180,13 @@ def main():
         check_profile(a.logs, a.case)
         probe = {"wait": "WAITPROBE", "disk": "DISKBG", "memory": "MEMCHECK"}[a.case.split("-")[0]]
         current = samples(a.logs, probe, cold=a.case in ("wait-cold", "wait-cold-tsc"),
-                          dual=a.case == "wait-cold-tsc")
+                          dual=a.case == "wait-cold-tsc", with_base=True)
+        report = {a.case: current}
+        if probe == "DISKBG":
+            # Keep the denominators in log order without changing reference metrics.
+            report[a.case + "-calibration"] = {
+                key: current.pop("BASE." + key) for key in ("rounds_per_100ms", "tsc_per_ms")
+            }
         refs = {}
         for name in ("fixed", "prev", "control"):
             path = getattr(a, name)
@@ -190,7 +198,7 @@ def main():
         if a.out:
             if a.out.exists() and any(a.out.samefile(path) for path in inputs):
                 p.error("output would overwrite an input")
-            a.out.write_text(json.dumps({a.case: current}, indent=2) + "\n", encoding="utf-8")
+            a.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     except (KeyError, OSError, TypeError, ValueError) as err:
         p.error(str(err))
     print(f"{a.case}, {len(a.logs)} runs")
