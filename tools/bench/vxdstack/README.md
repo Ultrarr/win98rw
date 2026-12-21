@@ -729,3 +729,115 @@ in place of the IFS disk and omit the CD. Put SE's `VMM32/VFAT.VXD`,
 `W32RUN FATW32 /T`, `FATDOS /T R` and `DONE`. Check that the D: mount
 callback belongs to VFAT and require FATDOS CREATED, FATW32 PASS and
 FATDOS PASS. This checks one boot without a remount.
+
+## Control the order of posts and process termination
+
+Use [boot_v14](#guest-disks) in Bash. Start with a clean queue directory
+and save the previous kernel, map and matching DLL separately. Build
+both probes with tracing off.
+
+```sh
+set -e
+t=tools/bench/vxdstack
+d=build/vxdstack
+q="$d/queue"
+vc="$d/controlled-runs"
+base=build/test.img
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" VQ_STACK_PAGES=1 \
+    VQ_TRACE_WAIT=0 VQ_RETRY_UNLOAD=0 VQ_PREEMPTIBLE=0 v14-lab vq-runtime vq-controlled vq-perf
+mkdir "$vc"
+sha256sum "$q/VCTEST.EXE" "$q/EXITVXD.VXD" > "$vc/pair.sha256"
+```
+
+Set `SE_VC_DISK` to a fresh [disposable SE copy](#record-the-se-reference-first)
+with an empty StartUp folder. SE uses its own runtime. Watch the E9 log
+and quit the monitor at `VC DONE` or `VC FAIL`. Reject a timeout.
+
+```sh
+disk="${SE_VC_DISK:?set SE_VC_DISK to the disposable SE copy}@@32256"
+mcopy -i "$disk" "$q/EXITVXD.VXD" ::/
+mcopy -i "$disk" "$q/VCTEST.EXE" "::/WINDOWS/START MENU/PROGRAMS/STARTUP/"
+timeout 330 qemu-system-i386 -cpu 486 -m 20 -accel tcg,tb-size=16 -vga cirrus \
+    -display none -no-reboot -nic none -serial null -serial null -monitor stdio \
+    -boot c -rtc base=2026-01-15T12:00:00 -debugcon "file:$vc/se.log" \
+    -drive "file=$SE_VC_DISK,format=raw,if=ide,index=0,snapshot=on"
+python3 "$t/controlled_check.py" se "$vc/se.log" > "$vc/se.json"
+for ram in 8 20; do
+    sha256sum -c "$vc/pair.sha256"
+    V14_UART=2 V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VCTEST V14_DRIVER=EXITVXD \
+        boot_v14 "$vc/rw-$ram" "$q" "$q/VCTEST.EXE" "$q/EXITVXD.VXD" -accel tcg,tb-size=16
+    python3 "$t/controlled_check.py" rw "$vc/rw-$ram/guest.log" \
+        --reference "$vc/se.log" > "$vc/rw-$ram.json"
+done
+```
+
+Only the parent posts. The timers acknowledge entry into the driver.
+Round 1 waits for the worker's user return X before requesting exit Z.
+Rounds 2 and 3 request exit with one and three workers blocked.
+Round 4 waits for one of three workers to reach X before Z and releases
+the remaining two afterwards. In round 5 the child prints A and spins
+in its EXE. Require the win98rw kernel to report `active=1` only here.
+Expect code 77 and wait status 258 while any forced return is outstanding,
+then status 0 and code 77. Compare the return IDs, child close and final
+unload. On win98rw, require `held=0` in each `VCK` record and `forced`
+counts of 0, 1, 3, 2 and 1 in round order. Repeat with new output paths
+for three boots per configuration. Inspect the FAT reports.
+
+### Delay a post past the synchronous wait timeout
+
+Use a fresh SE disk and a new output directory. Build the long case
+separately to keep the original five rounds and their hashes available.
+
+```sh
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" vq-late
+sha256sum "$q/late/VCTEST.EXE" "$q/EXITVXD.VXD"
+```
+
+Repeat the SE and win98rw commands above using `$q/late/VCTEST.EXE`
+in place of `$q/VCTEST.EXE` everywhere, including the hash checks.
+Keep the installed filename VCTEST.EXE. Pass `--late` to both checker
+commands and use the long SE log for `--reference`. Allow time for the
+31.5 second hold in addition to boot. The child's open must keep the
+driver loaded while the parent closes and reopens its own handle.
+Require LCOK without another init, a second 258/77 poll after at least
+31 seconds, one post and return, no X, final 0/77 and a single unload.
+The completion is deliberately late. There is no driver cancellation
+or synthetic timeout signal.
+
+## Compare ordinary DeviceIoControl calls
+
+Continue with the same build. Set `REF486` and `PREVIOUS` to directories
+holding `W98RW.SYS`, `kernel.map` and `KERNEL32.DLL` from the original
+486 reference and the preceding queue version respectively. Use one
+[VPTEST.EXE](perf.c) and one ordinary DIOCTEST.VXD throughout. Stop
+other builds and run the nine boots serially.
+
+```sh
+vp="$d/perf-runs"
+mkdir "$vp"
+sha256sum "$q/VPTEST.EXE" "$q/DIOCTEST.VXD" > "$vp/pair.sha256"
+pairs=("${REF486:?set REF486}" "${PREVIOUS:?set PREVIOUS}" "$q")
+for r in 0 1 2; do
+    for p in 0 1 2; do
+        i=$(( (r + p) % 3 ))
+        pair=${pairs[i]}
+        run="$vp/round-$((r+1))-pair-$i"
+        sha256sum -c "$vp/pair.sha256"
+        V14_UART=0 V14_RAM=20 V14_DLL="$pair/KERNEL32.DLL" V14_EXE=VPTEST V14_DRIVER=DIOCTEST \
+            boot_v14 "$run" "$pair" "$q/VPTEST.EXE" "$q/DIOCTEST.VXD" \
+                -accel tcg,tb-size=16 -icount shift=5,sleep=off
+        grep -a '^VP ' "$run/guest.log"
+    done
+done
+```
+
+Require one driver load and unload, `VP QPC=1193182 block=128 warm=3 calls=2304`,
+rounds 1 through 9, `VP DONE`, client exit zero, `ALL TESTS DONE` and
+clean FAT reports. For each operation, take the median block ticks per
+boot, then the median of the three boot medians. Multiply by
+`1000000 / (1193182 * 128)` for simulated microseconds per checked call.
+Keep the adjacent counter pair (`base`) separate. Both the six-byte
+reverse and the counter query use ordinary dispatch. This measures
+overhead on that path and excludes stack switching and blocked waits.

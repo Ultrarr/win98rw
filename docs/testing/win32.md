@@ -686,6 +686,17 @@ request, exit code 77 and WAIT_TIMEOUT on the process handle. Then
 release the wait. Require one driver return (R), no worker application
 marker (X), complete cleanup and a signalled process handle with code 77.
 
+Use [VCTEST](../../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
+for these two orders and repeat with three workers. Leave the final
+signal outstanding until a second poll still gives 258 and code 77.
+For the mixed case require exactly one X before Z and two forced
+completions. For the busy child require A before Z and the kernel's
+`active=1` on that round alone. Compare the order of driver returns
+separately from the child close relative to the parent's log. Count
+both closes, one unload after the last close, every parked page and
+each release. Run the [ordinary call comparison](../../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+separately from the functional boots.
+
 Require the nested callback to consume its own semaphore while
 the original thread is still blocked. Track the stack of the waiting
 handle separately from the one making the nested call. Check both the

@@ -4636,6 +4636,108 @@ driver runs. G04 produced none. A real driver parked during external
 termination has yet to be demonstrated. All new paths remain confined
 to the diagnostic build.
 
+### G10d controlled termination on 486
+
+See the [boot traces, stack counts and hashes](bench/g10d-controlled.json).
+The [VCTEST procedure](../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
+gives the parent exclusive control over the semaphore. Each child
+worker enters EXITVXD and arms a timer that acknowledges entry without
+releasing the wait. The parent can put a signal on either side of a
+successful TerminateProcess call. This removes the timer ambiguity in
+[VXTEST](#g10d-external-termination-and-nested-calls).
+
+Three Windows 98 SE boots at 20 MiB and three win98rw boots at each of
+8 and 20 MiB used the same two binaries on QEMU TCG 486. The driver
+returned in the same order in all nine boots. The first round's child
+close preceded the parent's success log on win98rw and followed it on
+SE. In both systems the first worker had already returned to user mode
+before the parent requested termination.
+
+| Round | State at request | Worker returns to the EXE | Forced completions in win98rw |
+|---|---|---:|---:|
+| 1 | One call already complete | 1 | 0 |
+| 2 | One waiter | 0 | 1 |
+| 3 | Three waiters | 0 | 3 |
+| 4 | One of three already complete | 1 | 2 |
+| 5 | One waiter and a controller spinning in its EXE | 0 | 1 |
+
+With a wait outstanding, the first poll returned WAIT_TIMEOUT (258)
+and exit code 77. The three-worker cases still returned 258 and 77
+with exactly one signal withheld. After the last driver return, the
+child closed its handle and the parent observed status 0 and code 77.
+The parent's final close unloaded the driver. The kernel released all
+nine pages allocated across five rounds per boot, with at most three
+live at once. The maximum observed depth was 1,024 bytes per stack.
+
+The private kernel selects the child's address space and drains posted
+tokens on the controller. A completed worker stays out of the runnable
+set until KERNEL32 reaps it. Round 5 exercises a second entry path.
+On a safe return to the child EXE, the kernel uses the registered
+exception dispatcher on the controller's own stack. The paired DLL
+enters termination before calling any application handler. The kernel
+checks the flat code and expand-down data selectors used by W32RUN
+and reserves room for the dispatcher without using its shared spare
+stack. Only round 5 reported `active=1`.
+
+These probes cover a single terminating child with a valid controller
+stack and eventual completion of all requests. They leave permanent
+loss of a signal, simultaneous process exits, an unavailable controller
+and blocking inside an external driver open. Normal builds are unchanged.
+
+#### Late signal after reopening the parent handle
+
+The [long case](../tools/bench/vxdstack/README.md#delay-a-post-past-the-synchronous-wait-timeout)
+closes the parent's handle and reopens EXITVXD while the child still
+owns a pending request. Both SE boots kept the driver resident. The
+parent still observed 258 and 77 after 31,722 and 31,770 guest ms.
+One post then completed the request and allowed teardown.
+
+The [first win98rw run](bench/g10d-late.json) at 20 MiB panicked on that post after 31,516 ms.
+The resumed service tested the synchronous loop's 30 s timeout before
+looking at the newly posted token. A selected continuation now checks
+the semaphore again before the timeout test. Synchronous callers keep
+the original timeout. At 8 and 20 MiB, the delayed polls returned
+258/77 after 31,570 and 31,522 ms respectively. The driver completed
+once, the process signalled with 77 and the final close unloaded it.
+The durations record a lower bound on the hold, not a speed comparison.
+
+The [regression boots](bench/g10d-controlled-regressions.json) repeated
+VXTEST and VLTEST at 20 MiB and VBTEST at 8 MiB before and after the
+timeout fix. The first two matched their SE references. VBTEST kept
+the known first-round order 231 against 213 on SE. The other three
+rounds matched. All six FAT checks passed, as did the six regular and
+two late-post VCTEST volumes on the final kernel.
+
+#### Ordinary device call cost
+
+The [two interleaved series](bench/g10d-controlled-perf.json) used
+[VPTEST](../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+with the same DIOCTEST.VXD. Each of 18 boots made 2,304 checked calls.
+QEMU TCG used `-cpu 486 -m 20 -icount shift=5,sleep=off`. Each cell is
+the median of three per-boot medians, in simulated microseconds per
+call including the result check. This measures ordinary dispatch.
+It does not measure a physical 486 or the latency of a parked call.
+
+| Kernel and matching KERNEL32 | Reverse six bytes | Read counters |
+|---|---:|---:|
+| Original 486 reference | 42.029 | 37.040 |
+| Previous G10d queue | 44.406 | 39.476 |
+| Controlled termination, probe names checked on every call | 44.727 | 39.796 |
+| Controlled termination, probe type cached at open and active exit enabled | 43.280 | 38.356 |
+| Late-post fix, three additional boots | 43.286 | 38.356 |
+
+Checking another name on every request raised the two medians by
+0.72% and 0.81% over the previous queue. The second build classifies
+the DDB once per open and skips inactive return hooks. It improved on
+the previous queue by 2.54% and 2.84%. The remaining overhead against
+the original reference was 2.98% and 3.55%. The two builds also differ
+in handling the busy controller, so the comparison measures the combined
+change. Three additional boots on the final kernel reused the same
+client, driver and controls. Their medians changed by one tick and
+zero ticks per 128 calls. The final results were 2.52% and 2.84%
+faster than the previous queue and 2.99% and 3.55% slower than the
+original reference. All 21 FAT checks passed.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

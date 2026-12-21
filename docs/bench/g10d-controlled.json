@@ -1,0 +1,1141 @@
+{
+  "source": "68bad41 + private VCTEST lab",
+  "platform": "QEMU TCG 486, IDE, Cirrus, two null UARTs, no network or icount. SHA-256 hashes.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "se_base": "f814fbef87b674e417cbdddd28569c3ff30dc93818b7c21c44bcfb771d8b7f51",
+  "rw_base": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "pair": {
+    "VCTEST.EXE": "438cb924a94988437e1e9421c5e8d67a66b7dcd5bc2da18fdde4f0b54ffd78a0",
+    "EXITVXD.VXD": "e5e5f99c8379b4a88479fbe8a337827126a3a0ab0397891bbb5525fc7b0f739b"
+  },
+  "kernel": {
+    "W98RW.SYS": "b8f0e6b46b5668180d798b00949ab25fc56d2040f20512e7699a8ddf85ba7993",
+    "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+    "kernel.map": "96ea896366ace3bfa7115e7cae7e669b9935f76cf6ac0241a185419bd09463ee"
+  },
+  "startup": {
+    "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+    "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+    "AUTOEXEC.BAT": "94c8cb070aded98ef06eeeba4891780a8b363cdbd7e52a40ef78dd579a3ef974"
+  },
+  "checker": "96dea3aab71b60fe28efd4123393777b8a7423728a92f53b1bf1b57ff3dcbd23",
+  "commands": {
+    "SE": [
+      "-cpu",
+      "486",
+      "-m",
+      "20",
+      "-display",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-serial",
+      "null",
+      "-serial",
+      "null",
+      "-debugcon",
+      "file:guest.log",
+      "-boot",
+      "c",
+      "-monitor",
+      "none",
+      "-rtc",
+      "base=2026-01-15T12:00:00",
+      "-vga",
+      "cirrus",
+      "-accel",
+      "tcg,tb-size=16",
+      "-drive",
+      "file=../disk.qcow2,format=qcow2,if=ide,index=0,snapshot=on"
+    ],
+    "rw20": [
+      "-cpu",
+      "486",
+      "-m",
+      "20",
+      "-display",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-serial",
+      "null",
+      "-serial",
+      "null",
+      "-debugcon",
+      "file:guest.log",
+      "-boot",
+      "c",
+      "-device",
+      "isa-debug-exit,iobase=0xf4,iosize=0x01",
+      "-monitor",
+      "none",
+      "-rtc",
+      "base=2026-01-15T12:00:00",
+      "-vga",
+      "cirrus",
+      "-drive",
+      "file=guest.img,format=raw,if=ide,index=0",
+      "-accel",
+      "tcg,tb-size=16"
+    ],
+    "rw8": [
+      "-cpu",
+      "486",
+      "-m",
+      "8",
+      "-display",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-serial",
+      "null",
+      "-serial",
+      "null",
+      "-debugcon",
+      "file:guest.log",
+      "-boot",
+      "c",
+      "-device",
+      "isa-debug-exit,iobase=0xf4,iosize=0x01",
+      "-monitor",
+      "none",
+      "-rtc",
+      "base=2026-01-15T12:00:00",
+      "-vga",
+      "cirrus",
+      "-drive",
+      "file=guest.img,format=raw,if=ide,index=0",
+      "-accel",
+      "tcg,tb-size=16"
+    ]
+  },
+  "boots": [
+    {
+      "guest": "SE",
+      "boot": 1,
+      "ram_MiB": 20,
+      "log": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "traces": [
+        "OIYODW1G1!PR1XZ term=1C final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": false,
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZ term=1C final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "mid": 258,
+          "order": "123",
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "mid": 258,
+          "order": "123",
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "overlay": "f63b29fb9e132347fdd28ec1c0090c8d6ed9941a55e3cf3dd9c300030c6c58fb"
+    },
+    {
+      "guest": "SE",
+      "boot": 2,
+      "ram_MiB": 20,
+      "log": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "traces": [
+        "OIYODW1G1!PR1XZ term=1C final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": false,
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZ term=1C final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "mid": 258,
+          "order": "123",
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "mid": 258,
+          "order": "123",
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "overlay": "f63b29fb9e132347fdd28ec1c0090c8d6ed9941a55e3cf3dd9c300030c6c58fb"
+    },
+    {
+      "guest": "SE",
+      "boot": 3,
+      "ram_MiB": 20,
+      "log": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "traces": [
+        "OIYODW1G1!PR1XZ term=1C final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": false,
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZ term=1C final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "mid": 258,
+          "order": "123",
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "mid": 258,
+          "order": "123",
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "final": 0,
+          "order": "1",
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "overlay": "f63b29fb9e132347fdd28ec1c0090c8d6ed9941a55e3cf3dd9c300030c6c58fb"
+    },
+    {
+      "guest": "win98rw",
+      "boot": 1,
+      "ram_MiB": 20,
+      "log": "82d16dfd6accf77f7bdb35f5508d322449d2515590c091ece6152fc2e7f86b77",
+      "traces": [
+        "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "26a920cb4555df63fcb71e80c9a08f82c6b88b69916555cbbde04fef4220b3fe",
+      "staged": "d80bc8d80e7abfe9c9b558c5951452f4f184b12a4cebab80faa2459acc6e769d",
+      "client_exit": 0,
+      "reference": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "exact_matches": []
+    },
+    {
+      "guest": "win98rw",
+      "boot": 2,
+      "ram_MiB": 20,
+      "log": "041848c6bfa6fec0c3d61057651766cceee75f33a90db45137ef597bf55ef1c4",
+      "traces": [
+        "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "193692377af12d4497e591e7080e80705e3eb9877c40594873ad694125c98370",
+      "staged": "ac679aae0d39dcaffe302865e1913284e1353ffeec4e626088ba30d1a35fa404",
+      "client_exit": 0,
+      "reference": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "exact_matches": []
+    },
+    {
+      "guest": "win98rw",
+      "boot": 3,
+      "ram_MiB": 20,
+      "log": "8b24a7798c6f35dd868e7eb0adde496422a14940600ac10f93b72b1ee73fa5e9",
+      "traces": [
+        "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "97ac45aa06018fe9bfc87e1baa049ecc6f79df3d20112875ea91df778ccda5d3",
+      "staged": "d660f85214fca5d5ac579c90f21f1b4bc6186419a41ce9f587ff5c9c72b3547c",
+      "client_exit": 0,
+      "reference": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "exact_matches": []
+    },
+    {
+      "guest": "win98rw",
+      "boot": 1,
+      "ram_MiB": 8,
+      "log": "0e97bfe612d13e15d42bd14c9c1ac41fb0e8358ad3b1549bed05985f15ffd1e5",
+      "traces": [
+        "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "b9558ab1b4931efb75d2fcf590c744262968a434a8eeb66d6b5e8300e13eee1d",
+      "staged": "8c4daac2b7cdaf5fbf944b07815480c2d8a6b0ab324d7231de9f036070e54e04",
+      "client_exit": 0,
+      "reference": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "exact_matches": []
+    },
+    {
+      "guest": "win98rw",
+      "boot": 2,
+      "ram_MiB": 8,
+      "log": "5e7d56249962e3f1754362fd079cee0d9a5b344e03333395c652d032f1ddc961",
+      "traces": [
+        "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "eda79ee93c71c4babb3fc9f15d68a82358f24560943a65bd3c047ab8bafc1d20",
+      "staged": "01d1ffb897f55b00f1904d9094959042bd666513e88faf300f3d01e8528b974a",
+      "client_exit": 0,
+      "reference": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "exact_matches": []
+    },
+    {
+      "guest": "win98rw",
+      "boot": 3,
+      "ram_MiB": 8,
+      "log": "d505f64540bab8bd18a6c270670039215f7dc80f344be57382a9a8d253b79041",
+      "traces": [
+        "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+        "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+        "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK"
+      ],
+      "rounds": [
+        {
+          "close_before_term_log": true,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 0,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 1,
+          "term": 1,
+          "trace": "OIYODW1G1!PR1XZC term=1 final=0 code=77LCUK",
+          "user_returns": 1,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 2,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 3,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 3,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!Z term=1 wait=258 code=77PR1PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 2,
+          "held": 0,
+          "mid": 258,
+          "order": "123",
+          "pages": [
+            3,
+            3
+          ],
+          "parked": 3,
+          "resumed": 3,
+          "round": 4,
+          "term": 1,
+          "trace": "OIYODW1G1W2G2W3G3!PR1XZ term=1 wait=258 code=77PR2 mid=258 code=77PR3C final=0 code=77LCUK",
+          "user_returns": 1,
+          "wait": 258,
+          "waiters": 3
+        },
+        {
+          "active": 1,
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 5,
+          "term": 1,
+          "trace": "OIYODW1G1!AZ term=1 wait=258 code=77PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "a5ccec24eeb17ac1eac2a19559436bc696801c16f5346ad2db20120a63d5a00b",
+      "staged": "26be3d1e391d6345a7c6e01315d43327502c2fd02428da14a0f7e6f3f2cddf24",
+      "client_exit": 0,
+      "reference": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "exact_matches": []
+    }
+  ],
+  "orders": [
+    "1",
+    "1",
+    "123",
+    "123",
+    "1"
+  ]
+}

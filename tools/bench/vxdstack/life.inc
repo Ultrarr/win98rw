@@ -108,10 +108,52 @@ int vq_external(u32 as, u32 *target)
 {
     if (!q.life || !q.held || q.as != as || vm_cur != q.vm)
         return 0;
-    VQ(H->cur_as != q.as && q.delayed && !q.signaller && q.held == 1 && !q.external);
+    VQ(H->cur_as != q.as && !q.signaller && !q.external);
+    VQ(q.controlled || (q.delayed && q.held == 1));
+    /* A worker may already have returned before the parent requested
+     * termination. Only outstanding calls belong to the forced drain. */
+    q.held_at_exit = q.held;
     q.external = 1;
     *target = q.thread;
     return 1;
+}
+
+/* An accepted exit holds the process open until all driver waits
+ * finish. Never wait on the boot stack for a signal from another
+ * process. Consume only available tokens and sleep in KERNEL32 again. */
+int vq_exit_ready(void)
+{
+    return q.controlled && q.external && q.thread == H->ct_cur && H->cur_as == q.as &&
+           q.pending && vm_cur == q.vm;
+}
+
+int vq_exit_poll(struct regs *r)
+{
+    if (!q.controlled || !q.external || H->cur_as != q.as)
+        return 0;
+    VQ(q.thread == H->ct_cur && vm_cur == q.vm && q.cr3 == context() && vm_frame == r);
+    u8 saved[PM];
+    memcpy(saved, r, PM);
+    while (q.pending) {
+        extern void vq_retire(u32);
+        VQ(q.held && !q.active && !q.posting && !timer_irq && !q.selected);
+        u32 level;
+        struct waiter *w = vq_pick(q.held, &level);
+        VQ(w && w->state == PARKED);
+        u32 owner_id = w->owner;
+        w->state = CHOSEN;
+        q.selected = w;
+        r->eax = r->ecx = 0;
+        vq_restore(r, owner_id, 0);
+        transfer(r, w);
+        VQ(H->ct_cur == owner_id);
+        vq_back(r, q.thread);
+        vq_retire(owner_id);
+        q.forced++;
+    }
+    memcpy(r, saved, PM);
+    use_frame(r);
+    return q.held != 0;
 }
 
 /* Account for the second, synchronous wait on an independent stack.
@@ -209,6 +251,17 @@ static int vq_close(struct dioc *d, struct regs *r)
 {
     if (!q.life || !same_open(d, q.control))
         return 0;
+    if (q.controlled) {
+        VQ(d == q.control && !q.held && !q.pending && !q.active && vq_empty());
+        VQ(q.parked && q.parked == q.resumed && q.posts == q.resumed);
+        VQ(q.allocated == q.released && q.forced == q.held_at_exit);
+        kprintf("\nVCK held=%u parked=%u resumed=%u forced=%u pages=%u,%u depth=%u%s\n",
+                q.held, q.parked, q.resumed, q.forced, q.allocated, q.released, q.depth,
+                q.dispatched ? " active=1" : "");
+        /* The parent still owns a reference. Use normal close dispatch. */
+        memset(&q, 0, sizeof q);
+        return 0;
+    }
     VQ(H->ct_cur == q.thread && H->cur_as == q.as && context() == q.cr3);
     VQ(!q.closing && !q.signaller && !q.active);
     for (u32 i = 0; i < MAX_DIOC; ++i) {

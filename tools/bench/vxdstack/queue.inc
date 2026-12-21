@@ -37,7 +37,7 @@ static struct {
     struct jbuf boot;
     struct vm *vm;
     struct dioc *control, *retired, *inflight;
-    u32 aliases, nested, external;
+    u32 aliases, nested, external, controlled, forced, held_at_exit, dispatched;
     u32 thread, as, cr3, sem, posting;
     u32 held, peak, parked, resumed, allocated, released, depth, rejected, scale;
     u32 burst, pending, posts, irq_posts, cancelled, abandoned;
@@ -96,24 +96,24 @@ static void owner(struct waiter *w)
 
 /* No pointer to an outer interrupt handler or thread table entry is
  * retained here. Only this private chain survives the return to user mode. */
-void vq_wait(struct sregs *f, s32 tokens)
+int vq_wait(struct sregs *f, s32 tokens)
 {
     struct waiter *w = q.active;
     if (!w)
-        return;
+        return 0;
     VQ(w->state == ENTERING && !tokens && f->id == 0x10027 && f->ecx == 5);
     VQ(inside(w, (u32)f, sizeof *f) && f->ebp == (u32)&w->trap.edi);
     VQ(user_ok(w->event, 3));
     const volatile u8 *gate = (const volatile u8 *)w->event;
     VQ(gate[0] == 6 && !gate[1]);
     if (!gate[2])
-        return;
+        return 0;
 
     owner(w);
     VQ(vm_frame == &w->trap && (!q.sem || q.sem == f->eax));
     q.sem = f->eax;
     q.parked++;
-    if (q.life) {
+    if (q.life && !q.controlled) {
         VQ(!q.inflight);
         q.inflight = w->d;
     }
@@ -126,6 +126,8 @@ void vq_wait(struct sregs *f, s32 tokens)
     VQ(q.active == w && q.selected == w && w->state == CHOSEN);
     VQ(vm_frame == &w->trap && vmm_client(q.vm) == (u32)&w->trap.edi);
     VQ(same(&saved, f, sizeof saved));
+    VQ(q.pending);
+    return 1;
 }
 
 /* IRQ posts only record tokens. Service 28h in a thread may also
@@ -336,6 +338,16 @@ static void drain(struct regs *r, int irq)
  * protected-mode return to the interrupted controller is available. */
 void vq_safe_return(struct regs *r)
 {
+    if (!q.control)
+        return;
+    if (q.controlled && q.external && !q.dispatched && !q.active && !q.selected &&
+        !q.posting && !timer_irq && vm_cur == q.vm && H->cur_as == q.as &&
+        vq_can_irq(r, q.thread)) {
+        extern int vq_exit_dispatch(struct regs *);
+        VQ(context() == q.cr3 && vq_exit_dispatch(r));
+        q.dispatched = 1;
+        return;
+    }
     if (q.life && q.signaller && !q.posting && vm_cur == q.vm &&
         H->ct_cur == q.thread && H->cur_as == q.as && !(r->eflags & EFL_VM) &&
         !H->depth && !H->ni16) {
@@ -406,13 +418,25 @@ static void start_wait(struct dioc *d, struct regs *r, u32 in)
     transfer(r, w);
 }
 
+/* The DDB is fixed for the lifetime of an open. Keep ordinary IOCTLs
+ * off the diagnostic path without rescanning probe names on each call. */
+enum { VQ_NORMAL, VQ_QUEUE, VQ_SCALE, VQ_BURST, VQ_LIFE, VQ_CONTROLLED };
+static u8 vq_kind(const void *name)
+{
+    if (same(name, "QUEUEVXD", 8)) return VQ_QUEUE;
+    if (same(name, "SCALEVXD", 8)) return VQ_SCALE;
+    if (same(name, "BURSTVXD", 8)) return VQ_BURST;
+    if (same(name, "LIFEVXD ", 8)) return VQ_LIFE;
+    if (same(name, "EXITVXD ", 8)) return VQ_CONTROLLED;
+    return VQ_NORMAL;
+}
+
 static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 out)
 {
-    int scale = same(d->ddb->name, "SCALEVXD", 8);
-    int burst = same(d->ddb->name, "BURSTVXD", 8);
-    int life = same(d->ddb->name, "LIFEVXD ", 8);
-    if (!scale && !burst && !life && !same(d->ddb->name, "QUEUEVXD", 8))
-        return 0;
+    int scale = d->vq_kind == VQ_SCALE;
+    int burst = d->vq_kind == VQ_BURST;
+    int controlled = d->vq_kind == VQ_CONTROLLED;
+    int life = controlled || d->vq_kind == VQ_LIFE;
     VQ(!q.active && !q.selected && !a[4] && vm_frame == r);
     VQ((u32)r == (u32)boot_stack_top - 16 - PM);
     u32 code = r->ecx;
@@ -423,6 +447,7 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
         q.scale = scale;
         q.burst = burst;
         q.life = life;
+        q.controlled = controlled;
         q.control = d;
         q.thread = H->ct_cur;
         q.as = H->cur_as;
@@ -431,6 +456,22 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
     }
     VQ(q.life == (u32)life);
     VQ(q.control && q.scale == (u32)scale && q.burst == (u32)burst);
+    if (controlled && code == 3) {
+        /* Post in the parent's address space. Only the child can touch
+         * the parked DIOC frames or dereference their user buffers. */
+        extern void vq_wake_child(u32, u32);
+        VQ(q.controlled && vm_cur == q.vm && q.as != H->cur_as && q.held > q.pending);
+        VQ(d->ddb == q.control->ddb && d->tag != q.control->tag && d->ldr == q.control->ldr);
+        VQ(!in && !a[1] && !out && !a[3] && !q.posting);
+        u32 got = 0, before = q.posts;
+        q.posting = 1;
+        r->eax = send(d, code, 0, 0, 0, 0, &got);
+        q.posting = 0;
+        VQ(!r->eax && !got && q.posts == before + 1);
+        r->ecx = got;
+        vq_wake_child(q.thread, q.as);
+        return 1;
+    }
     VQ(vm_cur == q.vm && H->cur_as == q.as && context() == q.cr3);
     if (code == 2) {
         VQ(life ? same_open(d, q.control) : (!d->ldr && !d->unload));

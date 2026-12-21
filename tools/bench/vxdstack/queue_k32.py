@@ -15,9 +15,9 @@ def replace(text, old, new):
 
 
 def generate():
-    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c")
-    header, thread, device, proc, api = (SOURCE.joinpath(name).read_text(encoding="utf-8")
-                                        for name in names)
+    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c", "exc.c")
+    header, thread, device, proc, api, exc = (SOURCE.joinpath(name).read_text(encoding="utf-8")
+                                              for name in names)
     anchor = "    u32 as, pid, exit_code, refs;"
     header = replace(header, anchor, """    u8 vq_kill;                 /* 1 requested by parent, 2 finishing in child */
 """ + anchor)
@@ -34,6 +34,7 @@ _Static_assert(__builtin_offsetof(struct thread, vq_terminating) ==
                __builtin_offsetof(struct thread, exc_depth) + 4, "VQ thread padding");
 void vq_terminate_self(struct thread *me) __attribute__((noreturn));
 void vq_terminate_wait(struct thread *t) __attribute__((noreturn));
+void vq_finish_pending(void);
 """ + anchor)
 
     # Query before killing any thread. A blocked VxD must return in the
@@ -55,6 +56,24 @@ void vq_terminate_wait(struct thread *t) __attribute__((noreturn));
     # stays unsignalled through the final VxD callback and cleanup.
     api = replace(api, "*c = !q ? o->code : q->state == P_RUN ? STILL_ACTIVE : q->exit_code;",
                   "*c = !q ? o->code : q->state == P_RUN && !q->vq_kill ? STILL_ACTIVE : q->exit_code;")
+    # Finish in the target address space. A missing post must leave the
+    # child pending while the parent and other processes can still run.
+    proc += """
+void vq_finish_pending(void)
+{
+    for (;;) {
+        u32 tag = 0x80000000u, op = 3;
+        if (k32_vcall(W98RW_THREAD_TERMINATE, &tag, &op, NULL, NULL, NULL) != ERROR_IO_PENDING)
+            return;
+        u32 ms = 0xffffffffu, flags = 0;
+        while (k32_vcall(W98RW_WAIT, &ms, &flags, NULL, NULL, NULL) == 1) {
+            idle();
+            ms = 0xffffffffu;
+            flags = 2;
+        }
+    }
+}
+"""
     # The controller may be entering its wait after SetEvent, or already
     # suspended in 318h. Check both before executing any wait hooks.
     anchor = "    t->waiting = 1;\n    nwaiting++;\n    u32 b = ms, c = input ? 1 : 0, e;"
@@ -78,6 +97,7 @@ void vq_terminate_wait(struct thread *t)
 {
     struct proc *p = t->proc;
     p->vq_kill = 2;
+    vq_finish_pending();
     if (t->obj_wait) {
         t->obj_wait = 0;
         obj_waiters--;
@@ -142,7 +162,13 @@ void vq_terminate_self(struct thread *me)
     struct thread *me = k32_self();
     if (me->vq_terminating == 1)
         vq_terminate_self(me);""")
-    return {"k32.h": header, "thread.c": thread, "device.c": device, "proc.c": proc, "api.c": api}
+    # An EXE loop never re-enters k32_wait. Use the registered 316h
+    # dispatcher on the controller's own stack, before user handlers.
+    anchor = "static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b)\n{"
+    exc = replace(exc, anchor, anchor + """
+    if (b->vec == 0x400 && cur->vq_kill == 1)
+        vq_terminate_wait(k32_self());""")
+    return dict(zip(names, (header, thread, device, proc, api, exc)))
 
 
 def main():

@@ -58,6 +58,36 @@ int vq_can_irq(struct regs *r, u32 controller)
            r->eip >= CLIENT_LIN_BASE && r->eip < SHARED_LIN_BASE && user_range(r->eip, 1);
 }
 
+/* Called only for an interrupted EXE, with the selected child's CR3.
+ * Unlike a fatal exception, this dispatch can wait indefinitely. Never
+ * take the shared spare stack or ask a user exception handler to run. */
+int vq_exit_dispatch(struct regs *r)
+{
+    enum { reserve = 16384, vec = 0x400 };
+    u16 cs = H->exc_cs, ds = H->exc_ds;
+    u64 *code = sel_desc(cs), *data = sel_desc(ds);
+    if (!code || !data || (cs & 3) != 3 || (ds & 3) != 3 ||
+        /* W32RUN uses a flat expand-down DS/SS to guard low addresses.
+         * The CPU may already have set the accessed bit on either. */
+        ((*code >> 40) & 0xfe) != 0xfa || ((*data >> 40) & 0xfe) != 0xf6 ||
+        (u16)r->ss != ds || desc_limit(*data) >= CLIENT_LIN_BASE ||
+        H->exc_eip > desc_limit(*code) ||
+        sel_base(cs) || sel_base(ds) || !sel_big(cs) || !sel_big(ds) ||
+        H->exc_eip < SHARED_DYN_END || H->exc_eip >= SHARED_LIN_END ||
+        !user_range(H->exc_eip, 1)) {
+        kprintf("VQ exit target %x:%x ds=%x rights=%x,%x\n", cs, H->exc_eip, ds,
+                code ? (u8)(*code >> 40) : 0, data ? (u8)(*data >> 40) : 0);
+        return 0;
+    }
+    u32 need = reserve + sizeof(struct exc_block) + 8 + 3;
+    if (r->esp < CLIENT_LIN_BASE + need || r->esp > SHARED_LIN_BASE ||
+        !user_range(r->esp - need, need) || !user_writable(r->esp - need, need)) {
+        kprintf("VQ exit stack %x:%x needs %u bytes\n", r->ss, r->esp, need);
+        return 0;
+    }
+    return exc_push(r, vec);
+}
+
 static void vq_vendor(const struct ct *t, const struct regs *r, u32 eax, u32 ecx)
 {
     vq_pm(t, r);
@@ -263,6 +293,29 @@ void vq_restore(struct regs *r, u32 owner, int irq)
     else
         vq_vendor(p, &p->regs, 0, 0);
     vq_vendor(o, r, W98RW_VXD_IOCTL, 2);
+}
+
+/* The completion service belongs to a different process than the
+ * signaller. Wake it without changing the signaller's address space. */
+void vq_wake_child(u32 owner, u32 as)
+{
+    vq_host();
+    if (owner >= H->ct_top || H->cts[owner].as != as || H->cur_as == as)
+        panic("VQ bad post target");
+    ct_wake(H, owner);
+    if (H->cts[owner].state != CT_RUN)
+        panic("VQ blocked post target");
+}
+
+/* Keep the slot reserved until KERNEL32's thread_kill_others reaches
+ * it. No intervening scheduler decision may return to its user code. */
+void vq_retire(u32 owner)
+{
+    vq_host();
+    if (owner >= H->ct_top || owner == H->ct_cur || H->cts[owner].as != H->cur_as ||
+        H->cts[owner].state != CT_RUN || H->cts[owner].vq_call)
+        panic("VQ invalid stopped waiter");
+    H->cts[owner].state = CT_VXD_DONE;
 }
 
 /* The wait completed synchronously on its private stack. Leave its

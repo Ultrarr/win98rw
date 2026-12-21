@@ -29,7 +29,7 @@ v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES) -DVQ_PREEMPTIBLE=$(VQ_PREEMPTIBL
 .PHONY: vq-guests vq-scale vq-burst vq-runtime
 vq-runtime: $(B)/KERNEL32.DLL
 # Only the queue lab's DLL knows the pending result of thread termination.
-$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
+$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
 .PHONY: vq-life
@@ -72,6 +72,31 @@ $(B)/residency/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -DLIFE_RESIDENCY -f elf32 -w+all -o $(@D)/life.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(@D)/life.elf $(@D)/life.o
 	python3 tools/mkvxd.py --dynamic $(@D)/life.elf $@ LIFEVXD
+# Explicit parent signals bracket TerminateProcess.
+.PHONY: vq-controlled
+vq-controlled: $(B)/VCTEST.EXE $(B)/EXITVXD.VXD
+.PHONY: vq-late
+vq-late: $(B)/late/VCTEST.EXE $(B)/EXITVXD.VXD
+$(B)/late/VCTEST.EXE: $(v14_tools)/controlled.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -DVC_LATE -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/VCTEST.EXE: $(v14_tools)/controlled.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/EXITVXD.VXD: $(v14_tools)/controlled.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -f elf32 -w+all -o $(B)/controlled.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/controlled.elf $(B)/controlled.o
+	python3 tools/mkvxd.py --dynamic $(B)/controlled.elf $@ EXITVXD
+
+# Reuse the ordinary DIOCTEST driver for every kernel in the comparison.
+.PHONY: vq-perf
+vq-perf: $(B)/VPTEST.EXE $(B)/DIOCTEST.VXD
+$(B)/VPTEST.EXE: $(v14_tools)/perf.c
+	@mkdir -p $(@D)
+	$(MINGW) -pipe $(TESTFLAGS) -Wextra -Werror -e _start@0 $(WAITFLAGS) \
+		-Wl,--no-insert-timestamp -o $@ $< -lkernel32 -lgcc
+
 # Cross-process and nested event probe, separate from the VLTEST driver.
 .PHONY: vq-cross
 vq-cross: $(B)/cross/LIFEVXD.VXD $(B)/VXTEST.EXE

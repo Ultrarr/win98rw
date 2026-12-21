@@ -19,8 +19,12 @@ def replace(text, old, new):
 
 dioc = replace(read("dioc.c"), "static struct dioc *slot(void)",
                '#include "queue.inc"\n\nstatic struct dioc *slot(void)')
+anchor = "    u32 hwin32, tag;"
+dioc = replace(dioc, anchor, "    u8 vq_kind;                     /* private probe, set on each open */\n" + anchor)
+anchor = "    d->tag = tag;"
+dioc = replace(dioc, anchor, anchor + "\n    d->vq_kind = vq_kind(d->ddb->name);")
 anchor = "        d->hwin32 = a[5];"
-dioc = replace(dioc, anchor, """        if (vq_route(d, r, a, in, out))
+dioc = replace(dioc, anchor, """        if (d->vq_kind && vq_route(d, r, a, in, out))
             return;                  /* r may already belong to a different thread */
 """ + anchor)
 
@@ -58,8 +62,11 @@ vmm = replace(read("vmm.c"), "static void s_wait_sem(struct sregs *f)",
 anchor = "static void s_signal_sem(struct sregs *f)"
 vmm = replace(vmm, anchor, '#include "wait_stack.inc"\n\n' + anchor)
 anchor = "            if (vtd_ms() - start > SEM_DEADLOCK_MS)"
-vmm = replace(vmm, anchor, """            extern void vq_wait(struct sregs *, s32);
-            vq_wait(f, s->tokens);
+vmm = replace(vmm, anchor, """            extern int vq_wait(struct sregs *, s32);
+            /* A selected continuation has a post. Recheck the semaphore
+             * before testing the synchronous loop's elapsed time. */
+            if (vq_wait(f, s->tokens))
+                continue;
 """ + anchor)
 anchor = "    s->tokens--;\n}"
 vmm = replace(vmm, anchor, """    s->tokens--;
@@ -105,6 +112,11 @@ vendor = read("dpmi/vendor.inc")
 anchor = "    case W98RW_WAIT: {"
 vendor = replace(vendor, anchor, anchor + """
         extern int vq_yield_to_waiter(struct regs *);
+        extern int vq_exit_ready(void);
+        if (vq_exit_ready()) {
+            r->eax = 0;
+            return;
+        }
         if ((r->ecx & 2) && H->cts[H->ct_cur].state == CT_WAIT) {
             extern int vq_ready(void);
             if (vq_ready()) {
@@ -117,7 +129,7 @@ vendor = replace(vendor, anchor, anchor + """
 anchor = """        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
             !user_range((uptr)b, sizeof *b)"""
 vendor = replace(vendor, anchor, """        if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE ||
-            (r->ecx && H->cts[a].state == CT_VXD) ||
+            (r->ecx && (H->cts[a].state == CT_VXD || H->cts[a].state == CT_VXD_DONE)) ||
             !user_range((uptr)b, sizeof *b)""")
 anchor = """    case W98RW_THREAD_TERMINATE:
         if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE) break;"""
@@ -139,6 +151,11 @@ vendor = replace(vendor, anchor, anchor + """
         }""")
 anchor = "    case W98RW_THREAD_TERMINATE:"
 vendor = replace(vendor, anchor, anchor + """
+        if (r->ecx == 3 && a == 0x80000000u) {
+            extern int vq_exit_poll(struct regs *);
+            r->eax = vq_exit_poll(r) ? 997 : 0;
+            return;
+        }
         if (r->ecx == 2 && (a & 0x80000000u)) {
             extern int vq_external(u32, u32 *);
             u32 target;
@@ -160,8 +177,8 @@ vendor = replace(vendor, anchor, anchor + """
 anchor = """    case W98RW_THREAD_SET_RUNNABLE:
         if (a >= H->ct_cap || H->cts[a].state == CT_FREE) break;"""
 vendor = replace(vendor, anchor, anchor + """
-        if (H->cts[a].state == CT_VXD) break;""")
-threads = replace(read("dpmi/threads.inc"), "CT_WAIT, CT_IOWAIT };", "CT_WAIT, CT_IOWAIT, CT_VXD };")
+        if (H->cts[a].state == CT_VXD || H->cts[a].state == CT_VXD_DONE) break;""")
+threads = replace(read("dpmi/threads.inc"), "CT_WAIT, CT_IOWAIT };", "CT_WAIT, CT_IOWAIT, CT_VXD, CT_VXD_DONE };")
 dpmi = replace(read("dpmi.c"), '#include "dpmi/threads.inc"', '#include "vq_threads.inc"')
 dpmi = replace(dpmi, '#include "dpmi/vendor.inc"', '#include "vq_vendor.inc"')
 dpmi += '\n#include "queue_sched.inc"\n'
