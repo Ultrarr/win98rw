@@ -17,7 +17,7 @@ struct w16regs { u32 eax, ebx, ecx, edx, esi, edi; u16 ds, es; };
 static int (WINAPI *w16_init)(int);
 static u16 (WINAPI *w16_load)(const char *);
 static u32 (WINAPI *w16_proc)(u16, const char *);
-static u32 (WINAPI *w16_callproc)(u32, const u16 *, int, struct w16regs *);
+static u32 (WINAPI *w16_callqt)(u32, u8 *, u32, u32 *);
 static u32 (WINAPI *w16_callft)(u32, u8 *, u32, u32, struct w16regs *);
 static int w16_state;           /* 0 not tried, 1 ready, -1 none */
 
@@ -32,9 +32,9 @@ static int w16(void)
     w16_init = (void *)GetProcAddress(h, "W16_Init");
     w16_load = (void *)GetProcAddress(h, "W16_LoadModule");
     w16_proc = (void *)GetProcAddress(h, "W16_GetProcAddress");
-    w16_callproc = (void *)GetProcAddress(h, "W16_CallProc");
+    w16_callqt = (void *)GetProcAddress(h, "W16_CallQT");
     w16_callft = (void *)GetProcAddress(h, "W16_CallBytes");
-    if (!w16_init || !w16_load || !w16_proc || !w16_callproc || !w16_callft)
+    if (!w16_init || !w16_load || !w16_proc || !w16_callft)
         return 0;
     char t[4];
     if (w16_init(GetEnvironmentVariableA("W98RW_W16TRACE", t, sizeof t) == 1 && t[0] == '1'))
@@ -68,24 +68,19 @@ EXPORT DWORD WINAPI GetProcAddress16(HINSTANCE h, LPCSTR name)
  * arguments for the 16-bit routine are the bytes above it up to the
  * caller's EBP - 40h (the caller keeps 40h bytes of locals there) */
 #define QT_MAXARGS 0x200
-u32 qt_call(u32 ra, u32 ebp, u32 target);
-u32 qt_call(u32 ra, u32 ebp, u32 target)
+u64 qt_call(u32 ra, u32 ebp, u32 target);
+u64 qt_call(u32 ra, u32 ebp, u32 target)
 {
-    if (!w16()) {
+    if (!w16() || !w16_callqt) {
         dbg("k32: QT_Thunk to %x without W16HOST\n", target);
         return 0;
     }
     u32 from = ra + 4, to = ebp - 0x40;
-    u32 n = to > from ? (to - from) / 2 : 0;
-    if (n > QT_MAXARGS / 2)
-        n = QT_MAXARGS / 2;
-    u16 args[QT_MAXARGS / 2];
-    const u16 *w = (const u16 *)from;
-    for (u32 i = 0; i < n; i++)         /* W16_CallProc: the first argument first */
-        args[i] = w[n - 1 - i];
-    struct w16regs r;
-    memset(&r, 0, sizeof r);
-    return w16_callproc(target, args, (int)n, &r);
+    u32 n = to > from ? to - from : 0, popped = 0;
+    if (n > QT_MAXARGS)
+        n = QT_MAXARGS;
+    u32 value = w16_callqt(target, (u8 *)from, n, &popped);
+    return ((u64)popped << 32) | value;
 }
 
 /* EDX = the 16:16 routine. Return DX:AX in EAX and DX in EDX.
@@ -103,10 +98,12 @@ __asm__(".globl _QT_Thunk\n"
         "    pushl %eax\n"
         "    call _qt_call\n"
         "    addl $12, %esp\n"
+        "    pop %es\n"
+        "    popl %ecx\n"
+        "    leal (%esp,%edx), %esp\n"   /* RETF's byte count from qt_call */
         "    movl %eax, %edx\n"
         "    shrl $16, %edx\n"
-        "    pop %es\n"
-        "    ret\n");
+        "    jmp *%ecx\n");
 
 /* ------------------------------------------------------- flat thunks */
 

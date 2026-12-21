@@ -85,11 +85,24 @@ it so:
     call QT_Thunk
 ```
 
-The 16-bit arguments are the bytes from the caller's ESP (above the
-return address) up to `EBP - 40h`. QT_Thunk copies them onto the 16-bit
-stack as they are (words, first pushed highest), calls the target with
-a far call, and returns `DX:AX` in EAX (also DX in EDX). The 16-bit
-routine pops its arguments; the 32-bit caller restores ESP from EBP.
+The area from the caller's ESP (above the return address) up to
+`EBP - 40h` can contain both arguments and saved values. QT_Thunk
+copies it to the 16-bit stack in the same order, calls the target
+with a far call and returns `DX:AX` in EAX (also DX in EDX). On
+return to the caller, ESP has advanced by the number of argument
+bytes the 16-bit routine popped with RETF. The caller can still use
+the saved values before restoring ESP from EBP.
+
+On Windows 98 SE, reserve the 40h bytes, push 55554444h and AAAAh,
+save ESP, push one WORD and call USER.179 (GetSystemMetrics) through
+QT_Thunk. Indices 0 and 1 returned 640 and 480 in AX. In both calls
+ESP was back at the saved address, with 4444AAAAh on top. The same
+probe on win98rw now gives the same AX, stack delta and saved value.
+The high word of EAX for this WORD result differed (019Fh on SE,
+zero here) and is outside the return value. Our choice
+is to measure SP at the return stub relative to the first argument
+and accept only a delta within the copied area. See
+[W16TEST 123](../testing/display.md#win16-generic-thunk-results).
 
 The caller can still have a Win16 data selector in ES. On 86Box the
 [Rage Pro callback](ati-base.md#where-win98rw-stops) arrived with
@@ -761,7 +774,7 @@ The sheet's own pages, after Windows 98's: **General** (description,
 class, keys, providers, the device status from `CM_Get_DevNode_Status`:
 working, disabled, a problem code, or no node in this session, and a
 "Disable in this hardware profile" box that writes `CSConfigFlags` of
-`HKLM\Config\0001\Enum\<id>` on OK; the change asks for a restart),
+`HKCC\Enum\<id>` on OK, with a restart requested),
 **Driver** (the driver key's `DriverDesc`, `ProviderName`, `DriverDate`,
 `InfPath`, `InfSection`, `MatchingDeviceId` and the files it names:
 `Driver`, `DevLoader`, `NTMPDriver`, `PortDriver`, `MiniPort`,
@@ -770,6 +783,13 @@ through `CFGMGR32`: [configmg.md](configmg.md) sections 3-4). **Remove**
 on the page removes the driver as `DRVINST /R` does (the INF's
 uninstall directives, the driver key, the device's key), or the device's
 key when it has no driver, and the profile's flags.
+
+**Update Driver** on the Driver page matches the INF against the
+selected instance's HardwareID. CONTROL calls the installer only after
+the sheet accepts OK. The binding is shared across profiles. CONTROL
+and CONFIGMG resolve HKCC from IDConfigDB's CurrentConfig (default
+0001) for the disable flag. See the
+[reboot test](../testing/drivers.md#h06-driver-update-and-reboot).
 
 W16TEST checks 65-66: `W16DLG.DLL`'s `EnumPropPages` adds one page made
 with COMMCTRL 160 from its `TESTPAGE` template; the sheet presses OK by

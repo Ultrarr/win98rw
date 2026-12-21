@@ -1171,9 +1171,8 @@ static struct dvt *new_dvt(struct drv *d)
     return v;
 }
 
-static void fill_ilb(struct drv *d)
+static void fill_ilb(struct ilb *l, const struct drv *d)
 {
-    struct ilb *l = (struct ilb *)d->ilb;
     if (!l)
         return;
     l->service_rtn = (u32)ios_ent_service;
@@ -1182,11 +1181,11 @@ static void fill_ilb(struct drv *d)
     l->internal_request = (u32)ios_ent_ireq;
     l->io_criteria_rtn = (u32)ios_ent_criteria;
     l->int_io_criteria_rtn = (u32)ios_ent_icriteria;
-    l->dvt = (u32)d->dvt;
+    l->dvt = d ? (u32)d->dvt : 0;
     l->ios_mem_virt = (u32)IDA;
     l->enqueue_iop = (u32)ios_ent_enqueue;
     l->dequeue_iop = (u32)ios_ent_dequeue;
-    l->driver_numb = (u8)(d - drvs);
+    l->driver_numb = d ? (u8)(d - drvs) : 0xFF;
 }
 
 /* The DCB a successful AEP_DEVICE_INQUIRY describes: those the driver
@@ -1357,7 +1356,14 @@ static void c_register(struct drp *p)
     if (!p)
         return;
     if (!p->lgn) {
-        p->reg_result = DRP_INVALID_LAYER;
+        /* A client can ask for the linkage block alone. Its DRP may
+         * be on the stack. Keep neither the pointer nor a driver slot. */
+        if (p->ilb && !p->aer) {
+            fill_ilb((struct ilb *)p->ilb, NULL);
+            p->reg_result = DRP_REMAIN_RESIDENT;
+        } else {
+            p->reg_result = DRP_INVALID_LAYER;
+        }
         return;
     }
     struct drv *d = drv_of(p);
@@ -1386,7 +1392,7 @@ static void c_register(struct drp *p)
         return;
     }
     d->dvt->aer = d->aer;
-    fill_ilb(d);
+    fill_ilb((struct ilb *)d->ilb, d);
     if (ios_log)
         kprintf("ios: %s: DRP %p, AER %p, ILB %p, DVT %p\n", d->name, p, d->aer, d->ilb, d->dvt);
     d->inited = 1;

@@ -172,6 +172,24 @@ static void test_install(const char *dir, const char *inf_src, const char *vxd)
     free(m);
     inf_free(inf);
 
+    /* Update Driver must not replace a working binding if the file is
+     * missing. The checks below reload the hives and verify the old one. */
+    const char *broken = "[Version]\r\nClass=MEDIA\r\n[Manufacturer]\r\nTest=M\r\n"
+                         "[M]\r\nBroken=Replace,*PNPB003\r\n[Replace]\r\n"
+                         "CopyFiles=@missing.vxd\r\nAddReg=R\r\n[R]\r\nHKR,,Driver,,missing.vxd\r\n";
+    snprintf(p, sizeof p, "%sBROKEN.INF", src);
+    CHECK(drv_write_file(p, broken, (unsigned long)strlen(broken)) == 0);
+    c.instance = "ROOT\\*PNPB003\\0000";
+    c.require_files = 1;
+    inf = drv_open(&c, p);
+    CHECK(inf);
+    if (inf) {
+        m = drv_models(inf, &n);
+        CHECK(n == 1 && drv_install(&c, m, "*PNPB003", key, sizeof key) && c.missing == 1);
+        free(m);
+        inf_free(inf);
+    }
+
     /* one registry: SYSTEM.REG was imported into SYSTEM.DAT and removed */
     FILE *fp;
     snprintf(p, sizeof p, "%sSYSTEM.REG", win);
@@ -495,6 +513,14 @@ static void test_device_flags(void)
     CHECK(!cpl_dev_disabled(id));
     v = reg_value(k, "CSConfigFlags");
     CHECK(v && v->len && v->data[0] == 4);
+    struct rkey *db = reg_open_path("HKLM\\System\\CurrentControlSet\\Control\\IDConfigDB", 1);
+    CHECK(!reg_set_dword(db, "CurrentConfig", 2));
+    CHECK(cpl_set_dev_disabled(id, 1) && cpl_dev_disabled(id));
+    CHECK(reg_open_path("HKLM\\Config\\0002\\Enum\\ROOT\\W98RWDEL\\0000", 0));
+    CHECK(!reg_set_dword(db, "CurrentConfig", 1));
+    CHECK(!cpl_dev_disabled(id) && v->data[0] == 4);
+    CHECK(!reg_set_dword(db, "CurrentConfig", 10000));
+    CHECK(reg_predef(HKEY_CURRENT_CONFIG) == reg_open_path("HKLM\\Config\\0001", 0));
     reg_clear();
 }
 

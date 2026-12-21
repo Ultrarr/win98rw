@@ -12,6 +12,16 @@ driver the kernel drives the PS/2 mouse itself (the log says `input:
 PS/2 mouse on`); with one (CuteMouse) DirectInput reads it through INT
 33h ([directx/dinput.md](../directx/dinput.md)).
 
+## PS/2 mouse with the auxiliary interrupt already enabled
+
+On 86Box b11669, select 56a5, Pentium MMX, a PS/2 mouse and no DOS
+mouse driver. The Award BIOS can leave command byte 47h with data
+reporting disabled. Check that the kernel log says `input: PS/2 mouse on`
+and a click opens Start. Before the fix the log said `in use` even
+though no VxD or ring-3 driver owned IRQ 12. Repeat with a DOS driver
+to check the INT 33h path separately. For a full-screen application
+that hides the cursor, see the [Porsche check](../GAMES.md#porsche-profile-race-and-exit).
+
 ## The joystick in 86Box and on a laptop
 
 QEMU has no game port, so only 86Box and real machines test a joystick.

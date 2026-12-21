@@ -329,6 +329,14 @@ function) with full paths in the DOS code page and handles of the
 kernel's own; it never involves DOS for these drives. EAX returns 0 or a
 DOS error code.
 
+On the native FAT path, look up a literal long name by its alias.
+If KERNEL32 found no alias, reject a component exceeding 8.3 instead
+of allowing DOS truncation to select another file. A missing leaf gives
+error 2, a missing directory error 3. Creation supplies the basis and
+long name separately. Keep the existing wildcard search and DOS rules.
+[Colin McRae Rally](../GAMES.md#colin-mcrae-rally-kernel-panic) exposed
+the collision when its installer removed a file before copying a new one.
+
 | EAX | Call |
 |---|---|
 | 420h | EBX = the drives served (bit 0 = A:) |

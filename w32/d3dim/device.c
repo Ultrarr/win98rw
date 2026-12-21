@@ -448,10 +448,20 @@ HRESULT dev_create(struct d3d *d3d, int ver, IUnknown *d3d_iface, REFCLSID guid,
     IUnknown_AddRef(surf);
     d->rt = rt;
     find_zbuffer(d);
-    tex_handle(d->rt);
-    if (d->zb)
-        tex_handle(d->zb);
-    context_create(d);
+    if (!drv->DrawPrimitives2) {
+        HRESULT hr = legacy_create(d);
+        if (FAILED(hr)) {
+            IUnknown_Release(surf);
+            IUnknown_Release(d3d_iface);
+            mem_free(d);
+            return hr;
+        }
+    } else {
+        tex_handle(d->rt);
+        if (d->zb)
+            tex_handle(d->zb);
+        context_create(d);
+    }
     pipe_init(d);
     default_states(d);
     mat_identity(&d->world);
@@ -502,7 +512,10 @@ static void dev_destroy(struct device *d)
     }
     mem_free(d->recording);
     D3DHAL_CONTEXTDESTROYDATA cd = { d->ctx, DD_OK };
-    d->drv->ContextDestroy(&cd);
+    if (d->legacy)
+        legacy_destroy(d);
+    else
+        d->drv->ContextDestroy(&cd);
     pipe_free(d);
     mem_free(d->lights);
     mem_free(d->matrices);
@@ -590,6 +603,8 @@ static HRESULT WINAPI d_EnumTextureFormatsOld(void *This, LPD3DENUMTEXTUREFORMAT
 {
     if (!cb)
         return DDERR_INVALIDPARAMS;
+    if (DEV(This)->legacy)
+        return legacy_formats(DEV(This), NULL, cb, ctx);
     return enum_texture_formats(NULL, cb, ctx);
 }
 
@@ -597,6 +612,8 @@ static HRESULT WINAPI d_EnumTextureFormats(void *This, LPD3DENUMPIXELFORMATSCALL
 {
     if (!cb)
         return DDERR_INVALIDPARAMS;
+    if (DEV(This)->legacy)
+        return legacy_formats(DEV(This), cb, NULL, ctx);
     return enum_texture_formats(cb, NULL, ctx);
 }
 
@@ -632,6 +649,11 @@ static HRESULT WINAPI d_BeginScene(void *This)
         return D3DERR_SCENE_IN_SCENE;
     if (dd_lost(d->rt))
         return DDERR_SURFACELOST;
+    if (d->legacy) {
+        HRESULT hr = legacy_scene(d, D3DHAL_SCENE_CAPTURE_START);
+        if (FAILED(hr))
+            return hr;
+    }
     d->in_scene = 1;
     return D3D_OK;
 }
@@ -642,6 +664,8 @@ static HRESULT WINAPI d_EndScene(void *This)
     if (!d->in_scene)
         return D3DERR_SCENE_NOT_IN_SCENE;
     d->in_scene = 0;
+    if (d->legacy)
+        return legacy_scene(d, D3DHAL_SCENE_CAPTURE_END);
     return pipe_flush(d, NULL, 0, 0);
 }
 
@@ -652,6 +676,8 @@ static HRESULT set_target(struct device *d, IUnknown *surf)
     LPDDRAWI_DDRAWSURFACE_LCL l = dd_lcl(surf);
     if (!l)
         return DDERR_INVALIDPARAMS;
+    if (d->legacy && l != d->rt)
+        return DDERR_UNSUPPORTED;
     if (!target_ok(surf, l, d->ver)) {
         /* Windows takes the reference all the same and GetRenderTarget
          * answers the surface (a program releases it as often as Wine's
@@ -997,6 +1023,14 @@ static HRESULT WINAPI d_ValidateDevice(void *This, DWORD *passes)
     struct device *d = DEV(This);
     if (passes)
         *passes = 1;
+    if (d->legacy) {
+        if (d->tss[1][D3DTSS_COLOROP] != D3DTOP_DISABLE)
+            return D3DERR_TOOMANYOPERATIONS;
+        DWORD op = d->tss[0][D3DTSS_COLOROP];
+        if (op != D3DTOP_DISABLE && op != D3DTOP_SELECTARG1 && op != D3DTOP_SELECTARG2 && op != D3DTOP_MODULATE)
+            return D3DERR_UNSUPPORTEDCOLOROPERATION;
+        return D3D_OK;
+    }
     /* everything the software device takes, it draws in one pass */
     for (int s = 0; s < STAGES; s++) {
         DWORD op = d->tss[s][D3DTSS_COLOROP];

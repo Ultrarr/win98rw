@@ -58,6 +58,7 @@ IORF_SYNC_COMMAND       equ 100h
 IORF_VERSION_002        equ 400h
 ISP_CREATE_IOP          equ 2
 ISP_INSERT_CALLDOWN     equ 5
+ISP_GET_DCB             equ 7
 ISP_GET_FIRST_NEXT_DCB  equ 8
 ILB_service_rtn         equ 0
 ILB_internal_request    equ 0Ch
@@ -434,6 +435,30 @@ run_tests:
         call    q_run
         jne     fail
 
+        ; 9: a client with no layer or AER only needs IOS services.
+        ; Ask for D: through both linkage blocks. It may be absent.
+        mov     byte [failed], '9'
+        push    client_drp
+        VxDCall IOS_ID, IOS_Register
+        add     esp, 4
+        cmp     word [client_result], 1
+        jne     fail
+        mov     eax, [ilb + ILB_service_rtn]
+        cmp     [client_ilb + ILB_service_rtn], eax
+        jne     fail
+        push    client_get
+        call    [client_ilb + ILB_service_rtn]
+        add     esp, 4
+        push    driver_get
+        call    [ilb + ILB_service_rtn]
+        add     esp, 4
+        mov     ax, [driver_get + 2]
+        cmp     ax, [client_get + 2]
+        jne     fail
+        mov     eax, [driver_get + 4]
+        cmp     eax, [client_get + 4]
+        jne     fail
+
         mov     esi, pass_msg
         VMMCall Out_Debug_String
         ret
@@ -521,6 +546,18 @@ drp_result:
         dd      0                       ; DRP_reference_data
         db      0, 0
         dd      0
+client_drp:
+        db      'XXXXXXXX'
+        dd      0, 0, client_ilb       ; no load groups or event routine
+        times   (drp_result - drp) - ($ - client_drp) db 0
+client_result:
+        dw      0
+        times   38h - ($ - client_drp) db 0
+client_ilb: times 34h db 0
+client_get: dw  ISP_GET_DCB, 0FFFFh
+        dd      -1, 3
+driver_get: dw  ISP_GET_DCB, 0
+        dd      0, 3
 ilb:    times 34h db 0
 isp_cd: times 18h db 0
 isp_fn: times 10h db 0

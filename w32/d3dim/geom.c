@@ -10,9 +10,9 @@
  * volumes) are folded into one more matrix after the projection, so the
  * rest is the DirectX 7 pipeline.
  *
- * x and y are clipped against a guard band several times the viewport
- * (the rasterizer cuts to the viewport itself, cheaper than clipping);
- * z is clipped exactly. Lighting is in camera space.
+ * Only the software rasterizer uses an expanded guard band for x and y.
+ * The execute-buffer HAL gets viewport-clipped geometry. Both clip z
+ * exactly. Lighting is in camera space.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "d3di.h"
@@ -170,9 +170,12 @@ void geom_update(struct device *d)
         d->vp_off[1] = d->vp.dwY + hh;
         d->vp_scale[2] = d->vp.dvMaxZ - d->vp.dvMinZ;
         d->vp_off[2] = d->vp.dvMinZ;
-        /* the guard band: the rasterizer takes coordinates up to +-8192 */
         float big = hw > hh ? hw : hh;
-        d->guard = big > 0 ? 8000.0f / big : 1;
+        /* The execute-buffer driver gets no viewport command or guard
+         * band contract. Clip to the viewport before projecting. Adding
+         * the viewport centre to an 8000-pixel guard can even overflow
+         * the Rage Pro's signed quarter-pixel coordinates. */
+        d->guard = d->legacy || big <= 0 ? 1 : 8000.0f / big;
         if (d->guard > 64)
             d->guard = 64;
         if (d->guard < 1)

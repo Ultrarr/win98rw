@@ -122,7 +122,19 @@ struct rkey *reg_predef(uint32_t hkey)
     case HKEY_CURRENT_USER: return reg_open(hku, ".DEFAULT", 1);
     case HKEY_LOCAL_MACHINE: return hklm;
     case HKEY_USERS: return hku;
-    case HKEY_CURRENT_CONFIG: return reg_open(hklm, "Config\\0001", 1);
+    case HKEY_CURRENT_CONFIG: {
+        struct rkey *db = reg_open(hklm, "System\\CurrentControlSet\\Control\\IDConfigDB", 0);
+        struct rval *v = reg_value(db, "CurrentConfig");
+        uint32_t id = 1;
+        if (v && v->type == REG_DWORD && v->len == sizeof id)
+            cfg_memcpy(&id, v->data, sizeof id);
+        if (!id || id > 9999)
+            id = 1;
+        char path[] = "Config\\0000";
+        for (int i = sizeof path - 2; i >= 7; i--, id /= 10)
+            path[i] = (char)('0' + id % 10);
+        return reg_open(hklm, path, 1);
+    }
     case HKEY_DYN_DATA: return hkdd;
     }
     return 0;

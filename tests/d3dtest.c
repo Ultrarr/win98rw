@@ -11,6 +11,7 @@
  * too, for comparison: there it writes D3DTEST.LOG instead of the debug
  * console. "D3DTEST /T" runs the checks and exits; without /T it also
  * shows a spinning textured cube for a few seconds at 640x480x16.
+ * /H runs just the 16-bit display driver HAL test.
  * The exit code is the failed check, 0 = pass.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -175,13 +176,13 @@ static IDirectDrawSurface7 *mk7(IDirectDraw7 *dd, int w, int h, int bpp, DWORD c
     return s;
 }
 
-static IDirectDrawSurface7 *mk_z7(IDirectDraw7 *dd, IDirectDrawSurface7 *rt, int w, int h)
+static IDirectDrawSurface7 *mk_z7_mem(IDirectDraw7 *dd, IDirectDrawSurface7 *rt, int w, int h, DWORD mem)
 {
     DDSURFACEDESC2 d;
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;
     d.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
-    d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | DDSCAPS_SYSTEMMEMORY;
+    d.ddsCaps.dwCaps = DDSCAPS_ZBUFFER | mem;
     d.dwWidth = (DWORD)w;
     d.dwHeight = (DWORD)h;
     d.ddpfPixelFormat.dwSize = sizeof d.ddpfPixelFormat;
@@ -192,6 +193,11 @@ static IDirectDrawSurface7 *mk_z7(IDirectDraw7 *dd, IDirectDrawSurface7 *rt, int
     HR(IDirectDraw7_CreateSurface(dd, &d, &z, NULL), DD_OK);
     HR(IDirectDrawSurface7_AddAttachedSurface(rt, z), DD_OK);
     return z;
+}
+
+static IDirectDrawSurface7 *mk_z7(IDirectDraw7 *dd, IDirectDrawSurface7 *rt, int w, int h)
+{
+    return mk_z7_mem(dd, rt, w, h, DDSCAPS_SYSTEMMEMORY);
 }
 
 static BYTE *lock7(IDirectDrawSurface7 *s, LONG *pitch)
@@ -1998,13 +2004,144 @@ static void t_demo(void)
 
 static LRESULT CALLBACK proc(HWND h, UINT m, WPARAM wp, LPARAM lp) { return DefWindowProcA(h, m, wp, lp); }
 
+/* /H is a separate test for a 16-bit desktop with a native HAL. Require
+ * the HAL GUID, check pixels in local video memory, then change just the
+ * centre by modulating white with a texture. Ignore the unused RGB555 bit. */
+static void t_hardware(void)
+{
+    if (on_w98rw) {
+        BOOL (WINAPI *software)(void) = (void *)GetProcAddress(GetModuleHandleA("DDRAW.DLL"), "W98RW_DDSoftwareHAL");
+        CHECK(software && !software(), "disable SoftwareHAL for /H");
+    }
+    IDirectDraw7 *dd = NULL;
+    IDirect3D7 *d3d = NULL;
+    IDirectDrawSurface7 *rt = NULL, *tex = NULL, *z = NULL;
+    IDirect3DDevice7 *dev = NULL;
+    HR(DirectDrawCreateEx(NULL, (void **)&dd, &IID_IDirectDraw7, NULL), DD_OK);
+    if (!dd)
+        return;
+    HR(IDirectDraw7_SetCooperativeLevel(dd, win, DDSCL_NORMAL), DD_OK);
+    HR(IDirectDraw7_QueryInterface(dd, &IID_IDirect3D7, (void **)&d3d), DD_OK);
+    if (!d3d)
+        goto done;
+    DDSURFACEDESC2 s = {0};
+    s.dwSize = sizeof s;
+    s.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT;
+    s.dwWidth = 512;
+    s.dwHeight = 128;
+    s.ddsCaps.dwCaps = DDSCAPS_OFFSCREENPLAIN | DDSCAPS_3DDEVICE | DDSCAPS_VIDEOMEMORY;
+    HR(IDirectDraw7_CreateSurface(dd, &s, &rt, NULL), DD_OK);
+    if (!rt)
+        goto done;
+    HR(IDirectDrawSurface7_GetSurfaceDesc(rt, &s), DD_OK);
+    DDPIXELFORMAT f = s.ddpfPixelFormat;
+    CHECK(f.dwRGBBitCount == 16, "HAL test needs 16-bit colour");
+    if (f.dwRGBBitCount != 16)
+        goto done;
+    DWORD mask = f.dwRBitMask | f.dwGBitMask | f.dwBBitMask;
+    z = mk_z7_mem(dd, rt, 512, 128, DDSCAPS_VIDEOMEMORY);
+    if (!z)
+        goto done;
+    HR(IDirect3D7_CreateDevice(d3d, &IID_IDirect3DHALDevice, rt, &dev), D3D_OK);
+    if (!dev)
+        goto done;
+    HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET, 0xff0000ff, 1, 0), D3D_OK);
+    HR(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_NONE), D3D_OK);
+    HR(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_ZENABLE, FALSE), D3D_OK);
+    /* A crossing triangle extends past the signed 14-bit range. With
+     * an 8000-pixel guard and a viewport centre of 256, its right edge
+     * would wrap to the left on Rage Pro. Check both sides of the edge. */
+    struct xyzc crossing[] = {
+        { 0, 1, .5f, 0xff00ff00 }, { 40, 0, .5f, 0xff00ff00 }, { 0, -1, .5f, 0xff00ff00 }
+    };
+    HR(IDirect3DDevice7_SetRenderState(dev, D3DRENDERSTATE_LIGHTING, FALSE), D3D_OK);
+    HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+    HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, D3DFVF_XYZ | D3DFVF_DIFFUSE,
+                                      crossing, 3, 0), D3D_OK);
+    HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+    LONG stride;
+    BYTE *pixels = lock7(rt, &stride);
+    if (!pixels)
+        goto done;
+    WORD left = ((WORD *)(pixels + 64 * stride))[64], right = ((WORD *)(pixels + 64 * stride))[384];
+    HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
+    note("HAL clipped triangle left %04x right %04x", left, right);
+    CHECK((left & mask) == f.dwBBitMask && (right & mask) == f.dwGBitMask,
+          "HAL guard band %04x / %04x", left, right);
+    /* A background at the far plane must leave room for a nearer
+     * overlay. Keep a strip of background for a second pixel check. */
+    HR(IDirect3DDevice7_Clear(dev, 0, NULL, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER, 0xff0000ff, 1, 0), D3D_OK);
+    rs(dev, D3DRENDERSTATE_ZENABLE, TRUE);
+    rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
+    rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
+    struct tl panel[6];
+    HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+    quad(panel, 16, 16, 480, 112, 1, 0xff00ff00);
+    draw(dev, D3DPT_TRIANGLELIST, panel, 6);
+    quad(panel, 128, 32, 384, 96, .9f, 0xffff0000);
+    draw(dev, D3DPT_TRIANGLELIST, panel, 6);
+    HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+    pixels = lock7(rt, &stride);
+    if (!pixels)
+        goto done;
+    WORD far_pixel = ((WORD *)(pixels + 64 * stride))[64];
+    WORD near_pixel = ((WORD *)(pixels + 64 * stride))[240];
+    HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
+    note("HAL far %04x near %04x", far_pixel, near_pixel);
+    CHECK((far_pixel & mask) == f.dwGBitMask && (near_pixel & mask) == f.dwRBitMask,
+          "HAL far plane occludes overlay %04x / %04x", far_pixel, near_pixel);
+    rs(dev, D3DRENDERSTATE_ZENABLE, FALSE);
+    for (int pass = 0; pass < 2; pass++) {
+        LONG pitch;
+        if (pass) {
+            s.dwFlags = DDSD_CAPS | DDSD_WIDTH | DDSD_HEIGHT | DDSD_PIXELFORMAT;
+            s.dwWidth = s.dwHeight = 16;
+            s.ddsCaps.dwCaps = DDSCAPS_TEXTURE | DDSCAPS_VIDEOMEMORY | DDSCAPS_LOCALVIDMEM;
+            HR(IDirectDraw7_CreateSurface(dd, &s, &tex, NULL), DD_OK);
+            if (!tex)
+                goto done;
+            BYTE *p = lock7(tex, &pitch);
+            if (!p)
+                goto done;
+            for (int y = 0; y < 16; y++)
+                for (int x = 0; x < 16; x++)
+                    ((WORD *)(p + pitch * y))[x] = (WORD)(f.dwRBitMask | ~mask);
+            HR(IDirectDrawSurface7_Unlock(tex, NULL), DD_OK);
+            HR(IDirect3DDevice7_SetTexture(dev, 0, tex), D3D_OK);
+        }
+        DWORD c = pass ? 0xffffffff : 0xff00ff00;
+        struct tl v[] = { tv(8, 8, .5f, c, 0, 0), tv(120, 8, .5f, c, 1, 0), tv(64, 120, .5f, c, 0, 1) };
+        HR(IDirect3DDevice7_BeginScene(dev), D3D_OK);
+        HR(IDirect3DDevice7_DrawPrimitive(dev, D3DPT_TRIANGLELIST, TL_FVF, v, 3, 0), D3D_OK);
+        HR(IDirect3DDevice7_EndScene(dev), D3D_OK);
+        BYTE *p = lock7(rt, &pitch);
+        if (!p)
+            goto done;
+        DWORD centre = ((WORD *)(p + pitch * 64))[64], corner = *(WORD *)p;
+        HR(IDirectDrawSurface7_Unlock(rt, NULL), DD_OK);
+        note("HAL pass %d centre %04x corner %04x", pass, centre, corner);
+        CHECK((centre & mask) == (pass ? f.dwRBitMask : f.dwGBitMask), "HAL centre %04x", centre);
+        CHECK((corner & mask) == f.dwBBitMask, "HAL corner %04x", corner);
+    }
+done:
+    if (tex) IDirectDrawSurface7_Release(tex);
+    if (dev) IDirect3DDevice7_Release(dev);
+    if (z) IDirectDrawSurface7_Release(z);
+    if (rt) IDirectDrawSurface7_Release(rt);
+    if (d3d) IDirect3D7_Release(d3d);
+    IDirectDraw7_Release(dd);
+}
+
 void __stdcall start(void)
 {
     on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
+    int hardware = 0;
     const char *cmd = GetCommandLineA();
     for (const char *p = cmd; *p; p++)
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
+        else if (p[0] == '/' && (p[1] == 'H' || p[1] == 'h'))
+            hardware = 1;
         else if (p[0] == '/' && (p[1] == 'S' || p[1] == 's'))
             speed_only = 1;                     /* the measurements alone */
         else if (p[0] == '/' && (p[1] == 'Q' || p[1] == 'q'))
@@ -2025,6 +2162,12 @@ void __stdcall start(void)
     CHECK(win != NULL, "CreateWindow");
     pump();
 
+    if (hardware) {
+        t_hardware();
+        DestroyWindow(win);
+        note(nfail ? "FAIL hardware" : "PASS hardware");
+        finish(nfail ? 1 : 0);
+    }
     if (!speed_only) {
         t_dx7();
         t_dx7_more();

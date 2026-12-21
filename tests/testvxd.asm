@@ -167,14 +167,25 @@ CB_High_Linear  equ 04h
 CB_VMID         equ 0Ch
 
         section .text
+%ifdef SBUPDATE
+        global  SBUPDATE_DDB
+SBUPDATE_DDB:
+%else
         global  TESTVXD_DDB
+%endif
 TESTVXD_DDB:
         dd      0                       ; DDB_Next
         dw      040Ah                   ; DDB_SDK_Version
         dw      TESTVXD_ID              ; DDB_Req_Device_Number
+%ifdef SBUPDATE
+        db      1, 1
+        dw      0
+        db      'SBUPDATE'
+%else
         db      1, 0                    ; version 1.0
         dw      0                       ; DDB_Flags
         db      'TESTVXD '              ; DDB_Name
+%endif
         dd      80000000h               ; DDB_Init_Order (undefined)
         dd      control                 ; DDB_Control_Proc
         dd      v86_api                 ; DDB_V86_API_Proc
@@ -193,7 +204,11 @@ services:
 
 ; service 0: EAX = our version
 get_version:
+%ifdef SBUPDATE
+        mov     eax, 0101h
+%else
         mov     eax, 0100h
+%endif
         ret
 
 ; EAX = message, EBX = VM handle, EBP = client registers

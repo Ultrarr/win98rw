@@ -85,11 +85,13 @@ int cpl_all_devices(struct cpl_dev *out, int max);
  * "" is the key's default value, the class's description */
 const char *cpl_class_value(const char *cls, const char *name);
 /* The device manager. A device is disabled when CSConfigFlags of
- * HKLM\Config\0001\Enum\<id> (or ConfigFlags of its HKLM\Enum key) has
+ * HKCC\Enum\<id> (or ConfigFlags of its HKLM\Enum key) has
  * bit 0; set_dev_disabled writes CSConfigFlags (and clears both when off).
  * new_device makes an HKLM\Enum key with a DeviceDesc (the test);
  * remove_device_keys deletes the Enum key and the profile's flags. */
 int cpl_dev_disabled(const char *id);
+const char *cpl_hardware_id(const char *id);
+const char *cpl_profile(void);
 int cpl_set_dev_disabled(const char *id, int on);
 int cpl_new_device(const char *id, const char *desc);
 int cpl_remove_device_keys(const char *id);

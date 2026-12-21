@@ -52,6 +52,7 @@ _w16_spare_top:
 
         .text
 /* u32 w16_call16_asm(u32 off, u16 sel, u16 ss, u16 sp, struct w16regs *r)
+ * Returns the 16-bit SP just after RETF.
  * r: eax 0, ebx 4, ecx 8, edx 12, esi 16, edi 20, ds 24, es 26 */
         .globl  _w16_call16_asm
 _w16_call16_asm:
@@ -105,6 +106,7 @@ _w16_ret32:
         movw    %ax, _w16_ret_es
         movw    %ds, %ax
         movw    %ax, %es
+        movzwl  %sp, %edx
         movw    _w16_flat_ss, %ss
         movl    _w16_saved_esp, %esp
         cld
@@ -123,6 +125,7 @@ _w16_ret32:
         movl    %ecx, 20(%ebx)
         movl    _w16_ret_es, %ecx
         movw    %cx, 26(%ebx)
+        movl    %edx, %eax
         popl    _w16_saved_esp
         popl    _w16_flat_fs            /* and _w16_flat_gs */
         popl    %gs

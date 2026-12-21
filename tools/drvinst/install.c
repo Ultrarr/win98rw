@@ -1174,6 +1174,8 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
     }
     free_includes(c);
     g_keep[0] = g_keep[1] = 0;
+    if (c->require_files && c->missing)
+        return "cannot copy all driver files";
     if (c->restart)
         say(c, "The driver asks for a restart", 0, 0);
 

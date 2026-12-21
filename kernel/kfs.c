@@ -893,9 +893,10 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
         return E_ACC;
     struct dirent e;
     struct dpos pos;
-    /* a long name: KERNEL32 looked for it, and t.name is the basis of a
-     * new 8.3 name */
-    k = ln ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    /* An alias basis may already belong to a different file. A short
+     * name with a case-preserving slot still uses normal open rules. */
+    int tail = ln && !fat_exact_alias(t.name, ln);
+    k = tail ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
     if (kio_point())
         return E_GEN;               /* a miss (KIO_TRY): nothing changed */
     if (k && k != E_FNF)
@@ -933,9 +934,11 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
         return E_FNF;
     if (is_device(t.name))
         return E_ACC;
+    /* Check capacity before creating either directory entry. */
     if (!kfs_node_available())
         return E_MANY;
-    k = fat_create_long(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC), 0, &e, &pos);
+    k = fat_create_alias(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC),
+                         0, &e, &pos, tail);
     if (k)
         return k == E_FULL ? E_ACC : k;
     struct fnode *f = node_get(t.vi, &pos, &e);
@@ -3011,6 +3014,36 @@ static int ifs_vendor(struct regs *r, u32 base)
     return 1;
 }
 
+/* KERNEL32 resolves existing long names to aliases. For a new long
+ * name it supplies a short basis plus a separate lname. A literal
+ * component longer than 8.3 here therefore missed lookup. DOS would
+ * truncate it, possibly opening or deleting a different file. Keep
+ * that behaviour for DOS callers and for search masks only. */
+static int vendor_path(u32 p, char *buf, u32 size, int find)
+{
+    if (!ustr(p, buf, size))
+        return E_PNF;
+    const char *s = buf;
+    if (s[0] && s[1] == ':')
+        s += 2;
+    while (*s) {
+        const char *start = s, *dot = NULL;
+        int wild = 0;
+        while (*s && *s != '\\' && *s != '/') {
+            if (*s == '.' && !dot)
+                dot = s;
+            if (*s == '*' || *s == '?')
+                wild = 1;
+            s++;
+        }
+        if (!(find && wild && !*s) && ((dot ? dot : s) - start > 8 || (dot && s - dot > 4)))
+            return *s ? E_PNF : E_FNF;
+        if (*s)
+            s++;
+    }
+    return 0;
+}
+
 #ifdef KFS_WAIT_TRACE
 static void vendor_io(struct regs *r);
 
@@ -3071,10 +3104,8 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_OPEN: {
-        if (!ustr(base + r->esi, a, sizeof a)) {
-            k = E_PNF;
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
             break;
-        }
         if (path_device(a)) {
             k = KFS_DOS;
             break;
@@ -3206,10 +3237,8 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_PATH: {
-        if (!ustr(base + r->esi, a, sizeof a)) {
-            k = E_PNF;
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
             break;
-        }
         if (r->ebx <= 1 && path_device(a)) {
             k = KFS_DOS;
             break;
@@ -3240,10 +3269,9 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_RENAME:
-        if (!ustr(base + r->esi, a, sizeof a) || !ustr(base + r->edi, b, sizeof b)) {
-            k = E_PNF;
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0 ||
+            (k = vendor_path(base + r->edi, b, sizeof b, 0)) != 0)
             break;
-        }
         {
             int bad;
             const struct lname *ln = ulname(base, r->edx, &bad);
@@ -3257,10 +3285,8 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         struct kfind *kf = (struct kfind *)p;
-        if (r->eax == W98RW_FS_FIND_FIRST && !ustr(base + r->esi, a, sizeof a)) {
-            k = E_PNF;
+        if (r->eax == W98RW_FS_FIND_FIRST && (k = vendor_path(base + r->esi, a, sizeof a, 1)) != 0)
             break;
-        }
         struct dirent e;
         struct dpos pos;
         struct vol *v = NULL;

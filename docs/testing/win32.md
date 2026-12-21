@@ -31,6 +31,12 @@ line, one word, as MechWarrior 2's `SPLASH.EXE` needs when it starts the
 game from `C:\Program Files`. The debug port shows each Win32 start as
 `CreateProcess: <command line> -> started`.
 
+Check 148 creates a mixed-case directory and a lowercase 8.3 file.
+On VFAT, FindFirstFileA must return the original spelling alongside
+the uppercase alias, including after a reopen through that alias.
+The check also covers duplicate names, rename and removal.
+Use a writable C: drive with no existing `C:\W32Case`.
+
 W32TEST opens 30 files at once. On a disk of your own,
 `FDCONFIG.SYS` (or `CONFIG.SYS`) needs `FILES=40`
 or more, as on our images, or it stops with `FAIL 72`. `W32RUN CRTTEST`
@@ -204,6 +210,14 @@ used by first-fit allocation. With a pointer it also checks that the
 address starts a live block in that heap. The normal build can check
 the layout this way. Finding writes into a freed block's body needs the
 diagnostic build below.
+
+W32TEST 149 puts two DWORD-aligned allocations on a fresh heap.
+The normal allocator keeps one zero DWORD after the rounded payload,
+outside the reported HeapSize. Grow in place before reading the word,
+write a nonzero value, then shrink and repeat. The diagnostic build
+uses its FDh fill instead. This checks an implementation detail for
+[Porsche](../GAMES.md#porsche-profile-files), not an application
+guarantee about reading past the end of a buffer.
 
 System DLLs (DirectDraw, Direct3D, DirectSound, USER32, GDI32) keep their
 objects on KERNEL32's shared heap, as Windows 98 does. A program that

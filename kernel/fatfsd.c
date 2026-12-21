@@ -117,6 +117,20 @@ static int to_fcb(const u16 *s, u32 n, u8 *fcb, int *cased)
     return 1;
 }
 
+/* A Win32 create on a kernel drive can supply an exact short name
+ * plus a VFAT slot for case. Only the exact alias may bypass ~n. */
+int fat_exact_alias(const u8 *name, const struct lname *ln)
+{
+    u8 fcb[11];
+    int cased;
+    if (!to_fcb(ln->c, ln->n, fcb, &cased))
+        return 0;
+    for (u32 i = 0; i < 11; i++)
+        if (name[i] != fcb[i])
+            return 0;
+    return 1;
+}
+
 /* the basis of an 8.3 name for a long name (the FAT specification's
  * basis-name rule): upper case, no spaces, no leading periods, no
  * periods but the last, characters with no 8.3 form or not in the code

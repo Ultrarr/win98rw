@@ -806,6 +806,7 @@ static void surf_free_parts(struct surface *s)
     if (s->pal) {
         struct palette *p = s->pal;
         s->pal = NULL;
+        s->lcl.lpDDPalette = NULL;
         pal_detach(p);
     }
     if (s->clip) {
@@ -1904,6 +1905,7 @@ static HRESULT WINAPI s_SetPalette(void *This, IDirectDrawPalette *pi)
         pal_attach(p);
     struct palette *old = s->pal;
     s->pal = p;
+    s->lcl.lpDDPalette = p ? &p->driver : NULL;
     if (old)
         pal_detach(old);
     if (p && on_screen(s))

@@ -299,14 +299,39 @@ static int ours(void *a)
     return (u32)a - base < size;
 }
 
+/* A recipient can destroy the next window or even exit its process.
+ * EnumWindows snapshots the handles and skips windows that went away. */
+struct broadcast {
+    UINT m;
+    WPARAM wp;
+    LPARAM lp;
+    UINT flags, ms;
+    int async, query;
+    SENDASYNCPROC cb;
+    ULONG_PTR data;
+};
+
+static BOOL CALLBACK broadcast_one(HWND h, LPARAM arg)
+{
+    struct broadcast *b = (struct broadcast *)arg;
+    struct wnd *w = W(h);
+    if (!w || w->parent != desktop)
+        return TRUE;
+    if (b->async) {
+        wsend_async(w, b->m, b->wp, b->lp, b->cb, b->data);
+        return TRUE;
+    }
+    LRESULT r;
+    wsend_x(w, b->m, b->wp, b->lp, b->flags, b->ms, &r);
+    return !b->query || r != BROADCAST_QUERY_DENY;
+}
+
 EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (is_bcast(h)) {
-        wnd_init();
-        for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; ) {
-            struct wnd *n = c->next;
-            wsend(c, m, wp, lp);
-            c = n;
+        if (!bcast_private(m)) {
+            struct broadcast b = { m, wp, lp, .flags = SMTO_ABORTIFHUNG, .ms = INFINITE };
+            EnumWindows(broadcast_one, (LPARAM)&b);
         }
         return 0;
     }
@@ -337,15 +362,8 @@ EXPORT long WINAPI BroadcastSystemMessageA(DWORD flags, LPDWORD to, UINT m, WPAR
         return 1;
     if (flags & BSF_POSTMESSAGE)
         return PostMessageA(HWND_BROADCAST, m, wp, lp) ? 1 : -1;
-    wnd_init();
-    for (struct wnd *c = desktop->child; c; ) {
-        struct wnd *n = c->next;
-        LRESULT r = wsend(c, m, wp, lp);
-        if ((flags & BSF_QUERY) && r == BROADCAST_QUERY_DENY)
-            return 0;
-        c = n;
-    }
-    return 1;
+    struct broadcast b = { m, wp, lp, SMTO_ABORTIFHUNG, INFINITE, .query = flags & BSF_QUERY };
+    return EnumWindows(broadcast_one, (LPARAM)&b) ? 1 : 0;
 }
 #undef BroadcastSystemMessage
 long WINAPI BroadcastSystemMessage(DWORD flags, LPDWORD to, UINT m, WPARAM wp, LPARAM lp);
@@ -366,11 +384,9 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
     LRESULT x = 0;
     if (r) *r = 0;
     if (is_bcast(h)) {
-        wnd_init();
-        for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; ) {
-            struct wnd *n = c->next;
-            wsend_x(c, m, wp, lp, f, t, &x);
-            c = n;
+        if (!bcast_private(m)) {
+            struct broadcast b = { m, wp, lp, .flags = f, .ms = t };
+            EnumWindows(broadcast_one, (LPARAM)&b);
         }
         return TRUE;
     }
@@ -396,11 +412,9 @@ EXPORT LRESULT WINAPI SendMessageTimeoutA(HWND h, UINT m, WPARAM wp, LPARAM lp, 
 static BOOL send_async(HWND h, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, ULONG_PTR d)
 {
     if (is_bcast(h)) {
-        wnd_init();
-        for (struct wnd *c = bcast_private(m) ? NULL : desktop->child; c; ) {
-            struct wnd *n = c->next;
-            wsend_async(c, m, wp, lp, cb, d);
-            c = n;
+        if (!bcast_private(m)) {
+            struct broadcast b = { m, wp, lp, .async = 1, .cb = cb, .data = d };
+            EnumWindows(broadcast_one, (LPARAM)&b);
         }
         return TRUE;
     }
@@ -1478,6 +1492,14 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
  * process. While the mouse is taken the cursor is hidden and no mouse
  * messages are made; given back, the cursor is where it was. */
 static DWORD excl_pid[2];
+
+/* USER32 shares one display count. Keep each process's contribution
+ * so unbalanced ShowCursor calls cannot outlive their caller. */
+static struct cursor_user {
+    struct cursor_user *next;
+    DWORD pid;
+    int balance;
+} *cursor_users;
 static LONG raw_x, raw_y;
 
 static void show_cursor(void);
@@ -1503,6 +1525,16 @@ EXPORT BOOL WINAPI W98RW_InputExclusive(int dev, BOOL on)
 
 void input_process_end(DWORD pid)
 {
+    for (struct cursor_user **p = &cursor_users; *p; p = &(*p)->next) {
+        struct cursor_user *u = *p;
+        if (u->pid == pid) {
+            *p = u->next;
+            cursor_count -= u->balance;
+            mem_free(u);
+            show_cursor();
+            break;
+        }
+    }
     for (int i = 0; i < 2; i++)
         if (excl_pid[i] == pid) {
             excl_pid[i] = 0;
@@ -1558,11 +1590,25 @@ static void mouse_buttons(int b)
     mouse_btn = b;
 }
 
-/* the kernel's movement in counts to pixels: Windows 98's default
- * acceleration (SPI_GETMOUSE 6, 10, 1): past 6 counts at once, twice */
-static int accel(int d, int big)
+/* Two thresholds and an acceleration level. The reference SE desktop
+ * starts with all three zero. Absolute coordinates bypass this step. */
+int mouse_params[3];
+
+static void mouse_relative(int *x, int *y, int dx, int dy)
 {
-    return big ? d * 2 : d;
+    unsigned scale = 1;
+    if (mouse_params[2] > 0) {
+        unsigned ax = dx < 0 ? 0u - dx : (unsigned)dx;
+        unsigned ay = dy < 0 ? 0u - dy : (unsigned)dy;
+        unsigned d = ax > ay ? ax : ay;
+        if (d > (unsigned)mouse_params[0]) {
+            scale = 2;
+            if (mouse_params[2] == 2 && d > (unsigned)mouse_params[1])
+                scale = 4;
+        }
+    }
+    *x += dx * scale;
+    *y += dy * scale;
 }
 
 struct kmev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
@@ -1585,7 +1631,10 @@ static void mouse_poll_kernel(void)
         int x = mouse_x, y = mouse_y, moved = 0, keys = 0;
         for (u32 i = 0; i < n; i++) {
             if (e[i].type == 1 || e[i].type == 2) {
-                if (kin_keys > 0 && !dos_screen) {
+                /* A key pressed on the desktop (Alt+Enter in particular)
+                 * can come up after DOS takes the screen. Finish that
+                 * press, but leave keys first pressed in DOS to the VM. */
+                if (kin_keys > 0 && (!dos_screen || (e[i].type == 2 && KDOWN(e[i].code)))) {
                     if (moved) {        /* in order with the mouse */
                         mouse_moved(x, y, mouse_btn);
                         x = mouse_x; y = mouse_y; moved = 0;
@@ -1601,9 +1650,7 @@ static void mouse_poll_kernel(void)
                 mouse_btn = e[i].code & 7;
                 continue;           /* not ours now */
             }
-            int big = iabs(e[i].dx) > 6 || iabs(e[i].dy) > 6;
-            x += accel(e[i].dx, big);
-            y += accel(e[i].dy, big);
+            mouse_relative(&x, &y, e[i].dx, e[i].dy);
             moved = 1;
             int b = e[i].code & 7;
             if (b != mouse_btn) {
@@ -1668,7 +1715,8 @@ void input_poll(void)
     }
     if (kin_keys > 0) {
         mouse_poll();               /* the keys come with the mouse's events */
-        kin_repeat();
+        if (!dos_screen)
+            kin_repeat();
         return;
     }
     kbd_poll_bios();
@@ -1708,7 +1756,27 @@ EXPORT BOOL WINAPI GetCursorInfo(PCURSORINFO ci)
     ci->ptScreenPos.y = mouse_y;
     return TRUE;
 }
-EXPORT int WINAPI ShowCursor(BOOL on) { cursor_count += on ? 1 : -1; show_cursor(); return cursor_count; }
+EXPORT int WINAPI ShowCursor(BOOL on)
+{
+    DWORD pid = ME();
+    struct cursor_user *u = cursor_users;
+    while (u && u->pid != pid)
+        u = u->next;
+    if (!u) {
+        u = mem_alloc(sizeof *u);
+        if (!u)
+            return cursor_count;
+        u->pid = pid;
+        u->balance = 0;
+        u->next = cursor_users;
+        cursor_users = u;
+    }
+    int delta = on ? 1 : -1;
+    u->balance += delta;
+    cursor_count += delta;
+    show_cursor();
+    return cursor_count;
+}
 EXPORT BOOL WINAPI ClipCursor(const RECT *r)
 {
     clip_on = r != NULL;
@@ -1726,7 +1794,7 @@ EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PT
     mouse_init();
     if (f & MOUSEEVENTF_MOVE) {
         if (f & MOUSEEVENTF_ABSOLUTE) { mouse_x = (int)(dx * (DWORD)scr_w / 65536); mouse_y = (int)(dy * (DWORD)scr_h / 65536); }
-        else { mouse_x += (int)dx; mouse_y += (int)dy; }
+        else mouse_relative(&mouse_x, &mouse_y, (int)dx, (int)dy);
         mouse_event_at(mouse_x, mouse_y, -1, mouse_btn);
     }
     if (f & MOUSEEVENTF_LEFTDOWN) { mouse_btn |= 1; mouse_event_at(mouse_x, mouse_y, 0, mouse_btn); }

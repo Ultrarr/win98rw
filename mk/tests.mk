@@ -18,6 +18,12 @@ $(B)/TESTVXD.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/testvxd.elf $(B)/testvxd.o
 	python3 tools/mkvxd.py $(B)/testvxd.elf $@ TESTVXD
 
+$(B)/SBUPDATE.VXD: tests/testvxd.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)
+	$(NASM) -DSBUPDATE -f elf32 -w+all -o $(B)/sbupdate.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/sbupdate.elf $(B)/sbupdate.o
+	python3 tools/mkvxd.py --dynamic $(B)/sbupdate.elf $@ SBUPDATE
+
 # Standalone comparison on Windows 98 SE and win98rw (docs/cleanroom/isofs.md).
 $(B)/CDQUERY.VXD: tests/cdquery.asm tools/mkvxd.py tools/vxd.ld
 	@mkdir -p $(B)

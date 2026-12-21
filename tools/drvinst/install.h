@@ -34,6 +34,7 @@ struct drv_ctx {
     int restart;                /* the INF asked for a restart */
     unsigned rt_noted;          /* Visual C++ runtime DLLs already reported */
     int runtime_missing;        /* copied files that need one that is not there */
+    int require_files;          /* do not save a replacement binding after a failed copy */
 };
 
 /* Opens the INF with the directory ids of ctx->windir. */

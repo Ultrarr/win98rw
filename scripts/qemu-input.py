@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Types keys and moves the mouse in QEMU for DITEST (tests/ditest.c),
-SHELL /T (shell/shell.c: Ctrl+Esc) and USBTEST (tests/usbtest.c, which
-also has its flash drive pulled and put back).
+"""Types keys and moves the mouse in QEMU for DITEST, DOSPRMPT /T /K
+(Alt+Enter), SHELL /T (Ctrl+Esc) and USBTEST (which also has its flash
+drive pulled and put back).
 
 Usage: qemu-input.py LOG SOCKET
-Follows the debug console log LOG; when a line "DITEST: input <step>" (or
-"SHELL: input <step>", "USBTEST: input <step>") appears it sends that step's commands to the QEMU monitor at the unix
+Follows the debug console log LOG. When a test prints "<name>: input <step>"
+it sends that step's commands to the QEMU monitor at the Unix
 socket SOCKET (-monitor unix:SOCKET,server,nowait). Ends when QEMU closes
 the monitor. SPDX-License-Identifier: GPL-2.0-or-later
 """
@@ -15,6 +15,12 @@ import sys
 import time
 
 STEPS = {
+    # MOUSTEST in a DOS window. Stay full screen past the keyboard
+    # repeat delay before asking the VM to set mode 03h again.
+    'dosfull': [('sendkey alt-ret 55', 1.2)],
+    'dosmode': [('sendkey f 55', 0.3)],
+    'dosback': [('sendkey alt-ret 55', 0.3)],
+    'dosread': [('sendkey r 55', 0.3)],
     # A held for a second, Shift+B, the grey Right arrow (E0h 4Dh)
     'keys': [('sendkey a 1000', 1.6), ('sendkey shift-b', 0.6), ('sendkey right', 0.4)],
     # 10 right and 20 down, 5 left, the left button, one wheel notch away
@@ -77,7 +83,7 @@ def main():
         while '\n' in buf:
             line, buf = buf.split('\n', 1)
             line = line.strip()
-            for who in ('DITEST: input ', 'USBTEST: input ', 'SHELL: input '):
+            for who in ('DITEST: input ', 'USBTEST: input ', 'SHELL: input ', 'DOSPRMPT: input '):
                 if line.startswith(who):
                     break
             else:

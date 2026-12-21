@@ -972,5 +972,18 @@ int native_init(void)
     return 1;
 }
 
+/* Expose the display driver's current D3D tables together with their
+ * owning DirectDraw object. Re-query after mode switches. */
+EXPORT const DDHALINFO *WINAPI W98RW_DDDriver3D(LPDDRAWI_DIRECTDRAW_GBL *dd)
+{
+    /* SoftwareHAL places video textures in host memory. Never pass
+     * those allocations to a video driver. */
+    if (!active || ddrv != &native || soft_hal() || !(hal.ddCaps.dwCaps & DDCAPS_3D) ||
+        !hal.lpD3DGlobalDriverData || !hal.lpD3DHALCallbacks)
+        return NULL;
+    *dd = &dd_gbl;
+    return &hal;
+}
+
 /* HAL calls the driver handled so far (tests) */
 EXPORT DWORD WINAPI W98RW_DDHalCalls(void) { return active ? calls : (DWORD)-1; }

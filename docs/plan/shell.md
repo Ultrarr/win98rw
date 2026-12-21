@@ -70,8 +70,8 @@ Done:
 
 | ID | State | Next result |
 |---|---|---|
-| H06 | Device Manager in use | Exercise Update Driver, resource changes and hardware profiles beyond the first. Check the result after reboot and run `make test-shell`. |
-| H07 | DOS windows in use | Reproduce BIOS-specific INT 10h text output, mouse cursor or serial mouse issues with a named program. Check window and full-screen transitions. Keep forced full screen for planar and VESA modes in the [known limits](../PLAN.md#known-problems). |
+| H06 | [QEMU SB16 passed](../testing/drivers.md#h06-driver-update-and-reboot) | `make test-shell` verified Update Driver, cancellation, allocated resources and profiles 0001 and 0002 across five boots on 486. Repeat in the Docker toolchain. |
+| H07 | Mode 03h text, mouse cursor and INT 33h queries match Windows 98 SE | [H07 comparison](../MOUSE.md#h07-comparison-with-windows-98-se) confirms INT 10h AX=0083h preserves text. With the pointer shown, the cell reads 1E58h in the window, 6158h full screen and 1E58h after the second 55 ms Alt+Enter. [MOUSTEST /C](../MOUSE.md#int-33h-capability-queries) checks the button count and wheel query. Other video BIOSes and serial mice remain untested here. Forced full screen for planar and VESA modes remains a [known limit](../PLAN.md#known-problems). |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32
 and Win16 diagnostics.

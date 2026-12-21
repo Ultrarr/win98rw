@@ -176,7 +176,7 @@ static HRESULT WINAPI p_SetEntries(void *This, DWORD flags, DWORD base, DWORD n,
         end = i + 1;
     }
     if (first < end)
-        p->generation = ++serial;
+        p->global.dwContentsStamp = p->generation = ++serial;
     /* GDI may have realized other colours on the shared desktop. In
      * exclusive mode just animate the span that actually changed. */
     if (!disp_owned || first < end) {
@@ -222,7 +222,17 @@ HRESULT pal_create(struct ddraw *dd, int ver, DWORD flags, const PALETTEENTRY *e
         p->e[255].peRed = p->e[255].peGreen = p->e[255].peBlue = 255;
         p->e[255].peFlags = 0;
     }
-    p->generation = ++serial;
+    p->driver.lpLcl = &p->local;
+    p->local.lpGbl = &p->global;
+    p->global.lpColorTable = p->e;
+    p->global.dwProcessId = GetCurrentProcessId();
+    p->global.dwFlags = n == 256 ? DDRAWIPAL_256 : n == 16 ? DDRAWIPAL_16 : n == 4 ? DDRAWIPAL_4 : DDRAWIPAL_2;
+    p->global.dwFlags |= (flags & DDPCAPS_8BITENTRIES) ? DDRAWIPAL_STORED_8INDEX : DDRAWIPAL_STORED_24;
+    if (flags & DDPCAPS_ALLOW256)
+        p->global.dwFlags |= DDRAWIPAL_ALLOW256;
+    if (flags & DDPCAPS_ALPHA)
+        p->global.dwFlags |= DDRAWIPAL_ALPHA;
+    p->global.dwContentsStamp = p->generation = ++serial;
     if (ver == DD4 || ver == DD7) {
         p->dd_iface = dd_iface(dd, ver);
         IUnknown_AddRef(p->dd_iface);

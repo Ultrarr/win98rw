@@ -2,7 +2,7 @@
  * The mouse of a DOS window: INT 33h for the programs in the VMs the GUI
  * runs in windows, as the 9x VMM's virtual mouse gives one to every DOS
  * box. The interface is the Microsoft mouse driver's, as documented for
- * programmers (functions 00h-2Ah, plus CuteMouse's wheel extension, 11h);
+ * programmers (functions 00h-2Ah, with the DOS box's capability replies);
  * docs/MOUSE.md describes what we do.
  *
  * Each such VM's INT 33h vector points to a kernel stub, so a program
@@ -18,7 +18,8 @@
  *   - Full screen, the kernel's PS/2 driver (input.c) hands over each
  *     packet: relative counts, one mickey each.
  *
- * The text cursor is drawn the way the documented software cursor works:
+ * A window uses the desktop pointer and leaves text memory alone.
+ * Full screen, the text cursor works like a DOS software cursor:
  * the character cell under the pointer becomes (cell AND screen mask) XOR
  * cursor mask, and gets its old value back when the pointer leaves it,
  * unless the program wrote there meanwhile. Graphics modes get positions
@@ -122,7 +123,7 @@ static void undraw(struct vm *v)
 static void draw(struct vm *v)
 {
     struct vmouse *m = M(v);
-    if (m->drawn || m->shown < 0 || !text(v))
+    if (v != vm_focus || m->drawn || m->shown < 0 || !text(v))
         return;
     u32 c = cols(v), cx = (u32)m->x / cellw(v), cy = (u32)m->y / 8;
     if (m->x < 0 || m->y < 0 || cx >= c || cy >= rows(v))
@@ -309,9 +310,19 @@ void vmouse_ps2(s32 dx, s32 dy, s32 dz, u8 buttons)
     set_buttons(v, buttons, (s8)(-dz / 120));
 }
 
+/* Changing screens does not change the INT 33h show/hide count. */
+void vmouse_focus(struct vm *v, int full)
+{
+    if (full) {
+        if (M(v)->ratio_x)          /* an uninitialised mouse has shown == 0 */
+            draw(v);
+    } else
+        undraw(v);
+}
+
 void vmouse_mode_set(struct vm *v)
 {
-    M(v)->drawn = 0;                /* the BIOS clears the screen */
+    undraw(v);                      /* AL bit 7 can preserve the masked cell */
 }
 
 u8 vmouse_flags(struct vm *v)
@@ -354,7 +365,7 @@ static void int33(struct regs *r)
         m->used = 1;
         m->owner_psp = vm_psp();
         SET16(r->eax, 0xFFFF);
-        SET16(r->ebx, 2);
+        SET16(r->ebx, 5);               /* Windows 98 SE DOS box, even with a PS/2 mouse */
         break;
     case 0x01:                          /* show the cursor */
         if (m->shown < 0)
@@ -433,10 +444,7 @@ static void int33(struct regs *r)
         }
         break;
     }
-    case 0x11:                          /* CuteMouse's wheel API */
-        SET16(r->eax, 0x574D);
-        SET16(r->ebx, 0);
-        SET16(r->ecx, 1);
+    case 0x11:                          /* SE leaves the CuteMouse probe registers intact */
         break;
     case 0x13:
         m->thresh = dx ? dx : 64;
