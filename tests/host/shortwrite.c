@@ -9,6 +9,8 @@ static u16 rd16(const u8 *p) { return p[0] | (u16)p[1] << 8; }
 static u32 rd32(const u8 *p) { return rd16(p) | (u32)rd16(p + 2) << 16; }
 void fat_stamp(u16 *date, u16 *time) { *date = 2; *time = 3; }
 #define fmap_file_changed(f) abort()
+/* These tests write an existing node. Creating or renaming one is a bug. */
+#define fat_exact_alias(name, ln) (abort(), 0)
 #include "../../kernel/fat.c"
 #include "shortwrite.inc"
 
