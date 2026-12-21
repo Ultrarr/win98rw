@@ -223,10 +223,15 @@ static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
 
 /* The one display adapter. As on Windows 98 SE, DeviceString is its
  * driver's description, DeviceID its hardware key and DeviceKey its driver
- * key, and the adapter is VGA compatible (docs/cleanroom/configmg.md). */
-EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR unused, DWORD i, PDISPLAY_DEVICEA d, DWORD flags)
+ * key, and the adapter is VGA compatible (docs/cleanroom/configmg.md).
+ * With a device name the caller asks for the monitors of that adapter
+ * ("\\.\DISPLAY1\Monitor0" on Windows 2000 and later). There is no
+ * monitor entry to give, so that call fails rather than describe the
+ * adapter a second time as its own monitor (Wine's user32 monitor test,
+ * H05). Not compared with Windows 98 SE yet: DEVPROBE logs the call. */
+EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD i, PDISPLAY_DEVICEA d, DWORD flags)
 {
-    if (i || !d || d->cb < sizeof *d - 2 * 128)
+    if (device || i || !d || d->cb < sizeof *d - 2 * 128)
         return FALSE;
     DWORD cb = d->cb;
     memset(d, 0, cb);
@@ -389,10 +394,10 @@ EXPORT LONG WINAPI ChangeDisplaySettingsExW(LPCWSTR dev, DEVMODEW *dm, HWND hwnd
     return ChangeDisplaySettingsW(dm, flags);
 }
 
-EXPORT BOOL WINAPI EnumDisplayDevicesW(LPCWSTR unused, DWORD i, PDISPLAY_DEVICEW d, DWORD flags)
+EXPORT BOOL WINAPI EnumDisplayDevicesW(LPCWSTR device, DWORD i, PDISPLAY_DEVICEW d, DWORD flags)
 {
     DISPLAY_DEVICEA a;
-    if (!d || d->cb < FIELD_OFFSET(DISPLAY_DEVICEW, DeviceID))
+    if (device || !d || d->cb < FIELD_OFFSET(DISPLAY_DEVICEW, DeviceID))
         return FALSE;
     a.cb = sizeof a;
     if (!EnumDisplayDevicesA(NULL, i, &a, flags))
