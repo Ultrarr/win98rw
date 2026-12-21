@@ -25,6 +25,46 @@ static int cls_is(struct cls *c, LPCSTR name)
     return !stricmp_(c->name, name);
 }
 
+/* An application's local class belongs to the module that registered it:
+ * two modules of one process can register the same name, and
+ * GetClassInfo and UnregisterClass name the module (Win32 API reference,
+ * "About Window Classes": a local class is found by name and instance,
+ * then an application global class, then a system class). A null
+ * instance stands for the program's own module. */
+static HINSTANCE cls_inst(HINSTANCE h)
+{
+    return h ? h : GetModuleHandleA(NULL);
+}
+
+static struct cls *cls_find_inst(LPCSTR name, HINSTANCE inst)
+{
+    struct cls *global = NULL, *sys = NULL;
+    HINSTANCE want = cls_inst(inst);
+    for (struct cls *c = classes; c; c = c->next) {
+        if (!cls_is(c, name))
+            continue;
+        if (c->pid == ME() && !(c->wc.style & CS_GLOBALCLASS)) {
+            if (cls_inst(c->wc.hInstance) == want)
+                return c;
+        } else if (!c->builtin && (c->pid == ME() || !c->pid)) {
+            if (!global)
+                global = c;
+        } else if (c->builtin && !sys) {
+            sys = c;
+        }
+    }
+    return global ? global : sys;
+}
+
+/* windows of class c that still exist (UnregisterClass refuses then) */
+static int cls_in_use(struct cls *c)
+{
+    for (int i = 1; i < wins_top; i++)
+        if (wins[i] && wins[i]->cls == c)
+            return 1;
+    return 0;
+}
+
 /* the process's own class first, then a global one (the built-in ones) */
 struct cls *cls_find(LPCSTR name)
 {
@@ -45,11 +85,16 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         SetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    struct cls *old = cls_find(wc->lpszClassName);
-    if (old && old->pid == ME()) {
-        SetLastError(ERROR_CLASS_ALREADY_EXISTS);
-        return 0;
-    }
+    /* the same name again for the same module, or for any module once one
+     * registered it as an application global class */
+    for (struct cls *c = classes; c; c = c->next)
+        if (c->pid == ME() && !c->builtin && cls_is(c, wc->lpszClassName) &&
+            ((c->wc.style & CS_GLOBALCLASS) || (wc->style & CS_GLOBALCLASS) ||
+             cls_inst(c->wc.hInstance) == cls_inst(wc->hInstance))) {
+            SetLastError(ERROR_CLASS_ALREADY_EXISTS);
+            return 0;
+        }
+    struct cls *old;
     /* a program's class of the same name as a global one hides it */
     old = NULL;
     struct cls *c = mem_alloc(sizeof *c);
@@ -104,19 +149,26 @@ ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH
     return a;
 }
 
+/* The class of that name the module h registered (a local class, or an
+ * application global one it registered). A class with windows stays. */
 EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
 {
     struct cls **pp = &classes;
     for (; *pp; pp = &(*pp)->next) {
         struct cls *c = *pp;
-        if (cls_is(c, name) && (c->pid == ME() || (!c->pid && !c->builtin))) {
-            if (c->builtin)
-                return FALSE;
-            *pp = c->next;
-            mem_free(c);
-            return TRUE;
+        if (!cls_is(c, name) || c->builtin || (c->pid != ME() && c->pid))
+            continue;
+        if (cls_inst(c->wc.hInstance) != cls_inst(h))
+            continue;
+        if (cls_in_use(c)) {
+            SetLastError(ERROR_CLASS_HAS_WINDOWS);
+            return FALSE;
         }
+        *pp = c->next;
+        mem_free(c);
+        return TRUE;
     }
+    SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
     return FALSE;
 }
 
@@ -124,7 +176,7 @@ EXPORT BOOL WINAPI GetClassInfoExA(HINSTANCE h, LPCSTR name, WNDCLASSEXA *wc)
 {
     if (!wc)
         return FALSE;                   /* Windows 98: fails, the last error as it was */
-    struct cls *c = cls_find(name);
+    struct cls *c = cls_find_inst(name, h);
     if (!c) {
         SetLastError(ERROR_CLASS_DOES_NOT_EXIST);
         return FALSE;

@@ -61,6 +61,49 @@ void note(const char *what)
     e9(b);
 }
 
+/* Local classes belong to a module (H05): one name for two modules of the
+ * process, each found by its instance; UnregisterClass names the module
+ * and refuses while the class has a window. */
+static void test_class_instances(HINSTANCE inst)
+{
+    static WNDCLASSA wc;                /* static: zero without memset */
+    WNDCLASSA got;
+    HINSTANCE k32 = GetModuleHandleA("KERNEL32.DLL");
+    wc.lpfnWndProc = DefWindowProcA;
+    wc.lpszClassName = "GtInstClass";
+    wc.hInstance = inst;
+    wc.lpszMenuName = "exe";
+    if (!RegisterClassA(&wc))
+        fail(211, "a local class for the program");
+    SetLastError(0);
+    if (RegisterClassA(&wc) || GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+        fail(212, "the same local class twice");
+    wc.hInstance = k32;
+    wc.lpszMenuName = "k32";
+    if (!RegisterClassA(&wc))
+        fail(213, "the same name for another module");
+    if (!GetClassInfoA(inst, "GtInstClass", &got) || got.hInstance != inst ||
+        !GetClassInfoA(k32, "GtInstClass", &got) || got.hInstance != k32)
+        fail(214, "GetClassInfo by the module's instance");
+    HWND w = CreateWindowA("GtInstClass", "", 0, 0, 0, 10, 10, NULL, NULL, k32, NULL);
+    if (!w || (HINSTANCE)GetClassLongA(w, GCL_HMODULE) != k32)
+        fail(215, "CreateWindow with the other module's class");
+    SetLastError(0);
+    if (UnregisterClassA("GtInstClass", k32) || GetLastError() != ERROR_CLASS_HAS_WINDOWS)
+        fail(216, "UnregisterClass of a class with a window");
+    DestroyWindow(w);
+    if (!UnregisterClassA("GtInstClass", k32))
+        fail(217, "UnregisterClass of the other module's class");
+    if (!GetClassInfoA(inst, "GtInstClass", &got) || got.hInstance != inst)
+        fail(218, "the program's class after the other one went");
+    if (!UnregisterClassA("GtInstClass", inst))
+        fail(219, "UnregisterClass of the program's class");
+    SetLastError(0);
+    if (UnregisterClassA("GtInstClass", inst) || GetLastError() != ERROR_CLASS_DOES_NOT_EXIST)
+        fail(220, "UnregisterClass of a class that is gone");
+    note("local classes by module: PASS");
+}
+
 void check_pixel(int n, HDC dc, int x, int y, COLORREF want, const char *what)
 {
     COLORREF c = GetPixel(dc, x, y);
@@ -1313,6 +1356,7 @@ void __stdcall start(void)
     if (DialogBoxParamA(inst, MAKEINTRESOURCEA(99), w, tmpl_proc, 0) != -1)
         fail(63, "a missing dialog");
     pump();
+    test_class_instances(inst);
     test_processes(inst);
     test_dde();
     test_fault();
