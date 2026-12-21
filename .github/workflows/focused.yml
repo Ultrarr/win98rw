@@ -14,6 +14,8 @@ on:
           - gdi32
           - user32
           - user32-edit
+          - dosloop
+          - main
           - ddraw
           - ddraw-hal
           - d3d
@@ -29,6 +31,14 @@ on:
         type: choice
         required: true
         options: ['486', pmmx, p2]
+      repeat:
+        description: Boots of each profile (suite main only, scripts/test-qemu.sh REPEAT=)
+        type: string
+        default: '1'
+      profiles:
+        description: Profiles (suite main only, e.g. 486; empty for all the build can run)
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -42,5 +52,10 @@ jobs:
     with:
       cpu: ${{ inputs.cpu }}
       dir: ${{ inputs.cpu == '486' && 'build' || format('build/{0}', inputs.cpu) }}
-      suite: ${{ inputs.suite }}
+      # "main" is the integration runner's main group (make test with
+      # TEST_GROUPS=main), the other choices make test-NAME
+      suite: ${{ inputs.suite != 'main' && inputs.suite || '' }}
+      tests: main
+      profiles: ${{ inputs.profiles }}
+      repeat: ${{ inputs.repeat }}
       suffix: -${{ inputs.suite }}-${{ inputs.cpu }}
