@@ -3,7 +3,9 @@
 ## Dev integration plan
 
 **Pending validation for main.** The integrated code at `85cef66` includes
-#533–#537 on top of the I09 and H02 work. The reference on `origin/main`
+#533–#537 on top of the I09 and H02 work. [#538](https://github.com/Ultrarr/win98rw/pull/538)
+(H05) added `f7d17b2`: the Full workflow had failed on main since
+17 December on three Wine tests and passes again. The reference on `origin/main`
 is `ce08798`. [PR #537](https://github.com/Ultrarr/win98rw/pull/537)
 passed [Pentium MMX CI](https://github.com/Ultrarr/win98rw/actions/runs/50835749909).
 Its seven 486 boots used the private VxD build. The ordinary build still
@@ -34,6 +36,32 @@ all four workstreams. Leave missing results unchecked.
    against fresh main and report the fixed I09 comparison separately.
    Include all 17 desktop metrics and review the historical boot-time
    overrun. Repeat noisy pairs in reverse order before attributing a change.
+   CI results on 21 December, candidate `4e00723`, then `8b031db` (dev `f7d17b2` plus
+   [#539](https://github.com/Ultrarr/win98rw/pull/539), which changes
+   no system file), reference main `ce08798`:
+   - Item 1: main has not moved. dev is main plus 9 commits. No system
+     DLL `.def` file, image base or build flag differs; only test
+     programs gained bases. The dev to main PR is still to be opened.
+   - Item 2: [Full](https://github.com/Ultrarr/win98rw/actions/runs/50869682891)
+     passed all five jobs, Wine included. The main group passed three
+     boots on the plain 486 with 20 MiB in [Focused](https://github.com/Ultrarr/win98rw/actions/runs/50869657205)
+     (`main`, repeat 3, profile `486`), 141 s each against the 180 s limit.
+   - Item 3: [DOSCYCLE on 8 MiB](https://github.com/Ultrarr/win98rw/actions/runs/50871707230)
+     passed. Free memory was 3928 KiB after the warm-up, 3932 after
+     run 1 and 3968 after runs 2–10 and the relaunch, so nothing grows.
+     A window still answered afterwards. The owners' functional checks
+     on their lab profiles are not done.
+   - Item 4: a [Full run on main](https://github.com/Ultrarr/win98rw/actions/runs/50873587194)
+     at `ce08798` gave the fresh 486 reference (its Wine job fails on
+     the three tests #538 fixed). The [second Full run](https://github.com/Ultrarr/win98rw/actions/runs/50877255951)
+     on the candidate passed. Against fresh main, by the same CI bench
+     (not the local strict mode): boot 2745 against 2716 ms (+1.1%),
+     create, write and delete a file 869 against 829 µs (+4.8%), open
+     and close 318 against 308 µs (+3.2%), desktop memory, DLLs and the
+     kernel image 4 KiB more each. The other 11 metrics are within 2%.
+     All are below the time threshold of 5% and the 64 KiB
+     memory limit. The first candidate run's boot of 2907 ms (+7%) did
+     not repeat. The order was candidate, main, candidate.
 5. [ ] **Decide.** Resolve blockers in dev and repeat affected checks.
    Confirm both branch tips and the CI results. Squash merge only when
    items 1–4 and the project criteria pass.
