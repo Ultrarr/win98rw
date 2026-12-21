@@ -30,21 +30,21 @@ static int cls_is(struct cls *c, LPCSTR name)
  * GetClassInfo and UnregisterClass name the module (Win32 API reference,
  * "About Window Classes": a local class is found by name and instance,
  * then an application global class, then a system class). A null
- * instance stands for the program's own module. */
-static HINSTANCE cls_inst(HINSTANCE h)
+ * instance on either side matches any module of the process, as the
+ * lookup did before. */
+static int cls_same_inst(HINSTANCE a, HINSTANCE b)
 {
-    return h ? h : GetModuleHandleA(NULL);
+    return !a || !b || a == b;
 }
 
 static struct cls *cls_find_inst(LPCSTR name, HINSTANCE inst)
 {
     struct cls *global = NULL, *sys = NULL;
-    HINSTANCE want = cls_inst(inst);
     for (struct cls *c = classes; c; c = c->next) {
         if (!cls_is(c, name))
             continue;
         if (c->pid == ME() && !(c->wc.style & CS_GLOBALCLASS)) {
-            if (cls_inst(c->wc.hInstance) == want)
+            if (cls_same_inst(c->wc.hInstance, inst))
                 return c;
         } else if (!c->builtin && (c->pid == ME() || !c->pid)) {
             if (!global)
@@ -90,7 +90,7 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
     for (struct cls *c = classes; c; c = c->next)
         if (c->pid == ME() && !c->builtin && cls_is(c, wc->lpszClassName) &&
             ((c->wc.style & CS_GLOBALCLASS) || (wc->style & CS_GLOBALCLASS) ||
-             cls_inst(c->wc.hInstance) == cls_inst(wc->hInstance))) {
+             cls_same_inst(c->wc.hInstance, wc->hInstance))) {
             SetLastError(ERROR_CLASS_ALREADY_EXISTS);
             return 0;
         }
@@ -158,7 +158,7 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
         struct cls *c = *pp;
         if (!cls_is(c, name) || c->builtin || (c->pid != ME() && c->pid))
             continue;
-        if (cls_inst(c->wc.hInstance) != cls_inst(h))
+        if (!cls_same_inst(c->wc.hInstance, h))
             continue;
         if (cls_in_use(c)) {
             SetLastError(ERROR_CLASS_HAS_WINDOWS);

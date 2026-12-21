@@ -201,7 +201,11 @@ static void tail_output(const char *outname, const char *name)
     char line[1024];
     while (fgets(line, sizeof line, r)) {
         line[strcspn(line, "\r\n")] = 0;
-        snprintf(ring[n % TAIL_LINES], sizeof ring[0], "%s", line);
+        size_t k = strlen(line);
+        if (k >= sizeof ring[0])
+            k = sizeof ring[0] - 1;     /* a long line is cut */
+        memcpy(ring[n % TAIL_LINES], line, k);
+        ring[n % TAIL_LINES][k] = 0;
         n++;
     }
     fclose(r);
