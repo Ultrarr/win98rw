@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ctype.h>
 
 static int testmode, alllines, live;
 static FILE *report;
@@ -105,13 +106,45 @@ static int end_left(DWORD pid)
 }
 
 /* The failures of a test that did worse than its record, counted by the
- * source line that reported them ("file.c:1234"), with the first message
- * of each line. The copy above shows only the first lines of a long
- * output, so a new failure among thousands of recorded ones would not
- * show anywhere; this reads the whole output once, and only then. The
- * lines start "WINETEST: failures of ", so the CI log shows them too. */
-#define TALLY_MAX 400
-struct tally { char where[48]; char first[120]; int count; };
+ * source line that reported them ("file.c:1234") and the message with its
+ * numbers left out (a handle, an address or an error code becomes "#").
+ * The copy above shows only the first lines of a long output, so a new
+ * failure among thousands of recorded ones would not show anywhere; this
+ * reads the whole output once, and only then. The lines start
+ * "WINETEST: failures of ", so the CI log shows them too. */
+#define TALLY_MAX 600
+struct tally { char key[160]; int count; };
+
+/* "file.c:12" and the message, a run of letters and digits that holds a
+ * digit (0x1F, 00400000, 120) replaced by "#" */
+static void tally_key(char *key, size_t size, const char *where, size_t wlen, const char *msg)
+{
+    size_t k = 0;
+    if (wlen > 48)
+        wlen = 48;
+    memcpy(key, where, wlen);
+    k = wlen;
+    key[k++] = ':';
+    key[k++] = ' ';
+    for (const char *m = msg; *m && *m != '\r' && *m != '\n' && k < size - 1;) {
+        if (isalnum((unsigned char)*m)) {
+            const char *e = m;
+            int digit = 0;
+            while (isalnum((unsigned char)*e))
+                digit |= isdigit((unsigned char)*e++);
+            if (digit) {
+                key[k++] = '#';
+            } else {
+                while (m < e && k < size - 1)
+                    key[k++] = *m++;
+            }
+            m = e;
+        } else {
+            key[k++] = *m++;
+        }
+    }
+    key[k] = 0;
+}
 
 static void tally_failures(const char *outname, const char *name)
 {
@@ -120,7 +153,7 @@ static void tally_failures(const char *outname, const char *name)
     FILE *r = fopen(outname, "r");
     if (!r)
         return;
-    char line[1024];
+    char line[1024], key[sizeof t[0].key];
     while (fgets(line, sizeof line, r)) {
         char *p = strstr(line, ": Test failed: ");
         if (!p)
@@ -131,34 +164,28 @@ static void tally_failures(const char *outname, const char *name)
         char *s = p;
         while (s > line && s[-1] != ' ' && s[-1] != '\t')
             s--;
-        size_t len = (size_t)(p - s);
-        if (len >= sizeof t[0].where)
-            len = sizeof t[0].where - 1;
+        tally_key(key, sizeof key, s, (size_t)(p - s), p + 15);
         int i;
         for (i = 0; i < n; i++)
-            if (strlen(t[i].where) == len && !strncmp(t[i].where, s, len))
+            if (!strcmp(t[i].key, key))
                 break;
         if (i == n) {
             if (n == TALLY_MAX) {
                 dropped++;
                 continue;
             }
-            memcpy(t[n].where, s, len);
-            t[n].where[len] = 0;
-            char *m = p + 15;
-            m[strcspn(m, "\r\n")] = 0;
-            snprintf(t[n].first, sizeof t[n].first, "%s", m);
+            strcpy(t[n].key, key);
             t[n].count = 0;
             n++;
         }
         t[i].count++;
     }
     fclose(r);
-    outf("WINETEST: failures of %s: %d from %d places\r\n", name, total, n);
+    outf("WINETEST: failures of %s: %d of %d kinds\r\n", name, total, n);
     for (int i = 0; i < n; i++)
-        outf("WINETEST: failures of %s at %s x%d: %s\r\n", name, t[i].where, t[i].count, t[i].first);
+        outf("WINETEST: failures of %s x%d at %s\r\n", name, t[i].count, t[i].key);
     if (dropped)
-        outf("WINETEST: failures of %s: %d more from places beyond the first %d\r\n", name, dropped, TALLY_MAX);
+        outf("WINETEST: failures of %s: %d more of kinds beyond the first %d\r\n", name, dropped, TALLY_MAX);
 }
 
 /* how a test ended, from worst to best: NOSTART < TIMEOUT < CRASH < a count */
