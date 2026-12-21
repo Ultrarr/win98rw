@@ -25,7 +25,7 @@ static struct map {
     char name[64];
 } maps[MAX_MAPS];
 #define MAX_VIEWS 64
-static struct view { u8 *addr; int map; } views[MAX_VIEWS];
+static struct view { u8 *addr; int map; struct proc *owner; } views[MAX_VIEWS];
 
 void map_addref(u16 ref)
 {
@@ -67,10 +67,23 @@ void map_release(u16 ref)
     map_flush(m);
     if (m->file != INVALID_HANDLE_VALUE)
         CloseHandle(m->file);
-    if (m->mem && !m->shared)
+    if (m->shared)
+        dpmi_free(m->mem_h);
+    else if (m->mem)
         VirtualFree(m->mem, 0, MEM_RELEASE);
-    /* shared memory stays in the arena: other processes may still look */
     memset(m, 0, sizeof *m);
+}
+
+/* Shared views survive CloseHandle, but only until their process exits.
+ * Even when another process terminates p, these addresses are shared.
+ * File-backed views use private memory in the mapping process. */
+void map_proc_end(struct proc *p)
+{
+    for (int v = 0; v < MAX_VIEWS; v++)
+        if (views[v].addr && views[v].owner == p && maps[views[v].map - 1].shared) {
+            views[v].addr = NULL;
+            map_release((u16)views[v].map);
+        }
 }
 
 EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, DWORD protect, DWORD hi, DWORD lo,
@@ -79,8 +92,12 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
     if (name && *name)
         for (int i = 0; i < MAX_MAPS; i++)
             if (maps[i].refs && !stricmp_(maps[i].name, name)) {
-                maps[i].refs++;
                 HANDLE h = h_new(H_MAP, (u16)(i + 1));
+                if (h == INVALID_HANDLE_VALUE) {
+                    SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                    return NULL;
+                }
+                maps[i].refs++;
                 SETERR(ERROR_ALREADY_EXISTS);
                 return h;
             }
@@ -146,8 +163,13 @@ EXPORT HANDLE WINAPI OpenFileMappingA(DWORD access, BOOL inherit, LPCSTR name)
 {
     for (int i = 0; name && i < MAX_MAPS; i++)
         if (maps[i].refs && !stricmp_(maps[i].name, name)) {
+            HANDLE h = h_new(H_MAP, (u16)(i + 1));
+            if (h == INVALID_HANDLE_VALUE) {
+                SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                return NULL;
+            }
             maps[i].refs++;
-            return h_new(H_MAP, (u16)(i + 1));
+            return h;
         }
     SETERR(ERROR_FILE_NOT_FOUND);
     return NULL;
@@ -193,6 +215,7 @@ EXPORT LPVOID WINAPI MapViewOfFileEx(HANDLE h, DWORD access, DWORD hi, DWORD lo,
     }
     views[v].addr = m->mem + lo;
     views[v].map = r;
+    views[v].owner = cur;
     m->refs++;
     return views[v].addr;
 }
@@ -205,7 +228,7 @@ EXPORT LPVOID WINAPI MapViewOfFile(HANDLE h, DWORD access, DWORD hi, DWORD lo, S
 EXPORT BOOL WINAPI UnmapViewOfFile(LPCVOID p)
 {
     for (int v = 0; v < MAX_VIEWS; v++)
-        if (views[v].addr && views[v].addr == p) {
+        if (views[v].addr && views[v].owner == cur && views[v].addr == p) {
             int r = views[v].map;
             views[v].addr = NULL;
             map_flush(&maps[r - 1]);
@@ -219,7 +242,7 @@ EXPORT BOOL WINAPI UnmapViewOfFile(LPCVOID p)
 EXPORT BOOL WINAPI FlushViewOfFile(LPCVOID p, SIZE_T n)
 {
     for (int v = 0; v < MAX_VIEWS; v++)
-        if (views[v].addr && (const u8 *)p >= maps[views[v].map - 1].mem &&
+        if (views[v].addr && views[v].owner == cur && (const u8 *)p >= maps[views[v].map - 1].mem &&
             (const u8 *)p < maps[views[v].map - 1].mem + maps[views[v].map - 1].size) {
             map_flush(&maps[views[v].map - 1]);
             return TRUE;

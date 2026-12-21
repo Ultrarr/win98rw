@@ -855,12 +855,6 @@ int fat_create_alias(struct vol *v, u32 dir, const u8 *name, const struct lname 
     return ln ? put_long(v, dir, ln, e, pos) : fat_put_dirent(v, pos, e);
 }
 
-int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
-                    struct dirent *e, struct dpos *pos)
-{
-    return fat_create_alias(v, dir, name, ln, attr, clus, e, pos, 1);
-}
-
 /* marks the entry and the long-name entries before it free */
 int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
 {
@@ -906,14 +900,14 @@ static int fat_dir_empty(struct vol *v, u32 clus)
 
 int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln)
 {
-    return fat_mkdir_alias(v, dir, name, ln, 1);
+    return fat_mkdir_alias(v, dir, name, ln, ln && !fat_exact_alias(name, ln));
 }
 
 int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail)
 {
     struct dirent e;
     struct dpos pos;
-    int k = ln ? E_FNF : fat_lookup(v, dir, name, &e, &pos);
+    int k = ln && tail ? E_FNF : fat_lookup(v, dir, name, &e, &pos);
     if (!k)
         return E_ACC;
     if (k != E_FNF)
@@ -967,7 +961,7 @@ int fat_rmdir(struct vol *v, u32 dir, const u8 *name)
 
 int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln)
 {
-    return fat_rename_alias(v, sdir, sname, ddir, dname, ln, 1);
+    return fat_rename_alias(v, sdir, sname, ddir, dname, ln, ln && !fat_exact_alias(dname, ln));
 }
 
 /* Keep the alias and all metadata on a change of case. Reserve the
@@ -1007,8 +1001,6 @@ int fat_rename_alias(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u
     memcpy(nn, dname, 11);
     if (ln && tail)
         k = short_tail(v, ddir, nn);    /* the caller knows the long name is free */
-    else if (ln)
-        k = 0;                          /* and here the 8.3 name too */
     else {
         k = fat_lookup(v, ddir, dname, &x, &xp);
         if (!k)

@@ -108,6 +108,14 @@ Static assertions check the sizes and offsets that drivers depend on.
 
 ## 5. Registration (`IOS_Register`)
 
+[IOSLINK](../GAMES.md#colin-mcrae-rally-kernel-panic) calls IOS_Register
+with a stack DRP, zero load group mask, no AER and an ILB to fill.
+The client subsequently uses the service routine for ISP_GET_DCB.
+Our choice pending an SE comparison: supply the linkage block and
+return DRP_REMAIN_RESIDENT without retaining the DRP or enrolling the
+client for events. There is no DVT and the driver number is FFh.
+A zero mask with an AER or without an ILB still gives DRP_INVALID_LAYER.
+
 As the DDK describes, by the DRP's registration type:
 
 - **Port driver** (the port bit in its load group): `AEP_INITIALIZE`

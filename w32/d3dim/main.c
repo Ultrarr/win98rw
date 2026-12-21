@@ -8,6 +8,7 @@
 int d3d_trace;
 int cpu_mmx, cpu_level = 4;
 
+W98RW_DDDRIVER3D dd_driver3d;
 W98RW_DDSOFTWAREHAL dd_soft_hal;
 W98RW_DDSURFACELCL dd_lcl;
 W98RW_DDSURFACESTAMP dd_stamp;
@@ -279,6 +280,7 @@ BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)
             dd = GetModuleHandleA("DDRAW_.DLL");
         if (!dd)
             return FALSE;
+        dd_driver3d = (W98RW_DDDRIVER3D)(void *)GetProcAddress(dd, "W98RW_DDDriver3D");
         dd_soft_hal = (W98RW_DDSOFTWAREHAL)(void *)GetProcAddress(dd, "W98RW_DDSoftwareHAL");
         dd_lcl = (W98RW_DDSURFACELCL)(void *)GetProcAddress(dd, "W98RW_DDSurfaceLcl");
         dd_stamp = (W98RW_DDSURFACESTAMP)(void *)GetProcAddress(dd, "W98RW_DDSurfaceStamp");

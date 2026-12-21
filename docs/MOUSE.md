@@ -17,13 +17,31 @@ answers, it starts the kernel's PS/2 driver (vendor API 413h) and from
 then on reads its events (411h) every time it looks for input: the
 movement, the buttons in the order they changed, and the wheel
 (`WM_MOUSEWHEEL` to the window with the focus, 120 a notch). The
-movement is in counts of the mouse; as with Windows 98's default
-settings (`SPI_GETMOUSE` 6, 10, 1), a move of more than 6 counts at once
-goes twice as far.
+movement starts at one pixel per count. The Windows 98 SE test desktop
+reported `SPI_GETMOUSE` 0, 0, 0 and `SPI_GETMOUSESPEED` 10. In the
+Porsche menu a PS/2 packet of (67,51) moved the pointer from the top
+left to (67,51) on SE. GUITEST 213 checks the same relative move.
+
+`SPI_SETMOUSE` changes the two thresholds and acceleration level for
+the session. With level 1 the first threshold doubles movement. With
+level 2 crossing both thresholds quadruples it. The PS/2 queue and
+relative `mouse_event` use the same settings. Absolute input bypasses
+them. The speed slider stays at 10. These settings are not persisted.
 
 With a DOS driver (CuteMouse) the desktop reads INT 33h as before: the
 two drivers would fight over the port, so the kernel's driver then stays
 off.
+
+On the 56a5 with the Award BIOS, the 8042 command byte can be 47h
+even with no driver and no movement reporting. When the auxiliary
+clock and IRQ are already enabled and no IRQ owner is registered,
+the kernel polls the PS/2 status reply before taking the port.
+See [the DirectInput description](directx/dinput.md).
+
+USER32 tracks how much each process added to the shared `ShowCursor`
+count. A process exit withdraws that contribution, including unmatched
+calls to hide the cursor. GUITEST 212 checks that the parent's count
+survives a child hiding the cursor twice and exiting.
 
 While DirectInput has the mouse exclusively, or while a DOS VM has the
 whole screen (after display event 2 or 8, until event 1), the events

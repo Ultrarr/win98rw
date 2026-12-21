@@ -131,6 +131,11 @@ subtraction from check 37 with a mapped Win16 data selector in ES.
 It checks both the result of 52 minus 9 and the returned selector.
 The previous KERNEL32.DLL faulted in memset on this second call.
 
+Check 123 pushes a saved DWORD before the two WORD arguments to the
+same subtraction. After RETF 4, the top of the flat stack must be
+4444AAAAh. Before the [WinDirect fix](../GAMES.md#gta-on-rage-pro-pci)
+it was 00320008h, the two arguments.
+
 ## Win16 static imports
 
 W16TEST check 81 prepares a temporary Windows directory under W16IMP

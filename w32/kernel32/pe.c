@@ -75,6 +75,33 @@ static IMAGE_NT_HEADERS32 *nt_of(u32 base)
     return (IMAGE_NT_HEADERS32 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
 }
 
+/* The executable's static TLS (PE format, .tls section). The template
+ * and index are relocated virtual addresses, the directory is an RVA.
+ * Static DLL slots and TLS callbacks are not implemented here. */
+static int exe_tls_template(struct module *m)
+{
+    IMAGE_OPTIONAL_HEADER32 *opt = &nt_of(m->base)->OptionalHeader;
+    IMAGE_DATA_DIRECTORY *d = &opt->DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+    if (opt->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_TLS || !d->VirtualAddress)
+        return 1;
+    if (d->Size < sizeof(IMAGE_TLS_DIRECTORY32) || d->VirtualAddress > m->size ||
+        sizeof(IMAGE_TLS_DIRECTORY32) > m->size - d->VirtualAddress)
+        return 0;
+    IMAGE_TLS_DIRECTORY32 *tls = (void *)(m->base + d->VirtualAddress);
+    u32 start = tls->StartAddressOfRawData, end = tls->EndAddressOfRawData;
+    u32 raw = end - start, zero = tls->SizeOfZeroFill;
+    if (!raw && !zero)
+        return 1;
+    if (end < start || (raw && (start < m->base || end - m->base > m->size)) ||
+        tls->AddressOfIndex - m->base > m->size - sizeof(DWORD) || raw + zero < raw)
+        return 0;
+    cur->tls_start = start;
+    cur->tls_raw = raw;
+    cur->tls_size = raw + zero;
+    *(DWORD *)tls->AddressOfIndex = 0;
+    return 1;
+}
+
 /* ---------------------------------------------------------- file I/O */
 
 /* A handle is DOS's, or the kernel's (its own disks, api.c) + KH */
@@ -1282,6 +1309,11 @@ struct module *pe_load(const char *name, DWORD *err)
     if (!m)
         return NULL;
     if (!exe_mod && !m->is_dll) {
+        if (!exe_tls_template(m)) {
+            *err = ERROR_BAD_EXE_FORMAT;
+            load_undo(own_was, shared_was);
+            return NULL;
+        }
         exe_mod = m;
         dbg_process_start(m);           /* a debugger hears of the process first */
     } else if (!m->shared) {

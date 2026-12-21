@@ -189,9 +189,8 @@ struct lname {
     u16 n;                          /* characters, 1..255 */
     u16 c[255];
 };
+int fat_exact_alias(const u8 *name, const struct lname *ln);
 int fat_long_name(struct vol *v, const struct dpos *pos, const struct dirent *e, struct lname *ln);
-int fat_create_long(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
-                    struct dirent *e, struct dpos *pos);
 int fat_create_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, u8 attr, u32 clus,
                      struct dirent *e, struct dpos *pos, int tail);
 int fat_mkdir_alias(struct vol *v, u32 dir, const u8 *name, const struct lname *ln, int tail);

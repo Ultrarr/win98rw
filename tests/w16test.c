@@ -502,6 +502,23 @@ __asm__(".globl _qt_sub@8\n"
         "    leave\n"
         "    ret $8\n");
 
+/* Sub pops four bytes. A saved DWORD below the thunk scratch area
+ * must be at ESP afterwards, even though we passed eight bytes in all. */
+u32 qt_saved(void);
+__asm__(".globl _qt_saved\n"
+        "_qt_saved:\n"
+        "    pushl %ebp\n"
+        "    movl %esp, %ebp\n"
+        "    subl $0x40, %esp\n"
+        "    movl $0, -4(%ebp)\n"
+        "    pushl $0x4444aaaa\n"
+        "    pushw $50\n"
+        "    pushw $8\n"
+        "    call *_qt_stub\n"
+        "    movl (%esp), %eax\n"
+        "    leave\n"
+        "    ret\n");
+
 /* Repeat the call with a Win16 data selector in ES. Return the selector
  * we got back in the high word, restoring our own ES before C resumes. */
 u32 WINAPI qt_sub_es(u32 sel);
@@ -1430,6 +1447,9 @@ void __stdcall start(void)
     r = qt_sub(50, 8);
     if (r != 42)
         fail(37, "QT_Thunk through the stub", r);
+    r = qt_saved();
+    if (r != 0x4444aaaa)
+        fail(123, "QT_Thunk: stack after RETF 4", r);
     r = qt_sub_es(hiw(pq));
     if ((u16)r != 43 || hiw(r) != hiw(pq))
         fail(106, "QT_Thunk with a Win16 selector in ES", r);

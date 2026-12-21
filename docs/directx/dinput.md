@@ -53,9 +53,11 @@ number, so a reader that is up to date needs no call:
   keyboards send around the grey keys (E0h 2Ah, E0h 36h), the keyboard's
   own answers (FAh, FEh, EEh, 00h, FFh) and typematic repeats are not
   events. A bitmap holds which keys are down.
-- **Mouse.** When nobody uses the PS/2 auxiliary port (no DOS mouse
-  driver turned it on: the aux interrupt bit of the 8042 command byte is
-  clear), function 413h starts the kernel's driver: aux port on, defaults
+- **Mouse.** Function 413h checks the IRQ owner first. When the 8042
+  already enables the auxiliary clock and interrupt, the kernel asks
+  the mouse for its status (`E9h`). It leaves a reporting or remote-mode
+  device alone and also backs off on an incomplete reply. On a free
+  port the kernel starts its driver with the auxiliary port on, defaults
   (`F6h`), the IntelliMouse knock (sample rates 200, 100, 80, then the ID
   must be 3) for a wheel, 100 samples a second, stream mode (`F4h`). The
   kernel takes IRQ 12 (the line never reaches a VM, like the IRQs of

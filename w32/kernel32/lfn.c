@@ -480,10 +480,10 @@ static void basis(const char *l, u32 n, char *out)
     out[o] = 0;
 }
 
-/* For creating in (or renaming to it): when its last component is a long
- * name that is not there yet, and the directories on the way are, out
- * gets the path in 8.3 names with the basis of the new 8.3 name last, and
- * ln the long name; 1. Otherwise 0, and in is used as it is. */
+/* For create and rename, pass the requested spelling with the DOS
+ * path. An 8.3 name that needs case preservation is its own alias.
+ * For a longer name, resolve the parents and supply an alias basis
+ * only if the last component is new. */
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
 {
     const char *s = in, *e;
@@ -494,11 +494,22 @@ int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
     while (e > s && (e[-1] == ' ' || e[-1] == '.'))
         e--;                        /* trailing blanks and dots go, as in Windows */
     u32 n = (u32)(e - s);
-    if (!n || n > 255 || is_83(s, n))
+    if (!n || n > 255)
         return 0;
     for (u32 i = 0; i < n; i++)
         if (s[i] == '*' || s[i] == '?' || s[i] == '"' || s[i] == '<' || s[i] == '>' || s[i] == '|')
             return 0;
+    if (is_83(s, n)) {
+        int w = MultiByteToWideChar(CP_ACP, 0, s, (int)n, ln->c, 255);
+        for (int i = 0; i < w; i++) {
+            if (fold(ln->c[i]) != ln->c[i] && strlen(in) < size) {
+                ln->n = (u16)w;
+                strcpy_(out, in);
+                return 1;
+            }
+        }
+        return 0;
+    }
     static char full[400], res[400];
     int drive;
     if (!abs_path(in, full, sizeof full, &drive) || !walk(drive, full, res, sizeof res, NULL))
