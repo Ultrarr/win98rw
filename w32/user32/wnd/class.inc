@@ -46,7 +46,7 @@ static struct cls *cls_find_inst(LPCSTR name, HINSTANCE inst)
         if (c->pid == ME() && !(c->wc.style & CS_GLOBALCLASS)) {
             if (cls_same_inst(c->wc.hInstance, inst))
                 return c;
-        } else if (!c->builtin && (c->pid == ME() || !c->pid)) {
+        } else if (!c->builtin && c->pid == ME()) {
             if (!global)
                 global = c;
         } else if (c->builtin && !sys) {
@@ -115,7 +115,10 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         classes = c;
     }
     c->builtin = 0;
-    c->pid = (wc->style & CS_GLOBALCLASS) ? 0 : ME();
+    /* an application global class too is the process's: other processes
+     * do not see it and it goes when the process ends (it was everyone's
+     * and stayed, with a window procedure in a process that had ended) */
+    c->pid = ME();
     return c->atom;
 }
 
@@ -156,7 +159,7 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
     struct cls **pp = &classes;
     for (; *pp; pp = &(*pp)->next) {
         struct cls *c = *pp;
-        if (!cls_is(c, name) || c->builtin || (c->pid != ME() && c->pid))
+        if (!cls_is(c, name) || c->builtin || c->pid != ME())
             continue;
         if (!cls_same_inst(c->wc.hInstance, h))
             continue;
