@@ -15,14 +15,16 @@ def replace(text, old, new):
 
 
 def generate():
-    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c", "exc.c")
-    header, thread, device, proc, api, exc = (SOURCE.joinpath(name).read_text(encoding="utf-8")
+    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c", "exc.c", "start.c")
+    header, thread, device, proc, api, exc, start = (SOURCE.joinpath(name).read_text(encoding="utf-8")
                                               for name in names)
     anchor = "    u32 as, pid, exit_code, refs;"
     header = replace(header, anchor, """    u8 vq_kill;                 /* 1 requested by parent, 2 finishing in child */
 """ + anchor)
     anchor = "    u32 exc_sp[5];"
     header = replace(header, anchor, """    u8 vq_terminating;          /* 1 pending in a VxD, 2 completing */
+    u8 vq_exit_thread;          /* last thread called ExitThread explicitly */
+    u8 vq_polls;                /* failed direct zero-timeout polls */
 """ + anchor)
     anchor = "extern struct dyntab thread_tab;"
     header = replace(header, anchor, """/* Other KERNEL32 objects still use the original struct layout. */
@@ -36,6 +38,53 @@ void vq_terminate_self(struct thread *me) __attribute__((noreturn));
 void vq_terminate_wait(struct thread *t) __attribute__((noreturn));
 void vq_finish_pending(void);
 """ + anchor)
+
+    # A retained handle keeps a dead thread slot alive, even when the
+    # process slot is reused. Only live threads determine the first TID.
+    thread = replace(thread, "threads[i].state != T_FREE && threads[i].proc == p",
+                     "threads[i].state == T_RUN && threads[i].proc == p")
+    # An asynchronous child has a real primary thread. Its handle and
+    # exit code can outlive the process handle. Preserve the synthetic
+    # signalled pair only for synchronous DOS execution.
+    start = replace(start, """        pi->hThread = h_new(H_PROC, ref);
+        if (pi->hThread != INVALID_HANDLE_VALUE) {
+            handles[(u32)pi->hThread / 4].code = code;
+            if (child)
+                child->refs++;
+        }""", """        if (child) {
+            struct thread *t = thread_by_tid(child->pid + 1);
+            pi->hThread = t && t->proc == child
+                ? h_new(H_THREAD, (u16)(t - threads + 1)) : INVALID_HANDLE_VALUE;
+            if (pi->hThread != INVALID_HANDLE_VALUE)
+                t->refs++;
+        } else {
+            pi->hThread = h_new(H_PROC, ref);
+            if (pi->hThread != INVALID_HANDLE_VALUE)
+                handles[(u32)pi->hThread / 4].code = code;
+        }""")
+
+    # SE preserves the explicit ExitThread code. Ending the process
+    # instead gives the primary thread a separate result of -1.
+    thread = replace(thread, """    if (!others)
+        ExitProcess(code);              /* the last one: the process ends */""",
+                     """    if (!others) {
+        me->vq_exit_thread = 1;
+        ExitProcess(code);
+    }""")
+    proc = replace(proc, "    t->exit_code = code;", """    t->exit_code = t->tid == me->pid + 1 && !t->vq_exit_thread ? (u32)-1 : code;""")
+
+    # The primary handle probe polls an event from its EXE. Timer ticks
+    # often land inside KERNEL32, where a switch is deliberately excluded.
+    # Yield only after wait_objs has released its references. Avoid a
+    # vendor call on every poll and leave calls from shared DLLs alone.
+    thread = replace(thread, "EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms) { return wait_objs(1, &h, FALSE, ms, FALSE); }",
+                     """EXPORT DWORD WINAPI WaitForSingleObject(HANDLE h, DWORD ms)
+{
+    DWORD result = wait_objs(1, &h, FALSE, ms, FALSE);
+    if (!ms && result == WAIT_TIMEOUT && K32_WAITS() && !++k32_self()->vq_polls)
+        k32_pass();
+    return result;
+}""")
 
     # Query before killing any thread. A blocked VxD must return in the
     # child's address space, before the caller frees its slots or buffers.
@@ -168,7 +217,7 @@ void vq_terminate_self(struct thread *me)
     exc = replace(exc, anchor, anchor + """
     if (b->vec == 0x400 && cur->vq_kill == 1)
         vq_terminate_wait(k32_self());""")
-    return dict(zip(names, (header, thread, device, proc, api, exc)))
+    return dict(zip(names, (header, thread, device, proc, api, exc, start)))
 
 
 def main():

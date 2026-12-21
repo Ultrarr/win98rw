@@ -4,7 +4,9 @@
 #include <windows.h>
 
 enum { LIMIT_MS = 6500 };
-#ifdef VC_LATE
+#if defined(VC_SUSPEND)
+enum { FIRST = 7, LAST = 8 };
+#elif defined(VC_LATE)
 enum { FIRST = 6, LAST = 6 };
 #else
 enum { FIRST = 1, LAST = 5 };
@@ -107,7 +109,7 @@ static void child(DWORD round)
     }
     note("!");
     REQUIRE(SetEvent(ready));
-    if (round == 5) {
+    if (round == 5 || round == 8) {
         /* No KERNEL32 call, yield or timer in the target from here on. */
         note("A");
         for (;;)
@@ -156,8 +158,8 @@ static void run(DWORD round)
     note("Y");
     REQUIRE(CreateProcessA(path, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi));
     REQUIRE(WaitForSingleObject(ready, 2 * LIMIT_MS) == WAIT_OBJECT_0);
-    if (round == 5)
-        Sleep(100);               /* let the child leave SetEvent */
+    if (round == 5 || round >= 7)
+        Sleep(round == 5 ? 100 : 150);               /* let the child leave SetEvent */
     REQUIRE(WaitForSingleObject(user, 0) == WAIT_TIMEOUT);
     if (round == 1 || round == 4) {
         command(3);
@@ -166,6 +168,13 @@ static void run(DWORD round)
          * code. Keep the event armed for either subsequent return. */
         if (round == 4)
             REQUIRE(ResetEvent(user));
+    }
+    if (round >= 7) {
+        /* Only suspend the primary thread. The worker stays in the
+         * VxD. No ResumeThread is allowed to complete this exit. */
+        DWORD count = SuspendThread(pi.hThread);
+        field(" suspend=", count);
+        REQUIRE(count == 0);
     }
     note("Z");
     BOOL ok = TerminateProcess(pi.hProcess, 77);
@@ -203,8 +212,18 @@ static void run(DWORD round)
         }
         command(3);
     }
+    if (round >= 7) {
+        DWORD poll = WaitForSingleObject(pi.hProcess, 2000);
+        field(" check=", poll);
+        REQUIRE(poll == WAIT_OBJECT_0);
+    }
     observe(pi.hProcess, " final=", LIMIT_MS);
     REQUIRE(WaitForSingleObject(user, 0) == (round == 1 ? WAIT_OBJECT_0 : WAIT_TIMEOUT));
+#ifdef VC_SUSPEND
+    DWORD thread_exit;
+    REQUIRE(GetExitCodeThread(pi.hThread, &thread_exit));
+    field(" tcode=", thread_exit);
+#endif
     note("L");
     REQUIRE(CloseHandle(device));
     live = 0;

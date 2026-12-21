@@ -851,6 +851,54 @@ Pass `--lost` to both checker invocations with the new reference.
 A timeout or a guest exit is a failure. Skip the normal shutdown and
 FAT checks for this deliberately outstanding wait.
 
+## Suspend the primary thread
+
+Use the [controlled build](#control-the-order-of-posts-and-process-termination)
+from a clean queue directory. Build the two extra clients. Only the
+suspend client opens EXITVXD. Both clients install as VCTEST.EXE.
+
+```sh
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" vq-suspend vq-primary
+vs="$d/suspension"
+mkdir "$vs"
+sha256sum "$q/suspend/VCTEST.EXE" "$q/primary/VCTEST.EXE" "$q/EXITVXD.VXD" > "$vs/clients.sha256"
+```
+
+Use two independent SE copies with empty StartUp folders. Repeat the
+controlled SE commands for each, using the client under `suspend/`
+or `primary/`. Stop at VC DONE. Save E9 as `$vs/suspend-se.log` and
+`$vs/primary-se.log`. Reject VC FAIL, a timeout or an incomplete trace.
+Then use [boot_v14](#guest-disks) in Bash.
+
+```sh
+for kind in suspend primary; do
+    opts=()
+    if [[ $kind == primary ]]; then opts=(--primary); fi
+    ref="$vs/$kind-se.log"
+    python3 "$t/suspend_check.py" se "$ref" "${opts[@]}"
+    for ram in 8 20; do
+        sha256sum -c "$vs/clients.sha256"
+        run="$vs/$kind-$ram"
+        V14_UART=2 V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VCTEST V14_DRIVER=EXITVXD \
+            boot_v14 "$run" "$q" "$q/$kind/VCTEST.EXE" "$q/EXITVXD.VXD" -accel tcg,tb-size=16
+        python3 "$t/suspend_check.py" rw "$run/guest.log" "${opts[@]}" --reference "$ref"
+    done
+done
+```
+
+In [controlled.c](controlled.c) rounds 7 and 8 suspend the primary
+after the worker has entered the driver. Only round 8 uses an EXE
+loop. The parent asks for exit code 77 and posts once after checking
+the handle. It never resumes the primary. The private kernel records
+suspension at acceptance, the return path and page accounting.
+`resumed=1` counts a VxD return on the private stack.
+
+[primary.c](primary.c) checks normal suspension. The child polls an
+event. While suspended it must not acknowledge the parent's signal.
+ResumeThread must return one. The first child calls ExitThread and
+the second calls ExitProcess. Keep the first thread handle open while
+the next process starts and check the old exit code again.
+
 ## Compare ordinary DeviceIoControl calls
 
 Continue with the same build. Set `REF486` and `PREVIOUS` to directories

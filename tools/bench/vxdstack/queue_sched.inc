@@ -293,6 +293,32 @@ void vq_restore(struct regs *r, u32 owner, int irq)
     vq_vendor(o, r, W98RW_VXD_IOCTL, 2);
 }
 
+/* Termination is already accepted. Only its designated controller
+ * may leave suspension to unwind a wait or enter the exit dispatcher.
+ * Never change the parent's context or the ordinary ResumeThread path.
+ * Return 1 for an interrupted 318h and 2 for an interrupted EXE. */
+u32 vq_request_exit(u32 owner, u32 as, int controlled)
+{
+    if (owner >= H->ct_top || H->cts[owner].as != as || H->cur_as == as)
+        panic("VQ lost child");
+    struct ct *t = &H->cts[owner];
+    int wait = (u16)t->regs.cs == SEL_HOSTCODE && t->regs.eip == STUB_VENDOR + 2 &&
+               t->regs.eax == 1;
+    u32 suspended = 0;
+    if (controlled && t->state == CT_SUSPENDED) {
+        /* SuspendThread replaced the old state but left its saved
+         * registers intact. Preserve the EXE registers for exc_push. */
+        suspended = wait ? 1 : 2;
+        t->state = wait ? CT_WAIT : CT_RUN;
+    }
+    if (t->state == CT_WAIT && !wait)
+        panic("VQ wrong child wait frame");
+    ct_wake(H, owner);
+    if (t->state != CT_RUN)
+        panic("VQ child not runnable");
+    return suspended;
+}
+
 /* The completion service belongs to a different process than the
  * signaller. Wake it without changing the signaller's address space. */
 void vq_wake_child(u32 owner, u32 as)

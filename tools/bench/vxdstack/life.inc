@@ -109,7 +109,7 @@ int vq_yield_to_waiter(struct regs *r)
 /* The parent may request termination, but cannot drain a continuation
  * that refers to user data in a different address space. Wake the
  * child and let its KERNEL32 perform the final 314h in that context. */
-int vq_external(u32 as, u32 *target)
+int vq_external(u32 as)
 {
     struct vq_state *q = for_as(as);
     if (!q->life || !q->held || q->as != as || vm_cur != q->vm)
@@ -120,7 +120,8 @@ int vq_external(u32 as, u32 *target)
      * termination. Only outstanding calls belong to the forced drain. */
     q->held_at_exit = q->held;
     q->external = 1;
-    *target = q->thread;
+    extern u32 vq_request_exit(u32, u32, int);
+    q->suspended = vq_request_exit(q->thread, as, q->controlled);
     return 1;
 }
 
@@ -288,6 +289,10 @@ static int vq_close(struct dioc *d, struct regs *r)
         kprintf("\nVCK held=0 parked=%u resumed=%u forced=%u pages=%u,%u depth=%u%s",
                 q->parked, q->resumed, q->forced, q->allocated, q->released, q->depth,
                 q->dispatched ? " active=1" : "");
+        if (q->suspended) {
+            VQ(q->external && q->dispatched == (q->suspended == 2));
+            kprintf(" suspended=1");
+        }
         if (peers)
             kprintf(" peers=%u waiting=%u", peers, waiting);
         kprintf("\n");

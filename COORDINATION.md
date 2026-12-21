@@ -79,10 +79,9 @@ This snapshot comes from the other worktrees' logs. Check each local
 log again before merging. Combine the four owner rows when resolving
 the independently added COORDINATION.md files.
 
-- Games handed off B11 at 59ba803 and B10 at 63d097a. Preserve mapping
-  cleanup before process memory teardown. Recheck W32TEST 130–134 and
-  144, DLL unload and Diablo relaunch. B11 stage exit and the B12–B14
-  SE comparisons remain open.
+- Games integrated B10-B14 through [PR 536](https://github.com/Ultrarr/win98rw/pull/536)
+  in fb96e90. Keep the alias argument to fat_create_alias together
+  with the free-node check from this branch.
 - Device Manager reported [PR 533](https://github.com/Ultrarr/win98rw/pull/533)
   merged into dev as fe669b7. Do not reapply 2a37cff or ade0a77.
   Keep both sets of additions to mk/tests.mk. Recheck DIOCTEST with
@@ -96,13 +95,14 @@ the independently added COORDINATION.md files.
 - Responsiveness has the final WriteFile pass in 08c9f6a, LOADRACE
   in b08f38d and the forced loader exit and VxD tests in f4729d4.
   Production loader waits, VxD suspension and timer preemption
-  remain disabled. No handoff has been merged here.
+  remain disabled. G10d now exercises two terminating processes and
+  suspended controllers in a private kernel and KERNEL32 pair.
 
 ## Work log
 
 | Owner | Current assignment or handoff |
 |---|---|
-| Games | B11 ready for reproduction. |
+| Games | B10-B14 merged in dev as fb96e90. |
 | Device Manager | H06 and SB16 merged in dev as fe669b7. |
 | DOS windows | H07 merged in dev as 18058e7 and c115117. |
-| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b isolated WAITVXD switched to a peer and resumed on its original stack. G10c isolated QUEUEVXD matched SE with three waiters and live priority changes. SCALEVXD passed 40 waiters on 8 and 20 MiB. Preserve the kernel/dpmi.h wait-field union when merging. The ordinary 486 kernel hash is unchanged. BURSTVXD tested deferred bursts, IRQ0 and TerminateThread with a private KERNEL32. Preserve the thread and device call hooks when rebasing the lab. LIFEVXD covers IRQ3/4, priority handoff, child exit and reuse after a refused unload. Retrying after return is optional. Rebase the private vxdldr.c hooks with the queue copies. VXTEST covers parent termination, nested callbacks and two or three opens. Keep the 314h extension paired with the private proc.c and api.c. VQ_TRACE_WAIT also generates a private copy of ios.c. Coordinate mk/tests.mk and plan merges. No edits planned in ios.c, configmg.c or vm_int10. |
+| Responsiveness | H02b in w32/kernel32/file.c, tools/diskbg and mk/host.mk. 8ca114d measured 1630 to 53 ms. Final pass enabled after 14 focused checks and three 140-check boots on QEMU 486. 08c9f6a is the default. H03b probes in tools/diskbg matched SE. G10b isolated WAITVXD switched to a peer and resumed on its original stack. G10c isolated QUEUEVXD matched SE with three waiters and live priority changes. SCALEVXD passed 40 waiters on 8 and 20 MiB. Preserve the kernel/dpmi.h wait-field union when merging. The ordinary 486 kernel hash is unchanged. BURSTVXD tested deferred bursts, IRQ0 and TerminateThread with a private KERNEL32. Preserve the thread and device call hooks when rebasing the lab. LIFEVXD covers IRQ3/4, priority handoff, child exit and reuse after a refused unload. Retrying after return is optional. Rebase the private vxdldr.c hooks with the queue copies. VXTEST covers parent termination, nested callbacks and two or three opens. Keep the 314h extension paired with the private proc.c and api.c. VQ_TRACE_WAIT also generates a private copy of ios.c. Preserve the private start.c generator for primary thread handles. The [suspended controller checks](docs/BENCH.md#g10d-suspended-controllers) cover 8 and 20 MiB. Next isolate a controller waiting on disk I/O. |

@@ -37,7 +37,7 @@ struct vq_state {
     struct vm *vm;
     struct dioc *control, *retired, *inflight;
     u32 aliases, nested, external, controlled, forced, held_at_exit, dispatched;
-    u32 thread, as, cr3, sem, posting;
+    u32 thread, as, cr3, sem, posting, suspended;
     u32 held, peak, parked, resumed, allocated, released, depth, rejected, scale;
     u32 burst, pending, posts, irq_posts, cancelled, abandoned;
     u32 picks, levels[3];            /* original three-way SE trace only */

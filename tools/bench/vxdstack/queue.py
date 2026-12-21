@@ -158,21 +158,8 @@ vendor = replace(vendor, anchor, anchor + """
             return;
         }
         if (r->ecx == 2 && (a & 0x80000000u)) {
-            extern int vq_external(u32, u32 *);
-            u32 target;
-            r->eax = 0;
-            if (vq_external(a & 0x7fffffffu, &target)) {
-                if (target >= H->ct_top || H->cts[target].as != (a & 0x7fffffffu))
-                    panic("VQ lost child");
-                struct ct *t = &H->cts[target];
-                if (t->state == CT_WAIT && ((u16)t->regs.cs != SEL_HOSTCODE ||
-                    t->regs.eip != STUB_VENDOR + 2 || t->regs.eax != 1))
-                    panic("VQ wrong child wait frame");
-                ct_wake(H, target);
-                if (H->cts[target].state != CT_RUN)
-                    panic("VQ child not runnable");
-                r->eax = 997;
-            }
+            extern int vq_external(u32);
+            r->eax = vq_external(a & 0x7fffffffu) ? 997 : 0;
             return;
         }""")
 anchor = """    case W98RW_THREAD_SET_RUNNABLE:

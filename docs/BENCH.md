@@ -4805,6 +4805,78 @@ reached the driver, but the trace recorded no blocking semaphore call
 from VSB16. DirectSound check 42 failed on both controls and the
 diagnostic build. Keep the short playback issue open separately.
 
+### G10d suspended controllers
+
+The [two probes](../tools/bench/vxdstack/README.md#suspend-the-primary-thread)
+use the same client binaries on SE and win98rw. Each has two SE traces
+at 20 MiB. The [measurements](bench/g10d-suspend.json) include two
+VxD boots and one ordinary handle boot on win98rw at each of 8 and
+20 MiB, using QEMU TCG 486. The six win98rw volumes passed read-only
+FAT checks.
+
+The previous pair stopped before the termination request. CreateProcess
+returned a second process handle in hThread, so SuspendThread failed
+with FFFFFFFF. With a real thread handle and the old kernel the request
+reached the scheduler and panicked with `VQ child not runnable`.
+An ordinary wake handles CT_WAIT. Suspension had replaced that state.
+
+In the lab KERNEL32, asynchronous creation now references the primary
+thread itself. A retained handle to a dead thread no longer changes
+the first thread ID when its old process slot is reused. At accepted
+exit the lab kernel makes only the designated suspended controller
+runnable for teardown. It recognises the saved 318h wait frame or
+preserves the EXE frame for the child-side exit dispatcher.
+
+| Case | Process code | Primary thread code | Parent action |
+|---|---:|---:|---|
+| Suspended in Sleep, worker in EXITVXD | 77 | FFFFFFFF | TerminateProcess and one post |
+| Suspended in the EXE loop, worker in EXITVXD | 77 | FFFFFFFF | TerminateProcess and one post |
+| Ordinary resume, child calls ExitThread | 37 | 37 | Keep hThread after closing hProcess |
+| Ordinary resume, next child calls ExitProcess | 58 | FFFFFFFF | Verify the old result is still 37 |
+
+Both systems reported these values. The ordinary probe checks that
+the event remains unacknowledged for 200 ms during suspension. Each
+resume returned one. For the forced exits, each process handle still
+timed out with code 77 before the post. Each driver returned once,
+released one stack page and unloaded. Neither worker returned to
+application code. Both controllers were suspended at acceptance.
+Only the EXE loop used the active exit dispatcher. No parent resume
+was needed.
+
+The first ordinary probe timed out in a loop of zero-timeout event
+checks. The parent had not yet opened the child's identity event.
+The lab now calls k32_pass on every 256th failed direct
+WaitForSingleObject poll per thread. This happens after wait_objs
+returns. Calls from the shared arena and nonzero timeouts retain
+their original path. The original timer exclusion inside shared
+code remains in force. The test checks progress and handle lifetime.
+It does not measure how often the yield executes.
+
+The [regression runs](bench/g10d-suspend-regressions.json) cover
+earlier controlled exits, a late post and two overlapping processes.
+Compare the driver return order separately from the first child close
+relative to the parent's TerminateProcess log. The late post completed
+after 31,520 ms. The separate snapshot with no first post was stopped
+after the parent observed 31,509 ms of waiting. Five normal volumes
+passed FAT checks and the snapshot backing image was unchanged.
+
+The [VPTEST runs](bench/g10d-suspend-perf.json) used the same fixed
+instruction-counting setup as the [ordinary call comparison](#ordinary-device-call-cost).
+Each pair ran three times. Values are simulated microseconds per call
+including the result check.
+
+| Pair | Reverse six bytes | Read counters |
+|---|---:|---:|
+| Initial 486 reference | 42.029 | 37.040 |
+| Previous dual queue | 42.893 | 37.970 |
+| Suspended exit, first KERNEL32 | 42.893 | 37.970 |
+| Suspended exit, final KERNEL32 | 42.900 | 37.970 |
+
+The first median moved by one tick per 128 calls, within the previous
+range. The second stayed unchanged. Overhead against the initial 486
+reference was 2.07% and 2.51%. VPTEST does not time process exit or
+polling. The ordinary kernel and DLL build rules remain unchanged.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

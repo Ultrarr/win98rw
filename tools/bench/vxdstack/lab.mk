@@ -29,7 +29,7 @@ v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES) -DVQ_PREEMPTIBLE=$(VQ_PREEMPTIBL
 .PHONY: vq-guests vq-scale vq-burst vq-runtime
 vq-runtime: $(B)/KERNEL32.DLL
 # Only the queue lab's DLL knows the pending result of thread termination.
-$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
+$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o start.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
 .PHONY: vq-life
@@ -77,6 +77,12 @@ $(B)/residency/LIFEVXD.VXD: $(v14_tools)/life.asm tools/mkvxd.py tools/vxd.ld
 vq-controlled: $(B)/VCTEST.EXE $(B)/EXITVXD.VXD
 .PHONY: vq-late
 vq-late: $(B)/late/VCTEST.EXE $(B)/EXITVXD.VXD
+include $(v14_tools)/primary.mk
+.PHONY: vq-suspend
+vq-suspend: $(B)/suspend/VCTEST.EXE $(B)/EXITVXD.VXD
+$(B)/suspend/VCTEST.EXE: $(v14_tools)/controlled.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -DVC_SUSPEND -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
 $(B)/late/VCTEST.EXE: $(v14_tools)/controlled.c
 	@mkdir -p $(@D)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -DVC_LATE -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc

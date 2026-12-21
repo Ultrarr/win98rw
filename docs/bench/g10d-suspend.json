@@ -1,0 +1,354 @@
+{
+  "source": "5f585f2 + private suspend, primary handle and poll changes",
+  "platform": "QEMU TCG 486, Cirrus, IDE, no network, two null UARTs. No icount. All hashes SHA-256.",
+  "current": {
+    "W98RW.SYS": "a4885fe17b5c4bd17b01d9811cadef2930485a853f82ec092df1ed120b051d66",
+    "KERNEL32.DLL": "9b708e16ee47ffebdb9491816df270d4acf151ecd381de1ef84948f9abdccb2b",
+    "kernel.map": "df745e0627c1b6b08c5e251f061f2b2f7f29750140a082545422b6ea3e021bcc"
+  },
+  "initial": {
+    "W98RW.SYS": "a4885fe17b5c4bd17b01d9811cadef2930485a853f82ec092df1ed120b051d66",
+    "KERNEL32.DLL": "570b34852d85e224fdbc1e43c5b570fcfaaa9185c407d088c6cad766feb8719c",
+    "kernel.map": "df745e0627c1b6b08c5e251f061f2b2f7f29750140a082545422b6ea3e021bcc"
+  },
+  "previous": {
+    "W98RW.SYS": "42baf91eedef6dfbf4a5d384fe0f2d43065e63910253fcf9b0ffe649eb751456",
+    "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+    "kernel.map": "cae9e624216ebda71c5cb3229c539f53246bb0a4cefe9755fd3aff086da1fb3d"
+  },
+  "driver": "e5e5f99c8379b4a88479fbe8a337827126a3a0ab0397891bbb5525fc7b0f739b",
+  "notes": [
+    "The first suspend client lacked the final tcode observation. The final client checks thread and process results separately.",
+    "Both primary clients check event and handle lifetime. The first used ExitProcess in both children. The final one calls ExitThread in the first child.",
+    "Negative controls are observations of failures, excluded from successful boot counts."
+  ],
+  "negative": [
+    {
+      "build": "previous",
+      "ram_mib": 20,
+      "log": "97f968f435304ed9e11455a9f52efa4ef60c21832a0011e8baf03ea492e459d9",
+      "client": "03805ae3f5642df6897cce60bd5df54281aa6ea4f184e4de22d74621e671a78d",
+      "observed": "suspend=4294967295VC FAIL line=177"
+    },
+    {
+      "build": "old kernel, first KERNEL32",
+      "ram_mib": 20,
+      "log": "0f036707134a894817cb5c9b8b1f2f1de0b3b1788e05bb7eb2ab96994603cdee",
+      "client": "03805ae3f5642df6897cce60bd5df54281aa6ea4f184e4de22d74621e671a78d",
+      "observed": "suspend=0ZPANIC: VQ child not runnable"
+    },
+    {
+      "build": "first pair, tight event polling",
+      "ram_mib": 20,
+      "log": "997f18a7a20c9aea688970b2f238055ab775002e57ecaa2bb083d063d3df487e",
+      "client": "33252e400c9250df81e7a5d9d5af15a072c10ac074b5504eab9095f8bb921641",
+      "observed": "VC FAIL line=71"
+    }
+  ],
+  "suspend": {
+    "client": "decd9680b771f24807952d289e3632439b64cf01a8479a1430a0c6e50f8a3a9d",
+    "se": [
+      {
+        "ram_mib": 20,
+        "log": "f568ea99320f7a3fc59386a3486a75473662f0abd410190089a5c7c5af017cab"
+      },
+      {
+        "ram_mib": 20,
+        "log": "f568ea99320f7a3fc59386a3486a75473662f0abd410190089a5c7c5af017cab"
+      }
+    ],
+    "rw": [
+      {
+        "ram_mib": 8,
+        "log": "e0bf8ad0bdd324612867529e3aeb9f66acaa65a8d4eae190ed9e4bf3ff9d2553",
+        "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+        "fsck_exit": 0,
+        "post": "8ed9002746224a4ddde7c19dc7b84cd3667716e9db4247cc9cc4e6b7c3bdd3ec",
+        "rounds": [
+          {
+            "round": 7,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1
+          },
+          {
+            "round": 8,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1,
+            "active": 1
+          }
+        ]
+      },
+      {
+        "ram_mib": 8,
+        "log": "a7a7bb9eea05f2d9269a070ff6c328d534d078b22cb7d28f404691ef9222c513",
+        "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+        "fsck_exit": 0,
+        "post": "5cf44716aff0a2d14eb9abe9aa20812c75db42b5dd95aed820c89c8c4e2fb300",
+        "rounds": [
+          {
+            "round": 7,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1
+          },
+          {
+            "round": 8,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1,
+            "active": 1
+          }
+        ]
+      },
+      {
+        "ram_mib": 20,
+        "log": "62bd30cdac564d10a396af34c0211afe2fd93c394103db9f91f703d729ee7ddb",
+        "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+        "fsck_exit": 0,
+        "post": "7e90dc4a6ef460e6e6ce7609138cdb9cc714f6e1b9c16834f4edc5a49bbe1c5c",
+        "rounds": [
+          {
+            "round": 7,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1
+          },
+          {
+            "round": 8,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1,
+            "active": 1
+          }
+        ]
+      },
+      {
+        "ram_mib": 20,
+        "log": "1a0defa40fb60a3a082bc3c10d2ad325c31fe96f339a4c21b2bc56564d3eaa73",
+        "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+        "fsck_exit": 0,
+        "post": "ec7f76a82f360c896f3c11d2b2c2c63accdc77714fab23bfcc5d70dbf06b49dc",
+        "rounds": [
+          {
+            "round": 7,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1
+          },
+          {
+            "round": 8,
+            "waiters": 1,
+            "suspend": 0,
+            "term": 1,
+            "wait": 258,
+            "code": 77,
+            "check": 0,
+            "final": 0,
+            "thread": 4294967295,
+            "user_returns": 0,
+            "order": "1",
+            "held": 0,
+            "parked": 1,
+            "resumed": 1,
+            "forced": 1,
+            "pages": [
+              1,
+              1
+            ],
+            "depth": 1024,
+            "suspended": 1,
+            "active": 1
+          }
+        ]
+      }
+    ],
+    "events": [
+      "OIYODW1G1! suspend=0Z term=1 wait=258 code=77PR1C check=0 final=0 code=77 tcode=4294967295LCUK",
+      "OIYODW1G1!A suspend=0Z term=1 wait=258 code=77PR1C check=0 final=0 code=77 tcode=4294967295LCUK"
+    ]
+  },
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "fixture": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "primary": {
+    "client": "c943f08658d3b7cb9b3096d141c24b40aedce8e9b2ca6999e872a3a9b3833981",
+    "se": [
+      {
+        "ram_mib": 20,
+        "log": "d8223dc2353197e61c178eed0e31c2f51533228372c96c2d4adf8022da4f575b"
+      },
+      {
+        "ram_mib": 20,
+        "log": "d8223dc2353197e61c178eed0e31c2f51533228372c96c2d4adf8022da4f575b"
+      }
+    ],
+    "rw": [
+      {
+        "ram_mib": 8,
+        "log": "35e066aa8a1571bb7d9ebab80fdbacf0347058ec03e107a647c250855a7b1303",
+        "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+        "fsck_exit": 0,
+        "post": "8c5ef7d762bca6cea801982e8847e6b6e6dbcff683bea86f33a58bcd45f24c65",
+        "rounds": [
+          {
+            "round": 1,
+            "process": 37,
+            "thread": 37,
+            "retained": null
+          },
+          {
+            "round": 2,
+            "process": 58,
+            "thread": 4294967295,
+            "retained": 37
+          }
+        ]
+      },
+      {
+        "ram_mib": 20,
+        "log": "ccd0dd4a22501b08dd453cfb5779279ebba9d7be6adf7a7d54c827d5f5b5f4a1",
+        "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+        "fsck_exit": 0,
+        "post": "11048d8fc277cdbe264f116c7259fc525c652cd67f43383eb88c07ca7daacd1c",
+        "rounds": [
+          {
+            "round": 1,
+            "process": 37,
+            "thread": 37,
+            "retained": null
+          },
+          {
+            "round": 2,
+            "process": 58,
+            "thread": 4294967295,
+            "retained": 37
+          }
+        ]
+      }
+    ],
+    "events": [
+      "VC primary=1 YT suspend=0 wait=258 resume=1 process=37 thread=37",
+      "VC primary=2 YT old=37 suspend=0 wait=258 resume=1 process=58 thread=4294967295"
+    ]
+  }
+}

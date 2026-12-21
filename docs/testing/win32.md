@@ -708,6 +708,15 @@ and release per child. Repeat with the first signal withheld. Record
 the elapsed time, check that the parent can still poll and stop the
 snapshot externally after VD HELD. Never credit that stop as cleanup.
 
+Run the [suspension and handle probes](../../tools/bench/vxdstack/README.md#suspend-the-primary-thread)
+at both memory sizes. Check `suspended=1` in rounds 7 and 8 and
+`active=1` only in round 8. Do not call ResumeThread to help forced
+exit. Require the two-second process wait to succeed after the post.
+Compare the process and thread results separately. In the ordinary
+case require timeout during suspension and a successful resume.
+Hold the first thread handle across the second launch. Verify both
+thread IDs using the named events and check the first result again.
+
 Require the nested callback to consume its own semaphore while
 the original thread is still blocked. Track the stack of the waiting
 handle separately from the one making the nested call. Check both the
