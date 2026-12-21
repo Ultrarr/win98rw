@@ -89,6 +89,19 @@ $(B)/EXITVXD.VXD: $(v14_tools)/controlled.asm tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/controlled.elf $(B)/controlled.o
 	python3 tools/mkvxd.py --dynamic $(B)/controlled.elf $@ EXITVXD
 
+# Two independent devices, with or without a post to the first.
+.PHONY: vq-dual
+vq-dual: $(B)/VDTEST.EXE $(B)/lost/VDTEST.EXE $(B)/EXITVXD.VXD $(B)/EXITVXB.VXD
+$(B)/lost/VDTEST.EXE: VD_FLAGS := -DVD_LOST
+$(B)/VDTEST.EXE $(B)/lost/VDTEST.EXE: $(v14_tools)/dual.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VD_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/EXITVXB.VXD: $(v14_tools)/controlled.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -DVD_SECOND -f elf32 -w+all -o $(B)/second.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/second.elf $(B)/second.o
+	python3 tools/mkvxd.py --dynamic $(B)/second.elf $@ EXITVXB
+
 # Reuse the ordinary DIOCTEST driver for every kernel in the comparison.
 .PHONY: vq-perf
 vq-perf: $(B)/VPTEST.EXE $(B)/DIOCTEST.VXD

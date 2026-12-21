@@ -806,6 +806,51 @@ Require LCOK without another init, a second 258/77 poll after at least
 The completion is deliberately late. There is no driver cancellation
 or synthetic timeout signal.
 
+## Overlap two process exits
+
+Use the [controlled build](#control-the-order-of-posts-and-process-termination)
+and add the following target. The second module has its own DDB and
+semaphore. For each SE boot copy both VxDs to the root of a disposable
+disk and install only VDTEST.EXE in StartUp. Use the same QEMU settings
+as for VCTEST. Stop at VD DONE and save the E9 log as `$vd/se.log`.
+Use a fresh directory for every repeat.
+
+```sh
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" vq-dual
+vd="$d/dual-runs"
+mkdir "$vd"
+sha256sum "$q/VDTEST.EXE" "$q/EXITVXD.VXD" "$q/EXITVXB.VXD" > "$vd/pair.sha256"
+```
+
+After recording SE, add EXITVXB to a copy of the base volume. The
+[boot helper](#guest-disks) stages EXITVXD and the client.
+
+```sh
+python3 "$t/dual_check.py" se "$vd/se.log" > "$vd/se.json"
+(
+    cp "$base" "$vd/base.img"
+    base="$vd/base.img"
+    mcopy -i "$base@@32256" "$q/EXITVXB.VXD" ::/
+    for ram in 8 20; do
+        sha256sum -c "$vd/pair.sha256"
+        V14_UART=2 V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VDTEST V14_DRIVER=EXITVXD \
+            boot_v14 "$vd/rw-$ram" "$q" "$q/VDTEST.EXE" "$q/EXITVXD.VXD" -accel tcg,tb-size=16
+        python3 "$t/dual_check.py" rw "$vd/rw-$ram/guest.log" \
+            --reference "$vd/se.log" > "$vd/rw-$ram.json"
+    done
+)
+```
+
+For a missing signal use `$q/lost/VDTEST.EXE` on both systems. Record
+fresh hashes and logs. Keep the installed name VDTEST.EXE. Stage the
+same files on a fresh copy and use the QEMU command from the helper
+with `snapshot=on` on the drive and `-monitor stdio` instead of
+`-monitor none`. After VD HELD check that the VM remains live, quit
+through the monitor and verify that the staged disk hash is unchanged.
+Pass `--lost` to both checker invocations with the new reference.
+A timeout or a guest exit is a failure. Skip the normal shutdown and
+FAT checks for this deliberately outstanding wait.
+
 ## Compare ordinary DeviceIoControl calls
 
 Continue with the same build. Set `REF486` and `PREVIOUS` to directories
@@ -841,3 +886,39 @@ boot, then the median of the three boot medians. Multiply by
 Keep the adjacent counter pair (`base`) separate. Both the six-byte
 reverse and the counter query use ordinary dispatch. This measures
 overhead on that path and excludes stack switching and blocked waits.
+
+## Native SB16 playback and semaphore tracing
+
+Use the [trace build](#real-drivers-on-a-486) and a private raw test
+disk with [the SE SB16 package](../../../docs/testing/sound.md#native-windows-98-sound-drivers),
+the three sound tests and both DIOCTEST files. For each kernel and K32
+pair, put the pair and this AUTOEXEC.BAT on a fresh copy at LBA 63.
+Replace the SNDTEST line with `SBTEST /T /V` or `W32RUN DSTEST /T` for
+the other boots. Run each in a separate output directory.
+
+```sh
+printf '%s\r\n' '@ECHO OFF' 'SET BLASTER=A220 I5 D1 H5 P330 T6' \
+    'SET W98RW_SOUND=native' 'W98RW /T' 'W32RUN SNDTEST /T /W' \
+    'W32RUN DIOCTEST /T' 'DONE' > AUTOEXEC.BAT
+cp --reflink=auto "${SB_BASE:?}" c.img
+mcopy -o -i c.img@@32256 AUTOEXEC.BAT "${PAIR:?}/W98RW.SYS" "$PAIR/KERNEL32.DLL" ::/
+rc=0
+timeout 240 qemu-system-i386 -cpu 486 -m 20 -vga cirrus -accel tcg,tb-size=16 \
+    -display none -monitor none -no-reboot -nic none -serial none -boot c \
+    -rtc base=2026-01-15T12:00:00 -debugcon file:guest.log \
+    -device isa-debug-exit,iobase=0xf4,iosize=0x01 -audiodev wav,id=audio,path=guest.wav \
+    -device sb16,audiodev=audio -drive file=c.img,format=raw,if=ide,index=0,snapshot=on || rc=$?
+test "$rc" = 1
+grep -aE '^(VXW |.*TEST: (PASS|FAIL)|DSTEST: 0.3 s|ALL TESTS DONE)' guest.log
+```
+
+Repeat DSTEST with `-icount shift=4,align=off,sleep=on`. From the
+repository root run `python3 scripts/wavcheck.py "$run/guest.wav" 1000:400 500:500`
+for SNDTEST and use `2000:450 1200:200` for both DSTEST recordings.
+
+[All three pairs](../../../docs/bench/g10d-vsb16.json) passed wave-only
+playback and DOS DMA in a new VM. Check that IRQ 5 enters SB16.VXD.
+Only DIOCTEST produced `VXW` on the trace build, with two zero-token
+waits per boot. DirectSound failed check 42 under both clocks. The
+300 ms one-shot stopped before the 280 ms lower bound and both tones
+fell short. Check the sound client's exit even when DIOCTEST passes.

@@ -697,6 +697,17 @@ both closes, one unload after the last close, every parked page and
 each release. Run the [ordinary call comparison](../../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
 separately from the functional boots.
 
+For [VDTEST](../../tools/bench/vxdstack/README.md#overlap-two-process-exits)
+wait for both driver acknowledgements, then request exit codes 77 and
+78. Both process handles must still time out. Post to child 2 alone.
+Require its driver return, process completion with 78 and unload before
+child 1 completes. Check that one peer still has one unsignalled waiter.
+Poll child 1 again for timeout and code 77 before posting to it. Both
+workers must stay out of application code. Account for one allocation
+and release per child. Repeat with the first signal withheld. Record
+the elapsed time, check that the parent can still poll and stop the
+snapshot externally after VD HELD. Never credit that stop as cleanup.
+
 Require the nested callback to consume its own semaphore while
 the original thread is still blocked. Track the stack of the waiting
 handle separately from the one making the nested call. Check both the

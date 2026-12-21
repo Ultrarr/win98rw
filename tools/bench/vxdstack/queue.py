@@ -36,7 +36,7 @@ dioc = replace(dioc, anchor, """        if (vq_close(d, r))
 # Close invalidates the slot immediately but a live driver call keeps
 # its storage and code. Leave the last load reference intact on refusal.
 anchor = "    return h && h <= MAX_DIOC && tab[h - 1].ddb ? &tab[h - 1] : NULL;"
-dioc = replace(dioc, anchor, """    if (h && h <= MAX_DIOC && (&tab[h - 1] == q.retired ||\n        (q.closing && &tab[h - 1] == q.control)))
+dioc = replace(dioc, anchor, """    if (h && h <= MAX_DIOC && (&tab[h - 1] == fixture.retired ||\n        (fixture.closing && &tab[h - 1] == fixture.control)))
         return NULL;
 """ + anchor)
 loader = read("vxdldr.c")
@@ -100,7 +100,8 @@ cpu = replace(cpu, anchor, """            if (irq == 0) {
                 vq_irq_return();
             } else""")
 anchor = "    vm_deliver_pending(r);\n    dpmi_null_exit(r);"
-cpu = replace(cpu, anchor, """    if (to_vm) {
+cpu = replace(cpu, anchor, """    extern int vq_return_enabled;
+    if (to_vm && vq_return_enabled) {
         extern void vq_safe_return(struct regs *);
         vq_safe_return(r);
     }

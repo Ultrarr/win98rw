@@ -6,6 +6,12 @@
 ; and docs/cleanroom/vxd-services.md (3, 14, 15).
         bits 32
         cpu 486
+%ifdef VD_SECOND
+%define EXITVXD_DDB EXITVXB_DDB
+%define DEVICE_NAME 'EXITVXB '
+%else
+%define DEVICE_NAME 'EXITVXD '
+%endif
 %macro vmm 1
         int     20h
         dd      10000h + %1
@@ -18,7 +24,7 @@ EXITVXD_DDB:
         dw      040ah, 0
         db      1, 0
         dw      0
-        db      'EXITVXD '
+        db      DEVICE_NAME
         dd      80000000h, control
         dd      0,0,0,0,0,0,0,0
         dd      'Prev',50h,'Rsv1','Rsv2'

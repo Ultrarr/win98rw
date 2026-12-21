@@ -4738,6 +4738,73 @@ zero ticks per 128 calls. The final results were 2.52% and 2.84%
 faster than the previous queue and 2.99% and 3.55% slower than the
 original reference. All 21 FAT checks passed.
 
+### G10d overlapping process exits
+
+[VDTEST](../tools/bench/vxdstack/README.md#overlap-two-process-exits)
+opens two distinct VxDs built from the same source. Each child blocks
+one worker and uses its own semaphore. The lab kernel keeps a separate
+queue, return context and stack accounting for each controller. It
+routes a parent's post by device and a semaphore signal by handle.
+Only the owning address space can resume the parked call. A second
+controller for the same device or address space is still unsupported.
+
+[Boot records and hashes](bench/g10d-dual.json) cover two boots per
+case on Windows 98 SE at 20 MiB and win98rw at both 8 and 20 MiB.
+All used QEMU TCG with a 486 CPU. Both termination requests succeeded.
+The process handles still timed out with exit codes 77 and 78. Posting
+to child 2 completed its driver return and process exit with 78.
+Its driver unloaded while child 1 still timed out with 77. No worker
+returned to application code after the requests.
+
+| First signal | SE, 20 MiB | win98rw, 20 MiB | win98rw, 8 MiB |
+|---|---|---|---|
+| After the second unload | Exit 77 | Exit 77 | Exit 77 |
+| Withheld, final poll in ms | 31,749 / 31,707 | 31,997 / 31,944 | 31,719 / 31,706 |
+
+The normal win98rw runs recorded one page allocated and released per
+child, 1,024 bytes maximum depth and one waiting peer at the first
+close. All four volumes passed read-only FAT checks. In the withheld
+case the parent kept polling and the first driver stayed loaded. The
+host stopped each snapshot after VD HELD. This bounds the observation.
+It gives no evidence of eventual recovery or release for child 1.
+
+The [queue checks](bench/g10d-dual-queues.json) repeated VCTEST at
+8 and 20 MiB. The first child close preceded the parent's log on
+win98rw. The driver return order matched SE in all five rounds.
+A separate 20 MiB run completed after a 31,835 ms delay and a reopen.
+At 8 MiB the three priority orders were 123, 231 and 312 as on SE.
+The pressure test also returned all 40 workers. The [device and
+termination checks](bench/g10d-dual-regressions.json) cover burst
+signals, hardware interrupts, nested calls and last close. All six
+boots passed FAT checks. VBTEST still returned 231 in the first round
+against 213 in the SE trace. The 8 MiB first round used an estimated
+864 bytes of stack instead of 1,016. The 20 MiB peak was still 1,016.
+Keep the same stack budget.
+
+For [ordinary device calls](bench/g10d-dual-perf.json) the first
+build looked for a controller inside the return hook. With no probe
+active it still paid for the call. Moving the check to the caller
+keeps that path out of the hook. The flag is recomputed when a
+controller is registered or removed. The following medians use the
+[same 486 instruction counting setup](#ordinary-device-call-cost).
+
+| Build | Reverse six bytes, µs | Read counters, µs |
+|---|---:|---:|
+| Initial 486 reference | 42.029 | 37.040 |
+| Previous late-post build | 43.286 | 38.356 |
+| Separate queues, check inside hook | 43.476 | 38.579 |
+| Separate queues, check before hook | 42.893 | 37.970 |
+
+The final pair lowered ordinary call times by 0.91% and 1.01% against
+the previous build. Overhead against the initial reference was 2.06%
+and 2.51%. These are simulated times for VPTEST, with no blocked call.
+
+The [VSB16 runs](bench/g10d-vsb16.json) used a separate diagnostic
+build and two controls. WinMM playback and DOS DMA completed. IRQ 5
+reached the driver, but the trace recorded no blocking semaphore call
+from VSB16. DirectSound check 42 failed on both controls and the
+diagnostic build. Keep the short playback issue open separately.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

@@ -115,15 +115,13 @@ static void vq_switch(struct regs *r, u32 next)
             panic("VQ switch frame byte %u", i);
 }
 
-/* One queue for the lab semaphore. Slot zero is a valid thread.
- * Only indices survive a trip to user mode: H->cts can move. */
-static u32 vq_head = MAX_CT, vq_tail = MAX_CT;
+#include "queue_chain.h"
 
-int vq_empty(void)
+int vq_empty(const struct vq_chain *chain)
 {
-    if ((vq_head == MAX_CT) != (vq_tail == MAX_CT))
+    if ((chain->head == MAX_CT) != (chain->tail == MAX_CT))
         panic("VQ inconsistent endpoints");
-    return vq_head == MAX_CT;
+    return chain->head == MAX_CT;
 }
 
 static struct ct *vq_waiter(u32 owner)
@@ -137,7 +135,7 @@ static struct ct *vq_waiter(u32 owner)
     return o;
 }
 
-void vq_park(struct regs *r, u32 owner, struct waiter *w)
+void vq_park(struct vq_chain *chain, struct regs *r, u32 owner, struct waiter *w)
 {
     vq_host();
     if (!w || owner != H->ct_cur)
@@ -159,15 +157,15 @@ void vq_park(struct regs *r, u32 owner, struct waiter *w)
 
     /* Append with interrupts masked. CT_WAIT's timing fields are
      * unused while parked, and a VWIN32 broadcast cannot wake CT_VXD. */
-    if (vq_empty()) {
-        vq_head = owner;
+    if (vq_empty(chain)) {
+        chain->head = owner;
     } else {
-        struct ct *tail = vq_waiter(vq_tail);
+        struct ct *tail = vq_waiter(chain->tail);
         if (!tail->vq_call || tail->vq_next != MAX_CT)
             panic("VQ invalid tail");
         tail->vq_next = owner;
     }
-    vq_tail = owner;
+    chain->tail = owner;
     o->vq_call = w;
     o->vq_next = MAX_CT;
     o->state = CT_VXD;
@@ -178,16 +176,16 @@ void vq_park(struct regs *r, u32 owner, struct waiter *w)
     vq_vendor(o, &o->regs, W98RW_VXD_IOCTL, 2);
 }
 
-static struct waiter *vq_detach(u32 id, u32 before)
+static struct waiter *vq_detach(struct vq_chain *chain, u32 id, u32 before)
 {
     struct ct *chosen = &H->cts[id];
     struct waiter *w = chosen->vq_call;
     if (before == MAX_CT)
-        vq_head = chosen->vq_next;
+        chain->head = chosen->vq_next;
     else
         H->cts[before].vq_next = chosen->vq_next;
-    if (id == vq_tail)
-        vq_tail = before;
+    if (id == chain->tail)
+        chain->tail = before;
     chosen->vq_call = NULL;
     chosen->vq_next = 0;
     return w;
@@ -195,11 +193,11 @@ static struct waiter *vq_detach(u32 id, u32 before)
 
 /* 314h runs before the slot is freed. A selected waiter is no longer on
  * the list; its continuation belongs to the caller of vq_pick. */
-struct waiter *vq_unlink(u32 owner)
+struct waiter *vq_unlink(struct vq_chain *chain, u32 owner)
 {
     vq_host();
     struct ct *o = vq_waiter(owner);
-    u32 prev = MAX_CT, before = MAX_CT, id = vq_head;
+    u32 prev = MAX_CT, before = MAX_CT, id = chain->head;
     for (u32 n = 0; id != MAX_CT; ++n) {
         if (n >= H->ct_top)
             panic("VQ cyclic queue");
@@ -211,28 +209,28 @@ struct waiter *vq_unlink(u32 owner)
         prev = id;
         id = t->vq_next;
     }
-    if (prev != vq_tail || (!o->vq_call && o->vq_next))
+    if (prev != chain->tail || (!o->vq_call && o->vq_next))
         panic("VQ invalid cancellation");
     if (!o->vq_call)
         return NULL;
-    if (before == MAX_CT && owner != vq_head)
+    if (before == MAX_CT && owner != chain->head)
         panic("VQ owner missing from queue");
-    return vq_detach(owner, before);
+    return vq_detach(chain, owner, before);
 }
 
 /* Inspect and dequeue through the same scan. An ordinary signal may
  * preempt only if the winner outranks the running controller. */
-static u32 vq_best(u32 held, u32 *before)
+static u32 vq_best(struct vq_chain *chain, u32 held, u32 *before)
 {
     vq_host();
-    if (held > H->ct_top || vq_empty() != !held)
+    if (held > H->ct_top || vq_empty(chain) != !held)
         panic("VQ invalid selection");
     if (!held)
         return MAX_CT;
     /* A 31Dh call may have changed any priority since enqueue. Walk
      * exactly held nodes, keeping the first at the highest live level.
      * Check the whole chain before changing any link. */
-    u32 id = vq_head, prev = MAX_CT, best = MAX_CT, high = 0;
+    u32 id = chain->head, prev = MAX_CT, best = MAX_CT, high = 0;
     for (u32 n = 0; n < held; ++n) {
         struct ct *t = vq_waiter(id);
         if (!t->vq_call)
@@ -245,29 +243,29 @@ static u32 vq_best(u32 held, u32 *before)
         prev = id;
         id = t->vq_next;
     }
-    if (id != MAX_CT || prev != vq_tail || best == MAX_CT)
+    if (id != MAX_CT || prev != chain->tail || best == MAX_CT)
         panic("VQ queue length");
     return best;
 }
 
-int vq_preempts(u32 held)
+int vq_preempts(struct vq_chain *chain, u32 held)
 {
     u32 before;
-    u32 best = vq_best(held, &before);
+    u32 best = vq_best(chain, held, &before);
     u32 running = H->cts[H->ct_cur].prio;
     if (!running || running > 31)
         panic("VQ invalid controller priority");
     return best != MAX_CT && H->cts[best].prio > running;
 }
 
-struct waiter *vq_pick(u32 held, u32 *level)
+struct waiter *vq_pick(struct vq_chain *chain, u32 held, u32 *level)
 {
     u32 before = MAX_CT;
-    u32 best = vq_best(held, &before);
+    u32 best = vq_best(chain, held, &before);
     if (best == MAX_CT || !level)
         panic("VQ missing selection");
     *level = H->cts[best].prio;
-    return vq_detach(best, before);
+    return vq_detach(chain, best, before);
 }
 
 void vq_restore(struct regs *r, u32 owner, int irq)
