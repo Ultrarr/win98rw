@@ -104,6 +104,63 @@ static int end_left(DWORD pid)
     return ended;
 }
 
+/* The failures of a test that did worse than its record, counted by the
+ * source line that reported them ("file.c:1234"), with the first message
+ * of each line. The copy above shows only the first lines of a long
+ * output, so a new failure among thousands of recorded ones would not
+ * show anywhere; this reads the whole output once, and only then. The
+ * lines start "WINETEST: failures of ", so the CI log shows them too. */
+#define TALLY_MAX 400
+struct tally { char where[48]; char first[120]; int count; };
+
+static void tally_failures(const char *outname, const char *name)
+{
+    static struct tally t[TALLY_MAX];
+    int n = 0, total = 0, dropped = 0;
+    FILE *r = fopen(outname, "r");
+    if (!r)
+        return;
+    char line[1024];
+    while (fgets(line, sizeof line, r)) {
+        char *p = strstr(line, ": Test failed: ");
+        if (!p)
+            continue;
+        total++;
+        /* the source and line: the last "name.c:123" before the message,
+         * after a thread prefix such as "0024:" if there is one */
+        char *s = p;
+        while (s > line && s[-1] != ' ' && s[-1] != '\t')
+            s--;
+        size_t len = (size_t)(p - s);
+        if (len >= sizeof t[0].where)
+            len = sizeof t[0].where - 1;
+        int i;
+        for (i = 0; i < n; i++)
+            if (strlen(t[i].where) == len && !strncmp(t[i].where, s, len))
+                break;
+        if (i == n) {
+            if (n == TALLY_MAX) {
+                dropped++;
+                continue;
+            }
+            memcpy(t[n].where, s, len);
+            t[n].where[len] = 0;
+            char *m = p + 15;
+            m[strcspn(m, "\r\n")] = 0;
+            snprintf(t[n].first, sizeof t[n].first, "%s", m);
+            t[n].count = 0;
+            n++;
+        }
+        t[i].count++;
+    }
+    fclose(r);
+    outf("WINETEST: failures of %s: %d from %d places\r\n", name, total, n);
+    for (int i = 0; i < n; i++)
+        outf("WINETEST: failures of %s at %s x%d: %s\r\n", name, t[i].where, t[i].count, t[i].first);
+    if (dropped)
+        outf("WINETEST: failures of %s: %d more from places beyond the first %d\r\n", name, dropped, TALLY_MAX);
+}
+
 /* how a test ended, from worst to best: NOSTART < TIMEOUT < CRASH < a count */
 enum { NOSTART = -3, TIMEOUT = -2, CRASH = -1 };
 static const char *const endings[] = { "nostart", "timeout", "crash" };
@@ -255,7 +312,6 @@ static int run(const char *exe, const char *test, int allowed, int secs)
     }
     if (r)
         fclose(r);
-    DeleteFileA(outname);
     if (lines > shown)
         outf("  ... %d more lines\r\n", lines - shown);
 
@@ -271,6 +327,9 @@ static int run(const char *exe, const char *test, int allowed, int secs)
         got = CRASH;
     }
     int pass = no_worse(got, allowed);
+    if (!pass && got >= 0)
+        tally_failures(outname, name);
+    DeleteFileA(outname);
     char b1[16], b2[16];
     if (got >= 0)
         outf("WINETEST: %s: %d tests, %d failures, %d skipped, %lu ms", name, tests, fails, skips, ms);
