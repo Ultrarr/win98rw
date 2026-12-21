@@ -203,9 +203,11 @@ services for that case ([VCPI.md](VCPI.md#the-mouse)).
 ## Tests
 
 - `DITEST /T` (test image): while DirectInput has the mouse exclusively
-  the cursor does not move; afterwards `scripts/qemu-input.py` moves the
-  mouse by 10, 20 and −5, 0 through the QEMU monitor, and the cursor must
-  go 15 right and 40 down (the first move doubled). Then the mouse drags
+  the cursor does not move. DITEST then sets level 1 acceleration with
+  a threshold of 6. For the two moves (10, 20) and (−5, 0) sent by
+  `scripts/qemu-input.py`, only the first doubles. The cursor must go
+  15 right and 40 down. DITEST restores the original mouse settings
+  before the drag tests. The mouse drags
   DITEST's window by its caption and its bottom right corner (the
   window must follow the pointer exactly, with `SC_MOVE + HTCAPTION`,
   `SC_SIZE + WMSZ_BOTTOMRIGHT`, `WM_MOVING`, `WM_SIZING` and one
