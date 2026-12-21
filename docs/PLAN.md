@@ -29,11 +29,46 @@ wizards.
 
 ## Work order
 
-Start with the [next checks](#next-checks) or choose an [area](#work-by-area).
+For the next integration, start with [merging dev into main](#merging-dev-into-main).
+For development, use the [next checks](#next-checks) or choose an [area](#work-by-area).
 Each linked task gives its status, prerequisites and completion checks.
 In C06b, C is the area, 06 the task and b one step. The numbered
 [stages](#stages) group subsystems. A pass applies only to the driver,
 bus and profile tested.
+
+### Merging dev into main
+
+**Pending.** PRs #533–#537 are in dev. Validate their combined effect on
+the ordinary build before promoting it. The coordinator tracks the
+[candidate, owners and evidence](../COORDINATION.md#dev-integration-plan).
+Merge when all of the following hold.
+
+- **Coverage.** The main PR passes [CI](STRUCTURE.md#ci) and the candidate
+  passes the manually dispatched Full workflow. All four owners' checks
+  and three [plain 486 boots](testing/win32.md#compatibility) at 20 MiB
+  have results. A failure, timeout, skipped required check or unexplained
+  change in expected results keeps the PR open.
+- **Compatibility.** Preserve ABI, fixed DLL bases, file and registry
+  contents, driver lifetimes and input across exit and restart. Block on
+  a new panic, hang, corruption, leak or loss of functionality. Compare
+  disputed behaviour with main and Windows 98 SE on matching profiles.
+  Track unchanged limitations separately with evidence.
+- **486 performance.** Use the [I09 procedure and thresholds](testing/win32.md#speed-and-memory)
+  on serial, matched runs. Require complete results, no confirmed regression
+  against fresh main and continued peer progress during writes. Explain
+  differences from fixed I09 and SE. A stable extra 4 KiB alone is
+  acceptable if the 8 MiB smoke test passes and repeated closes show no
+  growing allocation. Keep 20 MiB as the timing profile.
+- **Scope.** The final WriteFile handoff is enabled. Keep H03 loader
+  waits, G10 independent stacks and H08 timer preemption disabled in
+  ordinary builds. Enabling one requires its own compatibility and cost
+  checks. [G10d](plan/vxd.md#blocking-vxd-calls) disk waits, missing
+  completions and a blocking real driver remain prerequisites for that
+  driver path. They can proceed independently of this merge.
+
+Record the exact tested revisions in the PR. If either branch moves,
+compare the resulting tree, renew CI and repeat the affected checks.
+After squash, verify the main tree and its CI before closing integration.
 
 ### Next checks
 
@@ -78,7 +113,7 @@ on the same profile.
 | Where | Start here | What decides the next step |
 |---|---|---|
 | 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| 86Box and QEMU | [B · games](plan/games.md#b-games) | Start with the [Colin McRae Rally kernel panic](GAMES.md#colin-mcrae-rally-kernel-panic) on QEMU (B11), then the [Diablo 1.08 restart](GAMES.md#diablo-restart-on-qemu) (B10). Check the [three other startup failures](GAMES.md#other-startup-failures) against Windows 98 SE (B12–B14). Keep B02 through B09 as controls. Extend the B01 call log when another game exercises an uncovered path. |
+| 86Box and QEMU | [B · games](plan/games.md#b-games) | Keep the [Diablo restart](GAMES.md#diablo-restart-on-qemu) and [Rally panic and file fixes](GAMES.md#colin-mcrae-rally-kernel-panic) as controls. Investigate the installed System Shock 2 fault (B12). Preserve the verified Porsche and GTA paths on their tested profiles (B13–B14). Keep B02 through B09 as controls. |
 | QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. [G05](cleanroom/isofs.md#vcdfsd-comparison-g05) matched SE file reads through ISOFS. Identify the object returned by VCDFSD service 1 on SE before implementing the stock CDFS path. |
 
 A reproducible kernel panic, hang or heap corruption takes priority. The
@@ -190,8 +225,8 @@ Left:
 
 ## Known problems
 
-- [Colin McRae Rally](GAMES.md#colin-mcrae-rally-kernel-panic) triggered a
-  general protection fault in the kernel on both boots of d9baafc (B11).
+- [System Shock 2](GAMES.md#other-startup-failures) installs and its panel
+  exits, but the installed game still faults at 0042424Ch on QEMU (B12).
 - The [second BASE desktop on PCI](plan/games.md#a-directdraw-and-gdi)
   after text mode hangs on both systems in 86Box 11669. Use fresh boots
   for independent runs.

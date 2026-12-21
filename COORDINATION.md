@@ -1,5 +1,60 @@
 # Parallel work on win98rw
 
+## Dev integration plan
+
+**Pending validation for main.** The integrated code at `85cef66` includes
+#533–#537 on top of the I09 and H02 work. The reference on `origin/main`
+is `ce08798`. [PR #537](https://github.com/Ultrarr/win98rw/pull/537)
+passed [Pentium MMX CI](https://github.com/Ultrarr/win98rw/actions/runs/50835749909).
+Its seven 486 boots used the private VxD build. The ordinary build still
+needs the checks below. Apply the [project merge criteria](docs/PLAN.md#merging-dev-into-main).
+
+### Checklist for the next main PR
+
+The coordinator records the two commit IDs, tested tree, profile, result
+and evidence link for each item in the PR. Use the same candidate across
+all four workstreams. Leave missing results unchecked.
+
+1. [ ] **Prepare the candidate.** Compare `origin/main...origin/dev`.
+   If main has moved, integrate it into dev first. Check the ordinary
+   build flags, DLL bases and exports. Exclude generated disks, private
+   media and tracing builds. Open a PR from dev to main for review.
+2. [ ] **Run integration tests.** Require green PR CI and dispatch
+   [Full](.github/workflows/full.yml) on the candidate branch. Check all
+   three CPU builds, sound, video, system, USB and Wine results. Review
+   warnings and changed expectations. Run
+   `make CPU=486 PROFILES=486 TEST_GROUPS=main REPEAT=3 test` and keep
+   three complete logs with the sound and FAT results.
+3. [ ] **Repeat the checks below** on disposable disks. Owners can run
+   functional checks in parallel. On a plain 486 with 8 MiB, boot to
+   the desktop, open and close a DOS window ten times, then relaunch it.
+   Record free memory after warm-up and each close. Check that the
+   desktop still responds. Reserve the host for timings afterwards.
+4. [ ] **Compare the 486 builds.** Run the [strict comparison](docs/testing/win32.md#speed-and-memory)
+   against fresh main and report the fixed I09 comparison separately.
+   Include all 17 desktop metrics and review the historical boot-time
+   overrun. Repeat noisy pairs in reverse order before attributing a change.
+5. [ ] **Decide.** Resolve blockers in dev and repeat affected checks.
+   Confirm both branch tips and the CI results. Squash merge only when
+   items 1–4 and the project criteria pass.
+
+After the merge, compare the resulting main tree with the tested tree,
+check post-merge CI and record the squash commit in the work log.
+
+| Owner | Required result on the combined build |
+|---|---|
+| Responsiveness | [H02b](docs/plan/win32.md#h02b-write-checks) preserves short-write counts, errors, handle reuse, FAT aliases and bytes after reboot. Compare FILECTRL progress, maximum pause and write plus flush time with the pass off and on. Recheck [loader exit](docs/BENCH.md#h03b-forced-owner-exit) and normal TESTVXD calls. |
+| Device Manager | [H06](docs/testing/drivers.md#h06-driver-update-and-reboot) preserves resources and both profiles after update, cancellation and reboot. Check SBUPDATE separately from normal TESTVXD. Run DSTEST and check [recorded sound](docs/testing/sound.md#directsound-on-a-sound-vxd) after reboot. |
+| DOS windows | [H07](docs/MOUSE.md#h07-comparison-with-windows-98-se) preserves text, cursor and input through repeated Alt+Enter and exit. Check MOUSTEST /C and the V86, XMS, EMS and PIC controls. |
+| Games | Repeat the [B10–B14 controls](docs/plan/games.md#b-games) on their recorded profiles. Check Diablo save and relaunch, Rally files and desktop return, System Shock 2 setup and panel exit, Porsche profile and replay persistence, and installed GTA startup and exit. |
+
+Record pre-existing differences with the matching control and task ID.
+Keep untested hardware and unfinished game paths visible in the area plans.
+If an ordinary build regresses, fix or revert the responsible change in
+dev before retrying. A successful private build cannot clear that failure.
+
+## Local worktrees
+
 Start with `git branch --show-current` and the matching row. The four local
 worktrees share Git history. Each has its own index, sources and build output.
 Use the local folder for your task and leave the original checkout alone.
@@ -7,7 +62,7 @@ Use the local folder for your task and leave the original checkout alone.
 | Folder | Branch | First result |
 |---|---|---|
 | win98rw-games | feature/games | B11. Reproduce the Colin McRae Rally kernel panic, identify the first failing operation and add a regression check. |
-| win98rw-device-manager | codex/h06-device-manager-sb16 | H06. Update one driver in Device Manager and verify its binding and resources after reboot. |
+| win98rw-device-manager | feature/device-manager | H06. Update one driver in Device Manager and verify its binding and resources after reboot. |
 | win98rw-dos-windows | feature/dos-windows | H07. Reproduce a BIOS text or cursor issue across window and full-screen transitions. |
 | win98rw-responsiveness | feature/responsiveness | H02b. Check the post-write yield on the current kernel and enable it only after the safety and timing checks pass. |
 
@@ -75,9 +130,8 @@ separately. Keep the 486 baseline and public ABI intact.
 
 ## Integration notes from the responsiveness branch
 
-This snapshot comes from the other worktrees' logs. Check each local
-log again before merging. Combine the four owner rows when resolving
-the independently added COORDINATION.md files.
+These changes are already in dev. Start new work from the integrated
+tree and refer to the original PRs when investigating a regression.
 
 - Games integrated B10-B14 through [PR 536](https://github.com/Ultrarr/win98rw/pull/536)
   in fb96e90. Keep the alias argument to fat_create_alias together
@@ -92,7 +146,8 @@ the independently added COORDINATION.md files.
   [PR 535](https://github.com/Ultrarr/win98rw/pull/535) added INT 33h
   checks in c115117. Retest the windowed pointer and Alt+Enter key
   release after integration.
-- Responsiveness has the final WriteFile pass in 08c9f6a, LOADRACE
+- Responsiveness merged in [PR 537](https://github.com/Ultrarr/win98rw/pull/537)
+  as 85cef66. The branch had the final WriteFile pass in 08c9f6a, LOADRACE
   in b08f38d and the forced loader exit and VxD tests in f4729d4.
   Production loader waits, VxD suspension and timer preemption
   remain disabled. G10d now exercises two terminating processes and
