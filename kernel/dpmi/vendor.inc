@@ -33,6 +33,10 @@
  *         come from a file and are not in memory are read now
  *         (kernel/fmap.c). The caller may wait for the disk (KIO_MAYWAIT).
  *         Other pages stay as they are. EAX = 0, or 87
+ *   327h  a call of the program's into a system DLL is over: if the
+ *         thread's quantum is (or a thread of a higher priority is due),
+ *         others run now, as on a timer tick in the program's own code.
+ *         Worth calling when the hint page's turn is not 0. EAX = 0
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -412,6 +416,10 @@ static void as_vendor_call(struct regs *r)
         H->open_lin = a;
         H->open_len = r->ecx;
         r->eax = 0;
+        return;
+    case W98RW_TAKE_TURN:
+        r->eax = 0;
+        ct_take_turn(r);
         return;
     case W98RW_FMAP_TOUCH:
         if (DOSHOST || (a & 0xFFF) || a < SHARED_LIN_BASE || a >= SHARED_LIN_END || r->ecx > 16 ||

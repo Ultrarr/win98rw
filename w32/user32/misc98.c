@@ -726,5 +726,11 @@ static LRESULT send_w(HWND h, UINT msg, WPARAM wp, LPARAM lp, int def)
     wp = char_to_a(msg, wp);
     return def ? DefWindowProcA(h, msg, wp, lp) : SendMessageA(h, msg, wp, lp);
 }
-EXPORT LRESULT WINAPI SendMessageW(HWND h, UINT msg, WPARAM wp, LPARAM lp) { return send_w(h, msg, wp, lp, 0); }
+EXPORT LRESULT WINAPI SendMessageW(HWND h, UINT msg, WPARAM wp, LPARAM lp)
+{
+    LRESULT r = send_w(h, msg, wp, lp, 0);
+    if (USER_WAITS())
+        take_turn();
+    return r;
+}
 EXPORT LRESULT WINAPI DefWindowProcW(HWND h, UINT msg, WPARAM wp, LPARAM lp) { return send_w(h, msg, wp, lp, 1); }
