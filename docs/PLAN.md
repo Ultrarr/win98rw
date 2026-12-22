@@ -113,7 +113,7 @@ on the same profile.
 | Where | Start here | What decides the next step |
 |---|---|---|
 | 86Box | [C · Rage and AGP](plan/display.md#c-rage-and-agp) | Stage C is done: BASE on Rage Pro, LT Pro and XL, the GART and SE's 28 MiB nonlocal heap with SE's placement (C06c). D04 runs an ATI Radeon 7000 BIOS on QEMU; win98rw sets up the PCI GART and CP as SE and [both stop at the CP start there](testing/radeon.md#with-an-ati-video-bios) (QEMU has no CP). |
-| 86Box and QEMU | [B · games](plan/games.md#b-games) | Keep the [Diablo restart](GAMES.md#diablo-restart-on-qemu) and [Rally panic and file fixes](GAMES.md#colin-mcrae-rally-kernel-panic) as controls. Investigate the installed System Shock 2 fault (B12). Preserve the verified Porsche and GTA paths on their tested profiles (B13–B14). Keep B02 through B09 as controls. |
+| 86Box and QEMU | [B · games](plan/games.md#b-games) | Keep the [Diablo restart](GAMES.md#diablo-restart-on-qemu) and [Rally panic and file fixes](GAMES.md#colin-mcrae-rally-kernel-panic) as controls. System Shock 2 (B12) waits for a copy without SafeDisc. Preserve the verified Porsche and GTA paths on their tested profiles (B13–B14). Keep B02 through B09 as controls. |
 | QEMU | [G · storage and driver packs](plan/vxd.md#g-storage-and-driver-packs) | [G09](plan/vxd.md#g09-directsound-vxd) passed on ES1688 in 86Box. The [waveOut issue](plan/vxd.md#other-open-issues) remains open. [G05](cleanroom/isofs.md#vcdfsd-comparison-g05) matched SE file reads through ISOFS. Identify the object returned by VCDFSD service 1 on SE before implementing the stock CDFS path. |
 
 A reproducible kernel panic, hang or heap corruption takes priority. The
@@ -226,7 +226,8 @@ Left:
 ## Known problems
 
 - [System Shock 2](GAMES.md#other-startup-failures) installs and its panel
-  exits, but the installed game still faults at 0042424Ch on QEMU (B12).
+  exits, but its SafeDisc 1 loader faults at 0042424Ch reading the
+  interrupt table. SE rejects the same disc image (B12).
 - The [second BASE desktop on PCI](plan/games.md#a-directdraw-and-gdi)
   after text mode hangs on both systems in 86Box 11669. Use fresh boots
   for independent runs.
