@@ -169,6 +169,39 @@ static void test_popups(void)
     note("long message box, owned popups: PASS");
 }
 
+/* CW_USEDEFAULT as x: y is how a WS_VISIBLE window is shown, unless it is
+ * CW_USEDEFAULT too; SetWindowPlacement brings a window back on the screen */
+static void test_default_place(void)
+{
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    DWORD style = WS_OVERLAPPED | WS_VISIBLE;
+    HWND a = CreateWindowA("STATIC", "a", style, CW_USEDEFAULT, SW_HIDE, 90, 60, NULL, NULL, inst, NULL);
+    HWND b = CreateWindowA("STATIC", "b", style, CW_USEDEFAULT, SW_SHOWNOACTIVATE, 90, 60, NULL, NULL, inst, NULL);
+    HWND c = CreateWindowA("STATIC", "c", style, CW_USEDEFAULT, CW_USEDEFAULT, 90, 60, NULL, NULL, inst, NULL);
+    if (!a || IsWindowVisible(a) || !IsWindowVisible(b) || !IsWindowVisible(c))
+        fail(252, "CW_USEDEFAULT: y is the show command");
+    WINDOWPLACEMENT p = { sizeof p };
+    RECT r;
+    if (!GetWindowPlacement(a, &p) || p.showCmd != SW_SHOWNORMAL)
+        fail(255, "GetWindowPlacement of a hidden window");
+    int off = (int)CW_USEDEFAULT;
+    p.showCmd = SW_SHOWNOACTIVATE;
+    SetRect(&p.rcNormalPosition, off, off, off + 200, off + 100);
+    SetWindowPlacement(a, &p);
+    GetWindowRect(a, &r);
+    if (r.left < 0 || r.top < 0 || r.right - r.left != 200 || r.bottom - r.top != 100 || !IsWindowVisible(a))
+        fail(253, "SetWindowPlacement off the screen");
+    SetRect(&p.rcNormalPosition, -50, 10, 150, 110);      /* partly off: as asked */
+    SetWindowPlacement(a, &p);
+    GetWindowRect(a, &r);
+    if (r.left != -50 || r.top != 10)
+        fail(254, "SetWindowPlacement partly off the screen");
+    DestroyWindow(a);
+    DestroyWindow(b);
+    DestroyWindow(c);
+    note("default place: PASS");
+}
+
 static void test_global_subclass(void)
 {
     static STARTUPINFOA si;
@@ -1590,6 +1623,7 @@ void __stdcall start(void)
     test_class_instances(inst);
     test_global_subclass();
     test_popups();
+    test_default_place();
     test_processes(inst);
     test_dde();
     test_fault();

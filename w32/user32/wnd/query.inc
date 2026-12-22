@@ -288,7 +288,8 @@ EXPORT BOOL WINAPI GetWindowPlacement(HWND h, WINDOWPLACEMENT *wp)
         return FALSE;
     wp->length = sizeof *wp;
     wp->flags = 0;
-    wp->showCmd = w->iconic ? SW_SHOWMINIMIZED : (w->style & WS_MAXIMIZE) ? SW_SHOWMAXIMIZED : ISVIS(w) ? SW_SHOWNORMAL : SW_HIDE;
+    /* never SW_HIDE: a hidden window answers SW_SHOWNORMAL too */
+    wp->showCmd = w->iconic ? SW_SHOWMINIMIZED : (w->style & WS_MAXIMIZE) ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
     wp->ptMinPosition.x = wp->ptMinPosition.y = -1;
     wp->ptMaxPosition.x = wp->ptMaxPosition.y = -1;
     if (w->style & WS_MAXIMIZE)
@@ -305,8 +306,21 @@ EXPORT BOOL WINAPI SetWindowPlacement(HWND h, const WINDOWPLACEMENT *wp)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
-    const RECT *r = &wp->rcNormalPosition;
-    SetWindowPos(h, NULL, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+    RECT r = wp->rcNormalPosition;
+    /* a top-level window that would be wholly off the screen is moved back
+     * onto it (WINDOWPLACEMENT in the SDK); MSPAINT asks for CW_USEDEFAULT
+     * here when it has no saved place */
+    if (!(w->style & WS_CHILD)) {
+        int cx = (int)((u32)r.right - (u32)r.left), cy = (int)((u32)r.bottom - (u32)r.top);
+        if (r.left >= scr_w || r.top >= scr_h || r.right <= 0 || r.bottom <= 0) {
+            int x = r.left < 0 ? 0 : r.left > scr_w - cx ? scr_w - cx : r.left;
+            int y = r.top < 0 ? 0 : r.top > scr_h - cy ? scr_h - cy : r.top;
+            rc_set(&r, x < 0 ? 0 : x, y < 0 ? 0 : y, 0, 0);
+            r.right = r.left + cx;
+            r.bottom = r.top + cy;
+        }
+    }
+    SetWindowPos(h, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
     ShowWindow(h, (int)wp->showCmd);
     return TRUE;
 }

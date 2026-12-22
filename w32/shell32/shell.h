@@ -35,6 +35,7 @@ int pidl_path(LPCITEMIDLIST l, const char *base, char *out);
 void mycomp_name(char *out, unsigned n);
 int is_dir_(const char *p);
 int lnk_read(const char *file, char *path, char *args, char *dir, int *show);
+int path_is_link(const char *path);
 struct lnk_info {
     char path[MAX_PATH], args[MAX_PATH], dir[MAX_PATH], desc[MAX_PATH], icon[MAX_PATH];
     int icon_idx, show;

@@ -131,7 +131,7 @@ $(B)/ole32.res.o: w32/ole32/ole32.rc $(ICONS)
 	@mkdir -p $(B)
 	$(WINDRES) -o $@ $<
 
-$(eval $(call pe_objects,OLE32,w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/lib/mini.c,$(GUIFLAGS) -Os))
+$(eval $(call pe_objects,OLE32,w32/ole32/ole32.c w32/ole32/com.c w32/ole32/storage.c w32/ole32/embed.c w32/lib/mini.c,$(GUIFLAGS) -Os))
 $(B)/OLE32.DLL: $(OLE32_OBJS) $(B)/ole32.res.o
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF3C0000 -Wl,-e,_DllMain@12 -o $@ $(OLE32_OBJS) $(B)/ole32.res.o -ladvapi32 -luser32 -lgdi32 -lkernel32 -luuid -lgcc
 
