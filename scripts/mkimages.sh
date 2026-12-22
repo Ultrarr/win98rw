@@ -262,6 +262,21 @@ disk video.img -- '@ECHO OFF' 'SET W98RW_VDD_PNP=0' 'W98RW /T TESTVXD.VXD' 'W32R
 cp "$tmp/vddwin/SYSTEM.DAT" "$b/DISPCHK.EXE" "$tmp/add/"
 disk ati.img -- '@ECHO OFF' 'SET W98RW_DDRAW_WC=0' 'W98RW /T TESTVXD.VXD' 'W32RUN DIOCTEST /T' \
     'W32RUN ACCTEST /T' 'SET W98RW_VIDEO=640x480x32' 'W32RUN DISPCHK /T' 'SET W98RW_VIDEO=' 'W32RUN D3DTEST /T' 'DONE'
+# dispdrv.img: the display driver of the driver key starts without any
+# setting (kernel/dispdrv.c, w32/gdi32/drv.c), on QEMU's standard VGA with
+# W16DISP.DRV and TESTVXD.VXD as its mini-VDD; then W98RW_DISPLAY=OFF.
+# DISPDRV.STS then says that a start did not finish: the next desktop
+# runs on VBE, and so does the next boot (test-qemu.sh boots the disk
+# twice). No DOS window here: W16DISP.DRV's screen is ordinary memory,
+# which the kernel cannot fence, so the desktop is no display owner.
+"$b/host/drvinst" /Q /D "$tmp/vddwin" "$root/tests/drivers/VDDTEST.INF" 'PCI\VEN_1234&DEV_1111'
+cp -r "$tmp/vddwin/SYSTEM.DAT" "$tmp/vddwin/SYSTEM" "$tmp/add/"
+cp "$b/W16DISP.DRV" "$b/TESTVXD.VXD" "$tmp/add/SYSTEM/"
+printf '%s\r\n' 'PCI\VEN_1234&DEV_1111&SUBSYS_11001AF4&REV_02\BUS_00&DEV_02&FUNC_00' 'w16disp.drv' > "$tmp/add/MARK.TXT"
+cp "$b/DISPCHK.EXE" "$tmp/add/"
+disk dispdrv.img -- '@ECHO OFF' 'W98RW /T' 'IF EXIST C:\DISPDRV.STS GOTO AGAIN' 'W32RUN HALTEST /T' \
+    'SET W98RW_DISPLAY=OFF' 'W32RUN DISPCHK /I /T' 'SET W98RW_DISPLAY=' 'COPY C:\MARK.TXT C:\DISPDRV.STS' \
+    ':AGAIN' 'W32RUN DISPCHK /I /T' 'DONE'
 
 # The WDM disks: the configuration of the test set with a WDM driver
 # installed by DRVINST, NTKERN.VXD, NTOSKRNL.EXE and HAL.DLL in SYSTEM, the

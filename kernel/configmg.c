@@ -108,6 +108,7 @@ struct devnode {
     u8 pci, bus, dev, fn;
 };
 
+#define CM_PROB_FAILED_START 10
 #define CM_PROB_DISABLED 22
 #define DN_HAS_PROBLEM 0x400
 
@@ -1293,6 +1294,29 @@ u32 configmg_display_node(char *driver, u32 cap)
         name = reg_str(config_dev_key(display_dn->id, 1, "DEFAULT", 0), "drv");
     cpy(driver, cap, name && *name && slen(name) < cap ? name : "DISPLAY");
     return (u32)display_dn;
+}
+
+/* The DEFAULT key of the enabled display node's Windows 98 driver
+ * (DevLoader=*vdd), for dispdrv.c; id gets the device id. */
+struct rkey *configmg_display_key(char *id, u32 cap)
+{
+    if (!display_dn || dev_disabled(display_dn->id))
+        return NULL;
+    struct rkey *sk = config_dev_key(display_dn->id, 1, NULL, 0);
+    const char *loader = reg_str(sk, "DevLoader");
+    if (!loader || !same_file(loader, "*vdd"))
+        return NULL;
+    cpy(id, cap, display_dn->id);
+    return reg_open(sk, "DEFAULT", 0);
+}
+
+/* The Device Manager shows the code; the desktop runs on VBE. */
+void configmg_display_failed(void)
+{
+    if (!display_dn)
+        return;
+    display_dn->problem = CM_PROB_FAILED_START;
+    dyn_key(display_dn);
 }
 
 /* The Sound Blaster's Plug and Play id; its driver comes from the registry. */

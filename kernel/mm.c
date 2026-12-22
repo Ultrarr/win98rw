@@ -765,6 +765,26 @@ u32 mm_map_device(u32 phys, u32 len)
     return lin + off;
 }
 
+/* n pages from lin are in that range */
+int mm_is_device(u32 lin, u32 n)
+{
+    return lin >= DEV_LIN && lin < DEV_END && n <= (DEV_END - lin) / 4096;
+}
+
+/* A mapped page's permission and caching bits, and another frame for it
+ * with them. */
+u32 mm_page_flags(uptr lin)
+{
+    u32 *pt = pt_for(lin);
+    return pt ? pt[(lin >> 12) & 1023] & 0x1E : 0;
+}
+
+void mm_remap(uptr lin, u32 phys, u32 flags)
+{
+    if (map(lin, phys, flags))
+        invlpg(lin);
+}
+
 /* INT 15h AH=87h from V86 code (the VGA BIOS clearing a linear frame
  * buffer, say): n bytes from src to dst, each either in VM 1's first
  * megabyte and HMA (its own linear addresses) or device memory (not RAM,

@@ -493,7 +493,11 @@ installed in the registry as in the [driver setup](#native-windows-98-display-dr
 
 The driver sets the mode and does screen to screen copies. It also
 handles solid fills and plain text at 8 bpp. GDI32 draws the rest. Without the
-variable, or if the driver does not load, GDI32 uses VESA as before.
+variable the driver in the registry starts by itself, mini-VDD included,
+so neither line is needed after an installation with DRVINST
+([rules](../cleanroom/vdd.md#loading-the-installed-driver)). If the
+driver does not load, GDI32 uses VESA. `W98RW_DISPLAY=OFF` asks for
+VESA.
 
 For the 86Box GD5429 VLB (1 MiB), install `DXCIRRUS.INF *PNP0914`
 with DRVINST on the first boot. Include SUPERVGA.DRV with CIRRUSMM.DRV,

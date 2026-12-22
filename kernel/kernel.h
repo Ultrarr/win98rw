@@ -92,6 +92,9 @@ u32 frame_alloc_xms(u32 n);                 /* same, low in the top free run */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
 int mm_map_user(uptr lin, u32 phys, int writable);  /* 0 if no memory */
+int mm_is_device(u32 lin, u32 n);
+u32 mm_page_flags(uptr lin);
+void mm_remap(uptr lin, u32 phys, u32 flags);
 int mm_map_user_cache(uptr lin, u32 phys, u32 cache);   /* writable, PTE bits PWT/PCD from cache */
 int mm_block_move(u32 dst, u32 src, u32 n);           /* INT 15h AH=87h for V86 code */
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
