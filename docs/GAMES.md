@@ -28,7 +28,7 @@ setup program where it has one.
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | [Anthology on Rage Pro](#gta-on-rage-pro-pci) (B14) |
 | Colin McRae Rally | Full installation, driving in colour and pause at Wellsford with the software HAL | [IOS linkage block and installation](#colin-mcrae-rally-kernel-panic) (B11) | compare exit code 13 and the earlier QMIXER.DLL fault |
-| System Shock 2 | Typical install and launcher exit | InstallShield broadcast, Toolhelp module list | [Game page fault](#other-startup-failures) (B12) |
+| System Shock 2 | Typical install and launcher exit | InstallShield broadcast, Toolhelp module list | the game itself is not run: its [SafeDisc 1 loader](#other-startup-failures) reads the interrupt table, and Windows 98 SE rejects the disc image too (B12) |
 | Need for Speed Porsche 3.0 | [PMMX Rage Pro](#porsche-full-quick-race), profile, full race, replay and exit | B13 | [3D initialisation](#other-startup-failures) on 486 and profile name case |
 | Diablo 1.08 | setup, [Tristram, dungeon level 1 and exit](#installed-games-on-qemu), [save, load and restart](#diablo-restart-on-qemu) | #197, shared mapping lifetime (B10) | SE comparison |
 | Worms Armageddon 3.6 | menus, a quick match to its end, exit and restart in QEMU and on the [86Box Rage Pro PCI](#worms-armageddon-on-rage-pro-pci) | #197, #206, the dialog template font, the taskbar after a full-screen exit (#479), colours through the driver's SetPalette (#481), BltFast(WAIT) on a busy BASE blitter (#484) | the intro stage stays black (QEMU) |
@@ -693,6 +693,27 @@ runs used standard VGA, so this is not a matched graphics test.
   game returned C0000005h, Start and the serial agent responded.
   The game menu, a new game and an in-game exit remain unverified.
   Do not expose the kernel's interrupt table to the game.
+
+  **Copy protection.** The disc carries SafeDisc 1. `SHOCK\` holds the
+  239351-byte `SHOCK2.EXE`, `SHOCK2.ICD` (2873344 bytes), `CLCD16.DLL`,
+  `CLCD32.DLL` and `DPLAYERX.DLL`, and the root `00000001.TMP`. This
+  is the file set of [Carmageddon 2](#windows-programs), whose loader takes ring 0
+  through the interrupt table. The fault happens in the loader's
+  process, so the game's own code has not been seen to run. The MDF
+  image has 793 deliberately bad sectors at LBA 819–10058, and its MDS
+  file lists the same 793. An ISO cannot represent their read errors.
+
+  On fa25ce2 (Pentium MMX build, QEMU 8.2, `-cpu pentium,mmx=on`,
+  64 MiB) `D:\SHOCK\SHOCK2.EXE` started from the ISO faulted at
+  0042424Ch reading C019C284h, again `idt` + 4. On Windows 98 SE on
+  the same virtual machine, but with Cirrus instead of standard VGA,
+  the same command showed **Cannot locate the CD-ROM: Please insert
+  the correct CD-ROM, select OK and restart application**.
+  SE does not fault there but refuses the image. The game
+  does not start from this image on either system. Letting programs
+  read the table would at best lead to the same refusal, and
+  win98rw does not offer ring 0 to programs or work around the disc
+  check. Continue B12 with a copy that has no copy protection.
 
   **CD panel.** Running `D:\PANEL.EXE` without arguments also exposed
   a separate fault in KERNEL32. Module32First walked another process's
