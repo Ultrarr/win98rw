@@ -156,14 +156,14 @@ struct PK dcb_common {
     u8 drive_lttr_equiv, unit_number;
     u16 tsd_flags;
     u32 vrp_ptr, dmd_flags, device_flags, device_flags2, partition_start;
-    u32 track_table_ptr, bds_ptr, res1, res2;
+    u32 track_table_ptr, bds_ptr, res1, eid;
     u8 apparent_blk_shift, partition_type;
     u16 sig;
     u8 device_type;
     u32 exclusive_vm;
     u8 disk_bpb_flags, cassoc, sstor_host;
     u16 user_drvlet, res3;
-    u32 res4;
+    u8 acpi, spun_down, power_state, eid_len;
 };
 _Static_assert(sizeof(struct dcb_common) == 0x50, "DCB_COMMON");
 
@@ -252,6 +252,7 @@ _Static_assert(sizeof(struct ior) == 0x58, "IOR");
 #define IOR_SET_WRITE_STATUS 0x22
 #define IOR_RESTART_QUEUE 0x23
 #define IOR_ABORT_QUEUE 0x24
+#define IOR_IDE_PASS_THROUGH 0x2B
 #define IOR_SPIN_DOWN 0x25
 #define IOR_SPIN_UP 0x26
 #define IOR_FLUSH_DRIVE 0x27
@@ -277,6 +278,8 @@ _Static_assert(sizeof(struct ior) == 0x58, "IOR");
 #define IORF_VERSION_002 0x00000400u
 #define IORF_LOGICAL_START_SECTOR 0x00080000u
 #define IORF_PARTITION_BIAS_ADDED 0x00100000u
+#define IORF_DATA_IN 0x00200000u
+#define IORF_DATA_OUT 0x00400000u
 #define IORF_PHYS_SGDS 0x04000000u
 #define IORF_PHYS_CMD 0x40000000u
 

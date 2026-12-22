@@ -55,7 +55,7 @@ Measured sizes: `NTKERN.VXD` is 6 KB, `NTOSKRNL.EXE` 85 KB on disk
 | `KS.SYS`, `PORTCLS.SYS`, `DRMK.SYS`: kernel streaming and the audio port class | built from `drivers/ksfilter/ks`, `drivers/wdm/audio/backpln/portcls` (without its `miniport_dmus.cpp` and `miniport_fmsynth.cpp`) and `drivers/wdm/audio/drm/drmk` of ReactOS at the commit in `scripts/reactos.env` (`scripts/reactos.sh` fetches them) | ReactOS, GPL-2.0 ([THIRD_PARTY.md](../THIRD_PARTY.md)) |
 | PortCls's own MIDI miniports (`PcNewMiniport`): the MPU-401 UART and the FM synthesizer, whose engine is WINMM's `fm.c` | `ntkern/portcls/` | ours |
 | `KSUSER.DLL` (`KsCreatePin` and the other creates), the device interfaces of `SETUPAPI.DLL` | `w32/ksuser/`, `w32/setupapi/` | ours |
-| PortCls rendering ahead of the hardware, MIDI pins that play, subdevices that stay | `ntkern/reactos/patches/*.patch`, applied by `scripts/reactos.sh` | ours, GPL-2.0 like the files they change |
+| PortCls rendering ahead of the hardware, WavePci pins that complete what was played, MIDI pins that play, subdevices that stay | `ntkern/reactos/patches/*.patch`, applied by `scripts/reactos.sh` | ours, GPL-2.0 like the files they change |
 | WINMM's `wdm` backend: waveOut, waveIn, the mixer through the topology filter, midiOut through a MIDI pin, and so DirectSound | `w32/winmm/wdm.c` | ours |
 
 The headers are mingw-w64's DDK headers (`<ddk/wdm.h>` and others), and
@@ -73,7 +73,7 @@ headers are templates: `tools/xdkgen.py` expands them into
 that ReactOS generates or takes from a library: the `_SEH2_` macros
 (`pseh/pseh2.h`: the guarded block runs and the handler never does, since
 our `ProbeForRead` and `ProbeForWrite` do not raise) and `bugcodes.h`.
-Three changes are made to ReactOS's PortCls (`ntkern/reactos/patches`).
+Four changes are made to ReactOS's PortCls (`ntkern/reactos/patches`).
 `portcls-render-ahead.patch`: a WaveCyclic render pin copies its data into the cyclic buffer just behind
 where the hardware is, so what it is given is heard a whole buffer later
 (0.3 s with our AC'97 driver, more with drivers that take a bigger
@@ -91,6 +91,8 @@ miniport's stream in order, after their time; a pin of an
 `PcRegisterSubdevice` let go of the port it registered, so a port the
 adapter released afterwards (as drivers do) was freed while its filter
 could still be opened; the create item now keeps the reference.
+`portcls-wavepci.patch`: completion, positions, recording and STOP of
+[WavePci pins](#wavepci-pins).
 
 PortCls's own MPU-401 and FM synthesizer miniports, which drivers ask for
 with `PcNewMiniport`, are ours (`ntkern/portcls/midiports.cpp`):
@@ -330,6 +332,18 @@ format and checks:
 `DMKSTEST /D` instead tries four ways of handing back what was captured
 and reports which reads ended (for Windows 98 SE, below).
 
+The fifth subdevice, "PciLoop" (`tests/wdm/pciloop.cpp`), is a render
+filter with an `IMiniportWavePci` miniport that needs no hardware either:
+it takes mappings from the port, "plays" them by the clock and releases
+each when its last byte is due. The driver takes it out of the render and
+capture classes, so WINMM does not see it. `KSPOS /T /L` (`tests/kspos.c`)
+plays through it and checks what is described under
+[WavePci pins](#wavepci-pins). The miniport logs the mappings revoked at
+each STOP and any break in the ramp KSPOS sends. Without `/L`, KSPOS uses
+the first render filter, and without `/T` it only reports to `KSPOS.LOG`
+(also on Windows 98 SE). `/T` is for WavePci drivers: a WaveCyclic pin
+completes a write once it is copied into the cyclic buffer.
+
 AC97WDM tells PortCls a notification frame of 8 periods: ReactOS's
 PortCls copies at most one frame per interrupt, and QEMU finishes several
 buffer descriptors between two interrupts when its audio timer runs
@@ -392,6 +406,32 @@ it. `W98RW_SOUND=wdm` asks for it by name, another name skips it.
   so the next program finds the pins free.
 
 DirectSound plays through WINMM's ring, so it works on the driver too.
+
+### WavePci pins
+
+Drivers of chips that read the client's buffers themselves (scatter/gather,
+like `VINYL97.SYS`) use the WavePci port. It follows the public
+documentation of `IMiniportWavePciStream`, `IPortWavePciStream` and
+`KSAUDIO_POSITION`:
+
+- **Completion.** `GetMapping` hands out a write page by page under the
+  miniport's tags. The write completes when the miniport has released the
+  last of its mappings, not earlier.
+- **Position.** `PlayOffset` is the miniport's `GetPosition`.
+  `WriteOffset` grows with each mapping handed out (render) or released
+  (capture). Both are modulo the buffer for a looped pin and 0 after STOP.
+  ReactOS added a write to `PlayOffset` when it was sent, before RUN, and
+  never set `WriteOffset`.
+- **STOP and closing** first take the mappings back with `RevokeMappings`,
+  then end every write still queued with `STATUS_CANCELLED` (Win32 error
+  995). ReactOS left the ones the miniport held pending.
+- **Capture.** Each released mapping adds to its header's `DataUsed`.
+  ReactOS left it at 0, so WINMM recorded silence.
+- **The DMA channel** that `NewStream` returns stays the miniport's. Its
+  documentation says that the port never releases it.
+
+Windows 98 SE gives the same completions, positions and samples with the
+same driver ([comparison](testing/sound.md#wavepci-playback-vinyl-ac97-on-qemu)).
 
 ### DirectMusic pins
 
@@ -457,7 +497,7 @@ Checked by hand on QEMU (not in CI, the pack is not downloaded there):
 | Driver | Device | Result |
 |---|---|---|
 | `[SND]_andrew-hoffman_hdaudio` (`HDA.SYS`, MIT licence, WaveCyclic) | `-device intel-hda -device hda-duplex`, `-cpu coreduo` | Loads and plays through WINMM and DirectSound. Positions and `WOM_DONE` follow the hardware as on SE ([F02](testing/sound.md#hd-audio-hdasys-on-qemu)). SNDTEST passes with rate conversion. See [the restart checks](testing/sound.md#hd-audio-rate-conversion-and-underruns) for DSTEST timing. The driver uses `MFENCE` and needs SSE2. |
-| `[SND]_via_vinyl_ac97` (`VINYL97.SYS`, `VinylCmp.inf`) | `-device AC97`: the INF also names Intel's `8086:2415`, and DRVINST `/F` ranks it over `VALCX95.INF` (newer date) | installs, loads and plays through WINMM and DirectSound ([installed on a disk copy](DRIVERPACK.md#installing-on-a-disk-copy), 18 December 2026); `SNDTEST` FAIL 36: 0.5 s of sound completes in 13 ms; `DSTEST` FAIL 42: a one-shot buffer does not stop at its end. Not compared with SE |
+| `[SND]_via_vinyl_ac97` (`VINYL97.SYS`, `VinylCmp.inf`) | `-device AC97`: the INF also names Intel's `8086:2415`, and DRVINST `/F` ranks it over `VALCX95.INF` (newer date) | installs, loads and plays through WINMM and DirectSound ([installed on a disk copy](DRIVERPACK.md#installing-on-a-disk-copy), 18 December 2026). Completions, positions and recorded samples as on SE. SNDTEST, DSTEST and RECTEST pass on a QEMU whose AC'97 Run bit is fixed. On stock QEMU sound is lost, on SE as well ([details](testing/sound.md#wavepci-playback-vinyl-ac97-on-qemu)) |
 
 ## Next
 

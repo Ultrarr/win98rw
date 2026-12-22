@@ -59,6 +59,13 @@ $(B)/MODEPROBE.EXE: tools/modeprobe/modeprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
 
+# SMART requests through SE's SMARTVSD.VXD on Windows 98 and win98rw (docs/testing/drivers.md).
+$(B)/SMRTPROB.EXE: tools/smartprobe/smartprobe.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # The display adapter's registry keys on Windows 98 and win98rw (docs/testing/display-ids.md).
 $(B)/DEVPROBE.EXE: tools/devprobe/devprobe.c
 	@mkdir -p $(B)
@@ -502,6 +509,12 @@ $(B)/DIOCTEST.VXD: tests/dioctest.asm tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/dioctest.elf $(B)/dioctest.o
 	python3 tools/mkvxd.py --dynamic $(B)/dioctest.elf $@ DIOCTEST
 $(B)/KSTEST.EXE: tests/kstest.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
+# KSPOS.EXE: when a render pin's writes complete, and its position (docs/WDM.md)
+$(B)/KSPOS.EXE: tests/kspos.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \

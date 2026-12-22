@@ -57,9 +57,14 @@ never unloaded this way (as with VXDLDR's own unload).
 
 ## 3. The message
 
-`W32_DEVICEIOCONTROL` is control message 23h. On entry EBX is the VM
-handle (the system VM's, where Win32 programs run) and ESI points to a
-`DIOCParams` block of twelve dwords:
+`W32_DEVICEIOCONTROL` is control message 23h. On entry EBX is the VxD's
+DDB, ECX the code, EDX the Win32 handle (0 at `DIOC_OPEN`) and ESI points
+to a `DIOCParams` block of twelve dwords. The DDK's samples hand these
+registers to a C routine (`Control_Dispatch W32_DEVICEIOCONTROL, ...,
+sCall, <ecx, ebx, edx, esi>`), and a VxD of ours logged the same on
+Windows 98 SE. SE's `SMARTVSD.VXD` tells the requests apart by ECX: with
+0 there it takes every call for the open and answers success with no
+data. DIOCTEST code 12 checks the three registers.
 
 | Offset | Field | Our value |
 |---|---|---|
@@ -71,9 +76,9 @@ handle (the system VM's, where Win32 programs run) and ESI points to a
 | 14h | `cbInBuffer` | its size |
 | 18h | `lpvOutBuffer` | the program's output buffer |
 | 1Ch | `cbOutBuffer` | its size |
-| 20h | `lpcbBytesReturned` | a dword the VxD sets to the bytes it returned |
+| 20h | `lpcbBytesReturned` | a dword the VxD sets to the bytes it returned; it holds the program's own value before, and a call that leaves it alone leaves the program's (SE passes the program's pointer) |
 | 24h | `lpoOverlapped` | 0 (see section 4) |
-| 28h | `hDevice` | the Win32 handle of the call (0 for the open and close) |
+| 28h | `hDevice` | the Win32 handle of the call (0 for the open) |
 | 2Ch | `tagProcess` | a value per process (our choice: KERNEL32's index of it) |
 
 The VxD returns in EAX: 0 for success, -1 for an operation still in
@@ -138,6 +143,6 @@ EAX = 0 or a Win32 error code:
 | 440h | ESI = device name, EDX = process index << 1 | EBX = handle |
 | 441h | ESI = file image, ECX = its size, EDI = file name, EDX = delete-on-close (bit 0) + process index << 1 | EBX = handle |
 | 442h | EBX = handle | |
-| 443h | EBX = handle, ECX = code, ESI = 6 dwords: in, in size, out, out size, `OVERLAPPED` (unused), Win32 handle | ECX = bytes returned |
+| 443h | EBX = handle, ECX = code, ESI = 7 dwords: in, in size, out, out size, `OVERLAPPED` (unused), Win32 handle, the count before the call | ECX = bytes returned |
 
 The kernel keeps 32 open VxD handles at a time (our choice).

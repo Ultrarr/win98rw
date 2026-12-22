@@ -16,6 +16,7 @@ COMPONENTS = {
     "RECTEST": ("Audio capture", "tests/rectest.c", "sound"),
     "DMTEST": ("DirectMusic", "tests/dmtest.c", ""),
     "DMKSTEST": ("WDM DirectMusic", "tests/dmkstest.c", ""),
+    "KSPOS": ("WDM WavePci pins", "tests/kspos.c", ""),
     "MIDITEST": ("MIDI input", "tests/miditest.c", "sound-native"),
     "FATDOS": ("DOS FAT", "tests/fatdos.asm", ""),
     "FATW32": ("Win32 FAT", "tests/fatw32.c", ""),
