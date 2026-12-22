@@ -24,6 +24,38 @@ static struct task {
 } tasks[NTASK];
 static int task_next;
 
+/* has the process ended (its handle signaled, or no such process)? */
+static int ended(DWORD pid)
+{
+    HANDLE p = OpenProcess(SYNCHRONIZE, FALSE, pid);
+    if (!p)
+        return 1;
+    int gone = WaitForSingleObject(p, 0) == WAIT_OBJECT_0;
+    CloseHandle(p);
+    return gone;
+}
+
+static void sel_drop(u16 sel)
+{
+    void *b = sel ? (void *)w16_sel_base(sel) : NULL;
+    if (sel)
+        w16_sel_free(sel);
+    mem_free(b);
+}
+
+/* A task usually ends its process from INT 21h AH=4Ch, so what it had is
+ * freed when the next one starts */
+static void sweep(void)
+{
+    for (int i = 0; i < NTASK; i++)
+        if (tasks[i].m && ended(tasks[i].pid)) {
+            w16_unload_task(tasks[i].m);
+            sel_drop(tasks[i].env);
+            sel_drop(tasks[i].psp);
+            memset(&tasks[i], 0, sizeof tasks[i]);
+        }
+}
+
 static struct task *mine(void)
 {
     DWORD pid = GetCurrentProcessId();
@@ -51,6 +83,7 @@ static struct task *task_slot(void)
 static u16 ne16(struct w16mod *m, u32 off) { const u8 *p = m->image + m->ne + off; return (u16)(p[0] | p[1] << 8); }
 
 int w16_task_running(void) { return mine() != NULL; }
+struct w16mod *w16_task_mod(void) { struct task *t = mine(); return t ? t->m : NULL; }
 u16 w16_task_env(void) { struct task *t = mine(); return t ? t->env : 0; }
 
 /* the environment as DOS keeps it: NAME=value strings, an empty one,
@@ -135,24 +168,30 @@ EXPORT int WINAPI W16_RunTask(const char *path, const char *tail, int show)
     extern int w16_host_init(void);
     if (w16_host_init())
         return -1;
-    struct w16mod *m = w16_load(path);
+    /* one program at a time: loading fills the shared module table */
+    w16_lock();
+    sweep();
+    struct w16mod *m = w16_load_task(path);
     if (!m) {
         w16_log("%s: did not load", path);
+        w16_unlock();
         return -1;
     }
     if (m->flags & 0x8000) {
         w16_log("%s: a DLL, not a program", path);
+        w16_unlock();
         return -1;
     }
     u16 ip = ne16(m, 0x14), cs = ne16(m, 0x16), sp = ne16(m, 0x18), ss = ne16(m, 0x1A);
     if (!cs || cs > m->nseg || !m->autods || !ss || ss > m->nseg) {
         w16_log("%s: no entry point or stack", path);
+        w16_unload_task(m);
+        w16_unlock();
         return -1;
     }
     struct w16seg *sg = &m->seg[ss - 1];
     if (!sp)
         sp = (u16)(sg->size >= 0x10000 ? 0xFFFE : sg->size & ~1u);
-    w16_lock();
     struct task *t = task_slot();
     if (t->m && t->pid != GetCurrentProcessId())
         w16_log("task %s: the task of process %x is replaced", m->name, t->pid);
@@ -177,6 +216,5 @@ EXPORT int WINAPI W16_RunTask(const char *path, const char *tail, int show)
     r.es = t->psp;
     u32 code = w16_start_task(SEGPTR(m->seg[cs - 1].sel, ip), &r, sg->sel, sp);
     w16_log("task %s: the entry point returned %x", m->name, code);
-    t->m = NULL;
     return (int)code;
 }

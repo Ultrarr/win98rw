@@ -522,6 +522,16 @@ static u32 LoadResource16(struct w16frame *f)     /* (h, hres) */
     return res[i].sel;
 }
 
+void w16_res_drop(struct w16mod *m)
+{
+    for (int i = 0; i < MAXRES; i++)
+        if (res[i].m == m) {
+            if (res[i].sel)
+                w16_gfree(res[i].sel);
+            memset(&res[i], 0, sizeof res[i]);
+        }
+}
+
 static u32 SizeofResource16(struct w16frame *f)   /* (h, hres) */
 {
     u16 i = A(f, 0);

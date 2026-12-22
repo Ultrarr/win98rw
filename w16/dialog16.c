@@ -436,34 +436,58 @@ u32 w16_call_wndproc(segptr proc, HWND h, UINT m, WPARAM wp, LPARAM lp, int *han
  * SetWindowLong(GWL_WNDPROC) or created as dialogs of 16-bit templates */
 #define NCLS 32
 #define NWND 256
-static struct { char name[64]; ATOM atom; segptr proc; } cls[NCLS];
+static struct { char name[64]; DWORD pid; ATOM atom; segptr proc; } cls[NCLS];
 static struct { HWND h; segptr proc; u8 dialog; } wnds[NWND];
+
+/* the class of that name the calling process registered, else (any)
+ * another process's, else -1: two programs may use one name */
+static int cls_slot(const char *name, int any)
+{
+    DWORD pid = GetCurrentProcessId();
+    int other = -1;
+    for (int i = 0; i < NCLS; i++)
+        if (cls[i].name[0] && !stricmp_(cls[i].name, name)) {
+            if (cls[i].pid == pid)
+                return i;
+            other = i;
+        }
+    return any ? other : -1;
+}
 
 void w16_class_proc(const char *name, ATOM a, segptr proc)
 {
-    for (int i = 0; i < NCLS; i++)
-        if (!cls[i].name[0] || !stricmp_(cls[i].name, name)) {
-            strncpy_(cls[i].name, name, sizeof cls[i].name);
-            cls[i].atom = a;
-            cls[i].proc = proc;
-            return;
-        }
-    w16_log("too many 16-bit window classes");
+    int i = cls_slot(name, 0);
+    for (int k = 0; i < 0 && k < NCLS; k++)
+        if (!cls[k].name[0])
+            i = k;
+    if (i < 0) {
+        w16_log("too many 16-bit window classes");
+        return;
+    }
+    strncpy_(cls[i].name, name, sizeof cls[i].name);
+    cls[i].pid = GetCurrentProcessId();
+    cls[i].atom = a;
+    cls[i].proc = proc;
 }
 
 void w16_class_forget(const char *name)
 {
+    int i = cls_slot(name, 0);
+    if (i >= 0)
+        cls[i].name[0] = 0;
+}
+
+void w16_class_drop(u16 sel)
+{
     for (int i = 0; i < NCLS; i++)
-        if (cls[i].name[0] && !stricmp_(cls[i].name, name))
+        if (cls[i].name[0] && SELOF(cls[i].proc) == sel)
             cls[i].name[0] = 0;
 }
 
 segptr w16_class_proc_of(const char *name)
 {
-    for (int i = 0; i < NCLS; i++)
-        if (cls[i].name[0] && !stricmp_(cls[i].name, name))
-            return cls[i].proc;
-    return 0;
+    int i = cls_slot(name, 1);
+    return i >= 0 ? cls[i].proc : 0;
 }
 
 static int wnd_slot(HWND h)
@@ -482,10 +506,7 @@ segptr w16_proc_of(HWND h)
     char name[64];
     if (!U(int, GetClassNameA, (HWND, LPSTR, int), h, name, sizeof name))
         return 0;
-    for (i = 0; i < NCLS; i++)
-        if (cls[i].name[0] && !stricmp_(cls[i].name, name))
-            return cls[i].proc;
-    return 0;
+    return w16_class_proc_of(name);
 }
 
 static void set_wnd(HWND h, segptr p, int dialog)

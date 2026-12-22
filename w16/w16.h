@@ -10,7 +10,7 @@
 #include "../w32/lib/mini.h"
 typedef signed int s32;
 
-#define W16_MAXMOD 16
+#define W16_MAXMOD 64
 
 /* a far pointer of the 16-bit world: selector in the high word */
 typedef u32 segptr;
@@ -80,11 +80,14 @@ u32 w16_start_task(segptr fn, struct w16regs *r, u16 ss, u16 sp);
 /* task16.c */
 int w16_task_running(void);
 u16 w16_task_env(void);
+struct w16mod *w16_task_mod(void);  /* the calling process's program, 0 if it is no task */
 struct w16frame;
 u32 InitTask16(struct w16frame *f);
 
 /* ne.c */
 struct w16mod *w16_load(const char *path);
+struct w16mod *w16_load_task(const char *path);
+void w16_unload_task(struct w16mod *m);
 struct w16mod *w16_load_system(const char *name);
 struct w16mod *w16_open(const char *path);
 struct w16mod *w16_find(const char *name);
@@ -94,6 +97,8 @@ struct w16mod *w16_by_sel(u16 sel);            /* the module owning a segment se
  * system directory) and the handle it returns */
 struct w16mod *w16_load_lib(const char *name, u16 caller_cs);
 u16 w16_mod_handle(struct w16mod *m);
+void w16_res_drop(struct w16mod *m);           /* forget its FindResource handles */
+void w16_class_drop(u16 sel);                  /* dialog16.c: classes with procedures in sel */
 segptr w16_proc(struct w16mod *m, u16 ord);
 segptr w16_proc_name(struct w16mod *m, const char *name);
 int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len);

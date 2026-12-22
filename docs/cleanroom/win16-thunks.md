@@ -627,6 +627,11 @@ data segment) and the Windows 3.1 SDK on `WinMain`.
   imports). The automatic data segment holds data, local heap and stack
   (NE header sizes). The exported functions' `MOV AX,DS / NOP` prologues
   get `MOV AX,<DGROUP>` as in a DLL, since there is one instance.
+  A program always gets its own copy of the module, also while (or after)
+  another one of the same module name runs; both InstallShield 3 setups
+  of two products are `SETUP`. By name a process finds its own program
+  first. What a task had is freed when the next task starts after its
+  process ended. (Our choice, as one task per process is.)
 - **PSP.** A 256-byte selector: `INT 20h` at 0, the environment selector
   at 2Ch, the length of the command tail at 80h, the tail from 81h
   without a leading blank and ended by a 0 (our choice: C start-up code
@@ -671,7 +676,8 @@ data segment) and the Windows 3.1 SDK on `WinMain`.
 W16TEST checks 60-61 start `W16APP.EXE` (`tests/w16app/`, C, Open
 Watcom) with `CreateProcess`. It checks its command line, module name,
 local heap and environment, registers a class, creates a window, sends
-it a message, runs a message loop and ends with exit code 42.
+it a message, runs a message loop and ends with exit code 42. Checks
+124-126 run two copies of it from two directories at once, twice.
 
 ## 9. Device property pages
 
