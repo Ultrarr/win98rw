@@ -512,6 +512,55 @@ static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
     return 0;
 }
 
+/* 428h EBX 6: n bytes of a file by its name from pos on brought into the
+ * cache, and the first ncopy of them into buf. The caller holds no handle, so a thread that waits for
+ * the disk here (KIO_TRY) or ends meanwhile leaves nothing open. */
+static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname *ln,
+                   struct fnode **out, u32 *taken);
+static int op_peek(const char *full, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done)
+{
+    struct fnode *f;
+    u32 taken;
+    u8 probing = kio_probing;
+    *done = 0;
+    int k = op_open(full, 0x40, 1, 0, NULL, &f, &taken);
+    if (k)
+        return k;
+    kio_probing = probing;          /* op_open ended the probe: nothing changes here either */
+    struct vol *v = &vols[f->vol];
+    u32 cs = cshift(v);
+    if (pos >= f->size)
+        n = 0;
+    else if (n > f->size - pos)
+        n = f->size - pos;
+    u32 at = pos & ~511u, end = pos + n;
+    while (n && at < end && !k) {
+        u32 c = node_clus(f, at >> cs), left = (1u << cs) - (at & ((1u << cs) - 1)), cc = c;
+        if (!c) {
+            k = E_GEN;
+            break;
+        }
+        while (left < end - at && fat_get(v, cc) == cc + 1)     /* one request for the clusters in a row */
+            cc++, left += 1u << cs;
+        if (left > end - at)
+            left = end - at;
+        u32 lba = fat_sector(v, c) + (at & ((1u << cs) - 1)) / 512;
+        for (u32 i = 0, ns = (left + 511) / 512; i < ns; i++) {
+            struct bcb *b = bc_get(v->dev, lba + i, ns - 1 - i);
+            if (!b) {
+                k = E_GEN;
+                break;
+            }
+            bc_put(b);
+        }
+        at += left;
+    }
+    if (!k)
+        k = ncopy ? node_read(f, pos, buf, ncopy, done) : (*done = n, 0);
+    node_put(f);
+    return k;
+}
+
 /* f has at least k+1 clusters (new ones are linked on); 0, E_FULL, or
  * E_GEN if the FAT cannot be read: that is not the end of the chain */
 static int node_grow(struct fnode *f, u32 k)
@@ -2749,7 +2798,11 @@ static void int26_hook(struct regs *r) { abs_io(r, 1); }
  *  427h  EBX handle, ECX date << 16 | time: the time stamp
  *  428h  ESI path, EBX 0 attributes (-> ECX, EDX size, EDI date << 16 |
  *        time), 1 set attributes ECX, 2 delete, 3 make directory,
- *        4 remove directory, 5 is it a directory
+ *        4 remove directory, 5 is it a directory, 6 ECX bytes (at most
+ *        64 KiB) from EDX on into the disk cache; with EDI, ECX is at
+ *        most 4096: they are copied there, and what is cached is 4 KiB
+ *        -> ECX bytes, EDX 1 if some were not in the cache (no handle
+ *        is made; not on an FSD's drive)
  *  429h  ESI old path, EDI new path: rename or move
  *  42Ah  ESI path with wildcards, ECX attributes, EDI -> struct kfind:
  *        the first match
@@ -3304,7 +3357,7 @@ void kfs_vendor_call(struct regs *r)
     case W98RW_FS_PATH: {
         if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
             break;
-        if (r->ebx <= 1 && path_device(a)) {
+        if ((r->ebx <= 1 || r->ebx == 6) && path_device(a)) {
             k = KFS_DOS;
             break;
         }
@@ -3329,6 +3382,17 @@ void kfs_vendor_call(struct regs *r)
         }
         case 4: k = op_mkdir(a, 0, NULL); break;
         case 5: KIO_TRY(r, k = op_isdir(a), return); break;
+        case 6: {
+            u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
+            if (n > (p ? 4096 : 0x10000) || (p && !ucheck(p, n, 1))) {
+                k = E_ACC;
+                break;
+            }
+            KIO_TRY(r, (miss = bc_misses, k = op_peek(a, r->edx, p ? 4096 : n, (u8 *)p, p ? n : 0, &done)), return);
+            r->ecx = done;
+            r->edx = bc_misses != miss;
+            break;
+        }
         default: k = 1;
         }
         break;

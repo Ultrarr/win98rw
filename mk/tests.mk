@@ -217,6 +217,25 @@ $(B)/forced/LDGATE.DLL: tools/diskbg/ldforce.c
 	$(MINGW) -pipe $(TESTFLAGS) -Werror $(WAITFLAGS) -shared -DH03_GATE_DLL -e _entry@12 \
 		-Wl,--exclude-all-symbols,--image-base,0x6a540000 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# H03: pauses of first loads and a program start (scripts/loadgap.sh). The
+# first two DLLs want the same place.
+$(B)/LOADGAP.EXE: tools/diskbg/loadgap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/LGTHREE.DLL: LGBASE := 0x6a800000
+$(B)/LGONE.DLL $(B)/LGTWO.DLL $(B)/LGTHREE.DLL $(B)/LGFOUR.DLL: tools/diskbg/loadgap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -DLG_DLL -e _entry@12 \
+		-Wl,--image-base,$(or $(LGBASE),0x6a700000) -o $@ $< -lkernel32 -lgcc
+
+$(B)/LGEXE.EXE: tools/diskbg/loadgap.c $(B)/LGFOUR.DLL
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -DLG_EXE -e _start@0 -o $@ $< $(B)/LGFOUR.DLL -lkernel32 -lgcc
+
+LOADGAP_FILES := $(addprefix $(B)/,LOADGAP.EXE LGONE.DLL LGTWO.DLL LGTHREE.DLL LGFOUR.DLL LGEXE.EXE)
+loadgap-files: $(LOADGAP_FILES)
+.PHONY: loadgap-files
+
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc

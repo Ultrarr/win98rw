@@ -4007,6 +4007,57 @@ The first throttled read cost about 2.75 ms more by median. This is
 evidence of a scheduling opportunity in the forced eager path only.
 Keep the normal paged route and its stack budget unchanged.
 
+### H03 reads before the loader lock
+
+The loader itself still lets nobody run while it waits for the disk.
+What it is about to read now comes into the disk cache first, before the
+loader lock is taken ([disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)).
+[loadgap.sh](../scripts/loadgap.sh) loads DLLs for the first time and starts
+programs on a disk with 12 ms per seek and 1.5 MiB/s, plain QEMU 486
+with 20 MiB. Main `8fd1b68` and the change, three pairs in
+alternating order, [all samples](bench/h03-ahead.json). The gap is the longest
+time a ready peer process did not run, the lateness that of a 10 ms timer
+thread. Median (worst), ms.
+
+| First load or start | Total, main | Total, now | Gap, main | Gap, now | Lateness, main | Lateness, now |
+|---|---:|---:|---:|---:|---:|---:|
+| The program's own DLL | 37 (38) | 26 (32) | 37 (38) | 2 (2) | 27 (28) | 1 (2) |
+| Another at the same base, relocated | 149 (157) | 148 (170) | 147 (149) | 4 (4) | 137 (139) | 2 (2) |
+| DSOUND.DLL | 50 (66) | 44 (45) | 21 (24) | 2 (3) | 11 (13) | 2 (2) |
+| COMDLG32.DLL and its imports | 35 (35) | 32 (34) | 35 (35) | 1 (2) | 25 (25) | 1 (2) |
+| A third DLL of the program | 32 (35) | 33 (41) | 32 (35) | 2 (2) | 22 (25) | 0 (2) |
+| A small program with its own DLL | 273 (274) | 276 (300) | 134 (142) | 131 (142) | 130 (137) | 123 (130) |
+| FM.EXE until idle | 595 (598) | 563 (579) | 186 (213) | 165 (177) | 160 (182) | 114 (118) |
+| 100 loads of a cached DLL | 49 (93) | 52 (59) | 14 (17) | 19 (20) | 3 (6) | 8 (9) |
+
+- **First loads.** All 15 pairs of the first five rows had a shorter gap,
+  and the load took about as long. On main the peer hardly ran
+  during four of the five.
+- **Program starts.** The longest pause is not the loader's. A trace of the
+  page faults showed about ten in a row in the code of the shared system
+  DLLs, 9 to 22 ms each, while the program starts, runs and ends. A fault
+  there cannot wait, since these DLLs are not preempted. This is a
+  separate item in the [plan](plan/win32.md#disk-and-loader-waits).
+- **A disk without delays.** Four pairs with neither seek nor rate limit:
+  the gap of the relocated DLL went from 25–32 to 4–5 ms, its load from
+  25–41 to 43–83 ms next to the busy peer.
+- **Cached.** The [bench](#results) with -icount, one run each: start
+  and exit of a program 5.396 and 5.502 ms (+2.0%), a window 12.687 and
+  12.793 ms, FM.EXE 53.507 and 53.622 ms. One page more is in use.
+  File, message and window rows stayed within 0.5%. The gap of the 100 cached
+  loads changed by −4 and +5 ms by median in two series.
+- **Failures.** LOADFAIL, LOADRACE, LDOWNER and the forced owner exit
+  gave the same lines on both builds. LOADGAP ends a thread and a program while the
+  disk is read for their load: both files could be deleted afterwards
+  and the DLL loaded again, by two threads at once, at 20 and 8 MiB. The first version left the
+  program's file open here. The file CreateProcess keeps open for the
+  new process is now closed when that process ends first.
+- **Compatibility.** Four main boots on the plain 486 passed, three of them before
+  the relocation table's share was capped, W32TEST with
+  its DLL cases included, and so did `test-kernel32` and `test-w16` with
+  W16FAIL. Not run: Windows 98 SE, which has no such code path to compare,
+  and a physical drive.
+
 ### H03b failure and retry controls
 
 [LOADFAIL](bench/h03b-controls.json) ran on Windows 98 SE and win98rw
