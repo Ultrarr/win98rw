@@ -18,8 +18,12 @@ static DWORD app_tid;                   /* the thread that has the active window
  * process may take the active window from another process only if it
  * is the foreground process, got the last user input, was started by
  * one of those two, the foreground's thread is hung or gone, or the
- * user has not touched the keyboard or mouse for the lock's timeout
- * (Windows 98's ForegroundLockTimeout default, 200 s). Otherwise its
+ * user has not touched the keyboard or mouse since the process started
+ * or for the lock's timeout (Windows 98's ForegroundLockTimeout
+ * default, 200 s). A new program thus comes to the front whoever
+ * started it. While it has a window that already was in front, showing
+ * another one does not bring it back, only SetForegroundWindow does
+ * (both from Windows 98 SE, TASKPROBE). Otherwise its
  * window is shown where it is asked but stays inactive (an installer's
  * last dialog does not pause the video it has just started). The
  * user's own switches (a click, Alt+Tab, Close Program) always go. */
@@ -34,6 +38,24 @@ static DWORD parent_of(DWORD pid)
     return get && pid ? get(pid) : 0;
 }
 
+/* no key or button since the calling process started */
+static int no_input_since_start(void)
+{
+    static BOOL (WINAPI *get)(DWORD, DWORD *);
+    DWORD ms;
+    if (!get)
+        get = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_ProcessStart");
+    return get && get(GetCurrentProcessId(), &ms) && (int)(ms - fg_input_ms) >= 0;
+}
+
+static int was_in_front(DWORD pid, struct wnd *but)
+{
+    for (struct wnd *s = desktop->child; s; s = s->next)
+        if (s != but && s->pid == pid && s->was_active && ISVIS(s))
+            return 1;
+    return 0;
+}
+
 static int may_take_foreground(struct wnd *w, int how)
 {
     struct wnd *a = active_w;
@@ -43,6 +65,8 @@ static int may_take_foreground(struct wnd *w, int how)
     if (me == a->pid || me == fg_input_pid || (up && (up == a->pid || up == fg_input_pid)))
         return 1;
     if (!a->tid || thread_hung(a->tid))
+        return 1;
+    if (no_input_since_start() && ((how & ACT_ASK) || !was_in_front(me, w)))
         return 1;
     return GetTickCount() - fg_input_ms > FG_LOCK_MS;
 }
@@ -108,6 +132,8 @@ void activate(struct wnd *w, int how)
         act_send(old->h, WM_ACTIVATE, WA_INACTIVE, (LPARAM)(w ? w->h : NULL));
     }
     active_w = w;
+    if (w)
+        w->was_active = 1;
     for (struct wnd *o = w; o; o = o->owner)
         o->last_popup = w->h;
     DWORD ntid = w ? w->tid : 0, otid = app_tid;
@@ -158,7 +184,17 @@ EXPORT HWND WINAPI SetActiveWindow(HWND h)
 }
 EXPORT HWND WINAPI GetActiveWindow(void) { return active_w ? active_w->h : NULL; }
 EXPORT HWND WINAPI GetForegroundWindow(void) { return GetActiveWindow(); }
-EXPORT BOOL WINAPI SetForegroundWindow(HWND h) { SetActiveWindow(h); return TRUE; }
+/* FALSE when the foreground lock refused */
+EXPORT BOOL WINAPI SetForegroundWindow(HWND h)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    activate(w, ACT_ASK);
+    for (w = W(h); w && (w->style & WS_CHILD); )
+        w = w->parent;
+    return w && w == active_w;
+}
 EXPORT HWND WINAPI GetFocus(void) { return focus_w ? focus_w->h : NULL; }
 
 EXPORT HWND WINAPI SetFocus(HWND h)

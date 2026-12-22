@@ -498,7 +498,8 @@ static void s_in_debug_chr(struct sregs *f) { f->eax &= ~0xFFu; f->eflags |= EFL
 
 /* The boot log (Open_Boot_Log, Write_Boot_Log, Close_Boot_Log; register
  * based): Open returns EAX = 0, success; Write takes EDX = the text and
- * ECX = its length and puts it in the kernel's log (C:\W98RW.LOG with
+ * ECX = its length (0: up to the zero byte, as Windows 98's MSSBLST.VXD
+ * passes it) and puts it in the kernel's log (C:\W98RW.LOG with
  * LOGFILE on), one line each, ends of lines dropped; Close does nothing.
  * There is no BOOTLOG.TXT of its own (our choice). */
 static void s_open_boot_log(struct sregs *f) { f->eax = 0; }
@@ -507,7 +508,7 @@ static void s_write_boot_log(struct sregs *f)
 {
     char line[160];
     u32 p = f->edx, n = f->ecx, k = 0;
-    if (n > sizeof line - 1)
+    if (!n || n > sizeof line - 1)
         n = sizeof line - 1;
     for (u32 i = 0; i < n; i++, p++) {
         if (p >= 0xF0000000u || ((i == 0 || !(p & 0xFFF)) && mm_lin_to_phys(p) == ~0u))

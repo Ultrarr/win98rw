@@ -580,7 +580,7 @@ static void stop(struct seq *s)
     close_stream(s);
 }
 
-void mci_process_end(DWORD pid)
+PROCESS_END void mci_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_MCI; i++)
         if (seq[i].id && seq[i].pid == pid)

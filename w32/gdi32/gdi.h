@@ -311,6 +311,7 @@ void mf_op(struct dc *d, int op, int a0, int a1, int a2, int a3, int a4, int a5,
 #define MF8(d, op, a, b, c, e, f, g, h, i) do { if ((d)->mf) mf_op(d, op, a, b, c, e, f, g, h, i); } while (0)
 #define MF(d, call) do { if ((d)->mf) call; } while (0)
 void mf_select(struct dc *d, HGDIOBJ h);
+extern struct mfrec *mf_recorders;
 void mf_deleted(HGDIOBJ h);                     /* an object is gone: recorders forget it */
 void mf_poly(struct dc *d, int op, const POINT *p, int n);
 void mf_polypoly(struct dc *d, int polygon, const POINT *p, const int *counts, int npoly);

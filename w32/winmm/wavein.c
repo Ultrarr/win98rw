@@ -286,7 +286,7 @@ static void drop(struct win *w)
     mem_free(w);
 }
 
-void wavein_process_end(DWORD pid)
+PROCESS_END void wavein_process_end(DWORD pid)
 {
     if (open_i && open_i->pid == pid)
         drop(open_i);

@@ -2149,7 +2149,7 @@ EXPORT BOOL WINAPI DdeUninitialize(DWORD id)
 /* a process (tid 0) or a thread ended without DdeUninitialize: its
  * partners are told, its objects in the shared heap freed. Its windows,
  * atoms and global memory go with it. */
-void ddeml_end(DWORD pid, DWORD tid)
+PROCESS_END void ddeml_end(DWORD pid, DWORD tid)
 {
     for (struct dinst *i = insts, *n; i; i = n) {
         n = i->next;

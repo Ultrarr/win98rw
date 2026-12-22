@@ -1,0 +1,29 @@
+; MIDIPORT.INF - a legacy card with only a MIDI driver and only I/O ports,
+; as Windows 98's MIDI.INF has for the AdLib (*PNPB020): W16MID.DRV on a
+; node that TESTVXD.VXD starts. For SNDTEST /M on native.img.
+; SPDX-License-Identifier: GPL-2.0-or-later
+
+[Version]
+Signature="$CHICAGO$"
+Class=MEDIA
+
+[Manufacturer]
+win98rw=Models
+
+[Models]
+"win98rw test MIDI port"=MidiPort,*W98RW02
+
+[MidiPort]
+AddReg=MidiPort.AddReg
+LogConfig=MidiPort.LC0
+
+[MidiPort.LC0]
+ConfigPriority=HARDRECONFIG
+IOConfig=388-38B
+
+[MidiPort.AddReg]
+HKR,,DevLoader,,mmdevldr.vxd
+HKR,,Driver,,testvxd.vxd
+HKR,Drivers,SubClasses,,"midi"
+HKR,Drivers\midi\w16mid.drv,Driver,,w16mid.drv
+HKR,Drivers\midi\w16mid.drv,Description,,"win98rw test MIDI port"

@@ -17,7 +17,7 @@
  * kept in w16_saved_esp, the previous value is saved on the flat stack.
  * 16-bit code on a stack not ours (a VxD calling a driver back nested,
  * at interrupt time, whatever flat code then runs) enters on a spare
- * flat stack instead.
+ * flat stack instead, and what it calls back in turn stays on both.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 
         .data
@@ -47,6 +47,7 @@ _w16_ret_es:    .long 0
 
         .bss
         .p2align 4
+_w16_spare:
         .space  16384
 _w16_spare_top:
 
@@ -156,7 +157,11 @@ _w16_entry32:
         je      1f
         cmpw    _w16_task_ss, %cx       /* a Win16 task's own stack (task16.c) */
         je      1f
-        movl    $_w16_spare_top, %eax   /* called back on a foreign stack */
+        cmpl    $_w16_spare, %eax       /* a foreign stack: the spare one, below what */
+        jb      2f                      /* an outer call from there has on it */
+        cmpl    $_w16_spare_top, %eax
+        jbe     1f
+2:      movl    $_w16_spare_top, %eax
 1:      movw    _w16_flat_ss, %ss
         movl    %eax, %esp
         pushl   %ecx

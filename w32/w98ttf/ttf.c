@@ -29,12 +29,24 @@ unsigned strlen(const char *s);
 char *strncpy_(char *d, const char *s, unsigned n);
 void dbgout(const char *fmt, ...);
 
+/* A glyph is a few hundred bytes, and those of one text lie all over the
+ * font: read as they come, the first window of a program cost about twenty
+ * short disk requests. So the first read in a block brings the whole block
+ * into the disk cache (our choice of size: as much again as a seek costs
+ * on an old drive). After a while without a read the cache may have dropped
+ * them, so they count as new again. */
+#define AHEAD_BLOCK 8192
+#define AHEAD_FORGET_MS 1000
+#define AHEAD_BLOCKS 128                /* a larger font's end is read as it comes */
+
 struct ttface {
     FT_Face face;
     FT_StreamRec st;
     HANDLE h;                   /* the file while a call reads it */
     int hold;
     int ppem;                   /* the size set on face */
+    DWORD seen[AHEAD_BLOCKS / 32];  /* the blocks read whole lately */
+    DWORD read_at;              /* when the font was read last */
     char path[MAX_PATH];
 };
 
@@ -72,6 +84,20 @@ static void file_done(struct ttface *t)
     }
 }
 
+/* the block that holds byte off of the file, unless it was read lately */
+static void block_ahead(struct ttface *t, unsigned long off)
+{
+    unsigned long b = off / AHEAD_BLOCK;
+    if (b >= AHEAD_BLOCKS || t->seen[b / 32] >> b % 32 & 1)
+        return;
+    t->seen[b / 32] |= 1u << b % 32;
+    void *p = mem_alloc_raw(AHEAD_BLOCK);
+    DWORD got;
+    if (p && SetFilePointer(t->h, (LONG)(b * AHEAD_BLOCK), NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER)
+        ReadFile(t->h, p, AHEAD_BLOCK, &got, NULL);
+    mem_free(p);
+}
+
 /* FreeType's read (n 0: a seek, 0 is success) */
 static unsigned long st_read(FT_Stream s, unsigned long off, unsigned char *buf, unsigned long n)
 {
@@ -79,7 +105,18 @@ static unsigned long st_read(FT_Stream s, unsigned long off, unsigned char *buf,
     if (!n)
         return off > s->size;
     DWORD got = 0;
-    if (!file_open(t) || SetFilePointer(t->h, (LONG)off, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
+    if (!file_open(t))
+        return 0;
+    if (n < AHEAD_BLOCK) {
+        DWORD now = GetTickCount();
+        if (now - t->read_at > AHEAD_FORGET_MS)
+            for (int i = 0; i < AHEAD_BLOCKS / 32; i++)
+                t->seen[i] = 0;
+        t->read_at = now;
+        block_ahead(t, off);
+        block_ahead(t, off + n - 1);
+    }
+    if (SetFilePointer(t->h, (LONG)off, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER ||
         !ReadFile(t->h, buf, n, &got, NULL))
         return 0;
     return got;

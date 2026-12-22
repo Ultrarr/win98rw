@@ -4,7 +4,9 @@
  * (MIDI_MAPPER) plays on the first device; W98RW_MIDI=mpu puts the port
  * first. Without an FM synthesizer the PC speaker plays one note at a
  * time (spk.c), last. With a WDM sound driver (wdm.c) its MIDI pin is the
- * one device, if it has one: the chips are the driver's.
+ * one device, if it has one: the chips are the driver's. Among a native
+ * driver's devices the mapper takes the first synthesizer, as Windows 98
+ * maps to its internal instrument and not to an external port.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include "../lib/drvmod.h"
@@ -20,7 +22,7 @@ static struct mout {
 } mo[8];
 enum { K_FM = 1, K_MPU, K_SPK, K_WDM, K_N16 };   /* K_N16 + i: native device i (drv16.c) */
 #define NMO 8
-static u8 kinds[8], ndev, listed;
+static u8 kinds[8], ndev, listed, mapped;  /* mapped: the mapper's device */
 static int n16(int k) { return k >= K_N16 ? k - K_N16 : -1; }
 
 static const struct midi_driver *fm, *uart, *speaker;
@@ -34,14 +36,22 @@ static void list_devices(void)
         kinds[ndev++] = K_WDM;
         return;
     }
-    int nn = n16_midi_count();          /* a native driver's devices: the chips are its own */
-    if (nn) {
-        for (int i = 0; i < nn && ndev < NMO - K_N16 + 1; i++)
-            kinds[ndev++] = (u8)(K_N16 + i);
-        return;
-    }
     char e[8];
     int mpu_first = env_get("W98RW_MIDI", e, sizeof e) && (e[0] | 0x20) == 'm';
+    int nn = n16_midi_count();          /* a native driver's devices: the chips are its own */
+    if (nn) {
+        for (int i = 0; i < nn && ndev < sizeof kinds; i++)
+            kinds[ndev++] = (u8)(K_N16 + i);
+        for (u8 i = 0; i < ndev; i++) {
+            MIDIOUTCAPSA c;
+            n16_midi_caps(i, &c);
+            if ((c.wTechnology == MOD_MIDIPORT) == mpu_first) {
+                mapped = i;
+                break;
+            }
+        }
+        return;
+    }
     fm = load_driver("SOUND\\RWOPL.DLL", "W98RW_Midi1", &audio_services, NULL);
     card_probe();                     /* BLASTER's P field for the UART */
     uart = load_driver("SOUND\\RWMPU.DLL", "W98RW_Midi1", &audio_services, NULL);
@@ -61,7 +71,7 @@ static int dev_kind(UINT id)            /* 0: no such device */
 {
     list_devices();
     if (id == MIDI_MAPPER || id == (UINT)-1)
-        id = 0;
+        id = mapped;
     return id < ndev ? kinds[id] : 0;
 }
 
@@ -212,13 +222,13 @@ EXPORT MMRESULT WINAPI midiOutClose(HMIDIOUT h)
     return MMSYSERR_NOERROR;
 }
 
-void midi_process_end(DWORD pid)
+PROCESS_END void midi_process_end(DWORD pid)
 {
     for (int i = 0; i < NMO; i++)
         if (mo[i].magic && mo[i].pid == pid) {
             mo[i].magic = 0;
             if (n16(mo[i].kind) >= 0)
-                n16_midi_close(n16(mo[i].kind));
+                n16_midi_drop(n16(mo[i].kind));
             if (mo[i].kind == K_WDM)
                 wdm_midi_close();
             if (mo[i].kind == K_FM)

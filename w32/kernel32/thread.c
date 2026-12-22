@@ -245,13 +245,16 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
 
 EXPORT DECLSPEC_NORETURN VOID WINAPI ExitThread(DWORD code)
 {
+    u32 wait = K32_WAITS();
     struct thread *me = k32_self();
     int others = 0;
     for (u32 i = 0; i < threads_top; i++)
         if (&threads[i] != me && threads[i].state == T_RUN && threads[i].proc == me->proc)
             others = 1;
-    if (!others)
-        ExitProcess(code);              /* the last one: the process ends */
+    if (!others) {                      /* the last one: the process ends */
+        end_ahead(wait);
+        ExitProcess(code);
+    }
     dll_notify(DLL_THREAD_DETACH);
     user_thread_end(me->tid);
     dbg_thread_exit(code);

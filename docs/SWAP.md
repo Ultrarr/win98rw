@@ -186,6 +186,9 @@ mappings' `w32/kernel32/mapping.c`.
   a system DLL's) is read in the background while the program's other
   threads, other programs and DOS windows run; the thread touches it
   again when it is in ([cleanroom/disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)).
+- **Ahead of the touch**: KERNEL32 has pages of the system DLLs' code
+  brought in at a point where it may wait (vendor API 326h), since a touch in those
+  DLLs cannot.
 - **When the read cannot be made**: the kernel does not read a page from
   inside its own disk cache code or while it waits for the disk; a fault
   then is the program's. The kernel brings in the pages of a buffer a

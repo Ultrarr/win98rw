@@ -101,6 +101,8 @@ struct module {
     int attached;       /* DllMain(DLL_PROCESS_ATTACH) ran (and no detach since) */
     u32 attach_seq;     /* when it was attached: a process's own DLLs are detached
                          * newest attach first, so a DLL goes before those it imports */
+    u32 end_fn;         /* shared: its export for a process's end, 0 if none (proc.c end_fn) */
+    u8 end_known, end_first;    /* end_fn was looked up; it is USER32's, which goes first */
     int pinned;         /* another module imports from it: FreeLibrary keeps it */
     u32 handle;         /* of the image's memory */
     char path[128];
@@ -118,6 +120,7 @@ struct module *pe_load(const char *name, DWORD *err);
 int pe_unload(struct module *m);            /* FreeLibrary: 1 if it is gone */
 int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file */
 void pe_probe_end(void);
+void end_ahead(u32 wait);                   /* proc.c: brings in the code a process's end runs; others may run */
 void pe_ahead(const char *name, const char *exe);    /* brings what a load will read into the disk cache; others may run */
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);
@@ -157,6 +160,7 @@ struct proc {
     u8 as_live;                 /* its address space still exists */
     u32 as, pid, exit_code, refs;
     u32 parent;                 /* the pid of the process that started it (0: none) */
+    u32 start_ms;               /* GetTickCount when it was started */
     HANDLE std_h[3];
     void *heap;
     struct module *mods, *exe;

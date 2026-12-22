@@ -293,7 +293,7 @@ EXPORT MMRESULT WINAPI midiStreamClose(HMIDISTRM hs)
     return MMSYSERR_NOERROR;
 }
 
-void streams_process_end(DWORD pid)
+PROCESS_END void streams_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_STRM; i++)
         if (strm[i].magic == MSTRM_MAGIC && strm[i].pid == pid)

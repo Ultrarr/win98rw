@@ -555,12 +555,13 @@ void w16_dispatch(u32 sp, u32 ss)
     u32 saved = sp_top, saved_lin = cur_lin;
     u32 before = sel_frees;
     u16 saved_ss = cur_ss;
-    if ((u16)ss == w16_stack_sel || (w16_task_ss && (u16)ss == w16_task_ss)) {
-        sp_top = (sp & 0xFFFF) - 8;
-        cur_ss = (u16)ss;
-        cur_lin = base;
-    } else
-        w16_log("call on a foreign stack %x:%x", ss, sp);
+    /* calls we make back into 16-bit code go on below the caller, on the
+     * stack it is on: a driver's interrupt callback runs on the kernel's
+     * while the code it interrupted may be deep in w16_stack, and sp_top
+     * says nothing of how deep */
+    sp_top = (sp & 0xFFFF) - 8;
+    cur_ss = (u16)ss;
+    cur_lin = base;
 #define sp_top_restore() (sp_top = saved, cur_ss = saved_ss, cur_lin = saved_lin)
     if (f->id == INT21_ID) {        /* after the id: EIP, CS, EFLAGS of the INT */
         u32 *fl = (u32 *)(f->args + 4);

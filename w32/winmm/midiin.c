@@ -301,7 +301,7 @@ EXPORT MMRESULT WINAPI midiInMessage(HMIDIIN h, UINT msg, DWORD_PTR a, DWORD_PTR
 }
 
 /* a program ends with a device open: the driver lets it go */
-void midiin_process_end(DWORD pid)
+PROCESS_END void midiin_process_end(DWORD pid)
 {
     for (int i = 0; i < NMI; i++)
         if (mi[i].magic && mi[i].pid == pid) {

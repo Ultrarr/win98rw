@@ -212,7 +212,7 @@ static DWORD WINAPI cb_thread(LPVOID arg)
     return 0;
 }
 
-static struct cbq *cbq_of(DWORD pid, int make)
+PROCESS_END static struct cbq *cbq_of(DWORD pid, int make)
 {
     struct cbq *free_ = NULL;
     for (u32 i = 0; i < CBQ_PROCS; i++) {
@@ -240,7 +240,7 @@ static struct cbq *cbq_of(DWORD pid, int make)
     return free_;
 }
 
-void cbq_process_end(DWORD pid)
+PROCESS_END void cbq_process_end(DWORD pid)
 {
     struct cbq *c = cbq_of(pid, 0);
     if (c)
@@ -440,7 +440,7 @@ static UINT next_id = 1;
 static u32 timer_top;                   /* one past the highest slot ever allocated */
 
 /* tells the kernel the shortest period wanted now, when it changed */
-static void res_update(void)
+PROCESS_END static void res_update(void)
 {
     UINT m = 0;
     for (u32 i = 0; i < MAX_PERIODS && m != 1; i++)
@@ -508,7 +508,7 @@ EXPORT MMRESULT WINAPI timeKillEvent(UINT id)
     return MMSYSERR_INVALPARAM;
 }
 
-void timers_process_end(DWORD pid)
+PROCESS_END void timers_process_end(DWORD pid)
 {
     for (u32 i = 0; i < MAX_TIMERS; i++)
         if (timers[i].pid == pid)

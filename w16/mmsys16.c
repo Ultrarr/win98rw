@@ -8,10 +8,13 @@
 #include "api16.h"
 #include <mmsystem.h>
 
+/* WINMM's clock without its pump: a sound driver asks the time in the
+ * middle of a call, or in its interrupt callback, and the pump would call
+ * the same driver again */
 static u32 timeGetTime16(struct w16frame *f)
 {
     (void)f;
-    return CALL("WINMM.DLL", DWORD, timeGetTime, (void));
+    return GetTickCount();
 }
 
 /* DriverCallback(dwCallback, uFlags, hDevice, uMessage, dwUser, dwParam1,
@@ -274,6 +277,29 @@ static u32 midiInGetDevCaps16(struct w16frame *f)
     return 0;
 }
 
+/* DRV_QUERYDRIVERIDS (804h): midiOutMessage(device, 804h, WORD FAR *ids,
+ * count FAR *) gives a driver the id of the VxD of its card. SE writes one
+ * id and the count 1 however much room there is, and nothing for a count
+ * of 0. WINMM knows the devices (drv16.c), also while it enables one.
+ * midiInMessage answers the same for the input devices. */
+#define DRV_QUERYDRIVERIDS 0x804
+static u32 (WINAPI *driver_id_hook)(int in, u32 dev, u16 *id);
+
+EXPORT void WINAPI W16_SetDriverIdHook(u32 (WINAPI *fn)(int, u32, u16 *)) { driver_id_hook = fn; }
+
+static u32 query_driver_ids(int in, u16 dev, u16 *ids, u16 *count)
+{
+    u16 id;
+    if (!driver_id_hook || !ids || !count)
+        return MMSYSERR_NOTSUPPORTED;
+    u32 r = driver_id_hook(in, dev, &id);
+    if (r || !*count)
+        return r;
+    *ids = id;
+    *count = 1;
+    return 0;
+}
+
 /* midiOutMessage / midiInMessage(handle or device, message, p1, p2): the
  * driver messages a client sends past MMSYSTEM. Parameters that are
  * pointers would be 16:16 ones, which WINMM's drivers cannot take, so
@@ -285,6 +311,8 @@ static u32 midi_message(struct w16frame *f, int in)
     u32 p1 = D(f, 4), p2 = D(f, 0);
     if (w16_trace)
         w16_log("midi%sMessage %x msg %x %x %x", in ? "In" : "Out", h, msg, p1, p2);
+    if (msg == DRV_QUERYDRIVERIDS)
+        return query_driver_ids(in, h, (u16 *)P(f, 4), (u16 *)P(f, 0));
     if (SELOF(p1) || SELOF(p2))
         if (w16_lin(p1) || w16_lin(p2))
             return MMSYSERR_NOTSUPPORTED;

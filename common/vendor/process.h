@@ -40,5 +40,6 @@
 #define W98RW_QUERY_BLOCK              0x323
 #define W98RW_COPY_PROCESS_MEMORY      0x324
 #define W98RW_SET_OPEN_CODE            0x325
+#define W98RW_FMAP_TOUCH               0x326
 
 #endif

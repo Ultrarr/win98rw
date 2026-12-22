@@ -707,6 +707,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->pid = 0x100000 | (++gen & 0xFFF) << 8 | (u32)(p - procs);
     p->exit_code = STILL_ACTIVE;
     p->parent = me->pid;
+    p->start_ms = GetTickCount();
     p->error_mode = me->error_mode;     /* inherited, as SetErrorMode says */
     dbg_spawned(p, me);                 /* DEBUG_PROCESS: its debugger's too */
     for (u32 i = 0; i < 3; i++) {
@@ -762,22 +763,46 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     return p;
 }
 
+/* What shared DLL m wants called when a process ends, 0 if nothing: looked
+ * up once. USER32's name differs, since it goes first. */
+static u32 end_fn(struct module *m)
+{
+    if (!m->end_known) {
+        m->end_known = 1;
+        m->end_first = !stricmp_(m->name, "USER32.DLL");
+        m->end_fn = pe_export(m, m->end_first ? "W98RW_UserProcessEnd" : "W98RW_ProcessEnd", 0);
+    }
+    return m->end_fn;
+}
+
+/* A process is about to end, in a call its own code made (wait:
+ * K32_WAITS()): the code of the shared DLLs that proc_end runs is brought
+ * in now, while the others may run during the read. Nothing is held or
+ * changed yet: the thread may be ended here. The addresses are taken
+ * first, since a DLL may go meanwhile (the kernel skips what is not there). */
+#define PROCESS_END_PAGES 2             /* w32/lib/mini.h */
+void end_ahead(u32 wait)
+{
+    u32 at[8], n = 0;
+    if (!wait || !have_vendor || !pe_file_pages())
+        return;
+    for (struct module *m = shared_mods; m && n < 8; m = m->next)
+        if (end_fn(m))
+            at[n++] = m->end_fn & ~0xFFFu;
+    while (n--) {
+        u32 b = at[n], c = PROCESS_END_PAGES;
+        k32_vcall(W98RW_FMAP_TOUCH | wait, &b, &c, NULL, NULL, NULL);
+    }
+}
+
 static void proc_end(struct proc *p, u32 code)
 {
-    /* USER32 destroys its windows first, while the DLLs are attached */
-    struct module *u = NULL;
-    for (struct module *m = shared_mods; m; m = m->next)
-        if (!stricmp_(m->name, "USER32.DLL"))
-            u = m;
-    u32 fn = u ? pe_export(u, "W98RW_UserProcessEnd", 0) : 0;
-    if (fn)
-        ((void (WINAPI *)(DWORD))fn)(p->pid);
-    /* other shared DLLs that keep per-process state (WINMM's devices) */
-    for (struct module *m = shared_mods; m; m = m->next) {
-        u32 f = m->attached ? pe_export(m, "W98RW_ProcessEnd", 0) : 0;
-        if (f)
-            ((void (WINAPI *)(DWORD))f)(p->pid);
-    }
+    /* USER32 destroys its windows first, while the DLLs are attached;
+     * then the other shared DLLs that keep per-process state (WINMM's devices) */
+    for (int first = 1; first >= 0; first--)
+        for (struct module *m = shared_mods; m; m = m->next)
+            if (end_fn(m) && m->end_first == first && (first || m->attached))
+                ((void (WINAPI *)(DWORD))m->end_fn)(p->pid);
     pe_release_shared(p);
     api_proc_end(p);
     p->exit_code = code;

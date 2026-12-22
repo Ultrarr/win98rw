@@ -54,9 +54,14 @@ struct wnd {
     DWORD pid;                      /* the process that made it (desktop: 0) */
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
+    unsigned char was_active;       /* it has been the active window */
+    unsigned char above;            /* SetWindowPos: it was above the window that moves in the Z order */
     HWND last_popup;                /* the window of its owner chain active last (GetLastActivePopup) */
 };
-#define SHELL_TOP(w) ((w)->parent == desktop && !(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))
+/* has a taskbar button while it is shown: a window without an owner that
+ * is no tool window, or any with WS_EX_APPWINDOW (Windows 98 SE, TASKPROBE) */
+#define SHELL_TOP(w) ((w)->parent == desktop && (((w)->exstyle & WS_EX_APPWINDOW) || \
+                      (!(w)->owner && !((w)->exstyle & WS_EX_TOOLWINDOW))))
 extern struct wnd *desktop;
 struct wnd *W(HWND h);              /* NULL if not a window */
 #define ISVIS(w) ((w)->style & WS_VISIBLE)
@@ -73,6 +78,7 @@ void nc_paint(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
 #define ACT_CLICK 1                     /* activate(): by a mouse click (WA_CLICKACTIVE) */
 #define ACT_USER 2                      /* the user's own switch: past the foreground lock */
+#define ACT_ASK 4                       /* SetForegroundWindow, not just a window shown */
 void activate(struct wnd *w, int how);
 extern DWORD fg_input_pid, fg_input_ms; /* who got the last key or button, when (wnd.c) */
 void wnd_init(void);

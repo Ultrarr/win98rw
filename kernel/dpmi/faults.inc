@@ -73,16 +73,26 @@ static void irq_return(struct regs *r)
  * STUB_IRQ16 (in the 16-bit host stub segment), which puts back the
  * interrupted state. The handler's EOI goes to the real PIC (IOPL 3), not
  * to VPICD as in Windows, so the end of the handler counts as the virtual
- * EOI: a VxD that virtualizes the IRQ gets its EOI_Proc then. */
+ * EOI: a VxD that virtualizes the IRQ gets its EOI_Proc then.
+ *
+ * The client may be down in real mode (DOS works for it, r is a V86
+ * frame): the handler gets the interrupt all the same (dpmi_rm_irq), on
+ * the stack of its own, with the FS of the thread that made the call. */
 #define IRQ16_STACK 0x2000
 static int irq16_push(struct regs *r, u8 vec)
 {
+    int v86 = (r->eflags & EFL_VM) != 0;
     u16 hs = (u16)H->pmvec_sel[vec];
     if (DOSHOST || !sel_host16 || sel_big(hs) || H->ni16 == sizeof H->i16 / sizeof H->i16[0])
         return 0;
     u16 ss;
     u32 sp;
-    if (!sel_big((u16)r->ss) && r->eip <= 0xFFFF) {
+    if (v86) {                      /* one level: the stack may be in use */
+        for (u32 i = 0; i < H->ni16; i++)
+            if (H->i16[i].own)
+                return 0;
+    }
+    if (!v86 && !sel_big((u16)r->ss) && r->eip <= 0xFFFF) {
         ss = (u16)r->ss;
         sp = LO16(r->esp);
         if (sp < 64)
@@ -109,12 +119,22 @@ static int irq16_push(struct regs *r, u8 vec)
     H->i16[H->ni16].ss = r->ss;
     H->i16[H->ni16].esp = r->esp;
     H->i16[H->ni16].irq = irq;
+    H->i16[H->ni16].own = ss == H->irq16_sel;
+    H->i16[H->ni16].v86 = (u8)v86;
+    u32 fl = cur_flags(r);
+    if (v86) {
+        H->irq16_rm = *r;
+        r->ds = r->es = r->gs = 0;
+        r->fs = H->depth ? H->ctxs[H->depth - 1].pm.fs : 0;
+        r->eflags = pm_fl(fl & ~(EFL_VM | 0x4000u)) | 2;
+        r->esp = 0;
+    }
     H->ni16++;
     uptr base = sel_base(ss);
     sp -= 6;
     poke16(base + sp, STUB_IRQ16);
     poke16(base + sp + 2, sel_host16);
-    poke16(base + sp + 4, (u16)cur_flags(r));
+    poke16(base + sp + 4, (u16)fl);
     r->ss = ss;
     r->esp = sp;
     r->eflags &= ~(EFL_IF | EFL_TF);
@@ -130,11 +150,15 @@ static void irq16_return(struct regs *r)
         return;
     }
     H->ni16--;
-    r->eip = H->i16[H->ni16].eip;
-    r->cs = H->i16[H->ni16].cs;
-    r->eflags = H->i16[H->ni16].eflags;
-    r->ss = H->i16[H->ni16].ss;
-    r->esp = H->i16[H->ni16].esp;
+    if (H->i16[H->ni16].v86) {
+        *r = H->irq16_rm;
+    } else {
+        r->eip = H->i16[H->ni16].eip;
+        r->cs = H->i16[H->ni16].cs;
+        r->eflags = H->i16[H->ni16].eflags;
+        r->ss = H->i16[H->ni16].ss;
+        r->esp = H->i16[H->ni16].esp;
+    }
     if (H->i16[H->ni16].irq < 16)
         vpicd_handler_done(H->i16[H->ni16].irq);
 }

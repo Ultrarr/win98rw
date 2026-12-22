@@ -208,6 +208,7 @@ EXPORT LPSTR WINAPI GetCommandLineA(void) { return cur->cmdline; }
 
 EXPORT DECLSPEC_NORETURN VOID WINAPI ExitProcess(UINT code)
 {
+    end_ahead(K32_WAITS());
     /* DLL_PROCESS_DETACH, the process's own DLLs in the reverse order of
      * their attach, as Windows does: a DLL is attached after the DLLs it
      * imports, so it is detached while they still work (MechWarrior 2's
@@ -246,6 +247,7 @@ struct proc *proc_of(HANDLE h)
 
 EXPORT BOOL WINAPI TerminateProcess(HANDLE p, UINT code)
 {
+    end_ahead(K32_WAITS());
     if (p == GetCurrentProcess())
         proc_exit(code);
     struct proc *q = proc_of(p);
@@ -367,6 +369,18 @@ EXPORT DWORD WINAPI W98RW_ProcessParent(DWORD pid)
         if (procs[i].state == P_RUN && procs[i].pid == pid)
             return procs[i].parent;
     return 0;
+}
+
+/* the same: when running process pid was started (GetTickCount), FALSE
+ * if it has ended */
+EXPORT BOOL WINAPI W98RW_ProcessStart(DWORD pid, DWORD *ms)
+{
+    for (u32 i = 0; i < proc_tab.cap; i++)
+        if (procs[i].state == P_RUN && procs[i].pid == pid) {
+            *ms = procs[i].start_ms;
+            return TRUE;
+        }
+    return FALSE;
 }
 
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
@@ -928,5 +942,6 @@ u32 k32_run_exe(struct module *m)
     t->teb.seh = (void *)-1;
     dbg("k32: starting %s at %x, stack %x\n", m->name, m->entry, st + ss);
     u32 code = k32_call_on_stack(m->entry, st + ss - 16);
+    end_ahead(KIO_MAYWAIT);
     ExitProcess(code);
 }
