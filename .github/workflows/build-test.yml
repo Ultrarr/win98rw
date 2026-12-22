@@ -24,6 +24,9 @@ on:
       profiles:     # scripts/test-qemu.sh PROFILES= (empty: all the build can run)
         type: string
         default: ''
+      repeat:       # scripts/test-qemu.sh REPEAT=: boots of each profile
+        type: string
+        default: '1'
       bench:        # make bench against Windows 98 and the last full run
         type: boolean
         default: false
@@ -109,9 +112,10 @@ jobs:
           SUITE: ${{ inputs.suite }}
           TEST_GROUPS: ${{ inputs.tests }}
           PROFILES: ${{ inputs.profiles }}
+          REPEAT: ${{ inputs.repeat }}
         run: |
           set -o pipefail
-          docker run --rm -v "$PWD:/src" -w /src -e TEST_GROUPS -e PROFILES \
+          docker run --rm -v "$PWD:/src" -w /src -e TEST_GROUPS -e PROFILES -e REPEAT \
             win98rw-tools make "CPU=$CPU" "test${SUITE:+-$SUITE}" 2>&1 | tee "$RUNNER_TEMP/guest.txt"
 
       # Wine's conformance tests for DirectX and the system DLLs

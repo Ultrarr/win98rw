@@ -8,7 +8,8 @@
  * Devices: the software rasterizer under the names programs of each
  * version know: "RGB Emulation" everywhere, "MMX Emulation" (the same
  * rasterizer; it uses MMX itself where the CPU has it) and "Ramp
- * Emulation" for versions 1 to 3. W98RW_D3DHAL=1 also offers it as the
+ * Emulation" for versions 1 to 3. The display driver's D3D tables supply
+ * a HAL device. Without those, W98RW_D3DHAL=1 offers the rasterizer as the
  * "Direct3D HAL" for games that refuse to start without one (our choice;
  * Windows 98 without a 3D card has no HAL device).
  *
@@ -73,7 +74,10 @@ static int list_devices(int ver, const struct d3d_driver **out)
     out[n++] = &sw_rgb;
     if (ver <= 3 && cpu_mmx)
         out[n++] = &sw_mmx;
-    if (dd_soft_hal && dd_soft_hal())
+    const struct d3d_driver *hw = legacy_driver();
+    if (hw)
+        out[n++] = hw;
+    else if (dd_soft_hal && dd_soft_hal())
         out[n++] = hal_driver();
     return n;
 }
@@ -410,7 +414,8 @@ static HRESULT WINAPI d3d_EnumZBufferFormats(void *This, REFCLSID dev, LPD3DENUM
     d3d_from(This, &ver);
     if (!cb)
         return DDERR_INVALIDPARAMS;
-    if (!dev || !drv_find(dev, ver))
+    const struct d3d_driver *drv = dev ? drv_find(dev, ver) : NULL;
+    if (!drv)
         return DDERR_INVALIDPARAMS;
     /* 16 bits; 24 bits in 32; 32 bits; with a stencil: 15 + 1, 24 + 8 */
     static const struct { BYTE bits, sbits; DWORD z, s; } fmt[5] = {
@@ -418,6 +423,8 @@ static HRESULT WINAPI d3d_EnumZBufferFormats(void *This, REFCLSID dev, LPD3DENUM
         { 16, 1, 0xFFFE, 0x0001 }, { 32, 8, 0xFFFFFF00, 0xFF },
     };
     for (int i = 0; i < 5; i++) {
+        if (!drv->DrawPrimitives2 && (i || !(drv->caps.dwDeviceZBufferBitDepth & DDBD_16)))
+            continue;
         DDPIXELFORMAT f;
         memset(&f, 0, sizeof f);
         f.dwSize = sizeof f;

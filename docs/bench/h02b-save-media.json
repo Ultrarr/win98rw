@@ -1,0 +1,221 @@
+{
+  "description": "Raw QEMU 486 20 MiB, identical BGFILE probe with two one-shot ATA write faults on disposable test volumes. No instrumented kernel or synthetic completion. See docs/BENCH.md.",
+  "sha256": {
+    "save7stage.py": "2eb963555acc9c4ca0b7f4c5fbfa0163e1ea2071ae2b74d23fc1784002873f1f",
+    "save7media.py": "a43a91d9448fe8886d433d27dc41334b14fcb2521ec481c0923259ee02e23d95",
+    "s7mstage.ps1": "95460939be17032aa03842090d86dcf46ea3d0b1c23b4a152a3d1c6c16062e7d",
+    "s7cold.ps1": "e675356daa17c0f2ea718acf459c4e4c8cb93ba656fbc2e3579ff3463e558549",
+    "s7mediumrun.py": "c973051dcbce7d741f3d01c19549e624e1c17dfc4956d081d83c53c3181601f3",
+    "diagnose.py": "e6bc7d4dbda327095a85b47e583b037449f809786de0e3cc5d77177815c1c64c",
+    "save7.c": "c3afbd5d3c8718bfef2bcf3312157f2060785ff81aa11ce21d9c44e24cda3655",
+    "bgcurrent/BGFILE.EXE": "a6cd74ab0ddcd66814cd4439558f6ccdc7b655d0b01dc80d7f15cfb1bd8ff02f",
+    "bgfile.c": "8fd403ad8829b2822dbcc6b4aa4316c73a05466367b28fd70df5839b24eb5b94",
+    "BGREAD.EXE": "36e3cd8ed1efddff4076b7e9cc93dcbccad7dc4840191499e0bae213f1965162",
+    "bgread.c": "546d335b1a4050fcb3d4026ae1473369c31307e78ebc735e8883d7981259cdaf",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxds7m486-clean.log": "d1fca5447d7ccab3265d78199a2d9f44ed3b9f9427b3bf7c9aad43c6f7c7ec73",
+    "vxds7m486-clean-run.fsck": "b4a5c7b810be60e4ab62b4ebd59e0daba886ec2071171263467e0d2e73cf6bf3",
+    "vxds7m486.img": "c8368bafbdb5b304eee15a868c4a6d08495feb88a93159281a48caae319c078b",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "vxds7m486-medium.conf": "d0d22abe7d46f84cc2d61f5cf000d9b241c4d6139c8681f4ee422c7709205faf",
+    "vxds7m486-medium.log": "5fdc24845ca53e1c943a65c3ba35827d9bc615500bd9276e2ab4d259337979c4",
+    "vxds7m486-medium-run.fsck": "65a6b3a5a2c22c67565dc7fddefbf003c32b5f20ddc1a926798d02e4bb898898",
+    "vxds7mdwrite-clean.log": "3dd56f65561c804eccb89b9d75d8578f4bc0baf6c44b4e724632d38ce62a69e0",
+    "vxds7mdwrite-clean-run.fsck": "3c2777fcb2f859c31f9860a68d956686dbc60c90452f491451006e7e57bfca66",
+    "vxds7mdwrite.img": "9fbd19442e7ccc87105405c395402756643153f2fe95268dc300a08bfda6334c",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "dwrite/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxds7mdwrite-medium.conf": "d0d22abe7d46f84cc2d61f5cf000d9b241c4d6139c8681f4ee422c7709205faf",
+    "vxds7mdwrite-medium.log": "4c83b36fe5124b5358c763a9d304f959081f96260fab66f1b6902f933fbade67",
+    "vxds7mdwrite-medium-run.fsck": "ff9949e10ab56463071af1522a85cc22c6933ed4aab4474b6f0bd31aeada6300",
+    "vxds7msave7-clean.log": "fb0ca44d9814c4139c84423eda2bb8308d5f1a696f7caee73dcffd67a089ff2d",
+    "vxds7msave7-clean-run.fsck": "665dde16184fa3c6a8eeb9c9a2597e6c4712bc88d68c9a1418a75d04a5a7bba3",
+    "vxds7msave7.img": "bc3845526e4a104366cac8faf22854907f07cfc0a0bbe23132ecb1ad68e0d662",
+    "save7/W98RW.SYS": "b030ee81f7433c89db3b2c065e4a061e65e05df91968ffb50fcc75ef9eff423a",
+    "save7/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxds7msave7-medium.conf": "2b9c51014bcac6ff803cdec98f4548bafca54cbaf34e130f3beedd994ac17544",
+    "vxds7msave7-medium.log": "feeb1a96e9711a7924bf485b961ce255d23e48c452a0ff77cfd204948d79eceb",
+    "vxds7msave7-medium-run.fsck": "7fed3eb3506129ad0827af91bb464165e811c18800df559bd1baf646a52089c9",
+    "vxdreads7m486-1.log": "5a78e201441096cd6e97c0b7e10f08ba30c490ec7bdcba198665da34e53a0415",
+    "vxdreads7m486-1-run.fsck": "2a9dc097e7703201507738cdf93857e74b7b50e59d625b3f6ce757e6b886952c",
+    "vxdreads7mdwrite-1.log": "9b21b0d128b6555a7ef64a8a0756dd47dd3fd594b9d6b444d3c25be00154194e",
+    "vxdreads7mdwrite-1-run.fsck": "05139724e0aec03286d147c7d37530508c16dd7a5352f064da1932768e878344",
+    "vxdreads7msave7-1.log": "ae12ff3fa4f2516b9b49db61f0a3685742076006c5bc72f065b587e3c0a94a6e",
+    "vxdreads7msave7-1-run.fsck": "fd23aba052665d20c89bc9d05ef8cade3113313f7a91cae9b60dc739cd9241db"
+  },
+  "cases": {
+    "486": {
+      "clean": {
+        "1": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "clean_log": ["BGFILE id=1 early_close=0 verified=32768", "BGFILE id=2 early_close=0 verified=32768", "BGFILE id=3 early_close=1 verified=32768", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "clean_fsck": 0,
+      "targets": [14023, 14151],
+      "transcript": ["ata: write error at sector 14035: status 41 error 4", "bcache: a background write to disk 0 failed: lost", "BGFILE id=1 early_close=0 verified=32768", "BGFILE id=2 early_close=0 verified=32768", "ata: write error at sector 14167: status 41 error 4", "bcache: a background write to disk 0 failed: lost", "BGFILE id=3 early_close=1 verified=32768", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "files": {
+        "1": {
+          "bytes": 32768,
+          "different": 18360,
+          "sha256": "ff9c703118f862ddc6dc8a778c61f6e31c125d8469dbbdb2479362f7af8ab924"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 16320,
+          "sha256": "33b5d2cec156688c44aff44d08a1e03630686b46900312559dfc9d5413fc7bfa"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "fsck_fat": 0,
+      "cold_read": {
+        "fsck_fat": 0,
+        "lines": ["BGREAD id=1 bytes=32768 wrong=18360", "BGREAD id=2 bytes=32768 wrong=0", "BGREAD id=3 bytes=32768 wrong=16320", "BGREAD id=4 bytes=32768 wrong=0"],
+        "exit_code": 1,
+        "build": "safe"
+      }
+    },
+    "dwrite": {
+      "clean": {
+        "1": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "clean_log": ["BGFILE id=1 early_close=0 verified=32768", "BGFILE id=2 early_close=0 verified=32768", "BGFILE id=3 early_close=1 verified=32768", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "clean_fsck": 0,
+      "targets": [14023, 14151],
+      "transcript": ["ata: write error at sector 14035: status 41 error 4", "bcache: a background write to disk 0 failed: lost", "BGFILE id=1 early_close=0 verified=32768", "BGFILE id=2 early_close=0 verified=32768", "ata: write error at sector 14167: status 41 error 4", "bcache: a background write to disk 0 failed: lost", "BGFILE id=3 early_close=1 verified=32768", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "files": {
+        "1": {
+          "bytes": 32768,
+          "different": 18360,
+          "sha256": "ff9c703118f862ddc6dc8a778c61f6e31c125d8469dbbdb2479362f7af8ab924"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 16320,
+          "sha256": "33b5d2cec156688c44aff44d08a1e03630686b46900312559dfc9d5413fc7bfa"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "fsck_fat": 0,
+      "cold_read": {
+        "fsck_fat": 0,
+        "lines": ["BGREAD id=1 bytes=32768 wrong=18360", "BGREAD id=2 bytes=32768 wrong=0", "BGREAD id=3 bytes=32768 wrong=16320", "BGREAD id=4 bytes=32768 wrong=0"],
+        "exit_code": 1,
+        "build": "safe"
+      }
+    },
+    "save7": {
+      "clean": {
+        "1": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "clean_log": ["BGFILE id=1 early_close=0 verified=32768", "BGFILE id=2 early_close=0 verified=32768", "BGFILE id=3 early_close=1 verified=32768", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "clean_fsck": 0,
+      "targets": [14027, 14155],
+      "transcript": ["ata: write error at sector 14039: status 41 error 4", "bcache: a background write to disk 0 failed: still dirty", "BGFILE id=1 early_close=0 verified=32768", "BGFILE id=2 early_close=0 verified=32768", "ata: write error at sector 14171: status 41 error 4", "bcache: a background write to disk 0 failed: still dirty", "BGFILE id=3 early_close=1 verified=32768", "BGFILE id=4 early_close=1 verified=32768", "BGFILE done"],
+      "files": {
+        "1": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "77e6b7cfdf780d0555aa8f29a079bbe42f5aef99f3aee621c2c82964973488ae"
+        },
+        "2": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "2be49bb2805a67a76278dc341c0866e2372f951085a8ef0d5bc90415ae0e37d8"
+        },
+        "3": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "a69ce458887d5f3211c67a1873c4f3b9be88ecdca9909d5e861a017ae33c5739"
+        },
+        "4": {
+          "bytes": 32768,
+          "different": 0,
+          "sha256": "b6f070caa61f687ecac3c289ae8f7eb44ab59e1a56235fa419d1b62a8a97683c"
+        }
+      },
+      "fsck_fat": 0,
+      "cold_read": {
+        "fsck_fat": 0,
+        "lines": ["BGREAD id=1 bytes=32768 wrong=0", "BGREAD id=2 bytes=32768 wrong=0", "BGREAD id=3 bytes=32768 wrong=0", "BGREAD id=4 bytes=32768 wrong=0"],
+        "exit_code": 0,
+        "build": "safe"
+      }
+    }
+  }
+}

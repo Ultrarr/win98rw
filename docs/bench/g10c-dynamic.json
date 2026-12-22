@@ -1,0 +1,161 @@
+{
+  "source": "23db0db",
+  "platform": "QEMU 486, TCG, Cirrus, IDE, no network or instruction counting. SHA-256 hashes.",
+  "baseline": "g10c-queue.json supplies the fixture, SE logs, three-way orders and shared files.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "se_log": "4a03373577289062b6722640e044a22d1eb375c22cb3a0bb2b9e58190083343b",
+  "fixture": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "default_kernel_before_and_after": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+  "scale_inputs": {
+    "VQSCALE.EXE": "ef832e7161a7bf73fb7cd88ccbd9d8d16fed4937f9703dd13733cbc07467427b",
+    "SCALEVXD.VXD": "6c1e15bfa8112dfa531490bf3a31647c02d59bc6001c6a1fb6c9935c312ae9c4"
+  },
+  "checker": "c550832255706644c08222bf9cb4338caacd2223df7642e0efaac74fa0dd8d9c",
+  "kernels_by_pages_per_call": {
+    "1": {
+      "W98RW.SYS": "1b5512cf51cf9c290ab0eb727e236cdc51a84eca00865c39561543168a17f174",
+      "map": "542472f828f89533e3dc4be26f6224400766ae8f0d106c8885411ea162535891"
+    },
+    "8": {
+      "W98RW.SYS": "7d20442c4c5215457113b2f580f4b9764bdfe591dc6e19a39b1b1f190c9716b2",
+      "map": "559f0a0a61d6b20e92ebb890f974517d6226a26d7b4b435277a650792b82fa96"
+    }
+  },
+  "checks": {
+    "rw": "QUEUEVXD with unchanged binaries. Compared to SE boot 1, orders 123, 231, 312.",
+    "scale": "SCALEVXD on win98rw only. One rejected allocation with four pending calls in round 1. FIFO 1..40 then high, normal, low with FIFO within each group. One thread exit per post."
+  },
+  "boots": [
+    {
+      "probe": "rw",
+      "ram_MiB": 20,
+      "pages_per_call": 1,
+      "peak_pages": 3,
+      "round_depth_bytes": [
+        1016,
+        860,
+        860
+      ],
+      "completed_per_round": [
+        3,
+        3,
+        3
+      ],
+      "rejected_per_round": [
+        0,
+        0,
+        0
+      ],
+      "held_after_each": 0,
+      "log": "42ae34d323fb824d80074454a07d720ddb96bccef934cc6dced928c0daca1bdb",
+      "staged": "19161478d1066f547b80fc9b16f480f309ff3aa0857a9c4651b04a926703930a",
+      "post": "faceceb06db9a333808d0c39e38c6acf939c7d022a84037a0504932ffeec272e",
+      "fsck": "c2369605a3d5e9db044f80e300b038d913a579bf297916fd74e2c1b292046e1b",
+      "fsck_exit": 0,
+      "client_exit": 0
+    },
+    {
+      "probe": "rw",
+      "ram_MiB": 20,
+      "pages_per_call": 8,
+      "peak_pages": 24,
+      "round_depth_bytes": [
+        1016,
+        860,
+        860
+      ],
+      "completed_per_round": [
+        3,
+        3,
+        3
+      ],
+      "rejected_per_round": [
+        0,
+        0,
+        0
+      ],
+      "held_after_each": 0,
+      "log": "321273d79976688bac83c133759ca361b05401b608b49e43237eaa3a7047196d",
+      "staged": "f417a6d21d749844b25f88e717a3ac9672d812f0f1bbce5e42c6bc422fea6acc",
+      "post": "029117f4292c507bdef1f8a806af5b08876b72cbd0c521b2736a834eaf7bdb57",
+      "fsck": "c2369605a3d5e9db044f80e300b038d913a579bf297916fd74e2c1b292046e1b",
+      "fsck_exit": 0,
+      "client_exit": 0
+    },
+    {
+      "probe": "scale",
+      "ram_MiB": 20,
+      "pages_per_call": 1,
+      "peak_pages": 40,
+      "round_depth_bytes": [
+        1016,
+        860
+      ],
+      "completed_per_round": [
+        40,
+        40
+      ],
+      "rejected_per_round": [
+        1,
+        0
+      ],
+      "held_after_each": 0,
+      "log": "cf1ceab76d507fbf6bc3995d77bd12fb14e751e84c279ee558ed9c300f84f6ef",
+      "staged": "caa84d780cec1cbe1fa4892046a7b18b7d95fb264bf310f2913627d9f336ca87",
+      "post": "5eaa1e3a7f14cacba10bbe11ac084be199b6a9a3c65eef585a177e25b1d2372e",
+      "fsck": "c2369605a3d5e9db044f80e300b038d913a579bf297916fd74e2c1b292046e1b",
+      "fsck_exit": 0,
+      "client_exit": 0
+    },
+    {
+      "probe": "scale",
+      "ram_MiB": 8,
+      "pages_per_call": 1,
+      "peak_pages": 40,
+      "round_depth_bytes": [
+        1016,
+        860
+      ],
+      "completed_per_round": [
+        40,
+        40
+      ],
+      "rejected_per_round": [
+        1,
+        0
+      ],
+      "held_after_each": 0,
+      "log": "5d480d7a0b4cc606e5ebcd81f026bf890e946d18a5fae0fd4368d8f46ca02dae",
+      "staged": "286d1f0c5e048d0657c3e24a0a71ee74cda7b1d78bd8aac6e5716db46bf71a80",
+      "post": "c86b349ad29f894f4f8eac720a8aeb20eb67b0a8b4cd72127679feb0ed57e92d",
+      "fsck": "c2369605a3d5e9db044f80e300b038d913a579bf297916fd74e2c1b292046e1b",
+      "fsck_exit": 0,
+      "client_exit": 0
+    },
+    {
+      "probe": "scale",
+      "ram_MiB": 20,
+      "pages_per_call": 8,
+      "peak_pages": 320,
+      "round_depth_bytes": [
+        1016,
+        860
+      ],
+      "completed_per_round": [
+        40,
+        40
+      ],
+      "rejected_per_round": [
+        1,
+        0
+      ],
+      "held_after_each": 0,
+      "log": "2d77e5a67638693bc52c21104dd2908cc91f2f156a184043900c82ce948cd04d",
+      "staged": "b431707072f07cd910b7cc77864ab4004a405782d1f29e8e9dc4afb4d3ffbe5b",
+      "post": "85f6a3c057ed05a9769427708ee037d825232a49eeb1cfba33a58ad697a277f1",
+      "fsck": "c2369605a3d5e9db044f80e300b038d913a579bf297916fd74e2c1b292046e1b",
+      "fsck_exit": 0,
+      "client_exit": 0
+    }
+  ]
+}

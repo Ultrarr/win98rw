@@ -1,0 +1,440 @@
+{
+  "source": "556e824 + private dual queue lab",
+  "scope": "G10d regressions. One fresh boot per memory size and probe on win98rw. Identical clients and drivers against existing 20 MiB Windows 98 SE traces. SHA-256 hashes. Functional checks only.",
+  "platform": {
+    "cpu": "486",
+    "accel": "tcg,tb-size=16",
+    "icount": false,
+    "storage": "IDE",
+    "vga": "cirrus",
+    "network": "none",
+    "guest_timeout_s": 240
+  },
+  "verification": "Rerun the three checkers with --reference. Read-only fsck.fat -nv per FAT volume at offset 32256, two batches of three.",
+  "previous": {
+    "file": "g10d-controlled-regressions.json",
+    "sha256": "a4d6d4beaf90d380c298f8a2d5b1ff1a027c370a647bc30e2dc98c7bbd7a8f00",
+    "kernel": {
+      "W98RW.SYS": "b8f0e6b46b5668180d798b00949ab25fc56d2040f20512e7699a8ddf85ba7993",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "96ea896366ace3bfa7115e7cae7e669b9935f76cf6ac0241a185419bd09463ee"
+    },
+    "comparison": "Compare traces or return orders and page counts only where the previous boot used the same RAM. Depth deltas are in bytes per round."
+  },
+  "kernel": {
+    "W98RW.SYS": "42baf91eedef6dfbf4a5d384fe0f2d43065e63910253fcf9b0ffe649eb751456",
+    "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+    "kernel.map": "cae9e624216ebda71c5cb3229c539f53246bb0a4cefe9755fd3aff086da1fb3d"
+  },
+  "probes": {
+    "VXTEST": {
+      "serial": [
+        "null",
+        "null"
+      ],
+      "pair": {
+        "VXTEST.EXE": "e0984bc9ba7f595d0e467282493a94480ba69d556798374e3f64c87130de4620",
+        "LIFEVXD.VXD": "67763f8ee50562c2e965c61bb2fcbbffae9bf4260426a6b09810d257305d2c48"
+      },
+      "checker": "f6bbcea38d2f903913bb024e5ca2f226399bfb726f131c0a2d02b999e95ebd9c",
+      "se_ram_MiB": 20,
+      "se_log": "b82cdcd27f1e0f4f39df1011a94f1a85c15f73358ea5c411774ac085923933de",
+      "startup": "3e94661d0dc63cff74fc3540e8894893a9af837e077b2a5f0aefe064a8686ad7",
+      "se_traces": [
+        "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1",
+        "POI1DWGS!Z term=1 wait=258 code=77TRCU final=0 code=77",
+        "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+      ]
+    },
+    "VBTEST": {
+      "serial": [
+        "none"
+      ],
+      "pair": {
+        "VBTEST.EXE": "cfc0535958d017511ed276df4803a596b5c65b3da5399e01c386e16f935b32cb",
+        "BURSTVXD.VXD": "61ac595e99b4a8e9e0b56ab79cf3db7f51dc345e15967428810708f30e8cb7a0"
+      },
+      "checker": "15b967dd77eb422ab40381065ceb233292aa66063859d002f0fe0bf4ec813d80",
+      "se_ram_MiB": 20,
+      "se_log": "03ea33d7cf3c1b4a62a89bf8ef6916353611537f9ee3cc0f21092ab542f27be2",
+      "startup": "3bb4ebceb775eab12fd8e4c30202bf6d837fc4797fbbc88fa80d627b77ba18eb",
+      "se_orders": [
+        "213",
+        "231",
+        "231",
+        "231"
+      ]
+    },
+    "VLTEST": {
+      "serial": [
+        "null",
+        "null"
+      ],
+      "pair": {
+        "VLTEST.EXE": "007ed95716bff73a7abb14bab6dc0bdd7a62cb6e2d7f4c67512d2d3c4e239d2f",
+        "LIFEVXD.VXD": "f8b9e18dda637673353c526b150a31754a478a8932e41068e3e1a4ecbf16bd05"
+      },
+      "checker": "c375295b5df460f67469f93719352a5705108f2a9d18dc3473643d9eff402e72",
+      "se_ram_MiB": 20,
+      "se_log": "bd21780c580f5835c4d26c074bf7628fdd046a7d0e05d4006ff1c7fdd444c095",
+      "startup": "1fc06271ba61e29d34bb067707668539f4c9809f3176824b6738e6937d1afbe1",
+      "se_traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRXJ",
+        "PODWGSETRC",
+        "ODWGBARXMJFLCK"
+      ]
+    }
+  },
+  "series": [
+    {
+      "ram_MiB": 20,
+      "boots": {
+        "VXTEST": {
+          "result": "PASS",
+          "client_exit": 0,
+          "log": "3f3bd85bbee0b80f7cba68decc8237cb67867571ffac777ef2ee77e3bda3b46b",
+          "fsck": "bc4389694540a3ec09a39d0d6a75f793361bcae79bc0996fbda2599ce1b823bc",
+          "fsck_exit": 0,
+          "staged": "aff2aad563fd5fc6b1f6cdd421f96179b648dcfe1734e228ba83cbeb47395208",
+          "post": "127f168e3ddb1642362699aec5c206c69c89a8ad6b4ae0ae71f23632b17feb5d",
+          "volume_gz": "bff6b2a266de21ef4bb17850248521cb260b6b1b0aa2e960d5d365d53346faf5",
+          "stack_depth_bytes": [
+            1012,
+            1012,
+            1012
+          ],
+          "pages_allocated_released": [
+            [
+              4,
+              4
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              4,
+              4
+            ]
+          ],
+          "traces": [
+            "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1",
+            "POI1DWGS!Z term=1 wait=258 code=77TRCU final=0 code=77",
+            "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+          ],
+          "se_exact_order_match": true,
+          "se_differences": [],
+          "previous_same_ram": {
+            "order_match": true,
+            "page_counts_match": true,
+            "depth_delta_bytes": [
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "VBTEST": {
+          "result": "PASS",
+          "client_exit": 0,
+          "log": "c79a14a7841c71564e559af417f56ff8bf264c04d028860e2891a7d517a7dd04",
+          "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+          "fsck_exit": 0,
+          "staged": "c800390bea9bf7b178303dab3b5d6aaef72b1d2260a4b0e173a53e537cdc3634",
+          "post": "895632e751f580062db77e561d119e471081eb2bf60e8dba072ffa26543765fb",
+          "volume_gz": "9e70b30d0707e336dea48991b8817aad041f61d8e9f707091c10a0c645f6ad9a",
+          "stack_depth_bytes": [
+            1016,
+            860,
+            860,
+            860
+          ],
+          "pages_allocated_released": [
+            [
+              3,
+              3
+            ],
+            [
+              3,
+              3
+            ],
+            [
+              3,
+              3
+            ],
+            [
+              3,
+              3
+            ]
+          ],
+          "orders": [
+            "231",
+            "231",
+            "231",
+            "231"
+          ],
+          "se_exact_order_match": false,
+          "se_differences": [
+            {
+              "observed": "231",
+              "reference": "213",
+              "round": 1
+            }
+          ],
+          "previous_same_ram": null
+        },
+        "VLTEST": {
+          "result": "PASS",
+          "client_exit": 0,
+          "log": "29cf91b2629ae9c57f3353914bccaba6ab361eeea5d6aafc2bbf44d2088a222d",
+          "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+          "fsck_exit": 0,
+          "staged": "3d6afef208e5629fec4ff6107df97fb22df639994efd1b85c997ace5bf86f801",
+          "post": "784c44848d83306f1a78724d54fd6539eb23ae83966b669471c56021a257cf13",
+          "volume_gz": "6ac79b9fff4b731afa4fc0fdb0081159d18d2ce296f0b3a945b1530756527d75",
+          "stack_depth_bytes": [
+            1012,
+            1012,
+            1012,
+            1012,
+            1012,
+            856,
+            856
+          ],
+          "pages_allocated_released": [
+            [
+              2,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              2,
+              2
+            ]
+          ],
+          "traces": [
+            "ODWGBARXMJFLCUK",
+            "ODWGBAMRXJFLCUK",
+            "ODWGHRXJFLCUK",
+            "ODWGHRXJFLCUK",
+            "ODWGSLCUKTRXJ",
+            "PODWGSETRC",
+            "ODWGBARXMJFLCK"
+          ],
+          "se_exact_order_match": true,
+          "se_differences": [],
+          "previous_same_ram": {
+            "order_match": true,
+            "page_counts_match": true,
+            "depth_delta_bytes": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ]
+          }
+        }
+      },
+      "extended_memory_KiB": 19328
+    },
+    {
+      "ram_MiB": 8,
+      "boots": {
+        "VXTEST": {
+          "result": "PASS",
+          "client_exit": 0,
+          "log": "2161b211f46aa1a0fb4d8b05e8708348fbdbe0de14b6171d6fe4f0b73419d4c7",
+          "fsck": "bc4389694540a3ec09a39d0d6a75f793361bcae79bc0996fbda2599ce1b823bc",
+          "fsck_exit": 0,
+          "staged": "eae9d32ab6d52b81ee900e12b63cd469f6ab6013b1bc487eb841e206724a1c7e",
+          "post": "c3a7fce87e37323d86836b102ea36d16e10b1b1396286bff2ddd8dbebee1ed75",
+          "volume_gz": "34bf7ee866bf25b4fffb97b4eafa921400474950c68b1b5df2ecc42daa4dfb8a",
+          "stack_depth_bytes": [
+            1012,
+            1012,
+            1012
+          ],
+          "pages_allocated_released": [
+            [
+              4,
+              4
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              4,
+              4
+            ]
+          ],
+          "traces": [
+            "OIQq1DWGLCK[NVvn]BARXMJFLCUK exit=1",
+            "POI1DWGS!Z term=1 wait=258 code=77TRCU final=0 code=77",
+            "OIQqHh1DWGLCK[NVvn]BARXMJFLCKLCUK exit=1"
+          ],
+          "se_exact_order_match": true,
+          "se_differences": [],
+          "previous_same_ram": null
+        },
+        "VBTEST": {
+          "result": "PASS",
+          "client_exit": 0,
+          "log": "d61d441e0ae58f66732b647570f38e32cce1117d3588b7e691fcb434cdd47afc",
+          "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+          "fsck_exit": 0,
+          "staged": "9efc836eb6cc32c941b03e48a451be5669e1e587c2f1fd25e55e72aba4142076",
+          "post": "a505efae679b3cb3613fe1635cd25f72cf43dff6bfceb9e769992ac1dd626dc6",
+          "volume_gz": "14eb8caf03f406a01e5207c4ac308bd53f821ed093fe3387b69cb499c4f785f5",
+          "stack_depth_bytes": [
+            864,
+            860,
+            860,
+            860
+          ],
+          "pages_allocated_released": [
+            [
+              3,
+              3
+            ],
+            [
+              3,
+              3
+            ],
+            [
+              3,
+              3
+            ],
+            [
+              3,
+              3
+            ]
+          ],
+          "orders": [
+            "231",
+            "231",
+            "231",
+            "231"
+          ],
+          "se_exact_order_match": false,
+          "se_differences": [
+            {
+              "observed": "231",
+              "reference": "213",
+              "round": 1
+            }
+          ],
+          "previous_same_ram": {
+            "order_match": true,
+            "page_counts_match": true,
+            "depth_delta_bytes": [
+              -152,
+              0,
+              0,
+              0
+            ]
+          }
+        },
+        "VLTEST": {
+          "result": "PASS",
+          "client_exit": 0,
+          "log": "5a416cff7937cf76041edb237211691afb1ba7d4d4f066bf117a31047f22e95b",
+          "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+          "fsck_exit": 0,
+          "staged": "5d50e74b5abf4fafc85dc8c66cb1e255af95580d764b13f57ec464a6806e3aa2",
+          "post": "f88c8154ec269fa75bc7044f8b2c9800a16558196e1129951c7b7fd19d314ba9",
+          "volume_gz": "6408fb82bdc08e5d6789d71f59ea05de30c0d30d4f3a7d80bad0a430d0087aa9",
+          "stack_depth_bytes": [
+            1012,
+            1012,
+            1012,
+            1012,
+            1012,
+            856,
+            856
+          ],
+          "pages_allocated_released": [
+            [
+              2,
+              2
+            ],
+            [
+              2,
+              2
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              1,
+              1
+            ],
+            [
+              2,
+              2
+            ]
+          ],
+          "traces": [
+            "ODWGBARXMJFLCUK",
+            "ODWGBAMRXJFLCUK",
+            "ODWGHRXJFLCUK",
+            "ODWGHRXJFLCUK",
+            "ODWGSLCUKTRXJ",
+            "PODWGSETRC",
+            "ODWGBARXMJFLCK"
+          ],
+          "se_exact_order_match": true,
+          "se_differences": [],
+          "previous_same_ram": null
+        }
+      },
+      "extended_memory_KiB": 7040
+    }
+  ],
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "rw_base": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+  "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+  "observations": [
+    "VXTEST and VLTEST matched the 20 MiB SE traces at both RAM sizes, including external process termination and both UART interrupts.",
+    "VBTEST returned 231 in all four rounds at both sizes. SE returned 213 in round 1 and 231 thereafter. The same first-round difference was present on the previous kernel at 8 MiB.",
+    "The VBTEST round 1 stack watermark was 864 bytes at 8 MiB, down from 1016 on the previous kernel. At 20 MiB this boot reached 1016 bytes. One sample per profile cannot establish a reduction in required stack size.",
+    "All six clients exited with zero. Each round released all stack pages allocated. All six read-only FAT checks returned zero.",
+    "The previous series covered VXTEST and VLTEST at 20 MiB and VBTEST at 8 MiB. Null marks missing same-RAM controls."
+  ]
+}

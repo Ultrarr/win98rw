@@ -428,6 +428,17 @@ static void hc_check(struct heap *hp, u32 caller)
 }
 #endif
 
+/* Keep a clear DWORD after the payload. Some Win9x programs read a
+ * count just beyond a DWORD-aligned buffer. Exposing the next block's
+ * size there can turn it into a very large count. This pad is private
+ * to the allocator and must not increase the reported size. */
+#define HEAP_PAD sizeof(u32)
+static void heap_used(struct blk *b, u32 n)
+{
+    b->used = n ? n : 1;
+    ((u32 *)(b + 1))[(b->used + 3) / 4] = 0;
+}
+
 EXPORT LPVOID WINAPI HeapAlloc(HANDLE h, DWORD flags, SIZE_T n)
 {
 #ifdef K32_HEAPCHECK
@@ -456,13 +467,11 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
     if (!hp)
         return NULL;
 #endif
-    u32 need = (n + 15) & ~15u;
-    if (!need)
-        need = 16;
-    if (n >= BLK_FREE) {
+    if (n > BLK_FREE - 16 - HEAP_PAD) {
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    u32 need = (n + HEAP_PAD + 15) & ~15u;
     u32 steps = 0;
     for (int pass = 0; pass < 2; pass++) {
         int seen_free = 0;
@@ -518,7 +527,7 @@ void *heap_alloc(struct heap *hp, DWORD flags, SIZE_T n, SIZE_T ask)
                 b->next = r;
                 b->size = need;
             }
-            b->used = n ? n : 1;
+            heap_used(b, n);
             if (flags & HEAP_ZERO_MEMORY)
                 memset(b + 1, 0, b->size);
             return b + 1;
@@ -653,11 +662,11 @@ EXPORT LPVOID WINAPI HeapReAlloc(HANDLE h, DWORD flags, LPVOID p, SIZE_T n)
     }
     if (0) {
 #else
-    if (n <= b->size) {
+    if (n <= b->size - HEAP_PAD) {
 #endif
         if ((flags & HEAP_ZERO_MEMORY) && n > old)
             memset((u8 *)p + old, 0, n - old);
-        b->used = n ? n : 1;
+        heap_used(b, n);
         return p;
     }
     if (flags & HEAP_REALLOC_IN_PLACE_ONLY) {

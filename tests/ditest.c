@@ -699,8 +699,8 @@ static char line1[128], line2[128], line3[128];
 /* USER32's cursor, from the same mouse as DirectInput's (the kernel's
  * PS/2 driver without a DOS mouse driver): stood still while DirectInput
  * had the mouse exclusively (t_mouse), and follows it now. qemu-input.py:
- * mouse_move 10 20, mouse_move -5 0; Windows 98's acceleration doubles a
- * move past 6 counts, so the cursor goes 15 right and 40 down. */
+ * mouse_move 10 20, mouse_move -5 0. Enable level 1 for this check so
+ * only the first move doubles. GUITEST 213 covers the SE defaults. */
 static void t_cursor(void)
 {
     IDirectInputDevice_Unacquire(mouse);
@@ -709,6 +709,9 @@ static void t_cursor(void)
     CHECK(p0.x == cursor_before_mouse.x && p0.y == cursor_before_mouse.y,
           "the cursor moved (%d, %d -> %d, %d) while DirectInput had the mouse",
           (int)cursor_before_mouse.x, (int)cursor_before_mouse.y, (int)p0.x, (int)p0.y);
+    int saved[3], params[3] = { 6, 10, 1 };
+    CHECK(SystemParametersInfoA(SPI_GETMOUSE, 0, saved, 0), "read mouse thresholds");
+    CHECK(SystemParametersInfoA(SPI_SETMOUSE, 0, params, 0), "enable mouse acceleration");
     note("input cursor");
     DWORD t0 = GetTickCount();
     do {
@@ -716,6 +719,7 @@ static void t_cursor(void)
         Sleep(20);
         GetCursorPos(&p);
     } while ((p.x - p0.x != 15 || p.y - p0.y != 40) && GetTickCount() - t0 < 20000);
+    CHECK(SystemParametersInfoA(SPI_SETMOUSE, 0, saved, 0), "restore mouse thresholds");
     note("cursor: %d, %d -> %d, %d", (int)p0.x, (int)p0.y, (int)p.x, (int)p.y);
     CHECK(p.x - p0.x == 15 && p.y - p0.y == 40, "the cursor did not follow the mouse");
     note("cursor: ok");

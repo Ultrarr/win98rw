@@ -110,6 +110,7 @@ struct module {
 };
 /* a process's own modules, then the shared ones (KERNEL32, USER32, ...) */
 extern struct module *shared_mods, *k32_mod;
+int remote_module(struct proc *p, const struct module *m, struct module *out);
 struct module *mod_first(void);
 struct module *mod_next(struct module *m);
 #define exe_mod (cur->exe)
@@ -171,6 +172,7 @@ struct proc {
     char lcwd[MAX_PATH], lcwd_of[68];
     char path[MAX_PATH];
     u8 tls_used[TLS_SLOTS];
+    u32 tls_start, tls_raw, tls_size;    /* relocated EXE template, including zero fill in tls_size */
     u8 in_hooks;                /* running the idle hooks */
     LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
     UINT error_mode;            /* SetErrorMode */
@@ -217,6 +219,8 @@ LOCALCALL void dos_to_ft(u16 date, u16 time, LPFILETIME ft);
 enum { T_FREE, T_RUN, T_DONE };
 struct thread {
     u8 state;
+    u8 io_owned;                /* a private profile handle, close on thread exit */
+    u16 io_file;                /* cleared on CloseHandle even on slot reuse */
     u32 kid;                    /* the kernel's id */
     u32 tid;                    /* Win32 thread id */
     struct proc *proc;
@@ -236,6 +240,7 @@ struct thread {
     CONTEXT *dbg_ctx;           /* its exception's context while its debugger has it (shared heap) */
     struct { PAPCFUNC fn; ULONG_PTR arg; } apc[8];
     void *tls[TLS_SLOTS];
+    void *exe_tls;              /* static TLS vector, one entry for the EXE */
     struct teb teb __attribute__((aligned(16)));
 };
 extern struct dyntab thread_tab;
@@ -263,6 +268,7 @@ static inline struct thread *k32_self(void)
 #define cur (k32_self()->proc)
 #define last_error (k32_self()->last_error)
 #define SETERR(e) (last_error = (e))
+u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle);
 struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */
 void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31Dh) */
 void proc_prio_set(struct proc *p, DWORD c);    /* its priority class, to its threads */
@@ -353,6 +359,8 @@ static inline struct hobj *h_get(HANDLE h, u8 type)
 LOCALCALL void snap_free(u32 i);              /* toolhelp.c: CloseHandle on a snapshot */
 LOCALCALL void mem_proc_end(struct proc *p);  /* mem.c: a process's VirtualAlloc reservations */
 LOCALCALL DWORD dos_err(u32 ax);              /* file.c: the Win32 error of a DOS error */
+LOCALCALL BOOL profile_io(HANDLE h, void *buf, DWORD size, int write);
+LOCALCALL void file_reap_io(struct thread *t);
 LOCALCALL void file_closed(HANDLE h);         /* file.c: FILE_FLAG_DELETE_ON_CLOSE */
 LOCALCALL int file_duplicated(HANDLE h, HANDLE copy);
 EXPORT HANDLE WINAPI W98RW_SharedHeap(void);
@@ -369,6 +377,7 @@ void obj_addref(u8 type, u16 ref);          /* thread.c: threads and sync object
 void obj_release(u8 type, u16 ref);
 void map_addref(u16 ref);                  /* mapping.c */
 void map_release(u16 ref);
+void map_proc_end(struct proc *p);
 void pipe_addref(u16 ref);                 /* pipe.c */
 void pipe_release(u16 ref);
 int pipe_is(HANDLE h);

@@ -1,0 +1,247 @@
+{
+  "platform": "QEMU TCG 486, 20 MiB, IDE, Cirrus, serial and networking disabled, icount shift=5,sleep=off.",
+  "scope": "G10d dual lab. VPTEST measures checked ordinary DeviceIoControl calls. Code 1 reverses six bytes and code 2 reads counters. The workload does not switch private stacks or park waits.",
+  "method": "Three fresh boots per build reuse the same client and driver as the archived controls. Rotate the adjacent QPC pair, reverse and counts within each boot. Report the median of three per-boot medians. Simulated microseconds include result checks. Base ticks are separate. Positive percentages indicate slower calls.",
+  "verification": "Verified guest file hashes before and after each boot. Read-only fsck.fat -nv on six post-boot FAT16 volumes at byte offset 32256. Reference traces and FAT reports matched g10d-controlled-perf.json.",
+  "qpc_hz": 1193182,
+  "block": 128,
+  "warm_pairs": 3,
+  "rounds": 9,
+  "measured_calls_per_boot": 2304,
+  "sha256": {
+    "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+    "bios": "ae6f6aa973aaccc143f57aa960fb035fd9de4daee4ad0cd713322f8c259e7650",
+    "vga": "10ecbac600620eb589f0c6d98f3f32a073d745c8a7f390b1704155d46a6b59d7",
+    "fixture": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+    "perf.c": "d9ee2af00e9046818ba6ece522f229a82935c718984d723d86810e208a35aed6",
+    "gcc": "799ddf8888936648b5b184d9ce6374fc7f9b6d989edf86d0ac6c2f75ec993e09",
+    "linux/fsck.fat": "8f185d04345bdb4bc68d23f87a6dc6575301fc89bbf6ae4a0047488c9428ec85",
+    "VPTEST.EXE": "5884c210bacf5d465cd48c054a43ab4fa8be0951e9a25da13b03f22d99f71572",
+    "DIOCTEST.VXD": "bddf2060f84a1e831fce586474959fc19cadaffb03dd9d48aa7e9b350f0917dc",
+    "AUTOEXEC.BAT": "db599f38366686353a6939e5650e12e4066f6c4b71c515dda68f09f7205b58e7",
+    "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+    "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499"
+  },
+  "reference_file": "g10d-controlled-perf.json",
+  "reference": {
+    "ce08798": {
+      "pair": {
+        "W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+        "KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51"
+      },
+      "source_section": "after",
+      "boot_tags": [
+        "1-486",
+        "2-486",
+        "3-486"
+      ],
+      "median_block_ticks": {
+        "base": 22,
+        "reverse": 6419,
+        "counts": 5657
+      },
+      "median_us_per_call": {
+        "reverse": 42.02916,
+        "counts": 37.039875
+      }
+    },
+    "b8f0e6b4": {
+      "pair": {
+        "W98RW.SYS": "b8f0e6b46b5668180d798b00949ab25fc56d2040f20512e7699a8ddf85ba7993",
+        "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+        "kernel.map": "96ea896366ace3bfa7115e7cae7e669b9935f76cf6ac0241a185419bd09463ee"
+      },
+      "source_section": "late",
+      "boot_tags": [
+        "1-late",
+        "2-late",
+        "3-late"
+      ],
+      "median_block_ticks": {
+        "base": 22,
+        "reverse": 6611,
+        "counts": 5858
+      },
+      "median_us_per_call": {
+        "reverse": 43.286303,
+        "counts": 38.355947
+      }
+    }
+  },
+  "variants": {
+    "inside": "Check for the controller inside vq_safe_return.",
+    "caller": "Check for the controller in cpu.c before calling vq_safe_return."
+  },
+  "caller_vs_inside_pct": {
+    "reverse": -1.3404,
+    "counts": -1.5784
+  },
+  "inside": {
+    "pair": {
+      "W98RW.SYS": "5e5e21746fa49166de36fea4f5c4bb7d8a108e6008ee8b8a1cef9018e1d2fc32",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "cf64dd71657cc280f8307e5094dad4487771d0b9c46f709ab3deef60975d1aca"
+    },
+    "summary": {
+      "median_block_ticks": {
+        "base": 23,
+        "reverse": 6640,
+        "counts": 5892
+      },
+      "median_us_per_call": {
+        "reverse": 43.476184,
+        "counts": 38.578566
+      },
+      "current_delta_pct": {
+        "ce08798": {
+          "reverse": 3.4429,
+          "counts": 4.1541
+        },
+        "b8f0e6b4": {
+          "reverse": 0.4387,
+          "counts": 0.5804
+        }
+      }
+    },
+    "boots": [
+      {
+        "tag": "1-current",
+        "ticks": {
+          "base": [23, 23, 22, 23, 22, 22, 23, 22, 23],
+          "reverse": [6640, 6640, 6640, 6745, 6640, 6640, 6640, 6640, 6640],
+          "counts": [5892, 5892, 5892, 5893, 5892, 5893, 5893, 5892, 6002]
+        },
+        "median_ticks": {
+          "base": 23,
+          "reverse": 6640,
+          "counts": 5892
+        },
+        "log": "17ce6b75b4c3341bb4aa0ad0e3d0d4458870c22ab46e70f2879cd668cc593cc6",
+        "fsck_exit": 0,
+        "fsck": "62e43f7c3812e21a5a6f86acd2e6b8868ecd052cf1381267b10b3bbd6e427a1a",
+        "staged": "30a3ba329d9dc8f2b9a95be8a08852e01275c55e6a31ba5c8ffffaaf870a82e7",
+        "post": "d90538d5dc1af5c39002313f9ce9bc86050b0f309c86851b89896331a20a57b2"
+      },
+      {
+        "tag": "2-current",
+        "ticks": {
+          "base": [22, 23, 23, 22, 22, 23, 23, 22, 23],
+          "reverse": [6640, 6640, 6640, 6749, 6640, 6640, 6640, 6640, 6640],
+          "counts": [5892, 5892, 5892, 5893, 5892, 5893, 5893, 5892, 6002]
+        },
+        "median_ticks": {
+          "base": 23,
+          "reverse": 6640,
+          "counts": 5892
+        },
+        "log": "19e6705a78cb93b9bd1f1f4059f26f7c3d5daee98a8398cdb0810c1fa1a863bf",
+        "fsck_exit": 0,
+        "fsck": "62e43f7c3812e21a5a6f86acd2e6b8868ecd052cf1381267b10b3bbd6e427a1a",
+        "staged": "43722486ca585d9a068b4f3f2f1c2706103172bb8af089d358874c552bc8b9fa",
+        "post": "6ce02169637f8d7eeb674ae446455f9c9818455228bf609ae2f85e2928ba0620"
+      },
+      {
+        "tag": "3-current",
+        "ticks": {
+          "base": [23, 23, 22, 23, 22, 23, 22, 22, 22],
+          "reverse": [6640, 6640, 6640, 6749, 6640, 6640, 6640, 6640, 6640],
+          "counts": [5892, 5892, 5892, 5892, 5893, 5892, 5892, 5893, 6002]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6640,
+          "counts": 5892
+        },
+        "log": "9aa50624416019f45de309a6ea68ada1e984d8621ac7737b13d46aab4c39c63e",
+        "fsck_exit": 0,
+        "fsck": "62e43f7c3812e21a5a6f86acd2e6b8868ecd052cf1381267b10b3bbd6e427a1a",
+        "staged": "c495c7e5b6dc3f1efaeadc2e8d966f3a9d7e8cca4447c0a55af61622f650285a",
+        "post": "eb8e3ca53c49744c035f38feb1645481c6dc3bf4e555dda68d5a552e65b7d4e3"
+      }
+    ]
+  },
+  "caller": {
+    "pair": {
+      "W98RW.SYS": "42baf91eedef6dfbf4a5d384fe0f2d43065e63910253fcf9b0ffe649eb751456",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "cae9e624216ebda71c5cb3229c539f53246bb0a4cefe9755fd3aff086da1fb3d"
+    },
+    "summary": {
+      "median_block_ticks": {
+        "base": 22,
+        "reverse": 6551,
+        "counts": 5799
+      },
+      "median_us_per_call": {
+        "reverse": 42.893446,
+        "counts": 37.969637
+      },
+      "current_delta_pct": {
+        "ce08798": {
+          "reverse": 2.0564,
+          "counts": 2.5102
+        },
+        "b8f0e6b4": {
+          "reverse": -0.9076,
+          "counts": -1.0072
+        }
+      }
+    },
+    "boots": [
+      {
+        "tag": "1-current",
+        "ticks": {
+          "base": [21, 22, 22, 22, 22, 22, 22, 22, 22],
+          "reverse": [6551, 6551, 6552, 6658, 6551, 6552, 6551, 6551, 6654],
+          "counts": [5799, 5798, 5798, 5799, 5798, 5798, 5798, 5799, 5799]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6551,
+          "counts": 5798
+        },
+        "log": "690ce85857e5fbc815d31a1608b616b9f7c9dd88ab13198c82076a179e0d665c",
+        "fsck_exit": 0,
+        "fsck": "62e43f7c3812e21a5a6f86acd2e6b8868ecd052cf1381267b10b3bbd6e427a1a",
+        "staged": "2d30ecadadc4b9c2857a797d3e0c8faa4abcaaa6938ca62e38079c9e054753b3",
+        "post": "c04f24dd1d337bcdc65e3bd56fa0af6eed9c4135c440b5b9ceabcf700cd98eda"
+      },
+      {
+        "tag": "2-current",
+        "ticks": {
+          "base": [22, 22, 22, 22, 22, 22, 22, 22, 22],
+          "reverse": [6551, 6552, 6551, 6552, 6551, 6551, 6658, 6551, 6551],
+          "counts": [5902, 5799, 5799, 5798, 5799, 5799, 5798, 5799, 5799]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6551,
+          "counts": 5799
+        },
+        "log": "3f2edfc3ef888ca7df96fecf1c8f2beb4b149ca3d1cbac258dfd0ca994eac00c",
+        "fsck_exit": 0,
+        "fsck": "62e43f7c3812e21a5a6f86acd2e6b8868ecd052cf1381267b10b3bbd6e427a1a",
+        "staged": "a69becef9c86828db4a6239aa09eaa7241be4daf1e19e1d7596b7a7cc6f6da37",
+        "post": "834e5e33447d091dcf0ef4fbf512811410be7c1bf7652c2a3610fbcc9c232c29"
+      },
+      {
+        "tag": "3-current",
+        "ticks": {
+          "base": [22, 22, 22, 22, 22, 22, 22, 22, 22],
+          "reverse": [6552, 6551, 6552, 6551, 6551, 6552, 6551, 6552, 6658],
+          "counts": [5799, 5799, 5799, 5906, 5799, 5799, 5799, 5799, 5799]
+        },
+        "median_ticks": {
+          "base": 22,
+          "reverse": 6552,
+          "counts": 5799
+        },
+        "log": "bd07ad9b32f5c7188b91dd7a77f7ea506d5900939b05ac63addb244e7c1eb822",
+        "fsck_exit": 0,
+        "fsck": "62e43f7c3812e21a5a6f86acd2e6b8868ecd052cf1381267b10b3bbd6e427a1a",
+        "staged": "e1df47fcd6c7e9a96f6f3e701bb37e78c9d4293361f44ae3f9e2e7c6467c9c35",
+        "post": "cf5ea5780d280dabaefd10fec8a127cadd277817df335c613845cb3fbcd62e50"
+      }
+    ]
+  }
+}

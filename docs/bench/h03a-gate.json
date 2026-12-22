@@ -1,0 +1,45 @@
+{
+  "description": "H03a forced pause after reading WAITDLL and before publication. 486, 20 MiB. No timing acceptance. The second load waits while the independent process loads and releases LOADPEER. See docs/BENCH.md.",
+  "runs": [
+    {
+      "log": "vxdgate-1.log",
+      "fsck_fat": 0,
+      "events": ["map", "attach", "load", "load", "free", "detach", "free", "map", "attach", "load", "detach", "free"],
+      "refs": [1, 2, 1],
+      "contender_wait_pit": 20602,
+      "private_bytes": 3584,
+      "exit_code": 0
+    },
+    {
+      "log": "vxdgate-2.log",
+      "fsck_fat": 0,
+      "events": ["map", "attach", "load", "load", "free", "detach", "free", "map", "attach", "load", "detach", "free"],
+      "refs": [1, 2, 1],
+      "contender_wait_pit": 19957,
+      "private_bytes": 3584,
+      "exit_code": 0
+    },
+    {
+      "log": "vxdgate-3.log",
+      "fsck_fat": 0,
+      "events": ["map", "attach", "load", "load", "free", "detach", "free", "map", "attach", "load", "detach", "free"],
+      "refs": [1, 2, 1],
+      "contender_wait_pit": 30968,
+      "private_bytes": 3584,
+      "exit_code": 0
+    }
+  ],
+  "sha256": {
+    "gate/KERNEL32.DLL": "afa92747cce58c9bfc510d48c73cda278cb008df96e60d09231f89ac7331e49c",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "pump/LOADTEST.EXE": "f70fb14dc9e80a1a50baa3e0a5183701b481e21a1309dd3fcc8832e9d391f248",
+    "pump/LOADPEER.DLL": "b3755b1e949283a6033c4a8874bb7dd66177960bd03d4d5426870d1149370efb",
+    "rel0/WAITDLL.DLL": "9e87924d38c5f94b5c47416cafa96f3f8719f6568768e55a45528ec878312bd8",
+    "gatepe.c": "eb807274ec2dd959e73c2b9a5239293b473cbf846ba4fa368292fe66e3c70ed6",
+    "gateapi.c": "b862d353e6aeae9a78cbcdb5eeb5db7d69d7cd924ebb074891b8c29b61368912",
+    "loadtest/loadtest.c": "021dfb177b7551e9905f45f4ed8eae878a21af0f83ebd08ac923c21e1be646ac",
+    "vxdgate-1.log": "0232d28ed504b69e8bb854d27079645823416afb83d58fda6c95d363a305a9ca",
+    "vxdgate-2.log": "8f3df4c04815da405914c79976d31c569cb40af908482c2c8f819a0a811aa2e9",
+    "vxdgate-3.log": "95803278286d5bf0554690f454ee480424073ce907265465bdf16b0327449542"
+  }
+}

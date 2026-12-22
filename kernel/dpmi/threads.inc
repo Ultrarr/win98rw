@@ -370,6 +370,23 @@ void dpmi_preempt(struct regs *r, u32 now)
     if ((r->cs & ~3) == (SEL_HOSTCODE & ~3) && eip == STUB_VENDOR + 2 && !sel_base((u16)r->ss) &&
         user_range(r->esp, 8))
         eip = *(u32 *)r->esp;
+#ifdef WAIT_PC_TRACE
+    /* H08a, QEMU only. Observe a runnable peer in another address
+     * space without calling ct_ready (which can wake it). Use a second
+     * port so an IRQ cannot split a line being written to debugcon. */
+    if (eip >= SHARED_LIN_BASE) {
+        for (u32 j = 0; j < H->ct_top; j++) {
+            if (H->cts[j].state != CT_RUN || H->cts[j].as == H->cts[H->ct_cur].as)
+                continue;
+            char line[100];
+            snprintf(line, sizeof line, "WAITPC ms=%u ct=%u peer=%u pc=%x vendor=%u\n",
+                     now, H->ct_cur, j, eip, eip != r->eip);
+            for (const char *p = line; *p; p++)
+                outb(0xe8, (u8)*p);
+            break;
+        }
+    }
+#endif
     if (eip < CLIENT_LIN_BASE || eip >= SHARED_LIN_BASE)
         return;
     if (now - H->ct_since < CT_QUANTUM) {

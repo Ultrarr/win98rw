@@ -1,0 +1,133 @@
+{
+  "description": "Duplicate file handle before writing, try close and reuse in a peer during flush, then commit the surviving alias. Plain QEMU 486 20 MiB, IDE 1 MiB/s. Elapsed guest ticks are diagnostic only. Cold read on H02b at full speed. See docs/BENCH.md.",
+  "sha256": {
+    "frclose.py": "f371f237a5aa1813b744cc0219b18393e7469cf7f19c7dc5d002939ac64f76c8",
+    "frclose.c": "26dabcf32a4e136f1a9c3b8d326f869dc44f4442326c4740296defca240128c2",
+    "frclose.inc": "8267faa2364e162defcf1293adecd26c3ee17c6de93d9f742396b4f9833456a8",
+    "frclose.ps1": "9affe2aca99424d3582a7880b1a735c7d3c6ec8405342d950b21ee1371a734cb",
+    "FRCLOSE.EXE": "f41b22e9c684db1eeb88ad535122e1234c811a2f67a98f8af74ce989cf0675f9",
+    "frboot.py": "cf6cf548a7d9c70828a468c39511cc2307e07952e531dd45374c8f009f4aa6a4",
+    "fresh486/WRITEC.EXE": "beecf6ed9885a0dd61a9ad2cb8ee5ae5b387264f67bd099a9114e4785a462fc5",
+    "vxdfclr.img": "40a3ec16ea3c8f38c4671a9b49a2757ac2d4e152c60079c40db39b0f1e8f99b2",
+    "vxdfclr-plain7.log": "4ee6587fbf9d07571276886b66680a5bc35249caa77feb9c6c63fff5d09b09f7",
+    "vxdfclr-plain7-run.fsck": "edd0775e005da4d2e3e45e265755a19d7da07a18971db95c1d4208bf739fd1f7",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "vxdfcls.img": "a9fa9efa607fd28ecdffc739fa4600587e083b2ed5d18a7c39fe6f25be22ca17",
+    "vxdfcls-plain7.log": "d97ce5437ccf695a3e545b6e7efe2d1810f475d2adae4f0f109628eaa6dd0542",
+    "vxdfcls-plain7-run.fsck": "bcd29b86f3bc340e2b5b9d38d74f0696fd4b79cd59a20b9fb7a7259e3630eeb5",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdfclg.img": "b0cd3910da597bc81c7680539c423ecf3a105caa8e9188a2ba5f50e91ec1c18e",
+    "vxdfclg-plain7.log": "38db4bcf9c37a1622badc96cd594df9a00ea0c2d034b5c317ec95addb3a515ac",
+    "vxdfclg-plain7-run.fsck": "75c09c50fd22838cdd8d9cced889b881e4403690a757ca4614a5cf9fdcb1b1be",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "cap/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdfclc.img": "d6c590501143123818600c810bcd7317e44d2058b49a5851132c084b76a7030f",
+    "vxdfclc-plain7.log": "bb41f40cd0381cf5b8f2dfacda6a3e1fbdc0fa1af9a4a8983b1a578bcde5fb51",
+    "vxdfclc-plain7-run.fsck": "692cf674070f3dfb62c526b54ccbce167be1f865179a0b11a5ed300a1f0c9575",
+    "coop/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "coop/KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+    "vxdfclb.img": "e2ca7feeb9066592260e3b4c118c1f2a348b11bade056ed23ce86f4a539bdeca",
+    "vxdfclb-plain7.log": "43fd6bffbde599c9091d01373a5e6e1d2e080b7efc56cdfdd42f8619c4bc6f83",
+    "vxdfclb-plain7-run.fsck": "bb54a896a637c51a38e4aff66abfe8dd3f55be73af802a8b2747df8270ae9f47",
+    "sliced/W98RW.SYS": "8c55b0a98ae6a94268e81eb1591b5cb764234a0b785127a534a38626cff84ad8",
+    "sliced/KERNEL32.DLL": "5842a922d3fa84875d486352248a5ba8151c1d4cfd29377a4ea89e6c2fed83d7",
+    "vxdfclm.img": "5eba92689c3783e6413dbf52524d3c50f689e69a3c32d4aebf0e1c374f2ab573",
+    "vxdfclm-plain7.log": "72b8bb9d77933a21d45256ed6c571aec3283b093ba567873fdab8bcb5791ffe5",
+    "vxdfclm-plain7-run.fsck": "786223a2a869d12744dd87ebbcf38405df47a5c32de3ced2e2e381c67c9eb87c",
+    "q128/W98RW.SYS": "69dfd23479e0f75e7de0292e194ba65eaa5c900ea7eaee62310a1f5d4a9f4447",
+    "vxdfclcoldr.img": "ed2956d849df3c6a35d0617ea6720000c163426fda9b44cc5bd14863b479ae7d",
+    "vxdfclcoldr-cold.log": "3e855d19884e29cb4a14bb0efb8d9dbe28cb19b0e89f969b5216a00ab813384e",
+    "vxdfclcoldr-cold-run.fsck": "4657fd3cccf56f81fb66ed6d7244c43c1affe467d81140d57d113f3a75849bab",
+    "vxdfclcolds.img": "baef4dcf1df784ab7be4051404fd92549c0e6bfdc72f98e4ecb96c8ba624af0b",
+    "vxdfclcolds-cold.log": "55100206f6343168591c930d5022e58c29909c8dc9718b8e22e069788f63b4a9",
+    "vxdfclcolds-cold-run.fsck": "e38a53228a0de375a67d2b16eec20a721f4b1883c63dd48b9d7013466c28ee0c",
+    "vxdfclcoldg.img": "1d8a0e7006bd3cf686a196c24b416e874d848434f64e3b141daf08f93f20c0bf",
+    "vxdfclcoldg-cold.log": "680bffc9ea7b0f2f0e27e3e04197dbc05ee0063144aae3ce7396798ed03c52ec",
+    "vxdfclcoldg-cold-run.fsck": "fb8aa5a609ddb83de9474c3b645e3a805cc2bbef395a9dd8999662cb2303613d",
+    "vxdfclcoldc.img": "a2f09b608bd8d3a9d596104ee51220de383798da9cdd072abdbe76991f422c19",
+    "vxdfclcoldc-cold.log": "c2ca6d4a0f99c0ba8ce2217eda1eac2bf3f309b7715d4e488df1c64ec94d62b9",
+    "vxdfclcoldc-cold-run.fsck": "5a6de956f526e88729fbafb6b08ca8542b2c25cc06f5d65b916c77cc7ac476fa",
+    "vxdfclcoldb.img": "e7faeef1723f0f8e1e84f0d04fea428f38d2170016d6d6b96d56e4d2c3d2b48a",
+    "vxdfclcoldb-cold.log": "6e3e2363c2a0003a7d59fead1aa42046da253f93e94562e04b37338c947865e4",
+    "vxdfclcoldb-cold-run.fsck": "d711c26c2c7b3cb831f1de9cbfba8ee2a760bca4d66ab124b8e81925489c206c",
+    "vxdfclcoldm.img": "b739eede762937e7af328fdcc90a29dc39085f8bec461bde7cbe39aae0473f69",
+    "vxdfclcoldm-cold.log": "a417d017dada366d402727fbaa36ae943ba30150d2f082decba67ceebbf25408",
+    "vxdfclcoldm-cold-run.fsck": "9e5a7bf548e9cae7d1bcd5a27c11274796ae92167e8b08d25e05720fdfeed105"
+  },
+  "cases": {
+    "486": {
+      "plain7": {
+        "lines": ["FRCLOSE entered=0 reused=0 ok=1 error=0 elapsed=317", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      },
+      "cold": {
+        "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      }
+    },
+    "safe": {
+      "plain7": {
+        "lines": ["FRCLOSE entered=0 reused=0 ok=1 error=0 elapsed=312", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      },
+      "cold": {
+        "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      }
+    },
+    "cap": {
+      "plain7": {
+        "lines": ["FRCLOSE entered=0 reused=0 ok=1 error=0 elapsed=319", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      },
+      "cold": {
+        "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      }
+    },
+    "coop": {
+      "plain7": {
+        "lines": ["FRCLOSE entered=0 reused=0 ok=1 error=0 elapsed=319", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      },
+      "cold": {
+        "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      }
+    },
+    "sliced": {
+      "plain7": {
+        "lines": ["FRCLOSE entered=1 reused=1 ok=0 error=6 elapsed=92", "SLICED passes=08", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      },
+      "cold": {
+        "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      }
+    },
+    "q128": {
+      "plain7": {
+        "lines": ["FRCLOSE entered=1 reused=1 ok=0 error=6 elapsed=125", "SLICED passes=03", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      },
+      "cold": {
+        "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+        "fsck_fat": 0,
+        "bytes": 2097152
+      }
+    }
+  }
+}

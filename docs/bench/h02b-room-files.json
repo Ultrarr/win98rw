@@ -1,0 +1,102 @@
+{
+  "description": "Shared available-node check and FATFSD handle allocation before create. Plain QEMU 486, 20 MiB. Only roomdeny simulates heap refusal. See docs/BENCH.md.",
+  "cases": {
+    "vxdnoderoom-z1": {
+      "lines": ["NODECAP opened=124 error=4 exists=0 retry=1 retry_error=0", "NODECAP done", "dpmi: client exits with code 0"],
+      "fsck": [0]
+    },
+    "vxdfsdroom-z1": {
+      "lines": ["FSDCAP count=124 expected=4 error=4 present=0 retry=0", "FSDCAP count=124 expected=4 error=4 present=0 retry=0", "FSDCAP done", "dpmi: client exits with code 0"],
+      "fsck": [0, 0]
+    },
+    "vxdfsdroomdeny-z1": {
+      "lines": ["FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=0 retry=0", "FSDCAP denied handle allocation", "FSDCAP count=0 expected=8 error=8 present=0 retry=0", "FSDCAP done", "dpmi: client exits with code 0"],
+      "fsck": [0, 0]
+    },
+    "vxdfsdroomwrite-nf": {
+      "lines": ["FATDOS: CREATED", "FATW32: PASS", "dpmi: client exits with code 0", "FATDOS: PASS", "FSDALIAS alias=ALIASR~1.DAT", "FSDALIAS count=123 before=3 empty=0 after=5", "FSDALIAS done", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "fsck": [0, 0]
+    },
+    "vxdfsdroomread-nf": {
+      "lines": ["FATDOS: PASS", "FATW32: REMOUNT PASS", "dpmi: client exits with code 0"],
+      "large_sha256": "01483b098f891afd59f7c21fb44b2df15718a7605851e1ab20001cd75636b5aa",
+      "fsck": [0, 0]
+    },
+    "vxdpressroom-z1": {
+      "lines": ["PRESS open=123 error=4 entry=0", "PRESS other=1 err=0 entry=1", "PRESS stale=0 files=123", "PRESS done", "dpmi: client exits with code 0"],
+      "fsck": [0, 0]
+    },
+    "vxdctrlroom-z1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=1", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE write code=0", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0", "dpmi: client exits with code 0"],
+      "fsck": [0]
+    },
+    "vxdfull2room-z1": {
+      "lines": ["WRITEC full short=33279 append=0 error=112", "WRITEC done", "dpmi: client exits with code 0"],
+      "fsck": [0]
+    },
+    "vxdpersist2room-z1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=32", "WRITEC done", "dpmi: client exits with code 0"],
+      "fsck": [0]
+    },
+    "vxdverifyroom-z1": {
+      "lines": ["WRITEC verify bytes=2097152", "WRITEC done", "dpmi: client exits with code 0"],
+      "fsck": [0]
+    }
+  },
+  "sha256": {
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "roomdeny/W98RW.SYS": "3d87c9716292b15539f0554c20d569958b2401be96c9517331e8279b795ae666",
+    "room-kfs.c": "5501ef46c8c39f2c7abde58152706569206452d11acd8e93dd3fe4a0b37dbfe2",
+    "room-fsd.c": "ac47809e43893faebdd9cfb763a7d030727519e36fdccaa54586f456d0f5115f",
+    "room-deny.c": "4d9f7c7b1d3897b7f71d6d778a009c4a606d566e9644d06b076b50aeee045600",
+    "roomsetup.py": "c8aff5c82d4c317e80e3a00a08259ef91b9969eb1c032cb0c122ef55ea414df0",
+    "roomtests.py": "04831a890c286e42e3c801b852358c08c74d069f241ae5e65092226df07ee407",
+    "roomstage.ps1": "cc2b9b1c9f5d23b6769f780f8367279df26f3a1ff18f527debf0f9441cfd7c10",
+    "room/FATDOS.COM": "89f5a01eaa025736945426a4df9da9cbd23b4049368bfa3a65bc3a293a8913fd",
+    "room/FATW32.EXE": "82a87369e7b510e923e1d5f3ae6ffe3ad521b1f90166db9da15055a9225651bb",
+    "room/NODECAP.EXE": "4ccd97a70061fff66a2e4f3b575c25bd4e93948a521b1baca4d78be035c73b56",
+    "FSDCAP.EXE": "0da36385ad90bae62d89c365887ed2d155dda7630369ddf6e72c42ed45c09a9a",
+    "FSDHEAP.EXE": "8957fd83fa55d1fde060065d9fb14491f5b38b3153893c8a58ecdd8320d1aae6",
+    "FSDALIAS.EXE": "ab0275c6db420f78616dbfaa3e5a5ef75ce0cae5da9f4eaf7b415de839fb9fb9",
+    "PRESS.EXE": "07d124db898467e34f61fc4167ece16fc867f83a16c71d81cd836259514f370a",
+    "press-D3.img": "2b0dfc8caae816df8e97da1be872bb22b0e7d3029365c7b35169a02d9b4d647c",
+    "fresh486/WRITEC.EXE": "beecf6ed9885a0dd61a9ad2cb8ee5ae5b387264f67bd099a9114e4785a462fc5",
+    "vxdnoderoom-z1.log": "25034bf66675491e84fb34d3fb50431d79969ed39d6bf69858c86178dc922629",
+    "vxdnoderoom.img": "b0014aecbf589ea602b7fcb5417e5064754579964fa42a755602a72bb11f8332",
+    "vxdfsdroom-z1.log": "10b0f9a2b5b10132b91684c7923eb8e8d283ec8a8b80a25191d5ca610562b7c8",
+    "vxdfsdroom.img": "07acc719c5b1770bff582bd6b9a12995c69ae8b38638406aca86b7d9c97964d5",
+    "vxdfsdroomdeny-z1.log": "f9aef75c1f0bceafdbe4f4741431833022e1f9acf56a6f482766f096bd45d09e",
+    "vxdfsdroomdeny.img": "1407115b356aa9a22c75aff6646b71fe1f86a57cb2dafd0a1660ba4c87c60188",
+    "vxdfsdroomwrite-nf.log": "c04f2510a1915760333ec0910e7bec83b19972e9e52036c45f57c14ffcbe9ace",
+    "vxdfsdroomwrite.img": "f8c044b990857e6f6dbfadb2e37754ec2df9ac0474ed878022dbb4dc27737427",
+    "vxdfsdroomread-nf.log": "cedd8f6d5dfb9212d468745ffd720da985b3fb5c5303602a02e02f6b3f2f9711",
+    "vxdfsdroomread.img": "87fa98a78848340e1a47056def44e19160903f44ac28467f3ac527a0750888b0",
+    "vxdpressroom-z1.log": "18a5250b2fdb738ed5fca51a86d6617f0a44d55d14635a1159f0fdda072ec817",
+    "vxdpressroom.img": "310fdff9570439892e37587b11ecb5fd9d2149ad9ca58db1bdcd703ea8f1eb99",
+    "vxdctrlroom-z1.log": "44376327803df19f2653c9eb282496d89d39513f128ed32f086a9c6307ef57df",
+    "vxdctrlroom.img": "196946f0457fd66d4b6746d28c04cd533a27f1404a8ed5c3d8ffb5a2ba7cf3b5",
+    "vxdfull2room-z1.log": "e62ffe4123449491e7e4c38ecbbf5404a76dcb537832cc9924fd10a2f671c0c0",
+    "vxdfull2room.img": "3dea0a3a02686b3a06364b5a9c308894b585dcaa85bd4d92b96444ccdcad99c1",
+    "vxdpersist2room-z1.log": "e24beee9a8a115567cb403e1e706439ef0242ddc52bc6046993398cf81b32e05",
+    "vxdpersist2room.img": "520dba88c208835d8169c4d3f4bd8c8ae50a3e6239c6a16007b9c0c607cdb266",
+    "vxdverifyroom-z1.log": "aaac499f9e657c261d21c646c23e1fd7e0911853c41e320d4409f819a060423b",
+    "vxdverifyroom.img": "7961f3a008ce1c7e4d82b75d7df67394d089cf468459bdc47351433760be4bf1",
+    "vxdnoderoom-z1-run.fsck": "fca0ff4f78f4aad42091c49523896b73cd7e784977e6d346149b0e7ddcd18fab",
+    "vxdfsdroom-z1-run.fsck": "17c5139daece6b98ee1336b07cd262b20b26b9f2fcf97e5e376e463d0d4013e5",
+    "vxdfsdroom-z1x-run.fsck": "ca2a0e52a139240af15c6967d99e3b000931550f335b70f3bb15bcc80ba4f59a",
+    "vxdfsdroomdeny-z1-run.fsck": "884cb18bf5ac39b86165d0eebd77167b9ad0268b688d1fc26ef31de49137fa09",
+    "vxdfsdroomdeny-z1x-run.fsck": "795e21ec729f41834796a6fc05c989e980b4c502e0f7362f1d0983225f87c364",
+    "vxdfsdroomwrite-nf-run.fsck": "56086a8f7e591ccce711fc6117c97cd7fa10786f7ddb5812e59927f72e464006",
+    "vxdfsdroomwrite-nfx-run.fsck": "66b9fc3fbe1cf7e86ecab23d8b78d8e59afb316ef6ff89fd052445ee9947c85c",
+    "vxdfsdroomread-nf-run.fsck": "2d9dad5788df07a8c5915129c320c5a085a436d60ee1654a6a4d63186ba91e87",
+    "vxdfsdroomread-nfx-run.fsck": "bc55d08058b74613c010c04b12eebd09cde7504ce4a2a6eacdb59f68b2c8f7a6",
+    "vxdpressroom-z1-run.fsck": "49d667766e38e53fcd9958db162b854b3b2054c7d5a76ca3d4e8f9f063e16b95",
+    "vxdpressroom-z1x-run.fsck": "08c1f475203659d3685b4112ce1a26100436bc0ae43adddc0e2d026d99bdaa6d",
+    "vxdctrlroom-z1-run.fsck": "3895a289ebeb7cd64b665123bf729cf9d18fb8123c07f0dd580f93194f19fdab",
+    "vxdfull2room-z1-run.fsck": "2393ac9135046e713f9c4ee6baaa629f342e87db50b2bf9b6ffe9cca7a8f0d92",
+    "vxdpersist2room-z1-run.fsck": "f07536a313afd886da1ec9a19f28ec22f1556449008247952816fd1af1c1cfa4",
+    "vxdverifyroom-z1-run.fsck": "6e7ca5c42463cd211ba8708e186d00d50e318f88886687f47b61815bd51ab917"
+  }
+}

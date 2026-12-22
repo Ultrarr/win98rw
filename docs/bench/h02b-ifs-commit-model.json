@@ -1,0 +1,116 @@
+{
+  "description": "Host 32-bit IFSMgr commit with a synthetic provider hook. The handle has two references. Each call is followed by a successful retry. See docs/BENCH.md.",
+  "cases": {
+    "ifs12control": [
+      {
+        "ir_error": 0,
+        "rc": 0,
+        "result": 0
+      },
+      {
+        "ir_error": 29,
+        "rc": 0,
+        "result": 0
+      },
+      {
+        "ir_error": 0,
+        "rc": 5,
+        "result": 0
+      },
+      {
+        "ir_error": 31,
+        "rc": 5,
+        "result": 0
+      },
+      {
+        "ir_error": 0,
+        "rc": 1,
+        "result": 0
+      },
+      {
+        "ir_error": 0,
+        "rc": -1,
+        "result": 0
+      },
+      {
+        "ir_error": 0,
+        "rc": -2,
+        "result": 0
+      },
+      {
+        "ir_error": 21,
+        "rc": 0,
+        "result": 0
+      },
+      {
+        "ir_error": -1,
+        "rc": 5,
+        "result": 0
+      },
+      {
+        "ir_error": -2,
+        "rc": 0,
+        "result": 0
+      }
+    ],
+    "ifs12": [
+      {
+        "ir_error": 0,
+        "rc": 0,
+        "result": 0
+      },
+      {
+        "ir_error": 29,
+        "rc": 0,
+        "result": 29
+      },
+      {
+        "ir_error": 0,
+        "rc": 5,
+        "result": 5
+      },
+      {
+        "ir_error": 31,
+        "rc": 5,
+        "result": 31
+      },
+      {
+        "ir_error": 0,
+        "rc": 1,
+        "result": 1
+      },
+      {
+        "ir_error": 0,
+        "rc": -1,
+        "result": 0
+      },
+      {
+        "ir_error": 0,
+        "rc": -2,
+        "result": 31
+      },
+      {
+        "ir_error": 21,
+        "rc": 0,
+        "result": 21
+      },
+      {
+        "ir_error": -1,
+        "rc": 5,
+        "result": 0
+      },
+      {
+        "ir_error": -2,
+        "rc": 0,
+        "result": 31
+      }
+    ]
+  },
+  "sha256": {
+    "ifs12control.c": "39a59d1b86b3bf962655021b8181695e3106836a32d1e6befb131e372487ae55",
+    "ifs12control-host.c": "f26d9be7ccfe99f8763132d576d1413213b030b62febf84dbfbf0e560e452c2d",
+    "ifs12check.py": "8ab0a344a6c7b2c3bcf8aa2e112283209bee782e32392cd188329e92656e1e90",
+    "ifs12.c": "7bb86f17f73edac6b126011bf5f2a3294cd3de52a7f2d19b400f5604e3e0377b",
+    "ifs12-host.c": "0ed7335727ff8872c59c01acb0dd6e3b6ddc0b68011f6993401758da48e45e71"
+  }
+}

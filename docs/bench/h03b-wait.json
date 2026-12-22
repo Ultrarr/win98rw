@@ -1,0 +1,56 @@
+{
+  "description": "H03b diagnostic on H02a, one forced wait before each of two rollbacks per boot. Normal (t) and delayed (w) callback versions. See docs/BENCH.md.",
+  "runs": {
+    "vxdlfgatet-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFWAIT ready owner=9060 peer=2147487745", "LFWAIT pending owner=9060 peer=2147487745 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147487745 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147487745 error=1157", "LFWAIT undone owner=9060 peer=2147487745 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147487745", "LFWAIT ready owner=9060 peer=2147491841", "LFWAIT pending owner=9060 peer=2147491841 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147491841 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147491841 error=1157", "LFWAIT undone owner=9060 peer=2147491841 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147491841"]
+    },
+    "vxdlfgatet-2": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFWAIT ready owner=9060 peer=2147487745", "LFWAIT pending owner=9060 peer=2147487745 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147487745 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147487745 error=1157", "LFWAIT undone owner=9060 peer=2147487745 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147487745", "LFWAIT ready owner=9060 peer=2147491841", "LFWAIT pending owner=9060 peer=2147491841 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147491841 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147491841 error=1157", "LFWAIT undone owner=9060 peer=2147491841 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147491841"]
+    },
+    "vxdlfgatet-3": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFWAIT ready owner=9060 peer=2147487745", "LFWAIT pending owner=9060 peer=2147487745 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147487745 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147487745 error=1157", "LFWAIT undone owner=9060 peer=2147487745 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147487745", "LFWAIT ready owner=9060 peer=2147491841", "LFWAIT pending owner=9060 peer=2147491841 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147491841 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147491841 error=1157", "LFWAIT undone owner=9060 peer=2147491841 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147491841"]
+    },
+    "vxdlfgatew-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFWAIT ready owner=9060 peer=2147487745", "LFWAIT pending owner=9060 peer=2147487745 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147487745 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147487745 error=1157", "LFWAIT undone owner=9060 peer=2147487745 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147487745", "LFWAIT ready owner=9060 peer=2147491841", "LFWAIT pending owner=9060 peer=2147491841 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147491841 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147491841 error=1157", "LFWAIT undone owner=9060 peer=2147491841 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147491841"]
+    },
+    "vxdlfgatew-2": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFWAIT ready owner=9060 peer=2147487745", "LFWAIT pending owner=9060 peer=2147487745 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147487745 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147487745 error=1157", "LFWAIT undone owner=9060 peer=2147487745 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147487745", "LFWAIT ready owner=9060 peer=2147491841", "LFWAIT pending owner=9060 peer=2147491841 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147491841 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147491841 error=1157", "LFWAIT undone owner=9060 peer=2147491841 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147491841"]
+    },
+    "vxdlfgatew-3": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFWAIT ready owner=9060 peer=2147487745", "LFWAIT pending owner=9060 peer=2147487745 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147487745 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147487745 error=1157", "LFWAIT undone owner=9060 peer=2147487745 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147487745", "LFWAIT ready owner=9060 peer=2147491841", "LFWAIT pending owner=9060 peer=2147491841 raw=2 error=1157 attached=0", "LFWAIT ack owner=9060 peer=2147491841 obj_wait=1 waiting=1 depth=1", "LFWAIT resumed owner=9060 peer=2147491841 error=1157", "LFWAIT undone owner=9060 peer=2147491841 error=1157 visible=0", "LFWAIT joined owner=9060 peer=2147491841"]
+    }
+  },
+  "sha256": {
+    "lfwait/build/KERNEL32.DLL": "954aa4cb14f2e02c964da7e47ff9abfecb5479b6545789774f8eef7744c10da3",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "lfwait/mkcopies.py": "dbd5649f05071f97c183f6984ec0ccaf7f345f232e4febdfdfcce1548fe79d1c",
+    "lfwait/lfwait.inc": "3475bec23622bcdf6bbbc7280d9ea0a05eea4cadea86b69a598a46a5dfb04c46",
+    "lfwait/lfwait.h": "04e4f42f2e310c9563ac08dcb7ff3702aad100c29815a7328c675e8952449c3d",
+    "vxdlfgatet.img": "05f9de8e02d83207956f6b80f07515595b6f1b2eaf12ad09b9118e32636f5b8f",
+    "vxdlfgatet-1.log": "977da6b3f7e4d9f5ee82e836f9e31c22c23b5312164ce9f9d32aad9bca96d217",
+    "vxdlfgatet-1-run.fsck": "cc64acec2a963493072bc4853706a6dbdfb4901ed2574d32b6b22841f57c1bea",
+    "vxdlfgatet-2.log": "b7508e96c83804e5721af751aa0818154393d50775cf159030443b3eba941110",
+    "vxdlfgatet-2-run.fsck": "60e4a9e6ae2627dc0188fb735752ca8d50fc0987c2d6ced96208c15fefdee6ac",
+    "vxdlfgatet-3.log": "dd91192b101dba6746a6c2e250aaea0121193eec51f38e5f32a5ad63e472dcaf",
+    "vxdlfgatet-3-run.fsck": "b214b2e1af7d189c1620c20f84a18703dd17305cf7fbbc567b2a234cac3085c2",
+    "vxdlfgatew.img": "066ab51898d384ea439601d54efb84785be87a01b758428fbfa467d5990de422",
+    "vxdlfgatew-1.log": "a54c6494a1e88d2d8c9657f7c88a9c37b61e89f0e238231e4eff8dc9b7839aaa",
+    "vxdlfgatew-1-run.fsck": "122a14414e9ed09788f467c2cd2063b126c3e7dc6bf88139d25546a9f0bcb377",
+    "vxdlfgatew-2.log": "8b58554d7db7892af0954fafc6f43d509bc02cc5aa0fdb9c0580f4ac18db6314",
+    "vxdlfgatew-2-run.fsck": "bc85ae8875e1e2af9db02580169db12982c5d92361992fdccbbbd207695ad4d1",
+    "vxdlfgatew-3.log": "15a2e7387212b0d9bb311c92f6b8a77b382b3283bd38e94e532d0431b4c4876d",
+    "vxdlfgatew-3-run.fsck": "d9e952c4f35ea9e2a23434fb7431cccb1828a3aef61ae923d8d673bf6d033590"
+  }
+}

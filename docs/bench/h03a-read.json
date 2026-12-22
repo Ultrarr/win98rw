@@ -1,0 +1,219 @@
+{
+  "description": "H03a, one private 3584-byte read on a plain 486 with 20 MiB, no event barrier or artificial delay. PIT counts around the counter samples and KIO call. cache is test preparation. Traces are additional boots. See docs/BENCH.md.",
+  "sha256": {
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "diag/W98RW.SYS": "975239aad9192ad68740f550bb7f3594d4672c1e72ccb27cbfcfa6d5b7f53091",
+    "readobs/build/KERNEL32.DLL": "bf7b3c686086fa044a9eb6950b90ac406f9cb0627f2a9b06c39803a5fbd253b9",
+    "readobs/build/READOBS.EXE": "67e3165ae85ef4de80c9f97b31be649a3908a83ef7003c305a62db62967ffa8c",
+    "rel0/WAITDLL.DLL": "9e87924d38c5f94b5c47416cafa96f3f8719f6568768e55a45528ec878312bd8",
+    "readobs/observe.inc": "b0d2caffca466fb9b8a58d5d6d927a4118d14fc30600842db0cdbec3ee36b4b4",
+    "readobs/readobs.c": "8c015e8ad72a027745985710420d853eec1e43975a8c13325d800178288bfca2",
+    "readobs/mkcopies.py": "0d64a5cc8985df466fbb071b0b1b82d3a72c0ade7e82e3b5db887e7de481db00",
+    "vxdroc0.img": "17f7c9ca6279cd205aae86f19b608ed0ec0508962d066d40baca6d9f0d7a81d8",
+    "vxdroc0-1.log": "e56e59eedfaf69dee60d54cd1b060fa0f56ad14b98c3c8fbda8b65549ec081ff",
+    "vxdroc0-2.log": "cd906861cb7b47744601a4d277a566fb337d318a9db753a2ecf46e55b738d0d0",
+    "vxdroc0-3.log": "13a4f2a54838dbb46ec37395df47a81a8b1802299208a5b10951559f833a78c5",
+    "vxdroc0-normal1.log": "0d6812cd55450b684fa909d6be9213b3b51e301e09a164cba4f2f6e918d2e9d8",
+    "vxdroc0-normal2.log": "e98015507f806e82b275acc192209c43377c33a3b8c86f6637fbf015f29da565",
+    "vxdroc0-normal3.log": "5f89e594ed454c48f6c3636f9700837d44991cb5200e9424cd252eecaf3d9db1",
+    "vxdrotracec0.img": "8878a09ee96842452578621ed6597247d4cd1c956ce7e2f543ffbfd85cbb792a",
+    "vxdrotracec0-1.log": "1013f83f50f4e8fdee8ee62df7ab3fc98ca218370548724b68a42374d409601d",
+    "vxdroc1.img": "34fe9b97feacacd77e88d6cbca39da7508d2999641113ed658b09edfc2ed88cf",
+    "vxdroc1-1.log": "fa12c0eef621151fcb5830fbcb93c9815fa3d974212d92694f89b84567ecd0fd",
+    "vxdroc1-2.log": "747291b7b296ebaf7f486f4931e1716e9351719924c8fad739b1265c0e1744e2",
+    "vxdroc1-3.log": "cfcca48748cd7309faf91a6bcc30207665e59898706a0df62e0bb4749b48da50",
+    "vxdroc1-normal1.log": "4a20b1530d7d150ab332d9fd4709e2f37a9fa4364e3a11a9c592dfef143b18a2",
+    "vxdroc1-normal2.log": "a46426d8750d7eff646741ec7335bfa70124655f7d1246e512fbca1d1edf707d",
+    "vxdroc1-normal3.log": "01fa7ee19758048a375f9cb5528ae4c0efcf1f08fff8be3eb8ad9d6742778825",
+    "vxdrotracec1.img": "b32c6e4865b0ec50e309ecda08453f40be99e4d180637cee05f8258768667643",
+    "vxdrotracec1-1.log": "231136ff1ad0debd3797cc6012ce9a27f2338850066c65db439aa143218cc3d1",
+    "vxdrow0.img": "5f623b42c7ca8dba6e37a7d3f3cf0b4fee675a068e4ca6f0970f6ed5c92be454",
+    "vxdrow0-1.log": "b035fc0dff2976225d1b8ccc243f8e0bd21fca248fa428781896db6a47035cb4",
+    "vxdrow0-2.log": "db4145f2668110292cdec7ecde9c9d8ecd94958cf6fcb408aae49ec63f564321",
+    "vxdrow0-3.log": "db2d0a0126c64d85df9efac50fc7cbf7a6359411af1fa35cd1dab34831db271c",
+    "vxdrow0-normal1.log": "649324f8224b589bc5d19183a2da4f110839f1e14f0345d017ee662567fccecd",
+    "vxdrow0-normal2.log": "f710e9823cca123e70ae8587f2eeeb6d15d90891a73637ac5677e80898cc61b7",
+    "vxdrow0-normal3.log": "b3c11def6960d8180ca2677e7e7dcd19f162b71c40ad70cc2ac76e9aaef7bea2",
+    "vxdrotracew0.img": "399822a6b6d30d4363e4050a5ee7d731824c142073e4ec4928ace9c16da660c9",
+    "vxdrotracew0-1.log": "56823f1611c67ccdc4eb748a318668980b4314d66d36ff0495455d452e7e962e",
+    "vxdrow1.img": "df2185808b45c10acdcffa2712c577b746ae3bd222c204b9dd79e1395a7237d4",
+    "vxdrow1-1.log": "7302e6caec14bdd16a511b376bb8a5e08aa8cd2d1e12a5b169a810c81b1b1c96",
+    "vxdrow1-2.log": "8df4ec529a680ca8e0573ca4e927cad908fb9cf9d7ac1cea712ace778f1d4cc5",
+    "vxdrow1-3.log": "7d311220371f9bfbaeb8b43dc63b84cb26f6ff072d4066bf1e4d11b1cdc4af40",
+    "vxdrow1-normal1.log": "e9ca9ca2dc427b4f612080b5d7205161ad63999836451f228fd16559048a6a2e",
+    "vxdrow1-normal2.log": "864d88f092890cba701b185925a377271ea325214cd17f558303c0cd16ff1642",
+    "vxdrow1-normal3.log": "e6c6ebe455c07b338e727f7fa8862ea6cb0c21686ff5ae054954a9d3b24d9cb9",
+    "vxdrotracew1.img": "8c65739d6912542198f3c9e159a443df62733a0a24c283639e5e39a869327bc5",
+    "vxdrotracew1-1.log": "60646bbbac8dede74bc896fc16f3b9d2ae27a2fc464d8db2249072f9ebac77e7"
+  },
+  "cases": {
+    "slow-c0": [
+      {
+        "pit": 2579,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 2599,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 2668,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "normal-c0": [
+      {
+        "pit": 2838,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 2543,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 3090,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "trace-c0": [
+      {
+        "pit": 5285,
+        "delta": 0,
+        "switch_message": false,
+        "trace": ["KFSWAIT read h=1 calls=1 bytes=3584 ms=4 max_ms=4 max_pos=0 hits=1 misses=7 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0"]
+      }
+    ],
+    "slow-c1": [
+      {
+        "pit": 7404,
+        "delta": 0,
+        "switch_message": true
+      },
+      {
+        "pit": 7545,
+        "delta": 0,
+        "switch_message": true
+      },
+      {
+        "pit": 7925,
+        "delta": 0,
+        "switch_message": true
+      }
+    ],
+    "normal-c1": [
+      {
+        "pit": 4337,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 5302,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 5524,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "trace-c1": [
+      {
+        "pit": 6335,
+        "delta": 0,
+        "switch_message": true,
+        "trace": ["KFSWAIT read h=1 calls=2 bytes=3584 ms=4 max_ms=3 max_pos=0 hits=2 misses=0 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=2"]
+      }
+    ],
+    "slow-w0": [
+      {
+        "pit": 366,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 359,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 348,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "normal-w0": [
+      {
+        "pit": 355,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 1078,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 1037,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "trace-w0": [
+      {
+        "pit": 355,
+        "delta": 0,
+        "switch_message": false,
+        "trace": ["KFSWAIT read h=1 calls=1 bytes=3584 ms=2 max_ms=2 max_pos=0 hits=1 misses=7 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0", "KFSWAIT read h=1 calls=1 bytes=3584 ms=1 max_ms=1 max_pos=0 hits=8 misses=0 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0"]
+      }
+    ],
+    "slow-w1": [
+      {
+        "pit": 547,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 1478,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 556,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "normal-w1": [
+      {
+        "pit": 554,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 637,
+        "delta": 0,
+        "switch_message": false
+      },
+      {
+        "pit": 545,
+        "delta": 0,
+        "switch_message": false
+      }
+    ],
+    "trace-w1": [
+      {
+        "pit": 568,
+        "delta": 0,
+        "switch_message": false,
+        "trace": ["KFSWAIT read h=1 calls=1 bytes=3584 ms=3 max_ms=3 max_pos=0 hits=1 misses=7 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=0", "KFSWAIT read h=1 calls=1 bytes=3584 ms=0 max_ms=0 max_pos=0 hits=8 misses=0 forced=0 direct=0 paced=0 pace_ms=0 drained=0 capacity=1272 may_wait=1"]
+      }
+    ]
+  }
+}

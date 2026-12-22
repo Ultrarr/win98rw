@@ -117,6 +117,20 @@ static int to_fcb(const u16 *s, u32 n, u8 *fcb, int *cased)
     return 1;
 }
 
+/* A Win32 create on a kernel drive can supply an exact short name
+ * plus a VFAT slot for case. Only the exact alias may bypass ~n. */
+int fat_exact_alias(const u8 *name, const struct lname *ln)
+{
+    u8 fcb[11];
+    int cased;
+    if (!to_fcb(ln->c, ln->n, fcb, &cased))
+        return 0;
+    for (u32 i = 0; i < 11; i++)
+        if (name[i] != fcb[i])
+            return 0;
+    return 1;
+}
+
 /* the basis of an 8.3 name for a long name (the FAT specification's
  * basis-name rule): upper case, no spaces, no leading periods, no
  * periods but the last, characters with no 8.3 form or not in the code
@@ -502,6 +516,7 @@ static int v_open(struct ioreq *ir)
     if (*(const u16 *)pp <= 4)
         return fail(ir, E_ACC);
     struct hit h;
+    struct fil *fl = NULL;
     int k = lookup(v, pp, 0xFFFF, &h);
     if (k == E_FNF) {
         if (!(act & 0x10))
@@ -514,10 +529,18 @@ static int v_open(struct ioreq *ir)
             return fail(ir, k);
         if (!lp && fat_lookup(v, h.parent, fcb, &h.e, &h.pos) != E_FNF)
             return fail(ir, E_ACC);     /* a short-name call's cut name is taken */
+        /* A failed open must not leave a new name behind. */
+        if (!kfs_node_available())
+            return fail(ir, E_MANY);
+        fl = heap_alloc(sizeof *fl, 1);
+        if (!fl)
+            return fail(ir, E_NOMEM);
         k = fat_create_alias(v, h.parent, fcb, lp, (u8)((ir->length & (A_RO | A_HID | A_SYS)) | A_ARC), 0,
                              &h.e, &h.pos, tail);
-        if (k)
+        if (k) {
+            heap_free(fl);
             return fail(ir, k == E_FULL ? E_ACC : k);
+        }
         taken = 2;                  /* ACTION_CREATED */
     } else if (k)
         return fail(ir, k);
@@ -529,8 +552,7 @@ static int v_open(struct ioreq *ir)
         if (((ir->flags & 3) || (act & 0x0F) == 2) && (h.e.attr & A_RO))
             return fail(ir, E_ACC);
     }
-    struct fil *fl = heap_alloc(sizeof *fl, 1);
-    if (!fl)
+    if (!fl && !(fl = heap_alloc(sizeof *fl, 1)))
         return fail(ir, E_NOMEM);
     fl->f = f;
     fl->pos = h.pos;

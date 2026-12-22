@@ -178,6 +178,18 @@ static struct fnode *node_find(u32 vi, const struct dpos *p)
     return NULL;
 }
 
+/* Check before creating a directory entry. Existing files can share
+ * their node even when the table is full. */
+int kfs_node_available(void)
+{
+    if (nodes_top < MAX_NODES)
+        return 1;
+    for (u32 i = 0; i < MAX_NODES; i++)
+        if (!nodes[i].used)
+            return 1;
+    return 0;
+}
+
 static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent *e)
 {
     struct fnode *f = node_find(vi, p);
@@ -227,8 +239,10 @@ static int node_sync(struct fnode *f)
         f->time = e.time;
     }
     e.adate = e.date;
-    f->flags &= (u8)~F_DIRTY;
-    return fat_put_dirent(v, &f->pos, &e);
+    int status = fat_put_dirent(v, &f->pos, &e);
+    if (!status)
+        f->flags &= (u8)~F_DIRTY;
+    return status;
 }
 
 static void node_put(struct fnode *f)
@@ -241,21 +255,53 @@ static void node_put(struct fnode *f)
     f->used = 0;
 }
 
-static void sync_all(void)
+/* Record which disks still owe metadata, even if the data sectors
+ * themselves can be written. A later commit can retry an open file. */
+static u32 sync_all(void)
 {
+    u32 failed = 0;
     for (u32 i = 0; i < MAX_NODES; i++)
-        if (nodes[i].used)
-            node_sync(&nodes[i]);
+        if (nodes[i].used && node_sync(&nodes[i]))
+            failed |= 1u << vols[nodes[i].vol].dev;
     for (u32 i = 0; i < nvols; i++)
-        fat_flush_info(&vols[i]);
+        if (fat_flush_info(&vols[i]))
+            failed |= 1u << vols[i].dev;
+    return failed;
 }
 
 #define RUN_TICK 64                 /* at most this many sectors per tick */
 
-static void flush_all(void)
+#ifdef KFS_WAIT_TRACE
+/* H02, QEMU only. Group consecutive Win32 calls to the same kernel
+ * handle. Count work while in the kernel, not time between calls.
+ * Use E9 directly: adding traffic to W98RW.LOG would change the test. */
+extern u32 bc_forced, bc_direct;
+static struct {
+    u32 op, handle, calls, bytes, ms, peak, pos, hit, miss, forced, direct;
+    u32 paced, pace_ms, drained, may_wait;
+} wt;
+
+static void wait_report(void)
 {
-    sync_all();
-    bc_flush(-1);
+    if (!wt.calls)
+        return;
+    char line[320];
+    snprintf(line, sizeof line,
+             "KFSWAIT %s h=%u calls=%u bytes=%u ms=%u max_ms=%u max_pos=%u hits=%u misses=%u "
+             "forced=%u direct=%u paced=%u pace_ms=%u drained=%u capacity=%u may_wait=%u\n",
+             wt.op == W98RW_FS_WRITE ? "write" : wt.op == W98RW_FS_READ ? "read" : "commit",
+             wt.handle, wt.calls, wt.bytes, wt.ms, wt.peak, wt.pos, wt.hit, wt.miss,
+             wt.forced, wt.direct, wt.paced, wt.pace_ms, wt.drained, bc_capacity(), wt.may_wait);
+    for (const char *s = line; *s; s++)
+        outb(0xE9, (u8)*s);
+    memset(&wt, 0, sizeof wt);
+}
+#endif
+
+static u32 flush_all(void)
+{
+    u32 failed = sync_all();
+    return failed | bc_flush_errors(-1);
 }
 
 /* IRQ 0: a second after the first change the cache goes out: in the
@@ -288,10 +334,11 @@ void kfs_timer(void)
 /* after a program wrote n bytes: once half the cache waits to be written,
  * the writer pays for its share of the writing, and the cache never fills
  * up with changes (which would make one long write of all of them) */
-static void write_paced(u32 n)
+static int write_paced(u32 n)
 {
-    if (bc_dirty_count() > bc_capacity() / 2)
-        bc_drain(n / 512 + 8, ~0u);
+    if (bc_dirty_count() <= bc_capacity() / 2)
+        return 0;
+    return bc_drain(n / 512 + 8, ~0u) != 0;
 }
 
 /* ------------------------------------------------------------ file data */
@@ -518,7 +565,7 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
             break;                  /* the disk is full: a short count */
         u32 c = node_clus(f, k);
         if (!c)
-            return E_GEN;
+            goto failed;
         u32 in = p & (csize - 1), avail = csize - in, cc = c;
         while (avail < n - *done) {
             u32 nx = fat_get(v, cc);
@@ -544,7 +591,7 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
             u32 sstart = p - so;
             struct bcb *b = sstart >= old ? bc_new(v->dev, lba) : bc_get(v->dev, lba, 0);
             if (!b)
-                return E_GEN;
+                goto failed;
             if (sstart >= old)
                 memset(b->data, 0, 512);
             memcpy(b->data + so, buf + *done, m);
@@ -554,7 +601,7 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
         } else {
             u32 ns = avail / 512;
             if (bc_write(v->dev, lba, ns, buf + *done))
-                return E_GEN;
+                goto failed;
             *done += ns * 512;
         }
         if (pos + *done > f->size)
@@ -563,6 +610,33 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
     f->attr |= A_ARC;
     f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     return 0;
+
+failed:
+    /* Earlier pieces have already advanced the caller's count and the
+     * in-memory length. Publish those even if the next transfer fails. */
+    if (*done) {
+        f->attr |= A_ARC;
+        f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
+        nodes_dirty = 1;
+    }
+    /* The first node_grow may have allocated the whole request. Only
+     * trim an extension. Keep everything up to the greater of the old
+     * end and the accepted prefix, including an existing partial cluster. */
+    if (pos + n > f->size && f->first && !(f->flags & F_SWAP)) {
+        if (!f->size) {
+            if (!fat_free_chain(v, f->first))
+                f->first = 0;
+        } else {
+            u32 last = node_clus(f, (f->size - 1) >> cs);
+            if (last) {
+                u32 tail = fat_get(v, last);
+                if (!fat_is_eoc(v, tail) && !fat_set(v, last, 0x0FFFFFFF))
+                    fat_free_chain(v, tail);
+            }
+        }
+        f->ck = f->cc = f->nrun = 0;
+    }
+    return E_GEN;
 }
 
 /* the file ends at size: clusters past it go, or zeros fill up to it */
@@ -819,9 +893,10 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
         return E_ACC;
     struct dirent e;
     struct dpos pos;
-    /* a long name: KERNEL32 looked for it, and t.name is the basis of a
-     * new 8.3 name */
-    k = ln ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
+    /* An alias basis may already belong to a different file. A short
+     * name with a case-preserving slot still uses normal open rules. */
+    int tail = ln && !fat_exact_alias(t.name, ln);
+    k = tail ? E_FNF : fat_lookup(t.v, t.dir, t.name, &e, &pos);
     if (kio_point())
         return E_GEN;               /* a miss (KIO_TRY): nothing changed */
     if (k && k != E_FNF)
@@ -859,7 +934,11 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
         return E_FNF;
     if (is_device(t.name))
         return E_ACC;
-    k = fat_create_long(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC), 0, &e, &pos);
+    /* Check capacity before creating either directory entry. */
+    if (!kfs_node_available())
+        return E_MANY;
+    k = fat_create_alias(t.v, t.dir, t.name, ln, (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC),
+                         0, &e, &pos, tail);
     if (k)
         return k == E_FULL ? E_ACC : k;
     struct fnode *f = node_get(t.vi, &pos, &e);
@@ -2599,6 +2678,8 @@ static void int26_hook(struct regs *r) { abs_io(r, 1); }
  *  422h  EBX handle: close
  *  423h  EBX handle, ESI buffer, ECX bytes: read -> ECX bytes read
  *  424h  the same, write; ECX = 0 cuts or extends the file at the position
+ *        -> ECX committed bytes even on error. For nonempty writes
+ *        EDX is the total size hint, cleared if the cache drained.
  *  425h  EBX handle, ECX distance, EDX origin (0 start, 1 here, 2 end)
  *        -> ECX the new position
  *  426h  EBX handle, ESI -> struct kinfo
@@ -2792,6 +2873,8 @@ static int ifs_vendor(struct regs *r, u32 base)
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
         u32 n = r->ecx, p = base + r->esi, done = 0, *pos = ifs_pos(h);
         int wr = r->eax == W98RW_FS_WRITE;
+        if (wr)
+            r->ecx = 0;
         if (!pos) {
             k = E_HANDLE;
             break;
@@ -2931,7 +3014,79 @@ static int ifs_vendor(struct regs *r, u32 base)
     return 1;
 }
 
+/* KERNEL32 resolves existing long names to aliases. For a new long
+ * name it supplies a short basis plus a separate lname. A literal
+ * component longer than 8.3 here therefore missed lookup. DOS would
+ * truncate it, possibly opening or deleting a different file. Keep
+ * that behaviour for DOS callers and for search masks only. */
+static int vendor_path(u32 p, char *buf, u32 size, int find)
+{
+    if (!ustr(p, buf, size))
+        return E_PNF;
+    const char *s = buf;
+    if (s[0] && s[1] == ':')
+        s += 2;
+    while (*s) {
+        const char *start = s, *dot = NULL;
+        int wild = 0;
+        while (*s && *s != '\\' && *s != '/') {
+            if (*s == '.' && !dot)
+                dot = s;
+            if (*s == '*' || *s == '?')
+                wild = 1;
+            s++;
+        }
+        if (!(find && wild && !*s) && ((dot ? dot : s) - start > 8 || (dot && s - dot > 4)))
+            return *s ? E_PNF : E_FNF;
+        if (*s)
+            s++;
+    }
+    return 0;
+}
+
+#ifdef KFS_WAIT_TRACE
+static void vendor_io(struct regs *r);
+
 void kfs_vendor_call(struct regs *r)
+{
+    u32 op = r->eax, id = r->ebx;
+    struct kh *h = handle(id);
+    if ((op != W98RW_FS_READ && op != W98RW_FS_WRITE && op != W98RW_FS_COMMIT) || !h) {
+        if (op == W98RW_FS_CLOSE && id == wt.handle)
+            wait_report();
+        vendor_io(r);
+        return;
+    }
+    if (op != wt.op || id != wt.handle)
+        wait_report();
+    wt.op = op;
+    wt.handle = id;
+    wt.may_wait += kio_ctx.kind == KIO_THREAD;
+    u32 pos = h->pos, hit = bc_hits, miss = bc_misses, forced = bc_forced, direct = bc_direct;
+    u32 t = vtd_ms();
+    vendor_io(r);
+    u32 dt = vtd_ms() - t;
+    /* KIO_TRY can return with another thread's registers. The kernel
+     * handle only advances on a completed transfer. */
+    wt.bytes += h->pos - pos;
+    wt.hit += bc_hits - hit;
+    wt.miss += bc_misses - miss;
+    wt.forced += bc_forced - forced;
+    wt.direct += bc_direct - direct;
+    wt.ms += dt;
+    if (!wt.calls || dt > wt.peak) {
+        wt.peak = dt;
+        wt.pos = pos;
+    }
+    wt.calls++;
+    if (op == W98RW_FS_COMMIT)
+        wait_report();
+}
+
+static void vendor_io(struct regs *r)
+#else
+void kfs_vendor_call(struct regs *r)
+#endif
 {
     u32 base = dpmi_sel_base((u16)r->ds);
     char a[128], b[128];
@@ -2949,10 +3104,8 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_OPEN: {
-        if (!ustr(base + r->esi, a, sizeof a)) {
-            k = E_PNF;
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
             break;
-        }
         if (path_device(a)) {
             k = KFS_DOS;
             break;
@@ -2992,12 +3145,14 @@ void kfs_vendor_call(struct regs *r)
             node_put(&nodes[h->node]);
         break;
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
+        u32 n = r->ecx, p = base + r->esi, done = 0;
+        int wr = r->eax == W98RW_FS_WRITE;
+        if (wr)
+            r->ecx = 0;             /* rejected before node_write */
         if (!(h = handle(r->ebx))) {
             k = E_HANDLE;
             break;
         }
-        u32 n = r->ecx, p = base + r->esi, done = 0;
-        int wr = r->eax == W98RW_FS_WRITE;
         if ((wr && !(h->mode & 3)) || (!wr && (h->mode & 3) == 1)) {
             k = E_ACC;
             break;
@@ -3012,7 +3167,18 @@ void kfs_vendor_call(struct regs *r)
             KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
         else if (n) {
             k = node_write(f, h->pos, (const u8 *)p, n, &done);
-            write_paced(done);
+#ifdef KFS_WAIT_TRACE
+            u32 dirty = bc_dirty_count(), t = vtd_ms();
+#endif
+            if (write_paced(done))
+                r->edx = 0;         /* a nonempty write paid for cache space */
+#ifdef KFS_WAIT_TRACE
+            if (dirty > bc_capacity() / 2) {
+                wt.paced++;
+                wt.pace_ms += vtd_ms() - t;
+                wt.drained += dirty - bc_dirty_count();
+            }
+#endif
         } else
             k = node_truncate(f, h->pos);
         bc_hint(0);
@@ -3071,10 +3237,8 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_PATH: {
-        if (!ustr(base + r->esi, a, sizeof a)) {
-            k = E_PNF;
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0)
             break;
-        }
         if (r->ebx <= 1 && path_device(a)) {
             k = KFS_DOS;
             break;
@@ -3105,10 +3269,9 @@ void kfs_vendor_call(struct regs *r)
         break;
     }
     case W98RW_FS_RENAME:
-        if (!ustr(base + r->esi, a, sizeof a) || !ustr(base + r->edi, b, sizeof b)) {
-            k = E_PNF;
+        if ((k = vendor_path(base + r->esi, a, sizeof a, 0)) != 0 ||
+            (k = vendor_path(base + r->edi, b, sizeof b, 0)) != 0)
             break;
-        }
         {
             int bad;
             const struct lname *ln = ulname(base, r->edx, &bad);
@@ -3122,10 +3285,8 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         struct kfind *kf = (struct kfind *)p;
-        if (r->eax == W98RW_FS_FIND_FIRST && !ustr(base + r->esi, a, sizeof a)) {
-            k = E_PNF;
+        if (r->eax == W98RW_FS_FIND_FIRST && (k = vendor_path(base + r->esi, a, sizeof a, 1)) != 0)
             break;
-        }
         struct dirent e;
         struct dpos pos;
         struct vol *v = NULL;
@@ -3161,16 +3322,21 @@ void kfs_vendor_call(struct regs *r)
         r->esi = total;
         break;
     }
-    case W98RW_FS_COMMIT:
+    case W98RW_FS_COMMIT: {
+        /* Keep the global flush but report only errors on this disk.
+         * Handle zero requests a commit of all disks. */
+        u32 devices = ~0u;
         if (r->ebx) {
             if (!(h = handle(r->ebx))) {
                 k = E_HANDLE;
                 break;
             }
-            node_sync(&nodes[h->node]);
+            devices = 1u << vols[nodes[h->node].vol].dev;
         }
-        flush_all();
+        if (flush_all() & devices)
+            k = E_GEN;
         break;
+    }
     case W98RW_FS_VOLUME: {
         struct vol *v = kfs_vol(r->ebx);
         u32 p = base + r->esi;

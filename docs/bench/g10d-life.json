@@ -1,0 +1,467 @@
+{
+  "source": "514c708",
+  "platform": "QEMU TCG 486, IDE, Cirrus, no network or icount. Two null UARTs for life and residency. SHA-256 hashes.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "se_base": "f814fbef87b674e417cbdddd28569c3ff30dc93818b7c21c44bcfb771d8b7f51",
+  "rw_base": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "pairs": {
+    "life": {
+      "VLTEST.EXE": "007ed95716bff73a7abb14bab6dc0bdd7a62cb6e2d7f4c67512d2d3c4e239d2f",
+      "LIFEVXD.VXD": "f8b9e18dda637673353c526b150a31754a478a8932e41068e3e1a4ecbf16bd05"
+    },
+    "residency": {
+      "VLTEST.EXE": "007ed95716bff73a7abb14bab6dc0bdd7a62cb6e2d7f4c67512d2d3c4e239d2f",
+      "LIFEVXD.VXD": "a0d6ca7ba417e7eaf952321dd3a5e39131cc283631ff0c1fe2cbe175522300e4"
+    },
+    "burst": {
+      "VBTEST.EXE": "cfc0535958d017511ed276df4803a596b5c65b3da5399e01c386e16f935b32cb",
+      "BURSTVXD.VXD": "61ac595e99b4a8e9e0b56ab79cf3db7f51dc345e15967428810708f30e8cb7a0"
+    }
+  },
+  "kernels": {
+    "default": {
+      "W98RW.SYS": "29581323b37ea68129a48628922512705fcf7c5b0bc14f3c5656742166fc3ec5",
+      "kernel.map": "ea61632a6452f9bf2179be37007057244abc0761ff0a59b0b8555b16e36518a4"
+    },
+    "retry": {
+      "W98RW.SYS": "6d298ead662ac9465ce76ac0f651b6100ab671e7ff2c05262f10e2de9c61c00a",
+      "kernel.map": "668d7703d9d5295e48c6543aa72ebdbfb382cdc8e9a44d69a7e80c0cdc2aae99"
+    },
+    "preempt_and_retry": {
+      "W98RW.SYS": "1f609441f935c20a541ad71e9702e30ecdc91956507a5d98f666bdf3375357cb",
+      "kernel.map": "c26b128349b2cbb575efe6256e17ba87f1d2977a96e5ffc5993df088e05b4e2a"
+    }
+  },
+  "KERNEL32": "1a765d00e1a0cd7e525bed2f7c30ab955339df63826240326d4a98e5075f7f4d",
+  "checker": "c375295b5df460f67469f93719352a5705108f2a9d18dc3473643d9eff402e72",
+  "boots": [
+    {
+      "guest": "SE",
+      "boot": 1,
+      "ram_MiB": 20,
+      "test": "life",
+      "overlay": "2d2469988ea31eebd038cc3f31e7ec5bd1f20da03a94bdbee39313c2ada1830e",
+      "log": "bd21780c580f5835c4d26c074bf7628fdd046a7d0e05d4006ff1c7fdd444c095",
+      "traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRXJ",
+        "PODWGSETRC",
+        "ODWGBARXMJFLCK"
+      ]
+    },
+    {
+      "guest": "SE",
+      "boot": 2,
+      "ram_MiB": 20,
+      "test": "life",
+      "overlay": "2d2469988ea31eebd038cc3f31e7ec5bd1f20da03a94bdbee39313c2ada1830e",
+      "log": "bd21780c580f5835c4d26c074bf7628fdd046a7d0e05d4006ff1c7fdd444c095",
+      "traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRXJ",
+        "PODWGSETRC",
+        "ODWGBARXMJFLCK"
+      ]
+    },
+    {
+      "guest": "SE",
+      "boot": 3,
+      "ram_MiB": 20,
+      "test": "residency",
+      "overlay": "667f8056877f48adcffa2b7b6ae57f49ebe490314994aafb35ec9754c3e632c5",
+      "log": "be75744d8a40741e3352e0c5c91ee1362d85588684bd7c755acf96785c7ea3f5",
+      "traces": [
+        "OI1DWGBARXMJFLCUK",
+        "OI1DWGBAMRXJFLCUK",
+        "OI1DWGHRXJFLCUK",
+        "OI1DWGHRXJFLCUK",
+        "OI1DWGSLCUKTRXJ",
+        "PO2DWGSETRC",
+        "O3DWGBARXMJFLCK"
+      ]
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "default",
+      "ram_MiB": 20,
+      "test": "life",
+      "log": "4c7f80fe15b8856aff21d0071c9899b953346e45e2fcab05c1a5ba4bf2394475",
+      "staged": "4e0db906f97521b7bb4b62917c78d0598a15a9315a7e5b7312649a585eaadfcc",
+      "post": "b96e4a7e91e114606eae6440ace6ee9c28d6ce687d641baa4433190f87ad1352",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRXJ",
+        "PODWGSETRC",
+        "ODWGBARXMJFLCK"
+      ],
+      "differences_from_SE": [],
+      "hardware_irq": [
+        4,
+        3
+      ],
+      "child_exit": 42,
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        856,
+        856
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "default",
+      "ram_MiB": 8,
+      "test": "life",
+      "log": "8f602ce2ceb5ea277a1ca362d5d19a10182ca4a50f55daad7fbbbf2d179a9db6",
+      "staged": "020c6034f6325fc7089c00d9dc009c33054fca9cec164355cc0da65af60b9091",
+      "post": "dc41b4913d1840831d17f926c5da8804bdaf0b24cb6d185872761865e8af506d",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRXJ",
+        "PODWGSETRC",
+        "ODWGBARXMJFLCK"
+      ],
+      "differences_from_SE": [],
+      "hardware_irq": [
+        4,
+        3
+      ],
+      "child_exit": 42,
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        856,
+        856
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "default",
+      "ram_MiB": 20,
+      "test": "residency",
+      "log": "08076623752d60907b899294a3586b93c6a38c6cf76286a0067af748e6e4839f",
+      "staged": "2aac60bfd34c8e4283e5559b9d6dd73bae6d4b526b8ab003dc58f0699f239e5b",
+      "post": "8c0915e274e1809dc4cce36e6d54e5484c63cacbc399ba68025da293abb14cb2",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "traces": [
+        "OI1DWGBARXMJFLCUK",
+        "OI1DWGBAMRXJFLCUK",
+        "OI1DWGHRXJFLCUK",
+        "OI1DWGHRXJFLCUK",
+        "OI1DWGSLCUKTRXJ",
+        "PO2DWGSETRC",
+        "O3DWGBARXMJFLCK"
+      ],
+      "differences_from_SE": [],
+      "hardware_irq": [
+        4,
+        3
+      ],
+      "child_exit": 42,
+      "sessions": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+        3
+      ],
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        856,
+        856
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "default",
+      "ram_MiB": 20,
+      "test": "burst",
+      "log": "ab27f807a4048c8deff99282167d8d9b4c323ed92c7d3305aee09cb2958474eb",
+      "staged": "603edc597c6160ec19916990f5afac22acc82355b208688d8e3447f70b9ca2f5",
+      "post": "059d19840510efda8ee4f61ca0acc01d5ab57a260b2de2cefbe3f415c252c734",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "orders": [
+        "231",
+        "231",
+        "231",
+        "231"
+      ],
+      "irq_posts": [
+        0,
+        3,
+        0,
+        0
+      ],
+      "cancelled": [
+        0,
+        0,
+        1,
+        0
+      ],
+      "depth_bytes": [
+        1016,
+        860,
+        860,
+        860
+      ],
+      "pages_allocated": 12,
+      "pages_released": 12
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "retry",
+      "ram_MiB": 20,
+      "test": "life",
+      "log": "cff3b2d7f86389082df696448215b61cd844d371ecb3dca4af4548fc4a03103a",
+      "staged": "1f7e321e5c5e03b77429e3aeeafd65fb973b4b872cf967d4df70116ba0554f69",
+      "post": "fed2200d75578ae211c7d28fd8b45ca331aaa5f9c5fe3cc4fbe96eeb4866a74a",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRUXJ",
+        "PODWGSETRCU",
+        "ODWGBARXMJFLCUK"
+      ],
+      "differences_from_SE": [
+        5,
+        6,
+        7
+      ],
+      "hardware_irq": [
+        4,
+        3
+      ],
+      "child_exit": 42,
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "retry",
+      "ram_MiB": 8,
+      "test": "life",
+      "log": "3725eead695ada15f9f7f5e0c6b8eb228365e1970a755f3019565ac26c692435",
+      "staged": "7121acf8a36a843bfd385435cdc85ec5c2a15b70536caaf3243826c46a5e7547",
+      "post": "050db87793b689a557ee5dbe2d8dd0c05ff712394d030b2a131b92602a820559",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "traces": [
+        "ODWGBARXMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRUXJ",
+        "PODWGSETRCU",
+        "ODWGBARXMJFLCUK"
+      ],
+      "differences_from_SE": [
+        5,
+        6,
+        7
+      ],
+      "hardware_irq": [
+        4,
+        3
+      ],
+      "child_exit": 42,
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "retry",
+      "ram_MiB": 20,
+      "test": "residency",
+      "log": "8e32b59c91128acefd746bd7e5db57ed43bd322630e94cd663c2aa9771195fd5",
+      "staged": "703820d45f5dfac820787c0104a1f1c6b3877a4e1a241ef29d9e3598ad628621",
+      "post": "86b9878b05380f30c9395fbe69df2e00c96b3f33d219506f573f511f0ed12b07",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "traces": [
+        "OI1DWGBARXMJFLCUK",
+        "OI1DWGBAMRXJFLCUK",
+        "OI1DWGHRXJFLCUK",
+        "OI1DWGHRXJFLCUK",
+        "OI1DWGSLCUKTRUXJ",
+        "POI1DWGSETRCU",
+        "OI1DWGBARXMJFLCUK"
+      ],
+      "differences_from_SE": [
+        5,
+        6,
+        7
+      ],
+      "hardware_irq": [
+        4,
+        3
+      ],
+      "child_exit": 42,
+      "sessions": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "retry",
+      "ram_MiB": 20,
+      "test": "burst",
+      "log": "ad268868f4611a43390a538f238d9634251d9f4f036d461dbb618ea70e6f7b47",
+      "staged": "ecb0f9ec2a8334b621e8bdf74733fa2a9c82b2b4446e66df0f28bf7e23bdc1ce",
+      "post": "229b89296f540ca8c148a8fe4b7c9f595a16581c504bbcead6d2e35e633226b6",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "orders": [
+        "231",
+        "231",
+        "231",
+        "231"
+      ],
+      "irq_posts": [
+        0,
+        3,
+        0,
+        0
+      ],
+      "cancelled": [
+        0,
+        0,
+        1,
+        0
+      ],
+      "depth_bytes": [
+        1016,
+        860,
+        860,
+        860
+      ],
+      "pages_allocated": 12,
+      "pages_released": 12
+    },
+    {
+      "guest": "win98rw",
+      "kernel": "preempt_and_retry",
+      "ram_MiB": 20,
+      "test": "life",
+      "log": "c06723ee9722d2ccc963ca4cfd26860f50f0fff96abb7c82257e1a99e73f2bfa",
+      "staged": "3262d31e870f1fa924f425c063717d28b5c46deb7043fc3a49f0c503bcbdcc37",
+      "post": "edb4dd7a444a90d89f97a35d3458d844dc8a2d2c1dfd60bc93def68b10603b89",
+      "client_exit": 0,
+      "fsck": "a9feaa7d07227d97a0bfa30d70b7953c4b67ae0179b0c85f91450fe571d0ab57",
+      "fsck_exit": 0,
+      "traces": [
+        "ODWGBRXAMJFLCUK",
+        "ODWGBAMRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGHRXJFLCUK",
+        "ODWGSLCUKTRUXJ",
+        "PODWGSETRCU",
+        "ODWGBRXAMJFLCUK"
+      ],
+      "differences_from_SE": [
+        1,
+        5,
+        6,
+        7
+      ],
+      "hardware_irq": [
+        4,
+        3
+      ],
+      "child_exit": 42,
+      "depth_bytes": [
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012,
+        1012
+      ],
+      "pages_allocated": 10,
+      "pages_released": 10
+    }
+  ]
+}

@@ -231,7 +231,18 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
     case SPI_GETKEYBOARDDELAY: if (pv) *(int *)pv = 1; return TRUE;
     case SPI_GETKEYBOARDSPEED: if (pv) *(DWORD *)pv = 31; return TRUE;
     case SPI_GETWHEELSCROLLLINES: if (pv) *(UINT *)pv = 3; return TRUE;
-    case SPI_GETMOUSE: if (pv) { int *p = pv; p[0] = 6; p[1] = 10; p[2] = 1; } return TRUE;
+    case SPI_GETMOUSE:
+        if (!pv) return FALSE;
+        memcpy(pv, mouse_params, sizeof mouse_params);
+        return TRUE;
+    case SPI_SETMOUSE:
+        if (!pv) return FALSE;
+        memcpy(mouse_params, pv, sizeof mouse_params);
+        return TRUE;
+    case SPI_GETMOUSESPEED:
+        if (!pv) return FALSE;
+        *(int *)pv = 10;
+        return TRUE;
     case SPI_GETBORDER: if (pv) *(int *)pv = 1; return TRUE;
     case SPI_GETICONMETRICS: case SPI_GETANIMATION: case SPI_GETMINIMIZEDMETRICS:
         if (pv) memset((u32 *)pv + 1, 0, *(UINT *)pv - 4);
@@ -240,7 +251,7 @@ EXPORT BOOL WINAPI SystemParametersInfoA(UINT a, UINT ui, PVOID pv, UINT wi)
         return FALSE;
     case SPI_GETSCREENSAVETIMEOUT: if (pv) *(int *)pv = 0; return TRUE;
     case SPI_SETSCREENSAVEACTIVE: case SPI_SETBEEP:
-    case SPI_SETKEYBOARDDELAY: case SPI_SETKEYBOARDSPEED: case SPI_SETDOUBLECLICKTIME: case SPI_SETMOUSE:
+    case SPI_SETKEYBOARDDELAY: case SPI_SETKEYBOARDSPEED: case SPI_SETDOUBLECLICKTIME:
     case SPI_SETSCREENSAVETIMEOUT: case SPI_SETICONTITLELOGFONT:
         return TRUE;
     }

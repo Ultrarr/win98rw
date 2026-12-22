@@ -74,6 +74,8 @@ void thread_reap(void)
         struct thread *t = &threads[i];
         if (t->state != T_DONE || t == me)
             continue;
+        if (t->io_file)             /* terminated between two chunks */
+            file_reap_io(t);
         if (t->fs) {
             sel_free(t->fs);
             t->fs = 0;
@@ -145,6 +147,34 @@ static void user_thread_end(DWORD tid)
         }
 }
 
+/* Keep the executable's per-thread data just above the stack, in the
+ * same reservation. It goes away with the stack, including on failure
+ * to start the thread. FS:2Ch is independent of TlsAlloc's slots. */
+u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle)
+{
+    struct proc *p = t->proc;
+    if (size < commit || size > 0x7FFF0000u || p->tls_size > 0x7FFF0000u - size)
+        return 0;
+    u32 extra = (p->tls_size + 0xFFF) & ~0xFFFu;
+    u32 st = dpmi_reserve(0, size + extra, handle);
+    if (!st)
+        return 0;
+    if (!k32_commit(st + size - commit, commit + extra, 1)) {
+        dpmi_free(*handle);
+        return 0;
+    }
+    t->teb.stack_low = st;
+    t->teb.stack_top = st + size;
+    if (extra) {
+        t->exe_tls = (void *)(st + size);
+        if (p->tls_raw)
+            memcpy(t->exe_tls, (void *)p->tls_start, p->tls_raw);
+        memset((u8 *)t->exe_tls + p->tls_raw, 0, p->tls_size - p->tls_raw);
+        t->teb.tls_array = &t->exe_tls;
+    }
+    return st;
+}
+
 /* ---------------------------------------------------------- threads */
 
 EXPORT HANDLE WINAPI GetCurrentThread(void) { return PSEUDO_THREAD; }
@@ -174,30 +204,21 @@ EXPORT HANDLE WINAPI CreateThread(LPSECURITY_ATTRIBUTES sa, SIZE_T size, LPTHREA
         size = 0x40000;
     size = (size + 0xFFFF) & ~0xFFFFu;
     /* address space; the top 64 KiB are sure to have memory */
-    u32 h, st = size > 0x7FFF0000u ? 0 : dpmi_reserve(0, size, &h);
-    if (st && !k32_commit(st + size - 0x10000, 0x10000, 1)) {
-        dpmi_free(h);
-        st = 0;
-    }
-    if (!st) {
-        SETERR(ERROR_NOT_ENOUGH_MEMORY);
-        return NULL;
-    }
     struct thread *t = thread_new(cur);
-    HANDLE th = t ? h_new(H_THREAD, (u16)(t - threads + 1)) : INVALID_HANDLE_VALUE;
+    u32 h, st = t ? thread_stack(t, size, 0x10000, &h) : 0;
+    HANDLE th = st ? h_new(H_THREAD, (u16)(t - threads + 1)) : INVALID_HANDLE_VALUE;
     if (th == INVALID_HANDLE_VALUE) {
         if (t) {
             sel_free(t->fs);
             t->state = T_FREE;
         }
-        dpmi_free(h);
+        if (st)
+            dpmi_free(h);
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
     t->refs = 1;
     t->stack_h = h;
-    t->teb.stack_top = st + size;
-    t->teb.stack_low = st;
     u32 *sp = (u32 *)(st + size - 16);
     *--sp = (u32)param;
     *--sp = (u32)fn;

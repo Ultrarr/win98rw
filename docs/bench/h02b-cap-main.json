@@ -1,0 +1,92 @@
+{
+  "description": "NODECAP fix, default i486 kernel with H02b default KERNEL32. Local main boots plain 486 20 MiB with the longer host timeout. See docs/BENCH.md.",
+  "main": {
+    "testallcap-c1": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 193.45,
+      "w16fail_refusals": 2,
+      "wav_ms": 39333
+    },
+    "testallcap-c2": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 201.19,
+      "w16fail_refusals": 2,
+      "wav_ms": 39540
+    },
+    "testallcap-c3": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 197.61,
+      "w16fail_refusals": 2,
+      "wav_ms": 39578
+    }
+  },
+  "sha256": {
+    "testallcap.img": "ac7144569484e65d5b3d120f52640c777a05c8bc2254e931c4f27538b189d21c",
+    "cap/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "testallcap-c1.log": "a50defbe1c6e8744c7fdda7310a2d992b8471abee3ea04ed61a74776f17957fc",
+    "testallcap-c1.wav": "81c7413e2cca1b14ab22414ad2f7e8bd88629d54dc780d60a05a7beb4bdc6d54",
+    "testallcap-c1-hd.fsck": "cc464d2b0406376436e310647fafd00cdc6ee56bf85b50ab8868bbaead29e0cd",
+    "testallcap-c2.log": "fd3e5f05dd4de6601e20de5a3c91d1b8d697430b6eb48f4478784f93b9868cc8",
+    "testallcap-c2.wav": "71221bde5a39902a79e0b5615525eb4932953264ecb07d14e7cc7047adc0049d",
+    "testallcap-c2-hd.fsck": "32ab1db6f737233bdf1788b86f38da7f3281b3f84e48aa5c7ebc76a5723cafc7",
+    "testallcap-c3.log": "9179470e414663616cb4ea805258625e33bb90ed65255ad25d76ab9110e24c27",
+    "testallcap-c3.wav": "8cce16147d8867cfe6013aaa498f74e9b4ba959d5642479783aa10bf63eaa4aa",
+    "testallcap-c3-hd.fsck": "d815254e14874a41687683838d6637ba5ec63cd6c889e32da130efc52a86507b",
+    "capmake/FATW32.EXE": "82a87369e7b510e923e1d5f3ae6ffe3ad521b1f90166db9da15055a9225651bb",
+    "FATW32.EXE": "82a87369e7b510e923e1d5f3ae6ffe3ad521b1f90166db9da15055a9225651bb",
+    "capmake/FATDOS.COM": "89f5a01eaa025736945426a4df9da9cbd23b4049368bfa3a65bc3a293a8913fd",
+    "FATDOS.COM": "89f5a01eaa025736945426a4df9da9cbd23b4049368bfa3a65bc3a293a8913fd",
+    "capmake/NODECAP.EXE": "4ccd97a70061fff66a2e4f3b575c25bd4e93948a521b1baca4d78be035c73b56",
+    "NODECAP.EXE": "4ccd97a70061fff66a2e4f3b575c25bd4e93948a521b1baca4d78be035c73b56",
+    "capmake/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "capmake/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db"
+  },
+  "kernel32_pe": {
+    "arch": "i386",
+    "base": "0xbff70000",
+    "size_image": 299008,
+    "imports": [],
+    "exports": 571,
+    "names_ordinals_sha256": "c847860a2eeefd5a8e014c88d6e28f9247b6bc5f88bde524d0075144d6b03862"
+  },
+  "rebuild": {
+    "cpu": "486",
+    "description": "Fresh GNU Make targets using the local Windows cross tools, no copied object files. Binary equality with the images under test. See docs/BENCH.md.",
+    "matches": {
+      "capmake/FATW32.EXE": "FATW32.EXE",
+      "capmake/FATDOS.COM": "FATDOS.COM",
+      "capmake/NODECAP.EXE": "NODECAP.EXE",
+      "capmake/KERNEL32.DLL": "cap/KERNEL32.DLL",
+      "capmake/W98RW.SYS": "cap/W98RW.SYS"
+    },
+    "revision": "f99977cc385fc415d31e6373cc8202705c8ee951",
+    "verified_sources": ["kernel/kfs.c", "tools/diskbg/nodecap.c", "w32/kernel32/file.c", "w32/kernel32/profile.c", "kernel/bcache.c", "tests/fatw32.c", "tests/fatdos.asm", "mk/tests.mk"]
+  }
+}

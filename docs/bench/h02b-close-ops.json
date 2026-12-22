@@ -1,0 +1,85 @@
+{
+  "description": "Plain 486 20 MiB, final-close directory update controls. Rename, immediate reopen, delete and recreate. See docs/BENCH.md.",
+  "cases": {
+    "safe": {
+      "transcript": ["CLOPS move=1 err=0 first=32762 later=32762", "CLOPS delete=1 err=0 first=32763 replacement=32761", "CLOPS done"],
+      "fsck_fat": 0,
+      "files": {
+        "MOVED": {
+          "size": 32762,
+          "sha256": "0e45cebdffa503022a0a7883966e682b1c689524498df659809cbc59e4320bf8"
+        },
+        "REMOVE": {
+          "size": 32761,
+          "sha256": "950180a56db782058a45892f13145a85af0b2a78684057d1a20414760553ebd5"
+        }
+      },
+      "exit_code": 0
+    },
+    "clorig": {
+      "transcript": ["CLMETA 2 E", "CLOPS move=1 err=0 first=32760 later=32760", "CLMETA 3 E", "CLMETA 1 C", "CLOPS delete=1 err=0 first=32760 replacement=32761", "CLOPS done"],
+      "fsck_fat": 0,
+      "files": {
+        "MOVED": {
+          "size": 32760,
+          "sha256": "2c255f6253a9c1145de5a8791dcd7d8833fb9a113722cf78f8a8f3aebb42bd45"
+        },
+        "REMOVE": {
+          "size": 32761,
+          "sha256": "950180a56db782058a45892f13145a85af0b2a78684057d1a20414760553ebd5"
+        }
+      },
+      "exit_code": 1
+    },
+    "clretry": {
+      "transcript": ["CLMETA 2 E", "CLMETA 2 C", "CLOPS move=0 err=5 first=32762 later=32762", "CLMETA 3 E", "CLMETA 3 E", "CLMETA 3 C", "CLMETA 1 C", "CLOPS delete=0 err=5 first=32763 replacement=32761", "CLOPS done"],
+      "fsck_fat": 0,
+      "files": {
+        "MOVED": {
+          "size": 32762,
+          "sha256": "0e45cebdffa503022a0a7883966e682b1c689524498df659809cbc59e4320bf8"
+        },
+        "REMOVE": {
+          "size": 32761,
+          "sha256": "950180a56db782058a45892f13145a85af0b2a78684057d1a20414760553ebd5"
+        }
+      },
+      "exit_code": 1
+    },
+    "clonce": {
+      "transcript": ["CLMETA 2 E", "CLMETA 2 C", "CLOPS move=1 err=0 first=32762 later=32762", "CLMETA 3 E", "CLMETA 3 E", "CLMETA 3 C", "CLMETA 1 C", "CLOPS delete=1 err=0 first=32763 replacement=32761", "CLOPS done"],
+      "fsck_fat": 0,
+      "files": {
+        "MOVED": {
+          "size": 32762,
+          "sha256": "0e45cebdffa503022a0a7883966e682b1c689524498df659809cbc59e4320bf8"
+        },
+        "REMOVE": {
+          "size": 32761,
+          "sha256": "950180a56db782058a45892f13145a85af0b2a78684057d1a20414760553ebd5"
+        }
+      },
+      "exit_code": 0
+    }
+  },
+  "sha256": {
+    "vxdopssafe-1.log": "4fda17e6a4c95af41f9ecc2e2bcca54584749834594b50412e796f952915c099",
+    "vxdopssafe-1-run.fsck": "3f85ed837a5410f049a0b8666e465d880a31d5e477f4c9c2311d7dc8271fdf2c",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "clops.c": "2aca83a590231a1d4ace994a609e1f751e489f714aed397289c52f29f0a2f831",
+    "CLOPS.EXE": "45a08eec1ddc205d35ecf45714389cfc20560519d2f1b955bcbceb2b06a7873f",
+    "clonce.c": "29a3afb1add9d026a33b1f83b7345412fef809fa9c7dde3801cee6733f07fd57",
+    "clorig.c": "00092aaf9e60630e3aafbd9c70c3906665dc0c424d7c983fe1bddada309b6a12",
+    "clretry.c": "34d310a5fe4a397a41694f7975d86e410d0fc814a31c94bca4ca5c4a1bceebd2",
+    "vxdopsclorig-1.log": "2b37c24d1a87309b306402bb64d033b0a5a99af6c5ae78e09a3a48064cf42975",
+    "vxdopsclorig-1-run.fsck": "75036b268486050eb4dd5e8a4ec0767e74a5bf5fab11ea95473948f40fde215f",
+    "clorig/W98RW.SYS": "395cb43a9b7c563edb751b4fa668080229f6d26cc4d2b8ff8643267b2afee41b",
+    "vxdopsclretry-1.log": "257c6d4dc015b91dbe8aa8422f48d693a2ddf615da9dc9404b93a308904bf66f",
+    "vxdopsclretry-1-run.fsck": "6ae25020ffa0a5f0078c9d892d09c88318e6062a739b0b56b2aa178a2cc001de",
+    "clretry/W98RW.SYS": "5150cecf8a02fbf6453fd1ad4b253bb4f478f8bb7b559e24fbe1d1734c101b4b",
+    "vxdopsclonce-1.log": "2769f5c29a85509f629aef25ee7be63d9d36ab1d17c1ba3a8f2b4611f23e2c73",
+    "vxdopsclonce-1-run.fsck": "9faad0e5a31cd41e3281b6883d0f1cd71e20e3f4d8525b7d276994004e13eb0d",
+    "clonce/W98RW.SYS": "71ee40f0c5f498056e12c5127a45cc4ef08f24ae8258c30b6e8ed86c3461fd79"
+  }
+}

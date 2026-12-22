@@ -31,6 +31,12 @@ line, one word, as MechWarrior 2's `SPLASH.EXE` needs when it starts the
 game from `C:\Program Files`. The debug port shows each Win32 start as
 `CreateProcess: <command line> -> started`.
 
+Check 148 creates a mixed-case directory and a lowercase 8.3 file.
+On VFAT, FindFirstFileA must return the original spelling alongside
+the uppercase alias, including after a reopen through that alias.
+The check also covers duplicate names, rename and removal.
+Use a writable C: drive with no existing `C:\W32Case`.
+
 W32TEST opens 30 files at once. On a disk of your own,
 `FDCONFIG.SYS` (or `CONFIG.SYS`) needs `FILES=40`
 or more, as on our images, or it stops with `FAIL 72`. `W32RUN CRTTEST`
@@ -205,6 +211,14 @@ address starts a live block in that heap. The normal build can check
 the layout this way. Finding writes into a freed block's body needs the
 diagnostic build below.
 
+W32TEST 149 puts two DWORD-aligned allocations on a fresh heap.
+The normal allocator keeps one zero DWORD after the rounded payload,
+outside the reported HeapSize. Grow in place before reading the word,
+write a nonzero value, then shrink and repeat. The diagnostic build
+uses its FDh fill instead. This checks an implementation detail for
+[Porsche](../GAMES.md#porsche-profile-files), not an application
+guarantee about reading past the end of a buffer.
+
 System DLLs (DirectDraw, Direct3D, DirectSound, USER32, GDI32) keep their
 objects on KERNEL32's shared heap, as Windows 98 does. A program that
 still uses an object a DLL has already freed (a reference count that is
@@ -244,3 +258,921 @@ had no heap diagnostics or regressions. Each D3D9 stateblock run
 reported 14,463 tests, 89 failures and zero skips, matching the
 recorded allowance. This result covers the sequence through
 stateblock, not the rest of the Wine suite.
+
+## Responsiveness on the 486
+
+For [I09](../plan/hardware.md#i-performance) compare each change with
+its parent and with the revision before the [first step](../PLAN.md#responsiveness-on-the-486).
+Keep the same test binaries, inputs, emulator version, compiler options,
+cache size, display driver and sound settings across a pair. Record the
+commits and any diagnostic switches. Run release builds for timings and
+separate builds for forced switches, tracing and heap checks.
+Run timed VMs one at a time. Keep builds out of their sampling
+intervals. Record host start and end times, keep the original
+[overlapping samples](../bench/i09-overlap.json) and repeat both
+sides of a noisy comparison. Use an alternating or reversed order
+to separate a change of host load from a change of build.
+
+### Compatibility
+
+1. Run the relevant [focused suites](../BUILD.md#focused-builds-and-tests)
+   while working. For each step boot the main group three times on
+   QEMU's **plain 486 with 20 MiB**. In the toolchain environment run
+   `make CPU=486 PROFILES=486 TEST_GROUPS=main REPEAT=3 test`.
+   Keep the three logs. Check the [expected results](../../scripts/test-qemu.sh),
+   recorded sound and FAT check. A timeout, unexpected watchdog action,
+   panic, new failure or skipped control blocks the change. Keep
+   expected baseline failures of new probes outside this group until
+   the corresponding fix passes.
+2. Use the same small public-interface probe on Windows 98 SE and
+   win98rw. Compare return values, defined errors, byte counts, data
+   and required callback order. Use events to force the order under
+   test. Allow either order for independent threads. Keep known SE
+   differences separate from new ones. Record the first difference,
+   driver version, profile and any case that could not run.
+3. For [disk and loader work](../plan/win32.md#disk-and-loader-waits)
+   keep FSTEST, SWAPTEST and the W32TEST DLL cases. For
+   [VxD waits](../plan/vxd.md#blocking-vxd-calls) check the actual
+   signal source and the number of completions. For [shared DLLs](../plan/win32.md#system-dll-preemption)
+   repeat cross-process messages while a DOS window runs, play sound,
+   close the windows and repeat in the same session. Include
+   [Dangerous Dave 2](../GAMES.md#dos-programs) in a window and full
+   screen. Check for leaked handles, lost input and audio gaps.
+   Repeat mode changes on the
+   [86Box Am486DX4/75 with 20 MiB](gd5429.md) using the Cirrus driver
+   and banked VBE separately. For a game-speed control repeat the
+   [NFS II SE race](../BENCH.md#nfs-ii-se-on-the-86box-gd5429) at +12 s
+   and +80 s. Compare primary Unlocks per guest second before and after
+   on the same display path. Keep this separate from FPS and SE results.
+4. Before enabling a path by default run `make CPU=486 test` without
+   profile or group filters and review `make CPU=486 winetest` for new
+   regressions. The [Wine runner](../../scripts/winetest.sh) uses
+   the 486 binaries on a Pentium III with 64 MiB. Keep the
+   [H01 sequence](#wine-sequence-through-d3d9-stateblock) as a separate
+   heap check. Report which checks actually ran on the 486.
+
+### Speed and memory
+
+Use separate build directories under `build/`. Run the first command
+on the reference revision and the guarded comparison on the candidate.
+For separate checkouts adjust the path to the reference JSON.
+
+```sh
+make CPU=486 B=build/ref PROFILES=486 bench
+test -s build/ref/bench/results.json &&
+  make CPU=486 B=build/new PROFILES=486 BENCH_PREV=build/ref/bench/results.json BENCH_STRICT=1 bench
+```
+
+Check that the report includes the previous `486-20m` results and the
+[SE reference](../BENCH.md#how-we-measure). Keep each run's log, JSON
+and report in a distinct `BENCH_OUT` directory on repeats. Strict mode
+fails before boot if the specified previous file is missing. The strict
+report also rejects a changed system, CPU, QEMU version, RAM size or
+clock shift, a missing or unfinished previous profile, or missing or
+invalid previous values. A missing metric on the new win98rw build
+counts as an incomplete strict run even if the log reaches PROBE done. With no
+previous CI artifact, the non-strict run prints a warning and still
+reports the SE comparison. A reference cannot also be an output.
+The benchmark
+uses Cirrus, IDE and `486,tsc=on` with `-icount shift=5,sleep=off`.
+W32PROBE and DISKBG use this emulated TSC. The normal 486 tests and
+any new functional probes must also work without a TSC.
+
+- Use the existing [thresholds](../../tools/bench/bench.py) for launch,
+  file, message and window times, idle CPU, desktop RAM and image sizes.
+  Strict mode flags a time regression against the previous run only
+  above both 5% and the metric's absolute limit. The corresponding
+  limits are 2% and 64 KiB for desktop RAM, 2% and 4 KiB for each
+  image size, and one percentage point for idle CPU. Check for missing
+  metrics and new losses against SE separately.
+- Track free memory after ten idle seconds, minimum free memory under
+  load and free memory after repeated close and restart. Report kernel
+  stack pages separately. Warm up once and repeat the same workload ten
+  times. Investigate retained allocations that grow with each cycle.
+- For a slow IDE disk use a [roomier test image](#replaying-the-stage-0-probes)
+  and the [DISKBG procedure](../BENCH.md#the-disk-by-interrupt)
+  on each build. The commands below use the default 1 MiB/s limit.
+  Save the output separately for each run and check for `DISKBG done`
+  and all six RDBG rows of 2 MiB each.
+
+```sh
+CPU=486 B=build/waits PROFILE=486 ICOUNT=5 bash scripts/diskbg.sh
+CPU=486 B=build/waits PROFILE=486 ICOUNT= bash scripts/diskbg.sh
+```
+
+Use the first run for the peer's CPU share. Use the second for throughput,
+flush time and the 10 ms timer's worst lateness (`tick_late_max_ms`).
+Repeat with `SET=DISKWAIT=OFF` as a read control. DISKBG currently
+measures the timer during reads and copies. WAITPROB covers writes,
+flushes, an internal read and DLL loads. For each new probe use the same 10 ms timer
+and a ready peer that increments a counter. Record the longest gap
+between counter updates, completed operations and total elapsed time.
+Use the same workload without the competing call to measure the
+scheduler's normal delay.
+
+### Checking the worker interval
+
+Use an instrumented DISKBG only for this check. Keep the six
+operations and their order, the 50 ms work loop and the one-second
+idle calibration. Record host start and end times. Run the same
+guest program on each desktop. Keep the original DISKBG logs for
+the long-term comparison.
+
+1. Count complete rounds of work in the background thread. Record
+   both the full count and the elapsed TSC ticks during calibration.
+   Take a consistent count and timestamp at entry and exit of the
+   reader by retrying if the count changes across the timestamp.
+2. Keep the interval of the outer work loop too. Compare both
+   durations and counts. The reader can finish before the last
+   chunk of work. Check the original integer percentage against
+   its original counters before comparing the two methods.
+3. Compute the rate over the reader's lifetime as
+   `100 × completed rounds during read × calibration ticks /`
+   `(calibration rounds × read ticks)`. Count open and close
+   inside the reader window. Include the size check for CopyFileA.
+   Compare medians and report the lowest rate as well. Keep the
+   work-loop rate separate from processor utilisation.
+4. For elapsed time run again without icount. Use identical drive
+   settings within a series. Record whether each guest writes to a
+   full copy or a temporary overlay. Never pool those results.
+
+### Comparing desktop series
+
+Run `make check-bench` to check the desktop, wait and stack readers without booting a guest.
+Keep the `results.json` from each [desktop benchmark](../BENCH.md).
+After three alternating pairs, point `--prev` at the last accepted series.
+For the original I09 environment, use [the paired series](../bench/i09-paired.json)
+for the first comparison.
+
+```sh
+python3 tools/bench/series.py --prev docs/bench/i09-paired.json \
+    --pair build/control1/results.json build/new1/results.json \
+    --pair build/control2/results.json build/new2/results.json \
+    --pair build/control3/results.json build/new3/results.json \
+    --out build/series.json
+```
+
+The table compares the new median with the fixed [486 reference](../bench/i09-486.json),
+the previous median and the interleaved control. It also reports the worst
+candidate observation. Exit 1 flags a median outside the existing limits
+against any of the three. Exit 2 means the inputs could not be compared.
+The observations array identifies individual runs by pair number
+(starting at one) and role. It lists threshold crossings against fixed
+I09, the previous median and, for a candidate, the control from that
+pair. The win98 entry lists losses against the historical SE profile
+without tolerances. Free RAM is better when higher. The SE QEMU version
+appears separately in win98_qemu. These warnings leave the median exit
+status unchanged. Review them before using the output as the next
+reference.
+
+### Establishing a separate desktop reference
+
+The [local I09 measurements](../BENCH.md#stage-0-on-the-486) use a
+different QEMU version from the one pinned in `scripts/qemu.env`.
+Keep them intact. With another emulator or toolchain, build a separate
+reference once in a clean checkout of `ce08798` with the same tools
+and media as the candidate. Run the same image three times in that
+checkout. Set GITHUB_SHA from that checkout if running inside CI.
+
+```sh
+set -e
+ref_sha=$(git rev-parse HEAD)
+test "$ref_sha" = ce087984552b46f0698f693718fb225f81339498
+make CPU=486 B=build/ref images
+for i in 1 2 3; do
+    GITHUB_SHA="$ref_sha" CPU=486 PROFILES=486 B=build/ref \
+        BENCH_OUT="build/ref/run$i" bash scripts/bench.sh
+done
+```
+
+From the current tree, point `ref` at that build directory. Keep its
+three logs, reports and JSON files. Record the tool versions and the
+hash of `bench.img` alongside the new reference.
+
+```sh
+ref=../reference/build/ref
+mkdir -p build
+python3 tools/bench/series.py --capture "$ref"/run[123]/results.json \
+    --out build/local-fixed.json
+python3 tools/bench/series.py --fixed build/local-fixed.json --prev build/local-fixed.json \
+    --pair build/control1/results.json build/new1/results.json \
+    --pair build/control2/results.json build/new2/results.json \
+    --pair build/control3/results.json build/new3/results.json \
+    --out build/local-series.json
+```
+
+Capture requires at least three distinct individual reports of one
+revision and creates a new file. Both capture and paired comparison
+reject series summaries in place of individual runs. For later comparisons keep `--fixed`
+unchanged and advance only `--prev` to an accepted series. All builds
+must agree on QEMU, CPU, DLL list, RAM and clock shift. Rebuild the
+control with the same tools if any of those differ. The historical SE
+column remains separate.
+
+### Replaying the stage 0 probes
+
+The [I09 desktop reference](../bench/i09-486.json) works as
+`BENCH_PREV=docs/bench/i09-486.json` with `BENCH_STRICT=1`. Check
+[the fixture](../BENCH.md#stage-0-on-the-486) first. On another toolchain
+rebuild the starting commit with the same test files as the candidate.
+Keep the ordinary desktop disk for W32PROBE. For DISKBG prepare a
+second disk with room for over 18 MiB of test data. Use a fresh output
+directory for every series.
+
+```sh
+set -e
+b=build/waits
+make CPU=486 B="$b" BENCH_EXTRA_MIB=26 images
+make CPU=486 B="$b" "$b"/WAITPROB.EXE "$b"/WAITDLL.DLL "$b"/VXDWAIT.EXE "$b"/WAITVXD.VXD
+for i in 1 2 3; do
+    CPU=486 PROFILE=486 B="$b" ICOUNT= bash scripts/diskbg.sh > "$b/on-$i.log"
+    CPU=486 PROFILE=486 B="$b" ICOUNT= SET=DISKWAIT=OFF bash scripts/diskbg.sh > "$b/off-$i.log"
+done
+python3 tools/bench/waits.py disk-on "$b"/on-*.log --prev docs/bench/i09-waits.json --out "$b/on.json"
+python3 tools/bench/waits.py disk-off "$b"/off-*.log --prev docs/bench/i09-waits.json
+```
+
+Run the following with the ordinary desktop disk in `build/new`.
+Use the same test binaries across a pair. The runner works on a copy.
+The probe overwrites `C:\WAITPROB.TMP` and `C:\WAITPROB.INI`.
+
+```sh
+b=build/new
+make CPU=486 B="$b" "$b"/WAITPROB.EXE "$b"/WAITDLL.DLL
+for i in 1 2 3; do
+    CPU=486 PROFILE=486 B="$b" ICOUNT= WAITPROBE=1 bash scripts/diskbg.sh > "$b/wait-$i.log"
+done
+python3 tools/bench/waits.py wait-slow "$b"/wait-*.log --prev docs/bench/i09-waits.json --out "$b/waits.json"
+```
+
+To show all three comparisons, save the interleaved control logs
+with the same case name in a separate JSON. For example, after H02a
+and with the cold build of WAITPROB, run
+
+```sh
+python3 tools/bench/waits.py wait-cold build/control/wait-*.log --out build/control.json
+python3 tools/bench/waits.py wait-cold build/trial/wait-*.log \
+    --fixed docs/bench/i09-followup.json --prev docs/bench/h02a-guard.json \
+    --control build/control.json --out build/trial.json
+```
+
+Use one control per candidate. List logs in corresponding pair order.
+The paired delta is the median of candidate minus control within each
+pair, in the metric's units. For WAITPROB the table adds the write and
+flush times from each boot before computing the median. The JSON keeps
+the original samples. Pass the matching JSON for each case. The
+[reader](../../tools/bench/waits.py) rejects incomplete workloads and
+reports the range and median. It counts a log only once even if it
+has two names, rejecting repeated inputs and output paths that reuse
+an input file. Apply the acceptance rules below to the
+matched cases. For `disk-icount-on/off` set `ICOUNT=5`. For `wait-fast`
+set `DISKBG_BPS=0`. For `wait-plain` also set `PLAIN_486=1` to run
+WAITPROB without a TSC. Keep host load low for wall-clock runs.
+
+Keep the BENCHCFG line from the launcher and WAITCLOCK when present.
+The comparison checks the CPU, memory size, disk limit, instruction
+count setting and disk wait mode against the requested case. Old
+debugcon-only series have no launcher record. Verify those options
+from the saved command for each boot and keep them in a separate
+input set. The reader rejects diagnostic logs with additional timing
+markers such as KFSWAIT, KFLUSH and LOADTRACE, even without BENCHCFG.
+Keep those for phase analysis. For DISKBG require the calibration, all 16 background
+samples, the six transfers in order and the final done marker.
+The JSON stores the two DISKBG calibration counters in log order
+under the case name followed by `-calibration`. For example, inspect
+`disk-on-calibration` when a worker rate looks unusual. Older
+references without these fields still compare the same metrics.
+A worker rate can exceed 100% of its measured idle rate.
+
+For the [paired clocks](../BENCH.md#checking-the-write-clock), rebuild
+WAITPROB with both `-DWAIT_COLD` and `-DWAIT_TSC` in a separate build.
+Use the same slow IDE profile with TSC enabled and no instruction counter.
+Pass `wait-cold-tsc` and `--fixed docs/bench/h02b-clocks.json` to the
+reader. In these logs `ms`, `gap_ms` and `late_ms` use the calibrated TSC.
+`ticks_ms` is the simultaneous GetTickCount interval. Reject logs with a
+missing calibration or a mixed clock source. Keep this diagnostic off
+plain 486 and SE disks.
+
+For the H02b default comparison, use the [full H02a series](../bench/h02a-clocks.json)
+for the previous build. The short H02a table in the clock experiment
+omits some operations. Keep all three current controls separate.
+
+```sh
+python3 tools/bench/waits.py wait-cold-tsc build/control/clock-*.log --out build/control-clock.json
+python3 tools/bench/waits.py wait-cold-tsc build/trial/clock-*.log \
+    --fixed docs/bench/h02b-clocks.json --prev docs/bench/h02a-clocks.json \
+    --control build/control-clock.json --out build/trial-clock.json
+```
+
+[WAITPROB](../../tools/diskbg/waitprobe.c) starts a counter in another
+process and a high-priority 10 ms sleeper. Each interval includes the
+gap from its start and the gap to its end even if the counter never runs.
+A 20 ms grace period lets the sleeper report a delayed wake, so tick
+counts include that tail. The probe checks every byte after flush and
+reopen, reads the last value of a 524,309-byte INI, loads and frees
+[WAITDLL](../../tools/diskbg/waitdll.c), then times a competing load in
+the same process during a 100 ms process attach. Require `WAITPROBE done`.
+These are guest clock observations, including scheduling and clock
+granularity. Trace cache misses and execution addresses separately.
+
+For G10a put [WAITVXD.VXD](../../tools/diskbg/waitvxd.asm) and
+[VXDWAIT.EXE](../../tools/diskbg/vxdwait.c) in the root of another
+disposable boot disk. Run `W98RW /T`, `W32RUN VXDWAIT`, `DONE` in order.
+On SE place the same EXE in StartUp with the VxD at the root. Use one
+instance per boot, plain 486, 20 MiB, IDE, Cirrus, debugcon at 0xE9,
+no network and an external timeout. Check both calls, the peer result
+and `G10a done`. W marks entry into the wait, G the driver's 50 ms
+callback setting the peer's VWIN32 event, P entry into the peer call,
+T the timer claiming the token and R the wait returning. Require WTR
+for the 100 ms event. For the thread case require WGPR and
+`source=peer signals=1 returns=1` after the fix. WGTRP and WGTPR
+both mean the 500 ms fallback won. The probe requires exactly one
+signal and return even on fallback, so completion alone is insufficient.
+
+### Stack and buffer checks for G10b–d
+
+Before enabling a wait in [DIOC dispatch](../../kernel/dioc.c), record
+the addresses of the parameter block, the returned byte count and
+nested locals before sleeping and after resuming. They must still be
+valid at the same addresses. Check IF, FS, general and FPU registers,
+VM and address space with a nested event and with an unrelated IRQ.
+Fail an allocation before entering the driver and count dispatches.
+A failed allocation must leave no stack, pending callback or reference.
+
+To repeat the [synchronous samples](../BENCH.md#g10b-synchronous-stack-samples),
+build `DIOCTEST.VXD` separately with `NASM='nasm -DDIOC_STACK_TRACE'`.
+Run only `W98RW /T TESTVXD.VXD`, `W32RUN DIOCTEST /T` and `DONE` on
+the copy. Run `python3 tools/bench/stack.py build/kernel.map guest.log`
+with the map from that exact kernel. The parser checks the ring-3
+client frame at 72 bytes below the stack top and non-overlapping
+parameter and output buffers. Equal stack tops alone cannot identify
+a build. Preserve the kernel and map checksums. Only the two serial calls can use
+the diagnostic's shared sample buffer. Keep it out of concurrent calls
+and timing runs.
+
+For the first round trip, use the two synchronous code 1 calls in
+[DIOCTEST](../../tests/dioctest.c). Enter before send builds the
+parameter block. Require the six reversed bytes with a 16-byte output
+buffer and error 122 with a four-byte buffer. Check both stack bounds,
+the original caller frame and both physical and unreserved free frame
+counts after each return. Keep the code 11 control on the boot stack.
+
+For [private stack event waits](../BENCH.md#g10b-private-stack-event-waits),
+follow the [isolated build instructions](../../tools/bench/vxdstack/README.md).
+Use the unchanged client and the traced driver in both control and
+`wait`. Require two separate code 11 calls, each with a four-byte
+result, signal counts 1 then 2 and the event's EBP pointing at the
+original client frame. Compare each driver's seven ESP samples and
+its parameter and count pointers with that call's live stack and the
+kernel's own addresses. Check both page counts within each request.
+User code between calls can change the resident set.
+
+For the [peer return](../BENCH.md#g10b-peer-signal-and-return) run the
+[three WAITVXD modes](../../tools/bench/vxdstack/README.md#run-a-win32-peer-while-waitvxd-waits).
+Keep one driver and KERNEL32 throughout. Preserve the same kernel and
+link map for both diagnostic modes. On each boot the event-only request
+must still finish from its timer. Require the second request to return
+from the peer's signal before the fallback only on the diagnostic kernel.
+Check the driver unload after joining the peer. Reject a missing or
+duplicate signal or return, a wrong thread, changed ESP, unbalanced
+pages and any watchdog or panic, even if the final marker survived.
+
+The owner keeps the original boot stack while the peer uses a separate
+ring-0 entry stack. Interrupts can switch the peer into V86. Validate
+the incoming frame size before checking the final protected-mode
+return. To support several outstanding calls, give each its own trap
+frame, continuation and fault recovery state. Repeat with another
+address space and check both clients' buffers after resuming.
+
+For [caller state and faults](../BENCH.md#g10b-caller-state-and-page-faults)
+run VOTEST with [both of its drivers](../../tools/bench/vxdstack/README.md#check-the-callers-state-and-page-faults).
+Require zero in `mask`, `data` and `ctx` for every returned call. A
+faulted call must raise C0000005 at the released page, free its own
+stack and leave the other calls and unused posts in place.
+
+For [three simultaneous waiters](../BENCH.md#g10c-three-waiters-on-one-semaphore)
+use [the same binary pair](../../tools/bench/vxdstack/README.md#compare-semaphore-wake-order-with-windows-98-se-g10c)
+on both guests. Start three threads in order, each with a separate
+handle. Require all three gate callbacks before any signal and one
+thread exit matching the VxD's record before each subsequent signal.
+Change priorities only after all three gates in the last round.
+Compare each boot with a separate SE log using `queue_check.py` with
+`--reference`. Check both frame counts at each allocation and release.
+Reject a fallback even if the returned IDs appear in the expected order.
+
+Repeat with the [dynamic queue](../BENCH.md#g10c-dynamic-queue-on-486)
+and the SCALEVXD workload. Compare one and eight pages per caller on
+20 MiB. Run the one-page case on 8 MiB too. Check that four parked
+calls survive a fifth allocation returning error 8, then reach 40
+callers. Require 40 matching returns per round and zero retained stacks.
+Keep the ordinary kernel hash as a control for thread layout changes.
+
+Measure idle, peak and retained pages for zero, one and four simultaneous
+suspendable calls. As a **budget example**, stacks as large as the
+[32 KiB boot stack](../../kernel/entry.asm) would cost 0, 32 and 128 KiB
+before metadata. Reserving one for every [possible thread](../../kernel/dpmi.h)
+would cost 32 MiB. Measure actual peak depth including IRQs. Exercise
+the wake path when all available stacks are in use.
+
+For [burst signals and termination](../BENCH.md#g10d-burst-signals-and-deferred-termination),
+use the [paired private kernel and KERNEL32](../../tools/bench/vxdstack/README.md#burst-signals-timer-irq-and-deferred-termination).
+Keep separate observations for the return from the VxD, the application
+marker after DeviceIoControl, the thread's exit code and the signalled
+state of its handle. Require all three driver returns, including the
+terminated thread, and exactly two application success markers in the
+termination round. Record differences in order across SE boots.
+
+For [device interrupts and process exit](../BENCH.md#g10d-device-interrupts-and-process-exit)
+use the [same EXE and VxD](../../tools/bench/vxdstack/README.md#check-semaphore-handoff-uart-interrupts-and-last-close)
+in both guests. Record the two markers around service 28h and both
+returns to user code. Check the lower-priority case separately. Require
+an actual UART callback on each IRQ. A fallback through 28h counts as
+no coverage. On win98rw require the physical mask to be restored,
+a single close notification, a refused unload before the timer fires
+and reuse of the resident image on the next two opens. In the retry
+variant require successful unload only after the driver returns. Require a child exit
+code of 42 with no worker application marker, then reopen. Count pages
+on both the signalling and waiting sides.
+
+For [termination from a parent](../BENCH.md#g10d-external-termination-and-nested-calls),
+use the [VXTEST procedure](../../tools/bench/vxdstack/README.md#check-multiple-open-handles-and-external-process-termination).
+Keep a separate record if the worker returns before the first poll is
+logged. Do not require that timing to recur. To verify the
+[G10d rule](../plan/vxd.md#termination-during-a-driver-wait), test both
+orders on the 486 with a controlled signal. In the first run, let the worker
+return to the application before the parent requests termination.
+In the second, hold the signal until the parent observes a successful
+request, exit code 77 and WAIT_TIMEOUT on the process handle. Then
+release the wait. Require one driver return (R), no worker application
+marker (X), complete cleanup and a signalled process handle with code 77.
+
+Use [VRTEST](../../tools/bench/vxdstack/README.md#check-posts-that-race-with-a-wait)
+after any change to parking or selection. It needs one return per post
+and none for an unrelated interrupt.
+
+Use [VTTEST](../../tools/bench/vxdstack/README.md#end-processes-that-wait-for-the-disk-or-share-a-driver)
+after any change to process exit, disk waits or stack release. Require
+`io=1` in rounds 1 and 2, the exact SE trace in all rounds and one
+boot with `reused_busy`.
+
+Use [VCTEST](../../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
+for these two orders and repeat with three workers. Leave the final
+signal outstanding until a second poll still gives 258 and code 77.
+For the mixed case require exactly one X before Z and two forced
+completions. For the busy child require A before Z and the kernel's
+`active=1` on that round alone. Compare the order of driver returns
+separately from the child close relative to the parent's log. Count
+both closes, one unload after the last close, every parked page and
+each release. Run the [ordinary call comparison](../../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+separately from the functional boots.
+
+For [VDTEST](../../tools/bench/vxdstack/README.md#overlap-two-process-exits)
+wait for both driver acknowledgements, then request exit codes 77 and
+78. Both process handles must still time out. Post to child 2 alone.
+Require its driver return, process completion with 78 and unload before
+child 1 completes. Check that one peer still has one unsignalled waiter.
+Poll child 1 again for timeout and code 77 before posting to it. Both
+workers must stay out of application code. Account for one allocation
+and release per child. Repeat with the first signal withheld. Record
+the elapsed time, check that the parent can still poll and stop the
+snapshot externally after VD HELD. Never credit that stop as cleanup.
+
+Run the [suspension and handle probes](../../tools/bench/vxdstack/README.md#suspend-the-primary-thread)
+at both memory sizes. Check `suspended=1` in rounds 7 and 8 and
+`active=1` only in round 8. Do not call ResumeThread to help forced
+exit. Require the two-second process wait to succeed after the post.
+Compare the process and thread results separately. In the ordinary
+case require timeout during suspension and a successful resume.
+Hold the first thread handle across the second launch. Verify both
+thread IDs using the named events and check the first result again.
+
+Require the nested callback to consume its own semaphore while
+the original thread is still blocked. Track the stack of the waiting
+handle separately from the one making the nested call. Check both the
+first handle closing during its own wait and an unrelated handle
+closing while another owns the wait.
+
+Keep buffers valid across another process entering the kernel.
+[Temporary page pins](../../kernel/mm.c) are cleared on the next
+[entry from a program](../../kernel/cpu.c). Check the contents and
+destination of the completed result after another call, process exit,
+last close and reopen. Count dispatch, signal, return and cleanup
+separately. Check that no delayed callback reaches the next open.
+
+### Memory after repeated launches
+
+For [I06](../plan/hardware.md#i-performance) keep the regular 486 bench
+image including `C:\BENCH\FM.EXE` and its FM.INI. On each fresh copy
+start [MEMCHECK](../../tools/diskbg/memcheck.c) from SHELL.INI in place
+of W32PROBE. Run without a TSC, instruction counting or disk throttling.
+
+```sh
+b=build/new
+make CPU=486 B="$b" "$b/MEMCHECK.EXE"
+for i in 1 2 3; do
+    CPU=486 PROFILE=486 B="$b" ICOUNT= MEMCHECK=1 bash scripts/diskbg.sh > "$b/mem-$i.log" || exit 1
+done
+python3 tools/bench/waits.py memory "$b"/mem-*.log \
+    --fixed docs/bench/i09-paired.json --prev docs/bench/h02a-guard.json \
+    --out "$b/memory.json"
+```
+
+Keep [I09 memory](../bench/i09-paired.json) fixed. Replace the H02a
+example with the last accepted build for later comparisons. Use
+`--control` for a separate interleaved series. The probe sleeps ten seconds,
+opens and closes FM once, then repeats ten times. Check the process
+that owns the window, a reply to WM_NULL, exit code zero and both
+handle closes. Log free physical KiB at launch, during timed waits,
+when responsive, ten times at 10 ms intervals, then 100 ms after
+closing. Report the minimum sampled during the ten measured cycles
+and the full sequence after close. Positive retained KiB means less
+free than after warm-up. A transient low between samples may go unseen.
+Use `kernel.map` and [entry.asm](../../kernel/entry.asm) to count
+reserved kernel stack pages separately. These measurements cannot tell
+how deep the stack grew.
+
+### Focused file controls
+
+Build `"$b/INIRACE.EXE"`, `"$b/IOLIFE.EXE"` and `"$b/WRITEC.EXE"` as
+above. Keep these probes off the main disk. On disposable 486 FAT16 copies start W98RW /T and
+run each command via W32RUN, followed by DONE. Require the corresponding
+done marker and no FAIL, panic or watchdog. Check the partition after
+each boot with `fsck.fat -nv`.
+
+- [INIRACE](../../tools/diskbg/inirace.c) needs over 2.5 MiB free.
+  It relies on win98rw's lowest-free handle allocation and must **only**
+  run here. A peer duplicates the opened file, closes the profile's
+  handle mid-read and opens another file in that slot. Check the
+  original committed position, untouched replacement, default string,
+  saved last error and successful reread. No overlap is a failed test.
+  Repeat with `same` to put a duplicate of the original open back in
+  the slot, and with `recycle` to leave no observing alias to hold
+  the kernel handle. In the latter case the original final position
+  cannot be measured. Use `write` and `section` to race the read
+  before updating an INI key or section. Require ERROR_INVALID_HANDLE,
+  an open replacement with unchanged position and an intact original
+  file. To exercise a close during the output phase, use `outkey` and
+  `outsec`. The new destination has already been truncated. Check that
+  its size equals the observed prefix and that the 22-byte replacement
+  is still open and unchanged. For a direct 128 KiB WriteFile use
+  `direct` with a different file and `back` with a duplicate of the same
+  open in the same slot. Require error 6 and the observed prefix count
+  and position. Confirm both [files after exit](../BENCH.md#reusing-a-file-handle-during-output).
+  For `fault` use a separate diagnostic kernel. On a 32768-byte read
+  at position 32768 of the 524307-byte test file, use the usual
+  KIO_TRY with the read length limited to 511. Return E_GEN after
+  those 511 bytes complete and keep the original position and count
+  update. Verify a single error 31 in the kernel log, position 33279
+  through the alias and the caller's default and last error. Use the
+  ordinary unmodified kernel for timing.
+- Build `"$b/IOLIFE.EXE"` for [IOLIFE](../../tools/diskbg/iolife.c).
+  Use one fresh win98rw-only FAT disk per argument with at least
+  1 MiB free and no IOLIFE.INI. Run `two`, `public`, `key`, `section`
+  and `reject` separately. Require IOLIFE PASS for the requested mode
+  and exit zero. MISSED means the required pause or handle reuse was
+  absent. The profile cases observe win98rw's slot allocation. See
+  [the expected file and handle outcomes](../BENCH.md#file-handles-on-thread-exit).
+- [WRITEC](../../tools/diskbg/writecheck.c) `write` checks exact counts,
+  offsets and a concurrent reader on a second open, then flushes and
+  reopens the 2 MiB file. Boot the resulting disk again with `verify`
+  to check every byte and EOF. Use a different copy for `full` and
+  prefill it to about 1 MiB free. This mode needs 64 KiB to 8 MiB free
+  and no other writers. It expects failure with ERROR_DISK_FULL after
+  33279 of 65536 bytes and on a further one-byte append with zero
+  progress. Verify the prefix and restored free space after deletion.
+  Use `fault` on a fresh diagnostic copy for the error-with-progress
+  case. In the FAT branch of W98RW_FS_WRITE, limit the second 32768-byte
+  write at position and size 32768 to 511 bytes once. Match the probe
+  prefix (156, 31, 162, 37) after validating the buffer. If node_write
+  succeeds with 511 bytes, return E_FULL and leave the ordinary cache,
+  position and count updates in place. Require error 112, count, position
+  and size all 33279. The caller continues without seeking, flushes and
+  reopens the file. Verify all 65536 bytes, EOF and the filesystem.
+  Keep this diagnostic kernel off every timing and main disk.
+
+### Comparing write completion on the 486
+
+Build two clean directories. Use the same test inputs on both.
+
+```sh
+make CPU=486 B=build/owned build-kernel build-kernel32 \
+    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=0'
+make CPU=486 B=build/pass build-kernel build-kernel32 \
+    MINGW='i686-w64-mingw32-gcc -DK32_WRITE_PASS=1'
+python3 tests/host/writeyield.py --expect-default 1
+```
+
+Install the matching W98RW.SYS and KERNEL32.DLL together on separate
+disk copies. Require identical kernels. Both builds publish partial
+counts and check handle lifetime across chunk boundaries. With the
+pass enabled, a direct caller below the shared arena can give another
+thread a turn after the final successful chunk if the kernel drained
+cache blocks. The kernel clears the size hint in EDX on that drain.
+ECX reports bytes written. Check failure both before the first byte
+and after partial progress. Never replay a committed prefix. Internal
+profile writes never request this extra pass.
+
+The default includes the final pass. Use `-DK32_WRITE_PASS=0` to
+rebuild the control. `make check-kernel` covers both explicit builds
+and the unconfigured entry point. This host check compiles the real
+write loop with simulated kernel responses. Also run a guest check on each clean disk.
+Build `make CPU=486 B=build/pass build/pass/WRITEPAS.EXE`, copy the
+probe to both disks and run `W32RUN WRITEPAS` with room for two MiB.
+The peer suspends the writer after the count reaches 32768 while its
+instruction pointer is still in KERNEL32. It closes the original handle
+and reuses its slot for a second file. Require `WRITEPASS PASS` with
+the pass enabled. The control should report `MISSED no final pass
+observed` (exit 2). A missed reuse does not test the handoff. On
+each disk check the original pattern through EOF and the replacement
+file containing just `replacement`.
+
+Run the [file cases](#focused-file-controls) and the [two clocks](../BENCH.md#checking-the-write-clock)
+on each build. Preserve a clean disk per run. For WRITEC verify the
+same written disk on the next boot. Compare the largest gap for the
+write separately from the flush and check the sum of their times in
+each run. The extra pass does not change synchronous flushes.
+
+For a [writeback failure](../BENCH.md#h02b-writeback-retry), save the
+return value and last error before querying the file position. Retry
+without rewriting data. Check the bytes on FAT outside the guest and
+again after a cold boot. Verify that adding the reader to a copy leaves
+the target file unchanged. Reopening in the original guest can read
+clean cache entries for data never written to the disk. Keep this
+negative control separate from the partial WriteFile case above.
+
+For a [direct overwrite](../BENCH.md#h02b-rejected-direct-overwrite-on-the-486)
+use three existing 96 KiB files on disposable FAT16. Flush the
+original contents. Change the first 32 KiB in one WriteFile and
+flush only the first file. Attempt a single 96 KiB WriteFile
+starting at zero with a different pattern. In a diagnostic kernel
+refuse the first direct data transfer on each file. Keep a clean
+control. Check the result, byte count, error and position, then
+compare the entire file before and after FlushFileBuffers. Repeat
+the full overwrite only on the third file. Inspect the raw files
+before reboot and verify the exact contents independently of FAT
+consistency. Refusal before submission and partial completion are
+different tests.
+
+### Checking the file node limit
+
+Build `make CPU=486 B=build/nodes build/nodes/NODECAP.EXE`. Run the
+same executable on fresh disposable disks. Use W32RUN on win98rw.
+Keep the E9 log and verify the FAT separately after shutdown.
+
+The probe requires a new C:\NODECAP directory and holds up to 300
+distinct files open. For a table limit, require error 4. After
+closing one file the rejected name must be absent and CREATE_NEW
+on the same name must succeed. Require `NODECAP done` and exit zero.
+Record the count independently. A guest reaching 300 opens exits
+with code 2 and supplies no evidence about a failed create.
+Keep the [capacity comparison](../BENCH.md#h02b-capacity-check-before-create)
+separate from the two-volume test. The latter holds one extra handle.
+
+For the [SE lower bound](../BENCH.md#h02b-capacity-on-windows-98-se),
+run the original binary first. In a separate source copy change both
+occurrences of 300 in `tools/diskbg/nodecap.c` to 8192 (array size
+and limit message). Rebuild the same target and run on a second
+fresh FAT32 snapshot. Record the E9 message for each run. Reaching
+the larger limit gives no evidence about error handling on SE.
+
+To check [FATFSD](../cleanroom/fatfsd.md), build
+`make CPU=486 B=build/nodes build/nodes/FSDCAP.EXE`. Use a second
+disposable IDE volume on D with neither FSDA.DAT nor
+`Second file through IOS.dat` present. C must have room for a new
+FILLS directory. Run `W32RUN FSDCAP` after starting the kernel.
+Set `W98RW_FATFSD=Cd` before starting W98RW. Require both
+the kernel C mount and `fatfsd: D: FAT16 through IOS`. Hold the C
+files open when attempting CREATE_NEW on D. Check both a short and a
+long name. Release one slot, look up the name and retry once. Refill
+the slot before the next case. Require both lines to show error 4,
+present=0 and retry=0, then `FSDCAP done` and exit zero. Check for
+the four bytes `test` in each file on D after shutdown.
+
+Separately, with space in the table,
+refuse one handle allocation for each name in a private build.
+Require error 8 on that request and successful creation on retry.
+Preserve existing opens and replaces at the limit when they share a
+node. Verify both volumes independently after shutdown.
+
+### Checking file state after a failed close
+
+Use disposable FAT volumes on plain 486 with 20 MiB. Keep the fault
+in the test kernel. Compare with a no-fault run of the same program.
+These checks supplement the [write controls](#focused-file-controls).
+
+1. Write 32760 bytes, flush, append one to three bytes within the
+   same cluster and close the last handle. Give each file a different
+   pattern. Refuse zero, one or two directory updates on the zero-reference
+   node. Record every attempted update through success. Record the
+   close result separately.
+2. On one copy wait 2400 ms, reopen and verify, then boot the same
+   data with the normal kernel and a read-only probe. Compare size
+   and bytes with a direct FAT read. Run a separate read-only FAT
+   check even when [all lengths match](../BENCH.md#h02b-metadata-at-final-close).
+3. On another copy repeat the [immediate operations](../BENCH.md#h02b-operations-after-close).
+   Try rename before reopening file 2. Open, read, close and delete
+   file 3. Log the first return and error before retrying a failure
+   after 2400 ms. Recreate the deleted name with a different size
+   and pattern. Also try deletion without an intervening reopen.
+   A successful retry cannot erase an earlier compatibility failure.
+4. For persistent failures use [a separate model](../BENCH.md#h02b-file-node-limit)
+   first. Fail reads and writes of directory entries separately. Close
+   128 files, check the latest pending length, try a different volume
+   and compare sync with remount before recovery. Check that rejected
+   creates leave no directory entry. Check both sequential opens and
+   handles held open together. Confirm in a guest before acceptance.
+5. For a two-disk guest check, give the disposable second disk both
+   a distinct sector 0 and a distinct FAT volume serial. Require both
+   BIOS mappings and the expected FAT16 mounts on ata0 and ata1 in
+   the boot log. Require a nonzero failure count on injected runs.
+   [Clones with matching IDs](../BENCH.md#h02b-two-disk-controls)
+   left the drives with DOS and never reached the kernel test.
+
+### Portable loader controls
+
+Build the optional probes under a fresh directory. For example
+
+```sh
+b=build/loader486
+make CPU=486 B="$b" "$b"/FILECTRL.EXE "$b"/WRITEC.EXE "$b"/WAITDLL.DLL \
+    "$b"/LOADTEST.EXE "$b"/LOADPEER.DLL "$b"/LOADFAIL.EXE "$b"/LFPRIV.DLL \
+    "$b"/LFSHARE.DLL "$b"/LFBAD.DLL "$b"/LFNEED.BIN
+```
+
+Use a separate disposable disk for each command. Copy the first five
+files to C:\ for FILECTRL and the last five to C:\ for LOADFAIL.
+Keep LFNEED.DLL absent. Run with a host timeout and collect E9 in
+QEMU. On win98rw use W98RW /T with W32RUN, followed by DONE. On
+Windows 98 SE start the EXE directly on a copy. Keep production and
+timing disks free of these files.
+
+- FILECTRL writes three new INI files and runs WRITEC twice and
+  LOADTEST once. Check all nine INI rows and the three child exit
+  codes, even if the parent prints `FILECTRL done`. The two write
+  tests use different processes for writing and reopening. Compare
+  [the SE observations](../BENCH.md#h02-controls-on-windows-98-se).
+  LOADTEST also works alone. Check C:\LOADTEST.LOG and exit zero.
+  Use `/G` only with the [private diagnostic barrier](../BENCH.md#h03a-forced-loader-overlap).
+- Run LOADFAIL once per copy. On win98rw use `/T`, then `/W` on
+  another copy to delay each process callback. Use no option on SE.
+  Check C:\LOADFAIL.LOG, C:\LFPRIV.LOG and C:\LFSHARE.LOG. Require
+  `LOADFAIL PASS`, parent exit zero and child exits 41 and 42.
+  The missing import is supplied after two errors. A failed attach
+  must leave no visible module. Check callback counts across retry,
+  last release, exit and reload against [SE](../BENCH.md#h03b-failure-and-retry-controls).
+  A delayed callback must return from Sleep before the count is read.
+
+#### Competing loads before opening a DLL
+
+Build `make CPU=486 B="$b" "$b"/LOADRACE.EXE` and install the EXE
+alongside WAITDLL.DLL, LOADTEST.EXE and LOADPEER.DLL on a fresh disk.
+Use `W32RUN LOADRACE` on win98rw and `LOADRACE.EXE` on SE. Run only
+one instance at a time. The named events are shared with LOADTEST.
+
+In both cases a competing thread loads WAITDLL and the independent
+LOADTEST process loads and frees LOADPEER. The first thread then calls
+LoadLibrary. In the keep case require the same handle and a live module
+after one release. In the drop case the competing thread must have
+removed its mapping before the first thread continues. Both cases
+check all five imports, final removal and a new load after release.
+Require the two E9 records ending in `peer=0 imports=5 fresh=1 remaining=0`
+in keep then drop order, followed by `LOAD14 PASS`.
+
+For a private diagnostic DLL only, `/G` moves the barrier inside
+LoadLibraryA before the first file open. The test passes K or D,
+the requesting thread ID and the stage and resume handles in H14_GATE
+as three eight-digit hexadecimal fields following the case letter.
+The designated thread must own the loader once, outside a static load.
+Check that WAITDLL is absent, release the lock, signal stage and wait
+up to eight seconds for resume. Reacquire the lock, revalidate ownership
+and look up the module afresh. Expect one attached reference for keep
+and no mapping for drop. Preserve the last error. Do not carry any
+module pointer across the wait or install this hook in the default DLL.
+
+#### Normal exit of the loading thread
+
+Build `make CPU=486 B="$b" "$b"/LDOWNER.EXE "$b"/LDGATE.DLL`.
+Copy both files to the root of a disposable C drive. On win98rw
+run `W32RUN LDOWNER /T` under the same host timeout. On the SE
+reference run `LDOWNER.EXE` without the trace option. Collect
+`C:\LDOWNER.LOG` and the process exit code.
+
+LDGATE signals the main thread from process attach and waits for
+a stop request. The main thread checks the owner is still running,
+then asks it to return after LoadLibraryA. Require exit code 41
+from the worker in both cases. On success the process still holds
+one reference and the DLL records one thread detach. On refusal
+expect error 1114 and no visible module. In both cases a fresh load
+must have a zero detach count and the last unload must remove the
+name. Require `LDOWNER PASS` and process exit zero. All waits have
+a 12 s guest limit. The fixture deliberately blocks in DllMain.
+This does not test forced termination or measure load performance.
+
+#### Forced exit inside process attach
+
+Build a separate set for [the forced owner test](../BENCH.md#h03b-process-attach-after-forced-exit).
+
+```sh
+b=build/loader486
+make CPU=486 B="$b" "$b"/forced/LDOWNER.EXE "$b"/forced/LDGATE.DLL \
+    "$b"/forced/O9REPORT.EXE
+```
+
+Use only these three files at the root of a fresh disposable disk.
+The DLL and EXE names overlap the normal test. Run `W32RUN O9REPORT`
+on win98rw or O9REPORT.EXE on the SE copy with a host timeout.
+The reporter starts LDOWNER twice, first with /F and then with /C.
+Require two zero child exits and the final `O9REPORT done` on E9.
+Compare both embedded logs with O9STOP.LOG and O9CLEAN.LOG.
+
+The first child terminates its own worker after LDGATE signals entry
+into process attach. Require worker exit 55 with entry signalled and
+success clear. After resetting the signals, the same-process retry must
+find the same handle without signalling entry or success, and the name
+must remain after release. Do not call exports on that handle. The
+second child must see no previous module and both signals on load.
+After its release the name must be absent. Check the signals and handles
+even when the observer exits successfully.
+
+### Tracing stage 0
+
+Use fresh build directories. Keep the release image and all original
+measurements. The kernel and loader switches below are compile-time
+diagnostics. Use the ordinary toolchain's CC and MINGW commands with
+these extra flags. For example, with the cross compilers on PATH:
+
+```sh
+b=build/trace486
+make CPU=486 B="$b" images "$b"/WAITPROB.EXE "$b"/WAITDLL.DLL \
+    CC='i686-elf-gcc -DKFS_WAIT_TRACE -DWAIT_PC_TRACE' \
+    MINGW='i686-w64-mingw32-gcc -DK32_LOADER_TRACE'
+CPU=486 B="$b" PROFILE=486 WAITPROBE=1 WAIT_PC_LOG="$b/trace.pc" \
+    bash scripts/diskbg.sh > "$b/trace.log"
+```
+
+To force a cold INI read rebuild only the probe with
+`make -B CPU=486 B="$b" MINGW='i686-w64-mingw32-gcc -DWAIT_COLD' "$b/WAITPROB.EXE"`.
+Rerun on a new disk copy and keep both log files under different names.
+Repeat on a release system with only the probe changed. Compare that
+series with `tools/bench/waits.py wait-cold` and
+`--prev docs/bench/i09-followup.json`. The reader checks for the
+2 MiB displacement marker to prevent mixing the two workloads.
+
+- KFSWAIT aggregates consecutive operations by kernel handle through
+  close, operation change or commit. Time covers execution inside
+  the calls. `pace_ms` covers synchronous drains. Cache hits and misses
+  include metadata and exclude speculative slot probes. `may_wait`
+  counts eligible thread calls, including retries.
+- LOADTRACE filters the absolute WAITDLL path. Divide PIT counts by
+  1193.182 for milliseconds. Map time includes mapping and relocation
+  before imports and attach. Explicit read time excludes demand faults.
+  The load with `refs=2` is the contender.
+- WAITPC uses debug port 0xE8 and records the effective client PC
+  when an IRQ finds another address space already runnable. It never
+  calls `ct_ready`, which can wake a waiter. Resolve each PC against a
+  KERNEL32 linker map made with the same diagnostic flags. The
+  `vendor=1` rows use the return address at the vendor stub. An IRQ
+  held off during a synchronous operation samples its return, so avoid
+  inferring duration from the number of such rows.
+
+### Where to trace the waits
+
+H08a starts with the intervals above. A gap measures the impact on a
+runnable peer. Attribute it to a particular instruction only after tracing.
+
+- In [file.c](../../w32/kernel32/file.c) trace each 32 KiB call through
+  [kio.c](../../kernel/kio.c) and the block cache. Retry a miss only
+  before side effects. At a completed write boundary keep the offset,
+  object identity and bytes committed. Release cache ownership before
+  sleeping and recheck the handle. In [profile.c](../../w32/kernel32/profile.c), the large INI already
+  has a private buffer. Keep the shared prepared copy out of the wait,
+  pin the original file and check for reuse before completing a chunk.
+- [LoadLibraryA](../../w32/kernel32/api.c) holds the process loader lock.
+  Trace reads, provisional imports, callbacks and last unload. Let an
+  independent process run without publishing partially linked modules.
+  Never drop the lock across partial changes to the module table.
+- [DIOC dispatch](../../kernel/dioc.c) keeps call parameters and the
+  returned count on the caller's stack. Preserve the frame, owner and
+  device until completion. Check re-entry from pending events and nested
+  calls. Review timer preemption, I/O wake and the watchdog together in
+  [threads.inc](../../kernel/dpmi/threads.inc) before allowing a switch.
+
+### Accepting a step
+
+Alternate reference and candidate for three pairs, starting each from
+identical copies of the input data. Report the median and worst run per metric.
+Repeat noisy boot or disk results before drawing a conclusion. Keep
+the original logs even if a repeat passes.
+
+- For a latency fix, require a smaller median of the per-run maximum
+  pauses in the affected case, with the same completed work. If the
+  difference is within run-to-run variation, collect more pairs before
+  claiming a gain. For a previously blocked VxD, require completion and
+  peer progress on every run.
+- Stop on a new compatibility failure, a repeatable benchmark regression,
+  lower sustained throughput outside the control's variation,
+  slower game updates outside that variation, or a growing resource leak.
+  Isolate the first failing change before allowing more switching points.
+- Attach the measurements to the task evidence. Include both comparisons,
+  the worst pause, throughput, idle and peak memory, remaining differences
+  from SE and unrun checks. A faster run cannot offset wrong results.

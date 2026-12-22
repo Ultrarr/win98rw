@@ -1,0 +1,72 @@
+{
+  "description": "Direct transfer order trial. Plain 486, 20 MiB, same DCOVER and KERNEL32 as earlier. Control clean. Drop refuses before submission. Before and after write 17 sectors then return failure on the first transfer for each file. See docs/BENCH.md.",
+  "sha256": {
+    "dco-control.c": "80729a8d80187e87c8f245625c8b208b7b526e10235e1bc04abf7eab725a2d18",
+    "dco-drop.c": "64c5035b36cb377988edd7be49c76a6b27663f59a10b18f697ad2b29cb326a8c",
+    "dco-before.c": "8c23258cbb2707d30bd2c201cb7a1cc548f314e114cf117fea3d308f0034a2de",
+    "dco-after.c": "c15c8e6e0e20a90964f81d1085e97dce0e449c36816b3d8ba98df707d276cab3",
+    "DCOVER.EXE": "81f28f7eb144596944c1a861fd3c9dca01620e9f9107296f953239756fd75033",
+    "dcorder.py": "5c5b26a344a3e450b1748eac676c0df88798fc89dc5f267c5b647e2c51f5e934",
+    "dcorderstage.py": "7b857088080644a0e10e118aae0723aba74535cd671d3400697d9c0c4694cf3e",
+    "dcorderstage.ps1": "437066c1233c83145429239930a8874eb6aef1599fffd65290f5be9562198dcb",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxddcocontrol.img": "60e4d2200860227215c18e8867ac043b8c2ad12cbd1f3efd3ab56905db6d9efb",
+    "dcocontrol/W98RW.SYS": "d5f60bfe58c043335e2fe8ef1532ff82e43af238f9ce96e2966ea3b6367e8bc9",
+    "vxddcocontrol-da1.log": "933d435290b782841c099f348a581516d6afefc3c6cd51c94282c9e424e09400",
+    "vxddcodrop.img": "a0143c6388227a48d131df9aaf4782d24696fa425dda05e92d4f9dd65b184366",
+    "dcodrop/W98RW.SYS": "d28e908b46a04aceca590fbee649ef48271781fea44de4aa8daf5e958a2c4645",
+    "vxddcodrop-da1.log": "fbc4b1b31f9609fb326406095aec64829fd259c1716433cd8b785d13c1eb5e96",
+    "vxddcobefore.img": "12822943bb4d7c78264f95c84898ee0b22cb70b7175524709d4832714242ae50",
+    "dcobefore/W98RW.SYS": "3291b898e11bdf0f4b3fa731aea4044227a66e78600d6b2dc5e819dda6e73bc0",
+    "vxddcobefore-da1.log": "cabd7d2302ea99c54cfb60ea7b01bfb4ba51531e5e3fc090491014f9bf98ca48",
+    "vxddcoafter.img": "55d00ebedfef3246c750991fb035839d98e04753f3fe4d6541e8409955cede9c",
+    "dcoafter/W98RW.SYS": "e4541185a13029ee91ffeaaaf8f3751254bce58ec079f7012509fc1fc5fdd29e",
+    "vxddcoafter-da1.log": "c0f3e05e91179b1b6e75ff430404b4406c5a7d383b3cd6eb5d0b94fda0c640a9",
+    "vxddcocontrol-da1-run.fsck": "aa26ba91eafbc35f502ae4804ea4b2e430acabfafd4f90991c90a89671078566",
+    "vxddcodrop-da1-run.fsck": "1a6f9a5e09710ed89c22865db1a350b4120250726c06a87a7655a59fe72e8be3",
+    "vxddcobefore-da1-run.fsck": "5b45057943b76e5c5f7d3f238524fae2bf80003b35864a6e733fda4c5f297057",
+    "vxddcoafter-da1-run.fsck": "f092c4ee28bfbbff4e85d884409e59c2b19971347a67c6dd4f9074bb41c8fe10"
+  },
+  "cases": {
+    "control": {
+      "lines": ["DCOVER case=1 ok=1 error=0 count=98304 pos=98304", "DCOVER case=1 before=0 after=0", "DCOVER case=2 ok=1 error=0 count=98304 pos=98304", "DCOVER case=2 before=0 after=0", "DCOVER case=3 ok=1 error=0 count=98304 pos=98304", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "first_32k": [
+        [0, 0, 32768],
+        [0, 0, 32768],
+        [0, 0, 32768]
+      ],
+      "fsck": 0
+    },
+    "drop": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "DCOVER case=1 before=0 after=0", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "DCOVER case=2 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "first_32k": [
+        [0, 32768, 0],
+        [0, 32768, 0],
+        [0, 0, 32768]
+      ],
+      "fsck": 0
+    },
+    "before": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "DCOVER case=1 before=32768 after=32768", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "DCOVER case=2 before=32768 after=32768", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "DCOVER case=3 before=32768 after=32768", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 32768, 0],
+      "first_32k": [
+        [0, 24064, 8704],
+        [24064, 0, 8704],
+        [0, 0, 32768]
+      ],
+      "fsck": 0
+    },
+    "after": {
+      "lines": ["DCSKIP request=1 lba=13991 sectors=64", "DCOVER case=1 ok=0 error=998 count=0 pos=0", "DCOVER case=1 before=8704 after=8704", "DCSKIP request=2 lba=14183 sectors=64", "DCOVER case=2 ok=0 error=998 count=0 pos=0", "DCOVER case=2 before=0 after=0", "DCSKIP request=3 lba=14375 sectors=64", "DCOVER case=3 ok=0 error=998 count=0 pos=0", "DCOVER case=3 before=0 after=0", "DCOVER done", "dpmi: client exits with code 0"],
+      "wrong": [0, 0, 0],
+      "first_32k": [
+        [0, 24064, 8704],
+        [0, 32768, 0],
+        [0, 0, 32768]
+      ],
+      "fsck": 0
+    }
+  }
+}

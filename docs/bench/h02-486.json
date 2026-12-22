@@ -1,0 +1,121 @@
+{
+  "description": "H02 controls at ce08798 + I09. rel0 is the fixed kernel32. h02a is the rejected replay experiment. guard only watches existing switches. See docs/BENCH.md.",
+  "sha256": {
+    "rel0/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "h02a/KERNEL32.DLL": "9644531c451776848a5627a5ce7ea6427c0c3da71a5d135234b1b7a0afa8862f",
+    "fault/W98RW.SYS": "8438f81bdc639de3f296833aeef9769d712a56e167c8ea2a2282ce6bcff20d5c",
+    "guard/INIRACE.EXE": "269c34c954c4018393e4d4d98ed6eef54a76197340f75200ab0d20176548cd40",
+    "fault/INIFAULT.EXE": "141fddd56a9e84dd42d4d03740f28b8a883d89ba2ebe405383eef022d1416f4c",
+    "probes2/WRITEC.EXE": "33fa56aa9bd7d4897dcc5e13a4507e3f1d600bf775ef88e25bea6b36e440f202",
+    "waitcold.img": "e3f31981ab8c63056049ce4fe1e2f2a5068b33d830983cd6fa693247c1d5d432",
+    "waitprob1.img": "3be50ba144e1ebac38f2a5ba585d87b780302d85db48dd663cfcc52f245cb44c",
+    "testallg.img": "9bdcdf0a445fa1b8003411cd13311159aa7035a99d069723df8705843c94fd87",
+    "bench0g.img": "da93b5a6897a856efd3c9c0c1873f5957544f621ef8f01767b81735451139a69"
+  },
+  "control": {
+    "ini.ms": [180, 187, 175],
+    "ini.peer": [2484939, 2530115, 2701474],
+    "ini.gap_ms": [6, 7, 8],
+    "ini.ticks": [18, 18, 18],
+    "ini.late_ms": [6, 5, 2],
+    "memory.before_kb": [14804, 14804, 14804],
+    "memory.loaded_min_kb": [14788, 14788, 14788],
+    "memory.after_kb": [14804, 14804, 14804]
+  },
+  "rejected": {
+    "ini.ms": [313, 338, 386],
+    "ini.peer": [6323188, 7121077, 5590487],
+    "ini.gap_ms": [4, 9, 2],
+    "ini.ticks": [31, 33, 33],
+    "ini.late_ms": [3, 3, 20],
+    "memory.before_kb": [14732, 14768, 14768],
+    "memory.loaded_min_kb": [14716, 14752, 14752],
+    "memory.after_kb": [14732, 14768, 14768]
+  },
+  "logs": {
+    "vxdinid-1": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=4294967295 result=missing count=7 error=74565", "INIRACE FAIL replacement touched error=6"],
+      "sha256": "4de72c994982138e3485af536a3faefeae9f4b250ac22c60b0404a5a2d3b9ea4"
+    },
+    "vxdinid-2": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=4294967295 result=missing count=7 error=74565", "INIRACE FAIL replacement touched error=6"],
+      "sha256": "b14f0d0f984b9a37fac989ebc465b57fe0ecefdb2a4e16a8e6acac3c3c0a82f0"
+    },
+    "vxdinid-3": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=4294967295 result=missing count=7 error=74565", "INIRACE FAIL replacement touched error=6"],
+      "sha256": "fe28950c99c36a9aabc6b5cea0f5400df0c6024d619de6abb004b6e55128c89e"
+    },
+    "vxdini1d-1": {
+      "lines": ["INIRACE seen=0 pos=32768 alt=0 result=missing count=7 error=74565", "INIRACE done"],
+      "sha256": "be4b5c4375eef7c34ed9523804218881ed92d997bedcc56afeb9b02d5df9f2e1"
+    },
+    "vxdini1d-2": {
+      "lines": ["INIRACE seen=0 pos=32768 alt=0 result=missing count=7 error=74565", "INIRACE done"],
+      "sha256": "be86aa5cd57bde4ddd405ebc493cbf5186476484b0b385a506ea29f4c21e6661"
+    },
+    "vxdini1d-3": {
+      "lines": ["INIRACE seen=0 pos=32768 alt=0 result=missing count=7 error=74565", "INIRACE done"],
+      "sha256": "66532f91b52d7c5370a607e1e04faaa6d4d63bf495cc23b97770b5b6fa907634"
+    },
+    "vxdfaultd-1": {
+      "lines": ["H02 forced error 31, bytes 511, next 33279", "INIFAULT seen=0 pos=33279 result=missing count=7 error=74565", "INIFAULT done"],
+      "sha256": "92b811adc00c8f4ce1f72212a5d0233d496faed6c0e127aebe7980f03053f069"
+    },
+    "vxdfaultd-2": {
+      "lines": ["H02 forced error 31, bytes 511, next 33279", "INIFAULT seen=0 pos=33279 result=missing count=7 error=74565", "INIFAULT done"],
+      "sha256": "2ab1ef1729f1cdb982408c0ac943938d58ccda38a30ddf646940f31cca349b40"
+    },
+    "vxdfaultd-3": {
+      "lines": ["H02 forced error 31, bytes 511, next 33279", "INIFAULT seen=0 pos=33279 result=missing count=7 error=74565", "INIFAULT done"],
+      "sha256": "950f8d34ebfe661b3b59a387d3ce9a1bdcd0ed98f8417ac7ef4524a7bb594fd1"
+    },
+    "vxdpersist2-1": {
+      "lines": ["WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0"],
+      "sha256": "bc350ab3298bad5ff0cb1178a181b6f65ec50b72def3c075ffe07f7f9977586f",
+      "fsck_fat": 0
+    },
+    "vxdfull2-1": {
+      "lines": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"],
+      "sha256": "22ebd87bef429033f863308acc36abbb2624c6f469a0997805a7ce99c659247a",
+      "fsck_fat": 0
+    },
+    "vxdverify-1": {
+      "lines": ["WRITEC verify bytes=2097152", "WRITEC done"],
+      "sha256": "0b4730306eb192687a69531383e7708cd8c328972c2183ec2c29f6df3688b236",
+      "fsck_fat": 0
+    },
+    "vxdar-o": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=4294967295 result=missing count=7 error=74565", "INIRACE FAIL replacement touched error=6"],
+      "sha256": "5141cdb751a7bc3097f4e98506115ab089f98890b8629cfe0c847d52cb2ef150"
+    },
+    "vxdarg-n": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=0 result=missing count=7 error=74565", "INIRACE done"],
+      "sha256": "86d7943f27a4ef5dea954df4829bff76ec98c35e06b084d69d4bcc2ce627164e"
+    },
+    "vxdas-o": {
+      "lines": ["INIRACE seen=32768 pos=524307 alt=4294967295 result=ok count=2 error=74565", "INIRACE FAIL replacement touched error=6"],
+      "sha256": "5f8570d5968661f85b47ff2feb35bc6db9369ec19000da6088dd0b1429dc33e6"
+    },
+    "vxdasold-n": {
+      "lines": ["INIRACE seen=0 pos=524307 alt=4294967295 result=ok count=2 error=74565", "INIRACE FAIL replacement touched error=6"],
+      "sha256": "351b9bb68a7dc0b6d64916d2bb4f18d5f31ad19793dc25c854d972cab882ed40"
+    },
+    "vxdasg-n": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=32768 result=missing count=7 error=74565", "INIRACE done"],
+      "sha256": "d3409dba2fb732371f0a01b0aee521034ce5728f1bdeef8f9a5f3df44bc6bac3"
+    },
+    "vxdak-o": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=4294967295 result=missing count=7 error=74565", "INIRACE FAIL replacement touched error=6"],
+      "sha256": "193f178f15d0a7a3b61da6263071899159856442ab3627ca7cf82e3e06ff7677"
+    },
+    "vxdakg-n": {
+      "lines": ["INIRACE seen=32768 pos=32768 alt=0 result=missing count=7 error=74565", "INIRACE done"],
+      "sha256": "3eb6235807ae6032374afea3058f792d86c9165f951faa48c2a87a7e74414671"
+    },
+    "vxdfaultdg-n": {
+      "lines": ["H02 forced error 31, bytes 511, next 33279", "INIFAULT seen=32768 pos=33279 result=missing count=7 error=74565", "INIFAULT done"],
+      "sha256": "202e0acd570ae505b80fc634b450510e278a920336dad44aed9eef7b7ab35ba8"
+    }
+  }
+}

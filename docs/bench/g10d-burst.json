@@ -1,0 +1,223 @@
+{
+  "source": "559c01a",
+  "platform": "QEMU TCG 486, IDE, Cirrus, no networking or icount. SHA-256 hashes.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "se_base": "f814fbef87b674e417cbdddd28569c3ff30dc93818b7c21c44bcfb771d8b7f51",
+  "se_overlay": "b3caa2561f52dde43085e90d6f028d285507314839c146e05788529cda162fff",
+  "rw_base": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "pair": {
+    "VBTEST.EXE": "cfc0535958d017511ed276df4803a596b5c65b3da5399e01c386e16f935b32cb",
+    "BURSTVXD.VXD": "61ac595e99b4a8e9e0b56ab79cf3db7f51dc345e15967428810708f30e8cb7a0"
+  },
+  "rw_files": {
+    "W98RW.SYS": "3bb4753f643e2509d1e1cf2cadd0168261199717904d6f65c523f5f4383d14dd",
+    "kernel.map": "bab3a6fc61c52cdb4cb9a646abd3669f6c6898d3a46ad7bc2e687af49c3910ca",
+    "KERNEL32.DLL": "1a765d00e1a0cd7e525bed2f7c30ab955339df63826240326d4a98e5075f7f4d"
+  },
+  "checker": "15b967dd77eb422ab40381065ceb233292aa66063859d002f0fe0bf4ec813d80",
+  "boots": [
+    {
+      "guest": "SE",
+      "boot": 1,
+      "ram_MiB": 20,
+      "log": "03ea33d7cf3c1b4a62a89bf8ef6916353611537f9ee3cc0f21092ab542f27be2",
+      "orders": [
+        "213",
+        "231",
+        "231",
+        "231"
+      ]
+    },
+    {
+      "guest": "SE",
+      "boot": 2,
+      "ram_MiB": 20,
+      "log": "a193299dc225eee9ffa4ac042fe29b2075dad56d42dc985f70b6639c0e939f29",
+      "orders": [
+        "231",
+        "231",
+        "231",
+        "231"
+      ]
+    },
+    {
+      "guest": "win98rw",
+      "ram_MiB": 20,
+      "test": "burst",
+      "log": "69d18a4eed334c682b1d67abf9ad63398fae15ffd6526e52e181993c2df68f01",
+      "staged": "2f61604b9d74d94bad9cc62caa0ebb44375868d49efc0473be44d5d7b517eba3",
+      "post": "8d5df53ab7bd385038a4922d5c035d7d3ece10b197e1660bed3ad96a39c69bab",
+      "client_exit": 0,
+      "fsck": "1f8e4bff091b920236fc063ebd496e257ee7dea8da1486992620d4c54f194995",
+      "fsck_exit": 0,
+      "orders": [
+        "231",
+        "231",
+        "231",
+        "231"
+      ],
+      "irq_posts": [
+        0,
+        3,
+        0,
+        0
+      ],
+      "depth_bytes": [
+        1016,
+        860,
+        860,
+        860
+      ],
+      "cancelled": [
+        0,
+        0,
+        1,
+        0
+      ],
+      "released_pages": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "vs_SE": [
+        {
+          "differences": [
+            {
+              "observed": "231",
+              "reference": "213",
+              "round": 1
+            }
+          ],
+          "exact_order_match": false,
+          "orders": [
+            "213",
+            "231",
+            "231",
+            "231"
+          ]
+        },
+        {
+          "differences": [],
+          "exact_order_match": true,
+          "orders": [
+            "231",
+            "231",
+            "231",
+            "231"
+          ]
+        }
+      ]
+    },
+    {
+      "guest": "win98rw",
+      "ram_MiB": 8,
+      "test": "burst",
+      "log": "10f4fb75b8da3be1b82f5feca6264f2ba8a7dce34d2a4e924eb1ad18b7972795",
+      "staged": "b1bec537659629d7d947036ce3872d9c80c75e538a321eb15ff34a5b568e7e8c",
+      "post": "24cc8a9848beb113e40c343ff4cdbf2c59a196ceb664a6f7e574d78c521b8924",
+      "client_exit": 0,
+      "fsck": "1f8e4bff091b920236fc063ebd496e257ee7dea8da1486992620d4c54f194995",
+      "fsck_exit": 0,
+      "orders": [
+        "231",
+        "231",
+        "231",
+        "231"
+      ],
+      "irq_posts": [
+        0,
+        3,
+        0,
+        0
+      ],
+      "depth_bytes": [
+        1016,
+        860,
+        860,
+        860
+      ],
+      "cancelled": [
+        0,
+        0,
+        1,
+        0
+      ],
+      "released_pages": [
+        3,
+        3,
+        3,
+        3
+      ],
+      "vs_SE": [
+        {
+          "differences": [
+            {
+              "observed": "231",
+              "reference": "213",
+              "round": 1
+            }
+          ],
+          "exact_order_match": false,
+          "orders": [
+            "213",
+            "231",
+            "231",
+            "231"
+          ]
+        },
+        {
+          "differences": [],
+          "exact_order_match": true,
+          "orders": [
+            "231",
+            "231",
+            "231",
+            "231"
+          ]
+        }
+      ]
+    },
+    {
+      "guest": "win98rw",
+      "ram_MiB": 20,
+      "test": "QUEUEVXD",
+      "log": "1bf3c9681c46922078c5804843a78f5e090bada1f0e3c5c5c1c858f29c091768",
+      "staged": "a286b826bb18e95ad4fcb519436ab112262dd7d643a0a4815aa3302c4dc9ca8b",
+      "post": "09d49abf6b7c5a1cf0abd400b42471de10481b43b2c7308fd3e6b88d87b89b7d",
+      "client_exit": 0,
+      "fsck": "1f8e4bff091b920236fc063ebd496e257ee7dea8da1486992620d4c54f194995",
+      "fsck_exit": 0,
+      "resumed": [
+        3,
+        3,
+        3
+      ]
+    },
+    {
+      "guest": "win98rw",
+      "ram_MiB": 8,
+      "test": "SCALEVXD",
+      "log": "04e5316161a6bf35f8f50c723284706be24b6277171a5251f223374aa592b103",
+      "staged": "5ec353a5519e5e6759209d40c26a01c934e51e733052ebf03476cd05a0ebcd2e",
+      "post": "57c057f430366b5df4891d8022d681fe0638d01e1881fdf9207bfd1465da9694",
+      "client_exit": 0,
+      "fsck": "1f8e4bff091b920236fc063ebd496e257ee7dea8da1486992620d4c54f194995",
+      "fsck_exit": 0,
+      "resumed": [
+        40,
+        40
+      ]
+    }
+  ],
+  "common": {
+    "rounds": [
+      "three consecutive posts",
+      "unrelated callback then three timer posts",
+      "terminate waiter 2, post twice, check handles, post once",
+      "repeat first round with new threads"
+    ],
+    "termination": "Initial wait 258, code 77. After two posts waiters 2 and 3 completed, 1 still blocked. Final application return mask 5 and victim exit code 77.",
+    "all_rounds": "3 admissions, 3 signals, 3 driver returns. Each ID returned once. On win98rw no retained stack pages."
+  }
+}

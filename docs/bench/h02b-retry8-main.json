@@ -1,0 +1,71 @@
+{
+  "description": "Transfer retry and KIO commit errors, default i486 kernel with KERNEL32 reporting KIO commit errors. Local main boots plain 486 20 MiB with the longer host timeout. See docs/BENCH.md.",
+  "main": {
+    "testallretry8-c1": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29722,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad95; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 204.77,
+      "w16fail_refusals": 2,
+      "wav_ms": 43882
+    },
+    "testallretry8-c2": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29722,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad95; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 194.39,
+      "w16fail_refusals": 2,
+      "wav_ms": 40229
+    },
+    "testallretry8-c3": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29722,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad95; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 196.77,
+      "w16fail_refusals": 2,
+      "wav_ms": 39962
+    }
+  },
+  "sha256": {
+    "testallretry8.img": "68fe15d1f525e0a7dbf81529073b984081c006184e8372c643e78c74ae457992",
+    "retry8/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "retry8/W98RW.SYS": "9ef0ecd5c7a1d562d390e89144a3cd5dacd9c65a42fcd37bf525deb813d90890",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "testallretry8-c1.log": "d26ce5bd14b501350fab94ae1e87226859bed6db1ae60095740300a1f8f59f48",
+    "testallretry8-c1.wav": "b5963f9d93171611aa350a16e02deccc83d7a2bd470c942b0c9a177d387b7099",
+    "testallretry8-c1-hd.fsck": "ab32cff68edcfe40443aa67ba7ee38b10ea94cc79976001a1d31aebb9a0360ee",
+    "testallretry8-c2.log": "90baf8673d1110386dbd0297586d98b7423917bdd655a132cdceeb28ef4dda8d",
+    "testallretry8-c2.wav": "37b804a4dbad329d32987c0bde7b55e82916846dda1efae44a95d9ec8b95f330",
+    "testallretry8-c2-hd.fsck": "fe6a4914f26ba749a0f687cdb91a0833bfd814cbe5fe41f1880da9015ea70376",
+    "testallretry8-c3.log": "1dde047d13bd8a1ff0baaa469e8d4704f776fba649508c06e19ff071a82626cf",
+    "testallretry8-c3.wav": "781629cc5c4825a706af5aebeb52c2a6e0f07810ce47564ec5e4d1d33013740b",
+    "testallretry8-c3-hd.fsck": "348d9ae2c5b37863d70b98bff3a179d60c8ddccbb9d50ac6c162f2e823ea2c9a"
+  },
+  "kernel32_pe": {
+    "arch": "i386",
+    "base": "0xbff70000",
+    "size_image": 299008,
+    "imports": [],
+    "exports": 571,
+    "names_ordinals_sha256": "c847860a2eeefd5a8e014c88d6e28f9247b6bc5f88bde524d0075144d6b03862"
+  }
+}

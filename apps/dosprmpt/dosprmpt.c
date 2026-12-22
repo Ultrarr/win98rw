@@ -12,7 +12,7 @@
  *
  * The mouse: while a DOS program uses INT 33h, the pointer and buttons
  * over the window go to it (the kernel's mouse for DOS windows,
- * kernel/vmouse.c, draws its cursor in the text). Otherwise, or with
+ * kernel/vmouse.c, draws its text cursor only full screen). Otherwise, or with
  * Shift held, dragging marks a block of text, as QuickEdit does in
  * Windows 98: Enter or the right button copies it to the clipboard, Esc
  * drops it, and the right button with nothing marked pastes the
@@ -148,6 +148,7 @@ static struct dw *D;                    /* the window being handled */
 static int cw = 8, ch = 16;             /* character cell in pixels */
 static HFONT font;
 static int test_mode;                   /* DOSPRMPT /T */
+static int test_keys;                   /* /T /K: QEMU supplies the keystrokes for MOUSTEST */
 static int standalone;                  /* DOSPRMPT.EXE: quit with the last window */
 static int windows;                     /* open DOS windows */
 static HINSTANCE inst;                  /* the EXE, or the DLL (DllMain) */
@@ -1152,6 +1153,15 @@ static int screen_has(const char *s, int col0)
     return 0;
 }
 
+/* Only full-screen DOS masks the yellow X on blue under the pointer. */
+static void check_mouse_cell(int code)
+{
+    const BYTE *p = scr + 16 + (12 * 80 + 40) * 2;
+    if (!(scr[3] & 1) || scr[0] != 3 || cols != 80 || rows != 25 ||
+        (scr[11] & 3) != 3 || p[0] != 'X' || p[1] != ((scr[3] & 2) ? 0x61 : 0x1E))
+        test_fail(code, "MOUSTEST cursor over X in mode 3");
+}
+
 /* a pixel of the window's picture (a DAC index); -1 outside */
 static int gfx_px(int x, int y)
 {
@@ -1306,7 +1316,43 @@ static int gfx_step(int *step)
 static void test_step(void)
 {
     static int step, ticks;
+    static DWORD returned;
+    static const char *command;
+    static int sent;
     ticks++;
+    /* DosVmKeys acknowledges scan bytes queued for IRQ 1, not characters
+     * read by COMMAND.COM. The BIOS holds only 15 characters. Wait for
+     * the root prompt and the echo of each short burst, including the
+     * last one before Enter. In particular, type IF only after START /W
+     * has returned and the next prompt is on the screen. */
+    if (command) {
+        if (ticks > 300)
+            test_fail(56, "the shell did not echo the typed command");
+        if (pend_n || !have_screen || !(scr[3] & 1) || scr[5] >= rows ||
+            scr[4] != 4 + sent || scr[4] >= cols)
+            return;
+        const BYTE *line = scr + 16 + 2 * scr[5] * cols;
+        if (line[2] != ':' || line[4] != '\\' || line[6] != '>')
+            return;
+        for (int i = 0; i < sent; i++)
+            if (line[2 * (4 + i)] != (BYTE)command[i])
+                return;
+        if (command[sent] == '\r') {
+            type_text("\r");
+            command += sent + 1;
+            sent = 0;
+            if (!*command)
+                command = NULL;
+        } else {
+            char part[9];
+            int n = 0;
+            while (n < 8 && command[sent] && command[sent] != '\r')
+                part[n++] = command[sent++];
+            part[n] = 0;
+            type_text(part);
+        }
+        return;
+    }
     switch (step) {
     case 0:                             /* the shell's prompt */
         if (ticks == 1) {               /* the title: our string, any language */
@@ -1317,7 +1363,7 @@ static void test_step(void)
                 test_fail(9, "the window title is not the resource string");
         }
         if (screen_has(":\\>", 0)) {
-            type_text("echo dosprompt ok\r");
+            command = "echo dosprompt ok\r";
             step = 1, ticks = 0;
             e9("DOSPRMPT: the shell runs in the window\r\n");
         } else if (ticks > 300) {
@@ -1330,13 +1376,79 @@ static void test_step(void)
             e9("DOSPRMPT: typed keys run a command\r\n");
             if (!vm_mouse || !vm_paste)
                 test_fail(11, "W98RW_DosVmMouse, W98RW_DosVmPaste");
-            type_text("moustest /t\r");
+            command = "moustest /t\r";
         } else if (ticks > 300) {
             test_fail(2, "typed command did not run");
         }
         break;
     case 10:                            /* MOUSTEST has the mouse, its cursor shows */
         if (screen_has("MOUSTEST: READY", 1) && (scr[11] & 3) == 3 && !pend_n) {
+            check_mouse_cell(57);
+            if (!vm_has_mouse() || (!test_keys && !vm_request_full(vm)))
+                test_fail(58, "MOUSTEST full-screen request");
+            if (test_keys)
+                e9("DOSPRMPT: input dosfull\r\n");
+            step = 13, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(13, "MOUSTEST did not take the mouse");
+        }
+        break;
+    case 13:
+        if (scr[3] & 2) {
+            check_mouse_cell(59);
+            if (test_keys)
+                e9("DOSPRMPT: input dosmode\r\n");
+            else
+                type_text("f");
+            step = 14, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(60, "MOUSTEST did not go full screen");
+        }
+        break;
+    case 14:
+        if ((scr[3] & 2) && screen_has("MOUSTEST: FULL", 1)) {
+            check_mouse_cell(61);
+            if (test_keys && ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_MENU)) & 0x8000))
+                test_fail(69, "Alt or Enter still down in full screen");
+            if (test_keys)
+                e9("DOSPRMPT: input dosback\r\n");
+            else if (!vm_full(vm, FALSE))
+                test_fail(62, "MOUSTEST back into the window");
+            step = 15, ticks = 0;
+        } else if (ticks > 300) {
+            test_fail(63, "MOUSTEST did not finish the full-screen mode set");
+        }
+        break;
+    case 15:
+    case 16:
+        if (!(scr[3] & 2) && GetForegroundWindow() == main_wnd) {
+            if (test_keys) {
+                /* A repeated Enter can take the screen back after a brief
+                 * return. Wait past even the longest keyboard delay. */
+                if (step == 15) {
+                    returned = GetTickCount();
+                    step = 16;
+                }
+                if (GetTickCount() - returned < 1200)
+                    break;
+                if ((GetAsyncKeyState(VK_RETURN) | GetAsyncKeyState(VK_MENU)) & 0x8000)
+                    test_fail(67, "Alt or Enter still down after Alt+Enter");
+                e9("DOSPRMPT: Alt+Enter round trip: PASS\r\n");
+            }
+            check_mouse_cell(64);
+            if (test_keys)
+                e9("DOSPRMPT: input dosread\r\n");
+            else
+                type_text("r");
+            step = 17, ticks = 0;
+        } else if (step == 16) {
+            test_fail(66, "MOUSTEST lost the window after Alt+Enter");
+        } else if (ticks > 300) {
+            test_fail(65, "MOUSTEST did not return to the foreground");
+        }
+        break;
+    case 17:                            /* DOS has sampled B800h before the mouse moves */
+        if (screen_has("MOUSTEST: BACK 1E58 6158 1E58", 1)) {
             DWORD cell = (DWORD)(cw | ch << 8);
             int x = 10 * cw + cw / 2, y = 5 * ch + ch / 2;
             if (!vm_has_mouse())
@@ -1348,7 +1460,7 @@ static void test_step(void)
             e9("DOSPRMPT: MOUSTEST has the mouse, clicked at 10, 5\r\n");
             step = 11, ticks = 0;
         } else if (ticks > 300) {
-            test_fail(13, "MOUSTEST did not take the mouse");
+            test_fail(68, "MOUSTEST did not verify the windowed cell");
         }
         break;
     case 11:
@@ -1400,7 +1512,7 @@ static void test_step(void)
             step = 20, ticks = 0;
             if (!vm_gfx)
                 test_fail(19, "W98RW_DosVmGraphics");
-            type_text("gfxtest /t\r");
+            command = "gfxtest /t\r";
         } else if (ticks > 300) {
             test_fail(18, "the pasted command did not run");
         }
@@ -1415,7 +1527,7 @@ static void test_step(void)
         if (screen_has("GFXTEST: PASS", 1) && !(scr[3] & 0x20) && !D->f_shown_gfx) {
             e9("DOSPRMPT: GFXTEST ran in the window\r\n");
             step = 28, ticks = 0;
-            type_text("cls\rdpmitest /t\r");
+            command = "cls\rdpmitest /t\r";
         } else if (ticks > 300) {
             test_fail(37, "GFXTEST did not pass in the window");
         }
@@ -1424,7 +1536,7 @@ static void test_step(void)
         if (screen_has("DPMITEST: PASS", 1) && screen_has("In a DOS VM with a host", 1) && !pend_n) {
             e9("DOSPRMPT: DPMITEST ran in the window\r\n");
             step = 29, ticks = 0;
-            type_text("cls\rc:\\w4g\\w4gtest\r");
+            command = "cls\rc:\\w4g\\w4gtest\r";
         } else if (ticks > 400) {
             test_fail(38, "DPMITEST did not pass in the window");
         }
@@ -1435,7 +1547,7 @@ static void test_step(void)
             step = 30, ticks = 0;
             if (!vm_vcpi)
                 test_fail(40, "W98RW_DosVmVcpi");
-            type_text("cls\rvcpitest /t /w\r");
+            command = "cls\rvcpitest /t /w\r";
         } else if (ticks > 600) {
             test_fail(39, "the DOS/4GW program (C:\\W4G\\W4GTEST.BAT) did not pass in the window");
         }
@@ -1446,7 +1558,7 @@ static void test_step(void)
             step = 31, ticks = 0;
             if (!vm_winreq || !vm_windone)
                 test_fail(51, "W98RW_DosVmWinRequest");
-            type_text("cls\rwinxtest /t\r");
+            command = "cls\rwinxtest /t\r";
         } else if (ticks > 300) {
             test_fail(41, "VCPITEST /W: no VCPI answer, or no MS-DOS mode offer after it");
         }
@@ -1455,7 +1567,7 @@ static void test_step(void)
         if (screen_has("WINXTEST: PASS", 1) && wx_seen && !pend_n) {
             e9("DOSPRMPT: WINXTEST started Windows programs from the window\r\n");
             step = 32, ticks = 0;
-            type_text("cls\rstart /w winxw exit 7\rif errorlevel 7 echo start-w-ok\r");
+            command = "cls\rstart /w winxw exit 7\rif errorlevel 7 echo start-w-ok\r";
         } else if (ticks > 600) {
             test_fail(52, "WINXTEST did not pass in the window");
         }
@@ -1476,7 +1588,7 @@ static void test_step(void)
             EmptyClipboard();
             SetClipboardData(CF_TEXT, g);
             CloseClipboard();
-            type_text("cls\rcliptest /t\r");
+            command = "cls\rcliptest /t\r";
         } else if (ticks > 400) {
             test_fail(53, "START /W WINXW EXIT 7 did not set ERRORLEVEL 7");
         }
@@ -1513,7 +1625,7 @@ static void test_step(void)
     case 3:
         if (!(scr[3] & 2) && GetForegroundWindow() == main_wnd) {
             e9("DOSPRMPT: full screen and back into the window\r\n");
-            type_text("exit\r");
+            command = "exit\r";
             step = 4, ticks = 0;
         } else if (ticks > 300) {
             test_fail(6, "the window did not get the screen back");
@@ -1818,7 +1930,11 @@ void __stdcall start(void)
     const char *a = args_of(GetCommandLineA());
     if ((a[0] == '/' || a[0] == '-') && (a[1] == 'T' || a[1] == 't') && (a[2] == ' ' || !a[2])) {
         test_mode = 1;
-        a += 2;
+        a = args_of(a);
+        if ((a[0] == '/' || a[0] == '-') && (a[1] == 'K' || a[1] == 'k') && (a[2] == ' ' || !a[2])) {
+            test_keys = 1;
+            a = args_of(a);
+        }
     }
     if (!DosPromptOpen(a)) {
         if (went_dos)

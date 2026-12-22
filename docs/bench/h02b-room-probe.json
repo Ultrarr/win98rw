@@ -1,0 +1,46 @@
+{
+  "description": "Optional FSDCAP.EXE built from tools/diskbg/fsdcap.c, QEMU 486 20 MiB. Identical executable. C on KFS, D on FATFSD. See docs/BENCH.md.",
+  "sha256": {
+    "room/FSDCAP.EXE": "ce6d975e8a85d63949552da59a62b74a6bce98a582024bdec22116b099cc2ba4",
+    "roomprobe.py": "bf6d9541dbdb8f53724e5601e28044060b2ac49ae0c908063679772c894c6aaf",
+    "roomprobe.ps1": "34305c1638fb4a1b6b57973789bcf7d2127a81c117715eff7bb20b42cc8d69af",
+    "press-D3.img": "2b0dfc8caae816df8e97da1be872bb22b0e7d3029365c7b35169a02d9b4d647c",
+    "capfsdboot.py": "d1ab4b20550bc2ce90e44fe873c1cf6680cfdd86080882b57e5cd47216950f20",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "vxdfsdprobe486.img": "3da9084dc4c6ee76ecdeee53b6311a74b1cc4c0dd45c33e04ae293bcd0a02b99",
+    "vxdfsdprobe486-z2.log": "9651f4f19078095fff1bf80898321005b03d63e843718db0af66ca051f68edf9",
+    "vxdfsdprobe486-z2-run.fsck": "ba9325c35b6c04b3430dae02c809bf57e3a887487b87cab30a357549210b5cf6",
+    "vxdfsdprobe486-z2x-run.fsck": "2a2237000721ca889279ad992f67865e7df868ba5a4405f0eee20e85cdd50776",
+    "cap/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "vxdfsdprobecap.img": "add2aab03e72e1be386d0808250340e77d7c534f49e74510fbd40a2190cec622",
+    "vxdfsdprobecap-z2.log": "d5204647a5a6154a8e9b05bf755c654c5d1ce52e2cdad7d267205951a2154a44",
+    "vxdfsdprobecap-z2-run.fsck": "f24da16e04ba3549c7d00446fc128b2d8d52a13fa6101e7e41e1ac5ce15e1c7b",
+    "vxdfsdprobecap-z2x-run.fsck": "5769351a453ba59bed5873eaebf539f5568745885f2728e2f0668e5f7f707a9f",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "vxdfsdproberoom.img": "c44a767eeb399ad0762545e24aff15fde1f6d75720a03e7b5eea2c0d6e1d9fda",
+    "vxdfsdproberoom-z2.log": "b3def78e3534cabcb77a0120e0791206c18d84f35c777942bbb2c186e3ab1232",
+    "vxdfsdproberoom-z2-run.fsck": "eafeef9c96a87c0d422c146625984ee75c3b81238b253dc85a1eb31821b0ee5f",
+    "vxdfsdproberoom-z2x-run.fsck": "7c001acdb3f1c474d49eb888da5844588241c2840ee16887b73428499d128405"
+  },
+  "cases": {
+    "vxdfsdprobe486-z2": {
+      "lines": ["FSDCAP D:\\FSDA.DAT count=124 error=4 present=1 retry=80", "FSDCAP D:\\Second file through IOS.dat count=124 error=4 present=1 retry=80", "FSDCAP FAIL create or retry", "dpmi: client exits with code 1"],
+      "bytes_on_disk": [0, 0],
+      "fsck": [0, 0]
+    },
+    "vxdfsdprobecap-z2": {
+      "lines": ["FSDCAP D:\\FSDA.DAT count=124 error=4 present=1 retry=80", "FSDCAP D:\\Second file through IOS.dat count=124 error=4 present=1 retry=80", "FSDCAP FAIL create or retry", "dpmi: client exits with code 1"],
+      "bytes_on_disk": [0, 0],
+      "fsck": [0, 0]
+    },
+    "vxdfsdproberoom-z2": {
+      "lines": ["FSDCAP D:\\FSDA.DAT count=124 error=4 present=0 retry=0", "FSDCAP D:\\Second file through IOS.dat count=124 error=4 present=0 retry=0", "FSDCAP done", "dpmi: client exits with code 0"],
+      "bytes_on_disk": [4, 4],
+      "fsck": [0, 0]
+    }
+  },
+  "source_sha256": "6db65100f10b414aeb40e1973e41210b7a2a172c9dcf5df21c1f57b8d7824856"
+}

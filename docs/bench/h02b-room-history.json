@@ -1,0 +1,217 @@
+{
+  "description": "Repeated boots of unchanged desktop images on QEMU 486 with TSC, 20 MiB, icount 5, snapshots. start_ms is the guest tick timestamp. boot_ms is the calibrated TSC result. See docs/BENCH.md.",
+  "sha256": {
+    "bench.img": "4d217673b4a17de8313f43dbdf2bd21b4b0c6c308d246763adce709da722cf48",
+    "bench-001.log": "53ce099617324c2edf9053a210b8ee74c0f081937ca4c9e1c7b47f0631c18733",
+    "bench-002.log": "6d5d39072c9a730a6696875b9e4b47fbaf8139feb7561c5cc4010e336baaab36",
+    "bench-003.log": "50a22e74e914d61ab9adbb41f115a697c1b0aeac6974db377f3490319d3d5e56",
+    "bench-ref1.log": "9b2b18d4f1ba894a9b81f20c7918230ed7c5cc9fd24447770772021dae1ee0c9",
+    "bench-ref2.log": "3d361c4ca8da77200afa3e98565338a79a63ac1981077819a30c0535f526603a",
+    "bench-ref3.log": "5c2bed86e09b99cde4a5dc167c73bd423d7d7e401aee2965e2680e5053da26a8",
+    "bench-cr1.log": "bae6a827fc73351666b06f47fc92e2952b7075111a6c2c3b2ca62911d4746ab4",
+    "bench-cr2.log": "f0aef538f03ec371eb8cd0b892155ae37a62160f46018f3a8304a791db65c30f",
+    "bench-cr3.log": "fa7f39302a5d8df860a6dc02babf749e5434fec95c86b53a2478040e7b0a620f",
+    "bench-st1.log": "3ec3d64ce538decec4782721d328c9f7273d29e759ebda9f922a16333bc9ab31",
+    "bench-st2.log": "c52a905dd34fa6115d6daed6a68f987c1cc982273daa8e63ba3a77edd33dfd32",
+    "bench-st3.log": "4635e8f1f83f0535d14ce3091cd8fd17ca39473214f2858dc63fae7183639b17",
+    "bench-np1.log": "3d141caf79a8e8287dcbb166c65a5a1b2f380ec683e2d5f0c9d38d6182dd560e",
+    "bench-np2.log": "2be51878f240114b8dedd008e889a9f3e5773c9ec90fa77dbe86e6e67a17e4e4",
+    "bench-np3.log": "2f21e7e865e925f6d303a2d0045a2bab9e3a65dd71e691009d9f465bea176713",
+    "bench-rp1.log": "8bb991c8bb8915e4896b0f3f28e269f8ea70bb787e3ac7c3bf86ba978b27ff0d",
+    "bench-rp2.log": "1f9d6242044482b531d4d724b2b5079929e5b7cb32ccd883dde27a5c67158900",
+    "bench-rp3.log": "d12e15d909a1af2bcc3c212a815e023f2bb40db7533dedf4d0785b78274391c3",
+    "bench0s.img": "4bea79788ff9b93056f43b60886f681a9561e0b8a235f254aa07985f073f095f",
+    "bench0s-st1.log": "9fdf258a7ae1dc9b6abf303ce7b53d6f32ecba73b0b927d7dec2fb102ad7f6fc",
+    "bench0s-st2.log": "fe6adc0233afe70147d8b2293c41a8c9da312f2487983b0a929e9847526d3e65",
+    "bench0s-st3.log": "384eddc6ae8fa77ed4852ad22684682211ac2d3afa8f8afbced3395f123d21a5",
+    "bench0s-np1.log": "02f9625472c05086528f6aa4cdaa2b44549963fe1df09c99f16865b0375b45f1",
+    "bench0s-np2.log": "6c5bede04fe887d43abcd69238d925afed7a076c7210a784a635036d43e16847",
+    "bench0s-np3.log": "9432bb470526f9241d8d43da7d7bd838143b71aa811ff51106158c5264a93795",
+    "bench0cap.img": "d890fa2a8aaf7b90dfabbf2d690c6dd6bf6614d7cb24979e7660f89bd9049445",
+    "bench0cap-np1.log": "2e65cdb92e0cfaa6dc136fda9bd476d1930e2fe63403e6a6fb80e071b353d076",
+    "bench0cap-np2.log": "c0704d7a2b8a3551853e87ce28fd147922247e80514636438e2a477ffb787341",
+    "bench0cap-np3.log": "d0c955bf6eca3339daeddaca60c0ab41a0a5679ccf54f8c55f2aa2e48b274d69",
+    "bench0cap-rp1.log": "94cf4e7b190ef981b85e887014a563cbaf1f7b2e6620cec4de8083b43fd042bf",
+    "bench0cap-rp2.log": "752ede826563a05247152c02107f17d7c1f1f297b32fcdb8e771df3c9f2ac7d3",
+    "bench0cap-rp3.log": "7eab1a6124a6af033144fbb43b6917dbc8565aa500b451dcecd598b0d463b97f",
+    "bench0room.img": "b440aa2abb615abb52c10eea7a11792f7b2ea787f2a885e463e9a78334591c9a",
+    "bench0room-rp1.log": "7827071a9b01ce228953316abf5a7592a5896d3fc8d4dcd57aa8f20a6fb2a3df",
+    "bench0room-rp2.log": "b49a174167ecdfdca426af95b91603df8b7787a26560787d60801b2cdf0d2718",
+    "bench0room-rp3.log": "0b638396c6a90084a32ba3709bb1c0a218f5012b6dbf3dc947906e24bb3507b3"
+  },
+  "series": {
+    "bench": {
+      "bench-001": {
+        "boot_ms": 2697.344,
+        "start_ms": 434,
+        "host_seconds": 87.05
+      },
+      "bench-002": {
+        "boot_ms": 2702.643,
+        "start_ms": 434,
+        "host_seconds": 134.89
+      },
+      "bench-003": {
+        "boot_ms": 2704.202,
+        "start_ms": 441,
+        "host_seconds": 123.08
+      },
+      "bench-ref1": {
+        "boot_ms": 3266.688,
+        "start_ms": 994,
+        "host_seconds": 44.88
+      },
+      "bench-ref2": {
+        "boot_ms": 2696.607,
+        "start_ms": 433,
+        "host_seconds": 49.52
+      },
+      "bench-ref3": {
+        "boot_ms": 2742.652,
+        "start_ms": 477,
+        "host_seconds": 45.88
+      },
+      "bench-cr1": {
+        "boot_ms": 3650.994,
+        "start_ms": 1213,
+        "host_seconds": 44.84
+      },
+      "bench-cr2": {
+        "boot_ms": 2748.781,
+        "start_ms": 476,
+        "host_seconds": 45.78
+      },
+      "bench-cr3": {
+        "boot_ms": 2711.042,
+        "start_ms": 439,
+        "host_seconds": 43.64
+      },
+      "bench-st1": {
+        "boot_ms": 3981.642,
+        "start_ms": 1653,
+        "host_seconds": 43.89
+      },
+      "bench-st2": {
+        "boot_ms": 2983.789,
+        "start_ms": 711,
+        "host_seconds": 41.72
+      },
+      "bench-st3": {
+        "boot_ms": 2968.675,
+        "start_ms": 696,
+        "host_seconds": 42.23
+      },
+      "bench-np1": {
+        "boot_ms": 4087.155,
+        "start_ms": 1705,
+        "host_seconds": 39.2
+      },
+      "bench-np2": {
+        "boot_ms": 2980.585,
+        "start_ms": 708,
+        "host_seconds": 41.83
+      },
+      "bench-np3": {
+        "boot_ms": 2925.667,
+        "start_ms": 654,
+        "host_seconds": 39.58
+      },
+      "bench-rp1": {
+        "boot_ms": 6882.037,
+        "start_ms": 4446,
+        "host_seconds": 43.27
+      },
+      "bench-rp2": {
+        "boot_ms": 2754.419,
+        "start_ms": 490,
+        "host_seconds": 42.5
+      },
+      "bench-rp3": {
+        "boot_ms": 3038.119,
+        "start_ms": 766,
+        "host_seconds": 39.19
+      }
+    },
+    "bench0s": {
+      "bench0s-st1": {
+        "boot_ms": 2869.585,
+        "start_ms": 599,
+        "host_seconds": 44.09
+      },
+      "bench0s-st2": {
+        "boot_ms": 2871.809,
+        "start_ms": 600,
+        "host_seconds": 42.64
+      },
+      "bench0s-st3": {
+        "boot_ms": 2922.093,
+        "start_ms": 651,
+        "host_seconds": 40.78
+      },
+      "bench0s-np1": {
+        "boot_ms": 4031.027,
+        "start_ms": 1539,
+        "host_seconds": 39.47
+      },
+      "bench0s-np2": {
+        "boot_ms": 2870.417,
+        "start_ms": 599,
+        "host_seconds": 42.0
+      },
+      "bench0s-np3": {
+        "boot_ms": 2761.846,
+        "start_ms": 490,
+        "host_seconds": 39.33
+      }
+    },
+    "bench0cap": {
+      "bench0cap-np1": {
+        "boot_ms": 3263.425,
+        "start_ms": 936,
+        "host_seconds": 41.83
+      },
+      "bench0cap-np2": {
+        "boot_ms": 2871.995,
+        "start_ms": 600,
+        "host_seconds": 42.67
+      },
+      "bench0cap-np3": {
+        "boot_ms": 2726.376,
+        "start_ms": 454,
+        "host_seconds": 40.08
+      },
+      "bench0cap-rp1": {
+        "boot_ms": 3332.616,
+        "start_ms": 1011,
+        "host_seconds": 45.39
+      },
+      "bench0cap-rp2": {
+        "boot_ms": 2871.474,
+        "start_ms": 599,
+        "host_seconds": 42.94
+      },
+      "bench0cap-rp3": {
+        "boot_ms": 2873.438,
+        "start_ms": 601,
+        "host_seconds": 39.2
+      }
+    },
+    "bench0room": {
+      "bench0room-rp1": {
+        "boot_ms": 3596.387,
+        "start_ms": 1214,
+        "host_seconds": 43.62
+      },
+      "bench0room-rp2": {
+        "boot_ms": 2864.99,
+        "start_ms": 592,
+        "host_seconds": 43.49
+      },
+      "bench0room-rp3": {
+        "boot_ms": 2926.438,
+        "start_ms": 653,
+        "host_seconds": 39.97
+      }
+    }
+  }
+}

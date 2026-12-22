@@ -1,0 +1,172 @@
+{
+  "source": "5f585f2 + private suspended-controller lab",
+  "platform": "QEMU TCG 486, IDE, Cirrus, two null UARTs, no network or icount. SHA-256 hashes.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "rw_base": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "se_base": "f814fbef87b674e417cbdddd28569c3ff30dc93818b7c21c44bcfb771d8b7f51",
+  "kernel": {
+    "W98RW.SYS": "a4885fe17b5c4bd17b01d9811cadef2930485a853f82ec092df1ed120b051d66",
+    "KERNEL32.DLL": "9b708e16ee47ffebdb9491816df270d4acf151ecd381de1ef84948f9abdccb2b",
+    "kernel.map": "df745e0627c1b6b08c5e251f061f2b2f7f29750140a082545422b6ea3e021bcc"
+  },
+  "drivers": {
+    "EXITVXD.VXD": "e5e5f99c8379b4a88479fbe8a337827126a3a0ab0397891bbb5525fc7b0f739b",
+    "EXITVXB.VXD": "7be3c7523640d51c44ec9db1f0bd4d189e23b0aefd9df46ae23f7302176a8692"
+  },
+  "startup": {
+    "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+    "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+    "VCAUTO.BAT": "94c8cb070aded98ef06eeeba4891780a8b363cdbd7e52a40ef78dd579a3ef974",
+    "VDAUTO.BAT": "e0a523b7820201a0e75531a7a4589ca30789f9234e64caef037c082d4a77c3d8"
+  },
+  "checkers": {
+    "controlled_check.py": "96dea3aab71b60fe28efd4123393777b8a7423728a92f53b1bf1b57ff3dcbd23",
+    "dual_check.py": "a7c60e2be36e9a49fe33ce7abfd234e37fec0b36c378a1324f2678c11c32bb4b"
+  },
+  "profiles": {
+    "controlled": {
+      "exe": "VCTEST.EXE",
+      "sha256": "044d24c088936377d83789087203bb645bb05bfa4bc313eda7dabed5aa02f984",
+      "se_log": "2726c9eb9eb3469bf2cdd0f2373b485c957711bec0e0d5008dbd620ba941c578",
+      "se_overlay": "9c08d5dda4f80a2273fafb8c6b69257dd9b13d5aa214194ae54053fa7aabde2b"
+    },
+    "late": {
+      "exe": "VCTEST.EXE",
+      "sha256": "90d70530ae25c032f8e978c3f9577319dd8700a2c447c9417a6753fe28a0ed5f",
+      "se_log": "eb18a3468de827ab44ae317339ae68b43b5c968b414197f0b6ee06aeae4e88ff",
+      "se_overlay": "5c754d39d0d05502c56ab1c814020c6189363728916952924a0b562d2fcc4df2",
+      "se_ms": 31648
+    },
+    "dual": {
+      "exe": "VDTEST.EXE",
+      "sha256": "7747706dc5ab9de589023c81e97257765a4d745cec2cc76c392db5aa02e8174f",
+      "se_log": "873cd9ed61831e8178ec4e68fc496746ad2eabde26bf093a6bfb1dd0741c3973",
+      "se_overlay": "f3e51f8fd3686c936a0de32cfd8df7800b29cad22e599afb63bed596e5e47e1e"
+    },
+    "lost": {
+      "exe": "VDTEST.EXE",
+      "sha256": "6bf76333c12cb107f5d7d50e1a23ac0efffdc33917966344bec87a14d96ef966",
+      "se_log": "7d36cff94d3b497cc747c9c57b435ae4c4770d7efce1c5bb8201b385c2d12872",
+      "se_overlay": "5e18e81ffb52bebb79d0fff4dda05a2bd0bbe7b8babf669be59c173da196f47f",
+      "se_ms": 31749
+    }
+  },
+  "scope": [
+    "One 486 boot per row. Controlled covers rounds 1-5, late covers round 6. Dual releases child 2 first. Lost leaves child 1 waiting at external stop.",
+    "Compared with the SE log for each matching executable. Round 1 in win98rw logs child close before the parent prints the termination result. Both preserve waiter order.",
+    "Compared with g10d-controlled, g10d-late and g10d-dual for matching RAM and scenario. Elapsed guest milliseconds vary and are excluded from event order. Order lists waiter IDs per round.",
+    "Read-only FAT checks cover completed boots only. Lost checks the unchanged snapshot backing image."
+  ],
+  "boots": [
+    {
+      "profile": "controlled",
+      "ram_MiB": 8,
+      "result": "guest PASS",
+      "log": "df957bdb97cc555255cdf7cb5934ebcf50deab841abaa9cc762fe86bc2ac91fb",
+      "order": "1,1,123,123,1",
+      "max_depth": 1024,
+      "previous_match": true,
+      "se_event_order_match": false,
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "post": "799a371a2e54092ed81e0f1dc42484e83cce193c40ceb43bee803c446cac2378",
+      "staged": "126628f0fbfb310dadfa921ece01c13150fc86fc9b116636e79146a364a28ca1",
+      "client_exit": 0
+    },
+    {
+      "profile": "controlled",
+      "ram_MiB": 20,
+      "result": "guest PASS",
+      "log": "ddf18b84343ff2df2f7b6ad958200d44be04152cd7a050cbfb73d3d36fac1fae",
+      "order": "1,1,123,123,1",
+      "max_depth": 1024,
+      "previous_match": true,
+      "se_event_order_match": false,
+      "differences": [
+        {
+          "field": "close_before_term_log",
+          "observed": true,
+          "reference": false,
+          "round": 1
+        }
+      ],
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "post": "a6e748e480f705a1202e570c1dc3d6952760ff336dd9b98f5ff086c24fa961b4",
+      "staged": "26786b10bfaea6e4564e55aed62613a495d0c01fd5ba9101890ec69a9f69c615",
+      "client_exit": 0
+    },
+    {
+      "profile": "late",
+      "ram_MiB": 20,
+      "result": "guest PASS",
+      "log": "34691bf99fc1890299a11afc037f53b821e4bbf2cb5a2a75bf5b8a489be1ebdc",
+      "order": "1",
+      "max_depth": 1024,
+      "previous_match": true,
+      "se_event_order_match": true,
+      "differences": [],
+      "ms": 31520,
+      "fsck": "9c8a03718a5dba4912101983b79d2fa20a9e2f5b124ed41beb1225f5e12037e7",
+      "fsck_exit": 0,
+      "post": "b46b0d3f7c6f9e4d0c85f4b61f7a8c5162a17d0bf258afa5543f097a5f714d73",
+      "staged": "2c688e4cb26e99e2204e69a4e97626cc180ce9dc083060c3b09f19ade0312c44",
+      "client_exit": 0
+    },
+    {
+      "profile": "dual",
+      "ram_MiB": 8,
+      "result": "guest PASS",
+      "log": "498b06d60a4f0a5caa646d7e4a286f42895e8bc1602ea7f481569b9a7465b051",
+      "order": "21",
+      "max_depth": 1024,
+      "previous_match": true,
+      "se_event_order_match": true,
+      "differences": [],
+      "fsck": "2ef63dfc6029cb4f11eac19488b8322587c69af4fef3cd4c4690a87961342d39",
+      "fsck_exit": 0,
+      "post": "8ed085d5548eaee494525d2679feb03fd9e264ceb6733c61a2786b0645066649",
+      "staged": "bbf2c372b9185e2dad331c18e28c7aca40b4017f64a774e5991f8e505dacbb4b",
+      "client_exit": 0
+    },
+    {
+      "profile": "dual",
+      "ram_MiB": 20,
+      "result": "guest PASS",
+      "log": "b5d6845fd125daf1479e30061624c6439f89c0e5e95a9ab7f59003e3ca244016",
+      "order": "21",
+      "max_depth": 1024,
+      "previous_match": true,
+      "se_event_order_match": true,
+      "differences": [],
+      "fsck": "2ef63dfc6029cb4f11eac19488b8322587c69af4fef3cd4c4690a87961342d39",
+      "fsck_exit": 0,
+      "post": "19751370ed82ed20bf3fb7dbed8151930712c84d239c8f8b6da4923af7930957",
+      "staged": "0afe394da71d5c53dbdb34f3c1006e353022d2c37fa47d9ab5fb9d8f6a42d2d0",
+      "client_exit": 0
+    },
+    {
+      "profile": "lost",
+      "ram_MiB": 8,
+      "result": "held, external stop",
+      "log": "b166b29a8cebdebdd77b495e9e869a3b8679649cd4e577b843dd57777c88fa23",
+      "order": "2",
+      "max_depth": 1024,
+      "previous_match": true,
+      "se_event_order_match": true,
+      "differences": [],
+      "ms": 31509,
+      "staged": "ea16d6ac6f219189f6928e2f94626b129d8a94ebbf9fbce8993147fc8452ff78",
+      "post": "ea16d6ac6f219189f6928e2f94626b129d8a94ebbf9fbce8993147fc8452ff78",
+      "snapshot_base_unchanged": true
+    }
+  ]
+}

@@ -1,0 +1,75 @@
+{
+  "description": "H03b failure/retry controls on separate QEMU 486 20 MiB disks. SE is a snapshot. Same five input files. /T and /W are win98rw only. /W delays callbacks. See docs/BENCH.md.",
+  "sha256": {
+    "LOADFAIL.EXE": "4ca8300873fbeb71808daef9ac350d670119ef48bf5ef3411fc5ba575e0fbcf6",
+    "LFPRIV.DLL": "7f9151ab3462217cf597d4a4cb37e6584b8a4d112ef6fa7e9ff8df5f7dd5c980",
+    "LFSHARE.DLL": "40ea3d00dfe62ef13318b40f7f5c5da9180efd57a4919a605a5df3296a101227",
+    "LFBAD.DLL": "52a385d9945a3c0ab05f228ec66dc58f2d17b6bce2d2c32ece73efb847ef7c9f",
+    "LFNEED.BIN": "c98d2a2cd524f702804fa1c91be40f11460912b24c8716d72e7cf9ce9991501d",
+    "selftest-1.log": "97dc4ad08856b5231849a5d8391142cec780563ff5344f528414eb85adb9e6bd",
+    "vxdlft-a.log": "eee5da68d8510ee9eb1dc61ccb8e9f8e3f59ba3d3fc84470055018e927b45a3c",
+    "vxdlfw-a.log": "087731ad5e5e46283fbc5a8b51bfcf37f21827b29ba3a61ecdebb0539704c09e"
+  },
+  "cases": {
+    "selftest-1": {
+      "missing_errors": 2,
+      "refusals": 6,
+      "private_child": 41,
+      "shared_child": 42,
+      "remaining": [
+        2,
+        2,
+        3
+      ],
+      "delayed_callbacks": 0
+    },
+    "vxdlft-a": {
+      "missing_errors": 2,
+      "refusals": 6,
+      "private_child": 41,
+      "shared_child": 42,
+      "remaining": [
+        2,
+        2,
+        3
+      ],
+      "delayed_callbacks": 0,
+      "fsck_fat": 0
+    },
+    "vxdlfw-a": {
+      "missing_errors": 2,
+      "refusals": 6,
+      "private_child": 41,
+      "shared_child": 42,
+      "remaining": [
+        2,
+        2,
+        3
+      ],
+      "delayed_callbacks": 26,
+      "fsck_fat": 0
+    }
+  },
+  "observations": {
+    "LOADFAIL C:\\LFBAD.DLL error=1157 visible=0": 2,
+    "LOADFAIL C:\\LFPRIV.DLL error=1114 visible=0": 3,
+    "LOADFAIL C:\\LFSHARE.DLL error=1114 visible=0": 3,
+    "LOADFAIL PASS": 1,
+    "LOADFAIL child exit attach=1 refuse=0 detach=1": 2,
+    "LOADFAIL child retry attach=1 refuse=0 detach=0": 2,
+    "LOADFAIL fresh attach=1 refuse=0 detach=0": 3,
+    "LOADFAIL last attach=0 refuse=0 detach=1": 8,
+    "LOADFAIL missing attach=0 refuse=0 detach=0": 2,
+    "LOADFAIL missing import": 1,
+    "LOADFAIL one reference attach=0 refuse=0 detach=0": 3,
+    "LOADFAIL private": 1,
+    "LOADFAIL private child_exit=41": 1,
+    "LOADFAIL refused attach=0 refuse=1 detach=0": 6,
+    "LOADFAIL remaining_count=2": 2,
+    "LOADFAIL remaining_count=3": 1,
+    "LOADFAIL shared": 1,
+    "LOADFAIL shared child_exit=42": 1,
+    "LOADFAIL start attach=0 refuse=0 detach=0": 1,
+    "LOADFAIL two references attach=1 refuse=0 detach=0": 3
+  }
+}

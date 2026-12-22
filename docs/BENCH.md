@@ -410,6 +410,4722 @@ memory. The two trees produced byte-identical `creg_save` output.
 Run `build/host/cregtest path/to/SYSTEM.DAT` to check a private hive's
 round trip. The test also exercises replacement on allocation failure.
 
+## Stage 0 on the 486
+
+I09 started at `ce08798` (20 December 2026). Use the
+[desktop medians and individual readings](bench/i09-486.json) with
+`bench.py --prev` and the [wait samples](bench/i09-waits.json) with
+[the replay procedure](testing/win32.md#replaying-the-stage-0-probes).
+Keep the original reference fixed and compare against the parent as well.
+
+This is a **local QEMU reference**. Windows host, QEMU 11.1.93
+(`148a6f05c2`), 20 MiB, IDE, release CPU=486, native cross GCC 16.2.0
+(`x86_64-elf-gcc -m32`, MinGW i686, NASM 3.02). Docker was stopped and no
+WSL distribution was installed. The boot files, registry, fonts,
+W98TTF and some test dependencies came from an earlier 486 CI image.
+The kernel, loader, core Win32 DLLs, shell, FM and probes were rebuilt.
+Input hashes are in the desktop JSON. Use this series for like-for-like
+comparisons. [Establish a separate full toolchain reference](testing/win32.md#establishing-a-separate-desktop-reference)
+before accepting a change. Replaying the three original JSON files with
+`series.py --capture` reproduced every I09 sample and median. The [86Box controls](#i09-on-86box) are separate. No physical 486 was measured.
+
+### Desktop
+
+Three independent W32PROBE boots as [above](#how-we-measure), Cirrus,
+`486,tsc=on`, shift 5. All 17 metrics present, three strict comparisons
+against the median passed. The SE column in the reports uses the
+[existing reference](bench/win98.json). Only the VxD experiment below
+was also run on SE in this series.
+
+| Metric | Median | Worst |
+|---|---:|---:|
+| Boot to StartUp, virtual ms | 2702.643 | 2704.202 |
+| Used / free after 10 s, KiB | 5012 / 15468 | 5012 / 15468 |
+| Idle CPU, % | 0.494 | 0.494 |
+| Start and exit / window / FM ready, ms | 5.385 / 12.409 / 52.663 | 5.385 / 12.409 / 52.663 |
+| Create, paint and close, ms | 3.882 | 3.899 |
+| Post / cross-process send, µs | 44.3 / 93.5 | 44.3 / 93.5 |
+| Write / read 256 KiB, ms | 10.450 / 7.372 | 10.450 / 7.372 |
+| Kernel / desktop DLLs, KiB | 614 / 1024 | 614 / 1024 |
+
+### Disk and loader
+
+DISKBG used a 31.5 MiB copy of the desktop disk. The original ran out
+of space preparing the six files. Three alternating on/off pairs at
+1 MiB/s, no icount. Every run read the full 4 MiB and finished all six
+2 MiB workloads. These are guest milliseconds. [Launch records](bench/i09-overlap.json) confirm other VMs ran
+during all eight original DISKBG runs and all nine wait3 runs. The
+first CopyFileA CPU control shared 158.85 s with main-3 and 57.52 s
+with main-4 in a 216.77 s boot. Those intervals cover whole boots.
+They do not locate an individual copy or measure host CPU use.
+The [repeats on the unchanged disk](#h02b-interleaved-disk-comparison)
+had no recorded overlap with other VMs.
+
+| Workload | Elapsed, median / max | 10 ms timer lateness, median / max | Lateness with DISKWAIT off, median / max |
+|---|---:|---:|---:|
+| ReadFile 4 KiB | 1984 / 2281 | 108 / 239 | 2015 / 2138 |
+| ReadFile 64 KiB | 1988 / 2013 | 78 / 109 | 91 / 188 |
+| ReadFile 256 KiB | 2287 / 2614 | 132 / 156 | 158 / 332 |
+| _lread 4 KiB | 1920 / 1990 | 156 / 206 | 1905 / 1925 |
+| _hread 64 KiB | 1936 / 1967 | 89 / 92 | 62 / 90 |
+| CopyFileA | 4048 / 7322 | 76 / 300 | 160 / 199 |
+
+The 4 MiB read delivered 1038 KiB/s median, 991 minimum (off 1028
+and 692). DISKBG's 2 MiB write took 1671 ms median and 1676 maximum,
+its later flush 44 and 241 ms. In one separate shift-5 pair the peer
+kept 31/77/92% for ReadFile in increasing chunk order, 49/66% for
+_lread/_hread and 67% for copy (off 1/0/2%, 2/0%, 2%). Use this pair
+only as a CPU control.
+
+WAITPROB used a separate process, 32 KiB writes and an immediate flush.
+Each entry below is median / worst in ms over three throttled boots
+(`wait-slow`, no icount). The two write patterns survived close and
+reopen and the INI lookup found the expected value on all nine boots
+including the unthrottled controls.
+
+| Interval | Elapsed | Longest peer gap | Timer lateness |
+|---|---:|---:|---:|
+| Idle control | 252 / 257 | 4 / 6 | 6 / 7 |
+| Write 32 KiB | 2 / 3 | 2 / 3 | 0 / 0 |
+| Flush 32 KiB | 10 / 13 | 10 / 13 | 1 / 3 |
+| Write 2 MiB | 421 / 429 | 421 / 429 | 412 / 419 |
+| Flush 2 MiB | 57 / 63 | 57 / 63 | 48 / 54 |
+| Read and parse INI | 202 / 211 | 15 / 16 | 7 / 8 |
+| First DLL load and unload | 2 / 5 | 2 / 5 | 0 / 0 |
+| 100 further loads and unloads | 169 / 171 | 27 / 30 | 16 / 19 |
+| Attach with Sleep(100) | 106 / 113 | 3 / 4 | 5 / 8 |
+
+The independent counter made no progress during two of the three large
+writes. Without throttling the gap was 245 / 275 ms with TSC and
+235 / 251 ms on plain 486. During delayed attach the same-process
+contender took 104 / 110 ms while the independent process ran in all
+three trials. After warm-up, free memory before, minimum sampled with
+the DLL loaded and after ten cycles was 14804 / 14788 / 14804 KiB in
+all nine trials. This samples DLL lifetime only. Measure stack pages,
+peak pressure and restart balance separately. First load does not prove
+a physical cache miss.
+
+### VxD waits
+
+Three fresh plain 486 boots per system with the same VXDWAIT and
+WAITVXD binaries. The timer-only case gave WTR six times. With a peer
+due after 50 ms, win98rw gave WTRP three times. Windows 98 SE gave
+WTPR once and WPR twice. In WTRP the 500 ms fallback released the wait
+before the peer entered. In WTPR it also won, even though the peer
+entered before return. Only WPR shows peer release. In this initial version the start event preceded driver entry. The
+[follow-up](#stage-0-follow-up) gates the peer inside the driver.
+
+### Compatibility on plain 486
+
+[Per-boot checks, failures and log hashes](bench/i09-compat.json)
+cover three `suite` boots of the updated main disk and three focused
+`gui` boots. Local logs and the text archive `i09-evidence.zip` are under
+`build/i09-ce08798/`. Preserve
+`suite-[123].log`, their WAVs, kernel logs and scores, `gui-[123].log`,
+`bench-00[123]`, `disk*32-*`, `wait3-*`, `vxd-[123].log`,
+`se-1.log`, `ref-2.log` and `reference.log` outside the source tree
+when archiving the evidence.
+
+The Windows harness used QEMU with serial ports disabled, standard VGA,
+SB16 WAV capture, a synthetic floppy for HDTEST, the project's input steps over
+the monitor and a 900 s host limit. Three copies ran concurrently.
+The earlier mixed-disk trial hit a 240 s timeout. Its repeats lacked
+DEVPROBE and W16BANK and used older test drivers. Those runs are
+excluded. The scored disk includes both calls, rebuilt tests and
+display drivers, the earlier CI FSTEST and a locally available W16FAIL.
+The three boots reached `ALL TESTS DONE` with QEMU status 1.
+
+**The original concurrent series failed on all three boots.** A local reader checked the log assertions
+from `test-qemu.sh`. Of 138 log conditions, 13, 8 and 14 were unsatisfied, respectively.
+One failure can suppress several subsequent checks.
+
+| Control | Result |
+|---|---|
+| W32TEST including shared DLL data, VXDTEST, IOSTEST, DIOCTEST, SWAPTEST, W16TEST, DXTEST, banked HAL and QZTEST | Passed 3/3 |
+| DOSPRMPT | Passed once. Failures 53 and 41 in runs 1 and 3 |
+| FSTEST | Passed once. Check 21 reported two more free clusters after cleanup in runs 1 and 3 |
+| GUITEST | Failed 210 with the inherited COMCTL32. A separate GUITEST-only disk with rebuilt COMCTL32 passed 3/3 including the expected watchdog action |
+| SNDTEST, DSTEST and WAV | Failed 3/3. SNDTEST 001, DSTEST 16 on both mixer paths and missing recorded tones |
+| Kernel log and disk | klogcheck passed 3/3. A local FAT16 walk checked both allocation tables, chains, cross-links, unreachable clusters and file sizes. Run fsck.fat separately |
+
+One unmodified older CI image on the same host also failed DOSPRMPT,
+FSTEST, SNDTEST, DSTEST and WAV. It cannot establish the cause. Rerun
+on a fully rebuilt disk before accepting a scheduler change. See the
+[serial controls](#serial-compatibility-controls) for the intervening
+repairs. Keep the full profile matrix, Wine, 86Box display and game
+checks open.
+
+### Stage 0 follow-up
+
+[Diagnostic samples, test binaries' hashes and the cold read control](bench/i09-followup.json)
+use the same 486 guest. A fresh build of the five instrumented translation
+units **without** the trace defines produced byte-identical W98RW.SYS and
+KERNEL32.DLL to the I09 originals. Keep the release medians above as the
+comparison point. Trace logging itself lengthens calls.
+
+- **H02.** In three diagnostic runs of 64 separate 32 KiB writes, 49
+  entered `write_paced` each time. The cache held 1272 sectors. Draining
+  the dirty list took 403/427, 233/254 and 287/305 ms of the time inside
+  these write calls. There were no forced whole-cache flushes or direct
+  transfers. The longest individual kernel call took 22, 11 and 13 ms.
+  The repeated calls starve the peer because the yield between portions
+  of one large WriteFile never runs for a one-portion request.
+- **Internal read.** The newly written 524309-byte INI fit in the cache.
+  All 17 reads hit in each run. Writing a separate 2 MiB before lookup
+  produced 1026 cache misses per run including metadata, and still no
+  calls eligible for a thread wait. This variant also passed three
+  times on the release build. The peer gaps were 18, 16 and 14 ms,
+  timer lateness 7, 7 and 4 ms. The original warm median gap was 15 ms.
+  Measure a repeatable reduction under paired load before enabling a
+  new wait. A short gap here can coexist with a slow overall lookup.
+- **H03.** Each first load read 3584 bytes explicitly and registered
+  eight misses. The next 100 loads registered none on those reads.
+  The median first explicit read took 2943 PIT counts (2.47 ms).
+  Median warm reads took 73.5–75 counts. During delayed attach the
+  median callback took 130604 counts (109.46 ms) and the contender
+  spent 129892 counts (108.86 ms) entering the loader lock. All runs
+  recorded 112 maps, 112 attaches, 112 detaches and 113 load/free pairs.
+- **H08a.** Across the three original-workload trace boots, IRQ 0
+  sampled a shared address with a runnable thread in another process
+  906, 846 and 829 times. Of these, 164, 191 and 162 were returns from
+  vendor calls, including 70, 95 and 83 in `k32_vcall`. These are
+  samples across the boot, including the probe's clock calls. The
+  cache counters above give the attribution for the long write.
+- **G10a.** After moving the peer wake into the driver, the event
+  case was WTR on all six fresh boots. The thread case was WGTRP on
+  win98rw 3/3 and WGPR on SE 3/3. G is the delayed gate callback.
+  The driver counted exactly one signal and one return in both cases.
+  The fallback is still necessary on win98rw. The ordinary VXDTEST
+  checks the IRQ 8 source. DIOCTEST now repeats a 50 ms event wait
+  on the same handle and checks the cumulative signal count.
+
+### Serial compatibility controls
+
+The [follow-up data](bench/i09-followup.json) record each boot, including
+errors. This is still the local mixed fixture. The serial runs use the
+same 900 s host limit and plain 486, 20 MiB, IDE and SB16 as above.
+Changes to the input disk for `testall`:
+
+- Replaced COMCTL32 and the sound drivers with matching builds.
+  The inherited RWSB used the previous card layout. The names added
+  in `b4c9dd4` precede the DMA fields. The old driver reported an
+  invalid device name and played 500 ms of mono sound in 1963 ms.
+  With the refreshed modules the first serial run identified Sound
+  Blaster 16 Wave Out and played it in 514 ms.
+- DOSPRMPT's automated input waits for the prompt and echoes of up to
+  eight characters at a time. A queued scan code does not confirm
+  receipt by COMMAND.COM. Earlier logs showed truncated commands,
+  including the loss of `/w`. Three focused runs then passed DOSPRMPT
+  and FSTEST. This does not establish the cause of the old free-space
+  discrepancy.
+- Updated TESTVXD and DIOCTEST as above. Use the full disk for W16TEST.
+  An earlier focused disk omitted VMTEST, then passed VXDTEST after
+  restoring it but lacked the setup for W16TEST 63.
+
+| Serial run | Log conditions met | SNDTEST | DSTEST one-shot in ms, default / forced | WAV | klog and FAT |
+|---|---:|---|---|---|---|
+| testall-1 | 140/140 | PASS | 371 / 362 | PASS | PASS |
+| testall-2 | 139/140 | FAIL 001 | 366 / 350 | missing 1400 Hz | PASS |
+| testall-3 | 138/140 | PASS | **212** / 358 | PASS | PASS |
+
+The second run saw 47 clock changes in a 60 ms window. The largest
+step was 5 ms (limit 3). The third failed DSTEST 42 on the default
+mixer (expected 280 to below 500 ms). It produced the forced mixer
+PASS and all 139 markers originally checked. The revised main check
+requires **two** DSTEST passes and rejects a failure. The table
+applies that check to all three logs. DOSPRMPT, FSTEST, GUITEST,
+W32TEST, SWAPTEST, W16TEST, VXDTEST and DIOCTEST passed each time.
+Each boot reached DONE with QEMU exit 1 and the expected watchdog
+intervention. The FAT16 walk and Linux `fsck.fat 4.2 -nv` on copies
+of the post-run partitions agreed on 29721 allocated clusters.
+
+A second serial series used the same image, monitor input and CPU
+settings. Only QEMU had above-normal Windows process priority. No
+other VM ran alongside these boots. All 140 log checks, both sound
+tests, WAV, klogcheck, the FAT16 walk and Linux `fsck.fat -nv` passed
+three times.
+DSTEST reported 365/371, 381/372 and 365/370 ms. Host elapsed times
+were 228.20, 201.88 and 201.92 seconds. These exceed the upstream
+180 s host limit. Do not treat the local check as an unmodified CI
+run. Changing the host scheduling conditions and repeating the tests
+does not prove what caused the two earlier errors.
+
+### Desktop follow-up
+
+Only DOSPRMPT.DLL changed on the benchmark disk. Boot to StartUp took
+5804.697, 2704.608 and 3011.709 ms. Runs 1 and 3 failed the strict
+boot check against the I09 reference (also the previous desktop
+build). The series overlapped other host work including a separate
+Linux disk check. Keep these results separate from an isolated paired
+comparison. The other 16 metrics passed all three times. Median used
+and free memory stayed at 5012 and 15468 KiB. Idle CPU was 0.482%.
+No new loss against the recorded SE profile was reported.
+
+Three more [alternating pairs and the I06 samples](bench/i09-paired.json)
+used fresh snapshots without a competing VM. The first run of each
+pair was the original I09 disk. The second used the refreshed DOSPRMPT.
+The fixed comparison stays [i09-486.json](bench/i09-486.json).
+Use the second set of medians in `i09-paired.json` (top-level
+`profiles`) as the immediate parent of the profile read fix.
+
+| Boot to StartUp, ms | Pair 1 | Pair 2 | Pair 3 | Median | Worst |
+|---|---:|---:|---:|---:|---:|
+| Original | 3266.688 | 2696.607 | 2742.652 | 2742.652 | 3266.688 |
+| Refreshed | 2970.485 | 2707.607 | 2870.357 | 2870.357 | 2970.485 |
+
+The median difference is +4.7% against the interleaved
+controls and +6.2% against the fixed 2702.643 ms. The first pair
+exceeded the fixed limit on both disks. Pair 3 exceeded it on the
+refreshed disk. The other 16 metrics passed each time. Keep boot
+timing open. Do not substitute the higher median for the fixed limit.
+
+### Memory during FM restarts
+
+Three plain 486 boots of [MEMCHECK](testing/win32.md#memory-after-repeated-launches)
+on the refreshed disk gave identical readings in KiB. After ten seconds
+of idle time 15476 were free. After one warm-up 15364 were free.
+The lowest sampled value during the next ten launches was 15268.
+All 30 post-close samples had 15388 free. The 24 KiB recovery compared
+with warm-up does not explain the 88 KiB difference from idle.
+There was no continuing decline over the measured cycles. This is a
+different process from the W32PROBE desktop measurement. Both kernel
+maps reserve 32 KiB (eight pages) for the common stack.
+
+### I09 on 86Box
+
+[Boot and mode checks](bench/i09-box.json) used the
+[Libretto 20CT stand-in](testing/gd5429.md), 86Box SDL build 11669,
+Am486DX4/75, 20 MiB, GD5429 VLB with 1 MiB. The small desktop disk
+booted with banked VBE 1.2 at 640×480×8. W32PROBE /D reported
+2468 ms on the guest clock at entry and 14612 KiB free out of 20480
+after ten seconds. There is no TSC. Do not compare this value to
+power-on time under QEMU. The first host capture timed out waiting
+for a debug port absent from that build. Its complete PROBE.TXT was
+identical to the repeat with E9 logging.
+
+The separate test disk installs DXCIRRUS.INF for `*PNP0914` before
+cloning the installed volume for two fresh boots. In the first pair
+all three DISPCHK cases passed on both paths. VBE produced the
+expected HAL refusal. The driver mapped VFlatD at b8272000 but also
+refused HALTEST 10, with no DirectDraw HAL. The local installation
+was in `C:\SYSTEM` while GetSystemDirectoryA defaulted to
+`C:\WINDOWS\SYSTEM`. In the repeat with `SET WINDIR=C:` on both
+copies, the driver passed all 75 HAL checks and returned from
+8 to 16 to 8 bpp with the same primary at b8272000. DISPCHK passed
+/I, /D and /D /8 on both paths. The banked desktop still had no
+driver HAL and refused HALTEST 10 as expected. The emulator,
+binaries and installed driver files did not change between pairs.
+
+The H02b default build repeated the installation and both display
+boots on fresh copies. All six DISPCHK runs matched the corrected
+I09 control. The installed driver passed 75 HAL checks with the
+same primary and mode return. VBE again refused HALTEST 10. This
+was a functional run during a separate i486 build. No timing from
+these three boots enters the performance results.
+
+The KFS capacity check repeated all three boots. The six DISPCHK
+cases and 75 driver HAL checks matched I09 and H02b. The 8/16/8
+mode change retained the same primary address. Banked VBE returned
+the expected missing-driver refusal.
+
+The shared FATFSD and KFS check matched all three boots again.
+The driver passed all 75 HAL checks. DISPCHK passed all six checks
+across the two paths. VBE refused HALTEST 10 as in I09.
+
+### I09 game control
+
+The [NFS II SE samples](bench/i09-games.json) use the same [two
+windows](#nfs-ii-se-on-the-86box-gd5429) as the earlier game test.
+This series uses SDL build 11669 and the I09 disk with the corrected
+system directory. On a private copy the historical DDRAP counter
+records primary Unlocks. BENCHCTL selected START once on each path.
+Both windows are from the same stationary race per configuration.
+The guest clocks, interval checks, primary addresses and Lock/Unlock
+totals were checked on the final FPS.LOG. These rates measure surface
+updates, not displayed frames.
+
+| Window | Banked VBE | Cirrus with VFlatD | Difference |
+|---|---:|---:|---:|
+| +12 s | 622 / 59.252 s = 10.498/s | 918 / 59.145 s = 15.521/s | +47.86% |
+| +80 s | 644 / 59.356 s = 10.850/s | 954 / 59.496 s = 16.035/s | +47.79% |
+
+Compare later builds within each column. These numbers do not
+establish a speed difference against Windows 98 SE or physical hardware.
+
+The H02b default repeated both paths on the Am486DX4/75. The
+driver installation, game files and counter were unchanged. Each
+capture had one START. The comparison uses each window's duration.
+
+| Path and offset | Updates | Seconds | Per second | vs I09 | vs H02a |
+|---|---:|---:|---:|---:|---:|
+| Cirrus +12 s | 918 | 59.137 | 15.523 | +0.014% | −0.003% |
+| Cirrus +80 s | 954 | 59.485 | 16.038 | +0.018% | 0.000% |
+| VBE +12 s | 626 | 59.937 | 10.444 | −0.507% | −0.474% |
+| VBE +80 s | 644 | 59.427 | 10.837 | −0.119% | −0.086% |
+
+All four counts matched the optional H02b trial. The first VBE
+window recorded four more updates than I09 and H02a over a longer
+interval. The other three counts matched both controls. There is
+one stationary race per path in this build.
+
+The KFS capacity check used the same binaries except for W98RW.SYS,
+and the same two intervals in one stationary race per path. The
+four counts matched H02b default. The largest difference from that
+build came from the duration of the first VBE sample.
+
+| Path and offset | Updates | Seconds | Per second | vs I09 | vs H02b default |
+|---|---:|---:|---:|---:|---:|
+| Cirrus +12 s | 918 | 59.125 | 15.526 | +0.034% | +0.020% |
+| Cirrus +80 s | 954 | 59.489 | 16.037 | +0.012% | −0.007% |
+| VBE +12 s | 626 | 59.418 | 10.536 | +0.362% | +0.873% |
+| VBE +80 s | 644 | 59.417 | 10.839 | −0.103% | +0.017% |
+
+The shared check repeated the same two modes. The first Cirrus
+boot overlapped preparation of a separate diagnostic build on the
+host. No other guest ran alongside either capture. The later VBE
+window had nine fewer updates over a shorter interval than KFS.
+The rate changed by +0.011%. Keep the single race per mode as a
+compatibility check.
+
+| Path and offset | Updates | Seconds | Per second | vs I09 | vs KFS check |
+|---|---:|---:|---:|---:|---:|
+| Cirrus +12 s | 918 | 59.069 | 15.541 | +0.129% | +0.095% |
+| Cirrus +80 s | 954 | 59.472 | 16.041 | +0.040% | +0.029% |
+| VBE +12 s | 626 | 59.944 | 10.443 | −0.519% | −0.877% |
+| VBE +80 s | 635 | 58.580 | 10.840 | −0.091% | +0.011% |
+
+### File integrity and progress
+
+The [extra controls](testing/win32.md#focused-file-controls) use plain
+QEMU 486, 20 MiB. They stay outside the main suite while they expose
+known failures. See the [log excerpts and hashes](bench/h02-486.json).
+The initial QEMU run omitted DONE.COM and timed out after printing
+the error. The scored runs include DONE.COM. Host-side text evidence
+for these runs and the serial, memory, desktop and display checks
+is under `build/i09-ce08798/i09-followup.zip`.
+
+- The reference closed a replacement handle after the first 32768 bytes
+  of a profile read. INIRACE received the default string and preserved
+  last error 74565, but querying the replacement position returned error
+  6. A diagnostic build holding the original open across the read
+  left the replacement at position zero. Injecting error 31 after
+  511 bytes of the second request left the original at byte 33279.
+  These results repeated on three fresh disks per build.
+  The observed default was seven characters in all fault runs.
+- **Rejected wait experiment.** On three alternating pairs the cold
+  INI lookup took 180/187/175 ms on the original and 313/338/386 ms
+  with the additional disk wait. Median worst peer gap fell from
+  7 to 4 ms, but the worst gap rose from 8 to 9 ms and timer
+  lateness reached 20 ms. Median elapsed time rose 88%. The kernel
+  handle comparison also failed when a duplicate of the same open
+  was put back into the slot. Do not enable that path.
+- **Handle lifetime fix.** KERNEL32 records the internal
+  handle on the reading thread. Closing it clears the record before
+  another transfer. There is no additional wait. A different file,
+  a duplicate of the original and reopening without a spare reference
+  all exposed premature close on the reference. The guarded build
+  left each replacement open, returned the default and preserved the
+  last error. With the read fault, the original stopped at 33279.
+  In the [extended series](bench/h02a-guard.json), closing the input
+  during both WritePrivateProfileStringA and WritePrivateProfileSectionA
+  made the parent report success and replace 524307 bytes with 24.
+  The fix returned FALSE with error 6 on both calls. A separate FAT16
+  read verified the entire original byte sequence after each run and
+  verified the second file was unchanged. The fault injection ran on
+  a diagnostic kernel. The other five cases ran on release builds.
+  See the [release comparison](#h02a-desktop-and-compatibility).
+- The 64 separate writes completed with exact counts. The other open
+  saw no complete read until the writer had published the entire 2 MiB.
+  This fails the progress control. The flushed file passed an independent
+  reopen and all 2097152 bytes and EOF matched after reboot. On a
+  separate nearly full FAT16 copy, 33279 bytes of a 65536-byte request
+  were committed. A one-byte append committed zero. Both calls returned
+  error 112. After verification and deletion the free count recovered.
+  Linux `fsck.fat -nv` passed on all three post-run partitions.
+
+### H02a desktop and compatibility
+
+The [measurements and hashes](bench/h02a-guard.json) cover QEMU
+486 with 20 MiB. The change adds 512 bytes to KERNEL32.DLL on disk.
+The loaded image still occupies 299008 bytes at 0xbff70000.
+All 571 exported names and ordinals match. Neither image imports
+another DLL. W98RW.SYS matches the
+I09 kernel byte for byte. The desktop controls use the refreshed
+DOSPRMPT disk, without tracing or concurrent guest runs.
+
+| Boot to StartUp, ms | Pair 1 | Pair 2 | Pair 3 | Median | Worst |
+|---|---:|---:|---:|---:|---:|
+| Parent | 4139.440 | 2740.410 | 2728.540 | 2740.410 | 4139.440 |
+| H02a | 2817.127 | 2739.939 | 2927.737 | 2817.127 | 2927.737 |
+
+The median was 4.24% above [I09](bench/i09-486.json), 1.85% below
+the [previous series](bench/i09-paired.json) and 2.80% above the
+interleaved parent. No median crossed a threshold. Parent run 1
+crossed both limits and H02a run 3 crossed the I09 limit for boot.
+All other rows passed each time. No new SE loss appeared. Retain
+both outliers. The same disk images gave these repeat results.
+
+| Boot to StartUp, ms | Pair 1 | Pair 2 | Pair 3 | Median | Worst |
+|---|---:|---:|---:|---:|---:|
+| Parent repeat | 3486.167 | 3125.528 | 2926.333 | 3125.528 | 3486.167 |
+| H02a repeat | 5409.417 | 2702.890 | 2871.184 | 2871.184 | 5409.417 |
+
+The repeat failed the fixed boot limit (+6.24%). Its median was within
+1 ms of the previous series and 8.14% below the interleaved control.
+Each parent repeat also exceeded the I09 boot limit. The largest H02a
+sample started the probe at GetTickCount 2917 ms, compared with 438
+and 599 ms for the two subsequent runs. The spread therefore includes
+time after the guest clock starts. Keep boot open. The other 16
+medians passed against all three references and there was no new
+loss against SE. See `repeat` in the same JSON.
+
+On [86Box](bench/i09-box.json), installation and the two boots
+on Am486DX4/75 matched I09. Both modes passed DISPCHK. The driver
+passed all 75 HAL checks and restored 8 bpp after the 16 bpp switch,
+with the same primary address 0xb8272000. VBE again refused the
+driver-only HAL case at check 10.
+
+The [game control](bench/i09-games.json) repeated the two I09 races.
+At +12 and +80 s the Cirrus path counted 918 and 954 primary Unlocks,
+or 15.524 and 16.038/s. Banked VBE counted 622 and 644, or 10.494
+and 10.846/s. Each count matched the corresponding I09 window.
+Rates differed by less than 0.04% on both paths. One race per path
+cannot establish the run-to-run spread. The local text logs and
+manifest are in `build/i09-ce08798/h02a-evidence.zip`.
+
+On QEMU desktop memory stayed at 5012 KiB used and 15468 KiB free.
+Idle CPU was 0.479% (worst 0.532%) against 0.494% on I09 and
+0.489% in the previous series. Reading 256 KiB took 7.381 ms
+against 7.372 ms on both references. Writing took 10.451 ms
+against 10.450 ms. FM readiness was unchanged at 52.663 ms
+by median.
+
+On three additional plain 486 boots, MEMCHECK reported 15476 KiB
+free after ten idle seconds and 15364 KiB after warming up. Across
+30 measured FM launches the minimum was 15268 KiB and each series
+ended at 15388 KiB. All four values match the previous build.
+
+Each main guest reached `ALL TESTS DONE` (197.53, 203.48 and
+201.50 s of host time). All 140 log checks, both DirectSound runs,
+the WAV and kernel log checks, the expected watchdog sequence and
+the FAT16 walk passed on all three disks. W32TEST, CONTEST,
+DBGTEST (88 checks) and W16TEST passed each time, with exactly
+two expected W16FAIL LibMain refusals. Read-only `fsck.fat -nv`
+also returned zero for each partition. These are the same local
+[serial controls](#serial-compatibility-controls), with the same
+extended timeout and fixture limitations.
+
+On the throttled IDE profile the displaced INI lookup took 183 ms
+on the interleaved control and 178 ms on H02a by median (worst 188
+and 181 ms). Both median maximum peer gaps were 5 ms. Worst gaps
+were 5 and 7 ms. The [earlier cold reference](bench/i09-followup.json)
+had a 16 ms median gap. A faster peer on both sides of this pair
+does not establish a gain from the fix. The separate 2 MiB write
+still starved the peer for 563 and 566 ms by median (worst 565
+and 603 ms). Both medians exceeded the earlier cold control of
+369 ms. Compare these guest-clock intervals separately from the
+calibrated DISKBG measurements.
+
+With disk waits enabled, [DISKBG on H02a](bench/h02a-disk.json)
+read 4 MiB at 1048 KiB/s
+on each run. The interleaved parent read at 1047, 1039 and 1047
+KiB/s and the I09 median was 1038. For a 2 MiB write in 64 KiB
+calls the medians were 1633, 1631 and 1671 ms respectively.
+DISKBG calibrates the TSC once. Its background work lasts four
+seconds before the explicit flush. WAITPROB uses GetTickCount
+and flushes after a brief sampling pause. The write times from
+these two tests are not interchangeable.
+
+For 64 KiB reads the H02a timer was late by up to 136, 47 and 55 ms,
+against 57, 37 and 52 ms in the alternating controls. The I09
+range was 69–109 ms. Repeat the paired runs to check the 136 ms peak.
+
+For 4 KiB ReadFile calls H02a's median maximum 10 ms timer lateness was
+59 ms with disk waits and 1994 ms with `DISKWAIT=OFF`. The corresponding
+parent values were 66 and 1981 ms. I09 recorded 108 and 2015 ms.
+With waits off, the 4 MiB read median was 1048 KiB/s on both builds
+and the 2 MiB write took 1632 ms against the parent's 1633 ms.
+CopyFileA took 4100 ms with waits and 4116 ms without on H02a,
+compared with 4065 and 4281 ms on the parent. Judge CPU shares
+only with the separate instruction-counted controls.
+
+In a single `shift=5,sleep=off` pair with and without disk waits,
+H02a's background worker reached 92%, 97% and 97% of its idle rate
+for 4, 64 and 256 KiB reads, 97% for `_lread`, 98% for `_hread` and
+38% during CopyFileA. With waits disabled all six values were zero.
+I09 recorded 67% during CopyFileA with waits. Repeat with an interleaved
+parent before attributing the difference to H02a. The emulated IDE
+and the instruction counter advance on different clocks.
+
+### H02b interleaved disk comparison
+
+Three [sets of uninstrumented DISKBG runs](bench/h02b-disk.json)
+used the same IDE limit of 1 MiB/s. Each set started with the parent
+of H02a, then H02a and finally the combined count, handle and post-drain
+trial. Values are median / worst. Use maximum time or minimum throughput
+for the worst sample. The first two columns are frozen measurements.
+
+| Metric | I09 | Previous H02a | Parent | H02a repeat | Combined |
+|---|---:|---:|---:|---:|---:|
+| Write 2 MiB, ms | 1671 / 1676 | 1633 / 1635 | 1631 / 1634 | 1632 / 1632 | 1634 / 1636 |
+| Read 4 MiB, KiB/s | 1038 / 991 | 1048 / 1048 | 1048 / 1047 | 1048 / 1047 | 1048 / 1047 |
+| 64 KiB read timer lateness, ms | 78 / 109 | 55 / 136 | 53 / 56 | 59 / 90 | 54 / 55 |
+| CopyFileA, ms | 4048 / 7322 | 4100 / 4222 | 4126 / 4348 | 3980 / 4032 | 4024 / 4269 |
+| CopyFileA timer lateness, ms | 76 / 300 | 63 / 73 | 62 / 73 | 57 / 62 | 70 / 127 |
+
+The 136 ms read peak did not recur. Median copy time differed from
+the interleaved H02a by 1.1%. Keep the 127 ms peak in the last copy
+under review. It exceeded both H02a series. No throughput conclusion
+about the instruction-counted profile follows from these times.
+
+The same three builds then ran three times each with `-icount
+shift=5,sleep=off`. The worker's share of its idle rate during
+CopyFileA was 43/38/40% on the unchanged I09 disk, 40/43/42% on
+H02a and 38/43/40% on the combined trial, in run order. The original
+67% sample used the same disk SHA-256, guest settings and command
+options. The idle loop took 3741 rounds per 100 ms in that sample
+and the first repeat, yet the guest saw 1701 and 23882 ms for the
+same copy. The host times for the entire boots were 216.77 and
+77.19 seconds respectively. The disk limit runs on a different
+clock from the instruction counter. The original CPU share did
+not reproduce even on the unchanged image. Keep both series.
+The last 28.25 s of the third combined boot overlapped the start
+of the 86Box display job. Exclude that boot from the serial check.
+The table retains all three samples for each build.
+
+| Worker rate, median / minimum (%) | I09 repeat | H02a repeat | Combined |
+|---|---:|---:|---:|
+| ReadFile, 4 KiB | 94 / 94 | 95 / 95 | 92 / 90 |
+| ReadFile, 64 KiB | 98 / 97 | 96 / 95 | 97 / 95 |
+| ReadFile, 256 KiB | 98 / 98 | 98 / 98 | 98 / 97 |
+| _lread, 4 KiB | 97 / 97 | 93 / 92 | 97 / 95 |
+| _hread, 64 KiB | 97 / 97 | 97 / 96 | 98 / 95 |
+| CopyFileA | 40 / 38 | 42 / 40 | 40 / 38 |
+
+The [isolated comparison](bench/h02b-coop-serial.json) substitutes a
+reversed fourth triple for the third on all three builds. The worker
+ran at 39 / 38% (median / minimum) of idle on the original disk,
+43 / 40% on H02a and 42 / 38% on the combined trial during CopyFileA.
+These percentages use the background loop's own sampling interval.
+They are not a CPU utilization measurement from the scheduler.
+
+Three more pairs without instruction counting reversed the order
+for pairs one and three. For H02a and the combined trial the
+2 MiB write medians were both 1632 ms and the 4 MiB reads reached
+1048 and 1047 KiB/s. CopyFileA took 4153 / 4227 and 4323 / 4385 ms
+(median / worst), an increase of 4.1% by median. Its timer lateness
+was 52 / 67 and 72 / 72 ms. The earlier 127 ms peak did not recur.
+Keep the increase in copy latency under review. Compare the same
+workload with the count and lifetime corrections alone.
+
+The [86Box display tests](bench/i09-box.json) on the combined
+trial matched the reference installation, mode returns, 75 HAL
+checks and banked VBE refusal. The first [game runs](bench/i09-games.json)
+matched H02a's 918 and 954 primary Unlocks on Cirrus. VBE had
+626 against 622 in the early window and 644 on both builds in the
+late window. The largest absolute rate difference against
+either reference was 0.389%. Those 86Box jobs overlapped QEMU.
+Keep these as functional controls. The isolated repeat (coop2 in the
+same JSON) gave identical interval boundaries and counts on both
+paths. Both boots on the emulated Am486DX4/75 with 20 MiB entered
+the race once and covered the full late window.
+
+| Interval | Path | Updates/s | Change vs I09 | Change vs H02a |
+|---|---|---:|---:|---:|
+| +12 s | Cirrus | 15.523 | +0.014% | −0.003% |
+| +12 s | VBE | 10.535 | +0.355% | +0.389% |
+| +80 s | Cirrus | 16.037 | +0.012% | −0.007% |
+| +80 s | VBE | 10.844 | −0.057% | −0.024% |
+
+These are primary surface updates in a stationary race. Keep display
+checks and frame presentation separate from this counter.
+
+### H02b disk control without read waits
+
+With DISKWAIT=OFF the [same cold disk protocol](bench/h02b-disk.json)
+ran H02a then the combined build three times each. The two left columns
+are the frozen I09 and H02a series. Values are median / worst with
+icount off. Each RDBG transfer returned 2 MiB.
+
+| Metric | I09 | Previous H02a | H02a repeat | Combined |
+|---|---:|---:|---:|---:|
+| Write 2 MiB, ms | 1737 / 1739 | 1632 / 1642 | 1633 / 1636 | 1633 / 1636 |
+| Read 4 MiB, KiB/s | 1028 / 692 | 1048 / 1048 | 1048 / 1048 | 1048 / 1048 |
+| ReadFile, 256 KiB chunks, ms | 2682 / 3590 | 1998 / 2225 | 1911 / 2060 | 2244 / 2309 |
+| ReadFile, 4 KiB timer lateness, ms | 2015 / 2138 | 1994 / 1995 | 1991 / 1994 | 1966 / 1984 |
+| CopyFileA, ms | 4792 / 5377 | 4116 / 4198 | 4205 / 4209 | 4674 / 4727 |
+| CopyFileA timer lateness, ms | 160 / 199 | 61 / 74 | 65 / 74 | 72 / 75 |
+
+The two slower medians exceed the interleaved H02a results by 17.4%
+for 256 KiB reads and 11.2% for copies. Both also exceed the previous
+H02a medians. Copy times on the combined build were 4674, 4727 and
+3930 ms. The idle calibration ranged from 35250 to 56507 rounds per
+100 ms across the six boots. Check run order and the default build
+before attributing the difference to the optional pass. The worker
+rate from these elapsed-time runs is unsuitable for CPU comparisons.
+
+With icount shift 5, the single DISKWAIT=OFF sample per build gave
+0% at the displayed precision for all five read cases on H02a and the
+combined build. CopyFileA gave 1% and 0% respectively. Both background
+write samples gave 99%. Retain these as controls for the wait path.
+
+### H02b four-way read repeat
+
+[Another 12 boots](bench/h02b-off-repeat.json) varied the order of
+the four builds. The images had identical DISKBG.EXE and AUTOEXEC.BAT.
+Each used DISKWAIT=OFF, 486 with TSC, 20 MiB, 1 MiB/s IDE and no
+icount. No second VM or compiler ran during the timed series.
+
+| Build | 256 KiB read times, ms | Median | CopyFileA times, ms | Median |
+|---|---|---:|---|---:|
+| I09, unchanged disk | 2196, 1994, 1914 | 1994 | 4093, 4644, 4508 | 4508 |
+| H02a | 1910, 2074, 2533 | 2074 | 3995, 4402, 4256 | 4256 |
+| H02b default | 1928, 2204, 1911 | 1928 | 3923, 4342, 4129 | 4129 |
+| H02b with K32_WRITE_PASS | 2284, 2227, 1910 | 2227 | 3976, 3941, 4084 | 3976 |
+
+For the default build both medians were below the interleaved H02a.
+Relative to the earlier frozen H02a they changed by −3.5% and +0.3%.
+Peak timer lateness was 58 ms on the 256 KiB reads and 72 ms on
+copies, against 80 and 95 ms for the interleaved H02a. All four
+builds read the separate 4 MiB file at a median 1048 KiB/s.
+
+The optional build's copy slowdown did not repeat. Its 256 KiB
+read median still exceeded the interleaved H02a by 7.4%, with
+paired differences of +374, +153 and −623 ms. The unmodified H02a
+control now spans the entire optional series. Keep the first series
+and investigate where the additional time goes. The optional pass
+is in WriteFile. A direct read already hands off seven times per
+256 KiB on each build, even with disk waits disabled.
+
+### H02b time inside file calls and switches
+
+[Nine diagnostic boots](bench/h02b-segments.json) repeated the
+256 KiB case with DISKWAIT off, 20 MiB, 486 with TSC, IDE at 1 MiB/s
+and no icount. Alternate H02b optional, H02a, H02b default, then
+the reverse, then H02a, optional, default. Time each kernel file
+call and each existing voluntary switch in KERNEL32 separately.
+The switch interval includes any time other threads run before the
+caller returns. The file call includes both processing and I/O.
+
+| Read 2 MiB, ms | Round 1 | Round 2 | Round 3 | Median |
+|---|---:|---:|---:|---:|
+| H02a | 1914 | 2351 | 2013 | 2013 |
+| Default | 2095 | 2060 | 2165 | 2095 |
+| Optional | 1925 | 2341 | 1918 | 1925 |
+
+All nine reads made 64 kernel calls and 56 passes. Each of the eight
+256 KiB requests comprised eight calls and seven passes. In round
+two the three builds spent 259–295 ms in file calls and 1795–2067 ms
+inside the passes. In round one the ranges were 972–1363 ms and
+558–937 ms. The separate 4 MiB control read finished in 3903–3908 ms
+and spent 0.434–1.214 ms inside its 112 passes.
+
+The earlier 7.4% slowdown of the optional build did not repeat.
+Its paired differences from H02a were +11, −10 and −95 ms. Its
+median copy time was 4206 ms against 4213 on H02a, but one copy
+took 4845 ms. The default read median was 4.1% above H02a and its
+copy median was 4062 ms. Keep these diagnostic results separate
+from the [uninstrumented observations](#h02b-four-way-read-repeat).
+A lower time in the kernel alone need not shorten the full transfer.
+
+### H02b main group on plain 486
+
+The [combined build](bench/h02b-combined.json) with K32_WRITE_PASS
+ran the main group on three separate copies of the 20 MiB 486
+fixture. The kernel and KERNEL32 matched a rebuild from the working
+tree byte for byte. Each run matched the 140 log checks and the
+input sequence used on I09 and H02a. The only watchdog action was
+the intentional stuck thread and its termination in GUITEST.
+W32TEST, CONTEST, DBGTEST, FSTEST, SWAPTEST, W16TEST and the
+other main controls passed. All three kernel logs and the recorded
+audio passed their checkers. The recordings lasted 41.232, 39.393
+and 38.317 s. The three read-only FAT checks returned zero with
+29721 clusters in use each time. These runs used the local I09
+test disk. The unfiltered CI matrix is still open.
+
+### H02b desktop repeat
+
+[Four builds](bench/h02b-combined.json) alternated across three rounds
+on the 486 with 20 MiB, snapshots, TSC and icount shift 5.
+The order was I09, refreshed disk, H02a, combined, then the reverse,
+then H02a, combined, I09, refreshed disk.
+
+| Boot to StartUp, ms | Round 1 | Round 2 | Round 3 | Median |
+|---|---:|---:|---:|---:|
+| I09 | 3650.994 | 2748.781 | 2711.042 | 2748.781 |
+| Refreshed disk | 3005.681 | 2921.201 | 2970.247 | 2970.247 |
+| H02a | 2706.112 | 2750.547 | 2972.369 | 2750.547 |
+| H02b with K32_WRITE_PASS | 3542.343 | 2724.148 | 2815.598 | 2815.598 |
+
+The combined build passed all median limits against fixed I09, the
+previous H02a series and the interleaved H02a control. All 17 metrics
+were present. Free RAM is reported without a strict threshold. Free desktop RAM was 15468 KiB,
+idle CPU 0.493%, FM ready time 52.657 ms and file write time 10.510 ms.
+No run lost a comparison with Windows 98 SE. Combined round 1 and
+H02a round 3 exceeded both boot thresholds. I09 itself exceeded the
+fixed boot limit once and the refreshed disk exceeded it three times.
+
+[StartUp samples grouped by disk](bench/i09-boot.json) show a spread
+even within the same image. On the refreshed disk, 15 samples span
+2704.608–5804.697 ms from power-on. GetTickCount at entry ranges from
+437 to 3484 ms. These clocks have different starting points. The spread
+extends into the running guest. This comparison cannot identify which
+operation caused it. Retain all observations and keep boot open.
+
+Three further plain 486 boots of MEMCHECK matched the
+[refreshed disk](#memory-during-fm-restarts) and H02a. Each had
+15476 KiB free at idle, 15364 after warm-up, a minimum of 15268
+during ten FM launches and 15388 after every close. All 30 readings
+after close were identical. There was no accumulated loss over
+these cycles. The idle-to-close difference remains 88 KiB.
+
+### H02b default compatibility
+
+The [default build](bench/h02b-safe.json) repeated the main group on
+three separate copies of the local 20 MiB disk with plain QEMU 486.
+Each boot used the I09 and H02a input sequence and passed all 140
+checks. W32TEST, CONTEST, DBGTEST and W16TEST each reported one pass
+per boot. Both expected LibMain refusals occurred each time. Only the
+intentional GUITEST watchdog fired. All kernel logs and all three
+audio captures (39.507, 42.983 and 39.625 s) passed. Read-only
+fsck.fat returned zero on all three disks, each with 29721 clusters
+in use.
+
+The default and optional KERNEL32 builds matched the original and
+H02a for all 571 export names and ordinals, i386, base 0xbff70000,
+299008 bytes of mapped image and no imports. These checks cover the
+local main group. The full Linux CI and remaining Wine entries are open.
+
+### H02b default desktop and memory
+
+In this [four-way repeat](bench/h02b-safe.json) all 12 snapshots
+used 20 MiB, QEMU 486 with TSC, Cirrus and icount shift 5. The order
+was I09, H02a, default, optional, then the reverse, then H02a,
+optional, I09, default. The default is the H02b file correction
+without the post-drain pass.
+
+| Power-on to StartUp, virtual ms | Round 1 | Round 2 | Round 3 | Median |
+|---|---:|---:|---:|---:|
+| I09 | 3981.642 | 2983.789 | 2968.675 | 2983.789 |
+| H02a | 2869.902 | 2915.469 | 2871.729 | 2871.729 |
+| H02b default | 2869.585 | 2871.809 | 2922.093 | 2871.809 |
+| H02b with K32_WRITE_PASS | 3149.407 | 2871.132 | 2871.740 | 2871.740 |
+
+All 12 exceeded the fixed boot limit. The default median was 6.26%
+above the original 2702.643 ms and 0.080 ms above the interleaved
+H02a median. All three default boots passed the previous H02a
+limits. All four builds passed the other threshold checks. There
+were no losses against the historical SE column. Default median
+and worst idle CPU were 0.497% and 0.514%. The corresponding values
+were identical for FM ready (52.657 ms), 256 KiB write (10.488 ms),
+read (7.375 ms) and free desktop RAM (15468 KiB).
+
+Replaying all [48 saved desktop logs](bench/i09-boot.json), including
+the original three, reproduced all 17 measurements per boot. The
+strict report flagged 30 boots against I09 and 17 against H02a,
+all on time to StartUp. Even the unchanged I09 disk ranged from
+2696.607 to 3981.642 ms. Keep the original limits and measure the
+boot phases before attributing a change to KERNEL32.
+
+Three separate MEMCHECK boots on plain 486 started at 15476 KiB free
+and reached 15364 after warm-up. The three minima during ten FM
+launches were 15276, 15292 and 15268 KiB. After close, the first
+cycle of boot three had 15364 KiB free. All other 29 readings were
+15388 KiB, including the last on every boot. The worst minimum and
+final free memory matched H02a.
+
+### H02b boot phases
+
+[Six snapshots](bench/h02b-boot-phases.json) used the same diagnostic
+kernel, optional H02b KERNEL32 and desktop disk. QEMU 486, TSC, 20 MiB,
+Cirrus and icount shift 5 matched the desktop series. The BPH kernel
+sampled entry before console setup, ATA initialisation and the elapsed
+time inside each wait_req. A marker was emitted for request 1, every
+128th request and waits of at least 5 ms. These are diagnostic boots
+stopped after W32PROBE reported start time. Keep them out of the
+17-metric desktop series.
+
+| Run | StartUp, ms | Kernel marker, ms | Wait 7, ms | First 128 waits, ms | Other time from marker to request 128, ms | Longest wait, ms |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 | 4141.517 | 2263.531 | 200.867 | 1076.334 | 202.247 | 290.247 |
+| 2 | 2818.318 | 2263.163 | 90.653 | 128.587 | 199.489 | 90.653 |
+| 3 | 2745.328 | 2256.335 | 36.375 | 65.316 | 198.398 | 36.375 |
+| 4 | 2925.952 | 2262.532 | 200.813 | 236.535 | 199.445 | 200.813 |
+| 5 | 2743.649 | 2255.514 | 36.322 | 65.272 | 198.144 | 36.322 |
+| 6 | 2874.577 | 2263.003 | 145.946 | 183.673 | 199.812 | 145.946 |
+
+Across an equal 128 requests, time in waits varied by 1011.062 ms.
+The rest of the interval from the kernel marker varied by 4.103 ms.
+Request 7 was the only wait above 5 ms in five snapshots. Run 1
+had ten such waits, including the longest at request 35. The polled
+part was 0.016 ms in each snapshot. The spread was on the path that
+waits for a disk interrupt.
+
+The last sample before StartUp covered 129–201 requests depending
+on the boot. Subtracting its cumulative wait time and the kernel
+marker from time to StartUp leaves 413.133–423.454 ms. That remainder
+includes any waits after the final marker. Wait time includes interrupt
+handling and elapsed virtual time while the guest CPU is halted.
+This locates the variation on one image. It does not establish the
+cause of the interrupt delay or a timing limit on physical hardware.
+### H02b boot controls
+
+[Nine diagnostic snapshots](bench/h02b-boot-controls.json) used the
+same BPH kernel as above. Only the kernel was replaced on each copy.
+The original KERNEL32, W32PROBE and startup commands matched their
+source images byte for byte. Each variant ran first, second and last
+once. Times in ms are for the same 486 with TSC, 20 MiB and icount
+shift 5. The last column excludes the waits over the same 128 requests.
+
+| Source | StartUp median / worst | First 128 waits, in run order | Other time, range |
+|---|---:|---|---:|
+| I09 | 2737.622 / 2982.573 | 32.241, 62.786, 293.156 | 197.894–199.353 |
+| H02a | 2737.983 / 2871.915 | 181.543, 62.822, 29.581 | 197.406–199.774 |
+| H02b default | 2748.655 / 2765.145 | 33.118, 74.213, 65.784 | 197.563–199.761 |
+
+In six boots only request 7 reached 5 ms. No request did in the other
+three. The slowest was 255.688 ms on I09. Polled waits took 0.016 ms
+on all nine. Across these copies, waiting varied by 263.575 ms and
+the remaining interval by 2.368 ms. Median StartUp on the default
+copy was 11.033 ms above I09 and 10.672 ms above H02a. The largest
+delay occurred on the original desktop with the diagnostic kernel.
+Keep the fixed release limit.
+
+### H02b request 7
+
+[Nine more boots](bench/h02b-halt.json) repeated the three orders
+and desktop copies with an extra counter around each `sti; hlt; cli`
+inside wait_req. The BPH kernel relinked without the extra counter
+matched the previous binary. In all nine boots request 7 was a PIO
+write of sectors 79 and 80. The partition starts at 63, has four
+reserved sectors and 44 sectors per FAT. The write falls within
+the first FAT. There was one ATA interrupt and no recorded lost
+interrupt during each wait.
+
+| Desktop | Request 7, ms in run order | Halt intervals including handlers, ms | Number of halts |
+|---|---|---|---|
+| I09 | 36.124, 36.348, 200.842 | 34.916, 34.928, 199.700 | 1, 2, 4 |
+| H02a | 200.901, 91.122, 146.162 | 199.670, 89.862, 144.777 | 5, 3, 3 |
+| H02b default | 36.293, 36.394, 145.930 | 34.914, 34.933, 144.752 | 2, 2, 3 |
+
+The remainder ranged from 1.142 to 1.461 ms. The longest single
+halt interval was 54.929 ms. No other request among the first 128
+reached 5 ms in this series. These intervals include time inside
+interrupt handlers and virtual time advanced by QEMU. They cannot
+measure physical disk service time or CPU usage. Do not subtract
+them from release boot measurements.
+
+### H02b default write and flush
+
+[Six cold pairs](bench/h02b-safe.json) on QEMU 486 with TSC, 20 MiB
+and 1 MiB/s IDE ran without icount. Each probe had three pairs in
+order H02a then default, the reverse, then H02a then default.
+Use the [dual-clock probe](#checking-the-write-clock) for elapsed
+time. The guest tick count lost time while disk requests ran.
+
+| Dual-clock median, ms | I09 | Previous H02a | Paired H02a | Default | Default worst |
+|---|---:|---:|---:|---:|---:|
+| Maximum peer gap during 2 MiB write | 1631 | 1631 | 1628 | 1628 | 1628 |
+| Maximum peer gap during flush | 260 | 252 | 251 | 235 | 259 |
+| Write plus flush on the same boot | 1889 | 1883 | 1879 | 1863 | 1887 |
+| INI lookup after displacement | 484 | 562 | 603 | 655 | 752 |
+| Maximum peer gap during lookup | 33 | 24 | 12 | 12 | 14 |
+
+The peer made no progress during the write or flush on either build.
+The three default totals were 1861, 1863 and 1887 ms. Within these
+runs the guest clock reported a median of just 544 ms in the write
+and 79 ms in the flush. The three separate boots with the original
+single-clock probe reported a median total of 620 ms against 638 ms
+on H02a. Do not combine the clock series.
+
+The dual-clock lookup took 27 and 149 ms longer than H02a in the
+first two pairs and 63 ms less in the third. The median lookup
+overran H02a by 8.6% and timer lateness rose from 48 to 59 ms.
+The single-clock lookup median was 177 ms against 182 ms on H02a.
+The [three-way repeat](#h02b-ini-repeat) reverses the difference.
+
+### H02b INI repeat
+
+[Nine further cold lookups](bench/h02b-ini-repeat.json) ran without
+icount. The profiles and probe matched the dual-clock runs above.
+The order was I09, H02a, default, then default, I09, H02a, then
+H02a, default, I09. Each image ran once in each position. Each
+lookup followed displacement by 2 MiB.
+
+| INI lookup, ms | Round 1 | Round 2 | Round 3 | Median | Worst peer gap | Worst timer lateness |
+|---|---:|---:|---:|---:|---:|---:|
+| I09 | 681 | 714 | 705 | 705 | 15 | 64 |
+| H02a | 725 | 507 | 698 | 698 | 14 | 77 |
+| Default | 666 | 471 | 508 | 508 | 31 | 51 |
+
+The previous 8.6% median slowdown did not recur. The default
+completed the lookup earlier in all three rounds, but its peer gap
+reached 31 ms in round two. Keep that observation. The same I09
+binary changed from 484 ms by median to 705 ms. Guest tick medians
+in these three groups were 164, 164 and 165 ms. Neither series
+establishes a repeatable speedup. The default's 2 MiB write gap
+remained 1628 ms by median and 1629 ms at worst.
+
+### H02b default disk comparison
+
+The [default build and H02a](bench/h02b-safe-serial.json) used 20 MiB,
+QEMU 486 with TSC and IDE at 1 MiB/s. The first two columns are the
+fixed references. For each row the last two columns use the same
+three rounds. Times are from DISKBG without icount. The off rows
+reuse the [four-way repeat](#h02b-four-way-read-repeat). Each new
+pair started on its own disk copies.
+
+| Median | I09 | Previous H02a | Paired H02a | Default | Default worst |
+|---|---:|---:|---:|---:|---:|
+| Read 4 MiB, KiB/s | 1038 | 1048 | 1048 | 1048 | 1048 |
+| Write 2 MiB, ms | 1671 | 1633 | 1631 | 1632 | 1633 |
+| ReadFile 256 KiB, ms | 2287 | 1919 | 2008 | 1994 | 2179 |
+| CopyFileA, ms | 4048 | 4100 | 4173 | 4250 | 4289 |
+| ReadFile 4 KiB timer lateness, ms | 108 | 59 | 52 | 73 | 77 |
+| ReadFile 64 KiB timer lateness, ms | 78 | 55 | 69 | 62 | 71 |
+| _hread 64 KiB timer lateness, ms | 89 | 48 | 46 | 73 | 79 |
+| ReadFile 256 KiB with DISKWAIT off, ms | 2682 | 1998 | 2074 | 1928 | 2204 |
+| CopyFileA with DISKWAIT off, ms | 4792 | 4116 | 4256 | 4129 | 4342 |
+
+Copy time with waits on rose 1.8% against the paired control and
+4.99% against I09, whose [first runs overlapped other jobs](bench/i09-overlap.json).
+The 4 KiB ReadFile timer differences were +25, −33 and +35 ms.
+For _hread they were +27, −2 and −5 ms. The higher _hread median
+and the negative median of paired differences describe the same
+three pairs. The [next three pairs](#h02b-timer-repeat) reversed the order.
+
+With icount shift 5, compare the worker's rate against its own
+idle calibration. The first two references each have one reading.
+The [isolated I09 repeat](bench/h02b-coop-serial.json) and both
+current columns show median / minimum over three readings.
+
+| Worker rate, % | I09 | Previous H02a | I09 repeat | Paired H02a | Default |
+|---|---:|---:|---:|---:|---:|
+| ReadFile, 4 KiB | 31 | 92 | 94 / 94 | 94 / 93 | 94 / 94 |
+| ReadFile, 64 KiB | 77 | 97 | 97 / 95 | 98 / 97 | 98 / 95 |
+| ReadFile, 256 KiB | 92 | 97 | 98 / 98 | 98 / 97 | 98 / 98 |
+| _lread, 4 KiB | 49 | 97 | 97 / 97 | 97 / 97 | 97 / 97 |
+| _hread, 64 KiB | 66 | 98 | 97 / 97 | 98 / 97 | 98 / 98 |
+| CopyFileA | 67 | 38 | 39 / 38 | 39 / 39 | 42 / 42 |
+
+CopyFileA produced 42% on all three default boots, within the range
+of the isolated I09 repeat. Keep the original 67% reading separate.
+The [matched interval check](#h02b-worker-intervals) measures how
+much of the difference comes from the sampling window.
+
+With DISKWAIT off, both builds reported 0% on all six rows of a
+single pair. The repeat below retains that pair.
+
+### H02b worker intervals
+
+[12 instrumented boots](bench/h02b-diskclock.json) used a temporary
+overlay, QEMU 486 with TSC and 20 MiB, IDE at 1 MiB/s, waits on and
+icount shift 5. The [interval check](testing/win32.md#checking-the-worker-interval)
+measured the work loop both over its own window and strictly while
+the reader was active. All 72 historical percentages were reproduced
+from the raw counters. The table gives median / minimum worker rate
+over the reader's interval as a percentage of its idle calibration.
+
+| Operation | I09 | H02a | H02b default | Optional pass |
+|---|---:|---:|---:|---:|
+| ReadFile 4 KiB | 96.23 / 95.80 | 96.52 / 96.20 | 96.41 / 96.31 | 96.28 / 96.22 |
+| ReadFile 64 KiB | 98.21 / 97.93 | 98.23 / 97.20 | 98.19 / 97.62 | 97.51 / 97.21 |
+| ReadFile 256 KiB | 98.65 / 98.54 | 98.65 / 97.69 | 98.66 / 98.64 | 98.64 / 97.88 |
+| _lread 4 KiB | 97.74 / 97.74 | 97.73 / 97.39 | 97.76 / 97.74 | 97.76 / 95.79 |
+| _hread 64 KiB | 98.22 / 98.20 | 98.23 / 97.04 | 98.22 / 98.22 | 98.20 / 98.07 |
+| CopyFileA | 42.81 / 40.12 | 41.81 / 39.05 | 43.27 / 38.10 | 42.31 / 42.17 |
+
+For 4 KiB ReadFile the work loop ran 149.114–248.564 ms longer
+than the reader. Its original median was 94% on each build.
+Matching intervals changed the reported rate by up to 2.567
+percentage points including rounding. For CopyFileA the excess was
+11.367–29.817 ms and the largest change was 0.949 points. That
+does not explain the old 67% observation. The default copy had the
+highest median and lowest minimum. Keep the original series. Use
+the runs without icount to compare elapsed times.
+
+### H02b timer repeat
+
+[Ten further boots](bench/h02b-timer-repeat.json) used the same
+disk images as the [first series](bench/h02b-safe-serial.json).
+With DISKWAIT on, three new pairs reversed the first three orders
+without icount. The table combines all six pairs. Each cell shows
+median / worst in ms. The last column takes the median of the six
+differences within pairs, default minus H02a.
+
+| Operation | H02a | H02b default | Paired difference |
+|---|---:|---:|---:|
+| ReadFile 4 KiB timer lateness | 50.5 / 69 | 51 / 77 | +4 |
+| ReadFile 64 KiB timer lateness | 63.5 / 76 | 65.5 / 71 | +3.5 |
+| ReadFile 256 KiB timer lateness | 56 / 68 | 57 / 60 | −1.5 |
+| _lread 4 KiB timer lateness | 57.5 / 84 | 57 / 62 | −4 |
+| _hread 64 KiB timer lateness | 46 / 84 | 66 / 79 | +11.5 |
+| CopyFileA timer lateness | 59.5 / 86 | 66 / 72 | +7 |
+| ReadFile 256 KiB time | 2091.5 / 2359 | 2093 / 2395 | +26 |
+| CopyFileA time | 4143 / 4355 | 4269.5 / 4507 | +171.5 |
+| Write 2 MiB | 1632.5 / 1638 | 1631.5 / 1633 | −1 |
+| Flush | 9.5 / 15 | 8.5 / 13 | −1.5 |
+
+The 4 KiB median difference fell to 0.5 ms. The _hread timer
+differences on the new pairs were −16, +25 and +31 ms. Its six-pair
+median was still higher than H02a but below the 89 ms I09 reading.
+Copy took longer on five of six pairs. Its median rose 3.1% against
+the paired H02a and 5.5% against the original I09 (4048 ms).
+The last three pairs alone gave 4113 and 4504 ms. The [snapshot
+repeat](#h02b-copy-on-snapshots) separates calls and switches.
+
+With DISKWAIT off and icount shift 5, the original pair and two
+additional pairs gave 0% in all 18 default worker measurements.
+H02a reached 1% on two copies and one 256 KiB read. The other
+15 readings were 0%. These integer percentages cannot distinguish
+a stopped worker from a rate below one percent.
+
+### H02b copy on snapshots
+
+[15 new boots](bench/h02b-copy-repeat.json) ran DISKBG with waits
+on, QEMU 486 with TSC, 20 MiB, IDE at 1 MiB/s and no icount. Each
+boot used a new temporary overlay on its base image. The previous
+six pairs wrote to full copies. All five desktop variants used the
+same DISKBG and startup commands. The recorded host intervals do
+not overlap.
+
+| Release, ms | I09 median / worst | H02a median / worst | H02b default median / worst |
+|---|---:|---:|---:|
+| CopyFileA | 4028 / 4095 | 4034 / 4076 | 4064 / 4067 |
+| ReadFile 256 KiB | 1955 / 2064 | 1938 / 2007 | 1951 / 2096 |
+| ReadFile 4 KiB timer lateness | 37 / 46 | 38 / 67 | 46 / 50 |
+| _hread 64 KiB timer lateness | 47 / 67 | 59 / 77 | 71 / 73 |
+| CopyFileA timer lateness | 58 / 64 | 54 / 59 | 55 / 55 |
+| Write 2 MiB | 1632 / 1633 | 1633 / 1633 | 1632 / 1633 |
+| Flush | 2 / 4 | 2 / 4 | 2 / 3 |
+
+Copy took 0.9% longer by median than I09, 0.7% longer than H02a.
+The three paired changes against H02a were −64, +88 and +30 ms.
+For the _hread timer they were −4, +12 and +7 ms. Its median remained
+higher. Keep these results separate from the full copies.
+
+The other six boots used the same [KSEG counters](#h02b-time-inside-file-calls-and-switches)
+as the earlier DISKWAIT=OFF experiment. Each copy had 64 kernel calls
+and 56 passes in each direction. The table gives individual medians
+in ms. The total is measured independently.
+
+| Instrumented | Read calls | Read passes | Write calls | Write passes | Total |
+|---|---:|---:|---:|---:|---:|
+| H02a | 700.907 | 1419.923 | 1245.193 | 630.228 | 3932 |
+| H02b default | 963.742 | 1127.206 | 1229.653 | 674.283 | 3926 |
+
+Read calls took longer while less time elapsed between calls in
+k32_pass. Time in a pass includes work by other threads. Copy time
+changed by +74, −10 and −6 ms. The earlier increase did not repeat
+under instrumentation.
+
+### H02b copy on full disk copies
+
+[Nine fresh copies](bench/h02b-copy-raw.json) repeated the release
+test without the temporary overlay. Each desktop ran once in each
+position. H02a and the default build used the same image hashes and
+QEMU arguments as the [timer repeat](#h02b-timer-repeat), apart from
+the unique filenames. Each cell gives median / worst time in ms.
+
+| Measure | I09 repeat | H02a | H02b default |
+|---|---:|---:|---:|
+| CopyFileA | 4499 / 4694 | 4318 / 4413 | 4338 / 4459 |
+| ReadFile 256 KiB | 1961 / 2016 | 2113 / 2209 | 2019 / 2397 |
+| ReadFile 4 KiB timer lateness | 58 / 69 | 49 / 60 | 41 / 49 |
+| _hread 64 KiB timer lateness | 49 / 55 | 53 / 69 | 68 / 71 |
+| Flush | 8 / 9 | 8 / 9 | 8 / 10 |
+
+Copy on the default build took 0.5% longer by median than H02a
+and 3.6% less than the contemporary I09. The paired differences
+against H02a were +368, −210 and +20 ms. All three medians were
+higher than on snapshots, by 471, 284 and 274 ms respectively.
+The two series ran at different times. Host variation and the
+storage mode cannot be separated from these measurements alone.
+
+Across all nine raw pairs the H02a and default medians were
+4173 and 4289 ms. The default was slower in seven pairs. Its
+median exceeded the fixed 4048 ms I09 by 6.0% and the paired
+H02a by 2.8%. Keep the discrepancy open. For _hread the corresponding
+timer medians were 46 and 68 ms with worst values 84 and 79 ms.
+The median paired change was +1 ms. These comparisons use different
+statistics on the same nine pairs.
+
+### H02b default file checks
+
+[Fourteen plain 486 boots](bench/h02b-safe-files.json) used 20 MiB and
+the default KERNEL32 without K32_WRITE_PASS. The kernel, KERNEL32,
+WAITPROB and IOLIFE matched a clean i486 rebuild byte for byte. The
+current WRITEC adds a separate fault mode to the earlier probe.
+
+* All five IOLIFE cases matched the corrected control. Both writers
+  stopped after 32768 bytes with error 6 on handle reuse. Ending a
+  profile writer released its private handle. The public handle
+  remained with its caller.
+* Four output races matched the corrected control's transcripts and
+  both files on the underlying FAT partitions.
+* With a full disk the initial write reported 33279 bytes and an
+  append failed with zero bytes and error 112. With the diagnostic
+  kernel returning an error after 511 bytes in the second chunk, the
+  returned count, file position and size were all 33279. Continuing
+  from that position produced the expected 65536 bytes.
+* The separate 2 MiB write matched the expected bytes on disk and on
+  the next boot. The reader completed two blocks during that write
+  but none when launched by FILECTRL. The latter child exited with
+  code 1. Its verifier and loader control both exited with code 0.
+  This is still a failure of concurrent progress.
+
+All 14 read-only fsck.fat runs passed. The early progress observations
+and the current WRITEC results use different executable hashes.
+Keep the corresponding raw logs separate.
+
+### H02b same WRITEC on four builds
+
+[Twenty plain 486 boots](bench/h02b-current-write.json) used one clean
+rebuild of WRITEC.EXE. These include the five corresponding default
+boots above. For each build, run the standalone writer, verify on a
+copy of its written disk after reboot, test a full disk, run FILECTRL
+and exercise the diagnostic partial write. Only the last case uses
+the same diagnostic kernel with each build's KERNEL32.
+
+| Build | Concurrent blocks, standalone | Concurrent blocks, FILECTRL | Count on injected error | Final bytes in that case |
+|---|---:|---:|---:|---:|
+| I09 | 7 | 0 | 32768 | 33279 |
+| H02a | 0 | 0 | 32768 | 33279 |
+| H02b default | 2 | 0 | 33279 | 65536 |
+| H02b with K32_WRITE_PASS | 63 | 63 | 33279 | 65536 |
+
+The standalone writer can lose the processor between calls even with
+the original scheduling. The two ways of starting it are separate
+observations. A nonzero count in one does not establish reliable
+progress. Zero means the reader ran too late and the writer test
+reported failure. In every build the 2 MiB file survived reboot with
+the same digest. The full-disk result was 33279 bytes followed by zero
+and error 112. All 20 filesystems passed read-only checks.
+
+The two old callers failed the prefix check and stopped on the
+injected error. Both corrected callers reported the actual position
+and completed the remaining bytes without seeking. This result holds
+with and without the optional switch.
+
+### H02b Wine controls
+
+The [DirectX subset](bench/h02b-wine.json) used the first 24 of
+124 Wine 11.0 entries in order. Each release boot started from a
+separate copy of its main test disk with the same five test modules.
+All 28 local source files matched the project checksums. The guest
+profile was Pentium III, 64 MiB, SB16 and a 32-bit desktop. The
+binaries were built for i486. These are compatibility checks only.
+
+The pre-H02a control, H02a, the combined trial and the default H02b
+build passed 24/24 according to the runner. Each reproduced the same seven expected
+crashes. Failure and skip counts matched in all other cases.
+DirectDraw dsurface reported 53 failures against an allowance of 71.
+DSound dsound8 ran 5294, 5292, 5298 and 5292 checks respectively,
+with zero failures and two skips. The total also varied on an unchanged heap-check
+image, so there is no fixed assertion count for this comparison.
+
+The KFS capacity check also passed 24/24, including the seven
+expected crashes. Its reported totals, failures and skips matched
+H02b default in every entry, including 5292/0/2 for dsound8.
+
+The combined build with K32_HEAPCHECK ran the [H01 sequence](testing/win32.md#wine-sequence-through-d3d9-stateblock)
+on three fresh snapshots of a fourth disk. All three ran the same
+23 entries through D3D9 stateblock, with no heap diagnostic or WORSE.
+Stateblock reported 14463 tests, 89 failures and zero skips each time.
+The remaining 100 Wine entries for system libraries still require
+the full Wine tree and build environment.
+
+### H02b write experiments
+
+These [trial results](bench/h02b-pacing.json) are separate from
+the release baseline. Each pair starts with H02a. Use 64 calls
+of 32 KiB, then an explicit flush, with a ready process and a
+10 ms timer. The [cold profile](testing/win32.md#replaying-the-stage-0-probes)
+uses the same WAITPROB on both disks. All six boots reopened the
+file and checked every byte. The table gives median / worst in guest
+milliseconds.
+
+The first trial kept synchronous writeback. On a nonempty FAT write
+that paid for a drain, 424h returned zero in EDX. KERNEL32 called
+`k32_pass` only after a complete successful transfer from application
+code, after storing the byte count. This adds no wait inside an
+outstanding chunk or in a system DLL caller.
+
+| Interval | H02a | After synchronous drain |
+|---|---:|---:|
+| Write 2 MiB | 559 / 564 | 563 / 597 |
+| Longest peer gap in write | 559 / 564 | 17 / 22 |
+| Timer lateness in write | 549 / 555 | 8 / 11 |
+| Flush and longest peer gap in flush | 80 / 96 | 74 / 83 |
+| Timer lateness in flush | 71 / 86 | 65 / 74 |
+| Sum of write and flush samples | 639 / 660 | 637 / 671 |
+
+The sum excludes the probe's waits between measurements. The first
+[I09 series](#disk-and-loader) recorded 421 / 429 ms for the write
+gap. The peer progressed in all three trials and none of the
+interleaved controls. The flush still blocked it in every run.
+The largest write time exceeded the control range. Check sustained
+throughput separately before accepting any scheduling change.
+
+In the plain 486 WRITEC run, a thread with its own open verified 63
+blocks before the writer finished, against zero on H02a. Both
+builds passed the short write at 33279 bytes and returned error
+112 on the subsequent append with zero bytes written.
+
+A second trial started one background write and let the thread wait
+for disk progress after its last committed piece. Three more pairs
+gave these results with the same probe.
+
+| Interval | H02a | Background write |
+|---|---:|---:|
+| Write 2 MiB | 558 / 592 | 517 / 594 |
+| Longest peer gap in write | 558 / 592 | 44 / 47 |
+| Timer lateness in write | 548 / 582 | 31 / 33 |
+| Flush and longest peer gap in flush | 79 / 105 | 84 / 88 |
+| Timer lateness in flush | 70 / 95 | 75 / 79 |
+| Sum of write and flush samples | 634 / 697 | 601 / 678 |
+
+WRITEC counted five concurrent reads in the standalone background
+trial. It passed the full-disk check. Leave this variant disabled.
+One completed sector can free less space than the next 32 KiB write
+needs, and the wait for disk progress has no deadline if the interrupt
+never arrives. The shorter gap in the first trial and its existing
+synchronous error path make it the next candidate for testing.
+
+After a second boot on a copy of each writer's disk, WRITEC verified
+all 2097152 bytes and EOF on H02a and both trials. The nine read-only
+FAT16 checks covering write, full disk and reboot returned zero.
+
+A [separate fault test](bench/h02b-count.json) exposed a difference
+between an ordinary short write and a partial transfer **with** a kernel
+error. In three pairs the diagnostic kernel wrote 32768 bytes and then
+511 bytes before returning error 39. Both DLLs reported Win32 error 112.
+H02a reported 32768 bytes even though the position and size were 33279.
+The count-only trial preserved the prefix in all three runs. Resuming
+from byte 33279, flushing and reopening produced the expected 65536 bytes.
+Direct FAT16 reads confirmed both the original prefix and the resumed
+file on each disk. All six read-only filesystem checks passed. The old
+probe's expected `FAIL prefix` is recorded separately from a clean run.
+
+### Reusing a file handle during output
+
+The [output races](bench/h02b-reuse.json) ran on disposable FAT16
+copies on a plain QEMU 486 with 20 MiB. The second thread waited
+for 32768 bytes, kept an alias and closed the original. All four
+cases failed on H02a. Both the count and handle fix alone (`t`) and
+the same fix with the post-drain yield (`c`) passed all four.
+
+| Replacement | H02a | Both trials |
+|---|---|---|
+| Different file during 128 KiB WriteFile | Success, last 98304 bytes written to the other file | Error 6, count 32768, other file unchanged |
+| Duplicate of the same open in the same slot | Success, position 131072 | Error 6, count and position 32768 |
+| Different file while rewriting an INI key | Success, other file grew from 22 to 491544 bytes | Error 6, other file unchanged and still open |
+| Same test for an INI section | Same as key | Same as key |
+
+A separate read of both FAT files verified every byte. Detecting a
+close prevents continuing on the replacement, even when the handle
+number and kernel file are identical. Both INI writers had already
+truncated the destination before the close. They left the 32768-byte
+prefix. This fix cannot restore the original content after truncation.
+The [read phase](#file-integrity-and-progress) has a different contract.
+
+### File handles on thread exit
+
+[IOLIFE](bench/h02b-lifetime.json) ran five cases on each of four
+plain QEMU 486 builds with 20 MiB. Each boot started from a separate
+FAT snapshot. The probe checked the written bytes before exit. These
+snapshots did not persist writes for an offline partition check.
+
+| Case | Pre-H02a | H02a | Count and lifetime fix | With post-drain pass |
+|---|---|---|---|---|
+| Two writers and one close | Fail | Fail | Pass | Pass |
+| End writer using caller's file | Pass | Pass | Pass | Pass |
+| End private INI key writer | Fail | Fail | Pass | Pass |
+| End private INI section writer | Fail | Fail | Pass | Pass |
+| Denied first write | Pass | Pass | Pass | Pass |
+
+In the first case each writer had published 32768 bytes when the
+same numeric handle was closed and replaced with another reference
+to the same open file. The uncorrected first writer reported 131072
+bytes and success. With the fix both stopped at 32768 with error 6.
+The two original blocks survived. A terminated ordinary writer left
+the caller's handle open for an append. In both private profile cases
+the two earlier builds retained the file handle after termination.
+The two corrected builds allowed an exclusive reopen and preserved
+the 32768-byte prefix. All four returned access denied and a zero
+byte count on a read-only handle.
+
+### Checking the write clock
+
+A [second instrument](bench/h02b-clocks.json) reads the QEMU TSC
+and GetTickCount around the same operations. Calibrate the TSC for
+one guest second before requesting 1 ms timer resolution. The twelve
+scales ranged from 2699727 to 2700576 counts per ms. Rotate through
+the four builds three times on the same cold profile. Keep the original
+GetTickCount logs unchanged. These readings do not require an actual
+486 to have a TSC.
+
+The [full H02a series](bench/h02a-clocks.json) restores all 59 fields
+from the same three logs. The hashes of all three logs and the copies
+of WAITPROB, KERNEL32 and the kernel on each disk matched. All 27
+published H02a rows, including the scale range and the three totals,
+were reproduced. Count these boots only once.
+
+| Median in ms | I09 | H02a | After drain | Background write |
+|---|---:|---:|---:|---:|
+| Write, GetTickCount | 579 | 601 | 596 | 494 |
+| Write, calibrated TSC | 1631 | 1631 | 1631 | 1553 |
+| Longest peer gap in write, TSC | 1631 | 1631 | 43 | 105 |
+| Worst peer gap in write, TSC | 1637 | 1634 | 43 | 106 |
+| Longest timer delay in write, TSC | 1621 | 1621 | 34 | 133 |
+| Flush and longest peer gap in flush, TSC | 260 | 252 | 264 | 357 |
+| Write plus flush, TSC | 1889 | 1883 | 1896 | 1911 |
+
+The first trial kept median write time and shortened the gap to
+43 ms in each run. Its median sum rose 0.37% against I09 and 0.69%
+against H02a. The second trial deferred more work to flush. The
+earlier 17 ms gap uses a different clock and a different counter loop.
+
+Three additional H02a boots ran without a file transfer. In a 500 ms
+TSC spin the guest tick count advanced by 280 ms at the initial
+resolution, 233 ms after requesting 10 ms, 164 ms at 1 ms, then 220
+and 225 ms on returning through the same settings. At 1 ms,
+`Sleep(250)` took 968 ms by the TSC and 250 ms by GetTickCount.
+All are medians. In the usual PIT mode `vtd_ms` can count only one
+wrap between samples. The measurements establish clock disagreement
+even without a transfer. They do not isolate interrupt losses from
+emulator scheduling. Keep the TSC comparison separate and report both.
+
+### H02b write pass on growth9
+
+[Three rotating rounds](bench/h02b-growth9-pass.json) used fresh FAT16
+copies with 20 MiB on QEMU. The order was I09, growth9, pass14, then
+growth9, pass14, I09 and finally pass14, I09, growth9. The two current
+builds used identical W98RW.SYS. Only pass14 enabled the final pass in
+KERNEL32. The timer runs used 486 with TSC and IDE limited to 1 MiB/s.
+Each gap is the largest interval between runs of the peer during a
+2 MiB write. Totals add the write and flush from the same boot.
+
+| Build | Write gaps (ms) | Median (ms) | Write plus flush (ms) | Median (ms) | FILECTRL reads |
+|---|---|---:|---|---:|---|
+| I09 | 1635, 1630, 1636 | 1635 | 1905, 1890, 1907 | 1905 | 6, 6, 17 |
+| growth9 | 1630, 1629, 1639 | 1630 | 1899, 1882, 1913 | 1899 | 4, 6, 9 |
+| pass14 | 69, 45, 53 | 53 | 1900, 1901, 1874 | 1900 | 63, 63, 59 |
+
+The current median gap fell by 96.7%. The [earlier 43 ms](#h02b-isolated-write-repeat)
+was a separate result. Median total time changed by 1 ms. Flush gaps
+with the pass were 269, 271 and 223 ms. A synchronous flush can still
+stall a peer. FILECTRL ran separately on plain 486. Even both controls
+made progress in this series. All nine completed boots matched the
+expected two MiB on disk and ran LOADTEST. On the first pass14 attempt
+the boot loader reported a 386 before kernel entry. The table uses
+the repeated boot with unchanged settings.
+
+### H02b final WriteFile handoff
+
+The default now gives a direct caller below the shared arena a chance
+to switch after the last successful write chunk if the kernel had to
+drain the cache. It publishes the byte count first. There is no new
+wait inside the write, on a short count or error, or on an internal
+profile write. See [the control build](testing/win32.md#comparing-write-completion-on-the-486)
+for the opt-out. A clean CPU=486 build without the switch produced the
+same W98RW.SYS, KERNEL32.DLL and WRITEPAS.EXE bytes as the tested pair
+and probe. The DLL retained its base, 299008-byte image, empty import
+list and 571 named exports with unchanged ordinals.
+
+[Fourteen boots](bench/h02b-write-pass-safety.json) used plain QEMU 486,
+20 MiB and separate FAT16 disks. On the tenth 32768-byte call the peer
+observed the published count and stopped the writer inside KERNEL32.
+After closing and reusing the Win32 slot for another file, the resumed
+call succeeded. Positions, lengths and both files matched. An alias
+kept the underlying object open throughout this test. The control
+observed no such stop in 64 calls. Five lifetime and four INI reuse
+cases matched the previous transcripts. The full disk accepted 33279
+bytes and rejected a further byte with error 112. The two MiB test
+gave 62 concurrent reads and matched every byte after reboot.
+
+All 14 disks and the nine FILECTRL disks passed read-only fsck.fat.
+The archive of results counts completed boots only. A host interruption
+and a disk-copy failure were retried on fresh copies. The host
+`check-kernel` target also ran 20 scripted write cases each with the
+pass disabled, enabled and at the actual default. Those checks use
+simulated vendor calls and do not measure guest scheduling.
+
+[Three integration boots](bench/h02b-pass14-main.json) on plain 486
+passed all 140 checks each, including FSTEST, SWAPTEST, W32TEST,
+W16TEST and two expected Win16 LibMain refusals. Input lists matched
+the I09 and retry8 runs. Each boot produced the expected watchdog
+warning and termination. Sound, kernel log and read-only FAT checks
+also passed. The local runner allowed up to 900 seconds. All three
+runs exceeded the 180-second CI limit (247.08, 239.45 and 259.58 s).
+Other host work overlapped these boots. Use the separate rotating
+series above for timing.
+
+### H02b desktop with the final pass
+
+[Three rounds per build](bench/h02b-pass14-desktop.json) compared the
+same images as the write series. The desktop used QEMU 486 with TSC,
+20 MiB and icount shift 5. Memory checks ran on plain 486 with 20 MiB
+and a fresh writable disk each time.
+
+| Build | Boot median (ms) | Idle free (KiB) | File write (ms) | Free after ten cycles (KiB) |
+|---|---:|---:|---:|---:|
+| I09 repeat | 2759.352 | 15468 | 10.450 | 15388 |
+| growth9 | 2697.729 | 15464 | 10.512 | 15384 |
+| Final pass | 2735.565 | 15464 | 10.535 | 15384 |
+
+All 17 median checks passed against fixed I09, fresh I09 and growth9.
+Boot rose 1.40% and the small write benchmark rose 0.22% against
+growth9. Idle memory was unchanged against growth9 and cost 4 KiB
+against I09. No run ended with less free memory than after warm-up.
+In the final pass runs the changes in retained memory were −24, −24
+and 0 KiB. This series did not test the 8 MiB configuration.
+
+An 86Box run overlapped the first desktop round. The report keeps
+the excluded boot values and hashes. Round 4 repeated all three
+builds in the same order. Other QEMU guests were active during
+its I09 boot, which took 12721.672 ms and missed the individual
+limit. That sample is included in the median. Treat the figures as
+guest measurements under shared host load. No host wall-time
+speedup is inferred.
+
+### H02b isolated write repeat
+
+[Three isolated pairs per probe](bench/h02b-coop-serial.json) compare
+H02a with the combined count and handle corrections and K32_WRITE_PASS.
+Run the candidate first in pairs one and three, H02a first in pair two.
+There was no concurrent VM or build in these recording intervals.
+Use the same cold workload and 1 MiB/s IDE limit as for the
+[original dual clock](bench/h02b-clocks.json). Values are median /
+worst in calibrated guest ms. Compute the sum within each run.
+
+| Operation | I09 | H02a repeat | Combined |
+|---|---:|---:|---:|
+| Write 2 MiB | 1631 / 1637 | 1630 / 1631 | 1637 / 1638 |
+| Longest peer gap in write | 1631 / 1637 | 1630 / 1631 | 43 / 44 |
+| Timer lateness in write | 1621 / 1627 | 1620 / 1621 | 34 / 36 |
+| Flush and longest peer gap in flush | 260 / 270 | 264 / 264 | 241 / 257 |
+| Write plus flush | 1889 / 1907 | 1894 / 1895 | 1875 / 1895 |
+
+Comparing each combined boot with its paired H02a boot gives a
+median change of +6 ms during the write, −18 ms during the flush
+and −13 ms for their sum. The median changes by phase need not add
+up to the median change of the total. The median reduction in the
+maximum write gap was 1587 ms.
+
+With the original tick-only probe the write gap went from 564 / 575
+to 17 / 18 ms. Its write and flush sum went from 647 / 654 to
+660 / 701 ms. Do not pool observations across the two clocks.
+An earlier run [overlapped 86Box and the Wine build](bench/i09-overlap.json).
+Its calibrated gap was 60 / 95 ms on the combined build and
+1636 / 1683 ms on H02a. Keep the serial results for comparison.
+The extra pass comes after a drain and cannot interrupt the drain
+itself. The explicit flush still kept the peer waiting throughout.
+
+### H02 controls on Windows 98 SE
+
+The [same five probe binaries](bench/h02b-controls.json) ran once
+on each system on QEMU 486 with 20 MiB, Cirrus graphics and no TSC
+requirement, instruction counter or IDE limit. Use the same clean
+copy for each launch. WRITEC counts reads on a second thread in the
+writer's process. WAITPROB samples a separate process. The SE system
+disk is a private
+snapshot. Compare return values and progress here, not elapsed time.
+
+| Case | Windows 98 SE | I09 and H02a | After drain | Background write |
+|---|---|---|---|---|
+| INI with 0 or 32768 bytes of comments | Read and both writes passed | Passed | Passed | Passed |
+| INI with 524288 bytes of comments | Default, both writes refused | Passed | Passed | Passed |
+| Concurrent blocks before writer finished | 54 | 0 | 63 | 62 |
+| Verify 2 MiB in a new process | Passed | Passed | Passed | Passed |
+| Ordinary DLL lifetime and imports | Passed | Passed | Passed | Passed |
+
+Each comment was `;x` with CRLF. The final section and key added
+19 bytes. The tests read `ok`, wrote `changed`, replaced the section
+and read `section`. SE kept the initial last error 74565 throughout.
+On win98rw it survived the first read, and each successful write
+left 183. The SE result on the large file does not establish the
+exact size limit. The difference predates H02a. Keep the large file
+as an internal stress case and the smaller files as compatibility
+controls. A successful final read alone misses the starvation on
+I09 and H02a. Both returned 1 from WRITEC's write test. The separate
+reader in the background trial also shows why a single count cannot
+serve as a timing threshold.
+
+### H02b flush phases
+
+[Six cold boots on a plain 486](bench/h02b-phases.json) used the same
+WAITPROB file, 20 MiB, IDE at 1 MiB/s and no TSC or icount. A private
+kernel counted PIT ticks around the commit of the 2 MiB file.
+The three runs per variant alternated on fresh snapshots.
+
+| Median, kernel PIT ms | Default | Pass after drain |
+|---|---:|---:|
+| Metadata | 0.340 | 0.312 |
+| Finish outstanding requests | 0.004 | 0.004 |
+| Synchronous data writes | 69.555 | 77.876 |
+| Longest individual write | 17.830 | 19.570 |
+| ATA flush | 0.225 | 0.222 |
+| Scan, sort, copy and bookkeeping | 0.965 | 1.097 |
+| Entire commit | 71.417 | 80.151 |
+
+Each commit wrote 615–618 sectors in eight synchronous runs, up to
+128 sectors per run. There were no background completions, errors or
+dirty sectors left. The synchronous writes account for about 97% of
+the measured ticks. A switch after WriteFile cannot split that work.
+These medians locate the delay. Extra PIT reads change the sampling,
+the timer can miss wraps and E9 output follows the internal measurement.
+Use the [isolated dual-clock series](#h02b-isolated-write-repeat)
+for elapsed time and the peer's maximum stall.
+
+### H02b commit errors
+
+[Four boots on a plain 486 with 20 MiB](bench/h02b-commit.json)
+separate two lost return codes. FLUSHT wrote a pattern, requested
+flushes at lengths 4096, 75837 and 82319 and retried each flush.
+The diagnostic kernel returned a cache error at the second size
+and a file service error at the third, each **after** a successful
+flush. The initial request and every retry succeeded on each disk.
+
+| Variant | Cache returned −1 | File service returned 31 |
+|---|---|---|
+| Clean control, no injection | Success | Success |
+| Injected, original H02b handling | Success | Success |
+| Check the service result in KERNEL32 | Success | Error 31 |
+| Also propagate the cache result through the service | Error 31 | Error 31 |
+
+Each final file matched all 82319 bytes inside the guest and on FAT16.
+All four partitions passed read-only fsck.fat. These two diagnostic
+changes preceded [reporting by disk](#h02b-commit-errors-by-disk).
+Check dirty data, metadata and the drive flush result separately.
+
+### H02b writeback retry
+
+[A second diagnostic](bench/h02b-retry.json) omitted one operation at each of four sizes on a
+disposable FAT16 disk. This time it skipped the operation itself.
+FLUSHT retried every flush immediately and checked the file position,
+length and pattern after closing and reopening the handle. Both boots
+used a plain QEMU 486 and 20 MiB.
+
+| File length | Skipped operation | State retained by the trial until retry |
+|---:|---|---|
+| 4096 | Update the directory entry | Dirty file node |
+| 75837 | Write a contiguous run of file data | 128 dirty sectors |
+| 82319 | Write file data through the single-sector fallback | One dirty sector |
+| 129011 | Issue the drive flush | Pending drive bit |
+
+The original handling returned success for all four failures and their
+retries. Reopening on the same boot also passed. On the underlying FAT
+image, 65729 bytes differed in file sectors 8–135 and 148, numbered from
+zero. Reopening a cached file alone missed the loss. The private trial
+returned error 31 four times, kept the corresponding state pending
+and cleared it on each successful retry. All 129011 bytes matched on
+disk. Both FAT checks were clean.
+
+For a cold read, copy each written disk, verify the test file is
+unchanged, install the same default H02b kernel and KERNEL32 on each
+copy and boot FTRYV. The original handling's file failed verification
+with exit 1. The trial's file passed all 129011 bytes with exit 0.
+Both rebooted partitions also passed read-only fsck.fat. A clean
+filesystem does not establish correct file contents.
+
+The trial covers these four synchronous operations only. The simulated
+drive failure skipped the command. It cannot establish what a drive
+with no flush support will report. Background writes and errors during
+a final close still need separate controls.
+
+### H02b background write controls
+
+A [host simulation](bench/h02b-background.json) compiled the earlier
+`kernel/bcache.c` with an in-memory disk and a 1280-sector cache.
+Each process wrote 128 distinct sectors from LBA 8. The mock either
+accepted all writes or failed one request. After the selected operation
+and an explicit flush, compare all 4096 sectors with the expected
+contents. Repeat with a private change to the cache. All 20 runs
+without an error matched.
+
+| One failed request | Wrong sectors after retry, original | Trial |
+|---|---:|---:|
+| Synchronous flush | 128 | 0 |
+| Timer drain, 64 sectors | 64 | 0 |
+| Queued write | 128 | 0 |
+| Replace one sector of the pending write | 127 | 0 |
+| Replace the entire pending write | 0 | 0 |
+| Fill the cache with other writes | 128 | 0 |
+| Write four unrelated sectors | 128 | 0 |
+| Request eviction of the submitted range | 128 | 0 |
+| Completion reported before submission returned | 128 | 0 |
+| Async submission declined, synchronous drain failed | 64 | 0 |
+
+All 20 final flushes reported success and no dirty entries. In the
+original cache a failed timer drain still reported 64 written sectors.
+A queued write removed the dirty marks at submission. Rewriting one
+sector left only that sector marked for retry. Overwriting the entire
+range hid the loss. The trial kept failed synchronous writes dirty
+and pinned submitted entries until completion. On error it marked
+their latest contents dirty again. No second copy of the data was
+needed.
+
+This checks cache state transitions on a host. It models one request
+and explicit completion, without an IRQ chain, FAT metadata, a real
+drive flush, a final close or guest timing. Keep the change private
+until a 486 guest reproduces the result under those conditions.
+
+### H02b two disks and direct writes
+
+[108 host cases](bench/h02b-dual-cache.json) used two in-memory
+disks and a shared 1280-sector cache. Start with 64 buffered
+sectors on each disk. Run each of nine cases with writes accepted,
+refused on the first disk, refused on the second or refused on
+both. Remove the refusal and flush disk one followed by disk zero.
+Compare all 4096 sectors against the latest accepted contents.
+Before retry, check cached data at the original 64 locations on
+each disk. No sector of a rejected transfer reached these disks.
+
+| Cache | Cases with wrong cached bytes before retry | Cases with wrong disk bytes after retry |
+|---|---:|---:|
+| Before direct write fix | 12/36 | 24/36 |
+| Private background and synchronous retry | 12/36 | 9/36 |
+| Retry plus updating the cache after direct write success | 0/36 | 0/36 |
+
+The five controls without direct writes covered combined and separate flushes,
+replacing eight and four sectors after separate flushes, replacing
+seven during a queued write and a timer drain. The earlier retry
+trial recovered every case in this group. A failure on one disk
+left the other disk's final contents correct in all three variants.
+
+The remaining four controls overwrote 192 sectors directly with
+previous writes buffered, flushed or in flight, or overwrote 32
+sectors with a large transfer hint. The original direct path
+replaced matching cache contents and cleared their dirty flags
+before receiving the transfer result. A rejected request could hide 64 previously accepted sectors on
+each affected disk, or 32 with the hint. For clean cached sectors the disk still matched but the
+cache exposed rejected data. The final trial submitted first and
+updated those entries only on success.
+
+The model does not cover partially completed device writes,
+actual drive flush errors, directory entries or media changes.
+Verify those separately before relying on the trial.
+
+### H02b partial direct writes
+
+[72 host cases](bench/h02b-partial-direct.json) attempted a direct
+overwrite of 192 sectors.
+The disk copied 0, 1, 32, 64, 128 or all 192 sectors and then
+reported failure. The first 64 were already cached, either clean
+or awaiting writeback. In half the cases hold a reference to the
+first sector across the write, releasing it before reading. The
+expected read combined the medium's contents with earlier dirty
+data still owed to the caller. This checks cache coherence. A failed
+device transfer can still change the medium. The host model does
+not measure byte counts returned to Win32 callers.
+
+| Variant | Immediate read mismatches, cases | After flush, wrong disk contents | After successful full overwrite |
+|---|---:|---:|---:|
+| Before direct write fix | 18/24 | 12/24 | 0/24 |
+| Update cached data after successful transfer | 10/24 | 0/24 | 0/24 |
+| Also discard clean entries on failure | 5/24 | 0/24 | 0/24 |
+
+The last five mismatches were one sector each. The reference kept
+the clean copy in the cache after the medium changed. [Another 72
+host cases](bench/h02b-held-direct.json) used one word of existing
+padding to defer invalidation until the last release. Repeat the
+test with no further write, a new buffered sector or a successful
+direct overwrite before release. With two references, release one
+before the first read and one before the second. With clean data still held and no intervening write, the first
+read saw one stale sector for each nonzero prefix (5 of 6 cases).
+All second reads, flushed
+contents and full retries matched. This leaves reads while held
+unresolved. Do not infer that such an overlap occurs in a guest.
+
+### H02b rejected direct overwrite on the 486
+
+[Four plain 486 boots](bench/h02b-direct-486.json) used 20 MiB and
+the unchanged KERNEL32. DCOVER wrote and flushed three 96 KiB files.
+It replaced the first 32 KiB of each with a second pattern, flushed
+only the first file and attempted to overwrite each whole file with
+a third pattern. On the last file it repeated the overwrite after
+checking the contents. Compare the shared-check kernel with a
+private variant which updates cached sectors only after successful
+direct transfer. The two clean boots matched the third pattern
+in all three files.
+
+On a separate copy of each kernel the test refused the first
+64-sector request on each initial overwrite, before submission.
+Each WriteFile returned false, error 998, zero bytes and position
+zero. KERNEL32 maps the file service's generic error 31 to 998
+here. This is an observed mapping, pending comparison with SE.
+The table counts bytes differing from the last accepted contents.
+
+| Before overwrite | Trial | Read after failure | Read after flush | On disk after shutdown |
+|---|---|---:|---:|---:|
+| Flushed | Original order | 32768 | 32768 | 0 |
+| Pending | Original order | 32768 | 32768 | 32768 |
+| Pending, later retry | Original order | 32768 | 32768 | 0 |
+| All three | Update after success | 0 | 0 | 0 |
+
+All four read-only FAT checks passed. With a flushed file the
+ordinary path exposed rejected bytes from cache while the correct
+data remained on disk. For the second file it also lost a previous
+successful buffered write. The third file matched on disk only
+after a full successful rewrite. This test omits the transfer
+entirely. The [partial write model](#h02b-partial-direct-writes)
+still has unresolved cases.
+
+### H02b direct writes with a held sector
+
+[96 host cases](bench/h02b-direct-order.json) tested a private
+change to the direct path. If any sector in the range is held, use
+the existing buffered path. Otherwise, send the request first and
+update cached contents only on success. On failure discard clean
+copies, preserving dirty sectors. The drive still needs a flush
+if a prefix reached the disk.
+
+Start with 64 clean or dirty sectors. Request 32 sectors with a
+large write hint or 192 sectors. Hold the first sector, the last,
+the sector just beyond the end, or none. Configure each case for
+success, refusal or failure after 1, half, all but one or all of
+the sectors. Compare the read while held, the disk after flush,
+and a full retry.
+
+* The 48 overlapping requests stayed buffered. None reached the
+  simulated failure during that call. All later flushes succeeded.
+* Of the 48 direct transfers, eight succeeded and 40 reported errors.
+  Eight transferred no sectors, 24 transferred a partial range and
+  eight reported failure after the whole transfer.
+* All byte checks passed, including the initial dirty data and
+  partial changes on disk. This uses a cache large enough to hold
+  the entire request. It does not establish deferred error handling
+  when a subsequent flush also fails.
+
+### H02b partial overwrite on the 486
+
+[Four further boots](bench/h02b-order-486.json) used the same three
+DCOVER files on a plain 486 with 20 MiB. In the two partial cases
+the test actually wrote 17 of the first 64 sectors, then returned an
+error to the cache. This models a short device transfer. It does not
+exercise an ATA error interrupt. WriteFile reported failure, error
+998, count zero and position zero on all injected errors.
+
+| File | Original order, wrong bytes read | Trial, wrong bytes read | Original order, wrong bytes on disk | Trial, wrong bytes on disk |
+|---|---:|---:|---:|---:|
+| Flushed | 32768 | 8704 | 0 | 0 |
+| Pending | 32768 | 0 | 32768 | 0 |
+| Pending, then rewritten | 32768 | 0 | 0 | 0 |
+
+The read columns compare with the last accepted contents, immediately
+and again after a successful flush. The disk columns compare with
+the expected final medium. For the flushed file both disks contained
+the 8704 bytes actually transferred followed by the earlier contents.
+The trial exposed exactly that prefix. It cannot undo a partial write.
+For the pending file, the original path lost all 32768 bytes, leaving
+8704 bytes from the rejected overwrite and 24064 from the initial file.
+The trial kept the pending sectors and wrote them on flush. The last
+file passed on disk after a successful full retry on both builds.
+
+With the same trial, complete refusal left all three reads and disk
+images as expected. The clean control wrote all three files. All four
+read-only FAT checks passed, including the image with data loss.
+
+### H02b cost of checking the write range
+
+[Nine DCBENCH boots](bench/h02b-order-cost.json) rotated I09, the
+shared capacity check and the direct write trial. QEMU used 486 with
+TSC, 20 MiB and icount shift 5. Write, flush and read back a 96 KiB
+file. Overwrite the cached file 18 times with alternating patterns.
+Time WriteFile alone, with the seek before and final flush outside
+the interval. Discard the first two samples in each boot. Report
+medians of the remaining 16 calls in emulated TSC counts.
+
+| Build | First | Second | Third | Median | Slowest measured call |
+|---|---:|---:|---:|---:|---:|
+| I09 | 4905664 | 4963824 | 4926736 | 4926736 | 5275232 |
+| Shared check | 4888992 | 4328832 | 4913424 | 4888992 | 5062016 |
+| Scan before transfer | 5090496 | 5200784 | 5166432 | 5166432 | 5315296 |
+
+All nine final patterns and FAT checks passed. The trial cost 4.87%
+more than I09 and 5.67% more than the shared check by median. It
+was slower in every round against both. Keep it out of the default
+build. It looks up each sector twice on the usual successful path.
+Test skipping the first lookup when no caller holds any sector.
+
+### H02b direct write fix
+
+The working kernel counts outstanding cache references. With none
+held it can submit a direct write without first scanning the range.
+If any reference exists, it still checks for overlap and buffers
+overlapping writes. Publish new cache contents only on success.
+After an error, discard clean copies and retain the earlier pending
+writes. A failed transfer can still have changed the medium.
+
+[Three plain 486 boots](bench/h02b-pin-486.json) repeated the clean
+DCOVER control, complete refusal and a transfer of 17 sectors before
+reporting failure. All nine files matched the expected final bytes.
+The two injected boots returned error 998, count zero and position
+zero for each refusal. Both preserved the pending 32 KiB on the
+second file. In the partial case the first file exposed exactly
+8704 changed bytes before and after flush. All three FAT checks
+passed. A clean i486 build matched the control W98RW.SYS and kept
+the previous KERNEL32 byte for byte.
+
+[Another nine boots](bench/h02b-pin-cost.json) repeated DCBENCH with
+the same clock and workload. All nine final files and FAT checks passed.
+
+| Build | First | Second | Third | Median | Slowest measured call |
+|---|---:|---:|---:|---:|---:|
+| I09 | 4890128 | 4826016 | 4188320 | 4826016 | 5691200 |
+| Shared check | 4875856 | 4915280 | 4845216 | 4875856 | 5187264 |
+| Count references | 4911584 | 4894384 | 4818992 | 4894384 | 5397120 |
+
+The new median was 0.38% above fresh shared and 1.42% above fresh
+I09. The paired changes against shared were +0.73%, −0.43% and
+−0.54%. All three runs exceeded fresh I09, including +15.06% in the
+round with the 4188320 control. Against the preceding series the
+median was 0.11% above shared, 0.66% below I09 and 5.27% below the
+unconditional scan. Keep the I09 difference and worst call visible.
+This microbenchmark was added after I09 capture.
+
+`make check-kernel` now includes `cachetest`. It exercises both the
+large transfer hint and an independently large request, with clean
+or pending sectors. Of 80 cases, 40 reach the simulated transfer
+failure. The other 40 overlap held sectors and remain buffered.
+Compare the entire medium to the expected prefix before reading,
+then check cache reads, drive flush and successful retry. Repeated
+references to one entry, release and removal also check the counter.
+The local Windows build ran without sanitizers.
+
+### H02b direct write compatibility
+
+[Three main boots](bench/h02b-dwrite-main.json) of dwrite
+on plain QEMU 486 with 20 MiB passed 140 checks each. The input
+sequence matched both I09 and the shared check. W32TEST, CONTEST,
+DBGTEST and W16TEST passed. Each boot reported two expected W16FAIL
+refusals and only the intended watchdog. The logs, audio and FAT
+checks passed. Each disk used 29721 clusters. WAV durations were
+39.972, 39.065 and 39.399 seconds.
+
+The local runner used elevated QEMU priority and a longer timeout.
+Host durations were 192.48, 189.62 and 189.89 s. The median fell
+from 200.31 s on the shared check. All three exceeded the 180 s CI
+timeout. Compare performance using the separate guest benchmarks.
+
+[Ten file boots](bench/h02b-dwrite-files.json) repeated the [shared
+check scenarios](#h02b-shared-check-on-the-486). All 15 read-only
+FAT checks passed. Both providers still rejected creates at capacity
+without leaving a name. The simulated allocation failures, retry,
+alias replacement, DOS remount, second volume and full-disk short
+write matched the previous kernel. The 70000-byte file had the
+same hash after remount. The two 2 MiB files matched on disk and the
+standalone file also passed a cold read.
+
+Reader progress failed in both the standalone and FILECTRL launches.
+The previous build had recorded 32 and one concurrent block in those
+two launches. The FILECTRL child returned one for the missing
+progress. Its separate verify and LOADTEST children returned zero.
+The parent exit alone would have missed this failure. Keep these
+controls separate from the main suite.
+
+### H02b direct write graphics and game
+
+[The Wine DirectX subset](bench/h02b-dwrite-wine.json) on QEMU
+Pentium III with 64 MiB and SB16 matched the reference counts and
+expected exits for entries 1–24 of 124. Seven expected crashes
+and 43190 tests with 217 failures and 211 skips in the other 17
+entries match the shared check.
+
+[Three 86Box boots](bench/i09-box.json) used dwrite on the
+Am486DX4/75. Installation succeeded, the GD5429 driver and VBE
+each passed DISPCHK three times, and the driver passed 75 HAL
+checks. VBE produced the expected HAL refusal at check 10.
+
+[Two NFS II SE runs](bench/i09-games.json) used the same game
+profiles. Count surface unlocks in each window after the start
+marker. Each video mode has one run. The rates below are unlocks
+per second. Percentages compare those rates to the reference
+and the preceding shared check.
+
+| Mode | Start | Unlocks | Rate | vs I09 | vs shared |
+|---|---:|---:|---:|---:|---:|
+| Cirrus | +12 s | 918 | 15.541 | +0.129% | 0.000% |
+| Cirrus | +80 s | 954 | 16.037 | +0.015% | −0.025% |
+| VBE | +12 s | 626 | 10.443 | −0.519% | 0.000% |
+| VBE | +80 s | 644 | 10.841 | −0.081% | +0.011% |
+
+The shared check had the same four counts. Window lengths varied.
+These runs do not measure the physical display's frame rate.
+
+### H02b direct write desktop and memory
+
+[Three interleaved rounds](bench/h02b-dwrite-desktop.json) used the
+I09 desktop and memory profiles on dwrite. The direct write fix met 17 of 17
+desktop limits against both fresh controls and the saved shared
+check. It met 16 of 17 against fixed I09. Median boot was 2927.299 ms,
+8.31% over fixed I09 (2702.643 ms). The fresh I09 median was 3037.440
+and the fresh shared check 2929.900 ms. Individual boots of the new
+kernel ranged from 2780.113 to 3594.624 ms. Keep the high observation.
+Host compilation overlapped parts of the series.
+
+The desktop reported 15468 KiB free in all nine runs. The memory
+profile medians were 15476 KiB free at idle, 15268 minimum and 15388
+after the workload for each build. The retained counter was −24 KiB
+in each run of the direct write fix and shared check. Fresh I09 had
+−24, −24 and 0 KiB. These are readings of the test's counter.
+
+### H02b direct write disk and loader
+
+[Thirty-six boots](bench/h02b-dwrite-disk.json) used full disk
+copies on QEMU 486 with 20 MiB and IDE limited to 1 MiB/s.
+Rotate I09, the shared check and the direct write fix (dwrite)
+through three positions. Each group has its own clocks. Use the
+nine icount runs only for CPU shares. The [comparison](bench/h02b-dwrite-comparison.json)
+includes the fixed and saved values. The table gives TSC medians
+in ms and the median of the three differences against the fresh
+shared check. Host work, including compilation and host tests,
+overlapped parts of the series.
+
+| Measurement | I09 | Shared | dwrite | Paired change |
+|---|---:|---:|---:|---:|
+| CopyFileA, 2 MiB | 4081 | 4032 | 4288 | −32 |
+| ReadFile, 256 KiB blocks | 1912 | 1953 | 1960 | +10 |
+| ReadFile timer, 4 KiB | 58 | 43 | 50 | +3 |
+| _hread timer, 64 KiB | 54 | 47 | 56 | +8 |
+| Write and flush | 1893 | 1879 | 1883 | +4 |
+| Worker gap during write | 1628 | 1628 | 1628 | 0 |
+| Worker gap during flush | 265 | 251 | 255 | +4 |
+| INI read | 513 | 613 | 479 | −130 |
+| INI worker gap | 14 | 13 | 31 | +7 |
+| First DLL load | 3 | 4 | 3 | −1 |
+| Worker gap during warm loads | 13 | 17 | 14 | −4 |
+
+Copy times on dwrite were 3941, 4291 and 4288 ms. Relative to the
+fresh shared check those rounds changed by −84, −32 and +256 ms.
+The median time rose 6.35% against the fresh shared check, 1.42%
+against the saved shared check, 5.07% against fresh I09 and 5.93%
+against fixed I09. The 256 KiB read peaked at 2286 ms.
+
+The _hread timer ran later in each pair against the shared check
+(+6, +13, +8 ms) even though the reads themselves were faster
+(−23, −4, −9 ms). The INI worker gap also rose in all three pairs
+(+20, +1, +7 ms). The first load and the 2 MiB write allowed zero
+worker iterations on all nine TSC boots. On icount the median worker
+shares during copying were 43%, 42% and 41%. Keep the timer and
+copy differences open for the next comparison.
+
+### H02b reader progress across four builds
+
+[Sixteen FILECTRL boots](bench/h02b-pin-peer.json) used the same
+WRITEC and batch file on plain QEMU 486 with 20 MiB. Rotate the
+order so each build runs in each position once. Count 32 KiB
+reads that finished during the 2 MiB write.
+
+| Build | Round 1 | Round 2 | Round 3 | Round 4 | No progress |
+|---|---:|---:|---:|---:|---:|
+| I09 | 0 | 0 | 0 | 9 | 3/4 |
+| Shared check | 0 | 0 | 11 | 11 | 2/4 |
+| Direct write fix | 0 | 0 | 11 | 0 | 3/4 |
+| Direct write fix with optional pass | 58 | 63 | 62 | 63 | 0/4 |
+
+The write child reported failure in all eight boots with zero reads.
+In every boot the verify and loader children passed, the 2 MiB on
+disk matched byte for byte and the read-only FAT check passed.
+Both earlier kernels also stalled. The difference between the two
+single runs above does not isolate a regression. The optional
+KERNEL32 used the same kernel as the third row. This series preceded
+[the change to the default](#h02b-final-writefile-handoff).
+
+### H02b second failure during flush
+
+[A memory disk test](bench/h02b-order-retry.json) combined the 17-sector
+partial overwrite with a second failure while flushing 64 pending
+sectors, followed by a successful flush. A separate sector outside
+the request had to persist on the first flush. Run each case with
+and without a newer write to sector zero before retry.
+
+* With only the direct transfer change, losing the whole flush run
+  left 32768 wrong bytes, or 32256 with a newer write. Transferring
+  15 sectors before the error left 25088 wrong bytes in both cases.
+  When the list allocation failed, refusal of one sector lost 512
+  bytes unless a later write replaced them. Reporting failure after
+  transferring the single sector left the right bytes on disk.
+* A second private change cleared only successfully written entries
+  during synchronous flush. It kept 64 or one sector pending, issued
+  the drive flush on retry even without the list, and matched every
+  byte in all eight cases. This does not cover a background write,
+  a failed drive flush, removal of the disk or loss of power.
+
+### H02b consecutive errors on the 486
+
+[Four 486 boots](bench/h02b-pin-retry.json) used 20 MiB, three
+96 KiB files and the same R2PROBE. On the first file the preceding
+32 KiB write was already flushed. As in DCOVER, a direct write of
+17 sectors followed by an error left 8704 changed bytes. No earlier
+dirty data needed retry on this file.
+
+For files two and three, keep the 32 KiB write pending. Transfer 17
+sectors and report failure on the direct overwrite. Then refuse the
+first synchronous flush of 64 sectors on file two. On file three,
+transfer 15 sectors of that run before reporting failure and issue
+a newer write to sector zero before the next flush. Each program
+called FlushFileBuffers twice. All second calls succeeded.
+
+| Variant | First flush on files 2 and 3 | Wrong bytes on file 2 | Wrong bytes on file 3 |
+|---|---|---:|---:|
+| Clean control | Success | 0 | 0 |
+| dwrite with injected errors (r2lost) | Success | 32768 | 25088 |
+| Retain failed sectors | Success | 0 | 0 |
+| Retain and report through KFS and KERNEL32 | Error 31 | 0 | 0 |
+
+The reads before and after the first flush saw the expected pending
+contents on every variant. Only checking the underlying FAT files
+revealed the loss. All four read-only FAT checks passed. The private
+DLL retained the fixed base, mapped size and 571 names and ordinals.
+The trial reports synchronous transfer errors. It still needs to
+distinguish a failed write on another device during a global flush.
+It does not handle metadata errors or the drive's flush status.
+
+### H02b partial drains and full cache
+
+[Two memory disks](bench/h02b-pin-drain.json) exercised dwrite, the separate synchronous flush trial and a further change
+to bounded write-back. Queue two runs of eight sectors on disk zero
+and one on disk one. Fail the first write after 0, 1, 7 or 8 sectors.
+Call the drain twice with a limit of 16 sectors, optionally replace
+sector zero, then flush successfully.
+
+The first two variants reported 16 sectors written on the first
+call, including all eight from the failed request. Both lost bytes
+in six of eight cases, up to 4096 bytes. The further trial stopped
+after the failure, reported zero and retained all 24 dirty sectors.
+The second drain wrote the other 16, including the second disk.
+Retry matched every byte in all eight cases, including the newer
+sector. This covers the synchronous drain used under pressure.
+Interrupt-driven completion is separate.
+
+With all 256 entries held on disk zero, writing one sector on disk
+one bypassed the cache. All variants transferred the bytes. Only
+the further trial issued a drive flush for disk one at the following
+explicit flush. These calls count requests to a stub drive.
+
+### H02b retry under memory pressure
+
+[Two host models](bench/h02b-save-host.json) exercised a 256-sector
+cache on two memory disks and simulated ATA callbacks on a separate
+1280-sector cache. The first model compared the preceding bounded
+drain trial (pressure3), a limit on forced writes and a rotating
+cursor when the sort allocation fails (sync4), and the same changes
+with delayed retries on a disk that failed explicit flush and held
+entries during background transfers (save5).
+
+| Without the sorted list | pressure3 | sync4 and save5 |
+|---|---:|---:|
+| One pending sector, limit 8, count returned | 8 | 1 |
+| Eight pending, zero time, sectors attempted | 8 | 0 |
+| Eight pending, limit 1, sectors attempted | 8 | 1 |
+| Eight pending, 2 ms at 1 ms per sector, attempted | 8 | 2 |
+| Two disks, limit 1, sectors attempted on first failure | 16 | 1 |
+
+With all 256 entries waiting on a failing drive, a transfer of
+eight sectors on the other drive caused 32 failed requests for
+space on pressure3. Both read and write fell to two requests each
+on sync4 and save5. The final bytes matched after recovery.
+The time budget limits starting another transfer. A single request
+may take longer than the budget.
+
+Next, queue eight sectors per drive and explicitly flush only the
+failing drive every 250 ms for 2.5 s. Check the one-second timer
+after each attempt. The first two trials kept resetting the common
+clock and left both drives pending. Only save5 wrote the healthy
+drive, leaving eight sectors pending for retry.
+
+The second model ran 12 scenarios with and without one failed
+transfer each. The direct write fix alone (pintrial) lost up to
+128 sectors in ten of the 12 error cases. A full rewrite and a
+hinted overwrite happened to replace all the missing data. On
+save5 all 24 final disk images matched, including a newer write,
+pressure, immediate completion, refused submission and a separate
+held reference. The checks also required zero leaked references.
+These are host checks. Device removal, failure of the drive's own
+flush command and loss of power are outside the model.
+
+### H02b retry and delayed completion
+
+[Host checks of the completion path](bench/h02b-retry-irq.json)
+added a second ATA disk, a wrapping clock and a completion outside
+the guest interrupt path. The first combined version (save5) kept
+the bytes on the healthy drive but never asked it to flush in three
+fault scenarios. In the inline failure case it attempted the failed
+drive 45 times over 45 simulated ticks of 100 ms. The next two
+versions issued the healthy flush in all three scenarios and made
+five attempts in the inline case. Under a one-page frame limit both
+waited for an outstanding write and obtained the next entry.
+
+If the interrupt could not report the last completion, the first
+two versions still held all eight slots at the next idle check.
+The working cache (save7) released all eight in both cases. It
+restored eight dirty sectors on error and none after success.
+The 24 transfer and completion checks again matched every byte.
+The new cache defers automatic writes on the failed drive for a
+second. A second bounded drain in the earlier pressure test now
+writes just the healthy drive's eight sectors. Explicit flush still
+tries both immediately.
+
+### H02b background retry after cold boot
+
+[Nine plain QEMU 486 boots](bench/h02b-save-media.json) used 20 MiB,
+unmodified guest transfer paths and a common BGFILE. For each build
+locate four 32 KiB files on a clean copy, then repeat on another
+copy with one ATA error in file 1 and one in file 3. The targets
+were sectors 14023 and 14151 for I09 and dwrite, 14027 and 14155
+for save7. Check the resulting cluster chains against the clean
+copy. The program held file 1 open during write-back and closed
+file 3 before write-back. Files 2 and 4 were controls.
+
+| Writer | Wrong bytes, file 1 | File 3 | Files 2 and 4 | Cold reader exit |
+|---|---:|---:|---:|---:|
+| I09 | 18360 | 16320 | 0 | 1 |
+| dwrite | 18360 | 16320 | 0 | 1 |
+| save7 | 0 | 0 | 0 | 0 |
+
+All same-boot reads passed. The bytes on the volume and the cold
+reads agreed in all 12 files. All nine read-only FAT checks passed,
+including the two volumes whose data were wrong. The cold reader
+used one common H02b image with BGREAD and no injected error.
+
+The save7 writer used the new cache with the same KERNEL32 as
+dwrite. The test isolates the cache. The full retry8 build also
+changes KFS and KERNEL32 commit handling.
+
+### H02b commit errors by disk
+
+[Two simulated disks](bench/h02b-commit-disks.json) exercised the
+working KFS commit and KIO branch of FlushFileBuffers. For each
+of four failures (transfer, directory read, directory update,
+FAT32 volume information), fail neither disk, either disk or both.
+Commit through either open file or through the kernel's global
+request. Repeat with and without memory for the sorted list.
+The model uses the project operation numbers, the actual cache
+and stub handles, metadata and drive commands.
+
+All 96 combinations returned the expected result. A file on a
+healthy drive succeeded despite an error on the other. A failed
+target returned 31 and an invalid handle returned 6. Retrying
+after recovery cleared pending changes. An error on another file
+of the same disk can still affect the result. This does not repair
+lost metadata at final close or failed unmounts, propagate an ATA
+FLUSH CACHE status or change the DOS path.
+
+A clean i486 build (retry8) matched the candidate kernel and DLL
+(commit8) byte for byte. KERNEL32 retained base 0xBFF70000,
+299008 mapped bytes, no imports and the same 571 names and
+ordinals. The local `check-kernel` passed without sanitizers.
+Keep the 486 guest checks separate from these models.
+
+### H02b explicit commit on two ATA drives
+
+[Twelve plain QEMU 486 boots](bench/h02b-commit-media.json) used
+20 MiB and separate FAT16 disks C and D. Use a clean copy of each
+configuration to locate the files, then repeat with four single
+write faults on disposable volumes. Each pair of files received
+32 KiB per drive before the first FlushFileBuffers. In order,
+fail C and commit C, fail C and commit D, fail D and commit C,
+then fail D and commit D. Retry both handles after each first
+call. Inspect both FAT images directly. The table shows the
+first call's error (0 for success) in each case.
+
+| Kernel | KERNEL32 | C/C | C/D | D/C | D/D | Wrong bytes after retries |
+|---|---|---:|---:|---:|---:|---:|
+| I09 | I09 | 0 | 0 | 0 | 0 | 67320 |
+| dwrite | dwrite | 0 | 0 | 0 | 0 | 67320 |
+| save7 | dwrite | 0 | 0 | 0 | 0 | 0 |
+| retry8 | dwrite | 0 | 0 | 0 | 0 | 0 |
+| save7 | retry8 | 0 | 0 | 0 | 0 | 0 |
+| retry8 | retry8 | 31 | 0 | 0 | 31 | 0 |
+
+In the data, c8kernel and c8dll denote the two intermediate
+combinations. The combined build commit8 matches retry8 byte for
+byte. Each first call on a clean image and every retry succeeded.
+All 24 read-only FAT checks passed. The 96 files included four
+incorrect files apiece on faulted I09 and dwrite. Every other
+file matched. The cache fix retained the data. Both the service
+and its caller had to propagate the error to report it correctly.
+
+The fault was a data transfer error. A device failing the FLUSH
+CACHE command, failure to write a directory entry at final close
+and two files sharing a failing disk still need separate checks.
+
+### H02b retry file controls
+
+[Ten plain QEMU 486 boots](bench/h02b-retry8-files.json) used 20 MiB.
+KFS and FATFSD returned error 4 after 124 opens without leaving an
+empty file. Only the allocation refusal build returned 8 on demand.
+Short and long names, the alias, replacement and a DOS remount passed.
+The large file hash matched across the remount. After opening 123
+files, a create on the second disk succeeded. All 123 patterns on
+the first disk and the second disk pattern matched.
+
+The full disk accepted 33279 bytes and rejected the next append
+with error 112. FILECTRL recorded eight concurrent reads, the
+standalone writer 14. Both 2 MiB patterns matched, including the
+standalone cold read. All 15 offline FAT checks returned zero.
+One successful run does not exclude intermittent reader stalls.
+
+[Three integration boots](bench/h02b-retry8-main.json) of retry8
+on plain QEMU 486 with 20 MiB passed 140 checks each. W32TEST,
+CONTEST, DBGTEST and W16TEST passed, with the two expected W16FAIL
+refusals. The only watchdog report in each boot was the deliberate
+hang ended by Ctrl+Alt+Del. Audio, kernel log and read-only FAT
+checks passed. The three disks used 29722 clusters each. KERNEL32
+retained the 571 names and ordinals, base 0xbff70000 and image
+size 299008 bytes. These tests precede the partial append fix.
+
+### H02b retry desktop and memory
+
+[Three rotated rounds](bench/h02b-retry8-desktop.json) compared I09,
+dwrite and retry8 with identical desktop and memory workloads on
+QEMU 486 with 20 MiB. All 17 desktop metrics met the limits against
+fixed I09, saved dwrite and both fresh controls. The new boot times
+were 2819.044, 2762.631 and 2760.319 ms. Their median was 2.22%
+above fixed I09 (2702.643 ms) and below the repeat medians of
+2927.546 and 2818.001 ms. Keep the 3917.582 ms fresh I09 boot.
+
+| Median | Fresh I09 | Fresh dwrite | retry8 |
+| --- | ---: | ---: | ---: |
+| Desktop free KiB | 15468 | 15468 | 15464 |
+| Idle CPU % | 0.468 | 0.478 | 0.486 |
+| Idle free KiB | 15476 | 15476 | 15472 |
+| Minimum free KiB | 15268 | 15268 | 15264 |
+| Free KiB after workload | 15388 | 15388 | 15384 |
+| Retained counter KiB | −24 | −24 | −24 |
+
+The four KiB cost was present at idle in every round. Host model
+compilation overlapped part of the memory runs. The desktop timing
+runs had finished before that compilation.
+
+[Kernel layout](bench/h02b-ata-layout.json) accounts for the extra
+page. With retry8 the kernel image crossed a 4096-byte boundary.
+The zero-initialized area still occupied 144 pages but started
+one page later. Grow9 also occupies 299 kernel pages against 298
+on I09 and dwrite. In a separate build on grow9, placing the two
+DMA probe buffers in the existing page-aligned section eliminated
+one page of padding. Both buffers remained on distinct aligned
+pages. The file size stayed at 631676 bytes. Check the resulting
+298-page kernel in both PIO and DMA guests.
+
+### H02b IFSMgr commit results
+
+[A 32-bit host model](bench/h02b-ifs-commit-model.json) calls the
+IFSMgr handle and dispatch code with a synthetic provider hook.
+Use a duplicated handle, inject ten pairs of request errors and
+return values and follow each with a successful retry. The original
+returned zero in all ten cases. The trial returned 29 for a write
+fault and propagated a real error 1 even though an absent commit
+method still succeeded. A nonzero request error took precedence.
+The existing handling of pending status and other negative values
+was unchanged. All retries succeeded and preserved two references,
+position and length. Invalid, search and kernel-only handles
+returned 6. This does not cover late asynchronous failures or
+the DOS redirector.
+
+### H02b partial append and reserved clusters
+
+[Host model](bench/h02b-short-growth.json) with the KFS write,
+last close and cache code and FAT16 allocation functions. Use
+a small memory disk with two FAT copies and four sectors per
+cluster. Submit one 32 KiB portion of a 96 KiB call. In 19 cases
+fail the first direct part, either before transferring it or after
+17 sectors. Include ten controls without errors. Verify the count,
+the accepted bytes, directory length, allocated cluster count and
+agreement of both FAT copies after dropping the cache.
+
+In retry8, 12 of the 19 failures left an incorrect directory length
+and all 19 left extra clusters allocated. For example, appending
+to a one-byte file completed 511 bytes in its first sector. After
+the next transfer failed the caller saw 511 bytes written and the
+open file had length 512. Last close left length 1 and 17 allocated
+clusters. The error return bypassed the dirty flag and left the
+space reserved for the whole request.
+
+The repair marks the node dirty when part of the write succeeds
+and trims the unused end of an extension. It leaves the old end
+of an overwrite intact. Counts matched retry8 and all 29 directory
+sizes and cluster counts matched expectations. This experiment did
+not fail the FAT update itself. It does not promise rollback of any
+part of the failing direct transfer that already reached the medium.
+
+[Six QEMU boots](bench/h02b-short-growth-486.json) on a plain 486
+with 20 MiB repeated the one-byte case. Append 96 KiB to a file
+containing X. Use a clean control to locate the data sectors and
+inject one ATA write error in the direct part on a separate copy.
+All three error cases returned 998 and showed position and size 512
+before close. Check the directory and file bytes after reopening,
+then inspect the disk and both FATs offline with read-only fsck.
+
+| Failed append | Count returned | Reopened length | Clusters | fsck exit |
+| --- | ---: | ---: | ---: | ---: |
+| I09 | 0 | 1 | 17 | 1 |
+| retry8 | 511 | 1 | 17 | 1 |
+| grow9 | 511 | 512 | 1 | 0 |
+
+The first two images had a chain longer than the directory length
+required. Neither image was repaired. On grow9, X and all 511
+accepted bytes survived. Each clean control returned 98304 and
+left 98305 identical bytes in 49 clusters with fsck exit 0.
+
+A clean build of the working kernel matched the grow9 kernel
+byte for byte. KERNEL32 matched retry8. The new `shortwrite` test
+in `make check-kernel` uses the file node routines from kfs.c and
+a memory disk. Six cases check the accepted count, size, file
+contents and both FAT copies after close and cache removal.
+The test caught the missing metadata update on retry8. All six
+passed on grow9 with host GCC without sanitizers.
+
+### H02b background completion on the 486
+
+[Two diagnostic boots](bench/h02b-background-486.json) used plain
+QEMU 486, 20 MiB and the same default KERNEL32. Each wrote four
+different 32768-byte patterns on a separate FAT16 copy. For files 1
+and 2 the handle stayed open for 2500 ms. Files 3 and 4 closed before
+the wait and reopened afterwards. The probe then called
+FlushFileBuffers, closed, reopened and checked every byte.
+
+For files 2 and 4 only, report a transient error to the cache after the
+first successful asynchronous ATA completion. The disk had already
+accepted the write. Q denotes submission, C a successful completion
+and T the simulated error sent to the cache.
+
+| File | Closed before writeback | Original | Trial |
+|---|---|---|---|
+| 1 | No | QC | QC |
+| 2 | No | QCT | QCTQC |
+| 3 | Yes | QC | QC |
+| 4 | Yes | QCT | QCTQC |
+
+Only the trial resubmitted both affected writes. Neither control
+was written twice. All eight files matched directly on disk, both
+read-only FAT checks passed and the same probe binary ran on each.
+This tests the response to a reported completion error, including
+after close. It leaves an actual failed transfer, failure to save
+the directory entry at final close and drive flush errors open.
+
+### H02b failed background transfers
+
+[Two further 486 boots and two cold reads](bench/h02b-media.json)
+repeated the background check on disposable FAT16 copies. In these
+boots QEMU's blkdebug rejected the first write overlapping sector
+14023 and the first overlapping sector 14151. Both sectors were
+unallocated in each input and their positions within BG1 and BG3
+were checked against the previous boot and the resulting FAT chain.
+The host used write errors reported to the guest. E below denotes
+an actual error completion on the emulated disk. BG2 and BG4 kept
+the [reported-error controls](#h02b-background-completion-on-the-486).
+
+| File | State at writeback | Original | Trial | Wrong bytes, original | Wrong bytes, trial |
+|---|---|---|---|---:|---:|
+| BG1 | Open | QE | QEQC | 18360 | 0 |
+| BG2 | Open | QCT | QCTQC | 0 | 0 |
+| BG3 | Closed | QE | QEQC | 16320 | 0 |
+| BG4 | Closed | QCT | QCTQC | 0 | 0 |
+
+The same-boot reads returned the expected bytes in every case.
+Direct comparison on disk found **34680 wrong bytes** on the original
+control (bgcurrent). For cold reads, copy each resulting image, confirm the four
+data files are unchanged and boot the default H02b kernel and KERNEL32
+with an identical read-only probe and no injected faults. The probe
+returned 1 on the original control and 0 on the trial. Every mismatch
+count matched direct inspection. All four read-only FAT checks
+returned zero.
+
+This isolates two single failures of data transfer. A failure to save
+directory metadata at the last close, repeated errors and drive flush
+failures remain open. Keep the pinning trial separate from the write
+scheduling experiment.
+
+### H02b metadata at final close
+
+[Four boots](bench/h02b-close.json) isolated a directory update from
+sector writeback. Each writer on plain 486 with 20 MiB created three
+files of 32760 bytes, flushed them and appended one, two or three
+bytes. All three appends fit the last allocated cluster. CloseHandle
+returned success, then the test waited 2400 ms and reopened each
+file. Separate cold boots of the same volumes used the default
+kernel and a read-only probe.
+
+The diagnostic kernel declined the first directory update at final
+close for file 2 and up to two attempts for file 3. File 1 was the
+control. E denotes a failed update, C an accepted one.
+
+| Append | Expected length | Current sequence | Current cold length | Trial sequence | Trial cold length |
+|---|---:|---|---:|---|---:|
+| 1 byte | 32761 | C | 32761 | C | 32761 |
+| 2 bytes | 32762 | E | 32760 | EC | 32762 |
+| 3 bytes | 32763 | E | 32760 | EEC | 32763 |
+
+The current kernel discarded the file node after the failed update
+so file 3 never saw a second attempt. The trial kept its dirty
+metadata and zero-reference node until a later sync succeeded, then
+released the slot. Same-boot lengths and direct FAT inspection
+agreed with the cold lengths. Every readable byte matched the pattern.
+All four read-only FAT checks passed.
+
+These are simulated directory update failures. No new clusters were
+allocated during the append. A pending update must stay associated
+with its own file.
+
+### H02b operations after close
+
+[Four plain 486 boots](bench/h02b-close-ops.json) used the same DLL
+and 20 MiB. After one simulated refusal the test immediately renamed
+the file and reopened it. After up to two refusals on another file it
+reopened, closed, deleted and recreated that file. The test retried
+failed operations after 2400 ms. A third file pattern identified any
+stale update to the replacement.
+
+| Kernel | Immediate rename | First / later length | Length before delete | Immediate delete | Replacement |
+|---|---|---:|---:|---|---:|
+| Default, no fault | OK | 32762 / 32762 | 32763 | OK | 32761 |
+| Current, fault | OK | 32760 / 32760 | 32760 | OK | 32761 |
+| Delayed retry | Error 5 | 32762 / 32762 | 32763 | Error 5 | 32761 |
+| One immediate retry then retain | OK | 32762 / 32762 | 32763 | OK | 32761 |
+
+A pending node still counted as an open file for rename and delete.
+Both operations passed on retry. In the last row the first refusal
+cleared on the immediate retry. After two refusals the close of the
+reopened handle gave the third attempt. This sequence does not cover
+an immediate delete following two refusals without reopening.
+Direct file inspection confirmed the final lengths and patterns.
+All four read-only FAT checks passed.
+
+### H02b file node limit
+
+[12 host tests](bench/h02b-nodes.json) exercised node allocation,
+last close, sync and FSD unmount from kfs.c. The directory was in
+memory. A simulated fault rejected either every directory read or
+every update on the first volume until recovery. Both operations
+on the second volume remained available. Each test closed 128
+different dirty files, tried another volume, opened file 22 again,
+then called sync or FSD unmount while the fault was active. One
+more sync ran after recovery.
+
+| Case | Pending after 128 closes | Open on second volume | File 22 current | Wrong entries after recovery with sync | Wrong with unmount |
+|---|---:|---|---|---:|---:|
+| Either build, no fault | 0 | Yes | Yes | 0 | 0 |
+| Current, either failure | 0 | Yes | No | 128 | 128 |
+| One retry then retain, either failure | 128 | No | Yes | 0 | 128 |
+
+The trial recovered all updates on a mounted volume but exhausted
+the global table. A second attempt at each close doubled the initial
+attempts to 256. On remount, fat_mount_fsd calls kfs_fsd_unmount,
+which drops the old nodes and cache even when node_sync fails.
+The host test exercised the latter routine directly. It did not
+simulate media replacement. Require a failure path before dropping
+the old volume, keep capacity for unrelated files and never apply
+a pending update to replacement media.
+
+### H02b admission and unmount
+
+[18 more host tests](bench/h02b-node-limit.json) called op_open
+on 128 distinct new names. The test either closed each file before
+creating the next or kept them all open until the last create.
+Directory read or update failed on the first volume until after
+the first unmount attempt. The model counted calls that created a
+directory entry before the kernel rejected the open. The directory
+and cache were simulated.
+
+On either fault the earlier retry trial exhausted the table. An
+attempt to create a file on volume 2 reached fat_create_long before
+returning error 4. The model counted one unwanted entry. The next
+trial checked capacity and pending metadata before creating a name.
+It also refused to drop a volume while a metadata update failed.
+
+| New trial | Successful creates | Pending | New read on volume 1 | Create on volume 2 | First unmount | Wrong after recovery |
+|---|---:|---:|---|---|---|---:|
+| Normal, either order | 128 | 0 | OK | OK | OK | 0 |
+| Persistent fault, sequential | 1 | 1 | OK | OK | Error 31 | 0 |
+| Persistent fault, held together | 128 | 128 | Error 4 | Error 4 | Error 31 | 0 |
+
+In the sequential case 127 creates returned an error before creating
+a directory entry. In both failure cases the volume stayed mounted
+until the next attempt succeeded. No rejected create reached the
+directory. This leaves the all-open case unresolved.
+
+### H02b capacity for a second volume
+
+[Six host runs](bench/h02b-node-reserve.json) allowed one extra
+file node only when a failed final close on another volume occupied
+a slot. The node took 124 bytes in the model. The normal limit stayed
+at 128 live nodes.
+
+* With 128 live files, another create returned error 4 before any
+  new directory entry was made. No-fault runs finished with zero
+  pending files in either order.
+* After 128 failed closes, one new file on the second volume could
+  be created, reopened and updated. An additional distinct file was
+  refused. The first volume still could not open an unrelated file.
+  Reopening 127 pending files preserved their lengths. At the live
+  limit an alias still worked and the next distinct reopen failed.
+* Both failure modes kept the affected volume mounted on error 31.
+  All pending updates succeeded after recovery.
+
+This checks a bound for one additional file only. A guest trial must
+cover other users of the node index, two failing volumes, a new mount
+and delayed retries under timer load. The normal kernel has no extra
+slot.
+
+### H02b two-disk controls
+
+[Six setup boots](bench/h02b-pressure.json) showed why a second
+drive letter was insufficient for the file node test. Five boots
+used two copies with identical sector 0. The kernel could not
+uniquely match the ATA disks to BIOS units. On a fresh secondary
+copy, changing just its MBR disk ID resolved those mappings but
+both FAT16 volumes still had serial C9775D1F. DOS kept the drives.
+
+All six boots opened 36 files, hit error 4 and could create another
+file on drive D after closing the first group. No injected directory
+failure occurred. Exclude all six from the kernel comparison.
+
+### H02b two volumes at the node limit
+
+[Five boots](bench/h02b-pressure.json) with distinct disk IDs and FAT
+serials placed C and D on separate ATA drives in KFS. PRESS ran on
+a plain QEMU 486 with 20 MiB. Each run created and read a control file
+on D, kept a control handle on C and opened 123 data files on C before
+error 4. The next name was FC123.DAT. After committing 310 bytes per
+file, the test appended one byte and closed each file. Four builds
+refused directory updates at final close for these 311-byte files
+until the test committed the control file. During that interval it
+tried to create ROOM.DAT on D and write 310 bytes there.
+
+| Kernel | Refusals | Pending | Rejected C name present | ROOM.DAT on D | Stale lengths after recovery |
+|---|---:|---:|---|---|---:|
+| Default, no fault | 0 | 0 | yes | 310 bytes | 0 |
+| Default with fault | 123 | 0 | yes | 310 bytes | 123 |
+| Retry then retain | 246 | 123 | yes | error 4, empty file | 0 |
+| Also check capacity before create | 246 | 123 | no | error 4, absent | 0 |
+| Also reserve one node for another volume | 246 | 123 | no | 310 bytes | 0 |
+
+The default left an empty file even without an injected fault.
+With the fault, each of the 123 files still had length 310. Reopen
+checks and direct FAT reads agreed. All ten read-only FAT checks
+passed, including the disks with incorrect lengths. The extra
+124-byte node covered one other file in this test. Retry, reserved
+capacity and unmount handling remain experimental.
+
+### H02b capacity check before create
+
+[Four NODECAP runs](bench/h02b-cap-files.json) used the same program
+on fresh FAT16 volumes, plain QEMU 486 with 20 MiB. Each held 124
+files open in a new directory and got error 4 on N124.DAT. After
+releasing one file, the test looked up N124.DAT and tried CREATE_NEW
+again. The separate PRESS program kept one more control file open,
+accounting for its lower count of 123.
+
+| Build | Name present after refusal | CREATE_NEW after one close | Client exit |
+|---|---|---|---:|
+| I09 | yes | error 80 | 1 |
+| H02a | yes | error 80 | 1 |
+| H02b default | yes | error 80 | 1 |
+| H02b with capacity check | no | success | 0 |
+
+The kernel checks for a free node before creating a missing name in
+op_open. The scan runs only once the table has reached its high-water
+limit. Rebuilding without this change reproduced the previous kernel
+byte for byte. KERNEL32 was unchanged. This covers KFS. The FAT
+driver through IFSMgr uses a different create path.
+
+Five more boots exercised the changed kernel. PRESS left no rejected
+entry on C and wrote 310 bytes to D. All 123 lengths and patterns
+matched. FILECTRL verified 2 MiB and ran LOADTEST. The full disk
+returned 33279 bytes then zero with error 112. The separate WRITEC
+writer still reported **zero concurrent reads**. The entire pattern
+matched on disk and after reboot. All ten read-only FAT checks passed.
+
+### H02b capacity on Windows 98 SE
+
+[Two SE boots](bench/h02b-cap-se.json) on plain QEMU 486 with 20 MiB
+used separate FAT32 snapshots. The first ran the same NODECAP binary
+as win98rw. The second raised the array and reporting limit from 300
+to 8192. Both opened every file and closed every handle. Only the E9
+messages were observed. The second count is a lower bound for this
+profile. Neither boot reached an error, so the SE failure code and
+retry behaviour remain unknown. The KFS fix does not raise the limit.
+
+### H02b capacity check compatibility
+
+[Three main boots](bench/h02b-cap-main.json) on plain QEMU 486
+with 20 MiB each passed the same 140 checks as I09 and H02b
+default. The input sequences matched. All three boots reported
+W32TEST, CONTEST, DBGTEST and W16TEST success, two expected W16FAIL
+refusals and only the intentional watchdog. The three kernel logs
+and audio recordings (39.333, 39.540 and 39.578 s) passed. All three
+read-only FAT checks returned zero with 29721 clusters used. KERNEL32
+retained all 571 export names and ordinals, its fixed base and its
+mapped size. The local main group does not cover full Linux CI.
+
+A separate GNU Make build from an empty output directory produced
+byte-identical W98RW.SYS, KERNEL32.DLL, NODECAP.EXE, FATDOS.COM and
+FATW32.EXE. The [rebuild record](bench/h02b-cap-main.json) lists
+the hashes and the sources compared against the dev snapshot
+`f99977c`. The Windows cross tools match the other local runs.
+
+### H02b capacity check desktop
+
+[Three rounds](bench/h02b-cap-desktop.json) used fresh snapshots
+of I09, H02b default and the KFS capacity check, in that order,
+then default, check, I09, then check, I09, default. Each ran on
+QEMU 486 with TSC, 20 MiB, Cirrus and icount shift 5.
+
+| Build | Boot 1, ms | Boot 2, ms | Boot 3, ms | Median, ms | Median idle CPU | Median open, µs |
+|---|---:|---:|---:|---:|---:|---:|
+| I09 repeat | 4087.155 | 2980.585 | 2925.667 | 2980.585 | 0.473% | 307.0 |
+| H02b default | 4031.027 | 2870.417 | 2761.846 | 2870.417 | 0.475% | 307.1 |
+| With capacity check | 3263.425 | 2871.995 | 2726.376 | 2871.995 | 0.517% | 307.1 |
+
+The new median was 1.578 ms above the default repeat and 0.186 ms
+above the saved H02b default. Each first round was the slowest.
+Against fixed I09 at 2702.643 ms, the new median was 6.27% higher.
+The first two candidate boots exceeded that limit and only the
+first exceeded the saved H02b limit. Keep the boot issue open.
+The other 16 median checks passed all four comparisons. All nine
+boots used 5012 KiB with 15468 KiB free. The kernel stayed at
+614 KiB in the size report.
+
+Nine separate MEMCHECK boots on plain 486 rotated the same three
+builds in the same order. All finished ten cycles with 15388 KiB
+free, compared with a median of 15364 KiB after warm-up. The lowest
+sample was 15268 KiB on all three, matching fixed I09. The saved
+H02b minimum by median was 15276 KiB. Both its repeat and the new
+kernel gave 15268 KiB three times. No retained growth was observed.
+
+### H02b capacity check disk
+
+[The disk series](bench/h02b-cap-disk.json) used separate 20 MiB
+boots on QEMU 486 with TSC and 1 MiB/s IDE. Rotate I09, H02b default
+and the capacity check through three positions per round. The cold
+probe and the copy probe use different programs and disk contents.
+
+| Cold probe, calibrated ms | I09 saved | H02b saved | I09 repeat | H02b repeat | Capacity check | Worst with check |
+|---|---:|---:|---:|---:|---:|---:|
+| Write gap, 2 MiB | 1631 | 1628 | 1628 | 1630 | 1629 | 1629 |
+| Immediate flush | 260 | 235 | 245 | 268 | 240 | 252 |
+| Write and flush | 1889 | 1863 | 1876 | 1897 | 1869 | 1881 |
+| INI lookup | 484 | 655 | 564 | 529 | 508 | 620 |
+| INI peer gap | 33 | 12 | 13 | 19 | 19 | 30 |
+| First load | 5 | 3 | 2 | 3 | 3 | 4 |
+| 100 warm loads | 246 | 227 | 226 | 238 | 257 | 278 |
+
+Each total sums two intervals from one boot before taking the median.
+The capacity change did not resolve the write pause. The 100 loads
+ran more slowly by median but the previous build ranged from 211
+to 283 ms. The separate guest tick series put write plus flush at
+636, 627 and 625 ms for the three fresh builds. The original 428 ms
+on this clock also differed from the unchanged I09 repeat. Keep
+[the calibration](#checking-the-write-clock) separate.
+
+### H02b loader clocks in the same boot
+
+For [the nine calibrated runs](bench/h02b-cap-disk.json) compare the
+two clocks in each interval. The table gives medians in ms. TSC is
+the calibrated counter and ticks are GetTickCount in the same boot.
+The gap is the longest interval without worker progress during the
+100 repeated loads, measured by TSC.
+
+| Build | 100 loads TSC | Ticks | Gap | Hold TSC | Hold ticks | Contender TSC |
+|---|---:|---:|---:|---:|---:|---:|
+| I09 repeat | 226 | 90 | 15 | 340 | 102 | 338 |
+| H02b repeat | 238 | 94 | 12 | 535 | 101 | 533 |
+| KFS capacity check | 257 | 96 | 16 | 528 | 102 | 526 |
+
+Against H02b the repeated loads took +36, +19 and −5 ms by TSC,
+or +3, +3 and −5 ms by guest ticks. Worker gaps increased by 1, 5
+and 4 ms. Repeat with all six build orders on full disk copies.
+The contender finished its timed load 1–2 ms faster than the
+owner in each run. The owner deliberately slept for 100 guest ms
+inside process attach. There is no separate guest tick interval
+for the contender. The ratio of TSC to guest ticks ranged from
+1.91 to 3.02 during repeated loads and 3.09 to 5.30 during the
+hold. A single scale factor cannot explain these intervals.
+
+### H02b matched copy profiles
+
+Use the same disk per build for a full copy and a snapshot in each
+of three rounds. DISKWAIT was on, icount off. The 24 boots included
+H02a to check the earlier [copy result](#h02b-copy-on-full-disk-copies).
+The [recorded order](bench/h02b-cap-disk.json) uses lowercase letters
+for full copies and uppercase for snapshots.
+
+| Build | Copy full, ms | Copy snapshot, ms | 4 KiB timer full / snapshot, ms | _hread timer full / snapshot, ms |
+|---|---:|---:|---:|---:|
+| I09 | 4262 | 3982 | 56 / 40 | 48 / 64 |
+| H02a | 4170 | 3952 | 44 / 43 | 46 / 59 |
+| H02b default | 4254 | 3936 | 55 / 55 | 66 / 65 |
+| With capacity check | 4244 | 3930 | 66 / 44 | 60 / 65 |
+
+Full copies took longer in 11 of 12 pairs. The median within-pair
+difference was 285.5 ms, range −54 to +444 ms. On full copies the
+new median was 4.84% above fixed I09 (4048 ms), 0.14% below saved
+H02b (4250 ms), 0.42% below fresh I09 and 0.24% below fresh H02b.
+The worst new full-copy time was 4372 ms. The three H02b full copies
+were slower than H02a in each round. On snapshots their median was
+16 ms lower. Compare within each disk mode.
+
+The 4 KiB timer was later with the check than with H02b on all
+three full copies (73, 66 and 65 ms against 55, 57 and 38 ms).
+The saved H02b median was 73 ms, fixed I09 was 108 ms. On snapshots
+the difference reversed. Repeat on full copies in reverse order.
+
+### H02b 4 KiB timer repeat
+
+[Three more rounds](bench/h02b-cap-timer.json) reversed the order
+of I09, H02b and the capacity check within each round. They used
+the original full-copy images without intervening snapshots. The
+columns below give the medians of all six rounds in each build and
+the median of the six within-round differences, in ms.
+
+| Metric | I09 | H02b | Capacity check | Paired change from H02b |
+|---|---:|---:|---:|---:|
+| 4 KiB ReadFile, timer lateness | 55.5 | 51 | 65.5 | +13.5 |
+| 4 KiB ReadFile, elapsed | 1938.5 | 1956.5 | 1956 | −1.5 |
+| 256 KiB ReadFile, elapsed | 1966.5 | 2051.5 | 1960.5 | −63.5 |
+| 64 KiB _hread, timer lateness | 60.5 | 61 | 58.5 | −6 |
+| CopyFileA, elapsed | 4369 | 4260.5 | 4308 | −25.5 |
+
+In the new three rounds the timer peaks were 32, 69 and 43 ms
+with the check and 51, 46 and 51 ms on H02b. The paired median
+was −8 ms, reversing the original effect. Keep the six-round
+increase under review. Elapsed read time did not show a consistent
+increase. The new kernel's worst timer peak remained 73 ms.
+
+[Calibration records](bench/h02b-cap-calibration.json) cover all 18
+full copies in the two timer series. In the repeat, the middle H02b
+boot reported 7689 idle counter rounds per 100 ms.
+The other eight reported 56347–57219. DISKBG divides by the initial
+rate. This explains how the uncalibrated CopyFileA peer rate could
+reach 411% of that baseline. It is unsuitable for a CPU comparison.
+The preceding capacity-check boot had a normal baseline of 57119
+but recorded a 32% peer rate during its 4018 ms copy. It completed
+126 timer ticks with at most 40 ms of lateness. The low baseline
+in the next boot cannot explain this result. The cause is open.
+Keep all observations. Omitting that entire round as a sensitivity
+check leaves the six-round comparisons above at +9 ms for timer
+lateness and −10 ms for copying across the remaining five pairs.
+
+### H02b KFS check in all six orders
+
+[Thirty-six DISKBG boots](bench/h02b-cap-balanced-disk.json) used
+full copies without icount on QEMU 486 with TSC, 20 MiB and IDE at
+1 MiB/s. Run the six permutations, then repeat in reverse sequence.
+Each build occupied each position four times. The first three columns
+give medians in ms. The last column is the median of 12 differences
+within rounds.
+
+| Measurement | I09 | H02b | KFS | Worst KFS | KFS vs H02b |
+|---|---:|---:|---:|---:|---:|
+| 4 KiB ReadFile, timer lateness | 44.5 | 53 | 50.5 | 255 | +1 |
+| 4 KiB ReadFile, elapsed | 1961 | 1946 | 1946 | 2345 | +7 |
+| CopyFileA, elapsed | 4318 | 4327 | 4260 | 4626 | −58 |
+| CopyFileA, timer lateness | 69.5 | 64 | 63.5 | 72 | −0.5 |
+
+The earlier +13.5 ms timer difference did not persist at that size.
+The peak increased in six pairs, decreased in four and tied in two.
+Keep the first KFS boot. Its 4 KiB read took 2345 ms with 255 ms
+timer lateness. The other eleven KFS peaks were 26–72 ms. The worst
+I09 and H02b peaks were 86 and 64 ms. The slow boot's calibration
+was 48522 rounds per 100 ms, within the series range of 34065–57544.
+Its copy took 4133 ms. Excluding the entire first round only as a
+sensitivity check gives 0 ms for the timer difference and +4 ms for
+read time. The outlier remains unexplained.
+
+### H02b timer during repeated loads
+
+[Thirty-six further WAITPROBE boots](bench/h02b-cap-balanced-load.json)
+used the same 12 rounds as the [disk repeat](#h02b-kfs-check-in-all-six-orders)
+with the original I09, H02b and KFS images. Preparing a separate
+test disk overlapped the beginning of the first I09 boot. Keep all
+observations. Each row gives medians in ms, the worst KFS sample
+and the median change within rounds against H02b.
+
+| Measurement | I09 | H02b | KFS | Worst KFS | KFS vs H02b |
+|---|---:|---:|---:|---:|---:|
+| First load | 3 | 3 | 3 | 5 | 0 |
+| 100 warm loads, TSC | 236 | 247 | 257.5 | 335 | +26 |
+| Same loads, guest ticks | 93 | 91 | 89.5 | 109 | −1 |
+| Worker gap, warm | 15 | 13.5 | 14 | 24 | +1 |
+| Timer lateness, warm | 52.5 | 51.5 | 68 | 79 | +15.5 |
+| Large write, worker gap | 1628 | 1629 | 1629 | 1631 | 0 |
+
+The first load still had no peer progress. Across warm loads the
+worker gap grew in seven pairs, shrank in three and tied in two.
+Worker rates were 5536, 5780 and 5936 iterations per TSC ms by
+build median. The timer ran late by an extra 1–31 ms in **all 12
+KFS pairs** against H02b. The changes in the idle and hold controls
+were 0 and +0.5 ms by paired median.
+
+[Rechecking the logs and image hashes](bench/h02b-cap-clock-check.json)
+gave 2697942–2700121 TSC counts per ms, a spread below 0.081%.
+Compared to the same I09 image, KFS timer lateness grew in ten of
+12 pairs here but in only four of 12 in the shared check series.
+That series lacks the H02b image. The capacity check is on the
+create path. These observations do not show that it ran on a warm
+load. WAITPROBE records the maximum before printing the result,
+including a final Sleep(20) after stopping the workload clock.
+The next diagnostic records both endpoints of each sleep.
+
+### H02b timer wake locations
+
+[Six rounds in all orders](bench/h02b-cap-wakes.json) added private
+timestamps to WAITPROBE on the three images above. For each of
+215 sleeps subtract the requested 10 ms from the TSC interval.
+All 18 maxima matched the original counter in the same boot.
+In all 18 boots a sleep entirely within the 100-load loop produced
+the maximum. Discarding boundary and trailing wakes did not change
+a single peak.
+
+The medians were 53 ms on I09, 35 on H02b and 39 on KFS. Within
+rounds the KFS changes against H02b were +6, −1, +7, +1, −16 and
++25 ms. The paired median was +3.5 ms, and against I09 it was
+−12.5 ms. The worker gap changed by +0.5 and 0 ms respectively.
+Host checks and a separate build ran during parts of this series.
+The diagnostic changed the probe and did not reproduce the increase
+in every pair. Keep the original 12 rounds separate.
+
+The two kernels use the same KERNEL32. Opening an existing file
+through `kio_open_ro` requests action 1. The extra KFS check runs
+only for a new directory entry. The wake locations establish when
+the delay occurs. They do not establish that the capacity check
+caused it.
+
+### H02b capacity check CPU controls
+
+The last nine of the initial 51 DISKBG and WAITPROBE boots used
+icount shift 5 throughout. Use
+these only for the independent counter's share of its idle rate.
+On I09, H02b and the new kernel the ReadFile medians were all
+94%, 98% and 98% with blocks of 4, 64 and 256 KiB. The _lread and
+_hread medians were 97% and 98%. CopyFileA gave 42/44/43 on I09,
+45/44/43 on the previous kernel and 42/39/44 on the new one.
+The new median matched saved H02b at 42%. The original 67% I09
+measurement with [other guests running](#disk-and-loader) did not
+repeat. Preserve the 39% result for review.
+
+[Comparison data](bench/h02b-cap-comparison.json) give each median
+against fixed I09, saved H02b and both fresh controls. The last
+two fields subtract the matching control within each round and
+then take the median. The order check used the recorded times of
+the initial 51 disk, nine desktop and nine memory boots. The nine
+additional [timer boots](#h02b-4-kib-timer-repeat) bring the total
+to 60 disk boots and are outside this comparison file.
+
+### H02b FATFSD create ordering
+
+[Twenty-four host cases](bench/h02b-fsd-open.json) ran FATFSD's
+v_open with KFS node allocation, simulated name lookup, directory
+creation and heap requests. Each variant used the short-name path
+and a synthetic long name. No IOS traffic or actual long-name
+encoding was involved.
+
+| Condition | Current | Trial |
+|---|---|---|
+| Free slot | File created | File created |
+| 128 live nodes | Error 4, name left behind | Error 4, no entry |
+| Handle allocation refused | Error 8, name left behind | Error 8, no entry |
+| Directory creation full | Error 5, no entry | Error 5, no entry |
+| Existing open file, 128 live nodes | Reopened, 23 bytes | Reopened, 23 bytes |
+| Replace the same file | Size zero | Size zero |
+
+After removing a capacity or heap failure, CREATE_NEW returned 80
+on the original path and succeeded in the trial. The trial checked
+for a slot and allocated the handle before calling fat_create_alias.
+A failed directory create released the handle. The following
+two tests used an IFSMgr mount on an emulated IDE drive.
+
+### H02b FATFSD on the 486
+
+[Eight plain 486 boots](bench/h02b-fsd-486.json) used 20 MiB, C on
+KFS and a second FAT16 volume on D through IOS and IFSMgr. All logs
+confirmed the built-in FAT provider on D. Try both FSDA.DAT and
+`Second file through IOS.dat`. For the capacity cases, keep 124 files
+on C open while creating each name on D. Close one handle, check for
+the rejected name and repeat CREATE_NEW. Restore the count on C
+before testing the long name.
+
+| Failure | Build | Error | Name present | Retry |
+|---|---|---:|---|---|
+| No free node | I09, H02b default and KFS check | 4 | yes | 80 |
+| No free node | FATFSD trial | 4 | no | success |
+| Handle allocation | Original provider | 8 | yes | 80 |
+| Handle allocation | FATFSD trial | 8 | no | success |
+
+For the heap comparison, leave capacity available and refuse one
+allocation on each first attempt. The initial injection skipped
+every other allocation. A retry on the old path found the name
+already present and never allocated a handle. This let the second
+name succeed during setup. Keep those two boots separately. The
+repeat used each change of path length to select the first attempt
+in this two-name sequence. Both builds logged two refusals. The
+table uses this repeat. All sixteen read-only FAT checks passed.
+These results precede the shared check in the working kernel.
+
+### H02b normal FATFSD operations
+
+[Eight boots](bench/h02b-fsd-normal.json) ran FATDOS and FATW32 on
+plain QEMU 486 with 20 MiB. Each build used one fresh two-disk
+setup and a second boot with the resulting data on D. Compare
+I09, H02b, the KFS capacity check and that check with the private
+FATFSD trial. The C volume stayed on KFS. Each D volume used
+FAT16 through IOS and IFSMgr.
+
+* DOS created the report. Win32 appended seven bytes, wrote a
+  70000-byte pattern, copied a file and changed its name twice.
+  Both APIs read back the files after remount. Long names and
+  short aliases matched. Direct FAT reads verified both 12-byte
+  files and the full pattern before and after remount.
+* A separate probe kept a three-byte file open on D and filled
+  the remaining capacity with 123 other files on C. Opening the
+  existing short alias read all three bytes. Replacing the long
+  name exposed length zero through both handles. The subsequent
+  five-byte write was visible to the other handle. The exact bytes
+  survived remount in all four cases.
+* All sixteen read-only FAT checks passed. This tests successful
+  remount of the same medium. The simulated failures below are
+  a separate host test.
+
+### H02b FATFSD operation cost
+
+[Nine boots](bench/h02b-fsd-cost.json) compared I09, the KFS capacity
+check and the private FATFSD trial in three rotating rounds. QEMU
+used 486 with TSC, 20 MiB and icount shift 5. On D, each cycle
+created a file, opened it again and replaced it, closing the handle
+each time. Deletion fell outside the timed calls. Discard two warm-up
+cycles, average 32 cycles and compare the three boot medians for
+each operation. Run with both names before and after filling and
+releasing the 124 available file slots on C.
+
+Across 12 cases the trial's medians differed by less than 0.62%
+from KFS and 0.67% from I09. The largest increase was a short-name
+open after releasing the files. Median emulated TSC counts per
+open and close were 435616 on I09, 435840 on KFS and 438517 on the
+trial. All 18 read-only FAT checks passed. These counts measure the
+warm path in this emulator. They do not establish physical 486 timing.
+
+The working kernel now shares the capacity check between KFS and
+FATFSD and allocates the FATFSD handle before creating a name.
+See the [separate measurement](#h02b-shared-check-operation-cost).
+
+### H02b shared check on the 486
+
+[Ten plain QEMU 486 boots](bench/h02b-room-files.json) with 20 MiB
+tested the shared check in the working kernel. The private heap
+refusal used a separate kernel. The two-volume tests used the
+same diagnostic clients as the earlier provider trial.
+
+* NODECAP opened 124 files on C. The next create returned error 4,
+  left no name behind and succeeded after closing one file.
+  On D through FATFSD, both names behaved the same way at the
+  shared limit. Refusing the handle allocation twice with free
+  nodes gave error 8 once per name. Both retries succeeded.
+* DOS and Win32 reads matched after remount, including the
+  70000-byte file. At capacity the short alias read three bytes,
+  replacement made length zero visible, then both handles saw five
+  bytes. On two KFS volumes PRESS verified 123 files on C and one
+  on D. The full disk accepted 33279 bytes and returned error 112
+  on append.
+* FILECTRL reported one concurrent read and ran LOADTEST. The
+  independent writer reported 32 concurrent reads. Both files
+  matched all 2097152 bytes directly on disk and the separate
+  writer's file matched on a cold boot. A single run with progress
+  does not exclude the earlier stalls. No new wait was enabled.
+* All 15 read-only FAT checks passed.
+
+### H02b FSDCAP on three kernels
+
+[Three more boots](bench/h02b-room-probe.json) used one copy of
+the [optional FSDCAP probe](testing/win32.md#checking-the-file-node-limit)
+built from the repository. Use plain QEMU 486 with 20 MiB, KFS on
+C and FATFSD on D. Each kernel allowed 124 simultaneous opens on C.
+The first CREATE_NEW for each name on D returned error 4. The
+probe then closed one C handle, checked the name and retried.
+
+| Kernel | Short and long names after rejection | Retry | Contents on D after shutdown |
+|---|---|---|---|
+| I09 | Both present | Error 80 | Both empty |
+| KFS capacity check | Both present | Error 80 | Both empty |
+| Shared check | Both absent | Success | Both contained `test` |
+
+The first two guests exited the probe with code 1 as expected.
+Only the shared check returned zero. Direct FAT reads verified
+both file lengths and contents on each disk. All six read-only
+FAT checks passed.
+
+### H02b shared check compatibility
+
+[Three local main boots](bench/h02b-room-main.json) on plain QEMU
+486 with 20 MiB passed 140 checks each. W32TEST, CONTEST, DBGTEST
+and W16TEST passed, with two expected W16FAIL refusals and only
+the intended watchdog in each boot. The kernel logs, WAV checks
+and FAT checks passed. Each disk used 29721 clusters. The audio
+recordings lasted 41.098, 44.163 and 42.086 s. The [seven input
+requests](bench/h02b-main-inputs.json) first appeared in the same
+order in all 12 logs for I09, H02b, the KFS check and the shared
+check. This verifies request order without assuming identical
+host input timing.
+
+The local runner used elevated QEMU priority and a longer timeout.
+The boots took 198.22, 203.14 and 200.31 s on the host. The median
+was 2.70 s above the previous 197.61 s. All three exceeded the 180 s
+CI limit. These are compatibility controls, separate from the guest
+performance measurements.
+
+A second clean build matched all six binaries byte for byte, including
+the kernel, KERNEL32, FATDOS, FATW32, NODECAP and FSDCAP. KERNEL32
+retained its fixed base, mapped size and all 571 names and ordinals.
+
+[The Wine DirectX subset](bench/h02b-room-wine.json) ran on QEMU
+Pentium III with 64 MiB and SB16 using the i486 binaries. The first
+24 of 124 entries matched the reference counts and expected exits.
+Seven were expected crashes. The other 17 reported 43190 tests,
+217 failures and 211 skips. The only count change against the KFS
+check was dsound8, back to 5294 tests from 5292, with zero failures
+and two skips on both. This leaves 100 entries untested here.
+
+### H02b shared check desktop
+
+[Nine desktop snapshots](bench/h02b-room-desktop.json) rotated I09,
+the KFS check and the shared check. QEMU used 486 with TSC, 20 MiB
+and icount shift 5. Keep the first round, including the slow I09
+boot. Compare each median against both saved and fresh controls.
+
+| Image | First boot, ms | Second | Third | Median | Idle CPU | File open, µs |
+|---|---:|---:|---:|---:|---:|---:|
+| I09 repeat | 6882.037 | 2754.419 | 3038.119 | 3038.119 | 0.469% | 307.0 |
+| KFS check | 3332.616 | 2871.474 | 2873.438 | 2873.438 | 0.502% | 307.1 |
+| Shared check | 3596.387 | 2864.990 | 2926.438 | 2926.438 | 0.493% | 307.1 |
+
+The boot median rose 8.28% above fixed I09 and 1.90% above saved
+KFS, and was 3.68% below fresh I09 and 1.84% above fresh KFS.
+All three candidate boots exceeded the fixed I09 limit. The first
+also exceeded saved KFS. The remaining 16 metrics passed all four
+median comparisons. The kernel was 614 KiB and all nine desktops
+reported 15468 KiB free.
+
+[Six series on the original I09 image](bench/h02b-room-history.json)
+span 2696.607–6882.037 ms across 18 boots. In all five repeats after
+capture, the first was slowest. The longest boot also gave the
+highest guest tick timestamp at StartUp, 4446 ms. Its entire test
+took 43.27 host seconds. The three original runs took 87.05–134.89
+host seconds with much lower virtual boot times. Host duration
+includes work after StartUp. Keep both clocks and the original
+threshold. These observations do not identify the cause.
+
+Nine MEMCHECK boots used plain 486 without icount. After ten file
+manager cycles every run reported 15388 KiB free. The lowest sample
+was 15268 KiB and retained memory was −24 KiB in all nine runs,
+matching the saved I09 and KFS medians. There was no retained growth.
+
+### H02b shared check operation cost
+
+[Nine FSDCOST boots](bench/h02b-room-cost.json) used the same
+[workload and clock](#h02b-fatfsd-operation-cost) with the shared
+check in place of the private trial. Across the 12 cases, median
+changes ranged from −0.67% to +0.63% against fresh KFS and −0.43%
+to +1.11% against fresh I09. The largest differences were as follows.
+Counts are emulated TSC units per open and close. Each boot averaged
+32 cycles after two warm-ups.
+
+| Operation | I09 | KFS | Shared | Worst shared |
+|---|---:|---:|---:|---:|
+| Short name, open before saturation | 412000 | 414996 | 412224 | 412224 |
+| Short name, create after release | 568960 | 570528 | 574101 | 574196 |
+| Long name, create after release | 743008 | 750344 | 751272 | 751272 |
+
+The short-name create cost increased in all three rounds against
+KFS. The long-name increase against KFS was present in two. All
+18 read-only FAT checks passed. These are warm operations on D
+through FATFSD. The separate 2 MiB copy runs use KFS on C.
+
+### H02b shared check disk and loader
+
+[Thirty-six full copies](bench/h02b-room-disk.json) rotated I09, the
+KFS check and the shared check on QEMU 486 with TSC, 20 MiB and a
+1 MiB/s IDE limit. Each row below gives medians of three runs in ms,
+then the worst run of the shared check. [All comparisons](bench/h02b-room-comparison.json)
+include the original controls and the median differences within rounds.
+
+| Test | Saved I09 | Saved KFS | Fresh I09 | Fresh KFS | Shared | Worst |
+|---|---:|---:|---:|---:|---:|---:|
+| CopyFileA, 2 MiB | 4048 | 4244 | 4345 | 4251 | 4228 | 4675 |
+| ReadFile, 4 KiB blocks, timer lateness | 108 | 66 | 51 | 42 | 47 | 73 |
+| ReadFile, 256 KiB blocks | 2287 | 1986 | 1929 | 1918 | 1928 | 1981 |
+| _hread, 64 KiB blocks, timer lateness | 89 | 60 | 62 | 48 | 48 | 53 |
+| Large write, worker gap, TSC | 1631 | 1629 | 1629 | 1628 | 1628 | 1628 |
+| Write and flush, TSC | 1889 | 1869 | 1884 | 1883 | 1870 | 1891 |
+| INI lookup, TSC | 484 | 508 | 686 | 506 | 661 | 719 |
+| 100 warm loads, TSC | 246 | 257 | 249 | 206 | 283 | 300 |
+| Same loads, guest ticks | 124 | 96 | 92 | 91 | 90 | 96 |
+| Worker gap during those loads, TSC | 16 | 16 | 13 | 13 | 13 | 20 |
+| 100 warm loads, separate tick runs | 197 | 95 | 107 | 122 | 139 | 151 |
+| Worker gap, separate tick runs | 25 | 13 | 16 | 16 | 26 | 26 |
+
+The shared check copied in 4228, 4110 and 4675 ms, 4.45% above fixed
+I09 by median. Its paired median differences were −117 ms against
+fresh I09 and −47 ms against fresh KFS. The 4 KiB timer differences
+were +9 and +3 ms. The [calibration](bench/h02b-room-calibration.json)
+varied from 32657 to 56472 rounds per 100 ms and the copy worker
+reported 80–139%. Use only the separate icount runs for CPU shares.
+
+With icount shift 5, copy worker medians were 41%, 42% and 41% in
+fresh build order, against 67% on saved I09 and 42% on saved KFS.
+The 4 KiB read medians were 94%, 93% and 94%. Copy times in this mode
+were 22320, 24313 and 27366 ms. Even the same KFS image took 8309,
+24313 and 27589 ms. Keep these timings separate from throughput.
+
+The shared check added 58 ms per 100 warm loads and 163 ms per INI
+lookup by paired median against fresh KFS on the TSC clock. The
+same warm loads took 6 ms less by paired median in guest ticks.
+The separate tick-only runs showed a 10 ms larger worker gap. Keep
+the two clocks and the different runs separate. The large write
+still prevented progress for its full duration.
+
+### H02b shared check in all six orders
+
+[Thirty-six fresh WAITPROBE boots](bench/h02b-room-balanced-load.json)
+used all six orders of I09, KFS and the shared check, then repeated
+them in reverse sequence. Each image ran four times at each position.
+Use the same TSC setup and full copies as above. Each row gives the
+median of 12 observations per build, the candidate range and the
+median of its 12 differences against KFS within the same round.
+
+| Measurement | I09 | KFS | Shared | Shared range | Paired change |
+|---|---:|---:|---:|---:|---:|
+| First load, ms | 3 | 3 | 3 | 2–4 | 0 |
+| 100 warm loads, TSC ms | 236.5 | 246.5 | 233.5 | 193–358 | +32 |
+| Same loads, guest ticks in ms | 91 | 90 | 91 | 79–104 | +2 |
+| Longest worker gap, ms | 15.5 | 15 | 14.5 | 12–24 | −1 |
+| Timer lateness on warm loads, ms | 56.5 | 54 | 64 | 34–82 | +9 |
+| Worker iterations per TSC ms | 5494 | 5702 | 5769 | 5126–6330 | +217 |
+| INI lookup, TSC ms | 595 | 639 | 541.5 | 505–686 | −29.5 |
+| INI lookup, guest ticks in ms | 164.5 | 165 | 164 | 162–167 | −1 |
+| Large write gap, ms | 1629 | 1629 | 1628 | 1627–1639 | 0 |
+| Write and flush, ms | 1878.5 | 1884.5 | 1880 | 1847–1895 | −4 |
+
+No worker progressed on the first load. Across warm loads the
+longest worker gap grew in four pairs, shrank in seven and tied in
+one against KFS. The earlier INI slowdown did not persist. Keep the
+timing concerns for warm loads. Seven of 12 paired TSC differences
+were positive, from −129 to +199 ms overall. Their median and the
+difference between build medians have opposite signs. Timer lateness
+moved in the same direction as TSC time in every round, though its
+worst value fell from 98 to 82 ms. The hold control changed by +85 ms on
+TSC and +4.5 ms in guest ticks by paired median. These runs do not
+isolate an effect of the capacity check on DLL loading.
+
+### H02b remount through IFSMgr
+
+[Sixty host cases](bench/h02b-remount.json) ran the mount and unmount
+code from IFSMgr, FATFSD's mount function and KFS node handling with
+synthetic directory, cache and IOS calls. They reused the same medium
+and partition with either the same or another volume request packet
+address. Run each with a second provider that declines, then one
+that accepts. These are call-order
+checks with host pointer sizes. They do not simulate replacing media.
+
+* IFSMgr invalidated the old file handle before the next mount.
+  FATFSD then tried to commit the previous volume on its next mount.
+  The current code accepted all twenty mounts. A failed directory read
+  or write left size zero instead of 777 in eight cases. Four cache
+  flush failures dropped the pending change. Four FSInfo failures
+  went unreported.
+* Checking all three results before releasing the old volume retained
+  the node and avoided cache drops on all sixteen errors. Returning
+  error 31 still sent each request to the other provider. In eight
+  cases it took the volume while the first provider retained pending
+  changes. After detaching that provider where necessary, all sixteen
+  mounts succeeded on retry after recovery.
+* Using the existing internal stop code 284 in the trial avoided
+  all sixteen fallbacks. All four clean mounts succeeded in each
+  variant. Before changing the driver, distinguish retry on the same
+  volume from actual media replacement.
+
+### H02b simultaneous directory failures
+
+[90 host cases](bench/h02b-paired-nodes.json) split 128 open files
+between two volumes in groups of 1/127, 64/64 and 127/1. Simulate a
+persistent directory read or update failure on each volume during
+final close, then restore one volume at a time. Try all four pairs
+of failures and one clean control with either recovery order.
+Check both the recorded size and the first cluster for every file.
+
+* All six clean cases passed on each variant. In the 24 cases with
+  two failures the ordinary path released all 128 nodes and accepted
+  both new creates. All 128 original entries were still wrong after
+  recovery in each case.
+* Both private variants retained all 128 pending updates. New creates
+  on either volume returned 31 until its directory was accessible.
+  A new file on the recovered volume succeeded and saved its length.
+  The other volume refused unmount with 31, retaining exactly its
+  share of the nodes. Unmount succeeded after recovery. Every original
+  size and cluster matched.
+* The single spare node made no difference when both volumes had
+  pending errors. These are simulated directory calls. The test
+  does not submit physical writes or replace the medium.
+
+### H02b holding the directory sector
+
+[Host models](bench/h02b-directory-hold.json) use the file-node code,
+FAT16 and the block cache on memory disks. Write four bytes, try
+to evict the clean directory sector, refuse a read of that sector
+during last close, restore access and flush. On grow9 the data
+reached the disk, but the directory length stayed zero. Both trials
+held the sector from before the first change until metadata was
+published. Neither required a read at close and both saved length 4.
+
+* With all eight available cache slots held by another device,
+  both trials refused the initial write before allocating a cluster
+  or changing the length. A retry after releasing
+  the slots saved the byte.
+* Put 128 pending entries on 128 sectors, then on eight shared
+  sectors. Refuse reads at last close, fail two successive writes
+  of the whole run and let the third through. Both trials preserved
+  the leading 05h and the size of each entry. The six short write
+  controls passed on each. This checks the directory and cache
+  operations, not 128 simultaneous physical disk errors.
+* Simulate a disk removal notice with an open dirty file. Both
+  the control and the trials held the device number busy until
+  last close. Grow9 tried one read from the missing disk. The trials
+  released their references before cache removal and tried none.
+  Neither changed the offline disk. An artificial control allowing
+  reuse despite the busy flag and bypassing the USB driver changed
+  15 bytes on grow9 and zero in both trials. The actual USB driver
+  rejects such reuse. This does not demonstrate corruption on USB.
+
+Each file node still occupies 124 bytes. On a 20 MiB guest, 128
+distinct directory sectors would hold 64 KiB of the 640 KiB cache.
+Dir10 tracks a single reference by updating an index on every
+acquire and release. Hint11 stores only the last directory slot
+and checks if it currently accounts for all references. Otherwise
+it scans the range. Compare their cost on the 486 before selecting
+either. These models do not establish the identity of a replacement
+medium on an IOS route.
+
+### H02b media replacement model
+
+[24 synthetic remounts](bench/h02b-media-model.json) reuse the same
+letter, partition offset and length. Route every directory and
+cache access to the medium currently present. The old volume has
+one open file with size zero on disk and 777 pending, plus a
+buffered write. The other medium has a file of size 123 at the
+same location. Use the original medium, a replacement with another
+serial and a replacement with the same serial. Repeat with the
+same and a different request packet address.
+
+| Stop before committing the old volume | Same medium refused | Replacements receiving old changes |
+|---|---:|---:|
+| No check | 0/2 | 4/4 |
+| Different packet address | 1/2 | 2/4 |
+| Different FAT serial | 0/2 | 2/4 |
+| Model supplies exact medium identity | 0/2 | 0/4 |
+
+When a trial refused a mount, the second provider stayed out and
+the pending write completed after restoring the original medium.
+The last row assumes knowledge supplied only by the test. IOS reuses
+a request packet by drive letter. A serial alone cannot distinguish
+a copy. Verify a real change indication and the route of the old
+packet before permitting writeback across a media change. The
+current FATFSD fixture uses fixed ATA partitions. This simulation
+does not establish a guest failure on removable hardware.
+
+### H02b bounded flush
+
+[Six pairs](bench/h02b-slices.json) used snapshots, 20 MiB and
+1 MiB/s IDE. The control enabled K32_WRITE_PASS. The trial wrote
+at most 64 sectors per batch before giving the peer a turn. After
+20 turns it would force a full synchronous flush. Each 2 MiB case
+needed nine turns. Three pairs used plain 486, three used the dual
+clock on 486 with TSC. Each group reversed order for the middle pair.
+
+| Dual clock, ms | Control median / worst | Trial median / worst |
+|---|---:|---:|
+| Write | 1631 / 1632 | 1633 / 1634 |
+| Write peer gap | 43 / 43 | 43 / 43 |
+| Flush | 252 / 253 | 293 / 301 |
+| Flush peer gap | 252 / 253 | 7 / 7 |
+| Flush timer lateness | 242 / 243 | 33 / 44 |
+| Write and flush together | 1883 / 1885 | 1926 / 1935 |
+
+The peer progressed on all three trial flushes and none of the
+controls. The trial added 43 ms (2.3%) to median total time and
+41 ms (16.3%) to the flush itself. On plain 486 the maximum
+per-boot gaps during flush were 74, 75 and 78 ms on the control
+and 5, 6 and 6 ms in the trial on the guest clock. All six trial
+boots completed the same byte counts. This timing probe does not
+check persistence across reboot. Keep batching out of normal builds.
+### H02b flush batch sizes
+
+[24 further snapshots](bench/h02b-batches.json) compared the same
+post-drain control with three batch sizes. Each clock had three
+rounds. In sectors, the orders were full/64/128/256, 256/128/64/full
+and 128/full/256/64. All three bounded variants used the same DLL.
+The table gives median / worst time in ms from the dual clock.
+The total comes from each boot's write and flush together.
+
+| Sectors | Turns | Write gap | Flush | Flush gap | Flush timer lateness | Total |
+|---|---:|---:|---:|---:|---:|---:|
+| Full | 0 | 43 / 76 | 237 / 254 | 237 / 254 | 227 / 244 | 1867 / 1886 |
+| 64 | 9 | 43 / 67 | 266 / 317 | 10 / 14 | 40 / 48 | 1901 / 1945 |
+| 128 | 4 | 43 / 70 | 260 / 291 | 63 / 73 | 53 / 54 | 1892 / 1920 |
+| 256 | 2 | 42 / 42 | 235 / 247 | 123 / 123 | 114 / 114 | 1877 / 1998 |
+
+The peer made progress on all 18 bounded flushes and none of the
+six full flushes. On plain 486 the median / worst flush gaps on
+the guest clock were 69 / 73, 6 / 7, 19 / 19 and 35 / 37 ms in
+table order. Keep the two clocks separate.
+
+The 64-sector repeat added 34 ms (1.8%) to the median total, after
+43 ms in the first series. At 128 sectors it added 25 ms (1.3%).
+At 256 the median rose by 10 ms (0.5%) but one write took 1788 ms,
+bringing the worst total to 1998 ms. No batch reduced the median
+total. The [reader check](#h02b-reading-during-flush) tests the two
+shorter batches with actual file calls.
+
+### H02b reading during flush
+
+[30 diagnostic boots](bench/h02b-flush-reader.json) used a separate
+reader thread in the writer's process. It repeatedly sought to the
+last 32 KiB of a 2 MiB file, read the block through a second handle,
+checked the bytes and yielded. The writer opened the measurement
+window immediately around FlushFileBuffers. Count only completed
+block checks within that window. The largest gap includes the time
+to the first check and the time after the last check. These are
+cached reads. The [WRITEC control](#file-integrity-and-progress)
+checks different blocks during writing and joins the reader before
+flushing.
+
+Each row used three QEMU 486 boots with calibrated TSC, 20 MiB,
+1 MiB/s IDE and no icount. Times are median / worst in ms. Total
+time covers writing and flushing. Each row's check count was the
+same on all three boots.
+
+| Build | Flush | Reader gap | Checks | Write and flush |
+|---|---:|---:|---:|---:|
+| I09 | 313 / 336 | 313 / 336 | 0 | 1965 / 1965 |
+| H02a | 313 / 314 | 313 / 314 | 0 | 1966 / 1966 |
+| H02b default | 312 / 315 | 312 / 315 | 0 | 1963 / 1971 |
+| Optional pass | 312 / 314 | 312 / 314 | 0 | 1965 / 1966 |
+| Pass and 64 sectors | 312 / 315 | 65 / 65 | 8 | 1968 / 2014 |
+| Pass and 128 sectors | 312 / 319 | 125 / 127 | 3 | 1970 / 1976 |
+
+Compared with the optional pass, the 64-sector total changed by
++48, +3 and +3 ms. The 128-sector differences were +4, +12 and
++1 ms. The shorter batches gave better progress but included the
+slowest write at 1705 ms.
+
+One plain 486 run per row measured gaps of 312, 318, 312, 319, 61
+and 127 ms on the guest clock and reproduced all six check counts.
+Each writer reopened and verified the full file. Direct inspection
+matched the 2 MiB pattern on all 24 volumes. A separate cold boot
+on each of the six plain volumes verified the file again using the
+default kernel and WRITEC. All 12 read-only FAT checks passed.
+Keep both batch sizes experimental pending the failure checks below.
+
+### H02b closing during flush
+
+[Six write and six verification boots](bench/h02b-flush-close.json)
+used plain 486 with 20 MiB. Keep a duplicate of the writer's handle,
+write 2 MiB in 32 KiB calls at 1 MiB/s, then let another thread try
+to close the original and duplicate the alias into that same slot
+during FlushFileBuffers. Check the file size and shared position
+before committing again through the surviving alias.
+
+* I09, H02b default, the KFS capacity check and the optional
+  post-drain pass finished flushing before the other thread ran.
+  The calls succeeded. These four controls did not exercise reuse.
+* Both private batch builds let the other thread close and reuse
+  the same numerical handle. The original flush failed with error
+  6 at 64 and 128 sectors. Neither replacement changed the offset
+  or length. Flushing the surviving alias succeeded.
+* Direct reads matched all six patterns. A fresh boot of H02b
+  default with WRITEC verified every file on the same data at
+  unrestricted speed. All twelve read-only FAT checks passed.
+
+Each build ran the race once. This tests reuse of a slot for a
+handle to the same file. The surviving alias keeps the file open.
+
+### H02b failed writes during flush
+
+[Eight write boots](bench/h02b-flush-error.json) used the two private
+batch sizes on plain QEMU 486 with 20 MiB at 1 MiB/s. Each wrote
+2 MiB, called FlushFileBuffers twice, and reopened and verified the
+file. After a completed batch the test refused one transfer beginning
+with a matching 512-byte data sector. This simulated a synchronous
+write failure without submitting that transfer. Two clean controls
+completed both calls and matched every byte.
+
+| Sectors per batch | Refusal | Completed batches | Sectors refused | First result | Retry | Wrong bytes |
+|---|---|---:|---:|---|---|---:|
+| 64 | Next batch | 1 | 64 | Error 31 | Success | 0 |
+| 128 | Next batch | 1 | 128 | Error 31 | Success | 0 |
+| 64 | Final synchronous write | 9 | 47 | Success | Success | 23970 |
+| 128 | Final synchronous write | 4 | 112 | Success | Success | 57120 |
+| 64 | Final write, retain and report | 9 | 56 | Error 31 | Success | 0 |
+| 128 | Final write, retain and report | 4 | 112 | Error 31 | Success | 0 |
+
+The full final ranges were zero on the two damaged volumes. The
+first started at byte 2073088 and spanned 24064 bytes. The other
+started at 2039808 and spanned 57344 bytes. The expected pattern
+includes zero bytes, hence the smaller difference counts. On the
+128-sector pair, both final failures covered LBA 17943 for 112 sectors.
+The two 64-sector tests refused different extents.
+
+The last synchronous path cleared dirty flags on failure and dropped
+the flush status. The private retry path kept those sectors dirty and
+propagated the cache error. The second call wrote the remaining
+sectors. This covers only the injected data transfer. Directory and
+drive flush errors need independent checks.
+
+
+Eight cold boots with the ordinary KFS capacity build and WRITEC
+confirmed both failure offsets and all six intact files. The 16
+read-only FAT checks passed, including those on the two damaged
+filesystems. Checking the file contents independently is essential.
+
+### H03a forced loader overlap
+
+Three [diagnostic boots](bench/h03a-gate.json) used QEMU 486 and
+20 MiB. With the process loader lock held once, the first thread
+read the 3584-byte WAITDLL into a private 4 KiB buffer and stopped
+before publication. A second thread saw no loaded WAITDLL and tried
+to load it. A separate process then loaded LOADPEER, checked its
+exported process ID, released it and woke the owner. The first
+thread rechecked ownership, the open file size, absence of the module
+and availability of the ordinary header buffer before binding imports.
+
+All three boots showed one map and one attach for the concurrent
+loads. Both callers got the same handle with five resolved imports.
+Only the second release detached it. A fresh load and release added
+one map, attach and detach. The three observed reference counts were
+1, 2 and 1. All three FAT16 checks passed. The ordinary uninstrumented
+case also passed on [SE](#h02-controls-on-windows-98-se).
+
+The forced pause comes **after** the read. It proves that an unrelated
+process can make progress before publication. It does not measure
+progress inside the read, establish a speedup or cover cancellation
+of the owner. Keep the barrier and the private handoff off release
+images. The map timer starts after the private read in this diagnostic.
+
+### H03a progress during the read
+
+In [24 further boots and four trace controls](bench/h03a-read.json),
+the loader read the same 3584 bytes into a private stack buffer before
+taking the ordinary rollback snapshots. A runnable process incremented
+a shared counter. The caller sampled it immediately before and after
+one KIO read. There was no event barrier or sleep inside the interval.
+Use a fresh disk snapshot per run. For warm cases load and fully unload
+the DLL first. All calls succeeded, and each final unload removed visibility.
+
+| Median PIT interval in ms, three runs | No wait | Wait eligible |
+|---|---:|---:|
+| First load, IDE 1 MiB/s | 2.178 | 6.323 |
+| Warm, IDE 1 MiB/s | 0.301 | 0.466 |
+| First load, unrestricted IDE | 2.379 | 4.444 |
+| Warm, unrestricted IDE | 0.869 | 0.464 |
+
+The counter delta was zero on every boot. On the throttled first
+loads with waits the kernel reported a switch 3/3 times. The trace
+control also recorded two calls for that read. Selecting another
+thread did not establish useful work before the original thread
+resumed. With waits off the traced first load recorded seven misses.
+Both traced warm second reads had eight hits and zero misses.
+These are PIT samples, with the [clock limitations](#checking-the-write-clock)
+above. Keep the private read experiment disabled. The longer diagnostic below checks the same interval.
+
+### H03a section read
+
+A [second private loader](bench/h03a-long.json) took the first
+32 KiB of DSOUND.DLL's text section from file offset 1024, verified
+all those bytes in the image before relocation and loaded the rest
+normally. The header read already covered 3072 of the 32768 bytes.
+The diagnostic forced eager loading for this DLL only and gave the
+test a larger committed stack. The normal paged load does not issue
+this request. The process checked DllCanUnloadNow and final unload.
+
+With a 1 MiB/s limit, unrestricted IDE, first and warm loads, and
+wait eligibility on and off, the peer advanced in 0/24 intervals.
+All four separate trace controls also gave zero progress. In the
+wait-eligible first load the trace recorded nine calls, one eligible,
+and no retry. The entire load accounted for 57912 bytes including
+the overlap. Its 43 misses belong to the group of calls. The warm
+reload had 144 hits and zero misses. A Wine build and 86Box ran
+concurrently with this first series.
+
+An [isolated repeat](bench/h03a-long-repeat.json) on the same images
+changed the result for the first load on throttled IDE. With waits
+enabled the counter advanced by 15733, 1184123 and 14039 iterations.
+Each of those boots reported a disk switch. The other 21 timing
+intervals and all four separate trace controls showed zero progress.
+The corresponding first-load trace had nine calls and one eligible
+call, again without a retry. Trace boots cannot stand in for counter
+observations on a different boot.
+
+| Median PIT interval in ms, three isolated boots | No wait | Wait eligible | Peer progress with waits |
+|---|---:|---:|---:|
+| First load, IDE 1 MiB/s | 6.685 | 9.434 | 3/3 |
+| Warm, IDE 1 MiB/s | 0.144 | 0.561 | 0/3 |
+| First load, unrestricted IDE | 4.947 | 7.617 | 0/3 |
+| Warm, unrestricted IDE | 0.139 | 0.312 | 0/3 |
+
+The first throttled read cost about 2.75 ms more by median. This is
+evidence of a scheduling opportunity in the forced eager path only.
+Keep the normal paged route and its stack budget unchanged.
+
+### H03b failure and retry controls
+
+[LOADFAIL](bench/h03b-controls.json) ran on Windows 98 SE and win98rw
+H02a on QEMU 486 with 20 MiB. A second win98rw boot delayed each process
+callback by 20 ms. The same five binaries tested all three cases. All
+returned zero and both win98rw partitions passed the read-only FAT check.
+
+Two missing dependency attempts returned 1157. After making the
+provider available the same DLL loaded and called its import. Six
+refused process attaches returned 1114, with no visible module and no
+detach of a refused image. Each retry, second reference, last release
+and fresh reload passed. The child left its last load to process
+exit. The parent observed one attach and one detach for that load.
+The private and shared child exits were 41 and 42. The next parent
+counts were 2 and 3 respectively. All 26 delayed callbacks returned
+from Sleep. The three sets of observations matched after removing
+the delay counters and separating the children's logs.
+
+### H03b wait before rollback
+
+[Six further plain 486 boots](bench/h03b-wait.json) used the same
+five LOADFAIL inputs with a diagnostic KERNEL32 on H02a. Three boots
+used the ordinary callbacks and three used the 20 ms delay. A helper
+thread completed its thread attach before the owner entered the loader.
+After the actual missing provider error was translated from 2 to 1157
+and before undoing the pending load, the owner signalled the helper
+and waited for its reply. The helper observed the owner blocked and
+the loader lock held at depth one. It acknowledged without calling
+the loader. It could exit only after the owner released the lock.
+
+Both attempts in each boot reached the wait, received the reply and
+rolled back with 1157 and no visible module. All 47 LOADFAIL lines per
+boot matched the corresponding earlier control in order. All six
+partitions passed read-only fsck.fat. These 12 deliberate waits
+exercise rollback and retry. They do not establish a speed gain,
+safe concurrent list changes or cleanup on owner termination.
+Keep W32TEST and the Win16 refusal checks separate.
+
+### H03b loader ownership and callbacks
+
+[Two plain 486 controls and six observer boots](bench/h03b-owner.json)
+used the default H02b build and a private diagnostic KERNEL32. Each
+boot used 20 MiB and the original five LOADFAIL inputs. In each of
+12 missing-import attempts, an internal name lookup already found
+the pending private module at 0x67000000, with one reference and no
+provider or completed attach. The owner was blocked with the loader
+lock at depth one. The helper never called the pending DLL. After
+rollback both list heads matched their saved values and neither name
+nor base resolved. The owner restored static_load and released the
+lock. Successful retry, reuse and a fresh load gave 1, 2 and 1 references.
+
+[Six more boots](bench/h03b-cycle.json) stopped inside the actual
+process callbacks, at the DLL's first query of LF_DELAY. A parent
+helper acknowledged all 26 stops per boot, including 10 successful
+attaches, six refusals, eight final unloads and two child exits. The
+exit callbacks ran with loader depth zero, the others with depth one.
+Both sets of diagnostics ran three times per callback mode. Each boot
+matched the control's 47 lines and passed read-only fsck.fat.
+
+This shows why releasing the lock before rollback needs a separate
+check. The existing lookup can find a partially initialized record.
+No second loader was admitted, no owner was killed and these waits
+give no performance figures. Check the shared-data cases separately below. W16FAIL remains a separate gate.
+
+### H03b W32TEST with forced waits
+
+[One control and three instrumented boots](bench/h03b-shared.json)
+ran the full W32TEST /T on separate plain 486 disks with 20 MiB.
+All four matched the same 18 selected observations from the main group,
+including the launch from the path containing a space. The private
+KERNEL32 paused only during the first pass of cases 66–71 and 130–134.
+
+[Return records](bench/h03b-results.json) show the same outcomes at
+all 19 steps in each run. Each run had seven successful attaches, three
+refusals, two missing imports, six last unloads and a child process
+exit. All 19 stops received a reply. The observer checked references,
+image counts, private and shared counters and visibility after eight
+FreeLibrary calls. The last reload started with a fresh counter.
+The helper exited and all four read-only FAT checks passed.
+
+Attach waits occurred inside DllMain. The detach branches make no
+suitable API call, so the stops there came just before DllMain.
+The missing-import waits preceded rollback. This is a correctness
+check for these fixtures. Forced owner exit, competing loads and the
+full Win16 suite remain open. The added waits distort elapsed time.
+
+### H03b normal owner exit
+
+[Four plain 486 boots](bench/h03b-normal-exit.json) used 20 MiB and
+the same [LDOWNER and LDGATE](testing/win32.md#normal-exit-of-the-loading-thread)
+on Windows 98 SE, I09, the shared capacity check and the direct
+write fix. A separate SE overlay held the two programs and an
+observer. Verify the installed bytes before boot. An earlier overlay
+attempt changed CRLF bytes in the test executables and timed out
+before the observer started. Exclude it from the comparison.
+
+The owner entered process attach in a worker thread. The main
+thread verified the worker was still active, then signalled it to
+finish. The worker returned from LoadLibraryA before leaving the
+thread function. All four systems gave the same two results.
+
+| Process attach | Thread exit | Load error | Module visible after exit | Thread detaches observed |
+|---|---:|---:|---|---:|
+| Accepted | 41 | 0 | Yes | 1 |
+| Refused | 41 | 1114 | No | No live module |
+
+The successful reference survived worker exit until the main
+thread released it. Each case ended with a successful fresh load,
+zero initial detach count and no name left after the final unload.
+All four processes exited with zero. The three win98rw logs matched
+their on-disk files and all three FAT checks passed. This is a
+cooperative exit after completion. The probe adds no production wait.
+
+### H03b forced owner exit
+
+[Four separate boots](bench/h03b-forced-owner.json) compared Windows
+98 SE on a private snapshot with I09, dwrite and retry8 on plain
+QEMU 486 with 20 MiB. A test thread entered LDGATE process attach
+and signalled entry. The main thread verified the thread was live,
+terminated it, observed exit code 55 and woke a second worker
+created before the load. A first launch on SE supplied an invalid
+icount option through the run name. QEMU rejected it before boot.
+The recorded runs used no icount.
+
+All four observers found the name and obtained the same module
+handle on LoadLibraryA. The test DLL reported zero thread detaches.
+After FreeLibrary released the new reference the name was still
+visible. All four programs exited with zero. All three win98rw
+disk logs matched the traces and all three FAT checks passed.
+
+The repeated handle alone does not establish that process attach
+finished or that the interrupted loader call released its resources.
+
+### H03b process attach after forced exit
+
+[A second probe](bench/h03b-attach-retry.json) used separate events for
+entering DLL_PROCESS_ATTACH and reaching its successful return branch.
+SE, I09, growth9 and the final WriteFile default agreed on plain QEMU
+486 with 20 MiB. Terminating the owner with exit code 55 after entry
+left the success event clear. After resetting the events, the observer
+found the name, obtained the same handle and saw neither event.
+Freeing that reference still left the name visible. No probe called
+an export of this partially initialized module.
+
+A new child started with the name absent. Its load signalled both
+events and the name disappeared after release. Both children exited
+with zero on all four systems. All three win98rw FAT checks passed.
+A handle in the original process therefore cannot prove successful
+initialization. Matching this observation does not establish that
+all allocations in the original process were reclaimed.
+
+### H03b competing loads before open
+
+[Five single boots](bench/h03b-preopen.json) used the same
+[LOADRACE probe](testing/win32.md#competing-loads-before-opening-a-dll)
+on plain QEMU 486 with 20 MiB. The Windows 98 SE snapshot, I09,
+the new WriteFile default and a traced build stopped the requesting
+thread outside LoadLibraryA. Only the final diagnostic run stopped
+inside the call, before opening the file. The second thread loaded
+WAITDLL and a separate process loaded and released LOADPEER while
+the first thread waited.
+
+All five runs agreed in both cases. When the second thread kept its
+reference, the diagnostic lookup found one attached reference. The
+first thread acquired the same handle and both releases were needed.
+When the second thread unloaded first, the lookup found no mapping.
+Both cases resolved all five imports, unloaded and reloaded cleanly.
+The two traces returned reference counts 1, 2, 1, 1, 1, 1. The four
+win98rw disks passed read-only FAT checks.
+
+The hook used a fixed path and held no open file or pending module
+across the wait. This covers rechecking the name before opening.
+It gives no timing result, no test of caller string lifetime and no
+reason to switch inside a read or interrupt process attach. The
+production loader is unchanged.
+
+### G10b synchronous stack samples
+
+Three [plain 486 boots](bench/g10b-stack.json) recorded seven stack
+positions in each of two DIOCTEST code 11 calls. Each call used
+912 bytes below boot_stack_top at entry, 928 at the wait, 1340 at
+event entry and 1372 when signalling. The signal, wait and driver
+returned with their respective ESP values restored. The parameter
+block, returned byte count and client frame kept the same addresses.
+Both the first service link and the second invocation passed the
+existing event and DIOCTEST checks on every boot.
+
+The largest sample is a lower bound on one synchronous path. It
+misses deeper frames between samples, including IRQ entry. Do not
+size a suspendable stack from it. The instrumented VxD was confined to
+these disks. The ordinary VxD still matches the main image byte for byte.
+
+### G10b synchronous stack round trip
+
+[Three isolated boots](bench/g10b-roundtrip.json) used the same
+KERNEL32 as the WriteFile default, plain 486 and 20 MiB. The
+[diagnostic build](../tools/bench/vxdstack/README.md) ran only the
+two synchronous DIOCTEST code 1 calls on a separate 32 KiB allocation.
+The client frame and saved return state stayed on the original stack.
+Sentinels, VM, thread, address space, frame counts and ESP matched on
+return. The changed region measured 360 bytes in both calls. This
+fill-pattern measurement excludes unchanged bytes and is no upper bound.
+
+| Boot | First call | Short buffer | Code 11 maximum sample |
+|---|---|---|---:|
+| Original stack | DIOCTEST passed | DIOCTEST passed | 1372 bytes |
+| Separate stack | 6 bytes, success | 0 bytes, error 122 | 1420 bytes |
+| Refusal followed by retry | 6 bytes, success | 0 bytes, error 122 | 1420 bytes |
+
+An injected failure before the first dispatch returned error 8 and
+zero bytes without entering the driver or touching the output. All
+three boots passed DIOCTEST and read-only FAT checks. The positive
+disk was checked separately after a low-space pause. The 48-byte
+increase on the original code 11 path includes instrumentation.
+Code 11 still used the boot stack. No call suspended on the new stack.
+These three boots used no interrupts on the new stack and no nested
+calls there. Production dispatch is unchanged.
+
+### G10b private stack event waits
+
+The [follow-up runs](bench/g10b-isolated.json) used the same plain 486,
+20 MiB and KERNEL32. Each of the eight functional modes ran on a fresh
+disk without instruction counting. The first seven exercised code 1
+on the new stack. Only the eighth moved code 11 there. See the
+[build and replay instructions](../tools/bench/vxdstack/README.md).
+
+| Mode | Result |
+|---|---|
+| positive | Both return paths passed. The fill pattern changed to a depth of 360 bytes. |
+| refusal | Forced error 8 with zero bytes and untouched output, then two real calls. |
+| pressure | Holding 528 pages left a longest run of seven. The real eight-page allocation failed before dispatch. Free page counts and the longest run recovered before return. The retry and short-buffer call passed. |
+| irq | IRQ 0 arrived on the new stack before driver entry. Its 68-byte frame and return address matched. Observed depth was 800 bytes. |
+| nested | A VMM service re-entered the same driver on another eight pages. Both stacks were live at once. Observed depths were 2360 and 572 bytes, including diagnostic locals. |
+| stress | Fragmentation and retry, then IRQ 0 and the nested call during the same outer request. |
+| warm | Repeated stress with two live x87 values and downward rounding across refusal, success and error 122. |
+| wait | Two time-outs signalled two code 11 waits. The driver returned four bytes on each call, with cumulative signal counts 1 and 2. |
+
+The wait test reused the same 32 KiB region after release. Both calls
+sampled ESP at 352 bytes below the usable top on entry, 368 at the
+wait, 780 on callback entry and 812 when signalling. The fill pattern
+showed changes down to 1040 and 904 bytes. The seven ESP observations
+per call agreed with the kernel's stack bounds. The client frame
+remained on the boot stack. The parameter block and byte count stayed
+on the private stack. The driver, wait and signal each restored ESP.
+Both page counters recovered within each request. The wait disk passed
+a separate read-only FAT check after a low-space pause on the host.
+
+These are observations for two serial waits. The existing event loop
+still runs until the token arrives. No peer runs in the meantime.
+The nested test uses a stateless operation and includes a 1024-byte
+snapshot buffer. Neither test bounds the stack needed for other drivers.
+The [peer test](#g10b-peer-signal-and-return) below reserves the original
+boot stack for one caller while another thread enters the kernel.
+
+### G10b allocation and switch cost
+
+Two more [boots](bench/g10b-isolated.json) used the same timing EXE and
+untraced driver with `-icount shift=5,sleep=off`. Each ran three warm-up
+calls and nine rounds of three 128-call blocks, rotating the order.
+The guest checked all 3459 outputs per boot. The diagnostic kernel
+also checked the stack location and page counts on each call. The
+table gives median virtual microseconds per call from the PIT counter.
+Differences are medians of the nine paired differences.
+
+| Kernel | A direct | B with allocation and release | C with allocation and switch | B−A | C−B | C−A |
+|---|---:|---:|---:|---:|---:|---:|
+| Ordinary, all slots direct | 42.383 | 42.383 | 42.376 | 0 | 0 | 0 |
+| Diagnostic | 52.237 | 89.231 | 89.932 | 36.994 | 0.701 | 37.695 |
+
+In all nine rounds the eight-page allocation and release cost more
+than the stack switch. A direct diagnostic call already includes
+extra validation. Compare slots within that kernel. The measurement
+excludes filling, scanning and clearing the stack, scheduling a peer
+and blocking. It uses one memory layout per kernel. QEMU instruction
+counting cannot predict physical 486 cycles. The
+[stack policy](#g10b-stack-policy) compares reuse with allocation per
+call.
+
+All ten boots passed DIOCTEST, client exit and read-only FAT checks.
+
+### G10b peer signal and return
+
+The [WAITVXD results](bench/g10b-peer.json) use plain QEMU 486, 20 MiB,
+no instruction counting, the same KERNEL32 and the original WAITVXD.VXD.
+The [opt-in build](../tools/bench/vxdstack/README.md#run-a-win32-peer-while-waitvxd-waits)
+changes the kernel only on disposable disks. The normal build still
+uses the polling wait. All runs first passed the event-only case with
+one signal from the timer and one return.
+
+| Thread case | Boots | Order | Source | Signals / returns per boot |
+|---|---:|---|---|---|
+| Ordinary kernel, VXDWAIT | 1 | WGTRP | fallback timer | 1 / 1 |
+| Diagnostic kernel, same VXDWAIT | 3 | WGPR | peer | 1 / 1 |
+| Same diagnostic kernel, live x87 and thread-local state | 3 | WGPR | peer | 1 / 1 |
+
+W starts the wait. G opens a Win32 event after a requested 50 ms.
+On the ordinary kernel T wins at the 500 ms fallback, the call returns
+(R) and only then can the peer enter the driver (P). On the diagnostic
+kernel the peer actually ran in ring 3, consumed the event and issued
+its own DeviceIoControl. The peer posted one token with
+`Signal_Semaphore_No_Switch`. The kernel waited for the peer's complete
+dispatch before restoring the owner. The original Wait_Semaphore
+consumed that token and returned through the original VxD frames.
+The order matches the [SE observations](#stage-0-follow-up). The timer
+settings are requested delays. This test measures execution order only.
+
+The diagnostic used two temporary 32 KiB allocations. One held the
+driver's waiting call. The other received kernel entries from the peer
+via TSS.ESP0. The original trap and return chain stayed on the boot
+stack, reserved for the owner until resumption. Both stacks passed the
+boundary checks. Both free frame counts recovered after each request.
+The stock peer re-entered the kernel once per run. The live-context
+peer did so ten times per run. In all six runs the observed fill-pattern
+depths were 1028 bytes on the driver's stack and 1300 on the peer's
+entry stack. These include diagnostics and do not bound other paths.
+The guest joined the peer and unloaded the driver. All seven boots
+passed the client exit and read-only FAT checks.
+
+A separate DIOCTEST boot with the same diagnostic kernel kept the
+standard client and traced code 11 driver from the original control
+disk. Both time-outs returned through the boot stack with the original
+client frame. Each maximum sample was 1388 bytes below the stack top.
+The peer path stayed inactive.
+
+The first live-context test exposed an incorrect diagnostic assumption.
+A timer interrupt pending after the peer's first x87 use can enter the
+V86 BIOS. The V86 frame has four extra segment dwords. Check the
+frame against the entry mode even if DPMI changes the return mode in
+place. Require the final peer IOCTL to return through its protected
+frame. The final runs preserved both threads' x87 values and distinct
+rounding modes, FS selectors, TEB addresses and TLS values.
+
+Only one same-process waiter is supported here. The guest has no output
+buffer pending during the handoff. General use still needs per-call
+storage independent of the boot stack, atomic waiter queues, priority
+and cancellation rules, pinning and unload protection. No production
+VxD path is enabled by this experiment.
+
+### G10b caller state and page faults
+
+[VOTEST and OWNRVXD](../tools/bench/vxdstack/README.md#check-the-callers-state-and-page-faults)
+compare what a driver holds before and after Wait_Semaphore. They check
+EBX, ESI, EDI, EBP, ESP and the pushed words, DF, six selectors, CR3, the
+current VM and thread handles, DIOCParams and the input buffer. The
+client checks the reply, its own x87 registers with a private rounding
+mode, FS, TEB, TLS, thread ID and DF. In round 1 two processes hold
+two waits each on separate drivers. Their buffers have the same linear
+addresses, so a call resumed in the wrong process returns wrong data.
+
+Six boots of the queue lab passed all five rounds, three at 8 MiB and three at
+20 MiB. Three SE boots passed round 1 with the same order of entries,
+posts and returns, `aW1aG1aW2aG2bW1bG1bW2bG2aPaR1bPbR1bPbR2aPaR2`.
+[Hashes and page counts](bench/g10b-owner.json) list every boot.
+
+- CR3 was the same for both processes on SE and on win98rw. It cannot
+  identify the owner. The current thread and the buffer contents can.
+- Both systems call the driver's handler with DIOCParams and buffers that
+  stay valid across the wait, provided the caller keeps the buffers.
+- The driver waits with interrupts disabled and flags 5. SE returned from
+  the wait with IF set, win98rw with IF clear. A driver that needs IF
+  clear after the wait must disable interrupts itself.
+
+The other rounds release a page that belongs to a call.
+
+| Fault | win98rw lab | Windows 98 SE |
+|---|---|---|
+| In a VMM service before any wait, other calls parked or not | C0000005 in the caller | Not run |
+| In a VMM service after the wait | C0000005 in the caller | Not run |
+| In the driver itself, writing the reply after the wait | C0000005 in the caller | Blue screen, exception 0E in OWNRVXD |
+| Either of the last two in a process being terminated | Call ends, exit code 77 kept | Not run |
+
+After a fault the lab releases the stack of that call only. The other
+parked calls and unused posts remained and finished in order. Each
+boot had eight faults. Six raised an exception in the calling thread
+with the released page as its address and two belonged to
+the terminated process. Every page came back and every driver
+unloaded. Both round 0 faults gave the same exceptions on the ordinary
+kernel. Recovery applies to
+addresses below the kernel. For a fault in the driver's own code the
+address must also lie in the call's input or output buffer. Any other
+fault in a VxD still panics. The driver does not get a chance to undo
+what it did before the fault, as with a fault on the boot stack.
+
+The deepest call used 1180 bytes of its 3776. The earlier probes passed
+again on this kernel, at most 1040 bytes deep. IOSTEST, IFSTEST, the CD
+reads and DIOCTEST passed with the native and the SE disk drivers, at
+most 953 bytes deep. VPTEST medians were 43.666 and 38.637 µs against
+43.666 and 38.644 µs before the change, so an ordinary call pays nothing for the
+recovery. These builds used GCC 13.3. Depth and time differ from the
+earlier tables, which used another compiler.
+
+### G10b stack policy
+
+The [policy build](../tools/bench/vxdstack/README.md#measure-the-cost-separately)
+prices a stack per call against a stack that is kept. Three boots each
+of the policy kernel and the ordinary kernel ran seven rounds of
+128-call blocks with rotating order. The table gives the median of the
+three boot medians in virtual microseconds per call at
+`-icount shift=5`. [Raw ticks](bench/g10b-policy.json) include a repeat
+of the [eight-page series](#g10b-allocation-and-switch-cost).
+
+| Slot | Stack | µs per call | Added |
+|---|---|---:|---:|
+| A | None, direct call | 54.13 | |
+| D | One kept page | 55.02 | 0.90 over A |
+| E | One kept page, cleared | 88.75 | 33.73 over D |
+| B | One page per call | 71.47 | 16.45 over D |
+| C | One page per call, cleared | 106.05 | 33.73 over B |
+| F | Eight pages per call | 100.24 | 24.66 over B |
+| G | Eight pages per call, cleared | 364.04 | 263.83 over F |
+
+On the ordinary kernel all slots take the direct path and the median
+differences were zero. The allocator looked at 23 frames from the top of
+memory for one page and at 43 for eight. A longer search costs more.
+
+**Policy.** Allocate one page when a call that may wait enters the
+driver and free it when the call ends. Keep no spare stack.
+
+- Reuse saves about 16 µs of virtual time per call. Only calls that may
+  wait pay it. The lab's shortest gate is 20 ms.
+- A kept stack holds 4 KiB for as long as it is kept and serves one
+  call at a time. With several live calls the rest still allocate. With
+  allocation per call an idle system holds none.
+- One page is enough so far. The deepest call used 31% of it. Two
+  sentinels report corruption but do not stop an overflow.
+- Do not clear the stack. Ring 3 cannot read it, and the page allocator
+  zeroes a frame before it reaches a program. The lab fills it only to
+  measure depth.
+- [SCALEVXD](#g10c-dynamic-queue-on-486) passed again at 8 and 20 MiB
+  with 40 live stacks. With four calls parked and no free frame, the next
+  call failed with error 8 before entering the driver and the parked calls
+  went on.
+
+This leaves G10b closed in the lab. Production builds keep the
+synchronous wait. Physical 486 timing was not measured.
+
+### G10c three waiters on one semaphore
+
+[Results and hashes](bench/g10c-queue.json) for
+[the queue experiment](../tools/bench/vxdstack/README.md#compare-semaphore-wake-order-with-windows-98-se-g10c)
+at `6dbd28b`. The same VQTEST.EXE and QUEUEVXD.VXD ran on three
+snapshots of the local Windows 98 SE installation and three fresh
+win98rw disks. Both used QEMU TCG, CPU 486, 20 MiB, IDE and Cirrus
+without instruction counting. The SE overlay replaced the previous
+StartUp test and its helper. Both guests returned C0000A04 from
+GetVersion, so the reference depends on the disk used for the boot.
+
+The controller started callers 1, 2 and 3 in order. The driver armed a
+50 ms event for each caller just before Wait_Semaphore. All three
+events arrived before the first post. The controller issued one
+Signal_Semaphore_No_Switch and waited for the corresponding Win32
+thread to exit before posting again. Each exit ID matched the next
+return recorded inside the driver. L, N and H denote Win32 lowest,
+normal and highest for threads 1, 2 and 3 respectively.
+
+| At entry | At signal | SE returns, 3/3 | win98rw returns, 3/3 | win98rw levels selected |
+|---|---|---|---|---|
+| NNN | NNN | 123 | 123 | 8, 8, 8 |
+| LHN | LHN | 231 | 231 | 10, 8, 6 |
+| LHN | NLH | 312 | 312 | 10, 8, 6 |
+
+The last round changed priority while all three calls were outstanding.
+Each system completed 27 waits on 27 controller signals without the
+four-second fallback. Equal priorities followed arrival order in this
+test. This observation does not establish a general SE tie rule.
+
+As a negative control the ordinary win98rw kernel ran the same pair
+once. It produced `W1G1TR1W2R2G2W3R3G3`. The fallback released the
+first caller before the second could enter. Despite the apparent 123
+order, zero controller signals and one timeout failed the first round.
+The program exited with code 1. All four win98rw disks passed read-only
+FAT checks.
+
+The private kernel keeps each driver's suspended call on a separate
+32 KiB nonpageable stack. It saves the protected-mode frame and
+continuation, freeing the boot stack for the next trap. A parked thread
+cannot be released by the next Win32 event broadcast. At a post the
+kernel reads live priorities and uses admission order to break ties.
+It switches after the signalling dispatch returns. The selected call
+consumes one token on its original stack. The diagnostic checked both
+76-byte protected-mode frames at each switch, stack boundaries and
+both free frame counts at allocation and release. Peak stack storage
+was 24 pages (96 KiB) plus metadata. Each round released all 24 pages.
+
+This first build limited the queue to three calls on one semaphore
+in one process. Only the diagnostic QUEUEVXD path used it. The wait hook allows the
+entry event to run before parking. This measures ordering, with no
+claim about latency or speed on physical hardware. Immediate switching,
+competing posts, cancellation, fault recovery and driver lifetime
+during a wait remain open.
+
+### G10c dynamic queue on 486
+
+[Five boots and hashes](bench/g10c-dynamic.json) at `23db0db`.
+The [dynamic queue](../tools/bench/vxdstack/README.md#check-the-dynamic-queue-and-stack-budget)
+stores the next thread index and the address of the private continuation
+in the two words otherwise used for CT_WAIT timing. The table can move
+when new threads start. The links use indices so they survive the move.
+The scheduler appends in constant time and scans the current queue at
+each signal for the first caller at the highest live priority. The
+three entries retained for the QUEUEVXD trace only record the choices.
+
+The kernel allocates a stack on entry to a suspendable test call.
+The saved frame and continuation occupy a 192-byte area in that same
+allocation. Two 64-byte sentinels leave 3776 bytes for the stack in the
+one-page build. No stack is reserved for an idle thread. Memory and
+the existing thread limit constrain admissions. Recompiling the ordinary
+486 kernel with the updated thread declaration gave the same binary.
+
+| Probe | RAM (MiB) | Pages per call | Waiting together | Peak allocation (KiB) | Max depth by round (bytes) |
+|---|---:|---:|---:|---:|---|
+| QUEUEVXD | 20 | 8 | 3 | 96 | 1016, 860, 860 |
+| QUEUEVXD | 20 | 1 | 3 | 12 | 1016, 860, 860 |
+| SCALEVXD | 20 | 8 | 40 | 1280 | 1016, 860 |
+| SCALEVXD | 20 | 1 | 40 | 160 | 1016, 860 |
+| SCALEVXD | 8 | 1 | 40 | 160 | 1016, 860 |
+
+Both sizes used the same dynamic queue. QUEUEVXD reused the original
+three-caller binaries and matched the saved SE orders 123, 231 and 312.
+SCALEVXD ran on win98rw only. Its forty callers shared one handle.
+The controller changed priorities after admission. Round one made all
+priorities equal and returned callers 1 through 40 in order. Round two
+returned IDs 3, 6, …, 39, then 2, 5, …, 38, then 1, 4, …, 40.
+Each driver return matched the thread that exited on that post.
+
+In round one of each SCALEVXD boot the kernel temporarily took all
+unpromised frames with four calls pending. An extra request returned
+error 8 with zero bytes before driver entry. Neither the entry count
+nor the next caller's gate changed. Both free frame counts recovered.
+The next caller and all remaining calls completed. Every round ended
+with an empty queue and all stack pages returned. All five boots passed
+the client exit and read-only FAT checks.
+
+Peak allocation covers just the private call allocations. The depth
+samples come from the fill pattern and include instrumentation.
+They cannot establish a safe stack size for arbitrary drivers or nested
+interrupts. The one-page setting applies only to the two isolated probes.
+The test does not measure switching speed or the maximum queue length.
+
+### G10c posts during a wait and unrelated interrupts
+
+[VRTEST and RACEVXD](../tools/bench/vxdstack/README.md#check-posts-that-race-with-a-wait)
+send a post before the wait, in the call that then waits, from an
+interrupt that is already pending when the service is entered and from
+an event that the service runs. COM1 posts, COM2 interrupts without
+touching the caller's semaphore. Each round compares the number of
+returns with the number of posts, then waits 120 ms for a return too many.
+
+Three Windows 98 SE boots at 20 MiB gave identical traces. Six boots of
+the queue lab, three at 8 MiB and three at 20 MiB, matched them in 17 of
+18 rounds. [Traces, hashes and depths](bench/g10c-race.json).
+
+| Case | SE and win98rw lab |
+|---|---|
+| Post with nobody waiting | Kept for the next call. The one after it blocks. |
+| Post from the same call, a pending IRQ, an event or an IRQ just before the service | Releases this call once. Nothing is left for the next. |
+| COM2 pending on entry, 16 more in another call, one in ring 3 code | No return. 36 interrupts gave 36 tokens on the other semaphore. |
+| 64 calls with one post each | 64 returns. The next call blocks. |
+| Three nested waits, outermost posted first | Return innermost first. A blocked caller stays blocked. |
+
+With caller 1 blocked and caller 2 bringing the only post, the moment of
+the post decides who returns.
+
+| Post by caller 2 | Equal priority | 2 higher | 2 lower |
+|---|---|---|---|
+| Before Wait_Semaphore, in the same call | 2 | 2 | 2 |
+| IRQ that the service takes | 2 | 2 | 1 |
+| Event that the service runs | 2 | 2 | 1 |
+
+So a call that finds a token takes it, whoever is queued. A post during
+the service goes to the highest live priority, and the entering caller
+wins a tie. The lab follows both rules. It serves pending interrupts and
+events first, compares priorities, and then keeps interrupts off from the
+last look at the count until another thread's frame is restored. A call
+that finds its token there never parks.
+
+Six more rounds exist only in the lab. The kernel raises COM1 itself
+after that last look and again once the caller is linked. The
+interrupt stays pending until the switch is over, so both callers are
+queued by then. The post released exactly one, by priority and then
+arrival.
+
+**Difference in round 16.** The deepest of three nested callbacks also
+posts to a blocked caller with a higher priority than the controller. On
+SE that caller returns just before the controller's outermost wait, in the
+lab just after the controller's call. The lab does not switch away from a
+call on the boot stack. Token counts and results are the same.
+
+A wait inside an event callback is not parked, since the event
+dispatcher below it has not finished. It runs on the stack it is on. The
+deepest call held three nested waits and used 1540 of its 3776 bytes.
+The lab no longer recovers a page fault in such a callback as the
+caller's, because ending the call there would leave event dispatch stuck.
+No round exercises that fault.
+
+The ordinary kernel stops in round 1 as expected: the second caller holds
+the CPU and the controller can never post. QUEUEVXD, SCALEVXD, BURSTVXD,
+LIFEVXD, VXTEST, VCTEST with and without suspension, VDTEST, VOTEST
+and DIOCTEST passed again on the same lab kernel. Ordinary kernel sources did not
+change. The runs with SE's disk drivers and the call timings were not repeated.
+
+This closes G10c in the lab. One semaphore per device and one CPU were
+tested. Interrupts came from emulated UARTs and the timer.
+
+### G10d burst signals and deferred termination
+
+[Results and hashes](bench/g10d-burst.json) at `559c01a`.
+[VBTEST and BURSTVXD](../tools/bench/vxdstack/README.md#burst-signals-timer-irq-and-deferred-termination)
+ran unchanged on two Windows 98 SE snapshots at 20 MiB and one fresh
+win98rw disk at each of 20 and 8 MiB. All used QEMU TCG, CPU 486, IDE,
+Cirrus and no instruction counting. Only win98rw used a paired private
+kernel and KERNEL32.DLL. The controller admitted threads 1, 2 and 3 in
+that order with low, high and normal priority.
+
+| Round | SE boot 1 | SE boot 2 | win98rw 20 MiB | win98rw 8 MiB |
+|---|---|---|---|---|
+| Three posts in one call | 213 | 231 | 231 | 231 |
+| Unrelated timeout, then three posts from a timer | 231 | 231 | 231 | 231 |
+| Terminate 2, post twice, check handles, post once | 231 | 231 | 231 | 231 |
+| Repeat first round with three new threads | 231 | 231 | 231 | 231 |
+
+Numbers are driver return IDs immediately after Wait_Semaphore.
+Multiple No_Switch posts allow several calls to become eligible before
+the first one returns. SE showed two permutations. The lab drains
+tokens by highest live priority, with FIFO for ties. The first SE
+permutation differed from both win98rw boots. Both exactly matched the
+second SE boot. All four boots gave three distinct returns on three
+posts in every round.
+
+In round two a global timeout posted nothing and scheduled the second
+callback. That callback checked zero returns before signalling three
+times with interrupts masked. The controller ran a busy loop between
+clock samples. On win98rw all three posts occurred during IRQ0. The
+kernel counted tokens without switching inside the callback. After
+dispatch it checked for a safe protected-mode return to the interrupted
+controller, allowing for an intervening V86 BIOS frame. The test
+observes the callback sequence on SE without inspecting its kernel.
+
+An initial SE probe expected the remaining two threads to finish on
+two signals after TerminateThread. It timed out. The driver had already
+returned to callers 2 and 3, leaving 1 blocked. The revised third round
+recorded the following sequence on both systems.
+
+1. TerminateThread on waiter 2 succeeded. GetExitCodeThread immediately
+   reported 77. A zero-time wait still returned WAIT_TIMEOUT (258).
+2. After two posts, 2 and 3 had finished. Thread 1 still waited.
+3. The last post released 1. Waiter 2 had returned from the driver and
+   never reached the application's success marker after DeviceIoControl.
+   Its final exit code was 77. Only IDs 1 and 3 set their markers.
+
+The private DLL keeps the thread handle unsignalled and the thread
+slot live until the driver returns. It then completes the forced exit
+at the IOCTL boundary. Without a signal the request can stay pending.
+All rounds released three stack pages, and both win98rw guests unloaded
+the driver. The same kernel and DLL passed QUEUEVXD at 20 MiB and both
+40-caller SCALEVXD rounds at 8 MiB. All four win98rw volumes passed
+read-only FAT checks.
+
+The probe holds the handles open and uses a single process and
+semaphore. It does not cover arbitrary device IRQs, immediate switching
+with Signal_Semaphore, process teardown, last close, or unloading a
+driver with a pending call. Production dispatch remains unchanged.
+
+### G10d device interrupts and process exit
+
+[Results and hashes](bench/g10d-life.json) at `514c708`.
+[VLTEST and LIFEVXD](../tools/bench/vxdstack/README.md#check-semaphore-handoff-uart-interrupts-and-last-close)
+use one shared handle, one outstanding wait and an event to tell the
+controller that the worker has entered the driver. QEMU TCG ran a 486
+with two emulated UARTs on null backends. Only win98rw disabled its
+own serial driver. Both systems ran identical copies of each guest
+pair. SE used its own system DLLs and a disposable snapshot.
+
+Two Windows 98 SE boots at 20 MiB gave the same seven traces. With
+both options off, the private win98rw kernel and KERNEL32 reproduced
+all seven in one boot each at 8 and 20 MiB. The comparison checks
+the order of guest markers. Wall time in QEMU is not a 486 latency
+measurement.
+
+| Round | Input | Windows 98 SE and default lab build |
+|---|---|---|
+| 1 | Higher priority waiter | `BARXM` |
+| 2 | Lower priority waiter | `BAMRX` |
+| 3 | COM1 transmit register empty | IRQ4, `HRX` |
+| 4 | COM2 transmit register empty | IRQ3, `HRX` |
+| 5 | Close last handle with a delayed signal pending | `SLCUKTRXJ` |
+| 6 | Child calls ExitProcess with a delayed signal pending | `SETRC`, exit 42, no X |
+| 7 | Reopen and signal a higher priority waiter | `BARXM`, close without another U |
+
+**Signal handoff.** B and A bracket Signal_Semaphore (28h) in the
+signalling driver. R follows Wait_Semaphore in the waiting driver.
+X and M are the worker and controller markers after DeviceIoControl.
+For a higher priority worker, the controller finishes 28h but the
+worker runs before M. The lab checks live priorities at the post,
+then switches on return from the signalling DIOC. The lower priority
+worker runs after M. A separate build with `VQ_PREEMPTIBLE=1` and
+`VQ_RETRY_UNLOAD=1` at 20 MiB switched inside 28h, giving `BRXAM`.
+It saved the signalling driver's live stack and resumed the same
+service frame. The difference from SE is observable in rounds 1 and 7.
+
+**Device interrupts.** The VxD requested exclusive VPICD ownership of
+one idle, masked UART interrupt at a time. The transmit-empty interrupt
+raised H and posted a single No_Switch token. Both ports returned
+success on both systems. The win98rw log also shows the hardware
+delivery into the loaded driver, a restored mask and release of each
+line. The kernel drains the token after the callback and outer call
+return. The SE trace does not establish where its scheduler switched
+inside the interrupt path.
+
+**Last close.** S follows arming a 400 ms timer. L and K bracket
+CloseHandle, C is DIOC_CLOSEHANDLE and U is SYS_DYNAMIC_DEVICE_EXIT.
+The driver vetoed U while its waiter and timer were live. The slot
+became inaccessible at close. The kernel kept the image and slot
+storage through the timer post T and wait return R. The worker then
+reached X and joined at J. In the first four rounds the same driver
+accepted U and win98rw logged an unload each time.
+
+**Exit and reopen.** E precedes ExitProcess(42) in the child. The
+kernel let the outstanding driver call finish before retiring the
+worker and releasing the child's handles. Its user code never reached
+X. A third SE boot and a separate win98rw boot at 20 MiB ran the same
+EXE with an instrumented driver. A marker on dynamic initialization
+and an in-image counter gave `I1`, `2`, `3` in rounds 5 through 7.
+The child and the original process reused the same image. The lab
+retains the last load reference after refusal. The observation on SE
+cannot identify its internal reference count.
+
+**Optional retry.** With `VQ_RETRY_UNLOAD=1` alone, the 8 and 20 MiB
+boots differed from SE in rounds 5 through 7. After R the kernel
+retried U once with no second C, released the image and loaded it
+afresh on the next open. The separate 20 MiB counter probe gave
+`I1` on every round. This policy avoids retaining this driver but
+changes the state observed by later callers.
+
+**Resource checks.** Each seven-round win98rw boot allocated and freed
+ten 4 KiB continuation pages in total, at most two live at once.
+The largest measured VLTEST depth was 1,012 bytes. BURSTVXD also passed
+all four rounds at 20 MiB on the default and retry builds. All nine
+win98rw disks passed read-only FAT checks.
+
+The path remains confined to the queue experiment. Child exit assumes
+a working delayed completion and uses a five-second watchdog. It does
+not cover external TerminateProcess, a permanently missing signal,
+concurrent independent handles or arbitrary driver callbacks. The
+ordinary kernel and KERNEL32 dispatch paths are unchanged.
+
+### G10d external termination and nested calls
+
+[Traces and hashes](bench/g10d-cross.json) at `34aba43`.
+The [paired VXTEST probe](../tools/bench/vxdstack/README.md#check-multiple-open-handles-and-external-process-termination)
+ran on QEMU TCG 486. SE used 20 MiB, win98rw used 8 and 20 MiB.
+All five boots used the same EXE and VxD. The two win98rw boots
+matched the second and third SE boots in all three rounds. The
+first SE boot exposed an ordering race in round 2.
+
+| Round | Operation | Observed in both matching SE boots and both win98rw boots |
+|---|---|---|
+| 1 | Two opens. Close the handle owning the pending call. | The other handle completed a nested wait, then signalled the original call. Both closes reached the driver. Only the last requested unload. |
+| 2 | Parent calls TerminateProcess on a child with a blocked worker. | The call succeeded. GetExitCodeProcess reported 77 while a zero-time wait returned 258. After the timer, the driver returned and the child closed the device. A second poll after one second gave 0 and code 77. |
+| 3 | Three opens. The worker uses the second. Close the first, issue requests on the third. | The callback and signal completed in the same order as round 1. The last two closes succeeded. Only the third close requested unload. |
+
+An event told the parent that the child had armed its 400 ms timer.
+Z marks the instruction sequence just before TerminateProcess. The
+parent logs the first poll after the call. In the first SE boot the
+timer fired, the VxD returned and the worker reached its application
+marker X between Z and the first report. The process still exited
+with 77. The trace cannot locate X relative to the exact return from
+TerminateProcess. The checker rejects this boot as a strict reference.
+The matching boots have T and R after the first report and no X.
+These are event order observations, not latency measurements.
+
+In the private DLL the parent publishes the first exit code while the
+process handle remains unsignalled. The kernel wakes the child's
+controller. Its KERNEL32 wait path completes termination in the child's
+address space before releasing buffers, thread slots and device handles.
+This assumes the controller enters or resumes that wait path and the
+driver has an armed completion. Review publication and wakeup together
+before making KERNEL32 preemptible. Arbitrary CPU-bound targets, lost
+signals and simultaneous process exits remain open.
+
+In rounds 1 and 3 the event callback re-entered the VMM to obtain the
+current VM and signalled an independent semaphore. The nested wait
+completed before the signal to the outer worker. The kernel checked
+the nested frame, register contents, stack guards and return of the
+physical pages. A closed slot remained reserved until its outstanding
+call returned. The three rounds allocated and released 4, 1 and 4
+pages, respectively. The largest observed depth was 1,012 bytes.
+VLTEST at 20 MiB and BURSTVXD at 8 MiB passed on the same kernel
+and DLL. All four win98rw volumes passed read-only FAT checks.
+
+#### Real driver coverage
+
+The [driver runs](../tools/bench/vxdstack/README.md#real-drivers-on-a-486)
+booted win98rw with native ATAPI or the four SE IOS modules.
+The `se` columns in the JSON driver results identify the driver set
+on win98rw. The separate VXTEST reference boots above ran Windows
+98 SE itself. All driver runs used 20 MiB.
+
+The diagnostic `VQ_TRACE_WAIT=1` build switches to an eight-page stack
+on entry to an external IOS calldown and releases it on return. It
+also runs synchronous VMM semaphore waits on separate stacks. Neither
+hook transfers an arbitrary external driver's thread to the queue.
+
+* With ESDI_506.PDR, VOLTRACK.VXD, CDTSD.VXD and CDVSD.VXD loaded,
+  the CD mounted and both DOS and Win32 reads passed. Matching sampled
+  calldown addresses to loaded objects confirmed ESDI_506 at depths
+  of 864 and 928 bytes and VOLTRACK at 180, 412 and 1,004 bytes.
+  These are samples. The log alone does not establish separate stack
+  entries for CDTSD or CDVSD.
+* IOSTEST, DIOCTEST and the filesystem probes passed with both driver
+  sets. The full CDW32 run used the known 486 binary from the fixture.
+  The local runtime emitted SSE2 in the formatted output path of the
+  rebuilt client. That client passed the separate data read test
+  (`CDREAD /T /R`).
+* A separate G04 boot mounted a 64 MiB FAT16 disk through SE's VFAT.VXD.
+  DOS created the test files, Win32 accessed them and DOS verified the
+  result on the same mount. Remount was not tested.
+
+Only TESTVXD and DIOCTEST produced semaphore records in the G01
+driver runs. G04 produced none. A real driver parked during external
+termination has yet to be demonstrated. All new paths remain confined
+to the diagnostic build.
+
+### G10d controlled termination on 486
+
+See the [boot traces, stack counts and hashes](bench/g10d-controlled.json).
+The [VCTEST procedure](../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
+gives the parent exclusive control over the semaphore. Each child
+worker enters EXITVXD and arms a timer that acknowledges entry without
+releasing the wait. The parent can put a signal on either side of a
+successful TerminateProcess call. This removes the timer ambiguity in
+[VXTEST](#g10d-external-termination-and-nested-calls).
+
+Three Windows 98 SE boots at 20 MiB and three win98rw boots at each of
+8 and 20 MiB used the same two binaries on QEMU TCG 486. The driver
+returned in the same order in all nine boots. The first round's child
+close preceded the parent's success log on win98rw and followed it on
+SE. In both systems the first worker had already returned to user mode
+before the parent requested termination.
+
+| Round | State at request | Worker returns to the EXE | Forced completions in win98rw |
+|---|---|---:|---:|
+| 1 | One call already complete | 1 | 0 |
+| 2 | One waiter | 0 | 1 |
+| 3 | Three waiters | 0 | 3 |
+| 4 | One of three already complete | 1 | 2 |
+| 5 | One waiter and a controller spinning in its EXE | 0 | 1 |
+
+With a wait outstanding, the first poll returned WAIT_TIMEOUT (258)
+and exit code 77. The three-worker cases still returned 258 and 77
+with exactly one signal withheld. After the last driver return, the
+child closed its handle and the parent observed status 0 and code 77.
+The parent's final close unloaded the driver. The kernel released all
+nine pages allocated across five rounds per boot, with at most three
+live at once. The maximum observed depth was 1,024 bytes per stack.
+
+The private kernel selects the child's address space and drains posted
+tokens on the controller. A completed worker stays out of the runnable
+set until KERNEL32 reaps it. Round 5 exercises a second entry path.
+On a safe return to the child EXE, the kernel uses the registered
+exception dispatcher on the controller's own stack. The paired DLL
+enters termination before calling any application handler. The kernel
+checks the flat code and expand-down data selectors used by W32RUN
+and reserves room for the dispatcher without using its shared spare
+stack. Only round 5 reported `active=1`.
+
+These probes cover a single terminating child with a valid controller
+stack and eventual completion of all requests. They leave permanent
+loss of a signal, simultaneous process exits, an unavailable controller
+and blocking inside an external driver open. Normal builds are unchanged.
+
+#### Late signal after reopening the parent handle
+
+The [long case](../tools/bench/vxdstack/README.md#delay-a-post-past-the-synchronous-wait-timeout)
+closes the parent's handle and reopens EXITVXD while the child still
+owns a pending request. Both SE boots kept the driver resident. The
+parent still observed 258 and 77 after 31,722 and 31,770 guest ms.
+One post then completed the request and allowed teardown.
+
+The [first win98rw run](bench/g10d-late.json) at 20 MiB panicked on that post after 31,516 ms.
+The resumed service tested the synchronous loop's 30 s timeout before
+looking at the newly posted token. A selected continuation now checks
+the semaphore again before the timeout test. Synchronous callers keep
+the original timeout. At 8 and 20 MiB, the delayed polls returned
+258/77 after 31,570 and 31,522 ms respectively. The driver completed
+once, the process signalled with 77 and the final close unloaded it.
+The durations record a lower bound on the hold, not a speed comparison.
+
+The [regression boots](bench/g10d-controlled-regressions.json) repeated
+VXTEST and VLTEST at 20 MiB and VBTEST at 8 MiB before and after the
+timeout fix. The first two matched their SE references. VBTEST kept
+the known first-round order 231 against 213 on SE. The other three
+rounds matched. All six FAT checks passed, as did the six regular and
+two late-post VCTEST volumes on the final kernel.
+
+#### Ordinary device call cost
+
+The [two interleaved series](bench/g10d-controlled-perf.json) used
+[VPTEST](../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+with the same DIOCTEST.VXD. Each of 18 boots made 2,304 checked calls.
+QEMU TCG used `-cpu 486 -m 20 -icount shift=5,sleep=off`. Each cell is
+the median of three per-boot medians, in simulated microseconds per
+call including the result check. This measures ordinary dispatch.
+It does not measure a physical 486 or the latency of a parked call.
+
+| Kernel and matching KERNEL32 | Reverse six bytes | Read counters |
+|---|---:|---:|
+| Original 486 reference | 42.029 | 37.040 |
+| Previous G10d queue | 44.406 | 39.476 |
+| Controlled termination, probe names checked on every call | 44.727 | 39.796 |
+| Controlled termination, probe type cached at open and active exit enabled | 43.280 | 38.356 |
+| Late-post fix, three additional boots | 43.286 | 38.356 |
+
+Checking another name on every request raised the two medians by
+0.72% and 0.81% over the previous queue. The second build classifies
+the DDB once per open and skips inactive return hooks. It improved on
+the previous queue by 2.54% and 2.84%. The remaining overhead against
+the original reference was 2.98% and 3.55%. The two builds also differ
+in handling the busy controller, so the comparison measures the combined
+change. Three additional boots on the final kernel reused the same
+client, driver and controls. Their medians changed by one tick and
+zero ticks per 128 calls. The final results were 2.52% and 2.84%
+faster than the previous queue and 2.99% and 3.55% slower than the
+original reference. All 21 FAT checks passed.
+
+### G10d overlapping process exits
+
+[VDTEST](../tools/bench/vxdstack/README.md#overlap-two-process-exits)
+opens two distinct VxDs built from the same source. Each child blocks
+one worker and uses its own semaphore. The lab kernel keeps a separate
+queue, return context and stack accounting for each controller. It
+routes a parent's post by device and a semaphore signal by handle.
+Only the owning address space can resume the parked call. A second
+controller for the same device or address space is still unsupported.
+
+[Boot records and hashes](bench/g10d-dual.json) cover two boots per
+case on Windows 98 SE at 20 MiB and win98rw at both 8 and 20 MiB.
+All used QEMU TCG with a 486 CPU. Both termination requests succeeded.
+The process handles still timed out with exit codes 77 and 78. Posting
+to child 2 completed its driver return and process exit with 78.
+Its driver unloaded while child 1 still timed out with 77. No worker
+returned to application code after the requests.
+
+| First signal | SE, 20 MiB | win98rw, 20 MiB | win98rw, 8 MiB |
+|---|---|---|---|
+| After the second unload | Exit 77 | Exit 77 | Exit 77 |
+| Withheld, final poll in ms | 31,749 / 31,707 | 31,997 / 31,944 | 31,719 / 31,706 |
+
+The normal win98rw runs recorded one page allocated and released per
+child, 1,024 bytes maximum depth and one waiting peer at the first
+close. All four volumes passed read-only FAT checks. In the withheld
+case the parent kept polling and the first driver stayed loaded. The
+host stopped each snapshot after VD HELD. This bounds the observation.
+It gives no evidence of eventual recovery or release for child 1.
+
+The [queue checks](bench/g10d-dual-queues.json) repeated VCTEST at
+8 and 20 MiB. The first child close preceded the parent's log on
+win98rw. The driver return order matched SE in all five rounds.
+A separate 20 MiB run completed after a 31,835 ms delay and a reopen.
+At 8 MiB the three priority orders were 123, 231 and 312 as on SE.
+The pressure test also returned all 40 workers. The [device and
+termination checks](bench/g10d-dual-regressions.json) cover burst
+signals, hardware interrupts, nested calls and last close. All six
+boots passed FAT checks. VBTEST still returned 231 in the first round
+against 213 in the SE trace. The 8 MiB first round used an estimated
+864 bytes of stack instead of 1,016. The 20 MiB peak was still 1,016.
+Keep the same stack budget.
+
+For [ordinary device calls](bench/g10d-dual-perf.json) the first
+build looked for a controller inside the return hook. With no probe
+active it still paid for the call. Moving the check to the caller
+keeps that path out of the hook. The flag is recomputed when a
+controller is registered or removed. The following medians use the
+[same 486 instruction counting setup](#ordinary-device-call-cost).
+
+| Build | Reverse six bytes, µs | Read counters, µs |
+|---|---:|---:|
+| Initial 486 reference | 42.029 | 37.040 |
+| Previous late-post build | 43.286 | 38.356 |
+| Separate queues, check inside hook | 43.476 | 38.579 |
+| Separate queues, check before hook | 42.893 | 37.970 |
+
+The final pair lowered ordinary call times by 0.91% and 1.01% against
+the previous build. Overhead against the initial reference was 2.06%
+and 2.51%. These are simulated times for VPTEST, with no blocked call.
+
+The [VSB16 runs](bench/g10d-vsb16.json) used a separate diagnostic
+build and two controls. WinMM playback and DOS DMA completed. IRQ 5
+reached the driver, but the trace recorded no blocking semaphore call
+from VSB16. DirectSound check 42 failed on both controls and the
+diagnostic build. Keep the short playback issue open separately.
+
+### G10d suspended controllers
+
+The [two probes](../tools/bench/vxdstack/README.md#suspend-the-primary-thread)
+use the same client binaries on SE and win98rw. Each has two SE traces
+at 20 MiB. The [measurements](bench/g10d-suspend.json) include two
+VxD boots and one ordinary handle boot on win98rw at each of 8 and
+20 MiB, using QEMU TCG 486. The six win98rw volumes passed read-only
+FAT checks.
+
+The previous pair stopped before the termination request. CreateProcess
+returned a second process handle in hThread, so SuspendThread failed
+with FFFFFFFF. With a real thread handle and the old kernel the request
+reached the scheduler and panicked with `VQ child not runnable`.
+An ordinary wake handles CT_WAIT. Suspension had replaced that state.
+
+In the lab KERNEL32, asynchronous creation now references the primary
+thread itself. A retained handle to a dead thread no longer changes
+the first thread ID when its old process slot is reused. At accepted
+exit the lab kernel makes only the designated suspended controller
+runnable for teardown. It recognises the saved 318h wait frame or
+preserves the EXE frame for the child-side exit dispatcher.
+
+| Case | Process code | Primary thread code | Parent action |
+|---|---:|---:|---|
+| Suspended in Sleep, worker in EXITVXD | 77 | FFFFFFFF | TerminateProcess and one post |
+| Suspended in the EXE loop, worker in EXITVXD | 77 | FFFFFFFF | TerminateProcess and one post |
+| Ordinary resume, child calls ExitThread | 37 | 37 | Keep hThread after closing hProcess |
+| Ordinary resume, next child calls ExitProcess | 58 | FFFFFFFF | Verify the old result is still 37 |
+
+Both systems reported these values. The ordinary probe checks that
+the event remains unacknowledged for 200 ms during suspension. Each
+resume returned one. For the forced exits, each process handle still
+timed out with code 77 before the post. Each driver returned once,
+released one stack page and unloaded. Neither worker returned to
+application code. Both controllers were suspended at acceptance.
+Only the EXE loop used the active exit dispatcher. No parent resume
+was needed.
+
+The first ordinary probe timed out in a loop of zero-timeout event
+checks. The parent had not yet opened the child's identity event.
+The lab now calls k32_pass on every 256th failed direct
+WaitForSingleObject poll per thread. This happens after wait_objs
+returns. Calls from the shared arena and nonzero timeouts retain
+their original path. The original timer exclusion inside shared
+code remains in force. The test checks progress and handle lifetime.
+It does not measure how often the yield executes.
+
+The [regression runs](bench/g10d-suspend-regressions.json) cover
+earlier controlled exits, a late post and two overlapping processes.
+Compare the driver return order separately from the first child close
+relative to the parent's TerminateProcess log. The late post completed
+after 31,520 ms. The separate snapshot with no first post was stopped
+after the parent observed 31,509 ms of waiting. Five normal volumes
+passed FAT checks and the snapshot backing image was unchanged.
+
+The [VPTEST runs](bench/g10d-suspend-perf.json) used the same fixed
+instruction-counting setup as the [ordinary call comparison](#ordinary-device-call-cost).
+Each pair ran three times. Values are simulated microseconds per call
+including the result check.
+
+| Pair | Reverse six bytes | Read counters |
+|---|---:|---:|
+| Initial 486 reference | 42.029 | 37.040 |
+| Previous dual queue | 42.893 | 37.970 |
+| Suspended exit, first KERNEL32 | 42.893 | 37.970 |
+| Suspended exit, final KERNEL32 | 42.900 | 37.970 |
+
+The first median moved by one tick per 128 calls, within the previous
+range. The second stayed unchanged. Overhead against the initial 486
+reference was 2.07% and 2.51%. VPTEST does not time process exit or
+polling. The ordinary kernel and DLL build rules remain unchanged.
+
+### G10d disk waits, shared owners and missing completions
+
+[VTTEST and TAILVXD](../tools/bench/vxdstack/README.md#end-processes-that-wait-for-the-disk-or-share-a-driver)
+end processes in the states the earlier probes left out. One driver now
+serves several processes with calls in it. [Traces, hashes and
+depths](bench/g10d-tail.json).
+
+Two Windows 98 SE boots at 20 MiB gave identical traces for rounds 1–10.
+Four boots of the queue lab, three at 8 MiB and one at 20 MiB, matched
+them event for event. Rounds 11 and 12 ran in two more SE boots (round
+11 only) and one lab boot at each memory size.
+
+| Round | State when the process ends | SE and win98rw lab |
+|---|---|---|
+| 1, 2 | The controller waits for the disk in ReadFile or in a page of a mapped file | Exit code visible, handle not signalled. One post completes it. |
+| 3 | Another thread waits for the disk, then a new thread starts | The reader stops. The new thread is not disturbed by the end of the old request. |
+| 4 | Two processes in one driver, a semaphore each | Each post ends its own process. |
+| 5, 6 | Two processes on one semaphore | First come at equal priority. A higher priority in the live process goes first. |
+| 7 | A callback is armed, the parent closes and reopens the driver | No unload, no second init. The callback completes the call. |
+| 8 | The child calls ExitProcess itself | Same as from outside, code 42. The handle stays unsignalled for 6.5 s until the post. |
+| 9 | The process that started the waiting one exits | Another process posts and the call completes. |
+| 10 | No call left, only a callback is armed at the last close | The driver refuses the unload. The next open finds the token and does not wait. |
+| 11 | The post never comes | Still unsignalled with its code after 31.5 s. The other process in the same driver completes. |
+
+The host slows the disk to 128 KiB/s in rounds 1–3 so that the request
+is still out when the process ends. The lab kernel confirmed a
+controller in CT_IOWAIT in rounds 1 and 2 of every boot. In round 3 it
+reports whether the stopped reader was waiting for the disk and whether
+the new thread took its slot under the same request. Both were seen at
+20 MiB and in one of three boots at 8 MiB. In the other two, paging had
+just ended the wait.
+
+**Disk waits.** The disk request writes into the kernel's own buffer,
+not into the thread's. It runs to its end after the thread is gone, and
+its end only wakes slots that wait for the disk. A controller stopped
+in such a wait first finishes the file call and then exits, without
+returning to the application.
+
+**A post that never comes.** SE does not recover. ExitWindowsEx brought up
+"This program is not responding". Without input SE had not restarted when
+the boot was stopped at 240 s. In the other boot End Task closed the
+parent's handle, but the driver neither returned nor unloaded, and SE
+had not restarted by 280 s. The lab does what is safe without a restart.
+The process stays as it is for as long as the Win32 session lives. When
+the session ends, the kernel drops the calls without running them again
+and frees their stack page. The driver stays resident with its
+semaphores, because it still counts the call and a timer may post. Round
+12 opened it from a second session and used it normally.
+
+**A defect found at 8 MiB.** Once the swap file backs part of the
+promised memory, the count of unpromised frames stops at zero. The lab's
+check after a stack was freed then failed, and `stack_alloc` would
+refuse a stack while physical frames are free. TAILVXD calls take the
+frame directly and the check allows for the limit. The other probes'
+allocation is unchanged. A production version must allocate this way.
+
+The ordinary kernel stops in round 1 as expected with `nothing signalled
+it`. QUEUEVXD, SCALEVXD, BURSTVXD, LIFEVXD, VXTEST, VCTEST in all four
+forms, VDTEST with and without the last post, VOTEST and VRTEST passed again
+at 8 and 20 MiB on the same lab kernel. RACEVXD's traces are those of
+G10c. Ordinary kernel sources did not change.
+
+**Ordinary calls.** [VPTEST](../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+in simulated microseconds per call, median of three boots per pair:
+
+| Pair | Reverse six bytes | Read counters |
+|---|---:|---:|
+| Ordinary kernel | 42.671 | 37.616 |
+| Lab after G10c | 43.758 | 38.677 |
+| Lab after G10d | 43.758 | 38.677 |
+
+The lab costs 2.55% and 2.82% more than the ordinary kernel, the same as
+before this change.
+
+**Real drivers.** The [SE disk drivers](../tools/bench/vxdstack/README.md#real-drivers-on-a-486)
+passed again on the ordinary and the tracing kernel, with and without
+ESDI_506, VOLTRACK, CDTSD and CDVSD. CDTSD now has a sampled calldown of
+its own (144 bytes). No driver waited on a semaphore. In the
+[driver pack](DRIVERPACK.md), four of 118 non-Microsoft VxDs import
+`Wait_Semaphore`: ESSSWT, VEUSYNTH, VAD1812 and ATIVVXXX. All four load in
+QEMU without their hardware and none of them waited. SE's SMARTVSD is no
+substitute: see the [open issue](plan/vxd.md#other-open-issues). So no real
+driver has been seen to block inside DeviceIoControl. That remains a
+condition for enabling this path, together with separate compatibility
+and cost checks.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

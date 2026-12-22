@@ -1,0 +1,70 @@
+{
+  "description": "H02b diagnostic. Inject error 39 after a 511-byte prefix of the second 32 KiB piece. Same kernel and caller. ctrl = H02a, count = preserve committed count. Check the recovered file directly on FAT16.",
+  "cases": {
+    "vxdfctrl-a": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=32768 pos=33279 size=33279", "WRITEC FAIL prefix at=0 got=32768 expected=33279 error=0"],
+      "bytes": 33279,
+      "sha256": "1838cd919432799ab295bf81441b9d2cf233009ffaaa24268eb83555eea09047",
+      "log": "30181243c3d9bbf83684729e30b238b23caf17fe909717af778bf7bf40fa5607",
+      "fsck_fat": 0
+    },
+    "vxdfcount-a": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+      "bytes": 65536,
+      "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+      "log": "f7394f94845fd86371cdbc3fa7fc4ba741b8e2b582dba89b0c5b4668328fa98c",
+      "fsck_fat": 0
+    },
+    "vxdfctrl-b": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=32768 pos=33279 size=33279", "WRITEC FAIL prefix at=0 got=32768 expected=33279 error=0"],
+      "bytes": 33279,
+      "sha256": "1838cd919432799ab295bf81441b9d2cf233009ffaaa24268eb83555eea09047",
+      "log": "effed25d4c92bbc48137a8eb71e87877996c119a985831c8954912c87a0e8dc7",
+      "fsck_fat": 0
+    },
+    "vxdfcount-b": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+      "bytes": 65536,
+      "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+      "log": "ba0dd8e3ad3005cf948a2a0b57e54f13a62d15f54fe46c639b523197ce950436",
+      "fsck_fat": 0
+    },
+    "vxdfctrl-c": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=32768 pos=33279 size=33279", "WRITEC FAIL prefix at=0 got=32768 expected=33279 error=0"],
+      "bytes": 33279,
+      "sha256": "1838cd919432799ab295bf81441b9d2cf233009ffaaa24268eb83555eea09047",
+      "log": "289a4880d72a03a898b901a02c90b1b669ba5f4f243c92316a46bb6536bcb9dd",
+      "fsck_fat": 0
+    },
+    "vxdfcount-c": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+      "bytes": 65536,
+      "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+      "log": "e6df1dd150ddea09f255fedf52de8849a0304edb1acc06ad90f371d9b7c11c3e",
+      "fsck_fat": 0
+    },
+    "vxdfcfinal-1": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+      "bytes": 65536,
+      "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+      "log": "b7e1050dcb4bbfea7b1a95627c1d961d09f9a87cd6c13cfbd961df0027ff8838",
+      "fsck_fat": 0
+    },
+    "vxdfcc-a": {
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+      "bytes": 65536,
+      "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+      "log": "791cd36e048cca772cbf89d32e705f88f7d252173869dbb52d9eb5ee0353e4c1",
+      "fsck_fat": 0
+    }
+  },
+  "sha256": {
+    "wf/WFAULT.EXE": "ff155674cdeafc8b85952636528656c4ddb110df273fca901e014d56b5848781",
+    "wf/W98RW.SYS": "57afd93d46bc67e1ab7ac2e333465f3dae583e1ef50402f18be0424c33bb872d",
+    "wf/KERNEL32.DLL": "0d3d9787427ed84db184b8b33b9da483fdd720c5a07317abcf5c64b85b30bf82",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "wfkernel.c": "d787b4c3060b1ce12d9590b4756bceec296787c9c27665f33f0274b25247d911",
+    "wfprobe.c": "a059116971f78abd2487169233551dc04837b9ee0415cf18bc096958664cfe46",
+    "wfcount.c": "dfb7eab65c2f6c1789aa0aa1d51b4fa0b1191b676aa8f5195a5a249736f4c7da"
+  }
+}

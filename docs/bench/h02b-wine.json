@@ -1,0 +1,129 @@
+{
+  "description": "Wine 11.0 DirectX subset, first 24/124 cases in order on QEMU Pentium III, 64 MiB, SB16, i486 binaries. Separate H01 heap boots end at case 23. See docs/BENCH.md.",
+  "sha256": {
+    "D3D8_T.EXE": "f52ee9a6e8312ad650719a8c56bdf187d5d9204b92628c0a946b197ec006dfab",
+    "D3D9_T.EXE": "a72ee0721267d12fdb915e665da4d4f771112e95eeda81f2a756b32c98fe42b1",
+    "DDRAW_T.EXE": "b8a09c7931b1e5085ae0a82bd313bfc59139c418d5afeb14692719e177693a01",
+    "DSDMO_T.EXE": "ded0a0b00f0104c3aab06b13a140cafce050416739a9b3a578d5acb2df0b686d",
+    "DSOUND_T.EXE": "463429647e6a135f0e0a81b749ac1ca4f0904ad62f9ac3c4683028577f340871",
+    "WINETEST.EXE": "cd16345ca0134214c8c0109ac9be2a77685b6222703048c3f64c987046fb65e7",
+    "WINETEST.LST": "74a2ff6203868438947f1ead6d62b8e32f5f27b720a7ef5af10c12b9e086a2c6",
+    "WINETEST.REG": "7cc1344faeae3083d77b3be5430a8ed68853b60357e005a3b7c03d1336b53ab2",
+    "winedxref.img": "ccc8b73d1c88f50a5339398cfe22eff45287adbacd3239efddb65248ccd48203",
+    "winedxref-1.log": "5f28fa057a07cf578e84521ba77aa2bdd4eb063c9bd8807e114f5cb6e8cd22cf",
+    "rel0/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "rel0/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "winedxguard.img": "7e3af10531349a4e7e4243541dd65434f32c014c95562f7925751ae7f052082a",
+    "winedxguard-1.log": "177cd9804e54890ba293ccb91fcb0c3ca2a8f681821dba2473999b717d647e1a",
+    "guard/KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+    "guard/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "winedxcoop.img": "568de02ac1c4d88b9e750b3b797c1b38fee84e491ee38ccace07769b8cbf8ae5",
+    "winedxcoop-1.log": "6c77632e636e3374ef014bfb2598ce3ff69174a9063a5b47b326c6473c31d8bc",
+    "coop/KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+    "coop/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "winedxheap.img": "eba026833695f1736bbdd267d849a07bb9cfa285cbbdd7548b035db06a07ed8e",
+    "winedxheap-1.log": "8b9483e31867d5e28716affccbada3acc3da4f186569fc0a2f04615431a63698",
+    "heapcoop/KERNEL32.DLL": "f14f36ae7f962e971a1c276da5a2bf311abcfa9af3e848d451f78be846336a6d",
+    "heapcoop/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "winedxheap-2.log": "b78f503bbf016ddaffee1681e7012eeca2c5879cf269fb7c00d22b66baab111c",
+    "winedxheap-3.log": "79d068dd7b6ecc32da791a36b83711dfbfdceb15267c5da96f354f34d5155c8c",
+    "winedxs.img": "804d696793dd48b02aa52971a4a89ee183d15045e3f00e8570b937f60745e50c",
+    "winedxs-1.log": "06db02e59858d17d8d1339342ec9fd0a1cc8cd6d3705e3f06d0ad38367b33951",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "winedxcap.img": "3faea70113d1a5e5591c39369a1b9ff6c0994bf0c84727d8688b7af82744101f",
+    "winedxcap-1.log": "7f9cd8694af903462d76e9f83a37c0845a62c8b8ad21e758ecfc3d57cf4912c9",
+    "cap/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db"
+  },
+  "fields": ["tests", "failures", "skipped"],
+  "runs": {
+    "winedxref-1": {
+      "count": 24,
+      "build": "rel0",
+      "passed": true
+    },
+    "winedxguard-1": {
+      "count": 24,
+      "build": "guard",
+      "passed": true
+    },
+    "winedxcoop-1": {
+      "count": 24,
+      "build": "coop",
+      "passed": true
+    },
+    "winedxheap-1": {
+      "count": 23,
+      "build": "heapcoop",
+      "passed": true
+    },
+    "winedxheap-2": {
+      "count": 23,
+      "build": "heapcoop",
+      "passed": true
+    },
+    "winedxheap-3": {
+      "count": 23,
+      "build": "heapcoop",
+      "passed": true
+    },
+    "winedxs-1": {
+      "count": 24,
+      "build": "safe",
+      "passed": true
+    },
+    "winedxcap-1": {
+      "count": 24,
+      "build": "cap",
+      "passed": true
+    }
+  },
+  "cases": {
+    "ddraw:d3d": [1402, 44, 2],
+    "ddraw:ddraw1": "crash",
+    "ddraw:ddraw2": "crash",
+    "ddraw:ddraw4": "crash",
+    "ddraw:ddraw7": "crash",
+    "ddraw:ddrawmodes": "crash",
+    "ddraw:dsurface": [879, 53, 8],
+    "ddraw:refcount": [96, 1, 0],
+    "ddraw:visual": [5, 0, 1],
+    "dsound:capture": [263, 0, 2],
+    "dsound:ds3d": [4009, 0, 0],
+    "dsound:ds3d8": [757, 0, 0],
+    "dsound:dsound": [3487, 0, 1],
+    "dsound:dsound8": [5294, 0, 2],
+    "dsound:duplex": [1, 0, 1],
+    "dsound:propset": [31, 0, 0],
+    "dsdmo:dsdmo": [3011, 0, 0],
+    "d3d8:device": "crash",
+    "d3d8:stateblock": [9194, 20, 0],
+    "d3d8:visual": [111, 5, 60],
+    "d3d9:d3d9ex": [0, 0, 1],
+    "d3d9:device": "crash",
+    "d3d9:stateblock": [14463, 89, 0],
+    "d3d9:visual": [187, 5, 133]
+  },
+  "differences": {
+    "winedxguard-1": {
+      "dsound:dsound8": [5292, 0, 2]
+    },
+    "winedxcoop-1": {
+      "dsound:dsound8": [5298, 0, 2]
+    },
+    "winedxheap-1": {
+      "dsound:dsound8": [5296, 0, 2]
+    },
+    "winedxheap-2": {
+      "dsound:dsound8": [5292, 0, 2]
+    },
+    "winedxheap-3": {},
+    "winedxs-1": {
+      "dsound:dsound8": [5292, 0, 2]
+    },
+    "winedxcap-1": {
+      "dsound:dsound8": [5292, 0, 2]
+    }
+  }
+}

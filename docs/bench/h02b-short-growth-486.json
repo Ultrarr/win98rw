@@ -1,0 +1,153 @@
+{
+  "description": "Single byte file, then a 96 KiB append. One QEMU blkdebug ATA write error on a data sector after the initial 511-byte buffered part. Plain 486 with 20 MiB. See docs/BENCH.md.",
+  "cases": {
+    "486": {
+      "clean": {
+        "fields": {
+          "ok": 1,
+          "err": 0,
+          "n": 98304,
+          "pos": 98305,
+          "before": 98305,
+          "after": 98305,
+          "got": 512,
+          "wrong": 0
+        },
+        "lines": ["GROW9 ok=1 err=0 n=98304 pos=98305 before=98305 after=98305 got=512 wrong=0"],
+        "clusters": 49,
+        "fsck": 0,
+        "bytes": 98305,
+        "sha256": "3d02c4879b325e1369b3a65da78ab7939356d20916fdd235f7f697ef5e2065af"
+      },
+      "fault": {
+        "fields": {
+          "ok": 0,
+          "err": 998,
+          "n": 0,
+          "pos": 512,
+          "before": 512,
+          "after": 1,
+          "got": 1,
+          "wrong": 0
+        },
+        "lines": ["ata: write error at sector 14024: status 41 error 4", "GROW9 ok=0 err=998 n=0 pos=512 before=512 after=1 got=1 wrong=0"],
+        "clusters": 17,
+        "fsck": 1,
+        "bytes": 1,
+        "sha256": "4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015",
+        "target": 14023
+      }
+    },
+    "retry8": {
+      "clean": {
+        "fields": {
+          "ok": 1,
+          "err": 0,
+          "n": 98304,
+          "pos": 98305,
+          "before": 98305,
+          "after": 98305,
+          "got": 512,
+          "wrong": 0
+        },
+        "lines": ["GROW9 ok=1 err=0 n=98304 pos=98305 before=98305 after=98305 got=512 wrong=0"],
+        "clusters": 49,
+        "fsck": 0,
+        "bytes": 98305,
+        "sha256": "3d02c4879b325e1369b3a65da78ab7939356d20916fdd235f7f697ef5e2065af"
+      },
+      "fault": {
+        "fields": {
+          "ok": 0,
+          "err": 998,
+          "n": 511,
+          "pos": 512,
+          "before": 512,
+          "after": 1,
+          "got": 1,
+          "wrong": 0
+        },
+        "lines": ["ata: write error at sector 14028: status 41 error 4", "GROW9 ok=0 err=998 n=511 pos=512 before=512 after=1 got=1 wrong=0"],
+        "clusters": 17,
+        "fsck": 1,
+        "bytes": 1,
+        "sha256": "4b68ab3847feda7d6c62c1fbcbeebfa35eab7351ed5e78f4ddadea5df64b8015",
+        "target": 14027
+      }
+    },
+    "grow9": {
+      "clean": {
+        "fields": {
+          "ok": 1,
+          "err": 0,
+          "n": 98304,
+          "pos": 98305,
+          "before": 98305,
+          "after": 98305,
+          "got": 512,
+          "wrong": 0
+        },
+        "lines": ["GROW9 ok=1 err=0 n=98304 pos=98305 before=98305 after=98305 got=512 wrong=0"],
+        "clusters": 49,
+        "fsck": 0,
+        "bytes": 98305,
+        "sha256": "3d02c4879b325e1369b3a65da78ab7939356d20916fdd235f7f697ef5e2065af"
+      },
+      "fault": {
+        "fields": {
+          "ok": 0,
+          "err": 998,
+          "n": 511,
+          "pos": 512,
+          "before": 512,
+          "after": 512,
+          "got": 512,
+          "wrong": 0
+        },
+        "lines": ["ata: write error at sector 14028: status 41 error 4", "GROW9 ok=0 err=998 n=511 pos=512 before=512 after=512 got=512 wrong=0"],
+        "clusters": 1,
+        "fsck": 0,
+        "bytes": 512,
+        "sha256": "9681c54ebda9e96e40786a16527ff50cb7a2e1e05c11aeb2c33442d1b9be620c",
+        "target": 14027
+      }
+    }
+  },
+  "sha256": {
+    "grow9media.py": "b65bf6f99348a123f03cbf1ca89a9996faa4b86368441668025eb6eabe0b4811",
+    "grow9prep.py": "4f4121ff72e75eea5038b5cb838719b5b0d4dfe53bd2e88bc1c244362d87a719",
+    "grow9probe.c": "7c733855732e8a1b376de98d800018ab3dcb731349d4650a7bd9427b71501f0e",
+    "GROW9.EXE": "ed158d344374053404e1304321043e64c1c59b892eb00bca83f29e9ffbc26cb5",
+    "g9stage.ps1": "3ae57d75b52940ecfc9dcd9b6fcd5af91e394c77870c7310a7ddd45d78c38dff",
+    "g9boot.py": "4a8ef3b7c750d59d865eadc39e25e110897acfdd767febf53db513a9e9d4705f",
+    "grow9-kfs.c": "01071238d020406689713108f6aa091aba712e71bb2cdfa865caa5887b78f5db",
+    "commit8-kfs.c": "d43ba07f3dd073be76f24a41b532f7fecddbf351d232e1a90a704daceab72944",
+    "save7.c": "c3afbd5d3c8718bfef2bcf3312157f2060785ff81aa11ce21d9c44e24cda3655",
+    "diagnose.py": "e6bc7d4dbda327095a85b47e583b037449f809786de0e3cc5d77177815c1c64c",
+    "volcheck.py": "9a09b02b552faa45539e1efb51e954d64cf08bab49f5cac44ced9c7828f93cac",
+    "vxdg9486.img": "71f5971a8e8f51826550497e5fd9438a354ff0bae44d2aa21c942198cf3c1128",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "vxdg9486-clean.log": "463787c97c6a80d337fe72144aea3857c65e499ad8892de852d88d7730a3cc61",
+    "vxdg9486-clean-run.fsck": "9b6a65af9747486319c7240948f0c3839eb72d22bfda797300f9e6dc30ef425f",
+    "vxdg9486-medium.conf": "cbc5139efd67710492c2d3e355031e14dac17d8e244400a50c497d0fbcb65860",
+    "vxdg9486-medium.log": "7ff4c26abb09c47b594bdbf8cf78d249944fc9b7352e22cb3b4cbe1110509b21",
+    "vxdg9486-medium-run.fsck": "38d4c474a8b8096843ae915e6b01f9194036774f643d7798989d43700facebd5",
+    "vxdg9retry8.img": "80e2548350ab733a5f541de8dae3c55a0c4f3a9053ad28f9fd672a8b4ea891ae",
+    "retry8/W98RW.SYS": "9ef0ecd5c7a1d562d390e89144a3cd5dacd9c65a42fcd37bf525deb813d90890",
+    "retry8/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "vxdg9retry8-clean.log": "96713df221a6588b7eb34fe5cb5b84b16aa547a721683634a8203580fc573ab5",
+    "vxdg9retry8-clean-run.fsck": "c9704f9df3fdf64612bf4cc6de8fb29516addc3f564970552f3f3f6cf089bae8",
+    "vxdg9retry8-medium.conf": "f84ccb393e9f43b98d7e5ba416a63ab2dbb563ecfdc013a7419953329306b9e4",
+    "vxdg9retry8-medium.log": "5bec83d293d41d50ba8f7bbdd3d13e32492d5a34b1dc9b9cb07b8269f309e8cc",
+    "vxdg9retry8-medium-run.fsck": "cc0679cfd3b76c34053d013dbe76b1b45925a7616b488dff0db145322cde3f10",
+    "vxdg9grow9.img": "b2d9e143d1007a0c85440e1c72e72565e00265bc07f52291038abdbc82a97eda",
+    "grow9/W98RW.SYS": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "grow9/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "vxdg9grow9-clean.log": "ba56c1f6fb055e858388fe7c7a37990a6faccda32720dea6b17aab11bb8a8e0a",
+    "vxdg9grow9-clean-run.fsck": "cef24efd86469b47a6371163ed227a07941d0a6f7218a1f17f8393428ca46dc7",
+    "vxdg9grow9-medium.conf": "f84ccb393e9f43b98d7e5ba416a63ab2dbb563ecfdc013a7419953329306b9e4",
+    "vxdg9grow9-medium.log": "b66eacf8e0f634f1df79cfa5243b1097dadd8dc291ba2495400ef58b0f372474",
+    "vxdg9grow9-medium-run.fsck": "bc32d3ab9857c6ce482222fe8a37aa33b0e2d0f946436d7fbfac6e1702354533"
+  }
+}

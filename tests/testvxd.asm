@@ -167,14 +167,25 @@ CB_High_Linear  equ 04h
 CB_VMID         equ 0Ch
 
         section .text
+%ifdef SBUPDATE
+        global  SBUPDATE_DDB
+SBUPDATE_DDB:
+%else
         global  TESTVXD_DDB
+%endif
 TESTVXD_DDB:
         dd      0                       ; DDB_Next
         dw      040Ah                   ; DDB_SDK_Version
         dw      TESTVXD_ID              ; DDB_Req_Device_Number
+%ifdef SBUPDATE
+        db      1, 1
+        dw      0
+        db      'SBUPDATE'
+%else
         db      1, 0                    ; version 1.0
         dw      0                       ; DDB_Flags
         db      'TESTVXD '              ; DDB_Name
+%endif
         dd      80000000h               ; DDB_Init_Order (undefined)
         dd      control                 ; DDB_Control_Proc
         dd      v86_api                 ; DDB_V86_API_Proc
@@ -193,7 +204,11 @@ services:
 
 ; service 0: EAX = our version
 get_version:
+%ifdef SBUPDATE
+        mov     eax, 0101h
+%else
         mov     eax, 0100h
+%endif
         ret
 
 ; EAX = message, EBX = VM handle, EBP = client registers
@@ -1661,7 +1676,8 @@ irq8_hw:
         VxDCall VPICD_ID, VPICD_Set_Int_Request
         pop     ebx
         push    eax
-        mov     eax, [irq_sem]          ; a VxD waits for the next one (AX=0Eh)
+        xor     eax, eax                ; only the first IRQ may supply a token
+        xchg    eax, [irq_sem]          ; a VxD waits for the next one (AX=0Eh)
         test    eax, eax
         jz      .nosem
         VMMCall Signal_Semaphore_No_Switch
@@ -1808,14 +1824,21 @@ v86_api:
         xor     ecx, ecx
         VMMCall Create_Semaphore
         jc      .cf
+        push    eax
         mov     [irq_sem], eax
         mov     ecx, 5                  ; BLOCK_SVC_INTS | BLOCK_ENABLE_INTS
         VMMCall Wait_Semaphore
         xor     eax, eax
         xchg    eax, [irq_sem]
+        test    eax, eax                ; an unrelated wake left the handle here
+        pop     eax
+        jnz     .early
         VMMCall Destroy_Semaphore
         mov     word [ebp + Client_EAX], 'OK'
         ret
+.early: VMMCall Destroy_Semaphore
+        stc
+        jmp     .cf
 .state: mov     word [ebp + Client_EAX], 5739h
         movzx   eax, byte [stages]
         mov     [ebp + Client_EBX], ax

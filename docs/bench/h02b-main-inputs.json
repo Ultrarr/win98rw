@@ -1,0 +1,43 @@
+{
+  "description": "First occurrences of input requests in the guest log, in order. The local launcher handles each name once. This checks order of requests, not host event timing. See docs/BENCH.md.",
+  "sha256": {
+    "testall-c1.log": "283dd22b918271f794032689422e68c9179d8819eb3900dee553dadb22f0bbcb",
+    "testall-c1.json": "f4c124863fdb3145e76721d6e6bd1850808d6f6e3b928db05a7b5163fd85c279",
+    "testall-c2.log": "5373e6e167d41f63c495be988aa43daa1bbbb0aaf350298035500440827c0d1d",
+    "testall-c2.json": "f1dc225a47bf50c3226c3e78507abd6da2219f23572ccc1b89e50bd4b521d697",
+    "testall-c3.log": "b2f38f06099893967e61dbee1fdb6d2fcd338fb3c66531bf33b7b453e5b1a83a",
+    "testall-c3.json": "a52b6c989bab9c5b45b660f9536cb843936be896a183dfc56ec6bd9b3593ef64",
+    "testalls-c1.log": "7d9511946fa4d790ac4cf67408501b80a0c59148522bfa314a34155e7da543d8",
+    "testalls-c1.json": "a6e9728b074d45a513470dd66b7953623aeffe85d485e4b0aca8f5d9c2825a4f",
+    "testalls-c2.log": "b653ef0dbe4bc6b7aa73c3b766fdd6d03caeba9339454923ce47481e009cc477",
+    "testalls-c2.json": "085e294a634067d90007adab8c6d2e9902285169cf21c55f83876936f92018e0",
+    "testalls-c3.log": "11c17eaa772d4ff480962f285210b2a98a398de724567247fc3c66a31f534d82",
+    "testalls-c3.json": "bd58fdb5f6ce50bc11fbbc53c503668e1ccff78fe74d2eadc0074ad603cf2cc5",
+    "testallcap-c1.log": "a50defbe1c6e8744c7fdda7310a2d992b8471abee3ea04ed61a74776f17957fc",
+    "testallcap-c1.json": "5add52ae0eb6fda7f6d9feeea2ec1671c16f82c98c03365e89a31872a46bbe7f",
+    "testallcap-c2.log": "fd3e5f05dd4de6601e20de5a3c91d1b8d697430b6eb48f4478784f93b9868cc8",
+    "testallcap-c2.json": "fb91c5006209a79b1d82831b4e083897e068e7afa854388324a3a41d07178e70",
+    "testallcap-c3.log": "9179470e414663616cb4ea805258625e33bb90ed65255ad25d76ab9110e24c27",
+    "testallcap-c3.json": "a7041baafcc8e0171e17828bdfb2aac8b80bee84b8738361a236ce48395013c4",
+    "testallroom-c1.log": "7587d9738247d62c030af0a88f779f8d1100bbf663b5016a281840c7feacd1c7",
+    "testallroom-c1.json": "60f2f63ccc8c422ab562838739dcc90db6b801d071c8222d6e085e83e62af15f",
+    "testallroom-c2.log": "2cdf5a7b40e66aa29bdf8eedd43e390f2e8fdfd661f41a5fa6f4155e6a15286d",
+    "testallroom-c2.json": "687febc46c3f0cc733564f6bc7e573bade9582cd58b1e822fdd0a382b4043827",
+    "testallroom-c3.log": "6ae90e4d61712987cb9611797d8bc548e72fd00bb3fcb68a51d029ef68997450",
+    "testallroom-c3.json": "cb97339556bebfd1d30d19c6dd32bd8b6daf3ad342fefaad9729a07057eac95f"
+  },
+  "inputs": {
+    "testall-c1": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testall-c2": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testall-c3": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testalls-c1": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testalls-c2": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testalls-c3": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testallcap-c1": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testallcap-c2": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testallcap-c3": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testallroom-c1": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testallroom-c2": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"],
+    "testallroom-c3": ["ctrlesc", "ctrlesc2", "keys", "mouse", "cursor", "drag", "size"]
+  }
+}

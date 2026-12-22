@@ -1,0 +1,479 @@
+{
+  "description": "Am486DX4/75, 20 MiB, 86Box SDL 11669. NFS II SE stationary race, successful primary Unlocks per guest second, offsets in ms. One boot per display path and build. See docs/BENCH.md.",
+  "reference": {
+    "source": "ce08798, gd-r2 install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+      "W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "d92dbb04ce39d38f5c9dcd3a702b913fb48b7cd95be731d03f5938ff69e1f340",
+      "lapgdcirrus-BENCHCTL.LOG": "9e62e35312d101afaa14c4ecb1196d846c73e66a4a2f8571cb788022af38e952",
+      "lapgdcirrus-W98RW.LOG": "186b07eba815a40529d3cdc9f4ccaeff598a8d6aa0a4faffec271976886c65e8",
+      "lapgdvbe-FPS.LOG": "ad0fc47e05803772152ec8b441fe9e5e2c9c0375818b42c87ed8ccc8f29aec7f",
+      "lapgdvbe-BENCHCTL.LOG": "5fbe0694e6ef1088779fcacb63280716524f7c241c03d2d1578f6bd0be9e954d",
+      "lapgdvbe-W98RW.LOG": "96793124dff721080213e1040200c2fa8652b4be0e06811dc021670cb3d99d88"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 50972,
+          "end_ms": 110117,
+          "unlocks": 918,
+          "per_second": 15.5212
+        },
+        "gdvbe": {
+          "start_ms": 55825,
+          "end_ms": 115077,
+          "unlocks": 622,
+          "per_second": 10.4975
+        },
+        "delta_pct": 47.855
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 119070,
+          "end_ms": 178566,
+          "unlocks": 954,
+          "per_second": 16.0347
+        },
+        "gdvbe": {
+          "start_ms": 124166,
+          "end_ms": 183522,
+          "unlocks": 644,
+          "per_second": 10.8498
+        },
+        "delta_pct": 47.788
+      }
+    }
+  },
+  "guard": {
+    "source": "ce08798 + H02a guard, gd-guard install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "500b8eaa0d029a5aeaf2ea083186473ae7b2e487ffd9dc91c814066b049a50ba",
+      "W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "722e1be25feb89277cae94ec0a8c7f3b3bbab01777ffafb6a2c267eb98db27c6",
+      "lapgdcirrus-BENCHCTL.LOG": "9ef148e9e7d7ac56951d5f2f4ab9dc36db3a5bf030c405e51f43a677c25a1597",
+      "lapgdcirrus-W98RW.LOG": "186b07eba815a40529d3cdc9f4ccaeff598a8d6aa0a4faffec271976886c65e8",
+      "lapgdvbe-FPS.LOG": "09c093c1da4561efe64487d1891857fb7f4109913c53f3914515a0a177589ac5",
+      "lapgdvbe-BENCHCTL.LOG": "76463e872bf72a8972b3c15c3300df1acba5fecb51e599ea817a11e0f73a98b2",
+      "lapgdvbe-W98RW.LOG": "96793124dff721080213e1040200c2fa8652b4be0e06811dc021670cb3d99d88"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 51673,
+          "end_ms": 110808,
+          "unlocks": 918,
+          "per_second": 15.5238,
+          "vs_reference_pct": 0.017
+        },
+        "gdvbe": {
+          "start_ms": 54839,
+          "end_ms": 114111,
+          "unlocks": 622,
+          "per_second": 10.494,
+          "vs_reference_pct": -0.034
+        },
+        "delta_pct": 47.93
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 119760,
+          "end_ms": 179245,
+          "unlocks": 954,
+          "per_second": 16.0377,
+          "vs_reference_pct": 0.018
+        },
+        "gdvbe": {
+          "start_ms": 123214,
+          "end_ms": 182590,
+          "unlocks": 644,
+          "per_second": 10.8461,
+          "vs_reference_pct": -0.034
+        },
+        "delta_pct": 47.865
+      }
+    }
+  },
+  "coop": {
+    "source": "ce08798 + H02b coop, gd-coop install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+      "W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "c4c4dd9a91ca31a3cd3761263d12c882020c0e831f0ea2f4955ca3e2ccd08ba8",
+      "lapgdcirrus-BENCHCTL.LOG": "563ae69eda04ce6b01149c1af84229e66959e326e9e3947a5d58d3e2a5107b02",
+      "lapgdcirrus-W98RW.LOG": "dda87cfcd3a151180e043ab1a24667b2d29cc9809198a6252f2feabb4767d469",
+      "lapgdvbe-FPS.LOG": "a82ddac672cac8a6b295a628f0803f6f91fa471da01ec37e8e4c5c85a27ded02",
+      "lapgdvbe-BENCHCTL.LOG": "b39b16aec8b16506492466a2f2b31ad8a4e8cbe86acdbab9b0820ba042e5aa79",
+      "lapgdvbe-W98RW.LOG": "acdf09398d9382191e729ea08ef8eada1ce6515f1025dfc13a7aa4f605842d57"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 50725,
+          "end_ms": 109862,
+          "unlocks": 918,
+          "per_second": 15.5233,
+          "vs_reference_pct": 0.014,
+          "vs_guard_pct": -0.003
+        },
+        "gdvbe": {
+          "start_ms": 54592,
+          "end_ms": 114014,
+          "unlocks": 626,
+          "per_second": 10.5348,
+          "vs_reference_pct": 0.355,
+          "vs_guard_pct": 0.389
+        },
+        "delta_pct": 47.352
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 118815,
+          "end_ms": 178304,
+          "unlocks": 954,
+          "per_second": 16.0366,
+          "vs_reference_pct": 0.012,
+          "vs_guard_pct": -0.007
+        },
+        "gdvbe": {
+          "start_ms": 123108,
+          "end_ms": 182498,
+          "unlocks": 644,
+          "per_second": 10.8436,
+          "vs_reference_pct": -0.057,
+          "vs_guard_pct": -0.024
+        },
+        "delta_pct": 47.89
+      }
+    }
+  },
+  "coop2": {
+    "source": "ce08798 + H02b coop, gd-coop install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "2368d51fcb96c6c4d61d294a17bd3f7bf1959e2542f6af1b6cee3f27fd6108c5",
+      "W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "0a00956d040912e305e82485741b540989877dd8f078d6766ca4692f310d05e2",
+      "lapgdcirrus-BENCHCTL.LOG": "563ae69eda04ce6b01149c1af84229e66959e326e9e3947a5d58d3e2a5107b02",
+      "lapgdcirrus-W98RW.LOG": "dda87cfcd3a151180e043ab1a24667b2d29cc9809198a6252f2feabb4767d469",
+      "lapgdvbe-FPS.LOG": "a82ddac672cac8a6b295a628f0803f6f91fa471da01ec37e8e4c5c85a27ded02",
+      "lapgdvbe-BENCHCTL.LOG": "b39b16aec8b16506492466a2f2b31ad8a4e8cbe86acdbab9b0820ba042e5aa79",
+      "lapgdvbe-W98RW.LOG": "acdf09398d9382191e729ea08ef8eada1ce6515f1025dfc13a7aa4f605842d57"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 50725,
+          "end_ms": 109862,
+          "unlocks": 918,
+          "per_second": 15.5233,
+          "vs_reference_pct": 0.014,
+          "vs_guard_pct": -0.003
+        },
+        "gdvbe": {
+          "start_ms": 54592,
+          "end_ms": 114014,
+          "unlocks": 626,
+          "per_second": 10.5348,
+          "vs_reference_pct": 0.355,
+          "vs_guard_pct": 0.389
+        },
+        "delta_pct": 47.352
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 118815,
+          "end_ms": 178304,
+          "unlocks": 954,
+          "per_second": 16.0366,
+          "vs_reference_pct": 0.012,
+          "vs_guard_pct": -0.007
+        },
+        "gdvbe": {
+          "start_ms": 123108,
+          "end_ms": 182498,
+          "unlocks": 644,
+          "per_second": 10.8436,
+          "vs_reference_pct": -0.057,
+          "vs_guard_pct": -0.024
+        },
+        "delta_pct": 47.89
+      }
+    }
+  },
+  "safe": {
+    "source": "ce08798 + H02b safe, gd-safe install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+      "W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "5f3446f9f9adf557baf3597210d3b4fa768f4227eb4e83fcea85adf92a8bcee5",
+      "lapgdcirrus-BENCHCTL.LOG": "5b2ab23ddfd6fccb714b9040f1de5aa1508976759a11e56a7ba29a69aff5b216",
+      "lapgdcirrus-W98RW.LOG": "dda87cfcd3a151180e043ab1a24667b2d29cc9809198a6252f2feabb4767d469",
+      "lapgdvbe-FPS.LOG": "fd8be2383561c337f21f3402a5eb0a8d6ff18e188bc09351ccf4fe09e54e243f",
+      "lapgdvbe-BENCHCTL.LOG": "c1fd7b6f164e0e63f19c3c9f60041e223197e4b280ff37802c7fe505f7a43538",
+      "lapgdvbe-W98RW.LOG": "acdf09398d9382191e729ea08ef8eada1ce6515f1025dfc13a7aa4f605842d57"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 50434,
+          "end_ms": 109571,
+          "unlocks": 918,
+          "per_second": 15.5233,
+          "vs_reference_pct": 0.014,
+          "vs_guard_pct": -0.003
+        },
+        "gdvbe": {
+          "start_ms": 54687,
+          "end_ms": 114624,
+          "unlocks": 626,
+          "per_second": 10.4443,
+          "vs_reference_pct": -0.507,
+          "vs_guard_pct": -0.474
+        },
+        "delta_pct": 48.629
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 118523,
+          "end_ms": 178008,
+          "unlocks": 954,
+          "per_second": 16.0377,
+          "vs_reference_pct": 0.018,
+          "vs_guard_pct": 0.0
+        },
+        "gdvbe": {
+          "start_ms": 122203,
+          "end_ms": 181630,
+          "unlocks": 644,
+          "per_second": 10.8368,
+          "vs_reference_pct": -0.119,
+          "vs_guard_pct": -0.086
+        },
+        "delta_pct": 47.992
+      }
+    }
+  },
+  "cap": {
+    "source": "ce08798 + H02b cap, gd-cap install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+      "W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "e4edf90fc088ea1c17631f90cf07cd67d79e1638d04fb09fceda199b5383c0a9",
+      "lapgdcirrus-BENCHCTL.LOG": "bc4f86c5d9c0c86fe174400b3b7f26d802e8d1f6ca720ea3dc88f8256f4a4150",
+      "lapgdcirrus-W98RW.LOG": "79173e61ae9398ebd2f8717478ebbf77c41c95d9a9a056ffd80025f5265aee43",
+      "lapgdvbe-FPS.LOG": "975358105f085caa0301b330cf5d13402946d7e78c5366afe858e6cd2449b0eb",
+      "lapgdvbe-BENCHCTL.LOG": "2270d89d6423341eca999132ffc778d58e11fcc09c01515063569c7c29c7f74b",
+      "lapgdvbe-W98RW.LOG": "7e691a5ad80aa671bf5e2ad3e890bd83fe7bfe63e9fff240b6212496e3999e4a"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 50699,
+          "end_ms": 109824,
+          "unlocks": 918,
+          "per_second": 15.5264,
+          "vs_reference_pct": 0.034,
+          "vs_guard_pct": 0.017,
+          "vs_safe_pct": 0.02
+        },
+        "gdvbe": {
+          "start_ms": 54602,
+          "end_ms": 114020,
+          "unlocks": 626,
+          "per_second": 10.5355,
+          "vs_reference_pct": 0.362,
+          "vs_guard_pct": 0.396,
+          "vs_safe_pct": 0.873
+        },
+        "delta_pct": 47.372
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 118775,
+          "end_ms": 178264,
+          "unlocks": 954,
+          "per_second": 16.0366,
+          "vs_reference_pct": 0.012,
+          "vs_guard_pct": -0.007,
+          "vs_safe_pct": -0.007
+        },
+        "gdvbe": {
+          "start_ms": 123106,
+          "end_ms": 182523,
+          "unlocks": 644,
+          "per_second": 10.8386,
+          "vs_reference_pct": -0.103,
+          "vs_guard_pct": -0.069,
+          "vs_safe_pct": 0.017
+        },
+        "delta_pct": 47.957
+      }
+    }
+  },
+  "room": {
+    "source": "ce08798 + H02b room, gd-room install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+      "W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "52c340ebc3440540d7a1b1b70472f82cfd0cc30e52d21906bbfee50e7dfb3c52",
+      "lapgdcirrus-BENCHCTL.LOG": "0208d0458f07d4c082ecec11f8fa7c14db36a33f1b1e4b2d04b3597513776aa0",
+      "lapgdcirrus-W98RW.LOG": "e808a44ea16e95808e7e494066e89bc54e6089445a5c60ee12ef60b975c1939b",
+      "lapgdvbe-FPS.LOG": "7113f78531ebc7f5e412df14b1248b820ba2e1dcb6ccd1c8d290c08df1354e83",
+      "lapgdvbe-BENCHCTL.LOG": "e3b25b7d7e23edacd445ca1f3eb37d5772b10c8480649be72bca89c3f5cecf05",
+      "lapgdvbe-W98RW.LOG": "d28a1bb8ba6622aef556c35e9cedfe9aca7889cb795569a9827e73a6c552a5b3"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 51385,
+          "end_ms": 110454,
+          "unlocks": 918,
+          "per_second": 15.5411,
+          "vs_reference_pct": 0.129,
+          "vs_guard_pct": 0.112,
+          "vs_safe_pct": 0.115,
+          "vs_cap_pct": 0.095
+        },
+        "gdvbe": {
+          "start_ms": 56022,
+          "end_ms": 115966,
+          "unlocks": 626,
+          "per_second": 10.4431,
+          "vs_reference_pct": -0.519,
+          "vs_guard_pct": -0.485,
+          "vs_safe_pct": -0.012,
+          "vs_cap_pct": -0.877
+        },
+        "delta_pct": 48.818
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 119416,
+          "end_ms": 178888,
+          "unlocks": 954,
+          "per_second": 16.0412,
+          "vs_reference_pct": 0.04,
+          "vs_guard_pct": 0.022,
+          "vs_safe_pct": 0.022,
+          "vs_cap_pct": 0.029
+        },
+        "gdvbe": {
+          "start_ms": 123552,
+          "end_ms": 182132,
+          "unlocks": 635,
+          "per_second": 10.8399,
+          "vs_reference_pct": -0.091,
+          "vs_guard_pct": -0.058,
+          "vs_safe_pct": 0.028,
+          "vs_cap_pct": 0.011
+        },
+        "delta_pct": 47.983
+      }
+    }
+  },
+  "dwrite": {
+    "source": "ce08798 + H02b dwrite, gd-dwrite install, 86Box SDL 11669",
+    "sha256": {
+      "86Box.exe": "259a0a64d89e812d39aa3a31c0970d9c84818148b09a17dcdfb1ac9105ad674b",
+      "KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+      "W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+      "GDI32.DLL": "0e9c89d5285e226bf349196481d9bfa4812625579da5a09329c530536f208663",
+      "DDRAW.DLL": "d283096922be02a53b97f5f3022533eae0b8a2cfa66bbdbf1e75d2c8ac17cd88",
+      "BENCHCTL.EXE": "b3baeb8a96e3911ab452105fbe8de9e34e4c58e4fa8a1ee6dd5ba6889727eadc",
+      "DDRAP.DLL": "071494ddc7f2c4abc0736baf824895212eb45d89e8e2eb52fbcb9600833db036",
+      "lapgdcirrus-FPS.LOG": "cc00aa47ae9c3466eec268b59df61d46d369b8b06da7027a737f66bd758bd231",
+      "lapgdcirrus-BENCHCTL.LOG": "fabfe23fce3d048c26feb948faa6f909f24688a6670d94ffbac02064d10101ba",
+      "lapgdcirrus-W98RW.LOG": "0fdee854e79ea9b660dddcfc3531c487c105af243a5f87cacd55b15919172db4",
+      "lapgdvbe-FPS.LOG": "aa9ae84540e54086d87e2ab5d9dc20d6531bba8a796e096fb4c22b64da5898c9",
+      "lapgdvbe-BENCHCTL.LOG": "55ef150d5e09d6b79f9be22d488c113f6205502d2ad221f302bc3479ae441e42",
+      "lapgdvbe-W98RW.LOG": "d594a0a4b876e680e7627a6681f8cd9313526e84891c5d006c13162d48320e6a"
+    },
+    "rates": {
+      "12000": {
+        "gdcirrus": {
+          "start_ms": 52508,
+          "end_ms": 111577,
+          "unlocks": 918,
+          "per_second": 15.5411,
+          "vs_reference_pct": 0.129,
+          "vs_guard_pct": 0.112,
+          "vs_safe_pct": 0.115,
+          "vs_cap_pct": 0.095,
+          "vs_room_pct": 0.0
+        },
+        "gdvbe": {
+          "start_ms": 54827,
+          "end_ms": 114771,
+          "unlocks": 626,
+          "per_second": 10.4431,
+          "vs_reference_pct": -0.519,
+          "vs_guard_pct": -0.485,
+          "vs_safe_pct": -0.012,
+          "vs_cap_pct": -0.877,
+          "vs_room_pct": 0.0
+        },
+        "delta_pct": 48.818
+      },
+      "80000": {
+        "gdcirrus": {
+          "start_ms": 120530,
+          "end_ms": 180017,
+          "unlocks": 954,
+          "per_second": 16.0371,
+          "vs_reference_pct": 0.015,
+          "vs_guard_pct": -0.003,
+          "vs_safe_pct": -0.003,
+          "vs_cap_pct": 0.003,
+          "vs_room_pct": -0.025
+        },
+        "gdvbe": {
+          "start_ms": 122358,
+          "end_ms": 181762,
+          "unlocks": 644,
+          "per_second": 10.841,
+          "vs_reference_pct": -0.081,
+          "vs_guard_pct": -0.047,
+          "vs_safe_pct": 0.039,
+          "vs_cap_pct": 0.022,
+          "vs_room_pct": 0.011
+        },
+        "delta_pct": 47.93
+      }
+    }
+  }
+}

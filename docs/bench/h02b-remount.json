@@ -1,0 +1,619 @@
+{
+  "description": "Same FAT medium and partition, same or new VRP address. Extracted IFSMgr mount/unmount and FAT provider mount with host pointer width. Synthetic metadata, cache, IOS and second declining or accepting provider. limit reports 31, stop uses the existing internal stop signal 284. See docs/BENCH.md.",
+  "cases": {
+    "current-ok-same-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-ok-same-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-ok-new-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-ok-new-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-read-same-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-read-same-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-read-new-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-read-new-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-write-same-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-write-same-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-write-new-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-write-new-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 0,
+      "final": 0,
+      "lost": 0
+    },
+    "current-info-same-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-info-same-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-info-new-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-info-new-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "current-cache-same-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 1
+    },
+    "current-cache-same-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 1
+    },
+    "current-cache-new-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 1
+    },
+    "current-cache-new-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 1
+    },
+    "limit-ok-same-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-ok-same-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-ok-new-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-ok-new-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-read-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-read-same-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-read-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-read-new-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-write-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-write-same-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-write-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-write-new-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-info-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-info-same-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-info-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-info-new-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-cache-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-cache-same-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-cache-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "limit-cache-new-accept": {
+      "first": 1,
+      "second_mounted": 1,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 1,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-ok-same-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-ok-same-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-ok-new-decline": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-ok-new-accept": {
+      "first": 1,
+      "second_mounted": 0,
+      "retained": 0,
+      "drops": 2,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-read-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-read-same-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-read-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-read-new-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-write-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-write-same-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-write-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-write-new-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 0,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-info-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-info-same-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-info-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-info-new-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-cache-same-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-cache-same-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-cache-new-decline": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    },
+    "stop-cache-new-accept": {
+      "first": 0,
+      "second_mounted": 0,
+      "retained": 1,
+      "drops": 0,
+      "fallback": 0,
+      "length": 777,
+      "final": 777,
+      "lost": 0
+    }
+  },
+  "sha256": {
+    "remount-current.inc": "44cdc9c6852777f71a24c3ce5e7bdee0a3e58e26d0fec25cf12ec5cf8a938b94",
+    "nodes-current.inc": "0d2f25cc43766f8c71245bbbbb27de5a83046502a3088db26cfb13bccd435bd9",
+    "remount.c": "9a9f46e1e8fddff2f1ef4c56f6e4f91136d7bc2fa3dd02fb9e3ddc3aca03ce41",
+    "remount-test.inc": "5bd93ebf8d2d93e4a50a8dcf2d4a64789b8c47e913e577a2111ab887455a346f",
+    "remount-ifs.inc": "b59a281648031ccdf7c47ff471c5782913f2dfa6d3e0a5f2b8b729cffef39455",
+    "remount.py": "818124428ee8a3e98a339d8680b01a2cf9a46cfb71508565fd86b7566d281a87",
+    "remount-limit.inc": "4d349f88fecb7f1670f52dafff0756bbf00885b1672aacdc92f8a3e2ff17bcc3",
+    "nodes-limit.inc": "18e5b1f2f2d0c48d034448a7e4d9586a8b7a967395875b4c455258d5e25a7e37",
+    "remount-stop.inc": "a7f6d632ace2989c7567e21a73f100745c5c8567b77f523010dc07db0a23434a",
+    "kernel/fatfsd.c": "61735b5fd1cb1344c86f27378c44c597202d772a3aff34b68350cfd3a77592b3",
+    "kernel/ifsmgr.c": "39a59d1b86b3bf962655021b8181695e3106836a32d1e6befb131e372487ae55",
+    "kernel/kfs.h": "f079de99de8ef0d8c8436e4bf5087d76e683ad60ddc0f0a33ff7ea205c0cb71b"
+  }
+}

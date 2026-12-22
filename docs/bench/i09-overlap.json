@@ -1,0 +1,361 @@
+{
+  "description": "Local QEMU launches with .err creation and .json completion times within 3 s of the launcher elapsed time. Intersections refer to other recorded launches only. Host load and individual DISKBG rows were not sampled.",
+  "runs": {
+    "disk32-ic1": {
+      "start_utc": "2026-12-19T21:53:53.296+00:00",
+      "end_utc": "2026-12-19T21:57:30.067+00:00",
+      "overlap_s": {
+        "main-3": 158.85,
+        "main-4": 57.52,
+        "main-control": 142.59,
+        "wait3-plainfast1": 18.04,
+        "wait3-plainfast2": 23.58,
+        "wait3-plainfast3": 21.31
+      }
+    },
+    "disk32-icr1": {
+      "start_utc": "2026-12-20T00:55:50.917+00:00",
+      "end_utc": "2026-12-20T00:57:08.103+00:00",
+      "overlap_s": {}
+    },
+    "disk32-icr2": {
+      "start_utc": "2026-12-20T00:59:47.716+00:00",
+      "end_utc": "2026-12-20T01:01:22.293+00:00",
+      "overlap_s": {}
+    },
+    "disk32-icr3": {
+      "start_utc": "2026-12-20T01:04:05.546+00:00",
+      "end_utc": "2026-12-20T01:05:20.647+00:00",
+      "overlap_s": {}
+    },
+    "disk32-real1": {
+      "start_utc": "2026-12-19T21:47:08.324+00:00",
+      "end_utc": "2026-12-19T21:48:13.435+00:00",
+      "overlap_s": {
+        "main-2": 65.11,
+        "wait2-fast3": 14.93,
+        "wait2-real2": 13.39,
+        "wait2-real3": 18.05
+      }
+    },
+    "disk32-real2": {
+      "start_utc": "2026-12-19T21:49:18.478+00:00",
+      "end_utc": "2026-12-19T21:50:27.290+00:00",
+      "overlap_s": {
+        "main-2": 68.81,
+        "se-1": 67.17
+      }
+    },
+    "disk32-real3": {
+      "start_utc": "2026-12-19T21:51:43.789+00:00",
+      "end_utc": "2026-12-19T21:52:52.670+00:00",
+      "overlap_s": {
+        "main-2": 7.12,
+        "main-3": 61.42,
+        "wait3-fast2": 12.58,
+        "wait3-fast3": 17.84,
+        "wait3-real3": 16.11
+      }
+    },
+    "disk32-x1": {
+      "start_utc": "2026-12-20T00:44:33.097+00:00",
+      "end_utc": "2026-12-20T00:45:33.258+00:00",
+      "overlap_s": {}
+    },
+    "disk32-x2": {
+      "start_utc": "2026-12-20T00:47:30.414+00:00",
+      "end_utc": "2026-12-20T00:48:29.096+00:00",
+      "overlap_s": {}
+    },
+    "disk32-x3": {
+      "start_utc": "2026-12-20T00:50:30.452+00:00",
+      "end_utc": "2026-12-20T00:51:31.383+00:00",
+      "overlap_s": {}
+    },
+    "disk32c-icr1": {
+      "start_utc": "2026-12-20T00:58:28.264+00:00",
+      "end_utc": "2026-12-20T00:59:47.680+00:00",
+      "overlap_s": {}
+    },
+    "disk32c-icr2": {
+      "start_utc": "2026-12-20T01:02:43.448+00:00",
+      "end_utc": "2026-12-20T01:04:05.519+00:00",
+      "overlap_s": {}
+    },
+    "disk32c-icr3": {
+      "start_utc": "2026-12-20T01:06:56.431+00:00",
+      "end_utc": "2026-12-20T01:08:18.519+00:00",
+      "overlap_s": {
+        "coop-gd-stage": 28.25
+      }
+    },
+    "disk32c-x1": {
+      "start_utc": "2026-12-20T00:46:33.154+00:00",
+      "end_utc": "2026-12-20T00:47:30.394+00:00",
+      "overlap_s": {}
+    },
+    "disk32c-x2": {
+      "start_utc": "2026-12-20T00:49:30.083+00:00",
+      "end_utc": "2026-12-20T00:50:30.416+00:00",
+      "overlap_s": {}
+    },
+    "disk32c-x3": {
+      "start_utc": "2026-12-20T00:52:32.058+00:00",
+      "end_utc": "2026-12-20T00:53:32.166+00:00",
+      "overlap_s": {}
+    },
+    "disk32g-icr1": {
+      "start_utc": "2026-12-20T00:57:08.137+00:00",
+      "end_utc": "2026-12-20T00:58:28.224+00:00",
+      "overlap_s": {}
+    },
+    "disk32g-icr2": {
+      "start_utc": "2026-12-20T01:01:22.323+00:00",
+      "end_utc": "2026-12-20T01:02:43.411+00:00",
+      "overlap_s": {}
+    },
+    "disk32g-icr3": {
+      "start_utc": "2026-12-20T01:05:20.692+00:00",
+      "end_utc": "2026-12-20T01:06:56.409+00:00",
+      "overlap_s": {}
+    },
+    "disk32g-x1": {
+      "start_utc": "2026-12-20T00:45:33.309+00:00",
+      "end_utc": "2026-12-20T00:46:33.111+00:00",
+      "overlap_s": {}
+    },
+    "disk32g-x2": {
+      "start_utc": "2026-12-20T00:48:29.124+00:00",
+      "end_utc": "2026-12-20T00:49:30.048+00:00",
+      "overlap_s": {}
+    },
+    "disk32g-x3": {
+      "start_utc": "2026-12-20T00:51:31.409+00:00",
+      "end_utc": "2026-12-20T00:52:32.029+00:00",
+      "overlap_s": {}
+    },
+    "diskoff32-ic1": {
+      "start_utc": "2026-12-19T21:57:30.110+00:00",
+      "end_utc": "2026-12-19T22:00:31.368+00:00",
+      "overlap_s": {
+        "main-4": 181.26,
+        "main-control": 181.26
+      }
+    },
+    "diskoff32-real1": {
+      "start_utc": "2026-12-19T21:48:14.667+00:00",
+      "end_utc": "2026-12-19T21:49:18.225+00:00",
+      "overlap_s": {
+        "main-2": 63.56,
+        "vxd-1": 8.3,
+        "vxd-2": 7.61,
+        "vxd-3": 7.29
+      }
+    },
+    "diskoff32-real2": {
+      "start_utc": "2026-12-19T21:50:27.395+00:00",
+      "end_utc": "2026-12-19T21:51:43.707+00:00",
+      "overlap_s": {
+        "main-2": 76.31,
+        "se-1": 55.96,
+        "wait3-fast1": 18.49,
+        "wait3-fast2": 4.01,
+        "wait3-real1": 17.97,
+        "wait3-real2": 20.14
+      }
+    },
+    "diskoff32-real3": {
+      "start_utc": "2026-12-19T21:52:52.729+00:00",
+      "end_utc": "2026-12-19T21:53:53.231+00:00",
+      "overlap_s": {
+        "main-3": 60.5
+      }
+    },
+    "wait3-fast1": {
+      "start_utc": "2026-12-19T21:51:00.970+00:00",
+      "end_utc": "2026-12-19T21:51:19.463+00:00",
+      "overlap_s": {
+        "diskoff32-real2": 18.49,
+        "main-2": 18.49,
+        "se-1": 18.49
+      }
+    },
+    "wait3-fast2": {
+      "start_utc": "2026-12-19T21:51:39.692+00:00",
+      "end_utc": "2026-12-19T21:51:56.373+00:00",
+      "overlap_s": {
+        "disk32-real3": 12.58,
+        "diskoff32-real2": 4.01,
+        "main-2": 11.22,
+        "main-3": 5.12
+      }
+    },
+    "wait3-fast3": {
+      "start_utc": "2026-12-19T21:52:12.607+00:00",
+      "end_utc": "2026-12-19T21:52:30.443+00:00",
+      "overlap_s": {
+        "disk32-real3": 17.84,
+        "main-3": 17.84
+      }
+    },
+    "wait3-plainfast1": {
+      "start_utc": "2026-12-19T21:54:47.122+00:00",
+      "end_utc": "2026-12-19T21:55:05.161+00:00",
+      "overlap_s": {
+        "disk32-ic1": 18.04,
+        "main-3": 18.04
+      }
+    },
+    "wait3-plainfast2": {
+      "start_utc": "2026-12-19T21:55:05.210+00:00",
+      "end_utc": "2026-12-19T21:55:28.794+00:00",
+      "overlap_s": {
+        "disk32-ic1": 23.58,
+        "main-3": 23.58,
+        "main-control": 21.32
+      }
+    },
+    "wait3-plainfast3": {
+      "start_utc": "2026-12-19T21:55:28.859+00:00",
+      "end_utc": "2026-12-19T21:55:50.170+00:00",
+      "overlap_s": {
+        "disk32-ic1": 21.31,
+        "main-3": 21.31,
+        "main-control": 21.31
+      }
+    },
+    "wait3-real1": {
+      "start_utc": "2026-12-19T21:50:42.958+00:00",
+      "end_utc": "2026-12-19T21:51:00.931+00:00",
+      "overlap_s": {
+        "diskoff32-real2": 17.97,
+        "main-2": 17.97,
+        "se-1": 17.97
+      }
+    },
+    "wait3-real2": {
+      "start_utc": "2026-12-19T21:51:19.514+00:00",
+      "end_utc": "2026-12-19T21:51:39.656+00:00",
+      "overlap_s": {
+        "diskoff32-real2": 20.14,
+        "main-2": 20.14,
+        "se-1": 3.84
+      }
+    },
+    "wait3-real3": {
+      "start_utc": "2026-12-19T21:51:56.421+00:00",
+      "end_utc": "2026-12-19T21:52:12.532+00:00",
+      "overlap_s": {
+        "disk32-real3": 16.11,
+        "main-3": 16.11
+      }
+    },
+    "waitcoldc-co1": {
+      "start_utc": "2026-12-20T01:11:56.135+00:00",
+      "end_utc": "2026-12-20T01:12:12.225+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 16.09,
+        "wine-build": 16.09
+      }
+    },
+    "waitcoldc-co2": {
+      "start_utc": "2026-12-20T01:12:27.931+00:00",
+      "end_utc": "2026-12-20T01:12:43.423+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 15.49,
+        "wine-build": 15.49
+      }
+    },
+    "waitcoldc-co3": {
+      "start_utc": "2026-12-20T01:13:00.224+00:00",
+      "end_utc": "2026-12-20T01:13:17.342+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 17.12,
+        "wine-build": 17.12
+      }
+    },
+    "waitcoldg-co1": {
+      "start_utc": "2026-12-20T01:11:39.260+00:00",
+      "end_utc": "2026-12-20T01:11:56.091+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 16.83,
+        "wine-build": 16.83
+      }
+    },
+    "waitcoldg-co2": {
+      "start_utc": "2026-12-20T01:12:12.263+00:00",
+      "end_utc": "2026-12-20T01:12:27.899+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 15.64,
+        "wine-build": 15.64
+      }
+    },
+    "waitcoldg-co3": {
+      "start_utc": "2026-12-20T01:12:43.467+00:00",
+      "end_utc": "2026-12-20T01:13:00.185+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 16.72,
+        "wine-build": 16.72
+      }
+    },
+    "waittimec-co1": {
+      "start_utc": "2026-12-20T01:13:36.540+00:00",
+      "end_utc": "2026-12-20T01:13:53.204+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 16.66,
+        "wine-build": 15.64
+      }
+    },
+    "waittimec-co2": {
+      "start_utc": "2026-12-20T01:14:11.671+00:00",
+      "end_utc": "2026-12-20T01:14:30.442+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 18.77
+      }
+    },
+    "waittimec-co3": {
+      "start_utc": "2026-12-20T01:14:46.080+00:00",
+      "end_utc": "2026-12-20T01:15:02.086+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 16.01
+      }
+    },
+    "waittimeg-co1": {
+      "start_utc": "2026-12-20T01:13:17.757+00:00",
+      "end_utc": "2026-12-20T01:13:36.492+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 18.74,
+        "wine-build": 18.74
+      }
+    },
+    "waittimeg-co2": {
+      "start_utc": "2026-12-20T01:13:53.230+00:00",
+      "end_utc": "2026-12-20T01:14:11.635+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 18.41
+      }
+    },
+    "waittimeg-co3": {
+      "start_utc": "2026-12-20T01:14:30.467+00:00",
+      "end_utc": "2026-12-20T01:14:46.046+00:00",
+      "overlap_s": {
+        "coop-nfs-stage": 15.58
+      }
+    }
+  },
+  "other_jobs": {
+    "coop-gd-stage": {
+      "start_utc": "2026-12-20T01:07:50.271+00:00",
+      "end_utc": "2026-12-20T01:09:49.831+00:00"
+    },
+    "coop-nfs-stage": {
+      "start_utc": "2026-12-20T01:09:49.905+00:00",
+      "end_utc": "2026-12-20T01:20:14.528+00:00"
+    },
+    "wine-build": {
+      "start_utc": "2026-12-20T01:08:24.266+00:00",
+      "end_utc": "2026-12-20T01:13:52.185+00:00"
+    }
+  },
+  "scope": "Also includes staging intervals of the two coop 86Box jobs and the local Wine build. Staging is a conservative window. No claim of an otherwise idle host."
+}

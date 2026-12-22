@@ -481,6 +481,21 @@ threads are still waiting, or for an invalid handle: **not documented**.
   - `BLOCK_POLL`: do not switch away from the blocked VM unless a
     higher-priority VM must run.
   - `BLOCK_THREAD_IDLE`: the thread counts as idle while waiting.
+- Observed on SE: called with interrupts disabled and flags 5, the
+  service returned with IF set ([VOTEST](../BENCH.md#g10b-caller-state-and-page-faults)).
+- Observed on SE ([VRTEST](../BENCH.md#g10c-posts-during-a-wait-and-unrelated-interrupts)):
+  a wait that finds a token takes it even when a caller of higher
+  priority is already blocked. Interrupts and events that are pending on
+  entry are served inside the service. If one of them signals, the
+  highest-priority caller gets the token, counting the one that is just
+  entering, which wins a tie. Nested waits in event callbacks return
+  innermost first whatever the order of the signals.
+- Observed on SE ([VTTEST](../BENCH.md#g10d-disk-waits-shared-owners-and-missing-completions)):
+  a process whose call is blocked has its exit code at once, but its
+  handle is signalled only after the call returned, also after its own
+  ExitProcess and after more than 31 seconds. Waiting calls of several
+  processes share one queue. A close by one process does not unload the
+  driver while another has it open.
 - Error reporting: none documented.
 
 ### 3.5 Signal_Semaphore
@@ -1879,6 +1894,13 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
   descriptor it allocates or sets (`mm_user_range`).
 - `VDMAD_Phys_Unmask_Channel`: EDX = DMA handle, EBX = VM;
   `VDMAD_Phys_Mask_Channel`: EAX = DMA handle.
+- `VDMAD_Get_Phys_Count` (0004h, 1Ch) takes the DMA handle in EAX
+  and returns the raw 16-bit count in ECX. A transfer of N units has
+  count N - 1. The units are words on channels 5–7. Observed with
+  Windows 98 SE's `SB16.VXD` on QEMU DMA 5, the driver adds one and
+  doubles the result to find the bytes left in the DirectSound primary.
+  Converting to bytes in VDMAD too made the play cursor run twice as
+  fast and wrap halfway through the ring.
 - `Begin_Nest_Exec` while a protected-mode application runs in the VM
   executes in protected mode on a locked PM stack even if the VM was in
   V86 mode when the event came; `End_Nest_Exec` restores the mode,

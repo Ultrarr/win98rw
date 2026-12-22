@@ -1,0 +1,100 @@
+{
+  "description": "Plain 486, 20 MiB, private directory update diagnostics on existing chains. Read back on the same and a cold boot. See docs/BENCH.md.",
+  "sha256": {
+    "vxdclorig-1.log": "44cc74d76e939655a18d79d55be8af05d306c281e493e6f2f514e12caa6fa93a",
+    "vxdclorig-1-run.fsck": "db20f74c6c130931970a16cc61f40e0ed95eb5e2b9061a46fde0a026f8c2aac1",
+    "clorig/W98RW.SYS": "395cb43a9b7c563edb751b4fa668080229f6d26cc4d2b8ff8643267b2afee41b",
+    "clorig.c": "00092aaf9e60630e3aafbd9c70c3906665dc0c424d7c983fe1bddada309b6a12",
+    "closeprobe.c": "ee2b0b8c2ecc02e36b9490b93650d310158b7622d0de0d48995dce72dda971a9",
+    "CLFILE.EXE": "051fdb2dd0227c8e00a401969251a6c085e8886b5d6115f1b547b549c7a5a831",
+    "CLREAD.EXE": "483957c2fce6080d70219dbaec6fd169b36b1c6d814d95938084ff9b59c1f571",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdreadclorig-1.log": "95de4a63d4dbfaac869d3d5e0cf04d098b98722448fdb0966d1b3a7ed87680a8",
+    "vxdreadclorig-1-run.fsck": "67b6ac565ecef51946237cac50c8499fa74ebb323b13035060f433e26d1c2752",
+    "vxdclretry-1.log": "49362cfa082d2cf83458f50aa4b6ecac21b7838c222c06a52a92df6f9a4e405e",
+    "vxdclretry-1-run.fsck": "45a194d56a31795e185611530327c5f5b9ce46603204d14069838f44da233173",
+    "clretry/W98RW.SYS": "5150cecf8a02fbf6453fd1ad4b253bb4f478f8bb7b559e24fbe1d1734c101b4b",
+    "clretry.c": "34d310a5fe4a397a41694f7975d86e410d0fc814a31c94bca4ca5c4a1bceebd2",
+    "vxdreadclretry-1.log": "5a23e3f8cb1ce92be8b04a1ba426f269b9577131e43919eb37b080a9d76ae41a",
+    "vxdreadclretry-1-run.fsck": "6f58f65151a492c9bba61f5b5dc4dc0d9e35de270dff5a9d7bcdbfc821faeb1c"
+  },
+  "cases": {
+    "clorig": {
+      "write": {
+        "transcript": ["CLMETA 1 C", "CLFILE id=1 size=32761 expected=32761 wrong=0", "CLMETA 2 E", "CLFILE id=2 size=32760 expected=32762 wrong=0", "CLMETA 3 E", "CLFILE id=3 size=32760 expected=32763 wrong=0"],
+        "fsck_fat": 0,
+        "files": {
+          "1": {
+            "size": 32761,
+            "sha256": "db8df6998506c4f383e0e2f28bf53ec44f7c379e8004f8f7f693e5eff17b55e2"
+          },
+          "2": {
+            "size": 32760,
+            "sha256": "7c1a4f1f9893a49df3fe3e706d6971d687b4aad941887aa6c42a8f0c7a1146bb"
+          },
+          "3": {
+            "size": 32760,
+            "sha256": "64b4ced319f3b5079f57381c282b0c952335fd8b2275a2c156587c34b79b3590"
+          }
+        }
+      },
+      "cold": {
+        "transcript": ["CLFILE id=1 size=32761 expected=32761 wrong=0", "CLFILE id=2 size=32760 expected=32762 wrong=0", "CLFILE id=3 size=32760 expected=32763 wrong=0"],
+        "fsck_fat": 0,
+        "files": {
+          "1": {
+            "size": 32761,
+            "sha256": "db8df6998506c4f383e0e2f28bf53ec44f7c379e8004f8f7f693e5eff17b55e2"
+          },
+          "2": {
+            "size": 32760,
+            "sha256": "7c1a4f1f9893a49df3fe3e706d6971d687b4aad941887aa6c42a8f0c7a1146bb"
+          },
+          "3": {
+            "size": 32760,
+            "sha256": "64b4ced319f3b5079f57381c282b0c952335fd8b2275a2c156587c34b79b3590"
+          }
+        }
+      }
+    },
+    "clretry": {
+      "write": {
+        "transcript": ["CLMETA 1 C", "CLFILE id=1 size=32761 expected=32761 wrong=0", "CLMETA 2 E", "CLMETA 2 C", "CLFILE id=2 size=32762 expected=32762 wrong=0", "CLMETA 3 E", "CLMETA 3 E", "CLMETA 3 C", "CLFILE id=3 size=32763 expected=32763 wrong=0"],
+        "fsck_fat": 0,
+        "files": {
+          "1": {
+            "size": 32761,
+            "sha256": "db8df6998506c4f383e0e2f28bf53ec44f7c379e8004f8f7f693e5eff17b55e2"
+          },
+          "2": {
+            "size": 32762,
+            "sha256": "6f4c087b325171823cb74d4b117e0ab373da874fe36445014a1620ec6e6b6dc2"
+          },
+          "3": {
+            "size": 32763,
+            "sha256": "eb008b755e493cada554e14d08f7c9d2d113f0cfae7f9fff61fc09637c2e6ce2"
+          }
+        }
+      },
+      "cold": {
+        "transcript": ["CLFILE id=1 size=32761 expected=32761 wrong=0", "CLFILE id=2 size=32762 expected=32762 wrong=0", "CLFILE id=3 size=32763 expected=32763 wrong=0"],
+        "fsck_fat": 0,
+        "files": {
+          "1": {
+            "size": 32761,
+            "sha256": "db8df6998506c4f383e0e2f28bf53ec44f7c379e8004f8f7f693e5eff17b55e2"
+          },
+          "2": {
+            "size": 32762,
+            "sha256": "6f4c087b325171823cb74d4b117e0ab373da874fe36445014a1620ec6e6b6dc2"
+          },
+          "3": {
+            "size": 32763,
+            "sha256": "eb008b755e493cada554e14d08f7c9d2d113f0cfae7f9fff61fc09637c2e6ce2"
+          }
+        }
+      }
+    }
+  }
+}

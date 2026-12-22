@@ -245,6 +245,20 @@ static int set_cb(u8 cb)
     return 1;
 }
 
+/* Some BIOSes leave the auxiliary clock and IRQ enabled even though
+ * the mouse is idle. E9h returns status, resolution and sample rate.
+ * Leave a reporting or remote-mode mouse alone, as well as one that
+ * did not give us a complete reply. */
+static int mouse_idle(void)
+{
+    if (!aux_cmd(0xE9))
+        return 0;
+    int status = read_byte(1, 100);
+    int resolution = read_byte(1, 100);
+    int rate = read_byte(1, 100);
+    return status >= 0 && !(status & 0x60) && resolution >= 0 && rate >= 0;
+}
+
 static int mouse_start(void)
 {
     if (mouse_on)
@@ -259,13 +273,14 @@ static int mouse_start(void)
     int cb = ctl_cmd(0x20) ? read_byte(0, 50) : -1;
     if (cb < 0)
         goto out;
-    if ((cb & 0x22) == 0x02) {      /* the aux IRQ is on: somebody's mouse */
-        rc = 5;
-        goto out;
-    }
     saved_cb = (u8)cb;
     if (!ctl_cmd(0xA8) || !set_cb((u8)(cb & ~0x22)))    /* aux clock on, its IRQ still off */
         goto out;
+    if ((cb & 0x22) == 0x02 && !mouse_idle()) {
+        set_cb(saved_cb);
+        rc = 5;
+        goto out;
+    }
     if (!aux_cmd(0xF6)) {           /* defaults: 100 Hz, 4 counts/mm, stream mode */
         set_cb(saved_cb);
         goto out;

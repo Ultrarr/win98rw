@@ -196,7 +196,7 @@ disk test.img 96 -- "${main_boot[@]}" \
     'DOSWTEST /T' 'VXDTEST /T' 'SBTEST /T' 'SBTEST /T /V' 'ARBTEST /T' 'WINXW from batch' 'WINXTEST /T /N' 'W32RUN W32TEST /T' 'W32RUN DIOCTEST /T' 'W32RUN CONTEST /T' \
     'W32RUN CRTTEST /T' 'W32RUN NLSTEST /T' 'W32RUN C:\TT\TTTEST /T' 'SET PATH=C:\TT;%PATH%' 'W32RUN TTTEST /T /OFF' \
     'W32RUN DEVPROBE' "${install_drivers[@]}" 'W32RUN GUITEST /T' 'W32RUN PENPROBE /T /C' \
-    'W32RUN DRUNTEST /T' 'W32RUN SWAPTEST /T' 'W32RUN APMTEST /T' 'W32RUN DBGTEST /T' 'W32RUN DOSPRMPT /T' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' \
+    'W32RUN DRUNTEST /T' 'W32RUN SWAPTEST /T' 'W32RUN APMTEST /T' 'W32RUN DBGTEST /T' 'W32RUN DOSPRMPT /T /K' 'W32RUN CONTROL /T' 'W32RUN SHELL /T' 'W32RUN REGEDIT /S REGTEST.REG' \
     'W32RUN REGEDIT /E REGOUT.REG HKEY_LOCAL_MACHINE\Software\win98rw\Imported' 'W32RUN REGTEST /T' 'W32RUN APPTEST /T' \
     'W32RUN C:\FS\FSTEST /T' 'W32RUN COMTEST /T' 'W32RUN REGEDIT /T' 'W32RUN W16TEST /T' 'SET W98RW_SOUND=auto' 'W32RUN SNDTEST /T' \
     'W32RUN DSTEST /T' 'SET W98RW_DSCPU=pentium' 'W32RUN DSTEST /T' 'SET W98RW_DSCPU=' 'W32RUN RECTEST /T' \
@@ -388,7 +388,9 @@ cp "$b"/ttf/*.TTF "$t/WINDOWS/FONTS/"
 cp "$b/FM.EXE" "$root/apps/fm/FM.INI" "$t/BENCH/"
 printf 'FILES=40\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P\r\n' > "$t/FDCONFIG.SYS"
 printf '@ECHO OFF\r\nW98RW\r\nW32RUN SHELL\r\n' > "$t/AUTOEXEC.BAT"
-mkdisk_from "$b/bench.img" "$t" W98RW-HD
+# DISKBG needs room for six 2 MiB reads plus the 4 MiB and 2 MiB files.
+# Keep the regular desktop benchmark's disk geometry unchanged.
+mkdisk_from "$b/bench.img" "$t" W98RW-HD "${BENCH_EXTRA_MIB:-16}"
 
 # the sizes, and the geometry 86Box asks for (16 heads, 63 sectors)
 for f in test interactive input sound rec native video ati wdm wdmsnd wdmrec usb serial ifs bench; do

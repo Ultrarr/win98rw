@@ -1,0 +1,22 @@
+{
+  "description": "Windows 98 SE on a private FAT32 snapshot with the same NODECAP as the four FAT16 guests, then a larger array in a private client. Plain QEMU 486, 20 MiB. Only debug port results. See docs/BENCH.md.",
+  "sha256": {
+    "secap.img": "97f2aa714367fec1aa100276118469ef484d950d4d3d802a67f7c0dc022272ad",
+    "secapwide.img": "74b23fe4ded187e46b9a097b2c83aec15d493ac38db4e3b590111d1fb612333e",
+    "secap-f1.log": "ef430bc0df1c3e0a6635c58c03d39ec25d83bc7f4ae11cbd534f15ada566d95f",
+    "secap-f1.json": "c66d3f5185550e968c64fedcf7042019dd95b2a38be9b5ae427ec94f00afab6a",
+    "secap.py": "c51a5721ee43c5a511045316ca9ba30feb7263a7e869bb639d877db3d6bd9d25",
+    "capse.py": "a7fd7dac950e1c0f511c3dfefe1b49c96c89496dda778493982726496061dfb1",
+    "NODECAP.EXE": "4ccd97a70061fff66a2e4f3b575c25bd4e93948a521b1baca4d78be035c73b56",
+    "capwide.py": "745c0fd523f5ffd79fcb830e7a0d354781d9b8ded69bb68e8e81afc7e96bacf1",
+    "CAPWIDE.EXE": "f88beac025418350fc47b80e475b19ff6b0a5e5b785f37d3d261a170b0ca8b96",
+    "capwide.c": "95e74138063c12f5e424fedd69d63dd068f5e461c50ed5f1aa266b26b46f30ae",
+    "secapwide.py": "cd8bc74dde7d9eb983df9ed8881984707902d4e585a0dab15adcb29a77a4d70e",
+    "secapwide-w1.log": "8fac632d203393d699b4e898bc3a971923005f75340bb1e32137cb372611842f",
+    "secapwide-w1.json": "02d88c21467ae424a330a1b7319b382c7106bb45153420da18eebfa43ca05a7d"
+  },
+  "cases": {
+    "300": ["NODECAP limit not reached at 300"],
+    "8192": ["NODECAP limit not reached at 8192"]
+  }
+}

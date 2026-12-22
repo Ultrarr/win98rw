@@ -1,0 +1,63 @@
+{
+  "description": "Terminate only the test worker blocked inside the test DLL during process attach. Query from a second worker created earlier. Plain QEMU 486 20 MiB. SE on a private snapshot. See docs/BENCH.md.",
+  "cases": {
+    "SE": {
+      "lines": ["LDOREPORT parent code=0 err=0", "LDOWNER stopped in attach", "LDOWNER exit=55", "LDOWNER query", "LDOWNER visible=1", "LDOWNER retry=1 same=1 error=0", "LDOWNER detach=0", "LDOWNER remaining=1", "LDOWNER done"],
+      "marker": true,
+      "host_exit": null
+    },
+    "486": {
+      "lines": ["LDOWNER stopped in attach", "LDOWNER exit=55", "LDOWNER query", "LDOWNER visible=1", "LDOWNER retry=1 same=1 error=0", "LDOWNER detach=0", "LDOWNER remaining=1", "LDOWNER done"],
+      "marker": true,
+      "host_exit": 1,
+      "disk_log": ["LDOWNER stopped in attach", "LDOWNER exit=55", "LDOWNER query", "LDOWNER visible=1", "LDOWNER retry=1 same=1 error=0", "LDOWNER detach=0", "LDOWNER remaining=1", "LDOWNER done"],
+      "process_exit": "0",
+      "fsck": 0
+    },
+    "dwrite": {
+      "lines": ["LDOWNER stopped in attach", "LDOWNER exit=55", "LDOWNER query", "LDOWNER visible=1", "LDOWNER retry=1 same=1 error=0", "LDOWNER detach=0", "LDOWNER remaining=1", "LDOWNER done"],
+      "marker": true,
+      "host_exit": 1,
+      "disk_log": ["LDOWNER stopped in attach", "LDOWNER exit=55", "LDOWNER query", "LDOWNER visible=1", "LDOWNER retry=1 same=1 error=0", "LDOWNER detach=0", "LDOWNER remaining=1", "LDOWNER done"],
+      "process_exit": "0",
+      "fsck": 0
+    },
+    "retry8": {
+      "lines": ["LDOWNER stopped in attach", "LDOWNER exit=55", "LDOWNER query", "LDOWNER visible=1", "LDOWNER retry=1 same=1 error=0", "LDOWNER detach=0", "LDOWNER remaining=1", "LDOWNER done"],
+      "marker": true,
+      "host_exit": 1,
+      "disk_log": ["LDOWNER stopped in attach", "LDOWNER exit=55", "LDOWNER query", "LDOWNER visible=1", "LDOWNER retry=1 same=1 error=0", "LDOWNER detach=0", "LDOWNER remaining=1", "LDOWNER done"],
+      "process_exit": "0",
+      "fsck": 0
+    }
+  },
+  "sha256": {
+    "ownerstop.c": "fd65154d3e2f88fe9284b501b30c37bab4bd88e104aa965cbc270927c4a45094",
+    "ownerstop.py": "ffb57a381696b235e3b0fb2f341be439c7d702921c8ca8fcfdba621fd43861aa",
+    "ownerstop2run.py": "fccd2bb1e3618bbcaa56a0970ff311ad04da160691e2d5a4826960cfce2f1165",
+    "LDSTOP.EXE": "9db0eb5bf77dbff17ab6495bc85a2fa29fa402e8b5839c96eeb6dd54a4c1f039",
+    "ldo/LDGATE.DLL": "8b81b2b41df5d902d1968939b60df19e7cd34949abf9a3597bdb7dc5ab7b4a63",
+    "ldstopstage.ps1": "5cd476e8fd1d449af6dfae0c97e165beea3de8430377e4d03efc9ac34e91f1bc",
+    "LDOREPORT.EXE": "56b501faed51ec6f75f9f5a1d78c97bc220563d8cb38e21badc9e4d6481202c6",
+    "ldoreport.c": "18515ac7fa6e77be19bbb7f1c4d75c8b91be450f9fa2f6efcba39baa48e61736",
+    "sestop8.py": "cf05b6b04430fbf9461d1ad6ead408aa57601717ee8cdb114217a8ff2ac25bbd",
+    "diagnose.py": "e6bc7d4dbda327095a85b47e583b037449f809786de0e3cc5d77177815c1c64c",
+    "sestop8.img": "2438663eed81cf0af4d3be8b2e68e0bb388512c3231604da34a872afb2aafa09",
+    "sestop8-exit1.log": "c3f368c8af955a3382398b0152b467637c8101837fc0659c658254423fcc1da1",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "vxdstop486-exit1-run.fsck": "287b467f30c1a4e1b57b62e364cf394d9d65198a6ec999341487932c76531c50",
+    "vxdstop486.img": "603ca55e0c4834e0365f67a6091c005a30bbeb015b505af9729df225512a1034",
+    "vxdstop486-exit1.log": "ca72fb7394f97e146c997b3bca47548f302e43adfc47e59749c20adc53378e3d",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "dwrite/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "vxdstopdwrite-exit1-run.fsck": "1fbd5772ff9645e3752a93ba728a955c2ca90fe8e18e75918b9f2f0f249c15f3",
+    "vxdstopdwrite.img": "3f8d357ae3c68ab544834db2f26931fcde2ec347c6bf799812c99afc2458d95b",
+    "vxdstopdwrite-exit1.log": "f35f28a49cb9f62b888b39e3f8025c2ae6b3ea768a0369e1b17723af9fb9cb84",
+    "retry8/W98RW.SYS": "9ef0ecd5c7a1d562d390e89144a3cd5dacd9c65a42fcd37bf525deb813d90890",
+    "retry8/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "vxdstopretry8-exit1-run.fsck": "34a30065053c4dc109898c27a71175b790ecd21cdeab59d9246d47299684edb9",
+    "vxdstopretry8.img": "34ffc514b67305d56f2e11055b0fbe182d9a1f6a8371e5eaf1a71b65fd71d6f7",
+    "vxdstopretry8-exit1.log": "a25313ae369cf1ed640ad709758ec82347aa96fedc73d61bdade70b428f55587"
+  }
+}

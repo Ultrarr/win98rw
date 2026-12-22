@@ -182,6 +182,34 @@ Found on the way and left for separate work:
   copies wrote into one file); the logger now takes a named mutex per
   file, so its copies keep apart on both systems.
 
+## Need for Speed Porsche 3.0 on QEMU
+
+On the [B13 installation](../GAMES.md#other-startup-failures), log
+`PORSCHE.EXE` with DXLOG in the game directory. The game loads
+`DRIVERS\DX7Z.DLL`. On standard VGA, `DirectDrawEnumerateExA` with
+flags 1 and 4 and `IDirectDraw4::GetDeviceIdentifier` with flags
+0 and 1 all return S_OK. It asks `IDirectDraw4::GetCaps` for the
+driver caps alone. The result is S_OK, `dwCaps=F4408240h`, no
+`DDCAPS_3D`, with FB5000h video bytes total and free. It releases
+the interfaces and reports the initialisation error. There is no
+failed graphics HRESULT in this log.
+
+Repeat with the experimental software device (`W98RW_D3DHAL=1`).
+The driver now reports F4408241h. The game selects 640x480x16
+and `IDirect3D7::CreateDevice` succeeds twice for the HAL device.
+The first failed call is `IDirectDrawGammaControl::GetGammaRamp`
+(flags 0, 80070057h). Drawing continues, including successful
+`DrawIndexedPrimitive` calls and a visible Porsche splash.
+Late in the log `BeginScene` returns 887601C2h and `EndScene`
+returns 887602F9h. The process faults reading address zero at
+004DF01Eh. Separate logs cannot order these calls against the
+exception. The proxy also hides the private `W98RW_DDSurfaceLcl`
+export. With the same software HAL and no proxy or tracing,
+the game again faulted at 004DF01Eh reading address zero.
+The failure does not require DXLOG. A [matched PMMX retest](../GAMES.md#porsche-save-template-on-vfat)
+reproduced the crash on SE and isolated it to the spelling of a
+save template on the imported disk.
+
 ## A Direct3D 7 scene: 3DMark2000
 
 B06 asked for a scene with confirmed DirectX 7 calls. 3DMark2000 (build

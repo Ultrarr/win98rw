@@ -1,0 +1,47 @@
+{
+  "description": "H02b diagnostic simulation of failure returns after otherwise successful flushes on disposable 486 disks. No media faults. Control, unmodified error handling, DLL-only trial and both changes. See docs/BENCH.md.",
+  "runs": {
+    "clean": {
+      "transcript": ["FLUSHT pos=4096 ok=1 err=0 retry=1", "FLUSHT pos=75837 ok=1 err=0 retry=1", "FLUSHT pos=82319 ok=1 err=0 retry=1", "FLUSHT verified 82319"],
+      "fsck_fat": 0,
+      "bytes": 82319,
+      "sha256": "e9a1f02f722cdb672230ddaa2f6fda23ac0616870ec4466aba509c229724d7fa"
+    },
+    "lost": {
+      "transcript": ["FLUSHT pos=4096 ok=1 err=0 retry=1", "FLUSHT injected cache rc=-1 after successful flush", "FLUSHT pos=75837 ok=1 err=0 retry=1", "FLUSHT injected vendor rc=31 after successful flush", "FLUSHT pos=82319 ok=1 err=0 retry=1", "FLUSHT verified 82319"],
+      "fsck_fat": 0,
+      "bytes": 82319,
+      "sha256": "e9a1f02f722cdb672230ddaa2f6fda23ac0616870ec4466aba509c229724d7fa"
+    },
+    "dll": {
+      "transcript": ["FLUSHT pos=4096 ok=1 err=0 retry=1", "FLUSHT injected cache rc=-1 after successful flush", "FLUSHT pos=75837 ok=1 err=0 retry=1", "FLUSHT injected vendor rc=31 after successful flush", "FLUSHT pos=82319 ok=0 err=31 retry=1", "FLUSHT verified 82319"],
+      "fsck_fat": 0,
+      "bytes": 82319,
+      "sha256": "e9a1f02f722cdb672230ddaa2f6fda23ac0616870ec4466aba509c229724d7fa"
+    },
+    "carry": {
+      "transcript": ["FLUSHT pos=4096 ok=1 err=0 retry=1", "FLUSHT injected cache rc=-1 after successful flush", "FLUSHT pos=75837 ok=0 err=31 retry=1", "FLUSHT injected vendor rc=31 after successful flush", "FLUSHT pos=82319 ok=0 err=31 retry=1", "FLUSHT verified 82319"],
+      "fsck_fat": 0,
+      "bytes": 82319,
+      "sha256": "e9a1f02f722cdb672230ddaa2f6fda23ac0616870ec4466aba509c229724d7fa"
+    }
+  },
+  "sha256": {
+    "lost/FLUSHT.EXE": "0f7519ab82c177b5c6e3b86a56092b67f4399f61bf7cf7f0c1e7db0f786f29e2",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "lost/W98RW.SYS": "49c869c14152f76258486aef7d4f745b7dbdc5618d7dbbb5ff832116ff32e21b",
+    "carry/W98RW.SYS": "9354108ae0a926a8562b83e1dd459255e66c180cabc8543cd14bc61cd2832605",
+    "carry/KERNEL32.DLL": "1fe882fc1294e3f3c62089bd7574cdbe947788911bcdd9ecd086e4f157a21527",
+    "flusht.c": "ea06c5dccf116de950ce8cfaabcccd22921e2ab7cf5e95f3066dd1ebcd26cc1f",
+    "flushfail.py": "79da99b083d9ca626881939ad579391a2f611ca9030285d204ddf7e9a205c78e",
+    "vxdflushclean-1.log": "c82a9393eb2ed415c14aaf74b42539dfd627eec1214497a98e1a9d16b09823c1",
+    "vxdflushclean-1-run.fsck": "da42bcaa7de754185e4c93b070819cce07cad1471f7630cdfa27a5c521a6c486",
+    "vxdflushlost-1.log": "2bfbad64804d27dd03eea7efe6661700e2aab6d834db4cdaa45931883c537259",
+    "vxdflushlost-1-run.fsck": "b37c50b11ed557090ff2407bf9e1f9bf48d300f5ff0b7403a082413d00eb73eb",
+    "vxdflushdll-1.log": "971815f11aa5e5a10661ed4ae59e68679db7053208c13bc2e6557c54c6bb6bf4",
+    "vxdflushdll-1-run.fsck": "df3990b47e33e3ab64e79d068393fe0f6461499e6662c2ca314930dc5a494eb5",
+    "vxdflushcarry-1.log": "cfa83231ee3145005dcf94592e6edc0b1115fb1c061f48008d646f5444e4c491",
+    "vxdflushcarry-1-run.fsck": "9fa20724caf5d571feeee92d0d6ed308bae065b8015d632a0470fb05379bead1"
+  }
+}

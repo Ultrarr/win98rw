@@ -15,6 +15,7 @@
  *                 reads the Sound Blaster's resources, disables and
  *                 removes a device of its own, and
  *                 prints CONTROL: PASS to the QEMU debug console
+ *   CONTROL /T:H1 ... /T:H5   Device Manager on the shell suite's reboot disk
  *
  * An ordinary Win32 GUI program on KERNEL32, USER32, GDI32 and MSVCRT.
  * Functions a minimal USER32 may lack (EnumDisplaySettings, ChangeDisplay-
@@ -630,15 +631,71 @@ static const char *gen_id;              /* the sheet's device */
 static int gen_was_disabled, props_restart;
 static int props_tick_disable;          /* the test: the General page ticks "Disable" */
 
+/* Keep the candidate separate from the Drivers page until the sheet accepts OK. */
+static struct drv_ctx update_ctx;
+static struct drv_model *update_models;
+static const struct drv_model *pending;
+static char update_id[200];
+
+static void drop_update(void)
+{
+    pending = NULL;
+    free(update_models);
+    update_models = NULL;
+    inf_free(update_ctx.inf);
+    memset(&update_ctx, 0, sizeof update_ctx);
+}
+
+static void choose_update(HWND h)
+{
+    char path[MAX_PATH], preview[512];
+    int count = 0;
+    GetDlgItemTextA(h, 102, path, sizeof path);
+    drop_update();
+    update_ctx.windir = windir;
+    update_ctx.sep = '\\';
+    update_ctx.quiet = 1;
+    update_ctx.require_files = 1;
+    update_ctx.instance = gen_id;
+    if (!*path || !drv_open(&update_ctx, path)) {
+        SetDlgItemTextA(h, 100, T(S_DRV_CANNOT_READ));
+        return;
+    }
+    update_models = drv_models(update_ctx.inf, &count);
+    const char *id = cpl_hardware_id(gen_id);
+    if (id && *id && strlen(id) < sizeof update_id)
+        pending = drv_find(update_models, count, id);
+    if (!pending) {
+        SetDlgItemTextA(h, 100, T(S_DM_MISMATCH));
+        return;
+    }
+    strcpy(update_id, id);       /* drv_install reloads the registry */
+    snprintf(preview, sizeof preview, T(S_DM_PENDING), pending->desc, update_id);
+    SetDlgItemTextA(h, 100, preview);
+}
+
 /* our pages: a static text (id 100, the page's lParam), the General page
  * also the "Disable in this hardware profile" box (101) */
 static INT_PTR CALLBACK text_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
-    (void)wp;
+    if (m == WM_COMMAND && LOWORD(wp) == 103 && HIWORD(wp) == BN_CLICKED) {
+        choose_update(h);
+        return TRUE;
+    }
+    if (m == WM_COMMAND && LOWORD(wp) == 102 && HIWORD(wp) == EN_CHANGE && pending) {
+        drop_update();
+        SetDlgItemTextA(h, 100, drv_text);
+        return TRUE;
+    }
     if (m == WM_INITDIALOG) {
         const PROPSHEETPAGEA *p = (const PROPSHEETPAGEA *)lp;
         SetDlgItemTextA(h, 100, (const char *)p->lParam);
         SendDlgItemMessageA(h, 100, WM_SETFONT, (WPARAM)font, 0);
+        if (GetDlgItem(h, 102)) {
+            SendDlgItemMessageA(h, 102, WM_SETFONT, (WPARAM)font, 0);
+            SendDlgItemMessageA(h, 103, WM_SETFONT, (WPARAM)font, 0);
+            SendDlgItemMessageA(h, 102, EM_LIMITTEXT, MAX_PATH - 1, 0);
+        }
         if (GetDlgItem(h, 101)) {
             SendDlgItemMessageA(h, 101, WM_SETFONT, (WPARAM)font, 0);
             SendDlgItemMessageA(h, 101, BM_SETCHECK, gen_was_disabled || props_tick_disable ? BST_CHECKED : BST_UNCHECKED, 0);
@@ -658,8 +715,7 @@ static INT_PTR CALLBACK text_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     return FALSE;
 }
 
-/* a page template: a static text over the page, with box a checkbox
- * under it */
+/* General has a checkbox, Driver an INF path and an Update button. */
 static WORD *tmpl_item(WORD *w, DWORD style, short x, short y, short cx, short cy, WORD id, WORD cls, const char *text)
 {
     w = (WORD *)(((UINT_PTR)w + 3) & ~(UINT_PTR)3);
@@ -678,19 +734,29 @@ static WORD *tmpl_item(WORD *w, DWORD style, short x, short y, short cx, short c
     return w;
 }
 
-static const DLGTEMPLATE *page_template(WORD *buf, size_t size, int box)
+static const DLGTEMPLATE *page_template(WORD *buf, size_t size, int tab)
 {
     memset(buf, 0, size);
     DLGTEMPLATE *t = (DLGTEMPLATE *)buf;
     t->style = WS_CHILD | DS_CONTROL;
-    t->cdit = (WORD)(box ? 2 : 1);
+    t->cdit = (WORD)(tab == 0 ? 2 : tab == 1 ? 4 : 1);
     t->cx = 220;
     t->cy = 150;
     WORD *w = (WORD *)(t + 1) + 3;          /* no menu, class, title */
-    w = tmpl_item(w, WS_CHILD | WS_VISIBLE | SS_LEFT, 7, 7, 206, box ? 118 : 136, 100, 0x0082, "");
-    if (box)
+    w = tmpl_item(w, WS_CHILD | WS_VISIBLE | SS_LEFT, 7, 7, 206, tab == 2 ? 136 : 118, 100, 0x0082, "");
+    if (tab == 0) {
+        char caption[100];
+        snprintf(caption, sizeof caption, T(S_DM_DISABLE), cpl_profile());
         tmpl_item(w, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 7, 130, 206, 12, 101, 0x0080,
-                  T(S_DM_DISABLE));
+                  caption);
+    }
+    if (tab == 1) {
+        w = tmpl_item(w, WS_CHILD | WS_VISIBLE | SS_LEFT, 7, 130, 18, 12, 104, 0x0082, "INF:");
+        w = tmpl_item(w, WS_CHILD | WS_VISIBLE | WS_BORDER | WS_TABSTOP | ES_AUTOHSCROLL,
+                      26, 128, 96, 14, 102, 0x0081, "");
+        tmpl_item(w, WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON,
+                  126, 127, 87, 16, 103, 0x0080, T(S_DM_UPDATE));
+    }
     return t;
 }
 
@@ -823,14 +889,24 @@ typedef BOOL (WINAPI *enum32_fn)(void *, LPFNADDPROPSHEETPAGE, LPARAM);
  * if no sheet could be made. With autoclose (the test), the sheet closes
  * itself once shown. props_flags: the DEVICE_INFO's Flags afterwards. */
 static int show_props(int i, int autoclose);
+static void fill_tree(void);
 static int props_autoclose;
 static DWORD props_flags;
+static int update_selected;
+enum { TEST_UPDATE = 3, TEST_CANCEL };
 
 static int CALLBACK sheet_cb(HWND h, UINT m, LPARAM lp)
 {
     (void)lp;
-    if (m == PSCB_INITIALIZED && props_autoclose)
-        PostMessageA(h, PSM_PRESSBUTTON, PSBTN_OK, 0);
+    if (m == PSCB_INITIALIZED && props_autoclose) {
+        if (props_autoclose == TEST_UPDATE || props_autoclose == TEST_CANCEL) {
+            HWND p = (HWND)SendMessageA(h, PSM_GETCURRENTPAGEHWND, 0, 0);
+            SetDlgItemTextA(p, 102, props_autoclose == TEST_UPDATE ? "C:\\UPDATE\\SBUPDATE.INF" : "C:\\TESTDRV.INF");
+            SendMessageA(p, WM_COMMAND, MAKEWPARAM(103, BN_CLICKED), (LPARAM)GetDlgItem(p, 103));
+            update_selected = pending != NULL;
+        }
+        PostMessageA(h, WM_COMMAND, props_autoclose == TEST_CANCEL ? IDCANCEL : IDOK, 0);
+    }
     return 0;
 }
 
@@ -955,7 +1031,7 @@ static int show_props(int i, int autoclose)
         g.dwSize = sizeof g;
         g.dwFlags = PSP_DLGINDIRECT | PSP_USETITLE;
         g.hInstance = inst;
-        g.pResource = page_template(tmpl[k], sizeof tmpl[k], !k);
+        g.pResource = page_template(tmpl[k], sizeof tmpl[k], k);
         g.pszTitle = T(title[k]);
         g.pfnDlgProc = text_proc;
         g.lParam = (LPARAM)text[k];
@@ -997,16 +1073,34 @@ static int show_props(int i, int autoclose)
     hd.pfnCallback = sheet_cb;
     if (autoclose == 1 && l.n > ours)
         hd.nStartPage = (UINT)l.n - 1;      /* the test: the last provider's page is shown */
+    if (autoclose == TEST_UPDATE || autoclose == TEST_CANCEL)
+        hd.nStartPage = 1;
     props_autoclose = autoclose;
-    if (l.n)
-        ps(&hd);
+    update_selected = 0;
+    INT_PTR result = l.n ? ps(&hd) : -1;
     DWORD fl = cookie && done ? done(cookie) : 0;
     if (props_restart)
         fl |= 0x80;                         /* DI_NEEDRESTART: enabled or disabled */
     gen_id = NULL;
     for (int k = 0; k < l.nmods; k++)
         FreeLibrary(l.mods[k]);
-    if (!l.n)
+    if (pending && result > 0) {
+        const char *err = drv_install(&update_ctx, pending, update_id, NULL, 0);
+        if (page == PG_DEVMGR)
+            fill_tree();
+        else
+            fill_devices();
+        if (err) {
+            char msg[300];
+            snprintf(msg, sizeof msg, T(S_DRV_FAILED), err);
+            say(msg);
+            drop_update();
+            return -1;
+        }
+        fl |= 0x80;
+    }
+    drop_update();
+    if (result < 0)
         return -1;
     props_flags = fl;
     char b[300];
@@ -1561,6 +1655,83 @@ static int lb_count(int id) { return (int)SendMessageA(item(id), LB_GETCOUNT, 0,
 static void show_page(int p);
 static void command(int id);
 
+/* /T:H1 through /T:H5 run on successive boots of the same disposable disk.
+ * No BLASTER override: compare CONFIGMG's allocations with the saved INF. */
+static int hardware_step;
+
+static int select_sound(void)
+{
+    fill_tree();
+    for (int i = 0; i < ndevs; i++)
+        if (!_stricmp(devs[i].id, "ROOT\\*PNPB003\\0000")) {
+            tv(TVM_SELECTITEM, TVGN_CARET, (LPARAM)dm_item[i]);
+            return dm_sel();
+        }
+    return -1;
+}
+
+static int sound_binding(int i, int updated)
+{
+    if (i < 0)
+        return 0;
+    const struct cpl_dev *d = &devs[i];
+    dev_driver(d, drv_text, sizeof drv_text);
+    return !_stricmp(d->key, "MEDIA\\0000") && !_stricmp(d->file, updated ? "sbupdate.vxd" : "testvxd.vxd") &&
+           strstr(drv_text, updated ? "UpdateSB" : "TestSB") && strstr(drv_text, "*PNPB003");
+}
+
+static void test_hardware(void)
+{
+    int step = hardware_step;
+    KillTimer(mainwnd, TIMER_TEST);
+    show_page(PG_DEVMGR);
+    int i = select_sound();
+    if (!sound_binding(i, step != 1))
+        return test_end(38, i < 0 ? "sound device missing" : drv_text);
+    struct cpl_dev *d = &devs[i];
+    ULONG st, problem;
+    DEVINST dn = dev_node(d->id);
+    if (strcmp(cpl_profile(), step == 3 || step == 4 ? "0002" : "0001") ||
+        !dn || cm.status(&st, &problem, dn, 0) || problem != (step == 4 ? CM_PROB_DISABLED : 0) ||
+        cpl_dev_disabled(d->id) != (step == 4))
+        return test_end(39, "hardware profile status");
+    dev_resources(d, res_text, sizeof res_text);
+    char summary[300];
+    snprintf(summary, sizeof summary, "H06 boot %d profile %s %s %s %s problem %lu\r\n",
+             step, cpl_profile(), d->id, d->key, d->file, problem);
+    for (const char *p = summary; *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    if (step == 4) {
+        /* CM_PROB_DISABLED keeps the binding but releases the allocation. */
+        if (strcmp(res_text, T(S_DM_RES_NONE)))
+            return test_end(40, res_text);
+        return test_end(0, "");
+    }
+    for (const char *p = res_text; *p; p++)
+        __asm__ volatile("outb %0, $0xe9" :: "a"(*p));
+    char irq[80], dma[80], high[80];
+    snprintf(irq, sizeof irq, T(S_DM_RES_IRQ), 5u);
+    snprintf(dma, sizeof dma, T(S_DM_RES_DMA), 1u);
+    snprintf(high, sizeof high, T(S_DM_RES_DMA), 5u);
+    if (!strstr(res_text, "0220-022F") || !strstr(res_text, irq) || !strstr(res_text, dma) ||
+        !!strstr(res_text, high) != (step != 1) || !!strstr(res_text, "0330-0331") != (step != 1) ||
+        !!strstr(res_text, "0388-038B") != (step != 1))
+        return test_end(40, res_text);
+    if (step <= 2) {
+        if (show_props(i, step == 1 ? TEST_UPDATE : TEST_CANCEL) < 0 || !update_selected ||
+            !!(props_flags & 0x80) != (step == 1) || !sound_binding(select_sound(), 1))
+            return test_end(41, step == 1 ? "update driver" : "cancel update");
+    } else if (step == 3) {
+        props_tick_disable = 1;
+        show_props(i, 2);
+        props_tick_disable = 0;
+        reg_begin();
+        if (!(props_flags & 0x80) || !cpl_dev_disabled(d->id))
+            return test_end(42, "second profile disable");
+    }
+    test_end(0, "");
+}
+
 static void test_tick(void)
 {
     char b[200];
@@ -1950,6 +2121,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (wp == TIMER_JOY)
             joy_tick();
+        else if (hardware_step)
+            test_hardware();
         else
             test_tick();
         return 0;
@@ -1996,6 +2169,8 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE prev, LPSTR cmd, int show)
     int p = PG_DISPLAY;
     while (cmd && *cmd == ' ')
         cmd++;
+    if (cmd && !_strnicmp(cmd, "/T:H", 4) && cmd[4] >= '1' && cmd[4] <= '5')
+        hardware_step = cmd[4] - '0';
     if (cmd && (cmd[0] == '/' || cmd[0] == '-') && (cmd[1] | 0x20) == 't')
         SetTimer(mainwnd, TIMER_TEST, 200, NULL);
     for (int i = 0; cmd && i < NPAGES; i++)

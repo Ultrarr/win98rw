@@ -17,13 +17,31 @@ answers, it starts the kernel's PS/2 driver (vendor API 413h) and from
 then on reads its events (411h) every time it looks for input: the
 movement, the buttons in the order they changed, and the wheel
 (`WM_MOUSEWHEEL` to the window with the focus, 120 a notch). The
-movement is in counts of the mouse; as with Windows 98's default
-settings (`SPI_GETMOUSE` 6, 10, 1), a move of more than 6 counts at once
-goes twice as far.
+movement starts at one pixel per count. The Windows 98 SE test desktop
+reported `SPI_GETMOUSE` 0, 0, 0 and `SPI_GETMOUSESPEED` 10. In the
+Porsche menu a PS/2 packet of (67,51) moved the pointer from the top
+left to (67,51) on SE. GUITEST 213 checks the same relative move.
+
+`SPI_SETMOUSE` changes the two thresholds and acceleration level for
+the session. With level 1 the first threshold doubles movement. With
+level 2 crossing both thresholds quadruples it. The PS/2 queue and
+relative `mouse_event` use the same settings. Absolute input bypasses
+them. The speed slider stays at 10. These settings are not persisted.
 
 With a DOS driver (CuteMouse) the desktop reads INT 33h as before: the
 two drivers would fight over the port, so the kernel's driver then stays
 off.
+
+On the 56a5 with the Award BIOS, the 8042 command byte can be 47h
+even with no driver and no movement reporting. When the auxiliary
+clock and IRQ are already enabled and no IRQ owner is registered,
+the kernel polls the PS/2 status reply before taking the port.
+See [the DirectInput description](directx/dinput.md).
+
+USER32 tracks how much each process added to the shared `ShowCursor`
+count. A process exit withdraws that contribution, including unmatched
+calls to hide the cursor. GUITEST 212 checks that the parent's count
+survives a child hiding the cursor twice and exiting.
 
 While DirectInput has the mouse exclusively, or while a DOS VM has the
 whole screen (after display event 2 or 8, until event 1), the events
@@ -87,7 +105,7 @@ programmers. Implemented:
 
 | AX | Function |
 |---|---|
-| 00h, 21h | reset: AX = FFFFh, BX = 2 buttons; cursor hidden, in the middle of the screen, the full screen as the range, no handler |
+| 00h, 21h | Both resets return AX = FFFFh and BX = 0005h as in a Windows 98 SE DOS box. The cursor starts hidden at the centre, with the full screen as the range and no handler. |
 | 01h, 02h | show and hide the cursor (a counter, shown at 0) |
 | 03h | position and buttons; BH = wheel notches since the last call (toward the user positive, as CuteMouse) |
 | 04h | set the position |
@@ -98,7 +116,7 @@ programmers. Implemented:
 | 0Ch, 14h | set or swap the event handler (CX the event mask, ES:DX the handler) |
 | 0Fh | mickeys per 8 coordinates (8 and 16 by default) |
 | 10h | hide the cursor while it is in a region |
-| 11h | CuteMouse's wheel check: AX = 574Dh, CX bit 0 = a wheel |
+| 11h | The CuteMouse wheel query leaves AX, BX, CX and DX unchanged, as in Windows 98 SE. |
 | 13h | the double speed threshold (full screen only) |
 | 15h–17h | the size of the state, save and restore it |
 | 1Ah, 1Bh, 1Dh, 1Eh | sensitivity and display page: kept and returned |
@@ -112,12 +130,14 @@ and 8 per column with 80 columns (16 with 40 columns), so 640 × 200 for
 80 × 25; in graphics modes 640 wide and the mode's height. In text modes
 positions are whole cells.
 
-**The cursor.** In text modes the cell under the pointer becomes (cell
-AND screen mask) XOR cursor mask, 77FFh and 7700h unless the program
-sets others; when the pointer leaves the cell, or the program hides the
-cursor, the cell gets its old value back unless the program wrote there
-meanwhile. A mode set (INT 10h AH=00h) forgets the drawn cell, as the
-BIOS clears the screen. Graphics modes get positions and events but no
+**The cursor.** In a window the desktop draws the pointer. INT 33h
+tracks visibility and position without changing the text at B800h.
+On entry to full-screen text mode a visible pointer changes the cell
+to (cell AND screen mask) XOR cursor mask. The masks default to 77FFh
+and 7700h. Moving or hiding the pointer, setting a video mode or
+returning to the window restores the saved word unless the program
+wrote there meanwhile. Switching screens preserves the show/hide count.
+Graphics modes get positions and events but no
 drawn cursor: in a window the system's pointer shows where it is
 ([DOSGFX.md](DOSGFX.md)); full screen, the programs that need a graphics
 cursor drawn by the driver are left for later.
@@ -183,21 +203,137 @@ services for that case ([VCPI.md](VCPI.md#the-mouse)).
 ## Tests
 
 - `DITEST /T` (test image): while DirectInput has the mouse exclusively
-  the cursor does not move; afterwards `scripts/qemu-input.py` moves the
-  mouse by 10, 20 and −5, 0 through the QEMU monitor, and the cursor must
-  go 15 right and 40 down (the first move doubled). Then the mouse drags
+  the cursor does not move. DITEST then sets level 1 acceleration with
+  a threshold of 6. For the two moves (10, 20) and (−5, 0) sent by
+  `scripts/qemu-input.py`, only the first doubles. The cursor must go
+  15 right and 40 down. DITEST restores the original mouse settings
+  before the drag tests. The mouse drags
   DITEST's window by its caption and its bottom right corner (the
   window must follow the pointer exactly, with `SC_MOVE + HTCAPTION`,
   `SC_SIZE + WMSZ_BOTTOMRIGHT`, `WM_MOVING`, `WM_SIZING` and one
   `WM_ENTERSIZEMOVE`/`WM_EXITSIZEMOVE` pair), the keyboard moves it with
   the outline (three Right, one Down, Enter: 24 and 8 pixels), and Esc
   puts it back.
-- `DOSPRMPT /T` runs `MOUSTEST /T` (`tests/moustest.asm`) in its window:
-  MOUSTEST checks the driver's answers and the drawn text cursor, then
-  waits while DOSPRMPT moves the pointer to column 10, row 5, clicks and
-  turns the wheel; it checks the handler's call, the press and release
+- `MOUSTEST /C` checks just the two resets and the wheel query in a DOS
+  window. It needs no input from DOSPRMPT. `MOUSTEST /T` runs the same
+  checks before setting its event handler. Check 2 covers AX and BX on
+  reset, check 3 covers all four registers on the wheel query.
+- `DOSPRMPT /T` runs `MOUSTEST /T` (`tests/moustest.asm`) in mode 03h
+  (80×25). With the pointer shown over an X at column 40, row 12,
+  MOUSTEST reads B800:07D0 directly. DOSPRMPT checks the same cell in
+  the screen snapshot and verifies that INT 33h still reports a visible
+  pointer. Expect 1E58h in the window, 6158h full screen and 1E58h back
+  in the window (MOUSTEST checks 5, 19 and 21). F triggers the full-screen
+  read. After `MOUSTEST: FULL`, DOSPRMPT returns to the window and sends R.
+  It waits for `MOUSTEST: BACK` before moving the mouse, since a move
+  could otherwise restore the cell and hide a failed return.
+  MOUSTEST hides the pointer and verifies the
+  underlying cell (1E58h) before and after INT 10h AX=0083h (set mode 3
+  without clearing) first full screen and then after mouse input in the
+  window. Failure 18 means the cell was already wrong before the call.
+  Failures 16 and 17 identify the full-screen and windowed calls.
+  Back in the window DOSPRMPT moves the pointer to column 10, row 5, clicks and
+  turns the wheel. MOUSTEST checks the handler's call, the press and release
   counts and positions, the wheel, the motion counters and setting the
   position. Then DOSPRMPT marks a line with mouse messages, checks the
   clipboard, pastes a command and waits for its output.
+
+For H07, `make test CPU=486 TEST_GROUPS=main PROFILES=486` includes
+`W32RUN DOSPRMPT /T /K`. The extra switch asks `scripts/qemu-input.py`
+to send `sendkey alt-ret 55` at READY, `sendkey f 55` once full screen
+and `sendkey alt-ret 55` again at FULL. The driver waits 1.2 s after
+the first chord to exercise keyboard repeat. DOSPRMPT checks that Alt and
+Enter are up in full screen (check 69). It watches the foreground window
+and screen for 1.2 s after the return, then checks both keys again with
+GetAsyncKeyState (check 67). It requests `sendkey r 55` for the
+last cell read. The main run requires `DOSPRMPT: Alt+Enter round trip: PASS`
+and `MOUSTEST: BACK 1E58 6158 1E58`. For a standalone test without
+the monitor, `/T` still uses the VM API.
+
+In a focused run on QEMU 11.1.93 (486, 20 MiB,
+standard VGA, SeaVGABIOS), the kernel at `6da3a19` passed the full-screen
+call and the return to the window, then failed check 17. The window's
+`vm_int10` called `text_reset`, which always cleared all eight pages.
+With AL bit 7 honoured, two consecutive runs passed on the same boot,
+including command echo, mouse input and EXIT.
+
+### H07 comparison with Windows 98 SE
+
+On the same QEMU profile, Windows 98 SE (`VER` 4.10.2222, first boot
+on standard VGA, adapter restart deferred) stopped at the original
+`MOUSTEST /T` check 2. INT 33h reset returned FFFFh and five buttons.
+The old test expected two. A separate DOS probe, H07B.COM, used the same
+binary on all three systems without requiring a specific button count or
+wheel extension.
+
+Start in mode 03h, page 0. Write 1E58h at B800:07D0 and show the mouse
+at (320, 96). Press Alt+Enter, then F to run the mode set. Press
+Alt+Enter again, then R to sample the window before moving the mouse.
+Click column 10, row 5, move the DOS pointer to (160, 96) with INT 33h
+and repeat the mode set. Each time hide the pointer, read the cell,
+save the BIOS cursor with AH=03h, issue INT 10h AX=0083h, restore the
+cursor with AH=02h and read the cell again.
+
+| Observation | Windows 98 SE | win98rw 6da3a19 | win98rw with H07 fix |
+|---|---|---|---|
+| Cell under the visible pointer, window / full screen / back | 1E58 / 6158 / 1E58 | 6158 / 6158 / 6158 | 1E58 / 6158 / 1E58 |
+| Hidden pointer, full-screen call | 1E58 → 1E58 | 1E58 → 1E58 | 1E58 → 1E58 |
+| Hidden pointer, windowed call after return | 1E58 → 1E58 | 1E58 → 0720 | 1E58 → 1E58 |
+
+Each completed run registered a left press at (80, 40). The restored
+BIOS cursor matched its saved position (column 0, row 2 full screen
+and row 5 in the window). On win98rw a Space after the click let
+the polling loop finish. On SE the result repeated after EXIT and a
+fresh MS-DOS Prompt.
+
+With 55 ms presses in both directions, SE stayed windowed after the
+second Alt+Enter. With only the text fix, win98rw returned to VM 1
+and immediately switched back to VM 2 (check 66 in `/T /K`). The
+earlier cell measurements used a 1 ms press on entry to avoid this.
+USER32 ignored the releases of the first chord once DOS had the screen
+and kept repeating Enter with Alt set.
+
+USER32 now accepts releases for keys pressed on the desktop and suspends
+desktop repeat while DOS owns the screen. With Enter released after DOS
+took the screen but before Alt came up, the kernel's hotkey handler could
+still swallow scan code 9Ch. A trace showed USER32 repeating Enter on
+return (check 65). The handler now passes that release to the input
+queue without giving the DOS VM an unmatched break code.
+
+Both `/T /K` and `/T` passed on the same boot. A separate H07B.COM run
+on the corrected kernel used 12 pairs of 55 ms Alt+Enter presses before
+R, then EXIT and one more pair in a fresh DOS prompt. The log recorded
+exactly 13 switches to VM 2, each followed by a return to VM 1. Both
+samples matched the SE cell, BIOS cursor and click readings.
+
+Before the mouse fix the 55 ms runs read 6158h in all three views.
+The revised MOUSTEST failed check 5 on that kernel as soon as it
+showed the cursor. In `kernel/vm.c`, `set_focus` now removes the
+software cursor before copying video memory to the window and draws
+it after mapping the incoming full-screen VM. In `kernel/vmouse.c`,
+`draw` leaves a window's text memory alone. The same H07B.COM binary
+gave the SE sequence twice, including after EXIT.
+
+#### INT 33h capability queries
+
+Run `MOUSTEST /C` from an MS-DOS Prompt. On the same QEMU 486 profile
+the same COM file failed check 2 on the previous win98rw kernel and
+passed on SE and the corrected kernel. A separate register trace matched
+for these calls in a window, full screen and back. It included a wheel
+query with zero inputs to distinguish preserved registers from fixed
+return values.
+
+| Call | Before the query fix | Windows 98 SE | Corrected win98rw |
+|---|---|---|---|
+| AX=0000h or 0021h, result AX BX | FFFF 0002 | FFFF 0005 | FFFF 0005 |
+| AX=0011h, BX CX DX=B55B C33C D77D, result AX BX CX DX | 574D 0000 0001 D77D | 0011 B55B C33C D77D | 0011 B55B C33C D77D |
+| AX=0011h, BX CX DX=0, result AX BX CX DX | 574D 0000 0001 0000 | 0011 0000 0000 0000 | 0011 0000 0000 0000 |
+
+The reset count describes the virtual driver. The input path still
+supplies left, right and middle buttons. The SE probe saw no wheel
+events on this setup when QEMU sent `mouse_move 0 0 1` and
+`mouse_move 0 0 -1`. win98rw keeps its existing wheel input in BH
+of function 03h and event bit 7 for programs using those extensions.
+Function 11h no longer advertises the CuteMouse signature.
 
 By hand: [TESTING.md](TESTING.md), "Shell and programs".

@@ -1,0 +1,106 @@
+{
+  "description": "FATFSD correction, default i486 kernel with H02b default KERNEL32. Local main boots plain 486 20 MiB with the longer host timeout. See docs/BENCH.md.",
+  "main": {
+    "testallroom-c1": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 198.22,
+      "w16fail_refusals": 2,
+      "wav_ms": 41098
+    },
+    "testallroom-c2": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 203.14,
+      "w16fail_refusals": 2,
+      "wav_ms": 44163
+    },
+    "testallroom-c3": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 200.31,
+      "w16fail_refusals": 2,
+      "wav_ms": 42086
+    }
+  },
+  "sha256": {
+    "testallroom.img": "aa474162deefcf8b4f9d67590d427b809d3c7abc8d09e62d5bff8841d63c5418",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "cap/W98RW.SYS": "689ef7b2ed5e21dba1c9a1c3c98f9895ce2cc874ebfe0a18cf93989b985673db",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "testallroom-c1.log": "7587d9738247d62c030af0a88f779f8d1100bbf663b5016a281840c7feacd1c7",
+    "testallroom-c1.wav": "44ffb878b839c2610a438d1902dba67e0ef5abaedaab08c41d02a7371932664c",
+    "testallroom-c1-hd.fsck": "632e5c50307f94d3f3101dd9ce00c8564765f20520f816b5c12ce8f1605c3692",
+    "testallroom-c2.log": "2cdf5a7b40e66aa29bdf8eedd43e390f2e8fdfd661f41a5fa6f4155e6a15286d",
+    "testallroom-c2.wav": "fd8f052848ee2223c57d7d99059d45d7d1f83f9025fb1e2f3f8b707c345dd5ee",
+    "testallroom-c2-hd.fsck": "5e7c143005d6ec96262c70569f8baf791ace2b7e58f9d36078da0ed15a5234cf",
+    "testallroom-c3.log": "6ae90e4d61712987cb9611797d8bc548e72fd00bb3fcb68a51d029ef68997450",
+    "testallroom-c3.wav": "c4e632ffdcea9a7970a31e4951363033d66c59fb4492a0c4db372be005793c00",
+    "testallroom-c3-hd.fsck": "b4e9c111c08e419d5732e4838ee9adc32da9ab98f94b81613cbbbf93ec8d8ef3",
+    "roommake/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "roommake/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "room/NODECAP.EXE": "4ccd97a70061fff66a2e4f3b575c25bd4e93948a521b1baca4d78be035c73b56",
+    "roommake/NODECAP.EXE": "4ccd97a70061fff66a2e4f3b575c25bd4e93948a521b1baca4d78be035c73b56",
+    "room/FATDOS.COM": "89f5a01eaa025736945426a4df9da9cbd23b4049368bfa3a65bc3a293a8913fd",
+    "roommake/FATDOS.COM": "89f5a01eaa025736945426a4df9da9cbd23b4049368bfa3a65bc3a293a8913fd",
+    "room/FATW32.EXE": "82a87369e7b510e923e1d5f3ae6ffe3ad521b1f90166db9da15055a9225651bb",
+    "roommake/FATW32.EXE": "82a87369e7b510e923e1d5f3ae6ffe3ad521b1f90166db9da15055a9225651bb",
+    "room/FSDCAP.EXE": "ce6d975e8a85d63949552da59a62b74a6bce98a582024bdec22116b099cc2ba4",
+    "roommake/FSDCAP.EXE": "ce6d975e8a85d63949552da59a62b74a6bce98a582024bdec22116b099cc2ba4"
+  },
+  "kernel32_pe": {
+    "arch": "i386",
+    "base": "0xbff70000",
+    "size_image": 299008,
+    "imports": [],
+    "exports": 571,
+    "names_ordinals_sha256": "c847860a2eeefd5a8e014c88d6e28f9247b6bc5f88bde524d0075144d6b03862"
+  },
+  "rebuild": {
+    "cpu": "486",
+    "description": "Rebuild in a second clean GNU Make directory with Windows cross tools. Source hashes use LF. See docs/BENCH.md.",
+    "matches": {
+      "roommake/W98RW.SYS": "room/W98RW.SYS",
+      "roommake/KERNEL32.DLL": "room/KERNEL32.DLL",
+      "roommake/NODECAP.EXE": "room/NODECAP.EXE",
+      "roommake/FATDOS.COM": "room/FATDOS.COM",
+      "roommake/FATW32.EXE": "room/FATW32.EXE",
+      "roommake/FSDCAP.EXE": "room/FSDCAP.EXE"
+    },
+    "sources": {
+      "kernel/fatfsd.c": "ac47809e43893faebdd9cfb763a7d030727519e36fdccaa54586f456d0f5115f",
+      "kernel/kfs.c": "5501ef46c8c39f2c7abde58152706569206452d11acd8e93dd3fe4a0b37dbfe2",
+      "kernel/kfs.h": "d17def875ab78d3035eb80d67dfba1777f77f76e405cb5ccf2fba04409c76bf6",
+      "kernel/bcache.c": "9e2e2c83b6eb40840dd5459b1b2d2e457dd50e1eaff570387126bcdf0251f9c3",
+      "tools/diskbg/fsdcap.c": "6db65100f10b414aeb40e1973e41210b7a2a172c9dcf5df21c1f57b8d7824856",
+      "tools/diskbg/nodecap.c": "f26bb4dadd56e13bf33c29e3ca02c0918306b460a52df71a226f7ee0169ca6de",
+      "w32/kernel32/file.c": "355d5d5a6a4c98ff5b6b3b56b6247661c9106683b2bf372213ff4d3b6f640784",
+      "w32/kernel32/profile.c": "8fc9df04ee4eb0c398e2a79999688a3473817ea36dbb8074833149735d66eb39",
+      "tests/fatw32.c": "3ccbc3b0dd33868f666a4541b2310506e3fdc5a77e1dee34ac5f0c918cdd6bf4",
+      "tests/fatdos.asm": "6cdc5cc0c1ca28a8db168fca8982e99a45dcff9d69abe301f69f741b5d61ed89",
+      "mk/tests.mk": "935beff24ad4ea60140459eed1e35bdc5fad5602de7b889e75b3d24099e2bc3a"
+    }
+  }
+}

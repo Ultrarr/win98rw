@@ -25,6 +25,7 @@ Now the kernel writes the same entry ([configmg.md](../cleanroom/configmg.md#a-d
 | `DEVPROBE` line | Windows 98 SE | win98rw |
 |---|---|---|
 | `EnumDisplayDevices 0` | `\\.\Display1`, `Standard PCI Graphics Adapter (VGA)`, flags 15h, the hardware key, `...\Class\Display\0001` | the same with `\\.\DISPLAY1` and `Display\0000` |
+| `EnumDisplayDevices "\\.\DISPLAY1" 0` (the adapter's monitors) and `"\\.\DISPLAY" 0` | not measured yet (H05) | FALSE: no monitor entry |
 | Hardware key: `HardwareID`, `CompatibleIDs`, `HWRevision`, `Class`, `ClassGUID`, `DeviceDesc`, `Mfg`, `Driver` | written | the same values |
 | Hardware key: `Capabilities`, `ConfigFlags`, `FailReason`, `FailReasonID`, `FailReasonString`, `InitAdapterPowerState` | written | not written |
 | Driver key: `DriverDesc`, `MatchingDeviceId` (`PCI\CC_0300`), `DevLoader` (`*vdd`), `Ver` | written | the same values |

@@ -75,6 +75,33 @@ static IMAGE_NT_HEADERS32 *nt_of(u32 base)
     return (IMAGE_NT_HEADERS32 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
 }
 
+/* The executable's static TLS (PE format, .tls section). The template
+ * and index are relocated virtual addresses, the directory is an RVA.
+ * Static DLL slots and TLS callbacks are not implemented here. */
+static int exe_tls_template(struct module *m)
+{
+    IMAGE_OPTIONAL_HEADER32 *opt = &nt_of(m->base)->OptionalHeader;
+    IMAGE_DATA_DIRECTORY *d = &opt->DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+    if (opt->NumberOfRvaAndSizes <= IMAGE_DIRECTORY_ENTRY_TLS || !d->VirtualAddress)
+        return 1;
+    if (d->Size < sizeof(IMAGE_TLS_DIRECTORY32) || d->VirtualAddress > m->size ||
+        sizeof(IMAGE_TLS_DIRECTORY32) > m->size - d->VirtualAddress)
+        return 0;
+    IMAGE_TLS_DIRECTORY32 *tls = (void *)(m->base + d->VirtualAddress);
+    u32 start = tls->StartAddressOfRawData, end = tls->EndAddressOfRawData;
+    u32 raw = end - start, zero = tls->SizeOfZeroFill;
+    if (!raw && !zero)
+        return 1;
+    if (end < start || (raw && (start < m->base || end - m->base > m->size)) ||
+        tls->AddressOfIndex - m->base > m->size - sizeof(DWORD) || raw + zero < raw)
+        return 0;
+    cur->tls_start = start;
+    cur->tls_raw = raw;
+    cur->tls_size = raw + zero;
+    *(DWORD *)tls->AddressOfIndex = 0;
+    return 1;
+}
+
 /* ---------------------------------------------------------- file I/O */
 
 /* A handle is DOS's, or the kernel's (its own disks, api.c) + KH */
@@ -519,6 +546,12 @@ struct src {
     u8 *keep;                   /* the copy being made */
     u32 keep_h;
     struct img *im;
+#ifdef K32_LOADER_TRACE
+    /* Per open file: another load can run while DllMain sleeps.
+     * Explicit f_read calls only. Page-ins and cache misses are counted
+     * in the kernel, and a copy from s->mem does not read a file. */
+    u32 trace, reads, bytes, read_pit;
+#endif
 };
 
 static void img_drop(struct img *im)
@@ -582,6 +615,9 @@ static void src_close(struct src *s, int ok)
 static int src_open(struct src *s, const char *path)
 {
     memset(s, 0, sizeof *s);
+#ifdef K32_LOADER_TRACE
+    s->trace = !stricmp_(path, "C:\\WAITDLL.DLL");
+#endif
     s->h = f_open(path);
     if (s->h < 0)
         return 0;
@@ -637,7 +673,17 @@ static u32 src_read(struct src *s, void *dst, u32 n)
     }
     if (s->dpos != s->pos && f_seek(s->h, s->pos))
         return 0;
+#ifdef K32_LOADER_TRACE
+    u32 start = s->trace ? (u32)k32_counts() : 0;
+#endif
     u32 got = f_read(s->h, dst, n);
+#ifdef K32_LOADER_TRACE
+    if (s->trace) {
+        s->read_pit += (u32)k32_counts() - start;
+        s->reads++;
+        s->bytes += got;
+    }
+#endif
     if (s->keep && s->pos + got <= s->size)
         memcpy(s->keep + s->pos, dst, got);
     s->pos += got;
@@ -842,6 +888,12 @@ static struct module *load_file(const char *path, DWORD *err)
 {
     struct src f;
     u32 n;
+#ifdef K32_LOADER_TRACE
+    /* WAITPROB loads its private DLL by absolute path. The PIT runs at
+     * 1193182 Hz even on a 486 without a TSC. Time through mapping and
+     * relocation, before binding imports or entering DllMain. */
+    u32 start = !stricmp_(path, "C:\\WAITDLL.DLL") ? (u32)k32_counts() : 0;
+#endif
     if (probe_on && !stricmp_(path, probe_path)) {
         f = probe;
         n = probe_n;
@@ -919,6 +971,13 @@ static struct module *load_file(const char *path, DWORD *err)
     src_close(&f, 1);
     if (base != nt->OptionalHeader.ImageBase)
         relocate(base, nt);
+#ifdef K32_LOADER_TRACE
+    if (f.trace) {
+        u32 elapsed = (u32)k32_counts() - start;
+        klog("LOADTRACE map tid=%u paged=%d reads=%u bytes=%u read_pit=%u map_pit=%u\r\n",
+             k32_self()->tid, pg, f.reads, f.bytes, f.read_pit, elapsed);
+    }
+#endif
     int shared = base >= SHARED_ARENA && !image;
     struct module *m = HeapAlloc(shared || image ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
     if (!m) {
@@ -1163,7 +1222,15 @@ static void mod_detach(struct module *m)
 {
     if (m->attached && m->is_dll && m->entry) {
         m->attached = 0;
+#ifdef K32_LOADER_TRACE
+        int trace = !stricmp_(m->path, "C:\\WAITDLL.DLL");
+        u32 start = trace ? (u32)k32_counts() : 0;
+#endif
         ((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_DETACH, NULL);
+#ifdef K32_LOADER_TRACE
+        if (trace)
+            klog("LOADTRACE detach tid=%u callback_pit=%u\r\n", k32_self()->tid, (u32)k32_counts() - start);
+#endif
     }
 }
 
@@ -1242,6 +1309,11 @@ struct module *pe_load(const char *name, DWORD *err)
     if (!m)
         return NULL;
     if (!exe_mod && !m->is_dll) {
+        if (!exe_tls_template(m)) {
+            *err = ERROR_BAD_EXE_FORMAT;
+            load_undo(own_was, shared_was);
+            return NULL;
+        }
         exe_mod = m;
         dbg_process_start(m);           /* a debugger hears of the process first */
     } else if (!m->shared) {
@@ -1260,12 +1332,20 @@ struct module *pe_load(const char *name, DWORD *err)
             return NULL;
         }
     } else if (m->is_dll && m->entry) {
+#ifdef K32_LOADER_TRACE
+        int trace = !stricmp_(m->path, "C:\\WAITDLL.DLL");
+        u32 start = trace ? (u32)k32_counts() : 0;
+#endif
         if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, ATTACH_RESERVED)) {
             dbg("k32: %s: DllMain failed\n", m->name);
             *err = ERROR_DLL_INIT_FAILED;
             load_undo(own_was, shared_was);
             return NULL;
         }
+#ifdef K32_LOADER_TRACE
+        if (trace)
+            klog("LOADTRACE attach tid=%u callback_pit=%u\r\n", k32_self()->tid, (u32)k32_counts() - start);
+#endif
         m->attached = 1;
         static u32 seq;
         m->attach_seq = ++seq;

@@ -1,0 +1,630 @@
+{
+ "source": "lab on top of fa25ce2",
+ "platform": "QEMU 8.2.2 TCG 486, IDE, Cirrus, two null UARTs, no network or icount. GCC 13.3 and MinGW host build of the lab kernel. SHA-256 hashes.",
+ "disk": "131072 bytes per second between [slow] and [fast], unlimited otherwise. VTDATA.BIN has 12 MiB.",
+ "kernel": {
+  "W98RW.SYS": "97e5a88c4b4bb37589a90cb21f63cfc015e8652cd0130bcf1299e3ed314ee3a6",
+  "KERNEL32.DLL": "df3210aab73a816a7b69ad1f24b72e9cd8ca18d875b3b5c733ef7d2c56a7c3f9",
+  "kernel.map": "513dabf8797d35b5f3b71d7e91af65b0ed27f62aa5dbeb7926de692c11797337"
+ },
+ "guests": {
+  "VTTEST.EXE": "644af04238680a6798f35bcc528354ba026043f7219703c5eeeafb754021a5b6",
+  "lost/VTTEST.EXE": "32e3648e3de73bcff6d82c8d7a859c343719a50708f68356d69baba4b357506b",
+  "TAILVXD.VXD": "e6a0f90017ee11126e4644b7c6e0e849d4211c5a4bac9cfa066ef661bfe3f6e8"
+ },
+ "traces": {
+  "1": "OIYOW1G1[slow]!Z term=1 wait=258 code=77  held=258 code=77 [fast]P0R1C final=0 code=77 LCUK",
+  "2": "OIYOW1G1[slow]!Z term=1 wait=258 code=77  held=258 code=77 [fast]P0R1C final=0 code=77 LCUK",
+  "3": "OIYOW1G1[slow]!Z term=1 wait=258 code=77  fresh=1 beat=0 held=258 code=77 [fast]P0R1C final=0 code=77 LCUK",
+  "4": "OIYOW1G1!YOW2G2!Z term=1 wait=258 code=77 Z term=1 wait=258 code=78 P1R2C first=2 final=0 code=78  mid=258 code=77 P0R1C final=0 code=77 LCUK",
+  "5": "OIYOW1G1!YOW2G2!Z term=1 wait=258 code=77 Z term=1 wait=258 code=78 P0R1C first=1 final=0 code=77  mid=258 code=78 P0R2C final=0 code=78 LCUK",
+  "6": "OIYOW1G1!YOW2G2!P0R2X2C final=0 code=42 Z term=1 wait=258 code=77 P0R1C final=0 code=77 LCUK",
+  "7": "OIYOW1G1!Z term=1 wait=258 code=77 LCKOT0R1C final=0 code=77 LCUK",
+  "8": "OIYOW1G1!E wait=258 code=42  held=258 code=42 P0R1C final=0 code=42 LCUK",
+  "9": "YOIYOW2G2!!Z term=1 wait=258 code=77 C final=0 code=5  orphan=258 code=77 OP0R2C final=0 code=77 LCUK",
+  "10": "OILCUKOT0YOW1R1X1G1C! final=0 code=42 LCK",
+  "11": "OIYOW1G1!YOW2G2!Z term=1 wait=258 code=77 Z term=1 wait=258 code=78 P0R2C final=0 code=78  late=258 code=77 ms=<elapsed>",
+  "12": "OYOW1G1!P0R1X1C final=0 code=42 YOW2G2!Z term=1 wait=258 code=78 P0R2C final=0 code=78 LCK"
+ },
+ "win98rw_counters": {
+  "1": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 1,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "2": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 1,
+    "io": 1,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "3": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "4": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 1,
+    "waiting": 1
+   },
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "5": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 1,
+    "waiting": 1
+   },
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "6": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 0,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 1,
+    "waiting": 1
+   },
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "7": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "8": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 1,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "9": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "10": [
+   {
+    "parked": 0,
+    "resumed": 0,
+    "early": 1,
+    "forced": 0,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ],
+  "11": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 1,
+    "waiting": 1
+   }
+  ],
+  "12": [
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 0,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   },
+   {
+    "parked": 1,
+    "resumed": 1,
+    "early": 0,
+    "forced": 1,
+    "allocated": 1,
+    "released": 1,
+    "active": 0,
+    "io": 0,
+    "freed": 0,
+    "self": 0,
+    "owners": 0,
+    "waiting": 0
+   }
+  ]
+ },
+ "boots": [
+  {
+   "system": "Windows 98 SE",
+   "ram_MiB": 20,
+   "log": "08aca708db87f983e7dffecde668b5453304e3f3616c8989c99949f8bf788dce",
+   "result": "PASS",
+   "rounds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ]
+  },
+  {
+   "system": "Windows 98 SE",
+   "ram_MiB": 20,
+   "log": "08aca708db87f983e7dffecde668b5453304e3f3616c8989c99949f8bf788dce",
+   "result": "PASS",
+   "rounds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ]
+  },
+  {
+   "system": "Windows 98 SE",
+   "ram_MiB": 20,
+   "log": "5ef8ee39ed3672f0075d382460848eba0fa1ffe764181a0a65f272cca45c6ded",
+   "result": "PASS",
+   "rounds": [
+    11
+   ],
+   "held_ms": 31664
+  },
+  {
+   "system": "Windows 98 SE",
+   "ram_MiB": 20,
+   "log": "08714d5a19c34a8a323361830a89953cc419eab4ed8ebeb4330794bf241944d0",
+   "result": "PASS",
+   "after_end_task": "C",
+   "rounds": [
+    11
+   ],
+   "held_ms": 31732
+  },
+  {
+   "system": "win98rw lab",
+   "ram_MiB": 20,
+   "log": "edd820ff87567055c6b53cc3aca5e9f6d8b2461670c72d34b0adff93feb5d8b9",
+   "result": "PASS",
+   "rounds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "depth": [
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    576
+   ],
+   "fsck_exit": 0,
+   "reader_waiting_when_stopped": true,
+   "slot_reused_under_the_request": true
+  },
+  {
+   "system": "win98rw lab",
+   "ram_MiB": 8,
+   "log": "b9a0ea1f3d5fff81f9716ac5ee52138637b8bc0e8b16c0ebc168974ed4226f12",
+   "result": "PASS",
+   "rounds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "depth": [
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    576
+   ],
+   "fsck_exit": 0,
+   "reader_waiting_when_stopped": false,
+   "slot_reused_under_the_request": false
+  },
+  {
+   "system": "win98rw lab",
+   "ram_MiB": 8,
+   "log": "1f1d5e7146c1dc415b3be44c93eeffcf8ea08c8febc82c3a4f852651cc46e773",
+   "result": "PASS",
+   "rounds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "depth": [
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    576
+   ],
+   "fsck_exit": 0,
+   "reader_waiting_when_stopped": false,
+   "slot_reused_under_the_request": false
+  },
+  {
+   "system": "win98rw lab",
+   "ram_MiB": 8,
+   "log": "e220f0b0dce82fa0cf56d2a623951626b77fff7e8de51f13505da9c8368a9503",
+   "result": "PASS",
+   "rounds": [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10
+   ],
+   "depth": [
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    1052,
+    576
+   ],
+   "fsck_exit": 0,
+   "reader_waiting_when_stopped": true,
+   "slot_reused_under_the_request": true
+  },
+  {
+   "system": "win98rw lab",
+   "ram_MiB": 20,
+   "log": "a3b8bb6b0b04b2d4d26fe97eedb0032be59d6830de066b7230bdfa873f8a0b19",
+   "result": "PASS",
+   "rounds": [
+    11,
+    12
+   ],
+   "depth": [
+    896,
+    896
+   ],
+   "fsck_exit": 0,
+   "held_ms": 31500
+  },
+  {
+   "system": "win98rw lab",
+   "ram_MiB": 8,
+   "log": "102d5bcdc7e2e48053ec1189f8dccf2ee9ef804ce4c2ce740d2b2ef3d95c6654",
+   "result": "PASS",
+   "rounds": [
+    11,
+    12
+   ],
+   "depth": [
+    896,
+    896
+   ],
+   "fsck_exit": 0,
+   "held_ms": 31500
+  }
+ ],
+ "ordinary_kernel": {
+  "W98RW.SYS": "fe1f0fdf1b8f1ac49998677ea2b956ac650f62b8b741cf3b1c5655ddaf68f018",
+  "log": "a0e375d235119bdfbf3d9730c7a2ef1a2c91d9ec73e297adf79c8107ac981d38",
+  "result": "Stops in round 1: nothing signalled it. As expected."
+ },
+ "se_after_a_lost_post": "ExitWindowsEx(EWX_REBOOT) from the parent. SE reports that VTTEST does not respond. No restart by the 240 s limit without input, or by 280 s after End Task and OK. End Task closed the parent handle (C). No driver return or unload followed. The desktop was still drawn.",
+ "regressions": {
+  "note": "Same lab kernel. Each log passed its checker, 24 volumes a read-only FAT check. The two VDTEST lost boots ran on snapshots whose base hashes stayed the same.",
+  "logs": {
+   "QUEUEVXD": {
+    "8": "a78fb77d644726396b47e2e77829aa189c0817709eaf5a22c00a0e1b842889e6",
+    "20": "00c1bcc7d65b72cb5ed9f0f74d7e1d26c90d57d98a283038ae5c3fdd50d4a370"
+   },
+   "SCALEVXD": {
+    "8": "9762d1a1663663598ccabac1668bb10eef40fac78312635348bf81fc5e3c326c",
+    "20": "2be1b487db18eb521ab0f8ada66d703ebf73037b8987848cbba645bd69e89f8b"
+   },
+   "RACEVXD": {
+    "8": "43b4335876966e8a90b91c0366c1179cdeee72845b8b84d34a77c43ad0f14914",
+    "20": "46aba8c0ad993d77ba5ad63d2efcbee400efb3bc9a826c1d45f0bfab546f0257"
+   },
+   "BURSTVXD": {
+    "8": "c6d45bc9e65251680c3c7445307c590121c9af67def10743fc07e88551e7308e",
+    "20": "2268c7e285b554d2d5c3ff9d76d376800cbe25eac144ab0de2b21310ac6f75cc"
+   },
+   "LIFEVXD": {
+    "8": "165eec4573dcc7cee9629b912d36043bd7e0b7ec3cceb21885ef28b1b026c3aa",
+    "20": "f44abfec3e6feb9aa24ac6792ad27ac156e395bbbe3e42eff06029eac903629e"
+   },
+   "VXTEST": {
+    "8": "a2e32590712d22e7ed5a61a15867241bddf9629b090be6930cc9d51e1e9f8d77",
+    "20": "400ae4d633cfe1fdef13c66202b849696948f41b689d9873ea7473a9099afab7"
+   },
+   "VCTEST": {
+    "8": "5230ca9332fb1025df4b4c97f2a4ef660669038f6dccf65707ca54a7a3092c91",
+    "20": "87667f4a6f208d27e8adf64a84d7032f07e9090b034664ba3e917435c46c4f2d"
+   },
+   "VCTEST late post": {
+    "8": "152a39b01e203c64bdac18b55b88e0820c16241289db13e823dfc29a62be02c2",
+    "20": "12e6df95634f4c3e0d83c34de249b89db72dacabe2042725e0ae9593e52bab3f"
+   },
+   "VCTEST suspended": {
+    "8": "009853d20a57a8438297e41ea2400dfef7d114fa3312e152ea654bafb22bcb7e",
+    "20": "a32aef35f230d6414313af32f50e78e0d611364fd736fb1528248e4e4d44138e"
+   },
+   "VCTEST primary": {
+    "8": "364fddcadc203b86c99973ad869f666ef5b8d8f77da0004efbf43185dfbce94b",
+    "20": "f8a2c06246315b5f7f9b777773cb804528e316eb6637f4d5f8ce37ec8f385d3f"
+   },
+   "VDTEST": {
+    "8": "70e84ee1df9336d9965477c7e348caa8bf75a334fc6b60658953d8a8e14c5e86",
+    "20": "b44c5733de451e06cff2b882d70269969c9fb8c1ce8c00c9a1b16dd49e3bef53"
+   },
+   "VOTEST": {
+    "8": "8760eb3549d81e0620f8f2cf0a35ce734c5ade429c62abf350abf8a6d3b1b758",
+    "20": "99ee9fb31086bec72d008163960295e793f4545965952c8c75382f66bf5b0c25"
+   },
+   "VDTEST lost post": {
+    "8": "f72d63118265cc2fa935bbf6b99d63397744b9d917e7f453730421fb618b6400",
+    "20": "87167e31072e545e0a13608e3628ab3283de4b8a150d566fc7a21bc41f4fb10a"
+   }
+  }
+ },
+ "ordinary_calls": {
+  "platform": "VPTEST, -icount shift=5,sleep=off, 20 MiB, two guests at a time, three boots per pair. Each value pair is reverse, counts.",
+  "median_block_ticks": {
+   "ordinary": [
+    6517,
+    5745
+   ],
+   "previous_lab": [
+    6683,
+    5907
+   ],
+   "this_lab": [
+    6683,
+    5907
+   ]
+  },
+  "us_per_call": {
+   "ordinary": [
+    42.671,
+    37.616
+   ],
+   "previous_lab": [
+    43.758,
+    38.677
+   ],
+   "this_lab": [
+    43.758,
+    38.677
+   ]
+  }
+ },
+ "disk_drivers": {
+  "platform": "VQ_TRACE_WAIT=1 lab and ordinary kernel, 20 MiB, native and with ESDI_506.PDR, VOLTRACK.VXD, CDTSD.VXD and CDVSD.VXD.",
+  "logs": {
+   "ord-native": "367e0b21b4260ec9606daf0c4034e6208d1e7cd25d553712e61b74f7f34e32bf",
+   "ord-se": "d33a355588a5c5542130e662f192691ba9005864143d89df1919945c008c913f",
+   "tr-native": "be6f3ec841e850932b7d59edfbff1c9e097a2cf7704dd46b69ffb72b5d8cc331",
+   "tr-se": "160effd000f9b61d5ea8bc54eb2b0d04a9a73112c9e56e728c25f1dd2b5f110d"
+  },
+  "external_calldown_depths": {
+   "ESDI_506": [
+    817,
+    92,
+    344,
+    92,
+    92
+   ],
+   "VOLTRACK": [
+    288,
+    953,
+    168,
+    184,
+    184,
+    184,
+    184
+   ],
+   "CDTSD": [
+    144
+   ]
+  },
+  "semaphore_waits_from": [
+   "TESTVXD",
+   "DIOCTEST"
+  ]
+ }
+}

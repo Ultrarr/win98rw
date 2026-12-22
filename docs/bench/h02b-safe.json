@@ -1,0 +1,865 @@
+{
+  "commit": "ce08798+safe",
+  "description": "H02b default without post-drain pass. Cold controls interleaved with H02a. See docs/BENCH.md.",
+  "sha256": {
+    "waitcoldg-st1.log": "d3537af3c39a1751c359baa026323ecb3ca99cba166bf11308ef909e2ad06d8e",
+    "waitcoldg-st2.log": "ea8dcef3f0ca0081965aa186fdcf9fb43b9db6c189ccaa84f0b7f1e5fd90e481",
+    "waitcoldg-st3.log": "d47d942e80d43d70fa9b9f0a4e04a03f92b915d364b0ff6fcaa5955c10dd5c48",
+    "waitcoldg.img": "838b411a2a62ada9f2d5e15ded32d5924800746a9b7f4958d32151f5460ca3d4",
+    "waitcolds-st1.log": "9034913abf42d5d049490e2b806308019ef24f7eaf7749fe5664b7f8afe04bf3",
+    "waitcolds-st2.log": "999e03ffb949e8861e34abeabd21e3df24d765e678328d1413c53a7dfcb293ed",
+    "waitcolds-st3.log": "5155e6614f3c1acd4aeca9821afbb7ec15c5858a1bb6cf1c965ed2928185e217",
+    "waitcolds.img": "4f848fc25bd18e83d1ef937ac711a80cc72371db419cb78ceba44e2c75f2d3b7",
+    "waittimeg-st1.log": "02e937b2444a8d72207d6e2be34e8c58fa596dbb5dc6868b56e3b5479deb62ef",
+    "waittimeg-st2.log": "0c81f5f08266ef4a276914eeb558ce628fef5cbf32329562564c59bc9effff96",
+    "waittimeg-st3.log": "4b93e9a9aa807e20d87c3317204cc0105ad600b5cfc07938eb65605b80476130",
+    "waittimeg.img": "d2cd076ab43eb6390af57a268d6e7820e5c183851063d2602bd9a34ceaab3ea8",
+    "waittimes-st1.log": "bc788427e16de1b862f9ada05edc1364847493bd5e398359c12033973f5a3a69",
+    "waittimes-st2.log": "dbb6fc28ef17dc136480828cc5be8bb9cdee5fc46d264f1b8f2e4d25e1eb83ab",
+    "waittimes-st3.log": "bae4fb8423963c09d7701814fc55b8bc11105dcc4ee18b1c9baa277d922f6d9f",
+    "waittimes.img": "6baa36459f405d61582d60e3b5ddc23d892dddbb1c87de43a725c88550bd0606",
+    "mem0s-1.log": "2e53bd76a2e2aeff9b86182c6bcc88a398a5a57d22676bb973886a2550e0d78a",
+    "mem0s-2.log": "61b4f0f4a000da4ca3e725af56cfdd255bcec09c9d9077741fc0872b07bbfb20",
+    "mem0s-3.log": "af062a5534718d3855549e2b1c41d1c938619f153c5e486d35037c6189c2d0eb",
+    "mem0s.img": "62f8aef8bbd31c660061917aecc9328d9767984569ed8c5cea0d1b9648f9e4b0",
+    "testalls-c1.log": "7d9511946fa4d790ac4cf67408501b80a0c59148522bfa314a34155e7da543d8",
+    "testalls-c1.wav": "9d6df681078a9a470b0e6118d770b72b46cbbd83ffcd2fb6237847c72bf74ac9",
+    "testalls-c1-hd.fsck": "b029f10dc4ea3e51050ebc3f2f62fad4080206403d06f7104903aa48a8e778a0",
+    "testalls-c2.log": "b653ef0dbe4bc6b7aa73c3b766fdd6d03caeba9339454923ce47481e009cc477",
+    "testalls-c2.wav": "d81a1b125fe07c295e49ce4120cb1f87862ed75972a301c4fda2ad8e410127d6",
+    "testalls-c2-hd.fsck": "11265854797575743b2d9d42bae313db947bd604254cec84ca9c3fb0d20b599a",
+    "testalls-c3.log": "11c17eaa772d4ff480962f285210b2a98a398de724567247fc3c66a31f534d82",
+    "testalls-c3.wav": "5907aaba8f773c154251c66ab4bbea58eb463a45d0af3b19a56c6a683fe6e417",
+    "testalls-c3-hd.fsck": "b08fdcb6a150d6884209f92a5dfe17a1f43425376f9dd5a635d99ac126818b32",
+    "bench0g-st1.log": "c07bb7b7ac3bcf3dc86afd52b787a69ce8e7830de4cb973244e006576e02655c",
+    "bench0s-st1.log": "9fdf258a7ae1dc9b6abf303ce7b53d6f32ecba73b0b927d7dec2fb102ad7f6fc",
+    "bench0g-st2.log": "83824ebbc8b5bc95ceae865c9f2cc69456458ace0dd23e22aa5e8b10346a5251",
+    "bench0s-st2.log": "fe6adc0233afe70147d8b2293c41a8c9da312f2487983b0a929e9847526d3e65",
+    "bench0g-st3.log": "81e96f19b56c405a8979f19a1902bffc8e987b4e65035ea559611874aa85f0ef",
+    "bench0s-st3.log": "384eddc6ae8fa77ed4852ad22684682211ac2d3afa8f8afbced3395f123d21a5",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "testalls.img": "ea73757f3ab9c622cdc23f2078266745b7d1e8311d9e362cc3596f1e294317d9",
+    "bench0s.img": "4bea79788ff9b93056f43b60886f681a9561e0b8a235f254aa07985f073f095f",
+    "bench0g.img": "da93b5a6897a856efd3c9c0c1873f5957544f621ef8f01767b81735451139a69"
+  },
+  "control": {
+    "wait-cold": {
+      "contender.ms": [101, 101, 108],
+      "first.ms": [4, 3, 2],
+      "first.peer": [0, 0, 0],
+      "first.gap_ms": [4, 3, 2],
+      "first.ticks": [2, 2, 2],
+      "first.late_ms": [0, 0, 0],
+      "flush_large.ms": [76, 76, 78],
+      "flush_large.peer": [0, 0, 0],
+      "flush_large.gap_ms": [76, 76, 78],
+      "flush_large.ticks": [3, 3, 3],
+      "flush_large.late_ms": [67, 67, 68],
+      "flush_small.ms": [9, 8, 8],
+      "flush_small.peer": [0, 0, 0],
+      "flush_small.gap_ms": [9, 8, 8],
+      "flush_small.ticks": [2, 2, 2],
+      "flush_small.late_ms": [0, 0, 0],
+      "hold.ms": [102, 102, 109],
+      "hold.peer": [3167264, 3865755, 3211857],
+      "hold.gap_ms": [2, 2, 2],
+      "hold.ticks": [10, 12, 12],
+      "hold.late_ms": [4, 1, 6],
+      "idle.ms": [255, 256, 256],
+      "idle.peer": [5618962, 6983257, 8233285],
+      "idle.gap_ms": [4, 3, 3],
+      "idle.ticks": [25, 25, 26],
+      "idle.late_ms": [7, 8, 3],
+      "ini.ms": [182, 178, 182],
+      "ini.peer": [1505588, 3303765, 2755369],
+      "ini.gap_ms": [6, 6, 5],
+      "ini.ticks": [18, 18, 18],
+      "ini.late_ms": [5, 4, 5],
+      "large.ms": [563, 562, 543],
+      "large.peer": [0, 0, 0],
+      "large.gap_ms": [563, 562, 543],
+      "large.ticks": [3, 3, 3],
+      "large.late_ms": [553, 552, 534],
+      "memory.before_kb": [14804, 14804, 14804],
+      "memory.loaded_min_kb": [14788, 14788, 14788],
+      "memory.after_kb": [14804, 14804, 14804],
+      "small.ms": [2, 2, 3],
+      "small.peer": [0, 0, 0],
+      "small.gap_ms": [2, 2, 3],
+      "small.ticks": [2, 2, 2],
+      "small.late_ms": [0, 0, 0],
+      "warm.ms": [135, 90, 94],
+      "warm.peer": [1270453, 2406719, 1654682],
+      "warm.gap_ms": [15, 12, 13],
+      "warm.ticks": [14, 10, 10],
+      "warm.late_ms": [4, 1, 3]
+    },
+    "write_and_flush_ms": {
+      "wait-cold": [639, 638, 621],
+      "wait-cold-tsc": [1877, 1881, 1879]
+    },
+    "wait-cold-tsc": {
+      "contender.ms": [310, 601, 548],
+      "first.ms": [4, 3, 3],
+      "first.peer": [0, 0, 0],
+      "first.gap_ms": [4, 3, 3],
+      "first.ticks": [2, 2, 2],
+      "first.late_ms": [1, 0, 0],
+      "first.ticks_ms": [3, 2, 2],
+      "flush_large.ms": [247, 253, 251],
+      "flush_large.peer": [0, 0, 0],
+      "flush_large.gap_ms": [247, 253, 251],
+      "flush_large.ticks": [3, 3, 2],
+      "flush_large.late_ms": [238, 243, 241],
+      "flush_large.ticks_ms": [80, 77, 79],
+      "flush_small.ms": [15, 16, 14],
+      "flush_small.peer": [0, 0, 0],
+      "flush_small.gap_ms": [15, 16, 14],
+      "flush_small.ticks": [2, 3, 2],
+      "flush_small.late_ms": [6, 6, 5],
+      "flush_small.ticks_ms": [8, 10, 9],
+      "hold.ms": [312, 602, 549],
+      "hold.peer": [1436280, 4400128, 4069974],
+      "hold.gap_ms": [4, 2, 2],
+      "hold.ticks": [12, 13, 12],
+      "hold.late_ms": [36, 63, 67],
+      "hold.ticks_ms": [101, 111, 102],
+      "idle.ms": [810, 894, 816],
+      "idle.peer": [6006930, 6530557, 4686946],
+      "idle.gap_ms": [2, 1, 2],
+      "idle.ticks": [27, 27, 27],
+      "idle.late_ms": [40, 61, 39],
+      "idle.ticks_ms": [252, 252, 255],
+      "ini.ms": [485, 603, 718],
+      "ini.peer": [2301197, 3742211, 4650451],
+      "ini.gap_ms": [25, 12, 12],
+      "ini.ticks": [18, 18, 18],
+      "ini.late_ms": [32, 48, 60],
+      "ini.ticks_ms": [170, 164, 165],
+      "large.ms": [1630, 1628, 1628],
+      "large.peer": [0, 0, 0],
+      "large.gap_ms": [1630, 1628, 1628],
+      "large.ticks": [3, 3, 3],
+      "large.late_ms": [1620, 1618, 1619],
+      "large.ticks_ms": [603, 545, 563],
+      "memory.before_kb": [14804, 14804, 14804],
+      "memory.loaded_min_kb": [14788, 14788, 14788],
+      "memory.after_kb": [14804, 14804, 14804],
+      "small.ms": [5, 5, 3],
+      "small.peer": [0, 0, 0],
+      "small.gap_ms": [5, 5, 3],
+      "small.ticks": [2, 2, 2],
+      "small.late_ms": [1, 1, 0],
+      "small.ticks_ms": [3, 3, 3],
+      "warm.ms": [210, 255, 267],
+      "warm.peer": [578966, 1386773, 1504268],
+      "warm.gap_ms": [16, 17, 14],
+      "warm.ticks": [13, 10, 10],
+      "warm.late_ms": [36, 50, 57],
+      "warm.ticks_ms": [122, 97, 91],
+      "tsc_per_ms": [2700022, 2700018, 2699976]
+    },
+    "commit": "ce08798+prev-safe",
+    "cpu": "486",
+    "dlls": ["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL"],
+    "profiles": {
+      "486-20m": {
+        "boot_ms": 2871.729,
+        "used_kb": 5012,
+        "free_kb": 15468,
+        "idle_cpu_pct": 0.51,
+        "launch_exit_ms": 5.385,
+        "launch_window_ms": 12.409,
+        "launch_fm_ready_ms": 52.663,
+        "ui_window_ms": 3.899,
+        "ui_post_us": 44.3,
+        "ui_send_us": 93.5,
+        "file_open_us": 307.1,
+        "file_find_us": 2999.0,
+        "file_small_us": 826.4,
+        "file_write_ms": 10.451,
+        "file_read_ms": 7.381,
+        "dll_kb": 1024,
+        "kernel_kb": 614,
+        "icount_shift": 5,
+        "ram_mb": 20
+      }
+    },
+    "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+    "system": "win98rw",
+    "samples": {
+      "boot_ms": [2869.902, 2915.469, 2871.729],
+      "used_kb": [5012, 5012, 5012],
+      "free_kb": [15468, 15468, 15468],
+      "idle_cpu_pct": [0.51, 0.473, 0.535],
+      "launch_exit_ms": [5.385, 5.468, 5.385],
+      "launch_window_ms": [12.409, 12.409, 12.409],
+      "launch_fm_ready_ms": [52.663, 52.663, 52.663],
+      "ui_window_ms": [3.899, 3.882, 3.899],
+      "ui_post_us": [44.3, 44.4, 44.3],
+      "ui_send_us": [93.5, 93.5, 93.5],
+      "file_open_us": [307.1, 307.1, 307.1],
+      "file_find_us": [2998.8, 2999.0, 2999.0],
+      "file_small_us": [826.4, 826.1, 826.4],
+      "file_write_ms": [10.451, 10.451, 10.451],
+      "file_read_ms": [7.381, 7.381, 7.381],
+      "dll_kb": [1024, 1024, 1024],
+      "kernel_kb": [614, 614, 614]
+    },
+    "worst": {
+      "boot_ms": 2915.469,
+      "used_kb": 5012,
+      "free_kb": 15468,
+      "idle_cpu_pct": 0.535,
+      "launch_exit_ms": 5.468,
+      "launch_window_ms": 12.409,
+      "launch_fm_ready_ms": 52.663,
+      "ui_window_ms": 3.899,
+      "ui_post_us": 44.4,
+      "ui_send_us": 93.5,
+      "file_open_us": 307.1,
+      "file_find_us": 2999.0,
+      "file_small_us": 826.4,
+      "file_write_ms": 10.451,
+      "file_read_ms": 7.381,
+      "dll_kb": 1024,
+      "kernel_kb": 614
+    },
+    "runs": [
+      {
+        "run": "bench0g-st1",
+        "strict": {
+          "fixed": 1,
+          "parent": 0
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench0g-st2",
+        "strict": {
+          "fixed": 1,
+          "parent": 0
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench0g-st3",
+        "strict": {
+          "fixed": 1,
+          "parent": 0
+        },
+        "behind_se": false
+      }
+    ]
+  },
+  "wait-cold": {
+    "contender.ms": [102, 108, 103],
+    "first.ms": [2, 2, 2],
+    "first.peer": [0, 0, 0],
+    "first.gap_ms": [2, 2, 2],
+    "first.ticks": [2, 2, 2],
+    "first.late_ms": [0, 0, 0],
+    "flush_large.ms": [72, 80, 77],
+    "flush_large.peer": [0, 0, 0],
+    "flush_large.gap_ms": [72, 80, 77],
+    "flush_large.ticks": [3, 3, 3],
+    "flush_large.late_ms": [63, 71, 67],
+    "flush_small.ms": [10, 9, 9],
+    "flush_small.peer": [0, 0, 0],
+    "flush_small.gap_ms": [10, 9, 9],
+    "flush_small.ticks": [3, 2, 3],
+    "flush_small.late_ms": [1, 0, 0],
+    "hold.ms": [105, 110, 104],
+    "hold.peer": [3109629, 4449122, 3773831],
+    "hold.gap_ms": [4, 3, 2],
+    "hold.ticks": [12, 12, 12],
+    "hold.late_ms": [4, 4, 1],
+    "idle.ms": [251, 250, 254],
+    "idle.peer": [7629971, 8038881, 5177888],
+    "idle.gap_ms": [2, 3, 5],
+    "idle.ticks": [26, 26, 26],
+    "idle.late_ms": [2, 4, 2],
+    "ini.ms": [192, 177, 172],
+    "ini.peer": [2494835, 3282741, 3053619],
+    "ini.gap_ms": [6, 5, 5],
+    "ini.ticks": [18, 18, 18],
+    "ini.late_ms": [6, 3, 2],
+    "large.ms": [548, 547, 536],
+    "large.peer": [0, 0, 0],
+    "large.gap_ms": [548, 547, 536],
+    "large.ticks": [3, 2, 3],
+    "large.late_ms": [538, 537, 526],
+    "memory.before_kb": [14804, 14804, 14804],
+    "memory.loaded_min_kb": [14788, 14788, 14788],
+    "memory.after_kb": [14804, 14804, 14804],
+    "small.ms": [2, 3, 2],
+    "small.peer": [0, 0, 0],
+    "small.gap_ms": [2, 3, 2],
+    "small.ticks": [2, 2, 2],
+    "small.late_ms": [0, 0, 0],
+    "warm.ms": [82, 94, 93],
+    "warm.peer": [1160831, 1990886, 2436782],
+    "warm.gap_ms": [18, 14, 14],
+    "warm.ticks": [9, 10, 10],
+    "warm.late_ms": [6, 3, 3]
+  },
+  "write_and_flush_ms": {
+    "wait-cold": [620, 627, 613],
+    "wait-cold-tsc": [1861, 1863, 1887]
+  },
+  "wait-cold-tsc": {
+    "contender.ms": [670, 562, 477],
+    "first.ms": [3, 3, 3],
+    "first.peer": [0, 0, 0],
+    "first.gap_ms": [3, 3, 3],
+    "first.ticks": [2, 2, 2],
+    "first.late_ms": [0, 0, 0],
+    "first.ticks_ms": [2, 2, 2],
+    "flush_large.ms": [234, 235, 259],
+    "flush_large.peer": [0, 0, 0],
+    "flush_large.gap_ms": [234, 235, 259],
+    "flush_large.ticks": [3, 3, 3],
+    "flush_large.late_ms": [224, 225, 249],
+    "flush_large.ticks_ms": [79, 73, 80],
+    "flush_small.ms": [15, 16, 16],
+    "flush_small.peer": [0, 0, 0],
+    "flush_small.gap_ms": [15, 16, 16],
+    "flush_small.ticks": [2, 2, 2],
+    "flush_small.late_ms": [7, 7, 7],
+    "flush_small.ticks_ms": [7, 8, 9],
+    "hold.ms": [671, 563, 479],
+    "hold.peer": [4892870, 4145371, 3386727],
+    "hold.gap_ms": [3, 2, 4],
+    "hold.ticks": [12, 12, 13],
+    "hold.late_ms": [69, 71, 60],
+    "hold.ticks_ms": [110, 101, 110],
+    "idle.ms": [925, 834, 1028],
+    "idle.peer": [6535806, 6208731, 7644991],
+    "idle.gap_ms": [1, 2, 2],
+    "idle.ticks": [27, 27, 27],
+    "idle.late_ms": [51, 38, 56],
+    "idle.ticks_ms": [252, 251, 252],
+    "ini.ms": [512, 752, 655],
+    "ini.peer": [3033552, 5014553, 4238309],
+    "ini.gap_ms": [12, 11, 14],
+    "ini.ticks": [18, 18, 18],
+    "ini.late_ms": [46, 59, 60],
+    "ini.ticks_ms": [163, 164, 163],
+    "large.ms": [1627, 1628, 1628],
+    "large.peer": [0, 0, 0],
+    "large.gap_ms": [1627, 1628, 1628],
+    "large.ticks": [3, 3, 3],
+    "large.late_ms": [1617, 1618, 1618],
+    "large.ticks_ms": [574, 544, 541],
+    "memory.before_kb": [14804, 14804, 14804],
+    "memory.loaded_min_kb": [14788, 14788, 14788],
+    "memory.after_kb": [14804, 14804, 14804],
+    "small.ms": [5, 5, 12],
+    "small.peer": [0, 0, 0],
+    "small.gap_ms": [5, 5, 12],
+    "small.ticks": [2, 2, 2],
+    "small.late_ms": [1, 1, 8],
+    "small.ticks_ms": [3, 3, 4],
+    "warm.ms": [247, 227, 209],
+    "warm.peer": [1457185, 1227084, 745629],
+    "warm.gap_ms": [13, 23, 15],
+    "warm.ticks": [10, 8, 14],
+    "warm.late_ms": [45, 52, 16],
+    "warm.ticks_ms": [88, 88, 130],
+    "tsc_per_ms": [2700023, 2699991, 2700033]
+  },
+  "memory": {
+    "idle.free_kb": [15476, 15476, 15476],
+    "warmup.min_kb": [15300, 15300, 15300],
+    "warmup.ready_kb": [15300, 15300, 15300],
+    "warmup.after_kb": [15364, 15364, 15364],
+    "cycle.1.min_kb": [15276, 15292, 15268],
+    "cycle.1.ready_kb": [15276, 15292, 15268],
+    "cycle.1.after_kb": [15388, 15388, 15364],
+    "cycle.2.min_kb": [15292, 15292, 15292],
+    "cycle.2.ready_kb": [15292, 15292, 15292],
+    "cycle.2.after_kb": [15388, 15388, 15388],
+    "cycle.3.min_kb": [15292, 15292, 15292],
+    "cycle.3.ready_kb": [15292, 15292, 15292],
+    "cycle.3.after_kb": [15388, 15388, 15388],
+    "cycle.4.min_kb": [15292, 15292, 15292],
+    "cycle.4.ready_kb": [15292, 15292, 15292],
+    "cycle.4.after_kb": [15388, 15388, 15388],
+    "cycle.5.min_kb": [15292, 15292, 15292],
+    "cycle.5.ready_kb": [15292, 15292, 15292],
+    "cycle.5.after_kb": [15388, 15388, 15388],
+    "cycle.6.min_kb": [15292, 15292, 15292],
+    "cycle.6.ready_kb": [15292, 15292, 15292],
+    "cycle.6.after_kb": [15388, 15388, 15388],
+    "cycle.7.min_kb": [15292, 15292, 15292],
+    "cycle.7.ready_kb": [15292, 15292, 15292],
+    "cycle.7.after_kb": [15388, 15388, 15388],
+    "cycle.8.min_kb": [15292, 15292, 15292],
+    "cycle.8.ready_kb": [15292, 15292, 15292],
+    "cycle.8.after_kb": [15388, 15388, 15388],
+    "cycle.9.min_kb": [15292, 15292, 15292],
+    "cycle.9.ready_kb": [15292, 15292, 15292],
+    "cycle.9.after_kb": [15388, 15388, 15388],
+    "cycle.10.min_kb": [15292, 15292, 15292],
+    "cycle.10.ready_kb": [15292, 15292, 15292],
+    "cycle.10.after_kb": [15388, 15388, 15388],
+    "summary.warm_kb": [15364, 15364, 15364],
+    "summary.min_kb": [15276, 15292, 15268],
+    "summary.after_kb": [15388, 15388, 15388],
+    "summary.retained_kb": [-24, -24, -24]
+  },
+  "main": {
+    "testalls-c1": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 196.06,
+      "w16fail_refusals": 2,
+      "wav_ms": 39507
+    },
+    "testalls-c2": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 198.31,
+      "w16fail_refusals": 2,
+      "wav_ms": 42983
+    },
+    "testalls-c3": {
+      "checks": 140,
+      "missing": [],
+      "fail": [],
+      "fat_used": 29721,
+      "klog": 0,
+      "wav": 0,
+      "panic": false,
+      "watchdog": ["watchdog: thread 3 has been in system code for 5 s, at a7:bff8ad79; Ctrl+Alt+Del ends it", "watchdog: thread 3 ended by Ctrl+Alt+Del"],
+      "fsck_fat": 0,
+      "seconds": 197.81,
+      "w16fail_refusals": 2,
+      "wav_ms": 39625
+    }
+  },
+  "kernel32_pe": {
+    "arch": "i386",
+    "base": "0xbff70000",
+    "size_image": 299008,
+    "imports": [],
+    "exports": 571,
+    "names_ordinals_sha256": "c847860a2eeefd5a8e014c88d6e28f9247b6bc5f88bde524d0075144d6b03862"
+  },
+  "cpu": "486",
+  "dlls": ["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL"],
+  "profiles": {
+    "486-20m": {
+      "boot_ms": 2871.809,
+      "used_kb": 5012,
+      "free_kb": 15468,
+      "idle_cpu_pct": 0.497,
+      "launch_exit_ms": 5.385,
+      "launch_window_ms": 12.409,
+      "launch_fm_ready_ms": 52.657,
+      "ui_window_ms": 3.899,
+      "ui_post_us": 44.3,
+      "ui_send_us": 93.5,
+      "file_open_us": 307.1,
+      "file_find_us": 2995.5,
+      "file_small_us": 827.0,
+      "file_write_ms": 10.488,
+      "file_read_ms": 7.375,
+      "dll_kb": 1024,
+      "kernel_kb": 614,
+      "icount_shift": 5,
+      "ram_mb": 20
+    }
+  },
+  "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+  "system": "win98rw",
+  "samples": {
+    "boot_ms": [2869.585, 2871.809, 2922.093],
+    "used_kb": [5012, 5012, 5012],
+    "free_kb": [15468, 15468, 15468],
+    "idle_cpu_pct": [0.497, 0.514, 0.489],
+    "launch_exit_ms": [5.385, 5.385, 5.385],
+    "launch_window_ms": [12.409, 12.409, 12.409],
+    "launch_fm_ready_ms": [52.657, 52.657, 52.571],
+    "ui_window_ms": [3.899, 3.899, 3.882],
+    "ui_post_us": [44.3, 44.3, 44.3],
+    "ui_send_us": [93.5, 93.5, 93.5],
+    "file_open_us": [307.1, 307.1, 307.1],
+    "file_find_us": [2995.5, 2995.5, 2995.6],
+    "file_small_us": [827.0, 827.0, 827.0],
+    "file_write_ms": [10.488, 10.488, 10.488],
+    "file_read_ms": [7.375, 7.375, 7.375],
+    "dll_kb": [1024, 1024, 1024],
+    "kernel_kb": [614, 614, 614]
+  },
+  "worst": {
+    "boot_ms": 2922.093,
+    "used_kb": 5012,
+    "free_kb": 15468,
+    "idle_cpu_pct": 0.514,
+    "launch_exit_ms": 5.385,
+    "launch_window_ms": 12.409,
+    "launch_fm_ready_ms": 52.657,
+    "ui_window_ms": 3.899,
+    "ui_post_us": 44.3,
+    "ui_send_us": 93.5,
+    "file_open_us": 307.1,
+    "file_find_us": 2995.6,
+    "file_small_us": 827.0,
+    "file_write_ms": 10.488,
+    "file_read_ms": 7.375,
+    "dll_kb": 1024,
+    "kernel_kb": 614
+  },
+  "regressions": {
+    "fixed": ["boot_ms"],
+    "parent": [],
+    "control": []
+  },
+  "references": {
+    "fixed": "ce08798",
+    "parent": "ce08798+guard"
+  },
+  "win98_qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)",
+  "observations": [
+    {
+      "pair": 1,
+      "role": "control",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 1,
+      "role": "candidate",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 2,
+      "role": "control",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 2,
+      "role": "candidate",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 3,
+      "role": "control",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 3,
+      "role": "candidate",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    }
+  ],
+  "runs": [
+    {
+      "run": "bench0s-st1",
+      "strict": {
+        "fixed": 1,
+        "parent": 0
+      },
+      "behind_se": false
+    },
+    {
+      "run": "bench0s-st2",
+      "strict": {
+        "fixed": 1,
+        "parent": 0
+      },
+      "behind_se": false
+    },
+    {
+      "run": "bench0s-st3",
+      "strict": {
+        "fixed": 1,
+        "parent": 0
+      },
+      "behind_se": false
+    }
+  ],
+  "companion_controls": {
+    "commit": "ce08798+post-safe",
+    "cpu": "486",
+    "dlls": ["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL"],
+    "profiles": {
+      "486-20m": {
+        "boot_ms": 2871.74,
+        "used_kb": 5012,
+        "free_kb": 15468,
+        "idle_cpu_pct": 0.497,
+        "launch_exit_ms": 5.385,
+        "launch_window_ms": 12.409,
+        "launch_fm_ready_ms": 52.657,
+        "ui_window_ms": 3.899,
+        "ui_post_us": 44.3,
+        "ui_send_us": 93.5,
+        "file_open_us": 307.1,
+        "file_find_us": 2995.6,
+        "file_small_us": 827.3,
+        "file_write_ms": 10.51,
+        "file_read_ms": 7.375,
+        "dll_kb": 1024,
+        "kernel_kb": 614,
+        "icount_shift": 5,
+        "ram_mb": 20
+      }
+    },
+    "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+    "system": "win98rw",
+    "samples": {
+      "boot_ms": [3149.407, 2871.132, 2871.74],
+      "used_kb": [5012, 5012, 5012],
+      "free_kb": [15468, 15468, 15468],
+      "idle_cpu_pct": [0.476, 0.497, 0.52],
+      "launch_exit_ms": [5.385, 5.385, 5.385],
+      "launch_window_ms": [12.409, 12.409, 12.409],
+      "launch_fm_ready_ms": [52.657, 52.657, 52.657],
+      "ui_window_ms": [3.899, 3.899, 3.899],
+      "ui_post_us": [44.4, 44.3, 44.3],
+      "ui_send_us": [93.0, 93.5, 93.5],
+      "file_open_us": [307.1, 307.1, 307.1],
+      "file_find_us": [2996.1, 2995.6, 2995.6],
+      "file_small_us": [827.3, 827.3, 827.3],
+      "file_write_ms": [10.51, 10.51, 10.51],
+      "file_read_ms": [7.375, 7.375, 7.375],
+      "dll_kb": [1024, 1024, 1024],
+      "kernel_kb": [614, 614, 614]
+    },
+    "worst": {
+      "boot_ms": 3149.407,
+      "used_kb": 5012,
+      "free_kb": 15468,
+      "idle_cpu_pct": 0.52,
+      "launch_exit_ms": 5.385,
+      "launch_window_ms": 12.409,
+      "launch_fm_ready_ms": 52.657,
+      "ui_window_ms": 3.899,
+      "ui_post_us": 44.4,
+      "ui_send_us": 93.5,
+      "file_open_us": 307.1,
+      "file_find_us": 2996.1,
+      "file_small_us": 827.3,
+      "file_write_ms": 10.51,
+      "file_read_ms": 7.375,
+      "dll_kb": 1024,
+      "kernel_kb": 614
+    },
+    "control": {
+      "commit": "ce08798+original-safe",
+      "cpu": "486",
+      "dlls": ["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL"],
+      "profiles": {
+        "486-20m": {
+          "boot_ms": 2983.789,
+          "used_kb": 5012,
+          "free_kb": 15468,
+          "idle_cpu_pct": 0.481,
+          "launch_exit_ms": 5.385,
+          "launch_window_ms": 12.409,
+          "launch_fm_ready_ms": 52.663,
+          "ui_window_ms": 3.899,
+          "ui_post_us": 44.4,
+          "ui_send_us": 93.5,
+          "file_open_us": 307.0,
+          "file_find_us": 2998.8,
+          "file_small_us": 826.3,
+          "file_write_ms": 10.45,
+          "file_read_ms": 7.372,
+          "dll_kb": 1024,
+          "kernel_kb": 614,
+          "icount_shift": 5,
+          "ram_mb": 20
+        }
+      },
+      "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+      "system": "win98rw",
+      "samples": {
+        "boot_ms": [3981.642, 2983.789, 2968.675],
+        "used_kb": [5012, 5012, 5012],
+        "free_kb": [15468, 15468, 15468],
+        "idle_cpu_pct": [0.477, 0.481, 0.488],
+        "launch_exit_ms": [5.385, 5.385, 5.474],
+        "launch_window_ms": [12.409, 12.409, 12.409],
+        "launch_fm_ready_ms": [52.668, 52.663, 52.663],
+        "ui_window_ms": [3.899, 3.899, 3.882],
+        "ui_post_us": [44.4, 44.3, 44.4],
+        "ui_send_us": [93.0, 93.5, 93.5],
+        "file_open_us": [307.0, 307.0, 307.0],
+        "file_find_us": [2999.8, 2998.8, 2998.8],
+        "file_small_us": [826.5, 826.3, 826.0],
+        "file_write_ms": [10.393, 10.45, 10.45],
+        "file_read_ms": [7.372, 7.372, 7.372],
+        "dll_kb": [1024, 1024, 1024],
+        "kernel_kb": [614, 614, 614]
+      },
+      "worst": {
+        "boot_ms": 3981.642,
+        "used_kb": 5012,
+        "free_kb": 15468,
+        "idle_cpu_pct": 0.488,
+        "launch_exit_ms": 5.474,
+        "launch_window_ms": 12.409,
+        "launch_fm_ready_ms": 52.668,
+        "ui_window_ms": 3.899,
+        "ui_post_us": 44.4,
+        "ui_send_us": 93.5,
+        "file_open_us": 307.0,
+        "file_find_us": 2999.8,
+        "file_small_us": 826.5,
+        "file_write_ms": 10.45,
+        "file_read_ms": 7.372,
+        "dll_kb": 1024,
+        "kernel_kb": 614
+      },
+      "runs": [
+        {
+          "run": "bench-st1",
+          "strict": {
+            "fixed": 1,
+            "parent": 1
+          },
+          "behind_se": false
+        },
+        {
+          "run": "bench-st2",
+          "strict": {
+            "fixed": 1,
+            "parent": 1
+          },
+          "behind_se": false
+        },
+        {
+          "run": "bench-st3",
+          "strict": {
+            "fixed": 1,
+            "parent": 1
+          },
+          "behind_se": false
+        }
+      ]
+    },
+    "regressions": {
+      "fixed": ["boot_ms"],
+      "parent": ["boot_ms"],
+      "control": []
+    },
+    "references": {
+      "fixed": "ce08798",
+      "parent": "ce08798"
+    },
+    "win98_qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)",
+    "observations": [
+      {
+        "pair": 1,
+        "role": "control",
+        "review": {
+          "fixed": ["boot_ms"],
+          "parent": ["boot_ms"]
+        }
+      },
+      {
+        "pair": 1,
+        "role": "candidate",
+        "review": {
+          "fixed": ["boot_ms"],
+          "parent": ["boot_ms"]
+        }
+      },
+      {
+        "pair": 2,
+        "role": "control",
+        "review": {
+          "fixed": ["boot_ms"],
+          "parent": ["boot_ms"]
+        }
+      },
+      {
+        "pair": 2,
+        "role": "candidate",
+        "review": {
+          "fixed": ["boot_ms"],
+          "parent": ["boot_ms"]
+        }
+      },
+      {
+        "pair": 3,
+        "role": "control",
+        "review": {
+          "fixed": ["boot_ms"],
+          "parent": ["boot_ms"]
+        }
+      },
+      {
+        "pair": 3,
+        "role": "candidate",
+        "review": {
+          "fixed": ["boot_ms"],
+          "parent": ["boot_ms"]
+        }
+      }
+    ],
+    "runs": [
+      {
+        "run": "bench0c-st1",
+        "strict": {
+          "fixed": 1,
+          "parent": 1
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench0c-st2",
+        "strict": {
+          "fixed": 1,
+          "parent": 0
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench0c-st3",
+        "strict": {
+          "fixed": 1,
+          "parent": 0
+        },
+        "behind_se": false
+      }
+    ],
+    "sha256": {
+      "bench-st1.log": "3ec3d64ce538decec4782721d328c9f7273d29e759ebda9f922a16333bc9ab31",
+      "bench0c-st1.log": "65c41d1179ed5e693f7c266652c609dbfadfb09339ebcc40782a2c2c9b70c80e",
+      "bench-st2.log": "c52a905dd34fa6115d6daed6a68f987c1cc982273daa8e63ba3a77edd33dfd32",
+      "bench0c-st2.log": "e4fddcb87ffac9be2693c36b84d7d46892f1a77a6d4c08c222145fbdb096a70b",
+      "bench-st3.log": "4635e8f1f83f0535d14ce3091cd8fd17ca39473214f2858dc63fae7183639b17",
+      "bench0c-st3.log": "c866dff9d34fa7cd57b530a844aba2afbd46f7e840b42b1f0058c1dc7aeaae27"
+    }
+  }
+}

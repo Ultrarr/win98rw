@@ -1,0 +1,73 @@
+{
+  "description": "H03b, two H02b control boots without the post-drain pass and six LFOWNER boots with private KERNEL32. QEMU plain 486, 20 MiB. See docs/BENCH.md.",
+  "runs": {
+    "vxdlfbaset-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": []
+    },
+    "vxdownert-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFOWNER pending owner=9060 peer=2147487745 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147487745 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147487745 depth=0 static_restored=1", "LFOWNER pending owner=9060 peer=2147491841 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147491841 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147491841 depth=0 static_restored=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=2 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1"]
+    },
+    "vxdownert-2": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFOWNER pending owner=9060 peer=2147487745 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147487745 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147487745 depth=0 static_restored=1", "LFOWNER pending owner=9060 peer=2147491841 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147491841 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147491841 depth=0 static_restored=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=2 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1"]
+    },
+    "vxdownert-3": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFOWNER pending owner=9060 peer=2147487745 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147487745 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147487745 depth=0 static_restored=1", "LFOWNER pending owner=9060 peer=2147491841 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147491841 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147491841 depth=0 static_restored=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=2 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1"]
+    },
+    "vxdlfbasew-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": []
+    },
+    "vxdownerw-1": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFOWNER pending owner=9060 peer=2147487745 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147487745 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147487745 depth=0 static_restored=1", "LFOWNER pending owner=9060 peer=2147491841 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147491841 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147491841 depth=0 static_restored=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=2 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1"]
+    },
+    "vxdownerw-2": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFOWNER pending owner=9060 peer=2147487745 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147487745 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147487745 depth=0 static_restored=1", "LFOWNER pending owner=9060 peer=2147491841 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147491841 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147491841 depth=0 static_restored=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=2 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1"]
+    },
+    "vxdownerw-3": {
+      "matching_lines": 47,
+      "fsck_fat": 0,
+      "events": ["LFOWNER pending owner=9060 peer=2147487745 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147487745 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147487745 depth=0 static_restored=1", "LFOWNER pending owner=9060 peer=2147491841 lookup=head base=67000000 refs=1 attached=0 provider=0 depth=1", "LFOWNER restored owner=9060 peer=2147491841 lookup=absent base=67000000 provider=0 heads=1 waiting=1 depth=1", "LFOWNER unlocked owner=9060 peer=2147491841 depth=0 static_restored=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=2 attached=1 provider=1 depth=1", "LFOWNER complete owner=9060 refs=1 attached=1 provider=1 depth=1"]
+    }
+  },
+  "sha256": {
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "lfowner/build/KERNEL32.DLL": "af5755d44933d34f4a96cc6376b2fad44d5ba3031685f35e1077cc48f5d19e77",
+    "lfowner/mkcopies.py": "62c3309883730607f8032c4284247bda5918a8c573efa4154c4369e5ecf9e048",
+    "lfowner/lfowner.inc": "55e20a2b4586ce253d407338c5844cfd0322cb70e24e0f545fd0235b3e9960e5",
+    "lfowner/lfowner.h": "8f984346ac6ac9fe7a15caa0722a37568fc32716aa2edf32683dfbae8f2ab29e",
+    "vxdlfbaset.img": "06a9fa723af497214cdb481139feb56f6bf0d3e475faeea48269b0aadb4d18d9",
+    "vxdlfbaset-1.log": "8ecb99eac2cbc92574370977af249f6fb57ea5500b572aaa26a0da8f1bf122a1",
+    "vxdlfbaset-1-run.fsck": "226b33c41eb475cde5552154f4e54b02accd25a186a2cf004e0f0f475832a121",
+    "vxdownert.img": "14b03ede4e0072a9fed81764bc5db1647822d70aa8a80d6980a7878d9c7ccb38",
+    "vxdownert-1.log": "1dce3e27d22a8e82e176e555577cb6a63279b66d4ff27a4395cf60fd84880c74",
+    "vxdownert-1-run.fsck": "93a332e20d9b21c00c7a8e5c96d597b9d7826cb47398b350a79fd9256ead94a0",
+    "vxdownert-2.log": "f860f2ae5f8e11109e8e2c6cf7a4147ac92e33b913504cc3294f715c5f65538b",
+    "vxdownert-2-run.fsck": "fceb462e7649a0ff17be04711a27e15fdbd410f7ed8dcdcba310c944233f25ab",
+    "vxdownert-3.log": "68354f47004d23c58a48b16ece36ed4bd2765440b9ba3a7885af1ff40256b9da",
+    "vxdownert-3-run.fsck": "737a6ebc32e13d1a95589123d665b7f268e3dd315c5b6a3054df7be89ad84cfc",
+    "vxdlfbasew.img": "fee0123c44d58b52443cff4444afaf4c495ca94f1a328e6a36dd17c828f8d997",
+    "vxdlfbasew-1.log": "74453abac7ed4d711baa7a619dc23a961e729de90f2bde9403f6e7621a62c68f",
+    "vxdlfbasew-1-run.fsck": "bdcf6a0bdcd634981f5fe0268a690ba048530d719460a79e80c5e30548844056",
+    "vxdownerw.img": "72756bb839e67418a90a70cf44fd288b3ada86e5cc9c2e76cb8d268842c195c9",
+    "vxdownerw-1.log": "0a45eaa7c1b6470ed581bb37ec78fa611df0d13e03b29307ced9d6fc4a945d66",
+    "vxdownerw-1-run.fsck": "b966b3110432a0438b3714304b9911308b818bbfdf46202dbedb4f44139e57f3",
+    "vxdownerw-2.log": "53caccae4c2ad300344414f1113ccd94fd0a3ce44f043104c5a6d51a03fdb98c",
+    "vxdownerw-2-run.fsck": "85a71e2fb3f886e29f6e05d7e7ab24f974aa8cd3f4bf1a77052ba007b317b52d",
+    "vxdownerw-3.log": "b8eb95beeea922866dc726a4c1b6df09cf56b0303a3bda3866ed14d848efc41f",
+    "vxdownerw-3-run.fsck": "50b1d2f4e71f3299c5612d1429f282f3f867e151900d8bbf0589bc98c951bf54"
+  }
+}

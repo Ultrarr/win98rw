@@ -9,7 +9,7 @@
 # disk, which fsck.fat checks afterwards; build/floppy.img is in drive A:
 # for HDTEST's BIOS floppy read. The other runs boot their own disks
 # with snapshot=on (their writes are dropped). scripts/qemu-input.py
-# types DITEST's keys and moves its mouse through the QEMU monitor.
+# sends keys and mouse events for DOSPRMPT, SHELL and DITEST through the monitor.
 # Profiles follow the core laptops: 486 with 20 MiB (Libretto 20CT),
 # Pentium MMX with 32 MiB (Libretto 70CT), Pentium III class with 64 MiB.
 # QEMU=path picks the emulator binary, LOGS=dir the log folder, REPEAT=n
@@ -46,7 +46,7 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         log="$logs/$name.log"; [[ $repeat -gt 1 ]] && log="$logs/$name-$run.log"
         rm -f "${log%.log}.wav"
         start=$(date +%s%N)
-        # DITEST's keys and mouse come through the monitor (qemu-input.py)
+        # Guest input through the monitor (qemu-input.py)
         mon="$logs/$name.mon"
         rm -f "$log" "$mon"
         # the IDE disk is written for real (a copy): fsck.fat checks it after
@@ -68,10 +68,14 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         ms=$(( ($(date +%s%N) - start) / 1000000 ))
         # isa-debug-exit: status = (code << 1) | 1, so loader code 0 -> 1
         ok=1
-        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'EMSTEST: PASS' 'VCPITEST: PASS' 'ems: EMS 4.0, page frame at d000' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'ARBTEST: PASS' 'sndarb: VM 2 takes the sound card' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'TTTEST: PASS (TrueType)' 'TTTEST: PASS (raster)' 'TTTEST: MS Sans Serif is W98RW' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: Close Program ended a program that did not respond' 'watchdog: thread [0-9]* ended by Ctrl+Alt+Del' 'GUITEST: the watchdog ended a thread stuck in a system DLL' 'PENPROBE: PASS' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'SWAPTEST: PASS' 'swap: C:.pagefile.swap, ' 'APMTEST: PASS' 'apm: BIOS 102, version 102' 'APMTEST: standby: asked, told, woke' 'DBGTEST: PASS' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'GFXTEST: PASS' 'DOSPRMPT: graphics full screen and back' 'DOSPRMPT: a DOS/4GW program ran in the window' 'DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered' 'WINXTEST: PASS' 'WINXTEST: PASS (without the desktop)' 'winexec: VM 1 has no desktop: ' 'DOSPRMPT: START /W waited for a Windows program' 'CLIPTEST: PASS' 'DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop' 'DOSPRMPT: DPMITEST ran in the window' 'INT 10h through 0302h sets a mode the DOS window shows' "dpmi: VM [0-9]*'s host is gone" 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: video memory heap: [0-9]* surfaces: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'vcache: 320 KiB from the settings' 'ALL TESTS DONE'; do
+        for want in 'RESULT: PASS' 'V86TEST: PASS' 'HDTEST: PASS' 'LBA, DMA, "' 'XMSTEST: PASS' 'EMSTEST: PASS' 'VCPITEST: PASS' 'ems: EMS 4.0, page frame at d000' 'PICTEST: PASS' 'DPMITEST: PASS' 'dpmi: bad client memory' 'dpmi: bad client memory at c0100ff4 (to be written' 'VMTEST: PASS' 'DOSWTEST: PASS' 'DOSWTEST: a key left in the keyboard controller still comes' 'VXDTEST: PASS' 'IOSTEST: PASS' 'SBTEST: PASS' 'ARBTEST: PASS' 'sndarb: VM 2 takes the sound card' 'W32TEST: PASS' 'DIOCTEST: PASS' 'CONTEST: PASS' 'CRTTEST: PASS' 'NLSTEST: PASS' 'TTTEST: PASS (TrueType)' 'TTTEST: PASS (raster)' 'TTTEST: MS Sans Serif is W98RW' 'DRVINST: PASS' 'DRVFIND: PASS' 'CONTROL: PASS' 'GUITEST: PASS' 'GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: Close Program ended a program that did not respond' 'watchdog: thread [0-9]* ended by Ctrl+Alt+Del' 'GUITEST: the watchdog ended a thread stuck in a system DLL' 'PENPROBE: PASS' 'DRUNTEST: PASS' 'dosrun: the desktop is back' 'SWAPTEST: PASS' 'swap: C:.pagefile.swap, ' 'APMTEST: PASS' 'apm: BIOS 102, version 102' 'APMTEST: standby: asked, told, woke' 'DBGTEST: PASS' 'DOSPRMPT: PASS' 'MOUSTEST: PASS' 'GFXTEST: PASS' 'DOSPRMPT: graphics full screen and back' 'DOSPRMPT: a DOS/4GW program ran in the window' 'DOSPRMPT: a VCPI program got no VCPI in the window, then MS-DOS mode was offered' 'WINXTEST: PASS' 'WINXTEST: PASS (without the desktop)' 'winexec: VM 1 has no desktop: ' 'DOSPRMPT: START /W waited for a Windows program' 'CLIPTEST: PASS' 'DOSPRMPT: CLIPTEST copied text between a DOS program and the desktop' 'DOSPRMPT: DPMITEST ran in the window' 'INT 10h through 0302h sets a mode the DOS window shows' "dpmi: VM [0-9]*'s host is gone" 'driver testvxd.vxd (registry)' 'SHELL: PASS' 'REGTEST: PASS' 'APPTEST: PASS' 'FSTEST: PASS' 'COMTEST: PASS' 'REGEDIT: PASS' 'W16TEST: PASS' 'SNDTEST: PASS' 'DSTEST: mixer forced by W98RW_DSCPU=pentium: PASS' 'RECTEST: PASS' 'DITEST: PASS' 'DXTEST: PASS' 'DXTEST: video memory heap: [0-9]* surfaces: PASS' 'DXTEST: blitters forced by W98RW_DDCPU=pentium: PASS' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' 'D3DTEST: PASS' 'D3DTEST: pixel loops forced by W98RW_D3DSPAN=generic: PASS' 'D3D8TEST: PASS' 'D3D9TEST: PASS' 'RMTEST: PASS' 'AVITEST: PASS' 'QZTEST: PASS' 'registry: SYSTEM.DAT' 'vcache: 320 KiB from the settings' 'ALL TESTS DONE'; do
             grep -q "$want" "$log" || ok=0
         done
+        grep -q 'DIOCTEST: two VMM time-outs signalled two waits: PASS' "$log" || ok=0
         grep -q 'DXTEST: windowed 16 bpp: PASS' "$log" || ok=0
+        grep -q 'DOSPRMPT: Alt+Enter round trip: PASS' "$log" || ok=0
+        grep -q 'MOUSTEST: 00h/21h 5 buttons, 11h unchanged: PASS' "$log" || ok=0
+        grep -q 'MOUSTEST: BACK 1E58 6158 1E58' "$log" || ok=0
         # QEMU's VGA (1234:1111) has no driver: the standard PCI adapter
         # of Windows 98 SE, in the registry and EnumDisplayDevices (E07);
         # Display\0000 is the test driver W16MODE's (ROOT\W98RW0002)
@@ -91,6 +95,9 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         (( $(grep -c 'HALTEST: HAL of the display driver, [0-9]* checks: PASS' "$log") >= 2 )) || ok=0
         grep -q 'HALTEST: DirectDraw desktop return: PASS' "$log" || ok=0
         grep -q 'HALTEST: FAIL' "$log" && ok=0
+        # The forced Pentium mixer must not hide a failure on the default path.
+        (( $(grep -c '^DSTEST: PASS' "$log") == 2 )) || ok=0
+        grep -q '^DSTEST: FAIL' "$log" && ok=0
         grep -q 'HALTEST: offscreen video memory, [0-9]* checks: PASS' "$log" || ok=0
         grep -q 'HALTEST: primary gamma, [0-9]* checks: PASS' "$log" || ok=0
         grep -q 'HALTEST: driver planar YUV: PASS' "$log" || ok=0

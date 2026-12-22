@@ -1,0 +1,462 @@
+{
+  "commit": "ce08798+dwrite",
+  "cpu": "486",
+  "dlls": ["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL"],
+  "profiles": {
+    "486-20m": {
+      "boot_ms": 2927.299,
+      "used_kb": 5012,
+      "free_kb": 15468,
+      "idle_cpu_pct": 0.479,
+      "launch_exit_ms": 5.387,
+      "launch_window_ms": 12.411,
+      "launch_fm_ready_ms": 52.671,
+      "ui_window_ms": 3.899,
+      "ui_post_us": 44.4,
+      "ui_send_us": 93.0,
+      "file_open_us": 307.3,
+      "file_find_us": 2998.4,
+      "file_small_us": 828.4,
+      "file_write_ms": 10.519,
+      "file_read_ms": 7.383,
+      "dll_kb": 1024,
+      "kernel_kb": 615,
+      "icount_shift": 5,
+      "ram_mb": 20
+    }
+  },
+  "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+  "system": "win98rw",
+  "samples": {
+    "boot_ms": [3594.624, 2780.113, 2927.299],
+    "used_kb": [5012, 5012, 5012],
+    "free_kb": [15468, 15468, 15468],
+    "idle_cpu_pct": [0.492, 0.466, 0.479],
+    "launch_exit_ms": [5.387, 5.387, 5.387],
+    "launch_window_ms": [12.411, 12.411, 12.411],
+    "launch_fm_ready_ms": [52.671, 52.595, 52.671],
+    "ui_window_ms": [3.899, 3.882, 3.899],
+    "ui_post_us": [44.4, 44.4, 44.3],
+    "ui_send_us": [93.0, 93.0, 93.5],
+    "file_open_us": [307.3, 307.3, 307.3],
+    "file_find_us": [2998.8, 2998.4, 2997.8],
+    "file_small_us": [828.4, 828.1, 828.4],
+    "file_write_ms": [10.519, 10.519, 10.519],
+    "file_read_ms": [7.383, 7.383, 7.383],
+    "dll_kb": [1024, 1024, 1024],
+    "kernel_kb": [615, 615, 615]
+  },
+  "worst": {
+    "boot_ms": 3594.624,
+    "used_kb": 5012,
+    "free_kb": 15468,
+    "idle_cpu_pct": 0.492,
+    "launch_exit_ms": 5.387,
+    "launch_window_ms": 12.411,
+    "launch_fm_ready_ms": 52.671,
+    "ui_window_ms": 3.899,
+    "ui_post_us": 44.4,
+    "ui_send_us": 93.5,
+    "file_open_us": 307.3,
+    "file_find_us": 2998.8,
+    "file_small_us": 828.4,
+    "file_write_ms": 10.519,
+    "file_read_ms": 7.383,
+    "dll_kb": 1024,
+    "kernel_kb": 615
+  },
+  "control": {
+    "commit": "ce08798+dwrite-parent",
+    "cpu": "486",
+    "dlls": ["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL"],
+    "profiles": {
+      "486-20m": {
+        "boot_ms": 2929.9,
+        "used_kb": 5012,
+        "free_kb": 15468,
+        "idle_cpu_pct": 0.471,
+        "launch_exit_ms": 5.385,
+        "launch_window_ms": 12.409,
+        "launch_fm_ready_ms": 52.657,
+        "ui_window_ms": 3.899,
+        "ui_post_us": 44.4,
+        "ui_send_us": 93.0,
+        "file_open_us": 307.1,
+        "file_find_us": 2995.6,
+        "file_small_us": 827.0,
+        "file_write_ms": 10.488,
+        "file_read_ms": 7.375,
+        "dll_kb": 1024,
+        "kernel_kb": 614,
+        "icount_shift": 5,
+        "ram_mb": 20
+      }
+    },
+    "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+    "system": "win98rw",
+    "samples": {
+      "boot_ms": [3761.735, 2929.9, 2797.678],
+      "used_kb": [5012, 5012, 5012],
+      "free_kb": [15468, 15468, 15468],
+      "idle_cpu_pct": [0.477, 0.467, 0.471],
+      "launch_exit_ms": [5.385, 5.385, 5.468],
+      "launch_window_ms": [12.409, 12.409, 12.409],
+      "launch_fm_ready_ms": [52.661, 52.657, 52.657],
+      "ui_window_ms": [3.899, 3.899, 3.882],
+      "ui_post_us": [44.4, 44.3, 44.4],
+      "ui_send_us": [93.0, 93.5, 93.0],
+      "file_open_us": [307.1, 307.1, 307.1],
+      "file_find_us": [2996.6, 2995.5, 2995.6],
+      "file_small_us": [827.3, 827.0, 826.8],
+      "file_write_ms": [10.43, 10.488, 10.488],
+      "file_read_ms": [7.375, 7.375, 7.375],
+      "dll_kb": [1024, 1024, 1024],
+      "kernel_kb": [614, 614, 614]
+    },
+    "worst": {
+      "boot_ms": 3761.735,
+      "used_kb": 5012,
+      "free_kb": 15468,
+      "idle_cpu_pct": 0.477,
+      "launch_exit_ms": 5.468,
+      "launch_window_ms": 12.409,
+      "launch_fm_ready_ms": 52.661,
+      "ui_window_ms": 3.899,
+      "ui_post_us": 44.4,
+      "ui_send_us": 93.5,
+      "file_open_us": 307.1,
+      "file_find_us": 2996.6,
+      "file_small_us": 827.3,
+      "file_write_ms": 10.488,
+      "file_read_ms": 7.375,
+      "dll_kb": 1024,
+      "kernel_kb": 614
+    },
+    "runs": [
+      {
+        "run": "bench0room-dz1",
+        "strict": {
+          "fixed": 1,
+          "parent": 1
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench0room-dz2",
+        "strict": {
+          "fixed": 1,
+          "parent": 0
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench0room-dz3",
+        "strict": {
+          "fixed": 0,
+          "parent": 0
+        },
+        "behind_se": false
+      }
+    ],
+    "memory": {
+      "idle.free_kb": [15476, 15476, 15476],
+      "warmup.min_kb": [15300, 15300, 15300],
+      "warmup.ready_kb": [15300, 15300, 15300],
+      "warmup.after_kb": [15364, 15364, 15364],
+      "cycle.1.min_kb": [15268, 15268, 15268],
+      "cycle.1.ready_kb": [15268, 15268, 15268],
+      "cycle.1.after_kb": [15388, 15388, 15388],
+      "cycle.2.min_kb": [15292, 15292, 15292],
+      "cycle.2.ready_kb": [15292, 15292, 15292],
+      "cycle.2.after_kb": [15388, 15388, 15388],
+      "cycle.3.min_kb": [15292, 15292, 15292],
+      "cycle.3.ready_kb": [15292, 15292, 15292],
+      "cycle.3.after_kb": [15388, 15388, 15388],
+      "cycle.4.min_kb": [15292, 15292, 15292],
+      "cycle.4.ready_kb": [15292, 15292, 15292],
+      "cycle.4.after_kb": [15388, 15388, 15388],
+      "cycle.5.min_kb": [15292, 15292, 15292],
+      "cycle.5.ready_kb": [15292, 15292, 15292],
+      "cycle.5.after_kb": [15388, 15388, 15388],
+      "cycle.6.min_kb": [15292, 15292, 15292],
+      "cycle.6.ready_kb": [15292, 15292, 15292],
+      "cycle.6.after_kb": [15388, 15388, 15388],
+      "cycle.7.min_kb": [15292, 15292, 15292],
+      "cycle.7.ready_kb": [15292, 15292, 15292],
+      "cycle.7.after_kb": [15388, 15388, 15388],
+      "cycle.8.min_kb": [15292, 15292, 15292],
+      "cycle.8.ready_kb": [15292, 15292, 15292],
+      "cycle.8.after_kb": [15388, 15388, 15388],
+      "cycle.9.min_kb": [15292, 15292, 15292],
+      "cycle.9.ready_kb": [15292, 15292, 15292],
+      "cycle.9.after_kb": [15388, 15388, 15388],
+      "cycle.10.min_kb": [15292, 15292, 15292],
+      "cycle.10.ready_kb": [15292, 15292, 15292],
+      "cycle.10.after_kb": [15388, 15388, 15388],
+      "summary.warm_kb": [15364, 15364, 15364],
+      "summary.min_kb": [15268, 15268, 15268],
+      "summary.after_kb": [15388, 15388, 15388],
+      "summary.retained_kb": [-24, -24, -24]
+    }
+  },
+  "regressions": {
+    "fixed": ["boot_ms"],
+    "parent": [],
+    "control": [],
+    "i09_repeat": []
+  },
+  "references": {
+    "fixed": "ce08798",
+    "parent": "ce08798+room"
+  },
+  "win98_qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.18)",
+  "observations": [
+    {
+      "pair": 1,
+      "role": "control",
+      "review": {
+        "fixed": ["boot_ms"],
+        "parent": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 1,
+      "role": "candidate",
+      "review": {
+        "fixed": ["boot_ms"],
+        "parent": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 2,
+      "role": "control",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    },
+    {
+      "pair": 3,
+      "role": "candidate",
+      "review": {
+        "fixed": ["boot_ms"]
+      }
+    }
+  ],
+  "runs": [
+    {
+      "run": "bench0dwrite-dz1",
+      "strict": {
+        "fixed": 1,
+        "parent": 1
+      },
+      "behind_se": false
+    },
+    {
+      "run": "bench0dwrite-dz2",
+      "strict": {
+        "fixed": 0,
+        "parent": 0
+      },
+      "behind_se": false
+    },
+    {
+      "run": "bench0dwrite-dz3",
+      "strict": {
+        "fixed": 1,
+        "parent": 0
+      },
+      "behind_se": false
+    }
+  ],
+  "sha256": {
+    "bench0room-dz1.log": "afc5476f1775290b9825c5b194c16cfcbedd7b6e59a0795485f4c6897547e03c",
+    "bench0dwrite-dz1.log": "5c1c21c57ba9b241215c23be69369c03d2545906d85bb72f0a956b67065f3da7",
+    "bench0room-dz2.log": "feb30cae37b3ba48fd2d4b6f7187384150b8f6adb07aa946b836336e9f92e29c",
+    "bench0dwrite-dz2.log": "a98bc3cacc30efd3bead00065dcfcfd026beff7c740841178ffadc92741111a3",
+    "bench0room-dz3.log": "a3d8d8f07ece43c8b660d8f10797421267c0e495451d3e98698fd5a2ec1a60cd",
+    "bench0dwrite-dz3.log": "5ea9ff480ae258d6ec1bef8310c8ed49ae1cf0932823188e08b74a5f0ddcf070",
+    "bench.img": "4d217673b4a17de8313f43dbdf2bd21b4b0c6c308d246763adce709da722cf48",
+    "486/W98RW.SYS": "1bf41c428589c593e5171ae2e2e9c00202dead501f97716d6982bb502bae991d",
+    "486/KERNEL32.DLL": "04ece7b9635a64298fa801703c56f8d8598aed96bd0b80117108ccaa1bee6e51",
+    "bench-dz1.log": "ba8be82833014ec2f13f360f3ca282dae99be8600161a2aa04a821f81da49372",
+    "bench-dz2.log": "598ad31913241bc9e77bf3861ea2abaa08c41f00e2cfe16b56fc655f3143d219",
+    "bench-dz3.log": "68b14e22a5bcceb12ff1df17ba482c204087118f61e964968de70f7707e7de5b",
+    "bench0room.img": "b440aa2abb615abb52c10eea7a11792f7b2ea787f2a885e463e9a78334591c9a",
+    "room/W98RW.SYS": "b8ba814d811a71e5f31c8317e3a44105567289ea1f98fea5a7c92541ef2259ae",
+    "room/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "bench0dwrite.img": "f0c5d4c5c7b28cdf6f0641cc41b7c0162cfdd806174e256ebe703dc392a55d78",
+    "dwrite/W98RW.SYS": "5c798515b6934d4645ed07b0af4b10b5bc1229179dc92462cae1fb1a9234c172",
+    "dwrite/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "mem0.img": "15745659169daa74f8e51439ef41a60879cef148078bc0cf0374ebd30fd2bd54",
+    "mem0-dy1.log": "30779f2dee5dbf49f2839e6e2790737a8e59aaff43502e29d7e98264cf39f7f6",
+    "mem0-dy2.log": "30779f2dee5dbf49f2839e6e2790737a8e59aaff43502e29d7e98264cf39f7f6",
+    "mem0-dy3.log": "81bdb2f85a28b5eb9d2e8a83b6db13234cd12e5006cac172dc8679170d536d2f",
+    "mem0room.img": "0d03fb640f412f5856b21a749a3886c03e142f8916d1a903c5146b1d608e0ca0",
+    "mem0room-dy1.log": "312ccc374f734a11db2f3d53dad99f2fdfb63a462aacfa54394effebdfbbab57",
+    "mem0room-dy2.log": "30779f2dee5dbf49f2839e6e2790737a8e59aaff43502e29d7e98264cf39f7f6",
+    "mem0room-dy3.log": "30779f2dee5dbf49f2839e6e2790737a8e59aaff43502e29d7e98264cf39f7f6",
+    "mem0dwrite.img": "9b0fda3e497cb80083bc16ce28fc56f22d386839fa8937f713d45fd881233e17",
+    "mem0dwrite-dy1.log": "30779f2dee5dbf49f2839e6e2790737a8e59aaff43502e29d7e98264cf39f7f6",
+    "mem0dwrite-dy2.log": "af062a5534718d3855549e2b1c41d1c938619f153c5e486d35037c6189c2d0eb",
+    "mem0dwrite-dy3.log": "30779f2dee5dbf49f2839e6e2790737a8e59aaff43502e29d7e98264cf39f7f6"
+  },
+  "description": "Direct overwrite ordering. Same QEMU 486 TSC 20 MiB desktop profiles, three interleaved snapshots of each build. I09 r, shared capacity check s, direct overwrite fix c. See docs/BENCH.md.",
+  "order": ["rsc", "scr", "crs"],
+  "i09_repeat": {
+    "commit": "ce08798+dwrite-baseline",
+    "cpu": "486",
+    "dlls": ["GDI32.DLL", "KERNEL32.DLL", "USER32.DLL"],
+    "profiles": {
+      "486-20m": {
+        "boot_ms": 3037.44,
+        "dll_kb": 1024,
+        "file_find_us": 2999.0,
+        "file_open_us": 307.0,
+        "file_read_ms": 7.372,
+        "file_small_us": 826.3,
+        "file_write_ms": 10.45,
+        "free_kb": 15468,
+        "icount_shift": 5,
+        "idle_cpu_pct": 0.472,
+        "kernel_kb": 614,
+        "launch_exit_ms": 5.385,
+        "launch_fm_ready_ms": 52.663,
+        "launch_window_ms": 12.409,
+        "ram_mb": 20,
+        "ui_post_us": 44.4,
+        "ui_send_us": 93.5,
+        "ui_window_ms": 3.899,
+        "used_kb": 5012
+      }
+    },
+    "qemu": "QEMU emulator version 11.1.93 (v11.2.0-rc3-12135-g148a6f05c2)",
+    "system": "win98rw",
+    "samples": {
+      "boot_ms": [3866.271, 3037.44, 2748.921],
+      "dll_kb": [1024, 1024, 1024],
+      "file_find_us": [3004.3, 2998.8, 2999.0],
+      "file_open_us": [307.0, 307.0, 307.0],
+      "file_read_ms": [7.372, 7.372, 7.372],
+      "file_small_us": [826.5, 826.3, 826.0],
+      "file_write_ms": [10.393, 10.45, 10.45],
+      "free_kb": [15468, 15468, 15468],
+      "icount_shift": [5, 5, 5],
+      "idle_cpu_pct": [0.476, 0.468, 0.472],
+      "kernel_kb": [614, 614, 614],
+      "launch_exit_ms": [5.385, 5.385, 5.471],
+      "launch_fm_ready_ms": [52.665, 52.663, 52.663],
+      "launch_window_ms": [12.409, 12.409, 12.409],
+      "ram_mb": [20, 20, 20],
+      "ui_post_us": [44.4, 44.3, 44.4],
+      "ui_send_us": [93.0, 93.5, 93.5],
+      "ui_window_ms": [3.899, 3.899, 3.882],
+      "used_kb": [5012, 5012, 5012]
+    },
+    "runs": [
+      {
+        "run": "bench-dz1",
+        "strict": {
+          "fixed": 1,
+          "parent": 1
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench-dz2",
+        "strict": {
+          "fixed": 1,
+          "parent": 0
+        },
+        "behind_se": false
+      },
+      {
+        "run": "bench-dz3",
+        "strict": {
+          "fixed": 0,
+          "parent": 0
+        },
+        "behind_se": false
+      }
+    ],
+    "memory": {
+      "idle.free_kb": [15476, 15476, 15476],
+      "warmup.min_kb": [15300, 15300, 15300],
+      "warmup.ready_kb": [15300, 15300, 15300],
+      "warmup.after_kb": [15364, 15364, 15388],
+      "cycle.1.min_kb": [15268, 15268, 15292],
+      "cycle.1.ready_kb": [15268, 15268, 15292],
+      "cycle.1.after_kb": [15388, 15388, 15388],
+      "cycle.2.min_kb": [15292, 15292, 15292],
+      "cycle.2.ready_kb": [15292, 15292, 15292],
+      "cycle.2.after_kb": [15388, 15388, 15388],
+      "cycle.3.min_kb": [15292, 15292, 15292],
+      "cycle.3.ready_kb": [15292, 15292, 15292],
+      "cycle.3.after_kb": [15388, 15388, 15388],
+      "cycle.4.min_kb": [15292, 15292, 15292],
+      "cycle.4.ready_kb": [15292, 15292, 15292],
+      "cycle.4.after_kb": [15388, 15388, 15388],
+      "cycle.5.min_kb": [15292, 15292, 15292],
+      "cycle.5.ready_kb": [15292, 15292, 15292],
+      "cycle.5.after_kb": [15388, 15388, 15388],
+      "cycle.6.min_kb": [15292, 15292, 15292],
+      "cycle.6.ready_kb": [15292, 15292, 15292],
+      "cycle.6.after_kb": [15388, 15388, 15388],
+      "cycle.7.min_kb": [15292, 15292, 15292],
+      "cycle.7.ready_kb": [15292, 15292, 15292],
+      "cycle.7.after_kb": [15388, 15388, 15388],
+      "cycle.8.min_kb": [15292, 15292, 15292],
+      "cycle.8.ready_kb": [15292, 15292, 15292],
+      "cycle.8.after_kb": [15388, 15388, 15388],
+      "cycle.9.min_kb": [15292, 15292, 15292],
+      "cycle.9.ready_kb": [15292, 15292, 15292],
+      "cycle.9.after_kb": [15388, 15388, 15388],
+      "cycle.10.min_kb": [15292, 15292, 15292],
+      "cycle.10.ready_kb": [15292, 15292, 15292],
+      "cycle.10.after_kb": [15388, 15388, 15388],
+      "summary.warm_kb": [15364, 15364, 15388],
+      "summary.min_kb": [15268, 15268, 15292],
+      "summary.after_kb": [15388, 15388, 15388],
+      "summary.retained_kb": [-24, -24, 0]
+    }
+  },
+  "memory": {
+    "idle.free_kb": [15476, 15476, 15476],
+    "warmup.min_kb": [15300, 15300, 15300],
+    "warmup.ready_kb": [15300, 15300, 15300],
+    "warmup.after_kb": [15364, 15364, 15364],
+    "cycle.1.min_kb": [15268, 15268, 15268],
+    "cycle.1.ready_kb": [15268, 15268, 15268],
+    "cycle.1.after_kb": [15388, 15364, 15388],
+    "cycle.2.min_kb": [15292, 15292, 15292],
+    "cycle.2.ready_kb": [15292, 15292, 15292],
+    "cycle.2.after_kb": [15388, 15388, 15388],
+    "cycle.3.min_kb": [15292, 15292, 15292],
+    "cycle.3.ready_kb": [15292, 15292, 15292],
+    "cycle.3.after_kb": [15388, 15388, 15388],
+    "cycle.4.min_kb": [15292, 15292, 15292],
+    "cycle.4.ready_kb": [15292, 15292, 15292],
+    "cycle.4.after_kb": [15388, 15388, 15388],
+    "cycle.5.min_kb": [15292, 15292, 15292],
+    "cycle.5.ready_kb": [15292, 15292, 15292],
+    "cycle.5.after_kb": [15388, 15388, 15388],
+    "cycle.6.min_kb": [15292, 15292, 15292],
+    "cycle.6.ready_kb": [15292, 15292, 15292],
+    "cycle.6.after_kb": [15388, 15388, 15388],
+    "cycle.7.min_kb": [15292, 15292, 15292],
+    "cycle.7.ready_kb": [15292, 15292, 15292],
+    "cycle.7.after_kb": [15388, 15388, 15388],
+    "cycle.8.min_kb": [15292, 15292, 15292],
+    "cycle.8.ready_kb": [15292, 15292, 15292],
+    "cycle.8.after_kb": [15388, 15388, 15388],
+    "cycle.9.min_kb": [15292, 15292, 15292],
+    "cycle.9.ready_kb": [15292, 15292, 15292],
+    "cycle.9.after_kb": [15388, 15388, 15388],
+    "cycle.10.min_kb": [15292, 15292, 15292],
+    "cycle.10.ready_kb": [15292, 15292, 15292],
+    "cycle.10.after_kb": [15388, 15388, 15388],
+    "summary.warm_kb": [15364, 15364, 15364],
+    "summary.min_kb": [15268, 15268, 15268],
+    "summary.after_kb": [15388, 15388, 15388],
+    "summary.retained_kb": [-24, -24, -24]
+  }
+}

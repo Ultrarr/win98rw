@@ -112,7 +112,7 @@ struct devnode {
 #define DN_HAS_PROBLEM 0x400
 
 /* A device the user disabled (the device manager): CSConfigFlags of
- * HKLM\Config\0001\Enum\<id> (the hardware profile) or ConfigFlags of
+ * HKCC\Enum\<id> (the hardware profile) or ConfigFlags of
  * HKLM\Enum\<id> has bit 0 (CSCONFIGFLAG_DISABLED, CONFIGFLAG_DISABLED).
  * Its node is kept, with problem CM_PROB_DISABLED, and not started. */
 static int flag_set(struct rkey *k, const char *name)
@@ -123,8 +123,8 @@ static int flag_set(struct rkey *k, const char *name)
 
 static int dev_disabled(const char *id)
 {
-    struct rkey *hk = reg_predef(HKEY_LOCAL_MACHINE);
-    return flag_set(reg_open(reg_open(hk, "Config\\0001\\Enum", 0), id, 0), "CSConfigFlags") ||
+    struct rkey *hk = reg_predef(HKEY_CURRENT_CONFIG);
+    return flag_set(reg_open(reg_open(hk, "Enum", 0), id, 0), "CSConfigFlags") ||
            flag_set(config_dev_key(id, 0, NULL, 0), "ConfigFlags");
 }
 

@@ -1,0 +1,134 @@
+{
+  "source": "6dbd28b",
+  "platform": "QEMU 486, 20 MiB, Cirrus, TCG, IDE, no network or instruction counting.",
+  "inputs": "SHA-256. The same VQTEST.EXE and QUEUEVXD.VXD ran on three SE snapshots and three fresh win98rw copies.",
+  "verification": "queue_check.py paired each rw boot with the corresponding SE boot. Only rw has kernel counters, DPMI exit 0, debug exit 1 and read-only fsck.fat exit 0.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "checker": "0eda63a4aa9cb16722411f01ac8ac9d29afd99359adf04b266d60b93b0ded499",
+  "fixture": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "map": "e2207d85f3973b837039ad5ce4826c184191acfc254f73c7a0ea232f34211f3a",
+  "sha256": {
+    "VQTEST.EXE": "c12ebcaf3642cca0547b3972ae766b18788cb412e238a176e79455074038358e",
+    "QUEUEVXD.VXD": "692fe8a1850df6cb7bd24024df9751f0c9f5d62ff1804852696337fea799f6e6",
+    "KERNEL32.DLL": "1f43e3ffe46df767375a4295b5cd0b1b412cb246913eb420f9be503d8089456e",
+    "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+    "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+    "W98RW.SYS": "adf98ab0186e96ddad92487ed948eab9c745e706752dccda2a3999044aa5bb9f",
+    "AUTOEXEC.BAT": "47c58cd18a54f6aabc69af9083b4a68674fc0c65ac2cd6999f856eac3bafdf28"
+  },
+  "observations": {
+    "scope": "All six boots. Waiters entered in order 123. Three individual posts and three returns per round, no fallback. L, N and H mean lowest, normal and highest.",
+    "rounds": [
+      {
+        "enter": "NNN",
+        "returned": "123",
+        "round": 1,
+        "signal": "NNN",
+        "rw_prio": [
+          8,
+          8,
+          8
+        ]
+      },
+      {
+        "enter": "LHN",
+        "returned": "231",
+        "round": 2,
+        "signal": "LHN",
+        "rw_prio": [
+          10,
+          8,
+          6
+        ]
+      },
+      {
+        "enter": "LHN",
+        "returned": "312",
+        "round": 3,
+        "signal": "NLH",
+        "rw_prio": [
+          10,
+          8,
+          6
+        ]
+      }
+    ],
+    "rw_per_round": {
+      "peak": 3,
+      "parked": 3,
+      "resumed": 3,
+      "held": 0,
+      "pages": [
+        24,
+        24
+      ]
+    }
+  },
+  "boots": [
+    {
+      "mode": "se",
+      "boot": 1,
+      "result": "PASS",
+      "log": "4a03373577289062b6722640e044a22d1eb375c22cb3a0bb2b9e58190083343b"
+    },
+    {
+      "mode": "se",
+      "boot": 2,
+      "result": "PASS",
+      "log": "4a03373577289062b6722640e044a22d1eb375c22cb3a0bb2b9e58190083343b"
+    },
+    {
+      "mode": "se",
+      "boot": 3,
+      "result": "PASS",
+      "log": "4a03373577289062b6722640e044a22d1eb375c22cb3a0bb2b9e58190083343b"
+    },
+    {
+      "mode": "rw",
+      "boot": 1,
+      "result": "PASS",
+      "log": "288cf4c3a06b681ed7858302cad9f3ed3c5450bd11721c5dc590d8566827a69b",
+      "staged": "1dee14e5a30c2ee0c3a2a5fa85e677b5b91edbaa049019e18151b24a433ade07",
+      "post": "ad78fc4e76c1f191ca52ab0e632910290aedf07751e89b61a99caae8e0531af1",
+      "exit": 1,
+      "fsck": "7f9a9259346f9794c73fa5ab46f1b7adebe50bd206c4caabda5bbc4419b47e03",
+      "fsck_exit": 0
+    },
+    {
+      "mode": "rw",
+      "boot": 2,
+      "result": "PASS",
+      "log": "2f5544a215cb5dbc3eeaeec168d9834b082366b0e7d96d4971bceb2ae165a9fb",
+      "staged": "3aa43b9bf84f2b3ca94196957e96a43256d5d64bf91054a8e4834b6be119fda7",
+      "post": "95b70f67b174be8a85deb3b2508d9cd9fea3f36d5cccbb7972ee4a802a278140",
+      "exit": 1,
+      "fsck": "7f9a9259346f9794c73fa5ab46f1b7adebe50bd206c4caabda5bbc4419b47e03",
+      "fsck_exit": 0
+    },
+    {
+      "mode": "rw",
+      "boot": 3,
+      "result": "PASS",
+      "log": "0dd0e21c25a97e12ea1e18a6d2910143bb4b204a7b8be8eeb2761b579ce320f4",
+      "staged": "c83495d36717d9eb9385d90e5258501011b01b4bc507605894ddce6dea46be32",
+      "post": "52872747ac1eca7134fd7534028e62f3a7f6bbcfde4a279489abd44d7153d232",
+      "exit": 1,
+      "fsck": "7f9a9259346f9794c73fa5ab46f1b7adebe50bd206c4caabda5bbc4419b47e03",
+      "fsck_exit": 0
+    }
+  ],
+  "se_disks": {
+    "base": "f814fbef87b674e417cbdddd28569c3ff30dc93818b7c21c44bcfb771d8b7f51",
+    "qcow2": "2caac5e06bf55479677f03d5bb25895deca491266dc234e10b5e4a1b1d3ca7b9"
+  },
+  "negative_control": {
+    "result": "Rejected as expected",
+    "kernel": "a931f72eea5c65e651cc9cde7ac5640c1ea05ba38bc0f1b31761ea145f0cdb36",
+    "map": "50b59ac917e243f5a7f6e229f4226e7d84fe6a56231c3f6243b05ae13ebfa6ea",
+    "log": "decb5ad7d984c5a9d73b9f98952c009c034a86a22ad3e49cb68b5ecff0eea496",
+    "round": "VQ r=1 enter=NNN signal=NNN W1G1TR1W2R2G2W3R3G3 joined=123 returned=123 gates=3 signals=0 returns=3 timeouts=1",
+    "client_exit": 1,
+    "fsck": "4f204397392987fef6fc1045c349878031ed3468028af124c9dd12ac0332e6fa",
+    "fsck_exit": 0
+  }
+}

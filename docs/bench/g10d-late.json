@@ -1,0 +1,278 @@
+{
+  "source": "68bad41 + private VCTEST late-post lab",
+  "platform": "QEMU TCG 486, IDE, Cirrus, two null UARTs, no network or icount. SHA-256 hashes.",
+  "qemu": "d3843a1b02496da78e83b03d824d42a4d342bad3d9b5cfd757f48307146bcab8",
+  "rw_base": "343bce5c74cc6e6a9bc10637a14840a57f3c70329679c4016a422936a33ee65d",
+  "se_base": "f814fbef87b674e417cbdddd28569c3ff30dc93818b7c21c44bcfb771d8b7f51",
+  "commands": {
+    "SE": [
+      "-cpu",
+      "486",
+      "-m",
+      "20",
+      "-display",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-serial",
+      "null",
+      "-serial",
+      "null",
+      "-debugcon",
+      "file:guest.log",
+      "-boot",
+      "c",
+      "-monitor",
+      "none",
+      "-rtc",
+      "base=2026-01-15T12:00:00",
+      "-vga",
+      "cirrus",
+      "-accel",
+      "tcg,tb-size=16",
+      "-drive",
+      "file=../disk.qcow2,format=qcow2,if=ide,index=0,snapshot=on"
+    ],
+    "rw20": [
+      "-cpu",
+      "486",
+      "-m",
+      "20",
+      "-display",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-serial",
+      "null",
+      "-serial",
+      "null",
+      "-debugcon",
+      "file:guest.log",
+      "-boot",
+      "c",
+      "-device",
+      "isa-debug-exit,iobase=0xf4,iosize=0x01",
+      "-monitor",
+      "none",
+      "-rtc",
+      "base=2026-01-15T12:00:00",
+      "-vga",
+      "cirrus",
+      "-drive",
+      "file=guest.img,format=raw,if=ide,index=0",
+      "-accel",
+      "tcg,tb-size=16"
+    ],
+    "rw8": [
+      "-cpu",
+      "486",
+      "-m",
+      "8",
+      "-display",
+      "none",
+      "-no-reboot",
+      "-nic",
+      "none",
+      "-serial",
+      "null",
+      "-serial",
+      "null",
+      "-debugcon",
+      "file:guest.log",
+      "-boot",
+      "c",
+      "-device",
+      "isa-debug-exit,iobase=0xf4,iosize=0x01",
+      "-monitor",
+      "none",
+      "-rtc",
+      "base=2026-01-15T12:00:00",
+      "-vga",
+      "cirrus",
+      "-drive",
+      "file=guest.img,format=raw,if=ide,index=0",
+      "-accel",
+      "tcg,tb-size=16"
+    ]
+  },
+  "pair": {
+    "VCTEST.EXE": "5c603f6623b1b7cbfa881b1ad0c8c17eda5b1c81583ec12f09131bbc6334232d",
+    "EXITVXD.VXD": "e5e5f99c8379b4a88479fbe8a337827126a3a0ab0397891bbb5525fc7b0f739b"
+  },
+  "startup": {
+    "W32RUN.COM": "097e1de42204dbd7fa447c58d25d90bd0c0c437a91af3ec718d281a0cd49c836",
+    "TESTVXD.VXD": "5969d174688b2640c828b80c286cdec24f28da45d380f73149bd6eba7d2c7499",
+    "AUTOEXEC.BAT": "94c8cb070aded98ef06eeeba4891780a8b363cdbd7e52a40ef78dd579a3ef974"
+  },
+  "kernel": {
+    "W98RW.SYS": "b8f0e6b46b5668180d798b00949ab25fc56d2040f20512e7699a8ddf85ba7993",
+    "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+    "kernel.map": "96ea896366ace3bfa7115e7cae7e669b9935f76cf6ac0241a185419bd09463ee"
+  },
+  "checker": "96dea3aab71b60fe28efd4123393777b8a7423728a92f53b1bf1b57ff3dcbd23",
+  "checker_option": "--late",
+  "before_fix": {
+    "guest": "win98rw",
+    "ram_MiB": 20,
+    "kernel": {
+      "W98RW.SYS": "76dcda241b5844962d37788992dfde798d170c714260229f305efb5f5d5e757e",
+      "KERNEL32.DLL": "37244f21ebe1a370006c51fa486fa343e2c26d923bd67b76ece2610170a64892",
+      "kernel.map": "2b7f06042aeaa4024904474c1ad29bd4dd6a9131fda02823cc87428fb87b06c4"
+    },
+    "log": "752b6a053082feeaa67a30be930848f3e884df041026686968e0f8d8e369f366",
+    "staged": "bada74817e1e7448a98ae162ca9f3879f55151037eca3e3e8a49ee6d5b1a86f6",
+    "qemu_exit": 255,
+    "round": 6,
+    "ms": 31516,
+    "trace": "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31516P",
+    "panic": "PANIC: Wait_Semaphore c0261ef0 (flags 5) from c13c8166: nothing signalled it",
+    "driver_return": false,
+    "result": "PANIC after the parent posted, before R1"
+  },
+  "elapsed_ms": "Guest elapsed time from before close to the late poll. The post follows this measurement.",
+  "order_ignoring_elapsed": "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=<elapsed>PR1C final=0 code=77LCUK",
+  "boots": [
+    {
+      "guest": "SE",
+      "boot": 1,
+      "ram_MiB": 20,
+      "log": "0ec67e030bd62ec052badbdcd2c32313f9e619280435ac374cbcb4068a3aceb0",
+      "rounds": [
+        {
+          "code": 77,
+          "final": 0,
+          "late": 258,
+          "ms": 31722,
+          "order": "1",
+          "round": 6,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31722PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "traces": [
+        "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31722PR1C final=0 code=77LCUK"
+      ],
+      "overlay": "7d9abe92d22f46393792f235909b216eef21d9d01f2390ee211a33ee7591fac8"
+    },
+    {
+      "guest": "SE",
+      "boot": 2,
+      "ram_MiB": 20,
+      "log": "9a8710bd0a586cc80e5ad9213aaf817faa01b937f00b4ea1b68b9ba5bedea67f",
+      "rounds": [
+        {
+          "code": 77,
+          "final": 0,
+          "late": 258,
+          "ms": 31770,
+          "order": "1",
+          "round": 6,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31770PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "traces": [
+        "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31770PR1C final=0 code=77LCUK"
+      ],
+      "overlay": "7d9abe92d22f46393792f235909b216eef21d9d01f2390ee211a33ee7591fac8"
+    },
+    {
+      "guest": "win98rw",
+      "boot": 1,
+      "ram_MiB": 20,
+      "log": "8f2322e3a908a65ec310e93f6d078ec0d6062288f18f6fd2c70df5dc07bbd310",
+      "rounds": [
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "late": 258,
+          "ms": 31522,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 6,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31522PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "traces": [
+        "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31522PR1C final=0 code=77LCUK"
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "b6be220b10cb70cb203ef52a4016fa4b18aaeef291ac63c7fdb662783b0c3707",
+      "staged": "acbc2cc2e0437819e84bb6f52f31e05a7c567af906886e854324582d7b2a3c28",
+      "qemu_exit": 1,
+      "client_exit": 0,
+      "reference": "0ec67e030bd62ec052badbdcd2c32313f9e619280435ac374cbcb4068a3aceb0",
+      "order_matches": [
+        1,
+        2
+      ],
+      "differences": []
+    },
+    {
+      "guest": "win98rw",
+      "boot": 1,
+      "ram_MiB": 8,
+      "log": "ea230bffd3cb307d69604a6fa5677b9df7785d9b6df3b778c44255fefb3bcf29",
+      "rounds": [
+        {
+          "code": 77,
+          "depth": 1024,
+          "final": 0,
+          "forced": 1,
+          "held": 0,
+          "late": 258,
+          "ms": 31570,
+          "order": "1",
+          "pages": [
+            1,
+            1
+          ],
+          "parked": 1,
+          "resumed": 1,
+          "round": 6,
+          "term": 1,
+          "trace": "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31570PR1C final=0 code=77LCUK",
+          "user_returns": 0,
+          "wait": 258,
+          "waiters": 1
+        }
+      ],
+      "traces": [
+        "OIYODW1G1!Z term=1 wait=258 code=77LCOK late=258 code=77 ms=31570PR1C final=0 code=77LCUK"
+      ],
+      "fsck": "a2876736a6f35547e1e678e1ea60241cb436fb75ace0855f23349117160dcfec",
+      "fsck_exit": 0,
+      "post": "a4bb9ba1cdd8cd88138f400d9a7901441d412c4e411a53aa69dd8f4db3da1833",
+      "staged": "c011cfaa2b27f04284570835a210c24c009ea3b2c54dde2fc8ad9352316806eb",
+      "qemu_exit": 1,
+      "client_exit": 0,
+      "reference": "0ec67e030bd62ec052badbdcd2c32313f9e619280435ac374cbcb4068a3aceb0",
+      "order_matches": [
+        1,
+        2
+      ],
+      "differences": []
+    }
+  ]
+}

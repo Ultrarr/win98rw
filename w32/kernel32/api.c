@@ -60,6 +60,7 @@ void api_proc_end(struct proc *p)
 {
     if (cwd_owner == p)
         cwd_owner = NULL;           /* DOS stays in a directory nobody claims */
+    map_proc_end(p);
     mem_proc_end(p);
     for (u32 i = 4; i < h_top; i++)
         if (handles[i].type != H_FREE && handles[i].owner == (u8)(p - procs)) {
@@ -424,12 +425,26 @@ EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
     DWORD err = 0;
     /* one thread of a process at a time: a DllMain can be preempted, and
      * a load that fails takes back what it loaded */
+#ifdef K32_LOADER_TRACE
+    int trace = name && !stricmp_(name, "C:\\WAITDLL.DLL");
+    u32 start = trace ? (u32)k32_counts() : 0;
+#endif
     EnterCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    u32 wait = trace ? (u32)k32_counts() - start : 0;
+#endif
     u8 was = cur->static_load;
     cur->static_load = 0;              /* a DllMain's own LoadLibrary */
     struct module *m = name ? pe_load(name, &err) : NULL;
     cur->static_load = was;
+#ifdef K32_LOADER_TRACE
+    int refs = trace && m ? m->refs : 0;
+#endif
     LeaveCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    if (trace)
+        klog("LOADTRACE load tid=%u wait_pit=%u refs=%d\r\n", k32_self()->tid, wait, refs);
+#endif
     if (!m) {
         SETERR(err ? err : ERROR_MOD_NOT_FOUND);
         if (k32_trace_on())
@@ -449,10 +464,21 @@ EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
     /* a DLL that only LoadLibrary holds goes when its last reference
      * does; the DLLs other modules import, and the shared system DLLs,
      * stay until the process ends */
+#ifdef K32_LOADER_TRACE
+    int trace = !stricmp_(m->path, "C:\\WAITDLL.DLL");
+    u32 start = trace ? (u32)k32_counts() : 0;
+#endif
     EnterCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    u32 wait = trace ? (u32)k32_counts() - start : 0;
+#endif
     if (!pe_unload(m) && m->refs > 1 && (m->shared || m->pinned))
         m->refs--;
     LeaveCriticalSection(&cur->loader);
+#ifdef K32_LOADER_TRACE
+    if (trace)
+        klog("LOADTRACE free tid=%u wait_pit=%u\r\n", k32_self()->tid, wait);
+#endif
     return TRUE;
 }
 
@@ -885,17 +911,11 @@ u32 k32_run_exe(struct module *m)
     u32 sc = (nt->OptionalHeader.SizeOfStackCommit + 0xFFF) & ~0xFFFu;
     if (sc < 0x10000) sc = 0x10000;
     if (sc > ss) sc = ss;
-    u32 h, st = dpmi_reserve(0, ss, &h);
-    if (st && !k32_commit(st + ss - sc, sc, 1)) {
-        dpmi_free(h);
-        st = 0;
-    }
+    struct thread *t = k32_self();
+    u32 h, st = thread_stack(t, ss, sc, &h);
     if (!st)
         return 252;
-    struct teb *t = &k32_self()->teb;
-    t->seh = (void *)-1;
-    t->stack_top = st + ss;
-    t->stack_low = st;
+    t->teb.seh = (void *)-1;
     dbg("k32: starting %s at %x, stack %x\n", m->name, m->entry, st + ss);
     u32 code = k32_call_on_stack(m->entry, st + ss - 16);
     ExitProcess(code);

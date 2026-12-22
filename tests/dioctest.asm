@@ -40,6 +40,8 @@
 ;      selector from _Allocate_LDT_Selector, as ATI's Radeon mini-VDD
 ;      gives its ATI2CQAG.DLL (2 dwords: the page's linear address, the
 ;      selector); after that the page may be a DeviceIoControl buffer
+;   11 wait for a global time-out to signal a semaphore, return the
+;      number of signals since this load (one dword)
 ;   else EAX = 1 (ERROR_INVALID_FUNCTION)
 ; The counters live in the VxD, so they start again at every load.
 ; Built with NASM -f elf32 and tools/mkvxd.py --dynamic.
@@ -159,6 +161,8 @@ dioc:
         je      picsvc
         cmp     eax, 10
         je      flatsvc
+        cmp     eax, 11
+        je      waitsvc
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -718,6 +722,130 @@ flatsvc:
         xor     eax, eax
         jmp     dioc.out
 
+; Code 11 (G10a). Only an event needs to run while the thread waits.
+; The peer-thread case lives on the separate WAITVXD test disk.
+%ifdef DIOC_STACK_TRACE
+; G10b diagnostic copy, for the two serial calls in DIOCTEST.EXE only.
+; Record the original stack addresses without a call, push or flag change.
+        cpu     486
+%endif
+waitsvc:
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_enter], esp
+        mov     [obs_params], esi
+        mov     [obs_client], ebp
+        mov     eax, [esi + DP_lpcbBytesReturned]
+        mov     [obs_count], eax
+        mov     dword [obs_event], 0
+%endif
+        mov     eax, 122
+        cmp     dword [esi + DP_cbOutBuffer], 4
+        jb      dioc.out
+        push    esi
+        xor     ecx, ecx
+        VxDCall VMM_ID, 25h             ; Create_Semaphore
+        jc      .error
+        push    eax
+        mov     edx, eax                ; callback reference = semaphore
+        mov     esi, .signal
+        mov     eax, 50
+        VxDCall VMM_ID, 3Ch             ; Set_Global_Time_Out
+        test    esi, esi
+        jz      .destroy
+        push    esi
+        push    dword [signals]
+        mov     eax, [esp + 8]
+        mov     ecx, 5                  ; BLOCK_SVC_INTS | BLOCK_ENABLE_INTS
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_wait], esp
+%endif
+        VxDCall VMM_ID, 27h             ; Wait_Semaphore
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_woke], esp
+%endif
+        pop     eax
+        pop     esi
+        cmp     eax, [signals]
+        jne     .done
+        VxDCall VMM_ID, 3Eh             ; early return: cancel the callback
+.destroy:
+        pop     eax
+        VxDCall VMM_ID, 26h             ; Destroy_Semaphore
+.error:
+        pop     esi
+        mov     eax, 31                 ; ERROR_GEN_FAILURE
+        jmp     dioc.out
+.done:
+        pop     eax
+        VxDCall VMM_ID, 26h
+        pop     esi
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_leave], esp
+        mov     [obs_params_out], esi
+        mov     [obs_client_out], ebp
+%endif
+        mov     edi, [esi + DP_lpvOutBuffer]
+        mov     eax, [signals]
+        mov     [edi], eax
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 4
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_count_out], ebx
+        mov     [obs_signals], eax
+
+        ; Output after all samples and the result stores. The regular
+        ; epilogue restores EBX, ECX, EDX and EDI, and sets EAX and CF.
+        mov     al, 'S'
+        out     0E9h, al
+        mov     al, '1'
+        out     0E9h, al
+        out     0E9h, al
+        mov     edi, obs_signals
+        mov     edx, (obs_end - obs_signals) / 4
+.word:
+        mov     al, ' '
+        out     0E9h, al
+        mov     ebx, [edi]
+        mov     ecx, 8
+.digit:
+        rol     ebx, 4
+        mov     al, bl
+        and     al, 0Fh
+        cmp     al, 10
+        jb      .decimal
+        add     al, 'A' - '0' - 10
+.decimal:
+        add     al, '0'
+        out     0E9h, al
+        loop    .digit
+        add     edi, 4
+        dec     edx
+        jnz     .word
+        mov     al, 13
+        out     0E9h, al
+        mov     al, 10
+        out     0E9h, al
+%endif
+        xor     eax, eax
+        jmp     dioc.out
+.signal:
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_event], esp
+        mov     [obs_event_client], ebp
+%endif
+        pushad
+        inc     dword [signals]
+        mov     eax, edx
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_signal], esp
+%endif
+        VxDCall VMM_ID, 131h            ; Signal_Semaphore_No_Switch
+%ifdef DIOC_STACK_TRACE
+        mov     [obs_signalled], esp
+%endif
+        popad
+        ret
+
 ; the mask-change procedure: EAX = the IRQ, EBX = the VM, ECX = 0 when
 ; the VM unmasks it
 maskchg:
@@ -772,6 +900,7 @@ vmreturned:
 
         section .data
 counts: dd      0, 0, 0, 0
+signals: dd     0
 ddesp:  dd      0
 rcount: dd      0
 rflags: dd      0
@@ -799,3 +928,23 @@ logline: db     'DIOCTEST boot log line', 13, 10
 logline_len equ $ - logline
 msgtext: db     'DIOCTEST SHELL_Message', 0
 msgcap: db      'DIOCTEST', 0
+%ifdef DIOC_STACK_TRACE
+
+        align   4
+obs_signals:        dd 0
+obs_enter:          dd 0
+obs_wait:           dd 0
+obs_event:          dd 0
+obs_signal:         dd 0
+obs_signalled:      dd 0
+obs_woke:           dd 0
+obs_leave:          dd 0
+obs_params:         dd 0
+obs_count:          dd 0
+obs_client:         dd 0
+obs_params_out:     dd 0
+obs_count_out:      dd 0
+obs_client_out:     dd 0
+obs_event_client:   dd 0
+obs_end:
+%endif

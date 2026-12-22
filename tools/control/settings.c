@@ -435,13 +435,24 @@ const char *cpl_class_value(const char *cls, const char *name)
 
 /* ---------------------------------------------------- device manager */
 
-#define DISABLE_KEY "HKLM\\Config\\0001\\Enum"     /* the hardware profile's device flags */
+#define DISABLE_KEY "HKCC\\Enum"     /* the hardware profile's device flags */
 
 static struct rkey *enum_key(const char *id, int create)
 {
     char p[200];
     snprintf(p, sizeof p, "HKLM\\Enum\\%s", id);
     return reg_open_path(p, create);
+}
+
+const char *cpl_hardware_id(const char *id)
+{
+    return reg_str(enum_key(id, 0), "HardwareID");
+}
+
+const char *cpl_profile(void)
+{
+    struct rkey *k = reg_predef(HKEY_CURRENT_CONFIG);
+    return k ? k->name : "";
 }
 
 static struct rkey *profile_key(const char *id, int create)

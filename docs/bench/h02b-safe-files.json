@@ -1,0 +1,104 @@
+{
+  "description": "H02b default without post-drain yield. One QEMU 486, 20 MiB per case. The disk-full injection uses the diagnostic kernel. See docs/BENCH.md.",
+  "rows": {
+    "vxdlifestwo-a": {
+      "fsck_fat": 0,
+      "transcript": ["IOLIFE PASS mode=two verified last=0 put=32768,32768 err=6,6"]
+    },
+    "vxdlifespublic-a": {
+      "fsck_fat": 0,
+      "transcript": ["IOLIFE PASS mode=public verified last=0 put=32768,0 err=0,0"]
+    },
+    "vxdlifeskey-a": {
+      "fsck_fat": 0,
+      "transcript": ["IOLIFE PASS mode=key verified last=0 put=0,0 err=0,0"]
+    },
+    "vxdlifessection-a": {
+      "fsck_fat": 0,
+      "transcript": ["IOLIFE PASS mode=section verified last=0 put=0,0 err=0,0"]
+    },
+    "vxdlifesreject-a": {
+      "fsck_fat": 0,
+      "transcript": ["IOLIFE PASS mode=reject verified last=0 put=0,0 err=0,0"]
+    },
+    "vxdwrsdirect-a": {
+      "fsck_fat": 0,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"]
+    },
+    "vxdwrsback-a": {
+      "fsck_fat": 0,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=32768 result= count=0 error=6", "INIRACE output put=32768 size=32768", "INIRACE done"]
+    },
+    "vxdwrsoutkey-a": {
+      "fsck_fat": 0,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"]
+    },
+    "vxdwrsoutsec-a": {
+      "fsck_fat": 0,
+      "transcript": ["INIRACE seen=32768 pos=32768 alt=0 result= count=0 error=6", "INIRACE output put=0 size=32768", "INIRACE done"]
+    },
+    "vxdpersist2s-a": {
+      "fsck_fat": 0,
+      "transcript": ["WRITEC write bytes=2097152 concurrent_reads=2", "WRITEC done"],
+      "reader_progress": 2
+    },
+    "vxdfull2s-a": {
+      "fsck_fat": 0,
+      "transcript": ["WRITEC full short=33279 append=0 error=112", "WRITEC done"]
+    },
+    "vxdctrls-a": {
+      "fsck_fat": 0,
+      "transcript": ["FILECTRL begin", "FILECTRL read pad=0 n=2 value=ok err=74565", "FILECTRL write pad=0 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=0 ok=1 err=183 n=7 value=section", "FILECTRL read pad=32768 n=2 value=ok err=74565", "FILECTRL write pad=32768 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=32768 ok=1 err=183 n=7 value=section", "FILECTRL read pad=524288 n=2 value=ok err=74565", "FILECTRL write pad=524288 ok=1 err=183 n=7 value=changed", "FILECTRL section pad=524288 ok=1 err=183 n=7 value=section", "WRITEC write bytes=2097152 concurrent_reads=0", "WRITEC FAIL reader progress at=2097152 got=0 expected=1 error=0", "FILECTRL child C:\\WRITEC.EXE write code=1", "WRITEC verify bytes=2097152", "WRITEC done", "FILECTRL child C:\\WRITEC.EXE verify code=0", "FILECTRL child C:\\LOADTEST.EXE code=0", "FILECTRL done"]
+    },
+    "vxdverifys-r": {
+      "fsck_fat": 0,
+      "transcript": ["WRITEC verify bytes=2097152", "WRITEC done"]
+    },
+    "vxdfsafefault-r": {
+      "fsck_fat": 0,
+      "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+      "fault": {
+        "transcript": ["H02 write error 39, bytes 511, next 33279", "WRITEC fault ok=0 error=112 count=33279 pos=33279 size=33279", "WRITEC done"],
+        "bytes": 65536,
+        "sha256": "de2ff0218bd0bd442bfeb1bc5d816e75edc4b32f2f53f800d174bc5baebc64c2",
+        "log": "28e95f8332ce22a90465b06b78ae8ba1068cb9b7912484df97af04421ec558c8",
+        "fsck_fat": 0
+      }
+    }
+  },
+  "sha256": {
+    "vxdlifestwo-a.log": "88df0700835460ac60c56bb99f92487f00059b22e304ad81d5befc18aae297b7",
+    "vxdlifestwo-a-run.fsck": "d2da3beec79f4f7958892f3581afed28fcb2603c47e2d51d8770b739d4f26e61",
+    "vxdlifespublic-a.log": "5b9e7bb0df144efe4cbec080631724166782e77ebf64d8772bc38b61b9471462",
+    "vxdlifespublic-a-run.fsck": "2c00260dc18cf1295b6cfa17902c8199f41fd08de4b4b2ab78262551b522e004",
+    "vxdlifeskey-a.log": "02dd0a8194a922b0134a26855e91cb3987f2853b741e534d9f149cb05aaecf7c",
+    "vxdlifeskey-a-run.fsck": "8ebeccfbccd4f70facdd9f4042acc19b8d5287fc98716dd67782742552b03f50",
+    "vxdlifessection-a.log": "8ed575e49a526a7fa795803c18721336309fc26ee3d88b4672edea666d1707e9",
+    "vxdlifessection-a-run.fsck": "71ebdd44bfd0836c09db05cb49774846dd018ad1f3a821c629d0b7d115f757b3",
+    "vxdlifesreject-a.log": "dff2556c8ffba45f904fd24fa4997d94f288810ff64f6c8187415895af8eae46",
+    "vxdlifesreject-a-run.fsck": "8a58d1b1e8ef3a38adf64891039ccb5f69875d764a8040486fb283899be15c86",
+    "vxdwrsdirect-a.log": "0afe2dd3473dfe16abf2badb58c42e2a3c03db3f33e508f710798e768ba9a872",
+    "vxdwrsdirect-a-run.fsck": "c80edc4babdf311420a7002465898b342a9726e95b47f9fe95195269776ab8ae",
+    "vxdwrsback-a.log": "763c99ef563a2d4a07f40ad0fa701497319098cdaa7f435f931c3e98401ef69a",
+    "vxdwrsback-a-run.fsck": "886b65c8460c5f9c17ff896c890762428438d6e6edcc3397d245029c62df5304",
+    "vxdwrsoutkey-a.log": "0fef64d5c40ceaa524128dfb645c0e4e9e4ab557cf2f9a862b7fd55ce7a264a1",
+    "vxdwrsoutkey-a-run.fsck": "107f6df67f4eff7b428236bc472532fc3b8c5bd0ff9bb6dde4e71bd2d56a878d",
+    "vxdwrsoutsec-a.log": "3e24d9d4c4bcf80994c7fc32a2d19a259517614bb168acb1ea0211d68112a192",
+    "vxdwrsoutsec-a-run.fsck": "b335c9c74adbec9fdbad02c10a4fce8051cb829f95b94dbf33912a5a813f99e7",
+    "vxdpersist2s-a.log": "12f99e9b86d5bf0d1521987378a35e50ed7bdd5bb8bd9374b0a021168e4207e0",
+    "vxdpersist2s-a-run.fsck": "794966b327b47a8107f0471824b10568fd480de4b9a2937bba3ca21180a289a9",
+    "vxdfull2s-a.log": "32face25e99a135e152f44bdb2fd2f42a0d0776a0919558747367ba021178f6a",
+    "vxdfull2s-a-run.fsck": "eab40e772302b88383e7b1a77a31b9d008ea317adfb15a0c963617476bf46fa4",
+    "vxdctrls-a.log": "264463b7036b90a5eb2b113e591a00028b36a5d46df505a68be20b02bcbc0586",
+    "vxdctrls-a-run.fsck": "d4d28b085cc7dd09e5305b83d62ee13db4826f558e2fdb3c02521f45410576e4",
+    "vxdverifys-r.log": "145e585236c3654159c5d397dce0a8375974663783f1d5c0f8ce771e12e03cfb",
+    "vxdverifys-r-run.fsck": "7e87334b22d8731f40ff65b3a05f13d0a7bfd0ac76206139a6335bf320054af7",
+    "vxdfsafefault-r.log": "28e95f8332ce22a90465b06b78ae8ba1068cb9b7912484df97af04421ec558c8",
+    "vxdfsafefault-r-run.fsck": "000f69367f424320eaee02fbe52dc64f77140798bd9f1c4f9761a48ce8c6f644",
+    "safe/KERNEL32.DLL": "450e3746261be325bcea62580e0d3db9db581b16d432c34489983b6d8b18f396",
+    "safe/W98RW.SYS": "247af676fdf88d12a272c12173c1a6e0f7d81f1aa79a8e972f572883d730d816",
+    "safe/IOLIFE.EXE": "401b4895bb04383de3861fdcc82e277fe45ffd755d59cc9af46557e669c1c3d5",
+    "wf/W98RW.SYS": "57afd93d46bc67e1ab7ac2e333465f3dae583e1ef50402f18be0424c33bb872d",
+    "fresh486/WRITEC.EXE": "beecf6ed9885a0dd61a9ad2cb8ee5ae5b387264f67bd099a9114e4785a462fc5"
+  }
+}

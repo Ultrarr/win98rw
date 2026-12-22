@@ -1,0 +1,159 @@
+{
+  "description": "FATFSD v_open with host pointers and actual KFS node allocation. In-memory directory, synthetic name resolution and allocations. Check missing and existing aliases. See docs/BENCH.md.",
+  "sha256": {
+    "fsdopen-current.inc": "d156d22741642c39fb54eae0b0921364b0b9f8193bbe3626a397314b128adbe5",
+    "fsdopen.py": "e61bbe7463d0e905ff5f65e2aae62a347f50036475b005d7f7fe35326ded9a6c",
+    "fsdopen.c": "c5b0ba57fbd87e1c20e86943cbf1573ea22d55571a301ef6156ccfc9ea5a9fd4",
+    "fsdopen.inc": "3ba9b46c54f0e7bd45d6c8f89a2274c6b99d0d2cb1357bb61fccfd80b130a605",
+    "nodes-current.inc": "0d2f25cc43766f8c71245bbbbb27de5a83046502a3088db26cfb13bccd435bd9",
+    "fsdopen-trial.inc": "226f6078f7840d5d185de0ad39d0c5a152f33396a88249e1c292d65883c9cf9a",
+    "kernel/fatfsd.c": "61735b5fd1cb1344c86f27378c44c597202d772a3aff34b68350cfd3a77592b3",
+    "kernel/kfs.c": "4507748b2c7d757643660b7c91352412061300b0b77b84c27465e22d4fe94ba0"
+  },
+  "cases": {
+    "current-new-short": {
+      "error": 0,
+      "calls": 1,
+      "present": 1,
+      "after_release": -1
+    },
+    "current-new-long": {
+      "error": 0,
+      "calls": 1,
+      "present": 1,
+      "after_release": -1
+    },
+    "current-capacity-short": {
+      "error": 4,
+      "calls": 1,
+      "present": 1,
+      "after_release": 80
+    },
+    "current-capacity-long": {
+      "error": 4,
+      "calls": 1,
+      "present": 1,
+      "after_release": 80
+    },
+    "current-heap-short": {
+      "error": 8,
+      "calls": 1,
+      "present": 1,
+      "after_release": 80
+    },
+    "current-heap-long": {
+      "error": 8,
+      "calls": 1,
+      "present": 1,
+      "after_release": 80
+    },
+    "current-disk_full-short": {
+      "error": 5,
+      "calls": 1,
+      "present": 0,
+      "after_release": 0
+    },
+    "current-disk_full-long": {
+      "error": 5,
+      "calls": 1,
+      "present": 0,
+      "after_release": 0
+    },
+    "current-existing-short": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    },
+    "current-existing-long": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    },
+    "current-replace-short": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    },
+    "current-replace-long": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    },
+    "trial-new-short": {
+      "error": 0,
+      "calls": 1,
+      "present": 1,
+      "after_release": -1
+    },
+    "trial-new-long": {
+      "error": 0,
+      "calls": 1,
+      "present": 1,
+      "after_release": -1
+    },
+    "trial-capacity-short": {
+      "error": 4,
+      "calls": 0,
+      "present": 0,
+      "after_release": 0
+    },
+    "trial-capacity-long": {
+      "error": 4,
+      "calls": 0,
+      "present": 0,
+      "after_release": 0
+    },
+    "trial-heap-short": {
+      "error": 8,
+      "calls": 0,
+      "present": 0,
+      "after_release": 0
+    },
+    "trial-heap-long": {
+      "error": 8,
+      "calls": 0,
+      "present": 0,
+      "after_release": 0
+    },
+    "trial-disk_full-short": {
+      "error": 5,
+      "calls": 1,
+      "present": 0,
+      "after_release": 0
+    },
+    "trial-disk_full-long": {
+      "error": 5,
+      "calls": 1,
+      "present": 0,
+      "after_release": 0
+    },
+    "trial-existing-short": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    },
+    "trial-existing-long": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    },
+    "trial-replace-short": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    },
+    "trial-replace-long": {
+      "error": 0,
+      "calls": 0,
+      "present": 1,
+      "after_release": -1
+    }
+  }
+}

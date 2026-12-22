@@ -247,10 +247,10 @@ static void end_windows(DWORD pid, DWORD tid)
  * messages and timers go. */
 EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 {
+    input_process_end(pid);         /* ShowCursor can precede the first window */
     if (!desktop)
         return;
     wake(0);                        /* its senders and receivers go on */
-    input_process_end(pid);         /* DirectInput's exclusive keyboard or mouse */
     ddeml_end(pid, 0);              /* its DDE partners hear that it is gone */
     end_windows(pid, 0);
     pointer_recheck();

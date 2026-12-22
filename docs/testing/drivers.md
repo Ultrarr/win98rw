@@ -55,6 +55,52 @@ device stopped (the General page says so); Remove takes a device off the
 list. Send a photo of any device whose status is not "working properly"
 or whose sheet does not open.
 
+### H06 driver update and reboot
+
+On a disposable disk, open **Device Manager → Properties → Driver**.
+Enter the INF path and press **Update Driver**. The preview shows the
+first matching model and hardware ID. OK installs it for the selected
+instance. Cancel discards the preview. Reboot before comparing the
+Driver and Resources pages with the CONFIGMG log.
+
+`make test-shell` runs `CONTROL /T:H1` through `/T:H5` on one additional
+disk with QEMU's SB16. Leave `BLASTER` unset for these boots so the node
+gets its resources from the registry. The device is
+`ROOT\*PNPB003\0000`, driver key `MEDIA\0000`. Both VxDs are project
+test drivers. The second INF supplies the new resources via its hardware
+section.
+
+| Boot | Profile | Check and action |
+|---|---|---|
+| 1 | 0001 | Verify TESTVXD.VXD, I/O 0220–022F, IRQ 5 and DMA 1. Select `C:\UPDATE\SBUPDATE.INF` and accept. |
+| 2 | 0001 | Verify SBUPDATE.VXD, section UpdateSB, with extra I/O 0330–0331, 0388–038B and DMA 5. Preview TESTDRV.INF and cancel. |
+| 3 | 0002 | Check that the updated binding and allocations survived. Disable this device in General. |
+| 4 | 0002 | Expect CM_PROB_DISABLED, no driver start and no allocated resources. |
+| 5 | 0001 | Verify that SBUPDATE.VXD starts again with the same allocations. |
+
+REGEDIT changes the `CurrentConfig` DWORD under
+`HKLM\System\CurrentControlSet\Control\IDConfigDB` after boots 2 and 4.
+The test logs are `build/logs/test-shell-h06-1.log` through
+`test-shell-h06-5.log` for the 486 build. The check covers driver
+selection and allocated resources. It does not exercise playback or physical
+ISA hardware.
+
+On `0a69481` with the H06 changes, QEMU 11.1.93 (486, 20 MiB) passed
+the shell suite and all five boots. VXDLDR loaded `C:\SYSTEM\sbupdate.vxd`
+from the registry on boots 2, 3 and 5. Boot 4 reported problem 22.
+The original profile lookup in CONFIGMG always checked 0001 and started
+the driver even when CONTROL had disabled it in 0002.
+
+This Windows-hosted run used the project's local GCC 16.2 and Open Watcom,
+FreeDOS from a lab image, native FAT16 and QEMU monitor adapters, and
+win98rw's MSVCRT formatting functions to avoid SSE2 in the host MinGW
+runtime. The [Docker build](https://github.com/Ultrarr/win98rw/actions/runs/51106541293)
+passed all five boots on `fa25ce2`. After boot 5 DSTEST and SNDTEST
+played on the updated binding and the recording had the DSTEST tones.
+The Windows 98 SE comparison remains untested.
+
+### Finding drivers in a pack
+
 On a system disk made with `make system DRIVERPACK=1`, drivers come from
 the pack in `C:\DRIVERS` ([DRIVERPACK.md](../DRIVERPACK.md)):
 
