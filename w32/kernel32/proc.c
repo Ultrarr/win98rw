@@ -632,6 +632,9 @@ static void k32_sleep_in(u32 ms)
 static u32 child_main(void)
 {
     DWORD err = 0;
+    /* no module of the process is there yet: the others may run while
+     * the disk brings what is about to be loaded (pe.c) */
+    pe_ahead(cur->path, cur->path);
     cur->static_load = 1;
     struct module *m = pe_load(cur->path, &err);
     cur->static_load = 0;

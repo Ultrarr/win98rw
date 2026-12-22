@@ -864,6 +864,21 @@ kernel's own drive, `PARTS=fsd` the same disk through IFSMgr
 test and `FAULTCHK=` the directory with the probes, so that an older build
 can be the control. [Results](../BENCH.md#h02b-disk-faults-on-the-ordinary-build).
 
+### Pauses while DLLs load
+
+`make CPU=486 B=build images loadgap-files`, then `scripts/loadgap.sh`,
+about 20 s. It boots a copy of `bench.img` from a disk served by
+[faultdisk.py](../../scripts/faultdisk.py), which takes `SEEK=` ms (12) for
+every request that does not follow the last one and `KIBPS=` (1536) for the data.
+[LOADGAP](../../tools/diskbg/loadgap.c) prints the time, the longest gap of a busy
+peer and the lateness of a 10 ms timer for each first load and program
+start. It then ends a thread and a program during their load.
+Require `LOADGAP ended ok` and `LOADGAP done`. `B=` picks the build and
+`LOADGAP_FILES=` the directory with the probes. A build from before H03 stops at
+`thread done too early`, since its load does not let the test run. So
+does a disk without delays. Compare in alternating order, one VM at a
+time. [Results](../BENCH.md#h03-reads-before-the-loader-lock).
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.

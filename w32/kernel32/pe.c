@@ -14,6 +14,7 @@
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
+#include "../../common/vendor/files.h"
 #include "../../common/vendor/process.h"
 
 struct module *shared_mods, *k32_mod;
@@ -699,6 +700,7 @@ static u8 *hdr = hdr0;
 static u32 hdr_cap = sizeof hdr0;
 static struct src probe = { .h = -1 };
 static int probe_on;
+static int probe_slow;              /* the disk was needed for it */
 static u32 probe_n;
 static char probe_path[MAX_PATH];
 
@@ -752,9 +754,11 @@ static u32 read_hdr(struct src *f)
 int pe_probe(const char *path)
 {
     pe_probe_end();
+    u32 t = k32_ms();
     if (strlen(path) >= sizeof probe_path || !src_open(&probe, path))
         return 0;
     probe_n = read_hdr(&probe);
+    probe_slow = k32_ms() - t > 1;
     if (!pe_headers(probe_n)) {
         src_close(&probe, 0);
         return 2;
@@ -1050,58 +1054,272 @@ static int in_dir(const char *path, const char *dir)
     return 1;
 }
 
-static struct module *find_and_load(const char *name, DWORD *err)
+/* The i-th place where module name is looked for: 1 its path in p, 0 no
+ * such place, -1 there are no more. exe: the program's path, or NULL.
+ *
+ * The program's folder, KERNEL32's (the Windows folder), the system
+ * folder (where DirectX and what installers share sit, as in Windows),
+ * the name as it is.
+ * Our own DLLs in the Windows folder stand for the system folder's
+ * copies of the same names, which installers put there: a program in
+ * the system folder (REGSVR32) looks there last, and a DLL named by its
+ * path in the system folder is ours when we have one
+ * (docs/REGSVR32.md). */
+#define PLACE_MAX 160
+static int place(const char *name, const char *exe, int i, char *p)
 {
-    char p[160];
-    const char *bn = base_of(name);
-    /* the program's folder, KERNEL32's (the Windows folder), the system
-     * folder (where DirectX and what installers share sit, as in Windows).
-     * Our own DLLs in the Windows folder stand for the system folder's
-     * copies of the same names, which installers put there: a program in
-     * the system folder (REGSVR32) looks there last, and a DLL named by its
-     * path in the system folder is ours when we have one
-     * (docs/REGSVR32.md). */
     char sys[MAX_PATH];
-    UINT sn = GetSystemDirectoryA(sys, sizeof sys - 2);
+    const char *bn = base_of(name), *win = (const char *)boot.k32path, *d = NULL;
+    if (i > 3)
+        return -1;
+    if (i == 3) {
+        if (strlen(name) >= PLACE_MAX)
+            return 0;
+        strcpy_(p, name);
+        return 1;
+    }
+    if (bn != name && i != 1)
+        return 0;
+    UINT sn = i == 1 && bn == name ? 0 : GetSystemDirectoryA(sys, sizeof sys - 2);
     if (sn && sn < sizeof sys - 2) {
         sys[sn] = '\\';
         sys[sn + 1] = 0;
     } else
         sys[0] = 0;
-    const char *win = (const char *)boot.k32path;
     if (bn != name) {                   /* a path was given */
         const char *x = bn + strlen(bn);
-        int exe = x - bn > 4 && !stricmp_(x - 4, ".EXE");
-        if (!exe && sys[0] && in_dir(name, sys)) {
-            u32 n = (u32)(base_of(win) - win);
-            if (n + strlen(bn) + 1 <= sizeof p) {
-                memcpy(p, win, n);
-                strcpy_(p + n, bn);
-                struct module *m = load_file(p, err);
-                if (m || *err != ERROR_FILE_NOT_FOUND)
-                    return m;
-            }
-        }
-        return load_file(name, err);
+        if (!(x - bn > 4 && !stricmp_(x - 4, ".EXE")) && sys[0] && in_dir(name, sys))
+            d = win;
+    } else if (i == 0) {
+        d = exe && !(sys[0] && in_dir(exe, sys)) ? exe : NULL;
+    } else {
+        d = i == 1 ? win : sys;
     }
-    const char *exe = exe_mod ? exe_mod->path : NULL;
-    if (exe && sys[0] && in_dir(exe, sys))
-        exe = NULL;
-    const char *dirs[3] = { exe, win, sys[0] ? sys : NULL };
-    for (int i = 0; i < 3; i++) {
-        if (!dirs[i])
+    if (!d || !d[0])
+        return 0;
+    u32 n = (u32)(base_of(d) - d);
+    if (n + strlen(bn) + 1 > PLACE_MAX)
+        return 0;
+    memcpy(p, d, n);
+    strcpy_(p + n, bn);
+    return 1;
+}
+
+static struct module *find_and_load(const char *name, DWORD *err)
+{
+    char p[PLACE_MAX];
+    for (int i = 0, k; (k = place(name, exe_mod ? exe_mod->path : NULL, i, p)) >= 0; i++) {
+        if (!k && i < 3)
             continue;
-        const char *d = dirs[i], *e = base_of(d);
-        u32 n = (u32)(e - d);
-        if (n + strlen(name) + 1 > sizeof p)
-            continue;
-        memcpy(p, d, n);
-        strcpy_(p + n, name);
-        struct module *m = load_file(p, err);
+        struct module *m = load_file(k ? p : name, err);
         if (m || *err != ERROR_FILE_NOT_FOUND)
             return m;
     }
-    return load_file(name, err);
+    return NULL;
+}
+
+/* ------------------------------------------- the disk before the load
+ *
+ * The loader itself never lets others run while it waits for the disk:
+ * half linked modules, the header buffer and the loader lock must not be
+ * found by them. So what it is about to read (the headers, the imports,
+ * the relocations and what they touch, of the module and of the modules
+ * it imports) is brought into the kernel's disk cache first, before the
+ * lock is taken and with nothing changed. Those reads may let others run
+ * (KIO_MAYWAIT). They hold no handle, module or buffer but the caller's
+ * stack, so a thread that ends meanwhile leaves nothing behind; whatever
+ * changes meanwhile, the load looks at everything again. A failure here
+ * is not one: the load finds out itself. */
+#define AHEAD_CHUNK 0x8000
+#define AHEAD_TABLES 0x4000             /* of the tables at once */
+#define AHEAD_SEEN_MS 1000
+#define AHEAD_DEPTH 4                   /* imports of imports of ... */
+#define AHEAD_MOVED 0x40000             /* a relocated image: at most this much of it, and of its table */
+
+/* n bytes from pos on into the cache, or n into buf (and 4 KiB into the
+ * cache). *cold set if the disk was needed */
+static u32 peek(const char *full, u32 pos, void *buf, u32 n, int *cold)
+{
+    u32 b = 6, c = n, d = pos, si = (u32)full, di = (u32)buf;
+    if (k32_vcall(W98RW_FS_PATH | KIO_MAYWAIT, &b, &c, &d, &si, &di))
+        return 0;
+    *cold |= d;
+    return c;
+}
+
+struct ahead {
+    char full[128];                     /* as the kernel wants it */
+    int cold;                           /* some of it was not in the cache */
+    u32 nsec, hsize;
+    struct { u32 va, len, pos; } sec[16];
+};
+
+/* The file bytes from rva on: how many there are in its section, *pos where */
+static u32 at_rva(const struct ahead *a, u32 rva, u32 *pos)
+{
+    for (u32 i = 0; i < a->nsec; i++)
+        if (rva >= a->sec[i].va && rva - a->sec[i].va < a->sec[i].len) {
+            *pos = a->sec[i].pos + rva - a->sec[i].va;
+            return a->sec[i].len - (rva - a->sec[i].va);
+        }
+    if (rva < a->hsize) {
+        *pos = rva;
+        return a->hsize - rva;
+    }
+    return 0;
+}
+
+static void peek_all(struct ahead *a, u32 pos, u32 n)
+{
+    while (n) {
+        u32 k = n < AHEAD_CHUNK ? n : AHEAD_CHUNK;
+        if (peek(a->full, pos, NULL, k, &a->cold) < k)
+            return;
+        pos += k;
+        n -= k;
+    }
+}
+
+static void peek_rva(struct ahead *a, u32 rva, u32 n)
+{
+    u32 pos, have = at_rva(a, rva, &pos);
+    if (have)
+        peek_all(a, pos, n < have ? n : have);
+}
+
+static int range_free(u32 base, u32 size)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    return VirtualQuery((LPCVOID)base, &mi, sizeof mi) && mi.State == MEM_FREE && mi.RegionSize >= size;
+}
+
+/* The import table and the names after it, the addresses to bind and the
+ * exports: mostly next to each other in the file, then one request */
+static void peek_tables(struct ahead *a, const IMAGE_DATA_DIRECTORY *dir)
+{
+    static const u8 what[3] = { IMAGE_DIRECTORY_ENTRY_IMPORT, IMAGE_DIRECTORY_ENTRY_IAT, IMAGE_DIRECTORY_ENTRY_EXPORT };
+    u32 at[3], pos;
+    for (int i = 0; i < 3; i++)
+        at[i] = dir[what[i]].VirtualAddress ? dir[what[i]].VirtualAddress & ~0xFFFu : ~0u;
+    for (int k = 0; k < 3; k++) {
+        u32 lo = at[0] < at[1] ? at[0] : at[1];
+        lo = at[2] < lo ? at[2] : lo;
+        if (lo == ~0u)
+            return;
+        if (at_rva(a, lo, &pos))
+            peek_all(a, pos, AHEAD_TABLES);
+        for (int i = 0; i < 3; i++)
+            if (at[i] - lo < AHEAD_TABLES)
+                at[i] = ~0u;
+    }
+}
+
+/* one file: its headers and what the loader touches. 1 if it is a PE file,
+ * *imports the RVA of its import table or 0 */
+static __attribute__((noinline)) int ahead_file(struct ahead *a, const char *path, u32 *imports)
+{
+    u8 h[1024];
+    if (!kio_path(path, a->full))
+        return 0;
+    a->cold = 0;
+    if (peek(a->full, 0, h, sizeof h, &a->cold) != sizeof h)
+        return 0;
+    const IMAGE_DOS_HEADER *mz = (const IMAGE_DOS_HEADER *)h;
+    const IMAGE_NT_HEADERS32 *nt = (const IMAGE_NT_HEADERS32 *)(h + mz->e_lfanew);
+    if (mz->e_magic != IMAGE_DOS_SIGNATURE || (u32)mz->e_lfanew > sizeof h - sizeof *nt ||
+        nt->Signature != IMAGE_NT_SIGNATURE || nt->FileHeader.Machine != IMAGE_FILE_MACHINE_I386)
+        return 0;
+    const IMAGE_OPTIONAL_HEADER32 *o = &nt->OptionalHeader;
+    const IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    a->hsize = o->SizeOfHeaders;
+    a->nsec = 0;
+    for (u32 i = 0; i < nt->FileHeader.NumberOfSections && i < 16 && (const u8 *)(s + i + 1) <= h + sizeof h; i++) {
+        if (!s[i].PointerToRawData || !s[i].SizeOfRawData)
+            continue;
+        a->sec[a->nsec].va = s[i].VirtualAddress;
+        a->sec[a->nsec].len = s[i].SizeOfRawData;
+        a->sec[a->nsec++].pos = s[i].PointerToRawData;
+    }
+    const IMAGE_DATA_DIRECTORY *dir = o->DataDirectory, *rel = &dir[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+    *imports = dir[IMAGE_DIRECTORY_ENTRY_IMPORT].VirtualAddress;
+    if (rel->VirtualAddress && !range_free(o->ImageBase, o->SizeOfImage)) {
+        peek_rva(a, rel->VirtualAddress, rel->Size < AHEAD_MOVED ? rel->Size : AHEAD_MOVED);
+        u32 left = AHEAD_MOVED;
+        for (u32 i = 0; i < a->nsec && left; i++) {
+            u32 n = a->sec[i].len < left ? a->sec[i].len : left;
+            peek_all(a, a->sec[i].pos, n);
+            left -= n;
+        }
+    }
+    peek_tables(a, dir);
+    if (o->AddressOfEntryPoint && o->ImageBase >= SHARED_ARENA)     /* its DllMain's faults do not wait */
+        peek_rva(a, o->AddressOfEntryPoint & ~0xFFFu, AHEAD_CHUNK);
+    return 1;
+}
+
+static void ahead_name(const char *name, const char *exe, int depth, int cold)
+{
+    struct ahead a;
+    u32 imports = 0;
+    char p[PLACE_MAX];
+    int found = 0;
+    for (int i = 0, k; !found && (k = place(name, exe, i, p)) >= 0; i++)
+        found = k && ahead_file(&a, p, &imports);
+    /* All in the cache: so is what it imports, most likely (what is
+     * started or loaded again and again must not pay for looking). cold: a
+     * program whose headers CreateProcess has just had to read. */
+    if (!found || !imports || !(a.cold | cold) || depth >= AHEAD_DEPTH)
+        return;
+    IMAGE_IMPORT_DESCRIPTOR d[8];
+    for (u32 i = 0; i < 64; i++) {
+        u32 pos;
+        if (!(i % 8)) {
+            u32 n = at_rva(&a, imports + i * sizeof *d, &pos);
+            memset(d, 0, sizeof d);
+            if (n)
+                peek(a.full, pos, d, n < sizeof d ? n : sizeof d, &a.cold);
+        }
+        if (!d[i % 8].Name)
+            return;
+        char dll[64];
+        u32 n = at_rva(&a, d[i % 8].Name, &pos), l = 0;
+        n = n ? peek(a.full, pos, dll, n < sizeof dll ? n : sizeof dll, &a.cold) : 0;
+        while (l < n && dll[l])
+            l++;
+        if (l && l < n && !mod_by_name(dll))
+            ahead_name(dll, exe, depth + 1, 0);
+    }
+}
+
+/* name is about to be loaded by a caller who may let others run (exe: the
+ * program's path). Nothing if the loader is at work: this process's
+ * modules may be half linked then, and its lock would be held meanwhile. */
+void pe_ahead(const char *name, const char *exe)
+{
+    char n[PLACE_MAX];
+    if (!k32_have_vendor() || !pe_file_pages() || cur->loader.OwningThread || strlen(name) + 5 > sizeof n ||
+        mod_by_name(name))
+        return;
+    /* looked at a moment ago (a program that loads and frees a DLL again
+     * and again): still in the cache; if not, the load reads it itself */
+    static struct { u32 hash, at; } seen[4];
+    static u32 turn;
+    u32 hash = 5381, now = k32_ms();
+    for (const char *p = name; *p; p++)
+        hash = hash * 33 + (u8)*p;
+    for (int i = 0; i < 4; i++)
+        if (seen[i].hash == hash && now - seen[i].at < AHEAD_SEEN_MS)
+            return;
+    strcpy_(n, name);
+    const char *dot = base_of(n);
+    while (*dot && *dot != '.')
+        dot++;
+    if (!*dot)
+        strcpy_(n + strlen(n), ".DLL");
+    ahead_name(n, exe, 0, probe_on && probe_slow && !stricmp_(name, probe_path));
+    u32 k = turn++ & 3;
+    seen[k].hash = hash;
+    seen[k].at = k32_ms();
 }
 
 typedef BOOL (WINAPI *dllmain_t)(HINSTANCE, DWORD, LPVOID);
@@ -1167,6 +1385,9 @@ static int use_shared(struct module *m, DWORD *err)
 
 void pe_release_shared(struct proc *p)
 {
+    /* ended before its loader took the open file (pe_ahead waits) */
+    if (probe_on && !stricmp_(probe_path, p->path))
+        pe_probe_end();
     while (p->nuses) {
         struct module *m = p->uses[--p->nuses];
         if (--m->users <= 0 && m->attached && m->entry) {

@@ -354,7 +354,7 @@ the collision when its installer removed a file before copying a new one.
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
 | 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index |
 | 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
-| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory |
+| 428h | ESI path, EBX: 0 attributes (ECX, EDX size, EDI date and time), 1 set attributes ECX, 2 delete, 3 make directory (EDI -> a long name or 0, as for 421h), 4 remove directory, 5 is it a directory, 6 bring ECX bytes (at most 64 KiB) from EDX on into the disk cache, or with EDI copy ECX (at most 4096) bytes there and bring 4 KiB into the cache: ECX = bytes, EDX = 1 if some were not in the cache. 6 makes no handle and is refused on an FSD's drive |
 | 429h | rename or move ESI to EDI; EDX -> a long name for the new name or 0, as for 421h |
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record |
@@ -426,12 +426,31 @@ changed by the first, from a caller that may be switched out there:
 KERNEL32 asks for it with bit 16 of EAX (KIO_MAYWAIT) on the vendor call;
 calls the system DLLs make for themselves never do, since another thread
 must not find their state half changed. The module loader's reads never
-do either. Each public entry checks its own caller and passes this bit
+do either (see below for what comes before them). Each public entry checks its own caller and passes this bit
 to the common open or read routine. A file copy keeps its handles and
 buffer private to the call. Only the opens and reads can yield on a
 cache miss. Writes still run to completion in the kernel.
 A thread that cannot be switched (none other ready) gives up
 the whole VM when another VM can run.
+
+**Before a module is loaded** (our choice, `pe_ahead` in `pe.c`).
+LoadLibrary called from the program's own code, and a new process before it
+loads its program, first bring what the loader is about to read
+into the cache: the headers, the import, address and export tables, the
+entry point's pages of a DLL in the shared arena, and up to 256 KiB
+of an image that will be relocated. The same goes for the DLLs it imports that are
+not loaded yet, four levels deep. These reads (428h EBX = 6) may give the
+thread up. The thread holds no loader lock, handle, module or buffer
+then, only its stack, so it can be ended there. The load looks at everything again
+afterwards and finds the data in the cache. Nothing of this is done
+
+- while the loader's lock is held (a LoadLibrary in a DllMain), or for a
+  module that is loaded already;
+- for a caller in the shared arena: the system DLLs and the Win16 host, so a
+  16-bit LoadLibrary never waits this way;
+- for imports, when the file's headers and tables were all in the cache, and
+  for a name looked at within the last second: repeated loads and starts
+  must not pay for it.
 
 **The probe.** Such a call first runs as a probe: the same code over the
 cache, but a sector that is not cached is noted (with the sectors the

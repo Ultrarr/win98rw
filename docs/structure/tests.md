@@ -105,6 +105,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 |---|---|---|
 | LDOWNER and LDGATE | [ldowner.c](../../tools/diskbg/ldowner.c) | [Normal worker exit after successful or refused DLL attach](../testing/win32.md#normal-exit-of-the-loading-thread) |
 | WAITPROB and WAITDLL | [probe](../../tools/diskbg/waitprobe.c), [DLL](../../tools/diskbg/waitdll.c) | peer progress and timer delays during writes, flushes, profile reads and DLL loads |
+| LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way |
 | VXDWAIT and WAITVXD | [caller](../../tools/diskbg/vxdwait.c), [driver](../../tools/diskbg/waitvxd.asm) | semaphore wake source and completion count |
 | MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |
 | IOLIFE | [iolife.c](../../tools/diskbg/iolife.c) | [two paused writers, thread exit and denied access](../testing/win32.md#focused-file-controls) |
