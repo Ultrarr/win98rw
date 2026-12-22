@@ -203,7 +203,7 @@ the process handle. Check both results after termination.
   `device=` (or on the `W98RW` line) and its `.DRV` in `W98RW_DISPLAY`
   after a restart; Windows 98's VDD loads the mini-VDD named by the
   driver key ([DRIVERPACK.md](../DRIVERPACK.md#what-loads-an-installed-driver), G07)
-- [x] Done (#PRNUM): ES1370 with `EAPCI95.INF` (G07) on QEMU with the
+- [x] Done (#559): ES1370 with `EAPCI95.INF` (G07) on QEMU with the
   [model's faults fixed](../testing/sound.md#es1370-audiopci-on-qemu-against-windows-98-se-g07).
   SNDTEST, DSTEST and the MIDI synthesizer play as on SE. It needed
   [VM handles 74h into a page](../cleanroom/vxd-services.md#19-what-native-sound-drivers-rely-on)
