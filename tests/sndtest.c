@@ -174,6 +174,8 @@ static void check_timers(void)
 }
 
 /* 0.5 s of 1000 Hz, 22.05 kHz 16-bit mono, five buffers, function callback */
+static int ours;    /* on win98rw: its INT 2Fh entry from Win32 code hangs Windows 98 SE */
+
 /* who has the sound card (kernel/sndarb.c, vendor API 41Bh through the
  * "W98RW" entry): 0 nobody, FFFFh WINMM, else a DOS VM; ~0 unknown */
 static unsigned arb_holder(void)
@@ -208,7 +210,7 @@ static void check_play16(void)
     HWAVEOUT h2;
     CHECK(23, waveOutOpen(&h2, 0, &f, 0, 0, 0) == MMSYSERR_ALLOCATED, "a second open of the device");
     CHECK(24, opens == 1, "WOM_OPEN");
-    CHECK(124, arb_holder() == 0xFFFF, "the kernel does not know WINMM has the card");
+    CHECK(124, !ours || arb_holder() == 0xFFFF, "the kernel does not know WINMM has the card");
     WAVEHDR hd[5];
     unsigned ph = 0, per = 22050 / 10;
     for (int i = 0; i < 5; i++) {
@@ -256,7 +258,7 @@ static void check_play16(void)
     for (int i = 0; i < 5; i++)
         CHECK(34, waveOutUnprepareHeader(h, &hd[i], sizeof hd[i]) == 0, "waveOutUnprepareHeader");
     CHECK(35, waveOutClose(h) == 0 && closes == 1, "waveOutClose, WOM_CLOSE");
-    CHECK(125, arb_holder() == 0, "WINMM kept the card after closing");
+    CHECK(125, !ours || arb_holder() == 0, "WINMM kept the card after closing");
 }
 
 /* 0.3 s of 500 Hz, 11.025 kHz 8-bit stereo, polling, then pause, reset, loops */
@@ -812,6 +814,7 @@ void __stdcall start(void)
             testmode = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'w')
             wave_only = 1;
+    ours = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_LoadDriver") != NULL;
     if (!wave_only)
         check_timers();
     if (waveOutGetNumDevs() == 0) {
@@ -820,7 +823,7 @@ void __stdcall start(void)
         WAVEOUTCAPSA wc;
         CHECK(10, waveOutGetDevCapsA(0, &wc, sizeof wc) == 0 && (wc.dwFormats & WAVE_FORMAT_4S16), "waveOutGetDevCaps");
         /* A rejected PCI or ISA probe must release its shared DLL. */
-        if (GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_LoadDriver")) {
+        if (ours) {
             unsigned chips = !!GetModuleHandleA("RWAC97.DLL") + !!GetModuleHandleA("RWWSS.DLL") +
                              !!GetModuleHandleA("RWSB.DLL");
             CHECK(11, chips <= 1, "unused wave driver still loaded");

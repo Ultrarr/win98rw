@@ -9,11 +9,16 @@
  * The wave path presents a chip that plays card.ring over and over
  * (card.c), as with the WDM backend (wdm.c): the ring is cut into pieces
  * of about 20 ms; each piece is copied (with the mixer's volume applied)
- * into a wave header of our own and written to the driver, NQ of them at
- * a time. A header the driver marks WHDR_DONE is written again with the
- * next piece. The "chip's position" comes from WODM_GETPOS in bytes
- * (modulo the ring), so it follows what the card has played, not what was
- * handed over; while paused it stays where the pause found it.
+ * into a wave header of our own and written to the driver, up to NQ of
+ * them ahead of the hardware. A header the driver marks WHDR_DONE is
+ * written again with the next piece. The "chip's position" is the end of
+ * what was handed over (what is written into the ring behind it would
+ * never be heard); WODM_GETPOS says how much of that was played
+ * (drv16_ahead), and stays where a pause found it. A header may come back
+ * long before it is heard: EAPCI95.DRV copies into four blocks of 62 ms.
+ * For waveOut only data is handed over: with none left the driver runs
+ * dry, as under Windows 98, and the next sound does not wait behind
+ * silence. DirectSound's ring plays all the time.
  * Recording is the same with WIDM_ADDBUFFER: what a finished header
  * holds is copied into rec.ring, and the position is the end of it.
  *
@@ -94,9 +99,14 @@ static u32 (WINAPI *w_call)(segptr, const u16 *, int, void *);
 static segptr (WINAPI *w_map)(const void *, u32);
 static void (WINAPI *w_unmap)(segptr);
 
-#define NQ 4                            /* headers at the driver at once */
-#define PIECE_MS 20
+#define NQ 8                            /* headers at the driver for waveOut: EAPCI95.DRV needs 250 ms at once */
+#define NQ_FEW 4                        /* for recording, and while DirectSound mixes */
+#define PIECE_MS 20                     /* the same: a new sound waits for them */
+#define PIECE_WAVE_MS 40                /* for waveOut, and DirectSound on a driver that holds blocks (side.holds) */
 #define PIECE_MAX 4096
+#define PIECE_WAVE_MAX 7680             /* 40 ms at 48 kHz, 16-bit stereo */
+#define ASK_MS 2                        /* WODM_GETPOS no more often (EAPCI.VXD stops the card's DMA for it) */
+#define STUCK_MS 100                    /* no header out and the count still: all is played */
 
 struct side {
     segptr msg;                         /* wodMessage / widMessage */
@@ -109,8 +119,17 @@ struct side {
     u32 next;                           /* ring offset of the next piece */
     u32 done;                           /* recording: ring offset up to which data came */
     u32 head, tail;                     /* headers written and finished */
+    u32 rate, frame;
+    u32 sent;                           /* bytes handed over since the open */
+    u32 from;                           /* sent when the driver's byte count was 0 */
+    u32 raw_from;                       /* the same, by the count before the card started (again) */
+    u32 heard;                          /* bytes played, by the driver's count */
+    u32 count, count_ms;                /* that count and when it last moved */
+    u32 asked_ms;                       /* when the driver was asked for it, 0: not since the open */
+    u8 holds;                           /* headers come back before they are played */
     struct hdr16 h[NQ];
-    u8 buf[NQ][PIECE_MAX];
+    u8 *buf;                            /* a piece for each header */
+    u32 nq, piece_max;
     segptr hp[NQ], bp[NQ];              /* their 16:16 addresses */
     u32 caps_formats;
     u16 caps_ch;
@@ -136,7 +155,9 @@ static struct {
     struct __attribute__((packed)) { u16 type; u32 val; u8 rest[4]; } mmt;  /* MMTIME, 16-bit */
     segptr mmtp;
 } n;
-static struct side out = { .base = 0 }, in = { .base = IN_OFS };
+static u8 out_buf[NQ * PIECE_WAVE_MAX], in_buf[NQ_FEW * PIECE_MAX];
+static struct side out = { .base = 0, .buf = out_buf, .nq = NQ, .piece_max = PIECE_WAVE_MAX },
+                   in = { .base = IN_OFS, .buf = in_buf, .nq = NQ_FEW, .piece_max = PIECE_MAX };
 extern struct drv drv16_drv;
 
 /* ------------------------------------------------------------ registry */
@@ -316,9 +337,9 @@ static void side_setup(struct side *s, const char *entry)
         card.mid = n.caps.mid;
         card.pid_wave = n.caps.pid;
     }
-    for (int i = 0; i < NQ; i++) {
+    for (u32 i = 0; i < s->nq; i++) {
         s->hp[i] = w_map(&s->h[i], sizeof s->h[i]);
-        s->bp[i] = w_map(s->buf[i], PIECE_MAX);
+        s->bp[i] = w_map(s->buf + i * s->piece_max, s->piece_max);
     }
 }
 
@@ -473,15 +494,22 @@ static void copy_scaled(u8 *d, const u8 *src, u32 nb)
 
 static int send_piece(struct side *s)
 {
-    u32 k = s->head % NQ, nb = s->size - s->next < s->piece ? s->size - s->next : s->piece;
+    u32 k = s->head % s->nq, nb = s->size - s->next < s->piece ? s->size - s->next : s->piece;
     if (s->size - s->next - nb < s->piece / 2)
         nb = s->size - s->next;         /* no small piece at the end of the ring */
-    if (nb > PIECE_MAX)
-        nb = PIECE_MAX;
+    if (nb > s->piece_max)
+        nb = s->piece_max;
+    if (s->base == 0 && !ext_pid) {     /* waveOut: only what was written */
+        u32 left = (int)(card.written - s->sent) > 0 ? card.written - s->sent : 0;
+        if (nb > left)
+            nb = left;
+        if (!nb || (nb < s->piece && s->next + nb < s->size && s->head - s->tail >= s->nq / 2))
+            return 0;                   /* a short piece only when there is little out */
+    }
     struct hdr16 *h = &s->h[k];
     u32 keep = h->flags & WHDR_PREPARED;
     if (s->base == 0)
-        copy_scaled(s->buf[k], s->ring + s->next, nb);
+        copy_scaled(s->buf + k * s->piece_max, s->ring + s->next, nb);
     h->data = s->bp[k];
     h->len = nb;
     h->recorded = 0;
@@ -501,8 +529,76 @@ static int send_piece(struct side *s)
         return 0;
     }
     s->next = (s->next + nb) % s->size;
+    s->sent += nb;
     s->head++;
     return 1;
+}
+
+/* A driver may let the chip finish its block after WODM_PAUSE (SB16
+ * does): the position stays where the pause came, as the caller expects */
+static u32 paused_at;
+static u8 paused;
+
+/* WODM_GETPOS in whole frames; 0: the driver does not count bytes */
+static int get_count(struct side *s, u32 *c)
+{
+    n.mmt.type = TIME_BYTES;
+    if (msg(s, W_GETPOS, n.mmtp, sizeof n.mmt) || n.mmt.type != TIME_BYTES)
+        return 0;
+    *c = n.mmt.val / s->frame * s->frame;
+    return 1;
+}
+
+/* The count now stands for h bytes played: it may have run on while there
+ * was nothing to play, and SB16SND.DRV's starts most of a block ahead */
+static void count_from(struct side *s, u32 h)
+{
+    u32 c;
+    s->count_ms = s->asked_ms = now_ms();
+    if (get_count(s, &c)) {
+        s->count = c;
+        s->from = h - c;
+    }
+}
+
+/* The bytes the card played of what was handed over. The driver's count
+ * may be inside a frame (EAPCI95.DRV: 1 too many), may run on through a gap
+ * and may stop a little short of the end. Without a count, the oldest
+ * header still out tells. */
+static u32 side_heard(struct side *s)
+{
+    if (paused)
+        return paused_at;
+    u32 h, c, t = now_ms();
+    if (s->asked_ms && t - s->asked_ms < ASK_MS)
+        return s->heard;
+    s->asked_ms = t;
+    if (get_count(s, &c)) {
+        if (c != s->count) {
+            s->count = c;
+            s->count_ms = t;
+        }
+        h = s->from + c;
+        if (s->tail == s->head && ((int)(s->raw_from + c - s->sent) >= 0 || t - s->count_ms >= STUCK_MS))
+            h = s->sent;
+    } else {
+        h = s->sent;
+        for (u32 i = s->tail; i != s->head; i++)
+            h -= s->h[i % s->nq].len;
+    }
+    if ((int)(h - s->sent) >= 0)        /* the last header is played when it is back */
+        h = s->tail == s->head ? s->sent : s->sent - s->frame;
+    if ((int)(h - s->heard) > 0)
+        s->heard = h;
+    return s->heard;
+}
+
+/* ms of sound in whole frames, no more than the buffer and an eighth of
+ * the ring */
+static u32 piece_of(struct side *s, u32 ms)
+{
+    u32 b = s->rate * ms / 1000 * s->frame, max = s->size / 8 < s->piece_max ? s->size / 8 : s->piece_max;
+    return b < max ? b : max / s->frame * s->frame;
 }
 
 static void service(struct side *s, DWORD owner)
@@ -510,18 +606,43 @@ static void service(struct side *s, DWORD owner)
     if (!s->open || owner != me())
         return;
     while (s->tail != s->head) {
-        struct hdr16 *h = &s->h[s->tail % NQ];
+        struct hdr16 *h = &s->h[s->tail % s->nq];
         if (!(h->flags & WHDR_DONE))
             break;
         if (s->base) {                  /* recorded: into rec.ring where it belongs */
             u32 got = h->recorded < h->len ? h->recorded : h->len;
-            memcpy(s->ring + h->user, s->buf[s->tail % NQ], got);
+            memcpy(s->ring + h->user, s->buf + s->tail % s->nq * s->piece_max, got);
             s->done = (h->user + h->len) % s->size;
         }
         s->tail++;
     }
-    while (s->head - s->tail < NQ && send_piece(s))
+    if (s->base) {
+        while (s->head - s->tail < s->nq && send_piece(s))
+            ;
+        return;
+    }
+    u32 h = side_heard(s), back = s->sent;
+    for (u32 i = s->tail; i != s->head; i++)
+        back -= s->h[i % s->nq].len;
+    if ((int)(back - h) > (int)s->piece)
+        s->holds = 1;                   /* less than all its blocks leaves gaps */
+    int few = ext_pid && !s->holds;
+    u32 nq = few ? NQ_FEW : s->nq;
+    s->piece = piece_of(s, few ? PIECE_MS : PIECE_WAVE_MS);
+    /* a driver may start its card with the first header and fill its blocks
+     * from what it has by then: paused, it has all of them */
+    int dry = h == s->sent && !paused;
+    int hold = dry && (ext_pid || (int)(card.written - s->sent) > (int)s->piece);
+    if (hold)
+        msg(s, WODM_PAUSE_, 0, 0);
+    while (s->head - s->tail < nq && s->sent - h < nq * s->piece && send_piece(s))
         ;
+    if (hold)
+        msg(s, WODM_RESTART_, 0, 0);
+    if (dry && s->sent != h) {
+        s->raw_from = h - s->count;
+        count_from(s, h);
+    }
 }
 
 static int side_open(struct side *s, const struct pcm *f, u8 *ring, u32 size)
@@ -534,12 +655,13 @@ static int side_open(struct side *s, const struct pcm *f, u8 *ring, u32 size)
     u32 frame = pcm_frame(f);
     s->ring = ring;
     s->size = size;
-    s->piece = f->rate * frame / (1000 / PIECE_MS) / frame * frame;
-    if (s->piece > PIECE_MAX / frame * frame)
-        s->piece = PIECE_MAX / frame * frame;
-    if (s->piece > size / 8 / frame * frame)
-        s->piece = size / 8 / frame * frame;
+    s->rate = f->rate;
+    s->frame = frame;
+    s->piece = piece_of(s, PIECE_MS);
     s->next = s->done = s->head = s->tail = 0;
+    s->sent = s->from = s->raw_from = s->heard = s->count = 0;
+    s->count_ms = now_ms();
+    s->asked_ms = 0;
     for (int i = 0; i < NQ; i++)
         s->h[i].flags = 0;
     s->open = 1;
@@ -559,12 +681,6 @@ static void side_close(struct side *s)
     msg(s, W_CLOSE, 0, 0);
     s->open = 0;
 }
-
-/* A driver may let the chip finish its block after WODM_PAUSE (SB16
- * does): the position stays where the pause came, as the caller expects */
-static u32 paused_at;
-static u8 paused;
-static u32 side_pos(struct side *s);
 
 /* A DirectSound VxD supplies its own ring. Keep out.open clear so the
  * wave pump never queues headers on top of its DMA stream. */
@@ -600,16 +716,14 @@ static void drv16_stop(void)
         return;
     }
     u32 t0 = now_ms();
-    while (out.open && !card.paused && out.tail != out.head && now_ms() - t0 < 300) {
-        struct hdr16 *h = &out.h[out.tail % NQ];
-        if (h->flags & WHDR_DONE)
+    u32 end = (int)(card.written - out.sent) < 0 ? card.written : out.sent;
+    while (out.open && !card.paused && now_ms() - t0 < 300 && (int)(side_heard(&out) - end) < 0) {
+        while (out.tail != out.head && out.h[out.tail % NQ].flags & WHDR_DONE)
             out.tail++;
-        else
-            delay_ms(1);
+        delay_ms(1);
     }
     side_close(&out);
 }
-
 
 static void drv16_pause(int on)
 {
@@ -621,20 +735,12 @@ static void drv16_pause(int on)
     }
     if (!out.open)
         return;
+    out.asked_ms = 0;
     if (on)
-        paused_at = side_pos(&out);
+        paused_at = side_heard(&out);
     paused = (u8)on;
     msg(&out, on ? WODM_PAUSE_ : WODM_RESTART_, 0, 0);
-}
-
-/* where the card plays in the ring: the driver's byte count (the pieces
- * go out back to back from the ring's start), else the oldest piece out */
-static u32 side_pos(struct side *s)
-{
-    n.mmt.type = TIME_BYTES;
-    if (!msg(s, W_GETPOS, n.mmtp, sizeof n.mmt) && n.mmt.type == TIME_BYTES)
-        return n.mmt.val % s->size;
-    return s->tail != s->head ? s->h[s->tail % NQ].user : s->next;
+    out.count_ms = now_ms();
 }
 
 static u32 drv16_pos(void)
@@ -646,7 +752,28 @@ static u32 drv16_pos(void)
         return b;
     }
     service(&out, card.owner);
-    return paused ? paused_at : side_pos(&out);
+    return out.next;
+}
+
+/* what the driver was given and the card has not played */
+static u32 drv16_ahead(void)
+{
+    if (drv16_primary || !out.open || card.owner != me())
+        return 0;
+    return out.sent - side_heard(&out);
+}
+
+/* waveOutReset: what the driver still holds is dropped too */
+static void drv16_reset(void)
+{
+    if (drv16_primary || !out.open)
+        return;
+    msg(&out, W_RESET, 0, 0);
+    while (out.tail != out.head && out.h[out.tail % NQ].flags & WHDR_DONE)
+        out.tail++;
+    out.from = out.raw_from = out.heard = out.sent;    /* its count starts again from 0 */
+    out.count = 0;
+    out.count_ms = now_ms();
 }
 
 static int drv16_rec_start(const struct pcm *f)
@@ -1282,14 +1409,14 @@ void n16_midi_reset(int i)
 int n16_midi_get_volume(int i, u32 *vol)
 {
     b16.v[0] = 0;
-    u32 r = (u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_GETVOLUME, mdv[i].user, P16(v), 0);
+    u32 r = (u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_GETVOLUME, mdv[i].user, P16(v), n.devnode);
     *vol = b16.v[0];
     return (int)r;
 }
 
 int n16_midi_set_volume(int i, u32 vol)
 {
-    return (int)(u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_SETVOLUME, mdv[i].user, vol, 0);
+    return (int)(u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_SETVOLUME, mdv[i].user, vol, n.devnode);
 }
 
 /* midiOutMessage: the driver's own messages (DRV_USER and up) as they
@@ -1331,7 +1458,7 @@ static void more_unload(void)
 
 struct drv drv16_drv = {
     "native", drv16_probe, drv16_supports, drv16_start, drv16_stop, drv16_pause, drv16_pos, NULL, NULL,
-    drv16_rec_supports, drv16_rec_start, drv16_rec_stop, drv16_rec_pos, NULL, 0, NULL,
+    drv16_rec_supports, drv16_rec_start, drv16_rec_stop, drv16_rec_pos, NULL, 0, drv16_ahead, drv16_reset,
 };
 
 /* The DPMI client ends (W32RUN exits): the driver's code goes with it,
