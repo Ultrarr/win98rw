@@ -120,7 +120,7 @@ Done:
   DOS VMs, whose text the DOS window passes to and from the desktop's.
 
 - The protected-mode interrupt handlers of an outer DPMI client while a
-  nested one runs: Done (#PRNUM). Clients of the same size share the LDT,
+  nested one runs: Done (#566). Clients of the same size share the LDT,
   vectors and exception handlers as
   [in Windows 98 SE](../testing/dos.md#a-dpmi-program-started-by-another).
 
