@@ -57,6 +57,43 @@ taskbar with a Start button. The menu and shortcuts come from
 The programs can also be started on their own from DOS: `W32RUN SHELL`,
 `W32RUN FM`, `W32RUN CONTROL`, `W32RUN DOSPRMPT`.
 
+### Foreground and taskbar buttons
+
+`TASKPROB.EXE` (`tools/taskprobe/taskprobe.c`, built by `make images`)
+asks two questions on Windows 98 and win98rw: may a program take the
+foreground, and does a window have a taskbar button. `/F` runs the first
+part, `/B` the second, `/Q` the last two foreground cases, `/T` keeps the
+log on port E9h only. `tools/fsprobe/fsdrive.py MONITOR_SOCKET
+DEBUGCON_LOG OUT_DIR` presses the keys and takes the pictures. On win98rw
+add `Probe=C:\TASKPROB.EXE /T` to `[Startup]` in `SHELL.INI` on a copy of
+`system.img`. On Windows 98 set `run=C:\TASKPROB.EXE` in `WIN.INI` and put
+the switches in `C:\TASKPROB.ARG`.
+
+Compared on 22 December with Windows 98 SE (QuickInstall, QEMU, Pentium
+MMX, 64 MiB, Cirrus). A program takes the foreground from another
+process when:
+
+| Case | SE | win98rw |
+|---|---|---|
+| it was started after the last key or button, by any program, also by one that has ended | yes | yes |
+| the same, its window shown inactive, `SetForegroundWindow` 3 s later | yes | yes |
+| the same, a second window after its first was destroyed | yes | yes |
+| the same, a second window while its first is still shown and another program is in front | only with `SetForegroundWindow` | the same |
+| the user opened and closed Start after it was started | no, `SetForegroundWindow` returns 0 | the same |
+| the same, but it was in front before that and its only window was destroyed | yes | no |
+
+`SetForegroundWindow` on the window that is already in front returned 0
+on SE and returns 1 here. After a program ends SE activates the taskbar
+or the desktop, win98rw may leave no window active.
+
+A window has a button while it is shown if it has no owner and is no tool
+window, or if it has `WS_EX_APPWINDOW`. An empty title, no caption, size
+0, a place off the screen and `WS_DISABLED` do not matter, so a window
+without a title has an empty button on both systems. Hiding the window
+removes the button. SE keeps the button of a window that becomes a tool
+window while shown even after the window is gone. win98rw removes it with
+the window.
+
 ## Registry and RegEdit
 
 The registry is stored as in Windows 98: `SYSTEM.DAT` and `USER.DAT`
