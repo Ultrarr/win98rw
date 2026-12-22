@@ -850,6 +850,20 @@ each boot with `fsck.fat -nv`.
   reopens the file. Verify all 65536 bytes, EOF and the filesystem.
   Keep this diagnostic kernel off every timing and main disk.
 
+### Disk faults
+
+`make CPU=486 B=build build/FAULTCHK.EXE build/FAULTDOS.COM`, then
+`scripts/diskfault.sh`, about 25 s. It boots a copy of `usb.img` with a new FAT16 disk
+as D:, served by [faultdisk.py](../../scripts/faultdisk.py) over NBD.
+The probes write a command into `D:\FAULT.CMD`, and the server fails the next
+writes or FLUSH CACHE commands, or reads of the sector with a given
+directory entry. The script then boots the same disk without faults,
+reads the files again and runs `fsck.fat -nv`. `PARTS=kfs` checks the
+kernel's own drive, `PARTS=fsd` the same disk through IFSMgr
+(`W98RW_FATFSD=D`). Require `diskfault: PASS`. `B=` picks the build under
+test and `FAULTCHK=` the directory with the probes, so that an older build
+can be the control. [Results](../BENCH.md#h02b-disk-faults-on-the-ordinary-build).
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.
