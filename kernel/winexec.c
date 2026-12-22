@@ -225,9 +225,11 @@ static int winx_vm1(struct regs *r)
     const char *dir = vmm_windir();
     u32 rn = cat(run, 0, sizeof run - 1, dir);
     rn = cat(run, rn, sizeof run - 1, "W32RUN.COM");
-    if (rn >= sizeof run || has_blank(run))
+    if (rn >= sizeof run)
         return 0;
     run[rn] = 0;
+    if (has_blank(run))
+        return 0;
     u8 probe[2];
     if (lfn_kread(run, 0, probe, 2) != 2) {
         kprintf("winexec: no %s: %s runs as DOS sees it\n", run, full);
@@ -244,9 +246,11 @@ static int winx_vm1(struct regs *r)
     if (kind == 2) {
         u32 wn = cat(w16, 0, sizeof w16 - 1, dir);
         wn = cat(w16, wn, sizeof w16 - 1, "W16RUN.EXE");
-        if (wn >= sizeof w16 || has_blank(w16))
+        if (wn >= sizeof w16)
             return 0;
         w16[wn] = 0;
+        if (has_blank(w16))
+            return 0;
         if (lfn_kread(w16, 0, probe, 2) != 2) {
             kprintf("winexec: no %s: %s runs as DOS sees it\n", w16, full);
             return 0;
