@@ -345,11 +345,12 @@ int vxd_ioctl(HANDLE h, DWORD code, LPVOID in, DWORD nin, LPVOID out, DWORD nout
         return -1;
     touch(in, nin);
     touch(out, nout);
-    u32 args[6] = { (u32)in, nin, (u32)out, nout, (u32)o, (u32)h };
+    /* the count the program had: a VxD that fails without setting it leaves it */
+    u32 args[7] = { (u32)in, nin, (u32)out, nout, (u32)o, (u32)h, got ? *got : 0 };
     u32 b = handles[i].dos, c = code, si = (u32)args;
     u32 e = k32_vcall(W98RW_VXD_IOCTL, &b, &c, NULL, &si, NULL);
     if (got)
-        *got = e ? 0 : c;
+        *got = c;
     if (o) {                        /* done before it returns (dioc.c) */
         o->Internal = e;
         o->InternalHigh = e ? 0 : c;
@@ -366,12 +367,9 @@ EXPORT BOOL WINAPI DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD nin, L
                                    LPOVERLAPPED o)
 {
     DWORD n = 0;
-    int v = vxd_ioctl(h, code, in, nin, out, nout, &n, o);
-    if (v >= 0) {
-        if (got)
-            *got = n;
+    int v = vxd_ioctl(h, code, in, nin, out, nout, got, o);
+    if (v >= 0)
         return v;
-    }
     if (o) {
         int r = wdm_ioctl_async(h, code, in, nin, out, nout, &n, o);
         if (r < 0) {

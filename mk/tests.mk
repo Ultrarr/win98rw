@@ -59,6 +59,13 @@ $(B)/MODEPROBE.EXE: tools/modeprobe/modeprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -ladvapi32 -lkernel32 -luser32 -lgdi32 -lgcc
 
+# SMART requests through SE's SMARTVSD.VXD on Windows 98 and win98rw (docs/testing/drivers.md).
+$(B)/SMRTPROB.EXE: tools/smartprobe/smartprobe.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # The display adapter's registry keys on Windows 98 and win98rw (docs/testing/display-ids.md).
 $(B)/DEVPROBE.EXE: tools/devprobe/devprobe.c
 	@mkdir -p $(B)

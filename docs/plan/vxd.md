@@ -185,12 +185,20 @@ the process handle. Check both results after termination.
 
 ## Other open issues
 
-- [ ] SE's `SMARTVSD.VXD` in `IOSUBSYS` opens as `\\.\SMARTVSD`, but
+- [x] **Done (#PRNO).** SE's `SMARTVSD.VXD` in `IOSUBSYS` opens as `\\.\SMARTVSD`, but
   `SMART_GET_VERSION` and `SMART_RCV_DRIVE_DATA` return success with
   0 bytes. SE returns 24 bytes and the drive's 512 bytes of identity.
   Seen with ESDI_506 and VOLTRACK on the ordinary kernel and the queue
   lab. Find out from the log which request SMARTVSD misses. It is also a
   candidate for a [real driver that blocks](#blocking-vxd-calls).
+  *Result:* two things were missing: the code in ECX of
+  `W32_DEVICEIOCONTROL`, and `IOR_IDE_PASS_THROUGH`. The
+  [answers for a disk now match SE](../testing/drivers.md#smart-through-smartvsd).
+  Through ESDI_506 the call does wait: IOS holds the driver inside
+  `DeviceIoControl` until the drive's interrupt. The driver itself did
+  not call `Wait_Semaphore` or `_BlockOnID`, so it does not exercise the
+  G10 path, which stays off. Open: SMART calls for a CD-ROM drive that
+  the kernel's own driver serves (they work with ESDI_506).
 - [ ] An installed display driver needs its mini-VDD in `SYSTEM.INI`
   `device=` (or on the `W98RW` line) and its `.DRV` in `W98RW_DISPLAY`
   after a restart; Windows 98's VDD loads the mini-VDD named by the

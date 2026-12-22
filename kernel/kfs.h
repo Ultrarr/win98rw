@@ -17,12 +17,14 @@ struct ata_dev {
     u8 mult, dma;                   /* sectors per DRQ block (READ/WRITE MULTIPLE), DMA on */
     u8 fc;                          /* IDENTIFY says it has FLUSH CACHE: an error of it is a real one */
     char model[41];
+    u16 id[256];                    /* IDENTIFY DEVICE, as the drive answered at the start */
 };
 extern struct ata_dev ata[ATA_MAX];
 extern u32 ata_count;
 extern u32 ata_atapi;                /* bit n: channel n has an ATAPI device */
 void ata_init(void);
 int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
+int ata_pass(u32 dev, u8 *regs, u32 n, void *buf, int write);   /* a program's command (SMART), ata.c */
 int ata_flush(u32 dev);              /* 0, or -1: the drive reported an error */
 int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 not: write it yourself */
 int ata_flush_async(u32 dev);       /* 0 started (bc_flush_failed tells an error), 1 not */

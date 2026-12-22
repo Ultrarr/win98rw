@@ -163,6 +163,8 @@ dioc:
         je      flatsvc
         cmp     eax, 11
         je      waitsvc
+        cmp     eax, 12
+        je      .regs
         mov     eax, 1                  ; ERROR_INVALID_FUNCTION
         jmp     .out
 .open:
@@ -171,6 +173,22 @@ dioc:
         jmp     .out
 .close:
         inc     dword [counts + 8]
+        xor     eax, eax
+        jmp     .out
+.regs:                                  ; the registers at entry: DDB, code, handle
+        mov     eax, 122                ; ERROR_INSUFFICIENT_BUFFER, the count untouched
+        cmp     dword [esi + DP_cbOutBuffer], 12
+        jb      .out
+        mov     edi, [esi + DP_lpvOutBuffer]
+        mov     eax, [esp + 12]
+        sub     eax, DIOCTEST_DDB
+        mov     [edi], eax
+        mov     eax, [esp + 8]
+        mov     [edi + 4], eax
+        mov     eax, [esp + 4]
+        mov     [edi + 8], eax
+        mov     ebx, [esi + DP_lpcbBytesReturned]
+        mov     dword [ebx], 12
         xor     eax, eax
         jmp     .out
 .reverse:
