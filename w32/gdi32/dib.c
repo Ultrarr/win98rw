@@ -490,11 +490,15 @@ EXPORT int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bit
             memset(ct, 0, 8);
             ct[1].rgbRed = ct[1].rgbGreen = ct[1].rgbBlue = 255;
         } else {
-            for (int i = 0; i < n; i++) ct[i] = b->pal[i];
+            memcpy(ct, vga16, sizeof vga16);    /* 4 bpp from another depth: the 16 VGA colours */
         }
     }
-    if (!bits)
+    if (!bits) {        /* the colours above, and the size the program allocates by */
+        int w = hd->biWidth ? iabs(hd->biWidth) : b->w, ht = hd->biHeight ? iabs(hd->biHeight) : b->h;
+        if (hd->biCompression == BI_RGB || hd->biCompression == BI_BITFIELDS)
+            hd->biSizeImage = (DWORD)(((w * hd->biBitCount + 31) / 32) * 4 * ht);
         return b->h;
+    }
     hd->biWidth = hd->biWidth ? hd->biWidth : b->w;
     if (!hd->biHeight) hd->biHeight = b->h;
     struct surf s;
