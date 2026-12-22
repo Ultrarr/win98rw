@@ -232,7 +232,7 @@ Left from H03:
   runs: [a small program's longest pause](../BENCH.md#h03-program-starts) went from 140
   to 22 ms, against 34 ms on SE. It was the code at the end of a process,
   which is now kept together and brought in before the end begins.
-- **The first window** of a program. Done (#PRNUM): [FM.EXE's longest
+- **The first window** of a program. Done ([#564](https://github.com/Ultrarr/win98rw/pull/564)): [FM.EXE's longest
   pause](../BENCH.md#h03-the-first-window) went from 165 to 36 ms, at worst from
   255 to 48 (SE 57, at worst 64). Fonts and the free space of a disk are read
   where others may run, and the title buttons need no line drawing.
