@@ -42,8 +42,10 @@ void cursor_update(void);       /* DirectDraw took the display or gave it back *
 
 /* a Windows 98 display driver as the screen (drv.c) */
 extern int drv_on;
+extern char drv_name[];      /* its file, "" when none was started */
 extern int drv_banked;      /* the driver's primary is banked VRAM made linear by VFlatD */
 int drv_init(void);
+int drv_by_hand(void);       /* W98RW_DISPLAY names a driver */
 int drv_reenable(int bpp);
 int drv_reenable_mode(int w, int h, int bpp, int resume);
 int drv_validate(int w, int h, int bpp);
@@ -54,7 +56,8 @@ int disp_driver_modes(const struct w98rw_mode **list);  /* disp.c: -1 none */
 BOOL WINAPI W98RW_DispGamma(BOOL set, void *ramp);
 int drv_escape(int code, int n, const void *in, int no, void *out);
 void drv_exit(void);
-void drv_sync(void);            /* before the CPU touches the screen */
+void drv_sync(void);              /* before the CPU touches the screen */
+void drv_switch(int on);          /* a full-screen DOS program: off, back on */
 void drv_fill(const RECT *r, u32 index);
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h);
 struct face;

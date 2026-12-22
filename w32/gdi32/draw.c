@@ -386,7 +386,7 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
 {
     struct surf *s = d->s;
     int copy8 = rop2 == R2_COPYPEN && s->bpp == 8;
-    int hw = (drv_on && s->is_screen && copy8) || (accel_on && s->is_screen && rop2 == R2_COPYPEN);
+    int hw = (drv_on && !screen_away && s->is_screen && copy8) || (accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
     if (hw)

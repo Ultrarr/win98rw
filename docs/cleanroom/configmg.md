@@ -312,7 +312,10 @@ still made, with problem `CM_PROB_DISABLED` (22, `cfgmgr32.h`) and
 status `DN_HAS_PROBLEM` (400h), and its driver is not loaded or started:
 the VxD path (`driver_of`: legacy cards, PCI functions with a VxD) and
 the WDM path (no NTKERN start). The display adapter and the IDE
-channels are never disabled. `CM_Get_DevNode_Status` gives status and
+channels keep working when disabled: the installed display driver is not
+started and the desktop runs on VBE. A display driver that failed to
+start gives its node problem `CM_PROB_FAILED_START` (10)
+([vdd.md](vdd.md#loading-the-installed-driver)). `CM_Get_DevNode_Status` gives status and
 problem.
 
 In win98rw's Device Manager, disabling a device sets the profile bit.

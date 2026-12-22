@@ -323,14 +323,15 @@ with them depends on the class:
 - WDM drivers (`DevLoader=*NTKERN`, such as the HD Audio and VIA Vinyl
   AC'97 drivers of `EXTRA`) are started by the kernel at the next boot
   ([WDM.md](WDM.md)).
-- Display drivers are used by GDI32 when `W98RW_DISPLAY` names their
-  `.DRV` with its path (as with the Cirrus driver,
-  [Display driver tests](testing/display.md)). The kernel does not load
-  the mini-VDD that the driver key's `DEFAULT\minivdd` names, as Windows
-  98's VDD does: it has to be on the `W98RW` command line or in a
-  `device=` line of `SYSTEM.INI [386Enh]`. Only then does the kernel offer
-  it the display node. Without the mini-VDD a driver that asks the VDD
-  for its devnode, such as BOXV9X, fails in LibMain.
+- Display drivers start from the display adapter's driver key at the
+  next boot: the kernel loads the mini-VDD of `DEFAULT\minivdd` and GDI32
+  enables the `.DRV` of `DEFAULT\drv`, both from `WINDOWS\SYSTEM`. A
+  driver that is missing, damaged or refuses leaves the desktop on VBE.
+  One that hung or crashed is left alone from the next start on, until
+  DRVINST installs a display driver again. `W98RW_DISPLAY` set by hand
+  comes first: a `.DRV` name, or `OFF` for VBE. Holding Shift while the
+  kernel starts skips the driver once
+  ([vdd.md](cleanroom/vdd.md#loading-the-installed-driver)).
 - CONFIGMG makes up to four PCI VxD nodes for functions with a
   `Driver=*.vxd` entry outside the display and `DevLoader=*NTKERN` paths.
   At boot it looks for the named VxD among the loaded drivers, then
@@ -369,7 +370,7 @@ system disk, such as a release image. For each profile, in
    `files.diff` are what changed;
 4. the second boot is the restart and runs the class check: for a
    display adapter `DEVPROBE` and `DISPCHK /I` on the installed `.DRV`
-   (with its mini-VDD and `W98RW_DISPLAY` set as above), for a sound
+   (started from the driver key, nothing is set by hand), for a sound
    card `SNDTEST /T` and `DSTEST /T`, through the installed driver
    (WINMM's `wdm` or `native` backend, not its own chip drivers).
 

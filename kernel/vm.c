@@ -1230,7 +1230,7 @@ static u32 owner_ev;
 #define EV_WANTFULL 2               /* a DOS window wants to go full screen */
 #define EV_ENDED 4                  /* a DOS window's VM ended */
 #define EV_LOST 8                   /* a VM went full screen */
-static u32 lfb_lin, lfb_phys, lfb_pages;
+static u32 lfb_lin, lfb_phys, lfb_pages, lfb_flags;
 static int lfb_fenced;
 
 /* The owner's frame buffer: real while it has the screen, else scratch. */
@@ -1240,7 +1240,7 @@ static void lfb_fence(int on)
         return;
     lfb_fenced = on;
     for (u32 i = 0; i < lfb_pages; i++)
-        mm_map_user(lfb_lin + i * 4096, on ? scratch : lfb_phys + i * 4096, 1);
+        mm_remap(lfb_lin + i * 4096, on ? scratch : lfb_phys + i * 4096, lfb_flags);
 }
 
 static int set_focus(struct vm *n, int force)
@@ -1634,7 +1634,10 @@ static void vm_fork(struct regs *r)
     c->pit = p->pit;
     c->parent = p->id;
     c->dosbox = owner && p == owner;    /* the GUI's VMs start in windows */
-    if (c->dosbox && !text_mode(c))
+    /* A DOS window starts with an empty screen. The parent's BIOS may say
+     * text mode while the desktop is up (a display driver that sets its
+     * mode without INT 10h); B8000h is then a piece of the desktop. */
+    if (c->dosbox)
         text_reset(c, 1);
     if (c->dosbox)
         vmouse_vm_created(c);           /* its INT 33h is the kernel's */
@@ -2099,7 +2102,9 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         if (pm && r->edx && r->esi) {
             u32 lin = r->edx & ~0xFFFu, np = ((r->edx & 0xFFF) + r->esi + 4095) / 4096;
             u32 phys = mm_lin2phys(lin);
-            if (!user_range(lin, np * 4096) || lin < 0x400000u || phys == 0xFFFFFFFFu)
+            /* a driver whose mini-VDD mapped the frame buffer
+             * (_MapPhysToLinear) draws at the kernel's device mapping */
+            if ((!user_range(lin, np * 4096) && !mm_is_device(lin, np)) || lin < 0x400000u || phys == 0xFFFFFFFFu)
                 return 7;
             for (u32 i = 1; i < np; i++)
                 if (mm_lin2phys(lin + i * 4096) != phys + i * 4096)
@@ -2107,6 +2112,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
             lfb_lin = lin;
             lfb_phys = phys;
             lfb_pages = np;
+            lfb_flags = mm_page_flags(lin);
             lfb_fenced = 0;
         }
         owner = vm_cur;

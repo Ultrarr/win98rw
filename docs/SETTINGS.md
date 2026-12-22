@@ -81,7 +81,7 @@ The numeric ranges are the limits enforced by the Control Panel.
 | `DRAGFULL` | `AUTO`, `1`, `0` | USER32 | "Show window contents while dragging" (`SPI_GETDRAGFULLWINDOWS`): `1` a window moving or sizing is redrawn at every step, `0` only an outline moves; `AUTO` (the default): `1` on a Pentium or later, `0` on a 486 ([MOUSE.md](MOUSE.md#moving-and-sizing-windows)) |
 | Advanced | | | |
 | `VIDEO` | `WxH`, `WxHxBPP`, `off` | GDI32, VDD | desktop mode instead of the Display page's (`HKLM\Config\0001\Display\Settings`). Set before W98RW to give the mode to Windows 98 drivers via VDD as well. `off` disables graphics in GDI32. |
-| `DISPLAY` | `NAME.DRV` | GDI32 | a Windows 98 display driver as the screen ([cleanroom/win16-display.md](cleanroom/win16-display.md)) |
+| `DISPLAY` | `AUTO`, `OFF`, `NAME.DRV` | GDI32, kernel | the display driver of the desktop. `AUTO` or empty: the [driver installed](DRIVERPACK.md#what-loads-an-installed-driver) for the adapter, else VBE. `OFF`: VBE. `NAME.DRV`: this Windows 98 display driver, from the path given, the current directory or `WINDOWS\SYSTEM` ([cleanroom/win16-display.md](cleanroom/win16-display.md)); its mini-VDD loads by itself only when it is the installed driver's |
 | `DRV16` | `FILE.DRV` | WINMM | the native sound backend's driver, chosen by hand |
 | `IOS` | `ON`, `OFF` | kernel | Windows 98 IOS port drivers at start ([cleanroom/ios.md](cleanroom/ios.md)) |
 | `SWAPFILE` | path, `C:\pagefile.swap` | kernel | where the swap file is (a FAT drive of the kernel's IDE disks) |
