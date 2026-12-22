@@ -63,7 +63,9 @@ The programs can also be started on their own from DOS: `W32RUN SHELL`,
 asks two questions on Windows 98 and win98rw: may a program take the
 foreground, and does a window have a taskbar button. `/F` runs the first
 part, `/B` the second, `/Q` the last two foreground cases, `/T` keeps the
-log on port E9h only. `tools/fsprobe/fsdrive.py MONITOR_SOCKET
+log on port E9h only. `C:\TESTS\TASKPROB.EXE /L` on the system disk
+lists the top-level windows with their styles and owners in
+`C:\TASKPROB.LOG`, to find the window behind a button. `tools/fsprobe/fsdrive.py MONITOR_SOCKET
 DEBUGCON_LOG OUT_DIR` presses the keys and takes the pictures. On win98rw
 add `Probe=C:\TASKPROB.EXE /T` to `[Startup]` in `SHELL.INI` on a copy of
 `system.img`. On Windows 98 set `run=C:\TASKPROB.EXE` in `WIN.INI` and put

@@ -13,8 +13,8 @@
  * fsdrive.py answers the "@KEY x" and "@SHOT name" lines. The log goes to
  * the emulator's debug console and to C:\TASKPROB.LOG (not with /T).
  * Parts: /F foreground only, /B buttons only, /Q the last
- * two foreground cases only. Without switches they are
- * taken from C:\TASKPROB.ARG when it exists (WIN.INI's run= passes none).
+ * two foreground cases only, /L a list of the top-level windows and
+ * nothing else. Without switches they are taken from C:\TASKPROB.ARG when it exists (WIN.INI's run= passes none).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <commctrl.h>
@@ -346,11 +346,31 @@ static void bar_rules(void)
     DestroyWindow(h); buttons("that one destroyed");
 }
 
+/* /L: every top-level window, topmost first, hidden ones too */
+static BOOL CALLBACK list_one(HWND h, LPARAM l)
+{
+    char s[400], c[64] = "", t[80] = "";
+    RECT r = { 0, 0, 0, 0 };
+    DWORD pid = 0;
+    (void)l;
+    GetClassNameA(h, c, sizeof c);
+    GetWindowTextA(h, t, sizeof t);
+    GetWindowRect(h, &r);
+    GetWindowThreadProcessId(h, &pid);
+    wsprintfA(s, "TASKPROBE: window %04x pid %lx %s%s style %08lx ex %08lx owner %04x %d,%d %dx%d class \"%s\" title \"%s\"",
+              (unsigned)(UINT_PTR)h, (unsigned long)pid, IsWindowVisible(h) ? "shown" : "hidden", IsIconic(h) ? " minimized" : "",
+              (unsigned long)GetWindowLongA(h, GWL_STYLE), (unsigned long)GetWindowLongA(h, GWL_EXSTYLE),
+              (unsigned)(UINT_PTR)GetWindow(h, GW_OWNER), (int)r.left, (int)r.top, (int)(r.right - r.left),
+              (int)(r.bottom - r.top), c, t);
+    note(s);
+    return TRUE;
+}
+
 void __stdcall start_(void) __asm__("_start@0");
 void __stdcall start_(void)
 {
     int f = 1, b = 1;
-    char prog = 0;
+    char prog = 0, list = 0;
     GetModuleFileNameA(NULL, self, sizeof self);
     const char *c = GetCommandLineA();
     if (*c == '"')
@@ -374,11 +394,18 @@ void __stdcall start_(void)
         if (*c == '/' && (c[1] | 32) == 'f') b = 0;
         if (*c == '/' && (c[1] | 32) == 'q') quick = 1;
         if (*c == '/' && (c[1] | 32) == 'b') f = 0;
+        if (*c == '/' && (c[1] | 32) == 'l') list = 1;
         if (c[-1] == ' ' && *c == 'C' && c[1])
             prog = c[1];
     }
     if (prog) {
         program(prog);
+        ExitProcess(0);
+    }
+    if (list) {
+        note("TASKPROBE: windows");
+        EnumWindows(list_one, 0);
+        note("TASKPROBE: done");
         ExitProcess(0);
     }
     settle(3000);
