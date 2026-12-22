@@ -68,9 +68,13 @@ struct drv {
     /* bytes of the ring before pos() that the hardware has not played yet
      * (a driver that is handed pieces ahead of its hardware), or NULL */
     u32 (*ahead)(void);
+    /* waveOutReset: drops what the driver holds ahead of the hardware, or
+     * NULL (it plays out) */
+    void (*reset)(void);
 };
 extern const struct drv sb_drv, wss_drv, ac97_drv, spk_drv;
 extern struct drv drv16_drv;
+extern DWORD ext_pid;                   /* sndapi.c: DirectSound mixes into the ring for this process, or 0 */
 extern u8 *drv16_primary;               /* VxD's ring while DirectSound owns it */
 int drv16_open_primary(const struct pcm *f);
 void drv16_unload(void);

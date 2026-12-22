@@ -36,7 +36,12 @@ struct vmcb {
 u32 vxd_call(u32 proc, struct cregs *c);
 extern char regsvc_common[], regsvc_common4[];
 
-static u8 cbs[MAX_VMS][CB_SIZE] __attribute__((aligned(4096)));
+/* A VM handle is the linear address of the VM's control block. On Windows
+ * 98 SE it is 74h into a page, and EAPCI.VXD's interrupt handler relies on
+ * it (docs/cleanroom/vxd-services.md, section 19). */
+#define CB_OFS 0x74u
+#define CB_ROOM (CB_SIZE - CB_OFS)
+static u8 cb_pages[MAX_VMS][CB_SIZE] __attribute__((aligned(4096)));
 static u8 thcbs[MAX_VMS][256] __attribute__((aligned(16)));    /* thread handles */
 static u32 cb_next = 0x100;         /* first free byte for device CB areas */
 static struct regs *cur_frame;      /* the running VM's client registers */
@@ -53,14 +58,14 @@ static int boot_io;                 /* the loader's buffer is there: DOS file I/
 static int in_dyn_init;             /* Sys_Dynamic_Device_Init is being sent */
 static int ios_init;                /* IOS initialises its drivers (in Device_Init's time) */
 
-static u32 handle(struct vm *v) { return (u32)cbs[v->id - 1]; }
-static struct vmcb *cb(struct vm *v) { return (struct vmcb *)cbs[v->id - 1]; }
+static u32 handle(struct vm *v) { return (u32)cb_pages[v->id - 1] + CB_OFS; }
+static struct vmcb *cb(struct vm *v) { return (struct vmcb *)handle(v); }
 
 
 static struct vm *vm_of(u32 h)
 {
     for (u32 i = 0; i < MAX_VMS; i++)
-        if (h == (u32)cbs[i] && vm_alive(&vms[i]))
+        if (h == handle(&vms[i]) && vm_alive(&vms[i]))
             return &vms[i];
     return NULL;
 }
@@ -766,7 +771,7 @@ static u32 c_alloc_cb_area(u32 n, u32 flags)
 {
     (void)flags;
     u32 off = (cb_next + 3) & ~3u;
-    if (!n || off + n > CB_SIZE)
+    if (!n || off + n > CB_ROOM)
         return 0;
     cb_next = off + n;
     return off;
@@ -1496,7 +1501,7 @@ int vmm_int2f(struct regs *r)
 static void vm_cb_init(struct vm *v)
 {
     struct vmcb *c = cb(v);
-    memset(c, 0, CB_SIZE);
+    memset(c, 0, CB_ROOM);
     c->high_linear = HIGH_LIN_BASE + (v->id - 1) * 0x400000u;
     c->vmid = v->id;
     c->signature = VMCB_ID;

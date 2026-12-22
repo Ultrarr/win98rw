@@ -554,6 +554,10 @@ svc_tests:
         cmp     ah, 4
         jne     .phys
         VMMCall Get_Sys_VM_Handle
+        mov     eax, ebx                ; 74h into a page, as on SE (EAPCI.VXD needs it)
+        and     eax, 0FFFh
+        cmp     eax, 74h
+        jne     .phys
         VxDCall V86MMGR_ID, V86MMGR_Get_Xlat_Buff_State
         jc      .phys
         test    edx, edx

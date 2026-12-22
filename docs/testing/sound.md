@@ -173,8 +173,10 @@ remains in place.
 The full SNDTEST also passed on earlier runs with this driver. Its
 latency check (43, sound within 100 ms after a `Sleep`) sometimes
 fails because that driver queues more ahead. QEMU's `es1370` drops byte
-writes (no interrupts for byte-writing drivers) and its `cs4231a` has no
-WSS ID port, so those native drivers cannot be checked in QEMU.
+writes (no interrupts for byte-writing drivers), so its driver needs a
+[corrected QEMU](#es1370-audiopci-on-qemu-against-windows-98-se-g07). Its
+`cs4231a` has no WSS ID port, so that native driver cannot be checked in
+QEMU.
 
 In CI, `native.img` (group `sound`) runs `SNDTEST` and `DSTEST` through
 the hand-made test driver `W16SND.DRV` (`tests/w16snd.asm`): no hardware,
@@ -264,6 +266,48 @@ FFh. Both partial writes left the register at 001E0000h. The final
 32-bit write changed it to 003E0000h. Repeat the sound tests with
 an emulator where the partial accesses work. This check establishes
 an emulator issue independently of any guest-side playback problems.
+
+### ES1370 (AudioPCI) on QEMU against Windows 98 SE (G07)
+
+`EAPCI95.INF` of the pack (EXTRA 71694ea) on both systems, QEMU 8.2.2,
+Pentium MMX, 64 MiB. The model's `hw/audio/es1370.c` has four faults that any
+guest meets. The patch and the scripts are in the private helpers
+repository (`templates/qemu/es1370`):
+
+- registers take only aligned 32-bit accesses (the check above);
+- the UART registers (08h-0Bh) do not answer as an idle port;
+- the driver turns PCI bus mastering off for a moment around each read
+  of the sample counter. The model then plays zeros instead of waiting.
+- with the channel's interrupt off, a sample count shorter than the
+  10 ms audio tick plays one count per tick. The DirectSound primary
+  (173 frames) ran at two thirds of its speed.
+
+SE refuses the pack's INF (error code 137): `[MIXER.AddReg]` is named but
+missing. With a section of that name added it installs. DRVINST reports
+the missing section and goes on.
+
+| Check | Windows 98 SE | win98rw |
+|---|---|---|
+| SNDTEST | `/W`: 0.5 s in 564 ms, position 22050 bytes (check 29 passes); FAIL 33: the driver does not count in ms | PASS, 0.5 s in 564-586 ms, position 22050 bytes |
+| 0.3 s at 22050 Hz mono, 11025 Hz 8-bit stereo, 44100 Hz stereo | 311 ms each, no gaps | 292-310 ms, no gaps, each sample once in the card's DMA stream |
+| DSTEST | FAIL 5: the driver's own DirectSound HAL (`Ensoniq Audio PCI Direct Sound Driver`) | PASS on the VxD's hardware primary (`driver dsound`), 0.3 s one-shot in 345-370 ms |
+| MIDI, `AudioPCI MIDI Synth` (technology 2, 31 voices): five programs on A4, a snare, a string chord, reset | played | the same: fundamentals at 440 Hz, the same overtones, levels within a few percent, same lengths |
+| `midiOutGetVolume` | C7FFC7FFh, as SE's mixer has it | FFFFFFFFh |
+
+What it needed on win98rw:
+
+- VM handles 74h into a page. Before that the VxD's interrupt handler
+  never acknowledged DAC2 and the machine hung in it
+  ([vxd-services.md](../cleanroom/vxd-services.md#19-what-native-sound-drivers-rely-on)).
+- WINMM's native backend hands over 320 ms of sound for `waveOut` and
+  follows the driver's count
+  ([mmsystem-drivers.md](../cleanroom/mmsystem-drivers.md#24-sequence-the-host-uses)).
+  The four pieces of 20 ms used before left gaps, and the driver's odd
+  byte count shifted 16-bit samples by a byte. SE's `SB16SND.DRV` gained
+  as well: its recordings had 60 ms gaps and now have none.
+
+SNDTEST without `/W` needs a timer SE does not give on QEMU (check 1).
+Recording is not covered: QEMU's `wav` audio backend has no input.
 
 ### MIDI input on 86Box (F03)
 
