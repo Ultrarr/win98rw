@@ -233,7 +233,7 @@ written against later Windows versions.
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
 | kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` timeout / crash, `directory` crash / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / crash, `file` 35480 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` crash / crash, `locale` timeout / timeout, `mailslot` 91 / 56, `module` 16 / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` crash / timeout, `profile` 183 / 181, `resource` 0 / 0, `sync` 38 / crash, `thread` crash / crash, `time` 7 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 3756 / 1, `volume` 126 / crash |
-| user32 | `broadcast` 10 / 10, `class` 296 / crash, `clipboard` timeout / timeout, `combo` 125 / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` 32 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 524 / timeout, `listbox` 436 / 120, `menu` crash / timeout, `monitor` 80 / 110, `msg` timeout / 0 (the same caveat), `resource` 2 / 3, `scroll` 12 (some runs: timeout) / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 3 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| user32 | `broadcast` 10 / 10, `class` 188 / crash, `clipboard` timeout / timeout, `combo` 125 / 57, `cursoricon` crash / timeout, `dce` 60 / 11, `dde` 32 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` crash / crash, `edit` timeout / timeout, `generated` 0 / 0, `input` 524 / timeout, `listbox` 436 / 120, `menu` crash / timeout, `monitor` 80 / 110, `msg` timeout / 0 (the same caveat), `resource` 2 / 3, `scroll` 12 (some runs: timeout) / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 3 / 0, `win` crash / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
 | gdi32 | `bitmap` crash / crash, `brush` 522 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 285 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2574 / crash, `palette` 1526 / 1048, `path` 940 / 67, `pen` 432 / 704 |
 | comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 18 / 4, `imagelist` crash / crash, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 425 / 37, `misc` crash / timeout, `monthcal` 44 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` crash / crash, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 3066 / 1460, `taskdialog` 3 / 3, `toolbar` 31 / 31, `tooltips` 22 / 30, `trackbar` 6 / 3, `treeview` crash / crash, `updown` 12 / 3 |
 
@@ -258,13 +258,13 @@ Where win98rw does worse than Windows 98, by theme (the next fixes):
   flags), `header` (custom height), `updown` and `trackbar` (message
   sequences at creation that USER32 sends differently). The `tab` count
   depends on stack garbage: the test reads `GetTextMetricsW`, which
-  fails on Windows 98 too, so both counts vary from run to run. The
-  `class` count depends on stack contents too: USER32 keys a class by
-  its name and process, not its instance, so `GetClassInfoA` with
-  another instance fails in the test's thread, and the test then
-  compares the `hInstance` of a `WNDCLASSA` that nothing filled. Since
-  #501 that left two more mismatches (294 to 296), with every other
-  failure unchanged (H05).
+  fails on Windows 98 too, so both counts vary from run to run. USER32's
+  local window classes belong to the module that registered them since
+  H05, and an application global class to its process, which took
+  `class` from 296 to 188. Most of what is left are the test's NT
+  details: `GetClassInfo` with a null instance finds a class of the
+  program, and changing `GCLP_HMODULE` does not move a class to another
+  module.
 - KERNEL32: `mailslot`. `thread` runs to its end since SSE is on; its
   first thread's x87 control word is 37Fh, as on Windows 98, where the
   test wants 27Fh. The `debugger` test can check
