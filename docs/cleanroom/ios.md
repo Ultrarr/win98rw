@@ -163,8 +163,10 @@ As the DDK describes, by the DRP's registration type:
   previous ones, rounded up to 4 bytes. Our choice: IOS itself takes the
   first 34 x 8 bytes (110h) of the expansion, nearest the IOP, for its
   own scatter/gather list, so `DCB_expansion_length` starts at 110h.
-- A driver passes a request down by adding the entry size (14h) to
-  `IOP_calldown_ptr` and calling the entry's routine with the IOP on the
+- A driver passes a request down by moving `IOP_calldown_ptr` to the
+  entry in `DCB_cd_next` of its own (the DDK's sample; on Windows 98 SE
+  the entries are not adjacent, a driver that adds the entry size, 14h,
+  hangs the boot) and calling that entry's routine with the IOP on the
   stack; it completes one by subtracting 8 from `IOP_callback_ptr` and
   calling the routine there with the IOP on the stack (the DDK's
   conventions). The kernel's own calls follow them too.
@@ -176,6 +178,21 @@ As the DDK describes, by the DRP's registration type:
   the flushes from the block cache and accepts the media functions.
   With `IORF_LOGICAL_START_SECTOR` it adds the partition start of the
   logical DCB once (`IORF_PARTITION_BIAS_ADDED`).
+  `DCB_pEid` points at the drive's 512 bytes of IDENTIFY DEVICE and
+  `DCB_bEidLength` is 1, as in the DCB of SE's ESDI_506.
+- `IOR_IDE_PASS_THROUGH` (2Bh) sends a program's ATA command to the
+  drive. SE's `SMARTVSD.VXD` makes these requests, synchronous, with the
+  IOR as logged on SE: the first dword of the requestor's area (2Ch)
+  points to the task file in the order of the SMART API's `IDEREGS`,
+  `IOR_xfer_count` is the number of sectors that follow (0 for none) at
+  `IOR_buffer_ptr`, and `IORF_DATA_IN` (200000h) is set when they come
+  from the drive. On return the task file holds the drive's registers,
+  the error register in the first byte and the status in the command's.
+  A command that the drive refuses ends with status 16h (Win32 error 22
+  through `IOSMapIORSToI21`) if data were to follow, and with success if
+  not: the client looks at the registers. The kernel's port routine
+  polls the command and does not look at what it does to the disk. It
+  serves disks only; the kernel's CD-ROM drives refuse the function.
 - The data of a request is, in order of preference: the scatter/gather
   list IOS built or converted (byte counts), else the client's list in
   the buffer (`IORF_SCATTER_GATHER`, BlockDev pairs of count then buffer
