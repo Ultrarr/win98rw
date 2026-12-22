@@ -1016,6 +1016,9 @@ void __stdcall start(void)
         if (c[0] == '/' && (c[1] | 0x20) == 'p')
             child_main(GetModuleHandleA(NULL));
     for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 'l')
+            launcher_main();
+    for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 'e')
             dde_child_main(GetModuleHandleA(NULL));
     for (const char *c = GetCommandLineA(); *c; c++)

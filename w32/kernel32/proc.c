@@ -706,6 +706,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     p->pid = 0x100000 | (++gen & 0xFFF) << 8 | (u32)(p - procs);
     p->exit_code = STILL_ACTIVE;
     p->parent = me->pid;
+    p->start_ms = GetTickCount();
     p->error_mode = me->error_mode;     /* inherited, as SetErrorMode says */
     dbg_spawned(p, me);                 /* DEBUG_PROCESS: its debugger's too */
     for (u32 i = 0; i < 3; i++) {

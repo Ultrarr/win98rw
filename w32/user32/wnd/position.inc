@@ -272,6 +272,11 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
         if (!(w = W(h)))
             return FALSE;
     }
+    /* hidden, it loses its taskbar button (Windows 98 SE, TASKPROBE) */
+    if ((f & SWP_HIDEWINDOW) && w->shell) {
+        w->shell = 0;
+        shell_notify(HSHELL_WINDOWDESTROYED, h);
+    }
     /* shown: activated before WM_WINDOWPOSCHANGED; hidden: the next
      * window is activated after it (the order of Windows) */
     if ((f & SWP_SHOWWINDOW) && !(f & SWP_NOACTIVATE) && !(w->style & WS_CHILD)) {

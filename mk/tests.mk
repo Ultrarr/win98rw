@@ -143,6 +143,13 @@ $(B)/FSPROBE.EXE: tools/fsprobe/fsprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lddraw -lkernel32 -luser32 -lgdi32 -lgcc
 
+# The foreground lock and the taskbar's buttons on Windows 98 and win98rw (docs/TESTING.md).
+$(B)/TASKPROB.EXE: tools/taskprobe/taskprobe.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # A window's clipper on the shared primary on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/WCLPROBE.EXE: tools/wclprobe/wclprobe.c
 	@mkdir -p $(B)
