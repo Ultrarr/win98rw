@@ -609,7 +609,7 @@ $(B)/COMTEST.EXE: tests/comtest.c tests/comtest.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $< -lole32 -loleaut32 -lshell32 -luser32 -ladvapi32 -lversion -luuid
+		-Wl,--disable-dynamicbase -o $@ $< -loleaut32 -lole32 -lshell32 -luser32 -ladvapi32 -lversion -luuid
 
 $(B)/REGTEST.EXE: tests/regtest.c
 	@mkdir -p $(B)

@@ -9,7 +9,8 @@
  * DLLs' version resources; the WebBrowser control (SHDOCVW.DLL) embedded
  * in place as Winamp's Minibrowser does it; structured storage; type
  * libraries; what MFC programs take from SHLWAPI, OLEDLG and OLEAUT32
- * (paths, the OLE dialogs, dates, colours); shell links (.lnk files) and
+ * (paths, the OLE dialogs, dates, colours); numbers, currency and dates
+ * as strings and back, the error object of a thread; shell links (.lnk files) and
  * the desktop folder as installers use them. Prints "COMTEST: PASS"; the
  * exit code is the number of the failed check. /T also sends the result line to the QEMU debug
  * console.
@@ -775,6 +776,93 @@ static void mfc_bits(void)
     FreeLibrary(sh);
 }
 
+/* a BSTR against text; frees it */
+static int bstr_is(BSTR b, const WCHAR *want)
+{
+    int same = b && !lstrcmpW(b, want);
+    SysFreeString(b);
+    return same;
+}
+
+static DWORD WINAPI no_error_info(LPVOID arg)
+{
+    IErrorInfo *e;
+    return GetErrorInfo(0, &e) == S_FALSE;
+}
+
+/* the VarXFromY conversions in US English whatever the user's settings
+ * are, and CreateErrorInfo's object */
+static void conversions(void)
+{
+    const LCID us = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
+    const ULONG f = LOCALE_NOUSEROVERRIDE;
+    static const struct { double v; const WCHAR *s; } reals[] = {
+        { 0, L"0" }, { 0.1, L"0.1" }, { -1234.5, L"-1234.5" }, { 1.0 / 3, L"0.333333333333333" }, { 100, L"100" },
+        { 1e15, L"1E+15" }, { 0.0001, L"0.0001" }, { 0.00001, L"1E-05" }, { 1.5e300, L"1.5E+300" },
+        { 123456789012345.0, L"123456789012345" }, { 0.99999999999999994, L"1" },
+    };
+    BSTR b;
+    double d = 0;
+    for (int i = 0; i < (int)(sizeof reals / sizeof *reals); i++) {
+        CHECK(32, VarBstrFromR8(reals[i].v, us, f, &b) == S_OK && bstr_is(b, reals[i].s), "VarBstrFromR8", i);
+        CHECK(32, VarR8FromStr(reals[i].s, us, f, &d) == S_OK &&
+                  d - reals[i].v <= 1e-14 * (d < 0 ? -d : d) && reals[i].v - d <= 1e-14 * (d < 0 ? -d : d),
+              "VarR8FromStr", i);
+    }
+    CHECK(32, VarR8FromStr(L" $1,234.25- ", us, f, &d) == S_OK && d == -1234.25, "VarR8FromStr money", (long)d);
+    CHECK(32, VarR8FromStr(L"(7)", us, f, &d) == S_OK && d == -7, "VarR8FromStr (7)", (long)d);
+    CHECK(32, VarR8FromStr(L"12x", us, f, &d) == DISP_E_TYPEMISMATCH, "VarR8FromStr 12x", 0);
+    CHECK(32, VarR8FromStr(L"1e999", us, f, &d) == DISP_E_OVERFLOW, "VarR8FromStr 1e999", 0);
+    CHECK(32, VarBstrFromR4(0.1f, us, f, &b) == S_OK && bstr_is(b, L"0.1"), "VarBstrFromR4", 0);
+    CHECK(32, VarBstrFromI2(-32768, us, f, &b) == S_OK && bstr_is(b, L"-32768"), "VarBstrFromI2", 0);
+    CHECK(32, VarBstrFromI4(-2147483647 - 1, us, f, &b) == S_OK && bstr_is(b, L"-2147483648"), "VarBstrFromI4", 0);
+
+    CY c;
+    CHECK(32, VarCyFromI4(-3, &c) == S_OK && c.int64 == -30000, "VarCyFromI4", c.Lo);
+    CHECK(32, VarCyFromStr(L"$1,234.56785", us, f, &c) == S_OK && c.int64 == 12345678, "VarCyFromStr", c.Lo);
+    CHECK(32, VarBstrFromCy(c, us, f, &b) == S_OK && bstr_is(b, L"1234.5678"), "VarBstrFromCy", 0);
+    c.int64 = -500;
+    CHECK(32, VarBstrFromCy(c, us, f, &b) == S_OK && bstr_is(b, L"-0.05"), "VarBstrFromCy -0.05", 0);
+    CHECK(32, VarCyFromStr(L"1e16", us, f, &c) == DISP_E_OVERFLOW, "VarCyFromStr 1e16", 0);
+
+    /* 6 January 2000 is day 36531 */
+    static const WCHAR *const dates[] = {
+        L"1/6/2000 6:00 PM", L"2000-01-06 18:00", L"January 6, 2000 18:00:00", L"6 Jan 00 6 pm",
+    };
+    for (int i = 0; i < 4; i++)
+        CHECK(32, VarDateFromStr(dates[i], us, f, &d) == S_OK && d == 36531.75, "VarDateFromStr", i);
+    CHECK(32, VarDateFromStr(L"06:00", us, f, &d) == S_OK && d == 0.25, "VarDateFromStr time", (long)d);
+    CHECK(32, VarDateFromStr(L"2/30/2000", us, f, &d) == DISP_E_TYPEMISMATCH, "VarDateFromStr 30 February", 0);
+    CHECK(32, VarBstrFromDate(36531.75, us, f, &b) == S_OK && b && VarDateFromStr(b, us, f, &d) == S_OK && d == 36531.75,
+          "VarBstrFromDate", (long)d);
+    SysFreeString(b);
+
+    CHECK(32, LHashValOfNameSys(SYS_WIN32, us, L"Name") == LHashValOfNameSys(SYS_WIN32, us, L"NAME") &&
+              LHashValOfNameSys(SYS_WIN32, us, L"Name") != LHashValOfNameSys(SYS_WIN32, us, L"Mane"),
+          "LHashValOfNameSys", 0);
+
+    ICreateErrorInfo *ce = NULL;
+    IErrorInfo *e = NULL, *got = NULL;
+    DWORD help = 0, other = 0;
+    CHECK(32, CreateErrorInfo(&ce) == S_OK && ce, "CreateErrorInfo", 0);
+    ICreateErrorInfo_SetDescription(ce, L"went wrong");
+    ICreateErrorInfo_SetHelpContext(ce, 77);
+    CHECK(32, ICreateErrorInfo_QueryInterface(ce, &IID_IErrorInfo, (void **)&e) == S_OK, "IErrorInfo", 0);
+    ICreateErrorInfo_Release(ce);
+    CHECK(32, SetErrorInfo(0, e) == S_OK, "SetErrorInfo", 0);
+    HANDLE t = CreateThread(NULL, 0, no_error_info, NULL, 0, &other);
+    WaitForSingleObject(t, INFINITE);
+    GetExitCodeThread(t, &other);
+    CloseHandle(t);
+    CHECK(32, other == 1, "GetErrorInfo in another thread", other);
+    CHECK(32, GetErrorInfo(0, &got) == S_OK && got == e, "GetErrorInfo", 0);
+    CHECK(32, IErrorInfo_GetDescription(got, &b) == S_OK && bstr_is(b, L"went wrong"), "GetDescription", 0);
+    CHECK(32, IErrorInfo_GetHelpContext(got, &help) == S_OK && help == 77, "GetHelpContext", help);
+    IErrorInfo_Release(got);
+    CHECK(32, IErrorInfo_Release(e) == 0, "the last reference", 0);
+    CHECK(32, GetErrorInfo(0, &got) == S_FALSE && !got, "GetErrorInfo again", 0);
+}
+
 static void typelibs(void)
 {
     static const char path[] = "C:\\COMTL.TLB";
@@ -1124,6 +1212,7 @@ int main(int argc, char **argv)
 
     storage();
     mfc_bits();
+    conversions();
     typelibs();
     shell_bits();
 
