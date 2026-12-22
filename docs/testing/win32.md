@@ -879,6 +879,30 @@ Require `LOADGAP ended ok` and `LOADGAP done`. `B=` picks the build and
 does a disk without delays. Compare in alternating order, one VM at a
 time. [Results](../BENCH.md#h03-reads-before-the-loader-lock).
 
+### Pauses in long DLL calls
+
+`make CPU=486 B=build images build/CALLGAP.EXE`, then `scripts/callgap.sh`,
+about a minute. It boots a copy of `bench.img` on the clock of the
+486 [bench](../BENCH.md#how-we-measure) (`ICOUNT=` empty: at the host's
+speed, `QCPU=pentium`). [CALLGAP](../../tools/diskbg/callgap.c) first times
+the conversions alone, then calls KERNEL32 with 1 MiB of its own memory at a time
+and prints the time, the longest gap of a busy peer process and the
+lateness of a 10 ms timer. Then come the interleavings of the text
+conversions: other threads get in at each instruction of 18 short ones (the
+trap flag), at the timer's ticks of long ones, a source faults, threads and
+programs are stopped and ended inside a call. Every result is compared with
+an undisturbed one. Require `step`, `tick`, `fault`, `ended`, `programs` ok
+and `CALLGAP done`. The second number of `ended` is how many of the 30 threads
+were stopped in KERNEL32. A build from before H08b stays in the `ended` part, since
+a thread that only converts lets nobody run.
+
+A kernel built with `CC='gcc -DOPEN_STEP'` takes the single steps itself and
+switches there as the timer does. It logs each offset in the open code
+where another thread took over once, `OPENPC step` or `OPENPC tick`. Compare
+them with a disassembly of KERNEL32 between `nls_open_start` and
+`nls_open_end`. The probe also runs from StartUp on Windows 98 SE, with
+its copy in `C:\`. [Results](../BENCH.md#h08b-text-conversions).
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.

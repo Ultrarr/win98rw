@@ -4007,6 +4007,59 @@ The first throttled read cost about 2.75 ms more by median. This is
 evidence of a scheduling opportunity in the forced eager path only.
 Keep the normal paged route and its stack budget unchanged.
 
+### H08b text conversions
+
+A call that only computes held every other program up for as long as it
+took, since the timer did not switch threads inside the system DLLs. Of
+KERNEL32's calls on the caller's own memory, the text conversions are the ones
+programs pass whole files to. The timer may now interrupt `MultiByteToWideChar` and
+`WideCharToMultiByte` when a program calls them
+(`ct_open` in [threads.inc](../kernel/dpmi/threads.inc)).
+[callgap.sh](../scripts/callgap.sh) calls KERNEL32 with 1 MiB of text next to a
+busy peer process and a 10 ms timer: main `cbb00a1`, the change and Windows 98
+SE with the same probe, 486 with 20 MiB on the clock of the [bench](#how-we-measure),
+one run each, [all numbers](bench/h08b-callgap.json). "Alone" is the call's
+own time with the CPU to itself. ms.
+
+| Call | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE | Lateness, main | Lateness, now | Lateness, SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1252 to UTF-16 | 448 | 450 | 277 | 449 | 11 | 15 | 440 | 3 | 1 |
+| UTF-16 to 1252 | 3259 | 2552 | 783 | 3258 | 13 | 12 | 3249 | 4 | 1 |
+| UTF-16 to UTF-8 | 1849 | 1387 | 782 | 1848 | 11 | 15 | 1840 | 3 | 1 |
+| UTF-8 to UTF-16 | 1299 | 1373 | 1606 | 1298 | 13 | 18 | 1289 | 5 | 1 |
+| 1252 to UTF-16, 256 calls of 4 KiB | | | | 450 | 11 | 15 | 441 | 3 | 0 |
+| 1252 to UTF-16 from a file's view, 700 kB | | | | 378 | 21 | 14 | 369 | 4 | 3 |
+| A loop of the program's own (control) | | | | 13 | 12 | 12 | 4 | 3 | 1 |
+
+- **Small calls held others up too.** On main 256 calls of 4 KiB in a row
+  let the peer run no more than one long call: nearly every tick fell into
+  the DLL. A thread that did nothing but convert stopped the system until the
+  watchdog reported it.
+- **Unchanged calls.** The gaps of `GetStringTypeA` (3163 ms for 512 KiB),
+  `CompareStringA` (830 ms) and `LCMapStringA` (414 ms) are the calls' own time as on
+  main. SE lets others run there as well, with 11–12 ms. `HeapAlloc` with zeroing took 22 ms,
+  `RtlMoveMemory` 7 ms, `IsBadReadPtr` under 1 ms. See [what is left](plan/win32.md#left-from-h08b).
+- **Forced switches.** A diagnostic kernel gave the CPU away at each single step
+  of 18 short conversions, the way the timer does. Another thread took over at 381
+  of the 386 instructions of the open code, first and last included. The other five handle
+  characters that no code page we have reaches. In the ordinary build the
+  handler of the program gave the CPU away at 29192 steps. Every result, error
+  code and default-character flag matched the undisturbed one.
+- **Ends and faults.** 40 sources that end at a missing page, each with another
+  conversion in the handler, 30 threads stopped inside a conversion, their registers read,
+  written back, resumed and ended, and five programs ended with a conversion under way
+  passed on the change and on SE. At the host's speed, on a 486 and a Pentium,
+  the same probe passed too. Stepping through SE's own call gave error 87, so there is no
+  comparison for that part.
+- **Cost.** 100000 conversions of 11 characters took 1001 ms to UTF-16 (main 897,
+  about 1 µs more a call) and 1037 ms back (main 1692). The bench rows for files, starts, messages and
+  windows changed by less than 0.5%, memory not at all. KERNEL32 grew by 2.5 KiB.
+  Boot varied by a second on both builds: medians 3358 ms (8 boots, main) and 3367 ms (11), +4 ms
+  by paired median.
+- **Compatibility.** Three main boots on the plain 486 passed, and so did
+  `test-kernel32` with a new check that fails on main (W32TEST 150) and `test-w16`.
+  Not run: a physical 486.
+
 ### H03 reads before the loader lock
 
 The loader itself still lets nobody run while it waits for the disk.

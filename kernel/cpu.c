@@ -174,6 +174,10 @@ static void dispatch(struct regs *r)
         return;                     /* the null-pointer page, for code that may read it */
     if (r->vec == 1 && from_client && dpmi_null_step(r))
         return;
+#ifdef OPEN_STEP
+    if (r->vec == 1 && from_client && dpmi_open_step(r))
+        return;
+#endif
     if (r->vec == 14) {
         if (from_client && !(r->err & 1) && vflat_fault(read_cr2()))
             return;
