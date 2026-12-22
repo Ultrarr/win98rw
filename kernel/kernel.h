@@ -682,6 +682,7 @@ void kio_irq_wake(struct regs *r);          /* cpu.c: after the drive's interrup
 void dpmi_null_exit(const struct regs *r);      /* cpu.c: the null-pointer page (dpmi.c) */
 int dpmi_null_fault(struct regs *r, u32 cr2);
 int dpmi_null_step(struct regs *r);
+int dpmi_open_step(struct regs *r);         /* cpu.c, OPEN_STEP builds: a single step in open code */
 int dpmi_fault_may_wait(const struct regs *r);  /* cpu.c: a page fault may wait for the disk */
 
 /* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */

@@ -26,6 +26,9 @@
  *         reaches it (a write needs a writable page). EAX = 0 and ECX =
  *         the bytes copied, which stop at the first page that is not
  *         there; EAX = 87 for a bad address space
+ *   325h  the ECX bytes at EBX in the shared arena are code that may be
+ *         preempted like a program's own (ct_open). Replaces what an
+ *         earlier call named; ECX = 0: no such code
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -399,6 +402,13 @@ static void as_vendor_call(struct regs *r)
         r->eax = 0;
         return;
     }
+    case W98RW_SET_OPEN_CODE:
+        if (DOSHOST || (r->ecx && (a < SHARED_LIN_BASE || a >= SHARED_LIN_END || r->ecx > SHARED_LIN_END - a)))
+            break;
+        H->open_lin = a;
+        H->open_len = r->ecx;
+        r->eax = 0;
+        return;
     case W98RW_COPY_PROCESS_MEMORY:
         if (DOSHOST || a >= H->as_cap || !H->as_tab[a].used)
             break;

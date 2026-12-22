@@ -637,6 +637,49 @@ static void sse_invalid(void *arg)
     after = 1;
 }
 
+/* A long call into KERNEL32 that converts text does not hold the others up
+ * (vendor API 325h): a thread that becomes ready finds it under way. */
+#define CONV_N 0x20000
+static volatile LONG conv_inside, conv_stop, conv_bad;
+static DWORD WINAPI th_convert(void *arg)
+{
+    WCHAR *w = arg;
+    char *s = (char *)(w + CONV_N);
+    DWORD t0 = GetTickCount();  /* it ends by itself if nobody gets in to stop it */
+    while (!conv_stop && GetTickCount() - t0 < 4000) {
+        conv_inside = 1;
+        int n = WideCharToMultiByte(1252, 0, w, CONV_N, s, CONV_N, NULL, NULL);
+        conv_inside = 0;
+        for (DWORD i = 0; i < CONV_N; i += 997)
+            conv_bad |= n != CONV_N || (BYTE)s[i] != (0xA0 + i % 95);
+    }
+    return 0;
+}
+
+static void convert_test(void)
+{
+    WCHAR *w = VirtualAlloc(NULL, 3 * CONV_N, MEM_COMMIT, PAGE_READWRITE);
+    if (!w)
+        fail(150, "memory for a conversion");
+    for (DWORD i = 0; i < CONV_N; i++)
+        w[i] = (WCHAR)(0xA0 + i % 95);
+    HANDLE t = CreateThread(NULL, 0, th_convert, w, 0, NULL);
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+    int found = 0;
+    for (int i = 0; i < 200 && found < 5; i++) {
+        Sleep(10);
+        found += conv_inside;
+    }
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    conv_stop = 1;
+    if (!t || WaitForSingleObject(t, 10000) != WAIT_OBJECT_0 || conv_bad)
+        fail(150, "a conversion interrupted by another thread");
+    if (found < 5)
+        fail(150, "a long conversion stops the other threads");
+    CloseHandle(t);
+    VirtualFree(w, 0, MEM_RELEASE);
+}
+
 static void sse_test(void)
 {
     unsigned a, b, c, d;
@@ -2029,6 +2072,7 @@ void __stdcall start(void)
     win98_extras();
     timer_test();
     sse_test();
+    convert_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

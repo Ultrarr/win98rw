@@ -304,6 +304,7 @@ int k32_setting(const char *name, char *out, u32 n);
 int cfg_strnicmp(const char *a, const char *b, unsigned n);   /* profile.c */
 void proc_init(void);
 void exc_init(void);                        /* exc.c: the host delivers faults to us */
+void nls_open_code(void);                   /* nls.c: the code the timer may interrupt */
 struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */
 extern HANDLE spawn_std[3];         /* proc_spawn's std handles when spawn_std_set */
 extern int spawn_std_set;

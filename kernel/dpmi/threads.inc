@@ -11,8 +11,8 @@ u32 mm_period;                       /* PIT counts the Win32 programs' timers wa
  * mode. KERNEL32 switches between them when one waits (312h, round robin
  * over all of them); the timer switches to the next one while a thread
  * runs the program's own code (from CLIENT_LIN_BASE to the shared arena),
- * so the system DLLs above it are never interrupted and need no locks
- * (our choice). When a quantum ends, the ready thread of the highest
+ * so the system DLLs above it need no locks (our choice): only the few
+ * functions KERNEL32 names with 325h are interrupted (ct_open). When a quantum ends, the ready thread of the highest
  * priority (31Dh, 1-31 as Win32 counts them, 8 normal) runs next, round
  * robin among equals; one that has waited CT_STARVED ms runs before them
  * all, once. A thread that starts to wait (318h) hands the CPU on by
@@ -36,6 +36,22 @@ void ct_reset(void)
     H->ct_cur = 0;
     H->ct_top = 1;
     sched_hint.alone = 0;
+}
+
+/* The running thread may lose the CPU at eip: in the program's own code,
+ * or in the part of KERNEL32 that 325h named. That part computes on the
+ * caller's memory only, and only a call from the program's own code enters
+ * it (a system DLL that calls the same API gets another copy of the code),
+ * so no shared object is half changed there. Where the thread is says it
+ * all: an exception, a jump out of a handler or the thread's end leaves
+ * nothing to undo. Not in the one instruction for which the page at 0 is
+ * open (dpmi_null_fault): its trap has to find the same thread. */
+static u8 null_step;
+static u32 null_step_ct;
+static int ct_open(u32 eip)
+{
+    return (eip >= CLIENT_LIN_BASE && eip < SHARED_LIN_BASE) ||
+           (eip - H->open_lin < H->open_len && !(null_step && null_step_ct == H->ct_cur));
 }
 
 /* r (the frame we return to) becomes thread n's context. The quantum
@@ -248,7 +264,7 @@ int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
 int dpmi_io_wake(struct regs *r)
 {
     if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF) || r->eip < CLIENT_LIN_BASE || r->eip >= SHARED_LIN_BASE)
+        !(r->eflags & EFL_IF) || !ct_open(r->eip))
         return 0;
     int best = -1;
     u32 bp = H->cts[H->ct_cur].prio;
@@ -279,13 +295,13 @@ int dpmi_host0_ready(void)
     return 0;
 }
 
-/* cpu.c: a page fault of the running thread in the program's own code,
- * where the timer could switch threads anyway: it may wait for the disk
- * as another thread runs (kio.c) */
+/* cpu.c: a page fault of the running thread where the timer could switch
+ * threads anyway (ct_open): it may wait for the disk as another thread
+ * runs (kio.c) */
 int dpmi_fault_may_wait(const struct regs *r)
 {
     return !DOSHOST && H->active && vm_cur == dpmi_vm && !H->depth && !(r->eflags & EFL_VM) &&
-           (r->cs & 3) == 3 && (r->eflags & EFL_IF) && r->eip >= CLIENT_LIN_BASE && r->eip < SHARED_LIN_BASE;
+           (r->cs & 3) == 3 && (r->eflags & EFL_IF) && ct_open(r->eip);
 }
 
 /* The earliest time a waiting thread wakes, NO_DUE if none has one. */
@@ -299,8 +315,9 @@ static u32 ct_first_due(void)
     return due;
 }
 
-/* The watchdog. The timer never preempts a thread inside the system
- * DLLs, so one that loops there (a bug of ours) holds up every program.
+/* The watchdog. The timer does not preempt a thread inside the system
+ * DLLs (but for ct_open), so one that loops there (a bug of ours) holds
+ * up every program.
  * When the timer finds the same thread in the shared area on every tick
  * for WD_MS, with no vendor call (a wait, a yield, a message handed over)
  * in between, the kernel says so in its log once and leaves the thread's
@@ -317,7 +334,7 @@ static int exc_push(struct regs *r, u32 vec);
 
 static void watchdog(struct regs *r)
 {
-    if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || r->eip < SHARED_LIN_BASE || H->depth) {
+    if ((r->eflags & EFL_VM) || (r->cs & 3) != 3 || r->eip < SHARED_LIN_BASE || H->depth || ct_open(r->eip)) {
         wd_ct = 0xFFFFFFFFu;        /* in the program's code, DOS or the kernel */
         sched_hint.stuck = 0;
         return;
@@ -348,6 +365,37 @@ static void watchdog(struct regs *r)
 }
 
 static int user_range(uptr lin, u32 n);
+
+#ifdef OPEN_STEP
+/* H08b, a diagnostic build: each address of the open code (325h) where
+ * another thread took over, once, to the debug port. */
+static void open_trace(u32 eip, const char *how)
+{
+    static u8 seen[2][8192 / 8];
+    u32 at = eip - H->open_lin, w = *how == 's';
+    if (at >= H->open_len || at >= 8192 || (seen[w][at / 8] >> at % 8 & 1))
+        return;
+    seen[w][at / 8] |= (u8)(1u << at % 8);
+    kprintf("OPENPC %s at=%x\n", how, at);
+}
+
+/* cpu.c: a single step in the open code (the program set the trap flag)
+ * takes the CPU away as the timer does, at every instruction. */
+int dpmi_open_step(struct regs *r)
+{
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
+        r->eip - H->open_lin >= H->open_len || !ct_open(r->eip))
+        return 0;
+    int n = ct_next_wait(NO_DUE);
+    if (n >= 0) {
+        open_trace(r->eip, "step");
+        ct_switch(r, (u32)n);
+    }
+    return 1;
+}
+#else
+#define open_trace(eip, how) ((void)0)
+#endif
 
 /* the timer, while the client's VM runs: another thread, of any process,
  * gets the CPU after a quantum in the program's own code. So a program
@@ -387,7 +435,7 @@ void dpmi_preempt(struct regs *r, u32 now)
         }
     }
 #endif
-    if (eip < CLIENT_LIN_BASE || eip >= SHARED_LIN_BASE)
+    if (!ct_open(eip))
         return;
     if (now - H->ct_since < CT_QUANTUM) {
         /* before the quantum ends: only for a thread of a higher priority
@@ -399,15 +447,17 @@ void dpmi_preempt(struct regs *r, u32 now)
         for (struct ct *t = base; t < end; t++)
             if (t->prio > cp && (t->state == CT_WAIT || t->state == CT_IOWAIT) &&
                 ct_ready(t, &now)) {
+                open_trace(r->eip, "tick");
                 ct_switch(r, (u32)(t - base));
                 return;
             }
         return;
     }
     int n = ct_next_prio(now);
-    if (n >= 0)
+    if (n >= 0) {
+        open_trace(r->eip, "tick");
         ct_switch(r, (u32)n);
-    else
+    } else
         H->ct_since = H->cts[H->ct_cur].ran_ms = now;  /* it goes on: a new quantum */
 }
 

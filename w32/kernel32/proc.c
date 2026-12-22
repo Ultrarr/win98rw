@@ -125,6 +125,7 @@ void proc_init(void)
     if (k32_vcall(W98RW_SCHED_HINT, &h, &k32_cpu_sig, &k32_cpu_features, NULL, NULL) == 0)
         hint = (void *)h;
     exc_init();
+    nls_open_code();
 }
 
 /* The kernel's clock (vendor API 401h): ms and PIT counts since boot.
