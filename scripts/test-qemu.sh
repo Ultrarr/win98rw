@@ -536,7 +536,7 @@ want sound && for p in "486 20" "pentium3 64"; do
     done
     python3 "$root/scripts/wavcheck.py" "$wav" 1000:1200 500:800 750:400 440:400 440+1500:300 880:300 2000:450 \
         1200:150 1400:400 >> "$log" 2>&1 || ok=0
-    python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:450 660:400 740:400 784:350 880:350 1320:450 \
+    python3 "$root/scripts/wavcheck.py" "${wav%.wav}-fm.wav" 1047:450 660:360 740:360 784:350 880:350 1320:450 \
         >> "$log" 2>&1 || ok=0
     if [[ $rc -eq 1 && $ok -eq 1 ]]; then
         echo "PASS $name"; summary+="$name 1/1  "

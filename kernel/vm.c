@@ -739,7 +739,7 @@ static void vm_exit(struct regs *r);
 
 void vm_irq0(struct regs *r)
 {
-    u32 now = vtd_ms();             /* one PIT sample for this scheduling decision */
+    u32 now = vtd_ms_irq0();        /* one PIT sample for this scheduling decision */
     if (vm_cur == dpmi_vm)
         dpmi_preempt(r, now);
     struct vm *v = vm_cur;
@@ -814,7 +814,7 @@ void vm_irq_kernel(u32 irq)
 {
     if (irq == 0) {
         static u8 in_tick;
-        vtd_ms();
+        vtd_ms_irq0();
         pcspk_timer();
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];

@@ -35,6 +35,12 @@ the last `main` run of the same build.
   timers and devices, which is what the OS controls. Caches, pipelines and
   the speed of real disks are not modelled; real hardware is measured
   separately ([HARDWARE.md](HARDWARE.md)).
+- **Guest clock before 22 December 2026.** With `timeBeginPeriod(1)` and a
+  waiting program our `timeGetTime` lost timer periods: 3 to 15 % under
+  `-icount`, about 40 % without it
+  ([sound.md](testing/sound.md#hd-audio-clock-and-capture-speed)). Older
+  times and frame rates that a program took by that clock can be off by as
+  much; those taken by the time stamp counter are not affected.
 - **Profiles** are the same as in the boot tests: 486 with 20 MB, 2^5 ns
   per instruction (about 31 MIPS, Libretto 20CT); Pentium MMX with 32 MB,
   2^3 ns (125 MIPS, Libretto 70CT); Pentium III with 64 MB, 2^1 ns

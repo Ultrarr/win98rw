@@ -222,10 +222,12 @@ the process handle. Check both results after termination.
   positions as SE does, and record. On stock QEMU SNDTEST 36 still fails:
   its AC'97 [skips buffers](../testing/sound.md#wavepci-playback-vinyl-ac97-on-qemu)
   whenever the driver writes the Run bit again, on SE too.
-- [ ] [HDA on QEMU](../testing/sound.md#hd-audio-rate-conversion-and-underruns)
-  (G07): SNDTEST now passes. DSTEST 42 passes with instruction
-  counting but reports an early end with the default clock. Check
-  guest timing and repeat the full driver pack run.
+- [x] Done (#PRNUM): [HDA on QEMU](../testing/sound.md#hd-audio-clock-and-capture-speed)
+  (G07): the sound was right and the kernel's clock lost timer periods,
+  up to 40 % while a program sleeps. It keeps real time now, and SNDTEST,
+  DSTEST and the full driver pack run pass. On an overloaded host QEMU
+  drops timer interrupts, so DSTEST 42 can still end early there; SE's
+  clock falls behind the same way.
 
 - [ ] ES1688.DRV wave playback on 86Box: after the first IRQ 7 the driver
   clears past its 32 KiB DMA selector (G09b); needs a working Windows 98 SE
