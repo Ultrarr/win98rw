@@ -720,8 +720,8 @@ EXPORT BOOL WINAPI FlushFileBuffers(HANDLE h)
     }
     struct rm r = { 0 };
     r.eax = 0x6800; r.ebx = o->dos;
-    dos(&r);
-    return TRUE;
+    /* error 1: a redirected drive without a commit, as a CD-ROM's */
+    return !dos(&r) || (r.eax & 0xFFFF) == 1;
 }
 
 EXPORT DWORD WINAPI GetFileType(HANDLE h)

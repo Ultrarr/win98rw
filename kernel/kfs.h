@@ -15,6 +15,7 @@ struct ata_dev {
     u32 ops, errors;
     u16 bm;                         /* bus master registers of the channel, 0 if none */
     u8 mult, dma;                   /* sectors per DRQ block (READ/WRITE MULTIPLE), DMA on */
+    u8 fc;                          /* IDENTIFY says it has FLUSH CACHE: an error of it is a real one */
     char model[41];
 };
 extern struct ata_dev ata[ATA_MAX];
@@ -22,9 +23,9 @@ extern u32 ata_count;
 extern u32 ata_atapi;                /* bit n: channel n has an ATAPI device */
 void ata_init(void);
 int ata_rw(u32 dev, u64 lba, u32 n, void *buf, int write);
-void ata_flush(u32 dev);
+int ata_flush(u32 dev);              /* 0, or -1: the drive reported an error */
 int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 not: write it yourself */
-int ata_flush_async(u32 dev);       /* 0 started, 1 not */
+int ata_flush_async(u32 dev);       /* 0 started (bc_flush_failed tells an error), 1 not */
 int ata_read_async(u32 dev, u64 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf);   /* panic(): by polling, whatever the disk was doing */
 int ata_idle(void);                 /* no request goes */
@@ -79,13 +80,15 @@ struct bcb {
     u16 pin, dirty;
     u32 hnext;                      /* hash chain: index + 1 */
     u32 prev, next;                 /* LRU list: index + 1 */
-    u32 pad;                        /* 32 bytes: an index is a shift, not a division */
+    u32 hold;                       /* bc_hold; 32 bytes: an index is a shift, not a division */
 };
 void bc_init(void);
 struct bcb *bc_get(u32 dev, u32 lba, u32 ahead);   /* pinned; NULL on a read error */
 struct bcb *bc_new(u32 dev, u32 lba);              /* pinned, contents not read (to be overwritten) */
 void bc_put(struct bcb *b);
 void bc_dirty(struct bcb *b);
+int bc_hold(u32 dev, u32 lba);                     /* stays in the cache until bc_unhold; 0 or -1 */
+void bc_unhold(u32 dev, u32 lba);
 void bc_hint(u32 sectors);                         /* the program's whole transfer, while a part of it runs */
 void bc_idle(void);                                /* kfs_timer: FLUSH CACHE after direct writes */
 int bc_read(u32 dev, u32 lba, u32 n, void *dst);   /* 0 or -1 */
@@ -101,6 +104,8 @@ u32 bc_dirty_age(void);                            /* ms since the oldest unwrit
 int bc_pump(void);                                 /* kfs_timer: background write-back; 0 if it cannot */
 void bc_write_next(void);                          /* ata.c: a background request ended (a VM was interrupted) */
 void bc_write_done(int result, u32 dev);           /* ata.c: the end of a background write */
+void bc_flush_failed(u32 dev);                     /* ata.c: a background FLUSH CACHE ended with an error */
+void bc_wrote(u32 dev);                            /* written past the cache: a FLUSH CACHE is due */
 extern u32 bc_hits, bc_misses, bc_kb;
 
 /* fat.c */
@@ -204,6 +209,7 @@ int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain);
 int fat_mkdir(struct vol *v, u32 dir, const u8 *name, const struct lname *ln);
 int fat_rmdir(struct vol *v, u32 dir, const u8 *name);
 int fat_rename(struct vol *v, u32 sdir, const u8 *sname, u32 ddir, const u8 *dname, const struct lname *ln);
+#define FAT_NOREAD 0x0FFFFFFE       /* fat_get: the FAT could not be read (fat_is_eoc is true for it) */
 u32 fat_get(struct vol *v, u32 c);
 int fat_set(struct vol *v, u32 c, u32 val);
 int fat_free_chain(struct vol *v, u32 c);
@@ -269,7 +275,7 @@ int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done);
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done);
 int kfs_fsd_trunc(void *n, u32 size);
 void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime, u32 *first);  /* datetime: date << 16 | time */
-void kfs_fsd_set_time(void *n, u32 datetime);
+int kfs_fsd_set_time(void *n, u32 datetime);
 void kfs_fsd_set_attr(u32 vi, const struct dpos *p, u8 attr);
 int kfs_fsd_commit(void *n);
 int kfs_fsd_flush(u32 vi);

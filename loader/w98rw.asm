@@ -161,10 +161,13 @@ start:
 
 cpu_is_386:
         ; ---- 386 vs 486: can we toggle EFLAGS.AC (bit 18)? ----
+        ; Interrupts are off while the bit is changed: a BIOS handler that
+        ; switches modes (SeaBIOS with a USB disk) may return with AC clear.
         pushfd
         pop     eax
         mov     ecx, eax
         xor     eax, 1 << 18
+        and     eax, ~(1 << 9)          ; IF, back with the old flags
         push    eax
         popfd
         pushfd
@@ -183,6 +186,7 @@ cpu_is_386:
         pop     eax
         mov     ecx, eax
         xor     eax, 1 << 21
+        and     eax, ~(1 << 9)          ; IF, back with the old flags
         push    eax
         popfd
         pushfd

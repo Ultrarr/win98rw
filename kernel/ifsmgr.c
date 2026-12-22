@@ -443,7 +443,8 @@ static int mount(u32 d)
             return 1;
         }
         heap_free(q);
-        if (e == ERROR_IFSVOL_EXISTS)
+        /* an empty tray: Windows 98's IFSMgr does not ask the other FSDs */
+        if (e == ERROR_IFSVOL_EXISTS || (e == 0x15 && v->removable))
             break;
     }
     v->tried = vtd_ms() | 1;
@@ -703,8 +704,10 @@ int ifs_commit(u32 h)
         return 6;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
-    mcall(ih, HM_COMMIT, IFSFN_COMMIT, &ir);
-    return 0;
+    /* A provider with nothing to write (a CD-ROM's) may have no commit, or
+     * one that answers "invalid function": not a failed write. */
+    int k = mcall(ih, HM_COMMIT, IFSFN_COMMIT, &ir);
+    return k == 1 ? 0 : k;
 }
 
 int ifs_ref(u32 h)
@@ -2099,44 +2102,6 @@ void ifs_services(void)
     C(0x76, c_register_prio);
     C(0x7A, c_zero);                /* UpdateTimezoneInfo */
 #undef C
-}
-
-/* ------------------------------------------------------------- VCDFSD */
-
-/* VCDFSD (41h): CD-ROM file system drivers ask for its version before
- * they load (observed: CDFS fails Sys_Dynamic_Device_Init without it).
- * Our choice: the device has that one service, and the others are only
- * logged (see docs/cleanroom/isofs.md); the kernel's own FSD (isofs.c)
- * serves CD-ROM drives. */
-struct ddb vcdfsd_ddb = { .req_device = 0x41, .name = "VCDFSD  " };
-static u32 vcdfsd_tab[8];
-
-/* Log these calls. The unimpl name also keeps the driver survey from
- * counting them as available services. */
-static void s_vcdfsd_unimpl(struct sregs *f)
-{
-    kprintf("vcdfsd: unimplemented service %x, eax=%x ebx=%x ecx=%x edx=%x esi=%x edi=%x\n",
-            f->id & 0x7fff, f->eax, f->ebx, f->ecx, f->edx, f->esi, f->edi);
-    f->eax = 0;
-    f->eflags &= ~EFL_CF;
-}
-
-static void s_vcdfsd_version(struct sregs *f)
-{
-    f->eax = 0x0400;
-    f->eflags &= ~EFL_CF;
-}
-
-void vcdfsd_services(void)
-{
-    static const struct builtin_svc s[] = {
-        { 0, s_vcdfsd_version }, { 1, s_vcdfsd_unimpl }, { 2, s_vcdfsd_unimpl }, { 3, s_vcdfsd_unimpl },
-        { 4, s_vcdfsd_unimpl }, { 5, s_vcdfsd_unimpl }, { 6, s_vcdfsd_unimpl }, { 7, s_vcdfsd_unimpl },
-    };
-    vmm_builtin(&vcdfsd_ddb, vcdfsd_tab, 8, s, 8);
-    vcdfsd_ddb.init_order = 0x10100000;
-    vcdfsd_ddb.major = 4;
-    vcdfsd_ddb.minor = 10;
 }
 
 /* ------------------------------------------- for the kernel's own FSDs */

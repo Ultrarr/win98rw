@@ -163,6 +163,8 @@ static int sectors(u32 lba, u32 n, void *buf, int write)
     memset(iop, 0, vol.vrp->max_req_size);
     r->func = (u16)write;
     r->flags = 0x00000400u | 0x00000100u | 0x00080000u;    /* VERSION_002, SYNC_COMMAND, LOGICAL_START_SECTOR */
+    if (!mounted)
+        r->flags |= 8;              /* BYPASS_VOLTRK: no volume yet for VOLTRACK to verify (an empty CD-ROM drive) */
     r->start_addr[0] = lba;
     r->xfer_count = n;
     r->buffer_ptr = (u32)buf;

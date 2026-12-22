@@ -376,8 +376,8 @@ static int f_times(struct ioreq *ir)
         return 0;
     }
     if (ir->flags == SET_MODIFY_DATETIME)
-        kfs_fsd_set_time(f->node, ir->aux2);
-    else if (!(ir->flags & 1))      /* the other gets (last access, creation): the modify time, our choice */
+        return kfs_fsd_set_time(f->node, ir->aux2) ? fail(ir, 0x1D) : 0;
+    if (!(ir->flags & 1))      /* the other gets (last access, creation): the modify time, our choice */
         ir->aux2 = dt;
     return 0;
 }

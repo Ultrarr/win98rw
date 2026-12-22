@@ -30,6 +30,8 @@ u32 vmm_handle(struct vm *v);               /* VM handle (control block) */
 struct vm *vmm_vm_of(u32 handle);           /* NULL if not a live VM */
 u32 vmm_call(u32 proc, struct cregs *c);    /* call VxD code; returns EFLAGS */
 u32 vmm_thunk(u32 id, void (*h)(struct sregs *));
+int vmm_hook_v86_int(u32 vec, u32 proc);    /* Hook_V86_Int_Chain: 0 if there is no memory */
+int vmm_v86_callback(u32 proc, u32 ref, u32 *addr);  /* Allocate_V86_Call_Back: 0 if none is left */
 
 /* Built-in devices: DDB with a service table of thunks. */
 struct builtin_svc { u32 n; void (*h)(struct sregs *); };

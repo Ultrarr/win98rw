@@ -4,7 +4,8 @@ The kernel's ISO 9660 file system driver (`kernel/isofs.c`) mounts
 CD-ROM volumes through IFSMgr and IOS (`kernel/ios.c`). The kernel's
 ATAPI driver (`kernel/ata.c`) or the Windows 98 CD-ROM drivers can
 serve the reads. DOS programs use MSCDEX's INT 2Fh calls
-(`kernel/kfs.c`). Windows 98's CDFS.VXD is a separate file system.
+(`kernel/kfs.c`). Windows 98's [CDFS.VXD](#windows-98s-cdfsvxd) is a
+separate file system that can serve the same drives.
 
 Sources, all public: ECMA-119 (ISO 9660), the Joliet specification
 (Microsoft, 1995), the ATA/ATAPI-4 standard and SFF-8020i (the PACKET
@@ -149,52 +150,127 @@ KERNEL32's `GetDriveType` asks 150Bh first, so these drives are
 
 ## Windows 98's CDFS.VXD
 
-CDFS.VXD loads and asks VMM for `Get_System_Time_Address` (added), IOS
-and VCDFSD (device 41h) for their versions, then calls VCDFSD's service
-1 and fails `Sys_Dynamic_Device_Init` (observed with `W98RW_LINKS=1`).
-VCDFSD returns its version (0400h). The other handlers now log the
-service number from the VMM register frame and the input registers
-even without link tracing. On QEMU's 486 the first unimplemented
-call was service 1 with EAX = 0400h, ECX = EDX = EDI = 0. The
-handler returned EAX = 0 with carry clear. We have no public
-specification for service 1. This sequence does not establish which
-return values or side effects CDFS needs. With CDFS.VXD alongside the
-[G01 drivers](ios.md#g01-cd-rom-reads-on-qemu), the log shows CDFS
-unloading before `isofs:` announces the volume. A successful file read
-in that run verifies the kernel's FSD only. With link tracing off,
-`isofs: D: ISO 9660 + Joliet, 79 blocks` preceded the CDDOS and
-CDW32 passes on the test image.
+Windows 98 splits its CD-ROM file system in two. VCDFSD (device 41h) is
+static and stays loaded. CDFS.VXD lies in `SYSTEM\IOSUBSYS`; IOS loads it
+(load group 20h, layer 5) and it unloads when there is no CD-ROM drive for
+it. VCDFSD owns the data both share and passes calls on to CDFS.
+
+`kernel/vcdfsd.c` is VCDFSD. With Windows 98 SE's ESDI_506.PDR, CDVSD, CDTSD,
+VOLTRACK and CDFS in `SYSTEM\IOSUBSYS`, CDFS stays loaded, registers with
+VCDFSD and mounts the disc before the kernel's ISO 9660 FSD is asked. On
+the kernel's own ATAPI driver CDFS unloads and the kernel's FSD serves
+the drive, as it does without CDFS.VXD.
+
+Sources: observation of Windows 98 SE and of the driver under win98rw (see
+[the comparison](#vcdfsd-comparison-g05)). The names "query", "mount",
+"control", "int2f", "strategy" and "interrupt" follow the symbol files the
+Windows 98 DDK ships. No code was disassembled.
+
+### VCDFSD: the shared data
+
+VCDFSD has four services. The first two return with carry clear.
+
+- Service 0: EAX = 0400h, the version.
+- Service 1: EAX = the address of a C0h-byte block in VCDFSD's own locked
+  data. It is static: the address is the same at Device_Init,
+  Init_Complete, Sys_VM_Init and every ten seconds after that, so it is
+  valid while Windows runs and callers keep it. IOS, IFSMgr and CDFS use it.
+
+| Offset | Size | Contents on Windows 98 SE |
+|---|---|---|
+| 00h | word | 4, the block's version. CDFS gives up on another value |
+| 02h | word | C0h, the block's size |
+| 04h | word | flags: bit 0 set by VCDFSD at Device_Init, bit 1 by CDFS before it calls service 2 |
+| 06h | word | 22h, the size of the DOS device header with its two entry stubs |
+| 08h | word | 0 without a real-mode MSCDEX (read by IOS and CDFS) |
+| 0Ah | word | 025Fh, the MSCDEX version (2.95) INT 2Fh AX=150Ch gives |
+| 0Ch | dword | segment:offset of the DOS device header in global V86 memory |
+| 10h | dword | the address of the function block (below); VCDFSD's own until a file system registers |
+| 14h | 26 x 6 | per drive letter: unit number (byte), nonzero for a CD-ROM drive CDFS serves (byte), segment:offset of the drive's DOS device header (dword). CDFS fills the entries |
+| B0h | 4 dwords | counters CDFS changes when it reads |
+
+The DOS device header has attributes C800h, the strategy entry at 16h, the
+interrupt entry at 1Bh (each a far jump to a V86 call back), one unit, and
+the first drive's number (1 = A:) in the byte before the unit count, which
+CDFS sets. Windows links it into DOS's device chain under the name
+`mscd$$$$`; ours is not linked and is named `W98RWCD ` (our choice). It is
+allocated when service 1 is first called, so it costs nothing without CDFS
+(our choice).
+
+### VCDFSD: the registered functions
+
+| Offset | Contents |
+|---|---|
+| 00h | dword 0 (in VCDFSD's own block its address) |
+| 04h | word 20h, the size |
+| 06h | word 2, the version |
+| 08h | query: cdecl (0, block), EAX = 0 to be registered |
+| 0Ch | mount: cdecl (IOREQ), EAX = 0 or an error |
+| 10h | control: EAX = a system control message, the other registers as VCDFSD got them; carry clear |
+| 14h | int2f: every INT 2Fh of a VM. EAX = the block, EBX = the VM, EBP = the client registers; carry clear if it was answered |
+| 18h | strategy: a V86 call back with EAX = the block, EDX = 0 |
+| 1Ch | interrupt: the same with EDX = 1 |
+
+- Service 2, cdecl (block): checks size and version, calls query, puts the
+  block's address at 10h of the shared data and returns 0. CDFS calls it
+  once, at the end of its Sys_Dynamic_Device_Init. A refusal returns 1
+  (our choice), also when another block is registered.
+- Service 3, cdecl (block): the block is withdrawn. CDFS calls it when it
+  unloads. The return value, 0 or 1 for an unknown block, is our choice.
+
+From then on VCDFSD is the FSD IFSMgr knows: its mount entry point calls
+the block's. CDFS answers INT 2Fh AX=15xxh for its drives itself, so the
+[kernel's MSCDEX](#mscdex-for-dos-kfsc) only sees the calls it leaves. The
+device driver call does the whole request in the strategy entry, and CDFS
+makes the far return to the caller itself.
 
 ### VCDFSD comparison (G05)
 
 [RBIL table 01307](https://fd.lod.bz/rbil/interrup/windows/20_vx0041.html)
-leaves service 1 unspecified. The following observations come from
-[CDQUERY.VXD](../../tests/cdquery.asm), a static test device. Build
+leaves service 1 unspecified. [CDQUERY.VXD](../../tests/cdquery.asm), a
+static test device, prints services 0 and 1 and the first five dwords of
+the shared data at Device_Init, at Sys_VM_Init and every ten seconds. Build
 `make build/CDQUERY.VXD build/CDW32.EXE` for the 486. In a disposable
-QEMU guest with `build/cd.iso`, load the probe with
-`device=C:\CDQUERY.VXD` in SYSTEM.INI's `[386Enh]` section on Windows
-98 SE or `W98RW /T CDQUERY.VXD` on win98rw. Capture port E9h. Each
-line gives the control message, then EAX and EFLAGS for service 0
-and for service 1. The probe passes the result of 0 directly to 1.
+QEMU guest with `build/cd.iso`, load it with `device=C:\CDQUERY.VXD` in
+SYSTEM.INI's `[386Enh]` section on Windows 98 SE or `W98RW /T CDQUERY.VXD`
+on win98rw. Capture port E9h. What the fields mean came from read and
+write watchpoints on the block and breakpoints on the registered
+functions through QEMU's gdb stub on SE: who touched a field, when, and
+the arguments and results of each call.
 
-| System | Service 0 | Service 1 at Device_Init and Sys_VM_Init |
+For the file comparison put SE's `ESDI_506.PDR`, `CDVSD.VXD`, `CDTSD.VXD`,
+`VOLTRACK.VXD` and `CDFS.VXD` into `SYSTEM\IOSUBSYS` of a copy of `ifs.img`.
+The log shows `ios: 5 of 5 driver(s) stay`,
+`vcdfsd: file system registered`, `ifs: D: mounted by the FSD at` and no
+`isofs:` line.
+
+| Check on the 79-block disc | Windows 98 SE | win98rw with CDFS |
 |---|---|---|
-| Windows 98 SE, QEMU Pentium II, 64 MiB | 0400h | The same nonzero address at both stages, carry clear |
-| win98rw, i486 build, QEMU qemu32 | 0400h | Zero, carry clear |
+| `CDW32 /R /T`: CDTEST.TXT, all 100,000 bytes of BIG.BIN and 5,000 from offset 70,001 | PASS | PASS on a 486 with 20 MiB and a Pentium III with 64 MiB |
+| names, sizes, attributes, write times in the time zone, aliases (`LONGF~10.TXT`), `.` and `..` | | the same, except the Cyrillic directory (code page 437 against 866) |
+| opening BIG.BIN for reading and writing | opens, writes fail with error 5 | the same |
+| INT 2Fh 1500h, 1501h, 1505h, 1508h, 150Bh to 150Dh | | the same, but for the header's name and address |
+| device requests (1510h and direct calls), 17 kinds | | the same status words. The audio channel request needs SE's other `IOSUBSYS` drivers too: with all of them it gives SE's data, with the five alone status 8102h |
+| `CDDOS /T /E`, empty tray | not run | PASS |
 
-The probe does not dereference the result. The address alone does
-not identify the object or its lifetime. On win98rw, trying EAX 0
-and 1 with each combination of carry and zero flags, then the address
-of a zeroed test buffer, never made CDFS stay loaded. Those experiments
-are excluded from the kernel. Services 1 through 7 only log calls and
-are excluded from the driver survey.
+Differences left:
 
-Run `CDW32 /R /T` on SE and `W32RUN CDW32 /R /T` on win98rw. Both
-printed `CDW32: data reads: PASS` on the 79-block disc. This checks
-CDTEST.TXT, every byte of the 100,000-byte BIG.BIN, then 5,000 bytes
-from offset 70,001. The win98rw log still showed CDFS unloading and
-ISOFS mounting D:. Repeat with a confirmed CDFS mount before claiming
-that the Windows driver handles these reads.
+- `CDW32 /T` and `CDDOS /T` check choices of the kernel's own FSD and MCI
+  and stop on both systems with CDFS: CDDOS on SE at the audio requests
+  (check 7), which QEMU's drive refuses, and CDW32 at the Cyrillic
+  directory (check 9, code page 437); CDW32 on win98rw at the file opened
+  for writing (check 17).
+- From DOS on the test image, the Cyrillic directory does not open with
+  CDFS (CDDOS check 4). FreeDOS upper-cases names by code page 437 there,
+  so К (8Ah) becomes E. With the kernel's FSD its alias is ASCII.
+- `GetVolumeInformation` and `GetDiskFreeSpace` report the kernel's serial
+  number, name length, flags and one-sector clusters, SE reports CDFS's
+  (serial from the disc, 110 characters, flags 4004h, 16-sector clusters).
+- `DeleteFile` fails with error 65, on SE with 5.
+- Changing the disc under CDFS and a disc with audio tracks have not
+  been tried.
+
+UDF.VXD is a separate file system and is not covered here.
 
 ## Tests
 

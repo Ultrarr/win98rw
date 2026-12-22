@@ -87,7 +87,9 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   SECTORS (30h) / EXT (34h), up to 256 (65536 with LBA48) sectors per
   command; status BSY, DRDY, DF, DRQ, ERR; the data register is read or
   written 256 words per sector after DRQ. FLUSH CACHE (E7h) or FLUSH
-  CACHE EXT (EAh) after writes; a drive without it aborts, which is fine.
+  CACHE EXT (EAh) after writes. IDENTIFY word 83 bit 12 (valid when bits
+  15-14 are 01) says that the drive has it: an error is then a real one.
+  A drive that does not say so may abort the command, which is fine.
 - READ MULTIPLE (C4h, EXT 29h) and WRITE MULTIPLE (C5h, EXT 39h) when
   word 59 says a block size is set (bit 8, bits 7-0 above 1): one DRQ per
   block of that many sectors, fewer waits for the drive. Our choice: the
@@ -171,6 +173,11 @@ its channel stays with the BIOS.
   towards the sectors written.
   A full cache with no available slot can send a single sector to
   disk directly. This too leaves a drive flush pending.
+- A FLUSH CACHE that fails stays due for that drive. An explicit flush
+  asks again at once and reports the error, the timer after a second.
+- A sector can be held (`bc_hold`): it stays in the cache until it is
+  let go. Unlike a reference it does not send a direct write through the
+  cache, since only directory sectors are held.
 - Closing a written file does not write it out, as in Windows 98.
 - Our choice: a transfer of an eighth of the cache or more (256 KiB at
   2 MiB; KERNEL32 passes the size of the program's whole call, section 8)
@@ -352,19 +359,30 @@ the collision when its installer removed a file before copying a new one.
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record |
 | 42Ch | EBX drive: EBX sectors per cluster, ECX bytes per sector, EDX free clusters, ESI clusters |
-| 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). KERNEL32 propagates the error to FlushFileBuffers. The drive's own FLUSH CACHE status is separate. |
+| 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). A failed FLUSH CACHE counts as a transfer failure. KERNEL32 propagates the error to FlushFileBuffers. |
 | 42Eh | EBX drive, ESI -> 11 bytes: the label; ECX serial number, EDX 12, 16 or 32 |
 | 42Fh | EBX handle: one more reference (DuplicateHandle; the position is shared, as with INT 21h AH=45h) |
 
 - A failed extension can have an accepted prefix. KFS retains its
   length for the directory update and releases clusters reserved past
   the resulting end of the file. For an overwrite the old end still
-  counts. A second failure in the FAT update can prevent reclamation.
+  counts. A second failure in the FAT update can prevent reclamation:
+  the clusters are then lost until a disk check, but no file leads to
+  them.
   See [partial append](../BENCH.md#h02b-partial-append-and-reserved-clusters).
-- Error reporting by disk applies to KFS handles. IFSMgr uses
-  `ifs_commit`. It still ignores the provider's commit result.
-  The DOS branch of FlushFileBuffers still returns success after
-  INT 21h AH=68h without checking the carry flag.
+- Our choice: before the first change of a file since its directory
+  entry was last written, its directory sector is read and held. If it
+  cannot be read, the write, truncation or time change fails with nothing
+  changed. The last close then needs no read and cannot lose the length.
+- A FAT sector that cannot be read is not the end of a chain: growing or
+  cutting the file fails. The first copy of the FAT is changed last, so
+  a failure at another copy leaves the chain as it was. A chain is
+  unlinked before it is freed.
+- INT 21h AH=68h and `ifs_commit` report failures too, and
+  FlushFileBuffers passes them on. "Invalid function" from a redirected
+  drive or a provider without a commit counts as success.
+- A volume lock is refused with error 5 while a change of its disk
+  cannot be written.
 - A path that names a DOS device answers 100h (our choice): DOS's.
 - A drive that is not (or no longer: locked) served answers 0Fh, and
   KERNEL32 asks DOS from then on.

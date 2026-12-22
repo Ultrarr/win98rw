@@ -1,7 +1,9 @@
 ; SPDX-License-Identifier: GPL-2.0-or-later
-; G05: call the two VCDFSD services requested by CDFS.VXD. Report the
-; control message, then EAX and flags for each call, to QEMU port E9h.
-; Never dereference a returned value. See docs/cleanroom/isofs.md.
+; G05: call VCDFSD's services 0 and 1, as CDFS.VXD does, at Device_Init,
+; at Sys_VM_Init and every ten seconds after that. Report the control
+; message (FFh for the timer), then EAX and flags for each call and the
+; first five dwords of the shared data at service 1's address, to QEMU
+; port E9h. See docs/cleanroom/isofs.md, "VCDFSD: the shared data".
         bits    32
         section .text
         global  CDQUERY_DDB
@@ -20,7 +22,28 @@ control:
         je      .query
         cmp     eax, 3                  ; Sys_VM_Init
         jne     .done
-.query: pushad
+.query: push    eax
+        call    report
+        pop     eax
+        cmp     eax, 3
+        jne     .done
+        call    arm
+.done:  clc
+        ret
+
+arm:    push    esi
+        mov     eax, 10000
+        mov     esi, tick
+        int     20h                     ; Set_Global_Time_Out
+        dd      0001003Ch
+        pop     esi
+        ret
+
+tick:   mov     eax, 0FFh
+        call    report
+        jmp     arm
+
+report: pushad
         push    eax
         xor     ecx, ecx
         xor     edx, edx
@@ -49,11 +72,20 @@ control:
         call    hex
         mov     eax, [esp + 4]
         call    hex
-        mov     al, 10
+        mov     esi, [esp]
+        test    esi, esi
+        jz      .end
+        mov     al, ':'
+        out     0E9h, al
+        mov     ebp, 5
+.data:  lodsd
+        call    hex
+        dec     ebp
+        jnz     .data
+.end:   mov     al, 10
         out     0E9h, al
         add     esp, 20
         popad
-.done:  clc
         ret
 
 hex:    mov     ebx, eax

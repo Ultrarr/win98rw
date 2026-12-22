@@ -223,13 +223,10 @@ class KernelTest(unittest.TestCase):
         self.assertIn(15, self.have[0x27])
 
     def test_builtin_file_system_devices(self):
-        # IFSMGR, VCDFSD and VCACHE (kernel/ifsmgr.c, vcache.c)
-        for dev, svcs in ((0x40, (0x00, 0x01, 0x32, 0x35)), (0x41, (0,)), (0x48B, (0, 1, 4))):
+        # IFSMGR, VCDFSD and VCACHE (kernel/ifsmgr.c, vcdfsd.c, vcache.c)
+        for dev, svcs in ((0x40, (0x00, 0x01, 0x32, 0x35)), (0x41, (0, 1, 2, 3)), (0x48B, (0, 1, 4))):
             for svc in svcs:
                 self.assertIn(svc, self.have[dev], '%xh.%x' % (dev, svc))
-
-    def test_vcdfsd_logging_stubs_do_not_count(self):
-        self.assertFalse(self.have[0x41] & set(range(1, 8)))
 
     def test_directsound(self):
         self.assertTrue({0, 1, 2} <= self.have[0x357E])

@@ -9,9 +9,9 @@ def nodes():
     source = path.read_text(encoding="utf-8")
     for start, stop in [
         ("#define MAX_NODES ", "static struct fnode *node_find("),
-        ("static int node_sync(", "static u32 sync_all("),
+        ("static int node_hold(", "static u32 sync_all("),
         ("static u32 cshift(", "static int node_read("),
-        ("static int node_grow(", "static int node_truncate("),
+        ("static int node_grow(", "/* ------------------------------------------ the FAT code for an FSD"),
     ]:
         begin = source.index(start)
         end = source.index(stop, begin)

@@ -220,11 +220,33 @@ only where retrying the operation is safe.
 | ID | State | Change and acceptance check |
 |---|---|---|
 | H02a | Fix under test after H02, H03 and H08a | [Five handle reuse cases and a partial fault](../BENCH.md#file-integrity-and-progress) passed with close tracking. Both profile writers preserved all 524307 bytes after a read failure. The extra disk wait slowed lookup by 88% and missed reuse of the same file. Keep it off. The first [desktop pairs](../BENCH.md#h02a-desktop-and-compatibility) passed by median. The repeat exceeded I09's boot limit on both builds. Investigate the spread and repeat the disk timer and CPU checks. |
-| H02b | Final WriteFile pass enabled for direct callers | Complete the [write checks](#h02b-write-checks) in order. Retain K32_WRITE_PASS=0 as a control. Allow a wait for cache space only between completed portions. Never replay a committed write. |
+| H02b | Final WriteFile pass enabled for direct callers. Write failures: Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)) | [Write failures](#h02b-write-checks) are reported and lose nothing in the ordinary build. Open: the pauses of an explicit flush and the [cases listed there](#h02b-write-checks). Retain K32_WRITE_PASS=0 as a control. Allow a wait for cache space only between completed portions. Never replay a committed write. |
 | H03a | Diagnostic only, after H02b | [Forced overlap after a private read](../BENCH.md#h03a-forced-loader-overlap) passed three boots. [An unforced 3584-byte read](../BENCH.md#h03a-progress-during-the-read) gave zero useful peer progress in all 24 runs. [A 32 KiB section read](../BENCH.md#h03a-section-read) advanced the peer on 3/3 isolated first loads at 1 MiB/s but added about 2.75 ms by median. The same probe gave zero progress under host load. Keep both experiments off. Verify owner cleanup before enabling any wait. Stage one measured loader read in private storage before publishing the module. Preserve the process loader lock's ordering and recheck module identity after a wait. Race two loads of the same DLL and load an unrelated DLL in another process. The independent process must progress. No caller may observe unresolved imports. |
 | H03b | Controls only, after H03a | [Failures, retry and exit](../BENCH.md#h03b-failure-and-retry-controls) matched SE, including a second win98rw run with delayed process callbacks. [Twelve waits before rollback](../BENCH.md#h03b-wait-before-rollback) preserved the error, visibility and retry sequence. [Owner and callback observations](../BENCH.md#h03b-loader-ownership-and-callbacks) found a pending module by name before rollback and matched all 156 process callbacks. [Three local W32TEST boots](../BENCH.md#h03b-w32test-with-forced-waits) passed 19 stops each. [Normal owner exit](../BENCH.md#h03b-normal-owner-exit) matched SE for acceptance, refusal and reload. [Forced exit](../BENCH.md#h03b-forced-owner-exit) preserved name visibility and the handle on SE and all three controls. [Competing loads](../BENCH.md#h03b-competing-loads-before-open) matched SE when the second thread kept or released its reference. [After forced exit](../BENCH.md#h03b-process-attach-after-forced-exit) only a new process reran process attach. Verify resource reclamation separately. Repeat [W32TEST 130–134](../testing/win32.md#shared-dll-data) for each candidate, including failed import, refused attach, retry, last unload and process exit. Compare attach/detach counts, shared and private counters and the next clean reload with SE. Run `test-kernel32` and `test-w16`, including W16FAIL. |
 
 #### H02b write checks
+
+**Write failures: Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)).** The ordinary build keeps every
+accepted byte and reports the failure in all [disk fault cases](../BENCH.md#h02b-disk-faults-on-the-ordinary-build)
+on the kernel's drives, through IFSMgr and from DOS. The retry of failed
+transfers, commit errors by disk and short appends were already
+on main. [#550](https://github.com/Ultrarr/win98rw/pull/550) added the directory sector held while a file changes, the
+FLUSH CACHE status, the IFSMgr and DOS commit results, the refusal of a
+volume lock and the FAT failures of point 2. Private builds named below
+are the history of these fixes. Not in the ordinary build, with the reason:
+
+- **Bounded explicit flush** (point 3). It adds 1.3–2.3% to write plus
+  flush, and a handle closed by another thread between two batches makes
+  the flush return error 6. This concerns pauses, not data.
+- **A volume mounted again through IFSMgr** while its changes cannot be
+  written. They are dropped with a line in the log. Refusing the mount
+  hands the volume to the next provider, and nothing yet tells the same
+  medium from a [replaced one](../BENCH.md#h02b-media-replacement-model).
+- **Retained file nodes and the spare node** for failed closes. No longer
+  needed: a last close reads nothing, so it does not fail.
+- **USB disks** get no SYNCHRONIZE CACHE, so a commit there ends at the
+  drive's own cache. The stock port driver's drives get no FLUSH CACHE
+  from the kernel's FAT FSD either.
 
 1. **Counts and ownership.** Keep the committed offset and byte count
    across a short write or a full disk. A [fault after 511 bytes](../BENCH.md#h02b-write-experiments)
@@ -367,12 +389,13 @@ only where retrying the operation is safe.
 These items are independent of the scheduling decision unless a change
 introduces a new failure. Preserve the known failing controls for each.
 
-- [ ] Check [final close](../BENCH.md#h02b-holding-the-directory-sector)
-  under cache pressure, then verify rename, deletion and removal.
-- [ ] Propagate real [IFSMgr commit errors](../BENCH.md#h02b-ifsmgr-commit-results).
+- [x] Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)). Check [final close](../BENCH.md#h02b-holding-the-directory-sector)
+  under cache pressure. A closed file leaves no node behind, so rename
+  and deletion are not blocked. Removal of a USB disk was not repeated.
+- [x] Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)). Propagate real [IFSMgr commit errors](../BENCH.md#h02b-ifsmgr-commit-results).
   Test missing methods, DOS commits and the drive's own cache flush
   separately. Check two files on one disk as well as two drives.
-- [ ] Fail a FAT update while [trimming an extension](../BENCH.md#h02b-partial-append-and-reserved-clusters)
+- [x] Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)), with unreadable FAT sectors in `shortwrite`. Fail a FAT update while [trimming an extension](../BENCH.md#h02b-partial-append-and-reserved-clusters)
   and check both tables. Keep device change detection separate from
   recovering a failed write on the original medium.
 - [ ] Check [ATA buffer placement](../BENCH.md#h02b-retry-desktop-and-memory)

@@ -67,7 +67,6 @@ saved_esp: resd CALL_DEPTH
         ret
 %endmacro
 
-ENTRY1  ios_ent_service, ios_service
 ENTRY1  ios_ent_criteria, ios_criteria
 ENTRY1  ios_ent_icriteria, ios_icriteria
 ENTRY1  ios_ent_dequeue, ios_dequeue
@@ -82,6 +81,17 @@ ios_ent_enqueue:
         add     esp, 8
         pop     edx
         pop     ecx
+        ret
+
+; ILB_service_rtn: every register is kept, EAX too; the answer is in the
+; packet. VOLTRACK keeps the function of its next request in EAX here.
+ios_ent_service:
+        pushad
+        cld
+        push    dword [esp + 36]
+        call    ios_service
+        add     esp, 4
+        popad
         ret
 
 ; ILB_dprintf_rtn: the debug terminal; there is none
