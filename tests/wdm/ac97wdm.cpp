@@ -24,7 +24,8 @@
  *
  * The subdevice "DMusLoop" is a DirectMusic port with a miniport of its
  * own that needs no hardware (dmloop.cpp): the test of PortCls's
- * IMiniportDMus path, its events and their times.
+ * IMiniportDMus path, its events and their times. "PciLoop" is its
+ * counterpart for WavePci pins (pciloop.cpp).
  *
  * Written from the Windows DDK documentation of the PortCls interfaces,
  * Intel's ICH data sheets and the AC'97 2.3 specification (the same as
@@ -73,6 +74,7 @@ void operator delete(void *p, size_t) { if (p) ExFreePool(p); }
 extern "C" void __cxa_pure_virtual(void) { for (;;) ; }
 
 #include "dmloop.cpp"
+#include "pciloop.cpp"
 
 /* ---------------------------------------------------- the filter */
 
@@ -600,6 +602,8 @@ public:
 
 /* ---------------------------------------------------- the adapter */
 
+static PDEVICE_OBJECT the_pdo;
+
 static NTSTATUS NTAPI start_device(PDEVICE_OBJECT dev, PIRP irp, PRESOURCELIST res)
 {
     PPORT port = NULL, tport = NULL;
@@ -664,6 +668,31 @@ static NTSTATUS NTAPI start_device(PDEVICE_OBJECT dev, PIRP irp, PRESOURCELIST r
             dport->Release();
         loop->Release();
     }
+    /* the WavePci loop (pciloop.cpp), needing no hardware either */
+    PPORT pport = NULL;
+    PciLoop *ploop = NT_SUCCESS(s) ? new PciLoop : NULL;
+    if (ploop) {
+        NTSTATUS d = PcNewPort(&pport, CLSID_PortWavePci);
+        if (NT_SUCCESS(d))
+            d = pport->Init(dev, irp, PUNKNOWN(PMINIPORTWAVEPCI(ploop)), NULL, res);
+        if (NT_SUCCESS(d))
+            d = PcRegisterSubdevice(dev, (PWCHAR)L"PciLoop", pport);
+        /* the port puts it into the render and capture classes as well:
+         * leave it in KSCATEGORY_AUDIO alone, so that nothing takes it
+         * for the sound card */
+        UNICODE_STRING name, link;
+        RtlInitUnicodeString(&name, L"PciLoop");
+        const GUID *cls[] = { &KSCATEGORY_RENDER, &KSCATEGORY_CAPTURE };
+        for (int i = 0; NT_SUCCESS(d) && i < 2; i++)
+            if (NT_SUCCESS(IoRegisterDeviceInterface(the_pdo, cls[i], &name, &link))) {
+                d = IoSetDeviceInterfaceState(&link, FALSE);
+                RtlFreeUnicodeString(&link);
+            }
+        LOG("WavePci loop: %x\n", d);
+        if (pport)
+            pport->Release();
+        ploop->Release();
+    }
     if (fm)
         fm->Release();
     if (mport)
@@ -681,7 +710,8 @@ static NTSTATUS NTAPI start_device(PDEVICE_OBJECT dev, PIRP irp, PRESOURCELIST r
 
 static NTSTATUS NTAPI add_device(PDRIVER_OBJECT drv, PDEVICE_OBJECT pdo)
 {
-    return PcAddAdapterDevice(drv, pdo, start_device, 4, 0);
+    the_pdo = pdo;
+    return PcAddAdapterDevice(drv, pdo, start_device, 5, 0);
 }
 
 extern "C" NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
@@ -689,6 +719,7 @@ extern "C" NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT drv, PUNICODE_STRING path)
     describe();
     describe_topology();
     describe_dmloop();
+    describe_pciloop();
     LOG("DriverEntry\n");
     return PcInitializeAdapterDriver(drv, path, (PDRIVER_ADD_DEVICE)add_device);
 }

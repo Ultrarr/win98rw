@@ -1,0 +1,596 @@
+diff --git a/drivers/wdm/audio/backpln/portcls/interfaces.hpp b/drivers/wdm/audio/backpln/portcls/interfaces.hpp
+index d525b85..19a4ccb 100644
+--- a/drivers/wdm/audio/backpln/portcls/interfaces.hpp
++++ b/drivers/wdm/audio/backpln/portcls/interfaces.hpp
+@@ -348,7 +348,8 @@ DECLARE_INTERFACE_(IIrpQueue, IUnknown)
+         OUT PULONG  Flags) PURE;
+ 
+     STDMETHOD_(NTSTATUS, ReleaseMappingWithTag)(THIS_
+-        IN PVOID Tag) PURE;
++        IN PVOID Tag,
++        OUT PULONG ByteCount) PURE;
+ 
+     STDMETHOD_(ULONG, GetCurrentIrpOffset)(THIS) PURE;
+ 
+@@ -390,7 +391,8 @@ DECLARE_INTERFACE_(IIrpQueue, IUnknown)
+         OUT PULONG  Flags);                            \
+                                                        \
+     STDMETHODIMP_(NTSTATUS) ReleaseMappingWithTag(     \
+-        IN PVOID Tag);                                 \
++        IN PVOID Tag,                                  \
++        OUT PULONG ByteCount);                         \
+                                                        \
+     STDMETHODIMP_(BOOLEAN) HasLastMappingFailed(THIS); \
+     STDMETHODIMP_(ULONG) GetCurrentIrpOffset(THIS);    \
+diff --git a/drivers/wdm/audio/backpln/portcls/irpstream.cpp b/drivers/wdm/audio/backpln/portcls/irpstream.cpp
+index a79259f..d622897 100644
+--- a/drivers/wdm/audio/backpln/portcls/irpstream.cpp
++++ b/drivers/wdm/audio/backpln/portcls/irpstream.cpp
+@@ -64,12 +64,17 @@ protected:
+ 
+     ULONG m_CurrentOffset;
+     PIRP m_Irp;
++
++    PIRP NextTaggedIrp(PIRP Irp);
++    VOID FinishIrp(PIRP Irp, NTSTATUS Status);
+ };
+ 
+ typedef struct
+ {
+     PVOID Tag;
+     UCHAR Used;
++    ULONG ByteCount;                    // win98rw: the mapping's size
++    PKSSTREAM_HEADER Header;            // win98rw: and the header it is part of
+ }KSSTREAM_TAG, *PKSSTREAM_TAG;
+ 
+ typedef struct
+@@ -557,24 +562,81 @@ CIrpQueue::NumData()
+     return NumDataAvailable;
+ }
+ 
++// win98rw: the IRPs with mappings a WavePci miniport may hold, in the order
++// it got them: those acquired whole, then the one being handed out
++PIRP
++CIrpQueue::NextTaggedIrp(
++    IN PIRP Irp)
++{
++    PLIST_ENTRY Entry;
++
++    if (Irp && Irp == m_Irp)
++        return NULL;
++    Entry = Irp ? Irp->Tail.Overlay.ListEntry.Flink : m_FreeIrpList.Flink;
++    if (Entry != &m_FreeIrpList)
++        return (PIRP)CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
++    return m_Irp;
++}
++
++// win98rw: frees what AddMapping made for the IRP and completes it
++VOID
++CIrpQueue::FinishIrp(
++    IN PIRP Irp,
++    IN NTSTATUS Status)
++{
++    PKSSTREAM_DATA StreamData = (PKSSTREAM_DATA)Irp->Tail.Overlay.DriverContext[STREAM_DATA_OFFSET];
++    PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
++    PMDL Mdl = Irp->MdlAddress;
++    ULONG Index;
++
++    for (Index = 0; Index < StreamData->StreamHeaderCount; Index++)
++    {
++        MmUnmapLockedPages(StreamData->Data[Index], Mdl);
++        Mdl = Mdl->Next;
++    }
++    FreeItem(StreamData->Data, TAG_PORTCLASS);
++    if (m_TagSupportEnabled)
++        FreeItem(StreamData->Tags, TAG_PORTCLASS);
++    FreeItem(StreamData, TAG_PORTCLASS);
++
++    Irp->IoStatus.Status = Status;
++    Irp->IoStatus.Information = NT_SUCCESS(Status) ? IoStack->Parameters.DeviceIoControl.OutputBufferLength : 0;
++    IoCompleteRequest(Irp, NT_SUCCESS(Status) ? IO_SOUND_INCREMENT : IO_NO_INCREMENT);
++}
++
++// win98rw: every IRP ends, in the order they came: those whose mappings the
++// miniport had (the pin revoked them before), the one in progress and
++// those still queued
+ BOOL
+ NTAPI
+ CIrpQueue::CancelBuffers()
+ {
+-    //TODO: own cancel routine
++    PIRP Irp;
++    KIRQL OldLevel;
+ 
+-    // is there an active irp
+-    if (m_Irp)
++    for (;;)
+     {
+-        // re-insert it to cancelable queue
+-        KsAddIrpToCancelableQueue(&m_IrpList, &m_IrpListLock, m_Irp, KsListEntryTail, NULL);
+-        //set it to zero
+-        m_Irp = NULL;
++        KeAcquireSpinLock(&m_IrpListLock, &OldLevel);
++        if (!IsListEmpty(&m_FreeIrpList))
++        {
++            Irp = (PIRP)CONTAINING_RECORD(RemoveHeadList(&m_FreeIrpList), IRP, Tail.Overlay.ListEntry);
++        }
++        else if (m_Irp)
++        {
++            Irp = m_Irp;
++            m_Irp = NULL;
++            m_CurrentOffset = 0;
++        }
++        else
++        {
++            Irp = RemoveHeadList_IRP(&m_IrpList);
++        }
++        KeReleaseSpinLock(&m_IrpListLock, OldLevel);
++        if (!Irp)
++            break;
++        FinishIrp(Irp, STATUS_CANCELLED);
+     }
+ 
+-    // cancel all irps
+-    KsCancelIo(&m_IrpList, &m_IrpListLock);
+-
+     // done
+     return TRUE;
+ }
+@@ -635,14 +697,14 @@ CIrpQueue::GetMappingWithTag(
+     // sanity check
+     PC_ASSERT(m_StreamHeaderIndex < StreamData->StreamHeaderCount);
+ 
+-    // store tag in irp
+-    StreamData->Tags[m_TagIndex].Tag = Tag;
+-    StreamData->Tags[m_TagIndex].Used = TRUE;
+-    m_TagIndex++;
+-
+     // get audio buffer size
+     if (m_Descriptor->DataFlow == KSPIN_DATAFLOW_OUT)
++    {
+         Size = m_CurStreamHeader->FrameExtent;
++        // win98rw: ReleaseMappingWithTag counts what the device filled
++        if (!m_CurrentOffset)
++            m_CurStreamHeader->DataUsed = 0;
++    }
+     else
+         Size = m_CurStreamHeader->DataUsed;
+ 
+@@ -659,11 +721,25 @@ CIrpQueue::GetMappingWithTag(
+         *ByteCount = (Size - m_CurrentOffset);
+     m_CurrentOffset += *ByteCount;
+ 
++    // store tag in irp
++    // win98rw: counted at once, so a mapping can be released while the
++    // IRP still has more; and Flags is 0 except for the last one
++    StreamData->Tags[m_TagIndex].Tag = Tag;
++    StreamData->Tags[m_TagIndex].Used = TRUE;
++    StreamData->Tags[m_TagIndex].ByteCount = *ByteCount;
++    StreamData->Tags[m_TagIndex].Header = m_CurStreamHeader;
++    m_TagIndex++;
++    StreamData->nTags = m_TagIndex;
++    *Flags = 0;
++
+     if (m_CurrentOffset >= Size)
+     {
+         // sanity check
+         PC_ASSERT(Size == m_CurrentOffset);
+ 
++        // the next header starts at its beginning
++        m_CurrentOffset = 0;
++
+         // increment header index
+         m_StreamHeaderIndex++;
+ 
+@@ -672,9 +748,6 @@ CIrpQueue::GetMappingWithTag(
+             // last mapping
+             *Flags = 1;
+ 
+-            //
+-            StreamData->nTags = m_TagIndex;
+-
+             // insert mapping into free list
+             InsertTailList(&m_FreeIrpList, &m_Irp->Tail.Overlay.ListEntry);
+ 
+@@ -702,125 +775,70 @@ CIrpQueue::GetMappingWithTag(
+     return STATUS_SUCCESS;
+ }
+ 
++// win98rw: releases the oldest mapping with this tag. The IRP completes
++// with its last one, once the miniport has acquired all of it. A tag that
++// is not held (the mapping was revoked) changes nothing.
+ NTSTATUS
+ NTAPI
+ CIrpQueue::ReleaseMappingWithTag(
+-    IN PVOID Tag)
++    IN PVOID Tag,
++    OUT PULONG ByteCount)
+ {
+     PIRP Irp;
+-    PLIST_ENTRY CurEntry;
+-    PKSSTREAM_DATA StreamData;
+-    PIO_STACK_LOCATION IoStack;
+-    ULONG Index;
++    PKSSTREAM_DATA StreamData = NULL;
++    ULONG Index = 0;
+     KIRQL OldLevel;
+ 
++    *ByteCount = 0;
+     KeAcquireSpinLock(&m_IrpListLock, &OldLevel);
+ 
+-    // check if used list empty
+-    if (IsListEmpty(&m_FreeIrpList))
++    for (Irp = NextTaggedIrp(NULL); Irp; Irp = NextTaggedIrp(Irp))
+     {
+-        // get current irp
+-        if (!m_Irp)
++        StreamData = (PKSSTREAM_DATA)Irp->Tail.Overlay.DriverContext[STREAM_DATA_OFFSET];
++        for (Index = 0; Index < StreamData->nTags; Index++)
+         {
+-            KeReleaseSpinLock(&m_IrpListLock, OldLevel);
+-
+-            // this should not happen
+-            DPRINT("ReleaseMappingWithTag Tag %p not found\n", Tag);
+-            return STATUS_NOT_FOUND;
++            if (StreamData->Tags[Index].Used && StreamData->Tags[Index].Tag == Tag)
++                break;
+         }
+-
+-        Irp = m_Irp;
++        if (Index < StreamData->nTags)
++            break;
+     }
+-    else
++    if (!Irp)
+     {
+-        // remove irp from used list
+-        CurEntry = RemoveHeadList(&m_FreeIrpList);
+-
+-        // get irp from list entry
+-        Irp = (PIRP)CONTAINING_RECORD(CurEntry, IRP, Tail.Overlay.ListEntry);
++        KeReleaseSpinLock(&m_IrpListLock, OldLevel);
++        DPRINT("ReleaseMappingWithTag Tag %p not found\n", Tag);
++        return STATUS_NOT_FOUND;
+     }
+ 
+-    // get stream data
+-    StreamData = (PKSSTREAM_DATA)Irp->Tail.Overlay.DriverContext[STREAM_DATA_OFFSET];
+-
+-    // release oldest in use mapping
+-    for (Index = 0; Index < StreamData->nTags; Index++)
++    StreamData->Tags[Index].Used = FALSE;
++    *ByteCount = StreamData->Tags[Index].ByteCount;
++    if (m_Descriptor->DataFlow == KSPIN_DATAFLOW_OUT)
+     {
+-        if (StreamData->Tags[Index].Used != FALSE)
+-        {
+-            StreamData->Tags[Index].Used = FALSE;
+-
+-            // Warn if wrong mapping released
+-            if (StreamData->Tags[Index].Tag != Tag)
+-            {
+-                DPRINT1("Mapping released out of order\n");
+-            }
+-
+-            break;
+-        }
++        // the device filled it
++        StreamData->Tags[Index].Header->DataUsed += *ByteCount;
+     }
+ 
+-    // If this is the current IRP, do not complete
+-    if (Irp == m_Irp)
++    // more to acquire or to release
++    for (Index = 0; Index < StreamData->nTags && !StreamData->Tags[Index].Used; Index++)
++        ;
++    if (Irp == m_Irp || Index < StreamData->nTags)
+     {
+         KeReleaseSpinLock(&m_IrpListLock, OldLevel);
+         return STATUS_SUCCESS;
+     }
+ 
+-    // check if this is the last one released mapping
+-    if (Index + 1 == StreamData->nTags)
++    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
++    if (m_ConnectDetails->Interface.Id == KSINTERFACE_STANDARD_LOOPED_STREAMING)
+     {
+-        // last mapping released
+-        // now check if this is a looped buffer
+-        if (m_ConnectDetails->Interface.Id == KSINTERFACE_STANDARD_LOOPED_STREAMING)
+-        {
+-            // looped buffers are not completed when they have been played
+-            // they are completed when the stream is set to stop
+-
+-            KeReleaseSpinLock(&m_IrpListLock, OldLevel);
+-
+-            // re-insert irp
+-            KsAddIrpToCancelableQueue(&m_IrpList, &m_IrpListLock, Irp, KsListEntryTail, NULL);
+-
+-            // done
+-            return STATUS_SUCCESS;
+-        }
+-
+-        //
+-        // time to complete non looped buffer
+-        //
+-
+-        KeReleaseSpinLock(&m_IrpListLock, OldLevel);
+-
+-        // free stream data array
+-        FreeItem(StreamData->Data, TAG_PORTCLASS);
+-
+-        // free stream tags array
+-        FreeItem(StreamData->Tags, TAG_PORTCLASS);
+-
+-        // free stream data
+-        FreeItem(StreamData, TAG_PORTCLASS);
+-
+-        // get io stack
+-        IoStack = IoGetCurrentIrpStackLocation(Irp);
+-
+-        // store operation status
+-        Irp->IoStatus.Status = STATUS_SUCCESS;
+-
+-        // store operation length
+-        Irp->IoStatus.Information = IoStack->Parameters.DeviceIoControl.OutputBufferLength;
+-
+-        // complete the request
+-        IoCompleteRequest(Irp, IO_SOUND_INCREMENT);
+-    }
+-    else
+-    {
+-        // there are still some headers not consumed
+-        InsertHeadList(&m_FreeIrpList, &Irp->Tail.Overlay.ListEntry);
+-
++        // looped buffers are not completed when they have been played
++        // they are completed when the stream is set to stop
++        StreamData->nTags = 0;
+         KeReleaseSpinLock(&m_IrpListLock, OldLevel);
++        KsAddIrpToCancelableQueue(&m_IrpList, &m_IrpListLock, Irp, KsListEntryTail, NULL);
++        return STATUS_SUCCESS;
+     }
+-
++    KeReleaseSpinLock(&m_IrpListLock, OldLevel);
++    FinishIrp(Irp, STATUS_SUCCESS);
+     return STATUS_SUCCESS;
+ }
+ 
+@@ -840,18 +858,30 @@ CIrpQueue::GetAcquiredTagRange(
+ {
+     KIRQL OldLevel;
+     BOOLEAN Ret = FALSE;
+-    //PIRP Irp;
+-    //PLIST_ENTRY CurEntry;
+-    //PKSSTREAM_DATA StreamData;
+-
+-    // lock list
+-    KeAcquireSpinLock(&m_IrpListLock, &OldLevel);
++    PIRP Irp;
++    PKSSTREAM_DATA StreamData;
++    ULONG Index;
+ 
+-    // initialize to zero
+     *FirstTag = NULL;
+     *LastTag = NULL;
+ 
+-    UNIMPLEMENTED;
++    // lock list
++    KeAcquireSpinLock(&m_IrpListLock, &OldLevel);
++
++    // win98rw: the oldest and the newest mapping not released yet
++    for (Irp = NextTaggedIrp(NULL); Irp; Irp = NextTaggedIrp(Irp))
++    {
++        StreamData = (PKSSTREAM_DATA)Irp->Tail.Overlay.DriverContext[STREAM_DATA_OFFSET];
++        for (Index = 0; Index < StreamData->nTags; Index++)
++        {
++            if (!StreamData->Tags[Index].Used)
++                continue;
++            if (!Ret)
++                *FirstTag = StreamData->Tags[Index].Tag;
++            *LastTag = StreamData->Tags[Index].Tag;
++            Ret = TRUE;
++        }
++    }
+ 
+     // release lock
+     KeReleaseSpinLock(&m_IrpListLock, OldLevel);
+diff --git a/drivers/wdm/audio/backpln/portcls/pin_wavepci.cpp b/drivers/wdm/audio/backpln/portcls/pin_wavepci.cpp
+index 97f2d83..881ca89 100644
+--- a/drivers/wdm/audio/backpln/portcls/pin_wavepci.cpp
++++ b/drivers/wdm/audio/backpln/portcls/pin_wavepci.cpp
+@@ -53,6 +53,10 @@ protected:
+ 
+     KSALLOCATOR_FRAMING m_AllocatorFraming;
+ 
++    // win98rw: the size of a looped client buffer (all its writes)
++    ULONGLONG m_LoopSize;
++
++    VOID StopBuffers();
+     NTSTATUS NTAPI HandleKsProperty(IN PIRP Irp);
+     NTSTATUS NTAPI HandleKsStream(IN PIRP Irp);
+ };
+@@ -150,11 +154,20 @@ PinWavePciAudioPosition(
+ 
+     if (Request->Flags & KSPROPERTY_TYPE_GET)
+     {
+-        // FIXME non multithreading-safe
+-        // copy audio position
+-        RtlMoveMemory(Data, &Pin->m_Position, sizeof(KSAUDIO_POSITION));
++        // win98rw: the miniport knows where the device is in the stream; the
++        // port counts the mappings it acquired (render) or released (capture)
++        PKSAUDIO_POSITION Position = (PKSAUDIO_POSITION)Data;
++        ULONGLONG Offset = 0;
++
++        if (Pin->m_State != KSSTATE_STOP && NT_SUCCESS(Pin->m_Stream->GetPosition(&Offset)))
++            Pin->m_Position.PlayOffset = Offset;
++        *Position = Pin->m_Position;
++        if (Pin->m_ConnectDetails->Interface.Id == KSINTERFACE_STANDARD_LOOPED_STREAMING && Pin->m_LoopSize)
++        {
++            Position->PlayOffset %= Pin->m_LoopSize;
++            Position->WriteOffset %= Pin->m_LoopSize;
++        }
+ 
+-        DPRINT("Play %lu Record %lu\n", Pin->m_Position.PlayOffset, Pin->m_Position.WriteOffset);
+         Irp->IoStatus.Information = sizeof(KSAUDIO_POSITION);
+         return STATUS_SUCCESS;
+     }
+@@ -173,8 +186,6 @@ PinWavePciState(
+     NTSTATUS Status = STATUS_UNSUCCESSFUL;
+     CPortPinWavePci *Pin;
+     PSUBDEVICE_DESCRIPTOR Descriptor;
+-    PVOID FirstTag, LastTag;
+-    ULONG MappingsRevoked;
+     PKSSTATE State = (PKSSTATE)Data;
+ 
+     // get sub device descriptor
+@@ -201,31 +212,9 @@ PinWavePciState(
+         {
+             // store new state
+             Pin->m_State = *State;
+-            if (Pin->m_ConnectDetails->Interface.Id == KSINTERFACE_STANDARD_LOOPED_STREAMING && Pin->m_State == KSSTATE_STOP)
++            if (Pin->m_State == KSSTATE_STOP)
+             {
+-                // FIXME
+-                // complete with successful state
+-                Pin->m_IrpQueue->CancelBuffers();
+-                while(Pin->m_IrpQueue->GetAcquiredTagRange(&FirstTag, &LastTag))
+-                {
+-                    Status = Pin->m_Stream->RevokeMappings(FirstTag, LastTag, &MappingsRevoked);
+-                    DPRINT("RevokeMappings Status %lx MappingsRevoked: %lu\n", Status, MappingsRevoked);
+-                    KeStallExecutionProcessor(10);
+-                }
+-                Pin->m_Position.PlayOffset = 0;
+-                Pin->m_Position.WriteOffset = 0;
+-            }
+-            else if (Pin->m_State == KSSTATE_STOP)
+-            {
+-                Pin->m_IrpQueue->CancelBuffers();
+-                while(Pin->m_IrpQueue->GetAcquiredTagRange(&FirstTag, &LastTag))
+-                {
+-                    Status = Pin->m_Stream->RevokeMappings(FirstTag, LastTag, &MappingsRevoked);
+-                    DPRINT("RevokeMappings Status %lx MappingsRevoked: %lu\n", Status, MappingsRevoked);
+-                    KeStallExecutionProcessor(10);
+-                }
+-                Pin->m_Position.PlayOffset = 0;
+-                Pin->m_Position.WriteOffset = 0;
++                Pin->StopBuffers();
+             }
+             // store result
+             Irp->IoStatus.Information = sizeof(KSSTATE);
+@@ -365,6 +354,25 @@ PinWavePciDataFormat(
+ 
+ //==================================================================================================================================
+ 
++// win98rw: the stream stopped: the miniport gives up the mappings it still
++// has (IMiniportWavePciStream::RevokeMappings), then every IRP ends
++VOID
++CPortPinWavePci::StopBuffers()
++{
++    PVOID FirstTag, LastTag;
++    ULONG MappingsRevoked = 0;
++
++    if (m_IrpQueue->GetAcquiredTagRange(&FirstTag, &LastTag))
++    {
++        m_Stream->RevokeMappings(FirstTag, LastTag, &MappingsRevoked);
++        DPRINT("RevokeMappings MappingsRevoked: %lu\n", MappingsRevoked);
++    }
++    m_IrpQueue->CancelBuffers();
++    m_Position.PlayOffset = 0;
++    m_Position.WriteOffset = 0;
++    m_LoopSize = 0;
++}
++
+ NTSTATUS
+ NTAPI
+ CPortPinWavePci::QueryInterface(
+@@ -407,9 +415,13 @@ CPortPinWavePci::GetMapping(
+     OUT PULONG  ByteCount,
+     OUT PULONG  Flags)
+ {
++    NTSTATUS Status;
+ 
+     PC_ASSERT_IRQL(DISPATCH_LEVEL);
+-    return m_IrpQueue->GetMappingWithTag(Tag, PhysicalAddress, VirtualAddress, ByteCount, Flags);
++    Status = m_IrpQueue->GetMappingWithTag(Tag, PhysicalAddress, VirtualAddress, ByteCount, Flags);
++    if (NT_SUCCESS(Status) && !m_Capture)
++        m_Position.WriteOffset += *ByteCount;
++    return Status;
+ }
+ 
+ NTSTATUS
+@@ -417,9 +429,14 @@ NTAPI
+ CPortPinWavePci::ReleaseMapping(
+     IN PVOID  Tag)
+ {
++    NTSTATUS Status;
++    ULONG ByteCount = 0;
+ 
+     PC_ASSERT_IRQL(DISPATCH_LEVEL);
+-    return m_IrpQueue->ReleaseMappingWithTag(Tag);
++    Status = m_IrpQueue->ReleaseMappingWithTag(Tag, &ByteCount);
++    if (m_Capture)
++        m_Position.WriteOffset += ByteCount;
++    return Status;
+ }
+ 
+ NTSTATUS
+@@ -527,10 +544,7 @@ CPortPinWavePci::HandleKsStream(
+ 
+     if (NT_SUCCESS(Status))
+     {
+-        if (m_Capture)
+-            m_Position.WriteOffset += Data;
+-        else
+-            m_Position.PlayOffset += Data;
++        m_LoopSize += Data;
+ 
+         if (m_State == KSSTATE_RUN)
+         {
+@@ -616,18 +630,6 @@ CPortPinWavePci::Close(
+         m_Format = NULL;
+     }
+ 
+-    if (m_IrpQueue)
+-    {
+-        // cancel remaining irps
+-        m_IrpQueue->CancelBuffers();
+-
+-        // release irp queue
+-        m_IrpQueue->Release();
+-
+-        // queue is freed
+-        m_IrpQueue = NULL;
+-    }
+-
+     if (m_ServiceGroup)
+     {
+         // remove member from service group
+@@ -652,6 +654,9 @@ CPortPinWavePci::Close(
+         // set state to stop
+         m_State = KSSTATE_STOP;
+ 
++        // win98rw: the miniport's mappings go before the memory behind them
++        StopBuffers();
++
+         DPRINT("Closing stream at Irql %u\n", KeGetCurrentIrql());
+ 
+         // release stream
+@@ -661,6 +666,18 @@ CPortPinWavePci::Close(
+         m_Stream = NULL;
+     }
+ 
++    // win98rw: not released, IMiniportWavePci::NewStream keeps the reference
++    m_DmaChannel = NULL;
++
++    if (m_IrpQueue)
++    {
++        // release irp queue
++        m_IrpQueue->Release();
++
++        // queue is freed
++        m_IrpQueue = NULL;
++    }
++
+     if (m_Filter)
+     {
+         // disconnect pin from filter
