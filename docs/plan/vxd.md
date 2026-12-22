@@ -222,7 +222,7 @@ the process handle. Check both results after termination.
   positions as SE does, and record. On stock QEMU SNDTEST 36 still fails:
   its AC'97 [skips buffers](../testing/sound.md#wavepci-playback-vinyl-ac97-on-qemu)
   whenever the driver writes the Run bit again, on SE too.
-- [x] Done (#PRNUM): [HDA on QEMU](../testing/sound.md#hd-audio-clock-and-capture-speed)
+- [x] Done (#568): [HDA on QEMU](../testing/sound.md#hd-audio-clock-and-capture-speed)
   (G07): the sound was right and the kernel's clock lost timer periods,
   up to 40 % while a program sleeps. It keeps real time now, and SNDTEST,
   DSTEST and the full driver pack run pass. On an overloaded host QEMU
