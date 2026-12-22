@@ -43,13 +43,15 @@ static struct cls *cls_find_inst(LPCSTR name, HINSTANCE inst)
     for (struct cls *c = classes; c; c = c->next) {
         if (!cls_is(c, name))
             continue;
-        if (c->pid == ME() && !(c->wc.style & CS_GLOBALCLASS)) {
+        if (c->pid && c->pid != ME())
+            continue;
+        if (c->pid && !c->of && !(c->wc.style & CS_GLOBALCLASS)) {
             if (cls_same_inst(c->wc.hInstance, inst))
                 return c;
-        } else if (!c->builtin && (c->pid == ME() || !c->pid)) {
+        } else if (!c->builtin) {
             if (!global)
                 global = c;
-        } else if (c->builtin && !sys) {
+        } else if (!sys) {
             sys = c;
         }
     }
@@ -65,15 +67,16 @@ static int cls_in_use(struct cls *c)
     return 0;
 }
 
-/* the process's own class first, then a global one (the built-in ones) */
+/* the process's own class first, then its copy of a global one, then a
+ * global one (the built-in ones) */
 struct cls *cls_find(LPCSTR name)
 {
     struct cls *g = NULL;
     for (struct cls *c = classes; c; c = c->next)
         if (cls_is(c, name)) {
-            if (c->pid == ME())
+            if (c->pid == ME() && !c->of)
                 return c;
-            if (!c->pid && !g)
+            if ((c->pid == ME() || !c->pid) && (!g || (c->of && !g->of)))
                 g = c;
         }
     return g;
@@ -88,7 +91,7 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
     /* the same name again for the same module, or for any module once one
      * registered it as an application global class */
     for (struct cls *c = classes; c; c = c->next)
-        if (c->pid == ME() && !c->builtin && cls_is(c, wc->lpszClassName) &&
+        if (c->pid == ME() && !c->builtin && !c->of && cls_is(c, wc->lpszClassName) &&
             ((c->wc.style & CS_GLOBALCLASS) || (wc->style & CS_GLOBALCLASS) ||
              cls_same_inst(c->wc.hInstance, wc->hInstance))) {
             SetLastError(ERROR_CLASS_ALREADY_EXISTS);
@@ -162,7 +165,7 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
     struct cls **pp = &classes;
     for (; *pp; pp = &(*pp)->next) {
         struct cls *c = *pp;
-        if (!cls_is(c, name) || c->builtin || (c->pid != ME() && c->pid))
+        if (!cls_is(c, name) || c->builtin || c->of || (c->pid != ME() && c->pid))
             continue;
         if (!cls_same_inst(c->wc.hInstance, h))
             continue;
@@ -211,6 +214,34 @@ EXPORT int WINAPI GetClassNameA(HWND h, LPSTR s, int n)
     return (int)strlen(s);
 }
 
+/* The classes everyone uses (BUTTON, COMCTL32's) are one record here, but
+ * in Win32 a change of one reaches the calling process only: SetClassLong
+ * with a window procedure of the program ("global subclassing") must not
+ * make other processes call an address of that program. So before the
+ * change the window's process gets its own copy, which its windows, old
+ * and new, then use; it goes with the process. */
+static struct cls *cls_mine(struct wnd *w)
+{
+    struct cls *c = w->cls;
+    if (c->pid || !w->pid)              /* the desktop belongs to nobody */
+        return c;
+    struct cls *m = mem_alloc(sizeof *m);
+    if (!m)
+        return NULL;
+    *m = *c;
+    if (c->wc.lpszMenuName == c->menu)
+        m->wc.lpszMenuName = m->menu;
+    m->wc.lpszClassName = m->name;
+    m->pid = w->pid;
+    m->of = c;
+    m->next = classes;
+    classes = m;
+    for (int i = 1; i < wins_top; i++)
+        if (wins[i] && wins[i]->cls == c && wins[i]->pid == m->pid)
+            wins[i]->cls = m;
+    return m;
+}
+
 EXPORT DWORD WINAPI GetClassLongA(HWND h, int i)
 {
     struct wnd *w = W(h);
@@ -239,7 +270,12 @@ EXPORT DWORD WINAPI SetClassLongA(HWND h, int i, LONG v)
     if (!w)
         return 0;
     DWORD o = GetClassLongA(h, i);
-    WNDCLASSEXA *c = &w->cls->wc;
+    struct cls *mine = cls_mine(w);
+    if (!mine) {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+    WNDCLASSEXA *c = &mine->wc;
     switch (i) {
     case GCL_STYLE: c->style = (UINT)v; break;
     case GCL_WNDPROC: c->lpfnWndProc = (WNDPROC)v; break;

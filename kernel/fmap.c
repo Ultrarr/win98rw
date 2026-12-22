@@ -241,6 +241,23 @@ void fmap_probe(u32 id, uptr lin)
     file_sectors(f, first, last - first + 1, page);
 }
 
+/* Vendor API 326h: the pages of files among npages from lin on that are
+ * not in memory are read now. The caller may give its thread up for each
+ * read (then the call is made again); without that it waits in here. A
+ * page that cannot be read stays: its touch finds out. */
+void fmap_touch(struct regs *r, uptr lin, u32 npages)
+{
+    for (; npages; npages--, lin += 4096) {
+        u32 *pte = mm_pte_ptr(lin);
+        u32 v = pte ? *pte : 1;
+        if ((v & 1) || !mm_pte_files(v))
+            continue;
+        KIO_GATE(r, fmap_probe(v >> 12, lin), return);
+        mm_fault(lin, 1);
+    }
+    r->eax = 0;
+}
+
 /* a free segment id, the table grown if need be; 0 if there is none */
 static u32 seg_new(void)
 {

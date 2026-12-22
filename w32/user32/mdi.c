@@ -90,8 +90,12 @@ static HWND create_child(HWND client, struct mdi *m, const MDICREATESTRUCTA *cs,
         cx = r.right * 3 / 4, cy = r.bottom * 3 / 4;
     if (m->n >= MAX_KIDS)
         return NULL;
-    DWORD style = cs->style | WS_CHILD | WS_CLIPSIBLINGS | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME |
-                  WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    /* A client with MDIS_ALLCHILDSTYLES (MFC's) takes the child's styles as
+     * they are, and one created hidden is neither shown nor activated: the
+     * program does both when the child is ready. */
+    DWORD style = cs->style | WS_CHILD | WS_CLIPSIBLINGS;
+    if (!(GetWindowLongA(client, GWL_STYLE) & MDIS_ALLCHILDSTYLES))
+        style |= WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
     int maxed = (style & WS_MAXIMIZE) || (m->active && (GetWindowLongA(m->active, GWL_STYLE) & WS_MAXIMIZE));
     style &= ~(WS_MAXIMIZE | WS_POPUP);
     UINT id = m->first + m->n;
@@ -100,6 +104,8 @@ static HWND create_child(HWND client, struct mdi *m, const MDICREATESTRUCTA *cs,
     if (!h)
         return NULL;
     m->kids[m->n++] = h;
+    if (!(style & WS_VISIBLE))
+        return h;
     if (maxed)
         ShowWindow(h, SW_MAXIMIZE);
     else if (style & WS_MINIMIZE)

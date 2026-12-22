@@ -452,6 +452,15 @@ afterwards and finds the data in the cache. Nothing of this is done
   for a name looked at within the last second: repeated loads and starts
   must not pay for it.
 
+**Before a process ends** (our choice, `end_ahead` in `proc.c`).
+ExitProcess and TerminateProcess called from the program's own code, the return from
+its entry point and the exit of its last thread first bring in
+the code that the shared DLLs run for every process that ends (vendor API
+326h: two pages from each DLL's export for it). The thread
+may be given up for these reads. It holds nothing then and
+may be ended there. The DLLs keep that code together (`PROCESS_END` in
+`w32/lib/mini.h`), so it is one read for each of them.
+
 **The probe.** Such a call first runs as a probe: the same code over the
 cache, but a sector that is not cached is noted (with the sectors the
 real call would read after it: the read-ahead of section 3) instead of

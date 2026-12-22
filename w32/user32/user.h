@@ -14,6 +14,7 @@ struct cls {
     char menu[64];
     int builtin;
     DWORD pid;                      /* the process's own class; 0: everyone's */
+    struct cls *of;                 /* a process's copy of this everyone's class (cls_mine) */
 };
 struct cls *cls_find(LPCSTR name);      /* name or MAKEINTATOM */
 

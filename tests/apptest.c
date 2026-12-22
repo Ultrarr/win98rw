@@ -482,6 +482,20 @@ static void user(void)
           "WM_MDIDESTROY", GetDlgCtrlID(k2));
     DestroyWindow(cl);
 
+    /* MDIS_ALLCHILDSTYLES (MFC's clients): a child created hidden stays
+     * hidden and is not activated until the program does it */
+    cl = CreateWindowExA(0, "MDICLIENT", NULL, WS_CHILD | WS_CLIPCHILDREN | WS_VISIBLE | MDIS_ALLCHILDSTYLES, 0, 0, 300, 150,
+                         mainw, (HMENU)1, NULL, &ccs);
+    mcs.style = WS_CAPTION | WS_SYSMENU;
+    mdi_acts = 0;
+    k1 = (HWND)SendMessageA(cl, WM_MDICREATE, 0, (LPARAM)&mcs);
+    CHECK(55, k1 && !(GetWindowLongA(k1, GWL_STYLE) & (WS_VISIBLE | WS_THICKFRAME)) && !mdi_acts &&
+              !SendMessageA(cl, WM_MDIGETACTIVE, 0, 0), "a hidden MDI child", mdi_acts);
+    ShowWindow(k1, SW_SHOWNORMAL);
+    SendMessageA(cl, WM_MDIACTIVATE, (WPARAM)k1, 0);
+    CHECK(55, mdi_acts == 1 && (HWND)SendMessageA(cl, WM_MDIGETACTIVE, 0, 0) == k1, "its activation", mdi_acts);
+    DestroyWindow(cl);
+
     DEVMODEA dm;
     memset(&dm, 0, sizeof dm);
     dm.dmSize = sizeof dm;

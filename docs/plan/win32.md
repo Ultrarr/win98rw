@@ -224,13 +224,16 @@ only where retrying the operation is safe.
 | H03a | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)) | [Reads before the loader lock](../BENCH.md#h03-reads-before-the-loader-lock) are on in the ordinary build. They hold no lock, handle or module. Waits inside the loader stay off. History: [Forced overlap after a private read](../BENCH.md#h03a-forced-loader-overlap) passed three boots. [An unforced 3584-byte read](../BENCH.md#h03a-progress-during-the-read) gave zero useful peer progress in all 24 runs. [A 32 KiB section read](../BENCH.md#h03a-section-read) advanced the peer on 3/3 isolated first loads at 1 MiB/s but added about 2.75 ms by median. The same probe gave zero progress under host load. Keep both experiments off. Verify owner cleanup before enabling any wait. Stage one measured loader read in private storage before publishing the module. Preserve the process loader lock's ordering and recheck module identity after a wait. Race two loads of the same DLL and load an unrelated DLL in another process. The independent process must progress. No caller may observe unresolved imports. |
 | H03b | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)) | The [controls](../BENCH.md#h03-reads-before-the-loader-lock) gave the same results with the reads of H03a. A thread or program ended during them leaves nothing open. History: [Failures, retry and exit](../BENCH.md#h03b-failure-and-retry-controls) matched SE, including a second win98rw run with delayed process callbacks. [Twelve waits before rollback](../BENCH.md#h03b-wait-before-rollback) preserved the error, visibility and retry sequence. [Owner and callback observations](../BENCH.md#h03b-loader-ownership-and-callbacks) found a pending module by name before rollback and matched all 156 process callbacks. [Three local W32TEST boots](../BENCH.md#h03b-w32test-with-forced-waits) passed 19 stops each. [Normal owner exit](../BENCH.md#h03b-normal-owner-exit) matched SE for acceptance, refusal and reload. [Forced exit](../BENCH.md#h03b-forced-owner-exit) preserved name visibility and the handle on SE and all three controls. [Competing loads](../BENCH.md#h03b-competing-loads-before-open) matched SE when the second thread kept or released its reference. [After forced exit](../BENCH.md#h03b-process-attach-after-forced-exit) only a new process reran process attach. Verify resource reclamation separately. Repeat [W32TEST 130–134](../testing/win32.md#shared-dll-data) for each candidate, including failed import, refused attach, retry, last unload and process exit. Compare attach/detach counts, shared and private counters and the next clean reload with SE. Run `test-kernel32` and `test-w16`, including W16FAIL. |
 
-Left from H03, not started:
+Left from H03:
 
-- **Page faults in shared code.** After a cold start the longest pauses, about
-  130 ms on the [slow disk](../BENCH.md#h03-reads-before-the-loader-lock), are
-  first touches of the system DLLs' own code. Such a fault cannot let others
-  run because these DLLs are not preempted. It needs the review of
-  [H08](#system-dll-preemption), or a way to bring those pages in earlier.
+- **Page faults in shared code.** Done (#561) for what every program
+  runs: [a small program's longest pause](../BENCH.md#h03-program-starts) went from 140
+  to 22 ms, against 34 ms on SE. It was the code at the end of a process,
+  which is now kept together and brought in before the end begins.
+- **The first window** of a program still holds the others up for about 130 ms, at worst 290, on the
+  same disk (SE 57 ms), once after a cold start: the first use of GDI32's
+  line drawing and of a font, inside calls that cannot wait. It needs the
+  review of [H08](#system-dll-preemption) for GDI32.
 - **CreateProcess** looks for the program and reads its headers under
   KERNEL32's own buffers, without letting others run.
 - **CDs and other FSD drives** are not read ahead for the loader.

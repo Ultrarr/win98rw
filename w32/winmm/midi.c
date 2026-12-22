@@ -222,7 +222,7 @@ EXPORT MMRESULT WINAPI midiOutClose(HMIDIOUT h)
     return MMSYSERR_NOERROR;
 }
 
-void midi_process_end(DWORD pid)
+PROCESS_END void midi_process_end(DWORD pid)
 {
     for (int i = 0; i < NMO; i++)
         if (mo[i].magic && mo[i].pid == pid) {

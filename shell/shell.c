@@ -408,6 +408,30 @@ static void starts_check(void)
     }
 }
 
+/* The command line for cmd. A program whose path has a space and no quotes
+ * gets them, as from Windows 98's Run box and shortcuts: without them the
+ * program takes the rest of its own path for a file to open. */
+static void program_line(char *line, int n, const char *cmd)
+{
+    for (int i = 0, space = 0; cmd[0] != '"' && i < n; i++) {
+        if (cmd[i] && cmd[i] != ' ')
+            continue;
+        scpy(line, cmd, i + 1);
+        DWORD a = GetFileAttributesA(line);
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) {
+            if (!space || i + slen(cmd + i) + 3 > n) break;
+            line[0] = '"';
+            scpy(line + 1, cmd, i + 1);
+            line[i + 1] = '"';
+            scpy(line + i + 2, cmd + i, n - i - 2);
+            return;
+        }
+        if (!cmd[i]) break;
+        space = 1;
+    }
+    scpy(line, cmd, n);
+}
+
 static void launch(const char *cmd)
 {
     if (!cmd || !*cmd) return;
@@ -449,7 +473,7 @@ static void launch(const char *cmd)
      * in its own directory, as from a Windows 98 shortcut: games open their
      * data files relative to it. */
     static char line[MAX_PATH * 2];
-    scpy(line, cmd, sizeof line);
+    program_line(line, sizeof line, cmd);
     static char pdir[MAX_PATH];
     prog_dir(cmd, pdir, sizeof pdir);
     STARTUPINFOA si;

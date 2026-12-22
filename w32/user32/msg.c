@@ -123,7 +123,7 @@ EXPORT BOOL WINAPI IsHungAppWindow(HWND h)
     return w && thread_hung(w->tid);
 }
 
-void wake(DWORD tid)
+PROCESS_END void wake(DWORD tid)
 {
     link_wait();
     if (k32_wake && tid != MET())
@@ -1523,7 +1523,7 @@ EXPORT BOOL WINAPI W98RW_InputExclusive(int dev, BOOL on)
     return TRUE;
 }
 
-void input_process_end(DWORD pid)
+PROCESS_END void input_process_end(DWORD pid)
 {
     for (struct cursor_user **p = &cursor_users; *p; p = &(*p)->next) {
         struct cursor_user *u = *p;
@@ -1703,7 +1703,7 @@ static void mouse_poll(void)
  * as Windows does. Else the hourglass of a program that ended stays until
  * the mouse moves (InstallShield's setup). */
 static volatile int pointer_stale;
-void pointer_recheck(void) { pointer_stale = 1; }
+PROCESS_END void pointer_recheck(void) { pointer_stale = 1; }
 
 void input_poll(void)
 {
@@ -2508,7 +2508,7 @@ void mouse_release(void)
 /* a process (tid 0: W98RW_UserProcessEnd) or a thread (W98RW_UserThreadEnd)
  * ended: its messages, timers and waits go */
 #define ENDED(p, t) (tid ? (t) == tid : (p) == pid)
-void msg_end(DWORD pid, DWORD tid)
+PROCESS_END void msg_end(DWORD pid, DWORD tid)
 {
     hooks_thread_end(pid, tid);
     if (tid) {
