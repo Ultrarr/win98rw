@@ -422,6 +422,31 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     return h;
 }
 
+/* An OVERLAPPED given for a disk file, opened with FILE_FLAG_OVERLAPPED
+ * or not, says where to read or write (Jet 3.5 reads its pages so); the
+ * call is finished when it returns. Pipes, the console and devices take
+ * no position. */
+static int at_offset(HANDLE h, const OVERLAPPED *ov)
+{
+    if (!ov || con_obj(h) >= 0 || pipe_is(h))
+        return 0;
+    struct hobj *o = h_get(h, H_FILE);
+    return o && o->code <= KIO && SetFilePointer(h, (LONG)ov->Offset, NULL, FILE_BEGIN) != INVALID_SET_FILE_POINTER;
+}
+
+static BOOL at_end(OVERLAPPED *ov, BOOL ok, DWORD count, DWORD *out)
+{
+    DWORD err = GetLastError();
+    ov->Internal = ok ? 0 : err;
+    ov->InternalHigh = count;
+    if (out)
+        *out = count;
+    if (ov->hEvent)
+        SetEvent(ov->hEvent);
+    SETERR(err);
+    return ok;
+}
+
 /* The public entry knows whether its caller may be switched out. Keep
  * that decision across wrappers such as _lread and CopyFileA. */
 static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int profile)
@@ -485,8 +510,15 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
 
 __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
 {
-    (void)ov;
-    return read_file(h, buf, n, got, K32_WAITS(), 0);
+    DWORD c = 0;
+    if (!at_offset(h, ov))
+        return read_file(h, buf, n, got, K32_WAITS(), 0);
+    BOOL ok = read_file(h, buf, n, &c, K32_WAITS(), 0);
+    if (ok && n && !c) {
+        SETERR(ERROR_HANDLE_EOF);
+        ok = FALSE;
+    }
+    return at_end(ov, ok, c, got);
 }
 
 static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile, u32 wait)
@@ -582,12 +614,15 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
 
 __attribute__((noinline)) EXPORT BOOL WINAPI WriteFile(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov)
 {
-    (void)ov;
     u32 wait = 0;
+    DWORD c = 0;
 #if !defined(K32_WRITE_PASS) || K32_WRITE_PASS
     wait = K32_WAITS();             /* Only direct callers below the shared arena. */
 #endif
-    return write_file(h, buf, n, put, 0, wait);
+    if (!at_offset(h, ov))
+        return write_file(h, buf, n, put, 0, wait);
+    BOOL ok = write_file(h, buf, n, &c, 0, wait);
+    return at_end(ov, ok, c, put);
 }
 
 /* Consume the handle from profile.c. Only multi-chunk kernel transfers

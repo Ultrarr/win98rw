@@ -841,6 +841,40 @@ static void conversions(void)
               LHashValOfNameSys(SYS_WIN32, us, L"Name") != LHashValOfNameSys(SYS_WIN32, us, L"Mane"),
           "LHashValOfNameSys", 0);
 
+    LONG i4 = 0;
+    SHORT i2 = 0;
+    FLOAT r4 = 0;
+    CHECK(32, VarI4FromStr(L"-2147483648", us, f, &i4) == S_OK && i4 == (LONG)0x80000000, "VarI4FromStr", i4);
+    CHECK(32, VarI4FromStr(L"2.5", us, f, &i4) == S_OK && i4 == 2, "VarI4FromStr to even", i4);
+    CHECK(32, VarI4FromStr(L"2147483648", us, f, &i4) == DISP_E_OVERFLOW, "VarI4FromStr overflow", 0);
+    CHECK(32, VarI2FromStr(L"32767", us, f, &i2) == S_OK && i2 == 32767, "VarI2FromStr", i2);
+    CHECK(32, VarI2FromStr(L"32768", us, f, &i2) == DISP_E_OVERFLOW, "VarI2FromStr overflow", 0);
+    CHECK(32, VarR4FromStr(L"0.25", us, f, &r4) == S_OK && r4 == 0.25f, "VarR4FromStr", 0);
+    CHECK(32, VarI4FromR8(3.5, &i4) == S_OK && i4 == 4, "VarI4FromR8", i4);
+    /* the last dimension of a 2 by 3 array becomes 2, then 4 */
+    SAFEARRAYBOUND sb[2] = { { 2, 0 }, { 3, 1 } }, nb = { 2, 1 };
+    SAFEARRAY *sa = SafeArrayCreate(VT_I4, 2, sb);
+    LONG ix[2] = { 1, 2 }, val = 77;
+    CHECK(32, sa && SafeArrayPutElement(sa, ix, &val) == S_OK && SafeArrayRedim(sa, &nb) == S_OK, "SafeArrayRedim", 0);
+    val = 0;
+    CHECK(32, SafeArrayGetElement(sa, ix, &val) == S_OK && val == 77, "an element after SafeArrayRedim", val);
+    nb.cElements = 4;
+    CHECK(32, SafeArrayRedim(sa, &nb) == S_OK && SafeArrayGetElement(sa, ix, &val) == S_OK && val == 77,
+          "SafeArrayRedim to more", val);
+    ix[1] = 4;
+    CHECK(32, SafeArrayGetElement(sa, ix, &val) == S_OK && val == 0, "a new element", val);
+    SafeArrayDestroy(sa);
+    /* first argument by position, second by its number */
+    VARIANTARG av[2], one;
+    DISPID named = 1;
+    DISPPARAMS dp = { av, &named, 2, 1 };
+    V_VT(&av[0]) = VT_I4; V_I4(&av[0]) = 20;
+    V_VT(&av[1]) = VT_I2; V_I2(&av[1]) = 10;
+    VariantInit(&one);
+    CHECK(32, DispGetParam(&dp, 0, VT_I4, &one, NULL) == S_OK && V_I4(&one) == 10, "DispGetParam by position", V_I4(&one));
+    CHECK(32, DispGetParam(&dp, 1, VT_I4, &one, NULL) == S_OK && V_I4(&one) == 20, "DispGetParam by number", V_I4(&one));
+    CHECK(32, DispGetParam(&dp, 2, VT_I4, &one, NULL) == DISP_E_PARAMNOTFOUND, "DispGetParam without one", 0);
+
     ICreateErrorInfo *ce = NULL;
     IErrorInfo *e = NULL, *got = NULL;
     DWORD help = 0, other = 0;

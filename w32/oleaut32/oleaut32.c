@@ -6,9 +6,9 @@
  * types, also through the VarXFromY calls, by the user's locale), the
  * error object of a thread (CreateErrorInfo, SetErrorInfo, GetErrorInfo) and
  * SAFEARRAYs (bounds kept last dimension first, as in the structure Windows
- * documents). Type libraries are in typelib.c. No IDispatch helpers or
- * property frames: those fail with E_NOTIMPL. Exports are by the documented ordinals,
- * which is how programs import them.
+ * documents). DispGetIDsOfNames and DispInvoke pass to the type info
+ * (typelib.c). No property frames: those fail with E_NOTIMPL. Exports are
+ * by the documented ordinals, which is how programs import them.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #define COBJMACROS
@@ -369,6 +369,7 @@ static HRESULT to_int(double d, double lo, double hi, LONGLONG *out)
 EXPORT HRESULT WINAPI VariantChangeTypeEx(VARIANTARG *d, VARIANTARG *s, LCID lcid, USHORT flags, VARTYPE vt)
 {
     VARIANT src, r;
+    VariantInit(&src);
     HRESULT hr = VariantCopyInd(&src, s);
     if (FAILED(hr))
         return hr;
@@ -511,6 +512,19 @@ EXPORT SAFEARRAY *WINAPI SafeArrayCreate(VARTYPE vt, UINT dims, SAFEARRAYBOUND *
     return a;
 }
 
+static void drop_elements(SAFEARRAY *a, ULONG i, ULONG end)
+{
+    for (; i < end; i++) {
+        char *e = (char *)a->pvData + i * a->cbElements;
+        if (a->fFeatures & FADF_BSTR)
+            SysFreeString(*(BSTR *)e);
+        else if (a->fFeatures & FADF_VARIANT)
+            VariantClear((VARIANT *)e);
+        else if ((a->fFeatures & (FADF_UNKNOWN | FADF_DISPATCH)) && *(IUnknown **)e)
+            (*(IUnknown **)e)->lpVtbl->Release(*(IUnknown **)e);
+    }
+}
+
 EXPORT HRESULT WINAPI SafeArrayDestroyData(SAFEARRAY *a)
 {
     if (!a)
@@ -518,20 +532,37 @@ EXPORT HRESULT WINAPI SafeArrayDestroyData(SAFEARRAY *a)
     if (a->cLocks)
         return DISP_E_ARRAYISLOCKED;
     if (a->pvData) {
-        ULONG n = count(a);
-        for (ULONG i = 0; i < n; i++) {
-            char *e = (char *)a->pvData + i * a->cbElements;
-            if (a->fFeatures & FADF_BSTR)
-                SysFreeString(*(BSTR *)e);
-            else if (a->fFeatures & FADF_VARIANT)
-                VariantClear((VARIANT *)e);
-            else if ((a->fFeatures & (FADF_UNKNOWN | FADF_DISPATCH)) && *(IUnknown **)e)
-                (*(IUnknown **)e)->lpVtbl->Release(*(IUnknown **)e);
-        }
+        drop_elements(a, 0, count(a));
         if (!(a->fFeatures & (FADF_AUTO | FADF_STATIC | FADF_EMBEDDED)))
             HeapFree(heap(), 0, a->pvData);
         a->pvData = NULL;
     }
+    return S_OK;
+}
+
+/* another bound for the last dimension, the one whose elements lie
+ * furthest apart: what both sizes have stays in place */
+EXPORT HRESULT WINAPI SafeArrayRedim(SAFEARRAY *a, SAFEARRAYBOUND *b)
+{
+    if (!a || !b || (a->fFeatures & (FADF_AUTO | FADF_STATIC | FADF_EMBEDDED | FADF_FIXEDSIZE)))
+        return E_INVALIDARG;
+    if (a->cLocks)
+        return DISP_E_ARRAYISLOCKED;
+    SAFEARRAYBOUND was = a->rgsabound[0];
+    ULONG had = count(a);
+    a->rgsabound[0] = *b;
+    ULONG n = count(a), keep = a->pvData ? had < n ? had : n : 0;
+    char *p = HeapAlloc(heap(), HEAP_ZERO_MEMORY, n * a->cbElements + 1);
+    if (!p) {
+        a->rgsabound[0] = was;
+        return E_OUTOFMEMORY;
+    }
+    if (a->pvData) {
+        drop_elements(a, keep, had);
+        memcpy(p, a->pvData, keep * a->cbElements);
+        HeapFree(heap(), 0, a->pvData);
+    }
+    a->pvData = p;
     return S_OK;
 }
 
@@ -805,11 +836,94 @@ EXPORT INT WINAPI VariantTimeToDosDateTime(double v, USHORT *date, USHORT *time)
     return 1;
 }
 
+/* ------------------------------------------------- IDispatch helpers */
+
+/* argument number i: a named one with that DISPID, else by position (the
+ * unnamed ones come last, in reverse) */
+EXPORT HRESULT WINAPI DispGetParam(DISPPARAMS *p, UINT i, VARTYPE vt, VARIANT *out, UINT *bad)
+{
+    UINT at = 0;
+    if (!p || !out)
+        return E_INVALIDARG;
+    while (at < p->cNamedArgs && p->rgdispidNamedArgs[at] != (DISPID)i)
+        at++;
+    if (at == p->cNamedArgs) {
+        if (i >= p->cArgs - p->cNamedArgs)
+            return DISP_E_PARAMNOTFOUND;
+        at = p->cArgs - 1 - i;
+    }
+    HRESULT hr = VariantChangeType(out, &p->rgvarg[at], 0, vt);
+    if (FAILED(hr) && bad)
+        *bad = at;
+    return hr;
+}
+
+EXPORT HRESULT WINAPI DispGetIDsOfNames(ITypeInfo *t, LPOLESTR *names, UINT n, DISPID *ids)
+{
+    return t ? ITypeInfo_GetIDsOfNames(t, names, n, ids) : E_INVALIDARG;
+}
+
+EXPORT HRESULT WINAPI DispInvoke(void *obj, ITypeInfo *t, DISPID id, WORD flags, DISPPARAMS *p, VARIANT *res,
+                                 EXCEPINFO *e, UINT *bad)
+{
+    return t ? ITypeInfo_Invoke(t, obj, id, flags, p, res, e, bad) : E_INVALIDARG;
+}
+
+/* nothing registers a running object: there is no RegisterActiveObject */
+EXPORT HRESULT WINAPI GetActiveObject(REFCLSID c, void *reserved, IUnknown **out)
+{
+    (void)c; (void)reserved;
+    if (!out)
+        return E_INVALIDARG;
+    *out = NULL;
+    return MK_E_UNAVAILABLE;
+}
+
 /* ------------------------------------------------ single conversions */
 
 EXPORT HRESULT WINAPI VarR8FromStr(LPCOLESTR s, LCID lcid, ULONG flags, double *out)
 {
     return out ? parse_real(s, lcid, flags, out) : E_INVALIDARG;
+}
+
+EXPORT HRESULT WINAPI VarR4FromStr(LPCOLESTR s, LCID lcid, ULONG flags, FLOAT *out)
+{
+    double d;
+    HRESULT hr = parse_real(s, lcid, flags, &d);
+    if (FAILED(hr))
+        return hr;
+    if (d > 3.4028234663852886e38 || d < -3.4028234663852886e38)
+        return DISP_E_OVERFLOW;
+    *out = (FLOAT)d;
+    return S_OK;
+}
+
+EXPORT HRESULT WINAPI VarI4FromR8(double v, LONG *out)
+{
+    LONGLONG i;
+    HRESULT hr = to_int(v, -2147483648.0, 2147483647.0, &i);
+    if (SUCCEEDED(hr))
+        *out = (LONG)i;
+    return hr;
+}
+
+EXPORT HRESULT WINAPI VarI4FromStr(LPCOLESTR s, LCID lcid, ULONG flags, LONG *out)
+{
+    double d;
+    HRESULT hr = parse_real(s, lcid, flags, &d);
+    return FAILED(hr) ? hr : VarI4FromR8(d, out);
+}
+
+EXPORT HRESULT WINAPI VarI2FromStr(LPCOLESTR s, LCID lcid, ULONG flags, SHORT *out)
+{
+    LONG i;
+    HRESULT hr = VarI4FromStr(s, lcid, flags, &i);
+    if (FAILED(hr))
+        return hr;
+    if (i < -32768 || i > 32767)
+        return DISP_E_OVERFLOW;
+    *out = (SHORT)i;
+    return S_OK;
 }
 
 EXPORT HRESULT WINAPI VarCyFromI4(LONG v, CY *out)
