@@ -70,7 +70,7 @@ Done:
 
 | ID | State | Next result |
 |---|---|---|
-| H06 | [QEMU SB16 passed](../testing/drivers.md#h06-driver-update-and-reboot) | `make test-shell` verified Update Driver, cancellation, allocated resources and profiles 0001 and 0002 across five boots on 486. Repeat in the Docker toolchain. |
+| H06 | [QEMU SB16 passed](../testing/drivers.md#h06-driver-update-and-reboot) | `make test-shell` verified Update Driver, cancellation, allocated resources and profiles 0001 and 0002 across five boots on 486, also in the [Docker toolchain](https://github.com/Ultrarr/win98rw/actions/runs/51106541293). |
 | H07 | Mode 03h text, mouse cursor and INT 33h queries match Windows 98 SE | [H07 comparison](../MOUSE.md#h07-comparison-with-windows-98-se) confirms INT 10h AX=0083h preserves text. With the pointer shown, the cell reads 1E58h in the window, 6158h full screen and 1E58h after the second 55 ms Alt+Enter. [MOUSTEST /C](../MOUSE.md#int-33h-capability-queries) checks the button count and wheel query. Other video BIOSes and serial mice remain untested here. Forced full screen for planar and VESA modes remains a [known limit](../PLAN.md#known-problems). |
 
 See [H01–H05](win32.md#h-stability-and-compatibility) for kernel, Win32

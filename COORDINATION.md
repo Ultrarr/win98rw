@@ -51,6 +51,12 @@ all four workstreams. Leave missing results unchecked.
      run 1 and 3968 after runs 2–10 and the relaunch, so nothing grows.
      A window still answered afterwards. The owners' functional checks
      on their lab profiles are not done.
+   - Item 3, owners' checks on 22 December, dev `fa25ce2` against main
+     `ce08798`. All four passed. No source of the ordinary system changed
+     from `f7d17b2` to `7af6acb` (G10b–d touch only the VxD lab), so the
+     checks hold for that tip. The [table below](#functional-checks-of-22-december)
+     has each result. No regression against main was found.
+     Repeat them if a change to the ordinary build enters the candidate.
    - Item 4: a [Full run on main](https://github.com/Ultrarr/win98rw/actions/runs/50873587194)
      at `ce08798` gave the fresh 486 reference (its Wine job fails on
      the three tests #538 fixed). The [second Full run](https://github.com/Ultrarr/win98rw/actions/runs/50877255951)
@@ -75,6 +81,26 @@ check post-merge CI and record the squash commit in the work log.
 | Device Manager | [H06](docs/testing/drivers.md#h06-driver-update-and-reboot) preserves resources and both profiles after update, cancellation and reboot. Check SBUPDATE separately from normal TESTVXD. Run DSTEST and check [recorded sound](docs/testing/sound.md#directsound-on-a-sound-vxd) after reboot. |
 | DOS windows | [H07](docs/MOUSE.md#h07-comparison-with-windows-98-se) preserves text, cursor and input through repeated Alt+Enter and exit. Check MOUSTEST /C and the V86, XMS, EMS and PIC controls. |
 | Games | Repeat the [B10–B14 controls](docs/plan/games.md#b-games) on their recorded profiles. Check Diablo save and relaunch, Rally files and desktop return, System Shock 2 setup and panel exit, Porsche profile and replay persistence, and installed GTA startup and exit. |
+
+#### Functional checks of 22 December
+
+Ordinary builds of `fa25ce2` (dev) and `ce08798` (main), CPU=486, on
+QEMU 8.2.2 (486, 20 MiB, Cirrus, IDE) with a disposable disk per boot.
+Local builds used the host compilers (GCC 13). The Focused runs used the
+Docker toolchain. The disks of the file and loader checks passed a
+read-only `fsck.fat`.
+
+| Workstream | Result |
+|---|---|
+| Responsiveness | Passed. [WRITEPAS, INIRACE (9 modes), IOLIFE (5), NODECAP and WRITEC](docs/testing/win32.md#focused-file-controls) kept counts, errors, handle reuse and bytes. WRITEC `full` accepted 33279 bytes with error 112. The 2 MiB file matched after a reboot. FSTEST and W32TEST passed. FILECTRL counted 63 reads during the write in all three runs on dev and none with `K32_WRITE_PASS=0`. In three rotating rounds of cold WAITPROB at 1 MiB/s the longest peer gap in a 2 MiB write was 43, 44 and 43 ms on dev, 1626–1627 without the pass and 1627–1629 on main. Write plus flush had medians of 1891, 1890 and 1901 ms. Forced and normal loader exit, LOADFAIL (`/T`, `/W`), LOADRACE, DIOCTEST and VXDTEST passed on dev. Forced exit gave the same records on main. |
+| Device Manager | Passed. [Focused shell](https://github.com/Ultrarr/win98rw/actions/runs/51106541293) ran the five H06 boots in the Docker toolchain, and they passed again locally. On the disk left by boot 5, with SBUPDATE bound from the registry, DSTEST and SNDTEST passed and the recording had all five DSTEST tones. [w16](https://github.com/Ultrarr/win98rw/actions/runs/51106560303), [sound](https://github.com/Ultrarr/win98rw/actions/runs/51106566197) and [sound-native](https://github.com/Ultrarr/win98rw/actions/runs/51106572538) passed. |
+| DOS windows | Passed. Two boots of 12 pairs of 55 ms Alt+Enter, exit, a new prompt and two more pairs: exactly 14 switches to full screen, no lost key, text and BIOS cursor intact and the pointer cell 6158h full screen, 1E58h in the window. The same run on main switched 28 times and stayed full screen, the H07 fault dev fixes. V86TEST, XMSTEST, EMSTEST, PICTEST and DPMITEST passed locally, [kernel](https://github.com/Ultrarr/win98rw/actions/runs/51106545548), [user32](https://github.com/Ultrarr/win98rw/actions/runs/51106555403) and [kernel32](https://github.com/Ultrarr/win98rw/actions/runs/51106550354) in Focused. |
+| Games | Passed on the recorded profiles with the PMMX system image of `fa25ce2` ([release build](https://github.com/Ultrarr/win98rw/releases/tag/build-fa25ce2495)). QEMU, Pentium III, 64 MiB: Diablo saved, walked, loaded, exited and relaunched to the menu (exit 0 twice). Rally kept both slider files after a Full setup and reboot, drove at Wellsford, paused and quit with the documented code 13. System Shock 2 finished Typical setup and the CD panel's Quit returned 0 after a reboot. 86Box, Pentium MMX 266, 64 MiB, Rage Pro PCI: Porsche created a profile and finished a Quick Race, and the profile, portrait and both replays survived a restart (exit 0 twice). Installed GTA reached Liberty City, moved on foot and exited with 0. The desktop responded after each. All matched [GAMES.md](docs/GAMES.md), so main was not run. Not checked: sound and frame rates, the Rally finish, driving in GTA and the 486 GTA profile. |
+
+Known limit, the same on main: with 8 MiB the cache holds 252 KiB and
+the final WriteFile pass does not help. WAITPROB's peer waited 1912 ms
+of a 1912 ms write on both builds, and WRITEC's read count
+varied from 0 to 56 on both. This belongs to [H02b](docs/plan/win32.md#h02b-write-checks).
 
 Record pre-existing differences with the matching control and task ID.
 Keep untested hardware and unfinished game paths visible in the area plans.

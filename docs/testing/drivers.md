@@ -94,7 +94,10 @@ the driver even when CONTROL had disabled it in 0002.
 This Windows-hosted run used the project's local GCC 16.2 and Open Watcom,
 FreeDOS from a lab image, native FAT16 and QEMU monitor adapters, and
 win98rw's MSVCRT formatting functions to avoid SSE2 in the host MinGW
-runtime. The Docker build and Windows 98 SE comparison remain untested.
+runtime. The [Docker build](https://github.com/Ultrarr/win98rw/actions/runs/51106541293)
+passed all five boots on `fa25ce2`. After boot 5 DSTEST and SNDTEST
+played on the updated binding and the recording had the DSTEST tones.
+The Windows 98 SE comparison remains untested.
 
 ### Finding drivers in a pack
 
