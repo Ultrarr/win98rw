@@ -74,33 +74,33 @@ static void test_class_instances(HINSTANCE inst)
     wc.hInstance = inst;
     wc.lpszMenuName = "exe";
     if (!RegisterClassA(&wc))
-        fail(211, "a local class for the program");
+        fail(221, "a local class for the program");
     SetLastError(0);
     if (RegisterClassA(&wc) || GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        fail(212, "the same local class twice");
+        fail(222, "the same local class twice");
     wc.hInstance = k32;
     wc.lpszMenuName = "k32";
     if (!RegisterClassA(&wc))
-        fail(213, "the same name for another module");
+        fail(223, "the same name for another module");
     if (!GetClassInfoA(inst, "GtInstClass", &got) || got.hInstance != inst ||
         !GetClassInfoA(k32, "GtInstClass", &got) || got.hInstance != k32)
-        fail(214, "GetClassInfo by the module's instance");
+        fail(224, "GetClassInfo by the module's instance");
     HWND w = CreateWindowA("GtInstClass", "", 0, 0, 0, 10, 10, NULL, NULL, k32, NULL);
     if (!w || (HINSTANCE)GetClassLongA(w, GCL_HMODULE) != k32)
-        fail(215, "CreateWindow with the other module's class");
+        fail(225, "CreateWindow with the other module's class");
     SetLastError(0);
     if (UnregisterClassA("GtInstClass", k32) || GetLastError() != ERROR_CLASS_HAS_WINDOWS)
-        fail(216, "UnregisterClass of a class with a window");
+        fail(226, "UnregisterClass of a class with a window");
     DestroyWindow(w);
     if (!UnregisterClassA("GtInstClass", k32))
-        fail(217, "UnregisterClass of the other module's class");
+        fail(227, "UnregisterClass of the other module's class");
     if (!GetClassInfoA(inst, "GtInstClass", &got) || got.hInstance != inst)
-        fail(218, "the program's class after the other one went");
+        fail(228, "the program's class after the other one went");
     if (!UnregisterClassA("GtInstClass", inst))
-        fail(219, "UnregisterClass of the program's class");
+        fail(229, "UnregisterClass of the program's class");
     SetLastError(0);
     if (UnregisterClassA("GtInstClass", inst) || GetLastError() != ERROR_CLASS_DOES_NOT_EXIST)
-        fail(220, "UnregisterClass of a class that is gone");
+        fail(230, "UnregisterClass of a class that is gone");
     note("local classes by module: PASS");
 }
 
