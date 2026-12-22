@@ -47,7 +47,10 @@ third-party programs that were run: [GAMES.md](GAMES.md).
    once in a shared area with a shared heap. Each Win32 thread is a
    thread of the DPMI host with its own registers, FPU state and TEB.
    Threads are preempted on the timer (20 ms quantum), but only in
-   program code: the system DLLs are never interrupted and need no locks.
+   program code: the system DLLs need no locks. The one exception is the loop
+   of `MultiByteToWideChar` and `WideCharToMultiByte` when a program calls
+   them, which reads constant tables and touches the program's memory only
+   (vendor API 325h, `ct_open` in `kernel/dpmi/threads.inc`).
    A thread that waits for a message or a kernel object (an event, a
    mutex, a semaphore, a thread or process) sleeps in the kernel; the
    thread that runs next is the ready one of the highest priority, and a
