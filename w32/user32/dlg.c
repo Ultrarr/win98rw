@@ -221,6 +221,8 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
                 SendMessageA(first, EM_SETSEL, 0, -1);
         }
     }
+    if (IsWindow(d))
+        dlg_show_default(d, GetFocus());
     if (IsWindow(d) && (style & WS_VISIBLE) && !GetWindowWord(d, DWL_ENDED_))
         ShowWindow(d, SW_SHOW);
     return IsWindow(d) ? d : NULL;

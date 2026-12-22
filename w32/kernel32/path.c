@@ -22,6 +22,16 @@ static BOOL path_call(u32 ax, LPCSTR name)
     return TRUE;
 }
 
+/* an empty name, or more separators at its end than Windows 98 takes
+ * there: the error it gives */
+static BOOL tail_ok(LPCSTR n, u32 most)
+{
+    if (!n || (*n && name_tail(n) <= most))
+        return TRUE;
+    SETERR(*n ? ERROR_PATH_NOT_FOUND : ERROR_BAD_PATHNAME);
+    return FALSE;
+}
+
 /* a path call to the kernel (428h op) or else to DOS (ax) */
 static BOOL path_op(u32 op, u32 ax, LPCSTR n)
 {
@@ -37,6 +47,8 @@ EXPORT BOOL WINAPI DeleteFileA(LPCSTR n) { return path_op(2, 0x4100, n); }
 EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
 {
     (void)sa;
+    if (!tail_ok(n, 1))
+        return FALSE;
     if (path_op(3, 0x3900, n))
         return TRUE;
     /* DOS says "access denied" for a name that exists; Win32 says so
@@ -49,6 +61,8 @@ EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
  * ERROR_CURRENT_DIRECTORY), RemoveDirectory(".") included */
 EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
 {
+    if (!tail_ok(n, 1))
+        return FALSE;
     char full[MAX_PATH], here[MAX_PATH];
     DWORD fl = n ? GetFullPathNameA(n, sizeof full, full, NULL) : 0;
     DWORD hl = GetCurrentDirectoryA(sizeof here, here);
@@ -66,7 +80,11 @@ EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
             return FALSE;
         }
     }
-    return path_op(4, 0x3A00, n);
+    if (path_op(4, 0x3A00, n))
+        return TRUE;
+    if (n && name_tail(n) && GetLastError() == ERROR_FILE_NOT_FOUND)
+        SETERR(ERROR_PATH_NOT_FOUND);
+    return FALSE;
 }
 EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 {
@@ -93,6 +111,8 @@ EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 
 __attribute__((noinline)) EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
 {
+    if (!tail_ok(name, 1))
+        return INVALID_FILE_ATTRIBUTES;
     u32 c = 0;
     int e = kio_pathop(name, 0, &c, NULL, NULL, K32_WAITS());
     if (e >= 0) {
@@ -129,6 +149,8 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
     static struct k32_lname ln;
     static char nw[MAX_PATH];
     u32 lp = 0;
+    if (!tail_ok(from, 1) || !tail_ok(to, 1))
+        return FALSE;
     if (to && lfn_new(to, nw, sizeof nw, &ln) && kio_path(nw, b))
         lp = (u32)&ln;              /* to a long name */
     if (kio_path(from, a) && (lp || kio_path(to, b))) {
@@ -527,6 +549,8 @@ static void find_long(struct find *f, WIN32_FIND_DATAA *fd)
 {
     if (!f->kio || f->k.magic != KFIND_IFS)
         lfn_find_fill(f->dir, fd);
+    if (!lstrcmpA(fd->cFileName, fd->cAlternateFileName))
+        fd->cAlternateFileName[0] = 0;  /* no alias but the name itself */
 }
 
 /* a search is its handle's code; the DTA is at xb + 400h during a call */
@@ -628,6 +652,8 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
     u32 wait = K32_WAITS();
     char full[128];
     char star[MAX_PATH];
+    if (!tail_ok(pat, 0))
+        return INVALID_HANDLE_VALUE;
     pat = win32_star(pat, star);
     if (pat && kio_path(pat, full)) {
         struct find *f = HeapAlloc(GetProcessHeap(), 0, sizeof *f);
@@ -678,7 +704,7 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
     lfn_find_dir(pat, f->dir, sizeof f->dir);
-    lfn_find_fill(f->dir, fd);
+    find_long(f, fd);
     HANDLE h = h_new(H_FIND, 0);
     if (h == INVALID_HANDLE_VALUE)
         return h;
@@ -710,7 +736,7 @@ __attribute__((noinline)) EXPORT BOOL WINAPI FindNextFileA(HANDLE h, LPWIN32_FIN
     }
     memcpy(f->dta, xb + 0x400, 43);
     dta_to_find(f->dta, fd);
-    lfn_find_fill(f->dir, fd);
+    find_long(f, fd);
     return TRUE;
 }
 

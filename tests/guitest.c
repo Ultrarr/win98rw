@@ -878,6 +878,36 @@ static void test_mpr(void)
         fail(126, "MPR.DLL WNetGetConnection, WNetOpenEnum");
 }
 
+/* TAPI32.DLL without a telephony device, as Windows 98 SE without a
+ * modem: the program registers, there are no lines, a device number or a
+ * line handle is wrong, and lineShutdown takes the handle once */
+static void WINAPI tapi_cb(DWORD dev, DWORD msg, DWORD inst, DWORD a, DWORD b, DWORD c) { }
+
+static void test_tapi(void)
+{
+    HMODULE m = LoadLibraryA("TAPI32.DLL");
+    if (!m) { fail(241, "TAPI32.DLL"); return; }
+    DWORD (WINAPI *init)(HANDLE *, HINSTANCE, void *, LPCSTR, DWORD *) =
+        (DWORD (WINAPI *)(HANDLE *, HINSTANCE, void *, LPCSTR, DWORD *))(void *)GetProcAddress(m, "lineInitialize");
+    DWORD (WINAPI *down)(HANDLE) = (DWORD (WINAPI *)(HANDLE))(void *)GetProcAddress(m, "lineShutdown");
+    DWORD (WINAPI *caps)(HANDLE, DWORD, DWORD, DWORD, void *) =
+        (DWORD (WINAPI *)(HANDLE, DWORD, DWORD, DWORD, void *))(void *)GetProcAddress(m, "lineGetDevCaps");
+    DWORD (WINAPI *hang)(HANDLE) = (DWORD (WINAPI *)(HANDLE))(void *)GetProcAddress(m, "lineClose");
+    DWORD room[64] = { sizeof room }, lines = 99;
+    HANDLE app = NULL;
+    if (!init || !down || !caps || !hang) { fail(241, "TAPI32.DLL exports"); return; }
+    if (hang(NULL) != 0x80000050)           /* LINEERR_UNINITIALIZED */
+        fail(241, "lineClose before lineInitialize");
+    if (init(&app, GetModuleHandleA(NULL), (void *)tapi_cb, "GUITEST", &lines) || !app || lines)
+        fail(241, "lineInitialize: registered, no lines");
+    /* LINEERR_BADDEVICEID, LINEERR_INVALLINEHANDLE */
+    if (caps(app, 0, 0x10004, 0, room) != 0x80000002 || hang(NULL) != 0x8000002B)
+        fail(241, "lineGetDevCaps and lineClose without a line");
+    if (down(app) || (int)down(app) >= 0)
+        fail(241, "lineShutdown takes the handle once");
+    FreeLibrary(m);
+}
+
 /* what Windows 98 has and win98rw lacked until the stub sweep: the
  * clipboard's text formats made from each other, delayed rendering
  * aside; wsprintfW; character sets; LZ32 and CTL3D32 */
@@ -973,9 +1003,80 @@ static void test_edit_codes(HWND parent, HINSTANCE inst)
     }
 }
 
+/* a multi-line EDIT without ES_AUTOHSCROLL breaks lines after a blank; with
+ * it they stay whole. The numbers hold on Windows 98 SE too. */
+static void test_edit_wrap(HWND parent, HINSTANCE inst)
+{
+    static const char text[] = "aaaa bbbb cccc dddd\r\nee";
+    HDC dc = GetDC(parent);
+    HGDIOBJ of = SelectObject(dc, GetStockObject(ANSI_FIXED_FONT));
+    SIZE sz;
+    GetTextExtentPoint32A(dc, "aaaa bbbb", 9, &sz);
+    SelectObject(dc, of);
+    ReleaseDC(parent, dc);
+    for (int hs = 0; hs < 2; hs++) {
+        HWND ed = CreateWindowExA(0, "Edit", "", WS_CHILD | ES_MULTILINE | (hs ? ES_AUTOHSCROLL : 0), 0, 0,
+                                  sz.cx + sz.cx / 3, sz.cy * 8, parent, NULL, inst, NULL);
+        SendMessageA(ed, WM_SETFONT, (WPARAM)GetStockObject(ANSI_FIXED_FONT), 0);
+        SetWindowTextA(ed, text);
+        int n = (int)SendMessageA(ed, EM_GETLINECOUNT, 0, 0), i1 = (int)SendMessageA(ed, EM_LINEINDEX, 1, 0);
+        int i2 = (int)SendMessageA(ed, EM_LINEINDEX, 2, 0), l0 = (int)SendMessageA(ed, EM_LINELENGTH, 0, 0);
+        int at = (int)SendMessageA(ed, EM_LINEFROMCHAR, 16, 0);
+        char ln[40];
+        *(WORD *)ln = sizeof ln - 1;
+        ln[SendMessageA(ed, EM_GETLINE, 1, (LPARAM)ln)] = 0;
+        if (hs ? n != 2 || i1 != 21 || i2 != -1 || l0 != 19 || at != 0 || !same(ln, "ee")
+               : n != 3 || i1 != 10 || i2 != 21 || l0 != 10 || at != 1 || !same(ln, "cccc dddd")) {
+            char why[160];
+            wsprintfA(why, "EDIT lines, autohscroll %d: %d lines, 1 at %d, 2 at %d, length %d, line of 16: %d, \"%s\"", hs, n, i1,
+                      i2, l0, at, ln);
+            fail(239, why);
+        }
+        if (GetWindowTextLengthA(ed) != (int)sizeof text - 1)
+            fail(239, "a broken line leaves the text alone");
+        if (!hs) {                              /* wider: everything fits */
+            SetWindowPos(ed, NULL, 0, 0, sz.cx * 3, sz.cy * 8, SWP_NOMOVE | SWP_NOZORDER);
+            if (SendMessageA(ed, EM_GETLINECOUNT, 0, 0) != 2)
+                fail(239, "EDIT lines after WM_SIZE");
+        }
+        DestroyWindow(ed);
+    }
+}
+
+/* the button Enter presses has the BS_DEFPUSHBUTTON style */
+static BOOL CALLBACK defbtn_proc(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    return m == WM_INITDIALOG;
+}
+static int btn_type(HWND d, int id) { return (int)(GetWindowLongA(GetDlgItem(d, id), GWL_STYLE) & 0xF); }
+
+static void test_default_button(HWND parent, HINSTANCE inst)
+{
+    /* 2 (first in the tab order) and 1, the default button */
+    static const struct { DWORD st, ex; WORD n; short x, y, cx, cy; WORD menu, cls, title;
+        struct __attribute__((packed)) { DWORD st, ex; short x, y, cx, cy; WORD id, c0, c1, t, extra; } __attribute__((aligned(4))) i[2];
+    } __attribute__((packed, aligned(4))) t = {
+        WS_POPUP | WS_CAPTION, 0, 2, 0, 0, 100, 40, 0, 0, 0, {
+        { WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 50, 5, 40, 14, IDCANCEL, 0xFFFF, 0x80, 0, 0 },
+        { WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON, 0, 5, 5, 40, 14, IDOK, 0xFFFF, 0x80, 0, 0 } } };
+    HWND d = CreateDialogIndirectParamA(inst, (LPCDLGTEMPLATEA)&t, parent, defbtn_proc, 0);
+    if (!d)
+        fail(240, "CreateDialogIndirectParam");
+    ShowWindow(d, SW_SHOW);
+    if (GetFocus() != GetDlgItem(d, IDCANCEL) || btn_type(d, IDCANCEL) != BS_DEFPUSHBUTTON || btn_type(d, IDOK) != BS_PUSHBUTTON)
+        fail(240, "the focused button is drawn as the default one");
+    MSG k = { GetFocus(), WM_KEYDOWN, VK_TAB, 0x000F0001, 0, { 0, 0 } };
+    IsDialogMessageA(d, &k);
+    if (GetFocus() != GetDlgItem(d, IDOK) || btn_type(d, IDCANCEL) != BS_PUSHBUTTON || btn_type(d, IDOK) != BS_DEFPUSHBUTTON)
+        fail(240, "Tab moves the default look");
+    DestroyWindow(d);
+}
+
 static HWND test_edit(HWND w, HINSTANCE inst)
 {
     test_edit_codes(w, inst);
+    test_edit_wrap(w, inst);
+    test_default_button(w, inst);
     HWND ed = CreateWindowExA(WS_EX_CLIENTEDGE, "Edit", "hello", WS_CHILD | WS_VISIBLE | ES_AUTOHSCROLL, 10, 60, 120, 24, w, (HMENU)10, inst, NULL);
     char tx[32];
     if (!ed || GetWindowTextA(ed, tx, sizeof tx) != 5 || !same(tx, "hello"))
@@ -1359,6 +1460,7 @@ void __stdcall start(void)
     test_animate_thread(inst);
     test_halftone();
     test_mpr();
+    test_tapi();
     test_cursors();
     test_dragdrop(w);
     test_win98_extras(w);

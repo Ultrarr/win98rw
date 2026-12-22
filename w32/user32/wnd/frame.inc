@@ -38,36 +38,36 @@ static void caption_icon_rect(struct wnd *w, RECT *r)
     rc_set(r, b + 1, b + (cap_h(w) - 1 - 16) / 2, b + 17, b + (cap_h(w) - 1 - 16) / 2 + 16);
 }
 
-static void dot(HDC dc, int x, int y, int cx, int cy)
+static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
 {
     RECT r;
     rc_set(&r, x, y, x + cx, y + cy);
-    FillRect(dc, &r, GetStockObject(BLACK_BRUSH));
+    FillRect(dc, &r, b);
 }
 
 /* The signs on the title buttons, of rectangles: the first window after a
  * cold start would read GDI32's line drawing from the disk for them */
-static void glyph(HDC dc, const RECT *r, int kind)
+static void glyph(HDC dc, const RECT *r, int kind, HBRUSH ink)
 {
     int x = r->left + (r->right - r->left - 8) / 2, y = r->top + (r->bottom - r->top - 7) / 2;
     if (kind == 0) {                    /* close: an x two pixels thick */
         for (int i = 0; i < 7; i++) {
-            dot(dc, x + i, y + i, 2, 1);
+            dot(dc, x + i, y + i, 2, 1, ink);
             if (i != 3)
-                dot(dc, x + 6 - i, y + i, 2, 1);
+                dot(dc, x + 6 - i, y + i, 2, 1, ink);
         }
     } else if (kind == 1) {             /* maximize */
         RECT b; rc_set(&b, x, y, x + 9, y + 8);
-        FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
-        dot(dc, x, y + 1, 9, 1);
+        FrameRect(dc, &b, ink);
+        dot(dc, x, y + 1, 9, 1, ink);
     } else if (kind == 2) {             /* minimize */
-        dot(dc, x + 1, y + 5, 6, 2);
+        dot(dc, x + 1, y + 5, 6, 2, ink);
     } else {                            /* restore */
         RECT b; rc_set(&b, x + 2, y, x + 9, y + 5);
-        FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
+        FrameRect(dc, &b, ink);
         rc_set(&b, x, y + 3, x + 7, y + 8);
         FillRect(dc, &b, sysbrush(COLOR_BTNFACE));
-        FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
+        FrameRect(dc, &b, ink);
     }
 }
 
@@ -130,12 +130,18 @@ static void nc_draw(struct wnd *w)
         SelectObject(dc, of);
         if (w->style & WS_SYSMENU) {
             draw_button_face(dc, &cl, 0, 0);
-            glyph(dc, &cl, 0);
+            if (sysmenu_no_close(w->h)) {
+                RECT lit = cl;
+                rc_off(&lit, 1, 1);
+                glyph(dc, &lit, 0, sysbrush(COLOR_BTNHIGHLIGHT));
+                glyph(dc, &cl, 0, sysbrush(COLOR_BTNSHADOW));
+            } else
+                glyph(dc, &cl, 0, GetStockObject(BLACK_BRUSH));
             if (!rc_empty(&mx)) {
                 draw_button_face(dc, &mx, 0, 0);
-                glyph(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1);
+                glyph(dc, &mx, (w->style & WS_MAXIMIZE) ? 3 : 1, GetStockObject(BLACK_BRUSH));
                 draw_button_face(dc, &mn, 0, 0);
-                glyph(dc, &mn, 2);
+                glyph(dc, &mn, 2, GetStockObject(BLACK_BRUSH));
             }
         }
         r.top = cap.bottom + 1;

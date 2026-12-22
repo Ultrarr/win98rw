@@ -190,6 +190,14 @@ $(eval $(call pe_objects,MPR,w32/mpr/mpr.c w32/lib/mini.c,$(GUIFLAGS) -Os))
 $(B)/MPR.DLL: $(MPR_OBJS)
 	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0xBF330000 -Wl,-e,_DllMain@12 -o $@ $(MPR_OBJS) -lkernel32 -lgcc
 
+# TAPI32.DLL (the Telephony API of a system without a telephony device):
+# what games with modem play import. Not in the shared arena: who has
+# called lineInitialize is each process's own matter.
+
+$(eval $(call pe_objects,TAPI32,w32/tapi32/tapi32.c w32/lib/mini.c,$(GUIFLAGS) -Os))
+$(B)/TAPI32.DLL: $(TAPI32_OBJS)
+	$(MINGW) $(GUIFLAGS) -Os -Wl,--image-base,0x73200000 -Wl,-e,_DllMain@12 -o $@ $(TAPI32_OBJS) -lkernel32 -lgcc
+
 # LZ32.DLL: expanding files packed by COMPRESS.EXE (SZDD), for the
 # installers of the time; process memory, its handle table is per process
 

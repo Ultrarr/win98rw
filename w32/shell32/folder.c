@@ -1,10 +1,11 @@
 /* SHELL32.DLL for win98rw: the shell namespace as IShellFolder objects.
  *
- * Our item ID lists hold one SHITEMID with a path (shell32.c): the empty
- * list is the desktop, which here is also My Computer, so its children
- * are the drives ("C:\"). Any other folder is a file system directory
- * whose children are its entries, each a relative list holding just the
- * entry's name; ILCombine joins them back into a path. What folder
+ * Our item ID lists hold one SHITEMID with a path (shell32.c); the empty
+ * list is the desktop. Its children are My Computer (MYCOMP_ITEM) and what
+ * the Desktop directory holds, as whole paths; My Computer's are the
+ * drives ("C:\"). Any other folder is a file system directory whose
+ * children are its entries, each a relative list holding just the entry's
+ * name; ILCombine joins them back into a path. What folder
  * browsers and installers ask for is here: enumerate (folders, files,
  * hidden), bind to a child, display names, attributes, parse a path and
  * compare. Views, UI objects and renaming are not.
@@ -28,7 +29,7 @@ OLE(IID_IEnumIDList, 0x000214f2);
 struct folder {
     IShellFolder i;
     LONG refs;
-    char path[MAX_PATH];        /* "" for the desktop (the drives) */
+    char path[MAX_PATH];        /* "" the desktop, MYCOMP_ITEM My Computer */
 };
 
 struct idenum {
@@ -37,7 +38,8 @@ struct idenum {
     char path[MAX_PATH];
     DWORD flags;
     HANDLE find;                /* file system: the search; INVALID before the first */
-    int drive, done;            /* desktop: the next drive letter */
+    int drive, done;            /* My Computer: the next drive letter */
+    int desktop;                /* path is the Desktop directory: 1 before My Computer, 2 after */
 };
 
 static const IShellFolderVtbl folder_vt;
@@ -51,22 +53,25 @@ static void pcat(char *d, const char *s)
     strncpy_(d + l, s, MAX_PATH - l);
 }
 
-/* the path a list relative to folder f names, into out */
+/* the path a list relative to folder f starts from */
+static const char *base_of(const struct folder *f)
+{
+    return strcmp_(f->path, MYCOMP_ITEM) ? f->path : "";
+}
+
+/* the path a list relative to folder f names, into out; 0 for My Computer
+ * and the desktop */
 static int rel_path(const struct folder *f, LPCITEMIDLIST l, char *out)
 {
-    const u8 *p = (const u8 *)l;
-    if (!p || *(const u16 *)p < 3) {
-        strncpy_(out, f->path, MAX_PATH);
-        return 1;
-    }
-    const char *name = (const char *)p + 2;
-    if (!f->path[0] || (name[0] && name[1] == ':'))
-        strncpy_(out, name, MAX_PATH);  /* a drive, or already whole */
-    else {
-        strncpy_(out, f->path, MAX_PATH);
-        pcat(out, name);
-    }
+    pidl_path(l, base_of(f), out);
     return out[0] != 0;
+}
+
+/* a list that ends at My Computer, not at the desktop */
+static int is_mycomp(const struct folder *f, LPCITEMIDLIST l)
+{
+    char p[MAX_PATH];
+    return (pidl_path(l, base_of(f), p) || f->path[0]) && !p[0];
 }
 
 static HRESULT folder_new(const char *path, REFIID riid, void **out)
@@ -114,8 +119,15 @@ static int e_one(struct idenum *e, char *name)
 {
     if (e->done)
         return 0;
+    if (e->desktop == 1) {
+        e->desktop = 2;
+        if (e->flags & SHCONTF_FOLDERS) {
+            strncpy_(name, MYCOMP_ITEM, MAX_PATH);
+            return 1;
+        }
+    }
     if (!e->path[0]) {
-        DWORD m = GetLogicalDrives();
+        DWORD m = e->desktop ? 0 : GetLogicalDrives();
         while (e->drive < 26) {
             int d = e->drive++;
             if (m >> d & 1) {
@@ -154,7 +166,11 @@ static int e_one(struct idenum *e, char *name)
         int dir = (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
         if (dir ? !(e->flags & SHCONTF_FOLDERS) : !(e->flags & SHCONTF_NONFOLDERS))
             continue;
-        strncpy_(name, fd.cFileName, MAX_PATH);
+        if (e->desktop) {
+            strncpy_(name, e->path, MAX_PATH);
+            pcat(name, fd.cFileName);
+        } else
+            strncpy_(name, fd.cFileName, MAX_PATH);
         return 1;
     }
 }
@@ -193,6 +209,8 @@ static HRESULT STDMETHODCALLTYPE e_reset(IEnumIDList *t)
     e->find = INVALID_HANDLE_VALUE;
     e->drive = 0;
     e->done = 0;
+    if (e->desktop)
+        e->desktop = 1;
     return S_OK;
 }
 
@@ -241,7 +259,13 @@ static HRESULT STDMETHODCALLTYPE f_parse(IShellFolder *t, HWND h, LPBC bc, LPOLE
     *out = NULL;
     if (!WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL))
         return E_INVALIDARG;
-    if ((a[0] && a[1] == ':') || (a[0] == '\\' && a[1] == '\\') || !F(t)->path[0])
+    if (!stricmp_(a, MYCOMP_ITEM)) {
+        *out = pidl_of_path(MYCOMP_ITEM);
+        if (attr)
+            *attr &= SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    if ((a[0] && a[1] == ':') || (a[0] == '\\' && a[1] == '\\') || !base_of(F(t))[0])
         strncpy_(p, a, sizeof p);
     else {
         strncpy_(p, F(t)->path, sizeof p);
@@ -276,7 +300,11 @@ static HRESULT STDMETHODCALLTYPE f_enum(IShellFolder *t, HWND h, DWORD flags, LP
         return E_OUTOFMEMORY;
     e->i.lpVtbl = (IEnumIDListVtbl *)&enum_vt;
     e->refs = 1;
-    strncpy_(e->path, F(t)->path, sizeof e->path);
+    e->desktop = !F(t)->path[0];
+    if (e->desktop)
+        SHGetSpecialFolderPathA(NULL, e->path, CSIDL_DESKTOPDIRECTORY, FALSE);
+    else
+        strncpy_(e->path, base_of(F(t)), sizeof e->path);
     e->flags = flags;
     e->find = INVALID_HANDLE_VALUE;
     *out = &e->i;
@@ -289,6 +317,8 @@ static HRESULT STDMETHODCALLTYPE f_bind(IShellFolder *t, LPCITEMIDLIST l, LPBC b
     if (!out)
         return E_POINTER;
     *out = NULL;
+    if (is_mycomp(F(t), l))
+        return folder_new(MYCOMP_ITEM, r, out);
     if (!rel_path(F(t), l, p) || !is_dir_(p))
         return E_INVALIDARG;
     return folder_new(p, r, out);
@@ -304,9 +334,9 @@ static HRESULT STDMETHODCALLTYPE f_bindstorage(IShellFolder *t, LPCITEMIDLIST l,
 static HRESULT STDMETHODCALLTYPE f_compare(IShellFolder *t, LPARAM lp, LPCITEMIDLIST a, LPCITEMIDLIST b)
 {
     char pa[MAX_PATH], pb[MAX_PATH];
-    if (!rel_path(F(t), a, pa) || !rel_path(F(t), b, pb))
+    if (!pidl_path(a, base_of(F(t)), pa) || !pidl_path(b, base_of(F(t)), pb))
         return E_INVALIDARG;
-    int da = is_dir_(pa), db = is_dir_(pb), c;
+    int da = !pa[0] || is_dir_(pa), db = !pb[0] || is_dir_(pb), c;
     if (da != db)
         c = da ? -1 : 1;
     else {
@@ -348,7 +378,8 @@ static HRESULT STDMETHODCALLTYPE f_attrs(IShellFolder *t, UINT n, LPCITEMIDLIST 
                         g |= SFGAO_REMOVABLE;
                 }
             }
-        }
+        } else if (is_mycomp(F(t), l[i]))
+            g = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
         all &= g;
     }
     *inout &= all;
@@ -368,7 +399,12 @@ static HRESULT STDMETHODCALLTYPE f_name(IShellFolder *t, LPCITEMIDLIST l, DWORD 
     char p[MAX_PATH];
     if (!out)
         return E_POINTER;
-    if (!rel_path(F(t), l, p)) {
+    if (is_mycomp(F(t), l)) {
+        if (flags & SHGDN_FORPARSING)
+            strncpy_(p, MYCOMP_ITEM, sizeof p);
+        else
+            mycomp_name(p, sizeof p);
+    } else if (!rel_path(F(t), l, p)) {
         /* the desktop itself */
         if (flags & SHGDN_FORPARSING)
             SHGetPathFromIDListA(l, p);

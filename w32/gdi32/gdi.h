@@ -30,6 +30,7 @@ struct surf {
 extern struct surf screen;
 extern RGBQUAD screen_pal[256];
 void disp_default_pal(void);
+void disp_static_pal(RGBQUAD *q);    /* the desktop's 256 colours */
 extern u32 screen_pal_gen;
 extern int screen_ready;
 extern u8 font16[256 * 16], font8[256 * 8];
@@ -225,10 +226,21 @@ int tt_abc(const struct face *f, UINT ch, ABC *abc);
 struct gpal {
     int n;
     PALETTEENTRY e[256];
-    u8 *map15;              /* 15-bit colour -> screen index as realized (32 KiB), then 4 KiB of "known" bits */
+    u8 *map15, *bg_map15;              /* 15-bit colour -> screen index as realized (32 KiB), then 4 KiB of "known" bits */
+    /* pal_place (obj.c): where the entries go in the hardware palette */
+    u8 mapped, realized;
+    int map_nostatic;       /* for these static colours, */
+    u32 map_gen;            /* looked at when the hardware palette was this one */
+    u8 slot[256], own[256]; /* an entry's place; the entry brings its colour there */
+    /* realized in the background: the places it found, on this hardware palette */
+    u8 bg_mapped, bg_slot[256];
+    u32 bg_gen;
+    u32 hw[256];            /* the colours at the places in use */
 };
+struct dc;
 int pal_nostatic(void);         /* SetSystemPaletteUse(SYSPAL_NOSTATIC) is in force */
-u32 pal_screen_index(HGDIOBJ hp, COLORREF c);   /* where c lands with hp realized; ~0: no own palette */
+u32 pal_screen_index(const struct dc *d, COLORREF c);   /* where c lands with d's palette realized; ~0: no own palette */
+void pal_claim(int all);        /* a DirectDraw palette is on the screen, or gone */
 struct gobj {
     u8 type, stock;
     u16 sel_count;
@@ -258,6 +270,7 @@ struct dc {
     HGDIOBJ self;
     struct surf *s;
     HGDIOBJ pen, brush, font, bitmap, pal;
+    int pal_bg;                 /* SelectPalette with bForceBackground */
     HBITMAP def_bitmap;
     int org_x, org_y;           /* surface position of device (0,0) */
     int vp_x, vp_y, win_x, win_y; /* viewport and window origins */
