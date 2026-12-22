@@ -78,6 +78,22 @@ the frame before the "to" point (34:21:10 for track 4 at 34:21:11);
 win98rw does the same since B06, and both answer `stopped` after the
 two-second play.
 
+CDSWAP's part `M` (`build/CDSWAP.EXE`,
+[the comparison](../cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05))
+compares the answers of `cdaudio` on an audio disc, a mixed disc and an
+empty drive. On SE, and so on win98rw:
+
+- `pause` stops the play (mode `stopped`), and `resume` then fails with
+  `MCIERR_UNSUPPORTED_FUNCTION` (274);
+- the last track and the whole disc are one frame shorter than the table
+  of contents says;
+- with no disc `media present` is false, the mode is `open`, `ready` is
+  false, the current track 1; the number of tracks, lengths, positions
+  and a play fail with `MCIERR_HARDWARE` (262);
+- `identity` is the [serial number](../cleanroom/isofs.md#audio-discs) in
+  decimal;
+- `door open` opens the tray.
+
 MCIPROBE (`build/MCIPROBE.EXE`) checks the device IDs MCI gives out. On
 SE every open device, of any type and in any process, gets the lowest ID
 from 1 that no open device has: cdaudio, waveaudio, the sequencer and a

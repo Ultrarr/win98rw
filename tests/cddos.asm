@@ -222,9 +222,9 @@ start:
         call    devreq
         cmp     word [req + 3], 0100h
         jne     .bad_audio
-        cmp     word [ctl + 1], 0
+        cmp     word [ctl + 1], 2           ; stopped, the last play "to 00:02:00" (as on SE)
         jne     .bad_audio
-        cmp     dword [ctl + 7], 0
+        cmp     dword [ctl + 7], 0200h
         je      .pass
 .bad_audio:
         mov     si, msg_audio

@@ -36,6 +36,7 @@ void notify(DWORD cbflags, DWORD_PTR cb, DWORD_PTR inst, HANDLE h, UINT msg,
             DWORD_PTR p1, DWORD_PTR p2);    /* WINMM's DriverCallback */
 FARPROC user32(const char *fn);
 FARPROC kernel32(const char *fn);
+FARPROC kernel32(const char *fn);
 void wide_from(WCHAR *d, const char *s, unsigned n);
 void ansi_from(char *d, const WCHAR *s, unsigned n);
 

@@ -366,6 +366,7 @@ void vm_raise(struct regs *r, u32 irq);
 void vm_deliver_pending(struct regs *r);
 int vm_busy_above(struct vm *v, u32 irq);  /* a more urgent virtual line in service */
 void vm_irq0(struct regs *r);
+void vm_tick_waits(void);           /* before a wait in ring 0: an IRQ 0 being handled ends at the PIC */
 void vm_irq1(struct regs *r);
 void vm_irq_kernel(u32 irq);                /* an IRQ while ring-0 code waits */
 int vm_nm(struct regs *r);                  /* #NM: lazy FPU switch */

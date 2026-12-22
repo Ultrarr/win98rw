@@ -702,6 +702,8 @@ static void tell(void)
 {
     if (rq.async && !rq.told && rq.result != 1) {
         rq.told = 1;
+        if (!rq.d && rq.result)     /* a CD: the sense is lost, it may be a new disc */
+            rq.c->changed = 1, rq.c->blocks = 0;
         kio_ended(rq.rd, rq.result);
     }
 }
@@ -1169,7 +1171,7 @@ static u32 command(struct atapi_dev *c, const u8 *cmd, void *buf, u32 len)
         return 0x40000;             /* hardware error: no sense either */
     e = (u32)(sense[2] & 15) << 16 | (u32)sense[12] << 8 | sense[13];
     if ((e >> 16) == 6)
-        c->changed = 1;
+        c->changed = 1, c->blocks = 0;
     return e ? e : 0x40000;
 }
 
@@ -1180,8 +1182,10 @@ u32 atapi_ready(u32 i)
     struct atapi_dev *c = &atapi[i];
     u8 tur[12] = { 0 };
     u32 e = command(c, tur, NULL, 0);
-    if ((e >> 16) == 6)
-        e = command(c, tur, NULL, 0);   /* the disc changed: asked once more */
+    /* A changed disc is asked about once more, and so is an empty drive:
+     * some tell the old disc's leaving first and then the new one. */
+    for (u32 t = 0; t < 2 && ((e >> 16) == 6 || (e >> 8) == 0x23A); t++)
+        e = command(c, tur, NULL, 0);
     if (e) {
         c->blocks = 0;
         return e;
@@ -1192,16 +1196,17 @@ u32 atapi_ready(u32 i)
     return 0;
 }
 
-/* the audio commands of a CD-ROM drive (MMC): READ SUB-CHANNEL (42h),
- * READ TOC (43h), PLAY AUDIO (45h), PLAY AUDIO MSF (47h), PAUSE/RESUME
- * (4Bh), STOP PLAY/SCAN (4Eh); others are refused (0x50000). For WINMM's
- * cdaudio device, through the vendor API 41Ch (kdrv.c). */
+/* the audio and door commands of a CD-ROM drive (MMC), for MSCDEX's device
+ * requests (kfs.c): START STOP UNIT (1Bh), PREVENT ALLOW MEDIUM REMOVAL
+ * (1Eh), READ SUB-CHANNEL (42h), READ TOC (43h), PLAY AUDIO (45h), PLAY
+ * AUDIO MSF (47h), PAUSE/RESUME (4Bh), STOP PLAY/SCAN (4Eh); others are
+ * refused (0x50000). */
 u32 atapi_audio(u32 i, const u8 *cdb, void *buf, u32 len)
 {
     if (i >= atapi_count)
         return 0x20000;
     switch (cdb[0]) {
-    case 0x42: case 0x43: case 0x45: case 0x47: case 0x4B: case 0x4E:
+    case 0x1B: case 0x1E: case 0x42: case 0x43: case 0x45: case 0x47: case 0x4B: case 0x4E:
         break;
     default:
         return 0x50000;
@@ -1243,9 +1248,7 @@ u32 atapi_read(u32 i, u32 lba, u32 n, void *buf)
         }
         u8 cmd[12] = { 0x28, 0, (u8)(lba >> 24), (u8)(lba >> 16), (u8)(lba >> 8), (u8)lba, 0, 0, (u8)k };
         u32 e = command(c, cmd, p, k * 2048);
-        if ((e >> 16) == 6)
-            e = command(c, cmd, p, k * 2048);
-        if (e)
+        if (e)                      /* a changed disc too: its blocks are not the ones asked for */
             return e;
         lba += k;
         n -= k;

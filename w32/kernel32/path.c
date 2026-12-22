@@ -116,8 +116,8 @@ __attribute__((noinline)) EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
     u32 c = 0;
     int e = kio_pathop(name, 0, &c, NULL, NULL, K32_WAITS());
     if (e >= 0) {
-        if (e) {
-            SETERR(dos_err((u32)e));
+        if (e) {                    /* Windows 98: no disc in the drive is "access denied" here */
+            SETERR(e == ERROR_NOT_READY ? ERROR_ACCESS_DENIED : dos_err((u32)e));
             return INVALID_FILE_ATTRIBUTES;
         }
         c &= 0x37;
@@ -509,13 +509,8 @@ static BOOL disk_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
     DWORD b = 0, c = 0, d = 0, t = 0;
     if (!free_space(root, &b, &c, &d, &t, wait))
         return FALSE;
-    if (GetDriveTypeA(root) == DRIVE_CDROM) {
-        u32 bytes = b * c;
-        t = bytes >= 2048 ? (u32)((u64)t * bytes / 2048) : t;
-        b = 1;
-        c = 2048;
+    if (GetDriveTypeA(root) == DRIVE_CDROM)
         d = 0;
-    }
     if (spc) *spc = b;
     if (bps) *bps = c;
     if (freec) *freec = d;
@@ -832,6 +827,37 @@ EXPORT UINT WINAPI GetTempFileNameA(LPCSTR path, LPCSTR prefix, UINT unique, LPS
     return 0;
 }
 
+/* win98rw: a device request (MSCDEX, INT 2Fh AX=1510h) to CD-ROM drive d
+ * (0 = A:): the header of len bytes at req, and for the IOCTLs the control
+ * block of clen bytes, whose address goes into the header. Whoever answers
+ * MSCDEX's calls does it, the kernel or a file system driver such as
+ * CDFS.VXD. The status word; 8000h: no answer. WINMM's cdaudio uses it. */
+EXPORT DWORD WINAPI W98RW_CdRequest(DWORD d, BYTE *req, DWORD len, BYTE *ctl, DWORD clen)
+{
+    if (len < 13 || len > 64 || clen > 256)
+        return 0x8000;
+    struct rm r = { 0 };
+    u8 *h = xb, *c = xb + 64;
+    memcpy(h, req, len);
+    h[0] = (u8)len;
+    h[3] = h[4] = 0;
+    if (clen) {
+        memcpy(c, ctl, clen);
+        *(u16 *)(h + 14) = xb_off(c);
+        *(u16 *)(h + 16) = boot.rmseg;
+        *(u16 *)(h + 18) = (u16)clen;
+    }
+    r.eax = 0x1510;
+    r.ecx = d;
+    r.ebx = xb_off(h);
+    r.ds = r.es = boot.rmseg;
+    if (rm_int(0x2F, &r) || !(*(u16 *)(h + 3) & 0x8100))
+        return 0x8000;
+    if (clen)
+        memcpy(ctl, c, clen);
+    return *(u16 *)(h + 3);
+}
+
 /* removable (A:, B: and DOS says so), CD-ROM (MSCDEX knows it), remote
  * (DOS says so), fixed; no drive: DRIVE_NO_ROOT_DIR */
 EXPORT UINT WINAPI GetDriveTypeA(LPCSTR root)
@@ -1085,10 +1111,20 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
     /* the label and serial number of a drive the kernel serves (games
      * find their CD by its label) */
     u32 drv = (u32)((root[0] | 0x20) - 'a');
+    u32 fl = FS_CASE_IS_PRESERVED, longest = 255, e;
     if (drv < 26 && (kio_drives(0) & (1u << drv))) {
         char lab[12];
         u32 b = drv, c = 0, d = 0, si = (u32)lab;
-        if (!k32_vcall(W98RW_FS_VOLUME, &b, &c, &d, &si, NULL)) {
+        if ((e = k32_vcall(W98RW_FS_VOLUME, &b, &c, &d, &si, NULL)) != 0) {
+            if (t == DRIVE_CDROM) { /* no disc */
+                if (serial)
+                    *serial = 0;
+                SETERR(dos_err(e));
+                return FALSE;
+            }
+        } else {
+            fl = d >> 16;
+            longest = si & 0xFFFF;
             int k = 11;
             while (k && (lab[k - 1] == ' ' || !lab[k - 1]))
                 k--;
@@ -1100,9 +1136,9 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
         }
     }
     if (maxlen)
-        *maxlen = 255;
+        *maxlen = longest;
     if (flags)
-        *flags = FS_CASE_IS_PRESERVED;
+        *flags = fl;
     if (fs && nfs)
         lstrcpynA(fs, t == DRIVE_CDROM ? "CDFS" : "FAT", (int)nfs);
     return TRUE;

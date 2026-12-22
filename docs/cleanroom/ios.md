@@ -61,13 +61,13 @@ Static assertions check the sizes and offsets that drivers depend on.
   `IOS_BD_Command_Complete` sends a request back up its callbacks;
   `IOS_Signal_Semaphore_No_Switch` signals the semaphore;
   `IOS_MapIORSToI24` and `IOS_MapIORSToI21` map the IOR status codes to
-  the DOS critical error and error codes.
+  the DOS critical error and error codes
+  ([the tables](#iors-status-codes)).
 - Our choice: `IOS_BD_Register_Device` and `IOS_Synchronous_Command`
   (Windows 3.1 block devices, "not supported" in the DDK) fail with
   carry set; `IOS_Exclusive_Access` succeeds; `IOS_Send_Next_Command`,
   `PrintLog` do nothing; `IOS_Idle_Status` reports no activity;
-  `IOS_Requestor_Service` answers every function with "no device" until
-  there is an IFSMgr to ask; `_IOS_SpinDownDrives` and
+  `_IOS_SpinDownDrives` and
   `_IOS_query_udf_mount` return 0.
 - `IOS_wait` stalls for the given number of microseconds. Our choice:
   short waits spin on the PIT count (drivers call it for bus delays,
@@ -248,7 +248,9 @@ As the DDK describes, by the DRP's registration type:
 - Queueing (the DDK). A physical DCB whose `DCB_queue_freeze` is non-zero
   does not get new requests from `IOS_SendCommand`; they wait in IOS's
   queue for the DCB, in order, until `IOS_Send_Next_Command` or an
-  `IOR_RESTART_QUEUE` request for it. A request with
+  `IOR_RESTART_QUEUE` request for it. CDVSD, which freezes the queue
+  while it polls the drive, uses neither: our choice is that IOS looks at
+  the freeze count itself at every timer tick. A request with
   `IORF_BYPASS_QUEUE` goes down at once. A synchronous request that
   waits in the queue still returns only when it has completed. Our
   choice: up to 8 DCBs at a time have queued requests; past that a
@@ -380,12 +382,26 @@ when filling in the VRP. With the tray empty, use `CDDOS /T /E`
 in place of the disc tests to check that MSCDEX exposes the drive
 and returns error 21 when asked for a volume descriptor.
 
+## IORS status codes
+
+What Windows 98 SE's `IOSMapIORSToI21` and `IOSMapIORSToI24` answer, read
+by calling both services with every status through QEMU's gdb stub (hex;
+class, action and locus are not covered):
+
+| IORS | 10 | 11 | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 1A | 1B | 1C | 1D | 1E | 1F |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| INT 21h | 1B | 1F | 1F | 1F | 1E | 1F | 16 | 14 | 15 | A3 | 1F | 1F | 0B | 08 | 1F | 13 |
+
+| IORS | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 2A | 2B |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| INT 21h | 15 | 1F | B0 | B1 | B2 | B3 | B4 | B5 | 1F | 28 | 1F | 70 |
+
+Any other error is 14h. INT 24h (AH, AL as returned): 10h 0408, 14h 100B
+(100A for a write), 16h 0103, 17h 0101, 18h and 20h 8002, 19h and 2Ah
+010F, 1Fh 0300, the others 010C.
+
 ## 12. Not yet
 
-- The CD-ROM test covers data reads through the stock block drivers,
-  with the kernel's FSD and with the stock
-  [CDFS.VXD](isofs.md#windows-98s-cdfsvxd) (G05). Disc changes and discs
-  with audio tracks on that stack remain unverified.
 - IOS does not yet send `AEP_ASSOCIATE_DCB`, `AEP_CREATE_VRP` or
   `AEP_MOUNT_NOTIFY`. `IRS_REAL_MODE_HANDOFF` and `IRS_MOUNT_NOTIFY`
   do nothing.
