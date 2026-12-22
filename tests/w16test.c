@@ -1648,6 +1648,33 @@ void __stdcall start(void)
     GetExitCodeProcess(pi.hProcess, &code);
     if (code != 42)
         fail(61, "the 16-bit program's exit code (42, or 10 + the failed check)", code);
+    /* two programs with one module name, from two directories, at once and
+     * then again: each has its own path and data (InstallShield setups) */
+    CreateDirectoryA("W16PAIR", NULL);
+    if (!CopyFileA("W16APP.EXE", "W16PAIR\\W16APP.EXE", FALSE))
+        fail(124, "a copy of W16APP.EXE", GetLastError());
+    for (int round = 0; round < 2; round++) {
+        static const char *const names[2] = { "W16APP.EXE", "W16PAIR\\W16APP.EXE" };
+        HANDLE hp[2];
+        char full[MAX_PATH], pcmd[2 * MAX_PATH + 8];
+        for (int i = 0; i < 2; i++) {
+            GetFullPathNameA(names[i], sizeof full, full, NULL);
+            wsprintfA(pcmd, "%s pair %s", full, full);
+            if (!CreateProcessA(NULL, pcmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+                fail(125, "CreateProcess of a second 16-bit program", GetLastError());
+            hp[i] = pi.hProcess;
+        }
+        for (int i = 0; i < 2; i++) {
+            WaitForSingleObject(hp[i], 20000);
+            code = 0;
+            GetExitCodeProcess(hp[i], &code);
+            if (code != 45)
+                fail(126, "two 16-bit programs of one name (45, or the failed check)", code | (u32)i << 8 | (u32)round << 12);
+            CloseHandle(hp[i]);
+        }
+    }
+    DeleteFileA("W16PAIR\\W16APP.EXE");
+    RemoveDirectoryA("W16PAIR");
     /* SETUPX's device installation from a 16-bit program: W16APP finds
      * TESTDRV.INF's second device, builds its driver lists and installs the
      * best driver again (through DRVINST); the install writes

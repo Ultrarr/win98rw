@@ -43,8 +43,13 @@ static void upname(char *d, const u8 *s, int n, int max)
     d[i] = 0;
 }
 
+/* a module by name; the calling process's own program first, since two
+ * running programs may both be called SETUP */
 struct w16mod *w16_find(const char *name)
 {
+    struct w16mod *own = w16_task_mod();
+    if (own && !stricmp_(own->name, name))
+        return own;
     for (int i = 0; i < W16_MAXMOD; i++)
         if (w16_mods[i].name[0] && !stricmp_(w16_mods[i].name, name))
             return &w16_mods[i];
@@ -78,6 +83,7 @@ static struct w16mod *slot(void)
     for (int i = 0; i < W16_MAXMOD; i++)
         if (!w16_mods[i].name[0])
             return &w16_mods[i];
+    w16_log("no room for another module (%u loaded)", W16_MAXMOD);
     return 0;
 }
 
@@ -495,7 +501,40 @@ struct w16mod *w16_open(const char *path)
     return w16_builtin(path) ? builtin_mod(path) : w16_load(path);
 }
 
-struct w16mod *w16_load(const char *path)
+static void release(struct w16mod *m)
+{
+    if (m->seg) {
+        for (int s = 0; s < m->nseg; s++) {
+            w16_sel_free(m->seg[s].sel);
+            mem_free((void *)m->seg[s].lin);
+        }
+        mem_free(m->seg);
+    }
+    mem_free(m->image);
+    memset(m, 0, sizeof *m);
+}
+
+/* the program of a task whose process has ended; the modules it imported
+ * stay loaded */
+void w16_unload_task(struct w16mod *m)
+{
+    for (int s = 0; s < m->nseg; s++)
+        w16_class_drop(m->seg[s].sel);
+    w16_res_drop(m);
+    w16_sel_free(m->hmod);
+    release(m);
+}
+
+static struct w16mod *load(const char *path, int task);
+
+struct w16mod *w16_load(const char *path) { return load(path, 0); }
+
+/* a program to run: its own copy of the module, even if one of that name
+ * is loaded. Every InstallShield 3 SETUP.EXE is called SETUP: with the
+ * loaded one a second setup ran the first one's data and path */
+struct w16mod *w16_load_task(const char *path) { return load(path, 1); }
+
+static struct w16mod *load(const char *path, int task)
 {
     u32 len = 0;
     u8 *img = read_file(path, &len);
@@ -523,7 +562,7 @@ struct w16mod *w16_load(const char *path)
     const u8 *rn = hdr(&tmp, names);
     upname(tmp.name, rn + 1, rn[0], sizeof tmp.name);
     struct w16mod *m = w16_find(tmp.name);
-    if (m) {
+    if (m && (!task || (tmp.image[ne + NE_FLAGS + 1] & (NEF_DLL >> 8)))) {
         m->refs++;
         mem_free(img);
         return m;
@@ -664,14 +703,6 @@ fail:
     /* Do not leave a partial module for a second LoadLibrary to find
      * (after running out of selectors, or a LibMain that failed; the
      * modules it imported stay loaded). */
-    if (m->seg) {
-        for (int s = 0; s < m->nseg; s++) {
-            w16_sel_free(m->seg[s].sel);
-            mem_free((void *)m->seg[s].lin);
-        }
-        mem_free(m->seg);
-    }
-    mem_free(img);
-    memset(m, 0, sizeof *m);
+    release(m);
     return 0;
 }

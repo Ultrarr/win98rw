@@ -412,6 +412,54 @@ LRESULT FAR PASCAL __export AppProc(HWND h, UINT m, WPARAM w, LPARAM l)
     return DefWindowProc(h, m, w, l);
 }
 
+/* "pair PATH": two copies of this program from two directories run at
+ * once, with one module name and one class name. Each has its own path,
+ * data and window procedure. 45 if so */
+static int hits;
+
+LRESULT FAR PASCAL __export PairProc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    if (m == WM_USER + 5) {
+        hits++;
+        return (LRESULT)w * 3;
+    }
+    return DefWindowProc(h, m, w, l);
+}
+
+static int pair(HINSTANCE inst, LPCSTR want)
+{
+    char path[128];
+    WNDCLASS wc;
+    HWND h;
+    MSG msg;
+    int n = 0;
+    DWORD t0 = GetTickCount();
+    if (hits)
+        return 70;                      /* another copy's data */
+    if (!GetModuleFileName(inst, path, sizeof path) || lstrcmpi(path, want) != 0)
+        return 71;
+    memset(&wc, 0, sizeof wc);
+    wc.lpfnWndProc = PairProc;
+    wc.hInstance = inst;
+    wc.lpszClassName = "W16PAIR";
+    if (!RegisterClass(&wc))
+        return 72;
+    h = CreateWindow("W16PAIR", "W16PAIR", WS_OVERLAPPEDWINDOW, 0, 0, 100, 80, NULL, NULL, inst, NULL);
+    if (!h)
+        return 73;
+    while (GetTickCount() - t0 < 2500) {
+        if (SendMessage(h, WM_USER + 5, 7, 0) != 21)
+            return 74;
+        if (hits != ++n)
+            return 75;
+        while (PeekMessage(&msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessage(&msg);
+    }
+    if (GetModuleHandle("W16APP") != GetModuleHandle("W16APP.EXE"))
+        return 76;
+    return 45;
+}
+
 int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
 {
     char path[128];
@@ -424,12 +472,16 @@ int PASCAL WinMain(HINSTANCE inst, HINSTANCE prev, LPSTR cmd, int show)
         return 10;
     if (lstrcmp(cmd, "devices") == 0)
         return devices();
+    if (memcmp(cmd, "pair ", 5) == 0)
+        return pair(inst, cmd + 5);
     if (lstrcmp(cmd, "dde") == 0)
         return dde(inst);
     if (lstrcmp(cmd, "progman") == 0)
         return progman(inst);
     if (lstrcmp(cmd, "hello 16") != 0)
         return cmd[0] == ' ' ? 18 : cmd[0] == 'h' ? 19 : 17;
+    if (hits++)
+        return 20;
     n = GetModuleFileName(inst, path, sizeof path);
     if (n < 10 || lstrcmpi(path + n - 10, "W16APP.EXE") != 0)
         return 11;
