@@ -167,7 +167,8 @@ static int check(int depth, LPDIRECTDRAW dd)
         note("DISPCHK: opening initial desktop");
     disp_info = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_DispInfo");
     char driver[64];
-    require_driver = GetEnvironmentVariableA("W98RW_DISPLAY", driver, sizeof driver) != 0;
+    require_driver = GetEnvironmentVariableA("W98RW_DISPLAY", driver, sizeof driver) &&
+                     lstrcmpiA(driver, "OFF") && lstrcmpiA(driver, "AUTO");
     if (require_driver && !disp_info)
         return 0;
     if (!observe("initial", NULL, dd))

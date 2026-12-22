@@ -8,7 +8,8 @@
 #define DISPDRV_KEY "win98rw\\Display"
 #define DISPDRV_DRIVER "Driver"     /* DEFAULT\drv of the driver key */
 #define DISPDRV_MARK "Mark"         /* what goes into DISPDRV_STS */
+#define DISPDRV_DIR "Dir"           /* the kernel's Windows directory, with its backslash */
 
-/* in the Windows directory: a start of the driver that has not ended */
+/* in DISPDRV_DIR: a start of the driver that has not ended */
 #define DISPDRV_STS "DISPDRV.STS"
 #endif

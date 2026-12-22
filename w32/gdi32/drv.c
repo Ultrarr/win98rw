@@ -419,10 +419,12 @@ static int join(char *out, unsigned n, const char *dir, const char *file)
     return !*file;
 }
 
+/* The kernel's directory, which is not always GetWindowsDirectory's: both
+ * sides must mean the same marker, and the same SYSTEM. */
 static int sts_path(char *out)
 {
     char dir[MAX_PATH];
-    return GetWindowsDirectoryA(dir, sizeof dir) && join(out, MAX_PATH, dir, DISPDRV_STS);
+    return installed(DISPDRV_DIR, dir, sizeof dir) && join(out, MAX_PATH, dir, DISPDRV_STS);
 }
 
 /* The installed driver starts: DISPDRV.STS is on the disk until it has
@@ -439,14 +441,18 @@ static int start_begin(void)
         return 0;
     }
     HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (f == INVALID_HANDLE_VALUE)
+    if (f == INVALID_HANDLE_VALUE) {
+        dbgout("gdi: cannot write %s: %s not started\n", path, drv_name);
         return 0;
+    }
     for (len = 0; mark[len]; len++)
         ;
     int ok = WriteFile(f, mark, len, &n, NULL) && n == len && FlushFileBuffers(f);
     ok = CloseHandle(f) && ok;
-    if (!ok)
+    if (!ok) {
+        dbgout("gdi: cannot write %s: %s not started\n", path, drv_name);
         DeleteFileA(path);
+    }
     start_open = ok;
     return ok;
 }
@@ -477,13 +483,13 @@ int drv_by_hand(void)
 /* The driver of W98RW_DISPLAY, or the installed one: 1 and drv_name */
 static int choose(void)
 {
-    char dir[MAX_PATH], file[64];
+    char dir[MAX_PATH], sys[MAX_PATH], file[64];
     DWORD n = GetEnvironmentVariableA("W98RW_DISPLAY", drv_name, sizeof drv_name);
     if (n && n < sizeof drv_name && lstrcmpiA(drv_name, "AUTO")) {
         if (lstrcmpiA(drv_name, "OFF"))
             return 1;
-    } else if (installed(DISPDRV_DRIVER, file, sizeof file) && GetSystemDirectoryA(dir, sizeof dir) &&
-               join(drv_name, sizeof drv_name, dir, file) && start_begin()) {
+    } else if (installed(DISPDRV_DRIVER, file, sizeof file) && installed(DISPDRV_DIR, dir, sizeof dir - 7) &&
+               join(sys, sizeof sys, dir, "SYSTEM") && join(drv_name, sizeof drv_name, sys, file) && start_begin()) {
         return 1;
     }
     drv_name[0] = 0;

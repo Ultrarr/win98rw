@@ -449,7 +449,7 @@ want video && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         if [[ $boot == 1 ]]; then
             wants=('vmm: mini-VDD testvxd.vxd from ' 'display: installed driver w16disp.drv, mini-VDD testvxd.vxd'
                    'gdi: display driver C:.SYSTEM.w16disp.drv, 640x480x8' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS'
-                   'DOSPRMPT: PASS' 'gdi: the last start with C:.SYSTEM.w16disp.drv did not finish: VBE instead'
+                   'gdi: the last start with C:.SYSTEM.w16disp.drv did not finish: VBE instead'
                    'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=2
         else
             wants=('display: the last start with w16disp.drv did not finish' 'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=1

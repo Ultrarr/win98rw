@@ -146,5 +146,6 @@ void dispdrv_end(const char *const *files, u32 n)
         return;
     reg_set_str(k, DISPDRV_DRIVER, drv);
     reg_set_str(k, DISPDRV_MARK, mark);
+    reg_set_str(k, DISPDRV_DIR, vmm_windir());
     kprintf("display: installed driver %s, mini-VDD %s\n", drv, mini[0] ? mini : "none");
 }

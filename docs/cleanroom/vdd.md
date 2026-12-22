@@ -60,12 +60,14 @@ Windows has `VGA.DRV`:
    once if it is already among them, and gets the
    [display node](#display-devnode-notification).
 5. When it has started, `HKEY_DYN_DATA\win98rw\Display` gets `Driver`
-   (the `.DRV`) and `Mark` (the text of the marker, below). GDI32
-   enables that `.DRV` from `WINDOWS\SYSTEM` for the desktop. Without
+   (the `.DRV`), `Mark` (the text of the marker, below) and `Dir` (the
+   kernel's Windows directory, which `GetWindowsDirectory` need not
+   report). GDI32 enables that `.DRV` from `SYSTEM` in `Dir` for the
+   desktop. Without
    the value, or when loading or Enable fails, it sets a VBE mode in the
    same start. If Enable succeeded with a mode GDI32 cannot draw in, the
    driver's Disable runs first.
-6. `DISPDRV.STS` in the Windows directory marks a start under way: the
+6. `DISPDRV.STS` in `Dir` marks a start under way: the
    node's id and the `.DRV`, a line each. The kernel writes it and
    flushes the disk before the mini-VDD loads and deletes it when the
    VxDs have started. GDI32 does the same around the `.DRV`: it deletes
