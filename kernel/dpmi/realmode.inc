@@ -188,6 +188,7 @@ static void done_dosalloc(struct regs *r, const struct regs *v, struct ctx *c)
         return;
     }
     u16 seg = (u16)v->eax;
+    own_by(r);
     u16 sel = new_sel((u32)seg << 4, c->arg * 16 - 1, 0xF2, 0);
     SET16(r->eax, seg);
     SET16(r->edx, sel);

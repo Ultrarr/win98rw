@@ -206,7 +206,7 @@ program in a DOS window nothing is allocated.
   handler (or reflects to real mode); one that comes while it is in real
   mode (a DOS call, a 0300h call) and is hooked in protected mode goes up
   to the handler on a locked stack and back down. Real-mode callbacks
-  (INT 31h AX=0303h/0304h, 16 per VM) take a real-mode far call into
+  (INT 31h AX=0303h/0304h, 32 per VM) take a real-mode far call into
   the client.
 - A hardware interrupt that the client's handler passes on to the
   host's default handler (a DOS extender's timer handler chaining down)
@@ -307,17 +307,45 @@ Committee, 1991) and Intel's documentation of V86 mode and IOPL, see
 Tests (main group): `DOSPRMPT /T` types `DPMITEST /T` into its window
 (16- and 32-bit clients, ports, CLI/STI, a timer IRQ that comes while the
 client is in real mode, a real-mode callback, a nested client) and runs Open Watcom's
-`WMAKE.EXE` under `DOS4GW.EXE` (`C:\W4G` on `test.img`, fetched by
+`WMAKE.EXE` under `DOS4GW.EXE`, which starts a second `WMAKE` (`C:\W4G` on `test.img`, fetched by
 `scripts/dos4gw.sh`); `GUITEST` starts `DPMITEST.COM` with
 `CreateProcess`, which opens a DOS window for it.
 
+### A program started by a DPMI client
+
 A client's program may start another DPMI program while it waits in real
 mode (Fallout's DOS installer, under DOS/4GW, starts `SOUND.EXE`, under
-DOS/4GW too): the new program gets a nested host with an LDT and a client
-range of its own, and when it ends the outer client's are mapped back
-(`host_new`, `host_end`; DPMITEST check 18 starts a copy of itself with
-`/N`). The outer client's protected-mode interrupt handlers do not run
-while the inner one does.
+DOS/4GW too). When both are 32-bit or both 16-bit clients the new one
+joins the VM's host, as in a Windows 98 DOS box
+([comparison](testing/dos.md#a-dpmi-program-started-by-another)):
+
+- They share the LDT, the protected-mode interrupt vectors, the exception
+  handlers and the client address range. The outer client's handlers go
+  on taking interrupts, INT n and exceptions in the inner one. INT 31h
+  AX=0204h and 0202h give them to the inner client, whose own handlers
+  can chain to them. The outer client's real-mode callbacks work too.
+- What belongs to one client waits in a `struct dpmi_outer`
+  (`client_push`, `client_pop` in `kernel/dpmi/hosts.inc`): the PSP and
+  real-mode stack, the DTA, the interrupt flag, the real-mode vectors it
+  set.
+- Descriptors and memory blocks carry their owner: the client whose code
+  asked for them, also when that is the outer client's interrupt handler.
+  The inner client's go when it ends.
+- A vector or exception handler that then still points into the inner
+  client's code gets back its value from before. Windows 98 leaves both
+  the vector and the descriptors in place. This is our choice, as the
+  code behind them is gone.
+- The inner client may allocate as much memory as a first one could, on
+  top of what the outer one has.
+
+A client of the other size is refused by Windows 98 (the mode switch
+returns CF). Here it runs, also our choice, with a host of its own
+(`host_new`, `host_end`). The outer client's handlers do not run
+meanwhile, since their interrupt frames have the other size. A sound card
+interrupt that comes then goes to real mode, and the outer program's
+sound may not go on afterwards.
+
+DPMITEST checks 18 and 28 start a copy of DPMITEST with `/N`.
 
 A DOS VM's client gets memory blocks (0501h) at the lowest free range
 that fits, so a block freed and allocated again with the same size comes

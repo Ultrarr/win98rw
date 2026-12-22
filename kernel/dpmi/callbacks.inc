@@ -114,7 +114,7 @@ static void rmcb_hit(struct regs *r)
     poke16(s + 42, (u16)r->eip); poke16(s + 44, (u16)r->cs);
     poke16(s + 46, (u16)r->esp); poke16(s + 48, (u16)r->ss);
     if (!H->rmcb_ss)
-        H->rmcb_ss = new_sel(0, 0xFFFF, 0xF2, 0);
+        H->rmcb_ss = host_sel(0, 0xFFFF, 0xF2, 0);
     u64 *d = H->rmcb_ss ? sel_desc(H->rmcb_ss) : NULL;
     u16 rss = (u16)r->ss, rsp = (u16)r->esp;
     if (!d || !up_enter(r, H->rmcb[i].sel, H->rmcb[i].off, STUB_CBRET)) {

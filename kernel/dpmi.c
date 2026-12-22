@@ -187,9 +187,27 @@ int dpmi_debug_trap(struct regs *r)
     return !(r->eflags & EFL_VM) && !H->exc_hsel[1] && is_default(1);
 }
 
-/* ldt_used records the allocator. Zero means the slot is free. */
+/* ldt_used records the allocator. Zero means the slot is free. A client
+ * that another one of the same size started has a number of its own above
+ * LDT_VXD: what it leaves goes when it ends, the rest of the table is the
+ * outer clients'. The blocks' used byte has the same numbers. */
 #define LDT_CLIENT 1
 #define LDT_VXD 2
+#define NEST_OWNER(n) ((u8)((n) ? LDT_VXD + (n) : LDT_CLIENT))
+
+static int sel_owned(u32 sel, u8 own)
+{
+    return (sel & 4) && LDT_IDX(sel & 0xFFFF) < LDT_ENTRIES && H->ldt_used[LDT_IDX(sel & 0xFFFF)] == own;
+}
+
+/* What the client code at r allocates next is its own: the innermost
+ * client's, or an outer one's whose interrupt handler runs meanwhile. */
+static void own_by(const struct regs *r)
+{
+    u32 i = LDT_IDX(r->cs & 0xFFFF);
+    u8 o = (r->cs & 4) && i < LDT_ENTRIES ? H->ldt_used[i] : 0;
+    H->own = o && o != LDT_VXD ? o : NEST_OWNER(H->nest);
+}
 
 /* The first 16 descriptors are kept for INT 31h AX=000Dh (as DPMI 0.9
  * has it), unless all others are taken. */
@@ -202,7 +220,7 @@ static int ldt_alloc_from(u32 n, u32 first)
             k++;
         if (k == n) {
             for (k = 0; k < n; k++) {
-                H->ldt_used[i + k] = LDT_CLIENT;
+                H->ldt_used[i + k] = H->own;
                 H->ldt[i + k] = seg_desc(0, 0, 0xF2, 0x4);
             }
             return (int)i;
@@ -330,6 +348,15 @@ static u16 new_sel(u32 base, u32 limit, u8 access, u8 flags)
     return LDT_SEL((u32)i);
 }
 
+/* the same for the host's own use: it stays until the first client ends */
+static u16 host_sel(u32 base, u32 limit, u8 access, u8 flags)
+{
+    u16 sel = new_sel(base, limit, access, flags);
+    if (sel)
+        H->ldt_used[LDT_IDX(sel)] = LDT_CLIENT;
+    return sel;
+}
+
 /* A client may only create ring-3 code/data descriptors. */
 static int desc_ok(u64 d)
 {
@@ -347,6 +374,7 @@ u16 seg_sel(u16 seg)
             return H->seg_cache_sel[i];
     u16 sel = new_sel((u32)seg << 4, 0xFFFF, 0xF2, 0);
     if (sel && H->nseg_cache < 32) {
+        H->ldt_used[LDT_IDX(sel)] = LDT_CLIENT;     /* the next one to ask gets it too */
         H->seg_cache_seg[H->nseg_cache] = seg;
         H->seg_cache_sel[H->nseg_cache++] = sel;
     }
@@ -669,17 +697,23 @@ void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip)
 
 static void enter_pm(struct regs *r)
 {
-    /* A DOS VM's program gets a host of its own, and so does a program
-     * that a client started while it waits in real mode (host_new). In
-     * the system VM a program KERNEL32 started gets the machine
-     * (dosrun_out), others are refused. */
-    if (vm_cur->id != 1 && (!vm_cur->dh || (vm_cur->dh == H && H->active && H->depth)) && !host_new(vm_cur)) {
+    /* A DOS VM's program gets a host. A program that a client started
+     * shares it when it is of the same size (client_push), and gets
+     * another one otherwise (host_new). In the system VM a program
+     * KERNEL32 started gets the machine (dosrun_out), others are refused. */
+    int nested = DOSHOST && H->active && H->cl.bits32 == (int)(r->eax & 1);
+    if (nested && !client_push()) {
+        set_cf(r, 1);
+        v86_retf(r);
+        return;
+    }
+    if (!nested && vm_cur->id != 1 && (!vm_cur->dh || (vm_cur->dh == H && H->active && H->depth)) && !host_new(vm_cur)) {
         kprintf("dpmi: no memory for VM %u's host\n", vm_cur->id);
         set_cf(r, 1);
         v86_retf(r);
         return;
     }
-    if (H->active && (DOSHOST || !dosrun_out(r))) {
+    if (!nested && H->active && (DOSHOST || !dosrun_out(r))) {
         set_cf(r, 1);
         v86_retf(r);
         return;
@@ -695,7 +729,8 @@ static void enter_pm(struct regs *r)
     H->cl.psp = client_psp();
     H->cl.env_seg = peek16(((uptr)H->cl.psp << 4) + 0x2C);
 
-    for (u32 v = 0; v < 256; v++) {
+    H->own = NEST_OWNER(H->nest);
+    for (u32 v = 0; !nested && v < 256; v++) {
         H->pmvec_sel[v] = vxd_sel[v] ? vxd_sel[v] : SEL_HOSTCODE;
         H->pmvec_off[v] = vxd_sel[v] ? vxd_off[v] : v * 4;
     }
@@ -710,10 +745,14 @@ static void enter_pm(struct regs *r)
     H->active = 1;
     if (!DOSHOST)
         dpmi_vm = vm_cur;
-    ct_reset();                     /* the client is thread 0, and it runs */
-    H->exc_eip = 0;
-    H->open_len = 0;
-    if (UPCALLS) {
+    if (nested) {
+        H->vif = (r->eflags & EFL_IF) != 0;
+    } else {
+        ct_reset();                 /* the client is thread 0, and it runs */
+        H->exc_eip = 0;
+        H->open_len = 0;
+    }
+    if (UPCALLS && !nested) {
         /* the locked stack for interrupts and callbacks from real mode */
         u32 lin;
         H->vif = (r->eflags & EFL_IF) != 0;
@@ -727,8 +766,8 @@ static void enter_pm(struct regs *r)
         if (!H->cl.bits32 && mem_alloc(UP_STACK, &lin))
             H->exc_sel = new_sel(lin, UP_STACK - 1, 0xF2, 0);
     }
-    kprintf("dpmi: %u-bit client, PSP %x, VM %u, entering protected mode\n",
-            H->cl.bits32 ? 32 : 16, H->cl.psp, vm_cur->id);
+    kprintf("dpmi: %u-bit client, PSP %x, VM %u, entering protected mode%s\n",
+            H->cl.bits32 ? 32 : 16, H->cl.psp, vm_cur->id, nested ? ", nested" : "");
     vm_vcpi_dpmi();
     vmm_pm_app(1, H->cl.bits32);
 
@@ -833,7 +872,7 @@ u16 dpmi_nest_stack(u32 *top)
         mm_user_range(nest_lin, NEST_STACK);
     }
     if (!H->nest_sel)
-        H->nest_sel = new_sel(nest_lin, NEST_STACK - 1, 0xF2, 0);
+        H->nest_sel = host_sel(nest_lin, NEST_STACK - 1, 0xF2, 0);
     *top = NEST_STACK - 16;
     return H->nest_sel;
 }

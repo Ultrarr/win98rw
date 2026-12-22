@@ -19,7 +19,7 @@
 | `VCPITEST` | `tests/vcpitest.asm` | VCPI 1.0: the functions, 200 switches into a protected mode of its own and back, none with a second VM ([VCPI.md](../VCPI.md#tests)) |
 | `ARBTEST` | `tests/arbtest.asm` | the sound card for one VM at a time: a second VM takes the Sound Blaster, this one does not see it, then gets it when that VM ends ([SOUNDARB.md](../SOUNDARB.md)) |
 | `PICTEST` | `tests/pictest.asm` | moving the PIC base to 50h and back |
-| `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client, descriptors (including 000Dh), memory, IRQs, exceptions, watchpoints and real-mode calls (including stack words through 0301h). With `/B` and `/K` the host ends a client with a bad stack and DOS continues. [DOS windows](../DOSRUN.md#dpmi-in-dos-windows) also test a timer IRQ in real mode, a real-mode callback, video mode through 0302h, conventional memory, nesting (`/N`), block reuse, limits, critical sections and titles. `/D` runs the IRQ and callback checks in VM 1 for `DRUNTEST`. |
+| `DPMITEST` | `tests/dpmitest.asm` | 32-bit DPMI client, descriptors (including 000Dh), memory, IRQs, exceptions, watchpoints and real-mode calls (including stack words through 0301h). With `/B` and `/K` the host ends a client with a bad stack and DOS continues. [DOS windows](../DOSRUN.md#dpmi-in-dos-windows) also test a timer IRQ in real mode, a real-mode callback, video mode through 0302h, conventional memory, nesting with the outer client's timer handler (`/N`), block reuse, limits, critical sections and titles. `/D` runs the IRQ and callback checks in VM 1 for `DRUNTEST`. |
 | `VMTEST` | `tests/vmtest.asm` | two VMs: shared DOS, separate timers and current directories, screen switching |
 | `DOSWTEST` | `tests/doswtest.asm` | DOS windows for the GUI (INT 2Fh AH=D9h); a key left unread in the keyboard controller still comes |
 | `VXDTEST` + `TESTVXD.VXD` | `tests/vxdtest.asm`, `tests/testvxd.asm` | VMM services, V86 API, INT and port trapping, VPICD, the Sound Blaster node in CONFIGMG, VXDLDR, semaphores, V86MMGR; TESTVXD also answers the mini-VDD's `GET_VDD_BANK` for `HALTEST /B /A` |
@@ -71,6 +71,7 @@
 
 | Test | Source | What it checks |
 |---|---|---|
+| `NESTPROB` | `tests/nestprob.asm` | which interrupts and exceptions an outer DPMI client gets while a nested one runs, [compared with Windows 98 SE](../testing/dos.md#a-dpmi-program-started-by-another) |
 | `TASKPROB` | `tools/taskprobe/taskprobe.c` | who may take the foreground and which windows have a taskbar button, [compared with Windows 98 SE](../testing/shell.md#foreground-and-taskbar-buttons) |
 | `PENPROBE /T /C` | `tools/penprobe/penprobe.c` | compares GDI output for styled and wide pens with the [reference cases](../cleanroom/pens.md) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |

@@ -6,7 +6,8 @@
 ; In a DOS window it also checks that the program got at least 470 KiB of
 ; conventional memory (check 17), and starts a copy of itself that becomes
 ; a DPMI client too while this one waits in real mode (check 18, a nested
-; client: /N makes the copy exit with code 42 once in protected mode), and
+; client: /N makes the copy exit with code 42 once in protected mode; this
+; one's timer handler has to run meanwhile, check 28), and
 ; that a freed block comes back at its address (check 19) and that its
 ; DPMI memory has a limit (check 23). Everywhere it also checks that a
 ; timer IRQ chained to the host keeps registers and flags (20), exception
@@ -125,7 +126,29 @@ pm16:
         call    print                   ; INT 21h/02h reflected to real mode
         cmp     byte [nested], 0
         je      .outer
-        mov     ax, 4C2Ah               ; the nested copy: protected mode reached
+        ; the nested copy: the timer goes on to the outer copy's handler
+        ; for 4 ticks in protected mode here; then it ends with a handler
+        ; of its own still set
+        sti
+        mov     ax, 40h
+        mov     es, ax
+        mov     dx, [es:6Ch]
+        mov     ecx, 40000000h
+.nw:    mov     ax, [es:6Ch]
+        sub     ax, dx
+        cmp     ax, 4
+        jae     .ngot
+        dec     ecx
+        jnz     .nw
+        mov     ax, 4C2Bh               ; no ticks
+        int     21h
+.ngot:  cli
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, cs
+        mov     edx, timer32
+        int     31h
+        mov     ax, 4C2Ah
         int     21h
 .outer:
 
@@ -778,7 +801,20 @@ pm32:
         ; 0300h, enters protected mode while this client waits in real
         ; mode (a nested client: Fallout's DOS installer, under DOS/4GW,
         ; starts SOUND.EXE, under DOS/4GW too). This client goes on
-        ; after it with its own descriptors.
+        ; after it with its own descriptors. Its timer handler runs
+        ; while the copy is in protected mode, and is still set after it
+        ; (NESTPROB compares the details with Windows 98).
+        mov     ax, 0204h
+        mov     bl, 08h
+        int     31h
+        mov     [old8], edx
+        mov     [old8+4], cx
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [code32]
+        mov     edx, timer32
+        int     31h
+        mov     dword [ticks], 0
         call    clear_rmcs
         mov     ax, [rmseg]
         mov     [rm_ds], ax
@@ -790,7 +826,27 @@ pm32:
         mov     dword [rm_edx], selfpath
         mov     dword [rm_ebx], execpb
         call    rm_int21
-        jc      .f18
+        setc    bh
+        mov     ecx, [ticks]
+        mov     [ticks18], ecx
+        push    ebx
+        mov     ax, 0204h               ; still ours?
+        mov     bl, 08h
+        int     31h
+        cmp     edx, timer32
+        jne     .v18
+        cmp     cx, [code32]
+.v18:   pop     ebx
+        setne   bl
+        push    ebx
+        mov     ax, 0205h
+        mov     bl, 08h
+        mov     cx, [old8+4]
+        mov     edx, [old8]
+        int     31h
+        pop     ebx
+        test    bx, bx
+        jnz     .f18
         test    byte [rm_flags], 1
         jnz     .f18
         call    clear_rmcs
@@ -799,6 +855,8 @@ pm32:
         jc      .f18
         cmp     byte [rm_eax], 42
         jne     .f18
+        cmp     dword [ticks18], 3
+        jb      .f28
         mov     ax, 0006h               ; our descriptors are ours again
         mov     bx, [code32]
         int     31h
@@ -810,6 +868,8 @@ pm32:
         cmp     ecx, eax
         jne     .f18
         mov     esi, msg_nest
+        call    print32
+        mov     esi, msg_nestirq
         call    print32
 
         ; 19: a block freed and allocated again with the same size comes
@@ -874,6 +934,9 @@ pm32:
         jmp     fail32
 .f18:   mov     al, 18
         mov     esi, msg_f18
+        jmp     fail32
+.f28:   mov     al, 28
+        mov     esi, msg_f28
         jmp     fail32
 .f19b:  pop     dword [mem_handle]
 .f19:   mov     al, 19
@@ -1196,6 +1259,8 @@ msg_f17    db 'FAIL 17: less than 470 KiB of conventional memory in the DOS wind
 msg_vbios  db 'INT 10h through 0302h sets a mode the DOS window shows', 13, 10, 0
 msg_f16    db 'FAIL 16: INT 10h through 0302h in a DOS window', 13, 10, 0
 msg_nest   db 'DPMITEST: a nested client ran', 13, 10, 0
+msg_nestirq db 'DPMITEST: the outer client', 39, 's timer handler ran meanwhile', 13, 10, 0
+msg_f28    db 'FAIL 28: no timer IRQs for the outer client while a nested one runs', 13, 10, 0
 msg_f18    db 'FAIL 18: a nested client (a DPMI program started by a client)', 13, 10, 0
 msg_reuse  db 'DPMITEST: a freed block comes back at its address', 13, 10, 0
 msg_f19    db 'FAIL 19: a block allocated again after 0502h is somewhere else', 13, 10, 0
@@ -1235,6 +1300,7 @@ entry      dd 0
 old8       dd 0
            dw 0
 ticks      dd 0
+ticks18    dd 0
 spins      dd 0
 ok20       db 0
            align 4

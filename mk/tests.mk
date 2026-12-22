@@ -1,5 +1,5 @@
 # DOS test programs: tests/foo.asm -> build/FOO.COM
-TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
+TESTS := v86test xmstest emstest vcpitest arbtest pictest dpmitest nestprob vmtest doswtest moustest gfxtest winxtest cliptest vxdtest sbtest hdtest fslock ifsdos cddos lfndos fatdos serdos done
 # Convert the whole list once. Pair each FOO.COM with its own foo.asm
 # before adding the common prerequisites, so $< stays the assembly file.
 TESTCOMS := $(addprefix $(B)/,$(addsuffix .COM,$(shell echo $(TESTS) | tr a-z A-Z)))
