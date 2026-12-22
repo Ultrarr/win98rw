@@ -4515,6 +4515,71 @@ They cannot establish a safe stack size for arbitrary drivers or nested
 interrupts. The one-page setting applies only to the two isolated probes.
 The test does not measure switching speed or the maximum queue length.
 
+### G10c posts during a wait and unrelated interrupts
+
+[VRTEST and RACEVXD](../tools/bench/vxdstack/README.md#check-posts-that-race-with-a-wait)
+send a post before the wait, in the call that then waits, from an
+interrupt that is already pending when the service is entered and from
+an event that the service runs. COM1 posts, COM2 interrupts without
+touching the caller's semaphore. Each round compares the number of
+returns with the number of posts, then waits 120 ms for a return too many.
+
+Three Windows 98 SE boots at 20 MiB gave identical traces. Six boots of
+the queue lab, three at 8 MiB and three at 20 MiB, matched them in 17 of
+18 rounds. [Traces, hashes and depths](bench/g10c-race.json).
+
+| Case | SE and win98rw lab |
+|---|---|
+| Post with nobody waiting | Kept for the next call. The one after it blocks. |
+| Post from the same call, a pending IRQ, an event or an IRQ just before the service | Releases this call once. Nothing is left for the next. |
+| COM2 pending on entry, 16 more in another call, one in ring 3 code | No return. 36 interrupts gave 36 tokens on the other semaphore. |
+| 64 calls with one post each | 64 returns. The next call blocks. |
+| Three nested waits, outermost posted first | Return innermost first. A blocked caller stays blocked. |
+
+With caller 1 blocked and caller 2 bringing the only post, the moment of
+the post decides who returns.
+
+| Post by caller 2 | Equal priority | 2 higher | 2 lower |
+|---|---|---|---|
+| Before Wait_Semaphore, in the same call | 2 | 2 | 2 |
+| IRQ that the service takes | 2 | 2 | 1 |
+| Event that the service runs | 2 | 2 | 1 |
+
+So a call that finds a token takes it, whoever is queued. A post during
+the service goes to the highest live priority, and the entering caller
+wins a tie. The lab follows both rules. It serves pending interrupts and
+events first, compares priorities, and then keeps interrupts off from the
+last look at the count until another thread's frame is restored. A call
+that finds its token there never parks.
+
+Six more rounds exist only in the lab. The kernel raises COM1 itself
+after that last look and again once the caller is linked. The
+interrupt stays pending until the switch is over, so both callers are
+queued by then. The post released exactly one, by priority and then
+arrival.
+
+**Difference in round 16.** The deepest of three nested callbacks also
+posts to a blocked caller with a higher priority than the controller. On
+SE that caller returns just before the controller's outermost wait, in the
+lab just after the controller's call. The lab does not switch away from a
+call on the boot stack. Token counts and results are the same.
+
+A wait inside an event callback is not parked, since the event
+dispatcher below it has not finished. It runs on the stack it is on. The
+deepest call held three nested waits and used 1540 of its 3776 bytes.
+The lab no longer recovers a page fault in such a callback as the
+caller's, because ending the call there would leave event dispatch stuck.
+No round exercises that fault.
+
+The ordinary kernel stops in round 1 as expected: the second caller holds
+the CPU and the controller can never post. QUEUEVXD, SCALEVXD, BURSTVXD,
+LIFEVXD, VXTEST, VCTEST with and without suspension, VDTEST, VOTEST
+and DIOCTEST passed again on the same lab kernel. Ordinary kernel sources did not
+change. The runs with SE's disk drivers and the call timings were not repeated.
+
+This closes G10c in the lab. One semaphore per device and one CPU were
+tested. Interrupts came from emulated UARTs and the timer.
+
 ### G10d burst signals and deferred termination
 
 [Results and hashes](bench/g10d-burst.json) at `559c01a`.

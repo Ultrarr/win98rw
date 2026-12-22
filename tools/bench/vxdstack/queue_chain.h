@@ -10,4 +10,5 @@ struct waiter *vq_unlink(struct vq_chain *, u32);
 struct waiter *vq_pick(struct vq_chain *, u32, u32 *);
 int vq_empty(const struct vq_chain *);
 int vq_preempts(struct vq_chain *, u32);
+u32 vq_outranked(struct vq_chain *, u32, u32);
 #endif

@@ -391,6 +391,59 @@ fill-pattern depth per round. The 192-byte header and two 64-byte
 sentinels come out of the allocation. A sentinel detects corruption
 after the fact and cannot stop a stack overflow.
 
+## Check posts that race with a wait
+
+[RACEVXD](race.asm) takes COM1 and COM2 for each round and gives them
+back. Its caller waits with interrupts off. [VRTEST](race.c) runs
+rounds 1–18 on both systems. The `/T` that `boot_v14` passes adds
+rounds 19–24, which need the lab kernel. Both UARTs must be idle.
+
+| Rounds | What happens |
+|---|---|
+| 1 | A post arrives before any wait. |
+| 2–5 | The call posts itself, enters with COM1 pending, lets the service run an event that posts, or takes COM1 just before the service. |
+| 6 | COM2 interrupts at entry, during another call and in ring 3 code. |
+| 7–15 | Caller 1 is blocked. Caller 2 brings one post by its own call, COM1 or an event, at equal, higher and lower priority. |
+| 16–17 | Three nested waits in event callbacks, in the controller and in a call that then blocks. The outermost gets its post first. |
+| 18 | 64 calls with one post each. |
+| 19–24 | The kernel raises COM1 after its last look at the count or once the caller is linked. |
+
+```sh
+set -e
+base=build/test.img
+d=build/vxdstack
+t=tools/bench/vxdstack
+q="$d/queue"
+vr="$d/race-runs"
+mkdir -p "$vr"
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" v14-lab vq-runtime vq-race
+```
+
+Boot SE as [described above](#record-the-se-reference-first) with
+VRTEST.EXE in StartUp, RACEVXD.VXD in the root and
+`-serial null -serial null` instead of `-serial none`. Keep the log as
+`$vr/se.log` and stop after `VR DONE` or `VR FAIL`.
+
+```sh
+python3 "$t/race_check.py" se "$vr/se.log"
+for ram in 8 20; do
+    V14_UART=1 V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VRTEST V14_DRIVER=RACEVXD \
+        boot_v14 "$vr/rw-$ram" "$q" "$q/VRTEST.EXE" "$q/RACEVXD.VXD" -accel tcg,tb-size=16
+    python3 "$t/race_check.py" rw "$vr/rw-$ram/guest.log" --reference "$vr/se.log"
+done
+```
+
+W and R mark a caller's wait and return, P a post, H and E the interrupt
+or event that made it, N and n a nested wait and its return, D the
+deepest callback. A dot means that no other call returned for 120 ms.
+The checker requires the exact trace, equal posts and returns, and
+from the kernel how many calls parked (`parked`) or found their token
+on the way (`early`). `differs_from_se` must be `[16]`: SE runs the
+released caller before the controller leaves its outermost wait. On the
+ordinary kernel expect round 1 to stop with `nothing signalled it`.
+
 ## Burst signals, timer IRQ and deferred termination
 
 Use a fresh queue build directory and the Bash function in

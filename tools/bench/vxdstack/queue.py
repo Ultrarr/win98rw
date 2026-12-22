@@ -61,6 +61,15 @@ vmm = replace(read("vmm.c"), "static void s_wait_sem(struct sregs *f)",
               "void vq_wait_body(struct sregs *f)")
 anchor = "static void s_signal_sem(struct sregs *f)"
 vmm = replace(vmm, anchor, '#include "wait_stack.inc"\n\n' + anchor)
+# RACEVXD parks before the first halt. Test the count again and queue
+# the caller with interrupts off, or a post could fall between the two.
+anchor = """        while (s->tokens <= 0) {
+            __asm__ volatile("sti\\n hlt\\n cli" ::: "memory");"""
+vmm = replace(vmm, anchor, """        while (s->tokens <= 0) {
+            extern int vq_enter(struct sregs *, const volatile s32 *);
+            if (vq_enter(f, &s->tokens))
+                continue;
+            __asm__ volatile("sti\\n hlt\\n cli" ::: "memory");""")
 anchor = "            if (vtd_ms() - start > SEM_DEADLOCK_MS)"
 vmm = replace(vmm, anchor, """            extern int vq_wait(struct sregs *, s32);
             /* A selected continuation has a post. Recheck the semaphore
@@ -183,11 +192,16 @@ anchor = "static void call_down(struct iop *iop)"
 ios = replace(ios, anchor, '#include "ios_stack.inc"\n\n' + anchor)
 ios = replace(ios, "    ios_call1(e->io_address, (u32)iop);",
               "    vq_ios_down(e->io_address, (u32)iop);")
+# A wait inside an event callback stays synchronous.
+vmmev = read("vmmev.c") + """
+int vq_in_event(void) { return running; }
+"""
 asm = read("vxdcall.asm") + "\n" + (here / "queue_start.asm").read_text(encoding="utf-8")
 
 asm += "\n" + (here / "ios_stack.asm").read_text(encoding="utf-8")
 out.mkdir(parents=True, exist_ok=True)
-for name, body in (("dioc.c", dioc), ("ios.c", ios), ("vxdldr.c", loader), ("vmm.c", vmm), ("cpu.c", cpu), ("dpmi.c", dpmi),
+for name, body in (("dioc.c", dioc), ("ios.c", ios), ("vxdldr.c", loader), ("vmm.c", vmm), ("vmmev.c", vmmev),
+                   ("cpu.c", cpu), ("dpmi.c", dpmi),
                    ("vq_threads.inc", threads), ("vq_vendor.inc", vendor), ("vxdcall.asm", asm)):
     path = out / name
     if path.exists():
