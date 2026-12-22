@@ -4250,9 +4250,9 @@ than the stack switch. A direct diagnostic call already includes
 extra validation. Compare slots within that kernel. The measurement
 excludes filling, scanning and clearing the stack, scheduling a peer
 and blocking. It uses one memory layout per kernel. QEMU instruction
-counting cannot predict physical 486 cycles. Compare bounded stack
-reuse with allocation per call before choosing a policy. Include
-clearing, idle memory, exhaustion and release in that comparison.
+counting cannot predict physical 486 cycles. The
+[stack policy](#g10b-stack-policy) compares reuse with allocation per
+call.
 
 All ten boots passed DIOCTEST, client exit and read-only FAT checks.
 
@@ -4313,6 +4313,104 @@ buffer pending during the handoff. General use still needs per-call
 storage independent of the boot stack, atomic waiter queues, priority
 and cancellation rules, pinning and unload protection. No production
 VxD path is enabled by this experiment.
+
+### G10b caller state and page faults
+
+[VOTEST and OWNRVXD](../tools/bench/vxdstack/README.md#check-the-callers-state-and-page-faults)
+compare what a driver holds before and after Wait_Semaphore. They check
+EBX, ESI, EDI, EBP, ESP and the pushed words, DF, six selectors, CR3, the
+current VM and thread handles, DIOCParams and the input buffer. The
+client checks the reply, its own x87 registers with a private rounding
+mode, FS, TEB, TLS, thread ID and DF. In round 1 two processes hold
+two waits each on separate drivers. Their buffers have the same linear
+addresses, so a call resumed in the wrong process returns wrong data.
+
+Six boots of the queue lab passed all five rounds, three at 8 MiB and three at
+20 MiB. Three SE boots passed round 1 with the same order of entries,
+posts and returns, `aW1aG1aW2aG2bW1bG1bW2bG2aPaR1bPbR1bPbR2aPaR2`.
+[Hashes and page counts](bench/g10b-owner.json) list every boot.
+
+- CR3 was the same for both processes on SE and on win98rw. It cannot
+  identify the owner. The current thread and the buffer contents can.
+- Both systems call the driver's handler with DIOCParams and buffers that
+  stay valid across the wait, provided the caller keeps the buffers.
+- The driver waits with interrupts disabled and flags 5. SE returned from
+  the wait with IF set, win98rw with IF clear. A driver that needs IF
+  clear after the wait must disable interrupts itself.
+
+The other rounds release a page that belongs to a call.
+
+| Fault | win98rw lab | Windows 98 SE |
+|---|---|---|
+| In a VMM service before any wait, other calls parked or not | C0000005 in the caller | Not run |
+| In a VMM service after the wait | C0000005 in the caller | Not run |
+| In the driver itself, writing the reply after the wait | C0000005 in the caller | Blue screen, exception 0E in OWNRVXD |
+| Either of the last two in a process being terminated | Call ends, exit code 77 kept | Not run |
+
+After a fault the lab releases the stack of that call only. The other
+parked calls and unused posts remained and finished in order. Each
+boot had eight faults. Six raised an exception in the calling thread
+with the released page as its address and two belonged to
+the terminated process. Every page came back and every driver
+unloaded. Both round 0 faults gave the same exceptions on the ordinary
+kernel. Recovery applies to
+addresses below the kernel. For a fault in the driver's own code the
+address must also lie in the call's input or output buffer. Any other
+fault in a VxD still panics. The driver does not get a chance to undo
+what it did before the fault, as with a fault on the boot stack.
+
+The deepest call used 1180 bytes of its 3776. The earlier probes passed
+again on this kernel, at most 1040 bytes deep. IOSTEST, IFSTEST, the CD
+reads and DIOCTEST passed with the native and the SE disk drivers, at
+most 953 bytes deep. VPTEST medians were 43.666 and 38.637 µs against
+43.666 and 38.644 µs before the change, so an ordinary call pays nothing for the
+recovery. These builds used GCC 13.3. Depth and time differ from the
+earlier tables, which used another compiler.
+
+### G10b stack policy
+
+The [policy build](../tools/bench/vxdstack/README.md#measure-the-cost-separately)
+prices a stack per call against a stack that is kept. Three boots each
+of the policy kernel and the ordinary kernel ran seven rounds of
+128-call blocks with rotating order. The table gives the median of the
+three boot medians in virtual microseconds per call at
+`-icount shift=5`. [Raw ticks](bench/g10b-policy.json) include a repeat
+of the [eight-page series](#g10b-allocation-and-switch-cost).
+
+| Slot | Stack | µs per call | Added |
+|---|---|---:|---:|
+| A | None, direct call | 54.13 | |
+| D | One kept page | 55.02 | 0.90 over A |
+| E | One kept page, cleared | 88.75 | 33.73 over D |
+| B | One page per call | 71.47 | 16.45 over D |
+| C | One page per call, cleared | 106.05 | 33.73 over B |
+| F | Eight pages per call | 100.24 | 24.66 over B |
+| G | Eight pages per call, cleared | 364.04 | 263.83 over F |
+
+On the ordinary kernel all slots take the direct path and the median
+differences were zero. The allocator looked at 23 frames from the top of
+memory for one page and at 43 for eight. A longer search costs more.
+
+**Policy.** Allocate one page when a call that may wait enters the
+driver and free it when the call ends. Keep no spare stack.
+
+- Reuse saves about 16 µs of virtual time per call. Only calls that may
+  wait pay it. The lab's shortest gate is 20 ms.
+- A kept stack holds 4 KiB for as long as it is kept and serves one
+  call at a time. With several live calls the rest still allocate. With
+  allocation per call an idle system holds none.
+- One page is enough so far. The deepest call used 31% of it. Two
+  sentinels report corruption but do not stop an overflow.
+- Do not clear the stack. Ring 3 cannot read it, and the page allocator
+  zeroes a frame before it reaches a program. The lab fills it only to
+  measure depth.
+- [SCALEVXD](#g10c-dynamic-queue-on-486) passed again at 8 and 20 MiB
+  with 40 live stacks. With four calls parked and no free frame, the next
+  call failed with error 8 before entering the driver and the parked calls
+  went on.
+
+This leaves G10b closed in the lab. Production builds keep the
+synchronous wait. Physical 486 timing was not measured.
 
 ### G10c three waiters on one semaphore
 

@@ -4,7 +4,7 @@ v14 := build/vxdstack
 ifneq ($(CPU),486)
 $(error CPU=486 required)
 endif
-v14_modes := positive refusal pressure irq nested stress warm wait cost peer queue
+v14_modes := positive refusal pressure irq nested stress warm wait cost policy peer queue
 ifeq ($(filter $(addprefix $(v14)/,$(v14_modes)),$(B)),)
 $(error Select B=$(v14)/MODE with MODE in $(v14_modes))
 endif
@@ -159,10 +159,12 @@ v14_include := peer.inc
 $(B)/V15CTX.EXE: $(v14_src)/peer_x87.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-else ifeq ($(v14_mode),cost)
+else ifneq ($(filter cost policy,$(v14_mode)),)
 v14-lab: $(B)/W98RW.SYS $(B)/V14COST.EXE $(B)/DIOCTEST.VXD
 v14_objects := dioc
 v14_include := cost.inc
+v14_flags += -DV14_POLICY=$(if $(filter policy,$(v14_mode)),1,0)
+$(B)/V14COST.EXE: V14_GUEST := $(if $(filter policy,$(v14_mode)),-DV14_SLOTS=7 -DV14_ROUNDS=7)
 $(B)/V14COST.EXE: $(v14_src)/guest.c $(v14_tools)/guest.inc
 else
 v14-lab: $(B)/W98RW.SYS $(v14_guest) $(B)/V14TEST.VXD
@@ -194,6 +196,6 @@ $(B)/V14TEST.VXD: $(v14_src)/dioctest.asm tools/mkvxd.py tools/vxd.ld
 $(B)/V14NEG.EXE: $(v14_src)/negative.c
 $(B)/V14NEG.EXE $(B)/V14COST.EXE:
 	@mkdir -p $(B)
-	$(MINGW) -I$(v14_tools) $(TESTFLAGS) -Wextra -Werror \
+	$(MINGW) -I$(v14_tools) $(V14_GUEST) $(TESTFLAGS) -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
