@@ -186,17 +186,20 @@ static void s_crit_status(struct sregs *f) { f->ecx = 0; f->eflags &= ~EFL_CF; f
 struct hook { u32 proc; struct hook *next; };
 static struct hook *int_hooks[256];
 
+int vmm_hook_v86_int(u32 vec, u32 proc)
+{
+    struct hook *h = vec > 255 ? NULL : heap_alloc(sizeof *h, 0);
+    if (!h)
+        return 0;
+    h->proc = proc;
+    h->next = int_hooks[vec];
+    int_hooks[vec] = h;
+    return 1;
+}
+
 static void s_hook_v86_int(struct sregs *f)
 {
-    struct hook *h = heap_alloc(sizeof *h, 0);
-    if (!h || f->eax > 255) {
-        f->eflags |= EFL_CF;
-        return;
-    }
-    h->proc = f->esi;
-    h->next = int_hooks[f->eax];
-    int_hooks[f->eax] = h;
-    f->eflags &= ~EFL_CF;
+    SETF(f, EFL_CF, !vmm_hook_v86_int(f->eax, f->esi));
 }
 
 /* Unhook_V86_Int_Chain: EAX = interrupt, ESI = the hook; CF if it is not
@@ -1879,19 +1882,22 @@ static u32 c_alloc_tds(void)
 }
 static void c_free_tds(u32 o) { (void)o; }
 
-static void s_alloc_v86_cb(struct sregs *f)
+int vmm_v86_callback(u32 proc, u32 ref, u32 *addr)
 {
     u16 seg, off;
-    if (nv86cb >= MAX_V86CB || !v86_callback_try(v86cb_entry, &seg, &off)) {
-        f->eflags |= EFL_CF;
-        return;
-    }
+    if (nv86cb >= MAX_V86CB || !v86_callback_try(v86cb_entry, &seg, &off))
+        return 0;
     v86cb[nv86cb].lin = ((uptr)seg << 4) + off;
-    v86cb[nv86cb].proc = f->esi;
-    v86cb[nv86cb].ref = f->edx;
+    v86cb[nv86cb].proc = proc;
+    v86cb[nv86cb].ref = ref;
     nv86cb++;
-    f->eax = (u32)seg << 16 | off;
-    f->eflags &= ~EFL_CF;
+    *addr = (u32)seg << 16 | off;
+    return 1;
+}
+
+static void s_alloc_v86_cb(struct sregs *f)
+{
+    SETF(f, EFL_CF, !vmm_v86_callback(f->esi, f->edx, &f->eax));
 }
 
 /* ------------------------------------------- Call_When_VM_Returns */
@@ -3394,7 +3400,8 @@ void vmm_init(struct regs *init)
         init_state = states[msg];
         u32 k = 0;
         for (u32 i = 0; i < ndevs; i++) {
-            u32 m = dev_dyn[i] == 2 ? ~0u : dev_dyn[i] ? (msg == 1 ? 0x1B : ~0u) : msg;
+            /* VCDFSD joins while IOS loads its drivers (vcdfsd.c) */
+            u32 m = vmm_is_builtin(devs[i]) ? msg : dev_dyn[i] == 2 ? ~0u : dev_dyn[i] ? (msg == 1 ? 0x1B : ~0u) : msg;
             in_dyn_init = m == 0x1B;
             int ok = m == ~0u || control(devs[i], m, sys, 0, (u32)"", 0);
             in_dyn_init = 0;

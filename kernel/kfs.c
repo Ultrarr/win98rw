@@ -1481,7 +1481,7 @@ static int ifs_redir(struct regs *r)
         /* MSCDEX opens a CD's file for writing too, and writes fail (DOS
          * installers open their CD files read/write) */
         if (k == 5 && (mode & 3) && action == 0x01 && full[0] >= 'A' && full[0] <= 'Z' &&
-            isofs_blocks((u32)(full[0] - 'A')))
+            ios_drive_cd((u32)(full[0] - 'A')))
             k = ifs_open(full, mode & 0x7C, action, attr, 0, &h, &taken);
         if (!k) {
             ifs_sft_fill(esdi, h, full);

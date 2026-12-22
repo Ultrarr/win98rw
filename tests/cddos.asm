@@ -2,9 +2,10 @@
 ; file system (kernel/ios.c, kernel/isofs.c, build/cd.iso from scripts/mkiso.py):
 ;   - CDTEST.TXT opens on one of D: to H: and reads back as written,
 ;   - FindFirst/FindNext of X:\*.* with directories lists four entries:
-;     BIG.BIN, CDTEST.TXT, LONGFI~1.TXT and _____~1 (a directory, the
-;     alias of a Cyrillic name),
-;   - X:\_____~1\INNERF~1.TXT opens and reads, a file cannot be created,
+;     BIG.BIN, CDTEST.TXT, an alias LONGF*~*.TXT (the kernel's ISO 9660
+;     says LONGFI~1.TXT, Windows 98's CDFS.VXD LONGF~10.TXT) and a
+;     directory (the alias of a Cyrillic name: _____~1, _____~5),
+;   - the *.TXT in that directory opens and reads, a file cannot be created,
 ;   - MSCDEX's INT 2Fh 1500h and 150Bh answer and return to the caller.
 ; Usage: CDDOS [/T] [/E]
 ;   /T also logs to the QEMU debug console and powers QEMU off on failure.
@@ -97,16 +98,19 @@ start:
         call    same
         jne     .e3
         or      di, 2
-.e3:    mov     bx, name_long
-        call    same
+.e3:    cmp     dword [si], 'LONG'
+        jne     .e4
+        cmp     byte [si + 4], 'F'
         jne     .e4
         or      di, 4
-.e4:    mov     bx, name_dir
-        call    same
-        jne     .next
-        test    byte [dta + 21], 10h
+.e4:    test    byte [dta + 21], 10h
         jz      .next
         or      di, 8
+        mov     bx, inner + 3           ; X:\directory\*.TXT
+        call    copy
+        mov     [inner_end], bx
+        mov     si, inner_pat
+        call    copy
 .next:  mov     ah, 4Fh
         int     21h
         jnc     .entry
@@ -120,7 +124,16 @@ start:
         jmp     fail
 
         ; ---- a file in the directory ----
-.inner: mov     dx, inner
+.inner: mov     ah, 4Eh
+        xor     cx, cx
+        mov     dx, inner
+        int     21h
+        jc      .bad_inner
+        mov     bx, [inner_end]
+        inc     bx
+        mov     si, dta + 30
+        call    copy
+        mov     dx, inner
         mov     ax, 3D00h
         int     21h
         jc      .bad_inner
@@ -273,13 +286,22 @@ same:   push    si
 .r:     pop     si
         ret
 
+; copy the ASCIIZ at DS:SI to DS:BX; BX = its end
+copy:   lodsb
+        mov     [bx], al
+        inc     bx
+        test    al, al
+        jnz     copy
+        dec     bx
+        ret
+
 %include "common.inc"
 
 msg_banner  db 'CDDOS: DOS files on a CD-ROM', 13, 10, 0
 msg_nodrive db 'CDDOS: FAIL 1 no drive with CDTEST.TXT', 13, 10, 0
 msg_text    db 'CDDOS: FAIL 2 CDTEST.TXT', 13, 10, 0
 msg_list    db 'CDDOS: FAIL 3 the listing of the root', 13, 10, 0
-msg_inner   db 'CDDOS: FAIL 4 _____~1\INNERF~1.TXT', 13, 10, 0
+msg_inner   db 'CDDOS: FAIL 4 the file in the directory', 13, 10, 0
 msg_create  db 'CDDOS: FAIL 5 a file was created on the CD', 13, 10, 0
 msg_mscdex  db 'CDDOS: FAIL 6 MSCDEX install check (INT 2Fh 1500h, 150Bh)', 13, 10, 0
 msg_audio   db 'CDDOS: FAIL 7 CD audio requests (1510h: play, stop, audio status)', 13, 10, 0
@@ -288,12 +310,13 @@ msg_empty   db 'CDDOS: EMPTY PASS', 13, 10, 0
 msg_bad_empty db 'CDDOS: FAIL 8 expected an empty CD-ROM drive', 13, 10, 0
 path        db 'D:\CDTEST.TXT', 0
 pat         db 'D:\*.*', 0
-inner       db 'D:\_____~1\INNERF~1.TXT', 0
+inner       db 'D:\'
+            times 32 db 0
+inner_end   dw 0
+inner_pat   db '\*.TXT', 0
 newf        db 'D:\NEW.TXT', 0
 name_big    db 'BIG.BIN', 0
 name_text   db 'CDTEST.TXT', 0
-name_long   db 'LONGFI~1.TXT', 0
-name_dir    db '_____~1', 0
 text        db 'Hello from the CD.', 13, 10
 text_len    equ $ - text
 inner_len   equ 24

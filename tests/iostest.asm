@@ -446,9 +446,18 @@ run_tests:
         mov     eax, [ilb + ILB_service_rtn]
         cmp     [client_ilb + ILB_service_rtn], eax
         jne     fail
+        mov     eax, 12345678h          ; every register is kept, EAX too
+        mov     ecx, 23456789h
+        mov     edx, 3456789Ah
         push    client_get
         call    [client_ilb + ILB_service_rtn]
         add     esp, 4
+        cmp     eax, 12345678h
+        jne     fail
+        cmp     ecx, 23456789h
+        jne     fail
+        cmp     edx, 3456789Ah
+        jne     fail
         push    driver_get
         call    [ilb + ILB_service_rtn]
         add     esp, 4
