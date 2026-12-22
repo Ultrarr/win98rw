@@ -95,6 +95,23 @@ $(B)/EXITVXD.VXD: $(v14_tools)/controlled.asm tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/controlled.elf $(B)/controlled.o
 	python3 tools/mkvxd.py --dynamic $(B)/controlled.elf $@ EXITVXD
 
+# What a driver finds after a wait, and page faults on a private stack.
+# control/ needs no queue kernel. se/ and se-freed/ hold single rounds.
+.PHONY: vq-owner
+vq-owner: $(addprefix $(B)/,VOTEST.EXE control/VOTEST.EXE se/VOTEST.EXE se-freed/VOTEST.EXE OWNRVXD.VXD OWNRVXB.VXD)
+$(B)/control/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=0 -DVO_LAST=0
+$(B)/se/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=1 -DVO_LAST=1
+$(B)/se-freed/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=3 -DVO_LAST=3
+$(B)/VOTEST.EXE $(B)/control/VOTEST.EXE $(B)/se/VOTEST.EXE $(B)/se-freed/VOTEST.EXE: $(v14_tools)/owner.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VO_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/OWNRVXB.VXD: VO_SECOND := -DVO_SECOND
+$(B)/OWNRVXD.VXD $(B)/OWNRVXB.VXD: $(B)/%.VXD: $(v14_tools)/owner.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) $(VO_SECOND) -f elf32 -w+all -o $(B)/$*.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/$*.elf $(B)/$*.o
+	python3 tools/mkvxd.py --dynamic $(B)/$*.elf $@ $*
+
 # Two independent devices, with or without a post to the first.
 .PHONY: vq-dual
 vq-dual: $(B)/VDTEST.EXE $(B)/lost/VDTEST.EXE $(B)/EXITVXD.VXD $(B)/EXITVXB.VXD

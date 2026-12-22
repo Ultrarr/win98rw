@@ -84,6 +84,14 @@ cpu = read("cpu.c")
 anchor = "        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {"
 cpu = replace(cpu, anchor, """        extern int vq_device_irq(u32, int);
         if (irq > 2 && vq_device_irq(irq, from_v86 || from_client)) {""")
+# A call on a private stack recovers before the ordinary client path,
+# which knows only the frame of the trap being served on the boot stack.
+anchor = "    if (!from_v86 && !from_client && r->vec == 14 && client_armed && client_armed == vm_frame &&"
+cpu = replace(cpu, anchor, """    if (!from_v86 && !from_client && r->vec == 14) {
+        extern void vq_fault(const struct regs *, u32);
+        vq_fault(r, read_cr2());
+    }
+""" + anchor)
 anchor = "        k_longjmp(&client_jb, 1);"
 cpu = replace(cpu, anchor, """        extern int vq_active(void);
         if (vq_active())

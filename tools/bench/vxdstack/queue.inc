@@ -10,7 +10,7 @@ enum { PAGES = VQ_STACK_PAGES, SIZE = PAGES * 4096, EDGE = 64, FILL = 0xa5,
        HEADER = 192, LOW = HEADER + EDGE,
        PM = offsetof(struct regs, v86_es) };
 enum { ENTERING, PARKED, CHOSEN, TAKEN };
-enum { YIELD = 1, FINISH };
+enum { YIELD = 1, FINISH, FAULT };
 extern u32 boot_stack_top[];
 extern char _kernel_end[];
 extern NORETURN void vq_start(void *, u32);
@@ -24,6 +24,8 @@ struct waiter {
     struct dioc *d;
     struct vq_state *queue;
     u32 owner, id, event, in, handle, result, got, state, terminating;
+    u32 nin, out, nout;             /* checked before entry, OWNRVXD has output */
+    u32 cr2, err, eip;              /* the page fault that ended the call */
 };
 _Static_assert(sizeof(struct waiter) <= HEADER && PM == 76, "VQ header");
 _Static_assert(PAGES == 1 || PAGES == 2 || PAGES == 8, "VQ stack size");
@@ -40,6 +42,7 @@ struct vq_state {
     u32 thread, as, cr3, sem, posting, suspended;
     u32 held, peak, parked, resumed, allocated, released, depth, rejected, scale;
     u32 burst, pending, posts, irq_posts, cancelled, abandoned;
+    u32 owned, faults;               /* OWNRVXD, calls ended by a page fault */
     u32 picks, levels[3];            /* original three-way SE trace only */
 };
 
@@ -252,6 +255,28 @@ void vq_taken(struct sregs *f, s32 tokens)
     w->state = TAKEN;
 }
 
+/* Called on the private stack for a ring-0 page fault nobody could
+ * resolve. The ordinary kernel gives a fault of its own code on client
+ * memory to the client and drops the work (cpu.c). Do the same for the
+ * call that runs here. A driver may also touch its caller's buffer after
+ * a peer has freed it, which cannot happen while calls are synchronous.
+ * Any other fault returns and stops the machine as before. */
+void vq_fault(const struct regs *k, u32 cr2)
+{
+    struct waiter *w = running;
+    if (!w || timer_irq || vmm_nesting() || vm_frame != &w->trap || cr2 >= KBASE ||
+        (u32)k < (u32)w + LOW || (u32)k >= (u32)w + SIZE - EDGE ||
+        (w->state != ENTERING && w->state != TAKEN))
+        return;
+    if (!(k->eip >= KBASE && k->eip < (u32)_kernel_end) &&
+        !(cr2 - w->in < w->nin) && !(cr2 - w->out < w->nout))
+        return;
+    w->cr2 = cr2;
+    w->err = k->err;
+    w->eip = k->eip;
+    k_longjmp(&w->queue->boot, FAULT);
+}
+
 NORETURN void vq_worker(void *ptr)
 {
     struct waiter *w = ptr;
@@ -263,8 +288,8 @@ NORETURN void vq_worker(void *ptr)
         k_longjmp(&q->boot, FINISH);
     }
     VQ(w == running && w->state == ENTERING);
-    w->result = send(w->d, 2, w->in, 8, 0, 0, &w->got);
-    VQ(w == running && w->state == TAKEN && !w->result && !w->got);
+    w->result = send(w->d, 2, w->in, w->nin, w->out, w->nout, &w->got);
+    VQ(w == running && w->state == TAKEN && !w->result && w->got == w->nout);
     k_longjmp(&q->boot, FINISH);
 }
 
@@ -272,9 +297,10 @@ static void release_waiter(struct waiter *w);
 
 /* Every entry saves a fresh destination on the current boot stack.
  * On FINISH this is the signaller's dispatch with the waiter's PM frame. */
-static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
+static __attribute__((noinline)) int transfer(struct regs *r, struct waiter *w)
 {
     struct vq_state *q = w->queue;
+    u32 id = w->id;
     owner(w);
     VQ(!running && same(r, &w->trap, PM));
     running = w;
@@ -295,12 +321,17 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
     if (reason == YIELD) {
         VQ(w->state == PARKED && !q->selected);
         vq_park(&q->chain, r, w->owner, w);
-        return;
+        return 1;
     }
 
-    VQ(reason == FINISH && q->selected == w && w->state == TAKEN && q->held);
-    r->eax = w->result;
-    r->ecx = w->got;
+    /* A fault before the wait has consumed no token and was never
+     * queued. After the wait it ends a selected call like a return. */
+    int early = reason == FAULT && w->state == ENTERING;
+    VQ(q->held && (early ? !q->selected : q->selected == w && w->state == TAKEN));
+    VQ(reason == FINISH || reason == FAULT);
+    u32 cr2 = w->cr2, err = w->err, eip = w->eip;
+    r->eax = reason == FAULT ? r->eax : w->result;
+    r->ecx = reason == FAULT ? r->ecx : w->got;
     if (w->terminating)
         q->cancelled++;
     q->selected = NULL;
@@ -312,7 +343,24 @@ static __attribute__((noinline)) void transfer(struct regs *r, struct waiter *w)
         q->retired->ddb = NULL;
         q->retired = NULL;
     }
-    q->resumed++;
+    if (!early)
+        q->resumed++;
+    if (q->external)
+        r->eax = r->ecx = 0;        /* this thread never sees the result */
+    if (reason != FAULT)
+        return 1;
+
+    /* The driver's frames are gone with the stack. The thread is current
+     * on its own trap frame again, so its exception handlers can run.
+     * A terminating thread has no application code to return to. */
+    q->faults++;
+    kprintf("\nVOF call=%u early=%u kernel=%u held=%u pending=%u\n", id, early,
+            eip >= KBASE && eip < (u32)_kernel_end, q->held, q->pending);
+    if (q->external)
+        return 1;
+    dpmi_kernel_fault(r, cr2, err, eip);
+    VQ(!(r->eflags & EFL_VM));      /* no handler: the whole Win32 host ended */
+    return 0;
 }
 
 static void release_waiter(struct waiter *w)
@@ -381,8 +429,11 @@ static void drain(struct vq_state *q, struct regs *r, int irq)
             q->picks = q->picks * 10 + w->id;
         }
         vq_restore(r, w->owner, irq);
-        transfer(r, w);
-        irq = 0;
+        /* After a fault this frame leads to an exception handler. Leave
+         * the other tokens to the controller's next safe return. */
+        if (!transfer(r, w))
+            return;
+        irq = q->owned;             /* its result includes a byte count */
     }
 }
 
@@ -448,7 +499,7 @@ static u32 shortage(u32 avail)
     return addr;
 }
 
-static void start_wait(struct vq_state *q, struct dioc *d, struct regs *r, u32 in)
+static void start_wait(struct vq_state *q, struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 out)
 {
     u32 avail = mm_free_frames(), phys = mm_phys_free_frames();
     u32 id = *(u32 *)in;
@@ -465,7 +516,8 @@ static void start_wait(struct vq_state *q, struct dioc *d, struct regs *r, u32 i
     memset(w, FILL, SIZE);
     *w = (struct waiter){ .queue = q, .d = d, .owner = H->ct_cur,
                           .id = id, .event = *(u32 *)(in + 4), .in = in,
-                          .handle = d->hwin32, .state = ENTERING };
+                          .handle = d->hwin32, .state = ENTERING,
+                          .nin = a[1], .out = out, .nout = a[3] };
     VQ(user_ok(w->event, 3) && !((const volatile u8 *)w->event)[2]);
     memcpy(&w->trap, r, PM);
     q->allocated += PAGES;
@@ -476,7 +528,7 @@ static void start_wait(struct vq_state *q, struct dioc *d, struct regs *r, u32 i
 
 /* The DDB is fixed for the lifetime of an open. Keep ordinary IOCTLs
  * off the diagnostic path without rescanning probe names on each call. */
-enum { VQ_NORMAL, VQ_QUEUE, VQ_SCALE, VQ_BURST, VQ_LIFE, VQ_CONTROLLED };
+enum { VQ_NORMAL, VQ_QUEUE, VQ_SCALE, VQ_BURST, VQ_LIFE, VQ_CONTROLLED, VQ_OWNER };
 static u8 vq_kind(const void *name)
 {
     if (same(name, "QUEUEVXD", 8)) return VQ_QUEUE;
@@ -484,6 +536,7 @@ static u8 vq_kind(const void *name)
     if (same(name, "BURSTVXD", 8)) return VQ_BURST;
     if (same(name, "LIFEVXD ", 8)) return VQ_LIFE;
     if (same(name, "EXITVXD ", 8) || same(name, "EXITVXB ", 8)) return VQ_CONTROLLED;
+    if (same(name, "OWNRVXD ", 8) || same(name, "OWNRVXB ", 8)) return VQ_OWNER;
     return VQ_NORMAL;
 }
 
@@ -491,12 +544,15 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
 {
     int scale = d->vq_kind == VQ_SCALE;
     int burst = d->vq_kind == VQ_BURST;
-    int controlled = d->vq_kind == VQ_CONTROLLED;
+    int owned = d->vq_kind == VQ_OWNER;
+    int controlled = owned || d->vq_kind == VQ_CONTROLLED;
     int life = controlled || d->vq_kind == VQ_LIFE;
     VQ(!running && !a[4] && vm_frame == r);
     VQ((u32)r == (u32)boot_stack_top - 16 - PM);
     u32 code = r->ecx;
     struct vq_state *q = &fixture;
+    if (owned && code == 4)
+        return 0;                   /* the control: a fault on the boot stack */
     if (controlled) {
         q = for_device(d);
         if (code == 1) {
@@ -531,6 +587,7 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
         q->burst = burst;
         q->life = life;
         q->controlled = controlled;
+        q->owned = owned;
         q->control = d;
         q->thread = H->ct_cur;
         q->as = H->cur_as;
@@ -539,18 +596,19 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
     }
     VQ(q->life == (u32)life);
     VQ(q->control && q->scale == (u32)scale && q->burst == (u32)burst);
-    if (controlled && code == 3) {
+    u32 tokens = code == 3 ? 1 : owned && code == 5 ? 2 : 0;
+    if (controlled && tokens) {
         /* Post in the parent's address space. Only the child can touch
          * the parked DIOC frames or dereference their user buffers. */
         extern void vq_wake_child(u32, u32);
-        VQ(q->controlled && vm_cur == q->vm && q->as != H->cur_as && q->held > q->pending);
+        VQ(q->controlled && vm_cur == q->vm && q->as != H->cur_as && q->held >= q->pending + tokens);
         VQ(d->ddb == q->control->ddb && d->tag != q->control->tag && d->ldr == q->control->ldr);
         VQ(!in && !a[1] && !out && !a[3] && !q->posting);
         u32 got = 0, before = q->posts;
         q->posting = 1;
         r->eax = send(d, code, 0, 0, 0, 0, &got);
         q->posting = 0;
-        VQ(!r->eax && !got && q->posts == before + 1);
+        VQ(!r->eax && !got && q->posts == before + tokens);
         r->ecx = got;
         vq_wake_child(q->thread, q->as);
         return 1;
@@ -559,8 +617,9 @@ static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 ou
     if (code == 2) {
         VQ(life ? same_open(d, q->control) : (!d->ldr && !d->unload));
         VQ(d->tag == q->control->tag && d->ddb == q->control->ddb);
-        VQ(H->ct_cur != q->thread && a[1] == 8 && user_ok(in, 8) && !out && !a[3]);
-        start_wait(q, d, r, in);
+        VQ(H->ct_cur != q->thread && a[1] == (owned ? 48u : 8u) && user_ok(in, a[1]));
+        VQ(owned ? a[3] == 64 && user_ok(out, 64) : !out && !a[3]);
+        start_wait(q, d, r, a, in, out);
         return 1;
     }
 
