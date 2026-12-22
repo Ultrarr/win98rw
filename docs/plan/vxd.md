@@ -199,7 +199,7 @@ the process handle. Check both results after termination.
   not call `Wait_Semaphore` or `_BlockOnID`, so it does not exercise the
   G10 path, which stays off. Open: SMART calls for a CD-ROM drive that
   the kernel's own driver serves (they work with ESDI_506).
-- [x] Done (#PENDING): an installed display driver needed its mini-VDD in `SYSTEM.INI`
+- [x] Done (#556): an installed display driver needed its mini-VDD in `SYSTEM.INI`
   `device=` (or on the `W98RW` line) and its `.DRV` in `W98RW_DISPLAY`
   after a restart; Windows 98's VDD loads the mini-VDD named by the
   driver key ([DRIVERPACK.md](../DRIVERPACK.md#what-loads-an-installed-driver), G07).

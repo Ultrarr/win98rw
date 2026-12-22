@@ -85,7 +85,7 @@ no emulated model: [E06](../plan/display.md#e-other-display-drivers).
 
 ### Started from the driver key
 
-On 22 December 2026 (PR #PENDING, Pentium MMX build) each driver was
+On 22 December 2026 (PR #556, Pentium MMX build) each driver was
 installed with `DRVINST /F /A` and the machine restarted, with no
 `W98RW_DISPLAY`, no `device=` line and nothing on the `W98RW` line. The
 [rules](../cleanroom/vdd.md#loading-the-installed-driver) say what
