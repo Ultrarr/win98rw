@@ -461,6 +461,19 @@ may be given up for these reads. It holds nothing then and
 may be ended there. The DLLs keep that code together (`PROCESS_END` in
 `w32/lib/mini.h`), so it is one read for each of them.
 
+**Before text is drawn** (our choice, `tt_ahead` in GDI32's `ttf.c`).
+ExtTextOut, TextOut, GetTextExtentPoint and DrawText called from the program's
+own code, and ShowWindow and CreateWindowEx for a title bar that is about to be drawn,
+first bring in the blocks of the font file with the glyphs that are not made
+yet (KERNEL32's `W98RW_FileAhead`, 428h EBX = 6). The list of blocks is on the
+thread's stack and nothing else is held. The call looks up its DC or
+window only afterwards. A font that is not open yet and the parts of composite glyphs
+are read as they come.
+
+**Free space** (42Ch) may wait too. The count of free clusters reads the
+FAT 32 KiB at a time and goes on where the last miss stopped it.
+Any change of a FAT meanwhile starts the count again.
+
 **The probe.** Such a call first runs as a probe: the same code over the
 cache, but a sector that is not cached is noted (with the sectors the
 real call would read after it: the read-ahead of section 3) instead of

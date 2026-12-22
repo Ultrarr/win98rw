@@ -99,6 +99,8 @@ extern void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
 extern void (WINAPI *gdi_reset_dc)(HDC);
 extern HWND (WINAPI *gdi_dc_window)(HDC);
 extern void (WINAPI *gdi_cursor)(int, int, int);
+extern void (WINAPI *gdi_text_ahead)(HDC, LPCSTR, int);     /* the font's file ahead; others may run (GDI32's tt_ahead) */
+#define USER_WAITS() ((u32)__builtin_return_address(0) < 0xB8000000u)    /* the program's own code called, as K32_WAITS */
 extern void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);   /* SetCursor */
 DWORD cursor_tick(void);                /* res.c: the animated pointer's next step; ms to the one after */
 int start_feedback(void);               /* msg.c: a program the shell started has not looked for input yet */

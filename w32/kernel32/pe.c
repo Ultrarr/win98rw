@@ -1180,6 +1180,17 @@ static void peek_all(struct ahead *a, u32 pos, u32 n)
     }
 }
 
+/* GDI32, in a call the program's own code made, before it holds or changes
+ * anything: n bytes of a file from pos on come into the disk cache, others
+ * may run meanwhile. Nothing while this process's loader is at work. */
+EXPORT void WINAPI W98RW_FileAhead(const char *path, DWORD pos, DWORD n)
+{
+    struct ahead a;
+    a.cold = 0;
+    if (k32_have_vendor() && !cur->loader.OwningThread && kio_path(path, a.full))
+        peek_all(&a, pos, n);
+}
+
 static void peek_rva(struct ahead *a, u32 rva, u32 n)
 {
     u32 pos, have = at_rva(a, rva, &pos);

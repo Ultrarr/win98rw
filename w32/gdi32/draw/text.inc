@@ -403,16 +403,47 @@ static int justify(struct dc *d, const struct face *fc, const char *s, int n, IN
     return 1;
 }
 
-EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
+/* USER32, for a call the program's own code made: what text s needs of the
+ * file of h's font (h NULL: the title bars'), ahead (tt_ahead) */
+EXPORT void WINAPI W98RW_GdiTextAhead(HDC h, LPCSTR s, int n)
+{
+    struct dc *d = h ? dc_get(h) : NULL;
+    struct gobj *o = h ? NULL : obj_get(stock(SYSTEM_FONT), O_FONT);
+    const struct face *fc = d ? cur_font(d)->face : o ? o->u.font.face : NULL;
+    if (fc && fc->tt)
+        tt_ahead(fc, (const u8 *)s, n);
+}
+
+/* The glyphs of s for d's font. wait: the program's own code called, so
+ * others may run while the font's file is read; d is looked up again
+ * then. NULL if it has gone. */
+static struct dc *text_prep(struct dc *d, HDC h, LPCSTR s, int n, int wait)
+{
+    const struct face *fc = cur_font(d)->face;
+    if (!fc->tt)
+        return d;
+    if (wait && tt_ahead(fc, (const u8 *)s, n)) {
+        if (!(d = dc_get(h)))
+            return NULL;
+        fc = cur_font(d)->face;
+        wait = 0;
+    }
+    if (!wait)                          /* else all are there */
+        face_prep(fc, s, n);
+    return d;
+}
+
+static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx, int wait)
 {
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
     if (!s)
         n = 0;
+    if (!(d = text_prep(d, h, s, (int)n, wait)))
+        return FALSE;
     MF(d, mf_text(d, h, x, y, opt, rc, s, n, dx));
     struct font *f = cur_font(d);
-    face_prep(f->face, s, (int)n);
     if (d->align & TA_UPDATECP) { x = d->cur.x; y = d->cur.y; }
     INT sdx[512];
     if (dx && scaled(d) && n <= 512) {    /* the spacing is logical too */
@@ -451,21 +482,29 @@ EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LP
     return TRUE;
 }
 
-EXPORT BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n) { return ExtTextOutA(h, x, y, 0, NULL, s, (UINT)n, NULL); }
+EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
+{
+    return text_out(h, x, y, opt, rc, s, n, dx, GDI_WAITS());
+}
 
-EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz)
+EXPORT BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n)
+{
+    return text_out(h, x, y, 0, NULL, s, (UINT)n, NULL, GDI_WAITS());
+}
+
+static BOOL text_extent(HDC h, LPCSTR s, int n, SIZE *sz, int wait)
 {
     struct dc *d = dc_get(h);
-    if (!d || !sz || n < 0 || (n && !s))
+    if (!d || !sz || n < 0 || (n && !s) || !(d = text_prep(d, h, s, n, wait)))
         return FALSE;
-    face_prep(cur_font(d)->face, s, n);
     INT jdx[512];
     const INT *dx = d->jbreaks && n <= 512 && justify(d, cur_font(d)->face, s, n, jdx) ? jdx : NULL;
     sz->cx = iabs(dwx(d, text_width(d, cur_font(d)->face, s, n, dx)));
     sz->cy = iabs(dwy(d, cur_font(d)->face->h));
     return TRUE;
 }
-EXPORT BOOL WINAPI GetTextExtentPointA(HDC h, LPCSTR s, int n, SIZE *sz) { return GetTextExtentPoint32A(h, s, n, sz); }
+EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz) { return text_extent(h, s, n, sz, GDI_WAITS()); }
+EXPORT BOOL WINAPI GetTextExtentPointA(HDC h, LPCSTR s, int n, SIZE *sz) { return text_extent(h, s, n, sz, GDI_WAITS()); }
 EXPORT BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, int *fit, int *dx, SIZE *sz)
 {
     struct dc *d = dc_get(h);

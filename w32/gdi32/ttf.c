@@ -67,6 +67,8 @@ static w98tt_glyph_t ft_glyph;
 static w98tt_outline_t ft_outline;
 static w98tt_hold_t ft_hold;
 static w98tt_index_t ft_index;
+static w98tt_ahead_t ft_ahead;
+static w98tt_read_t file_ahead;
 
 static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
 static s16 bes16(const u8 *p) { return (s16)be16(p); }
@@ -266,6 +268,8 @@ static int load_dll(void)
     ft_outline = (void *)GetProcAddress(h, "W98TT_Outline");
     ft_hold = (void *)GetProcAddress(h, "W98TT_Hold");
     ft_index = (void *)GetProcAddress(h, "W98TT_Index");    /* GetKerningPairs only */
+    ft_ahead = (void *)GetProcAddress(h, "W98TT_Ahead");
+    file_ahead = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_FileAhead");
     if (!ft_open || !ft_glyph || !ft_outline || !ft_hold) {
         FreeLibrary(h);
         dll_found = 0;
@@ -697,6 +701,32 @@ static void make(struct ttinst *i, u8 c)
         gt->top[c] = (u8)top;
         gt->bot[c] = (u8)bot;
     }
+}
+
+#define AHEAD_CODES 64                  /* different characters at once: a line of text */
+int tt_ahead(const struct face *cf, const u8 *s, int n)
+{
+    struct ttinst *i = cf->tt;
+    int k = 0, m = 0, fl = 0;
+    i->stamp = ++tt_clock;
+    while (k < n && i->ready[s[k]])
+        k++;
+    if (k >= n)
+        return 0;
+    if (!i->font->ft || !ft_ahead || !file_ahead)
+        return 1;               /* a font not open yet is read as it comes */
+    u32 had[8] = { 0 };
+    u16 codes[AHEAD_CODES];
+    for (; k < n && m < AHEAD_CODES; k++) {
+        u8 c = s[k];
+        if (i->ready[c] || had[c >> 5] >> (c & 31) & 1)
+            continue;
+        had[c >> 5] |= 1u << (c & 31);
+        codes[m++] = (u16)code_of(i, c, &fl);
+    }
+    if (m)
+        ft_ahead(i->font->ft, fl, codes, m, file_ahead);
+    return 1;
 }
 
 void tt_prep(const struct face *cf, const u8 *s, int n)

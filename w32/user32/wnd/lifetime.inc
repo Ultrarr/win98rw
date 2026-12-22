@@ -9,6 +9,8 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
     wnd_init();
+    if (USER_WAITS() && !IS_INTRESOURCE(title) && (style & WS_VISIBLE) && (style & WS_CAPTION) == WS_CAPTION)
+        gdi_text_ahead(NULL, title, (int)strlen(title));    /* drawn below, where others may not run */
     /* the class of the window's module first; a program that names another
      * instance still gets its own class of that name, as before */
     struct cls *c = cls_find_inst(cname, inst);
@@ -296,6 +298,12 @@ static void maximize(struct wnd *w, int show)
 static BOOL show_window(HWND h, int cmd);
 EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
 {
+    if (USER_WAITS() && cmd != SW_HIDE) {
+        /* its title is drawn below, where others may not run */
+        struct wnd *t = W(h);
+        if (t && !(t->style & WS_VISIBLE) && has_caption(t))
+            gdi_text_ahead(NULL, t->text, (int)strlen(t->text));
+    }
     in_show++;
     BOOL r = show_window(h, cmd);
     in_show--;

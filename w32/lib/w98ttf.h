@@ -35,6 +35,11 @@ struct w98tt_outline {
     int adv;                    /* advance in pixels */
 };
 
+typedef void (WINAPI *w98tt_read_t)(const char *path, DWORD pos, DWORD n);     /* KERNEL32's W98RW_FileAhead */
+/* the file's blocks with the glyphs of n characters go through read, which
+ * may let others run: the caller holds nothing. Composite glyphs' parts
+ * are not looked for. */
+typedef void (WINAPI *w98tt_ahead_t)(void *face, int flags, const unsigned short *codes, int n, w98tt_read_t read);
 typedef void *(WINAPI *w98tt_open_t)(const char *path, int index);
 typedef int (WINAPI *w98tt_glyph_t)(void *face, int ppem, int flags, unsigned code, struct w98tt_glyph *g);
 typedef int (WINAPI *w98tt_outline_t)(void *face, int ppem, int flags, unsigned code, struct w98tt_outline *o);
