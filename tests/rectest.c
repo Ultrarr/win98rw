@@ -190,6 +190,10 @@ static void record(int n, unsigned rate, int bits, int ch, double k1000)
     DWORD el = timeGetTime() - t0;
     t.wType = TIME_MS;
     waveInGetPosition(h, &t, sizeof t);
+    /* WINMM's thread marks a header done and then calls back: the last
+     * header seen above can still be before its WIM_DATA */
+    for (int i = 0; i < 20 && in_datas < full; i++)
+        Sleep(10);
     num("  headers recorded", full);
     num("  position ms", (long)t.u.ms);
     num("  elapsed ms", (long)el);
