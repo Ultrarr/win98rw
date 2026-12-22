@@ -45,6 +45,9 @@ static void k32_pass(void);
 #define con_write_file(...) (abort(), 0)
 #define pipe_write(...) (abort(), 0)
 #define wdm_rw(...) (abort(), 0)
+/* no scenario passes an OVERLAPPED (FSTEST does) */
+#define at_offset(h, ov) ((ov) ? (abort(), 0) : 0)
+#define at_end(ov, ok, count, out) ((void)(ok), abort(), 0)
 static u8 xb[32768];
 #define xb_off(p) 0
 #define dos(r) (abort(), 0)
