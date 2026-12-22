@@ -30,6 +30,7 @@ static u32 clock_frac;
 static u32 clock_last;
 static u32 clock_wraps;              /* pcspk.slow at clock_last */
 static u64 clock_counts;            /* PIT counts since boot */
+static u8 clock_early;              /* a read saw the counter start over before that IRQ 0 came */
 
 static void program_real(u32 p)
 {
@@ -40,6 +41,7 @@ static void program_real(u32 p)
         hw = pcspk_div;
         k = p / hw ? p / hw : 1;
     }
+    clock_early = pic_pending() & 1;    /* an interrupt still waiting is of the old period */
     outb(0x43, 0x34);               /* channel 0, low/high byte, mode 2 */
     outb(0x40, (u8)hw);
     outb(0x40, (u8)(hw >> 8));      /* 65536 is written as 0 */
@@ -91,14 +93,18 @@ u32 vtd_elapsed(u32 *last)
     return d;
 }
 
-/* Milliseconds since boot, from the real PIT: works with interrupts off
- * as long as it is called at least once per PIT period (IRQ 0 does). */
 /* the time vtd_ms last saw, without reading the PIT: for bookkeeping
  * that can be a PIT period late (a thread's quantum) */
 u32 vtd_ms_seen(void) { return clock_ms; }
 u32 vtd_ms_slack(void) { return sched_hint.slack; }
 
-u32 vtd_ms(void)
+/* The clock from the real PIT. The counter alone does not tell whether a
+ * period passed since the last read when it is again as far into its
+ * period or farther: IRQ 0 does (irq = 1), once for each time the counter
+ * started over, before or after a read saw that. Without that a clock that
+ * only IRQ 0 reads loses a period whenever an interrupt is served no
+ * sooner after the reload than the one before. */
+static u32 clock_read(int irq)
 {
     u32 p = vtd_real_period, left = real_count();
     /* Avoid division for the usual 1..p counts. At reload c is p, as
@@ -108,7 +114,14 @@ u32 vtd_ms(void)
     u32 c = p - left;
     u32 d;
     if (hw_period == p) {
-        d = c >= clock_last ? c - clock_last : p - clock_last + c;
+        int over = c < clock_last;
+        if (irq && !clock_early)
+            over = 1;
+        else if (irq)               /* seen already; a second one may be waiting */
+            clock_early = over && (pic_pending() & 1);
+        else if (over)
+            clock_early = 1;
+        d = over ? p - clock_last + c : c - clock_last;
     } else {
         /* PC speaker samples: the fast path counts the periods that
          * ended (pcspk.slow). A sample period that ended while interrupts
@@ -127,6 +140,12 @@ u32 vtd_ms(void)
     clock_frac %= 1193182;
     return clock_ms;
 }
+
+/* Milliseconds since boot: works with interrupts off as long as it is
+ * called at least once per PIT period. */
+u32 vtd_ms(void) { return clock_read(0); }
+/* the same from the IRQ 0 handler, once for each interrupt */
+u32 vtd_ms_irq0(void) { return clock_read(1); }
 
 /* The clock was late by ms (pcspk.c: interrupts were lost while the PIT
  * ticked at the sample rate): it jumps ahead. */

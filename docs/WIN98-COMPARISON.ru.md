@@ -360,8 +360,10 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
   Драйвер не заявляет аппаратных вторичных буферов. Воспроизведение
   через `waveOut` остаётся открытым и на эталонной машине с SE.
 - Для WDM есть [тестовый AC'97](WDM.md#sound). В QEMU с
-  [HD Audio](testing/sound.md#hd-audio-rate-conversion-and-underruns)
-  проходит SNDTEST, но результат DSTEST 42 зависит от режима часов.
+  [HD Audio](testing/sound.md#hd-audio-clock-and-capture-speed)
+  проходят SNDTEST и DSTEST. Записывать этот драйвер не умеет, в SE
+  он тоже отдаёт тишину. На перегруженном компьютере часы гостя в QEMU
+  отстают в обеих системах.
   [AudioPCI ES1370](testing/sound.md#es1370-audiopci-on-qemu-against-windows-98-se-g07)
   со своим драйвером Windows 98 играет звук и MIDI как в SE (проверено в
   QEMU с исправленной моделью карты), запись не проверялась.

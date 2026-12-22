@@ -449,6 +449,7 @@ void vtd_recalc(void);
 void vtd_resync(void);                      /* program the PIT again */
 extern u32 vtd_real_period;
 u32 vtd_ms(void);                           /* milliseconds since boot */
+u32 vtd_ms_irq0(void);                      /* the same, once from each IRQ 0 */
 u32 vtd_ms_seen(void);                      /* vtd_ms's last value: no PIT read */
 u32 vtd_ms_slack(void);                     /* how far vtd_ms() can be past vtd_ms_seen() */
 /* The scheduler's hint page (vendor API 31Ch): one kernel page that

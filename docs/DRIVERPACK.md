@@ -383,7 +383,7 @@ main at 23dfe0c with the two fixes below, Pentium MMX build, QEMU 8.2:
 | `vga` | QEMU VGA `1234:1111` | BASE `boxv9x.inf`, QEMU SVGA PCI | PASS: `BOXVMINI.DRV` owns the 640×480×8 desktop, `DISPCHK /I` reads back what it wrote |
 | `es1370` | Ensoniq `1274:5000` | EXTRA `EAPCI95.INF` (`EAPCI.VXD`, `EAPCI95.DRV`, 11 files) | FAIL: the `.DRV` loads with its node, then shows "cannot load MIDI waveset" and waits for a click. Fixed since: [passes](testing/sound.md#es1370-audiopci-on-qemu-against-windows-98-se-g07) on a corrected QEMU |
 | `ac97` | Intel AC'97 `8086:2415` | EXTRA `VinylCmp.inf` (WDM), newer than `VALCX95.INF` | FAIL: plays through WDM, but SNDTEST 36 (0.5 s done in 13 ms) and DSTEST 42. Explained since: [QEMU's Run bit](testing/sound.md#wavepci-playback-vinyl-ac97-on-qemu) |
-| `hda` | Intel HDA `8086:2668` | EXTRA `HDA.inf` (WDM) by `PCI\CC_0403` | FAIL: SNDTEST 40, the pin refuses 11025 Hz stereo. DSTEST passed in this run. See the [later WINMM checks](testing/sound.md#hd-audio-rate-conversion-and-underruns). |
+| `hda` | Intel HDA `8086:2668` | EXTRA `HDA.inf` (WDM) by `PCI\CC_0403` | FAIL: SNDTEST 40, the pin refuses 11025 Hz stereo. DSTEST passed in this run. Fixed since: [all five steps pass](testing/sound.md#hd-audio-clock-and-capture-speed) (22 December 2026) |
 
 Installation, selection, files and the file system passed on all four.
 The first runs found two faults on the display path, now fixed: the

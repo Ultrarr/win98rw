@@ -1,5 +1,5 @@
 diff --git a/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp b/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp
-index 15495d2..2b1bbd2 100644
+index 15495d2..44fef22 100644
 --- a/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp
 +++ b/drivers/wdm/audio/backpln/portcls/pin_wavecyclic.cpp
 @@ -53,7 +53,10 @@ public:
@@ -14,15 +14,16 @@ index 15495d2..2b1bbd2 100644
      {
      }
      virtual ~CPortPinWaveCyclic(){}
-@@ -62,6 +65,7 @@ protected:
+@@ -62,6 +65,8 @@ protected:
  
      VOID UpdateCommonBuffer(ULONG Position, ULONG MaxTransferCount);
      VOID UpdateCommonBufferOverlap(ULONG Position, ULONG MaxTransferCount);
 +    VOID RenderAhead(ULONG Position);
++    VOID CaptureBehind(ULONG Position);
      VOID GeneratePositionEvents(IN ULONGLONG OldOffset, IN ULONGLONG NewOffset);
  
      friend NTSTATUS NTAPI PinWaveCyclicState(IN PIRP Irp, IN PKSIDENTIFIER Request, IN OUT PVOID Data);
-@@ -104,6 +108,11 @@ protected:
+@@ -104,6 +109,11 @@ protected:
      KSRESET m_ResetState;
  
      ULONG m_Delay;
@@ -34,7 +35,7 @@ index 15495d2..2b1bbd2 100644
  };
  
  typedef struct
-@@ -493,6 +502,10 @@ PinWaveCyclicState(
+@@ -493,6 +503,10 @@ PinWaveCyclicState(
                  Pin->m_IrpQueue->CancelBuffers();
                  Pin->m_Position.PlayOffset = 0;
                  Pin->m_Position.WriteOffset = 0;
@@ -45,7 +46,7 @@ index 15495d2..2b1bbd2 100644
              }
              // store result
              Irp->IoStatus.Information = sizeof(KSSTATE);
-@@ -748,6 +761,59 @@ CPortPinWaveCyclic::UpdateCommonBuffer(
+@@ -748,6 +762,87 @@ CPortPinWaveCyclic::UpdateCommonBuffer(
      }
  }
  
@@ -102,10 +103,38 @@ index 15495d2..2b1bbd2 100644
 +    m_Position.PlayOffset = m_HwTotal;
 +}
 +
++// win98rw: a capture stream's queued IRPs take all the hardware recorded
++// since the last service, not one frame of it: a driver that interrupts
++// less often than once a frame would record slower than time passes.
++// What no IRP waits for stays in the buffer, at most half of it.
++VOID
++CPortPinWaveCyclic::CaptureBehind(
++    ULONG Position)
++{
++    ULONG Size = m_CommonBufferSize, Left, BytesToCopy, BufferSize;
++    PUCHAR Buffer;
++
++    if (Position >= Size)
++        return;
++    Left = (Position + Size - m_CommonBufferOffset) % Size;
++    while (Left && NT_SUCCESS(m_IrpQueue->GetMapping(&Buffer, &BufferSize)))
++    {
++        BytesToCopy = min(Left, BufferSize);
++        BytesToCopy = min(BytesToCopy, Size - m_CommonBufferOffset);
++        m_DmaChannel->CopyFrom(Buffer, (PUCHAR)m_CommonBuffer + m_CommonBufferOffset, BytesToCopy);
++        m_IrpQueue->UpdateMapping(BytesToCopy);
++        m_CommonBufferOffset = (m_CommonBufferOffset + BytesToCopy) % Size;
++        m_Position.PlayOffset += BytesToCopy;
++        Left -= BytesToCopy;
++    }
++    if (Left > Size / 2)
++        m_CommonBufferOffset = (Position + Size / 2) % Size;
++}
++
  VOID
  CPortPinWaveCyclic::UpdateCommonBufferOverlap(
      ULONG Position,
-@@ -837,7 +903,11 @@ CPortPinWaveCyclic::RequestService()
+@@ -837,7 +932,15 @@ CPortPinWaveCyclic::RequestService()
  
          OldOffset = m_Position.PlayOffset;
  
@@ -113,6 +142,10 @@ index 15495d2..2b1bbd2 100644
 +        if (!m_Capture && m_ConnectDetails->Interface.Id == KSINTERFACE_STANDARD_STREAMING)
 +        {
 +            RenderAhead(Position);
++        }
++        else if (m_Capture && m_ConnectDetails->Interface.Id == KSINTERFACE_STANDARD_STREAMING)
++        {
++            CaptureBehind(Position);
 +        }
 +        else if (Position < m_CommonBufferOffset)
          {
