@@ -226,7 +226,7 @@ only where retrying the operation is safe.
 
 Left from H03:
 
-- **Page faults in shared code.** Done (#PRNUM) for what every program
+- **Page faults in shared code.** Done (#561) for what every program
   runs: [a small program's longest pause](../BENCH.md#h03-program-starts) went from 140
   to 22 ms, against 34 ms on SE. It was the code at the end of a process,
   which is now kept together and brought in before the end begins.
