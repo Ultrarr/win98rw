@@ -46,7 +46,7 @@ static struct cls *cls_find_inst(LPCSTR name, HINSTANCE inst)
         if (c->pid == ME() && !(c->wc.style & CS_GLOBALCLASS)) {
             if (cls_same_inst(c->wc.hInstance, inst))
                 return c;
-        } else if (!c->builtin && c->pid == ME()) {
+        } else if (!c->builtin && (c->pid == ME() || !c->pid)) {
             if (!global)
                 global = c;
         } else if (c->builtin && !sys) {
@@ -115,10 +115,13 @@ EXPORT ATOM WINAPI RegisterClassExA(const WNDCLASSEXA *wc)
         classes = c;
     }
     c->builtin = 0;
-    /* an application global class too is the process's: other processes
-     * do not see it and it goes when the process ends (it was everyone's
-     * and stayed, with a window procedure in a process that had ended) */
-    c->pid = ME();
+    /* An application global class of a program or of its own DLL is the
+     * process's: other processes do not see it, and it goes when the
+     * process ends. It was everyone's and stayed, with a window procedure
+     * in a process that had ended (H05). A global class whose window
+     * procedure is in the shared arena (COMCTL32's, MSVFW32's) stays
+     * everyone's, as before: every process can call that procedure. */
+    c->pid = (wc->style & CS_GLOBALCLASS) && (u32)(UINT_PTR)wc->lpfnWndProc >= 0x80000000u ? 0 : ME();
     return c->atom;
 }
 
@@ -159,7 +162,7 @@ EXPORT BOOL WINAPI UnregisterClassA(LPCSTR name, HINSTANCE h)
     struct cls **pp = &classes;
     for (; *pp; pp = &(*pp)->next) {
         struct cls *c = *pp;
-        if (!cls_is(c, name) || c->builtin || c->pid != ME())
+        if (!cls_is(c, name) || c->builtin || (c->pid != ME() && c->pid))
             continue;
         if (!cls_same_inst(c->wc.hInstance, h))
             continue;
