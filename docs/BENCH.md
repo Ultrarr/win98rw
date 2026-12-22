@@ -4089,8 +4089,8 @@ thread. Median (worst), ms.
 - **Program starts.** The longest pause is not the loader's. A trace of the
   page faults showed about ten in a row in the code of the shared system
   DLLs, 9 to 22 ms each, while the program starts, runs and ends. A fault
-  there cannot wait, since these DLLs are not preempted. This is a
-  separate item in the [plan](plan/win32.md#disk-and-loader-waits).
+  there cannot wait, since these DLLs are not preempted. See
+  [H03 program starts](#h03-program-starts) for what became of it.
 - **A disk without delays.** Four pairs with neither seek nor rate limit:
   the gap of the relocated DLL went from 25–32 to 4–5 ms, its load from
   25–41 to 43–83 ms next to the busy peer.
@@ -4110,6 +4110,51 @@ thread. Median (worst), ms.
   its DLL cases included, and so did `test-kernel32` and `test-w16` with
   W16FAIL. Not run: Windows 98 SE, which has no such code path to compare,
   and a physical drive.
+
+### H03 program starts
+
+The pause of about 140 ms left above, with the same probe, disk and
+machine (plain QEMU 486, 20 MiB, 12 ms per seek, 1.5 MiB/s). Main `e3ac5b2`,
+the change and Windows 98 SE in rotating order, three runs each (SE four),
+[all samples](bench/h03-start.json). Median (worst), ms.
+
+| | Main | Now | Windows 98 SE |
+|---|---:|---:|---:|
+| A small program with its own DLL: longest gap | 140 (151) | 22 (24) | 34 (58) |
+| Lateness of the 10 ms timer | 130 (140) | 12 (13) | 12 (26) |
+| Start to exit | 305 (326) | 177 (199) | 1416 (1636) |
+| FM.EXE until idle: longest gap | 151 (178) | 130 (150) | 57 (64) |
+| Lateness of the 10 ms timer | 133 (136) | 115 (117) | 14 (26) |
+| Start to idle | 520 (536) | 384 (397) | 2177 (3405) |
+
+SE's start times vary widely from run to run. Its pauses do less.
+
+- **The cause.** A trace of the disk reads showed that the small program's pause was
+  its end, not its start. The code USER32, GDI32 and WINMM run at the end of every
+  process was scattered over them: about eight disk reads in a row, also for a
+  program that uses none of them. WINMM's six pages were read backwards,
+  so read-ahead did not help.
+- **The change.** That code now lies together in each DLL. KERNEL32 brings it
+  in at the start of ExitProcess, when others may still run
+  ([disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)).
+  Two functions in otherwise unused pages of GDI32 are no longer called
+  for nothing.
+- **FM.EXE.** About 25 of its reads were small pieces of the font files, with a
+  seek each. The first of them in a block of 8 KiB now reads the whole block.
+  What is left is the first use of GDI32's line drawing (two reads, about 43 ms)
+  and of the bold font (about 64 ms), inside calls that cannot wait.
+- **Spread.** FM.EXE's longest gap varies more than three runs show. After a
+  merge of main, 16 runs of each with three or four machines at a time: the small program's gap
+  138 (145) and 24 (32) ms, FM.EXE's 208 (264) and 126 (288) ms. So
+  FM.EXE's usual gap is shorter, its worst one is not: several of the reads
+  that are left can follow each other without a break.
+- **Cached.** The [bench](#results) with -icount, one run each: start
+  and exit 5.510 and 5.450 ms, a window 12.770 and 12.709 ms, FM.EXE 53.494
+  and 53.492 ms, memory in use 5012 and 5008 KB.
+- **8 MiB.** One run each: the small program's gap went from 153 to 23 ms, FM.EXE's from 140
+  to 133 ms.
+- **Compatibility.** On the plain 486 the main boot, the serial boot and `test-w16`
+  passed. Not run: a physical drive.
 
 ### H03b failure and retry controls
 

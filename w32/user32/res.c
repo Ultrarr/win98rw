@@ -318,7 +318,7 @@ static HICON load_image(HINSTANCE inst, LPCSTR name, int cx, int cy, int shared,
 }
 
 /* the icons from a process's own modules go when it ends */
-void icons_end(DWORD pid)
+PROCESS_END void icons_end(DWORD pid)
 {
     for (int i = 0; i < MAX_ICONS; i++)
         if (icons[i].used && icons[i].pid == pid) {

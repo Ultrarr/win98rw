@@ -156,7 +156,7 @@ EXPORT LRESULT WINAPI DefDriverProc(DWORD_PTR id, HDRVR h, UINT m, LPARAM a, LPA
     return 0;
 }
 
-void driver_process_end(DWORD pid)
+PROCESS_END void driver_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_DRV; i++)
         if (drv[i].pid == pid)

@@ -29,6 +29,10 @@
  *   325h  the ECX bytes at EBX in the shared arena are code that may be
  *         preempted like a program's own (ct_open). Replaces what an
  *         earlier call named; ECX = 0: no such code
+ *   326h  the ECX pages (at most 16) at EBX in the shared arena that
+ *         come from a file and are not in memory are read now
+ *         (kernel/fmap.c). The caller may wait for the disk (KIO_MAYWAIT).
+ *         Other pages stay as they are. EAX = 0, or 87
  * and threads (r is the caller's frame just after the vendor stub's INT):
  *   310h  new thread in address space EDX (-1: the current one), running:
  *         CS:EIP = the caller's CS:EBX, ESP = ECX, FS = ESI, EAX = EDI,
@@ -408,6 +412,12 @@ static void as_vendor_call(struct regs *r)
         H->open_lin = a;
         H->open_len = r->ecx;
         r->eax = 0;
+        return;
+    case W98RW_FMAP_TOUCH:
+        if (DOSHOST || (a & 0xFFF) || a < SHARED_LIN_BASE || a >= SHARED_LIN_END || r->ecx > 16 ||
+            r->ecx * 4096 > SHARED_LIN_END - a)
+            break;
+        fmap_touch(r, a, r->ecx);
         return;
     case W98RW_COPY_PROCESS_MEMORY:
         if (DOSHOST || a >= H->as_cap || !H->as_tab[a].used)

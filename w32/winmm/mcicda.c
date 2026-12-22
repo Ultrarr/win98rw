@@ -70,7 +70,7 @@ MCIDEVICEID mcicda_by_name(const char *n)
     return 0;
 }
 
-void mcicda_process_end(DWORD pid)
+PROCESS_END void mcicda_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_CDA; i++)
         if (cd[i].pid == pid)

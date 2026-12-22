@@ -733,7 +733,8 @@ EXPORT BOOL WINAPI DeleteObject(HGDIOBJ h)
         return FALSE;
     if (o->stock)
         return TRUE;
-    mf_deleted(h);
+    if (mf_recorders)               /* else its page is not read for nothing */
+        mf_deleted(h);
     switch (o->type) {
     case O_BITMAP: surf_free(o->u.bmp); break;
     case O_BRUSH:
@@ -1219,7 +1220,7 @@ int pal_nostatic(void)
 {
     return nostatic;
 }
-static DWORD pal_pid;                /* who put colours into the hardware palette last */
+EXPORT DWORD W98RW_GdiPalettePid;    /* who put colours into the hardware palette last (USER32 reads it) */
 
 static void pal_changed(struct gpal *p)
 {
@@ -1316,7 +1317,7 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
      * colour caches stay as they are when nothing changes */
     if (memcmp(&screen_pal[first], q, (unsigned)n * sizeof q[0])) {
         disp_set_pal(first, n, q);
-        pal_pid = GetCurrentProcessId();
+        W98RW_GdiPalettePid = GetCurrentProcessId();
     }
     return (UINT)p->n;              /* every entry of the logical palette, as Windows 98 SE */
 }
@@ -1327,9 +1328,9 @@ EXPORT UINT WINAPI RealizePalette(HDC h)
  * 1 says that everything has to be repainted */
 EXPORT int WINAPI W98RW_GdiPaletteProcessEnd(DWORD pid)
 {
-    if (!pal_pid || pid != pal_pid)
+    if (!W98RW_GdiPalettePid || pid != W98RW_GdiPalettePid)
         return 0;
-    pal_pid = 0;
+    W98RW_GdiPalettePid = 0;
     nostatic = 0;
     if (!screen.pal_is_screen || screen.bpp != 8)
         return 0;
@@ -1422,7 +1423,7 @@ EXPORT BOOL WINAPI AnimatePalette(HPALETTE h, UINT first, UINT n, const PALETTEE
         q[k].rgbRed = e[k].peRed; q[k].rgbGreen = e[k].peGreen; q[k].rgbBlue = e[k].peBlue; q[k].rgbReserved = 0;
     }
     disp_set_pal(base + (int)first, (int)k, q);
-    pal_pid = GetCurrentProcessId();
+    W98RW_GdiPalettePid = GetCurrentProcessId();
     return TRUE;
 }
 EXPORT UINT WINAPI GetNearestPaletteIndex(HPALETTE h, COLORREF c)

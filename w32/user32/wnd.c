@@ -217,7 +217,7 @@ BOOL wsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, 
  * here in the caller's thread. In another process their procedures go
  * (its memory is not ours); our own process's run here. */
 #define GONE(w) (tid ? (w)->tid == tid : (w)->pid == pid)
-static void end_windows(DWORD pid, DWORD tid)
+PROCESS_END static void end_windows(DWORD pid, DWORD tid)
 {
     u8 few[256], *doomed = few;
     if (wins_top > (int)sizeof few && !(doomed = mem_alloc_raw((unsigned)wins_top)))
@@ -252,7 +252,7 @@ static void end_windows(DWORD pid, DWORD tid)
 
 /* KERNEL32: process pid ends. Its windows are destroyed, its classes,
  * messages and timers go. */
-EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
+PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 {
     input_process_end(pid);         /* ShowCursor can precede the first window */
     if (!desktop)
@@ -272,16 +272,19 @@ EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
     }
     icons_end(pid);                 /* the icons from its EXE and DLLs */
     /* its 256-colour palette goes out of the hardware with it */
-    static int (WINAPI *pal_end)(DWORD);
-    if (!pal_end)
-        pal_end = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPaletteProcessEnd");
+    static const DWORD *pal_pid;    /* read here: GDI32's code is not touched for nothing */
+    if (!pal_pid)
+        pal_pid = (const DWORD *)(void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPalettePid");
+    if (!pal_pid || *pal_pid != pid)
+        return;
+    int (WINAPI *pal_end)(DWORD) = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPaletteProcessEnd");
     if (pal_end && pal_end(pid))
         RedrawWindow(desktop->h, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
 }
 
 /* KERNEL32: thread tid ends and its process goes on. Its windows are
  * destroyed and its messages and timers go, as in Windows. */
-EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
+PROCESS_END EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
 {
     wake(0);
     if (desktop && tid) {
