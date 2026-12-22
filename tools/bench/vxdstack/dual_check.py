@@ -11,6 +11,10 @@ def require(ok, why):
         raise ValueError(why)
 
 
+# One page less the header and the two sentinels.
+STACK_ROOM = 4096 - 192 - 2 * 64
+
+
 def kernel_trace(body, children):
     bases = set()
     for child in children:
@@ -27,12 +31,16 @@ def kernel_trace(body, children):
             continue
         # The second child must finish with the first still blocked.
         peers = " peers=1 waiting=1" if i == 2 else ""
-        counters = f"\nVCK held=0 parked=1 resumed=1 forced=1 pages=1,1 depth=1024{peers}\n"
+        # The depth depends on the compiler of the lab kernel.
+        depth = re.search(r"\nVCK held=0 parked=1 resumed=1 forced=1 pages=1,1 "
+                          rf"depth=([1-9][0-9]*){peers}\n", body)
+        require(depth and int(depth[1]) <= STACK_ROOM, f"rw child {i} counters or unload")
+        counters = depth[0]
         close = f"PR{i}{counters}C final{i}="
         unload = f"L{i}CUvxdldr: {name}  unloaded\nK"
         require(body.count(close) == body.count(unload) == 1, f"rw child {i} counters or unload")
         body = body.replace(close, f"PR{i}C final{i}=").replace(unload, f"L{i}CUK")
-        child.update(held=0, parked=1, resumed=1, forced=1, pages=[1, 1], depth=1024)
+        child.update(held=0, parked=1, resumed=1, forced=1, pages=[1, 1], depth=int(depth[1]))
         if i == 2:
             child.update(peers=1, waiting=1)
     return body

@@ -4,7 +4,7 @@ v14 := build/vxdstack
 ifneq ($(CPU),486)
 $(error CPU=486 required)
 endif
-v14_modes := positive refusal pressure irq nested stress warm wait cost peer queue
+v14_modes := positive refusal pressure irq nested stress warm wait cost policy peer queue
 ifeq ($(filter $(addprefix $(v14)/,$(v14_modes)),$(B)),)
 $(error Select B=$(v14)/MODE with MODE in $(v14_modes))
 endif
@@ -29,7 +29,7 @@ v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES) -DVQ_PREEMPTIBLE=$(VQ_PREEMPTIBL
 .PHONY: vq-guests vq-scale vq-burst vq-runtime
 vq-runtime: $(B)/KERNEL32.DLL
 # Only the queue lab's DLL knows the pending result of thread termination.
-$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o start.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
+$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o start.o file.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
 .PHONY: vq-life
@@ -38,7 +38,7 @@ vq-burst: $(B)/VBTEST.EXE $(B)/BURSTVXD.VXD
 vq-guests: $(B)/VQTEST.EXE $(B)/QUEUEVXD.VXD
 vq-scale: $(B)/VQSCALE.EXE $(B)/SCALEVXD.VXD
 v14-lab: $(B)/W98RW.SYS vq-guests
-v14_objects := dioc vmm cpu dpmi vxdldr ios
+v14_objects := dioc vmm vmmev cpu dpmi vxdldr ios
 v14_include := queue.inc
 $(B)/VQTEST.EXE: $(v14_tools)/queue.c
 	@mkdir -p $(B)
@@ -95,6 +95,48 @@ $(B)/EXITVXD.VXD: $(v14_tools)/controlled.asm tools/mkvxd.py tools/vxd.ld
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/controlled.elf $(B)/controlled.o
 	python3 tools/mkvxd.py --dynamic $(B)/controlled.elf $@ EXITVXD
 
+# What a driver finds after a wait, and page faults on a private stack.
+# control/ needs no queue kernel. se/ and se-freed/ hold single rounds.
+.PHONY: vq-owner
+vq-owner: $(addprefix $(B)/,VOTEST.EXE control/VOTEST.EXE se/VOTEST.EXE se-freed/VOTEST.EXE OWNRVXD.VXD OWNRVXB.VXD)
+$(B)/control/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=0 -DVO_LAST=0
+$(B)/se/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=1 -DVO_LAST=1
+$(B)/se-freed/VOTEST.EXE: VO_FLAGS := -DVO_FIRST=3 -DVO_LAST=3
+$(B)/VOTEST.EXE $(B)/control/VOTEST.EXE $(B)/se/VOTEST.EXE $(B)/se-freed/VOTEST.EXE: $(v14_tools)/owner.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VO_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/OWNRVXB.VXD: VO_SECOND := -DVO_SECOND
+$(B)/OWNRVXD.VXD $(B)/OWNRVXB.VXD: $(B)/%.VXD: $(v14_tools)/owner.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) $(VO_SECOND) -f elf32 -w+all -o $(B)/$*.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/$*.elf $(B)/$*.o
+	python3 tools/mkvxd.py --dynamic $(B)/$*.elf $@ $*
+
+# Posts before and during a wait, deeper nesting and unrelated IRQs.
+.PHONY: vq-race
+vq-race: $(B)/VRTEST.EXE $(B)/RACEVXD.VXD
+$(B)/VRTEST.EXE: $(v14_tools)/race.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/RACEVXD.VXD: $(v14_tools)/race.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -f elf32 -w+all -o $(B)/race.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/race.elf $(B)/race.o
+	python3 tools/mkvxd.py --dynamic $(B)/race.elf $@ RACEVXD
+
+# Disk waits, shared owners, late and missing posts at process exit.
+.PHONY: vq-tail
+vq-tail: $(B)/VTTEST.EXE $(B)/lost/VTTEST.EXE $(B)/TAILVXD.VXD
+$(B)/lost/VTTEST.EXE: VT_FLAGS := -DVT_LOST
+$(B)/VTTEST.EXE $(B)/lost/VTTEST.EXE: $(v14_tools)/tail.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VT_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/TAILVXD.VXD: $(v14_tools)/tail.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -f elf32 -w+all -o $(B)/tail.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/tail.elf $(B)/tail.o
+	python3 tools/mkvxd.py --dynamic $(B)/tail.elf $@ TAILVXD
+
 # Two independent devices, with or without a post to the first.
 .PHONY: vq-dual
 vq-dual: $(B)/VDTEST.EXE $(B)/lost/VDTEST.EXE $(B)/EXITVXD.VXD $(B)/EXITVXB.VXD
@@ -142,10 +184,12 @@ v14_include := peer.inc
 $(B)/V15CTX.EXE: $(v14_src)/peer_x87.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
-else ifeq ($(v14_mode),cost)
+else ifneq ($(filter cost policy,$(v14_mode)),)
 v14-lab: $(B)/W98RW.SYS $(B)/V14COST.EXE $(B)/DIOCTEST.VXD
 v14_objects := dioc
 v14_include := cost.inc
+v14_flags += -DV14_POLICY=$(if $(filter policy,$(v14_mode)),1,0)
+$(B)/V14COST.EXE: V14_GUEST := $(if $(filter policy,$(v14_mode)),-DV14_SLOTS=7 -DV14_ROUNDS=7)
 $(B)/V14COST.EXE: $(v14_src)/guest.c $(v14_tools)/guest.inc
 else
 v14-lab: $(B)/W98RW.SYS $(v14_guest) $(B)/V14TEST.VXD
@@ -177,6 +221,6 @@ $(B)/V14TEST.VXD: $(v14_src)/dioctest.asm tools/mkvxd.py tools/vxd.ld
 $(B)/V14NEG.EXE: $(v14_src)/negative.c
 $(B)/V14NEG.EXE $(B)/V14COST.EXE:
 	@mkdir -p $(B)
-	$(MINGW) -I$(v14_tools) $(TESTFLAGS) -Wextra -Werror \
+	$(MINGW) -I$(v14_tools) $(V14_GUEST) $(TESTFLAGS) -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc

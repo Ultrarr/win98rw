@@ -27,7 +27,9 @@ do
     make -f Makefile -f "$t/lab.mk" CPU=486 B="$d/$mode" v14-lab
 done
 python3 "$t/bench.py"
+python3 "$t/bench.py" --generate policy
 make -f Makefile -f "$t/lab.mk" CPU=486 B="$d/cost" v14-lab
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$d/policy" v14-lab
 ```
 
 ## Guest disks
@@ -153,6 +155,28 @@ Use B−A for allocation and release, C−B for the stack round trip and
 C−A for both. The intervals exclude painting, scanning, scrubbing and
 logging. Instruction counting measures virtual time. Keep physical
 486 timing and full-system regressions separate.
+
+The `policy` build has seven slots with its own client. A calls the
+worker directly. B allocates one page per call and C also clears it.
+D switches to one page that is kept and E clears that page. F and G
+repeat B and C with eight pages. Seven rounds rotate the order. The
+kernel frees the kept page after the last block and prints how many
+frames the allocator looked at.
+
+```sh
+for mode in policy-control policy
+do
+    kernel="$d/${mode/policy-control/control}"
+    run="$d/timing/$mode"
+    boot_v14 "$run" "$kernel" "$d/policy/V14COST.EXE" "$d/policy/DIOCTEST.VXD" \
+        -icount shift=5,sleep=off
+    python3 "$t/bench.py" "$mode" "$run/guest.log" > "$run/cost.json"
+done
+```
+
+Leave the host idle. With `sleep=off` the guest clock runs ahead while
+the host reads the disk, and ATA requests can time out on a busy host.
+Repeat such a boot. Its log has no timing records.
 
 ## Run a Win32 peer while WAITVXD waits
 
@@ -366,6 +390,59 @@ and release, no outstanding pages at the end, and the largest observed
 fill-pattern depth per round. The 192-byte header and two 64-byte
 sentinels come out of the allocation. A sentinel detects corruption
 after the fact and cannot stop a stack overflow.
+
+## Check posts that race with a wait
+
+[RACEVXD](race.asm) takes COM1 and COM2 for each round and gives them
+back. Its caller waits with interrupts off. [VRTEST](race.c) runs
+rounds 1–18 on both systems. The `/T` that `boot_v14` passes adds
+rounds 19–24, which need the lab kernel. Both UARTs must be idle.
+
+| Rounds | What happens |
+|---|---|
+| 1 | A post arrives before any wait. |
+| 2–5 | The call posts itself, enters with COM1 pending, lets the service run an event that posts, or takes COM1 just before the service. |
+| 6 | COM2 interrupts at entry, during another call and in ring 3 code. |
+| 7–15 | Caller 1 is blocked. Caller 2 brings one post by its own call, COM1 or an event, at equal, higher and lower priority. |
+| 16–17 | Three nested waits in event callbacks, in the controller and in a call that then blocks. The outermost gets its post first. |
+| 18 | 64 calls with one post each. |
+| 19–24 | The kernel raises COM1 after its last look at the count or once the caller is linked. |
+
+```sh
+set -e
+base=build/test.img
+d=build/vxdstack
+t=tools/bench/vxdstack
+q="$d/queue"
+vr="$d/race-runs"
+mkdir -p "$vr"
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" v14-lab vq-runtime vq-race
+```
+
+Boot SE as [described above](#record-the-se-reference-first) with
+VRTEST.EXE in StartUp, RACEVXD.VXD in the root and
+`-serial null -serial null` instead of `-serial none`. Keep the log as
+`$vr/se.log` and stop after `VR DONE` or `VR FAIL`.
+
+```sh
+python3 "$t/race_check.py" se "$vr/se.log"
+for ram in 8 20; do
+    V14_UART=1 V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VRTEST V14_DRIVER=RACEVXD \
+        boot_v14 "$vr/rw-$ram" "$q" "$q/VRTEST.EXE" "$q/RACEVXD.VXD" -accel tcg,tb-size=16
+    python3 "$t/race_check.py" rw "$vr/rw-$ram/guest.log" --reference "$vr/se.log"
+done
+```
+
+W and R mark a caller's wait and return, P a post, H and E the interrupt
+or event that made it, N and n a nested wait and its return, D the
+deepest callback. A dot means that no other call returned for 120 ms.
+The checker requires the exact trace, equal posts and returns, and
+from the kernel how many calls parked (`parked`) or found their token
+on the way (`early`). `differs_from_se` must be `[16]`: SE runs the
+released caller before the controller leaves its outermost wait. On the
+ordinary kernel expect round 1 to stop with `nothing signalled it`.
 
 ## Burst signals, timer IRQ and deferred termination
 
@@ -898,6 +975,124 @@ event. While suspended it must not acknowledge the parent's signal.
 ResumeThread must return one. The first child calls ExitThread and
 the second calls ExitProcess. Keep the first thread handle open while
 the next process starts and check the old exit code again.
+
+## Check the caller's state and page faults
+
+[OWNRVXD](owner.asm) records its registers, selectors, VM, thread and
+buffers before a wait and compares them afterwards. OWNRVXB is the same
+driver under a second name. [VOTEST](owner.c) runs these rounds.
+
+| Round | Calls | What it checks |
+|---|---|---|
+| 0 | One, in the parent | A fault in a VMM service before any wait, on a private stack and on the boot stack |
+| 1 | Two children, two each | State and buffers with equal linear addresses in both processes |
+| 2 | Three | A fault after the wait and one before it, with other calls parked and two posts in one request |
+| 3 | Two | The driver itself writes to a released reply page |
+| 4 | Three | Both kinds of fault after TerminateProcess with code 77 |
+
+Generate both halves of the queue lab, then build and run it.
+
+```sh
+set -e
+t=tools/bench/vxdstack
+d=build/vxdstack
+q="$d/queue"
+vo="$d/owner-runs"
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" VQ_STACK_PAGES=1 \
+    VQ_TRACE_WAIT=0 VQ_RETRY_UNLOAD=0 VQ_PREEMPTIBLE=0 v14-lab vq-runtime vq-owner
+mkdir "$vo"
+(
+    cp build/test.img "$vo/base.img"
+    base="$vo/base.img"
+    mcopy -i "$base@@32256" "$q/OWNRVXB.VXD" ::/
+    V14_EXE=VOTEST V14_DRIVER=OWNRVXD boot_v14 "$vo/control" "$d/control" \
+        "$q/control/VOTEST.EXE" "$q/OWNRVXD.VXD" -accel tcg,tb-size=16
+    python3 "$t/owner_check.py" control "$vo/control/guest.log"
+    for ram in 8 20; do
+        V14_UART=2 V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VOTEST V14_DRIVER=OWNRVXD \
+            boot_v14 "$vo/rw-$ram" "$q" "$q/VOTEST.EXE" "$q/OWNRVXD.VXD" -accel tcg,tb-size=16
+        python3 "$t/owner_check.py" rw "$vo/rw-$ram/guest.log"
+    done
+)
+```
+
+`control/VOTEST.EXE` runs round 0 only and needs no queue kernel. For
+SE put both VxDs in the root of a [disposable copy](#record-the-se-reference-first)
+and `se/VOTEST.EXE`, which runs round 1 only, in StartUp. Check the log
+with `owner_check.py se` and pass it to the `rw` check with
+`--reference`. `se-freed/VOTEST.EXE` runs round 3 only. SE stops on a
+blue screen in OWNRVXD, so use another copy and take a screen dump.
+
+Each `VO c=` line is one call. `mask` names what changed for the driver
+(1 registers, 2 ESP, 4 DF, 8 selectors, 10h CR3, 20h VM, 40h thread,
+80h DIOCParams, 100h input, 200h stack words), `data` what the client
+found wrong in its buffers and `ctx` in its own x87, FS, TLS or flags.
+`fl` gives IF and DF after and before the wait. `exc` and `at` give the
+exception and its offset in the released page. `VOF` comes from the
+kernel for each recovered fault with the calls still parked (`held`)
+and the posts not yet used (`pending`). Require `held=0` and equal page
+counts in every `VCK`.
+
+## End processes that wait for the disk or share a driver
+
+[TAILVXD](tail.asm) has three semaphores, keeps count of its calls and
+timers and refuses to unload while one is left. [VTTEST](tail.c) runs
+rounds 1–10. `lost/VTTEST.EXE` runs round 11, which never posts, and
+with `/AGAIN` round 12, a second Win32 session after it.
+[tail_run.py](tail_run.py) prepares a copy of the disk and slows it down
+to 128 KiB/s while the log is between `[slow]` and `[fast]`.
+
+```sh
+set -e
+t=tools/bench/vxdstack
+q=build/vxdstack/queue
+vt=build/vxdstack/tail-runs
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" v14-lab vq-runtime vq-tail
+mkdir "$vt"
+run() { python3 "$t/tail_run.py" "$1" "$vt/$2" --files "$q" "${@:3}"; }
+se="${SE_DISK:?set SE_DISK to the disposable SE copy}"
+run se se --disk "$se"
+run se se-lost --disk "$se" --lost
+for ram in 8 20; do
+    run rw "rw-$ram" --disk build/test.img --ram "$ram"
+    run rw "rw-$ram-lost" --disk build/test.img --ram "$ram" --lost
+    python3 "$t/tail_check.py" rw "$vt/rw-$ram/guest.log" --reference "$vt/se/guest.log"
+    python3 "$t/tail_check.py" rw "$vt/rw-$ram-lost/guest.log" --lost --reference "$vt/se-lost/guest.log"
+done
+```
+
+`SE_DISK` is a [disposable copy](#record-the-se-reference-first) with an
+empty StartUp folder. The runner works on a copy of it. `se-lost` asks
+SE to restart after `VT HELD` and stops at the time limit if it does not.
+
+| Mark | Meaning |
+|---|---|
+| O, L | The client opens or closes the driver |
+| I, C, U, K | Driver init, close notification, unload request, close done |
+| Y, ! | The client starts a process, the process is ready |
+| W1, G1 | Call 1 enters the driver, its delayed event has run |
+| P0, T0 | A post to semaphore 0 by a request or by an armed timer |
+| R1, X1 | Call 1 returns from the wait, its thread is back in the EXE |
+| Z, E | The parent asks for the exit, the child ends itself |
+
+`wait`, `held`, `mid`, `orphan` and `late` are polls of the process
+handle. 258 with the exit code means that the process has its code but
+has not ended. `fresh=1 beat=0` means that a new thread ran and that the
+stopped reader read nothing more.
+
+The kernel adds one `VTK` line per process. `io=1` means that the
+controller waited for the disk when the exit was accepted, `freed` counts
+other threads stopped in such a wait, `self` an exit from inside,
+`early` calls that found their token. `VTR` appears when a new thread
+takes the slot of a stopped one while its request is still out. The
+checker reports this as `reused_busy` and does not require it, since
+paging on 8 MiB can end the wait first. Repeat until at least one boot
+shows it. `VTE` gives the calls and pages dropped at the end of the
+Win32 session. The checker requires the exact SE trace in every round.
 
 ## Compare ordinary DeviceIoControl calls
 

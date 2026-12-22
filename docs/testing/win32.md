@@ -644,6 +644,12 @@ return. To support several outstanding calls, give each its own trap
 frame, continuation and fault recovery state. Repeat with another
 address space and check both clients' buffers after resuming.
 
+For [caller state and faults](../BENCH.md#g10b-caller-state-and-page-faults)
+run VOTEST with [both of its drivers](../../tools/bench/vxdstack/README.md#check-the-callers-state-and-page-faults).
+Require zero in `mask`, `data` and `ctx` for every returned call. A
+faulted call must raise C0000005 at the released page, free its own
+stack and leave the other calls and unused posts in place.
+
 For [three simultaneous waiters](../BENCH.md#g10c-three-waiters-on-one-semaphore)
 use [the same binary pair](../../tools/bench/vxdstack/README.md#compare-semaphore-wake-order-with-windows-98-se-g10c)
 on both guests. Start three threads in order, each with a separate
@@ -699,6 +705,15 @@ In the second, hold the signal until the parent observes a successful
 request, exit code 77 and WAIT_TIMEOUT on the process handle. Then
 release the wait. Require one driver return (R), no worker application
 marker (X), complete cleanup and a signalled process handle with code 77.
+
+Use [VRTEST](../../tools/bench/vxdstack/README.md#check-posts-that-race-with-a-wait)
+after any change to parking or selection. It needs one return per post
+and none for an unrelated interrupt.
+
+Use [VTTEST](../../tools/bench/vxdstack/README.md#end-processes-that-wait-for-the-disk-or-share-a-driver)
+after any change to process exit, disk waits or stack release. Require
+`io=1` in rounds 1 and 2, the exact SE trace in all rounds and one
+boot with `reused_busy`.
 
 Use [VCTEST](../../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
 for these two orders and repeat with three workers. Leave the final

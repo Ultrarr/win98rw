@@ -1,0 +1,359 @@
+{
+  "source": "lab on top of fdda992",
+  "platform": "QEMU 8.2.2 TCG 486, IDE, Cirrus, two null UARTs, no network or icount. GCC 13.3 and MinGW host build of the lab kernel. SHA-256 hashes.",
+  "kernel": {
+    "W98RW.SYS": "9f5f7ba636d499d9c9d032a030ae46a42337a4488ae5f2a42badb9c1f69d4688",
+    "KERNEL32.DLL": "cfaf6ffe875da0be923e8a15449dc2a1a01f773819fa2dbffdc70b5cc7034f71",
+    "kernel.map": "769220c5a28db52b6c5b4b4ab661f63163514fc239db824de32b978824e671e4"
+  },
+  "guests": {
+    "VRTEST.EXE": "24d124490a86cd106a78266890e201d498cda0234e8563e4016439d5180c3921",
+    "RACEVXD.VXD": "d751f81b909cce330e341ee668f3bbeb251074989d989ac46a15ae1a7dbe8b4e"
+  },
+  "traces": {
+    "windows_98_se": {
+      "1": "P.W1R1.W2.PR2.",
+      "2": "W1PR1.W2.PR2.",
+      "3": "W1HPR1.W2.HPR2.",
+      "4": "W1EPR1.W2.PR2.",
+      "5": "W1HPR1.W2.HPR2.",
+      "6": "W1...W2.PR1..PR2.",
+      "7": "W1.W2PR2.PR1.",
+      "8": "W1.W2PR2.PR1.",
+      "9": "W1.W2PR2.PR1.",
+      "10": "W1.W2HPR2.PR1.",
+      "11": "W1.W2HPR2.PR1.",
+      "12": "W1.W2HPR1.PR2.",
+      "13": "W1.W2EPR2.PR1.",
+      "14": "W1.W2EPR2.PR1.",
+      "15": "W1.W2EPR1.PR2.",
+      "16": "W1.N1N2N3Dn3n2n1.N1N2N3DPn3n2R1n1.",
+      "17": "W1.N1N2N3Dn3n2n1W2.PR1.PR2."
+    },
+    "win98rw": {
+      "1": "P.W1R1.W2.PR2.",
+      "2": "W1PR1.W2.PR2.",
+      "3": "W1HPR1.W2.HPR2.",
+      "4": "W1EPR1.W2.PR2.",
+      "5": "W1HPR1.W2.HPR2.",
+      "6": "W1...W2.PR1..PR2.",
+      "7": "W1.W2PR2.PR1.",
+      "8": "W1.W2PR2.PR1.",
+      "9": "W1.W2PR2.PR1.",
+      "10": "W1.W2HPR2.PR1.",
+      "11": "W1.W2HPR2.PR1.",
+      "12": "W1.W2HPR1.PR2.",
+      "13": "W1.W2EPR2.PR1.",
+      "14": "W1.W2EPR2.PR1.",
+      "15": "W1.W2EPR1.PR2.",
+      "16": "W1.N1N2N3Dn3n2n1.N1N2N3DPn3n2n1R1.",
+      "17": "W1.N1N2N3Dn3n2n1W2.PR1.PR2.",
+      "19": "W1HPR1.W2.PR2.",
+      "20": "W1HPR1.W2.PR2.",
+      "21": "W1.W2HPR1.PR2.",
+      "22": "W1.W2HPR1.PR2.",
+      "23": "W1.W2HPR2.PR1.",
+      "24": "W1.W2HPR1.PR2."
+    }
+  },
+  "round_18": "64 calls that each bring one post, then one plain call. 65 posts, 65 returns, 65 pages allocated and freed on win98rw.",
+  "boots": [
+    {
+      "system": "win98rw lab",
+      "ram_MiB": 20,
+      "log": "19e0eeac98d74c4af651074e1033109cd144289d8cde1053f4c2349db2b10b54",
+      "result": "PASS",
+      "rounds": 24,
+      "differs_from_se": [
+        16
+      ],
+      "depth": [
+        640,
+        640,
+        1157,
+        792,
+        1009,
+        1157,
+        640,
+        640,
+        640,
+        980,
+        980,
+        980,
+        792,
+        792,
+        792,
+        640,
+        1540,
+        980,
+        640,
+        640,
+        736,
+        736,
+        736,
+        736
+      ]
+    },
+    {
+      "system": "win98rw lab",
+      "ram_MiB": 8,
+      "log": "e5f8721ee0e337b54857aaf09d371205ad94cf061b0ed8fb62a5ca1884ed0ea4",
+      "result": "PASS",
+      "rounds": 24,
+      "differs_from_se": [
+        16
+      ],
+      "depth": [
+        640,
+        640,
+        1157,
+        792,
+        1009,
+        1157,
+        640,
+        640,
+        640,
+        980,
+        980,
+        980,
+        792,
+        792,
+        792,
+        640,
+        1540,
+        980,
+        640,
+        640,
+        736,
+        736,
+        736,
+        736
+      ]
+    },
+    {
+      "system": "win98rw lab",
+      "ram_MiB": 20,
+      "log": "f539a78dd61abe492055dbbf58ea8f5becc3241c995e243a7f59284c5be02f3b",
+      "result": "PASS",
+      "rounds": 24,
+      "differs_from_se": [
+        16
+      ],
+      "depth": [
+        640,
+        640,
+        1157,
+        792,
+        1009,
+        1157,
+        640,
+        640,
+        640,
+        980,
+        980,
+        980,
+        792,
+        792,
+        792,
+        640,
+        1540,
+        980,
+        640,
+        640,
+        736,
+        736,
+        736,
+        736
+      ]
+    },
+    {
+      "system": "win98rw lab",
+      "ram_MiB": 8,
+      "log": "f5e7e857e329b64207fd11a830c3e01a3cb7cb5d9a9f11aa352fcd165425cbcb",
+      "result": "PASS",
+      "rounds": 24,
+      "differs_from_se": [
+        16
+      ],
+      "depth": [
+        640,
+        640,
+        1157,
+        792,
+        1009,
+        1157,
+        640,
+        640,
+        640,
+        980,
+        980,
+        980,
+        792,
+        792,
+        792,
+        640,
+        1540,
+        980,
+        640,
+        640,
+        736,
+        736,
+        736,
+        736
+      ]
+    },
+    {
+      "system": "win98rw lab",
+      "ram_MiB": 20,
+      "log": "88198bb1121516e125e526eb3f13e0cfef33848eca49f4c2e3c6f129604a969c",
+      "result": "PASS",
+      "rounds": 24,
+      "differs_from_se": [
+        16
+      ],
+      "depth": [
+        640,
+        832,
+        1157,
+        792,
+        1009,
+        1157,
+        640,
+        640,
+        640,
+        980,
+        980,
+        980,
+        792,
+        792,
+        792,
+        640,
+        1540,
+        980,
+        640,
+        640,
+        736,
+        736,
+        736,
+        736
+      ]
+    },
+    {
+      "system": "win98rw lab",
+      "ram_MiB": 8,
+      "log": "f5e7e857e329b64207fd11a830c3e01a3cb7cb5d9a9f11aa352fcd165425cbcb",
+      "result": "PASS",
+      "rounds": 24,
+      "differs_from_se": [
+        16
+      ],
+      "depth": [
+        640,
+        640,
+        1157,
+        792,
+        1009,
+        1157,
+        640,
+        640,
+        640,
+        980,
+        980,
+        980,
+        792,
+        792,
+        792,
+        640,
+        1540,
+        980,
+        640,
+        640,
+        736,
+        736,
+        736,
+        736
+      ]
+    },
+    {
+      "system": "Windows 98 SE",
+      "ram_MiB": 20,
+      "log": "97491095c1eeb712abe13acafed8c1fa236e0177d485e3b4ad7c6ac3f0b6ea2e",
+      "result": "PASS",
+      "rounds": 18
+    },
+    {
+      "system": "Windows 98 SE",
+      "ram_MiB": 20,
+      "log": "97491095c1eeb712abe13acafed8c1fa236e0177d485e3b4ad7c6ac3f0b6ea2e",
+      "result": "PASS",
+      "rounds": 18
+    },
+    {
+      "system": "Windows 98 SE",
+      "ram_MiB": 20,
+      "log": "97491095c1eeb712abe13acafed8c1fa236e0177d485e3b4ad7c6ac3f0b6ea2e",
+      "result": "PASS",
+      "rounds": 18
+    },
+    {
+      "system": "win98rw ordinary kernel",
+      "ram_MiB": 20,
+      "log": "442259c6b88167efc0aaa6e87a19bada267d33950d7c70af785956b582055e59",
+      "result": "Expected failure. Round 1, second caller: Wait_Semaphore stops the system after 30 s because the controller cannot run."
+    }
+  ],
+  "regressions": {
+    "vq": {
+      "log": "035d3e18852809647e0b14e807629844b191da683d1c6750603f7d03d7330943",
+      "result": "PASS"
+    },
+    "scale20": {
+      "log": "46729414ccb2bdddaaf5758f8f6393164c74f71acd6ba032cbb66de534c3ced6",
+      "result": "PASS"
+    },
+    "scale8": {
+      "log": "f5f8d53ed23f9a12d80102b7e132cd5bdc4be2397c3ded9f6320811a5bdfcfc2",
+      "result": "PASS"
+    },
+    "burst20": {
+      "log": "8a1564f87b6a476c206ac9d32f4fb36ce75f32107b4d536e3c969a53b10abd74",
+      "result": "PASS"
+    },
+    "burst8": {
+      "log": "57bfb2bb5e015852f2e7ee9e1556d1b0234a140847da2b73a4e6d0d3e5c6e427",
+      "result": "PASS"
+    },
+    "life20": {
+      "log": "9083001b188503b0b1698a27579c198e82858b29e15ae0755f8a8fabb484628a",
+      "result": "PASS"
+    },
+    "cross20": {
+      "log": "3fe8ce4ece7348d01e5b66b641a06614d5dbd2d74ac5b8c5ec39305bfc4d4722",
+      "result": "PASS"
+    },
+    "ctl8": {
+      "log": "ae55f64d604e05421e6ecdf1a49cceb835beeb10d12512671d3ae028735752d9",
+      "result": "PASS"
+    },
+    "ctl20": {
+      "log": "91bf3229b2ab21806391dcab358153e27ed23b7869f1ed30bd400c11dd81023b",
+      "result": "PASS"
+    },
+    "susp20": {
+      "log": "457d1843fb862486453e13cf884080dde5dd0b839bf40f24b0cbb58725d85555",
+      "result": "PASS"
+    },
+    "dual20": {
+      "log": "cc915db8cbf782a6b7da88359ee1932af0a3f5314acf07223c94e6853c3f5ebf",
+      "result": "PASS"
+    },
+    "own8": {
+      "log": "9dde4d48efd6a72cc9a3bd26125ba3233e7ffc710fa54a58df013faac3f99e6c",
+      "result": "PASS"
+    },
+    "own20": {
+      "log": "d70f4375c206fe76baf4311e6ad0ebea9a57ab7062964903f0127a9ba5c4d4e8",
+      "result": "PASS"
+    }
+  }
+}

@@ -4250,9 +4250,9 @@ than the stack switch. A direct diagnostic call already includes
 extra validation. Compare slots within that kernel. The measurement
 excludes filling, scanning and clearing the stack, scheduling a peer
 and blocking. It uses one memory layout per kernel. QEMU instruction
-counting cannot predict physical 486 cycles. Compare bounded stack
-reuse with allocation per call before choosing a policy. Include
-clearing, idle memory, exhaustion and release in that comparison.
+counting cannot predict physical 486 cycles. The
+[stack policy](#g10b-stack-policy) compares reuse with allocation per
+call.
 
 All ten boots passed DIOCTEST, client exit and read-only FAT checks.
 
@@ -4313,6 +4313,104 @@ buffer pending during the handoff. General use still needs per-call
 storage independent of the boot stack, atomic waiter queues, priority
 and cancellation rules, pinning and unload protection. No production
 VxD path is enabled by this experiment.
+
+### G10b caller state and page faults
+
+[VOTEST and OWNRVXD](../tools/bench/vxdstack/README.md#check-the-callers-state-and-page-faults)
+compare what a driver holds before and after Wait_Semaphore. They check
+EBX, ESI, EDI, EBP, ESP and the pushed words, DF, six selectors, CR3, the
+current VM and thread handles, DIOCParams and the input buffer. The
+client checks the reply, its own x87 registers with a private rounding
+mode, FS, TEB, TLS, thread ID and DF. In round 1 two processes hold
+two waits each on separate drivers. Their buffers have the same linear
+addresses, so a call resumed in the wrong process returns wrong data.
+
+Six boots of the queue lab passed all five rounds, three at 8 MiB and three at
+20 MiB. Three SE boots passed round 1 with the same order of entries,
+posts and returns, `aW1aG1aW2aG2bW1bG1bW2bG2aPaR1bPbR1bPbR2aPaR2`.
+[Hashes and page counts](bench/g10b-owner.json) list every boot.
+
+- CR3 was the same for both processes on SE and on win98rw. It cannot
+  identify the owner. The current thread and the buffer contents can.
+- Both systems call the driver's handler with DIOCParams and buffers that
+  stay valid across the wait, provided the caller keeps the buffers.
+- The driver waits with interrupts disabled and flags 5. SE returned from
+  the wait with IF set, win98rw with IF clear. A driver that needs IF
+  clear after the wait must disable interrupts itself.
+
+The other rounds release a page that belongs to a call.
+
+| Fault | win98rw lab | Windows 98 SE |
+|---|---|---|
+| In a VMM service before any wait, other calls parked or not | C0000005 in the caller | Not run |
+| In a VMM service after the wait | C0000005 in the caller | Not run |
+| In the driver itself, writing the reply after the wait | C0000005 in the caller | Blue screen, exception 0E in OWNRVXD |
+| Either of the last two in a process being terminated | Call ends, exit code 77 kept | Not run |
+
+After a fault the lab releases the stack of that call only. The other
+parked calls and unused posts remained and finished in order. Each
+boot had eight faults. Six raised an exception in the calling thread
+with the released page as its address and two belonged to
+the terminated process. Every page came back and every driver
+unloaded. Both round 0 faults gave the same exceptions on the ordinary
+kernel. Recovery applies to
+addresses below the kernel. For a fault in the driver's own code the
+address must also lie in the call's input or output buffer. Any other
+fault in a VxD still panics. The driver does not get a chance to undo
+what it did before the fault, as with a fault on the boot stack.
+
+The deepest call used 1180 bytes of its 3776. The earlier probes passed
+again on this kernel, at most 1040 bytes deep. IOSTEST, IFSTEST, the CD
+reads and DIOCTEST passed with the native and the SE disk drivers, at
+most 953 bytes deep. VPTEST medians were 43.666 and 38.637 µs against
+43.666 and 38.644 µs before the change, so an ordinary call pays nothing for the
+recovery. These builds used GCC 13.3. Depth and time differ from the
+earlier tables, which used another compiler.
+
+### G10b stack policy
+
+The [policy build](../tools/bench/vxdstack/README.md#measure-the-cost-separately)
+prices a stack per call against a stack that is kept. Three boots each
+of the policy kernel and the ordinary kernel ran seven rounds of
+128-call blocks with rotating order. The table gives the median of the
+three boot medians in virtual microseconds per call at
+`-icount shift=5`. [Raw ticks](bench/g10b-policy.json) include a repeat
+of the [eight-page series](#g10b-allocation-and-switch-cost).
+
+| Slot | Stack | µs per call | Added |
+|---|---|---:|---:|
+| A | None, direct call | 54.13 | |
+| D | One kept page | 55.02 | 0.90 over A |
+| E | One kept page, cleared | 88.75 | 33.73 over D |
+| B | One page per call | 71.47 | 16.45 over D |
+| C | One page per call, cleared | 106.05 | 33.73 over B |
+| F | Eight pages per call | 100.24 | 24.66 over B |
+| G | Eight pages per call, cleared | 364.04 | 263.83 over F |
+
+On the ordinary kernel all slots take the direct path and the median
+differences were zero. The allocator looked at 23 frames from the top of
+memory for one page and at 43 for eight. A longer search costs more.
+
+**Policy.** Allocate one page when a call that may wait enters the
+driver and free it when the call ends. Keep no spare stack.
+
+- Reuse saves about 16 µs of virtual time per call. Only calls that may
+  wait pay it. The lab's shortest gate is 20 ms.
+- A kept stack holds 4 KiB for as long as it is kept and serves one
+  call at a time. With several live calls the rest still allocate. With
+  allocation per call an idle system holds none.
+- One page is enough so far. The deepest call used 31% of it. Two
+  sentinels report corruption but do not stop an overflow.
+- Do not clear the stack. Ring 3 cannot read it, and the page allocator
+  zeroes a frame before it reaches a program. The lab fills it only to
+  measure depth.
+- [SCALEVXD](#g10c-dynamic-queue-on-486) passed again at 8 and 20 MiB
+  with 40 live stacks. With four calls parked and no free frame, the next
+  call failed with error 8 before entering the driver and the parked calls
+  went on.
+
+This leaves G10b closed in the lab. Production builds keep the
+synchronous wait. Physical 486 timing was not measured.
 
 ### G10c three waiters on one semaphore
 
@@ -4416,6 +4514,71 @@ samples come from the fill pattern and include instrumentation.
 They cannot establish a safe stack size for arbitrary drivers or nested
 interrupts. The one-page setting applies only to the two isolated probes.
 The test does not measure switching speed or the maximum queue length.
+
+### G10c posts during a wait and unrelated interrupts
+
+[VRTEST and RACEVXD](../tools/bench/vxdstack/README.md#check-posts-that-race-with-a-wait)
+send a post before the wait, in the call that then waits, from an
+interrupt that is already pending when the service is entered and from
+an event that the service runs. COM1 posts, COM2 interrupts without
+touching the caller's semaphore. Each round compares the number of
+returns with the number of posts, then waits 120 ms for a return too many.
+
+Three Windows 98 SE boots at 20 MiB gave identical traces. Six boots of
+the queue lab, three at 8 MiB and three at 20 MiB, matched them in 17 of
+18 rounds. [Traces, hashes and depths](bench/g10c-race.json).
+
+| Case | SE and win98rw lab |
+|---|---|
+| Post with nobody waiting | Kept for the next call. The one after it blocks. |
+| Post from the same call, a pending IRQ, an event or an IRQ just before the service | Releases this call once. Nothing is left for the next. |
+| COM2 pending on entry, 16 more in another call, one in ring 3 code | No return. 36 interrupts gave 36 tokens on the other semaphore. |
+| 64 calls with one post each | 64 returns. The next call blocks. |
+| Three nested waits, outermost posted first | Return innermost first. A blocked caller stays blocked. |
+
+With caller 1 blocked and caller 2 bringing the only post, the moment of
+the post decides who returns.
+
+| Post by caller 2 | Equal priority | 2 higher | 2 lower |
+|---|---|---|---|
+| Before Wait_Semaphore, in the same call | 2 | 2 | 2 |
+| IRQ that the service takes | 2 | 2 | 1 |
+| Event that the service runs | 2 | 2 | 1 |
+
+So a call that finds a token takes it, whoever is queued. A post during
+the service goes to the highest live priority, and the entering caller
+wins a tie. The lab follows both rules. It serves pending interrupts and
+events first, compares priorities, and then keeps interrupts off from the
+last look at the count until another thread's frame is restored. A call
+that finds its token there never parks.
+
+Six more rounds exist only in the lab. The kernel raises COM1 itself
+after that last look and again once the caller is linked. The
+interrupt stays pending until the switch is over, so both callers are
+queued by then. The post released exactly one, by priority and then
+arrival.
+
+**Difference in round 16.** The deepest of three nested callbacks also
+posts to a blocked caller with a higher priority than the controller. On
+SE that caller returns just before the controller's outermost wait, in the
+lab just after the controller's call. The lab does not switch away from a
+call on the boot stack. Token counts and results are the same.
+
+A wait inside an event callback is not parked, since the event
+dispatcher below it has not finished. It runs on the stack it is on. The
+deepest call held three nested waits and used 1540 of its 3776 bytes.
+The lab no longer recovers a page fault in such a callback as the
+caller's, because ending the call there would leave event dispatch stuck.
+No round exercises that fault.
+
+The ordinary kernel stops in round 1 as expected: the second caller holds
+the CPU and the controller can never post. QUEUEVXD, SCALEVXD, BURSTVXD,
+LIFEVXD, VXTEST, VCTEST with and without suspension, VDTEST, VOTEST
+and DIOCTEST passed again on the same lab kernel. Ordinary kernel sources did not
+change. The runs with SE's disk drivers and the call timings were not repeated.
+
+This closes G10c in the lab. One semaphore per device and one CPU were
+tested. Interrupts came from emulated UARTs and the timer.
 
 ### G10d burst signals and deferred termination
 
@@ -4876,6 +5039,92 @@ The first median moved by one tick per 128 calls, within the previous
 range. The second stayed unchanged. Overhead against the initial 486
 reference was 2.07% and 2.51%. VPTEST does not time process exit or
 polling. The ordinary kernel and DLL build rules remain unchanged.
+
+### G10d disk waits, shared owners and missing completions
+
+[VTTEST and TAILVXD](../tools/bench/vxdstack/README.md#end-processes-that-wait-for-the-disk-or-share-a-driver)
+end processes in the states the earlier probes left out. One driver now
+serves several processes with calls in it. [Traces, hashes and
+depths](bench/g10d-tail.json).
+
+Two Windows 98 SE boots at 20 MiB gave identical traces for rounds 1–10.
+Four boots of the queue lab, three at 8 MiB and one at 20 MiB, matched
+them event for event. Rounds 11 and 12 ran in two more SE boots (round
+11 only) and one lab boot at each memory size.
+
+| Round | State when the process ends | SE and win98rw lab |
+|---|---|---|
+| 1, 2 | The controller waits for the disk in ReadFile or in a page of a mapped file | Exit code visible, handle not signalled. One post completes it. |
+| 3 | Another thread waits for the disk, then a new thread starts | The reader stops. The new thread is not disturbed by the end of the old request. |
+| 4 | Two processes in one driver, a semaphore each | Each post ends its own process. |
+| 5, 6 | Two processes on one semaphore | First come at equal priority. A higher priority in the live process goes first. |
+| 7 | A callback is armed, the parent closes and reopens the driver | No unload, no second init. The callback completes the call. |
+| 8 | The child calls ExitProcess itself | Same as from outside, code 42. The handle stays unsignalled for 6.5 s until the post. |
+| 9 | The process that started the waiting one exits | Another process posts and the call completes. |
+| 10 | No call left, only a callback is armed at the last close | The driver refuses the unload. The next open finds the token and does not wait. |
+| 11 | The post never comes | Still unsignalled with its code after 31.5 s. The other process in the same driver completes. |
+
+The host slows the disk to 128 KiB/s in rounds 1–3 so that the request
+is still out when the process ends. The lab kernel confirmed a
+controller in CT_IOWAIT in rounds 1 and 2 of every boot. In round 3 it
+reports whether the stopped reader was waiting for the disk and whether
+the new thread took its slot under the same request. Both were seen at
+20 MiB and in one of three boots at 8 MiB. In the other two, paging had
+just ended the wait.
+
+**Disk waits.** The disk request writes into the kernel's own buffer,
+not into the thread's. It runs to its end after the thread is gone, and
+its end only wakes slots that wait for the disk. A controller stopped
+in such a wait first finishes the file call and then exits, without
+returning to the application.
+
+**A post that never comes.** SE does not recover. ExitWindowsEx brought up
+"This program is not responding". Without input SE had not restarted when
+the boot was stopped at 240 s. In the other boot End Task closed the
+parent's handle, but the driver neither returned nor unloaded, and SE
+had not restarted by 280 s. The lab does what is safe without a restart.
+The process stays as it is for as long as the Win32 session lives. When
+the session ends, the kernel drops the calls without running them again
+and frees their stack page. The driver stays resident with its
+semaphores, because it still counts the call and a timer may post. Round
+12 opened it from a second session and used it normally.
+
+**A defect found at 8 MiB.** Once the swap file backs part of the
+promised memory, the count of unpromised frames stops at zero. The lab's
+check after a stack was freed then failed, and `stack_alloc` would
+refuse a stack while physical frames are free. TAILVXD calls take the
+frame directly and the check allows for the limit. The other probes'
+allocation is unchanged. A production version must allocate this way.
+
+The ordinary kernel stops in round 1 as expected with `nothing signalled
+it`. QUEUEVXD, SCALEVXD, BURSTVXD, LIFEVXD, VXTEST, VCTEST in all four
+forms, VDTEST with and without the last post, VOTEST and VRTEST passed again
+at 8 and 20 MiB on the same lab kernel. RACEVXD's traces are those of
+G10c. Ordinary kernel sources did not change.
+
+**Ordinary calls.** [VPTEST](../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+in simulated microseconds per call, median of three boots per pair:
+
+| Pair | Reverse six bytes | Read counters |
+|---|---:|---:|
+| Ordinary kernel | 42.671 | 37.616 |
+| Lab after G10c | 43.758 | 38.677 |
+| Lab after G10d | 43.758 | 38.677 |
+
+The lab costs 2.55% and 2.82% more than the ordinary kernel, the same as
+before this change.
+
+**Real drivers.** The [SE disk drivers](../tools/bench/vxdstack/README.md#real-drivers-on-a-486)
+passed again on the ordinary and the tracing kernel, with and without
+ESDI_506, VOLTRACK, CDTSD and CDVSD. CDTSD now has a sampled calldown of
+its own (144 bytes). No driver waited on a semaphore. In the
+[driver pack](DRIVERPACK.md), four of 118 non-Microsoft VxDs import
+`Wait_Semaphore`: ESSSWT, VEUSYNTH, VAD1812 and ATIVVXXX. All four load in
+QEMU without their hardware and none of them waited. SE's SMARTVSD is no
+substitute: see the [open issue](plan/vxd.md#other-open-issues). So no real
+driver has been seen to block inside DeviceIoControl. That remains a
+condition for enabling this path, together with separate compatibility
+and cost checks.
 
 ## Optional device modules
 

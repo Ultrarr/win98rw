@@ -248,6 +248,62 @@ static u32 vq_best(struct vq_chain *chain, u32 held, u32 *before)
     return best;
 }
 
+/* How many of the held callers rank above one that is not queued yet. */
+u32 vq_outranked(struct vq_chain *chain, u32 held, u32 owner)
+{
+    u32 before, n = 0, prio = H->cts[owner].prio;
+    if (!prio || prio > 31)
+        panic("VQ invalid priority");
+    if (vq_best(chain, held, &before) != MAX_CT)
+        for (u32 id = chain->head; id != MAX_CT; id = H->cts[id].vq_next)
+            n += H->cts[id].prio > prio;
+    return n;
+}
+
+/* A parked caller of any process. Its selectors and stack mean something
+ * only in its own address space, so check just what the kernel owns. */
+static struct ct *vq_foreign(u32 owner)
+{
+    if (DOSHOST || !H->active || owner >= H->ct_top)
+        panic("VQ no caller");
+    struct ct *t = &H->cts[owner];
+    if (t->state != CT_VXD || !t->vq_call || t->regs.eip != STUB_VENDOR + 2 ||
+        t->prio < 1 || t->prio > 31)
+        panic("VQ foreign caller");
+    return t;
+}
+
+/* The caller that gets the next token once taken others are spoken for:
+ * highest live priority, then arrival. Return its priority. Unlike
+ * vq_best this also runs while the CPU idles inside a waiting thread. */
+u32 vq_rank(const struct vq_chain *chain, u32 held, u32 taken, struct waiter **w)
+{
+    if (taken >= held)
+        panic("VQ invalid rank");
+    for (u32 prio = 31; prio; --prio) {
+        u32 id = chain->head;
+        for (u32 n = 0; n < held; ++n) {
+            struct ct *t = vq_foreign(id);
+            if (t->prio == prio && !taken--) {
+                *w = t->vq_call;
+                return prio;
+            }
+            id = t->vq_next;
+        }
+        if (id != MAX_CT)
+            panic("VQ rank length");
+    }
+    panic("VQ no rank");
+}
+
+int vq_nudge(u32 owner, u32 as)
+{
+    if (owner >= H->ct_top || H->cts[owner].as != as)
+        panic("VQ lost controller");
+    ct_wake(H, owner);
+    return H->cts[owner].state == CT_RUN;
+}
+
 int vq_preempts(struct vq_chain *chain, u32 held)
 {
     u32 before;
@@ -256,6 +312,16 @@ int vq_preempts(struct vq_chain *chain, u32 held)
     if (!running || running > 31)
         panic("VQ invalid controller priority");
     return best != MAX_CT && H->cts[best].prio > running;
+}
+
+/* The Win32 session is over. Forget the first caller and its thread. */
+struct waiter *vq_drop(struct vq_chain *chain)
+{
+    u32 id = chain->head;
+    struct waiter *w = vq_foreign(id)->vq_call;
+    vq_detach(chain, id, MAX_CT);
+    H->cts[id].state = CT_FREE;
+    return w;
 }
 
 struct waiter *vq_pick(struct vq_chain *chain, u32 held, u32 *level)
@@ -296,7 +362,10 @@ void vq_restore(struct regs *r, u32 owner, int irq)
 /* Termination is already accepted. Only its designated controller
  * may leave suspension to unwind a wait or enter the exit dispatcher.
  * Never change the parent's context or the ordinary ResumeThread path.
- * Return 1 for an interrupted 318h and 2 for an interrupted EXE. */
+ * Return 1 for an interrupted 318h, 2 for an interrupted EXE and 3 for
+ * a thread that waits for the disk: its call is made again when the
+ * request ends and leads back to KERNEL32 or to the EXE, where the exit
+ * is noticed. Nothing of the request points at the thread. */
 u32 vq_request_exit(u32 owner, u32 as, int controlled)
 {
     if (owner >= H->ct_top || H->cts[owner].as != as || H->cur_as == as)
@@ -311,6 +380,8 @@ u32 vq_request_exit(u32 owner, u32 as, int controlled)
         suspended = wait ? 1 : 2;
         t->state = wait ? CT_WAIT : CT_RUN;
     }
+    if (controlled && t->state == CT_IOWAIT)
+        return 3;
     if (t->state == CT_WAIT && !wait)
         panic("VQ wrong child wait frame");
     ct_wake(H, owner);

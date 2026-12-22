@@ -1,0 +1,386 @@
+{
+  "source": "lab on top of 7e5cbeb",
+  "platform": "QEMU 8.2.2 TCG 486, IDE, Cirrus, two null UARTs, no network or icount. GCC 13.3 and MinGW host build of the lab kernel. SHA-256 hashes.",
+  "kernel": {
+    "W98RW.SYS": "5e0251e5bdeffaa968dd5a8559a663cad7eabe534aa9343e1b6a597e24a94c43",
+    "KERNEL32.DLL": "cfaf6ffe875da0be923e8a15449dc2a1a01f773819fa2dbffdc70b5cc7034f71",
+    "kernel.map": "e8a4d7857fc1c2434fae8cad19936690d23ad6f214227f59794ce7fa9b1ed307"
+  },
+  "guests": {
+    "VOTEST.EXE": "174b5d622a8fceefb2ea06a6405927c4574fb7ec718240d2db82a593961592ad",
+    "control/VOTEST.EXE": "df4badbc82d6cd5a75f55df34ce0fa20365c5a79884e6163d006367af555d4a7",
+    "se/VOTEST.EXE": "c67e93a6e0fe6732d7f2c0467451957ce3c6fce8600d278b9aed604caff12994",
+    "se-freed/VOTEST.EXE": "f5d3b0b5858070d6424c2f6134b34661bc94bc50fac9db912c4ab4540b94c9f0",
+    "OWNRVXD.VXD": "2eb12f188658b6e141825a18d7c21402c670b0e1783d6e100ed47bac581b8030",
+    "OWNRVXB.VXD": "8d1b4ba07fa2a19a7b12bca74bd5fe26f31f451d327f026b9866f3ef2ac3e9fc"
+  },
+  "trace_round_1": "aW1aG1aW2aG2bW1bG1bW2bG2aPaR1bPbR1bPbR2aPaR2",
+  "boots": [
+    {
+      "kernel": "control",
+      "ram_MiB": 20,
+      "log": "ad561c9783b34c447c57e5dce7f8aa888e9dae37e61fe7460ea3facc83e79b4e",
+      "result": "PASS",
+      "rounds": [
+        {
+          "exceptions": 2,
+          "round": 0
+        }
+      ]
+    },
+    {
+      "kernel": "rw",
+      "ram_MiB": 8,
+      "log": "8d453f6795292dff6c9c394177eb63cf1b048b03dee40864900a5c0a51d7464e",
+      "result": "PASS",
+      "fsck_exit": 0,
+      "se_order_match": true,
+      "rounds": [
+        {
+          "depth": 872,
+          "exceptions": 2,
+          "round": 0
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 1,
+          "same_addresses": true
+        },
+        {
+          "depth": 1180,
+          "exceptions": 3,
+          "round": 2
+        },
+        {
+          "depth": 1180,
+          "exceptions": 1,
+          "round": 3
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 4
+        }
+      ]
+    },
+    {
+      "kernel": "rw",
+      "ram_MiB": 8,
+      "log": "f30b2265615b24ea734ddc5454c0fbc72dd6b2e8e881c2d3255aea774cb3b24b",
+      "result": "PASS",
+      "fsck_exit": 0,
+      "se_order_match": true,
+      "rounds": [
+        {
+          "depth": 872,
+          "exceptions": 2,
+          "round": 0
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 1,
+          "same_addresses": true
+        },
+        {
+          "depth": 1180,
+          "exceptions": 3,
+          "round": 2
+        },
+        {
+          "depth": 1180,
+          "exceptions": 1,
+          "round": 3
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 4
+        }
+      ]
+    },
+    {
+      "kernel": "rw",
+      "ram_MiB": 8,
+      "log": "1e47c6a641197337ef5523ae9d03535784e175e8e447b3dd72e011828e37c0c9",
+      "result": "PASS",
+      "fsck_exit": 0,
+      "se_order_match": true,
+      "rounds": [
+        {
+          "depth": 872,
+          "exceptions": 2,
+          "round": 0
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 1,
+          "same_addresses": true
+        },
+        {
+          "depth": 1180,
+          "exceptions": 3,
+          "round": 2
+        },
+        {
+          "depth": 1180,
+          "exceptions": 1,
+          "round": 3
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 4
+        }
+      ]
+    },
+    {
+      "kernel": "rw",
+      "ram_MiB": 20,
+      "log": "5962aa75d75a2dd0a5da12c041fa172812ae15b90a5c9e3ae9fb44f0adf6d6a0",
+      "result": "PASS",
+      "fsck_exit": 0,
+      "se_order_match": true,
+      "rounds": [
+        {
+          "depth": 872,
+          "exceptions": 2,
+          "round": 0
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 1,
+          "same_addresses": true
+        },
+        {
+          "depth": 1180,
+          "exceptions": 3,
+          "round": 2
+        },
+        {
+          "depth": 1180,
+          "exceptions": 1,
+          "round": 3
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 4
+        }
+      ]
+    },
+    {
+      "kernel": "rw",
+      "ram_MiB": 20,
+      "log": "613e75c1d14baf2a801bb6cc085bef26c806e194bf0dd500f2ee69724489df2c",
+      "result": "PASS",
+      "fsck_exit": 0,
+      "se_order_match": true,
+      "rounds": [
+        {
+          "depth": 872,
+          "exceptions": 2,
+          "round": 0
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 1,
+          "same_addresses": true
+        },
+        {
+          "depth": 1180,
+          "exceptions": 3,
+          "round": 2
+        },
+        {
+          "depth": 1180,
+          "exceptions": 1,
+          "round": 3
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 4
+        }
+      ]
+    },
+    {
+      "kernel": "rw",
+      "ram_MiB": 20,
+      "log": "99abe9276ac8894a4ea9d5a80cc1b58db83e46d92b1ec1b95d83fa475912c678",
+      "result": "PASS",
+      "fsck_exit": 0,
+      "se_order_match": true,
+      "rounds": [
+        {
+          "depth": 872,
+          "exceptions": 2,
+          "round": 0
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 1,
+          "same_addresses": true
+        },
+        {
+          "depth": 1180,
+          "exceptions": 3,
+          "round": 2
+        },
+        {
+          "depth": 1180,
+          "exceptions": 1,
+          "round": 3
+        },
+        {
+          "depth": 1180,
+          "exceptions": 0,
+          "round": 4
+        }
+      ]
+    },
+    {
+      "kernel": "se",
+      "ram_MiB": 20,
+      "log": "8420a87d1ae175438ae1cc95d7fb6736be96e81a0bfecc15d9f0944a3ea7cd3a",
+      "result": "PASS",
+      "rounds": [
+        {
+          "round": 1,
+          "same_addresses": true
+        }
+      ]
+    },
+    {
+      "kernel": "se",
+      "ram_MiB": 20,
+      "log": "8420a87d1ae175438ae1cc95d7fb6736be96e81a0bfecc15d9f0944a3ea7cd3a",
+      "result": "PASS",
+      "rounds": [
+        {
+          "round": 1,
+          "same_addresses": true
+        }
+      ]
+    },
+    {
+      "kernel": "se",
+      "ram_MiB": 20,
+      "log": "8420a87d1ae175438ae1cc95d7fb6736be96e81a0bfecc15d9f0944a3ea7cd3a",
+      "result": "PASS",
+      "rounds": [
+        {
+          "round": 1,
+          "same_addresses": true
+        }
+      ]
+    }
+  ],
+  "se_freed": {
+    "ram_MiB": 20,
+    "result": "fatal exception 0E in OWNRVXD(01), blue screen, stopped from the monitor",
+    "log": "795baeea5696098fb47e5f56b824b2ee4afe86a0ef88cbbae6eb428a0f516fb3"
+  },
+  "regressions": {
+    "burst-20": {
+      "log": "d2fa70dccfb3bd384ff8dea8375b9af2ba979f30165c420d83cc42fe674f113b",
+      "result": "PASS",
+      "max_depth": 1032
+    },
+    "burst-8": {
+      "log": "56284a8510843f6199f03446c1a2bf0701bd23c390bdd71e6db48ff4e6c0f0ec",
+      "result": "PASS",
+      "max_depth": 1032
+    },
+    "cross": {
+      "log": "6948ec874f7dfca00c83d2e3e4896784e99b9494250254a4832132869344589d",
+      "result": "PASS",
+      "max_depth": 1028
+    },
+    "ctl-20": {
+      "log": "11d6cfed2ec55a52523259172ee521d1c9f23471d19640546e3e76a6ea55073b",
+      "result": "PASS",
+      "max_depth": 1040
+    },
+    "ctl-8": {
+      "log": "2df1868c7024920e6ef8aa3f96763659bd35cc82107dde1f98eb1f963314f513",
+      "result": "PASS",
+      "max_depth": 1040
+    },
+    "dual-20": {
+      "log": "bbda363c35e33c9e317f3a0a10f920f49c24da2e6bb1484ee9cc69195b515ea8",
+      "result": "PASS",
+      "max_depth": 1040
+    },
+    "dual-8": {
+      "log": "24beebd1d9376e6da518e2a1d62c3337173f53011e837fd39d518d01640cda4a",
+      "result": "PASS",
+      "max_depth": 1040
+    },
+    "late": {
+      "log": "dcdd7f3635b0630768f80880e36195dae8b392e414eed73b3cbc9ff24dbb1a96",
+      "result": "PASS",
+      "max_depth": 1040
+    },
+    "life": {
+      "log": "76ca09cbb738408dde58810ccbf43c5c8f025ad3d5f9fa233363ea9145ebe413",
+      "result": "PASS",
+      "max_depth": 1028
+    },
+    "prim-20": {
+      "log": "784048ec1e70899b267df0b340a9a73cbe252e3b848fd596e0afdd6c70cffcf9",
+      "result": "PASS",
+      "max_depth": null
+    },
+    "prim-8": {
+      "log": "54dab005bb10fc6384271a1c6fec2a2179c3aa1386b665483c10f982bcf6f68c",
+      "result": "PASS",
+      "max_depth": null
+    },
+    "queue": {
+      "log": "f9ad8e209cabcf1936720a62f5882f831404ede8ce822c28cb72a562856ec7bf",
+      "result": "PASS",
+      "max_depth": 1032
+    },
+    "scale-20": {
+      "log": "a3fe4eb7275c259b111caf5472a90014708cf05c1be41ae896ee508e095eb5ff",
+      "result": "PASS",
+      "max_depth": 1032
+    },
+    "scale-8": {
+      "log": "cde238bd444c10221f8a63e9f149685c48fb1d56596eb3f22fa0895814936a6b",
+      "result": "PASS",
+      "max_depth": 1032
+    },
+    "susp-20": {
+      "log": "bc1a79ffd984ba3fe97ae33ebbdb86d54e37d40bd7c1ba29edee76244bdf42e2",
+      "result": "PASS",
+      "max_depth": 1040
+    },
+    "susp-8": {
+      "log": "465fe78333d55cb46f1dc1672b8d98a788c6b23f2ba14b77d17b7d9f97d78898",
+      "result": "PASS",
+      "max_depth": 1040
+    },
+    "ios-native": {
+      "log": "4759d2a0a2c873adea5cbe4dfed55f5192853d9f59db3823590fb194dc7152f1",
+      "result": "PASS",
+      "max_depth": 640
+    },
+    "ios-se-drivers": {
+      "log": "c9b0898c8d31198ccf279386389dd5eba66cfdf46e8130877ebb8923459dc5d3",
+      "result": "PASS",
+      "max_depth": 953
+    },
+    "dual-lost": {
+      "log": "6372fc17cc5a013046e0125c9ab2d27f20763b83efc73e06b4bc5440dd9b375c",
+      "result": "PASS",
+      "max_depth": 1040
+    }
+  }
+}
