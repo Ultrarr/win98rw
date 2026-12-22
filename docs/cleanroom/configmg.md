@@ -315,7 +315,12 @@ the WDM path (no NTKERN start). The display adapter and the IDE
 channels keep working when disabled: the installed display driver is not
 started and the desktop runs on VBE. A display driver that failed to
 start gives its node problem `CM_PROB_FAILED_START` (10)
-([vdd.md](vdd.md#loading-the-installed-driver)). `CM_Get_DevNode_Status` gives status and
+([vdd.md](vdd.md#loading-the-installed-driver)). So does a VxD that answers
+`CONFIG_START` with anything but `CR_SUCCESS` and `CR_DEFAULT`; for
+`CR_DEVICE_NOT_THERE` (24h) the problem is 24 (`CM_PROB_DEVICE_NOT_THERE`).
+Observed in SE's `HKEY_DYN_DATA\Config Manager\Enum` keys: `Problem` 0Ah
+for `MSSBLST.VXD` after CR_FAILURE, 18h for `MSOPL.VXD` and
+`MSMPU401.VXD` without their chip. `CM_Get_DevNode_Status` gives status and
 problem.
 
 In win98rw's Device Manager, disabling a device sets the profile bit.
@@ -336,6 +341,10 @@ kernel's nodes:
   as a `CMCONFIG` (216 bytes, `configmg.h`; empty for a disabled node).
   E_FILE_NOT_FOUND for no such node. Our interface.
 - `CM_Get_DevNode_Status`: status and problem from 449h.
+- vendor API 44Ah: EBX = node; EBX gets the device id of the VxD that
+  registered as the node's driver, E_FILE_NOT_FOUND if none did. Our
+  interface, for WINMM
+  ([mmsystem-drivers.md](mmsystem-drivers.md#52-which-devices-and-in-which-order)).
 - `CM_Get_First_Log_Conf(&lc, dn, ALLOC_LOG_CONF or BOOT_LOG_CONF)`:
   the allocated configuration (both kinds give it), when the node has a
   resource; `CR_NO_MORE_LOG_CONF` otherwise. `CM_Get_Next_Log_Conf`
@@ -370,13 +379,15 @@ arbitrate. Our own format instead:
   those resources as its boot and allocated configuration, unless a node
   of that id exists already. Its driver is started as for the Sound
   Blaster (`PNP_NEW_DEVNODE`, then `CONFIG_START`); the log says
-  `configmg: ROOT\<id>\0000: I/O ..., IRQ ..., DMA ... (registry)`.
+  `configmg: ROOT\<id>\0000: I/O ..., IRQ ..., DMA ... (registry)`,
+  without the IRQ or the DMA if the device has none.
 - Every such node (and the `BLASTER`/`W98RW_WSS` ones) gets its dynamic key
   `HKEY_DYN_DATA\Config Manager\Enum\<node handle>` with `HardWareKey`,
   `Problem` and `Status`, as on Windows 98 SE, where a Win16 driver or a
   probe finds the node of `ROOT\*ESS1681\0000` that way (VDSPROBE, G09b).
-- A value that does not read (no IRQ, a range backwards) is logged and
-  the device gets no node.
+- A value that does not read (no ports, a range backwards) is logged and
+  the device gets no node. An IRQ is not needed: Windows 98's `MIDI.INF`
+  gives the AdLib (`*PNPB020`) ports only.
 
 Tests: `cfgtest` (the value from TESTDRV.INF's `LogConfig`),
 `settingtest` (the parser in `common/isasound.c`), and the sound runs on

@@ -35,6 +35,7 @@
 #include "ntkapi.h"
 
 #define CR_SUCCESS 0x00
+#define CR_DEFAULT 0x01
 #define CR_INVALID_POINTER 0x03
 #define CR_INVALID_DEVNODE 0x05
 #define CR_INVALID_LOG_CONF 0x07
@@ -43,6 +44,7 @@
 #define CR_NO_MORE_RES_DES 0x0F
 #define CR_FAILURE 0x13
 #define CR_BUFFER_SMALL 0x1A
+#define CR_DEVICE_NOT_THERE 0x24
 #define CR_NO_SUCH_VALUE 0x25
 
 #define ResType_Mem 1
@@ -110,6 +112,7 @@ struct devnode {
 
 #define CM_PROB_FAILED_START 10
 #define CM_PROB_DISABLED 22
+#define CM_PROB_DEVICE_NOT_THERE 24
 #define DN_HAS_PROBLEM 0x400
 
 /* A device the user disabled (the device manager): CSConfigFlags of
@@ -157,6 +160,13 @@ u32 configmg_node_info(u32 dn, u32 *status, u32 *problem, void *cmconfig)
     cm_status(status, problem, dn, 0);
     to_cmconfig(d->problem ? NULL : alloc_lc(d), cmconfig);
     return 0;
+}
+
+/* the device id of the VxD that took the node (vendor API 44Ah), 0 if none */
+u32 configmg_node_driver(u32 dn)
+{
+    struct devnode *d = dn_of(dn);
+    return d && d->driver ? d->driver->req_device : 0;
 }
 
 /* the handle of the device node with this id (case does not matter), 0
@@ -1347,6 +1357,10 @@ static void start_node(struct devnode *d, struct ddb *dd, const char *file)
     d->driver = dd;
     u32 cr = vmm_ccall5(d->handler, CONFIG_START, CONFIG_START_FIRST_START, (u32)d, d->refdata, 0);
     kprintf("configmg: %s started by %s: CR %x\n", d->id, file, cr);
+    if (cr == CR_DEVICE_NOT_THERE)      /* the problem codes SE's Config Manager key shows */
+        d->problem = CM_PROB_DEVICE_NOT_THERE;
+    else if (cr != CR_SUCCESS && cr != CR_DEFAULT)
+        d->problem = CM_PROB_FAILED_START;
 }
 
 /* Offer the enabled display node to the loaded mini-VDD that its
@@ -1408,7 +1422,8 @@ static void isa_node(const char *pnp, const struct isares *rs, struct ddb *const
             return;
         for (u32 i = 0; i < rs->nio; i++)
             add_io(l, rs->io[i], rs->iolen[i]);
-        add_irq(l, rs->irq);
+        if (rs->irq < 16)           /* an AdLib has none */
+            add_irq(l, rs->irq);
         for (u32 i = 0; i < rs->ndma; i++)
             add_dma(l, rs->dma[i]);
     }
@@ -1495,8 +1510,12 @@ static void root_devices(struct ddb *const *devs, const char *const *files, u32 
             rs.io[j] = ir.io[j], rs.iolen[j] = ir.iolen[j];
         for (u32 j = 0; j < ir.ndma; j++)
             rs.dma[j] = ir.dma[j];
-        kprintf("configmg: %s: I/O %x, IRQ %u, DMA %u (registry)\n", id, rs.io[0], rs.irq,
-                rs.ndma ? rs.dma[0] : 0xFFu);
+        kprintf("configmg: %s: I/O %x", id, rs.io[0]);
+        if (rs.irq < 16)
+            kprintf(", IRQ %u", rs.irq);
+        if (rs.ndma)
+            kprintf(", DMA %u", rs.dma[0]);
+        kprintf(" (registry)\n");
         isa_node(leaf, &rs, devs, files, n);
     }
 }

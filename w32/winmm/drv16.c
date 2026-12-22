@@ -30,8 +30,11 @@
  * driver key (HKLM\System\CurrentControlSet\Services\Class\MEDIA\NNNN)
  * lists its drivers under Drivers\wave\<file>; the card's device node is
  * the HKLM\Enum key whose Driver value names MEDIA\NNNN, and the kernel's
- * CONFIGMG gives its handle (vendor API 448h). W98RW_DRV16=FILE.DRV picks
- * a driver by hand (also one without a device node: then the node is 0).
+ * CONFIGMG gives its handle (vendor API 448h); a node whose driver did not
+ * start (449h) has no devices. W98RW_DRV16=FILE.DRV picks a driver by hand
+ * (also one without a device node: then the node is 0). The first card
+ * with a wave driver plays; the MIDI drivers of every card are hosted, so
+ * an AdLib or an MPU-401 next to it (or alone) gives its MIDI devices.
  *
  * The driver stays loaded until WINMM is unloaded (process end):
  * drv16_unload closes the devices and sends DRVM_EXIT, DRV_CLOSE,
@@ -205,8 +208,9 @@ static int sub(HKEY root, const char *key, DWORD i, char *out, DWORD len)
 
 /* the device node of the HKLM\Enum key (bus\device\instance) whose
  * Driver is drv and that the kernel has a node for (DRVINST's key for a
- * PCI card and the kernel's own one both name the driver) */
-static int find_node(const char *drv, char *id, u32 len)
+ * PCI card and the kernel's own one both name the driver), 0 if there is
+ * none or its VxD did not start it: Windows 98 then shows no device */
+static u32 find_node(const char *drv, char *id, u32 len)
 {
     char a[32], b[96], c[48], v[48];
     for (DWORD i = 0; sub(HKEY_LOCAL_MACHINE, "Enum", i, a, sizeof a); i++) {
@@ -222,20 +226,25 @@ static int find_node(const char *drv, char *id, u32 len)
                     continue;
                 snprintf_(id, len, "%s\\%s\\%s", a, b, c);
                 u32 dn = 0;
-                if (vendor(W98RW_CM_LOCATE_DEVNODE, &dn, NULL, NULL, (u32)id) == 0 && dn) {
-                    n.devnode = dn;
-                    return 1;
+                if (vendor(W98RW_CM_LOCATE_DEVNODE, &dn, NULL, NULL, (u32)id) || !dn)
+                    continue;
+                u32 info[2 + 216 / 4], q = dn;  /* status, problem, CMCONFIG */
+                if (vendor(W98RW_CM_NODE_INFO, &q, NULL, NULL, (u32)info) == 0 && info[1]) {
+                    dbgout("winmm: %s has problem %u, no devices of it\n", id, info[1]);
+                    continue;
                 }
+                return dn;
             }
         }
     }
     return 0;
 }
 
+static const char cls[] = "System\\CurrentControlSet\\Services\\Class\\MEDIA";
+
 /* the first sound card in the registry with a 16-bit wave driver */
 static int find_driver(void)
 {
-    static const char cls[] = "System\\CurrentControlSet\\Services\\Class\\MEDIA";
     char num[16], key[160], file[64], path[80];
     for (DWORD i = 0; sub(HKEY_LOCAL_MACHINE, cls, i, num, sizeof num); i++) {
         snprintf_(key, sizeof key, "%s\\%s\\Drivers\\wave", cls, num);
@@ -248,14 +257,16 @@ static int find_driver(void)
             if (l < 4 || stricmp_(drv + l - 4, ".drv"))
                 continue;               /* a 32-bit or WDM driver */
             snprintf_(n.key, sizeof n.key, "MEDIA\\%s", num);
-            if (!find_node(n.key, n.dev_id, sizeof n.dev_id)) {
-                dbgout("winmm: %s: no device node of the kernel has the driver %s\n", drv, n.key);
+            n.devnode = find_node(n.key, n.dev_id, sizeof n.dev_id);
+            if (!n.devnode) {
+                dbgout("winmm: %s: no working device node of the kernel has the driver %s\n", drv, n.key);
                 continue;
             }
             strncpy_(n.file, drv, sizeof n.file);
             return 1;
         }
     }
+    n.key[0] = n.dev_id[0] = 0;
     return 0;
 }
 
@@ -345,7 +356,7 @@ static void side_setup(struct side *s, const char *entry)
 
 /* a driver file: the system folder, then SYSTEM next to WINMM.DLL (the
  * test disks), then as given */
-static u16 load_drv(const char *file)
+static u16 load_drv(const char *file, u32 devnode)
 {
     char path[MAX_PATH];
     u16 h = 0;
@@ -364,7 +375,7 @@ static u16 load_drv(const char *file)
             continue;
         if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES)
             continue;
-        dbgout("winmm: native driver %s, device node %s (%x)\n", path, n.dev_id, n.devnode);
+        dbgout("winmm: native driver %s, device node %x\n", path, devnode);
         h = w_load(path);
         break;                          /* the file is there: once, even if it fails */
     }
@@ -375,19 +386,22 @@ static void more_setup(void);
 
 /* A Plug and Play driver's name for its devices in MediaResources, as
  * SE's GETNUMDEVS passes it in dwParam2: the driver file in lower case and
- * the class instance, "sb16snd.drv<0010>" for MEDIA\0010; 16:16 */
-static segptr alias_of(const char *file, char *buf, u32 len)
+ * the class instance, "sb16snd.drv<0010>" for MEDIA\0010 (key, "" if
+ * the driver was picked by hand); 16:16 */
+static segptr alias_of(const char *file, const char *key, char *buf, u32 len)
 {
     const char *b = file;
     for (const char *p = file; *p; p++)
         if (*p == '\\' || *p == ':')
             b = p + 1;
-    snprintf_(buf, len, "%s<%s>", b, n.key[0] ? n.key + 6 : "0000");
+    snprintf_(buf, len, "%s<%s>", b, key[0] ? key + 6 : "0000");
     for (char *p = buf; *p; p++)
         if (*p >= 'A' && *p <= 'Z')
             *p += 32;
     return w_map(buf, len);
 }
+
+static int host_ready(void);
 
 static int drv16_probe(void)
 {
@@ -399,20 +413,19 @@ static int drv16_probe(void)
         n.key[0] = n.dev_id[0] = 0;
     } else if (!find_driver())
         return 0;
-    if (!w16_ready())
+    if (!host_ready())
         return 0;
-    n.hmod = load_drv(n.file);
+    n.hmod = load_drv(n.file, n.devnode);
     if (!n.hmod) {
         dbgout("winmm: %s did not load\n", n.file);
         return 0;
     }
     n.dproc = w_proc(n.hmod, "DriverProc");
     n.capsp = w_map(&n.caps, sizeof n.caps);
-    n.cxp = w_map(&n.cx, sizeof n.cx);
     n.mmtp = w_map(&n.mmt, sizeof n.mmt);
     n.fmt = w_map(&n.wf, sizeof n.wf);
     n.odp = w_map(&n.od, sizeof n.od);
-    n.aliasp = alias_of(n.file, n.alias, sizeof n.alias);
+    n.aliasp = alias_of(n.file, n.key, n.alias, sizeof n.alias);
     if (n.dproc) {
         u32 r1 = call_proc(DRV_LOAD, 0, 0);
         u32 r2 = call_proc(DRV_ENABLE, 0, 0);
@@ -801,9 +814,10 @@ static u32 drv16_rec_pos(void)
 
 /* ------------------------------------------- MIDI out and the mixer */
 
-/* The same driver, or other 16-bit drivers of the card (the key's
+/* The same driver, other 16-bit drivers of the card (the key's
  * Drivers\midi and Drivers\mixer, as Windows 98 lists them; or
- * W98RW_DRV16MORE=FILE.DRV by hand), have modMessage for MIDI output
+ * W98RW_DRV16MORE=FILE.DRV by hand) and the MIDI drivers of the other
+ * cards (each with its own card's device node), have modMessage for MIDI output
  * devices and mxdMessage for the mixer. WINMM's midiOut functions play
  * on those devices (midi.c, kind K_N16), and the mixer lines WINMM
  * shows (mixer.c: master, wave, MIDI, CD, line) are set through the
@@ -830,6 +844,11 @@ struct __attribute__((packed)) mcaps16 {    /* MIDIOUTCAPS */
     u16 mid, pid, ver;
     char name[32];
     u16 tech, voices, notes, chmask;
+    u32 support;
+};
+struct __attribute__((packed)) icaps16 {    /* MIDIINCAPS */
+    u16 mid, pid, ver;
+    char name[32];
     u32 support;
 };
 struct __attribute__((packed)) mopen16 {    /* MIDIOPENDESC */
@@ -871,16 +890,18 @@ struct __attribute__((packed)) xcd16 {      /* MIXERCONTROLDETAILS */
     segptr details;
 };
 
-#define NMOD 4
-#define NMDEV 3
+#define NMOD 8
+#define NMDEV 4                         /* midi.c has room for as many kinds */
 static struct mod16 {
     u16 hmod;
+    u32 devnode;                        /* of its card */
     segptr dproc, mod, mxd, mid;
     u32 drv_id;
     char alias[40];
     segptr aliasp;                      /* alias_of its file */
 } mods[NMOD];
-static u8 nmods;
+static struct mod16 *midi_now;          /* whose MIDI devices are being set up */
+static u8 nmods, midi_tried;
 static struct mdev {
     struct mod16 *m;
     u16 dev;
@@ -889,6 +910,15 @@ static struct mdev {
     struct mcaps16 c;
 } mdv[NMDEV];
 static u8 nmdv;
+#define NIDV 2
+static struct idev {
+    struct mod16 *m;
+    u16 dev;
+    u32 user;
+    u8 open;
+    struct icaps16 c;
+} idv[NIDV];
+static u8 nidv;
 static struct {
     struct mod16 *m;
     u32 user;
@@ -910,6 +940,7 @@ static struct {                         /* 16-bit structures of ours */
     u32 v[2], user;
 } b16;
 static segptr b16p;
+static u32 WINAPI n16_driver_id(int input, u32 dev, u16 *id);
 #define P16(f) (b16p + (u32)((u8 *)&b16.f - (u8 *)&b16))
 
 static u32 mod_proc(struct mod16 *m, u16 msg, u32 l1, u32 l2)
@@ -924,12 +955,13 @@ static u32 entry(segptr fn, u16 dev, u16 m, u32 user, u32 p1, u32 p2)
     return w_call(fn, a, 8, NULL);
 }
 
-/* a second driver of the card: loaded and opened like the first */
-static void more_load(const char *file)
+/* a further driver, of the card with this driver key and device node:
+ * loaded and opened like the first */
+static void more_load(const char *file, const char *key, u32 devnode)
 {
-    if (nmods >= NMOD || !stricmp_(file, n.file))
+    if (nmods >= NMOD || (n.hmod && !stricmp_(file, n.file)))
         return;
-    u16 h = load_drv(file);
+    u16 h = load_drv(file, devnode);
     for (int i = 0; i < nmods; i++)
         if (mods[i].hmod == h)
             return;
@@ -939,7 +971,8 @@ static void more_load(const char *file)
     }
     struct mod16 *m = &mods[nmods];
     m->hmod = h;
-    m->aliasp = alias_of(file, m->alias, sizeof m->alias);
+    m->devnode = devnode;
+    m->aliasp = alias_of(file, key, m->alias, sizeof m->alias);
     m->dproc = w_proc(h, "DriverProc");
     if (m->dproc) {
         if (!mod_proc(m, DRV_LOAD, 0, 0)) {
@@ -947,22 +980,53 @@ static void more_load(const char *file)
             return;
         }
         mod_proc(m, DRV_ENABLE, 0, 0);
-        m->drv_id = mod_proc(m, DRV_OPEN, 0, n.devnode);
+        m->drv_id = mod_proc(m, DRV_OPEN, 0, devnode);
     }
     nmods++;
 }
 
-static void more_from_key(const char *type)
+static void more_from_key(const char *card_key, u32 devnode, const char *type)
 {
     char key[160], file[64], path[200], drv[64];
-    snprintf_(key, sizeof key, "System\\CurrentControlSet\\Services\\Class\\%s\\Drivers\\%s", n.key, type);
+    snprintf_(key, sizeof key, "System\\CurrentControlSet\\Services\\Class\\%s\\Drivers\\%s", card_key, type);
     for (DWORD j = 0; sub(HKEY_LOCAL_MACHINE, key, j, file, sizeof file); j++) {
         snprintf_(path, sizeof path, "%s\\%s", key, file);
         u32 l;
         if (reg_str(HKEY_LOCAL_MACHINE, path, "Driver", drv, sizeof drv) && (l = strlen(drv)) > 4 &&
             !stricmp_(drv + l - 4, ".drv"))
-            more_load(drv);
+            more_load(drv, card_key, devnode);
     }
+}
+
+/* the MIDI drivers of the cards that the wave driver is not of: an AdLib
+ * (MSOPL.DRV) or an MPU-401 (MSMPU401.DRV) is a card of its own */
+static void other_cards(void)
+{
+    char num[16], key[160], file[64], id[96];
+    for (DWORD i = 0; sub(HKEY_LOCAL_MACHINE, cls, i, num, sizeof num); i++) {
+        snprintf_(key, sizeof key, "%s\\%s\\Drivers\\midi", cls, num);
+        if (!sub(HKEY_LOCAL_MACHINE, key, 0, file, sizeof file))
+            continue;
+        snprintf_(key, sizeof key, "MEDIA\\%s", num);
+        u32 dn = stricmp_(key, n.key) ? find_node(key, id, sizeof id) : 0;
+        if (dn && host_ready())
+            more_from_key(key, dn, "midi");
+    }
+}
+
+/* W16HOST, and the 16:16 addresses of our structures for it */
+static int host_ready(void)
+{
+    if (b16p)
+        return 1;
+    if (!w16_ready())
+        return 0;
+    n.cxp = w_map(&n.cx, sizeof n.cx);
+    b16p = w_map(&b16, sizeof b16);
+    void (WINAPI *hook)(void *) = (void *)GetProcAddress(GetModuleHandleA("W16HOST.DLL"), "W16_SetDriverIdHook");
+    if (hook)
+        hook(n16_driver_id);
+    return 1;
 }
 
 static void midi_setup(struct mod16 *m)
@@ -970,31 +1034,54 @@ static void midi_setup(struct mod16 *m)
     m->mod = w_proc(m->hmod, "modMessage");
     if (!m->mod)
         return;
-    entry(m->mod, 0, DRVM_INIT, 0, 0, n.devnode);
-    entry(m->mod, 0, DRVM_ENABLE_, 0, 0, n.devnode);
-    u32 num = (u16)entry(m->mod, 0, MODM_GETNUMDEVS, 0, n.devnode, m->aliasp);
+    midi_now = m;
+    entry(m->mod, 0, DRVM_INIT, 0, 0, m->devnode);
+    entry(m->mod, 0, DRVM_ENABLE_, 0, 0, m->devnode);
+    u32 num = (u16)entry(m->mod, 0, MODM_GETNUMDEVS, 0, m->devnode, m->aliasp);
     if (!num)
         num = (u16)entry(m->mod, 0, MODM_GETNUMDEVS, 0, 0, 0);
+    u32 at = 0;                         /* the newest driver's devices come first, as in SE */
     for (u32 d = 0; d < num && d < 16 && nmdv < NMDEV; d++) {
         memset(&b16.c, 0, sizeof b16.c);
         u32 r = 1;
-        if (n.devnode) {
+        if (m->devnode) {
             n.cx.size = sizeof b16.c;
             n.cx.caps = P16(c);
-            r = entry(m->mod, (u16)d, MODM_GETDEVCAPS, 0, n.cxp, n.devnode);
+            r = entry(m->mod, (u16)d, MODM_GETDEVCAPS, 0, n.cxp, m->devnode);
         }
         if (r)
             r = entry(m->mod, (u16)d, MODM_GETDEVCAPS, 0, P16(c), sizeof b16.c);
         if (r)
             continue;
-        struct mdev *v = &mdv[nmdv++];
+        for (u32 i = nmdv++; i > at; i--)
+            mdv[i] = mdv[i - 1];
+        struct mdev *v = &mdv[at++];
+        memset(v, 0, sizeof *v);
         v->m = m;
         v->dev = (u16)d;
         v->c = b16.c;
         v->c.name[31] = 0;
-        dbgout("winmm: native MIDI device %u: \"%s\", technology %u, %u voices\n", nmdv - 1, v->c.name, v->c.tech,
+        dbgout("winmm: native MIDI device %u: \"%s\", technology %u, %u voices\n", at - 1, v->c.name, v->c.tech,
                v->c.voices);
     }
+    midi_now = NULL;
+}
+
+/* DRV_QUERYDRIVERIDS from 16-bit code (W16HOST's midiOutMessage and
+ * midiInMessage): the id of the VxD that drives the card of a device. A
+ * driver asks about device 0 while it is enabled (SBFM.DRV,
+ * MSMPU401.DRV): it is the newest, so that is its own card. MMSYSERR_* */
+static u32 WINAPI n16_driver_id(int input, u32 dev, u16 *id)
+{
+    struct mod16 *m = midi_now ? (dev ? NULL : midi_now) : input ? (dev < nidv ? idv[dev].m : NULL) :
+                      dev < nmdv ? mdv[dev].m : NULL;
+    if (!m)
+        return MMSYSERR_INVALHANDLE;    /* as SE answers */
+    u32 b = m->devnode;
+    if (!b || vendor(W98RW_CM_NODE_DRIVER, &b, NULL, NULL, 0))
+        return MMSYSERR_NOTSUPPORTED;
+    *id = (u16)b;
+    return MMSYSERR_NOERROR;
 }
 
 /* the driver's control of type t on the line of component type ct */
@@ -1026,16 +1113,16 @@ static void mixer_setup(struct mod16 *m)
     segptr fn = w_proc(m->hmod, "mxdMessage");
     if (!fn || mx.m)
         return;
-    entry(fn, 0, DRVM_INIT, 0, 0, n.devnode);
-    entry(fn, 0, DRVM_ENABLE_, 0, 0, n.devnode);
-    u32 num = (u16)entry(fn, 0, MXDM_GETNUMDEVS, 0, n.devnode, m->aliasp);
+    entry(fn, 0, DRVM_INIT, 0, 0, m->devnode);
+    entry(fn, 0, DRVM_ENABLE_, 0, 0, m->devnode);
+    u32 num = (u16)entry(fn, 0, MXDM_GETNUMDEVS, 0, m->devnode, m->aliasp);
     if (!num)
         num = (u16)entry(fn, 0, MXDM_GETNUMDEVS, 0, 0, 0);
     if (!num)
         return;
     memset(&b16.xo, 0, sizeof b16.xo);
     b16.xo.hmx = 1;
-    b16.xo.devnode = n.devnode;
+    b16.xo.devnode = m->devnode;
     b16.user = 0;
     if (entry(fn, 0, MXDM_OPEN, P16(user), P16(xo), 0))   /* CALLBACK_NULL */
         return;
@@ -1117,20 +1204,6 @@ static void drv16_mixer(void)
 #define MIDM_STOP 61
 #define MIDM_RESET 62
 
-struct __attribute__((packed)) icaps16 {    /* MIDIINCAPS */
-    u16 mid, pid, ver;
-    char name[32];
-    u32 support;
-};
-#define NIDV 2
-static struct idev {
-    struct mod16 *m;
-    u16 dev;
-    u32 user;
-    u8 open;
-    struct icaps16 c;
-} idv[NIDV];
-static u8 nidv;
 #define NIH 32
 static struct {
     struct mhdr16 h[NIH];
@@ -1161,35 +1234,43 @@ static void midin_setup(struct mod16 *m)
             return;
         }
     }
-    entry(m->mid, 0, DRVM_INIT, 0, 0, n.devnode);
-    entry(m->mid, 0, DRVM_ENABLE_, 0, 0, n.devnode);
-    u32 num = (u16)entry(m->mid, 0, MIDM_GETNUMDEVS, 0, n.devnode, m->aliasp);
+    midi_now = m;
+    entry(m->mid, 0, DRVM_INIT, 0, 0, m->devnode);
+    entry(m->mid, 0, DRVM_ENABLE_, 0, 0, m->devnode);
+    u32 num = (u16)entry(m->mid, 0, MIDM_GETNUMDEVS, 0, m->devnode, m->aliasp);
     if (!num)
         num = (u16)entry(m->mid, 0, MIDM_GETNUMDEVS, 0, 0, 0);
+    u32 at = 0;
     for (u32 d = 0; d < num && d < 16 && nidv < NIDV; d++) {
         memset(&ib.c, 0, sizeof ib.c);
         u32 r = 1;
-        if (n.devnode) {
+        if (m->devnode) {
             n.cx.size = sizeof ib.c;
             n.cx.caps = IP16(c);
-            r = entry(m->mid, (u16)d, MIDM_GETDEVCAPS, 0, n.cxp, n.devnode);
+            r = entry(m->mid, (u16)d, MIDM_GETDEVCAPS, 0, n.cxp, m->devnode);
         }
         if (r)
             r = entry(m->mid, (u16)d, MIDM_GETDEVCAPS, 0, IP16(c), sizeof ib.c);
         if (r)
             continue;
-        struct idev *v = &idv[nidv++];
+        for (u32 i = nidv++; i > at; i--)
+            idv[i] = idv[i - 1];
+        struct idev *v = &idv[at++];
+        memset(v, 0, sizeof *v);
         v->m = m;
         v->dev = (u16)d;
         v->c = ib.c;
         v->c.name[31] = 0;
-        dbgout("winmm: native MIDI input %u: \"%s\"\n", nidv - 1, v->c.name);
+        dbgout("winmm: native MIDI input %u: \"%s\"\n", at - 1, v->c.name);
     }
+    midi_now = NULL;
 }
+
+static int midi_hosted(void);
 
 int n16_midiin_count(void)
 {
-    return card_probe() && card.drv == &drv16_drv ? nidv : 0;
+    return midi_hosted() ? nidv : 0;
 }
 
 void n16_midiin_caps(int i, MIDIINCAPSA *c)
@@ -1210,7 +1291,7 @@ int n16_midiin_open(int i, u16 hdev)
     memset(&ib.o, 0, sizeof ib.o);
     ib.o.hmidi = hdev;
     ib.o.callback = in_cb;
-    ib.o.devnode = n.devnode;
+    ib.o.devnode = v->m->devnode;
     ib.user = 0;
     u32 r = (u16)entry(v->m->mid, v->dev, MIDM_OPEN, IP16(user), IP16(o), CALLBACK_FUNCTION);
     if (r)
@@ -1301,36 +1382,62 @@ u32 n16_midiin_message(int i, u32 m, u32 a, u32 b)
 
 static void more_setup(void)
 {
-    mods[0].hmod = n.hmod;
-    mods[0].dproc = n.dproc;
-    mods[0].drv_id = n.drv_id;
-    mods[0].aliasp = n.aliasp;
-    nmods = 1;
-    char more[80];
-    if (env_get("W98RW_DRV16MORE", more, sizeof more))
-        more_load(more);
-    if (n.key[0]) {
-        more_from_key("midi");
-        more_from_key("mixer");
+    if (n.hmod) {
+        mods[0].hmod = n.hmod;
+        mods[0].devnode = n.devnode;
+        mods[0].dproc = n.dproc;
+        mods[0].drv_id = n.drv_id;
+        mods[0].aliasp = n.aliasp;
+        nmods = 1;
     }
-    b16p = w_map(&b16, sizeof b16);
+    char more[80];
+    if (n.hmod && env_get("W98RW_DRV16MORE", more, sizeof more))
+        more_load(more, n.key, n.devnode);
+    if (n.key[0]) {
+        more_from_key(n.key, n.devnode, "midi");
+        more_from_key(n.key, n.devnode, "mixer");
+    }
+    /* the wave driver's own devices are to come before the other drivers'
+     * of its card, and the other cards' before these (SB16SND, then SBFM) */
+    u32 own = nmods;
+    other_cards();
     for (u32 i = 0; i < nmods; i++)
-        midi_setup(&mods[i]);
+        midi_setup(&mods[i < own ? own - 1 - i : i]);
     for (u32 i = 0; i < nmods; i++)
-        midin_setup(&mods[i]);
-    for (u32 i = 0; i < nmods && !mx.m; i++)
-        mixer_setup(&mods[i]);
+        midin_setup(&mods[i < own ? own - 1 - i : i]);
+    for (u32 i = 0; n.hmod && i < nmods && !mx.m; i++)
+        if (mods[i].devnode == n.devnode)   /* the wave card's mixer */
+            mixer_setup(&mods[i]);
     if (mx.m) {
         drv16_drv.mixer = drv16_mixer;
         drv16_mixer();
     }
 }
 
-/* for midi.c: the native MIDI output devices */
-int n16_midi_count(void)
+/* The MIDI devices of the 16-bit drivers. Without a 16-bit wave driver
+ * (another backend plays, or none) the cards with only a MIDI driver are
+ * looked for here, unless W98RW_SOUND asks for another backend. */
+static int midi_hosted(void)
 {
-    return card_probe() && card.drv == &drv16_drv ? nmdv : 0;
+    if (card_probe() && card.drv == &drv16_drv)
+        return 1;
+    if (card.probing || n.hmod)
+        return 0;
+    if (!midi_tried) {
+        char want[16];
+        midi_tried = 1;
+        if (env_get("W98RW_SOUND", want, sizeof want) && stricmp_(want, "auto") && stricmp_(want, "native"))
+            return 0;
+        card.probing = 1;               /* the driver may call WINMM */
+        if (reg_init())
+            more_setup();
+        card.probing = 0;
+    }
+    return nmods != 0;
 }
+
+/* for midi.c: the native MIDI output devices */
+int n16_midi_count(void) { return midi_hosted() ? nmdv : 0; }
 
 void n16_midi_caps(int i, MIDIOUTCAPSA *c)
 {
@@ -1353,7 +1460,7 @@ int n16_midi_open(int i)
     struct mdev *v = &mdv[i];
     memset(&b16.o, 0, sizeof b16.o);
     b16.o.hmidi = (u16)(0x10 + i);
-    b16.o.devnode = n.devnode;
+    b16.o.devnode = v->m->devnode;
     b16.user = 0;
     u32 r = (u16)entry(v->m->mod, v->dev, MODM_OPEN, P16(user), P16(o), 0);  /* CALLBACK_NULL */
     if (!r) {
@@ -1363,12 +1470,13 @@ int n16_midi_open(int i)
     return (int)r;
 }
 
+/* no reset first: midiOutClose sends none in SE, and all notes off is
+ * 4 KB of messages, more than a second at a MIDI port */
 void n16_midi_close(int i)
 {
     struct mdev *v = &mdv[i];
     if (!v->open)
         return;
-    mmsg(v, MODM_RESET, 0, 0);
     mmsg(v, MODM_CLOSE, 0, 0);
     v->open = 0;
 }
@@ -1406,17 +1514,24 @@ void n16_midi_reset(int i)
         mmsg(&mdv[i], MODM_RESET, 0, 0);
 }
 
+/* the program ended with the device open: its notes too */
+void n16_midi_drop(int i)
+{
+    n16_midi_reset(i);
+    n16_midi_close(i);
+}
+
 int n16_midi_get_volume(int i, u32 *vol)
 {
     b16.v[0] = 0;
-    u32 r = (u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_GETVOLUME, mdv[i].user, P16(v), n.devnode);
+    u32 r = (u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_GETVOLUME, mdv[i].user, P16(v), mdv[i].m->devnode);
     *vol = b16.v[0];
     return (int)r;
 }
 
 int n16_midi_set_volume(int i, u32 vol)
 {
-    return (int)(u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_SETVOLUME, mdv[i].user, vol, n.devnode);
+    return (int)(u16)entry(mdv[i].m->mod, mdv[i].dev, MODM_SETVOLUME, mdv[i].user, vol, mdv[i].m->devnode);
 }
 
 /* midiOutMessage: the driver's own messages (DRV_USER and up) as they
@@ -1431,7 +1546,7 @@ u32 n16_midi_message(int i, u32 m, u32 a, u32 b)
 static void more_unload(void)
 {
     for (u32 i = 0; i < nmdv; i++)
-        n16_midi_close((int)i);
+        n16_midi_drop((int)i);
     for (u32 i = 0; i < nidv; i++)
         if (idv[i].open)
             n16_midiin_close((int)i);
@@ -1442,18 +1557,19 @@ static void more_unload(void)
     for (u32 i = 0; i < nmods; i++) {
         struct mod16 *m = &mods[i];
         if (m->mod)
-            entry(m->mod, 0, DRVM_EXIT, 0, 0, n.devnode);
+            entry(m->mod, 0, DRVM_EXIT, 0, 0, m->devnode);
         if (m->mid)
-            entry(m->mid, 0, DRVM_EXIT, 0, 0, n.devnode);
+            entry(m->mid, 0, DRVM_EXIT, 0, 0, m->devnode);
         if (m->mxd)
-            entry(m->mxd, 0, DRVM_EXIT, 0, 0, n.devnode);
-        if (i && m->dproc) {            /* the first is the wave driver: drv16_unload's */
+            entry(m->mxd, 0, DRVM_EXIT, 0, 0, m->devnode);
+        if (m->hmod != n.hmod && m->dproc) {    /* the wave driver is drv16_unload's */
             mod_proc(m, DRV_CLOSE, 0, 0);
             mod_proc(m, DRV_DISABLE, 0, 0);
             mod_proc(m, DRV_FREE, 0, 0);
         }
     }
-    nmods = nmdv = nidv = 0;
+    memset(mods, 0, sizeof mods);
+    nmods = nmdv = nidv = midi_tried = 0;
 }
 
 struct drv drv16_drv = {
@@ -1466,9 +1582,10 @@ struct drv drv16_drv = {
  * done, as on shutdown, so the VxD no longer calls it back. */
 void drv16_unload(void)
 {
+    if (nmods)
+        more_unload();
     if (!n.hmod)
         return;
-    more_unload();
     side_close(&out);
     side_close(&in);
     msg(&out, DRVM_EXIT, 0, n.devnode);

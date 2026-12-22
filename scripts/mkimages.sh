@@ -77,9 +77,10 @@ fdconfig=$'FILES=40\r\nLASTDRIVE=Z'
 
 sound_boot=('@ECHO OFF' 'SET W98RW_PCSPKTAP=9000' 'W98RW /T /H TESTVXD.VXD' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' \
     'W32RUN DMTEST /T' 'W32RUN RECTEST /T' 'SET W98RW_AC97=48' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'W32RUN RECTEST /T' 'DONE')
-native_boot=('@ECHO OFF' 'W98RW /T' 'SET W98RW_SOUND=native' 'SET W98RW_DRV16=W16SND.DRV' \
+native_boot=('@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'SET W98RW_SOUND=native' 'SET W98RW_DRV16=W16SND.DRV' \
     'SET W98RW_DRV16MORE=W16MID.DRV' 'W32RUN SNDTEST /T' \
-    'W32RUN MIDITEST /T' 'W32RUN DSTEST /T' 'DONE')
+    'W32RUN MIDITEST /T' 'W32RUN DSTEST /T' \
+    'SET W98RW_DRV16=' 'SET W98RW_DRV16MORE=' 'W32RUN SNDTEST /T /M' 'DONE')
 serial_boot=('@ECHO OFF' 'W98RW /T' 'W32RUN SERTEST /T' 'W32RUN W98AGENT /T' 'SERDOS /T' 'W32RUN SERTEST /T /G' 'DONE')
 
 stage_pack() {
@@ -108,6 +109,7 @@ stage_windows() {
     printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
     cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
     "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
+    "$b/host/drvinst" /Q /D "$win" "$root/tests/drivers/MIDIPORT.INF" '*W98RW02'
     "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
     "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
     "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shell32/SHELL32.INF"
@@ -237,7 +239,8 @@ disk rec.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W
 # native.img: WINMM's backend for native 16-bit Windows 98 sound drivers
 # (w32/winmm/drv16.c) with the hand-made W16SND.DRV, a "card" that plays
 # by the clock, and W16MID.DRV (MIDI output and input and mixer, in C):
-# SNDTEST, MIDITEST and DSTEST through them, no sound chip needed
+# SNDTEST, MIDITEST and DSTEST through them, no sound chip needed; last
+# W16MID.DRV as the driver of a card with only a MIDI port (MIDIPORT.INF)
 disk native.img -- "${native_boot[@]}"
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips

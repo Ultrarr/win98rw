@@ -11,6 +11,8 @@
  * as a card's driver does from its interrupt: short messages with
  * running status filled in, system exclusives into the queued buffers,
  * time stamps in ms from midiInStart.
+ * On DRVM_ENABLE it asks MMSYSTEM for the id of its card's VxD
+ * (DRV_QUERYDRIVERIDS), as SBFM.DRV does; DRV_USER + 6 gives the answer.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <mmsystem.h>
@@ -90,11 +92,27 @@ typedef struct {
 static DWORD last_short, sysex, volume = 0xFFFFFFFFL;
 static DWORD value[4][2];               /* control id: line * 2 + (0 volume, 1 mute) */
 static int mopen;
+#define DRVM_ENABLE 103
+#define DRV_QUERYDRIVERIDS 0x804
+static WORD vxd_ids[4], vxd_count, vxd_ret = 0xFFFF;
 
 static void copy(char FAR *d, const char *s)
 {
     while ((*d++ = *s++) != 0)
         ;
+}
+
+/* GETDEVCAPS of a Plug and Play driver: dwParam2 is the device node (a
+ * linear address, above 64 KiB) and dwParam1 a MDEVICECAPSEX, the size and
+ * address of the caps; otherwise they are the caps and their size */
+static void FAR *caps_of(DWORD *p1, DWORD *p2)
+{
+    if (*p2 > 0xFFFFL) {
+        DWORD FAR *cx = (DWORD FAR *)*p1;
+        *p2 = cx[0];
+        *p1 = cx[1];
+    }
+    return (void FAR *)*p1;
 }
 
 LRESULT FAR PASCAL __export DriverProc(DWORD id, HANDLE h, UINT msg, LPARAM p1, LPARAM p2)
@@ -117,10 +135,16 @@ LRESULT FAR PASCAL __export DriverProc(DWORD id, HANDLE h, UINT msg, LPARAM p1, 
 DWORD FAR PASCAL __export modMessage(UINT dev, UINT msg, DWORD user, DWORD p1, DWORD p2)
 {
     switch (msg) {
+    case DRVM_ENABLE:
+        vxd_ids[0] = vxd_ids[1] = 0;
+        vxd_count = 4;
+        vxd_ret = (WORD)midiOutMessage((HMIDIOUT)0, DRV_QUERYDRIVERIDS, (DWORD)(WORD FAR *)vxd_ids,
+                                       (DWORD)(WORD FAR *)&vxd_count);
+        return 0;
     case MODM_GETNUMDEVS:
         return 1;
     case MODM_GETDEVCAPS: {
-        MIDIOUTCAPS FAR *c = (MIDIOUTCAPS FAR *)p1;
+        MIDIOUTCAPS FAR *c = (MIDIOUTCAPS FAR *)caps_of(&p1, &p2);
         if (p2 < sizeof *c)
             return MMSYSERR_INVALPARAM;
         _fmemset(c, 0, sizeof *c);
@@ -175,6 +199,8 @@ DWORD FAR PASCAL __export modMessage(UINT dev, UINT msg, DWORD user, DWORD p1, D
         return value[1][0];
     case DRV_USER + 5:                  /* the speakers' volume, left */
         return value[0][0];
+    case DRV_USER + 6:                  /* the VxD's id, how many ids, the error */
+        return vxd_ret ? 0xFF000000L | vxd_ret : MAKELONG(vxd_ids[0], vxd_count << 8 | (BYTE)vxd_ids[1]);
     }
     return msg >= 100 ? 0 : MMSYSERR_NOTSUPPORTED;     /* DRVM_INIT, DRVM_ENABLE, DRVM_EXIT */
 }
@@ -336,7 +362,7 @@ DWORD FAR PASCAL __export midMessage(UINT dev, UINT msg, DWORD user, DWORD p1, D
     case MIDM_GETNUMDEVS:
         return 1;
     case MIDM_GETDEVCAPS: {
-        MIDIINCAPS FAR *c = (MIDIINCAPS FAR *)p1;
+        MIDIINCAPS FAR *c = (MIDIINCAPS FAR *)caps_of(&p1, &p2);
         if (p2 < sizeof *c)
             return MMSYSERR_INVALPARAM;
         _fmemset(c, 0, sizeof *c);

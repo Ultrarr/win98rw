@@ -21,7 +21,8 @@
 #define W98RW_VXD_IOCTL                0x443
 #define W98RW_CM_LOCATE_DEVNODE        0x448
 #define W98RW_CM_NODE_INFO             0x449
+#define W98RW_CM_NODE_DRIVER           0x44A
 /* Exclusive end of this dispatch range. */
-#define W98RW_CM_LIMIT                 0x44A
+#define W98RW_CM_LIMIT                 0x44B
 
 #endif

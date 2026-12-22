@@ -75,7 +75,8 @@ static void test_sound(void)
     assert(r.io[2] == 0x330 && r.iolen[2] == 2 && r.irq == 7 && r.ndma == 1 && r.dma[0] == 1);
     assert(parse_isa_resources("io 530-537 irq 10 dma 0,3", &r) && r.irq == 10 && r.ndma == 2 && r.dma[1] == 3);
     assert(parse_isa_resources("IO 201 IRQ 5", &r) && r.iolen[0] == 1 && !r.ndma);
-    assert(!parse_isa_resources("IO 220-22F DMA 1", &r));          /* no IRQ */
+    assert(parse_isa_resources("IO 388-38B", &r) && r.nio == 1 && r.irq == 0xFF && !r.ndma);   /* an AdLib */
+    assert(!parse_isa_resources("IRQ 5 DMA 1", &r));               /* no ports */
     assert(!parse_isa_resources("IO 22F-220 IRQ 5", &r));          /* backwards */
     assert(!parse_isa_resources("IRQ 16 IO 220", &r));
     assert(!parse_isa_resources("IO 220X IRQ 5", &r));
