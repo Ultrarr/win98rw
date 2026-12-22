@@ -156,6 +156,7 @@ void fat_stamp(u16 *date, u16 *time)
 #define F_SWAP 4                    /* the swap file (swap.c): open for good, no hindrance to a volume lock */
 #define F_IMAGE 8                   /* a program's image is paged from it (fmap.c): not written while it is */
 #define F_MAPPED 16                 /* pages come from it (fmap.c): a change is told */
+#define F_HELD 32                   /* its directory sector is held in the cache (node_hold) */
 struct fnode {
     u8 used, vol, attr, flags;
     u16 refs;
@@ -217,11 +218,35 @@ static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent 
     return NULL;
 }
 
+/* Before a change: the sector of the directory entry stays in the cache
+ * until the change is in it. The program hears of a sector that cannot
+ * be read while nothing has changed, not (or never) at its last close. */
+static int node_hold(struct fnode *f)
+{
+    if (f->flags & F_HELD)
+        return 0;
+    if (bc_hold(vols[f->vol].dev, f->pos.sec))
+        return E_GEN;
+    f->flags |= F_HELD;
+    return 0;
+}
+
+/* nothing is owed to the entry: its sector may go */
+static void node_unhold(struct fnode *f)
+{
+    if ((f->flags & (F_HELD | F_DIRTY)) != F_HELD)
+        return;
+    bc_unhold(vols[f->vol].dev, f->pos.sec);
+    f->flags &= (u8)~F_HELD;
+}
+
 /* the node's size, attributes, clusters and time into its directory entry */
 static int node_sync(struct fnode *f)
 {
-    if (!(f->flags & F_DIRTY))
+    if (!(f->flags & F_DIRTY)) {
+        node_unhold(f);
         return 0;
+    }
     struct vol *v = &vols[f->vol];
     struct dirent e;
     if (fat_get_dirent(v, &f->pos, &e))
@@ -240,8 +265,10 @@ static int node_sync(struct fnode *f)
     }
     e.adate = e.date;
     int status = fat_put_dirent(v, &f->pos, &e);
-    if (!status)
+    if (!status) {
         f->flags &= (u8)~F_DIRTY;
+        node_unhold(f);
+    }
     return status;
 }
 
@@ -251,7 +278,8 @@ static void node_put(struct fnode *f)
         return;
     if (--f->refs)
         return;
-    node_sync(f);
+    if (node_sync(f))
+        kprintf("kfs: a closed file's directory entry could not be written\n");
     f->used = 0;
 }
 
@@ -484,7 +512,8 @@ static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
     return 0;
 }
 
-/* f has at least k+1 clusters (new ones are linked on); 0 or E_FULL */
+/* f has at least k+1 clusters (new ones are linked on); 0, E_FULL, or
+ * E_GEN if the FAT cannot be read: that is not the end of the chain */
 static int node_grow(struct fnode *f, u32 k)
 {
     struct vol *v = &vols[f->vol];
@@ -505,6 +534,8 @@ static int node_grow(struct fnode *f, u32 k)
     }
     for (; i < k; i++) {
         u32 n = fat_get(v, c);
+        if (n == FAT_NOREAD)
+            return E_GEN;
         if (fat_is_eoc(v, n)) {
             /* the rest in one go, as many in a row as there are */
             n = fat_alloc_run(v, c, k - i, &got);
@@ -522,7 +553,18 @@ static int node_grow(struct fnode *f, u32 k)
 
 static u8 zeros[4096];
 
+static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done);
 static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
+{
+    *done = 0;
+    if (n && node_hold(f))
+        return E_GEN;
+    int k = node_write_(f, pos, buf, n, done);
+    node_unhold(f);                 /* if nothing changed */
+    return k;
+}
+
+static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
 {
     struct vol *v = &vols[f->vol];
     u32 cs = cshift(v), csize = 1u << cs;
@@ -561,7 +603,10 @@ static int node_write(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done)
     }
     while (*done < n) {
         u32 p = pos + *done, k = p >> cs;
-        if (node_grow(f, k))
+        int g = node_grow(f, k);
+        if (g == E_GEN)
+            goto failed;
+        if (g)
             break;                  /* the disk is full: a short count */
         u32 c = node_clus(f, k);
         if (!c)
@@ -624,8 +669,10 @@ failed:
      * end and the accepted prefix, including an existing partial cluster. */
     if (pos + n > f->size && f->first && !(f->flags & F_SWAP)) {
         if (!f->size) {
-            if (!fat_free_chain(v, f->first))
-                f->first = 0;
+            u32 c = f->first;
+            f->first = 0;
+            f->flags |= F_DIRTY; nodes_dirty = 1;
+            fat_free_chain(v, c);
         } else {
             u32 last = node_clus(f, (f->size - 1) >> cs);
             if (last) {
@@ -651,21 +698,24 @@ static int node_truncate(struct fnode *f, u32 size)
         u32 w;
         return node_write(f, size - 1, zeros, 1, &w);
     }
-    u32 cs = cshift(v);
+    if (node_hold(f))
+        return E_GEN;
+    u32 cs = cshift(v), rest = 0;   /* rest: the chain cut off */
     if (!size) {
-        if (f->first && fat_free_chain(v, f->first))
-            return E_GEN;
+        rest = f->first;
         f->first = 0;
     } else if (f->first) {
         u32 last = node_clus(f, (size - 1) >> cs);
         if (last) {
-            u32 n = fat_get(v, last);
-            if (!fat_is_eoc(v, n)) {
-                fat_set(v, last, 0x0FFFFFFF);
-                fat_free_chain(v, n);
+            rest = fat_get(v, last);
+            if (rest == FAT_NOREAD || (!fat_is_eoc(v, rest) && fat_set(v, last, 0x0FFFFFFF))) {
+                node_unhold(f);
+                return E_GEN;       /* the file is as it was */
             }
         }
     }
+    if (!fat_is_eoc(v, rest))
+        fat_free_chain(v, rest);
     f->size = size;
     f->ck = f->cc = 0;
     f->nrun = 0;
@@ -715,7 +765,8 @@ void kfs_fsd_unmount(u32 vi)
             nodes[k].used = 0;
         }
     fat_flush_info(&vols[vi]);
-    bc_flush((int)vols[vi].dev);
+    if (bc_flush((int)vols[vi].dev))
+        kprintf("kfs: changes to a volume mounted again could not be written\n");
     bc_drop(vols[vi].dev);
     vols[vi].dead = 1;
 }
@@ -743,13 +794,16 @@ void kfs_fsd_info(void *n, u32 *size, u8 *attr, u32 *datetime, u32 *first)
     *first = f->first;
 }
 
-void kfs_fsd_set_time(void *n, u32 datetime)
+int kfs_fsd_set_time(void *n, u32 datetime)
 {
     struct fnode *f = n;
+    if (node_hold(f))
+        return E_GEN;
     f->date = (u16)(datetime >> 16);
     f->time = (u16)datetime;
     f->flags |= F_DIRTY | F_STAMP;
     nodes_dirty = 1;
+    return 0;
 }
 
 /* an attribute change by name while the file is open: the node's copy too */
@@ -765,7 +819,8 @@ int kfs_fsd_commit(void *n)
 {
     struct fnode *f = n;
     int k = node_sync(f);
-    fat_flush_info(&vols[f->vol]);
+    if (fat_flush_info(&vols[f->vol]))
+        k = E_GEN;
     return bc_flush((int)vols[f->vol].dev) ? E_GEN : k;
 }
 
@@ -775,7 +830,8 @@ int kfs_fsd_flush(u32 vi)
     for (u32 k = 0; k < nodes_top; k++)
         if (nodes[k].used && nodes[k].vol == vi && node_sync(&nodes[k]))
             error = E_GEN;
-    fat_flush_info(&vols[vi]);
+    if (fat_flush_info(&vols[vi]))
+        error = E_GEN;
     return bc_flush((int)vols[vi].dev) ? E_GEN : error;
 }
 
@@ -1516,7 +1572,7 @@ static int ifs_redir(struct regs *r)
             ifs_commit(h);
         break;
     }
-    case 0x07: ifs_commit(h); break;
+    case 0x07: k = ifs_commit(h); break;
     case 0x08: case 0x09: {
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0, sz = 0;
         u32 dta = LIN(peek16(V(s + SDA_DTA + 2)), peek16(V(s + SDA_DTA)));
@@ -2119,6 +2175,7 @@ static int kfs_int2f_(struct regs *r)
         if (peek16(V(esdi + 5)) & 0x4000) {     /* time set by INT 21h AX=5701h */
             f->date = peek16(V(esdi + 0x0F));
             f->time = peek16(V(esdi + 0x0D));
+            node_hold(f);           /* if it cannot be, node_sync below reads it once more */
             f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
             poke16(V(esdi + 5), (u16)(peek16(V(esdi + 5)) & ~0x4000));
         }
@@ -2130,9 +2187,8 @@ static int kfs_int2f_(struct regs *r)
         break;
     }
     case 0x07:                      /* commit */
-        node_sync(f);
-        sync_all();
-        bc_flush(-1);
+        if (flush_all() & 1u << vols[f->vol].dev)
+            k = E_GEN;
         break;
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
         u32 pos = peek32(V(esdi + 0x15)), n = r->ecx & 0xFFFF, done = 0;
@@ -2386,6 +2442,7 @@ static int lock_call(struct regs *r)
     int lock = (cx & 0xF0) == 0x40, phys = cx & 1, n = 0, busy = 0;
     u32 drive = bl ? bl - 1 : peek8(V(sda() + 0x16));
     struct vol *hit[FAT_MAX_VOL];
+    u32 devs = 0;                   /* the disks the kernel would hand over */
     for (u32 i = 0; i < nvols; i++) {
         struct vol *v = &vols[i];
         if (v->drive == 0xFF || !drv_vol[v->drive])
@@ -2393,11 +2450,17 @@ static int lock_call(struct regs *r)
         if (phys ? disk_bios(v->dev) != bl : v->drive != drive)
             continue;
         busy |= vol_busy(v);
+        if (!v->locked && !v->remount)
+            devs |= 1u << v->dev;
         hit[n++] = v;
     }
     if (!n)
         return 0;
     r->eip = (u16)(r->eip + 2);
+    /* What cannot be written now must not go out later, over what DOS
+     * writes past the kernel: no lock then. */
+    if (lock && !busy && (flush_all() & devs))
+        busy = 1;
     if (lock && busy) {             /* all or nothing */
         r->eflags |= EFL_CF;
         SET16(r->eax, E_ACC);
@@ -3231,6 +3294,8 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         struct fnode *f = &nodes[h->node];
+        if ((k = node_hold(f)) != 0)
+            break;
         f->date = (u16)(r->ecx >> 16);
         f->time = (u16)r->ecx;
         f->flags |= F_DIRTY | F_STAMP; nodes_dirty = 1;
@@ -3551,7 +3616,7 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
     u32 cs = cshift(v), ncl = (bytes + (1u << cs) - 1) >> cs;
     if (f->size > bytes)
         k = node_truncate(f, bytes);
-    else if (f->size < bytes && !(k = node_grow(f, ncl - 1))) {
+    else if (f->size < bytes && !(k = node_hold(f)) && !(k = node_grow(f, ncl - 1))) {
         f->size = bytes;
         f->attr |= A_ARC;
         f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
@@ -3845,6 +3910,9 @@ void kfs_disk_gone(u32 dev)
             remounts--;
         }
     }
+    for (u32 k = 0; k < nodes_top; k++)
+        if (nodes[k].used && vols[nodes[k].vol].dev == dev)
+            nodes[k].flags &= (u8)~F_HELD;  /* the hold goes with the sector */
     bc_drop(dev);
 }
 

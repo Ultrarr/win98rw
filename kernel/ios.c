@@ -668,6 +668,8 @@ static void __attribute__((used)) kport(struct iop *iop)
             int e = bc_busy() ? disk_rw(dev, lba, n, (void *)buf, write)
                     : write ? bc_write(dev, (u32)lba, n, (const void *)buf)
                             : bc_read(dev, (u32)lba, n, (void *)buf);
+            if (write && bc_busy())
+                bc_wrote(dev);
             if (e) {
                 r->status = IORS_MEDIA_ERROR;
                 break;

@@ -24,6 +24,7 @@ static u32 frame, request, prefix, refused, flushes;
 static u32 frame_limit = 160, no_list, now = 100, cost, transfers, failed, flushed;
 static const void *pending;
 static u32 drive, first, count, completed, immediate;
+static u32 flush_fails, async_flush, unreadable = ~0u; /* drives, flush under way, sector */
 static u32 frame_alloc(void)
 {
     if (frame >= frame_limit)
@@ -51,10 +52,18 @@ static u8 *sector(u32 dev, u64 lba, u32 n)
     return (dev ? other_disk : medium) + lba * 512;
 }
 
-int ata_idle(void) { return !pending || completed; }
+int ata_idle(void) { return (!pending && !async_flush) || completed; }
 
 void ata_quiesce(void)
 {
+    if (async_flush) {
+        u32 dev = async_flush - 1;
+        async_flush = completed = 0;
+        if (flush_fails & (1u << dev))
+            bc_flush_failed(dev);
+        else
+            flushed |= 1u << dev;
+    }
     if (pending) {
         int error = failed & (1u << drive);
         if (!error)
@@ -65,16 +74,22 @@ void ata_quiesce(void)
     }
 }
 
-void ata_flush(u32 dev)
+int ata_flush(u32 dev)
 {
+    ata_quiesce();
     assert(dev < 2 && !pending);
-    flushed |= 1u << dev;
     flushes++;
+    if (flush_fails & (1u << dev))
+        return -1;
+    flushed |= 1u << dev;
+    return 0;
 }
 
 int ata_flush_async(u32 dev)
 {
-    ata_flush(dev);
+    assert(dev < 2 && !pending && !async_flush);
+    flushes++;
+    async_flush = dev + 1;
     return 0;
 }
 
@@ -110,6 +125,8 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
     }
     if (write)
         memcpy(p, buf, n * 512);
+    else if (!dev && unreadable - lba < n)
+        return -1;
     else
         memcpy(buf, p, n * 512);
     return 0;
@@ -273,13 +290,86 @@ static void background(int inline_error)
     assert(!pins && bc_dirty_count() == 16);
     assert(bc_pump() && pending && drive == 1);
     ata_quiesce();
-    for (u32 i = 0; i < 2; i++)
-        bc_write_next();
+    bc_write_next();
+    assert(async_flush);
+    ata_quiesce();
+    bc_write_next();
+    if (async_flush)                /* the failed drive's, a second later */
+        ata_quiesce();
     assert(!pending && !pins && (flushed & 2) && bc_dirty_count() == 8);
     for (u32 i = 0; i < sizeof data; i++)
         assert(other_disk[i] == 6);
     failed = 0;
     assert(!bc_flush(-1) && !memcmp(data, medium, sizeof data));
+}
+
+/* The drive took the sectors but reports an error for FLUSH CACHE. It is
+ * told for that drive alone, and asked for until it succeeds. */
+static void drive_flush(void)
+{
+    u8 data[512];
+    memset(data, 8, sizeof data);
+    assert(!bc_flush(-1));
+    assert(!bc_write(0, 0, 1, data) && !bc_write(1, 0, 1, data));
+    flushed = 0;
+    flush_fails = 1;
+    assert(bc_flush_errors(-1) == 1 && !bc_dirty_count() && flushed == 2);
+    assert(bc_flush(0) == -1 && !bc_flush(1));
+    /* the timer waits a second between two attempts, whether or not the
+     * other drive has something to write */
+    flushes = 0;
+    bc_idle();
+    assert(!bc_write(1, 1, 1, data));
+    assert(bc_drain(8, 2) == 1 && flushes == 1);
+    now += 1000;
+    for (u32 i = 0; i < 5; i++) {
+        bc_idle();
+        ata_quiesce();
+    }
+    assert(flushes == 2 && !async_flush);
+    flush_fails = 0;
+    now += 1000;
+    flushed = 0;
+    bc_idle();
+    ata_quiesce();
+    assert(flushed == 1 && !drain_devs);
+    flushes = 0;
+    assert(!bc_flush(-1) && !flushes);
+}
+
+/* A held sector survives a full cache without counting as a reference
+ * that sends direct writes through the cache. */
+static void hold(void)
+{
+    static u8 data[SECTORS * 512];
+    assert(!bc_flush(-1));
+    bc_drop(0);
+    bc_drop(1);
+    assert(!bc_hold(0, 40) && !bc_hold(0, 40) && !pins);
+    for (u32 round = 0; round < 6; round++) {
+        assert(!bc_write(1, 0, SECTORS, data));
+        for (u32 i = 0; i < SECTORS; i++)
+            if (i != 40)
+                bc_put(bc_get(0, i, 0));
+    }
+    bc_forget(0, 40, 1);
+    unreadable = 40;
+    struct bcb *b = bc_get(0, 40, 0);
+    assert(b && b->hold == 2);
+    bc_put(b);
+    bc_unhold(0, 40);
+    bc_forget(0, 40, 1);
+    assert(find(0, 40));
+    bc_unhold(0, 40);
+    bc_unhold(0, 40);               /* one too many: ignored */
+    bc_forget(0, 40, 1);
+    assert(!find(0, 40) && bc_hold(0, 40) == -1);
+    unreadable = ~0u;
+    assert(!bc_hold(0, 40));
+    bc_drop(0);                     /* the disk went */
+    assert(!bc_hold(0, 40) && find(0, 40)->hold == 1);
+    bc_unhold(0, 40);
+    assert(!bc_flush(-1));
 }
 
 int main(void)
@@ -291,6 +381,8 @@ int main(void)
     retry_run(1);
     background(0);
     background(1);
+    drive_flush();
+    hold();
     const int lengths[] = {32, 192};
     for (unsigned k = 0; k < sizeof lengths / sizeof *lengths; k++) {
         int n = lengths[k];
@@ -320,6 +412,6 @@ int main(void)
     assert(pins == 1 && !range_held(0, 0, 1) && range_held(1, 0, 1));
     bc_put(other);
     assert(!pins);
-    puts("cachetest: direct, synchronous and background writes, retry: PASS");
+    puts("cachetest: direct, synchronous and background writes, retry, drive flush, held sectors: PASS");
     return 0;
 }

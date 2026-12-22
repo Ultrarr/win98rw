@@ -133,7 +133,7 @@ u32 fat_get(struct vol *v, u32 c)
     off %= 512;
     struct bcb *b = bc_get(v->dev, sec, 7);
     if (!b)
-        return 0x0FFFFFFF;
+        return FAT_NOREAD;
     u32 val;
     if (v->type == 12) {
         u32 lo = b->data[off], hi;
@@ -141,7 +141,7 @@ u32 fat_get(struct vol *v, u32 c)
             struct bcb *n = bc_get(v->dev, sec + 1, 7);
             if (!n) {
                 bc_put(b);
-                return 0x0FFFFFFF;
+                return FAT_NOREAD;
             }
             hi = n->data[0];
             bc_put(n);
@@ -224,7 +224,9 @@ int fat_set(struct vol *v, u32 c, u32 val)
      * is written, except on FAT12, where entries share bytes */
     u32 old = v->type == 12 ? fat_get(v, c) : 0;
     walk_forget();
-    for (u32 i = 0; i < (v->mirror ? v->nfats : 1); i++)
+    /* the first copy last: if another one fails, the chain that counts is
+     * as it was */
+    for (u32 i = v->mirror ? v->nfats : 1; i-- > 0;)
         if (fat_set1(v, v->fat + i * v->fatsz, c, val, i || v->type == 12 ? NULL : &old))
             return -1;
     if (v->freec != ~0u) {
@@ -249,15 +251,24 @@ u32 fat_free(struct vol *v)
 
 static int free_chain_fast(struct vol *v, u32 c);
 
+static int lost_chain(u32 c)
+{
+    kprintf("fat: the chain at cluster %u could not be freed\n", c);
+    return -1;
+}
+
+/* Callers unlink the chain first: one freed in part must not be reached
+ * from a file, as its clusters may go to another. What stays allocated
+ * is space lost until a disk check. */
 int fat_free_chain(struct vol *v, u32 c)
 {
     if (v->type != 12)
-        return free_chain_fast(v, c);
+        return free_chain_fast(v, c) ? lost_chain(c) : 0;
     u32 guard = v->nclus + 1;
     while (!fat_is_eoc(v, c) && guard--) {
         u32 n = fat_get(v, c);
-        if (fat_set(v, c, 0))
-            return -1;
+        if (n == FAT_NOREAD || fat_set(v, c, 0))
+            return lost_chain(c);
         if (c < v->hint)
             v->hint = c;
         c = n;
@@ -671,8 +682,10 @@ static int free_run(struct vol *v, u32 dir, u32 n, struct dpos *pos)
             if (!dir && v->type != 32)
                 return E_ACC;       /* the root of FAT12/16 is full */
             u32 first = dir ? dir : v->rootclus, last = first, guard = v->nclus;
-            while (guard-- && !fat_is_eoc(v, fat_get(v, last)))
-                last = fat_get(v, last);
+            for (u32 nx; guard-- && !fat_is_eoc(v, nx = fat_get(v, last)); last = nx)
+                ;
+            if (fat_get(v, last) == FAT_NOREAD)
+                return E_GEN;       /* not the end: linking here would cut the rest off */
             u32 c = fat_alloc(v, last);
             if (!c)
                 return E_FULL;
@@ -865,18 +878,14 @@ int fat_unlink(struct vol *v, const struct dpos *pos, int free_chain)
         struct bcb *b = bc_get(v->dev, p.sec, 0);
         if (!b)
             return E_GEN;
-        if (i == pos->idx && free_chain) {
-            struct dirent e;
-            memcpy(&e, b->data + p.off, 32);
-            u32 c = dent_clus(&e, v);
-            if (c && fat_free_chain(v, c)) {
-                bc_put(b);
-                return E_GEN;
-            }
-        }
+        struct dirent e;
+        memcpy(&e, b->data + p.off, 32);
         b->data[p.off] = 0xE5;
         bc_dirty(b);
         bc_put(b);
+        u32 c = dent_clus(&e, v);
+        if (i == pos->idx && free_chain && c)
+            fat_free_chain(v, c);   /* the file is gone, whether or not its space is free */
     }
     return 0;
 }

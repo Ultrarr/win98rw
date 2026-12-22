@@ -704,8 +704,10 @@ int ifs_commit(u32 h)
         return 6;
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
-    mcall(ih, HM_COMMIT, IFSFN_COMMIT, &ir);
-    return 0;
+    /* A provider with nothing to write (a CD-ROM's) may have no commit, or
+     * one that answers "invalid function": not a failed write. */
+    int k = mcall(ih, HM_COMMIT, IFSFN_COMMIT, &ir);
+    return k == 1 ? 0 : k;
 }
 
 int ifs_ref(u32 h)
