@@ -115,7 +115,7 @@ static void spk_mixer(void)
 
 const struct drv spk_drv = {
     "spk", spk_probe, spk_supports, spk_start, spk_stop, spk_pause, spk_pos, spk_halves, spk_mixer,
-    NULL, NULL, NULL, NULL, NULL, 0, NULL,      /* the speaker does not record */
+    NULL, NULL, NULL, NULL, NULL, 0, NULL, NULL,      /* the speaker does not record */
 };
 
 /* ---------------------------------------------------------------- MIDI */

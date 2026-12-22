@@ -204,8 +204,11 @@ void wave_pump(void)
     if (!w || w->pid != me())
         return;
     card_update();
+    u32 was = card.written;
     fill(w);
     ring_fill_silence();
+    if (card.written != was && card.drv->reset)
+        card_update();                  /* a driver that takes data only gets it now */
     WAVEHDR *done[MAX_DONE];
     u32 n = complete(w, done);
     deliver(w, done, n);
@@ -539,8 +542,13 @@ static MMRESULT waveOutReset_now(HWAVEOUT h)
     card_pause(0);
     w->paused = 0;
     card_update();
-    /* drop what is in the ring after the card's position */
+    /* drop what is in the ring after the card's position, and what the
+     * driver has of it */
     u32 want = card.played + card.guard;
+    if (card.drv->reset) {
+        card.drv->reset();
+        want = card.played;
+    }
     if ((int)(card.written - want) > 0) {
         card.written = card.silenced = want;
         ring_fill_silence();

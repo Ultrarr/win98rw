@@ -100,12 +100,30 @@ p2 = its size. Our test driver tells the two apart by p2 >= 100h.
 `DRV_LOAD`, `DRV_ENABLE`, `DRV_OPEN(lParam2 = devnode)` (DriverProc,
 once); then per side `DRVM_INIT(devnode)`, `DRVM_ENABLE(devnode)`,
 `GETNUMDEVS(devnode, name)` (a retry with 0, 0 if it answers 0),
-`GETDEVCAPS`. Playing: open, then about
-20 ms pieces in 4 headers written in turn; a header with DONE set is
-refilled and written again. The position comes from GETPOS with
-`TIME_BYTES` (4). Pause latches the position it had. At process end:
+`GETDEVCAPS`. Playing: open, then pieces in headers written in turn; a
+header with DONE set is refilled and written again. The position comes
+from GETPOS with `TIME_BYTES` (4). Pause latches the position it had;
+`waveOutReset` sends RESET. At process end:
 reset and close each open side, `DRVM_EXIT`, `DRV_CLOSE`, `DRV_DISABLE`,
 `DRV_FREE`.
+
+For `waveOut` the pieces are 40 ms in up to 8 headers and hold only what
+the program wrote; while DirectSound mixes they are 20 ms in 4 headers,
+unless the driver holds blocks of its own. Observed with real drivers on
+Windows 98 SE, and why:
+
+- `EAPCI95.DRV` plays from four blocks of 62 ms. When it starts it fills
+  them from the headers it has by then, and afterwards one block at each
+  interrupt. With less than about 250 ms queued it plays silence in
+  between, on SE too. A start from idle is therefore sent as PAUSE, the
+  headers, RESTART.
+- DONE says that the driver copied a header, not that it was heard: the
+  first ones come back at once, later ones up to a block after their end.
+  A header of a program is done when the count passed its end, the last
+  one also has to be back.
+- The byte count can lie inside a frame (`EAPCI95.DRV`: one too many), so
+  it is rounded down to whole frames. `SB16SND.DRV`'s starts most of a
+  block ahead after a pause in the data and ends at the bytes submitted.
 
 ## 3. What a driver calls
 
@@ -182,7 +200,7 @@ entry points.
 | 7 `MODM_DATA` | p1 = the message, status in the low byte | a whole message: running status is filled in before |
 | 8 `MODM_LONGDATA` | p1 = `MIDIHDR` (Windows 95 layout, 64 bytes: data, length, recorded, user, flags, next, reserved, offset, 8 reserved), p2 = size | done when the driver sets `MHDR_DONE` (1) |
 | 9 `MODM_RESET` | | all notes off |
-| 10 / 11 `MODM_GETVOLUME` / `SETVOLUME` | p1 = 16:16 DWORD / the volume (left low word) | |
+| 10 / 11 `MODM_GETVOLUME` / `SETVOLUME` | p1 = 16:16 DWORD / the volume (left low word) | the device node (without it `EAPCI95.DRV` answers `MMSYSERR_BADDEVICEID`) |
 
 Messages from `DRV_USER` (4000h) up are the driver's own; `midiOutMessage`
 passes them on with their numbers as they are.
@@ -261,8 +279,9 @@ the samples by WINMM.
 - QEMU's `es1370` device implements its registers only as 32-bit accesses
   and drops byte writes at unaligned offsets (for example the byte at
   C021h that carries the interrupt enable). Drivers that write bytes
-  (Windows 98's ES1370 driver does) get no interrupts in QEMU; this is an
-  emulator limit, not a host one.
+  (`EAPCI.VXD` does) get no interrupts there. With the
+  [model corrected](../testing/sound.md#es1370-audiopci-on-qemu-against-windows-98-se-g07)
+  the driver plays.
 - Windows 98's `MSSNDSYS` WSS driver expects a WSS ID port, which QEMU's
   `cs4231a` does not have, and fails CONFIG_START.
 - Recording is implemented but unverified with a native driver: QEMU's

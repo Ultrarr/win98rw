@@ -205,7 +205,10 @@ wodmessage:
         cmp     byte [started], 0
         jne     .ok
         call    now
-        mov     [start], eax
+        cmp     byte [paused], 0
+        je      .from
+        mov     eax, [pausedat]         ; paused before the first header
+.from:  mov     [start], eax
         mov     byte [started], 1
         jmp     .ok
 
