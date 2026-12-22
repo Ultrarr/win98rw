@@ -127,6 +127,7 @@ void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
 void qs_mark(DWORD tid, UINT bits);
 int *hook_depth_of_thread(void);         /* msg.c: nesting of hook calls */      /* msg.c: GetQueueStatus' new bits */
+void take_turn(void);                   /* msg.c: the program's call is over; others may run if they are due */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
 void input_poll(void);
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */

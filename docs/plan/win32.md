@@ -435,7 +435,7 @@ when enabling each new operation.
 |---|---|---|
 | H08a | Sampled during H02–H03 | [Shared PCs with another process runnable](../BENCH.md#stage-0-follow-up) include vendor return sites. [Re-entry review](../testing/win32.md#where-to-trace-the-waits) covers the measured paths. Apply it again before each new switch point. |
 | H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there keep the exclusion ([left](#left-from-h08b)). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
-| H08c | After H08b | Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
+| H08c | Done ([#NNN](https://github.com/Ultrarr/win98rw/pull/NNN)) | [SendMessage](../BENCH.md#h08c-sendmessage): a program that fills a list or an edit control held every other one up until it was done, 1.8 s for 1000 strings on the 486. Others now run when the call returns to the program, with gaps of 23 ms (SE 113). No USER32 state is open there, so no window needs a reference or a lock. The other operations keep the exclusion ([left](#left-from-h08c)). Original check: Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
 | H08d | After H08c | Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
 
 #### Left from H08b
@@ -455,6 +455,24 @@ be entered only from the program's own code, and pass
   near the 20 ms quantum. The heap holds shared state.
 - A program that only calls such functions in a loop still lets others run
   only when a tick falls into its own code.
+
+#### Left from H08c
+
+`take_turn` in [msg.c](../../w32/user32/msg.c) is the last act of a call that
+the program's own code made, so it needs no review of windows or
+callbacks: the timer could switch at the program's next instruction anyway.
+Any other call can get it the same way, after a measurement with
+[WNDGAP](../testing/win32.md#pauses-in-window-operations). It does nothing for
+a single long call. Not started, with the longest gap on the 486:
+
+- **One long call**: `EndDeferWindowPos` for 100 controls (2.4 s, SE needs 0.3 s
+  in all), `CharToOemBuffA` and back for 256 KiB (470 ms), `DrawText` measuring 30000
+  characters (223 ms), the first painting of 100 controls (138 ms), breaking
+  30000 characters into lines after a change (about 70 ms for each character typed; SE 7 ms).
+  Less work helps the first and the last more than a switch inside them. The text calls
+  touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
+- **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
+  for 20 windows), `wsprintf` (98 ms for 3000).
 
 ## Other gaps
 

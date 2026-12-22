@@ -91,6 +91,8 @@ static void (WINAPI *k32_wake)(DWORD);
 static DWORD (WINAPI *k32_waitmsg)(DWORD);
 static DWORD (WINAPI *k32_sendwait)(DWORD, DWORD);  /* W98RW_SendWait: wake, switch to it, wait */
 static void (WINAPI *k32_reply)(DWORD);             /* W98RW_Reply: wake and switch to it */
+static const volatile u32 *turn;                    /* W98RW_TurnAddr: the others are due */
+static void (WINAPI *k32_turn)(void);               /* W98RW_TakeTurn */
 static void (WINAPI *k32_alive)(void);              /* W98RW_ThreadAlive: we look for messages */
 static BOOL (WINAPI *k32_hung)(DWORD, DWORD);       /* W98RW_ThreadHung */
 static void link_wait(void)
@@ -105,7 +107,24 @@ static void link_wait(void)
     k32_sendwait = (void *)GetProcAddress(k, "W98RW_SendWait");
     k32_reply = (void *)GetProcAddress(k, "W98RW_Reply");
     k32_alive = (void *)GetProcAddress(k, "W98RW_ThreadAlive");
+    k32_turn = (void *)GetProcAddress(k, "W98RW_TakeTurn");
+    const volatile u32 *(WINAPI *addr)(void) = (void *)GetProcAddress(k, "W98RW_TurnAddr");
+    if (addr && k32_turn)
+        turn = addr();
     k32_hung = (void *)GetProcAddress(k, "W98RW_ThreadHung");
+}
+
+/* The last act of a call that the program itself made (USER_WAITS): if
+ * the timer found the thread's quantum over during the call, the others
+ * run now. The timer switches no threads in USER32, so without this a
+ * program that makes one short call after another (it fills a list) held
+ * every other one up until it was done. It is the same as a switch at the
+ * program's next instruction: USER32 has nothing left to do here. */
+void take_turn(void)
+{
+    link_wait();
+    if (turn && *turn)
+        k32_turn();
 }
 
 /* tid's thread is not responding (see the top) */
@@ -346,6 +365,8 @@ EXPORT LRESULT WINAPI SendMessageA(HWND h, UINT m, WPARAM wp, LPARAM lp)
      * focus, text, the default procedures) gives up on a hung thread */
     LRESULT r;
     wsend_x(w, m, wp, lp, ours(__builtin_return_address(0)) ? SMTO_ABORTIFHUNG : 0, INFINITE, &r);
+    if (USER_WAITS())
+        take_turn();
     return r;
 }
 /* To the top-level windows when the recipients include applications

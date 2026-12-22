@@ -25,6 +25,9 @@ void hung_main(HINSTANCE inst);
 void stuck_main(void);
 void test_hung(HWND w);
 
+/* sends.c */
+void test_sends(void);
+
 /* dde.c */
 void dde_child_main(HINSTANCE inst);
 void test_dde(void);

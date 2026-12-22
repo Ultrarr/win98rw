@@ -49,14 +49,14 @@ static void finish(const char *s, int code)
 
 void fail(int n, const char *what)
 {
-    char b[96];
+    char b[640];
     wsprintfA(b, "GUITEST: FAIL %d: %s\r\n", n, what);
     finish(b, n);
 }
 
 void note(const char *what)
 {
-    char b[96];
+    char b[640];
     wsprintfA(b, "GUITEST: %s\r\n", what);
     e9(b);
 }
@@ -1594,6 +1594,7 @@ void __stdcall start(void)
     test_dde();
     test_fault();
     test_threads(inst, w);
+    test_sends();
     test_limits(inst);
     test_depths(w, testmode);
     if (testmode)
