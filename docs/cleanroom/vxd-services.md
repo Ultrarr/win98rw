@@ -483,6 +483,13 @@ threads are still waiting, or for an invalid handle: **not documented**.
   - `BLOCK_THREAD_IDLE`: the thread counts as idle while waiting.
 - Observed on SE: called with interrupts disabled and flags 5, the
   service returned with IF set ([VOTEST](../BENCH.md#g10b-caller-state-and-page-faults)).
+- Observed on SE ([VRTEST](../BENCH.md#g10c-posts-during-a-wait-and-unrelated-interrupts)):
+  a wait that finds a token takes it even when a caller of higher
+  priority is already blocked. Interrupts and events that are pending on
+  entry are served inside the service. If one of them signals, the
+  highest-priority caller gets the token, counting the one that is just
+  entering, which wins a tie. Nested waits in event callbacks return
+  innermost first whatever the order of the signals.
 - Error reporting: none documented.
 
 ### 3.5 Signal_Semaphore

@@ -38,7 +38,7 @@ vq-burst: $(B)/VBTEST.EXE $(B)/BURSTVXD.VXD
 vq-guests: $(B)/VQTEST.EXE $(B)/QUEUEVXD.VXD
 vq-scale: $(B)/VQSCALE.EXE $(B)/SCALEVXD.VXD
 v14-lab: $(B)/W98RW.SYS vq-guests
-v14_objects := dioc vmm cpu dpmi vxdldr ios
+v14_objects := dioc vmm vmmev cpu dpmi vxdldr ios
 v14_include := queue.inc
 $(B)/VQTEST.EXE: $(v14_tools)/queue.c
 	@mkdir -p $(B)
@@ -111,6 +111,18 @@ $(B)/OWNRVXD.VXD $(B)/OWNRVXB.VXD: $(B)/%.VXD: $(v14_tools)/owner.asm tools/mkvx
 	$(NASM) $(VO_SECOND) -f elf32 -w+all -o $(B)/$*.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/$*.elf $(B)/$*.o
 	python3 tools/mkvxd.py --dynamic $(B)/$*.elf $@ $*
+
+# Posts before and during a wait, deeper nesting and unrelated IRQs.
+.PHONY: vq-race
+vq-race: $(B)/VRTEST.EXE $(B)/RACEVXD.VXD
+$(B)/VRTEST.EXE: $(v14_tools)/race.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/RACEVXD.VXD: $(v14_tools)/race.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -f elf32 -w+all -o $(B)/race.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/race.elf $(B)/race.o
+	python3 tools/mkvxd.py --dynamic $(B)/race.elf $@ RACEVXD
 
 # Two independent devices, with or without a post to the first.
 .PHONY: vq-dual

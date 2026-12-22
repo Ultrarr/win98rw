@@ -248,6 +248,18 @@ static u32 vq_best(struct vq_chain *chain, u32 held, u32 *before)
     return best;
 }
 
+/* How many of the held callers rank above one that is not queued yet. */
+u32 vq_outranked(struct vq_chain *chain, u32 held, u32 owner)
+{
+    u32 before, n = 0, prio = H->cts[owner].prio;
+    if (!prio || prio > 31)
+        panic("VQ invalid priority");
+    if (vq_best(chain, held, &before) != MAX_CT)
+        for (u32 id = chain->head; id != MAX_CT; id = H->cts[id].vq_next)
+            n += H->cts[id].prio > prio;
+    return n;
+}
+
 int vq_preempts(struct vq_chain *chain, u32 held)
 {
     u32 before;

@@ -122,6 +122,7 @@ check-bench:
 	python3 -m unittest discover -s tests/host -p 'test_vxd_dual.py'
 	python3 -m unittest discover -s tests/host -p 'test_vxd_suspend.py'
 	python3 -m unittest discover -s tests/host -p 'test_vxd_owner.py'
+	python3 -m unittest discover -s tests/host -p 'test_vxd_race.py'
 	python3 -m unittest discover -s tests/host -p 'test_waits.py'
 
 check-ci:

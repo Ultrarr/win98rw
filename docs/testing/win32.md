@@ -706,6 +706,10 @@ request, exit code 77 and WAIT_TIMEOUT on the process handle. Then
 release the wait. Require one driver return (R), no worker application
 marker (X), complete cleanup and a signalled process handle with code 77.
 
+Use [VRTEST](../../tools/bench/vxdstack/README.md#check-posts-that-race-with-a-wait)
+after any change to parking or selection. It needs one return per post
+and none for an unrelated interrupt.
+
 Use [VCTEST](../../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
 for these two orders and repeat with three workers. Leave the final
 signal outstanding until a second poll still gives 258 and code 77.
