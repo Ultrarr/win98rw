@@ -420,9 +420,13 @@ EXPORT HMODULE WINAPI GetModuleHandleW(LPCWSTR name)
     return GetModuleHandleA(n);
 }
 
-EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
+static HMODULE load_library(LPCSTR name, u32 wait)
 {
     DWORD err = 0;
+    /* what the load reads comes into the disk cache first, while others
+     * may still run (pe.c) */
+    if (wait && name && !cur->static_load)
+        pe_ahead(name, exe_mod ? exe_mod->path : NULL);
     /* one thread of a process at a time: a DllMain can be preempted, and
      * a load that fails takes back what it loaded */
 #ifdef K32_LOADER_TRACE
@@ -454,7 +458,13 @@ EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name)
     return (HMODULE)m->base;
 }
 
-EXPORT HMODULE WINAPI LoadLibraryExA(LPCSTR name, HANDLE f, DWORD flags) { (void)f; (void)flags; return LoadLibraryA(name); }
+__attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryA(LPCSTR name) { return load_library(name, K32_WAITS()); }
+
+__attribute__((noinline)) EXPORT HMODULE WINAPI LoadLibraryExA(LPCSTR name, HANDLE f, DWORD flags)
+{
+    (void)f; (void)flags;
+    return load_library(name, K32_WAITS());
+}
 
 EXPORT BOOL WINAPI FreeLibrary(HMODULE h)
 {

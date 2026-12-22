@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""faultdisk.py IMAGE SOCKET: serve a disk image to QEMU over NBD and fail
+"""faultdisk.py IMAGE SOCKET [SEEK_MS KIB_PER_S]: serve a disk image to QEMU over NBD and fail
 requests as the guest asks for it (docs/testing/win32.md, "Disk faults").
 
 The guest writes a sector that begins with "W98FAULT ", a sequence number
@@ -10,7 +10,10 @@ and a command:
     read S    reads of the sector with the 8.3 directory name S fail
     off       no more faults (this request always succeeds)
 A command other than off counts from 200 ms after the write, so that the
-marker's own flush is not hit. Every fault is printed."""
+marker's own flush is not hit. Every fault is printed.
+
+With SEEK_MS and KIB_PER_S requests take as long as on an old drive: the
+seek unless a request goes on where the last one ended, then the transfer."""
 import os
 import socket
 import struct
@@ -96,10 +99,15 @@ def main():
     s, _ = listen.accept()
     negotiate(s, os.fstat(fd).st_size)
     f = Faults(fd)
+    seek, rate = (float(sys.argv[3]) / 1000, float(sys.argv[4]) * 1024) if len(sys.argv) > 4 else (0, 0)
+    head = -1
     while True:
         _, _, cmd, handle, at, n = struct.unpack('>IHHQQI', get(s, 28))
         data, error = b'', 0
         f.arm()
+        if rate and cmd < 2:
+            time.sleep((0 if at == head else seek) + n / rate)
+            head = at + n
         if cmd == 0:
             if at <= f.bad * 512 < at + n:
                 error = 5

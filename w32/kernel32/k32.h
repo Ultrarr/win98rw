@@ -118,6 +118,7 @@ struct module *pe_load(const char *name, DWORD *err);
 int pe_unload(struct module *m);            /* FreeLibrary: 1 if it is gone */
 int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file */
 void pe_probe_end(void);
+void pe_ahead(const char *name, const char *exe);    /* brings what a load will read into the disk cache; others may run */
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);
 struct module *mod_by_name(const char *name);
