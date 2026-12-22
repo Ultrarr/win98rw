@@ -212,6 +212,12 @@ static inline void face_prep(const struct face *f, const char *s, int n)
     if (f->tt)
         tt_prep(f, (const u8 *)s, n);
 }
+/* The glyphs of s that are not made yet come into the disk cache; other
+ * threads may run meanwhile. Only from an API that the program's own code
+ * called (GDI_WAITS), before it has looked at anything it goes on with.
+ * 0 if all the glyphs are made already. */
+int tt_ahead(const struct face *f, const u8 *s, int n);
+#define GDI_WAITS() ((u32)__builtin_return_address(0) < 0xB8000000u)   /* below the shared arena, as K32_WAITS */
 int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r);
 void tt_metrics(const struct face *f, TEXTMETRICA *tm);
 DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);

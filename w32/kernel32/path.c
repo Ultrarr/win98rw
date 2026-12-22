@@ -436,7 +436,7 @@ EXPORT DWORD WINAPI GetLogicalDrives(void)
     return mask | m;
 }
 
-static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc, u32 wait)
 {
     u32 drv;
     if (root && root[0] && root[1] == ':')
@@ -451,7 +451,7 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
     }
     if (drv < 26 && (kio_drives(0) & (1u << drv))) {
         u32 b = drv, c = 0, d = 0, si = 0;
-        u32 e = k32_vcall(W98RW_FS_SPACE, &b, &c, &d, &si, NULL);
+        u32 e = k32_vcall(W98RW_FS_SPACE | wait, &b, &c, &d, &si, NULL);
         if (!e) {
             /* as Windows 98 answers it: no more than 2 GB of either */
             u32 per = b * c, most = per ? 0x7FFFFFFFu / per : 0;
@@ -482,10 +482,10 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
 /* a CD as Windows 98's CDFS gives it: 2048-byte sectors, one to a
  * cluster, none free (Diablo's STORM.DLL checks this before it opens an
  * archive on a CD) */
-EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+static BOOL disk_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc, u32 wait)
 {
     DWORD b = 0, c = 0, d = 0, t = 0;
-    if (!free_space(root, &b, &c, &d, &t))
+    if (!free_space(root, &b, &c, &d, &t, wait))
         return FALSE;
     if (GetDriveTypeA(root) == DRIVE_CDROM) {
         u32 bytes = b * c;
@@ -499,6 +499,11 @@ EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDW
     if (freec) *freec = d;
     if (totc) *totc = t;
     return TRUE;
+}
+
+EXPORT BOOL WINAPI GetDiskFreeSpaceA(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc)
+{
+    return disk_space(root, spc, bps, freec, totc, K32_WAITS());
 }
 
 static void dta_to_find(const u8 *dta, LPWIN32_FIND_DATAA fd)
@@ -1089,7 +1094,7 @@ EXPORT BOOL WINAPI SetVolumeLabelA(LPCSTR root, LPCSTR label)
 EXPORT BOOL WINAPI GetDiskFreeSpaceExA(LPCSTR root, PULARGE_INTEGER avail, PULARGE_INTEGER total, PULARGE_INTEGER freeb)
 {
     DWORD spc, bps, fc, tc;
-    if (!GetDiskFreeSpaceA(root, &spc, &bps, &fc, &tc))
+    if (!disk_space(root, &spc, &bps, &fc, &tc, K32_WAITS()))
         return FALSE;
     u64 c = (u64)spc * bps;
     if (avail) avail->QuadPart = c * fc;

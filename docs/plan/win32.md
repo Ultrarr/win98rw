@@ -232,12 +232,15 @@ Left from H03:
   runs: [a small program's longest pause](../BENCH.md#h03-program-starts) went from 140
   to 22 ms, against 34 ms on SE. It was the code at the end of a process,
   which is now kept together and brought in before the end begins.
-- **The first window** of a program still holds the others up for about 130 ms, at worst 290, on the
-  same disk (SE 57 ms), once after a cold start: the first use of GDI32's
-  line drawing and of a font, inside calls that cannot wait. It needs the
-  review of [H08](#system-dll-preemption) for GDI32.
+- **The first window** of a program. Done ([#564](https://github.com/Ultrarr/win98rw/pull/564)): [FM.EXE's longest
+  pause](../BENCH.md#h03-the-first-window) went from 165 to 36 ms, at worst from
+  255 to 48 (SE 57, at worst 64). Fonts and the free space of a disk are read
+  where others may run, and the title buttons need no line drawing.
 - **CreateProcess** looks for the program and reads its headers under
-  KERNEL32's own buffers, without letting others run.
+  KERNEL32's own buffers, without letting others run. With three reads, about
+  30 ms on the same disk, this is now the longest pause of a cold start.
+- **Smaller reads of a first window** that still hold the others up: the parts of
+  composite glyphs, a font file opened for the first time, INI files.
 - **CDs and other FSD drives** are not read ahead for the loader.
 
 #### H02b write checks

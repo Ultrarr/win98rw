@@ -237,13 +237,39 @@ int fat_set(struct vol *v, u32 c, u32 val)
     return 0;
 }
 
+/* How far fat_free has counted: a call given up for the disk (kio.c) goes
+ * on from there. Any change of a FAT starts it again (walk_forget). */
+static struct { struct vol *v; u32 c, n; } freecnt;
+#define COUNT_AHEAD 63                  /* sectors of the FAT read after a missing one (32 KiB in all) */
+
+/* The free clusters, counted once if the volume does not say. During a
+ * probe a sector that is not in the cache ends the call: the answer
+ * means nothing then. */
 u32 fat_free(struct vol *v)
 {
     if (v->freec == ~0u) {
-        u32 n = 0;
-        for (u32 c = 2; c < v->nclus + 2; c++)
-            if (!fat_get(v, c))
+        u32 n = 0, c = 2, sec = ~0u;
+        if (freecnt.v == v)
+            c = freecnt.c, n = freecnt.n;
+        for (; c < v->nclus + 2; c++) {
+            u32 s = fat_off(v, c) / 512;
+            if (s != sec) {
+                u32 left = v->fatsz - 1 - s;
+                struct bcb *b = bc_get(v->dev, v->fat + s, left < COUNT_AHEAD ? left : COUNT_AHEAD);
+                bc_put(b);
+                sec = s;
+            }
+            u32 val = fat_get(v, c);
+            if (val == FAT_NOREAD && kio_probing) {
+                freecnt.v = v;
+                freecnt.c = c;
+                freecnt.n = n;
+                return 0;
+            }
+            if (!val)
                 n++;
+        }
+        freecnt.v = NULL;
         v->freec = n;
     }
     return v->freec;
@@ -476,7 +502,7 @@ static u32 chain_nth(struct vol *v, u32 first, u32 k)
     return c;
 }
 
-static void walk_forget(void) { walk.v = NULL; }
+static void walk_forget(void) { walk.v = NULL; freecnt.v = NULL; }
 
 /* where entry idx of directory dir is: 0, 1 past its end, -1 on error */
 static int dir_pos(struct vol *v, u32 dir, u32 idx, struct dpos *p)

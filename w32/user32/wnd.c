@@ -34,6 +34,7 @@ static volatile u32 vis_gen = 1;
 void (WINAPI *gdi_reset_dc)(HDC);
 HWND (WINAPI *gdi_dc_window)(HDC);
 void (WINAPI *gdi_cursor)(int, int, int);
+void (WINAPI *gdi_text_ahead)(HDC, LPCSTR, int);
 void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);
 void (WINAPI *gdi_screen_size)(int *, int *);
 int (WINAPI *gdi_rgn_rects)(HRGN, RECT *, int);
@@ -82,6 +83,7 @@ void gdi_link(void)
     gdi_reset_dc = (void *)GetProcAddress(g, "W98RW_GdiResetDC");
     gdi_dc_window = (void *)GetProcAddress(g, "W98RW_GdiDCWindow");
     gdi_cursor = (void *)GetProcAddress(g, "W98RW_GdiCursor");
+    gdi_text_ahead = (void *)GetProcAddress(g, "W98RW_GdiTextAhead");
     gdi_cursor_shape = (void *)GetProcAddress(g, "W98RW_GdiCursorShape");
     gdi_screen_size = (void *)GetProcAddress(g, "W98RW_GdiScreenSize");
     gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");

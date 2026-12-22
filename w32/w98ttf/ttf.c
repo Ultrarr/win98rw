@@ -17,6 +17,7 @@
 #include <freetype/ftoutln.h>
 #include <freetype/ftmodapi.h>
 #include <freetype/internal/ftstream.h>
+#include <freetype/internal/tttypes.h>
 #include "../lib/w98ttf.h"
 
 #define EXPORT __declspec(dllexport)
@@ -84,6 +85,16 @@ static void file_done(struct ttface *t)
     }
 }
 
+/* The marks of blocks read long ago go (st_read, W98TT_Ahead) */
+static void seen_age(struct ttface *t)
+{
+    DWORD now = GetTickCount();
+    if (now - t->read_at > AHEAD_FORGET_MS)
+        for (int i = 0; i < AHEAD_BLOCKS / 32; i++)
+            t->seen[i] = 0;
+    t->read_at = now;
+}
+
 /* the block that holds byte off of the file, unless it was read lately */
 static void block_ahead(struct ttface *t, unsigned long off)
 {
@@ -108,11 +119,7 @@ static unsigned long st_read(FT_Stream s, unsigned long off, unsigned char *buf,
     if (!file_open(t))
         return 0;
     if (n < AHEAD_BLOCK) {
-        DWORD now = GetTickCount();
-        if (now - t->read_at > AHEAD_FORGET_MS)
-            for (int i = 0; i < AHEAD_BLOCKS / 32; i++)
-                t->seen[i] = 0;
-        t->read_at = now;
+        seen_age(t);
         block_ahead(t, off);
         block_ahead(t, off + n - 1);
     }
@@ -184,6 +191,60 @@ static unsigned index_of(struct ttface *t, int flags, unsigned code)
     if (flags & W98TT_SYMBOL)
         i = FT_Get_Char_Index(t->face, 0xF000 + code);
     return i ? i : FT_Get_Char_Index(t->face, code);
+}
+
+/* where glyph idx starts among the glyphs' data, *end where the next does */
+static unsigned long glyph_at(TT_Face f, unsigned idx, unsigned long *end)
+{
+    const FT_Byte *p = f->glyph_locations;
+    if (!p || idx + 1 >= f->num_locations)
+        return *end = 0;
+    if (f->header.Index_To_Loc_Format) {
+        p += idx * 4;
+        *end = FT_PEEK_ULONG(p + 4);
+        return FT_PEEK_ULONG(p);
+    }
+    p += idx * 2;
+    *end = FT_PEEK_USHORT(p + 2) * 2ul;
+    return FT_PEEK_USHORT(p) * 2ul;
+}
+
+static void want(DWORD *w, unsigned long from, unsigned long end)
+{
+    for (unsigned long b = from / AHEAD_BLOCK; b < AHEAD_BLOCKS && b * AHEAD_BLOCK < end; b++)
+        w[b / 32] |= 1u << b % 32;
+}
+
+/* Before a text is measured or drawn (GDI32's tt_ahead): the blocks that
+ * hold the widths and outlines of its glyphs, neighbours in one read. A
+ * face stays for good, and what is written here afterwards only says
+ * what need not be read again. */
+EXPORT void WINAPI W98TT_Ahead(void *face, int flags, const unsigned short *codes, int n, w98tt_read_t read)
+{
+    struct ttface *t = face;
+    TT_Face f = (TT_Face)t->face;
+    DWORD w[AHEAD_BLOCKS / 32] = { 0 };
+    for (int i = 0; i < n; i++) {
+        unsigned idx = index_of(t, flags, codes[i]), m = idx;
+        unsigned long end, at = glyph_at(f, idx, &end);
+        if (at < end)
+            want(w, f->glyf_offset + at, f->glyf_offset + end);
+        if (m >= f->horizontal.number_Of_HMetrics)
+            m = f->horizontal.number_Of_HMetrics ? f->horizontal.number_Of_HMetrics - 1u : 0;
+        want(w, f->horz_metrics_offset + m * 4, f->horz_metrics_offset + m * 4 + 4);
+    }
+    seen_age(t);
+    for (int i = 0; i < AHEAD_BLOCKS / 32; i++)
+        w[i] &= ~t->seen[i];
+    for (unsigned b = 0, k; b < AHEAD_BLOCKS; b = k + 1) {
+        for (k = b; k < AHEAD_BLOCKS && w[k / 32] >> k % 32 & 1; k++)
+            ;
+        if (k == b)
+            continue;
+        read(t->path, b * AHEAD_BLOCK, (k - b) * AHEAD_BLOCK);
+        for (; b < k; b++)
+            t->seen[b / 32] |= 1u << b % 32;
+    }
 }
 
 /* the glyph's outline in the slot, scaled to ppem and changed as flags say */

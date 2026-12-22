@@ -4156,6 +4156,38 @@ SE's start times vary widely from run to run. Its pauses do less.
 - **Compatibility.** On the plain 486 the main boot, the serial boot and `test-w16`
   passed. Not run: a physical drive.
 
+### H03 the first window
+
+What was left of FM.EXE's pause above. Main `bd17061` and the change, 16 runs of
+each, two and two at a time on a host with four CPUs, the same probe, disk and machine,
+[all samples](bench/h03-window.json). SE's four runs are those above. Median (worst), ms.
+
+| | Main | Now | Windows 98 SE |
+|---|---:|---:|---:|
+| FM.EXE until idle: longest gap | 165 (255) | 36 (48) | 57 (64) |
+| Lateness of the 10 ms timer | 129 (211) | 29 (45) | 14 (26) |
+| Start to idle | 399 (453) | 360 (383) | 2177 (3405) |
+
+- **The cause.** A trace of the disk reads showed about 24 that nobody could
+  run during: 3 in CreateProcess (30 ms), 8 for the first texts measured (70 ms), 6 of the
+  FAT to count the free space (33 ms), 3 for the title's bold font (33 ms), 2 for
+  GDI32's line drawing, used for the title buttons (43 ms), and 2 for
+  the texts in the window (20 ms). They run into each other when the timer finds no
+  moment in the program's own code between them.
+- **The change.** The reads of the fonts and the FAT let others run
+  ([disk.md](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)).
+  The title buttons are drawn with rectangles, so the two reads of
+  code are gone. Screenshots of FM.EXE before and after are identical.
+- **What is left** is mostly CreateProcess. The timer is still later than on SE.
+- **Cached.** The [bench](#results) with -icount, two runs each: FM.EXE 53.49 and
+  54.00 ms (+1.0%), a program's window 12.75 and 12.79 ms (+0.3%), a window 4.02 and 3.90 ms
+  (−3.1%), start and exit 5.46 and 5.47 ms. Memory in use 5016 and 5024 KB. Boot varied
+  from 2.9 to 4.3 s on both.
+- **8 MiB.** One run each: FM.EXE's gap 83 and 43 ms.
+- **Compatibility.** On the plain 486 three main and serial boots and `test-kernel32`,
+  `test-user32`, `test-gdi32` and `test-w16` passed. The free clusters
+  counted during the waits differed from main's by the two that fsck.fat gives for the disks. Not run: a physical drive, SE again.
+
 ### H03b failure and retry controls
 
 [LOADFAIL](bench/h03b-controls.json) ran on Windows 98 SE and win98rw

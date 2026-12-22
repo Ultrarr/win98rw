@@ -541,6 +541,8 @@ EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTP
         return 0;
     if (n < 0)
         n = (int)strlen(s);
+    if (USER_WAITS())
+        gdi_text_ahead(dc, s, n);
     TEXTMETRICA tm;
     GetTextMetricsA(dc, &tm);
     int lh = tm.tmHeight;
@@ -600,7 +602,12 @@ EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTP
     return total;
 }
 
-EXPORT int WINAPI DrawTextA(HDC dc, LPCSTR s, int n, RECT *r, UINT f) { return DrawTextExA(dc, (LPSTR)s, n, r, f, NULL); }
+EXPORT int WINAPI DrawTextA(HDC dc, LPCSTR s, int n, RECT *r, UINT f)
+{
+    if (USER_WAITS() && s)
+        gdi_text_ahead(dc, s, n < 0 ? (int)strlen(s) : n);
+    return DrawTextExA(dc, (LPSTR)s, n, r, f, NULL);
+}
 
 EXPORT BOOL WINAPI GrayStringA(HDC dc, HBRUSH b, GRAYSTRINGPROC fn, LPARAM lp, int n, int x, int y, int w, int h)
 {

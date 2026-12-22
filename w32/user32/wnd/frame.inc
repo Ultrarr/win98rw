@@ -38,22 +38,30 @@ static void caption_icon_rect(struct wnd *w, RECT *r)
     rc_set(r, b + 1, b + (cap_h(w) - 1 - 16) / 2, b + 17, b + (cap_h(w) - 1 - 16) / 2 + 16);
 }
 
+static void dot(HDC dc, int x, int y, int cx, int cy)
+{
+    RECT r;
+    rc_set(&r, x, y, x + cx, y + cy);
+    FillRect(dc, &r, GetStockObject(BLACK_BRUSH));
+}
+
+/* The signs on the title buttons, of rectangles: the first window after a
+ * cold start would read GDI32's line drawing from the disk for them */
 static void glyph(HDC dc, const RECT *r, int kind)
 {
-    HPEN p = CreatePen(PS_SOLID, 1, RGB(0, 0, 0)), op = SelectObject(dc, p);
     int x = r->left + (r->right - r->left - 8) / 2, y = r->top + (r->bottom - r->top - 7) / 2;
     if (kind == 0) {                    /* close: an x two pixels thick */
-        for (int i = 0; i < 2; i++) {
-            MoveToEx(dc, x + i, y, NULL); LineTo(dc, x + 7 + i, y + 7);
-            MoveToEx(dc, x + 6 + i, y, NULL); LineTo(dc, x - 1 + i, y + 7);
+        for (int i = 0; i < 7; i++) {
+            dot(dc, x + i, y + i, 2, 1);
+            if (i != 3)
+                dot(dc, x + 6 - i, y + i, 2, 1);
         }
     } else if (kind == 1) {             /* maximize */
         RECT b; rc_set(&b, x, y, x + 9, y + 8);
         FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
-        MoveToEx(dc, x, y + 1, NULL); LineTo(dc, x + 9, y + 1);
+        dot(dc, x, y + 1, 9, 1);
     } else if (kind == 2) {             /* minimize */
-        MoveToEx(dc, x + 1, y + 6, NULL); LineTo(dc, x + 7, y + 6);
-        MoveToEx(dc, x + 1, y + 5, NULL); LineTo(dc, x + 7, y + 5);
+        dot(dc, x + 1, y + 5, 6, 2);
     } else {                            /* restore */
         RECT b; rc_set(&b, x + 2, y, x + 9, y + 5);
         FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
@@ -61,8 +69,6 @@ static void glyph(HDC dc, const RECT *r, int kind)
         FillRect(dc, &b, sysbrush(COLOR_BTNFACE));
         FrameRect(dc, &b, GetStockObject(BLACK_BRUSH));
     }
-    SelectObject(dc, op);
-    DeleteObject(p);
 }
 
 void nc_paint(struct wnd *w)
