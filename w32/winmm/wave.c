@@ -434,7 +434,7 @@ EXPORT MMRESULT WINAPI waveOutClose(HWAVEOUT h)
 }
 
 /* KERNEL32: a process ended (its memory is going away) */
-EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
+PROCESS_END_ENTRY EXPORT VOID WINAPI W98RW_ProcessEnd(DWORD pid)
 {
     if (open_w && open_w->pid == pid)
         drop(open_w);

@@ -91,7 +91,7 @@ struct mfrec {
     char file[MAX_PATH];
     struct mfrec *next;
 };
-static struct mfrec *recorders;
+struct mfrec *mf_recorders;            /* NULL: no metafile is being recorded */
 
 int mf_is_wmf(const struct dc *d) { return d->mf && d->mf->wmf; }
 
@@ -503,7 +503,7 @@ void mf_select(struct dc *d, HGDIOBJ h)
 /* an object the program deletes leaves the recorders that wrote it */
 void mf_deleted(HGDIOBJ h)
 {
-    for (struct mfrec *m = recorders; m; m = m->next) {
+    for (struct mfrec *m = mf_recorders; m; m = m->next) {
         int i = obj_index(m, h);
         if (i < 0)
             continue;
@@ -955,8 +955,8 @@ static HDC rec_new(int wmf, HDC ref, const char *file, const RECT *frame, const 
     }
     struct dc *d = dc_get(h);
     d->mf = m;
-    m->next = recorders;
-    recorders = m;
+    m->next = mf_recorders;
+    mf_recorders = m;
     return h;
 }
 
@@ -967,7 +967,7 @@ static struct mfrec *rec_take(HDC h, int wmf)
         return NULL;
     struct mfrec *m = d->mf;
     d->mf = NULL;
-    for (struct mfrec **p = &recorders; *p; p = &(*p)->next)
+    for (struct mfrec **p = &mf_recorders; *p; p = &(*p)->next)
         if (*p == m) {
             *p = m->next;
             break;

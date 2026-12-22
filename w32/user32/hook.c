@@ -334,7 +334,7 @@ void hooks_callwnd(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
 }
 
-void hooks_thread_end(DWORD pid, DWORD tid)
+PROCESS_END void hooks_thread_end(DWORD pid, DWORD tid)
 {
     for (int i = 0; i < MAX_HOOKS; i++)
         if (hooks[i].fn && (tid ? hooks[i].tid == tid : hooks[i].pid == pid)) {

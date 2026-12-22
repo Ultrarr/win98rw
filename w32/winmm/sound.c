@@ -395,7 +395,7 @@ void sound_pump(void)
         stop_sound();
 }
 
-void sound_process_end(DWORD pid)
+PROCESS_END void sound_process_end(DWORD pid)
 {
     if (ps.pid == pid)
         ps.pid = 0;                     /* the device went with the process (wave.c) */

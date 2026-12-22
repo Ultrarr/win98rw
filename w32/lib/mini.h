@@ -15,6 +15,14 @@ typedef signed long long s64;
 
 #define EXPORT __declspec(dllexport)
 
+/* What runs at the end of every process, whether it used the DLL or not,
+ * is kept together, after the rest of the code: after a cold start that is
+ * one read of the disk, not one for each function. The export KERNEL32
+ * calls comes first (PROCESS_END_ENTRY), since KERNEL32 brings in the
+ * PROCESS_END_PAGES pages from there on ahead (proc.c, end_ahead). */
+#define PROCESS_END_ENTRY __attribute__((noinline, section(".text$end_a")))
+#define PROCESS_END __attribute__((noinline, section(".text$end_m")))
+
 void *memcpy(void *d, const void *s, unsigned n);
 void *memset(void *d, int c, unsigned n);
 void *memmove(void *d, const void *s, unsigned n);

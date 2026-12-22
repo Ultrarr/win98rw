@@ -71,7 +71,7 @@ MCIDEVICEID mcidrv_by_name(const char *n)
     return 0;
 }
 
-void mcidrv_process_end(DWORD pid)
+PROCESS_END void mcidrv_process_end(DWORD pid)
 {
     for (int i = 0; i < MAX_MDEV; i++)
         if (md[i].pid == pid)

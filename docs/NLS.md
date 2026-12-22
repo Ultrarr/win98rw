@@ -107,6 +107,8 @@ GDI32 (0BF000000h), one copy for all processes.
   `.FON` glyph costs. All sizes together keep at most 1/128 of the memory
   in glyphs (96 to 512 KiB, 160 KiB on a 20 MiB machine); past it the
   sizes used longest ago are dropped and made again when needed.
+- `W98TTF.DLL` reads a font in blocks of 8 KiB into the disk cache, since the
+  glyphs of one text lie all over the file.
 - Matching: the height as in Windows (negative: the em; positive: the
   cell, `usWinAscent + usWinDescent`), the weight and italic pick a file
   of the family; bold or italic that the family has no file for is made

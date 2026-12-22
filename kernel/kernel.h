@@ -118,6 +118,7 @@ int mm_pte_files(u32 pte);                  /* still what the file holds (not re
 void mm_pte_to_file_again(u32 *pte);        /* and goes */
 int fmap_read(u32 id, uptr lin, void *dst, int user);   /* a page of segment id into dst: 0 or -1 */
 void fmap_probe(u32 id, uptr lin);           /* what fmap_read would read (kio.c) */
+void fmap_touch(struct regs *r, uptr lin, u32 npages);     /* fmap.c: vendor API 326h */
 void fmap_unref(u32 id);
 int fmap_rereadable(u32 id);
 void fmap_report(void);

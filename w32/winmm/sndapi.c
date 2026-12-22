@@ -87,7 +87,7 @@ EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)
 
 EXPORT VOID WINAPI W98RW_SndPause(BOOL on) { card_pause(on ? 1 : 0); }
 
-void ext_process_end(DWORD pid)
+PROCESS_END void ext_process_end(DWORD pid)
 {
     if (ext_pid && ext_pid == pid) {
         ext_pid = 0;
