@@ -340,7 +340,7 @@ static void msdos_call(struct regs *r)
         return;
     }
     if (!H->ldt_ro_sel) {
-        H->ldt_ro_sel = new_sel((u32)H->ldt, sizeof H->ldt - 1, 0xF0, 0);
+        H->ldt_ro_sel = host_sel((u32)H->ldt, sizeof H->ldt - 1, 0xF0, 0);
         if (H->ldt_ro_sel && !H->ldt_shared) {
             mm_user_share((u32)H->ldt, sizeof H->ldt);
             H->ldt_shared = 1;

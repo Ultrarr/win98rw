@@ -181,9 +181,11 @@ cp "$b/MSVFW32.DLL" "$b/AVIFIL32.DLL" "$b/MSACM32.DLL" "$b/MCIAVI32.DLL" "$b/AVI
 stage_pack
 # C:\W4G: a DOS/4GW program (Open Watcom's WMAKE.EXE with DOS4GW.EXE,
 # scripts/dos4gw.sh) for DOSPRMPT /T: W4GTEST.BAT runs a makefile in a DOS
-# window, a DPMI client of the window's VM next to the desktop's
+# window, a DPMI client of the window's VM next to the desktop's; the
+# makefile runs a second WMAKE, a nested client under the same DOS/4GW
 mkdir -p "$set/W4G"
-printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
+printf 'all: .SYMBOLIC\r\n\t@WMAKE -h -f C:\\W4G\\T2.MAK\r\n\t@echo W4GTEST: WMAKE under DOS/4GW in a DOS VM: PASS\r\n' > "$set/W4G/T.MAK"
+printf 'all: .SYMBOLIC\r\n\t@echo W4GTEST: a second WMAKE, started by the first\r\n' > "$set/W4G/T2.MAK"
 printf '@ECHO OFF\r\nSET DOS4G=QUIET\r\nSET PATH=C:\\W4G;%%PATH%%\r\nWMAKE -h -f C:\\W4G\\T.MAK\r\n' > "$set/W4G/W4GTEST.BAT"
 cp "$root/build/dos4gw/WMAKE.EXE" "$root/build/dos4gw/DOS4GW.EXE" "$set/W4G/"
 stage_windows

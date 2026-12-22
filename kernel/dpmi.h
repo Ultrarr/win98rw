@@ -59,7 +59,8 @@
 #define CT_PRIO_NORMAL 8
 #define MAX_UP 8
 #define MAX_IRQF 32                 /* nested hardware interrupts of a DOS VM's client */
-#define MAX_RMCB 16
+#define MAX_RMCB 32                 /* 0303h: 16 for each of two nested clients */
+#define MAX_NEST 15                 /* clients of one size inside another in one host */
 struct ctx;
 typedef void (*done_fn)(struct regs *r, const struct regs *v, struct ctx *c);
 struct ctx {
@@ -94,8 +95,18 @@ struct ct {
     struct regs regs;
     u8 fpu[FPU_IMG] __attribute__((aligned(16)));
 };
-struct blk { u32 lin, size, npages; u8 used, phys_map, as, pinned; };
+struct blk { u32 lin, size, npages; u8 used, phys_map, as, pinned; };   /* used: its owner (dpmi.c, LDT_CLIENT) */
 struct ast { u8 used; u32 lin_next; u32 *pdes; u16 i21_sel; u32 i21_off; };
+/* One client: where its program entered protected mode, and as what */
+struct dpmi_client {
+    u16 psp, env_seg, env_sel, privseg;
+    u16 rm_cs, rm_ip, rm_ss, rm_sp;
+    int bits32;
+    u16 cs0;                        /* the code selector it entered with */
+};
+/* INT 21h translation for a 16-bit client (xl_call): the call in progress */
+struct dpmi_xl { u8 op, stub, fcb; u32 total, done, chunk; };
+struct dpmi_outer;                  /* hosts.inc: a client that waits while one it started runs */
 struct dpmi_host {
     u64 ldt[LDT_ENTRIES];           /* first: aligned */
     u8 ldt_used[LDT_ENTRIES];
@@ -108,12 +119,10 @@ struct dpmi_host {
     u32 pmvec_sel[256], pmvec_off[256];
     u16 rmvec_orig[256][2];
     u8 rmvec_saved[256];
-    struct {
-        u16 psp, env_seg, env_sel, privseg;
-        u16 rm_cs, rm_ip, rm_ss, rm_sp;
-        int bits32;
-        u16 cs0;                    /* the code selector it entered with */
-    } cl;
+    struct dpmi_client cl;          /* the innermost client */
+    struct dpmi_outer *waiting;     /* the client that started it, NULL for the first one */
+    u8 nest;                        /* clients waiting */
+    u8 own;                         /* whose an LDT descriptor or memory block made now is */
     /* phys_map: pages of someone else's memory (a frame buffer); pinned: the
      * block's own frames, which must stay where they are (a bus master's
      * buffer, kdrv.c) */
@@ -155,17 +164,17 @@ struct dpmi_host {
     int active;                     /* a client runs */
     /* a DOS VM's own host (not host0) */
     struct vm *vm;
-    struct dpmi_host *outer;        /* the client that started this one's program (nested), or NULL */
+    struct dpmi_host *outer;        /* the host of the client that started this one's program, a
+                                     * client of the other size (host_new), or NULL */
     u32 *pdes;                      /* its client range, out of the directory while another VM runs */
     u8 vif;                         /* the client's virtual interrupt flag */
     u32 vif_off_ms;                 /* when it was cleared (vtd_ms) */
     u16 up_sel;                     /* the locked stack for interrupts and callbacks from real mode */
     u16 exc_sel;                    /* the locked stack for a 16-bit client's exception handlers */
-    /* INT 21h translation for a 16-bit client (xl_call): its DTA (1Ah, sel
-     * 0: DOS's own) and the call in progress */
+    /* a 16-bit client's DTA (1Ah, sel 0: DOS's own) and its INT 21h call */
     u16 dta_sel;
     u32 dta_off;
-    struct { u8 op, stub, fcb; u32 total, done, chunk; } xl;
+    struct dpmi_xl xl;
     u32 up_lin, up_sp;
     u32 nup;                        /* real-mode contexts interrupted (up) */
     struct regs up[MAX_UP];

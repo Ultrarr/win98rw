@@ -166,7 +166,7 @@ Open a stage number for completed work and remaining tasks.
 | # | Stage | Status |
 |---|---|---|
 | <a id="stage-1-test-bench"></a>[1](plan/bench.md) | Test bench: container build, CI, tests in QEMU, 86Box profiles, the Windows 98 reference | done |
-| <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | Boot and disk paths work. Handling the outer client's protected-mode interrupts while a nested DPMI client runs remains open |
+| <a id="stage-2-kernel-instead-of-vmm32"></a>[2](plan/kernel.md) | Kernel instead of VMM32: V86, XMS, EMS, DPMI, VCPI, DOS machines, its own disks, CD-ROM drives, USB and the swap file | done; an outer DPMI client's interrupt handlers run while a nested client does, [as in SE](testing/dos.md#a-dpmi-program-started-by-another) (#566) |
 | <a id="stage-3-vxd-drivers"></a>[3](plan/vxd.md) | VxD drivers: LE loader, VMM services, the built-in VxDs (IOS, IFSMgr and VCACHE among them), registry and SYSTEM.INI | `SB16.VXD`, display mini-VDDs and Windows 98's disk drivers run, Win32 programs reach VxDs, file system drivers mount volumes; [stock VFAT](cleanroom/ifsmgr.md#stock-vfat-on-a-second-volume) and the [built-in FAT FSD](cleanroom/fatfsd.md) work on a second FAT16 volume. The [Windows 98 SE CD-ROM drivers](cleanroom/ios.md#g01-cd-rom-reads-on-qemu) serve ISO reads on QEMU. Windows 98's CDFS and real-mode initialisation remain open |
 | <a id="stage-4-win32"></a>[4](plan/win32.md) | Win32: the system DLLs, processes, threads, exceptions; the Win16 that drivers and installers need | Winamp, IrfanView, 3DMark99 Max, 3DMark2000, PCMark2002 and the Windows games of [GAMES.md](GAMES.md) run, most of them installed by their own InstallShield setup; the Visual C++ runtimes install, 16-bit installers and property pages of drivers run; left: see [stage 4](plan/win32.md) |
 | <a id="stage-5-shell-and-programs"></a>[5](plan/shell.md) | Shell and programs: SHELL, FM, CONTROL (with the Device Manager), REGEDIT, the DOS window | first versions done; DOS games run in the DOS window or full screen ([GAMES.md](GAMES.md)) |
@@ -218,8 +218,8 @@ registry, one program stopping the others. Done (#69–#74):
 
 Left:
 
-- [ ] The LDT stays at 1024 selectors per DPMI client (one per thread's
-  TEB)
+- [ ] The LDT stays at 1024 selectors per DPMI host (one per thread's
+  TEB; nested DOS clients share them)
 - [ ] Internal reads, module loads and writes past the cache can still
   stall the desktop. VxD waits can service interrupts and events but
   cannot suspend a ring-0 thread. A long call in shared DLL code can

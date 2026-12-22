@@ -114,8 +114,11 @@ programs:
   conventional memory DOS gave it (`DPMITEST: conventional memory in the
   DOS window: N KiB`, about 494 on QEMU); below 470 KiB is check 17.
   Check 18 (in a DOS window) starts a copy of DPMITEST from protected
-  mode (`DPMITEST /N`, which exits with 42 as soon as it is a client):
-  a nested client, `DPMITEST: a nested client ran` on the screen.
+  mode (`DPMITEST /N`): a nested client, which waits four timer ticks,
+  sets a timer handler and exits with 42 (43: no ticks). `DPMITEST: a
+  nested client ran` on the screen. Check 28 is the outer copy's timer
+  handler, which must have run meanwhile. It must be set again afterwards
+  (else check 18).
   Check 19 (in a DOS window): a 64 KiB block freed between two others and
   allocated again comes back at its address (first fit, as Windows 98's
   host; Fallout's sound driver keeps using a freed music buffer).

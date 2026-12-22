@@ -83,7 +83,7 @@ Done:
   (a 1 GiB reservation kept 1 MiB of them until its process ended).
 - DOS VMs as Windows 98's DOS boxes
   ([DOSRUN.md](../DOSRUN.md#dpmi-in-dos-windows)): a DPMI program may start
-  another one (a nested host) and each VM has its own current
+  another one (nested) and each VM has its own current
   directories (#207), a freed memory block comes back at its address
   (#209), exception handlers get DPMI 0.9's frame and a chained IRQ
   keeps the interrupted code's flags (#216), a DOS VM's program may take
@@ -119,7 +119,9 @@ Done:
   [cleanroom/dosclip.md](../cleanroom/dosclip.md)): one clipboard for all
   DOS VMs, whose text the DOS window passes to and from the desktop's.
 
-Left:
+- The protected-mode interrupt handlers of an outer DPMI client while a
+  nested one runs: Done (#566). Clients of the same size share the LDT,
+  vectors and exception handlers as
+  [in Windows 98 SE](../testing/dos.md#a-dpmi-program-started-by-another).
 
-- [ ] The protected-mode interrupt handlers of an outer DPMI client
-  while a nested one runs
+Left: nothing.
