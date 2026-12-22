@@ -1295,15 +1295,20 @@ static int control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi)
     return !(call(d->control, &c) & EFL_CF);
 }
 
-int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax)
+int vmm_control_ecx(struct ddb *d, u32 msg, u32 ebx, u32 ecx, u32 edx, u32 esi, u32 edi, u32 *eax)
 {
     if (!d->control)
         return 1;
-    struct cregs c = { msg, ebx, 0, edx, esi, edi, (u32)&client_of(vm_of(ebx) ? vm_of(ebx) : vm_cur)->edi };
+    struct cregs c = { msg, ebx, ecx, edx, esi, edi, (u32)&client_of(vm_of(ebx) ? vm_of(ebx) : vm_cur)->edi };
     int ok = !(call(d->control, &c) & EFL_CF);
     if (eax)
         *eax = c.eax;
     return ok;
+}
+
+int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax)
+{
+    return vmm_control_ecx(d, msg, ebx, 0, edx, esi, edi, eax);
 }
 
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e)

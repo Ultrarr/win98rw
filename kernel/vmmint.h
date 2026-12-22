@@ -39,6 +39,7 @@ void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u3
 
 /* System_Control message to one device; EAX it returned in *eax. */
 int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax);
+int vmm_control_ecx(struct ddb *d, u32 msg, u32 ebx, u32 ecx, u32 edx, u32 esi, u32 edi, u32 *eax);
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code */
 
 extern struct ddb shell_ddb, vwin32_ddb, vtd_ddb, vkd_ddb, vmd_ddb, ddraw_ddb, dsound_ddb;

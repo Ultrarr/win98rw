@@ -5256,7 +5256,8 @@ its own (144 bytes). No driver waited on a semaphore. In the
 [driver pack](DRIVERPACK.md), four of 118 non-Microsoft VxDs import
 `Wait_Semaphore`: ESSSWT, VEUSYNTH, VAD1812 and ATIVVXXX. All four load in
 QEMU without their hardware and none of them waited. SE's SMARTVSD is no
-substitute: see the [open issue](plan/vxd.md#other-open-issues). So no real
+substitute: it waits only in IOS's synchronous request, never on a
+semaphore ([SMART](testing/drivers.md#smart-through-smartvsd)). So no real
 driver has been seen to block inside DeviceIoControl. That remains a
 condition for enabling this path, together with separate compatibility
 and cost checks.

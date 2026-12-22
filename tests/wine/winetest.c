@@ -188,6 +188,31 @@ static void tally_failures(const char *outname, const char *name)
         outf("WINETEST: failures of %s: %d more of kinds beyond the first %d\r\n", name, dropped, TALLY_MAX);
 }
 
+/* The last lines of a test that crashed or ran out of time where its
+ * record has a count: where it stopped, in the CI log too. */
+#define TAIL_LINES 40
+static void tail_output(const char *outname, const char *name)
+{
+    static char ring[TAIL_LINES][200];
+    int n = 0;
+    FILE *r = fopen(outname, "r");
+    if (!r)
+        return;
+    char line[1024];
+    while (fgets(line, sizeof line, r)) {
+        line[strcspn(line, "\r\n")] = 0;
+        size_t k = strlen(line);
+        if (k >= sizeof ring[0])
+            k = sizeof ring[0] - 1;     /* a long line is cut */
+        memcpy(ring[n % TAIL_LINES], line, k);
+        ring[n % TAIL_LINES][k] = 0;
+        n++;
+    }
+    fclose(r);
+    for (int i = n > TAIL_LINES ? n - TAIL_LINES : 0; i < n; i++)
+        outf("WINETEST: output of %s: %s\r\n", name, ring[i % TAIL_LINES]);
+}
+
 /* how a test ended, from worst to best: NOSTART < TIMEOUT < CRASH < a count */
 enum { NOSTART = -3, TIMEOUT = -2, CRASH = -1 };
 static const char *const endings[] = { "nostart", "timeout", "crash" };
@@ -356,6 +381,8 @@ static int run(const char *exe, const char *test, int allowed, int secs)
     int pass = no_worse(got, allowed);
     if (!pass && got >= 0)
         tally_failures(outname, name);
+    else if (!pass)
+        tail_output(outname, name);
     DeleteFileA(outname);
     char b1[16], b2[16];
     if (got >= 0)

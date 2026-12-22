@@ -148,6 +148,15 @@ void __stdcall start(void)
     CHECK(b != INVALID_HANDLE_VALUE, "open by device name while loaded");
     CHECK(counts(b, &c) && c.inits == 1 && c.opens == 2, "second open: init %lu, opens %lu", c.inits, c.opens);
 
+    /* EBX, ECX and EDX of the message, and a count the VxD leaves alone */
+    DWORD at[3] = { 1, 1, 1 };
+    CHECK(DeviceIoControl(b, 12, NULL, 0, at, sizeof at, &n, NULL) && n == 12 && at[0] == 0 && at[1] == 12 &&
+              at[2] == (DWORD)b,
+          "registers: EBX - DDB %lx, ECX %lx, EDX %lx", at[0], at[1], at[2]);
+    n = 0x55555555;
+    CHECK(!DeviceIoControl(b, 12, NULL, 0, at, 4, &n, NULL) && GetLastError() == 122 && n == 0x55555555,
+          "a refused call leaves the count: %lx", n);
+
     OVERLAPPED o = { 0 };
     o.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
     n = 0;

@@ -425,6 +425,60 @@ The G07 repeat with the rebuilt i486 kernel and W16HOST passed
 SNDTEST in both modes. DSTEST 42 measured 229 ms with the default
 clock (failed) and 421 ms with instruction counting (passed).
 
+## WavePci playback (Vinyl AC'97) on QEMU
+
+The driver pack's `[SND]_via_vinyl_ac97` (`VINYL97.SYS`, WDM, WavePci;
+EXTRA 71694ea) on QEMU 8.2 `-device AC97`, on win98rw (Pentium MMX image,
+`DRVINST /F /A`) and on Windows 98 SE (New Hardware wizard, same INF).
+`KSPOS` writes to the driver's pin directly on both, without WINMM or
+KMixer, and QEMU's `wav` backend records the codec.
+
+**QEMU's Run bit.** On the ICH's bus master the control register's Run bit
+is a level: 1 runs, 0 pauses. QEMU's `hw/audio/ac97.c` (8.2.2, and master
+in December 2026) instead moves to the next descriptor at every write
+with the bit set, also when the engine is already running, and drops the
+rest of the buffer when it resumes from a pause. Vinyl writes the register
+again after each buffer it adds, so on stock QEMU buffers are skipped,
+writes end early and sound is lost **on any guest**. For the check, the
+write of a set Run bit has to do nothing while the engine runs, and only
+clear "DMA halted" and start the voice when it resumes with samples left.
+The patch is in the private helpers repository (`templates/qemu/vinyl`).
+SNDTEST and DSTEST pass on stock QEMU with WINMM's own AC'97 driver and
+with AC97WDM.
+
+| KSPOS | Windows 98 SE | win98rw before | win98rw now |
+|---|---|---|---|
+| four 20 ms writes in PAUSE: `PlayOffset` | 0 | 15360 (all sent) | 0 |
+| `WriteOffset` right after RUN | 15360 | 0 | 15360 |
+| 25 writes of 20 ms, stock QEMU | 236 ms | 81 ms | 70 ms |
+| 25 writes of 20 ms, fixed QEMU | 508 ms | | 494 ms |
+| 5 writes after running dry, fixed QEMU | 101 ms | | 101 ms |
+| 10 writes after STOP and RUN, fixed QEMU | 204 ms | | 200 ms |
+| 6 writes of 100 ms, fixed QEMU | 603 ms | | 603 ms |
+| STOP with four queued | all end, error 995, position 0 | the 4 stay pending | all end, error 995, position 0 |
+
+On the fixed QEMU both recordings hold every write once and in order,
+960 frames for each 20 ms and 4800 for each 100 ms one. The level differs
+by the master volume win98rw sets.
+
+win98rw with Vinyl (`/T`, Pentium MMX and Pentium III):
+
+| | stock QEMU | fixed QEMU |
+|---|---|---|
+| `SNDTEST` | FAIL 36 | PASS |
+| `DSTEST` | FAIL 29 | PASS |
+| `KSPOS /T` | not checked | PASS |
+| `RECTEST /R` | FAIL 84 | PASS (before: FAIL 85, silence) |
+
+SNDTEST and DSTEST also pass on the fixed QEMU with the old PortCls:
+WINMM waits for the sound itself, so only KSPOS and RECTEST show the pin's
+faults. HDA.SYS and AC97WDM (WaveCyclic) pass SNDTEST and DSTEST on stock
+QEMU as before; HDA three times each with the old and new `PORTCLS.SYS`.
+
+In CI, `KSPOS /T /L` checks the port on `wdmsnd.img` through AC97WDM's
+hardware-less [PciLoop](../WDM.md#sound). It needs neither the pack nor a
+changed QEMU.
+
 ## DirectSound
 
 `W32RUN DSTEST` checks our `DSOUND.DLL` on the same card: the primary

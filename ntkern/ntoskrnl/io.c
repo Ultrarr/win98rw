@@ -535,10 +535,15 @@ NTSTATUS NTAPI IoSetDeviceInterfaceState(PUNICODE_STRING link, BOOLEAN on)
     if (!pn)
         return STATUS_INVALID_DEVICE_REQUEST;
     pdo_name = *pn;
-    if (on)
+    if (on) {
         IoCreateSymbolicLink(&ln, &pdo_name);
-    else
-        IoDeleteSymbolicLink(&ln);
+        return STATUS_SUCCESS;
+    }
+    /* the device's other interfaces of the class share the link */
+    for (struct iface *o = ifaces; o; o = o->next)
+        if (o->on && o->pdo == i->pdo && !memcmp(&o->guid, &i->guid, sizeof i->guid))
+            return STATUS_SUCCESS;
+    IoDeleteSymbolicLink(&ln);
     return STATUS_SUCCESS;
 }
 

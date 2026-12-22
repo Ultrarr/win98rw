@@ -14,9 +14,9 @@
  *         EDI = its file name) and open it; EDX bit 0: unload it when
  *         this handle is closed (FILE_FLAG_DELETE_ON_CLOSE): EBX = handle
  *   442h  close handle EBX
- *   443h  DeviceIoControl on handle EBX: ECX = code, ESI = 6 dwords (in,
- *         nin, out, nout, OVERLAPPED or 0, the Win32 handle): ECX =
- *         bytes returned
+ *   443h  DeviceIoControl on handle EBX: ECX = code, ESI = 7 dwords (in,
+ *         nin, out, nout, OVERLAPPED or 0, the Win32 handle, the count
+ *         the program had): ECX = bytes returned
  * Our design. */
 #include "kernel.h"
 #include "vmmint.h"
@@ -85,8 +85,12 @@ static u32 send(struct dioc *d, u32 code, u32 in, u32 nin, u32 out, u32 nout, u3
     p.pgot = (u32)got;
     p.hdevice = d->hwin32;
     p.tag = d->tag;
+    /* EBX the DDB, ECX the code and EDX the Win32 handle, as on Windows
+     * 98: the DDK's VxDs in C take them as arguments, and SMARTVSD
+     * tells its requests apart by ECX */
     u32 eax = W32_DEVICEIOCONTROL;
-    if (!vmm_control(d->ddb, W32_DEVICEIOCONTROL, vm, 0, (u32)&p, 0, &eax) && eax == W32_DEVICEIOCONTROL)
+    if (!vmm_control_ecx(d->ddb, W32_DEVICEIOCONTROL, (u32)d->ddb, code, d->hwin32, (u32)&p, 0, &eax) &&
+        eax == W32_DEVICEIOCONTROL)
         eax = E_NOT_SUPPORTED;      /* carry set and nothing said */
     return eax;
 }
@@ -226,14 +230,14 @@ void dioc_vendor_call(struct regs *r)
             e = E_INVALID_HANDLE;
             break;
         }
-        if (!user_ok(base + r->esi, 24))
+        if (!user_ok(base + r->esi, 28))
             break;
         const u32 *a = (const u32 *)(base + r->esi);
         u32 in = a[0] ? base + a[0] : 0, out = a[2] ? base + a[2] : 0;
         if ((a[1] && (!in || !buf_ok(in, a[1], 0))) || (a[3] && (!out || !buf_ok(out, a[3], 1))))
             break;
         d->hwin32 = a[5];
-        u32 got = 0;
+        u32 got = a[6];             /* a VxD may leave the program's value */
         /* our choice: the call is always made synchronously (no
          * OVERLAPPED for the VxD), so it never answers "pending" */
         e = send(d, r->ecx, in, a[1], out, a[3], &got);

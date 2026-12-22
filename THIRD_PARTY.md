@@ -181,7 +181,7 @@ file functions in `w32/w98ttf/ttf.c` in place of its `ftsystem.c`. The ReactOS d
 are built from those sources with changes of ours in
 `ntkern/reactos/patches/` (GPL-2.0 like the files they change): PortCls's
 WaveCyclic render pin copies data ahead of the hardware position, its
-MIDI pin takes states and writes, and a registered subdevice keeps its
+WavePci pin completes writes when they were played, its MIDI pin takes states and writes, and a registered subdevice keeps its
 port. Two files of PortCls are left out: `miniport_dmus.cpp`, which is
 Microsoft's sample code (not used, by our clean-room rules), and
 `miniport_fmsynth.cpp`, a stub; `ntkern/portcls/` (ours) takes their

@@ -687,6 +687,22 @@ static void __attribute__((used)) kport(struct iop *iop)
     case IOR_UNLOCK_MEDIA: case IOR_DOS_RESET: case IOR_COMPUTE_GEOM: case IOR_SPIN_UP:
     case IOR_SPIN_DOWN: case IOR_CLEAR_QUEUE: case IOR_RESTART_QUEUE: case IOR_ABORT_QUEUE:
         break;
+    case IOR_IDE_PASS_THROUGH:
+        /* SMARTVSD.VXD's requests: the client's first usage dword points to
+         * the task file, the data are whole sectors at the buffer. As on
+         * Windows 98 a command the drive refuses is an invalid command
+         * if data were to follow; without data the client reads the
+         * error in the task file. */
+        if (!r->ureq[0] || ((r->flags & (IORF_CHAR_COMMAND | IORF_SCATTER_GATHER)) && r->xfer_count))
+            r->status = IORS_INVALID_COMMAND;
+        else {
+            int e = ata_pass(dev, (u8 *)r->ureq[0], r->xfer_count, (void *)r->buffer_ptr, !(r->flags & IORF_DATA_IN));
+            if (e < 0)
+                r->status = IORS_DEVICE_ERROR;
+            else if (e && r->xfer_count)
+                r->status = IORS_INVALID_COMMAND;
+        }
+        break;
     default:
         r->status = IORS_INVALID_COMMAND;
     }
@@ -724,6 +740,8 @@ static void ata_dcbs(void)
         d->bdd.apparent_cyls = a->cyls;
         d->bdd.apparent_spt = a->spt;
         d->port_specific = i;       /* the ata[] index */
+        d->c.eid = (u32)a->id;
+        d->c.eid_len = 1;
         d->dev_node = 0;
         memset(d->vendor_id, ' ', sizeof d->vendor_id);
         memcpy(d->vendor_id, "GENERIC ", 8);
@@ -1814,7 +1832,7 @@ static void s_map_i21(struct sregs *f)
 {
     u32 s = f->ecx & 0xFF;
     f->eax = s == IORS_SUCCESS ? 0 : s == IORS_WRITE_PROTECT ? 0x13 : s == IORS_NOT_READY ? 0x15 :
-             s == IORS_NO_DEVICE ? 0x0F : s == IORS_INVALID_SECTOR ? 0x1B : 0x1F;
+             s == IORS_NO_DEVICE ? 0x0F : s == IORS_INVALID_SECTOR ? 0x1B : s == IORS_INVALID_COMMAND ? 0x16 : 0x1F;
 }
 
 /* IOS_wait: a stall of about us microseconds, spun on the PIT's count
