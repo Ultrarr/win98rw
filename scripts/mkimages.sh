@@ -26,7 +26,7 @@
 #   build/wdm.img         the WDM layer: TESTWDM.SYS on QEMU's edu device
 #                         and WDMTEST talking to it
 #   build/wdmsnd.img      kernel streaming: AC97WDM.SYS with KSTEST,
-#                         SNDTEST and DSTEST on QEMU's AC'97
+#                         DMKSTEST, KSPOS, SNDTEST and DSTEST on QEMU's AC'97
 #   build/wdmrec.img      the same driver, RECTEST /R recording
 #   build/usb.img         USBTEST with QEMU's USB mouse, keyboard, flash
 #                         drive and serial adapter
@@ -143,7 +143,7 @@ set_files=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DONE.COM
     W32TEST.EXE W32TDLL.DLL W32TDL2.DLL W32TSHR.DLL W32TMIX.DLL W32PROP.DLL CONTEST.EXE CRTTEST.EXE NLSTEST.EXE DIOCTEST.EXE GUITEST.EXE DRUNTEST.EXE SWAPTEST.EXE APMTEST.EXE DBGTEST.EXE BIGIMG.EXE
     REGTEST.EXE APPTEST.EXE COMTEST.EXE COMTDLL.DLL SNDTEST.EXE MIDITEST.EXE DSTEST.EXE RECTEST.EXE DMTEST.EXE DITEST.EXE
     DXTEST.EXE HALTEST.EXE MODEPROBE.EXE DEVPROBE.EXE D3DTEST.EXE D3D8TEST.EXE D3D9TEST.EXE RMTEST.EXE KDRVTEST.EXE ACCTEST.EXE OVLTEST.EXE
-    KSTEST.EXE DMKSTEST.EXE WDMTEST.EXE GARTTEST.EXE USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE IFSW32.EXE CDW32.EXE)
+    KSTEST.EXE DMKSTEST.EXE KSPOS.EXE WDMTEST.EXE GARTTEST.EXE USBTEST.EXE SERTEST.EXE W98AGENT.EXE W98SYNC.EXE IFSW32.EXE CDW32.EXE)
 for f in "${set_files[@]/#/$b/}" "$b/host/drvinst" "$b/IOSTEST.VXD" "$fd/boot.img"; do
     [[ -f "$f" ]] || { echo "Missing $f" >&2; exit 1; }
 done
@@ -293,11 +293,12 @@ disk wdm.img -- '@ECHO OFF' 'SET W98RW_GART=ON' 'W98RW /T NTKTEST.VXD' 'W32RUN W
 # wdmsnd.img: kernel streaming and PortCls on QEMU's AC'97: DRVINST
 # installs AC97WDM.INF (AC97WDM.SYS with KS.SYS, PORTCLS.SYS and
 # DRMK.SYS); KSTEST plays a tone through the driver's pin, DMKSTEST sends
-# timed DirectMusic events through its DirectMusic loop, SNDTEST and
+# timed DirectMusic events through its DirectMusic loop, KSPOS checks a
+# WavePci pin's completions and positions on its PciLoop, SNDTEST and
 # DSTEST play through WINMM's WDM backend
 cp "$root/tests/wdm/AC97WDM.INF" "$b/AC97WDM.SYS" "$b/KS.SYS" "$b/PORTCLS.SYS" "$b/DRMK.SYS" "$src/"
 wdmconf AC97WDM.INF 'PCI\VEN_8086&DEV_2415' PORTCLS.SYS
-disk wdmsnd.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'W32RUN DMKSTEST /T' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
+disk wdmsnd.img -- '@ECHO OFF' 'W98RW /T' 'W32RUN KSTEST /T' 'W32RUN DMKSTEST /T' 'W32RUN KSPOS /T /L' 'W32RUN SNDTEST /T' 'W32RUN DSTEST /T' 'DONE'
 # wdmrec.img: the same driver records QEMU's AC'97 input for RECTEST /R
 # through WINMM's WDM backend (scripts/test-qemu.sh feeds it a tone)
 wdmconf AC97WDM.INF 'PCI\VEN_8086&DEV_2415' PORTCLS.SYS

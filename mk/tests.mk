@@ -499,6 +499,12 @@ $(B)/KSTEST.EXE: tests/kstest.c
 	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
+# KSPOS.EXE: when a render pin's writes complete, and its position (docs/WDM.md)
+$(B)/KSPOS.EXE: tests/kspos.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lsetupapi -lksuser -luser32 -lkernel32 -lgcc
 # DMKSTEST.EXE: DirectMusic events through AC97WDM.SYS's DirectMusic loop (docs/WDM.md)
 $(B)/DMKSTEST.EXE: tests/dmkstest.c
 	@mkdir -p $(B)
