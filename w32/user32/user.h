@@ -54,6 +54,7 @@ struct wnd {
     DWORD tid;                      /* its thread: gets its messages (desktop: 0) */
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
     unsigned char was_active;       /* it has been the active window */
+    unsigned char above;            /* SetWindowPos: it was above the window that moves in the Z order */
     HWND last_popup;                /* the window of its owner chain active last (GetLastActivePopup) */
 };
 /* has a taskbar button while it is shown: a window without an owner that

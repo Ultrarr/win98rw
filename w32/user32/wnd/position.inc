@@ -234,6 +234,11 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
         else if (after != HWND_TOP) a = W(after);
         if (!(a && a->parent != w->parent)) {
             struct wnd *first = w->parent->child;
+            for (struct wnd *s = first, *on = first; s; s = s->next) {
+                if (s == w)
+                    on = NULL;
+                s->above = on != NULL;
+            }
             unlink_w(w);
             link_w(w, a, bottom);
             zchanged = first != w->parent->child || bottom || a;
@@ -261,6 +266,17 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
             expose_under(w, &old, zchanged);
         if (now_vis && (moved || sized || !was_vis || zchanged || (f & SWP_FRAMECHANGED)))
             repaint_whole(w);
+        /* lowered: the windows that were under it and are above it now
+         * show what it covered of them */
+        if (zchanged && was_vis && now_vis) {
+            int woken = 0;
+            for (struct wnd *s = w->parent->child; s && s != w; s = s->next)
+                if (!s->above) {
+                    if (!woken++)
+                        wake(0);
+                    expose_w(s, &old);
+                }
+        }
     }
     if (f & SWP_FRAMECHANGED)
         w->need_nc = 1;

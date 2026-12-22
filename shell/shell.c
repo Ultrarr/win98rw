@@ -2084,9 +2084,10 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             task_icon_forget(t);
             task_remove(t);
             if (active == t) active = NULL;
-            /* a full-screen game that ends may leave no window active (no
-             * HSHELL_WINDOWACTIVATED follows): look again once it is gone */
-            if (bar_behind) SetTimer(w, TIMER_FS, 200, NULL);
+            /* look at the foreground again once it is gone. A full-screen
+             * game that ends may leave no window active, and an owned
+             * dialog that comes up next is not told either */
+            SetTimer(w, TIMER_FS, 200, NULL);
             break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); bar_fullscreen_check(); break;
         case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;
