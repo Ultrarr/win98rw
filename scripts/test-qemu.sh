@@ -414,6 +414,7 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
         'DISPCHK: restored 640x480x32' 'DISPCHK: PASS' \
         'gdi: accelerator ATI Radeon 7000 (RV100)' 'gdi: hardware cursor at ' 'ACCTEST: 8 bpp: ' 'ACCTEST: 32 bpp: ' \
         'ACCTEST: GDI fills and copies at 16 bpp' 'ACCTEST: PASS' 'ddraw: chip driver for ATI Radeon 7000' \
+        'gdi: the installed display driver C:.SYSTEM.w16disp.drv did not start: VBE instead' \
         'D3DTEST: PASS' 'ALL TESTS DONE'; do
         grep -q "$want" "$log" || { ok=0; echo "    missing: $want"; }
     done
@@ -425,6 +426,48 @@ if want video && [[ -z $profiles || " $profiles " == *" pentium3 "* ]] && (( $(q
         sed 's/^/    /' "$log"
     fi
 fi
+# The installed display driver starts by itself (dispdrv.img, see
+# mkimages.sh), and a start that did not finish leaves the next desktop
+# and the next boot on VBE. The second boot needs what the first one
+# wrote, so the run uses a copy of the disk.
+want video && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
+    set -- $p
+    cpu=$1 ram=$2 name="dispdrv-${1%%,*}-${2}m" hd="$logs/dispdrv.img" ok=1
+    [[ -n $profiles && " $profiles " != *" ${1%%,*} "* ]] && continue
+    (( $(qemu_level "$cpu") < cpu_level )) && continue
+    (( cpu_level == 4 )) && [[ $cpu == pentium,* ]] && continue     # two profiles are enough
+    cp --sparse=always "$b/dispdrv.img" "$hd"
+    for boot in 1 2; do
+        log="$logs/$name-$boot.log"
+        rm -f "$log"
+        timeout 90 "$qemu" -cpu "$cpu" -m "$ram" -vga std -display none -no-reboot \
+            -nic none -monitor none -serial none \
+            -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
+            -drive "file=$hd,format=raw,if=ide" -boot c 2>/dev/null
+        rc=$?
+        [[ $rc -eq 1 ]] || { ok=0; echo "    boot $boot: qemu exit $rc"; }
+        if [[ $boot == 1 ]]; then
+            wants=('vmm: mini-VDD testvxd.vxd from ' 'display: installed driver w16disp.drv, mini-VDD testvxd.vxd'
+                   'gdi: display driver C:.SYSTEM.w16disp.drv, 640x480x8' 'HALTEST: HAL of the display driver, [0-9]* checks: PASS'
+                   'gdi: the last start with C:.SYSTEM.w16disp.drv did not finish: VBE instead'
+                   'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=2
+        else
+            wants=('display: the last start with w16disp.drv did not finish' 'gdi: VBE [0-9.]* mode ' 'ALL TESTS DONE') checks=1
+        fi
+        for want in "${wants[@]}"; do
+            grep -q "$want" "$log" || { ok=0; echo "    boot $boot: missing: $want"; }
+        done
+        [[ $(grep -c 'DISPCHK: PASS' "$log") -eq $checks ]] || { ok=0; echo "    boot $boot: DISPCHK"; }
+        if [[ $boot == 2 ]] && grep -q 'gdi: display driver' "$log"; then ok=0; echo '    boot 2: the driver started'; fi
+    done
+    rm -f "$hd"
+    if [[ $ok -eq 1 ]]; then
+        echo "PASS $name"; summary+="$name 1/1  "
+    else
+        echo "FAIL $name"; fail=1; summary+="$name 0/1  "
+        for boot in 1 2; do sed 's/^/    /' "$logs/$name-$boot.log"; done
+    fi
+done
 # The WDM layer (docs/WDM.md, wdm.img): TESTWDM.SYS drives QEMU's edu PCI
 # device (registers, interrupt, bus-master DMA) through NTKERN.VXD and
 # NTOSKRNL.EXE, and WDMTEST.EXE talks to it. edu wants MSI, so the 486

@@ -36,7 +36,12 @@ struct vmcb {
 u32 vxd_call(u32 proc, struct cregs *c);
 extern char regsvc_common[], regsvc_common4[];
 
-static u8 cbs[MAX_VMS][CB_SIZE] __attribute__((aligned(4096)));
+/* A VM handle is the linear address of the VM's control block. On Windows
+ * 98 SE it is 74h into a page, and EAPCI.VXD's interrupt handler relies on
+ * it (docs/cleanroom/vxd-services.md, section 19). */
+#define CB_OFS 0x74u
+#define CB_ROOM (CB_SIZE - CB_OFS)
+static u8 cb_pages[MAX_VMS][CB_SIZE] __attribute__((aligned(4096)));
 static u8 thcbs[MAX_VMS][256] __attribute__((aligned(16)));    /* thread handles */
 static u32 cb_next = 0x100;         /* first free byte for device CB areas */
 static struct regs *cur_frame;      /* the running VM's client registers */
@@ -53,14 +58,14 @@ static int boot_io;                 /* the loader's buffer is there: DOS file I/
 static int in_dyn_init;             /* Sys_Dynamic_Device_Init is being sent */
 static int ios_init;                /* IOS initialises its drivers (in Device_Init's time) */
 
-static u32 handle(struct vm *v) { return (u32)cbs[v->id - 1]; }
-static struct vmcb *cb(struct vm *v) { return (struct vmcb *)cbs[v->id - 1]; }
+static u32 handle(struct vm *v) { return (u32)cb_pages[v->id - 1] + CB_OFS; }
+static struct vmcb *cb(struct vm *v) { return (struct vmcb *)handle(v); }
 
 
 static struct vm *vm_of(u32 h)
 {
     for (u32 i = 0; i < MAX_VMS; i++)
-        if (h == (u32)cbs[i] && vm_alive(&vms[i]))
+        if (h == handle(&vms[i]) && vm_alive(&vms[i]))
             return &vms[i];
     return NULL;
 }
@@ -766,7 +771,7 @@ static u32 c_alloc_cb_area(u32 n, u32 flags)
 {
     (void)flags;
     u32 off = (cb_next + 3) & ~3u;
-    if (!n || off + n > CB_SIZE)
+    if (!n || off + n > CB_ROOM)
         return 0;
     cb_next = off + n;
     return off;
@@ -1496,7 +1501,7 @@ int vmm_int2f(struct regs *r)
 static void vm_cb_init(struct vm *v)
 {
     struct vmcb *c = cb(v);
-    memset(c, 0, CB_SIZE);
+    memset(c, 0, CB_ROOM);
     c->high_linear = HIGH_LIN_BASE + (v->id - 1) * 0x400000u;
     c->vmid = v->id;
     c->signature = VMCB_ID;
@@ -3073,6 +3078,26 @@ static u32 read_file_err(const char *path, u32 *len, u32 *err)
     return phys;
 }
 
+/* Small files at boot, through DOS: the display driver's marker
+ * (dispdrv.c). 1 if all of it was written. */
+int vmm_write_file(const char *path, const char *data, u32 len)
+{
+    u32 ax = 0x3C00, bx = 0, cx = 0, dx = (u32)path;
+    if (dos21(&ax, &bx, &cx, &dx))
+        return 0;
+    u32 h = ax & 0xFFFF;
+    ax = 0x4000; bx = h; cx = len; dx = (u32)data;
+    int ok = !dos21(&ax, &bx, &cx, &dx) && (ax & 0xFFFF) == len;
+    ax = 0x3E00; bx = h; cx = 0; dx = 0;
+    return !dos21(&ax, &bx, &cx, &dx) && ok;
+}
+
+void vmm_delete_file(const char *path)
+{
+    u32 ax = 0x4100, bx = 0, cx = 0, dx = (u32)path;
+    dos21(&ax, &bx, &cx, &dx);
+}
+
 static u32 read_file(const char *path, u32 *len) { return read_file_err(path, len, NULL); }
 u32 vmm_load_file(const char *path, u32 *len, u32 *err) { return read_file_err(path, len, err); }
 
@@ -3292,33 +3317,36 @@ u32 vmm_high_linear(struct vm *v) { return cb(v)->high_linear; }
  * into VMM32 in Windows, so here into the kernel or not needed). */
 struct vxdsrc { u32 phys, size; char name[13]; };
 
+static u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
+{
+    const char *bn = base_name(v);
+    if (n >= MAX_VXDS)
+        return n;
+    for (u32 i = 0; i < n; i++)
+        if (name_eq(src[i].name, bn))
+            return n;
+    char path[160];
+    u32 len = 0, phys = find_file(v, path, sizeof path, &len);
+    if (!phys) {
+        kprintf("vmm: %s%s not found\n", from, v);
+        return n;
+    }
+    src[n].phys = phys;
+    src[n].size = len;
+    u32 k = 0;
+    for (; k < 12 && bn[k]; k++)
+        src[n].name[k] = bn[k];
+    src[n].name[k] = 0;
+    kprintf("vmm: %s%s from %s\n", from, v, path);
+    return n + 1;
+}
+
 static u32 ini_vxds(struct vxdsrc *src, u32 n)
 {
     for (const char *v = config_profile(NULL, "device", NULL); v && n < MAX_VXDS;
-         v = config_profile(NULL, "device", v)) {
-        if (*v == '*')
-            continue;
-        const char *bn = base_name(v);
-        int dup = 0;
-        for (u32 i = 0; i < n; i++)
-            dup |= name_eq(src[i].name, bn);
-        if (dup)
-            continue;
-        char path[160];
-        u32 len = 0, phys = find_file(v, path, sizeof path, &len);
-        if (!phys) {
-            kprintf("vmm: SYSTEM.INI device=%s not found\n", v);
-            continue;
-        }
-        src[n].phys = phys;
-        src[n].size = len;
-        u32 k = 0;
-        for (; k < 12 && bn[k]; k++)
-            src[n].name[k] = bn[k];
-        src[n].name[k] = 0;
-        kprintf("vmm: device=%s from %s\n", v, path);
-        n++;
-    }
+         v = config_profile(NULL, "device", v))
+        if (*v != '*')
+            n = add_vxd(src, n, v, "device=");
     return n;
 }
 
@@ -3361,6 +3389,9 @@ void vmm_init(struct regs *init)
         src[i].name[12] = 0;
     }
     n = ini_vxds(src, n < MAX_VXDS ? n : MAX_VXDS);
+    const char *minivdd = dispdrv_begin();  /* the installed display driver's */
+    if (minivdd)
+        n = add_vxd(src, n, minivdd, "mini-VDD ");
     int want_ntkern = 0;            /* a VxD links to NTKERN's services (ntk.c) */
     for (u32 i = 0; i < n && ndevs < MAX_VXDS; i++) {
         struct vxdsrc b = src[i];
@@ -3432,6 +3463,7 @@ void vmm_init(struct regs *init)
     init_state = 0x40000000;        /* SYSSTATE_VXDINITCOMPLETED */
     ifs_boot();                     /* the FSDs mount what IOS found */
     configmg_boot(devs, dev_file, ndevs);
+    dispdrv_end(dev_file, ndevs);
     broadcast(3, &vms[0]);          /* Sys_VM_Init */
     temp_off = 0;                   /* the loader's buffer goes back to DOS */
     boot_io = 0;

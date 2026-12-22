@@ -243,6 +243,11 @@ LOADGAP_FILES := $(addprefix $(B)/,LOADGAP.EXE LGONE.DLL LGTWO.DLL LGTHREE.DLL L
 loadgap-files: $(LOADGAP_FILES)
 .PHONY: loadgap-files
 
+# H08b: pauses of one long call that computes in a system DLL (scripts/callgap.sh)
+$(B)/CALLGAP.EXE: tools/diskbg/callgap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc
@@ -616,7 +621,7 @@ $(B)/COMTEST.EXE: tests/comtest.c tests/comtest.h
 	@mkdir -p $(B)
 	$(MINGW) -O2 $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-unused-parameter \
 		-Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--subsystem,console:4.0 \
-		-Wl,--disable-dynamicbase -o $@ $< -lole32 -loleaut32 -lshell32 -luser32 -ladvapi32 -lversion -luuid
+		-Wl,--disable-dynamicbase -o $@ $< -loleaut32 -lole32 -lshell32 -luser32 -ladvapi32 -lversion -luuid
 
 $(B)/REGTEST.EXE: tests/regtest.c
 	@mkdir -p $(B)

@@ -360,9 +360,9 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
 - Для WDM есть [тестовый AC'97](WDM.md#sound). В QEMU с
   [HD Audio](testing/sound.md#hd-audio-rate-conversion-and-underruns)
   проходит SNDTEST, но результат DSTEST 42 зависит от режима часов.
-  [Vinyl AC'97 и AudioPCI ES1370](plan/vxd.md#other-open-issues)
-  требуют отдельных проверок. Загрузка банка звуков ES1370 сама по себе
-  не подтверждает воспроизведение MIDI.
+  [AudioPCI ES1370](testing/sound.md#es1370-audiopci-on-qemu-against-windows-98-se-g07)
+  со своим драйвером Windows 98 играет звук и MIDI как в SE (проверено в
+  QEMU с исправленной моделью карты), запись не проверялась.
 - Управление питанием через APM BIOS (заряд батареи, ждущий режим,
   `WM_POWERBROADCAST`, [cleanroom/apm.md](cleanroom/apm.md)) проверено
   только в QEMU, где у BIOS нет батареи; ACPI нет (поздние ноутбуки).
@@ -390,6 +390,10 @@ Need for Speed II SE без звуковой карты Windows 98 молчит,
 может сам уступить процессор. Если он зациклился в общей области,
 сторож пишет об этом в журнал через пять секунд без вызовов
 [служб потоков](../kernel/dpmi/vendor.inc).
+Исключение одно: перекодировку текста (`MultiByteToWideChar`,
+`WideCharToMultiByte`), которую вызвала сама программа, таймер прерывает.
+Раньше перекодировка 1 млн знаков на 486 останавливала остальные программы
+на 0,45–3,3 с, теперь пауза 11–13 мс, [у Windows 98 SE 12–18 мс](BENCH.md#h08b-text-conversions).
 Ctrl+Alt+Del позволяет завершить процесс, но общие данные могут остаться
 изменёнными лишь наполовину.
 

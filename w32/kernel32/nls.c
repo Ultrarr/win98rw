@@ -18,6 +18,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
 #include "cptab.h"
+#include "../../common/vendor/process.h"
 #include "../../common/vendor/registry.h"
 
 u32 k32_kcall(u32 fn, const u32 *args);    /* proc.c: the kernel's registry */
@@ -175,7 +176,21 @@ static WORD w_ctype(WCHAR c)
 
 /* ------------------------------------------------------ conversions */
 
-static WCHAR sb_to_w(const struct cp *t, u8 b, int glyphs)
+/* Code the kernel's timer may interrupt for another thread, though it is
+ * in the shared arena (vendor API 325h, ct_open in kernel/dpmi/threads.inc):
+ * a long conversion does not stop the other programs. Only for functions
+ * that read constant tables and touch nothing but the caller's memory, and
+ * only called for the program's own code (K32_WAITS): system DLLs that
+ * call the same API hold objects of theirs half changed. So such a loop is
+ * there twice, made from one ALWAYS_INLINE body. A function called from
+ * OPEN_CODE is part of it or is not interrupted. */
+#define OPEN_CODE __attribute__((noinline, section(".text$open_m")))
+#define ALWAYS_INLINE inline __attribute__((always_inline))
+extern const u8 nls_open_start[], nls_open_end[];
+__asm__(".section .text$open_a,\"x\"\n_nls_open_start:\n"
+        ".section .text$open_z,\"x\"\n_nls_open_end:\n.text\n");
+
+static ALWAYS_INLINE WCHAR sb_to_w(const struct cp *t, u8 b, int glyphs)
 {
     if (b >= 0x80)
         return t->hi[b - 0x80];
@@ -190,7 +205,7 @@ static WCHAR sb_to_w(const struct cp *t, u8 b, int glyphs)
 static const char latin1_base[] =
     "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPsaaaaaaaceeeeiiiidnooooo/ouuuuypy";
 
-static int w_to_sb(const struct cp *t, WCHAR c, int best)
+static ALWAYS_INLINE int w_to_sb_body(const struct cp *t, WCHAR c, int best)
 {
     if (c < 0x80)
         return c;
@@ -223,12 +238,11 @@ static int w_to_sb(const struct cp *t, WCHAR c, int best)
     case 0xAE: return 'R';
     case 0xA6: return '|';
     }
-    if (c >= 0xC0 && c <= 0xFF && latin1_base[c - 0xC0] != 'x' && latin1_base[c - 0xC0] != '/') {
-        int r = w_to_sb(t, (WCHAR)(u8)latin1_base[c - 0xC0], 0);
-        return r;
-    }
+    if (c >= 0xC0 && c <= 0xFF && latin1_base[c - 0xC0] != 'x' && latin1_base[c - 0xC0] != '/')
+        return (u8)latin1_base[c - 0xC0];
     return -1;
 }
+static int w_to_sb(const struct cp *t, WCHAR c, int best) { return w_to_sb_body(t, c, best); }
 
 static void tables_build(void)
 {
@@ -293,7 +307,7 @@ EXPORT BOOL WINAPI GetCPInfo(UINT cp, LPCPINFO ci)
 EXPORT BOOL WINAPI IsDBCSLeadByte(BYTE c) { (void)c; return FALSE; }
 EXPORT BOOL WINAPI IsDBCSLeadByteEx(UINT cp, BYTE c) { (void)cp; (void)c; return FALSE; }
 
-static int utf8_decode(const u8 *s, int n, int *i)
+static ALWAYS_INLINE int utf8_decode(const u8 *s, int n, int *i)
 {
     u8 c = s[(*i)++];
     if (c < 0x80)
@@ -447,28 +461,26 @@ static int utf7_decode(const u8 *s, int n, LPWSTR d, int dn)
     return out;
 }
 
-EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d, int dn)
+/* A conversion's loop, for UTF-8 (t NULL) or a single-byte code page. n < 0:
+ * up to the 0 and with it. The units written or, without room given (dn 0),
+ * needed; CONV_FULL: d is too small. */
+#define CONV_FULL (-1)
+
+static ALWAYS_INLINE int from_bytes(const struct cp *t, int glyphs, const u8 *p, int n, LPWSTR d, int dn)
 {
-    u32 c = cp_resolve(cp);
-    if (!c || !s || n == 0 || dn < 0 || (dn && !d)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
+    if (n < 0) {
+        n = 0;
+        while (p[n++])
+            ;
     }
-    if (n < 0)
-        n = (int)strlen(s) + 1;
-    const u8 *p = (const u8 *)s;
-    int out = 0;
-    if (c == CP_UTF7)
-        return utf7_decode(p, n, d, dn);
-    if (c == CP_UTF8) {
+    if (!t) {
+        int out = 0;
         for (int i = 0; i < n;) {
             int v = utf8_decode(p, n, &i);
             int need = v > 0xFFFF ? 2 : 1;
             if (dn) {
-                if (out + need > dn) {
-                    SETERR(ERROR_INSUFFICIENT_BUFFER);
-                    return 0;
-                }
+                if (out + need > dn)
+                    return CONV_FULL;
                 if (need == 2) {
                     d[out] = (WCHAR)(0xD800 + ((v - 0x10000) >> 10));
                     d[out + 1] = (WCHAR)(0xDC00 + ((v - 0x10000) & 0x3FF));
@@ -479,34 +491,26 @@ EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d
         }
         return out;
     }
-    const struct cp *t = cp_find(c);
     if (!dn)
         return n;
-    if (dn < n) {
-        SETERR(ERROR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
-    int glyphs = (f & MB_USEGLYPHCHARS) != 0;
+    if (dn < n)
+        return CONV_FULL;
     for (int i = 0; i < n; i++)
         d[i] = sb_to_w(t, p[i], glyphs);
     return n;
 }
 
-EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d, int dn, LPCCH def, LPBOOL used)
+/* dc: what a character the code page lacks becomes; used (or NULL) is set
+ * to TRUE when there was one */
+static ALWAYS_INLINE int to_bytes(const struct cp *t, int best, LPCWCH s, int n, LPSTR d, int dn, char dc, LPBOOL used)
 {
-    u32 c = cp_resolve(cp);
-    if (!c || !s || n == 0 || dn < 0 || (dn && !d)) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
+    if (n < 0) {
+        n = 0;
+        while (s[n++])
+            ;
     }
-    if (n < 0)
-        n = (int)strlen_w(s) + 1;
-    if (used)
-        *used = FALSE;
-    int out = 0;
-    if (c == CP_UTF7)
-        return utf7_encode(s, n, d, dn);
-    if (c == CP_UTF8) {
+    if (!t) {
+        int out = 0;
         for (int i = 0; i < n; i++) {
             u32 v = s[i];
             if (v >= 0xD800 && v < 0xDC00 && i + 1 < n && s[i + 1] >= 0xDC00 && s[i + 1] < 0xE000) {
@@ -520,25 +524,19 @@ EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d
             else if (v < 0x10000) { b[k++] = (u8)(0xE0 | v >> 12); b[k++] = (u8)(0x80 | ((v >> 6) & 0x3F)); b[k++] = (u8)(0x80 | (v & 0x3F)); }
             else { b[k++] = (u8)(0xF0 | v >> 18); b[k++] = (u8)(0x80 | ((v >> 12) & 0x3F)); b[k++] = (u8)(0x80 | ((v >> 6) & 0x3F)); b[k++] = (u8)(0x80 | (v & 0x3F)); }
             if (dn) {
-                if (out + k > dn) {
-                    SETERR(ERROR_INSUFFICIENT_BUFFER);
-                    return 0;
-                }
-                memcpy(d + out, b, (u32)k);
+                if (out + k > dn)
+                    return CONV_FULL;
+                for (int j = 0; j < k; j++)
+                    d[out + j] = (char)b[j];
             }
             out += k;
         }
         return out;
     }
-    const struct cp *t = cp_find(c);
-    if (dn && dn < n) {
-        SETERR(ERROR_INSUFFICIENT_BUFFER);
-        return 0;
-    }
-    char dc = def ? *def : '?';
-    int best = !(f & WC_NO_BEST_FIT_CHARS);
+    if (dn && dn < n)
+        return CONV_FULL;
     for (int i = 0; i < n; i++) {
-        int b = w_to_sb(t, s[i], best);
+        int b = w_to_sb_body(t, s[i], best);
         if (b < 0) {
             b = (u8)dc;
             if (used)
@@ -548,6 +546,59 @@ EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d
             d[i] = (char)b;
     }
     return n;
+}
+
+#define FROM_ARGS const struct cp *t, int glyphs, const u8 *p, int n, LPWSTR d, int dn
+#define TO_ARGS const struct cp *t, int best, LPCWCH s, int n, LPSTR d, int dn, char dc, LPBOOL used
+static int from_bytes_shut(FROM_ARGS) { return from_bytes(t, glyphs, p, n, d, dn); }
+static int to_bytes_shut(TO_ARGS) { return to_bytes(t, best, s, n, d, dn, dc, used); }
+OPEN_CODE static int from_bytes_open(FROM_ARGS) { return from_bytes(t, glyphs, p, n, d, dn); }
+OPEN_CODE static int to_bytes_open(TO_ARGS) { return to_bytes(t, best, s, n, d, dn, dc, used); }
+
+/* once, at the start: tells the kernel where the code above is */
+void nls_open_code(void)
+{
+    u32 lin = (u32)nls_open_start, n = (u32)nls_open_end - lin;
+    if ((u32)from_bytes_open - lin < n && (u32)to_bytes_open - lin < n)
+        k32_vcall(W98RW_SET_OPEN_CODE, &lin, &n, NULL, NULL, NULL);
+}
+
+static int conv_result(int n)
+{
+    if (n != CONV_FULL)
+        return n;
+    SETERR(ERROR_INSUFFICIENT_BUFFER);
+    return 0;
+}
+
+EXPORT int WINAPI MultiByteToWideChar(UINT cp, DWORD f, LPCCH s, int n, LPWSTR d, int dn)
+{
+    int open = K32_WAITS() != 0;
+    u32 c = cp_resolve(cp);
+    if (!c || !s || n == 0 || dn < 0 || (dn && !d)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (c == CP_UTF7)
+        return utf7_decode((const u8 *)s, n < 0 ? (int)strlen(s) + 1 : n, d, dn);
+    return conv_result((open ? from_bytes_open : from_bytes_shut)(
+        cp_find(c), (f & MB_USEGLYPHCHARS) != 0, (const u8 *)s, n, d, dn));
+}
+
+EXPORT int WINAPI WideCharToMultiByte(UINT cp, DWORD f, LPCWCH s, int n, LPSTR d, int dn, LPCCH def, LPBOOL used)
+{
+    int open = K32_WAITS() != 0;
+    u32 c = cp_resolve(cp);
+    if (!c || !s || n == 0 || dn < 0 || (dn && !d)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (used)
+        *used = FALSE;
+    if (c == CP_UTF7)
+        return utf7_encode(s, n < 0 ? (int)strlen_w(s) + 1 : n, d, dn);
+    return conv_result((open ? to_bytes_open : to_bytes_shut)(
+        cp_find(c), !(f & WC_NO_BEST_FIT_CHARS), s, n, d, dn, def ? *def : '?', used));
 }
 
 /* File names: DOS keeps them in the OEM code page, Win32 programs see

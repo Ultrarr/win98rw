@@ -712,6 +712,7 @@ static void enter_pm(struct regs *r)
         dpmi_vm = vm_cur;
     ct_reset();                     /* the client is thread 0, and it runs */
     H->exc_eip = 0;
+    H->open_len = 0;
     if (UPCALLS) {
         /* the locked stack for interrupts and callbacks from real mode */
         u32 lin;

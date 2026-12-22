@@ -428,9 +428,27 @@ when enabling each new operation.
 | ID | State | Change and acceptance check |
 |---|---|---|
 | H08a | Sampled during H02–H03 | [Shared PCs with another process runnable](../BENCH.md#stage-0-follow-up) include vendor return sites. [Re-entry review](../testing/win32.md#where-to-trace-the-waits) covers the measured paths. Apply it again before each new switch point. |
-| H08b | After G10d | Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
+| H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there keep the exclusion ([left](#left-from-h08b)). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
 | H08c | After H08b | Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
 | H08d | After H08c | Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
+
+#### Left from H08b
+
+The open code is a range of addresses in KERNEL32 (vendor API 325h). To
+add a function, it must read constant tables and the caller's memory only,
+be entered only from the program's own code, and pass
+[CALLGAP](../testing/win32.md#pauses-in-long-dll-calls)'s interleavings. Not started:
+
+- **Other KERNEL32 calls on the caller's text**, 1 MiB each: `GetStringTypeA`
+  (6.3 s), `CompareStringA` (0.8 s), `LCMapStringA` (0.4 s) and UTF-7. Programs
+  rarely pass them more than a line. `CompareStringA` fills a shared table on
+  its first call, which has to stay outside.
+- **Speed of the conversions.** UTF-16 to a code page takes 2.6 s for 1 MiB
+  characters against 0.8 s on SE: a binary search for each character from 80h up.
+- **HeapAlloc** with zeroing (22 ms for 1 MiB) and `RtlMoveMemory` (8 ms) stay
+  near the 20 ms quantum. The heap holds shared state.
+- A program that only calls such functions in a loop still lets others run
+  only when a tick falls into its own code.
 
 ## Other gaps
 

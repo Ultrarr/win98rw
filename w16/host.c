@@ -28,7 +28,7 @@ static u16 thunk_sel;
 static u8 *thunk;
 static u32 thunk_next = STUB0;
 static int inited;
-static u16 int21_stub;
+static u16 int21_stub, mux_stub;
 static void int21_hook(void);
 static void int21_register(void);
 
@@ -416,6 +416,10 @@ static void int21_hook(void)
     p[14] = 0x66; p[15] = 0xCF;                     /* IRETD */
     int21_stub = (u16)thunk_next;
     thunk_next += STUBLEN;
+    p = thunk + thunk_next;
+    p[0] = 0xCD; p[1] = 0x2F; p[2] = 0xCB;          /* INT 2Fh; RETF (W16_ScreenSwitch) */
+    mux_stub = (u16)thunk_next;
+    thunk_next += 4;
     int21_register();
 }
 
@@ -694,6 +698,20 @@ EXPORT u32 WINAPI W16_CallProc(segptr fn, const u16 *args, int nwords, struct w1
     if (init())
         return 0;
     return w16_call(fn, r, args, nwords);
+}
+
+/* The screen goes to a full-screen DOS program (on 0) or comes back (1):
+ * INT 2Fh AX=4001h or 4002h, for the protected mode hook a display driver
+ * has set in Enable. It must come from 16-bit code: such a hook returns
+ * with a 16-bit IRET. */
+EXPORT void WINAPI W16_ScreenSwitch(int on)
+{
+    struct w16regs r = {0};
+    if (!inited || !mux_stub)
+        return;
+    int21_register();                   /* the caller may be another process than Enable's */
+    r.eax = on ? 0x4002 : 0x4001;
+    W16_CallProc(SEGPTR(thunk_sel, mux_stub), NULL, 0, &r);
 }
 
 /* FT_Thunk's call: n bytes of arguments as they are on the 32-bit stack

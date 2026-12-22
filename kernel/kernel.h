@@ -92,6 +92,9 @@ u32 frame_alloc_xms(u32 n);                 /* same, low in the top free run */
 void frame_free_contig(u32 phys, u32 n);
 u32 mm_largest_free_run(void);
 int mm_map_user(uptr lin, u32 phys, int writable);  /* 0 if no memory */
+int mm_is_device(u32 lin, u32 n);
+u32 mm_page_flags(uptr lin);
+void mm_remap(uptr lin, u32 phys, u32 flags);
 int mm_map_user_cache(uptr lin, u32 phys, u32 cache);   /* writable, PTE bits PWT/PCD from cache */
 int mm_block_move(u32 dst, u32 src, u32 n);           /* INT 15h AH=87h for V86 code */
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */
@@ -682,6 +685,7 @@ void kio_irq_wake(struct regs *r);          /* cpu.c: after the drive's interrup
 void dpmi_null_exit(const struct regs *r);      /* cpu.c: the null-pointer page (dpmi.c) */
 int dpmi_null_fault(struct regs *r, u32 cr2);
 int dpmi_null_step(struct regs *r);
+int dpmi_open_step(struct regs *r);         /* cpu.c, OPEN_STEP builds: a single step in open code */
 int dpmi_fault_may_wait(const struct regs *r);  /* cpu.c: a page fault may wait for the disk */
 
 /* kdrv.c: services for ring-3 drivers (vendor API 400h-40Fh) */

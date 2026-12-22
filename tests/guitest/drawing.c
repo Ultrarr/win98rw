@@ -335,6 +335,18 @@ void test_gdi_metafiles(void)
         GetDIBits(m, small, 0, 8, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 4 ||
         SetDIBitsToDevice(m, 0, 0, 8, 8, 0, 0, 0, 20, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 8)
         fail(148, "SetDIBits / GetDIBits / SetDIBitsToDevice answer with the scan lines done");
+    /* as 16 colours: the VGA ones, and first the size for the bits (Acrobat
+     * Reader 3 turns its toolbar pictures like this) */
+    for (int i = 0; i < 64; i++)
+        px[i] = 0xFF0000;
+    dbi.h.biHeight = 4;
+    SetDIBits(m, small, 0, 4, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS);
+    dbi.h.biBitCount = 4;
+    dbi.h.biSizeImage = 0;
+    if (!GetDIBits(m, small, 0, 4, NULL, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) || dbi.h.biSizeImage != 16 ||
+        GetDIBits(m, small, 0, 4, px, (BITMAPINFO *)&dbi, DIB_RGB_COLORS) != 4 || px[0] != 0x99999999 ||
+        dbi.c[9].rgbRed != 255 || dbi.c[9].rgbGreen || dbi.c[9].rgbBlue)
+        fail(149, "GetDIBits of a screen bitmap as 16 colours");
     DeleteObject(small);
     SelectObject(m, ob);
     DeleteObject(bm);

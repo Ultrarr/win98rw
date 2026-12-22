@@ -63,6 +63,12 @@ u32 configmg_node_of(const char *id);
 u32 configmg_node_info(u32 dn, u32 *status, u32 *problem, void *cmconfig);  /* vendor API 449h */
 
 u32 configmg_display_node(char *driver, u32 cap);
+struct rkey *configmg_display_key(char *id, u32 cap);   /* its driver's DEFAULT key and device id, or NULL */
+void configmg_display_failed(void);         /* the node's problem: its driver did not start */
+const char *dispdrv_begin(void);            /* dispdrv.c: the installed driver's mini-VDD to load, or NULL */
+void dispdrv_end(const char *const *files, u32 n);
+int vmm_write_file(const char *path, const char *data, u32 len);    /* small files, at boot */
+void vmm_delete_file(const char *path);
 u32 vmm_read_file(const char *path, u32 *len);  /* through DOS into frames */
 /* The same; on failure *err = 1 not opened, 2 read error, 3 no memory. */
 u32 vmm_load_file(const char *path, u32 *len, u32 *err);

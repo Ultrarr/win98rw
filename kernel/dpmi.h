@@ -140,6 +140,7 @@ struct dpmi_host {
     u16 exc_cs, exc_ds;             /* and its selectors */
     u32 exc_spare;                  /* top of its stack for a thread whose own is unusable */
     int exc_spare_ct;               /* the thread on it now */
+    u32 open_lin, open_len;         /* KERNEL32's code that may be preempted (325h) */
     u16 nest_sel;
     /* 16-bit hardware interrupt handlers of the system client (Win16
      * drivers) interrupting 32-bit code: run on a 16-bit stack of their

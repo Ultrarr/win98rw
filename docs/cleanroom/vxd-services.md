@@ -1931,6 +1931,15 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
   one general register, excluding the reserved slot at 0Ch. Even with
   a 32-bit segment only the low word contributes to the offset. The
   boot selftest checks this case and rejects mismatched word pairs.
+- A VM handle is the linear address of the VM's control block. On Windows
+  98 SE it is 74h into a page for every VM seen (system VM C2920074h, a
+  DOS VM C8520074h). `EAPCI.VXD` relies on low bits being set: observed
+  from outside (service log, registers at the handler's service calls,
+  port log), after `Test_Sys_VM_Handle` its interrupt handler goes on with
+  AL, the handle's low byte. With a page aligned handle it never
+  acknowledged the card's DAC2 interrupt and read the status register for
+  ever. Our control blocks start at the same offset, 74h
+  (`CB_OFS` in `kernel/vmm.c`, checked by TESTVXD).
 
 ## 20. The DirectSound device's services for sound VxDs
 

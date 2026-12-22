@@ -20,8 +20,8 @@
 #      disk, fsck.fat must find the file system clean; reg-before.txt and
 #      reg-after.txt are the registry (mkreg -d), reg.diff what changed
 #   4. boot 2 (the restart): the class check, then DONE.COM again:
-#        display  W98RW_DISPLAY = the installed DEFAULT drv, DEVPROBE,
-#                 DISPCHK /I /T (the desktop on the installed driver)
+#        display  DEVPROBE, DISPCHK /I /T; the desktop must be on the
+#                 installed DEFAULT drv without any setting
 #        media    SNDTEST /T and DSTEST /T; WINMM must use the installed
 #                 driver (backend wdm or native), not its own chip driver
 #   install.log and check.log are the debug console (port E9h) of the two
@@ -202,22 +202,15 @@ for p in "${profiles[@]}"; do
     case ${class[$p]} in
     display)
         [[ $drv != - ]] || { step FAIL "the display driver key has no DEFAULT drv"; continue; }
-        # win98rw starts neither half of an installed display driver by
-        # itself (docs/DRIVERPACK.md, "What loads an installed driver"):
-        # the mini-VDD goes into SYSTEM.INI [386Enh] device=, the .DRV into
-        # W98RW_DISPLAY, as a user does it by hand
-        if [[ $minivdd != - ]]; then
-            mtype -i "$dir/disk.img@@$part" ::/WINDOWS/SYSTEM.INI | tr -d '\r' \
-                | sed "s/^\[386Enh\]\$/[386Enh]\ndevice=$minivdd/I" | sed 's/$/\r/' > "$dir/SYSTEM.INI"
-            grep -qi "^device=$minivdd" "$dir/SYSTEM.INI" || { step FAIL "SYSTEM.INI has no [386Enh]"; continue; }
-            mcopy -o -i "$dir/disk.img@@$part" "$dir/SYSTEM.INI" ::/WINDOWS/SYSTEM.INI
-        fi
-        autoexec "$dir/disk.img" "SET W98RW_DISPLAY=C:\\WINDOWS\\SYSTEM\\${drv^^}" 'W32RUN D:\DRVCHECK\DEVPROBE.EXE' 'W32RUN D:\DRVCHECK\DISPCHK.EXE /I /T'
+        # nothing is set by hand: the kernel loads the mini-VDD and GDI32
+        # the .DRV that the driver key names (docs/DRIVERPACK.md, "What
+        # loads an installed driver")
+        autoexec "$dir/disk.img" 'W32RUN D:\DRVCHECK\DEVPROBE.EXE' 'W32RUN D:\DRVCHECK\DISPCHK.EXE /I /T'
         rc=$(boot "$dir" check.log)
         ok=1
         grep -q 'DISPCHK: PASS' "$dir/check.log" || ok=0
         grep -q 'DEVPROBE: done' "$dir/check.log" || ok=0
-        grep -qi "gdi: display driver ${drv} not loaded" "$dir/check.log" && ok=0
+        grep -aqi "^gdi: display driver .*\\\\${drv}, [0-9]" "$dir/check.log" || ok=0
         ;;
     media)
         autoexec "$dir/disk.img" 'W32RUN C:\TESTS\SNDTEST.EXE /T' 'W32RUN C:\TESTS\DSTEST.EXE /T'
