@@ -26,6 +26,7 @@ struct waiter {
     u32 owner, id, event, in, handle, result, got, state, terminating;
     u32 nin, out, nout;             /* checked before entry, OWNRVXD has output */
     u32 cr2, err, eip;              /* the page fault that ended the call */
+    u32 seq;                        /* TAILVXD, order of arrival across processes */
 };
 _Static_assert(sizeof(struct waiter) <= HEADER && PM == 76, "VQ header");
 _Static_assert(PAGES == 1 || PAGES == 2 || PAGES == 8, "VQ stack size");
@@ -44,6 +45,7 @@ struct vq_state {
     u32 burst, pending, posts, irq_posts, cancelled, abandoned;
     u32 owned, faults;               /* OWNRVXD, calls ended by a page fault */
     u32 race, early, in_event;       /* RACEVXD, returns that never parked, nested waits */
+    u32 tail, self, io_exit, io_freed;  /* TAILVXD, see tail.inc */
     u32 picks, levels[3];            /* original three-way SE trace only */
 };
 
@@ -70,6 +72,9 @@ static void clear_fixture(void)
 /* Only the currently executing private stack owns the boot return.
  * Nothing parked is reachable through this CPU-local pointer. */
 static struct waiter *running;
+static int tail_post(u32 sem);
+static void start_wait(struct vq_state *, struct dioc *, struct regs *, const u32 *, u32, u32);
+static u32 tail_seq;
 
 int vq_active(void) { return running || (fixture.signaller && fixture.posting); }
 
@@ -96,6 +101,22 @@ static int same(const void *p, const void *r, u32 n)
         if (*a++ != *b++)
             return 0;
     return 1;
+}
+
+/* The DDB is fixed for the lifetime of an open. Keep ordinary IOCTLs
+ * off the diagnostic path without rescanning probe names on each call. */
+enum { VQ_NORMAL, VQ_QUEUE, VQ_SCALE, VQ_BURST, VQ_LIFE, VQ_CONTROLLED, VQ_OWNER, VQ_RACE, VQ_TAIL };
+static u8 vq_kind(const void *name)
+{
+    if (same(name, "QUEUEVXD", 8)) return VQ_QUEUE;
+    if (same(name, "SCALEVXD", 8)) return VQ_SCALE;
+    if (same(name, "BURSTVXD", 8)) return VQ_BURST;
+    if (same(name, "LIFEVXD ", 8)) return VQ_LIFE;
+    if (same(name, "RACEVXD ", 8)) return VQ_RACE;
+    if (same(name, "TAILVXD ", 8)) return VQ_TAIL;
+    if (same(name, "EXITVXD ", 8) || same(name, "EXITVXB ", 8)) return VQ_CONTROLLED;
+    if (same(name, "OWNRVXD ", 8) || same(name, "OWNRVXB ", 8)) return VQ_OWNER;
+    return VQ_NORMAL;
 }
 
 static u32 context(void)
@@ -205,8 +226,9 @@ int vq_wait(struct sregs *f, s32 tokens)
     if (!w || w->queue->race)
         return 0;
     struct vq_state *q = w->queue;
-    VQ(w->state == ENTERING && !tokens && f->id == 0x10027 && f->ecx == 5);
-    VQ(inside(w, (u32)f, sizeof *f) && f->ebp == (u32)&w->trap.edi);
+    VQ(w->state == ENTERING && (q->tail || !tokens) && f->id == 0x10027 && f->ecx == 5);
+    /* TAILVXD uses EBP itself, as a driver may. */
+    VQ(inside(w, (u32)f, sizeof *f) && (q->tail || f->ebp == (u32)&w->trap.edi));
     VQ(user_ok(w->event, 3));
     const volatile u8 *gate = (const volatile u8 *)w->event;
     VQ(gate[0] == 6 && !gate[1]);
@@ -220,6 +242,8 @@ int vq_wait(struct sregs *f, s32 tokens)
         VQ(!q->inflight);
         q->inflight = w->d;
     }
+    if (q->tail)
+        w->seq = ++tail_seq;
     park(q, w, f);
     return 1;
 }
@@ -257,6 +281,8 @@ static void signal_yield(struct sregs *f);
 void vq_post(struct sregs *f, s32 tokens)
 {
     struct vq_state *q = &fixture;
+    if (tail_post(f->eax))
+        return;
     for (struct vq_state *v = children; v; v = v->next)
         if (v->sem == f->eax) {
             q = v;
@@ -318,8 +344,13 @@ void vq_taken(struct sregs *f, s32 tokens)
             return;
         }
     }
+    if (q->tail && w->state == ENTERING) {
+        q->early++;                 /* a loose token, this call never parks */
+        w->state = TAKEN;
+        return;
+    }
     VQ(w == q->selected && w->state == CHOSEN && f->eax == q->sem);
-    VQ(q->pending && (u32)tokens == q->pending - 1);
+    VQ(q->pending && (q->tail ? tokens >= (s32)q->pending - 1 : (u32)tokens == q->pending - 1));
     q->pending--;
     VQ(H->ct_cur == w->owner && inside(w, (u32)f, sizeof *f));
     w->state = TAKEN;
@@ -360,6 +391,7 @@ NORETURN void vq_worker(void *ptr)
     }
     VQ(w == running && w->state == ENTERING);
     w->result = send(w->d, 2, w->in, w->nin, w->out, w->nout, &w->got);
+    __asm__ volatile("cli\n cld" ::: "memory");   /* a driver may return with interrupts on */
     VQ(w == running && w->state == TAKEN && !w->result && w->got == w->nout);
     k_longjmp(&q->boot, FINISH);
 }
@@ -400,7 +432,7 @@ static __attribute__((noinline)) int transfer(struct regs *r, struct waiter *w)
     /* A fault before the wait has consumed no token and was never
      * queued. After the wait it ends a selected call like a return. */
     int early = q->selected != w &&
-                (reason == FAULT ? w->state == ENTERING : q->race && w->state == TAKEN);
+                (reason == FAULT ? w->state == ENTERING : (q->race || q->tail) && w->state == TAKEN);
     VQ(q->held && (early ? !q->selected : q->selected == w && w->state == TAKEN));
     VQ(reason == FINISH || reason == FAULT);
     u32 cr2 = w->cr2, err = w->err, eip = w->eip;
@@ -437,6 +469,13 @@ static __attribute__((noinline)) int transfer(struct regs *r, struct waiter *w)
     return 0;
 }
 
+/* Once the swap file backs part of the promises there is no unpromised
+ * frame left to count, only the physical ones move. */
+static int accounted(u32 free)
+{
+    return mm_free_frames() == free || (free == PAGES && mm_free_frames() < PAGES);
+}
+
 static void release_waiter(struct waiter *w)
 {
     struct vq_state *q = w->queue;
@@ -454,7 +493,7 @@ static void release_waiter(struct waiter *w)
         q->depth = depth;
     memset(w, 0, SIZE);
     frame_free_contig(V2P((u32)w), PAGES);
-    VQ(mm_free_frames() == avail + PAGES && mm_phys_free_frames() == phys + PAGES);
+    VQ(accounted(avail + PAGES) && mm_phys_free_frames() == phys + PAGES);
     q->released += PAGES;
 }
 
@@ -511,12 +550,14 @@ static void drain(struct vq_state *q, struct regs *r, int irq)
     }
 }
 
+#include "tail.inc"
 #include "life.inc"
 
 /* IRQ 0 may have sent the client into the V86 BIOS. Wait until a
  * protected-mode return to the interrupted controller is available. */
 void vq_safe_return(struct regs *r)
 {
+    tail_settle();
     struct vq_state *q = for_as(H->cur_as);
     if (!q->control)
         return;
@@ -577,7 +618,9 @@ static void start_wait(struct vq_state *q, struct dioc *d, struct regs *r, const
 {
     u32 avail = mm_free_frames(), phys = mm_phys_free_frames();
     u32 id = *(u32 *)in;
-    u32 addr = q->scale && id == 0xffff ? shortage(avail) : stack_alloc();
+    /* With a swap file the allocator may go below the promises. */
+    u32 addr = q->scale && id == 0xffff ? shortage(avail) :
+               q->tail ? frame_alloc_contig(PAGES) : stack_alloc();
     if (!addr) {
         VQ(mm_free_frames() == avail && mm_phys_free_frames() == phys);
         q->rejected++;
@@ -585,7 +628,7 @@ static void start_wait(struct vq_state *q, struct dioc *d, struct regs *r, const
         r->ecx = 0;
         return;
     }
-    VQ(mm_free_frames() + PAGES == avail && mm_phys_free_frames() + PAGES == phys);
+    VQ((!avail || mm_free_frames() + PAGES == avail) && mm_phys_free_frames() + PAGES == phys);
     struct waiter *w = P2V(addr);
     memset(w, FILL, SIZE);
     *w = (struct waiter){ .queue = q, .d = d, .owner = H->ct_cur,
@@ -598,21 +641,6 @@ static void start_wait(struct vq_state *q, struct dioc *d, struct regs *r, const
     if (++q->held > q->peak)
         q->peak = q->held;
     transfer(r, w);
-}
-
-/* The DDB is fixed for the lifetime of an open. Keep ordinary IOCTLs
- * off the diagnostic path without rescanning probe names on each call. */
-enum { VQ_NORMAL, VQ_QUEUE, VQ_SCALE, VQ_BURST, VQ_LIFE, VQ_CONTROLLED, VQ_OWNER, VQ_RACE };
-static u8 vq_kind(const void *name)
-{
-    if (same(name, "QUEUEVXD", 8)) return VQ_QUEUE;
-    if (same(name, "SCALEVXD", 8)) return VQ_SCALE;
-    if (same(name, "BURSTVXD", 8)) return VQ_BURST;
-    if (same(name, "LIFEVXD ", 8)) return VQ_LIFE;
-    if (same(name, "RACEVXD ", 8)) return VQ_RACE;
-    if (same(name, "EXITVXD ", 8) || same(name, "EXITVXB ", 8)) return VQ_CONTROLLED;
-    if (same(name, "OWNRVXD ", 8) || same(name, "OWNRVXB ", 8)) return VQ_OWNER;
-    return VQ_NORMAL;
 }
 
 /* RACEVXD after code 1. Any request may leave posts behind, from its own
@@ -641,6 +669,8 @@ static int race_command(struct vq_state *q, struct dioc *d, struct regs *r, cons
 
 static int vq_route(struct dioc *d, struct regs *r, const u32 *a, u32 in, u32 out)
 {
+    if (d->vq_kind == VQ_TAIL)
+        return tail_route(d, r, a, in, out);
     int scale = d->vq_kind == VQ_SCALE;
     int burst = d->vq_kind == VQ_BURST;
     int race = d->vq_kind == VQ_RACE;

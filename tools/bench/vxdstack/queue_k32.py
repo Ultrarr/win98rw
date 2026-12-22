@@ -15,8 +15,8 @@ def replace(text, old, new):
 
 
 def generate():
-    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c", "exc.c", "start.c")
-    header, thread, device, proc, api, exc, start = (SOURCE.joinpath(name).read_text(encoding="utf-8")
+    names = ("k32.h", "thread.c", "device.c", "proc.c", "api.c", "exc.c", "start.c", "file.c")
+    header, thread, device, proc, api, exc, start, file = (SOURCE.joinpath(name).read_text(encoding="utf-8")
                                               for name in names)
     anchor = "    u32 as, pid, exit_code, refs;"
     header = replace(header, anchor, """    u8 vq_kill;                 /* 1 requested by parent, 2 finishing in child */
@@ -36,7 +36,8 @@ _Static_assert(__builtin_offsetof(struct thread, vq_terminating) ==
                __builtin_offsetof(struct thread, exc_depth) + 4, "VQ thread padding");
 void vq_terminate_self(struct thread *me) __attribute__((noreturn));
 void vq_terminate_wait(struct thread *t) __attribute__((noreturn));
-void vq_finish_pending(void);
+void vq_stop_thread(struct thread *t, u32 code);
+void vq_finish_pending(struct proc *p, u32 code);
 """ + anchor)
 
     # A retained handle keeps a dead thread slot alive, even when the
@@ -108,8 +109,15 @@ void vq_finish_pending(void);
     # Finish in the target address space. A missing post must leave the
     # child pending while the parent and other processes can still run.
     proc += """
-void vq_finish_pending(void)
+void vq_finish_pending(struct proc *p, u32 code)
 {
+    /* No other thread runs application code again. One inside a driver
+     * keeps its slot, stack and buffers until the call returns. */
+    for (u32 i = 0; i < threads_top; i++) {
+        struct thread *t = &threads[i];
+        if (t->state == T_RUN && t->proc == p && t != k32_self())
+            vq_stop_thread(t, code);
+    }
     for (;;) {
         u32 tag = 0x80000000u, op = 3;
         if (k32_vcall(W98RW_THREAD_TERMINATE, &tag, &op, NULL, NULL, NULL) != ERROR_IO_PENDING)
@@ -123,6 +131,26 @@ void vq_finish_pending(void)
     }
 }
 """
+    # The process ends itself with a driver call still out. Wait for it
+    # here, where other processes run, before anything is torn down.
+    anchor = "    dbg_process_exit(code);             /* its debugger, while its threads are still there */"
+    proc = replace(proc, anchor, """    u32 tag = 0x80000000u, op = 4;
+    if (!me->vq_kill && k32_vcall(W98RW_THREAD_TERMINATE, &tag, &op, NULL, NULL, NULL) == ERROR_IO_PENDING) {
+        me->exit_code = code;
+        me->vq_kill = 2;
+        vq_finish_pending(me, code);
+    }
+""" + anchor)
+    # A controller that was waiting for the disk comes back through its
+    # file call. The count and the position are final by then.
+    anchor = """    return read_file(h, buf, n, got, K32_WAITS(), 0);
+}"""
+    file = replace(file, anchor, """    u32 wait = K32_WAITS();
+    BOOL ok = read_file(h, buf, n, got, wait, 0);
+    if (wait && cur->vq_kill == 1)
+        vq_terminate_wait(k32_self());
+    return ok;
+}""")
     # The controller may be entering its wait after SetEvent, or already
     # suspended in 318h. Check both before executing any wait hooks.
     anchor = "    t->waiting = 1;\n    nwaiting++;\n    u32 b = ms, c = input ? 1 : 0, e;"
@@ -146,7 +174,7 @@ void vq_terminate_wait(struct thread *t)
 {
     struct proc *p = t->proc;
     p->vq_kill = 2;
-    vq_finish_pending();
+    vq_finish_pending(p, p->exit_code);
     if (t->obj_wait) {
         t->obj_wait = 0;
         obj_waiters--;
@@ -192,6 +220,14 @@ void vq_terminate_wait(struct thread *t)
 """ + cleanup + """
 }
 
+/* The process is ending. A thread waiting for the disk goes at once. */
+void vq_stop_thread(struct thread *t, u32 code)
+{
+    u32 k = t->kid, defer = 1;
+    if (k32_vcall(W98RW_THREAD_TERMINATE, &k, &defer, NULL, NULL, NULL) != ERROR_IO_PENDING)
+        vq_finish_thread(t, code);
+}
+
 /* The driver has returned. Complete the forced exit without running
  * DLL_THREAD_DETACH or returning to the interrupted application's code. */
 void vq_terminate_self(struct thread *me)
@@ -217,7 +253,7 @@ void vq_terminate_self(struct thread *me)
     exc = replace(exc, anchor, anchor + """
     if (b->vec == 0x400 && cur->vq_kill == 1)
         vq_terminate_wait(k32_self());""")
-    return dict(zip(names, (header, thread, device, proc, api, exc, start)))
+    return dict(zip(names, (header, thread, device, proc, api, exc, start, file)))
 
 
 def main():

@@ -5040,6 +5040,92 @@ range. The second stayed unchanged. Overhead against the initial 486
 reference was 2.07% and 2.51%. VPTEST does not time process exit or
 polling. The ordinary kernel and DLL build rules remain unchanged.
 
+### G10d disk waits, shared owners and missing completions
+
+[VTTEST and TAILVXD](../tools/bench/vxdstack/README.md#end-processes-that-wait-for-the-disk-or-share-a-driver)
+end processes in the states the earlier probes left out. One driver now
+serves several processes with calls in it. [Traces, hashes and
+depths](bench/g10d-tail.json).
+
+Two Windows 98 SE boots at 20 MiB gave identical traces for rounds 1–10.
+Four boots of the queue lab, three at 8 MiB and one at 20 MiB, matched
+them event for event. Rounds 11 and 12 ran in two more SE boots (round
+11 only) and one lab boot at each memory size.
+
+| Round | State when the process ends | SE and win98rw lab |
+|---|---|---|
+| 1, 2 | The controller waits for the disk in ReadFile or in a page of a mapped file | Exit code visible, handle not signalled. One post completes it. |
+| 3 | Another thread waits for the disk, then a new thread starts | The reader stops. The new thread is not disturbed by the end of the old request. |
+| 4 | Two processes in one driver, a semaphore each | Each post ends its own process. |
+| 5, 6 | Two processes on one semaphore | First come at equal priority. A higher priority in the live process goes first. |
+| 7 | A callback is armed, the parent closes and reopens the driver | No unload, no second init. The callback completes the call. |
+| 8 | The child calls ExitProcess itself | Same as from outside, code 42. The handle stays unsignalled for 6.5 s until the post. |
+| 9 | The process that started the waiting one exits | Another process posts and the call completes. |
+| 10 | No call left, only a callback is armed at the last close | The driver refuses the unload. The next open finds the token and does not wait. |
+| 11 | The post never comes | Still unsignalled with its code after 31.5 s. The other process in the same driver completes. |
+
+The host slows the disk to 128 KiB/s in rounds 1–3 so that the request
+is still out when the process ends. The lab kernel confirmed a
+controller in CT_IOWAIT in rounds 1 and 2 of every boot. In round 3 it
+reports whether the stopped reader was waiting for the disk and whether
+the new thread took its slot under the same request. Both were seen at
+20 MiB and in one of three boots at 8 MiB. In the other two, paging had
+just ended the wait.
+
+**Disk waits.** The disk request writes into the kernel's own buffer,
+not into the thread's. It runs to its end after the thread is gone, and
+its end only wakes slots that wait for the disk. A controller stopped
+in such a wait first finishes the file call and then exits, without
+returning to the application.
+
+**A post that never comes.** SE does not recover. ExitWindowsEx brought up
+"This program is not responding". Without input SE had not restarted when
+the boot was stopped at 240 s. In the other boot End Task closed the
+parent's handle, but the driver neither returned nor unloaded, and SE
+had not restarted by 280 s. The lab does what is safe without a restart.
+The process stays as it is for as long as the Win32 session lives. When
+the session ends, the kernel drops the calls without running them again
+and frees their stack page. The driver stays resident with its
+semaphores, because it still counts the call and a timer may post. Round
+12 opened it from a second session and used it normally.
+
+**A defect found at 8 MiB.** Once the swap file backs part of the
+promised memory, the count of unpromised frames stops at zero. The lab's
+check after a stack was freed then failed, and `stack_alloc` would
+refuse a stack while physical frames are free. TAILVXD calls take the
+frame directly and the check allows for the limit. The other probes'
+allocation is unchanged. A production version must allocate this way.
+
+The ordinary kernel stops in round 1 as expected with `nothing signalled
+it`. QUEUEVXD, SCALEVXD, BURSTVXD, LIFEVXD, VXTEST, VCTEST in all four
+forms, VDTEST with and without the last post, VOTEST and VRTEST passed again
+at 8 and 20 MiB on the same lab kernel. RACEVXD's traces are those of
+G10c. Ordinary kernel sources did not change.
+
+**Ordinary calls.** [VPTEST](../tools/bench/vxdstack/README.md#compare-ordinary-deviceiocontrol-calls)
+in simulated microseconds per call, median of three boots per pair:
+
+| Pair | Reverse six bytes | Read counters |
+|---|---:|---:|
+| Ordinary kernel | 42.671 | 37.616 |
+| Lab after G10c | 43.758 | 38.677 |
+| Lab after G10d | 43.758 | 38.677 |
+
+The lab costs 2.55% and 2.82% more than the ordinary kernel, the same as
+before this change.
+
+**Real drivers.** The [SE disk drivers](../tools/bench/vxdstack/README.md#real-drivers-on-a-486)
+passed again on the ordinary and the tracing kernel, with and without
+ESDI_506, VOLTRACK, CDTSD and CDVSD. CDTSD now has a sampled calldown of
+its own (144 bytes). No driver waited on a semaphore. In the
+[driver pack](DRIVERPACK.md), four of 118 non-Microsoft VxDs import
+`Wait_Semaphore`: ESSSWT, VEUSYNTH, VAD1812 and ATIVVXXX. All four load in
+QEMU without their hardware and none of them waited. SE's SMARTVSD is no
+substitute: see the [open issue](plan/vxd.md#other-open-issues). So no real
+driver has been seen to block inside DeviceIoControl. That remains a
+condition for enabling this path, together with separate compatibility
+and cost checks.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.
