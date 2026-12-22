@@ -167,7 +167,7 @@ int main(void)
         { "no count", NO_COUNT, 32768, 1, 32768, 0, 0, 32768 },
         { "final reuse", REUSE, 32768, 1, 32768, 0, 0, 32768 },
         { "denied", DIRECT, 32768, 1, 0, 5, ERROR_ACCESS_DENIED, 0 },
-        { "unchanged ECX", DIRECT, 32768, 1, 32768, 31, ERROR_NOACCESS, 0 },
+        { "unchanged ECX", DIRECT, 32768, 1, 32768, W98RW_E_BUFFER, ERROR_NOACCESS, 0 },
         { "short", DIRECT, 32768, 1, 511, 0, ERROR_DISK_FULL, 511 },
         { "no space", DIRECT, 32768, 1, 0, 0, ERROR_DISK_FULL, 0 },
         { "prefix and error", DIRECT, 65536, 3, 511, 39, ERROR_DISK_FULL, 33279 },

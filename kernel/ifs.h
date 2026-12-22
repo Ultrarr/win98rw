@@ -18,14 +18,19 @@ void ifs_timer(void);               /* scheduled FSD events, removable media */
 void vcache_services(void);
 void vcdfsd_services(void);          /* VCDFSD, the static half of CDFS.VXD (vcdfsd.c) */
 void fatfsd_init(void);              /* the kernel's FAT driver for volumes through IOS (fatfsd.c) */
+struct vrp;
 void isofs_init(void);               /* the kernel's ISO 9660 FSD (isofs.c) */
 u32 isofs_blocks(u32 d);             /* blocks of the disc in drive d, 0: none */
 int isofs_read(u32 d, u32 lba, u32 n, uptr buf);  /* n blocks into buf: 0 or -1 */
+u32 iso_serial(struct vrp *v);       /* the serial number of the ISO 9660 disc behind a VRP */
 int isofs_reads(u32 fn);             /* fn is the FSD's read function (kio.c's probes) */
 void isofs_probe(u32 fh, u32 pos, u32 n);   /* what a read of file fh would read (kio.c) */
 void isofs_probe_blocks(u32 d, u32 lba, u32 n);    /* ... and isofs_read */
 
 int ifs_drive(u32 d);               /* an FSD has drive d (0 = A:): mounted now if need be */
+int ifs_disc(u32 d);                /* a removable drive with a volume in it */
+int ifs_disc_new(u32 d);            /* ... another one than at the last call */
+void ifs_door(u32 d);               /* its door moved: look for the disc at the next call */
 u32 ifs_drive_mask(void);           /* drives an FSD has, or may have (removable) */
 
 struct ifs_found {
@@ -62,6 +67,9 @@ int ifs_find_first(const char *full, u32 attr, int lfn, u32 *h, struct ifs_found
 int ifs_find_next(u32 h, struct ifs_found *f);
 int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec);
 int ifs_label(u32 d, u8 *label11, u32 *serial);
+/* the file system's flags (FS_*) and its longest name (low word) and path
+ * (high word), as GetVolumeInformation gives them */
+int ifs_volinfo(u32 d, u32 *flags, u32 *lengths);
 void ifs_flush(void);
 /* the OEM code page and FILETIMEs, for the long name API of DOS (lfn.c) */
 u16 ifs_oem_to_uni(u8 b);

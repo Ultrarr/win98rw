@@ -485,7 +485,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
             if (got)
                 *got = done;
             if (e) {
-                SETERR(e == 0x1E ? ERROR_NOACCESS : dos_err(e));
+                SETERR(e == W98RW_E_BUFFER ? ERROR_NOACCESS : dos_err(e));
                 return FALSE;
             }
             if (c < want)
@@ -581,7 +581,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             if (put)
                 *put = done;
             if (e) {
-                SETERR(e == 0x1F ? ERROR_NOACCESS : e == 0x27 ? ERROR_DISK_FULL : dos_err(e));
+                SETERR(e == W98RW_E_BUFFER ? ERROR_NOACCESS : e == 0x27 ? ERROR_DISK_FULL : dos_err(e));
                 return FALSE;
             }
             if (c < want) {

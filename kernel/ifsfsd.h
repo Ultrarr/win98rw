@@ -47,6 +47,8 @@ struct event { u32 handle, flags, func, vm; };
 #define VFN_OPEN 5
 #define VFN_RENAME 6
 #define VFN_SEARCH 7
+#define VFN_QUERY 8
+#define VFN_DISCONNECT 9
 #define VFN_FINDOPEN 13
 #define HM_SEEK 0
 #define HM_CLOSE 1
@@ -70,6 +72,8 @@ struct event { u32 handle, flags, func, vm; };
 #define IFSFN_GETDISKINFO 35
 #define IFSFN_OPEN 36
 #define IFSFN_RENAME 37
+#define IFSFN_QUERY 39
+#define IFSFN_DISCONNECT 40
 #define IFSFN_FINDOPEN 44
 #define IFSFH_RES_LOCAL 0x10
 #define BCS_WANSI 0

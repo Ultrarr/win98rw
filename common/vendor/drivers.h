@@ -28,12 +28,11 @@
 #define W98RW_INPUT_GAMEPORT           0x414
 #define W98RW_INPUT_CTRL_ALT_DEL       0x415
 
-/* Sound card ownership and CD audio (kernel/sndarb.c, kernel/kdrv.c). */
+/* Sound card ownership (kernel/sndarb.c, kernel/kdrv.c). */
 #define W98RW_SOUND_TRAP_PORTS         0x418
 #define W98RW_SOUND_ACQUIRE            0x419
 #define W98RW_SOUND_RELEASE            0x41A
 #define W98RW_SOUND_OWNER              0x41B
-#define W98RW_CD_AUDIO                 0x41C
 #define W98RW_DS_PRIMARY               0x41D
 
 /* DirectSound on a registered sound VxD (kernel/dsound.c). */

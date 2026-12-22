@@ -21,4 +21,7 @@
 #define W98RW_FS_VOLUME                0x42E
 #define W98RW_FS_ADDREF                0x42F
 
+/* FS_READ and FS_WRITE: the caller's buffer is not there (ERROR_NOACCESS) */
+#define W98RW_E_BUFFER                 998
+
 #endif

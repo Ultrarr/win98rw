@@ -35,7 +35,10 @@ specified there.
   the interrupt cannot come.
 - REQUEST SENSE (03h, 18 bytes): the sense key (byte 2, low nibble), ASC
   (12) and ASCQ (13). Key 2 is "not ready" (no disc: ASC 3Ah), key 6
-  "unit attention" (a new disc): the command is sent once more.
+  "unit attention" (a new disc): the request answers "uncertain media"
+  once, so that the file system looks at the disc again; the commands
+  that find out whether the drive is ready are repeated until the
+  attention is gone.
 - READ(10) (28h) with a big-endian block address and count, 2048-byte
   blocks, at most 31 blocks per command (our choice: within the byte
   count limit F800h). READ CAPACITY (25h): the last block address + 1.
@@ -47,9 +50,8 @@ specified there.
   bottom, and a drive letter of its own (IOS's next free letter):
   a disc has no partitions, so the physical DCB is the drive's.
 - Reads go to ATAPI; a write answers `IORS_WRITE_PROTECT`; a medium
-  that is not there `IORS_NOT_READY`. Our choice: a disc that changed
-  answers `IORS_UNCERTAIN_MEDIA` to the next request once, so that the
-  file system mounts it again.
+  that is not there `IORS_NOT_READY`. A disc that changed answers
+  `IORS_UNCERTAIN_MEDIA` once ([Disc changes](#disc-changes)).
 - If the drivers leave a CD-ROM's block size unset or smaller than 2048,
   IOS assumes 2048-byte data blocks. When creating the volume parameters
   it also sets the DCB's apparent block size and shift to 2048 and 11
@@ -92,6 +94,76 @@ specified there.
   FSD registers with priority 20h, below the FSDs that VxDs register,
   and accepts a CD-ROM with 2048-byte blocks from either IOS driver
   stack. The volume descriptors must pass the same checks on both.
+- What `GetVolumeInformation` gives is SE's: file system "CDFS", names up
+  to 110 characters and flags 4004h (Unicode, volume label 4000h) for a
+  Joliet disc, 221 and 4000h for any other. The label's search attribute
+  is 09h. A disc without Joliet names keeps its label's case.
+- Volume serial number, found by comparing discs whose bytes we chose:
+  the 512 dwords of the volume descriptor in use (the Joliet one, else
+  the primary one) added byte by byte, each of the four byte columns
+  separately without carry into the next, the first column being the
+  lowest byte. An audio disc's is under [Audio discs](#audio-discs).
+
+## Disc changes
+
+Observed on Windows 98 SE with breakpoints on the entries of the services
+IOS, IFSMgr and SHELL document (QEMU's gdb stub: who calls, with which
+arguments, what comes back) and with `CDSWAP`. No code was disassembled.
+
+- Some seconds after the last access, a call with a path on a removable
+  drive starts with `IRS_MEDIA_CHECK_RESET`. Success with the VRP's flag
+  "uncertain" alone (42h) clears the flag, and the volume stays as it is:
+  no mount, so nothing is read and audio goes on playing. With the
+  "media changed" bit too (43h) the volume is looked at again:
+  `IRS_GET_VRP`, then the FSD's `FS_MountVolume` for a new VRP.
+- A disc not seen before: the FSD mounts it. The old volume's resources
+  are disconnected (`DISCONNECT`) when nothing is open on it, then
+  `IRS_REPLACE_VRP` takes the old VRP off the drive and puts the new one
+  on it, `IRS_MOUNT_NOTIFY` follows.
+- A disc that is known because files are still open on it: the FSD
+  answers `ERROR_IFSVOL_EXISTS` (284), and `IRS_REPLACE_VRP` puts that
+  volume's VRP back. Its open files work again.
+- An empty drive gets a default VRP (`IRS_REPLACE_VRP` with flags 2).
+  `IFSMgr_CDROM_Attach` returns it, which is how CDFS still answers the
+  device requests of 1510h with no disc in the drive.
+- A read from a file whose disc is not in the drive: `FS_MountVolume`
+  with `IR_FSD_VERIFY` says "another volume", then SE asks for the disc
+  on a blue screen (`SHELL_SYSMODAL_Message`, flags 40001011h, the text
+  made with [`_LocalizeSprintf`](vxd-services.md)). Cancel makes the
+  call fail and marks the volume, so that later calls fail without a
+  question until the disc is back.
+
+The kernel does the same with one VRP for each volume a drive has had and
+still has files open on, for the stock drivers and for its own. Our
+choices: the question goes to the log and is answered Cancel at once;
+a wait inside a VxD lets the clock run on.
+
+What programs see on Windows 98 SE (Cancel pressed at the question):
+
+| After the change | Win32 | DOS |
+|---|---|---|
+| another data disc | type, label, serial number, sizes and files of the new disc at the first call | the same |
+| empty drive | `GetVolumeInformation`, `CreateFile` and a search fail with 21 (not ready) | INT 21h: 05h for an open or a read, 12h for a search |
+| read of a file left open, its disc gone | 30 when the disc has to be asked for, then 31 without a question | 05h |
+| the first disc back | the open file reads on after the next call with a path; until then 31 | the open file reads on |
+
+`IOSMapIORSToI21` and `IOSMapIORSToI24` give the codes; their tables are in
+[ios.md](ios.md#iors-status-codes).
+
+## Audio discs
+
+- A disc without a data track mounts as a volume with the label
+  "Audio CD" and the files `Track01.cda` to `TrackNN.cda` in its root, 44
+  bytes each, read only. A disc with a data track shows the data only.
+- A `.cda` file: `RIFF`, dword 24h, `CDDA`, `fmt `, dword 24, word 1
+  (version), word track number, dword serial number, dword start block,
+  dword length in blocks, the start and the length again as four bytes
+  each: frame, second, minute, 0. The start address in minutes counts the
+  two seconds before block 0, the start block does not.
+- The serial number: the start addresses of all audio tracks added as
+  numbers (minute << 16 | second << 8 | frame), and for a disc of one or
+  two tracks the disc's length in frames on top. MCI's "identity" is the
+  same number in decimal.
 
 ## MSCDEX for DOS (kfs.c)
 
@@ -118,23 +190,29 @@ drives IOS knows and IFSMgr serves; other 15xxh calls go on to DOS.
   sectors, from the file system's block cache).
 - 1510h, CX a drive: the device request at ES:BX, answered by the kernel
   without a driver. IOCTL input (command 3) gives the header address,
-  head location, audio channels, device status (216h: door locked, cooked
-  and raw reads, data and audio; 800h more with no disc), sector size,
-  volume size, media changed (always "changed", so programs re-read the
-  disc), audio disc and track information (from the drive's READ TOC on
+  head location, audio channels, device status (0390h with a disc, 4000h
+  more while audio plays, 0F97h for an empty drive), sector size,
+  volume size (the lead-out's address counted from 00:00:00), media changed
+  (FFh, "changed", at the first question after a change, then 1), audio
+  disc and track information (from the drive's READ TOC on
   the kernel's ATAPI driver, so a game that checks its disc's audio tracks
   sees them, as Mortal Kombat 3 does; one data track with control 41h if
-  the drive cannot say),
+  the drive cannot say; a track the disc does not have: 8102h),
   Q channel (the drive's READ SUB-CHANNEL: control/ADR, track and index
-  in BCD, the time in the track and on the disc) and audio status
-  (paused, and where the last play starts and ends). Read long (128, 130)
+  in BCD, the time in the track and on the disc) and audio status (0
+  playing, 1 paused, 2 stopped, then the start and the end of the last
+  play, both 00:02:00 before the first; the end is its last frame, the
+  start of a paused play is where it stands). IOCTL output (command 12)
+  opens, closes and locks the door. On an empty drive the questions about
+  the disc (codes 8, 10, 11 and 15) answer 810Ch. All of these are SE's
+  answers. Read long (128, 130)
   reads cooked sectors by High Sierra or Red Book address. Play audio
   (132: a start by High Sierra or Red Book address and a count of
   sectors) is the drive's PLAY AUDIO MSF, to the drive's analogue output
   as with MSCDEX; it fails (810Ch) where the drive refuses, as on a data
   track. Stop audio (133) pauses a play (PAUSE) and, when already
   paused, ends it (STOP PLAY); resume audio (136) continues a paused
-  play. While audio plays the status word of every request has the busy
+  play and answers 8102h when nothing is paused, as on SE. While audio plays the status word of every request has the busy
   bit (200h), which games poll for the end of a track. Open, close,
   output flush and seek answer "done". Games read the status and the
   disc's size before they look for files: Warcraft II says "insert the CD"
@@ -263,14 +341,43 @@ Differences left:
 - From DOS on the test image, the Cyrillic directory does not open with
   CDFS (CDDOS check 4). FreeDOS upper-cases names by code page 437 there,
   so К (8Ah) becomes E. With the kernel's FSD its alias is ASCII.
-- `GetVolumeInformation` and `GetDiskFreeSpace` report the kernel's serial
-  number, name length, flags and one-sector clusters, SE reports CDFS's
-  (serial from the disc, 110 characters, flags 4004h, 16-sector clusters).
 - `DeleteFile` fails with error 65, on SE with 5.
-- Changing the disc under CDFS and a disc with audio tracks have not
-  been tried.
 
 UDF.VXD is a separate file system and is not covered here.
+
+### Disc change and audio disc comparison (G05)
+
+`CDSWAP.EXE` (Win32) and `CDSWAPD.COM` (DOS), in `tools/cdswap`, look at
+the drive while a script changes its disc. `make images` builds them.
+`mkdiscs.py DIR` makes the discs: A and B (data), AUDIO (three audio
+tracks), MIXED (a data track and two audio tracks), TWO (two audio
+tracks) and PLAIN (A without Joliet names). The probe asks for a disc on
+port E9h; `cddrive.py E9LOG DIR SOCKET` reads the log and changes it over
+86Box's automation socket or, with `--qemu DRIVE`, over QEMU's monitor.
+It presses Esc at SE's question. Switches (`C:\CDSWAP.ARG` on SE): `S`
+data discs changed, `O` with files and searches left open, `M` MCI and
+device requests on AUDIO and MIXED, `V` the discs PLAIN and TWO, `D` the
+door through MCI.
+
+QEMU's drive has no audio, and SE's own drivers answer 8102h to the audio
+and device status there, so the audio parts were compared on 86Box
+(Pentium, 64 MiB). There the stock drivers need all of SE's `IOSUBSYS`
+files; with the five of the table above a play fails on SE's stack.
+
+| Part | win98rw with SE's CDFS | win98rw with its own driver |
+|---|---|---|
+| `S`, Win32 (QEMU) | as SE | as SE |
+| `S`, DOS (QEMU) | as SE, but media changed FFh in place of 1 at the first question to an empty drive | as SE |
+| `O`, Win32 (QEMU) | as SE, but a search left open ends with 18 when its disc is back; SE continues it | every read from the missing disc gives 30, on SE 30 and then 31; the disc's first read on an empty drive does not come from a cache; once the disc is back reads work at once |
+| `M`, Win32 (86Box) | as SE | as SE |
+| `M`, DOS (86Box) | as SE, but media changed FFh in place of 1 for the second disc, and the Q channel after the end of a play | the same |
+| `V`, Win32 (86Box) | as SE | as SE |
+| `D`, Win32 (86Box) | as SE, but an empty drive takes about 0.3 s for each call (the ten calls together just over 5 s, on SE less) | as SE |
+| `O`, DOS (QEMU, SE on 86Box) | as SE, but the open file's first read after its disc is back still fails | as SE |
+
+A blue screen that asks for the disc does not appear on win98rw (see
+[Disc changes](#disc-changes)). Playing audio on a drive that the stock
+port driver runs while the kernel's own FSD serves it is not supported.
 
 ## Tests
 

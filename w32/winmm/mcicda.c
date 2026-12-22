@@ -1,10 +1,8 @@
 /* MCI device "cdaudio", built into WINMM: Red Book audio of a CD-ROM
- * drive. The table of contents and the plays go to the drive itself
- * through the kernel (vendor API 41Ch: READ TOC, PLAY AUDIO MSF, PAUSE/
- * RESUME, STOP PLAY, READ SUB-CHANNEL on the kernel's own ATAPI drives,
- * kernel/ata.c), the way Windows 98's MCICDA uses the drive. A drive the
- * kernel does not run, or one that does not answer READ TOC, is seen as
- * MSCDEX shows it to DOS (kernel/kfs.c): one data track over the volume.
+ * drive. The table of contents, the plays and the position are MSCDEX's
+ * device requests (INT 2Fh AX=1510h, KERNEL32's W98RW_CdRequest), so they
+ * work with whatever runs the drive: the kernel (kernel/kfs.c) or Windows
+ * drivers with CDFS.VXD, whose requests go through IOS.
  * A play the drive refuses (a data track, or no audio at all, like
  * QEMU's drive) is a silent play: it takes its time, the position moves
  * and the notification comes at its end, so a program that waits for
@@ -14,14 +12,13 @@
  * two-second lead-in of the Red Book: track 1 starts at 00:02:00. The
  * time formats are milliseconds, MSF (the default) and TMSF, packed as
  * MCI_MAKE_MSF and MCI_MAKE_TMSF; in command strings mm:ss:ff and
- * tt:mm:ss:ff.
+ * tt:mm:ss:ff. The answers for lengths, a paused play, a missing disc and
+ * the disc's identity are Windows 98 SE's (tools/cdswap).
  * Written from the MCI command reference of the Windows SDK (the
- * cdaudio commands and their flags) and the MMC command set (the CD-ROM
- * audio commands).
+ * cdaudio commands and their flags) and MSCDEX's device requests.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include "mci.h"
-#include "../../common/vendor/drivers.h"
 
 #define MAX_CDA 4
 #define LEAD_IN 150                     /* frames before track 1 */
@@ -35,13 +32,14 @@ static struct cda {
     char drive;                         /* 'D' */
     u8 share;                           /* opened with MCI_OPEN_SHAREABLE */
     DWORD fmt;                          /* MCI_FORMAT_MSF, _TMSF, _MILLISECONDS */
-    DWORD mode;                         /* MCI_MODE_STOP, _PLAY, _PAUSE, _OPEN */
+    DWORD mode;                         /* MCI_MODE_STOP, _PLAY, _OPEN */
     u32 pos;                            /* frames: where a play starts or stood still */
     /* the table of contents */
     u32 ntr;                            /* tracks, 0: no disc */
     u32 start[MAX_TRACKS + 1];          /* frames; start[ntr] is the lead-out */
     u8 data[MAX_TRACKS];                /* a data track */
     u32 toc_at;                         /* GetTickCount when read */
+    u32 disc, identity;                 /* tells discs apart, and MCI's "identity" */
     /* a play */
     u32 to;                             /* frames: its end */
     u32 t0;                             /* GetTickCount at pos (silent plays) */
@@ -77,63 +75,64 @@ PROCESS_END void mcicda_process_end(DWORD pid)
             mci_id_free(cd[i].id), cd[i].id = 0;
 }
 
-/* the kernel's audio commands on the drive: 0, or the sense */
-static u32 drive_cmd(struct cda *c, const u8 *cdb, void *buf, u32 n)
+/* a device request to the drive: MSCDEX's status word, 8000h and an error
+ * code when it fails, 200h while the drive plays */
+#define RQ_FAILED 0x8000
+#define RQ_BUSY 0x0200
+static u32 request(const struct cda *c, BYTE *req, DWORD len, BYTE *ctl, DWORD clen)
 {
-    u32 d = (u32)(c->drive - 'A'), len = n, ptr = (u32)buf;
-    return vendor(W98RW_CD_AUDIO, &d, &len, &ptr, (u32)cdb);
+    static DWORD (WINAPI *fn)(DWORD, BYTE *, DWORD, BYTE *, DWORD);
+    if (!fn)
+        fn = (void *)kernel32("W98RW_CdRequest");
+    return fn ? fn((DWORD)(c->drive - 'A'), req, len, ctl, clen) : RQ_FAILED;
 }
 
-static u32 msf_frames(const u8 *p) { return ((u32)p[1] * 60 + p[2]) * 75 + p[3]; }
-
-/* without the drive's table: one data track over the volume, as MSCDEX
- * answers DOS (kernel/kfs.c) */
-static void toc_volume(struct cda *c)
+static u32 ioctl(const struct cda *c, u8 cmd, BYTE *ctl, DWORD clen)
 {
-    char root[4] = { c->drive, ':', '\\', 0 };
-    DWORD spc, bps, nfree, total;
-    UINT old = SetErrorMode(SEM_FAILCRITICALERRORS);
-    BOOL ok = GetDiskFreeSpaceA(root, &spc, &bps, &nfree, &total);
-    SetErrorMode(old);
-    u32 blocks = ok && spc && bps ? (u32)((u64)total * spc * bps / 2048) : 0;
-    c->ntr = blocks ? 1 : 0;
-    c->start[0] = LEAD_IN;
-    c->start[1] = LEAD_IN + blocks;
-    c->data[0] = 1;
+    BYTE r[26] = { 0, 0, cmd };         /* 3 input, 12 output */
+    return request(c, r, sizeof r, ctl, clen);
 }
 
-/* READ TOC, format 0 in MSF: a header of 4 bytes, then 8 for each track
- * and the lead-out (AAh) */
+static void drive_simple(const struct cda *c, u8 cmd)
+{
+    BYTE r[13] = { 0, 0, cmd };
+    request(c, r, sizeof r, NULL, 0);
+}
+
+/* an address of MSCDEX's: frame, second, minute */
+static u32 red_book(const BYTE *p) { return ((u32)p[2] * 60 + p[1]) * 75 + p[0]; }
+
+/* The table of contents: IOCTL input 10 gives the first and the last track
+ * and the lead-out, 11 a track's start and kind. */
 static void toc(struct cda *c)
 {
     u32 now = GetTickCount();
     if (c->toc_at && now - c->toc_at < TOC_MS)
         return;
     c->toc_at = now ? now : 1;
-    static u8 b[4 + 8 * (MAX_TRACKS + 1)];
-    u8 cdb[12] = { 0x43, 0x02, 0, 0, 0, 0, 1, sizeof b >> 8, sizeof b & 0xFF };
-    u32 e = drive_cmd(c, cdb, b, sizeof b);
-    if (e) {
-        if (e == 0x20000 || e == 1 || e >= 0x50000 || (e >> 16) == 5)
-            toc_volume(c);          /* not one of the kernel's drives, or no READ TOC */
-        else
-            c->ntr = 0;             /* not ready: no disc */
+    BYTE d[7] = { 10 };
+    if (ioctl(c, 3, d, sizeof d) & RQ_FAILED || !d[1] || d[2] < d[1] || d[2] > MAX_TRACKS) {
+        c->ntr = 0;                     /* no disc */
+        c->disc = 0;
         return;
     }
-    u32 len = ((u32)b[0] << 8 | b[1]) + 2, n = 0;
-    for (u32 o = 4; o + 8 <= len && o + 8 <= sizeof b && n <= MAX_TRACKS; o += 8) {
-        const u8 *t = b + o;
-        if (t[2] == 0xAA) {
-            c->start[n] = msf_frames(t + 4);
+    u32 n = 0, end = red_book(d + 3), sum = 0;
+    for (u32 t = d[1]; t <= d[2]; t++) {
+        BYTE k[7] = { 11, (BYTE)t };
+        if (ioctl(c, 3, k, sizeof k) & RQ_FAILED)
             break;
-        }
-        c->start[n] = msf_frames(t + 4);
-        c->data[n] = (t[1] & 4) != 0;
-        n++;
+        c->start[n] = red_book(k + 2);
+        c->data[n++] = (k[6] & 0x40) != 0;
+        sum += (u32)k[4] << 16 | (u32)k[3] << 8 | k[2];
     }
+    c->start[n] = end;
     c->ntr = n;
-    if (!n || c->start[n] <= c->start[0])
-        toc_volume(c);
+    /* the disc's identity: the starts added up, and for one or two tracks
+     * its length in frames too (SE, also the serial number of the volume) */
+    c->identity = n < 3 && n ? sum + end - c->start[0] : sum;
+    if (n && c->disc != (sum ^ (end << 8)) && c->mode != MCI_MODE_PLAY)
+        c->pos = c->start[0];           /* another disc: from its start */
+    c->disc = sum ^ (end << 8);
 }
 
 static u32 ntracks(struct cda *c) { toc(c); return c->ntr; }
@@ -206,12 +205,6 @@ static MCIERROR done(struct cda *c, DWORD f, DWORD_PTR p)
 
 /* ---------------------------------------------------------------- plays */
 
-static void drive_simple(struct cda *c, u8 op, u8 arg)
-{
-    u8 cdb[12] = { op, 0, 0, 0, 0, 0, 0, 0, arg };
-    drive_cmd(c, cdb, NULL, 0);
-}
-
 /* where the play is now (frames), and whether it is over */
 static u32 play_pos(struct cda *c, int *over)
 {
@@ -219,11 +212,11 @@ static u32 play_pos(struct cda *c, int *over)
     if (c->mode != MCI_MODE_PLAY)
         return c->pos;
     if (c->real) {
-        /* READ SUB-CHANNEL, current position in MSF */
-        u8 b[16], cdb[12] = { 0x42, 0x02, 0x40, 0x01, 0, 0, 0, 0, sizeof b };
-        if (!drive_cmd(c, cdb, b, sizeof b)) {
-            if (b[1] == 0x11 || b[1] == 0x12)
-                return msf_frames(b + 8);
+        BYTE q[11] = { 12 };            /* the Q channel: minute, second and frame on the disc last */
+        u32 st = ioctl(c, 3, q, sizeof q);
+        if (!(st & RQ_FAILED)) {
+            if (st & RQ_BUSY)
+                return ((u32)q[8] * 60 + q[9]) * 75 + q[10];
             *over = 1;
             return c->to;
         }
@@ -286,18 +279,22 @@ static void abort_owed(struct cda *c, UINT how)
         c->owed = 0, post(c->wnd, how, c->id);
 }
 
+/* stop and pause are the same for the program; a paused drive goes on
+ * from where it was, a stopped one (the request twice) forgets the play */
 static void halt(struct cda *c, int pause)
 {
     int over;
     u32 f = play_pos(c, &over);
-    if (c->mode == MCI_MODE_PLAY && c->real)
-        pause ? drive_simple(c, 0x4B, 0) : drive_simple(c, 0x4E, 0);
+    if (c->mode == MCI_MODE_PLAY && c->real) {
+        drive_simple(c, 133);
+        if (!pause)
+            drive_simple(c, 133);
+    }
     if (c->timer)
         timeKillEvent(c->timer), c->timer = 0;
     c->gen++;
-    if (c->mode == MCI_MODE_PLAY || c->mode == MCI_MODE_PAUSE)
-        c->pos = f;
-    c->mode = pause && c->mode == MCI_MODE_PLAY ? MCI_MODE_PAUSE : MCI_MODE_STOP;
+    c->pos = f;
+    c->mode = MCI_MODE_STOP;
 }
 
 static MCIERROR start(struct cda *c, u32 from, u32 to)
@@ -307,13 +304,14 @@ static MCIERROR start(struct cda *c, u32 from, u32 to)
     c->to = to;
     c->t0 = GetTickCount();
     c->mode = MCI_MODE_PLAY;
-    /* the drive gets the last frame to play, one before "to": Windows 98
-     * SE sends 34:21:10 for a play from track 3 to track 4 at 34:21:11
-     * (CDAPROBE, docs/testing/sound.md) */
-    u32 last = to > from ? to - 1 : to;
-    u8 cdb[12] = { 0x47, 0, 0, (u8)(from / 4500), (u8)(from / 75 % 60), (u8)(from % 75),
-                   (u8)(last / 4500), (u8)(last / 75 % 60), (u8)(last % 75) };
-    c->real = from < to && !c->data[track_at(c, from) - 1] && !drive_cmd(c, cdb, NULL, 0);
+    /* play audio: the first block and how many, both from 00:02:00. The
+     * drive gets the last frame to play, one before "to" (SE sends
+     * 34:21:10 for a play up to 34:21:11: CDAPROBE, docs/testing/sound.md) */
+    BYTE r[22] = { 0, 0, 132 };
+    u32 at = from > LEAD_IN ? from - LEAD_IN : 0, n = to - from;
+    memcpy(r + 14, &at, 4);
+    memcpy(r + 18, &n, 4);
+    c->real = from < to && !c->data[track_at(c, from) - 1] && !(request(c, r, sizeof r, NULL, 0) & RQ_FAILED);
     if (from >= to)
         ended(c);
     else
@@ -435,16 +433,6 @@ MCIERROR mcicda_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         if (m == MCI_STOP)
             abort_owed(c, MCI_NOTIFY_ABORTED);
         return done(c, f, p);
-    case MCI_RESUME:
-        if (c->mode == MCI_MODE_PAUSE) {
-            if (c->real)
-                drive_simple(c, 0x4B, 1);
-            c->gen++;
-            c->t0 = GetTickCount();
-            c->mode = MCI_MODE_PLAY;
-            arm(c, c->to > c->pos ? c->to - c->pos : 0);
-        }
-        return done(c, f, p);
     case MCI_SEEK: {
         const MCI_SEEK_PARMS *sp = (const MCI_SEEK_PARMS *)p;
         if (!ntracks(c))
@@ -475,14 +463,17 @@ MCIERROR mcicda_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
                 return MCIERR_BAD_TIME_FORMAT;
             c->fmt = sp->dwTimeFormat;
         }
-        /* the door: the mode says open until it is closed; the audio channels: done */
+        /* the door is the drive's; the audio channels: done */
         if (f & MCI_SET_DOOR_OPEN) {
+            BYTE eject[1] = { 0 };
             halt(c, 0);
             abort_owed(c, MCI_NOTIFY_ABORTED);
-            c->mode = MCI_MODE_OPEN;
+            ioctl(c, 12, eject, sizeof eject);
+            c->toc_at = 0;
         }
-        if (f & MCI_SET_DOOR_CLOSED && c->mode == MCI_MODE_OPEN) {
-            c->mode = MCI_MODE_STOP;
+        if (f & MCI_SET_DOOR_CLOSED) {
+            BYTE close[1] = { 5 };
+            ioctl(c, 12, close, sizeof close);
             c->toc_at = 0;
         }
         return done(c, f, p);
@@ -493,7 +484,7 @@ MCIERROR mcicda_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
             return MCIERR_NULL_PARAMETER_BLOCK;
         if (!(f & MCI_STATUS_ITEM))
             return MCIERR_MISSING_PARAMETER;
-        u32 nt = c->mode == MCI_MODE_OPEN ? 0 : ntracks(c);
+        u32 nt = ntracks(c);
         if (f & MCI_TRACK && (sp->dwTrack < 1 || sp->dwTrack > nt))
             return MCIERR_OUTOFRANGE;
         u32 tr = f & MCI_TRACK ? sp->dwTrack : 0;
@@ -502,16 +493,22 @@ MCIERROR mcicda_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
         case MCI_STATUS_LENGTH:
             if (!nt)
                 return MCIERR_HARDWARE;
-            sp->dwReturn = from_frames(c, tr ? c->start[tr] - c->start[tr - 1] : c->start[nt] - c->start[0], 1);
+            /* the disc and its last track end a frame before the lead-out, as on SE */
+            sp->dwReturn = from_frames(c, (tr ? c->start[tr] - c->start[tr - 1] : c->start[nt] - c->start[0]) -
+                                          (!tr || tr == nt), 1);
             break;
         case MCI_STATUS_POSITION:
             if (!nt)
                 return MCIERR_HARDWARE;
             sp->dwReturn = from_frames(c, tr ? c->start[tr - 1] : f & MCI_STATUS_START ? c->start[0] : play_pos(c, &over), 0);
             break;
-        case MCI_STATUS_NUMBER_OF_TRACKS: sp->dwReturn = nt; break;
-        case MCI_STATUS_CURRENT_TRACK: sp->dwReturn = nt ? track_at(c, play_pos(c, &over)) : 0; break;
-        case MCI_STATUS_MODE: sp->dwReturn = c->mode == MCI_MODE_OPEN ? MCI_MODE_OPEN : nt ? c->mode : MCI_MODE_NOT_READY; break;
+        case MCI_STATUS_NUMBER_OF_TRACKS:
+            if (!nt)
+                return MCIERR_HARDWARE;
+            sp->dwReturn = nt;
+            break;
+        case MCI_STATUS_CURRENT_TRACK: sp->dwReturn = nt ? track_at(c, play_pos(c, &over)) : 1; break;
+        case MCI_STATUS_MODE: sp->dwReturn = nt ? c->mode : MCI_MODE_OPEN; break;
         case MCI_STATUS_MEDIA_PRESENT: sp->dwReturn = nt != 0; break;
         case MCI_STATUS_READY: sp->dwReturn = nt != 0; break;
         case MCI_STATUS_TIME_FORMAT: sp->dwReturn = c->fmt; break;
@@ -549,8 +546,11 @@ MCIERROR mcicda_cmd(MCIDEVICEID id, UINT m, DWORD f, DWORD_PTR p)
             return MCIERR_NULL_PARAMETER_BLOCK;
         if (f & MCI_INFO_PRODUCT)
             strncpy_(ip->lpstrReturn, "win98rw CD audio", ip->dwRetSize);
-        else if (f & MCI_INFO_MEDIA_IDENTITY)   /* the lead-out's frame, in hex */
-            snprintf_(ip->lpstrReturn, ip->dwRetSize, "%x", ntracks(c) ? c->start[c->ntr] : 0);
+        else if (f & MCI_INFO_MEDIA_IDENTITY) {
+            if (!ntracks(c))
+                return MCIERR_HARDWARE;
+            snprintf_(ip->lpstrReturn, ip->dwRetSize, "%u", c->identity);
+        }
         else
             return MCIERR_MISSING_PARAMETER;
         return done(c, f, p);
@@ -695,7 +695,7 @@ MCIERROR mcicda_string(MCIDEVICEID id, char **t, u32 n, DWORD f, char *out, u32 
         case 1: case 2: put_time(c, sp.dwReturn, kind == 2, out, on); break;
         case 3: {
             DWORD m = sp.dwReturn;
-            strncpy_(out, m == MCI_MODE_PLAY ? "playing" : m == MCI_MODE_PAUSE ? "paused" : m == MCI_MODE_OPEN ? "open"
+            strncpy_(out, m == MCI_MODE_PLAY ? "playing" : m == MCI_MODE_OPEN ? "open"
                           : m == MCI_MODE_NOT_READY ? "not ready" : "stopped", on);
             break;
         }

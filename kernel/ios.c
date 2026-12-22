@@ -224,6 +224,17 @@ static u32 aer_call(struct drv *d, void *aep)
     return ((struct aep *)aep)->result;
 }
 
+/* an event for every driver that stayed */
+static void broadcast(void *aep)
+{
+    for (u32 i = 0; i < ndrv; i++)
+        if (drvs[i].inited && !drvs[i].dead) {
+            if (ios_log)
+                kprintf("ios: %s: AEP %u\n", drvs[i].name, ((struct aep *)aep)->func);
+            aer_call(&drvs[i], aep);
+        }
+}
+
 static u32 send_dcb_aep(struct drv *d, u32 func, u32 layer, struct dcb *dcb, u32 ddb)
 {
     struct aep_dcb a;
@@ -362,11 +373,14 @@ static void call_down(struct iop *iop)
 }
 
 /* The bottom of every IOP's callback stack (IOP_callback_table[0]). */
+static void vrp_media(struct ior *r, struct dcb *pd);
+
 static void __attribute__((used)) ios_iop_done(struct iop *iop)
 {
     struct ior *r = &iop->ior;
     if (ios_log)
         kprintf("ios: IOR %p done, status %x (callback %p, handle %p, flags %x)\n", r, r->status, r->callback, r->req_req_handle, r->flags);
+    vrp_media(r, (struct dcb *)iop->physical_dcb);
     if (r->flags & IORF_SYNC_COMMAND)
         r->flags |= IORF_SYNC_CMD_DONE;
     else if (r->callback)
@@ -385,6 +399,7 @@ static void complete(struct iop *iop)
 }
 
 void ios_poll(void);
+static void thawed(void);
 static struct vrp *vrp_known(u32 p);
 
 /* A synchronous request (IORF_SYNC_COMMAND): wait, with interrupts on,
@@ -392,9 +407,12 @@ static struct vrp *vrp_known(u32 p);
 static void sync_wait(struct ior *r)
 {
     u32 start = vtd_ms();
+    if (!(r->flags & IORF_SYNC_CMD_DONE))
+        vm_tick_waits();
     while (!(r->flags & IORF_SYNC_CMD_DONE)) {
         __asm__ volatile("sti\n hlt\n cli" ::: "memory");
         ios_poll();
+        thawed();                   /* also when a driver's timer waits here */
         vmmev_run_blocked();
         if (vtd_ms() - start > 30000) {
             kprintf("ios: IOR %p (func %x) did not finish in 30 s\n", r, r->func);
@@ -408,8 +426,10 @@ static void sync_wait(struct ior *r)
  * IOS_Send_Next_Command): while a physical DCB's freeze count is not
  * zero, IOS_SendCommand holds requests that do not have
  * IORF_BYPASS_QUEUE; IOR_RESTART_QUEUE (sent once the count is back at
- * zero) and IOS_Send_Next_Command send what was held, in order. The
- * held IOPs are linked through IOP_reserved[1] (our choice). */
+ * zero) and IOS_Send_Next_Command send what was held, in order. CDVSD
+ * freezes the queue while it polls the drive and thaws it with neither of
+ * them, so ios_poll sends them too. The held IOPs are linked through
+ * IOP_reserved[1] (our choice). */
 #define MAX_HELD_DCBS 8
 static struct { struct dcb *dcb; struct iop *head; } held[MAX_HELD_DCBS];
 
@@ -449,6 +469,14 @@ static void release(struct dcb *pd)
                     kprintf("ios: IOR %p released\n", &iop->ior);
                 start_iop(iop);
             }
+}
+
+/* what is held for queues no longer frozen */
+static void thawed(void)
+{
+    for (u32 i = 0; i < MAX_HELD_DCBS; i++)
+        if (held[i].head && !held[i].dcb->queue_freeze)
+            release(held[i].dcb);
 }
 
 /* IOS_SendCommand with an IOR (IORF_VERSION_002) and the DCB's DCB_bdd */
@@ -527,13 +555,24 @@ static void start_iop(struct iop *iop)
 static u16 cd_status(u32 e)
 {
     u32 key = e >> 16;
-    return key == 2 ? IORS_NOT_READY : key == 6 ? IORS_UNCERTAIN_MEDIA : IORS_MEDIA_ERROR;
+    return key == 2 ? ((e >> 8 & 0xFF) == 0x3A ? IORS_NO_MEDIA : IORS_NOT_READY) : key == 6 ? IORS_UNCERTAIN_MEDIA : IORS_MEDIA_ERROR;
+}
+
+/* a new disc since the last answer: told once; nothing read ahead from
+ * the old one stays */
+static int cd_changed(struct atapi_dev *c)
+{
+    if (!c->changed)
+        return 0;
+    c->changed = 0;
+    kio_drop_all();
+    return 1;
 }
 
 static void kport_cd(struct iop *iop, u32 i)
 {
     struct ior *r = &iop->ior;
-    struct atapi_dev *c = &atapi[i];
+    struct atapi_dev *c = &atapi[i], *c0 = c;
     u32 lba = r->start_addr[0];
     r->status = IORS_SUCCESS;
     switch (r->func) {
@@ -545,8 +584,7 @@ static void kport_cd(struct iop *iop, u32 i)
             r->status = cd_status(e);
             break;
         }
-        if (c->changed) {
-            c->changed = 0;
+        if (cd_changed(c)) {
             r->status = IORS_UNCERTAIN_MEDIA;
             break;
         }
@@ -575,6 +613,7 @@ static void kport_cd(struct iop *iop, u32 i)
                 n = left;
             e = atapi_read(i, lba, n, (void *)(c ? c[k].buf : s[k].buf));
             if (e) {
+                cd_changed(c0);
                 r->status = cd_status(e);
                 break;
             }
@@ -590,10 +629,8 @@ static void kport_cd(struct iop *iop, u32 i)
         u32 e = atapi_ready(i);
         if (e)
             r->status = cd_status(e);
-        else if (c->changed) {
-            c->changed = 0;
+        else if (cd_changed(c))
             r->status = IORS_UNCERTAIN_MEDIA;
-        }
         break;
     }
     case IOR_FLUSH_DRIVE: case IOR_FLUSH_DRIVE_AND_DISCARD: case IOR_LOCK_MEDIA: case IOR_UNLOCK_MEDIA:
@@ -983,9 +1020,7 @@ void __attribute__((used)) ios_service(struct isp *p)
     }
     case ISP_BROADCAST_AEP: {
         struct aep *a = (struct aep *)((struct isp_broadcast *)p)->aep;
-        for (u32 i = 0; i < ndrv; i++)
-            if (drvs[i].inited && !drvs[i].dead)
-                aer_call(&drvs[i], a);
+        broadcast(a);
         break;
     }
     default:                        /* ISP_REGISTRY_READ, the LDM table: not kept */
@@ -1445,21 +1480,29 @@ static void c_deregister(struct drp *p)
 
 /* --------------------------------------------- volumes and the requestor */
 
-/* One VRP per drive letter (IRS_GET_VRP), for the file systems: what an
- * I/O packet for the drive's device must look like and where its
- * partition starts. Our choice: VRP_device_handle is the physical DCB's
- * DCB_bdd, which IOS_SendCommand takes; VRP_logical_handle the drive's
- * own DCB (the logical one, or the physical one of a drive without
- * partitions, such as a CD-ROM). */
-static struct vrp *vrps[32];
+/* A VRP per volume (IRS_GET_VRP), for the file systems: what an I/O
+ * packet for the drive's device must look like, where its partition
+ * starts, and whether the disc in the drive is still the volume's
+ * (VRP_event_flags). A drive has one current VRP, the volume thought to
+ * be in it; the others belong to discs that are out but have open files.
+ * Our choice: VRP_device_handle is the physical DCB's DCB_bdd, which
+ * IOS_SendCommand takes; VRP_logical_handle the drive's own DCB (the
+ * logical one, or the physical one of a drive without partitions, such
+ * as a CD-ROM). */
+#define VRP_ef_media (VRP_ef_media_changed | VRP_ef_media_uncertain)
+static struct vrp *vrps[32];        /* the current ones */
+struct vrp_own {                    /* a VRP and what IOS remembers of it */
+    struct vrp v;
+    u32 drive;
+    u8 created;                     /* the drivers heard AEP_CREATE_VRP */
+};
 
+/* p if it is a VRP of ours that still lives */
 static struct vrp *vrp_known(u32 p)
 {
-    if (!p)
-        return NULL;
-    for (u32 i = 0; i < 32; i++)
-        if ((u32)vrps[i] == p)
-            return vrps[i];
+    for (u32 v = p ? IDA->first_vrp : 0; v; v = ((struct vrp *)v)->next_vrp)
+        if (v == p)
+            return (struct vrp *)v;
     return NULL;
 }
 
@@ -1478,21 +1521,31 @@ static int removable(struct dcb *pd)
            pd->c.device_type == DCB_type_floppy;
 }
 
+int ios_drive(u32 drive)
+{
+    struct dcb_common *c;
+    struct dcb *pd = drive_pdcb(drive, &c);
+    return !pd || !cd_count(pd) ? 0 : removable(pd) ? 2 : 1;
+}
+
 struct vrp *ios_get_vrp(u32 drive)
 {
     struct dcb_common *c;
     struct dcb *pd = drive_pdcb(drive, &c);
     if (!pd || !cd_count(pd))
         return NULL;
-    struct vrp *v = vrps[drive];
-    if (!v) {
-        v = heap_alloc(sizeof *v, 1);
-        if (!v)
-            return NULL;
-        v->next_vrp = IDA->first_vrp;
-        IDA->first_vrp = (u32)v;
-        vrps[drive] = v;
-    }
+    struct vrp_own *o = heap_alloc(sizeof *o, 1);
+    if (!o)
+        return NULL;
+    struct vrp *v = &o->v;
+    o->drive = drive;
+    v->next_vrp = IDA->first_vrp;
+    IDA->first_vrp = (u32)v;
+    if (vrps[drive])                /* its disc is no longer known to be in the drive */
+        vrps[drive]->event_flags |= VRP_ef_media;
+    vrps[drive] = v;
+    if (pd->c.device_type == DCB_type_cdrom)
+        v->event_flags = VRP_ef_write_protected;
     v->demand_flags = pd->c.dmd_flags & (VRP_dmd_small_memory | VRP_dmd_word_align | VRP_dmd_dword_align |
                                          VRP_dmd_phys_sgd | VRP_dmd_phys_sgd_ptr);
     if (removable(pd))
@@ -1515,6 +1568,73 @@ struct vrp *ios_get_vrp(u32 drive)
     v->logical_handle = (u32)c;
     c->vrp_ptr = (u32)v;
     return v;
+}
+
+int ios_vrp_current(struct vrp *v) { return vrps[((struct vrp_own *)v)->drive] == v; }
+
+static void vrp_aep(u32 func, struct vrp *v)
+{
+    struct aep_vrp a;
+    memset(&a, 0, sizeof a);
+    a.h.func = (u16)func;
+    a.vrp = (u32)v;
+    a.drive = ((struct vrp_own *)v)->drive;
+    broadcast(&a);
+}
+
+static void vrp_free(struct vrp *v)
+{
+    if (((struct vrp_own *)v)->created)
+        vrp_aep(AEP_DESTROY_VRP, v);
+    for (u32 *p = &IDA->first_vrp; *p; p = &((struct vrp *)*p)->next_vrp)
+        if (*p == (u32)v) {
+            *p = v->next_vrp;
+            break;
+        }
+    for (u32 d = 0; d < 32; d++)
+        if (vrps[d] == v)
+            vrps[d] = NULL;
+        else if (assoc[d] && assoc[d]->vrp_ptr == (u32)v)
+            assoc[d]->vrp_ptr = 0;
+    heap_free(v);
+}
+
+/* A volume was mounted, found again or given up (the four cases of
+ * irs.h). The default volume, which stands in for a disc no file system
+ * took, leaves the drive uncertain: the next access looks again. */
+void ios_replace_vrp(u32 drive, u32 flags, struct vrp *old, struct vrp *new)
+{
+    if (drive >= 32)
+        return;
+    if (old)
+        vrp_free(old);
+    if (new) {
+        vrps[drive] = new;
+        struct dcb_common *c;
+        if (drive_pdcb(drive, &c))
+            c->vrp_ptr = (u32)new;
+    }
+    struct vrp *v = vrps[drive];
+    if (v && (flags & IRS_V_R_DEF)) {
+        if (new)
+            v->event_flags |= VRP_ef_media_uncertain;
+    } else if (v && (new || !old))
+        v->event_flags &= ~(VRP_ef_media | VRP_ef_user_canceled);
+    if (new && !old) {
+        ((struct vrp_own *)new)->created = 1;
+        vrp_aep(AEP_CREATE_VRP, new);
+    }
+}
+
+/* What a request's end tells about the disc: none of the device's
+ * volumes may be in it any more. */
+static void vrp_media(struct ior *r, struct dcb *pd)
+{
+    if (!is_dcb((u32)pd) || (r->status != IORS_NO_MEDIA && r->status != IORS_UNCERTAIN_MEDIA))
+        return;
+    for (u32 v = IDA->first_vrp; v; v = ((struct vrp *)v)->next_vrp)
+        if (((struct vrp *)v)->device_handle == (u32)&pd->bdd)
+            ((struct vrp *)v)->event_flags |= VRP_ef_media;
 }
 
 /* The kernel's file system drivers: n blocks of the volume
@@ -1559,8 +1679,9 @@ static u32 drive_flags(u32 drive)
     return f;
 }
 
-/* A request of IOS's own to a drive (media checks): synchronous, no data */
-static u32 drive_cmd(u32 drive, u32 func)
+/* A request of IOS's own to a drive (media checks), for the volume v or
+ * for the drive alone: synchronous, no data */
+static u32 drive_cmd(u32 drive, u32 func, struct vrp *v)
 {
     struct dcb_common *c;
     struct dcb *pd = drive_pdcb(drive, &c);
@@ -1575,11 +1696,25 @@ static u32 drive_cmd(u32 drive, u32 func)
     r->func = (u16)func;
     r->flags = IORF_VERSION_002 | IORF_SYNC_COMMAND;
     r->vol_designtr = (u8)drive;
-    r->req_vol_handle = (u32)vrps[drive];
+    r->req_vol_handle = (u32)v;
+    if (!v)                         /* no volume the volume tracker could ask the user for */
+        r->flags |= IORF_BYPASS_VOLTRK;
     send_command(r, (u32)&pd->bdd);
     u32 st = r->status;
     heap_free(m);
     return st;
+}
+
+u32 ios_media_check(u32 drive, struct vrp *v) { return drive_cmd(drive, IOR_MEDIA_CHECK_RESET, v); }
+
+void ios_mount_notify(u32 drive, struct vrp *v)
+{
+    struct aep_mount a;
+    memset(&a, 0, sizeof a);
+    a.h.func = AEP_MOUNT_NOTIFY;
+    a.vrp = (u32)v;
+    a.drive = a.effective = a.actual = drive;
+    broadcast(&a);
 }
 
 /* IOS_Requestor_Service: the file systems' questions about drives */
@@ -1598,8 +1733,9 @@ static void c_requestor(struct irs *p)
         break;
     }
     case IRS_REPLACE_VRP: {
-        /* our choice: one VRP per drive for good; a verify that found the
-         * same volume needs nothing, a new one keeps the drive's VRP */
+        struct irs_vrp_replace *q = (void *)p;
+        if (!(q->flags & IRS_V_G_CHAR))
+            ios_replace_vrp(q->designtr, q->flags, vrp_known(q->old_vrp), vrp_known(q->new_vrp));
         break;
     }
     case IRS_GET_DRVINFO: {
@@ -1612,7 +1748,7 @@ static void c_requestor(struct irs *p)
     }
     case IRS_MEDIA_CHECK_RESET: {
         struct irs_media_check *q = (void *)p;
-        u32 st = drive_cmd(q->designtr, IOR_MEDIA_CHECK_RESET);
+        u32 st = ios_media_check(q->designtr, vrp_known(q->vrp));
         if (st == IORS_NO_DEVICE)
             p->result = IRS_V_G_NO_DEVICE;
         else if (st != IORS_SUCCESS)
@@ -1631,7 +1767,12 @@ static void c_requestor(struct irs *p)
         q->drivemap = m;
         break;
     }
-    case IRS_QUERY_VOLUME_LOCK: case IRS_MOUNT_NOTIFY: case IRS_REAL_MODE_HANDOFF:
+    case IRS_MOUNT_NOTIFY: {
+        struct irs_mount *q = (void *)p;
+        ios_mount_notify(q->drive, (struct vrp *)q->vrp);
+        break;
+    }
+    case IRS_QUERY_VOLUME_LOCK: case IRS_REAL_MODE_HANDOFF:
     case IRS_SET_CUR_FLP_UNIT:
         break;                      /* nothing for IOS to do (our choice) */
     default: {
@@ -1772,6 +1913,7 @@ void ios_poll(void)
         }
     }
     in_poll = 0;
+    thawed();
 }
 
 void ios_timer(void)
@@ -1819,20 +1961,38 @@ static void s_send_next(struct sregs *f)
 static void s_signal(struct sregs *f) { vmm_signal_semaphore(f->eax); }
 static void s_idle(struct sregs *f) { f->eax = 0; }
 
-/* IOSMapIORSToI24: EAX = IORS code, ECX = function */
+/* IOSMapIORSToI24: EAX = IORS code, ECX = function (only a media error
+ * asks: a read or something else). The answers of Windows 98 SE's service
+ * for every code of ior.h: the INT 24h code in the low byte, the byte
+ * above it as SE gives it */
 static void s_map_i24(struct sregs *f)
 {
-    u32 s = f->eax & 0xFF;
-    f->eax = s == IORS_WRITE_PROTECT ? 0 : s == IORS_NOT_READY || s == IORS_NO_DEVICE ? 2 :
-             s == IORS_INVALID_SECTOR ? 8 : s == IORS_INVALID_COMMAND ? 3 : 0x0C;
+    switch (f->eax) {
+    case IORS_SUCCESS: f->eax = 0; break;
+    case IORS_INVALID_SECTOR: f->eax = 0x0408; break;
+    case IORS_MEDIA_ERROR: f->eax = f->ecx ? 0x100A : 0x100B; break;
+    case IORS_INVALID_COMMAND: f->eax = 0x0103; break;
+    case IORS_NO_DEVICE: f->eax = 0x0101; break;
+    case IORS_NO_MEDIA:
+    case IORS_NOT_READY: f->eax = 0x8002; break;
+    case IORS_UNCERTAIN_MEDIA:
+    case IORS_WRONG_MEDIA: f->eax = 0x010F; break;
+    case IORS_WRITE_PROTECT: f->eax = 0x0300; break;
+    default: f->eax = 0x010C; break;
+    }
 }
 
-/* IOSMapIORSToI21: ECX = IORS code */
+/* IOSMapIORSToI21: ECX = IORS code. Also as SE's service answers: 0B0h
+ * and up are INT 21h's lock and eject errors. (For success, which nobody
+ * asks about, SE's gives 14h.) */
 static void s_map_i21(struct sregs *f)
 {
-    u32 s = f->ecx & 0xFF;
-    f->eax = s == IORS_SUCCESS ? 0 : s == IORS_WRITE_PROTECT ? 0x13 : s == IORS_NOT_READY ? 0x15 :
-             s == IORS_NO_DEVICE ? 0x0F : s == IORS_INVALID_SECTOR ? 0x1B : s == IORS_INVALID_COMMAND ? 0x16 : 0x1F;
+    static const u8 t[0x1C] = {     /* from IORS_INVALID_SECTOR (10h) */
+        0x1B, 0x1F, 0x1F, 0x1F, 0x1E, 0x1F, 0x16, 0x14, 0x15, 0xA3, 0x1F, 0x1F, 0x0B, 0x08, 0x1F, 0x13,
+        0x15, 0x1F, 0xB0, 0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0x1F, 0x28, 0x1F, 0x70,
+    };
+    u32 s = f->ecx;
+    f->eax = s == IORS_SUCCESS ? 0 : s >= 0x10 && s < 0x10 + sizeof t ? t[s - 0x10] : 0x14;
 }
 
 /* IOS_wait: a stall of about us microseconds, spun on the PIT's count
