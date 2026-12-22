@@ -69,11 +69,16 @@ static void up_leave(struct regs *r)
 /* A hardware interrupt for a DOS VM whose client is down in real mode
  * (INT 21h on its behalf, a BIOS call): with a protected-mode handler of
  * its own, the handler gets it, as under the 9x VMM and DPMI 0.9 have it;
- * the real-mode vector otherwise. */
+ * the real-mode vector otherwise. The system client's handler is a Win16
+ * driver's (irq16_push). */
+static int irq16_push(struct regs *r, u8 vec);
+
 int dpmi_rm_irq(struct regs *r, u8 vec)
 {
-    if (!UPCALLS || !H->active || !(r->eflags & EFL_VM) || is_default(vec))
+    if (!H->active || !(r->eflags & EFL_VM) || is_default(vec))
         return 0;
+    if (!UPCALLS)
+        return irq16_push(r, vec);
     return up_enter(r, (u16)H->pmvec_sel[vec], H->pmvec_off[vec], STUB_UPRET);
 }
 

@@ -152,6 +152,10 @@ void dioc_vendor_call(struct regs *r)
         e = 0;
         break;
     }
+    case W98RW_CM_NODE_DRIVER:        /* the device id of the VxD that took a node (WINMM): EBX node -> EBX id */
+        r->ebx = configmg_node_driver(r->ebx);
+        e = r->ebx ? 0 : E_FILE_NOT_FOUND;
+        break;
     case W98RW_VXD_OPEN: {
         char name[16];
         if (!user_str(base + r->esi, name, sizeof name))

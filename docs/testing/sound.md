@@ -367,11 +367,53 @@ MMSYSTEM sends, with its result, and passes it on to the real driver):
   and passes the devices' `MediaResources` name in GETNUMDEVS
   ([cleanroom/mmsystem-drivers.md](../cleanroom/mmsystem-drivers.md#21-driverproc-messages)).
 
-Still different: `SBFM.DRV` asks `midiOutMessage(0, 804h)` while it is
-enabled and gets an error, so its FM device is not listed (SE lists
-"SB16 MIDI Out [330]" and the FM one). From a Win16 program SE answers
-the same call with `MMSYSERR_INVALPARAM` (0Bh) as well, for every device,
-so what SBFM gets during its own load is not known.
+`SBFM.DRV`'s FM device was missing at the time; see
+[below](#sound-blaster-midi-devices-against-windows-98-se).
+
+### Sound Blaster MIDI devices against Windows 98 SE
+
+December 2026: SE's own drivers for a Sound Blaster 16 (`SB16.VXD`), a
+Sound Blaster Pro (`MSSBLST.VXD`), an AdLib (`MSOPL.VXD`) and an MPU-401
+(`MSMPU401.VXD`), on the same QEMU with SE and with win98rw.
+
+Stock QEMU 8.2.2 cannot run `MSSBLST.VXD`: SE's boot log and ours both
+get `DMA not responding` and `CONFIG_START` fails (CR_FAILURE, 13h).
+After a block without auto-initialization a real 8237 has the count
+FFFFh, the terminal count bit set and the channel masked; the model
+starts the block again. It also lacks the DSP's MIDI output command and an MPU-401.
+The patch is in win98helpers (`templates/qemu/mssblst`). With it:
+
+| | Windows 98 SE | win98rw |
+|---|---|---|
+| `SB16.VXD`, midiOut | "SB16 MIDI Out [330]", "Creative Music Synth [220]" | the same |
+| `SB16.VXD`, midiIn | "SB16 MIDI In [330]" | the same |
+| `MSSBLST.VXD` | "Sound Blaster Playback (220)", "Sound Blaster Record (220)", "Sound Blaster MIDI output (220" and "MIDI input (220)", the FM synthesizer | the same |
+| `MSOPL.VXD` | "Yamaha OPL2/OPL3 Synthesis", 18 voices on an OPL3 | the same |
+| `MSMPU401.VXD` | "Roland MPU-401" out and in | the same |
+| `MIDI_MAPPER` | the FM synthesizer | the same |
+| bytes at the MPU-401 for the same notes | | the same |
+| MPU-401 looped back: three short messages, a system exclusive | 5 events, 8 bytes | the same |
+
+The FM notes are audible in QEMU's recording. SNDTEST `/W` passes on
+`SB16.VXD` and `MSSBLST.VXD`; DSTEST passes on `SB16.VXD`. On `MSSBLST`
+DSTEST stops at check 5, which wants a 16-bit primary buffer: a Sound
+Blaster Pro has 8 bits. `MSSBLST`'s DMA check on starting needs QEMU's
+`-audiodev ...,timer-period=1000`; with the default 10 ms the model moves
+the DMA too late for it. The ES1370 and the YMF744 (86Box) pass SNDTEST
+`/W` and DSTEST as before.
+
+What was wrong in win98rw: devices without an IRQ got no node, 804h was
+not answered, only the wave driver's card was looked at for MIDI,
+`midiOutClose` reset the device first (4 KB at the port), an interrupt
+during a DOS call did not reach a 16-bit handler, and a MIDI input
+callback while the driver was sending overwrote the driver's stack (the
+program ended with a protection fault). Not covered by CI: the last two
+need a card with interrupts.
+
+In CI a last run of SNDTEST (`/M`, `native.img`) has a MIDI-only card
+([MIDIPORT.INF](../../tests/drivers/MIDIPORT.INF): `W16MID.DRV` on a node
+with ports only) and no native wave driver; checks 127-130 look for its
+MIDI device.
 
 ## DirectMusic pins of a WDM driver (F04)
 

@@ -29,7 +29,7 @@ case $suite in
     sound-native|sound-ac97|serial)
         fdconfig='FILES=40'
         case $suite in
-            sound-native) disk native.img -- "${native_boot[@]}" ;;
+            sound-native) stage_native; disk native.img -- "${native_boot[@]}" ;;
             sound-ac97) disk sound.img -- "${sound_boot[@]}" ;;
             serial)
                 disk serial.img -- "${serial_boot[@]}"

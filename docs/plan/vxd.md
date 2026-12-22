@@ -230,7 +230,10 @@ the process handle. Check both results after termination.
 - [ ] ES1688.DRV wave playback on 86Box: after the first IRQ 7 the driver
   clears past its 32 KiB DMA selector (G09b); needs a working Windows 98 SE
   wave control on the same machine first
-- [ ] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
-  SB16 child drivers (msopl, msmpu401)
+- [x] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
+  SB16 child drivers (msopl, msmpu401). Done (#562): the CR_FAILURE is
+  QEMU's DMA model, Windows 98 SE answers the same there; on a corrected
+  one all three drivers start and give
+  [SE's devices](../testing/sound.md#sound-blaster-midi-devices-against-windows-98-se)
 - [ ] Selectors as in 9x (flat code 28h, data 30h), if some VxD relies on
   them

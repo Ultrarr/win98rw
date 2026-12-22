@@ -98,5 +98,5 @@ int parse_isa_resources(const char *s, struct isa_res *r)
         else
             return 0;
     }
-    return r->nio && r->irq != 0xFF;
+    return r->nio != 0;             /* an AdLib (MIDI.INF *PNPB020) has ports only */
 }

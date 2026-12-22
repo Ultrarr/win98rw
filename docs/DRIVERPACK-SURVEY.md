@@ -197,8 +197,7 @@ missing; they say nothing about whether a driver that links runs.
 
 Failures observed at run time with drivers that link are tracked where
 they were seen, not here: Rage Pro with BASE on the first desktop and
-ATIR3's video memory size ([plan/display.md](plan/display.md)),
-`MSSBLST.VXD` on an SB16 ([plan/vxd.md](plan/vxd.md#other-open-issues)).
+ATIR3's video memory size ([plan/display.md](plan/display.md)).
 
 ## INF directives
 

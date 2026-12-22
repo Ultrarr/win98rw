@@ -804,6 +804,25 @@ static void check_native_midi(void)
     say("SNDTEST: native MIDI device and mixer\r\n");
 }
 
+/* /M: a MIDI port that is a card of its own (native.img: W16MID.DRV on
+ * TESTVXD.VXD's node without an IRQ, tests/drivers/MIDIPORT.INF) without a
+ * 16-bit wave driver. The driver asked MMSYSTEM for its VxD's id
+ * while it was enabled. */
+static void check_midi_card(void)
+{
+    MIDIOUTCAPSA c;
+    CHECK(127, midiOutGetNumDevs() == 1 && midiInGetNumDevs() == 1 && midiOutGetDevCapsA(0, &c, sizeof c) == 0 &&
+          !lstrcmpA(c.szPname, "W16MID synth"), "the MIDI-only card's devices");
+    HMIDIOUT h;
+    CHECK(128, midiOutOpen(&h, 0, 0, 0, 0) == 0, "midiOutOpen of the MIDI-only card");
+    midiOutShortMsg(h, 0x7F3C90);
+    CHECK(129, midiOutMessage(h, DRV_USER + 1, 0, 0) == 0x7F3C90, "a message to the MIDI-only card");
+    CHECK(130, midiOutMessage(h, DRV_USER + 6, 0, 0) == 0x01007A57, "DRV_QUERYDRIVERIDS from the driver");
+    midiOutClose(h);
+    say("SNDTEST: MIDI-only card: PASS\r\n");
+}
+
+static int midi_card;    /* /M */
 static int wave_only;    /* /W: no timer checks (comparing a sound driver with Windows 98 on an emulator) */
 
 void __stdcall start(void)
@@ -814,6 +833,12 @@ void __stdcall start(void)
             testmode = 1;
         else if (p[0] == '/' && (p[1] | 0x20) == 'w')
             wave_only = 1;
+        else if (p[0] == '/' && (p[1] | 0x20) == 'm')
+            midi_card = 1;
+    if (midi_card) {
+        check_midi_card();
+        ExitProcess(0);
+    }
     ours = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_LoadDriver") != NULL;
     if (!wave_only)
         check_timers();

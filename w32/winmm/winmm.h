@@ -220,6 +220,7 @@ int n16_midi_count(void);               /* 0 unless the native backend plays */
 void n16_midi_caps(int i, MIDIOUTCAPSA *c);
 int n16_midi_open(int i);               /* MMSYSERR_* */
 void n16_midi_close(int i);
+void n16_midi_drop(int i);
 void n16_midi_short(int i, u32 m);      /* a whole message, status first */
 int n16_midi_long(int i, const u8 *d, u32 n);
 void n16_midi_reset(int i);

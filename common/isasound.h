@@ -17,8 +17,8 @@ struct isa_sound parse_isa_sound(const char *s, enum sound_policy policy);
 
 /* "IO 220-22F,388-38B,330-331 IRQ 7 DMA 1": a legacy device's resources
  * as DRVINST writes them (the Enum key's Resources value; hex ports,
- * decimal IRQ and DMA). At most 4 port ranges and 2 DMA channels; the
- * IRQ is required, 0xFF without one. 1 if it reads, else 0. */
+ * decimal IRQ and DMA). At most 4 port ranges and 2 DMA channels; a port
+ * range is required, irq is 0xFF without one. 1 if it reads, else 0. */
 struct isa_res {
     uint16_t io[4], iolen[4];
     uint8_t nio, irq, dma[2], ndma;

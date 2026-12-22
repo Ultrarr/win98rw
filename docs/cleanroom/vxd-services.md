@@ -1059,7 +1059,11 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    threads), so when such a handler (its code selector is 16-bit) takes
    an interrupt that stopped 32-bit code, the host runs it on a 16-bit
    stack of its own with a frame that returns to a 16-bit host stub,
-   which restores the interrupted state; interrupting 16-bit code on a
+   which restores the interrupted state. The same holds for an interrupt
+   that stops V86 code, DOS or the BIOS working for the client: in
+   Windows the VM's protected-mode handler gets it whatever mode the VM
+   is in. Without that `MSSBLST.DRV` missed the end of a DMA block that
+   fell into a DOS call and never gave its buffers back. Interrupting 16-bit code on a
    16-bit stack, it gets its 16-bit frame there. The handler sends its
    EOI to the real PIC (IOPL 3), which VPICD never sees, so the return
    from the handler counts as the system VM's virtual EOI: a VxD that
@@ -1614,7 +1618,8 @@ driver, Packet9x/VXD/Read.c); not documented in our sources:
 `_VWIN32_CloseVxDHandle`'s register (we take EAX, as for the other two)
 and `_VWIN32_WaitSingleObject`'s (left unimplemented). The boot log's
 registers come from [mssndsys] (`Write_Boot_Log`: EDX = the string, ECX
-= its length) and [vxdwraps.h] (`Open_Boot_Log` returns a DWORD, "0 means
+= its length; observed: `MSSBLST.VXD` passes 0 for a text that ends with
+a NUL) and [vxdwraps.h] (`Open_Boot_Log` returns a DWORD, "0 means
 success"); what Windows 98 writes them to is not documented here. Everything not
 listed logs "not implemented" with carry set.
 
@@ -1645,7 +1650,7 @@ does before the shell has started: no appy time, no posted messages.
 | SHELL 4 `SHELL_Message` (EBX VM, EAX MB_ flags, ECX text, EDI caption or 0, ESI callback or 0, EDX reference data) | logged like `SYSMODAL_Message`; CF clear, EAX = a handle. The box counts as closed at once with the same answer: the callback runs later, from a global event, with EAX = that answer, EBX = the VM given and EDX = the reference data. CF set when 16 messages wait for their callbacks |
 | VKD 3 `Local_Enable_Hot_Key`, 4 `Local_Disable_Hot_Key` (EAX key, EBX VM) | nothing to change (our keys never fire); a handle that `Define_Hot_Key` did not give is logged. No return value |
 | VMM 188h `Open_Boot_Log` | EAX = 0 (success) |
-| VMM 189h `Write_Boot_Log` (EDX text, ECX length) | the text, up to 159 bytes and the first NUL, ends of lines dropped, goes to the kernel's log as one `bootlog:` line (`C:\W98RW.LOG` with LOGFILE on); there is no `BOOTLOG.TXT` (our choice) |
+| VMM 189h `Write_Boot_Log` (EDX text, ECX length, 0 = up to the NUL) | the text, up to 159 bytes and the first NUL, ends of lines dropped, goes to the kernel's log as one `bootlog:` line (`C:\W98RW.LOG` with LOGFILE on); there is no `BOOTLOG.TXT` (our choice) |
 | VMM 18Ah `Close_Boot_Log` | nothing |
 
 **Ring-0 event handles.** KERNEL32's `OpenVxDHandle(hEvent)` returns

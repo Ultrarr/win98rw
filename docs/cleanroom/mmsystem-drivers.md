@@ -162,7 +162,11 @@ from the Win95 DDK reference and observed use:
 - **Begin_Nest_Exec / End_Nest_Exec**: nested execution runs in protected
   mode when a protected-mode application runs in the VM, on a locked PM
   stack, whatever mode the VM was in when the event came; End_Nest_Exec
-  returns to the mode, registers and stack saved by Begin. Nested calls
+  returns to the mode, registers and stack saved by Begin. A callback on
+  that stack can interrupt the driver in a call of ours, so what W16HOST
+  calls back in turn (the MIDI input entry, 5.3) stays on the stack the
+  callback came on. `timeGetTime` for 16-bit code only reads the clock:
+  WINMM's pump would enter the driver again. Nested calls
   inside nested execution use the stack below the current one.
   `Simulate_Far_Call` and friends address the PM client stack (16- or
   32-bit by the B bit of SS).
@@ -184,9 +188,10 @@ Both are started at the end of the boot like the BLASTER node. Vendor API
 Which drivers: the wave driver itself when it exports `modMessage` or
 `mxdMessage`, then the files of the card's `Drivers\midi` and
 `Drivers\mixer` keys (loaded and opened through their `DriverProc` like
-the wave driver), then `W98RW_DRV16MORE=FILE.DRV` (by hand, for tests).
-Each gets `DRVM_INIT` and `DRVM_ENABLE` with the devnode, like the wave
-entry points.
+the wave driver), then `W98RW_DRV16MORE=FILE.DRV` (by hand, for tests),
+then the `Drivers\midi` files of every other `MEDIA` key. Each gets
+`DRVM_INIT` and `DRVM_ENABLE` with the devnode of its own card, like the
+wave entry points. Mixer lines come from the wave driver's card only.
 
 ### 5.1 `modMessage`
 
@@ -195,7 +200,7 @@ entry points.
 | 1 `MODM_GETNUMDEVS` | p1 = devnode | |
 | 2 `MODM_GETDEVCAPS` | p1 = `MDEVICECAPSEX` and p2 = devnode, or p1 = `MIDIOUTCAPS`, p2 = size | as for wave (2.3) |
 | 3 `MODM_OPEN` | dwUser = 16:16 DWORD the driver puts its instance in; p1 = `MIDIOPENDESC` (`WORD hMidi; DWORD dwCallback, dwInstance; WORD uMappedDeviceID; DWORD dnDevNode, cIds`: dnDevNode at offset 12, as SE passes it), p2 = flags | we open with `CALLBACK_NULL`; SB16SND answers `MMSYSERR_BADDEVICEID` (2) when dnDevNode is not its node |
-| 4 `MODM_CLOSE` | | |
+| 4 `MODM_CLOSE` | | `midiOutClose` sends it alone, without `MODM_RESET` (observed on SE); for a program that ended with the device open WINMM resets first (our choice) |
 | 5 / 6 `MODM_PREPARE` / `UNPREPARE` | p1 = `MIDIHDR`, p2 = size | `MMSYSERR_NOTSUPPORTED`: MMSYSTEM marks it prepared itself |
 | 7 `MODM_DATA` | p1 = the message, status in the low byte | a whole message: running status is filled in before |
 | 8 `MODM_LONGDATA` | p1 = `MIDIHDR` (Windows 95 layout, 64 bytes: data, length, recorded, user, flags, next, reserved, offset, 8 reserved), p2 = size | done when the driver sets `MHDR_DONE` (1) |
@@ -208,6 +213,31 @@ passes them on with their numbers as they are.
 The devices come before WINMM's own (the chips belong to the driver):
 with a native driver that has MIDI devices, WINMM lists only those, as
 with a WDM driver's MIDI pin.
+
+### 5.2 Which devices, and in which order
+
+Observed on Windows 98 SE with `SB16.VXD` (`SB16SND.DRV`, `SBFM.DRV`) and
+with `MSSBLST.VXD`, `MSOPL.VXD` and `MSMPU401.VXD`
+([testing/sound.md](../testing/sound.md#sound-blaster-midi-devices-against-windows-98-se)):
+
+- An AdLib (`*PNPB020`, `MSOPL.DRV`) and an MPU-401 (`*PNPB006`,
+  `MSMPU401.DRV`) are cards of their own next to the Sound Blaster. They
+  are there without any wave driver too, so WINMM hosts them also when
+  another backend plays, unless `W98RW_SOUND` names one.
+- A card whose node has a problem (its VxD did not start) has no devices.
+- The devices of the driver loaded last come first: "Roland MPU-401"
+  before "Yamaha OPL2/OPL3 Synthesis", "SB16 MIDI Out [330]" before
+  "Creative Music Synth [220]".
+- `MIDI_MAPPER` plays on the first device that is not a port
+  (`MOD_MIDIPORT`), the FM synthesizer here. `W98RW_MIDI=mpu` takes the
+  port.
+- `DRV_QUERYDRIVERIDS` (804h) through `midiOutMessage` or `midiInMessage`:
+  p1 = 16:16 WORD array, p2 = 16:16 WORD with its room. The first WORD
+  gets the device id of the VxD that took the device's node, the count
+  becomes 1; with a count of 0 nothing is written. While a driver gets
+  `DRVM_ENABLE`, device 0 is its own: `SBFM.DRV`, `MSOPL.DRV` and
+  `MSMPU401.DRV` ask then, get their VxD's PM API entry with the id, and
+  have no devices if the call fails.
 
 ### 5.3 `midMessage`
 

@@ -143,11 +143,13 @@ struct dpmi_host {
     u32 open_lin, open_len;         /* KERNEL32's code that may be preempted (325h) */
     u16 nest_sel;
     /* 16-bit hardware interrupt handlers of the system client (Win16
-     * drivers) interrupting 32-bit code: run on a 16-bit stack of their
-     * own with a 16-bit frame; the interrupted state is kept here */
+     * drivers) interrupting 32-bit or V86 code: run on a 16-bit stack of
+     * their own (own) with a 16-bit frame; the interrupted state is kept
+     * here, all the registers of V86 code in irq16_rm */
     u16 irq16_sel;
     u32 ni16;
-    struct { u32 eip, cs, eflags, ss, esp, irq; } i16[8];
+    struct { u32 eip, cs, eflags, ss, esp, irq; u8 own, v86; } i16[8];
+    struct regs irq16_rm;
     u16 ldt_ro_sel;                 /* the "MS-DOS" extensions' LDT selector, 0 none yet */
     u8 ldt_shared;                  /* the LDT's pages are open to ring 3 (until the host goes) */
     int active;                     /* a client runs */
