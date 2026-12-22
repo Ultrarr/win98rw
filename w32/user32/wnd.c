@@ -162,6 +162,13 @@ static int subclassed(struct wnd *w)
     return w->cls && w->proc != w->cls->wc.lpfnWndProc;
 }
 
+/* a dialog box: DefDlgProc calls the program's dialog procedure first,
+ * with every message */
+static int has_dlgproc(struct wnd *w)
+{
+    return w->proc == DefDlgProcA && w->nextra >= DWL_DLGPROC + 4 && IS_PRIVATE(*(DLGPROC *)(w->extra + DWL_DLGPROC));
+}
+
 LRESULT wsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp)
 {
     LRESULT r = 0;
@@ -181,7 +188,7 @@ int wsend_x(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESUL
      * DefDlgProc, the old procedure from a subclass), which is not in this
      * address space. */
     if (w->tid && w->tid != MET() &&
-        (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m) || subclassed(w)))
+        (IS_PRIVATE(w->proc) || w->pid == ME() || xsend_ok(m) || subclassed(w) || has_dlgproc(w)))
         return xsend(w, m, wp, lp, f, ms, r);
     *r = w->proc(w->h, m, wp, lp);
     return 1;
