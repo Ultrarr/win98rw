@@ -285,6 +285,8 @@ static HRESULT STDMETHODCALLTYPE f_parse(IShellFolder *t, HWND h, LPBC bc, LPOLE
         DWORD g = SFGAO_FILESYSTEM | SFGAO_CANCOPY | SFGAO_CANMOVE;
         if (fa & FILE_ATTRIBUTE_DIRECTORY)
             g |= SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
+        else if (path_is_link(p))
+            g |= SFGAO_LINK;
         *attr &= g;
     }
     return *out ? S_OK : E_OUTOFMEMORY;
@@ -367,7 +369,7 @@ static HRESULT STDMETHODCALLTYPE f_attrs(IShellFolder *t, UINT n, LPCITEMIDLIST 
                 if (fa & FILE_ATTRIBUTE_DIRECTORY)
                     g |= SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR | SFGAO_DROPTARGET;
                 else
-                    g |= SFGAO_CANMOVE | SFGAO_CANDELETE | SFGAO_CANRENAME;
+                    g |= SFGAO_CANMOVE | SFGAO_CANDELETE | SFGAO_CANRENAME | (path_is_link(p) ? SFGAO_LINK : 0);
                 if (fa & FILE_ATTRIBUTE_READONLY)
                     g |= SFGAO_READONLY;
                 if (fa & FILE_ATTRIBUTE_HIDDEN)

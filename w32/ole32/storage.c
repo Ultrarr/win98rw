@@ -1807,6 +1807,154 @@ EXPORT HRESULT WINAPI WriteClassStg(IStorage *s, REFCLSID cls)
     return IStorage_SetClass(s, cls);
 }
 
+/* ---- the "\1CompObj" stream: the clipboard format and user type of a
+ * storage's object (MS-OLEDS 2.3.8 CompObjStream) */
+#define COMPOBJ_MARK 0x71B239F4u        /* the wide strings follow */
+static const WCHAR compobj_name[] = { 1, 'C', 'o', 'm', 'p', 'O', 'b', 'j', 0 };
+
+static HRESULT put(IStream *st, const void *p, ULONG n)
+{
+    ULONG did = 0;
+    HRESULT hr = n ? IStream_Write(st, p, n, &did) : S_OK;
+    return FAILED(hr) ? hr : did == n ? S_OK : STG_E_MEDIUMFULL;
+}
+
+static HRESULT get(IStream *st, void *p, ULONG n)
+{
+    ULONG did = 0;
+    HRESULT hr = n ? IStream_Read(st, p, n, &did) : S_OK;
+    return FAILED(hr) ? hr : did == n ? S_OK : STG_E_READFAULT;
+}
+
+/* a string with its length, the NUL counted (none: length 0); of size
+ * wide ? 2 : 1 bytes a character */
+static HRESULT put_str(IStream *st, const void *s, DWORD chars, int wide)
+{
+    HRESULT hr = put(st, &chars, 4);
+    return FAILED(hr) ? hr : put(st, s, chars << wide);
+}
+
+/* a string out of the stream in task memory, always ended by a NUL */
+static HRESULT get_str(IStream *st, void **out, DWORD n, int wide)
+{
+    *out = NULL;
+    if (n > 0x10000)
+        return STG_E_DOCFILECORRUPT;
+    u8 *p = CoTaskMemAlloc((n + 1) << wide);
+    if (!p)
+        return E_OUTOFMEMORY;
+    memset(p, 0, (n + 1) << wide);
+    HRESULT hr = get(st, p, n << wide);
+    if (FAILED(hr))
+        CoTaskMemFree(p);
+    else
+        *out = p;
+    return hr;
+}
+
+EXPORT HRESULT WINAPI WriteFmtUserTypeStg(IStorage *s, CLIPFORMAT cf, LPOLESTR type)
+{
+    if (!s)
+        return E_INVALIDARG;
+    STATSTG ss;
+    HRESULT hr = IStorage_Stat(s, &ss, STATFLAG_NONAME);
+    if (FAILED(hr))
+        return hr;
+    char fmt[256], prog[256], *utype = NULL;
+    WCHAR wfmt[256];
+    LPOLESTR wprog = NULL;
+    /* a registered format goes by its name, a predefined one by its number */
+    int nfmt = cf >= 0xC000 ? GetClipboardFormatNameA(cf, fmt, sizeof fmt) : 0;
+    DWORD none = 0, std[2] = { 0xFFFFFFFFu, cf }, mark = COMPOBJ_MARK;
+    if (cf >= 0xC000 && !nfmt)
+        return DV_E_CLIPFORMAT;
+    int ntype = type ? WideCharToMultiByte(CP_ACP, 0, type, -1, NULL, 0, NULL, NULL) : 0;
+    if (ntype > 0) {
+        utype = CoTaskMemAlloc((ULONG)ntype);
+        if (!utype)
+            return E_OUTOFMEMORY;
+        WideCharToMultiByte(CP_ACP, 0, type, -1, utype, ntype, NULL, NULL);
+    }
+    if (FAILED(ProgIDFromCLSID(&ss.clsid, &wprog)))
+        wprog = NULL;
+    int nprog = wprog ? WideCharToMultiByte(CP_ACP, 0, wprog, -1, prog, sizeof prog, NULL, NULL) : 0;
+    IStream *st = NULL;
+    hr = IStorage_CreateStream(s, compobj_name, STGM_CREATE | STGM_READWRITE | STGM_SHARE_EXCLUSIVE, 0, 0, &st);
+    if (SUCCEEDED(hr)) {
+        static const DWORD head[3] = { 0xFFFE0001u, 0x00000A03u, 0xFFFFFFFFu };
+        hr = put(st, head, sizeof head);
+        if (SUCCEEDED(hr)) hr = put(st, &ss.clsid, sizeof ss.clsid);
+        if (SUCCEEDED(hr)) hr = put_str(st, utype, (DWORD)ntype, 0);
+        if (SUCCEEDED(hr)) hr = nfmt ? put_str(st, fmt, (DWORD)nfmt + 1, 0) : cf ? put(st, std, 8) : put(st, &none, 4);
+        if (SUCCEEDED(hr)) hr = put_str(st, prog, (DWORD)nprog, 0);
+        if (SUCCEEDED(hr)) hr = put(st, &mark, 4);
+        if (SUCCEEDED(hr)) hr = put_str(st, type, ntype > 0 ? (DWORD)lstrlenW(type) + 1 : 0, 1);
+        if (SUCCEEDED(hr)) {
+            int n = nfmt ? MultiByteToWideChar(CP_ACP, 0, fmt, -1, wfmt, 256) : 0;
+            hr = nfmt ? put_str(st, wfmt, (DWORD)n, 1) : cf ? put(st, std, 8) : put(st, &none, 4);
+        }
+        if (SUCCEEDED(hr)) hr = put_str(st, wprog, nprog ? (DWORD)lstrlenW(wprog) + 1 : 0, 1);
+        IStream_Release(st);
+    }
+    CoTaskMemFree(utype);
+    CoTaskMemFree(wprog);
+    return hr;
+}
+
+EXPORT HRESULT WINAPI ReadFmtUserTypeStg(IStorage *s, CLIPFORMAT *cf, LPOLESTR *type)
+{
+    if (!s)
+        return E_INVALIDARG;
+    IStream *st = NULL;
+    HRESULT hr = IStorage_OpenStream(s, compobj_name, NULL, STGM_READ | STGM_SHARE_EXCLUSIVE, 0, &st);
+    if (FAILED(hr))
+        return hr;
+    u8 head[28];
+    char *a = NULL, *fmt = NULL;
+    WCHAR *w = NULL;
+    DWORD n = 0, id = 0;
+    CLIPFORMAT f = 0;
+    hr = get(st, head, sizeof head);
+    if (SUCCEEDED(hr)) hr = get(st, &n, 4);
+    if (SUCCEEDED(hr)) hr = get_str(st, (void **)&a, n, 0);
+    if (SUCCEEDED(hr)) hr = get(st, &n, 4);
+    if (SUCCEEDED(hr) && n >= 0xFFFFFFFEu) {
+        hr = get(st, &id, 4);
+        f = (CLIPFORMAT)id;
+    } else if (SUCCEEDED(hr) && n) {
+        hr = get_str(st, (void **)&fmt, n, 0);
+        if (SUCCEEDED(hr) && !(f = (CLIPFORMAT)RegisterClipboardFormatA(fmt)))
+            hr = DV_E_CLIPFORMAT;
+    }
+    /* the wide name when the stream has one (older files end sooner) */
+    if (SUCCEEDED(hr) && SUCCEEDED(get(st, &n, 4)) && n <= 0x10000) {
+        char *prog = NULL;
+        DWORD mark = 0;
+        if (SUCCEEDED(get_str(st, (void **)&prog, n, 0)) && SUCCEEDED(get(st, &mark, 4)) && mark == COMPOBJ_MARK &&
+            SUCCEEDED(get(st, &n, 4)) && n)
+            get_str(st, (void **)&w, n, 1);
+        CoTaskMemFree(prog);
+    }
+    IStream_Release(st);
+    if (SUCCEEDED(hr) && !w && a) {
+        int k = MultiByteToWideChar(CP_ACP, 0, a, -1, NULL, 0);
+        w = CoTaskMemAlloc((ULONG)k * sizeof(WCHAR));
+        if (w)
+            MultiByteToWideChar(CP_ACP, 0, a, -1, w, k);
+        else
+            hr = E_OUTOFMEMORY;
+    }
+    CoTaskMemFree(a);
+    CoTaskMemFree(fmt);
+    if (SUCCEEDED(hr) && cf)
+        *cf = f;
+    if (SUCCEEDED(hr) && type)
+        *type = w;
+    else
+        CoTaskMemFree(w);
+    return hr;
+}
+
 EXPORT HRESULT WINAPI ReadClassStm(IStream *s, CLSID *cls)
 {
     if (!s || !cls)

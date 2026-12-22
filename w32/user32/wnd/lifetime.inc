@@ -84,8 +84,12 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     w->menu = menu;
     if (title && !IS_INTRESOURCE(title))
         wnd_set_text(w, title);
+    int show = SW_SHOW;
     if (!(style & WS_CHILD)) {
         if (x == (int)CW_USEDEFAULT) {
+            /* with a default place y says how to show a WS_VISIBLE window
+             * (CreateWindow in the SDK); 0 leaves it hidden */
+            if (y != (int)CW_USEDEFAULT && !(style & WS_POPUP)) show = y;
             x = 16 + (cascade % 8) * 24;
             y = 16 + (cascade % 8) * 24;
             cascade++;
@@ -157,7 +161,7 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
     if ((style & WS_CHILD) && !(ex & WS_EX_NOPARENTNOTIFY) && parent != desktop)
         SendMessageA(parent->h, WM_PARENTNOTIFY, MAKEWPARAM(WM_CREATE, (u32)menu), (LPARAM)w->h);
     if (style & WS_VISIBLE)
-        ShowWindow(w->h, (style & WS_MINIMIZE) ? SW_SHOWMINIMIZED : SW_SHOW);
+        ShowWindow(w->h, (style & WS_MINIMIZE) ? SW_SHOWMINIMIZED : show);
     return w->h;
 }
 

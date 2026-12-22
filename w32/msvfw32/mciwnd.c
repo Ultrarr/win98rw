@@ -616,7 +616,7 @@ static HWND create(HWND parent, HINSTANCE inst, DWORD style, const char *file)
         return NULL;
     if (!(style & 0xFFFF0000))
         style |= parent ? WS_CHILD | WS_BORDER | WS_VISIBLE : WS_OVERLAPPEDWINDOW | WS_VISIBLE;
-    return CreateWindowExA(0, "MCIWndClass", "", style, CW_USEDEFAULT, 0, 200, 100, parent, NULL,
+    return CreateWindowExA(0, "MCIWndClass", "", style, CW_USEDEFAULT, CW_USEDEFAULT, 200, 100, parent, NULL,
                            inst ? inst : GetModuleHandleA(NULL), (LPVOID)file);
 }
 

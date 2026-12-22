@@ -29,6 +29,9 @@ Done:
   OLE32, OLEAUT32, VERSION, CFGMGR32, SETUPAPI, WSOCK32 (no network),
   WINSPOOL (no printers) (#65, #77, #125), and the WebBrowser control
   as a stub with an empty page (SHDOCVW, #136, for Winamp's Minibrowser).
+  A rich edit control of Windows 98 (RICHED20 on CRTDLL) finds the OLE
+  container calls it asks for: WordPad starts and edits text. Links,
+  servers in other processes and OLE 1 objects in RTF are missing.
   `APPTEST` and `COMTEST` check them in CI without third-party files.
 - Flat thunks from Win32 programs to their 16-bit DLLs (`QT_Thunk`,
   thunk compiler pairs), with the Win16 KERNEL, USER, GDI and SETUPX

@@ -478,6 +478,19 @@ EXPORT HRESULT WINAPI CLSIDFromProgID(LPCOLESTR prog, LPCLSID c)
 
 EXPORT HRESULT WINAPI CLSIDFromProgIDEx(LPCOLESTR prog, LPCLSID c) { return CLSIDFromProgID(prog, c); }
 
+/* s as a wide string in task memory */
+static HRESULT co_wide(const char *s, LPOLESTR *out)
+{
+    int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
+    if (n <= 0)
+        return E_UNEXPECTED;
+    *out = CoTaskMemAlloc(n * sizeof(WCHAR));
+    if (!*out)
+        return E_OUTOFMEMORY;
+    MultiByteToWideChar(CP_ACP, 0, s, -1, *out, n);
+    return S_OK;
+}
+
 EXPORT HRESULT WINAPI ProgIDFromCLSID(REFCLSID c, LPOLESTR *out)
 {
     if (!out)
@@ -489,14 +502,29 @@ EXPORT HRESULT WINAPI ProgIDFromCLSID(REFCLSID c, LPOLESTR *out)
     guid_key(key, "CLSID\\", c, "\\ProgID");
     if (read_default(key, s, sizeof s) != ERROR_SUCCESS)
         return REGDB_E_CLASSNOTREG;
-    int n = MultiByteToWideChar(CP_ACP, 0, s, -1, NULL, 0);
-    if (n <= 0)
+    return co_wide(s, out);
+}
+
+/* a class's name for people: the full one (its CLSID key's default value),
+ * the short one or the program's (its AuxUserType\\2 and \\3 keys) */
+EXPORT HRESULT WINAPI OleRegGetUserType(REFCLSID c, DWORD form, LPOLESTR *out)
+{
+    static const char *const sub[] = { "", "\\AuxUserType\\2", "\\AuxUserType\\3" };
+    if (!out)
+        return E_POINTER;
+    *out = NULL;
+    if (!c || form < USERCLASSTYPE_FULL || form > USERCLASSTYPE_APPNAME)
+        return E_INVALIDARG;
+    char key[200], s[256];
+    HKEY k;
+    guid_key(key, "CLSID\\", c, "");
+    if (RegOpenKeyExA(HKEY_CLASSES_ROOT, key, 0, KEY_READ, &k) != ERROR_SUCCESS)
         return REGDB_E_CLASSNOTREG;
-    *out = CoTaskMemAlloc(n * sizeof(WCHAR));
-    if (!*out)
-        return E_OUTOFMEMORY;
-    MultiByteToWideChar(CP_ACP, 0, s, -1, *out, n);
-    return S_OK;
+    RegCloseKey(k);
+    guid_key(key, "CLSID\\", c, sub[form - USERCLASSTYPE_FULL]);
+    if (read_default(key, s, sizeof s) != ERROR_SUCCESS)
+        return REGDB_E_READREGDB;
+    return co_wide(s, out);
 }
 
 /* ------------------------------------------------------ process end */
