@@ -109,12 +109,19 @@ stage_windows() {
     printf '[boot]\r\nshell=COMMAND.COM\r\n\r\n[386Enh]\r\n' > "$win/SYSTEM.INI"
     cp "$b/SYSTEM.DAT" "$b/USER.DAT" "$win/"
     "$b/host/drvinst" /Q /D "$win" "$src/TESTDRV.INF" '*PNPB003'
-    "$b/host/drvinst" /Q /D "$win" "$root/tests/drivers/MIDIPORT.INF" '*W98RW02'
     "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/directx/DIRECTX.INF"
     "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shdocvw/SHDOCVW.INF"
     "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/w32/shell32/SHELL32.INF"
     "$b/host/drvinst" /Q /D "$win" /S DefaultInstall "$root/tests/registry/SETTINGS.INF"
     cp -r "$win/SYSTEM.INI" "$win/SYSTEM.DAT" "$win/USER.DAT" "$win/SYSTEM" "$win/INF" "$set/"
+}
+
+# native.img's configuration: also MIDIPORT.INF, a card with only a MIDI
+# port. Not in the common one: every other sound test would list its device
+stage_native() {
+    cp -r "$win" "$tmp/midiwin"
+    "$b/host/drvinst" /Q /D "$tmp/midiwin" "$root/tests/drivers/MIDIPORT.INF" '*W98RW02'
+    cp -r "$tmp/midiwin/SYSTEM.INI" "$tmp/midiwin/SYSTEM.DAT" "$tmp/midiwin/SYSTEM" "$tmp/midiwin/INF" "$tmp/add/"
 }
 
 if [[ ${1:-} == --test ]]; then
@@ -241,6 +248,7 @@ disk rec.img -- '@ECHO OFF' 'W98RW /T TESTVXD.VXD' 'W32RUN RECTEST /T /R' 'SET W
 # by the clock, and W16MID.DRV (MIDI output and input and mixer, in C):
 # SNDTEST, MIDITEST and DSTEST through them, no sound chip needed; last
 # W16MID.DRV as the driver of a card with only a MIDI port (MIDIPORT.INF)
+stage_native
 disk native.img -- "${native_boot[@]}"
 # video.img: GDI and DirectDraw on our chip driver, with QEMU's Cirrus
 # Logic CL-GD5446 (-vga cirrus): as it is, as the older Cirrus chips
