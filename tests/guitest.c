@@ -140,6 +140,35 @@ static INT_PTR CALLBACK answer_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp)
     return TRUE;
 }
 
+/* a message longer than USER32's log line is shown, not only logged */
+static void CALLBACK close_box(HWND h, UINT m, UINT_PTR id, DWORD t)
+{
+    HWND b = FindWindowA("#32770", "GUITEST long");
+    if (b)
+        PostMessageA(b, WM_COMMAND, IDCANCEL, 0);
+}
+
+static void test_popups(void)
+{
+    static char text[600];
+    for (int i = 0; i < 590; i++)
+        text[i] = i % 40 == 39 ? '\n' : 'x';
+    UINT_PTR id = SetTimer(NULL, 0, 200, close_box);
+    MessageBoxA(NULL, text, "GUITEST long", MB_OKCANCEL);
+    KillTimer(NULL, id);
+    /* ShowOwnedPopups shows again just what it hid */
+    HINSTANCE inst = GetModuleHandleA(NULL);
+    HWND o = CreateWindowA("STATIC", "o", WS_POPUP | WS_VISIBLE, 0, 0, 40, 20, NULL, NULL, inst, NULL);
+    HWND a = CreateWindowA("STATIC", "a", WS_POPUP | WS_VISIBLE, 0, 0, 20, 20, o, NULL, inst, NULL);
+    HWND b = CreateWindowA("STATIC", "b", WS_POPUP, 0, 0, 20, 20, o, NULL, inst, NULL);
+    if (!ShowOwnedPopups(o, FALSE) || IsWindowVisible(a) || !IsWindowVisible(o))
+        fail(250, "ShowOwnedPopups: hidden");
+    if (!ShowOwnedPopups(o, TRUE) || !IsWindowVisible(a) || IsWindowVisible(b))
+        fail(251, "ShowOwnedPopups: shown again");
+    DestroyWindow(o);
+    note("long message box, owned popups: PASS");
+}
+
 static void test_global_subclass(void)
 {
     static STARTUPINFOA si;
@@ -1458,6 +1487,7 @@ void __stdcall start(void)
     pump();
     test_class_instances(inst);
     test_global_subclass();
+    test_popups();
     test_processes(inst);
     test_dde();
     test_fault();

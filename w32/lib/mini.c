@@ -87,7 +87,8 @@ int stricmp_(const char *a, const char *b)
 int vsnprintf_(char *buf, unsigned size, const char *f, __builtin_va_list ap)
 {
     unsigned n = 0;
-#define PUT(c) do { if (n + 1 < size) buf[n] = (c); n++; } while (0)
+/* c moves on in the argument also when the buffer is full */
+#define PUT(c) do { char c_ = (c); if (n + 1 < size) buf[n] = c_; n++; } while (0)
     for (; *f; f++) {
         if (*f != '%') { PUT(*f); continue; }
         f++;
