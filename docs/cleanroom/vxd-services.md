@@ -481,6 +481,8 @@ threads are still waiting, or for an invalid handle: **not documented**.
   - `BLOCK_POLL`: do not switch away from the blocked VM unless a
     higher-priority VM must run.
   - `BLOCK_THREAD_IDLE`: the thread counts as idle while waiting.
+- Observed on SE: called with interrupts disabled and flags 5, the
+  service returned with IF set ([VOTEST](../BENCH.md#g10b-caller-state-and-page-faults)).
 - Error reporting: none documented.
 
 ### 3.5 Signal_Semaphore

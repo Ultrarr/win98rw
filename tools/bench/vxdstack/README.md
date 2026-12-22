@@ -27,7 +27,9 @@ do
     make -f Makefile -f "$t/lab.mk" CPU=486 B="$d/$mode" v14-lab
 done
 python3 "$t/bench.py"
+python3 "$t/bench.py" --generate policy
 make -f Makefile -f "$t/lab.mk" CPU=486 B="$d/cost" v14-lab
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$d/policy" v14-lab
 ```
 
 ## Guest disks
@@ -153,6 +155,28 @@ Use B−A for allocation and release, C−B for the stack round trip and
 C−A for both. The intervals exclude painting, scanning, scrubbing and
 logging. Instruction counting measures virtual time. Keep physical
 486 timing and full-system regressions separate.
+
+The `policy` build has seven slots with its own client. A calls the
+worker directly. B allocates one page per call and C also clears it.
+D switches to one page that is kept and E clears that page. F and G
+repeat B and C with eight pages. Seven rounds rotate the order. The
+kernel frees the kept page after the last block and prints how many
+frames the allocator looked at.
+
+```sh
+for mode in policy-control policy
+do
+    kernel="$d/${mode/policy-control/control}"
+    run="$d/timing/$mode"
+    boot_v14 "$run" "$kernel" "$d/policy/V14COST.EXE" "$d/policy/DIOCTEST.VXD" \
+        -icount shift=5,sleep=off
+    python3 "$t/bench.py" "$mode" "$run/guest.log" > "$run/cost.json"
+done
+```
+
+Leave the host idle. With `sleep=off` the guest clock runs ahead while
+the host reads the disk, and ATA requests can time out on a busy host.
+Repeat such a boot. Its log has no timing records.
 
 ## Run a Win32 peer while WAITVXD waits
 
@@ -898,6 +922,65 @@ event. While suspended it must not acknowledge the parent's signal.
 ResumeThread must return one. The first child calls ExitThread and
 the second calls ExitProcess. Keep the first thread handle open while
 the next process starts and check the old exit code again.
+
+## Check the caller's state and page faults
+
+[OWNRVXD](owner.asm) records its registers, selectors, VM, thread and
+buffers before a wait and compares them afterwards. OWNRVXB is the same
+driver under a second name. [VOTEST](owner.c) runs these rounds.
+
+| Round | Calls | What it checks |
+|---|---|---|
+| 0 | One, in the parent | A fault in a VMM service before any wait, on a private stack and on the boot stack |
+| 1 | Two children, two each | State and buffers with equal linear addresses in both processes |
+| 2 | Three | A fault after the wait and one before it, with other calls parked and two posts in one request |
+| 3 | Two | The driver itself writes to a released reply page |
+| 4 | Three | Both kinds of fault after TerminateProcess with code 77 |
+
+Generate both halves of the queue lab, then build and run it.
+
+```sh
+set -e
+t=tools/bench/vxdstack
+d=build/vxdstack
+q="$d/queue"
+vo="$d/owner-runs"
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" VQ_STACK_PAGES=1 \
+    VQ_TRACE_WAIT=0 VQ_RETRY_UNLOAD=0 VQ_PREEMPTIBLE=0 v14-lab vq-runtime vq-owner
+mkdir "$vo"
+(
+    cp build/test.img "$vo/base.img"
+    base="$vo/base.img"
+    mcopy -i "$base@@32256" "$q/OWNRVXB.VXD" ::/
+    V14_EXE=VOTEST V14_DRIVER=OWNRVXD boot_v14 "$vo/control" "$d/control" \
+        "$q/control/VOTEST.EXE" "$q/OWNRVXD.VXD" -accel tcg,tb-size=16
+    python3 "$t/owner_check.py" control "$vo/control/guest.log"
+    for ram in 8 20; do
+        V14_UART=2 V14_RAM="$ram" V14_DLL="$q/KERNEL32.DLL" V14_EXE=VOTEST V14_DRIVER=OWNRVXD \
+            boot_v14 "$vo/rw-$ram" "$q" "$q/VOTEST.EXE" "$q/OWNRVXD.VXD" -accel tcg,tb-size=16
+        python3 "$t/owner_check.py" rw "$vo/rw-$ram/guest.log"
+    done
+)
+```
+
+`control/VOTEST.EXE` runs round 0 only and needs no queue kernel. For
+SE put both VxDs in the root of a [disposable copy](#record-the-se-reference-first)
+and `se/VOTEST.EXE`, which runs round 1 only, in StartUp. Check the log
+with `owner_check.py se` and pass it to the `rw` check with
+`--reference`. `se-freed/VOTEST.EXE` runs round 3 only. SE stops on a
+blue screen in OWNRVXD, so use another copy and take a screen dump.
+
+Each `VO c=` line is one call. `mask` names what changed for the driver
+(1 registers, 2 ESP, 4 DF, 8 selectors, 10h CR3, 20h VM, 40h thread,
+80h DIOCParams, 100h input, 200h stack words), `data` what the client
+found wrong in its buffers and `ctx` in its own x87, FS, TLS or flags.
+`fl` gives IF and DF after and before the wait. `exc` and `at` give the
+exception and its offset in the released page. `VOF` comes from the
+kernel for each recovered fault with the calls still parked (`held`)
+and the posts not yet used (`pending`). Require `held=0` and equal page
+counts in every `VCK`.
 
 ## Compare ordinary DeviceIoControl calls
 

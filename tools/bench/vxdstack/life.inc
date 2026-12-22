@@ -272,7 +272,7 @@ static int vq_close(struct dioc *d, struct regs *r)
         return 0;
     if (q->controlled) {
         VQ(d == q->control && !q->held && !q->pending && !running && vq_empty(&q->chain));
-        VQ(q->parked && q->parked == q->resumed && q->posts == q->resumed);
+        VQ((q->parked || q->owned) && q->parked == q->resumed && q->posts == q->resumed);
         VQ(q->allocated == q->released && q->forced == q->held_at_exit);
         struct vq_state **link = &children;
         while (*link && *link != q)
@@ -289,6 +289,8 @@ static int vq_close(struct dioc *d, struct regs *r)
         kprintf("\nVCK held=0 parked=%u resumed=%u forced=%u pages=%u,%u depth=%u%s",
                 q->parked, q->resumed, q->forced, q->allocated, q->released, q->depth,
                 q->dispatched ? " active=1" : "");
+        if (q->owned)
+            kprintf(" faults=%u", q->faults);
         if (q->suspended) {
             VQ(q->external && q->dispatched == (q->suspended == 2));
             kprintf(" suspended=1");

@@ -644,6 +644,12 @@ return. To support several outstanding calls, give each its own trap
 frame, continuation and fault recovery state. Repeat with another
 address space and check both clients' buffers after resuming.
 
+For [caller state and faults](../BENCH.md#g10b-caller-state-and-page-faults)
+run VOTEST with [both of its drivers](../../tools/bench/vxdstack/README.md#check-the-callers-state-and-page-faults).
+Require zero in `mask`, `data` and `ctx` for every returned call. A
+faulted call must raise C0000005 at the released page, free its own
+stack and leave the other calls and unused posts in place.
+
 For [three simultaneous waiters](../BENCH.md#g10c-three-waiters-on-one-semaphore)
 use [the same binary pair](../../tools/bench/vxdstack/README.md#compare-semaphore-wake-order-with-windows-98-se-g10c)
 on both guests. Start three threads in order, each with a separate
