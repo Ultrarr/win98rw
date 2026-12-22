@@ -230,7 +230,7 @@ Left from H03:
   runs: [a small program's longest pause](../BENCH.md#h03-program-starts) went from 140
   to 22 ms, against 34 ms on SE. It was the code at the end of a process,
   which is now kept together and brought in before the end begins.
-- **The first window** of a program still holds the others up for about 130 ms on the
+- **The first window** of a program still holds the others up for about 130 ms, at worst 290, on the
   same disk (SE 57 ms), once after a cold start: the first use of GDI32's
   line drawing and of a font, inside calls that cannot wait. It needs the
   review of [H08](#system-dll-preemption) for GDI32.

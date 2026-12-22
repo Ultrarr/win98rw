@@ -4143,6 +4143,11 @@ SE's start times vary widely from run to run. Its pauses do less.
   seek each. The first of them in a block of 8 KiB now reads the whole block.
   What is left is the first use of GDI32's line drawing (two reads, about 43 ms)
   and of the bold font (about 64 ms), inside calls that cannot wait.
+- **Spread.** FM.EXE's longest gap varies more than three runs show. After a
+  merge of main, 16 runs of each with three or four machines at a time: the small program's gap
+  138 (145) and 24 (32) ms, FM.EXE's 208 (264) and 126 (288) ms. So
+  FM.EXE's usual gap is shorter, its worst one is not: several of the reads
+  that are left can follow each other without a break.
 - **Cached.** The [bench](#results) with -icount, one run each: start
   and exit 5.510 and 5.450 ms, a window 12.770 and 12.709 ms, FM.EXE 53.494
   and 53.492 ms, memory in use 5012 and 5008 KB.
