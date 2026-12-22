@@ -185,7 +185,7 @@ the process handle. Check both results after termination.
 
 ## Other open issues
 
-- [x] **Done (#PRNO).** SE's `SMARTVSD.VXD` in `IOSUBSYS` opens as `\\.\SMARTVSD`, but
+- [x] **Done ([#553](https://github.com/Ultrarr/win98rw/pull/553)).** SE's `SMARTVSD.VXD` in `IOSUBSYS` opens as `\\.\SMARTVSD`, but
   `SMART_GET_VERSION` and `SMART_RCV_DRIVE_DATA` return success with
   0 bytes. SE returns 24 bytes and the drive's 512 bytes of identity.
   Seen with ESDI_506 and VOLTRACK on the ordinary kernel and the queue
