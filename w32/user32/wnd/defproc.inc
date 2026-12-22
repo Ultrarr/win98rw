@@ -237,7 +237,13 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         SetBkColor((HDC)wp, syscolor(edit ? COLOR_WINDOW : COLOR_BTNFACE));
         return (LRESULT)sysbrush(edit ? COLOR_WINDOW : COLOR_BTNFACE);
     }
-    case WM_GETMINMAXINFO: case WM_SHOWWINDOW: case WM_CANCELMODE:
+    case WM_SHOWWINDOW:                     /* its owner's (ShowOwnedPopups) */
+        if (lp == SW_PARENTCLOSING && !wp)
+            ShowWindow(h, SW_HIDE);
+        else if (lp == SW_PARENTOPENING && wp)
+            ShowWindow(h, SW_SHOWNOACTIVATE);
+        return 0;
+    case WM_GETMINMAXINFO: case WM_CANCELMODE:
         return 0;
     case WM_NOTIFYFORMAT:
         return lp == NF_QUERY ? NFR_ANSI : 0;
