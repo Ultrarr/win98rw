@@ -29,7 +29,7 @@ v14_flags += -DVQ_STACK_PAGES=$(VQ_STACK_PAGES) -DVQ_PREEMPTIBLE=$(VQ_PREEMPTIBL
 .PHONY: vq-guests vq-scale vq-burst vq-runtime
 vq-runtime: $(B)/KERNEL32.DLL
 # Only the queue lab's DLL knows the pending result of thread termination.
-$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o start.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
+$(addprefix $(B)/obj/KERNEL32/w32/kernel32/,thread.o device.o proc.o api.o exc.o start.o file.o): $(B)/obj/KERNEL32/w32/kernel32/%.o: $(v14_src)/%.c $(v14_src)/k32.h $(v14_tools)/lab.mk
 	@mkdir -p $(@D)
 	$(MINGW) $(filter-out -Wl% -s,$(KERNEL32_FLAGS)) -Iw32/kernel32 $(PE_EXTRA) $(DEPFLAGS) -c -o $@ $<
 .PHONY: vq-life
@@ -123,6 +123,19 @@ $(B)/RACEVXD.VXD: $(v14_tools)/race.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -f elf32 -w+all -o $(B)/race.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/race.elf $(B)/race.o
 	python3 tools/mkvxd.py --dynamic $(B)/race.elf $@ RACEVXD
+
+# Disk waits, shared owners, late and missing posts at process exit.
+.PHONY: vq-tail
+vq-tail: $(B)/VTTEST.EXE $(B)/lost/VTTEST.EXE $(B)/TAILVXD.VXD
+$(B)/lost/VTTEST.EXE: VT_FLAGS := -DVT_LOST
+$(B)/VTTEST.EXE $(B)/lost/VTTEST.EXE: $(v14_tools)/tail.c
+	@mkdir -p $(@D)
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) $(VT_FLAGS) -Wextra -Werror -e _start@0 -o $@ $< -lkernel32 -lgcc
+$(B)/TAILVXD.VXD: $(v14_tools)/tail.asm tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(@D)
+	$(NASM) -f elf32 -w+all -o $(B)/tail.o $<
+	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/tail.elf $(B)/tail.o
+	python3 tools/mkvxd.py --dynamic $(B)/tail.elf $@ TAILVXD
 
 # Two independent devices, with or without a post to the first.
 .PHONY: vq-dual

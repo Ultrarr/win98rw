@@ -1035,6 +1035,65 @@ kernel for each recovered fault with the calls still parked (`held`)
 and the posts not yet used (`pending`). Require `held=0` and equal page
 counts in every `VCK`.
 
+## End processes that wait for the disk or share a driver
+
+[TAILVXD](tail.asm) has three semaphores, keeps count of its calls and
+timers and refuses to unload while one is left. [VTTEST](tail.c) runs
+rounds 1–10. `lost/VTTEST.EXE` runs round 11, which never posts, and
+with `/AGAIN` round 12, a second Win32 session after it.
+[tail_run.py](tail_run.py) prepares a copy of the disk and slows it down
+to 128 KiB/s while the log is between `[slow]` and `[fast]`.
+
+```sh
+set -e
+t=tools/bench/vxdstack
+q=build/vxdstack/queue
+vt=build/vxdstack/tail-runs
+python3 "$t/queue.py"
+python3 "$t/queue_k32.py"
+make -f Makefile -f "$t/lab.mk" CPU=486 B="$q" v14-lab vq-runtime vq-tail
+mkdir "$vt"
+run() { python3 "$t/tail_run.py" "$1" "$vt/$2" --files "$q" "${@:3}"; }
+se="${SE_DISK:?set SE_DISK to the disposable SE copy}"
+run se se --disk "$se"
+run se se-lost --disk "$se" --lost
+for ram in 8 20; do
+    run rw "rw-$ram" --disk build/test.img --ram "$ram"
+    run rw "rw-$ram-lost" --disk build/test.img --ram "$ram" --lost
+    python3 "$t/tail_check.py" rw "$vt/rw-$ram/guest.log" --reference "$vt/se/guest.log"
+    python3 "$t/tail_check.py" rw "$vt/rw-$ram-lost/guest.log" --lost --reference "$vt/se-lost/guest.log"
+done
+```
+
+`SE_DISK` is a [disposable copy](#record-the-se-reference-first) with an
+empty StartUp folder. The runner works on a copy of it. `se-lost` asks
+SE to restart after `VT HELD` and stops at the time limit if it does not.
+
+| Mark | Meaning |
+|---|---|
+| O, L | The client opens or closes the driver |
+| I, C, U, K | Driver init, close notification, unload request, close done |
+| Y, ! | The client starts a process, the process is ready |
+| W1, G1 | Call 1 enters the driver, its delayed event has run |
+| P0, T0 | A post to semaphore 0 by a request or by an armed timer |
+| R1, X1 | Call 1 returns from the wait, its thread is back in the EXE |
+| Z, E | The parent asks for the exit, the child ends itself |
+
+`wait`, `held`, `mid`, `orphan` and `late` are polls of the process
+handle. 258 with the exit code means that the process has its code but
+has not ended. `fresh=1 beat=0` means that a new thread ran and that the
+stopped reader read nothing more.
+
+The kernel adds one `VTK` line per process. `io=1` means that the
+controller waited for the disk when the exit was accepted, `freed` counts
+other threads stopped in such a wait, `self` an exit from inside,
+`early` calls that found their token. `VTR` appears when a new thread
+takes the slot of a stopped one while its request is still out. The
+checker reports this as `reused_busy` and does not require it, since
+paging on 8 MiB can end the wait first. Repeat until at least one boot
+shows it. `VTE` gives the calls and pages dropped at the end of the
+Win32 session. The checker requires the exact SE trace in every round.
+
 ## Compare ordinary DeviceIoControl calls
 
 Continue with the same build. Set `REF486` and `PREVIOUS` to directories

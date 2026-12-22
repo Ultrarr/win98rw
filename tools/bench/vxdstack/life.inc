@@ -122,6 +122,10 @@ int vq_external(u32 as)
     q->external = 1;
     extern u32 vq_request_exit(u32, u32, int);
     q->suspended = vq_request_exit(q->thread, as, q->controlled);
+    if (q->suspended == 3) {        /* its disk call ends first */
+        q->suspended = 0;
+        q->io_exit = 1;
+    }
     return 1;
 }
 
@@ -265,14 +269,20 @@ static int same_open(const struct dioc *a, const struct dioc *b)
 
 static int vq_close(struct dioc *d, struct regs *r)
 {
-    struct vq_state *q = for_device(d);
+    struct vq_state *q = d->vq_kind == VQ_TAIL ? NULL : for_device(d);
+    if (d->vq_kind == VQ_TAIL) {
+        for (q = children; q && q->control != d; q = q->next)
+            ;
+        if (!q)
+            return 0;               /* an open that owns no calls */
+    }
     if (!q)
         q = &fixture;
     if (!q->life || !same_open(d, q->control))
         return 0;
     if (q->controlled) {
         VQ(d == q->control && !q->held && !q->pending && !running && vq_empty(&q->chain));
-        VQ((q->parked || q->owned) && q->parked == q->resumed && q->posts == q->resumed);
+        VQ((q->parked || q->owned || q->tail) && q->parked == q->resumed && q->posts == q->resumed);
         VQ(q->allocated == q->released && q->forced == q->held_at_exit);
         struct vq_state **link = &children;
         while (*link && *link != q)
@@ -280,6 +290,11 @@ static int vq_close(struct dioc *d, struct regs *r)
         VQ(*link == q);
         *link = q->next;
         update_returns();
+        if (q->tail) {
+            tail_closed(q);
+            VQ(heap_free(q));
+            return 0;
+        }
         u32 peers = 0, waiting = 0;
         for (struct vq_state *v = children; v; v = v->next) {
             VQ(v->as != q->as && v->sem != q->sem && v->control->ldr != d->ldr);

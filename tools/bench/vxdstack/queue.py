@@ -65,7 +65,8 @@ vmm = replace(vmm, anchor, '#include "wait_stack.inc"\n\n' + anchor)
 # the caller with interrupts off, or a post could fall between the two.
 anchor = """        while (s->tokens <= 0) {
             __asm__ volatile("sti\\n hlt\\n cli" ::: "memory");"""
-vmm = replace(vmm, anchor, """        while (s->tokens <= 0) {
+vmm = replace(vmm, anchor, """        extern s32 vq_promised(u32);
+        while (s->tokens <= vq_promised(f->eax)) {
             extern int vq_enter(struct sregs *, const volatile s32 *);
             if (vq_enter(f, &s->tokens))
                 continue;
@@ -88,6 +89,17 @@ vmm = replace(vmm, anchor, """    if (s) {
         s->tokens++;
         vq_post(f, s->tokens);
     } else""")
+
+# TAILVXD tests the count against tokens promised to parked callers.
+vmm = replace(vmm, "    if (s->tokens <= 0) {\n        if (!(f->eflags & EFL_IF) &&",
+              "    extern s32 vq_promised(u32);\n    if (s->tokens <= vq_promised(f->eax)) {\n        if (!(f->eflags & EFL_IF) &&")
+vmm += """
+s32 *vq_tokens(u32 h)
+{
+    struct sem *s = sem_of(h);
+    return s ? &s->tokens : NULL;
+}
+"""
 
 cpu = read("cpu.c")
 anchor = "        if (irq > 2 && vpicd_hw_int(irq, from_v86 || from_client)) {"
@@ -152,6 +164,10 @@ vendor = replace(vendor, anchor, """        if (a >= H->ct_cap || a == H->ct_cur
 anchor = """    case W98RW_THREAD_TERMINATE:
         if (a >= H->ct_cap || a == H->ct_cur || H->cts[a].state == CT_FREE) break;"""
 vendor = replace(vendor, anchor, anchor + """
+        if (H->cts[a].state == CT_IOWAIT) {
+            extern void vq_io_freed(u32);
+            vq_io_freed(a);
+        }
         if (H->cts[a].state == CT_VXD) {
             extern void vq_cancel(u32);
             extern int vq_exiting(struct regs *, u32);
@@ -174,6 +190,11 @@ vendor = replace(vendor, anchor, anchor + """
             r->eax = vq_exit_poll(r) ? 997 : 0;
             return;
         }
+        if (r->ecx == 4 && a == 0x80000000u) {
+            extern int vq_self_exit(void);
+            r->eax = vq_self_exit() ? 997 : 0;
+            return;
+        }
         if (r->ecx == 2 && (a & 0x80000000u)) {
             extern int vq_external(u32);
             r->eax = vq_external(a & 0x7fffffffu) ? 997 : 0;
@@ -185,6 +206,18 @@ vendor = replace(vendor, anchor, anchor + """
         if (H->cts[a].state == CT_VXD || H->cts[a].state == CT_VXD_DONE) break;""")
 threads = replace(read("dpmi/threads.inc"), "CT_WAIT, CT_IOWAIT };", "CT_WAIT, CT_IOWAIT, CT_VXD, CT_VXD_DONE };")
 dpmi = replace(read("dpmi.c"), '#include "dpmi/threads.inc"', '#include "vq_threads.inc"')
+anchor = "        if (n >= H->ct_top)\n            H->ct_top = n + 1;\n        r->ebx = n;"
+vendor = replace(vendor, anchor, anchor + """
+        extern void vq_thread_made(u32);
+        vq_thread_made(n);""")
+# A Win32 session can end with calls that nobody will ever post.
+cleanup = replace(read("dpmi/cleanup.inc"), "    as_switch(0);\n    H->as_tab[0].i21_sel = 0;", """    if (!DOSHOST) {
+        extern void vq_session_end(void);
+        vq_session_end();
+    }
+    as_switch(0);
+    H->as_tab[0].i21_sel = 0;""")
+dpmi = replace(dpmi, '#include "dpmi/cleanup.inc"', '#include "vq_cleanup.inc"')
 dpmi = replace(dpmi, '#include "dpmi/vendor.inc"', '#include "vq_vendor.inc"')
 dpmi += '\n#include "queue_sched.inc"\n'
 ios = read("ios.c")
@@ -202,7 +235,7 @@ asm += "\n" + (here / "ios_stack.asm").read_text(encoding="utf-8")
 out.mkdir(parents=True, exist_ok=True)
 for name, body in (("dioc.c", dioc), ("ios.c", ios), ("vxdldr.c", loader), ("vmm.c", vmm), ("vmmev.c", vmmev),
                    ("cpu.c", cpu), ("dpmi.c", dpmi),
-                   ("vq_threads.inc", threads), ("vq_vendor.inc", vendor), ("vxdcall.asm", asm)):
+                   ("vq_threads.inc", threads), ("vq_vendor.inc", vendor), ("vq_cleanup.inc", cleanup), ("vxdcall.asm", asm)):
     path = out / name
     if path.exists():
         if path.read_text(encoding="utf-8") != body:

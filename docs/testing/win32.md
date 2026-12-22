@@ -710,6 +710,11 @@ Use [VRTEST](../../tools/bench/vxdstack/README.md#check-posts-that-race-with-a-w
 after any change to parking or selection. It needs one return per post
 and none for an unrelated interrupt.
 
+Use [VTTEST](../../tools/bench/vxdstack/README.md#end-processes-that-wait-for-the-disk-or-share-a-driver)
+after any change to process exit, disk waits or stack release. Require
+`io=1` in rounds 1 and 2, the exact SE trace in all rounds and one
+boot with `reused_busy`.
+
 Use [VCTEST](../../tools/bench/vxdstack/README.md#control-the-order-of-posts-and-process-termination)
 for these two orders and repeat with three workers. Leave the final
 signal outstanding until a second poll still gives 258 and code 77.

@@ -490,6 +490,12 @@ threads are still waiting, or for an invalid handle: **not documented**.
   highest-priority caller gets the token, counting the one that is just
   entering, which wins a tie. Nested waits in event callbacks return
   innermost first whatever the order of the signals.
+- Observed on SE ([VTTEST](../BENCH.md#g10d-disk-waits-shared-owners-and-missing-completions)):
+  a process whose call is blocked has its exit code at once, but its
+  handle is signalled only after the call returned, also after its own
+  ExitProcess and after more than 31 seconds. Waiting calls of several
+  processes share one queue. A close by one process does not unload the
+  driver while another has it open.
 - Error reporting: none documented.
 
 ### 3.5 Signal_Semaphore
