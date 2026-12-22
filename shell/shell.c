@@ -948,16 +948,19 @@ static void pct_text(int pc, char *t)
 static int is_task(HWND w)
 {
     if (w == desk || w == bar || w == runwnd) return 0;
-    if (!IsWindowVisible(w) || GetWindow(w, GW_OWNER)) return 0;
+    if (!IsWindowVisible(w)) return 0;
     LONG ex = GetWindowLongA(w, GWL_EXSTYLE);
-    if (ex & WS_EX_TOOLWINDOW) return 0;
-    return 1;
+    if (ex & WS_EX_APPWINDOW) return 1;
+    return !(ex & WS_EX_TOOLWINDOW) && !GetWindow(w, GW_OWNER);
 }
 
+/* a window USER32 named in a shell hook message. USER32 has checked that it
+ * gets a button; what the program did to it since comes in later messages */
 static void task_add(HWND w)
 {
+    if (w == desk || w == bar || w == runwnd || !IsWindow(w)) return;
     for (int i = 0; i < ntasks; i++) if (tasks[i] == w) return;
-    if (ntasks < MAX_TASKS && is_task(w)) tasks[ntasks++] = w;
+    if (ntasks < MAX_TASKS) tasks[ntasks++] = w;
 }
 
 static void task_remove(HWND w)
@@ -1815,7 +1818,36 @@ static void test_tick(void)
         if (!test_wnd) test_end(3, "cannot create a window");
         return;
     case 1:
-        if (!has_task(test_wnd)) { test_end(4, "no task button for a new window"); return; }
+        /* the button goes when the window is hidden and comes back with it;
+         * a window with an owner has one only with WS_EX_APPWINDOW */
+        static int hid;
+        static HWND own;
+        switch (hid++) {
+        case 0:
+            if (!has_task(test_wnd)) { test_end(4, "no task button for a new window"); return; }
+            ShowWindow(test_wnd, SW_HIDE);
+            test_step--;
+            return;
+        case 1:
+            if (has_task(test_wnd)) { test_end(55, "task button left for a hidden window"); return; }
+            ShowWindow(test_wnd, SW_SHOWNA);
+            own = CreateWindowExA(0, "W98RWTest", "Owned", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                                  60, 60, 200, 100, test_wnd, NULL, inst, NULL);
+            test_step--;
+            return;
+        case 2:
+            if (!has_task(test_wnd)) { test_end(55, "no task button for a window shown again"); return; }
+            if (has_task(own)) { test_end(56, "task button for a window with an owner"); return; }
+            ShowWindow(own, SW_HIDE);
+            SetWindowLongA(own, GWL_EXSTYLE, WS_EX_APPWINDOW);
+            ShowWindow(own, SW_SHOW);
+            test_step--;
+            return;
+        case 3:
+            if (!has_task(own)) { test_end(56, "no task button with WS_EX_APPWINDOW"); return; }
+            DestroyWindow(own);
+            break;
+        }
         PostMessageA(bar, WM_SYSCOMMAND, SC_TASKLIST, 0);   /* opens the menu; ticks go on inside it */
         return;
     case 2:
@@ -1902,6 +1934,33 @@ static void test_tick(void)
         static int back;
         if (bar_behind || !(GetWindowLongA(bar, GWL_EXSTYLE) & WS_EX_TOPMOST)) {
             if (++back > 10) { test_end(54, "the bar stayed behind after the full-screen program ended"); return; }
+            test_step--;
+            return;
+        }
+        /* The user's last input was Ctrl+Esc and the shell has the
+         * foreground. A program started by one that has ended since is
+         * new and comes to the front all the same, as on Windows 98 */
+        static int relaunch;
+        if (!relaunch) {
+            relaunch = 1;
+            tries = 0;
+            SetForegroundWindow(bar);
+            launch("GUITEST.EXE /L");
+            test_wnd = NULL;
+            test_step--;
+            return;
+        }
+        if (relaunch == 1) {
+            test_wnd = FindWindowA(NULL, "GUITEST child");
+            if (!test_wnd) {
+                if (++tries > 100) { test_end(57, "GUITEST.EXE /L: no window"); return; }
+                test_step--;
+                return;
+            }
+            if (GetForegroundWindow() != test_wnd) { test_end(57, "a new program did not get the foreground"); return; }
+            relaunch = 2;
+            tries = 0;
+            PostMessageA(test_wnd, WM_CLOSE, 0, 0);
             test_step--;
             return;
         }
@@ -2049,9 +2108,10 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
             task_icon_forget(t);
             task_remove(t);
             if (active == t) active = NULL;
-            /* a full-screen game that ends may leave no window active (no
-             * HSHELL_WINDOWACTIVATED follows): look again once it is gone */
-            if (bar_behind) SetTimer(w, TIMER_FS, 200, NULL);
+            /* look at the foreground again once it is gone. A full-screen
+             * game that ends may leave no window active, and an owned
+             * dialog that comes up next is not told either */
+            SetTimer(w, TIMER_FS, 200, NULL);
             break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); bar_fullscreen_check(); break;
         case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;

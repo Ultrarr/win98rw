@@ -1093,6 +1093,9 @@ void __stdcall start(void)
         if (c[0] == '/' && (c[1] | 0x20) == 'p')
             child_main(GetModuleHandleA(NULL));
     for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 'l')
+            launcher_main();
+    for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 'e')
             dde_child_main(GetModuleHandleA(NULL));
     for (const char *c = GetCommandLineA(); *c; c++)
@@ -1197,6 +1200,23 @@ void __stdcall start(void)
     pump();
     sdc = GetDC(NULL);
     check_pixel(16, sdc, p.x + 12, p.y + 12, GetSysColor(COLOR_BTNFACE), "window on top");
+    ReleaseDC(NULL, sdc);
+    /* lowered in place: the first is above it now and repaints; once under
+     * it, lowering again draws nothing; raised, it is seen again */
+    got_paint = 0;
+    SetWindowPos(w2, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    pump();
+    if (!got_paint)
+        fail(236, "repaint over a lowered window");
+    sdc = GetDC(NULL);
+    check_pixel(237, sdc, p.x + 12, p.y + 12, RED, "over the lowered window");
+    got_paint = 0;
+    SetWindowPos(w2, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    SetWindowPos(w2, HWND_TOP, 0, 0, 0, 0, SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE);
+    pump();
+    if (got_paint)
+        fail(238, "a repaint nothing asked for");
+    check_pixel(239, sdc, p.x + 12, p.y + 12, GetSysColor(COLOR_BTNFACE), "raised again");
     ReleaseDC(NULL, sdc);
     got_paint = 0;
     SetWindowPos(w2, NULL, sw - 40, sh - 40, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);

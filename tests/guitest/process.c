@@ -86,6 +86,16 @@ void child_main(HINSTANCE inst)
     ExitProcess(child_painted ? (UINT)m.wParam + 40 : 92);
 }
 
+/* GUITEST /L: starts /P and ends, so that the program with the window is
+ * not the shell's own child (SHELL /T, the foreground lock) */
+void launcher_main(void)
+{
+    char line[] = "GUITEST.EXE /P";
+    STARTUPINFOA si = { sizeof si };
+    PROCESS_INFORMATION pi;
+    ExitProcess(CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi) ? 0 : 94);
+}
+
 static LRESULT CALLBACK peer_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 {
     if (m == WM_USER + 7)

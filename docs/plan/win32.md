@@ -115,7 +115,9 @@ Done:
   mode (#225), DIB calls that answer with the lines done (#243),
   kerning pairs of TrueType fonts from their `kern` table (#253).
 - USER32 as installers and games use it: Windows 98's foreground lock
-  (#213; Ctrl+Esc counts as the shell's input, F05), `SendNotifyMessage`, `SendMessageCallback` and `ReplyMessage`
+  (#213; Ctrl+Esc counts as the shell's input, F05; a program started
+  after the user's last input comes to the front,
+  [compared with SE](../testing/shell.md#foreground-and-taskbar-buttons)), `SendNotifyMessage`, `SendMessageCallback` and `ReplyMessage`
   that do not wait (#243), `WM_DISPLAYCHANGE` sent during the mode
   change (#215), registered messages across processes (#211), the
   background erased when a window is shown (#203; its children only

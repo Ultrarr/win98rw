@@ -16,6 +16,7 @@ void pump(void);
 
 /* process.c */
 void child_main(HINSTANCE inst);
+void launcher_main(void);
 void test_processes(HINSTANCE inst);
 void test_fault(void);
 void test_limits(HINSTANCE inst);

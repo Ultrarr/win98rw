@@ -371,6 +371,18 @@ EXPORT DWORD WINAPI W98RW_ProcessParent(DWORD pid)
     return 0;
 }
 
+/* the same: when running process pid was started (GetTickCount), FALSE
+ * if it has ended */
+EXPORT BOOL WINAPI W98RW_ProcessStart(DWORD pid, DWORD *ms)
+{
+    for (u32 i = 0; i < proc_tab.cap; i++)
+        if (procs[i].state == P_RUN && procs[i].pid == pid) {
+            *ms = procs[i].start_ms;
+            return TRUE;
+        }
+    return FALSE;
+}
+
 EXPORT BOOL WINAPI GetExitCodeProcess(HANDLE p, LPDWORD c)
 {
     if (p == GetCurrentProcess()) {

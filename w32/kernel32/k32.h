@@ -160,6 +160,7 @@ struct proc {
     u8 as_live;                 /* its address space still exists */
     u32 as, pid, exit_code, refs;
     u32 parent;                 /* the pid of the process that started it (0: none) */
+    u32 start_ms;               /* GetTickCount when it was started */
     HANDLE std_h[3];
     void *heap;
     struct module *mods, *exe;
