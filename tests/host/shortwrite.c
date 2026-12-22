@@ -76,6 +76,99 @@ static void check(u32 old, u32 pos, u32 accepted)
     check_disk(size);
 }
 
+/* A fresh volume with one closed, written out file of size bytes, whose
+ * node is still in use. */
+static struct fnode *file(u32 size)
+{
+    memset(medium, 0, sizeof medium);
+    vols[0] = (struct vol){ .type = 16, .spc = 4, .shift = 2, .fat = 1, .fatsz = 1,
+        .nfats = 2, .mirror = 1, .root = 3, .data = 4, .nclus = CLUSTERS,
+        .hint = 2, .freec = CLUSTERS };
+    struct fnode *f = &nodes[0];
+    *f = (struct fnode){ .used = 1, .refs = 1, .pos = { .sec = 3 } };
+    nodes_top = 1;
+    u32 done;
+    memset(expected, 0x55, sizeof expected);
+    assert(!node_write(f, 0, expected, size, &done) && done == size);
+    assert(!node_sync(f) && !bc_flush(0) && !(f->flags & (F_DIRTY | F_HELD)));
+    bc_drop(0);
+    return f;
+}
+
+static void close_and_check(struct fnode *f, u32 size)
+{
+    node_put(f);
+    assert(!bc_flush(0) && !pins);
+    bc_drop(0);
+    check_disk(size);
+}
+
+/* The directory sector cannot be read any more. Either the program hears
+ * of it with nothing changed, or the change reaches the entry. */
+static void directory(void)
+{
+    u32 done;
+    struct fnode *f = file(100);
+    unreadable = 3;
+    assert(node_write(f, 100, input, 10, &done) == E_GEN && !done && f->size == 100);
+    assert(node_truncate(f, 0) == E_GEN && f->size == 100 && f->first);
+    assert(!(f->flags & (F_DIRTY | F_HELD)));
+    close_and_check(f, 100);
+    unreadable = ~0u;
+
+    f = file(100);
+    assert(!node_write(f, 100, input, 10, &done) && done == 10);
+    unreadable = 3;
+    bc_forget(0, 3, 1);             /* clean as yet: only the hold keeps it */
+    memcpy(expected + 100, input, 10);
+    close_and_check(f, 110);
+    unreadable = ~0u;
+}
+
+/* The FAT cannot be read: not the end of a chain, nor of the disk. */
+static void table(void)
+{
+    u32 done;
+    struct fnode *f = file(3 * CLUSTER_BYTES);
+    f->ck = f->cc = f->nrun = 0;
+    unreadable = 1;
+    assert(node_write(f, 3 * CLUSTER_BYTES, input, 512, &done) == E_GEN && !done);
+    assert(node_truncate(f, CLUSTER_BYTES) == E_GEN && f->size == 3 * CLUSTER_BYTES);
+    unreadable = ~0u;
+    close_and_check(f, 3 * CLUSTER_BYTES);
+
+    /* only the second copy: the chain in the first stays whole */
+    f = file(3 * CLUSTER_BYTES);
+    unreadable = 2;
+    vols[0].fatsz = 1;
+    struct bcb *b = bc_get(0, 1, 0);
+    assert(b);
+    bc_put(b);
+    assert(node_truncate(f, CLUSTER_BYTES) == E_GEN && f->size == 3 * CLUSTER_BYTES);
+    unreadable = ~0u;
+    close_and_check(f, 3 * CLUSTER_BYTES);
+
+    /* and once it can be read again */
+    f = file(3 * CLUSTER_BYTES);
+    assert(!node_truncate(f, CLUSTER_BYTES));
+    close_and_check(f, CLUSTER_BYTES);
+    f = file(3 * CLUSTER_BYTES);
+    assert(!node_truncate(f, 0));
+    close_and_check(f, 0);
+
+    /* A chain that cannot be freed is lost space. No entry leads to it. */
+    f = file(3 * CLUSTER_BYTES);
+    unreadable = 1;
+    assert(!node_truncate(f, 0) && !f->first);
+    unreadable = ~0u;
+    node_put(f);
+    assert(!bc_flush(0));
+    struct dirent e;
+    memcpy(&e, medium + 3 * 512, sizeof e);
+    assert(!e.size && !e.lo && rd16(medium + 512 + 2 * 2) == 3);
+    bc_drop(0);
+}
+
 int main(void)
 {
     bc_init();
@@ -87,6 +180,8 @@ int main(void)
     check(CLUSTER_BYTES, CLUSTER_BYTES, 0);   /* keep the old final cluster */
     check(WRITE_BYTES, 1, 511);               /* failed one-byte extension */
     check(sizeof expected, 1, 511);           /* overwrite, preserve suffix */
-    puts("shortwrite: append, failed extension and overwrite: PASS");
+    directory();
+    table();
+    puts("shortwrite: append, failed extension, overwrite, unreadable directory and FAT: PASS");
     return 0;
 }

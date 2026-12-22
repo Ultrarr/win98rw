@@ -1,0 +1,275 @@
+{
+ "description": "scripts/diskfault.sh on ordinary CPU=486 builds, QEMU 8.2.2, plain 486, 20 MiB. Second FAT16 disk over NBD. See docs/BENCH.md. Local GCC 13 builds. bench: scripts/bench.sh, 486 profile, five pairs run side by side.",
+ "sha256": {
+  "main/W98RW.SYS": "72069a3e1a7727b5b4926f0fd3b8dc54b4a06f63acd8d547cede3c120ca2ddfe",
+  "main/KERNEL32.DLL": "d0bb636a781a697fe8174c0bc6d179fe5cd7b3ea534036c94f5dace158a9a7e8",
+  "fix/W98RW.SYS": "9d6ef4ead71ca6a8c964970b67c54dbd3d367376a5af57adfeb75f13cbaf9194",
+  "fix/KERNEL32.DLL": "5de0a2c0a74106b1417acc42e51b4598748ac2d8dbc84ac15f0ed802ff3c96a8",
+  "FAULTCHK.EXE": "1dca98026a2c1bba2af9aa75e3fc5ac7d8450e124d25c47d90c0ac62ca7ae334",
+  "FAULTDOS.COM": "0dedf923788d3792d40cb5ec5d6d1e791cb4c125e69b591f451497036a09fd15"
+ },
+ "main": {
+  "kfs-run": [
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed drive flush error=0 WRONG",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed transfer error=31 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK close error=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1000 want=1500 wrong=0 WRONG",
+   "FAULTCHK write, directory unreadable error=0 WRONG",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK run FAIL",
+   "FAULTDOS commit, failed drive flush WRONG",
+   "FAULTDOS commit again ok",
+   "FAULTDOS commit, failed transfer WRONG",
+   "FAULTDOS commit again ok",
+   "FAULTDOS lock, failed transfer WRONG",
+   "FAULTDOS lock again ok",
+   "FAULTDOS unlock ok",
+   "FAULTDOS FAIL"
+  ],
+  "kfs-verify": [
+   "FAULTCHK FLUSH.DAT size=6000 want=6000 wrong=0 ok",
+   "FAULTCHK WRITE.DAT size=40000 want=40000 wrong=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1000 want=1500 wrong=0 WRONG",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK verify FAIL"
+  ],
+  "fsd-run": [
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed drive flush error=0 WRONG",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed transfer error=0 WRONG",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK close error=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1000 want=1500 wrong=0 WRONG",
+   "FAULTCHK write, directory unreadable error=0 WRONG",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK run FAIL"
+  ],
+  "fsd-verify": [
+   "FAULTCHK FLUSH.DAT size=6000 want=6000 wrong=0 ok",
+   "FAULTCHK WRITE.DAT size=40000 want=40000 wrong=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1000 want=1500 wrong=0 WRONG",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK verify FAIL"
+  ]
+ },
+ "fix": {
+  "kfs-run": [
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed drive flush error=31 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed transfer error=31 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK close error=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK write, directory unreadable error=998 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK run PASS",
+   "FAULTDOS commit, failed drive flush ok",
+   "FAULTDOS commit again ok",
+   "FAULTDOS commit, failed transfer ok",
+   "FAULTDOS commit again ok",
+   "FAULTDOS lock, failed transfer ok",
+   "FAULTDOS lock again ok",
+   "FAULTDOS unlock ok",
+   "FAULTDOS PASS"
+  ],
+  "kfs-verify": [
+   "FAULTCHK FLUSH.DAT size=6000 want=6000 wrong=0 ok",
+   "FAULTCHK WRITE.DAT size=40000 want=40000 wrong=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK verify PASS"
+  ],
+  "fsd-run": [
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed drive flush error=29 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed transfer error=29 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK close error=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK write, directory unreadable error=29 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK run PASS"
+  ],
+  "fsd-verify": [
+   "FAULTCHK FLUSH.DAT size=6000 want=6000 wrong=0 ok",
+   "FAULTCHK WRITE.DAT size=40000 want=40000 wrong=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK verify PASS"
+  ]
+ },
+ "fix_8_MiB": {
+  "kfs-run": [
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed drive flush error=31 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed transfer error=31 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK close error=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK write, directory unreadable error=998 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK run PASS",
+   "FAULTDOS commit, failed drive flush ok",
+   "FAULTDOS commit again ok",
+   "FAULTDOS commit, failed transfer ok",
+   "FAULTDOS commit again ok",
+   "FAULTDOS lock, failed transfer ok",
+   "FAULTDOS lock again ok",
+   "FAULTDOS unlock ok",
+   "FAULTDOS PASS"
+  ],
+  "kfs-verify": [
+   "FAULTCHK FLUSH.DAT size=6000 want=6000 wrong=0 ok",
+   "FAULTCHK WRITE.DAT size=40000 want=40000 wrong=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK verify PASS"
+  ],
+  "fsd-run": [
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed drive flush error=29 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK commit, failed transfer error=29 ok",
+   "FAULTCHK commit again error=0 ok",
+   "FAULTCHK write error=0 ok",
+   "FAULTCHK close error=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK write, directory unreadable error=29 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK run PASS"
+  ],
+  "fsd-verify": [
+   "FAULTCHK FLUSH.DAT size=6000 want=6000 wrong=0 ok",
+   "FAULTCHK WRITE.DAT size=40000 want=40000 wrong=0 ok",
+   "FAULTCHK SUB\\LATE.DAT size=1500 want=1500 wrong=0 ok",
+   "FAULTCHK SUB2\\EARLY.DAT size=1000 want=1000 wrong=0 ok",
+   "FAULTCHK verify PASS"
+  ]
+ },
+ "bench": {
+  "main": {
+   "boot_ms": [
+    6674.875,
+    4698.444,
+    4321.505,
+    3750.466,
+    4128.054
+   ],
+   "file_open_us": [
+    319.2,
+    319.2,
+    320.0,
+    319.2,
+    319.2
+   ],
+   "file_read_ms": [
+    7.436,
+    7.436,
+    7.436,
+    7.436,
+    7.436
+   ],
+   "file_small_us": [
+    876.0,
+    880.6,
+    876.0,
+    876.0,
+    876.0
+   ],
+   "file_write_ms": [
+    10.601,
+    10.651,
+    10.601,
+    10.601,
+    10.601
+   ],
+   "free_kb": [
+    15484,
+    15484,
+    15484,
+    15484,
+    15484
+   ]
+  },
+  "fix": {
+   "boot_ms": [
+    3942.903,
+    3989.302,
+    4260.587,
+    3269.367,
+    4075.994
+   ],
+   "file_open_us": [
+    319.4,
+    319.4,
+    319.4,
+    319.4,
+    320.3
+   ],
+   "file_read_ms": [
+    7.468,
+    7.468,
+    7.468,
+    7.468,
+    7.468
+   ],
+   "file_small_us": [
+    880.2,
+    884.8,
+    880.0,
+    879.9,
+    879.8
+   ],
+   "file_write_ms": [
+    10.679,
+    10.679,
+    10.728,
+    10.679,
+    10.728
+   ],
+   "free_kb": [
+    15480,
+    15480,
+    15480,
+    15480,
+    15480
+   ]
+  }
+ }
+}

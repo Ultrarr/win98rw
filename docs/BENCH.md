@@ -3887,6 +3887,37 @@ confirmed both failure offsets and all six intact files. The 16
 read-only FAT checks passed, including those on the two damaged
 filesystems. Checking the file contents independently is essential.
 
+### H02b disk faults on the ordinary build
+
+[diskfault.sh](../scripts/diskfault.sh) puts a FAT16 disk D: behind an
+NBD server that fails requests when the guest asks for it. QEMU 8.2.2,
+486, 20 MiB, IDE, ordinary builds of main `5873f1f` and of the fix (#550).
+[Numbers and hashes](bench/h02b-disk-faults.json). One run per build and
+route, then a cold boot of the same disk without faults.
+
+| Fault | Reported by main | Reported by the fix |
+|---|---|---|
+| FLUSH CACHE fails, FlushFileBuffers | success | error 31, through IFSMgr 29 |
+| Write fails, FlushFileBuffers, kernel's drive | error 31 | error 31 |
+| Write fails, FlushFileBuffers through IFSMgr | success | error 29 |
+| FLUSH CACHE or a write fails, INT 21h AH=68h | success | CF |
+| Write fails, volume lock 440Dh/084Ah | locked, old data written later | refused, the next one succeeds |
+| Directory sector unreadable at the last close | success, 500 of 1500 bytes lost | success, all 1500 bytes there |
+| Directory sector unreadable before a write | success, the write lost | the write fails, the file as it was |
+
+Every second attempt after a failure succeeded on both builds. On the
+fix all four files matched after the cold boot on both routes and
+fsck.fat found nothing. On main LATE.DAT kept its old length on both
+routes, and fsck.fat found DOS.DAT shorter than its length after the
+lock. With 8 MiB the fix gave the same results.
+
+The [bench](#results) on the 486 profile, five pairs with -icount, median
+of main and of the fix: reading 256 KiB 7.436 and 7.468 ms (+0.4%), a small file
+876.0 and 880.0 µs (+0.5%), writing 256 KiB 10.601 and 10.679 ms (+0.7%).
+The kernel takes one page more. A boot issued the same ATA commands
+apart from one more read of the larger kernel file. boot_ms varied from 3.3 to
+6.7 s on both and shows no difference.
+
 ### H03a forced loader overlap
 
 Three [diagnostic boots](bench/h03a-gate.json) used QEMU 486 and

@@ -174,6 +174,7 @@ $(B)/WRITEPAS.EXE: tools/diskbg/writepass.c
 $(B)/NODECAP.EXE: tools/diskbg/nodecap.c
 $(B)/FSDCAP.EXE: tools/diskbg/fsdcap.c
 $(B)/IOLIFE.EXE: tools/diskbg/iolife.c
+$(B)/FAULTCHK.EXE: tools/diskbg/faultchk.c
 $(B)/MEMCHECK.EXE: tools/diskbg/memcheck.c
 $(B)/FILECTRL.EXE: tools/diskbg/filectrl.c
 $(B)/LOADTEST.EXE: tools/diskbg/loadtest.c tools/diskbg/loadlink.h
@@ -183,9 +184,14 @@ $(B)/LDOWNER.EXE: tools/diskbg/ldowner.c
 $(B)/WAITPROB.EXE $(B)/INIRACE.EXE $(B)/WRITEC.EXE $(B)/MEMCHECK.EXE \
 $(B)/IOLIFE.EXE $(B)/FILECTRL.EXE $(B)/LOADTEST.EXE $(B)/LOADRACE.EXE \
 $(B)/LOADFAIL.EXE \
-$(B)/NODECAP.EXE $(B)/FSDCAP.EXE $(B)/LDOWNER.EXE $(B)/WRITEPAS.EXE:
+$(B)/NODECAP.EXE $(B)/FSDCAP.EXE $(B)/LDOWNER.EXE $(B)/WRITEPAS.EXE \
+$(B)/FAULTCHK.EXE:
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+
+$(B)/FAULTDOS.COM: tools/diskbg/faultdos.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -o $@ $<
 
 $(B)/LDGATE.DLL: tools/diskbg/ldowner.c
 	@mkdir -p $(B)

@@ -269,6 +269,8 @@ void ata_init(void)
                     }
                 }
             }
+            /* word 83 counts when its top bits are 01: bit 12 FLUSH CACHE */
+            d->fc = (id[83] & 0xD000) == 0x5000;
             if ((id[59] & 0x100) && (id[59] & 0xFF) > 1 && (id[59] & 0xFF) <= 128)
                 d->mult = (u8)(id[59] & 0xFF);  /* as the BIOS set it: never changed */
             /* DMA: the drive has it (49 bit 8) and a DMA mode selected (63
@@ -571,7 +573,12 @@ static int step(void)
         s = inb(io + 7);
         if (s & ST_BSY)
             return 0;
-        finish(0);                  /* an error is fine: the drive has no such command */
+        if ((s & (ST_ERR | ST_DF)) && d->fc) {
+            kprintf("ata: FLUSH CACHE error: status %x error %x\n", s, inb(io + 1));
+            d->errors++;
+            finish(-1);
+        } else
+            finish(0);              /* an error is fine: the drive has no such command */
         return 1;
     case PH_PACKET: {
         s = inb(io + 7);
@@ -785,8 +792,10 @@ static void reap(void)
     tell();
     if (rq.async && !rq.reported && rq.result != 1) {
         rq.reported = 1;
-        if (rq.write)               /* not a FLUSH CACHE */
+        if (rq.write)
             bc_write_done(rq.result, (u32)(rq.d - ata));
+        else if (!rq.rd && rq.result && rq.d->fc)
+            bc_flush_failed((u32)(rq.d - ata));
     }
 }
 
@@ -901,19 +910,20 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf)
 }
 
 /* FLUSH CACHE: what the drive keeps in its own write cache goes to the
- * medium. Drives without the command abort it, which is fine. With async,
- * a background request (0 if started, 1 if not). */
+ * medium: 0, or -1 if a drive that has the command reports an error or
+ * does not answer. A drive that does not claim it may abort it, which is
+ * fine. With async, a background request (0 if started, 1 if not). */
 static int flush(u32 dev, int async)
 {
     if (dev >= ata_count)
-        return 1;
+        return async;
     struct ata_dev *d = &ata[dev];
     u32 ch = ch_of(d->io);
     if (async && (!ata_idle() || !chans[ch].on))
         return 1;
     ata_quiesce();
     if (wait_idle(d->io) == 0xFF)
-        return 1;
+        return async ? 1 : d->fc ? -1 : 0;
     rq.ch = (u8)ch;
     rq.d = d;
     rq.c = NULL;
@@ -933,11 +943,10 @@ static int flush(u32 dev, int async)
     if (async)
         return 0;
     delay400(d->ctl);
-    wait_req();
-    return 0;
+    return wait_req() && d->fc ? -1 : 0;
 }
 
-void ata_flush(u32 dev) { flush(dev, 0); }
+int ata_flush(u32 dev) { return flush(dev, 0); }
 int ata_flush_async(u32 dev) { return flush(dev, 1); }
 
 /* IRQ 14 or 15, taken by the kernel (vpicd.c sends the EOI); in_vm: a VM
