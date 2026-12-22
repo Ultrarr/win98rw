@@ -23,9 +23,86 @@ in the other specifications.
   for its dispatch table and writes its callbacks into it; the main VDD
   calls them around mode changes, VM switches and trapped port accesses.
   It is a dynamic VxD the main VDD loads by the name in the display
-  device's registry key (`minivdd`, e.g. `cirrus.vxd`); our kernel also
-  takes it on the `W98RW` command line.
+  device's registry key (`minivdd`, e.g. `cirrus.vxd`), and so does
+  [our kernel](#loading-the-installed-driver), which also takes it on the
+  `W98RW` command line and from `SYSTEM.INI`.
 - **Display minidriver**: calls the main VDD's protected mode API (section 3).
+
+### Loading the installed driver
+
+On Windows 98 the display driver is chosen by the registry, not by
+SYSTEM.INI: `[boot] display.drv=pnpdrvr.drv` and `[386Enh]
+display=*vdd,*vflatd` name only the loaders of the driver key's files.
+In the display adapter's driver key `DevLoader` is `*vdd`, and the
+subkey `DEFAULT` has `drv` (the `.DRV`), `minivdd` (the mini-VDD) and
+`vdd`. INFs write them with AddReg (DDK, display INF files).
+
+Observed on Windows 98 SE in QEMU (Cirrus CL-GD5446, 640x480x8): with
+`CIRRUSMM.DRV` overwritten by random bytes, or with `CIRRUS.VXD`
+deleted, the desktop starts without a question on the 16-colour VGA
+driver (the desktop colour in the screenshot is 57A8A8h of the 4 bpp
+palette; with the driver it is 008080h). SYSTEM.INI and `*DisplayFallback=0`
+in it do not change.
+
+Our rules (`kernel/dispdrv.c`, `w32/gdi32/drv.c`). VBE stands where
+Windows has `VGA.DRV`:
+
+1. After the registry and the PCI nodes, and after the VxDs of the
+   command line and SYSTEM.INI, the kernel reads `DEFAULT` of the display
+   node's driver key. No driver starts if the device is disabled,
+   `DevLoader` is not `*vdd`, there is no `drv`, or it is `vga.drv`.
+2. `W98RW_DISPLAY` (environment or settings page) comes first. `OFF`:
+   VBE. A `.DRV` name: that driver, as before; the kernel loads the
+   key's mini-VDD only if the key names the same `.DRV`. Empty or
+   `AUTO`: the key's driver.
+3. Shift held while the kernel starts: no installed driver this time.
+4. The mini-VDD is loaded from `WINDOWS\SYSTEM` with the static VxDs,
+   once if it is already among them, and gets the
+   [display node](#display-devnode-notification).
+5. When it has started, `HKEY_DYN_DATA\win98rw\Display` gets `Driver`
+   (the `.DRV`) and `Mark` (the text of the marker, below). GDI32
+   enables that `.DRV` from `WINDOWS\SYSTEM` for the desktop. Without
+   the value, or when loading or Enable fails, it sets a VBE mode in the
+   same start. If Enable succeeded with a mode GDI32 cannot draw in, the
+   driver's Disable runs first.
+6. `DISPDRV.STS` in the Windows directory marks a start under way: the
+   node's id and the `.DRV`, a line each. The kernel writes it and
+   flushes the disk before the mini-VDD loads and deletes it when the
+   VxDs have started. GDI32 does the same around the `.DRV`: it deletes
+   the file when the desktop has run for 3 seconds, when it ends, or when
+   VBE has taken over. If the file cannot be written the driver is not
+   started, since a crash would then repeat at every boot.
+7. The file still there for the same device and driver means that the
+   start before hung, crashed or lost power: VBE. GDI32 checks it too,
+   for a second desktop in the same session. DRVINST deletes the file
+   when it installs a display driver, so that one gets its try.
+8. A mini-VDD that did not load, and rule 7, give the display node
+   problem 10 (`CM_PROB_FAILED_START`), which Device Manager shows.
+
+The marker is ours; Windows 98 keeps its own start-up records elsewhere,
+which we did not look for.
+
+### Full-screen DOS programs
+
+Before a full-screen DOS program gets the chip, and after it has given
+it back, Windows' VDD calls INT 2Fh AX=4001h and AX=4002h (notify
+background and foreground switch, Windows DDK) in the system VM. A
+display driver hooks them in Enable: the first stops its drawing, the
+second brings the chip out of the VGA mode. GDI32 makes both calls from
+16-bit code (`W16_ScreenSwitch`; the hook returns with a 16-bit IRET),
+then sets the mode with [ReEnable](win16-display.md#changing-the-desktop-depth).
+
+Observed on 86Box: without AX=4002h, `S3MM.DRV`'s ReEnable on the Trio64V2/DX
+never returned after an INT 10h text mode. It polled the CRTC data port
+while the drawing engine's status port (9AE8h) read FFFFh, that is, with
+the engine still disabled. With the two calls it returns and the desktop
+is back. `BOXVMINI.DRV`, `CIRRUSMM.DRV` and `ATIR3.DRV` come back too.
+
+While the DOS program has the screen GDI32 draws only with the CPU, into
+the scratch page that the kernel maps in place of the frame buffer. That
+needs the frame buffer's linear address: `ATIR3.DRV` uses the kernel's
+device mapping (`_MapPhysToLinear` of its mini-VDD, F0000000h and up),
+the others a DPMI mapping. If ReEnable fails the desktop goes on with VBE.
 
 ## 2. VDD services (VxD calls, device 0Ah)
 

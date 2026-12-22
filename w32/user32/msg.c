@@ -1815,8 +1815,9 @@ static void display_poll(void)
     static DWORD (WINAPI *events)(LPDWORD, LPDWORD);
     static BOOL (WINAPI *full)(DWORD, BOOL);
     static DWORD (WINAPI *screen)(DWORD, LPVOID, DWORD);
-    static void (WINAPI *away)(void);
+    static void (WINAPI *away)(void), (WINAPI *poll)(void);
     if (!looked) {
+        poll = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiPoll");
         away = (void *)GetProcAddress(GetModuleHandleA("GDI32.DLL"), "W98RW_GdiScreenAway");
         looked = 1;
         HMODULE k = GetModuleHandleA("KERNEL32.DLL");
@@ -1824,6 +1825,8 @@ static void display_poll(void)
         full = (void *)GetProcAddress(k, "W98RW_DosVmFullScreen");
         screen = (void *)GetProcAddress(k, "W98RW_DosVmScreen");
     }
+    if (poll)                           /* an installed display driver has shown that it runs */
+        poll();
     if (!events)
         return;
     DWORD vm = 0, focus = 0, e = events(&vm, &focus);

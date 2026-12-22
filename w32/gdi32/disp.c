@@ -216,7 +216,7 @@ static int reg_display(const char *name, char *out, DWORD n)
  * lists refresh rates; values drv and vdd name another driver for that
  * mode, such as VGA.DRV at 4 bpp). It keeps those the driver's
  * ValidateMode accepts. Ours: the instance whose DEFAULT\drv is the
- * file named by W98RW_DISPLAY. See docs/cleanroom/win16-display.md,
+ * driver's file (drv_name). See docs/cleanroom/win16-display.md,
  * "Display modes of the driver". */
 static struct w98rw_mode reg_modes[96];
 static int nreg_modes = -1, reg_found;
@@ -290,18 +290,17 @@ static void scan_reg_modes(void)
     if (nreg_modes >= 0)
         return;
     nreg_modes = 0;
-    char want[64], v[64], inst[16], sub[96], bpp[16], res[32];
-    DWORD n = GetEnvironmentVariableA("W98RW_DISPLAY", want, sizeof want);
+    char v[64], inst[16], sub[96], bpp[16], res[32];
     HMODULE a = LoadLibraryA("ADVAPI32.DLL");
     LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
     LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = a ? (void *)GetProcAddress(a, "RegQueryValueExA") : NULL;
     LONG (WINAPI *enumk)(HKEY, DWORD, LPSTR, DWORD) = a ? (void *)GetProcAddress(a, "RegEnumKeyA") : NULL;
     LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
     HKEY c, k;
-    if (!n || n >= sizeof want || !open || !query || !enumk || !close ||
+    if (!drv_name[0] || !open || !query || !enumk || !close ||
         open(HKEY_LOCAL_MACHINE, "System\\CurrentControlSet\\Services\\Class\\Display", 0, KEY_READ, &c))
         return;
-    const char *drv = base_name(want);
+    const char *drv = base_name(drv_name);
     int found = 0;
     for (DWORD i = 0; !found && !enumk(c, i, inst, sizeof inst); i++) {
         DWORD t = 0, cb = sizeof v - 1;
@@ -541,25 +540,7 @@ void disp_exit(void)
     rm_int(0x10, &r);
 }
 
-/* someone else (a full-screen DOS program) had the screen: set our mode
- * and palette again; the caller repaints everything */
 static void cursor_forget(void);
-EXPORT void WINAPI W98RW_GdiRestoreMode(void)
-{
-    screen_away = 0;                    /* the chip draws on the screen again */
-    if (!mode_set || dd_owned || drv_on)    /* a driver: not yet */
-        return;
-    if (desk_mode) {
-        if (vbe_set(desk_mode))
-            accel_vlb_mode(desk_mode, vbe_map(desk_mode));
-    } else {
-        struct rm r = { 0 };
-        r.eax = 0x0013;
-        rm_int(0x10, &r);
-    }
-    dac_write(0, 256);
-    cursor_forget();
-}
 
 /* every DC on the screen sees only the screen (after it got smaller) */
 static void clip_screen_dcs(void)
@@ -604,6 +585,33 @@ static int driver_lost(int w, int h, int bpp)
     if (display_depth)
         display_depth(0);
     return vbe_mode(disp_find(w, h, bpp));
+}
+
+/* someone else (a full-screen DOS program) had the screen: set our mode
+ * and palette again; the caller repaints everything. A driver sets its
+ * mode with ReEnable, as after DirectDraw's own modes; one that has no
+ * ReEnable or refuses leaves the desktop to VBE. */
+EXPORT void WINAPI W98RW_GdiRestoreMode(void)
+{
+    screen_away = 0;                    /* the chip draws on the screen again */
+    if (!mode_set || dd_owned)
+        return;
+    if (drv_on) {
+        drv_switch(1);
+        if (!drv_can_resume() || !vdd_mode(screen.w, screen.h, screen.bpp) || !drv_reenable(screen.bpp)) {
+            dbgout("gdi: the display driver did not set its mode again: VBE instead\n");
+            driver_lost(screen.w, screen.h, screen.bpp);
+        }
+    } else if (desk_mode) {
+        if (vbe_set(desk_mode))
+            accel_vlb_mode(desk_mode, vbe_map(desk_mode));
+    } else {
+        struct rm r = { 0 };
+        r.eax = 0x0013;
+        rm_int(0x10, &r);
+    }
+    dac_write(0, 256);
+    cursor_forget();
 }
 
 static int resume_driver(void)

@@ -1,4 +1,5 @@
-; TESTVXD is already loaded on the video test disks.
+; TESTVXD is already loaded on the video test disks; on dispdrv.img the
+; kernel loads it from the driver key (docs/cleanroom/vdd.md).
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
 [Version]
@@ -11,6 +12,7 @@ win98rw=Models
 [Models]
 "Test display (Cirrus)"=Display,PCI\VEN_1013&DEV_00B8
 "Test display (ATI)"=Display,PCI\VEN_1002&DEV_5159
+"Test display (QEMU VGA)"=Display,PCI\VEN_1234&DEV_1111
 
 [Display]
 AddReg=Display.AddReg

@@ -1,8 +1,10 @@
 /* GDI32.DLL for win98rw: a Windows 98 display driver as the screen.
- * W98RW_DISPLAY=CIRRUSMM.DRV (any 16-bit display minidriver, loaded with
- * W16HOST.DLL; its mini-VDD goes on the W98RW command line) makes GDI32
- * enable that driver instead of setting a VESA mode: the driver sets the
- * mode, and GDI32 hands it screen to screen copies. In 8-bit modes it
+ * The driver installed for the display adapter (its driver key's
+ * DEFAULT\drv; the kernel has loaded its mini-VDD, kernel/dispdrv.c), or
+ * the one W98RW_DISPLAY=CIRRUSMM.DRV names by hand, is any 16-bit display
+ * minidriver, loaded with W16HOST.DLL. GDI32 enables it instead of
+ * setting a VESA mode: the driver sets the mode, and GDI32 hands it
+ * screen to screen copies. W98RW_DISPLAY=OFF: no driver. In 8-bit modes it
  * also gets solid fills and plain strings (ExtTextOut with a FONTINFO
  * made from our .FON fonts). Everything else GDI32 still
  * draws into the frame buffer itself, after the driver's BeginAccess has
@@ -12,6 +14,7 @@
  * Specification: docs/cleanroom/win16-display.md, sections 5 and 6.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
+#include "../../common/dispdrv.h"
 
 int drv_on;
 int drv_banked;
@@ -19,11 +22,15 @@ static u32 fn_reenable, fn_gamma, fn_validate, fn_setpal, driver_info;
 static u8 gdiinfo[256];            /* refreshed by ReEnable */
 static int busy;                    /* the accelerator may still be drawing */
 static int in_call;
+static int start_open;              /* DISPDRV.STS is there: the start has not ended */
+static DWORD start_tick;
+#define START_MS 3000
 
 static u32 (WINAPI *call16)(u32, const u16 *, int, void *);
 static u32 (WINAPI *map_ls)(const void *, u32);
 static void (WINAPI *unmap_ls)(u32);
 static void *(WINAPI *map_sl)(u32);
+static void (WINAPI *screen_switch)(int);
 static u32 fn_bitblt, fn_realize, fn_disable, fn_text, fn_control;
 static u32 pdev, dmode, begin_acc;
 static u8 *pdev_mem;
@@ -70,7 +77,7 @@ static u32 brush_for(u32 index)
 void drv_sync(void)
 {
     accel_sync();                   /* our own chip driver's blitter (accel.c) */
-    if (!busy || in_call)
+    if (!busy || in_call || screen_away)
         return;
     busy = 0;
     if (!begin_acc)
@@ -78,6 +85,22 @@ void drv_sync(void)
     u16 a[7] = { hi(pdev), lo(pdev), 0, 0, (u16)screen.w, (u16)screen.h, 1 };
     in_call++;
     call16(begin_acc, a, 7, NULL);
+    in_call--;
+}
+
+/* A full-screen DOS program gets the chip (on 0) or has given it back.
+ * The driver hears of it as from Windows' VDD: chips like the S3 Trio64
+ * need it before ReEnable, which waits for a drawing engine that is off
+ * in the VGA modes. */
+void drv_switch(int on)
+{
+    if (on)
+        busy = 0;                   /* nothing of ours is drawing */
+    else
+        drv_sync();                 /* the last blit ends first */
+    in_call++;
+    if (screen_switch)
+        screen_switch(on);
     in_call--;
 }
 
@@ -359,12 +382,143 @@ int drv_set_palette(int first, int n, const RGBQUAD *pal)
     return 1;
 }
 
+/* ------------------------------------------- which driver to start */
+
+char drv_name[MAX_PATH];            /* the driver's file, "" when there is none */
+
+/* HKEY_DYN_DATA\win98rw\Display (kernel/dispdrv.c): what the kernel
+ * found in the display adapter's driver key and is ready for GDI */
+static int installed(const char *value, char *out, DWORD n)
+{
+    HMODULE a = LoadLibraryA("ADVAPI32.DLL");
+    LONG (WINAPI *open)(HKEY, LPCSTR, DWORD, REGSAM, PHKEY) = a ? (void *)GetProcAddress(a, "RegOpenKeyExA") : NULL;
+    LONG (WINAPI *query)(HKEY, LPCSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = a ? (void *)GetProcAddress(a, "RegQueryValueExA") : NULL;
+    LONG (WINAPI *close)(HKEY) = a ? (void *)GetProcAddress(a, "RegCloseKey") : NULL;
+    HKEY k;
+    if (!open || !query || !close || open(HKEY_DYN_DATA, DISPDRV_KEY, 0, KEY_READ, &k))
+        return 0;
+    DWORD type = 0, cb = n - 1;
+    LONG r = query(k, value, NULL, &type, (BYTE *)out, &cb);
+    close(k);
+    if (r || type != REG_SZ)
+        return 0;
+    out[cb < n ? cb : n - 1] = 0;
+    return out[0] != 0;
+}
+
+static int join(char *out, unsigned n, const char *dir, const char *file)
+{
+    unsigned i = 0;
+    for (; *dir && i + 1 < n; dir++)
+        out[i++] = *dir;
+    if (i && out[i - 1] != '\\' && i + 1 < n)
+        out[i++] = '\\';
+    for (; *file && i + 1 < n; file++)
+        out[i++] = *file;
+    out[i] = 0;
+    return !*file;
+}
+
+static int sts_path(char *out)
+{
+    char dir[MAX_PATH];
+    return GetWindowsDirectoryA(dir, sizeof dir) && join(out, MAX_PATH, dir, DISPDRV_STS);
+}
+
+/* The installed driver starts: DISPDRV.STS is on the disk until it has
+ * shown that it works. The file still there from an earlier desktop of
+ * this session: that one did not get so far. */
+static int start_begin(void)
+{
+    char path[MAX_PATH], mark[256];
+    DWORD n = 0, len;
+    if (!sts_path(path) || !installed(DISPDRV_MARK, mark, sizeof mark))
+        return 0;
+    if (GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES) {
+        dbgout("gdi: the last start with %s did not finish: VBE instead\n", drv_name);
+        return 0;
+    }
+    HANDLE f = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return 0;
+    for (len = 0; mark[len]; len++)
+        ;
+    int ok = WriteFile(f, mark, len, &n, NULL) && n == len && FlushFileBuffers(f);
+    ok = CloseHandle(f) && ok;
+    if (!ok)
+        DeleteFileA(path);
+    start_open = ok;
+    return ok;
+}
+
+/* It works (it still runs START_MS after Enable, or the desktop ended), or it
+ * refused and VBE has taken over: nothing to remember. */
+static void start_ended(void)
+{
+    char path[MAX_PATH];
+    start_open = 0;
+    if (sts_path(path))
+        DeleteFileA(path);
+}
+
+/* USER32's message loops call this, at least once a second while idle */
+EXPORT void WINAPI W98RW_GdiPoll(void)
+{
+    if (start_open && drv_on && !in_call && GetTickCount() - start_tick > START_MS)
+        start_ended();
+}
+
+int drv_by_hand(void)
+{
+    char v[MAX_PATH];
+    return GetEnvironmentVariableA("W98RW_DISPLAY", v, sizeof v) && lstrcmpiA(v, "AUTO") && lstrcmpiA(v, "OFF");
+}
+
+/* The driver of W98RW_DISPLAY, or the installed one: 1 and drv_name */
+static int choose(void)
+{
+    char dir[MAX_PATH], file[64];
+    DWORD n = GetEnvironmentVariableA("W98RW_DISPLAY", drv_name, sizeof drv_name);
+    if (n && n < sizeof drv_name && lstrcmpiA(drv_name, "AUTO")) {
+        if (lstrcmpiA(drv_name, "OFF"))
+            return 1;
+    } else if (installed(DISPDRV_DRIVER, file, sizeof file) && GetSystemDirectoryA(dir, sizeof dir) &&
+               join(drv_name, sizeof drv_name, dir, file) && start_begin()) {
+        return 1;
+    }
+    drv_name[0] = 0;
+    return 0;
+}
+
+static int enable(const char *name);
+
 int drv_init(void)
 {
-    char name[64], tr[8];
-    DWORD n = GetEnvironmentVariableA("W98RW_DISPLAY", name, sizeof name);
-    if (!n || n >= sizeof name)
+    if (!choose())
         return 0;
+    if (enable(drv_name)) {
+        start_tick = GetTickCount();
+        return 1;
+    }
+    if (start_open) {
+        dbgout("gdi: the installed display driver %s did not start: VBE instead\n", drv_name);
+        start_ended();
+    }
+    drv_name[0] = 0;
+    return 0;
+}
+
+static int has_dir(const char *p)
+{
+    for (; *p; p++)
+        if (*p == '\\' || *p == '/' || *p == ':')
+            return 1;
+    return 0;
+}
+
+static int enable(const char *name)
+{
+    char tr[8];
     HMODULE h = LoadLibraryA("W16HOST.DLL");
     if (!h)
         return 0;
@@ -375,10 +529,14 @@ int drv_init(void)
     map_ls = (void *)GetProcAddress(h, "W16_MapLS");
     unmap_ls = (void *)GetProcAddress(h, "W16_UnMapLS");
     map_sl = (void *)GetProcAddress(h, "W16_MapSL");
+    screen_switch = (void *)GetProcAddress(h, "W16_ScreenSwitch");
     if (!init || !load || !proc || !call16 || !map_ls || !map_sl ||
         init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1'))
         return 0;
     u16 m = load(name);
+    char dir[MAX_PATH], path[MAX_PATH];
+    if (!m && !has_dir(name) && GetSystemDirectoryA(dir, sizeof dir) && join(path, sizeof path, dir, name))
+        m = load(path);                 /* W98RW_DISPLAY with a bare name: WINDOWS\SYSTEM too */
     if (!m) {
         dbgout("gdi: display driver %s not loaded\n", name);
         return 0;
@@ -419,8 +577,13 @@ int drv_init(void)
     if (!pdev)
         return 0;
     u16 b[9] = { hi(pdev), lo(pdev), 0 };
-    if (!(u16)call16(fn_enable, b, 9, NULL) || !read_primary(0, 0, 0, 0)) {
+    int set = (u16)call16(fn_enable, b, 9, NULL);
+    if (!set || !read_primary(0, 0, 0, 0)) {
         dbgout("gdi: display driver %s: Enable failed\n", name);
+        if (set && fn_disable) {        /* a mode GDI cannot draw in */
+            u16 d[2] = { hi(pdev), lo(pdev) };
+            call16(fn_disable, d, 2, NULL);
+        }
         return 0;
     }
     drv_on = 1;
@@ -533,4 +696,6 @@ void drv_exit(void)
         call16(fn_disable, a, 2, NULL);
     }
     drv_on = 0;
+    if (start_open && !in_call)
+        start_ended();
 }

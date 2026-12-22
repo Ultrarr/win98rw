@@ -199,10 +199,18 @@ the process handle. Check both results after termination.
   not call `Wait_Semaphore` or `_BlockOnID`, so it does not exercise the
   G10 path, which stays off. Open: SMART calls for a CD-ROM drive that
   the kernel's own driver serves (they work with ESDI_506).
-- [ ] An installed display driver needs its mini-VDD in `SYSTEM.INI`
+- [x] Done (#PENDING): an installed display driver needed its mini-VDD in `SYSTEM.INI`
   `device=` (or on the `W98RW` line) and its `.DRV` in `W98RW_DISPLAY`
   after a restart; Windows 98's VDD loads the mini-VDD named by the
-  driver key ([DRIVERPACK.md](../DRIVERPACK.md#what-loads-an-installed-driver), G07)
+  driver key ([DRIVERPACK.md](../DRIVERPACK.md#what-loads-an-installed-driver), G07).
+  *Result:* win98rw now
+  [starts both from the driver key](../cleanroom/vdd.md#loading-the-installed-driver)
+  and falls back to VBE when the driver is missing, damaged, refuses, or
+  hung or crashed at the last start. `W98RW_DISPLAY` by hand still comes
+  first. A full-screen DOS program and back works on the driver. Checked
+  on [five cards](../testing/display-ids.md#started-from-the-driver-key).
+  Open: `ATI2DRAG.DRV` on QEMU's Radeon 7000 still refuses Enable
+  ([D04](display.md)) and gets the VBE desktop
 - [ ] ES1370 with `EAPCI95.INF` (G07) now loads the
   [default waveset](../DRIVERPACK.md#sound-checks-with-individual-packages).
   Repeat SNDTEST 29 and DSTEST 16 with working

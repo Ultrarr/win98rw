@@ -302,8 +302,7 @@ static int env_disabled(const char *name)
 
 static int vlb_allowed(void)
 {
-    char display[16];
-    return !pci_video && !drv_on && !GetEnvironmentVariableA("W98RW_DISPLAY", display, sizeof display) &&
+    return !pci_video && !drv_on && !drv_by_hand() &&
            !env_disabled("W98RW_ACCEL") && !env_disabled("W98RW_ACCEL_VLB");
 }
 
@@ -398,7 +397,7 @@ static void probe(void)
         return;
     if (vbe_ver && vbe_ver < 0x200)
         return;                     /* GDI draws to a system-memory shadow */
-    if (drv_on || GetEnvironmentVariableA("W98RW_DISPLAY", v, sizeof v))
+    if (drv_on || drv_by_hand())
         return;                     /* a Windows 98 display driver owns the chip */
     struct pci_dev p;
     if (!pci_display(&p))
@@ -528,14 +527,17 @@ void accel_cursor_lost(void) { cur_loaded = 0; }
 /* A DOS VM takes the whole screen (USER32, before it lets the VM have
  * it): the frame buffer the CPU draws into is then a scratch page
  * (kernel/vm.c), but the accelerator would still draw into the card's
- * memory, over the DOS program's picture. Until W98RW_GdiRestoreMode GDI
- * draws with the CPU only, and the chip's cursor is off. */
+ * memory, over the DOS program's picture, and so would a Windows 98
+ * driver. Until W98RW_GdiRestoreMode GDI draws with the CPU only, and the
+ * chip's cursor is off. */
 EXPORT void WINAPI W98RW_GdiScreenAway(void)
 {
     if (screen_away)
         return;
     accel_init();
     accel_vlb_leave();
+    if (drv_on)
+        drv_switch(0);
     if (accel_on && !drv_on) {
         accel_sync();
         if (ops.cur_load && cur_loaded && cur_show) {

@@ -722,7 +722,8 @@ copy, kept outside the repository:
   W16TEST check 117. A Mach64 (Rage Pro, ATI BASE in 86Box) does not show colours
   written to the VGA ports in its own modes. W16RECT.DRV counts the
   calls (escape 7018h, HALTEST /T).
-- GDI32 with `W98RW_DISPLAY=CIRRUSMM.DRV` (`w32/gdi32/drv.c`): the
+- GDI32 with the installed driver or `W98RW_DISPLAY=CIRRUSMM.DRV`
+  (`w32/gdi32/drv.c`, [which driver](vdd.md#loading-the-installed-driver)): the
   driver sets the mode, GDI32 hands it solid fills (PATCOPY with a brush
   it realized) and screen to screen copies, and draws the rest into the
   frame buffer after the driver's `deBeginAccess`. The desktop, the
@@ -1059,7 +1060,7 @@ same yes and no answers for every size above. So the rules are:
   ValidateMode accepts. The 32 bpp entries fail ValidateMode here.
 
 Our implementation (GDI32 `disp.c`): GDI32 finds the instance whose
-`DEFAULT\drv` is the file named by `W98RW_DISPLAY`, reads its `MODES`
+`DEFAULT\drv` is the file of the running driver, reads its `MODES`
 and asks ValidateMode. `EnumDisplaySettings` gives that list as above.
 To change the resolution, GDI32 tells the VDD the new mode
 ([vdd.md section 7](vdd.md#7-our-choices-for-the-first-version)) and calls

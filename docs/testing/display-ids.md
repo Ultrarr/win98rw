@@ -74,7 +74,7 @@ are BASE `40ba878` and EXTRA `71694ea` ([DRIVERPACK.md](../DRIVERPACK.md#display
 |---|---|---|---|---|---|---|---|---|
 | VGA, QEMU | `1234:1111` | BASE `boxv9x.inf` exact / — | `DRVINST /F /A` and by id, into the standard adapter's key (cad70bc, above) | standard adapter as SE without a driver; `QEMU SVGA PCI` after the install (cad70bc, above); after a restart `BOXVMINI.VXD` takes the display node ([G07](../DRIVERPACK.md#installing-on-a-disk-copy)) | GDI32's VBE path, every CI run; `BOXVMINI.DRV` at 640×480×8 after the install and a restart, `DISPCHK /I` PASS (G07) | `DISPCHK /I`, `/G`, `/D` in the main run ([test-qemu.sh](../../scripts/test-qemu.sh)) | HEL; driver HALs only through the test drivers `W16DISP`, `W16BANK`, `W16RECT` in the main run | the Windows games of [GAMES.md](../GAMES.md) in QEMU |
 | VMware SVGA, QEMU | `15AD:0405` | EXTRA `vbemp.inf` by `PCI\CC_0300` / `MSDISP.INF` standard VGA | — (no driver for the chip) | standard adapter, the same as SE (cad70bc, above) | SE `VGA.DRV` 640×480×4; win98rw VBE 640×480×8 | `DISPCHK /I` PASS on both (above) | — | — |
-| Cirrus 5446, QEMU | `1013:00B8` | `vbemp.inf` / `DXCIRRUS.INF` | Windows 98 SE `DXCIRRUS.INF` by DRVINST ([display.md](display.md#native-windows-98-display-drivers-on-the-laptops)) | mini-VDD `CIRRUS.VXD` on the `W98RW` line | `CIRRUSMM.DRV` desktop ([display.md](display.md#the-desktop-on-the-windows-98-driver)) | readback and modes against SE ([display.md](display.md#desktop-mode-and-readback-on-both-systems)) | `CIRRUSMM.DLL`; SE reports `04427CE0h` ([gd5429.md](gd5429.md#vflatd-banked-vbe-lost-surfaces-and-the-return-to-8-bpp-e05)) | Dune Runner full screen at 320×240 with the driver HAL, as on SE (#496, [GAMES.md](../GAMES.md#windows-programs)) |
+| Cirrus 5446, QEMU | `1013:00B8` | `vbemp.inf` / `DXCIRRUS.INF` | Windows 98 SE `DXCIRRUS.INF` by DRVINST ([display.md](display.md#native-windows-98-display-drivers-on-the-laptops)) | mini-VDD `CIRRUS.VXD` [from the driver key](#started-from-the-driver-key) | `CIRRUSMM.DRV` desktop ([display.md](display.md#the-desktop-on-the-windows-98-driver)) | readback and modes against SE ([display.md](display.md#desktop-mode-and-readback-on-both-systems)) | `CIRRUSMM.DLL`; SE reports `04427CE0h` ([gd5429.md](gd5429.md#vflatd-banked-vbe-lost-surfaces-and-the-return-to-8-bpp-e05)) | Dune Runner full screen at 320×240 with the driver HAL, as on SE (#496, [GAMES.md](../GAMES.md#windows-programs)) |
 | Cirrus GD5429 VLB, 86Box (20CT) | `*PNP0914` (ISA, no PCI ID) | none / `DXCIRRUS.INF` after SE's detection | `DXCIRRUS.INF *PNP0914` by DRVINST (E05, a68f410) | `CIRRUS.VXD`, VFlatD base in `W98RW.LOG` | driver and banked VBE, both as SE where comparable (E05, [gd5429.md](gd5429.md#vflatd-banked-vbe-lost-surfaces-and-the-return-to-8-bpp-e05)) | `DISPCHK /I`, `/D`, `/D /8` PASS on both | `HALTEST /M /T` 8 → 16 → 8 PASS on both; LOSTPROBE as SE | NFS II SE race, driver against banked VBE ([BENCH.md](../BENCH.md#nfs-ii-se-on-the-86box-gd5429)) |
 | S3 Trio64V2/DX, 86Box | `5333:8901` | `vbemp.inf` / `DXS3.INF` | Windows 98 SE `DXS3.INF` by DRVINST, nine files ([s3.md](s3.md)) | `S3.VXD`, 35 registered functions | `S3MM.DRV` at 8 and 16 bpp | W16TEST readback | `HALTEST /M /T` both directions as SE (E02, e01780f, [s3.md](s3.md#depth-change-against-windows-98-se-e02)) | NFS II SE race, VBE against `S3MM.DRV` ([BENCH.md](../BENCH.md#nfs-ii-se-on-the-86box-trio64v2dx)) |
 | C&T 69000, 86Box (70CT stand-in) | `102C:00C0` | `vbemp.inf` / `MSDISP.INF` standard VGA | — (no INF names the chip, [E03](../plan/display.md#e-other-display-drivers)) | standard adapter as SE: the same code path as VMware SVGA above (cad70bc); the E04 boots predate it | SE `VGA.DRV` 640×480×4; win98rw VBE 640×480×8 with the C&T blitter (E04, e01780f, [chips.md](chips.md#boot-gdi-and-modes-against-windows-98-se-e04)) | `DISPCHK /I` PASS on both; `/D`, `/D /8` on win98rw only | DirectDraw refused on SE at 4 bpp; HEL on win98rw | — |
@@ -82,6 +82,38 @@ are BASE `40ba878` and EXTRA `71694ea` ([DRIVERPACK.md](../DRIVERPACK.md#display
 
 The laptops' own chips (Cirrus GD7548, C&T 65550, NeoMagic NM2200) have
 no emulated model: [E06](../plan/display.md#e-other-display-drivers).
+
+### Started from the driver key
+
+On 22 December 2026 (PR #PENDING, Pentium MMX build) each driver was
+installed with `DRVINST /F /A` and the machine restarted, with no
+`W98RW_DISPLAY`, no `device=` line and nothing on the `W98RW` line. The
+[rules](../cleanroom/vdd.md#loading-the-installed-driver) say what
+starts. "DOS and back" is a DOS window, Alt+Enter twice, with
+screenshots.
+
+| Card, emulator | Driver, INF | Desktop | DOS and back |
+|---|---|---|---|
+| VGA `1234:1111`, QEMU 8.2 | `boxvmini.drv`, `boxvmini.vxd`; BASE `boxv9x.inf` | the driver, 640×480×8 | works |
+| Cirrus 5446 `1013:00B8`, QEMU 8.2 | `cirrusmm.drv`, `cirrus.vxd`; SE `DXCIRRUS.INF` | the driver, 640×480×8 | works |
+| S3 Trio64V2/DX `5333:8901`, 86Box | `s3mm.drv`, `s3.vxd`; SE `DXS3.INF` | the driver, 640×480×8 | works |
+| ATI Rage Pro PCI `1002:4750`, 86Box | `atir3.drv`, `atir3.vxd`; SE `DXATI.INF` | the driver, 640×480×8 | works |
+| Radeon 7000 `1002:5159`, QEMU 8.2 | `ATI2DRAG.DRV`, `ATI2VXAG.VXD`; EXTRA `C8_11774.INF` | Enable refuses, VBE 640×480×16 in the same start | works |
+
+With BOXV9X on QEMU's VGA, every broken start below ended on the VBE
+desktop: in the same start for a file that is missing or full of random
+bytes (`.DRV`, `.VXD`), after a reset for a `.DRV` or a mini-VDD that
+loops in Enable or `Device_Init` and for a mini-VDD that faults there,
+and at the next `W32RUN` for a `.DRV` with an invalid instruction in
+Enable. `W98RW_DISPLAY=OFF`, Shift at the start and a disabled device
+gave VBE; a bare `W98RW_DISPLAY=BOXVMINI.DRV` started that file, and
+installing the driver again removed the block. `dispdrv.img` in the
+`video` group of `make test` repeats the main cases with
+`W16DISP.DRV` ([test-qemu.sh](../../scripts/test-qemu.sh)).
+
+86Box is master of 22 December 2026 on the `56a5` board with a Pentium
+MMX 233; this version refuses the mobile 266 of the older recipes on
+that board.
 
 ### Notes
 

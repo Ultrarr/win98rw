@@ -29,6 +29,7 @@
 #include "dosedit.h"
 #include "../../common/reg.h"
 #include "../../common/stdvga.h"
+#include "../../common/dispdrv.h"
 #include "../../common/ini.h"
 #include "../../common/regstore.h"
 
@@ -1199,6 +1200,12 @@ const char *drv_install(struct drv_ctx *c, const struct drv_model *m, const char
      * directory): NTKERN loads it all the same (docs/WDM.md) */
     if (reg_str(hkr, "NTMPDriver") && !reg_str(hkr, "DevLoader"))
         reg_set_str(hkr, "DevLoader", "*ntkern");
+    /* a new driver gets a new try (kernel/dispdrv.c) */
+    if (ieq(cls, "Display")) {
+        char sts[300];
+        snprintf(sts, sizeof sts, "%s" DISPDRV_STS, c->windir);
+        remove(sts);
+    }
     if (drv_reg_save(c->windir))
         return "cannot write the registry";
     return 0;
