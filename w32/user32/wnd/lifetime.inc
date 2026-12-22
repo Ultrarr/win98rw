@@ -9,6 +9,8 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
     wnd_init();
+    if (USER_WAITS() && !IS_INTRESOURCE(title) && (style & WS_VISIBLE) && (style & WS_CAPTION) == WS_CAPTION)
+        gdi_text_ahead(NULL, title, (int)strlen(title));    /* drawn below, where others may not run */
     /* the class of the window's module first; a program that names another
      * instance still gets its own class of that name, as before */
     struct cls *c = cls_find_inst(cname, inst);
@@ -296,6 +298,12 @@ static void maximize(struct wnd *w, int show)
 static BOOL show_window(HWND h, int cmd);
 EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
 {
+    if (USER_WAITS() && cmd != SW_HIDE) {
+        /* its title is drawn below, where others may not run */
+        struct wnd *t = W(h);
+        if (t && !(t->style & WS_VISIBLE) && has_caption(t))
+            gdi_text_ahead(NULL, t->text, (int)strlen(t->text));
+    }
     in_show++;
     BOOL r = show_window(h, cmd);
     in_show--;
@@ -413,7 +421,30 @@ static BOOL show_window(HWND h, int cmd)
     return was;
 }
 
-EXPORT BOOL WINAPI ShowOwnedPopups(HWND h, BOOL show) { return TRUE; }
+/* The windows h owns: the visible ones are hidden, or those hidden so are
+ * shown again without activation. DefWindowProc does it (WM_SHOWWINDOW),
+ * a program may keep the message to itself. */
+EXPORT BOOL WINAPI ShowOwnedPopups(HWND h, BOOL show)
+{
+    struct wnd *w = W(h);
+    if (!w) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    HWND own[64];
+    int n = 0;
+    for (struct wnd *x = desktop->child; x && n < 64; x = x->next)
+        if (x->owner == w && (show ? x->owner_hid != 0 : (x->style & WS_VISIBLE) != 0))
+            own[n++] = x->h;
+    while (n) {                 /* the lowest first: the order stays */
+        struct wnd *x = W(own[--n]);
+        if (x) {
+            x->owner_hid = !show;
+            SendMessageA(own[n], WM_SHOWWINDOW, show, show ? SW_PARENTOPENING : SW_PARENTCLOSING);
+        }
+    }
+    return TRUE;
+}
 EXPORT BOOL WINAPI OpenIcon(HWND h) { return ShowWindow(h, SW_RESTORE); }
 EXPORT BOOL WINAPI CloseWindow(HWND h) { return ShowWindow(h, SW_MINIMIZE); }
 EXPORT BOOL WINAPI IsIconic(HWND h) { struct wnd *w = W(h); return w && w->iconic; }

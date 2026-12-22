@@ -46,6 +46,7 @@ struct wnd {
     void *ctl;                      /* built-in control data */
     int iconic;
     int need_size;                  /* overlapped: WM_SIZE, WM_MOVE wait for the first ShowWindow */
+    int owner_hid;                  /* hidden by ShowOwnedPopups */
     int shell;                      /* announced to the shell hook (taskbar) */
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
     unsigned char sbflags[2];       /* ESB_DISABLE_* of each bar */
@@ -99,6 +100,8 @@ extern void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
 extern void (WINAPI *gdi_reset_dc)(HDC);
 extern HWND (WINAPI *gdi_dc_window)(HDC);
 extern void (WINAPI *gdi_cursor)(int, int, int);
+extern void (WINAPI *gdi_text_ahead)(HDC, LPCSTR, int);     /* the font's file ahead; others may run (GDI32's tt_ahead) */
+#define USER_WAITS() ((u32)__builtin_return_address(0) < 0xB8000000u)    /* the program's own code called, as K32_WAITS */
 extern void (WINAPI *gdi_cursor_shape)(const BYTE *, const BYTE *, int, int);   /* SetCursor */
 DWORD cursor_tick(void);                /* res.c: the animated pointer's next step; ms to the one after */
 int start_feedback(void);               /* msg.c: a program the shell started has not looked for input yet */

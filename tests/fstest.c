@@ -153,6 +153,23 @@ static void big_file(void)
     CHECK(7, SetFilePointer(f, -10, NULL, FILE_END) == BIG - 10, "SetFilePointer from the end", 0);
     CHECK(7, SetFilePointer(f, -1, NULL, FILE_BEGIN) == INVALID_SET_FILE_POINTER, "a seek before the start", 0);
     CHECK(7, WriteFile(f, buf, 0, &n, NULL) && n == 0 && GetFileSize(f, NULL) == BIG, "a write of nothing changes nothing", GetFileSize(f, NULL));
+    /* an OVERLAPPED says where, on a file opened without FILE_FLAG_OVERLAPPED too */
+    OVERLAPPED ov;
+    memset(&ov, 0, sizeof ov);
+    ov.Offset = 131072 - 3;
+    ov.hEvent = CreateEventA(NULL, TRUE, FALSE, NULL);
+    CHECK(23, ReadFile(f, buf, 10, &n, &ov) && n == 10 && buf[0] == pat(131072 - 3) && buf[9] == pat(131072 + 6),
+          "ReadFile at an OVERLAPPED's offset", n);
+    CHECK(23, ov.InternalHigh == 10 && !WaitForSingleObject(ov.hEvent, 0), "its result and event", ov.InternalHigh);
+    CHECK(23, SetFilePointer(f, 0, NULL, FILE_CURRENT) == 131072 + 7, "the position after it", 0);
+    ov.Offset = 40;
+    CHECK(23, WriteFile(f, buf, 1, &n, &ov) && n == 1 && ReadFile(f, buf + 1, 1, NULL, &ov) && buf[1] == buf[0],
+          "WriteFile at an OVERLAPPED's offset", n);
+    buf[0] = pat(40);
+    CHECK(23, WriteFile(f, buf, 1, &n, &ov), "the old byte back", n);
+    ov.Offset = BIG;
+    CHECK(23, !ReadFile(f, buf, 1, &n, &ov) && GetLastError() == ERROR_HANDLE_EOF && !n, "ReadFile at an offset past the end", GetLastError());
+    CloseHandle(ov.hEvent);
     /* a duplicate shares the position */
     HANDLE d;
     CHECK(8, DuplicateHandle(GetCurrentProcess(), f, GetCurrentProcess(), &d, 0, FALSE, DUPLICATE_SAME_ACCESS), "DuplicateHandle", 0);

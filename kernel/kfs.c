@@ -3444,7 +3444,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         u32 spc, total, fr;
-        op_space(v, &spc, &total, &fr);
+        KIO_TRY(r, op_space(v, &spc, &total, &fr), return);
         r->ebx = spc;
         r->ecx = 512;
         r->edx = fr;
