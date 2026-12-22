@@ -477,6 +477,7 @@ static void unfollow_palette(void)
     if (!follow_pal_kept)
         return;
     follow_pal_kept = 0;
+    pal_claim(0);
     disp_set_pal(0, 256, follow_pal);
 }
 
@@ -709,6 +710,7 @@ static void set_dd_palette(int first, int n, const PALETTEENTRY *e, int dac_only
         q[i].rgbRed = e[i].peRed; q[i].rgbGreen = e[i].peGreen; q[i].rgbBlue = e[i].peBlue;
         q[i].rgbReserved = 0;
     }
+    pal_claim(1);
     if (dac_only || (dd_owned && !dd_follow))
         dac_load(first, n, q);
     else

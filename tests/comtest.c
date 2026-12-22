@@ -1046,17 +1046,46 @@ static void shell_bits(void)
     hr = IShellFolder_EnumObjects(desk, NULL, SHCONTF_FOLDERS, &en);
     CHECK(31, hr == S_OK && en, "EnumObjects", hr);
     int found_c = 0;
-    LPITEMIDLIST id;
+    LPITEMIDLIST id, mc = NULL;
     ULONG got;
+    hr = SHGetSpecialFolderLocation(NULL, CSIDL_DRIVES, &mc);
+    CHECK(31, hr == S_OK && mc && mc->mkid.cb, "CSIDL_DRIVES has an item", hr);
+    /* setup programs look for My Computer among the desktop's folders */
     while (IEnumIDList_Next(en, 1, &id, &got) == S_OK && got == 1) {
-        STRRET sr;
-        if (IShellFolder_GetDisplayNameOf(desk, id, SHGDN_FORPARSING, &sr) == S_OK && sr.uType == STRRET_CSTR &&
-            !lstrcmpiA(sr.cStr, "C:\\"))
-            found_c = 1;
+        if (IShellFolder_CompareIDs(desk, 0, id, mc) == S_OK)
+            found_c++;
         CoTaskMemFree(id);
     }
-    CHECK(31, found_c, "the desktop folder lists C:\\", 0);
+    CHECK(31, found_c == 1, "the desktop folder lists My Computer", found_c);
     IEnumIDList_Release(en);
+
+    /* My Computer: not the desktop, no path, a folder with the drives;
+     * a list joined by hand of its item and a drive's names the drive */
+    IShellFolder *mf = NULL;
+    SFGAOF at = SFGAO_FOLDER;
+    CHECK(31, !SHGetPathFromIDListA(mc, buf), "My Computer has no path", 0);
+    hr = IShellFolder_GetAttributesOf(desk, 1, (LPCITEMIDLIST *)&mc, &at);
+    CHECK(31, hr == S_OK && at == SFGAO_FOLDER, "My Computer is a folder", at);
+    hr = IShellFolder_BindToObject(desk, mc, NULL, &IID_IShellFolder, (void **)&mf);
+    CHECK(31, hr == S_OK && mf, "bind to My Computer", hr);
+    if (mf) {
+        found_c = 0;
+        hr = IShellFolder_EnumObjects(mf, NULL, SHCONTF_FOLDERS, &en);
+        CHECK(31, hr == S_OK && en, "EnumObjects of My Computer", hr);
+        while (IEnumIDList_Next(en, 1, &id, &got) == S_OK && got == 1) {
+            BYTE two[1024];
+            memcpy(two, mc, mc->mkid.cb);
+            memcpy(two + mc->mkid.cb, id, id->mkid.cb);
+            memset(two + mc->mkid.cb + id->mkid.cb, 0, 2);
+            if (SHGetPathFromIDListA((LPCITEMIDLIST)two, buf) && !lstrcmpiA(buf, "C:\\"))
+                found_c = 1;
+            CoTaskMemFree(id);
+        }
+        CHECK(31, found_c, "My Computer lists C:\\", 0);
+        IEnumIDList_Release(en);
+        IShellFolder_Release(mf);
+    }
+    CoTaskMemFree(mc);
     IShellFolder_Release(desk);
     CoUninitialize();
 }

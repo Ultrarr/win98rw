@@ -28,7 +28,11 @@ static inline const char *strchr_(const char *s, int c)
     return NULL;
 }
 
+/* My Computer's item: the name IShellFolder gives it for parsing */
+#define MYCOMP_ITEM "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}"
 LPITEMIDLIST pidl_of_path(const char *path);
+int pidl_path(LPCITEMIDLIST l, const char *base, char *out);
+void mycomp_name(char *out, unsigned n);
 int is_dir_(const char *p);
 int lnk_read(const char *file, char *path, char *args, char *dir, int *show);
 struct lnk_info {
@@ -54,4 +58,5 @@ HICON shell_icon(int which, int small);
 #define IDC_BR_PATH     102
 #define IDC_BR_LIST     103
 #define IDC_BR_DRIVES   104
+#define IDS_MYCOMP      110
 #endif

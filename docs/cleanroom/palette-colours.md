@@ -92,6 +92,54 @@ screen's format (PALPROBE `/B`). Bitmaps are never dithered.
   colour's 15-bit cell ((v AND F8h) OR 4 per channel), the first entry
   on a tie. `PALETTERGB` uses the same rule.
 
+## Where a logical palette goes
+
+`RealizePalette` in the foreground, measured with PALPROBE `/R` on SE's
+Cirrus driver in QEMU (`w32/gdi32/obj.c`, `place`). The entries are
+placed in order:
+
+- `PC_EXPLICIT`: the hardware entry its red byte names.
+- An entry without `PC_NOCOLLAPSE` and `PC_RESERVED` shares a hardware
+  entry with exactly its colour: a static colour or one placed before it
+  from this palette. The lowest such hardware entry counts.
+- Every other entry takes the next free hardware entry, from 10 up to
+  245. Nobody shares the place of a `PC_RESERVED` entry.
+- When none is free, an entry takes the nearest colour there is (plain
+  distance); a `PC_RESERVED` one gets entry 0.
+
+So a palette that starts with the 20 static colours keeps its other
+colours in order from entry 10. The first `RealizePalette`, and the first
+after `SetPaletteEntries` or `ResizePalette`, returns the number of the
+palette's entries, later ones 0. `AnimatePalette` changes only
+`PC_RESERVED` entries. With `SYSPAL_NOSTATIC` only entries 0 (black) and
+255 (white) are taken and the rest, 1 to 254, are free.
+
+A bitmap in a memory DC gets the entries of the palette selected there
+as if it were realized in the foreground.
+
+### In the background
+
+A palette selected with `bForceBackground` never changes a hardware entry
+that belongs to the palette in the foreground or to one realized behind
+it since then:
+
+- Its entries share the colours that are on the screen (unless
+  `PC_NOCOLLAPSE` or `PC_RESERVED`), then take the free entries: after a
+  foreground palette of 64 colours that shares none, 74 to 245. The rest
+  take the nearest colour.
+- `RealizePalette` returns the number of entries whose place changed
+  (from 0, or from its place in the foreground), so 256 black
+  `PC_NOCOLLAPSE` entries behind 64 colours return 172 and behind 256
+  colours 0. A palette realized in the foreground and then selected in the
+  background returns 0.
+- A DirectDraw palette on the primary in exclusive mode owns every entry:
+  a background palette returns 0 and changes nothing.
+
+SMACKW32 (Smacker films) realizes an all-black `PC_NOCOLLAPSE` palette in
+the background before a film. When win98rw treated it as a foreground
+one, StarCraft: Brood War's first mission briefing after the start stayed
+black.
+
 ## DirectDraw's palette
 
 - In exclusive mode the primary's palette goes only into the DAC. GDI's
@@ -99,8 +147,8 @@ screen's format (PALPROBE `/B`). Bitmaps are never dithered.
   stays the desktop's, also after `SetEntries`.
 - In normal mode entries 0–235 of the palette go into the system
   palette at 10–245; the static colours stay.
-- A logical palette realized in exclusive mode changes entries 10–245
-  and the DAC. `RealizePalette` returns the logical palette's size (256
+- A logical palette realized in the foreground in exclusive mode changes
+  entries 10–245 and the DAC. `RealizePalette` returns the logical palette's size (256
   for a full one).
 
 ## Limits

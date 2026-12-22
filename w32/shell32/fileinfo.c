@@ -145,6 +145,22 @@ EXPORT DWORD_PTR WINAPI SHGetFileInfoA(LPCSTR p, DWORD attr, SHFILEINFOA *fi, UI
 {
     char path[MAX_PATH];
     if (f & SHGFI_PIDL) {
+        if (p && pidl_path((LPCITEMIDLIST)p, "", path) && !path[0]) {   /* My Computer */
+            int s = (f & SHGFI_SMALLICON) != 0;
+            if (fi && cb >= sizeof *fi) {
+                if (f & SHGFI_ICON)
+                    fi->hIcon = CopyIcon(shell_icon(SI_MYCOMPUTER, s));
+                if (f & (SHGFI_ICON | SHGFI_SYSICONINDEX))
+                    fi->iIcon = SI_MYCOMPUTER;
+                if (f & SHGFI_ATTRIBUTES)
+                    fi->dwAttributes = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
+                if (f & SHGFI_DISPLAYNAME)
+                    mycomp_name(fi->szDisplayName, sizeof fi->szDisplayName);
+                if (f & SHGFI_TYPENAME)
+                    fi->szTypeName[0] = 0;
+            }
+            return f & SHGFI_SYSICONINDEX ? (DWORD_PTR)system_list(s) : 1;
+        }
         if (!SHGetPathFromIDListA((LPCITEMIDLIST)p, path))
             return 0;
     } else {

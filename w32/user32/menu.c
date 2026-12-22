@@ -1332,6 +1332,16 @@ EXPORT int WINAPI MenuItemFromPoint(HWND h, HMENU hm, POINT p)
 /* the system menu: one per window, made on first use */
 static struct { HWND h; HMENU m; } sysm[32];
 
+/* the window's own system menu has no Close, or a greyed one: its close
+ * box is greyed and does nothing */
+int sysmenu_no_close(HWND h)
+{
+    for (int i = 0; i < 32; i++)
+        if (sysm[i].m && sysm[i].h == h)
+            return (GetMenuState(sysm[i].m, SC_CLOSE, MF_BYCOMMAND) & (MF_GRAYED | MF_DISABLED)) != 0;
+    return 0;
+}
+
 EXPORT HMENU WINAPI GetSystemMenu(HWND h, BOOL revert)
 {
     if (!W(h))

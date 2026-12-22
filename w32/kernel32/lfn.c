@@ -356,6 +356,8 @@ static int walk(int drive, const char *full, char *res, u32 size, u32 *dir_out)
         int last = !*p, wild = 0;
         for (u32 i = 0; i < n; i++)
             wild |= s[i] == '*' || s[i] == '?';
+        while (!wild && n > 1 && (s[n - 1] == ' ' || s[n - 1] == '.'))
+            n--;                    /* trailing blanks and dots do not count */
         char comp[260];
         if (n >= 255)
             return 0;
@@ -480,12 +482,29 @@ static void basis(const char *l, u32 n, char *out)
     out[o] = 0;
 }
 
+/* The separators a path ends with after a name: 0 for "a", "C:\\" and
+ * "\\", 1 for "a\\". Windows 98 takes one where a directory is named
+ * (create, remove, rename) and none where a file is opened or searched
+ * for: the path is then not found. */
+u32 name_tail(const char *name)
+{
+    u32 l = strlen(name), n = 0;
+    while (n < l && is_sep(name[l - 1 - n]))
+        n++;
+    return n == l || name[l - 1 - n] == ':' ? 0 : n;
+}
+
 /* For create and rename, pass the requested spelling with the DOS
  * path. An 8.3 name that needs case preservation is its own alias.
  * For a longer name, resolve the parents and supply an alias basis
- * only if the last component is new. */
+ * only if the last component is new. One trailing separator goes. */
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
 {
+    char cut[MAX_PATH];
+    if (name_tail(in) == 1 && strlen(in) <= sizeof cut) {
+        lstrcpynA(cut, in, (int)strlen(in));
+        in = cut;
+    }
     const char *s = in, *e;
     for (const char *p = in; *p; p++)
         if (is_sep(*p) || *p == ':')

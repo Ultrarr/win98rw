@@ -413,6 +413,38 @@ LPITEMIDLIST pidl_of_path(const char *path)
     return (LPITEMIDLIST)p;
 }
 
+/* The path the items of list l name together, starting in base: each is
+ * a drive or a whole path, or a name in the folder before it (programs
+ * also join lists themselves, item after item). "" is My Computer. The
+ * number of items. */
+int pidl_path(LPCITEMIDLIST l, const char *base, char *out)
+{
+    const u8 *p = (const u8 *)l;
+    int n = 0;
+    strncpy_(out, base, MAX_PATH);
+    for (; p && *(const u16 *)p >= 3; p += *(const u16 *)p, n++) {
+        char name[MAX_PATH];
+        unsigned cb = *(const u16 *)p - 2u;
+        strncpy_(name, (const char *)p + 2, cb < sizeof name ? cb : sizeof name);
+        if (!strcmp_(name, MYCOMP_ITEM))
+            out[0] = 0;
+        else if (!out[0] || (name[0] && name[1] == ':') || (name[0] == '\\' && name[1] == '\\'))
+            strncpy_(out, name, MAX_PATH);
+        else {
+            if (out[strlen(out) - 1] != '\\')
+                scat(out, "\\", MAX_PATH);
+            scat(out, name, MAX_PATH);
+        }
+    }
+    return n;
+}
+
+void mycomp_name(char *out, unsigned n)
+{
+    if (!LoadStringA(shell_inst, IDS_MYCOMP, out, (int)n))
+        strncpy_(out, "My Computer", n);
+}
+
 static UINT pidl_size(LPCITEMIDLIST l)
 {
     if (!l)
@@ -445,6 +477,8 @@ EXPORT LPITEMIDLIST WINAPI ILCombine(LPCITEMIDLIST a, LPCITEMIDLIST b)
         return ILClone(b);
     if (!b || *(const u16 *)b == 0)
         return ILClone(a);
+    if (pidl_path(a, "", pa) && !pa[0])
+        return ILClone(b);          /* in My Computer: a drive */
     if (!SHGetPathFromIDListA(a, pa) || !SHGetPathFromIDListA(b, pb))
         return NULL;
     unsigned l = strlen(pa);
@@ -469,6 +503,10 @@ EXPORT BOOL WINAPI ILRemoveLastID(LPITEMIDLIST l)
     u8 *p = (u8 *)ILFindLastID(l);
     if (!p || !*(u16 *)p)
         return FALSE;
+    if ((u8 *)l != p) {
+        *(u16 *)p = 0;
+        return TRUE;
+    }
     /* our single item: cut the last path element instead */
     char *s = (char *)p + 2, *bs = NULL;
     for (char *q = s; *q; q++)
@@ -487,6 +525,10 @@ EXPORT BOOL WINAPI ILRemoveLastID(LPITEMIDLIST l)
 EXPORT BOOL WINAPI ILIsEqual(LPCITEMIDLIST a, LPCITEMIDLIST b)
 {
     char pa[MAX_PATH], pb[MAX_PATH];
+    if (!a || !b)
+        return FALSE;
+    if (pidl_path(a, "", pa) && pidl_path(b, "", pb) && !pa[0] && !pb[0])
+        return TRUE;                /* My Computer */
     return SHGetPathFromIDListA(a, pa) && SHGetPathFromIDListA(b, pb) && ieq(pa, pb);
 }
 EXPORT LPITEMIDLIST WINAPI ILCreateFromPathA(LPCSTR p) { return pidl_of_path(p); }
@@ -498,28 +540,21 @@ EXPORT BOOL WINAPI SHGetPathFromIDListA(LPCITEMIDLIST l, LPSTR out)
     out[0] = 0;
     if (!l)
         return FALSE;
-    const u8 *p = (const u8 *)l;
-    u16 cb = *(const u16 *)p;
-    if (cb < 3) {
-        /* the empty list is the desktop */
+    if (!pidl_path(l, "", out))     /* the empty list is the desktop */
         return folder_path(CSIDL_DESKTOPDIRECTORY, out, MAX_PATH, 0);
-    }
-    strncpy_(out, (const char *)p + 2, cb - 2 < MAX_PATH ? cb - 2 : MAX_PATH);
-    return out[0] != 0;
+    return out[0] != 0;             /* My Computer has no path */
 }
 
 EXPORT HRESULT WINAPI SHGetSpecialFolderLocation(HWND h, int csidl, LPITEMIDLIST *out)
 {
     char p[MAX_PATH];
     *out = NULL;
-    if ((csidl & 0xFF) == CSIDL_DRIVES || (csidl & 0xFF) == CSIDL_DESKTOP) {
-        /* My Computer: the root list; the desktop: the empty list */
-        if ((csidl & 0xFF) == CSIDL_DESKTOP) {
-            *out = SHAlloc(2);
-            return *out ? S_OK : E_OUTOFMEMORY;
-        }
-        strncpy_(p, "", sizeof p);
+    if ((csidl & 0xFF) == CSIDL_DESKTOP) {      /* the empty list */
         *out = SHAlloc(2);
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    if ((csidl & 0xFF) == CSIDL_DRIVES) {
+        *out = pidl_of_path(MYCOMP_ITEM);
         return *out ? S_OK : E_OUTOFMEMORY;
     }
     if (!folder_path(csidl, p, sizeof p, 0))

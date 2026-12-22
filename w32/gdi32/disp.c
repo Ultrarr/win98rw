@@ -65,6 +65,7 @@ static void default_pal_in(RGBQUAD *pal)
 }
 
 static void default_pal(void) { default_pal_in(screen_pal); }
+void disp_static_pal(RGBQUAD *q) { default_pal_in(q); }
 
 /* Restore the desktop colours after a program with its own palette. */
 void disp_default_pal(void)

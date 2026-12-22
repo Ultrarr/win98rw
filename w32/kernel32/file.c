@@ -362,6 +362,10 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
     }
     if (name[0] == '\\' && name[1] == '\\' && (name[2] == '.' || name[2] == '?') && name[3] == '\\')
         return wdm_open(name + 4);
+    if (name_tail(name)) {
+        SETERR(ERROR_PATH_NOT_FOUND);
+        return INVALID_HANDLE_VALUE;
+    }
     /* INT 21h/6Ch: action 1 open, 2 truncate, 10h create */
     u32 action;
     switch (disp) {

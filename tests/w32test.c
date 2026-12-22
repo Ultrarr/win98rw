@@ -1400,6 +1400,22 @@ static void long_names(void)
     if (!MoveFileA(f1, f3) || GetFileAttributesA(f1) != INVALID_FILE_ATTRIBUTES ||
         GetFileAttributesA(f3) == INVALID_FILE_ATTRIBUTES)
         fail(87, "renamed to a long name");
+    /* one separator behind the last name, as Windows 98 SE takes it:
+     * StarCraft makes its directory of characters so */
+    static const char sub[] = "C:\\W32 Long Directory\\characters\\";
+    if (!CreateDirectoryA(sub, NULL) || !(GetFileAttributesA(sub) & FILE_ATTRIBUTE_DIRECTORY))
+        fail(100, "CreateDirectory with a trailing backslash");
+    if (CreateDirectoryA(sub, NULL) || GetLastError() != ERROR_ALREADY_EXISTS)
+        fail(100, "CreateDirectory with a trailing backslash, there already");
+    h = FindFirstFileA("C:\\W32 Long Directory\\char*", &fd);
+    if (h == INVALID_HANDLE_VALUE || lstrcmpA(fd.cFileName, "characters"))
+        fail(100, "the name of a directory made with a trailing backslash");
+    FindClose(h);
+    if (CreateFileA("C:\\W32 Long Directory\\a file\\", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL) !=
+            INVALID_HANDLE_VALUE || GetLastError() != ERROR_PATH_NOT_FOUND)
+        fail(100, "CreateFile with a trailing backslash: ERROR_PATH_NOT_FOUND");
+    if (!RemoveDirectoryA(sub) || GetFileAttributesA(sub) != INVALID_FILE_ATTRIBUTES)
+        fail(100, "RemoveDirectory with a trailing backslash");
     if (!DeleteFileA(f2) || !DeleteFileA(f3) || !RemoveDirectoryA(dir) ||
         GetFileAttributesA(dir) != INVALID_FILE_ATTRIBUTES)
         fail(87, "long-named files and directory deleted");

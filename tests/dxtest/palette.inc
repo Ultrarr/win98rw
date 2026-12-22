@@ -65,6 +65,22 @@ static void t_palette_changes(IDirectDraw *dd, IDirectDrawSurface *p, IDirectDra
     HR(IDirectDrawGammaControl_SetGammaRamp(gc, 0, &ramp), DD_OK);
     CHECK(dac_read(11, 0) == 61, "restoring the gamma ramp");
     IDirectDrawGammaControl_Release(gc);
+
+    /* A palette realized in the background takes no place from the
+     * DirectDraw palette: SMACKW32 realizes a black one so before a film
+     * (StarCraft: Brood War's briefings), as on Windows 98 SE. */
+    struct { WORD ver, n; PALETTEENTRY e[256]; } lp = { 0x300, 256, { { 0 } } };
+    for (int i = 0; i < 256; i++)
+        lp.e[i].peFlags = PC_NOCOLLAPSE;
+    HPALETTE black = CreatePalette((LOGPALETTE *)&lp);
+    HDC dc = GetDC(GetActiveWindow());
+    HPALETTE old = SelectPalette(dc, black, TRUE);
+    UINT n = RealizePalette(dc);
+    CHECK(n == 0 && dac_read(11, 0) == 61 && dac_read(19, 2) == 30,
+          "a background palette over the DirectDraw one: %u entries, DAC %u %u", n, dac_read(11, 0), dac_read(19, 2));
+    SelectPalette(dc, old, FALSE);
+    ReleaseDC(GetActiveWindow(), dc);
+    DeleteObject(black);
 }
 
 static void t_palette(IDirectDraw *dd)
