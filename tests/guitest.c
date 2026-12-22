@@ -104,6 +104,83 @@ static void test_class_instances(HINSTANCE inst)
     note("local classes by module: PASS");
 }
 
+/* Global subclassing: SetClassLong gives BUTTON a window procedure of
+ * this program. New buttons here use it, those of another process
+ * (GUITEST /G, exit code 0) do not: the address means nothing there. That
+ * process also sends a private message to a dialog box here, whose dialog
+ * procedure must run in this process. */
+static WNDPROC button_proc;
+static int button_calls;
+static LRESULT CALLBACK sub_button(HWND h, UINT m, WPARAM wp, LPARAM lp)
+{
+    button_calls++;
+    return CallWindowProcA(button_proc, h, m, wp, lp);
+}
+
+static HWND make_button(void)
+{
+    return CreateWindowA("BUTTON", "b", WS_POPUP, 0, 0, 40, 20, NULL, NULL, GetModuleHandleA(NULL), NULL);
+}
+
+static void class_child_main(void)
+{
+    HWND b = make_button(), d = FindWindowA("#32770", "GUITEST class test");
+    if (!b || !d)
+        ExitProcess(1);
+    if ((DWORD)GetClassLongA(b, GCL_WNDPROC) < 0x80000000u)
+        ExitProcess(2);
+    ExitProcess(SendMessageA(d, WM_USER + 700, 1, 0) == 1234 ? 0 : 3);
+}
+
+static INT_PTR CALLBACK answer_dlg(HWND d, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m != WM_USER + 700)
+        return FALSE;
+    SetWindowLongA(d, DWL_MSGRESULT, 1234);
+    return TRUE;
+}
+
+static void test_global_subclass(void)
+{
+    static STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    char line[] = "GUITEST.EXE /G";
+    DWORD code = 99;
+    HWND a = make_button();
+    button_proc = (WNDPROC)SetClassLongA(a, GCL_WNDPROC, (LONG)sub_button);
+    if ((WNDPROC)GetClassLongA(a, GCL_WNDPROC) != sub_button || button_calls)
+        fail(231, "SetClassLong of BUTTON's window procedure");
+    HWND b = make_button();
+    if (!b || !button_calls)
+        fail(232, "a new button with the class's new procedure");
+    HWND d = CreateWindowA("#32770", "GUITEST class test", WS_POPUP, 0, 0, 40, 20, NULL, NULL,
+                           GetModuleHandleA(NULL), NULL);
+    SetWindowLongA(d, DWL_DLGPROC, (LONG)answer_dlg);
+    si.cb = sizeof si;
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
+        fail(233, "CreateProcess of GUITEST /G");
+    while (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, 20000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1) {
+        MSG msg;
+        while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageA(&msg);
+    }
+    DestroyWindow(d);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    if (code)
+        fail(234, code == 3 ? "a private message to another process's dialog" : "a button of another process");
+    SetClassLongA(a, GCL_WNDPROC, (LONG)button_proc);
+    DestroyWindow(a);
+    DestroyWindow(b);
+    button_calls = 0;
+    b = make_button();
+    DestroyWindow(b);
+    if (button_calls)
+        fail(235, "BUTTON's own procedure put back");
+    note("global subclassing stays in the process: PASS");
+}
+
 void check_pixel(int n, HDC dc, int x, int y, COLORREF want, const char *what)
 {
     COLORREF c = GetPixel(dc, x, y);
@@ -1025,6 +1102,9 @@ void __stdcall start(void)
         if (c[0] == '/' && (c[1] | 0x20) == 's')
             stuck_main();
     for (const char *c = GetCommandLineA(); *c; c++)
+        if (c[0] == '/' && (c[1] | 0x20) == 'g')
+            class_child_main();
+    for (const char *c = GetCommandLineA(); *c; c++)
         if (c[0] == '/' && (c[1] | 0x20) == 'f')
             *(volatile int *)0xB0000010 = 1;     /* no handler: the failure box */
     note("Win32 GUI program running");
@@ -1357,6 +1437,7 @@ void __stdcall start(void)
         fail(63, "a missing dialog");
     pump();
     test_class_instances(inst);
+    test_global_subclass();
     test_processes(inst);
     test_dde();
     test_fault();
