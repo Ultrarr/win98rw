@@ -29,7 +29,6 @@ wizards.
 
 ## Work order
 
-For the next integration, start with [merging dev into main](#merging-dev-into-main).
 For development, use the [next checks](#next-checks) or choose an [area](#work-by-area).
 Each linked task gives its status, prerequisites and completion checks.
 In C06b, C is the area, 06 the task and b one step. The numbered
@@ -38,10 +37,11 @@ bus and profile tested.
 
 ### Merging dev into main
 
-**Pending.** PRs #533–#537 are in dev. Validate their combined effect on
-the ordinary build before promoting it. The coordinator tracks the
-[candidate, owners and evidence](../COORDINATION.md#dev-integration-plan).
-Merge when all of the following hold.
+**Done ([#545](https://github.com/Ultrarr/win98rw/pull/545)).** PRs #533–#539, #541–#544 and #547 are on
+main and the dev branch is gone. PRs go to main. The
+[candidate, owners and evidence](../COORDINATION.md#dev-integration-plan)
+are recorded. For another integration branch the same criteria apply:
+merge when all of the following hold.
 
 - **Coverage.** The main PR passes [CI](STRUCTURE.md#ci) and the candidate
   passes the manually dispatched Full workflow. All four owners' checks

@@ -2,14 +2,13 @@
 
 ## Dev integration plan
 
-**Pending validation for main.** The integrated code at `85cef66` includes
-#533–#537 on top of the I09 and H02 work. [#538](https://github.com/Ultrarr/win98rw/pull/538)
-(H05) added `f7d17b2`: the Full workflow had failed on main since
-17 December on three Wine tests and passes again. The reference on `origin/main`
-is `ce08798`. [PR #537](https://github.com/Ultrarr/win98rw/pull/537)
-passed [Pentium MMX CI](https://github.com/Ultrarr/win98rw/actions/runs/50835749909).
-Its seven 486 boots used the private VxD build. The ordinary build still
-needs the checks below. Apply the [project merge criteria](docs/PLAN.md#merging-dev-into-main).
+**Done ([#545](https://github.com/Ultrarr/win98rw/pull/545), 22 December).** The segment #533–#539,
+#541–#544 and #547 is on main as squash commit `15814e5`. Its tree is
+the same as the last dev tip, `bc64548`. The dev branch went with the
+merge: start new work from `origin/main` and open PRs to main. The dev
+commits named below are in the PRs, not in main's history. The
+[merge criteria](docs/PLAN.md#merging-dev-into-main) stay for the next
+integration branch.
 
 ### Checklist for the next main PR
 
@@ -17,22 +16,22 @@ The coordinator records the two commit IDs, tested tree, profile, result
 and evidence link for each item in the PR. Use the same candidate across
 all four workstreams. Leave missing results unchecked.
 
-1. [ ] **Prepare the candidate.** Compare `origin/main...origin/dev`.
+1. [x] **Prepare the candidate.** Compare `origin/main...origin/dev`.
    If main has moved, integrate it into dev first. Check the ordinary
    build flags, DLL bases and exports. Exclude generated disks, private
    media and tracing builds. Open a PR from dev to main for review.
-2. [ ] **Run integration tests.** Require green PR CI and dispatch
+2. [x] **Run integration tests.** Require green PR CI and dispatch
    [Full](.github/workflows/full.yml) on the candidate branch. Check all
    three CPU builds, sound, video, system, USB and Wine results. Review
    warnings and changed expectations. Run
    `make CPU=486 PROFILES=486 TEST_GROUPS=main REPEAT=3 test` and keep
    three complete logs with the sound and FAT results.
-3. [ ] **Repeat the checks below** on disposable disks. Owners can run
+3. [x] **Repeat the checks below** on disposable disks. Owners can run
    functional checks in parallel. On a plain 486 with 8 MiB, boot to
    the desktop, open and close a DOS window ten times, then relaunch it.
    Record free memory after warm-up and each close. Check that the
    desktop still responds. Reserve the host for timings afterwards.
-4. [ ] **Compare the 486 builds.** Run the [strict comparison](docs/testing/win32.md#speed-and-memory)
+4. [x] **Compare the 486 builds.** Run the [strict comparison](docs/testing/win32.md#speed-and-memory)
    against fresh main and report the fixed I09 comparison separately.
    Include all 17 desktop metrics and review the historical boot-time
    overrun. Repeat noisy pairs in reverse order before attributing a change.
@@ -68,9 +67,25 @@ all four workstreams. Leave missing results unchecked.
      All are below the time threshold of 5% and the 64 KiB
      memory limit. The first candidate run's boot of 2907 ms (+7%) did
      not repeat. The order was candidate, main, candidate.
-5. [ ] **Decide.** Resolve blockers in dev and repeat affected checks.
+5. [x] **Decide.** Resolve blockers in dev and repeat affected checks.
    Confirm both branch tips and the CI results. Squash merge only when
    items 1–4 and the project criteria pass.
+   Results on 22 December, candidate `7af6acb` (then `bc64548`, three
+   documents later), reference main `ce08798`:
+   - Item 2: [Full](https://github.com/Ultrarr/win98rw/actions/runs/51114039396) passed all five jobs.
+     [Three main boots](https://github.com/Ultrarr/win98rw/actions/runs/51114048482) on the plain 486 at
+     20 MiB took 140–141 s each.
+   - Item 3: [DOSCYCLE on 8 MiB](https://github.com/Ultrarr/win98rw/actions/runs/51114052107) gave the
+     same readings as on 21 December.
+   - Item 4: against a [fresh Full on main](https://github.com/Ultrarr/win98rw/actions/runs/51114044458)
+     no metric passed the threshold. The largest were create, write and
+     delete a file 869 against 829 µs (+4.8%) and open and close 319
+     against 308 µs (+3.6%). Desktop memory, DLLs and the kernel image
+     took 4 KiB more each. Boot took 2732 ms. The reference booted in
+     12636 ms, an outlier of the host ([BENCH.md](docs/BENCH.md#results)),
+     against 2716 ms for the same commit the day before.
+   - Merged as `15814e5`. #540 and #546 were left out and go to main
+     as their own PRs.
 
 After the merge, compare the resulting main tree with the tested tree,
 check post-merge CI and record the squash commit in the work log.
@@ -122,7 +137,8 @@ Use the local folder for your task and leave the original checkout alone.
 
 ## How to coordinate
 
-The responsiveness chat coordinates integration into `dev`. The original
+PRs go to `main` since #545. The rest of this section describes how
+the dev segment was split. The original
 `main` checkout has local work in progress. Games and Device Manager start
 at local main fde0b62. DOS windows starts at dev f99977c to retain the
 existing command echo fix. Responsiveness starts at dev plus the local
@@ -184,7 +200,7 @@ separately. Keep the 486 baseline and public ABI intact.
 
 ## Integration notes from the responsiveness branch
 
-These changes are already in dev. Start new work from the integrated
+These changes are in main since #545. Start new work from the integrated
 tree and refer to the original PRs when investigating a regression.
 
 - Games integrated B10-B14 through [PR 536](https://github.com/Ultrarr/win98rw/pull/536)
