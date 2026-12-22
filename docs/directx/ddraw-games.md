@@ -61,7 +61,7 @@ What is known from earlier runs and from the executables.
 | Parkan | 3–5 | `NGI32.DLL` loads DirectDraw by name (`DirectDrawCreate`, `DirectDrawEnumerate`) | intro and cockpit (86Box, CD audio check) |
 | Half-Life 1.0 (software), in a game | 6 | `sw.dll` draws; only the menu is logged (a game needs CD audio, which QEMU cannot give from an ISO) | menus, a new game on 86Box |
 | GTA 1 (Windows) | 3 | SciTech MGL: WinDirect through Win16, DirectDraw for the modes | menu and game |
-| Carmageddon 2 (software) | 6 | not run: SafeDisc 1 | launcher only |
+| Carmageddon 2 (software) | 6 | GOG copy: DirectDraw 640x480x8, DirectSound; the keyboard through DirectInput `GetDeviceState`, several times a frame, so a key held less than a frame is missed in a race. The CD version does not start (SafeDisc 1) | intro, menus, a race |
 
 ## What the table says
 
