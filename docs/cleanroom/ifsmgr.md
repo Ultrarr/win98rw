@@ -97,7 +97,9 @@ depend on sizes:
   that takes it returns 0 with its volume handle in `ir_rh` and its
   volume function table in `ir_vfunc`; IFSMgr puts both into the VRP
   (`VRP_fsd_hvol`, `VRP_fsd_entry`). An error, or
-  `ERROR_IFSVOL_EXISTS` (284), passes the drive on.
+  `ERROR_IFSVOL_EXISTS` (284), passes the drive on. "Not ready"
+  (15h) on a removable drive ends the round: the tray is empty and the
+  other FSDs are not asked (observed on Windows 98 SE).
 - A mounted drive becomes a redirected drive in DOS's current directory
   structure, as the kernel's other drives are, so that DOS sends its
   calls through the redirector. A removable drive that no FSD mounted

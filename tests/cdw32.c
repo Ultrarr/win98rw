@@ -13,6 +13,8 @@
  *     track, as long as the volume), converts its time formats, and a
  *     play of the data track is silent and over after its length.
  * Prints "CDW32: PASS"; the exit code is the number of the failed check.
+ * The number in an alias is the file system's own: Windows 98's CDFS.VXD
+ * names the long file LONGF~10.TXT, the kernel's ISO 9660 LONGFI~1.TXT.
  * /R compares CDTEST.TXT and BIG.BIN without assuming specific Joliet
  * aliases, a code page or MCI behaviour.
  * /T also sends the result line to the QEMU debug console.
@@ -40,6 +42,13 @@ static void fail(int n, const char *what, long got)
     fputs(b, stdout);
     dbgcon(b);
     exit(n);
+}
+
+/* an 8.3 alias: head, more characters with a ~, tail */
+static int alias(const char *a, const char *head, const char *tail)
+{
+    size_t n = strlen(a), h = strlen(head), t = strlen(tail);
+    return n > h + t && n <= 12 && !strncmp(a, head, h) && !strcmp(a + n - t, tail) && strchr(a, '~');
 }
 
 #define CHECK(n, cond, what, got) do { if (!(cond)) fail(n, what, (long)(got)); } while (0)
@@ -130,11 +139,11 @@ int main(int argc, char **argv)
             seen |= 1;
         if (!strcmp(fd.cFileName, "CDTEST.TXT") && fd.nFileSizeLow == strlen(text))
             seen |= 2;
-        if (!strcmp(fd.cFileName, "Long File Name.txt") && !strcmp(fd.cAlternateFileName, "LONGFI~1.TXT") &&
+        if (!strcmp(fd.cFileName, "Long File Name.txt") && alias(fd.cAlternateFileName, "LONGF", ".TXT") &&
             fd.nFileSizeLow == strlen(longtxt))
             seen |= 4;
-        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !strcmp(fd.cAlternateFileName, "_____~1") &&
-            strlen(fd.cFileName) == 5) {
+        if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != '.' &&
+            strlen(fd.cFileName) == 5 && fd.cAlternateFileName[0]) {
             seen |= 8;
             strcpy(dir, fd.cFileName);
             strcpy(dalt, fd.cAlternateFileName);
@@ -156,7 +165,11 @@ int main(int argc, char **argv)
     read_all(8, p, longtxt);
     snprintf(p, sizeof p, "%c:\\%s\\Inner File.txt", d, dir);
     read_all(9, p, inner);
-    snprintf(p, sizeof p, "%c:\\%s\\INNERF~1.TXT", d, dalt);
+    snprintf(p, sizeof p, "%c:\\%s\\*.txt", d, dalt);
+    f = FindFirstFileA(p, &fd);
+    CHECK(10, f != INVALID_HANDLE_VALUE && alias(fd.cAlternateFileName, "INNER", ".TXT"), "the inner file's alias", 0);
+    FindClose(f);
+    snprintf(p, sizeof p, "%c:\\%s\\%s", d, dalt, fd.cAlternateFileName);
     read_all(10, p, inner);
 
     read_big(d);

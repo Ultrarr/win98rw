@@ -36,7 +36,7 @@ to); `LOGS=DIR` keeps the kernel log of each run.
 |---|---|---|---|
 | `SYSTEM` and `SYSTEM\VMM32`, alone | 49 | 23 | 26: 7 are built into the kernel, 1 is VMM itself, 18 others (below) |
 | the same, VCOMM loaded first | 49 | 26 | 23: `LPT`, `SERIAL` and `PARALINK` run with `VCOMM.VXD` |
-| `SYSTEM\IOSUBSYS` under the kernel's IOS | 19 | 15 register (4 stay, 11 unload at boot complete for want of a device) | 4: `CDFS.VXD` fails its init; `HSFLOP.PDR`, `RMM.PDR`, `SCSIPORT.PDR` are not loaded by our IOS |
+| `SYSTEM\IOSUBSYS` under the kernel's IOS | 19 | 16 register (4 stay, 12 unload at boot complete for want of a device) | 3: `HSFLOP.PDR`, `RMM.PDR`, `SCSIPORT.PDR` are not loaded by our IOS |
 
 Before (after #11): 26 of 65 initialised, most of the rest needed IOS.
 The sets differ (that run used a full Windows 98 install), so compare the
@@ -89,8 +89,7 @@ that the missing real-mode step explains, so it is not done.
 | Result | Drivers |
 |---|---|
 | register and stay | `APIX`, `DISKTSD`, `ESDI_506.PDR` (takes QEMU's CD-ROM), `SMARTVSD` |
-| register, unload at boot complete (no device of theirs) | `ATAPCHNG`, `CDTSD`, `CDVSD`, `DISKVSD`, `NECATAPI`, `OLDCDHLP`, `RMMBADRM`, `RMMFLRM`, `SCSI1HLP`, `TORISAN3`, `VOLTRACK` |
-| fail init | `CDFS` (after VCDFSD's service 1, see [PLAN.md](PLAN.md)) |
+| register, unload at boot complete (no device of theirs) | `ATAPCHNG`, `CDFS` (stays with ESDI_506, CDVSD and CDTSD, see [G05](cleanroom/isofs.md#windows-98s-cdfsvxd)), `CDTSD`, `CDVSD`, `DISKVSD`, `NECATAPI`, `OLDCDHLP`, `RMMBADRM`, `RMMFLRM`, `SCSI1HLP`, `TORISAN3`, `VOLTRACK` |
 | not loaded | `HSFLOP.PDR`, `RMM.PDR`, `SCSIPORT.PDR`: our IOS loads `*.VXD` there and `ESDI_506.PDR` for the IDE controller node only |
 
 `APIX` asks for device 33FCh (`not available`) and still registers.

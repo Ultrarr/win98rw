@@ -16,7 +16,7 @@ void ifs_services(void);            /* IFSMgr's service table (vmm_init) */
 void ifs_boot(void);                /* after the static VxDs' init: mount the volumes */
 void ifs_timer(void);               /* scheduled FSD events, removable media */
 void vcache_services(void);
-void vcdfsd_services(void);
+void vcdfsd_services(void);          /* VCDFSD, the static half of CDFS.VXD (vcdfsd.c) */
 void fatfsd_init(void);              /* the kernel's FAT driver for volumes through IOS (fatfsd.c) */
 void isofs_init(void);               /* the kernel's ISO 9660 FSD (isofs.c) */
 u32 isofs_blocks(u32 d);             /* blocks of the disc in drive d, 0: none */

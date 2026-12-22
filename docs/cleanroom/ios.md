@@ -261,6 +261,10 @@ As the DDK describes, by the DRP's registration type:
 `ISP_GET_DCB`, `ISP_GET_FIRST_NEXT_DCB`, `ISP_DEALLOC_DDB`,
 `ISP_DESTROY_DCB`, `ISP_DISASSOCIATE_DCB`,
 `ISP_DRIVE_LETTER_PICK` and `ISP_BROADCAST_AEP` as the DDK describes.
+The routine
+keeps every register, EAX included; the answer is in the packet (observed
+on Windows 98 SE). VOLTRACK relies on it: it holds the function code of
+its next request in EAX across `ISP_CREATE_IOP`. IOSTEST check 9 covers it.
 Our choices:
 
 - `ISP_ASSOCIATE_DCB` gives a logical DCB or the physical DCB of a
@@ -342,8 +346,8 @@ Use a copy of the test disk with the four Windows 98 SE drivers above
 in `SYSTEM\IOSUBSYS`, the `ifs` test partition on the primary slave and
 `cd.iso` on the secondary master. With `W98RW_IOSLOG=1` look for five
 calldowns on the CD-ROM DCB, in order from `VOLTRACK` through `CDTSD`,
-both `CDVSD` entries and `ESDI_506.PDR`. The internal zero-sector reads
-return status 0. The first file system read requests sector 16. The
+both `CDVSD` entries and `ESDI_506.PDR`. VOLTRACK's internal requests for
+a new volume are, as on SE, functions 06h, 0Ch, 22h, 00h, 01h and 23h. The first file system read requests sector 16. The
 [kernel's ISO 9660 FSD](isofs.md) mounts the 79-block Joliet disc on
 D: and IFSTEST mounts the partition on E:. Omitting the four drivers
 gives the reverse letter assignment with the kernel's ATAPI driver.
@@ -361,9 +365,10 @@ and returns error 21 when asked for a volume descriptor.
 
 ## 12. Not yet
 
-- The stock [CDFS.VXD](isofs.md#windows-98s-cdfsvxd) file system (G05).
-  The CD-ROM test covers data reads through the stock block drivers.
-  Disc changes and audio on that stack remain unverified.
+- The CD-ROM test covers data reads through the stock block drivers,
+  with the kernel's FSD and with the stock
+  [CDFS.VXD](isofs.md#windows-98s-cdfsvxd) (G05). Disc changes and discs
+  with audio tracks on that stack remain unverified.
 - IOS does not yet send `AEP_ASSOCIATE_DCB`, `AEP_CREATE_VRP` or
   `AEP_MOUNT_NOTIFY`. `IRS_REAL_MODE_HANDOFF` and `IRS_MOUNT_NOTIFY`
   do nothing.
