@@ -55,6 +55,7 @@ void obj_free(struct gobj *o)
  * would do at the program's next instruction. Nothing of GDI32's may be
  * looked at again after it without being looked up again. */
 const volatile u32 *gdi_owed;
+const volatile struct w98rw_bankwin *gdi_windows;
 void (WINAPI *k32_turn)(void);
 void gdi_turn(void)
 {

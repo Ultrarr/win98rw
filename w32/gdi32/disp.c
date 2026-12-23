@@ -506,6 +506,9 @@ void disp_init(void)
     k32_turn = (void *)GetProcAddress(k, "W98RW_TakeTurn");
     if (owed && k32_turn)
         gdi_owed = owed();
+    const volatile struct w98rw_bankwin *(WINAPI *windows)(void) = (void *)GetProcAddress(k, "W98RW_BankWindows");
+    if (windows)
+        gdi_windows = windows();
     default_pal();
     screen.bpp = 8;
     screen.is_screen = screen.pal_is_screen = 1;
