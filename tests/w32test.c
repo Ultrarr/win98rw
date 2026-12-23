@@ -150,6 +150,48 @@ static void heap_padding_test(void)
         fail(149, "heap padding after free");
 }
 
+/* Blocks of many sizes come and go in two arenas: they never overlap, the
+ * layout and the starts of the searches stay right, and all of it is one
+ * free block again in the end. */
+#define MIX 300
+static void heap_mix_test(void)
+{
+    static BYTE *p[MIX];
+    static DWORD size[MIX];
+    HANDLE h = HeapCreate(0, 0, 0);
+    DWORD seed = 1;
+    void *big = h ? HeapAlloc(h, 0, 0x100000) : NULL;
+    if (!big)
+        fail(156, "mixed heap");
+    for (int i = 0; i < 12000; i++) {
+        seed = seed * 1103515245u + 12345;
+        DWORD k = (seed >> 16) % MIX, n = (seed >> 8) & ((16u << (seed >> 28) % 9) - 1);
+        if (i == 6000 && !HeapFree(h, 0, big))
+            fail(156, "the large block of a mixed heap");
+        if (p[k]) {
+            for (DWORD j = 0; j < size[k]; j++)
+                if (p[k][j] != (BYTE)k)
+                    fail(156, "a heap block was written over");
+            if (!HeapFree(h, 0, p[k]))
+                fail(156, "free in a mixed heap");
+            p[k] = NULL;
+        } else {
+            if (!(p[k] = HeapAlloc(h, 0, n)))
+                fail(156, "allocate in a mixed heap");
+            size[k] = n;
+            for (volatile BYTE *q = p[k]; q < p[k] + n; q++)
+                *q = (BYTE)k;
+        }
+        if (i % 50 == 0 && !HeapValidate(h, 0, NULL))
+            fail(156, "layout of a mixed heap");
+    }
+    for (int k = 0; k < MIX; k++)
+        if (p[k] && !HeapFree(h, 0, p[k]))
+            fail(156, "empty a mixed heap");
+    if (!HeapValidate(h, 0, NULL) || !HeapDestroy(h))
+        fail(156, "destroy a mixed heap");
+}
+
 static void delete_on_close_test(void)
 {
     HANDLE me = GetCurrentProcess(), copy, last;
@@ -2058,6 +2100,7 @@ void __stdcall start(void)
     HeapFree(ph, 0, b);
     heap_test();
     heap_padding_test();
+    heap_mix_test();
 
     /* VirtualAlloc: reserve, then commit inside */
     char *v = VirtualAlloc(NULL, 0x100000, MEM_RESERVE, PAGE_READWRITE);

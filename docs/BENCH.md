@@ -4763,6 +4763,26 @@ A report of 1000 items, in ms:
 - **Compatibility.** All groups of `test-qemu.sh` pass on the 486, Pentium MMX and Pentium III, and the Wine tests of GDI32 and COMCTL32 have no new
   failure against main. Not run: a physical 486.
 
+### Small holes in a heap
+
+Since [#614](https://github.com/Ultrarr/win98rw/pull/614) filling a sorted list with 1000 strings took half as long again. USER32's list box had not
+changed. The settings USER32 now reads at the start leave a hole of a few bytes near the front of the shared heap, and `HeapAlloc`
+([mem.c](../w32/kernel32/mem.c)) began each search at the first free block of any size: every string walked over all the blocks made
+since. A profile (`qprof`) counted 0.27 million instructions in `HeapAlloc` before #614 and 10.6 million after, for the 1000 strings.
+
+The heap now remembers where to start for each of eight sizes (16 bytes to 1 KiB), so a small hole holds up only requests that may fit in it.
+The block found is the same as before. [WNDGAP](testing/win32.md#pauses-in-window-operations) (`-icount shift=5`, 486 with 20 MiB, QEMU 8.2.2, GCC 13), in ms:
+
+| Operation | Before #614 | main | Now | SE |
+|---|---:|---:|---:|---:|
+| 1000 strings into a sorted list | 356 | 510 | 346 | 592 |
+| the list emptied | 8 | 8 | 14 | – |
+| 100 controls made | 78 | 80 | 75 | – |
+| 100 controls destroyed | 10 | 14 | 17 | – |
+| a menu of 300 items made and destroyed | 12 | 11 | 14 | – |
+
+The other 25 operations are level with main. A `HeapFree` costs about 6 µs more on this 486, for keeping the eight places right.
+
 ### DrawText black text
 
 A profile (`qprof`) of the two operations that were still slower than on SE gave 52% to the loop that draws the
