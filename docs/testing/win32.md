@@ -1001,6 +1001,40 @@ and the first visible line after each edit. On SE run it from StartUp and
 require `EDITTEST: done`. There `EDIT lines after edit` is expected 188 times: SE does not
 always break the line before an edit again. [Results](../BENCH.md#lines-of-an-edit-control).
 
+### DrawText
+
+GUITEST check 214 ([texts.c](../../tests/guitest/texts.c)) calls DrawText with fixed and
+random texts, boxes and flags. For each call it takes the returned height, the rectangle,
+the text (`DT_MODIFYSTRING` changes it) and the drawn text, which it reads back
+from the pixels of a bitmap. A checksum for each group of calls has to be the one that
+Windows 98 SE gave. Texts of up to 35001 lines, `DrawTextW` and a mapping mode
+that counts upwards have fixed expected values.
+
+`make build/DRAWTEST.EXE` builds the check alone and prints every result to port E9.
+On SE run it from StartUp and compare the lines that begin with
+`DRAWTEST: `. Only the line with the size of the font's cell may differ.
+With `-DMORE=5` added to the compiler's flags it makes five times as many random texts.
+
+The rules of SE that the results show, beyond the documented ones:
+
+- "\r\n" and "\n\r" are one line end, and so is "\r" alone. A line end that closes the text
+  begins an empty line, except with `DT_EDITCONTROL`.
+- After a word one blank or tab may hang over the right edge, and it is dropped. Further ones
+  start the next line. With `DT_RIGHT` the one blank starts the next line too.
+- A word wider than the box stays whole without `DT_EDITCONTROL`. `DT_CALCRECT` then
+  widens the box to the widest word and breaks the lines again.
+- Tab stops count from the left edge of the text. `DrawTextEx` takes their distance
+  only from the structure, `DrawText` from bits 8–15 of the flags.
+- `DT_WORDBREAK` in a box without width returns 1 and leaves the rectangle. An empty text returns 1.
+  With a length of -1 `NULL` is an empty text, and a single line has its height without text too.
+- `DT_VCENTER` and `DT_BOTTOM` count with `DT_SINGLELINE` only, and the two together do nothing.
+- `DT_HIDEPREFIX` and `DT_PREFIXONLY` do nothing.
+- Without `DT_NOCLIP` drawing stops at the first line that starts below the box.
+  With `DT_END_ELLIPSIS` the rest of the text goes into the last line that is drawn, and is cut there.
+
+Two results of SE are not copied. Its coordinates have 16 bits, so heights beyond
+32767 wrap, and its `DrawTextW` returns 0. [Speed](../BENCH.md#drawtext).
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.
