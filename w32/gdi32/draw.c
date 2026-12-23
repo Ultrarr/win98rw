@@ -211,10 +211,139 @@ u32 dc_color(struct dc *d, COLORREF c)
     return (u32)static_index(c & 0xFFFFFF);
 }
 
+/* A bitmap of up to 8 bits a pixel with a colour table of its own, as
+ * Windows 98 SE finds its entries (docs/cleanroom/colours.md): a pixel of
+ * more than 8 bits takes the entry nearest to the middle of its 15-bit
+ * cell, a colour of another table the entry nearest to itself, the first
+ * one on a tie. SE makes the table of all cells first (half a second on a
+ * 486); here a cell is searched for when a pixel first asks for it, and
+ * only among the entries that can be nearest somewhere in the 32x32x32
+ * colours around it, its box. The tables of the last two destinations are
+ * kept, by their colours. */
+#define BOX_POOL 16384
+struct own_cells {
+    int n;
+    u32 used;
+    RGBQUAD pal[256];
+    u16 at[512], many[512];     /* a box's entries in pool; many 0: not made yet */
+    int top;                    /* of pool */
+    u8 pool[BOX_POOL];
+    u8 map[32768];              /* by r << 10 | g << 5 | b, five bits each; 0: entry 0 or not asked yet */
+    u8 ok[4096];                /* the cells that were asked */
+};
+static struct own_cells *own_kept[2];
+static const struct surf *own_dst;      /* the surface own_now is of, NULL: look */
+static struct own_cells *own_now;
+static u32 own_used;
+/* by a difference + 255: its square, and those of the least and the greatest
+ * difference to a colour of a box when it is the one to the box's middle */
+static u32 square[511], box_least[511], box_most[511];
+
+/* a surface with a colour table came, went or got other colours */
+void own_forget(void) { own_dst = NULL; }
+
+/* the cells of dst (up to 8 bits a pixel, a table of its own), NULL: no
+ * memory */
+static struct own_cells *own_of(const struct surf *dst)
+{
+    if (own_dst == dst)
+        return own_now;
+    int k = 0;
+    for (; k < 2; k++)
+        if (own_kept[k] && own_kept[k]->n == dst->npal && !memcmp(own_kept[k]->pal, dst->pal, (unsigned)dst->npal * 4))
+            break;
+    if (k == 2) {
+        k = own_kept[0] && (!own_kept[1] || own_kept[1]->used < own_kept[0]->used);
+        struct own_cells *o = own_kept[k];
+        if (!o && !(o = own_kept[k] = mem_alloc_raw(sizeof *o)))
+            return NULL;
+        for (int i = square[0] ? 256 : -255; i < 256; i++) {
+            int a = i < 0 ? -i : i;
+            square[i + 255] = (u32)(i * i);
+            box_least[i + 255] = a > 16 ? (u32)((a - 16) * (a - 16)) : 0;
+            box_most[i + 255] = (u32)((a + 16) * (a + 16));
+        }
+        o->n = dst->npal;
+        o->top = 0;
+        memcpy(o->pal, dst->pal, (unsigned)dst->npal * 4);
+        memset(o->many, 0, sizeof o->many);
+        memset(o->map, 0, sizeof o->map + sizeof o->ok);
+    }
+    own_kept[k]->used = ++own_used;
+    own_dst = dst;
+    return own_now = own_kept[k];
+}
+
+/* The entries for a box: those not further from its nearest colour than
+ * some entry is from its furthest one. */
+static __attribute__((noinline)) void own_box(struct own_cells *o, u32 box)
+{
+    int r = (int)(box >> 6) * 32 + 16, g = (int)(box >> 3 & 7) * 32 + 16, b = (int)(box & 7) * 32 + 16;
+    u32 least[256], bound = ~0u;
+    for (int i = 0; i < o->n; i++) {
+        const RGBQUAD *q = &o->pal[i];
+        int dr = q->rgbRed - r + 255, dg = q->rgbGreen - g + 255, db = q->rgbBlue - b + 255;
+        u32 most = box_most[dr] + box_most[dg] + box_most[db];
+        least[i] = box_least[dr] + box_least[dg] + box_least[db];
+        if (most < bound)
+            bound = most;
+    }
+    if (o->top > BOX_POOL - 256) {      /* full: all boxes are made again */
+        o->top = 0;
+        memset(o->many, 0, sizeof o->many);
+    }
+    int top = o->top;
+    o->at[box] = (u16)top;
+    for (int i = 0; i < o->n; i++)
+        if (least[i] <= bound)
+            o->pool[top++] = (u8)i;
+    o->many[box] = (u16)(top - o->top);
+    o->top = top;
+}
+
+/* the entry of a cell */
+static u32 own_ask(void *what, u32 cell)
+{
+    struct own_cells *o = what;
+    if (o->map[cell] || (o->ok[cell >> 3] & 1 << (cell & 7)) || !o->n)
+        return o->map[cell];
+    u32 box = (cell >> 6 & 0x1C0) | (cell >> 4 & 0x38) | (cell >> 2 & 7), best = ~0u, to = 0;
+    if (!o->many[box])
+        own_box(o, box);
+    const u32 *sr = square + 255 - ((cell >> 7 & 0xF8) | 4), *sg = square + 255 - ((cell >> 2 & 0xF8) | 4),
+              *sb = square + 255 - ((cell << 3 & 0xF8) | 4);
+    const u8 *p = o->pool + o->at[box];
+    for (int k = o->many[box]; k > 0; k--) {
+        u32 i = *p++;
+        const RGBQUAD *q = &o->pal[i];
+        u32 d = sr[q->rgbRed] + sg[q->rgbGreen] + sb[q->rgbBlue];
+        if (d < best) {
+            best = d;
+            to = i;
+        }
+    }
+    o->ok[cell >> 3] |= (u8)(1 << (cell & 7));
+    return o->map[cell] = (u8)to;
+}
+
+static int own_table(const struct surf *s) { return s->bpp <= 8 && !s->pal_is_screen; }
+
+static u32 own_color(const struct surf *dst, COLORREF c, int table)
+{
+    if (table)
+        return nearest(dst->pal, dst->npal, c);
+    struct own_cells *o = own_of(dst);
+    if (o)
+        return own_ask(o, (u32)(GetRValue(c) >> 3 << 10 | GetGValue(c) >> 3 << 5 | GetBValue(c) >> 3));
+    return nearest(dst->pal, dst->npal, (c & 0xF8F8F8) | 0x040404);
+}
+
 /* c, a colour of a bitmap (table: from its colour table), as a pixel of
  * dst */
 u32 bmp_color(struct surf *dst, COLORREF c, int table)
 {
+    if (own_table(dst))
+        return own_color(dst, c, table);
     if (!static_screen(dst))
         return table ? point_pixel(dst, c) : px_color(dst, c);
     c &= 0xFFFFFF;

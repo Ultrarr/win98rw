@@ -22,6 +22,7 @@ static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npa
     struct surf *s = mem_alloc(sizeof *s);
     if (!s)
         return NULL;
+    own_forget();
     s->w = w; s->h = h; s->bpp = bpp;
     s->pitch = ((w * bpp + 31) / 32) * 4;
     s->bits = raw ? mem_alloc_raw((unsigned)(s->pitch * h)) : mem_alloc((unsigned)(s->pitch * h));
@@ -72,6 +73,7 @@ int surf_from_bmi(struct surf *s, const BITMAPINFO *bmi, const void *bits, UINT 
 {
     const BITMAPINFOHEADER *h = &bmi->bmiHeader;
     memset(s, 0, sizeof *s);
+    own_forget();
     int w = h->biWidth, ht = h->biHeight;
     if (h->biSize == sizeof(BITMAPCOREHEADER)) {
         const BITMAPCOREHEADER *c = (const void *)h;
@@ -293,6 +295,7 @@ EXPORT UINT WINAPI SetDIBColorTable(HDC h, UINT first, UINT n, const RGBQUAD *c)
     UINT k = 0;
     for (; k < n && first + k < (UINT)d->s->npal; k++)
         d->s->pal[first + k] = c[k];
+    own_forget();
     return k;
 }
 
@@ -380,50 +383,55 @@ again:;
     return (int)lines;
 }
 
-/* A palette source's colours in dst's. The tables made for the screen's
- * format are kept, two of them: a program's icon has its 32x32 and 16x16
- * images, each with a palette of its own, and both come again at its next
- * start (256 nearest-colour searches per bitmap otherwise). A thread that
+/* A palette source's colours in dst's. The last two tables are kept: a
+ * program's icon has its 32x32 and 16x16 images, each with a palette of its
+ * own, and both come again at its next start; a long picture comes in
+ * bands (256 nearest-colour searches each time otherwise). A thread that
  * finds the tables in use by another makes its own. */
 struct pal_entry {
-    int ok, sbpp, npal, dbpp;
+    int ok, sbpp, npal, dbpp, dnpal;    /* dnpal: -1 the screen's colours */
     u32 gen, gmask;
-    RGBQUAD pal[256];
+    RGBQUAD pal[256], dpal[256];
     u32 map[256];
 };
 static struct { volatile LONG busy; int next; struct pal_entry e[2]; } pal_cache;
 
-static void pal_map(struct surf *dst, struct surf *src, u32 *map)
+void pal_map(struct surf *dst, struct surf *src, u32 *map)
 {
-    int n = 1 << src->bpp;
-    int cacheable = !src->pal_is_screen && (dst->bpp > 8 || dst->pal_is_screen) && src->npal <= 256;
-    if (cacheable && !__sync_lock_test_and_set(&pal_cache.busy, 1)) {
-        struct pal_entry *e = NULL;
-        for (int k = 0; k < 2 && !e; k++) {
-            struct pal_entry *c = &pal_cache.e[k];
-            if (c->ok && c->sbpp == src->bpp && c->npal == src->npal && c->dbpp == dst->bpp &&
-                c->gmask == dst->gmask && c->gen == screen_pal_gen && !memcmp(c->pal, src->pal, (unsigned)src->npal * 4))
-                e = c;
-        }
-        if (!e) {
-            e = &pal_cache.e[pal_cache.next];
-            pal_cache.next ^= 1;
-            for (int i = 0; i < n; i++)
-                e->map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
-            e->ok = 1;
-            e->sbpp = src->bpp;
-            e->npal = src->npal;
-            e->dbpp = dst->bpp;
-            e->gmask = dst->gmask;
-            e->gen = screen_pal_gen;
-            memcpy(e->pal, src->pal, (unsigned)src->npal * 4);
-        }
-        memcpy(map, e->map, (unsigned)n * 4);
-        __sync_lock_release(&pal_cache.busy);
+    int n = 1 << src->bpp, npal = src->pal_is_screen ? n : src->npal;
+    const RGBQUAD *pal = src->pal_is_screen ? screen_pal : src->pal;
+    int dnpal = dst->bpp > 8 || dst->pal_is_screen ? -1 : dst->npal;
+    struct pal_entry *e = NULL;
+    if (npal > 256 || __sync_lock_test_and_set(&pal_cache.busy, 1)) {
+        for (int i = 0; i < n; i++)
+            map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
         return;
     }
-    for (int i = 0; i < n; i++)
-        map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
+    for (int k = 0; k < 2 && !e; k++) {
+        struct pal_entry *c = &pal_cache.e[k];
+        if (c->ok && c->sbpp == src->bpp && c->npal == npal && c->dbpp == dst->bpp && c->dnpal == dnpal &&
+            c->gmask == dst->gmask && c->gen == screen_pal_gen && !memcmp(c->pal, pal, (unsigned)npal * 4) &&
+            (dnpal < 0 || !memcmp(c->dpal, dst->pal, (unsigned)dnpal * 4)))
+            e = c;
+    }
+    if (!e) {
+        e = &pal_cache.e[pal_cache.next];
+        pal_cache.next ^= 1;
+        for (int i = 0; i < n; i++)
+            e->map[i] = bmp_color(dst, px_rgb(src, (u32)i), 1);
+        e->ok = 1;
+        e->sbpp = src->bpp;
+        e->npal = npal;
+        e->dbpp = dst->bpp;
+        e->dnpal = dnpal;
+        e->gmask = dst->gmask;
+        e->gen = screen_pal_gen;
+        memcpy(e->pal, pal, (unsigned)npal * 4);
+        if (dnpal > 0)
+            memcpy(e->dpal, dst->pal, (unsigned)dnpal * 4);
+    }
+    memcpy(map, e->map, (unsigned)n * 4);
+    __sync_lock_release(&pal_cache.busy);
 }
 
 /* n rows of src from y on into dst (row 0 is dst's row dy0), converted to
@@ -434,6 +442,7 @@ static void pal_map(struct surf *dst, struct surf *src, u32 *map)
 static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct surf *src, int y, int n, int stop)
 {
     u32 map[256], v[ROW_CHUNK];
+    own_forget();
     int pal = src->bpp <= 8;
     int same = pal ? src->bpp == dst->bpp && src->pal_is_screen == dst->pal_is_screen &&
                      !memcmp(src->pal, dst->pal, (unsigned)src->npal * 4)
@@ -453,14 +462,15 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
             break;
         if (y >= src->h || dy0 + y < 0 || dy0 + y >= dst->h)
             continue;
+        if (!pal && own && pal_row(d, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
+            continue;
         if (!pal && !same && !own && direct_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
             continue;
         if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
             const u8 *sp = src->bits + y * src->pitch;
             u8 *dp = dst->bits + (dy0 + y) * dst->pitch;
             if (src->bpp == 8)
-                for (int x = 0; x < w; x++)
-                    dp[x] = (u8)map[sp[x]];
+                map_row(dp, sp, w, map);
             else
                 for (int x = 0; x < w; x++)
                     dp[x] = (u8)map[sp[x >> 3] >> (7 - (x & 7)) & 1];
@@ -470,8 +480,7 @@ static int convert_rows(const struct dc *d, struct surf *dst, int dy0, struct su
             int k = w - x < ROW_CHUNK ? w - x : ROW_CHUNK;
             src_pixels(src, y, x, k, pal ? map : NULL, v);
             if (own && !pal)
-                for (int i = 0; i < k; i++)
-                    v[i] = pal_screen_index(d, px_rgb(src, v[i]));
+                pal_pixels(d, src, v, k);
             else if (!pal && !same)
                 conv_pixels(dst, src, 0, v, k);
             px_row_put(dst, dy0 + y, x, k, v);
@@ -531,6 +540,40 @@ EXPORT_TURN int WINAPI SetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, cons
     return set_dibits(h, hb, start, lines, bits, bmi, usage, turn_);
 }
 
+/* What GetDIBits makes of a bitmap of more than 8 bits when it is asked for
+ * 8, as Windows 98 SE (docs/cleanroom/colours.md): the upper 3, 3 and 2 bits
+ * of red, green and blue are the pixel, in a table that is always this. */
+static void rgb332_table(RGBQUAD *ct)
+{
+    static const u8 eight[8] = { 0, 32, 64, 96, 128, 160, 192, 255 }, four[4] = { 0, 64, 128, 255 };
+    for (int i = 0; i < 256; i++)
+        ct[i] = (RGBQUAD){ four[i & 3], eight[i >> 2 & 7], eight[i >> 5], 0 };
+}
+
+/* what each byte of a 16-bit pixel adds to that: [0] the lower one */
+static void rgb332_bytes(const struct surf *b, u8 part[2][256])
+{
+    int red = b->gmask == 0x7E0 ? 8 : 7, green = b->gmask == 0x7E0 ? 6 : 5;
+    for (u32 k = 0; k < 2; k++)
+        for (u32 i = 0; i < 256; i++) {
+            u32 v = i << 8 * k;
+            part[k][i] = (u8)((v >> red & 0xE0) | (v >> green & 0x1C) | (v >> 3 & 3));
+        }
+}
+
+static void rgb332_row(u8 *q, const u8 part[2][256], const u8 *p, int bypp, int n)
+{
+    if (bypp == 2) {
+#pragma GCC unroll 4
+        for (int i = 0; i < n; i++)
+            q[i] = part[0][p[i * 2]] | part[1][p[i * 2 + 1]];
+        return;
+    }
+#pragma GCC unroll 4
+    for (int i = 0; i < n; i++, p += bypp)
+        q[i] = (u8)((p[2] & 0xE0) | (p[1] >> 3 & 0x1C) | p[0] >> 6);
+}
+
 EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void *bits, BITMAPINFO *bmi, UINT usage)
 {
     GDI_TURN;
@@ -549,14 +592,16 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         hd->biClrUsed = 0;
         return b->h;
     }
+    int cut = b->bpp > 8 && hd->biBitCount == 8 && usage == DIB_RGB_COLORS;     /* 3, 3 and 2 bits */
     if (hd->biBitCount <= 8 && usage == DIB_RGB_COLORS) {
         RGBQUAD *ct = (RGBQUAD *)((u8 *)hd + hd->biSize);
         int n = 1 << hd->biBitCount;
-        if (b->bpp == hd->biBitCount) {
+        if (b->bpp <= hd->biBitCount) {         /* its own colours, the first of the table */
             const RGBQUAD *p = b->pal_is_screen ? screen_pal : b->pal;
-            for (int i = 0; i < n; i++) ct[i] = p[i];
-        } else if (hd->biBitCount == 8) {
-            for (int i = 0; i < n; i++) ct[i] = screen_pal[i];
+            for (int i = 0; i < n; i++)
+                ct[i] = i < 1 << b->bpp ? p[i] : (RGBQUAD){ 0 };
+        } else if (cut) {
+            rgb332_table(ct);
         } else if (hd->biBitCount == 1) {
             memset(ct, 0, 8);
             ct[1].rgbRed = ct[1].rgbGreen = ct[1].rgbBlue = 255;
@@ -592,7 +637,11 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         t.bits = (u8 *)bits + (t.h - 1) * (-s.pitch);
         from = full - (int)start - (int)lines;
     }
-    int wait = turn_ && !b->is_screen, same = b->bpp == t.bpp && b->bpp <= 8;
+    int wait = turn_ && !b->is_screen, same = t.bpp <= 8 && (b->bpp == t.bpp || (b->bpp < t.bpp && usage == DIB_RGB_COLORS));
+    u8 part332[2][256];
+    if (cut && b->bpp == 16)
+        rgb332_bytes(b, part332);
+    int vga = b->bpp > 8 && t.bpp == 4 && usage == DIB_RGB_COLORS;
     u32 map[256], v[ROW_CHUNK];
     for (int i = 0; b->bpp <= 8 && i < 1 << b->bpp; i++)
         map[i] = same ? (u32)i : px_color(&t, px_rgb(b, (u32)i));
@@ -604,11 +653,22 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
             b = bmp(hb);
             drv_sync();
         }
-        if (from + y >= 0 && from + y < b->h && ++copied)
+        if (from + y < 0 || from + y >= b->h)
+            continue;
+        copied++;
+        u8 *q = t.bits + y * t.pitch;
+        const u8 *p = b->bits + (from + y) * b->pitch;
+        if (cut)
+            rgb332_row(q, part332, p, b->bpp / 8, t.w);
+        else if (same && b->bpp == 8)
+            memcpy(q, p, (unsigned)t.w);
+        else if (b->bpp <= 8 || !direct_row(&t, q, b, p, t.w))
             for (int x = 0, k; x < t.w; x += k) {
                 k = imin(t.w - x, ROW_CHUNK);
                 src_pixels(b, from + y, x, k, map, v);
-                if (b->bpp > 8)
+                if (vga)
+                    vga_pixels(b, v, k);
+                else if (b->bpp > 8)
                     conv_pixels(&t, b, 0, v, k);
                 px_row_put(&t, y, x, k, v);
             }

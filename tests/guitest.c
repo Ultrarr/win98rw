@@ -1319,6 +1319,8 @@ void __stdcall start(void)
     if (testmode && !edit_only) {
         test_pixel_colours(sdc);
         test_inverting(sdc);
+        test_other_colours(sdc);
+        test_copy_around();
         test_rounded_shapes(sdc);
         test_stretch16(sdc);
         /* QEMU's VGA: the DAC holds our palette (entry 6 is the static teal) */

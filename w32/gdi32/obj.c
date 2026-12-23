@@ -84,6 +84,7 @@ int part_turn(struct part *p, HDC dst, HDC src, HBITMAP b)
     p->more = 0;
     part_ids(was, dst, src, b);
     gdi_turn();
+    own_forget();
     part_ids(is, dst, src, b);
     return !memcmp(was, is, sizeof is);
 }
@@ -1693,6 +1694,21 @@ static u8 *pal_maps(u8 **map)
     return *map;
 }
 
+/* DC d's palette is on the screen the one of the background */
+static int pal_behind(const struct dc *d, const struct gpal *p) { return d->pal_bg && p->bg_mapped && d->s->is_screen; }
+
+/* what pal_screen_index has answered in DC d so far, by the cells of 15 bits
+ * (r << 10 | g << 5 | b): 0 is an answer or none yet. NULL: it has no
+ * palette of its own, or no memory. */
+const u8 *pal_cells(const struct dc *d)
+{
+    struct gpal *p = d->pal && d->pal != stock(DEFAULT_PALETTE) ? pal(d->pal) : NULL;
+    if (!p || !p->n)
+        return NULL;
+    pal_place(p);
+    return pal_maps(pal_behind(d, p) ? &p->bg_map15 : &p->map15);
+}
+
 /* The screen index colour c has in DC d, as if its palette were realized: the nearest of hp's entries where RealizePalette puts
  * them. Windows matches the colours of a DIB to the DC's logical palette
  * this way, so a program that converts its bitmaps before it realizes its
@@ -1703,7 +1719,7 @@ static u32 pal_index(const struct dc *d, COLORREF c, int table)
     if (!p || !p->n)
         return ~0u;
     pal_place(p);
-    int bg = d->pal_bg && p->bg_mapped && d->s->is_screen;
+    int bg = pal_behind(d, p);
     const u8 *slot = bg ? p->bg_slot : p->slot;
     u8 **map = bg ? &p->bg_map15 : &p->map15;
     if (c & 0x01000000)                     /* PALETTEINDEX */

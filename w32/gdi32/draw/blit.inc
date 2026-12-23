@@ -182,6 +182,41 @@ void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n)
     }
 }
 
+void pal_pixels(const struct dc *d, struct surf *src, u32 *v, int n)
+{
+    u32 last = ~v[0], to = 0;
+    for (int i = 0; i < n; i++) {
+        if (v[i] != last)
+            to = pal_screen_index(d, px_rgb(src, last = v[i]));
+        v[i] = to;
+    }
+}
+
+/* n pixel values of src, more than 8 bits each, become the 16 VGA colours as
+ * GetDIBits numbers them: chosen as on the 8-bit screen, where the upper
+ * eight are 248 to 255 */
+void vga_pixels(struct surf *src, u32 *v, int n)
+{
+    if (near16.gen != screen_pal_gen + 1)
+        near16_init();
+    for (int i = 0; i < n; i++) {
+        COLORREF c = px_rgb(src, v[i]);
+        v[i] = near16_of((u32)GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c)) & 15;
+    }
+}
+
+/* n pixels of 8 bits by a table, whole dwords to a surface that may be video
+ * memory */
+void map_row(u8 *q, const u8 *p, int n, const u32 *map)
+{
+    for (; n > 0 && ((u32)q & 3); n--)
+        *q++ = (u8)map[*p++];
+    for (; n >= 4; n -= 4, p += 4, q += 4)
+        *(dword_ *)q = map[p[0]] | map[p[1]] << 8 | map[p[2]] << 16 | map[p[3]] << 24;
+    for (; n > 0; n--)
+        *q++ = (u8)map[*p++];
+}
+
 /* how a blit makes a source pixel one of the surface it draws on */
 struct blit_conv {
     struct dc *dd;
@@ -192,12 +227,24 @@ struct blit_conv {
     u32 raw_mask;
     COLORREF bk;                /* the source's background: white in a 1-bit surface */
 };
-/* n converted pixels of row sy from sx; not for own */
+/* n pixel values of c's source, more than 8 bits each, converted */
+static void conv_values(const struct blit_conv *c, u32 *v, int n)
+{
+    if (c->own)
+        pal_pixels(c->dd, c->src, v, n);
+    else
+        conv_pixels(c->dd->s, c->src, 1, v, n);
+}
+static int conv_direct(const struct blit_conv *c, u8 *q, const u8 *p, int n)
+{
+    return c->own ? pal_row(c->dd, q, c->src, p, n) : direct_row(c->dd->s, q, c->src, p, n);
+}
+/* n converted pixels of row sy from sx */
 static void conv_row(const struct blit_conv *c, int sy, int sx, int n, u32 *v)
 {
     src_pixels(c->src, sy, sx, n, c->map, v);
     if (!c->raw && !c->map)
-        conv_pixels(c->dd->s, c->src, 1, v, n);
+        conv_values(c, v, n);
 }
 
 /* What draws a one-bit bitmap: the four pixels of each half byte, packed as
@@ -342,8 +389,12 @@ static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int
         }
     }
     if (code == 0xCC && !c->raw && !c->map &&       /* the two are no one surface (rows, in blit) */
-        direct_row(ds, row(ds, y) + x * bypp, c->src, row(c->src, sy) + sx * (c->src->bpp / 8), n))
+        conv_direct(c, row(ds, y) + x * bypp, row(c->src, sy) + sx * (c->src->bpp / 8), n))
         return;
+    if (code == 0xCC && c->map && c->src->bpp == 8 && bypp == 1 && c->src != ds) {
+        map_row(row(ds, y) + x, row(c->src, sy) + sx, n, c->map);
+        return;
+    }
     u32 v[ROW_CHUNK];
     u8 *d = row(ds, y);
     /* a copy within one row to the right goes from the right end */
@@ -800,49 +851,62 @@ static void blit_over(struct dc *d, int x, int y, int w, int h)
     gdi_over(d, &r);
 }
 
+/* from's rectangles in bands (region.c). A DC's list is that of each visible
+ * rectangle after the other: every one's part has its bands in order. 0: no
+ * memory. */
+static int area_banded(struct area *a, const struct area *from)
+{
+    struct area run;
+    int ok = 1;
+    area_init(&run);
+    for (int i = 0; ok && i < from->n; i++) {
+        const RECT *r = &from->r[i], *next = r + 1;
+        ok = area_put(&run, r->left, r->top, r->right, r->bottom);
+        if (i + 1 < from->n && (next->top >= r->bottom || (next->top == r->top && next->bottom == r->bottom && next->left >= r->right)))
+            continue;
+        area_fit(&run);
+        ok = ok && (a->n ? area_combine(a, a, &run, RGN_OR) : area_copy(a, &run));
+        run.n = 0;
+    }
+    area_free(&run);
+    return ok;
+}
+
 /* A copy on one surface through a region of several rectangles: they go
- * one at a time, each only when no other one still has to be read from it
- * (the rectangles do not overlap, and all move the same way, so there is
- * always such a one). The chip can then copy each. */
+ * one at a time, each before the ones that are written over what it still
+ * has to read. all is in bands from top to bottom, each from left to
+ * right, and all move the same way: down, the lowest band goes first, and to
+ * the right, the last one of a band. The chip can then copy each. */
 static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int sy, DWORD rop)
 {
-    struct area all;
-    u8 few[64], *done = d->eff.n <= 64 ? few : mem_alloc_raw((unsigned)d->eff.n);
+    struct area was, all;
+    area_init(&was);
     area_init(&all);
-    if (!done || !area_copy(&all, &d->eff)) {
-        if (done != few)
-            mem_free(done);
+    if (!area_copy(&was, &d->eff) || !area_banded(&all, &was)) {
+        area_free(&was);
+        area_free(&all);
         return;
     }
     RECT to, x;
     rc_set(&to, dx, dy, dx + dw, dy + dh);
-    int left = 0;
-    for (int i = 0; i < all.n; i++)
-        left += !(done[i] = !rc_and(&x, &all.r[i], &to));
-    for (; left; left--) {
-        int k = -1;
-        for (int i = 0; i < all.n && k < 0; i++) {
-            if (done[i])
+    int up = dy > sy, back = dx > sx;
+    for (int k = up ? all.n - 1 : 0, next; k >= 0 && k < all.n; k = next) {
+        int first = k, last = k;        /* its band */
+        while (first > 0 && all.r[first - 1].top == all.r[k].top)
+            first--;
+        while (last < all.n - 1 && all.r[last + 1].top == all.r[k].top)
+            last++;
+        next = up ? first - 1 : last + 1;
+        for (int i = back ? last : first; i >= first && i <= last; i += back ? -1 : 1) {
+            if (!rc_and(&x, &all.r[i], &to))
                 continue;
-            k = i;
-            for (int j = 0; j < all.n && k >= 0; j++) {
-                RECT from = all.r[j];
-                rc_set(&from, from.left + sx - dx, from.top + sy - dy, from.right + sx - dx, from.bottom + sy - dy);
-                if (j != i && !done[j] && rc_and(&x, &from, &all.r[i]))
-                    k = -1;
-            }
+            area_rect(&d->eff, all.r[i].left, all.r[i].top, all.r[i].right, all.r[i].bottom);
+            blit(d, dx, dy, dw, dh, d->s, d, sx, sy, dw, dh, rop, NULL);
         }
-        if (k < 0)
-            for (k = 0; done[k]; k++)
-                ;
-        done[k] = 1;
-        area_rect(&d->eff, all.r[k].left, all.r[k].top, all.r[k].right, all.r[k].bottom);
-        blit(d, dx, dy, dw, dh, d->s, d, sx, sy, dw, dh, rop, NULL);
     }
-    area_copy(&d->eff, &all);           /* there was room for it */
+    area_copy(&d->eff, &was);           /* there was room for it */
+    area_free(&was);
     area_free(&all);
-    if (done != few)
-        mem_free(done);
 }
 
 static u32 blit_value(const struct blit_conv *c, u32 v)
@@ -860,7 +924,7 @@ static u32 blit_value(const struct blit_conv *c, u32 v)
 static void conv_run(const struct blit_conv *c, u8 *q, const u8 *p, int k)
 {
     struct surf *src = c->src, *ds = c->dd->s;
-    if (!c->map && direct_row(ds, q, src, p, k))
+    if (!c->map && conv_direct(c, q, p, k))
         return;
     int bpp = imax(src->bpp, 8), from = bpp / 8, to = ds->bpp / 8;
     for (int n; k > 0; k -= n, p += n * from, q += n * to) {
@@ -868,7 +932,7 @@ static void conv_run(const struct blit_conv *c, u8 *q, const u8 *p, int k)
         n = imin(k, ROW_CHUNK);
         read_pixels(p, bpp, 0, n, c->map, v);
         if (!c->map)
-            conv_pixels(ds, src, 1, v, n);
+            conv_values(c, v, n);
         pack_row(q, ds->bpp, 0, n, v);
     }
 }
@@ -894,7 +958,7 @@ static int stretch_row(const struct blit_conv *c, const RECT *x, int sx, int syy
             blit_advance(&e, (u32)dw);
         last = axis_at(&u, n - 1, (u32)dw);
     }
-    if ((u32)dw >= AXIS_MOST || (!c->raw && !c->map && c->own)) {
+    if ((u32)dw >= AXIS_MOST) {
         int was = -1;
         u32 v = 0;
         for (int i = 0; i < n; i++, blit_advance(&u, (u32)dw)) {
@@ -1127,6 +1191,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     if (src->is_screen && !ds->is_screen)
         cursor_hide();
     drv_sync();
+    own_forget();
     /* the source pixel -> destination pixel table for palette sources */
     u32 map[256];
     int use_map = src->bpp <= 8;
@@ -1148,8 +1213,10 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                 map[i] = dc_color(dd, i ? dd->bk : dd->text);
             else if (own)
                 map[i] = pal_table_index(dd, px_rgb(src, (u32)i));
-            else
-                map[i] = bmp_color(ds, px_rgb(src, (u32)i), 1);
+            else {
+                pal_map(ds, src, map);
+                break;
+            }
         }
     }
     struct brush_fill f;
@@ -1170,7 +1237,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     int copy = code == 0xCC && raw && ds->bpp >= 8;
     int quick = fast_dst(ds->bpp) && fast_rop(code);
     int deep = !raw && !use_map;        /* pixels that are converted, not looked up */
-    int rows = !stretch && !fx && ds->bpp >= 8 && (!deep || (!own && !blit_shared(ds, src)));
+    int rows = !stretch && !fx && ds->bpp >= 8 && (!deep || !blit_shared(ds, src));
     u32 halves[16 * 4];
     if (!(rows && (code == 0xCC || quick)))
         rop_set(&r3, code);
