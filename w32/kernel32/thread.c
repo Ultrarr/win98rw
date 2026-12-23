@@ -1539,16 +1539,58 @@ EXPORT DWORD WINAPI WaitForMultipleObjectsEx(DWORD n, const HANDLE *h, BOOL all,
 
 /* ------------------------------------------- directory change notification
  * FindFirstChangeNotification gives a manual-reset event. It is set when a
- * call through KERNEL32 or DOS creates, deletes or renames a file
- * anywhere (lfn_changed): coarser than Windows 98, which looks at the
- * directory and the filter, but a notification only tells a program to
- * look again, so an extra one costs a directory read. */
+ * call through KERNEL32 creates, deletes, renames or opens for writing a
+ * file in the directory (or below it), and by every such call that goes to
+ * DOS, whose paths are not looked at. Coarser than Windows 98, which looks
+ * at the filter too, but a notification only tells a program to look
+ * again, so an extra one costs a directory read. */
 #define MAX_CHN 32
-static struct { u16 ref; u32 pid; } chn[MAX_CHN];
+static struct {
+    u16 ref;
+    u8 sub;
+    u32 pid;
+    char dir[70];               /* as kio_path writes it (8.3 names); "": any */
+} chn[MAX_CHN];
+
+/* Is the file path (kio_path's) in directory dir, or with sub below it?
+ * In doubt it is: ".." in the path, a SUBST drive, a long name. */
+static int chn_covers(const char *dir, int sub, const char *path)
+{
+    if (!dir[0])
+        return 1;
+    if ((dir[0] ^ path[0]) & ~0x20)
+        return drive_subst((u32)((dir[0] | 0x20) - 'a'), NULL, NULL) || drive_subst((u32)((path[0] | 0x20) - 'a'), NULL, NULL);
+    for (const char *p = path; *p; p++)
+        if ((*p == '\\' || *p == '/') && p[1] == '.')
+            return 1;
+    const char *d = dir + 2, *p = path + 2;
+    for (;;) {
+        while (*d == '\\' || *d == '/') d++;
+        while (*p == '\\' || *p == '/') p++;
+        if (!*d)
+            break;
+        int same = 1, short_d = 0, short_p = 0;
+        while ((*d && *d != '\\' && *d != '/') || (*p && *p != '\\' && *p != '/')) {
+            char x = *d && *d != '\\' && *d != '/' ? *d++ : 0, y = *p && *p != '\\' && *p != '/' ? *p++ : 0;
+            short_d |= x == '~';
+            short_p |= y == '~';
+            if (x >= 'a' && x <= 'z') x -= 32;
+            if (y >= 'a' && y <= 'z') y -= 32;
+            if (x != y && !(x & y & 0x80))      /* (another case of a national letter) */
+                same = 0;
+        }
+        if (!same && short_d == short_p)
+            return 0;
+    }
+    if (sub)
+        return 1;
+    while (*p && *p != '\\' && *p != '/') p++;
+    return !*p;
+}
 
 EXPORT HANDLE WINAPI FindFirstChangeNotificationA(LPCSTR path, BOOL sub, DWORD filter)
 {
-    (void)sub;
+    char full[KIO_PATH];
     DWORD a = path ? GetFileAttributesA(path) : INVALID_FILE_ATTRIBUTES;
     if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) {
         SETERR(ERROR_PATH_NOT_FOUND);
@@ -1574,6 +1616,10 @@ EXPORT HANDLE WINAPI FindFirstChangeNotificationA(LPCSTR path, BOOL sub, DWORD f
     obj_addref(H_EVENT, (u16)r);
     chn[i].ref = (u16)r;
     chn[i].pid = GetCurrentProcessId();
+    chn[i].sub = sub != 0;
+    chn[i].dir[0] = 0;
+    if (kio_path(path, full) && strlen(full) < sizeof chn[i].dir)
+        strcpy_(chn[i].dir, full);
     return h;
 }
 
@@ -1602,7 +1648,7 @@ EXPORT BOOL WINAPI FindCloseChangeNotification(HANDLE h)
     return CloseHandle(h);
 }
 
-void k32_files_changed(void)
+void k32_files_changed(const char *path)
 {
     int any = 0;
     for (int i = 0; i < MAX_CHN; i++)
@@ -1612,6 +1658,8 @@ void k32_files_changed(void)
                 chn[i].ref = 0;
                 continue;
             }
+            if (objs[chn[i].ref - 1].signaled || (path && !chn_covers(chn[i].dir, chn[i].sub, path)))
+                continue;
             objs[chn[i].ref - 1].signaled = 1;
             any = 1;
         }

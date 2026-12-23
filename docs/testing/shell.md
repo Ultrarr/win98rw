@@ -75,9 +75,10 @@ deleted files one by one, with `CreateFile` alone and through
 `IPersistFile::Save`. The same on both:
 
 - a new file shows and a deleted one is gone on a picture 3 s later,
-  while the program that did it still runs. win98rw checks once a second
-  whether any file changed and only then reads the folders; it does not
-  do so behind a full-screen program. What a DOS program did shows when the desktop comes
+  while the program that did it still runs. KERNEL32's change
+  notification says whether a file changed in one of the two folders;
+  win98rw looks at it once a second and only then reads them, but not
+  behind a full-screen program. What a DOS program did shows when the desktop comes
   to the front or a window closes;
 - the other items keep their places, a new one takes the first free one;
 - a shortcut has the arrow in its corner. Its icon is the one the

@@ -3544,7 +3544,7 @@ static void load_icons(void)
  * and for what DOS programs do when the desktop comes to the front or a
  * window has closed. An item that stays keeps its place, a new one takes
  * the first free place, as on Windows 98 (icons_layout). */
-struct desk_item { char *path, *name; int dir; FILETIME t; };
+struct desk_item { char *path, *name; int dir; FILETIME t; };    /* t: when written, and the size in it */
 
 /* adds the items of folder csidl to it[], in order; the paths and the names
  * without their extension go to *pp, up to end. Returns the new number. */
@@ -3569,6 +3569,7 @@ static int desk_read(int csidl, struct desk_item *it, int n, char **pp, char *en
             continue;
         if (n >= MAXICONS || nd + 1 + nn >= MAX_PATH || p + nd + 2 * nn + 3 > end) break;
         struct desk_item x = { p, p + nd + nn + 2, isdir, fd.ftLastWriteTime };
+        x.t.dwLowDateTime ^= fd.nFileSizeLow;   /* a file's time is only good for 2 s */
         memcpy(p, dir, nd);
         p[nd] = '\\';
         memcpy(p + nd + 1, f, nn + 1);
@@ -3656,22 +3657,39 @@ static void desk_folder(void)
     icons_layout();
 }
 
-/* Once a second: has any program made, changed or deleted a file since the
- * last look? Then the Desktop folders are read again. (KERNEL32's change
- * notification does not say where; a thread waiting for it would cost
- * 64 KiB of stack.) Not behind a full-screen program. */
+/* Once a second: has a program made, changed or deleted a file in one of
+ * the Desktop folders since the last look? Then they are read again, and
+ * once more a second later: the notification comes when a file is made,
+ * what is in it may follow. (A thread waiting for the notification would
+ * cost 64 KiB of stack.) Not behind a full-screen program. */
 static void desk_watch(void)
 {
-    static HANDLE h;
-    if (!h) {
-        char root[4] = { exedir[0], ':', '\\', 0 };
-        h = FindFirstChangeNotificationA(root, TRUE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
-        if (h == INVALID_HANDLE_VALUE) KillTimer(bar, TIMER_WATCH);
+    static const int csidl[2] = { CSIDL_DESKTOPDIRECTORY, CSIDL_COMMON_DESKTOPDIRECTORY };
+    static HANDLE h[2];
+    static int started, again;
+    if (!started) {
+        HMODULE sh = LoadLibraryA("SHELL32.DLL");
+        BOOL (WINAPI *special)(HWND, LPSTR, int, BOOL) =
+            sh ? (BOOL (WINAPI *)(HWND, LPSTR, int, BOOL))(void *)GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+        char dir[MAX_PATH];
+        started = 1;
+        for (int i = 0; i < 2; i++) {
+            if (!special || !special(NULL, dir, csidl[i], TRUE)) continue;
+            h[i] = FindFirstChangeNotificationA(dir, FALSE, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE);
+            if (h[i] == INVALID_HANDLE_VALUE) h[i] = NULL;
+        }
+        if (!h[0] && !h[1]) KillTimer(bar, TIMER_WATCH);
         return;
     }
-    if (bar_behind || press_i >= 0 || name_edit || WaitForSingleObject(h, 0) != WAIT_OBJECT_0) return;
-    FindNextChangeNotification(h);
-    desk_folder();
+    if (bar_behind || press_i >= 0 || name_edit) return;
+    int changed = 0;
+    for (int i = 0; i < 2; i++)
+        if (h[i] && WaitForSingleObject(h[i], 0) == WAIT_OBJECT_0) {
+            FindNextChangeNotification(h[i]);
+            changed = 1;
+        }
+    if (changed || again) desk_folder();
+    again = changed;
 }
 
 /* ---- Run dialog --------------------------------------------------------- */
