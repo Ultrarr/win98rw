@@ -262,6 +262,11 @@ u32 vtd_ms_irq0(void)
         late = 0;
         at = late_at;
     } else {
+        /* Interrupts were off for longer than a period: the PIC keeps one
+         * IRQ 0 of several, and this one is of the PIT period that runs. */
+        u32 began = (u32)clock_counts - clock_last;
+        if (!samples && (int)(began - at) > (int)(vtd_real_period / 2) && !(pic_pending() & 1))
+            at = began;
         start_at = at;
         next_at = at + vtd_real_period;
     }

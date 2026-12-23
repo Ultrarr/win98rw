@@ -103,7 +103,10 @@ void mix_init(void)
         card.lead = card.ring_size / 2;
     card.nearest = nearest;
     /* silence from here on */
+    int locked = snd.lock && snd.lock(0, card.ring_size);
     memset(card.ring, card.pfmt.wBitsPerSample == 8 ? 0x80 : 0, card.ring_size);
+    if (locked)
+        snd.unlock();
     card.silenced = p - card.guard + card.ring_size;
 }
 
@@ -322,6 +325,9 @@ void mix_update(void)
             card.lead += more;
     }
     u32 target = p + card.guard + card.lead;
+    /* all that is written below: the mixed part and the silence after it */
+    u32 room = p + card.ring_size - card.guard - card.mixed;
+    int locked = snd.lock && (int)room > 0 && snd.lock(card.mixed % card.ring_size, room);
     s32 acc[2 * BLOCK];
     while ((int)(target - card.mixed) >= (int)card.hw_frame) {
         u32 n = (target - card.mixed) / card.hw_frame;
@@ -334,6 +340,8 @@ void mix_update(void)
         put(acc, n);
     }
     silence_ahead(p);
+    if (locked)
+        snd.unlock();
     EACH_BUF(b)
         if (b->playing && !b->primary)
             check_notify(b, buf_play_cursor(b));

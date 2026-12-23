@@ -39,6 +39,9 @@ int snd_load(void)
     snd.pause = (void *)GetProcAddress(m, "W98RW_SndPause");
     snd.open = (void *)GetProcAddress(m, "W98RW_SndOpen");
     snd.driver = (void *)GetProcAddress(m, "W98RW_SndDriver");
+    snd.format = (void *)GetProcAddress(m, "W98RW_SndFormat");
+    snd.unlock = (void *)GetProcAddress(m, "W98RW_SndUnlock");
+    snd.lock = snd.unlock ? (void *)GetProcAddress(m, "W98RW_SndLock") : NULL;
     if (!snd.supports || !snd.name || !snd.close || !snd.played || !snd.ring || !snd.pause)
         snd.open = NULL;
     return snd.open != NULL;
@@ -151,6 +154,8 @@ static HRESULT card_open(const WAVEFORMATEX *want)
     MMRESULT r = snd.open(&f, NULL);   /* we mix on our own thread (mix_run) */
     if (r)
         return r == MMSYSERR_ALLOCATED ? DSERR_ALLOCATED : DSERR_NODRIVER;
+    if (snd.format)
+        snd.format(&f);                 /* the driver's primary may have only some formats */
     card.pfmt = f;
     mix_init();
     mix_run(1);
@@ -486,6 +491,7 @@ static HRESULT WINAPI b_lock_u(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWO
     struct dsdev *d = b->dev;
     u8 *mem;
     u32 size;
+    int prim = 0;
     if (!p1 || !n1) {
         if (p1)
             *p1 = NULL;
@@ -498,6 +504,7 @@ static HRESULT WINAPI b_lock_u(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWO
             return DSERR_BUFFERLOST;
         mem = card.ring;
         size = card.ring_size;
+        prim = 1;
     } else {
         mem = b->data->mem;
         size = b->data->size;
@@ -519,6 +526,8 @@ static HRESULT WINAPI b_lock_u(void *self, DWORD off, DWORD n, LPVOID *p1, LPDWO
             *n2 = 0;
         return DSERR_INVALIDPARAM;
     }
+    if (prim && snd.lock)
+        snd.lock(off, n);               /* b_unlock ends it */
     *p1 = mem + off;
     if (off + n <= size) {
         *n1 = n;
@@ -642,7 +651,10 @@ static HRESULT WINAPI b_setformat_u(void *self, LPCWAVEFORMATEX f)
         card.afmt_n = fmt_keep(&card.afmt, f);
     if (!memcmp(&n, &card.pfmt, sizeof n))
         return DS_OK;
-    return card_reformat(&n);
+    e = card_reformat(&n);
+    if (plain && memcmp(&n, &card.pfmt, sizeof n))
+        card.afmt_n = 0;                /* the card stayed in a format of its own */
+    return e;
 }
 static HRESULT WINAPI b_setformat(void *self, LPCWAVEFORMATEX f)
 {
@@ -730,10 +742,14 @@ static HRESULT WINAPI b_stop(void *self)
 static HRESULT WINAPI b_unlock(void *self, LPVOID p1, DWORD n1, LPVOID p2, DWORD n2)
 {
     struct dsbuf *b = BUF(self);
-    if (b->primary)
-        return DS_OK;
     HRESULT r = DS_OK;
     ds_lock();
+    if (b->primary) {
+        if (snd.unlock && b->dev->open && b->dev->level == DSSCL_WRITEPRIMARY)
+            snd.unlock();
+        ds_unlock();
+        return DS_OK;
+    }
     if ((p1 && !lock_take(b, b->data->mem, b->data->size, p1)) || (p2 && !lock_take(b, b->data->mem, b->data->size, p2)))
         r = DSERR_INVALIDPARAM;
     ds_unlock();

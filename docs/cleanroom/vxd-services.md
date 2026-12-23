@@ -1645,6 +1645,14 @@ steps. With the PIT at 5 ms or faster nothing is added. While the PC speaker pla
 not touched; the kernel's timer comes after fewer samples instead.
 [What it costs](../BENCH.md#time-outs-of-vxds).
 
+Interrupts can be off for longer than a period, while a driver's 16-bit
+code opens the card for example. The 8259 then keeps one IRQ 0 of
+several. `vtd_ms_irq0` finds the PIT period that runs from the counter,
+not by counting interrupts: before that the schedule stayed a period
+behind for good, `vtd_arm` took every time to be past and each time-out
+came with the 55 ms tick (ESS Solo-1: 0.5 s of sound took 850 ms, 612 ms
+now; its driver sends each 40 ms block from a time-out).
+
 ### 14.4 The rest
 
 | Service | Ours |
@@ -2068,14 +2076,45 @@ methods with the object as the first argument.
 
 Our vendor API 41Dh (`kernel/dsound.c`) keeps both interfaces in ring 0.
 WINMM takes the card (419h) and passes the node and PCM format of its
-first wave output device.
-The path requires `DSDDESC_DONTNEEDPRIMARYLOCK` and a driver that takes
-the format at creation. It maps only whole, contiguous pages of the
+first wave output device. It maps only whole, contiguous pages of the
 VxD's ring (up to 64 KiB). `Play` loops, `GetPosition` gives the byte
 offset, and `Stop` pauses playback. Closing or losing the DPMI client
-unmaps the ring before `Release` and `Close`. ES1688 plays without a
-separate wave open despite `DSDDESC_DOMMSYSTEMOPEN`. This path does
-not provide wave format changes through MMSYSTEM or primary locking.
+unmaps the ring before `Release` and `Close`.
+
+**What the drivers ask for.** `GetDriverDesc` returns `DSDDESC_*` flags
+(names and values from the public `dsdriver.h`). Seen in 86Box, each
+driver called through the interface only:
+
+| VxD | Flags | Primary | What follows |
+|---|---|---|---|
+| ES1688 (33F6h) | 9: `DOMMSYSTEMOPEN`, `DONTNEEDPRIMARYLOCK` | 32 KiB | plays with or without a wave open |
+| `CM8338.VXD` | 4: `USESYSTEMMEMORY` | 24 KiB | 22050 Hz, 16-bit stereo only: `GetCaps` leaves the other formats out |
+| `CTPCI9X.VXD` (SBPCI128) | 10h: `DONTNEEDSECONDARYLOCK` | 32 KiB | see the position below |
+| `CWDAUDIX.VXD` (CS4236B) | 0Bh: `DOMMSYSTEMOPEN`, `DOMMSYSTEMSETFORMAT`, `DONTNEEDPRIMARYLOCK` | 24 KiB | `Open` fails until a wave device is open |
+
+- With `DOMMSYSTEMSETFORMAT` WINMM opens the wave device of the 16-bit
+  driver first, in the primary's format and with the flag
+  `WAVE_DIRECTSOUND` (80h, public `mmddk.h`), and closes it after
+  `Close`. Nothing is written to it. A new format is a new open. With
+  `DOMMSYSTEMOPEN` alone it does so only when `Open` fails without
+  (our choice: ES1688's wave device does not work in 86Box).
+- Without `DONTNEEDPRIMARYLOCK` each write into the primary is between
+  `Lock` and `Unlock`. The program writes through its own mapping, so an
+  answer that is not the ring's own memory ends the locking (a log line).
+- When the driver refuses the format, the primary opens at 22050 Hz,
+  16-bit stereo and DirectSound converts. `SetFormat` succeeds and
+  `GetFormat` returns what the card has, as on Windows 98 SE.
+- A method may change EBX, ESI and EDI, which stdcall says it keeps
+  (SBPCI128 stopped the kernel), and may wait for its interrupt
+  (`YDSXG.VXD`: `Release` of the primary buffer did not return). So the
+  call saves the registers itself and runs with interrupts enabled.
+- `CTPCI9X.VXD` returns the position of the sound before for about 10 ms
+  after `Play`, then starts at 0; now and then it steps back by up to
+  1 ms. WINMM keeps the last good position meanwhile (`ds_settled`,
+  `w32/winmm/drv16.c`), else either would count as once round the ring.
+
+Not done: a driver's hardware secondary buffers (SBPCI128 has 32) and its
+own capability flags. DirectSound mixes in software and reports its own.
 
 ## 21. Application time and posted messages
 

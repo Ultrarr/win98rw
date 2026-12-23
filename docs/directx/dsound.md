@@ -102,7 +102,10 @@ buffer goes when all of them are at 0. The primary buffer is playing
 
 ### The ring, the lead and late mixing
 
-The VxD chooses its ring size (32 KiB on ES1688). WINMM's own ring is 64 KiB (`w32/winmm/card.c`; 32 KiB where DOS memory has
+The VxD chooses its ring size (32 KiB on ES1688, 24 KiB on CM8338) and may
+have fewer formats than asked: DirectSound then converts
+(`W98RW_SndFormat`). `W98RW_SndLock` and `W98RW_SndUnlock` go round each write
+for drivers that want their primary locked. WINMM's own ring is 64 KiB (`w32/winmm/card.c`; 32 KiB where DOS memory has
 no 64 KiB-aligned room for it): about 0.37 s of 44.1 kHz 16-bit stereo.
 `waveOut` and MCI waveaudio fill all of it ahead of the card, up to a
 guard behind its position, so a program or a system held up for that

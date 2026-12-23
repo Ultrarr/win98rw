@@ -158,6 +158,9 @@ struct sndapi {
     LPBYTE (WINAPI *ring)(LPDWORD size, LPDWORD guard);
     VOID (WINAPI *pause)(BOOL on);
     LPCSTR (WINAPI *driver)(void);      /* may be NULL */
+    BOOL (WINAPI *lock)(DWORD off, DWORD n);    /* round writes into the ring; may be NULL */
+    VOID (WINAPI *format)(LPWAVEFORMATEX f);    /* what the card opened at; may be NULL */
+    VOID (WINAPI *unlock)(void);        /* after a lock that said TRUE */
 };
 extern struct sndapi snd;
 int snd_load(void);
