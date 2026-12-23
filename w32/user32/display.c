@@ -139,18 +139,23 @@ static void fill_dm(DEVMODEA *dm, int w, int h, int bpp)
     dm->dmSize = size;
     dm->dmSpecVersion = DM_SPECVERSION;
     strncpy_((char *)dm->dmDeviceName, "DISPLAY", sizeof dm->dmDeviceName);
-    dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY;
+    dm->dmFields = DM_POSITION | DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFLAGS | DM_DISPLAYFREQUENCY;
     dm->dmBitsPerPel = (DWORD)bpp;
     dm->dmPelsWidth = (DWORD)w;
     dm->dmPelsHeight = (DWORD)h;
     dm->dmDisplayFrequency = 60;
 }
 
+/* the names of the display adapter: none, or its device name in any case.
+ * "DISPLAY", "" and a monitor's name are no adapter (Windows 98 SE). */
+#define DEVICE_NAME "\\\\.\\Display1"
+static int our_display(LPCSTR dev) { return !dev || !stricmp_(dev, DEVICE_NAME); }
+
 /* modes 0, 1, ... of the card; ENUM_CURRENT_SETTINGS the screen now,
  * ENUM_REGISTRY_SETTINGS what the registry says */
 EXPORT BOOL WINAPI EnumDisplaySettingsA(LPCSTR dev, DWORD mode, DEVMODEA *dm)
 {
-    if (!dm)
+    if (!dm || !our_display(dev))
         return FALSE;
     wnd_init();
     if (mode == ENUM_CURRENT_SETTINGS) {
@@ -178,7 +183,7 @@ EXPORT BOOL WINAPI EnumDisplaySettingsA(LPCSTR dev, DWORD mode, DEVMODEA *dm)
         /* Windows 98 SE on CIRRUSMM.DRV: no refresh rate, and these
          * fields (docs/cleanroom/win16-display.md, "Display modes of the
          * driver") */
-        dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | 0x20;
+        dm->dmFields = DM_BITSPERPEL | DM_PELSWIDTH | DM_PELSHEIGHT | DM_POSITION;
         dm->dmDisplayFrequency = 0;
     }
     return TRUE;
@@ -228,7 +233,7 @@ static int display_keys(char *hw, DWORD nhw, char *drv, DWORD ndrv)
  * ("\\.\DISPLAY1\Monitor0" on Windows 2000 and later). There is no
  * monitor entry to give, so that call fails rather than describe the
  * adapter a second time as its own monitor (Wine's user32 monitor test,
- * H05). Not compared with Windows 98 SE yet: DEVPROBE logs the call. */
+ * H05). */
 EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD i, PDISPLAY_DEVICEA d, DWORD flags)
 {
     if (device || i || !d || d->cb < sizeof *d - 2 * 128)
@@ -236,7 +241,7 @@ EXPORT BOOL WINAPI EnumDisplayDevicesA(LPCSTR device, DWORD i, PDISPLAY_DEVICEA 
     DWORD cb = d->cb;
     memset(d, 0, cb);
     d->cb = cb;
-    strncpy_(d->DeviceName, "\\\\.\\DISPLAY1", sizeof d->DeviceName);
+    strncpy_(d->DeviceName, DEVICE_NAME, sizeof d->DeviceName);
     strncpy_(d->DeviceString, "VESA display", sizeof d->DeviceString);
     d->StateFlags = DISPLAY_DEVICE_ATTACHED_TO_DESKTOP | DISPLAY_DEVICE_PRIMARY_DEVICE | DISPLAY_DEVICE_VGA_COMPATIBLE;
     char hw[200], drv[64], key[120], desc[128];

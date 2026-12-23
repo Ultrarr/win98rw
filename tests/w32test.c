@@ -1763,6 +1763,62 @@ static void win98_extras(void)
  * The child's exit must drop its last view, leaving the parent's alive. */
 static const char mapping_name[] = "W32TEST-SharedView";
 
+/* mailslots, as measured on Windows 98 SE (docs/testing/win32.md#mailslots) */
+static DWORD WINAPI slot_writer(LPVOID to)
+{
+    DWORD n;
+    Sleep(100);
+    return WriteFile((HANDLE)to, "late", 4, &n, NULL);
+}
+
+static void mailslot_test(void)
+{
+    static const char name[] = "\\\\.\\mailslot\\w32test\\box";
+    char b[16];
+    DWORD n, next, count, max, wait;
+    HANDLE to = CreateFileA(name, GENERIC_WRITE, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    if (to == INVALID_HANDLE_VALUE || WriteFile(to, "x", 1, &n, NULL) || GetLastError() != ERROR_FILE_NOT_FOUND)
+        fail(110, "a mailslot is looked for when something is written");
+    HANDLE box = CreateMailslotA(name, 8, 0, NULL);
+    if (box == INVALID_HANDLE_VALUE)
+        fail(110, "CreateMailslotA");
+    if (CreateMailslotA("\\\\.\\MAILSLOT\\W32test\\Box", 8, 0, NULL) != INVALID_HANDLE_VALUE ||
+        GetLastError() != ERROR_ALREADY_EXISTS)
+        fail(110, "a second mailslot of the same name");
+    n = 9;
+    if (!ReadFile(box, b, sizeof b, &n, NULL) || n)
+        fail(110, "an empty mailslot that does not wait reads as 0 bytes");
+    if (!WriteFile(to, "one", 3, &n, NULL) || n != 3 || !WriteFile(to, "second", 6, &n, NULL) || n != 6)
+        fail(110, "writing two messages");
+    if (!WriteFile(to, "nine char", 9, &n, NULL))
+        fail(110, "a message that is too long is lost without an error");
+    if (!GetMailslotInfo(box, &max, &next, &count, &wait) || max != 8 || next != 3 || count != 2 || wait)
+        fail(110, "GetMailslotInfo");
+    if (ReadFile(box, b, 2, &n, NULL) || GetLastError() != ERROR_ACCESS_DENIED)
+        fail(110, "a buffer smaller than the message");
+    if (!ReadFile(box, b, sizeof b, &n, NULL) || n != 3 || !same(b, "one", 3) ||
+        !ReadFile(box, b, sizeof b, &n, NULL) || n != 6 || !same(b, "second", 6))
+        fail(110, "the messages one by one, in their order");
+    if (WriteFile(box, b, 1, &n, NULL) || ReadFile(to, b, 1, &n, NULL))
+        fail(110, "one end reads and the other writes");
+    /* waiting: until the time is over, and until a message comes */
+    SetMailslotInfo(box, 60);
+    DWORD t = GetTickCount();
+    if (ReadFile(box, b, sizeof b, &n, NULL) || GetLastError() != ERROR_ACCESS_DENIED || GetTickCount() - t < 50)
+        fail(110, "a read that waits its time in vain");
+    SetMailslotInfo(box, MAILSLOT_WAIT_FOREVER);
+    HANDLE th = CreateThread(NULL, 0, slot_writer, to, 0, &n);
+    if (!ReadFile(box, b, sizeof b, &n, NULL) || n != 4 || !same(b, "late", 4))
+        fail(110, "a read that waits for a message");
+    WaitForSingleObject(th, INFINITE);
+    CloseHandle(th);
+    CloseHandle(box);
+    if (GetMailslotInfo(box, NULL, NULL, NULL, NULL) || WriteFile(to, "x", 1, &n, NULL))
+        fail(110, "a closed mailslot is gone");
+    CloseHandle(to);
+    say("W32TEST: mailslots ok\r\n");
+}
+
 static void mapping_exit_test(void)
 {
     HANDLE h = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 4096, mapping_name);
@@ -2115,6 +2171,7 @@ void __stdcall start(void)
     timer_test();
     sse_test();
     convert_test();
+    mailslot_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

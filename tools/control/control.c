@@ -1782,17 +1782,26 @@ static void test_tick(void)
         lb_set(ID_LIST, 0);
         command(ID_APPLY);
         break;
-    case 2:
+    case 2: {
         show_page(PG_MOUSE);
+        struct cpl_mouse was = mouse;
         lb_set(ID_LIST, 2);
         SetWindowTextA(item(ID_EDIT), "400");
         command(ID_SWAP);
         command(ID_APPLY);
         cpl_load(windir);
         cpl_get_mouse(&m);
-        if (m.speed != 2 || m.dblclick != 400 || !m.swap)
+        if (m.speed != 2 || m.dblclick != 400 || m.swap == was.swap)
             return test_end(3, "mouse settings not saved");
+        /* the user's settings back: they take effect at once, and the
+         * swapped buttons would stay for whatever runs next */
+        lb_set(ID_LIST, was.speed);
+        snprintf(b, sizeof b, "%d", was.dblclick);
+        SetWindowTextA(item(ID_EDIT), b);
+        command(ID_SWAP);
+        command(ID_APPLY);
         break;
+    }
     case 3:
         show_page(PG_DRIVERS);
         SetWindowTextA(item(ID_EDIT), "TESTDRV.INF");

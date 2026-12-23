@@ -1251,7 +1251,7 @@ EXPORT int WINAPI MessageBoxExA(HWND owner, LPCSTR text, LPCSTR caption, UINT ty
         def = 0;
     /* measure the text */
     HDC dc = GetDC(NULL);
-    HFONT font = GetStockObject(DEFAULT_GUI_FONT);      /* the message font */
+    HFONT font = message_font();
     HFONT of = SelectObject(dc, font);
     static const LPCSTR icon_ids[4] = { IDI_HAND, IDI_QUESTION, IDI_EXCLAMATION, IDI_ASTERISK };
     UINT ik = (type & MB_ICONMASK) >> 4;

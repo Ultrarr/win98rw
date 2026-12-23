@@ -1308,10 +1308,8 @@ static void kin_key(u8 d, int down)
     int sys = (alt && vk != VK_RETURN) || vk == VK_F10;    /* F10 is a system key, as in Windows */
     key_down(d, vk, sys, lp);
     if (vk != VK_CAPITAL && vk != VK_NUMLOCK && vk != VK_SCROLL && vk != VK_PAUSE) {
-        int delay = 1;
-        SystemParametersInfoA(SPI_GETKEYBOARDDELAY, 0, &delay, 0);
         rep_dik = d;
-        rep_at = GetTickCount() + 250 * (DWORD)(delay + 1);
+        rep_at = GetTickCount() + key_delay_ms();
     }
 }
 
@@ -1321,9 +1319,7 @@ static void kin_repeat(void)
 {
     if (!rep_dik || !held[rep_dik].vk || (int)(GetTickCount() - rep_at) < 0)
         return;
-    DWORD speed = 31;
-    SystemParametersInfoA(SPI_GETKEYBOARDSPEED, 0, &speed, 0);
-    rep_at = GetTickCount() + 400 / (speed + 1) + 20;      /* 31: about 30 a second, 0: 2.5 */
+    rep_at = GetTickCount() + key_repeat_ms();
     key_down(rep_dik, held[rep_dik].vk, held[rep_dik].sys, held[rep_dik].lp);
 }
 
@@ -1586,8 +1582,9 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
                 return;
         }
         DWORD now = GetTickCount();
-        if (last_click.h == t->h && last_click.msg == m && now - last_click.t <= 500 &&
-            iabs(last_click.x - x) <= 4 && iabs(last_click.y - y) <= 4 &&
+        if (last_click.h == t->h && last_click.msg == m && now - last_click.t <= GetDoubleClickTime() &&
+            iabs(last_click.x - x) <= GetSystemMetrics(SM_CXDOUBLECLK) &&
+            iabs(last_click.y - y) <= GetSystemMetrics(SM_CYDOUBLECLK) &&
             (hit != HTCLIENT || (t->cls->wc.style & CS_DBLCLKS))) {
             m += WM_LBUTTONDBLCLK - WM_LBUTTONDOWN;
             last_click.h = NULL;
@@ -1705,8 +1702,6 @@ static void mouse_buttons(int b)
 
 /* Two thresholds and an acceleration level. The reference SE desktop
  * starts with all three zero. Absolute coordinates bypass this step. */
-int mouse_params[3];
-
 static void mouse_relative(int *x, int *y, int dx, int dy)
 {
     unsigned scale = 1;
@@ -1720,9 +1715,24 @@ static void mouse_relative(int *x, int *y, int dx, int dy)
                 scale = 4;
         }
     }
-    *x += dx * scale;
-    *y += dy * scale;
+    /* The speed: that many 32nds of the way (10: all of it), as measured on
+     * Windows 98 SE. What is left over counts with the next move. */
+    static const u8 speeds[20] = { 1, 2, 4, 8, 12, 16, 20, 24, 28, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112 };
+    static int restx, resty, last = 10;
+    int sp = mouse_speed();
+    if (sp != last)
+        restx = resty = 0;
+    last = sp;
+    restx += dx * (int)scale * speeds[sp - 1];
+    resty += dy * (int)scale * speeds[sp - 1];
+    *x += restx / 32;
+    *y += resty / 32;
+    restx %= 32;
+    resty %= 32;
 }
+
+/* the buttons as the programs see them */
+static int buttons_seen(int b) { return mouse_swapped() ? (b & ~3) | (b & 1) << 1 | (b >> 1 & 1) : b; }
 
 struct kmev { u32 seq, ms; u8 type, code; short dx, dy, dz; };
 
@@ -1760,12 +1770,12 @@ static void mouse_poll_kernel(void)
             if (e[i].type != 3 || !mouse_kernel)
                 continue;
             if (dos_screen || excl_pid[1]) {
-                mouse_btn = e[i].code & 7;
+                mouse_btn = buttons_seen(e[i].code & 7);
                 continue;           /* not ours now */
             }
             mouse_relative(&x, &y, e[i].dx, e[i].dy);
             moved = 1;
-            int b = e[i].code & 7;
+            int b = buttons_seen(e[i].code & 7);
             if (b != mouse_btn) {
                 mouse_moved(x, y, mouse_btn);
                 x = mouse_x; y = mouse_y; moved = 0;
@@ -1805,7 +1815,7 @@ static void mouse_poll(void)
         return;
     if (excl_pid[1] || dos_screen)
         return;
-    int x, y, b = mouse_read(&x, &y);
+    int x, y, b = buttons_seen(mouse_read(&x, &y));
     mouse_moved(x, y, b);
     mouse_buttons(b);
 }
@@ -1915,9 +1925,6 @@ EXPORT void WINAPI mouse_event(DWORD f, DWORD dx, DWORD dy, DWORD data, ULONG_PT
     if (f & MOUSEEVENTF_RIGHTDOWN) { mouse_btn |= 2; mouse_event_at(mouse_x, mouse_y, 2, mouse_btn); }
     if (f & MOUSEEVENTF_RIGHTUP) { mouse_btn &= ~2; mouse_event_at(mouse_x, mouse_y, 3, mouse_btn); }
 }
-EXPORT UINT WINAPI GetDoubleClickTime(void) { return 500; }
-EXPORT BOOL WINAPI SetDoubleClickTime(UINT t) { return TRUE; }
-EXPORT BOOL WINAPI SwapMouseButton(BOOL s) { return FALSE; }
 
 /* ------------------------------------------------------ the message loop */
 

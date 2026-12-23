@@ -1665,6 +1665,60 @@ Every date from 14 September 1752 to 31 December 9999 works, and `MCM_SETCURSEL`
 failures left in Wine's `comctl32:monthcal` three are manifests, as on SE, and four an additional
 `WM_NCPAINT` from USER32.
 
+### System parameters
+
+GUITEST check 267 ([params.c](../../tests/guitest/params.c)) asks `SystemParametersInfo` and `GetSystemMetrics`, changes every setting,
+and writes down the answers, the metrics that follow, the values in the registry and the `WM_SETTINGCHANGE` messages. The checksum of each of its
+seven groups is that of Windows 98 SE. The group of the window metrics is not compared on the system disk, whose window font is higher.
+`make build/PARTEST.EXE` builds the check alone and prints every record; it is used like [CCTEST](#common-controls).
+
+The settings are one set for all programs ([params.c](../../w32/user32/params.c)). They are read from `HKCU\Control Panel` at the first
+question. What the records show, beyond the documentation:
+
+- `WM_SETTINGCHANGE` goes out only with both `SPIF_UPDATEINIFILE` and `SPIF_SENDCHANGE`. Its text is "Windows", and there is
+  none for the wallpaper.
+- `NONCLIENTMETRICS` is 340 bytes and `ICONMETRICS` 76. Any other size is refused.
+- Sizes are kept in the registry as twips below zero (-270 is 18 pixels), fonts as a 16-bit `LOGFONT` with the height in points.
+- A title and a menu bar are never lower than their font and 2, and no size is below 8. The border is 1 to 50.
+- `SM_CXMIN` is three buttons, the icon, four letters of the title font and the frame. A letter is the mean width of the 52
+  letters, not the font's own average.
+- The screen saver's time is kept below zero while the saver is off, so a time of 0 forgets which it was.
+- The double click's size and the drag size are signed 16-bit numbers. The double click time ends at 5000 ms.
+- `SPI_SETMOUSESPEED` takes 1 to 20. The pointer moves by n/32 of the mouse's own way: 1, 2, 4, then 8 to 32 in steps of 4,
+  which is the standard 10, then 40 to 112 in steps of 8.
+- An even action that Windows 98 does not know writes 0 to the pointer and fails.
+- `EnumDisplaySettings` knows only the names NULL and `\\.\Display1`.
+
+The settings work, too: titles, buttons, menus and scroll bars take their sizes and fonts from them, menus wait `MenuShowDelay` before a submenu opens and follow
+`MenuDropAlignment`, `SwapMouseButton` swaps the buttons, and the repeat of the keyboard, the double click, the pointer's speed
+and the foreground lock follow theirs.
+
+Not copied: SE shows a new border width only after the next change of a setting. It crashes on `SPI_SETMOUSE` without a pointer; we
+fail the call. Small titles and icons have 8 points here, where SE says 4 and 6 and draws MS Sans Serif's smallest bitmap, which is 8.
+Our raster font has narrower letters, so `SM_CXMIN` is 108, not 112.
+
+Wine's `user32:sysparams` went from 180 to 49 failures (SE 78). GDI32 now enumerates our raster fonts under the names of Windows 98's. Left are the name of MS Sans Serif in the list of all fonts (ours has its own
+name), the wide-character calls, which work here and are stubs there, and values the test expects of later Windows.
+
+### Mailslots
+
+[mailslot.c](../../w32/kernel32/mailslot.c) has them as SE does on a computer without a network. W32TEST checks one from its creation to the last handle.
+What was measured on SE, beyond the documentation:
+
+- `CreateMailslot` takes only names of this computer, `\\.\mailslot\NAME`, with slashes of either kind. The name may contain a directory that was never made.
+- `CreateFile` always gives a handle, whether the mailslot exists or not. It has to ask for `GENERIC_WRITE` alone; the sharing and
+  the creation mode do not matter. The write looks for the mailslot: `ERROR_FILE_NOT_FOUND` if there is none.
+- What is written to another computer or a domain succeeds and is gone.
+- A message longer than the mailslot allows is lost, and the writer is not told.
+- `ReadFile` with no waiting time gives TRUE and 0 bytes when there is nothing. After a waiting time it fails with `ERROR_ACCESS_DENIED`,
+  as it does when the buffer is smaller than the message, which stays.
+
+Not copied: `GetMailslotInfo` gives the size of the next message, their number and the waiting time, where SE gives wrong numbers for all three.
+Names are compared whole, not by their first eight letters and three of the extension. A mailslot holds 64 KB of
+messages, SE's about 4 KB; a full one fails the write with `ERROR_SEM_TIMEOUT`.
+
+Wine's `kernel32:mailslot` went from 91 to 41 failures (SE 56). All 41 fail on SE too.
+
 ### Comparing write completion on the 486
 
 Build two clean directories. Use the same test inputs on both.

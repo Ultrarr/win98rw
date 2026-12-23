@@ -28,7 +28,6 @@ static DWORD app_tid;                   /* the thread that has the active window
  * last dialog does not pause the video it has just started). The
  * user's own switches (a click, Alt+Tab, Close Program) always go. */
 DWORD fg_input_pid, fg_input_ms;        /* the process that got the last key or button (msg.c) */
-#define FG_LOCK_MS 200000u
 
 static DWORD parent_of(DWORD pid)
 {
@@ -68,7 +67,7 @@ static int may_take_foreground(struct wnd *w, int how)
         return 1;
     if (no_input_since_start() && ((how & ACT_ASK) || !was_in_front(me, w)))
         return 1;
-    return GetTickCount() - fg_input_ms > FG_LOCK_MS;
+    return GetTickCount() - fg_input_ms > fg_lock_ms();
 }
 static void activate_app(DWORD tid, BOOL on, DWORD other)
 {

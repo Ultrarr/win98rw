@@ -372,7 +372,7 @@ static inline void *alloc(u32 n) { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_
 static inline void release(void *p) { if (p) HeapFree(GetProcessHeap(), 0, p); }
 
 /* handles (api.c) */
-enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP, H_TIMER, H_PIPE };
+enum { H_FREE, H_FILE, H_FIND, H_PROC, H_CON, H_THREAD, H_EVENT, H_MUTEX, H_SEM, H_MAP, H_TIMER, H_PIPE, H_SLOT, H_SLOTW };
 HANDLE h_new(u8 type, u16 ref);
 
 /* The handle table (api.c), one for all processes (they share W32RUN's
@@ -420,6 +420,12 @@ void obj_release(u8 type, u16 ref);
 void map_addref(u16 ref);                  /* mapping.c */
 void map_release(u16 ref);
 void map_proc_end(struct proc *p);
+void slot_addref(u8 type, u16 ref);         /* mailslot.c */
+void slot_release(u8 type, u16 ref);
+int slot_is(HANDLE h);
+int slot_open(LPCSTR name, DWORD access, DWORD flags, HANDLE *out);
+BOOL slot_read(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov);
+BOOL slot_write(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov);
 void pipe_addref(u16 ref);                 /* pipe.c */
 void pipe_release(u16 ref);
 int pipe_is(HANDLE h);

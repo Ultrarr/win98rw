@@ -44,7 +44,7 @@ static struct menu *M(HMENU h)
 
 #define ITEM_H 17
 #define SEP_H 9
-#define BAR_H 18
+#define BAR_H GetSystemMetrics(SM_CYMENUSIZE)
 
 /* ------------------------------------------------------------ the objects */
 
@@ -613,13 +613,10 @@ EXPORT HMENU WINAPI LoadMenuA(HINSTANCE inst, LPCSTR name)
 
 /* ------------------------------------------------------- measuring, drawing */
 
-/* menus are in the dialog face (MS Sans Serif 8 in Windows 98) */
-static HGDIOBJ menu_font(void) { return GetStockObject(DEFAULT_GUI_FONT); }
-
 /* the default item of a popup is in bold */
+static HFONT bold;
 static HGDIOBJ item_font(const struct mitem *it)
 {
-    static HFONT bold;
     LOGFONTA lf;
     if (!(it->state & MFS_DEFAULT))
         return menu_font();
@@ -631,6 +628,16 @@ static HGDIOBJ item_font(const struct mitem *it)
 }
 
 static HDC measure_dc;
+/* params.c: the menu font is another one */
+void menu_font_changed(void)
+{
+    HFONT f = bold;
+    bold = NULL;
+    if (f)
+        DeleteObject(f);
+    if (measure_dc)
+        SelectObject(measure_dc, menu_font());
+}
 static HDC mdc(void)
 {
     if (!measure_dc) {
@@ -793,6 +800,8 @@ static struct track {
     HMENU sysm;
     UINT flags;
     int mouse;                      /* the mouse selects, not a key */
+    int wait_lv, wait_sel;          /* the submenu that opens when the pointer has stayed (wait_sel -1: none) */
+    DWORD wait_at;
     int done;
     UINT result;
 } *tk;
@@ -1190,7 +1199,8 @@ static void open_sub(int lv, int select_first)
     RECT r;
     item_screen(lv, l->sel, &r);
     if (tk->bar && lv == 0)
-        open_popup(m->it[l->sel].sub, r.left, r.bottom, scr_w, r.top, 0);
+        open_popup(m->it[l->sel].sub, GetSystemMetrics(SM_MENUDROPALIGNMENT) ? r.right : r.left, r.bottom, scr_w, r.top,
+                   GetSystemMetrics(SM_MENUDROPALIGNMENT) ? TPM_RIGHTALIGN : 0);
     else
         open_popup(m->it[l->sel].sub, l->rc.right - 3, r.top - 3, l->rc.left + 3, r.bottom + 3, 0);
     if (tk->bar && lv == 0)
@@ -1326,8 +1336,17 @@ static void on_mouse(UINT msg, int x, int y)
     if (item >= 0 && item != tk->l[lv].sel) {
         close_from(lv + 1);
         select_in(lv, item);
-        if (sub_of(&m->it[item]))
-            open_sub(lv, 0);
+        if (sub_of(&m->it[item])) {
+            int ms = down || up ? 0 : menu_delay();
+            tk->wait_lv = lv;
+            tk->wait_sel = ms ? item : -1;
+            tk->wait_at = GetTickCount() + (DWORD)ms;
+            if (!ms)
+                open_sub(lv, 0);
+        }
+    } else if (item >= 0 && down && tk->wait_sel == item && tk->wait_lv == lv && tk->n == lv + 1) {
+        tk->wait_sel = -1;                  /* a click does not wait */
+        open_sub(lv, 0);
     } else if (item >= 0 && tk->n > lv + 1 && !sub_of(&m->it[item]))
         close_from(lv + 1);
     m = M(tk->l[lv].m);
@@ -1497,6 +1516,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     t.owner = owner;
     t.bar = bar;
     t.sys = start == SYS;
+    t.wait_sel = -1;
     t.sysm = bar && (owner->style & WS_SYSMENU) ? GetSystemMenu(owner->h, FALSE) : NULL;
     t.flags = flags;
     HWND oh = owner->h;
@@ -1551,6 +1571,20 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
          * may end the menu there), as in Windows. The look yields: a
          * program that answers each WM_ENTERIDLE with posted messages
          * does not keep the other threads from running. */
+        if (t.wait_sel >= 0) {          /* SPI_SETMENUSHOWDELAY */
+            int left = (int)(t.wait_at - GetTickCount());
+            if (t.wait_lv != t.n - 1 || t.l[t.wait_lv].sel != t.wait_sel)
+                t.wait_sel = -1;
+            else if (left <= 0) {
+                t.wait_sel = -1;
+                open_sub(t.wait_lv, 0);
+                continue;
+            } else if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
+                MsgWaitForMultipleObjects(0, NULL, FALSE, (DWORD)left, QS_ALLINPUT);
+                if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE))
+                    continue;
+            }
+        }
         if (!PeekMessageA(&m, NULL, 0, 0, PM_NOREMOVE)) {
             SendMessageA(oh, WM_ENTERIDLE, MSGF_MENU, (LPARAM)t.l[t.n - 1].w);
             if (t.done || !W(oh) || t.n <= 0)

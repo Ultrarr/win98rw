@@ -244,6 +244,7 @@ static inline __attribute__((always_inline)) void turn_end(const int *program)
 }
 #define GDI_TURN const int turn_ __attribute__((cleanup(turn_end))) = GDI_WAITS()
 #define EXPORT_TURN __attribute__((noinline)) EXPORT
+int tt_family(const char *name);        /* it is a TrueType font or stands for one */
 int tt_enum(LPCSTR face, int charset, int ex, FONTENUMPROCA fn, LPARAM lp, int *r);
 void tt_metrics(const struct face *f, TEXTMETRICA *tm);
 DWORD tt_glyph_outline(const struct face *f, UINT ch, UINT fmt, LPGLYPHMETRICS gm, DWORD n, LPVOID buf);

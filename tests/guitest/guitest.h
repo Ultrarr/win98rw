@@ -64,6 +64,8 @@ void test_commctl(void);
 
 /* listview.c */
 void test_listview(void);
+/* params.c */
+void test_params(void);
 
 /* edits.c */
 void test_edits(HWND parent);
