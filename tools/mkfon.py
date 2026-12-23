@@ -222,12 +222,13 @@ def ne(module, desc, resources):
     rt = struct.pack('<H', align)
     blobs = b''
     pos = data_start
+    # Windows 98 takes the file only if FONTDIR (type 7) is preloaded (0C50h)
     for t, e in types:
         rt += struct.pack('<HHI', 0x8000 | t, len(e), 0)
         for nm, d in e:
             ln = (len(d) + (1 << align) - 1) >> align
             nid = (0x8000 | nm) if isinstance(nm, int) else name_offs[nm]
-            rt += struct.pack('<HHHHI', pos >> align, ln, 0x1C30, nid, 0)
+            rt += struct.pack('<HHHHI', pos >> align, ln, 0x0C50 if t == 7 else 0x1C30, nid, 0)
             pad = (ln << align) - len(d)
             blobs += d + b'\0' * pad
             pos += ln << align
@@ -236,7 +237,7 @@ def ne(module, desc, resources):
     neh = struct.pack('<2sBBHHIHHHHIIHHHHHHHHIHHHBBHHHH',
                       b'NE', 5, 10, off_entry, len(entry), 0, 0x8300, 0, 0, 0, 0, 0, 0, 0,
                       len(nonres), 0x40, off_rt, off_res, off_modref, off_imp, off_nonres, 0, align,
-                      0, 2, 0, 0, 0, 0, 0x30A)
+                      0, 2, 0, 0, 0, 0, 0x400)
     assert len(neh) == 0x40, len(neh)
     body = neh + rt + resident + modref + imported + entry
     f = bytes(mz) + body + nonres

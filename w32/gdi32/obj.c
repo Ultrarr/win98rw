@@ -137,8 +137,7 @@ static void font_fit(struct font *f)
 {
     f->face = font_match(&f->lf);
     f->sface = NULL;
-    f->sh = 0;
-    f->bold = f->lf.lfWeight >= FW_SEMIBOLD && f->face->weight < FW_SEMIBOLD;
+    f->sh = f->sw = 0;
 }
 
 static HFONT new_font(const LOGFONTA *lf)

@@ -1776,7 +1776,7 @@ Not copied: SE shows a new border width only after the next change of a setting.
 fail the call. Small titles and icons have 8 points here, where SE says 4 and 6 and draws MS Sans Serif's smallest bitmap, which is 8.
 Our raster font has narrower letters, so `SM_CXMIN` is 108, not 112.
 
-Wine's `user32:sysparams` went from 180 to 49 failures (SE 78). GDI32 now enumerates our raster fonts under the names of Windows 98's. Left are the name of MS Sans Serif in the list of all fonts (ours has its own
+Wine's `user32:sysparams` went from 180 to 49 failures (SE 78), 50 since raster fonts are enlarged (a caption font makes the caption higher, and that height, not the one given, goes to the registry). GDI32 now enumerates our raster fonts under the names of Windows 98's. Left are the name of MS Sans Serif in the list of all fonts (ours has its own
 name), the wide-character calls, which work here and are stubs there, and values the test expects of later Windows.
 
 ### Mailslots

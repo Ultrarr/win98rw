@@ -284,6 +284,21 @@ and ends `PATHPRB: PASS`. After a deliberate change remake the file with
 `tools/pathprb/mkref.py WIN98.LOG WIN98RW.LOG > tools/pathprb/pathref.h`. The rules
 and the remaining differences are in [cleanroom/paths.md](../cleanroom/paths.md).
 
+### Comparing raster fonts with Windows 98
+
+`build/FONTPRB.EXE` (`make images`) runs 2349 cases of raster fonts made
+for it: sizes, widths, qualities, weights, styles, the calls that draw and
+measure text, and mapping modes. It logs a CRC and the answers of each.
+Without switches it also writes `C:\FONTPRB.LOG` (appended) and tries the
+system's own fonts with `/A`, for a run from the Windows 98 StartUp folder; `/T` logs to
+port E9h only, `/A` adds the pictures. The main run (test.img) and
+`make test-gdi32` run `FONTPRB /T /C`, which checks each case against
+`tools/fontprb/fontref.h` and ends `FONTPRB: PASS`. After a deliberate
+change remake the file with
+`tools/fontprb/mkref.py WIN98.LOG WIN98RW.LOG > tools/fontprb/fontref.h`. The rules
+and the remaining differences are in
+[cleanroom/raster-fonts.md](../cleanroom/raster-fonts.md).
+
 ### Comparing Flip with Windows 98
 
 Build `build/FLIPPROBE.EXE` with `make images`. On the default device
