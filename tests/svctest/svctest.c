@@ -40,6 +40,8 @@ extern u32 ud_one_prev, ud_two_prev, v86_ud_prev, v86_gp_prev, nmi_old;
 u32 try_ud(void);
 void raise_nmi(void);
 void close_file(u32 handle);
+u32 debug_flags(u32 flags, u32 *eax);
+u32 _MapPhysToLinear(u32 phys, u32 bytes, u32 flags);
 
 #define PR_SYSTEM 0x80080000u
 #define PC_WRITEABLE 0x00020000u
@@ -426,6 +428,17 @@ void device_init(void)
     WANT(r.esi);
     open_test("SYSTEM.INI", "SYSTEM.INI");
     open_test("NOSUCH.FIL", "NOSUCH.FIL");
+    static const u32 dfs[] = { 0, 2, 0x10, 0x20, 0x40, 0x80 };
+    for (u32 i = 0; i < sizeof dfs / sizeof dfs[0]; i++) {
+        u32 eax = 0, off = debug_flags(dfs[i], &eax);
+        line("_Debug_Flags_Service: flags, bytes taken off + CF, EAX", 3, dfs[i], off, eax);
+        WANT(off == 0x104 && eax == 0x12345678);
+    }
+    /* the last page below 4 GiB - 1 MiB: no memory there on any test machine */
+    u32 dev = _MapPhysToLinear(0xFFEFF000, 0x1000, 0), dpte = 0;
+    _CopyPageTable(dev >> 12, 1, &dpte, 0);
+    line("_MapPhysToLinear: system arena, its page's present, write, user bits", 2, dev >= 0xC0000000, dpte & 7);
+    WANT(dev >= 0xC0000000 && (dpte & 7) == 7);
     _EnterMustComplete();
     u32 st = _GetThreadTerminationStatus(cur_thread());
     _LeaveMustComplete();

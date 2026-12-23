@@ -216,6 +216,7 @@ struct le_image {
 int le_load(const u8 *file, u32 len, const char *name, struct le_image *img);
 void le_unload(struct le_image *img);         /* frees the objects */
 void le_open_to_ring3(void);                  /* every VxD's objects ring-3 accessible, from now on */
+void vmm_open_to_ring3(void);                 /* ring 3 has a flat selector: VxD memory is user accessible */
 
 /* vmm.c: VMM services for VxDs */
 extern int vmm_active;

@@ -1421,7 +1421,7 @@ allocates a flat code and data selector at boot. The 16-bit display
 driver runs USE32 code on them and calls `ATI2CQAG.DLL`, which reads the
 VxD's data, writes pages the VxD allocated and draws through the frame
 buffer address the mini-VDD returns. Our kernel's own memory stays
-closed. The kernel logs `vmm: a VxD gave ring 3 a flat selector`.
+closed. The kernel logs `vmm: ring 3 has a flat selector`.
 
 ## 14. Services of the driver pack's display VxDs
 

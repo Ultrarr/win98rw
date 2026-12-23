@@ -324,9 +324,43 @@ void drv_copy(int dx, int dy, int sx, int sy, int w, int h)
     bitblt(dx, dy, pdev, sx, sy, w, h, 0x00CC0020, 0);
 }
 
+static int sel_valid(u16 sel)
+{
+    u32 limit;
+    u8 ok;
+    __asm__("lsll %2,%0; setz %1" : "=r"(limit), "=q"(ok) : "r"((u32)sel) : "cc");
+    return ok;
+}
+
 /* Enable and ReEnable both describe the new primary in the PDEVICE.
  * Validate the entire new format before publishing any part of it.
  * A depth of zero accepts the driver's initial mode. */
+/* The CPU's address of the screen, from the PDEVICE; NULL if there is none.
+ * A base of 0 is a flat selector with the linear address in the offset
+ * (3dfx), or no selector at all. */
+static u8 *primary_bits(u32 bytes)
+{
+    u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
+    u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
+    u32 base = (u32)map_sl((u32)sel << 16);
+    if (!sel_valid(sel) || !(base + off) || base + off < base || base + off > 0xFFFFFFFFu - bytes)
+        return NULL;
+    return (u8 *)(base + off);
+}
+
+/* DirectDraw's start moves the window through which the CPU sees the tiled
+ * screen of the 3dfx cards. The driver writes the new address into its
+ * PDEVICE, where the DIB engine reads it at each call. */
+static void follow_primary(void)
+{
+    u8 *bits = drv_on ? primary_bits((u32)(screen.pitch * screen.h)) : NULL;
+    if (!bits || bits == screen.bits)
+        return;
+    dbgout("gdi: the driver moved the frame buffer from %x to %x\n", (u32)screen.bits, (u32)bits);
+    screen.bits = bits;
+    disp_moved();
+}
+
 static int read_primary(int w0, int h0, int depth, int resume)
 {
     if (*(const u16 *)pdev_mem != 0x5250)
@@ -344,15 +378,13 @@ static int read_primary(int w0, int h0, int depth, int resume)
     int rgb565 = (flags & DE_565) != 0;
     if (resume && (pitch != screen.pitch || (bpp == 16 && rgb565 != (screen.gmask == 0x07E0))))
         return 0;
-    u16 sel = *(const u16 *)(pdev_mem + DE_BITSSEL);
-    u32 off = *(const u32 *)(pdev_mem + DE_BITSOFF);
-    u8 *base = map_sl((u32)sel << 16);
-    if (!base || (u32)base + off < (u32)base || (u32)base + off > 0xFFFFFFFFu - (u32)(pitch * h))
+    u8 *bits = primary_bits((u32)(pitch * h));
+    if (!bits)
         return 0;
     screen.w = w;
     screen.h = h;
     screen.pitch = pitch;
-    screen.bits = base + off;
+    screen.bits = bits;
     screen.bpp = bpp;
     if (bpp >= 24) {
         screen.rmask = 0xFF0000;
@@ -781,6 +813,7 @@ int drv_escape(int code, int n, const void *in, int no, void *out)
         memcpy(buf + ESC_MAX, out, (u32)no);
     u32 pi = in ? buf16 : 0, po = out ? buf16 + ESC_MAX : 0;
     int r = W98RW_GdiEscape16(code, pi, po);
+    follow_primary();
     if (out && no)
         memcpy(out, buf + ESC_MAX, (u32)no);
     esc_trace(code, n, in, no, out, r);

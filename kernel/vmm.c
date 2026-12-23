@@ -185,6 +185,8 @@ static void s_next_vm(struct sregs *f)
 static void s_focus(struct sregs *f) { f->ebx = handle(vm_focus); }
 static void s_reenter(struct sregs *f) { f->ecx = 0; f->eflags |= EFL_ZF; }
 static void s_nop(struct sregs *f) { f->eflags &= ~EFL_CF; }
+/* _Debug_Flags_Service, for the debugging VMM: only takes its argument off */
+static void s_debug_flags(struct sregs *f) { (void)f; }
 static void s_crit_status(struct sregs *f) { f->ecx = 0; f->eflags &= ~EFL_CF; f->eflags |= EFL_ZF; }
 
 /* ---------------------------------------------- V86 interrupts, client */
@@ -866,25 +868,24 @@ static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, 
     return r;
 }
 
-/* Once a VxD has given ring 3 a flat DPL 3 selector, the memory VxDs own
+/* Once a VxD has given ring 3 a flat DPL 3 selector, or a Win16 driver
+ * has taken the LDT to make one (dpmi/faults.inc), the memory VxDs own
  * is user accessible, as Windows 98's system arena is: their objects
  * (le.c) and what _PageAllocate gives them. ATI's Radeon mini-VDD hands
  * such selectors to its ATI2CQAG.DLL, which reads the VxD's data and
  * writes pages the VxD allocated. Our own kernel memory stays closed. */
 static int sys_open;
-static void maps_user_all(void);
 
-static void vmm_open_to_ring3(void)
+void vmm_open_to_ring3(void)
 {
     if (sys_open)
         return;
     sys_open = 1;
-    kprintf("vmm: a VxD gave ring 3 a flat selector: VxD memory is user accessible\n");
+    kprintf("vmm: ring 3 has a flat selector: VxD memory is user accessible\n");
     le_open_to_ring3();
     for (struct page_block *b = page_blocks; b; b = b->next)
         mm_user_range(b->lin, b->pages * 4096);
     vmmpage_open_to_ring3();
-    maps_user_all();
 }
 
 static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags)
@@ -1014,15 +1015,7 @@ struct device_mapping {
     struct device_mapping *next;
 };
 
-/* the device mappings user accessible too (vmm_open_to_ring3): a mini-VDD
- * hands the frame buffer's linear address to its ring-3 code */
 static struct device_mapping *mappings;
-static void map_user(const struct device_mapping *m) { mm_user_range(m->lin, m->last - m->first + 1); }
-static void maps_user_all(void)
-{
-    for (struct device_mapping *m = mappings; m; m = m->next)
-        map_user(m);
-}
 
 static u32 c_map_phys(u32 phys, u32 n, u32 flags)
 {
@@ -1056,8 +1049,9 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     m->lin = lin & ~0xFFFu;
     m->next = NULL;
     *p = m;
-    if (sys_open)
-        map_user(m);
+    /* ring 3 may use them, as on Windows 98 SE (SVCTEST): a mini-VDD hands
+     * the addresses of the chip's registers to its 16-bit display driver */
+    mm_user_range(m->lin, m->last - m->first + 1);
     return lin;
 }
 
@@ -1066,10 +1060,7 @@ u32 vmm_map_phys_user(u32 phys, u32 n)
 {
     if (!n || phys + (n - 1) < phys || phys < mm_top_frame() * 4096u)
         return 0;
-    u32 lin = c_map_phys(phys, n, 0);
-    if (lin)
-        mm_user_range(lin, n);
-    return lin;
+    return c_map_phys(phys, n, 0);
 }
 
 static u32 c_get_free_pages(u32 *lockable, u32 flags)
@@ -3099,8 +3090,6 @@ static u64 c_build_desc(u32 base, u32 limit, u32 type, u32 size, u32 flags)
     return seg_desc(base, limit, (u8)type, (u8)((size >> 4) & 0xF));
 }
 
-static void vmm_open_to_ring3(void);
-
 /* A present DPL 3 code/data descriptor onto the system arena: its pages
  * are opened to ring 3 (mm_user_range) */
 static void desc_user(u64 d)
@@ -3499,6 +3488,7 @@ static void register_more(void)
     reg(0x137, s_resume_exec_must);
     reg(0x13A, s_exec_int_must);
     svc_tab[0x13B] = thunk_to(0x1013B, s_exec_vxd_int_must, regsvc_common4);
+    svc_tab[0xF5] = thunk_to(0x100F5, s_debug_flags, regsvc_common4);
     reg(0x4C, s_build_int_frame);
     reg(0xB8, s_open_file);
     reg(0xC7, s_nothing);           /* Debug_Test_Valid_Handle: checks in the debug version only */

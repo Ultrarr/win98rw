@@ -110,7 +110,7 @@ static void cleanup(void)
     H->nup = 0;
     H->nirqf = 0;
     H->up_sel = H->rmcb_ss = 0;
-    H->exc_sel = H->ldt_ro_sel = H->dta_sel = 0;
+    H->exc_sel = H->ldt_sel = H->dta_sel = 0;
     H->mouse_cb = 0;
     memset(H->rmcb, 0, sizeof H->rmcb);
     H->vif = 1;

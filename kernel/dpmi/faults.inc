@@ -334,27 +334,36 @@ static void client_fault_end(struct regs *r)
 }
 
 /* The "MS-DOS" extensions' entry (INT 2Fh AX=168Ah): AX=0100h gives in AX
- * a read-only ring-3 selector for the client's LDT, which RTM reads its
- * descriptors through; CF set for anything else. The LDT is the first
+ * a ring-3 selector for the client's LDT, AX=0 the version 0100h; CF set
+ * for anything else. RTM only reads its descriptors through it, so a DOS
+ * VM's is read-only (our choice). A Win16 driver writes a flat code
+ * descriptor of its own (3dfx, win16-display.md). The LDT is the first
  * two pages of the host, opened to ring 3 until the host goes. */
 static void msdos_call(struct regs *r)
 {
+    if (LO16(r->eax) == 0) {
+        SET16(r->eax, 0x0100);
+        set_cf(r, 0);
+        return;
+    }
+    if (!DOSHOST)
+        vmm_open_to_ring3();        /* its flat descriptor is for the VxDs' memory */
     if (LO16(r->eax) != 0x0100) {
         set_cf(r, 1);
         return;
     }
-    if (!H->ldt_ro_sel) {
-        H->ldt_ro_sel = host_sel((u32)H->ldt, sizeof H->ldt - 1, 0xF0, 0);
-        if (H->ldt_ro_sel && !H->ldt_shared) {
+    if (!H->ldt_sel) {
+        H->ldt_sel = host_sel((u32)H->ldt, sizeof H->ldt - 1, DOSHOST ? 0xF0 : 0xF2, 0);
+        if (H->ldt_sel && !H->ldt_shared) {
             mm_user_share((u32)H->ldt, sizeof H->ldt);
             H->ldt_shared = 1;
         }
     }
-    if (!H->ldt_ro_sel) {
+    if (!H->ldt_sel) {
         set_cf(r, 1);
         return;
     }
-    SET16(r->eax, H->ldt_ro_sel | 3);
+    SET16(r->eax, H->ldt_sel | 3);
     set_cf(r, 0);
 }
 
