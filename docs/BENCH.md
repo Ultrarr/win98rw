@@ -5253,6 +5253,34 @@ The same probe on main `a4627b7` and on the change ([#676](https://github.com/Ul
     stopped: main has it too. The probe stops the sound and waits 200 ms before it copies.
 - [diskfault.sh](testing/win32.md#disk-faults) and [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) passed with 20 and 8 MiB. Not run: a physical drive.
 
+### First starts: PATH, fonts and CDs
+
+What was left of [H03](plan/win32.md#disk-and-loader-waits). `STARTS=1` [loadgap.sh](testing/win32.md#pauses-while-dlls-load) on main `5b0bfa6` and the
+change ([#683](https://github.com/Ultrarr/win98rw/pull/683)), three runs each, and three of Windows 98 SE on the same virtual drives: QEMU 8.2.2, plain 486, 20 MiB,
+disk with 12 ms per seek and 1.5 MiB/s, CD with 120 ms and 1200 KiB/s. [All samples](bench/first-starts.json). Median, ms; the longest gap of a busy peer and the time the call took.
+
+| | Gap, main | Gap, now | Gap, SE | Time, main | Time, now | Time, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| CreateProcess of a program in PATH's last folder | 36 | 4 | 17 | 36 | 39 | 383 |
+| First text in Courier New Bold | 182 | 3 | 12 | 190 | 157 | 641 |
+| First text in Times New Roman | 177 | 5 | 10 | 188 | 164 | 825 |
+| A DLL of 200 KB from the CD | 1013 | 17 | 19 | 1023 | 182 | 343 |
+| Another at the same base, relocated | 1137 | 3 | 24 | 1148 | 280 | 507 |
+| A program with its own DLL from the CD | 1012 | 5 | 18 | 1404 | 292 | 852 |
+| The same again | 1014 | 4 | 23 | 1404 | 14 | 111 |
+
+- **The causes.** The look ahead of CreateProcess left PATH out. Opening a font read its tables one after the other inside GDI32. The
+  loader's reads ahead were refused on every drive with an FSD, and its reads of a CD were not cached, so each piece cost a seek.
+- **The CD** is faster because a whole command's worth of blocks is read at a time and a second start finds them in the cache.
+- **8 MiB**, one run each: the same, except that a DLL of 200 KB is more than three quarters of the 256 KiB cache. The rest is read
+  the old way, one pause of 131 ms instead of 1003.
+- **The other rows** of the probe, first loads and starts from the disk and [the system's own reads](#reads-and-writes-inside-the-system), did not change beyond their spread.
+  Nor did the [bench](#results) with -icount: 486, one run each before #677 to #679 were merged, no row but the boot time and the idle load changed by more than 0.6%. The kernel takes 3 KB more.
+- **What is left.** The first text drawn into a monochrome bitmap may read a page of GDI32's code, 31 ms. Whether the disk cache
+  has it by chance depends on where the files lie. [Other FSD drives](plan/win32.md#disk-and-loader-waits) are not read ahead.
+- **Checks.** test-qemu.sh on the 486 build: main, sound, video and usb pass. In system `system-tests-pentium3-64m` fails GUITEST check
+  282 with the same sum as main `5b0bfa6`, the other 20 runs pass. [cdpage.sh](testing/win32.md#programs-on-a-cd) with changed, missing and unreadable discs passes. Not run: a physical drive.
+
 ### Programs on a CD
 
 [CDPAGE](testing/win32.md#programs-on-a-cd), a program of 8 MiB, started from the

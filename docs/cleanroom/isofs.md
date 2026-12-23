@@ -157,6 +157,17 @@ What programs see on Windows 98 SE (Cancel pressed at the question):
 `IOSMapIORSToI21` and `IOSMapIORSToI24` give the codes; their tables are in
 [ios.md](ios.md#iors-status-codes).
 
+## Reading ahead for the loader
+
+Our choice throughout. Vendor call 428h with EBX = 6 ([disk.md](disk.md#10-waiting-for-the-disk-without-stopping-the-others)) brings
+a part of a file on a CD into the disk cache while other threads run (`isofs_peek`). The volume is a disk of that cache, as
+for [pages of files](../SWAP.md#pages-from-a-cd-rom). The directories on the way there come through it as well, up to 31 blocks (one command) at a time.
+The file is not opened.
+
+A read of a file or a directory takes its blocks from the disk cache when it has all of them, and only while the volume
+is the one in the drive and its disc is not in doubt. Otherwise it goes to the drive, which finds a changed disc
+out. An ordinary read puts nothing into the disk cache, so a program that streams from its disc does not push other data out.
+
 ## Audio discs
 
 - A disc without a data track mounts as a volume with the label

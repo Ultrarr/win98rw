@@ -3497,6 +3497,17 @@ static int ifs_vendor(struct regs *r, u32 base)
         case 3: k = ifs_dir(a, 0, 1); break;
         case 4: k = ifs_dir(a, 1, 1); break;
         case 5: k = ifs_dir(a, 2, 1); if (k == E_FNF) k = E_PNF; break;
+        case 6: {
+            u32 n = r->ecx, p = r->edi ? base + r->edi : 0, done, miss;
+            if (n > (p ? 4096 : 0x10000) || (p && !ucheck(p, n, 1))) {
+                k = E_ACC;
+                break;
+            }
+            KIO_TRY(r, (miss = bc_misses, k = ifs_peek(a, r->edx, p ? 4096 : n, (u8 *)p, p ? n : 0, &done)), return 1);
+            r->ecx = done;
+            r->edx = 2 | (bc_misses != miss);   /* 2: a CD */
+            break;
+        }
         default: k = 1;
         }
         break;
@@ -4447,6 +4458,26 @@ u64 disk_sectors(u32 dev)
 }
 
 void isodisk_gone(u32 i) { bc_drop(DISK_CD0 + i); }
+
+int isodisk_held(u32 i, u32 s, u32 n, u8 *buf)
+{
+    for (u32 k = 0; k < n; k++) {
+        struct bcb *b = bc_find(DISK_CD0 + i, s + k);
+        if (!b)
+            return 0;
+        if (buf)
+            memcpy(buf + k * 512, b->data, 512);
+        bc_put(b);
+    }
+    return 1;
+}
+
+int isodisk_fetch(u32 i, u32 s, u32 more)
+{
+    struct bcb *b = bc_get(DISK_CD0 + i, s, more);
+    bc_put(b);
+    return b ? 0 : -1;
+}
 
 int cddisk_probe(u32 dev, u32 lba, u32 n) { return isodisk_probe(dev - DISK_CD0, lba, n) ? 0 : -1; }
 

@@ -26,6 +26,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "gdi.h"
 #include "../lib/w98ttf.h"
+#include "../lib/ahead.h"
 
 #define MAX_TT 64
 /* bytes of glyphs (their tables and bitmaps) for all sizes: 1/128 of
@@ -74,7 +75,7 @@ static w98tt_outline_t ft_outline;
 static w98tt_hold_t ft_hold;
 static w98tt_index_t ft_index;
 static w98tt_ahead_t ft_ahead;
-static w98tt_read_t file_ahead;
+static w98tt_read_t read_ahead;
 
 static u16 be16(const u8 *p) { return (u16)(p[0] << 8 | p[1]); }
 static s16 bes16(const u8 *p) { return (s16)be16(p); }
@@ -308,7 +309,7 @@ static int load_dll(void)
     ft_hold = (void *)GetProcAddress(h, "W98TT_Hold");
     ft_index = (void *)GetProcAddress(h, "W98TT_Index");    /* GetKerningPairs only */
     ft_ahead = (void *)GetProcAddress(h, "W98TT_Ahead");
-    file_ahead = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_FileAhead");
+    read_ahead = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_FileAhead");
     if (!ft_open || !ft_glyph || !ft_outline || !ft_hold) {
         FreeLibrary(h);
         dll_found = 0;
@@ -815,6 +816,59 @@ static int font_open(struct ttfont *t)
     return t->ft != NULL;
 }
 
+/* Before a font is opened for a call that may wait (tt_ahead): W98TTF.DLL
+ * and what FreeType reads to open the font come into the disk cache, others
+ * may run meanwhile. The outlines (glyf) are not among it, nor tables
+ * FreeType's TrueType driver leaves alone. */
+#define OPEN_BLOCK 4096u
+#define OPEN_BLOCKS 1024                /* our choice: of a larger font the end is read as it comes */
+/* At the end of the code: every other function stays on the page it was on,
+ * with those it is used with. */
+#define APART __attribute__((noinline, section(".text$open")))
+static APART int opening(u32 tag)
+{
+    static const char tags[] = "OS/2cmapcvt fpgmgasphheaheadhmtxkernlocamaxpnamepostprep";
+    for (const char *t = tags; *t; t += 4)
+        if (be32((const u8 *)t) == tag)
+            return 1;
+    return 0;
+}
+
+static APART void open_ahead(const struct ttfont *t)
+{
+    u8 dir[16 * 48];
+    u32 want[OPEN_BLOCKS / 32] = { 0 }, off = 0, nt = 0;
+    if (t->ft || t->ft_failed)
+        return;
+    if (!dll && find_dll())
+        load_ahead(1, dll_path);
+    file_ahead(1, t->path, 0, OPEN_BLOCK);
+    HANDLE h = CreateFileA(t->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    if (rd(h, 0, dir, 12) && be32(dir) == 0x74746366)   /* ttcf: a collection */
+        off = rd(h, 12 + (u32)t->index * 4, dir, 4) ? be32(dir) : 0;
+    if (rd(h, off, dir, 12))
+        nt = be16(dir + 4) < 48 ? be16(dir + 4) : 48;
+    if (!rd(h, off + 12, dir, nt * 16))
+        nt = 0;
+    CloseHandle(h);                     /* nothing is open while others run */
+    for (u32 i = 0; i < nt; i++) {
+        u32 at = be32(dir + i * 16 + 8), n = be32(dir + i * 16 + 12);
+        if (!n || !opening(be32(dir + i * 16)) || at >= OPEN_BLOCKS * OPEN_BLOCK)
+            continue;
+        n = n < OPEN_BLOCKS * OPEN_BLOCK - at ? n : OPEN_BLOCKS * OPEN_BLOCK - at;
+        for (u32 b = at / OPEN_BLOCK; b <= (at + n - 1) / OPEN_BLOCK; b++)
+            want[b / 32] |= 1u << b % 32;
+    }
+    for (u32 b = 0, k; b < OPEN_BLOCKS; b = k + 1) {
+        for (k = b; k < OPEN_BLOCKS && want[k / 32] >> k % 32 & 1; k++)
+            ;
+        if (k > b)
+            file_ahead(1, t->path, b * OPEN_BLOCK, (k - b) * OPEN_BLOCK);
+    }
+}
+
 static unsigned code_of(const struct ttinst *i, u8 c, int *flags)
 {
     *flags = i->flags | (i->cp ? 0 : W98TT_SYMBOL);
@@ -904,8 +958,9 @@ int tt_ahead(const struct face *cf, const u8 *s, int n)
         k++;
     if (k >= n)
         return 1;               /* asked for before */
-    if (!i->font->ft || !ft_ahead || !file_ahead)
-        return 1;               /* a font not open yet is read as it comes */
+    open_ahead(i->font);
+    if (!font_open(i->font) || !ft_ahead || !read_ahead)
+        return 1;
     u32 had[8] = { 0 };
     u16 codes[AHEAD_CODES];
     for (; k < n && m < AHEAD_CODES; k++) {
@@ -916,7 +971,7 @@ int tt_ahead(const struct face *cf, const u8 *s, int n)
         codes[m++] = (u16)code_of(i, c, &fl);
     }
     if (m)
-        ft_ahead(i->font->ft, fl, codes, m, file_ahead);
+        ft_ahead(i->font->ft, fl, codes, m, read_ahead);
     /* once is enough: a text may have characters that are never drawn, as
      * DrawText's '&' and line ends */
     for (int c = 0; c < 256; c++)

@@ -342,7 +342,7 @@ $(B)/forced/LDGATE.DLL: tools/diskbg/ldforce.c
 # first two DLLs want the same place.
 $(B)/LOADGAP.EXE: tools/diskbg/loadgap.c
 	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
+	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 $(B)/LGTHREE.DLL: LGBASE := 0x6a800000
 $(B)/LGONE.DLL $(B)/LGTWO.DLL $(B)/LGTHREE.DLL $(B)/LGFOUR.DLL: tools/diskbg/loadgap.c

@@ -1371,6 +1371,11 @@ picture, an icon, a version, a COM server, two sounds, a copy, and writes and de
 6 MiB ([loadgap-files.py](../../scripts/loadgap-files.py) makes the files in `C:\LGREADS`). It stops the sound 200 ms before the copy: when
 the PC speaker driver ends, the clock can step forward and every program sees a gap that none had. Require `LOADGAP done` and
 no `FAIL`. For Windows 98 SE start `LOADGAP.EXE reads` with the same directory. [Results](../BENCH.md#reads-and-writes-inside-the-system).
+
+`STARTS=1`, about 20 s, times first starts: a program that CreateProcess finds in PATH's last folder, the first text in two fonts, and loads
+and a program from a CD, whose drive takes `CDSEEK=` ms (120) and `CDKIBPS=` (1200). Require `LOADGAP done` and no `FAIL`: the relocated DLLs' pointers are checked.
+`SE=IMAGE` runs it on a copy of a disk with Windows 98 SE (its partition at sector 63), a few minutes with
+`LOADGAP_TIMEOUT=400`. [Results](../BENCH.md#first-starts-path-fonts-and-cds). For a disc that is changed or taken out run [cdpage.sh](#programs-on-a-cd) too.
 `make check-kernel` checks with random files that a write or delete reads nothing
 from the FAT after the kernel has looked at it (`probe_op` in [shortwrite.c](../../tests/host/shortwrite.c)).
 

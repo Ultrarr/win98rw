@@ -35,6 +35,7 @@
 #define ISO_NAME 221
 #define E_READ 0x1E                 /* a file's disc is out or unreadable: ERROR_READ_FAULT */
 #define NCACHE 8
+#define FETCH 31                    /* blocks one CD command, and a slot of kio.c, can have */
 #define RUN 16                      /* blocks read at once into the bounce buffer */
 
 struct ivol {
@@ -96,8 +97,32 @@ static int rd(struct ivol *v, u32 lba, u32 n, void *buf)
     return -1;
 }
 
-/* one block of the volume, through the cache; NULL if it cannot be read */
-static const u8 *block(struct ivol *v, u32 lba)
+/* The disk cache has blocks of files that a program is about to be loaded
+ * from (isofs_peek), and pages of files (isodisk_rw): n blocks from there
+ * into buf (NULL: only look), 1 if it had them all. Not when the disc may have changed: rd()
+ * finds that out. */
+static int held(const struct ivol *v, u32 lba, u32 n, u8 *buf)
+{
+    return v->used && ios_vrp_current(v->vrp) && !(v->vrp->event_flags & VRP_ef_media_uncertain) &&
+           isodisk_held((u32)(v - vols), lba * (BLK / 512), n * (BLK / 512), buf);
+}
+
+/* Block lba into the disk cache, with up to `more` after it: 0, or -1 (in a
+ * probe of kio.c also when it has to be read first) */
+static int fetch(struct ivol *v, u32 lba, u32 more)
+{
+    more = more < FETCH ? more : FETCH - 1;
+    for (u32 i = 0; i < BLK / 512; i++)
+        if (isodisk_fetch((u32)(v - vols), lba * (BLK / 512) + i, (more + 1) * (BLK / 512) - 1 - i))
+            return -1;
+    return 0;
+}
+
+static int peeking;                 /* isofs_peek: blocks come through the disk cache */
+
+/* one block of the volume, through the cache; NULL if it cannot be read.
+ * more: how many after it will be wanted (isofs_peek) */
+static const u8 *block_of(struct ivol *v, u32 lba, u32 more)
 {
     struct cblk *c = NULL;
     for (u32 i = 0; i < NCACHE; i++)
@@ -108,16 +133,20 @@ static const u8 *block(struct ivol *v, u32 lba)
     for (u32 i = 0; i < NCACHE; i++)
         if (!c || !cache[i].data || (c->data && cache[i].age < c->age))
             c = &cache[i];
+    if (peeking && fetch(v, lba, more))
+        return NULL;
     if (!c->data && !(c->data = heap_alloc(BLK, 0)))
         return NULL;
     c->gen = 0;
-    if (rd(v, lba, 1, c->data))
+    if (!held(v, lba, 1, c->data) && rd(v, lba, 1, c->data))
         return NULL;
     c->gen = v->gen;
     c->lba = lba;
     c->age = ++age_now;
     return c->data;
 }
+
+static const u8 *block(struct ivol *v, u32 lba) { return block_of(v, lba, 0); }
 
 static u32 le32(const u8 *p) { return p[0] | p[1] << 8 | p[2] << 16 | (u32)p[3] << 24; }
 
@@ -323,7 +352,7 @@ static int walk_dir(struct ivol *v, u32 extent, u32 size, visit_fn fn, void *ctx
     static struct { u16 b6[7], ext[4]; } seen[256];
     u32 nseen = 0;
     for (u32 off = 0; off < size; off += BLK) {
-        const u8 *b = block(v, extent + off / BLK);
+        const u8 *b = block_of(v, extent + off / BLK, (size - off - 1) / BLK);
         if (!b)
             return -1;
         for (u32 i = 0; i < BLK && off + i < size;) {
@@ -480,7 +509,7 @@ static int f_read(struct ioreq *ir)
                 k = n - done;
             memcpy((u8 *)ir->data + done, b + o, k);
         } else {
-            if (rd(f->v, f->extent + s, nb, bounce))
+            if (!held(f->v, f->extent + s, nb, bounce) && rd(f->v, f->extent + s, nb, bounce))
                 return fail(ir, E_READ);
             k = nb * BLK - o;
             if (k > n - done)
@@ -522,7 +551,8 @@ void isofs_probe(u32 fh, u32 pos, u32 n)
         u32 nb = (o + (n - done) + BLK - 1) / BLK;
         if (nb > RUN)
             nb = RUN;
-        int have = kio_has(KIO_CD + (u32)i, lba, nb) || (nb == 1 && cached(f->v, lba));
+        int have = kio_has(KIO_CD + (u32)i, lba, nb) || (nb == 1 && cached(f->v, lba)) ||
+                   held(f->v, lba, nb, NULL);
         if (!have) {
             kio_miss(KIO_CD + (u32)i, lba, end - lba > nb ? end - lba : nb);
             return;
@@ -530,6 +560,45 @@ void isofs_probe(u32 fh, u32 pos, u32 n)
         u32 k = nb * BLK - o;
         done += k < n - done ? k : n - done;
     }
+}
+
+/* The start of a load (pe_ahead in KERNEL32), as op_peek in kfs.c: n bytes
+ * from pos on of the file pp come into the disk cache, the first ncopy of
+ * them into buf. Nothing is opened. Repeatable (KIO_TRY): in a probe it
+ * fails where a block has to be read first. */
+int isofs_peek(u32 rh, const u8 *pp, u32 pos, u32 n, u8 *buf, u32 ncopy, u32 *done)
+{
+    struct ivol *v = (struct ivol *)rh;
+    struct rec e;
+    *done = 0;
+    if (ios_drive_atapi(v->drive) < 0)
+        return 1;                   /* another driver's: it can only be read while all wait */
+    peeking = 1;
+    int k = lookup(v, pp, 0xFFFF, &e);
+    peeking = 0;
+    if (k)
+        return k;
+    if ((e.attr & 0x10) || (e.extent & CDA))
+        return E_ACC;
+    n = pos >= e.size ? 0 : n < e.size - pos ? n : e.size - pos;
+    if (!n)
+        return 0;
+    u32 first = e.extent + pos / BLK, last = e.extent + (pos + n - 1) / BLK;
+    for (u32 b = first; b <= last; b++)
+        if (fetch(v, b, last - b))
+            return E_READ;
+    if (ncopy && ncopy < n)
+        n = ncopy;
+    for (u32 c = 0, m; ncopy && c < n; c += m) {
+        u32 at = pos + c, o = at % 512;
+        u8 s[512];
+        if (!isodisk_held((u32)(v - vols), e.extent * (BLK / 512) + at / 512, 1, s))
+            return E_READ;
+        m = 512 - o < n - c ? 512 - o : n - c;
+        memcpy(buf + c, s + o, m);
+    }
+    *done = n;
+    return 0;
 }
 
 /* -------------------------------------------------- pages of files (fmap.c)
@@ -876,6 +945,8 @@ static const struct volfunc volfuncs = {
       (u32)v_nofunc, (u32)v_query, (u32)v_disconnect, (u32)v_nofunc, (u32)v_nofunc, (u32)v_nofunc,
       (u32)v_findopen, (u32)v_nofunc },
 };
+
+int isofs_is(const void *vf) { return vf == &volfuncs; }
 
 /* -------------------------------------------------------------- mounting */
 
