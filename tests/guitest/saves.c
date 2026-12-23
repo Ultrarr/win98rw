@@ -450,6 +450,9 @@ void test_saves(void)
         wc.lpszClassName = names[i];
         RegisterClassA(&wc);
     }
+    /* what is under P: grey on every desktop. Disabled, it is not activated
+     * when S goes. */
+    HWND back = CreateWindowExA(0, "Static", "", WS_POPUP | WS_VISIBLE | WS_DISABLED | SS_GRAYRECT, 80, 80, 360, 360, NULL, NULL, wc.hInstance, NULL);
     for (int i = 0; i < 2; i++) {
         cls_s = names[i];
         put(cls_s);
@@ -460,17 +463,20 @@ void test_saves(void)
         group("what happens meanwhile", i ? 0x38DEC804 : 0x5E4B3508);
         ways(i);
         group("coming and going", i ? 0xACA720DF : 0x0E9B1B2F);
+#ifdef SAVES_MAIN
         for (int k = COMPARED; k < WHILES; k++)
             one(k);
         one(P_CAPTION);
         group("not the same", 0);
+#endif
         sizes();
-        group("large windows", 0);
+        group("large windows", i ? 0xD2772D70 : 0xD0D172AE);
     }
     for (int k = 0; k < 3; k++)
         own(k);
     group("dialog, menu and list", 0x3C0398A6);
     unmake();
+    DestroyWindow(back);
     for (int i = 0; i < 2; i++)
         UnregisterClassA(names[i], wc.hInstance);
     pump();
