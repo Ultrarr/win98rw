@@ -4,7 +4,8 @@
  * the disk fail and reports each result; FAULTCHK D: verify reads the
  * files after a restart. FAULTCHK D: busy fails flushes that other threads
  * run beside: a large file, two flushes at once, a handle closed during
- * its flush. Only disposable disks. */
+ * its flush. FAULTCHK D: silent has a read and a write that the drive
+ * answers later than the kernel waits. Only disposable disks. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -224,6 +225,27 @@ static void lengths(const char *s, DWORD want)
         size == want && !wrong ? "ok" : "WRONG");
 }
 
+#define LARGE 160                   /* times 64 KiB: more than the cache can borrow */
+
+/* The kernel gives the drive up, resets it and asks again. A drive left
+ * with the old command would hand its data to the reads that follow. */
+static void silent(void)
+{
+    HANDLE h = file("BIG.DAT", CREATE_ALWAYS);
+    for (DWORD i = 0; i < LARGE; i++)
+        put(h, i * 65536, 65536);
+    result("commit", commit(h), 0);
+    fault("silent read");
+    lengths("BIG.DAT", LARGE * 65536);
+    lengths("BIG.DAT", LARGE * 65536);
+    fault("silent write");
+    result("write", put(h, LARGE * 65536, 65536), 0);
+    result("commit, silent transfer", commit(h), 0);
+    CloseHandle(h);
+    fault("off");
+    lengths("BIG.DAT", (LARGE + 1) * 65536);
+}
+
 static void run(void)
 {
     HANDLE h = file("BIG.DAT", CREATE_ALWAYS);
@@ -283,7 +305,7 @@ static void run(void)
 void start(void)
 {
     const char *c = GetCommandLineA();
-    int verify = 0, others = 0;
+    int verify = 0, others = 0, late = 0;
     for (; *c; c++) {
         if (c[0] == ' ' && c[1] && c[2] == ':')
             drive[0] = c[1];
@@ -291,8 +313,14 @@ void start(void)
             verify = 1;
         if (c[0] == ' ' && c[1] == 'b')
             others = 1;
+        if (c[0] == ' ' && c[1] == 's')
+            late = 1;
     }
-    if (others && !verify)
+    if (late && !verify)
+        silent();
+    else if (late)
+        lengths("BIG.DAT", (LARGE + 1) * 65536);
+    else if (others && !verify)
         busy();
     else if (others) {
         lengths("BUSY1.DAT", 786432);

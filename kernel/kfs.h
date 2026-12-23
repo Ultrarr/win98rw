@@ -32,6 +32,11 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *buf);  /* 0 started, 1 
 int ata_flush_async(u32 dev);       /* 0 started (bc_flush_failed tells an error), 1 not */
 int ata_read_async(u32 dev, u64 lba, u32 n, void *buf);  /* 0 started (kio_ended), -1 not */
 int ata_panic_write(u32 dev, u32 lba, u32 n, const void *buf);   /* panic(): by polling, whatever the disk was doing */
+/* Our choice: who waits longer than this for a drive with nothing else to
+ * run spins instead of halting. In an emulator that lets the clock jump
+ * over a HLT (QEMU's -icount sleep=off) the drive's time-out would else
+ * pass before the host has read the sectors. */
+#define ATA_REST_MS 1000
 int ata_idle(void);                 /* no request goes */
 int ata_flushing(u32 dev);          /* its FLUSH CACHE goes */
 void ata_watch(void);               /* kfs_timer: a background request whose interrupt was lost, or a dead drive */
