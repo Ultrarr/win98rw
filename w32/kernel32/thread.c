@@ -56,6 +56,7 @@ struct thread *thread_new(struct proc *p)
     t->teb.tls_array = t->tls;
     t->teb.peb = zero_peb;
     t->teb.thread = t;
+    t->teb.tid = t->tid;
     t->fs = dpmi_sel((u32)&t->teb, sizeof t->teb - 1, 0x40F2);
     if (!t->fs)
         return NULL;
@@ -63,7 +64,9 @@ struct thread *thread_new(struct proc *p)
     return t;
 }
 
-_Static_assert(__builtin_offsetof(struct teb, thread) == TEB_THREAD, "TEB layout");
+_Static_assert(__builtin_offsetof(struct teb, thread) == TEB_THREAD &&
+               __builtin_offsetof(struct teb, flat_esp) == W98RW_TEB_FLAT_ESP &&
+               __builtin_offsetof(struct teb, tid) == W98RW_TEB_TID, "TEB layout");
 
 /* threads that have ended: their selector, and their stack while their
  * process's address space is the running one */

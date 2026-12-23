@@ -169,6 +169,10 @@ otherwise offsets of length-prefixed names in the resource table.
   and the given registers and jumps. The return stub jumps far back to
   32-bit code, which restores the flat stack and selectors (FS for the
   thread block).
+- The display driver has a shorter way (`W16_CallArgs`): GDI32 lays the arguments out as they are on the 16-bit
+  stack, no registers go in and only DX:AX comes back through a return stub of its own. If nobody holds the Win16
+  mutex and the thread was the last to call, taking it is a few stores: the DLLs are shared, so no other thread
+  runs in them meanwhile. The thread finds its id in its TEB at 10Ch.
 - 16 -> 32: every entry point of a built-in module is a stub in the thunk
   segment that pushes an id and jumps far to the 32-bit dispatcher. The
   dispatcher saves all registers on the 16-bit stack, switches to the flat
@@ -1041,6 +1045,9 @@ pixel wide or none and a solid or 8×8 brush or none, in all 16 raster operation
 - A driver that leaves them to the engine is not asked any more after four in a row, as for lines.
 - On the S3 the pictures are SE's, also the corners of a rectangle in XOR and NOT, which the CPU's
   loop drew once and the chip draws twice. Other round rectangles stay in GDI32.
+- Those are cut into rectangles there: rows with the same columns are one, so the middle of a `RoundRect` is one fill of
+  the chip and each upright side one column. In R2_COPYPEN the outline is drawn first and the brush leaves its pixels
+  out, so that nobody waits for the chip. In other operations the brush goes first, under the outline too, as on SE.
 
 ### Bitmaps in video memory
 
@@ -1060,7 +1067,7 @@ video memory. A bitmap gets a copy there when it has been drawn from for as many
 a change in between; `begin` and the calls that set bits count the changes. Up to 32 copies of up to 1024×1024 pixels
 are kept, DIB sections never get one. What an operation other than SRCCOPY draws just once, or in another format, goes
 through a bitmap of 256×64 pixels kept for that, since reading the screen over the bus is what
-takes the time. Under 160 bytes the CPU draws. Monochrome sources too, and all of it if the engine
+takes the time. Under 64 bytes the CPU draws. Monochrome sources too, and all of it if the engine
 did four of an operation in a row, at 24 and 32 bpp, and with a banked frame buffer (the GD5429).
 
 DirectDraw uses the same video memory. From the first DirectDraw call of a program until that program ends there are no

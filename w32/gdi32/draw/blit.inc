@@ -964,7 +964,7 @@ static void stretch_put(struct dc *dd, int x, int y, int n, const struct rop *ro
 
 /* Unscaled blits onto the screen of a Windows 98 display driver whose chip
  * draws from video memory (drvbmp.c). For fewer bytes the CPU is as quick. */
-#define DEVICE_BYTES 160
+#define DEVICE_BYTES 64
 
 /* The visible part of the blit that comes from pixels src has; how many */
 static int blit_seen(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, int sx, int sy, RECT *full)
@@ -1675,12 +1675,36 @@ EXPORT BOOL WINAPI W98RW_GdiDrawIcon(HDC h, int x, int y, HBITMAP color, HBITMAP
     return TRUE;
 }
 
+/* A picture that a program draws again and again: its copy in video memory
+ * to one rectangle of the screen, without all that blit has to ask */
+static int blit_again(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
+{
+    struct dc *s = dc_get(hs), *d;
+    if (!s || !s->s->dev || !(d = dc_get(hd)) || !d->s->is_screen || d->mf || d->eff.n != 1 || w <= 0 || h <= 0 ||
+        scaled(d) || scaled(s))
+        return 0;
+    RECT to, at;
+    rc_set(&to, lx(d, x), ly(d, y), lx(d, x) + w, ly(d, y) + h);
+    sx = lx(s, sx) - to.left;
+    sy = ly(s, sy) - to.top;
+    if (!rc_and(&at, &to, &d->eff.r[0]))
+        return 0;
+    int from_x = at.left + sx, from_y = at.top + sy, bw = at.right - at.left, bh = at.bottom - at.top;
+    if (from_x < 0 || from_y < 0 || from_x + bw > s->s->w || from_y + bh > s->s->h ||
+        bw * bh * (s->s->bpp / 8) < DEVICE_BYTES)
+        return 0;
+    blit_over(d, to.left, to.top, w, h);
+    return drv_blt_again(s->s, &at, from_x, from_y, rop >> 16 & 0xFF);
+}
+
 /* Windows 98 answers a BitBlt that worked with the number of rows, not
  * with TRUE (the 16-bit GDI's result comes back as it is): MechWarrior 2's
  * shell checks that its test blit of a 640x480 DIB section answered 480 */
 EXPORT_TURN BOOL WINAPI BitBlt(HDC hd, int x, int y, int w, int h, HDC hs, int sx, int sy, DWORD rop)
 {
     GDI_TURN;
+    if (blit_again(hd, x, y, w, h, hs, sx, sy, rop))
+        return h;
     BOOL r = stretch_dcs(hd, x, y, w, h, hs, sx, sy, w, h, rop, turn_);
     return r && h ? (h < 0 ? -h : h) : r;
 }

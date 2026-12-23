@@ -56,6 +56,8 @@ extern u32 w16_saved_esp, w16_jret[2], w16_ret_flags;
 void w16_ret32(void);
 void w16_entry32(void);
 void w16_dispatch(u32 sp, u32 ss);
+void w16_quick_ret(void);
+u32 w16_quick_asm(u32 target_off, u32 target_sel, u32 ss, u32 sp);
 u32 w16_call16_asm(u32 target_off, u16 target_sel, u16 ss, u16 sp, struct w16regs *r);
 
 /* host.c */
