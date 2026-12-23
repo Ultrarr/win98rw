@@ -117,7 +117,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | WAITPROB and WAITDLL | [probe](../../tools/diskbg/waitprobe.c), [DLL](../../tools/diskbg/waitdll.c) | peer progress and timer delays during writes, flushes, profile reads and DLL loads |
 | CALLGAP | [callgap.c](../../tools/diskbg/callgap.c) | [pauses in long calls into system DLLs](../testing/win32.md#pauses-in-long-dll-calls), switches at every instruction of a text conversion, comparison or mapping |
 | WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 30 window operations](../testing/win32.md#pauses-in-window-operations) |
-| GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 27 drawing operations](../testing/win32.md#pauses-in-drawing) |
+| GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 32 drawing operations](../testing/win32.md#pauses-in-drawing) |
 | TEXTTIME | [texttime.c](../../tools/diskbg/texttime.c) | [time of 15 DrawText operations](../testing/win32.md#drawtext) |
 | PAINTTEST | [paints.c](../../tests/guitest/paints.c) | GUITEST's checks of drawing while others take the CPU alone, for Windows 98 too |
 | SENDTEST | [sends.c](../../tests/guitest/sends.c) | GUITEST's checks of `SendMessage` alone, for Windows 98 too |

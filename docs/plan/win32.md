@@ -441,7 +441,7 @@ when enabling each new operation.
 | H08a | Sampled during H02–H03 | [Shared PCs with another process runnable](../BENCH.md#stage-0-follow-up) include vendor return sites. [Re-entry review](../testing/win32.md#where-to-trace-the-waits) covers the measured paths. Apply it again before each new switch point. |
 | H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there keep the exclusion ([left](#left-from-h08b)). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
 | H08c | Done ([#572](https://github.com/Ultrarr/win98rw/pull/572)) | [SendMessage](../BENCH.md#h08c-sendmessage): a program that fills a list or an edit control held every other one up until it was done, 1.8 s for 1000 strings on the 486. Others now run when the call returns to the program, with gaps of 23 ms (SE 113). No USER32 state is open there, so no window needs a reference or a lock. The other operations keep the exclusion ([left](#left-from-h08c)). Original check: Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
-| H08d | Done ([#576](https://github.com/Ultrarr/win98rw/pull/576)) | [Drawing](../BENCH.md#h08d-drawing): one picture held every other program up for 0.6–4.6 s on the 486, a loop of 2000 lines for 2.7–5 s. Others now run when a drawing call returns to the program and between the rows of a picture that is converted or scaled, with gaps of 11–16 ms (SE up to 131). A picture call starts again from its handles after each turn and ends if they name other objects. Pixels, handles and windows were checked with forced switches and with `CIRRUSMM.DRV`. Not run: the GD5429 on 86Box. The other long calls keep the exclusion ([left](#left-from-h08d)). Original check: Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
+| H08d | Done ([#576](https://github.com/Ultrarr/win98rw/pull/576)) | [Drawing](../BENCH.md#h08d-drawing): one picture held every other program up for 0.6–4.6 s on the 486, a loop of 2000 lines for 2.7–5 s. Others now run when a drawing call returns to the program and between the rows of a picture that is converted or scaled, with gaps of 11–16 ms (SE up to 131). A picture call starts again from its handles after each turn and ends if they name other objects. Pixels, handles and windows were checked with forced switches and with `CIRRUSMM.DRV`. Not run: the GD5429 on 86Box. [Long lines, polygons, fills and blits onto themselves](../BENCH.md#long-drawing-calls) followed in [#585](https://github.com/Ultrarr/win98rw/pull/585): 1.4–3.5 s became 0.07–0.3 s, with gaps of 11–14 ms. A few calls keep the exclusion ([left](#left-from-h08d)). Original check: Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
 
 #### Left from H08b
 
@@ -501,13 +501,14 @@ Any other GDI32 call that programs make in loops can get `GDI_TURN`
 if it can start again from its handles past the work that is done, as `struct part`
 does for pictures. Not started:
 
-- **One long call**, the gap on the 486: a line of 250 wide segments (3.5 s), 1000 thin
-  ones (1.6 s), a polygon of 250 corners (1.4 s), a flood fill of 600×400 (1.4 s), a blit of a bitmap
-  onto itself with an unusual raster operation (1.9 s). They keep their state on the way,
-  and a blit onto itself reads what it wrote.
+- **One long call.** Done for lines, polygons, flood fills, `PatBlt` and blits onto the same
+  surface ([#585](https://github.com/Ultrarr/win98rw/pull/585), [results](../BENCH.md#long-drawing-calls)).
+  Still in one go: paths and curves (`StrokePath`, `FillPath`, `PolyBezier`), ellipses and
+  rectangles, a copy through a clip region of many rectangles (43 ms), a stretch onto the same surface.
+- **Hatched brushes** (`CreateHatchBrush`) fill with their plain colour, without the hatch.
 - **Speed.** What gives the CPU away is still slow: against SE on the same
   machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times, `GetDIBits` 19,
-  2000 lines 17, `Rectangle` 15, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
+  `Rectangle` 6, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 

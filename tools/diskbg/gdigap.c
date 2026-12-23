@@ -152,6 +152,31 @@ static int line_wide(void)
     SelectObject(dc, o);
     return DeleteObject(p) && ok;
 }
+static int line_dash(void)
+{
+    HPEN p = CreatePen(PS_DASH, 1, RGB(200, 0, 0)), o = SelectObject(dc, p);
+    int ok = Polyline(dc, pts, PTS);
+    SelectObject(dc, o);
+    return DeleteObject(p) && ok;
+}
+/* one fill of it all: a colour that is dithered, a pattern, the opposite */
+static int fill_with(HBRUSH b, DWORD rop)
+{
+    HGDIOBJ o = SelectObject(mem, b);
+    int ok = PatBlt(mem, 0, 0, W, H, rop);
+    SelectObject(mem, o);
+    return DeleteObject(b) && ok;
+}
+static int fill_dither(void) { return fill_with(CreateSolidBrush(RGB(70, 130, 180)), PATCOPY); }
+static int fill_pattern(void)
+{
+    static const WORD bits[8] = { 0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81 };
+    HBITMAP b = CreateBitmap(8, 8, 1, 1, bits);
+    HBRUSH p = CreatePatternBrush(b);
+    return DeleteObject(b) && fill_with(p, PATCOPY);
+}
+static int fill_invert(void) { return PatBlt(mem, 0, 0, W, H, DSTINVERT); }
+static int blt_and(void) { return BitBlt(mem, 0, 0, W, H, mem, 3, 2, SRCAND); }
 static int polygon(void) { return Polygon(dc, pts, PTS / 4); }
 static int rects(void)
 {
@@ -258,6 +283,8 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "text-1000", text }, { "text-extent-5000", text_size }, { "text-big", text_big },
     { "object-3000", objects }, { "dc-500", dcs }, { "region-300", region }, { "region-draw", region_draw },
     { "state-3000", state },
+    { "polyline-dash", line_dash }, { "fill-dither", fill_dither }, { "fill-pattern", fill_pattern },
+    { "fill-invert", fill_invert }, { "blt-and", blt_and },
 };
 #define NOPS (sizeof ops / sizeof ops[0])
 static DWORD alone[NOPS];

@@ -26,6 +26,10 @@
 /* floor(a / b) for b > 0 */
 static long long fdiv(long long a, long long b)
 {
+    if (a == (int)a && b == (int)b) {   /* nearly always: one DIV instead of a library call */
+        int n = (int)a, d = (int)b, q = n / d;
+        return q - (n < 0 && q * d != n);
+    }
     long long q = a / b;
     return (a % b && a < 0) ? q - 1 : q;
 }
@@ -102,23 +106,62 @@ static int hull(POINT *p, int n, POINT *out)
 
 /* --------------------------------------------------------- polygon fill */
 
-struct edge { int x0, y0, x1, y1, dir; };
-struct cross_ { int x, dir; };
+/* An edge from its top row y0 to the row above y1. The boundary of row y
+ * is x0 on the first row, then x0 + dir_x * q, where q + rem / d is a
+ * fraction that grows by step + add / d with each row: one division when
+ * the edge is first met instead of one per row. */
+struct edge {
+    int x0, y0, x1, y1, dir;    /* dir: 1 drawn downwards, -1 upwards */
+    int x, q, step, neg;        /* x: the boundary on the current row */
+    u32 rem, add, d;
+    struct edge *next;          /* the next one that starts on this row */
+};
 
-/* the boundary edge e gives row y (y0 <= y < y1) */
-static int edge_x(const struct edge *e, int y)
+/* the boundary on row y >= y0, and the way to the next ones */
+static void edge_start(struct edge *e, int y)
 {
-    long long k = y - e->y0, dx = (long long)e->x1 - e->x0, dy = e->y1 - e->y0;
-    if (!k)
-        return e->x0;
-    if ((dx < 0 ? -dx : dx) <= dy)
-        return e->x0 + (int)fdiv(2 * dx * k + dy, 2 * dy);
-    long long n = dx < 0 ? -dx : dx;
-    long long i = fdiv(2 * n * k + n + 2 * dy - 1, 2 * dy) - 1;
-    return e->x0 + (int)(dx < 0 ? -i : i);
+    long long k = (long long)y - e->y0, dx = (long long)e->x1 - e->x0, dy = (long long)e->y1 - e->y0;
+    long long n = dx < 0 ? -dx : dx, a, b, c = 0;
+    e->neg = 0;
+    if (n <= dy) {              /* steep: x0 + dx * k / dy rounded half up */
+        a = 2 * dx;
+        b = dy;
+    } else {                    /* flat: the last pixel of the row's run */
+        a = 2 * n;
+        b = n + 2 * dy - 1;
+        c = 1;
+        e->neg = dx < 0;
+    }
+    long long d = 2 * dy, v = a * k + b, q = fdiv(v, d), st = fdiv(a, d);
+    u32 rem = (u32)(v - q * d), add = (u32)(a - st * d);
+    if (d > 0x7FFFFFFF) {       /* an edge of 2^30 rows: the sum has to fit */
+        d >>= 2;
+        rem = (u32)((v - q * (2 * dy)) >> 2);
+        add = (u32)((a - st * (2 * dy)) >> 2);
+    }
+    e->q = (int)(q - c);
+    e->step = (int)st;
+    e->rem = rem;
+    e->add = add;
+    e->d = (u32)d;
+    e->x = k ? e->x0 + (e->neg ? -e->q : e->q) : e->x0;
 }
 
-void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f)
+static inline void edge_next(struct edge *e)
+{
+    e->q += e->step;
+    e->rem += e->add;
+    if (e->rem >= e->d) {
+        e->rem -= e->d;
+        e->q++;
+    }
+    e->x = e->neg ? e->x0 - e->q : e->x0 + e->q;
+}
+
+/* With t the others may run between the rows. The edges are the call's own:
+ * they stay as they are, and the rows go where the DC is by then. */
+void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f,
+            struct stroke *s, struct turns *t)
 {
     if (f->empty || npoly < 1)
         return;
@@ -127,69 +170,104 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
         total += counts[k];
     if (total < 3)
         return;
-    struct edge *e = mem_alloc_raw((unsigned)total * (sizeof *e + sizeof(struct cross_) + sizeof(int)));
+    int vx0, vy0, vx1, vy1, ox = t ? t->ox : 0, oy = t ? t->oy : 0;
+    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+    vy0 -= oy;
+    vy1 -= oy;
+    int top = 0x7FFFFFFF, bottom = -0x7FFFFFFF;
+    for (int i = 0; i < total; i++) {
+        top = imin(top, p[i].y);
+        bottom = imax(bottom, p[i].y);
+    }
+    int y0 = imax(top, vy0), y1 = imin(bottom, vy1);
+    if (y0 >= y1)
+        return;
+    /* the edges, the ones in use from left to right, and where each row's
+     * new ones are */
+    struct edge *e = mem_alloc_raw((unsigned)total * (sizeof *e + sizeof e) + (unsigned)(y1 - y0) * sizeof e);
     if (!e)
         return;
-    struct cross_ *xs = (struct cross_ *)(e + total);
-    int *act = (int *)(xs + total);
-    int n = 0, top = 0x7FFFFFFF, bottom = -0x7FFFFFFF;
+    struct edge **act = (struct edge **)(e + total), **first = act + total;
+    memset(first, 0, (unsigned)(y1 - y0) * sizeof *first);
+    int na = 0;
+    struct edge *n = e;
     const POINT *q = p;
     for (int k = 0; k < npoly; q += counts[k], k++)
         for (int i = 0; i < counts[k]; i++) {
-            POINT a = q[i], b = q[(i + 1) % counts[k]];
+            POINT a = q[i], b = q[i + 1 < counts[k] ? i + 1 : 0];
             if (a.y == b.y)
                 continue;
             int down = a.y < b.y;
-            struct edge *t = &e[n++];
-            if (down) { t->x0 = a.x; t->y0 = a.y; t->x1 = b.x; t->y1 = b.y; }
-            else      { t->x0 = b.x; t->y0 = b.y; t->x1 = a.x; t->y1 = a.y; }
-            t->dir = down ? 1 : -1;
-            top = imin(top, t->y0);
-            bottom = imax(bottom, t->y1);
-        }
-    /* edges by their top row */
-    for (int i = 1; i < n; i++)
-        for (int j = i; j > 0 && e[j].y0 < e[j - 1].y0; j--) {
-            struct edge t = e[j]; e[j] = e[j - 1]; e[j - 1] = t;
-        }
-    int vx0, vy0, vx1, vy1;
-    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
-    int y0 = imax(top, vy0), y1 = imin(bottom, vy1), next = 0, na = 0;
-    for (int y = y0; y < y1; y++) {
-        while (next < n && e[next].y0 <= y)
-            act[na++] = next++;
-        int m = 0;
-        for (int i = 0; i < na; i++) {
-            const struct edge *t = &e[act[i]];
-            if (t->y1 <= y) {
-                act[i--] = act[--na];
+            if (down) { n->x0 = a.x; n->y0 = a.y; n->x1 = b.x; n->y1 = b.y; }
+            else      { n->x0 = b.x; n->y0 = b.y; n->x1 = a.x; n->y1 = a.y; }
+            n->dir = down ? 1 : -1;
+            if (n->y1 <= y0 || n->y0 >= y1)
                 continue;
-            }
-            struct cross_ c = { edge_x(t, y), t->dir };
-            int j = m++;
-            for (; j > 0 && (xs[j - 1].x > c.x || (xs[j - 1].x == c.x && xs[j - 1].dir > c.dir)); j--)
-                xs[j] = xs[j - 1];
-            xs[j] = c;
+            struct edge **in = &first[imax(n->y0, y0) - y0];
+            n->next = *in;
+            *in = n++;
         }
+    struct brush_fill own;
+    for (int y = y0; y < y1; y++) {
+        int m = 0, old = na;
+        for (struct edge *g = first[y - y0]; g; g = g->next)
+            act[na++] = g;
+        /* the order hardly changes from one row to the next */
+        for (int i = 0; i < na; i++) {
+            struct edge *g = act[i];
+            if (i >= old)
+                edge_start(g, y);
+            else if (g->y1 <= y)
+                continue;
+            else
+                edge_next(g);
+            int j = m++, x = g->x;
+            for (; j > 0 && (act[j - 1]->x > x || (act[j - 1]->x == x && act[j - 1]->dir > g->dir)); j--)
+                act[j] = act[j - 1];
+            act[j] = g;
+        }
+        na = m;
         if (mode == WINDING) {
             int w = 0, start = 0;
             for (int i = 0; i < m; i++) {
                 int was = w;
-                w += xs[i].dir;
+                w += act[i]->dir;
                 if (!was && w)
-                    start = xs[i].x;
+                    start = act[i]->x;
                 else if (was && !w)
-                    gdi_span(d, f, start, xs[i].x, y);
+                    gdi_span(d, f, start + ox, act[i]->x + ox, y + oy);
             }
         } else {
             for (int i = 0; i + 1 < m; i += 2)
-                gdi_span(d, f, xs[i].x, xs[i + 1].x, y);
+                gdi_span(d, f, act[i]->x + ox, act[i + 1]->x + ox, y + oy);
+        }
+        if (y + 1 < y1 && turns_due(t)) {
+            if (s ? !stroke_turn(s) : !draw_turn(t))
+                break;
+            d = t->d;
+            ox = t->ox;
+            oy = t->oy;
+            if (!s) {
+                prepare_brush(d, d->brush, &own);
+                f = &own;
+            }
         }
     }
     mem_free(e);
 }
 
 /* ------------------------------------------------------------- strokes */
+
+/* what the DC says about drawing with the pen of s */
+static void stroke_look(struct stroke *s, struct dc *d, const struct pen *p)
+{
+    s->d = d;
+    s->fg = dc_color(d, p->color);
+    s->ink.solid = s->fg;
+    s->bg = dc_color(d, d->bk);
+    s->opaque = d->bkmode == OPAQUE;
+    gdi_vis_box(d, &s->vx0, &s->vy0, &s->vx1, &s->vy1);
+}
 
 int stroke_begin(struct dc *d, struct stroke *s)
 {
@@ -198,24 +276,39 @@ int stroke_begin(struct dc *d, struct stroke *s)
     if (!o || o->u.pen.style == PS_NULL || d->rop2 == R2_NOP)
         return 0;
     const struct pen *p = &o->u.pen;
-    s->d = d;
     s->w = pen_width(d, p);
-    s->fg = dc_color(d, p->color);
-    s->ink.solid = s->fg;
-    if (s->w > 1) {
+    if (s->w > 1)
         s->nn = nib(s->w, s->nib);
-    } else {
+    else
         s->mask = p->style >= PS_DASH && p->style <= PS_DASHDOTDOT ? masks[p->style] : 0xFFFFFFFF;
-        s->opaque = d->bkmode == OPAQUE;
-        s->bg = dc_color(d, d->bk);
-    }
-    gdi_vis_box(d, &s->vx0, &s->vy0, &s->vx1, &s->vy1);
+    stroke_look(s, d, p);
     gdi_begin(d);
+    return 1;
+}
+
+/* The pen keeps the width and the style it began with, and the style runs
+ * on. */
+int stroke_turn(struct stroke *s)
+{
+    if (!turns_due(s->t))
+        return 1;
+    s->d = NULL;
+    if (!draw_turn(s->t))
+        return 0;
+    struct dc *d = s->t->d;
+    struct gobj *o = obj_get(d->pen, O_PEN);
+    if (!o)
+        return 0;
+    stroke_look(s, d, &o->u.pen);
     return 1;
 }
 
 static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
 {
+    if (s->t) {
+        x0 += s->t->ox; x1 += s->t->ox;
+        y0 += s->t->oy; y1 += s->t->oy;
+    }
     int flip = x1 < x0;
     int ax = flip ? x1 : x0, ay = flip ? y1 : y0, bx = flip ? x0 : x1, by = flip ? y0 : y1;
     long long dx = (long long)bx - ax, dy = (long long)by - ay, ady = dy < 0 ? -dy : dy;
@@ -247,39 +340,120 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
         fill_rect(s->d, &r, s->fg, s->d->rop2);
         return;
     }
-    if (dx >= ady) {
+    /* Pixel i is i steps along the longer side. Across it is off by
+     * floor((2 * m * i + n - 1) / 2n), m the shorter side: on x lines
+     * m has dy's sign, on y lines the steps are counted from the top end
+     * and mirrored for a line to the left. The fraction err / den is kept
+     * from pixel to pixel; for one that falls it is what is missing
+     * to the next whole, so it always grows. */
+    int along = dx >= ady, x, y, px, py, qx = 0, qy = 0;    /* p: every pixel, q: when the fraction is full */
+    long long num, first;
+    int falls;
+    if (along) {
         /* clip i to the columns that can be drawn */
-        i0 = i0 > s->vx0 - ax ? i0 : s->vx0 - ax;
-        i1 = i1 < s->vx1 - 1 - ax ? i1 : s->vx1 - 1 - ax;
-        for (long long i = i0; i <= i1; i++) {
-            int x = (int)(ax + i), y = ay + (int)fdiv(2 * dy * i + n - 1, 2 * n);
-            if (mask >> ((c + step * i) & 31) & 1)
-                gdi_plot(s->d, x, y, s->fg);
-            else if (s->opaque)
-                gdi_plot(s->d, x, y, s->bg);
-        }
-        return;
-    }
-    /* along y: columns counted from the top end */
-    int sy = dy > 0 ? 1 : -1;
-    int tx = dy > 0 ? ax : bx, ty = dy > 0 ? ay : by;
-    long long ddx = dy > 0 ? (long long)bx - ax : (long long)ax - bx;
-    if (sy > 0) {
-        i0 = i0 > s->vy0 - ay ? i0 : s->vy0 - ay;
-        i1 = i1 < s->vy1 - 1 - ay ? i1 : s->vy1 - 1 - ay;
+        i0 = i0 > (long long)s->vx0 - ax ? i0 : (long long)s->vx0 - ax;
+        i1 = i1 < (long long)s->vx1 - 1 - ax ? i1 : (long long)s->vx1 - 1 - ax;
+        if (i0 > i1)
+            return;
+        num = 2 * dy * i0 + n - 1;
+        first = fdiv(num, 2 * n);
+        x = (int)(ax + i0);
+        y = ay + (int)first;
+        px = 1;
+        py = 0;
+        falls = dy < 0;
+        qy = falls ? -1 : 1;
     } else {
-        i0 = i0 > ay - (s->vy1 - 1) ? i0 : ay - (s->vy1 - 1);
-        i1 = i1 < ay - s->vy0 ? i1 : ay - s->vy0;
+        int sy = dy > 0 ? 1 : -1;
+        int tx = dy > 0 ? ax : bx, ty = dy > 0 ? ay : by;
+        if (sy > 0) {
+            i0 = i0 > (long long)s->vy0 - ay ? i0 : (long long)s->vy0 - ay;
+            i1 = i1 < (long long)s->vy1 - 1 - ay ? i1 : (long long)s->vy1 - 1 - ay;
+        } else {
+            i0 = i0 > (long long)ay - (s->vy1 - 1) ? i0 : (long long)ay - (s->vy1 - 1);
+            i1 = i1 < (long long)ay - s->vy0 ? i1 : (long long)ay - s->vy0;
+        }
+        if (i0 > i1)
+            return;
+        y = (int)(ay + sy * i0);
+        num = 2 * dx * ((long long)y - ty) + n - 1;
+        first = fdiv(num, 2 * n);
+        x = sy > 0 ? tx + (int)first : tx - (int)first;
+        px = 0;
+        py = sy;
+        falls = sy < 0;
+        qx = 1;                         /* always drawn from the left */
     }
-    for (long long i = i0; i <= i1; i++) {
-        int y = (int)(ay + sy * i);
-        long long num = ddx * (y - ty), a = num < 0 ? -num : num;
-        long long off = (2 * a + n - 1) / (2 * n);
-        int x = tx + (int)(num < 0 ? -off : off);
-        if (mask >> ((c + step * i) & 31) & 1)
-            gdi_plot(s->d, x, y, s->fg);
-        else if (s->opaque)
-            gdi_plot(s->d, x, y, s->bg);
+    long long den = 2 * n, err = num - first * den, inc = 2 * (along ? ady : dx);
+    if (falls)
+        err = den - 1 - err;
+    while (den > 0x7FFFFFFF) {          /* a line of 2^30 pixels: the sums have to fit */
+        den >>= 1;
+        err >>= 1;
+        inc >>= 1;
+    }
+    u32 e = (u32)err, de = (u32)inc, full = (u32)den;
+    int count = (int)(i1 - i0) + 1;
+    struct dc *d = s->d;
+    struct surf *sf = d->s;
+    const RECT *r = gdi_hit(d, NULL, x, y);
+    int copy = d->rop2 == R2_COPYPEN, bypp = sf->bpp / 8;
+    if (r && copy && (s->opaque || mask == 0xFFFFFFFF) && bypp && bypp != 3) {
+        /* all in one visible rectangle: a store per pixel */
+        int off = (int)fdiv(err + inc * (count - 1), den);
+        if (rc_in(r, x + px * (count - 1) + qx * off, y + py * (count - 1) + qy * off)) {
+            u8 *p = sf->bits + y * sf->pitch + x * bypp;
+            int every = py * sf->pitch + px * bypp, more = every + qy * sf->pitch + qx * bypp;
+            u32 v = s->fg, bg = s->bg, at = (u32)(c + step * i0);
+#define WALK(T, V)                                                      \
+            for (;;) {                                                  \
+                *(T *)p = (T)(V);                                       \
+                if (!--count)                                           \
+                    break;                                              \
+                e += de;                                                \
+                if (e >= full) { e -= full; p += more; }                \
+                else p += every;                                        \
+            }
+#define STYLED (at += (u32)step, mask >> ((at - (u32)step) & 31) & 1 ? v : bg)
+            if (mask != 0xFFFFFFFF) {
+                if (bypp == 1)
+                    WALK(u8, STYLED)
+                else if (bypp == 2)
+                    WALK(u16, STYLED)
+                else
+                    WALK(u32, STYLED)
+            } else if (bypp == 1)
+                WALK(u8, v)
+            else if (bypp == 2)
+                WALK(u16, v)
+            else
+                WALK(u32, v)
+#undef STYLED
+#undef WALK
+            return;
+        }
+    }
+    u32 at = (u32)(c + step * i0), all = bpp_mask(sf->bpp);
+    for (;;) {
+        int on = mask >> (at & 31) & 1;
+        if ((on || s->opaque) && (r = gdi_hit(d, r, x, y))) {
+            u32 v = on ? s->fg : s->bg;
+            if (copy)
+                px_put(sf, x, y, v);
+            else
+                px_put(sf, x, y, rop2_apply(d->rop2, v, px_get(sf, x, y)) & all);
+        }
+        if (!--count)
+            break;
+        at += (u32)step;
+        x += px;
+        y += py;
+        e += de;
+        if (e >= full) {
+            e -= full;
+            x += qx;
+            y += qy;
+        }
     }
 }
 
@@ -391,8 +565,8 @@ void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
 
 void stroke_end(struct stroke *s)
 {
-    if (s->nc)
-        fill98(s->d, s->pts, s->cnt, s->nc, WINDING, &s->ink);
+    if (s->nc && s->d)
+        fill98(s->d, s->pts, s->cnt, s->nc, WINDING, &s->ink, s, s->t);
     mem_free(s->pts);
     mem_free(s->cnt);
     s->pts = NULL;
@@ -400,13 +574,15 @@ void stroke_end(struct stroke *s)
     s->np = s->nc = s->cap_p = 0;
 }
 
-/* a polyline of n surface points (closed: back to the first) */
-void stroke_poly(struct dc *d, const POINT *p, int n, int closed)
+/* a polyline of n surface points (closed: back to the first); with t the
+ * others may run between the segments */
+void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *t)
 {
     struct stroke s;
     if (n < 1 || !stroke_begin(d, &s))
         return;
-    for (int i = 1; i < n; i++)
+    s.t = t;
+    for (int i = 1; i < n && stroke_turn(&s); i++)
         stroke_seg(&s, p[i - 1].x, p[i - 1].y, p[i].x, p[i].y);
     if (closed && n > 1)
         stroke_seg(&s, p[n - 1].x, p[n - 1].y, p[0].x, p[0].y);
