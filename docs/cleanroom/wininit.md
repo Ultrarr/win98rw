@@ -11,9 +11,9 @@ Sources: the Win32 SDK (`MoveFileEx`, "Moving and Replacing Files": the
 `[rename]` section and its short names), Ralf Brown's Interrupt List for
 DOS, and what Windows 98 SE's own start did with about 95 small
 `WININIT.INI` files, seen from the files left on the disk and the text on
-the screen. One set ran in a whole start of Windows, the rest one after
-another from `AUTOEXEC.BAT` before Windows. The set run both ways left the
-same files.
+the screen. One file with many kinds of line went through a whole start of
+Windows; the rest ran one after another from `AUTOEXEC.BAT`, by SE's own
+`WININIT.EXE`, before Windows.
 
 ## When it runs
 
