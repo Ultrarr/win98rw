@@ -7,11 +7,11 @@ static int has_caption(struct wnd *w) { return (w->style & WS_CAPTION) == WS_CAP
 static int cap_h(struct wnd *w) { return GetSystemMetrics(w->exstyle & WS_EX_TOOLWINDOW ? SM_CYSMCAPTION : SM_CYCAPTION); }
 
 /* WS_EX_WINDOWEDGE is the system's to set, by the frame the window has: a
- * program that asks for it or takes it away is not heard (Windows 98 SE) */
+ * program that asks for it or takes it away is not heard (Windows 98 SE).
+ * The static edge replaces it, but not in a new overlapped window. */
 DWORD fix_exstyle(DWORD style, DWORD ex)
 {
-    int frame = (style & (WS_DLGFRAME | WS_THICKFRAME)) &&
-                (!(ex & WS_EX_STATICEDGE) || !(style & (WS_CHILD | WS_POPUP)));
+    int frame = (style & (WS_DLGFRAME | WS_THICKFRAME)) && !(ex & WS_EX_STATICEDGE);
     return (ex & WS_EX_DLGMODALFRAME) || frame ? ex | WS_EX_WINDOWEDGE : ex & ~WS_EX_WINDOWEDGE;
 }
 

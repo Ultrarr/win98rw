@@ -2448,7 +2448,8 @@ static void end_edit(struct lv *v, int save)
     /* the label is drawn, then the focus comes back unless it went
      * elsewhere */
     if (!v->dead) {
-        ShowWindow(e, SW_HIDE);
+        SetWindowPos(e, NULL, 0, 0, 0, 0,    /* ShowWindow would move the focus already */
+                     SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         UpdateWindow(v->h);
     }
     if (had && !v->dead && (GetFocus() == e || !GetFocus()))
