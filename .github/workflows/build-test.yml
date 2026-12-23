@@ -83,7 +83,7 @@ jobs:
 
       # ReactOS's KS, PortCls and DRMK sources for the WDM sound layer
       - name: Cache ReactOS sources
-        if: inputs.suite == ''
+        if: inputs.suite == '' || inputs.suite == 'setup'
         uses: actions/cache@v4
         with:
           path: build/reactos-src
@@ -99,7 +99,7 @@ jobs:
 
       # Open Watcom's 16-bit C compiler for the Win16 test DLL (tests/w16dlg)
       - name: Cache Open Watcom for Win16
-        if: inputs.suite == '' || contains(fromJSON('["shell","w16","sound-native","serial"]'), inputs.suite)
+        if: inputs.suite == '' || contains(fromJSON('["shell","w16","sound-native","serial","setup"]'), inputs.suite)
         uses: actions/cache@v4
         with:
           path: build/ow
@@ -192,13 +192,15 @@ jobs:
           if-no-files-found: warn
 
       # The system disk alone, for a CF/SD card (docs/TESTING.md, "The
-      # system disk"): a small download, as the 120 MiB image is mostly empty
+      # system disk"), and the setup medium (docs/SETUP.md): a small download, as the 120 MiB image is mostly empty
       - name: Upload the system disk
         if: always() && inputs.images
         uses: actions/upload-artifact@v4
         with:
           name: win98rw-system${{ inputs.suffix }}
-          path: ${{ inputs.dir }}/system.img
+          path: |
+            ${{ inputs.dir }}/system.img
+            ${{ inputs.dir }}/setup.iso
           if-no-files-found: warn
 
       - name: Upload images and logs

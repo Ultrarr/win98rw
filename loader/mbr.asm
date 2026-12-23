@@ -14,6 +14,16 @@
 ; heads) and the partition's start (hidden sectors): the FreeDOS boot
 ; sector reads by CHS from the BPB on a BIOS without the extensions.
 ;
+; With -DSETUP it is the boot record of the setup medium (SETUPMBR.BIN,
+; scripts/mksetup.sh). A BIOS that starts it from a CD shows the disk image
+; on the disc as drive 80h. Some of them (Award's for the ASUS TX97) answer
+; the extended read without the image's data. So this record reads the boot
+; sector by CHS, then again with the extensions, and when the two differ, a
+; small INT 13h handler at the top of conventional memory refuses the
+; extensions for 80h: the boot sector, FreeDOS and SETUP then read by CHS.
+; The handler is not there on other BIOSes, because one with a virus check
+; (Trend ChipAwayVirus) takes it for a boot virus.
+;
 ; SPDX-License-Identifier: GPL-2.0-or-later
 
         cpu     386
@@ -21,6 +31,7 @@
         org     0600h
 
 BOOT    equ     7C00h
+TEMP    equ     1000h                   ; -DSETUP: a second copy of the sector
 PTABLE  equ     0600h + 1BEh
 
 start:
@@ -71,6 +82,7 @@ main:
 %ifdef CHSONLY                          ; the test of a BIOS without them
         jmp     .chs                    ; (scripts/test-qemu.sh)
 %endif
+%ifndef SETUP
         ; INT 13h extensions
         mov     ah, 41h
         mov     bx, 55AAh
@@ -87,6 +99,7 @@ main:
         int     13h
         jnc     .read
         jmp     .again
+%endif
 .chs:
         mov     bx, [spt]
         test    bx, bx
@@ -124,6 +137,9 @@ main:
 .read:
         cmp     word [BOOT + 510], 0AA55h
         jne     .nosys
+%ifdef SETUP
+        call    check_ext
+%endif
         mov     ax, [spt]               ; the BPB gets the BIOS's geometry
         test    ax, ax
         jz      .hidden
@@ -150,8 +166,67 @@ fail:   lodsb
         hlt
         jmp     .halt
 
+%ifdef SETUP
+; the same sector with the extensions; without them (carry, or no BX = AA55h)
+; nothing would use them
+check_ext:
+        mov     ah, 41h
+        mov     bx, 55AAh
+        mov     dl, [drive]
+        int     13h
+        jc      .ok
+        cmp     bx, 0AA55h
+        jne     .ok
+        mov     word [dap + 4], TEMP
+        mov     si, dap
+        mov     ah, 42h
+        mov     dl, [drive]
+        int     13h
+        jc      .hook
+        mov     si, TEMP
+        mov     di, BOOT
+        mov     cx, 256
+        repe    cmpsw
+        je      .ok
+.hook:  dec     word [413h]             ; 1 KiB off the top
+        mov     ax, [413h]
+        shl     ax, 6
+        mov     es, ax
+        mov     si, hook
+        xor     di, di
+        mov     cx, hook_end - hook
+        mov     eax, [13h * 4]
+        mov     [hook_old], eax
+        rep     movsb
+        mov     [13h * 4], cx
+        mov     [13h * 4 + 2], es
+        mov     es, cx
+.ok:    ret
+
+hook:   cmp     dl, 80h
+        jne     .pass
+        cmp     ah, 41h
+        jb      .pass
+        cmp     ah, 48h
+        ja      .pass
+        mov     ah, 1                   ; no such function: carry
+        push    bp
+        mov     bp, sp
+        or      byte [bp + 6], 1
+        pop     bp
+        iret
+.pass:  db      0EAh                    ; jmp far
+hook_old dd     0
+hook_end:
+%endif
+
+%ifdef SETUP                            ; (short of room)
+msg_noact db    'No partition', 0
+msg_read  db    'Read error', 0
+%else
 msg_noact db    'No active partition', 0
 msg_read  db    'Disk read error', 0
+%endif
 msg_nosys db    'No boot sector', 0
 
         align   4

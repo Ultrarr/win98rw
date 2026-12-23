@@ -15,7 +15,7 @@ full run (workflow `Full`, [STRUCTURE.md](../STRUCTURE.md#ci)) has all three:
 | `win98rw-system-pmmx`, `win98rw-images-pmmx` | Pentium MMX | Libretto 70CT, VAIO C1X |
 | `win98rw-system-p2`, `win98rw-images-p2` | Pentium II/Crusoe | VAIO Z505, C1VP, C1MW, Flybook A33i; the secondary tier |
 
-`win98rw-system*` holds `system.img` alone, a small download.
+`win98rw-system*` holds `system.img` and `setup.iso`, a small download.
 `win98rw-images*` holds everything in the table below marked "yes", the
 kernel (`W98RW.COM`, `W98RW.SYS`, `kernel.map`) and the logs of the
 automatic tests (`logs/`). A build started on a CPU that is too old for
@@ -25,6 +25,7 @@ it stops in the loader with `This build of win98rw needs a CPU with ...`
 | Image | What it is | In the artifacts |
 |---|---|---|
 | `system.img` | the system disk: a hard disk image with the whole system and the tests worth running on a laptop; boots straight into the desktop. For real hardware, 86Box and QEMU (next section) | yes |
+| `setup.iso` | the [setup medium](../SETUP.md) for a CD or a USB stick: installs the system on a formatted partition | with `system.img` |
 | `interactive.img` | a test disk for 86Box and QEMU: FreeDOS, the kernel with the `TESTVXD.VXD` test driver, the DOS tests one by one (`V86TEST` … `SBTEST`), `SNDTEST`, `DSTEST`, then the shell with `FM`, `CONTROL`, `REGEDIT`, `DOSPRMPT`, `DRVINST` and `NEWVM` | yes |
 | `input.img` | a test disk for the joystick in 86Box: `DITEST` live, then the control panel's game controllers page | yes |
 | `test.img` | the disk of the automatic tests; not needed by hand | yes |
@@ -44,7 +45,9 @@ by `make images` for that build (image size in bytes divided by 516096).
 
 `system.img` is a hard disk image with the whole system, made to be
 written to a CF or SD card in a CF/SD-to-IDE adapter (or to the laptop's
-own hard disk) and booted directly: there is no install step. FreeDOS
+own hard disk) and booted directly: there is no install step. For a
+disk that has to stay in its computer or keep other files there is the
+[setup medium](../SETUP.md). FreeDOS
 starts `W98RW` from `FDCONFIG.SYS` (`INSTALL=`, before the shell, so
 `COMMAND.COM` finds XMS and swaps itself out while a program runs:
 about 570 KiB stay free in a DOS window), then `AUTOEXEC.BAT` starts
@@ -135,7 +138,8 @@ images** (Actions → Release images → Run workflow; enter a commit, a
 branch or a tag, and the CPU build or `all`;
 [STRUCTURE.md](../STRUCTURE.md#ci)). It publishes the pre-release
 `build-<commit>` with `win98rw-<cpu>-<commit>.img`, the same disk as
-`win98rw-<cpu>-<commit>.vdi` for VirtualBox, and SHA-256 sums; the job
+`win98rw-<cpu>-<commit>.vdi` for VirtualBox, the setup medium
+`win98rw-<cpu>-<commit>-setup.iso`, and SHA-256 sums; the job
 summary lists the download links, which have the form
 `https://github.com/Ultrarr/win98rw/releases/download/build-<commit>/win98rw-<cpu>-<commit>.img`.
 The workflow builds the commit but does not test it: the CI run of the

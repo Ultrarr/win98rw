@@ -42,6 +42,12 @@ $(B)/W98SYNC.EXE: tools/w98sync/w98sync.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/w98sync
 	$(OWENV) wcc -q -bt=dos -ml -3 -os -s -we -wx -fo=$(B)/w98sync/w98sync.obj tools/w98sync/w98sync.c
 	$(OWENV) wlink op q system dos name $@ file $(B)/w98sync/w98sync.obj
+# SETUP.EXE: installs the system from the setup medium (docs/SETUP.md), a DOS
+# program like it. It checks the CPU for what this build needs.
+$(B)/SETUP.EXE: tools/setup/setup.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/setup
+	$(OWENV) wcc -q -bt=dos -ml -3 -os -s -we -wx -DMIN_CPU=$(CPULEVEL) -fo=$(B)/setup/setup.obj tools/setup/setup.c
+	$(OWENV) wlink op q system dos name $@ file $(B)/setup/setup.obj
 # W16MID.DRV: a 16-bit MIDI output and mixer driver in C for WINMM's
 # native backend (native.img)
 $(B)/W16MID.DRV: tests/w16mid/w16mid.c $(OW)/binl64/wcc

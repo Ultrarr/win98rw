@@ -94,8 +94,10 @@ The quick and full CI runs publish `system.img`, a disk image with the
 whole system, in `win98rw-system-pmmx`. The full run also publishes
 `win98rw-system` and `win98rw-system-p2` for the other CPU builds. Write
 it to a CF or SD card in an IDE adapter, or attach it to QEMU or 86Box,
-and it boots into the desktop; there is no install step. Details, the
-other images and the manual checks: [docs/TESTING.md](docs/TESTING.md).
+and it boots into the desktop; there is no install step. For a disk that
+stays in its computer there is an installer on a CD or a USB stick,
+`setup.iso` ([docs/SETUP.md](docs/SETUP.md)). Details, the other
+images and the manual checks: [docs/TESTING.md](docs/TESTING.md).
 Artifacts need a GitHub login; the workflow **Release images** (run by
 hand) publishes `system.img` and a VirtualBox `.vdi` of any commit as a
 pre-release that downloads without one
