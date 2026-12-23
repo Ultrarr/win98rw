@@ -36,21 +36,21 @@ static void std_client(struct wnd *w, const RECT *wr, RECT *c)
     if (c->bottom < c->top) c->bottom = c->top;
 }
 
-/* w->cr for w->wr, as the window's procedure has it (WM_NCCALCSIZE: a
- * program may take the frame for its own, as Winamp does). old_wr/old_cr:
- * where it was before a move or resize (NULL: it is new or only its
- * style changed). Coordinates in the message are the parent's client
- * area's, ours are the screen's. */
-void calc_client(struct wnd *w, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos)
+/* The client area cr of w for its window rectangle wr, as the window's
+ * procedure has it (WM_NCCALCSIZE: a program may take the frame for its
+ * own, as Winamp does). old_wr/old_cr: where it is before a move or
+ * resize (NULL: it is new or only its style changed). Coordinates in the
+ * message are the parent's client area's, ours are the screen's. cr may be
+ * &w->cr; returns 0, with cr untouched, when the window is gone. */
+static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos, RECT *cr)
 {
-    if (w == desktop) {
-        w->cr = w->wr;
-        return;
-    }
+    HWND h = w->h;
     int dx = w->parent ? w->parent->cr.left : 0, dy = w->parent ? w->parent->cr.top : 0;
+    RECT c;
     if (!w->proc || w->proc == DefWindowProcA) {
-        std_client(w, &w->wr, &w->cr);
-        return;
+        std_client(w, wr, &c);
+        *cr = c;
+        return 1;
     }
     if (old_wr && old_cr) {
         NCCALCSIZE_PARAMS p;
@@ -58,27 +58,34 @@ void calc_client(struct wnd *w, const RECT *old_wr, const RECT *old_cr, WINDOWPO
         memset(&wp, 0, sizeof wp);
         if (pos)
             wp = *pos;
-        p.rgrc[0] = w->wr;
+        p.rgrc[0] = *wr;
         p.rgrc[1] = *old_wr;
         p.rgrc[2] = *old_cr;
         for (int i = 0; i < 3; i++)
             rc_off(&p.rgrc[i], -dx, -dy);
         p.lppos = &wp;
-        SendMessageA(w->h, WM_NCCALCSIZE, TRUE, (LPARAM)&p);
-        if (!W(w->h))
-            return;
-        w->cr = p.rgrc[0];
+        SendMessageA(h, WM_NCCALCSIZE, TRUE, (LPARAM)&p);
+        c = p.rgrc[0];
     } else {
-        RECT r = w->wr;
-        rc_off(&r, -dx, -dy);
-        SendMessageA(w->h, WM_NCCALCSIZE, FALSE, (LPARAM)&r);
-        if (!W(w->h))
-            return;
-        w->cr = r;
+        c = *wr;
+        rc_off(&c, -dx, -dy);
+        SendMessageA(h, WM_NCCALCSIZE, FALSE, (LPARAM)&c);
     }
-    rc_off(&w->cr, dx, dy);
-    if (w->cr.right < w->cr.left) w->cr.right = w->cr.left;
-    if (w->cr.bottom < w->cr.top) w->cr.bottom = w->cr.top;
+    if (!W(h))
+        return 0;
+    rc_off(&c, dx, dy);
+    if (c.right < c.left) c.right = c.left;
+    if (c.bottom < c.top) c.bottom = c.top;
+    *cr = c;
+    return 1;
+}
+
+void calc_client(struct wnd *w)
+{
+    if (w == desktop)
+        w->cr = w->wr;
+    else
+        client_for(w, &w->wr, NULL, NULL, NULL, &w->cr);
 }
 
 void nc_metrics(struct wnd *w, RECT *c)

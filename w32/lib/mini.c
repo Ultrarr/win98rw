@@ -288,20 +288,30 @@ void rl_sub(struct rl *l, const RECT *c)
 {
     if (rc_empty(c))
         return;
+    /* most rectangles of a parent with many children miss c: those before
+     * the first one that c cuts stay where they are */
+    int k = 0;
+    while (k < l->n && !rc_meet(&l->r[k], c))
+        k++;
+    if (k == l->n)
+        return;
     struct rl out;
-    out.n = 0;
-    for (int i = 0; i < l->n; i++) {
-        RECT a = l->r[i], x;
-        if (!rc_and(&x, &a, c)) {
+    out.n = k;
+    for (int i = k; i < l->n; i++) {
+        const RECT a = l->r[i];
+        RECT x;
+        if (!rc_meet(&a, c)) {
             rl_push(&out, a.left, a.top, a.right, a.bottom);
             continue;
         }
+        rc_and(&x, &a, c);
         rl_push(&out, a.left, a.top, a.right, x.top);           /* above */
         rl_push(&out, a.left, x.bottom, a.right, a.bottom);     /* below */
         rl_push(&out, a.left, x.top, x.left, x.bottom);         /* left */
         rl_push(&out, x.right, x.top, a.right, x.bottom);       /* right */
     }
-    rl_copy(l, &out);
+    l->n = out.n;
+    memcpy(l->r + k, out.r + k, (unsigned)(out.n - k) * sizeof(RECT));
 }
 
 void rl_and_rl(struct rl *l, const struct rl *m)

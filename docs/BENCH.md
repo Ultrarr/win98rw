@@ -4167,6 +4167,42 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-user32`,
   `test-shell`, `test-kernel32` and `test-w16`. Not run: a physical 486.
 
+### EndDeferWindowPos
+
+Placing 100 controls with `DeferWindowPos` was the longest call left from
+[H08c](#h08c-sendmessage). `DeferWindowPos` moved each window at once, and after
+each one the parent's background was erased over everything uncovered so far. A
+profile (`qprof`) of the 2.4 s gave 88% to cutting the 100 children out of the
+parent's visible region, 101 times. Now the windows are noted down and
+`EndDeferWindowPos` moves them together ([position.inc](../w32/user32/wnd/position.inc)),
+with one erase at the end. A visible region is also clipped to the area to paint before the
+children are cut out, and a rectangle that misses a child is no longer copied.
+[wndgap.sh](../scripts/wndgap.sh), main `63671dc`, the change and Windows 98 SE, 486 with
+20 MiB, one run each, ms. The other rows of the probe stayed within 1%.
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 100 controls placed by `DeferWindowPos` | 2431 | 57 | 280 | 2432 | 58 | 112 |
+| The same by 100 calls of `MoveWindow` | 2319 | 654 | 1843 | 2322 | 656 | 114 |
+| 100 controls painted for the first time | 139 | 118 | 105 | 138 | 118 | 78 |
+| Their window moved | 52 | 42 | 8 | 52 | 42 | 3 |
+| 20 windows made, painted and closed | 193 | 76 | 147 | 194 | 77 | 132 |
+
+- **Order.** [DEFERTST](testing/win32.md#windows-placed-in-a-batch) ran on SE first and its lines
+  are what GUITEST requires. All windows hear `WM_WINDOWPOSCHANGING` and
+  `WM_NCCALCSIZE` while they are still in their old places, only the first one may be
+  activated, then the parent is erased and each hears `WM_WINDOWPOSCHANGED`. A
+  destroyed window is left out. A batch over two parents moves nothing and succeeds.
+  A window that is none ends the batch and `DeferWindowPos` returns NULL.
+- **Z order.** A window put where it already is no longer counts as moved: it gets no
+  `WM_WINDOWPOSCHANGED` and no repaint, as on SE. That is the gain in the last row.
+- **Cost.** In the [bench](#how-we-measure) a window made, painted and closed takes 3.94 ms (3.91 on main, SE 5.90). Memory at the desktop
+  grew by 4 KB. The other rows stayed within 0.5%.
+- **Left.** SE copies the pixels of a child that only moved, we paint it again. The
+  call still lets no other program run until it is done.
+- **Compatibility.** `test-user32`, `test-gdi32`, `test-w16`, `test-shell` and a main boot pass on
+  the 486. Not run: a physical 486.
+
 ### H08d drawing
 
 GDI32 is not preempted either, so a program that drew held every other one up

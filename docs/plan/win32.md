@@ -472,9 +472,12 @@ Any other call can get it the same way, after a measurement with
 [WNDGAP](../testing/win32.md#pauses-in-window-operations). It does nothing for
 a single long call. Not started, with the longest gap on the 486:
 
-- **One long call**: `EndDeferWindowPos` for 100 controls (2.4 s, SE needs 0.3 s
-  in all), `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
-  conversions [got faster](../BENCH.md#speed-of-text-calls)), the first painting of 100 controls (138 ms).
+- **`EndDeferWindowPos` for 100 controls** (2.4 s): Done ([#574](https://github.com/Ultrarr/win98rw/pull/574)). [The batch is
+  now one operation](../BENCH.md#enddeferwindowpos), 57 ms where SE needs 280 ms, with
+  SE's order of messages. It still lets nobody run inside. Left: SE copies the
+  pixels of a child that only moved and keeps it valid, we paint it again.
+- **One long call**: `CharToOemBuffA` and back for 256 KiB (470 ms, 384 since its
+  conversions [got faster](../BENCH.md#speed-of-text-calls)), the first painting of 100 controls (118 ms).
   Less work helps the first more than a switch inside it. The text calls
   touch the caller's memory and tables only, as [H08b](#left-from-h08b)'s do.
 - **Typing into a long text**: breaking 30000 characters into lines after a change
@@ -484,7 +487,7 @@ a single long call. Not started, with the longest gap on the 486:
 - **DrawText on a long text**: measuring 30000 characters (223 ms; SE 142 ms), and the height of a text
   of more than 128 lines was wrong. Done ([#580](https://github.com/Ultrarr/win98rw/pull/580)):
   [66 ms](../BENCH.md#drawtext), any number of lines, with SE's line breaks and flags.
-- **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
+- **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (77 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
 
 #### Left from H08d
