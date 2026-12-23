@@ -84,6 +84,13 @@ u32 frame_alloc(void);                      /* 0 if no frame may be taken */
 u32 frame_must(void);                       /* boot code: panics instead */
 void frame_free(u32 phys);
 u32 mm_free_frames(void);
+u32 mm_spare_frames(void);                  /* the same without what the disk cache has borrowed */
+u32 frame_alloc_raw(void);                  /* a frame for the disk cache to borrow, not zeroed; or 0 */
+u32 bc_borrowed(void);                      /* bcache.c: how many it has */
+int bc_reclaim(u32 n);                      /* ... they go back, n or more if possible; 1 if any did */
+u32 mm_reserve(u32 pages);                  /* linear memory without frames; 0 if no room */
+int mm_page_in(uptr lin);                   /* a page of it gets a zeroed frame; 0: none left */
+void mm_page_out(uptr lin);
 u32 mm_total_frames(void);
 u32 mm_top_frame(void);
 u32 mm_lin_to_phys(uptr lin);                /* ~0 if not mapped */

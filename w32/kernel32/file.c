@@ -50,6 +50,7 @@ LOCALCALL int xb_put_name(const char *s, u32 at)
  * a device name, a relative path on a drive that is not the current one,
  * a drive a DOS program has locked) goes to DOS as before. */
 #define KIO_CHUNK 0x8000            /* bytes per kernel call: interrupts wait while it runs */
+#define KIO_TURN_MS 10              /* our choice: a long write that did not wait for the disk goes on so long */
 /* Between the chunks of a large ReadFile or WriteFile the other threads
  * that can run get the CPU (k32_pass): the kernel waits for the disk
  * inside a call and the system DLLs are not preempted, so without this
@@ -573,8 +574,11 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
             ini_changed();
         if (n > KIO_CHUNK && kio_stat(o->dos, &size, &stamp))
             size = ~0u;
+        u32 since = n > KIO_CHUNK ? k32_ms() : 0, waited = 0;
         while (done < n) {
-            if (done) {
+            /* The others' turn once the disk was waited for, or after a
+             * while: a pass costs a busy thread's whole time slice. */
+            if (done && (waited || k32_ms() - since >= KIO_TURN_MS)) {
                 if (!profile) {
                     struct thread *t = k32_self();
                     if (t->io_file) {
@@ -596,6 +600,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
                 o = h_get(h, H_FILE);
                 if (!o || o->code != KIO)
                     return FALSE;
+                since = k32_ms();
             }
             u32 b = o->dos, c = n - done > KIO_CHUNK ? KIO_CHUNK : n - done, want = c, all = n;
             u32 e = kio_call(W98RW_FS_WRITE | wait, &b, &c, &all, (const u8 *)buf + done, NULL);
@@ -603,6 +608,7 @@ static BOOL write_file(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, int profile,
              * A shorter count was committed and advanced the position. */
             if (e && c >= want)
                 c = 0;
+            waited = !all;
             done += c;
             if (put)
                 *put = done;

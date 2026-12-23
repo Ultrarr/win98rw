@@ -44,6 +44,7 @@
 #define W98RW_TAKE_TURN                0x327
 #define W98RW_SET_ACCESS               0x328
 #define W98RW_FMAP_DISC                0x329
+#define W98RW_MEM_ROOM                 0x32A
 
 /* In the vec of the exception block KERNEL32 gets for a page fault: the page
  * could not be read from its file or the swap file; the CD it comes from is

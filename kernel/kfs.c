@@ -374,9 +374,10 @@ void kfs_timer(void)
         return;
     kio_timer();
     ata_watch();
+    bc_give_back();
     if (bc_dirty_age() >= 1000) {
         sync_all();
-        if (!bc_pump())             /* in the background, by the disk's interrupt */
+        if (!bc_held() && !bc_pump())   /* in the background, by the disk's interrupt */
             bc_drain(RUN_TICK, 2);
     } else if (!bc_dirty_count()) {
         bc_idle();
@@ -392,12 +393,12 @@ void kfs_timer(void)
     }
 }
 
-/* after a program wrote n bytes: once half the cache waits to be written,
+/* after a program wrote n bytes: once as much waits to be written as may (bc_mark),
  * the writer pays for its share of the writing, and the cache never fills
  * up with changes (which would make one long write of all of them) */
 static int write_paced(u32 n)
 {
-    if (bc_dirty_count() <= bc_capacity() / 2)
+    if (bc_dirty_count() <= bc_mark())
         return 0;
     return bc_drain(n / 512 + 8, ~0u) != 0;
 }
@@ -3083,25 +3084,28 @@ static int commit(struct regs *r, u32 state, u32 devices, int *k)
 
 /* 424h, before anything of a write of n bytes is done: a caller that may
  * wait waits until the cache has room for it below the mark of
- * write_paced, while the write-back works in the background and others
+ * write_paced, and some more so that a program that reads and writes in
+ * turn does not move the heads for every part, while the write-back works in the background and others
  * run. The call is made again then with EDI = ROOM_WAIT, the number of this
  * open (another file may have the handle by now) and the rounds so far.
  * 1: r is someone else now. After ROOM_TRIES (others keep the cache full)
  * or without a background write-back write_paced writes, as ever. */
 #define ROOM_WAIT 0x80000000u
 #define ROOM_TRIES 32               /* our choice */
+#define ROOM_MORE 1024              /* our choice: 512 KiB */
 #define ROOM_GEN(h) ((u32)((h)->gen & 0x7FFF) << 16)
 #define ROOM_ROUNDS(edi) ((edi) & ROOM_WAIT ? (edi) & 0xFFFF : 0)
 static int room_wait(struct regs *r, const struct kh *h, u32 n)
 {
-    u32 half = bc_capacity() / 2, need = n / 512 + 8;
-    if (kio_ctx.kind != KIO_THREAD || !bc_dirty_count() || bc_dirty_count() + need <= half || bc_big(n / 512) ||
+    u32 mark = bc_mark(), need = n / 512 + 8;
+    if (kio_ctx.kind != KIO_THREAD || !bc_dirty_count() || bc_dirty_count() + need <= mark || bc_past(n / 512) ||
         vols[nodes[h->node].vol].dev >= ATA_MAX)
         return 0;
     u32 t0 = vtd_ms();
     if (!(r->edi & ROOM_WAIT))
         r->edi = ROOM_WAIT | ROOM_GEN(h);
-    while (bc_dirty_count() && bc_dirty_count() + need > half && ROOM_ROUNDS(r->edi) < ROOM_TRIES) {
+    mark -= mark / 8 < ROOM_MORE ? mark / 8 : ROOM_MORE;
+    while (bc_dirty_count() && bc_dirty_count() + need > mark && ROOM_ROUNDS(r->edi) < ROOM_TRIES) {
         if (!bc_pump())
             break;
         r->edi++;
@@ -3553,7 +3557,7 @@ void kfs_vendor_call(struct regs *r)
             if (write_paced(done) || ROOM_ROUNDS(r->edi) || (past != bc_direct && vtd_ms() - t0 >= SHORT_MS))
                 r->edx = 0;
 #ifdef KFS_WAIT_TRACE
-            if (dirty > bc_capacity() / 2) {
+            if (dirty > bc_mark()) {
                 wt.paced++;
                 wt.pace_ms += vtd_ms() - t;
                 wt.drained += dirty - bc_dirty_count();

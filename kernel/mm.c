@@ -60,14 +60,49 @@ static u32 frame_take(void)
  * out (mm_fault). */
 #define KFLOOR 16u
 #define SWAP_LOW 48u                /* a fault with this few frames free pages out first */
-static int may_take(u32 n)
+static int can_take(u32 n)
 {
     return nfree >= nreserved + n || (nfree >= KFLOOR + n && nfree + swap_backing() >= nreserved + n);
+}
+
+/* the disk cache gives back what it borrowed (bcache.c) before anybody
+ * goes without */
+static int may_take(u32 n)
+{
+    return can_take(n) || (bc_borrowed() && bc_reclaim(nreserved + n - nfree) && can_take(n));
 }
 
 u32 frame_alloc(void)
 {
     return may_take(1) ? frame_take() : 0;
+}
+
+/* Free frames that are promised to nobody, for the disk cache to borrow */
+u32 mm_spare_frames(void) { return nfree > nreserved ? nfree - nreserved : 0; }
+
+/* A frame for the cache, not zeroed: the lowest free one, so that borrowing
+ * neither moves the others' next frame nor breaks up the high memory that
+ * contiguous blocks come from. */
+u32 frame_alloc_raw(void)
+{
+    static u32 at;
+    if (!mm_spare_frames())
+        return 0;
+    if (!bc_borrowed())
+        at = 0;
+    for (u32 n = 0; n < nframes; n++, at++) {
+        if (at >= nframes)
+            at = 0;
+        if (!(at % 32) && bitmap[at / 32] == ~0u && nframes - n > 32) {
+            at += 31;
+            n += 31;
+        } else if (!is_used(at)) {
+            mark(at, 1);
+            nfree--;
+            return at * 4096;
+        }
+    }
+    return 0;
 }
 
 /* The same for boot code that cannot go on without it. */
@@ -97,8 +132,9 @@ void frame_free(u32 phys)
 }
 
 /* Frames that can still be promised: free, and not reserved for a
- * demand-zero page. mm_phys_free_frames: frames that hold nothing now. */
-u32 mm_free_frames(void) { return nfree > nreserved ? nfree - nreserved : 0; }
+ * demand-zero page, with those the disk cache gives back when asked.
+ * mm_phys_free_frames: frames that hold nothing now. */
+u32 mm_free_frames(void) { return mm_spare_frames() + bc_borrowed(); }
 
 /* What may still be promised to committed pages: the free frames and the
  * swap file's free slots, less the promises */
@@ -114,7 +150,7 @@ u32 mm_phys_free_frames(void) { return nfree; }
 
 /* Contiguous runs, taken from the top of memory down so the low frames
  * stay for page tables and the kernel. */
-u32 frame_alloc_contig(u32 n)
+static u32 take_contig(u32 n)
 {
     u32 run = 0;
     if (!n || !may_take(n))
@@ -131,12 +167,19 @@ u32 frame_alloc_contig(u32 n)
     return 0;
 }
 
+/* the cache's borrowed frames may lie in the way of a run */
+u32 frame_alloc_contig(u32 n)
+{
+    u32 f = take_contig(n);
+    return !f && n && bc_borrowed() && bc_reclaim(~0u) ? take_contig(n) : f;
+}
+
 /* XMS blocks: from the highest free run that holds one, but at that
  * run's start, as HIMEM.SYS puts blocks low in extended memory. Some DOS
  * programs depend on it: Flashback's swapper moves its memory to the
  * offset that equals the block's locked physical address, which fits in
  * the block only when the block starts low. */
-u32 frame_alloc_xms(u32 n)
+static u32 take_xms(u32 n)
 {
     u32 run = 0;
     if (!n || !may_take(n))
@@ -157,6 +200,12 @@ u32 frame_alloc_xms(u32 n)
     return 0;
 }
 
+u32 frame_alloc_xms(u32 n)
+{
+    u32 f = take_xms(n);
+    return !f && n && bc_borrowed() && bc_reclaim(~0u) ? take_xms(n) : f;
+}
+
 void frame_free_contig(u32 phys, u32 n)
 {
     for (u32 i = 0; i < n; i++)
@@ -165,7 +214,7 @@ void frame_free_contig(u32 phys, u32 n)
 
 /* A run of n frames below `limit` whose first frame f satisfies
  * f % align == phase (VM memory for DMA: see vm.c). 0 if none. */
-u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit)
+static u32 take_aligned(u32 n, u32 align, u32 phase, u32 limit)
 {
     u32 top = limit / 4096 < nframes ? limit / 4096 : nframes;
     if (!n || n > top || !may_take(n))
@@ -186,9 +235,17 @@ u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit)
     return 0;
 }
 
+u32 frame_alloc_aligned(u32 n, u32 align, u32 phase, u32 limit)
+{
+    u32 f = take_aligned(n, align, phase, limit);
+    return !f && n && bc_borrowed() && bc_reclaim(~0u) ? take_aligned(n, align, phase, limit) : f;
+}
+
 u32 mm_largest_free_run(void)
 {
     u32 run = 0, best = 0;
+    if (bc_borrowed())
+        bc_reclaim(~0u);
     for (u32 f = 0; f < nframes; f++) {
         run = is_used(f) ? 0 : run + 1;
         if (run > best)
@@ -320,7 +377,7 @@ u32 mm_map_demand_n(uptr lin, u32 n, int writable, int committed)
         if (m > n - done)
             m = n - done;
         for (u32 k = 0; k < m; k++) {
-            if (committed && !mm_commit_frames())
+            if (committed && !mm_commit_frames() && !(bc_borrowed() && bc_reclaim(n - done) && mm_commit_frames()))
                 return done;
             if (pt[i + k] & 1)
                 invlpg(lin + k * 4096);
@@ -370,7 +427,8 @@ int mm_fault(uptr lin, int user)
         return 0;
     if (user && !(v & 4))
         return 0;                   /* closed to programs (mm_set_access) */
-    if ((v & PTE_LAZY) && !(v & PTE_SWAP) && mm_commit_frames() <= LAZY_SPARE)
+    if ((v & PTE_LAZY) && !(v & PTE_SWAP) && mm_commit_frames() <= LAZY_SPARE &&
+        !(bc_borrowed() && bc_reclaim(LAZY_SPARE) && mm_commit_frames() > LAZY_SPARE))
         return 0;
     /* a program's thread may wait for the read while others run (kio.c):
      * then the fault is done (the thread touches the page again later) */
@@ -382,6 +440,8 @@ int mm_fault(uptr lin, int user)
     }
     /* few frames left: pages go to the swap file first (nothing happens
      * without one) */
+    if (nfree <= SWAP_LOW && bc_borrowed())
+        bc_reclaim(SWAP_LOW + 16);
     if (nfree <= SWAP_LOW)
         swap_make_free(SWAP_LOW + 16, user);
     if (!nfree)
@@ -778,13 +838,14 @@ void mm_kernel_range(uptr lin, u32 len)
 /* Device memory (a frame buffer, say) at 0xF0000000 and up, uncached. */
 #define DEV_LIN 0xF0000000u
 #define DEV_END 0xFF800000u
+static u32 dev_end = DEV_END;               /* above it: mm_reserve's */
 u32 mm_map_device(u32 phys, u32 len)
 {
     static u32 next = DEV_LIN;
     if (!len || len - 1 > ~phys)
         return 0;
     u32 off = phys & 0xFFF, n = ((off + (len - 1)) >> 12) + 1;
-    if (n > (DEV_END - next) / 4096)
+    if (n > (dev_end - next) / 4096)
         return 0;
     u32 lin = next;
     for (u32 i = 0; i < n; i++)
@@ -793,6 +854,39 @@ u32 mm_map_device(u32 phys, u32 len)
     next += n * 4096;
     write_cr3(V2P(pd));
     return lin + off;
+}
+
+/* n pages of linear memory for the kernel, from the end of that range down;
+ * they get frames one at a time (mm_page_in) and lose them again */
+u32 mm_reserve(u32 n)
+{
+    if (!n || n > (dev_end - DEV_LIN) / 8192)
+        return 0;
+    return dev_end -= n * 4096;
+}
+
+int mm_page_in(uptr lin)
+{
+    u32 f = frame_alloc();
+    if (!f)
+        return 0;
+    if (!map(lin, f, 2)) {
+        frame_free(f);
+        return 0;
+    }
+    invlpg(lin);
+    return 1;
+}
+
+void mm_page_out(uptr lin)
+{
+    u32 *pte = pte_of(lin);
+    if (!pte || !(*pte & 1))
+        return;
+    u32 f = *pte & ~0xFFFu;
+    *pte = 0;
+    invlpg(lin);
+    frame_free(f);
 }
 
 /* n pages from lin are in that range */

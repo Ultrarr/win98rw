@@ -1,11 +1,14 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
-/* Exercise the kernel cache on memory disks with simulated completions. */
+/* Exercise the kernel cache on memory disks with simulated completions.
+ * With BORROW the machine is so small that the disks do not fit in the
+ * cache, and has memory the cache may borrow for changes. */
 #undef NDEBUG
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <sys/mman.h>
 
 #define KERNEL_H
 #define TYPES_H
@@ -19,7 +22,8 @@ typedef int32_t s32;
 #include "../../kernel/kfs.h"
 
 #define SECTORS 256
-static u8 medium[SECTORS * 512], frames[161][4096];
+#define BORROWED 200                /* frames from here on are the borrowed ones */
+static u8 medium[SECTORS * 512], frames[BORROWED + 512][4096];
 static u8 other_disk[SECTORS * 512];
 static u8 safe[2][SECTORS * 512];   /* what FLUSH CACHE put on the platters */
 static u32 frame, request, prefix, refused, flushes;
@@ -35,11 +39,53 @@ static u32 frame_alloc(void)
 }
 
 #define P2V(f) frames[f]
+#define V2P(p) ((u32)(((u8 *)(p) - frames[0]) / 4096))
+#ifdef BORROW
+#define mm_total_frames() 1024u
+#else
 #define mm_total_frames() 5120u
+#endif
+typedef uintptr_t uptr;
+int ata_sync_busy(void) { return 0; }
+static u8 lent[512];
+static u32 spare, nlent, ata_read_at_;
+#define ata_read_at ata_read_at_
+static u32 mm_spare_frames(void) { return spare > nlent ? spare - nlent : 0; }
+static u32 frame_alloc_raw(void)
+{
+    for (u32 i = 0; i < 512 && mm_spare_frames(); i++)
+        if (!lent[i]) {
+            lent[i] = 1;
+            nlent++;
+            return BORROWED + i;
+        }
+    return 0;
+}
+static void frame_free(u32 f)
+{
+    assert(f >= BORROWED && lent[f - BORROWED]);
+    lent[f - BORROWED] = 0;
+    nlent--;
+    memset(frames[f], 0xEE, 4096);
+}
+/* an entry that went back must not be touched: its page is not there */
+static uptr mm_reserve(u32 n)
+{
+    void *p = mmap(NULL, n * 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(p != MAP_FAILED);
+    return (uptr)p;
+}
+static int mm_page_in(uptr a)
+{
+    assert(!mprotect((void *)a, 4096, PROT_READ | PROT_WRITE));
+    memset((void *)a, 0, 4096);
+    return 1;
+}
+static void mm_page_out(uptr a) { assert(!mprotect((void *)a, 4096, PROT_NONE)); }
 #define heap_alloc(n, clear) (no_list ? NULL : calloc(1, (n)))
 #define heap_free free
-#define vtd_ms() now
-#define vtd_ms_seen() now
+static u32 vtd_ms(void) { return now; }
+static u32 vtd_ms_seen(void) { return now; }
 #define kio_probing 0
 #define kio_has(d, l, n) ((void)(d), (void)(l), (void)(n), 0)
 #define kio_miss(d, l, n) abort()
@@ -147,6 +193,7 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 
 #include "../../kernel/bcache.c"
 
+#ifndef BORROW
 /* Preload the first 64 sectors. A failed direct overwrite must not
  * replace pending data or hide a partial transfer behind clean copies. */
 static void overwrite(u32 n, int pending, int pinned, u32 cut)
@@ -384,6 +431,7 @@ static void hold(void)
     bc_unhold(0, 40);
     assert(!bc_flush(-1));
 }
+#endif
 
 /* Commits in the background with writers, the timer, other flushes and
  * failures at random between their steps. One that reports success has the
@@ -413,6 +461,35 @@ static void commits(void)
     for (u32 round = 0; round < 400000; round++) {
         u32 calm = round / 50000 % 2;           /* half of the time nothing fails */
         now += pick(3);
+#ifdef BORROW
+        if (!pick(200))
+            spare = pick(3) ? 512 + pick(80) : 0;
+        if (!pick(500))
+            ata_read_at = now;
+        if (!pick(300)) {                       /* somebody needs memory */
+            u32 before_ = bc_borrowed(), n = 1 + pick(20);
+            int got = bc_reclaim(n);
+            assert(got == (bc_borrowed() < before_) && bc_borrowed() == nlent);
+            assert(failed || flush_fails || before_ < n || before_ - bc_borrowed() >= n || pins);
+        }
+        if (!pick(20)) {                        /* what was written is what is read */
+            u32 d = pick(2), at = pick(SECTORS - 8);
+            u32 data[8 * 128];
+            if (!bc_read(d, at, 8, data))
+                for (u32 i = 0; i < 8; i++)
+                    assert(data[i * 128] == written[d][at + i]);
+        }
+        if (!pick(50)) {
+            u32 d = pick(2), at = pick(SECTORS);
+            if (bc_hold(d, at)) {
+                assert(failed);
+                continue;
+            }
+            struct bcb *b = find(d, at);
+            assert(b && !is_x(b) && b->hold == 1 && *(u32 *)(void *)b->data == written[d][at]);
+            bc_unhold(d, at);
+        }
+#endif
         switch (pick(12)) {
         case 0: case 1: case 2: {               /* a writer */
             u32 d = pick(2), n = 1 + pick(12), at = pick(SECTORS - n);
@@ -420,7 +497,11 @@ static void commits(void)
             memset(data, 0, sizeof data);
             for (u32 i = 0; i < n; i++)
                 written[d][at + i] = data[i * 128] = ++version;
-            assert(!bc_write(d, at, n, data));
+            if (bc_write(d, at, n, data)) {     /* the cache is full and the disk fails */
+                assert(failed && nbcb >= 256 && bc_capacity() < 2 * SECTORS);
+                failed = 0;
+                assert(!bc_write(d, at, n, data));
+            }
             break;
         }
         case 3: case 4: case 5: case 6:         /* the drive's interrupt */
@@ -433,6 +514,7 @@ static void commits(void)
             }
             break;
         case 7:                                 /* the timer */
+            bc_give_back();
             if (bc_dirty_age() >= 1000)
                 bc_pump();
             else
@@ -489,6 +571,91 @@ static void commits(void)
     assert(done > 1000 && error > 50 && longest < 400);
 }
 
+#ifdef BORROW
+/* A program writes twice what the cache holds without waiting for the disk.
+ * What the cache had read stays. The memory goes back a second after the
+ * last write to the disk, or at once when it is needed. */
+static void borrow(void)
+{
+    static u8 data[SECTORS * 512], back_[SECTORS * 512];
+    for (u32 i = 0; i < 64; i++)
+        bc_put(bc_get(0, i, 0));
+    for (u32 i = 0; i < SECTORS; i++)
+        memset(data + i * 512, (int)i + 1, 512);
+    for (u32 way = 0; way < 3; way++) {
+        spare = 512 + 100;
+        transfers = 0;
+        bc_hint(1024);
+        for (u32 d = 0; d < 2; d++)
+            for (u32 i = 64; i < SECTORS; i += 64) {
+                assert(!bc_past(64));
+                assert(!bc_write(d, i, 64, data + i * 512));
+            }
+        bc_hint(0);
+        assert(!transfers && bc_dirty_count() == 2 * (SECTORS - 64) && bc_borrowed() == nlent && nlent);
+        assert(bc_dirty_count() <= bc_mark());
+        for (u32 i = 0; i < 64; i++)
+            assert(find(0, i) && !is_x(find(0, i)));
+        if (way == 0) {             /* the timer */
+            now += 1000;
+            while (bc_pump())
+                ata_quiesce();
+            assert(!bc_dirty_count() && nlent);
+            bc_give_back();
+            assert(nlent);
+            now += 1000;
+            for (u32 i = 0; i < 100; i++)
+                bc_give_back();
+        } else if (way == 1) {      /* an allocation, with a disk that fails at first */
+            failed = 2;
+            bc_reclaim(~0u);
+            assert(nlent && bc_dirty_count() == 2 * (SECTORS - 64));
+            failed = 0;
+            assert(bc_reclaim(~0u));
+        } else {                    /* a run under way, and changed again meanwhile */
+            assert(bc_pump() && pending);
+            assert(!bc_write(0, 64, 1, data + 64 * 512));
+            assert(bc_reclaim(~0u) && !pending);
+        }
+        /* only what was in the way is written: the rest is in the cache still */
+        assert(!nlent && !bc_borrowed() && !pins && (bc_dirty_count() != 0) == (way != 0));
+        assert(!bc_flush(-1));
+        assert(!memcmp(medium + 64 * 512, data + 64 * 512, (SECTORS - 64) * 512));
+        assert(!memcmp(other_disk + 64 * 512, data + 64 * 512, (SECTORS - 64) * 512));
+        assert(!bc_read(1, 64, SECTORS - 64, back_) && !memcmp(back_, data + 64 * 512, (SECTORS - 64) * 512));
+        memset(medium + 64 * 512, 0, (SECTORS - 64) * 512);
+        memset(other_disk + 64 * 512, 0, (SECTORS - 64) * 512);
+        bc_drop(1);
+    }
+    /* No memory to spare: as without it. */
+    spare = 512;
+    bc_hint(1024);
+    assert(bc_past(64) && bc_mark() == bc_capacity() / 2);
+    bc_hint(0);
+    /* Programs that read the disk are left alone for a second, then a
+     * batch goes. */
+    ata_read_at = now;
+    credit = 0;
+    batch_at = now;
+    assert(bc_held());
+    ata_read_at = now += 1000;
+    for (u32 i = 0; i < BATCH; i++)
+        assert(!bc_held());
+    assert(bc_held());
+    now += 101;
+    assert(!bc_held());
+}
+
+int main(void)
+{
+    bc_init();
+    assert(bc_capacity() == 256);
+    borrow();
+    commits();
+    puts("cachetest: borrowed memory: PASS");
+    return 0;
+}
+#else
 int main(void)
 {
     bc_init();
@@ -533,3 +700,4 @@ int main(void)
     puts("cachetest: direct, synchronous and background writes, retry, drive flush, held sectors: PASS");
     return 0;
 }
+#endif

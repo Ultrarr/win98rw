@@ -96,6 +96,17 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   block of that many sectors, fewer waits for the drive. Our choice: the
   setting is the BIOS's and is never changed (SET MULTIPLE MODE), since
   the BIOS's own INT 13h may rely on it.
+- PIO data moves 32 bits at a time where the controller takes that. The
+  data register is 16 bits wide, but PCI and VESA local bus controllers
+  split a 32-bit access at 1F0h into two transfers, and the bus access
+  is most of what a PIO sector costs a 486: 5 MB took 1.8 s in place of
+  2.4 on the emulated 20CT. Our choice: only after a check of every drive
+  at startup. IDENTIFY DEVICE is read twice in 32-bit units and has to
+  give the words the 16-bit read gave. Else (a controller that ignores
+  the upper half) the drive stays at 16 bits. The CMD640 (PCI 1095:0640)
+  and the RZ1000 (1042:1000, 1042:1001), known to corrupt data, are never
+  tried. The drive's log line says `32-bit`.
+  `SET W98RW_IDE32=OFF` (or the setting `IDE32`) turns it off.
 - Bus master DMA (READ DMA C8h / EXT 25h, WRITE DMA CAh / EXT 35h, at
   most 256 sectors per command) on a PCI IDE controller (class 01h,
   subclass 01h) whose programming interface has bit 7 (bus master) and
@@ -166,8 +177,9 @@ its channel stays with the BIOS.
     not be allocated. One disk request may itself take longer.
   - when a program asks (commit, INT 21h AH=0Dh, FlushFileBuffers;
     section 10 says how the last one waits);
-  - as a program writes, once half of the cache waits to be written (our
-    choice: the writer then writes about as much as it wrote);
+  - as a program writes, once half of the cache and all the memory it
+    may borrow (below) wait to be written (our choice: the writer then
+    writes about as much as it wrote);
   - when the cache needs room and everything in it is changed.
 - Background and paced writes skip a failed disk for a second.
   Explicit flush and forced reclaim try again immediately. A failed
@@ -181,11 +193,41 @@ its channel stays with the BIOS.
   let go. Unlike a reference it does not send a direct write through the
   cache, since only directory sectors are held.
 - Closing a written file does not write it out, as in Windows 98.
+- **Borrowed memory.** Windows 98's cache takes the memory that is free,
+  so a file of 5 MB is in it when `WriteFile` returns and gets to the disk
+  later. Our cache stays small, but borrows free memory for changes
+  (our design):
+  - up to a quarter of the machine's memory and 8 MiB, while an eighth
+    of the memory, at least 2 MiB, stays free: about 5 MB on 20 MiB,
+    next to nothing on 8 MiB. It takes a page at a time from the lowest free
+    frames, so that high memory stays whole for contiguous blocks. The
+    entries lie in a reserved linear range and are mapped as they are used.
+  - Changed sectors go there once a quarter of the cache is changes, or
+    at once when they belong to a transfer that would otherwise go past
+    the cache. What the cache has read stays in it.
+  - The pages go back a second after the last use, 32 a tick, or when
+    somebody needs memory (`bc_reclaim`): clean ones at once, others
+    after their contents are written, 128 KiB at a time. Page faults,
+    commits, contiguous blocks, XMS and the swap file ask for them, and
+    every count of free memory includes them. Only pages at the end can
+    go back, since the entries go with them.
+  - A held sector moves into the cache proper. If a round of the
+    write-back is under way, it then does not count for a commit (section
+    10): the sector may have moved to a place the round has passed.
+- The sorted list has room for as many entries as the cache proper. With
+  borrowed memory a round takes several lists, since sorting thousands of
+  entries would hold the timer interrupt too long.
+- While programs read the disk (a read in the last 100 ms), the
+  background write-back goes in batches of 16 runs, a second apart (our
+  choice). Else the heads would move for every run: a copy of 5 MB
+  took 3.7 s without this and takes 1.4 s. Whoever waits for the writing is not
+  held up.
 - Our choice: a transfer of an eighth of the cache or more (256 KiB at
   2 MiB; KERNEL32 passes the size of the program's whole call, section 8)
   goes between the program's buffer and the disk directly, in parts of
   8 KiB or more: kept, it would only push everything else out of the
-  cache and sort and copy every sector twice. If a caller holds a sector
+  cache and sort and copy every sector twice. A write goes into borrowed
+  memory instead if 256 KiB of it can be had (`bc_past`). If a caller holds a sector
   in that range, the request uses the buffered path. With no references
   the cache skips the overlap check. After a successful direct write,
   cached sectors get the new data and become clean. A failed transfer
@@ -559,10 +601,12 @@ if the thread ends there.
   long as nothing else got the number. If a new file did, it returns error 6. The write-back
   goes on by itself in both cases, so the data gets to the disk.
 
-**Writes that need room** (`room_wait`). When half of the cache waits to be
-written, a writer writes about as much as it wrote (section 3). `WriteFile`
+**Writes that need room** (`room_wait`). When half of the cache and the
+memory it may borrow wait to be written, a writer writes about as much as it wrote (section 3). `WriteFile`
 from the program's own code instead waits at the start of the call, before
-anything is changed, until the background write-back has made room. The
+anything is changed, until the background write-back has made room and an
+eighth more (at most 512 KiB), so that a program that reads and writes in
+turn does not wait for every part. The
 call is only made again while it has done nothing, so nothing is
 written twice. It keeps the handle's generation in EDI, and a handle that was closed and
 given out again returns error 6. After 32 rounds it goes the old way. When the caller waited,
@@ -572,6 +616,18 @@ A write past the cache (section 3) stays synchronous, 32 KiB at a
 time: the program's buffer must not change under the drive, and a
 copy would cost a PIO drive more than the wait gives. KERNEL32 lets another thread run
 after each part that took 4 ms or more.
+
+**Between the parts of a long `WriteFile`** (32 KiB each) KERNEL32 lets
+the others run when the last part waited for the disk or 10 ms have gone
+by. A pass after every part gave a busy thread a whole time slice each
+time: 5 MB next to one took 10 s and takes 0.2.
+
+**Memory the cache has borrowed** (section 3). A program that wants more
+than is free waits until its changes are on the disk. `VirtualAlloc`,
+`HeapAlloc`, `GlobalAlloc` and `LocalAlloc` of 256 KiB or more, called
+from the program's own code, ask for a part of it at a time (vendor API
+32Ah: ECX bytes wanted, on return 1 if there is more to write) and let the
+others run after 40 ms. In one piece they stood still for up to 4.4 s.
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.

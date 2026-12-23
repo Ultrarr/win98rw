@@ -44,6 +44,23 @@ static inline void outs16(u16 p, const void *s, u32 n)
     __asm__ volatile("cld; rep outsw" : "+S"(s), "+c"(n) : "d"(p) : "memory");
 }
 
+/* n sectors between the data register and memory: 32 bits at a time where
+ * the controller takes that (io32_check), half the bus cycles */
+static void data_in(const struct ata_dev *d, u8 *p, u32 n)
+{
+    if (d->io32)
+        __asm__ volatile("cld; rep insl" : "+D"(p), "+c"((u32){ n * 128 }) : "d"(d->io) : "memory");
+    else
+        ins16(d->io, p, n * 256);
+}
+static void data_out(const struct ata_dev *d, const u8 *p, u32 n)
+{
+    if (d->io32)
+        __asm__ volatile("cld; rep outsl" : "+S"(p), "+c"((u32){ n * 128 }) : "d"(d->io) : "memory");
+    else
+        outs16(d->io, p, n * 256);
+}
+
 static void delay400(u16 ctl)
 {
     for (u32 i = 0; i < 4; i++)
@@ -212,6 +229,49 @@ static void dma_init(void)
     }
 }
 
+/* Two PCI IDE controllers whose data register is known not to be safe for
+ * 32-bit accesses: CMD640 and RZ1000 (disk.md) */
+static int io32_unsafe(void)
+{
+    for (u32 bus = 0; bus < 8; bus++)
+        for (u32 dv = 0; dv < 32; dv++)
+            for (u32 fn = 0; fn < 8; fn++) {
+                u32 id = pci_read(bus, dv, fn, 0);
+                if (id == 0x06401095 || id == 0x10001042 || id == 0x10011042)
+                    return 1;
+                if (!fn && ((id & 0xFFFF) == 0xFFFF || !(pci_read(bus, dv, 0, 0x0C) & 0x800000)))
+                    break;
+            }
+    return 0;
+}
+
+/* 1 if the drive's IDENTIFY data read 32 bits at a time is id again. On a
+ * 16-bit bus the upper half of a 32-bit access at 1F0h goes to 1F2h, the
+ * sector count and number, so the data does not match there. */
+static int io32_check(struct ata_dev *d, const u16 *id)
+{
+    static u16 again[256];
+    for (u32 k = 0; k < 2; k++) {
+        select(d, 0);
+        if (wait_idle(d->io) == 0xFF)
+            return 0;
+        outb(d->io + 7, 0xEC);
+        delay400(d->ctl);
+        u8 s = wait_drq(d->io);
+        if (s == 0xFF || (s & (ST_ERR | ST_DF)) || !(s & ST_DRQ))
+            return 0;
+        d->io32 = 1;
+        data_in(d, (u8 *)again, 1);
+        d->io32 = 0;
+        delay400(d->ctl);
+        for (u32 i = 0; i < 256 && (inb(d->io + 7) & ST_DRQ); i++)
+            inw(d->io);             /* what a 16-bit bus left in the drive */
+        if (!same((const u8 *)again, (const u8 *)id, sizeof again))
+            return 0;
+    }
+    return 1;
+}
+
 /* IDENTIFY PACKET DEVICE: 1 and the words in id, else 0 */
 static int identify_packet(u32 ch, u32 sl, u16 *id)
 {
@@ -306,12 +366,16 @@ void ata_init(void)
         if (ata_count == first && inb(io_of(ch) + 7) != 0xFF)
             outb(ctl_of(ch), 0x00); /* not ours: interrupts on, as the BIOS left them */
     }
+    if (ata_count && !setting_is_off(vmm_getenv("W98RW_IDE32")) && !io32_unsafe())
+        for (u32 i = 0; i < ata_count; i++)
+            ata[i].io32 = (u8)io32_check(&ata[i], ata[i].id);
     dma_init();
     for (u32 i = 0; i < ata_count; i++) {
         struct ata_dev *d = &ata[i];
-        kprintf("ata%u: %x %s, %u sectors, %s, %s, \"%s\"\n", i, d->io, d->slave ? "slave" : "master",
+        kprintf("ata%u: %x %s, %u sectors, %s, %s%s, \"%s\"\n", i, d->io, d->slave ? "slave" : "master",
                 (u32)d->sectors, d->lba48 ? "LBA48" : d->lba ? "LBA" : "CHS",
-                d->dma ? "DMA" : d->mult > 1 ? "PIO, multiple" : "PIO", d->model);
+                d->dma ? "DMA" : d->mult > 1 ? "PIO, multiple" : "PIO",
+                d->io32 && !d->dma ? ", 32-bit" : "", d->model);
     }
 }
 
@@ -467,6 +531,7 @@ static struct req {
     u32 len, done;                  /* ATAPI: bytes wanted, bytes moved */
 } rq;
 
+u32 ata_read_at;                    /* vtd_ms: the last read of a disk began */
 u32 ata_irqs, ata_lost, ata_bg;     /* statistics: interrupts, lost ones, background writes */
 u16 ata_lines;                      /* the IRQs the kernel took for its channels */
 volatile u8 ata_waiting;            /* a request waits with interrupts on (vm_irq_kernel) */
@@ -526,7 +591,7 @@ static int step(void)
         if (!(s & ST_DRQ))
             return 0;
         u32 m = rq.n - rq.i < rq.blk ? rq.n - rq.i : rq.blk;
-        ins16(io, rq.p, 256 * m);
+        data_in(d, rq.p, m);
         rq.p += 512 * m;
         rq.i += m;
         if (rq.i < rq.n)
@@ -543,7 +608,7 @@ static int step(void)
             if (!(s & ST_DRQ))
                 return 0;
             u32 m = rq.n - rq.i < rq.blk ? rq.n - rq.i : rq.blk;
-            outs16(io, rq.p, 256 * m);
+            data_out(d, rq.p, m);
             rq.p += 512 * m;
             rq.i += m;
             return 1;
@@ -667,7 +732,7 @@ static int start_cmd(void)
             goto fail;
         }
         u32 m = k < rq.blk ? k : rq.blk;
-        outs16(d->io, rq.p, 256 * m);
+        data_out(d, rq.p, m);
         rq.p += 512 * m;
         rq.i = m;
     }
@@ -877,6 +942,8 @@ static int begin(struct ata_dev *d, u64 lba, u32 n, u8 *p, int write, int async)
     rq.ready_at = 0;
     rq.phase = PH_IDLE;
     rq.result = 1;
+    if (!write)
+        ata_read_at = rq.since;
     if (start_cmd()) {
         rq.result = -1;
         return -1;
