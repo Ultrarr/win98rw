@@ -62,8 +62,8 @@ case $suite in
         run=('W32RUN GUITEST /T')
         expect=('GUITEST: a DOS program with DPMI ran in a DOS window' 'GUITEST: PASS')
         if [[ $suite == gdi32 ]]; then
-            run+=('W32RUN PENPROBE /T /C')
-            expect+=('PENPROBE: PASS')
+            run+=('W32RUN PENPROBE /T /C' 'W32RUN HATCHPRB /T /C')
+            expect+=('PENPROBE: PASS' 'HATCHPRB: PASS')
         fi ;;
     ddraw)
         run=('W32RUN DXTEST /T' 'SET W98RW_VIDEO=640x480x16' 'W32RUN DXTEST /T /W'

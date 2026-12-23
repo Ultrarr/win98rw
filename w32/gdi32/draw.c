@@ -197,7 +197,7 @@ static int dither_channel(int v, int m, int nb, int rank)
     return full || rank < nb + v / 2 ? 128 : 0;
 }
 
-static int brush_tile8(COLORREF c, u32 *solid, u16 tile[64])
+static int brush_tile8(COLORREF c, u32 *solid, u32 tile[64])
 {
     *solid = (u32)static_index(c);
     int r = GetRValue(c), g = GetGValue(c), b = GetBValue(c);
@@ -212,7 +212,7 @@ static int brush_tile8(COLORREF c, u32 *solid, u16 tile[64])
             int rank = 4 * rank4[(y & 3) * 4 + (x & 3)] + rank2[(y >> 2) * 2 + (x >> 2)];
             int pr = dither_channel(r, m, nb, rank), pg = dither_channel(g, m, nb, rank),
                 pb = dither_channel(b, m, nb, rank);
-            tile[y * 8 + x] = (u16)static_index(RGB(pr, pg, pb));
+            tile[y * 8 + x] = (u32)static_index(RGB(pr, pg, pb));
         }
     for (int i = 1; i < 64; i++)
         if (tile[i] != tile[0])
@@ -437,6 +437,7 @@ void fill_rect(struct dc *d, const RECT *rc, u32 v, int rop2)
     if (!copy8 && (rop2 != R2_COPYPEN || s->bpp < 16)) {    /* pixels that are combined or shared */
         f.pattern = NULL;
         f.dither = 0;
+        f.gaps = NULL;
         f.solid = v;
         rop_set(&rop, rop2_code(rop2));
     }
@@ -499,7 +500,7 @@ static u32 brush_colour16(COLORREF c, int rgb565, unsigned threshold)
 }
 
 /* Keep the fast solid fill when every threshold gives the same pixel. */
-static int brush_tile16(struct surf *s, COLORREF c, u32 *solid, u16 tile[16])
+static int brush_tile16(struct surf *s, COLORREF c, u32 *solid, u32 tile[16])
 {
     static const u8 order[16] = { 0, 6, 1, 7, 4, 2, 5, 3, 1, 7, 0, 6, 5, 3, 4, 2 };
     int rgb565 = s->gmask == 0x7E0;
@@ -522,6 +523,23 @@ static int brush_tile16(struct surf *s, COLORREF c, u32 *solid, u16 tile[16])
     return 1;
 }
 
+/* The hatches as Windows 98 draws them (docs/cleanroom/hatches.md), the
+ * left pixel in the top bit */
+static const u8 hatches[HS_DIAGCROSS + 1][8] = {
+    { 0, 0, 0, 0, 0xFF, 0, 0, 0 },                              /* HS_HORIZONTAL */
+    { 8, 8, 8, 8, 8, 8, 8, 8 },                                 /* HS_VERTICAL */
+    { 0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01 },         /* HS_FDIAGONAL */
+    { 0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80 },         /* HS_BDIAGONAL */
+    { 8, 8, 8, 8, 0xFF, 8, 8, 8 },                              /* HS_CROSS */
+    { 0x81, 0x42, 0x24, 0x18, 0x18, 0x24, 0x42, 0x81 },         /* HS_DIAGCROSS */
+};
+
+/* the two colours of a hatch or a monochrome pattern: never dithered */
+static u32 hatch_color(struct dc *d, COLORREF c)
+{
+    return d->s->bpp == 16 ? point_pixel(d->s, c) : dc_color(d, c);
+}
+
 /* Prepare the brush once per primitive. Its phase always comes from the
  * destination, even when the caller clips or reverses a scan line. */
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
@@ -531,9 +549,23 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
     f->empty = !b || b->style == BS_NULL;
     f->pattern = NULL;
     f->dither = 0;
+    f->gaps = NULL;
+    f->x = hb == d->brush ? d->sel_x : d->brush_x;
+    f->y = hb == d->brush ? d->sel_y : d->brush_y;
     f->solid = b ? dc_color(d, b->color) : 0;
     if (!b)
         return;
+    if (b->style == BS_HATCHED) {
+        u32 bk = hatch_color(d, d->bk);
+        const u8 *rows = hatches[b->hatch];
+        f->solid = hatch_color(d, b->color);
+        if (bk == f->solid)
+            return;
+        for (int i = 0; i < 64; i++)
+            f->tile[i] = rows[i >> 3] << (i & 7) & 0x80 ? f->solid : bk;
+        f->dither = 8;
+        return;
+    }
     if (b->style == BS_PATTERN) {
         struct gobj *bmp = obj_get(b->pattern, O_BITMAP);
         if (bmp)
@@ -544,12 +576,24 @@ void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f)
         f->dither = brush_tile8(b->color & 0xFFFFFF, &f->solid, f->tile);
 }
 
+/* Shapes, paths and regions leave the pixels between a hatch's lines
+ * under a transparent background; PatBlt and the blits never do. */
+void prepare_shape(struct dc *d, HBRUSH hb, struct brush_fill *f)
+{
+    struct gobj *o = d->bkmode == TRANSPARENT ? obj_get(hb, O_BRUSH) : NULL;
+    prepare_brush(d, hb, f);
+    if (o && o->u.brush.style == BS_HATCHED) {
+        f->gaps = hatches[o->u.brush.hatch];
+        f->dither = 8;
+    }
+}
+
 static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
 {
     if (!f->pattern && !f->dither)
         return f->solid;
-    int tx = (int)((unsigned)x - d->org_x - d->brush_x);
-    int ty = (int)((unsigned)y - d->org_y - d->brush_y);
+    int tx = (int)((unsigned)x - d->org_x - f->x);
+    int ty = (int)((unsigned)y - d->org_y - f->y);
     if (f->dither == 8)
         return f->tile[(ty & 7) * 8 + (tx & 7)];
     if (f->dither)
@@ -558,7 +602,7 @@ static u32 brush_px(struct dc *d, const struct brush_fill *f, int x, int y)
     int px = (tx % p->w + p->w) % p->w, py = (ty % p->h + p->h) % p->h;
     u32 v = px_get(p, px, py);
     if (p->bpp == 1)
-        return dc_color(d, v ? d->bk : d->text);
+        return hatch_color(d, v ? d->bk : d->text);
     return px_color(d->s, px_rgb(p, v));
 }
 
@@ -638,6 +682,24 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
 {
     struct surf *s = d->s;
     int bypp = s->bpp / 8, copy = rop->code == 0xF0;
+    if (f->gaps) {
+        int tx = (int)((unsigned)x - d->org_x - f->x);
+        u8 bits = f->gaps[((unsigned)y - d->org_y - f->y) & 7];
+        if (bits == 0xFF) {
+            struct brush_fill line;
+            line.pattern = NULL;
+            line.dither = 0;
+            line.gaps = NULL;
+            line.solid = f->solid;
+            brush_row(d, &line, rop, x, y, n);
+        } else if (bits) {
+            u32 m = bpp_mask(s->bpp);
+            for (; n > 0; n--, x++, tx++)
+                if (bits << (tx & 7) & 0x80)
+                    px_put(s, x, y, copy ? f->solid : rop_do(rop, f->solid, 0, px_get(s, x, y)) & m);
+        }
+        return;
+    }
     if (!bypp) {
         u32 m = bpp_mask(s->bpp);
         for (; n > 0; n--, x++) {
@@ -660,6 +722,8 @@ static void brush_row(struct dc *d, const struct brush_fill *f, const struct rop
     }
 }
 
+static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct part *part);
+
 void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part *part)
 {
     u32 code = rop >> 16 & 0xFF;
@@ -667,10 +731,22 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
     if (code == 0xFF) { fill_rect(d, rc, px_color(d->s, RGB(255, 255, 255)), R2_COPYPEN); return; }
     struct brush_fill f;
     prepare_brush(d, hb, &f);
-    if (f.empty && (code == 0xF0 || code == 0x5A))
+    fill_brush(d, rc, &f, code, part);
+}
+
+void shape_rect(struct dc *d, const RECT *rc, HBRUSH hb)
+{
+    struct brush_fill f;
+    prepare_shape(d, hb, &f);
+    fill_brush(d, rc, &f, 0xF0, NULL);
+}
+
+static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f, u32 code, struct part *part)
+{
+    if (f->empty && (code == 0xF0 || code == 0x5A))
         return;
-    if (code == 0xF0 && !f.pattern && !f.dither) {
-        fill_rect(d, rc, f.solid, R2_COPYPEN);
+    if (code == 0xF0 && !f->pattern && !f->dither) {
+        fill_rect(d, rc, f->solid, R2_COPYPEN);
         return;
     }
     begin(d);
@@ -693,7 +769,7 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
             if (!rc_and(&x, &d->eff.r[i], &band))
                 continue;
             for (int y = x.top; y < x.bottom; y++)
-                brush_row(d, &f, &r, x.left, y, x.right - x.left);
+                brush_row(d, f, &r, x.left, y, x.right - x.left);
         }
         if (part && lo < hi && turn_due()) {
             part->rows = lo - rc->top;
@@ -834,7 +910,7 @@ EXPORT_TURN BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
     struct flood fl = { .key = dc_color(d, c), .same = t == FLOODFILLSURFACE };
     turns_init(&fl.t, h, d, turn_);
     struct brush_fill f;
-    prepare_brush(d, d->brush, &f);
+    prepare_shape(d, d->brush, &f);
     if (!flood_in(&fl, X, Y))
         return FALSE;
     unsigned pitch = ((unsigned)w + 7) / 8;

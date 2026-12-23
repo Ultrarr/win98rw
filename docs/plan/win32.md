@@ -512,7 +512,10 @@ does for pictures. Not started:
   surface ([#585](https://github.com/Ultrarr/win98rw/pull/585), [results](../BENCH.md#long-drawing-calls)).
   Still in one go: paths and curves (`StrokePath`, `FillPath`, `PolyBezier`), ellipses and
   rectangles, a copy through a clip region of many rectangles (43 ms), a stretch onto the same surface.
-- **Hatched brushes** (`CreateHatchBrush`) fill with their plain colour, without the hatch.
+- **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
+  Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
+  as on SE in all bitmap formats and on the screen. Left, found by the same probe: the chord line of `Pie` and
+  `Chord`, `StretchBlt` from a monochrome bitmap with a brush, solid brushes on 1-bit surfaces.
 - **A Windows 98 display driver** is asked for solid fills at 8 bits a pixel, copies and some text only. On
   the [GD5429](../testing/gd5429.md#drawing-through-the-driver-h08d) SE also gives it inversions, patterns, fills at 16 bits, lines and stretches.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets

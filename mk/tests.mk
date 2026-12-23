@@ -223,6 +223,14 @@ $(B)/PENPROBE.EXE: tools/penprobe/penprobe.c tools/penprobe/penref.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Hatched brushes drawn as on Windows 98; HATCHPRB /C is the check in the
+# main run (docs/cleanroom/hatches.md).
+$(B)/HATCHPRB.EXE: tools/hatchprb/hatchprb.c tools/hatchprb/hatchref.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Optional responsiveness probes. Keep them off the regular system disks.
 WAITFLAGS := -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 -Wl,--minor-os-version,0 -Wl,--disable-dynamicbase
 $(B)/WAITPROB.EXE: tools/diskbg/waitprobe.c
