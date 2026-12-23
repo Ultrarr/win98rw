@@ -687,6 +687,13 @@ static void vmcpd_vm(u32 vm)
     r.edi = cur_thread();
     r.esi = (u32)fpu;
     VMCPD_Set_Thread_State(&r);
+    /* The state is in memory now and CR0.TS is set, as after another VM used
+     * the FPU. A VxD's own FPU instruction must find it (the Voodoo 3's
+     * mini-VDD has some in the driver's mode set, docs/cleanroom/3dfx.md). */
+    *(u32 *)(fpu + 28 + 4) = 0;
+    __asm__ volatile("fnsave %0\n\tfrstor %0" : "+m"(fpu));
+    fpu_line("The VxD's own FNSAVE");
+    WANT(*(u16 *)(fpu + 28 + 8) == 0x4000 && *(u32 *)(fpu + 28 + 4) == 0x80000000u);
 }
 
 /* How exact time-outs are, VTD_Begin_Min_Int_Period: 20 time-outs of 10 ms, one after another,
