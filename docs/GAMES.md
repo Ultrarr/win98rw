@@ -24,7 +24,7 @@ setup program where it has one.
 
 | Program | What was run | What it needed | Open |
 |---|---|---|---|
-| Winamp 2.9x, IrfanView 4.44 | MP3 playing, skins, preferences; BMP and JPEG viewing | #65, #77 | Winamp's browser window stays empty (it hosts Internet Explorer) |
+| Winamp 2.9x, IrfanView 4.44 | MP3 playing, skins, preferences; [IrfanView's setup program](testing/games.md#irfanviews-setup-program), BMP and JPEG viewing | #65, #77, #638; the setup program needs `MFC42.DLL` | Winamp's browser window stays empty (it hosts Internet Explorer) |
 | 3DMark99 Max, 3DMark2000, PCMark2002 | the benchmarks on the software rasterizer, PCMark's HDD test | #134, #135, #137 | |
 | Grand Theft Auto (Windows version) | menu and game through SciTech WinDirect, as on Windows 98 | #132, #133 | [Anthology on Rage Pro](#gta-on-rage-pro-pci) (B14) |
 | Colin McRae Rally | Full installation, driving in colour and pause at Wellsford with the software HAL | [IOS linkage block and installation](#colin-mcrae-rally-kernel-panic) (B11) | compare exit code 13 and the earlier QMIXER.DLL fault |

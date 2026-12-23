@@ -18,7 +18,7 @@ of the [bench method](../BENCH.md)) in QEMU at 640×480 with small fonts.
    structure size. Then `PSCB_PRECREATE` with the dialog template, in a buffer
    of at least twice its size.
 2. The dialog is made hidden. The owner of a modal sheet is disabled before that.
-3. `PSCB_INITIALIZED`: the caption is set, but there is no page yet and
+3. `PSCB_INITIALIZED`: the caption is set (a wizard's is empty), but there is no page yet and
    nothing has its size.
 4. The sheet gets its size and place. The first page is made: `PSPCB_CREATE`,
    `WM_INITDIALOG`, both with nothing visible.
@@ -42,12 +42,16 @@ and the focus is set. This is the same for a tab, `PSM_SETCURSEL`, keys and
 the wizard's buttons. It also happens when the new page is the old one.
 
 - `PSN_SETACTIVE` answered with -1 passes the page over: upwards, or
-  downwards after Back and Ctrl+PgUp. Any other number is the template id of the page to
-  go to.
+  downwards after Back and Ctrl+PgUp. Any other number is the id of the page to go to.
+- The id of a page is its template's resource number, or with `PSP_DLGINDIRECT` the address of
+  the template in memory (MFC uses that one). `PSM_IDTOINDEX` and `PSM_SETCURSELID` take both.
+  `PSM_INDEXTOID` gives 0 for a template in memory, and for one with a name, which cannot be found by id.
+- The tab is selected before the new page is made: at `WM_INITDIALOG` `TCM_GETCURSEL` already gives the new page
+  (MFC's `GetActiveIndex` asks that way).
 - Past the last page the old one gets `PSN_SETACTIVE` again and stays.
   Downwards the first page is shown even if it gives -1.
 - A page that cannot be made leaves the sheet. The old one gets
-  `PSN_SETACTIVE` again.
+  `PSN_SETACTIVE` again. If it was the first page, the one that is now first is shown.
 - `PSM_SETCURSEL` returns 1 also then, and 0 if the old page refuses or the index
   is out of range. A bad handle is ignored and the index counts.
   `PSM_SETCURSELID` with an unknown id does nothing.
@@ -164,6 +168,8 @@ What the sheet needs of it, for the usual padding:
 
 ## What differs on win98rw
 
+- During the `PSN_SETACTIVE` after Apply SE has no current page. Removing page 0 as the current one
+  after Apply, SE also sends it `PSN_KILLACTIVE`.
 - `PSM_SETHEADERTITLE` erases the old text. SE writes over it.
 - SE sends no second `PSN_SETACTIVE` when `PSPCB_CREATE` refuses a page.
 - `PSM_HWNDTOINDEX` of `NULL` is -1, on SE the first page not yet made.

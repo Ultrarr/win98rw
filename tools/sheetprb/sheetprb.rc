@@ -62,3 +62,10 @@ FONT 8, "MS Sans Serif"
 {
     EDITTEXT 1011, 10, 10, 60, 12
 }
+SHEETNAMED PAGE
+STY
+CAPTION "Named"
+FONT 8, "MS Sans Serif"
+{
+    EDITTEXT 1006, 10, 10, 100, 12
+}
