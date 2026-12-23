@@ -984,6 +984,7 @@ The rules of SE that the results show, beyond the documented ones:
 - Tab stops count from the left edge of the text. `DrawTextEx` takes their distance
   only from the structure, `DrawText` from bits 8–15 of the flags.
 - `DT_WORDBREAK` in a box without width returns 1 and leaves the rectangle. An empty text returns 1.
+  With a length of -1 `NULL` is an empty text, and a single line has its height without text too.
 - `DT_VCENTER` and `DT_BOTTOM` count with `DT_SINGLELINE` only, and the two together do nothing.
 - `DT_HIDEPREFIX` and `DT_PREFIXONLY` do nothing.
 - Without `DT_NOCLIP` drawing stops at the first line that starts below the box.

@@ -430,6 +430,28 @@ static void chosen(void)
     group("chosen texts", 0x1DE2C752ul);
 }
 
+/* NULL and "" with a length of -1 or 0: a single line has its height */
+static void no_text(void)
+{
+    static const UINT f[] = { 0, DT_WORDBREAK, DT_EDITCONTROL, DT_SINGLELINE, DT_SINGLELINE | DT_VCENTER, DT_SINGLELINE | DT_BOTTOM,
+                              DT_SINGLELINE | DT_END_ELLIPSIS, DT_SINGLELINE | DT_WORDBREAK | DT_RIGHT, DT_END_ELLIPSIS };
+    for (int i = 0; i < (int)(sizeof f / sizeof *f) * 16; i++) {
+        char none[8] = "";
+        DRAWTEXTPARAMS p = { sizeof p, 0, 3, 2, 99 };
+        RECT r = { 0, 0, 10 * cw, 5 * lh };
+        UINT how = f[i / 16] | (i & 4 ? DT_CALCRECT : 0);
+        put_n("%05X no text, way %d: ", (int)how, i & 11);
+        put_y(DrawTextExA(mem, i & 1 ? none : NULL, i & 2 ? 0 : -1, &r, how, i & 8 ? &p : NULL));
+        put(" ");
+        put_x(r.right);
+        put(" ");
+        put_y(r.bottom);
+        put_n(" %d", (int)p.uiLengthDrawn, 0);
+        end_rec();
+    }
+    group("no text", 0xE2D3709ul);
+}
+
 /* many lines and many characters: only the numbers. SE's coordinates have
  * 16 bits, so its answers are compared up to 32767 pixels. */
 static void long_texts(void)
@@ -539,6 +561,7 @@ void test_texts(void)
     note(t);
 #endif
     chosen();
+    no_text();
     random_texts();
     long_texts();
     mapped();

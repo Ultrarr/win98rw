@@ -291,14 +291,18 @@ static int next_line(struct dt *t, const char *s, int n, int *shown, int *hard, 
 
 static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRAWTEXTPARAMS *p)
 {
+    if (!text && len <= 0)
+        text = (char[1]){ 0 };
     if (!text || !r || (p && p->cbSize != sizeof *p))
         return 0;
+    if (!len)
+        return 1;
+    int n = len < 0 ? (int)strlen(text) : len;
     if (p)
         p->uiLengthDrawn = 0;
-    int n = len < 0 ? (int)strlen(text) : len;
-    if (!n) {
-        if (len && (f & DT_CALCRECT)) {
-            r->right = r->left;
+    if (!n && !(f & DT_SINGLELINE)) {   /* a single line has its height without text too */
+        if (f & DT_CALCRECT) {
+            r->right = r->left + (p ? p->iLeftMargin + p->iRightMargin : 0);
             r->bottom = r->top;
         }
         return 1;

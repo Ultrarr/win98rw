@@ -4288,7 +4288,7 @@ the two fonts of dialogs gave, in ms:
 \* Main did not do the whole work: it stopped after 128 lines, and did not cut the text while measuring.
 
 - **The same results as SE.** The [probe](testing/win32.md#drawtext) with five times the
-  random texts printed 5475 results, all equal on both systems.
+  random texts printed 5620 results, all equal on both systems.
 - **Still slower than SE**: short labels in the GUI font, ellipses, and a long text in a small box.
 - **Compatibility.** `test-user32`, `test-shell`, `test-w16` and `test-kernel32` pass on the 486.
   Not run: a physical 486.
