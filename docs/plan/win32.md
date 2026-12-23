@@ -571,6 +571,7 @@ does for pictures. Not started:
   3.5 times as long as on SE, `StretchBlt` 4 to 5 times. Done ([#639](https://github.com/Ultrarr/win98rw/pull/639)): [441 ms (SE 625) and 41 ms (SE 46)](../testing/gd5429.md#scaled-pictures-and-24-bit-bitmaps).
   Left: tall lines on the GD5429 take twice as long as on SE (page faults of the bank windows).
   Done ([#663](https://github.com/Ultrarr/win98rw/pull/663)): [531 ms for 2000 (was 874, SE 426), upright 98 (784, SE 85), XOR 1091 (5145, SE 1047)](../testing/gd5429.md#tall-lines).
+  Then without faults ([#668](https://github.com/Ultrarr/win98rw/pull/668)): 396 ms, upright 78, polylines 248 (SE 270); at 16 bits 493 (SE 496).
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
   what SCRPAINT took longer in all. Done ([#604](https://github.com/Ultrarr/win98rw/pull/604)): the cache borrows free memory for changes, and PIO disks move
   32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.

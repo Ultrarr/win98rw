@@ -813,6 +813,29 @@ the fault is the cost of the line. Our choices:
 
 `vflattest` counts the faults of lines and copies.
 
+#### Windows that GDI32 moves
+
+A fault costs about 15 µs on a DX4-75, the two port writes that move both windows 0.7. So GDI32
+draws solid lines taller than a bank through A0000h itself
+([bankwin.h](../../w32/gdi32/bankwin.h), [walk.h](../../w32/gdi32/walk.h)). This is our choice:
+
+- The kernel says in its hint page (vendor API 31Ch, KERNEL32's `W98RW_BankWindows`,
+  [the structure](../../common/vendor/bankwin.h)) where VFlatD's range is, what GR0B holds and what each window shows.
+  The base is 0 until the first fault after the mapping, a mode change or a full-screen DOS program: then GDI32
+  writes to the linear range, whose fault sets the windows up.
+- GDI32 can write the ports, as the system client runs with IOPL 3. It puts both windows side by side and moves them in
+  steps of 4 KiB (GR0B bit 5 clear), draws the rows that they show, and goes on.
+- At the end GR09, GR0A, GR0B and the index register are as they were, so VFlatD's pages are right again. Nobody uses them in between:
+  the timer switches no threads inside GDI32.
+- Only an interrupt can take the chip away, for a full-screen DOS program. Each part of a line is drawn with
+  interrupts off, for up to 102 rows or so many pixels of a flatter line, after a look at the base. If that is 0 the part goes to the linear range,
+  which is the scratch page then, and nothing is put back.
+- A line that VFlatD's windows show already, or that spans less than 32 KiB, is drawn through the linear range:
+  the windows stay near it for what is drawn next.
+
+`walktest` draws random lines and polylines this way on a model of the card, compares them with the plain rule and
+checks the registers.
+
 The kernel's display owner may have VFlatD's range as its frame buffer.
 While a full-screen DOS program has the chip and A0000h, all pages of the range
 are the scratch page and the bank registers stay as they are.
