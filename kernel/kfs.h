@@ -116,6 +116,7 @@ void bc_hint(u32 sectors);                         /* the program's whole transf
 void bc_others(int computes);         /* the next write is a thread's, and another one computes */
 int bc_past(u32 sectors);                          /* such a part of a write goes past the cache */
 u32 bc_mark(void);                                 /* more changes than this: the writer waits */
+int bc_over(u32 n);                 /* n more would be more than that */
 int bc_held(void);                                 /* kfs_timer: programs read, the write-back waits */
 void bc_give_back(void);                           /* kfs_timer: borrowed memory nobody writes to any more */
 extern u32 bc_direct;                              /* sectors that did, writing */

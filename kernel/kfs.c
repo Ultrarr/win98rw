@@ -398,7 +398,7 @@ void kfs_timer(void)
  * up with changes (which would make one long write of all of them) */
 static int write_paced(u32 n)
 {
-    if (bc_dirty_count() <= bc_mark())
+    if (!bc_over(0))
         return 0;
     return bc_drain(n / 512 + 8, ~0u) != 0;
 }
@@ -414,8 +414,6 @@ static u32 cshift(const struct vol *v) { return 9 + v->shift; }
  * (node_truncate forgets them all). */
 static void run_note(struct fnode *f, u32 k, u32 c, u32 n)
 {
-    if (n < 2)
-        return;
     u32 w = NODE_RUNS;
     for (u32 i = 0; i < f->nrun; i++) {
         struct crun *r = &f->run[i];
@@ -427,6 +425,8 @@ static void run_note(struct fnode *f, u32 k, u32 c, u32 n)
         if (w == NODE_RUNS || r->n < f->run[w].n)
             w = i;
     }
+    if (n < 2)
+        return;                                 /* not worth a place of its own */
     if (f->nrun < NODE_RUNS)
         w = f->nrun++;
     else if (f->run[w].n >= n)
@@ -608,6 +608,7 @@ static int node_grow(struct fnode *f, u32 k)
         if (!c)
             return E_FULL;
         f->first = c;
+        run_note(f, 0, c, got);
         f->ck = got - 1;
         f->cc = c + got - 1;
         f->flags |= F_DIRTY; nodes_dirty = 1;
@@ -626,6 +627,7 @@ static int node_grow(struct fnode *f, u32 k)
             n = fat_alloc_run(v, c, k - i, &got);
             if (!n)
                 return E_FULL;
+            run_note(f, i + 1, n, got);
             n += got - 1;
             i += got - 1;
         }
@@ -692,7 +694,8 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
         /* the clusters of the whole write at once; where the chain was
          * known stays known (node_clus goes on from there) */
         u32 ck = f->ck, cc = f->cc, had = f->first;
-        if (node_grow(f, (pos + n - 1) >> cs) == E_FULL) {
+        u32 last = (pos + n - 1) >> cs;
+        if (!run_find(f, last) && node_grow(f, last) == E_FULL) {
             node_trim(f);
             return 0;
         }
@@ -717,7 +720,7 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
     u32 old = f->size;
     while (*done < n) {
         u32 p = pos + *done, k = p >> cs;
-        int g = node_grow(f, k);
+        int g = run_find(f, k) ? 0 : node_grow(f, k);
         if (g == E_GEN)
             goto failed;
         if (g)
@@ -727,6 +730,16 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
             goto failed;
         u32 in = p & (csize - 1), avail = csize - in, cc = c;
         while (avail < n - *done) {
+            struct crun *r = run_find(f, k);
+            if (r && k + 1 < r->k + r->n) {     /* as far as the run known goes, without the FAT */
+                u32 m = r->k + r->n - 1 - k, want = (n - *done - avail + csize - 1) >> cs;
+                if (m > want)
+                    m = want;
+                avail += m << cs;
+                f->ck = k += m;
+                f->cc = cc += m;
+                continue;
+            }
             u32 nx = fat_get(v, cc);
             if (fat_is_eoc(v, nx)) {
                 if (node_grow(f, k + 1))
@@ -3098,11 +3111,11 @@ static int commit(struct regs *r, u32 state, u32 devices, int *k)
 #define ROOM_ROUNDS(edi) ((edi) & ROOM_WAIT ? (edi) & 0x7FFF : 0)
 static int room_wait(struct regs *r, const struct kh *h, u32 n)
 {
-    u32 mark = bc_mark(), need = n / 512 + 8;
-    if (kio_ctx.kind != KIO_THREAD || !bc_dirty_count() || bc_dirty_count() + need <= mark || bc_past(n / 512) ||
+    u32 need = n / 512 + 8;
+    if (!bc_over(need) || kio_ctx.kind != KIO_THREAD || !bc_dirty_count() || bc_past(n / 512) ||
         vols[nodes[h->node].vol].dev >= ATA_MAX)
         return 0;
-    u32 t0 = vtd_ms();
+    u32 mark = bc_mark(), t0 = vtd_ms();
     if (!(r->edi & ROOM_WAIT))
         r->edi = ROOM_WAIT | ROOM_GEN(h);
     u32 ran = r->edi & ROOM_RAN;
@@ -3553,7 +3566,8 @@ void kfs_vendor_call(struct regs *r)
                 return;
             }
             r->ecx = 0;
-            u32 past = bc_direct, t0 = vtd_ms();
+            /* the clock only for a write that may go past the cache */
+            u32 past = bc_direct, t0 = bc_past(n / 512) ? vtd_ms() : 0;
             k = node_write(f, h->pos, (const u8 *)p, n, &done);
             bc_others(0);
 #ifdef KFS_WAIT_TRACE
