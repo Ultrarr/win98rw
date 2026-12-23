@@ -1052,6 +1052,13 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    VPICD masks the line itself a masked bit says nothing). The system
    VM's virtual mask follows, the VxD's Mask_Change_Proc is called, and
    the real PIC is set back to VPICD's state. DIOCTEST code 9.
+   A VxD may also open the line itself (`VPICD_Physically_Unmask`) and
+   then ask for the interrupt in the system VM (`VPICD_Set_Int_Request`)
+   while that VM's virtual mask bit is still set. The 16-bit driver never
+   touches the PIC then, so nothing would clear the bit and the interrupt
+   would wait for ever (ESS Solo-1, `ESSOLO.DRV`). When the system VM has
+   hooked the vector the kernel clears the bit and calls
+   Mask_Change_Proc (our choice). DIOCTEST code 9 step 5.
 10. A Win16 driver's interrupt handler (INT 31h 0205h from 16-bit code,
    ES1688.DRV for IRQ 7) is 16-bit: in Windows 98 the system VM's client
    is 16-bit, so the handler gets a 16-bit frame on a 16-bit stack and
@@ -1068,7 +1075,9 @@ kernel if IOS.VXD and VCACHE.VXD are ever to be loaded:
    EOI to the real PIC (IOPL 3), which VPICD never sees, so the return
    from the handler counts as the system VM's virtual EOI: a VxD that
    virtualises the IRQ gets its EOI_Proc then. DIOCTEST code 9 steps 3
-   and 4.
+   and 4. The stack stays allocated from one client to the next, but its
+   selector belongs to the client's LDT and is made anew for each;
+   `DIOCTEST /I` checks that in a second program.
 
 ---
 
@@ -1649,7 +1658,7 @@ Application time, posted messages and calls into 16-bit DLLs (SHELL 6,
 | VWIN32 11h, 12h, 1Ah: waits and the error box | [section 25.6](#256-vwin32-waits-and-the-error-box) |
 | VTD 0 `Get_Version` | EAX = 0400h, EBX = 1 and ECX = 55 (fastest and slowest period, ms) |
 | VTD 2 `Get_Interrupt_Period` | EAX = the PIT's period in ms (at least 1) |
-| VTD 3 `Begin_Min_Int_Period` (EAX ms), 4 `End_Min_Int_Period` | CF clear for 1-55 ms, not applied (the PIT runs at what the VMs ask) |
+| VTD 3 `Begin_Min_Int_Period` (EAX ms), 4 `End_Min_Int_Period` | the PIT runs at least this fast until the matching End; the shortest of all requests counts. CF for 0 or more than 55 ms. An End too many is no error (SE). DEVTEST: 20 time-outs of 10 ms in a row take 272 ms on SE and 1071 ms here without a request (our PIT stays at 55 ms, SE's was at 5 ms), 239 and 199 ms after Begin 5 |
 | VTD 5, 6, 8: trapping, the date | [section 25.2](#252-vtd-v86mmgr-and-pageswap) |
 | VTD 7 `Get_Real_Time` | EDX:EAX = PIT counts (0.838 us) since boot |
 | VKD 1 `Define_Hot_Key`, 2 `Remove_Hot_Key` | a handle, CF clear; the key never fires (the desktop's keyboard is ring 3's) |

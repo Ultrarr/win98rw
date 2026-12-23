@@ -181,6 +181,8 @@ void vtd_recalc(void)
         m = ntk_period;             /* WDM timers (ntk.c) */
     if (mm_period && mm_period < m)
         m = mm_period;              /* multimedia timers of Win32 programs (dpmi.c) */
+    if (vxd_period && vxd_period < m)
+        m = vxd_period;             /* VTD_Begin_Min_Int_Period (vxdsys.c) */
     if (usb_period && usb_period < m)
         m = usb_period;             /* USB input and serial devices (usb.c) */
     if (m < 64)

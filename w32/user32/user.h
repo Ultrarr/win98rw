@@ -118,6 +118,7 @@ struct wnd *paint_pending(struct wnd *from);
 extern int dos_screen;              /* msg.c: a DOS VM has the whole screen */
 void nc_metrics(struct wnd *w, RECT *client);   /* from wr */
 void activate_next(struct wnd *closing);
+extern HWND prev_active;                /* what was active before active_w */
 void minmax_default(struct wnd *w, MINMAXINFO *mm);      /* WM_GETMINMAXINFO starts from it */
 DWORD fix_exstyle(DWORD style, DWORD ex);       /* WS_EX_WINDOWEDGE follows from the others */
 void icon_slot(const RECT *area, int k, POINT *p);      /* misc98.c: the k-th place for a minimized window */

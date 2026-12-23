@@ -342,3 +342,9 @@ static int is_default(u32 vec)
 {
     return H->pmvec_sel[vec] == SEL_HOSTCODE && H->pmvec_off[vec] == vec * 4;
 }
+
+/* the system client hooked the vector in protected mode */
+int dpmi_sys_handler(u8 vec)
+{
+    return host0.active && !(host0.pmvec_sel[vec] == SEL_HOSTCODE && host0.pmvec_off[vec] == vec * 4u);
+}

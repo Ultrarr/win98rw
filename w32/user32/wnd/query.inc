@@ -256,6 +256,11 @@ struct wnd *window_hit(int x, int y, int foreign, int *hit)
     HWND through[16];
     int n = 0;
     struct wnd *w = window_at(x, y);
+    struct wnd *top = top_of(w);
+    if (foreign && top && top != desktop && (top->style & WS_DISABLED)) {
+        *hit = HTERROR;                 /* neither it nor a child is asked */
+        return top;
+    }
     for (;;) {
         DWORD tid = w->tid;
         HWND h = w->h;

@@ -99,7 +99,8 @@ static void cleanup(void)
         H->ldt_used[i] = 0;
         H->ldt[i] = 0;
     }
-    H->nest_sel = 0;
+    H->nest_sel = H->irq16_sel = 0;
+    H->ni16 = 0;
     H->nseg_cache = 0;
     H->depth = 0;
     LIN_NEXT = CLIENT_LIN_BASE;

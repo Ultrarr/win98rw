@@ -525,12 +525,30 @@ static void s_virtualize(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
+/* the interrupt vector of a VM's IRQ */
+static u8 vm_vector(const struct vm *v, u32 irq)
+{
+    return (u8)(v->vbase[irq >> 3] + (irq & 7));
+}
+
 static void s_set_request(struct sregs *f)
 {
     struct virq *q = h_arg(f);
     struct vm *v = vm_arg(f);
     if (q && v) {
-        v->virr |= (u16)(1u << irq_of(q));
+        u16 bit = (u16)(1u << irq_of(q));
+        /* A line that the VxD forces open: a driver of the system VM that
+         * hooked the vector and looks at the PIC (IOPL 3) finds it
+         * unmasked and leaves it so. In Windows it reads the virtual mask
+         * there and clears it. */
+        if (v == &vms[0] && q->mode == FORCE_UNMASK && (v->vmask & bit) && dpmi_sys_handler(vm_vector(v, irq_of(q)))) {
+            v->vmask &= (u16)~bit;
+            if (irq_of(q) >= 8)
+                v->vmask &= (u16)~4u;
+            if (q->d.mask_change)
+                cb2(q->d.mask_change, h_of(irq_of(q)), vmm_handle(v), 0);
+        }
+        v->virr |= bit;
         f->eflags &= ~EFL_CF;
     }
 }
