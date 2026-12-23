@@ -125,13 +125,14 @@ int area_hit(const struct area *a, int x, int y)
 
 int area_kind(const struct area *a) { return !a->n ? NULLREGION : a->n == 1 ? SIMPLEREGION : COMPLEXREGION; }
 
-/* where the band of rectangle i ends */
-static int band_end(const struct area *a, int i)
+/* where the band that begins with r ends */
+static const RECT *band_end(const RECT *r, const RECT *e)
 {
-    int top = a->r[i].top;
-    while (i < a->n && a->r[i].top == top)
-        i++;
-    return i;
+    const int top = r->top;
+    do
+        r++;
+    while (r < e && r->top == top);
+    return r;
 }
 
 /* the rows from top to bottom of the rectangles r up to e, added to out,
@@ -209,7 +210,7 @@ static int area_mix(struct area *out, const struct area *a, const struct area *b
     static const u8 truth[5] = { 0, 8, 14, 6, 2 };      /* rows_mix's want */
     int want = truth[mode], above = 0, band = 0, y = -0x7FFFFFFF - 1;
     const RECT *p = a->r, *pe = p + a->n, *q = b->r, *qe = q + b->n;    /* what is left of them */
-    const RECT *pn = a->n ? p + band_end(a, 0) : p, *qn = b->n ? q + band_end(b, 0) : q;    /* their next bands */
+    const RECT *pn = a->n ? band_end(p, pe) : p, *qn = b->n ? band_end(q, qe) : q;    /* their next bands */
     int left = 0x7FFFFFFF, right = -0x7FFFFFFF;
     out->n = 0;
     if (a->n + b->n > AREA_OWN && !area_room(out, a->n + b->n))
@@ -223,27 +224,40 @@ static int area_mix(struct area *out, const struct area *a, const struct area *b
         if (q < qe)
             bottom = imin(bottom, qin ? q->bottom : q->top);
         int room = out->n + (int)(pn - p) + (int)(qn - q);
-        if (room > out->cap && !area_room(out, room))
-            return 0;
+        if (room > out->cap) {
+            /* as much as it takes if it goes on like this */
+            int done = out->n ? top - out->r->top : 0, all = imax(a->box.bottom, b->box.bottom) - top;
+            if (done > 0 && all > 0 && all < 0x8000 && room < 0x4000)
+                room += imin(room * all / done, 4 * out->cap);
+            if (!area_room(out, room))
+                return 0;
+        }
         if (pin && qin)
             rows_mix(out, p, pn, q, qn, top, bottom, want);
         else if (want >> (pin ? 1 : 2) & 1)
             rows_put(out, pin ? p : q, pin ? pn : qn, top, bottom);
         if (out->n > band) {
-            left = imin(left, out->r[band].left);
+            const RECT *was = &out->r[above], *now = &out->r[band];
+            left = imin(left, now->left);
             right = imax(right, out->r[out->n - 1].right);
+            /* mostly the first rectangle tells that the columns are others */
+            if (was->left != now->left || was->right != now->right) {
+                above = band;
+                band = out->n;
+            } else {
+                area_band(out, &above, &band);
+            }
         }
-        area_band(out, &above, &band);
         y = bottom;
         if (pin && p->bottom == bottom) {
             p = pn;
             if (p < pe)
-                pn = a->r + band_end(a, (int)(p - a->r));
+                pn = band_end(p, pe);
         }
         if (qin && q->bottom == bottom) {
             q = qn;
             if (q < qe)
-                qn = b->r + band_end(b, (int)(q - b->r));
+                qn = band_end(q, qe);
         }
     }
     if (out->n)
@@ -259,7 +273,8 @@ int area_combine(struct area *d, const struct area *a, const struct area *b, int
     struct area out;
     area_init(&out);
     int ok = area_mix(&out, a, b, mode);
-    if (ok && out.n > d->cap && out.r != out.own) {     /* d takes the list over */
+    /* d takes a long list over, unless most of its memory is unused */
+    if (ok && out.r != out.own && (out.n > d->cap || (out.n > 16 && out.n > out.cap / 4))) {
         area_free(d);
         *d = out;
         return 1;

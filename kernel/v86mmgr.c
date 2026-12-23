@@ -59,6 +59,17 @@ static void s_get_xlat(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
+/* Set_Mapping_Info: how many pages of copy buffer (AL at least, AH at
+ * most) and of global mapping (BL, BH, CL) a VxD would like to have, said
+ * before the VMs are made. No answer. The buffer is W98RW.COM's and as
+ * large as it is (our choice); the log tells who wanted more. */
+static void s_mapping_info(struct sregs *f)
+{
+    u32 pages = f->eax & 0xFF;
+    if (pages * 4096 > boot.xlat_len)
+        kprintf("v86mmgr: a VxD asks for a copy buffer of %u pages, there are %u bytes\n", pages, boot.xlat_len);
+}
+
 /* EBX = VM, EAX = segment, ECX = free bytes, EDX = size: taken as given */
 static void s_set_xlat(struct sregs *f)
 {
@@ -143,6 +154,7 @@ void v86mmgr_services(void)
     static u32 tab[0x19];
     static const struct builtin_svc s[] = {
         { 0x00, s_version },
+        { 0x04, s_mapping_info },
         { 0x08, s_alloc_buf },
         { 0x09, s_free_buf },
         { 0x0A, s_get_xlat },

@@ -1029,6 +1029,33 @@ void vm_fpu_switch(u8 *save, u8 *save_valid, const u8 *load, u8 load_valid)
     v->fpu_valid = load_valid;
 }
 
+/* VMCPD's thread states: buf holds or gets the 108 bytes of FNSAVE,
+ * whatever form v's image has. The FPU is nobody's afterwards and each
+ * state is in its image. */
+void vm_fpu_copy(struct vm *v, void *buf, int set)
+{
+    if (!fpu_present)
+        return;
+    __asm__ volatile("clts");
+    if (fpu_owner) {
+        fpu_save(FPU_AT(fpu_owner));
+        fpu_owner->fpu_valid = 1;
+        fpu_owner = NULL;
+    }
+    if (v->fpu_valid)
+        fpu_load(FPU_AT(v));
+    else
+        fpu_fresh();
+    if (set) {
+        __asm__ volatile("frstor %0" :: "m"(*(const u8 (*)[108])buf));
+        fpu_save(FPU_AT(v));
+        v->fpu_valid = 1;
+    } else {
+        __asm__ volatile("fnsave %0" : "=m"(*(u8 (*)[108])buf));
+    }
+    write_cr0(read_cr0() | 8);
+}
+
 /* Before the threads' images move, are cleared or freed, and before a
  * load given to vm_fpu_switch goes: each VM's image goes back to its own
  * place. */

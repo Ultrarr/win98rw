@@ -19,7 +19,7 @@ counts either case as a missing import.
 
 | Kind | Read | Compared with |
 |---|---|---|
-| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM and every built-in VxD: VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, IFSMGR, VCDFSD, VCACHE, CONFIGMG, MMDEVLDR, SHELL, VWIN32, VTD, VKD, VMOUSE, DDRAW, DSOUND), NTKERN.VXD (`ntkern/vxd/ddb.asm`) and VxDs of the pack itself |
+| VxD (LE) | dynamic links (`INT 20h` + device/service dword), own device id from the DDB | services registered in `kernel/*.c` (VMM and every built-in VxD: VPICD, VDMAD, V86MMGR, VXDLDR, VDD, IOS, IFSMGR, VCDFSD, VCACHE, CONFIGMG, MMDEVLDR, PERF, VMCPD, VPOWERD, SHELL, VWIN32, VTD, VKD, VMOUSE, DDRAW, DSOUND), NTKERN.VXD (`ntkern/vxd/ddb.asm`) and VxDs of the pack itself |
 | 16-bit (NE) | module reference table, relocation records | W16HOST built-in modules (`w16/*.c`); entries whose handler is `unimpl` count as missing |
 | Win32 (PE) | import directory | export tables of our built DLLs |
 | Kernel mode (PE .SYS/.MPD) | import directory | NTOSKRNL.EXE, HAL.DLL, and the ReactOS PortCls/KS/DRMK `.spec` exports |
@@ -49,21 +49,21 @@ version information names Microsoft are not examined
 
 | Kind | Judged | Import everything they need |
 |---|---|---|
-| VxD | 300 | 207 |
+| VxD | 300 | 269 |
 | 16-bit `.DRV`/`.DLL` | 233 | 208 |
 | Win32 `.DLL`/`.EXE`/`.CPL` | 483 | 437 |
 | Kernel mode `.SYS`/`.MPD` | 123 | 7 |
 
 Of the 161 [driver folders](survey/driverpack-tables.md#by-class), 153 have
-at least one judged file. All judged files link in 34 folders. These include
-23 display drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA
+at least one judged file. All judged files link in 46 folders. These include
+24 display drivers (`[GFX]_qemu`, `[GFX]_vbemp` (the generic VESA
 driver), `[GFX]_mediagx`, `[GFX]_powervr_pcx1_pcx2`, 3dfx Voodoo 1,
 Voodoo 2, Voodoo Rush and Banshee, Intel 740, Rendition Verite 1000 and
 2200, S3
-Savage 3D, Savage 4, Savage 2000 and Trio3D/2X, `[GFX]_s3_unichrome_k8`,
+Savage 3D, Savage 4, Savage 2000 and Trio3D/2X, Silicon Motion SM712, `[GFX]_s3_unichrome_k8`,
 SiS 559x, 6326 and the unified 3.57 driver, Trident 9320–9753 and
 9385/9382, XGI Volari and Volari Reactor), the AHCI driver
-(`[HDC]_rloew_generic_ahci`) and ten [sound drivers](#sound-41-folders).
+(`[HDC]_rloew_generic_ahci`) and 21 [sound drivers](#sound-41-folders).
 
 Win32 files that import Microsoft's Visual C++ runtime (`MFC42.DLL` and the like)
 count as linking: `make system VCREDIST=1` brings it
@@ -83,8 +83,8 @@ DirectDraw/Direct3D HAL DLL. GDI32 can already run such a driver through
 W16HOST (`W98RW_DISPLAY`, the Cirrus driver), so this is the closest
 class.
 
-Of the judged display files, 517 of 582 link: 44 of 44 display `.DRV`
-files, 48 of 51 other 16-bit files, 86 of 100 VxDs, 337 of 364 Win32
+Of the judged display files, 523 of 582 link: 44 of 44 display `.DRV`
+files, 48 of 51 other 16-bit files, 92 of 100 VxDs, 337 of 364 Win32
 files, 2 of 23 kernel-mode files. Done for them: the DIBENG
 entries (`DIB_StrBlt`, `DIB_ScanLR`, `DIB_GetCharWidth`, `DIB_DibBlt`,
 `DIB_DibBltExt`, `DIB_BitmapBits`), the 16-bit KERNEL local heap and file
@@ -113,8 +113,7 @@ What still blocks:
 1. Video capture (ATI All-in-Wonder, Rage 128): `STREAM.SYS` and
    `DXAPI.SYS` (18 files), left for later.
 2. Single VxDs: the vendors' own devices
-   (PowerVR Kyro, Trident, Cirrus 546x), `PCI` (0043h, 3dfx Voodoo 3/5),
-   `_VWIN32_WaitSingleObject` (GeForce).
+   (PowerVR Kyro, Trident, Cirrus 546x) and `PCI` (0043h, 3dfx Voodoo 3/5).
 3. Win32: `DCIMAN32.DLL`, SETUPAPI INF functions in setup programs,
    `OPENGL32.DLL` for the OpenGL drivers' helper DLLs.
 
@@ -140,7 +139,12 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   ALS1xx and ALS300, C-Media CM8330, ESS ISA, MediaGX, Mozart).
   The VMM services that sound and display VxDs still lacked
   ([section 24](cleanroom/vxd-services.md#24-handlers-v86-pages-time-slices-must-complete-sections))
-  completed SiS 7018.
+  completed SiS 7018. The [device services](cleanroom/vxd-services.md#25-devices-next-to-the-vmm-that-sound-and-display-drivers-use)
+  (`PERF`, `VMCPD`, power handlers, [CONFIGMG's nodes and range lists](cleanroom/configmg.md#6-range-lists),
+  VDMAD scatter/gather, waits, the error box, `ShellExecute`) completed
+  eleven more: Analog Devices AD1812 and AD1815/1816, Aztech 3328,
+  C-Media CM8378, Crystal CS4280 and CS462x, OPTi 924, 929 and 931,
+  Rockwell Riptide and Yamaha SW1000XG. Of the 41 folders 21 are complete.
   This checks imports only. The ESS driver registers its HAL, but
   DirectSound does not use a registered HAL yet ([plan G09](plan/vxd.md#g09-directsound-vxd)).
 
@@ -148,8 +152,7 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
 
 Model: SCSIPORT miniport (`.MPD`) under IOS, or VxD port driver (`.PDR`).
 32 folders need `SCSIPORT.SYS`, which we do not have; 7 need nothing else.
-Others need `APM` (0026h) and debug/string VMM
-services. win98rw reads disks with its own IDE driver in the kernel, so
+win98rw reads disks with its own IDE driver in the kernel, so
 this only matters for machines booting from SATA/SCSI controllers.
 
 ### Network (43 folders), USB 2.0 (1 folder)
@@ -161,13 +164,16 @@ not through WDM.
 ## Most needed, all classes
 
 VxD devices that are not there at all, by number of driver files:
-`APM` 17, `VMCPD` 14. `IFSMGR` (31 before), the DirectDraw
-VxD (17) and the DirectSound VxD (41) are built into the kernel.
+`VCOMM` 7 (modems), 3AB7h 7 (nothing in the packs provides it; ES1370
+[plays without it](DRIVERPACK.md#sound-checks-with-individual-packages)),
+then three files or fewer for each. `IFSMGR` (31 before), the DirectDraw
+VxD (17), the DirectSound VxD (41), the power management device (0026h,
+17) and `VMCPD` (14) are built into the kernel.
 
-VMM and device services: `PERF` 2 and 3 14 each,
-`_CONFIGMG_Enable_DevNode` and `VTD_Get_Date_And_Time` 7 each, then four
-files or fewer for each. Of the VMM only `_Call_On_My_Stack` is missing,
-which one network driver uses. `SHELL_Message` (55), the boot log (31)
+VMM and device services: `_PELDR_*` (2 disk drivers), and one Intel
+network VxD wants `_Call_On_My_Stack` and CONFIGMG 74h. The numbers of
+the VMM that no sound or display driver asks for are listed in
+[VXD-SURVEY.md](VXD-SURVEY.md#the-other-171-numbers). `SHELL_Message` (55), the boot log (31)
 and the VKD's local hot keys (14) were added after this survey's first
 run.
 
@@ -193,9 +199,10 @@ missing; they say nothing about whether a driver that links runs.
 | `SHELL_Message` (0017h service 4) | 34 (55) | SND | Done: DIOCTEST code 7; a sound VxD from BASE (ESS, Yamaha) loading on QEMU or 86Box logs its messages |
 | DirectSound VxD (357Eh) | 32 (41) | SND | DIOCTEST code 8 checks registration. [DSTEST /H on ES1688](plan/vxd.md#g09-directsound-vxd) plays through the registered HAL's primary on 86Box. |
 | Boot log (VMM `Open/Write/Close_Boot_Log`) | 23 (31) | SND | Done: DIOCTEST code 7; the lines reach the kernel log |
-| `APM` VxD (0026h) | 17 (17) | HDC | Only for SATA/RAID boot controllers; APMTEST covers the BIOS side |
+| Power management VxD (0026h) | 17 (17) | HDC, GFX | Done: DEVTEST; APMTEST covers the BIOS side |
 | `VKD_Local_Disable/Enable_Hot_Key` | 14 (14) | SND | Done: DIOCTEST code 7 |
-| `PERF` (0048h), `VMCPD` (0011h) | 9 (14) each | SND | Aureal, Analog Devices, ForteMedia and Creative drivers load; VMCPD answers as on a machine with an FPU |
+| `PERF` (0048h), `VMCPD` (0011h) | 9 (14) each | SND | Done: DEVTEST |
+| CONFIGMG, VDMAD, VTD, VWIN32 and SHELL services | up to 7 files each | SND, GFX | Done: DEVTEST and APPYTEST, the same answers on Windows 98 SE |
 | `STREAM.SYS`, `DXAPI.SYS` | 2 (18) and 2 (4) | GFX | ATI Rage and Rage 128 video capture: left for later |
 | `PCI` (0043h) | 2 (2) | GFX | 3dfx Voodoo 3/5 mini-VDD on 86Box |
 

@@ -45,8 +45,8 @@ case $suite in
         expect=('V86TEST: PASS' 'XMSTEST: PASS' 'EMSTEST: PASS' 'PICTEST: PASS') ;;
     vxd)
         main_boot=("${vxd_boot[@]}")
-        run=('VMTEST /T' 'VXDTEST /T' 'SVCTEST')
-        expect=('VMTEST: PASS' 'VXDTEST: PASS' 'SVCTEST: PASS') ;;
+        run=('VMTEST /T' 'VXDTEST /T' 'SVCTEST' 'DEVTEST')
+        expect=('VMTEST: PASS' 'VXDTEST: PASS' 'SVCTEST: PASS' 'DEVTEST: PASS') ;;
     dpmi)
         run=('DPMITEST /T' 'DPMITEST /T /B' 'DPMITEST /T /K')
         expect=('DPMITEST: PASS' 'dpmi: bad client memory at c0100ff4 \(to be written') ;;

@@ -534,7 +534,7 @@ void prepare_shape(struct dc *d, HBRUSH hb, struct brush_fill *f);  /* for shape
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
 struct span { int x0, x1, y; };
 void gdi_spans(struct dc *d, const struct brush_fill *f, const struct span *v, int n);         /* none over another */
-POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count);   /* mem_free it */
+POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count, const u16 **rows_edge);   /* mem_free it */
 void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch);
 double gdi_pseudo(double x, double y);
 BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch);
@@ -568,6 +568,7 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
             struct stroke *s, struct turns *t);     /* s: f is this pen's ink, else the DC's brush */
 int polygon_area(struct area *a, const POINT *p, const INT *counts, int npoly, int mode);      /* what fill98 fills; 0: no memory */
 int gdi_ell_area(struct area *a, int l, int t, int r, int b, int cw, int ch);                  /* what a brush fills; cw < 0: an ellipse */
+int gdi_ring_area(struct area *a, const RECT *q, const u16 *edge);
 int ellipse_points(struct dc *d, int l, int t, int r, int b, POINT *out, int max);
 
 static inline int lx(struct dc *d, int x) { return lpx(d, x) + d->org_x; }

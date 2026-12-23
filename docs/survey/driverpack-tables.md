@@ -8,7 +8,7 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
-| VxD (LE) | 309 | 300 | 207 |
+| VxD (LE) | 309 | 300 | 269 |
 | 16-bit (NE: .DRV, .DLL) | 312 | 233 | 208 |
 | Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 437 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 7 |
@@ -18,18 +18,16 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Class | Driver folders | Folders with every file complete | Files complete |
 |---|---|---|---|
-| GFX | 41 | 23 | 517 of 582 |
-| HDC | 35 | 1 | 22 of 87 |
+| GFX | 41 | 24 | 523 of 582 |
+| HDC | 35 | 1 | 38 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
 | NIC | 43 | 0 | 4 of 71 |
-| SND | 41 | 10 | 314 of 395 |
+| SND | 41 | 21 | 354 of 395 |
 
 ## VxD devices that are not there at all
 
 | Missing | Files that need it |
 |---|---|
-| APM 0026h | 17 |
-| VMCPD 0011h | 14 |
 | unknown 3AB7h | 7 |
 | VCOMM 002Bh | 7 |
 | PCCARD 097Ch | 3 |
@@ -44,42 +42,11 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Missing | Files that need it |
 |---|---|
-| PERF.2 | 14 |
-| PERF.3 | 14 |
-| CONFIGMG._CONFIGMG_Enable_DevNode | 7 |
-| VTD.VTD_Get_Date_And_Time | 7 |
-| PERF.4 | 4 |
-| VDMAD.VDMAD_Scatter_Lock | 4 |
-| SHELL._SHELL_ShellExecute | 4 |
-| CONFIGMG._CONFIGMG_Query_Remove_SubTree | 4 |
-| VWIN32.VWIN32_SysErrorBox | 4 |
-| CONFIGMG.67 | 3 |
-| VWIN32._VWIN32_WaitSingleObject | 3 |
-| CONFIGMG.64 | 3 |
-| VDMAD.VDMAD_Get_EISA_Adr_Mode | 3 |
-| VDMAD.VDMAD_Set_EISA_Adr_Mode | 3 |
 | VXDLDR._PELDR_GetModuleHandle | 2 |
 | VXDLDR._PELDR_GetEntryPoint | 2 |
-| VDMAD.VDMAD_Scatter_Unlock | 2 |
-| CONFIGMG._CONFIGMG_Get_HW_Prof_Flags | 2 |
-| CONFIGMG.66 | 2 |
-| CONFIGMG._CONFIGMG_Add_ID | 2 |
 | VMM._Call_On_My_Stack | 1 |
 | CONFIGMG.74 | 1 |
-| CONFIGMG._CONFIGMG_Modify_Res_Des | 1 |
-| VTD.VTD_Disable_Trapping | 1 |
-| VTD.VTD_Enable_Trapping | 1 |
-| V86MMGR.V86MMGR_Set_Mapping_Info | 1 |
-| CONFIGMG._CONFIGMG_Register_DevLoader | 1 |
-| CONFIGMG._CONFIGMG_Set_HW_Prof_Flags | 1 |
-| CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data | 1 |
-| CONFIGMG._CONFIGMG_Delete_Range | 1 |
-| CONFIGMG._CONFIGMG_Free_Range_List | 1 |
-| CONFIGMG._CONFIGMG_Set_Bus_Info | 1 |
-| CONFIGMG._CONFIGMG_Read_Registry_Log_Confs | 1 |
-| PAGESWAP.PageSwap_Test_IO_Valid | 1 |
 | VXDLDR._PELDR_GetProcAddress | 1 |
-| VWIN32._VWIN32_WaitMultipleObjects | 1 |
 
 ## 16-bit imports missing from W16HOST
 
@@ -286,7 +253,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[GFX]_s3_savage3d | 12 | 12 |  |
 | base\[GFX]_s3_savage4 | 12 | 12 |  |
 | base\[GFX]_s3_trio3d_2x | 11 | 11 |  |
-| base\[GFX]_siliconmotion_sm712 | 3 | 2 | APM 0026h (device) |
+| base\[GFX]_siliconmotion_sm712 | 3 | 3 |  |
 | base\[GFX]_sis_559x | 5 | 5 |  |
 | base\[GFX]_sis_6326 | 5 | 5 |  |
 | base\[GFX]_trident_3dimage_9x50 | 8 | 7 | unknown 0078h (device) |
@@ -298,34 +265,34 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[HDC]_Initio_inic_162x | 1 | 0 | SCSIPORT.SYS (module) |
 | base\[HDC]_adaptec_ash1205 | 3 | 0 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module), SETUPAPI.DLL!SetupDiGetClassInstallParamsA, SETUPAPI.DLL!SetupDiGetDeviceInstanceIdA |
 | base\[HDC]_adaptec_xx160 | 1 | 0 | SCSIPORT.SYS (module) |
-| base\[HDC]_cmd_64x | 3 | 1 | APM 0026h (device), SCSIPORT.SYS (module) |
+| base\[HDC]_cmd_64x | 3 | 2 | SCSIPORT.SYS (module) |
 | base\[HDC]_highpoint_hpt_302_370_372 | 3 | 2 | SCSIPORT.SYS (module) |
 | base\[HDC]_highpoint_hpt_374 | 3 | 2 | SCSIPORT.SYS (module) |
 | base\[HDC]_initio_inic_9xx | 1 | 0 | SCSIPORT.SYS (module) |
-| base\[HDC]_ite_821x_atapi | 2 | 0 | SCSIPORT.SYS (module), CONFIGMG.67 |
-| base\[HDC]_ite_821x_raid | 2 | 0 | CONFIGMG.67, SCSIPORT.SYS (module) |
-| base\[HDC]_ite_821x_rdc_vortex86 | 2 | 0 | SCSIPORT.SYS (module), CONFIGMG.67 |
+| base\[HDC]_ite_821x_atapi | 2 | 1 | SCSIPORT.SYS (module) |
+| base\[HDC]_ite_821x_raid | 2 | 1 | SCSIPORT.SYS (module) |
+| base\[HDC]_ite_821x_rdc_vortex86 | 2 | 1 | SCSIPORT.SYS (module) |
 | base\[HDC]_jmicron_jmb360 | 2 | 1 | SCSIPORT.SYS (module) |
-| base\[HDC]_promise_fasttrak_sata | 4 | 1 | SETUPAPI.DLL!SetupDiCallClassInstaller, APM 0026h (device), SCSIPORT.SYS (module) |
-| base\[HDC]_promise_fasttrak_sata_373 | 4 | 1 | SETUPAPI.DLL!SetupDiCallClassInstaller, APM 0026h (device), SCSIPORT.SYS (module) |
-| base\[HDC]_promise_sata150_tx | 5 | 3 | APM 0026h (device), SCSIPORT.SYS (module) |
-| base\[HDC]_promise_sataii150 | 5 | 3 | APM 0026h (device), SCSIPORT.SYS (module) |
-| base\[HDC]_promise_ultra133tx2 | 4 | 2 | APM 0026h (device), SCSIPORT.SYS (module) |
+| base\[HDC]_promise_fasttrak_sata | 4 | 2 | SETUPAPI.DLL!SetupDiCallClassInstaller, SCSIPORT.SYS (module) |
+| base\[HDC]_promise_fasttrak_sata_373 | 4 | 2 | SETUPAPI.DLL!SetupDiCallClassInstaller, SCSIPORT.SYS (module) |
+| base\[HDC]_promise_sata150_tx | 5 | 4 | SCSIPORT.SYS (module) |
+| base\[HDC]_promise_sataii150 | 5 | 4 | SCSIPORT.SYS (module) |
+| base\[HDC]_promise_ultra133tx2 | 4 | 3 | SCSIPORT.SYS (module) |
 | base\[HDC]_qlogic_12160 | 1 | 0 | SCSIPORT.SYS (module) |
 | base\[HDC]_qlogic_1280 | 1 | 0 | SCSIPORT.SYS (module) |
 | base\[HDC]_rloew_generic_ahci | 1 | 1 |  |
-| base\[HDC]_silicon_image_sil0680 | 4 | 0 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module), APM 0026h (device), SETUPAPI.DLL!SetupDiGetClassInstallParamsA |
-| base\[HDC]_silicon_image_sil0680_raid | 3 | 0 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module), APM 0026h (device) |
-| base\[HDC]_silicon_image_sil3x12 | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
-| base\[HDC]_silicon_image_sil3x12_nonraid | 5 | 1 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
-| base\[HDC]_silicon_image_sil3x14 | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
-| base\[HDC]_silicon_image_sil3x14_nonraid | 4 | 0 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, APM 0026h (device) |
-| base\[HDC]_sis_18x_raid | 2 | 0 | APM 0026h (device), SCSIPORT.SYS (module) |
+| base\[HDC]_silicon_image_sil0680 | 4 | 1 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module), SETUPAPI.DLL!SetupDiGetClassInstallParamsA, SETUPAPI.DLL!SetupDiGetDeviceInstanceIdA |
+| base\[HDC]_silicon_image_sil0680_raid | 3 | 1 | NTOSKRNL.EXE!wcscspn, SCSIPORT.SYS (module) |
+| base\[HDC]_silicon_image_sil3x12 | 4 | 1 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, SETUPAPI.DLL!SetupDiGetClassInstallParamsA |
+| base\[HDC]_silicon_image_sil3x12_nonraid | 5 | 2 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, SETUPAPI.DLL!SetupDiGetClassInstallParamsA |
+| base\[HDC]_silicon_image_sil3x14 | 4 | 1 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, SETUPAPI.DLL!SetupDiGetClassInstallParamsA |
+| base\[HDC]_silicon_image_sil3x14_nonraid | 4 | 1 | SCSIPORT.SYS (module), NTOSKRNL.EXE!IoIsOperationSynchronous, NTOSKRNL.EXE!IoRegisterFsRegistrationChange, SETUPAPI.DLL!SetupDiGetClassInstallParamsA |
+| base\[HDC]_sis_18x_raid | 2 | 1 | SCSIPORT.SYS (module) |
 | base\[HDC]_sweetlow_mass_storage | 0 | 0 |  |
 | base\[HDC]_sweetlow_nvme | 2 | 1 | SCSIPORT.SYS (module) |
 | base\[HDC]_tekram_dc390 | 1 | 0 | SCSIPORT.SYS (module) |
 | base\[HDC]_uli_m5289_sata | 2 | 1 | SCSIPORT.SYS (module) |
-| base\[HDC]_via_sata_raid | 2 | 0 | APM 0026h (device), VXDLDR._PELDR_GetEntryPoint, VXDLDR._PELDR_GetModuleHandle, SCSIPORT.SYS (module) |
+| base\[HDC]_via_sata_raid | 2 | 0 | VXDLDR._PELDR_GetEntryPoint, VXDLDR._PELDR_GetModuleHandle, SCSIPORT.SYS (module) |
 | base\[MBD]_sweetlow_usb2.0 | 4 | 2 | USBD.SYS (module), WMILIB.SYS (module) |
 | base\[NIC]_3com_3c90x_3c920 | 7 | 0 | NDIS.SYS (module), NETDI (module) |
 | base\[NIC]_3com_3c940 | 4 | 1 | NDIS.SYS (module) |
@@ -370,36 +337,36 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_via_lan | 5 | 0 | NDIS.SYS (module), NETDI (module), SETUPX.319, SETUPAPI.DLL!SetupDiCallClassInstaller |
 | base\[NIC]_via_velocity_gbit | 7 | 0 | NDIS.SYS (module), SETUPX.319, SETUPAPI.DLL!SetupDiCallClassInstaller, SETUPAPI.DLL!SetupDiOpenDevRegKey |
 | base\[NIC]_winbond_w89c940 | 1 | 0 | NDIS.SYS (module) |
-| base\[SND]_analog_devices_ad1812 | 2 | 1 | CONFIGMG._CONFIGMG_Modify_Res_Des |
-| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 6 | PERF.2, PERF.3, PERF.4, VMCPD 0011h (device) |
+| base\[SND]_analog_devices_ad1812 | 2 | 2 |  |
+| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 7 |  |
 | base\[SND]_analog_devices_ad1817 | 3 | 3 |  |
 | base\[SND]_avance_als1xx | 4 | 4 |  |
-| base\[SND]_aztech_3328_pci168 | 7 | 6 | VDMAD.VDMAD_Scatter_Lock, VDMAD.VDMAD_Scatter_Unlock |
+| base\[SND]_aztech_3328_pci168 | 7 | 7 |  |
 | base\[SND]_cmedia_cm8330 | 8 | 8 |  |
 | base\[SND]_crystal_cs423x | 8 | 5 | MMSYSTEM.808, MMSYSTEM.809, unknown 3AB7h (device) |
 | base\[SND]_ess_es1938_solo | 7 | 6 | unknown 3AB7h (device) |
 | base\[SND]_ess_isa_all | 20 | 20 |  |
-| base\[SND]_fortemedia_fm801 | 13 | 10 | MMSYSTEM.701, SETUPX.377, VDMAD.VDMAD_Scatter_Lock, VMCPD 0011h (device) |
-| base\[SND]_gus_pnp | 4 | 1 | MMSYSTEM.707, MMSYSTEM.708, MMSYSTEM.711, MMSYSTEM.401 |
+| base\[SND]_fortemedia_fm801 | 13 | 11 | MMSYSTEM.701, SETUPX.377, SETUPX.344 |
+| base\[SND]_gus_pnp | 4 | 2 | MMSYSTEM.707, MMSYSTEM.708, MMSYSTEM.711, MMSYSTEM.401 |
 | base\[SND]_mediagx | 4 | 4 |  |
 | base\[SND]_mozart_601 | 5 | 5 |  |
-| base\[SND]_opti_924 | 5 | 4 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
-| base\[SND]_opti_929 | 6 | 5 | CONFIGMG._CONFIGMG_Register_DevLoader, CONFIGMG._CONFIGMG_Set_HW_Prof_Flags |
-| base\[SND]_opti_931 | 6 | 5 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
-| base\[SND]_rockwell_riptide_(no_modem) | 17 | 16 | CONFIGMG._CONFIGMG_Delete_Range, CONFIGMG._CONFIGMG_Enable_DevNode, CONFIGMG._CONFIGMG_Free_Range_List, CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data |
+| base\[SND]_opti_924 | 5 | 5 |  |
+| base\[SND]_opti_929 | 6 | 6 |  |
+| base\[SND]_opti_931 | 6 | 6 |  |
+| base\[SND]_rockwell_riptide_(no_modem) | 17 | 17 |  |
 | base\[SND]_sis_7018 | 5 | 5 |  |
 | base\[SND]_via_686 | 4 | 3 | PCCARD 097Ch (device) |
-| base\[SND]_yamaha_dsxg | 10 | 9 | CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, unknown 3AB7h (device) |
+| base\[SND]_yamaha_dsxg | 10 | 9 | unknown 3AB7h (device) |
 | base\[SND]_yamaha_opl3sax | 5 | 4 | DWCFGMG 0034h (device), unknown 3AB7h (device) |
-| base\[SND]_yamaha_sw1000xg | 2 | 1 | VTD.VTD_Get_Date_And_Time |
+| base\[SND]_yamaha_sw1000xg | 2 | 2 |  |
 | extra\[GFX]_3dfx_voodoo_5 | 10 | 9 | PCI 0043h (device) |
 | extra\[GFX]_3dfx_voodoo_banshee | 11 | 11 |  |
 | extra\[GFX]_3dfx_voodoo_rush | 13 | 13 |  |
-| extra\[GFX]_3dlabs_wildcat | 12 | 6 | SETUPAPI.DLL!SetupCloseInfFile, SETUPAPI.DLL!SetupFindFirstLineA, SETUPAPI.DLL!SetupFindNextLine, SETUPAPI.DLL!SetupOpenInfFileA |
-| extra\[GFX]_ali_artx_1 | 7 | 5 | SETUPAPI.DLL!SetupPromptReboot, SHLWAPI.DLL!PathIsFileSpecA, CONFIGMG.66 |
+| extra\[GFX]_3dlabs_wildcat | 12 | 7 | SETUPAPI.DLL!SetupCloseInfFile, SETUPAPI.DLL!SetupFindFirstLineA, SETUPAPI.DLL!SetupFindNextLine, SETUPAPI.DLL!SetupOpenInfFileA |
+| extra\[GFX]_ali_artx_1 | 7 | 6 | SETUPAPI.DLL!SetupPromptReboot, SHLWAPI.DLL!PathIsFileSpecA |
 | extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 19 | ADVAPI32.DLL!ImpersonateLoggedOnUser, ADVAPI32.DLL!CreateProcessAsUserA, SETUPAPI.DLL!SetupDiGetClassDescriptionA, NTOSKRNL.EXE!ZwMapViewOfSection |
 | extra\[GFX]_ati_rage_128 | 46 | 36 | STREAM.SYS (module), DXAPI.SYS (module), NTOSKRNL.EXE!ZwMapViewOfSection, NTOSKRNL.EXE!ZwOpenSection |
-| extra\[GFX]_geforce_7.76 | 34 | 31 | VWIN32._VWIN32_WaitSingleObject, USER.275 |
+| extra\[GFX]_geforce_7.76 | 34 | 33 | USER.275 |
 | extra\[GFX]_matrox_all | 64 | 60 | SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck, ADVAPI32.DLL!ImpersonateSelf |
 | extra\[GFX]_nvidia_riva128 | 11 | 10 | USER.275 |
 | extra\[GFX]_powervr_kyro | 33 | 24 | ADVAPI32.DLL!InitiateSystemShutdownA, OLEAUT32.DLL!411, WININET.DLL (module), unknown 3DF6h (device) |
@@ -407,27 +374,27 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | extra\[GFX]_s3_unichrome_intel | 12 | 11 | ADVAPI32.DLL!SetEntriesInAclA, POWRPROF.DLL (module) |
 | extra\[GFX]_s3_unichrome_k8 | 11 | 11 |  |
 | extra\[GFX]_sis_unified_3.57 | 8 | 8 |  |
-| extra\[GFX]_trident_blade3d_9880 | 19 | 17 | VDMAD.VDMAD_Scatter_Lock, unknown 0078h (device) |
+| extra\[GFX]_trident_blade3d_9880 | 19 | 18 | unknown 0078h (device) |
 | extra\[GFX]_vbemp | 2 | 2 |  |
 | extra\[GFX]_xgi_volari_reactor | 8 | 8 |  |
 | extra\[HDC]_mediagx | 0 | 0 |  |
-| extra\[HDC]_via_ata_pata | 2 | 0 | SCSIPORT.SYS (module), APM 0026h (device), VXDLDR._PELDR_GetEntryPoint, VXDLDR._PELDR_GetModuleHandle |
+| extra\[HDC]_via_ata_pata | 2 | 0 | SCSIPORT.SYS (module), VXDLDR._PELDR_GetEntryPoint, VXDLDR._PELDR_GetModuleHandle, VXDLDR._PELDR_GetProcAddress |
 | extra\[SND]_andrew-hoffman_hdaudio | 1 | 1 |  |
-| extra\[SND]_aureal_vortex_2 | 34 | 23 | VMCPD 0011h (device), VCOMM 002Bh (device), VTD.VTD_Get_Date_And_Time, CONFIGMG._CONFIGMG_Enable_DevNode |
-| extra\[SND]_aureal_vortex_8810 | 36 | 23 | VCOMM 002Bh (device), VMCPD 0011h (device), VTD.VTD_Get_Date_And_Time, CONFIGMG._CONFIGMG_Enable_DevNode |
-| extra\[SND]_aureal_vortex_8820 | 30 | 21 | VMCPD 0011h (device), VTD.VTD_Get_Date_And_Time, VCOMM 002Bh (device), CONFIGMG._CONFIGMG_Enable_DevNode |
+| extra\[SND]_aureal_vortex_2 | 34 | 29 | VCOMM 002Bh (device), OLE32.DLL!CreateDataAdviseHolder, OLE32.DLL!CreateOleAdviseHolder, VCD 000Eh (device) |
+| extra\[SND]_aureal_vortex_8810 | 36 | 28 | VCOMM 002Bh (device), OLE32.DLL!CreateDataAdviseHolder, OLE32.DLL!CreateOleAdviseHolder, WININET.DLL (module) |
+| extra\[SND]_aureal_vortex_8820 | 30 | 26 | VCOMM 002Bh (device), VCD 000Eh (device), OLE32.DLL!CreateDataAdviseHolder, OLE32.DLL!CreateOleAdviseHolder |
 | extra\[SND]_avance_logic_ac97 | 4 | 3 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
 | extra\[SND]_avance_logic_als300 | 3 | 3 |  |
 | extra\[SND]_avance_logic_als4000 | 4 | 3 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
 | extra\[SND]_aztech_waverider_platinum_3d | 14 | 13 | MMSYSTEM.354 |
 | extra\[SND]_cmedia_cm8329 | 2 | 1 | PCCARD 097Ch (device) |
 | extra\[SND]_cmedia_cm8338 | 12 | 10 | MMSYSTEM.801, MMSYSTEM.804, MMSYSTEM.404, MMSYSTEM.405 |
-| extra\[SND]_cmedia_cm8378 | 11 | 10 | SHELL._SHELL_ShellExecute |
-| extra\[SND]_creative_sblive | 15 | 11 | MMSYSTEM.421, MMSYSTEM.514, MMSYSTEM.804, PERF.2 |
-| extra\[SND]_creative_sbpci128 | 7 | 6 | PERF.2, PERF.3, VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
-| extra\[SND]_crystal_cs4280 | 24 | 19 | PERF.2, PERF.3, VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
-| extra\[SND]_crystal_cs462x | 22 | 17 | PERF.2, PERF.3, VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
-| extra\[SND]_ensoniq_ES1370 | 10 | 8 | PERF.2, PERF.3, VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
-| extra\[SND]_trident_4dwave | 11 | 9 | VMCPD 0011h (device), COMMCTRL.159, GDI.377, KERNEL.55 |
+| extra\[SND]_cmedia_cm8378 | 11 | 11 |  |
+| extra\[SND]_creative_sblive | 15 | 13 | MMSYSTEM.421, MMSYSTEM.514, MMSYSTEM.804, FXSRV.DLL (module) |
+| extra\[SND]_creative_sbpci128 | 7 | 6 | unknown 3AB7h (device) |
+| extra\[SND]_crystal_cs4280 | 24 | 24 |  |
+| extra\[SND]_crystal_cs462x | 22 | 22 |  |
+| extra\[SND]_ensoniq_ES1370 | 10 | 8 | unknown 3AB7h (device) |
+| extra\[SND]_trident_4dwave | 11 | 10 | COMMCTRL.159, GDI.377, KERNEL.55, KERNEL.56 |
 | extra\[SND]_via_vinyl_ac97 | 1 | 1 |  |
 | extra\[SND]_zoltrix_av306 | 2 | 1 | PCCARD 097Ch (device) |
