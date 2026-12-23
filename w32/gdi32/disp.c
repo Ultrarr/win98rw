@@ -479,6 +479,17 @@ static void display_owner(int on)
         owner(on, on ? screen.bits : NULL, on ? (DWORD)(screen.pitch * screen.h) : 0);
 }
 
+/* the driver moved the frame buffer (drv.c) */
+void disp_moved(void) { display_owner(1); }
+
+/* VDD_GET_DISPLAY_CONFIG answers w x h x bpp from now on */
+static int vdd_mode(int w, int h, int bpp)
+{
+    if (display_mode)
+        return display_mode((DWORD)w, (DWORD)h, (DWORD)bpp) != 0;
+    return display_depth && display_depth((DWORD)bpp);
+}
+
 void disp_init(void)
 {
     if (screen_ready)
@@ -504,7 +515,14 @@ void disp_init(void)
         get_font(3, font8, 128 * 8);
         get_font(4, font8 + 128 * 8, 128 * 8);
     }
-    if (on && drv_init()) {
+    /* The driver's Enable asks the VDD for the mode. The kernel's own
+     * default is only the W98RW_VIDEO of its start. */
+    if (on)
+        vdd_mode(w, h, bpp);
+    int by_driver = on && drv_init();
+    if (on && !by_driver && display_depth)
+        display_depth(0);
+    if (by_driver) {
         mode_set = 1;
     } else if (on && rm_int && xfer && map_phys &&
                (vbe_mode(disp_find(w, h, bpp)) || vbe_mode(disp_find(w, h, 8)) || vbe_mode(disp_find(640, 480, bpp)) ||
@@ -574,14 +592,6 @@ static struct surf native_desk;
 int disp_hosted(void)
 {
     return drv_on || native_desk.bits;
-}
-
-/* VDD_GET_DISPLAY_CONFIG answers w x h x bpp from now on */
-static int vdd_mode(int w, int h, int bpp)
-{
-    if (display_mode)
-        return display_mode((DWORD)w, (DWORD)h, (DWORD)bpp) != 0;
-    return display_depth && display_depth((DWORD)bpp);
 }
 
 /* The driver could not set a mode, not even the old one: VBE. */

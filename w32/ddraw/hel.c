@@ -59,7 +59,7 @@ struct vblock { DWORD off, size; int used; struct surface *owner; };
 static struct vblock block0[64], *blocks = block0;
 static int nblocks, max_blocks = 64;
 #define VRAM_GRAIN 4                    /* sizes and starts, as SE places 33x7 then 1x1 */
-static DWORD heap_start, heap_end;
+static DWORD heap_start, heap_end;      /* modulo 2^32: a heap can lie below the visible page (3dfx) */
 static DWORD rect_pitch;
 
 static void set_heap(DWORD start, DWORD end, const VIDMEM *rect)
@@ -88,7 +88,7 @@ static void set_heap(DWORD start, DWORD end, const VIDMEM *rect)
 void hel_publish_heaps(void)
 {
     int n = 0;
-    if (heap_end > heap_start)
+    if (heap_end != heap_start)
         heap_list[n++] = heap_desc;
     nonlocal_index = -1;
     if (agp_heap()) {
@@ -108,12 +108,13 @@ static void heap_reset(void)
 }
 
 /* a driver's own description of video memory (native.c): the heap is
- * [start, end) after disp.fb, and the card's memory ends there */
+ * [start, end) after disp.fb, and the card's memory ends there, or
+ * before disp.fb, which then ends the card's memory itself */
 void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect)
 {
-    if (end <= start)
+    if ((LONG)(end - start) <= 0)
         end = start = heap_start;
-    disp.vram_size = end;
+    disp.vram_size = (LONG)start < 0 ? (DWORD)(disp.pitch * disp.h) : end;
     set_heap(start, end, rect);
 }
 
@@ -274,7 +275,7 @@ typedef struct {
 
 static int our_heap(const VIDMEM *v)
 {
-    return !rect_pitch && v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && v->fpStart == heap_desc.fpStart && heap_end > heap_start;
+    return !rect_pitch && v && !(v->dwFlags & VIDMEM_ISRECTANGULAR) && v->fpStart == heap_desc.fpStart && heap_end != heap_start;
 }
 
 static FLATPTR heap_take(DWORD size, DWORD align)
@@ -993,6 +994,17 @@ static int init_display(void)
     dbgout("ddraw: HEL on %dx%dx%d, %d modes, %u KiB video memory, %s blitters\n",
            disp.w, disp.h, disp.bpp, nmodes, disp.vram_size >> 10, cpu_name);
     return 1;
+}
+
+/* GDI32's frame buffer after the driver's DDCREATEDRIVEROBJECT, which may
+ * have moved it (drv.c) */
+void hel_follow_primary(void)
+{
+    struct w98rw_disp next;
+    if (disp_info(&next) && next.w == disp.w && next.h == disp.h && next.bpp == disp.bpp) {
+        disp.fb = next.fb;
+        dd_gbl.fpPrimaryOrig = (FLATPTR)disp.fb;
+    }
 }
 
 /* Select the callbacks on first open or after GDI changed its desktop.

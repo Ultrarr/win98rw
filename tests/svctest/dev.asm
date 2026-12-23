@@ -114,6 +114,8 @@ v86_api:
         RSVC    VMCPD_Set_Thread_State, 06h, 11h
 
         RSVC    VPOWERD_Get_Version_r, 00h, 26h
+        CSVC    _PCI_Read_Config, 01h, 43h
+        CSVC    _PCI_Write_Config, 02h, 43h
         CSVC    _VPOWERD_Get_APM_BIOS_Version, 01h, 26h
         CSVC    _VPOWERD_Get_Power_Management_Level, 02h, 26h
         CSVC    _VPOWERD_Get_Power_Status, 07h, 26h

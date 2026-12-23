@@ -1421,7 +1421,9 @@ allocates a flat code and data selector at boot. The 16-bit display
 driver runs USE32 code on them and calls `ATI2CQAG.DLL`, which reads the
 VxD's data, writes pages the VxD allocated and draws through the frame
 buffer address the mini-VDD returns. Our kernel's own memory stays
-closed. The kernel logs `vmm: a VxD gave ring 3 a flat selector`.
+closed. The kernel logs `vmm: ring 3 has a flat selector`. A Win16
+driver that takes the LDT's selector ([3dfx.md](3dfx.md#2-the-ms-dos-entry))
+opens the same memory.
 
 ## 14. Services of the driver pack's display VxDs
 
@@ -1511,7 +1513,7 @@ failed growth over the borrowed page, size and release.
 | 56h, 57h `_PageLock`, `_PageUnLock` | hMem, nPages, PageOff, flags | the same for allocated memory |
 | 61h `_CopyPageTable` | LinPgNum, nPages, PageBuf, flags | one page table entry per page into PageBuf; nonzero |
 | 67h `_PageCheckLinRange` | HLinPgStart, nPages, flags | how many of the pages may be used |
-| 6Ch `_MapPhysToLinear` | physical byte address, byte count, flags | linear address with the original offset within the page. A count of 0 maps one byte: Windows 98 SE returned a nonzero address for (F0000000h, 0) on RV100, and ATI2VXAG skips its register setup when it gets 0 |
+| 6Ch `_MapPhysToLinear` | physical byte address, byte count, flags | linear address with the original offset within the page. The pages are open to ring 3 (SE, SVCTEST). A count of 0 maps one byte: Windows 98 SE returned a nonzero address for (F0000000h, 0) on RV100, and ATI2VXAG skips its register setup when it gets 0 |
 | 6Fh `_GetDemandPageInfo` | pDemandInfoStruc, flags | fills `DemandInfoStruc` (16 dwords: total, physical, free, unlocked, linear base, total free, fault and paging counters, paging file, committed, reserved) |
 | 6Eh `_SelectorMapFlat` | VM, selector, flags | the selector's base, -1 if invalid |
 | 60h `_ModifyPageBits`, 5Eh `_PhysIntoV86` | (VM pages) | see [24.4](#244-v86-pages) |
@@ -1595,7 +1597,8 @@ clear); `Time_Slice_Sleep` runs what is due and returns.
 | 158h `_LocalizeSprintf(buf, table, number, ...)` | message `number` (from 1) of the driver's own table, formatted into buf; the length, 0 for a number not in the table. The table is what the DDK's `msgmacro.inc` makes: count, address of the texts, version (dwords), then a word per message, its text's offset |
 | 159h `_LocalizeStackSprintf(table, number, ...)` | the same message left on the caller's stack. The high word of `number` is how many bytes the caller pushed (0Ch with one argument). On return ESP is below the text: [ESP] is what to add to ESP to drop the text and the arguments, [ESP+4] the text's length, EAX = ESP+8 the text; the other registers are kept (registers and stack before and after VFAT's call, observed on Windows 98 SE; TESTVXD) |
 | 173h `_Assert_Range` | nonzero |
-| 12Dh `_Debug_Printf_Service`, 0F3h `_Trace_Out_Service`, 0F4h `_Debug_Out_Service`, 0F5h `_Debug_Flags_Service`, 0E2h `Clear_Mono_Screen`, 0E4h `Out_Mono_String` | logged in test mode or nothing |
+| 12Dh `_Debug_Printf_Service`, 0F3h `_Trace_Out_Service`, 0F4h `_Debug_Out_Service`, 0E2h `Clear_Mono_Screen`, 0E4h `Out_Mono_String` | logged in test mode or nothing |
+| 0F5h `_Debug_Flags_Service(flags)` | nothing. The service takes the argument off the stack itself, although its name has the underscore of a cdecl one; EAX and the carry flag stay (SE, SVCTEST) |
 | 0C1h `Test_Debug_Installed`, 0C4h `In_Debug_Chr` | ZF set: no debugger, no character |
 | 166h, 167h `Get/Set_Thread_Win32_Pri` | 8 (our choice), nothing |
 | 1Dh `Map_Lin_To_VM_Addr` | EAX linear, ECX limit: CX:EDX = segment and offset in the first megabyte, CF otherwise |
@@ -2501,7 +2504,25 @@ Ours looks like a message box; SE draws a white box without a title bar.
 Outside application time the box comes up later and the default button is
 the answer at once (our choice).
 
-### 25.7 Not there
+### 25.7 PCI
+
+The PCI bus device (0043h). The Voodoo 3's mini-VDD looks for a device
+on all 256 buses with `_PCI_Read_Config`. The arguments were seen in
+its calls, the answers come from a probe VxD on SE. Both services are
+cdecl.
+
+| Service | Result |
+|---|---|
+| 0 `PCI_Get_Version` | EAX = 040Ah, the flags stay |
+| 1 `_PCI_Read_Config(bus, devfn, offset)` | EAX = the configuration space from the offset to the end of its DWORD, all ones above: offset 1 of a card 0005121Ah gives FF000512h, no card FFFFFFFFh |
+| 2 `_PCI_Write_Config(bus, devfn, offset, value)` | EAX = 1, also where there is no device. The low bytes of the value go to the offset and up to the end of its DWORD |
+
+`devfn` is the device number times eight plus the function. Only the low
+byte of `bus`, `devfn` and `offset` counts: bus 100h is bus 0. Without a
+PCI bus reads give all ones and writes 0 (our choice). Service 3 is not
+implemented.
+
+### 25.8 Not there
 
 Named by a driver of the packs and left out on purpose:
 
@@ -2510,14 +2531,13 @@ Named by a driver of the packs and left out on purpose:
   modem VxDs; with VCOMM.
 - VXDLDR 08h–0Bh (`_PELDR_*`): loads PE miniport drivers for disk
   controllers; disks are the kernel's own.
-- PCCARD (097Ch), DWCFGMG (0034h) and the PCI device (0043h) of two
-  3dfx VxDs.
+- PCCARD (097Ch) and DWCFGMG (0034h).
 - Devices that come with another driver of the same maker, and 3AB7h,
   which six sound VxDs look for and nothing in the packs provides.
 
-### 25.8 Check
+### 25.9 Check
 
-DEVTEST ([configmg.md](configmg.md#9-check)) for 25.1 to 25.5, APPYTEST
+DEVTEST ([configmg.md](configmg.md#9-check)) for 25.1 to 25.5 and 25.7, APPYTEST
 ([section 21.4](#214-check)) for 25.6. On SE DEVTEST runs like SVCTEST
 ([section 24.7](#247-check)).
 

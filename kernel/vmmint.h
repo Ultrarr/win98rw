@@ -29,6 +29,8 @@ struct cregs { u32 eax, ebx, ecx, edx, esi, edi, ebp; };
 u32 vmm_handle(struct vm *v);               /* VM handle (control block) */
 struct vm *vmm_vm_of(u32 handle);           /* NULL if not a live VM */
 u32 vmm_call(u32 proc, struct cregs *c);    /* call VxD code; returns EFLAGS */
+void *vmm_guard_swap(void *g);              /* another kernel stack runs: its calls into the mini-VDD */
+int vmm_mini_failed(void);                  /* the display driver's mini-VDD is not called any more */
 u32 vmm_thunk(u32 id, void (*h)(struct sregs *));
 int vmm_hook_v86_int(u32 vec, u32 proc);    /* Hook_V86_Int_Chain: 0 if there is no memory */
 int vmm_v86_callback(u32 proc, u32 ref, u32 *addr);  /* Allocate_V86_Call_Back: 0 if none is left */
@@ -81,7 +83,9 @@ u32 apm_version(void);              /* 0: no APM BIOS in use */
 u32 apm_call(u32 ax, u32 bx, u32 cx, struct apm_regs *a);  /* 0 or 100h | the BIOS's code */
 u32 apm_sleep(u32 state, int flush);    /* 1 standby, 2 suspend; back when the machine woke */
 extern struct ddb perf_ddb, vmcpd_ddb, vpowerd_ddb;
-extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb, vdd_ddb;
+extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb, vdd_ddb, pci_ddb;
+void pcivxd_services(void);
+#define TAB_FN(tab, n, fn) ((tab)[n] = (u32)(fn))   /* a cdecl service */
 void vdd_services(void);
 void vdd_report(void);
 int vdd_registering(void);
@@ -102,6 +106,7 @@ u32 configmg_node_info(u32 dn, u32 *status, u32 *problem, void *cmconfig);  /* v
 u32 configmg_display_node(char *driver, u32 cap);
 struct rkey *configmg_display_key(char *id, u32 cap);   /* its driver's DEFAULT key and device id, or NULL */
 void configmg_display_failed(void);         /* the node's problem: its driver did not start */
+const char *file_base(const char *p);       /* dispdrv.c: a path's file name */
 const char *dispdrv_begin(void);            /* dispdrv.c: the installed driver's mini-VDD to load, or NULL */
 void dispdrv_end(const char *const *files, u32 n);
 int vmm_write_file(const char *path, const char *data, u32 len);    /* small files, at boot */

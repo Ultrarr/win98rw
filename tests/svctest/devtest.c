@@ -753,8 +753,32 @@ void crit_init(void)
     line("V86MMGR_Set_Mapping_Info: back", 0);
 }
 
+u32 _PCI_Read_Config(u32 bus, u32 devfn, u32 offset);
+u32 _PCI_Write_Config(u32 bus, u32 devfn, u32 offset, u32 value);
+
+/* the first display card of bus 0 */
+static void pci_tests(void)
+{
+    u32 d = 0;
+    while (d < 0x100 && (_PCI_Read_Config(0, d, 0) == ~0u || _PCI_Read_Config(0, d, 0x0B) != 0xFFFFFF03u))
+        d++;
+    line("a PCI display card: found", 1, d < 0x100);
+    if (d == 0x100)                     /* an ISA machine */
+        return;
+    u32 id = _PCI_Read_Config(0, d, 0), irq = _PCI_Read_Config(0, d, 0x3C);
+    u32 odd = _PCI_Read_Config(0, d, 1), high = _PCI_Read_Config(0x100, d + 0x100, 0x102);
+    line("its ID from offset 1, and from 102h of bus 100h", 2, odd == (id >> 8 | 0xFF000000u), high == (id >> 16 | 0xFFFF0000u));
+    WANT(odd == (id >> 8 | 0xFF000000u) && high == (id >> 16 | 0xFFFF0000u));
+    u32 w = _PCI_Write_Config(0, d, 0x3C, 0xFFFFFFA5u), now = _PCI_Read_Config(0, d, 0x3C);
+    line("the interrupt line: write, read back", 2, w, now == ((irq & ~0xFFu) | 0xA5));
+    WANT(w == 1 && now == ((irq & ~0xFFu) | 0xA5));
+    _PCI_Write_Config(0, d, 0x3C, irq);
+    WANT(_PCI_Read_Config(0, d, 0x3C) == irq);
+}
+
 void init_complete(void)
 {
+    pci_tests();
     vdmad_tests();
     small_tests();
     perf_tests();
