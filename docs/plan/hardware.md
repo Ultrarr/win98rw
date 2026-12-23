@@ -49,7 +49,7 @@ Done:
   [cleanroom/apm.md](../cleanroom/apm.md)): the battery's charge, standby
   and suspend, `WM_POWERBROADCAST`. Checked in QEMU, whose BIOS has no
   battery and comes straight back from standby.
-- The [setup medium](../SETUP.md) (#PRNUM): `setup.iso` for a CD or a USB
+- The [setup medium](../SETUP.md) (#666): `setup.iso` for a CD or a USB
   stick installs on a partition that exists, for a disk that cannot be
   written on another computer.
 
@@ -81,7 +81,7 @@ Keep these results separate from the earlier benchmark tables.
 
 | ID | State | Next result |
 |---|---|---|
-| J01 | Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)) | The [simple installer](../SETUP.md) from a CD or a USB stick: copies the system to a formatted FAT16 or FAT32 partition, shows and keeps what it replaces, makes the disk start, finds drivers when the medium has the pack. Checked by `make test-setup` in QEMU and on three Award BIOSes in 86Box. |
+| J01 | Done ([#666](https://github.com/Ultrarr/win98rw/pull/666)) | The [simple installer](../SETUP.md) from a CD or a USB stick: copies the system to a formatted FAT16 or FAT32 partition, shows and keeps what it replaces, makes the disk start, finds drivers when the medium has the pack. Checked by `make test-setup` in QEMU and on three Award BIOSes in 86Box. |
 | J02 | Not started, needs a decision | The full installer: partitioning, formatting, a choice of components, an update that keeps the registry and the settings. |
 
 Use copies of virtual disks. Exercise early boot failure reporting,
