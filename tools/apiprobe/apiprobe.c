@@ -1220,6 +1220,12 @@ void WINAPI start(void)
         protect();
     if (group(cmd, "drives"))
         drives();
+    if (group(cmd, "share"))
+        shares(me);
+    if (group(cmd, "attr"))
+        attrs();
+    if (group(cmd, "view"))
+        views();
     if (group(cmd, "subst"))
         subst();
     if (group(cmd, "levels"))

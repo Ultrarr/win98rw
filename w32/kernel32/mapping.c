@@ -136,8 +136,7 @@ EXPORT HANDLE WINAPI CreateFileMappingA(HANDLE file, LPSECURITY_ATTRIBUTES sa, D
         u32 fs = GetFileSize(file, NULL);
         if (fs == INVALID_FILE_SIZE)
             return NULL;
-        u32 kh = k32_kio_handle(file), none = 0;
-        if (m->writable && kh && kio_call(W98RW_FS_WRITE, &kh, &none, NULL, NULL, NULL)) {
+        if (m->writable && !kio_writable(file)) {
             SETERR(ERROR_INVALID_PARAMETER);    /* not opened for writing */
             return NULL;
         }

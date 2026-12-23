@@ -63,23 +63,44 @@ static char who(HMODULE h)
     return f ? (char)f() : '-';
 }
 
+/* The Windows and the system folder, with a '\\' at the end. A test disk of
+ * win98rw (make test-dlls) has KERNEL32 and the other DLLs in C:\\. */
+static char win_dir[MAX_PATH], sys_dir[MAX_PATH];
+static void folders(void)
+{
+    char *w = win_dir;
+    GetSystemDirectoryA(sys_dir, sizeof sys_dir - 1);
+    lstrcatA(sys_dir, "\\");
+    int n = GetModuleFileNameA(GetModuleHandleA("KERNEL32.DLL"), w, sizeof win_dir);
+    while (n && w[n - 1] != '\\')
+        n--;
+    w[n] = 0;
+    if (starts(w, sys_dir)) {           /* Windows 98's own */
+        GetWindowsDirectoryA(w, sizeof win_dir - 1);
+        lstrcatA(w, "\\");
+    }
+}
+
 /* the file of a module, without what differs between the two systems */
 static const char *file_of(HMODULE h)
 {
-    static char b[2][300];
+    static char b[2][300], out[2][300];
     static int k;
     char *p = b[k ^= 1];
     p[0] = 0;
+    if (!win_dir[0])
+        folders();
     if (!GetModuleFileNameA(h, p, 290))
         return "(none)";
     if (starts(p, TOP))
         return p + sizeof TOP - 1;
-    if (who(h) == '-' && starts(p, "C:\\WINDOWS\\")) {
+    if (starts(p, sys_dir) || starts(p, win_dir)) {
         char *e = p + lstrlenA(p);
         while (e > p && e[-1] != '\\')
             e--;
-        *--e = '*';                     /* the Windows or the system folder */
-        return e;
+        lstrcpyA(out[k], who(h) == '-' ? "*" : starts(p, sys_dir) ? "C:\\WINDOWS\\SYSTEM\\" : "C:\\WINDOWS\\");
+        lstrcatA(out[k], e);            /* '*': either folder */
+        return out[k];
     }
     return p;
 }
@@ -255,8 +276,13 @@ static void relative(void)
 /* where a name without a path is found, best place first */
 static void order(void)
 {
-    static const char *const at[] = { TOP "SDLL.DLL", ONE "SDLL.DLL", "C:\\WINDOWS\\SYSTEM\\SDLL.DLL",
-                                      "C:\\WINDOWS\\SDLL.DLL", TWO "SDLL.DLL" };
+    static char in_sys[MAX_PATH], in_win[MAX_PATH];
+    static const char *const at[] = { TOP "SDLL.DLL", ONE "SDLL.DLL", in_sys, in_win, TWO "SDLL.DLL" };
+    folders();
+    CreateDirectoryA("C:\\WINDOWS", NULL);     /* a test disk has none */
+    CreateDirectoryA("C:\\WINDOWS\\SYSTEM", NULL);
+    lstrcatA(lstrcpyA(in_sys, sys_dir), "SDLL.DLL");
+    lstrcatA(lstrcpyA(in_win, win_dir), "SDLL.DLL");
     SetEnvironmentVariableA("PATH", "C:\\DLLPRB\\TWO");
     cd(TOP "ONE");
     for (int i = 0; i < 5; i++)
@@ -623,47 +649,39 @@ static void read_out(void)
     text[n] = 0;
 }
 
-/* line by line against what Windows 98 SE gave ("ours:" in front of a line:
- * what win98rw gives where it differs on purpose from the line before) */
+/* line by line against what win98rw is to give (dllref.h): the lines of
+ * Windows 98 SE, and those that differ from it on purpose */
 static void compare(int c)
 {
     const char *r = c < (int)(sizeof refs / sizeof refs[0]) ? refs[c] : "";
-    char *t = text;
-    int miss = 0;
-    while (*t || *r) {
+    if (!r)                             /* it depends on the machine */
+        return;
+    for (char *t = text; *t || *r;) {
+        while (*r == '-') {
+            while (*r++ != '\n')
+                ;
+        }
         char *e = t;
-        const char *q = r, *o = 0;
+        const char *want = *r ? r + 1 : r;
+        int n = 0;
         while (*e && *e != '\r')
             e++;
-        int more = *e != 0;
-        *e = 0;
-        int n = 0;
-        while (q[n] && q[n] != '\n')
+        while (want[n] && want[n] != '\n')
             n++;
-        const char *next = q + n + (q[n] == '\n');
-        if (starts(next, "ours:")) {
-            o = next + 5;
-            next = o;
-            while (*next && *next != '\n')
-                next++;
-            next += *next == '\n';
-        }
-        const char *want = o ? o : q;
-        int i = 0;
-        while (t[i] && want[i] == t[i])
+        int more = *e != 0, i = 0;
+        *e = 0;
+        while (i < n && t[i] == want[i])
             i++;
-        if (t[i] || (want[i] && want[i] != '\n')) {
-            miss++;
+        if (i < n || t[i]) {
+            bad++;
             note("DLLPROB: differs: ");
             note(t);
             note("\r\n");
         }
         t = more ? e + 2 : e;
-        r = next;
+        r = want[n] ? want + n + 1 : want + n;
     }
-    bad += miss;
 }
-
 
 DWORD WINAPI start(void *arg)
 {

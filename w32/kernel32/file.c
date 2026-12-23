@@ -765,6 +765,14 @@ static int kio_info(u32 kh, struct kinfo *ki)
     return (int)kio_call(W98RW_FS_INFO, &kh, NULL, NULL, ki, NULL);
 }
 
+/* file was opened with write access, as far as the kernel knows */
+int kio_writable(HANDLE file)
+{
+    struct kinfo ki;
+    u32 kh = kio_of(file), mode = 2;
+    return !kh || kio_call(W98RW_FS_INFO, &kh, NULL, &mode, &ki, NULL) || (mode & 3);
+}
+
 EXPORT DWORD WINAPI GetFileSize(HANDLE h, LPDWORD high)
 {
     u32 kh = kio_of(h);

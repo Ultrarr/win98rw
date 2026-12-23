@@ -3063,7 +3063,8 @@ static void int26_hook(struct regs *r) { abs_io(r, 1); }
  *        EDX is the total size hint, cleared if the cache drained.
  *  425h  EBX handle, ECX distance, EDX origin (0 start, 1 here, 2 end)
  *        -> ECX the new position
- *  426h  EBX handle, ESI -> struct kinfo
+ *  426h  EBX handle, ESI -> struct kinfo; EDX = the open mode (a file on
+ *        a drive of our own, else EDX stays)
  *  427h  EBX handle, ECX date << 16 | time: the time stamp
  *  428h  ESI path, EBX 0 attributes (-> ECX, EDX size, EDI date << 16 |
  *        time), 1 set attributes ECX, 2 delete, 3 make directory,
@@ -3720,6 +3721,7 @@ void kfs_vendor_call(struct regs *r)
         ki->drive = vols[f->vol].drive;
         ki->serial = vols[f->vol].serial;
         ki->index = f->pos.sec << 4 | f->pos.off / 32;
+        r->edx = h->mode;
         break;
     }
     case W98RW_FS_SET_TIME: {

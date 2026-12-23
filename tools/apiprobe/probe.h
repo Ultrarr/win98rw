@@ -12,6 +12,9 @@ const char *err(void);
 #define CLR SetLastError(0x5A5A)
 
 void drives(void);                          /* drives.c */
+void shares(const char *me);                 /* files.c */
+void attrs(void);
+void views(void);
 void protect(void);                         /* protect.c */
 void subst(void);                           /* subst.c */
 void levels(const char *me);                /* levels.c */
