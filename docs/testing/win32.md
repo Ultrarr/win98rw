@@ -2026,7 +2026,7 @@ What SE does:
 
 Still different, with the reason:
 
-- **The input state** ([H20](../plan/win32.md#h-stability-and-compatibility)), 18 of the 28. When the test's thread is in the
+- **The input state** ([H20](../plan/win32.md#h-stability-and-compatibility), deferred), 18 of the 28. When the test's thread is in the
   background, SE activates its windows without `EVENT_SYSTEM_FOREGROUND`, or marks them active
   without a message. Here the active window is the foreground window, so the event comes, and hiding or destroying
   it activates another one.
