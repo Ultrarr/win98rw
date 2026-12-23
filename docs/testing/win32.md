@@ -1424,6 +1424,56 @@ an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `Get
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
 
+### List boxes and combo boxes
+
+GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down
+what a program sees of a LISTBOX and a COMBOBOX: notifications in their order, return values, the selected item,
+the anchor, the caret and the top item after every key and click, `WM_MEASUREITEM`, `WM_DRAWITEM`, `WM_COMPAREITEM` and
+`WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 92 texts has to be the one in
+[lists-se.h](../../tests/guitest/lists-se.h), which Windows 98 SE gave. The texts hold places and
+counts of rows, so they are only compared where the fonts are as high as SE's (System 16, MS Sans Serif 13): not on the
+system disk. There the menu widths of check 237 and the tree view's part of check 265 are left out too.
+
+`make build/LISTTEST.EXE` builds the checks alone and prints every text to port E9. On SE run it from
+StartUp and require `LISTTEST: done`. After a change of the texts make `lists-se.h` again from SE's lines.
+
+What the texts show, beyond the documentation:
+
+- A new selection is on the screen before `LBN_SELCHANGE`: items are drawn while the key or the click is handled,
+  not at the next `WM_PAINT`.
+- `LBS_NOSEL` behaves as a single selection. A double click never selects. `LB_SETSEL` with `FALSE` moves neither
+  the caret nor the anchor.
+- `LB_SETITEMHEIGHT` takes 1 to 255, `CB_SETITEMHEIGHT` for the field 0 to 255. `WM_SETFONT` leaves the rows of an owner-drawn list alone.
+- `CB_SETCURSEL` while the list is dropped counts as the user's: closing it reports the selection. A list that drops
+  scrolls to the selected item before it gets its size.
+- A combo box always has `CBS_HASSTRINGS` unless it is owner-drawn. Its list has the class `ComboLBox`, and its
+  owner is the combo box.
+- `UpdateWindow` paints the child windows too.
+- Sorted lists use `CompareString`: [letters, then accents, then case](../NLS.md), hyphens and apostrophes last.
+
+Wine's `user32:listbox` has 82 failures (before 436, SE 120) and `user32:combo` 35 (125, SE 57). Most of
+what is left are messages with Unicode strings, which SE fails as well. `LB_SETCOUNT` is not
+copied exactly: SE refuses it once items have data, we allow it.
+
+Time to fill a list, 486 build, QEMU `-icount shift=5`, ms:
+
+| 2000 items | Before | Now | SE |
+|---|---:|---:|---:|
+| Visible list | 2771 | 182 | 729 |
+| Redraw off | 2758 | 96 | 149 |
+| Hidden | 749 | 124 | 172 |
+| Sorted, visible | 3386 | 888 | 1014 |
+| Sorted, redraw off | 3386 | 801 | 514 |
+| Several columns | 731 | 127 | 675 |
+| Combo box | 763 | 142 | 184 |
+| Combo box, sorted | 1391 | 847 | 550 |
+| 300 deletes at the top | 368 | 77 | 693 |
+| 200 lines scrolled | 207 | 194 | 170 |
+| 50 pages down | 91 | 192 | 136 |
+
+`SetScrollInfo` draws only what has changed of a window's bar, or nothing. A page down
+costs more than before because it is on the screen when the key returns, as on SE.
+
 ### Common controls
 
 GUITEST check 265 ([commctl.c](../../tests/guitest/commctl.c)) writes down what COMCTL32's image lists and

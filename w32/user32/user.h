@@ -51,6 +51,8 @@ struct wnd {
     int shell;                      /* announced to the shell hook (taskbar) */
     SCROLLINFO sbi[2];              /* SB_HORZ, SB_VERT (a SCROLLBAR control uses [0]) */
     unsigned char sbflags[2];       /* ESB_DISABLE_* of each bar */
+    short sbthumb[2][2];            /* as last drawn: where the thumb starts and ends in the bar; */
+    unsigned char sbseen[2];        /* 0: not known, else 1 + the disabled arrows, 80h: a thumb */
     unsigned char sbmade;           /* the window bars' info exists (the first Set*, as Windows 98) */
     void *mdi;                      /* an MDI client's state (mdi.c), not in its extra bytes */
     DWORD pid;                      /* the process that made it (desktop: 0) */
@@ -230,6 +232,15 @@ const char *ui_text(int id, WORD lang);
 const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL if none */
 void clip_end(DWORD pid, DWORD tid);    /* draw.c: the clipboard is closed for a process or thread that ended */
 void clip_window_gone(HWND w);      /* draw.c: the clipboard forgets a destroyed window */
+/* list.c for the list of a combo box, and what combo.c does with its messages */
+int combo_list_message(struct wnd *l, UINT m, WPARAM wp, LPARAM lp, LRESULT *res);
+int list_item_at(struct wnd *w, int x, int y);      /* client point; -1: none */
+int list_rows(struct wnd *w);
+void list_caret(struct wnd *w, int on);
+void list_point(struct wnd *w, int i);
+int list_dragged(struct wnd *w);
+void list_drag(struct wnd *w, int down, int x, int y);
+void list_drag_timer(struct wnd *w);
 LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
 LPARAM msg_extra_info(void);        /* misc98.c: SetMessageExtraInfo's value */
 #endif

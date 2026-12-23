@@ -57,9 +57,9 @@ void fail(int n, const char *what)
 
 void note(const char *what)
 {
-    char b[640];
-    wsprintfA(b, "GUITEST: %s\r\n", what);
-    e9(b);
+    e9("GUITEST: ");                    /* a text of any length */
+    e9(what);
+    e9("\r\n");
 }
 
 /* Local classes belong to a module (H05): one name for two modules of the
@@ -1180,24 +1180,25 @@ static void test_combo(HWND w, HINSTANCE inst)
     SendMessageA(cl, WM_LBUTTONUP, 0, MAKELPARAM(f.x, f.y));
     RECT dr;
     SendMessageA(cl, CB_GETDROPPEDCONTROLRECT, 0, (LPARAM)&dr);
-    if (!SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || !cb_saw(CBN_DROPDOWN) || GetCapture() != cl)
+    if (!SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || !cb_saw(CBN_DROPDOWN) || !GetCapture() || GetCapture() == cl)
         fail(77, "COMBOBOX drop-down");
     int ih = (int)SendMessageA(cl, CB_GETITEMHEIGHT, 0, 0);
-    POINT it = { wr.left + 10, wr.bottom + 1 + ih + ih / 2 };     /* item 1 on the screen */
-    ScreenToClient(cl, &it);
-    SendMessageA(cl, WM_MOUSEMOVE, 0, MAKELPARAM(it.x, it.y));
-    SendMessageA(cl, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(it.x, it.y));
-    SendMessageA(cl, WM_LBUTTONUP, 0, MAKELPARAM(it.x, it.y));
+    LPARAM it = MAKELPARAM(10, ih + ih / 2);        /* item 1 in the list, which has the mouse */
+    HWND list = GetCapture();
+    SendMessageA(list, WM_MOUSEMOVE, 0, it);
+    SendMessageA(list, WM_LBUTTONDOWN, MK_LBUTTON, it);
+    SendMessageA(list, WM_LBUTTONUP, 0, it);
     if (SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || SendMessageA(cl, CB_GETCURSEL, 0, 0) != 1 ||
-        !cb_saw(CBN_SELENDOK) || !cb_saw(CBN_SELCHANGE) || cb_log[cb_n - 1] != CBN_CLOSEUP || GetCapture() == cl)
+        !cb_saw(CBN_SELENDOK) || !cb_saw(CBN_SELCHANGE) || cb_log[cb_n - 1] != CBN_SELCHANGE || GetCapture())
         fail(77, "COMBOBOX choosing from the list");
     cb_n = 0;
     SendMessageA(cl, CB_SHOWDROPDOWN, TRUE, 0);
     SendMessageA(cl, WM_KEYDOWN, VK_DOWN, 0);
     int moved = (int)SendMessageA(cl, CB_GETCURSEL, 0, 0);
     SendMessageA(cl, WM_KEYDOWN, VK_ESCAPE, 0);
-    if (moved != 2 || SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || SendMessageA(cl, CB_GETCURSEL, 0, 0) != 1 ||
-        !cb_saw(CBN_SELENDCANCEL) || cb_saw(CBN_SELCHANGE))
+    /* what a key selected was told and stays */
+    if (moved != 2 || SendMessageA(cl, CB_GETDROPPEDSTATE, 0, 0) || SendMessageA(cl, CB_GETCURSEL, 0, 0) != 2 ||
+        !cb_saw(CBN_SELENDCANCEL) || !cb_saw(CBN_SELCHANGE))
         fail(78, "COMBOBOX cancelled with Esc");
     pump();
 
@@ -1208,7 +1209,7 @@ static void test_combo(HWND w, HINSTANCE inst)
     SendMessageA(cd, CB_ADDSTRING, 0, (LPARAM)"one");
     SendMessageA(cd, CB_ADDSTRING, 0, (LPARAM)"two");
     GetWindowTextA(cd, tx, sizeof tx);
-    if (!ed || !same(tx, "start"))
+    if (!ed || !same(tx, ""))            /* the window's title is not the edit's text */
         fail(79, "COMBOBOX (CBS_DROPDOWN) text");
     SendMessageA(cd, CB_SETCURSEL, 1, 0);
     GetWindowTextA(ed, tx, sizeof tx);
@@ -1240,7 +1241,7 @@ static void test_combo(HWND w, HINSTANCE inst)
     int sel = (int)SendMessageA(cs, CB_SELECTSTRING, (WPARAM)-1, (LPARAM)"b");
     GetWindowTextA(cs, tx, sizeof tx);
     SendMessageA(cs, CB_SHOWDROPDOWN, TRUE, 0);
-    if (sel != 1 || !same(tx, "beta") || wr.bottom - wr.top != 100 || SendMessageA(cs, CB_GETDROPPEDSTATE, 0, 0))
+    if (sel != 1 || !same(tx, "beta") || wr.bottom - wr.top != 100 || !SendMessageA(cs, CB_GETDROPPEDSTATE, 0, 0))
         fail(81, "COMBOBOX (CBS_SIMPLE)");
     pump();
     DestroyWindow(cl);
@@ -1668,6 +1669,7 @@ void __stdcall start(void)
     test_sends();
     test_defer();
     test_dialogs();
+    test_lists();
     test_paints();
     test_scrolls();
     test_edits(w);

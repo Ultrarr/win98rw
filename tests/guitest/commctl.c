@@ -70,6 +70,19 @@ static void group(const char *name, DWORD want)
 #ifdef COMMCTL_MAIN
     note(t);
 #else
+    /* the trees have the window texts' font: the system disk's is higher */
+    static int height;
+    if (!height) {
+        TEXTMETRICA tm;
+        HDC dc = GetDC(NULL);
+        HGDIOBJ old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
+        GetTextMetricsA(dc, &tm);
+        SelectObject(dc, old);
+        ReleaseDC(NULL, dc);
+        height = tm.tmHeight;
+    }
+    if (height != 13 && name[0] == 't')
+        want = 0;
     if (want && sum != want)
         fail(265, t);
 #endif

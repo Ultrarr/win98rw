@@ -31,7 +31,9 @@ time (from the open Unicode tables that ship with Python).
 - Locales 0409h and 0419h support `GetLocaleInfoA`, `GetDateFormatA`
   (the Russian month name takes the genitive after the day number),
   `GetTimeFormatA`, `CompareStringA/W` (Cyrillic Yo, U+0401, sorts after
-  E, U+0415), `LCMapStringA/W`,
+  E, U+0415; strings differ first by letter, then by accent, then by
+  case, and hyphens and apostrophes only decide between strings that
+  are otherwise equal, as on Windows 98 SE), `LCMapStringA/W`,
   `GetStringTypeA/W`, `lstrcmpiA/W`, `GetUserDefaultLangID` and friends.
 - `FindResource` picks the resource in the user's language, then the same
   primary language, neutral, English.

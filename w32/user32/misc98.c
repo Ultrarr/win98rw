@@ -337,13 +337,15 @@ EXPORT BOOL WINAPI GetGUIThreadInfo(DWORD tid, LPGUITHREADINFO gi)
     return TRUE;
 }
 
+/* the items that a column of a list box has room for */
 EXPORT DWORD WINAPI GetListBoxInfo(HWND h)
 {
-    RECT r;
-    int ih = (int)SendMessageA(h, LB_GETITEMHEIGHT, 0, 0);
-    if (!GetClientRect(h, &r) || ih <= 0)
+    struct wnd *w = W(h);
+    if (!w || !w->cls || w->cls->wc.lpfnWndProc != listbox_proc) {
+        SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return 0;
-    return (DWORD)((r.bottom - r.top) / ih);
+    }
+    return (DWORD)list_rows(w);
 }
 
 /* Windows 98 asks the taskbar for this; the caller's own Alt+Tab list is
@@ -570,9 +572,12 @@ static int dir_list(HWND dlg, LPSTR path, int id, int idstatic, UINT attr, int c
         int wild = 0;
         for (const char *p = file; *p; p++)
             wild |= *p == '*' || *p == '?';
-        if (!wild && !last) {               /* a directory name alone */
-            if (SetCurrentDirectoryA(path))
-                file = "";
+        if (!wild && *file) {               /* must be a directory */
+            if (!SetCurrentDirectoryA(path)) {
+                SetLastError(ERROR_NO_WILDCARD_CHARACTERS);
+                return FALSE;
+            }
+            file = "";
         } else if (last) {
             char dir[MAX_PATH];
             unsigned n = (unsigned)(last - path) + (*last == ':' ? 1 : 0);
@@ -587,8 +592,11 @@ static int dir_list(HWND dlg, LPSTR path, int id, int idstatic, UINT attr, int c
         }
         if (*file)
             strncpy_(spec, file, sizeof spec);
+        CharUpperA(spec);
         lstrcpyA(path, spec);
     }
+    if ((attr & ~DDL_POSTMSGS) == DDL_DRIVES)
+        attr |= DDL_EXCLUSIVE;
     if (c) {
         SendMessageA(c, combo ? CB_RESETCONTENT : LB_RESETCONTENT, 0, 0);
         SendMessageA(c, combo ? CB_DIR : LB_DIR, attr & ~DDL_POSTMSGS, (LPARAM)spec);
