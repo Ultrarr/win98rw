@@ -293,7 +293,7 @@ Our choices:
   a drive of the kernel's file system nor associated nor picked before.
 - After the drivers are up, a logical DCB on one of the kernel's disks
   whose partition start is a partition the kernel mounted is moved to
-  the kernel's letter for it.
+  the kernel's letter for it, also one left to an FSD (`W98RW_FATFSD`).
 - `ISP_REGISTRY_READ`, `ISP_FIND_LDM_ENTRY` and `ISP_DELETE_LDM_ENTRY`
   fail: there is no real-mode drive map. `ISP_QUERY_REMOVE_DCB`,
   `ISP_DEVICE_REMOVED` and `ISP_DEVICE_ARRIVED` succeed and do nothing

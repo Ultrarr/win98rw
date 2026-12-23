@@ -1629,6 +1629,7 @@ void __stdcall start(void)
     test_fault();
     test_threads(inst, w);
     test_sends();
+    test_paints();
     test_edits(w);
     test_limits(inst);
     test_depths(w, testmode);

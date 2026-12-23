@@ -276,6 +276,16 @@ $(B)/WNDGAP.EXE: tools/diskbg/wndgap.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# H08d: GUITEST's checks of drawing in parts alone, for Windows 98 too
+$(B)/PAINTTEST.EXE: tests/guitest/paints.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DPAINTS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# H08d: pauses of drawing operations (PROBE=GDIGAP scripts/wndgap.sh)
+$(B)/GDIGAP.EXE: tools/diskbg/gdigap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc
@@ -572,6 +582,13 @@ $(B)/FATW32.EXE: tests/fatw32.c
 	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lkernel32
+# FATVOL.EXE: names, aliases, times and a full disk on a FAT volume, on
+# win98rw and Windows 98 SE (scripts/fatvol.sh)
+$(B)/FATVOL.EXE: tests/fatvol.c
+	@mkdir -p $(B)
+	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
 $(B)/IFSW32.EXE: tests/ifsw32.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \

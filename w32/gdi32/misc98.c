@@ -208,8 +208,9 @@ EXPORT DWORD WINAPI GetCharacterPlacementA(HDC h, LPCSTR s, int n, int maxext, L
     return (DWORD)(sz.cx & 0xFFFF) | (DWORD)sz.cy << 16;
 }
 
-EXPORT BOOL WINAPI PolyTextOutA(HDC h, const POLYTEXTA *t, int n)
+EXPORT_TURN BOOL WINAPI PolyTextOutA(HDC h, const POLYTEXTA *t, int n)
 {
+    GDI_TURN;
     for (int i = 0; i < n; i++)
         if (!ExtTextOutA(h, t[i].x, t[i].y, t[i].uiFlags, &t[i].rcl, t[i].lpstr, t[i].n, t[i].pdx))
             return FALSE;

@@ -482,14 +482,16 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     return TRUE;
 }
 
-EXPORT BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
+EXPORT_TURN BOOL WINAPI ExtTextOutA(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx)
 {
-    return text_out(h, x, y, opt, rc, s, n, dx, GDI_WAITS());
+    GDI_TURN;
+    return text_out(h, x, y, opt, rc, s, n, dx, turn_);
 }
 
-EXPORT BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n)
+EXPORT_TURN BOOL WINAPI TextOutA(HDC h, int x, int y, LPCSTR s, int n)
 {
-    return text_out(h, x, y, 0, NULL, s, (UINT)n, NULL, GDI_WAITS());
+    GDI_TURN;
+    return text_out(h, x, y, 0, NULL, s, (UINT)n, NULL, turn_);
 }
 
 static BOOL text_extent(HDC h, LPCSTR s, int n, SIZE *sz, int wait)
@@ -503,10 +505,11 @@ static BOOL text_extent(HDC h, LPCSTR s, int n, SIZE *sz, int wait)
     sz->cy = iabs(dwy(d, cur_font(d)->face->h));
     return TRUE;
 }
-EXPORT BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz) { return text_extent(h, s, n, sz, GDI_WAITS()); }
-EXPORT BOOL WINAPI GetTextExtentPointA(HDC h, LPCSTR s, int n, SIZE *sz) { return text_extent(h, s, n, sz, GDI_WAITS()); }
-EXPORT BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, int *fit, int *dx, SIZE *sz)
+EXPORT_TURN BOOL WINAPI GetTextExtentPoint32A(HDC h, LPCSTR s, int n, SIZE *sz) { GDI_TURN; return text_extent(h, s, n, sz, turn_); }
+EXPORT_TURN BOOL WINAPI GetTextExtentPointA(HDC h, LPCSTR s, int n, SIZE *sz) { GDI_TURN; return text_extent(h, s, n, sz, turn_); }
+EXPORT_TURN BOOL WINAPI GetTextExtentExPointA(HDC h, LPCSTR s, int n, int max, int *fit, int *dx, SIZE *sz)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || n < 0 || (n && !s))
         return FALSE;
@@ -536,15 +539,17 @@ static char *w_to_a(LPCWSTR s, int n, char *buf, int size)
     WideCharToMultiByte(CP_ACP, 0, s, n, buf, n, NULL, NULL);
     return buf;
 }
-EXPORT BOOL WINAPI ExtTextOutW(HDC h, int x, int y, UINT opt, const RECT *rc, LPCWSTR s, UINT n, const INT *dx)
+EXPORT_TURN BOOL WINAPI ExtTextOutW(HDC h, int x, int y, UINT opt, const RECT *rc, LPCWSTR s, UINT n, const INT *dx)
 {
+    GDI_TURN;
     char b[512];
     if (n > sizeof b) n = sizeof b;
     return ExtTextOutA(h, x, y, opt, rc, w_to_a(s, (int)n, b, sizeof b), n, dx);
 }
-EXPORT BOOL WINAPI TextOutW(HDC h, int x, int y, LPCWSTR s, int n) { return ExtTextOutW(h, x, y, 0, NULL, s, (UINT)n, NULL); }
-EXPORT BOOL WINAPI GetTextExtentPoint32W(HDC h, LPCWSTR s, int n, SIZE *sz)
+EXPORT_TURN BOOL WINAPI TextOutW(HDC h, int x, int y, LPCWSTR s, int n) { GDI_TURN; return ExtTextOutW(h, x, y, 0, NULL, s, (UINT)n, NULL); }
+EXPORT_TURN BOOL WINAPI GetTextExtentPoint32W(HDC h, LPCWSTR s, int n, SIZE *sz)
 {
+    GDI_TURN;
     char b[512];
     if (n > (int)sizeof b) n = sizeof b;
     return GetTextExtentPoint32A(h, w_to_a(s, n, b, sizeof b), n, sz);
