@@ -742,6 +742,7 @@ static u32 GetFocus16(struct w16frame *f) { (void)f; return (u16)(u32)U(HWND, Ge
 static u32 GetActiveWindow16(struct w16frame *f) { (void)f; return (u16)(u32)U(HWND, GetActiveWindow, (void)); }
 static u32 GetCapture16(struct w16frame *f) { (void)f; return (u16)(u32)U(HWND, GetCapture, (void)); }
 static u32 IsIconic16(struct w16frame *f) { return (u16)U(BOOL, IsIconic, (HWND), HW(f, 0)); }
+static u32 IsZoomed16(struct w16frame *f) { return (u16)U(BOOL, IsZoomed, (HWND), HW(f, 0)); }
 static u32 IsWindow16(struct w16frame *f) { return A(f, 0) && U(BOOL, IsWindow, (HWND), HW(f, 0)); }
 static u32 IsWindowEnabled16(struct w16frame *f) { return (u16)U(BOOL, IsWindowEnabled, (HWND), HW(f, 0)); }
 static u32 IsWindowVisible16(struct w16frame *f) { return (u16)U(BOOL, IsWindowVisible, (HWND), HW(f, 0)); }
@@ -1560,6 +1561,7 @@ static const struct w16entry user_e[] = {
     { 78, 8, "InflateRect", InflateRect16, 0 },
     { 79, 12, "IntersectRect", IntersectRect16, 0 },
     { 80, 12, "UnionRect", UnionRect16, 0 },
+    { 272, 2, "IsZoomed", IsZoomed16, 0 },
     { 373, 12, "SubtractRect", SubtractRect16, 0 },
     { 82, 6, "InvertRect", InvertRect16, 0 },
     { 83, 8, "FrameRect", FrameRect16, 0 },

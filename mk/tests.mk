@@ -194,6 +194,21 @@ $(B)/STKPROBE.EXE: tools/stkprobe/stkprobe.c
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# The environment and STARTUPINFO a started program gets (docs/testing/win32.md),
+# with its 16-bit and DOS children.
+$(B)/STRTPROB.EXE: tools/startprob/startprob.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+$(B)/STRTPRBW.EXE: tools/startprob/strtprbw.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/startprob
+	$(OWENV) wcc -q -bt=windows -ml -zW -zu -we -fo=$(B)/startprob/strtprbw.obj tools/startprob/strtprbw.c
+	$(OWENV) wlink op q system windows name $@ file $(B)/startprob/strtprbw.obj
+$(B)/STRTPRBD.COM: tools/startprob/strtprbd.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -o $@ $<
+
 # A window's clipper on the shared primary on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/WCLPROBE.EXE: tools/wclprobe/wclprobe.c
 	@mkdir -p $(B)

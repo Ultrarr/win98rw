@@ -713,7 +713,89 @@ HANDLE WINAPI W98RW_SharedHeap(void);
 HANDLE spawn_std[3];
 int spawn_std_set;
 
-struct proc *proc_spawn(const char *path, const char *cmd)
+/* NAME=value strings and an empty one. A block with no variables may be a
+ * single 0 to its owner: only that is read, and it counts as two. */
+u32 env_size(const char *env)
+{
+    u32 n = 0;
+    while (env[n])
+        n += strlen(env + n) + 1;
+    return n ? n + 1 : 2;
+}
+
+u32 env_copy(char *dst, const char *env)
+{
+    u32 n = env_size(env);
+    if (env[0])
+        memcpy(dst, env, n);
+    else
+        dst[0] = dst[1] = 0;
+    return n;
+}
+
+/* a STARTUPINFO with what it points at, in one block of the shared heap.
+ * Programs leave rubbish in lpReserved and lpDesktop, and Windows 98 passes
+ * these on unread: left out here if they cannot be read (CreateProcessA has
+ * looked at the other two). */
+static STARTUPINFOA *si_copy(const STARTUPINFOA *si)
+{
+    const char *from[3] = { si->lpReserved, si->lpDesktop, si->lpTitle };
+    for (u32 i = 0; i < 2; i++)
+        if (from[i] && k32_probe_strlen(from[i], 0) < 0)
+            from[i] = NULL;
+    u32 len[3], n = sizeof *si, r2 = si->lpReserved2 ? si->cbReserved2 : 0;
+    for (u32 i = 0; i < 3; i++)
+        n += len[i] = from[i] ? strlen(from[i]) + 1 : 0;
+    STARTUPINFOA *c = HeapAlloc(W98RW_SharedHeap(), 0, n + 3 + r2);
+    if (!c)
+        return NULL;
+    *c = *si;
+    char *at = (char *)(c + 1), *to[3];
+    for (u32 i = 0; i < 3; i++) {
+        to[i] = from[i] ? at : NULL;
+        memcpy(at, from[i], len[i]);
+        at += len[i];
+    }
+    c->lpReserved = to[0];
+    c->lpDesktop = to[1];
+    c->lpTitle = to[2];
+    if (r2) {
+        at = (char *)(((u32)at + 3) & ~3u);
+        memcpy(at, si->lpReserved2, r2);
+        c->lpReserved2 = (BYTE *)at;
+    }
+    return c;
+}
+
+/* what proc_spawn copied for the process */
+static void spawn_free(struct proc *p)
+{
+    if (p->env_own)
+        HeapFree(W98RW_SharedHeap(), 0, p->env);
+    if (p->si)
+        HeapFree(W98RW_SharedHeap(), 0, p->si);
+    p->env_own = 0;
+    p->si = NULL;
+}
+
+/* For USER32: the first window that can use it takes flag of the
+ * process's STARTUPINFO: STARTF_USEPOSITION (v: dwX, dwY), STARTF_USESIZE
+ * (dwXSize, dwYSize) or STARTF_USESHOWWINDOW (wShowWindow). FALSE: not
+ * given, or taken before. GetStartupInfo still shows it. */
+EXPORT BOOL WINAPI W98RW_StartUse(DWORD flag, DWORD v[2])
+{
+    struct proc *p = cur;
+    if (!(p->si_left & flag))
+        return FALSE;
+    /* once a window is shown that way, no later one gets the place or the
+     * size either */
+    p->si_left &= flag == STARTF_USESHOWWINDOW ? 0 : ~flag;
+    v[0] = flag == STARTF_USEPOSITION ? p->si->dwX : flag == STARTF_USESIZE ? p->si->dwXSize : p->si->wShowWindow;
+    v[1] = flag == STARTF_USEPOSITION ? p->si->dwY : flag == STARTF_USESIZE ? p->si->dwYSize : 0;
+    return TRUE;
+}
+
+struct proc *proc_spawn(const char *path, const char *cmd, const char *envb, const STARTUPINFOA *si)
 {
     if (!have_vendor) {
         SETERR(ERROR_NOT_SUPPORTED);
@@ -728,19 +810,23 @@ struct proc *proc_spawn(const char *path, const char *cmd)
         p = &procs[old];                    /* the table's new part: zeroed, free */
     u32 as = 0;
     struct proc *me = cur;
-    /* variables the parent has set: the child gets a copy of its own */
+    /* the block it is given, or variables the parent has set: the child
+     * gets a copy of its own */
     char *env = me->env;
-    if (p && me->env_own) {
-        u32 n = 1;
-        while (env[n - 1] || env[n])
-            n++;
-        env = HeapAlloc(W98RW_SharedHeap(), 0, n + 1);
+    int env_own = envb || me->env_own;
+    if (!envb)
+        envb = env;
+    if (p && env_own) {
+        env = HeapAlloc(W98RW_SharedHeap(), 0, env_size(envb));
         if (env)
-            memcpy(env, me->env, n + 1);
+            env_copy(env, envb);
     }
-    if (!p || !env || strlen(path) >= sizeof p->path || vcall(W98RW_AS_CREATE, &as, NULL)) {
-        if (p && env && me->env_own)
+    STARTUPINFOA *sic = p && si ? si_copy(si) : NULL;
+    if (!p || !env || (si && !sic) || strlen(path) >= sizeof p->path || vcall(W98RW_AS_CREATE, &as, NULL)) {
+        if (p && env && env_own)
             HeapFree(W98RW_SharedHeap(), 0, env);
+        if (sic)
+            HeapFree(W98RW_SharedHeap(), 0, sic);
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
@@ -768,12 +854,21 @@ struct proc *proc_spawn(const char *path, const char *cmd)
         p->std_h[i] = h;
     }
     p->env = env;
+    p->si = sic;
+    if (sic) {
+        p->si_left = sic->dwFlags & (STARTF_USEPOSITION | STARTF_USESIZE | STARTF_USESHOWWINDOW);
+        if (spawn_std_set) {            /* its own handles, not the parent's */
+            sic->hStdInput = p->std_h[0];
+            sic->hStdOutput = p->std_h[1];
+            sic->hStdError = p->std_h[2];
+        }
+    }
     if (!me->cwd[0] && cwd_owner == me)
         cwd_read(me);
     strcpy_(p->cwd, me->cwd);      /* starts in its parent's directory */
     strcpy_(p->lcwd, me->lcwd);
     strcpy_(p->lcwd_of, me->lcwd_of);
-    p->env_own = me->env_own;
+    p->env_own = (u8)env_own;
     strcpy_(p->path, path);
     u32 n = strlen(cmd);
     if (n >= sizeof p->cmdline)
@@ -783,8 +878,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     struct thread *t = thread_new(p);
     if (!t) {
         vcall(W98RW_AS_FREE, &as, NULL);
-        if (p->env_own)
-            HeapFree(W98RW_SharedHeap(), 0, p->env);
+        spawn_free(p);
         p->state = P_FREE;
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -795,8 +889,7 @@ struct proc *proc_spawn(const char *path, const char *cmd)
     if (k32_vcall(W98RW_THREAD_CREATE, &eip, &esp, &edx, &esi, &edi)) {
         t->state = T_FREE;
         vcall(W98RW_AS_FREE, &as, NULL);
-        if (p->env_own)
-            HeapFree(W98RW_SharedHeap(), 0, p->env);
+        spawn_free(p);
         p->state = P_FREE;
         SETERR(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
@@ -852,9 +945,7 @@ static void proc_end(struct proc *p, u32 code)
     p->exit_code = code;
     p->state = P_DONE;
     obj_wake();                         /* its handle is signalled now */
-    if (p->env_own)
-        HeapFree(W98RW_SharedHeap(), 0, p->env);
-    p->env_own = 0;
+    spawn_free(p);
     k32_reap_due = 1;
     dbg("k32: process %x ends with %u\n", p->pid, code);
 }

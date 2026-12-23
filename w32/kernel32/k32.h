@@ -170,6 +170,11 @@ struct proc {
     u32 nuses;
     char *env;                  /* the variables: DOS's block, or a copy in the shared heap */
     u8 env_own;                 /* the copy is this process's, freed with it */
+    /* the STARTUPINFO it was started with, its strings and lpReserved2 in one
+     * block of the shared heap; NULL: none (the first program) */
+    STARTUPINFOA *si;
+    DWORD si_left;              /* STARTF_* its windows have not used yet (W98RW_StartUse) */
+    u8 con_title;               /* lpTitle names the console, if it is a console program */
     char cmdline[300];
     CRITICAL_SECTION loader;    /* held while modules are loaded, unloaded or told about threads */
     u8 static_load;             /* loading the program and its imports: DllMain gets a non-NULL lpReserved */
@@ -329,7 +334,11 @@ int cfg_strnicmp(const char *a, const char *b, unsigned n);   /* profile.c */
 void proc_init(void);
 void exc_init(void);                        /* exc.c: the host delivers faults to us */
 void nls_open_code(void);                   /* nls.c: the code the timer may interrupt */
-struct proc *proc_spawn(const char *path, const char *cmdline);   /* NULL: error set */
+/* env: its variables (NULL: a copy of the parent's), si: its STARTUPINFO or
+ * NULL; both are copied. NULL: error set */
+struct proc *proc_spawn(const char *path, const char *cmdline, const char *env, const STARTUPINFOA *si);
+u32 env_size(const char *env);          /* bytes of an environment block with its last 0 */
+u32 env_copy(char *dst, const char *env);       /* the same, copied */
 extern HANDLE spawn_std[3];         /* proc_spawn's std handles when spawn_std_set */
 extern int spawn_std_set;
 void proc_exit(u32 code) __attribute__((noreturn));

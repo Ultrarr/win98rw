@@ -80,6 +80,7 @@
 | `CDPAGE` | `tools/cdpage/`, `scripts/cdpage.sh` | a program of 8 MiB started from a CD: time and memory, its disc taken out or changed, an unreadable sector, a file mapping, [compared with Windows 98 SE](../testing/win32.md#programs-on-a-cd) |
 | `EXITPROB` | `tools/exitprobe/exitprobe.c` (`make test-exit`) | a program with windows that exits, faults or runs out of stack ends alone, and its window procedures hear nothing of it, [compared with Windows 98 SE](../testing/win32.md#the-end-of-a-program) |
 | `STKPROBE` | `tools/stkprobe/stkprobe.c` (`make test-exit`) | what a program's handlers get of its stack overflows, in 13 cases, [compared with Windows 98 SE](../testing/win32.md#a-programs-own-stack-overflow) |
+| `STRTPROB`, `STRTPRBW`, `STRTPRBD.COM` | `tools/startprob/` (`make test-start`) | the environment block and `STARTUPINFO` as a started Win32, console, Win16 or DOS program gets them, and the first window's place, size and way of showing, [compared with Windows 98 SE](../testing/win32.md#what-a-started-program-gets) |
 | `TASKPROB` | `tools/taskprobe/taskprobe.c` | who may take the foreground and which windows have a taskbar button, [compared with Windows 98 SE](../testing/shell.md#foreground-and-taskbar-buttons) |
 | `PENPROBE /T /C` | `tools/penprobe/penprobe.c` | compares GDI output for styled and wide pens with the [reference cases](../cleanroom/pens.md) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |

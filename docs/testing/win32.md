@@ -200,6 +200,62 @@ MEM_RESERVE and PAGE_NOACCESS. A plain 3000h request for 28h bytes
 returned 00750000h. The addresses illustrate placement on that boot.
 win98rw uses its own [shared arena](../STRUCTURE.md#address-space).
 
+## What a started program gets
+
+`STRTPROB.EXE` (`tools/startprob/startprob.c`, H11) starts itself, the
+16-bit `STRTPRBW.EXE` and the DOS program `STRTPRBD.COM` with different
+environment blocks and `STARTUPINFO`s. Each child writes what it got to
+`STRTPROB.OUT`. `/T` compares that with what Windows 98 SE gives
+(`make test-start`, and in the main group), `/1` runs the Win16, DOS and
+console cases and `/2` the dialogs and bad pointers. On Windows 98 put the
+three files in one folder, start the probe there and read
+`C:\STRTPROB.LOG`.
+
+`STRTPROB /T` passed on 23 December on Windows 98 SE (QuickInstall, QEMU,
+Pentium MMX, 64 MiB) and on the Pentium MMX build. Before, the block and
+the `STARTUPINFO` were dropped, except for the standard handles.
+
+| Started with | What the program gets on SE and win98rw |
+|---|---|
+| an environment block | exactly its variables; a program it starts in turn without a block inherits them, with its own changes |
+| no block | a copy of the parent's variables, with the parent's changes |
+| `CREATE_UNICODE_ENVIRONMENT` | nothing changes: the block is read as ANSI |
+| `STARTUPINFO` | `GetStartupInfoA` returns every field as it was given, those whose flag is not set and `cb` too, with the strings and `lpReserved2`; nothing goes on to a grandchild |
+| no `STARTUPINFO`, or an `lpTitle` or `lpReserved2` that cannot be read | `CreateProcess` fails with error 87; a bad environment block is a fault in the caller |
+| `WinExec` | `STARTF_USESHOWWINDOW` with its `uCmdShow` |
+| a Win16 program | the block through `GetDOSEnvironment`, `wShowWindow` as `nCmdShow`, the place and size for its window |
+| a DOS program, from a program with windows | the system's variables, neither the parent's changes nor the block |
+| a DOS program, from a console program | the block or the parent's variables |
+| a console program with `lpTitle` | the console's title |
+
+The child's windows use the rest up, each part once:
+
+- `STARTF_USEPOSITION` and `STARTF_USESIZE` go to the first overlapped
+  window that asks for a default place (`x` is `CW_USEDEFAULT`) and to the
+  first that asks for a default size. A popup window with
+  `CW_USEDEFAULT` is at 0,0 with no size.
+- `STARTF_USESHOWWINDOW` goes to the first `ShowWindow` of a window with a
+  caption and no owner, dialogs included. It replaces `SW_SHOWNORMAL`,
+  `SW_SHOW` and `SW_SHOWDEFAULT`. Any other command stays as it is but
+  uses it up. Later windows then get no place or size either.
+
+In KERNEL32 `proc_spawn` (`proc.c`) copies both to the shared heap. USER32
+takes its parts with `W98RW_StartUse`.
+
+Still different from SE:
+
+- `GetStartupInfoW` fills in the structure without the strings. SE fails
+  it with error 120 and leaves the structure as it was.
+- A message box as the first window of a program started with `SW_HIDE` comes
+  up. On SE it stays hidden and the program waits for an answer.
+- `lpReserved` and `lpDesktop` that cannot be read arrive as NULL, on SE
+  unchanged.
+- A console program without `lpTitle` has no title. SE gives the program's
+  name. A DOS program started from a console program does not get SE's
+  `CMDLINE` variable.
+- Place, size and `wShowWindow` also apply to the window of a DOS program.
+  What SE does there was not measured.
+
 ## The end of a program
 
 `EXITPROB.EXE` (`tools/exitprobe/exitprobe.c`, built by `make images`)
