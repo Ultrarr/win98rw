@@ -468,9 +468,9 @@ Any other call can get it the same way, after a measurement with
 [WNDGAP](../testing/win32.md#pauses-in-window-operations). It does nothing for
 a single long call. Not started, with the longest gap on the 486:
 
-- **`EndDeferWindowPos` for 100 controls** (2.4 s): Done (#PRNUM). [The batch is
+- **`EndDeferWindowPos` for 100 controls** (2.4 s): Done ([#574](https://github.com/Ultrarr/win98rw/pull/574)). [The batch is
   now one operation](../BENCH.md#enddeferwindowpos), 57 ms where SE needs 280 ms, with
-  SE's order of messages. It still lets nobody run inside. Left from it: SE copies the
+  SE's order of messages. It still lets nobody run inside. Left: SE copies the
   pixels of a child that only moved and keeps it valid, we paint it again.
 - **One long call**: `CharToOemBuffA` and back for 256 KiB (470 ms), `DrawText` measuring 30000
   characters (223 ms), the first painting of 100 controls (118 ms), breaking
