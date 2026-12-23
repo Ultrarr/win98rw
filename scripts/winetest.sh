@@ -184,6 +184,10 @@ build() {
     # desktop takes none, on Windows 98 too); in the registry, so that the
     # tests that change modes and go back to the registry's come back to it
     printf 'REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\Config\\0001\\Display\\Settings]\r\n"BitsPerPixel"="32"\r\n' > "$t/WINETEST.REG"
+    # the sizes of the window frame, which Windows 98 SE has in its registry
+    # from the start: user32 sysparams puts back what it reads there
+    sed -n '/WindowMetrics\]/,/^\r*$/p' "$root/tests/registry/base.reg" |
+        sed 's/HKEY_USERS\\.DEFAULT/HKEY_CURRENT_USER/; s/\r*$/\r/' >> "$t/WINETEST.REG"
     cp "$root/tests/wine/winetest.lst" "$t/WINETEST.LST"
     cp "$w"/*_T.EXE "$w/WINETEST.EXE" "$t/"
     printf '@ECHO OFF\r\nSET BLASTER=A220 I5 D1 H5 P330 T6\r\nW98RW /T TESTVXD.VXD\r\nW32RUN REGEDIT /S WINETEST.REG\r\nW32RUN WINETEST /T\r\nDONE\r\n' > "$t/AUTOEXEC.BAT"

@@ -7,8 +7,29 @@
 #include "k32.h"
 #include "../../common/vendor/files.h"
 
+/* A name on B: where there is one floppy drive only: DOS takes B: for the
+ * same drive as A:, asks on the screen for the other diskette and waits for
+ * a key, which stops everything. On Windows 98 the drive is not there
+ * (docs/testing/win32.md, "Less common exports"): such names never go to
+ * DOS, and each call gives the error it gives there. */
+int no_floppy_b(const char *name)
+{
+    return name && (name[0] | 0x20) == 'b' && name[1] == ':' && !(GetLogicalDrives() & 2) && !(kio_drives(0) & 2);
+}
+
+/* a name with the letter of a drive that is not there */
+static int no_drive(const char *name)
+{
+    u32 d = name && name[0] && name[1] == ':' ? (u32)(name[0] | 0x20) - 'a' : 26;
+    return d < 26 && !((GetLogicalDrives() | kio_drives(0)) >> d & 1);
+}
+
 static BOOL path_call(u32 ax, LPCSTR name)
 {
+    if (no_floppy_b(name)) {
+        SETERR(ax == 0x3A00 || ax == 0x3B00 ? ERROR_INVALID_DRIVE : ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
     if (!name || !xb_put_name(name, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -142,6 +163,10 @@ __attribute__((noinline)) EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
         c &= 0x37;
         return c ? c : FILE_ATTRIBUTE_NORMAL;
     }
+    if (no_floppy_b(name)) {
+        SETERR(ERROR_ACCESS_DENIED);
+        return INVALID_FILE_ATTRIBUTES;
+    }
     if (!name || !xb_put_name(name, 0))
         return INVALID_FILE_ATTRIBUTES;
     struct rm r = { 0 };
@@ -162,6 +187,8 @@ static DWORD move_err(u32 e, LPCSTR from, LPCSTR to)
         return GetLastError();
     if ((e & 0xFFFF) == 5 && GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES)
         return ERROR_ALREADY_EXISTS;
+    if ((e & 0xFFFF) == 3 && no_drive(to))
+        return ERROR_ACCESS_DENIED;
     return dos_err(e);
 }
 
@@ -197,6 +224,10 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
                 ini_changed();
             return !e;
         }
+    }
+    if (no_floppy_b(from) || no_floppy_b(to)) {
+        SETERR(no_floppy_b(from) ? ERROR_ACCESS_DENIED : ERROR_INVALID_DRIVE);
+        return FALSE;
     }
     if (!from || !to || !xb_put_name(from, 0) || !xb_put_name(to, 512))
         return FALSE;
@@ -246,6 +277,11 @@ static u32 cwd_of(u32 d, char *out)
         r.eax = 0x1900;
         dos(&r);
         d = (r.eax & 0xFF) + 1;
+    }
+    char two[3] = { (char)('A' + d - 1), ':', 0 };
+    if (no_floppy_b(two)) {
+        strcpy_(out, "B:\\");
+        return 3;
     }
     r.eax = 0x4700; r.edx = d; r.esi = xb_off(xb + 3);
     if (dos(&r)) {                  /* a SUBST drive taken away: still where it was */
@@ -405,6 +441,10 @@ EXPORT BOOL WINAPI SetFileAttributesA(LPCSTR name, DWORD attr)
         if (e)
             SETERR(dos_err((u32)e));
         return !e;
+    }
+    if (no_floppy_b(name)) {
+        SETERR(ERROR_ACCESS_DENIED);
+        return FALSE;
     }
     if (!name || !xb_put_name(name, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
@@ -659,6 +699,10 @@ static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPD
         }
         kio_drives(1);
     }
+    if (no_floppy_b(root)) {
+        SETERR(ERROR_INVALID_DRIVE);
+        return FALSE;
+    }
     struct rm r = { 0 };
     r.eax = 0x3600;
     r.edx = root && root[0] && root[1] == ':' ? (u32)((root[0] | 0x20) - 'a' + 1) : 0;
@@ -872,6 +916,10 @@ __attribute__((noinline)) EXPORT HANDLE WINAPI FindFirstFileA(LPCSTR pat, LPWIN3
             return h;
         }
         HeapFree(GetProcessHeap(), 0, f);
+    }
+    if (no_floppy_b(pat)) {
+        SETERR(ERROR_INVALID_DRIVE);
+        return INVALID_HANDLE_VALUE;
     }
     if (!pat || !xb_put_name(pat, 0)) {
         SETERR(ERROR_INVALID_PARAMETER);
@@ -1159,6 +1207,8 @@ static DWORD path_names(LPCSTR in, LPSTR out, DWORD n, int lng)
             WIN32_FIND_DATAA fd;
             HANDLE h = FindFirstFileA(t, &fd);
             if (h == INVALID_HANDLE_VALUE) {
+                if (no_drive(t))
+                    return 0;           /* the error is FindFirstFile's */
                 const char *m = e;      /* a part follows: its directory is missing */
                 while (*m == '\\' || *m == '/')
                     m++;
@@ -1267,7 +1317,8 @@ EXPORT DWORD WINAPI SearchPathA(LPCSTR path, LPCSTR file, LPCSTR ext, DWORD n, L
             return SearchPathA(env, file, ext, n, buf, part);
     }
     if (!ok) {
-        SETERR(ERROR_FILE_NOT_FOUND);
+        if (!qualified || !no_drive(file))
+            SETERR(ERROR_FILE_NOT_FOUND);
         return 0;
     }
     u32 len = strlen(found);
@@ -1291,7 +1342,7 @@ EXPORT BOOL WINAPI GetVolumeInformationA(LPCSTR root, LPSTR name, DWORD nname, L
     UINT t = GetDriveTypeA(root);
     u32 fat32 = 0;
     if (t == DRIVE_NO_ROOT_DIR || t == DRIVE_UNKNOWN) {
-        SetLastError(ERROR_PATH_NOT_FOUND);
+        SetLastError(ERROR_INVALID_DATA);
         return FALSE;
     }
     char here[MAX_PATH];

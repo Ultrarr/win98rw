@@ -90,6 +90,20 @@ after a segment of n pixels (n as above) it grows by n. With M the
 So the pattern runs from each segment's start whichever way it is
 walked, but its phase moves by whole 4-pixel units.
 
+Clipping moves the phase too. Windows 98 clips a segment first and counts
+the 4-pixel units from what is left of it. Let f be the number of the first
+pixel drawn in the clip rectangle, counted from the left end (from the start
+for x1 ≥ x0):
+
+- a segment walked as given: pixel i uses M[(K − 8·⌊(K + f)/4⌋ + i) mod 32];
+- one walked from its other end: p0 = K − 8·⌊(K + n − f)/4⌋, where f is 1
+  for a whole segment, as its left end is not drawn.
+
+A clip region of several rectangles does this in each of them. K grows by n
+as if the whole segment were drawn. It is the same on the screen and in a bitmap in memory,
+with every ROP2: 280 single lines and 18 polylines with one and two clip
+rectangles, on SE and on win98rw, have the same pixels.
+
 A `Rectangle` outline is the closed polyline (l, t) → (r−1, t) →
 (r−1, b−1) → (l, b−1) → (l, t), one style counter for all four sides.
 Its brush fills l+1 … r−2 by t+1 … b−2 first.

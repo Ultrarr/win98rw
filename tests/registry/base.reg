@@ -20,6 +20,20 @@ REGEDIT4
 "ACP"="1251"
 "OEMCP"="866"
 
+; the sizes of the window frame, as Windows 98 SE writes them
+[HKEY_USERS\.DEFAULT\Control Panel\Desktop\WindowMetrics]
+"BorderWidth"="-15"
+"ScrollWidth"="-240"
+"ScrollHeight"="-240"
+"CaptionWidth"="-270"
+"CaptionHeight"="-270"
+"SmCaptionWidth"="-195"
+"SmCaptionHeight"="-225"
+"MenuWidth"="-270"
+"MenuHeight"="-270"
+"IconSpacing"="-1125"
+"IconVerticalSpacing"="-1125"
+
 [HKEY_USERS\.DEFAULT\Control Panel\International]
 "Locale"="00000419"
 

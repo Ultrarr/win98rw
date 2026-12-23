@@ -25,6 +25,8 @@ kernel32 debugger test_OutputDebugString Windows 98 crashes in it too (no KERNEL
 kernel32 debugger test_debugger         Windows 98 crashes in it too (CreateRemoteThread)
 kernel32 debugger test_kill_on_exit       Windows 98 crashes in it too
 kernel32 directory test_RemoveDirectoryA  Windows 98 crashes in it too (the NT PEB's current directory handle)
+kernel32 fiber test_FiberHandling       Windows 98 crashes in it too (at the start of the first fiber)
+kernel32 fiber test_fiber_actctx       Windows 98 crashes in it too (activation contexts are Windows XP's)
 kernel32 file test_ReplaceFileA        Windows 98 fails it too: it tests ReplaceFileA (Windows 2000), which Windows 98 lacks
 kernel32 file test__lcreat              Windows 98 crashes in it too (NT path names)
 kernel32 file test_eof                 Windows 98 fails it too: it tests GetFileSizeEx (Windows 2000), which Windows 98 lacks
@@ -60,6 +62,7 @@ kernel32 sync test_WaitForMultipleObjects  Windows 98 crashes in it too (calls N
 kernel32 sync test_WaitForSingleObject  Windows 98 crashes in it too (calls NtWaitForSingleObject, which its NTDLL does not have)
 kernel32 sync test_alertable_wait      Windows 98 crashes in it too (its thread calls NtWaitForMultipleObjects, which its NTDLL does not have)
 kernel32 sync test_apc_deadlock        Windows 98 crashes in it too (its thread calls NtAllocateVirtualMemory, which its NTDLL does not have)
+kernel32 sync test_signalandwait       Windows 98 fails it too: its SignalObjectAndWait is a stub, and each of the 10000 rounds fails
 kernel32 sync test_slist                Windows 98 crashes in it too (interlocked singly linked lists are Windows XP's)
 kernel32 sync test_timer_queue         Windows 98 fails it too: it tests timer queues, CreateTimerQueue and its relatives (Windows 2000), which Windows 98 lacks
 kernel32 thread test_CreateRemoteThreadEx_affinity  Windows 98 crashes in it too (reads the NT PEB through RtlGetCurrentPeb, which its NTDLL does not have)
@@ -71,6 +74,8 @@ kernel32 time test_processor_idle_cycle_time  Windows 98 fails it too: it tests 
 kernel32 version test_VerifyVersionInfo  Windows 98 fails it too: it tests VerifyVersionInfo (Windows 2000), which Windows 98 lacks
 kernel32 virtual test_CreateFileMapping  Windows 98 crashes in it too (NtQuerySection)
 kernel32 virtual test_MapViewOfFile     Windows 98 crashes in it too (calls NtQuerySection, which its NTDLL does not have)
+kernel32 virtual test_guard_page       Windows 98 fails it too: it tests guard pages, which Windows 98 refuses (PAGE_GUARD gives error 87; the test then writes through the null pointer)
+kernel32 virtual test_stack_commit     Windows 98 crashes in it too (it has no guard pages, so the test's new stack has no memory)
 kernel32 virtual test_VirtualAllocEx     Windows 98 crashes in it too
 kernel32 virtual test_VirtualProtect    Windows 98 crashes in it too (NtProtectVirtualMemory)
 kernel32 volume test_GetVolumeNameForVolumeMountPointA  Windows 98 fails it too: it tests volume mount points, GetVolumeNameForVolumeMountPoint (Windows 2000), which Windows 98 lacks
