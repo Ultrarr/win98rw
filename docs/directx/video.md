@@ -353,6 +353,20 @@ Our choices:
   (a BSTR needs OLEAUT32's allocator); the balance is kept but not
   applied; no type library behind the `IDispatch` methods.
 
+### The filter mapper
+
+`CLSID_FilterMapper` (`IFilterMapper`, `mapper.c`) is there for
+installers: a codec's `DllRegisterServer` registers its filter with it.
+The Indeo codecs of DirectX Media do, and end the setup when the class is
+missing. The mapper writes the documented registry layout
+(`HKCR\Filter\{filter}`, `CLSID\{filter}\Merit` and
+`CLSID\{filter}\Pins\<pin>\Types\{major}\{subtype}`) and removes it again.
+Our graph loads no filters, so `EnumMatchingFilters` says `E_NOTIMPL`.
+The class, the two graph classes and AMSTREAM's are in the registry from
+the start (`w32/directx/DIRECTX.INF`), and both DLLs carry DirectShow's
+version 6.05.01.0904: a game's setup with an older DirectX Media keeps
+ours.
+
 ### AMSTREAM: multimedia streams into DirectDraw surfaces
 
 DirectDraw games that show a video in their own surfaces use the

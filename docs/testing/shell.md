@@ -6,7 +6,9 @@
 
 The system disk boots into `SHELL`: a desktop with shortcuts and a
 taskbar with a Start button. The menu and shortcuts come from
-`SHELL.INI`. What to check:
+`SHELL.INI`. The files of `C:\WINDOWS\DESKTOP` (an installer's shortcuts)
+follow them, by name; the folder is read again on Refresh and a second
+after a program's window has closed (`SHELL /T`, check 19). What to check:
 
 - Start with the mouse and Ctrl+Esc (no DOS mouse driver is needed: the
   log says `input: PS/2 mouse on`); File Manager opens `FM.EXE`, Control

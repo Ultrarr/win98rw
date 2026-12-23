@@ -798,7 +798,7 @@ runs used standard VGA, so this is not a matched graphics test.
   `D:\SETUP.EXE`, accept `C:\Sshock2` and Typical (312.6 MB). The
   Install Options screen still showed Typical after an attempt to
   select Full. Keep the default program group. DXMEDIA returned
-  80004005h (SETUPAPI reported missing SHELL32 ordinal 59). Cancel
+  80004005h (SETUPAPI reported missing SHELL32 ordinal 59, present since B19). Cancel
   the blank Intel codec dialog (no RICHED32.DLL or RICHEDIT class)
   and keep the newer DirectX. Setup reported completion. Both the
   temporary engine and cleanup process exited with 0. The CD panel

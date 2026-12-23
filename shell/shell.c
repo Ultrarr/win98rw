@@ -39,12 +39,16 @@
 #define MAX_TASKS 64
 #define MAX_CMDS 512
 #define IDM_FIRST 100          /* menu command ids: IDM_FIRST + index into cmds */
+#ifndef CSIDL_DESKTOPDIRECTORY
+#define CSIDL_DESKTOPDIRECTORY 0x10
+#endif
 #define TIMER_CLOCK 1
 #define TIMER_POLL 2
 #define TIMER_TEST 3
 #define TIMER_START 4
 #define TIMER_RUNONCE 5
 #define TIMER_TIP 6         /* the pointer rested on an icon or the clock: its tip */
+#define TIMER_DESK 8        /* a window went away: its program may have changed the Desktop folder */
 #define TIMER_FS 7          /* a window went away while the bar was behind a full-screen one */
 static void runonce_check(void);
 #define ICON_W 75           /* desktop shortcut grid */
@@ -595,6 +599,11 @@ static char *fpool_path(const char *dir, const char *name)
     fpool_n += nd + nn + 2;
     return p;
 }
+
+#define MAXICONS 48             /* the desktop's items */
+static const char *icon_name[MAXICONS], *icon_cmd[MAXICONS];
+static int nicons, nini;        /* all, and those of SHELL.INI, which come first */
+static void desk_folder(void);
 
 /* the length of a name without the extension the menu does not show */
 static int shown_len(const char *n)
@@ -1492,6 +1501,28 @@ static int test_start_folder(void)
     return ok;
 }
 
+/* a PIF in the Desktop folder shows on the desktop as "W98RW Desk", after
+ * SHELL.INI's items, and goes with the file */
+static int test_desk_folder(void)
+{
+    char file[MAX_PATH];
+    HMODULE sh = LoadLibraryA("SHELL32.DLL");
+    BOOL (WINAPI *special)(HWND, LPSTR, int, BOOL) =
+        sh ? (BOOL (WINAPI *)(HWND, LPSTR, int, BOOL))(void *)GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+    if (!special || !special(NULL, file, CSIDL_DESKTOPDIRECTORY, TRUE)) return 0;
+    scat(file, "\\W98RW Desk.pif", sizeof file);
+    HANDLE h = CreateFileA(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return 0;
+    CloseHandle(h);
+    int was = nicons, ok = 0;
+    desk_folder();
+    for (int i = nini; i < nicons; i++)
+        if (sieq(icon_name[i], "W98RW Desk") && sieq(icon_cmd[i], file)) ok = nicons == was + 1;
+    DeleteFileA(file);
+    desk_folder();
+    return ok && nicons == was;
+}
+
 /* The Program Manager's DDE server (SHELL32's ShellDDEInit, started by
  * main): a client as a setup program is one makes a group with two items,
  * which show in the Start menu's Programs; the groups and the group's
@@ -1800,6 +1831,7 @@ static void test_tick(void)
     case 0:
         if (!startmenu || GetMenuItemCount(startmenu) < 1) { test_end(1, "empty Start menu"); return; }
         if (!test_start_folder()) { test_end(19, "the Start Menu folder is not in Programs"); return; }
+        if (!test_desk_folder()) { test_end(19, "the Desktop folder is not on the desktop"); return; }
         {
             int f = test_dde();
             if (f) { test_end(f, "DDE to PROGMAN: connect 40, group and items 41, requests 42, how commands are written 43, delete 44, a 16-bit program 45"); return; }
@@ -2113,6 +2145,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
              * game that ends may leave no window active, and an owned
              * dialog that comes up next is not told either */
             SetTimer(w, TIMER_FS, 200, NULL);
+            SetTimer(w, TIMER_DESK, 1000, NULL);
             break;
         case HSHELL_WINDOWACTIVATED & 0x7fff: active = t; task_add(t); bar_fullscreen_check(); break;
         case HSHELL_REDRAW: task_icon_forget(t); task_changed(t); return 0;
@@ -2216,6 +2249,9 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         } else if (wp == TIMER_FS) {
             KillTimer(w, TIMER_FS);
             bar_fullscreen_check();
+        } else if (wp == TIMER_DESK) {
+            KillTimer(w, wp);
+            desk_folder();
         } else if (wp == TIMER_TIP) {
             KillTimer(w, TIMER_TIP);
             tip_show();
@@ -2252,10 +2288,9 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 
 /* ---- desktop ------------------------------------------------------------ */
 
-static const char *icon_name[32], *icon_cmd[32];
-static int nicons, icon_sel = -1;
+static int icon_sel = -1;
 
-static HICON icon_h[32];
+static HICON icon_h[MAXICONS];
 
 /* A desktop item's icon: ours for our programs and the shell's commands,
  * the DOS prompt's for DOS programs, else the program's own (SHELL32's
@@ -2551,6 +2586,7 @@ static HMENU deskmenu_last;     /* the test: the menu that is up */
 
 static void desk_refresh(void)
 {
+    desk_folder();
     bg_load();
     wp_load();
     InvalidateRect(desk, NULL, FALSE);
@@ -2658,12 +2694,76 @@ static void load_icons(void)
 {
     int i = ini_section("Desktop");
     if (i < 0) return;
-    for (; i < nlines && lines[i][0] != '[' && nicons < 32; i++) {
+    for (; i < nlines && lines[i][0] != '[' && nicons < MAXICONS; i++) {
         char *v = ini_value(lines[i]);
         if (!v || lines[i][0] == '-') continue;
         icon_name[nicons] = lines[i];
         icon_cmd[nicons++] = v;
     }
+    nini = nicons;
+}
+
+/* What installers put in the Desktop folder (WINDOWS\Desktop) follows, by
+ * name, and is opened as the Start Menu folder's files are. The folder is
+ * read at start, on Refresh and when a program's window has closed: an
+ * item appears or goes when the folder's list has changed. */
+static void desk_folder(void)
+{
+    static char pool[2][6144];
+    static int cur;
+    char dir[MAX_PATH], pat[MAX_PATH], *p = pool[!cur], *end = p + sizeof pool[0];
+    char *cmd[MAXICONS];
+    WIN32_FIND_DATAA fd;
+    HMODULE sh = LoadLibraryA("SHELL32.DLL");
+    BOOL (WINAPI *special)(HWND, LPSTR, int, BOOL) =
+        sh ? (BOOL (WINAPI *)(HWND, LPSTR, int, BOOL))(void *)GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+    if (!special || !special(NULL, dir, CSIDL_DESKTOPDIRECTORY, FALSE)) return;
+    scpy(pat, dir, sizeof pat);
+    scat(pat, "\\*", sizeof pat);
+    int n = nini, nd = slen(dir);
+    HANDLE h = FindFirstFileA(pat, &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            int nn = slen(fd.cFileName);
+            if ((fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM)) ||
+                sieq(fd.cFileName, "desktop.ini"))
+                continue;
+            if (n >= MAXICONS || nd + 1 + nn >= MAX_PATH || p + nd + nn + 2 > end) break;
+            memcpy(p, dir, nd);
+            p[nd] = '\\';
+            memcpy(p + nd + 1, fd.cFileName, nn + 1);
+            int k = n++;
+            for (; k > nini && name_before(p + nd + 1, cmd[k - 1] + nd + 1); k--)
+                cmd[k] = cmd[k - 1];
+            cmd[k] = p;
+            p += nd + nn + 2;
+        } while (FindNextFileA(h, &fd));
+        FindClose(h);
+    }
+    int same = n == nicons;
+    for (int i = nini; same && i < n; i++)
+        same = sieq(cmd[i], icon_cmd[i]);
+    if (same) return;
+    RECT r;
+    for (int i = nini; i < nicons; i++) {
+        icon_rect(i, &r);
+        if (desk) InvalidateRect(desk, &r, FALSE);
+        icon_h[i] = NULL;
+    }
+    static char names[MAXICONS][80];    /* without .lnk, .pif or .url */
+    for (int i = nini; i < n; i++) {
+        int l = shown_len(cmd[i] + nd + 1);
+        if (l > (int)sizeof names[0] - 1) l = sizeof names[0] - 1;
+        memcpy(names[i], cmd[i] + nd + 1, l);
+        names[i][l] = 0;
+        icon_name[i] = names[i];
+        icon_cmd[i] = cmd[i];
+        icon_rect(i, &r);
+        if (desk) InvalidateRect(desk, &r, FALSE);
+    }
+    nicons = n;
+    cur = !cur;
+    if (icon_sel >= nini) icon_sel = -1;
 }
 
 /* ---- Run dialog --------------------------------------------------------- */
@@ -3120,6 +3220,7 @@ void __stdcall start(void)
     if (!desk || !bar) ExitProcess(3);
 
     load_icons();
+    desk_folder();
     startmenu = start_build();
     bg_load();
     wp_load();

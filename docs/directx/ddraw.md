@@ -177,7 +177,10 @@ When the driver's software key has a `MODES` list, enumeration follows
 [Windows 98](../cleanroom/win16-display.md#display-modes-of-the-driver):
 `EnumDisplaySettings` gives the registry modes the driver's ValidateMode
 accepts, `CDS_TEST` asks ValidateMode, and a new resolution is set through
-the VDD and ReEnable. `EnumDisplayModes` gives the HAL's mode table
+the VDD and ReEnable. On VBE modes `EnumDisplayModes` lists one 16-bit
+mode per size, the one `SetDisplayMode` sets, also where the BIOS has both
+5-5-5 and 5-6-5. A GUID of zeros given to `DirectDrawCreate` is the
+primary display, as on Windows 98 SE. `EnumDisplayModes` gives the HAL's mode table
 filtered the same way, or the registry list, 320x200x8 and Mode X
 without a HAL. DirectDraw sets these modes through the driver and falls
 back to VBE only when the driver refuses. Without such a list the BIOS
