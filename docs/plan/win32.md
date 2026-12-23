@@ -546,8 +546,9 @@ does for pictures. Not started:
   other palette entries for the same colours.
 - **Speed.** Conversions went pixel by pixel. Done ([#600](https://github.com/Ultrarr/win98rw/pull/600)): rows at a time, `SetDIBitsToDevice` from 24 bits
   437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
-  [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). Left: `CreateDIBitmap` from 24 bits takes
-  3.5 times as long as on SE, `StretchBlt` 4 to 5 times, tall lines on the GD5429 twice (page faults of the bank windows).
+  [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). `CreateDIBitmap` from 24 bits took
+  3.5 times as long as on SE, `StretchBlt` 4 to 5 times. Done ([#639](https://github.com/Ultrarr/win98rw/pull/639)): [441 ms (SE 625) and 41 ms (SE 46)](../testing/gd5429.md#scaled-pictures-and-24-bit-bitmaps).
+  Left: tall lines on the GD5429 take twice as long as on SE (page faults of the bank windows).
 - **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
   what SCRPAINT took longer in all. Done ([#604](https://github.com/Ultrarr/win98rw/pull/604)): the cache borrows free memory for changes, and PIO disks move
   32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.
@@ -577,6 +578,17 @@ does for pictures. Not started:
   queries of another process's memory, device power, wide-character
   stubs, colour spaces, `.FOT` files, miter limits
   ([Less common exports](../testing/win32.md#less-common-exports))
+- [x] Done (#627): names on a B: that is not there no longer stop the
+  system, and `VirtualAlloc`, `VirtualProtect`, `VirtualFree` and
+  `VirtualQuery` follow SE's rules for protections and types
+  ([Less common exports](../testing/win32.md#less-common-exports))
+- [x] Done (#634): a DLL named by its path is that file even if another
+  DLL of the same name is loaded, and the search order, `FreeLibrary` and
+  `GetModuleHandle` follow SE
+  ([DLLs of the same name](../testing/win32.md#dlls-of-the-same-name)).
+  Share modes between opens of one file, the attributes of a file created
+  again ([disk.md](../cleanroom/disk.md)) and the protection of mapped views
+  do too
 - [x] Done (#620): `DefineDosDeviceA` and SUBST drives for Win32 and DOS
   programs ([subst.md](../cleanroom/subst.md)), `FatalExit`, `UTRegister`
   and `UTUnRegister`, and KERNEL32's ordinals 93 to 98, the

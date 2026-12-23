@@ -185,6 +185,10 @@ struct fnode {
     u16 refs;
     u16 date, time;
     struct dpos pos;
+    /* its opens by DOS and Win32 programs: with read and with write access,
+     * and those that keep others from reading and from writing it */
+    u16 rd, wr, nord, nowr;
+    u8 created;                     /* the attributes of a file that Win32 has created again: 80h | them (op_open) */
     u32 first, size;
     u32 ck, cc;                     /* the ck-th cluster of the chain is cc (0: none known) */
     u32 nrun;                       /* runs of the chain seen so far (node_clus) */
@@ -241,6 +245,33 @@ static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent 
     return NULL;
 }
 
+/* ---- sharing, as Windows 98 SE does it (docs/cleanroom/disk.md). mode is
+ * DOS's open mode: bits 0-2 the access, 4-6 what the others may not do;
+ * compatibility mode (0) lets them do everything, as from _lopen. */
+static u32 share_rights(u32 mode)       /* 1 reads, 2 writes, 4 others may not read, 8 not write */
+{
+    static const u8 deny[8] = { 0, 12, 8, 4, 0, 0, 0, 0 };
+    return ((mode & 3) == 1 ? 2 : (mode & 3) == 2 ? 3 : 1) | deny[mode >> 4 & 7];
+}
+
+/* a program opens the file so (by 1) or has closed it (-1) */
+static void share_count(struct fnode *f, u32 mode, int by)
+{
+    u32 s = share_rights(mode);
+    f->rd = (u16)(f->rd + (s & 1 ? by : 0));
+    f->wr = (u16)(f->wr + (s & 2 ? by : 0));
+    f->nord = (u16)(f->nord + (s & 4 ? by : 0));
+    f->nowr = (u16)(f->nowr + (s & 8 ? by : 0));
+}
+
+/* A program that runs, or a loaded DLL, counts as read, others not to
+ * write. */
+static int share_ok(const struct fnode *f, u32 mode)
+{
+    u32 s = share_rights(mode), image = f->flags & F_IMAGE;
+    return !((s & 1 && f->nord) || (s & 2 && (f->nowr || image)) || (s & 4 && (f->rd || image)) || (s & 8 && f->wr));
+}
+
 /* Before a change: the sector of the directory entry stays in the cache
  * until the change is in it. The program hears of a sector that cannot
  * be read while nothing has changed, not (or never) at its last close. */
@@ -282,7 +313,7 @@ static int node_sync(struct fnode *f)
     e.size = f->size;
     e.lo = (u16)f->first;
     e.hi = v->type == 32 ? (u16)(f->first >> 16) : 0;
-    e.attr = f->attr;
+    e.attr = f->created ? f->created & 0x7F : f->attr;
     if (f->flags & F_STAMP) {
         e.date = f->date;
         e.time = f->time;
@@ -670,6 +701,13 @@ static void node_trim(struct fnode *f)
     f->ck = f->cc = f->nrun = 0;
 }
 
+static void node_changed(struct fnode *f)
+{
+    f->attr |= A_ARC;
+    if (f->created)
+        f->created |= A_ARC;
+}
+
 static u8 zeros[4096];
 
 static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done);
@@ -788,7 +826,7 @@ static int node_write_(struct fnode *f, u32 pos, const u8 *buf, u32 n, u32 *done
         if (pos + *done > f->size)
             f->size = pos + *done;
     }
-    f->attr |= A_ARC;
+    node_changed(f);
     f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     return 0;
 
@@ -796,7 +834,7 @@ failed:
     /* Earlier pieces have already advanced the caller's count and the
      * in-memory length. Publish those even if the next transfer fails. */
     if (*done) {
-        f->attr |= A_ARC;
+        node_changed(f);
         f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP);
         nodes_dirty = 1;
     }
@@ -842,7 +880,7 @@ static int node_truncate(struct fnode *f, u32 size)
     f->size = size;
     f->ck = f->cc = 0;
     f->nrun = 0;
-    f->attr |= A_ARC;
+    node_changed(f);
     f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     return 0;
 }
@@ -1087,7 +1125,13 @@ static void probe_read(struct fnode *f, u32 pos, u32 n)
 
 /* open or create (DOS's extended open): action low nibble 0 fail, 1 open,
  * 2 truncate when it exists; high nibble 0 fail, 1 create when it does
- * not. *taken: 1 opened, 2 created, 3 truncated. */
+ * not. *taken: 1 opened, 2 created, 3 truncated. In mode also: OPEN_SHARED,
+ * a program's open: the rules of sharing hold (the caller counts it,
+ * share_count); OPEN_W32, from KERNEL32: a file that exists shows the new
+ * attributes only while it is open, then it has the old ones again, as in
+ * Windows 98 SE. */
+#define OPEN_SHARED 0x10000
+#define OPEN_W32 0x20000
 static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct lname *ln,
                    struct fnode **out, u32 *taken)
 {
@@ -1124,12 +1168,19 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
             node_put(f);            /* a running program's file: not for writing */
             return E_SHARE;
         }
+        if ((mode & OPEN_SHARED) && !share_ok(f, mode)) {
+            node_put(f);
+            return E_SHARE;
+        }
         if (ex == 2) {
+            u8 was = f->created ? f->created : (u8)(f->attr | 0x80);
             if ((k = node_truncate(f, 0)) != 0) {
                 node_put(f);
                 return k;
             }
-            f->attr = (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC);
+            if (!(mode & OPEN_W32) || (action & 0xF0))
+                f->attr = (u8)((attr & (A_RO | A_HID | A_SYS)) | A_ARC);
+            f->created = mode & OPEN_W32 && action & 0xF0 ? was : 0;
             *taken = 3;
         } else
             *taken = 1;
@@ -1197,8 +1248,10 @@ static int op_setattr(const char *full, u8 attr)
         return E_ACC;
     e.attr = (u8)((e.attr & A_DIR) | (attr & (A_RO | A_HID | A_SYS | A_ARC)));
     struct fnode *f = node_find(t.vi, &pos);
-    if (f)
+    if (f) {
         f->attr = e.attr;
+        f->created = 0;
+    }
     k = fat_put_dirent(t.v, &pos, &e);
     return k ? k : rm_sync(t.vi);
 }
@@ -1342,7 +1395,7 @@ static struct fnode *sft_node(u32 sft)
     return &nodes[i - 1];
 }
 
-static void sft_fill(u32 sft, struct fnode *f, const u8 *name)
+static void sft_fill(u32 sft, struct fnode *f, const u8 *name, u32 mode)
 {
     struct vol *v = &vols[f->vol];
     poke8(V(sft + 4), f->attr);
@@ -1354,8 +1407,8 @@ static void sft_fill(u32 sft, struct fnode *f, const u8 *name)
     poke16(V(sft + 0x0F), f->date);
     poke32(V(sft + 0x11), f->size);
     poke32(V(sft + 0x15), 0);
-    poke16(V(sft + 0x19), 0);
     poke32(V(sft + 0x1B), f->pos.sec);
+    poke16(V(sft + 0x19), (u16)mode);  /* the cluster read last, which nobody asks for: how it was opened */
     poke8(V(sft + 0x1F), (u8)(f->pos.off / 32));
     for (u32 i = 0; i < 11; i++)
         poke8(V(sft + 0x20 + i), name[i]);
@@ -2353,11 +2406,12 @@ static int kfs_int2f_(struct regs *r)
         }
         if (path_device(full))
             return 0;               /* a device name: DOS's own */
-        k = op_open(full, mode, action, attr, NULL, &f, &taken);
+        k = op_open(full, mode | OPEN_SHARED, action, attr, NULL, &f, &taken);
         if (!k) {
+            share_count(f, mode, 1);
             u8 name[11];
             last_name(full, name);
-            sft_fill(esdi, f, name);
+            sft_fill(esdi, f, name, mode & 0xFF);
             if (fn == 0x2E)
                 SET16(r->ecx, taken);
         }
@@ -2383,6 +2437,7 @@ static int kfs_int2f_(struct regs *r)
         }
         if (!n) {
             poke16(V(esdi + 9), 0);
+            share_count(f, peek16(V(esdi + 0x19)), -1);
             node_put(f);
         } else
             node_sync(f);
@@ -3008,7 +3063,8 @@ static void int26_hook(struct regs *r) { abs_io(r, 1); }
  *        EDX is the total size hint, cleared if the cache drained.
  *  425h  EBX handle, ECX distance, EDX origin (0 start, 1 here, 2 end)
  *        -> ECX the new position
- *  426h  EBX handle, ESI -> struct kinfo
+ *  426h  EBX handle, ESI -> struct kinfo; EDX = the open mode (a file on
+ *        a drive of our own, else EDX stays)
  *  427h  EBX handle, ECX date << 16 | time: the time stamp
  *  428h  ESI path, EBX 0 attributes (-> ECX, EDX size, EDI date << 16 |
  *        time), 1 set attributes ECX, 2 delete, 3 make directory,
@@ -3195,6 +3251,13 @@ static const struct lname *ulname(u32 base, u32 p, int *bad)
             return NULL;
         }
     return &ln;
+}
+
+/* the last reference to h went */
+static void kh_gone(struct kh *h)
+{
+    share_count(&nodes[h->node], h->mode, -1);
+    node_put(&nodes[h->node]);
 }
 
 static struct kh *handle(u32 h)
@@ -3543,9 +3606,10 @@ void kfs_vendor_call(struct regs *r)
             k = E_NAME;
             break;
         }
-        KIO_TRY(r, k = op_open(a, r->ebx, r->ecx, (u8)r->edx, ln, &f, &taken), return);
+        KIO_TRY(r, k = op_open(a, (r->ebx & 0xFFFF) | OPEN_SHARED | OPEN_W32, r->ecx, (u8)r->edx, ln, &f, &taken), return);
         if (k)
             break;
+        share_count(f, r->ebx, 1);
         kh[i].used = 1;
         kh[i].mode = (u8)r->ebx;
         kh[i].node = (u16)(f - nodes);
@@ -3561,7 +3625,7 @@ void kfs_vendor_call(struct regs *r)
             break;
         }
         if (!--h->used)
-            node_put(&nodes[h->node]);
+            kh_gone(h);
         break;
     case W98RW_FS_READ: case W98RW_FS_WRITE: {
         u32 n = r->ecx, p = base + r->esi, done = 0;
@@ -3657,6 +3721,7 @@ void kfs_vendor_call(struct regs *r)
         ki->drive = vols[f->vol].drive;
         ki->serial = vols[f->vol].serial;
         ki->index = f->pos.sec << 4 | f->pos.off / 32;
+        r->edx = h->mode;
         break;
     }
     case W98RW_FS_SET_TIME: {
@@ -3844,7 +3909,7 @@ void kfs_client_gone(void)
     for (u32 i = 0; i < MAX_KH; i++)
         if (kh[i].used) {
             kh[i].used = 0;
-            node_put(&nodes[kh[i].node]);
+            kh_gone(&kh[i]);
         }
     ifs_release(IFS_W32, 0);        /* and its files and searches on FSD drives */
     if (kfs_on)

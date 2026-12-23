@@ -399,7 +399,7 @@ static int lnk_parse(struct link *l, const u8 *buf, unsigned n)
 
 static int lnk_load(struct link *l, const char *file)
 {
-    HANDLE h = CreateFileA(file, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileA(file, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u8 *buf = mem_alloc(LNK_MAX);

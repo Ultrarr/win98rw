@@ -265,8 +265,11 @@ EXPORT int WINAPI GetCalendarInfoA(LCID lcid, CALID cal, CALTYPE t, LPSTR out, i
     if (t == CAL_ICALINTVALUE || t == CAL_ITWODIGITYEARMAX) {
         DWORD v = t == CAL_ICALINTVALUE ? CAL_GREGORIAN : two_digit_year_max();
         if (num) {
-            if (val)
-                *val = v;
+            if (!val) {
+                SETERR(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
+            *val = v;
             return sizeof(DWORD);
         }
         char b[8];

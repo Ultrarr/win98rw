@@ -288,7 +288,7 @@ static HRESULT d3drm_texture_load(struct d3drm_texture *texture,
     LONGLONG rem;
     HRESULT hr;
 
-    if ((file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, 0, OPEN_EXISTING, 0, 0)) == INVALID_HANDLE_VALUE)
+    if ((file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, 0, OPEN_EXISTING, 0, 0)) == INVALID_HANDLE_VALUE)
         return D3DRMERR_BADOBJECT;
 
     /* win98rw: GetFileSize and the ANSI mapping call, as on Windows 98 */

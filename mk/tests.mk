@@ -254,7 +254,7 @@ $(B)/HATCHPRB.EXE: tools/hatchprb/hatchprb.c tools/hatchprb/hatchref.h
 
 # The less common exports of KERNEL32 and GDI32 as on Windows 98; APIPROBE
 # /C is the check in the main run (docs/testing/win32.md).
-$(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/subst.c tools/apiprobe/levels.c tools/apiprobe/user.c tools/apiprobe/events.c tools/apiprobe/probe.h tools/apiprobe/apiref.h tools/apiprobe/stubs.h
+$(B)/APIPROBE.EXE: tools/apiprobe/apiprobe.c tools/apiprobe/drives.c tools/apiprobe/files.c tools/apiprobe/protect.c tools/apiprobe/owner.c tools/apiprobe/subst.c tools/apiprobe/levels.c tools/apiprobe/user.c tools/apiprobe/events.c tools/apiprobe/probe.h tools/apiprobe/apiref.h tools/apiprobe/stubs.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) \
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
@@ -987,3 +987,25 @@ $(B)/MIDITEST.EXE: tests/miditest.c
 	$(MINGW) $(TESTFLAGS) \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -lwinmm -luser32 -lkernel32 -lgcc
+
+# DLLs of the same name (docs/testing/win32.md): the probe, the DLL it
+# copies, one that imports DLLPRBC.DLL, and a program with such imports.
+$(B)/dllprobe/dllprbc.a: tools/dllprobe/dllprobe.c
+	@mkdir -p $(B)/dllprobe
+	printf 'LIBRARY DLLPRBC.DLL\nEXPORTS\nWhoC@0\n' > $(B)/dllprobe/dllprbc.def
+	$(MINGW:gcc=dlltool) -k -d $(B)/dllprobe/dllprbc.def -l $@
+DLLPRB_DLL = $(MINGW) $(TESTFLAGS) -shared -Wl,--kill-at -e _DllMain@12
+$(B)/dllprobe/dllprba.res: tools/dllprobe/dllprba.rc
+	@mkdir -p $(B)/dllprobe
+	$(MINGW:gcc=windres) -O coff $< $@
+$(B)/DLLPRBA.DLL: tools/dllprobe/dllprba.c $(B)/dllprobe/dllprba.res
+	$(DLLPRB_DLL) -o $@ $^ -lkernel32 -luser32 -lgcc
+$(B)/DLLPRBB.DLL: tools/dllprobe/dllprba.c $(B)/dllprobe/dllprbc.a
+	$(DLLPRB_DLL) -DUSER -o $@ $^ -lkernel32 -luser32 -lgcc
+DLLPRB_EXE = $(MINGW) $(TESTFLAGS) -e _start@4 -Wl,--subsystem,windows:4.0 \
+	-Wl,--major-os-version,4 -Wl,--minor-os-version,0
+$(B)/DLLPRBS.EXE: tools/dllprobe/dllprobe.c $(B)/dllprobe/dllprbc.a
+	$(DLLPRB_EXE) -DSTATIC -o $@ $^ -lkernel32 -luser32 -lversion -lddraw -lgcc
+$(B)/DLLPROB.EXE: tools/dllprobe/dllprobe.c tools/dllprobe/dllref.h
+	@mkdir -p $(B)
+	$(DLLPRB_EXE) -o $@ $< -lkernel32 -luser32 -lgcc

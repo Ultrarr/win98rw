@@ -2,8 +2,9 @@
  * Virtual DMA (VDMAD), for VMs and for VxDs.
  *
  * For VMs whose conventional memory is not identity mapped (every VM but
- * VM 1): vm.c gives such a VM a physically contiguous run of frames whose
- * offset from the VM's linear address is a multiple of 128 KiB. A buffer
+ * VM 1): vm.c gives each 128 KiB of such a VM's addresses a physically
+ * contiguous run of frames whose offset from the VM's linear address is a
+ * multiple of 128 KiB (each 64 KiB, when memory is too broken up). A buffer
  * the VM programs into the DMA controller therefore keeps its low 17
  * address bits and its 64/128 KiB boundaries; only the page register has
  * to change. We watch the address registers (and the flip-flop they share)
@@ -100,12 +101,26 @@ static void notify(int ch)
     }
 }
 
+/* A 16-bit transfer runs over a 64 KiB line of a VM whose memory is in two
+ * pieces there (conv_alloc in vm.c): it would go on in memory of others. */
+static int split(int ch)
+{
+    if (ch < 4)
+        return 0;
+    u32 lin = vm_lin(ch), last = lin + ((u32)count[ch] + 1) * 2 - 1, line = (lin | 0xFFFF) + 1;
+    return (line & 0x10000) && last >= line && xlat(line) != xlat(lin) + (line - lin);
+}
+
 /* A VM wrote a channel's mask bit. */
 static void vm_mask(int ch, int masked)
 {
     u8 bit = (u8)(1u << ch), was = vmasked & bit;
     vmasked = masked ? vmasked | bit : vmasked & ~bit;
     if (!vch[ch].on) {
+        if (!masked && split(ch)) {
+            kprintf("vdmad: channel %u: a transfer over 64 KiB at %x kept back\n", ch, vm_lin(ch));
+            return;
+        }
         hw_mask(ch, masked);
         return;
     }

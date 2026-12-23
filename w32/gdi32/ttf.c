@@ -237,7 +237,7 @@ static int add_face(HANDLE h, const char *path, u32 off, int index)
 
 int tt_describe(const char *path, struct ttdesc *d)
 {
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     struct ttfont *t = h != INVALID_HANDLE_VALUE ? read_face(h, path, 0, 0) : NULL;
     if (h != INVALID_HANDLE_VALUE)
         CloseHandle(h);
@@ -323,7 +323,7 @@ int tt_add(const char *path)
         dbgout("gdi: no W98TTF.DLL for %s\n", path);
         return 0;
     }
-    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return 0;
     u8 hdr[12];
@@ -1299,7 +1299,7 @@ EXPORT DWORD WINAPI GetFontData(HDC h, DWORD tag, DWORD off, void *buf, DWORD n)
     struct ttinst *i = cur_tt(h);
     if (!i)
         return GDI_ERROR;
-    HANDLE f = CreateFileA(i->font->path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(i->font->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return GDI_ERROR;
     u32 start = 0, len = GetFileSize(f, NULL);

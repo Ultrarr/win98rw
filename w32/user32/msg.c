@@ -2152,6 +2152,22 @@ void queue_window_gone(HWND h)
     }
 }
 
+/* What a look with this filter leaves new, as on Windows 98 SE: input it
+ * does not ask for, and a mouse move it does not take out of the queue.
+ * MsgWaitForMultipleObjects returns for these again. */
+static UINT qs_kept(UINT lo, UINT hi, int remove)
+{
+    UINT keep = remove ? 0 : QS_MOUSEMOVE;
+    if (!lo && !hi)
+        return keep;
+    if (lo > WM_KEYLAST || hi < WM_KEYFIRST)
+        keep |= QS_KEY;
+    int nc = lo <= WM_NCMBUTTONDBLCLK && hi >= WM_NCMOUSEMOVE;
+    if ((lo > WM_MOUSELAST || hi < WM_MOUSEFIRST) && !nc)
+        keep |= QS_MOUSEMOVE | QS_MOUSEBUTTON;
+    return keep;
+}
+
 static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
 {
     if (h == (HWND)1 || h == (HWND)0xFFFF)
@@ -2163,7 +2179,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
     take_sent();
     int remove = flags & PM_REMOVE;
     DWORD me = MET();
-    qs_clear(me, 0xFFFF);
+    qs_clear(me, 0xFFFF & ~qs_kept(lo, hi, remove));
     if (ev_hooks) {
         qs_of(me, 1);
         ev_deliver();

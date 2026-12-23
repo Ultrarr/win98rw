@@ -185,7 +185,8 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-`gdi`, `colours`, `fot`, `files`, `subst`, `levels`, `user`, `events`,
+`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `share`,
+`attr`, `view`, `mfile`, `subst`, `levels`, `user`, `events`,
 `settings`, `fibers`) run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
@@ -202,7 +203,57 @@ What SE does, beyond the documentation:
 - **Write watching** (`MEM_WRITE_WATCH`). `GetWriteWatch` counts the pages
   of the range that lie in the region, also when the range goes past its
   end. A commit cannot ask for watching, only the reserve can. The kernel
-  tells the pages by their dirty bit (vendor API 32Bh).
+  tells the pages by their dirty bit (vendor API 32Bh). `ReadFile` counts
+  every page of its buffer as written, even if it reads nothing or the
+  handle is bad.
+- **Protections** (group `protect`). SE keeps one of three for a page:
+  no access, read-only (also for the execute and execute-read ones) and
+  read-write. `PAGE_NOCACHE` is dropped. `PAGE_GUARD`, `PAGE_WRITECOPY`,
+  combinations and unknown bits fail with error 87, and so do unknown
+  types (`MEM_RESET`, `AT_ROUND_TO_PAGE`) and `VirtualProtect` on pages
+  that are not all committed. Committing a page again leaves its
+  protection. A reserve inside a reservation fails with error 8.
+  `VirtualFree` takes `MEM_RELEASE` without a size or `MEM_DECOMMIT`,
+  nothing else. We keep the protection of each page of a `VirtualAlloc`
+  region and show it in `VirtualQuery`, but
+  [do not enforce it](../PLAN.md#decisions).
+- **Views of a mapping** (group `view`). `VirtualQuery` shows
+  `PAGE_NOACCESS` as the allocation's protection, `PAGE_READONLY` for the
+  pages while there were only views for reading, and `PAGE_READWRITE` for
+  all of them after the first view that can write. `VirtualProtect` changes
+  what is shown of single pages. A mapping for writing needs a file opened
+  for writing. A view for writing needs a `PAGE_READWRITE` mapping and one
+  for copying a `PAGE_WRITECOPY` one. Otherwise the call gives error 87.
+  Pages of a `SEC_RESERVE` mapping are there after `VirtualAlloc` commits
+  them. SE shows a first view of a part only as long as that part is, we
+  show the whole mapping. `VirtualFree` takes a `SEC_RESERVE` view apart on
+  SE and is refused here.
+- **Opens of one file, attributes** (groups `share`, `attr`): the rules are
+  in [disk.md](../cleanroom/disk.md).
+- **The file of a metafile** (group `mfile`). It is there from
+  `CreateEnhMetaFile` or `CreateMetaFile` on, which fail if somebody has
+  the file open. While it records, nobody opens an enhanced metafile's
+  file, and a Windows metafile's can be read but not written. A closed,
+  copied or loaded enhanced metafile keeps its file open for reading, and
+  opens for writing give error 32 until `DeleteEnhMetaFile`. A Windows
+  metafile lets go of its file when it is closed. These calls leave the
+  last error alone when they succeed.
+- **A drive that is not there** (group `drives`). Nearly every call gives
+  error 3. B: is different: with one floppy drive SE has no B:, and each
+  call has its own error, 15 or 5. DOS takes B: for A: there, asks on the
+  screen for the other diskette and waits for a key, which stops the
+  whole system. So KERNEL32 answers for B: itself (`no_floppy_b` in
+  `path.c`) and no such name reaches DOS. `LoadLibrary` of a file that is
+  missing gives 1157 on any drive.
+- **Names of objects** (group `owner`). Events, mutexes, semaphores,
+  waitable timers and file mappings share their names. Upper and lower
+  case differ, a name has up to 260 characters, and a longer one gives
+  error 123. Opening a name that is not there gives 123 as well (not 2),
+  and a name of another kind of object gives 6.
+- **Icons** (group `owner`). A program can make 1000 icons and more, and
+  the icons it made with `CreateIcon` and did not destroy stay valid
+  after it ends. Ours do the same: the table of icons grows on demand, up
+  to 8192. An icon loaded from the program's own resources goes with it.
 - **Named pipes.** With no network, a pipe of this computer cannot be
   opened (`ERROR_BAD_NETPATH`), nor waited for. The calls that take a
   pipe's handle check it and fail.
@@ -224,13 +275,11 @@ What SE does, beyond the documentation:
 - **`UTRegister`** returns 0, sets no error and clears the caller's thunk.
 - **`.FOT` files** are described in [fot.md](../cleanroom/fot.md).
 
-Known differences: `VirtualProtectEx` gives 40h as the old protection,
-because we do not keep it; the profile's path is `C:\WINDOWS` in capitals;
+Known differences: the protection of images and heaps is
+not kept (`VirtualProtect` checks what it is asked for, and an image
+shows 40h), nor is that of another process's pages; the profile's path is `C:\WINDOWS` in capitals;
 `AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
-`SetSystemTime` in March was one hour earlier than what was set; a file
-opened for one program alone opens a second time, by either name of a
-SUBST drive's file or by the same one, where SE gives error 32 (the
-kernel has no [sharing modes](../cleanroom/disk.md)); DOS's table shows a
+`SetSystemTime` in March was one hour earlier than what was set; DOS's table shows a
 SUBST drive as [a redirected one](../cleanroom/subst.md#our-choices).
 
 ## Less common exports of USER32
@@ -299,6 +348,54 @@ case of `AlignRects` without the grid is one pixel off; an icon given to
 `SetSystemCursor` changes nothing; a hook in context hears of another
 program's events out of context. The pictures of icons and the letters
 are our own, so the sums of the captions differ too.
+
+## DLLs of the same name
+
+`tools/dllprobe/dllprobe.c` (DLLPROB.EXE, with DLLPRBS.EXE, DLLPRBA.DLL and
+DLLPRBB.DLL next to it) puts copies of small DLLs in several folders, some
+under the names of system DLLs, loads and frees them, and logs which file
+each call gave. Every case runs in a process of its own. `DLLPROB /T`
+compares with `dllref.h`, in the main run and in `make test-dlls`; without
+it the log is also in `C:\DLLPROB.LOG`. Remake the file after a deliberate
+change with `tools/dllprobe/mkref.py WIN98.LOG WIN98RW.LOG`.
+
+What Windows 98 SE does, and win98rw too:
+
+- **A name with a path**, relative or not, means that one file. If it is
+  loaded it gets one more reference; if not it is loaded, also when a DLL
+  of the same name from another folder is there. A file that is missing
+  gives error 1157 and is not looked for elsewhere.
+- **A name without a path** gives the DLL of that name which the process
+  loaded last. If it has none, it gets a system DLL in the shared area that
+  another process has loaded, even with a copy beside the program. After
+  that the names in the registry's `KnownDLLs` come from the system. Other
+  names are looked for in the program's folder, the current one, the
+  system's and `PATH`. DDRAW, DSOUND, DINPUT, MSVCRT and WSOCK32 are not in
+  `KnownDLLs`: a program's own copy is used.
+- **`GetModuleHandle`** takes a name or a full path with backslashes, long
+  or 8.3, and only sees what its own process has loaded.
+- **Imports** are found like names without a path. The program's folder
+  counts, not the importing DLL's, unless the DLL was loaded with
+  `LOAD_WITH_ALTERED_SEARCH_PATH`.
+- **`FreeLibrary`** counts for each process. The last one detaches the DLL
+  and then frees the DLLs that only it imported. One more gives `FALSE` and
+  error 6.
+- `NAME.` stands for the file `NAME`, or for `NAME.DLL` without one.
+
+System DLLs in the shared area exist once for all processes, so they and
+their own imports only use each other, never a program's copy. The lines in
+`dllref.h` that start with `+` are where win98rw differs:
+
+- The Windows folder is searched before the system folder, since our DLLs
+  are there ([REGSVR32.md](../REGSVR32.md#our-dlls-and-the-system-folders-copies)).
+- A DLL that others import stays when the program frees it too often. On SE
+  it goes, and the next call into it crashes.
+- `GetModuleFileName` gives 8.3 names in place of long ones.
+- DDRAW, DSOUND and the other DirectX DLLs are private to each process
+  here, so another process's DDRAW does not replace a program's own copy.
+- `D3DIM.DLL` does not load without our `DDRAW.DLL`.
+- `LOAD_LIBRARY_AS_DATAFILE` still loads the DLL in full and runs its
+  `DllMain`.
 
 ## Shared VirtualAlloc on Windows 98
 
@@ -458,7 +555,7 @@ What SE's answers show, and what we do:
   (`thread_stack` in `thread.c`, vendor API 328h). The first access opens
   the two pages and 32 KiB below them (`stack_open`). The 32 KiB are our
   choice: our DLLs use more of the caller's stack than SE's.
-- `VirtualProtect` with `PAGE_NOACCESS` or `PAGE_GUARD` on a page of the
+- `VirtualProtect` with `PAGE_NOACCESS` on a page of the
   running thread's stack closes them again. C runtimes do that in
   `_resetstkoflw`. SE moves the guard down from that page as the stack
   grows; ours is always at the end.
@@ -1350,7 +1447,11 @@ The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
 
-PAINTTEST also copies bitmaps onto themselves through a region, in nine directions.
+PAINTTEST also copies bitmaps onto themselves through a region, in nine directions. At its end it prints a sum for each pair
+of 6 target and 8 source formats, drawn with 40 random `StretchBlt` and 40 `StretchDIBits` calls (sizes, directions, modes, raster
+operations, clip region), and for `CreateDIBitmap` from each format. Compare these lines between two builds.
+Check 247 compares scaled bitmaps with the source pixel by pixel, and the entries that a DIB of any colours gets on
+the 8-bit screen with a search for the nearest static colour.
 
 GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `ScrollDC` 26 times, half of
 them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;
@@ -1874,8 +1975,7 @@ GUITEST checks 266-271 ([layers.c](../../tests/guitest/layers.c)). The same sour
 
 W32TEST check 154, measured on Windows 98 SE: `VirtualFree` with `MEM_DECOMMIT` or `MEM_RELEASE` on a page of a
 mapped view returns FALSE and the page keeps its data. `VirtualAlloc` there fails with
-`ERROR_NOT_ENOUGH_MEMORY` (8). Not copied: the protection `VirtualQuery` reports for a view, and a view mapped for
-reading can be written to.
+`ERROR_NOT_ENOUGH_MEMORY` (8). Not copied: a view mapped for reading can be written to.
 
 ### List boxes and combo boxes
 
@@ -1902,6 +2002,11 @@ What the texts show, beyond the documentation:
 - A combo box always has `CBS_HASSTRINGS` unless it is owner-drawn. Its list has the class `ComboLBox`, and its
   owner is the combo box.
 - `UpdateWindow` paints the child windows too.
+- `DlgDirSelectEx` and `DlgDirSelectComboBoxEx` add a point to a name that has none (GUITEST 274).
+- A mouse move that `PeekMessage` finds and leaves (`PM_NOREMOVE`) stays
+  new for `GetQueueStatus` and `MsgWaitForMultipleObjects`; a key, a
+  button and a posted message do not. Input outside the filter of the
+  call stays new as well (GUITEST 275).
 - Sorted lists use `CompareString`: [letters, then accents, then case](../NLS.md), hyphens and apostrophes last.
 
 Wine's `user32:listbox` has 82 failures (before 436, SE 120) and `user32:combo` 35 (125, SE 57). Most of

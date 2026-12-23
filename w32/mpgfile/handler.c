@@ -486,7 +486,7 @@ static HRESULT WINAPI p_load(IPersistFile *i, LPCOLESTR name, DWORD mode)
     if (!f)
         return AVIERR_MEMORY;
     InitializeCriticalSection(&f->cs);
-    f->h = CreateFileA(a, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    f->h = CreateFileA(a, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f->h == INVALID_HANDLE_VALUE) {
         mfile_close(f);
         return AVIERR_FILEOPEN;

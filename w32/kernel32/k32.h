@@ -66,6 +66,7 @@ void lfn_find_fill(const char *key, WIN32_FIND_DATAA *fd);
 /* a long name for the kernel to create (vendor API 421h, 428h, 429h) */
 struct k32_lname { u16 n; u16 c[255]; };
 u32 name_tail(const char *name);
+int no_floppy_b(const char *name);           /* path.c */
 int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln);
 int lfn_last(const char *in, struct k32_lname *ln);
 
@@ -84,6 +85,13 @@ void *memmove(void *d, const void *s, u32 n);
 int memcmp(const void *a, const void *b, u32 n);
 u32 strlen(const char *s);
 int stricmp_(const char *a, const char *b);
+/* the names of events, mutexes, semaphores, timers (thread.c) and file
+ * mappings (mapping.c) */
+#define OBJ_NAME 260                    /* the longest */
+int name_fits(LPCSTR name);             /* 0: too long, with the error set */
+int same_name(const char *a, const char *b);
+int obj_has_name(LPCSTR name);
+int map_has_name(LPCSTR name);
 char *strcpy_(char *d, const char *s);
 int vsnprintf_(char *buf, u32 size, const char *fmt, __builtin_va_list ap);
 
@@ -105,7 +113,13 @@ struct module {
                          * newest attach first, so a DLL goes before those it imports */
     u32 end_fn;         /* shared: its export for a process's end, 0 if none (proc.c end_fn) */
     u8 end_known, end_first;    /* end_fn was looked up; it is USER32's, which goes first */
-    int pinned;         /* another module imports from it: FreeLibrary keeps it */
+    int pinned;         /* another module's export is a forwarder into it: FreeLibrary keeps it */
+    int imp;            /* of refs, those held by the imports of other modules */
+    u32 seq;            /* a process's own: when it was loaded (pe.c) */
+    u8 sys;             /* its file is in the Windows folder (2: one of ours) or the system folder (1) */
+    u8 driver;          /* loaded for the machine by W98RW_LoadDriver */
+    u32 ndeps;          /* a process's own: the modules its imports were bound to */
+    struct module **deps;
     u32 handle;         /* of the image's memory */
     char path[128];
     const char *name;   /* in path */
@@ -119,14 +133,20 @@ struct module *mod_first(void);
 struct module *mod_next(struct module *m);
 #define exe_mod (cur->exe)
 struct module *pe_load(const char *name, DWORD *err);
-int pe_unload(struct module *m);            /* FreeLibrary: 1 if it is gone */
-int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file */
+struct module *pe_load_as(const char *name, DWORD *err, int ours, const char *dir);
+BOOL pe_free(struct module *m);             /* FreeLibrary */
+struct module *pe_find(const char *name, int sys);   /* GetModuleHandle of a name */
+int pe_sys_code(u32 at);                    /* 2 at is in one of our own system DLLs, 1 another one, 0 a program's code */
+int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file, 3 one that another open keeps from being read */
 void pe_probe_end(void);
 void end_ahead(u32 wait);                   /* proc.c: brings in the code a process's end runs; others may run */
 void pe_ahead(const char *name, const char *exe);    /* brings what a load will read into the disk cache; others may run */
 u32 pe_export(struct module *m, const char *name, u32 ordinal);
 struct module *mod_by_base(u32 base);
-struct module *mod_by_name(const char *name);
+HMODULE k32_load_library(LPCSTR name, u32 caller, DWORD flags);
+HMODULE k32_module_handle(LPCSTR name, u32 caller);
+struct module *mod_by_name(const char *name);  /* the one the process loaded last */
+struct module *mod_shared(const char *name);   /* a system DLL some process has loaded */
 void pe_release_shared(struct proc *p);
 void idle_hooks_forget(u32 base, u32 size);  /* a module's W98RW_AddIdleHook hooks go */    /* p ends: detach DLLs nobody else uses */
 
@@ -168,6 +188,9 @@ struct proc {
     void *heap;
     struct module *mods, *exe;
     struct module *uses[64];    /* shared DLLs it uses (pe.c use_shared) */
+    /* how: when it was loaded here, how often (0: freed, the process does
+     * not see it any more), and how many of these are imports */
+    struct use { u32 seq; int refs, imp; } use[64];
     u32 nuses;
     char *env;                  /* the variables: DOS's block, or a copy in the shared heap */
     u8 env_own;                 /* the copy is this process's, freed with it */
@@ -215,6 +238,8 @@ int drive_subst(u32 d, char *to, char *real);   /* path.c: the directory drive d
 u32 kio_removable(void);           /* file.c: those of them with a removable medium */
 u32 kio_drives(int fresh);          /* file.c: the drives the kernel serves itself (fresh: ask again) */
 u32 kio_open_ro(const char *dos_name);      /* the loader's reads: a kernel handle, 0 if DOS is to open it */
+#define KIO_SHARED 0xFFFFFFFFu
+int kio_writable(HANDLE file);
 u32 kio_read(u32 kh, void *dst, u32 n);
 int kio_seek(u32 kh, u32 pos);
 int kio_stat(u32 kh, u32 *size, u32 *datetime);
@@ -368,7 +393,10 @@ void k32_yield(void);
 u32 k32_wait(u32 ms, int input);    /* until woken (0), ms passed or input (1) */
 void k32_wake(u32 tid);             /* a thread in k32_wait goes on (0: all) */
 void obj_wake(void);                /* threads blocked on objects look again */
-int map_holds(u32 addr, u32 private);   /* mapping.c: a page of a view, not VirtualAlloc's */
+void watch_touch(void *buf, u32 n);     /* mem.c: a read into memory with a write watch */
+int map_holds(u32 addr, u32 private);   /* mapping.c: 1 a page of a view, not VirtualAlloc's; 2 one of SEC_RESERVE */
+LOCALCALL void mem_view(u32 base, u8 prot);     /* mem.c: what VirtualQuery shows of a mapping's bytes */
+#define MEM_SHARED_ 0x08000000u    /* Windows 9x shared arena */
 void k32_files_changed(void);       /* thread.c: change notifications fire (lfn_changed) */
 int k32_proc_alive(u32 pid);        /* proc.c */
 int k32_atom_int(LPCSTR s, ATOM *a);   /* atom.c: "#123" or MAKEINTATOM */

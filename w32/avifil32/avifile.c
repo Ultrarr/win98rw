@@ -565,7 +565,7 @@ static void walk_movi(struct afile *f, u32 p, u32 end)
 static HRESULT open_file(const char *name, struct afile **out)
 {
     *out = NULL;
-    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE)
         return AVIERR_FILEOPEN;
     struct afile *f = mem_alloc(sizeof *f);

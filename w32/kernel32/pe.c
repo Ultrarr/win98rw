@@ -2,8 +2,7 @@
  *
  * A module goes to its image base when that range is free, otherwise
  * anywhere with its base relocations applied. Imports are bound by name
- * or ordinal; a DLL that is not loaded yet is looked for in the program's
- * directory, then next to KERNEL32.DLL, then as given (current directory).
+ * or ordinal. Which file a name stands for: "names" below.
  * DllMain(DLL_PROCESS_ATTACH) runs once a DLL's own imports are bound.
  *
  * A function a DLL does not export is bound to a small stub, so that a
@@ -54,11 +53,139 @@ struct module *mod_next(struct module *m)
     return m->next ? m->next : m->shared ? NULL : shared_mods;
 }
 
+/* --------------------------------------------------------------- names
+ *
+ * As Windows 98 SE does it (docs/testing/win32.md, "DLLs of the same name"):
+ * - A path names one file. It is that module if this very file is loaded,
+ *   and is loaded otherwise, whatever else has the same name.
+ * - A name without a path is the module of that name which the process
+ *   loaded last, else a system DLL that any process has loaded, else what
+ *   place() finds.
+ * The imports of our own system DLLs, and what they ask for themselves, are
+ * system DLLs first: one copy of them serves all processes. */
+
+static int is_named(const struct module *m, const char *b)
+{
+    return name_match(m->name, b) || (m->lname[0] && name_match(m->lname, b));
+}
+
+static u32 load_seq;
+
+/* The references of the process to m, and of these the imports. NULL: not
+ * counted, m stays (KERNEL32, a DLL past the room in cur->uses). */
+static int *refs_of(struct module *m, int **imp)
+{
+    if (!m->shared) {
+        *imp = &m->imp;
+        return &m->refs;
+    }
+    for (u32 i = 0; i < cur->nuses; i++)
+        if (cur->uses[i] == m) {
+            *imp = &cur->use[i].imp;
+            return &cur->use[i].refs;
+        }
+    return NULL;
+}
+
+/* a reference less, but at least so many are left */
+static void drop_ref(struct module *m, int left)
+{
+    int *imp, *refs = refs_of(m, &imp);
+    if (refs && *refs > left)
+        --*refs;
+}
+
+/* the reference just taken is an import */
+static void to_import(struct module *m)
+{
+    int *imp;
+    if (refs_of(m, &imp))
+        ++*imp;
+}
+
 struct module *mod_by_name(const char *name)
 {
     const char *b = base_of(name);
-    for (struct module *m = mod_first(); m; m = mod_next(m))
-        if (name_match(m->name, b) || (m->lname[0] && name_match(m->lname, b)))
+    struct module *m = cur->mods;       /* the newest is the first */
+    while (m && !is_named(m, b))
+        m = m->next;
+    u32 seq = m ? m->seq : 0;
+    for (u32 i = 0; i < cur->nuses; i++)
+        if (cur->use[i].refs && cur->use[i].seq > seq && is_named(cur->uses[i], b)) {
+            m = cur->uses[i];
+            seq = cur->use[i].seq;
+        }
+    return m ? m : k32_mod && is_named(k32_mod, b) ? k32_mod : NULL;
+}
+
+struct module *mod_shared(const char *name)
+{
+    const char *b = base_of(name);
+    for (struct module *m = shared_mods; m; m = m->next)
+        if (m->sys && is_named(m, b))
+            return m;
+    return NULL;
+}
+
+/* the module a name without a path stands for. ours: for one of our own
+ * system DLLs, never a program's DLL while there may be a system one */
+static struct module *loaded(const char *b, int ours)
+{
+    struct module *m = ours ? mod_shared(b) : mod_by_name(b);
+    if (!ours)
+        return m ? m : mod_shared(b);
+    for (struct module *o = m ? NULL : cur->mods; o && !m; o = o->next)
+        if (o->sys && is_named(o, b))
+            m = o;
+    return m;
+}
+
+/* whose code is at at: 2 one of our own system DLLs, 1 another DLL of the
+ * system folder, 0 a program's (struct module's sys) */
+int pe_sys_code(u32 at)
+{
+    if (at < 0x60000000u || at >= SHARED_ARENA)     /* below the bases of our DLLs; the shared arena */
+        return at >= SHARED_ARENA ? 2 : 0;
+    for (struct module *m = cur->mods; m; m = m->next)
+        if (at - m->base < m->size)
+            return m->sys;
+    return 0;
+}
+
+/* every part of the path is an 8.3 name */
+static int all_83(const char *p)
+{
+    u32 n = 0, dot = 0;
+    for (; *p; p++) {
+        if (*p == '\\' || *p == ':')
+            n = dot = 0;
+        else if (*p == '.') {
+            if (dot++)
+                return 0;
+            n = 0;
+        } else if (*p == ' ' || ++n > (dot ? 3u : 8u))
+            return 0;
+    }
+    return 1;
+}
+
+/* The loaded module of the file full (a full path): this process's; with
+ * any also those it has freed and the shared ones of other processes */
+static struct module *mod_by_path(const char *full, int any)
+{
+    char sh[260];                       /* the modules' own paths are 8.3 */
+    if (!all_83(full) && lfn_short(full, sh, sizeof sh))
+        full = sh;
+    for (struct module *m = cur->mods; m; m = m->next)
+        if (!stricmp_(m->path, full))
+            return m;
+    for (u32 i = 0; i < cur->nuses; i++)
+        if ((cur->use[i].refs || any) && !stricmp_(cur->uses[i]->path, full))
+            return cur->uses[i];
+    if (k32_mod && !stricmp_(k32_mod->path, full))
+        return k32_mod;
+    for (struct module *m = any ? shared_mods : NULL; m; m = m->next)
+        if (!stricmp_(m->path, full))
             return m;
     return NULL;
 }
@@ -117,8 +244,12 @@ static int f_open(const char *path)
     if (n >= 127)
         return -1;
     u32 k = kio_open_ro(path);
+    if (k == KIO_SHARED)
+        return -2;
     if (k)
         return (int)(k + KH);
+    if (no_floppy_b(path))
+        return -1;
     memcpy(xb, path, n + 1);
     struct rm r = { 0 };
     r.eax = 0x3D00;
@@ -239,9 +370,11 @@ u32 pe_export(struct module *m, const char *name, u32 ord)
         if (fw[i] != '.')
             return 0;
         DWORD err;
-        struct module *t = pe_load(dll, &err);
-        if (t)
-            t->pinned = 1;
+        struct module *t = pe_load_as(dll, &err, m->shared || m->sys == 2, NULL);
+        if (t) {
+            t->pinned = 1;              /* and visible: one reference stays */
+            drop_ref(t, 1);
+        }
         return t ? pe_export(t, fw + i + 1, 0) : 0;
     }
     if (!name && m->base + rva == (u32)K32_NoOrdinal)
@@ -439,7 +572,9 @@ static u32 trace_thunk(struct module *t, u32 a, const char *fn, u32 ord)
     return (u32)k->code;
 }
 
-static int bind_imports(struct module *m, DWORD *err)
+
+/* dir: where the program's own DLLs are looked for */
+static int bind_imports(struct module *m, DWORD *err, const char *dir)
 {
     IMAGE_NT_HEADERS32 *nt = nt_of(m->base);
     IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
@@ -450,15 +585,31 @@ static int bind_imports(struct module *m, DWORD *err)
     }
     int ok = 1;                         /* report every missing import */
     int lax = lax_imports();
-    for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(m->base + dd->VirtualAddress);
-         d->Name; d++) {
+    IMAGE_IMPORT_DESCRIPTOR *first = (IMAGE_IMPORT_DESCRIPTOR *)(m->base + dd->VirtualAddress);
+    u32 n = 0;
+    if (!m->shared) {                   /* what goes when this module does */
+        while (first[n].Name)
+            n++;
+        m->deps = n ? HeapAlloc(m->image_owner ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY,
+                                n * sizeof *m->deps) : NULL;
+        m->ndeps = m->deps ? n : 0;
+    }
+    for (IMAGE_IMPORT_DESCRIPTOR *d = first; d->Name; d++) {
         const char *dll = (const char *)(m->base + d->Name);
-        struct module *t = pe_load(dll, err);
+        struct module *t = pe_load_as(dll, err, m->shared || m->sys == 2, dir);
         if (!t) {
             note("W32RUN: %s needs %s (error %u)\r\n", m->name, dll, (unsigned)*err);
             return 0;
         }
-        t->pinned = 1;
+        /* a shared DLL's imports are counted when a process starts to use
+         * it (use_shared), a DLL that imports from itself holds nothing */
+        if (m->shared || t == m)
+            drop_ref(t, 0);
+        else {
+            to_import(t);
+            if ((u32)(d - first) < m->ndeps)
+                m->deps[d - first] = t;
+        }
         /* The other process already filled this IAT. Still load the
          * dependencies here, but don't treat resolved addresses as RVAs
          * when OriginalFirstThunk is absent. */
@@ -483,6 +634,13 @@ static int bind_imports(struct module *m, DWORD *err)
                         note("W32RUN: %s: %s!%s is missing\r\n", m->name, t->name, fn);
                 } else
                     note("W32RUN: %s: %s!#%u is missing\r\n", m->name, t->name, *ilt & 0xFFFF);
+                /* a DLL of a system DLL's name, loaded by its path, gets
+                 * its own imports of that name from itself: Windows 98
+                 * refuses it so */
+                if (t == m) {
+                    *err = ERROR_GEN_FAILURE;
+                    return 0;
+                }
                 if (lax)
                     a = missing_stub(m, t->name, fn, *ilt & 0xFFFF);
                 if (!a) {
@@ -763,7 +921,7 @@ int pe_probe(const char *path)
     pe_probe_end();
     u32 t = k32_ms();
     if (strlen(path) >= sizeof probe_path || !src_open(&probe, path))
-        return 0;
+        return probe.h == -2 && strlen(path) < sizeof probe_path ? 3 : 0;
     probe_n = read_hdr(&probe);
     probe_slow = k32_ms() - t > 1;
     if (!pe_headers(probe_n)) {
@@ -938,9 +1096,67 @@ static void release_image(struct module *m)
     dpmi_free(m->handle);
 }
 
-static struct module *load_file(const char *path, DWORD *err)
+/* The full path of an existing file, from DOS (INT 21h/60h) unless it is
+ * one already; its long name into lname if DOS has another. */
+static void full_path_of(const char *path, char out[128], char lname[48])
 {
+    lname[0] = 0;
+    u32 pl = strlen(path);
+    if (pl < 128 && canonical(path) && all_83(path)) {
+        strcpy_(out, path);
+        return;
+    }
+    static char sh[260];
+    struct rm r = { 0 };
+    if (lfn_short(path, sh, sizeof sh)) {
+        const char *lb = base_of(path);
+        if (strlen(lb) < 48)
+            strcpy_(lname, lb);
+        path = sh;
+        pl = strlen(path);
+    }
+    memcpy(xb, path, pl + 1);
+    r.eax = 0x6000;
+    r.esi = xb_off(xb);
+    r.edi = xb_off(xb + 256);
+    if (!dos(&r) && strlen((char *)xb + 256) < 128)
+        path = (char *)xb + 256;
+    else if (pl >= 128)
+        pl = 127;
+    u32 n = strlen(path);
+    if (n > 127)
+        n = 127;
+    memcpy(out, path, n);
+    out[n] = 0;
+}
+
+static int in_dir(const char *path, const char *dir);
+
+/* its folder: 2 the Windows folder (our own DLLs), 1 the system folder, 0 another */
+static u8 in_windows(const char *path)
+{
+    char d[MAX_PATH];
+    const char *win = (const char *)boot.k32path;
+    u32 n = (u32)(base_of(win) - win);
+    memcpy(d, win, n);
+    d[n] = 0;
+    if (in_dir(path, d))
+        return 2;
+    n = GetSystemDirectoryA(d, sizeof d - 1);
+    if (!n || n >= sizeof d - 1)
+        return 0;
+    d[n] = '\\';
+    d[n + 1] = 0;
+    return in_dir(path, d);
+}
+
+/* The module of the file path. *fresh: it was mapped now and has no
+ * imports yet; else that file is a module already. */
+static struct module *load_file(const char *path, DWORD *err, int *fresh)
+{
+    static char full[128], lname[48];
     struct src f;
+    *fresh = 0;
     u32 n;
 #ifdef K32_LOADER_TRACE
     /* WAITPROB loads its private DLL by absolute path. The PIT runs at
@@ -955,11 +1171,18 @@ static struct module *load_file(const char *path, DWORD *err)
     } else {
         pe_probe_end();         /* its headers are about to be overwritten */
         if (!src_open(&f, path)) {
-            *err = ERROR_FILE_NOT_FOUND;
+            *err = f.h == -2 ? ERROR_SHARING_VIOLATION : ERROR_FILE_NOT_FOUND;
             return NULL;
         }
         n = read_hdr(&f);
     }
+    full_path_of(path, full, lname);
+    struct module *m = mod_by_path(full, 1);
+    if (m) {
+        src_close(&f, 0);
+        return m;
+    }
+    *fresh = 1;
     *err = ERROR_BAD_EXE_FORMAT;
     IMAGE_DOS_HEADER *mz = (IMAGE_DOS_HEADER *)hdr;
     IMAGE_NT_HEADERS32 *nt = (IMAGE_NT_HEADERS32 *)(hdr + mz->e_lfanew);
@@ -975,9 +1198,9 @@ static struct module *load_file(const char *path, DWORD *err)
     int image = (relocs || want >= SHARED_ARENA) && shared_data(nt, n);
     if (image) {
         for (struct module *v = images; v; v = v->image_next) {
-            if (!v->image_bound || v->size != size || stricmp_(v->path, path))
+            if (!v->image_bound || v->size != size || stricmp_(v->path, full))
                 continue;
-            struct module *m = HeapAlloc(W98RW_SharedHeap(), 0, sizeof *m);
+            m = HeapAlloc(W98RW_SharedHeap(), 0, sizeof *m);
             if (!m) {
                 *err = ERROR_NOT_ENOUGH_MEMORY;
                 src_close(&f, 0);
@@ -986,8 +1209,11 @@ static struct module *load_file(const char *path, DWORD *err)
             *m = *v;
             m->name = base_of(m->path);
             m->path_at = m->path;
-            m->attached = m->attach_seq = m->pinned = 0;
+            m->attached = m->attach_seq = m->pinned = m->imp = 0;
             m->refs = 1;
+            m->ndeps = 0;
+            m->deps = NULL;
+            m->seq = ++load_seq;
             image_link(m);
             m->next = cur->mods;
             cur->mods = m;
@@ -1036,7 +1262,7 @@ static struct module *load_file(const char *path, DWORD *err)
     }
 #endif
     int shared = base >= SHARED_ARENA && !image;
-    struct module *m = HeapAlloc(shared || image ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
+    m = HeapAlloc(shared || image ? W98RW_SharedHeap() : GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof *m);
     if (!m) {
         dpmi_free(handle);
         *err = ERROR_NOT_ENOUGH_MEMORY;
@@ -1049,29 +1275,10 @@ static struct module *load_file(const char *path, DWORD *err)
     m->entry = nt->OptionalHeader.AddressOfEntryPoint ? base + nt->OptionalHeader.AddressOfEntryPoint : 0;
     m->is_dll = (nt->FileHeader.Characteristics & IMAGE_FILE_DLL) != 0;
     m->refs = 1;
-    /* the full path, from DOS (INT 21h/60h) unless it is one already */
-    struct rm r = { 0 };
-    u32 pl = strlen(path);
-    if (pl < sizeof m->path && canonical(path)) {
-        strcpy_(m->path, path);
-    } else {
-        static char sh[260];
-        if (lfn_short(path, sh, sizeof sh)) {
-            const char *lb = base_of(path);
-            if (strlen(lb) < sizeof m->lname)
-                strcpy_(m->lname, lb);
-            path = sh;
-            pl = strlen(path);
-        }
-        memcpy(xb, path, pl + 1);
-        r.eax = 0x6000;
-        r.esi = xb_off(xb);
-        r.edi = xb_off(xb + 256);
-        if (!dos(&r) && strlen((char *)xb + 256) < sizeof m->path)
-            strcpy_(m->path, (char *)xb + 256);
-        else
-            strcpy_(m->path, path);
-    }
+    strcpy_(m->path, full);
+    strcpy_(m->lname, lname);
+    m->sys = in_windows(full);
+    m->seq = ++load_seq;
     m->name = base_of(m->path);
     m->path_at = m->path;
     if (image)
@@ -1107,46 +1314,89 @@ static int in_dir(const char *path, const char *dir)
     return 1;
 }
 
-/* The i-th place where module name is looked for: 1 its path in p, 0 no
- * such place, -1 there are no more. exe: the program's path, or NULL.
- *
- * The program's folder, KERNEL32's (the Windows folder), the system
- * folder (where DirectX and what installers share sit, as in Windows),
- * the name as it is.
- * Our own DLLs in the Windows folder stand for the system folder's
- * copies of the same names, which installers put there: a program in
- * the system folder (REGSVR32) looks there last, and a DLL named by its
- * path in the system folder is ours when we have one
- * (docs/REGSVR32.md). */
-#define PLACE_MAX 160
-static int place(const char *name, const char *exe, int i, char *p)
+/* The names every program gets from the Windows or the system folder, also
+ * when it has its own copy: Windows 98 SE's KnownDLLs (its registry, all of
+ * them *.DLL but WINSPOOL.DRV). Others, DDRAW, DSOUND, MSVCRT or WSOCK32
+ * among them, are the program's own if it has them. */
+static int known_dll(const char *b)
 {
-    char sys[MAX_PATH];
-    const char *bn = base_of(name), *win = (const char *)boot.k32path, *d = NULL;
+    static const char names[] =
+        "ADVAPI32\0CHOOSUSR\0COMCTL32\0COMDLG32\0CRTDLL\0DIGSIG\0GDI32\0KERNEL32\0LINKINFO\0LZ32\0"
+        "MFC30\0MFC40\0MFCANS32\0MFCUIA32\0MPR\0MPRSERV\0MSAB32\0MSNET32\0MSNP32\0MSPWL32\0MSSHRUI\0"
+        "MSVCRT20\0MSVCRT40\0NETAPI32\0NETBIOS\0NTDLL\0NWAB32\0NWNET32\0NWNP32\0OLE32\0OLEAUT32\0"
+        "OLECLI32\0OLEDLG\0OLESVR32\0OLETHK32\0RASAPI32\0RICHED32\0RPCRT4\0RSABASE\0SHELL32\0"
+        "SHLWAPI\0SHSCRAP\0SVRAPI\0SYNCUI\0TAPI32\0UMDM32\0URL\0USER32\0VERSION\0WININET\0WINMM\0"
+        "WINNT\0WINTRUST\0WOW32\0";
+    for (const char *k = names; *k; k += strlen(k) + 1)
+        if ((*b | 0x20) == (*k | 0x20) && name_match(k, b))
+            return 1;
+    return !stricmp_(b, "WINSPOOL.DRV");
+}
+
+/* a name to look for */
+struct want {
+    const char *name;
+    const char *exe;                    /* the program's path or NULL: its folder comes first */
+    int first;                          /* the Windows and the system folder come before that */
+};
+
+/* The i-th place where w's name is looked for: 1 its path in p, 0 no
+ * such place, -1 there are no more.
+ *
+ * A name without a path, as in Windows 98 SE: the program's folder, the
+ * current one, the system's; PATH is the last (find_and_load). Two things
+ * are ours: the Windows folder, where our own DLLs are, comes before the
+ * system folder, where installers put copies of the same names, and a
+ * program in the system folder (REGSVR32), or one whose current folder it
+ * is, does not get those copies first (docs/REGSVR32.md).
+ *
+ * With a path only that file, except that a DLL named in the system folder
+ * is ours when we have one. */
+#define PLACE_MAX 160
+static int place(const struct want *w, int i, char *p)
+{
+    char sys[MAX_PATH], cwd[100];
+    const char *bn = base_of(w->name), *win = (const char *)boot.k32path, *d = NULL;
     if (i > 3)
         return -1;
-    if (i == 3) {
-        if (strlen(name) >= PLACE_MAX)
-            return 0;
-        strcpy_(p, name);
-        return 1;
-    }
-    if (bn != name && i != 1)
-        return 0;
-    UINT sn = i == 1 && bn == name ? 0 : GetSystemDirectoryA(sys, sizeof sys - 2);
+    UINT sn = GetSystemDirectoryA(sys, sizeof sys - 2);
     if (sn && sn < sizeof sys - 2) {
         sys[sn] = '\\';
         sys[sn + 1] = 0;
     } else
         sys[0] = 0;
-    if (bn != name) {                   /* a path was given */
+    if (bn != w->name) {
         const char *x = bn + strlen(bn);
-        if (!(x - bn > 4 && !stricmp_(x - 4, ".EXE")) && sys[0] && in_dir(name, sys))
-            d = win;
-    } else if (i == 0) {
-        d = exe && !(sys[0] && in_dir(exe, sys)) ? exe : NULL;
+        if (i == 0) {
+            if (x - bn > 4 && !stricmp_(x - 4, ".EXE"))
+                return 0;
+            d = sys[0] && in_dir(w->name, sys) ? win : NULL;
+        } else if (i == 1 && strlen(w->name) < PLACE_MAX) {
+            strcpy_(p, w->name);
+            return 1;
+        }
     } else {
-        d = i == 1 ? win : sys;
+        int at = w->first ? i ^ 2 : i;  /* 0 program, 1 current, 2 Windows, 3 system */
+        if (at == 0) {
+            d = w->exe && !(sys[0] && in_dir(w->exe, sys)) ? w->exe : NULL;
+        } else if (at == 1) {
+            if (!cur->cwd[0]) {
+                cwd_sync();
+                if (!cur->cwd[0])
+                    cwd_read(cur);
+            }
+            u32 l = strlen(cur->cwd);
+            if (!l || l + 2 > sizeof cwd)
+                return 0;
+            memcpy(cwd, cur->cwd, l + 1);
+            if (cwd[l - 1] != '\\') {
+                cwd[l] = '\\';
+                cwd[l + 1] = 0;
+            }
+            if (!(sys[0] && in_dir(sys, cwd)) && !in_dir(win, cwd) && !(w->exe && in_dir(w->exe, cwd)))
+                d = cwd;
+        } else
+            d = at == 2 ? win : sys;
     }
     if (!d || !d[0])
         return 0;
@@ -1155,20 +1405,28 @@ static int place(const char *name, const char *exe, int i, char *p)
         return 0;
     memcpy(p, d, n);
     strcpy_(p + n, bn);
+    if (all_83(p))                      /* then it is DOS's own form of it (canonical) */
+        for (; *p; p++)
+            if (*p >= 'a' && *p <= 'z')
+                *p -= 32;
     return 1;
 }
 
-static struct module *find_and_load(const char *name, DWORD *err)
+static struct module *find_and_load(const struct want *w, DWORD *err, int *fresh)
 {
     char p[PLACE_MAX];
-    for (int i = 0, k; (k = place(name, exe_mod ? exe_mod->path : NULL, i, p)) >= 0; i++) {
-        if (!k && i < 3)
-            continue;
-        struct module *m = load_file(k ? p : name, err);
+    *err = ERROR_FILE_NOT_FOUND;
+    for (int i = 0, k; (k = place(w, i, p)) >= 0; i++) {
+        struct module *m = k ? load_file(p, err, fresh) : NULL;
         if (m || *err != ERROR_FILE_NOT_FOUND)
             return m;
     }
-    return NULL;
+    if (base_of(w->name) != w->name)    /* longer than place() has room for */
+        return strlen(w->name) < PLACE_MAX ? NULL : load_file(w->name, err, fresh);
+    static char path[1024], found[MAX_PATH];
+    DWORD n = GetEnvironmentVariableA("PATH", path, sizeof path);
+    n = n && n < sizeof path ? SearchPathA(path, w->name, NULL, sizeof found, found, NULL) : 0;
+    return n && n < sizeof found ? load_file(found, err, fresh) : NULL;
 }
 
 /* ------------------------------------------- the disk before the load
@@ -1321,13 +1579,14 @@ static __attribute__((noinline)) int ahead_file(struct ahead *a, const char *pat
     return 1;
 }
 
-static void ahead_name(const char *name, const char *exe, int depth, int cold)
+static void ahead_name(const char *name, const char *exe, int ours, int depth, int cold)
 {
     struct ahead a;
     u32 imports = 0;
     char p[PLACE_MAX];
     int found = 0;
-    for (int i = 0, k; !found && (k = place(name, exe, i, p)) >= 0; i++)
+    struct want w = { name, exe, ours || known_dll(name) };
+    for (int i = 0, k; !found && (k = place(&w, i, p)) >= 0; i++)
         found = k && ahead_file(&a, p, &imports);
     /* All in the cache: so is what it imports, most likely (what is
      * started or loaded again and again must not pay for looking). cold: a
@@ -1335,6 +1594,7 @@ static void ahead_name(const char *name, const char *exe, int depth, int cold)
     if (!found || !imports || !(a.cold | cold) || depth >= AHEAD_DEPTH)
         return;
     IMAGE_IMPORT_DESCRIPTOR d[8];
+    ours = in_windows(p) == 2;
     for (u32 i = 0; i < 64; i++) {
         u32 pos;
         if (!(i % 8)) {
@@ -1350,19 +1610,19 @@ static void ahead_name(const char *name, const char *exe, int depth, int cold)
         n = n ? peek(a.full, pos, dll, n < sizeof dll ? n : sizeof dll, &a.cold) : 0;
         while (l < n && dll[l])
             l++;
-        if (l && l < n && !mod_by_name(dll))
-            ahead_name(dll, exe, depth + 1, 0);
+        if (l && l < n && !loaded(dll, ours))
+            ahead_name(dll, exe, ours, depth + 1, 0);
     }
 }
 
 /* name is about to be loaded by a caller who may let others run (exe: the
- * program's path). Nothing if the loader is at work: this process's
+ * program's path, or that of the DLL whose folder is searched instead). Nothing if the loader is at work: this process's
  * modules may be half linked then, and its lock would be held meanwhile. */
 void pe_ahead(const char *name, const char *exe)
 {
     char n[PLACE_MAX];
     if (!k32_have_vendor() || !pe_file_pages() || cur->loader.OwningThread || strlen(name) + 5 > sizeof n ||
-        mod_by_name(name))
+        (base_of(name) == name ? loaded(name, 0) : canonical(name) && all_83(name) ? mod_by_path(name, 1) : NULL))
         return;
     /* looked at a moment ago (a program that loads and frees a DLL again
      * and again): still in the cache; if not, the load reads it itself */
@@ -1380,7 +1640,7 @@ void pe_ahead(const char *name, const char *exe)
         dot++;
     if (!*dot)
         strcpy_(n + strlen(n), ".DLL");
-    ahead_name(n, exe, 0, probe_on && probe_slow && !stricmp_(name, probe_path));
+    ahead_name(n, exe, 0, 0, probe_on && probe_slow && !stricmp_(name, probe_path));
     u32 k = turn++ & 3;
     seen[k].hash = hash;
     seen[k].at = k32_ms();
@@ -1405,6 +1665,9 @@ typedef BOOL (WINAPI *dllmain_t)(HINSTANCE, DWORD, LPVOID);
  * SHELL32 loaded and attached nothing, so SysAnimate32 was missing for
  * every later program (Wine's comctl32 animate test in a full run).
  *
+ * depth > 0: it is an import of another shared DLL. FreeLibrary takes
+ * references back, but the DLL stays attached till the process ends.
+ *
  * A DLL this process uses past the room in its list is counted for good:
  * it stays attached, rather than being detached under the process. */
 static int use_shared_depth(struct module *m, DWORD *err, int depth)
@@ -1412,13 +1675,20 @@ static int use_shared_depth(struct module *m, DWORD *err, int depth)
     if (m == k32_mod)
         return 1;
     for (u32 i = 0; i < cur->nuses; i++)
-        if (cur->uses[i] == m)
+        if (cur->uses[i] == m) {
+            struct use *u = &cur->use[i];
+            if (!u->refs)               /* freed: it was still attached */
+                u->seq = ++load_seq;
+            u->refs++;
+            u->imp += depth > 0;
             return 1;
+        }
     if (depth > 32)                     /* a cycle while the list is full */
         return 1;
-    if (cur->nuses < sizeof cur->uses / sizeof cur->uses[0])
+    if (cur->nuses < sizeof cur->uses / sizeof cur->uses[0]) {
+        cur->use[cur->nuses] = (struct use){ ++load_seq, 1, depth > 0 };
         cur->uses[cur->nuses++] = m;
-    else if (m->users > 0x40000000)
+    } else if (m->users > 0x40000000)
         return 1;                       /* counted for good already */
     else
         m->users += 0x40000000;         /* never reaches 0 again */
@@ -1428,7 +1698,7 @@ static int use_shared_depth(struct module *m, DWORD *err, int depth)
     IMAGE_DATA_DIRECTORY *dd = &nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
     if (dd->VirtualAddress)
         for (IMAGE_IMPORT_DESCRIPTOR *d = (IMAGE_IMPORT_DESCRIPTOR *)(m->base + dd->VirtualAddress); d->Name; d++) {
-            struct module *t = mod_by_name((const char *)(m->base + d->Name));
+            struct module *t = loaded((const char *)(m->base + d->Name), 1);
             if (t && t->shared && t != m && !use_shared_depth(t, err, depth + 1))
                 return 0;
         }
@@ -1466,6 +1736,8 @@ void pe_release_shared(struct proc *p)
         next = m->image_next;
         if (m->image_owner == p) {
             release_image(m);
+            if (m->deps)
+                HeapFree(W98RW_SharedHeap(), 0, m->deps);
             HeapFree(W98RW_SharedHeap(), 0, m);
         }
     }
@@ -1477,6 +1749,7 @@ static void unuse_shared(struct module *m)
     for (u32 i = 0; i < cur->nuses; i++)
         if (cur->uses[i] == m) {
             cur->uses[i] = cur->uses[--cur->nuses];
+            cur->use[i] = cur->use[cur->nuses];
             if (m->users)
                 m->users--;
             dbg_dll_unload(m);
@@ -1500,6 +1773,12 @@ static void mod_drop(struct module *m)
         exe_mod = NULL;
     dbg("k32: %s unloaded\n", m->name);
     release_image(m);
+    for (struct module *o = cur->mods; o; o = o->next)
+        for (u32 i = 0; i < o->ndeps; i++)
+            if (o->deps[i] == m)
+                o->deps[i] = NULL;
+    if (m->deps)
+        HeapFree(m->image_owner ? W98RW_SharedHeap() : GetProcessHeap(), 0, m->deps);
     HeapFree(m->shared || m->image_owner ? W98RW_SharedHeap() : GetProcessHeap(), 0, m);
 }
 
@@ -1519,84 +1798,159 @@ static void mod_detach(struct module *m)
     }
 }
 
-/* A load has failed: every module that came with it (the ones newer than
- * the list heads were before it) is detached and dropped, the newest
- * first, so nothing half loaded stays to be found by the next
- * LoadLibrary of the same name. */
-static void load_undo(struct module *own_was, struct module *shared_was)
+/* Nothing holds m any more, a module of the process's own: it is detached
+ * and goes, then what only its imports held. */
+static void mod_free(struct module *m)
 {
-    while (cur->mods && cur->mods != own_was) {
-        mod_detach(cur->mods);
-        mod_drop(cur->mods);
+    mod_detach(m);
+    for (u32 i = m->ndeps; i; i--) {
+        struct module *t = m->deps[i - 1];
+        int *imp, *refs = t ? refs_of(t, &imp) : NULL;
+        m->deps[i - 1] = NULL;
+        if (!refs)
+            continue;
+        if (*imp)
+            --*imp;
+        if (*refs && !--*refs && !t->shared && !t->pinned)
+            mod_free(t);
     }
-    /* shared ones only if no other process has taken any of them
-     * meanwhile: one that stays may import the others */
-    for (struct module *m = shared_mods; m && m != shared_was; m = m->next) {
-        int ours = 0;
-        for (u32 i = 0; i < cur->nuses; i++)
-            ours |= cur->uses[i] == m;
-        if (m->users > (ours ? 1 : 0))
-            return;
-    }
-    for (struct module *m = shared_mods, *next; m && m != shared_was; m = next) {
-        next = m->next;
+    mod_drop(m);
+}
+
+/* A load has failed: nothing half loaded stays to be found by the next
+ * LoadLibrary of the same name. A shared module stays if another process
+ * has taken it meanwhile. */
+static void load_undo(struct module *m)
+{
+    int *imp;
+    if (!m->shared)
+        mod_free(m);
+    else if (m->users <= (refs_of(m, &imp) ? 1 : 0)) {
         mod_detach(m);
         mod_drop(m);
     }
 }
 
-/* FreeLibrary on a DLL of the process that only LoadLibrary holds */
-int pe_unload(struct module *m)
+/* The process's references: what its imports hold stays, whatever the
+ * program does (Windows 98 SE lets it take that away too, and it crashes).
+ * FALSE: it has none. */
+BOOL pe_free(struct module *m)
 {
-    if (m->shared || !m->is_dll || m->pinned || m == exe_mod)
-        return 0;
-    if (--m->refs > 0)
-        return 0;
-    mod_detach(m);
-    mod_drop(m);
-    return 1;
+    int *imp, *refs = refs_of(m, &imp);
+    if (!refs)                          /* not one of its own, or not counted */
+        return m == k32_mod || cur->nuses == sizeof cur->uses / sizeof cur->uses[0];
+    if (!*refs)
+        return FALSE;
+    if (m == exe_mod || *refs <= *imp || (m->pinned && *refs == 1))
+        return TRUE;
+    if (!--*refs && !m->shared)
+        mod_free(m);
+    return TRUE;
 }
 
-struct module *pe_load(const char *name, DWORD *err)
+/* GetModuleHandle of a name. sys: for code of a system DLL (pe_sys_code),
+ * which also sees what only other processes have loaded. */
+struct module *pe_find(const char *name, int sys)
+{
+    const char *b = base_of(name), *dot = b;
+    char n[PLACE_MAX];
+    if (b == name) {
+        struct module *m = sys == 2 ? loaded(b, 1) : NULL;
+        if (!m)
+            m = sys ? loaded(b, 0) : mod_by_name(b);
+        /* a driver of the machine (W98RW_LoadDriver) is no process's own */
+        for (struct module *d = m ? NULL : shared_mods; d && !m; d = d->next)
+            if (d->driver && is_named(d, b))
+                m = d;
+        return m;
+    }
+    /* else a full path, as it stands */
+    if (name[1] != ':' || name[2] != '\\' || strlen(name) + 5 > sizeof n)
+        return NULL;
+    strcpy_(n, name);
+    while (*dot && *dot != '.')
+        dot++;
+    if (!*dot)
+        strcpy_(n + strlen(n), ".DLL");
+    struct want w = { n, NULL, 0 };
+    char p[PLACE_MAX];
+    struct module *m = place(&w, 0, p) ? mod_by_path(p, 0) : NULL;
+    return m ? m : mod_by_path(n, 0);
+}
+
+/* The module name stands for, a reference taken: one that is loaded, or
+ * else *fresh, its file mapped and nothing more done. */
+static __attribute__((noinline)) struct module *load_find(const char *name, DWORD *err, int ours, const char *dir,
+                                                          int *fresh)
 {
     /* trailing blanks are no part of a file name (DOS drops them): the
      * module "KERNEL32   " is KERNEL32, not another copy of its file */
-    char trimmed[MAX_PATH];
+    char n[MAX_PATH + 4], full[MAX_PATH + 4];
     u32 len = strlen(name);
-    if (len && name[len - 1] == ' ' && len < sizeof trimmed) {
-        while (len && name[len - 1] == ' ')
-            len--;
-        memcpy(trimmed, name, len);
-        trimmed[len] = 0;
-        name = trimmed;
-    }
-    struct module *m = mod_by_name(name);
-    if (m) {
-        if (m->shared && !use_shared(m, err)) {
-            unuse_shared(m);
-            return NULL;
-        }
-        m->refs++;
-        return m;
-    }
-    struct module *own_was = cur->mods, *shared_was = shared_mods;
-    char n2[128];
-    const char *bn = base_of(name);
-    int dot = 0;
-    for (const char *p = bn; *p; p++)
-        dot |= *p == '.';
-    if (!dot && strlen(name) + 5 < sizeof n2) {
-        strcpy_(n2, name);
-        strcpy_(n2 + strlen(n2), ".DLL");
-        name = n2;
-    }
-    m = find_and_load(name, err);
-    if (!m)
+    *fresh = 0;
+    *err = ERROR_FILE_NOT_FOUND;
+    while (len && name[len - 1] == ' ')
+        len--;
+    if (!len || len >= MAX_PATH)
         return NULL;
+    memcpy(n, name, len);
+    n[len] = 0;
+    const char *b = base_of(n), *want = n, *dot = b;
+    if (!*b)
+        return NULL;
+    if (b != n) {
+        u32 l = GetFullPathNameA(n, MAX_PATH, full, NULL);
+        if (!l || l >= MAX_PATH)
+            return NULL;
+        /* it takes a dot at the end away, which says "no extension" */
+        while (*dot && *dot != '.')
+            dot++;
+        if (n[len - 1] == '.' && full[l - 1] != '.')
+            strcpy_(full + l, ".");
+        want = full;
+        b = base_of(full);
+    }
+    char *end = (char *)want + strlen(want);
+    for (dot = b; *dot && *dot != '.';)
+        dot++;
+    int open = end[-1] == '.';          /* "NAME.": the file NAME, or NAME.DLL without one */
+    if (open)
+        *--end = 0;
+    else if (!*dot)
+        strcpy_(end, ".DLL");
+    for (;;) {
+        struct module *m = open || want == full ? NULL : loaded(want, ours);
+        if (!m) {
+            struct want w = { want, dir ? dir : exe_mod ? exe_mod->path : NULL, want == n && (ours || known_dll(want)) };
+            m = find_and_load(&w, err, fresh);
+        }
+        if (m && !*fresh) {
+            if (!m->shared)
+                m->refs++;
+            else if (!use_shared(m, err)) {
+                unuse_shared(m);
+                return NULL;
+            }
+        }
+        if (m || !open || *err != ERROR_FILE_NOT_FOUND)
+            return m;
+        strcpy_(end, ".DLL");
+        open = 0;
+    }
+}
+
+/* ours: for one of our own system DLLs. dir: a path whose folder is
+ * searched in place of the program's, or NULL. */
+struct module *pe_load_as(const char *name, DWORD *err, int ours, const char *dir)
+{
+    int fresh;
+    struct module *m = load_find(name, err, ours, dir, &fresh);
+    if (!m || !fresh)
+        return m;
     if (!exe_mod && !m->is_dll) {
         if (!exe_tls_template(m)) {
             *err = ERROR_BAD_EXE_FORMAT;
-            load_undo(own_was, shared_was);
+            load_undo(m);
             return NULL;
         }
         exe_mod = m;
@@ -1607,16 +1961,16 @@ struct module *pe_load(const char *name, DWORD *err)
     } else if (!m->shared) {
         dbg_dll_load(m);                /* shared ones when the process takes them (use_shared) */
     }
-    if (!bind_imports(m, err)) {
+    if (!bind_imports(m, err, dir)) {
         if (!*err || *err == ERROR_FILE_NOT_FOUND)
             *err = ERROR_DLL_NOT_FOUND;
-        load_undo(own_was, shared_was);
+        load_undo(m);
         return NULL;
     }
     if (m->shared) {
         if (!use_shared(m, err)) {
             dbg("k32: %s: DllMain failed\n", m->name);
-            load_undo(own_was, shared_was);
+            load_undo(m);
             return NULL;
         }
     } else if (m->is_dll && m->entry) {
@@ -1627,7 +1981,7 @@ struct module *pe_load(const char *name, DWORD *err)
         if (!((dllmain_t)m->entry)((HINSTANCE)m->base, DLL_PROCESS_ATTACH, ATTACH_RESERVED)) {
             dbg("k32: %s: DllMain failed\n", m->name);
             *err = ERROR_DLL_INIT_FAILED;
-            load_undo(own_was, shared_was);
+            load_undo(m);
             return NULL;
         }
 #ifdef K32_LOADER_TRACE
@@ -1639,6 +1993,11 @@ struct module *pe_load(const char *name, DWORD *err)
         m->attach_seq = ++seq;
     }
     return m;
+}
+
+struct module *pe_load(const char *name, DWORD *err)
+{
+    return pe_load_as(name, err, 0, NULL);
 }
 
 /* Private hardware modules have no DllMain, import only KERNEL32 and
@@ -1660,15 +2019,16 @@ EXPORT const void *WINAPI W98RW_LoadDriver(const char *file, const char *entry,
 
     EnterCriticalSection(&cur->loader);
     const void *result = NULL;
-    struct module *m = mod_by_name(path);
-    int fresh = !m;
-    if (fresh)
-        m = load_file(path, &err);
+    struct module *m = mod_by_path(path, 1);
+    int fresh = 0;
+    if (!m)
+        m = load_file(path, &err, &fresh);
     if (m && m->shared && m->is_dll && !m->entry && !stricmp_(m->path, path) &&
-        (!fresh || bind_imports(m, &err))) {
+        (!fresh || bind_imports(m, &err, NULL))) {
         init_fn init = (init_fn)pe_export(m, entry, 0);
         if (init)
             result = init(host, request);
+        m->driver = 1;
     }
     if (fresh && m && !result)
         mod_drop(m);
@@ -1689,6 +2049,7 @@ void pe_init_self(void)
     self.name = base_of(self.path);
     self.path_at = self.path;
     self.shared = 1;
+    self.sys = 2;
     self.next = shared_mods;
     shared_mods = k32_mod = &self;
 }

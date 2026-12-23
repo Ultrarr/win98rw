@@ -11,6 +11,14 @@ void __cdecl say(const char *fmt, ...);     /* a line of the log, checked with /
 const char *err(void);
 #define CLR SetLastError(0x5A5A)
 
+void drives(void);                          /* drives.c */
+void shares(const char *me);                 /* files.c */
+void attrs(void);
+void views(void);
+void metafiles(void);
+void protect(void);                         /* protect.c */
+void owner(const char *me);                 /* owner.c */
+void icons_child(void);
 void subst(void);                           /* subst.c */
 void levels(const char *me);                /* levels.c */
 void fatal(void);

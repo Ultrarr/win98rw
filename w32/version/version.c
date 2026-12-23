@@ -418,7 +418,7 @@ static void join(char *out, const char *dir, const char *name)
  * temporary file in the destination directory */
 static DWORD copy_to_temp(const char *src, const char *destdir, char *tmp)
 {
-    HANDLE f = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    HANDLE f = CreateFileA(src, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
     if (f == INVALID_HANDLE_VALUE)
         return VIF_CANNOTREADSRC;
     DWORD hi = 0, n = GetFileSize(f, &hi), got = 0;
