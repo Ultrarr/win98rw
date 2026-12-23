@@ -1467,14 +1467,14 @@ what is not to be painted has to be the moved pixel or the old one.
 ### Inverting rectangles
 
 `make CPU=486 B=build images build/INVPROBE.EXE`, then `PROBE=INVPROBE ARGS="t p 8 16" scripts/wndgap.sh`, about 20 s.
-[INVPROBE](../../tools/diskbg/invprobe.c) times 18 loops of `InvertRect`, `DrawFocusRect` and their relatives (`t`) on the
-screen and in a bitmap, and prints a sum for each of 120 pictures (`p`): rectangles of many sizes, also empty, reversed, clipped, scaled and
-mirrored, and then eleven controls with the focus. The numbers are the depths to set. `f` writes the pictures to `C:\INV8.BIN` and so on, 200×120
+[INVPROBE](../../tools/diskbg/invprobe.c) times 23 loops of `InvertRect`, `DrawFocusRect` and their relatives (`t`) on the
+screen and in a bitmap, and prints a sum for each of 126 pictures (`p`): rectangles of many sizes, also empty, reversed, clipped, scaled and
+mirrored, then eleven controls with the focus, and six pictures of 600×400 with large focus frames (numbers 200 to 205). The numbers are the depths to set. `f` writes the pictures to `C:\INV8.BIN` and so on, 200×120
 pixels of three bytes each (17 MB for two depths, more than bench.img holds: use the system disk). On Windows 98 SE start it with arguments from another
 program, since `run=` in WIN.INI splits them.
 
-Require the sums of the first 104 pictures to be SE's. Those of controls differ, since fonts and some sizes do:
-compare the colours of the dots there. [Results](../BENCH.md#inverting-rectangles).
+Require the sums of the first 104 pictures and of 200 to 205 to be SE's. Those of controls differ, since fonts and some sizes do:
+compare the colours of the dots there. [Results](../BENCH.md#inverting-rectangles), [large frames](../BENCH.md#large-focus-frames).
 GUITEST check 279 ([pixels.c](../../tests/guitest/pixels.c)) compares each pixel with the [rule](../cleanroom/inverting.md) in DIB
 sections of 1 to 32 bits, through a region too.
 
