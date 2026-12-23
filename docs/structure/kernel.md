@@ -6,10 +6,10 @@
 |---|---|
 | `entry.asm`, `main.c` | entry from the loader, move to the upper half, initialisation order |
 | `cpu.c`, `pic.c`, `isr.asm` | GDT, TSS with a full I/O permission map, IDT; PIC at 50h; interrupt stubs; a page fault of kernel code working for the DPMI client becomes the client's |
-| `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages (the swap file's free slots back promises past the free memory), page tables, page faults (demand-zero pages, pages in the swap file), the checks of a program's buffer (`mm_user_ok`, `mm_mapped_range`) and the pages kept in while the kernel uses them, kernel heap (_HeapAllocate) |
+| `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages (the swap file's free slots back promises past the free memory), page tables, page faults (demand-zero pages, pages in the swap file), the checks of a program's buffer (`mm_user_ok`, `mm_mapped_range`) and the pages kept in while the kernel uses them, kernel heap (_HeapAllocate); single frames are the lowest free ones, so that free memory stays in one piece for contiguous blocks, and the last 2 MiB below 16 MiB are kept for DOS windows and DMA while others are free |
 | `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
-| `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM; `vtd.c` also keeps the clock (`vtd_ms`): the PIT count, with each IRQ 0 counting one period (`vtd_ms_irq0`) |
+| `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM; `vtd.c` also keeps the clock (`vtd_ms`): the PIT count, with each IRQ 0 counting one period (`vtd_ms_irq0`); conventional memory of a VM is a run below 16 MiB for each 128 KiB of its addresses, or for each 64 KiB when memory is broken up (`conv_alloc` in `vm.c`) |
 | `xms.c` | XMS 3.0; the HMA, which every VM has from the start (A20 enabled, as under Windows 98: [vxd-services.md](../cleanroom/vxd-services.md#23-the-hma)) |
 | `ems.c` | EMS 4.0 (INT 67h) and upper memory blocks, one set per VM ([EMS.md](../EMS.md)) |
 | `vcpi.c`, `vcpisw.asm` | VCPI 1.0 (INT 67h AH=DEh) for a DOS program that has the machine, and the trampoline for its mode switches ([VCPI.md](../VCPI.md)) |
