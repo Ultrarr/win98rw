@@ -113,7 +113,7 @@ static const struct {
     { TOOLTIPS_CLASSA, tooltip_proc, CS_SAVEBITS, COLOR_INFOBK + 1 },
     { WC_LISTVIEWA, listview_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
     { WC_HEADERA, header_proc, CS_DBLCLKS, COLOR_3DFACE + 1 },
-    { WC_TREEVIEWA, treeview_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
+    { WC_TREEVIEWA, treeview_proc, CS_DBLCLKS, 0 },
     { ANIMATE_CLASSA, animate_proc, CS_DBLCLKS, COLOR_3DFACE + 1 },
     { MONTHCAL_CLASSA, monthcal_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },
     { DATETIMEPICK_CLASSA, datetime_proc, CS_DBLCLKS, COLOR_WINDOW + 1 },

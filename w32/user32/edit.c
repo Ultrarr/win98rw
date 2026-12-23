@@ -585,8 +585,11 @@ static void set_text(struct wnd *w, const char *s)
     if (e->buf) e->buf[0] = 0;
     e->caret = e->anchor = 0;
     e->top = e->left = 0;
+    int limit = e->limit;           /* EM_LIMITTEXT is for what the user types */
+    e->limit = 0x7FFFFFFE;
     if (s && *s)
         replace_sel(w, s, -1, 0);
+    e->limit = limit;
     e->caret = e->anchor = 0;
     e->modified = 0;
     refresh(w);

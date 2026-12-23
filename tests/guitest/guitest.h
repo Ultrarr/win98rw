@@ -43,6 +43,9 @@ void test_dialogs(void);
 /* texts.c */
 void test_texts(void);
 
+/* commctl.c */
+void test_commctl(void);
+
 /* edits.c */
 void test_edits(HWND parent);
 
