@@ -415,6 +415,7 @@ void kfs_timer(void)
     kio_timer();
     ata_watch();
     bc_give_back();
+    swap_timer();
     if (bc_dirty_age() >= 1000) {
         sync_all();
         if (!bc_held() && !bc_pump())   /* in the background, by the disk's interrupt */
@@ -4166,7 +4167,8 @@ int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, stru
         f->attr |= A_ARC;
         f->flags = (u8)((f->flags | F_DIRTY) & ~F_STAMP); nodes_dirty = 1;
     }
-    flush_all();
+    if (n)                          /* a part's changes go in the background */
+        flush_all();
     if (k) {
         node_put(f);
         return k;
@@ -4206,6 +4208,50 @@ kept:
     *dev = v->dev;
     *vol = f->vol;
     return 0;
+}
+
+/* A probe (kio.c) of kfs_swapfile: the directory and the FAT, as far as
+ * the clusters the file has and those it gets are in it */
+void kfs_swapfile_ahead(const char *full, u32 bytes)
+{
+    static struct { u32 first, c, k; } at;  /* a probe goes on where the last one stopped */
+    struct target t;
+    struct dirent e;
+    struct dpos pos;
+    if (resolve(full, &t, 0) || !t.name)
+        return;
+    struct vol *v = t.v;
+    int there = !fat_lookup(v, t.dir, t.name, &e, &pos);
+    u32 cs = cshift(v), ncl = (bytes + (1u << cs) - 1) >> cs;
+    if (kio_missing.n)
+        return;
+    struct fnode *f = there ? node_find(t.vi, &pos) : NULL;
+    if (f && f->size < bytes) {
+        write_ahead(f, bytes - 1, 1);
+        return;
+    }
+    u32 c = there ? dent_clus(&e, v) : 0;
+    if (c < 2) {
+        fat_alloc_ahead(v, 0, ncl);
+        return;
+    }
+    if (at.first != c || at.k >= ncl) {
+        at.first = at.c = c;
+        at.k = 0;
+    }
+    while (at.k < ncl) {
+        c = fat_get(v, at.c);
+        if (kio_missing.n)
+            return;
+        at.k++;
+        if (c < 2 || fat_is_eoc(v, c)) {
+            fat_alloc_ahead(v, at.c, ncl - at.k);
+            break;
+        }
+        at.c = c;
+    }
+    if (!kio_missing.n)
+        at.first = 0;
 }
 
 /* the volume is the kernel's now (not locked by a DOS program) */

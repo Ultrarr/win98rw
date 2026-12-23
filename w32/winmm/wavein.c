@@ -11,6 +11,7 @@
  * waveInOpen gets MMSYSERR_ALLOCATED, and waveOutOpen while we record.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/ahead.h"
 
 #define WIN_MAGIC 0x4E494957u           /* "WIIN" */
 
@@ -176,7 +177,11 @@ static u32 run_frames(struct win *w)
 
 static int dev_ok(UINT id) { return (id == 0 || id == WAVE_MAPPER) && card_probe() && card.drv->rec_start; }
 
-EXPORT UINT WINAPI waveInGetNumDevs(void) { return card_probe() && card.drv->rec_start ? 1 : 0; }
+EXPORT UINT WINAPI waveInGetNumDevs(void)
+{
+    CARD_AHEAD();
+    return card_probe() && card.drv->rec_start ? 1 : 0;
+}
 
 static void caps(WAVEINCAPSA *c, UINT id)
 {
@@ -208,6 +213,7 @@ static void caps(WAVEINCAPSA *c, UINT id)
 
 EXPORT MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR id, LPWAVEINCAPSA c, UINT n)
 {
+    CARD_AHEAD();
     if (!c)
         return MMSYSERR_INVALPARAM;
     if (wi((HWAVEIN)id))
@@ -222,6 +228,7 @@ EXPORT MMRESULT WINAPI waveInGetDevCapsA(UINT_PTR id, LPWAVEINCAPSA c, UINT n)
 
 EXPORT MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id, LPWAVEINCAPSW c, UINT n)
 {
+    CARD_AHEAD();
     if (!c)
         return MMSYSERR_INVALPARAM;
     WAVEINCAPSA a;
@@ -242,6 +249,7 @@ EXPORT MMRESULT WINAPI waveInGetDevCapsW(UINT_PTR id, LPWAVEINCAPSW c, UINT n)
 
 EXPORT MMRESULT WINAPI waveInOpen(LPHWAVEIN ph, UINT id, LPCWAVEFORMATEX f, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
 {
+    CARD_AHEAD();
     if (ph && !(flags & WAVE_FORMAT_QUERY))
         *ph = NULL;
     if (!dev_ok(id))

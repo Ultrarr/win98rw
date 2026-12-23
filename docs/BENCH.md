@@ -5173,12 +5173,52 @@ change, three runs each, Windows 98 SE one run on the same virtual drive.
 - **Cached.** The [bench](#results) with -icount: writing 256 KiB in 4 KiB calls 9.78 and 10.36 ms (+6%, Windows 98 10.68),
   a small file 921 and 936 µs (+1.7%), reading 7.69 and 7.77 ms, the rest within 0.3%. That is the look at the FAT before each write.
   The kernel takes 4 KB more.
-- **What is left.** The first sound since the start loads the driver DLLs for the card. With 8 MiB a write of 1 MiB
+- **What was left**, [since done](#the-pauses-left-after-internal-reads). The first sound since the start loads the driver DLLs for the card. With 8 MiB a write of 1 MiB
   in one call and the copy go past the cache, 32 KiB at a time, and one of three runs had a gap of 182 ms, as main had one of 255. The first
   window of FM.EXE. Calls that the system DLLs make for each other do not wait.
 - **Files.** The [host test](testing/win32.md#pauses-while-dlls-load) of the FAT code runs 6000 random writes, truncations and deletions and requires that nothing
   changes during the look, that the operation then reads no FAT or directory sector, and that both copies of
   the FAT agree. [diskfault.sh](testing/win32.md#disk-faults) and [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) passed. Not run: a physical drive.
+
+### The pauses left after internal reads
+
+The same probe on main `a4627b7` and on the change ([#676](https://github.com/Ultrarr/win98rw/pull/676)), three runs each, three machines at a time.
+[All samples](bench/remaining-pauses.json). Longest gap of the busy peer, median (worst), ms.
+
+| | Main, 20 MiB | Now | Main, 8 MiB | Now |
+|---|---:|---:|---:|---:|
+| PlaySound, the first since the start | 103 (105) | 8 (9) | 151 (153) | 17 (17) |
+| FM.EXE's first window (SE 24) | 69 (69) | 20 (22) | | |
+| A program's start | 17 (17) | 5 (6) | | |
+| 6 MiB in 64 KiB calls | 9 (9) | 7 (11) | 268 (278) | 3 (3) |
+| 6 MiB in 1 MiB calls | 9 (11) | 9 (22) | 3 (5) | 3 (6) |
+| The same over a file that is there | 10 (22) | 11 (12) | 3 (4) | 29 (30) |
+| CopyFile, 2 MiB | 19 (21) | 19 (20) | 93 (95) | 100 (132) |
+
+- **The first sound.** WINMM looked for the sound card with one driver DLL after the other, all inside one call. Their files are now
+  read while others run, and others run between two cards.
+- **The first window.** CreateProcess read the program's headers, and USER32 the outlines of the title's letters. Liberation's Cyrillic
+  letters are composites of Latin ones, whose outlines were not asked for ahead. After main was merged (#668 to #674) the pause was back at 51 to
+  57 ms in nine runs: USER32 had grown, and one function of the title's painting was now alone on a page that nobody had used. The first
+  window with a caption therefore brings in that code itself (`frame_ahead`). Six runs of the merged build: 15 to 19 ms.
+- **Big writes with 8 MiB.** It was not the write. The program's `VirtualAlloc` for its data made the swap file and waited until the disk cache had written
+  out the memory it had borrowed. Which row shows it depends on which allocation comes at the wrong time: 1 MiB calls in the
+  table above, 64 KiB here. Both now happen [in the background](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others).
+- **The work takes as long.** 6 MiB in 64 KiB calls: 1941 and 1860 ms, with 8 MiB 7682 and 7497. The first sound takes 11 ms more, with 8 MiB 46,
+  next to a busy peer, which now runs during it. The time to make the swap file moved from the first write to the row before it.
+- **Cached.** The [bench](#results) with -icount: writing 256 KiB 10.32 and 10.31 ms, reading 7.77 and 7.75, a small file 937.5 and 936.8 µs.
+  A program's start and end takes 6.17 ms instead of 5.90 (+4.7%, SE 23.7), FM.EXE 49.8 instead of 48.4 (+2.9%, SE 55.2): that is the look ahead.
+- [Explicit flushes](testing/win32.md#pauses-while-files-are-flushed) take as long as before. With [all memory in use](testing/win32.md#writing-files) (`WRITESPD tight`, five runs) the medians
+  of the gaps while lines are drawn are 235 and 239 ms. Two runs of the change had 332 and 583, main's worst was 264. The cache has nothing borrowed
+  then, so the new waits do not apply. Why these two were longer was not looked for.
+- **What is left.**
+  - A swap file that grows does so in one piece, at least 8 MiB at a time. So does a heap that grows inside a small `HeapAlloc`
+    while the cache has borrowed memory. To wait there, the allocation would have to be undone half way.
+  - With 8 MiB a copy still goes past the cache, 32 KiB at a time. A write over an existing file may read the FAT again after
+    the swap file has pushed it out of the cache (29 ms). The cache would have to be larger than this memory allows.
+  - When the PC speaker driver ends, the clock may step forward by 0.2 to 0.4 s. Every program sees that as a gap, though none was
+    stopped: main has it too. The probe stops the sound and waits 200 ms before it copies.
+- [diskfault.sh](testing/win32.md#disk-faults) and [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) passed with 20 and 8 MiB. Not run: a physical drive.
 
 ### Programs on a CD
 

@@ -139,6 +139,7 @@ static u32 lin_take(u32 npages)
 /* Frames a new block leaves for the kernel's own needs (page tables,
  * its heap, new address spaces). */
 #define KERNEL_SPARE 64u
+#define MEM_ROOM_TRIES 64           /* our choice (32Ah) */
 
 /* want: a fixed address, 0 for any private one, 1 for any shared one.
  * committed: every page has a frame promised, so the block must fit in

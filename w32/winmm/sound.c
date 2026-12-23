@@ -532,6 +532,10 @@ static BOOL start(const u8 *img, u32 n, void *mem, DWORD flags)
 /* wait: the program called (DLL_WAITS), others may run while the disk reads */
 static BOOL play(LPCSTR s, HMODULE mod, DWORD flags, int wait)
 {
+    if (wait && s && !(flags & SND_PURGE) && !card.probed) {
+        code_ahead(card_ahead, 2);
+        card_ahead();
+    }
     if (!s || (flags & SND_PURGE)) {
         stop_sound();
         return TRUE;
@@ -574,14 +578,16 @@ static BOOL play(LPCSTR s, HMODULE mod, DWORD flags, int wait)
 
 EXPORT BOOL WINAPI PlaySoundA(LPCSTR s, HMODULE mod, DWORD flags) { return play(s, mod, flags, DLL_WAITS()); }
 
-EXPORT BOOL WINAPI PlaySoundW(LPCWSTR s, HMODULE mod, DWORD flags)
+static BOOL play_w(LPCWSTR s, HMODULE mod, DWORD flags, int wait)
 {
     if (!s || (flags & SND_MEMORY) || (flags & SND_ALIAS_ID) == SND_ALIAS_ID || !((UINT_PTR)s >> 16))
-        return play((LPCSTR)s, mod, flags, DLL_WAITS());
+        return play((LPCSTR)s, mod, flags, wait);
     char a[MAX_PATH];
     ansi_from(a, s, sizeof a);
-    return play(a, mod, flags, DLL_WAITS());
+    return play(a, mod, flags, wait);
 }
 
+EXPORT BOOL WINAPI PlaySoundW(LPCWSTR s, HMODULE mod, DWORD flags) { return play_w(s, mod, flags, DLL_WAITS()); }
+
 EXPORT BOOL WINAPI sndPlaySoundA(LPCSTR s, UINT flags) { return play(s, NULL, flags & 0xFF, DLL_WAITS()); }
-EXPORT BOOL WINAPI sndPlaySoundW(LPCWSTR s, UINT flags) { return PlaySoundW(s, NULL, flags & 0xFF); }
+EXPORT BOOL WINAPI sndPlaySoundW(LPCWSTR s, UINT flags) { return play_w(s, NULL, flags & 0xFF, DLL_WAITS()); }

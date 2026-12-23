@@ -933,6 +933,10 @@ int pe_probe(const char *path)
     return 1;
 }
 
+/* CreateProcess's reads ahead (pe_look_ahead) went to the disk for the file
+ * that pe_probe has found in the cache */
+void pe_probe_cold(void) { probe_slow = 1; }
+
 /* X:\DIR\NAME in plain upper-case ASCII without . and .. is what DOS
  * (INT 21h/60h) would make of it too */
 static int canonical(const char *p)
@@ -1502,6 +1506,18 @@ EXPORT void WINAPI W98RW_FileAhead(const char *path, DWORD pos, DWORD n)
         peek_all(&a, pos, n);
 }
 
+/* What pe_probe reads of path, brought into the cache: 0 no such file, 1 it was
+ * all there, 2 the disk was needed. Others may run meanwhile. */
+int pe_look_ahead(const char *path)
+{
+    char full[KIO_PATH];
+    int cold = 0;
+    if (!k32_have_vendor() || cur->loader.OwningThread || !kio_path(path, full) ||
+        !peek(full, 0, NULL, sizeof hdr0, &cold))
+        return 0;
+    return cold ? 2 : 1;
+}
+
 static void peek_rva(struct ahead *a, u32 rva, u32 n)
 {
     u32 pos, have = at_rva(a, rva, &pos);
@@ -2008,6 +2024,27 @@ struct module *pe_load(const char *name, DWORD *err)
     return pe_load_as(name, err, 0, NULL);
 }
 
+static int driver_path(const char *file, char path[MAX_PATH])
+{
+    const char *win = (const char *)boot.k32path;
+    u32 n = (u32)(base_of(win) - win);
+    if (!n || n + sizeof "DRIVERS\\" + strlen(file) > MAX_PATH)
+        return 0;
+    memcpy(path, win, n);
+    strcpy_(path + n, "DRIVERS\\");
+    strcpy_(path + n + sizeof "DRIVERS\\" - 1, file);
+    return 1;
+}
+
+/* the file W98RW_LoadDriver will read, into the disk cache; the same
+ * conditions as W98RW_FileAhead's */
+EXPORT void WINAPI W98RW_DriverAhead(const char *file)
+{
+    char path[MAX_PATH];
+    if (driver_path(file, path) && !mod_by_path(path, 1))
+        W98RW_FileAhead(path, 0, AHEAD_CHUNK);
+}
+
 /* Private hardware modules have no DllMain, import only KERNEL32 and
  * return a table of callbacks into shared code. A failed probe must give
  * its pages back immediately. FreeLibrary keeps ordinary shared DLLs. */
@@ -2017,13 +2054,8 @@ EXPORT const void *WINAPI W98RW_LoadDriver(const char *file, const char *entry,
     typedef const void *(__cdecl *init_fn)(const void *, void *);
     char path[MAX_PATH];
     DWORD err = 0;
-    const char *win = (const char *)boot.k32path;
-    u32 n = (u32)(base_of(win) - win);
-    if (!n || n + sizeof "DRIVERS\\" + strlen(file) > sizeof path)
+    if (!driver_path(file, path))
         return NULL;
-    memcpy(path, win, n);
-    strcpy_(path + n, "DRIVERS\\");
-    strcpy_(path + n + sizeof "DRIVERS\\" - 1, file);
 
     EnterCriticalSection(&cur->loader);
     const void *result = NULL;

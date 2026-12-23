@@ -16,6 +16,7 @@
  * ours. Its instance is the handle the program gets.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/ahead.h"
 #include <mmddk.h>
 
 #define WOUT_MAGIC 0x54554F57u          /* "WOUT" */
@@ -289,7 +290,11 @@ int pcm_of(const WAVEFORMATEX *f, struct pcm *p)
 
 static int dev_ok(UINT id) { return (id == 0 || id == WAVE_MAPPER) && card_probe(); }
 
-EXPORT UINT WINAPI waveOutGetNumDevs(void) { return card_probe() ? 1 : 0; }
+EXPORT UINT WINAPI waveOutGetNumDevs(void)
+{
+    CARD_AHEAD();
+    return card_probe() ? 1 : 0;
+}
 
 static void caps(WAVEOUTCAPSA *c, UINT id)
 {
@@ -322,6 +327,7 @@ static void caps(WAVEOUTCAPSA *c, UINT id)
 
 EXPORT MMRESULT WINAPI waveOutGetDevCapsA(UINT_PTR id, LPWAVEOUTCAPSA c, UINT n)
 {
+    CARD_AHEAD();
     if (!c)
         return MMSYSERR_INVALPARAM;
     if (any_out((HWAVEOUT)id))
@@ -336,6 +342,7 @@ EXPORT MMRESULT WINAPI waveOutGetDevCapsA(UINT_PTR id, LPWAVEOUTCAPSA c, UINT n)
 
 EXPORT MMRESULT WINAPI waveOutGetDevCapsW(UINT_PTR id, LPWAVEOUTCAPSW c, UINT n)
 {
+    CARD_AHEAD();
     if (!c)
         return MMSYSERR_INVALPARAM;
     WAVEOUTCAPSA a;
@@ -357,6 +364,7 @@ EXPORT MMRESULT WINAPI waveOutGetDevCapsW(UINT_PTR id, LPWAVEOUTCAPSW c, UINT n)
 
 EXPORT MMRESULT WINAPI waveOutOpen(LPHWAVEOUT ph, UINT id, LPCWAVEFORMATEX f, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
 {
+    CARD_AHEAD();
     if (ph && !(flags & WAVE_FORMAT_QUERY))
         *ph = NULL;
     if (!dev_ok(id))

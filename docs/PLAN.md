@@ -232,7 +232,11 @@ Left:
   [INI files, pictures, icons, sounds, COM servers and the FAT](BENCH.md#reads-and-writes-inside-the-system)
   now pause others for 1 to 22 ms instead of 31 to 90, SE 7 to 77. Module loads (1 to 3 ms) and an
   [explicit flush](BENCH.md#h02b-flush-in-the-background) were done before. What is left is
-  listed there: the first sound since the start (108 ms), the first window of FM.EXE, and 1 MiB writes with 8 MiB of memory.
+  listed there.
+- [x] The three pauses that were left after it. Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)):
+  [the first sound](BENCH.md#the-pauses-left-after-internal-reads) since the start 103 to 8 ms, FM.EXE's first window 69 to 20 (SE 24),
+  and big writes with 8 MiB of memory 268 to 3. That last one was the memory for the program's buffer: it waited for the
+  disk cache and the swap file. A swap file that grows still stops everybody.
 - [ ] VxD waits can service interrupts and events but
   cannot suspend a ring-0 thread. A long call in shared DLL code can
   hold up all Win32 threads. See the [ordered work](#responsiveness-on-the-486).
