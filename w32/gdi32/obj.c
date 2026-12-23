@@ -960,10 +960,14 @@ EXPORT int WINAPI GetObjectA(HGDIOBJ h, int n, void *out)
             ds.dsBm.bmWidthBytes = iabs(s->pitch);
             ds.dsBm.bmBits = s->pitch < 0 ? s->bits + (s->h - 1) * s->pitch : s->bits;
             ds.dsBmih = s->bih;
-            ds.dsBitfields[0] = s->rmask; ds.dsBitfields[1] = s->gmask; ds.dsBitfields[2] = s->bmask;
+            if (s->bih.biCompression == BI_BITFIELDS) {
+                ds.dsBitfields[0] = s->rmask; ds.dsBitfields[1] = s->gmask; ds.dsBitfields[2] = s->bmask;
+            }
             ds.dshSection = s->section;
         }
-        int want = s->is_dib && n >= (int)sizeof ds ? (int)sizeof ds : (int)sizeof(BITMAP);
+        /* Windows 98 SE fills a whole DIBSECTION for a device bitmap too,
+         * with nothing after dsBm */
+        int want = n >= (int)sizeof ds ? (int)sizeof ds : (int)sizeof(BITMAP);
         if (!out) return want;
         memcpy(out, &ds, (unsigned)imin(n, want));
         return imin(n, want);

@@ -607,16 +607,18 @@ static void edit_paint(struct wnd *w, HDC dc)
     if (w->style & WS_DISABLED)
         SetTextColor(dc, syscolor(COLOR_GRAYTEXT));
     COLORREF fg = GetTextColor(dc), bk = GetBkColor(dc);
+    int mode = GetBkMode(dc);           /* the parent may leave it TRANSPARENT: its brush shows */
     if (e->border) {
         FrameRect(dc, &cr, sysbrush(COLOR_WINDOWFRAME));
         InflateRect(&cr, -1, -1);
     }
     FillRect(dc, &cr, bg);
     int nl = multi(w) ? imin(visible_lines(e), line_count(e) - e->top) : 1;     /* whole lines only */
-    /* the lines of a multi-line control have the text's background over
-     * their whole width */
+    /* the lines of a multi-line control have the text's background, unless
+     * it is transparent, over their whole width */
     LOGBRUSH lb;
-    if (multi(w) && nl > 0 && (!GetObjectA(bg, sizeof lb, &lb) || lb.lbStyle != BS_SOLID || lb.lbColor != bk)) {
+    if (multi(w) && nl > 0 && mode != TRANSPARENT &&
+        (!GetObjectA(bg, sizeof lb, &lb) || lb.lbStyle != BS_SOLID || lb.lbColor != bk)) {
         RECT r = { e->fmt.left - e->ml, e->fmt.top, e->fmt.right + e->mr, e->fmt.top + nl * e->lh };
         HBRUSH b = CreateSolidBrush(bk);
         FillRect(dc, &r, b);
@@ -624,7 +626,6 @@ static void edit_paint(struct wnd *w, HDC dc)
     }
     /* what a letter reaches out of its cell shows in the margin */
     IntersectClipRect(dc, e->fmt.left - (e->left ? 0 : e->ml), cr.top, e->fmt.right, cr.bottom);
-    SetBkMode(dc, OPAQUE);
     int lo = sel_lo(e), hi = sel_hi(e);
     int show_sel = lo != hi && (e->focus || (w->style & ES_NOHIDESEL));
     for (int l = 0; l < nl; l++) {
@@ -646,6 +647,7 @@ static void edit_paint(struct wnd *w, HDC dc)
             int sel = k == 1 && show_sel;
             SetTextColor(dc, sel ? syscolor(COLOR_HIGHLIGHTTEXT) : fg);
             SetBkColor(dc, sel ? syscolor(COLOR_HIGHLIGHT) : bk);
+            SetBkMode(dc, sel ? OPAQUE : mode);
             paint_run(dc, e, x0, x0 + x, y, e->buf + a, b - a);
             x = text_w(e, a, b, x);
         }

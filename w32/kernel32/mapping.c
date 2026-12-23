@@ -69,9 +69,25 @@ void map_release(u16 ref)
         CloseHandle(m->file);
     if (m->shared)
         dpmi_free(m->mem_h);
-    else if (m->mem)
-        VirtualFree(m->mem, 0, MEM_RELEASE);
+    else if (m->mem) {
+        u8 *mem = m->mem;
+        m->mem = NULL;                  /* no view any more: VirtualFree takes it */
+        VirtualFree(mem, 0, MEM_RELEASE);
+    }
     memset(m, 0, sizeof *m);
+}
+
+/* Whether addr is in the bytes of a mapping: private is the base of the
+ * current process's region that holds addr, or 0. Such pages are not
+ * VirtualAlloc's: Windows 98 SE's VirtualFree and VirtualAlloc refuse
+ * them and leave the view as it was. */
+int map_holds(u32 addr, u32 private)
+{
+    for (int i = 0; i < MAX_MAPS; i++)
+        if (maps[i].refs && maps[i].mem &&
+            (maps[i].shared ? addr - (u32)maps[i].mem < maps[i].size : private == (u32)maps[i].mem))
+            return 1;
+    return 0;
 }
 
 /* Shared views survive CloseHandle, but only until their process exits.

@@ -278,14 +278,48 @@ static int tab_w(HDC dc)
     return 8 * (tm.tmAveCharWidth > 0 ? tm.tmAveCharWidth : 8);
 }
 
+/* The text or the caller's picture goes into a monochrome bitmap, every
+ * second pixel is taken away in a chessboard, and the rest is painted
+ * with the brush. The DC's text colours and mode play no part (Windows 98
+ * SE; NULL means the brush selected into the DC). */
 EXPORT BOOL WINAPI GrayStringA(HDC dc, HBRUSH b, GRAYSTRINGPROC fn, LPARAM lp, int n, int x, int y, int w, int h)
 {
-    if (fn)
-        return fn(dc, lp, n);
-    COLORREF o = SetTextColor(dc, syscolor(COLOR_GRAYTEXT));
-    TextOutA(dc, x, y, (LPCSTR)lp, n ? n : (int)strlen((LPCSTR)lp));
-    SetTextColor(dc, o);
-    return TRUE;
+    static const WORD chess[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };    /* 1: taken away */
+    if (!n)
+        n = (int)strlen((LPCSTR)lp);
+    if (!w || !h) {
+        SIZE s = { 0, 0 };
+        GetTextExtentPoint32A(dc, (LPCSTR)lp, n, &s);
+        w = w ? w : s.cx;
+        h = h ? h : s.cy;
+    }
+    HDC m = CreateCompatibleDC(dc);
+    HBITMAP bm = CreateBitmap(w, h, 1, 1, NULL);
+    HGDIOBJ obm = SelectObject(m, bm);
+    SelectObject(m, GetCurrentObject(dc, OBJ_FONT));
+    PatBlt(m, 0, 0, w, h, WHITENESS);
+    BOOL ok = fn ? fn(m, lp, n) : TextOutA(m, 0, 0, (LPCSTR)lp, n);
+    if (ok || n != -1) {            /* -1 and FALSE: shown, not grayed */
+        HBITMAP cb = CreateBitmap(8, 8, 1, 1, chess);
+        HBRUSH cbr = CreatePatternBrush(cb), o = SelectObject(m, cbr);
+        SetTextColor(m, RGB(0, 0, 0));
+        SetBkColor(m, RGB(255, 255, 255));
+        PatBlt(m, 0, 0, w, h, 0x00FA0089);      /* DPo */
+        SelectObject(m, o);
+        DeleteObject(cbr);
+        DeleteObject(cb);
+    }
+    COLORREF tc = SetTextColor(dc, RGB(0, 0, 0)), bk = SetBkColor(dc, RGB(255, 255, 255));
+    HGDIOBJ ob = b ? SelectObject(dc, b) : NULL;
+    BitBlt(dc, x, y, w, h, m, 0, 0, 0x00B8074A);    /* PSDPxax: the brush where the bitmap is black */
+    if (ob)
+        SelectObject(dc, ob);
+    SetTextColor(dc, tc);
+    SetBkColor(dc, bk);
+    SelectObject(m, obm);
+    DeleteDC(m);
+    DeleteObject(bm);
+    return ok;
 }
 
 /* the next tab stop after cx (relative to org): one entry repeats, more

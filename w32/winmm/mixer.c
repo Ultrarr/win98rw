@@ -35,7 +35,9 @@ static int obj_ok(HMIXEROBJ h, DWORD flags)
     switch (flags & 0xF0000000u) {
     case MIXER_OBJECTF_HMIXER:
         return (HMIXER)h == the_mixer;
-    case MIXER_OBJECTF_MIXER:
+    case MIXER_OBJECTF_MIXER:           /* the flags' 0: a handle does as well as an id on
+                                         * Windows 98 (Age of Empires passes it so) */
+        return (UINT_PTR)h == 0 || (HMIXER)h == the_mixer;
     case MIXER_OBJECTF_WAVEOUT:
     case MIXER_OBJECTF_MIDIOUT:
         return (UINT_PTR)h == 0;

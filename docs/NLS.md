@@ -123,6 +123,14 @@ GDI32 (0BF000000h), one copy for all processes.
   `ANSI_CHARSET` and `DEFAULT_CHARSET` the system's ANSI code page (as the
   `[FontSubstitutes]` of a Russian Windows 98 make it: our choice for every
   language), `SYMBOL_CHARSET` the symbol code points (F000h + byte).
+- Arial, Helvetica, Times New Roman, Times and Courier New get the
+  ascent, descent, average and maximum width Windows 98 SE reports for
+  its own fonts at each size (`w32/gdi32/ttsizes.inc`, measured with
+  `GetTextMetrics` for 4 to 60 pixels an em, regular and bold; the italics
+  use the same numbers, above 60 they grow evenly). The Liberation fonts
+  have the same widths of characters, but cells up to 3 pixels lower, and
+  programs lay out their windows by them. A cell height picks the smallest
+  size with just that height, or else the largest that is lower (TTTEST 40).
 - `GetTextMetrics` (`TMPF_TRUETYPE | TMPF_VECTOR`), `GetCharWidth`,
   `GetCharABCWidths` (the real A and C), `GetTextExtentPoint32`,
   `GetGlyphOutline` (`GGO_METRICS`, `GGO_BITMAP`, `GGO_NATIVE`,
