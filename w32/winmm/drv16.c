@@ -42,6 +42,7 @@
  * program.
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/ahead.h"
 #include "../../common/vendor/devices.h"
 #include "../../common/vendor/drivers.h"
 
@@ -402,6 +403,20 @@ static segptr alias_of(const char *file, const char *key, char *buf, u32 len)
 }
 
 static int host_ready(void);
+
+/* what the probe will read, into the disk cache (card_ahead) */
+void drv16_files_ahead(void)
+{
+    char file[80], path[MAX_PATH];
+    if (!reg_init() || (!env_get("W98RW_DRV16", file, sizeof file) && !find_driver()))
+        return;
+    if (!file[0])
+        strncpy_(file, n.file, sizeof file);
+    load_ahead(1, "W16HOST.DLL");
+    UINT l = has_dir(file) ? 0 : GetSystemDirectoryA(path, sizeof path - sizeof file - 1);
+    snprintf_(path + l, sizeof path - l, l ? "\\%s" : "%s", file);
+    file_ahead(1, path, 0, AHEAD_WHOLE);
+}
 
 static int drv16_probe(void)
 {
@@ -1685,6 +1700,7 @@ void drv16_unload(void)
     n.hmod = 0;
     if (card.drv == &drv16_drv) {       /* the next process to use WINMM loads it again */
         card.probed = card.present = 0;
+        card_next = 0;
         card.out_name[0] = card.in_name[0] = 0;
         card.drv = NULL;
     }

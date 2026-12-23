@@ -455,7 +455,13 @@ EXPORT int WINAPI GetWindowTextLengthA(HWND h)
         return (int)strlen(w->text);
     return (int)SendMessageA(h, WM_GETTEXTLENGTH, 0, 0);
 }
-EXPORT BOOL WINAPI SetWindowTextA(HWND h, LPCSTR s) { return W(h) && SendMessageA(h, WM_SETTEXT, 0, (LPARAM)s); }
+EXPORT BOOL WINAPI SetWindowTextA(HWND h, LPCSTR s)
+{
+    struct wnd *w = W(h);
+    if (w && s && USER_WAITS() && ISVIS(w) && has_caption(w))
+        gdi_text_ahead(NULL, s, (int)strlen(s));    /* drawn below, where others may not run */
+    return W(h) && SendMessageA(h, WM_SETTEXT, 0, (LPARAM)s);
+}
 EXPORT int WINAPI InternalGetWindowText(HWND h, LPWSTR s, int n)
 {
     struct wnd *w = W(h);

@@ -137,6 +137,12 @@ struct rec {
 extern struct rec rec;
 
 int card_probe(void);                   /* 1 if a card answers */
+extern u32 card_next;                   /* the driver its search goes on with (0 again when a driver is unloaded) */
+void card_ahead(void);                  /* its search with waits that let others run */
+void drv16_files_ahead(void);
+/* First in an exported function that will look for the card, with nothing
+ * held or changed yet: card_ahead if the program's own code called it */
+#define CARD_AHEAD() ((u32)__builtin_return_address(0) < 0xB8000000u && !card.probed ? (code_ahead(card_ahead, 2), card_ahead()) : (void)0)
 void arb_ports(u32 base, u32 n);        /* the card's ports, for the kernel's arbiter */
 int arb_take(void);                     /* 0: a DOS VM has the card */
 void arb_give(void);

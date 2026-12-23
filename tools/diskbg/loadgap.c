@@ -282,6 +282,8 @@ static void reads(void)
     TIMED("wave", != 2, play("C:\\LGREADS\\SOUND.WAV", NULL, 0x20003));
     play(NULL, NULL, 0);
     TIMED("wave2", != 2, play("C:\\LGREADS\\SOUND2.WAV", NULL, 0x20003));
+    play(NULL, NULL, 0);                /* the clock may step when the PC speaker's samples end */
+    Sleep(200);
     TIMED("copy", != 0, CopyFileA("C:\\LGREADS\\BIG.BIN", "C:\\LGREADS\\COPY.BIN", FALSE));
     TIMED("create", != 0, small_files());
     TIMED("delete", != 0, small_delete());

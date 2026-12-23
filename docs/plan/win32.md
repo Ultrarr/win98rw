@@ -255,14 +255,13 @@ Left from H03:
   pause](../BENCH.md#h03-the-first-window) went from 165 to 36 ms, at worst from
   255 to 48 (SE 57, at worst 64). Fonts and the free space of a disk are read
   where others may run, and the title buttons need no line drawing.
-- **CreateProcess** looks for the program and reads its headers under
-  KERNEL32's own buffers, without letting others run. With three reads, about
-  30 ms on the same disk, this is now the longest pause of a cold start.
-- **Smaller reads of a first window** that still hold the others up: the parts of
-  composite glyphs, a font file opened for the first time. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
+- **CreateProcess** and the **parts of composite glyphs**. Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)): FM.EXE's [first window](../BENCH.md#the-pauses-left-after-internal-reads)
+  stops others for 20 ms instead of 69, SE 24. CreateProcess looked for the program and read its headers without letting others run,
+  and a font's Cyrillic letters need the outlines of Latin ones.
+- **A font file opened for the first time** still holds the others up. INI files: Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)).
 - **Files that system DLLs read for a program** and the first call of a DLL's function. Done ([#667](https://github.com/Ultrarr/win98rw/pull/667)):
-  [1 to 22 ms](../BENCH.md#reads-and-writes-inside-the-system) instead of 31 to 68. The first sound since the start
-  still loads the card's driver DLLs inside WINMM, 108 ms.
+  [1 to 22 ms](../BENCH.md#reads-and-writes-inside-the-system) instead of 31 to 68. The first sound since the start,
+  which loaded the card's driver DLLs inside WINMM: Done ([#676](https://github.com/Ultrarr/win98rw/pull/676)), 8 ms instead of 103.
 - **CDs and other FSD drives** are not read ahead for the loader.
 
 #### H02b write checks

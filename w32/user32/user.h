@@ -223,6 +223,7 @@ DWORD fg_lock_ms(void);
 DWORD key_delay_ms(void);
 DWORD key_repeat_ms(void);
 HFONT caption_font(int small);
+void title_font_ahead(void);
 HFONT menu_font(void);
 HFONT message_font(void);
 void menu_font_changed(void);               /* menu.c */

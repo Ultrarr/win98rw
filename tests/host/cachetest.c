@@ -203,6 +203,8 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
     return 0;
 }
 
+#define HINT_LENT 1u
+static struct { u32 lent; } sched_hint;
 #include "../../kernel/bcache.c"
 
 #ifndef BORROW
@@ -486,6 +488,13 @@ static void commits(void)
             assert(got == (bc_borrowed() < before_) && bc_borrowed() == nlent);
             assert(failed || flush_fails || before_ < n || before_ - bc_borrowed() >= n || pins);
         }
+        if (!pick(100)) {                       /* somebody who can wait for it */
+            u32 before_ = bc_borrowed(), n = 1 + pick(40);
+            int goes = bc_room(n);
+            assert(bc_borrowed() == nlent && !sched_hint.lent == !nlent);
+            assert(!goes || !ata_idle());       /* something will wake the caller */
+            assert(goes || !nlent || before_ - nlent >= n || failed || flush_fails || delayed || pins || immediate);
+        }
         if (!pick(20)) {                        /* what was written is what is read */
             u32 d = pick(2), at = pick(SECTORS - 8);
             u32 data[8 * 128];
@@ -596,7 +605,7 @@ static void borrow(void)
         bc_put(bc_get(0, i, 0));
     for (u32 i = 0; i < SECTORS; i++)
         memset(data + i * 512, (int)i + 1, 512);
-    for (u32 way = 0; way < 3; way++) {
+    for (u32 way = 0; way < 4; way++) {
         spare = 512 + 100;
         transfers = 0;
         bc_hint(1024);
@@ -626,13 +635,22 @@ static void borrow(void)
             assert(nlent && bc_dirty_count() == 2 * (SECTORS - 64));
             failed = 0;
             assert(bc_reclaim(~0u));
+        } else if (way == 3) {      /* an allocation that waits: the tail goes first, run by run */
+            assert(bc_pump() && pending);   /* the round's own list goes on afterwards */
+            u32 runs = 0;
+            while (bc_room(~0u)) {
+                assert(pending && runs++ < 64);
+                ata_quiesce();
+                bc_write_next();
+            }
+            ata_quiesce();          /* the round's, that went on */
         } else {                    /* a run under way, and changed again meanwhile */
             assert(bc_pump() && pending);
             assert(!bc_write(0, 64, 1, data + 64 * 512));
             assert(bc_reclaim(~0u) && !pending);
         }
         /* only what was in the way is written: the rest is in the cache still */
-        assert(!nlent && !bc_borrowed() && !pins && (bc_dirty_count() != 0) == (way != 0));
+        assert(!nlent && !bc_borrowed() && !pins && (way == 3 || (bc_dirty_count() != 0) == (way != 0)));
         assert(!bc_flush(-1));
         assert(!memcmp(medium + 64 * 512, data + 64 * 512, (SECTORS - 64) * 512));
         assert(!memcmp(other_disk + 64 * 512, data + 64 * 512, (SECTORS - 64) * 512));

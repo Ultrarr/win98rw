@@ -10,6 +10,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include "../lib/drvmod.h"
+#include "../lib/ahead.h"
 #include "../drivers/audio.h"
 
 #define MOUT_MAGIC 0x54554F4Du          /* "MOUT" */
@@ -67,6 +68,20 @@ static void list_devices(void)
         kinds[ndev++] = K_SPK;
 }
 
+/* what list_devices reads, before it (CARD_AHEAD's rules): the card's
+ * drivers, then those of the synthesizers unless the devices are a driver's own */
+static void midi_ahead(void)
+{
+    static const char *const files[] = { "SOUND\\RWOPL.DLL", "SOUND\\RWMPU.DLL", "SOUND\\RWSPK.DLL" };
+    if (!card.probed) {
+        code_ahead(card_ahead, 2);
+        card_ahead();
+    }
+    for (u32 i = 0; i < 3 && !listed && !(card.present && (card.drv == &wdm_drv || card.drv == &drv16_drv)); i++)
+        driver_ahead(files[i]);
+}
+#define MIDI_AHEAD() (DLL_WAITS() && !listed ? midi_ahead() : (void)0)
+
 static int dev_kind(UINT id)            /* 0: no such device */
 {
     list_devices();
@@ -89,12 +104,14 @@ static struct mout *mh(HMIDIOUT h)
 
 EXPORT UINT WINAPI midiOutGetNumDevs(void)
 {
+    MIDI_AHEAD();
     list_devices();
     return ndev;
 }
 
 EXPORT MMRESULT WINAPI midiOutGetDevCapsA(UINT_PTR id, LPMIDIOUTCAPSA c, UINT n)
 {
+    MIDI_AHEAD();
     if (!c)
         return MMSYSERR_INVALPARAM;
     struct mout *h = mh((HMIDIOUT)id);
@@ -162,6 +179,7 @@ EXPORT MMRESULT WINAPI midiOutGetDevCapsW(UINT_PTR id, LPMIDIOUTCAPSW c, UINT n)
 
 EXPORT MMRESULT WINAPI midiOutOpen(LPHMIDIOUT ph, UINT id, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
 {
+    MIDI_AHEAD();
     if (ph)
         *ph = NULL;
     int k = dev_kind(id);

@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
 #include "../lib/drvmod.h"
+#include "../lib/ahead.h"
 #include "../drivers/audio.h"
 #include "../../common/vendor/drivers.h"
 
@@ -248,7 +249,23 @@ void arb_give(void)
 
 /* ----------------------------------------------------------- the card */
 
-int card_probe(void)
+#define DRIVERS (sizeof drivers / sizeof drivers[0])
+u32 card_next;                          /* the drivers before it found nothing */
+
+/* the first driver from card_next on that W98RW_SOUND lets us try; DRIVERS: none */
+static u32 driver_wanted(void)
+{
+    char want[16];
+    u32 i = card_next;
+    env_get("W98RW_SOUND", want, sizeof want);  /* wdm, native, sb, wss, ac97, spk or none */
+    if (want[0] && stricmp_(want, "auto"))
+        while (i < DRIVERS && stricmp_(want, drivers[i].id))
+            i++;
+    return i;
+}
+
+/* tries the drivers that are left, at most n of them */
+static int probe_some(u32 n)
 {
     if (card.probed)
         return card.present;
@@ -256,21 +273,12 @@ int card_probe(void)
         return 0;                       /* a DOS VM has the card: not now */
     card.probed = 1;
     card.probing = 1;
-    char want[16];
-    env_get("W98RW_SOUND", want, sizeof want);  /* wdm, native, sb, wss, ac97, spk or none */
-    if (!stricmp_(want, "auto"))
-        want[0] = 0;
-    for (u32 i = 0; i < sizeof drivers / sizeof drivers[0]; i++) {
-        if (want[0] && stricmp_(want, drivers[i].id))
-            continue;
+    while (n-- && (card_next = driver_wanted()) < DRIVERS) {
+        u32 i = card_next;
         const struct drv *d = drivers[i].native;
-        if (d) {
-            if (!d->probe())
-                continue;
-        } else {
-            d = load_driver(drivers[i].file, "W98RW_Wave1", &audio_services, NULL);
-            if (!d)
-                continue;
+        if (d ? !d->probe() : !(d = load_driver(drivers[i].file, "W98RW_Wave1", &audio_services, NULL))) {
+            card_next++;
+            continue;
         }
         card.drv = d;
         card.present = 1;
@@ -285,8 +293,36 @@ int card_probe(void)
         break;
     }
     card.probing = 0;
+    if (!card.present && driver_wanted() < DRIVERS)
+        card.probed = 0;                /* the others another time */
     arb_give();
     return card.present;
+}
+
+int card_probe(void) { return card.probed ? card.present : probe_some(DRIVERS); }
+
+/* The first use of sound since the start loads the drivers one after the
+ * other until one finds its chip. In a call the program's own code made,
+ * before it holds or changes anything (w32/lib/ahead.h): others may run
+ * while the disk brings each driver's file, and between two of them the
+ * search is where card_next says, whoever goes on with it. */
+void card_ahead(void)
+{
+    u32 i;
+    code_ahead(drivers, 3);             /* this and the other files' constants */
+    while (!card.probed && (i = driver_wanted()) < DRIVERS) {
+        if (drivers[i].file)
+            driver_ahead(drivers[i].file);
+        else if (drivers[i].native == &drv16_drv)
+            drv16_files_ahead();
+        if (drivers[i].native)
+            code_ahead(drivers[i].native->probe, 1);
+        if (card.probed || i != driver_wanted())
+            continue;                   /* another thread went on */
+        probe_some(1);
+        if (!card.probed && i == driver_wanted())
+            return;                     /* a DOS VM has the card */
+    }
 }
 
 int card_supports(const struct pcm *f)
