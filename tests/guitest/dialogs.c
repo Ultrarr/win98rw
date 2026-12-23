@@ -1024,6 +1024,64 @@ static void boxes(void)
         DestroyWindow(peers[i]);
 }
 
+/* What Tab finds, in dialogs made of one letter for each control: B a button,
+ * S a label, P ... ) a window with WS_EX_CONTROLPARENT; after it t for
+ * WS_TABSTOP, d disabled, h hidden. First without a control, then from each
+ * one. SE hangs from a control beside a P when there is no tab stop, and
+ * fails when all are in a P that is disabled or hidden. */
+static void tabs(void)
+{
+    static const struct { const char *dlg, *want; } t[] = {
+        { "", "=D" }, { "B", "=1 1=1/1" }, { "Bd", "=1 1=1/1" }, { "Bh", "=1 1=1/1" }, { "SBB", "=1 1=1/1 2=2/2 3=3/3" }, { "BdhB", "=1 1=1/1 2=2/2" },
+        { "BtdB", "=1 1=1/1 2=2/2" }, { "BBt", "=2 1=2/2 2=2/2" }, { "BBtBtB", "=2 1=2/3 2=3/3 3=2/2 4=2/3" }, { "P)B", "=1" }, { "PB)B", "=2" },
+        { "PdB)B", "=3" }, { "PhB)B", "=3" }, { "PBd)B", "=2" }, { "PPB))B", "=3" }, { "BPB)", "=1" }, { "PdBt)B", "=3" }, { "PhB)PB)", "=4" },
+    };
+    HWND child = CreateWindowExA(0, "BUTTON", "", WS_CHILD, 0, 0, 9, 9, owner, NULL, GetModuleHandleA(NULL), NULL);
+    for (int k = 0; k < (int)(sizeof t / sizeof *t); k++) {
+        HWND c[8], in[4];
+        int n = 0, deep = 0, nest = 0;
+        HWND d = CreateWindowExA(0, "STATIC", "", WS_POPUP | WS_VISIBLE, 0, 0, 200, 200, NULL, NULL, GetModuleHandleA(NULL), NULL);
+        in[0] = d;
+        for (const char *s = t[k].dlg; *s;) {
+            char what = *s++;
+            if (what == ')') {
+                deep--;
+                continue;
+            }
+            DWORD style = WS_CHILD | WS_VISIBLE;
+            for (; *s >= 'a'; s++)
+                style = *s == 't' ? style | WS_TABSTOP : *s == 'd' ? style | WS_DISABLED : style & ~(DWORD)WS_VISIBLE;
+            c[n] = CreateWindowExA(what == 'P' ? WS_EX_CONTROLPARENT : 0, what == 'B' ? "BUTTON" : "STATIC", "", style, 0, n * 8, 40, 40, in[deep], NULL,
+                                   GetModuleHandleA(NULL), NULL);
+            if (what == 'P') {
+                in[++deep] = c[n];
+                nest = 1;
+            }
+            n++;
+        }
+        for (int from = -1; from < (nest ? 0 : n); from++) {
+            char b[40];
+            int to[2];
+            for (int prev = 0; prev < 2; prev++) {
+                HWND g = GetNextDlgTabItem(d, from < 0 ? NULL : c[from], prev);
+                to[prev] = g == d ? 'D' : '0';
+                for (int i = 0; i < n; i++)
+                    if (g && g == c[i])
+                        to[prev] = '1' + i;
+            }
+            wsprintfA(b, from < 0 ? "%s=%c" : "%s=%c/%c", from < 0 ? "" : (char[]){ (char)('1' + from), 0 }, to[0], to[1]);
+            put(b);
+        }
+        if (GetNextDlgTabItem(d, NULL, TRUE) || GetNextDlgTabItem(d, owner, TRUE) || GetNextDlgTabItem(d, child, FALSE))
+            put("back or outside");
+        if (GetNextDlgTabItem(d, owner, FALSE) != GetNextDlgTabItem(d, NULL, FALSE))
+            put("from a window without a parent");
+        DestroyWindow(d);
+        is(220, t[k].dlg, t[k].want);
+    }
+    DestroyWindow(child);
+}
+
 void test_dialogs(void)
 {
     WNDCLASSA c = { 0 };
@@ -1080,6 +1138,7 @@ void test_dialogs(void)
               "focus=none wp=B o-.active d+.active | own=0 vis=0 focus=B d-.active d.destroy d.ncdestroy | "
               "result=C quit=6 own=0 vis=1 focus=none");
     defaults();
+    tabs();
     DestroyWindow(owner);
     if (!bad)
         boxes();

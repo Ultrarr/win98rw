@@ -230,7 +230,7 @@ static HWND create(HINSTANCE inst, const void *tmpl, HWND owner, DLGPROC proc, L
     if (proc && SendMessageA(d, WM_INITDIALOG, page ? 0 : (WPARAM)dlg_first_control(d), lp) && !page && IsWindow(d) &&
         !(GetWindowWord(d, DWL_ENDED_) & DLG_ENDED)) {
         HWND c = dlg_first_control(d);
-        if (c)
+        if (c && c != d)
             dlg_go_to(d, c);
         else
             dlg_first_focus(d);

@@ -911,13 +911,18 @@ static struct wnd *key_root(struct wnd *d, struct wnd *c)
     return p ? p : d;
 }
 
+/* When Tab has nowhere to go: ctl itself. Without one, the first control in
+ * any state, but not a window for other controls that is hidden or disabled;
+ * the dialog, if it is empty. A window without a parent counts as none. */
 EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
 {
     struct wnd *d = W(dlg), *c = ctl == dlg ? NULL : W(ctl);
-    if (!d || (!c && prev))
+    if (c && (!c->parent || c->parent == desktop))
+        c = NULL;
+    if (!d || (c ? !IsChild(dlg, ctl) : prev))
         return NULL;
     struct wnd *list[256];
-    int n = tab_list(c && IsChild(dlg, ctl) ? key_root(d, c) : d, list, 0), at = -1;
+    int n = tab_list(c ? key_root(d, c) : d, list, 0), at = -1;
     for (int i = 0; i < n; i++)
         if (list[i] == c)
             at = i;
@@ -926,7 +931,12 @@ EXPORT HWND WINAPI GetNextDlgTabItem(HWND dlg, HWND ctl, BOOL prev)
         if (tabbable(list[i]))
             return list[i]->h;
     }
-    return c ? ctl : NULL;
+    if (c)
+        return ctl;
+    for (int i = 0; i < n; i++)
+        if (!(list[i]->exstyle & WS_EX_CONTROLPARENT) || (ISVIS(list[i]) && !(list[i]->style & WS_DISABLED)))
+            return list[i]->h;
+    return n ? NULL : dlg;
 }
 
 /* A group ends before the next WS_GROUP. Past the dialog's last control the
@@ -969,7 +979,8 @@ EXPORT HWND WINAPI GetNextDlgGroupItem(HWND dlg, HWND ctl, BOOL prev)
 }
 
 /* WM_INITDIALOG's TRUE and the dialog's own WM_SETFOCUS: the first control
- * for Tab, or the first of all, an edit with its text selected */
+ * for Tab, or the first of all (a disabled one does not get the focus), an
+ * edit with its text selected */
 static void focus_on(HWND c)
 {
     if (SendMessageA(c, WM_GETDLGCODE, 0, 0) & DLGC_HASSETSEL)
@@ -981,8 +992,6 @@ static void focus_on(HWND c)
 HWND dlg_first_control(HWND dlg)
 {
     HWND c = GetNextDlgTabItem(dlg, NULL, FALSE);
-    if (!c)
-        c = GetNextDlgGroupItem(dlg, NULL, FALSE);
     return c ? c : GetWindow(dlg, GW_CHILD);
 }
 
