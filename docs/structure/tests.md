@@ -131,6 +131,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | (GUITEST only) | [strange.c](../../tests/guitest/strange.c) | [requests that ended a program or never came back](../testing/win32.md#wine-system-dll-entries) |
 | DRAWTEST | [texts.c](../../tests/guitest/texts.c) | GUITEST's check of [DrawText](../testing/win32.md#drawtext) alone, for Windows 98 too; prints every result |
 | DLGTEST | [dialogs.c](../../tests/guitest/dialogs.c) | GUITEST's checks of [dialogs and menus](../testing/win32.md#dialogs-and-menus) alone, for Windows 98 SE too; prints what a program sees |
+| CCTEST | [commctl.c](../../tests/guitest/commctl.c) | GUITEST's checks of [image lists and the tree view](../testing/win32.md#common-controls) alone, for Windows 98 SE too; prints every record |
 | LOADGAP, LGONE to LGFOUR, LGEXE | [loadgap.c](../../tools/diskbg/loadgap.c) | [pauses while DLLs load for the first time and programs start](../testing/win32.md#pauses-while-dlls-load), loads ended half way |
 | VXDWAIT and WAITVXD | [caller](../../tools/diskbg/vxdwait.c), [driver](../../tools/diskbg/waitvxd.asm) | semaphore wake source and completion count |
 | MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |

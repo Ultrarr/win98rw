@@ -474,7 +474,7 @@ What ended a program, or the use of the whole desktop, and is fixed:
   recorded in a metafile in the screen's depth, now as the DIB it came from.
 
 GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
-W32TEST check 151 repeat these. The differences that remain are H14 and H16 in
+W32TEST check 151 repeat these. The differences that remain are in H16 of
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
 ## Responsiveness on the 486
@@ -1364,6 +1364,43 @@ Not copied: a dialog told that it is inactive takes the default look off its but
 an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
+
+### Common controls
+
+GUITEST check 265 ([commctl.c](../../tests/guitest/commctl.c)) writes down what COMCTL32's image lists and
+tree view do: return values, the notifications in their order with their structures, the places of an item's
+parts, the pixels that are drawn and the streams of `ImageList_Write`. A checksum for each of the 14 groups has
+to be the one that Windows 98 SE gave. Two groups depend on the depth of the desktop: *lists stored* has
+a checksum for 8, 16 and 24 bits a pixel, *tree drawn* is not compared at 16.
+
+`make build/CCTEST.EXE` builds the checks alone and prints every record to port E9. `CCTEST 16` first
+sets the desktop to 16 bits a pixel. On SE run it from StartUp, require `CCTEST: done` and compare the lines that begin with
+`CCTEST: `. The font is Courier New, whose cell is 8×16 on both systems.
+
+What the records show for the tree view, beyond the documentation:
+
+- A selection that opens parents always sends `TVN_ITEMEXPANDING` and `TVN_ITEMEXPANDED` for them, and so do the mouse
+  and the keyboard. `TVM_EXPAND` sends them only the first time (`TVIS_EXPANDEDONCE`).
+- `TVM_GETITEM` always fills in `lParam` and `state`, whatever the mask. `cChildren` reads as 0 or 1.
+- The left button starts a drag only from the label or the image. The right one highlights its item while it is down.
+- `TVS_SINGLEEXPAND` works for the mouse, not for a selection by the keyboard.
+- `TVM_SORTCHILDREN` sorts one level, also when it is asked to go deeper.
+- `TVM_ENDEDITLABELNOW` always returns 1. The edit box is 14 pixels wider than the text, at least 32, and 4 higher than the font.
+- A typed word looks for an item only if one is selected, and ends after four times the double-click
+  time. The same letter again goes on to the next item that begins with it.
+- A row is as high as the font and 3 pixels, or the image and 1, made even. The smallest indent is the font's height and 2.
+- Check boxes have the size of the item images and stand at the bottom of the row.
+- With `TVS_FULLROWSELECT` the highlight begins under the image, and there is no focus rectangle.
+- The window that `TVM_SETTOOLTIPS` was given is destroyed with the tree.
+
+For image lists:
+
+- Pictures lie four to a row, and the bitmap has room for the grow step.
+- Overlays need a list with a mask.
+
+Not copied: on a desktop with more than 8 bits a pixel SE drags a picture of 16 bits a pixel and leaves some of its
+pixels on the screen, and it lets the white of a picture without a mask through in an icon. The 37 failures of Wine's `comctl32:imagelist` that are left come
+from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from functions of version 6.
 
 ### Comparing write completion on the 486
 

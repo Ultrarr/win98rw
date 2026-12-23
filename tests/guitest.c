@@ -1667,6 +1667,7 @@ void __stdcall start(void)
     test_edits(w);
     test_fields();
     test_texts();
+    test_commctl();
     test_strange(w);
     test_limits(inst);
     test_depths(w, testmode);
