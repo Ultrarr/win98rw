@@ -513,7 +513,7 @@ does for pictures. Not started:
 
 ## Other gaps
 
-- [x] Done (#PRNUM): programs on a CD are paged in from their files, with
+- [x] Done (#586): programs on a CD are paged in from their files, with
   Windows 98's question when the disc is gone
   ([SWAP.md](../SWAP.md#pages-from-a-cd-rom)). Those on drives DOS or a VxD
   serves are still read whole when they start, since a page fault cannot
