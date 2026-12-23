@@ -306,7 +306,7 @@ EXPORT void WINAPI W98TT_Ahead(void *face, int flags, const unsigned short *code
 static FT_GlyphSlot load(struct ttface *t, int ppem, int flags, unsigned code, unsigned *idx)
 {
     if (t->ppem != ppem) {
-        if (FT_Set_Pixel_Sizes(t->face, 0, (FT_UInt)ppem))
+        if (FT_Set_Pixel_Sizes(t->face, (FT_UInt)ppem >> 16, (FT_UInt)ppem & 0xFFFF))
             return NULL;
         t->ppem = ppem;
     }
@@ -392,7 +392,7 @@ EXPORT int WINAPI W98TT_Kern(void *face, int ppem, unsigned left, unsigned right
     if (!t || !FT_HAS_KERNING(t->face))
         return 0;
     if (t->ppem != ppem) {
-        if (FT_Set_Pixel_Sizes(t->face, 0, (FT_UInt)ppem))
+        if (FT_Set_Pixel_Sizes(t->face, (FT_UInt)ppem >> 16, (FT_UInt)ppem & 0xFFFF))
             return 0;
         t->ppem = ppem;
     }
