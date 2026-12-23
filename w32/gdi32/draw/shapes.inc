@@ -108,7 +108,7 @@ EXPORT_TURN BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d)
+    if (!d || !n)
         return FALSE;
     struct turns t;
     turns_init(&t, h, d, turn_);
@@ -145,9 +145,8 @@ EXPORT_TURN BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWOR
  * from a mapping mode or a metafile) costs no more than one that fits */
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1)
 {
-    RECT b;
-    rl_box(&d->eff, &b);
-    *x0 = b.left; *y0 = b.top; *x1 = b.right; *y1 = b.bottom;
+    const RECT *b = &d->eff.box;
+    *x0 = b->left; *y0 = b->top; *x1 = b->right; *y1 = b->bottom;
 }
 
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
@@ -202,10 +201,8 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     if (!d)
         return FALSE;
     MF4(d, MFO_RECTANGLE, l, t, r, b);
-    if (d->path_open) {
-        POINT q[4] = { { l, t }, { r - 1, t }, { r - 1, b - 1 }, { l, b - 1 } };
-        return path_add(d, q, 4, 1);
-    }
+    if (d->path_open)
+        return FALSE;                   /* no part of a path on Windows 98 */
     begin(d);
     RECT q;
     lrect(d, &q, l, t, r, b);
@@ -342,6 +339,19 @@ static int er_span(const struct ell_rows *e, int y, int *x0, int *x1)
     return *x0 < *x1;
 }
 
+/* a region's rows: what a brush fills */
+int gdi_ell_area(struct area *a, int l, int t, int r, int b, int cw, int ch)
+{
+    struct ell_rows e;
+    int ok = er_init(&e, l, t, r, b, 1, cw, ch), above = 0, band = 0, x0, x1;
+    for (int y = t; ok && y < b; y++) {
+        ok = !er_span(&e, y, &x0, &x1) || area_put(a, x0, y, x1, y + 1);
+        area_band(a, &above, &band);
+    }
+    er_free(&e);
+    return ok;
+}
+
 /* A wide pen's outline of an ellipse (cw < 0) or a rounded rectangle
  * (corners cw x ch, logical): the ring between the brush areas w/2 out
  * and in (corners grown and shrunk by w), or for PS_INSIDEFRAME between
@@ -466,47 +476,59 @@ POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count)
         ry = imin(ry, ch / 2);
     }
     u16 *edge = mem_alloc_raw((ry + 1) * sizeof *edge);
-    struct rp { double k; POINT p; } *v = mem_alloc_raw(2 * (w + h + 4) * sizeof *v);
-    if (!edge || !v) {
+    struct runs { int a0, a1, b0, b1; } *rows = mem_alloc_raw(h * sizeof *rows);
+    POINT *out = mem_alloc_raw(2 * (w + h + 4) * sizeof *out);
+    if (!edge || !rows || !out) {
         mem_free(edge);
-        mem_free(v);
+        mem_free(rows);
+        mem_free(out);
         return NULL;
     }
     ellipse_edge(edge, rx, ry);
-    double cx = (q->left + q->right) / 2.0, cy = (q->top + q->bottom) / 2.0;
-    int n = 0;
     for (int i = 0; i <= last; i++) {
         int off = inset(edge, ry, i, last);
         int prev = i ? inset(edge, ry, i - 1, last) : 0, next = i < last ? inset(edge, ry, i + 1, last) : 0;
         int inner = imax(off + 1, imax(prev, next));
-        int a0 = q->left + off, a1 = q->left + inner, b0 = q->right - inner, b1 = q->right - off;
-        if (!i || i == last || a1 >= b0) {
-            a1 = b1;
-            b0 = b1;
-        }
-        for (int pass = 0; pass < 2; pass++)
-            for (int x = pass ? b0 : a0; x < (pass ? b1 : a1); x++) {
-                v[n].p.x = x;
-                v[n].p.y = q->top + i;
-                v[n++].k = gdi_pseudo(x + 0.5 - cx, cy - (q->top + i + 0.5));
-            }
+        struct runs *v = &rows[i];
+        v->a0 = q->left + off;
+        v->a1 = q->left + inner;
+        v->b0 = q->right - inner;
+        v->b1 = q->right - off;
+        if (!i || i == last || v->a1 >= v->b0)
+            v->a1 = v->b0 = v->b1;
     }
     mem_free(edge);
-    /* Shell sort by angle (gaps 3k+1) */
-    int gap = 1;
-    while (gap < n / 3)
-        gap = 3 * gap + 1;
-    for (; gap > 0; gap /= 3)
-        for (int i = gap; i < n; i++) {
-            struct rp t = v[i];
-            int j = i;
-            for (; j >= gap && v[j - gap].k > t.k; j -= gap)
-                v[j] = v[j - gap];
-            v[j] = t;
+    /* Counterclockwise from the right: a quarter's rows and the pixels in
+     * them follow one another by angle. mid: the first column of the
+     * right half; upper: the rows down to the middle one. */
+    int n = 0, mid = (q->left + q->right) >> 1, upper = last / 2;
+#define LEFTWARD(FROM, TO)                                                  \
+    for (int k = 1; k >= 0; k--)                                            \
+        for (int x = imin(k ? v->b1 : v->a1, TO) - 1; x >= imax(k ? v->b0 : v->a0, FROM); x--) \
+            out[n].x = x, out[n++].y = q->top + i;
+#define RIGHTWARD(FROM, TO)                                                 \
+    for (int k = 0; k < 2; k++)                                             \
+        for (int x = imax(k ? v->b0 : v->a0, FROM); x < imin(k ? v->b1 : v->a1, TO); x++) \
+            out[n].x = x, out[n++].y = q->top + i;
+    for (int i = upper; i >= 0; i--) {
+        const struct runs *v = &rows[i];
+        LEFTWARD(mid, q->right)
+    }
+    for (int i = 0; i <= last; i++) {
+        const struct runs *v = &rows[i];
+        if (i <= upper) {
+            LEFTWARD(q->left, mid)
+        } else {
+            RIGHTWARD(q->left, mid)
         }
-    POINT *out = (POINT *)v;            /* POINTs packed over the front of it */
-    for (int i = 0; i < n; i++)
-        out[i] = v[i].p;
+    }
+    for (int i = last; i > upper; i--) {
+        const struct runs *v = &rows[i];
+        RIGHTWARD(mid, q->right)
+    }
+#undef LEFTWARD
+#undef RIGHTWARD
+    mem_free(rows);
     *count = n;
     return out;
 }
@@ -518,10 +540,8 @@ EXPORT_TURN BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
     if (!d)
         return FALSE;
     MF4(d, MFO_ELLIPSE, l, t, r, b);
-    if (d->path_open) {
-        POINT q[256];
-        return path_add(d, q, ellipse_points(d, l, t, r, b, q, 256), 1);
-    }
+    if (d->path_open)
+        return FALSE;
     struct pen *p = cur_pen(d);
     int w = p && p->style != PS_NULL ? pen_width(d, p) : 1;
     if (w <= 1 && p && p->style >= PS_DASH && p->style <= PS_DASHDOTDOT) {
@@ -546,7 +566,7 @@ EXPORT_TURN BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
 
 /* polygons in the fill mode, several as one area (holes where ALTERNATE
  * says so), then their outlines */
-static BOOL polypolygon(HDC h, const POINT *pt, const INT *c, int n, int program)
+static BOOL polypolygon(HDC h, const POINT *pt, const INT *c, int n, int program, int many)
 {
     struct dc *d = dc_get(h);
     if (!d || !pt || !c || n < 1)
@@ -560,7 +580,7 @@ static BOOL polypolygon(HDC h, const POINT *pt, const INT *c, int n, int program
     MF(d, mf_polypoly(d, 1, pt, c, n));
     if (d->path_open) {
         for (int k = 0; k < n; pt += c[k], k++)
-            if (!path_add(d, pt, c[k], 1))
+            if (!path_add(d, pt, c[k], 1) || (many && !path_again(d)))
                 return FALSE;
         return TRUE;
     }
@@ -584,7 +604,7 @@ static BOOL polypolygon(HDC h, const POINT *pt, const INT *c, int n, int program
 EXPORT_TURN BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
 {
     GDI_TURN;
-    return polypolygon(h, pt, c, n, turn_);
+    return polypolygon(h, pt, c, n, turn_, 1);
 }
 
 EXPORT_TURN BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
@@ -593,11 +613,13 @@ EXPORT_TURN BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    if (n == 1 && !d->path_open)
+        return TRUE;                    /* a point: nothing to draw, but no error */
     if (!d->mf)
-        return polypolygon(h, pt, &n, 1, turn_);
+        return polypolygon(h, pt, &n, 1, turn_, 0);
     if (n >= 2)
         mf_poly(d, MFO_POLYGON, pt, n);
-    return MF_QUIET(d, BOOL, polypolygon(h, pt, &n, 1, 0));
+    return MF_QUIET(d, BOOL, polypolygon(h, pt, &n, 1, 0, 0));
 }
 
 EXPORT_TURN BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
@@ -636,28 +658,39 @@ EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
 }
 
 /* FillRect and FrameRect are in USER32; these are GDI's region fills */
-static int rgn_rects(HRGN r, RECT *out)
+static void fill_area(struct dc *d, const struct area *a, HBRUSH b)
 {
-    int n = 0;
-    extern int WINAPI W98RW_GdiRgnRects(HRGN, RECT *, int);
-    n = W98RW_GdiRgnRects(r, out, RL_MAX);
-    return n < 0 ? 0 : imin(n, RL_MAX);
+    MF(d, mf_fill(d, a->r, a->n, b, PATCOPY));
+    struct brush_fill f;
+    prepare_shape(d, b, &f);
+    if (f.empty)
+        return;
+    int plain = !f.pattern && !f.dither && !f.gaps;
+    RECT some[32];
+    for (int i = 0, n = 0; plain && i < a->n; i++) {
+        const RECT *r = &a->r[i];
+        lrect(d, &some[n++], r->left, r->top, r->right, r->bottom);
+        if (n == 32 || i + 1 == a->n) {
+            fill_rects(d, some, n, f.solid, R2_COPYPEN);
+            n = 0;
+        }
+    }
+    for (int i = 0; !plain && i < a->n; i++) {
+        RECT x = a->r[i];
+        lrect(d, &x, x.left, x.top, x.right, x.bottom);
+        fill_brush(d, &x, &f, 0xF0, NULL);
+    }
 }
 
 EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
+    struct area *a = rgn(r);
     if (!d)
         return FALSE;
-    RECT rc[RL_MAX];
-    int n = rgn_rects(r, rc);
-    MF(d, mf_fill(d, rc, n, b, PATCOPY));
-    for (int i = 0; i < n; i++) {
-        RECT x = rc[i];
-        lrect(d, &x, x.left, x.top, x.right, x.bottom);
-        shape_rect(d, &x, b);
-    }
+    if (a)
+        fill_area(d, a, b);
     return TRUE;
 }
 EXPORT_TURN BOOL WINAPI PaintRgn(HDC h, HRGN r) { GDI_TURN; struct dc *d = dc_get(h); return d && FillRgn(h, r, d->brush); }
@@ -667,39 +700,45 @@ EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
-    RECT rc[RL_MAX];
-    int n = rgn_rects(r, rc);
-    MF(d, mf_fill(d, rc, n, NULL, DSTINVERT));
-    for (int i = 0; i < n; i++) {
-        RECT x = rc[i];
+    struct area *a = rgn(r);
+    if (!a)
+        return TRUE;
+    MF(d, mf_fill(d, a->r, a->n, NULL, DSTINVERT));
+    for (int i = 0; i < a->n; i++) {
+        RECT x = a->r[i];
         lrect(d, &x, x.left, x.top, x.right, x.bottom);
         brush_rect(d, &x, d->brush, DSTINVERT, NULL);
     }
     return TRUE;
 }
+/* what is less than w from the region's left and right edges or less than
+ * hh from its top and bottom ones: all but the pixels with a rectangle of
+ * the region that far around them */
 EXPORT_TURN BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
 {
     GDI_TURN;
     struct dc *d = dc_get(h);
-    if (!d)
+    struct area *a = rgn(r), in, to;
+    if (!d || d->rec == REC_WMF)
         return FALSE;
-    RECT rc[RL_MAX];
-    int n = rgn_rects(r, rc);
-    for (int i = 0; d->mf && i < n; i++) {
-        RECT a = rc[i], e[4];
-        e[0] = a; e[0].bottom = a.top + hh;
-        e[1] = a; e[1].top = a.bottom - hh;
-        e[2] = a; e[2].right = a.left + w;
-        e[3] = a; e[3].left = a.right - w;
-        mf_fill(d, e, 4, b, PATCOPY);
+    if (!a)
+        return TRUE;
+    w = iabs(w);
+    hh = iabs(hh);
+    area_init(&in);
+    area_init(&to);
+    int ok = area_copy(&in, a);
+    for (int i = 0; ok && i < 4; i++) {     /* moved both ways, first along x, then along y */
+        if (!(i & 1))
+            ok = area_copy(&to, &in);
+        int by = i ? i == 1 ? -2 * w : i == 2 ? hh : -2 * hh : w;
+        area_off(&to, i < 2 ? by : 0, i < 2 ? 0 : by);
+        ok = ok && area_combine(&in, &in, &to, RGN_AND);
     }
-    for (int i = 0; i < n; i++) {
-        RECT a = rc[i], e;
-        lrect(d, &a, a.left, a.top, a.right, a.bottom);
-        e = a; e.bottom = e.top + hh; shape_rect(d, &e, b);
-        e = a; e.top = e.bottom - hh; shape_rect(d, &e, b);
-        e = a; e.right = e.left + w; shape_rect(d, &e, b);
-        e = a; e.left = e.right - w; shape_rect(d, &e, b);
-    }
-    return TRUE;
+    ok = ok && area_combine(&in, a, &in, RGN_DIFF);
+    if (ok)
+        fill_area(d, &in, b);
+    area_free(&in);
+    area_free(&to);
+    return ok;
 }
