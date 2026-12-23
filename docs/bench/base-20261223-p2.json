@@ -1,0 +1,35 @@
+{
+ "commit": "035bd68",
+ "cpu": "p2",
+ "dlls": [
+  "GDI32.DLL",
+  "KERNEL32.DLL",
+  "USER32.DLL"
+ ],
+ "profiles": {
+  "pentium3-64m": {
+   "boot_ms": 2025.312,
+   "dll_kb": 1208,
+   "file_find_us": 172.3,
+   "file_open_us": 19.8,
+   "file_read_ms": 0.481,
+   "file_small_us": 55.1,
+   "file_write_ms": 0.722,
+   "free_kb": 59468,
+   "icount_shift": 1,
+   "idle_cpu_pct": 0.187,
+   "kernel_kb": 664,
+   "launch_exit_ms": 0.345,
+   "launch_fm_ready_ms": 2.929,
+   "launch_window_ms": 0.665,
+   "ram_mb": 64,
+   "ui_post_us": 2.6,
+   "ui_send_us": 5.9,
+   "ui_window_ms": 0.216,
+   "used_kb": 6068
+  }
+ },
+ "qemu": "QEMU emulator version 11.1.0",
+ "source": "035bd68 (main, 2026-12-23), full CI run 51312821734 on a3d83c6, which only adds printing these numbers to the CI log",
+ "system": "win98rw"
+}
