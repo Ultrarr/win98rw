@@ -63,7 +63,7 @@ USER32_T.EXE cursoricon timeout 300
 USER32_T.EXE dce 11 300
 USER32_T.EXE dde 0 300
 USER32_T.EXE dialog 27 300
-USER32_T.EXE edit timeout 300
+USER32_T.EXE edit 38 300
 USER32_T.EXE generated 0 300
 USER32_T.EXE input timeout 300
 USER32_T.EXE listbox 120 300

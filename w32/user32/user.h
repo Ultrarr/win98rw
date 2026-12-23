@@ -135,6 +135,7 @@ void take_turn(void);                   /* msg.c: the program's call is over; ot
 BOOL k32_start_use(DWORD flag, DWORD v[2]);  /* W98RW_StartUse: a part of the STARTUPINFO, for the first window that can use it */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
 void input_poll(void);
+void queue_window_gone(HWND h);          /* msg.c: forget what is posted to a window */
 void pointer_recheck(void);                     /* msg.c: windows under the pointer changed */
 extern int mouse_x, mouse_y, mouse_ok, cursor_count;
 extern int mouse_params[3];                 /* SPI_GETMOUSE / SPI_SETMOUSE */
@@ -225,6 +226,7 @@ enum { UI_OK, UI_CANCEL, UI_ABORT, UI_RETRY, UI_IGNORE, UI_YES, UI_NO, UI_ERROR,
        UI_RESTORE, UI_MOVE, UI_SIZE, UI_MINIMIZE, UI_MAXIMIZE, UI_CLOSE, UI_N };
 const char *ui_text(int id, WORD lang);
 const char *regmsg_name(UINT m);    /* msg.c: a registered message's name, NULL if none */
+void clip_end(DWORD pid, DWORD tid);    /* draw.c: the clipboard is closed for a process or thread that ended */
 void clip_window_gone(HWND w);      /* draw.c: the clipboard forgets a destroyed window */
 LRESULT dir_fill(HWND h, UINT add, UINT attr, LPCSTR spec);     /* list.c: LB_DIR / CB_DIR */
 LPARAM msg_extra_info(void);        /* misc98.c: SetMessageExtraInfo's value */

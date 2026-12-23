@@ -227,6 +227,7 @@ static void destroy_tree(struct wnd *w)
         DeleteDC(w->owndc);
     w->destroying = 2;
     wins[H2I(w->h)] = NULL;
+    queue_window_gone(w->h);
     wnd_set_text(w, NULL);
     mem_free(w->props);
     mem_free(w->extra);

@@ -265,6 +265,7 @@ PROCESS_END static void end_windows(DWORD pid, DWORD tid)
 PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 {
     input_process_end(pid);         /* ShowCursor can precede the first window */
+    clip_end(pid, 0);
     if (!desktop)
         return;
     wake(0);                        /* its senders and receivers go on */
@@ -298,6 +299,8 @@ PROCESS_END_ENTRY EXPORT void WINAPI W98RW_UserProcessEnd(DWORD pid)
 PROCESS_END EXPORT void WINAPI W98RW_UserThreadEnd(DWORD tid)
 {
     wake(0);
+    if (tid)
+        clip_end(0, tid);
     if (desktop && tid) {
         ddeml_end(0, tid);
         end_windows(0, tid);

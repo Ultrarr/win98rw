@@ -2050,6 +2050,22 @@ static void note_keys(const MSG *m)
         keystate[m->wParam & 255] &= ~0x80;
 }
 
+/* A window is gone: what was posted to it must not reach the next one with
+ * the same handle. */
+#define NO_HWND ((HWND)0xFFFFFFFEu)
+void queue_window_gone(HWND h)
+{
+    for (int i = 0; i < qlen; i++) {
+        MSG *m = &q[(qhead + i) % QLEN];
+        if (m->hwnd != h)
+            continue;
+        if (IS_DDE_MSG(m->message))
+            dde_msg_dropped(m);
+        m->hwnd = NO_HWND;                          /* peek drops it */
+        m->message = WM_NULL;
+    }
+}
+
 static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
 {
     if (h == (HWND)1 || h == (HWND)0xFFFF)
