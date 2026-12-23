@@ -9,7 +9,7 @@
 | `mm.c`, `heap.c` | physical pages and the count of those promised to committed pages (the swap file's free slots back promises past the free memory), page tables, page faults (demand-zero pages, pages in the swap file), the checks of a program's buffer (`mm_user_ok`, `mm_mapped_range`) and the pages kept in while the kernel uses them, kernel heap (_HeapAllocate) |
 | `v86.c` | V86 monitor for VM 1: reflecting INT n and IRQs |
 | `vm.c` | several VMs: memory, scheduler, shared DOS, screens, keyboard, DOS windows for the GUI (INT 2Fh AH=D9h) |
-| `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM; `vtd.c` also keeps the clock (`vtd_ms`): the PIT count, with each IRQ 0 counting one period (`vtd_ms_irq0`) |
+| `vpic.c`, `vtd.c`, `vdmad.c` | virtual PIC, timer and DMA for each VM; `vtd.c` also keeps the clock (`vtd_ms`): the PIT count, with each IRQ 0 counting one period (`vtd_ms_irq0`), and adds an interrupt where a VxD's time-out is due (`vtd_arm`, [5 ms steps](../cleanroom/vxd-services.md#how-exact-time-outs-are)) |
 | `xms.c` | XMS 3.0; the HMA, which every VM has from the start (A20 enabled, as under Windows 98: [vxd-services.md](../cleanroom/vxd-services.md#23-the-hma)) |
 | `ems.c` | EMS 4.0 (INT 67h) and upper memory blocks, one set per VM ([EMS.md](../EMS.md)) |
 | `vcpi.c`, `vcpisw.asm` | VCPI 1.0 (INT 67h AH=DEh) for a DOS program that has the machine, and the trampoline for its mode switches ([VCPI.md](../VCPI.md)) |
@@ -31,7 +31,7 @@
 | `le.c` | LE (VxD) loader |
 | `vmm.c`, `vmmint.h`, `vmmsvc.h`, `vxdcall.asm` | VMM services for VxDs, INT 20h dynamic links, service names for the log, PM API |
 | `vmmpage.c` | Page reservation and commit (`_PageReserve`, `_PageCommitPhys`, `_LinPageLock`, `_CopyPageTable`), registration of [GART services](../cleanroom/gart.md#4-the-vmm-services) implemented in `gart.c`, registry path, string and debug services |
-| `vmmev.c` | Global/VM/priority events and time-outs, run from IRQ 0 |
+| `vmmev.c` | Global/VM/priority events and time-outs, run from IRQ 0; `vmmev_next` tells `vtd.c` when the first is due |
 | `vmmfault.c` | fault, NMI and invalid page fault handlers of VxDs ([cleanroom/vxd-services.md](../cleanroom/vxd-services.md#24-handlers-v86-pages-time-slices-must-complete-sections)) |
 | `vmmv86.c` | V86 pages for VxDs: who owns them, memory mapped there, pages filled in when touched (24.4) |
 | `vmmsched.c` | time slice priorities, idle callbacks, must-complete sections (24.6) |

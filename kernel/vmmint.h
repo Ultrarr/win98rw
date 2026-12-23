@@ -150,6 +150,7 @@ extern struct ddb ios_ddb, ifs_ddb, vcache_ddb, vcdfsd_ddb;
 void ios_services(void);
 void ios_boot(void);
 void ios_timer(void);
+int ios_next_timeout(u32 *due);              /* when its first time-out is due, 0: none */
 void vmm_signal_semaphore(u32 h);
 /* Names (8.3) of the files matching a DOS wildcard path, at most max. */
 u32 vmm_list_files(const char *pattern, char (*names)[13], u32 max);

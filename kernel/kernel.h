@@ -489,7 +489,11 @@ void vm_adjust_slice(struct vm *v, s32 ms); /* its slice, or its next one, is lo
 void vm_end_slice(void);                    /* the running VM's slice is over */
 extern struct vm *vm_wake_next;             /* picked first at the next switch, or NULL */
 void vtd_resync(void);                      /* program the PIT again */
-extern u32 vtd_real_period;
+extern u32 vtd_tick_counts;                 /* PIT counts the IRQ 0 that came stands for */
+u32 vtd_period_counts(void);                /* how exact VxDs' time-outs are, in PIT counts */
+void vtd_arm(void);                         /* the next IRQ 0, for time-outs that changed */
+void vtd_irq0_end(void);                    /* the same at the end of IRQ 0 */
+extern u8 vtd_hold;                         /* vtd_arm does nothing now */
 u32 vtd_ms(void);                           /* milliseconds since boot */
 u32 vtd_ms_irq0(void);                      /* the same, once from each IRQ 0 */
 u32 vtd_ms_seen(void);                      /* vtd_ms's last value: no PIT read */
@@ -800,6 +804,7 @@ int ntk_gart(struct ntk_gart *g);           /* loads a GART miniport (gart.c) */
 int ntk_irq(u32 irq);                       /* 1 if NTKERN has the line */
 void ntk_tick(void);                        /* from IRQ 0 */
 void vmmev_run(void);                       /* vmmev.c: VxD events and time-outs that are due */
+int vmmev_next(u32 *due);                    /* when the first of them is due (vtd_ms), 0: none */
 void vmmev_run_blocked(void);               /* the same while ring 0 blocks inside one */
 void ntk_vendor_call(struct regs *r);       /* vendor API 430h-43Fh */
 void dioc_vendor_call(struct regs *r);      /* vendor API 440h-447h (dioc.c) */

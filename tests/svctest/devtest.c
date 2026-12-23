@@ -688,7 +688,7 @@ static void vmcpd_vm(u32 vm)
     VMCPD_Set_Thread_State(&r);
 }
 
-/* VTD_Begin_Min_Int_Period: 20 time-outs of 10 ms, one after another,
+/* How exact time-outs are, VTD_Begin_Min_Int_Period: 20 time-outs of 10 ms, one after another,
  * first as the machine is, then with a timer interrupt every 5 ms */
 void timeout_cb(void);
 static struct { u32 n, t0, ms, period; } chain[2];
@@ -740,10 +740,20 @@ static void vtd_result(void)
     line("Get_Interrupt_Period, ms for 20 time-outs of 10 ms", 3, chain[0].n, chain[0].period, chain[0].ms);
     line("... after Begin_Min_Int_Period 5: carry", 4, begin_cf, chain[1].n, chain[1].period, chain[1].ms);
     line("End_Min_Int_Period: carry, again, period", 3, end_cf, end_again_cf, int_period());
+    /* each at the first 5 ms step after its 10 ms, without a request too */
+    WANT(chain[0].n == 20 && chain[0].period <= 5 && chain[0].ms >= 190 && chain[0].ms <= 400);
     WANT(chain[1].n == 20 && !begin_cf && !end_cf);
     WANT(chain[1].period <= 5 && chain[1].ms >= 190 && chain[1].ms <= 350);
     VTD_Begin_Min_Int_Period(&r);
-    line("Begin_Min_Int_Period 0: carry", 1, CF(r));
+    u32 none = CF(r);
+    r.eax = 55;
+    VTD_Begin_Min_Int_Period(&r);
+    line("Begin_Min_Int_Period 0, 55: carry", 2, none, CF(r));
+    WANT(none && CF(r));
+    struct regs z = { .eax = 0, .esi = (u32)timeout_cb };
+    Set_Global_Time_Out(&z);
+    line("Set_Global_Time_Out 0 ms: handle", 1, z.esi);
+    WANT(!z.esi);
 }
 
 void crit_init(void)

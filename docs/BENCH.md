@@ -6236,6 +6236,31 @@ are those of the control. [All numbers](bench/file-write.json), under `next to a
   (gaps of 1 to 4 ms), and on 8 MiB, where that probe leaves no memory to borrow (gaps of 35 to 73 before and after). diskfault.sh passed with 20 and 8 MiB.
 - **Left.** The pause is still up to twice SE's: a part of 20 to 50 ms, then the quantum of a third thread. A physical disk was not run.
 
+## Time-outs of VxDs
+
+VxDs' time-outs run in 5 ms steps, as on
+[Windows 98 SE](cleanroom/vxd-services.md#how-exact-time-outs-are). SE's
+timer interrupts at least 200 times a second for that; ours interrupts more often
+only while a time-out waits. Measured on 23 December 2026 with
+`scripts/bench.sh` on QEMU 8.2 and a local GCC 13 build, so only these
+columns can be compared with each other. "Always 5 ms" is the old kernel
+with the PIT at SE's rate. The last three columns add a VxD that sets a
+10 ms time-out again in each callback, all the time.
+
+| 486-20m | Before | Now | Always 5 ms | Before, 10 ms chain | Now, 10 ms chain | Always 5 ms, 10 ms chain |
+|---|---:|---:|---:|---:|---:|---:|
+| CPU taken by the idle system | 0.55 % | 0.55 % | 1.10 % | 0.62 % | 1.55 % | 1.71 % |
+| Start of FM.EXE until it is ready for input | 49.79 ms | 49.80 ms | 50.13 ms | 49.83 ms | 50.30 ms | 50.45 ms |
+| Create, paint and close a window | 3.87 ms | 3.87 ms | 3.88 ms | 3.85 ms | 3.90 ms | 3.91 ms |
+| SendMessage to the shell | 98.6 µs | 98.7 µs | 100.3 µs | 98.6 µs | 101.0 µs | 99.9 µs |
+| List a folder of 32 files | 2,975 µs | 2,975 µs | 2,994 µs | 2,978 µs | 3,005 µs | 3,010 µs |
+
+Before, the chain got a callback every 55 ms, now every 10 ms. Without
+time-outs no row of the 486 or the Pentium MMX (idle 0.28 % both times)
+moves by more than 0.2 %, except boot, which moves by 1 % either way
+between runs. QEMU's instruction clock does not count how long port
+accesses take on a real bus; setting the PIT takes ten of them.
+
 ## Optional device modules
 
 Used physical memory in KiB before and after wave device detection.

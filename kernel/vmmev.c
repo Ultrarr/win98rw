@@ -25,6 +25,8 @@ static struct ev {
 static u32 seq;
 static u32 nev;                     /* slots in use: the timer tick looks at none when 0 */
 static int running;
+static int waiting;                 /* one waits for its time: */
+static u32 first_due;               /* the earliest, or one cancelled since */
 
 static u32 add(int kind, u32 proc, u32 ref, u32 vm, u32 ms)
 {
@@ -40,6 +42,11 @@ static u32 add(int kind, u32 proc, u32 ref, u32 vm, u32 ms)
             e->vm = vm;
             e->due = vtd_ms() + ms;
             e->seq = seq++;
+            if (!waiting || (int)(e->due - first_due) < 0) {
+                waiting = 1;
+                first_due = e->due;
+                vtd_arm();
+            }
             return (u32)e;
         }
     kprintf("vmm: no room for an event or time-out\n");
@@ -57,19 +64,41 @@ static void cancel(u32 h, int to)
         }
 }
 
+/* When the timer has to come for the first of them (vtd_ms); 0: never */
+int vmmev_next(u32 *due)
+{
+    u32 d;
+    int ios = ios_next_timeout(&d);
+    if (!waiting && !ios)
+        return 0;
+    *due = !ios || (waiting && (int)(first_due - d) < 0) ? first_due : d;
+    return 1;
+}
+
 /* Run what is due. Each runs once, in the order it was made; a callback
  * may make new ones (they wait for the next run). */
 void vmmev_run(void)
 {
-    if (running || !nev)
+    if (running)
         return;
+    if (!nev) {
+        waiting = 0;                /* cancelled */
+        return;
+    }
     running = 1;
     u32 now = vtd_ms(), limit = seq;
     for (;;) {
         struct ev *e = 0;
+        waiting = 0;
         for (u32 i = 0; i < MAX_EV; i++) {
             struct ev *x = &evs[i];
-            if (!x->kind || (int)(x->seq - limit) >= 0)
+            if (!x->kind)
+                continue;
+            if (!waiting || (int)(x->due - first_due) < 0) {
+                waiting = 1;
+                first_due = x->due;
+            }
+            if ((int)(x->seq - limit) >= 0)
                 continue;
             if (is_to(x->kind) && (int)(now - x->due) < 0)
                 continue;
@@ -96,6 +125,7 @@ void vmmev_run(void)
         vmm_call(c.proc, &r);
     }
     running = 0;
+    vtd_arm();
 }
 
 /* From code that blocks in ring 0 waiting for a driver (IOS's synchronous
@@ -137,16 +167,21 @@ static void s_restr_event(struct sregs *f) { f->esi = add(EV_RESTR, f->esi, f->e
 
 static void s_cancel_event(struct sregs *f) { cancel(f->esi, 0); }
 
+static void set_to(struct sregs *f, int kind, u32 vm)
+{
+    f->esi = f->eax ? add(kind, f->esi, f->edx, vm, f->eax) : 0;    /* 0 ms: none (SE) */
+}
+
 /* Set_Global_Time_Out / Set_Async_Time_Out: EAX = ms, EDX = reference
  * data, ESI = procedure; ESI = handle, 0 on failure. Set_VM_Time_Out:
  * EBX = VM too. The callback gets ECX = how many ms late it is. */
-static void s_global_to(struct sregs *f) { f->esi = add(EV_TO_GLOBAL, f->esi, f->edx, 0, f->eax); }
-static void s_async_to(struct sregs *f) { f->esi = add(EV_TO_ASYNC, f->esi, f->edx, 0, f->eax); }
-static void s_vm_to(struct sregs *f) { f->esi = add(EV_TO_VM, f->esi, f->edx, f->ebx, f->eax); }
+static void s_global_to(struct sregs *f) { set_to(f, EV_TO_GLOBAL, 0); }
+static void s_async_to(struct sregs *f) { set_to(f, EV_TO_ASYNC, 0); }
+static void s_vm_to(struct sregs *f) { set_to(f, EV_TO_VM, f->ebx); }
 
 /* Set_Thread_Time_Out: EDI = thread; the callback gets it back in EDI.
  * It runs in the VM the tick finds, as every time-out here. */
-static void s_thread_to(struct sregs *f) { f->esi = add(EV_TO_THREAD, f->esi, f->edx, f->edi, f->eax); }
+static void s_thread_to(struct sregs *f) { set_to(f, EV_TO_THREAD, f->edi); }
 
 /* Cancel_Time_Out: ESI = handle (0 allowed) */
 static void s_cancel_to(struct sregs *f) { cancel(f->esi, 1); }
