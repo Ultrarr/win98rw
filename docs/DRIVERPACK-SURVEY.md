@@ -145,7 +145,8 @@ Model: VxD + 16-bit MMSYSTEM installable driver (`DriverProc`), or WDM
   eleven more: Analog Devices AD1812 and AD1815/1816, Aztech 3328,
   C-Media CM8378, Crystal CS4280 and CS462x, OPTi 924, 929 and 931,
   Rockwell Riptide and Yamaha SW1000XG. Of the 41 folders 21 are complete.
-  This checks imports only. The ESS driver registers its HAL, but
+  This checks imports only; [four sound cards in 86Box](testing/drivers.md#pack-drivers-in-86box)
+  were tried with the drivers themselves. The ESS driver registers its HAL, but
   DirectSound does not use a registered HAL yet ([plan G09](plan/vxd.md#g09-directsound-vxd)).
 
 ### Disk controllers (35 folders)
@@ -204,10 +205,10 @@ missing; they say nothing about whether a driver that links runs.
 | `PERF` (0048h), `VMCPD` (0011h) | 9 (14) each | SND | Done: DEVTEST |
 | CONFIGMG, VDMAD, VTD, VWIN32 and SHELL services | up to 7 files each | SND, GFX | Done: DEVTEST and APPYTEST, the same answers on Windows 98 SE |
 | `STREAM.SYS`, `DXAPI.SYS` | 2 (18) and 2 (4) | GFX | ATI Rage and Rage 128 video capture: left for later |
-| `PCI` (0043h) | 2 (2) | GFX | 3dfx Voodoo 3/5 mini-VDD on 86Box |
+| `PCI` (0043h) | 2 (2) | GFX | 3dfx Voodoo 3/5 mini-VDD on 86Box: [stops earlier](testing/drivers.md#pack-drivers-in-86box), before it would call `_PCI_Read_Config` |
 
 Failures observed at run time with drivers that link are tracked where
-they were seen, not here: Rage Pro with BASE on the first desktop and
+they were seen, not here: [pack drivers in 86Box](testing/drivers.md#pack-drivers-in-86box), Rage Pro with BASE on the first desktop and
 ATIR3's video memory size ([plan/display.md](plan/display.md)).
 
 ## INF directives

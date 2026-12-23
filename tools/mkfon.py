@@ -13,7 +13,7 @@ code page tables of tools/mkcp.py. Bytes the code page leaves undefined get
 a hollow box.
 
 usage: mkfon.py OUT.FON CODEPAGE MODULE FACE:BDF:WEIGHT:LEADING[:prop][:pad=N] [...]
-  e.g. mkfon.py SYS1251.FON 1251 W98SYS "W98RW System:fonts/ter-u16b.bdf:700:2"
+  e.g. mkfon.py SYS1251.FON 1251 W98SYS "W98RW System:fonts/ter-u16b.bdf:700:3"
   prop: variable pitch, each glyph as wide as its ink (lowercase letters a
   column narrower where that loses nothing), as MS Sans Serif is; pad=N: N
   blank rows on top

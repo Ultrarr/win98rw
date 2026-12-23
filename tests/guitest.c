@@ -1682,6 +1682,7 @@ void __stdcall start(void)
     test_texts();
     test_commctl();
     test_frames(w);
+    test_titles();
     test_listview();
     test_params();
     test_updates();

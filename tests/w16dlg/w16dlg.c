@@ -120,6 +120,67 @@ static const char packed[] = {
     (char)0xFF, 'H', 'E', 'L', 'L', 'O', ' ', 'W', '1', 0x03, '6', '!'
 };
 
+static int fonts;
+int FAR PASCAL __export FontProc(const LOGFONT FAR *l, const TEXTMETRIC FAR *t, int type, LPARAM lp)
+{
+    if (lp != 0x12345678L || !l->lfFaceName[0] || t->tmHeight <= 0)
+        return 0;
+    return ++fonts;
+}
+
+/* ShowTest(): what the starting film of a Delphi 1 program uses: its form
+ * from the file (AccessResource), the fonts, a film through mciSendCommand */
+int FAR PASCAL __export ShowTest(void)
+{
+    HRSRC r = FindResource(inst, "TESTDLG", RT_DIALOG);
+    HGLOBAL g = LoadResource(inst, r);
+    BYTE FAR *want = LockResource(g);
+    BYTE got[16];
+    HDC dc;
+    MCI_OPEN_PARMS o;
+    MCI_GETDEVCAPS_PARMS c;
+    int f, i;
+    if (!r || !want)
+        return 1;
+    f = AccessResource(inst, r);
+    if (f == -1 || _lread(f, got, sizeof got) != sizeof got)
+        return 2;
+    _lclose(f);
+    for (i = 0; i < sizeof got; i++)
+        if (got[i] != want[i])
+            return 3;
+    dc = GetDC(NULL);
+    fonts = 0;
+    i = EnumFonts(dc, NULL, (OLDFONTENUMPROC)FontProc, (LPSTR)0x12345678L);
+    if (!fonts || i != fonts)
+        return 4;
+    fonts = 0;
+    i = EnumFontFamilies(dc, NULL, (FONTENUMPROC)FontProc, (LPSTR)0x12345678L);
+    ReleaseDC(NULL, dc);
+    if (!fonts || i != fonts)
+        return 5;
+    o.dwCallback = 0;
+    o.wDeviceID = 77;
+    o.lpstrDeviceType = "nosuchdevice";
+    o.lpstrElementName = NULL;
+    o.lpstrAlias = "show";
+    if (!mciSendCommand(0, MCI_OPEN, MCI_OPEN_TYPE, (DWORD)(LPVOID)&o) || mciGetDeviceID("nosuchdevice"))
+        return 6;
+    o.lpstrDeviceType = "waveaudio";
+    if (mciSendCommand(0, MCI_OPEN, MCI_OPEN_TYPE | MCI_OPEN_ALIAS, (DWORD)(LPVOID)&o) || !o.wDeviceID ||
+        mciGetDeviceID("show") != o.wDeviceID)
+        return 7;
+    c.dwCallback = 0;
+    c.dwReturn = 0;
+    c.dwItem = MCI_GETDEVCAPS_DEVICE_TYPE;
+    if (mciSendCommand(o.wDeviceID, MCI_GETDEVCAPS, MCI_GETDEVCAPS_ITEM, (DWORD)(LPVOID)&c) ||
+        c.dwReturn != MCI_DEVTYPE_WAVEFORM_AUDIO)
+        return 8;
+    if (mciSendCommand(o.wDeviceID, MCI_CLOSE, 0, 0L) || mciGetDeviceID("show"))
+        return 9;
+    return 0;
+}
+
 /* MiscTest(): KERNEL, USER, VER, LZEXPAND, MMSYSTEM, and a call to a
  * function W16HOST does not have */
 int FAR PASCAL __export MiscTest(void)
@@ -246,6 +307,12 @@ int FAR PASCAL __export ApiTest(void)
         return 7;
     if (!IsTask(GetCurrentTask()) || IsTask((HTASK)0x1234))
         return 8;
+    /* the handle is the task database's selector: the module name, "TD" */
+    {
+        const char FAR *t = (const char FAR *)MAKELP(GetCurrentTask(), 0xF2);
+        if (t[8] != 'T' || t[9] != 'D' || t[0] < '0' || t[0] > 'Z')
+            return 15;
+    }
     if (!CreateDirectory("W16DIR", NULL))
         return 9;
     f = _lcreat("W16DIR\\A.TXT", 0);

@@ -405,6 +405,45 @@ static void lf_to16(const LOGFONTA *l, u8 *o)
     memcpy(o + 18, l->lfFaceName, 32);
 }
 
+/* EnumFonts and EnumFontFamilies(hdc, face, proc, lParam): the procedure
+ * gets far pointers to a LOGFONT and a TEXTMETRIC (EnumFontFamilies: with
+ * the names of the ENUMLOGFONT after the LOGFONT), the type and lParam */
+struct enumf16 { segptr proc; u32 lp; int family; };
+static int CALLBACK enumf_thunk(const LOGFONTA *l, const TEXTMETRICA *t, DWORD type, LPARAM lp)
+{
+    struct enumf16 *e = (struct enumf16 *)lp;
+    static const u8 zero[256];
+    u16 sel = w16_gcopy(zero, sizeof zero);
+    if (!sel)
+        return 0;
+    u8 *o = w16_lin(SEGPTR(sel, 0));
+    lf_to16(l, o);
+    if (e->family) {
+        const ENUMLOGFONTA *x = (const ENUMLOGFONTA *)l;
+        memcpy(o + 50, x->elfFullName, LF_FULLFACESIZE);
+        memcpy(o + 50 + LF_FULLFACESIZE, x->elfStyle, LF_FACESIZE);
+    }
+    tm_to16(t, o + 160);
+    u16 a[7] = { sel, 0, sel, 160, (u16)type, (u16)(e->lp >> 16), (u16)e->lp };
+    int r = (s16)w16_call(e->proc, NULL, a, 7);
+    w16_gfree(sel);
+    return r;
+}
+
+static u32 enum_fonts16(struct w16frame *f, int family)
+{
+    struct enumf16 e = { D(f, 4), D(f, 0), family };
+    if (!e.proc)
+        return 0;
+    if (family)
+        return (u16)G(int, EnumFontFamiliesA, (HDC, LPCSTR, FONTENUMPROCA, LPARAM), DC(f, 12), P(f, 8),
+                      (FONTENUMPROCA)enumf_thunk, (LPARAM)&e);
+    return (u16)G(int, EnumFontsA, (HDC, LPCSTR, FONTENUMPROCA, LPARAM), DC(f, 12), P(f, 8), (FONTENUMPROCA)enumf_thunk,
+                  (LPARAM)&e);
+}
+static u32 EnumFonts16(struct w16frame *f) { return enum_fonts16(f, 0); }
+static u32 EnumFontFamilies16(struct w16frame *f) { return enum_fonts16(f, 1); }
+
 static u32 CreateFontIndirect16(struct w16frame *f)
 {
     const u8 *o = (const u8 *)P(f, 0);
@@ -831,6 +870,8 @@ static const struct w16entry gdi_e[] = {
     { 90, 2, "GetTextColor", GetTextColor16, 0 },
     { 91, 8, "GetTextExtent", GetTextExtent16, 0 },
     { 92, 8, "GetTextFace", GetTextFace16, 0 },
+    { 70, 14, "EnumFonts", EnumFonts16, 0 },
+    { 330, 14, "EnumFontFamilies", EnumFontFamilies16, 0 },
     { 93, 6, "GetTextMetrics", GetTextMetrics16, 0 },
     { 94, 2, "GetViewportExt", GetViewportExt16, 0 },
     { 95, 2, "GetViewportOrg", GetViewportOrg16, 0 },

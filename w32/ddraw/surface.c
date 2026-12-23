@@ -847,7 +847,7 @@ static void unlink_surf(struct surface *s)
 /* the root and everything created with it */
 static void surf_destroy(struct surface *s)
 {
-    if (s->hal_flip)
+    if (s->hal_flip || (s->is_primary && s->chain))
         surf_gdi_page(s);
     if (s->dd) {
         DDHAL_DESTROYSURFACEDATA d = { &dd_gbl, &s->lcl, DD_OK, NULL };
@@ -1523,12 +1523,22 @@ static int ring_of(struct surface *front, struct surface **ring)
     return n;
 }
 
+/* The page GDI draws on goes back to the screen, and its memory to the front
+ * surface: FlipToGDISurface, and the end of a flipping chain. The next
+ * primary surface is that page (Tomb Raider II plays its films on one made
+ * after an odd number of flips). */
 HRESULT surf_gdi_page(struct surface *p)
 {
-    if (dd_detaching || !p->hal_flip || p->bits == disp.fb || surf_is_lost(p))
+    if (dd_detaching || !p->chain || p->bits == disp.fb || surf_is_lost(p))
         return DD_OK;
     for (struct surface *c = p->chain; c != p; c = c->chain)
         if (c->bits == disp.fb) {
+            if (!p->hal_flip) {
+                swap_mem(p, c);
+                DDHAL_FLIPDATA f = { &dd_gbl, &c->lcl, &p->lcl, DDFLIP_WAIT, DD_OK, NULL, NULL, NULL };
+                ddrv->surf.Flip(&f);
+                return DD_OK;
+            }
             HRESULT hr = native_flip(p, c, DDFLIP_WAIT);
             if (hr == DD_OK)
                 swap_mem(p, c);

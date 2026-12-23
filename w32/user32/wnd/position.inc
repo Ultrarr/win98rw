@@ -523,6 +523,9 @@ static void place_move(struct place *p, struct rl *seen)
                 expose_order(m);
     } else if (f & SWP_FRAMECHANGED)
         w->need_nc = 1;
+    if ((p->now_vis || (f & SWP_HIDEWINDOW)) &&
+        (placed || zchanged || (f & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW))))
+        pointer_recheck();              /* also far from the pointer, as on Windows */
 }
 
 /* the shell hears of it and it is activated: of a batch only the first

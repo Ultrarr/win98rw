@@ -74,6 +74,8 @@ v86_api:
         RSVC    Get_Sys_VM_Handle, 03h
         RSVC    Get_Cur_VM_Handle, 01h
         RSVC    Get_Cur_Thread_Handle, 108h
+        RSVC    Set_Global_Time_Out, 3Ch
+        CALLB   timeout_cb, timeout
         CSVC    _PageAllocate, 53h
         CSVC    _PageFree, 55h
         CSVC    _PageReserve, 11Dh
@@ -92,6 +94,10 @@ v86_api:
         RSVC    VDMAD_Get_EISA_Adr_Mode, 15h, 4
         RSVC    VDMAD_Set_EISA_Adr_Mode, 16h, 4
 
+        RSVC    VTD_Get_Interrupt_Period, 02h, 5
+        RSVC    VTD_Begin_Min_Int_Period, 03h, 5
+        RSVC    VTD_End_Min_Int_Period, 04h, 5
+        RSVC    VTD_Get_Real_Time, 07h, 5
         RSVC    VTD_Disable_Trapping, 05h, 5
         RSVC    VTD_Enable_Trapping, 06h, 5
         RSVC    VTD_Get_Date_And_Time, 08h, 5

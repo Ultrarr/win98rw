@@ -1668,7 +1668,7 @@ sheet's first messages.
 
 ### Dialogs and menus
 
-GUITEST checks 220 (dialogs) and 237 (menus), both in [dialogs.c](../../tests/guitest/dialogs.c),
+GUITEST checks 220 (dialogs), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
 write down what a program sees: the messages in their order, whether the owner is enabled and the dialog
 visible, the focus, return values, item states and `GetMenuBarInfo` while a menu waits. Each text has to be the
 one that Windows 98 SE gave. The few exceptions are named at the top of the file.
@@ -1684,6 +1684,15 @@ What the texts show, beyond the documentation:
   so a dialog that ends before that is never seen.
 - `EndDialog` enables the owner, takes the focus from the control, hides the dialog without
   `WM_SHOWWINDOW` and activates the owner. In `WM_INITDIALOG` it activates nothing.
+- A dialog without an owner gives the activation back to the window of its thread that was active before,
+  also when another one is above that.
+- A message box with `MB_TASKMODAL` and no owner disables every enabled top-level window of its thread, hidden
+  ones too, from the top one down. It enables these again, in the same order, before it goes. Windows of other
+  threads stay enabled. `MB_APPLMODAL` and `MB_SYSTEMMODAL` without an owner disable nothing. Dungeon Keeper's
+  setup asks about DirectX with such a box while its "Welcome" dialog is still there.
+- A disabled top-level window hears only `WM_SETCURSOR` with `HTERROR` of the mouse, for its children too. It
+  gets no `WM_NCHITTEST`, `WM_MOUSEACTIVATE` or button and is not raised. A click there brings its modal dialog
+  to the front when another window is there. On an enabled window every button message has its `WM_SETCURSOR`.
 - `WM_QUIT` in the loop ends the dialog with the number of its default button (`IDOK` without one), and the
   quit is posted again. `DestroyWindow` in the loop gives 0. Both leave the owner disabled. `DestroyWindow` in
   `WM_INITDIALOG` gives -1 and enables it.
@@ -1701,7 +1710,8 @@ What the texts show, beyond the documentation:
   `MF_HELP` puts an item of the bar and those after it at the right end.
 - The bar is 19 pixels high and `SM_CYMENU` says so.
 
-Not copied: a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
+Not copied: SE sends `WM_SETCURSOR` when the program takes the mouse message, win98rw when the button moves;
+a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
 an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
@@ -1745,6 +1755,29 @@ Not copied: a title bar is one pixel lower than SE's, a sizing border without `W
 pixel wider, and a popup or tool window with one is held to the smallest size of a sizable window. `CS_SAVEBITS` does
 nothing: SE keeps the picture under a dialog or menu and puts it back without `WM_PAINT`
 ([H19](../plan/win32.md)).
+
+### Title buttons and help
+
+GUITEST checks 2140-2146 ([titles.c](../../tests/guitest/titles.c)), measured on Windows 98 SE.
+
+- `WS_EX_CONTEXTHELP` puts "?" in the place of the maximize button. It needs `WS_SYSMENU` and is not there with
+  `WS_MINIMIZEBOX`, `WS_MAXIMIZEBOX` or `WS_EX_TOOLWINDOW`. A dialog with `DS_CONTEXTHELP` gets the style.
+- A hit on a button is `HTCLOSE`, `HTMAXBUTTON`, `HTMINBUTTON` or `HTHELP` over the full height of the bar and
+  `SM_CXSIZE` across. Beside the bar it is `HTBORDER`.
+- A press on a title button draws it sunken and takes the capture. The command comes when the button is let go over it, after
+  `WM_CAPTURECHANGED`. The second press of a double click does nothing.
+- `SC_CONTEXTHELP` starts the help mode: the help pointer over the program's own windows, `WM_MOUSEMOVE` with screen
+  coordinates, Esc ends it and other keys go through. A click on a control ends it with `WM_HELP` to the control, with
+  the control's number and its help number. A disabled control's `WM_HELP` goes to its parent. A click on a static control, a
+  group box, the client area or outside the window is a usual click.
+- F1 is `WM_KEYDOWN`, then message 4Dh, from which `DefWindowProc` makes `WM_HELP`. That comes also when
+  the program does not translate the key. In a menu `WM_HELP` names the selected item (`HELPINFO_MENUITEM`).
+- `DefWindowProc` passes `WM_HELP` to the parent or the owner.
+- A visible window that is shown, hidden, moved or sized makes a `WM_MOUSEMOVE` at the pointer, so the window now under it
+  sets its shape. A menu that opens under a still pointer selects nothing.
+
+Not copied: `WM_PARENTNOTIFY` and `WM_MOUSEACTIVATE` for a click in a child of the active window; 3DLIGHT of
+the inner edge has another grey in 16 colours and more (E0E0E0 on SE, C0C0C0 here).
 
 ### Transparent windows and refused backgrounds
 
