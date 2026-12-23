@@ -929,8 +929,10 @@ EXPORT_TURN BOOL WINAPI DeleteObject(HGDIOBJ h)
 EXPORT DWORD WINAPI GetObjectType(HGDIOBJ h)
 {
     struct gobj *o = obj_get(h, 0);
-    if (!o)
+    if (!o) {
+        SetLastError(ERROR_INVALID_HANDLE);
         return 0;
+    }
     switch (o->type) {
     case O_PEN: return OBJ_PEN;
     case O_BRUSH: return OBJ_BRUSH;
@@ -1883,6 +1885,8 @@ EXPORT int WINAPI GetDeviceCaps(HDC h, int i)
 {
     disp_init();
     struct dc *d = dc_get(h);
+    if (h && !d)
+        return 0;                       /* deleted, or no DC at all */
     struct surf *s = d ? d->s : &screen;
     if (d && d->def_bitmap)
         s = &screen;                    /* memory DCs report the display */

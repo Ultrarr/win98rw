@@ -1216,6 +1216,10 @@ void WINAPI start(void)
         fot(mem);
     if (group(cmd, "files"))
         files();
+    if (group(cmd, "protect"))
+        protect();
+    if (group(cmd, "drives"))
+        drives();
     if (group(cmd, "subst"))
         subst();
     if (group(cmd, "levels"))

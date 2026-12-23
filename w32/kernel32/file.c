@@ -425,6 +425,10 @@ static HANDLE create_file(LPCSTR name, DWORD access, DWORD share, DWORD disp, DW
             return INVALID_HANDLE_VALUE;
         }
     }
+    if (no_floppy_b(name)) {
+        SETERR(ERROR_INVALID_DRIVE);
+        return INVALID_HANDLE_VALUE;
+    }
     struct rm r = { 0 };
     r.eax = 0x6C00;
     r.ebx = mode;
@@ -536,6 +540,7 @@ static BOOL read_file(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, u32 wait, int 
 
 __attribute__((noinline)) EXPORT BOOL WINAPI ReadFile(HANDLE h, LPVOID buf, DWORD n, LPDWORD got, LPOVERLAPPED ov)
 {
+    watch_touch(buf, n);
     if (slot_is(h))
         return slot_read(h, buf, n, got, ov);
     DWORD c = 0;
@@ -930,8 +935,11 @@ __attribute__((noinline)) EXPORT BOOL WINAPI CopyFileA(LPCSTR from, LPCSTR to, B
 {
     u32 wait = K32_WAITS();
     HANDLE s = create_file(from, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, 0, wait);
-    if (s == INVALID_HANDLE_VALUE)
+    if (s == INVALID_HANDLE_VALUE) {
+        if (no_floppy_b(from))
+            SETERR(ERROR_ACCESS_DENIED);
         return FALSE;
+    }
     DWORD attr = GetFileAttributesA(from);
     HANDLE d = create_file(to, GENERIC_WRITE, 0, fail_if_exists ? CREATE_NEW : CREATE_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, wait);
@@ -1082,6 +1090,8 @@ EXPORT HFILE WINAPI OpenFile(LPCSTR name, LPOFSTRUCT of, UINT style)
     else
         h = CreateFileA(full, of_access(style), of_share(style), NULL, OPEN_EXISTING, 0, NULL);
     if (h == INVALID_HANDLE_VALUE) {
+        if (no_floppy_b(full))
+            SETERR(ERROR_ACCESS_DENIED);
         of->nErrCode = (WORD)GetLastError();
         return HFILE_ERROR;
     }

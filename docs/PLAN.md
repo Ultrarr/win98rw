@@ -316,9 +316,11 @@ Left:
 - **Documentation** is in English, except the comparison with Windows 98 in Russian ([README.md](README.md)).
 - **Modems and networking** (VCOMM, NDIS) are not planned.
 - **Memory protection.** General page protection is not planned for
-  offline game machines. `VirtualProtect` changes nothing, except
-  that it [guards a stack again](testing/win32.md#a-programs-own-stack-overflow),
-  and there is no `PAGE_GUARD`. The [first page](STRUCTURE.md#address-space) is
+  offline game machines. `VirtualProtect` and `VirtualQuery` answer as
+  Windows 98's ([rules](testing/win32.md#less-common-exports)), but the
+  pages stay open, except that
+  it [guards a stack again](testing/win32.md#a-programs-own-stack-overflow).
+  `PAGE_GUARD` is refused, as there. The [first page](STRUCTURE.md#address-space) is
   guarded for Win32 program code (#411), in addition to W32RUN's data
   selector limit at 3FFh (#264).
 - **VCPI** only for a DOS program that has the machine (no desktop, no
