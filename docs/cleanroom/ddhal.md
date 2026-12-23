@@ -233,7 +233,10 @@ a new mode.
 
 - **Video memory.** The driver's `fpPrimary` must be GDI32's frame
   buffer and its mode the desktop's, or DDRAW stays on the HEL. The
-  first usable local linear heap becomes the HEL's heap. If a driver
+  first usable local linear heap becomes the HEL's heap. It may lie
+  below the primary: offsets in it are modulo 2^32. A driver may [move
+  the primary](3dfx.md#4-the-screen-moves) in `DDCREATEDRIVEROBJECT`;
+  GDI32 and DDRAW follow it. If a driver
   supplies only [rectangular heaps](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-videomemory),
   DDRAW can use one that spans whole rows after the primary. The byte
   width must match the display pitch and be a multiple of 64. Each

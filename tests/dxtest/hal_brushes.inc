@@ -130,10 +130,18 @@ static void t_driver_brushes(void)
         line_scene(mem[1], k);
         for (int i = 0; i < 2; i++)
             GetDIBits(dc, bm[i], 0, BR_H, brush_bits[i], &bi, DIB_RGB_COLORS);
-        int at = 0;
-        while (at < BR_W * BR_H && brush_bits[0][at] == brush_bits[1][at])
-            at++;
-        bad += at < BR_W * BR_H;
+        int at = -1, diff = 0;
+        DWORD sum = 0;
+        for (int i = 0; i < BR_W * BR_H; i++) {
+            sum = (sum << 5 | sum >> 27) ^ (brush_bits[0][i] & 0xF8F8F8);
+            if (brush_bits[0][i] != brush_bits[1][i] && !diff++)
+                at = i;
+        }
+        if (fills_only)
+            note("lines, picture %d: %x on the screen, %d pixels differ from memory", k, (unsigned)sum, diff);
+        if (diff && !bad++)
+            note("lines, picture %d: pixel %d,%d is %x on the screen, %x in memory", k, at % BR_W, at / BR_W,
+                 (unsigned)brush_bits[0][at], (unsigned)brush_bits[1][at]);
     }
     BITMAPINFO di = { { sizeof(BITMAPINFOHEADER), 48, 36, 1, 24, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
     BYTE *db;
@@ -161,11 +169,28 @@ static void t_driver_brushes(void)
     SelectObject(dib, od);
     DeleteObject(ds);
     DeleteDC(dib);
+    /* The chip draws lines when a level line to the left has its end (S3)
+     * or a half is rounded the other way than GDI does (3dfx, S3). */
     HDC own = GetDC(NULL);
     PatBlt(own, 0, 0, 8, 8, WHITENESS);
     MoveToEx(own, 6, 2, NULL);
     LineTo(own, 1, 2);
     int engine = GetPixel(own, 1, 2) == 0;
+    static const POINT ends[] = { { 2, 1 }, { 2, -1 }, { -2, 1 }, { -2, -1 }, { 1, 2 }, { 1, -2 }, { -1, 2 }, { -1, -2 } };
+    for (int k = 0; k < 8; k++) {
+        HDC on[2] = { own, mem[1] };
+        COLORREF at[2];
+        for (int i = 0; i < 2; i++) {
+            PatBlt(on[i], 0, 0, 8, 8, WHITENESS);
+            MoveToEx(on[i], 4, 4, NULL);
+            LineTo(on[i], 4 + ends[k].x, 4 + ends[k].y);
+            at[i] = GetPixel(on[i], 4 + ends[k].x / 2, 4 + ends[k].y / 2);
+        }
+        engine |= at[0] != at[1];
+        if (fills_only)
+            note("line to %d,%d: a half is %x on the screen, %x in memory", (int)ends[k].x, (int)ends[k].y, (unsigned)at[0],
+                 (unsigned)at[1]);
+    }
     ReleaseDC(NULL, own);
     if (engine)
         note("the chip draws lines: %d of 40 pictures differ from memory", bad);

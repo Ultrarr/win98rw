@@ -704,7 +704,8 @@ copy, kept outside the repository:
   we push IP, CS and FLAGS as words. Chaining to the default vector
   consumes the same six bytes. The W16HOST INT 21h thunk still uses
   IRETD. W16TEST.DRV installs a temporary INT 2Fh hook, checks both
-  returns and restores the original vector.
+  returns and restores the original vector. A Win32 program's own INT 2Fh
+  [passes a 16-bit hook by](3dfx.md#3-the-int-2fh-hook).
   The driver calls it in a DirectDraw mode change too, and there the
   calling process is the game, not the one that enabled the driver. The
   kernel knows Win16 code by the [registration of its address
@@ -1020,7 +1021,8 @@ in all 16 raster operations of a pen:
 - S3MM.DRV draws every line with the chip. Where a line runs between two pixels
   the chip decides some ties differently from [GDI's rule](pens.md#lines-one-pixel-wide), and a level
   line to the left also gets its end point. SE's pictures have these pixels, and so do ours. CIRRUSMM.DRV
-  gives all lines to the engine: the GD5429 has no line engine.
+  gives all lines to the engine: the GD5429 has no line engine. The
+  [3dfx chips](3dfx.md#6-lines) decide a tie towards the line's start.
 - Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens and arcs stay in GDI32.
 
 ### Rectangles and ellipses through the driver

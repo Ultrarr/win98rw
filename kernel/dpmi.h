@@ -161,7 +161,7 @@ struct dpmi_host {
     u32 ni16;
     struct { u32 eip, cs, eflags, ss, esp, irq; u8 own, v86; } i16[8];
     struct regs irq16_rm;
-    u16 ldt_ro_sel;                 /* the "MS-DOS" extensions' LDT selector, 0 none yet */
+    u16 ldt_sel;                    /* the "MS-DOS" extensions' LDT selector, 0 none yet */
     u8 ldt_shared;                  /* the LDT's pages are open to ring 3 (until the host goes) */
     int active;                     /* a client runs */
     /* a DOS VM's own host (not host0) */

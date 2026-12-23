@@ -85,6 +85,31 @@ Windows has `VGA.DRV`:
 The marker is ours; Windows 98 keeps its own start-up records elsewhere,
 which we did not look for.
 
+### When the driver fails
+
+A driver that crashes must not stop the machine, since VBE can take
+over. These rules are ours.
+
+- Calls into the mini-VDD of the driver key run under a guard
+  (`kernel/vmm.c`): control messages, its dispatch functions, its
+  configuration handler and callbacks. A ring 0 fault or
+  `Fatal_Error_Handler` in there ends the call: control messages and
+  dispatch functions return with carry set, C calls return `CR_FAILURE`. The
+  VxD stays in memory but is not called any more. The log says `vmm: the
+  mini-VDD ... failed`. A loop is not covered; rule 7 is for that.
+- If that happens during the boot the `.DRV` is not started, the display
+  node gets problem 10 and `DISPDRV.STS` stays, so the next boot does not
+  try either.
+- An exception in the 16-bit driver's Enable ends that call. The desktop
+  comes up on VBE and `DISPDRV.STS` stays.
+- An exception in 16-bit code later goes to KERNEL32 as in 32-bit code
+  and ends one program. Before, it ended all of them. The kernel delivers it on
+  the thread's flat stack; W16HOST keeps its ESP in the TEB at 108h
+  while a 16-bit stack is in use.
+
+`dispdrv.img` boots with `VDDFAIL.VXD` as the mini-VDD and with
+`W16CRASH.DRV` as the driver to check the two starts.
+
 ### Full-screen DOS programs
 
 Before a full-screen DOS program gets the chip, and after it has given

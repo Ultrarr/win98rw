@@ -732,6 +732,85 @@ EXPORT u32 WINAPI W16_CallProc(segptr fn, const u16 *args, int nwords, struct w1
     return w16_call(fn, r, args, nwords);
 }
 
+/* W16_TryCallProc: as W16_CallProc, but an exception in the call ends it
+ * with *fault = 1 and 0 as the result. For the installed display driver's
+ * start: without the driver there is still VBE. The frame on the stack:
+ * next, handler, esp, ebp, landing. */
+struct try_frame { void *next, *handler; u32 esp, ebp, landing; };
+
+EXCEPTION_DISPOSITION __attribute__((used, cdecl)) w16_try_handler(EXCEPTION_RECORD *rec, void *frame, CONTEXT *ctx, void *dc);
+EXCEPTION_DISPOSITION __attribute__((used, cdecl)) w16_try_handler(EXCEPTION_RECORD *rec, void *frame, CONTEXT *ctx, void *dc)
+{
+    (void)dc;
+    if (rec->ExceptionFlags & (EXCEPTION_UNWINDING | EXCEPTION_EXIT_UNWIND))
+        return ExceptionContinueSearch;
+    struct try_frame *t = frame;
+    dbgout("w16: exception %x at %x:%x, the call is given up\n", rec->ExceptionCode, ctx->SegCs & 0xFFFF, ctx->Eip);
+    RtlUnwind(frame, NULL, rec, 0);
+    ctx->Esp = t->esp;
+    ctx->Ebp = t->ebp;
+    ctx->Eip = t->landing;
+    ctx->Eax = 1;
+    return ExceptionContinueExecution;
+}
+
+struct try_call { segptr fn; const u16 *args; int nwords; u32 result; };
+void __attribute__((used, cdecl)) w16_try_body(struct try_call *c);
+void __attribute__((used, cdecl)) w16_try_body(struct try_call *c) { c->result = w16_call(c->fn, NULL, c->args, c->nwords); }
+
+int w16_try_asm(struct try_call *c);    /* 1: there was an exception */
+__asm__(".text\n"
+        "_w16_try_asm:\n\t"
+        "pushl %ebp\n\t"
+        "movl %esp, %ebp\n\t"
+        "pushl %ebx\n\t"
+        "pushl %esi\n\t"
+        "pushl %edi\n\t"
+        "subl $20, %esp\n\t"
+        "movl %fs:0, %eax\n\t"
+        "movl %eax, (%esp)\n\t"
+        "movl $_w16_try_handler, 4(%esp)\n\t"
+        "movl %esp, 8(%esp)\n\t"
+        "movl %ebp, 12(%esp)\n\t"
+        "movl $1f, 16(%esp)\n\t"
+        "movl %esp, %fs:0\n\t"
+        "pushl 8(%ebp)\n\t"
+        "call _w16_try_body\n\t"
+        "xorl %eax, %eax\n"
+        "1:\n\t"
+        "leal -32(%ebp), %esp\n\t"
+        "popl %fs:0\n\t"
+        "addl $16, %esp\n\t"
+        "popl %edi\n\t"
+        "popl %esi\n\t"
+        "popl %ebx\n\t"
+        "popl %ebp\n\t"
+        "ret\n");
+
+EXPORT u32 WINAPI W16_TryCallProc(segptr fn, const u16 *args, int nwords, int *fault)
+{
+    *fault = 0;
+    if (init())
+        return 0;
+    w16_lock();
+    struct try_call c = { fn, args, nwords, 0 };
+    u32 sp = sp_top, lin = cur_lin;
+    u16 ss = cur_ss, task = w16_task_ss;
+    int depth = lock_depth;
+    if (w16_try_asm(&c)) {
+        *fault = 1;
+        c.result = 0;
+        sp_top = sp;
+        cur_lin = lin;
+        cur_ss = ss;
+        w16_task_ss = task;
+        while (lock_depth > depth)
+            w16_unlock();
+    }
+    w16_unlock();
+    return c.result;
+}
+
 /* The screen goes to a full-screen DOS program (on 0) or comes back (1):
  * INT 2Fh AX=4001h or 4002h, for the protected mode hook a display driver
  * has set in Enable. It must come from 16-bit code: such a hook returns
