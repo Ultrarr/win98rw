@@ -150,14 +150,71 @@ Numbering (from `vxd_vdd.h`):
 | 0Dh | VDD_Check_Update_Soon | |
 | 0Eh | VDD_Get_Mini_Dispatch_Table | out: EDI = address of the table (dwords, one per mini-VDD function), ECX = its number of entries. The mini-VDD stores its routines' addresses in it; empty entries mean "not handled" |
 | 0Fh | VDD_Register_Virtual_Port | the mini-VDD virtualises a port the main VDD would otherwise handle (EDX = port **(verify)**) |
-| 10h | VDD_Get_VM_Info | out: EDI = the VM that owns the CRTC (the display), ESI = further state **(verify)**; used by port handlers to decide whether an access goes to the hardware |
+| 10h | VDD_Get_VM_Info | out: EDI = the VM that owns the CRTC, that is the screen, ESI = the VM that owns the memory controller (DDK, SE). They differ on SE only while a windowed VM draws in a 4-plane mode. win98rw keeps that VM's planes in system memory and returns the VM with the screen in both |
 | 11h | VDD_Get_Special_VM_IDs | out: ESI and EDI = pseudo VM handles for the planar and message mode states **(verify)** |
 | 12h | VDD_Register_Extra_Screen_Selector | a selector (EAX) that the VDD must keep pointing at the screen |
-| 13h | VDD_Takeover_VGA_Port | |
+| 13h | VDD_Takeover_VGA_Port | a VxD handles one of the ports 3C0h-3DFh: [Taking over a VGA port](#taking-over-a-vga-port) |
 | 14h | VDD_Get_DISPLAYINFO | EAX = linear buffer, ECX = size in bytes. Returns [DISPLAYINFO](#displayinfo-on-windows-98-se), EAX = 0 and CF clear on success. |
 | 15h | VDD_Do_Physical_IO | a port handler passes the access on to the hardware: AL/AX/EAX value, ECX = type (in/out, byte/word, as for I/O handlers), EDX = port |
 | 16h | VDD_Set_Sleep_Flag_Addr | |
 | 17h | VDD_EnableDevice | C call: (devnode, mask) on the stack, result in EAX. Windows 98 SE returned the mask (FFh) for the display devnode; see [mini-VDD boot on RV100](#mini-vdd-boot-on-rv100) |
+
+### Taking over a VGA port
+
+A mini-VDD whose chip needs care at a standard VGA port takes the port
+over with VDD_Takeover_VGA_Port. The usual one is miscellaneous output
+(3C2h), which also selects the pixel clock. 25 files of the
+[driver pack](../DRIVERPACK-SURVEY.md) link to the service: those for S3
+Savage, Trio3D/2X and UniChrome, 3dfx Voodoo 3, 5, Banshee and Rush,
+Intel 740, Matrox, SiS, Silicon Motion, XGI and old nVidia packages.
+
+Interface (Windows 95 DDK, "VDD_Takeover_VGA_Port"): EDX = port, ECX =
+the new handler. Returns CF clear and ECX = the handler so far, or CF
+set. The handler replaces what the VDD does for the port; it may jump to
+the old one. The VDD still decides when the port is trapped.
+
+Observed on Windows 98 SE (QEMU, Cirrus) with probe VxDs that took all 32
+ports over in Device_Init and counted the calls:
+
+| Case | Windows 98 SE |
+|---|---|
+| Ports | 3C0h-3DFh are accepted. 2C0h, 3B4h, 3BFh and 3E0h give CF set, ECX unchanged |
+| Registers after success | EDX = port - 3C0h; EAX, EBX, ESI unchanged |
+| A second takeover | accepted, returns the first taker's handler |
+| The handler gets | EAX = value, EBX = VM, ECX = type, EDX = port, EBP = client registers, ESI = port - 3C0h |
+| Access sizes | bytes only: ECX is 0 (read) or 4 (write). Words, dwords and `REP INS`/`OUTS` come as single bytes from the lowest port up: `OUT DX,EAX` to 3CEh calls the handlers of 3CEh, 3CFh, 3D0h and 3D1h |
+| The answer | AL. The other bytes of the program's EAX stay, the handler's carry means nothing |
+| DOS program in a window | each access is trapped, those of the video BIOS and of a DPMI client too |
+| DOS program with the screen | its own accesses are not trapped, nor are the BIOS's palette, font and VBE functions. While INT 10h AH=00h sets a mode every access goes to the handlers |
+| Windows VM | the same: the mode sets of the desktop's start reach them |
+
+win98rw does the same (`kernel/vdd.c`, `kernel/vm.c`). Rules of ours:
+
+- Mode sets with the screen: INT 10h AH=00h runs from a stub, and the
+  ports taken over are trapped until its IRET. The BIOS calls of VxDs
+  (Exec_Int, Exec_VxD_Int) and of protected mode programs are included.
+- In a window the kernel itself sets the mode, without the BIOS. The
+  handlers then get the registers it has set as writes, from 3C2h to the
+  attribute controller, and again after an INT 10h function that changes
+  colours. The BIOS's reads are missing, so the counts differ from SE's.
+- The VDD's own handler, which the first taker gets back, passes a byte
+  to the card for the VM with the screen, else to the VM's registers.
+  Taking the port over with that handler gives it back to the VDD.
+- After a [failure of the mini-VDD](#when-the-driver-fails) its ports are
+  the VDD's again.
+- Without a taker nothing changes for a program: with the screen it has
+  the ports directly, in a window the VDD's handlers are called without a
+  detour. Measured in QEMU (486, `-icount`, loops of `IN 3DAh`, palette
+  writes and word writes to 3C4h): the same counts with the screen,
+  0 to 25 % more per second in a window than before.
+
+Seen in 86Box: the mini-VDDs of Savage4 (`S3VDD8.VXD`), Trio3D/2X
+(`S3LC2X.VXD`) and Voodoo 3 (`3DFXV3.VXD`) take 3C2h over, and nothing
+else.
+
+Check: DEVTEST (`make test-vxd`) takes 3C9h and the unused 3D0h-3D3h over
+and goes through the table from a program with the screen and from one
+without. It passes on Windows 98 SE in a window and full screen.
 
 ## 3. The protected mode API (display minidriver -> VDD)
 

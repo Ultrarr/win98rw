@@ -30,6 +30,7 @@ u32 vmm_handle(struct vm *v);               /* VM handle (control block) */
 struct vm *vmm_vm_of(u32 handle);           /* NULL if not a live VM */
 u32 vmm_call(u32 proc, struct cregs *c);    /* call VxD code; returns EFLAGS */
 void *vmm_guard_swap(void *g);              /* another kernel stack runs: its calls into the mini-VDD */
+int vmm_in_failed(u32 addr);                /* code of a mini-VDD that failed */
 int vmm_mini_failed(void);                  /* the display driver's mini-VDD is not called any more */
 u32 vmm_thunk(u32 id, void (*h)(struct sregs *));
 int vmm_hook_v86_int(u32 vec, u32 proc);    /* Hook_V86_Int_Chain: 0 if there is no memory */

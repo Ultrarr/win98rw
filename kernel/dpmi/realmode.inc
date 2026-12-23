@@ -145,7 +145,7 @@ static void rm_call(struct regs *r, u32 fn)
     }
     /* INT 10h, by number (0300h) or as a call of its vector (0302h, as
      * DOS/4GW passes the client's INT 10h on): through the stub */
-    if (DOSHOST && i10_seg && fn != 0x0301 &&
+    if (i10_seg && (DOSHOST || (vdd_ports_taken() && !(r->eax & 0xFF00))) && fn != 0x0301 &&
         (fn == 0x0300 ? vec == 0x10 : cs == peek16(0x42) && ip == peek16(0x40))) {
         cs = i10_seg;
         ip = i10_off;

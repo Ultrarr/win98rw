@@ -16,6 +16,7 @@ R(V86MMGR_Set_Mapping_Info) R(PageSwap_Test_IO_Valid)
 R(VMCPD_Get_Version) R(VMCPD_Get_Virt_State) R(VMCPD_Set_Virt_State) R(VMCPD_Get_CR0_State)
 R(VMCPD_Set_CR0_State) R(VMCPD_Get_Thread_State) R(VMCPD_Set_Thread_State)
 R(VPOWERD_Get_Version_r) R(PERF_Get_Version)
+R(VDD_Get_VM_Info) R(VDD_Takeover_VGA_Port)
 
 u32 _PageAllocate(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys, u32 flags);
 u32 _PageFree(u32 h, u32 flags);
@@ -786,6 +787,97 @@ static void pci_tests(void)
     WANT(_PCI_Read_Config(0, d, 0x3C) == irq);
 }
 
+/* ------------------------------------------------- VGA ports taken over */
+
+extern char vga_own[], vga_chain[];
+u32 vga_old;                            /* the VDD's handler of 3C9h */
+static u32 own_old[4];                  /* and of 3D0h-3D3h */
+static u32 seen[64], nseen;             /* port << 16 | type << 8 | value */
+static u32 dac;                         /* writes of 3C9h from the test's VM */
+static u32 test_vm;
+
+u32 vga_seen(struct regs *r)
+{
+    if (r->ebx != test_vm)              /* the desktop */
+        return 0;
+    if (r->edx == 0x3C9) {
+        dac += r->ecx == 4;
+        return 0;
+    }
+    if (nseen < 64)
+        seen[nseen++] = r->edx << 16 | r->ecx << 8 | (r->ecx == 4 ? r->eax & 0xFF : 0);
+    if (r->ecx == 0)
+        r->eax = 0xA5B6C700 | (r->edx & 15) << 4 | 0xE;
+    return 0;
+}
+
+static struct regs take(u32 port, const void *fn)
+{
+    struct regs r = { .edx = port, .ecx = (u32)fn };
+    VDD_Takeover_VGA_Port(&r);
+    return r;
+}
+
+static void vga_take(void)
+{
+    struct regs a = take(0x2C0, vga_own), b = take(0x3BF, vga_own), c = take(0x3E0, vga_own);
+    line("Takeover_VGA_Port of 2C0h, 3BFh, 3E0h: carry", 3, CF(a), CF(b), CF(c));
+    WANT(CF(a) && CF(b) && CF(c) && a.ecx == (u32)vga_own);
+    for (u32 i = 0; i < 4; i++) {
+        a = take(0x3D0 + i, vga_own);
+        own_old[i] = a.ecx;
+        WANT(!CF(a) && a.edx == 0x10 + i && a.ecx && a.ecx != (u32)vga_own);
+    }
+    a = take(0x3D0, vga_own);
+    line("3D0h again: carry, gives the first taker back", 2, CF(a), a.ecx == (u32)vga_own);
+    WANT(!CF(a) && a.ecx == (u32)vga_own);
+    a = take(0x3C9, vga_chain);
+    vga_old = a.ecx;
+    WANT(!CF(a) && a.ecx);
+}
+
+static void vga_release(void)
+{
+    for (u32 i = 0; i < 4; i++)
+        take(0x3D0 + i, (void *)own_old[i]);
+    struct regs r = take(0x3C9, (void *)vga_old);
+    line("3C9h given back: carry, ours returned", 2, CF(r), r.ecx == (u32)vga_chain);
+    WANT(!CF(r) && r.ecx == (u32)vga_chain);
+}
+
+static int windowed(u32 vm)
+{
+    struct regs r = {0};
+    VDD_Get_VM_Info(&r);
+    return r.edi != vm;
+}
+
+/* what the program's port instructions gave: DX = the step, EAX = the
+ * value; in a window every byte comes to the taker, full screen none */
+static void vga_step(u32 step, u32 value, u32 vm)
+{
+    static const struct { u32 n, value; u32 ev[8]; } plan[] = {
+        { 7, 0, { 0x3D00444, 0x3D10433, 0x3D20422, 0x3D30411, 0x3D00444, 0x3D10433, 0x3D00477 } },
+        { 1, 0x9988770E, { 0x3D00000 } },
+        { 2, 0x99881E0E, { 0x3D00000, 0x3D10000 } },
+        { 4, 0x3E2E1E0E, { 0x3D00000, 0x3D10000, 0x3D20000, 0x3D30000 } },
+        { 8, 0x1E0E1E0E, { 0x3D00401, 0x3D10402, 0x3D00403, 0x3D10404, 0x3D00000, 0x3D10000, 0x3D00000, 0x3D10000 } },
+    };
+    int w = windowed(vm);
+    line("a DOS program's ports: step, in a window, value, bytes seen", 4, step, w, value, nseen);
+    if (step < 5 && w) {
+        WANT(nseen == plan[step].n && (!step || value == plan[step].value));
+        for (u32 i = 0; i < nseen && i < plan[step].n; i++)
+            WANT(seen[i] == plan[step].ev[i]);
+    } else if (step < 5) {
+        WANT(!nseen);
+    } else {                            /* 5: colour 40h through the ports, 6: a mode set */
+        line("writes of 3C9h", 1, dac);
+        WANT(step == 5 ? dac == (w ? 3 : 0) : dac >= 0x40 * 3);
+    }
+    nseen = dac = 0;
+}
+
 void init_complete(void)
 {
     pci_tests();
@@ -800,7 +892,19 @@ void init_complete(void)
 
 void api(u32 *c, u32 vm)
 {
-    (void)vm;
+    switch (c[7] & 0xFFFF) {
+    case 2:
+        test_vm = vm;
+        vga_take();
+        nseen = dac = 0;
+        return;
+    case 3:
+        vga_step(c[5] & 0xFFFF, c[4], vm);
+        return;
+    case 4:
+        vga_release();
+        return;
+    }
     if (!(c[7] & 0xFFFF)) {
         vmcpd_vm(cur_vm());
         started_node();

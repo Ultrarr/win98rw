@@ -63,7 +63,7 @@ int to_rm(struct regs *r, done_fn done, u16 cs, u16 ip, int iret)
 
 int reflect_int(struct regs *r, u8 vec, done_fn done)
 {
-    if (vec == 0x10 && DOSHOST && i10_seg)
+    if (vec == 0x10 && i10_seg && (DOSHOST || (vdd_ports_taken() && !(r->eax & 0xFF00))))
         return to_rm(r, done, i10_seg, i10_off, 1);
     return to_rm(r, done, peek16(vec * 4u + 2), peek16(vec * 4u), 1);
 }

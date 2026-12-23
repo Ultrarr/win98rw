@@ -88,7 +88,11 @@ window keeps the sequencer, graphics, attribute, miscellaneous and DAC
 registers too and reads back what the program wrote, as a VGA does (an
 EGA's are write-only, and setup programs such as MK3's tell the two apart
 so); the text on screen still comes from the BDA and text memory.
-GFXTEST checks it (18).
+GFXTEST checks it (18). `INS` and `OUTS`, alone or with REP, work on every
+trapped port of a V86 program (`string_io`, `kernel/v86.c`): programs load
+the palette with `REP OUTSB`. DEVTEST checks them. A mini-VDD may
+[take a port over](cleanroom/vdd.md#taking-over-a-vga-port): its handler
+then sees these accesses first.
 
 **Retrace.** Bit 3 of 3DAh (vertical retrace) in a windowed VM follows
 the clock: 70 frames a second, the retrace about 1 ms of each frame.
