@@ -80,7 +80,7 @@ Success requires the expected markers and emulator exit status.
 | `test-exit` | EXITPROB: programs with windows that end in ten ways, stack overflows among them; [only the program ends](testing/win32.md#the-end-of-a-program). STKPROBE: [a program's own stack overflow](testing/win32.md#a-programs-own-stack-overflow) |
 | `test-start` | STRTPROB: [the environment and STARTUPINFO](testing/win32.md#what-a-started-program-gets) that Win32, Win16, DOS and console programs get from the program that starts them, and what their first window does with it |
 | `test-ddraw` | DXTEST, windowed 16 bpp and HALTEST on W16DISP |
-| `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return and gamma |
+| `test-ddraw-hal` | HALTEST on W16DISP, W16BANK, W16RECT and W16HIGH including offscreen memory, the VGA bank reserved by TESTVXD (`/B /A`), desktop return, a second program that changes the mode (`/2`) and gamma |
 | `test-d3d` | D3DTEST, D3D8TEST and D3D9TEST |
 | `test-w16` | Driver installation and W16TEST, including repeated loads of W16FAIL and opening W16MID through W16DLG |
 | `test-sound` | SNDTEST, DSTEST and RECTEST on Sound Blaster 16 |

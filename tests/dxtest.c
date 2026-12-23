@@ -31,6 +31,7 @@ static int gamma_only;          /* /G: compare the primary with the screen DC */
 static int nonlocal_only;       /* /N: W16AGP.DRV's nonlocal (AGP) heap */
 static int banked_only;         /* /B: W16BANK.DRV, a banked driver without CreateSurface */
 static int plane_area;          /* /A with /B: a mini-VDD (TESTVXD) keeps the VGA 4-plane area */
+static int from_second;         /* /2: the checks in a second program, this one starts the driver */
 #else
 #define PROG "DXTEST"
 #endif
@@ -450,6 +451,37 @@ static void t_driver_palette(void)
 }
 #endif
 
+#ifdef DXTEST_HAL
+/* /2: as on the desktop, where the shell has enabled the display driver
+ * and a game changes the mode. This program's window has started the
+ * driver; the checks run in a second HALTEST. Returns its exit code. */
+static int second_program(const char *cmd)
+{
+    char line[300];
+    int n = 0;
+    for (const char *p = cmd; *p && n < (int)sizeof line - 1; p++) {
+        if (p > cmd && p[-1] == ' ' && p[0] == '/' && p[1] == '2' && (!p[2] || p[2] == ' ')) {
+            p++;
+            continue;
+        }
+        line[n++] = *p;
+    }
+    line[n] = 0;
+    STARTUPINFOA si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    CHECK(CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi), "start %s", line);
+    DWORD code = 1;
+    while (MsgWaitForMultipleObjects(1, &pi.hProcess, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+        pump();
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+}
+#endif
+
 void __stdcall start(void)
 {
     on_w98rw = GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_Yield") != NULL;
@@ -467,6 +499,8 @@ void __stdcall start(void)
             banked_only = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'a' && (!p[2] || p[2] == ' '))
             plane_area = 1;
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && p[1] == '2' && (!p[2] || p[2] == ' '))
+            from_second = 1;
 #endif
         if (p[0] == '/' && (p[1] == 'T' || p[1] == 't'))
             test_mode = 1;
@@ -489,6 +523,13 @@ void __stdcall start(void)
 
     IDirectDraw *dd = NULL;
 #ifdef DXTEST_HAL
+    if (from_second) {
+        int code = second_program(cmd);
+        CHECK(code == 0, "the second program ended with code %d", code);
+        DestroyWindow(win);
+        note("from a second program: PASS");
+        finish(0);
+    }
     {
         /* Before t_hal's object: an initialized object fixes the
          * creation mode of the others. */
