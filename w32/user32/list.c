@@ -1322,7 +1322,9 @@ LRESULT WINAPI listbox_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return LB_ERR;
         int a = LOWORD(lp), b = HIWORD(lp), on = wp != 0;
         if (m == LB_SELITEMRANGEEX)
-            a = (int)wp, b = (int)lp, on = a <= b;
+            a = (int)wp, b = (int)lp, on = a < b;   /* the same item twice: not selected */
+        if (a < 0 || b < 0)
+            return LB_ERR;
         change(w, &o);
         select_range(l, a, b, on);
         changed(w, &o, 0);

@@ -21,6 +21,7 @@ struct edit {
     char *buf;
     int len, cap, limit;
     int caret, anchor;              /* selection: between anchor and caret */
+    int tail;                       /* a caret where a line is broken stands at the end of the first part */
     int top, left;                  /* first visible line, pixels scrolled sideways */
     RECT fmt;                       /* where the text goes (EM_GETRECT), without the margins */
     int ml, mr;                     /* margins */
@@ -257,12 +258,14 @@ static int line_end_at(struct edit *e, int pos)          /* before its "\r\n", o
     int end = line_index(e, line_of(e, pos) + 1);
     return end < 0 ? e->len : end - end_before(e->buf, end);
 }
-/* the last place of the caret in the line holding pos: the end of a
- * broken line is the start of the next one, so it stays before the blank */
-static int line_last_at(struct edit *e, int pos)
+/* The line the caret is seen in. Where a line is broken, one position is the
+ * end of the first part and the start of the second. The caret stands at the
+ * end after an edit, the keys End, Up and Down or a click there, and at the
+ * start after EM_SETSEL and the other keys. */
+static int caret_line(struct edit *e)
 {
-    int start = line_start_at(e, pos), end = line_end_at(e, pos);
-    return end > start && end == line_index(e, line_of(e, pos) + 1) ? end - 1 : end;
+    int line = line_of(e, e->caret);
+    return e->tail && line > 0 && line_index(e, line) == e->caret && !end_before(e->buf, e->caret) ? line - 1 : line;
 }
 
 /* the width of the text from a to b, which is in one line, a at x0 */
@@ -289,6 +292,14 @@ static int col_of(struct edit *e, int pos)
     if (pos < e->len && e->buf[pos] == '\n' && end_before(e->buf, pos + 1))
         pos = pos + 1 - end_before(e->buf, pos + 1);
     return text_w(e, start, imax(pos, start), 0) + line_x(e, start, end);
+}
+/* x of the caret in the line it is seen in */
+static int caret_col(struct edit *e)
+{
+    int line = caret_line(e), start = line_index(e, line);
+    if (line == line_of(e, e->caret))
+        return col_of(e, e->caret);
+    return text_w(e, start, e->caret, 0) + line_x(e, start, e->caret);
 }
 /* the position in the line at start, up to end, that holds pixel x; with
  * half, x past the middle of a character gives the position after it */
@@ -467,8 +478,8 @@ static void update_bars(struct wnd *w)
 static void set_caret(struct wnd *w)
 {
     struct edit *e = E(w);
-    int line = multi(w) ? line_of(e, e->caret) - e->top : 0, x = e->fmt.left + col_of(e, e->caret) - e->left;
-    if (x < e->fmt.left || x > e->fmt.right || line < 0 || line >= visible_lines(e))
+    int line = multi(w) ? caret_line(e) - e->top : 0, x = e->fmt.left + caret_col(e) - e->left;
+    if (x < e->fmt.left || (x > e->fmt.right && !e->wrap) || line < 0 || line >= visible_lines(e))
         SetCaretPos(-20000, -20000);                    /* scrolled away */
     else
         SetCaretPos(imax(imin(x, e->fmt.right - 2), e->fmt.left), e->fmt.top + line * e->lh);
@@ -523,7 +534,7 @@ static int show_caret_pos(struct wnd *w)
     if (e->wrap)
         e->left = 0;
     else if (may_scroll_x(w)) {
-        int x = col_of(e, e->caret), over = x - e->left - width;
+        int x = caret_col(e), over = x - e->left - width;
         if (multi(w)) {
             /* a quarter of the width further than needed, in characters */
             if (over > 0)
@@ -539,7 +550,7 @@ static int show_caret_pos(struct wnd *w)
         }
     }
     if (may_scroll_y(w)) {
-        int line = line_of(e, e->caret), vl = visible_lines(e);
+        int line = caret_line(e), vl = visible_lines(e);
         if (line < e->top) e->top = line;
         else if (line >= e->top + vl) e->top = line - vl + 1;
     }
@@ -792,7 +803,7 @@ static void set_handle(struct wnd *w, HLOCAL h)
     e->given = 1;
     e->len = -1;
     buf_look(e);
-    e->caret = e->anchor = e->top = e->left = e->modified = 0;
+    e->caret = e->anchor = e->tail = e->top = e->left = e->modified = 0;
     e->ls.n = 0;
     e->widest = -1;
     no_undo(e);
@@ -853,6 +864,7 @@ static void take_out(struct wnd *w, int a, int b, int record)
     memmove(e->buf + a, e->buf + b, (unsigned)(e->len - b + 1));
     e->len -= n;
     e->caret = e->anchor = a;
+    e->tail = 1;
     text_changed(w, a, n, 0, old);
 }
 
@@ -880,6 +892,7 @@ static int put_in(struct wnd *w, int a, const char *s, int n, int record, int fi
         }
     e->len += n;
     e->caret = e->anchor = a + n;
+    e->tail = 1;
     text_changed(w, a, 0, n, old);
     if (!fits && line_count(e) > visible_lines(e)) {
         take_out(w, a, a + n, 0);
@@ -928,6 +941,8 @@ static LRESULT undo_now(struct wnd *w)
             if (!e->un.n)
                 e->un.at = at;
             e->anchor = at;
+            e->tail = 0;
+            place_caret(w);
             InvalidateRect(w->h, NULL, FALSE);
         }
         if (m)
@@ -1037,7 +1052,7 @@ static void set_text(struct wnd *w, const char *s)
     if (n)
         put_in(w, 0, s, n, 0, 1);
     ev_quiet--;
-    e->caret = e->anchor = 0;
+    e->caret = e->anchor = e->tail = 0;
     e->top = e->left = 0;
     e->modified = 0;
     refresh(w);
@@ -1214,7 +1229,8 @@ static void show_sel_moved(struct wnd *w, int had_sel)
     place_caret(w);
 }
 
-static void move_to(struct wnd *w, int pos, int extend)
+/* tail: to the end of a broken line, not to the start of the next one */
+static void move_caret(struct wnd *w, int pos, int extend, int tail)
 {
     struct edit *e = E(w);
     int back = pos < sel_lo(e), had_sel = sel_lo(e) != sel_hi(e);
@@ -1229,10 +1245,12 @@ static void move_to(struct wnd *w, int pos, int extend)
             break;
         }
     e->caret = pos;
+    e->tail = tail;
     if (!extend)
         e->anchor = pos;
     show_sel_moved(w, had_sel);
 }
+static void move_to(struct wnd *w, int pos, int extend) { move_caret(w, pos, extend, 0); }
 
 static int is_word(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || (u8)c >= 0xC0; }
 
@@ -1249,13 +1267,18 @@ static int word_right(struct edit *e, int p)
     return p;
 }
 
-static int line_move(struct wnd *w, int pos, int lines)
+/* The keys up and down, and a page of them. A caret that is out of sight comes
+ * no further than the line next to those shown. A page counts from the
+ * start of the line after a break, as on Windows 98. */
+static void line_move(struct wnd *w, int lines, int extend, int page)
 {
     struct edit *e = E(w);
-    int col = col_of(e, pos);
-    int target = imax(imin(line_of(e, pos) + lines, line_count(e) - 1), 0);
-    int start = line_index(e, target);
-    return pos_of_col(e, start, line_last_at(e, start), col, 0);
+    if (page)
+        e->tail = 0;
+    int target = imax(imin(caret_line(e) + lines, e->top + visible_lines(e)), e->top - 1);
+    int start = line_index(e, imax(imin(target, line_count(e) - 1), 0));
+    int end = line_end_at(e, start), pos = pos_of_col(e, start, end, caret_col(e), 0);
+    move_caret(w, pos, extend, pos == end);
 }
 
 static void key_down(struct wnd *w, int vk)
@@ -1278,10 +1301,7 @@ static void key_down(struct wnd *w, int vk)
     case VK_UP: case VK_DOWN:
         if (!multi(w))
             return;
-        /* the caret does not get further away from what is shown */
-        if (!may_scroll_y(w) && (vk == VK_UP ? line_of(e, p) < e->top : line_of(e, p) >= e->top + visible_lines(e)))
-            return;
-        move_to(w, line_move(w, p, vk == VK_UP ? -1 : 1), shift);
+        line_move(w, vk == VK_UP ? -1 : 1, shift, 0);
         return;
     case VK_PRIOR: case VK_NEXT:
         if (!multi(w))
@@ -1289,16 +1309,16 @@ static void key_down(struct wnd *w, int vk)
         {
             int n = imax(visible_lines(e) - 1, 1) * (vk == VK_PRIOR ? -1 : 1);
             e->top = imax(imin(e->top + n, line_count(e) - visible_lines(e)), 0);
-            move_to(w, line_move(w, p, n), shift);
+            line_move(w, n, shift, 1);
             InvalidateRect(w->h, NULL, FALSE);
             update_bars(w);
         }
         return;
     case VK_HOME:
-        move_to(w, ctrl ? 0 : line_start_at(e, p), shift);
+        move_to(w, ctrl ? 0 : line_index(e, caret_line(e)), shift);
         return;
     case VK_END:
-        move_to(w, ctrl ? e->len : line_end_at(e, p), shift);
+        move_caret(w, ctrl ? e->len : line_end_at(e, line_index(e, caret_line(e))), shift, 1);
         return;
     case VK_DELETE:
         if (w->style & ES_READONLY)
@@ -1414,6 +1434,13 @@ static int pos_at(struct wnd *w, int x, int y, int *at)
         *at = line;
     /* the middle of a character belongs to it here, to the next one there */
     return pos_of_col(e, line_index(e, line), end, imax(x, 0) - (multi(w) ? 1 : 0), 1);
+}
+
+/* the mouse takes the caret to a point */
+static void point_at(struct wnd *w, LPARAM lp, int extend)
+{
+    int line, p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), &line);
+    move_caret(w, p, extend, line_of(E(w), p) > line);
 }
 
 /* WM_VSCROLL, WM_HSCROLL and EM_SCROLL: how far the text moved, in lines or
@@ -1596,10 +1623,10 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             key_char(w, (int)(u8)wp);
         return 1;
     case WM_LBUTTONDOWN: {
-        int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL), had = e->focus;
+        int line, p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), &line), had = e->focus;
         if (multi(w)) {                 /* the order of Windows 98 */
             SetCapture(h);
-            move_to(w, p, (wp & MK_SHIFT) != 0);
+            move_caret(w, p, (wp & MK_SHIFT) != 0, line_of(e, p) > line);
             if (!had)
                 SetFocus(h);
             return 0;
@@ -1632,7 +1659,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case WM_MOUSEMOVE:
         if (GetCapture() == h)
-            move_to(w, pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL), 1);
+            point_at(w, lp, 1);
         return 0;
     case WM_LBUTTONUP:
         if (GetCapture() == h) {
@@ -1704,6 +1731,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (a > e->len) a = e->len;
         e->anchor = a;
         e->caret = b;
+        e->tail = 0;
         if (!multi(w))                      /* a multi-line one waits for EM_SCROLLCARET */
             show_sel_moved(w, had_sel);
         else {
@@ -1723,7 +1751,7 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return multi(w) ? line_count(e) : 1;
     case EM_LINEINDEX:
         if (!multi(w)) return 0;
-        return (int)wp < 0 ? line_start_at(e, e->caret) : line_index(e, (int)wp);
+        return (int)wp < 0 ? line_index(e, caret_line(e)) : line_index(e, (int)wp);
     case EM_LINELENGTH: {
         if (!multi(w))
             return e->len;

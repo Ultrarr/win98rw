@@ -1274,6 +1274,103 @@ static void steps(void)
     group("steps", 0xAA4F198B);
 }
 
+/* One letter for each thing done to the control. Capital letters of the keys
+ * are without Shift. */
+static void do_step(HWND h, char c)
+{
+    static const struct { char c; int vk; } keys[] = {
+        { 'L', VK_LEFT }, { 'R', VK_RIGHT }, { 'U', VK_UP }, { 'D', VK_DOWN }, { 'H', VK_HOME }, { 'E', VK_END }, { 'P', VK_PRIOR }, { 'N', VK_NEXT },
+    };
+    int x = cw * 12 + cw / 3, y = lh + 3;
+    BYTE ks[256];
+    DWORD lo, hi;
+    ask(h, EM_GETSEL, (WPARAM)&lo, (LPARAM)&hi);
+    for (int i = 0; i < 8; i++) {
+        int shift = c == keys[i].c + 32;
+        if (!shift && c != keys[i].c)
+            continue;
+        GetKeyboardState(ks);
+        ks[VK_SHIFT] = shift ? 0x80 : 0;
+        SetKeyboardState(ks);
+        ask(h, WM_KEYDOWN, (WPARAM)keys[i].vk, 1);
+        ks[VK_SHIFT] = 0;
+        SetKeyboardState(ks);
+        return;
+    }
+    switch (c) {
+    case 'x': ask(h, WM_CHAR, 'x', 1); break;
+    case 'b': ask(h, WM_CHAR, 8, 1); break;
+    case 'X': ask(h, WM_KEYDOWN, VK_DELETE, 1); break;
+    case '\r': ask(h, WM_CHAR, '\r', 1); break;
+    case '0': ask(h, EM_REPLACESEL, 0, (LPARAM)""); break;
+    case '*': ask(h, EM_REPLACESEL, 0, (LPARAM)"yyyy yyyy yyyy yyyy "); break;
+    case 'z': ask(h, WM_UNDO, 0, 0); break;
+    case '=': ask(h, EM_SETSEL, hi, (LPARAM)hi); break;
+    case '-': ask(h, EM_LINESCROLL, 0, -10); break;
+    case '+': ask(h, EM_LINESCROLL, 0, 10); break;
+    case '.': ask(h, EM_SCROLLCARET, 0, 0); break;
+    case 'f': SetFocus(top); SetFocus(h); break;
+    case '?': put_n(" (%d)", (int)ask(h, EM_LINEINDEX, (WPARAM)-1, 0), 0); break;
+    case 'm':                                           /* past the end of the second line */
+        ask(h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+        ask(h, WM_LBUTTONUP, 0, MAKELPARAM(x, y));
+        break;
+    case 'M':                                           /* from there to the end of the next */
+        ask(h, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(x, y));
+        ask(h, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x, y + lh));
+        ask(h, WM_LBUTTONUP, 0, MAKELPARAM(x, y + lh));
+        break;
+    }
+}
+
+/* The caret where a line is broken: at the end of the first part or at the
+ * start of the second, and how far the control scrolls to show it. */
+static void breaks_and_caret(void)
+{
+    static const char *const texts[] = { "aaaa bbbbb ", "abcdefghijkl", "aaaa bbbb\r\n", "aaaa bbbbbbb " };
+    static const char *const steps[] = {
+        "E", "EEE", "ELE", "ERE", "EHH", "EUUE", "EDDE", "EN", "EP", "ENP", "ENND", "E-.", "E+.", "Ef", "Exx", "Ebb", "EX", "E0", "Exz", "E=E", "E?D?", "E\rb",
+        "eu", "ed", "eh", "Elrud", "m", "mL", "mH", "mU", "mD", "mx", "m=", "m?", "m+.", "ME", "HE", "xEx", "-D", "-U", "-N", "-P", "+D", "+U", "+N", "+P",
+        "-DDD", "+UUU", "-L", "+R", "-H", "+E", "+x", "-b", "-X", "+*", "-*", "NN", "PP",
+    };
+    static char text[1000];
+    MSG m;
+    while (PeekMessageA(&m, NULL, WM_KEYFIRST, WM_KEYLAST, PM_REMOVE))
+        ;                               /* the state of the keys is known from here on */
+    for (int t = 0; t < 4; t++)
+        for (int side = 0; side < (t == 3 ? 3 : 1); side++)
+            for (int k = 0; k < (int)(sizeof steps / sizeof *steps); k++) {
+                text[0] = 0;
+                for (int i = 0; i < 50; i++)
+                    lstrcatA(text, texts[t]);
+                HWND h = fixed(0, ES_MULTILINE | ES_AUTOVSCROLL | WS_VISIBLE | (DWORD)side, cw * 12 + cw * 2 / 3, lh * 4 + lh / 2, text);
+                SetFocus(h);
+                ask(h, EM_LINESCROLL, 0, 20);
+                int at = (int)ask(h, EM_LINEINDEX, 21, 0) + 3;
+                ask(h, EM_SETSEL, (WPARAM)at, at);
+                put_n("text %d side %d", t, side);
+                for (const char *s = steps[k]; *s; s++) {
+                    DWORD lo, hi;
+                    POINT p = { 0, 0 };
+                    char name[4] = { ' ', *s == '\r' ? 'n' : *s, 0 };
+                    do_step(h, *s);
+                    GetCaretPos(&p);
+                    ask(h, EM_GETSEL, (WPARAM)&lo, (LPARAM)&hi);
+                    put(name);
+                    put_n(" %d-%d", (int)lo, (int)hi);
+                    put_n(" top %d", (int)ask(h, EM_GETFIRSTVISIBLELINE, 0, 0), 0);
+                    if (p.x < 0)
+                        put(" hidden");
+                    else
+                        put_n(" at %d,%d", (int)p.x / cw, (int)p.y / lh);
+                }
+                end_rec();
+                SetFocus(top);
+                DestroyWindow(h);
+            }
+    group("caret at a break", 0x47A7217);
+}
+
 #ifdef FIELDS_MAIN
 /* margins from the font: raw numbers, the fonts differ between systems */
 static void font_margins(void)
@@ -1384,6 +1481,7 @@ void test_fields(void)
     outside();
     narrow();
     steps();
+    breaks_and_caret();
 #ifdef FIELDS_MAIN
     font_margins();
 #endif
