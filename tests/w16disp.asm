@@ -24,10 +24,11 @@
         bits    16
 
 CODE_AT equ     200h
-DATA_AT equ     800h
 %ifdef RECT_HEAP
-NONRES_AT equ   1400h
+DATA_AT equ     0A00h
+NONRES_AT equ   1600h
 %else
+DATA_AT equ     800h
 NONRES_AT equ   1000h
 %endif
 
