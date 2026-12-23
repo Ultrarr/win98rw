@@ -465,6 +465,12 @@ $(B)/CURVTIME.EXE: tools/diskbg/curvtime.c tools/diskbg/opphase.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# checksums of random drawing, the same on two builds of GDI32
+# (PROBE=DRAWSUM scripts/wndgap.sh)
+$(B)/DRAWSUM.EXE: tools/diskbg/drawsum.c tools/diskbg/opphase.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 $(B)/WAITDLL.DLL: tools/diskbg/waitdll.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) $(WAITFLAGS) -shared -e _entry@12 -o $@ $< -lkernel32 -lgcc

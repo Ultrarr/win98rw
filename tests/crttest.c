@@ -24,6 +24,14 @@ static void dbgcon(const char *s)
             __asm__ volatile("outb %0, $0xe9" :: "a"(*s));
 }
 
+static long filesize(const char *name)
+{
+    HANDLE h = CreateFileA(name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    long n = (long)GetFileSize(h, NULL);
+    CloseHandle(h);
+    return n;
+}
+
 static void fail(int n, const char *what, const char *got)
 {
     char b[200];
@@ -316,6 +324,23 @@ int main(int argc, char **argv)
         fail(15, "binary size (CR LF)", NULL);
     if (remove("CRTTEST.TMP") || fopen("CRTTEST.TMP", "r"))
         fail(16, "remove", NULL);
+
+    /* unbuffered: every call's text is in the file when it returns, longer
+     * than any buffer of ours too, with the line ends translated */
+    f = fopen("CRTTEST.TMP", "w");
+    if (!f || setvbuf(f, NULL, _IONBF, 0))
+        fail(37, "setvbuf", NULL);
+    if (fprintf(f, "%d\n%0600d\n", 12, 7) != 604 || filesize("CRTTEST.TMP") != 606 ||
+        fputs("ab\n", f) < 0 || filesize("CRTTEST.TMP") != 610 ||
+        fwrite("cd\nef", 1, 5, f) != 5 || filesize("CRTTEST.TMP") != 616 ||
+        fputc('g', f) != 'g' || filesize("CRTTEST.TMP") != 617 || ferror(f))
+        fail(37, "unbuffered stream", NULL);
+    fclose(f);
+    f = fopen("CRTTEST.TMP", "r");
+    if (fputs("x", f) >= 0 || !ferror(f))
+        fail(37, "fputs to a stream open for reading", NULL);
+    fclose(f);
+    remove("CRTTEST.TMP");
 
     int arr[] = { 5, 3, 9, 1, 7, 2, 8 };
     qsort(arr, 7, sizeof(int), cmp);

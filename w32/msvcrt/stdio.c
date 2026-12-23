@@ -847,10 +847,29 @@ EXPORT u16 CDECL ungetwc(u16 w, FILE *f)
     return ungetc((u8)b, f) == -1 ? 0xFFFF : w;
 }
 
+/* An unbuffered stream that can be written to as it stands: fwrite, fputs
+ * and the printf functions then give _write all they have at once. A call
+ * for each character costs a whole WriteFile. */
+static int unbuffered(const FILE *f)
+{
+    return (f->flag & (F_NBF | F_STRG | F_READ)) == F_NBF && (f->flag & (F_WRITE | F_RW));
+}
+
+static int write_out(FILE *f, const char *b, size_t n)
+{
+    if (n && _write(f->file, b, (unsigned)n) != (int)n) {
+        f->flag |= F_ERR;
+        return -1;
+    }
+    return 0;
+}
+
 EXPORT size_t CDECL fwrite(const void *p, size_t sz, size_t n, FILE *f)
 {
     const char *b = p;
     size_t total = sz * n;
+    if (unbuffered(f))
+        return write_out(f, b, total) ? 0 : n;
     for (size_t i = 0; i < total; i++)
         if (fputc((u8)b[i], f) == -1)
             return sz ? i / sz : 0;
@@ -872,6 +891,8 @@ EXPORT size_t CDECL fread(void *p, size_t sz, size_t n, FILE *f)
 
 EXPORT int CDECL fputs(const char *s, FILE *f)
 {
+    if (unbuffered(f))
+        return write_out(f, s, strlen(s));
     for (; *s; s++)
         if (fputc((u8)*s, f) == -1)
             return -1;
@@ -1321,6 +1342,18 @@ int crt_vformat(void (*put)(void *, char), void *ctx, const char *f, va_list ap)
 
 static void put_file(void *ctx, char c) { fputc((u8)c, ctx); }
 
+/* what one printf call gives an unbuffered stream */
+struct gather { FILE *f; unsigned n; char b[256]; };
+static void put_gather(void *ctx, char c)
+{
+    struct gather *g = ctx;
+    g->b[g->n++] = c;
+    if (g->n == sizeof g->b) {
+        write_out(g->f, g->b, g->n);
+        g->n = 0;
+    }
+}
+
 struct sbuf { char *p; size_t left; };
 static void put_str(void *ctx, char c)
 {
@@ -1328,7 +1361,17 @@ static void put_str(void *ctx, char c)
     if (b->left > 1) { *b->p++ = c; b->left--; }
 }
 
-EXPORT int CDECL vfprintf(FILE *f, const char *fmt, va_list ap) { return crt_vformat(put_file, f, fmt, ap); }
+EXPORT int CDECL vfprintf(FILE *f, const char *fmt, va_list ap)
+{
+    if (!unbuffered(f))
+        return crt_vformat(put_file, f, fmt, ap);
+    struct gather g;
+    g.f = f;
+    g.n = 0;
+    int r = crt_vformat(put_gather, &g, fmt, ap);
+    write_out(f, g.b, g.n);
+    return r;
+}
 EXPORT int CDECL fprintf(FILE *f, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfprintf(f, fmt, ap); va_end(ap); return r; }
 EXPORT int CDECL vprintf(const char *fmt, va_list ap) { return vfprintf(&_iob[1], fmt, ap); }
 EXPORT int CDECL printf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfprintf(&_iob[1], fmt, ap); va_end(ap); return r; }

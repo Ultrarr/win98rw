@@ -120,12 +120,12 @@ static void fill_track(HDC dc, const RECT *r)
     static HBITMAP tile;                /* two pixels bigger than N each way: a copy starts at any phase */
     static COLORREF face, light;
     static int bits;
+    if (rc_empty(r))
+        return;
     if (GetSysColor(COLOR_SCROLLBAR) != GetSysColor(COLOR_BTNFACE)) {
         FillRect(dc, r, sysbrush(COLOR_SCROLLBAR));
         return;
     }
-    if (rc_empty(r))
-        return;
     /* copied from a small bitmap: a fill with a pattern brush takes 40 times as long */
     COLORREF f = GetSysColor(COLOR_BTNFACE), l = GetSysColor(COLOR_BTNHIGHLIGHT);
     int depth = GetDeviceCaps(dc, BITSPIXEL);
@@ -155,7 +155,9 @@ static int pressed_part = -1;       /* while tracking: which part looks pressed 
 static struct wnd *pressed_w;
 static int pressed_bar;
 
-static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int oy, int arrows)
+/* moved: only the thumb has, from t[0] to t[1] along the bar (screen
+ * coordinates), and what it does not uncover is drawn already; else NULL */
+static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int oy, const int *moved)
 {
     RECT a1 = g->r, a2 = g->r, tr = g->r, th = g->r;
     if (g->vert) {
@@ -170,13 +172,20 @@ static void paint_geo(struct wnd *w, int bar, HDC dc, struct geo *g, int ox, int
     rc_off(&a1, -ox, -oy); rc_off(&a2, -ox, -oy); rc_off(&tr, -ox, -oy); rc_off(&th, -ox, -oy);
     int en = g->t1 > g->t0, f = flags_of(w, bar);
     int pp = (pressed_w == w && pressed_bar == bar) ? pressed_part : -1;
+    int arrows = !moved;
+    if (moved) {
+        if (g->vert)
+            tr.top = imax(tr.top, moved[0] - oy), tr.bottom = imin(tr.bottom, moved[1] - oy);
+        else
+            tr.left = imax(tr.left, moved[0] - ox), tr.right = imin(tr.right, moved[1] - ox);
+    }
     /* the thumb covers its part: not drawn twice */
     RECT part = tr;
     if (en) {
-        if (g->vert) part.bottom = th.top; else part.right = th.left;
+        if (g->vert) part.bottom = imin(part.bottom, th.top); else part.right = imin(part.right, th.left);
         fill_track(dc, &part);
         part = tr;
-        if (g->vert) part.top = th.bottom; else part.left = th.right;
+        if (g->vert) part.top = imax(part.top, th.bottom); else part.left = imax(part.left, th.right);
     }
     fill_track(dc, &part);
     if (arrows && !rc_empty(&a1)) {
@@ -200,14 +209,16 @@ static void paint_bar(struct wnd *w, int bar, int only)
         return;
     SCROLLINFO *s = info(w, bar);
     geometry(w, bar, &g, pressed_w == w && pressed_bar == bar && pressed_part == SB_THUMBTRACK ? s->nTrackPos : s->nPos);
-    int client = bar == SB_CTL, arrows = 1;
+    int client = bar == SB_CTL, was[2], moved = 0;
     if (!client) {
         int v = bar == SB_VERT, seen = 1 + (flags_of(w, bar) & 3) + (g.t1 > g.t0 ? 0x80 : 0);
         short t0 = (short)(g.t0 - g.a0), t1 = (short)(g.t1 - g.a0);
         if (only && pressed_w != w && seen == w->sbseen[v]) {
             if (t0 == w->sbthumb[v][0] && t1 == w->sbthumb[v][1])
                 return;
-            arrows = 0;
+            moved = 1;
+            was[0] = g.a0 + w->sbthumb[v][0];
+            was[1] = g.a0 + w->sbthumb[v][1];
         }
         w->sbseen[v] = (unsigned char)seen;
         w->sbthumb[v][0] = t0;
@@ -216,7 +227,7 @@ static void paint_bar(struct wnd *w, int bar, int only)
     HDC dc = dc_cache_for(w, client);
     gdi_cursor(mouse_x, mouse_y, 0);
     int ox = client ? w->cr.left : w->wr.left, oy = client ? w->cr.top : w->wr.top;
-    paint_geo(w, bar, dc, &g, ox, oy, arrows);
+    paint_geo(w, bar, dc, &g, ox, oy, moved ? was : NULL);
     DeleteDC(dc);
 }
 void sb_paint(struct wnd *w, int bar) { paint_bar(w, bar, 0); }
