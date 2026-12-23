@@ -478,66 +478,11 @@ static void arrange_area(HWND parent, const RECT *r, RECT *a)
         SystemParametersInfoA(SPI_GETWORKAREA, 0, a, 0);
 }
 
-/* a maximized one is restored; one without a sizing border keeps its size */
-static void arrange_one(HWND h, int x, int y, int cx, int cy)
-{
-    if (IsZoomed(h))
-        ShowWindow(h, SW_RESTORE);
-    SetWindowPos(h, NULL, x, y, cx, cy, SWP_NOACTIVATE | SWP_NOZORDER |
-                 (GetWindowLongA(h, GWL_STYLE) & WS_THICKFRAME ? 0 : SWP_NOSIZE));
-}
+/* from one title bar to the next */
+int arrange_step(void) { return GetSystemMetrics(SM_CYSIZE) + GetSystemMetrics(SM_CYFRAME); }
 
-EXPORT WORD WINAPI CascadeWindows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids)
-{
-    HWND list[64];
-    RECT a;
-    int k = arrange_list(parent, how, n, kids, list, 64);
-    arrange_area(parent, r, &a);
-    int step = GetSystemMetrics(SM_CYCAPTION) + GetSystemMetrics(SM_CYDLGFRAME);
-    int w = (a.right - a.left) * 3 / 4, h = (a.bottom - a.top) * 3 / 4, x = a.left, y = a.top;
-    for (int i = 0; i < k; i++) {
-        HWND at = list[k - 1 - i];      /* from the lowest one */
-        if (x + w > a.right)
-            x = a.left;
-        if (y + h > a.bottom)
-            y = a.top;
-        arrange_one(at, x, y, w, h);
-        x += step;
-        y += step;
-    }
-    return (WORD)k;
-}
+#define ARRANGED (SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOCOPYBITS)
 
-EXPORT WORD WINAPI TileWindows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids)
-{
-    HWND list[64];
-    RECT a;
-    int k = arrange_list(parent, how, n, kids, list, 64);
-    if (!k)
-        return 0;
-    arrange_area(parent, r, &a);
-    /* columns, filled from the top; the last ones have one more. The square
-     * root of the number, cut, is the number of columns, or without
-     * MDITILE_HORIZONTAL of the rows. */
-    int root = 1;
-    while ((root + 1) * (root + 1) <= k)
-        root++;
-    int cols = how & MDITILE_HORIZONTAL ? root : k / root;
-    int w = (a.right - a.left) / cols;
-    for (int c = 0, i = 0; c < cols; c++) {
-        int rows = k / cols + (c >= cols - k % cols);
-        int h = (a.bottom - a.top) / rows;
-        for (int r = 0; r < rows; r++, i++)
-            arrange_one(list[i], a.left + c * w, a.top + r * h, w, h);
-    }
-    return (WORD)k;
-}
-
-EXPORT WORD WINAPI CascadeChildWindows(HWND parent, UINT how) { return CascadeWindows(parent, how, NULL, 0, NULL); }
-EXPORT WORD WINAPI TileChildWindows(HWND parent, UINT how) { return TileWindows(parent, how, NULL, 0, NULL); }
-
-/* minimized children in a row along the bottom of the parent, left to
- * right, wrapping upwards */
 /* The k-th place for a minimized window in area: from the corner ARW_*
  * names, along the row or up the column, then the next one */
 void icon_slot(const RECT *area, int k, POINT *p)
@@ -558,26 +503,98 @@ void icon_slot(const RECT *area, int k, POINT *p)
     p->y = how & ARW_STARTTOP ? area->top + vgap + row * (h + vgap) : area->bottom - (row + 1) * (h + vgap);
 }
 
-/* the minimized children of parent back in line; how many there are */
-EXPORT UINT WINAPI ArrangeIconicWindows(HWND parent)
+/* The minimized children back in line, in the order they lie in: the rows
+ * from the bottom up, each from the left; how many there are */
+static UINT arrange_icons(struct wnd *p, HDWP *d)
 {
-    struct wnd *p = W(parent);
-    UINT n = 0;
-    if (!p)
-        return 0;
+    struct wnd *in[64];
+    int n = 0;
     RECT a;
     if (p == desktop)
         SystemParametersInfoA(SPI_GETWORKAREA, 0, &a, 0);
     else
-        GetClientRect(parent, &a);
-    for (struct wnd *w = p->child; w; w = w->next)
+        GetClientRect(p->h, &a);
+    for (struct wnd *w = p->child; w && n < 64; w = w->next)
         if (w->iconic && ISVIS(w) && !PARKED(w)) {
-            POINT at;
-            icon_slot(&a, (int)n++, &at);
-            SetWindowPos(w->h, NULL, at.x, at.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            int i = n++;
+            for (; i > 0 && (w->wr.top > in[i - 1]->wr.top || (w->wr.top == in[i - 1]->wr.top && w->wr.left < in[i - 1]->wr.left)); i--)
+                in[i] = in[i - 1];
+            in[i] = w;
         }
+    for (int i = 0; i < n; i++) {
+        POINT at;
+        icon_slot(&a, i, &at);
+        *d = DeferWindowPos(*d, in[i]->h, NULL, at.x, at.y, GetSystemMetrics(SM_CXMINIMIZED), GetSystemMetrics(SM_CYMINIMIZED), ARRANGED);
+    }
+    return (UINT)n;
+}
+
+EXPORT UINT WINAPI ArrangeIconicWindows(HWND parent)
+{
+    struct wnd *p = W(parent);
+    if (!p)
+        return 0;
+    HDWP d = BeginDeferWindowPos(8);
+    UINT n = arrange_icons(p, &d);
+    EndDeferWindowPos(d);
     return n;
 }
+
+/* Cascade or tile, as Windows 98 SE does (docs/testing/win32.md, "MDI
+ * windows"). Without a rectangle the minimized ones are put in line first
+ * and their row stays free. A maximized one is restored; one without a
+ * sizing border keeps its size. */
+WORD arrange_windows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids, int tile)
+{
+    HWND list[64];
+    RECT a, at;
+    int k = arrange_list(parent, how, n, kids, list, 64);
+    if (!k)
+        return 0;
+    for (int i = 0; i < k; i++)
+        if (IsZoomed(list[i]))
+            ShowWindow(list[i], SW_RESTORE);
+    arrange_area(parent, r, &a);
+    HDWP d = BeginDeferWindowPos(k);
+    if (!r && parent && arrange_icons(W(parent), &d))
+        a.bottom -= GetSystemMetrics(SM_CYMINIMIZED);
+    /* columns, filled from the top; the last ones have one more. The square
+     * root of the number, cut, is the number of columns, or without
+     * MDITILE_HORIZONTAL of the rows. */
+    int root = 1, w = a.right - a.left, h = a.bottom - a.top;
+    while ((root + 1) * (root + 1) <= k)
+        root++;
+    int cols = how & MDITILE_HORIZONTAL ? root : k / root;
+    /* as many steps as three times their height fits into the area */
+    int step = arrange_step(), steps = imax(h / (3 * step), 0);
+    for (int i = 0, c = 0, row = 0; i < k; i++) {
+        HWND x = list[tile ? i : k - 1 - i];    /* the cascade begins with the lowest */
+        if (tile) {
+            int rows = k / cols + (c >= cols - k % cols);
+            rc_set(&at, c * (w / cols), row * (h / rows), w / cols, h / rows);
+            if (++row == rows)
+                row = 0, c++;
+        } else
+            rc_set(&at, i % (steps + 1) * step, i % (steps + 1) * step, w - steps * step, h - steps * step);
+        d = DeferWindowPos(d, x, NULL, a.left + at.left, a.top + at.top, at.right, at.bottom,
+                           ARRANGED | (GetWindowLongA(x, GWL_STYLE) & WS_THICKFRAME ? 0 : SWP_NOSIZE));
+    }
+    EndDeferWindowPos(d);
+    return (WORD)k;
+}
+
+EXPORT WORD WINAPI CascadeWindows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids)
+{
+    return arrange_windows(parent, how, r, n, kids, 0);
+}
+
+EXPORT WORD WINAPI TileWindows(HWND parent, UINT how, const RECT *r, UINT n, const HWND *kids)
+{
+    return arrange_windows(parent, how, r, n, kids, 1);
+}
+
+EXPORT WORD WINAPI CascadeChildWindows(HWND parent, UINT how) { return CascadeWindows(parent, how, NULL, 0, NULL); }
+EXPORT WORD WINAPI TileChildWindows(HWND parent, UINT how) { return TileWindows(parent, how, NULL, 0, NULL); }
 
 /* ------------------------------------------- ChangeMenu (Windows 3.0) */
 EXPORT BOOL WINAPI ChangeMenuA(HMENU m, UINT cmd, LPCSTR item, UINT cmdins, UINT f)

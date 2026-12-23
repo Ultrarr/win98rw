@@ -189,6 +189,14 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             SendMessageA(GetParent(h), WM_CONTEXTMENU, wp, lp);
         return 0;
     case WM_SYSCHAR:
+        if (wp == '-')                  /* the system menu of the MDI child it is in */
+            for (struct wnd *k = w; ISCHILD(k); k = k->parent)
+                if (k->parent->mdi) {
+                    if (!(k->style & WS_SYSMENU))
+                        break;          /* its frame's menu bar has it */
+                    SendMessageA(k->h, WM_SYSCOMMAND, SC_KEYMENU, '-');
+                    return 0;
+                }
         if (wp != VK_RETURN && wp != VK_ESCAPE && wp != VK_TAB)
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, (LPARAM)(u8)wp);
         return 0;

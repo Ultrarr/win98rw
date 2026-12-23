@@ -11,6 +11,8 @@ EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD s
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
     HWND made;
+    if ((ex & WS_EX_MDICHILD) && !(style & WS_CHILD) && menu && !IsMenu(menu))
+        return NULL;                    /* the ID is only for a child */
     if ((ex & WS_EX_MDICHILD) && mdi_create_ex(ex, cname, title, style, x, y, cx, cy, hparent, inst, param, &made))
         return made;
     return create_window(ex, cname, title, style, x, y, cx, cy, hparent, menu, inst, param);
@@ -414,6 +416,8 @@ static void icon_place(struct wnd *w, POINT *p)
     rc_off(&a, -a.left, -a.top);
     if (w->parent == desktop)
         SystemParametersInfoA(SPI_GETWORKAREA, 0, &a, 0);
+    else if (w->parent->mdi && (w->parent->style & WS_HSCROLL))
+        a.bottom += GetSystemMetrics(SM_CYHSCROLL);     /* the bar of an MDI client comes and goes */
     for (int k = 0; k < 256; k++) {
         struct wnd *s;
         icon_slot(&a, k, p);
@@ -457,7 +461,14 @@ static void minimize(struct wnd *w, int cmd, int show)
     icon_place(w, &at);
     SetWindowPos(h, stay ? HWND_TOP : HWND_BOTTOM, at.x, at.y, GetSystemMetrics(SM_CXMINIMIZED),
                  GetSystemMetrics(SM_CYMINIMIZED), SWP_STATE | (show ? SWP_SHOWWINDOW : 0) |
-                 (stay ? 0 : SWP_NOACTIVATE | (ISCHILD(w) ? SWP_NOZORDER : 0)));
+                 (stay ? 0 : SWP_NOACTIVATE | (ISCHILD(w) && !w->next ? SWP_NOZORDER : 0)));
+    /* SW_MINIMIZE and CreateWindow activate the topmost of a child's siblings */
+    if ((cmd == SW_MINIMIZE || !show) && (w = W(h)) != NULL && ISCHILD(w) && w->parent != desktop)
+        for (struct wnd *s = w->parent->child; s; s = s->next)
+            if (ISVIS(s)) {
+                SendMessageA(s->h, WM_CHILDACTIVATE, 0, 0);
+                break;
+            }
     if (cmd == SW_MINIMIZE && was_active && (w = W(h)) != NULL && w == active_w)
         activate_next(w);
 }
@@ -491,7 +502,7 @@ static void restore(struct wnd *w, UINT flags)
     vis_gen++;
     SetWindowPos(h, HWND_TOP, w->normal.left, w->normal.top, w->normal.right - w->normal.left,
                  w->normal.bottom - w->normal.top, SWP_FRAMECHANGED | 0x8000 | (iconic ? SWP_NOCOPYBITS : 0) |
-                 (ISVIS(w) ? 0 : SWP_SHOWWINDOW) | flags);
+                 (ISVIS(w) ? 0 : SWP_SHOWWINDOW) | (ISCHILD(w) && (flags & SWP_NOACTIVATE) ? SWP_NOZORDER : 0) | flags);
     if (iconic && W(h))
         reopened(h);
 }
