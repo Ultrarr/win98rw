@@ -591,6 +591,7 @@ static void visible(struct dc *d, struct area *e)
 
 void dc_update(struct dc *d)
 {
+    d->bands_kind = 0;
     if (d->rec)
         area_rect(&d->eff, 0, 0, 0, 0);
     else
@@ -614,10 +615,11 @@ static struct dc *dc_alloc(void)
             return NULL;
         area_init(&d->clip);
         area_init(&d->eff);
+        area_init(&d->bands);
         d->part = NULL;
     }
     memset(d, 0, __builtin_offsetof(struct dc, vis));
-    d->vis.n = d->clip.n = d->eff.n = 0;
+    d->vis.n = d->clip.n = d->eff.n = d->bands_kind = 0;
     return d;
 }
 
@@ -654,6 +656,7 @@ static void dc_free(struct dc *d)
     }
     area_free(&d->clip);
     area_free(&d->eff);
+    area_free(&d->bands);
     mem_free(d);
 }
 

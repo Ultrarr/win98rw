@@ -800,6 +800,210 @@ static int thin_phase(int k, long long n, int flip, long long from)
     return (int)(flip ? k - 8 * fdiv(k + n - from, 4) + n : k - 8 * fdiv(k + from, 4));
 }
 
+/* The visible part of a DC as the clipping of lines sees it: bands with as
+ * few rectangles as possible. Of a part of more than 8 squares (bands by
+ * the rectangles of the fullest one) Windows 98 clips lines in another way:
+ * BANDS_MANY, thin_many. */
+const struct area *line_bands(struct dc *d)
+{
+    if (d->bands_kind)
+        return d->bands_kind == BANDS_EFF ? &d->eff : &d->bands;
+    d->bands_kind = BANDS_EFF;
+    if (d->eff.n < 2)
+        return &d->eff;
+    struct area *b = &d->bands;
+    const RECT *e = d->eff.r;
+    int n = d->eff.n, sorted = 1;
+    b->n = 0;
+    for (int i = 1; i < n && sorted; i++)
+        sorted = e[i].top >= e[i - 1].bottom ||
+                 (e[i].top == e[i - 1].top && e[i].bottom == e[i - 1].bottom && e[i].left > e[i - 1].right);
+    if (sorted) {
+        if (!area_room(b, n))
+            return &d->eff;
+        for (int i = 0, above = 0, band = 0; i < n; ) {
+            int top = e[i].top;
+            for (; i < n && e[i].top == top; i++)
+                b->r[b->n++] = e[i];
+            area_band(b, &above, &band);
+        }
+    } else {                            /* seen in the order of the windows */
+        for (int i = 0; i < n; i++)
+            if (!area_combine_rect(b, e[i].left, e[i].top, e[i].right, e[i].bottom, RGN_OR))
+                return &d->eff;
+    }
+    int bands = 0, most = 0;
+    for (int i = 0, k; i < b->n; i = k, bands++) {
+        for (k = i + 1; k < b->n && b->r[k].top == b->r[i].top; k++) ;
+        most = imax(most, k - i);
+    }
+    d->bands_kind = bands * most > 8 ? BANDS_MANY : BANDS_FEW;
+    return b;
+}
+
+static const RECT *bands_hit(const struct area *a, const RECT *r, int x, int y)
+{
+    if (r && rc_in(r, x, y))
+        return r;
+    for (r = a->r; r < a->r + a->n; r++)
+        if (rc_in(r, x, y))
+            return r;
+    return NULL;
+}
+
+/* A line that is walked pixel by pixel from its own start */
+struct walk {
+    const struct area *a;
+    const RECT *r;                      /* the last rectangle hit */
+    int along, down, side;              /* steps on x; to greater y; where a line on y goes from its top end */
+    int x, y, sx, sy;                   /* the pixel, and the steps along and across */
+    int rem, inc, den;                  /* the fraction of the shorter side: inc has the walk's sign */
+};
+
+static void walk_on(struct walk *w)
+{
+    if (w->along)
+        w->x += w->sx;
+    else
+        w->y += w->sy;
+    w->rem += w->inc;
+    int over = w->rem >= w->den ? 1 : w->rem < 0 ? -1 : 0;
+    w->rem -= over * w->den;
+    if (w->along)
+        w->y += over;
+    else
+        w->x += over * w->side;
+}
+/* the pixel and what a step reaches from it are inside the last rectangle */
+static int walk_inner(const struct walk *w)
+{
+    const RECT *r = w->r;
+    return w->x > r->left && w->x < r->right - 1 && w->y > r->top && w->y < r->bottom - 2;
+}
+/* as far from this pixel as from its neighbour across */
+static int walk_tie(const struct walk *w) { return w->rem == w->den - 1; }
+static int walk_in(struct walk *w, int x, int y)
+{
+    const RECT *r = w->r, *end = w->a->r + w->a->n;
+    if (r && rc_in(r, x, y))
+        return 1;
+    if (r && y >= r->top && y < r->bottom) {    /* the same band: from there to the side */
+        int top = r->top;
+        if (x >= r->right)
+            while (r + 1 < end && r[1].top == top && x >= r[1].left)
+                r++;
+        else
+            while (r > w->a->r && r[-1].top == top && x < r->left)
+                r--;
+    } else {
+        for (r = w->a->r; r < end && !rc_in(r, x, y); r++) ;
+        if (r == end)
+            return 0;
+    }
+    if (!rc_in(r, x, y))
+        return 0;
+    w->r = r;
+    return 1;
+}
+/* where the clipping of a line along x takes the pixel to be */
+static int walk_row(const struct walk *w) { return w->y + (w->along && walk_tie(w)); }
+
+/* A line in a visible part of many rectangles (docs/cleanroom/pens.md, "Many
+ * clip rectangles"). Pixels that follow each other are one run whatever
+ * rectangles they are in, but for a step across a corner that is not
+ * visible. The style begins anew in each run, and some of its ends that lie
+ * half way between two pixels are left out. dx, dy: from the start; n: the longer
+ * one, up to 2^28. */
+static void thin_many(struct stroke *s, const struct area *a, int x0, int y0, int dx, int dy, int n)
+{
+    struct dc *d = s->d;
+    struct surf *sf = d->s;
+    struct walk w;
+    int flip = dx < 0, t, end = n;
+    w.a = a;
+    w.r = NULL;
+    w.along = iabs(dx) >= iabs(dy);
+    w.down = dy > 0;
+    w.side = (dx < 0) == (dy < 0) ? 1 : -1;
+    w.sx = flip ? -1 : 1;
+    w.sy = w.down ? 1 : -1;
+    w.den = 2 * n;
+    /* the pixels in the box, and one before to see where the first run begins */
+    if (w.along) {
+        t = flip ? x0 - (s->vx1 - 1) : s->vx0 - x0;
+        end = imin(end, (flip ? x0 - s->vx0 : s->vx1 - 1 - x0) + 1);
+    } else {
+        t = w.down ? s->vy0 - y0 : y0 - (s->vy1 - 1);
+        end = imin(end, (w.down ? s->vy1 - 1 - y0 : y0 - s->vy0) + 1);
+    }
+    t = imax(t - 1, 0);
+    if (t >= end)
+        return;
+    /* Along x the fraction is counted from the left end, along y from the
+     * top one; from there it is a step number j. */
+    int back = w.along ? flip : !w.down;
+    long long j = back ? (long long)n - t : t, num, first;
+    int each = w.along ? (flip ? -2 * dy : 2 * dy) : 2 * iabs(dx);
+    num = (long long)each * j + n - 1;
+    first = fdiv(num, w.den);
+    w.rem = (int)(num - first * w.den);
+    w.inc = back ? -each : each;
+    if (w.along) {
+        w.x = x0 + w.sx * t;
+        w.y = (flip ? y0 + dy : y0) + (int)first;
+    } else {
+        w.y = y0 + w.sy * t;
+        w.x = (w.down ? x0 : x0 + dx) + w.side * (int)first;
+    }
+    u32 mask = s->mask, all = sf->bpp == 32 ? 0xFFFFFFFF : bpp_mask(sf->bpp);
+    int joined = 0;                     /* the run begins at a corner */
+    while (t < end) {
+        if (!walk_in(&w, w.x, walk_row(&w))) {
+            walk_on(&w);
+            t++;
+            joined = 0;
+            continue;
+        }
+        struct walk o = w;
+        int from = t, to = t, tie = walk_tie(&w), cut = 0;
+        if (tie && t && (w.along ? w.down : !joined && (w.down || !walk_in(&w, w.x + w.side, w.y)))) {
+            walk_on(&o);                /* the first pixel is not drawn */
+            from++;
+        }
+        for (;;) {                      /* to the last pixel of the run */
+            while (t + 1 < end && walk_inner(&w)) {
+                walk_on(&w);
+                to = ++t;
+            }
+            struct walk was = w;
+            int y = walk_row(&w), last = !w.along && walk_tie(&w) && !walk_in(&w, w.x + w.side, w.y);
+            walk_on(&w);
+            if (++t >= n)
+                break;
+            int y1 = walk_row(&w);
+            if (t >= end || !walk_in(&w, w.x, y1)) {
+                cut = last;
+                joined = 0;
+                break;
+            }
+            if (was.x != w.x && y != y1 && (!walk_in(&w, was.x, y1) || (w.along && !walk_in(&w, w.x, y)))) {
+                joined = 1;
+                break;
+            }
+            to = t;
+        }
+        to -= cut;
+        u32 at = (u32)(from - 8 * ((flip ? to : from) >> 2));
+        for (; from <= to; from++, at++, walk_on(&o)) {
+            int on = mask >> (at & 31) & 1;
+            if ((!on && !s->opaque) || !walk_in(&o, o.x, o.y))
+                continue;
+            u32 v = on ? s->fg : s->bg;
+            px_put(sf, o.x, o.y, d->rop2 == R2_COPYPEN ? v : rop2_apply(d->rop2, v, px_get(sf, o.x, o.y)) & all);
+        }
+    }
+}
+
 static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     if (s->t) {
@@ -830,6 +1034,18 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
         return;
     }
     wait_chip(s);
+    const struct area *vis = &s->d->eff;
+    if (vis->n > 1 && (mask != 0xFFFFFFFF || vis->n > 5)) {     /* fewer are never many */
+        vis = line_bands(s->d);
+        if (s->d->bands_kind == BANDS_MANY && n < 0x10000000) {
+            const RECT *r = bands_hit(vis, NULL, x0, y0);
+            if (!r || !rc_in(r, x1, y1)) {
+                thin_many(s, vis, x0, y0, x1 - x0, y1 - y0, (int)n);
+                return;
+            }
+            K = 0;                      /* each line begins the style anew */
+        }
+    }
     /* Pixel i is i steps along the longer side. Across it is off by
      * floor((2 * m * i + n - 1) / 2n), m the shorter side: on x lines
      * m has dy's sign, on y lines the steps are counted from the top end
@@ -886,7 +1102,7 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
     int count = (int)(i1 - i0) + 1;
     struct dc *d = s->d;
     struct surf *sf = d->s;
-    const RECT *r = gdi_hit(d, NULL, x, y);
+    const RECT *r = bands_hit(vis, NULL, x, y);
     int copy = d->rop2 == R2_COPYPEN, bypp = sf->bpp / 8;
     if (r && (copy || mask == 0xFFFFFFFF) && bypp && bypp != 3) {
         /* all in one visible rectangle: a store per pixel, or for a raster
@@ -918,7 +1134,7 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
                     WALK(u32, PUT)                                      \
             } while (0)
             if (!copy) {
-                u32 all = bpp_mask(sf->bpp), flip0 = rop2_apply(d->rop2, v, 0) & all;
+                u32 all = sf->bpp == 32 ? 0xFFFFFFFF : bpp_mask(sf->bpp), flip0 = rop2_apply(d->rop2, v, 0) & all;
                 u32 keep = (rop2_apply(d->rop2, v, all) & all) ^ flip0;
                 v = flip0;
                 ALL_DEPTHS(COMBINED);
@@ -937,10 +1153,10 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
             return;
         }
     }
-    u32 at = 0, all = bpp_mask(sf->bpp);
+    u32 at = 0, all = sf->bpp == 32 ? 0xFFFFFFFF : bpp_mask(sf->bpp);
     const RECT *in = NULL;              /* the rectangle that at counts for */
     for (;; i0++) {
-        r = gdi_hit(d, r, x, y);
+        r = bands_hit(vis, r, x, y);
         if (r && r != in) {
             in = r;
             at = (u32)(thin_phase(K, n, flip, i0) + step * i0);

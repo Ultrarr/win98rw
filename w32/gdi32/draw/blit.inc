@@ -1135,6 +1135,17 @@ static int blit_scratch(struct dc *dd, int dx, int dy, int dw, int dh, const str
     return 1;
 }
 
+/* The two have the same colours for their indexes, which are copied as they
+ * are then: a colour that is in the table twice keeps its own index. SE does
+ * so with tables of 8 bits, and looks the colours up in those of 4. */
+static int same_table(const struct surf *a, const struct surf *b)
+{
+    if (a->bpp != b->bpp || a->bpp > 8 || a->pal_is_screen != b->pal_is_screen)
+        return 0;
+    return a->pal_is_screen ||
+           (a->bpp == 8 && (a == b || (a->npal == b->npal && !memcmp(a->pal, b->pal, (unsigned)a->npal * 4))));
+}
+
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
  * on dd (all surface coordinates; negative sizes mirror) */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -1161,7 +1172,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         return;
     }
     int same_size = dw == sw && dh == sh && !fx && !fy;
-    int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
+    int raw = same_table(src, ds) ||
               (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
     if (drv_on && !(src->is_screen && ds->is_screen) && !(part && part->rows))
         blit_weigh(dd, dx, dy, dw, dh, src, sx, sy, code, raw && same_size);

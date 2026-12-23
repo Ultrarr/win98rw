@@ -702,8 +702,6 @@ static void combine_rect(struct surf *s, const RECT *r, u32 solid, const struct 
         break;
     }
     u32 a = rop->k[1] ^ (p & rop->k[5]), v = rop->k[0] ^ (p & rop->k[4]);
-    if (s->bpp == 32)                   /* the fourth byte is kept 0 */
-        a &= 0xFFFFFF, v &= 0xFFFFFF;
     combine_bits(s, r->left * s->bpp, r->right * s->bpp, r->top, r->bottom, a, v);
 }
 
@@ -1135,9 +1133,8 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
 void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part *part)
 {
     u32 code = rop >> 16 & 0xFF;
-    if (code == 0x00) { fill_rect(d, rc, px_color(d->s, RGB(0, 0, 0)), R2_COPYPEN); return; }
-    if (code == 0xFF) {                 /* every bit, the spare one of RGB555 too */
-        fill_rect(d, rc, d->s->bpp == 16 ? 0xFFFF : px_color(d->s, RGB(255, 255, 255)), R2_COPYPEN);
+    if (code == 0x00 || code == 0xFF) { /* every bit, whatever colour an index has: RGB555's spare one too */
+        fill_rect(d, rc, code ? ~0u >> (d->s->bpp < 32 ? 32 - d->s->bpp : 0) : 0, R2_COPYPEN);
         return;
     }
     struct brush_fill f;
