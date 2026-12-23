@@ -1271,7 +1271,7 @@ with its handle, a program that ended with the clipboard open kept it closed to 
 
 GUITEST check 12 ([fieldmenu.c](../../tests/guitest/fieldmenu.c)) opens the menu for 26 kinds of
 content and style, at several points, by messages and by real keys and clicks. It records the
-items, the place, and what the control and its parent hear. The checksums of its seven groups are those of Windows 98 SE.
+items, the place, and what the control and its parent hear. The checksums of its eight groups are those of Windows 98 SE.
 `make build/FLDMENU.EXE` builds the check alone. On SE run it from StartUp, require `FLDMENU: done` and
 compare the logs. The line after `every message` is for reading only and differs.
 
@@ -1295,6 +1295,10 @@ compare the logs. The line after `every message` is for reading only and differs
   `WM_INITMENUPOPUP` or `WM_COMMAND`. The right button chooses too.
 - Ctrl+X, C, V, Z, Shift+Delete, Shift+Insert, Ctrl+Insert and Alt+Backspace send the control the same messages, and
   `WM_CUT` sends `WM_COPY`. A program that watches for those messages sees every way.
+
+A program that ends with a menu open (Ctrl+Alt+Del, a failure) takes only its own menu along. The state of the open
+menu is shared by all programs and lies on the stack of the thread that runs it, so
+`menu_end` ([menu.c](../../w32/user32/menu.c)) drops it with that process or thread. The check ends GUITEST `/M` this way and then opens a menu.
 
 Found on the way in every popup menu: the window that had the mouse captured does not get it back, the owner hears
 `WM_CAPTURECHANGED` at the end, `WM_MENUSELECT` has `MF_MOUSESELECT` for the mouse, and the Enter that

@@ -42,6 +42,7 @@ void test_fields(void);
 
 /* fieldmenu.c */
 void test_field_menu(void);
+void menu_child_main(void);
 
 /* clicks.c */
 void test_clicks(void);
