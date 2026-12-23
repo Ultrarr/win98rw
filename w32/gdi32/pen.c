@@ -888,36 +888,50 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
     struct surf *sf = d->s;
     const RECT *r = gdi_hit(d, NULL, x, y);
     int copy = d->rop2 == R2_COPYPEN, bypp = sf->bpp / 8;
-    if (r && copy && (s->opaque || mask == 0xFFFFFFFF) && bypp && bypp != 3) {
-        /* all in one visible rectangle: a store per pixel */
+    if (r && (copy || mask == 0xFFFFFFFF) && bypp && bypp != 3) {
+        /* all in one visible rectangle: a store per pixel, or for a raster
+         * operation, which is q & keep ^ flip then, a read as well */
         int off = (int)fdiv(err + inc * (count - 1), den);
         if (rc_in(r, x + px * (count - 1) + qx * off, y + py * (count - 1) + qy * off)) {
             u8 *p = sf->bits + y * sf->pitch + x * bypp;
             int every = py * sf->pitch + px * bypp, more = every + qy * sf->pitch + qx * bypp;
             u32 v = s->fg, bg = s->bg, at = (u32)(thin_phase(K, n, flip, i0) + step * i0);
-#define WALK(T, V)                                                      \
+#define WALK(T, PUT)                                                    \
             for (;;) {                                                  \
-                *(T *)p = (T)(V);                                       \
+                PUT(T);                                                 \
                 if (!--count)                                           \
                     break;                                              \
                 e += de;                                                \
                 if (e >= full) { e -= full; p += more; }                \
                 else p += every;                                        \
             }
-#define STYLED (at += (u32)step, mask >> ((at - (u32)step) & 31) & 1 ? v : bg)
-            if (mask != 0xFFFFFFFF) {
-                if (bypp == 1)
-                    WALK(u8, STYLED)
-                else if (bypp == 2)
-                    WALK(u16, STYLED)
-                else
-                    WALK(u32, STYLED)
-            } else if (bypp == 1)
-                WALK(u8, v)
-            else if (bypp == 2)
-                WALK(u16, v)
+#define SOLID(T) (*(T *)p = (T)v)
+#define COMBINED(T) (*(T *)p = (T)((*(T *)p & keep) ^ v))
+#define STYLED(T) (*(T *)p = (T)(at += (u32)step, mask >> ((at - (u32)step) & 31) & 1 ? v : bg))
+#define DASHES(T) do { if (mask >> (at & 31) & 1) *(T *)p = (T)v; at += (u32)step; } while (0)
+#define ALL_DEPTHS(PUT) do {                                            \
+                if (bypp == 1)                                          \
+                    WALK(u8, PUT)                                       \
+                else if (bypp == 2)                                     \
+                    WALK(u16, PUT)                                      \
+                else                                                    \
+                    WALK(u32, PUT)                                      \
+            } while (0)
+            if (!copy) {
+                u32 all = bpp_mask(sf->bpp), flip0 = rop2_apply(d->rop2, v, 0) & all;
+                u32 keep = (rop2_apply(d->rop2, v, all) & all) ^ flip0;
+                v = flip0;
+                ALL_DEPTHS(COMBINED);
+            } else if (mask == 0xFFFFFFFF)
+                ALL_DEPTHS(SOLID);
+            else if (s->opaque)
+                ALL_DEPTHS(STYLED);
             else
-                WALK(u32, v)
+                ALL_DEPTHS(DASHES);
+#undef ALL_DEPTHS
+#undef DASHES
+#undef COMBINED
+#undef SOLID
 #undef STYLED
 #undef WALK
             return;

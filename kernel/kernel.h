@@ -103,7 +103,8 @@ int mm_map_user(uptr lin, u32 phys, int writable);  /* 0 if no memory */
 int mm_is_device(u32 lin, u32 n);
 u32 mm_page_flags(uptr lin);
 void mm_remap(uptr lin, u32 phys, u32 flags);
-int mm_window(uptr lin, u32 phys, u32 step, u32 n);      /* a bank of video memory */
+u32 *mm_ptes(uptr lin);                                 /* the page table that lin is in */
+void mm_flush(void);                                    /* the CPU forgets its page table entries */
 int mm_map_user_cache(uptr lin, u32 phys, u32 cache);   /* writable, PTE bits PWT/PCD from cache */
 int mm_block_move(u32 dst, u32 src, u32 n);           /* INT 15h AH=87h for V86 code */
 u32 mm_unmap(uptr lin);                     /* returns the frame, or 0 */

@@ -1025,9 +1025,11 @@ in all 16 raster operations of a pen:
 - S3MM.DRV draws every line with the chip. Where a line runs between two pixels
   the chip decides some ties differently from [GDI's rule](pens.md#lines-one-pixel-wide), and a level
   line to the left also gets its end point. SE's pictures have these pixels, and so do ours. CIRRUSMM.DRV
-  gives all lines to the engine: the GD5429 has no line engine. The
+  gives all lines but upright ones to the engine: the GD5429 has no line engine. The
   [3dfx chips](3dfx.md#6-lines) decide a tie towards the line's start.
-- Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens and arcs stay in GDI32.
+- Where the driver does not draw lines, level and upright ones are fills. CIRRUSMM.DRV refuses fills up to
+  8 pixels wide, but has the chip draw an upright line in `OS_POLYLINE`, so on a banked card
+  a fill one pixel wide and at least 80 rows high goes there (`drv_upright`). Shorter ones are quicker by the CPU. Dashed and wide pens and arcs stay in GDI32.
 
 ### Rectangles and ellipses through the driver
 

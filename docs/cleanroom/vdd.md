@@ -798,11 +798,20 @@ address that faults again within four faults gets a window around the nearest
 multiple of 16 KiB, which holds both halves of the operand. The two windows may
 then overlap; the pages in both belong to the later one.
 
-A program that draws a tall line on the banked screen faults about every
-51 rows, so the fault is the cost of the line. The kernel answers a not-present fault of
-flat ring 3 code before anything else (`isr_dispatch`), writes the 16 page table entries of
-the window in one pass (`mm_window`) and flushes only those the CPU had used. GR0B
-is written only while its split bit is clear.
+A program that draws a tall line on the banked screen goes through ten banks, so
+the fault is the cost of the line. Our choices:
+
+- `page_fault` in [isr.asm](../../kernel/isr.asm) answers a not-present fault of flat ring 3 code in
+  the range without the frame that other interrupts get.
+- After two faults in a row that went on to the next bank, up or down, a fault moves both windows:
+  to its bank and to the one after it. A jump elsewhere (the next line) keeps that. It ends when a
+  window is wanted that the last fault took away, as for a copy, which needs its source and its
+  destination. A line of 480 rows at 8 bits a pixel then has 5 faults, not 10.
+- The page table entries are written without a look at them, and the CPU's copies go all at once
+  (CR3). One `INVLPG` for each of up to 16 pages took longer.
+- GR0B is written only while its split bit is clear.
+
+`vflattest` counts the faults of lines and copies.
 
 The kernel's display owner may have VFlatD's range as its frame buffer.
 While a full-screen DOS program has the chip and A0000h, all pages of the range
