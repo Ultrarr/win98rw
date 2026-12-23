@@ -496,6 +496,7 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
         /* INT 3: EIP is past it, the record names the instruction (our
          * choice: going on at the context goes on after it) */
         rec.ExceptionCode = EXCEPTION_BREAKPOINT;
+        rec.NumberParameters = 1;       /* as Windows 98; the value is 0 */
         rec.ExceptionAddress = (PVOID)(b->eip - (b->eip && !IsBadReadPtr((void *)(b->eip - 1), 1) &&
                                                  *(u8 *)(b->eip - 1) == 0xCC ? 1 : 2));
         break;

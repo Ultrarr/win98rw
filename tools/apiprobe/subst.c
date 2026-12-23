@@ -59,7 +59,7 @@ static const char *last(DWORD ms)
     }
 }
 
-/* the system's SUBST command (SUBST.EXE of Windows 98, our SUBST.COM) */
+/* win98rw's SUBST command (tools/subst); Windows 98 has none of this name */
 static void command(const char *tail)
 {
     char exe[MAX_PATH], line[MAX_PATH + 40], *part, b[MAX_PATH];
@@ -69,10 +69,8 @@ static void command(const char *tail)
     si.cb = sizeof si;
     si.dwFlags = STARTF_USESHOWWINDOW;
     si.wShowWindow = SW_SHOWMINNOACTIVE;
-    if (!SearchPathA(0, "SUBST.EXE", 0, sizeof exe, exe, &part) && !SearchPathA(0, "SUBST.COM", 0, sizeof exe, exe, &part)) {
-        say("API subst command: none");
+    if (!SearchPathA(0, "SUBST.COM", 0, sizeof exe, exe, &part))
         return;
-    }
     wsprintfA(line, "%s %s", exe, tail);
     DWORD w = 99, code = 99;
     if (CreateProcessA(0, line, 0, 0, FALSE, 0, 0, 0, &si, &pi)) {
