@@ -1021,7 +1021,7 @@ in all 16 raster operations of a pen:
   the chip decides some ties differently from [GDI's rule](pens.md#lines-one-pixel-wide), and a level
   line to the left also gets its end point. SE's pictures have these pixels, and so do ours. CIRRUSMM.DRV
   gives all lines to the engine: the GD5429 has no line engine.
-- Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens, ellipses and arcs stay in GDI32.
+- Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens and arcs stay in GDI32.
 
 ### Rectangles and ellipses through the driver
 
@@ -1030,7 +1030,8 @@ pixel wide or none and a solid or 8×8 brush or none, in all 16 raster operation
 
 - The call is `OS_RECTANGLE` (6) or `OS_ELLIPSE` (7) with two points, once for each visible rectangle. A
   rectangle ends before its second point, an ellipse on it, so GDI32 gives the ellipse right − 1, bottom − 1.
-- A missing pen or brush is a null pointer. Pens and brushes are those of the lines and fills.
+- A missing pen is a null pointer. A missing brush may be one too by the DDK, but CIRRUSMM.DRV then fills a
+  rectangle with the last pattern, so GDI32 gives a realized hollow brush (BS_HOLLOW). Other pens and brushes are those of the lines and fills.
 - A driver that leaves them to the engine is not asked any more after four in a row, as for lines.
 - On the S3 the pictures are SE's, also the corners of a rectangle in XOR and NOT, which the CPU's
   loop drew once and the chip draws twice. Other round rectangles stay in GDI32.
