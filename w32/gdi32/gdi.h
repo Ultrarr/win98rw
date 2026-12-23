@@ -304,6 +304,7 @@ struct area {
 };
 void area_init(struct area *a);
 void area_free(struct area *a);
+int area_room(struct area *a, int n);                      /* for n rectangles in all; 0: no memory */
 int area_put(struct area *a, int l, int t, int r, int b);   /* appended if not empty; 0: no memory */
 void area_band(struct area *a, int *above, int *band);      /* the rectangles appended since *band are a whole band */
 void area_fit(struct area *a);                              /* box from the rectangles */
@@ -486,6 +487,7 @@ struct stroke {
     u32 fg, bg, mask;
     struct brush_fill ink;
     int vx0, vy0, vx1, vy1;
+    const RECT *r;              /* the visible rectangle the last line was in */
     int nn;                     /* the nib (wide pens) */
     POINT nib[16];
     POINT *pts;                 /* wide: the segments' hulls */
@@ -500,10 +502,13 @@ int stroke_driver(struct stroke *s, const POINT *p, int n);   /* a polyline by t
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1);
 void stroke_end(struct stroke *s);
 void stroke_pixel(struct stroke *s, int x, int y);   /* 1-pixel pens */
+void stroke_pixels(struct stroke *s, const POINT *p, int n);
 void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *t);
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f);
 void prepare_shape(struct dc *d, HBRUSH hb, struct brush_fill *f);  /* for shapes and regions: a hatch follows the background mode */
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
+struct span { int x0, x1, y; };
+void gdi_spans(struct dc *d, const struct brush_fill *f, const struct span *v, int n);         /* none over another */
 POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count);   /* mem_free it */
 void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch);
 double gdi_pseudo(double x, double y);
@@ -512,7 +517,7 @@ void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const st
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */
 /* path.c: a path, in 1/16 of a device pixel, relative to the DC's origin */
 struct gpath {
-    int n, cap;
+    int n, cap, lent;           /* lent: p and t are not on the heap */
     POINT *p;
     BYTE *t;                    /* PT_MOVETO / PT_LINETO / PT_BEZIERTO, | PT_CLOSEFIGURE */
 };

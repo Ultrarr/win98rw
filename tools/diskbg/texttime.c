@@ -5,12 +5,7 @@
  * with PROBE=TEXTTIME, on Windows 98 SE from StartUp. With PHASE each
  * operation is a phase of tools/qprof, counted from 1. */
 #include <windows.h>
-
-static void emit(const char *p)
-{
-    for (; *p; ++p)
-        __asm__ volatile ("outb %0, $0xe9" :: "a"(*p));
-}
+#include "opphase.h"
 
 #define LONG_N 30000
 static char *text, *tabbed, *amps;
@@ -75,24 +70,6 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "long-draw", long_draw }, { "long-end", long_end },
 };
 #define NOPS ((int)(sizeof ops / sizeof ops[0]))
-
-/* tools/qprof's marker, MOV EAX, 4D5250xxh: written as code since it is an immediate */
-static void phase(int n)
-{
-#ifdef PHASE
-    static BYTE code[] = { 0xB8, 0, 0x50, 0x52, 0x4D, 0xC3 };
-    static BYTE *at;
-    if (!at) {
-        at = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-        for (int i = 0; i < 32; i++)
-            for (int k = 0; k < 6; k++)
-                at[i * 16 + k] = k == 1 ? (BYTE)i : code[k];
-    }
-    ((void (*)(void))(at + n * 16))();
-#else
-    (void)n;
-#endif
-}
 
 static void run(const char *where, const char *font)
 {

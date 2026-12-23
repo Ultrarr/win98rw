@@ -1226,6 +1226,15 @@ GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `Sc
 them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;
 what is not to be painted has to be the moved pixel or the old one.
 
+### Speed of lists and curves
+
+`make CPU=486 B=build images build/LVTIME.EXE build/CURVTIME.EXE`, then `PROBE=LVTIME scripts/wndgap.sh` and
+`PROBE=CURVTIME scripts/wndgap.sh`, about 20 s each. [LVTIME](../../tools/diskbg/lvtime.c) fills a list view with 1000 items in each of the
+four views, scrolls, paints and selects. [CURVTIME](../../tools/diskbg/curvtime.c) times 24 GDI32 calls (curves, paths, arcs, regions,
+monochrome bitmaps) on the screen and on a 32-bit DIB section. Require `done` and no `FAIL`. Both also run from StartUp on Windows 98 SE;
+compare the DIB section there, since its display driver draws on the screen. Built with `-DPHASE` they mark each operation for
+[qprof](../BENCH.md#where-the-time-goes-profiling). [Results](../BENCH.md#scrolled-lists-and-curves).
+
 ### Lines of an EDIT control
 
 GUITEST check 249 ([edits.c](../../tests/guitest/edits.c)) gives a multi-line EDIT
@@ -1367,7 +1376,7 @@ With `-DMORE=5` added to the compiler's flags it makes five times as many random
 Speed: `make CPU=486 B=build images build/TEXTTIME.EXE`, then `PROBE=TEXTTIME scripts/wndgap.sh`, about 15 s.
 [TEXTTIME](../../tools/diskbg/texttime.c) times 15 operations with labels, ellipses and long texts, in two fonts,
 into the screen and into a bitmap. Require `TEXTTIME done` and no `FAIL`. It also runs from StartUp on Windows 98 SE.
-Built with `-DPHASE` it marks each operation for [qprof](../BENCH.md#profiling).
+Built with `-DPHASE` it marks each operation for [qprof](../BENCH.md#where-the-time-goes-profiling).
 
 The rules of SE that the results show, beyond the documented ones:
 
@@ -1576,11 +1585,15 @@ from the high byte of 32-bit pixels, which GDI32's `BitBlt` clears, and from fun
 
 #### List view
 
-GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in nine groups: styles and
+GUITEST check 266 ([listview.c](../../tests/guitest/listview.c)) does the same for the list view, in eleven groups: styles and
 settings, the places of items in all four views, columns, hit tests, items and their states, mouse and keyboard, label editing, virtual
 lists, and drawing. All its records are the same on SE. Like the tree groups, they are not compared on the system disk, whose window font is higher. `make build/LVTEST.EXE` builds it alone; it is used like
 CCTEST. The letters of the two systems' Courier New differ, so where pixels are compared the labels are
 no-break spaces.
+
+The last two groups scroll lists of 40 items in 17 steps, in the open and with a window over them. After each step the
+pixels have to be those of a full painting. SE scrolls the same way but leaves some old pixels where a state image
+stands out above a small icon, which we do too, and beside the state images of a report, which we do not: the sum of the last group is ours.
 
 What the records show, beyond the documentation:
 

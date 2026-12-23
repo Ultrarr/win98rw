@@ -19,30 +19,39 @@ static int pixel(int v) { return (v + 8) >> 4; }
 
 static struct gpath *gpath_new(void) { return mem_alloc(sizeof(struct gpath)); }
 
+static void gpath_drop(struct gpath *g)
+{
+    if (!g->lent)
+        mem_free(g->p);                 /* t is behind it */
+}
+
 static void gpath_free(struct gpath *g)
 {
     if (g) {
-        mem_free(g->p);
-        mem_free(g->t);
+        gpath_drop(g);
         mem_free(g);
     }
 }
 
+/* a path on the stack with room for n points in p and t */
+static struct gpath gpath_on(POINT *p, BYTE *t, int n)
+{
+    struct gpath g = { 0, n, 1, p, t };
+    return g;
+}
+
 static int gpath_room(struct gpath *g, int cap)
 {
-    POINT *p = mem_alloc_raw((unsigned)cap * sizeof *p);
-    BYTE *t = mem_alloc_raw((unsigned)cap);
-    if (!p || !t) {
-        mem_free(p);
-        mem_free(t);
+    POINT *p = mem_alloc_raw((unsigned)cap * (sizeof *p + sizeof(BYTE)));
+    if (!p)
         return 0;
-    }
+    BYTE *t = (BYTE *)(p + cap);
     if (g->n) {
         memcpy(p, g->p, (unsigned)g->n * sizeof *p);
         memcpy(t, g->t, (unsigned)g->n);
     }
-    mem_free(g->p);
-    mem_free(g->t);
+    gpath_drop(g);
+    g->lent = 0;
     g->p = p;
     g->t = t;
     g->cap = cap;
@@ -76,6 +85,69 @@ static double farther(double a, double b)
     return a > b ? a : b;
 }
 
+/* The curve through p[0] to p[3] as curve_lines makes it, for the usual
+ * sizes: in whole numbers of 1/2^shift, which halving leaves exact. A
+ * half has a fourth of its curve's bend at its outer end and an eighth of
+ * both at the middle, and that is all halving has to know. -1: too large,
+ * 0: out of memory. */
+static int curve_small(struct gpath *g, const POINT *p, BYTE close)
+{
+    struct half { int x, y, ax, ay, bx, by; } todo[8], c;   /* its end, and how it bends at both */
+    int n = 0, depth = 0, x0 = p[0].x, y0 = p[0].y, big = 0;
+    for (int i = 1; i < 4; i++)
+        big |= iabs(p[i].x - x0) | iabs(p[i].y - y0);
+    if (big >= 0x8000)
+        return -1;
+    c.x = p[3].x - x0;
+    c.y = p[3].y - y0;
+    c.ax = p[0].x - 2 * p[1].x + p[2].x;
+    c.ay = p[0].y - 2 * p[1].y + p[2].y;
+    c.bx = p[1].x - 2 * p[2].x + p[3].x;
+    c.by = p[1].y - 2 * p[2].y + p[3].y;
+    int bend = imax(imax(iabs(c.ax), iabs(c.ay)), imax(iabs(c.bx), iabs(c.by)));
+    for (int b = 3 * bend; b > 32; b = (b + 3) >> 2)
+        depth++;
+    int shift = 3 * depth;
+    /* the largest sums: 6 times a bend, twice a coordinate */
+    if (depth > 7 || imax(6 * bend, 2 * big + 2) > 0x7FFFFFFF >> shift)
+        return -1;
+    int most = (32 << shift) / 3, half = 1 << shift >> 1, x = 0, y = 0;
+    c.x <<= shift; c.y <<= shift;
+    c.ax <<= shift; c.ay <<= shift;
+    c.bx <<= shift; c.by <<= shift;
+    for (;;) {
+        if ((u32)(c.ax + most) <= 2u * most && (u32)(c.ay + most) <= 2u * most &&
+            (u32)(c.bx + most) <= 2u * most && (u32)(c.by + most) <= 2u * most) {
+            if (g->n == g->cap && !gpath_room(g, g->cap ? g->cap * 2 : 64))
+                return 0;
+            POINT *o = &g->p[g->n];
+            o->x = x0 + ((c.x + half) >> shift);
+            o->y = y0 + ((c.y + half) >> shift);
+            g->t[g->n++] = n ? PT_LINETO : PT_LINETO | close;
+            if (!n)
+                return 1;
+            x = c.x;
+            y = c.y;
+            c = todo[--n];
+            continue;
+        }
+        struct half *r = &todo[n++];
+        int mx = (c.ax + c.bx) >> 3, my = (c.ay + c.by) >> 3;
+        r->x = c.x;
+        r->y = c.y;
+        r->ax = mx;
+        r->ay = my;
+        r->bx = c.bx >> 2;
+        r->by = c.by >> 2;
+        c.x = ((x + c.x) >> 1) - 3 * mx;
+        c.y = ((y + c.y) >> 1) - 3 * my;
+        c.ax >>= 2;
+        c.ay >>= 2;
+        c.bx = mx;
+        c.by = my;
+    }
+}
+
 /* The curve with the points x, y as lines, without its first point: halved
  * until neither of its ends bends by more than 2/3 of a pixel. */
 static int curve_lines(struct gpath *g, const double *x, const double *y, BYTE close, int depth)
@@ -101,25 +173,36 @@ static int curve_lines(struct gpath *g, const double *x, const double *y, BYTE c
     return curve_lines(g, lx_, ly_, 0, depth + 1) && curve_lines(g, rx, ry, close, depth + 1);
 }
 
-/* the path with lines for its curves; NULL: out of memory */
-static struct gpath *flattened(const struct gpath *g)
+/* g with lines for its curves, added to f; 0: out of memory */
+static int flatten_to(struct gpath *f, const struct gpath *g)
 {
-    struct gpath *f = gpath_new();
-    int ok = f != NULL;
+    int ok = 1;
     for (int i = 0; ok && i < g->n; i++) {
         if ((g->t[i] & ~PT_CLOSEFIGURE) != PT_BEZIERTO) {
             ok = gpath_put(f, g->p[i].x, g->p[i].y, g->t[i]);
             continue;
         }
-        double x[4], y[4];
-        for (int k = 0; k < 4; k++) {
-            x[k] = g->p[i - 1 + k].x;
-            y[k] = g->p[i - 1 + k].y;
-        }
+        const POINT *p = &g->p[i - 1];
         i += 2;
-        ok = curve_lines(f, x, y, g->t[i] & PT_CLOSEFIGURE, 0);
+        BYTE close = g->t[i] & PT_CLOSEFIGURE;
+        ok = curve_small(f, p, close);
+        if (ok < 0) {
+            double x[4], y[4];
+            for (int k = 0; k < 4; k++) {
+                x[k] = p[k].x;
+                y[k] = p[k].y;
+            }
+            ok = curve_lines(f, x, y, close, 0);
+        }
     }
-    if (ok)
+    return ok;
+}
+
+/* the same as a new path; NULL: out of memory */
+static struct gpath *flattened(const struct gpath *g)
+{
+    struct gpath *f = gpath_new();
+    if (f && flatten_to(f, g))
         return f;
     gpath_free(f);
     return NULL;
@@ -231,21 +314,23 @@ int path_lineto(struct dc *d, int x, int y)
 /* the curves from start through p outside a path, drawn as one polyline */
 static BOOL draw_curves(struct dc *d, POINT start, const POINT *p, DWORD n, struct turns *t)
 {
-    struct gpath g = { 0 }, *f;
+    /* one curve of the usual size needs no memory but the stack */
+    POINT p0[16], p1[128];
+    BYTE t0[16], t1[128];
+    struct gpath g = gpath_on(p0, t0, 16), f = gpath_on(p1, t1, 128);
     int ok = gpath_put(&g, fine(lpx(d, start.x)), fine(lpy(d, start.y)), PT_MOVETO);
     for (DWORD i = 0; ok && i < n; i++)
         ok = gpath_put(&g, fine(lpx(d, p[i].x)), fine(lpy(d, p[i].y)), PT_BEZIERTO);
-    f = ok ? flattened(&g) : NULL;
-    INT *c;
-    int k;
-    POINT *q = f ? polygons(f, 7, d->org_x, d->org_y, &c, &k) : NULL;
-    if (q)
-        stroke_poly(d, q, f->n, 0, t);
-    ok = q != NULL;
-    mem_free(q);
-    gpath_free(f);
-    mem_free(g.p);
-    mem_free(g.t);
+    ok = ok && flatten_to(&f, &g);
+    if (ok) {
+        for (int i = 0; i < f.n; i++) {     /* a half goes down */
+            f.p[i].x = ((f.p[i].x + 7) >> 4) + d->org_x;
+            f.p[i].y = ((f.p[i].y + 7) >> 4) + d->org_y;
+        }
+        stroke_poly(d, f.p, f.n, 0, t);
+    }
+    gpath_drop(&g);
+    gpath_drop(&f);
     return ok;
 }
 

@@ -124,6 +124,8 @@ They are outside the main group. Some explicitly check failures in the starting 
 | WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 30 window operations](../testing/win32.md#pauses-in-window-operations) |
 | GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 32 drawing operations](../testing/win32.md#pauses-in-drawing) |
 | TEXTTIME | [texttime.c](../../tools/diskbg/texttime.c) | [time of 15 DrawText operations](../testing/win32.md#drawtext) |
+| LVTIME | [lvtime.c](../../tools/diskbg/lvtime.c) | [time a list view of 1000 items takes](../testing/win32.md#speed-of-lists-and-curves) to fill, scroll, paint and select in each view |
+| CURVTIME | [curvtime.c](../../tools/diskbg/curvtime.c) | [time of 24 GDI32 calls](../testing/win32.md#speed-of-lists-and-curves): curves, paths, arcs, regions, monochrome bitmaps |
 | PAINTTEST | [paints.c](../../tests/guitest/paints.c) | GUITEST's checks of drawing while others take the CPU alone, for Windows 98 too |
 | SENDTEST | [sends.c](../../tests/guitest/sends.c) | GUITEST's checks of `SendMessage` alone, for Windows 98 too |
 | DEFERTST | [defer.c](../../tests/guitest/defer.c) | GUITEST's checks of [`DeferWindowPos`](../testing/win32.md#windows-placed-in-a-batch) alone, for Windows 98 too |
