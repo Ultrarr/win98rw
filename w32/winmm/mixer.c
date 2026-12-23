@@ -5,6 +5,7 @@
  * sources; control id = line * 2 + (0 volume, 1 mute) (our choice).
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "winmm.h"
+#include "../lib/ahead.h"
 
 #define NLINES 5
 static const struct {
@@ -48,10 +49,15 @@ static int obj_ok(HMIXEROBJ h, DWORD flags)
     return 0;
 }
 
-EXPORT UINT WINAPI mixerGetNumDevs(void) { return have() ? 1 : 0; }
+EXPORT UINT WINAPI mixerGetNumDevs(void)
+{
+    CARD_AHEAD();
+    return have() ? 1 : 0;
+}
 
 EXPORT MMRESULT WINAPI mixerGetDevCapsA(UINT_PTR id, LPMIXERCAPSA c, UINT n)
 {
+    CARD_AHEAD();
     if (!c)
         return MMSYSERR_INVALPARAM;
     if (!have() || (id && (HMIXER)id != the_mixer))
@@ -86,6 +92,7 @@ EXPORT MMRESULT WINAPI mixerGetDevCapsW(UINT_PTR id, LPMIXERCAPSW c, UINT n)
 
 EXPORT MMRESULT WINAPI mixerOpen(LPHMIXER ph, UINT id, DWORD_PTR cb, DWORD_PTR inst, DWORD flags)
 {
+    CARD_AHEAD();
     if (ph)
         *ph = NULL;
     if (!obj_ok((HMIXEROBJ)(UINT_PTR)id, flags & 0xF0000000u ? flags : MIXER_OBJECTF_MIXER))
@@ -360,7 +367,11 @@ EXPORT MMRESULT WINAPI mixerSetControlDetails(HMIXEROBJ h, LPMIXERCONTROLDETAILS
 #define AUXDM_SETVOLUME 6
 #endif
 
-EXPORT UINT WINAPI auxGetNumDevs(void) { return have() ? NAUX : 0; }
+EXPORT UINT WINAPI auxGetNumDevs(void)
+{
+    CARD_AHEAD();
+    return have() ? NAUX : 0;
+}
 
 EXPORT MMRESULT WINAPI auxGetDevCapsA(UINT_PTR d, LPAUXCAPSA c, UINT n)
 {

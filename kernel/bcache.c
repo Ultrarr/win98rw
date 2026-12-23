@@ -26,7 +26,8 @@ static u32 xmax;                    /* at most so many borrowed entries */
 static u32 hash[HASH];
 static u32 lru_head, lru_tail;      /* head: most recently used */
 static u32 ndirty, dirty_since;
-static u32 flight_i, flight_n;     /* held entries of the current ATA write */
+static u32 *flight;                 /* the held entries of the current ATA write */
+static u32 flight_n;
 #define PER_PAGE (4096 / sizeof(struct bcb))
 #define X_SHARE 4                   /* our choice: borrow at most a quarter of the memory ... */
 #define X_FRAMES 2048u              /* ... and at most 8 MiB, */
@@ -253,6 +254,7 @@ static int x_grow(void)
         b->lba = ~0u;
         x_add(b);
     }
+    sched_hint.lent |= HINT_LENT;
     return 1;
 }
 
@@ -294,6 +296,8 @@ static void x_trim(u32 max)
             mm_page_out((uptr)&bcbs[nbcb]);
     }
     if (nbcb != had) {
+        if (nbcb <= maxbcb)
+            sched_hint.lent &= ~HINT_LENT;
         last[0] = last[1] = NULL;
         drop_listed();
     }
@@ -1027,7 +1031,7 @@ static u32 bc_drain_(u32 max, u32 max_ms)
 static void release_run(int retry)
 {
     for (u32 k = 0; k < flight_n; k++) {
-        struct bcb *b = B(list[flight_i + k]);
+        struct bcb *b = B(flight[k]);
         if (retry)
             mark_dirty(b);
         bc_put(b);
@@ -1050,6 +1054,38 @@ static int flush_next(u32 devs)
             return 1;
         }
     return 0;
+}
+
+/* The run of dirty sectors that starts at x[0], of n entries in disk
+ * order, goes to the disk: how many, 0 if it cannot in the background */
+static u32 send_run(u32 *x, u32 n)
+{
+    struct bcb *f = B(x[0]);
+    if (f->dev >= ATA_MAX)
+        return 0;                   /* a USB disk: written synchronously */
+    u32 j = 1;
+    while (j < n && j < RUN && B(x[j])->dirty && B(x[j])->dev == f->dev && B(x[j])->lba == f->lba + j)
+        j++;
+    for (u32 k = 0; k < j; k++)
+        memcpy(wbuf + k * 512, B(x[k])->data, 512);
+    /* Set up first. A failed start can call bc_write_done inline. */
+    flight = x;
+    flight_n = j;
+    u32 since = dirty_since;
+    for (u32 k = 0; k < j; k++) {
+        struct bcb *b = B(x[k]);
+        pin(b);
+        if (b->dirty == DIRTY_BIG && !is_x(b))
+            lru_back(b);
+        b->dirty = 0;
+    }
+    ndirty -= j;
+    if (ata_write_async(f->dev, f->lba, j, wbuf)) {
+        release_run(1);             /* not submitted: use the synchronous path */
+        dirty_since = since;
+        return 0;
+    }
+    return j;
 }
 
 /* the next piece; 1 if one goes (or one is still going), 0 if there is
@@ -1075,32 +1111,10 @@ static int pump_next(void)
             drain_i++;
             continue;
         }
-        if (f->dev >= ATA_MAX)
-            return 0;               /* a USB disk: written synchronously */
-        u32 j = drain_i + 1;
-        while (j < drain_n && j - drain_i < RUN && B(list[j])->dirty && B(list[j])->dev == f->dev &&
-               B(list[j])->lba == f->lba + (j - drain_i))
-            j++;
-        for (u32 k = drain_i; k < j; k++)
-            memcpy(wbuf + (k - drain_i) * 512, B(list[k])->data, 512);
-        /* Set up first. A failed start can call bc_write_done inline. */
-        flight_i = drain_i;
-        flight_n = j - drain_i;
-        u32 since = dirty_since;
-        for (u32 k = drain_i; k < j; k++) {
-            struct bcb *b = B(list[k]);
-            pin(b);
-            if (b->dirty == DIRTY_BIG && !is_x(b))
-                lru_back(b);
-            b->dirty = 0;
-        }
-        ndirty -= flight_n;
-        if (ata_write_async(f->dev, f->lba, flight_n, wbuf)) {
-            release_run(1);         /* not submitted: use the synchronous path */
-            dirty_since = since;
+        u32 sent = send_run(list + drain_i, drain_n - drain_i);
+        if (!sent)
             return 0;
-        }
-        drain_i = j;
+        drain_i += sent;
         if (!flight_n)
             return 0;               /* already reported, nothing in flight */
         if (!ndirty)
@@ -1146,8 +1160,39 @@ static int bc_pump_(void)
     return pumping;
 }
 
+/* The changes in the last pages of borrowed memory: written synchronously
+ * (write_tail) or, for a caller that can be given up (bc_room), before the
+ * rest of the background write-back. Not with its list: its round goes on
+ * afterwards, and finds these entries clean. */
+#define TAIL 16                     /* pages: one request (RUN) */
+#define TAIL_LOOK 4096              /* entries: what was cleaned meanwhile and nobody came for is passed over */
+#define TAIL_MS 100                 /* our choice: the caller comes back sooner, or is gone */
+static u32 tail[TAIL * 8];
+static u32 tail_runs, tail_at;      /* so many runs are wanted, as of tail_at */
+
+static int tail_next(void)
+{
+    if (!tail_runs || vtd_ms_seen() - tail_at > TAIL_MS)
+        return 0;
+    u32 n = 0;
+    for (u32 at = nbcb, k = 0; at > maxbcb && n < TAIL * 8 && k < TAIL_LOOK; at--, k++)
+        if (ready(B(at)))
+            tail[n++] = at;
+    tail_runs--;
+    if (!n)
+        return 0;
+    sort_list(tail, n);
+    if (!send_run(tail, n))
+        return 0;
+    if (!ndirty)
+        list_done();
+    return 1;
+}
+
 void bc_write_next(void)
 {
+    if (tail_next())
+        return;
     if (pumping)
         pumping = !bc_held() && pump_next();
 }
@@ -1249,13 +1294,9 @@ static u32 write_list(u32 *x, u32 n)
     return failed;
 }
 
-/* The changes in the last pages of borrowed memory are written, so that
- * these pages can go back. Not with the write-back's list: a round goes on. */
-#define TAIL 16                     /* pages: one request (RUN) */
 static void write_tail(u32 pages)
 {
-    static u32 tail[TAIL * 8];
-    ata_quiesce();
+    ata_quiesce();                  /* tail may still be the run's */
     u32 n = 0;
     for (u32 at = nbcb - pages * 8; at < nbcb;)
         if (B(++at)->dirty)
@@ -1331,6 +1372,31 @@ int bc_reclaim(u32 n)
     }
     busy--;
     return nbcb < had;
+}
+
+/* bc_reclaim for a caller that can be given up (kio.c), before it changed
+ * anything: the clean pages go back, and what is in the last of the others
+ * is written in the background. 1: a request goes, look again when it has
+ * ended; 0: there is nothing more to wait for, or not in this way. */
+int bc_room(u32 n)
+{
+    if (nbcb <= maxbcb || busy)
+        return 0;
+    u32 had = nbcb;
+    int goes = 0;
+    busy++;
+    if (ata_idle())
+        ata_quiesce();              /* the end of the last one is told */
+    x_trim(n);
+    u32 got = (had - nbcb) / 8;
+    if (got < n && nbcb > maxbcb) {
+        u32 runs = (n - got - 1) / TAIL + 1, all = borrowed() / RUN + 1;
+        tail_runs = runs < all ? runs : all;
+        tail_at = vtd_ms_seen();
+        goes = !ata_idle() || tail_next();
+    }
+    busy--;
+    return goes;
 }
 
 /* noinline: a copy of it in bc_hold would take bc_get_ out of line here,

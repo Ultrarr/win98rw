@@ -87,6 +87,7 @@ u32 mm_free_frames(void);
 u32 mm_spare_frames(void);                  /* the same without what the disk cache has borrowed */
 u32 frame_alloc_raw(void);                  /* a frame for the disk cache to borrow, not zeroed; or 0 */
 u32 bc_borrowed(void);                      /* bcache.c: how many it has */
+int bc_room(u32 n);                         /* the same in the background, for a caller that can wait; 1: a request goes */
 int bc_reclaim(u32 n);                      /* ... they go back, n or more if possible; 1 if any did */
 u32 mm_reserve(u32 pages);                  /* linear memory without frames; 0 if no room */
 int mm_page_in(uptr lin);                   /* a page of it gets a zeroed frame; 0: none left */
@@ -151,7 +152,8 @@ int swap_active(void);                      /* the swap file may be used (made o
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
 void swap_probe(u32 slot, u32 pages);       /* what swap_read would read (kio.c), with the slots after it */
 int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
-int swap_prepare_part(void);               /* a part of making it: 1 if there is more to do */
+int swap_prepare_part(struct regs *r);     /* a part of making it: 1 if there is more to do, -1 r waits */
+void swap_timer(void);
 int swap_prepare_for(u32 need);             /* and grown so that need pages can be promised; 1 if they can */
 u32 swap_backing(void);                     /* free slots that back promises (mm.c) */
 int dpmi_swap_possible(void);               /* the desktop's pages may go out now */
@@ -527,8 +529,11 @@ struct sched_hint {
     volatile u32 turn;                      /* thread id + 1 whose quantum ended in a system DLL, or 0 (327h, dpmi.c) */
     volatile u32 msgsrv;                    /* requests for the message server queued (appy.c) */
     volatile u32 msgsrv_start;              /* bit 0: it does not run and is wanted (472h), HINT_DRIVES */
-    u8 rest[4096 - 28 - 64 - 16];           /* the page holds nothing else */
+    volatile u32 lent;                      /* HINT_LENT, HINT_SHORT: allocations call 32Ah first */
+    u8 rest[4096 - 28 - 64 - 20];           /* the page holds nothing else */
 };
+#define HINT_LENT 1u                        /* the disk cache has borrowed memory (bcache.c) */
+#define HINT_SHORT 2u                       /* the swap file will soon be needed and is not made (swap.c) */
 #define HINT_MSGSRV 1u
 #define HINT_DRIVES 2u                      /* drives came or went and nobody told the programs yet (subst.c) */
 extern struct sched_hint sched_hint;

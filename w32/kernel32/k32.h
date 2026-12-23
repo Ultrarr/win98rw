@@ -140,6 +140,8 @@ struct module *pe_find(const char *name, int sys);   /* GetModuleHandle of a nam
 int pe_sys_code(u32 at);                    /* 2 at is in one of our own system DLLs, 1 another one, 0 a program's code */
 int pe_probe(const char *path);             /* 0 no file, 1 a PE image (kept open for pe_load), 2 another file, 3 one that another open keeps from being read */
 void pe_probe_end(void);
+void pe_probe_cold(void);                   /* the disk was needed for it, before it was called */
+int pe_look_ahead(const char *path);        /* pe_probe's reads into the disk cache: 0 no file, 2 the disk was needed; others may run */
 void end_ahead(u32 wait);                   /* proc.c: brings in the code a process's end runs; others may run */
 void WINAPI W98RW_FileAhead(const char *path, DWORD pos, DWORD n);   /* pe.c */
 void pe_ahead(const char *name, const char *exe);    /* brings what a load will read into the disk cache; others may run */
@@ -366,6 +368,8 @@ u32 k32_vcall(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, u32 *esi, u32 *edi);
 int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF */
 u32 k32_kio_handle(HANDLE h);               /* file.c: the kernel's handle behind a file handle, 0 if DOS has it */
 int k32_have_vendor(void);
+extern const volatile u32 *k32_lent;        /* bit 0: the kernel's disk cache has borrowed memory */
+#define LENT_SHORT 2u                       /* bit 1: its swap file is needed soon, and not made */
 extern u32 k32_cpu_sig, k32_cpu_features;   /* loader's CPUID.1 EAX and EDX, or zero */
 u32 k32_kcall(u32 fn, const u32 *args);     /* proc.c: the kernel's registry; a Win32 error code */
 u32 k32_reg_set(HKEY root, const char *key, const char *name, const char *v);     /* sys98.c: a REG_SZ value; 0 or the error */

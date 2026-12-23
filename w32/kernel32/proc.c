@@ -45,7 +45,10 @@ static const volatile struct {
     u32 power;                      /* APM events the kernel posted (kernel/apm.c, 462h) */
     u32 turn;                       /* not 0: this thread's quantum ended in a system DLL (327h) */
     u32 msgsrv, msgsrv_start;       /* the message server: requests queued, 1: to be started (kernel/appy.c) */
+    u32 lent;                       /* an allocation calls 32Ah first (k32_lent) */
 } *hint;
+static const u32 not_lent;
+const volatile u32 *k32_lent = &not_lent;
 
 /* 64 KiB for a new process until its program runs: the DLLs' DllMain
  * runs on it, so it is below 2 GiB, where Windows 98 keeps a process's
@@ -126,6 +129,8 @@ void proc_init(void)
     u32 h = 0;
     if (k32_vcall(W98RW_SCHED_HINT, &h, &k32_cpu_sig, &k32_cpu_features, NULL, NULL) == 0)
         hint = (void *)h;
+    if (hint)
+        k32_lent = &hint->lent;
     exc_init();
     nls_open_code();
 }
@@ -937,6 +942,16 @@ void end_ahead(u32 wait)
         u32 b = at[n], c = PROCESS_END_PAGES;
         k32_vcall(W98RW_FMAP_TOUCH | wait, &b, &c, NULL, NULL, NULL);
     }
+}
+
+/* For the shared DLLs (w32/lib/ahead.h), in a call the program's own code
+ * made, before anything is held or changed: the same for n pages of the
+ * DLL's from the one that holds p on. */
+EXPORT void WINAPI W98RW_CodeAhead(const void *p, DWORD n)
+{
+    u32 b = (u32)p & ~0xFFFu, c = n;
+    if (have_vendor && !cur->loader.OwningThread && pe_file_pages())
+        k32_vcall(W98RW_FMAP_TOUCH | KIO_MAYWAIT, &b, &c, NULL, NULL, NULL);
 }
 
 static void proc_end(struct proc *p, u32 code)

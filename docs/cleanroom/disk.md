@@ -229,7 +229,8 @@ its channel stays with the BIOS.
     once they are written.
   - The pages go back a second after the last use, 32 a tick, or when
     somebody needs memory (`bc_reclaim`): clean ones at once, others
-    after their contents are written, 64 KiB at a time. Page faults,
+    after their contents are written, 64 KiB at a time, by the background
+    write-back if the caller can wait outside the kernel (`bc_room`, section 10). Page faults,
     commits, contiguous blocks, XMS and the swap file ask for them, and
     every count of free memory includes them. Only pages at the end can
     go back, since the entries go with them.
@@ -710,12 +711,30 @@ the cache borrowed memory, and on 8 MiB after that.
 
 **Memory the cache has borrowed** (section 3). A program that wants more
 than is free waits until its changes are on the disk. `VirtualAlloc`,
-`HeapAlloc`, `GlobalAlloc` and `LocalAlloc` of 256 KiB or more, called
-from the program's own code, ask for a part of it at a time (vendor API
-32Ah: ECX bytes wanted, on return 1 if there is more to do) and let the
-others run after 40 ms. In one piece they stood still for up to 4.4 s.
-If there is not enough memory even then, the same calls
-[make the swap file](../SWAP.md#when), a part at a time.
+`HeapAlloc`, `GlobalAlloc` and `LocalAlloc`, called from the program's own code, ask for it first (vendor API
+32Ah: ECX bytes wanted, on return 1 if there is more to do). In one piece the others stood still for up to 4.4 s.
+
+- With KIO_MAYWAIT the caller is given up while the background write-back takes what is in the last
+  borrowed pages (`bc_room`). These go before the rest of its round, whose list stays as it is, since only the
+  last pages can be given back. The call is then made again. Its EBX, 0 at first, counts the rounds, because another
+  program may fill the cache as fast: after 64 the old way finishes it (our choice).
+- Without KIO_MAYWAIT, or when the write-back cannot work (a USB disk), a call writes 64 KiB and returns 1, and KERNEL32
+  lets the others run after 40 ms.
+- KERNEL32 asks for blocks of 64 KiB or more. On the kernel's hint page (31Ch) `lent` tells when it has to for smaller ones:
+  bit 0, the cache has borrowed memory (then from 4 KiB on), bit 1, the memory is nearly promised and there is no swap
+  file yet (then for any, since a heap may grow).
+- If there is not enough memory even then, the same call [makes the swap file](../SWAP.md#when), a part at a time.
+- A page fault that finds few free frames waits in the same way, if the thread may be given up.
+
+**Reads of the system DLLs** are asked for ahead (`w32/lib/ahead.h`): an exported function that the program's own code
+has called, before it holds or changes anything, names the parts of files it will need, and others run while they
+come. The function then does its work as always and finds them in the cache. So a wrong guess costs time only.
+
+- `CreateProcess`, `WinExec` and `LoadModule`: the directory entry and the headers of the program, along the search order (`program_ahead`).
+- WINMM and DSOUND, at the first call: the driver DLL of each sound card, one after the other until one finds its card
+  (`card_ahead`). The search for the card also goes card by card, and others run between two of them.
+- `CreateWindowEx` with a caption and `SetWindowText`: the glyphs of the title font. A composite glyph's parts
+  come with it (`W98TT_Ahead`): in the Liberation fonts many Cyrillic letters are composites of Latin ones.
 
 An interrupt that wakes a waiter while the running thread is inside a system
 DLL cannot switch there. The kernel tries again at the next timer tick.

@@ -149,6 +149,7 @@ void buf_signal_start(struct dsbuf *b);   /* Play: notifications at the start po
 
 /* WINMM's card (w32/winmm/sndapi.c), looked up at load */
 struct sndapi {
+    VOID (WINAPI *ahead)(void);         /* the search for the card, others may run */
     BOOL (WINAPI *supports)(const WAVEFORMATEX *f);
     LPCSTR (WINAPI *name)(void);
     MMRESULT (WINAPI *open)(const WAVEFORMATEX *f, void (WINAPI *pump)(void));

@@ -34,4 +34,26 @@ static __attribute__((unused, noinline)) void load_ahead(int wait, const char *n
     if (f)
         f(name);
 }
+
+/* the file of a private driver (drvmod.h), whole */
+static __attribute__((unused, noinline)) void driver_ahead(const char *file)
+{
+    static void (WINAPI *f)(const char *);
+    if (!f)
+        f = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_DriverAhead");
+    if (f)
+        f(file);
+}
+
+/* pages of this DLL's code or data from the one that holds p on: they are in memory
+ * afterwards. A function that goes on where no wait is possible need not
+ * read them there. */
+static __attribute__((unused, noinline)) void code_ahead(const void *p, DWORD pages)
+{
+    static void (WINAPI *f)(const void *, DWORD);
+    if (!f)
+        f = (void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "W98RW_CodeAhead");
+    if (f)
+        f(p, pages);
+}
 #endif

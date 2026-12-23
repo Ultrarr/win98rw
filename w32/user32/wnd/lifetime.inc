@@ -13,6 +13,8 @@ EXPORT_TURN HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DW
     USER_TURN;
     HWND made;
     wnd_init();
+    if (USER_WAITS() && (style & WS_CAPTION) == WS_CAPTION)
+        title_font_ahead();
     if (USER_WAITS() && !IS_INTRESOURCE(title) && (style & WS_VISIBLE) && (style & WS_CAPTION) == WS_CAPTION)
         gdi_text_ahead(NULL, title, (int)strlen(title));    /* drawn below, where others may not run */
     if ((ex & WS_EX_MDICHILD) && !(style & WS_CHILD) && menu && !IsMenu(menu))
