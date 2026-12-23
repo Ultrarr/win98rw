@@ -1716,6 +1716,7 @@ void __stdcall start(void)
     test_listview();
     test_ccevents();
     test_toolkeys();
+    test_tabsizes();
     test_params();
     test_updates();
     test_moves();
