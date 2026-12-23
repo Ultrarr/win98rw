@@ -98,6 +98,11 @@ void vmm_remove_device(struct ddb *d);
 int vmm_dyn_control(struct ddb *d, u32 msg);    /* Sys_Dynamic_Device_Init/Exit: 1 if ok */
 void vmm_v86_api_addr(struct ddb *d, u16 *seg, u16 *off);  /* 0:0 if it has none */
 
+/* V86 code during boot, and rminit.c: real-mode initialisation */
+void vmm_run_v86(struct regs *r);
+void vmm_nest_stub(u16 *seg, u16 *off);
+int vmm_real_init(const struct le_image *img, struct ddb *d);  /* 0: the VxD must not be loaded */
+
 /* vxdldr.c: for CONFIGMG. 0 or a VXDLDR_ERR_* code. */
 #define VXDLDR_INIT_DEVICE 1
 u32 vxdldr_load(const char *file, u32 flags, struct ddb **ddb, u32 *handle);
@@ -142,6 +147,7 @@ void vmmev_cancel_event(u32 h);
 void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)));
 u32 vmm_client(struct vm *v);               /* its Client_Reg_Struc */
 u32 configmg_registry_path(struct ddb *d, char *buf, u32 n);  /* bytes with the NUL, 0 if none */
+int config_boolean(const char *v);          /* a profile Boolean: 1, 0, -1 if it is none */
 const char *config_profile(const char *sec, const char *key, const char *after);
 struct rkey *config_dev_key(const char *devid, int software, const char *sub, int create);
 #endif

@@ -1589,6 +1589,12 @@ static void resume_exec_on(struct regs *c)
 
 static void resume_exec(void) { resume_exec_on(client_of(vm_cur)); }
 
+/* For rminit.c: V86 code of the current VM runs from r, on its own stack,
+ * until it reaches the stub that ends nested execution; r is then what it
+ * left in the registers. */
+void vmm_run_v86(struct regs *r) { resume_exec_on(r); }
+void vmm_nest_stub(u16 *seg, u16 *off) { *seg = nest_seg; *off = nest_off; }
+
 /* The V86 frame Exec_Int runs for a protected-mode client (pm_v86_frame),
  * while it runs: what Call_When_VM_Returns changes then. */
 static struct regs *pm_v86_now;
@@ -3372,7 +3378,7 @@ u32 vmm_high_linear(struct vm *v) { return cb(v)->high_linear; }
 /* The static VxDs: those named on the command line (loaded by W98RW.COM)
  * and the device= lines of SYSTEM.INI [386Enh] ("*name" is a device built
  * into VMM32 in Windows, so here into the kernel or not needed). */
-struct vxdsrc { u32 phys, size; char name[13]; };
+struct vxdsrc { u32 phys, size; char name[13]; u8 is_static; };
 
 static u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
 {
@@ -3394,8 +3400,20 @@ static u32 add_vxd(struct vxdsrc *src, u32 n, const char *v, const char *from)
     for (; k < 12 && bn[k]; k++)
         src[n].name[k] = bn[k];
     src[n].name[k] = 0;
+    src[n].is_static = 0;
     kprintf("vmm: %s%s from %s\n", from, v, path);
     return n + 1;
+}
+
+/* Windows 98 loads what SYSTEM.INI and the registry's StaticVxD name as
+ * static VxDs, also those marked as dynamically loadable. The command
+ * line and the mini-VDD stand in for VXDLDR, so their mark counts. */
+static u32 add_static(struct vxdsrc *src, u32 n, const char *v, const char *from)
+{
+    u32 m = add_vxd(src, n, v, from);
+    if (m > n)
+        src[n].is_static = 1;
+    return m;
 }
 
 static u32 ini_vxds(struct vxdsrc *src, u32 n)
@@ -3403,7 +3421,7 @@ static u32 ini_vxds(struct vxdsrc *src, u32 n)
     for (const char *v = config_profile(NULL, "device", NULL); v && n < MAX_VXDS;
          v = config_profile(NULL, "device", v))
         if (*v != '*')
-            n = add_vxd(src, n, v, "device=");
+            n = add_static(src, n, v, "device=");
     return n;
 }
 
@@ -3414,7 +3432,7 @@ static u32 reg_vxds(struct vxdsrc *src, u32 n)
     for (k = k ? k->child : NULL; k && n < MAX_VXDS; k = k->next) {
         const char *v = reg_str(k, "StaticVxD");
         if (v && *v && *v != '*')
-            n = add_vxd(src, n, v, "StaticVxD ");
+            n = add_static(src, n, v, "StaticVxD ");
     }
     return n;
 }
@@ -3474,11 +3492,15 @@ void vmm_init(struct regs *init)
             le_unload(&img[ndevs]);
             continue;
         }
-        want_ntkern |= ntk_links(&img[ndevs]);
-        int dynamic = (img[ndevs].mflags & 0x38000u) == 0x38000u;
+        int dynamic = !b.is_static && (img[ndevs].mflags & 0x38000u) == 0x38000u;
         kprintf("vmm: %.8s version %u.%u, id %x, init order %x, sdk %x%s\n", d->name,
                 d->major, d->minor, d->req_device, d->init_order, d->sdk_version,
                 dynamic ? ", dynamic" : "");
+        if (!dynamic && !vmm_real_init(&img[ndevs], d)) {
+            le_unload(&img[ndevs]);
+            continue;
+        }
+        want_ntkern |= ntk_links(&img[ndevs]);
         st_img[nst_img++] = &img[ndevs];
         u32 k = ndevs++;
         while (k && devs[k - 1]->init_order > d->init_order) {
@@ -3499,7 +3521,8 @@ void vmm_init(struct regs *init)
             frame_free(src[i].phys + p * 4096);
     u32 sys = handle(&vms[0]);
     static const u32 states[3] = { 0, 0x10000000, 0x20000000 };
-    /* Static VxDs get Sys_Critical_Init, Device_Init and Init_Complete;
+    /* Static VxDs get Sys_Critical_Init, Device_Init and Init_Complete,
+     * each with the reference data in EDX;
      * dynamic ones (loaded by VXDLDR in Windows) Sys_Dynamic_Device_Init
      * in place of Device_Init. */
     for (u32 msg = 0; msg < 3; msg++) {
@@ -3509,7 +3532,7 @@ void vmm_init(struct regs *init)
             /* VCDFSD joins while IOS loads its drivers (vcdfsd.c) */
             u32 m = vmm_is_builtin(devs[i]) ? msg : dev_dyn[i] == 2 ? ~0u : dev_dyn[i] ? (msg == 1 ? 0x1B : ~0u) : msg;
             in_dyn_init = m == 0x1B;
-            int ok = m == ~0u || control(devs[i], m, sys, 0, (u32)"", 0);
+            int ok = m == ~0u || control(devs[i], m, sys, m == 0x1B ? 0 : devs[i]->ref_data, (u32)"", 0);
             in_dyn_init = 0;
             if (ok) {
                 devs[k] = devs[i];
