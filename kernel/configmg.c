@@ -1338,6 +1338,21 @@ static int same_file(const char *a, const char *b)
     return cfg_stricmp(a, b) == 0;
 }
 
+/* CONFIG_START through the config handler the driver registered. */
+static void config_start(struct devnode *d, struct ddb *dd, const char *file)
+{
+    d->driver = dd;
+    u32 cr = vmm_ccall5(d->handler, CONFIG_START, CONFIG_START_FIRST_START, (u32)d, d->refdata, 0);
+    kprintf("configmg: %s started by %s: CR %x\n", d->id, file, cr);
+    d->running = cr == CR_SUCCESS || cr == CR_DEFAULT;
+    if (d->running && d->enumh)
+        cm_later(d, CM_PEND_ENUM);  /* a card with more functions makes its nodes */
+    if (cr == CR_DEVICE_NOT_THERE)      /* the problem codes SE's Config Manager key shows */
+        d->problem = CM_PROB_DEVICE_NOT_THERE;
+    else if (cr != CR_SUCCESS && cr != CR_DEFAULT)
+        d->problem = CM_PROB_FAILED_START;
+}
+
 /* Offers a node to a driver: PNP_NEW_DEVNODE, then CONFIG_START through
  * the config handler it registers. */
 static void start_node(struct devnode *d, struct ddb *dd, const char *file)
@@ -1355,16 +1370,7 @@ static void start_node(struct devnode *d, struct ddb *dd, const char *file)
         kprintf("configmg: %s did not take %s (CR %x)\n", file, d->id, eax);
         return;
     }
-    d->driver = dd;
-    u32 cr = vmm_ccall5(d->handler, CONFIG_START, CONFIG_START_FIRST_START, (u32)d, d->refdata, 0);
-    kprintf("configmg: %s started by %s: CR %x\n", d->id, file, cr);
-    d->running = cr == CR_SUCCESS || cr == CR_DEFAULT;
-    if (d->running && d->enumh)
-        cm_later(d, CM_PEND_ENUM);  /* a card with more functions makes its nodes */
-    if (cr == CR_DEVICE_NOT_THERE)      /* the problem codes SE's Config Manager key shows */
-        d->problem = CM_PROB_DEVICE_NOT_THERE;
-    else if (cr != CR_SUCCESS && cr != CR_DEFAULT)
-        d->problem = CM_PROB_FAILED_START;
+    config_start(d, dd, file);
 }
 
 /* Offer the enabled display node to the loaded mini-VDD that its
@@ -1427,48 +1433,89 @@ static void isa_node(const char *pnp, const struct isares *rs, struct ddb *const
     cm_dyn_key(d);                     /* its Problem after the driver */
 }
 
-/* The VxD that the node's software key names, loaded if it is not yet.
- * NULL: none, or *problem says why not. */
-static struct ddb *driver_for(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n,
-                              const char **name, u32 *problem)
+/* The next VxD of a Driver value: names with blanks or commas between
+ * them ("essolo.vxd essdm.vxd essswt.vxd"). 0 at the end. */
+#define DRV_NAME 64
+static int next_driver(const char **p, char name[DRV_NAME])
 {
-    struct rkey *sk = config_dev_key(d->id, 1, NULL, 0);
-    const char *rdrv = *name = reg_str(sk, "Driver");
-    struct ddb *dd = NULL;
-    if (!rdrv || !*rdrv) {
+    u32 k = 0;
+    while (**p == ' ' || **p == ',' || **p == '\t') ++*p;
+    for (; **p && **p != ' ' && **p != ',' && **p != '\t'; ++*p)
+        if (k < DRV_NAME - 1)
+            name[k++] = **p;
+    name[k] = 0;
+    return k != 0;
+}
+
+/* The VxDs that the node's software key names, in their order, or NULL
+ * and *problem. */
+static const char *drivers_for(struct devnode *d, u32 *problem)
+{
+    const char *list = reg_str(config_dev_key(d->id, 1, NULL, 0), "Driver");
+    char name[DRV_NAME];
+    const char *p = list;
+    if (!list || !next_driver(&p, name)) {
         *problem = CM_PROB_NOT_CONFIGURED;
         return NULL;
     }
     if (cm_disabled(d->id)) {
         *problem = CM_PROB_DISABLED;
-        kprintf("configmg: %s: disabled in the device manager, %s not started\n", d->id, rdrv);
+        kprintf("configmg: %s: disabled in the device manager, %s not started\n", d->id, list);
         return NULL;
     }
+    return list;
+}
+
+/* One of them, loaded if it is not yet; NULL if it cannot be. */
+static struct ddb *load_driver(struct devnode *d, const char *name, struct ddb *const *devs,
+                               const char *const *files, u32 n)
+{
+    struct ddb *dd = NULL;
     for (u32 i = 0; i < n && !dd; i++)
-        if (files[i] && same_file(rdrv, files[i]))
+        if (files[i] && same_file(name, files[i]))
             dd = devs[i];
-    kprintf("configmg: %s: driver %s (registry)%s\n", d->id, rdrv, dd ? "" : ", loading it");
+    kprintf("configmg: %s: driver %s (registry)%s\n", d->id, name, dd ? "" : ", loading it");
     if (!dd) {                      /* through VXDLDR, which sends Sys_Dynamic_Device_Init */
-        u32 h, e = vxdldr_load(rdrv, VXDLDR_INIT_DEVICE, &dd, &h);
+        u32 h, e = vxdldr_load(name, VXDLDR_INIT_DEVICE, &dd, &h);
         if (e) {
-            kprintf("configmg: %s: %s not loaded (VXDLDR error %u)\n", d->id, rdrv, e);
-            *problem = CM_PROB_DEVLOADER_FAILED;
+            kprintf("configmg: %s: %s not loaded (VXDLDR error %u)\n", d->id, name, e);
             dd = NULL;
         }
     }
     return dd;
 }
 
-/* the registry's driver for the node starts it */
+/* The registry's drivers for the node: all are loaded and offered the
+ * node, then the one that registered for it starts it. */
 static void driver_of(struct devnode *d, struct ddb *const *devs, const char *const *files, u32 n)
 {
-    const char *name;
+    char name[DRV_NAME];
     u32 problem = 0;
-    struct ddb *dd = driver_for(d, devs, files, n, &name, &problem);
-    if (dd)
-        start_node(d, dd, name);
-    else if (problem == CM_PROB_DISABLED)
-        d->problem = problem;
+    const char *p = drivers_for(d, &problem);
+    if (!p) {
+        if (problem == CM_PROB_DISABLED)
+            d->problem = problem;
+        return;
+    }
+    struct ddb *owner = NULL;
+    char owner_name[DRV_NAME];
+    while (next_driver(&p, name)) {
+        u32 cr = CR_SUCCESS;
+        struct ddb *dd = load_driver(d, name, devs, files, n);
+        if (!dd)
+            continue;
+        vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &cr);
+        if (owner)
+            continue;
+        if (d->handler) {
+            owner = dd;
+            memcpy(owner_name, name, sizeof name);
+        } else {
+            kprintf("configmg: %s did not take %s (CR %x)\n", name, d->id, cr);
+        }
+    }
+    if (owner)
+        config_start(d, owner, owner_name);
 }
 
 /* the VxDs of the boot, while configmg_boot runs */
@@ -1478,17 +1525,23 @@ static u32 boot_n;
 
 u32 cm_offer_driver(struct devnode *d)
 {
-    const char *name;
-    u32 problem = 0, cr = CR_SUCCESS;
-    struct ddb *dd = driver_for(d, boot_devs, boot_files, boot_n, &name, &problem);
-    if (!dd)
+    char name[DRV_NAME];
+    u32 problem = 0;
+    const char *p = drivers_for(d, &problem);
+    if (!p)
         return problem;
-    vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &cr);
-    kprintf("configmg: %s offered to %s: CR %x\n", d->id, name, cr);
-    if (cr != CR_SUCCESS && cr != CR_DEFAULT)
-        return CM_PROB_DEVLOADER_FAILED;
-    d->driver = dd;
-    return 0;
+    d->driver = NULL;
+    while (next_driver(&p, name)) {
+        u32 cr = CR_SUCCESS;
+        struct ddb *dd = load_driver(d, name, boot_devs, boot_files, boot_n);
+        if (!dd)
+            continue;
+        vmm_control(dd, PNP_NEW_DEVNODE, (u32)d, DLVXD_LOAD_DRIVER, 0, 0, &cr);
+        kprintf("configmg: %s offered to %s: CR %x\n", d->id, name, cr);
+        if (!d->driver && (cr == CR_SUCCESS || cr == CR_DEFAULT))
+            d->driver = dd;
+    }
+    return d->driver ? 0 : CM_PROB_DEVLOADER_FAILED;
 }
 
 void configmg_boot(struct ddb *const *devs, const char *const *files, u32 n)

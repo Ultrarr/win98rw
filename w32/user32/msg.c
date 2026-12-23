@@ -1548,6 +1548,27 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         return;
     if (hit == HTTRANSPARENT)
         hit = HTNOWHERE;
+    static const UINT downs[3] = { WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN };
+    static const UINT ups[3] = { WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP };
+    int b = ev / 2, up = ev & 1;
+    UINT m = ev < 0 ? WM_MOUSEMOVE : up ? ups[b] : downs[b];
+    if (hit == HTERROR) {
+        /* A disabled top-level window (its child, too) hears only of the
+         * cursor. A click there brings its modal dialog to the front. */
+        HWND h = t->h;
+        if (ev < 0)
+            track_mouse(t, hit);
+        SendMessageA(h, WM_SETCURSOR, (WPARAM)h, MAKELPARAM(HTERROR, m));
+        if (ev >= 0 && !up) {
+            struct wnd *p = W(GetLastActivePopup(h));
+            if (p && p->h != h && p != active_w && ISVIS(p) && !(p->style & WS_DISABLED)) {
+                fg_input_pid = p->pid;
+                fg_input_ms = GetTickCount();
+                activate(p, ACT_CLICK | ACT_USER);
+            }
+        }
+        return;
+    }
     if (ev < 0) {
         track_mouse(t, hit);
         if (capture_w) {
@@ -1564,10 +1585,8 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
             post(t->h, WM_NCMOUSEMOVE, (WPARAM)hit, MAKELPARAM(x, y));
         return;
     }
-    static const UINT downs[3] = { WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN };
-    static const UINT ups[3] = { WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP };
-    int b = ev / 2, up = ev & 1;
-    UINT m = up ? ups[b] : downs[b];
+    UINT said = m;                      /* for WM_SETCURSOR: the button's message, also at a double click */
+    HWND th = t->h;
     if (!up) {
         alt_alone = 0;
         struct wnd *top = t;
@@ -1593,6 +1612,11 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
         } else {
             last_click.h = t->h; last_click.msg = m; last_click.t = now; last_click.x = x; last_click.y = y;
         }
+    }
+    if (!capture_w) {
+        SendMessageA(th, WM_SETCURSOR, (WPARAM)th, MAKELPARAM(hit, said));
+        if (!(t = W(th)))
+            return;
     }
     if (hit == HTCLIENT)
         post(t->h, m, (WPARAM)mk_flags(buttons), MAKELPARAM(x - t->cr.left, y - t->cr.top));

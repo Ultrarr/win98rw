@@ -79,6 +79,7 @@ static void irq_return(struct regs *r)
  * frame): the handler gets the interrupt all the same (dpmi_rm_irq), on
  * the stack of its own, with the FS of the thread that made the call. */
 #define IRQ16_STACK 0x2000
+static u32 irq16_lin;               /* the stack: one, kept from client to client */
 static int irq16_push(struct regs *r, u8 vec)
 {
     int v86 = (r->eflags & EFL_VM) != 0;
@@ -99,12 +100,15 @@ static int irq16_push(struct regs *r, u8 vec)
             return 0;
     } else {
         if (!H->irq16_sel) {
-            u32 f = frame_alloc_contig(IRQ16_STACK / 4096);
-            if (!f)
-                return 0;
-            u32 lin = (u32)P2V(f);
-            mm_user_range(lin, IRQ16_STACK);
-            H->irq16_sel = new_sel(lin, IRQ16_STACK - 1, 0xF2, 0);
+            if (!irq16_lin) {
+                u32 f = frame_alloc_contig(IRQ16_STACK / 4096);
+                if (!f)
+                    return 0;
+                irq16_lin = (u32)P2V(f);
+                mm_user_range(irq16_lin, IRQ16_STACK);
+            }
+            /* host_sel: a program that a client started ends before it */
+            H->irq16_sel = host_sel(irq16_lin, IRQ16_STACK - 1, 0xF2, 0);
             if (!H->irq16_sel)
                 return 0;
         }

@@ -85,6 +85,91 @@ static void probe_ddraw(void)
     ExitProcess(0);
 }
 
+/* A Win16 driver's 16-bit handler for it (INT 31h 0205h), requested
+ * by the VxD while this 32-bit thread runs: it must get a 16-bit frame
+ * and stack (its 16-bit IRET) and its end is the VxD's EOI */
+static void irq3_handler(HANDLE b, DWORD eois)
+{
+    static volatile WORD isr_count;
+    DWORD n, pin, po[4] = { 0 };
+    isr_count = 0;
+    static BYTE isr[16] = { 0x1E, 0x50, 0xB8, 0, 0, 0x8E, 0xD8, 0xFF, 0x06, 0, 0, 0x58, 0x1F, 0xCF };
+    WORD sels = 0, cf16 = 1;
+    __asm__ volatile("int $0x31\n setc %b1" : "=a"(sels), "=d"(cf16) : "a"(0), "c"(2) : "memory", "cc");
+    CHECK(!(cf16 & 1) && sels, "two selectors for a 16-bit handler");
+    WORD isel_c = sels, isel_d = (WORD)(sels + 8);
+    isr[3] = (BYTE)isel_d;
+    isr[4] = (BYTE)(isel_d >> 8);
+    DWORD cb = (DWORD)isr, db = (DWORD)&isr_count;
+    __asm__ volatile("int $0x31" :: "a"(7), "b"(isel_c), "c"(cb >> 16), "d"(cb & 0xFFFF) : "memory", "cc");
+    __asm__ volatile("int $0x31" :: "a"(8), "b"(isel_c), "c"(0), "d"(0xFF) : "memory", "cc");
+    __asm__ volatile("int $0x31" :: "a"(9), "b"(isel_c), "c"(0xFA) : "memory", "cc");
+    __asm__ volatile("int $0x31" :: "a"(7), "b"(isel_d), "c"(db >> 16), "d"(db & 0xFFFF) : "memory", "cc");
+    __asm__ volatile("int $0x31" :: "a"(8), "b"(isel_d), "c"(0), "d"(1) : "memory", "cc");
+    __asm__ volatile("int $0x31" :: "a"(9), "b"(isel_d), "c"(0xF2) : "memory", "cc");
+    DWORD pics = 0;
+    __asm__ volatile("int $0x31" : "=d"(pics) : "a"(0x400) : "ebx", "ecx", "memory", "cc");
+    BYTE vec = (BYTE)((pics >> 8) + 3);
+    DWORD osel = 0, ooff = 0;
+    __asm__ volatile("int $0x31" : "=c"(osel), "=d"(ooff) : "a"(0x204), "b"(vec) : "memory", "cc");
+    __asm__ volatile("int $0x31" :: "a"(0x205), "b"(vec), "c"(isel_c), "d"(0) : "memory", "cc");
+    pin = 3;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL), "VPICD_Set_Int_Request");
+    for (int i = 0; i < 100 && !isr_count; i++)
+        Sleep(10);
+    pin = 4;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL), "EOI_Proc calls");
+    __asm__ volatile("int $0x31" :: "a"(0x205), "b"(vec), "c"(osel), "d"(ooff) : "memory", "cc");
+    CHECK(isr_count == 1 && po[1] == eois, "a 16-bit handler of the system VM: ran %u time(s), EOI_Proc %lu", isr_count, po[1]);
+    __asm__ volatile("int $0x31" :: "a"(1), "b"(isel_c) : "memory", "cc");
+    __asm__ volatile("int $0x31" :: "a"(1), "b"(isel_d) : "memory", "cc");
+}
+
+/* a VxD's IRQ and the PIC mask written by Windows code itself, which
+ * runs with IOPL 3 here (ES1688.DRV unmasks its IRQ so): VPICD takes
+ * it as the system VM's mask write and tells the VxD */
+static void irq3(HANDLE b)
+{
+    DWORD n;
+    DWORD pin = 0, po[4] = { 0 };
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && n == sizeof po && !po[0], "VPICD_Virtualize_IRQ 3");
+    BYTE m;
+    __asm__ volatile("inb $0x21, %0" : "=a"(m));
+    CHECK(m & 8, "IRQ 3 physically masked: PIC %x", m);
+    __asm__ volatile("outb %0, $0x21" :: "a"((BYTE)(m & ~8)));      /* unmask it at the PIC */
+    pin = 1;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Get_Complete_Status");
+    CHECK(!(po[1] & 0x10) && po[2] == 1 && po[3] == 0,
+          "the system VM unmasked IRQ 3 at the PIC: status %lx, mask-change calls %lu (ECX %lu)", po[1], po[2], po[3]);
+    __asm__ volatile("inb $0x21, %0" : "=a"(m));
+    CHECK(!(m & 8), "auto masking unmasks IRQ 3 at the PIC: %x", m);
+    irq3_handler(b, 1);
+    __asm__ volatile("outb %0, $0x21" :: "a"((BYTE)(m | 8)));       /* and masks it again */
+    pin = 2;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Get_Complete_Status again");
+    CHECK((po[1] & 0x14) == 0x14 && po[2] == 2 && po[3] != 0,
+          "the system VM masked IRQ 3 at the PIC: status %lx, mask-change calls %lu (ECX %lu)", po[1], po[2], po[3]);
+}
+
+/* The VxD opens the line at the PIC itself (VPICD_Physically_Unmask), so
+ * a 16-bit driver that reads the mask port finds it open and never writes
+ * it: its handler gets the interrupts all the same (ESSOLO.DRV) */
+static void irq3_open(HANDLE b)
+{
+    DWORD n, pin = 0, po[4] = { 0 };
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Virtualize_IRQ 3 again");
+    pin = 5;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Physically_Unmask");
+    BYTE m;
+    __asm__ volatile("inb $0x21, %0" : "=a"(m));
+    CHECK(!(m & 8), "IRQ 3 open at the PIC: %x", m);
+    irq3_handler(b, 2);
+    __asm__ volatile("inb $0x21, %0" : "=a"(m));
+    __asm__ volatile("outb %0, $0x21" :: "a"((BYTE)(m | 8)));       /* the driver closes: masked again */
+    pin = 2;
+    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Force_Default_Behavior");
+}
+
 void __stdcall start(void)
 {
     struct counts c;
@@ -94,6 +179,18 @@ void __stdcall start(void)
     for (const char *cl = GetCommandLineA(); *cl; cl++)
         if (cl[0] == '/' && (cl[1] | 32) == 'p')
             probe_ddraw();
+        else if (cl[0] == '/' && (cl[1] | 32) == 'i') {
+            /* the IRQ part alone, as a later program than the one that
+             * did it first: the kernel's stack for 16-bit handlers must
+             * be there for every program */
+            HANDLE v = open_vxd("\\\\.\\DIOCTEST.VXD", 0);
+            CHECK(v != INVALID_HANDLE_VALUE, "DIOCTEST.VXD (error %lu)", GetLastError());
+            irq3(v);
+            irq3_open(v);
+            CloseHandle(v);
+            note("a 16-bit handler in a second program: PASS");
+            ExitProcess(0);
+        }
 
     HANDLE h = open_vxd("\\\\.\\NOSUCH.VXD", 0);
     CHECK(h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_FILE_NOT_FOUND, "a missing VxD file");
@@ -226,60 +323,8 @@ void __stdcall start(void)
     CHECK(ds[4] == 0 && ds[5] == 0x80070057u, "DSOUND_DeregisterDeviceDriver %lx, again %lx", ds[4], ds[5]);
     CHECK(ds[6] && !ds[7], "VXDLDR_LoadDevice of the built-in DSOUND.VXD: DDB %lx, CF %lu", ds[6], ds[7]);
 
-    /* a VxD's IRQ and the PIC mask written by Windows code itself, which
-     * runs with IOPL 3 here (ES1688.DRV unmasks its IRQ so): VPICD takes
-     * it as the system VM's mask write and tells the VxD */
-    DWORD pin = 0, po[4] = { 0 };
-    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && n == sizeof po && !po[0], "VPICD_Virtualize_IRQ 3");
-    BYTE m;
-    __asm__ volatile("inb $0x21, %0" : "=a"(m));
-    CHECK(m & 8, "IRQ 3 physically masked: PIC %x", m);
-    __asm__ volatile("outb %0, $0x21" :: "a"((BYTE)(m & ~8)));      /* unmask it at the PIC */
-    pin = 1;
-    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Get_Complete_Status");
-    CHECK(!(po[1] & 0x10) && po[2] == 1 && po[3] == 0,
-          "the system VM unmasked IRQ 3 at the PIC: status %lx, mask-change calls %lu (ECX %lu)", po[1], po[2], po[3]);
-    __asm__ volatile("inb $0x21, %0" : "=a"(m));
-    CHECK(!(m & 8), "auto masking unmasks IRQ 3 at the PIC: %x", m);
-    /* a Win16 driver's 16-bit handler for it (INT 31h 0205h), requested
-     * by the VxD while this 32-bit thread runs: it must get a 16-bit frame
-     * and stack (its 16-bit IRET) and its end is the VxD's EOI */
-    static volatile WORD isr_count;
-    static BYTE isr[16] = { 0x1E, 0x50, 0xB8, 0, 0, 0x8E, 0xD8, 0xFF, 0x06, 0, 0, 0x58, 0x1F, 0xCF };
-    WORD sels = 0, cf16 = 1;
-    __asm__ volatile("int $0x31\n setc %b1" : "=a"(sels), "=d"(cf16) : "a"(0), "c"(2) : "memory", "cc");
-    CHECK(!(cf16 & 1) && sels, "two selectors for a 16-bit handler");
-    WORD isel_c = sels, isel_d = (WORD)(sels + 8);
-    isr[3] = (BYTE)isel_d;
-    isr[4] = (BYTE)(isel_d >> 8);
-    DWORD cb = (DWORD)isr, db = (DWORD)&isr_count;
-    __asm__ volatile("int $0x31" :: "a"(7), "b"(isel_c), "c"(cb >> 16), "d"(cb & 0xFFFF) : "memory", "cc");
-    __asm__ volatile("int $0x31" :: "a"(8), "b"(isel_c), "c"(0), "d"(0xFF) : "memory", "cc");
-    __asm__ volatile("int $0x31" :: "a"(9), "b"(isel_c), "c"(0xFA) : "memory", "cc");
-    __asm__ volatile("int $0x31" :: "a"(7), "b"(isel_d), "c"(db >> 16), "d"(db & 0xFFFF) : "memory", "cc");
-    __asm__ volatile("int $0x31" :: "a"(8), "b"(isel_d), "c"(0), "d"(1) : "memory", "cc");
-    __asm__ volatile("int $0x31" :: "a"(9), "b"(isel_d), "c"(0xF2) : "memory", "cc");
-    DWORD pics = 0;
-    __asm__ volatile("int $0x31" : "=d"(pics) : "a"(0x400) : "ebx", "ecx", "memory", "cc");
-    BYTE vec = (BYTE)((pics >> 8) + 3);
-    DWORD osel = 0, ooff = 0;
-    __asm__ volatile("int $0x31" : "=c"(osel), "=d"(ooff) : "a"(0x204), "b"(vec) : "memory", "cc");
-    __asm__ volatile("int $0x31" :: "a"(0x205), "b"(vec), "c"(isel_c), "d"(0) : "memory", "cc");
-    pin = 3;
-    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL), "VPICD_Set_Int_Request");
-    for (int i = 0; i < 100 && !isr_count; i++)
-        Sleep(10);
-    pin = 4;
-    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL), "EOI_Proc calls");
-    __asm__ volatile("int $0x31" :: "a"(0x205), "b"(vec), "c"(osel), "d"(ooff) : "memory", "cc");
-    CHECK(isr_count == 1 && po[1] == 1, "a 16-bit handler of the system VM: ran %u time(s), EOI_Proc %lu", isr_count, po[1]);
-    __asm__ volatile("int $0x31" :: "a"(1), "b"(isel_c) : "memory", "cc");
-    __asm__ volatile("int $0x31" :: "a"(1), "b"(isel_d) : "memory", "cc");
-    __asm__ volatile("outb %0, $0x21" :: "a"((BYTE)(m | 8)));       /* and masks it again */
-    pin = 2;
-    CHECK(DeviceIoControl(b, 9, &pin, 4, po, sizeof po, &n, NULL) && !po[0], "VPICD_Get_Complete_Status again");
-    CHECK((po[1] & 0x14) == 0x14 && po[2] == 2 && po[3] != 0,
-          "the system VM masked IRQ 3 at the PIC: status %lx, mask-change calls %lu (ECX %lu)", po[1], po[2], po[3]);
+    irq3(b);
+    irq3_open(b);
 
     /* INT 2Fh AX=1600h from Windows code: enhanced mode, 4.10 (sound
      * drivers' LibMain checks it, ES1688.DRV) */

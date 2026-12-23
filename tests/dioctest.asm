@@ -632,7 +632,7 @@ dssvc:
 ; PIC's mask port itself between the steps (ring 3, as a .DRV does).
 ; in[0] = 0: virtualize and mask it physically; 1: VPICD's status of it
 ; for the system VM, then auto masking; 3: request it in the system VM;
-; 4: [4] = EOI_Proc calls; 2: the status again, then back to default
+; 4: [4] = EOI_Proc calls; 5: unmask it physically; 2: the status again, then back to default
 ; behaviour. out: [0] CF of the step, [4] status (ECX),
 ; [8] mask-change calls, [12] the last call's ECX
 picsvc:
@@ -649,6 +649,8 @@ picsvc:
         je      .request
         cmp     ebx, 4
         je      .eois
+        cmp     ebx, 5
+        je      .open
         cmp     ebx, 0
         jne     .status
         mov     dword [mcalls], 0
@@ -666,6 +668,10 @@ picsvc:
         VxDCall VMM_ID, 3               ; EBX = the system VM
         mov     eax, [irqh]
         VxDCall VPICD_ID, 2             ; VPICD_Set_Int_Request
+        jmp     .picout
+.open:
+        mov     eax, [irqh]
+        VxDCall VPICD_ID, 9             ; VPICD_Physically_Unmask
         jmp     .picout
 .eois:
         mov     eax, [eois]

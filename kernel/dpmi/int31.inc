@@ -265,6 +265,12 @@ static void int31(struct regs *r)
         /* a DOS VM's client maps into its own range: the shared arena is
          * the system client's */
         u32 lin = b < 0 || !size ? 0 : DOSHOST ? lin_take(npages) : shared_take(npages);
+        if (!lin && size && !DOSHOST && (v = vmm_map_phys_user(phys, size))) {
+            /* larger than the arena has room for (Savage4: 128 MiB): with
+             * the VxDs' device mappings, and it stays like them */
+            SET16(r->ebx, HI16(v)); SET16(r->ecx, v);
+            break;
+        }
         if (!lin) { err(r, 0x8021); break; }
         u32 p = 0;
         while (p < npages && mm_map_user(lin + p * 4096, (phys & ~0xFFFu) + p * 4096, 1))

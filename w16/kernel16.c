@@ -1393,8 +1393,73 @@ static u32 lclose16(struct w16frame *f)
     return w16_file_close(A(f, 0)) ? 0 : 0xFFFF;
 }
 
-/* one task per thread of the program (our choice: the thread id's low word, never 0) */
-static u32 GetCurrentTask16(struct w16frame *f) { (void)f; return (u16)GetCurrentThreadId() | 0x8000; }
+/* One task per thread of the program (our choice). As in Windows, the
+ * handle is the selector of a task database: S3's Savage4 driver takes
+ * the program's name from it (docs/cleanroom/win16-thunks.md, section 3). */
+#define TDB_SIZE 0x200
+#define TDB_SELF 0x0C
+#define TDB_VERSION 0x20
+#define TDB_MODULE 0xF2                 /* 8 characters, zeros after a shorter name */
+#define TDB_MAGIC 0xFA                  /* "TD" */
+#define NTDB 64
+static struct { DWORD tid; u16 sel; u8 *mem; } tdbs[NTDB];
+static u32 tdb_next;
+
+static void tdb_name(char name[8])
+{
+    struct w16mod *m = w16_task_mod();
+    memset(name, 0, 8);
+    if (m) {
+        for (u32 i = 0; i < 8 && m->name[i]; i++)
+            name[i] = m->name[i];
+        return;
+    }
+    char path[MAX_PATH];
+    path[0] = 0;
+    GetModuleFileNameA(NULL, path, sizeof path);
+    path[sizeof path - 1] = 0;
+    const char *b = path;
+    for (const char *p = path; *p; p++)
+        if (*p == '\\' || *p == ':')
+            b = p + 1;
+    for (u32 i = 0; i < 8 && b[i] && b[i] != '.'; i++)
+        name[i] = b[i] >= 'a' && b[i] <= 'z' ? (char)(b[i] - 32) : b[i];
+}
+
+static u16 task_handle(void)
+{
+    DWORD tid = GetCurrentThreadId();
+    u32 k = NTDB;
+    for (u32 i = 0; i < NTDB; i++) {
+        if (tdbs[i].tid == tid)
+            return tdbs[i].sel;
+        if (!tdbs[i].tid && k == NTDB)
+            k = i;
+    }
+    if (k == NTDB) {                    /* all taken, by threads that may have ended: the oldest */
+        k = tdb_next;
+        tdb_next = (tdb_next + 1) % NTDB;
+    }
+    if (!tdbs[k].mem) {
+        u8 *m = mem_alloc(TDB_SIZE);
+        u16 sel = m ? w16_sel_new((u32)m, TDB_SIZE - 1, 0) : 0;
+        if (!sel)
+            return 0;
+        tdbs[k].mem = m;
+        tdbs[k].sel = sel;
+    }
+    u8 *t = tdbs[k].mem;
+    memset(t, 0, TDB_SIZE);
+    *(u16 *)(t + TDB_SELF) = tdbs[k].sel;
+    *(u16 *)(t + TDB_VERSION) = 0x040A;
+    tdb_name((char *)t + TDB_MODULE);
+    t[TDB_MAGIC] = 'T';
+    t[TDB_MAGIC + 1] = 'D';
+    tdbs[k].tid = tid;
+    return tdbs[k].sel;
+}
+
+static u32 GetCurrentTask16(struct w16frame *f) { (void)f; return task_handle(); }
 
 static u32 GetVersion16(struct w16frame *f) { (void)f; return 0x070A5F03u; }  /* DOS 7.10, Windows 3.95 */
 
@@ -1549,15 +1614,16 @@ static u32 GetTempFileName16(struct w16frame *f)
     return (u16)GetTempFileNameA(dir, P(f, 6) ? P(f, 6) : "~", A(f, 4), buf);
 }
 
-/* IsTask(task): our tasks are threads (GetCurrentTask: the low word of
- * the thread id, bit 15 set); one of a thread that runs */
+/* IsTask(task): the handle of a thread that runs */
 static u32 IsTask16(struct w16frame *f)
 {
     u16 t = A(f, 0);
-    if (!(t & 0x8000))
-        return 0;
-    if (t == ((u16)GetCurrentThreadId() | 0x8000))
-        return 1;
+    DWORD tid = 0;
+    for (u32 i = 0; i < NTDB; i++)
+        if (tdbs[i].tid && tdbs[i].sel == t)
+            tid = tdbs[i].tid;
+    if (!tid || tid == GetCurrentThreadId())
+        return tid != 0;
     HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     THREADENTRY32 e;
     int found = 0;
@@ -1565,7 +1631,7 @@ static u32 IsTask16(struct w16frame *f)
         return 0;
     e.dwSize = sizeof e;
     for (BOOL ok = Thread32First(s, &e); ok && !found; ok = Thread32Next(s, &e))
-        found = ((u16)e.th32ThreadID | 0x8000) == t;
+        found = e.th32ThreadID == tid;
     CloseHandle(s);
     return (u32)found;
 }

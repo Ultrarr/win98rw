@@ -1061,6 +1061,17 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     return lin;
 }
 
+/* the same mapping for ring 3 (INT 31h 0800h of the system client); 0: none */
+u32 vmm_map_phys_user(u32 phys, u32 n)
+{
+    if (!n || phys + (n - 1) < phys || phys < mm_top_frame() * 4096u)
+        return 0;
+    u32 lin = c_map_phys(phys, n, 0);
+    if (lin)
+        mm_user_range(lin, n);
+    return lin;
+}
+
 static u32 c_get_free_pages(u32 *lockable, u32 flags)
 {
     (void)flags;

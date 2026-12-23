@@ -307,6 +307,12 @@ int FAR PASCAL __export ApiTest(void)
         return 7;
     if (!IsTask(GetCurrentTask()) || IsTask((HTASK)0x1234))
         return 8;
+    /* the handle is the task database's selector: the module name, "TD" */
+    {
+        const char FAR *t = (const char FAR *)MAKELP(GetCurrentTask(), 0xF2);
+        if (t[8] != 'T' || t[9] != 'D' || t[0] < '0' || t[0] > 'Z')
+            return 15;
+    }
     if (!CreateDirectory("W16DIR", NULL))
         return 9;
     f = _lcreat("W16DIR\\A.TXT", 0);

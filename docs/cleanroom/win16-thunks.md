@@ -131,10 +131,18 @@ Ordinals follow Wine's spec files. Only what thunked DLLs were seen to
 import is provided; a missing one is logged as "X.n not provided" when
 the DLL is loaded.
 
-**KERNEL**: as for display drivers, plus `GetCurrentTask` (36, a value
-that differs per thread, our choice), `LoadLibrary` (95) also finding
+**KERNEL**: as for display drivers, plus `GetCurrentTask` (36, the
+selector of a task database, one per thread, below), `LoadLibrary` (95) also finding
 built-in modules by file name (`WIN87EM.DLL`), `DOS3Call` (102, the same
 service as INT 21h below, the carry flag not returned).
+
+A task handle is the selector of a task database, and drivers read it:
+S3's Savage4 driver (`S3_8.DRV`) looks at the running program's name to
+adapt to it. Ours is 200h bytes, zero except for the handle itself (0Ch),
+the expected Windows version (20h, 040Ah), the module name (0F2h, 8
+characters padded with zeros) and `TD` (0FAh). The name is the Win16
+program's module name, for a Win32 program its file name without the
+extension, in upper case. W16DLG's `ApiTest` checks the name and `TD`.
 
 **USER**: windows of 16-bit classes are real windows of our USER32.
 `RegisterClass` registers a 32-bit class with a window procedure that
@@ -585,7 +593,7 @@ a missing function.
   `WIN32_FIND_DATA` layout is the same; the handle is a 16-bit one, FFFFh
   for none), `GetTempDrive` (AL the drive letter, AH ':'),
   `GetTempFileName` (bit 80h of the drive: that drive's root), `IsTask`
-  (a task is a thread: the low word of its id with bit 15 set).
+  (true for the task handle of a thread that runs).
   **KEYBOARD**: `GetKeyboardType`, `ScreenSwitchEnable` (nothing to keep).
 
 ### 7.5 Test

@@ -1646,7 +1646,7 @@ sheet's first messages.
 
 ### Dialogs and menus
 
-GUITEST checks 220 (dialogs) and 237 (menus), both in [dialogs.c](../../tests/guitest/dialogs.c),
+GUITEST checks 220 (dialogs), 13 (message boxes) and 237 (menus), all in [dialogs.c](../../tests/guitest/dialogs.c),
 write down what a program sees: the messages in their order, whether the owner is enabled and the dialog
 visible, the focus, return values, item states and `GetMenuBarInfo` while a menu waits. Each text has to be the
 one that Windows 98 SE gave. The few exceptions are named at the top of the file.
@@ -1662,6 +1662,15 @@ What the texts show, beyond the documentation:
   so a dialog that ends before that is never seen.
 - `EndDialog` enables the owner, takes the focus from the control, hides the dialog without
   `WM_SHOWWINDOW` and activates the owner. In `WM_INITDIALOG` it activates nothing.
+- A dialog without an owner gives the activation back to the window of its thread that was active before,
+  also when another one is above that.
+- A message box with `MB_TASKMODAL` and no owner disables every enabled top-level window of its thread, hidden
+  ones too, from the top one down. It enables these again, in the same order, before it goes. Windows of other
+  threads stay enabled. `MB_APPLMODAL` and `MB_SYSTEMMODAL` without an owner disable nothing. Dungeon Keeper's
+  setup asks about DirectX with such a box while its "Welcome" dialog is still there.
+- A disabled top-level window hears only `WM_SETCURSOR` with `HTERROR` of the mouse, for its children too. It
+  gets no `WM_NCHITTEST`, `WM_MOUSEACTIVATE` or button and is not raised. A click there brings its modal dialog
+  to the front when another window is there. On an enabled window every button message has its `WM_SETCURSOR`.
 - `WM_QUIT` in the loop ends the dialog with the number of its default button (`IDOK` without one), and the
   quit is posted again. `DestroyWindow` in the loop gives 0. Both leave the owner disabled. `DestroyWindow` in
   `WM_INITDIALOG` gives -1 and enables it.
@@ -1679,7 +1688,8 @@ What the texts show, beyond the documentation:
   `MF_HELP` puts an item of the bar and those after it at the right end.
 - The bar is 19 pixels high and `SM_CYMENU` says so.
 
-Not copied: a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
+Not copied: SE sends `WM_SETCURSOR` when the program takes the mouse message, win98rw when the button moves;
+a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
 an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
 Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
 number as its text buffer or a submenu that is destroyed.
