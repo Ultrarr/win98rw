@@ -97,7 +97,8 @@ depend on sizes:
   serve. At the end of VxD initialisation, and again when an FSD
   registers later, each is offered to the FSDs with an IOREQ:
   `ir_flags` `IR_FSD_MOUNT`, `ir_volh` the VRP, `ir_mntdrv` the drive
-  (0 = A:), `ir_fh` IFSMgr's handle for the volume, `ir_rh` 0. The FSD
+  (0 = A:), `ir_fh` IFSMgr's handle for the volume, `ir_rh` the linear address of
+  DOS's first drive parameter block. The FSD
   that takes it returns 0 with its volume handle in `ir_rh` and its
   volume function table in `ir_vfunc`; IFSMgr puts both into the VRP
   (`VRP_fsd_hvol`, `VRP_fsd_entry`). An error, or
@@ -115,7 +116,8 @@ depend on sizes:
   mounts again when it did; the order of the calls to IOS and the FSD, as
   observed on Windows 98 SE, is in [Disc changes](isofs.md#disc-changes).
   A volume goes when its disc is out of the drive and its last handle is
-  closed (`FS_MountVolume` with `IR_FSD_UNLOAD`).
+  closed: `FS_DisconnectVolume` with `ir_flags` 0, `ir_rh` the FSD's
+  volume handle, `ir_fh` as at the mount and `ir_aux2` the drive.
 - `IFSMgr_CDROM_Attach(drive, &vrp, mount)` returns the volume's VRP,
   mounting first when allowed, and on an empty drive the drive's default
   VRP (as on SE). It counts as a handle of the volume until
@@ -215,7 +217,8 @@ Every call builds an IOREQ in IFSMgr's memory:
   `RegisterHeap`, `CheckHeap`, `FillHeapSpare` succeed and do nothing.
 - Blocking: `IFSMgr_Block(key)` waits until `IFSMgr_Wakeup(key)`, with
   interrupts on, polling IOS and, unless `BlockNoEvents`, running due
-  events. A wakeup that comes first is remembered (16 keys). After 30 s
+  events. What is due runs before the processor halts for the next
+  interrupt. A wakeup that comes first is remembered (16 keys). After 30 s
   the wait gives up with a log line (our choice). `IFSMgr_Yield` polls
   IOS.
 - Events: `IFSMgr_SchedEvent(pev, ms)`, `QueueEvent(pev)` (no delay),
@@ -273,6 +276,8 @@ The block cache service FSDs use for their buffers (`vcache.h`), with
   (ESI the handle, AL `VC_DISCARD`) has had it. A block whose dirty flag
   is set is not taken: VFAT's handler only forgets a block, so taking one
   loses what the program wrote.
+- `FreeBlock` clears the key and the FSD's seven dwords and does not call the
+  discard handler; `Enum` keeps EBX and ECX (observed on Windows 98 SE).
 - `FreeBlock`, `MakeMRU`, `MakeLRU`, `MakeMedian`, `RemoveFromLRU`,
   `Hold`, `Unhold` (ZF when the last hold went), `TestHold`, `Enum`,
   `GetStats`, `SwapBuffers`, `GetSize`, `CheckAvail` as in the header.
@@ -327,6 +332,24 @@ cache, dates were wrong, `Mixed.Txt` was listed in upper case, deleted
 files left long name entries, and the last changes were not written when
 the machine went off, slept or handed itself to a DOS game. A VFAT boot
 disk is not covered.
+
+A disk changed (G04b, 2026-12-23). Breakpoints on the entries of VFAT's
+functions on SE, at a USB drive, show the requests IFSMgr makes:
+
+- `IR_FSD_VERIFY` (2) through the FSD's entry when VOLTRACK checks the
+  disk, with the volume handle in `ir_aux2`.
+- `IR_FSD_MOUNT` (0) for the new disk: the VRP in `ir_aux1`, the drive in
+  `ir_aux2`, IFSMgr's handle in `ir_fh`, FFFFFBBBh in `ir_ppath` and
+  `ir_aux3`, and 1FD6h in `ir_rh`. That is the address of DOS's first
+  drive parameter block. VFAT keeps it. With 0 there its next
+  `FS_DisconnectVolume` never returned here.
+- `FS_DisconnectVolume` for the old volume after that mount, when nothing
+  of it is open and nothing is left to be written: `ir_flags` 0,
+  `ir_rh` the old volume, `ir_fh` and `ir_aux2` as in the mount.
+
+VFAT's message about lost data comes from
+[`_LocalizeStackSprintf`](vxd-services.md) and goes to
+`SHELL_SYSMODAL_Message`.
 
 Free space: `VFN_GETDISKINFO` with `ir_options` 1, `ir_length` 2Ch and
 `ir_data` at the structure of INT 21h AX=7303h gives FAT32's real

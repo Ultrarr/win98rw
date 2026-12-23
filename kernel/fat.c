@@ -21,6 +21,17 @@ static void wr32(u8 *p, u32 v) { p[0] = (u8)v; p[1] = (u8)(v >> 8); p[2] = (u8)(
 
 static void walk_forget(void);
 
+void fat_walk_forget(void) { walk_forget(); }
+
+/* tells one disk's volume from another's (the serial number is in it) */
+u32 fat_bootsum(const u8 *sector)
+{
+    u32 sum = 1;
+    for (u32 i = 12; i < 512; i += 4)   /* not the OEM name: Windows writes its volume tracking number there */
+        sum = (sum << 1 | sum >> 31) + rd32(sector + i);
+    return sum ? sum : 1;
+}
+
 int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
 {
     walk_forget();
@@ -61,6 +72,7 @@ int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v)
         return -1;
     }
     v->nclus = (start + tot - v->data) >> v->shift;
+    v->bootsum = fat_bootsum(s);
     v->type = v->nclus < 4085 ? 12 : v->nclus < 65525 ? 16 : 32;
     v->mirror = 1;
     v->freec = ~0u;

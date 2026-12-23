@@ -1584,6 +1584,7 @@ clear); `Time_Slice_Sleep` runs what is due and returns.
 | 16Eh `_GetRegistryPath(ddb, lpszPath, cbPath)` | the bytes copied (with the NUL) or needed when cbPath is too small; 0 when the device drives no node with a driver key. The path is `System\CurrentControlSet\Services\Class\` + the node's `Driver` value |
 | 17Dh `_lmemcpy`, 18Eh `_lstrcmpi`, 18Fh `_strupr` | as the C library |
 | 158h `_LocalizeSprintf(buf, table, number, ...)` | message `number` (from 1) of the driver's own table, formatted into buf; the length, 0 for a number not in the table. The table is what the DDK's `msgmacro.inc` makes: count, address of the texts, version (dwords), then a word per message, its text's offset |
+| 159h `_LocalizeStackSprintf(table, number, ...)` | the same message left on the caller's stack. The high word of `number` is how many bytes the caller pushed (0Ch with one argument). On return ESP is below the text: [ESP] is what to add to ESP to drop the text and the arguments, [ESP+4] the text's length, EAX = ESP+8 the text; the other registers are kept (registers and stack before and after VFAT's call, observed on Windows 98 SE; TESTVXD) |
 | 173h `_Assert_Range` | nonzero |
 | 12Dh `_Debug_Printf_Service`, 0F3h `_Trace_Out_Service`, 0F4h `_Debug_Out_Service`, 0F5h `_Debug_Flags_Service`, 0E2h `Clear_Mono_Screen`, 0E4h `Out_Mono_String` | logged in test mode or nothing |
 | 0C1h `Test_Debug_Installed`, 0C4h `In_Debug_Chr` | ZF set: no debugger, no character |

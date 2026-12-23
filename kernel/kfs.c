@@ -60,8 +60,14 @@ static u32 ncds;
 #define LIN(seg, off) (((u32)(u16)(seg) << 4) + (u16)(off))
 static uptr V(u32 a) { LAUNDER(a); return a; }   /* V86 memory of the running VM */
 
+static void media_look(u32 dev);
+
+/* The volume behind a drive letter. The medium of a removable disk is
+ * looked at first, so that the caller works with the disk that is in. */
 struct vol *kfs_vol(u32 drive)
 {
+    if (drive < 26 && drv_vol[drive] && vols[drv_vol[drive] - 1].rm)
+        media_look(vols[drv_vol[drive] - 1].dev);
     return drive < 26 && drv_vol[drive] && !vols[drv_vol[drive] - 1].locked ? &vols[drv_vol[drive] - 1] : NULL;
 }
 
@@ -163,6 +169,7 @@ u32 fat_stamp_at(u32 ahead, u16 *date, u16 *time)
 #define F_SWAP 4                    /* the swap file (swap.c): open for good, no hindrance to a volume lock */
 #define F_IMAGE 8                   /* a program's image is paged from it (fmap.c): not written while it is */
 #define F_MAPPED 16                 /* pages come from it (fmap.c): a change is told */
+#define F_WROTE 64                  /* changed since it was opened (removable disks: written out at the last close) */
 #define F_HELD 32                   /* its directory sector is held in the cache (node_hold) */
 struct fnode {
     u8 used, vol, attr, flags;
@@ -230,6 +237,9 @@ static struct fnode *node_get(u32 vi, const struct dpos *p, const struct dirent 
  * be read while nothing has changed, not (or never) at its last close. */
 static int node_hold(struct fnode *f)
 {
+    if (vols[f->vol].dead)
+        return E_GEN;
+    f->flags |= F_WROTE;
     if (f->flags & F_HELD)
         return 0;
     if (bc_hold(vols[f->vol].dev, f->pos.sec))
@@ -250,6 +260,8 @@ static void node_unhold(struct fnode *f)
 /* the node's size, attributes, clusters and time into its directory entry */
 static int node_sync(struct fnode *f)
 {
+    if (vols[f->vol].dead)
+        return 0;                   /* media_change told what was lost */
     if (!(f->flags & F_DIRTY)) {
         node_unhold(f);
         return 0;
@@ -279,6 +291,17 @@ static int node_sync(struct fnode *f)
     return status;
 }
 
+/* A removable disk may leave the drive at any time: what a finished
+ * operation changed goes out at once. */
+static int rm_sync(u32 vi)
+{
+    struct vol *v = &vols[vi];
+    if (!v->rm || v->dead || v->none)
+        return 0;
+    int k = fat_flush_info(v);
+    return bc_flush((int)v->dev) || k ? E_GEN : 0;
+}
+
 static void node_put(struct fnode *f)
 {
     if (!f || !f->used)
@@ -287,6 +310,8 @@ static void node_put(struct fnode *f)
         return;
     if (node_sync(f))
         kprintf("kfs: a closed file's directory entry could not be written\n");
+    if ((f->flags & F_WROTE) && rm_sync(f->vol))
+        kprintf("kfs: a closed file could not be written to the removable disk\n");
     f->used = 0;
 }
 
@@ -468,6 +493,8 @@ static int node_read(struct fnode *f, u32 pos, u8 *buf, u32 n, u32 *done)
     struct vol *v = &vols[f->vol];
     u32 cs = cshift(v), csize = 1u << cs;
     *done = 0;
+    if (v->dead)
+        return E_GEN;
     if (pos >= f->size)
         return 0;
     if (n > f->size - pos)
@@ -804,7 +831,7 @@ static int node_truncate(struct fnode *f, u32 size)
 
 static int vol_open_files(u32 i);
 
-int kfs_fsd_mount(u32 dev, u32 sectors)
+int kfs_fsd_mount(u32 dev, u32 sectors, int removable)
 {
     if (!kfs_on)
         return -1;
@@ -820,6 +847,7 @@ int kfs_fsd_mount(u32 dev, u32 sectors)
     }
     v->drive = 0xFF;
     v->dead = 0;
+    v->rm = removable != 0;         /* what an operation changed goes out at its end */
     if (i == nvols)
         nvols++;
     return (int)i;
@@ -846,6 +874,24 @@ void kfs_fsd_unmount(u32 vi)
 void *kfs_fsd_node(u32 vi, const struct dpos *p, const struct dirent *e) { return node_get(vi, p, e); }
 int kfs_fsd_open_at(u32 vi, const struct dpos *p) { return node_find(vi, p) != NULL; }
 void kfs_fsd_put(void *n) { node_put(n); }
+
+/* The same disk is in the drive again. While no file of it is open it is
+ * read afresh: another machine may have written to it. */
+void kfs_fsd_again(u32 vi)
+{
+    struct vol *v = &vols[vi], keep = *v;
+    if (vol_open_files(vi) || bc_flush((int)v->dev))
+        return;
+    bc_drop(v->dev);
+    if (fat_mount(keep.dev, keep.start, keep.sectors, v)) {
+        *v = keep;
+        return;
+    }
+    v->drive = keep.drive;
+    v->rm = keep.rm;
+}
+
+int kfs_fsd_done(u32 vi) { return rm_sync(vi); }
 int kfs_fsd_read(void *n, u32 pos, void *buf, u32 len, u32 *done) { return node_read(n, pos, buf, len, done); }
 
 int kfs_fsd_write(void *n, u32 pos, const void *buf, u32 len, u32 *done)
@@ -909,6 +955,9 @@ int kfs_fsd_flush(u32 vi)
 
 /* ---------------------------------------------------------------- paths */
 
+/* a removable drive without a volume: nothing in it, or no FAT on it */
+int kfs_none_err(const struct vol *v) { return v->none == VOL_NOMEDIA ? E_NOTREADY : E_GEN; }
+
 struct target {
     struct vol *v;
     u32 vi, dir;                    /* the directory the last component is in */
@@ -928,6 +977,8 @@ static int resolve(const char *full, struct target *t, int wild)
     t->v = kfs_vol(d - 'A');
     if (!t->v)
         return E_DRIVE;
+    if (t->v->none)
+        return kfs_none_err(t->v);
     t->vi = (u32)(t->v - vols);
     int k = fat_parse(full[2] ? full + 3 : "", &t->p, wild);
     if (k)
@@ -995,7 +1046,7 @@ static void probe_next(struct vol *v, u32 dir, u32 idx, const u8 *pat, u8 attr)
 {
     struct dirent e;
     struct dpos pos;
-    if (v && idx != 0xFFFF)
+    if (v && !v->none && idx != 0xFFFF)
         fat_dir_next(v, dir, &idx, pat, attr, &e, &pos);
 }
 
@@ -1072,6 +1123,7 @@ static int op_open(const char *full, u32 mode, u32 action, u8 attr, const struct
     struct fnode *f = node_get(t.vi, &pos, &e);
     if (!f)
         return E_MANY;
+    f->flags |= F_WROTE;
     *out = f;
     *taken = 2;
     return 0;
@@ -1120,7 +1172,8 @@ static int op_setattr(const char *full, u8 attr)
     struct fnode *f = node_find(t.vi, &pos);
     if (f)
         f->attr = e.attr;
-    return fat_put_dirent(t.v, &pos, &e);
+    k = fat_put_dirent(t.v, &pos, &e);
+    return k ? k : rm_sync(t.vi);
 }
 
 /* delete: wildcards allowed (FCB delete); open and read-only files are refused */
@@ -1146,6 +1199,8 @@ static int op_delete(const char *full)
         if (!fat_wild(t.name))
             break;
     }
+    if (n && rm_sync(t.vi))
+        return E_GEN;
     if (k && k != E_NOMORE)
         return k;
     return n ? 0 : denied ? E_ACC : E_FNF;
@@ -1161,7 +1216,8 @@ static int op_mkdir(const char *full, int make, const struct lname *ln)
         return E_ACC;
     if (is_device(t.name))
         return E_ACC;
-    return make ? fat_mkdir(t.v, t.dir, t.name, ln) : fat_rmdir(t.v, t.dir, t.name);
+    k = make ? fat_mkdir(t.v, t.dir, t.name, ln) : fat_rmdir(t.v, t.dir, t.name);
+    return k ? k : rm_sync(t.vi);
 }
 
 static int op_isdir(const char *full)
@@ -1207,7 +1263,7 @@ static int op_rename(const char *from, const char *to, const struct lname *ln, i
         k = fat_recase(a.v, &pos, &e, ln);
     else
         k = fat_rename(a.v, a.dir, a.name, b.dir, b.name, ln);
-    return k == E_DIRFULL ? E_ACC : k;
+    return k == E_DIRFULL ? E_ACC : k ? k : rm_sync(a.vi);
 }
 
 /* free space: clusters of spc sectors */
@@ -1300,7 +1356,7 @@ static int find_next(u32 sdb, u32 out)
 {
     u32 d = peek8(V(sdb)) & 0x1F;
     struct vol *v = kfs_vol(d);
-    if (!v || peek16(V(sdb + 19)) != SDB_MAGIC)
+    if (!v || v->none || peek16(V(sdb + 19)) != SDB_MAGIC)
         return E_NOMORE;
     u8 pat[11];
     for (u32 i = 0; i < 11; i++)
@@ -2303,7 +2359,7 @@ static int kfs_int2f_(struct regs *r)
         break;
     }
     case 0x07:                      /* commit */
-        if (flush_all() & 1u << vols[f->vol].dev)
+        if ((flush_all() & 1u << vols[f->vol].dev) || vols[f->vol].dead)
             k = E_GEN;
         break;
     case 0x08: case 0x09: {         /* read, write CX bytes at the DTA */
@@ -2341,6 +2397,10 @@ static int kfs_int2f_(struct regs *r)
     case 0x0C: {                    /* free space (16-bit counts) */
         struct vol *v = kfs_vol(peek8(V(esdi)) - 'A');
         u32 spc, total, fr;
+        if (v->none) {
+            k = kfs_none_err(v);
+            break;
+        }
         op_space(v, &spc, &total, &fr);
         while (total > 0xFFF6 && spc < 0x80) {
             spc *= 2, total /= 2, fr /= 2;
@@ -2356,6 +2416,10 @@ static int kfs_int2f_(struct regs *r)
     case 0xA3: {                    /* free space in sectors (FreeDOS's extension) */
         struct vol *v = kfs_vol(peek8(V(esdi)) - 'A');
         u32 spc, total, fr;
+        if (v->none) {
+            k = kfs_none_err(v);
+            break;
+        }
         op_space(v, &spc, &total, &fr);
         u32 ts = total * spc, fs = fr * spc;
         SET16(r->eax, ts >> 16);
@@ -2419,6 +2483,16 @@ static u32 dget(u32 lin, u32 n)
 static void dput8(u32 lin, u8 x) { *dbyte(lin) = x; }
 
 static u32 lol(void) { return LIN(boot.lol_seg, boot.lol_off); }
+
+/* The first drive parameter block of DOS's chain (the list of lists begins
+ * with its address), linear; 0 without DOS */
+u32 kfs_dos_dpb(void)
+{
+    if (!boot.lol_seg)
+        return 0;
+    u32 p = peek32(V(lol()));
+    return LIN(p >> 16, p);
+}
 
 static void cds_flag(u32 d, int ours)
 {
@@ -2603,6 +2677,8 @@ static int space32(struct regs *r)
     if (peek8(V(s)) && peek8(V(s + 1)) == ':')
         d = (peek8(V(s)) | 0x20u) - 'a';
     struct vol *v = d < 26 ? kfs_vol(d) : NULL;
+    if (v && v->none)
+        return 0;                   /* DOS asks the redirector, which has the error */
     if (size < 0x2C || (!v && !ifs_drive(d)))
         return 0;
     if (v)
@@ -2650,7 +2726,7 @@ int kfs_int21(struct regs *r)
     r->eip = (u16)(r->eip + 2);
     r->eflags &= ~EFL_CF;
     if (ax == 0x4408) {
-        SET16(r->eax, v->dev >= DISK_USB0 ? 0 : 1);     /* USB disks are removable, the others fixed */
+        SET16(r->eax, v->rm ? 0 : 1);   /* 0: the medium can be changed, 1: fixed */
     } else if (ax == 0x4409) {
         SET16(r->edx, 0x0802);      /* a local block device (generic IOCTL, 32-bit sectors) */
     } else if ((ax >> 8) == 0x32) {
@@ -2665,6 +2741,9 @@ int kfs_int21(struct regs *r)
     } else if (ax == 0x6901) {
         r->eflags |= EFL_CF;        /* the serial number stays */
         SET16(r->eax, 5);
+    } else if (v->none) {
+        r->eflags |= EFL_CF;
+        SET16(r->eax, kfs_none_err(v));
     } else {
         /* serial number, label and type at DS:DX (6900h, 440Dh/0866h) */
         u32 b = LIN(r->v86_ds, r->edx);
@@ -2864,6 +2943,10 @@ static void abs_io(struct regs *r, int write)
         abs_ret(r, 0x0300, 1);      /* write protected */
         return;
     }
+    if (v->none == VOL_NOMEDIA) {
+        abs_ret(r, 0x8002, 1);      /* not ready */
+        return;
+    }
     if (lba >= v->sectors || n > v->sectors - lba || bc_read(v->dev, v->start + lba, n, (void *)V(buf)))
         abs_ret(r, 0x0408, 1);      /* sector not found */
     else
@@ -2920,7 +3003,7 @@ struct kinfo { u32 attr, size, datetime, drive, serial, index; };
 struct kfind {
     u32 magic, drive, dir, idx;
     u8 pat[11], attr;
-    u8 fattr, pad[3];
+    u8 fattr, gen, pad[2];          /* gen: of the volume (another disk in the drive: the search ends) */
     u32 size, datetime, cdatetime, adate;
     u8 name[11], lossy;             /* lossy: lname has "_" for what the code page lacks (our drives only) */
     char lname[260];                /* the long name (DOS code page), "" if none */
@@ -2941,6 +3024,7 @@ static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **v
             return k == E_NAME ? E_FNF : k;
         kf->magic = KFIND_MAGIC;
         kf->drive = t.v->drive;
+        kf->gen = t.v->gen;
         kf->dir = attr == A_VOL ? 0 : t.dir;
         kf->idx = 0;
         if (t.name)
@@ -2950,7 +3034,7 @@ static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **v
         kf->attr = attr;
     }
     struct vol *v = kfs_vol(kf->drive);
-    if (kf->magic != KFIND_MAGIC || !v)
+    if (kf->magic != KFIND_MAGIC || !v || v->none || kf->gen != v->gen)
         return E_NOMORE;
     u32 idx = kf->idx;
     int k = fat_dir_next(v, kf->dir, &idx, kf->pat, kf->attr, e, pos);
@@ -3310,11 +3394,16 @@ void kfs_vendor_call(struct regs *r)
         return;
     switch (r->eax) {
     case W98RW_FS_DRIVES: {
-        u32 m = ifs_drive_mask();
-        for (u32 d = 0; d < 26; d++)
-            if (kfs_on && kfs_vol(d))
+        u32 m = ifs_drive_mask(), rm = ifs_removable_mask();
+        for (u32 d = 0; d < 26; d++) {
+            struct vol *v = kfs_on ? kfs_vol(d) : NULL;
+            if (v) {
                 m |= 1u << d;
+                rm |= (u32)v->rm << d;
+            }
+        }
         r->ebx = m;
+        r->ecx = rm;                /* the medium can be changed */
         break;
     }
     case W98RW_FS_OPEN: {
@@ -3545,8 +3634,8 @@ void kfs_vendor_call(struct regs *r)
     }
     case W98RW_FS_SPACE: {
         struct vol *v = kfs_vol(r->ebx);
-        if (!v) {
-            k = E_DRIVE;
+        if (!v || v->none) {
+            k = v ? kfs_none_err(v) : E_DRIVE;
             break;
         }
         u32 spc, total, fr;
@@ -3560,23 +3649,24 @@ void kfs_vendor_call(struct regs *r)
     case W98RW_FS_COMMIT: {
         /* Keep the global flush but report only errors on this disk.
          * Handle zero requests a commit of all disks. */
-        u32 devices = ~0u;
+        u32 devices = ~0u, dead = 0;
         if (r->ebx) {
             if (!(h = handle(r->ebx))) {
                 k = E_HANDLE;
                 break;
             }
             devices = 1u << vols[nodes[h->node].vol].dev;
+            dead = vols[nodes[h->node].vol].dead;
         }
-        if (flush_all() & devices)
+        if ((flush_all() & devices) || dead)
             k = E_GEN;
         break;
     }
     case W98RW_FS_VOLUME: {
         struct vol *v = kfs_vol(r->ebx);
         u32 p = base + r->esi;
-        if (!v) {
-            k = E_DRIVE;
+        if (!v || v->none) {
+            k = v ? kfs_none_err(v) : E_DRIVE;
             break;
         }
         if (!ucheck(p, 11, 1)) {
@@ -3838,7 +3928,7 @@ int kfs_vol_ours(u32 vi) { return vi < nvols && !vols[vi].locked && !vols[vi].de
 u64 kfs_free_bytes(u32 drive)
 {
     struct vol *v = kfs_on ? kfs_vol(drive) : NULL;
-    return v ? (u64)fat_free(v) << cshift(v) : 0;
+    return v && !v->none ? (u64)fat_free(v) << cshift(v) : 0;
 }
 
 void kfs_kdelete(const char *full)
@@ -3884,24 +3974,57 @@ static int vol_open_files(u32 i)
     return 0;
 }
 
-/* the slot of a volume whose USB disk went may take a new one once none
- * of its files is open */
+/* A free slot of vols[]: never used, or of a volume whose USB disk went
+ * and none of whose files is open. One that went just now is the last
+ * choice: a call may still have the pointer. */
+static struct vol *vol_slot(void)
+{
+    struct vol *late = NULL;
+    for (u32 i = 0; i < nvols; i++)
+        if (vols[i].dead && !vol_open_files(i)) {
+            if (vtd_ms() - vols[i].died > 1000)
+                return &vols[i];
+            late = &vols[i];
+        }
+    return nvols < FAT_MAX_VOL ? &vols[nvols] : late;
+}
+
+static void vol_add(struct vol *v)
+{
+    static u8 gen;
+    v->drive = 0xFF;
+    v->dead = 0;
+    v->rm = v->dev >= DISK_USB0 && v->dev < DISK_IOS0 && usbmsd_removable(v->dev - DISK_USB0);
+    v->gen = ++gen;
+    if (v == &vols[nvols])
+        nvols++;
+}
+
 static void add_volume(u32 dev, u32 start, u32 n)
 {
-    u32 i = 0;
-    while (i < nvols && !(vols[i].dead && !vol_open_files(i)))
-        i++;
-    if (i >= FAT_MAX_VOL)
+    struct vol *v = vol_slot(), keep;
+    if (!v)
         return;
-    struct vol *v = &vols[i], keep = *v;
+    keep = *v;
     if (fat_mount(dev, start, n, v)) {
         *v = keep;
         return;
     }
-    v->drive = 0xFF;
-    v->dead = 0;
-    if (i == nvols)
-        nvols++;
+    vol_add(v);
+}
+
+/* a removable drive that has no FAT volume to show keeps its letter */
+static void add_none(u32 dev)
+{
+    struct vol *v = vol_slot();
+    if (!v)
+        return;
+    fat_walk_forget();
+    memset(v, 0, sizeof *v);
+    v->dev = dev;
+    v->none = disk_sectors(dev) ? VOL_NOFAT : VOL_NOMEDIA;
+    v->freec = 0;
+    vol_add(v);
 }
 
 static void scan_partitions(u32 dev)
@@ -3994,21 +4117,12 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
     return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);
 }
 
-/* A volume of a USB disk gets the first drive letter DOS has room for
- * (LASTDRIVE) and does not use, from C: on: a redirected drive, as the
- * kernel's other drives are, in every VM's current directory structure. */
-static void usb_letter(struct vol *v)
+static int kfs_booted;              /* later disks are the kernel's file system's */
+static int fsd_leave(const struct vol *v, u32 letter);
+
+/* the letter d in DOS's drive table, the current directory its root */
+static void cds_new(u32 d)
 {
-    if (!cds_lin)
-        return;
-    u32 d = 2;
-    for (; d < ncds && d < 26; d++)
-        if (!(peek16(V(cds_lin + d * 0x58 + 0x43)) & 0xC000) && !drv_vol[d])
-            break;
-    if (d >= ncds || d >= 26) {
-        kprintf("kfs: FAT%u on USB disk %u: no free drive letter (LASTDRIVE)\n", v->type, v->dev);
-        return;
-    }
     u8 c[0x58];
     memset(c, 0, sizeof c);
     c[0] = (u8)('A' + d);
@@ -4019,9 +4133,43 @@ static void usb_letter(struct vol *v)
     c[0x49] = c[0x4A] = 0xFF;       /* no start cluster */
     c[0x4F] = 2;                    /* the backslash after "X:" */
     vm_inst_put(cds_lin + d * 0x58, c, sizeof c);
+}
+
+/* A volume of a USB disk gets the first drive letter DOS has room for
+ * (LASTDRIVE) and does not use, from C: on: a redirected drive, as the
+ * kernel's other drives are, in every VM's current directory structure. */
+static void usb_letter_at(struct vol *v, u32 d);
+static void usb_letter(struct vol *v)
+{
+    if (!cds_lin)
+        return;
+    u32 d = 2;
+    for (; d < ncds && d < 26; d++)
+        if (!(peek16(V(cds_lin + d * 0x58 + 0x43)) & 0xC000) && !drv_vol[d])
+            break;
+    if (d < ncds && d < 26 && !kfs_booted && v->rm && fsd_leave(v, d)) {
+        cds_new(d);
+        kprintf("kfs: %c: USB disk %u is left to a file system driver (W98RW_FATFSD)\n", 'A' + d, v->dev);
+        v->dead = 1;
+        return;
+    }
+    if (d >= ncds || d >= 26) {
+        kprintf("kfs: FAT%u on USB disk %u: no free drive letter (LASTDRIVE)\n", v->type, v->dev);
+        return;
+    }
+    usb_letter_at(v, d);
+}
+
+static void usb_letter_at(struct vol *v, u32 d)
+{
+    cds_new(d);
     v->drive = (u8)d;
     drv_vol[d] = (u8)(v - vols + 1);
-    kprintf("kfs: %c: is FAT%u on USB disk %u, %u clusters of %u bytes\n", 'A' + d, v->type, v->dev, v->nclus,
+    if (v->none)
+        kprintf("kfs: %c: is USB disk %u, %s\n", 'A' + d, v->dev,
+                v->none == VOL_NOMEDIA ? "with no medium in it" : "with no FAT volume on it");
+    else
+        kprintf("kfs: %c: is FAT%u on USB disk %u, %u clusters of %u bytes\n", 'A' + d, v->type, v->dev, v->nclus,
             v->spc * 512);
 }
 
@@ -4047,16 +4195,132 @@ int kfs_cds_claim(u32 d)
     u16 fl = peek16(V(cds_lin + d * 0x58 + 0x43));
     if ((fl & 0xC000) && !(fl & 0x8000))
         return 0;                   /* DOS's own drive */
-    u8 c[0x58];
-    memset(c, 0, sizeof c);
-    c[0] = (u8)('A' + d);
-    c[1] = ':';
-    c[2] = '\\';
-    c[0x44] = 0xC0;
-    c[0x49] = c[0x4A] = 0xFF;
-    c[0x4F] = 2;
-    vm_inst_put(cds_lin + d * 0x58, c, sizeof c);
+    cds_new(d);
     return 1;
+}
+
+/* the volume leaves its drive: files open on it fail from here on */
+static void vol_die(struct vol *v)
+{
+    if (v->drive != 0xFF && v->drive < 26)
+        drv_vol[v->drive] = 0;
+    v->drive = 0xFF;
+    v->dead = 1;
+    v->died = vtd_ms();
+    v->locked = 0;
+    if (v->remount) {
+        v->remount = 0;
+        remounts--;
+    }
+}
+
+/* the letter d is nobody's now */
+static void cds_clear(u32 d)
+{
+    u8 z[0x58];
+    memset(z, 0, sizeof z);
+    if (cds_lin && d < ncds)
+        vm_inst_put(cds_lin + d * 0x58, z, sizeof z);
+}
+
+/* is the disk that is in the one these volumes were mounted from? By the
+ * boot sectors, as read now past the cache: they hold the serial number */
+static int media_same(u32 dev)
+{
+    static u8 s[512];
+    u32 n = 0;
+    for (u32 i = 0; i < nvols; i++) {
+        if (vols[i].dev != dev || vols[i].dead)
+            continue;
+        if (vols[i].none == VOL_NOFAT || !vols[i].bootsum || disk_rw(dev, vols[i].start, 1, s, 0) ||
+            fat_bootsum(s) != vols[i].bootsum)
+            return 0;
+        n++;
+    }
+    return n != 0;
+}
+
+/* Another disk is in the drive: its volumes take the old one's letters.
+ * What was still to be written to the old one is lost, never written to
+ * this one. */
+static void media_change(u32 dev)
+{
+    u8 let[FAT_MAX_VOL];
+    u32 nl = 0, k = 0, open = 0, before[FAT_MAX_VOL] = { 0 };
+    for (u32 i = 0; i < nvols; i++) {
+        struct vol *v = &vols[i];
+        if (v->dev == dev && !v->dead) {
+            if (v->drive < 26)
+                let[nl++] = v->drive;
+            vol_die(v);
+        }
+        before[i] = !v->dead;
+    }
+    for (u32 i = 0; i < nodes_top; i++)
+        if (nodes[i].used && vols[nodes[i].vol].dev == dev) {
+            open++;
+            nodes[i].flags &= (u8)~(F_HELD | F_DIRTY | F_WROTE);
+        }
+    u32 lost = bc_drop(dev);
+    for (u32 i = 0; i < nvols; i++)
+        if (vols[i].dev == dev)
+            vols[i].dev = DISK_NONE;    /* its number is the new disk's */
+    kprintf("kfs: another disk in USB disk %u: %u files were open, %u sectors not written\n", dev, open, lost);
+    if (disk_sectors(dev))
+        scan_partitions(dev);
+    for (u32 pass = 0; pass < 2 && !k; pass++) {
+        if (pass)
+            add_none(dev);
+        for (u32 i = 0; i < nvols; i++)
+            if (!before[i] && !vols[i].dead && vols[i].dev == dev && vols[i].drive == 0xFF) {
+                if (k < nl)
+                    usb_letter_at(&vols[i], let[k]);
+                else
+                    usb_letter(&vols[i]);
+                k++;
+            }
+    }
+    for (; k < nl; k++)
+        cds_clear(let[k]);
+}
+
+#define MEDIA_MS 250                /* asked after this long without a command: no hand is faster */
+
+static void media_look(u32 dev)
+{
+    static u32 none_at;
+    u32 i = dev - DISK_USB0;
+    if (kio_probing || bc_busy() || !kfs_on)
+        return;                     /* the call itself comes after its probe */
+    u32 last = usbmsd_changed(i) ? none_at + 50 : usbmsd_seen(i) + MEDIA_MS;
+    if ((s32)(vtd_ms() - last) < 0)
+        return;
+    int m = usbmsd_ready(i);
+    none_at = m == 2 ? vtd_ms() : vtd_ms() - 50;
+    if (m == 2) {                   /* taken out: its files wait for it, unless another one comes */
+        for (u32 k = 0; k < nvols; k++)
+            if (vols[k].dev == dev && !vols[k].dead)
+                vols[k].none = VOL_NOMEDIA;
+        return;
+    }
+    if (m != 1)
+        return;
+    u32 open = 0;
+    if (media_same(dev)) {
+        for (u32 k = 0; k < nvols; k++)
+            if (vols[k].dev == dev && !vols[k].dead) {
+                vols[k].none = 0;
+                open |= (u32)vol_open_files(k);
+            }
+        sync_all();
+        if (!bc_flush((int)dev) && !open) {
+            media_change(dev);      /* the same disk, perhaps written to elsewhere */
+            return;
+        }
+        kprintf("kfs: the disk is back in USB disk %u\n", dev);
+        return;
+    }
+    media_change(dev);
 }
 
 void kfs_disk_added(u32 dev)
@@ -4071,9 +4335,17 @@ void kfs_disk_added(u32 dev)
     for (u32 i = 0; i < nvols; i++)
         before[i] = vols[i].dead ? 0 : 1;
     scan_partitions(dev);
-    for (u32 i = 0; i < nvols; i++)
-        if (!before[i] && !vols[i].dead && vols[i].dev == dev && vols[i].drive == 0xFF)
-            usb_letter(&vols[i]);
+    for (u32 pass = 0; pass < 2; pass++) {
+        u32 k = 0;
+        for (u32 i = 0; i < nvols; i++)
+            if (!before[i] && !vols[i].dead && vols[i].dev == dev && vols[i].drive == 0xFF) {
+                usb_letter(&vols[i]);
+                k++;
+            }
+        if (k || !usbmsd_removable(dev - DISK_USB0))
+            break;
+        add_none(dev);
+    }
 }
 
 void kfs_disk_gone(u32 dev)
@@ -4083,21 +4355,11 @@ void kfs_disk_gone(u32 dev)
         struct vol *v = &vols[i];
         if (v->dev != dev || v->dead)
             continue;
-        if (v->drive != 0xFF && v->drive < 26) {
-            u8 z[0x58];
-            memset(z, 0, sizeof z);
-            if (cds_lin && v->drive < ncds)
-                vm_inst_put(cds_lin + v->drive * 0x58, z, sizeof z);
-            drv_vol[v->drive] = 0;
+        if (v->drive < 26) {
+            cds_clear(v->drive);
             kprintf("kfs: %c: is gone\n", 'A' + v->drive);
         }
-        v->drive = 0xFF;
-        v->dead = 1;
-        v->locked = 0;
-        if (v->remount) {
-            v->remount = 0;
-            remounts--;
-        }
+        vol_die(v);
     }
     for (u32 k = 0; k < nodes_top; k++)
         if (nodes[k].used && vols[nodes[k].vol].dev == dev)
@@ -4118,6 +4380,67 @@ int kfs_disk_busy(u32 dev)
 #define FSD_LEFT_MAX 8
 static struct { u8 dev, letter, type; u32 start, sectors, serial; } fsd_left[FSD_LEFT_MAX];
 static u32 nfsd, fsd_letters;
+
+static int fsd_leave(const struct vol *v, u32 letter)
+{
+    if (!(fsd_letters >> letter & 1) || nfsd >= FSD_LEFT_MAX)
+        return 0;
+    fsd_left[nfsd].dev = (u8)v->dev;
+    fsd_left[nfsd].letter = (u8)letter;
+    fsd_left[nfsd].type = (u8)v->type;
+    fsd_left[nfsd].serial = v->serial;
+    fsd_left[nfsd].sectors = v->sectors;
+    fsd_left[nfsd++].start = v->start;
+    return 1;
+}
+
+/* the letter of USB disk dev's volume left to a driver, else -1 */
+int kfs_fsd_usb(u32 dev)
+{
+    for (u32 i = 0; i < nfsd; i++)
+        if (fsd_left[i].dev == dev && dev >= DISK_USB0)
+            return fsd_left[i].letter;
+    return -1;
+}
+
+/* A removable disk left to a driver, about to be mounted: where the FAT
+ * volume of the medium that is in starts, what it is. Without one: 0,
+ * a type of 0 and all the sectors there are. */
+u32 kfs_fsd_medium(u32 letter)
+{
+    u32 i = 0;
+    while (i < nfsd && fsd_left[i].letter != letter)
+        i++;
+    if (i == nfsd)
+        return 0;
+    static u8 mbr[512];
+    struct vol t;
+    u32 dev = fsd_left[i].dev, n = (u32)disk_sectors(dev), at = 0, len = n;
+    fsd_left[i].type = 0;
+    fsd_left[i].serial = fsd_left[i].start = 0;
+    fsd_left[i].sectors = n;
+    if (!n || disk_rw(dev, 0, 1, mbr, 0) || mbr[510] != 0x55 || mbr[511] != 0xAA)
+        return 0;
+    for (u32 k = 0; k < 4; k++) {
+        const u8 *e = mbr + 446 + k * 16;
+        u32 st = e[8] | e[9] << 8 | (u32)e[10] << 16 | (u32)e[11] << 24;
+        u32 c = e[12] | e[13] << 8 | (u32)e[14] << 16 | (u32)e[15] << 24;
+        if (!(e[0] & 0x7F) && is_fat_type(e[4]) && st && c && (u64)st + c <= n) {
+            at = st;
+            len = c;
+            break;
+        }
+    }
+    bc_drop(dev);                   /* the driver reads and writes past the cache */
+    if (!fat_mount(dev, at, len, &t)) {
+        fsd_left[i].type = (u8)t.type;
+        fsd_left[i].serial = t.serial;
+        fsd_left[i].start = at;
+        fsd_left[i].sectors = t.sectors;
+    }
+    bc_drop(dev);
+    return fsd_left[i].start;
+}
 
 int kfs_fsd_part(u32 dev, u32 start)
 {
@@ -4233,8 +4556,12 @@ void kfs_init(void)
         if (ata[i].sectors)
             scan_partitions(i);
     for (u32 i = 0; i < USBD_MAX; i++)
-        if (usb_boot_disks & (1u << i))
+        if (usb_boot_disks & (1u << i)) {
+            u32 n = nvols;
             scan_partitions(DISK_USB0 + i);
+            if (n == nvols && usbmsd_removable(i) && !usb_bios[i])
+                add_none(DISK_USB0 + i);
+        }
     /* the DOS drive of each volume: by its serial number */
     u32 lol = LIN(boot.lol_seg, boot.lol_off);
     u16 co = peek16(V(lol + 0x16)), cs = peek16(V(lol + 0x18));
@@ -4268,19 +4595,13 @@ void kfs_init(void)
         u32 dpb = LIN(peek16(V(c + 0x47)), peek16(V(c + 0x45)));
         if (dpb && (peek16(V(dpb + 2)) != 512 || peek8(V(dpb + 4)) + 1u != v->spc))
             continue;               /* DOS sees other clusters: not the same volume */
-        if (fsd_letters >> hit & 1 && v->dev < DISK_USB0 && nfsd < FSD_LEFT_MAX) {
+        if ((v->dev < DISK_USB0 || v->rm) && fsd_leave(v, (u32)hit)) {
             /* W98RW_FATFSD: the volume is a file system driver's (stock
              * VFAT through IOS and IFSMgr); DOS asks the kernel, which
              * hands its requests to IFSMgr once the driver mounted it */
-            fsd_left[nfsd].dev = (u8)v->dev;
-            fsd_left[nfsd].letter = (u8)hit;
-            fsd_left[nfsd].type = (u8)v->type;
-            fsd_left[nfsd].serial = v->serial;
-            fsd_left[nfsd].sectors = v->sectors;
-            fsd_left[nfsd++].start = v->start;
             poke16(V(c + 0x43), (u16)(fl | 0x8000));
-            kprintf("kfs: %c: FAT%u on ata%u at sector %u is left to a file system driver (W98RW_FATFSD)\n",
-                    'A' + hit, v->type, v->dev, v->start);
+            kprintf("kfs: %c: FAT%u on %s%u at sector %u is left to a file system driver (W98RW_FATFSD)\n",
+                    'A' + hit, v->type, v->dev >= DISK_USB0 ? "USB disk " : "ata", v->dev, v->start);
             v->dead = 1;
             v->drive = 0xFF;
             continue;
@@ -4294,8 +4615,9 @@ void kfs_init(void)
     }
     kfs_on = 1;
     for (u32 i = 0; i < nvols; i++)
-        if (vols[i].dev >= DISK_USB0 && vols[i].drive == 0xFF)
+        if (vols[i].dev >= DISK_USB0 && vols[i].drive == 0xFF && !vols[i].dead)
             usb_letter(&vols[i]);      /* not a DOS drive yet: a letter of its own */
+    kfs_booted = 1;
     u16 s, o;
     v86_callback_alloc(int13_hook, &s, &o);
     old13_off = peek16(V(0x13 * 4));
@@ -4379,7 +4701,8 @@ int kfs_lfn_settime(const char *full, u32 which, u16 date, u16 time, u32 ms)
         e.ctime = time;
         e.ctime_ms = (u8)ms;
     }
-    return fat_put_dirent(t.v, &pos, &e);
+    k = fat_put_dirent(t.v, &pos, &e);
+    return k ? k : rm_sync(t.vi);
 }
 
 /* DOS file handle h of the current program: its SFT entry (linear), 0 if

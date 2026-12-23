@@ -65,7 +65,7 @@ run_case() (
         vxd=' VFAT.VXD'
     fi
     if [[ -n ${IOSUBSYS:-} ]]; then
-        mmd -i "$c@@32256" ::/SYSTEM ::/SYSTEM/IOSUBSYS
+        mmd -D s -i "$c@@32256" ::/SYSTEM ::/SYSTEM/IOSUBSYS < /dev/null || true
         # shellcheck disable=SC2086
         mcopy -o -i "$c@@32256" $IOSUBSYS ::/SYSTEM/IOSUBSYS/
     fi

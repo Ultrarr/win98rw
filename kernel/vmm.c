@@ -3070,6 +3070,19 @@ static u32 c_localize_sprintf(char *buf, const struct msg_table *t, u32 n, ...)
     return (u32)len;
 }
 
+/* _LocalizeStackSprintf's text (k_localize_stack in vxdcall.asm puts it on
+ * the caller's stack) */
+char localize_buf[512];
+void k_localize_stack(void);
+u32 localize_text(const struct msg_table *t, u32 n, va_list ap);
+u32 __attribute__((used)) localize_text(const struct msg_table *t, u32 n, va_list ap)
+{
+    memset(localize_buf, 0, sizeof localize_buf);
+    if (n && n <= t->count)
+        vsnprintf(localize_buf, sizeof localize_buf, (const char *)t->texts + t->ofs[n - 1], ap);
+    return strlen(localize_buf);
+}
+
 /* ----------------------------------------- loading VxDs at run time */
 
 /* INT 21h in VM 1 through Exec_VxD_Int; CF -> nonzero */
@@ -3263,6 +3276,7 @@ static void register_more(void)
     creg(0x17C, c_lstrlen);
     creg(0x17B, c_lstrcpyn);
     creg(0x158, c_localize_sprintf);
+    creg(0x159, k_localize_stack);
     creg(0x174, c_sprintf);
     creg(0x197, c_vsprintf);
     svc_tab[0x8F] = thunk_to(0x1008F, s_exec_vxd_int, regsvc_common4);

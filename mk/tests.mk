@@ -635,6 +635,13 @@ $(B)/FATVOL.EXE: tests/fatvol.c
 	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
 		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+# VOLSWAP.EXE: the disk of a removable drive changed under it
+# (scripts/volswap.sh)
+$(B)/VOLSWAP.EXE: tools/volswap/volswap.c
+	@mkdir -p $(B)
+	$(MINGW) -Os $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -nostdlib -ffreestanding \
+		-e _start@0 -Wl,--subsystem,console:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
 $(B)/IFSW32.EXE: tests/ifsw32.c
 	@mkdir -p $(B)
 	$(MINGW) -O2 $(TESTARCH) -s -std=gnu11 -Wall -Wextra -Werror -Wno-format-truncation -Wno-unused-parameter \

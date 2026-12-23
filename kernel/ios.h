@@ -208,6 +208,7 @@ _Static_assert(sizeof(struct dcb) == 0x12B, "DCB");
 #define DCB_type_cdrom 0x05
 #define DCB_type_floppy 0x0A
 #define DCB_BUS_ESDI 0
+#define DCB_BUS_SCSI 1
 #define DCB_DEV_PHYSICAL 0x00008000u
 #define DCB_DEV_LOGICAL 0x00004000u
 #define DCB_DEV_MUST_CONFIGURE 0x00000400u
@@ -405,6 +406,7 @@ struct PK irs_drivemap { struct irs h; u8 designtr; u32 drivemap; };
 
 #define VRP_ef_media_changed 0x0001
 #define VRP_ef_media_uncertain 0x0002
+#define VRP_ef_media (VRP_ef_media_changed | VRP_ef_media_uncertain)
 #define VRP_ef_user_canceled 0x0020
 #define VRP_ef_write_protected 0x0040
 

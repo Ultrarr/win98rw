@@ -70,6 +70,13 @@ u32 kio_drives(int fresh)
     return mask;
 }
 
+/* the kernel's drives whose medium can be changed */
+u32 kio_removable(void)
+{
+    u32 b = 0, c = 0;
+    return k32_have_vendor() && !k32_vcall(W98RW_FS_DRIVES, &b, &c, NULL, NULL, NULL) ? c : 0;
+}
+
 LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, void *edi)
 {
     u32 si = (u32)esi, di = (u32)edi, access = ebx ? *ebx : 0;   /* the call returns the handle in ebx */
