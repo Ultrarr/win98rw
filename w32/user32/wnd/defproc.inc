@@ -64,6 +64,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             RECT c;
             std_client(w, r, &c);
             *r = c;
+            w->std_frame = 1;
         }
         return 0;
     }
@@ -73,8 +74,9 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_NCACTIVATE:
         /* the caption is drawn as wParam says, here (no WM_NCPAINT, as in Windows);
          * not when the whole frame is about to be drawn anyway (a window being
-         * shown by its own thread: SetWindowPos draws it before it returns) */
-        if (visible_chain(w) && !EqualRect(&w->wr, &w->cr) &&
+         * shown by its own thread: SetWindowPos draws it before it returns),
+         * and not when it looks so already */
+        if ((!has_caption(w) || w->cap_on != (wp != 0) || w->iconic) && visible_chain(w) && !EqualRect(&w->wr, &w->cr) &&
             !(w->need_nc && (w->upd.whole || !w->upd.n) && w->tid == GetCurrentThreadId()))
             nc_draw(w, NULL, wp ? CAP_ACTIVE : CAP_INACTIVE);
         return TRUE;
@@ -147,7 +149,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         DestroyWindow(h);
         return 0;
     case WM_SYSCOMMAND:
-        if (w->style & WS_DISABLED)
+        if ((w->style & WS_DISABLED) || hooks_cbt(HCBT_SYSCOMMAND, wp, lp) || !(w = W(h)))
             return 0;
         switch (wp & 0xFFF0) {
         case SC_CLOSE: SendMessageA(h, WM_CLOSE, 0, 0); break;
@@ -164,14 +166,15 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
             if (!sysmenu_no_close(GetAncestor(h, GA_ROOT)))
                 SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_CLOSE, 0);
         }
-        else if (wp == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000))
-            SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
-        else if (wp == VK_F10)
-            SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
+        else if (wp == VK_F10) {
+            f10_down = 1;               /* the menu bar as it goes up, also after a shortcut menu */
+            if (GetKeyState(VK_SHIFT) & 0x8000)
+                SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
+        }
         return 0;
-    case WM_SYSKEYUP: case WM_KEYUP:    /* Alt alone: the menu bar, or the title bar's icon */
-        if (wp == VK_MENU && alt_released) {
-            alt_released = 0;
+    case WM_SYSKEYUP: case WM_KEYUP:    /* Alt alone or F10: the menu bar, or the title bar's icon */
+        if ((wp == VK_MENU && alt_released) || (wp == VK_F10 && f10_down)) {
+            alt_released = f10_down = 0;
             SendMessageA(GetAncestor(h, GA_ROOT), WM_SYSCOMMAND, SC_KEYMENU, 0);
         } else if (wp == VK_APPS && m == WM_KEYUP)
             SendMessageA(h, WM_CONTEXTMENU, (WPARAM)h, (LPARAM)-1);
@@ -275,7 +278,7 @@ EXPORT LRESULT WINAPI DefWindowProcA(HWND h, UINT m, WPARAM wp, LPARAM lp)
         if (lp == SW_PARENTCLOSING && !wp)
             ShowWindow(h, SW_HIDE);
         else if (lp == SW_PARENTOPENING && wp)
-            ShowWindow(h, SW_SHOWNA);
+            ShowWindow(h, SW_SHOWNOACTIVATE);
         return 0;
     case WM_CANCELMODE:                     /* the menu loop ends, the capture goes */
         menu_cancel(h);
