@@ -53,7 +53,7 @@ static const u16 sys_io[][2] = {
 #define SYS_IRQS 0xF147u                /* 0, 1, 2, 6, 8, 12-15 */
 #define SYS_DMAS 0x14u                  /* 2 (floppy) and 4 (cascade) */
 
-static u16 bda(u32 off) { return *(const volatile u16 *)(0x400 + off); }
+static u16 bda(u32 off) { return peek16(0x400 + off); }
 
 /* the PCI functions: BARs as they are. A size is taken from the address
  * (our choice: a device in use must not have its BARs written to). */
