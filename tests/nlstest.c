@@ -231,20 +231,14 @@ void __stdcall start(void)
                 black[k] = black[k] * 31 + (GetPixel(dc, x, y) == 0) * (y * 8 + x + 1);
     }
     CHECK(43, black[0] && black[0] != black[1], "Cyrillic glyph");
-    /* what OpenGL drivers ask of GDI32 (bitmap fonts only) */
+    /* a raster font has no outlines, and Windows 98 gives neither metrics
+     * nor bitmaps of its glyphs; TTTEST has the TrueType side */
     GLYPHMETRICS gm;
     MAT2 m2 = { { 0, 1 }, { 0, 0 }, { 0, 0 }, { 0, 1 } };
-    INT cw = 0;
-    CHECK(54, GetGlyphOutlineA(dc, 'W', GGO_METRICS, &gm, 0, NULL, &m2) != GDI_ERROR && GetCharWidthA(dc, 'W', 'W', &cw) &&
-              gm.gmCellIncX == cw && gm.gmBlackBoxY == 16, "glyph metrics");
-    DWORD need = GetGlyphOutlineA(dc, 'W', GGO_BITMAP, &gm, 0, NULL, &m2);
-    BYTE gb[256] = { 0 };
-    int ink = 0;
-    CHECK(55, need == ((gm.gmBlackBoxX + 31) / 32) * 4 * 16 && need <= sizeof gb &&
-              GetGlyphOutlineA(dc, 'W', GGO_BITMAP, &gm, sizeof gb, gb, &m2) == need, "glyph bitmap");
-    for (DWORD k = 0; k < need; k++)
-        ink += gb[k] != 0;
-    CHECK(56, ink && GetGlyphOutlineA(dc, 'W', GGO_NATIVE, &gm, 0, NULL, &m2) == GDI_ERROR, "ink, and no outlines");
+    ABC abc;
+    CHECK(54, GetGlyphOutlineA(dc, 'W', GGO_METRICS, &gm, 0, NULL, &m2) == GDI_ERROR &&
+              GetGlyphOutlineA(dc, 'W', GGO_BITMAP, &gm, 0, NULL, &m2) == GDI_ERROR, "no glyphs of a raster font");
+    CHECK(55, !GetCharABCWidthsA(dc, 'W', 'W', &abc), "no ABC widths of a raster font");
     RASTERIZER_STATUS rs;
     CHECK(57, GetRasterizerCaps(&rs, sizeof rs) && rs.nSize == sizeof rs && !(rs.wFlags & TT_AVAILABLE), "no TrueType");
     HRGN rg = CreateRectRgn(0, 0, 0, 0);
