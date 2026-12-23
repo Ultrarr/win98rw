@@ -1212,10 +1212,9 @@ static void disk_nodes(void)
 void configmg_pci(void)
 {
     disk_nodes();
-    u32 old = inl(0xCF8);
-    pci_write(0, 0, 0, 0, pci_read(0, 0, 0, 0)); /* any configuration cycle: is there a host bridge? */
-    if ((pci_read(0, 0, 0, 0) & 0xFFFF) == 0xFFFF)
+    if (!pci_present())
         return;
+    u32 old = inl(0xCF8);
     u32 buses[8] = { 0 }, nb = 1;
     for (u32 bi = 0; bi < nb; bi++) {
         u32 bus = buses[bi];

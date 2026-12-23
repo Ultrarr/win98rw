@@ -106,6 +106,7 @@ static void t_gdi_change(void)
     CHECK(ChangeDisplaySettingsA(&dm, 0) == expect, "set desktop depth");
     if (rect_heap) {
         CHECK(notified_depth == 16 && calls() == (DWORD)-1, "stale mode or HAL in WM_DISPLAYCHANGE");
+        t_driver_brushes();
         HR(IDirectDrawSurface_IsLost(p), DDERR_SURFACELOST);
         HR(IDirectDrawSurface_IsLost(v), DDERR_SURFACELOST);
         x = y = -1;

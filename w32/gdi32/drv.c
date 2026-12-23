@@ -4,9 +4,11 @@
  * the one W98RW_DISPLAY=CIRRUSMM.DRV names by hand, is any 16-bit display
  * minidriver, loaded with W16HOST.DLL. GDI32 enables it instead of
  * setting a VESA mode: the driver sets the mode, and GDI32 hands it
- * screen to screen copies. W98RW_DISPLAY=OFF: no driver. In 8-bit modes it
- * also gets solid fills and plain strings (ExtTextOut with a FONTINFO
- * made from our .FON fonts). Everything else GDI32 still
+ * screen to screen copies and fills: solid, dithered and patterned, with
+ * the raster operations that have no source. What the driver only passes
+ * on to the DIB engine GDI32 stops asking for (drv_can). W98RW_DISPLAY=OFF:
+ * no driver. In 8-bit modes the driver also gets plain strings (ExtTextOut
+ * with a FONTINFO made from our .FON fonts). Everything else GDI32
  * draws into the frame buffer itself, after the driver's BeginAccess has
  * waited for the accelerator. W98RW_W16TRACE=1 logs the driver's calls.
  * The driver's memory is in the shared arena (W16HOST allocates there),
@@ -49,6 +51,25 @@ static u8 *pdev_mem;
 #define BRUSH_FG 4
 #define BRUSH_BITS 78
 static u32 brush16[256];
+static u8 *wide_brush;              /* one of a single colour above 8 bits a pixel */
+static u32 wide16;
+static int wide_bpp;
+static u32 tile16;                  /* an 8 x 8 pattern, the last one drawn */
+static int tile_bpp;
+static u32 tile_px[64];
+
+/* Whether the chip does an operation is not in the GDIINFO: a driver
+ * hands what it cannot do to the DIB engine, which is slower than GDI32's
+ * own loops. W16HOST counts what the engine draws on the screen. By the
+ * kind of brush, plain or 8 x 8, and by the operation (its ROP2 - 1). */
+static volatile u32 *engine_draws;
+static struct handed {
+    u8 engine;                      /* how many times in a row the engine did it */
+    u8 narrow;                      /* up to this width it always does (CIRRUSMM.DRV: 8 pixels) */
+} handed[2][16];
+#define ENGINE_MAX 4                /* so often: not asked for any more in this mode */
+#define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
+#define NARROW_MAX 32
 
 static u16 hi(u32 v) { return (u16)(v >> 16); }
 static u16 lo(u32 v) { return (u16)v; }
@@ -104,19 +125,136 @@ void drv_switch(int on)
     in_call--;
 }
 
-static void bitblt(int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
+static int bitblt(int dx, int dy, u32 src, int sx, int sy, int w, int h, u32 rop, u32 brush)
 {
     u16 a[16] = { hi(pdev), lo(pdev), (u16)dx, (u16)dy, hi(src), lo(src), (u16)sx, (u16)sy,
                   (u16)w, (u16)h, hi(rop), lo(rop), hi(brush), lo(brush), hi(dmode), lo(dmode) };
     in_call++;
-    call16(fn_bitblt, a, 16, NULL);
+    u16 r = (u16)call16(fn_bitblt, a, 16, NULL);
     in_call--;
     busy = 1;
+    return r != 0;
 }
 
-void drv_fill(const RECT *r, u32 index)
+/* The 16 raster operations of a brush and the destination, by ROP2 - 1:
+ * drivers compare the whole dword. */
+static const u32 rops[16] = {
+    0x00000042, 0x000500A9, 0x000A0329, 0x000F0001, 0x00500325, 0x00550009, 0x005A0049, 0x005F00E9,
+    0x00A000C9, 0x00A50065, 0x00AA0029, 0x00AF0229, 0x00F00021, 0x00F50225, 0x00FA0089, 0x00FF0062,
+};
+static int rop_no(u32 code) { return (int)((code & 3) | (code >> 2 & 12)); }
+
+/* Is the driver to be asked for this operation without a source (a ROP3
+ * code), under a plain brush or an 8 x 8 one? At 32 bits a pixel an
+ * inversion would set the byte that GDI32 keeps 0. */
+int drv_can(u32 code, int tile)
 {
-    bitblt(r->left, r->top, 0, 0, 0, r->right - r->left, r->bottom - r->top, 0x00F00021, brush_for(index));
+    return drv_on && !screen_away && (screen.bpp != 32 || code == 0xF0) && handed[tile][rop_no(code)].engine < ENGINE_MAX;
+}
+
+static struct handed *handed_for(const RECT *r, u32 code, int tile)
+{
+    struct handed *h = &handed[tile][rop_no(code)];
+    return r->right - r->left > (busy ? h->narrow : imax(h->narrow, NARROW_MIN)) ? h : NULL;
+}
+
+static int brush_blt(const RECT *r, u32 code, int tile, u32 brush, struct handed *h)
+{
+    u32 before = engine_draws ? *engine_draws : 0;
+    int w = r->right - r->left;
+    int ok = bitblt(r->left, r->top, 0, 0, 0, w, r->bottom - r->top, rops[rop_no(code)], brush);
+    if (ok && (!engine_draws || *engine_draws == before))
+        h->engine = 0;
+    else if (w <= NARROW_MAX)
+        h->narrow = (u8)w;
+    else if (++h->engine == ENGINE_MAX && (code == 0xF0 || code == 0x55))
+        dbgout("gdi: rop %x with %s brush at %d bpp: not by the chip\n", code, tile ? "a pattern" : "a plain", screen.bpp);
+    return ok;
+}
+
+/* the driver's physical brush for a LOGBRUSH */
+static int realize(const void *logbrush, u32 out)
+{
+    static u8 lb[16];
+    static u32 lb16;
+    if (!lb16)
+        lb16 = map_ls(lb, sizeof lb);
+    memcpy(lb, logbrush, sizeof lb);
+    u16 a[9] = { hi(pdev), lo(pdev), 2, hi(lb16), lo(lb16), hi(out), lo(out), 0, 0 };
+    in_call++;
+    u32 n = call16(fn_realize, a, 9, NULL);
+    in_call--;
+    return (u16)n != 0;
+}
+
+static u32 wide_for(u32 v)
+{
+    if (!wide_brush) {
+        wide_brush = mem_alloc(BRUSH_BYTES + 64);
+        wide16 = map_ls(wide_brush, BRUSH_BYTES + 64);
+    }
+    u32 *fg = (u32 *)(wide_brush + BRUSH_FG);
+    if (wide_bpp == screen.bpp && *fg == v)
+        return wide16;
+    if (wide_bpp != screen.bpp) {
+        static const u8 black[16];      /* LOGBRUSH: BS_SOLID, black */
+        if (!realize(black, wide16))
+            return 0;
+        wide_bpp = screen.bpp;
+    }
+    *fg = v;
+    int bypp = screen.bpp / 8;
+    for (int i = 0; i < 64; i++)
+        memcpy(wide_brush + BRUSH_BITS + i * bypp, &v, (unsigned)bypp);
+    return wide16;
+}
+
+/* A rectangle of the screen under one pixel value; 0: draw it yourself */
+int drv_fill(const RECT *r, u32 v, u32 code)
+{
+    struct handed *h = handed_for(r, code, 0);
+    u32 b = !h ? 0 : screen.bpp == 8 ? brush_for(v) : wide_for(v);
+    return b && brush_blt(r, code, 0, b, h);
+}
+
+/* The same under 8 x 8 pixel values, px[y & 7][x & 7] at the place (x, y)
+ * of the screen. The driver makes its brush from a bitmap, as from GDI. */
+int drv_tile(const RECT *r, const u32 px[64], u32 code)
+{
+    static struct {
+        u16 type, w, h, widthbytes;
+        u8 planes, bpp;
+        u32 bits, widthplanes, pdevice;
+        u16 rest[5];
+        u8 px[8 * 8 * 4];
+    } __attribute__((packed)) bm;
+    static u32 bm16;
+    struct handed *h = handed_for(r, code, 1);
+    if (!h)
+        return 0;
+    if (tile_bpp != screen.bpp || memcmp(px, tile_px, sizeof tile_px)) {
+        if (!tile16) {
+            tile16 = map_ls(mem_alloc(BRUSH_BYTES + 64), BRUSH_BYTES + 64);
+            bm16 = map_ls(&bm, sizeof bm);
+        }
+        int bypp = screen.bpp / 8;
+        bm.w = bm.h = 8;
+        bm.widthbytes = (u16)(8 * bypp);
+        bm.planes = 1;
+        bm.bpp = (u8)screen.bpp;
+        bm.bits = bm16 + (u32)__builtin_offsetof(__typeof__(bm), px);
+        bm.widthplanes = 8u * 8 * (u32)bypp;
+        for (int i = 0; i < 64; i++)
+            memcpy(bm.px + i * bypp, &px[i], (unsigned)bypp);
+        u8 lb[16] = { BS_PATTERN };
+        memcpy(lb + 2, &bm16, 4);
+        tile_bpp = 0;
+        if (!realize(lb, tile16))
+            return 0;
+        memcpy(tile_px, px, sizeof tile_px);
+        tile_bpp = screen.bpp;
+    }
+    return brush_blt(r, code, 1, tile16, h);
 }
 
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h)
@@ -275,6 +413,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
+    memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;
     return 1;
@@ -536,6 +675,8 @@ static int enable(const char *name)
     unmap_ls = (void *)GetProcAddress(h, "W16_UnMapLS");
     map_sl = (void *)GetProcAddress(h, "W16_MapSL");
     screen_switch = (void *)GetProcAddress(h, "W16_ScreenSwitch");
+    volatile u32 *(WINAPI *draws)(void) = (void *)GetProcAddress(h, "W16_EngineDraws");
+    engine_draws = draws ? draws() : NULL;
     if (!init || !load || !proc || !call16 || !map_ls || !map_sl ||
         init(GetEnvironmentVariableA("W98RW_W16TRACE", tr, sizeof tr) == 1 && tr[0] == '1'))
         return 0;

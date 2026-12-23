@@ -276,6 +276,7 @@ static void demo(IDirectDraw *dd)
 #ifdef DXTEST_HAL
 #include "dxtest/hal_memory.inc"
 #include "dxtest/hal_caps.inc"
+#include "dxtest/hal_brushes.inc"
 #include "dxtest/hal_modes.inc"
 #include "dxtest/hal.inc"
 #endif
@@ -494,7 +495,7 @@ void __stdcall start(void)
         if (gamma_only)
             t_gamma_caps(1, 1);
         if (on_w98rw && !gamma_only && !video_only && !nonlocal_only && !banked_only)
-            t_driver_palette();
+            t_driver_palette(), t_driver_brushes();
         HR(DirectDrawCreate(NULL, &dd, NULL), DD_OK);
         t_hal(dd);
         CHECK(IDirectDraw_Release(dd) == 0, "DirectDraw object still referenced");

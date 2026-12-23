@@ -724,16 +724,15 @@ copy, kept outside the repository:
   calls (escape 7018h, HALTEST /T).
 - GDI32 with the installed driver or `W98RW_DISPLAY=CIRRUSMM.DRV`
   (`w32/gdi32/drv.c`, [which driver](vdd.md#loading-the-installed-driver)): the
-  driver sets the mode, GDI32 hands it solid fills (PATCOPY with a brush
-  it realized) and screen to screen copies, and draws the rest into the
+  driver sets the mode, GDI32 hands it [fills](#fills-through-the-driver)
+  and screen to screen copies, and draws the rest into the
   frame buffer after the driver's `deBeginAccess`. The desktop, the
   shell and every benchmark program run so at 8 bpp.
 - At 16 bpp GDI32 uses the DIBENGINE screen's deDelta or width in
   bytes for pitch. Bit 0040h in deFlags selects RGB565 (S3MM.DRV).
   With it clear the format is RGB555 (CIRRUSMM.DRV on the GD5429).
-  GDI32 still passes screen copies to the driver. It draws text and
-  fills itself because the brushes and text colours it passes to a
-  driver use palette indices. W98RW_DispInfo reports W98RW_DISP_DRIVER
+  GDI32 passes screen copies and fills to the driver. It draws text
+  itself because the text colours it passes to a driver are palette indices. W98RW_DispInfo reports W98RW_DISP_DRIVER
   only while the Win16 driver supplies the active frame buffer.
 - Text through the driver: GDI32 calls `CIRRUSMM.DRV`'s `ExtTextOut` for
   plain strings on the screen (8 bpp, R2_COPYPEN, no underline or strike
@@ -955,8 +954,9 @@ flags 03h, depth 16 and foreground 7C00h. Both first pixels remained
 zero after a further 90 ms. With the source filled red by the CPU,
 the driver again returned AX = 1 from SRCCOPY. After another 90 ms
 the source had all 24,000 pixels red and the destination had none.
-This isolates the copy from the initial PATCOPY. In GDI32, FillRect
-at 16 bpp goes through the CPU fill path on a Win16 driver screen.
+This isolates the copy from the initial PATCOPY. At the time FillRect
+at 16 bpp went through GDI32's CPU fill on a Win16 driver screen; it
+goes through the driver [now](#fills-through-the-driver).
 
 The VMM trace revealed two rejected [physical page commits](vxd-services.md#remapping-individual-pages-of-an-allocation)
 inside a PG_VM allocation. After both mappings succeeded, W16TEST
@@ -964,6 +964,43 @@ read 7C00h throughout the two 200×120 rectangles on PCI and AGP.
 All four one-pixel borders around each rectangle were clear of red.
 The CPU-fill retry was unnecessary. This test used the same driver
 files and the same two opt-in settings as before.
+
+### Fills through the driver
+
+GDI32 calls the driver's `BitBlt` without a source for solid brushes and
+for brushes that repeat after 8 pixels both ways (dithered colours,
+hatches, 8×8 patterns), with all 16 raster operations of a brush and the
+destination, at 8, 16 and 24 bpp. At 32 bpp it passes PATCOPY only: other
+operations would set the byte that GDI32 keeps 0. The rules:
+
+- **The raster operation** is the whole dword of the documented table
+  (`DSTINVERT` is 00550009h). Drivers may compare all of it.
+- **A solid brush** above 8 bpp comes from `RealizeObject` with a black
+  LOGBRUSH. GDI32 then writes the pixel value into its foreground
+  (offset 4) and its 64 pixels (offset 78, the screen's depth), so no colour
+  is converted twice.
+- **A pattern** is a BS_PATTERN LOGBRUSH whose BITMAP has 8×8 pixels of the
+  screen's depth, already turned to the place on the screen that they
+  cover. The brush origin given to the driver is 0, 0.
+- **What the chip does** is not in the GDIINFO. A driver passes the rest to
+  the DIB engine, which is slower than GDI32's own loops. W16HOST counts
+  the engine's `DIB_BitBlt` calls on the driver's screen (`W16_EngineDraws`),
+  and GDI32 compares the count around each call. After four calls in a row
+  by the engine, GDI32 draws that kind of brush and operation itself until
+  the mode changes. The log says `not by the chip` for PATCOPY and DSTINVERT.
+- **Narrow rectangles.** CIRRUSMM.DRV on the GD5429 gives rectangles of up to 8 pixels
+  to the engine and wider ones to the chip. GDI32 remembers the widest one of up
+  to 32 pixels that came back and does not ask for that width again. While the
+  chip may still work on an earlier call GDI32 asks for any other width, since drawing
+  itself means waiting for the chip: with `ScrollDC` on the S3 that is a wait of some 6 ms per strip of
+  4 pixels. With an idle chip it does not ask for less than 8 pixels. Patterns
+  go to the driver from 256 pixels and 8 rows.
+- **Stretches.** CIRRUSMM.DRV has RC_STRETCHBLT in its raster caps (EF99h), but the engine
+  did all three trial `StretchBlt` calls. GDI32 does not ask.
+
+HALTEST compares 240 fills on W16DISP.DRV's screen, which leaves them all to
+the engine, with the same in a memory bitmap, at 8 and 16 bpp. The chips are
+checked with [SCRPAINT](../testing/gd5429.md#fills-inversions-patterns-and-stretches).
 
 ### Changing the desktop depth
 
