@@ -25,6 +25,6 @@ struct appy_results {
     unsigned r_name, r_ord, r_raw, r_missing_dll, r_missing_proc;
     unsigned s_ptr, s_lin, s_text, s_result;    /* LMEM_STRING */
     unsigned z_ptr, z_lin, z_or;                /* LMEM_ZEROINIT */
-    unsigned sleep, enabled;
+    unsigned sleep, enabled, refused;
 };
 #endif

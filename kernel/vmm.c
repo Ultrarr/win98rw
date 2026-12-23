@@ -763,7 +763,10 @@ static void s_directed_control(struct sregs *f)
 
 /* --------------------------------------------- C-style (cdecl) services */
 
-static u32 c_heap_alloc(u32 n, u32 flags) { return (u32)heap_alloc(n, flags & 1); }
+/* Always cleared, not only with HeapZeroInit: Windows 98's heap is fresh
+ * at boot and some VxDs rely on it, ours has held the images of files by
+ * then (vxd-services.md, 22.5). */
+static u32 c_heap_alloc(u32 n, u32 flags) { (void)flags; return (u32)heap_alloc(n, 1); }
 static u32 c_heap_free(u32 p, u32 flags) { (void)flags; return (u32)heap_free((void *)p); }
 static u32 c_heap_size(u32 p, u32 flags) { (void)flags; return heap_size((void *)p); }
 static u32 c_heap_realloc(u32 p, u32 n, u32 flags) { return (u32)heap_realloc((void *)p, n, flags & 1); }

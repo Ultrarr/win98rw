@@ -90,6 +90,7 @@ static void cb_main(u32 ref, u32 fl)
     res.sleep = shell_call_dll(DLL, "APPYWAIT", 2, &ms);
     res.in_call = 0;
     res.enabled = shell_call_dll(DLL, "APPYENABLED", 0, 0);
+    res.refused = shell_call_dll(DLL, "APPYREFUSED", 0, 0);
     shell_free_library(res.h);
     res.finished = ++res.seq;
 }

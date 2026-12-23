@@ -2072,7 +2072,8 @@ built into the VMM and is skipped.
 ### 21.4 Check
 
 `tests/appytest/`: APPYTST.VXD makes all these calls, APPYDRV.DRV is the
-16-bit side and APPYTEST.EXE checks the results. The same three files
+16-bit side, APPYREF.DRV refuses `DRV_LOAD` and APPYTEST.EXE checks the
+results. The same files
 pass on Windows 98 SE and here. The run with SYSTEM.INI's `drivers=` and
 `StaticVxD` is `appy-boot` in `scripts/test-qemu.sh`, the one where the
 first request starts the server `appy-ondemand`.
@@ -2162,10 +2163,20 @@ calls work. LMSW, CLTS and MOV CR0 do nothing (`VMCPD.VXD` looks for the
 coprocessor that way). The strings of services 0 and 1 live in the same
 buffer and are gone after the call.
 
-### 22.5 Check
+### 22.5 Heap blocks
+
+`_HeapAllocate` without `HeapZeroInit` promises nothing about a block's
+contents. At Sys_Critical_Init on Windows 98 SE blocks of 38h to 1000h
+bytes were nevertheless all zero, later ones partly held old data, and a
+block freed and allocated again kept what was in it [SE]. Our heap holds
+file images before the first VxD runs, so a VxD that forgets the flag saw
+code bytes. We clear every block a VxD allocates (our choice; no VxD can
+count on old data).
+
+### 22.6 Check
 
 `tests/realinit/`: REALINIT.VXD checks the registers, the services, the
-messages and the reference data; REALREF.VXD refuses to be loaded. Both
+messages, the reference data and that a new block is clean; REALREF.VXD refuses to be loaded. Both
 files run unchanged on Windows 98 SE with the same result (`realinit` in
 `scripts/test-qemu.sh`). Of Windows 98 SE's own VxDs with such an object,
 `VFAT`, `QEMMFIX` and `VMCPD` (reference data 3: a coprocessor) say yes

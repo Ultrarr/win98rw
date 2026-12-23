@@ -5,7 +5,8 @@
  * It runs under the shell of win98rw and of Windows 98 SE.
  *   /T  results to the debug console; the exit code is the failed check
  *   /O  what loads with Windows: APPYDRV.DRV must be loaded and enabled
- *       already (it is in drivers=), and the VxD (a static one)
+ *       already (it is in drivers=), APPYREF.DRV before it, which refuses
+ *       DRV_LOAD, must be gone, and the VxD (a static one)
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include "appytest.h"
@@ -114,7 +115,7 @@ void __stdcall start(void)
     note("LocalAllocEx string %d %d %x -> %x, zeroed %d %d %x", r.s_ptr >> 16 != 0, r.s_lin != 0, r.s_text, r.s_result,
          r.z_ptr >> 16 != 0, r.z_lin != 0, r.z_or);
     note("the 16-bit wait took %d ms or more: %d; others ran: %d", 300, r.sleep >= 300, during != 0);
-    note("DRV_ENABLEs %d; messages %d, %x, %x", r.enabled, msgs, (unsigned)got_wp, (unsigned)got_lp);
+    note("DRV_ENABLEs %d; the refused driver %s; messages %d, %x, %x", r.enabled, r.refused ? "is loaded" : "is gone", msgs, (unsigned)got_wp, (unsigned)got_lp);
 
     check(r.slice && r.slice_set == 7 && r.slice_back == r.slice, "time slice granularity");
     check(r.ddbs > 10 && r.ddb_first == 1 && r.ddb_self, "device list");
@@ -137,6 +138,7 @@ void __stdcall start(void)
     check(r.z_ptr && r.z_lin && !r.z_or, "zeroed block");
     check(r.sleep >= 300 && during, "others run during a 16-bit call");
     check(!want_drv || r.enabled, "driver of drivers= is loaded");
+    check(!r.refused, "driver that refused DRV_LOAD is gone");
     CloseHandle(h);
     note(failed ? "FAIL" : "PASS");
     ExitProcess((UINT)failed);
