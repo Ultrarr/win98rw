@@ -145,7 +145,8 @@ subdirectory.
   an older file (40h: not one of the same version either); 400h only
   replace a file that is there. Without 04h, a present file with a newer
   version than the source (`VS_FIXEDFILEINFO`) is kept (our choice:
-  Windows 95 would ask). Missing directories are created.
+  Windows 95 would ask). Missing directories are created. A file in use is
+  replaced or deleted [at the next start](wininit.md#how-entries-get-there).
 - `RenFiles` lines: `new name, old name`. `DelFiles` lines: `name`.
 
 With the copy queue open (`VcpOpen`), this work waits for `VcpClose`;

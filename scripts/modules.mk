@@ -81,6 +81,10 @@ $(foreach s,$(SUITES),$(eval test-$(s): $(addprefix $(B)/,$(call guest_files,$(s
 $(addprefix test-,$(SUITES)): test-%: $(B)/MBR.BIN $(FD)/FAT16.BIN
 	B=$(B) CPU=$(CPU) bash scripts/mkimages.sh --test $* $(call guest_files,$*)
 
+# Files replaced and deleted before the system starts (docs/cleanroom/wininit.md)
+test-wininit: $(addprefix $(B)/,WININIT.EXE MBR.BIN W98RW.COM W98RW.SYS DONE.COM) $(FD)/FAT16.BIN
+	B=$(B) CPU=$(CPU) TEST_GROUPS=wininit bash scripts/test-qemu.sh
+
 # The setup medium installs on small disks (docs/SETUP.md)
 test-setup: setup
 	B=$(B) CPU=$(CPU) TEST_GROUPS=setup bash scripts/test-qemu.sh

@@ -41,7 +41,7 @@ sys=(W98RW.COM W98RW.SYS W32RUN.COM NEWVM.COM DOSMOUSE.COM START.COM SUBST.COM K
      SHELL32.DLL COMCTL32.DLL COMDLG32.DLL OLE32.DLL OLEAUT32.DLL CFGMGR32.DLL SETUPAPI.DLL SHLWAPI.DLL OLEDLG.DLL VERSION.DLL WSOCK32.DLL WINSPOOL.DRV SHDOCVW.DLL W16HOST.DLL W16RUN.EXE
      RPCRT4.DLL IMM32.DLL MPR.DLL TAPI32.DLL NTDLL.DLL LZ32.DLL CTL3D32.DLL
      WINMM.DLL MSVFW32.DLL AVIFIL32.DLL MSACM32.DLL MCIAVI32.DLL MPGFILE.DLL
-     SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE GRPCONV.EXE W98AGENT.EXE W98SYNC.EXE
+     SHELL.EXE SHELL.INI FM.EXE CONTROL.EXE DOSPRMPT.EXE DOSPRMPT.DLL REGEDIT.EXE DRVINST.EXE GRPCONV.EXE W98AGENT.EXE W98SYNC.EXE WININIT.EXE
      SYS1251.FON SYS1252.FON OEM866.FON OEM437.FON W98TTF.DLL)
 # C:\WINDOWS\FONTS: the TrueType fonts (scripts/ttfonts.sh), named in the
 # registry's Fonts key by TTFONTS.INF, and their licence
@@ -129,9 +129,11 @@ c="$img@@$(( spt * 512 ))"
 # (Origin's JEMM: below segment 13B8h, docs/VCPI.md). If the loader refuses to
 # start (wrong CPU build, too little memory), W32RUN says so and the DOS
 # prompt stays. W98SYNC before it listens on COM1 for a second: the other
-# computer may update the disk's files there (docs/W98LINK.md). F5 at FreeDOS's "Starting" skips FDCONFIG.SYS and
+# computer may update the disk's files there (docs/W98LINK.md). WININIT after
+# it replaces files that a setup program found in use (WININIT.INI,
+# docs/cleanroom/wininit.md), before anything is in use again. F5 at FreeDOS's "Starting" skips FDCONFIG.SYS and
 # AUTOEXEC.BAT, F8 asks line by line.
-printf 'FILES=40\r\nBUFFERS=5\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98SYNC.EXE\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P=C:\\AUTOEXEC.BAT\r\n' > "$tmp/FDCONFIG.SYS"
+printf 'FILES=40\r\nBUFFERS=5\r\nLASTDRIVE=Z\r\nINSTALL=C:\\WINDOWS\\W98SYNC.EXE\r\nINSTALL=C:\\WINDOWS\\WININIT.EXE\r\nINSTALL=C:\\WINDOWS\\W98RW.COM\r\nSHELL=C:\\COMMAND.COM C:\\ /E:512 /P=C:\\AUTOEXEC.BAT\r\n' > "$tmp/FDCONFIG.SYS"
 # MS-DOS mode (docs/VCPI.md): a DOS window that runs a program without
 # the desktop writes DOSMODE.BAT and ends the desktop; it runs here, once,
 # and the desktop starts again.

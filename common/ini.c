@@ -265,3 +265,79 @@ char *ini_update(const char *text, uint32_t len, const char *sec, const char *ol
     *outlen = b.n;
     return b.p;
 }
+
+char *ini_set(const char *text, uint32_t len, const char *sec, const char *key, const char *val,
+              uint32_t *outlen)
+{
+    struct buf b = { 0, 0, 0, 0 };
+    int in = 0, found_sec = 0, found = 0;
+    uint32_t end = 0;           /* after the last line that is not blank: of the section or the file */
+    uint32_t i = 0, m = 0, full = 0;
+    for (; i < len; i += full) {
+        const char *l = text + i;
+        uint32_t n = 0, s = 0, v;
+        while (i + n < len && l[n] != '\n') n++;
+        full = i + n < len ? n + 1 : n;
+        m = n;
+        if (m && l[m - 1] == '\r') m--;
+        while (s < m && blank(l[s])) s++;
+        if (s == m)
+            continue;
+        if (l[s] == '[') {
+            if (in)
+                break;
+            in = found_sec = is_section(l + s, m - s, sec);
+        } else if (in && l[s] != ';' && key_is(l, m, key, &v)) {
+            found = 1;
+            break;
+        }
+        end = i + full;
+    }
+    int open = end && text[end - 1] != '\n';     /* the last line has no end */
+    if (found) {
+        uint32_t s = 0, k = 0;
+        if (val) {
+            while (blank(text[i + s])) s++;
+            while (text[i + k] != '=') k++;
+            while (k > s && blank(text[i + k - 1])) k--;
+            add(&b, text, i);
+            add(&b, text + i + s, k - s);
+            addz(&b, "=");
+            addz(&b, val);
+            add(&b, text + i + m, len - i - m);
+        } else {
+            uint32_t to = i;
+            if (text[i + full - 1] != '\n') {   /* the last line: the one before is open then */
+                if (to && text[to - 1] == '\n') to--;
+                if (to && text[to - 1] == '\r') to--;
+            }
+            add(&b, text, to);
+            add(&b, text + i + full, len - i - full);
+        }
+    } else if (!val)
+        add(&b, text, len);
+    else {
+        add(&b, text, end);
+        if (open)
+            addz(&b, "\r\n");
+        if (!found_sec) {
+            if (end)
+                addz(&b, "\r\n");
+            addz(&b, "[");
+            addz(&b, sec);
+            addz(&b, "]\r\n");
+        }
+        addz(&b, key);
+        addz(&b, "=");
+        addz(&b, val);
+        if (!open)
+            addz(&b, "\r\n");
+        add(&b, text + end, len - end);
+    }
+    if (b.bad) {
+        cfg_free(b.p);
+        return 0;
+    }
+    *outlen = b.n;
+    return b.p;
+}
