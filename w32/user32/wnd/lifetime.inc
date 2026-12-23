@@ -269,7 +269,7 @@ static BOOL destroy_window(HWND h)
     /* hiding it above may have passed the activation on already */
     if (active_w == w || (was_active && !active_w)) {
         struct wnd *n = w->owner;
-        if (!n || !ISVIS(n))
+        if (!n || !ISVIS(n) || (n->style & WS_DISABLED))
             n = activation_fallback(w);
         activate(n && n != w ? n : NULL, 0);
     }

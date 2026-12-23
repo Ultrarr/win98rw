@@ -58,6 +58,7 @@ struct wnd {
     HICON icon[2];                  /* WM_SETICON: ICON_SMALL, ICON_BIG */
     unsigned char was_active;       /* it has been the active window */
     unsigned char above;            /* SetWindowPos: it was above the window that moves in the Z order */
+    HWND dlg_focus;                 /* a dialog's: the control with the focus when it was left */
     HWND last_popup;                /* the window of its owner chain active last (GetLastActivePopup) */
 };
 /* has a taskbar button while it is shown: a window without an owner that
@@ -163,9 +164,12 @@ int rgn_excludes(struct wnd *w, int x, int y);
 void rgn_window_gone(HWND h);
 void track_mouse(struct wnd *w, int hit);
 
+void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink);    /* close, maximize, minimize, restore */
+
 /* menus (menu.c) */
 void frame_metrics(struct wnd *w, int *border, int *caption);
 int menu_bar_height(struct wnd *w, int width);
+extern int alt_alone, alt_released;     /* msg.c: Alt is down, or was let go, with no other key between */
 void menu_cancel(HWND h);               /* WM_CANCELMODE */
 void menu_bar_draw(struct wnd *w, HDC dc, const RECT *r);
 void menu_sys_command(struct wnd *w, WPARAM wp, LPARAM lp);
@@ -200,9 +204,14 @@ HFONT ctl_font(HFONT f);
 #define DWL_FONT_ 16                /* DS_SETFONT template font, or NULL */
 #define DWL_DEFID_ 20
 #define DWL_BASE_ 24                /* the dialog's base units, MAKELONG(x, y); 0: the system font's */
-#define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA */
+#define DWL_ENDED_ 28               /* one WORD to fit in DLGWINDOWEXTRA: */
+#define DLG_ENDED 1                 /* EndDialog was called */
+#define DLG_LOCKED 2                /* EndDialog enables the owner */
+int dlg_lock_owner(HWND owner);
 INT_PTR modal_loop(HWND dlg, HWND owner, int idle);
-void dlg_show_default(HWND dlg, HWND focus);        /* the thick border goes to the button Enter presses */
+void dlg_first_focus(HWND dlg);
+HWND dlg_first_control(HWND dlg);
+void dlg_go_to(HWND dlg, HWND c);        /* the focus, and the default button's border */
 void mouse_restore(void);                       /* after a DOS program */
 void input_process_end(DWORD pid);              /* msg.c: release exclusive input and cursor balance */
 void WINAPI W98RW_UserScreenRestored(void);

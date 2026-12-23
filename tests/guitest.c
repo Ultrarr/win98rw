@@ -1554,19 +1554,31 @@ void __stdcall start(void)
         fail(45, "menu items");
     pump();
     got_command = 0;
-    /* Alt+F, Down x3 (the separator is skipped), Enter: File > Exit */
+    /* Alt+F selects Open; Down x2 (the separator is skipped), Enter: File > Exit */
     PostMessageA(w, WM_SYSCHAR, 'f', 1 << 29);
-    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
     pump();
     if (got_command != 203)
         fail(46, "menu bar from the keyboard");
-    /* a popup: Enter on the grayed item does nothing, then Exit */
+    /* the same by keys that are all pressed at once: a character comes before the keys after it */
+    static const BYTE keys[] = { VK_MENU, 'F', 'F', VK_MENU, VK_DOWN, VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN, VK_RETURN };
+    static const BYTE ups[] = { 0, 0, 1, 1, 0, 1, 0, 1, 0, 1 };
+    got_command = 0;
+    for (unsigned i = 0; i < sizeof keys; i++)
+        keybd_event(keys[i], 0, ups[i] ? KEYEVENTF_KEYUP : 0, 0);
+    pump();
+    if (got_command != 203)
+        fail(46, "menu bar by keybd_event");
+    /* a popup: Enter on the grayed item ends the menu with nothing; then Exit */
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
+    if (TrackPopupMenu(file, TPM_RETURNCMD, 100, 100, 0, w, NULL) != 0)
+        fail(47, "TrackPopupMenu, a grayed item");
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
+    PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_DOWN, 0);
     PostMessageA(w, WM_KEYDOWN, VK_RETURN, 0);
     if (TrackPopupMenu(file, TPM_RETURNCMD, 100, 100, 0, w, NULL) != 203)
@@ -1647,6 +1659,7 @@ void __stdcall start(void)
     test_threads(inst, w);
     test_sends();
     test_defer();
+    test_dialogs();
     test_paints();
     test_scrolls();
     test_edits(w);

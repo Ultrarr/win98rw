@@ -856,6 +856,13 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             set_text(w, cs->lpszName);
         return TRUE;
     }
+    case WM_CREATE:                     /* the text it is made with is a change too, before WM_INITDIALOG */
+        if (e->len && !multi(w)) {
+            changed(w);
+            if (W(h))
+                E(w)->modified = 0;
+        }
+        return 0;
     case WM_NCDESTROY:
         if (e) {
             buf_free(e);

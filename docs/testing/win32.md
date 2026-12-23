@@ -418,7 +418,7 @@ What ended a program, or the use of the whole desktop, and is fixed:
   recorded in a metafile in the screen's depth, now as the DIB it came from.
 
 GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
-W32TEST check 151 repeat these. The differences that remain are H11–H16 in
+W32TEST check 151 repeat these. The differences that remain are H11–H14 and H16 in
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
 ## Responsiveness on the 486
@@ -1199,6 +1199,44 @@ The rules of SE that the results show, beyond the documented ones:
 
 Two results of SE are not copied. Its coordinates have 16 bits, so heights beyond
 32767 wrap, and its `DrawTextW` returns 0. [Speed](../BENCH.md#drawtext).
+
+### Dialogs and menus
+
+GUITEST checks 220 (dialogs) and 237 (menus), both in [dialogs.c](../../tests/guitest/dialogs.c),
+write down what a program sees: the messages in their order, whether the owner is enabled and the dialog
+visible, the focus, return values, item states and `GetMenuBarInfo` while a menu waits. Each text has to be the
+one that Windows 98 SE gave. The few exceptions are named at the top of the file.
+
+`make build/DLGTEST.EXE` builds the checks alone and prints every text to port E9.
+On SE run it from StartUp and require `DLGTEST: done`. Compare the lines that begin with `DLGTEST: `:
+the places and widths of menu items depend on the font.
+
+What the texts show, beyond the documentation:
+
+- A modal dialog's owner gets `WM_CANCELMODE`, loses the focus and is disabled before the dialog is made.
+  At `WM_INITDIALOG` the dialog is hidden and has no focus. It is shown when the queue is first empty,
+  so a dialog that ends before that is never seen.
+- `EndDialog` enables the owner, takes the focus from the control, hides the dialog without
+  `WM_SHOWWINDOW` and activates the owner. In `WM_INITDIALOG` it activates nothing.
+- `WM_QUIT` in the loop ends the dialog with the number of its default button (`IDOK` without one), and the
+  quit is posted again. `DestroyWindow` in the loop gives 0. Both leave the owner disabled. `DestroyWindow` in
+  `WM_INITDIALOG` gives -1 and enables it.
+- `SetFocus` does not move the thick border. `WM_NEXTDLGCTL`, Tab and the first focus after a `TRUE` from
+  `WM_INITDIALOG` do. `BM_SETSTYLE` changes only the kind of the button (the low four bits).
+- Enter presses the focused button only if that is drawn as the default one, else the
+  button of `DM_GETDEFID`. A letter presses a push button without moving the focus.
+- A single-line EDIT sends `EN_UPDATE` and `EN_CHANGE` for the text it is made with, before `WM_INITDIALOG`.
+- `EnableMenuItem` adds `MF_GRAYED` and `MF_DISABLED` to each other, and `MF_ENABLED` clears both. A popup's
+  number is its handle. A command finds a popup only if no item has the number. Separators count.
+- Alt+letter opens a popup with its first item selected. Enter on a greyed item ends the menu with nothing.
+- Alt pressed and let go alone selects the bar, or the system menu of a window without one. Left and
+  Right go through the system menu too. A letter without an item asks the program (`WM_MENUCHAR`) and ends.
+- The bar is 19 pixels high and `SM_CYMENU` says so.
+
+Not copied: a dialog told that it is inactive takes the default look off its button; `WM_MEASUREITEM` comes with
+an unset `itemWidth` (0 here); after a bar was destroyed while it is shown, `GetMenuBarInfo` gives the system menu.
+Wine's `user32:menu` test has two more places where SE fails less than we do. Both use an item with a bitmap
+number as its text buffer or a submenu that is destroyed.
 
 ### Comparing write completion on the 486
 

@@ -47,7 +47,7 @@ static void dot(HDC dc, int x, int y, int cx, int cy, HBRUSH b)
 
 /* The signs on the title buttons, of rectangles: the first window after a
  * cold start would read GDI32's line drawing from the disk for them */
-static void glyph(HDC dc, const RECT *r, int kind, HBRUSH ink)
+void title_sign(HDC dc, const RECT *r, int kind, HBRUSH ground, HBRUSH ink)
 {
     int x = r->left + (r->right - r->left - 8) / 2, y = r->top + (r->bottom - r->top - 7) / 2;
     if (kind == 0) {                    /* close: an x two pixels thick */
@@ -66,10 +66,12 @@ static void glyph(HDC dc, const RECT *r, int kind, HBRUSH ink)
         RECT b; rc_set(&b, x + 2, y, x + 9, y + 5);
         FrameRect(dc, &b, ink);
         rc_set(&b, x, y + 3, x + 7, y + 8);
-        FillRect(dc, &b, sysbrush(COLOR_BTNFACE));
+        FillRect(dc, &b, ground);
         FrameRect(dc, &b, ink);
     }
 }
+
+static void glyph(HDC dc, const RECT *r, int kind, HBRUSH ink) { title_sign(dc, r, kind, sysbrush(COLOR_BTNFACE), ink); }
 
 void nc_paint(struct wnd *w)
 {

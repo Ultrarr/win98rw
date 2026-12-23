@@ -70,7 +70,7 @@ EXPORT int WINAPI GetSystemMetrics(int i)
     case SM_CXEDGE: case SM_CYEDGE: return 2;
     case SM_CXICON: case SM_CYICON: case SM_CXCURSOR: case SM_CYCURSOR: return 32;
     case SM_CXSMICON: case SM_CYSMICON: return 16;
-    case SM_CYMENU: return 18;
+    case SM_CYMENU: return 19;      /* the bar and the line under it */
     case SM_CXSIZE: case SM_CYSIZE: return 16;
     case SM_CXSMSIZE: case SM_CYSMSIZE: return 12;
     case SM_CXMENUSIZE: case SM_CYMENUSIZE: return 18;

@@ -44,6 +44,7 @@
 #define QCAP (QLEN / 2)             /* posted messages one thread may have waiting */
 static MSG q[QLEN];
 static DWORD qpid[QLEN], qtid[QLEN];   /* the process and thread each message is for */
+static u8 qkey[QLEN];               /* a key pressed or let go, not posted by a program */
 static int qhead, qlen;
 #define MAX_QUITS 16
 static struct { DWORD pid, tid; int code; } quits[MAX_QUITS];   /* PostQuitMessage */
@@ -237,7 +238,18 @@ static int post_to(HWND h, DWORD pid, DWORD tid, UINT m, WPARAM wp, LPARAM lp)
     x->hwnd = h; x->message = m; x->wParam = wp; x->lParam = lp;
     x->time = GetTickCount();
     x->pt.x = mouse_x; x->pt.y = mouse_y;
+    qkey[(qhead + qlen - 1) % QLEN] = 0;
     return 1;
+}
+
+static void q_copy(int to, int from)
+{
+    to = (qhead + to) % QLEN;
+    from = (qhead + from) % QLEN;
+    q[to] = q[from];
+    qpid[to] = qpid[from];
+    qtid[to] = qtid[from];
+    qkey[to] = qkey[from];
 }
 
 int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
@@ -246,6 +258,34 @@ int post(HWND h, UINT m, WPARAM wp, LPARAM lp)
     if (w && w->tid)
         return post_to(h, w->pid, w->tid, m, wp, lp);
     return post_to(h, ME(), MET(), m, wp, lp);  /* the desktop's (or a thread message): ours */
+}
+
+static void post_key(struct wnd *t, UINT m, int vk, LPARAM lp)
+{
+    if (post(t ? t->h : NULL, m, (WPARAM)vk, lp))
+        qkey[(qhead + qlen - 1) % QLEN] = 1;
+}
+
+/* a key's character: a posted message, and those are read before the keys
+ * that were pressed since */
+static void post_char(HWND h, UINT m, u8 ch, LPARAM lp)
+{
+    if (!post(h, m, ch, lp))
+        return;
+    int last = qlen - 1, at = 0;
+    DWORD tid = qtid[(qhead + last) % QLEN], pid = qpid[(qhead + last) % QLEN];
+    while (at < last && !(qkey[(qhead + at) % QLEN] && qtid[(qhead + at) % QLEN] == tid))
+        at++;
+    if (at == last)
+        return;
+    MSG c = q[(qhead + last) % QLEN];
+    for (int i = last; i > at; i--)
+        q_copy(i, i - 1);
+    at = (qhead + at) % QLEN;
+    q[at] = c;
+    qpid[at] = pid;
+    qtid[at] = tid;
+    qkey[at] = 0;
 }
 
 /* HWND_BROADCAST, and HWND_TOPMOST (-1) as Windows 98 takes it: every
@@ -930,8 +970,10 @@ static void tasklist_key(void)
  * back on the second Alt+Tab). There is no switcher box (yet). */
 static HWND tab_list[32];
 static int tab_n, tab_i, tab_seq;
+int alt_alone;
 static void alt_tab(int back)
 {
+    alt_alone = 0;
     if (!tab_seq) {
         tab_n = tab_i = 0;
         struct wnd *a = active_w;
@@ -980,12 +1022,28 @@ static u8 mods;                     /* BIOS shift flags last seen: 1-2 Shift, 4 
 static int nheld;                   /* how many keys other than Shift, Ctrl, Alt are held */
 #define IS_MOD(dik) ((dik) == 0x2A || (dik) == 0x36 || (dik) == 0x1D || (dik) == 0x38)
 
+/* Alt pressed and released with nothing between opens the menu
+ * (DefWindowProc); another key, a click or Alt+Tab makes it a shift key */
+int alt_released;
+static void alt_watch(int vk, int down, int others)
+{
+    if (vk != VK_MENU)
+        alt_alone = down ? 0 : alt_alone;
+    else if (down)
+        alt_alone = !others;
+    else {
+        alt_released = alt_alone;
+        alt_alone = 0;
+    }
+}
+
 static void key_up(int dik)
 {
     if (!held[dik].vk)
         return;
+    alt_watch(held[dik].vk, 0, 0);
     struct wnd *t = key_target();
-    post(t ? t->h : NULL, held[dik].sys ? WM_SYSKEYUP : WM_KEYUP, held[dik].vk, held[dik].lp | 0xC0000000);
+    post_key(t, held[dik].sys ? WM_SYSKEYUP : WM_KEYUP, held[dik].vk, held[dik].lp | 0xC0000000);
     held[dik].vk = 0;
     if (!IS_MOD(dik))
         nheld--;
@@ -1000,7 +1058,9 @@ static void key_down(int dik, int vk, int sys, LPARAM lp)
     }
     if (held[dik].vk && held[dik].vk != vk)
         key_up(dik);
-    post(t ? t->h : NULL, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, (WPARAM)vk, lp | (held[dik].vk ? 0x40000000 : 0));
+    if (!held[dik].vk)                  /* not a repeat */
+        alt_watch(vk, 1, nheld || held[0x2A].vk || held[0x36].vk || held[0x1D].vk || held[0x9D].vk);
+    post_key(t, sys ? WM_SYSKEYDOWN : WM_KEYDOWN, vk, lp | (held[dik].vk ? 0x40000000 : 0));
     if (!held[dik].vk && !IS_MOD(dik))
         nheld++;
     held[dik].vk = (u16)vk;
@@ -1273,11 +1333,15 @@ EXPORT BOOL WINAPI TranslateMessage(const MSG *m)
         return FALSE;
     u8 scan = (u8)(m->lParam >> 16);
     u8 ch = char_of[(scan & 0x7F) | (m->lParam & (1 << 24) ? 0x80 : 0)];
+    /* a key of keybd_event or of a program, without its place */
+    if (!scan && ((m->wParam >= 'A' && m->wParam <= 'Z') || (m->wParam >= '0' && m->wParam <= '9') ||
+                  m->wParam == VK_SPACE || m->wParam == VK_RETURN || m->wParam == VK_TAB || m->wParam == VK_BACK || m->wParam == VK_ESCAPE))
+        ch = (u8)(m->wParam >= 'A' && !(GetKeyState(VK_SHIFT) & 0x8000) ? m->wParam + 32 : m->wParam);
     if (m->message == WM_SYSKEYDOWN && !ch && m->wParam >= 'A' && m->wParam <= 'Z')
         ch = kbd_char(scan, (u8)(m->wParam + 32), 0);     /* Alt+letter in the active layout */
     if (!ch)
         return FALSE;
-    post(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
+    post_char(m->hwnd, m->message == WM_SYSKEYDOWN ? WM_SYSCHAR : WM_CHAR, ch, m->lParam);
     return TRUE;
 }
 
@@ -1393,8 +1457,14 @@ EXPORT int WINAPI GetKeyNameTextA(LONG lp, LPSTR s, int n)
 }
 EXPORT void WINAPI keybd_event(BYTE vk, BYTE scan, DWORD f, ULONG_PTR x)
 {
+    static int alt;                     /* Alt is down by this call */
     struct wnd *t = key_target();
-    post(t ? t->h : NULL, (f & KEYEVENTF_KEYUP) ? WM_KEYUP : WM_KEYDOWN, vk, 1 | (LPARAM)scan << 16 | ((f & KEYEVENTF_KEYUP) ? 0xC0000000 : 0));
+    int up = (f & KEYEVENTF_KEYUP) != 0, sys = alt || vk == VK_MENU || vk == VK_F10;
+    if (vk == VK_MENU)
+        alt = !up;
+    alt_watch(vk, !up, nheld);
+    post_key(t, sys ? (up ? WM_SYSKEYUP : WM_SYSKEYDOWN) : up ? WM_KEYUP : WM_KEYDOWN, vk,
+             1 | (LPARAM)scan << 16 | (alt ? 1 << 29 : 0) | (up ? 0xC0000000 : 0));
 }
 
 /* ----------------------------------------------------------------- mouse */
@@ -1492,6 +1562,7 @@ static void mouse_event_at(int x, int y, int ev, int buttons)
     int b = ev / 2, up = ev & 1;
     UINT m = up ? ups[b] : downs[b];
     if (!up) {
+        alt_alone = 0;
         struct wnd *top = t;
         while (top->style & WS_CHILD)
             top = top->parent;
@@ -2001,11 +2072,8 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
              * PeekMessage said was there (Fallout's hook eats Esc) */
             int eaten = !remove && !hooks_filter(out, 0);
             if (remove || eaten) {
-                for (int j = i; j > 0; j--) {
-                    q[(qhead + j) % QLEN] = q[(qhead + j - 1) % QLEN];
-                    qpid[(qhead + j) % QLEN] = qpid[(qhead + j - 1) % QLEN];
-                    qtid[(qhead + j) % QLEN] = qtid[(qhead + j - 1) % QLEN];
-                }
+                for (int j = i; j > 0; j--)
+                    q_copy(j, j - 1);
                 qhead = (qhead + 1) % QLEN;
                 qlen--;
                 note_keys(out);
@@ -2022,7 +2090,7 @@ static int peek(MSG *out, HWND h, UINT lo, UINT hi, UINT flags)
             input_poll();
     }
     int qi = quit_of(me);
-    if (qi >= 0 && (!lo && !hi)) {
+    if (qi >= 0 && ((!lo && !hi) || (lo <= WM_QUIT && hi >= WM_QUIT))) {
         memset(out, 0, sizeof *out);
         out->message = WM_QUIT;
         out->wParam = (WPARAM)quits[qi].code;
