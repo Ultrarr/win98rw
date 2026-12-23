@@ -104,5 +104,12 @@ therefore differ from a memory bitmap. The Banshee and the Voodoo 3 draw
 the same pictures, and those that do not depend on the pen's colour
 equal SE's (`HALTEST /T /F` prints a hash of each on either system).
 
+`Rectangle` [goes to the driver](win16-display.md#rectangles-and-ellipses-through-the-driver) as well: 2000 of them take 28 ms
+instead of 584 on the Voodoo 3 (86Box, 640×480×8). In the mixing operations
+the chip fills under the outline too, so those outlines differ from the DIB
+engine's. SE was not compared here. Ellipses are left to the engine, and
+GDI32 draws them. Bitmaps in video memory are not used: `deBits` has no
+selector of its own here.
+
 Open: at 16 bpp SE rounds a pen's colour down (128 gives 15 of 31), ours
 takes the top bits (16). Brushes agree. This is GDI's, not the driver's.

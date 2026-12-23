@@ -434,6 +434,7 @@ static const struct w98rw_mode *driver_mode_for(const struct w98rw_mode *m)
 EXPORT BOOL WINAPI W98RW_DispInfo(struct w98rw_disp *d)
 {
     disp_init();
+    drv_dev_ddraw();
     if (dd_owned) {
         *d = cur;
         return TRUE;

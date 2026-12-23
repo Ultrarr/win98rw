@@ -536,6 +536,10 @@ does for pictures. Not started:
   Left on the S3, which SE also gives to the driver: outlines of ellipses and rectangles (2000 `Rectangle` 482 ms, SE 65;
   200 ellipses 782, SE 72), and blits from memory (3000 small ones 329, SE 85). With a mixing raster operation the corners of a
   `Rectangle` differ from SE there, and some dashed lines with `R2_MERGEPEN` start at another place of the pattern.
+  Done ([#637](https://github.com/Ultrarr/win98rw/pull/637)): [97, 82 and 125 ms](../testing/s3.md#shapes-and-pictures-from-memory), SE's corners, and the dashes,
+  which [clipping](../cleanroom/pens.md#dash-styles) had moved.
+  Left: a call into the driver costs 26 to 45 µs, on SE 15 to 30; `RoundRect` (341 ms, SE 174); bitmaps that programs draw on stay in our
+  memory, on SE they are in video memory at 8 bits a pixel.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
