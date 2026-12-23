@@ -168,7 +168,7 @@ static HMODULE load_ex(const char *n, DWORD flags)
     HMODULE h = LoadLibraryExA(n, NULL, flags);
     DWORD e = GetLastError();
     if (h)
-        say("loadex %s %lx: %s, low bits %lx", n, flags, file_of(h), (DWORD)h & 0xFFFF);
+        say("loadex %s %lx: %s, low bits %lx", n, flags, file_of(h), (DWORD)h & 0xFFF);
     else
         say("loadex %s %lx: error %lu", n, flags, e);
     return h;
