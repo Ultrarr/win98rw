@@ -768,7 +768,7 @@ static int kio_info(u32 kh, struct kinfo *ki)
 /* file was opened with write access, as far as the kernel knows */
 int kio_writable(HANDLE file)
 {
-    struct kinfo ki;
+    struct kinfo ki = { 0 };
     u32 kh = kio_of(file), mode = 2;
     return !kh || kio_call(W98RW_FS_INFO, &kh, NULL, &mode, &ki, NULL) || (mode & 3);
 }
