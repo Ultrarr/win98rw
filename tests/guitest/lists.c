@@ -1103,6 +1103,30 @@ static int font_height(int font)
     return t.tmHeight;
 }
 
+/* LB_SELITEMRANGEEX selects only from a lower item to a higher one */
+static void ranges(void)
+{
+    static const signed char t[][2] = { { 3, 3 }, { 0, 0 }, { 11, 11 }, { 3, 4 }, { 4, 3 }, { 2, 99 }, { 99, 2 }, { 12, 12 }, { -1, -1 }, { -1, 3 }, { 3, -1 }, { 12, 99 } };
+    for (int k = 0; k < 4; k++) {
+        HWND h = CreateWindowExA(0, "LISTBOX", "", WS_CHILD | WS_VISIBLE | (k & 1 ? LBS_EXTENDEDSEL : LBS_MULTIPLESEL), 0, 0, 100, 120, dad, NULL,
+                                 GetModuleHandleA(NULL), NULL);
+        for (int i = 0; i < 12; i++)
+            SendMessageA(h, LB_ADDSTRING, 0, (LPARAM)"x");
+        for (int i = 0; i < (int)(sizeof t / sizeof *t); i++) {
+            char b[16];
+            SendMessageA(h, LB_SETSEL, k > 1, -1);
+            wsprintfA(b, "%d,%d", t[i][0], t[i][1]);
+            num(b, (long)SendMessageA(h, LB_SELITEMRANGEEX, (WPARAM)t[i][0], t[i][1]));
+            for (int j = 0; j < 12; j++)
+                b[j] = SendMessageA(h, LB_GETSEL, (WPARAM)j, 0) > 0 ? '#' : '.';
+            b[12] = 0;
+            put(b);
+        }
+        DestroyWindow(h);
+        is(14, k & 1 ? "ranges, extended" : "ranges, multiple");
+    }
+}
+
 void test_lists(void)
 {
     if (font_height(SYSTEM_FONT) != 16 || font_height(ANSI_VAR_FONT) != 13) {
@@ -1134,6 +1158,7 @@ void test_lists(void)
     for (int k = 0; k < 3; k++) combo_messages(k);
     combo_rest();
     combo_draws();
+    ranges();
     DestroyWindow(dad);
     if (bad)
         fail(bad, "list boxes and combo boxes");

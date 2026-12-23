@@ -56,6 +56,7 @@ struct wnd {
         RECT *r;                        /* n is more: these */
         short n, cap;                   /* 0: nothing to paint; how many r has room for */
         unsigned char whole;            /* all of the window */
+        unsigned char tight;            /* no use to look for fewer rectangles again */
         unsigned char internal;         /* WM_PAINT also without a region (RDW_INTERNALPAINT) */
     } upd;
     struct save *save;              /* the picture under it (CS_SAVEBITS, wnd/saves.inc) */

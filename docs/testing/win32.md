@@ -1346,6 +1346,8 @@ Then the script checks the disk, and the file after a restart, as above. Require
 `ARGS=quick` runs the shorter half of the timings.
 `memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
 for each start: SE's cache stays small once a program has used the memory. [Results](../BENCH.md#memory-right-after-a-big-write).
+`tight` (`RAM=8 FLUSHGAP_TIMEOUT=300`, about 2 minutes) keeps ten sixteenths of the memory filled, writes 5 MB and inverts a bitmap that is in the swap file, by lines and
+in one call, alone and next to the busy thread. [Results](../BENCH.md#with-all-memory-taken).
 
 ### Pauses while DLLs load
 
@@ -1391,7 +1393,7 @@ its copy in `C:\`. Results: [pauses](../BENCH.md#h08b-text-conversions),
 
 `make CPU=486 B=build images build/WNDGAP.EXE`, then `scripts/wndgap.sh`,
 about 20 s, with the settings of `callgap.sh`.
-[WNDGAP](../../tools/diskbg/wndgap.c) runs 39 USER32 operations alone and
+[WNDGAP](../../tools/diskbg/wndgap.c) runs 43 USER32 operations alone and
 then next to a busy peer process: texts in an EDIT control, a list of
 1000 strings, 100 controls, whole windows, messages, text functions, drawing. For each it
 prints the time alone and in company, the longest gap of the peer and the
@@ -1428,6 +1430,25 @@ and used handles. After each case the pixels show the children where they are an
 nothing where they were. A hundred children in one batch may erase their parent once.
 `make build/DEFERTST.EXE` builds these checks alone. On SE run it from StartUp
 or `run=` and require `DEFERTST: PASS`. [Results](../BENCH.md#enddeferwindowpos).
+
+GUITEST check 220 ([moves.c](../../tests/guitest/moves.c), alone `make build/MOVETEST.EXE`) records which pixels of a
+moved window go along: the messages with their regions, the update regions after the call, and the pixels before and
+after the painting. Each case runs as a batch, by `SetWindowPos` and by `MoveWindow`, with and without `WS_CLIPCHILDREN`,
+`WS_CLIPSIBLINGS` and `CS_HREDRAW | CS_VREDRAW`. The last group compares the picture of a hundred children. Its
+checksums are of Windows 98 SE, whose rules for a batch are:
+
+- All windows go to their new places first, then their pixels are copied in the order of the batch. A pixel is not kept when
+  an earlier window of the batch has put its own over it, nor where such a window was before.
+- What all of them uncovered is invalidated once, after that: the `WM_NCPAINT` of each window brings the whole region.
+- No pixel is kept where a parent without `WS_CLIPCHILDREN` has something to paint, since it will draw over the child. Such
+  a parent is not erased before the call returns either. This holds for a single move too.
+- An entry for a window that is in the batch already does nothing if it asked for the place and size that the window had
+  before the call.
+- Top-level windows follow the same rules.
+
+Not copied: under a parent with children that lie on each other SE leaves old pixels of a child in a window placed with
+`SWP_NOCOPYBITS`, win98rw draws it all. A region of more than 96 rectangles gets coarser here, so that
+more is painted than on SE, 18 of 100 children that moved a little. [Results](../BENCH.md#pixels-that-go-along).
 
 ### Pauses in drawing
 
@@ -1509,9 +1530,9 @@ always break the line before an edit again. [Results](../BENCH.md#lines-of-an-ed
 ### Messages of an EDIT control
 
 GUITEST check 11 ([fields.c](../../tests/guitest/fields.c)) sends an EDIT control its
-messages in some 900 steps and records the answers, the notifications, the text, the
+messages in some 1250 steps and records the answers, the notifications, the text, the
 selection, the rectangle, the lines, the caret and the scroll bars. The checksum of each
-of the 20 groups is the one of Windows 98 SE. `make build/FIELDTST.EXE` builds the check
+of the 21 groups is the one of Windows 98 SE. `make build/FIELDTST.EXE` builds the check
 alone. On SE run it from StartUp and require `FIELDTST: done`. It prints every record to
 port E9h, so a group that differs is found by comparing the two logs. Its last lines are
 the margins of real fonts, which differ between the systems.
@@ -1542,6 +1563,12 @@ What SE does ([edit.c](../../w32/user32/edit.c) follows it):
 - **Scrolling.** `EM_SETSEL` scrolls a single-line control, a multi-line one waits for
   `EM_SCROLLCARET` or a key. Sideways it goes a quarter of the width further than needed (multi-line)
   or puts the caret at three quarters (single-line).
+- **The caret where a line is broken.** The position is the end of one line and the start of the next. After an edit,
+  End, Up, Down or a click there the caret stands at the end of the first, and the control scrolls to show that
+  line. After `EM_SETSEL`, Left, Right, Home, Page Up and Page Down it is at the start of the second. End pressed again
+  stays, Home and `EM_LINEINDEX` -1 go by the line the caret is seen in, `EM_LINEFROMCHAR` -1 by the position.
+- **Keys with the caret out of sight.** Up, Down and the pages bring it to the line above the first
+  one shown or below the last at most, so the text moves by one line and not to where the caret was.
 - **Dialogs.** After `WM_GETDLGCODE` with a message a multi-line control handles the dialog's keys: Tab
   sends `WM_NEXTDLGCTL`, Enter presses the default button (unless `ES_WANTRETURN`), Esc posts `WM_CLOSE`.
 
@@ -1549,6 +1576,9 @@ Not copied: a limit above 65535, which SE cuts and we keep; Ctrl+A, which select
 on SE; the page of a horizontal scroll bar, which is several times the width on SE;
 `EM_SETMARGINS` on a text that is there, whose lines SE leaves broken for the old width; and
 the old line breaks SE sometimes [keeps after an edit](#lines-of-an-edit-control).
+
+Still different: Left and Right without Shift move from the caret on SE when text is selected, and to the end of the
+selection here. A double click takes the blanks after a word along on SE.
 
 Wine's `user32:edit` went from 313 failures to 29. SE has 38 without
 `test_contextmenu` and `test_format_rect`, where it hangs and crashes. Most of ours are SE's too. On the way three
@@ -1614,7 +1644,7 @@ buttons and their parent hear, against checksums of Windows 98 SE.
   Any other dialog without controls takes the focus itself.
 
 Not copied: SE never returns from `BM_CLICK` to a hidden or disabled automatic radio button, so the check leaves it out.
-Still different: `GetNextDlgTabItem` gives the first control on SE when none has a tab stop, and `NULL` here.
+`GetNextDlgTabItem` in a dialog without tab stops: see [Dialogs and menus](#dialogs-and-menus).
 
 ### The states of a window
 
@@ -1665,7 +1695,7 @@ The update region:
 
 - A window has one of its own. It can include the frame, and is a real region: two corners are two rectangles.
 - `GetUpdateRect` and `GetUpdateRgn` give the part of the client area that the client areas of its parents and the screen
-  leave of it. When the region covers all of that part, the whole window counts as invalid, frame included: none of its
+  leave of it. When its rectangles together cover all of that part, the whole window counts as invalid, frame included: none of its
   pixels go along when it moves.
 - Invalidating a window also invalidates the children there, frame and background too, unless it has
   `WS_CLIPCHILDREN`. `RDW_ALLCHILDREN` and `RDW_NOCHILDREN` override this.
@@ -1898,6 +1928,11 @@ What the texts show, beyond the documentation:
   `WM_INITDIALOG` gives -1 and enables it.
 - `SetFocus` does not move the thick border. `WM_NEXTDLGCTL`, Tab and the first focus after a `TRUE` from
   `WM_INITDIALOG` do. `BM_SETSTYLE` changes only the kind of the button (the low four bits).
+- When no control can take Tab, `GetNextDlgTabItem` gives the control it was asked from. Without one it gives the
+  first control, even a label or a disabled or hidden one, and the dialog itself if that is empty. It looks into
+  windows with `WS_EX_CONTROLPARENT` unless these are disabled or hidden. A top-level window counts as no control, a
+  child of another window gives `NULL`. The same control is in `wParam` of `WM_INITDIALOG` and gets the first focus. If it
+  is disabled the focus stays where it was. SE hangs or fails in two such cases, which the check leaves out.
 - Enter presses the focused button only if that is drawn as the default one, else the
   button of `DM_GETDEFID`. A letter presses a push button without moving the focus.
 - A single-line EDIT sends `EN_UPDATE` and `EN_CHANGE` for the text it is made with, before `WM_INITDIALOG`.
@@ -1991,7 +2026,7 @@ What SE does:
 
 Still different, with the reason:
 
-- **The input state** ([H20](../plan/win32.md#h-stability-and-compatibility)), 18 of the 28. When the test's thread is in the
+- **The input state** ([H20](../plan/win32.md#h-stability-and-compatibility), deferred), 18 of the 28. When the test's thread is in the
   background, SE activates its windows without `EVENT_SYSTEM_FOREGROUND`, or marks them active
   without a message. Here the active window is the foreground window, so the event comes, and hiding or destroying
   it activates another one.
@@ -2058,7 +2093,7 @@ mapped view returns FALSE and the page keeps its data. `VirtualAlloc` there fail
 GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down
 what a program sees of a LISTBOX and a COMBOBOX: notifications in their order, return values, the selected item,
 the anchor, the caret and the top item after every key and click, `WM_MEASUREITEM`, `WM_DRAWITEM`, `WM_COMPAREITEM` and
-`WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 92 texts has to be the one in
+`WM_DELETEITEM`, scroll bars, places of the windows and what is drawn. Each of the 96 texts has to be the one in
 [lists-se.h](../../tests/guitest/lists-se.h), which Windows 98 SE gave. The texts hold places and
 counts of rows, so they are only compared where the fonts are as high as SE's (System 16, MS Sans Serif 13): not on the
 system disk. There the menu widths of check 237 and the tree view's part of check 265 are left out too.
@@ -2072,6 +2107,9 @@ What the texts show, beyond the documentation:
   not at the next `WM_PAINT`.
 - `LBS_NOSEL` behaves as a single selection. A double click never selects. `LB_SETSEL` with `FALSE` moves neither
   the caret nor the anchor.
+- `LB_SELITEMRANGEEX` selects only when the first item is below the last one. The same item twice is taken out of the
+  selection, like a range given backwards. A negative number is an error and changes nothing. SE looks at the low 16
+  bits of the numbers only, we at all of them.
 - `LB_SETITEMHEIGHT` takes 1 to 255, `CB_SETITEMHEIGHT` for the field 0 to 255. `WM_SETFONT` leaves the rows of an owner-drawn list alone.
 - `CB_SETCURSEL` while the list is dropped counts as the user's: closing it reports the selection. A list that drops
   scrolls to the selected item before it gets its size.

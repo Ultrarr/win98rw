@@ -365,7 +365,7 @@ $(B)/FLUSHGAP.EXE: tools/diskbg/flushgap.c
 # How long a program waits when it writes files (scripts/flushgap.sh PROBE=WRITESPD)
 $(B)/WRITESPD.EXE: tools/diskbg/writespd.c
 	@mkdir -p $(B)
-	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _entry@0 -o $@ $< -lkernel32 -luser32 -lgcc
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _entry@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # H08b: pauses of one long call that computes in a system DLL (scripts/callgap.sh)
 $(B)/CALLGAP.EXE: tools/diskbg/callgap.c
@@ -451,6 +451,11 @@ $(B)/PARTEST.EXE: tests/guitest/params.c tests/guitest/guitest.h tests/guitest/r
 $(B)/UPDTEST.EXE: tests/guitest/updates.c tests/guitest/guitest.h tests/guitest/records.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DUPDATES_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
+# GUITEST's check of the pixels of windows that move alone, for Windows 98 too
+$(B)/MOVETEST.EXE: tests/guitest/moves.c tests/guitest/guitest.h tests/guitest/records.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DMOVES_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
 # GUITEST's checks of the pictures under windows alone, for Windows 98 too
 $(B)/SAVETEST.EXE: tests/guitest/saves.c tests/guitest/guitest.h tests/guitest/records.h

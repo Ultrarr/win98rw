@@ -469,13 +469,13 @@ int swap_read(u32 slot, u32 frame)
     return 0;
 }
 
-/* kio.c's probe of swap_read: the first piece fio would read that no
- * slot of kio.c holds */
-void swap_probe(u32 slot)
+/* kio.c's probe of swap_read for so many pages: the first piece fio would
+ * read that no slot of kio.c holds */
+void swap_probe(u32 slot, u32 pages)
 {
     if (!opened || busy || slot >= nslots || !slot_used(slot))
         return;
-    u32 fsec = slot * SLOT_SECS, nsec = SLOT_SECS, lo = 0, hi = next;
+    u32 fsec = slot * SLOT_SECS, nsec = pages * SLOT_SECS, lo = 0, hi = next;
     while (hi - lo > 1) {
         u32 mid = (lo + hi) / 2;
         if (ext[mid].fsec <= fsec)

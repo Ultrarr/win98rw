@@ -2082,5 +2082,137 @@
     "100 files of 8192 all=115 work_1000=1055"
    ]
   }
+ },
+ "with all memory taken": {
+  "description": "WRITESPD tight, 23 December, one start of the machine each. 86Box: the machine of writespd above with 8 MiB. Slow disk: QEMU 8.2.2, plain 486, 8 MiB, 12 ms a seek and 1536 KiB/s. Before: ccc68e6. Change: the same with the change of #648. Now: the change on main 24a6d3e.",
+  "sha256 now": {
+   "W98RW.SYS": "cd6d795cc09dda938b10ab20a838d9337b40066dcd539275d969a1d8328fca3f",
+   "KERNEL32.DLL": "fbb70ceed36572bff0d54741d4dcc8fafba3d4ccc3e944ff8dfce26fac542cab",
+   "WRITESPD.EXE": "a09c558b6d57c5bbabfef1b03f7518f87bdace8a77df43f0e29aba7fc49997d1"
+  },
+  "86Box": {
+   "SE": {
+    "alone": {
+     "writes": 5245,
+     "write gap": 0,
+     "640 lines": 6675,
+     "longest line": 150,
+     "lines gap": 0,
+     "one call": 5922,
+     "one call gap": 0
+    },
+    "busy": {
+     "writes": 6221,
+     "write gap": 3099,
+     "640 lines": 41175,
+     "longest line": 1161,
+     "lines gap": 64,
+     "one call": 30028,
+     "one call gap": 82
+    }
+   },
+   "before": {
+    "alone": {
+     "writes": 3141,
+     "write gap": 0,
+     "640 lines": 2345,
+     "longest line": 173,
+     "lines gap": 0,
+     "one call": 2344,
+     "one call gap": 0
+    },
+    "busy": {
+     "writes": 8605,
+     "write gap": 103,
+     "640 lines": 2774,
+     "longest line": 199,
+     "lines gap": 870,
+     "one call": 2396,
+     "one call gap": 1665
+    }
+   },
+   "change": {
+    "alone": {
+     "writes": 3107,
+     "write gap": 0,
+     "640 lines": 2394,
+     "longest line": 176,
+     "lines gap": 0,
+     "one call": 3698,
+     "one call gap": 0
+    },
+    "busy": {
+     "writes": 5196,
+     "write gap": 215,
+     "640 lines": 4243,
+     "longest line": 249,
+     "lines gap": 186,
+     "one call": 3652,
+     "one call gap": 99
+    }
+   },
+   "now": {
+    "alone": {
+     "writes": 3713,
+     "write gap": 0,
+     "640 lines": 2371,
+     "longest line": 182,
+     "lines gap": 0,
+     "one call": 3509,
+     "one call gap": 0
+    },
+    "busy": {
+     "writes": 5690,
+     "write gap": 122,
+     "640 lines": 4407,
+     "longest line": 237,
+     "lines gap": 170,
+     "one call": 3652,
+     "one call gap": 100
+    }
+   },
+   "main 24a6d3e without the change": {
+    "alone": {
+     "writes": 3444,
+     "write gap": 0,
+     "640 lines": 2396,
+     "longest line": 185,
+     "lines gap": 0,
+     "one call": 3001,
+     "one call gap": 0
+    },
+    "busy": {
+     "writes": 8807,
+     "write gap": 177,
+     "640 lines": 2897,
+     "longest line": 155,
+     "lines gap": 662,
+     "one call": 2303,
+     "one call gap": 1201
+    }
+   }
+  },
+  "slow disk": {
+   "change": {
+    "alone": {
+     "writes": 6511,
+     "write gap": 0,
+     "640 lines": 5326,
+     "longest line": 282,
+     "lines gap": 0,
+     "one call": 6018,
+     "one call gap": 0
+    },
+    "busy": {
+     "writes": 9706,
+     "write gap": 264,
+     "640 lines": 9831,
+     "longest line": 464,
+     "lines gap": 447,
+     "one call": 7085,
+     "one call gap": 348
+    }
+   }
+  }
  }
 }

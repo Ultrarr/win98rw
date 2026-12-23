@@ -299,6 +299,22 @@ when another thread could run, so a `Sleep(0)` on the idle desktop costs
 about 60 instructions. The rest is the timer tick and the disk cache
 writing back what the probe wrote before it measured.
 
+On 23 December the row had doubled with the desktop that shows its
+folders (#646): a change notification fired for any file on the disk, so
+the probe's own log file made the shell read both Desktop folders while
+the row was measured. Now it fires only for the directory it was asked
+for. Three runs each, QEMU 8.2, and the desktop before #646 on the same
+system beside them:
+
+| | #647 | directory's own | before #646 |
+|---|---:|---:|---:|
+| 486 | 1.00 to 1.04 % | 0.61 to 0.67 % | 0.55 to 0.58 % |
+| Pentium MMX (one run) | 0.48 % | 0.33 % | 0.29 % |
+
+What is left over the old desktop is mostly the first start's: it writes
+the items' places into the registry. On a disk that had started once the
+486 takes 0.56 to 0.65 % against 0.55 to 0.61 %.
+
 ### Writing 256 KB, ahead again
 
 By 23 December the row had fallen behind Windows 98. The full CI runs of
@@ -4340,8 +4356,8 @@ children are cut out, and a rectangle that misses a child is no longer copied.
   `WM_WINDOWPOSCHANGED` and no repaint, as on SE. That is the gain in the last row.
 - **Cost.** In the [bench](#how-we-measure) a window made, painted and closed takes 3.94 ms (3.91 on main, SE 5.90). Memory at the desktop
   grew by 4 KB. The other rows stayed within 0.5%.
-- **Left.** SE copies the pixels of a child that only moved, we paint it again. The
-  call still lets no other program run until it is done.
+- **Left.** The call still lets no other program run until it is done. The pixels of a child that
+  only moved are copied since [the next section](#pixels-that-go-along).
 - **Compatibility.** `test-user32`, `test-gdi32`, `test-w16`, `test-shell` and a main boot pass on
   the 486. Not run: a physical 486.
 
@@ -4402,6 +4418,31 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-gdi32`,
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
   heap on main and on the change with the distribution's compiler and QEMU 8.2.2. The [GD5429 on 86Box](testing/gd5429.md#drawing-through-the-driver-h08d) followed. Not run: a physical 486.
+
+### Pixels that go along
+
+Windows placed in a batch now keep their pixels as on SE, by [its rules](testing/win32.md#windows-placed-in-a-batch),
+and all they uncover is invalidated at once. `MoveWindow` and `SetWindowPos` copied already.
+[wndgap.sh](../scripts/wndgap.sh), main `43322de`, the change and Windows 98 SE with the same probe, 486 with 20 MiB,
+one run each, ms. The other rows of 100 controls and of windows stayed within 2 ms.
+
+| Operation on 100 controls | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| Placed by `DeferWindowPos` (`kids-defer`) | 259 | 188 | 280 | 173 | 111 | 111 |
+| Placed by `MoveWindow` (`kids-each`) | 1615 | 1477 | 1838 | 82 | 73 | 114 |
+| Moved by 4 pixels and back (`kids-shift`) | 515 | 211 | 170 | 173 | 78 | 93 |
+| The same with `SWP_NOCOPYBITS` (`kids-repaint`) | 526 | 340 | 319 | 182 | 94 | 103 |
+| Moved two places on and back (`kids-next`) | 412 | 223 | 273 | 130 | 82 | 111 |
+| Moved by 4 pixels and back by `MoveWindow` (`kids-shift-each`) | 3404 | 2378 | 4505 | 85 | 37 | 113 |
+
+- **Copy or paint.** Copying is the cheaper one, 211 against 340 ms. At first it was not (349 and 340): the parent's update
+  region has 200 rectangles after such a move, a list holds 96, and what the last one grew over was painted again, all 100
+  controls. Now neighbours in a row become one rectangle when no child lies between them, only the children in the
+  region are cut out of it, and only those that are really drawn over are painted again, 18 of the 100.
+- **Wrong pixels, fixed.** On main a child of a parent without `WS_CLIPCHILDREN` could stay undrawn after several moves, and
+  a batch of top-level windows could leave old pixels where one lies in another's old place. In both kinds of parent
+  the picture of 100 children after a batch is now SE's.
+- **Compatibility.** [MOVETEST](testing/win32.md#windows-placed-in-a-batch) gives the 413 lines of SE, on main 158 differ.
 
 ### Windows and drawing of USER32
 
@@ -6364,7 +6405,7 @@ are those of the control. [All numbers](bench/file-write.json), under `next to a
 - **The write.** On 8 MiB the cache had nothing to borrow, so `WriteFile` went past it, 32 KiB at a time. Such a part takes 9 ms, all of it
   the CPU's. After each one KERNEL32 let the others run, and the busy thread kept the CPU until its quantum ended at a timer tick, some 50 ms later.
   Now such a write may borrow 256 KiB if another thread computes, the disk's interrupt writes in the background, and the writer
-  goes on as soon as there is room. Where not even that is free, the others get their turn every 10 ms instead of after every part: 5910.
+  goes on as soon as there is room. Where not even that is free, the others got their turn every 10 ms instead of after every part: 5910 ([now](#with-all-memory-taken) less).
 - **The pause.** Three things held the kernel. It made the swap file in one piece: 117 ms for counting the free clusters, 83 for
   the file's own, 30 for its place on the disk. It wrote borrowed memory back 128 KiB at a time. And while a program touches new pages with
   the memory full, most timer ticks come while the kernel writes to the swap file, where threads cannot be switched, so its quantum did not end.
@@ -6374,6 +6415,40 @@ are those of the control. [All numbers](bench/file-write.json), under `next to a
 - **Unchanged:** WRITESPD's [other timings](#writing-files) alone on 20 MiB (5 MB in 178 to 196, `CopyFile` 1484 and 1475), FLUSHGAP on 20 MiB
   (gaps of 1 to 4 ms), and on 8 MiB, where that probe leaves no memory to borrow (gaps of 35 to 73 before and after). diskfault.sh passed with 20 and 8 MiB.
 - **Left.** The pause is still up to twice SE's: a part of 20 to 50 ms, then the quantum of a third thread. A physical disk was not run.
+
+### With all memory taken
+
+What the change above left open. `WRITESPD tight` ([how to run](testing/win32.md#writing-files)) keeps ten sixteenths of the memory filled, so that
+on 8 MiB nothing is free. It writes 5 MB from there, then inverts a swapped-out 32-bit bitmap with `PatBlt`, in 640 calls of one line and in one call:
+GDI32 touches the swapped pages. The emulated 20CT with 8 MiB, 23 December, `ccc68e6` and the change on main `24a6d3e`, a fresh start for each, one run. Milliseconds.
+[All numbers](bench/file-write.json), under `with all memory taken`.
+
+| | SE | Before | Now |
+|---|---:|---:|---:|
+| 5 MB written, alone | 5245 | 3141 | 3713 |
+| 5 MB written next to a busy thread | 6221 | 8605 | 5690 |
+| Longest pause of the busy thread meanwhile | 3099 | 103 | 122 |
+| 640 lines, alone | 6675 | 2345 | 2371 |
+| 640 lines next to a busy thread | 41175 | 2774 | 4407 |
+| Longest pause meanwhile | 64 | 870 | 170 |
+| One call, alone | 5922 | 2344 | 3509 |
+| One call next to a busy thread | 30028 | 2396 | 3652 |
+| Longest pause meanwhile | 82 | 1665 | 100 |
+
+- **The write.** With nothing to borrow it went past the cache and stopped everybody for each part. Now it goes through the
+  cache if another thread computes, and the disk's interrupt writes in the background. At first this pushed the FAT out of the cache, which was then
+  read again in the foreground; the sectors of a big transfer are now reused first once they are written. A buffer in the swap file is read in the background before the write.
+- **The pause.** The timer cannot switch threads inside a system DLL, so a DLL gives the CPU away at the end of a call if the timer noted that the
+  quantum is over. When each call waits for the disk, nearly all ticks come while the kernel waits, and there nobody noted it.
+- **What it costs.** The thread that uses the swapped memory takes longer, since the others get their share: next to the busy thread, and also alone,
+  where the shell used to be held up for 2.3 s. The write alone is slower mostly for another reason: main `24a6d3e` without the change takes 3444
+  (next to the busy thread 8807, longest pauses 662 and 1201), and the change on `ccc68e6` 3107 to 3219.
+- **Memory 8 MiB** (`memory10+`, 916 KB free): 5 MB written next to a busy thread 5535 → 2690 (SE 2816), the memory after it 4175 → 3914.
+- **Slow disk** (QEMU, 12 ms a seek, 1536 KiB/s, 8 MiB): `tight` next to a busy thread writes in 9.7 s (was 13.6), the longest pauses are 447 and 348 ms (5334 and 3714).
+  FLUSHGAP's pauses during writes fell from 34–38 ms to 2. Its 1 MiB with the flush takes 1121 in place of 847 there, and the busy thread gets over ten times the CPU meanwhile.
+- **Unchanged:** WRITESPD on 20 MiB, and on the [bench](#results) (486, local build) everything but boot, which varies with that QEMU. Writing 256 KiB: 9.7 → 9.8 ms. diskfault.sh passed.
+- **Left.** One call that touches many swapped pages cannot be interrupted: the shell in USER32 holds others up to 0.55 s once, a solid fill in one GDI32 call for its whole length.
+  A physical disk was not run.
 
 ## Time-outs of VxDs
 

@@ -861,6 +861,7 @@ void vm_irq_kernel(u32 irq)
         static u8 in_tick;
         vtd_ms_irq0();
         pcspk_timer();
+        dpmi_kernel_tick();
         for (u32 i = 0; i < MAX_VMS; i++) {
             struct vm *w = &vms[i];
             if (vm_alive(w) && vtd_tick(w) && w->tick_pending < TICK_BACKLOG)

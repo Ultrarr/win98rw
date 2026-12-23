@@ -308,6 +308,10 @@ Left:
   at the call sites and the registers visible. Preserve the Windows 98
   calling convention where it applies. Keep the existing HAL and HEL
   split and [DirectDraw certification policy](cleanroom/ati-base.md#directdraw-certification).
+- **One input state for the whole system.** The active window, the focus,
+  the capture and the key state are not kept for each thread as on
+  Windows 98 SE. That is put off until a program is found that suffers
+  from it ([H20](plan/win32.md#h-stability-and-compatibility)).
 - **Win16:** 16-bit Windows 1–3 applications are not a goal. What
   Windows 98 drivers and their installers need in 16-bit code (MMSYSTEM
   MIDI, COMMCTRL, SETUPX, vendor setup programs) is built in.

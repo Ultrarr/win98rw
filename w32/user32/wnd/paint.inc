@@ -21,13 +21,18 @@ enum {
 };
 
 /* clipped first: what lies outside the clip then costs a comparison,
- * not a region to cut */
-void vis_region(struct wnd *w, int part, const RECT *clip, struct rl *out)
+ * not a region to cut. in: only what is in this list; it may be out itself. */
+static void vis_region_in(struct wnd *w, int part, const RECT *clip, const struct rl *in, struct rl *out)
 {
     int over = part & ~PART;
     part &= PART;
     struct wnd *up = part == PARENT_AREA && w->parent ? w->parent : w;
-    rl_set(out, part ? &up->cr : &w->wr);
+    if (in) {
+        if (in != out)
+            rl_copy(out, in);
+        rl_and(out, part ? &up->cr : &w->wr);
+    } else
+        rl_set(out, part ? &up->cr : &w->wr);
     if (clip)
         rl_and(out, clip);
     if (!visible_chain(w)) {
@@ -49,6 +54,8 @@ void vis_region(struct wnd *w, int part, const RECT *clip, struct rl *out)
             if (covers(c))
                 rl_sub(out, &c->wr);
 }
+
+void vis_region(struct wnd *w, int part, const RECT *clip, struct rl *out) { vis_region_in(w, part, clip, NULL, out); }
 
 /* GetDC and BeginPaint: a class with CS_PARENTDC lets its child windows
  * draw outside, unless the window has WS_CLIPSIBLINGS. Our own controls
@@ -73,31 +80,33 @@ static int is_own(struct wnd *w, HDC dc)
     return own && own->dc == dc;
 }
 
-/* dc draws on this part of w from now on; clip in screen coordinates */
-static HDC dc_on(HDC dc, struct wnd *w, int part, const RECT *clip)
+/* dc draws on this part of w from now on; clip in screen coordinates. in
+ * (or NULL): only inside these rectangles, which clip encloses; they become
+ * what is visible. */
+static HDC dc_on(HDC dc, struct wnd *w, int part, const RECT *clip, struct rl *in)
 {
-    struct rl v;
+    struct rl all, *v = in ? in : &all;
     unsigned lost = rl_lost;
-    vis_region(w, part, clip, &v);
+    vis_region_in(w, part, clip, in, v);
     vis_rough = lost != rl_lost;
     RECT *o = part & PART ? &w->cr : &w->wr;
     if (gdi_track_vis)
         gdi_track_vis(dc, w->h, part, clip);
-    gdi_set_vis(dc, o->left, o->top, v.r, v.n);
+    gdi_set_vis(dc, o->left, o->top, v->r, v->n);
     return dc;
 }
 
 /* a DC of its own for this once, also when the window keeps one: DeleteDC */
 HDC dc_cache_for(struct wnd *w, int part)
 {
-    HDC dc = dc_on(gdi_screen_dc(w->h), w, part, NULL);
+    HDC dc = dc_on(gdi_screen_dc(w->h), w, part, NULL, NULL);
     if (part == WHOLE_WINDOW && w->nc_only && w->tid == GetCurrentThreadId() && gdi_vis_part)
         gdi_vis_part(dc, w->nc_only->r, w->nc_only->n);
     return dc;
 }
 
 /* the DC GetDC or BeginPaint gives for w */
-static HDC dc_for(struct wnd *w, const RECT *clip)
+static HDC dc_for(struct wnd *w, const RECT *clip, struct rl *in)
 {
     struct own_dc *own = own_of(w);
     HDC dc = own && own->dc ? own->dc : gdi_screen_dc(w->h);
@@ -105,7 +114,7 @@ static HDC dc_for(struct wnd *w, const RECT *clip)
         own->dc = dc;
         own->h = w->h;
     }
-    return dc_on(dc, w, client_part(w), clip);
+    return dc_on(dc, w, client_part(w), clip, in);
 }
 
 /* GetDCEx's region (screen coordinates): dc draws only in it, or outside */
@@ -130,10 +139,18 @@ static HDC dc_for_update(struct wnd *w)
 {
     const RECT *clip = NULL, *r = upd_rects(w);
     int n = w->upd.n;
-    struct rl l;
+    struct rl l, v, *in = NULL;
     RECT none = { 0, 0, 0, 0 }, box;
     if (n > 1) {
         upd_get(w, &l);
+        if (client_part(w) == CLIENT_AREA) {
+            rl_and(&l, &w->cr);
+            if (l.n <= 8)               /* one rectangle is a simple region, and drawn faster */
+                rl_merge(&l, 0);
+            n = l.n;
+            in = &v;                    /* few children lie in it */
+            rl_copy(&v, &l);
+        }
         r = l.r;
         rl_box(&l, &box);
         clip = &box;
@@ -141,17 +158,26 @@ static HDC dc_for_update(struct wnd *w)
         clip = &none;
     else if (n == 1 && !w->upd.whole)
         clip = r;
-    HDC dc = dc_for(w, clip);
+    HDC dc = dc_for(w, clip, in);
     if (n > 1 && gdi_vis_part)
         gdi_vis_part(dc, r, n);
     /* More children than a list of rectangles can cut out: what is drawn
      * here goes over some of them, so they are drawn again after it. */
     if (vis_rough && (w->style & WS_CLIPCHILDREN) && w != desktop) {
         struct rl over;
-        rl_set(&over, clip ? clip : &w->cr);
+        if (in)
+            rl_copy(&over, in);
+        else
+            rl_set(&over, clip ? clip : &w->cr);
         for (struct wnd *c = w->child; c; c = c->next)
-            if (ISVIS(c) && rl_meets(&over, &c->wr))
-                inv_in(c, &over, INV_ERASE | INV_NC | INV_ALL);
+            if (ISVIS(c)) {
+                l.n = 0;
+                for (int i = 0; i < over.n; i++)
+                    if (rc_meet(&over.r[i], &c->wr))
+                        rc_and(&l.r[l.n++], &over.r[i], &c->wr);
+                if (l.n)
+                    inv_in(c, &l, INV_ERASE | INV_NC | INV_ALL);
+            }
     }
     gdi_cursor(mouse_x, mouse_y, 0);
     return dc;
@@ -164,7 +190,7 @@ static void update_dc_done(struct wnd *w, HDC dc)
     if (!own || own->dc != dc)
         DeleteDC(dc);
     else if (own->h == w->h) {
-        dc_for(w, NULL);
+        dc_for(w, NULL, NULL);
         if (own->rgn)
             dc_region(dc, own->rgn, own->outside);
     }
@@ -464,7 +490,7 @@ EXPORT HDC WINAPI GetDCEx(HWND h, HRGN clip, DWORD flags)
         if (own->dc && !other && w->painting && !clip)
             dc = own->dc;               /* as BeginPaint left it */
         else
-            dc = dc_for(w, NULL);
+            dc = dc_for(w, NULL, NULL);
         clip = own->rgn;
     } else {
         if (!h) {

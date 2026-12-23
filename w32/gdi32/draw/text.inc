@@ -216,8 +216,8 @@ static __attribute__((noinline)) int textw(const struct t8 *t, int bpp, const u8
     return i;
 }
 
-/* An 8-bit surface that is the frame buffer itself, not a copy in memory */
-static inline int text_vram(const struct surf *sf) { return drv_on && sf->is_screen; }
+/* Pixels in video memory */
+static inline int text_vram(const struct surf *sf) { return drv_on && on_chip(sf); }
 
 /* The rows r0..r1 of one glyph at (gx, y), cut to the columns e->left to
  * e->right: where the surface is 8 bits per pixel and the eight pixels of
@@ -329,6 +329,10 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
         line_part(d, f, x0, x, y, e, fg);
 }
 
+/* Text on a surface in video memory: waiting for the chip and short stores
+ * all over it, in bytes written (drv_weigh) for each of the string's box */
+#define TEXT_WEIGHT 3
+
 /* The string (w: its width) is drawn once for each rectangle of the
  * visible region it touches, cut to that rectangle (and to clip): rows
  * and columns are clipped per glyph, never pixel by pixel. The raster
@@ -338,6 +342,7 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
     const struct face *fc = f->face;
     if (n <= 0)
         return;
+    drv_weigh(d->s, -TEXT_WEIGHT * imin(w, d->s->w) * fc->h * (d->s->bpp / 8), 0);
     begin(d);
     if (!xm_ok)
         xm_init();

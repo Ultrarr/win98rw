@@ -485,6 +485,7 @@ void disp_moved(void) { display_owner(1); }
 /* VDD_GET_DISPLAY_CONFIG answers w x h x bpp from now on */
 static int vdd_mode(int w, int h, int bpp)
 {
+    drv_dev_reset();                    /* the pixels of bitmaps in video memory come back first */
     if (display_mode)
         return display_mode((DWORD)w, (DWORD)h, (DWORD)bpp) != 0;
     return display_depth && display_depth((DWORD)bpp);
@@ -689,6 +690,7 @@ int disp_follow(const struct w98rw_mode *k)
         const struct surf *desk = drv_away ? &drv_desk : drv_on ? &screen : &native_desk;
         cursor_hide();
         drv_sync();
+        drv_dev_reset();
         if (k->bpp == desk->bpp && k->w == desk->w && k->h == desk->h &&
             (by_driver || k->pitch == (u32)desk->pitch) &&
             (k->bpp == 8 || (k->rmask == desk->rmask && k->gmask == desk->gmask && k->bmask == desk->bmask))) {

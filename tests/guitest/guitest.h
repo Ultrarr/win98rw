@@ -72,6 +72,9 @@ void test_ccevents(void);
 /* params.c */
 void test_params(void);
 
+/* moves.c */
+void test_moves(void);
+
 /* updates.c */
 void test_updates(void);
 /* mdi.c */

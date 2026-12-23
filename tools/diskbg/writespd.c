@@ -6,7 +6,9 @@
  * restart, "WRITESPD quick" leaves out the slower half. "WRITESPD memory" only
  * writes 5 MB and at once uses a quarter, a half and five eighths of the
  * machine's memory ("verify memory" reads its file); "WRITESPD memory10" only
- * ten sixteenths, "memory10+" next to a busy thread. */
+ * ten sixteenths, "memory10+" next to a busy thread. "WRITESPD tight" fills
+ * ten sixteenths of the memory and keeps it, writes 5 MB, and draws into a
+ * bitmap that is not in memory any more, alone and next to a busy thread. */
 #include <windows.h>
 
 #define PICTURE 288000              /* 400x240 pixels of 24 bits */
@@ -182,21 +184,43 @@ static void save(void)
 }
 
 /* the longest time this thread did not run, while on is set */
-static volatile DWORD gap;
+static volatile DWORD gap, ran;
 static HANDLE on;
 static DWORD WINAPI watch(void *arg)
 {
     (void)arg;
     for (;;) {
         WaitForSingleObject(on, INFINITE);
-        for (DWORD last = GetTickCount(), t; !WaitForSingleObject(on, 0); last = t) {
+        for (DWORD t; !WaitForSingleObject(on, 0); ran = t) {
             spin(loops_ms);         /* in its own code, where others can take over */
             t = GetTickCount();
-            if (t - last > gap)
-                gap = t - last;
+            if (t - ran > gap)
+                gap = t - ran;
         }
     }
     return 0;
+}
+
+static void watch_on(int busy)
+{
+    gap = 0;
+    ran = GetTickCount();
+    if (busy)
+        SetEvent(on);
+}
+
+/* the longest gap since watch_on, with the time it has not run by now */
+static DWORD watch_gap(int busy)
+{
+    DWORD g = gap, t = GetTickCount() - ran;
+    return busy && t > g ? t : g;
+}
+
+static DWORD watch_off(int busy)
+{
+    DWORD g = watch_gap(busy);
+    ResetEvent(on);
+    return g;
 }
 
 /* The time to allocate and fill size bytes, *longest: to get the next 64 KiB */
@@ -249,26 +273,20 @@ static void memory(DWORD share, int busy)
     size = (((m.dwTotalPhys + 0xFFFFF) & ~0xFFFFFu) >> 4) * share;
     write_big(1);
     Sleep(1500);
-    gap = 0;
-    if (busy)
-        SetEvent(on);
+    watch_on(busy);
     t0 = GetTickCount();
     write_big(0);
     t1 = GetTickCount();
-    during = gap;
+    during = watch_gap(busy);
     GlobalMemoryStatus(&m);
     left = m.dwAvailPhys;
     gap = 0;
     after = use(size, share, &l1);
-    longest = gap;
-    ResetEvent(on);
+    longest = watch_off(busy);
     same("C:\\WS2.DAT", 5, BIG, 1024 * 1024);
-    if (busy)
-        SetEvent(on);
-    gap = 0;
+    watch_on(busy);
     quiet = use(size, share + 1, &l0);
-    longest2 = gap;
-    ResetEvent(on);
+    longest2 = watch_off(busy);
     wsprintfA(line, "WRITESPD memory busy=%d free=%lu after=%lu writes=%lu gap=%lu use_%lu=%lu longest=%lu gap=%lu quiet=%lu longest=%lu gap=%lu\r\n",
               busy, had >> 10, left >> 10, t1 - t0, during, size >> 10, after, l1, longest, quiet, l0, longest2);
     emit(line);
@@ -296,10 +314,85 @@ static void memories(const char *a)
             memory(share[i], busy);
 }
 
+/* A white picture of rows lines of 4096 bytes, whose pages lie in the swap
+ * file, is inverted, step lines a call */
+static DWORD draw(HDC dc, const DWORD *bits, DWORD rows, DWORD step, DWORD *longest)
+{
+    DWORD t0 = GetTickCount(), last = t0, t, wrong = 0;
+    *longest = 0;
+    for (DWORD y = 0; y < rows; y += step) {
+        check(PatBlt(dc, 0, (int)y, 1024, (int)step, DSTINVERT), "PatBlt");
+        t = GetTickCount();
+        if (t - last > *longest)
+            *longest = t - last;
+        last = t;
+    }
+    GdiFlush();
+    t = last - t0;
+    for (DWORD i = 0; i < rows * 1024; i += 512)
+        wrong += (bits[i] & 0xFFFFFF) != 0;
+    check(!wrong, "picture");
+    return t;
+}
+
+static void tight(void)
+{
+    char line[200];
+    MEMORYSTATUS m;
+    BITMAPINFO bi;
+    DWORD id, had, size, rows, one, whole, l1, l2, g1, g2, t0, during, *bits, *p;
+    on = CreateEventA(NULL, TRUE, FALSE, NULL);
+    CloseHandle(CreateThread(NULL, 0, watch, NULL, 0, &id));
+    fill(5);
+    m.dwLength = sizeof m;
+    GlobalMemoryStatus(&m);
+    size = (((m.dwTotalPhys + 0xFFFFF) & ~0xFFFFFu) >> 4) * 10;
+    rows = size / 2 / 4096;
+    memset(&bi, 0, sizeof bi);
+    bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+    bi.bmiHeader.biWidth = 1024;
+    bi.bmiHeader.biHeight = -(LONG)rows;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    HDC dc = CreateCompatibleDC(NULL);
+    HBITMAP bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    check(dc && bmp && SelectObject(dc, bmp), "CreateDIBSection");
+    p = VirtualAlloc(NULL, size, MEM_COMMIT, PAGE_READWRITE);
+    check(p != NULL, "VirtualAlloc");
+    for (int busy = 0; busy < 2; busy++) {
+        for (DWORD k = 0; k < size / 4; k++)
+            p[k] = k * 2654435761u + busy;
+        GlobalMemoryStatus(&m);
+        had = m.dwAvailPhys;
+        watch_on(busy);
+        t0 = GetTickCount();
+        write_big(0);
+        t0 = GetTickCount() - t0;
+        during = watch_off(busy);
+        same("C:\\WS2.DAT", 5, BIG, 1024 * 1024);
+        for (int turn = 0; turn < 2; turn++) {
+            memset(bits, 0xFF, rows * 4096);
+            for (DWORD k = 0; k < size / 4; k++)
+                p[k] = k * 2654435761u + busy;      /* the picture goes out */
+            Sleep(1500);
+            watch_on(busy);
+            if (!turn)
+                one = draw(dc, bits, rows, 1, &l1), g1 = watch_off(busy);
+            else
+                whole = draw(dc, bits, rows, rows, &l2), g2 = watch_off(busy);
+        }
+        wsprintfA(line, "WRITESPD tight busy=%d kept=%lu free=%lu writes=%lu gap=%lu lines_%lu=%lu longest=%lu gap=%lu whole=%lu gap=%lu\r\n",
+                  busy, size >> 10, had >> 10, t0, during, rows, one, l1, g1, whole, g2);
+        emit(line);
+        for (DWORD k = 0; k < size / 4; k++)
+            check(p[k] == k * 2654435761u + busy, "memory kept");
+    }
+}
+
 void __stdcall entry(void)
 {
     char line[100], *a = GetCommandLineA(), *how = a;
-    int check_only = 0, quick = 0, all = 0;
+    int check_only = 0, quick = 0, all = 0, keep = 0;
     for (; *a; a++) {
         if (*a == ' ' && a[1] == 'v')
             check_only = 1;
@@ -307,9 +400,11 @@ void __stdcall entry(void)
             quick = 1;
         if (*a == ' ' && a[1] == 'm')
             all = 1, how = a + 1;
+        if (*a == ' ' && a[1] == 't')
+            keep = 1;
     }
     if (check_only) {
-        if (all)
+        if (all || keep)
             same("C:\\WS2.DAT", 5, BIG, 1024 * 1024);
         else
             verify();
@@ -318,8 +413,11 @@ void __stdcall entry(void)
     }
     Sleep(4000);
     calibrate();
-    if (all) {
-        memories(how);
+    if (all || keep) {
+        if (keep)
+            tight();
+        else
+            memories(how);
         save();
         emit("WRITESPD done\r\n");
         ExitProcess(0);
