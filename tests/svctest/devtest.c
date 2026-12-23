@@ -9,6 +9,8 @@
 R(Get_Sys_VM_Handle) R(Get_Cur_VM_Handle) R(Get_Cur_Thread_Handle)
 R(VDMAD_Lock_DMA_Region) R(VDMAD_Scatter_Lock) R(VDMAD_Scatter_Unlock)
 R(VDMAD_Get_EISA_Adr_Mode) R(VDMAD_Set_EISA_Adr_Mode)
+R(VTD_Get_Interrupt_Period) R(VTD_Begin_Min_Int_Period) R(VTD_End_Min_Int_Period) R(VTD_Get_Real_Time)
+R(Set_Global_Time_Out)
 R(VTD_Disable_Trapping) R(VTD_Enable_Trapping) R(VTD_Get_Date_And_Time)
 R(V86MMGR_Set_Mapping_Info) R(PageSwap_Test_IO_Valid)
 R(VMCPD_Get_Version) R(VMCPD_Get_Virt_State) R(VMCPD_Set_Virt_State) R(VMCPD_Get_CR0_State)
@@ -686,6 +688,64 @@ static void vmcpd_vm(u32 vm)
     VMCPD_Set_Thread_State(&r);
 }
 
+/* VTD_Begin_Min_Int_Period: 20 time-outs of 10 ms, one after another,
+ * first as the machine is, then with a timer interrupt every 5 ms */
+void timeout_cb(void);
+static struct { u32 n, t0, ms, period; } chain[2];
+static u32 phase, begin_cf, end_cf, end_again_cf;
+
+static u32 pit_now(void) { struct regs r = {0}; VTD_Get_Real_Time(&r); return r.eax; }
+static u32 int_period(void) { struct regs r = {0}; VTD_Get_Interrupt_Period(&r); return r.eax; }
+
+static void next_timeout(void)
+{
+    struct regs r = { .eax = 10, .esi = (u32)timeout_cb };
+    Set_Global_Time_Out(&r);
+}
+
+static void chain_start(void)
+{
+    chain[phase].period = int_period();
+    chain[phase].t0 = pit_now();
+    next_timeout();
+}
+
+u32 timeout(struct regs *f)
+{
+    (void)f;
+    if (++chain[phase].n < 20) {
+        next_timeout();
+        return 0;
+    }
+    chain[phase].ms = (pit_now() - chain[phase].t0) / 1193;
+    struct regs r = { .eax = 5 };
+    if (!phase) {
+        VTD_Begin_Min_Int_Period(&r);
+        begin_cf = CF(r);
+        phase = 1;
+        chain_start();
+    } else {
+        VTD_End_Min_Int_Period(&r);
+        end_cf = CF(r);
+        r.eax = 5;
+        VTD_End_Min_Int_Period(&r);
+        end_again_cf = CF(r);
+    }
+    return 0;
+}
+
+static void vtd_result(void)
+{
+    struct regs r = { .eax = 0 };
+    line("Get_Interrupt_Period, ms for 20 time-outs of 10 ms", 3, chain[0].n, chain[0].period, chain[0].ms);
+    line("... after Begin_Min_Int_Period 5: carry", 4, begin_cf, chain[1].n, chain[1].period, chain[1].ms);
+    line("End_Min_Int_Period: carry, again, period", 3, end_cf, end_again_cf, int_period());
+    WANT(chain[1].n == 20 && !begin_cf && !end_cf);
+    WANT(chain[1].period <= 5 && chain[1].ms >= 190 && chain[1].ms <= 350);
+    VTD_Begin_Min_Int_Period(&r);
+    line("Begin_Min_Int_Period 0: carry", 1, CF(r));
+}
+
 void crit_init(void)
 {
     struct regs r = { .eax = 0x0101, .ebx = 0x0101, .ecx = 0 };
@@ -710,8 +770,10 @@ void api(u32 *c, u32 vm)
     if (!(c[7] & 0xFFFF)) {
         vmcpd_vm(cur_vm());
         started_node();
+        chain_start();
         return;
     }
+    vtd_result();
     line("the program's ST(0) after Set_Thread_State: high word", 1, c[4] & 0xFFFF);
     WANT((c[4] & 0xFFFF) == 0x4000);
     line("after Enable: calls", 1, cfg_calls);

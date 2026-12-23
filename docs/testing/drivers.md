@@ -111,6 +111,45 @@ or Control Panel, Drivers, Find drivers, pick the device, Install. Send
 the output of `W32RUN DRVINST /F > C:\DRVFIND.TXT` from each laptop: it shows
 what the PCI bus and the PnP BIOS report there.
 
+## Pack drivers in 86Box
+
+On 23 December 2026 folders of the [driver pack](../DRIVERPACK.md) were
+installed with `DRVINST /F /A` on a copy of `system.img` in 86Box (master
+67d3a8d1f, Pentium MMX), restarted and checked: `SNDTEST /W /T` and
+`DSTEST /T` with `W98RW_SOUND=native`, `DEVPROBE` and `DISPCHK /I /T` for
+display drivers. `/W` runs the wave checks of SNDTEST only.
+
+| Card in 86Box | Pack folder | Result |
+|---|---|---|
+| `ess_solo1` | `[SND]_ess_es1938_solo` | SNDTEST and DSTEST pass |
+| `cmi8338` | `[SND]_cmedia_cm8338` | SNDTEST passes. DSTEST stops at check 16: the play position moves in the driver's own steps of 62.5 ms |
+| `es1371`, `ct5880` | `[SND]_creative_sbpci128` | SNDTEST passes. DSTEST stops at check 42: the driver holds blocks ahead, a one-shot ends about 300 ms late |
+| `trio3d2x` | `[GFX]_s3_trio3d_2x` | DISPCHK passes through `S3LC2X.DRV` |
+| `tgui9660_pci` | `[GFX]_trident_9320_9440_9660_…` | DISPCHK passes through `TGIUL95.DRV` |
+| `savage4_pci` | `[GFX]_s3_savage4` | DISPCHK passes through `S3_8.DRV` |
+| `voodoo_banshee_pci`, `voodoo3_2k_pci` | `[GFX]_3dfx_voodoo_banshee`, `_3` | the kernel stops with an invalid opcode at address 4Fh while the mini-VDD handles `PNP_NEW_DEVNODE`: it jumps through an empty pointer. Cause not known |
+
+DISPCHK draws a few pixels and a `BitBlt`; it does not judge the picture
+or the speed. None of these was compared with Windows 98 SE.
+
+What these drivers needed from win98rw:
+
+- a `Driver` value naming [several VxDs](../cleanroom/configmg.md#7-nodes-at-work)
+  (SBPCI128);
+- [an IRQ line the VxD opens itself](../cleanroom/vxd-services.md#8-vpicd-irqs-that-no-vxd-has-virtualised)
+  and `VTD_Begin_Min_Int_Period` (Solo-1);
+- a fresh selector for the 16-bit interrupt stack in every program
+  (CM8338: the second sound program stopped the kernel);
+- INT 31h 0800h for an aperture larger than the arena all programs share
+  (Savage4, 128 MiB): it is then mapped in the VxDs' linear range
+  (our choice);
+- [a task database](../cleanroom/win16-thunks.md#3-win16-entry-points-of-a-thunked-dll)
+  behind the task handle (Savage4).
+
+Not covered: the DOS and gameport child devices of SBPCI128, CM8338 and
+ES1370 (`VIRTUAL\*`) stay without a driver; Vortex 2 needs its child
+nodes installed and AD1816 needs ISA Plug and Play enumeration.
+
 ## SMART through SMARTVSD
 
 Disk monitoring programs open `\\.\SMARTVSD`, the `SMARTVSD.VXD` of

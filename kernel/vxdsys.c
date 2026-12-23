@@ -289,11 +289,42 @@ static void vtd_period(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
-/* the timer already runs at what the VMs ask for; a driver's minimum is
- * accepted when it is in range and not applied (our choice) */
+/* VTD_Begin_Min_Int_Period / VTD_End_Min_Int_Period: EAX = ms. Between
+ * the two the timer interrupt, and with it the VMM's time-outs, comes at
+ * least that often (vtd_recalc). */
+#define MIN_INT_MS 55
+u32 vxd_period;                         /* the shortest asked for, in PIT counts */
+static u16 min_int[MIN_INT_MS + 1];     /* how many ask for each */
+
+static void min_int_changed(void)
+{
+    u32 ms = 1;
+    while (ms <= MIN_INT_MS && !min_int[ms])
+        ms++;
+    vxd_period = ms < MIN_INT_MS ? ms * PIT_HZ / 1000 : 0;
+    vtd_recalc();
+}
+
 static void vtd_begin_min(struct sregs *f)
 {
-    SETF(f, 1u, f->eax < 1 || f->eax > 55);
+    u32 ms = f->eax;
+    int ok = ms >= 1 && ms <= MIN_INT_MS && min_int[ms] != 0xFFFF;
+    if (ok) {
+        min_int[ms]++;
+        min_int_changed();
+    }
+    SETF(f, 1u, !ok);
+}
+
+static void vtd_end_min(struct sregs *f)
+{
+    u32 ms = f->eax;
+    int ok = ms >= 1 && ms <= MIN_INT_MS;
+    if (ok && min_int[ms]) {            /* one too many is no error (SE) */
+        min_int[ms]--;
+        min_int_changed();
+    }
+    SETF(f, 1u, !ok);
 }
 
 static void vtd_real_time(struct sregs *f)
@@ -566,7 +597,7 @@ void vxdsys_services(void)
         { 0x00, vtd_version },
         { 0x02, vtd_period },
         { 0x03, vtd_begin_min },
-        { 0x04, sh_ok },                /* VTD_End_Min_Int_Period */
+        { 0x04, vtd_end_min },
         { 0x05, vtd_disable_trap },
         { 0x06, vtd_enable_trap },
         { 0x07, vtd_real_time },
