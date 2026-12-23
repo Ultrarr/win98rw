@@ -1164,7 +1164,7 @@ static inline u32 vga_rd(struct vm *v, u16 port)
 {
     switch (port) {
     case 0x3B4: case 0x3D4: return v->crtc_idx;
-    case 0x3B5: case 0x3D5: return v->crtc[v->crtc_idx & 31];
+    case 0x3B5: case 0x3D5: return v->crtc_idx < 32 ? v->crtc[v->crtc_idx] : 0xFF;
     case 0x3BA: case 0x3DA:
         vvga_status_read(v);
         v->tatt_ff = 0;                     /* the attribute controller's flip-flop is reset */
@@ -1200,12 +1200,13 @@ static inline void vga_wr(struct vm *v, u16 port, u32 val, int size)
 {
     if (port == 0x3B4 || port == 0x3D4) {
         v->crtc_idx = (u8)val;
-        if (size >= 2)
-            v->crtc[val & 31] = (u8)(val >> 8);
+        if (size >= 2 && (u8)val < 32)
+            v->crtc[(u8)val] = (u8)(val >> 8);
         return;
     }
     if (port == 0x3B5 || port == 0x3D5) {
-        v->crtc[v->crtc_idx & 31] = (u8)val;
+        if (v->crtc_idx < 32)       /* a chip's own registers are not the VM's */
+            v->crtc[v->crtc_idx] = (u8)val;
         return;
     }
     if (v->vga) {
@@ -2358,9 +2359,13 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
         } else if (pm && r->edx && r->esi) {
             u32 lin = r->edx & ~0xFFFu, np = ((r->edx & 0xFFF) + r->esi + 4095) / 4096;
             u32 phys = mm_lin2phys(lin);
-            /* a driver whose mini-VDD mapped the frame buffer
-             * (_MapPhysToLinear) draws at the kernel's device mapping */
-            if ((!user_range(lin, np * 4096) && !mm_is_device(lin, np)) || lin < 0x400000u || phys == 0xFFFFFFFFu)
+            /* A driver whose mini-VDD mapped the frame buffer draws in the
+             * system arena: at the kernel's device mapping (_MapPhysToLinear)
+             * or in pages the VxD reserved itself (ATI2VXAA.VXD). There the
+             * range has to be a card's memory. */
+            if (lin < 0x400000u || np - 1 > (0xFFFFFFFFu - lin) / 4096 || phys == 0xFFFFFFFFu)
+                return 7;
+            if (!user_range(lin, np * 4096) && !mm_is_device(lin, np) && mm_frame_is_ram(phys >> 12))
                 return 7;
             for (u32 i = 1; i < np; i++)
                 if (mm_lin2phys(lin + i * 4096) != phys + i * 4096)
@@ -2591,6 +2596,17 @@ int vm_int10(struct regs *r)
         if ((ax >> 8) == 0x0B || ax == 0x1000 || ax == 0x1001 || ax == 0x1002 || ax == 0x1003 || ax == 0x1010 ||
             ax == 0x1012 || ax == 0x1013 || ax == 0x101B)
             vga_mode_writes(v);     /* it changed colours */
+        return 1;
+    }
+    if (ax == 0x4F05 && !vvga_on(v)) {
+        /* The bank of a window at A000h: the VM has none in text mode, and
+         * the bank register is the desktop's. The BIOS would work it out
+         * from registers of its chip, which are not in the VM (a MediaGX's
+         * divides by the bank size it reads there, and never returns). */
+        SET16(r->eax, 0x004F);
+        if ((r->ebx >> 8 & 0xFF) == 1)
+            SET16(r->edx, 0);
+        r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
         return 1;
     }
     if (!((ax >> 8) == 0x00 && m > 3 && m != 7) && ax != 0x4F02)

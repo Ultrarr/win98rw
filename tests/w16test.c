@@ -1502,6 +1502,10 @@ void __stdcall start(void)
     if (!tc32(&sl32, sltab.name, "W16TEST.DRV", "W16TEST.EXE", GetModuleHandleA(NULL), DLL_PROCESS_ATTACH) ||
         !sl32.conn || *(u32 *)sl32.conn != (u32)sltab.targets)
         fail(48, "ThunkConnect32 (SL01)", sl32.conn);
+    /* Every process that has the 16-bit DLL uses the one connection, so
+     * it cannot be in this process's own memory. */
+    if ((u32)sl32.conn < 0x80000000u)
+        fail(48, "ThunkConnect32 (SL01): the connection is not in shared memory", (u32)sl32.conn);
     r = W16_CallProc(slsub, sa, 2, 0);
     u16 sb2[2] = { 1000, 1 };
     r2s = W16_CallProc(slsub, sb2, 2, 0);

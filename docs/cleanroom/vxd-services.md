@@ -1439,9 +1439,19 @@ allocates a flat code and data selector at boot. The 16-bit display
 driver runs USE32 code on them and calls `ATI2CQAG.DLL`, which reads the
 VxD's data, writes pages the VxD allocated and draws through the frame
 buffer address the mini-VDD returns. Our kernel's own memory stays
-closed. The kernel logs `vmm: ring 3 has a flat selector`. A Win16
+closed. The kernel logs `vmm: VxD memory is user accessible`. A Win16
 driver that takes the LDT's selector ([3dfx.md](3dfx.md#2-the-ms-dos-entry))
-opens the same memory.
+opens the same memory, and so does an [installed display
+driver](vdd.md#loading-the-installed-driver) from its start: a mini-VDD hands its DLLs plain addresses
+(SE's `MGAXDD32.DLL`).
+
+`_MapPhysToLinear` of an address that the kernel's own map of low memory covers, such as the
+registers of a Matrox Impression at AC000h, opens those pages as well.
+
+INT 31h AX=0800h from the system's DPMI client gives the same linear address as
+`_MapPhysToLinear` for the same physical one, and the mapping stays when
+the client ends. The Matrox driver maps the frame buffer both ways and
+its DirectDraw half compares the addresses. A DOS VM's client gets a mapping of its own.
 
 ## 14. Services of the driver pack's display VxDs
 
@@ -2512,6 +2522,13 @@ isa-debugcon.iobase=0xe9`. Lines that differ are the choices named here.
 SE refuses a static VxD ("built with an old beta version of the Windows
 DDK") unless the reserved DDB fields hold the DDK's `'Prev'`, `'Rsv1'` to
 `'Rsv3'` as MASM stores them: the bytes `verP`, `1vsR` and so on.
+
+### 24.9 The VTDAPI device
+
+INT 2Fh AX=1684h with BX=0442h finds an API entry on Windows 98 without any `device=` line.
+`ATI2DRAA.DRV` (Rage 128) waits with it: AX=0004h returns milliseconds in DX:AX. AX=0000h
+returns the version, 1 here. Every other function returns AX=0 (our choice; no driver was
+seen to use one). W16HIGH.DRV reads the time in its ReEnable.
 
 ## 25. Devices next to the VMM that sound and display drivers use
 

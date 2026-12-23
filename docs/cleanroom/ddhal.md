@@ -177,6 +177,27 @@ mingw-w64's `ddrawi.h`. Video memory: when CreateSurface returns
 NOTHANDLED (or HANDLED with `fpVidMem` 0) for a surface in video memory,
 DirectDraw allocates it from the heaps of `vmiData` itself (DDK).
 
+### A driver without heaps
+
+The HAL of `VERITE.DRV` and `V2000.DRV` (Rendition Verite V1000 and V2200) reports dwNumHeaps 0: it
+manages the video memory alone. Then every video memory surface comes from its `CreateSurface`,
+which returns HANDLED with `fpVidMem` set, and DirectDraw keeps no account of it. It
+notes each surface it is shown in `dwReserved1`, and `Lock` and `Blt` look the note
+up. So the single primary goes through `CanCreateSurface` and `CreateSurface` as well
+(caps PRIMARYSURFACE, one surface); its memory stays the one GDI
+draws in. This is done for every HAL that has `CreateSurface`.
+
+A driver can also note a surface and return NOTHANDLED, which leaves the memory to
+DirectDraw. The note then stays, and `DestroySurface` is called for it.
+
+The free memory comes from `GetAvailDriverMemory` in `DDHAL_DDMISCELLANEOUSCALLBACKS`
+(`GetDriverInfo`, DDK), added to what the heaps have, in `GetCaps` and
+`GetAvailableVidMem`.
+
+`lpSurfMore->lpDD_lcl` names the DirectDraw object: `ATI3DRAA.DLL` (Rage 128) reads its
+`dwLocalFlags` for `DDRAWILCL_HASEXCLUSIVEMODE` in `CreateSurface` and faults on a null
+pointer.
+
 ## 6. Observed: CIRRUSMM.DRV and CIRRUSMM.DLL
 
 QEMU `-vga cirrus`, 640x480x8, the driver enabled by `W16TEST /N /D`

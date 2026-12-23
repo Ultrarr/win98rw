@@ -32,6 +32,13 @@ typedef struct _DDHAL_UPDATENONLOCALHEAPDATA {
     HRESULT ddRVal;
     LPDDHAL_UPDATENONLOCALHEAP UpdateNonLocalHeap;
 } DDHAL_UPDATENONLOCALHEAPDATA;
+typedef struct _DDHAL_GETAVAILDRIVERMEMORYDATA {
+    LPDDRAWI_DIRECTDRAW_GBL lpDD;
+    DDSCAPS DDSCaps;
+    DWORD dwTotal, dwFree;
+    HRESULT ddRVal;
+    LPDDHAL_GETAVAILDRIVERMEMORY GetAvailDriverMemory;
+} DDHAL_GETAVAILDRIVERMEMORYDATA;
 #endif
 #ifndef DDWAITVB_I_TESTVB
 #define DDWAITVB_I_TESTVB 0x80000006
@@ -201,6 +208,8 @@ struct ddraw {
     DWORD away_mode;                /* the mode index to set again on reactivation */
     struct surface *surfaces;       /* every surface it made */
     void *d3d;                      /* D3DIM.DLL's Direct3D object */
+    DDRAWI_DIRECTDRAW_LCL lcl;      /* what a display driver sees of it (dd_lcl) */
+    DDRAWI_DIRECTDRAW_INT iface;
     struct ddraw *next;
 };
 
@@ -248,6 +257,7 @@ struct surface {
     int client_mem;                 /* SetSurfaceDesc gave the memory */
     int in_vram;                    /* in the card's memory (disp.fb + vram_off) */
     int native_mem;                 /* a hosted HAL placed this surface */
+    int hal_seen;                   /* the HAL noted it but left the memory to us */
     int nonlocal;                   /* in the AGP heap (agp.c) at bits */
     int hal_flip;                   /* the display HAL switches the primary pages */
     DWORD primary_mem;              /* requested location, before caps_mem reports the actual one */
@@ -311,11 +321,14 @@ extern struct ddraw *all_dd;
 extern struct surface *native_client;
 HRESULT native_chain(struct surface *root);
 HRESULT native_flip(struct surface *front, struct surface *target, DWORD flags);
+void native_primary(struct surface *s);  /* a driver without heaps learns of the primary */
+void native_vidmem(DWORD caps, DWORD *total, DWORD *freeb); /* adds what the driver manages itself */
 HRESULT native_place(struct surface *s);  /* S_FALSE leaves placement to the runtime */
 int native_nonlocal(void);              /* a nonlocal heap is in place */
 HRESULT native_place_nonlocal(struct surface *s);
 void native_release_nonlocal(struct surface *s);
 void native_release(struct surface *s);
+void native_forget(struct surface *s);  /* DestroySurface for a surface with hal_seen */
 void native_leave_mode(void);
 int vram_claim(struct surface *owner, struct surface *s, FLATPTR p, DWORD size);
 void vram_swap_owners(struct surface *a, struct surface *b);
@@ -326,6 +339,7 @@ HRESULT dd_create(int ver, int init, GUID *guid, void **out);
 void *dd_iface(struct ddraw *dd, int ver);         /* no AddRef */
 struct ddraw *dd_from(void *iface, int *ver);
 void dd_restore_mode(struct ddraw *dd);
+void dd_lcl(struct ddraw *dd);          /* bring dd->lcl up to date */
 void dd_fill_format(DDPIXELFORMAT *pf, int bpp, DWORD r, DWORD g, DWORD b);
 
 /* ddraw.c: the exclusive window's procedure is hooked for WM_ACTIVATEAPP */

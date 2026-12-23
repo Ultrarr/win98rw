@@ -128,6 +128,7 @@ display drivers. `/W` runs the wave checks of SNDTEST only.
 | `tgui9660_pci` | `[GFX]_trident_9320_9440_9660_…` | DISPCHK passes through `TGIUL95.DRV` |
 | `savage4_pci` | `[GFX]_s3_savage4` | DISPCHK passes through `S3_8.DRV` |
 | `voodoo_banshee_pci`, `voodoo3_2k_pci` | `[GFX]_3dfx_voodoo_banshee`, `_3` | DISPCHK and HALTEST pass, [compared with SE](#3dfx-banshee-and-voodoo-3) |
+| Rage 128, Verite V1000 and V2200, TGUI9440, MediaGX, `vbemp`; SE's own drivers on Millennium and Mystique | [below](#matrox-rendition-rage-128-and-others) | DISPCHK, HALTEST and DOSPRMPT pass; five of the cards compared with SE |
 
 With the Savage4 and the Trio3D/2X, `DOSPRMPT /T` also passed GFXTEST: DOS
 graphics in a window, mode 12h full screen and back, while the mini-VDD had
@@ -140,8 +141,8 @@ kernel took the [mini-VDD's FPU instructions](../cleanroom/3dfx.md#7-the-mini-vd
 for a fault.
 
 DISPCHK draws a few pixels and a `BitBlt`; it does not judge the picture
-or the speed. Of the display cards only the 3dfx ones were compared with
-Windows 98 SE.
+or the speed. The Trio3D/2X, the TGUI9660, the Savage4, the Mystique, the MediaGX and
+VBEMP were not compared with Windows 98 SE.
 
 The sound rows are of the build whose DirectSound plays on
 [every pack driver's own primary](../cleanroom/vxd-services.md#20-the-directsound-devices-services-for-sound-vxds).
@@ -213,6 +214,68 @@ within the card and capabilities.
 
 The cards were not tried in hardware, and Glide and Direct3D were not
 used.
+
+### Matrox, Rendition, Rage 128 and others
+
+On 23 December 2026 the display cards that both the pack and 86Box (master 9a0c0ee) have and that were
+not tried yet ran on the machine above (board 56A5, 64 MiB; the MediaGX on its own board, `p5gxm`).
+EXTRA's `[GFX]_matrox_all` is for the G200, G400, G450 and G550 only, which 86Box does not have. So the
+older Matrox cards ran with the drivers of Windows 98 SE itself.
+
+| Card in 86Box | PCI ID | Driver, mini-VDD | From |
+|---|---|---|---|
+| `millennium`, `mystique` | `102B:0519`, `051A` | `MGAPDX64.DRV`, `MGAPDX64.VXD` | SE |
+| `ati_xpert128_pci` | `1002:5245` | `ATI2DRAA.DRV`, `ATI2VXAA.VXD` | `[GFX]_ati_rage_128` |
+| `verite_v1000` | `1163:0001` | `VERITE.DRV`, `V1000.VXD` | `[GFX]_rendition_verite_1000` |
+| `rdv2x_stealth_ii_s220` | `1163:2000` | `V2000.DRV`, `V2000VDD.VXD` | `[GFX]_rendition_verite_2200` |
+| `tgui9440_pci`, 1 MiB | `1023:9440` | `TGIUL95.DRV`, `TRIDENT.VXD` | `[GFX]_trident_9320_9440_9660_…` |
+| `mediagx` board | `1078:0104` | `GX95.DRV`, `GXMINI.VXD` | `[GFX]_mediagx` |
+| `chips_69000` | `102C:00C0` | `VBEMP.DRV`, `VBE.VXD` | `[GFX]_vbemp` |
+
+Each was installed with `DRVINST /F /A` (SE's with the INF's path), restarted, and starts by itself.
+
+| Check | Result |
+|---|---|
+| `DISPCHK /I /T` and `HALTEST /T`, 640×480×8 | pass on all. VBEMP has no DirectDraw HAL |
+| The same at 800×600×16 | pass; the TGUI9440 at 640×480×16. Its 1 MiB leaves almost no video memory at 800×600×16, too little for HALTEST (check 11) |
+| `HALTEST /T /M` and `/T /2`, 8 → 16 → 8 bits from the first and from a second program | pass on all but VBEMP, which was not asked |
+| `DOSPRMPT /T`: a DOS window, graphics in it, full screen and back | pass on all |
+| The desktop (`SHELL`), screenshots | right on all |
+
+Windows 98 SE with the same drivers ran on the Millennium, Rage 128, both Verites and the TGUI9440, and
+`HALTEST /T` ended without a failed check on each. The Mystique, the MediaGX and VBEMP were not run on SE.
+
+3dfx Voodoo and Voodoo 2 (`[GFX]_3dfx_voodoo_1_(pyrogx_patched)`, `_2_`) and PowerVR PCX2
+(`[GFX]_powervr_pcx1_pcx2`) are 3D boards next to a display card (GD5446). Their INFs install, the PCX's `VSGL.VXD` starts, DISPCHK
+passes and the desktop stays as it was. DirectDraw offers no second device, and Glide, SGL and 3D were not used.
+
+The **Matrox Impression Plus** (`mga_impression_plus_pci`, `102B:0D10`, SE's `MGA.DRV`) does not run its driver: Enable
+fails, and as its BIOS offers no VBE mode either, the desktop comes up in VGA mode 13h, 320×200×8. That is too small to
+work with and for DISPCHK, whose second rectangle is off the screen; HALTEST stops at its first surface in video memory. On SE the driver runs at
+640×480×8 without a DirectDraw HAL and DISPCHK passes. See [E08](../plan/display.md#e-other-display-drivers).
+
+What was wrong in win98rw, by card:
+
+- **Matrox**: modules are [known by file, not by their own name](../cleanroom/win16-display.md#2-loading-an-ne-module);
+  the surface is higher than the mode; the driver has [its own brushes](../cleanroom/win16-display.md#fills-through-the-driver);
+  VxD memory was closed to its DLL; INT 31h 0800h gave another address than
+  [`_MapPhysToLinear`](../cleanroom/vxd-services.md#13-ldt-selectors-and-descriptors-for-vxds).
+- **Rage 128**: the [VTDAPI device](../cleanroom/vxd-services.md#249-the-vtdapi-device), brushes with the
+  chip's settings, the DirectDraw object behind a surface. DOS windows showed the desktop's pixels as text, as the kernel refused
+  to guard a frame buffer that the mini-VDD had mapped in pages it had reserved itself.
+- **Verite**: a [HAL without heaps](../cleanroom/ddhal.md#a-driver-without-heaps), CSVERITE.DLL's
+  [own thunk stub](../cleanroom/win16-thunks.md#65-16---32-sl01), the mode in the registry while the driver sets it (V1000),
+  wrong colours at 16 bits as [the masks alone say 5:6:5](../cleanroom/win16-display.md#5-dibeng), and a black square: the chip's own pointer (V1000).
+- **TGUI9440**: INT 31h took all of EDI from 16-bit code, whose high half was garbage. The driver then
+  repeated its mode set through INT 10h many times. Its hook of INT 10h got a 32-bit frame. A second program
+  crashed, because the connection of the 16-to-32-bit thunks was in the memory of the first.
+- **MediaGX**: the card returns a palette register only while the screen does not use the palette, so a DOS picture came back from full screen in one colour.
+  Its VGA BIOS hung in a DOS window on VBE function 4F05h, which the kernel now answers in text mode.
+
+GDI32 has no use for the [bitmaps in video memory](../cleanroom/win16-display.md#bitmaps-in-video-memory) of these drivers.
+
+W16HIGH.DRV and W16TEST check these without the cards: 5:6:5 by the masks, a surface higher than the mode, the pointer off, INT 31h from 16-bit code,
+VTDAPI, and the thunks' connection. Lab scripts, probes and the SE disks' recipe: win98helpers, `templates/cloud86box/packgfx`.
 
 ## SMART through SMARTVSD
 

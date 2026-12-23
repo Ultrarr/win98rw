@@ -113,6 +113,8 @@ static struct surface *chain_root(struct surface *s) { return s->root ? s->root 
 
 static void mem_release(struct surface *s)
 {
+    if (s->hal_seen)
+        native_forget(s);
     if (s->nonlocal)
         native_release_nonlocal(s);
     else if (s->native_mem)
@@ -203,6 +205,8 @@ static HRESULT mem_place(struct surface *s, int vram, int want_vram)
             }
             off = vram_surface(&s->desc.lPitch, rows, caps);
         }
+        if (!off && s->hal_seen)
+            native_forget(s);
         if (off)
             bind_video(s, off);
         else if (vram)
@@ -265,6 +269,9 @@ static struct surface *surf_new(struct ddraw *dd, int ver)
     s->lcl.lpGbl = &s->gbl;
     s->lcl.lpSurfMore = &s->more;
     s->more.dwSize = sizeof s->more;
+    dd_lcl(dd);
+    s->more.lpDD_lcl = &dd->lcl;
+    s->more.lpDD_int = &dd->iface;
     s->gbl_more_ptr = &s->gbl_more;
     s->gbl_more.dwSize = sizeof s->gbl_more;
     s->gbl.lpDD = &dd_gbl;
@@ -745,6 +752,8 @@ HRESULT surf_create(struct ddraw *dd, int ver, const DDSURFACEDESC2 *in, struct 
             return hr;
         }
     }
+    if (primary && !(caps & DDSCAPS_SYSTEMMEMORY))
+        native_primary(root);
 
     /* mipmap levels, each attached to the one above */
     prev = root;
@@ -878,6 +887,8 @@ void surf_kill(struct surface *s)
     surf_free_parts(s);
     s->hal_flip = 0;
     s->dd = NULL;
+    s->more.lpDD_lcl = NULL;
+    s->more.lpDD_int = NULL;
     s->root = NULL;
     s->chain = NULL;
 }
@@ -2001,7 +2012,7 @@ static HRESULT WINAPI s_Restore(void *This)
         return DDERR_WRONGMODE;
     /* the whole complex surface gets its memory back */
     if (r->is_primary) {
-        if (r->hal_flip)
+        if (r->hal_flip || r->native_mem)
             mem_release(r);
         r->in_vram = 0;
         r->vram_off = 0;
@@ -2031,6 +2042,8 @@ static HRESULT WINAPI s_Restore(void *This)
                 return hr;
             }
         }
+        if (!(r->primary_mem & DDSCAPS_SYSTEMMEMORY))
+            native_primary(r);
         if (r->pal && disp.bpp == 8)
             pal_to_dac(r->pal, r->has_ramp ? &r->ramp : NULL);
         return DD_OK;
