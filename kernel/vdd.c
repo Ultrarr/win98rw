@@ -482,10 +482,10 @@ int vflat_available(void)
 
 void vflat_reset(void)
 {
-    if (flat.base) {
-        dpmi_unmap_shared(flat.base);
-        dpmi_ldt_free(flat.sel);
-        memset(&flat, 0, sizeof flat);
+    if (vflat.base) {
+        dpmi_unmap_shared(vflat.base);
+        dpmi_ldt_free(vflat.sel);
+        memset(&vflat, 0, sizeof vflat);
     }
 }
 
@@ -503,37 +503,38 @@ void vflat_api(struct regs *r)
     switch ((u16)r->edx) {
     case 0:                         /* Query: CIRRUSMM.DLL uses EDX for fpPrimary */
         r->eax = 0x200;
-        r->ebx = flat.sel;
-        r->ecx = flat.size;
-        r->edx = flat.base;
+        r->ebx = vflat.sel;
+        r->ecx = vflat.size;
+        r->edx = vflat.base;
         return;
     case 1:                         /* Get_Video_Base: AX is a page count */
         if (!pages || pages > 256 || pages > video_bytes / 4096)
             break;
-        if (!flat.base) {
+        if (!vflat.base) {
             u32 base = dpmi_video_reserve(pages);
             if (!base)
                 break;
-            flat.sel = dpmi_vxd_ldt_alloc(seg_desc(base, pages - 1, 0xf2, 0xc), 1, 0);
-            if (!flat.sel) {
+            vflat.sel = dpmi_vxd_ldt_alloc(seg_desc(base, pages - 1, 0xf2, 0xc), 1, 0);
+            if (!vflat.sel || !vflat_begin(base, pages)) {
                 dpmi_unmap_shared(base);
+                if (vflat.sel)
+                    dpmi_ldt_free(vflat.sel);
+                vflat.sel = 0;
                 break;
             }
-            flat.base = base;
-            flat.size = pages << 12;
             kprintf("vdd: GD5429 VFlatD %u KiB at %x\n", pages * 4, base);
         }
-        if (flat.size != pages << 12)
+        if (vflat.size != pages << 12)
             break;
-        r->eax = flat.sel;
-        r->edx = flat.base;
+        r->eax = vflat.sel;
+        r->edx = vflat.base;
         return;
     case 2:
         vflat_reset();
         return;
     case 5:                         /* Begin/End_Linear_Access: always available */
     case 6:
-        if (flat.base)
+        if (vflat.base)
             return;
         break;
     }
@@ -544,7 +545,7 @@ void vflat_api(struct regs *r)
 /* the range is in VFlatD's */
 int vflat_has(u32 lin, u32 bytes)
 {
-    return flat.base && lin >= flat.base && bytes <= flat.size && lin - flat.base <= flat.size - bytes;
+    return vflat.base && lin >= vflat.base && bytes <= vflat.size && lin - vflat.base <= vflat.size - bytes;
 }
 
 void vflat_fence(u32 page)
@@ -554,5 +555,5 @@ void vflat_fence(u32 page)
 
 int vflat_fault(uptr lin)
 {
-    return flat.base && dpmi_video_client() && vflat_map(lin);
+    return vflat.base && dpmi_video_client() && vflat_map(lin);
 }

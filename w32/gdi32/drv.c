@@ -73,6 +73,7 @@ static struct handed {
 } handed[2][16];
 #define NARROW_MIN 7                /* no call for less: the CPU is quicker, if it need not wait for the chip */
 #define NARROW_MAX 32
+#define UPRIGHT_MIN 80              /* rows: the same for a line down the screen */
 
 /* GDI's bitmap in memory (type 0) as a driver takes it */
 struct w16bitmap {
@@ -363,6 +364,32 @@ int drv_lines(struct surf *s, const RECT *clip, const POINT *p, int n, u32 v, in
     return 0;
 }
 
+/* An upright line as such a polyline, on a card with banks, where it takes
+ * the CPU through many of them. CIRRUSMM.DRV has the chip fill it, though it
+ * refuses other lines and rectangles as narrow. */
+static int upright_refused;
+
+int drv_upright(struct surf *s, const RECT *r, u32 v, int rop2)
+{
+    if (!drv_banked || !fn_output || screen.bpp == 32 || upright_refused >= ENGINE_MAX || r->bottom - r->top < UPRIGHT_MIN)
+        return 0;
+    if (!pen_ready(v)) {
+        upright_refused = ENGINE_MAX;
+        return 0;
+    }
+    la->pt[0][0] = la->pt[1][0] = (short)r->left;
+    la->pt[0][1] = (short)r->top;
+    la->pt[1][1] = (short)r->bottom;
+    clip_to(r);
+    if (output(s, 18 /* OS_POLYLINE */, 2, LA(pen), 0, rop2)) {
+        upright_refused = 0;
+        return 1;
+    }
+    if (++upright_refused == ENGINE_MAX)
+        dbgout("gdi: upright lines at %d bpp: not by the chip\n", screen.bpp);
+    return 0;
+}
+
 /* Whole rectangles and ellipses, as DRV_RECTANGLE and DRV_ELLIPSE */
 static int shape_refused[2];
 
@@ -612,7 +639,7 @@ static int read_primary(int w0, int h0, int depth, int resume)
     screen.pal_is_screen = bpp == 8;
     screen.npal = bpp == 8 ? 256 : 0;
     begin_acc = *(const u32 *)(pdev_mem + DE_BEGIN);
-    line_refused = pen_bpp = shape_refused[0] = shape_refused[1] = 0;
+    line_refused = upright_refused = pen_bpp = shape_refused[0] = shape_refused[1] = 0;
     memset(handed, 0, sizeof handed);     /* the chip may do other things in this mode */
     dbgout("gdi: driver primary %dx%dx%d, deFlags %x\n", w, h, bpp, flags);
     drv_banked = (flags & DE_BANKEDVRAM) != 0;
