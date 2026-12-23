@@ -163,7 +163,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 
 | Test | Source | What it checks |
 |---|---|---|
-| `shortwrite` (host) | `tests/host/shortwrite.c`, `tests/host/shortwrite.py` | Failed extensions and overwrites, accepted bytes, size on last close, both FAT16 copies, a directory or FAT sector that cannot be read |
+| `shortwrite` (host) | `tests/host/shortwrite.c`, `tests/host/shortwrite.py` | Failed extensions and overwrites, accepted bytes, size on last close, both FAT16 copies, a directory or FAT sector that cannot be read; random writes, truncations and fragmented chains on FAT16 and FAT32 |
 | `cachetest` (host) | `tests/host/cachetest.c` | Direct writes, held sectors, partial transfers, synchronous retry, delayed ATA completion, failed drive flushes, sectors held for a directory entry and pressure on two memory disks. Built again as `borrowtest` with a small cache: borrowed memory taken, given back and reclaimed, with failures and commits meanwhile |
 | `vflattest`, `settingtest`, `banktest` (host) | `tests/host/` | VFlatD mappings, kernel settings and banked display memory |
 | `cfgtest`, `cregtest`, `joytest`, `mixtest` (host) | `tests/host/` | registry tree, INI, DRVINST, [device disable flags](../cleanroom/configmg.md#3-disabled-devices) and CREG files, the game port decode on simulated reads, joystick types, scaling; DirectSound's MMX mixer kernels against the integer ones, bit for bit |
