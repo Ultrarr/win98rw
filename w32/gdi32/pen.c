@@ -535,8 +535,15 @@ turn:
 void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f,
             struct stroke *s, struct turns *t)
 {
-    if (!f->empty)
-        fill_rows(d, p, counts, npoly, mode, f, s, t, NULL);
+    if (f->empty)
+        return;
+    if (*gdi_pictures && !s) {          /* s: a wide pen's, which said it */
+        int n = 0;
+        for (int i = 0; i < npoly; i++)
+            n += counts[i];
+        gdi_over_points(d, p, n);
+    }
+    fill_rows(d, p, counts, npoly, mode, f, s, t, NULL);
 }
 
 int polygon_area(struct area *a, const POINT *p, const INT *counts, int npoly, int mode)
@@ -561,7 +568,9 @@ static void stroke_look(struct stroke *s, struct dc *d, const struct pen *p)
     s->r = NULL;
 }
 
-int stroke_begin(struct dc *d, struct stroke *s)
+int stroke_begin(struct dc *d, struct stroke *s) { return stroke_start(d, s, NULL, 0); }
+
+int stroke_start(struct dc *d, struct stroke *s, const POINT *at, int n)
 {
     struct gobj *o = obj_get(d->pen, O_PEN);
     s->t = NULL;
@@ -580,6 +589,10 @@ int stroke_begin(struct dc *d, struct stroke *s)
     else
         s->mask = p->style >= PS_DASH && p->style <= PS_DASHDOTDOT ? masks[p->style] : 0xFFFFFFFF;
     stroke_look(s, d, p);
+    if (at && s->w == 1)
+        gdi_over_points(d, at, n);
+    else
+        gdi_over(d, NULL);
     if (s->w == 1 && d->s->is_screen) {
         cursor_hide();
         s->chip = 1;
@@ -1096,7 +1109,7 @@ void stroke_end(struct stroke *s)
 void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *t)
 {
     struct stroke s;
-    if (n < 1 || !stroke_begin(d, &s))
+    if (n < 1 || !stroke_start(d, &s, p, n))
         return;
     s.t = t;
     POINT q[LINE_POINTS];

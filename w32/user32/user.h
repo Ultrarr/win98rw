@@ -58,6 +58,7 @@ struct wnd {
         unsigned char whole;            /* all of the window */
         unsigned char internal;         /* WM_PAINT also without a region (RDW_INTERNALPAINT) */
     } upd;
+    struct save *save;              /* the picture under it (CS_SAVEBITS, wnd/saves.inc) */
     int upd_erase, need_nc, painting, destroying, created;
     int activating;                 /* inside SetWindowPos, which erases it after that */
     HRGN nc_rgn;                    /* the one its WM_NCPAINT brings */
@@ -109,6 +110,8 @@ struct wnd *W(HWND h);              /* NULL if not a window */
 int visible_chain(struct wnd *w);
 void wnd_set_text(struct wnd *w, const char *s);
 void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out);   /* clip: screen, or NULL */
+void saves_drop(void);              /* the pictures under windows are no use any more */
+void saves_hush(int on);            /* drawing of USER32's own that leaves nothing on the screen */
 void expose(const RECT *r);         /* screen area to repaint everywhere */
 void invalidate(struct wnd *w, const RECT *client_rect, int erase, int children);
 struct wnd *paint_pending(struct wnd *from);

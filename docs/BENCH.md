@@ -4763,6 +4763,24 @@ A report of 1000 items, in ms:
 - **Compatibility.** All groups of `test-qemu.sh` pass on the 486, Pentium MMX and Pentium III, and the Wine tests of GDI32 and COMCTL32 have no new
   failure against main. Not run: a physical 486.
 
+### Windows that keep the picture below
+
+[SAVETIME](testing/win32.md#the-picture-under-a-window) shows a window over a program with 40 labels and two lists, paints it, destroys it
+and lets the program paint what it has to (H19). In ms, main `0a3f668`:
+
+| Operation | 486, main | 486, now | P-MMX, main | P-MMX, now |
+|---|---:|---:|---:|---:|
+| the size of a menu, 20 times | 212 | 167 | 53.0 | 41.7 |
+| the size of a dialog, 10 times | 306 | 100 | 76.4 | 24.9 |
+| 580×420, 5 times | 239 | 75.9 | 59.5 | 18.9 |
+| the same three without `CS_SAVEBITS` | 212, 306, 238 | 211, 306, 238 | 53.0, 77.2, 59.5 | 52.6, 76.4, 59.5 |
+| 2000 small `PatBlt` in a window below | 254 | 279 | 63.4 | 69.6 |
+| the same with no picture kept (control) | 246 | 246 | 61.3 | 61.4 |
+
+- **Memory:** the picture of 580×420 at 8 bits a pixel takes 240 KB while the window is up, and all of it is free again afterwards.
+  With 6 MB of memory it is not taken, and the time is main's.
+- **The bench** on the 486 is within 1.2% of main (a window made and shown 3.62 → 3.66 ms), boot time included.
+
 ### Small holes in a heap
 
 Since [#614](https://github.com/Ultrarr/win98rw/pull/614) filling a sorted list with 1000 strings took half as long again. USER32's list box had not

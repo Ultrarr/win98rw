@@ -56,6 +56,8 @@ static ULONG WINAPI d3drm_light_AddRef(IDirect3DRMLight *iface)
     return refcount;
 }
 
+static void set_enable_frame(struct d3drm_light *light, struct d3drm_frame *frame);
+
 static ULONG WINAPI d3drm_light_Release(IDirect3DRMLight *iface)
 {
     struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
@@ -65,6 +67,7 @@ static ULONG WINAPI d3drm_light_Release(IDirect3DRMLight *iface)
 
     if (!refcount)
     {
+        set_enable_frame(light, NULL);
         d3drm_object_cleanup((IDirect3DRMObject *)iface, &light->obj);
         IDirect3DRM_Release(light->d3drm);
         free(light);
@@ -320,18 +323,43 @@ static D3DRMLIGHTTYPE WINAPI d3drm_light_GetType(IDirect3DRMLight *iface)
     return light->type;
 }
 
+/* win98rw: the enable frame */
+static void CDECL enable_frame_gone(IDirect3DRMObject *obj, void *ctx)
+{
+    ((struct d3drm_light *)ctx)->enable = NULL;
+}
+
+static void set_enable_frame(struct d3drm_light *light, struct d3drm_frame *frame)
+{
+    if (light->enable)
+        IDirect3DRMFrame_DeleteDestroyCallback(&light->enable->IDirect3DRMFrame_iface, enable_frame_gone, light);
+    light->enable = frame;
+    if (frame && FAILED(IDirect3DRMFrame_AddDestroyCallback(&frame->IDirect3DRMFrame_iface, enable_frame_gone, light)))
+        light->enable = NULL;
+}
+
 static HRESULT WINAPI d3drm_light_SetEnableFrame(IDirect3DRMLight *iface, IDirect3DRMFrame *frame)
 {
-    FIXME("iface %p, frame %p stub!\n", iface, frame);
+    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, frame %p.\n", iface, frame);
+
+    set_enable_frame(light, frame ? unsafe_impl_from_IDirect3DRMFrame(frame) : NULL);
+    return D3DRM_OK;
 }
 
 static HRESULT WINAPI d3drm_light_GetEnableFrame(IDirect3DRMLight *iface, IDirect3DRMFrame **frame)
 {
-    FIXME("iface %p, frame %p stub!\n", iface, frame);
+    struct d3drm_light *light = impl_from_IDirect3DRMLight(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, frame %p.\n", iface, frame);
+
+    if (!frame)
+        return D3DRMERR_BADVALUE;
+    *frame = light->enable ? &light->enable->IDirect3DRMFrame_iface : NULL;
+    if (*frame)
+        IDirect3DRMFrame_AddRef(*frame);
+    return D3DRM_OK;
 }
 
 static const struct IDirect3DRMLightVtbl d3drm_light_vtbl =

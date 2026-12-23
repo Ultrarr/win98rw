@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later
  * Part of dxtest.c. */
 
-static int modes_seen, has_640_8, has_640_16, has_640_24, has_640_32, has_320_8, has_800_32;
+static int modes_seen, modes_640_16, has_640_8, has_640_16, has_640_24, has_640_32, has_320_8, has_800_32;
 static HRESULT WINAPI mode_cb(DDSURFACEDESC *d, void *ctx __attribute__((unused)))
 {
     modes_seen++;
     DWORD w = d->dwWidth, h = d->dwHeight, b = d->ddpfPixelFormat.dwRGBBitCount;
     if (w == 640 && h == 480 && b == 8) has_640_8 = 1;
-    if (w == 640 && h == 480 && b == 16) has_640_16 = 1;
+    if (w == 640 && h == 480 && b == 16) has_640_16 = 1, modes_640_16++;
     if (w == 640 && h == 480 && b == 24) has_640_24 = 1;
     if (w == 640 && h == 480 && b == 32) has_640_32 = 1;
     if (w == 320 && h == 200 && b == 8) has_320_8 = 1;
@@ -418,6 +418,14 @@ static void t_modes(IDirectDraw *dd)
     HR(IDirectDraw_EnumDisplayModes(dd, 0, NULL, NULL, mode_cb), DD_OK);
     note("%d display modes", modes_seen);
     CHECK(has_640_8 && has_320_8, "640x480x8 or 320x200x8 not listed");
+    CHECK(modes_640_16 <= 1, "640x480x16 listed %d times", modes_640_16);
+    /* a GUID of zeros opens the primary display, any other one is unknown */
+    GUID zero = { 0, 0, 0, { 0 } }, one = { 1, 0, 0, { 0 } };
+    IDirectDraw *z = NULL;
+    HR(DirectDrawCreate(&zero, &z, NULL), DD_OK);
+    if (z)
+        IDirectDraw_Release(z);
+    HR(DirectDrawCreate(&one, &z, NULL), DDERR_INVALIDDIRECTDRAWGUID);
     DDSURFACEDESC d;
     memset(&d, 0, sizeof d);
     d.dwSize = sizeof d;

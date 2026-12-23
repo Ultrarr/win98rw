@@ -21,7 +21,9 @@ as `W98RW SB16.VXD`, then `SBTEST /V`.
 
 `W32RUN SNDTEST` checks our `WINMM.DLL`: timers (`timeGetTime`,
 `timeSetEvent`), `waveOut` sound output, `PlaySound`, the mixer and
-`mmio`. WINMM looks for a card in this order:
+`mmio` (a file longer than its 8 KiB buffer read through `mmioGetInfo`
+and `mmioAdvance`, whose flags are 0 for reading: `MMIO_READ` is 0).
+WINMM looks for a card in this order:
 
 | Chip | Laptops | How it is found | In QEMU |
 |---|---|---|---|

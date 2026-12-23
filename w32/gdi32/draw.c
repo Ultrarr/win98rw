@@ -466,6 +466,9 @@ void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2)
     int hw = drv || (!drv_on && accel_on && s->is_screen && rop2 == R2_COPYPEN);
     if (rop2 == R2_NOP)
         return;
+    if (*gdi_pictures)
+        for (int i = 0; i < n; i++)
+            gdi_over(d, &rc[i]);
     if (hw)
         cursor_hide();              /* the CPU waits for the blitter only when it draws */
     else
@@ -895,6 +898,8 @@ static void fill_brush(struct dc *d, const RECT *rc, const struct brush_fill *f,
         fill_rect(d, rc, f->solid, rop2_of(code));
         return;
     }
+    if (!part || !part->rows)
+        gdi_over(d, rc);
     static struct area rest;              /* no turn is given before it is used up */
     const struct area *todo = &d->eff;
     if (!plain && d->s->is_screen && no_source && drv_can(code, 1)) {
@@ -943,6 +948,10 @@ EXPORT_TURN COLORREF WINAPI SetPixel(HDC h, int x, int y, COLORREF c)
     begin(d);
     u32 v = d->s->bpp == 8 && d->s->pal_is_screen ? dc_color(d, c) : point_pixel(d->s, c);
     int X = lx(d, x), Y = ly(d, y);
+    if (*gdi_pictures) {
+        RECT at = { X, Y, X + 1, Y + 1 };
+        gdi_over(d, &at);
+    }
     if (!area_hit(&d->eff, X, Y))
         return CLR_INVALID;
     px_put(d->s, X, Y, v);
@@ -1058,6 +1067,7 @@ EXPORT_TURN BOOL WINAPI ExtFloodFill(HDC h, int x, int y, COLORREF c, UINT t)
         return FALSE;
     MF4(d, MFO_EXTFLOODFILL, x, y, c, t);
     int X = lx(d, x), Y = ly(d, y), w = d->s->w, ht = d->s->h;
+    gdi_over(d, NULL);
     if (!area_hit(&d->eff, X, Y) || X < 0 || Y < 0 || X >= w || Y >= ht)
         return FALSE;
     begin(d);

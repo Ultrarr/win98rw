@@ -8,8 +8,13 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <winver.h>
 
+#ifdef DX_SHOW          /* DirectShow's DLLs have version numbers of their own */
+#define DX_VER_BIN 6,5,1,904
+#define DX_VER_STR "6.05.01.0904"
+#else
 #define DX_VER_BIN 4,9,0,904
 #define DX_VER_STR "4.09.00.0904"
+#endif
 
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION DX_VER_BIN

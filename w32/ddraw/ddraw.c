@@ -375,6 +375,9 @@ static HRESULT WINAPI dd_EnumDisplayModes(void *This, DWORD flags, void *filter,
     for (int i = 0; i < hel_nmodes(); i++) {
         const DDHALMODEINFO *m = hel_mode(i);
         if ((m->wFlags & DDMODEINFO_MODEX) && !(dd->coop & DDSCL_ALLOWMODEX)) continue;
+        /* a size has one 16-bit mode, the one SetDisplayMode sets, even
+         * where the BIOS offers both 5-5-5 and 5-6-5 */
+        if (m->dwBPP == 16 && hel_find_mode(m->dwWidth, m->dwHeight, 16) != i) continue;
         if ((f.dwFlags & DDSD_WIDTH) && f.dwWidth != m->dwWidth) continue;
         if ((f.dwFlags & DDSD_HEIGHT) && f.dwHeight != m->dwHeight) continue;
         if ((f.dwFlags & DDSD_PIXELFORMAT) && f.ddpfPixelFormat.dwRGBBitCount != m->dwBPP) continue;
@@ -804,6 +807,8 @@ static HRESULT initialize(struct ddraw *dd, GUID *guid)
     if (dd->initialized)
         return DDERR_ALREADYINITIALIZED;
     DWORD request = (DWORD)guid;
+    if (request > 0xFFFF && IsEqualGUID(guid, &GUID_NULL))
+        request = 0;    /* a GUID of zeros is the primary display too, as on SE */
     if (request > DDCREATE_EMULATIONONLY)
         return DDERR_INVALIDDIRECTDRAWGUID;
     if (!initialized_objects) {

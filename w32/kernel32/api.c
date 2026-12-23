@@ -777,14 +777,6 @@ EXPORT LPSTR WINAPI lstrcpynA(LPSTR d, LPCSTR s, int n)
     return d;
 }
 
-EXPORT int WINAPI lstrcmpA(LPCSTR a, LPCSTR b)
-{
-    while (*a && *a == *b)
-        a++, b++;
-    int c = (u8)*a - (u8)*b;
-    return c < 0 ? -1 : c > 0;
-}
-
 
 /* Each page of the range is touched, a fault answers TRUE (k32_probe_copy) */
 EXPORT BOOL WINAPI IsBadReadPtr(const VOID *p, UINT_PTR n)

@@ -10,7 +10,8 @@
  *     frames:  world matrix, then each visual: mesh builders (faces
  *              grouped by material into indexed triangle lists, kept
  *              until the builder changes), meshes (their groups), frames
- *              used as visuals; then the child frames
+ *              used as visuals, user visuals (the program's callback
+ *              draws); then the child frames
  *   Device::Update: a device made from a clipper copies its render target
  *              to the window
  *
@@ -49,7 +50,32 @@ struct rm_ctx
     BOOL zbuffer;
     int depth;                          /* frames used as visuals, against loops */
     struct d3drm_frame *scene;          /* for the lights of shadows */
+    const struct rm_scene *base;
 };
+
+/* the device's state for a whole Render: set at its start, and again
+ * after a user visual, whose callback leaves its own */
+struct rm_scene
+{
+    struct d3drm_viewport *vp;
+    IDirect3DViewport2 *vp2;
+    struct d3drm_matrix view, proj;
+    struct d3drm_frame *scene;          /* for the fog */
+    D3DCOLOR ambient;
+    SIZE_T nb_enabled;                  /* used of vp->enabled */
+};
+
+/* a light with an enable frame: turned on and off as frames are drawn */
+struct rm_light
+{
+    IDirect3DLight *light;
+    struct d3drm_frame *enable;
+    D3DLIGHT2 d;
+    BOOL on;
+};
+
+static void scene_states(struct d3drm_device *dev, const struct rm_scene *b);
+static void frame_lights(const struct rm_scene *b, const struct d3drm_frame *frame);
 
 static const struct d3drm_matrix ident =
 {
@@ -171,6 +197,9 @@ void d3drm_viewport_gone(struct d3drm_viewport *viewport)
     free(viewport->d3d_lights);
     viewport->d3d_lights = NULL;
     viewport->nb_d3d_lights = 0;
+    free(viewport->enabled);
+    viewport->enabled = NULL;
+    viewport->enabled_size = 0;
     if (!dev)
         return;
     for (i = 0; i < dev->nb_viewports; ++i)
@@ -797,6 +826,25 @@ static void draw_shadow(const struct rm_ctx *ctx, struct d3drm_shadow *sh, const
     IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)world);
 }
 
+/* the callback answers whether the visual can be seen, then draws with the
+ * device's Immediate Mode interface; it may take the visual away */
+static void draw_user_visual(const struct rm_ctx *ctx, struct d3drm_user_visual *uv, const struct d3drm_matrix *world)
+{
+    IDirect3DRMUserVisual *iface = &uv->IDirect3DRMUserVisual_iface;
+    IDirect3DRMDevice *dev = &ctx->dev->IDirect3DRMDevice_iface;
+    IDirect3DRMViewport *vp = &ctx->base->vp->IDirect3DRMViewport_iface;
+
+    if (!uv->cb)
+        return;
+    IUnknown_AddRef((IUnknown *)iface);
+    if (uv->cb(iface, uv->ctx, D3DRMUSERVISUAL_CANSEE, dev, vp))
+        uv->cb(iface, uv->ctx, D3DRMUSERVISUAL_RENDER, dev, vp);
+    IUnknown_Release((IUnknown *)iface);
+    scene_states(ctx->dev, ctx->base);
+    IDirect3DDevice2_SetTransform(ctx->dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)world);
+    set_rs(ctx->dev, D3DRENDERSTATE_ZENABLE, ctx->zbuffer);
+}
+
 static void draw_visual(const struct rm_ctx *ctx, IDirect3DRMVisual *visual, const struct d3drm_matrix *world)
 {
     struct d3drm_mesh_builder *mb;
@@ -804,6 +852,7 @@ static void draw_visual(const struct rm_ctx *ctx, IDirect3DRMVisual *visual, con
     struct d3drm_frame *f;
 
     struct d3drm_shadow *sh;
+    struct d3drm_user_visual *uv;
 
     if ((mb = d3drm_mesh_builder_from((IUnknown *)visual)))
         draw_builder(ctx, mb);
@@ -811,6 +860,8 @@ static void draw_visual(const struct rm_ctx *ctx, IDirect3DRMVisual *visual, con
         draw_shadow(ctx, sh, world);
     else if ((mesh = d3drm_mesh_from((IUnknown *)visual)))
         draw_mesh(ctx, mesh);
+    else if ((uv = d3drm_user_visual_from((IUnknown *)visual)))
+        draw_user_visual(ctx, uv, world);
     else if ((f = unsafe_impl_from_IDirect3DRMFrame3((IDirect3DRMFrame3 *)visual)) && ctx->depth < 16)
     {
         /* a frame used as a visual: its hierarchy drawn here */
@@ -845,6 +896,8 @@ static void draw_frame(struct rm_ctx ctx, struct d3drm_frame *frame, const struc
     {
         IDirect3DDevice2_SetTransform(ctx.dev->dev2, D3DTRANSFORMSTATE_WORLD, (D3DMATRIX *)&world);
         set_rs(ctx.dev, D3DRENDERSTATE_ZENABLE, ctx.zbuffer);
+        if (ctx.base->nb_enabled)
+            frame_lights(ctx.base, frame);
         for (i = 0; i < frame->nb_visuals; ++i)
             draw_visual(&ctx, frame->visuals[i], &world);
     }
@@ -857,9 +910,46 @@ static void draw_frame(struct rm_ctx ctx, struct d3drm_frame *frame, const struc
 struct light_walk
 {
     struct d3drm_viewport *vp;
-    SIZE_T used;
+    SIZE_T used, enabled;
     float ambient[3];
 };
+
+/* a light with an enable frame starts off */
+static void add_enabled(struct light_walk *w, struct d3drm_frame *enable, IDirect3DLight *light, D3DLIGHT2 *d)
+{
+    struct rm_light *r;
+
+    if (!grow((void **)&w->vp->enabled, &w->vp->enabled_size, w->enabled + 1, sizeof(*r)))
+        return;
+    r = &w->vp->enabled[w->enabled++];
+    r->light = light;
+    r->enable = enable;
+    r->d = *d;
+    r->on = FALSE;
+    d->dwFlags = 0;
+}
+
+/* the lights with an enable frame shine on that frame and those below it;
+ * an ambient light shines on everything all the same (Windows 98 SE) */
+static void frame_lights(const struct rm_scene *b, const struct d3drm_frame *frame)
+{
+    SIZE_T i;
+
+    for (i = 0; i < b->nb_enabled; ++i)
+    {
+        struct rm_light *r = &b->vp->enabled[i];
+        const struct d3drm_frame *f = frame;
+
+        while (f && f != r->enable)
+            f = f->parent;
+        if (!!f != r->on)
+        {
+            r->on = !!f;
+            r->d.dwFlags = f ? D3DLIGHT_ACTIVE : 0;
+            IDirect3DLight_SetLight(r->light, (D3DLIGHT *)&r->d);
+        }
+    }
+}
 
 static IDirect3DLight *viewport_light(struct d3drm_viewport *vp, SIZE_T i)
 {
@@ -944,6 +1034,8 @@ static void collect_lights(struct light_walk *w, struct d3drm_frame *frame, cons
                 d.dvAttenuation1 = d.dvAttenuation2 = 0.0f;
                 break;
         }
+        if (l->enable)
+            add_enabled(w, l->enable, dl, &d);
         IDirect3DLight_SetLight(dl, (D3DLIGHT *)&d);
     }
     for (i = 0; i < frame->nb_children; ++i)
@@ -1032,55 +1124,14 @@ static struct d3drm_frame *scene_of(struct d3drm_frame *f)
     return f;
 }
 
-HRESULT d3drm_viewport_render(struct d3drm_viewport *vp, struct d3drm_frame *frame)
+static void scene_states(struct d3drm_device *dev, const struct rm_scene *b)
 {
-    struct d3drm_device *dev = vp->device;
-    struct d3drm_matrix view, proj, parent;
-    struct d3drm_frame *scene;
-    struct light_walk lw;
-    IDirect3DViewport2 *vp2;
-    DDSCAPS caps = { DDSCAPS_ZBUFFER };
-    IDirectDrawSurface *zs;
-    D3DVIEWPORT d3dvp;
-    struct rm_ctx ctx;
-    SIZE_T i;
-    HRESULT hr;
+    const struct d3drm_frame *scene = b->scene;
 
-    if (!dev || !vp->d3d_viewport || !frame)
-        return D3DRMERR_BADOBJECT;
-    if (!dev->dev2 && FAILED(hr = d3drm_device_attach(dev)))
-        return hr;
-    if (FAILED(hr = IDirect3DViewport_QueryInterface(vp->d3d_viewport, &IID_IDirect3DViewport2, (void **)&vp2)))
-        return hr;
-
-    viewport_matrices(vp, &view, &proj, &d3dvp);
-    IDirect3DViewport2_SetViewport(vp2, &d3dvp);
-
-    if (FAILED(hr = IDirect3DDevice2_BeginScene(dev->dev2)))
-    {
-        IDirect3DViewport2_Release(vp2);
-        return hr;
-    }
-    IDirect3DDevice2_SetCurrentViewport(dev->dev2, vp2);
-    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_VIEW, (D3DMATRIX *)&view);
-    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_PROJECTION, (D3DMATRIX *)&proj);
-
-    /* lights of the whole scene, in world coordinates */
-    scene = scene_of(frame);
-    memset(&lw, 0, sizeof(lw));
-    lw.vp = vp;
-    collect_lights(&lw, scene, &ident);
-    for (i = lw.used; i < vp->nb_d3d_lights; ++i)
-    {
-        D3DLIGHT2 off;
-        memset(&off, 0, sizeof(off));
-        off.dwSize = sizeof(off);
-        off.dltType = D3DLIGHT_POINT;
-        IDirect3DLight_SetLight(vp->d3d_lights[i], (D3DLIGHT *)&off);
-    }
-    IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_AMBIENT,
-            RGBA_MAKE((BYTE)(min(lw.ambient[0], 1.0f) * 255.0f), (BYTE)(min(lw.ambient[1], 1.0f) * 255.0f),
-                      (BYTE)(min(lw.ambient[2], 1.0f) * 255.0f), 255));
+    IDirect3DDevice2_SetCurrentViewport(dev->dev2, b->vp2);
+    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_VIEW, (D3DMATRIX *)&b->view);
+    IDirect3DDevice2_SetTransform(dev->dev2, D3DTRANSFORMSTATE_PROJECTION, (D3DMATRIX *)&b->proj);
+    IDirect3DDevice2_SetLightState(dev->dev2, D3DLIGHTSTATE_AMBIENT, b->ambient);
 
     /* fog of the scene */
     set_rs(dev, D3DRENDERSTATE_FOGENABLE, scene->fog_enable);
@@ -1103,12 +1154,64 @@ HRESULT d3drm_viewport_render(struct d3drm_viewport *vp, struct d3drm_frame *fra
     set_rs(dev, D3DRENDERSTATE_ZFUNC, D3DCMP_LESSEQUAL);
     set_rs(dev, D3DRENDERSTATE_ZWRITEENABLE, TRUE);
     set_rs(dev, D3DRENDERSTATE_CULLMODE, D3DCULL_CCW);
+}
+
+HRESULT d3drm_viewport_render(struct d3drm_viewport *vp, struct d3drm_frame *frame)
+{
+    struct d3drm_device *dev = vp->device;
+    struct d3drm_matrix parent;
+    struct rm_scene base;
+    struct d3drm_frame *scene;
+    struct light_walk lw;
+    DDSCAPS caps = { DDSCAPS_ZBUFFER };
+    IDirectDrawSurface *zs;
+    D3DVIEWPORT d3dvp;
+    struct rm_ctx ctx;
+    SIZE_T i;
+    HRESULT hr;
+
+    if (!dev || !vp->d3d_viewport || !frame)
+        return D3DRMERR_BADOBJECT;
+    if (!dev->dev2 && FAILED(hr = d3drm_device_attach(dev)))
+        return hr;
+    if (FAILED(hr = IDirect3DViewport_QueryInterface(vp->d3d_viewport, &IID_IDirect3DViewport2, (void **)&base.vp2)))
+        return hr;
+
+    base.vp = vp;
+    viewport_matrices(vp, &base.view, &base.proj, &d3dvp);
+    IDirect3DViewport2_SetViewport(base.vp2, &d3dvp);
+
+    if (FAILED(hr = IDirect3DDevice2_BeginScene(dev->dev2)))
+    {
+        IDirect3DViewport2_Release(base.vp2);
+        return hr;
+    }
+
+    /* lights of the whole scene, in world coordinates */
+    scene = scene_of(frame);
+    memset(&lw, 0, sizeof(lw));
+    lw.vp = vp;
+    collect_lights(&lw, scene, &ident);
+    for (i = lw.used; i < vp->nb_d3d_lights; ++i)
+    {
+        D3DLIGHT2 off;
+        memset(&off, 0, sizeof(off));
+        off.dwSize = sizeof(off);
+        off.dltType = D3DLIGHT_POINT;
+        IDirect3DLight_SetLight(vp->d3d_lights[i], (D3DLIGHT *)&off);
+    }
+    base.ambient = RGBA_MAKE((BYTE)(min(lw.ambient[0], 1.0f) * 255.0f), (BYTE)(min(lw.ambient[1], 1.0f) * 255.0f),
+            (BYTE)(min(lw.ambient[2], 1.0f) * 255.0f), 255);
+    base.nb_enabled = lw.enabled;
+    base.scene = scene;
+    scene_states(dev, &base);
 
     memset(&ctx, 0, sizeof(ctx));
     ctx.dev = dev;
     ctx.quality = dev->quality;
     ctx.mode = D3DRMMATERIAL_FROMMESH;
     ctx.scene = scene;
+    ctx.base = &base;
     ctx.zbuffer = SUCCEEDED(IDirectDrawSurface_GetAttachedSurface(dev->render_target, &caps, &zs));
     if (ctx.zbuffer)
         IDirectDrawSurface_Release(zs);
@@ -1119,7 +1222,7 @@ HRESULT d3drm_viewport_render(struct d3drm_viewport *vp, struct d3drm_frame *fra
     draw_frame(ctx, frame, &parent);
 
     IDirect3DDevice2_EndScene(dev->dev2);
-    IDirect3DViewport2_Release(vp2);
+    IDirect3DViewport2_Release(base.vp2);
     return D3DRM_OK;
 }
 

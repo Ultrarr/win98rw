@@ -14,7 +14,7 @@
 struct surf {
     int w, h, bpp, pitch;
     u8 *bits;               /* top row first; bottom-up DIBs: bits + (h-1)*|pitch| with pitch < 0 */
-    int owned;              /* bits allocated by us */
+    int owned;              /* bits allocated by us, 2: in pages of their own */
     int is_screen;          /* the frame buffer itself */
     int pal_is_screen;      /* colours are the hardware palette */
     int npal;
@@ -384,6 +384,8 @@ struct dc {
      * use (W98RW_GdiTrackVis, dc_get) */
     int vis_track, vis_client, vis_has_clip;
     u32 vis_gen;
+    u32 over_gen;               /* when over was asked, 0: never */
+    int over;                   /* its window lies under one with a picture (gdi_over) */
     RECT vis_clip;              /* screen; BeginPaint's update rectangle */
     FLOAT miter;                /* SetMiterLimit */
     HANDLE cspace;              /* SetColorSpace (NULL: the default one) */
@@ -401,6 +403,18 @@ struct dc {
 struct vis_part { int n; RECT r[1]; };    /* from the DC's (0,0) */
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */
+/* USER32 keeps the picture under a dialog or menu (CS_SAVEBITS): drawing in
+ * the windows below makes a part of it untrue, also where the clipping lets
+ * nothing through. Every call that draws tells the rectangle it may touch,
+ * in surface coordinates (NULL: it does not know), before it looks at eff. */
+extern const volatile u32 *gdi_pictures;    /* how many USER32 has; never NULL */
+void gdi_over_(struct dc *d, const RECT *r);
+static inline void gdi_over(struct dc *d, const RECT *r)
+{
+    if (*gdi_pictures && d->s->is_screen)
+        gdi_over_(d, r);
+}
+void gdi_over_points(struct dc *d, const POINT *p, int n);
 
 /* metafile recording (meta.c): the drawing and attribute calls tell a
  * metafile DC's recorder what they were asked, in logical coordinates */
@@ -540,6 +554,7 @@ struct stroke {
 };
 int pen_width(struct dc *d, const struct pen *p);
 int stroke_begin(struct dc *d, struct stroke *s);   /* 0: nothing to draw */
+int stroke_start(struct dc *d, struct stroke *s, const POINT *p, int n);    /* the same; p: the pen goes along them */
 int stroke_turn(struct stroke *s);                  /* the others' turn, if it is due; 0: the DC is gone */
 int stroke_solid(const struct stroke *s);
 int stroke_driver(struct stroke *s, const POINT *p, int n);   /* a polyline by the display driver, all or (0) nothing */

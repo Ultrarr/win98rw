@@ -14,7 +14,7 @@ Class=DirectX
 Provider=%W98RW%
 
 [DefaultInstall]
-AddReg=DX.Version, DX.Keys, DX.DirectDraw, DX.DirectSound, DX.DirectSoundFX, DX.DirectInput, DX.DirectPlay, DX.DirectPlay8
+AddReg=DX.Version, DX.Keys, DX.DirectDraw, DX.DirectSound, DX.DirectSoundFX, DX.DirectInput, DX.DirectPlay, DX.DirectPlay8, DX.DirectXFile, DX.DirectShow
 
 [DX.Version]
 HKLM,Software\Microsoft\DirectX,Version,,"4.09.00.0904"
@@ -135,6 +135,28 @@ HKCR,CLSID\{DA825E1B-6830-43D7-835D-0B5AD82956A2}\InprocServer32,ThreadingModel,
 HKCR,CLSID\{286F484D-375E-4458-A272-B138E2F80A6A},,,"DirectPlay8Peer Object"
 HKCR,CLSID\{286F484D-375E-4458-A272-B138E2F80A6A}\InprocServer32,,,"dpnet.dll"
 HKCR,CLSID\{286F484D-375E-4458-A272-B138E2F80A6A}\InprocServer32,ThreadingModel,,"Both"
+
+[DX.DirectXFile]
+HKCR,CLSID\{4516EC43-8F20-11D0-9B6D-0000C0781BC3},,,"DirectXFile Object"
+HKCR,CLSID\{4516EC43-8F20-11D0-9B6D-0000C0781BC3}\InprocServer32,,,"d3dxof.dll"
+HKCR,CLSID\{4516EC43-8F20-11D0-9B6D-0000C0781BC3}\InprocServer32,ThreadingModel,,"Both"
+
+; DirectShow's servers; DllRegisterServer writes them with full paths, as
+; Windows 98 has them, but here the directory is not known yet (the images'
+; registry is made on the build machine)
+[DX.DirectShow]
+HKCR,CLSID\{E436EBB3-524F-11CE-9F53-0020AF0BA770},,,"Filter Graph"
+HKCR,CLSID\{E436EBB3-524F-11CE-9F53-0020AF0BA770}\InprocServer32,,,"quartz.dll"
+HKCR,CLSID\{E436EBB3-524F-11CE-9F53-0020AF0BA770}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{E436EBB8-524F-11CE-9F53-0020AF0BA770},,,"Filter Graph no thread"
+HKCR,CLSID\{E436EBB8-524F-11CE-9F53-0020AF0BA770}\InprocServer32,,,"quartz.dll"
+HKCR,CLSID\{E436EBB8-524F-11CE-9F53-0020AF0BA770}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{E436EBB2-524F-11CE-9F53-0020AF0BA770},,,"Filter Mapper"
+HKCR,CLSID\{E436EBB2-524F-11CE-9F53-0020AF0BA770}\InprocServer32,,,"quartz.dll"
+HKCR,CLSID\{E436EBB2-524F-11CE-9F53-0020AF0BA770}\InprocServer32,ThreadingModel,,"Both"
+HKCR,CLSID\{49C47CE5-9BA4-11D0-8212-00C04FC32C45},,,"MMStream Class"
+HKCR,CLSID\{49C47CE5-9BA4-11D0-8212-00C04FC32C45}\InprocServer32,,,"amstream.dll"
+HKCR,CLSID\{49C47CE5-9BA4-11D0-8212-00C04FC32C45}\InprocServer32,ThreadingModel,,"Both"
 
 [Strings]
 W98RW="win98rw"

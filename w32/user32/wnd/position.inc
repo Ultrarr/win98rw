@@ -154,6 +154,7 @@ static void expose_order(struct wnd *m)
         if (s == m || (s->oz < m->oz) == (s->nz < m->nz) || !ISVIS(s) || !rc_meet(&s->wr, &m->wr))
             continue;
         struct wnd *up = s->oz < m->oz ? m : s;         /* this one came up */
+        saves_above(up, up == m ? &s->wr : &m->wr);
         vis_region(up, WHOLE_WINDOW, up == m ? &s->wr : &m->wr, &l);
         expose_at(up, &l);
     }
@@ -426,12 +427,28 @@ static void place_ask(struct place *p)
  * used in its new place: kept, moved there. The rest of the old and of the
  * new place is to be painted: in the parent, and through it in the window
  * itself and those beside it. */
-static void place_pixels(struct place *p, struct wnd *w, struct rl *seen, int copy)
+static void __attribute__((noinline)) place_saves(struct wnd *w, const struct rl *seen, const struct rl *now, int gone, struct rl *off)
 {
-    struct rl now, kept;
+    rl_copy(off, seen);
+    for (int i = 0; i < now->n; i++)
+        rl_sub(off, &now->r[i]);
+    if (w->save && gone && off->n)
+        save_back(w, off);
+    if (w->parent == desktop)
+        saves_below(w, off);
+}
+
+static void place_pixels(struct place *p, struct wnd *w, struct rl *seen, int copy, int gone)
+{
+    struct rl now, kept, off;
     int dx = p->to.left - p->from.left, dy = p->to.top - p->from.top;
     vis_region(w, WHOLE_WINDOW, NULL, &now);
     kept.n = 0;
+    int pictures = nsaves != 0;
+    if (w->save && gone)                /* as on Windows 98 SE: it is drawn again where it goes */
+        copy = 0;
+    if (pictures)
+        place_saves(w, seen, &now, gone, &off);
     if (copy && seen->n && now.n) {
         rl_copy(&kept, seen);
         rl_and(&kept, &p->from);
@@ -450,6 +467,8 @@ static void place_pixels(struct place *p, struct wnd *w, struct rl *seen, int co
     }
     if (kept.n == 1 && now.n == 1 && seen->n == 1 && EqualRect(&kept.r[0], &now.r[0]) && EqualRect(&now.r[0], &seen->r[0]))
         return;
+    if (pictures)
+        rl_copy(seen, &off);
     rl_add(seen, &now);
     for (int i = 0; i < kept.n; i++)
         rl_sub(seen, &kept.r[i]);
@@ -515,9 +534,22 @@ static void place_move(struct place *p, struct rl *seen)
         upd_clear(w);
         w->upd_erase = w->need_nc = 0;
     }
+    if (group && nsaves)
+        saves_order();
+    if (placed || (f & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW))) {
+        saves_above(w, &old);
+        saves_above(w, &w->wr);
+    }
+    if (seen && (f & SWP_SHOWWINDOW))
+        save_take(w);
+    int gone = placed || zchanged || !ISVIS(w);
+    if (w->save && gone && !seen)       /* the screen stays as it is */
+        save_drop(w);
     if (seen) {
         if (placed || zchanged || (f & (SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_HIDEWINDOW)))
-            place_pixels(p, w, seen, !(f & SWP_NOCOPYBITS));
+            place_pixels(p, w, seen, !(f & SWP_NOCOPYBITS), gone && !(f & SWP_SHOWWINDOW));
+        if ((f & SWP_SHOWWINDOW) && w->parent == desktop && w->upd.n)
+            upd_set_whole(w);           /* also what others cover (Windows 98 SE) */
         for (struct wnd *m = group; m; m = m->gnext)
             if (m != w && ISVIS(m))
                 expose_order(m);
