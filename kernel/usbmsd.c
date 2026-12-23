@@ -5,10 +5,12 @@
  * WRITE(10)). Each logical unit with a medium of 512-byte sectors becomes
  * one of the kernel's disks (kfs.h, numbers DISK_USB0 on): the disk cache
  * and the FAT driver serve it as they serve the ATA disks, and its FAT
- * volumes get the first free drive letters (kfs_disk_added). Units
- * without a medium (an empty card reader slot) are not looked at again
- * until the device comes back; CBI devices (USB floppy drives) are not
- * handled. */
+ * volumes get the first free drive letters (kfs_disk_added). A unit whose
+ * medium can be taken out (INQUIRY's RMB bit: a card reader, most sticks)
+ * goes to IOS as a removable disk instead (ios.c), also when it is empty.
+ * A command that finds another medium, or none, fails and is not sent
+ * again: what was meant for the old one must not reach the new one. CBI
+ * devices (USB floppy drives) are not handled. */
 #include "kernel.h"
 #include "kfs.h"
 #include "usb.h"
@@ -22,7 +24,10 @@ struct msd {
 struct udisk {
     struct msd *m;
     u8 used, lun, gone;
-    u64 sectors;
+    u8 rmb;                         /* removable medium */
+    u8 changed;                     /* another medium, or none, since usbmsd_ready last said so */
+    u32 seen;                       /* vtd_ms of the last command that went well */
+    u64 sectors;                    /* 0: no medium */
     char name[25];
 };
 static struct udisk udisks[USBD_MAX];
@@ -94,18 +99,38 @@ static int sense(struct msd *m, u8 lun, u8 *key, u8 *asc)
     return 0;
 }
 
-/* a command, once more after a unit attention or a broken transport */
-static int cmd(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32 len, int in)
+/* A command, once more after a unit attention or a broken transport. For
+ * a disk in use (u) "medium may have changed" (28h) and "no medium" (3Ah)
+ * end it, and every later one until usbmsd_ready has told. */
+static int cmd(struct msd *m, struct udisk *u, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32 len, int in)
 {
     for (u32 t = 0; t < 3; t++) {
         int r = bot(m, lun, cdb, cdblen, data, len, in);
-        if (!r)
+        if (!r) {
+            if (u)
+                u->seen = vtd_ms();
             return 0;
+        }
         if (m->d->gone)
             return -1;
         u8 key = 0, asc = 0;
-        if (r == 1 && !sense(m, lun, &key, &asc) && key != 6 && key != 2)
-            return -1;              /* a real error, not "medium changed" or "becoming ready" */
+        if (r != 1)
+            continue;
+        if (sense(m, lun, &key, &asc)) {
+            if (u && u->rmb) {
+                u->changed = 1;     /* it may have been just that */
+                return -1;
+            }
+            continue;
+        }
+        if (u && ((key == 6 && asc == 0x28) || (key == 2 && asc == 0x3A))) {
+            u->changed = 1;
+            if (key == 2)
+                u->sectors = 0;
+            return -1;
+        }
+        if (key != 6 && key != 2)
+            return -1;              /* a real error, not a reset or "becoming ready" */
     }
     return -1;
 }
@@ -113,7 +138,7 @@ static int cmd(struct msd *m, u8 lun, const u8 *cdb, u32 cdblen, void *data, u32
 int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write)
 {
     struct udisk *u = &udisks[i];
-    if (i >= USBD_MAX || !u->used || u->gone || lba + n > u->sectors)
+    if (i >= USBD_MAX || !u->used || u->gone || u->changed || lba + n > u->sectors)
         return -1;
     u8 *p = buf;
     while (n) {
@@ -122,7 +147,7 @@ int usbmsd_rw(u32 i, u64 lba, u32 n, void *buf, int write)
         put_be32(cdb + 2, (u32)lba);
         cdb[7] = (u8)(k >> 8);
         cdb[8] = (u8)k;
-        if (cmd(u->m, u->lun, cdb, 10, p, k * 512, !write)) {
+        if (cmd(u->m, u, u->lun, cdb, 10, p, k * 512, !write)) {
             kprintf("usbmsd: %s: %s of %u sectors at %u failed\n", u->name, write ? "write" : "read", k, (u32)lba);
             return -1;
         }
@@ -138,13 +163,72 @@ u64 usbmsd_sectors(u32 i)
     return i < USBD_MAX && udisks[i].used && !udisks[i].gone ? udisks[i].sectors : 0;
 }
 
+/* READ CAPACITY: 0 and the sectors, -1 no answer, 1 not 512 bytes each */
+static int capacity(struct msd *m, u8 lun, u64 *sectors, u32 *bs)
+{
+    u8 cap[8], cdb[10] = { 0x25 };
+    if (cmd(m, NULL, lun, cdb, 10, cap, 8, 1))
+        return -1;
+    u32 last = be32(cap);
+    *bs = be32(cap + 4);
+    if (*bs != 512 || last == 0xFFFFFFFFu)
+        return 1;
+    *sectors = (u64)last + 1;
+    return 0;
+}
+
+int usbmsd_removable(u32 i) { return i < USBD_MAX && udisks[i].used && udisks[i].rmb; }
+const char *usbmsd_name(u32 i) { return i < USBD_MAX ? udisks[i].name : ""; }
+u32 usbmsd_seen(u32 i) { return i < USBD_MAX ? udisks[i].seen : 0; }
+int usbmsd_changed(u32 i) { return i >= USBD_MAX || !udisks[i].used || udisks[i].changed; }
+
+/* The medium of a removable disk: 0 the one the last answer was about,
+ * 1 another one may be in since then (said once), 2 none, -1 the device
+ * went or does not answer. */
+int usbmsd_ready(u32 i)
+{
+    struct udisk *u = &udisks[i];
+    if (i >= USBD_MAX || !u->used || u->gone)
+        return -1;
+    for (u32 t = 0; t < 4; t++) {
+        u8 tur[6] = { 0 }, key = 0, asc = 0;
+        int r = bot(u->m, u->lun, tur, 6, NULL, 0, 0);
+        if (u->m->d->gone)
+            return -1;
+        if (!r) {
+            u->seen = vtd_ms();
+            if (!u->changed)
+                return 0;
+            u64 n = 0;
+            u32 bs;
+            if (capacity(u->m, u->lun, &n, &bs))
+                n = 0;
+            u->sectors = n;
+            u->changed = 0;
+            return 1;
+        }
+        if (r < 0 || sense(u->m, u->lun, &key, &asc))
+            continue;
+        if (key == 2 && asc == 0x3A) {
+            u->sectors = 0;
+            u->changed = 1;
+            return 2;
+        }
+        if (key == 6 && asc == 0x28)
+            u->changed = 1;
+        else if (key == 2)
+            usb_delay(100);         /* spinning up */
+    }
+    return -1;
+}
+
 /* a logical unit: 1 if it became a disk */
 static int unit(struct msd *m, u8 lun)
 {
-    u8 inq[36], cdb[10];
+    u8 inq[36];
     memset(inq, 0, sizeof inq);
     u8 c6[6] = { 0x12, 0, 0, 0, 36, 0 };
-    if (cmd(m, lun, c6, 6, inq, 36, 1))
+    if (cmd(m, NULL, lun, c6, 6, inq, 36, 1))
         return 0;
     u8 type = inq[0] & 0x1F;
     if ((inq[0] >> 5) != 0 || (type != 0 && type != 0x0E && type != 0x07))
@@ -166,17 +250,18 @@ static int unit(struct msd *m, u8 lun)
             break;                  /* no medium */
         usb_delay(100);
     }
-    u8 cap[8];
-    memset(cdb, 0, sizeof cdb);
-    cdb[0] = 0x25;
-    if (!ready || cmd(m, lun, cdb, 10, cap, 8, 1)) {
+    u8 rmb = inq[1] >> 7;
+    u64 sectors = 0;
+    u32 bs = 0;
+    int c = ready ? capacity(m, lun, &sectors, &bs) : -1;
+    if (c < 0) {
         kprintf("usbmsd: LUN %u: no medium\n", lun);
-        return 0;
-    }
-    u32 last = be32(cap), bs = be32(cap + 4);
-    if (bs != 512 || last == 0xFFFFFFFFu) {
+        if (!rmb)
+            return 0;
+    } else if (c) {
         kprintf("usbmsd: LUN %u: sectors of %u bytes, not used\n", lun, bs);
-        return 0;
+        if (!rmb)
+            return 0;
     }
     u32 i = 0;
     while (i < USBD_MAX && (udisks[i].used || kfs_disk_busy(DISK_USB0 + i)))
@@ -189,7 +274,8 @@ static int unit(struct msd *m, u8 lun)
     memset(u, 0, sizeof *u);
     u->m = m;
     u->lun = lun;
-    u->sectors = (u64)last + 1;
+    u->sectors = sectors;
+    u->rmb = rmb;
     u32 k = 0;
     for (u32 j = 8; j < 32 && k < 24; j++)
         if (inq[j] >= ' ' && inq[j] < 127 && !(inq[j] == ' ' && (!k || u->name[k - 1] == ' ')))

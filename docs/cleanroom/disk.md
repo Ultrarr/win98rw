@@ -351,7 +351,7 @@ the collision when its installer removed a file before copying a new one.
 
 | EAX | Call |
 |---|---|
-| 420h | EBX = the drives served (bit 0 = A:) |
+| 420h | EBX = the drives served (bit 0 = A:), ECX = those with a removable medium |
 | 421h | open or create: ESI path, EBX DOS open mode, ECX action as INT 21h AX=6C00h DX, EDX attributes, EDI -> a long name or 0; EBX = handle, ECX = 1 opened, 2 created, 3 truncated. With a long name (a word count, then up to 255 UCS-2 characters) the action must create, the last component of ESI is the basis of the 8.3 name, and the file is created under the long name |
 | 422h | close EBX |
 | 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
@@ -399,7 +399,8 @@ the collision when its installer removed a file before copying a new one.
   writes go straight between the program's buffer and the cache, 32 KiB
   per kernel call (interrupts wait while one runs). The module loader
   reads executables and DLLs the same way. GetDriveType says
-  DRIVE_FIXED for these drives; GetDiskFreeSpace reports at most 2 GB,
+  DRIVE_FIXED for these drives and DRIVE_REMOVABLE for a USB disk that
+  says it is one; GetDiskFreeSpace reports at most 2 GB,
   as Windows 98 does.
 
 ## 9. Switching it off

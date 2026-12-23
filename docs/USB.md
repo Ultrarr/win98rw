@@ -107,8 +107,10 @@ UNIT READY, REQUEST SENSE, READ CAPACITY(10), READ(10) and WRITE(10), at
 most 128 sectors (64 KiB, moved through the 16 KiB bounce buffer) per
 command. Card readers with several slots give one disk per LUN. A stalled
 endpoint is cleared; a broken transport gets a reset recovery; a command
-is tried up to three times while the device answers "medium changed" or
-"becoming ready".
+is tried up to three times while the device answers "becoming ready" or
+tells of a reset. A command that meets "medium may have changed" (sense
+6/28h) or "no medium" (2/3Ah) on a disk in use fails at once and is not
+sent again: what was meant for the old disk must not reach the new one.
 
 Each LUN becomes a disk of the kernel's disk layer (`DISK_USB0` = 4 and
 up, at most four), behind the same cache as the IDE disks. Its FAT volume
@@ -124,11 +126,25 @@ gets a drive letter:
   directory structure (`LASTDRIVE=Z` in `FDCONFIG.SYS` gives enough), in
   every DOS machine.
 - Pulling the stick out clears the letter, drops its sectors from the
-  cache and frees the volume once none of its files is open. Writes are
-  lazy: wait about two seconds after the last write, as under Windows 98
-  without "optimize for quick removal", before pulling it.
-- DOS's "get drive parameters" (INT 21h 4408h) reports these drives as
-  removable.
+  cache and frees the volume once none of its files is open.
+
+A disk whose INQUIRY says that its medium can be taken out (the RMB bit:
+card readers and most sticks) is a removable drive, `DRIVE_REMOVABLE` for
+GetDriveType and INT 21h 4408h; other USB disks are fixed ones:
+
+- It keeps its letter without a medium. Calls fail with 21 (not ready),
+  GetDiskFreeSpace with 15, as on Windows 98 SE.
+- Before a call uses the drive after a quarter of a second without a
+  command to it, the kernel asks it whether the medium changed. Another
+  disk's volumes take the letters over. The boot sector tells whether it
+  is another one, without the OEM name, where Windows keeps a number of
+  its own.
+- A file open on a disk that was replaced fails with 31. What was not
+  written yet is lost, with a log line; it never goes to the new disk. A
+  disk that was only taken out and put back goes on with its open files.
+- What a closed file, a new directory, a delete or a rename changed is on
+  the disk when the call returns. An open file's changes wait about a
+  second, as on the other disks.
 
 ## Serial adapters and the debug link
 

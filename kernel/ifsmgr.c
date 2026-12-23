@@ -436,6 +436,9 @@ static void vol_release(struct fsvol *o)
     struct ioreq ir;
     memset(&ir, 0, sizeof ir);
     ir.rh = o->rh;
+    ir.fh = (u32)o;                 /* as at the mount, like SE */
+    ir.aux2 = o->drive;
+    ir.pid = pid();
     if (o->vf && VFN_DISCONNECT < o->vf->size && o->vf->fn[VFN_DISCONNECT])
         call(o->vf->fn[VFN_DISCONNECT], IFSFN_DISCONNECT, o->drive, &ir);
     ios_replace_vrp(o->drive, 0, o->vrp, NULL);
@@ -480,15 +483,21 @@ static int mount(u32 d, int empty)
     if (!vr)
         return 0;
     int known = 0;
-    for (u32 i = 0; i < nprov && !n && !empty; i++) {
+    struct fsvol *room = NULL;
+    for (u32 k = 0; k < MAX_FSVOL && !room; k++)
+        if (!fsvols[k].used)
+            room = &fsvols[k];
+    for (u32 i = 0; i < nprov && !n && room && !empty; i++) {
         struct rq *q = rq_new(d);
         if (!q)
             break;
         q->ir.flags = IR_FSD_MOUNT;
         q->ir.aux1 = (u32)vr;
         q->ir.aux2 = d;
-        q->ir.fh = (u32)v;
-        q->ir.rh = 0;
+        q->ir.fh = (u32)room;       /* our handle of the volume, if it becomes one */
+        /* VFAT keeps it for DISCONNECT, which walks the chain from there
+         * for ever when it is 0 */
+        q->ir.rh = kfs_dos_dpb();
         q->ir.pid = pid();
         u32 r = ccall1(provs[i].fn, (u32)&q->ir);
         int e = q->ir.error ? q->ir.error : (int)r;
@@ -502,11 +511,7 @@ static int mount(u32 d, int empty)
             break;
         }
         if (!e && vf) {
-            for (u32 k = 0; k < MAX_FSVOL && !n; k++)
-                if (!fsvols[k].used)
-                    n = &fsvols[k];
-            if (!n)
-                break;
+            n = room;
             memset(n, 0, sizeof *n);
             n->used = 1;
             n->drive = (u8)d;
@@ -556,13 +561,14 @@ static int mount(u32 d, int empty)
  * media is asked whether its disc changed when its volume's VRP says so,
  * or after 2 seconds without asking (our choice of the time). */
 #define CHECK_MS 2000
+#define DISK_MS 250                 /* a disk, which is written to, is asked more often */
 static int ready(u32 d)
 {
     struct ivol *v = &ivol[d];
     if (v->v && !v->removable)
         return 1;
     u32 *fl = v->v ? &v->v->vrp->event_flags : NULL;
-    if (fl && !(*fl & VRP_ef_media_uncertain) && vtd_ms() - v->checked < CHECK_MS)
+    if (fl && !(*fl & VRP_ef_media_uncertain) && vtd_ms() - v->checked < (ios_drive_cd(d) ? CHECK_MS : DISK_MS))
         return 1;
     v->checked = vtd_ms();
     u32 st = v->removable ? ios_media_check(d, v->v ? v->v->vrp : NULL) : IORS_SUCCESS;
@@ -594,6 +600,14 @@ int ifs_disc_new(u32 d)
 int ifs_drive(u32 d)
 {
     return d < 26 && (ivol[d].v || (ivol[d].claimed && (ivol[d].removable || mount(d, 0))));
+}
+
+u32 ifs_removable_mask(void)
+{
+    u32 m = 0;
+    for (u32 d = 0; d < 26; d++)
+        m |= (u32)(ivol[d].removable != 0) << d;
+    return m & ifs_drive_mask();
 }
 
 u32 ifs_drive_mask(void)
@@ -709,12 +723,30 @@ int ifs_open(const char *full, u32 mode, u32 action, u32 attr, int lfn, u32 *h, 
     return 0;
 }
 
+/* A removable disk's operation ended: what it changed goes out now, the
+ * disk may leave the drive at any time. Windows 98 waits, and loses the
+ * file when the disk goes first. */
+static void disk_done(struct fsvol *v)
+{
+    u32 d = v->drive;
+    if (!ivol[d].removable || ios_drive_cd(d) || ivol[d].v != v)
+        return;
+    struct rq *q = rq_new(d);
+    if (!q)
+        return;
+    vcall(d, VFN_FLUSH, IFSFN_FLUSH, q);
+    heap_free(q);
+}
+
 int ifs_rw(u32 h, u32 pos, void *buf, u32 n, int write, u32 *done)
 {
     struct ih *ih = ih_get(h);
     *done = 0;
     if (!ih || ih->kind != 1)
         return 6;
+    /* The drive said another disk may be in: is it still the file's? */
+    if (ivol[ih->drive].removable && !ios_drive_cd(ih->drive) && (ih->v->vrp->event_flags & VRP_ef_media))
+        ready(ih->drive);
     if (write ? !(ih->mode & 3) : (ih->mode & 3) == 1)
         return 5;
     struct ioreq ir;
@@ -854,6 +886,8 @@ int ifs_close(u32 h)
     else if (ih->kind == 1) {
         ir.flags = CLOSE_FINAL;
         mcall(ih, HM_CLOSE, IFSFN_CLOSE, &ir);
+        if (ih->mode & 3)
+            disk_done(ih->v);
     } else if (ih->kind == 2)
         mcall(ih, HM_CLOSE, IFSFN_FINDCLOSE, &ir);
     if (ih->kind != 3) {
@@ -1118,6 +1152,8 @@ static int simple(const char *full, int lfn, u32 vfn, int id, u8 flags, u32 attr
     q->ir.length = attr | fl;
     q->ir.aux1 = 0;
     e = vcall((u32)d, vfn, id, q);
+    if (!e && q->v)
+        disk_done(q->v);
     heap_free(q);
     return e;
 }
@@ -1164,6 +1200,8 @@ int ifs_rename(const char *from, const char *to, int lfn)
     q->ir.aux1 = (u32)q->pp2;       /* ir_ppath2 */
     q->ir.aux2 = (u32)u2;           /* ir_uFName: the new name's case (our reading) */
     e = vcall((u32)d, VFN_RENAME, IFSFN_RENAME, q);
+    if (!e && q->v)
+        disk_done(q->v);
     heap_free(q);
     return e;
 }
@@ -1330,12 +1368,19 @@ static void block(u32 key, int events)
     if (ifs_log)
         kprintf("ifs: IFSMgr_Block(%p)\n", key);
     __asm__ volatile("pushfl; popl %0" : "=r"(fl));
-    vm_tick_waits();
-    while (!woken(key)) {
-        __asm__ volatile("sti\n hlt\n cli" ::: "memory");
+    for (;;) {
+        /* What is due first, then the interrupt: VFAT's wakeup comes from
+         * a global event that its write's completion scheduled before the
+         * wait. Halting for the timer tick to run it cost a tick for
+         * every 200 KiB written. */
         ios_poll();
+        vmmev_run_blocked();
         if (events)
             run_events();
+        if (woken(key))
+            break;
+        vm_tick_waits();
+        __asm__ volatile("sti\n hlt\n cli" ::: "memory");
         if (vtd_ms() - t0 > 30000) {
             kprintf("ifs: IFSMgr_Block(%p): no wakeup in 30 s\n", key);
             break;

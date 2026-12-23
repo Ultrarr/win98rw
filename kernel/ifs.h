@@ -31,6 +31,7 @@ int ifs_drive(u32 d);               /* an FSD has drive d (0 = A:): mounted now 
 int ifs_disc(u32 d);                /* a removable drive with a volume in it */
 int ifs_disc_new(u32 d);            /* ... another one than at the last call */
 void ifs_door(u32 d);               /* its door moved: look for the disc at the next call */
+u32 ifs_removable_mask(void);
 u32 ifs_drive_mask(void);           /* drives an FSD has, or may have (removable) */
 
 struct ifs_found {

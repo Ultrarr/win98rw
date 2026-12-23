@@ -3,7 +3,7 @@
 ## Selection and I/O
 
 The default path is [the kernel's FAT driver](disk.md). For a second
-primary IDE partition, set `W98RW_FATFSD=D` before starting W98RW.
+primary IDE partition or a removable USB disk, set `W98RW_FATFSD=D` before starting W98RW.
 KFS matches DOS's drive by its serial, checks its geometry and records
 the drive letter, start and size. C: stays on the default path.
 [IOS](ios.md) gives the partition a logical DCB and a VRP.
@@ -12,7 +12,8 @@ Windows 98 SE's VFAT registers at 40h and the built-in FAT FSD at 30h.
 The latter only accepts selected drives with the recorded partition
 offset and 512-byte blocks. The ISO 9660 FSD registers at 20h.
 
-`kernel/fatfsd.c` holds up to four IOS volumes. Each has a separate
+`kernel/fatfsd.c` holds up to eight IOS volumes, several of a drive with
+removable disks among them. Each has a separate
 cache device starting at `DISK_IOS0`. The shared FAT code addresses
 sector zero of that device as the boot sector. `iosdisk_rw` sends
 at most 64 sectors per synchronous request through `ios_vrp_io`.
@@ -92,10 +93,20 @@ to that of SE (QuickInstall micro, QEMU 8.2.2) with code pages 1252 and
 
 The only difference is the two clusters of the `RECYCLED` folder SE makes,
 which moves the free counts and what fits by the same amount. `fsck.fat`
-found nothing on any of the disks. Filling the FAT32 disk takes
-VFAT 14 s, most of them idle, against about 2 s for the kernel's own file
-system. The cause is not known yet. A 300 MiB FAT32 disk with 8 KiB
+found nothing on any of the disks. A 300 MiB FAT32 disk with 8 KiB
 clusters gives equal sizes too.
+
+Filling the FAT32 disk with one 40 MiB file (QEMU 8.2.2, Pentium MMX, the
+same disk image), in seconds:
+
+| Writes of | VFAT here before | VFAT here | Own file system | Windows 98 SE |
+|---|---|---|---|---|
+| 64 KiB | 14.1 | 2.8 | 2.3 | 19.6 |
+| 4 KiB | 14.8 | 4.4 | 3.3 | 19.3 |
+
+`IFSMgr_Block` used to halt until the next timer tick before it ran the
+events that were due, and the end of VFAT's write is such an event. Now it
+runs them first ([IFSMgr](ifsmgr.md)).
 
 What the comparison settled, for all three:
 
@@ -119,5 +130,43 @@ VOLTRACK.VXD"` with `VFAT=` passes on all three FAT types, as do
 kernel keeps the hard disk's channel, so the requests go through DISKTSD
 to the kernel's port driver. A USB stick (QEMU `usb-storage`,
 `removable=on`) with FAT12 and FAT32 passes the same programs on the
-kernel's own file system. A removable disk served by an FSD is
-[G04b](../plan/vxd.md#g-storage-and-driver-packs).
+kernel's own file system.
+
+## Removable disks
+
+A USB disk that says it is removable (QEMU `usb-storage`, `removable=on`)
+goes to the FSDs like a second IDE partition when its letter is in
+`W98RW_FATFSD`. [VOLSWAP.EXE](../../tools/volswap/volswap.c) changes the disk
+under a program and [`scripts/volswap.sh`](../../scripts/volswap.sh) swaps the
+file behind QEMU's drive, then checks both disks with `fsck.fat` and compares
+every file. On 2026-12-23 FAT12, FAT16 and FAT32 passed with the kernel's own
+file system, with the built-in FSD and with the stock VFAT, the latter alone and
+with VOLTRACK and DISKTSD. Before, the own file system went on writing to
+whatever disk was in the drive and damaged the second one.
+
+The same probe on Windows 98 SE with a USB mass storage driver:
+
+- Nothing meant for one disk is written to another.
+- The drive is DRIVE_REMOVABLE. The volume name, serial number, free
+  space and files are those of the disk that is in.
+- A file open on a disk that is out: reads of what is not in the cache
+  fail with error 31. Writes report success and are lost, also when the
+  disk comes back.
+- An empty drive: opening, searching and GetVolumeInformation fail with
+  21, GetDiskFreeSpace with 15, creating a directory and deleting with 5.
+
+Ours answers the same. Differences:
+
+- SE writes a closed file up to a few seconds later. A disk pulled out
+  before that lacks it. All three file systems here write a removable
+  disk out when a file is closed or a name is changed.
+- SE puts up a blue screen (*Disk Write Error*, or a request to put the
+  disk back). VFAT's message goes to our log and is answered.
+- The built-in FSD goes on with an open file when its disk returns.
+- VFAT numbers a boot sector in its OEM name and leaves FAT32's free
+  count behind on a disk pulled out while files are open, there and here.
+
+What VFAT needs from IFSMgr when a disk is changed is in
+[ifsmgr.md](ifsmgr.md#stock-vfat-on-a-second-volume). Not covered: Zip and
+SCSI drives, and removable disks with more than one partition (the first
+is used).

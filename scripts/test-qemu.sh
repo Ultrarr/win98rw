@@ -894,6 +894,13 @@ for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         echo "FAIL fatvol-${1%%,*}"; summary+="fatvol-${1%%,*} 0/1  "; fail=1
         tail -n 60 "$logs/fatvol-${1%%,*}-"*.log
     fi
+    # the disk of a removable drive changed, with and without open files
+    if B="$b" QEMU="$qemu" "$root/scripts/volswap.sh" "$logs" "$1" "$2"; then
+        echo "PASS volswap-${1%%,*}"; summary+="volswap-${1%%,*} 1/1  "
+    else
+        echo "FAIL volswap-${1%%,*}"; summary+="volswap-${1%%,*} 0/1  "; fail=1
+        tail -n 60 "$logs/volswap-${1%%,*}-"*.log
+    fi
 done
 
 # A file system driver through IFSMgr (ifs.img): IFSTEST.VXD mounts the

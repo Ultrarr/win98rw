@@ -455,6 +455,8 @@ static int walk(const char *full, struct walk *w, int look)
     w->drive = (u32)(full[0] - 'A');
     w->kind = kind_of(w->drive);
     w->v = w->kind == 1 ? kfs_vol(w->drive) : NULL;
+    if (w->v && w->v->none)
+        return kfs_none_err(w->v);
     w->dir = 0;
     w->found = 0;
     w->sp[0] = w->lp[0] = full[0];
@@ -656,7 +658,7 @@ static void lfn_back(struct regs *r)
 #define NFIND 32
 #define FIND_H0 0x4C40                  /* our choice: apart from small numbers */
 static struct find {
-    u8 used, kind, label;
+    u8 used, kind, label, gen;          /* gen: of the volume (kfs.h) */
     u8 drive, sattr, mattr;
     struct vm *vm;
     u16 psp;
@@ -746,8 +748,8 @@ static int find_step(struct find *s, struct ent *x)
         static const u8 any[12] = "???????????";
         struct dirent e;
         struct dpos pos;
-        if (!v)
-            return E_NOMORE;
+        if (!v || v->none || v->gen != s->gen)
+            return E_NOMORE;            /* another disk in the drive */
         for (;;) {
             if (fat_dir_next(v, s->dir, &s->idx, any, s->label ? A_VOL : A_HID | A_SYS | A_DIR, &e, &pos))
                 return E_NOMORE;
@@ -837,6 +839,7 @@ static int find_first(struct regs *r, const char *full)
     s->psp = cur_psp();
     s->seq = ++find_seq;
     s->dir = w.dir;
+    s->gen = w.v ? w.v->gen : 0;
     s->patn = to_u(w.last, slen(w.last), s->pat);
     s->pat[s->patn] = 0;
     if (w.kind == 2) {
@@ -1179,8 +1182,11 @@ static int getcwd(struct regs *r, u32 d)
 static int volinfo(struct regs *r, u32 d, int kind)
 {
     const char *fs = "FAT";
-    if (kind == 1)
-        fs = kfs_vol(d)->type == 32 ? "FAT32" : "FAT";
+    struct vol *v = kind == 1 ? kfs_vol(d) : NULL;
+    if (v && v->none)
+        return fail(r, kfs_none_err(v));
+    if (v)
+        fs = v->type == 32 ? "FAT32" : "FAT";
     else if (ios_drive_cd(d))
         fs = "CDFS";
     else
