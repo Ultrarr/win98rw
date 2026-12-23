@@ -305,7 +305,8 @@ struct dc {
     struct gpath *path;         /* BeginPath..EndPath (curve.c); not saved by SaveDC */
     int path_open;              /* drawing goes into the path */
     POINT cur;
-    int brush_x, brush_y;
+    int brush_x, brush_y;       /* SetBrushOrgEx: for the next brush that is selected */
+    int sel_x, sel_y;           /* the selected brush's own */
     int extra;                  /* character extra spacing */
     int jextra, jbreaks;        /* SetTextJustification: device units over so many break characters */
     HWND hwnd;                  /* set by USER32 */
@@ -420,6 +421,7 @@ static inline void turns_init(struct turns *t, HDC h, struct dc *d, int program)
 int draw_turn(struct turns *t);
 static inline int turns_due(const struct turns *t) { return t && t->on && turn_due(); }
 void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop, struct part *part);  /* rop: ternary, with D and P */
+void shape_rect(struct dc *d, const RECT *r, HBRUSH b);         /* a region's rectangle, PATCOPY */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
           int sx, int sy, int sw, int sh, DWORD rop, struct part *part);     /* part: NULL, all at once */
 BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -439,7 +441,9 @@ struct brush_fill {
     struct surf *pattern;
     u32 solid;
     int empty, dither;
-    u16 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
+    const u8 *gaps;             /* a hatch that leaves the pixels between its lines: its 8 rows, in solid */
+    int x, y;                   /* the brush's origin in the DC */
+    u32 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
 };
 const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y);   /* the visible rectangle with the pixel, r if it still is */
 void gdi_plot(struct dc *d, int x, int y, u32 v);    /* one pixel, clipped, in the DC's ROP2 */
@@ -465,6 +469,7 @@ void stroke_end(struct stroke *s);
 void stroke_pixel(struct stroke *s, int x, int y);   /* 1-pixel pens */
 void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *t);
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f);
+void prepare_shape(struct dc *d, HBRUSH hb, struct brush_fill *f);  /* for shapes and regions: a hatch follows the background mode */
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
 POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count);   /* mem_free it */
 void gdi_styled_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch);

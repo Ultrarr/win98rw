@@ -201,7 +201,7 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     lrect(d, &q, l, t, r, b);
     int L = q.left, T = q.top, R = q.right, B = q.bottom;
     struct brush_fill f;
-    prepare_brush(d, d->brush, &f);
+    prepare_shape(d, d->brush, &f);
     int vx0, vy0, vx1, vy1;
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     struct pen *p = cur_pen(d);
@@ -409,7 +409,7 @@ BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch)
     struct pen *p = cur_pen(d);
     int pen = p && p->style != PS_NULL;
     struct brush_fill fill, ink = { 0 };
-    prepare_brush(d, d->brush, &fill);
+    prepare_shape(d, d->brush, &fill);
     if (pen)
         ink.solid = dc_color(d, p->color);
     int last = h - 1;
@@ -646,7 +646,7 @@ EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
     for (int i = 0; i < n; i++) {
         RECT x = rc[i];
         lrect(d, &x, x.left, x.top, x.right, x.bottom);
-        brush_rect(d, &x, b, PATCOPY, NULL);
+        shape_rect(d, &x, b);
     }
     return TRUE;
 }
@@ -686,10 +686,10 @@ EXPORT_TURN BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
     for (int i = 0; i < n; i++) {
         RECT a = rc[i], e;
         lrect(d, &a, a.left, a.top, a.right, a.bottom);
-        e = a; e.bottom = e.top + hh; brush_rect(d, &e, b, PATCOPY, NULL);
-        e = a; e.top = e.bottom - hh; brush_rect(d, &e, b, PATCOPY, NULL);
-        e = a; e.right = e.left + w; brush_rect(d, &e, b, PATCOPY, NULL);
-        e = a; e.left = e.right - w; brush_rect(d, &e, b, PATCOPY, NULL);
+        e = a; e.bottom = e.top + hh; shape_rect(d, &e, b);
+        e = a; e.top = e.bottom - hh; shape_rect(d, &e, b);
+        e = a; e.right = e.left + w; shape_rect(d, &e, b);
+        e = a; e.left = e.right - w; shape_rect(d, &e, b);
     }
     return TRUE;
 }

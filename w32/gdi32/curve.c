@@ -763,7 +763,7 @@ EXPORT_TURN BOOL WINAPI PolyDraw(HDC h, const POINT *p, const BYTE *t, int n)
 void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly, struct turns *t)
 {
     struct brush_fill f;
-    prepare_brush(d, d->brush, &f);
+    prepare_shape(d, d->brush, &f);
     fill98(d, dev, counts, npoly, d->polyfill == WINDING ? WINDING : ALTERNATE, &f, NULL, t);
 }
 

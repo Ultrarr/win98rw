@@ -518,7 +518,10 @@ does for pictures. Not started:
   surface ([#585](https://github.com/Ultrarr/win98rw/pull/585), [results](../BENCH.md#long-drawing-calls)).
   Still in one go: paths and curves (`StrokePath`, `FillPath`, `PolyBezier`), ellipses and
   rectangles, a copy through a clip region of many rectangles (43 ms), a stretch onto the same surface.
-- **Hatched brushes** (`CreateHatchBrush`) fill with their plain colour, without the hatch.
+- **Hatched brushes** (`CreateHatchBrush`) filled with their plain colour, without the hatch.
+  Done ([#591](https://github.com/Ultrarr/win98rw/pull/591)): [patterns, background mode and brush origin](../cleanroom/hatches.md)
+  as on SE in all bitmap formats and on the screen. Left, found by the same probe: the chord line of `Pie` and
+  `Chord`, `StretchBlt` from a monochrome bitmap with a brush, solid brushes on 1-bit surfaces.
 - **Speed.** What gives the CPU away is still slow: against SE on the same
   machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times, `GetDIBits` 19,
   `Rectangle` 6, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
