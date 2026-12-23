@@ -1914,7 +1914,11 @@ Found while running Windows 98's 16-bit sound drivers with their VxDs
 - `Begin_Nest_Exec` while a protected-mode application runs in the VM
   executes in protected mode on a locked PM stack even if the VM was in
   V86 mode when the event came; `End_Nest_Exec` restores the mode,
-  segment registers, CS:EIP and SS:ESP saved by Begin. A nested execution
+  segment registers, CS:EIP and SS:ESP saved by Begin.
+  `Begin_Nest_V86_Exec` always runs in V86 mode: for a client in
+  protected mode on the DPMI host's V86 stack, and `End_Nest_Exec` goes
+  back (APPYTEST: `Simulate_Int` and `Simulate_Far_Call` from a
+  `DeviceIoControl` give the same on Windows 98 SE). A nested execution
   inside another takes the stack below the current one. Simulate_Far_Call,
   Simulate_Push/Pop and Simulate_Far_Ret work on the PM client stack, 16-
   or 32-bit by the B bit of SS.

@@ -96,6 +96,8 @@ void __stdcall start(void)
     }
     note("time slice %d ms, set %d, back %d", r.slice, r.slice_set, r.slice_back);
     note("%d devices, the first %x, this one %d", r.ddbs > 10, r.ddb_first, r.ddb_self);
+    note("nested V86: from V86 %d, in it %d, after %d; INT 12h %d KB, far call %x, registers back %d",
+         !!(r.nest_before & 0x20000), !!(r.nest_in & 0x20000), !!(r.nest_after & 0x20000), r.nest_kb, r.nest_far, r.nest_same);
     note("application time available %d, in the callback %d", r.available != 0, r.available_in != 0);
     show("cancelled", &r.never);
     show("main", &r.main);
@@ -119,6 +121,8 @@ void __stdcall start(void)
 
     check(r.slice && r.slice_set == 7 && r.slice_back == r.slice, "time slice granularity");
     check(r.ddbs > 10 && r.ddb_first == 1 && r.ddb_self, "device list");
+    check(!(r.nest_before & 0x20000) && (r.nest_in & 0x20000) && !(r.nest_after & 0x20000) && r.nest_kb >= 512 &&
+          r.nest_kb <= 640 && r.nest_far == 0x5678 && r.nest_same, "nested V86 execution from protected mode");
     check(r.timer_ok && r.timer.seq && r.timer.a == 0xAA && r.timer.b == r.thread, "thread time-out");
     check(r.available && r.available_in, "application time available");
     check(!r.never.seq, "cancelled event");

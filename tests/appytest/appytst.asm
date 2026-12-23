@@ -112,6 +112,23 @@ control:
         RSVC    set_thread_time_out, VMM_ID, 0FDh
         RSVC    get_cur_thread, VMM_ID, 108h
         RSVC    get_ddb_list, VMM_ID, 13Fh
+        RSVC    get_cur_vm, VMM_ID, 01h
+        RSVC    allocate_v86_call_back, VMM_ID, 0Bh
+        RSVC    simulate_int, VMM_ID, 46h
+        RSVC    simulate_far_call, VMM_ID, 48h
+        RSVC    begin_nest_v86_exec, VMM_ID, 82h
+        RSVC    resume_exec, VMM_ID, 85h
+        RSVC    end_nest_exec, VMM_ID, 86h
+        RSVC    save_client_state, VMM_ID, 8Dh
+        RSVC    restore_client_state, VMM_ID, 8Eh
+
+; Allocate_V86_Call_Back's procedure: AX = the reference data, back to the
+; caller; EBP = client registers
+        global  v86_cb
+v86_cb: mov     [ebp + 1Ch], edx
+        int     20h
+        dd      (VMM_ID << 16) | 4Ah  ; Simulate_Far_Ret
+        ret
 
 ; Set_Thread_Time_Out's callback: ECX = ms late, EDX = reference data,
 ; EDI = the thread
