@@ -887,9 +887,9 @@ about a minute. It boots a copy of `bench.img` on the clock of the
 speed, `QCPU=pentium`). [CALLGAP](../../tools/diskbg/callgap.c) first times
 the conversions alone, then calls KERNEL32 with 1 MiB of its own memory at a time
 and prints the time, the longest gap of a busy peer process and the
-lateness of a 10 ms timer. Then come the interleavings of the text
-conversions: other threads get in at each instruction of 18 short ones (the
-trap flag), at the timer's ticks of long ones, a source faults, threads and
+lateness of a 10 ms timer. Then come the interleavings of the text calls
+(conversions, comparing, case and character types): other threads get in at each
+instruction of 37 short ones (the trap flag), at the timer's ticks of long ones, a source faults, threads and
 programs are stopped and ended inside a call. Every result is compared with
 an undisturbed one. Require `step`, `tick`, `fault`, `ended`, `programs` ok
 and `CALLGAP done`. The second number of `ended` is how many of the 30 threads
@@ -900,8 +900,9 @@ A kernel built with `CC='gcc -DOPEN_STEP'` takes the single steps itself and
 switches there as the timer does. It logs each offset in the open code
 where another thread took over once, `OPENPC step` or `OPENPC tick`. Compare
 them with a disassembly of KERNEL32 between `nls_open_start` and
-`nls_open_end`. The probe also runs from StartUp on Windows 98 SE, with
-its copy in `C:\`. [Results](../BENCH.md#h08b-text-conversions).
+`nls_open_end`. A kernel object from another build has to be made again, `cpu.o` too. The probe also runs from StartUp on Windows 98 SE, with
+its copy in `C:\`. Results: [pauses](../BENCH.md#h08b-text-conversions),
+[speed](../BENCH.md#speed-of-text-calls).
 
 ### Pauses in window operations
 

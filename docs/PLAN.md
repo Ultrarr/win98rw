@@ -62,7 +62,8 @@ merge when all of the following hold.
 - **Scope.** The final WriteFile handoff is enabled, and so are the H03
   [reads before the loader lock](BENCH.md#h03-reads-before-the-loader-lock). Keep waits
   inside the loader and G10 independent stacks disabled in ordinary builds, and
-  H08 timer preemption limited to the [text conversions of H08b](BENCH.md#h08b-text-conversions)
+  H08 timer preemption limited to the [text conversions of H08b](BENCH.md#h08b-text-conversions),
+  the [other text calls](BENCH.md#speed-of-text-calls) of KERNEL32
   and the [return from SendMessage of H08c](BENCH.md#h08c-sendmessage).
   Enabling one requires its own compatibility and cost
   checks. [G10d](plan/vxd.md#blocking-vxd-calls) is done in the lab. A
