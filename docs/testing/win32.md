@@ -477,6 +477,12 @@ GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
 W32TEST check 151 repeat these. The differences that remain are in H16 of
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
+GDI32's `brush`, `path` and `clipping` were compared with SE line by line afterwards. They
+now fail in 33, 66 and 6 checks (SE 100, 67 and 6): nearly all that are left
+fail on SE too, two in `brush` come from the lock count of `GlobalFlags`. The rules are
+in [paths.md](../cleanroom/paths.md), the probe is
+[PATHPRB](display.md#comparing-paths-regions-and-brushes-with-windows-98).
+
 ## Responsiveness on the 486
 
 For [I09](../plan/hardware.md#i-performance) compare each change with

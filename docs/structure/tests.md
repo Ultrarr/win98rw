@@ -86,6 +86,7 @@
 | `SCRPAINT` | `tools/scrpaint/scrpaint.c` | [drawing on the screen through the driver](../testing/gd5429.md#drawing-through-the-driver-h08d): pixels read back alone, beside a second process, across mode changes and full-screen DOS, `ScrollDC` |
 | `SHEETPRB` | `tools/sheetprb/sheetprb.c` | what property sheets and wizards tell their pages and where everything stands, [compared with Windows 98 SE](../testing/win32.md#property-sheets-and-wizards) |
 | `HATCHPRB /T /C` | `tools/hatchprb/hatchprb.c` | compares hatched brushes and brush origins in seven bitmap formats with the [reference cases](../cleanroom/hatches.md) |
+| `PATHPRB /T /C` | `tools/pathprb/pathprb.c` | compares paths, widened pens, regions, clipping, brush objects and stretched monochrome bitmaps with the [reference cases](../cleanroom/paths.md) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop; the hardware cursor, checked in a screenshot by `scripts/cursorshot.py` |
 | `KDRVTEST` | `tests/kdrvtest.c` | the kernel's services for chip drivers: the frame buffer mapped uncached, write combining and cached; with QEMU's edu device an interrupt acknowledged through its registers and DMA both ways through contiguous memory |

@@ -158,22 +158,38 @@ static inline void edge_next(struct edge *e)
     e->x = e->neg ? e->x0 - e->q : e->x0 + e->q;
 }
 
-/* With t the others may run between the rows. The edges are the call's own:
- * they stay as they are, and the rows go where the DC is by then. */
-void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f,
-            struct stroke *s, struct turns *t)
+/* a span of a region's row; one that begins where the last one ends makes
+ * that one longer */
+static int row_put(struct area *a, int band, int x0, int x1, int y)
 {
-    if (f->empty || npoly < 1)
-        return;
+    if (a->n > band && x0 < x1 && a->r[a->n - 1].right == x0) {
+        a->r[a->n - 1].right = x1;
+        return 1;
+    }
+    return area_put(a, x0, y, x1, y + 1);
+}
+
+/* The spans go to the DC in brush f, or as rectangles into a (0: no memory).
+ * With t the others may run between the rows. The edges are the call's own:
+ * they stay as they are, and the rows go where the DC is by then. */
+static int fill_rows(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f,
+                     struct stroke *s, struct turns *t, struct area *a)
+{
     int total = 0;
     for (int k = 0; k < npoly; k++)
         total += counts[k];
     if (total < 3)
-        return;
+        return 1;
     int vx0, vy0, vx1, vy1, ox = t ? t->ox : 0, oy = t ? t->oy : 0;
-    gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
-    vy0 -= oy;
-    vy1 -= oy;
+    if (a) {
+        vy0 = -0x7FFFFFFF;
+        vy1 = 0x7FFFFFFF;
+    } else {
+        gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
+        vy0 -= oy;
+        vy1 -= oy;
+    }
+    int above = 0, band = 0, ok = 1;
     int top = 0x7FFFFFFF, bottom = -0x7FFFFFFF;
     for (int i = 0; i < total; i++) {
         top = imin(top, p[i].y);
@@ -181,12 +197,12 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
     }
     int y0 = imax(top, vy0), y1 = imin(bottom, vy1);
     if (y0 >= y1)
-        return;
+        return 1;
     /* the edges, the ones in use from left to right, and where each row's
      * new ones are */
     struct edge *e = mem_alloc_raw((unsigned)total * (sizeof *e + sizeof e) + (unsigned)(y1 - y0) * sizeof e);
     if (!e)
-        return;
+        return 0;
     struct edge **act = (struct edge **)(e + total), **first = act + total;
     memset(first, 0, (unsigned)(y1 - y0) * sizeof *first);
     int na = 0;
@@ -234,12 +250,21 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
                 w += act[i]->dir;
                 if (!was && w)
                     start = act[i]->x;
+                else if (was && !w && a)
+                    ok = ok && row_put(a, band, start, act[i]->x, y);
                 else if (was && !w)
                     gdi_span(d, f, start + ox, act[i]->x + ox, y + oy);
             }
         } else {
             for (int i = 0; i + 1 < m; i += 2)
-                gdi_span(d, f, act[i]->x + ox, act[i + 1]->x + ox, y + oy);
+                if (a)
+                    ok = ok && row_put(a, band, act[i]->x, act[i + 1]->x, y);
+                else
+                    gdi_span(d, f, act[i]->x + ox, act[i + 1]->x + ox, y + oy);
+        }
+        if (a) {
+            area_band(a, &above, &band);
+            continue;
         }
         if (y + 1 < y1 && turns_due(t)) {
             if (s ? !stroke_turn(s) : !draw_turn(t))
@@ -254,6 +279,22 @@ void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode
         }
     }
     mem_free(e);
+    return ok;
+}
+
+void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f,
+            struct stroke *s, struct turns *t)
+{
+    if (!f->empty)
+        fill_rows(d, p, counts, npoly, mode, f, s, t, NULL);
+}
+
+int polygon_area(struct area *a, const POINT *p, const INT *counts, int npoly, int mode)
+{
+    a->n = 0;
+    int ok = fill_rows(NULL, p, counts, npoly, mode, NULL, NULL, NULL, a);
+    area_fit(a);
+    return ok;
 }
 
 /* ------------------------------------------------------------- strokes */

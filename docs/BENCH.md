@@ -4486,6 +4486,42 @@ are not those of the table above. Into the screen, in ms:
 - **Compatibility.** `test-user32`, `test-gdi32`, `test-shell`, `test-w16` and `test-kernel32` pass on the 486.
   Not run: a physical 486.
 
+### Paths, regions and clipping
+
+[Paths, regions, clipping and brushes](cleanroom/paths.md) as on Windows 98 SE were
+to cost no speed. Thousands of guest instructions for one call on a 32-bit bitmap of
+300×200, the best of 8 rounds, QEMU with `-icount shift=3` (the same
+count on every run), 486 build of GDI32.DLL: main `affaf6f` and the change.
+
+| Calls | main | now |
+|---|---:|---:|
+| `CombineRgn` of a rectangle with 60 | 40.5 | 17.5 |
+| `CreatePolygonRgn`, a star | 1145.4 | 74.5 |
+| `SaveDC`, `IntersectClipRect`, `RestoreDC` | 3.6 | 1.8 |
+| `Arc` | 252.4 | 106.2 |
+| `Pie` | 325.0 | 222.0 |
+| `BitBlt` 64×64 from a 1-bit bitmap | 112.8 | 59.3 |
+| `StretchBlt` from it to 32×32 | 93.9 | 80.8 |
+| `StretchBlt` from it to 200×200 | 753.5 | 824.4 |
+| `FillPath`, a star | 89.0 | 87.5 |
+| `StrokePath`, a star and a curve | 35.8 | 41.9 |
+| `PolyBezier`, one curve across 300×200 | 25.5 | 33.5 |
+| `Ellipse` | 94.9 | 95.7 |
+| `Polygon` | 97.4 | 96.3 |
+| `PatBlt` | 11.1 | 11.1 |
+| `TextOut` | 5.6 | 5.6 |
+| `LineTo` | 2.8 | 2.8 |
+| `CreateSolidBrush`, select, fill 20×20, delete | 1.4 | 1.6 |
+| `GetDC`, fill 8×8, `ReleaseDC` | 2.0 | 2.1 |
+| `CreateCompatibleDC`, `DeleteDC` | 0.6 | 0.7 |
+| `PatBlt` through 60 rectangles | 30.0 | 31.7 |
+| `CreateEllipticRgn` 149×149 and `FillRgn` | 24.7 | 74.4 |
+
+- Regions grow as needed and are combined in one pass; before, 64 rectangles were the most.
+- An elliptic region was its bounding rectangle on main, so its fill was cheaper: now it has a
+  rectangle for each row, and costs less than `Ellipse` does.
+- A curve has the points Windows 98 gives it, more than before.
+
 ### DrawText black text
 
 A profile (`qprof`) of the two operations that were still slower than on SE gave 52% to the loop that draws the

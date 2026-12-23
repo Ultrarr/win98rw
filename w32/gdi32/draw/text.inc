@@ -470,6 +470,67 @@ static struct dc *text_prep(struct dc *d, HDC h, LPCSTR s, int n, int wait)
     return d;
 }
 
+/* Text in an open path: the outlines of a TrueType font's glyphs, X, Y the
+ * top left corner of the text, behind them the rectangle of the background.
+ * A raster font has none: nothing is added and the call fails. */
+static BOOL text_path(struct dc *d, const struct face *fc, int X, int Y, const char *s, int n, const INT *dx,
+                      const RECT *back)
+{
+    struct gpath *g = d->path;
+    if (n && !fc->tt)
+        return FALSE;
+    d->path_open = 2;
+    X -= d->org_x;
+    Y -= d->org_y;
+    if (back)
+        for (int i = 0; i < 5; i++)
+            if (!gpath_put(g, (((i + 1) & 2 ? back->right : back->left) - d->org_x) * 16,
+                           (((i & 3) >= 2 ? back->bottom : back->top) - d->org_y) * 16, i ? PT_LINETO : PT_MOVETO))
+                return FALSE;
+    u8 *buf = NULL;
+    DWORD room = 0;
+    BOOL ok = TRUE;
+    for (int i = 0; i < n && ok; i++) {
+        GLYPHMETRICS gm;
+        DWORD size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, 0, NULL);
+        if (size == GDI_ERROR)
+            size = 0;
+        if (size > room) {
+            mem_free(buf);
+            buf = mem_alloc_raw(size);
+            room = buf ? size : 0;
+            ok = buf != NULL;
+        }
+        if (ok && size)
+            size = tt_glyph_outline(fc, (u8)s[i], GGO_BEZIER, &gm, size, buf);
+        for (DWORD at = 0; ok && at < size; ) {
+            const TTPOLYGONHEADER *c = (const TTPOLYGONHEADER *)(buf + at);
+            DWORD end = at + c->cb;
+            int first = g->n;
+#define ADD(p, t) gpath_put(g, X * 16 + (p).x.value * 16 + ((p).x.fract >> 12),                  \
+                            (Y + fc->ascent) * 16 - (p).y.value * 16 - ((p).y.fract >> 12), t)
+            ok = ADD(c->pfxStart, PT_MOVETO);
+            BYTE t = PT_LINETO;
+            for (at += sizeof *c; ok && at < end; ) {
+                const TTPOLYCURVE *r = (const TTPOLYCURVE *)(buf + at);
+                t = r->wType == TT_PRIM_LINE ? PT_LINETO : PT_BEZIERTO;
+                for (int k = 0; ok && k < r->cpfx; k++)
+                    ok = ADD(r->apfx[k], t);
+                at += sizeof *r + (r->cpfx - 1) * sizeof r->apfx[0];
+            }
+#undef ADD
+            /* closing the figure draws its last line */
+            int last = g->n - 1;
+            if (t == PT_LINETO && last > first && g->p[last].x == g->p[first].x && g->p[last].y == g->p[first].y)
+                g->n = last--;
+            g->t[last] |= PT_CLOSEFIGURE;
+        }
+        X += dx ? dx[i] : char_w(fc, (u8)s[i]) + d->extra;
+    }
+    mem_free(buf);
+    return ok;
+}
+
 static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UINT n, const INT *dx, int wait)
 {
     struct dc *d = dc_get(h);
@@ -501,15 +562,22 @@ static BOOL text_out(HDC h, int x, int y, UINT opt, const RECT *rc, LPCSTR s, UI
     RECT box, cl;
     if (rc)
         lrect(d, &cl, rc->left, rc->top, rc->right, rc->bottom);
+    rc_set(&box, X, Y, X + w, Y + f->face->h);
+    if (d->path_open) {
+        if (!text_path(d, f->face, X, Y, s, (int)n, dx, rc && (opt & ETO_OPAQUE) ? &cl :
+                       d->bkmode == OPAQUE && n && !(opt & ETO_OPAQUE) ? &box : NULL))
+            return FALSE;
+        goto moved;
+    }
     if (rc && (opt & ETO_OPAQUE))
         fill_rect(d, &cl, dc_color(d, d->bk), R2_COPYPEN);
     if (d->bkmode == OPAQUE && !(opt & ETO_OPAQUE)) {
-        rc_set(&box, X, Y, X + w, Y + f->face->h);
         if (rc && (opt & ETO_CLIPPED))
             rc_and(&box, &box, &cl);
         fill_rect(d, &box, dc_color(d, d->bk), R2_COPYPEN);
     }
     draw_text(d, f, X, Y, s, (int)n, dx, w, rc && (opt & ETO_CLIPPED) ? &cl : NULL);
+moved:
     if (d->align & TA_UPDATECP) {
         if ((d->align & (TA_LEFT | TA_RIGHT | TA_CENTER)) == TA_LEFT)
             d->cur.x += dwx(d, w);
