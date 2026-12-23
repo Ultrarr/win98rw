@@ -11,6 +11,13 @@ int visible_chain(struct wnd *w)
     return 1;
 }
 
+static void erase_now_x(struct wnd *w, int kids);       /* position.inc */
+
+/* cut out of the windows under it and of a WS_CLIPCHILDREN parent: not
+ * with WS_EX_TRANSPARENT, whose window draws on what they painted (Age of
+ * Empires' setup has buttons without a picture of their own) */
+static int covers(struct wnd *w) { return ISVIS(w) && !(w->exstyle & WS_EX_TRANSPARENT); }
+
 /* clipped first: what lies outside the clip then costs a comparison,
  * not a region to cut */
 void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out)
@@ -30,11 +37,11 @@ void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out)
     for (struct wnd *x = w; x->parent; x = x->parent)
         if (x->parent == desktop || (x->style & WS_CLIPSIBLINGS))
             for (struct wnd *s = x->parent->child; s && s != x; s = s->next)
-                if (ISVIS(s))
+                if (covers(s))
                     rl_sub(out, &s->wr);
     if (client && (w == desktop || (w->style & WS_CLIPCHILDREN)))
         for (struct wnd *c = w->child; c; c = c->next)
-            if (ISVIS(c))
+            if (covers(c))
                 rl_sub(out, &c->wr);
 }
 
@@ -182,10 +189,16 @@ static struct wnd *pending_in(struct wnd *w, DWORD me)
         return w;
     if (w->iconic)
         return NULL;
-    for (struct wnd *c = w->child; c; c = c->next) {
-        struct wnd *p = pending_in(c, me);
-        if (p)
-            return p;
+    /* a transparent window paints after its siblings, over them */
+    for (int see = 0, any = 1; see < 2 && any; see++) {
+        any = 0;
+        for (struct wnd *c = w->child; c; c = c->next) {
+            int t = (c->exstyle & WS_EX_TRANSPARENT) != 0;
+            any |= t;
+            struct wnd *p = t == see ? pending_in(c, me) : NULL;
+            if (p)
+                return p;
+        }
     }
     return NULL;
 }
@@ -290,9 +303,9 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
         nc_paint(w);
     RECT u = w->upd, scr = u;
     rc_off(&scr, w->cr.left, w->cr.top);
-    int erase = w->upd_erase, erased = w->upd_erased;
+    int erase = w->upd_erase;
     rc_set(&w->upd, 0, 0, 0, 0);
-    w->upd_erase = w->upd_erased = 0;
+    w->upd_erase = 0;
     /* without WS_CLIPCHILDREN the parent paints over its children: they
      * paint again afterwards, even if they already did (UpdateWindow) */
     if (!(w->style & WS_CLIPCHILDREN) && w != desktop && !rc_empty(&u))
@@ -315,9 +328,13 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     memset(ps, 0, sizeof *ps);
     ps->hdc = dc;
     ps->rcPaint = u;
-    ps->fErase = !erase && !erased;
-    if (erase)
-        ps->fErase = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+    if (erase) {
+        int bare = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+        if (!(w = W(h)))
+            return dc;
+        w->bare = bare;
+    }
+    ps->fErase = w->bare;
     w->painting++;
     return dc;
 }
@@ -413,8 +430,7 @@ EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
         if (f & RDW_ALLCHILDREN) update_tree(w);
         else update_one(w->h);
     } else if (f & RDW_ERASENOW) {
-        if (w->need_nc)
-            nc_paint(w);
+        erase_now_x(w, !(f & RDW_NOCHILDREN));  /* the frame and the background, not WM_PAINT */
     }
     return TRUE;
 }

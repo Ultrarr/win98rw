@@ -575,14 +575,14 @@ int lfn_new(const char *in, char *out, u32 size, struct k32_lname *ln)
 }
 
 /* The last name of a path as a long name, for a rename that only changes
- * the case of the file's own name; 0 if the 8.3 name alone says it */
+ * the case of the file's own name; 0 if the 8.3 name alone says it. A
+ * directory may be named with a separator after it ("Long Dir\\"). */
 int lfn_last(const char *in, struct k32_lname *ln)
 {
-    const char *s = in, *e;
-    for (const char *p = in; *p; p++)
+    const char *s = in, *e = in + strlen(in) - name_tail(in);
+    for (const char *p = in; p < e; p++)
         if (is_sep(*p) || *p == ':')
             s = p + 1;
-    e = s + strlen(s);
     while (e > s && (e[-1] == ' ' || e[-1] == '.'))
         e--;
     int w = e > s ? MultiByteToWideChar(CP_ACP, 0, s, (int)(e - s), ln->c, 255) : 0, plain = is_83(s, (u32)(e - s));

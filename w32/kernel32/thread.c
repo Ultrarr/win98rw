@@ -1043,13 +1043,14 @@ EXPORT HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL in
 
 EXPORT HANDLE WINAPI OpenEventA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_EVENT, name); }
 
-EXPORT BOOL WINAPI SetEvent(HANDLE h)
+EXPORT_TURN BOOL WINAPI SetEvent(HANDLE h)
 {
     struct kobj *o = obj_of(h, H_EVENT);
     if (!o)
         return FALSE;
     o->signaled = 1;
     obj_wake();
+    K32_TURN();
     return TRUE;
 }
 
@@ -1114,7 +1115,7 @@ EXPORT HANDLE WINAPI CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCWSTR na
 
 EXPORT HANDLE WINAPI OpenMutexA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_MUTEX, name); }
 
-EXPORT BOOL WINAPI ReleaseMutex(HANDLE h)
+EXPORT_TURN BOOL WINAPI ReleaseMutex(HANDLE h)
 {
     struct kobj *o = obj_of(h, H_MUTEX);
     if (!o)
@@ -1127,6 +1128,7 @@ EXPORT BOOL WINAPI ReleaseMutex(HANDLE h)
         o->owner = NULL;
         obj_wake();
     }
+    K32_TURN();
     return TRUE;
 }
 
@@ -1156,7 +1158,7 @@ EXPORT HANDLE WINAPI CreateSemaphoreW(LPSECURITY_ATTRIBUTES sa, LONG init, LONG 
 
 EXPORT HANDLE WINAPI OpenSemaphoreA(DWORD acc, BOOL inh, LPCSTR name) { (void)acc; (void)inh; return obj_open(H_SEM, name); }
 
-EXPORT BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
+EXPORT_TURN BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
 {
     struct kobj *o = obj_of(h, H_SEM);
     if (!o)
@@ -1169,6 +1171,7 @@ EXPORT BOOL WINAPI ReleaseSemaphore(HANDLE h, LONG n, LPLONG prev)
         *prev = o->count;
     o->count += n;
     obj_wake();
+    K32_TURN();
     return TRUE;
 }
 

@@ -151,9 +151,12 @@ __attribute__((noinline)) EXPORT DWORD WINAPI GetFileAttributesA(LPCSTR name)
     return a ? a : FILE_ATTRIBUTE_NORMAL;
 }
 
-/* DOS says "access denied" when the new name is taken; Win32 says so */
-static DWORD move_err(u32 e, LPCSTR to)
+/* DOS says "access denied" when the new name is taken; Win32 says so.
+ * A file that is not there counts before a new folder that is not. */
+static DWORD move_err(u32 e, LPCSTR from, LPCSTR to)
 {
+    if ((e & 0xFFFF) == 3 && GetFileAttributesA(from) == INVALID_FILE_ATTRIBUTES)
+        return GetLastError();
     if ((e & 0xFFFF) == 5 && GetFileAttributesA(to) != INVALID_FILE_ATTRIBUTES)
         return ERROR_ALREADY_EXISTS;
     return dos_err(e);
@@ -167,6 +170,13 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
     u32 lp = 0;
     if (!tail_ok(from, 1) || !tail_ok(to, 1))
         return FALSE;
+    if (from && name_tail(from)) {
+        DWORD at = GetFileAttributesA(from);
+        if (at != INVALID_FILE_ATTRIBUTES && !(at & FILE_ATTRIBUTE_DIRECTORY)) {
+            SETERR(ERROR_INVALID_NAME);     /* only a directory takes the separator */
+            return FALSE;
+        }
+    }
     if (to && lfn_new(to, nw, sizeof nw, &ln) && kio_path(nw, b))
         lp = (u32)&ln;              /* to a long name */
     if (kio_path(from, a) && (lp || kio_path(to, b))) {
@@ -179,7 +189,7 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
             kio_drives(1);
         else {
             if (e)
-                SETERR(move_err(e, to));
+                SETERR(move_err(e, from, to));
             else
                 ini_changed();
             return !e;
@@ -190,7 +200,7 @@ EXPORT BOOL WINAPI MoveFileA(LPCSTR from, LPCSTR to)
     struct rm r = { 0 };
     r.eax = 0x5600; r.edx = xb_off(xb); r.edi = xb_off(xb + 512);
     if (dos(&r)) {
-        SETERR(move_err(r.eax, to));
+        SETERR(move_err(r.eax, from, to));
         return FALSE;
     }
     return TRUE;

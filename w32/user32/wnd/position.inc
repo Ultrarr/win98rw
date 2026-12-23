@@ -245,7 +245,6 @@ static void repaint_whole(struct wnd *w)
  * with SWP_DEFERERASE), and programs draw into a window with GetDC right
  * after ShowWindow: InstallShield 5's full-screen wizard panel paints its
  * picture that way, and a later erase made it black. */
-static void erase_now_x(struct wnd *w, int kids);
 static void erase_now(struct wnd *w) { erase_now_x(w, 1); }
 static void erase_one(struct wnd *w) { if (w != desktop) erase_now_x(w, 0); }
 static void erase_now_x(struct wnd *w, int kids)
@@ -264,11 +263,12 @@ static void erase_now_x(struct wnd *w, int kids)
         if (w->owndc == dc)
             gdi_reset_dc(dc), dc_for(w, 1, &scr);
         w->upd_erase = 0;
-        w->upd_erased = SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0) != 0;
+        int bare = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
         if (dc != w->owndc)
             DeleteDC(dc);
         if (!W(h))
             return;
+        w->bare = bare;
     }
     /* the children only under a parent that clips them: under one that
      * does not, they wait for the parent's WM_PAINT, which draws over
@@ -472,6 +472,8 @@ static void place_move(struct place *p)
     if (!(f & SWP_NOREDRAW)) {
         if (was_vis && (placed || !now_vis || (f & SWP_FRAMECHANGED)))
             expose_under(w, &old, zchanged);
+        if (now_vis && !was_vis && (w->exstyle & WS_EX_TRANSPARENT))
+            expose_under(w, &w->wr, 0);         /* what it lets through paints first */
         if (now_vis && (placed || !was_vis || (f & SWP_FRAMECHANGED)))
             repaint_whole(w);
         for (struct wnd *m = group; m; m = m->gnext)

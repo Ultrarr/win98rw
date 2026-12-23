@@ -117,7 +117,6 @@ EXPORT int WINAPI lstrlenW(LPCWSTR s)
     int n = s ? k32_probe_strlen(s, 1) : 0;
     return n < 0 ? 0 : n;
 }
-EXPORT BOOL WINAPI IsBadStringPtrW(LPCWSTR p, UINT_PTR n) { return !p && n; }
 /* ------------------------------------- what Microsoft's MSVCRT imports */
 
 /* Windows 98 has these wide-character calls only as stubs that fail;

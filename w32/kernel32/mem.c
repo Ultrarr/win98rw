@@ -99,6 +99,10 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     int shared = (type & MEM_SHARED_) && (!addr || a >= SHARED_ARENA);
     if (a) {
         struct region *g = region_of(a);
+        if (map_holds(a, g ? g->base : 0)) {
+            SETERR(ERROR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
         if (g) {                        /* inside a reservation */
             if (type & MEM_WRITE_WATCH) {   /* only with a new one */
                 SETERR(ERROR_INVALID_PARAMETER);
@@ -164,6 +168,14 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
 EXPORT BOOL WINAPI VirtualFree(LPVOID addr, SIZE_T size, DWORD type)
 {
     struct region *g = region_of((u32)addr);
+    /* A view of a file stays as it is, and the last error too: Age of
+     * Empires decommits the parts of its data files it has read, looks at
+     * them again and finds them there. */
+    if (map_holds((u32)addr, g ? g->base : 0)) {
+        if (!size && (type & MEM_DECOMMIT))
+            SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
     if (!g) {
         SETERR(ERROR_INVALID_ADDRESS);
         return FALSE;
