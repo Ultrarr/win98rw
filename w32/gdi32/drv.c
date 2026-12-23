@@ -362,6 +362,23 @@ int drv_can_shape(int kind)
     return drv_on && !screen_away && fn_output && screen.bpp != 32 && shape_refused[kind != DRV_RECTANGLE] < ENGINE_MAX;
 }
 
+/* The brush of a figure without an inside. The DDK also allows a null
+ * pointer, but CIRRUSMM.DRV then fills a rectangle with the last pattern. */
+static u32 hollow_brush(void)
+{
+    static u32 hollow16;
+    static int hollow_bpp;
+    if (!hollow16)
+        hollow16 = map_ls(mem_alloc(BRUSH_BYTES + 64), BRUSH_BYTES + 64);
+    if (hollow_bpp != screen.bpp) {
+        static const u8 lb[16] = { BS_HOLLOW };
+        if (!realize(lb, hollow16))
+            return 0;
+        hollow_bpp = screen.bpp;
+    }
+    return hollow16;
+}
+
 int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const u32 *solid, const u32 *px, int rop2)
 {
     int *refused = &shape_refused[kind != DRV_RECTANGLE];
@@ -369,12 +386,9 @@ int drv_shape(int kind, const RECT *clip, const RECT *box, const u32 *pen, const
         *refused = ENGINE_MAX;
         return 0;
     }
-    u32 brush = 0;
-    if (solid || px) {
-        brush = px ? tile_for(px) : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
-        if (!brush)
-            return 0;
-    }
+    u32 brush = px ? tile_for(px) : !solid ? hollow_brush() : screen.bpp == 8 ? brush_for(*solid) : wide_for(*solid);
+    if (!brush)
+        return 0;
     la->pt[0][0] = (short)box->left; la->pt[0][1] = (short)box->top;
     /* a rectangle ends before its second point, an ellipse on it */
     int on = kind == DRV_ELLIPSE;
