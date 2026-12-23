@@ -160,6 +160,8 @@ void swap_slot_free(u32 slot);
 int swap_used(void);                        /* a page is in the file */
 u32 swap_total_pages(void);
 u32 swap_free_pages(void);
+u32 swap_made_pages(void);                  /* 0: not made yet */
+u32 swap_limit_pages(int count, int *more); /* the size it may grow to; more: call again, the drive's room is being counted */
 void swap_report(void);                     /* counters to the log */
 /* dpmi.c: the next page of the desktop's memory to go out; live: it is in
  * the running page tables (INVLPG); *lin its address */
