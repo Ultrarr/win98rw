@@ -573,7 +573,7 @@ does for pictures. Not started:
   queries of another process's memory, device power, wide-character
   stubs, colour spaces, `.FOT` files, miter limits
   ([Less common exports](../testing/win32.md#less-common-exports))
-- [x] Done (#PRNUM): names on a B: that is not there no longer stop the
+- [x] Done (#627): names on a B: that is not there no longer stop the
   system, and `VirtualAlloc`, `VirtualProtect`, `VirtualFree` and
   `VirtualQuery` follow SE's rules for protections and types
   ([Less common exports](../testing/win32.md#less-common-exports))
