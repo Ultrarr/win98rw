@@ -504,6 +504,30 @@ static void as_vendor_call(struct regs *r)
             r->ecx = bc_borrowed() || swap_prepare_part();
         return;
     }
+    case W98RW_MEM_STATUS: {
+        /* GlobalMemoryStatus. EBX: the pages the swap file may grow to,
+         * ECX: the pages that can still be committed if it does, EDX: the
+         * pages of the running address space below 2 GiB that no block
+         * holds. ESI 1 on entry: the drive's free room may be counted for
+         * that, a part at a time; on return 1 if there is more to count. */
+        if (DOSHOST) break;
+        int more;
+        u32 limit = swap_limit_pages(r->esi & 1, &more);
+        u32 room = (0x80000000u - CLIENT_LIN_BASE) / 4096;
+        for (int b = 0; b < H->blocks_top; b++) {
+            struct blk *k = &H->blocks[b];
+            if (k->used && k->as == H->cur_as && k->lin < 0x80000000u) {
+                u32 n = (0x80000000u - k->lin) / 4096;
+                room -= k->npages < n ? k->npages : n;
+            }
+        }
+        r->ebx = limit;
+        r->ecx = mm_commit_frames() + bc_borrowed() + limit - swap_made_pages();
+        r->edx = room;
+        r->esi = (u32)more;
+        r->eax = 0;
+        return;
+    }
     case W98RW_SET_COMMIT: {
         u32 lin = a & ~0xFFFu, n = ((a & 0xFFF) + r->ecx + 4095) / 4096;
         if (!r->ecx || (a & 0xFFF) + r->ecx < r->ecx || !block_holds(lin, n)) break;

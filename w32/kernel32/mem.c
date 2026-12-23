@@ -1089,7 +1089,13 @@ EXPORT BOOL WINAPI LocalUnlock(HLOCAL p) { (void)p; return TRUE; }
 EXPORT SIZE_T WINAPI LocalSize(HLOCAL p) { return HeapSize(GetProcessHeap(), 0, p); }
 EXPORT HLOCAL WINAPI LocalReAlloc(HLOCAL p, SIZE_T n, UINT f) { if (f & LMEM_MODIFY) return p; return HeapReAlloc(GetProcessHeap(), (f & LMEM_ZEROINIT) ? HEAP_ZERO_MEMORY : 0, p, n); }
 
-EXPORT VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
+#define STATUS_PARTS 1000           /* programs that change the FAT all the time start the count again */
+
+/* below 2 GiB (our choice): programs of the time compare them as signed */
+static u32 page_bytes(u32 pages) { return pages < 0x80000 ? pages << 12 : 0x7FFFF000; }
+
+/* noinline: K32_WAITS looks at the caller */
+EXPORT __attribute__((noinline)) VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
 {
     u8 info[48];
     memset(info, 0xFF, sizeof info);
@@ -1103,16 +1109,32 @@ EXPORT VOID WINAPI GlobalMemoryStatus(LPMEMORYSTATUS ms)
     ms->dwTotalPhys = total;
     ms->dwAvailPhys = freeb;
     ms->dwMemoryLoad = total ? 100 - (u32)((u64)freeb * 100 / total) : 0;
-    /* the swap file (0x20: its pages, 0x24: ours, the free ones; FFFFFFFFh
-     * from a host without one). As Windows 98 counts it, the page file is
-     * the memory a program can have: the free memory and the file's room */
-    u32 swt = *(u32 *)(info + 0x20), swf = *(u32 *)(info + 0x24);
-    if (swt == 0xFFFFFFFFu || swf == 0xFFFFFFFFu)
-        swt = swf = 0;
-    ms->dwTotalPageFile = total + swt * 4096;
-    ms->dwAvailPageFile = freeb + swf * 4096;
+    /* The page file as Windows 98 counts it: the memory and the file at the
+     * size it may grow to, less what is committed. The drive's free room
+     * that takes is counted once, in parts, for a program's own call; until
+     * then the file counts as it is. */
+    u32 limit = 0, commit = freeb >> 12, room = commit, more = 0, since = k32_ms();
+    if (k32_have_vendor()) {
+        for (u32 n = 0; n < STATUS_PARTS; n++) {
+            more = K32_WAITS() != 0;
+            if (k32_vcall(W98RW_MEM_STATUS, &limit, &commit, &room, &more, NULL)) {
+                limit = 0;
+                commit = room = freeb >> 12;
+                break;
+            }
+            if (!more)
+                break;
+            if (k32_ms() - since >= ROOM_TURN_MS) {
+                k32_pass();
+                since = k32_ms();
+            }
+        }
+    }
+    limit += total >> 12;
+    ms->dwTotalPageFile = page_bytes(limit);
+    ms->dwAvailPageFile = page_bytes(commit < limit ? commit : limit);
     ms->dwTotalVirtual = 0x7FC00000;
-    ms->dwAvailVirtual = freeb;
+    ms->dwAvailVirtual = page_bytes(room);
 }
 
 EXPORT HGLOBAL WINAPI GlobalHandle(LPCVOID p) { return (HGLOBAL)p; }
