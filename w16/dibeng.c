@@ -414,11 +414,12 @@ static int blt(segptr dst, int dx, int dy, segptr src, int sx, int sy, int w, in
  * does it itself (w32/gdi32/drv.c). */
 static u32 engine_draws;
 EXPORT u32 *WINAPI W16_EngineDraws(void) { return &engine_draws; }
-static void count_draw(segptr pdev)
+static int count_draw(segptr pdev)
 {
     const struct dibengine *de = w16_lin(pdev);
-    if (de && de->type == TYPE_DIBENG && (de->flags & DE_MINIDRIVER))
-        engine_draws++;
+    int screen = de && de->type == TYPE_DIBENG && (de->flags & DE_MINIDRIVER);
+    engine_draws += (u32)screen;
+    return screen;
 }
 
 static u32 dib_bitblt(struct w16frame *f)
@@ -623,6 +624,8 @@ static u32 dib_output(struct w16frame *f)
         return 1;
     if (!get_surf(dev, &d) || !pt)
         return 0;
+    if (count_draw(dev))
+        return (u32)-1;             /* a driver passes on what GDI32 draws quicker itself */
     u8 rop = rop2to3(dm ? dm->rop2 : 13);
     begin_access(&d, 0, 0, d.w, d.h);
     switch (style) {

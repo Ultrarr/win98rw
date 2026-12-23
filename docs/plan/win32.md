@@ -525,14 +525,21 @@ does for pictures. Not started:
 - **A Windows 98 display driver** is asked for solid fills at 8 bits a pixel, copies and some text only.
   Done ([#594](https://github.com/Ultrarr/win98rw/pull/594)): fills at all depths, inversions and patterns go to the driver,
   stretching is faster in GDI32 ([GD5429](../testing/gd5429.md#fills-inversions-patterns-and-stretches),
-  [S3](../testing/s3.md#drawing-through-the-driver)). Left: lines, which SE also gives to the driver.
+  [S3](../testing/s3.md#drawing-through-the-driver)). Lines too since then: Done ([#600](https://github.com/Ultrarr/win98rw/pull/600)): [solid lines one pixel
+  wide](../testing/s3.md#lines-text-and-dibs) go to the driver. The S3 draws them, the GD5429 has no line engine.
+  Left on the S3, which SE also gives to the driver: outlines of ellipses and rectangles (2000 `Rectangle` 482 ms, SE 65;
+  200 ellipses 782, SE 72), and blits from memory (3000 small ones 329, SE 85). With a mixing raster operation the corners of a
+  `Rectangle` differ from SE there, and some dashed lines with `R2_MERGEPEN` start at another place of the pattern.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
   other palette entries for the same colours.
-- **Speed.** What gives the CPU away is still slow: against SE on the same
-  machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times (4 to 5 since #594), `GetDIBits` 19,
-  `Rectangle` 6, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
+- **Speed.** Conversions went pixel by pixel. Done ([#600](https://github.com/Ultrarr/win98rw/pull/600)): rows at a time, `SetDIBitsToDevice` from 24 bits
+  437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
+  [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). Left: `CreateDIBitmap` from 24 bits takes
+  3.5 times as long as on SE, `StretchBlt` 4 to 5 times, tall lines on the GD5429 twice (page faults of the bank windows).
+- **Writing files.** A new file of 5 MB takes 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That is now most of
+  what SCRPAINT takes longer in all. Not started.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 

@@ -24,11 +24,27 @@ void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out)
     case 4:
         for (i = 0; i < n; i++, sx++) out[i] = sx & 1 ? p[sx >> 1] & 15 : p[sx >> 1] >> 4;
         break;
-    case 8:
-        for (i = 0; i < n; i++) out[i] = p[sx + i];
+    case 8:                             /* a dword at a time: video memory is slow to read */
+        for (i = 0, p += sx; i < n && ((u32)p & 3); i++) out[i] = *p++;
+        for (; i + 4 <= n; i += 4, p += 4) {
+            u32 w = *(const u32 *)p;
+            out[i] = w & 255;
+            out[i + 1] = w >> 8 & 255;
+            out[i + 2] = w >> 16 & 255;
+            out[i + 3] = w >> 24;
+        }
+        for (; i < n; i++) out[i] = *p++;
         break;
     case 16:
-        for (i = 0; i < n; i++) out[i] = ((const u16 *)p)[sx + i];
+        i = 0;
+        p += sx * 2;
+        if (((u32)p & 2) && n > 0) out[i++] = *(const u16 *)p, p += 2;
+        for (; i + 2 <= n; i += 2, p += 4) {
+            u32 w = *(const u32 *)p;
+            out[i] = w & 0xFFFF;
+            out[i + 1] = w >> 16;
+        }
+        if (i < n) out[i] = *(const u16 *)p;
         break;
     case 24:
         for (i = 0, p += sx * 3; i < n; i++, p += 3) out[i] = (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] << 16;
@@ -47,14 +63,29 @@ void px_row_put(struct surf *d, int y, int x, int n, const u32 *v)
     u8 *p = row(d, y);
     int i;
     switch (d->bpp) {
-    case 8:
-        for (i = 0; i < n; i++) p[x + i] = (u8)v[i];
+    case 8:                             /* whole dwords here too */
+        for (i = 0, p += x; i < n && ((u32)p & 3); i++) *p++ = (u8)v[i];
+        for (; i + 4 <= n; i += 4, p += 4)
+            *(u32 *)p = (v[i] & 255) | (v[i + 1] & 255) << 8 | (v[i + 2] & 255) << 16 | v[i + 3] << 24;
+        for (; i < n; i++) *p++ = (u8)v[i];
         break;
     case 16:
-        for (i = 0; i < n; i++) ((u16 *)p)[x + i] = (u16)v[i];
+        i = 0;
+        p += x * 2;
+        if (((u32)p & 2) && n > 0) *(u16 *)p = (u16)v[i++], p += 2;
+        for (; i + 2 <= n; i += 2, p += 4)
+            *(u32 *)p = (v[i] & 0xFFFF) | v[i + 1] << 16;
+        if (i < n) *(u16 *)p = (u16)v[i];
         break;
     case 24:
-        for (i = 0, p += x * 3; i < n; i++, p += 3) p[0] = (u8)v[i], p[1] = (u8)(v[i] >> 8), p[2] = (u8)(v[i] >> 16);
+        for (i = 0, p += x * 3; i < n && ((u32)p & 3); i++, p += 3) p[0] = (u8)v[i], p[1] = (u8)(v[i] >> 8), p[2] = (u8)(v[i] >> 16);
+        for (; i + 4 <= n; i += 4, p += 12) {
+            u32 b = v[i + 1], c = v[i + 2];
+            ((u32 *)p)[0] = (v[i] & 0xFFFFFF) | b << 24;
+            ((u32 *)p)[1] = (b >> 8 & 0xFFFF) | c << 16;
+            ((u32 *)p)[2] = (c >> 16 & 255) | v[i + 3] << 8;
+        }
+        for (; i < n; i++, p += 3) p[0] = (u8)v[i], p[1] = (u8)(v[i] >> 8), p[2] = (u8)(v[i] >> 16);
         break;
     case 32:
         for (i = 0; i < n; i++) ((u32 *)p)[x + i] = v[i];
@@ -65,9 +96,84 @@ void px_row_put(struct surf *d, int y, int x, int n, const u32 *v)
     }
 }
 
-static void blit_row(struct surf *ds, int y, int x, int n, struct surf *src, int sy, int sx,
-                     const u32 *map, u32 code, int back)
+/* 16-bit pixels as r << 16 | g << 8 | b, a channel at a time: as px_rgb
+ * gives them, or (blt) as BitBlt does (blt_rgb16) */
+static const u32 *wide16_table(struct surf *s, int blt)
 {
+    static struct { u32 gmask, t[32 + 64 + 32]; } tables[2];
+    u32 *t = tables[blt].t;
+    if (tables[blt].gmask != s->gmask) {
+        tables[blt].gmask = s->gmask;
+        int green = s->gmask == 0x7E0 ? 64 : 32, red = green * 32;
+        for (int i = 0; i < 32 + 64 + 32; i++) {
+            u32 v = i < 32 ? (u32)(i * red) : i < 96 ? (u32)((i - 32) % green) << 5 : (u32)(i - 96);
+            COLORREF c = blt ? 0 : px_rgb(s, v);
+            t[i] = blt ? blt_rgb16(s, v) : (u32)(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c));
+        }
+    }
+    return t;
+}
+
+/* n pixel values of src, more than 8 bits each, become dst's: the colours
+ * of a bitmap on dst (bmp_color). blt: BitBlt's rule from 16 bits to 24. */
+void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n)
+{
+    int near8 = static_screen(dst), known = src->bpp != 16 || src->gmask == 0x7E0 || src->gmask == 0x3E0;
+    if (near8 && near16.gen != screen_pal_gen + 1)
+        near16_init();
+    if (!known || (dst->bpp <= 8 && !(near8 && near16.usable))) {
+        u32 last = ~v[0], to = 0;
+        for (int i = 0; i < n; i++) {
+            if (v[i] != last) {
+                last = v[i];
+                to = blt && src->bpp == 16 && dst->bpp >= 24 ? blt_rgb16(src, last) : bmp_color(dst, px_rgb(src, last), 0);
+            }
+            v[i] = to;
+        }
+        return;
+    }
+    if (src->bpp == 16) {
+        const u32 *t = wide16_table(src, blt && dst->bpp >= 24);
+        int red = src->gmask == 0x7E0 ? 11 : 10;
+        for (int i = 0; i < n; i++)
+            v[i] = t[v[i] >> red & 31] | t[32 + (v[i] >> 5 & 63)] | t[96 + (v[i] & 31)];
+    }
+    if (near8) {
+        u32 last = ~v[0], to = 0;
+        for (int i = 0; i < n; i++) {
+            if (v[i] != last)
+                to = near16_of(last = v[i]);
+            v[i] = to;
+        }
+    } else if (dst->bpp == 16 && dst->gmask == 0x7E0) {
+        for (int i = 0; i < n; i++)
+            v[i] = (v[i] >> 8 & 0xF800) | (v[i] >> 5 & 0x7E0) | (v[i] >> 3 & 31);
+    } else if (dst->bpp == 16) {
+        for (int i = 0; i < n; i++)
+            v[i] = (v[i] >> 9 & 0x7C00) | (v[i] >> 6 & 0x3E0) | (v[i] >> 3 & 31);
+    }
+}
+
+/* how a blit makes a source pixel one of the surface it draws on */
+struct blit_conv {
+    struct dc *dd;
+    struct surf *src;
+    const u32 *map;             /* by index, NULL: none */
+    int raw, own;               /* the same pixels; the DC's own palette */
+    u32 raw_mask;
+    COLORREF bk;                /* the source's background: white in a 1-bit surface */
+};
+/* n converted pixels of row sy from sx; not for own */
+static void conv_row(const struct blit_conv *c, int sy, int sx, int n, u32 *v)
+{
+    src_pixels(c->src, sy, sx, n, c->map, v);
+    if (!c->raw && !c->map)
+        conv_pixels(c->dd->s, c->src, 1, v, n);
+}
+
+static void blit_row(int y, int x, int n, const struct blit_conv *c, int sy, int sx, u32 code, int back)
+{
+    struct surf *ds = c->dd->s;
     u32 v[ROW_CHUNK];
     u8 *d = row(ds, y);
     /* a copy within one row to the right goes from the right end */
@@ -75,7 +181,11 @@ static void blit_row(struct surf *ds, int y, int x, int n, struct surf *src, int
     int off = back ? ((n - 1) / ROW_CHUNK) * ROW_CHUNK : 0;
     for (; off >= 0 && off < n; off += step) {
         int k = n - off < ROW_CHUNK ? n - off : ROW_CHUNK, dx = x + off;
-        src_pixels(src, sy, sx + off, k, map, v);
+        conv_row(c, sy, sx + off, k, v);
+        if (code == 0xCC && ds->bpp != 32) {
+            px_row_put(ds, y, dx, k, v);
+            continue;
+        }
         switch (ds->bpp) {
 #define ROP_LOOP(T, M)                                                                  \
         {                                                                               \
@@ -98,18 +208,19 @@ static void blit_row(struct surf *ds, int y, int x, int n, struct surf *src, int
 
 /* The same for any raster operation, a dword at a time: n pixels of the
  * row, 8 bits each or more, under the brush f (NULL: the operation has none). */
-static void blit_row_rop(struct dc *dd, int y, int x, int n, struct surf *src, int sy, int sx,
-                         const u32 *map, const struct rop *rop, const struct brush_fill *f, int back)
+static void blit_row_rop(int y, int x, int n, const struct blit_conv *c, int sy, int sx,
+                         const struct rop *rop, const struct brush_fill *f, int back)
 {
-    struct surf *ds = dd->s;
+    struct dc *dd = c->dd;
+    struct surf *ds = dd->s, *src = c->src;
     int bypp = ds->bpp / 8, most = imin(PACKED / bypp, ROW_CHUNK);
     u32 v[ROW_CHUNK], from[PACKED / 4], brush[PACKED / 4];
     int off = back ? ((n - 1) / most) * most : 0;
     for (; off >= 0 && off < n; off += back ? -most : most) {
         int k = imin(n - off, most);
         const u8 *s = (u8 *)from;
-        if (map || src->bpp != ds->bpp) {
-            src_pixels(src, sy, sx + off, k, map, v);
+        if (!c->raw) {
+            conv_row(c, sy, sx + off, k, v);
             for (int i = 0; i < k; i++)
                 pack_put((u8 *)from, i, bypp, v[i]);
         } else {
@@ -328,6 +439,9 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
     int bypp = dd->s->bpp / 8;
     int whole = code == 0xCC && !same && !combine && !(flags & SHARED_DIB) && !carry &&
                 sx >= 0 && sx + sw <= src->w && (clip->right - clip->left) * bypp <= (int)sizeof stretch_line;
+    /* not even scaled (32 bits have a spare byte to look after) */
+    int plain = whole && convert && dw == sw && dh == sh && !mirror &&
+                (dd->s->bpp == 24 || (dd->s->bpp == 16 && src->bpp == 24));
     int made = -1;
     for (int i = 0; i < clip->bottom - clip->top; i++, blit_advance(&v, dh)) {
         int y = up ? clip->bottom - 1 - i : clip->top + i;
@@ -337,6 +451,16 @@ static void stretch16(struct dc *dd, const RECT *clip, int dx, int dy, int dw, i
         const u8 *s = row(src, yy);
         u8 *d = row(dd->s, y);
         struct blit_axis u = start;
+        if (plain) {
+            for (int x = clip->left, k; x < clip->right; x += k) {
+                u32 v[ROW_CHUNK];
+                k = imin(clip->right - x, ROW_CHUNK);
+                src_pixels(src, yy, sx + x - dx, k, NULL, v);
+                conv_pixels(dd->s, src, 1, v, k);
+                px_row_put(dd->s, y, x, k, v);
+            }
+            continue;
+        }
         if (whole) {
             int n = clip->right - clip->left, last = -1;
             u32 value = 0, old = 0;
@@ -496,15 +620,6 @@ static void blit_rects(struct dc *d, int dx, int dy, int dw, int dh, int sx, int
     rl_copy(&d->eff, &all);
 }
 
-/* how a blit makes a source pixel one of the surface it draws on */
-struct blit_conv {
-    struct dc *dd;
-    struct surf *src;
-    const u32 *map;             /* by index, NULL: none */
-    int raw, own;               /* the same pixels; the DC's own palette */
-    u32 raw_mask;
-    COLORREF bk;                /* the source's background: white in a 1-bit surface */
-};
 static u32 blit_value(const struct blit_conv *c, u32 v)
 {
     struct surf *src = c->src, *ds = c->dd->s;
@@ -646,8 +761,9 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
      * scaling accumulators entirely, including for bottom-up copies. */
     int copy = code == 0xCC && raw && ds->bpp >= 8;
     int quick = fast_dst(ds->bpp) && fast_rop(code);
-    int rows = !stretch && !fx && (copy || ((raw || use_map) && ds->bpp >= 8));
-    if (!(rows && (copy || quick)))    /* SRCCOPY too: from 8 to 24 bits it goes through the rows below */
+    int deep = !raw && !use_map;        /* pixels that are converted, not looked up */
+    int rows = !stretch && !fx && ds->bpp >= 8 && (!deep || (!own && !blit_shared(ds, src)));
+    if (!(rows && (code == 0xCC || quick)))
         rop_set(&r3, code);
     /* Whole rows that are copied are quick; the others come in bands. On
      * one surface the rows go in the order in which none reads what
@@ -677,7 +793,7 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     while (lo < hi) {
         int top = lo, bottom = hi;
         if (part)
-            band_take(&lo, &hi, up, dw, rows ? BAND_ROWS : lines ? stretch_band(dw, dh, sw, sh) : BAND_PIXELS, &top, &bottom);
+            band_take(&lo, &hi, up, dw, rows ? deep ? BAND_ROWS / 2 : BAND_ROWS : lines ? stretch_band(dw, dh, sw, sh) : BAND_PIXELS, &top, &bottom);
         else
             lo = hi;
         for (int i = 0; i < dd->eff.n; i++) {
@@ -708,17 +824,10 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
                         continue;
                     if (copy)
                         memmove(row(ds, y) + a * bytes, row(src, syy) + sa * bytes, (unsigned)((b - a) * bytes));
-                    else if (code == 0xCC && !quick)    /* a palette's colours in 24 bits */
-                        for (int k = 0; k < b - a; k += ROW_CHUNK) {
-                            u32 v[ROW_CHUNK];
-                            int m = imin(b - a - k, ROW_CHUNK);
-                            src_pixels(src, syy, sa + k, m, map, v);
-                            px_row_put(ds, y, a + k, m, v);
-                        }
-                    else if (quick)
-                        blit_row(ds, y, a, b - a, src, syy, sa, raw ? NULL : map, code, back_x);
+                    else if (code == 0xCC || quick)
+                        blit_row(y, a, b - a, &conv, syy, sa, code, back_x);
                     else
-                        blit_row_rop(dd, y, a, b - a, src, syy, sa, raw ? NULL : map, &r3, with_brush ? &f : NULL, back_x);
+                        blit_row_rop(y, a, b - a, &conv, syy, sa, &r3, with_brush ? &f : NULL, back_x);
                 }
                 continue;
             }

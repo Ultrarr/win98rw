@@ -73,39 +73,6 @@ static int text_width(struct dc *d, const struct face *fc, const char *s, int n,
     return w;
 }
 
-/* the display driver draws a string with its accelerator: a plain string
- * on the screen, through at most a few visible rectangles */
-static int drv_draw_text(struct dc *d, struct font *f, int x, int y, const char *s, int n, const INT *dx, const RECT *clip)
-{
-    const struct face *fc = f->face;
-    if (!drv_on || !d->s->is_screen || d->s->bpp != 8 || d->rop2 != R2_COPYPEN || !fc->fnt ||
-        n <= 0 || n > DRV_TEXT_MAX || f->lf.lfUnderline || f->lf.lfStrikeOut)
-        return 0;
-    short adv[DRV_TEXT_MAX];
-    int x1 = x, right = x;
-    for (int i = 0; i < n; i++) {
-        int gw = char_w(fc, (u8)s[i]);
-        adv[i] = (short)(dx ? dx[i] : gw + d->extra);
-        right = imax(right, x1 + gw);
-        x1 += adv[i];
-        right = imax(right, x1);
-    }
-    RECT box, part[4], v;
-    rc_set(&box, x, y, right, y + fc->h);
-    int np = 0;
-    for (int k = 0; k < d->eff.n; k++)
-        if (rc_and(&v, &d->eff.r[k], &box) && (!clip || rc_and(&v, &v, clip))) {
-            if (np == 4)
-                return 0;
-            part[np++] = v;
-        }
-    cursor_hide();
-    for (int k = 0; k < np; k++)
-        if (!drv_text(&part[k], x, y, s, n, adv, dc_color(d, d->text), fc, f->bold))
-            return 0;           /* the font or the string, so the first call */
-    return 1;
-}
-
 /* one pixel of text or of an underline, already inside the clip */
 static inline void text_px(struct dc *d, int x, int y, u32 v)
 {
@@ -130,7 +97,7 @@ static __attribute__((noinline)) void glyph8(u8 *o, int pitch, const u8 *col, in
 }
 
 /* The pixels of a glyph byte (bit 7 leftmost) at q in the colour f on a 16
- * or 32-bit surface: a store for each pixel with ink, no read (reading the
+ * or 32-bit surface, or on the display driver's 8-bit screen: a store for each pixel with ink, no read (reading the
  * frame buffer is slow), four pixels per switch. */
 #define NIB(T, q, n, f) do { switch (n) { \
     case 1: q[3] = f; break; case 2: q[2] = f; break; case 3: q[2] = f; q[3] = f; break; \
@@ -147,6 +114,11 @@ static inline __attribute__((always_inline)) void put_bits(u8 *o, int bpp, u32 b
         NIB(u16, q, bits >> 4, v);
         q += 4;
         NIB(u16, q, bits & 15, v);
+    } else if (bpp == 8) {
+        u8 v = (u8)f;
+        NIB(u8, o, bits >> 4, v);
+        o += 4;
+        NIB(u8, o, bits & 15, v);
     } else {
         u32 *q = (u32 *)o;
         NIB(u32, q, bits >> 4, f);
@@ -200,11 +172,11 @@ static __attribute__((noinline)) int text8(const struct t8 *t, const u8 *s, int 
     return i;
 }
 
-/* text8 for 16 and 32-bit surfaces (t->f4 is the colour) */
+/* text8 with put_bits (t->f4 is the colour) */
 static __attribute__((noinline)) int textw(const struct t8 *t, int bpp, const u8 *s, int n, int *px)
 {
     const struct gtab *gt = t->gt;
-    int x = *px, i, sh = bpp == 16 ? 1 : 2;
+    int x = *px, i, sh = bpp >> 4;
     for (i = 0; i < n; i++) {
         u32 c = s[i];
         int w = gt->w[c];
@@ -230,6 +202,9 @@ static __attribute__((noinline)) int textw(const struct t8 *t, int bpp, const u8
     *px = x;
     return i;
 }
+
+/* An 8-bit surface that is the frame buffer itself, not a copy in memory */
+static inline int text_vram(const struct surf *sf) { return drv_on && sf->is_screen; }
 
 /* The rows r0..r1 of one glyph at (gx, y), cut to the columns e->left to
  * e->right: where the surface is 8 bits per pixel and the eight pixels of
@@ -276,7 +251,7 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
             }
             continue;
         }
-        int wide = d->rop2 == R2_COPYPEN && (sf->bpp == 16 || sf->bpp == 32);
+        int wide = d->rop2 == R2_COPYPEN && !fast && sf->bpp != 24 && sf->bpp >= 8;
         for (int r = r0; r < r1; r++) {
             u32 bits = col[r];
             if (bold) {
@@ -285,7 +260,7 @@ static void glyph_rows(struct dc *d, const u8 *g, int w, int h, int gx, int y, i
                     bits |= 0x80;
             }
             bits &= cm;
-            if (wide && bits) {             /* 16 and 32 bpp: stores, no read */
+            if (wide && bits) {             /* stores, no read */
                 put_bits(row(sf, y + r) + px * (sf->bpp / 8), sf->bpp, bits, fg);
                 continue;
             }
@@ -302,8 +277,8 @@ static void text_part(struct dc *d, struct font *f, int x, int y, const char *s,
     const struct face *fc = f->face;
     const struct gtab *gt = face_glyphs(fc);
     struct surf *sf = d->s;
-    int h = fc->h, fast = d->rop2 == R2_COPYPEN && sf->bpp == 8;
-    int wide = d->rop2 == R2_COPYPEN && (sf->bpp == 16 || sf->bpp == 32);
+    int h = fc->h, fast = d->rop2 == R2_COPYPEN && sf->bpp == 8 && !text_vram(sf);
+    int wide = d->rop2 == R2_COPYPEN && !fast && sf->bpp != 24 && sf->bpp >= 8;
     int r0 = imax(0, e->top - y), r1 = imin(h, e->bottom - y);
     int uy = f->lf.lfUnderline ? y + fc->ascent + 1 : -1, sy = f->lf.lfStrikeOut ? y + fc->ascent / 2 + 1 : -1;
     int lines = (uy >= e->top && uy < e->bottom) || (sy >= e->top && sy < e->bottom);
@@ -349,8 +324,6 @@ static void draw_text(struct dc *d, struct font *f, int x, int y, const char *s,
 {
     const struct face *fc = f->face;
     if (n <= 0)
-        return;
-    if (drv_draw_text(d, f, x, y, s, n, dx, clip))
         return;
     begin(d);
     if (!xm_ok)

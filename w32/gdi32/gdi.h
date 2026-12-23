@@ -61,13 +61,13 @@ void drv_exit(void);
 void drv_sync(void);              /* before the CPU touches the screen */
 void drv_switch(int on);          /* a full-screen DOS program: off, back on */
 int drv_can(u32 code, int tile); /* ask it for a ROP3 without a source, plain brush or 8 x 8? */
+int drv_can_line(void);           /* does the chip draw lines? */
+#define LINE_POINTS 64            /* in one call */
+int drv_lines(const RECT *clip, const POINT *p, int n, u32 v, int rop2);    /* a polyline; 0: draw it yourself */
 int drv_fill(const RECT *r, u32 v, u32 code);               /* 0: draw it yourself */
 int drv_tile(const RECT *r, const u32 px[64], u32 code);    /* px[y & 7][x & 7] of the screen */
 void drv_copy(int dx, int dy, int sx, int sy, int w, int h);
 struct face;
-int drv_text(const RECT *clip, int x, int y, const char *s, int n, const short *adv, u32 index,
-             const struct face *f, int bold);   /* 0: draw it yourself */
-#define DRV_TEXT_MAX 256
 /* our own drivers for the chips' 2D accelerators (accel.c; DX-5) */
 extern int accel_on;
 extern int screen_away;             /* a full-screen DOS VM has the display (accel.c) */
@@ -180,7 +180,6 @@ struct face {
     int first, last, defch, brk;
     int removed;                /* RemoveFontResource */
     char name[LF_FACESIZE];
-    u32 drv_font[2];            /* drv.c: the realized font for the display driver, normal and bold */
     struct gtab *gt;            /* font.c: where each of the 256 characters is, made on first use */
     struct ttinst *tt;          /* ttf.c: a TrueType font at one size (fnt and bios NULL) */
     int over;                   /* TrueType: the most a glyph made so far reaches past its advance */
@@ -395,6 +394,7 @@ static inline u32 rop2_apply(int code, u32 p, u32 d)
 }
 #define ROW_CHUNK 128               /* pixels per call of the row helpers */
 void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out);  /* map: for <= 8 bpp, or NULL */
+void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n);     /* from more than 8 bpp */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 /* A long picture call in parts. When the others are due (turn_due) the
@@ -454,6 +454,7 @@ struct stroke {
     struct dc *d;
     struct turns *t;            /* NULL: draws all at once */
     int w, k, opaque, failed;   /* device width; the style counter */
+    int chip;                   /* the display driver may be drawing: wait before the CPU does */
     u32 fg, bg, mask;
     struct brush_fill ink;
     int vx0, vy0, vx1, vy1;
@@ -466,6 +467,8 @@ struct stroke {
 int pen_width(struct dc *d, const struct pen *p);
 int stroke_begin(struct dc *d, struct stroke *s);   /* 0: nothing to draw */
 int stroke_turn(struct stroke *s);                  /* the others' turn, if it is due; 0: the DC is gone */
+int stroke_solid(const struct stroke *s);
+int stroke_driver(struct stroke *s, const POINT *p, int n);   /* a polyline by the display driver, all or (0) nothing */
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1);
 void stroke_end(struct stroke *s);
 void stroke_pixel(struct stroke *s, int x, int y);   /* 1-pixel pens */

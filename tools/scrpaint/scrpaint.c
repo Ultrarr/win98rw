@@ -131,11 +131,13 @@ static void surfaces(HDC dc)            /* again after each change of the mode *
         DeleteObject(b);
     }
 }
+static DWORD read_ms;                   /* what the copies from the screen took */
 static DWORD read_back(HDC dc, int w, int h)
 {
+    DWORD v = 0, t = GetTickCount();
     BitBlt(back, 0, 0, w, h, dc, 0, 0, SRCCOPY);
     GdiFlush();
-    DWORD v = 0;
+    read_ms += GetTickCount() - t;
     for (int y = 0; y < h; y++)
         v = sum(v, bits + y * PITCH, (DWORD)w * 3);
     return v;
@@ -486,7 +488,8 @@ static void peer_reference(void)
 static void pass(HDC dc, DWORD want[CASES], const char *what, const char *file)
 {
     HANDLE f = NULL;
-    DWORD total = GetTickCount(), n;
+    DWORD total = GetTickCount(), n, drew = 0, wrote = 0;
+    read_ms = 0;
     if (file)
         f = CreateFileA(file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
     for (int k = 0; k < CASES; k++) {
@@ -494,11 +497,14 @@ static void pass(HDC dc, DWORD want[CASES], const char *what, const char *file)
         DWORD t = GetTickCount();
         draw(dc, k, W, H);
         t = GetTickCount() - t;
+        drew += t;
         DWORD v = read_back(dc, W, H);
         if (file) {
             want[k] = v;
             say("SCRPAINT %s %s %lx %lu ms", what, names[k], v, t);
+            t = GetTickCount();
             WriteFile(f, bits, PITCH * H, &n, NULL);
+            wrote += GetTickCount() - t;
         } else if (v != want[k]) {
             bad(what, k, v, want[k]);
             static int dumps;
@@ -512,7 +518,8 @@ static void pass(HDC dc, DWORD want[CASES], const char *what, const char *file)
     }
     if (f)
         CloseHandle(f);
-    say("SCRPAINT %s: %lu ms", what, GetTickCount() - total);
+    total = GetTickCount() - total;
+    say("SCRPAINT %s: %lu ms (drawn in %lu, read back in %lu, written in %lu)", what, total, drew, read_ms, wrote);
 }
 
 static volatile LONG quit, drawn;

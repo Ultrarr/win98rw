@@ -716,6 +716,12 @@ address that faults again within four faults gets a window around the nearest
 multiple of 16 KiB, which holds both halves of the operand. The two windows may
 then overlap; the pages in both belong to the later one.
 
+A program that draws a tall line on the banked screen faults about every
+51 rows, so the fault is the cost of the line. The kernel answers a not-present fault of
+flat ring 3 code before anything else (`isr_dispatch`), writes the 16 page table entries of
+the window in one pass (`mm_window`) and flushes only those the CPU had used. GR0B
+is written only while its split bit is clear.
+
 The kernel's display owner may have VFlatD's range as its frame buffer.
 While a full-screen DOS program has the chip and A0000h, all pages of the range
 are the scratch page and the bank registers stay as they are.

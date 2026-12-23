@@ -6,7 +6,7 @@
  * source under plain, dithered, patterned and hatched brushes, at odd
  * places, with a brush origin and through a clip region. W16DISP.DRV
  * passes the first ones of a kind to the DIB engine, GDI does the others.
- * Stretched pictures too, which never go to the driver. */
+ * Stretched pictures too, which never go to the driver, and lines. */
 #define BR_W 200
 #define BR_H 120
 static DWORD brush_bits[2][BR_W * BR_H];
@@ -29,6 +29,34 @@ static void brush_scene(HDC dc, int step, HBRUSH br, DWORD rop, HDC tile)
     SelectObject(dc, old);
     SelectClipRgn(dc, NULL);
     SetBrushOrgEx(dc, 0, 0, NULL);
+    DeleteObject(r);
+    DeleteObject(r2);
+}
+/* Lines between fills, which leave the chip busy: W16DISP.DRV passes them
+ * to the DIB engine, which refuses, so GDI draws every one. S3MM.DRV has
+ * the chip draw them, which also draws the end of a level line to the
+ * left (docs/cleanroom/win16-display.md). */
+static void line_scene(HDC dc, int step)
+{
+    static const int rops[] = { R2_COPYPEN, R2_XORPEN, R2_NOT, R2_MERGEPEN };
+    HRGN r = CreateRectRgn(3, 3, 120, 110), r2 = CreateRectRgn(40, 50, 77, 61);
+    HPEN pen = CreatePen(step % 5 == 4 ? PS_DASH : PS_SOLID, step % 7 == 6 ? 3 : 1, RGB(0, 0, 128));
+    HGDIOBJ old = SelectObject(dc, pen);
+    PatBlt(dc, 0, 0, BR_W, BR_H, WHITENESS);
+    CombineRgn(r, r, r2, RGN_DIFF);
+    SelectClipRgn(dc, step & 2 ? r : NULL);
+    SetROP2(dc, rops[step % 4]);
+    SetBkColor(dc, RGB(0, 255, 255));
+    for (int i = 0; i < 12; i++) {
+        POINT p[4] = { { i * 17, step }, { 190 - i * 9, 5 + i * 9 }, { 190 - i * 9, 100 }, { step * 3, 110 - i * 5 } };
+        PatBlt(dc, i * 14, i * 8, 60, 20, i & 1 ? DSTINVERT : BLACKNESS);
+        MoveToEx(dc, i * 16, 0, NULL);
+        LineTo(dc, BR_W - 1 - i * 16, BR_H - 1);
+        Polyline(dc, p, 4);
+    }
+    SetROP2(dc, R2_COPYPEN);
+    SelectClipRgn(dc, NULL);
+    DeleteObject(SelectObject(dc, old));
     DeleteObject(r);
     DeleteObject(r2);
 }
@@ -67,6 +95,29 @@ static void t_driver_brushes(void)
                          at / BR_W, (unsigned)brush_bits[0][at], (unsigned)brush_bits[1][at]);
             }
     CHECK(!bad, "%d of %d fills on the driver's screen differ from memory", bad, n);
+    bad = 0;
+    for (int k = 0; k < 40; k++) {
+        BITMAPINFO bi = { { sizeof(BITMAPINFOHEADER), BR_W, -BR_H, 1, 32, BI_RGB, 0, 0, 0, 0, 0 }, { { 0 } } };
+        line_scene(dc, k);
+        BitBlt(mem[0], 0, 0, BR_W, BR_H, dc, 0, 0, SRCCOPY);
+        line_scene(mem[1], k);
+        for (int i = 0; i < 2; i++)
+            GetDIBits(dc, bm[i], 0, BR_H, brush_bits[i], &bi, DIB_RGB_COLORS);
+        int at = 0;
+        while (at < BR_W * BR_H && brush_bits[0][at] == brush_bits[1][at])
+            at++;
+        bad += at < BR_W * BR_H;
+    }
+    HDC own = GetDC(NULL);
+    PatBlt(own, 0, 0, 8, 8, WHITENESS);
+    MoveToEx(own, 6, 2, NULL);
+    LineTo(own, 1, 2);
+    int engine = GetPixel(own, 1, 2) == 0;
+    ReleaseDC(NULL, own);
+    if (engine)
+        note("the chip draws lines: %d of 40 pictures differ from memory", bad);
+    else
+        CHECK(!bad, "%d of 40 pictures of lines on the driver's screen differ from memory", bad);
     note("fills on the driver's screen: %d, %d bits a pixel", n, GetDeviceCaps(dc, BITSPIXEL));
     for (int i = 0; i < 5; i++)
         DeleteObject(br[i]);

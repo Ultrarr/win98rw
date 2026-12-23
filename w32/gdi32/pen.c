@@ -282,8 +282,21 @@ int stroke_begin(struct dc *d, struct stroke *s)
     else
         s->mask = p->style >= PS_DASH && p->style <= PS_DASHDOTDOT ? masks[p->style] : 0xFFFFFFFF;
     stroke_look(s, d, p);
-    gdi_begin(d);
+    if (s->w == 1 && d->s->is_screen) {
+        cursor_hide();
+        s->chip = 1;
+    } else
+        gdi_begin(d);
     return 1;
+}
+
+/* before pixels of the CPU's */
+static inline void wait_chip(struct stroke *s)
+{
+    if (s->chip) {
+        drv_sync();
+        s->chip = 0;
+    }
 }
 
 /* The pen keeps the width and the style it began with, and the style runs
@@ -300,6 +313,40 @@ int stroke_turn(struct stroke *s)
     if (!o)
         return 0;
     stroke_look(s, d, &o->u.pen);
+    s->chip = d->s->is_screen;
+    return 1;
+}
+
+/* May stroke_driver draw it? */
+int stroke_solid(const struct stroke *s)
+{
+    return s->w == 1 && s->mask == 0xFFFFFFFF && s->d && s->d->s->is_screen && drv_can_line();
+}
+
+/* A solid polyline on the screen by the display driver, in each visible
+ * rectangle it may touch, the points without the offset of s->t */
+int stroke_driver(struct stroke *s, const POINT *p, int n)
+{
+    struct dc *d = s->d;
+    POINT q[LINE_POINTS];
+    RECT box, r;
+    if (s->failed || n < 2 || n > LINE_POINTS || !stroke_solid(s))
+        return 0;
+    for (int i = 0; i < n; i++) {
+        int x = q[i].x = p[i].x + (s->t ? s->t->ox : 0), y = q[i].y = p[i].y + (s->t ? s->t->oy : 0);
+        if (x < -0x4000 || x > 0x4000 || y < -0x4000 || y > 0x4000)
+            return 0;
+        if (!i)
+            rc_set(&box, x, y, x + 1, y + 1);
+        box.left = imin(box.left, x);
+        box.top = imin(box.top, y);
+        box.right = imax(box.right, x + 1);
+        box.bottom = imax(box.bottom, y + 1);
+    }
+    for (int i = 0; i < d->eff.n; i++)
+        if (rc_and(&r, &d->eff.r[i], &box) && !drv_lines(&d->eff.r[i], q, n, s->fg, d->rop2))
+            return 0;               /* a refusal: of the first rectangle */
+    s->chip = 1;
     return 1;
 }
 
@@ -338,8 +385,10 @@ static void thin(struct stroke *s, int x0, int y0, int x1, int y1)
         else
             rc_set(&r, ax, (int)(ay - i1), ax + 1, (int)(ay - i0 + 1));
         fill_rect(s->d, &r, s->fg, s->d->rop2);
+        s->chip = s->d->s->is_screen;
         return;
     }
+    wait_chip(s);
     /* Pixel i is i steps along the longer side. Across it is off by
      * floor((2 * m * i + n - 1) / 2n), m the shorter side: on x lines
      * m has dy's sign, on y lines the steps are counted from the top end
@@ -462,6 +511,7 @@ void stroke_pixel(struct stroke *s, int x, int y)
 {
     if (!s->d || s->failed)
         return;
+    wait_chip(s);
     int k = s->k - 8 * (s->k >> 2);     /* as a line one pixel long */
     if (s->mask >> (k & 31) & 1)
         gdi_plot(s->d, x, y, s->fg);
@@ -557,9 +607,10 @@ void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1)
 {
     if (!s->d || s->failed)
         return;
+    POINT p[2] = { { x0, y0 }, { x1, y1 } };
     if (s->w > 1)
         wide(s, x0, y0, x1, y1);
-    else
+    else if (!stroke_driver(s, p, 2))
         thin(s, x0, y0, x1, y1);
 }
 
@@ -582,6 +633,13 @@ void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *
     if (n < 1 || !stroke_begin(d, &s))
         return;
     s.t = t;
+    POINT q[LINE_POINTS];
+    if (closed && n < LINE_POINTS && stroke_solid(&s)) {
+        memcpy(q, p, (u32)n * sizeof *p);
+        q[n] = p[0];
+        if (stroke_driver(&s, q, n + 1))
+            return;
+    }
     for (int i = 1; i < n && stroke_turn(&s); i++)
         stroke_seg(&s, p[i - 1].x, p[i - 1].y, p[i].x, p[i].y);
     if (closed && n > 1)

@@ -28,22 +28,24 @@ static void outb(u16 port, u8 value)
         gr[index_reg] = value;
 }
 
-static int mm_map_user(u32 lin, u32 phys, int writable)
+static void outw(u16 port, u16 value)
 {
-    u32 i = (lin - BASE) >> 12;
-    assert(!(lin & 4095) && i < pages && writable);
-    assert(phys == PAGE || (phys >= 0xa0000 && phys < 0xb0000));
-    if (fail == lin)
-        return 0;
-    pte[i] = phys;
-    return 1;
+    assert(port == 0x3ce);
+    outb(port, (u8)value);
+    outb(port + 1, (u8)(value >> 8));
 }
 
-static void mm_unmap_n(u32 lin, u32 n, int release)
+static int mm_window(u32 lin, u32 phys, u32 step, u32 n)
 {
     u32 i = (lin - BASE) >> 12;
-    assert(!release && i < pages && n <= pages - i);
-    memset(pte + i, 0, n * sizeof *pte);
+    assert(!(lin & 4095) && i < pages && n && n <= pages - i);
+    for (; n--; i++, phys += phys ? step : 0) {
+        assert(!phys || phys == PAGE || (phys >= 0xa0000 && phys < 0xb0000));
+        if (phys && fail == BASE + (i << 12))
+            return 0;
+        pte[i] = phys;
+    }
+    return 1;
 }
 
 #include "../../kernel/vflat.h"
