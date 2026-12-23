@@ -50,6 +50,19 @@ EXPORT MMRESULT WINAPI W98RW_SndOpen(const WAVEFORMATEX *f, void (WINAPI *pump)(
     return MMSYSERR_NOERROR;
 }
 
+/* the format the card really has since the open: a DirectSound VxD may
+ * have fewer than the wave driver */
+EXPORT VOID WINAPI W98RW_SndFormat(LPWAVEFORMATEX f)
+{
+    memset(f, 0, sizeof *f);
+    f->wFormatTag = WAVE_FORMAT_PCM;
+    f->nChannels = (WORD)card.hw.ch;
+    f->nSamplesPerSec = card.hw.rate;
+    f->wBitsPerSample = (WORD)card.hw.bits;
+    f->nBlockAlign = (WORD)pcm_frame(&card.hw);
+    f->nAvgBytesPerSec = card.hw.rate * f->nBlockAlign;
+}
+
 EXPORT VOID WINAPI W98RW_SndClose(void)
 {
     if (ext_pid == me()) {
@@ -84,6 +97,11 @@ EXPORT LPBYTE WINAPI W98RW_SndRing(LPDWORD size, LPDWORD guard)
         return drv16_primary;
     return card.open ? card.ring : NULL;
 }
+
+/* Round each write into the ring: some sound VxDs want their primary
+ * locked. TRUE: SndUnlock is due after the write. */
+EXPORT BOOL WINAPI W98RW_SndLock(DWORD off, DWORD n) { return drv16_lock_primary(off, n); }
+EXPORT VOID WINAPI W98RW_SndUnlock(void) { drv16_unlock_primary(); }
 
 EXPORT VOID WINAPI W98RW_SndPause(BOOL on) { card_pause(on ? 1 : 0); }
 

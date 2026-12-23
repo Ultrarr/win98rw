@@ -19,45 +19,91 @@ struct ds_format { u16 tag, channels; u32 rate, bytes; u16 frame, bits, extra; }
 
 _Static_assert(sizeof(struct ds_desc) == 556 && sizeof(struct ds_caps) == 76 &&
                sizeof(struct ds_format) == 18, "DirectSound driver ABI");
-#define DSDDESC_DOMMSYSTEMSETFORMAT 2
 #define DSDDESC_DONTNEEDPRIMARYLOCK 8
-#define DS_CALL __attribute__((stdcall))
 struct ds_driver {
     u32 unknown[3];
-    u32 (DS_CALL *desc)(u32, struct ds_desc *);
-    u32 (DS_CALL *open)(u32);
-    u32 (DS_CALL *close)(u32);
-    u32 (DS_CALL *caps)(u32, struct ds_caps *);
-    u32 (DS_CALL *create)(u32, struct ds_format *, u32, u32, u32 *, u32 *, u32 *);
+    u32 desc, open, close, caps, create;
 };
 struct ds_buffer {
-    u32 query, addref;
-    u32 (DS_CALL *release)(u32);
-    u32 lock, unlock, format, frequency, volume, setpos;
-    u32 (DS_CALL *position)(u32, u32 *, u32 *);
-    u32 (DS_CALL *play)(u32, u32, u32, u32);
-    u32 (DS_CALL *stop)(u32);
+    u32 query, addref, release, lock, unlock, format, frequency, volume, setpos, position, play, stop;
 };
+
+/* Calls a method: stdcall, the object first. The driver is not trusted to
+ * keep EBX, ESI, EDI or the stack as C wants them, and it may wait for its
+ * own interrupt: YDSXG.VXD's Release does (docs/cleanroom/vxd-services.md
+ * section 20). */
+static u32 method(u32 fn, int n, const u32 *args)
+{
+    u32 r;
+    __asm__ volatile("pushl %%ebx\n\tpushl %%esi\n\tpushl %%edi\n\tpushl %%ebp\n\t"
+                     "pushfl\n\tsti\n\tmovl %%esp, %%ebp\n\t"
+                     "1: decl %%ecx\n\tjs 2f\n\tpushl (%%edx,%%ecx,4)\n\tjmp 1b\n"
+                     "2: call *%%eax\n\t"
+                     "movl %%ebp, %%esp\n\tpopfl\n\t"
+                     "popl %%ebp\n\tpopl %%edi\n\tpopl %%esi\n\tpopl %%ebx"
+                     : "=a"(r), "+d"(args), "+c"(n) : "0"(fn) : "memory", "cc");
+    return r;
+}
+#define CALL(fn, ...) ({ u32 a_[] = { __VA_ARGS__ }; method(fn, sizeof a_ / 4, a_); })
+#define P(p) ((u32)&(p))
 
 static struct {
     const struct ds_driver *driver;
     const struct ds_buffer *buffer;
     u32 drv, buf, mapping, bytes;
+    u32 ring;                       /* the VxD's address of what is mapped */
     int playing;
+    int locks, locked;              /* the driver wants Lock and Unlock; between the two */
+    u32 p1, n1, p2, n2;             /* what Lock gave, for Unlock */
 } primary;
 
 int dsound_in_use(u32 drv) { return primary.drv == drv; }
 
+static void unlock_primary(void)
+{
+    if (primary.locked)
+        CALL(primary.buffer->unlock, primary.buf, primary.p1, primary.n1, primary.p2, primary.n2);
+    primary.locked = 0;
+}
+
+/* Before the mixer writes n bytes from off, round the end of the ring.
+ * The program writes through its own mapping, so only an answer inside
+ * the ring that is mapped will do. */
+static int lock_primary(u32 off, u32 n)
+{
+    unlock_primary();
+    if (!primary.locks || off >= primary.bytes || !n || n > primary.bytes)
+        return 0;
+    primary.p1 = primary.n1 = primary.p2 = primary.n2 = 0;
+    u32 e = CALL(primary.buffer->lock, primary.buf, P(primary.p1), P(primary.n1), P(primary.p2), P(primary.n2),
+                 off, n, 0);
+    if (e) {
+        kprintf("dsound: the driver's Lock failed (%x), not asked again\n", e);
+        primary.locks = 0;
+        return 0;
+    }
+    primary.locked = 1;
+    if (primary.p1 != primary.ring + off) {
+        kprintf("dsound: the driver's Lock gives other memory (%x for %x), not asked again\n", primary.p1,
+                primary.ring + off);
+        unlock_primary();
+        primary.locks = 0;
+        return 0;
+    }
+    return 1;
+}
+
 void dsound_close(void)
 {
+    unlock_primary();
     if (primary.playing)
-        primary.buffer->stop(primary.buf);
+        CALL(primary.buffer->stop, primary.buf);
     if (primary.mapping)
         dpmi_unmap_shared(primary.mapping);
     if (primary.buffer)
-        primary.buffer->release(primary.buf);
+        CALL(primary.buffer->release, primary.buf);
     if (primary.drv)
-        primary.driver->close(primary.drv);
+        CALL(primary.driver->close, primary.drv);
     memset(&primary, 0, sizeof primary);
 }
 
@@ -75,6 +121,22 @@ static u32 map_primary(u32 ptr, u32 size)
     return dpmi_map_shared(V2P(ptr), size, 0, 0);
 }
 
+/* The driver of the first wave device of a node, NULL if there is none.
+ * Its description says what it needs (DSDDESC_*). */
+static const struct ds_driver *driver_of(u32 node, u32 *drv, struct ds_desc *desc)
+{
+    for (int i = 0; node && (*drv = dsound_vxd_driver(i, NULL)); i++) {
+        if (*drv < KBASE)
+            continue;
+        const struct ds_driver *d = *(const struct ds_driver **)*drv;
+        memset(desc, 0, sizeof *desc);
+        if ((u32)d >= KBASE && d->desc && d->open && d->close && d->caps && d->create && !CALL(d->desc, *drv, (u32)desc) &&
+            desc->node == node && !desc->device)
+            return d;
+    }
+    return NULL;
+}
+
 static int start_primary(u32 node, u32 rate, u16 bits, u16 ch)
 {
     if (primary.drv || !node || rate < 4000 || rate > 192000 ||
@@ -83,54 +145,65 @@ static int start_primary(u32 node, u32 rate, u16 bits, u16 ch)
     u16 frame = ch * (bits / 8);
     struct ds_format fmt = { 1, ch, rate, rate * frame, frame, bits, 0 };
     u32 want = (ch == 1 ? 1 : 2) | (bits == 8 ? 4 : 8);   /* DSCAPS_PRIMARY* */
-    for (int i = 0; ; i++) {
-        u32 drv = dsound_vxd_driver(i, NULL);
-        if (!drv)
-            return 0;
-        if (drv < KBASE)
-            continue;
-        const struct ds_driver *d = *(const struct ds_driver **)drv;
-        struct ds_desc desc = {0};
-        if ((u32)d < KBASE || !d->desc || !d->open || !d->close || !d->caps || !d->create ||
-            d->desc(drv, &desc))
-            continue;
-        /* First wave device of this node, formatted by Create. */
-        if (desc.node != node || desc.device || !(desc.flags & DSDDESC_DONTNEEDPRIMARYLOCK) ||
-            (desc.flags & DSDDESC_DOMMSYSTEMSETFORMAT) || d->open(drv))
-            continue;
-        primary.drv = drv;
-        primary.driver = d;
-        struct ds_caps caps = {0};
-        if (d->caps(drv, &caps) || !caps.primaries || (caps.flags & want) != want)
-            break;
-        u32 ptr = 0, size = 32768, buf = 0;
-        if (d->create(drv, &fmt, 1, 0, &size, &ptr, &buf) || buf < KBASE)
-            break;                        /* DSBCAPS_PRIMARYBUFFER */
-        const struct ds_buffer *b = *(const struct ds_buffer **)buf;
-        if ((u32)b < KBASE || !b->release)
-            break;
-        primary.buf = buf;
-        primary.buffer = b;
-        if (!b->position || !b->play || !b->stop)
-            break;
-        primary.mapping = map_primary(ptr, size);
-        if (!primary.mapping)
-            break;
-        primary.bytes = size;
-        memset((void *)ptr, bits == 8 ? 0x80 : 0, size);
-        if (b->play(buf, 0, 0, 1))         /* DSBPLAY_LOOPING */
-            break;
-        primary.playing = 1;
-        kprintf("dsound: VxD %x primary %u bytes, %u Hz %u-bit %u ch\n", desc.id, size, rate, bits, ch);
-        return 1;
-    }
+    struct ds_desc desc;
+    struct ds_caps caps = {0};
+    const char *what = "Open";
+    u32 drv;
+    const struct ds_driver *d = driver_of(node, &drv, &desc);
+    if (!d)
+        return 0;
+    u32 e = CALL(d->open, drv);           /* one that wants the wave device open first refuses without it */
+    if (e)
+        goto refused;
+    primary.drv = drv;
+    primary.driver = d;
+    what = "GetCaps";
+    e = CALL(d->caps, drv, P(caps));
+    if (e || !caps.primaries || (caps.flags & want) != want)
+        goto refused;
+    u32 ptr = 0, size = 32768, buf = 0;
+    what = "CreateSoundBuffer";
+    e = CALL(d->create, drv, P(fmt), 1, 0, P(size), P(ptr), P(buf));     /* DSBCAPS_PRIMARYBUFFER */
+    if (e || buf < KBASE)
+        goto refused;
+    const struct ds_buffer *b = *(const struct ds_buffer **)buf;
+    what = "its buffer";
+    if ((u32)b < KBASE || !b->release)
+        goto refused;
+    primary.buf = buf;
+    primary.buffer = b;
+    if (!b->position || !b->play || !b->stop)
+        goto refused;
+    primary.mapping = map_primary(ptr, size);
+    if (!primary.mapping)
+        goto refused;
+    primary.bytes = size;
+    primary.ring = ptr;
+    primary.locks = !(desc.flags & DSDDESC_DONTNEEDPRIMARYLOCK) && b->lock && b->unlock;
+    int locked = lock_primary(0, size);
+    memset((void *)ptr, bits == 8 ? 0x80 : 0, size);
+    if (locked)
+        unlock_primary();
+    what = "Play";
+    e = CALL(b->play, buf, 0, 0, 1);      /* DSBPLAY_LOOPING */
+    if (e)
+        goto refused;
+    primary.playing = 1;
+    kprintf("dsound: VxD %x primary %u bytes, %u Hz %u-bit %u ch\n", desc.id, size, rate, bits, ch);
+    return 1;
+refused:
+    kprintf("dsound: VxD %x, flags %x: no primary at %u Hz %u-bit %u ch: %s, error %x, caps %x\n", desc.id,
+            desc.flags, rate, bits, ch, what, e, caps.flags);
     dsound_close();
     return 0;
 }
 
 /* Vendor API 41Dh, EBX operation. OPEN: ECX DEVNODE, EDX sample rate,
  * ESI bits:channels -> EBX shared address, ECX bytes. POSITION -> EBX
- * play cursor in bytes. No client-supplied object or function pointers. */
+ * play cursor in bytes. FLAGS: ECX DEVNODE -> EBX DSDDESC_* of its driver.
+ * LOCK: ECX offset, EDX bytes -> EBX 1 if locked, 0 if the driver needs
+ * none (ECX 0 then: do not ask again); UNLOCK ends it.
+ * No client-supplied object or function pointers. */
 void dsound_vendor_call(struct regs *r)
 {
     u32 buf = primary.buf;
@@ -141,21 +214,32 @@ void dsound_vendor_call(struct regs *r)
             return;
         r->ebx = primary.mapping;
         r->ecx = primary.bytes;
+    } else if (r->ebx == W98RW_DS_FLAGS) {
+        struct ds_desc desc;
+        u32 drv;
+        if (!driver_of(r->ecx, &drv, &desc))
+            return;
+        r->ebx = desc.flags;
     } else if (!buf) {
         return;
     } else if (r->ebx == W98RW_DS_POSITION) {
         u32 play = 0, write = 0;
-        if (b->position(buf, &play, &write))
+        if (CALL(b->position, buf, P(play), P(write)))
             return;
         r->ebx = play % primary.bytes;
     } else if (r->ebx == W98RW_DS_PAUSE) {
-        if (primary.playing && b->stop(buf))
+        if (primary.playing && CALL(b->stop, buf))
             return;
         primary.playing = 0;
     } else if (r->ebx == W98RW_DS_RESUME) {
-        if (!primary.playing && b->play(buf, 0, 0, 1))
+        if (!primary.playing && CALL(b->play, buf, 0, 0, 1))
             return;
         primary.playing = 1;
+    } else if (r->ebx == W98RW_DS_LOCK) {
+        r->ebx = (u32)lock_primary(r->ecx, r->edx);
+        r->ecx = (u32)primary.locks;
+    } else if (r->ebx == W98RW_DS_UNLOCK) {
+        unlock_primary();
     } else if (r->ebx == W98RW_DS_CLOSE) {
         dsound_close();
     } else {

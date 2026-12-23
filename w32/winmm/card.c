@@ -386,8 +386,18 @@ static u8 silence(void) { return card.hw.bits == 8 ? 0x80 : 0; }
 
 static int start_playback(const struct pcm *f, int directsound)
 {
-    if (directsound && card.drv == &drv16_drv && drv16_open_primary(f))
-        return MMSYSERR_NOERROR;
+    if (directsound && card.drv == &drv16_drv) {
+        /* a primary that has only some formats stays in the one it has, as
+         * on Windows 98 SE (CM8338.VXD: 22050 Hz, 16-bit stereo) */
+        static const struct pcm common = { .rate = 22050, .bits = 16, .ch = 2 };
+        if (drv16_open_primary(f))
+            return MMSYSERR_NOERROR;
+        if (drv16_open_primary(&common)) {
+            card.hw = common;
+            card.guard = 256;
+            return MMSYSERR_NOERROR;
+        }
+    }
     if (!card_ring_ready())
         return MMSYSERR_NOMEM;
     u32 frame = pcm_frame(f);

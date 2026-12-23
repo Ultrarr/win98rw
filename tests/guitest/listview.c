@@ -23,6 +23,7 @@ static HWND par, lv;
 static int logging, drawing, asking;    /* these go into the record: notifications, the ones of drawing, questions for an item */
 static UINT refuse;                     /* this notification is answered TRUE */
 static LRESULT cd_answer, cd_sub;       /* NM_CUSTOMDRAW: to the control's stage, to an item's */
+static HIMAGELIST growing;              /* NM_CUSTOMDRAW for item 2 adds pictures to it */
 static const char *edit_text;           /* put into the edit box at LVN_BEGINLABELEDIT */
 
 #define L(m, w, l) SendMessageA(lv, m, (WPARAM)(w), (LPARAM)(l))
@@ -72,6 +73,13 @@ static LRESULT CALLBACK par_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 if (c->nmcd.dwDrawStage & CDDS_SUBITEM)
                     P4(".%d %d-%d", c->iSubItem, c->nmcd.rc.left, c->nmcd.rc.right, 0);
                 put(">");
+            }
+            if (growing && c->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && c->nmcd.dwItemSpec == 2) {
+                HIMAGELIST l = growing;
+                growing = NULL;
+                HBITMAP b = CreateBitmap(16 * 9, 16, 1, 1, NULL);
+                il_add(l, b, b);
+                DeleteObject(b);
             }
             return c->nmcd.dwDrawStage & CDDS_ITEM ? cd_sub : cd_answer;
         }
@@ -1527,6 +1535,44 @@ static void lists_scrolled(void)
     group("rows scrolled", 0x1CED90A5);
 }
 
+/* The parent adds pictures to the image list while the items are painted,
+ * so that the list needs more room: the items after that look as before. */
+static void pictures_added(void)
+{
+    blank = 1;
+    for (int w = 0; w < 4; w++) {
+        HIMAGELIST l = pictures(16, 16, 3);
+        HBITMAP a, b;
+        new_list(views[w], 0, SCROLL_W, SCROLL_H);
+        L(LVM_SETIMAGELIST, w ? LVSIL_SMALL : LVSIL_NORMAL, l);
+        columns();
+        fill(6, LVIF_IMAGE);
+        SetFocus(par);
+        UpdateWindow(lv);
+        pump();
+        nrec = 0;
+        DWORD *was = shot(&a);
+        cd_answer = CDRF_NOTIFYITEMDRAW;
+        growing = l;
+        RedrawWindow(lv, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+        cd_answer = 0;
+        DWORD *now = shot(&b);
+        int bad = 0;
+        for (int n = 0; was && now && n < SCROLL_W * SCROLL_H; n++)
+            bad += was[n] != now[n];
+        P4("added %d: asked %d, %d pictures, %d differ", w, !growing, il_count(l), bad);
+        end_rec();
+        growing = NULL;
+        DeleteObject(a);
+        DeleteObject(b);
+        DestroyWindow(lv);
+        lv = NULL;
+        il_destroy(l);
+    }
+    blank = 0;
+    group("pictures added", 0xC4C88301);
+}
+
 void test_listview(void)
 {
     INITCOMMONCONTROLSEX ic = { sizeof ic, ICC_LISTVIEW_CLASSES };
@@ -1559,6 +1605,7 @@ void test_listview(void)
     lists_owned();
     lists_drawn();
     lists_scrolled();
+    pictures_added();
     DestroyWindow(par);
     lv = NULL;
     for (int i = 0; i < 4; i++)

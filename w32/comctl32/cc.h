@@ -52,6 +52,16 @@ LPVOID WINAPI Alloc(DWORD n);
 LPVOID WINAPI ReAlloc(LPVOID p, DWORD n);
 BOOL WINAPI Free(LPVOID p);
 
+/* The two DCs a picture of an image list is copied from. Who draws many
+ * keeps them (zeroed at first) and passes them to il_draw, which is
+ * ImageList_DrawEx otherwise. The list may change or go in between. */
+struct il_hold {
+    LONG sheet;
+    HDC img, mask;
+};
+BOOL il_draw(struct il_hold *from, HIMAGELIST h, int i, HDC dc, int x, int y, int w, int hh, COLORREF bk, COLORREF fg, UINT style);
+void il_release(struct il_hold *from);
+
 /* drawing helpers */
 void cc_text(HDC dc, const char *s, RECT *r, UINT fmt, int disabled);
 /* text: a resource string id or a pointer (LPSTR_TEXTCALLBACK aside) */
