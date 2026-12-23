@@ -13,6 +13,7 @@ static const char *const en[UI_N] = {
     [UI_MAXIMIZE] = "Ma&ximize", [UI_CLOSE] = "&Close\tAlt+F4",
     [UI_UNDO] = "&Undo", [UI_CUT] = "Cu&t", [UI_COPY] = "&Copy", [UI_PASTE] = "&Paste",
     [UI_DELETE] = "&Delete", [UI_SELECT_ALL] = "Select &All",
+    [UI_MORE_WINDOWS] = "&More Windows...", [UI_SELECT_WINDOW] = "Select Window",
 };
 static const char *const ru_utf8[UI_N] = {
     [UI_OK] = "OK", [UI_CANCEL] = "Отмена", [UI_ABORT] = "&Прервать", [UI_RETRY] = "&Повторить",
@@ -21,6 +22,7 @@ static const char *const ru_utf8[UI_N] = {
     [UI_MINIMIZE] = "&Свернуть", [UI_MAXIMIZE] = "Р&азвернуть", [UI_CLOSE] = "&Закрыть\tAlt+F4",
     [UI_UNDO] = "&Отменить", [UI_CUT] = "&Вырезать", [UI_COPY] = "&Копировать", [UI_PASTE] = "Вст&авить",
     [UI_DELETE] = "&Удалить", [UI_SELECT_ALL] = "Выделить в&се",
+    [UI_MORE_WINDOWS] = "Др&угие окна...", [UI_SELECT_WINDOW] = "Выбор окна",
 };
 
 const char *ui_text(int id, WORD lang)

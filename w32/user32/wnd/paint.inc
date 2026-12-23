@@ -636,6 +636,22 @@ EXPORT BOOL WINAPI LockWindowUpdate(HWND h)
     return TRUE;
 }
 
+/* WM_MOVE to the children that were scrolled, those that lay in the
+ * rectangle; nothing else tells them */
+static void children_moved(struct wnd *w, const RECT *from, int dx, int dy)
+{
+    HWND next, h = w->h;
+    for (struct wnd *c = w->child; c; c = next ? W(next) : NULL) {
+        RECT r = c->wr;
+        next = c->next ? c->next->h : NULL;
+        rc_off(&r, -dx, -dy);
+        if (!from || rc_meet(&r, from))
+            SendMessageA(c->h, WM_MOVE, 0, MAKELPARAM(c->cr.left - w->cr.left, c->cr.top - w->cr.top));
+        if (W(h) != w)
+            return;
+    }
+}
+
 /* The rules of ScrollDC below with the window's region: what gets no
  * pixels is to be painted, and what was to be painted moves along, too.
  * Returns the kind of the region that is to be painted now. */
@@ -722,7 +738,10 @@ EXPORT int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, con
     }
     if (want.n && (f & SW_INVALIDATE) && visible_chain(w))
         inv_in(w, &want, f & SW_ERASE ? INV_ERASE : 0);
-    return want.n > 1 ? COMPLEXREGION : want.n ? SIMPLEREGION : NULLREGION;
+    int kind = want.n > 1 ? COMPLEXREGION : want.n ? SIMPLEREGION : NULLREGION;
+    if (f & SW_SCROLLCHILDREN)
+        children_moved(w, scroll ? &from : NULL, dx, dy);
+    return kind;
 }
 
 /* ScrollWindow counts in the coordinates of the window's own DC, if it has

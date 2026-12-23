@@ -342,6 +342,9 @@ AH=11h and the CDS):
 - A write that does not fit on the disk writes nothing and gives a count
   of 0 without an error, as on Windows 98 SE. The clusters are taken
   first and given back when they do not suffice.
+- A file being written remembers the runs of clusters it was given, so
+  the next write asks the FAT only for the end of the chain. A FAT
+  sector is marked changed once per run of entries, after the last one.
 - INT 21h calls answered before DOS for these drives: 4408h (fixed
   disk), 4409h (local, not redirected: bit 12 clear), 440Dh with
   CX=0866h and 6900h (serial number, label, type), 6901h (refused),

@@ -21,7 +21,9 @@ typedef int32_t s32;
 #define PACKED __attribute__((packed))
 #include "../../kernel/kfs.h"
 
+#ifndef SECTORS
 #define SECTORS 256
+#endif
 #define BORROWED 200                /* frames from here on are the borrowed ones */
 static u8 medium[SECTORS * 512], frames[BORROWED + 512][4096];
 static u8 other_disk[SECTORS * 512];

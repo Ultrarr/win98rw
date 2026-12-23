@@ -359,14 +359,25 @@ static u32 fat_alloc(struct vol *v, u32 prev)
 }
 
 /* FAT16/32: a sector of one FAT copy, kept while consecutive entries are
- * in it, so a run of clusters costs one cache lookup per sector */
-struct fcur { struct bcb *b; u32 sec; };
+ * in it, so a run of clusters costs one cache lookup per sector. Who
+ * changes an entry sets mod; the sector is marked changed once, when the
+ * cursor leaves it (it is pinned until then). */
+struct fcur { struct bcb *b; u32 sec; int mod; };
+
+static void fcur_put(struct fcur *k)
+{
+    if (k->mod)
+        bc_dirty(k->b);
+    bc_put(k->b);
+    k->b = NULL;
+    k->mod = 0;
+}
 
 static inline __attribute__((always_inline)) u8 *fcur_at(struct vol *v, struct fcur *k, u32 base, u32 c)
 {
-    u32 off = c * (v->type / 8), sec = base + off / 512;
+    u32 off = v->type == 16 ? c * 2 : c * 4, sec = base + off / 512;
     if (!k->b || k->sec != sec) {
-        bc_put(k->b);
+        fcur_put(k);
         k->b = bc_get(v->dev, sec, 7);
         k->sec = sec;
         if (!k->b)
@@ -383,24 +394,63 @@ static u32 fcur_get(struct vol *v, struct fcur *k, u32 c)
     return v->type == 16 ? rd16(e) : rd32(e) & 0x0FFFFFFF;
 }
 
+/* how many entries from c on lie in the sector that holds c's, at most max */
+static u32 fcur_span(const struct vol *v, u32 c, u32 max)
+{
+    u32 per = v->type == 16 ? 256 : 128, n = per - (c & (per - 1));
+    return n < max ? n : max;
+}
+
+/* how many clusters from c on are free, at most max */
+static u32 free_from(struct vol *v, struct fcur *k, u32 c, u32 max)
+{
+    u32 n = 0;
+    while (n < max) {
+        u8 *p = fcur_at(v, k, v->fat, c + n);
+        if (!p)
+            break;                  /* cannot be read: not free */
+        u32 i = 0, m = fcur_span(v, c + n, max - n);
+        if (v->type == 16)
+            for (const u16 *e = (const u16 *)p; i < m && !e[i]; i++)
+                ;
+        else
+            for (const u32 *e = (const u32 *)p; i < m && !(e[i] & 0x0FFFFFFF); i++)
+                ;
+        n += i;
+        if (i < m)
+            break;
+    }
+    return n;
+}
+
 /* clusters c..c+n-1 become a chain in every copy (the last one its end) */
 static int chain_run(struct vol *v, u32 c, u32 n)
 {
     for (u32 i = 0; i < (v->mirror ? v->nfats : 1); i++) {
-        struct fcur k = { NULL, 0 };
-        for (u32 j = 0; j < n; j++) {
-            u8 *e = fcur_at(v, &k, v->fat + i * v->fatsz, c + j);
-            if (!e)
+        struct fcur k = { NULL, 0, 0 };
+        for (u32 j = 0; j < n;) {
+            u8 *p = fcur_at(v, &k, v->fat + i * v->fatsz, c + j);
+            if (!p)
                 return -1;
-            u32 val = j + 1 < n ? c + j + 1 : 0x0FFFFFFF;
+            u32 m = fcur_span(v, c + j, n - j), last = j + m == n, next = c + j + 1;
+            j += m;
+            m -= last;
             if (v->type == 16) {
-                e[0] = (u8)val;
-                e[1] = (u8)(val >> 8);
-            } else
-                wr32(e, (rd32(e) & 0xF0000000u) | val);
-            bc_dirty(k.b);
+                u16 *e = (u16 *)p;
+                for (; m; m--)
+                    *e++ = (u16)next++;
+                if (last)
+                    *e = 0xFFFF;
+            } else {
+                u32 *e = (u32 *)p;
+                for (; m; m--, e++)
+                    *e = (*e & 0xF0000000u) | next++;
+                if (last)
+                    *e |= 0x0FFFFFFF;
+            }
+            k.mod = 1;
         }
-        bc_put(k.b);
+        fcur_put(&k);
     }
     return 0;
 }
@@ -422,7 +472,7 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got)
     u32 end = v->nclus + 2, c = v->hint, n = 1;
     if (prev && prev + 1 < end)
         c = prev + 1;
-    struct fcur k = { NULL, 0 };
+    struct fcur k = { NULL, 0, 0 };
     u32 i;
     for (i = 0; i < v->nclus; i++, c++) {
         if (c >= end)
@@ -431,13 +481,12 @@ u32 fat_alloc_run(struct vol *v, u32 prev, u32 want, u32 *got)
             break;
     }
     if (i == v->nclus) {
-        bc_put(k.b);
+        fcur_put(&k);
         v->freec = 0;
         return 0;
     }
-    while (n < want && c + n < end && !fcur_get(v, &k, c + n))
-        n++;
-    bc_put(k.b);
+    n += free_from(v, &k, c + 1, want - 1 < end - c - 1 ? want - 1 : end - c - 1);
+    fcur_put(&k);
     walk_forget();
     if (chain_run(v, c, n) || (prev && fat_set(v, prev, c))) {
         fat_free_chain(v, c);
@@ -459,29 +508,29 @@ static int free_chain_fast(struct vol *v, u32 first)
     u32 nf = v->mirror ? v->nfats : 1, freed = 0;
     walk_forget();
     for (u32 i = nf; i-- > 0;) {
-        struct fcur rk = { NULL, 0 }, wk = { NULL, 0 };
+        struct fcur rk = { NULL, 0, 0 }, wk = { NULL, 0, 0 };
         u32 c = first, guard = v->nclus + 1;
         freed = 0;
         while (!fat_is_eoc(v, c) && guard--) {
             u32 n = fcur_get(v, &rk, c);
-            u8 *e = i ? fcur_at(v, &wk, v->fat + i * v->fatsz, c) : rk.b ? rk.b->data + (c * (v->type / 8)) % 512 : NULL;
+            u8 *e = i ? fcur_at(v, &wk, v->fat + i * v->fatsz, c) : rk.b ? rk.b->data + fat_off(v, c) % 512 : NULL;
             if (!e) {
-                bc_put(rk.b);
-                bc_put(wk.b);
+                fcur_put(&rk);
+                fcur_put(&wk);
                 return -1;
             }
             if (v->type == 16) {
                 e[0] = e[1] = 0;
             } else
                 wr32(e, rd32(e) & 0xF0000000u);
-            bc_dirty(i ? wk.b : rk.b);
+            (i ? &wk : &rk)->mod = 1;
             if (c < v->hint)
                 v->hint = c;
             freed++;
             c = n >= 0x0FFFFFF7 || (v->type == 16 && n >= 0xFFF7) ? 0x0FFFFFFF : n;
         }
-        bc_put(rk.b);
-        bc_put(wk.b);
+        fcur_put(&rk);
+        fcur_put(&wk);
     }
     if (v->freec != ~0u && freed) {
         v->freec += freed;

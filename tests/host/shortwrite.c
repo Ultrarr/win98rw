@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-or-later */
 /* A short write can leave a longer chain than the directory entry. Check
  * both on the memory disk after closing the last handle and dropping cache. */
+#define SECTORS 800
 #define main cachetest_main
 #include "cachetest.c"
 #undef main
@@ -169,6 +170,98 @@ static void table(void)
     bc_drop(0);
 }
 
+/* Random writes, truncations and deletions of a few files that grow by
+ * turns, so that their chains are in pieces and cross the FAT's sectors:
+ * after each round the files, both copies of the FAT, the free count and
+ * the runs the nodes remember must agree. */
+enum { FILES = 3, SMALL = 700, MOST = 200 * 512 };
+static u8 model[FILES][MOST], noise[MOST];
+static u32 rnd(u32 n)
+{
+    static u32 x = 1;
+    x = x * 1103515245 + 12345;
+    return (x >> 8) % n;
+}
+
+static u32 link_of(const struct vol *v, u32 c)
+{
+    const u8 *e = medium + v->fat * 512 + c * (v->type / 8);
+    u32 n = v->type == 16 ? rd16(e) : rd32(e) & 0x0FFFFFFF;
+    return v->type == 16 && n >= 0xFFF8 ? 0x0FFFFFFF : n;
+}
+
+static void random_files(int type)
+{
+    u32 fatsz = (SMALL + 2) * (type / 8) / 512 + 1, done, sum = 0;
+    memset(medium, 0, sizeof medium);
+    vols[0] = (struct vol){ .type = (u8)type, .spc = 1, .shift = 0, .fat = 1, .fatsz = fatsz,
+        .nfats = 2, .mirror = 1, .root = 1 + 2 * fatsz, .data = 2 + 2 * fatsz, .nclus = SMALL,
+        .hint = 2, .freec = SMALL };
+    struct vol *v = &vols[0];
+    if (type == 32)                 /* the top four bits of an entry are not ours */
+        for (u32 i = 0; i < 2; i++)
+            for (u32 c = 2; c < SMALL + 2; c++)
+                medium[(1 + i * fatsz) * 512 + c * 4 + 3] = 0xA0;
+    memset(model, 0, sizeof model);
+    for (u32 i = 0; i < FILES; i++)
+        nodes[i] = (struct fnode){ .used = 1, .refs = 1, .pos = { .sec = v->root, .off = (u16)(i * 32) } };
+    nodes_top = FILES;
+    for (u32 round = 0; round < 3000; round++) {
+        u32 i = rnd(FILES), kind = rnd(16);
+        struct fnode *f = &nodes[i];
+        if (kind < 2) {
+            u32 size = kind ? rnd(f->size + 1) : 0;
+            assert(!node_truncate(f, size) && f->size == size);
+            memset(model[i] + size, 0, MOST - size);
+        } else {
+            u32 pos = kind < 11 ? f->size : rnd(f->size + 1), n = 1 + rnd(kind & 1 ? 9000 : 1500);
+            if (kind & 4)
+                pos &= ~511u, n = (n + 511) & ~511u;
+            if (pos + n > MOST)
+                continue;
+            for (u32 k = 0; k < n; k++)
+                noise[k] = (u8)rnd(256);
+            assert(!node_write(f, pos, noise, n, &done) && done == n);
+            memcpy(model[i] + pos, noise, n);
+        }
+        if (round % 8)
+            continue;
+        for (u32 k = 0; k < FILES; k++)
+            assert(!node_sync(&nodes[k]));
+        assert(!bc_flush(0) && !pins);
+        if (!(round % 64))
+            bc_drop(0);
+        assert(!memcmp(medium + 512, medium + (1 + fatsz) * 512, fatsz * 512));
+        u32 used = 0, linked = 0;
+        for (u32 c = 2; c < SMALL + 2; c++) {
+            used += link_of(v, c) != 0;
+            assert(type == 16 || medium[512 + c * 4 + 3] >> 4 == 0xA);
+        }
+        for (u32 k = 0; k < FILES; k++) {
+            f = &nodes[k];
+            u32 c = f->first, at = 0;
+            for (; at * 512 < f->size; at++, linked++) {
+                assert(c >= 2 && c < SMALL + 2);
+                u32 n = f->size - at * 512 < 512 ? f->size - at * 512 : 512;
+                assert(!memcmp(medium + (v->data + c - 2) * 512, model[k] + at * 512, n));
+                for (u32 j = 0; j < f->nrun; j++)
+                    if (at - f->run[j].k < f->run[j].n)
+                        assert(c == f->run[j].c + at - f->run[j].k), sum++;
+                c = link_of(v, c);
+            }
+            assert(at ? c == 0x0FFFFFFF : !c);
+            for (u32 j = 0; j < f->nrun; j++)
+                assert(f->run[j].k + f->run[j].n <= at);
+        }
+        assert(used == linked && v->freec == SMALL - used);
+    }
+    assert(sum);
+    for (u32 i = 0; i < FILES; i++)
+        node_put(&nodes[i]);
+    assert(!bc_flush(0) && !pins);
+    bc_drop(0);
+}
+
 int main(void)
 {
     bc_init();
@@ -182,6 +275,9 @@ int main(void)
     check(sizeof expected, 1, 511);           /* overwrite, preserve suffix */
     directory();
     table();
+    random_files(16);
+    random_files(32);
+    puts("shortwrite: random files on FAT16 and FAT32: PASS");
     puts("shortwrite: append, failed extension, overwrite, unreadable directory and FAT: PASS");
     return 0;
 }
