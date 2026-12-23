@@ -21,6 +21,13 @@ HWND cc_parent(HWND h);                 /* parent, or owner when top-level */
 BOOL cc_notifyformat(HWND h);           /* WM_NOTIFYFORMAT query at create */
 HFONT cc_font(void);                    /* the dialog font */
 
+/* A WinEvent of the control (item 0) or of one of its items (from 1 on; a
+ * tree view's are their handles). While no program listens, USER32 only
+ * looks at a number. A hook in this process runs inside: look up again
+ * after it what it may have changed. Which events Windows 98 SE sends is in
+ * docs/testing/win32.md, "WinEvents of the common controls". */
+static inline void cc_event(DWORD event, HWND h, LONG item) { NotifyWinEvent(event, h, OBJID_CLIENT, item); }
+
 /* control window procedures (one file each) */
 LRESULT WINAPI status_proc(HWND, UINT, WPARAM, LPARAM);
 LRESULT WINAPI toolbar_proc(HWND, UINT, WPARAM, LPARAM);

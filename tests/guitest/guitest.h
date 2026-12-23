@@ -67,6 +67,7 @@ void test_commctl(void);
 
 /* listview.c */
 void test_listview(void);
+void test_ccevents(void);
 
 /* params.c */
 void test_params(void);

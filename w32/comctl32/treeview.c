@@ -75,6 +75,17 @@ static struct node *mine(struct tv *t, HTREEITEM i)
 #define N(p) mine(t, (HTREEITEM)(p))
 /* the program can destroy the window in any notification */
 #define ALIVE() (DATA(h) == t)
+/* A WinEvent of item n, NULL: of none; FALSE when the item is gone after it. */
+static int tv_event(HWND h, struct tv *t, DWORD event, struct node *n)
+{
+    cc_event(event, h, (LONG)n);
+    return ALIVE() && (!n || n == &t->root || N(n));
+}
+/* n is the selected item now */
+static int selected_event(HWND h, struct tv *t, struct node *n)
+{
+    return tv_event(h, t, EVENT_OBJECT_FOCUS, n) && tv_event(h, t, EVENT_OBJECT_SELECTION, n);
+}
 static int is_root_item(HTREEITEM i) { return i == TVI_ROOT || !i; }
 static DWORD style(HWND h) { return (DWORD)GetWindowLongA(h, GWL_STYLE); }
 
@@ -543,6 +554,7 @@ static int expand(HWND h, struct tv *t, struct node *n, UINT code, int always)
         if (open && !always) {
             if (!partial)
                 n->state &= ~TVIS_EXPANDPARTIAL;
+            tv_event(h, t, EVENT_OBJECT_STATECHANGE, n);
             return TRUE;
         }
         if (say && (tell(h, TVN_ITEMEXPANDINGA, act, NULL, n, mask, NULL) || !ALIVE() || !N(n)))
@@ -564,6 +576,7 @@ static int expand(HWND h, struct tv *t, struct node *n, UINT code, int always)
         if (say && (tell(h, TVN_ITEMEXPANDEDA, act, NULL, n, mask, NULL), !ALIVE() || !N(n)))
             return FALSE;
         n->state |= TVIS_EXPANDEDONCE;
+        tv_event(h, t, EVENT_OBJECT_STATECHANGE, n);
         return TRUE;
     }
     if (act != TVE_COLLAPSE)
@@ -585,9 +598,13 @@ static int expand(HWND h, struct tv *t, struct node *n, UINT code, int always)
             t->sel->state &= ~TVIS_SELECTED;
             t->sel = n;
             n->state |= TVIS_SELECTED;
+            if (!selected_event(h, t, n))
+                return FALSE;
         }
     }
     if (code & TVE_COLLAPSERESET & ~TVE_TOGGLE) {
+        if (!tv_event(h, t, EVENT_OBJECT_DESTROY, n))
+            return FALSE;
         while (n->child) {
             delete_node(h, t, n->child);
             if (!ALIVE())
@@ -599,6 +616,8 @@ static int expand(HWND h, struct tv *t, struct node *n, UINT code, int always)
     update_scroll(h, t);
     if (ALIVE() && always && N(n))
         tell(h, TVN_ITEMEXPANDEDA, act, NULL, n, mask, NULL);
+    if (ALIVE() && N(n))
+        tv_event(h, t, EVENT_OBJECT_STATECHANGE, n);
     return TRUE;
 }
 
@@ -645,6 +664,8 @@ static int select_node(HWND h, struct tv *t, struct node *n, UINT cause)
         redraw_item(h, t, n);
     }
     tell(h, TVN_SELCHANGEDA, cause, old, n, mask, NULL);
+    if (ALIVE() && (!n || N(n)))
+        selected_event(h, t, n);
     if (ALIVE())
         UpdateWindow(h);
     if (ALIVE() && N(n) && t->sel == n && cause != TVC_BYKEYBOARD && (style(h) & TVS_SINGLEEXPAND))
@@ -781,12 +802,14 @@ static struct node *insert(HWND h, struct tv *t, const TVINSERTSTRUCTA *is)
     }
     if (!n->prev && !n->next && parent != &t->root)
         redraw_item(h, t, parent);      /* its button appears */
-    return n;
+    return tv_event(h, t, EVENT_OBJECT_CREATE, n) ? n : NULL;
 }
 
 /* the item and all under it, the children first */
 static void delete_node(HWND h, struct tv *t, struct node *n)
 {
+    if ((n == &t->root && !tv_event(h, t, EVENT_OBJECT_STATECHANGE, n)) || !tv_event(h, t, EVENT_OBJECT_DESTROY, n))
+        return;
     while (n->child) {
         delete_node(h, t, n->child);
         if (!ALIVE())
@@ -917,6 +940,7 @@ static int sort_children(HWND h, struct tv *t, struct node *p, const struct orde
         p->last = c;
     }
     redraw(h, t);
+    tv_event(h, t, EVENT_OBJECT_REORDER, NULL);
     return TRUE;
 }
 
@@ -1013,6 +1037,7 @@ static void toggle_check(HWND h, struct tv *t, struct node *n)
     UINT k = (n->state & TVIS_STATEIMAGEMASK) >> 12;
     n->state = (WORD)((n->state & ~TVIS_STATEIMAGEMASK) | INDEXTOSTATEIMAGEMASK(k == 1 ? 2 : 1));
     redraw_item(h, t, n);
+    tv_event(h, t, EVENT_OBJECT_STATECHANGE, n);
 }
 
 /* ---------------------------------------------------------------- drawing */
@@ -1786,6 +1811,7 @@ static int set_item(HWND h, struct tv *t, const TVITEMA *it)
         return FALSE;
     WORD was = n->state;
     set_node(n, it);
+    WORD now = n->state;
     if (!n->width && is_visible(n))
         measure(h, n);
     if (!ALIVE() || !N(n))
@@ -1796,6 +1822,13 @@ static int set_item(HWND h, struct tv *t, const TVITEMA *it)
         redraw(h, t);
     }
     redraw_item(h, t, n);
+    if ((it->mask & TVIF_TEXT) && !tv_event(h, t, EVENT_OBJECT_NAMECHANGE, n))
+        return TRUE;
+    if (((was ^ now) & TVIS_SELECTED) &&
+        !(tv_event(h, t, EVENT_OBJECT_FOCUS, n) && tv_event(h, t, now & TVIS_SELECTED ? EVENT_OBJECT_SELECTIONADD : EVENT_OBJECT_SELECTIONREMOVE, n)))
+        return TRUE;
+    if ((was ^ now) & TVIS_STATEIMAGEMASK)
+        tv_event(h, t, EVENT_OBJECT_STATECHANGE, n);
     return TRUE;
 }
 
@@ -1984,12 +2017,13 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_GETFONT:
         return (LRESULT)t->font;
     case WM_SETFOCUS:
-        if (!t->sel && t->root.child) {
+        if (t->sel) {
+            redraw_item(h, t, t->sel);
+            tv_event(h, t, EVENT_OBJECT_FOCUS, t->sel);
+        } else if (t->root.child)
             select_node(h, t, node_at_row(t, t->top), 0x1000);  /* TVC_INTERNAL */
-            if (!ALIVE())
-                return 0;
-        }
-        redraw_item(h, t, t->sel);
+        if (!ALIVE())
+            return 0;
         cc_notify(h, NM_SETFOCUS, NULL);
         return 0;
     case WM_KILLFOCUS:
@@ -2124,7 +2158,7 @@ LRESULT WINAPI treeview_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     }
     case TVM_ENSUREVISIBLE: {
         struct node *n = N(lp);
-        return n && ensure_visible(h, t, n, 0);
+        return n && ensure_visible(h, t, n, 1);
     }
     case TVM_SORTCHILDREN: {
         struct order o = { NULL, 0 };

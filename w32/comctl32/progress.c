@@ -26,6 +26,7 @@ static void pb_move(HWND h, struct pb *p, int pos)
     p->pos = pos;
     InvalidateRect(h, NULL, shrink);
     UpdateWindow(h);
+    cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
 }
 
 /* A new range repaints later, or at once if the position had to move. */
@@ -36,6 +37,7 @@ static void pb_range(HWND h, struct pb *p)
         p->pos = pos;
         InvalidateRect(h, NULL, TRUE);
         UpdateWindow(h);
+        cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
     } else
         InvalidateRect(h, NULL, TRUE);
 }
@@ -144,6 +146,7 @@ struct ud {
     int bint;           /* UDS_SETBUDDYINT as created (later changes ignored) */
     int keys;           /* UDS_ARROWKEYS as created */
     int held;           /* 0 none, 1 up, -1 down */
+    int key;            /* the same, for the buddy's keys */
     DWORD held_since;   /* GetTickCount when the arrow went down */
     UDACCEL acc[8];
     int nacc;
@@ -248,6 +251,9 @@ static int ud_inc(struct ud *u)
     return inc ? inc : 1;
 }
 
+/* WinEvent: an arrow goes down or comes up */
+static void ud_arrow(HWND h, int dir) { cc_event(EVENT_OBJECT_STATECHANGE, h, dir > 0 ? 1 : 2); }
+
 static void ud_step(HWND h, struct ud *u, int dir)
 {
     ud_read_buddy(u);
@@ -269,6 +275,8 @@ static void ud_step(HWND h, struct ud *u, int dir)
     u->pos = v;
     ud_show(h, u);
     SendMessageA(GetParent(h), ud_horz(h) ? WM_HSCROLL : WM_VSCROLL, MAKEWPARAM(SB_THUMBPOSITION, v), (LPARAM)h);
+    if (DATA(h) == u)
+        cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
 }
 
 /* UDS_ARROWKEYS: the buddy's up and down keys move the position. */
@@ -280,7 +288,19 @@ static LRESULT WINAPI ud_buddy_proc(HWND b, UINT m, WPARAM wp, LPARAM lp)
         return DefWindowProcA(b, m, wp, lp);
     WNDPROC old = u->buddy_proc;
     if (m == WM_KEYDOWN && (wp == VK_UP || wp == VK_DOWN) && IsWindowEnabled(h)) {
-        ud_step(h, u, wp == VK_UP ? 1 : -1);
+        int dir = wp == VK_UP ? 1 : -1;
+        if (u->key != dir) {
+            u->key = dir;
+            ud_arrow(h, dir);
+        }
+        if (DATA(h) == u)
+            ud_step(h, u, dir);
+        return 0;
+    }
+    if (m == WM_KEYUP && (wp == VK_UP || wp == VK_DOWN) && u->key) {
+        int dir = u->key;
+        u->key = 0;
+        ud_arrow(h, dir);
         return 0;
     }
     if (m == WM_NCDESTROY) {
@@ -417,7 +437,12 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         InvalidateRect(h, NULL, FALSE);
         if (u->buddy)
             SetFocus(u->buddy);
+        ud_arrow(h, up ? 1 : -1);
+        if (DATA(h) != u || !u->held)
+            return 0;
         ud_step(h, u, u->held);
+        if (DATA(h) != u || !u->held)
+            return 0;
         SetTimer(h, TIMER_UD, 400, NULL);
         return 0;
     }
@@ -429,19 +454,17 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     case WM_LBUTTONUP:
         if (u->held) {
+            int dir = u->held;
             u->held = 0;
             KillTimer(h, TIMER_UD);
             ReleaseCapture();
             InvalidateRect(h, NULL, FALSE);
+            ud_arrow(h, dir);
+            if (DATA(h) != u)
+                return 0;
             SendMessageA(GetParent(h), ud_horz(h) ? WM_HSCROLL : WM_VSCROLL, MAKEWPARAM(SB_ENDSCROLL, u->pos), (LPARAM)h);
         }
         return 0;
-    case WM_KEYDOWN:
-        if ((GetWindowLongA(h, GWL_STYLE) & UDS_ARROWKEYS) && (wp == VK_UP || wp == VK_DOWN)) {
-            ud_step(h, u, wp == VK_UP ? 1 : -1);
-            return 0;
-        }
-        break;
     case UDM_SETRANGE:
         u->max = (short)LOWORD(lp);
         u->min = (short)HIWORD(lp);
@@ -464,6 +487,7 @@ LRESULT WINAPI updown_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             ud_read_buddy(u), o = u->pos;
         u->pos = ud_clamp(u, v);
         ud_show(h, u);
+        cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
         return m == UDM_SETPOS ? (LRESULT)(WORD)o : o;
     }
     case UDM_GETPOS: {
@@ -554,6 +578,7 @@ LRESULT WINAPI hotkey_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         }
         InvalidateRect(h, NULL, TRUE);
         SendMessageA(GetParent(h), WM_COMMAND, MAKEWPARAM(GetDlgCtrlID(h), EN_CHANGE), (LPARAM)h);
+        cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
         return 0;
     case WM_CHAR: case WM_SYSCHAR:
         return 0;
@@ -584,9 +609,12 @@ LRESULT WINAPI hotkey_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return 0;
     }
     case HKM_SETHOTKEY:
+        if (k->vk == LOBYTE(LOWORD(wp)) && k->mods == HIBYTE(LOWORD(wp)))
+            return 0;
         k->vk = LOBYTE(LOWORD(wp));
         k->mods = HIBYTE(LOWORD(wp));
         InvalidateRect(h, NULL, TRUE);
+        cc_event(EVENT_OBJECT_VALUECHANGE, h, 0);
         return 0;
     case HKM_GETHOTKEY:
         return MAKEWORD(k->vk, k->mods);

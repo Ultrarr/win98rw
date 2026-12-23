@@ -1250,6 +1250,25 @@ static void now_changed(struct lv *v, int i, UINT st, UINT mask)
     } else if ((mask & FOC) && v->focus == i)
         v->focus = -1;
 }
+static void lv_event(struct lv *v, DWORD event, int item)
+{
+    if (!v->dead)
+        cc_event(event, v->h, item);
+}
+/* The WinEvents of an item's new state; a virtual list has none. */
+static void state_events(struct lv *v, int i, UINT was)
+{
+    if (v->od || v->dead || i >= v->n)
+        return;
+    UINT now = v->it[i].state, diff = now ^ was;
+    int alone = v->selcount == 1;
+    if ((diff & FOC) && GetFocus() == v->h)
+        lv_event(v, EVENT_OBJECT_FOCUS, now & FOC ? i + 1 : 0);
+    if (diff & SEL)
+        lv_event(v, !(now & SEL) ? EVENT_OBJECT_SELECTIONREMOVE : alone ? EVENT_OBJECT_SELECTION : EVENT_OBJECT_SELECTIONADD, i + 1);
+    if (diff & LVIS_STATEIMAGEMASK)
+        lv_event(v, EVENT_OBJECT_STATECHANGE, i + 1);
+}
 static int lv_change(struct lv *v, int i, UINT st, UINT mask)
 {
     if (i < 0 || i >= v->n || !may_change(v, i, st, mask, LVIF_STATE))
@@ -1259,6 +1278,7 @@ static int lv_change(struct lv *v, int i, UINT st, UINT mask)
     if (raw_state(v, i) != was) {
         lvnotify(v, LVN_ITEMCHANGED, i, 0, st & mask, was & mask, LVIF_STATE, item_lp(v, i));
         redraw_state(v, i);
+        state_events(v, i, was);
     }
     return 1;
 }
@@ -1356,6 +1376,11 @@ static void select_only(struct lv *v, int i)
 {
     if (!(v->style & LVS_SINGLESEL))
         deselect_all(v, -1);
+    else if (!v->od && v->focus != i) {     /* the item is selected anew even if it is already */
+        if (v->focus >= 0)
+            lv_change(v, v->focus, 0, FOC);
+        deselect_all(v, -1);
+    }
     move_focus(v, i, SEL);
     if (i < v->n)
         v->mark = i;
@@ -1496,6 +1521,9 @@ static int set_item(struct lv *v, const LVITEMA *li)
     if (changed) {
         redraw_item(v, i);
         lvnotify(v, LVN_ITEMCHANGED, i, 0, st, was & mask, changed, item_lp(v, i));
+        if (changed & LVIF_TEXT)
+            lv_event(v, EVENT_OBJECT_NAMECHANGE, i + 1);
+        state_events(v, i, was);
     }
     return TRUE;
 }
@@ -1577,6 +1605,7 @@ static int insert_item(struct lv *v, const LVITEMA *li)
             lv_change(v, i, INDEXTOSTATEIMAGEMASK(1), LVIS_STATEIMAGEMASK);
     }
     lvnotify(v, LVN_INSERTITEM, i, 0, 0, 0, 0, item_lp(v, i));
+    lv_event(v, EVENT_OBJECT_CREATE, i + 1);
     return i;
 }
 
@@ -1587,6 +1616,9 @@ static int delete_item(struct lv *v, int i)
     if (i < 0 || i >= v->n)
         return FALSE;
     end_edit(v, 0);
+    lv_event(v, EVENT_OBJECT_DESTROY, i + 1);
+    if (v->dead || i >= v->n)
+        return FALSE;
     if (!v->od) {
         /* the selection goes, the focus moves on to a neighbour */
         lv_change(v, i, 0, SEL);
@@ -1629,19 +1661,25 @@ static void delete_all(struct lv *v)
     v->selcount = 0;
     while (v->n) {
         int i = v->n - 1;
-        if (v->it) {
-            if (!quiet)
-                lvnotify(v, LVN_DELETEITEM, i, 0, 0, 0, 0, v->it[i].lp);
-            if (i != v->n - 1)
-                continue;           /* the parent deleted some, too */
+        if (!quiet)
+            lvnotify(v, LVN_DELETEITEM, i, 0, 0, 0, 0, item_lp(v, i));
+        if (i != v->n - 1)
+            continue;               /* the parent deleted some, too */
+        if (v->it)
             free_item(&v->it[i]);
-        }
-        v->n = v->it ? i : 0;
+        v->n = i;
     }
     v->top = v->ox = v->oy = 0;
     v->widest = 1;
     touch(v);
     change_all(v);
+}
+/* As on Windows 98 the items are said to be other ones, not each to go. */
+static void all_gone(struct lv *v)
+{
+    lv_event(v, EVENT_OBJECT_REORDER, 0);
+    lv_event(v, EVENT_OBJECT_DESTROY, 0);
+    lv_event(v, EVENT_OBJECT_CREATE, 0);
 }
 
 static int get_item(struct lv *v, LVITEMA *li)
@@ -2813,10 +2851,12 @@ static int key_target(struct lv *v, int vk, int cur)
     case VK_END:
         to = v->n - 1;
         if (icons(v) && v->it) {    /* the lowest */
-            to = 0;
-            for (int i = 1; i < v->n; i++)
+            to = v->type == LVS_ICON ? cur : 0;
+            for (int i = 0; i < v->n; i++)
                 if (v->it[i].y > v->it[to].y || (v->type == LVS_SMALLICON && v->it[i].y == v->it[to].y))
                     to = i;
+            if (v->type == LVS_ICON && to == cur)
+                return -1;
         }
         return to;
     }
@@ -3401,6 +3441,8 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
         return (LRESULT)v->font;
     case WM_SETFOCUS: case WM_KILLFOCUS:
         redraw_selection(v);
+        if (m == WM_SETFOCUS && v->focus >= 0)
+            lv_event(v, EVENT_OBJECT_FOCUS, v->focus + 1);
         cc_notify(h, m == WM_SETFOCUS ? NM_SETFOCUS : NM_KILLFOCUS, NULL);
         return 0;
     case WM_GETDLGCODE:
@@ -3541,8 +3583,12 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
     case LVM_SETITEMA: return set_item(v, (const LVITEMA *)lp);
     case LVM_INSERTITEMA: return insert_item(v, (const LVITEMA *)lp);
     case LVM_DELETEITEM: return delete_item(v, i);
-    case LVM_DELETEALLITEMS: delete_all(v); return TRUE;
-    case LVM_SORTITEMS: case LVM_SORTITEMSEX: return sort_items(v, (LPARAM)wp, (PFNLVCOMPARE)lp, m == LVM_SORTITEMSEX);
+    case LVM_DELETEALLITEMS: delete_all(v); all_gone(v); return TRUE;
+    case LVM_SORTITEMS: case LVM_SORTITEMSEX: {
+        int done = sort_items(v, (LPARAM)wp, (PFNLVCOMPARE)lp, m == LVM_SORTITEMSEX);
+        lv_event(v, EVENT_OBJECT_REORDER, 0);
+        return done;
+    }
     case LVM_GETNEXTITEM: return next_item(v, i, LOWORD(lp));
     case LVM_FINDITEMA: return find_item(v, i, (const LVFINDINFOA *)lp);
     case LVM_GETSELECTEDCOUNT: return v->selcount;
@@ -3595,6 +3641,7 @@ static LRESULT message(struct lv *v, HWND h, UINT m, WPARAM wp, LPARAM lp)
             return FALSE;
         v->rearrange = v->follow = 1;
         touch(v);
+        lv_event(v, EVENT_OBJECT_REORDER, 0);
         return TRUE;
     case LVM_HITTEST: case LVM_SUBITEMHITTEST: return hit_test(v, (LVHITTESTINFO *)lp, m == LVM_SUBITEMHITTEST);
     case LVM_ENSUREVISIBLE: return ensure_visible(v, i, (int)lp);
