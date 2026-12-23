@@ -52,6 +52,8 @@ enum { SI_DOC, SI_FOLDER, SI_PROGRAM, SI_DRIVE, SI_FLOPPY, SI_FOLDER_OPEN, SI_CD
        SI_ARCHIVE, SI_FONT, SI_HELP, SI_CDAUDIO, SI_N };
 #define SI_ICON_BASE 200
 HICON shell_icon(int which, int small);
+/* SHGetFileInfo, for SHELL.EXE's Start menu: a link's icon without the arrow */
+#define SHGFI_W98RW_NOARROW 0x08000000
 
 /* resources (shell32.rc) */
 #define IDD_BROWSE      100
@@ -62,4 +64,5 @@ HICON shell_icon(int which, int small);
 #define IDS_MYCOMP      110
 #define IDS_RESTART     111
 #define IDS_RESTARTCAP  112
+#define IDI_LINK        30      /* the arrow of a shortcut (SHGFI_LINKOVERLAY), by Windows' number */
 #endif

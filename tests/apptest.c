@@ -1045,6 +1045,37 @@ static void others(void)
         CoUninitialize();
         CHECK(59, !lstrcmpiA(path, "C:\\APP\\APP.EXE") && !strcmp(args, "/a") && !lstrcmpiA(wd, "C:\\APP\\"),
               "GRPCONV shortcut's target", path[0]);
+        /* a shortcut's icon has the arrow without being asked, another file's
+         * with SHGFI_LINKOVERLAY; the target is not there: a program's icon */
+        {
+            DWORD in[4], out[4];        /* sums of the arrow's corner and of the rest */
+            static const char *const what[4] = { "x.exe", "x.exe", "", "" };
+            static const UINT fl[4] = { SHGFI_USEFILEATTRIBUTES, SHGFI_USEFILEATTRIBUTES | SHGFI_LINKOVERLAY, 0, SHGFI_LINKOVERLAY };
+            HDC sdc = GetDC(NULL), m = CreateCompatibleDC(sdc);
+            HBITMAP b = CreateCompatibleBitmap(sdc, 32, 32);
+            HGDIOBJ ob = SelectObject(m, b);
+            for (int i = 0; i < 4; i++) {
+                SHFILEINFOA fi;
+                memset(&fi, 0, sizeof fi);
+                in[i] = out[i] = 0;
+                CHECK(68, SHGetFileInfoA(what[i][0] ? what[i] : lnk, 0, &fi, sizeof fi, fl[i] | SHGFI_ICON) && fi.hIcon, "a file's icon", i);
+                PatBlt(m, 0, 0, 32, 32, WHITENESS);
+                DrawIconEx(m, 0, 0, fi.hIcon, 32, 32, 0, NULL, DI_NORMAL);
+                for (int y = 0; y < 32; y++)
+                    for (int x = 0; x < 32; x++) {
+                        DWORD *s = x < 11 && y >= 21 ? &in[i] : &out[i];
+                        *s = *s * 31 + GetPixel(m, x, y);
+                    }
+                DestroyIcon(fi.hIcon);
+            }
+            SelectObject(m, ob);
+            DeleteObject(b);
+            DeleteDC(m);
+            ReleaseDC(NULL, sdc);
+            CHECK(68, in[0] != in[1] && out[0] == out[1], "the arrow of SHGFI_LINKOVERLAY", 0);
+            CHECK(68, in[2] == in[1] && out[2] == out[1], "a shortcut's icon", 0);
+            CHECK(68, in[3] == in[2] && out[3] == out[2], "a shortcut's icon with SHGFI_LINKOVERLAY", 0);
+        }
         memset(top, 0, sizeof top);
         snprintf(top, MAX_PATH, "%s\\APTGRP", prg);
         SHFILEOPSTRUCTA op;
