@@ -12,7 +12,12 @@
 
 /* A live region with no owner is shared. It survives the creator and
  * another process can query, commit and release it at the same address. */
-struct region { u32 base, size, handle; struct proc *owner; DWORD prot; };
+struct region {
+    u32 base, size, handle;
+    struct proc *owner;
+    DWORD prot;
+    u8 watch;                       /* reserved with MEM_WRITE_WATCH */
+};
 static struct dyntab rg_tab = DYNTAB_INIT(struct region, MAX_REGIONS);
 static u32 rg_top;                  /* no region from here on was ever used */
 #define regions ((struct region *)rg_tab.base)
@@ -25,14 +30,15 @@ LOCALCALL void mem_proc_end(struct proc *p)
             regions[i].size = 0, regions[i].owner = NULL;
 }
 
-static struct region *region_of(u32 a)
+static struct region *region_in(const struct proc *p, u32 a)
 {
     for (u32 i = 0; i < rg_top; i++)
-        if (regions[i].size && (!regions[i].owner || regions[i].owner == cur) &&
+        if (regions[i].size && (!regions[i].owner || regions[i].owner == p) &&
             a >= regions[i].base && a < regions[i].base + regions[i].size)
             return &regions[i];
     return NULL;
 }
+static struct region *region_of(u32 a) { return region_in(cur, a); }
 
 static u32 va_block(u32 a, u32 len, DWORD type, u32 *h)
 {
@@ -83,9 +89,9 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
 {
     if (type & MEM_COMMIT)
         MAKE_ROOM(size);
-    /* write watches, physical and large pages are Windows 2000's and
-     * later: Windows 98 refuses them */
-    if (!size || (type & (MEM_WRITE_WATCH | MEM_PHYSICAL | MEM_LARGE_PAGES))) {
+    /* physical and large pages are Windows 2000's and later: Windows 98
+     * refuses them */
+    if (!size || (type & (MEM_PHYSICAL | MEM_LARGE_PAGES))) {
         SETERR(ERROR_INVALID_PARAMETER);
         return NULL;
     }
@@ -98,6 +104,10 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
             return NULL;
         }
         if (g) {                        /* inside a reservation */
+            if (type & MEM_WRITE_WATCH) {   /* only with a new one */
+                SETERR(ERROR_INVALID_PARAMETER);
+                return NULL;
+            }
             if (size > g->base + g->size - (u32)addr) {
                 SETERR(ERROR_INVALID_ADDRESS);
                 return NULL;
@@ -151,6 +161,7 @@ EXPORT LPVOID WINAPI VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD pr
     g->handle = h;
     g->owner = shared ? NULL : cur;
     g->prot = prot;
+    g->watch = (type & MEM_WRITE_WATCH) != 0;
     return (LPVOID)b;
 }
 
@@ -195,32 +206,136 @@ EXPORT BOOL WINAPI VirtualProtect(LPVOID a, SIZE_T n, DWORD prot, PDWORD old)
     return TRUE;
 }
 
+/* The pages of a reservation made with MEM_WRITE_WATCH that were written
+ * to (Windows 98 SE has it, tools/apiprobe, group "memory"); the CPU's
+ * dirty bits tell. Both return 0, for memory without a watch as well, and
+ * -1 where nothing is allocated. */
+static int watched(u32 a, SIZE_T n, u32 *pages)
+{
+    struct region *g = region_of(a);
+    MEMORY_BASIC_INFORMATION mi;
+    *pages = 0;
+    if (!g)
+        return VirtualQuery((LPCVOID)a, &mi, sizeof mi) && mi.State != MEM_FREE;
+    if (g->watch && n) {
+        if (n > g->base + g->size - a)
+            n = g->base + g->size - a;
+        *pages = ((a & 0xFFF) + n + 0xFFF) >> 12;
+    }
+    return 1;
+}
+
+EXPORT UINT WINAPI GetWriteWatch(DWORD flags, PVOID addr, SIZE_T n, PVOID *at, ULONG_PTR *count, PULONG gran)
+{
+    u32 b = (u32)addr & ~0xFFFu, pages, reset = flags & WRITE_WATCH_FLAG_RESET, room, to = (u32)at;
+    if (!count || !gran)
+        return 0;
+    if (!at)
+        return ERROR_INVALID_PARAMETER;
+    if (!watched((u32)addr, n, &pages))
+        return (UINT)-1;
+    room = *count;
+    if (!pages || !room || k32_vcall(W98RW_WRITE_WATCH, &b, &pages, &reset, &room, &to))
+        pages = 0;
+    *count = pages;
+    *gran = 0x1000;
+    return 0;
+}
+
+EXPORT UINT WINAPI ResetWriteWatch(LPVOID addr, SIZE_T n)
+{
+    u32 b = (u32)addr & ~0xFFFu, pages, reset = 1, room = ~0u;
+    if (!watched((u32)addr, n, &pages))
+        return (UINT)-1;
+    if (pages)
+        k32_vcall(W98RW_WRITE_WATCH, &b, &pages, &reset, &room, NULL);
+    return 0;
+}
+
+/* a process that runs, from its handle; NULL: err is set */
+static struct proc *proc_running(HANDLE h, DWORD err)
+{
+    struct proc *p = h == GetCurrentProcess() ? cur : h_get(h, H_PROC) ? proc_of(h) : NULL;
+    if (p && p->state == P_RUN && p->as_live)
+        return p;
+    SETERR(err);
+    return NULL;
+}
+
+/* the image of p at address a: 1 and its base and size */
+static int image_at(struct proc *p, u32 a, u32 *base, u32 *size)
+{
+    static struct module copy;          /* another process's records are in its address space */
+    int own = p == cur;
+    for (struct module *m = own ? mod_first() : p->mods, *next; m; m = next) {
+        struct module *x = m;
+        if (own)
+            next = mod_next(m);
+        else {
+            if ((u32)m < SHARED_ARENA) {
+                if (!remote_module(p, m, &copy))
+                    return 0;
+                x = &copy;
+            }
+            next = x->next ? x->next : x->shared ? NULL : shared_mods;
+        }
+        if (a >= x->base && a < x->base + x->size) {
+            *base = x->base;
+            *size = x->size;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static SIZE_T query(struct proc *p, LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_T len);
+
 EXPORT SIZE_T WINAPI VirtualQuery(LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_T len)
+{
+    return query(cur, a, mi, len);
+}
+
+EXPORT SIZE_T WINAPI VirtualQueryEx(HANDLE h, LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_T len)
+{
+    struct proc *p = proc_running(h, ERROR_INVALID_HANDLE);
+    return p ? query(p, a, mi, len) : 0;
+}
+
+/* like VirtualProtect: nothing of a page's protection changes */
+EXPORT BOOL WINAPI VirtualProtectEx(HANDLE h, LPVOID a, SIZE_T n, DWORD prot, PDWORD old)
+{
+    struct proc *p = proc_running(h, ERROR_INVALID_PARAMETER);
+    if (p == cur)
+        return VirtualProtect(a, n, prot, old);
+    if (p && old)
+        *old = PAGE_EXECUTE_READWRITE;
+    return p != NULL;
+}
+
+static SIZE_T query(struct proc *who, LPCVOID a, PMEMORY_BASIC_INFORMATION mi, SIZE_T len)
 {
     if (len < sizeof *mi)
         return 0;
     memset(mi, 0, sizeof *mi);
     u32 p = (u32)a & ~0xFFFu;
     mi->BaseAddress = (PVOID)p;
-    struct region *g = region_of(p);
-    struct module *m = NULL;
-    for (struct module *x = mod_first(); x; x = mod_next(x))
-        if (p >= x->base && p < x->base + x->size)
-            m = x;
+    struct region *g = region_in(who, p);
+    u32 mb = 0, ms = 0;
+    int m = image_at(who, p, &mb, &ms);
     /* memory KERNEL32 took for itself (heaps, stacks, views): the kernel's
      * block that holds it, or the free range there */
-    u32 kb = p, ksize = 0, held = 0;
-    if (!g && !m && k32_have_vendor() && k32_vcall(W98RW_QUERY_BLOCK, &kb, &ksize, &held, NULL, NULL))
+    u32 kb = p, ksize = 0, held = 0, as = who == cur ? 0 : who->as + 1;
+    if (!g && !m && k32_have_vendor() && k32_vcall(W98RW_QUERY_BLOCK, &kb, &ksize, &held, &as, NULL))
         ksize = 0;
     if (g || m || held) {
-        u32 b = g ? g->base : m ? m->base : kb, s = g ? g->size : m ? m->size : ksize;
+        u32 b = g ? g->base : m ? mb : kb, s = g ? g->size : m ? ms : ksize;
         mi->AllocationBase = (PVOID)b;
         mi->RegionSize = b + s - p;
         mi->State = MEM_COMMIT;
         mi->Protect = mi->AllocationProtect = PAGE_EXECUTE_READWRITE;
         if (g)
             mi->Protect = mi->AllocationProtect = g->prot;
-        if ((g && !g->owner) || (!g && !m)) {
+        if ((g && !g->owner) || (!g && !m && (who == cur || p >= SHARED_ARENA))) {
             /* consecutive pages of the same commit state */
             u32 at = p, pages = mi->RegionSize >> 12, committed = 0;
             if (k32_have_vendor() && !k32_vcall(W98RW_QUERY_COMMIT, &at, &pages, &committed, NULL, NULL)) {

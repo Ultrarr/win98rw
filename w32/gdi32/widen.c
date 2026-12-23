@@ -19,6 +19,7 @@
 struct nib {
     int w, n, round;                        /* round: cap and join both use the nib */
     int cap, join;
+    double blunt;                           /* 1 + the cosine of the sharpest corner that gets a point */
     struct { int x, y, ix, iy, twice; } p[NIB_MAX];
 };
 
@@ -275,9 +276,10 @@ static void put_join(struct outline *o, const struct nib *b, POINT c, POINT d1, 
     } else if (b->join == PS_JOIN_ROUND) {
         put_between(o, b, c, u, v);
     } else if (b->join == PS_JOIN_MITER && turn != 0) {
-        /* where the two outer sides meet, up to ten half widths away */
+        /* where the two outer sides meet, as far away as the
+         * miter limit lets it be (10: at a cosine of -0.98) */
         double cosine = ((double)d1.x * d2.x + (double)d1.y * d2.y) / (length(d1) * length(d2));
-        if (1 + cosine >= 0.02) {
+        if (1 + cosine >= b->blunt) {
             POINT a = back ? d2 : d1, z = back ? d1 : d2;
             double k = ((double)(v.x - u.x) * z.y - (double)(v.y - u.y) * z.x) / cross_(a, z);
             put(o, c, near_(u.x + k * a.x), near_(u.y + k * a.y));
@@ -294,8 +296,9 @@ static POINT towards(const POINT *p, int i, int n)
 }
 
 /* The figure p (n points; they are changed) as a pen w pixels wide covers
- * it, added to g. ext: the pen's cap and join. 0: out of memory */
-int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext)
+ * it, added to g. ext: the pen's cap and join; miter:
+ * the DC's miter limit. 0: out of memory */
+int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext, FLOAT miter)
 {
     struct nib b;
     struct outline o = { g, 1, 1 };
@@ -309,6 +312,7 @@ int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext)
     b.w = w;
     b.cap = (int)(ext & PS_ENDCAP_MASK);
     b.join = (int)(ext & PS_JOIN_MASK);
+    b.blunt = 2 / ((double)miter * miter);
     b.round = b.cap == PS_ENDCAP_ROUND && b.join == PS_JOIN_ROUND;
     if (w <= 6)
         nib_small(&b);

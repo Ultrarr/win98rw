@@ -57,6 +57,22 @@ EXPORT BOOL WINAPI CreateDirectoryA(LPCSTR n, LPSECURITY_ATTRIBUTES sa)
     SETERR(e == ERROR_ACCESS_DENIED && GetFileAttributesA(n) != INVALID_FILE_ATTRIBUTES ? ERROR_ALREADY_EXISTS : e);
     return FALSE;
 }
+
+/* a new directory with the attributes of another file or directory */
+EXPORT BOOL WINAPI CreateDirectoryExA(LPCSTR like, LPCSTR n, LPSECURITY_ATTRIBUTES sa)
+{
+    if (!like || !n) {
+        SETERR(ERROR_BAD_PATHNAME);
+        return FALSE;
+    }
+    DWORD at = GetFileAttributesA(like), keep = FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM;
+    if (at == INVALID_FILE_ATTRIBUTES || !CreateDirectoryA(n, sa))
+        return FALSE;
+    if (at & keep)
+        SetFileAttributesA(n, at & keep);
+    return TRUE;
+}
+
 /* DOS keeps a drive's current directory: it is not removed (error 10h,
  * ERROR_CURRENT_DIRECTORY), RemoveDirectory(".") included */
 EXPORT BOOL WINAPI RemoveDirectoryA(LPCSTR n)
@@ -426,7 +442,7 @@ static DWORD drives_ioctl(void)
  * INT 21h AH=52h; LASTDRIVE entries of 58h bytes) have a flags word at
  * 43h whose top two bits say that the drive is a disk or a redirector's.
  * ~0 when the table is not where DOS 4 and later keep it. */
-static DWORD drives_cds(void)
+static const u8 *drive_entry(u32 d)
 {
     static const u8 *lol;
     static int asked;
@@ -438,16 +454,21 @@ static DWORD drives_cds(void)
             lol = rm_ptr(r.es, r.ebx);
     }
     if (!lol)
-        return ~0u;
+        return NULL;
     u32 off = *(const u16 *)(lol + 0x16), seg = *(const u16 *)(lol + 0x18), last = lol[0x21];
-    if ((!seg && !off) || last < 3 || last > 26)
-        return ~0u;
-    const u8 *cds = rm_ptr(seg, off);
+    if ((!seg && !off) || last < 3 || last > 26 || d >= last)
+        return NULL;
+    return (const u8 *)rm_ptr(seg, off) + d * 0x58;
+}
+
+static DWORD drives_cds(void)
+{
+    const u8 *e;
     DWORD mask = 0;
-    for (u32 d = 2; d < last; d++)
-        if (*(const u16 *)(cds + d * 0x58 + 0x43) & 0xC000)
+    for (u32 d = 2; (e = drive_entry(d)) != NULL; d++)
+        if (*(const u16 *)(e + 0x43) & 0xC000)
             mask |= 1u << d;
-    return mask;
+    return mask ? mask : ~0u;
 }
 
 /* A: and B: only when the BIOS reports floppies (the equipment word at
@@ -468,6 +489,52 @@ EXPORT DWORD WINAPI GetLogicalDrives(void)
     if (!cds_ok)
         cds_ok = c == m ? 1 : -1;
     return mask | m;
+}
+
+/* what SUBST made drive d (0: A:) of, into to ("": it is no such drive):
+ * its entry in DOS's table has the whole path, up to its root */
+static void drive_subst(u32 d, char *to, u32 size)
+{
+    const u8 *e = drive_entry(d);
+    u32 n = e && (*(const u16 *)(e + 0x43) & 0x1000) ? *(const u16 *)(e + 0x4F) : 0;
+    if (n >= size)
+        n = 0;
+    memcpy(to, e, n);
+    to[n] = 0;
+    if (n == 2)
+        lstrcatA(to, "\\");
+}
+
+/* The name of a DOS device or drive: itself, or the directory a SUBST
+ * drive stands for. Unlike Windows NT's the count leaves out the closing
+ * zero, and there is no list of all names. */
+EXPORT DWORD WINAPI QueryDosDeviceA(LPCSTR name, LPSTR out, DWORD n)
+{
+    char to[MAX_PATH] = "";
+    if (!name) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    u32 len = strlen(name), c = (u32)(name[0] | 0x20) - 'a';
+    if (len == 2 && name[1] == ':' && c < 26 && (GetLogicalDrives() & 1u << c)) {
+        drive_subst(c, to, sizeof to);
+        if (!to[0])
+            strcpy_(to, name);
+    } else if (len == 4 && name[3] >= '1' && name[3] <= '4') {
+        /* the ports the BIOS found: 0040:0000 COM1-COM4, 0008 LPT1-LPT3 */
+        const u16 *port = (const u16 *)rm_ptr(0x40, 0);
+        char dev[4] = { (char)(name[0] & ~0x20), (char)(name[1] & ~0x20), (char)(name[2] & ~0x20), 0 };
+        u32 i = (u32)name[3] - '1';
+        if ((!stricmp_(dev, "COM") && port[i]) || (!stricmp_(dev, "LPT") && i < 3 && port[4 + i]))
+            strcpy_(to, name);
+    }
+    len = strlen(to);
+    if (!len || len >= n) {
+        SETERR(len ? ERROR_INSUFFICIENT_BUFFER : ERROR_FILE_NOT_FOUND);
+        return 0;
+    }
+    strcpy_(out, to);
+    return len;
 }
 
 static BOOL free_space(LPCSTR root, LPDWORD spc, LPDWORD bps, LPDWORD freec, LPDWORD totc, u32 wait)

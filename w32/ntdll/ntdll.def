@@ -5,7 +5,7 @@ DbgBreakPoint = DbgBreakPoint@0
 DbgPrint
 DbgPrompt = DbgPrompt@12
 IoUnregisterDeviceInterface = IoUnregisterDeviceInterface@4
-NtCreateFile = NtCreateFile@44
+NtCreateFile = KERNEL32.K32_NtCreateFile
 NtCurrentTeb = NtCurrentTeb@0
 NtGetDevnodeFromFileHandle = NtGetDevnodeFromFileHandle@8
 NtInitiatePowerAction = NtInitiatePowerAction@16
@@ -41,7 +41,7 @@ RtlLargeIntegerShiftLeft = RtlLargeIntegerShiftLeft@12
 RtlLargeIntegerShiftRight = RtlLargeIntegerShiftRight@12
 RtlLargeIntegerSubtract = RtlLargeIntegerSubtract@16
 RtlMultiByteToUnicodeN = RtlMultiByteToUnicodeN@20
-RtlNtStatusToDosError = RtlNtStatusToDosError@4
+RtlNtStatusToDosError = KERNEL32.K32_RtlNtStatusToDosError
 RtlReAllocateHeap = RtlReAllocateHeap@16
 RtlSetHandleValueHeap = RtlSetHandleValueHeap@16
 RtlSizeHeap = RtlSizeHeap@12

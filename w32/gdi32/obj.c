@@ -668,6 +668,7 @@ static void dc_defaults(struct dc *d)
     d->mapmode = MM_TEXT;
     d->wex = d->wey = d->vex = d->vey = 1;
     d->polyfill = ALTERNATE;
+    d->miter = 10;
 }
 
 static HDC dc_new(struct surf *s, int type)
@@ -859,7 +860,7 @@ EXPORT_TURN BOOL WINAPI DeleteObject(HGDIOBJ h)
 {
     GDI_TURN;
     struct gobj *o = obj_get(h, 0);
-    if (!o || o->type == O_DC || o->type == O_MEMDC || o->type == O_EMF || o->type == O_WMF)
+    if (!o || o->type == O_DC || o->type == O_MEMDC || o->type == O_EMF || o->type == O_WMF || o->type == O_CSPACE)
         return FALSE;
     if (o->stock)
         return TRUE;
@@ -926,6 +927,9 @@ EXPORT int WINAPI GetObjectA(HGDIOBJ h, int n, void *out)
     if (out && (n < 0 || IsBadWritePtr(out, n ? (UINT_PTR)n : 1)))
         return 0;
     switch (o->type) {
+    case O_CSPACE:
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
     case O_PEN: {
         LOGPEN l;
         l.lopnStyle = (UINT)o->u.pen.style; l.lopnWidth.x = o->u.pen.width; l.lopnWidth.y = o->u.pen.wy; l.lopnColor = o->u.pen.color;

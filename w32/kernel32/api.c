@@ -62,6 +62,7 @@ void api_proc_end(struct proc *p)
         cwd_owner = NULL;           /* DOS stays in a directory nobody claims */
     map_proc_end(p);
     mem_proc_end(p);
+    thunk_proc_end(p);
     for (u32 i = 4; i < h_top; i++)
         if (handles[i].type != H_FREE && handles[i].owner == (u8)(p - procs)) {
             if (handles[i].type == H_FIND)

@@ -175,6 +175,8 @@ struct proc {
     STARTUPINFOA *si;
     DWORD si_left;              /* STARTF_* its windows have not used yet (W98RW_StartUse) */
     u8 con_title;               /* lpTitle names the console, if it is a console program */
+    u8 console;                 /* its EXE is a console program */
+    u8 service;                 /* RegisterServiceProcess */
     u32 version;                /* the Windows its EXE is made for, major.minor (GetProcessVersion) */
     char cmdline[300];
     WCHAR *cmdline_w;           /* GetCommandLineW's copy, in the process heap; NULL: not asked yet */
@@ -256,6 +258,7 @@ struct thread {
     u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_wake) */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
     u32 stack_h;                /* its own stack (CreateThread), freed when it ends */
+    u32 fiber_h;                /* the stack of the fiber it runs, if not its own (fiber.c) */
     u32 stack_end;              /* the lowest address its stack may get to, with the guard open (stack_open) */
     u32 stack_guard;            /* the same while the guard is closed, else 0 */
     u32 dr[6];                  /* DR0-DR3, DR6, DR7 as SetThreadContext left them (not in the CPU) */
@@ -297,6 +300,8 @@ u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle);
 #define STACK_SPARE 0x8000u         /* what of it the thread gets when the guard opens */
 #define STACK_GUARD (STACK_SPARE + 0x2000u)     /* the closed part: that and the last two pages */
 void stack_close(struct thread *t);
+u32 stack_close_at(u32 end);
+u32 fiber_stack(u32 size, u32 *handle);     /* linear or 0 */
 int stack_open(struct thread *t);
 void stack_guard_again(u32 a);
 void k32_wait_stopped(DWORD tid);           /* proc.c: until that thread has ended; no sent messages are taken */
@@ -332,6 +337,8 @@ int pe_file_pages(void);                    /* pe.c: W98RW_FILEPAGES is not OFF 
 u32 k32_kio_handle(HANDLE h);               /* file.c: the kernel's handle behind a file handle, 0 if DOS has it */
 int k32_have_vendor(void);
 extern u32 k32_cpu_sig, k32_cpu_features;   /* loader's CPUID.1 EAX and EDX, or zero */
+u32 k32_kcall(u32 fn, const u32 *args);     /* proc.c: the kernel's registry; a Win32 error code */
+u32 k32_reg_set(HKEY root, const char *key, const char *name, const char *v);     /* sys98.c: a REG_SZ value; 0 or the error */
 int k32_reg_str(HKEY root, const char *key, const char *name, char *out, u32 n);   /* nls.c: a REG_SZ value */
 /* nls.c: a win98rw setting, HKLM\\Software\\win98rw\\Settings (a string or a
  * DWORD as decimal); docs/SETTINGS.md */
@@ -412,6 +419,7 @@ static inline struct hobj *h_get(HANDLE h, u8 type)
 }
 LOCALCALL void snap_free(u32 i);              /* toolhelp.c: CloseHandle on a snapshot */
 LOCALCALL void mem_proc_end(struct proc *p);  /* mem.c: a process's VirtualAlloc reservations */
+LOCALCALL void thunk_proc_end(struct proc *p);    /* thunk16.c: its modules' 16-bit handles */
 LOCALCALL DWORD dos_err(u32 ax);              /* file.c: the Win32 error of a DOS error */
 LOCALCALL BOOL profile_io(HANDLE h, void *buf, DWORD size, int write);
 LOCALCALL void file_reap_io(struct thread *t);
@@ -441,6 +449,7 @@ BOOL slot_write(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put, LPOVERLAPPED ov);
 void pipe_addref(u16 ref);                 /* pipe.c */
 void pipe_release(u16 ref);
 int pipe_is(HANDLE h);
+int pipe_name(LPCSTR name);
 BOOL pipe_read(HANDLE h, LPVOID buf, DWORD n, LPDWORD got);
 BOOL pipe_write(HANDLE h, LPCVOID buf, DWORD n, LPDWORD put);
 void k32_init_api(void);
