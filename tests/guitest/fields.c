@@ -744,7 +744,7 @@ static void breaks(void)
     put("break proc");
     put_lines(h);
     tell(h, "set", EM_SETWORDBREAKPROC, 0, (LPARAM)by_dash);
-    put_n(" %d", (EDITWORDBREAKPROCA)ask(h, EM_GETWORDBREAKPROC, 0, 0) == by_dash, 0);
+    put_n(" %d", !ask(h, EM_GETWORDBREAKPROC, 0, 0), 0);     /* SE answers with an address of its own */
     put_lines(h);
     ask(h, WM_SETTEXT, 0, (LPARAM)"ab-cd-ef gh ij-kl");
     put_lines(h);
@@ -1371,6 +1371,205 @@ static void breaks_and_caret(void)
     group("caret at a break", 0x47A7217);
 }
 
+/* what is selected and on which side the caret stands */
+static void put_sel(HWND h)
+{
+    DWORD lo = 0, hi = 0;
+    POINT p = { 0, 0 };
+    ask(h, EM_GETSEL, (WPARAM)&lo, (LPARAM)&hi);
+    GetCaretPos(&p);
+    put_n(" %d-%d", (int)lo, (int)hi);
+    if (p.x < 0)
+        put(" hidden");
+    else
+        put_n("@%d,%d", (int)p.x / cw, (int)p.y / lh);
+}
+static void key_with(HWND h, int vk, int shift, int ctrl)
+{
+    BYTE ks[256];
+    GetKeyboardState(ks);
+    ks[VK_SHIFT] = shift ? 0x80 : 0;
+    ks[VK_CONTROL] = ctrl ? 0x80 : 0;
+    SetKeyboardState(ks);
+    ask(h, WM_KEYDOWN, (WPARAM)vk, 1);
+    ks[VK_SHIFT] = ks[VK_CONTROL] = 0;
+    SetKeyboardState(ks);
+}
+/* the middle of a character's left half, or right of the end */
+static LPARAM point_of(HWND h, int pos)
+{
+    LRESULT r = ask(h, EM_POSFROMCHAR, (WPARAM)pos, 0);
+    if (r == -1) {
+        r = ask(h, EM_POSFROMCHAR, (WPARAM)(pos - 1), 0);
+        if (r == -1)
+            r = 0;
+        r += cw;
+    }
+    return r + MAKELONG(2, 3);
+}
+
+/* Words: a double click, the mouse moved on after it, and the arrows with
+ * Ctrl, from every position; the arrows with a selection. */
+static void words(void)
+{
+    static const struct { const char *text; DWORD style; int cells; } t[] = {
+        { "one  two, three.four   (five) six_7 -8  ", ES_AUTOHSCROLL, 45 },
+        { "  a\xE9\xFF\x9A \xCF\xF0\xE8 \xA0 b\xD7" "c", ES_AUTOHSCROLL, 45 },
+        { "", ES_AUTOHSCROLL, 20 },
+        { "    ", ES_AUTOHSCROLL, 20 },
+        { "pass word", ES_AUTOHSCROLL | ES_PASSWORD, 20 },
+        { "one two  \r\nthree\t four\r\n\r\n  five", ES_MULTILINE | ES_AUTOHSCROLL, 45 },
+        { "one two   three four, five  sixseven eight", ES_MULTILINE, 11 },
+        { "abcdefghijklmnop  q", ES_MULTILINE, 6 },
+        { "one\rtwo\nsix \r\r\nten", ES_MULTILINE, 12 },
+        { "a\r\nb c\r\n\r\nd  e\r\n", ES_MULTILINE, 12 },
+        { "a\r\nb c\r\r d", 0, 40 },
+    };
+    static const int arrows[] = { VK_LEFT, VK_RIGHT, VK_HOME, VK_END, VK_UP, VK_DOWN };
+    for (int k = 0; k < (int)(sizeof t / sizeof *t); k++) {
+        HWND h = fixed(0, t[k].style | WS_VISIBLE, cw * t[k].cells, lh * 8, t[k].text);
+        int n = lstrlenA(t[k].text);
+        SetFocus(h);
+        put_n("text %d", k, 0);
+        end_rec();
+        for (int p = 0; p <= n; p++) {
+            LPARAM at = point_of(h, p);
+            put_n("double click %d", p, 0);
+            ask(h, EM_SETSEL, 0, 0);
+            ask(h, WM_LBUTTONDOWN, MK_LBUTTON, at);
+            ask(h, WM_LBUTTONUP, 0, at);
+            ask(h, WM_LBUTTONDBLCLK, MK_LBUTTON, at);
+            put_sel(h);
+            ask(h, WM_MOUSEMOVE, MK_LBUTTON, at);
+            put_sel(h);
+            ask(h, WM_LBUTTONUP, 0, at);
+            put_sel(h);
+            key_with(h, VK_RIGHT, 1, 0);
+            put_sel(h);
+            end_rec();
+        }
+        for (int y = 0; y < 5; y++) {
+            LPARAM at = MAKELPARAM(cw * t[k].cells - 2, y * lh + 3);
+            put_n("double click right of line %d", y, 0);
+            ask(h, EM_SETSEL, 0, 0);
+            ask(h, WM_LBUTTONDBLCLK, MK_LBUTTON, at);
+            put_sel(h);
+            ask(h, WM_LBUTTONUP, 0, at);
+            end_rec();
+        }
+        for (int p = 0; p <= n; p += 6)
+            for (int q = 0; q <= n; q += 5) {
+                ask(h, WM_LBUTTONDBLCLK, MK_LBUTTON, point_of(h, p));
+                ask(h, WM_MOUSEMOVE, MK_LBUTTON, point_of(h, q));
+                put_n("drag %d to %d", p, q);
+                put_sel(h);
+                ask(h, WM_LBUTTONUP, 0, point_of(h, q));
+                ask(h, WM_LBUTTONDOWN, MK_LBUTTON | MK_SHIFT, point_of(h, n / 2 - (n > 1)));
+                ask(h, WM_LBUTTONUP, 0, point_of(h, n / 2 - (n > 1)));
+                put_sel(h);
+                end_rec();
+            }
+        for (int p = 0; p <= n; p++) {
+            put_n("ctrl from %d", p, 0);
+            for (int a = 0; a < 4; a++) {
+                ask(h, EM_SETSEL, (WPARAM)p, p);
+                key_with(h, arrows[a / 2], a & 1, 1);
+                put_sel(h);
+            }
+            end_rec();
+        }
+        for (int back = 0; back < 2; back++)
+            for (int shift = 0; shift < 4; shift++) {
+                put_n("selected, back %d keys %d", back, shift);
+                for (int a = 0; a < 6; a++) {
+                    int p = n < (back ? 7 : 4) ? n : back ? 7 : 4;
+                    ask(h, EM_SETSEL, (WPARAM)p, p);
+                    for (int i = 0; i < 3; i++)
+                        key_with(h, back ? VK_LEFT : VK_RIGHT, 1, 0);
+                    put_sel(h);
+                    put(">");
+                    key_with(h, arrows[a], shift & 1, shift >> 1);
+                    put_sel(h);
+                }
+                end_rec();
+            }
+        ask(h, EM_SETSEL, 0, -1);
+        put("all");
+        put_sel(h);
+        key_with(h, VK_LEFT, 0, 0);
+        put_sel(h);
+        ask(h, EM_SETSEL, 0, -1);
+        key_with(h, VK_RIGHT, 0, 0);
+        put_sel(h);
+        end_rec();
+        SetFocus(top);
+        DestroyWindow(h);
+    }
+    group("words", 0xB9D2EF93);
+}
+
+/* EM_SETWORDBREAKPROC: when a program's function is asked, and how the
+ * answers are used */
+static int nasked, say_no;
+static int CALLBACK word_proc(LPSTR s, int at, int n, int code)
+{
+    if (nasked++ < 12) {
+        put_n(" %c%d", code == WB_LEFT ? 'l' : code == WB_RIGHT ? 'r' : code == WB_ISDELIMITER ? 'd' : '0' + code, at);
+        put_n("/%d", n, 0);
+    }
+    if (say_no)
+        return 0;
+    if (code == WB_ISDELIMITER)
+        return s[at] == 'x';
+    if (code == WB_LEFT) {
+        while (at > 0 && s[at - 1] != 'x')
+            at--;
+        return at;
+    }
+    while (at < n && s[at] != 'x')
+        at++;
+    return at < n ? at + 1 : at;
+}
+static void own_words(void)
+{
+    static const char text[] = "one twoxthree xfour fivexx six";
+    for (int k = 0; k < 6; k++) {
+        HWND h = fixed(0, (k & 1 ? ES_MULTILINE : ES_AUTOHSCROLL) | WS_VISIBLE, cw * (k & 1 ? 12 : 40), lh * 8, text);
+        SetFocus(h);
+        put_n("proc %d: get %d", k, (int)ask(h, EM_GETWORDBREAKPROC, 0, 0) != 0);
+        say_no = k / 2 == 1;
+        nasked = 0;
+        put_n(" set %d", (int)ask(h, EM_SETWORDBREAKPROC, 0, k / 2 == 2 ? 0 : (LPARAM)word_proc), 0);
+        put_n(" get %d", ask(h, EM_GETWORDBREAKPROC, 0, 0) != 0, 0);   /* SE has its own address for it */
+        end_rec();
+        nasked = 0;
+        SetWindowTextA(h, text);
+        put("text");
+        if (k & 1)
+            put_lines(h);
+        end_rec();
+        for (int p = 0; p <= (int)sizeof text - 1; p += 3) {
+            nasked = 0;
+            put_n("double click %d", p, 0);
+            ask(h, WM_LBUTTONDBLCLK, MK_LBUTTON, point_of(h, p));
+            ask(h, WM_LBUTTONUP, 0, point_of(h, p));
+            put_sel(h);
+            end_rec();
+            for (int a = 0; a < 2; a++) {
+                nasked = 0;
+                put_n(a ? "ctrl right %d" : "ctrl left %d", p, 0);
+                ask(h, EM_SETSEL, (WPARAM)p, p);
+                key_with(h, a ? VK_RIGHT : VK_LEFT, 0, 1);
+                put_sel(h);
+                end_rec();
+            }
+        }
+        SetFocus(top);
+        DestroyWindow(h);
+    }
+    group("own words", 0xBFD275A0);
+}
+
 #ifdef FIELDS_MAIN
 /* margins from the font: raw numbers, the fonts differ between systems */
 static void font_margins(void)
@@ -1482,6 +1681,8 @@ void test_fields(void)
     narrow();
     steps();
     breaks_and_caret();
+    words();
+    own_words();
 #ifdef FIELDS_MAIN
     font_margins();
 #endif
