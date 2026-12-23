@@ -65,6 +65,59 @@ LBA 63. No Windows driver is needed.
 The local pmmx build on QEMU 11.1.93 (Pentium III, 64 MiB, two IDE
 disks) passed both boots. On a blank second FAT16 partition with four
 sectors per cluster, dosfstools 4.2 reported four files, 38 clusters
-and exit status zero. Mtools 4.0.47 read the names and data. This
-covers FAT16 on the kernel ATA port. FAT12, FAT32, removable media
-and the Windows 98 disk driver stack remain separate checks.
+and exit status zero. Mtools 4.0.47 read the names and data.
+
+## FAT12 and FAT32
+
+[`scripts/fatvol.sh`](../../scripts/fatvol.sh) makes a blank second disk,
+boots twice and runs `fsck.fat -n` after each boot. The first boot runs
+`FATDOS /T`, `FATW32 /T`, `FATDOS /T F` and `FATVOL /T D: W`, the second
+`FATDOS /T R`, `FATW32 /T R` and `FATVOL /T D: R`. The disks are 12 MiB of
+FAT12 (3007 clusters of 4 KiB), 64 MiB of FAT16 and 40 MiB of FAT32
+(80297 clusters of 512 bytes). CI runs FAT12 and FAT32 with the kernel's
+own file system and with the FSD (`fatvol-*` in the main and system
+groups).
+
+[FATVOL.EXE](../../tests/fatvol.c) and [FATDOS.COM](../../tests/fatdos.asm)
+print facts about the volume and run on Windows 98 SE as well. They cover
+the aliases of awkward names, 300 files in one directory, holes, moved
+trees, case changes, creation and access times, a full root directory and
+a full disk, from Win32 and from DOS. On 2026-12-23 the output was equal
+to that of SE (QuickInstall micro, QEMU 8.2.2) with code pages 1252 and
+437, for FAT12, FAT16 and FAT32 and for each of these:
+
+- the kernel's own file system,
+- the built-in FSD (`W98RW_FATFSD=D`),
+- the stock VFAT (`VFAT=` in the script).
+
+The only difference is the two clusters of the `RECYCLED` folder SE makes,
+which moves the free counts and what fits by the same amount. `fsck.fat`
+found nothing on any of the disks. Filling the FAT32 disk takes
+VFAT 14 s, most of them idle, against about 2 s for the kernel's own file
+system. The cause is not known yet. A 300 MiB FAT32 disk with 8 KiB
+clusters gives equal sizes too.
+
+What the comparison settled, for all three:
+
+- A write that does not fit writes nothing: the count is 0 and there is
+  no error, from DOS and Win32. Extending a file by its length fails
+  with error 112 (DOS 27h, 39).
+- A full root directory of FAT12 and FAT16 answers error 82 to a new
+  file and 5 to a new directory. A new directory on a full disk answers
+  112. DOS programs get 5 for all of them.
+- INT 21h AX=7303h gives the real clusters. GetDiskFreeSpace and AH=36h
+  join clusters until their number fits in 16 bits. GetDiskFreeSpaceEx is
+  exact.
+- `Mixed.Txt` has the alias `MIXED.TXT`, and `UPPER.TXT` has none (an
+  empty alternate name). Leading periods do not count in an alias.
+- GetVolumeInformation answers `FAT` or `FAT32`, flags 4006h and the
+  serial number of the boot sector.
+
+The Windows 98 disk stack: `IOSUBSYS="ESDI_506.PDR DISKTSD.VXD
+VOLTRACK.VXD"` with `VFAT=` passes on all three FAT types, as do
+`DISKTSD.VXD` with `DISKVSD.VXD`. Use copies of the driver files. The
+kernel keeps the hard disk's channel, so the requests go through DISKTSD
+to the kernel's port driver. A USB stick (QEMU `usb-storage`,
+`removable=on`) with FAT12 and FAT32 passes the same programs on the
+kernel's own file system. A removable disk served by an FSD is
+[G04b](../plan/vxd.md#g-storage-and-driver-packs).

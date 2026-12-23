@@ -2195,6 +2195,8 @@ static void s_ring0_fileio(struct sregs *f)
             e = kfs_r0_rw(ih->kf, f->edx, (void *)f->esi, f->ecx, wr, &done);
         } else
             e = ifs_rw(f->ebx, f->edx, (void *)f->esi, f->ecx, wr, &done);
+        if (wr && !e && !done && f->ecx)
+            e = ih && ih->kind == 3 ? E_FULL : 0x70;    /* programs get a count of 0, ring 0 the error */
         f->ecx = done;
         if (!e)
             f->eax = done;
