@@ -85,6 +85,13 @@ void *memmove(void *d, const void *s, u32 n);
 int memcmp(const void *a, const void *b, u32 n);
 u32 strlen(const char *s);
 int stricmp_(const char *a, const char *b);
+/* the names of events, mutexes, semaphores, timers (thread.c) and file
+ * mappings (mapping.c) */
+#define OBJ_NAME 260                    /* the longest */
+int name_fits(LPCSTR name);             /* 0: too long, with the error set */
+int same_name(const char *a, const char *b);
+int obj_has_name(LPCSTR name);
+int map_has_name(LPCSTR name);
 char *strcpy_(char *d, const char *s);
 int vsnprintf_(char *buf, u32 size, const char *fmt, __builtin_va_list ap);
 

@@ -13,6 +13,8 @@ const char *err(void);
 
 void drives(void);                          /* drives.c */
 void protect(void);                         /* protect.c */
+void owner(const char *me);                 /* owner.c */
+void icons_child(void);
 void subst(void);                           /* subst.c */
 void levels(const char *me);                /* levels.c */
 void fatal(void);

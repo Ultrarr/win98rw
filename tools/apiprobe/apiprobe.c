@@ -1183,6 +1183,8 @@ void WINAPI start(void)
     }
     if (has(cmd, " /FATAL"))
         fatal();
+    if (has(cmd, " /ICONS"))
+        icons_child();
     GetModuleFileNameA(0, me, sizeof me);
     k32 = GetModuleHandleA("KERNEL32.DLL");
     gdi = GetModuleHandleA("GDI32.DLL");
@@ -1220,6 +1222,8 @@ void WINAPI start(void)
         protect();
     if (group(cmd, "drives"))
         drives();
+    if (group(cmd, "owner"))
+        owner(me);
     if (group(cmd, "subst"))
         subst();
     if (group(cmd, "levels"))

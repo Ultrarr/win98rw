@@ -185,8 +185,8 @@ Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
 in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
 the main run and in `make test-apis`. Without switches it also writes
 `C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
-`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `subst`, `levels`,
-`settings`, `fibers`)
+`gdi`, `colours`, `fot`, `files`, `protect`, `drives`, `owner`, `subst`,
+`levels`, `settings`, `fibers`)
 run only those. `subst` also starts `APIPROBD.COM`, which has to lie next
 to it (both in the root of C: or on the `PATH`).
 Remake the file after a deliberate change with
@@ -224,6 +224,15 @@ What SE does, beyond the documentation:
   whole system. So KERNEL32 answers for B: itself (`no_floppy_b` in
   `path.c`) and no such name reaches DOS. `LoadLibrary` of a file that is
   missing gives 1157 on any drive.
+- **Names of objects** (group `owner`). Events, mutexes, semaphores,
+  waitable timers and file mappings share their names. Upper and lower
+  case differ, a name has up to 260 characters, and a longer one gives
+  error 123. Opening a name that is not there gives 123 as well (not 2),
+  and a name of another kind of object gives 6.
+- **Icons** (group `owner`). A program can make 1000 icons and more, and
+  the icons it made with `CreateIcon` and did not destroy stay valid
+  after it ends. Ours do the same: the table of icons grows on demand, up
+  to 8192. An icon loaded from the program's own resources goes with it.
 - **Named pipes.** With no network, a pipe of this computer cannot be
   opened (`ERROR_BAD_NETPATH`), nor waited for. The calls that take a
   pipe's handle check it and fail.
