@@ -295,11 +295,19 @@ static int page_of_window(const struct sheet *s, HWND w)
     return -1;
 }
 
-static int page_of_id(const struct sheet *s, LRESULT id)
+/* a page's id is that of its template, or with PSP_DLGINDIRECT the address
+ * of the template (what MFC's pages have); a page whose template has a name
+ * cannot be found. 0 is the page step pages from the current one, which may
+ * be past the last: go stays then */
+static int page_of_id(const struct sheet *s, LRESULT id, int step)
 {
-    for (int i = 0; id && i < s->n; i++)
-        if (!(s->pg[i].hp->p.dwFlags & PSP_DLGINDIRECT) && s->pg[i].hp->p.pszTemplate == (LPCSTR)id)
+    if (!id)
+        return s->cur + step;
+    for (int i = 0; i < s->n; i++) {
+        const PROPSHEETPAGEA *p = &s->pg[i].hp->p;
+        if (p->pszTemplate == (LPCSTR)id && ((p->dwFlags & PSP_DLGINDIRECT) || !HIWORD(id)))
             return i;
+    }
     return -1;
 }
 
@@ -460,7 +468,6 @@ static void show_page(struct sheet *s, int i)
             page_title(s->pg[i].hp, t, sizeof t);
             SetWindowTextA(s->dlg, t);
         }
-        SendMessageA(s->tab, TCM_SETCURSEL, i, 0);
         if (s->help)
             enable_ctl(s, IDHELP, s->pg[i].hp->p.dwFlags & PSP_HASHELP);
         if (s->h.dwFlags & WIZ97) {
@@ -518,13 +525,16 @@ static int go(struct sheet *s, int i, int step, int asked)
         if (i < 0 || i >= s->n)
             return ok;              /* no page at all */
         want = s->pg[i].hp;
+        /* a page finds its tab selected already at its WM_INITDIALOG: MFC's
+         * GetActiveIndex reads it there */
+        SendMessageA(s->tab, TCM_SETCURSEL, i, 0);
         if (!make_page(s, i)) {
             i = page_index(s, want);
             if (i >= 0)
                 drop_page(s, i);
             if (last)
                 return ok;
-            i = -1;
+            i = first ? -1 : 0;     /* the first page takes over */
             step = 1;
             continue;
         }
@@ -542,7 +552,7 @@ static int go(struct sheet *s, int i, int step, int asked)
             i += step;
             continue;
         }
-        int j = page_of_id(s, r);
+        int j = page_of_id(s, r, 0);
         if (j < 0)
             break;
         i = j;
@@ -767,7 +777,7 @@ static void step_page(struct sheet *s, int step)
     LRESULT r = notify_page(s, s->cur, step < 0 ? PSN_WIZBACK : PSN_WIZNEXT, 0);
     if (r == -1)
         return;
-    int i = r ? page_of_id(s, r) : s->cur + step;
+    int i = page_of_id(s, r, step);
     if (i >= 0)
         go(s, i, step, 0);
 }
@@ -897,7 +907,7 @@ static void remove_page(struct sheet *s, int i)
     struct _PSP *hp = s->pg[i].hp;
     if (i == s->cur) {
         if (i > 0)
-            go(s, i - 1, -1, 0);
+            go(s, i - 1, 1, 0);
         else
             go(s, s->n > 1 ? 1 : 0, 1, 1);
         i = page_index(s, hp);
@@ -994,6 +1004,8 @@ static void init_sheet(struct sheet *s, HWND d, struct _PSP **list, int n)
     s->def = IDC_NEXT;
     if (!s->wiz)
         set_title(s, fl, s->h.pszCaption);
+    else
+        SetWindowTextA(d, "");      /* until the first page gives its own */
     if (fl & (PSH_USEHICON | PSH_USEICONID)) {
         HICON ic = fl & PSH_USEHICON ? s->h.hIcon
                                      : LoadImageA(s->h.hInstance, s->h.pszIcon, IMAGE_ICON, 16, 16, LR_SHARED);
@@ -1081,7 +1093,7 @@ static BOOL sheet_message(struct sheet *s, HWND d, UINT m, WPARAM wp, LPARAM lp)
     case PSM_SETCURSEL:
         RET(go(s, find_page(s, wp, lp), 1, 0));
     case PSM_SETCURSELID: {
-        int i = page_of_id(s, lp);
+        int i = page_of_id(s, lp, 1);
         RET(i >= 0 && go(s, i, 1, 0));
     }
     case PSM_REMOVEPAGE:
@@ -1100,13 +1112,15 @@ static BOOL sheet_message(struct sheet *s, HWND d, UINT m, WPARAM wp, LPARAM lp)
     case PSM_INDEXTOHWND:
         RET(wp < (WPARAM)s->n ? s->pg[wp].w : NULL);
     case PSM_INDEXTOID:
-        RET(wp < (WPARAM)s->n && !(s->pg[wp].hp->p.dwFlags & PSP_DLGINDIRECT) ? s->pg[wp].hp->p.pszTemplate : NULL);
+        if (wp >= (WPARAM)s->n || (s->pg[wp].hp->p.dwFlags & PSP_DLGINDIRECT) || HIWORD(s->pg[wp].hp->p.pszTemplate))
+            RET(0);
+        RET(s->pg[wp].hp->p.pszTemplate);
     case PSM_PAGETOINDEX:
         RET(page_index(s, (struct _PSP *)lp));
     case PSM_HWNDTOINDEX:
         RET(page_of_window(s, (HWND)wp));
     case PSM_IDTOINDEX:
-        RET(page_of_id(s, lp));
+        RET(page_of_id(s, lp, 0));
     case PSM_CHANGED: case PSM_UNCHANGED:
         page_changed(s, (HWND)wp, m == PSM_CHANGED);
         RET(0);
