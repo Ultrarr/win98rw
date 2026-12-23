@@ -7,10 +7,14 @@ static int cascade;
 static void free_window(struct wnd *w);
 static void minimize(struct wnd *w, int cmd, int show);
 
-EXPORT HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy,
+EXPORT_TURN HWND WINAPI CreateWindowExA(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int y, int cx, int cy,
                                    HWND hparent, HMENU menu, HINSTANCE inst, LPVOID param)
 {
+    USER_TURN;
     HWND made;
+    wnd_init();
+    if (USER_WAITS() && !IS_INTRESOURCE(title) && (style & WS_VISIBLE) && (style & WS_CAPTION) == WS_CAPTION)
+        gdi_text_ahead(NULL, title, (int)strlen(title));    /* drawn below, where others may not run */
     if ((ex & WS_EX_MDICHILD) && !(style & WS_CHILD) && menu && !IsMenu(menu))
         return NULL;                    /* the ID is only for a child */
     if ((ex & WS_EX_MDICHILD) && mdi_create_ex(ex, cname, title, style, x, y, cx, cy, hparent, inst, param, &made))
@@ -22,8 +26,6 @@ HWND create_window(DWORD ex, LPCSTR cname, LPCSTR title, DWORD style, int x, int
                    HMENU menu, HINSTANCE inst, LPVOID param)
 {
     wnd_init();
-    if (USER_WAITS() && !IS_INTRESOURCE(title) && (style & WS_VISIBLE) && (style & WS_CAPTION) == WS_CAPTION)
-        gdi_text_ahead(NULL, title, (int)strlen(title));    /* drawn below, where others may not run */
     /* the class of the window's module first; a program that names another
      * instance still gets its own class of that name, as before */
     struct cls *c = cls_find_inst(cname, inst);
@@ -302,8 +304,9 @@ static void destroy_tree(struct wnd *w)
 static BOOL destroy_window(HWND h);
 
 /* only the thread that made a window destroys it, as in Windows */
-EXPORT BOOL WINAPI DestroyWindow(HWND h)
+EXPORT_TURN BOOL WINAPI DestroyWindow(HWND h)
 {
+    USER_TURN;
     struct wnd *w = W(h);
     if (w && w->tid && w->tid != MET()) {
         SetLastError(ERROR_ACCESS_DENIED);
@@ -542,8 +545,9 @@ static int start_show(HWND h, int cmd)
     return v[0] == SW_SHOWDEFAULT ? SW_SHOWNORMAL : (int)v[0];
 }
 
-EXPORT BOOL WINAPI ShowWindow(HWND h, int cmd)
+EXPORT_TURN BOOL WINAPI ShowWindow(HWND h, int cmd)
 {
+    USER_TURN;
     cmd = start_show(h, cmd);
     if (USER_WAITS() && cmd != SW_HIDE) {
         /* its title is drawn below, where others may not run */

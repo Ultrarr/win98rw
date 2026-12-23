@@ -730,8 +730,9 @@ static int place_after(struct wnd *w, HWND after, UINT f)
     return a->parent == w->parent ? 1 : -1;
 }
 
-EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy, UINT f)
+EXPORT_TURN BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy, UINT f)
 {
+    USER_TURN;
     struct wnd *w = W(h);
     if (!w || w == desktop) {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
@@ -750,13 +751,15 @@ EXPORT BOOL WINAPI SetWindowPos(HWND h, HWND after, int x, int y, int cx, int cy
     return p.h && ((f & SWP_HIDEWINDOW) || W(h));
 }
 
-EXPORT BOOL WINAPI MoveWindow(HWND h, int x, int y, int cx, int cy, BOOL repaint)
+EXPORT_TURN BOOL WINAPI MoveWindow(HWND h, int x, int y, int cx, int cy, BOOL repaint)
 {
+    USER_TURN;
     return SetWindowPos(h, NULL, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE | (repaint ? 0 : SWP_NOREDRAW));
 }
 
-EXPORT BOOL WINAPI BringWindowToTop(HWND h)
+EXPORT_TURN BOOL WINAPI BringWindowToTop(HWND h)
 {
+    USER_TURN;
     return SetWindowPos(h, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
 }
 
@@ -841,8 +844,9 @@ EXPORT HDWP WINAPI DeferWindowPos(HDWP d, HWND h, HWND a, int x, int y, int cx, 
     return d;
 }
 
-EXPORT BOOL WINAPI EndDeferWindowPos(HDWP d)
+EXPORT_TURN BOOL WINAPI EndDeferWindowPos(HDWP d)
 {
+    USER_TURN;
     struct batch *b = batch_of(d);
     if (!b)
         return FALSE;

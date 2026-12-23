@@ -4403,6 +4403,55 @@ The longest gaps, ms.
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
   heap on main and on the change with the distribution's compiler and QEMU 8.2.2. The [GD5429 on 86Box](testing/gd5429.md#drawing-through-the-driver-h08d) followed. Not run: a physical 486.
 
+### Windows and drawing of USER32
+
+After [SendMessage](#h08c-sendmessage) and [GDI32's drawing](#h08d-drawing) the other short calls of
+USER32 that programs make in loops give a turn that is owed as their last act too (`USER_TURN` in
+[user.h](../w32/user32/user.h)): making, destroying, showing, placing, updating and scrolling
+windows, `wsprintf`, and all that draws. [wndgap.sh](../scripts/wndgap.sh), main `b9aa5b1`,
+the change and Windows 98 SE with the same probe, 486 with 20 MiB, one run each, ms,
+[all numbers](bench/h08-user32-turns.json). "Alone" is the operation's own time, then come the
+longest gaps of a busy peer process and the lateness of a 10 ms timer.
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE | Lateness, main | Lateness, now | Lateness, SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 100 controls made | 74 | 75 | 36 | 75 | 14 | 20 | 66 | 4 | 1 |
+| 100 controls placed by `MoveWindow` | 1621 | 1629 | 1839 | 1622 | 86 | 113 | 1612 | 75 | 1 |
+| 100 controls placed by `DeferWindowPos` | 261 | 265 | 280 | 258 | 174 | 113 | 248 | 163 | 0 |
+| 20 windows made, painted and closed | 131 | 133 | 151 | 94 | 15 | 123 | 83 | 3 | 1 |
+| 200 buttons made and destroyed, never shown | 67 | 68 | 57 | 69 | 11 | 48 | 60 | 3 | 0 |
+| A window shown and hidden 40 times | 86 | 88 | 92 | 87 | 12 | 94 | 78 | 3 | 0 |
+| 3000 `wsprintf` | 99 | 100 | 79 | 98 | 11 | 76 | 90 | 3 | 0 |
+| 2000 `FillRect` | 71 | 72 | 66 | 54 | 11 | 66 | 44 | 3 | 0 |
+| 500 `FrameRect`, `InvertRect` and `DrawFocusRect` | 1048 | 1042 | 82 | 1037 | 13 | 80 | 1028 | 5 | 0 |
+| 500 `DrawEdge` and `DrawFrameControl` | 322 | 325 | 150 | 303 | 12 | 91 | 292 | 4 | 0 |
+| 500 labels by `DrawText` | 144 | 144 | 94 | 144 | 12 | 80 | 134 | 3 | 0 |
+| 300 `TabbedTextOut` | 118 | 118 | 47 | 118 | 12 | 29 | 109 | 4 | 0 |
+| 300 `DrawIcon` | 89 | 90 | 100 | 88 | 11 | 100 | 78 | 3 | 0 |
+| 200 disabled texts by `DrawState` | 71 | 72 | 116 | 72 | 11 | 87 | 63 | 3 | 0 |
+
+- **What is left of the gaps.** One call and one quantum. The row of `MoveWindow` ends with the painting
+  of all controls in one `UpdateWindow`, and `EndDeferWindowPos` is one call. In company the
+  loops take about twice as long, since the peer now gets its half of the CPU.
+- **Why it is safe.** As with `SendMessage`: nothing is left to do but return to the program's own
+  code, where the timer may switch anyway. Calls from USER32 itself and other system
+  DLLs do not switch.
+- **Order and pixels.** GUITEST 276–278 log the messages of a window and its child
+  through their life, with windows made and destroyed inside `WM_CREATE`, while a second thread does
+  the same and two others take the CPU. Every round gave the line that a thread alone gets, and
+  Windows 98 SE gives [the same line](testing/win32.md#pauses-in-window-operations). A picture of all the drawing
+  calls had the same pixels each time. On main check 276 fails: others ran 0 times in half a second.
+- **Forced switches.** All of GUITEST passed with the diagnostic kernel that gives the CPU away at every
+  such return.
+- **Cost.** Every operation of more than 20 ms took within 3% of its time on main, alone. In the [bench](#how-we-measure) a window made,
+  painted and closed takes 3.90 ms (3.87 on main), the other rows moved by 0.3% or less, idle CPU and boot aside,
+  which vary with the host. USER32 is 1.5 KiB larger and 4 KB more memory is in use at the desktop. The title's font is
+  still [read ahead](testing/win32.md#pauses-while-dlls-load) of the call: FM.EXE's first start held others up for
+  64 and 68 ms (68 and 69 on main).
+- **Found on the way.** `InvertRect` of 80×30 pixels on the screen takes 0.8 ms (SE 0.01) and `DrawFocusRect` 1.15 ms (SE 0.08).
+- **Compatibility.** `test-user32`, `test-gdi32`, `test-w16` and `test-shell` pass on the 486. Not run: a
+  physical 486.
+
 ### Long drawing calls
 
 A line of many segments, a polygon, a flood fill or a blit of a bitmap onto itself

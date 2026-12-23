@@ -513,8 +513,9 @@ static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRA
     return y != r->top ? y - r->top : 1;
 }
 
-EXPORT int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTPARAMS *p)
+EXPORT_TURN int WINAPI DrawTextExA(HDC dc, LPSTR s, int n, RECT *r, UINT f, DRAWTEXTPARAMS *p)
 {
+    USER_TURN;
     return draw_text(dc, s, n, r, f, p && (f & DT_TABSTOP) ? p->iTabLength : -1, p, USER_WAITS());
 }
 
@@ -529,14 +530,16 @@ static int with_tabs(HDC dc, char *s, int n, RECT *r, UINT f, int program)
     return draw_text(dc, s, n, r, f, tabs, NULL, program);
 }
 
-EXPORT int WINAPI DrawTextA(HDC dc, LPCSTR s, int n, RECT *r, UINT f)
+EXPORT_TURN int WINAPI DrawTextA(HDC dc, LPCSTR s, int n, RECT *r, UINT f)
 {
+    USER_TURN;
     return with_tabs(dc, (char *)s, n, r, f, USER_WAITS());
 }
 
 /* Windows 98 has only the name of this one; through the ANSI code page */
-EXPORT int WINAPI DrawTextW(HDC dc, LPCWSTR s, int n, LPRECT r, UINT f)
+EXPORT_TURN int WINAPI DrawTextW(HDC dc, LPCWSTR s, int n, LPRECT r, UINT f)
 {
+    USER_TURN;
     if (!s)
         return 0;
     if (n < 0)

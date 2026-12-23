@@ -186,6 +186,19 @@ int post(HWND h, UINT m, WPARAM wp, LPARAM lp);   /* 0: the queue is full */
 void qs_mark(DWORD tid, UINT bits);
 int *hook_depth_of_thread(void);         /* msg.c: nesting of hook calls */      /* msg.c: GetQueueStatus' new bits */
 void take_turn(void);                   /* msg.c: the program's call is over; others may run if they are due */
+/* USER_TURN at the top of a function does that at its end, once its result
+ * is there and nothing is left to do but return, if the program's own code
+ * called it (GDI32's GDI_TURN). The function must be one of its own
+ * (EXPORT_TURN): inlined into another it would take that one's caller for
+ * its own. It is no tail call for what it calls either. */
+extern const volatile u32 *user_owed;   /* msg.c: not 0 if others are due */
+static inline __attribute__((always_inline)) void user_turn_end(const int *program)
+{
+    if (*program && *user_owed)
+        take_turn();
+}
+#define USER_TURN const int turn_ __attribute__((cleanup(user_turn_end))) = USER_WAITS()
+#define EXPORT_TURN __attribute__((noinline)) EXPORT
 BOOL k32_start_use(DWORD flag, DWORD v[2]);  /* W98RW_StartUse: a part of the STARTUPINFO, for the first window that can use it */
 void wake(DWORD tid);                   /* msg.c: thread tid (0: all) waits no more */
 void input_poll(void);

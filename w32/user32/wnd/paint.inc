@@ -547,8 +547,9 @@ static void update_tree(struct wnd *w)
 }
 
 /* the child windows too, as on Windows 98 SE */
-EXPORT BOOL WINAPI UpdateWindow(HWND h)
+EXPORT_TURN BOOL WINAPI UpdateWindow(HWND h)
 {
+    USER_TURN;
     struct wnd *w = W(h);
     if (w)
         update_tree(w);
@@ -569,8 +570,9 @@ static void internal_walk(struct wnd *w, int on, int f)
             internal_walk(c, on, f);
 }
 
-EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
+EXPORT_TURN BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
 {
+    USER_TURN;
     struct wnd *w = h ? W(h) : desktop;
     if (!w)
         return FALSE;
@@ -663,8 +665,9 @@ static void children_moved(struct wnd *w, const RECT *from, int dx, int dy)
 /* The rules of ScrollDC below with the window's region: what gets no
  * pixels is to be painted, and what was to be painted moves along, too.
  * Returns the kind of the region that is to be painted now. */
-EXPORT int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN upd, RECT *ur, UINT f)
+EXPORT_TURN int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN upd, RECT *ur, UINT f)
 {
+    USER_TURN;
     struct wnd *w = W(h);
     if (!w)
         return ERROR;
@@ -756,8 +759,9 @@ EXPORT int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, con
 
 /* ScrollWindow counts in the coordinates of the window's own DC, if it has
  * one; ScrollWindowEx always in pixels (Windows 98 SE) */
-EXPORT BOOL WINAPI ScrollWindow(HWND h, int dx, int dy, const RECT *r, const RECT *c)
+EXPORT_TURN BOOL WINAPI ScrollWindow(HWND h, int dx, int dy, const RECT *r, const RECT *c)
 {
+    USER_TURN;
     struct wnd *w = W(h);
     struct own_dc *own = w ? own_of(w) : NULL;
     RECT pr, pc;
@@ -785,8 +789,9 @@ EXPORT BOOL WINAPI ScrollWindow(HWND h, int dx, int dy, const RECT *r, const REC
  * and keeps what it had: also where another window covers the source. The
  * regions are in device coordinates. As Windows 98 SE does it
  * (docs/testing/gd5429.md, "ScrollDC"). */
-EXPORT BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *r, const RECT *c, HRGN upd, RECT *ur)
+EXPORT_TURN BOOL WINAPI ScrollDC(HDC dc, int dx, int dy, const RECT *r, const RECT *c, HRGN upd, RECT *ur)
 {
+    USER_TURN;
     RECT box, from, to, lim;
     int kind = GetClipBox(dc, &box);
     if (kind == ERROR)

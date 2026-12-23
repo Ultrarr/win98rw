@@ -137,8 +137,9 @@ static HBRUSH real_brush(HBRUSH b)
     return b;
 }
 
-EXPORT int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
+EXPORT_TURN int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
 {
+    USER_TURN;
     b = real_brush(b);
     if (gdi_fill)
         return gdi_fill(dc, r, b);
@@ -148,8 +149,9 @@ EXPORT int WINAPI FillRect(HDC dc, const RECT *r, HBRUSH b)
     return 1;
 }
 
-EXPORT int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
+EXPORT_TURN int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
 {
+    USER_TURN;
     if (rc_empty(r))
         return 0;
     RECT e[4];
@@ -162,13 +164,15 @@ EXPORT int WINAPI FrameRect(HDC dc, const RECT *r, HBRUSH b)
     return 1;
 }
 
-EXPORT BOOL WINAPI InvertRect(HDC dc, const RECT *r)
+EXPORT_TURN BOOL WINAPI InvertRect(HDC dc, const RECT *r)
 {
+    USER_TURN;
     return PatBlt(dc, r->left, r->top, r->right - r->left, r->bottom - r->top, DSTINVERT);
 }
 
-EXPORT BOOL WINAPI DrawFocusRect(HDC dc, const RECT *r)
+EXPORT_TURN BOOL WINAPI DrawFocusRect(HDC dc, const RECT *r)
 {
+    USER_TURN;
     /* dotted, by inverting every other pixel: the ones a grey brush has at
      * the DC's brush origin, so frames side by side agree, as on Windows 98 */
     static const WORD grey[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
@@ -244,8 +248,9 @@ void draw_edge(HDC dc, RECT *rc, UINT edge, UINT f)
         *rc = r;
 }
 
-EXPORT BOOL WINAPI DrawEdge(HDC dc, RECT *r, UINT edge, UINT f)
+EXPORT_TURN BOOL WINAPI DrawEdge(HDC dc, RECT *r, UINT edge, UINT f)
 {
+    USER_TURN;
     draw_edge(dc, r, edge, f);
     return TRUE;
 }
@@ -268,8 +273,9 @@ void draw_button_face(HDC dc, const RECT *rc, int pressed, int focus)
     draw_edge(dc, &r, EDGE_RAISED, BF_RECT | BF_MIDDLE);
 }
 
-EXPORT BOOL WINAPI DrawFrameControl(HDC dc, RECT *r, UINT type, UINT state)
+EXPORT_TURN BOOL WINAPI DrawFrameControl(HDC dc, RECT *r, UINT type, UINT state)
 {
+    USER_TURN;
     if (type == DFC_BUTTON) {
         if ((state & 0x1F) == DFCS_BUTTONPUSH) {
             draw_button_face(dc, r, (state & DFCS_PUSHED) != 0, 0);
@@ -329,8 +335,9 @@ static int tab_w(HDC dc)
  * second pixel is taken away in a chessboard, and the rest is painted
  * with the brush. The DC's text colours and mode play no part (Windows 98
  * SE; NULL means the brush selected into the DC). */
-EXPORT BOOL WINAPI GrayStringA(HDC dc, HBRUSH b, GRAYSTRINGPROC fn, LPARAM lp, int n, int x, int y, int w, int h)
+EXPORT_TURN BOOL WINAPI GrayStringA(HDC dc, HBRUSH b, GRAYSTRINGPROC fn, LPARAM lp, int n, int x, int y, int w, int h)
 {
+    USER_TURN;
     static const WORD chess[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };    /* 1: taken away */
     if (!n)
         n = (int)strlen((LPCSTR)lp);
@@ -401,19 +408,22 @@ static LONG tabbed(HDC dc, int x, int y, LPCSTR s, int n, int nt, const INT *tab
     return MAKELONG(cx - x, tm.tmHeight);
 }
 
-EXPORT LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR s, int n, int nt, const INT *tabs, int org)
+EXPORT_TURN LONG WINAPI TabbedTextOutA(HDC dc, int x, int y, LPCSTR s, int n, int nt, const INT *tabs, int org)
 {
+    USER_TURN;
     return tabbed(dc, x, y, s, n, nt, tabs, org, 1);
 }
-EXPORT DWORD WINAPI GetTabbedTextExtentA(HDC dc, LPCSTR s, int n, int nt, const INT *t)
+EXPORT_TURN DWORD WINAPI GetTabbedTextExtentA(HDC dc, LPCSTR s, int n, int nt, const INT *t)
 {
+    USER_TURN;
     return (DWORD)tabbed(dc, 0, 0, s, n, nt, t, 0, 0);
 }
 
 /* --------------------------------------------------------------- wsprintf */
 
-EXPORT int WINAPI wvsprintfA(LPSTR out, LPCSTR f, va_list ap)
+EXPORT_TURN int WINAPI wvsprintfA(LPSTR out, LPCSTR f, va_list ap)
 {
+    USER_TURN;
     char *o = out;
     const int max = 1024;
     for (; *f && o - out < max - 1; f++) {
@@ -497,8 +507,9 @@ EXPORT int WINAPI wvsprintfA(LPSTR out, LPCSTR f, va_list ap)
     return (int)(o - out);
 }
 
-EXPORT int WINAPIV wsprintfA(LPSTR out, LPCSTR f, ...)
+EXPORT_TURN int WINAPIV wsprintfA(LPSTR out, LPCSTR f, ...)
 {
+    USER_TURN;
     va_list ap;
     va_start(ap, f);
     int r = wvsprintfA(out, f, ap);

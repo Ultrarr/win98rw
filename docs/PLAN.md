@@ -65,7 +65,8 @@ merge when all of the following hold.
   H08 timer preemption limited to the [text conversions of H08b](BENCH.md#h08b-text-conversions),
   the [other text calls](BENCH.md#speed-of-text-calls) of KERNEL32
   the [return from SendMessage of H08c](BENCH.md#h08c-sendmessage)
-  and the [drawing calls of H08d](BENCH.md#h08d-drawing).
+  the [drawing calls of H08d](BENCH.md#h08d-drawing)
+  and [USER32's window and drawing calls](BENCH.md#windows-and-drawing-of-user32).
   Enabling one requires its own compatibility and cost
   checks. [G10d](plan/vxd.md#blocking-vxd-calls) is done in the lab. A
   real driver that blocks in a call remains a prerequisite for that
