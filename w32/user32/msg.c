@@ -96,6 +96,7 @@ static const volatile u32 *turn;                    /* W98RW_TurnAddr: the other
 static void (WINAPI *k32_turn)(void);               /* W98RW_TakeTurn */
 static void (WINAPI *k32_alive)(void);              /* W98RW_ThreadAlive: we look for messages */
 static BOOL (WINAPI *k32_hung)(DWORD, DWORD);       /* W98RW_ThreadHung */
+static BOOL (WINAPI *k32_startuse)(DWORD, DWORD *); /* W98RW_StartUse */
 static void link_wait(void)
 {
     static int looked;
@@ -113,6 +114,14 @@ static void link_wait(void)
     if (addr && k32_turn)
         turn = addr();
     k32_hung = (void *)GetProcAddress(k, "W98RW_ThreadHung");
+    k32_startuse = (void *)GetProcAddress(k, "W98RW_StartUse");
+}
+
+/* takes flag (STARTF_*) of what this process was started with, once */
+BOOL k32_start_use(DWORD flag, DWORD v[2])
+{
+    link_wait();
+    return k32_startuse && k32_startuse(flag, v);
 }
 
 /* The last act of a call that the program itself made (USER_WAITS): if

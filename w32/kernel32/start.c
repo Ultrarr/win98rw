@@ -207,9 +207,11 @@ static int cur_is_gui(void)
 /* A DOS program (prog with its command tail) that a GUI program starts
  * runs in a DOS window, as in Windows 98: DOSPRMPT.EXE in a process of
  * its own, whose handle the caller gets; the window closes when the
- * program ends. NULL: not this way (W98RW_DOSRUN on, a console program,
+ * program ends. Its variables are the system's (the first program's), not
+ * the caller's and not a block given for it: so a new virtual machine
+ * starts on Windows 98. NULL: not this way (W98RW_DOSRUN on, a console program,
  * no DOSPRMPT.EXE), the caller runs it in VM 1 as before. */
-static struct proc *dos_window(const char *prog, const char *args)
+static struct proc *dos_window(const char *prog, const char *args, const STARTUPINFOA *si)
 {
     static char dp[MAX_PATH], line[300], sp[MAX_PATH];
     if (dosrun_on() || !cur_is_gui() || !find_program(dp, "DOSPRMPT.EXE"))
@@ -225,10 +227,11 @@ static struct proc *dos_window(const char *prog, const char *args)
         line[13 + pl] = ' ';
         strcpy_(line + 14 + pl, args);
     }
-    return proc_spawn(dp, line);
+    return proc_spawn(dp, line, procs[0].env, si);
 }
 
-static int dos_exec(const char *path, const char *tail, DWORD *code)
+/* env: the block given for it, NULL: the caller's variables */
+static int dos_exec(const char *path, const char *tail, const char *env, DWORD *code)
 {
     u32 pl = strlen(path), tl = strlen(tail);
     if (pl >= 128 || tl > 126) {
@@ -243,9 +246,19 @@ static int dos_exec(const char *path, const char *tail, DWORD *code)
     memcpy(t + at, tail, tl);
     t[at + tl] = '\r';
     memset(blk, 0, 14);
-    /* our DOS environment, by segment: the DPMI host has put a selector
-     * into our PSP, so "0 = the caller's" would hand DOS garbage */
-    *(u16 *)(blk + 0) = boot.envseg;
+    /* its variables in the transfer buffer, from which DOS copies them; if
+     * they do not fit our DOS environment, by segment: the DPMI host has put
+     * a selector into our PSP, so "0 = the caller's" would hand DOS garbage */
+    u8 *e = xb + 512;
+    e += -(((u32)boot.rmseg << 4) + xb_off(e)) & 15;
+    u16 envseg = boot.envseg;
+    if (!env)
+        env = cur->env;
+    if (env_size(env) <= (u32)(xb + XB_DATA - e)) {
+        env_copy((char *)e, env);
+        envseg = (u16)((((u32)boot.rmseg << 4) + xb_off(e)) >> 4);
+    }
+    *(u16 *)(blk + 0) = envseg;
     *(u16 *)(blk + 2) = xb_off(t);
     *(u16 *)(blk + 4) = boot.rmseg;
     *(u16 *)(blk + 6) = 0xFFFF;         /* FCBs: none */
@@ -393,7 +406,17 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
                                   LPVOID env, LPCSTR dir, LPSTARTUPINFOA si,
                                   LPPROCESS_INFORMATION pi)
 {
-    (void)pa; (void)ta; (void)env;
+    (void)pa; (void)ta;
+    if (!si || (si->lpTitle && k32_probe_strlen(si->lpTitle, 0) < 0) ||
+        (si->lpReserved2 && si->cbReserved2 && IsBadReadPtr(si->lpReserved2, si->cbReserved2))) {
+        SETERR(ERROR_INVALID_PARAMETER);        /* as Windows 98 */
+        return FALSE;
+    }
+    /* a bad block faults here, before anything is held, as on Windows 98.
+     * CREATE_UNICODE_ENVIRONMENT changes nothing there: it is read as
+     * ANSI all the same */
+    if (env)
+        env_size(env);
     static char name[MAX_PATH], path[MAX_PATH], tail[260], olddir[MAX_PATH];
     const char *c = cmd ? cmd : "";
     while (*c == ' ' || *c == '\t')
@@ -483,8 +506,8 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             strcpy_(args, "/C ");
             strcpy_(args + 3, path);
             if (tl) { args[3 + pl] = ' '; strcpy_(args + 4 + pl, tail); }
-            child = dos_window(comspec, args);
-            ok = child ? 1 : dos_exec(comspec, args, &code);
+            child = dos_window(comspec, args, si);
+            ok = child ? 1 : dos_exec(comspec, args, env, &code);
         }
     } else if (prog_kind == 1) {
         /* its command line as given; without one, the program's name in
@@ -503,13 +526,15 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             strcpy_(own + strlen(own), "\"");
             line = own;
         }
-        if (si && si->cb >= sizeof *si && (si->dwFlags & STARTF_USESTDHANDLES) && inherit) {
+        if ((si->dwFlags & STARTF_USESTDHANDLES) && inherit) {
             spawn_std[0] = si->hStdInput;
             spawn_std[1] = si->hStdOutput;
             spawn_std[2] = si->hStdError;
             spawn_std_set = 1;
         }
-        child = proc_spawn(path, line);
+        child = proc_spawn(path, line, env, si);
+        if (child && si->lpTitle && ((flags & CREATE_NEW_CONSOLE) || cur_is_gui()))
+            child->con_title = 1;
         klog("CreateProcess: %s -> %s\n", line, child ? "started" : "failed");
         spawn_std_set = 0;
         ok = child != NULL;
@@ -549,12 +574,12 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
             strcpy_(line + strlen(line), path);
             strcpy_(line + strlen(line), tail[0] ? "\" " : "\"");
             strcpy_(line + strlen(line), tail);
-            child = proc_spawn(run, line);
+            child = proc_spawn(run, line, env, si);
             ok = child != NULL;
         }
     } else {
-        child = dos_window(path, tail);
-        ok = child ? 1 : dos_exec(path, tail, &code);
+        child = dos_window(path, tail, si);
+        ok = child ? 1 : dos_exec(path, tail, env, &code);
     }
     if (!child)
         pe_probe_end();         /* else the child's loader takes the open file */
@@ -610,13 +635,17 @@ EXPORT BOOL WINAPI CreateProcessA(LPCSTR app, LPSTR cmd, LPSECURITY_ATTRIBUTES p
 
 EXPORT UINT WINAPI WinExec(LPCSTR cmd, UINT show)
 {
-    (void)show;
     static char line[MAX_PATH + 260];
     u32 n = strlen(cmd);
     if (n >= sizeof line) return ERROR_FILENAME_EXCED_RANGE;
     memcpy(line, cmd, n + 1);
+    STARTUPINFOA si;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESHOWWINDOW;
+    si.wShowWindow = (WORD)show;
     PROCESS_INFORMATION pi;
-    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, NULL, &pi))
+    if (!CreateProcessA(NULL, line, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
         return last_error == ERROR_FILE_NOT_FOUND ? 2 : last_error == ERROR_PATH_NOT_FOUND ? 3 : 11;
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

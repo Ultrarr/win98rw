@@ -16,6 +16,7 @@ on:
           - user32-edit
           - dosloop
           - exit
+          - start
           - main
           - ddraw
           - ddraw-hal
