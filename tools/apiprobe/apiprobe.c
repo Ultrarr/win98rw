@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 #include <stddef.h>
+#include "probe.h"
 #include "stubs.h"
 #include "apiref.h"
 
@@ -38,7 +39,7 @@ static void note(const char *s)
     __asm__ volatile("outb %0, $0xe9" :: "a"((char)'\n'));
 }
 
-static void __cdecl say(const char *fmt, ...)
+void __cdecl say(const char *fmt, ...)
 {
     static char line[1100];
     __builtin_va_list ap;
@@ -62,9 +63,7 @@ static void __cdecl say(const char *fmt, ...)
     note("APIPROBE: the line above differs from Windows 98");
 }
 
-/* the last error after a call, "-" when it was not set. Never next to a call
- * in the arguments of one say(): their order is the compiler's */
-static const char *err(void)
+const char *err(void)
 {
     static char b[4][16];
     static int k;
@@ -75,7 +74,6 @@ static const char *err(void)
     wsprintfA(p, "%lu", e);
     return p;
 }
-#define CLR SetLastError(0x5A5A)
 
 static HMODULE k32, gdi;
 static FARPROC need(HMODULE m, const char *n)
@@ -1269,6 +1267,8 @@ void WINAPI start(void)
         fot(mem);
     if (group(cmd, "files"))
         files();
+    if (group(cmd, "subst"))
+        subst();
     if (group(cmd, "settings"))
         settings();
     if (group(cmd, "fibers"))

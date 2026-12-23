@@ -346,13 +346,20 @@ static int abs_path(const char *in, char *full, u32 size, int *drive_out)
  * or the disk cannot be read. */
 static int walk(int drive, const char *full, char *res, u32 size, u32 *dir_out)
 {
+    static char show[MAX_PATH], real[MAX_PATH];
+    u32 base = 0;                   /* where the drive starts: a SUBST drive's directory */
+    if (drive_subst((u32)drive, show, real)) {
+        drive = (real[0] | 0x20) - 'a';
+        if (real[2] && (!walk(drive, real, res, size, &base) || base == ~0u))
+            return 0;
+    }
     struct vol *v = vol_get(drive);
     if (!v)
         return 0;
     static struct look l;
     u32 stack[64], depth = 0, o = 3, marks[64];
     res[0] = full[0]; res[1] = ':'; res[2] = '\\'; res[3] = 0;
-    u32 dir = 0, last_dir = 0;
+    u32 dir = base, last_dir = base;
     const char *p = full + 3;
     while (*p) {
         while (is_sep(*p))
@@ -368,7 +375,7 @@ static int walk(int drive, const char *full, char *res, u32 size, u32 *dir_out)
         if (n == 2 && s[0] == '.' && s[1] == '.') {
             if (depth) {
                 depth--;
-                dir = depth ? stack[depth - 1] : 0;
+                dir = depth ? stack[depth - 1] : base;
                 o = marks[depth];
                 res[o] = 0;
             }
@@ -647,6 +654,9 @@ static void dc_load(const char *key)
     int drive = (key[0] | 0x20) - 'a';
     if (!walk(drive, key, res, sizeof res, &dir) || dir == ~0u)
         return;
+    char show[MAX_PATH], real[MAX_PATH];
+    if (drive_subst((u32)drive, show, real))
+        drive = (real[0] | 0x20) - 'a';
     struct vol *v = vol_get(drive);
     /* every entry of the directory: entry() with nothing to match keeps
      * the long name of each 8.3 entry in scan.lfn */

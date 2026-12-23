@@ -1,0 +1,14 @@
+/* What APIPROBE's parts share (apiprobe.c).
+ * SPDX-License-Identifier: GPL-2.0-or-later */
+#pragma once
+#include <windows.h>
+#include <stddef.h>
+
+void *memset(void *d, int c, size_t n);
+void __cdecl say(const char *fmt, ...);     /* a line of the log, checked with /C */
+/* the last error after a call, "-" when it was not set. Never next to a call
+ * in the arguments of one say(): their order is the compiler's */
+const char *err(void);
+#define CLR SetLastError(0x5A5A)
+
+void subst(void);                           /* subst.c */
