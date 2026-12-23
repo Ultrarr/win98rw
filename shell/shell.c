@@ -9,7 +9,8 @@
  *  - once a second it looks at one event: did a file change (desk_watch).
  * The Start menu and desktop shortcuts come from SHELL.INI next to the EXE
  * (see shell/SHELL.INI), in the user's language when it has sections for
- * it, and from the Start Menu and Desktop folders; the shell's own strings are resources in English and Russian
+ * it, and from the Start Menu and Desktop folders; the desktop's items are
+ * dragged, renamed and deleted there. The shell's own strings are resources in English and Russian
  * (shell/shell.rc), LoadStringA picks the user's language. Window classes
  * are "Progman" (desktop) and "Shell_TrayWnd" (taskbar), as in Windows
  * 95/98, because programs look for them.
@@ -53,6 +54,8 @@
 #define TIMER_RUNONCE 5
 #define TIMER_TIP 6         /* the pointer rested on an icon or the clock: its tip */
 #define TIMER_DESK 8        /* the Desktop folders may have changed: they are read again */
+#define TIMER_RENAME 10     /* the desktop's: a click on a name was no double click */
+#define WM_NAME_END (WM_APP + 1)    /* the desktop's: the box with an item's name is done with */
 #define TIMER_WATCH 9       /* did a file change? (desk_watch) */
 #ifndef SHGFI_W98RW_NOARROW
 #define SHGFI_W98RW_NOARROW 0x08000000      /* SHELL32 (w32/shell32/shell.h): a link's icon without the arrow */
@@ -610,11 +613,31 @@ static char *fpool_path(const char *dir, const char *name)
 
 #define MAXICONS 128            /* the desktop's items */
 static const char *icon_name[MAXICONS], *icon_cmd[MAXICONS];
-static int icon_slot[MAXICONS];         /* its place, counted down the columns from the left */
+static POINT icon_pos[MAXICONS];        /* the top left corner of its place on the screen */
+static POINT icon_home[MAXICONS];       /* the place kept for it (icons_layout) */
+static char icon_kept[MAXICONS];        /* icon_home holds one */
+static char icon_dir[MAXICONS];         /* a folder: items can be dropped on it */
 static FILETIME desk_time[MAXICONS];    /* a Desktop folder's file: when it was written */
 static int nicons, nini;        /* all, and those of SHELL.INI, which come first */
+static int icon_sel = -1;       /* the selected one */
 static void desk_folder(void);
 static void desk_watch(void);
+static void icons_layout(void);
+static int place_read(const char *cmd, POINT *at);
+static int has_file(const char *path);
+static void name_begin(int i, const char *text);
+static int file_delete(const char *path);
+static int ini_item_write(const char *name, const char *cmd);
+
+/* An item being pressed, dragged or renamed: the items stay what they are
+ * until that is over (desk_folder waits) */
+static int press_i = -1, press_label, press_was;        /* the button is down on it; on its name; it was selected before */
+static POINT press_at;
+static int drag_on, drag_x, drag_y, drag_over = -1;     /* the picture's place; the folder under the pointer */
+static HWND name_edit;
+static int name_i;
+static int desk_late;           /* a change of the folders waits */
+static void desk_settled(void);
 
 /* the length of a name without the extension the menu does not show */
 static int shown_len(const char *n)
@@ -1522,6 +1545,8 @@ static int desk_find(const char *path)
     return -1;
 }
 
+static int place_of(int i) { return icon_pos[i].y << 16 | icon_pos[i].x; }
+
 static int test_file(const char *path)
 {
     HANDLE h = CreateFileA(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -1552,25 +1577,116 @@ static int test_desk_folder(void)       /* 0 or the step that failed */
 #define STEP(n, ok) do { if (!(ok) && !bad) bad = n; } while (0)
     STEP(1, test_file(pif));
     desk_watch();
-    int i = desk_find(pif), slot = i >= 0 ? icon_slot[i] : -1;
+    int i = desk_find(pif), at = i >= 0 ? place_of(i) : -1;
     STEP(2, nicons == was + 1 && i >= 0 && sieq(icon_name[i], "W98RW Desk"));
     STEP(3, CreateDirectoryA(dir, NULL) && test_file(hid) && SetFileAttributesA(hid, FILE_ATTRIBUTE_HIDDEN));
     desk_watch();
     i = desk_find(pif);
     int d = desk_find(dir);             /* before the file in the list, after it on the screen */
     STEP(4, nicons == was + 2);
-    STEP(5, d >= 0 && d < i && icon_slot[i] == slot && icon_slot[d] != slot);
+    STEP(5, d >= 0 && d < i && place_of(i) == at && place_of(d) != at);
     DeleteFileA(pif);
     STEP(6, test_file(all));
     desk_watch();
     i = desk_find(all);
-    STEP(7, nicons == was + 2 && i >= 0 && icon_slot[i] == slot && sieq(icon_name[i], "W98RW All.txt"));
+    STEP(7, nicons == was + 2 && i >= 0 && place_of(i) == at && sieq(icon_name[i], "W98RW All.txt"));
     DeleteFileA(all);
     SetFileAttributesA(hid, FILE_ATTRIBUTE_NORMAL);
     DeleteFileA(hid);
     RemoveDirectoryA(dir);
     desk_watch();
     STEP(8, nicons == was);
+#undef STEP
+    return bad;
+}
+
+/* the button goes down on item i, the mouse moves to where the item lies
+ * at x, y; the button is still down */
+static void test_drag(int i, int x, int y)
+{
+    int cx = icon_pos[i].x + ICON_W / 2, cy = icon_pos[i].y + 18;
+    SendMessageA(desk, WM_LBUTTONDOWN, MK_LBUTTON, MAKELPARAM(cx, cy));
+    SendMessageA(desk, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM((cx + x + ICON_W / 2) / 2, cy));
+    SendMessageA(desk, WM_MOUSEMOVE, MK_LBUTTON, MAKELPARAM(x + ICON_W / 2, y + 18));
+}
+
+static void test_drop(int x, int y) { SendMessageA(desk, WM_LBUTTONUP, 0, MAKELPARAM(x + ICON_W / 2, y + 18)); }
+
+/* A desktop item is dragged, the drag of it given up, its place read again
+ * as after a restart and on a smaller screen, renamed, dropped on a folder;
+ * the folder is deleted with it; an entry of SHELL.INI is written and
+ * deleted. 0 or the step that failed */
+static int test_desk_items(void)
+{
+    static char file[MAX_PATH], dir[MAX_PATH], renamed[MAX_PATH], moved[MAX_PATH], t[64];
+    HMODULE sh = LoadLibraryA("SHELL32.DLL");
+    BOOL (WINAPI *special)(HWND, LPSTR, int, BOOL) =
+        sh ? (BOOL (WINAPI *)(HWND, LPSTR, int, BOOL))(void *)GetProcAddress(sh, "SHGetSpecialFolderPathA") : NULL;
+    if (!special || !special(NULL, dir, CSIDL_DESKTOPDIRECTORY, TRUE)) return 9;
+    scpy(file, dir, sizeof file);
+    scpy(renamed, dir, sizeof renamed);
+    scat(file, "\\W98RW Item.pif", sizeof file);
+    scat(renamed, "\\W98RW Name.pif", sizeof renamed);
+    scat(dir, "\\W98RW Dir", sizeof dir);
+    scpy(moved, dir, sizeof moved);
+    scat(moved, "\\W98RW Name.pif", sizeof moved);
+    if (!test_file(file) || !CreateDirectoryA(dir, NULL)) return 9;
+    desk_folder();
+    int i = desk_find(file), was = nicons, bad = 0;
+    if (i < 0) return 9;
+    int x = scr_w - 2 * ICON_W + 7, y = scr_h / 2 + 5;      /* no place of the grid */
+    POINT p;
+#define STEP(n, ok) do { if (!(ok) && !bad) bad = n; } while (0)
+    test_drag(i, x, y);
+    STEP(1, drag_on && press_i == i && GetCapture() == desk);
+    test_drop(x, y);
+    STEP(1, !drag_on && press_i < 0 && GetCapture() != desk && icon_sel == i);
+    STEP(1, icon_pos[i].x == x && icon_pos[i].y == y && place_read(file, &p) && p.x == x && p.y == y);
+    test_drag(i, x - 90, y);
+    SendMessageA(desk, WM_KEYDOWN, VK_ESCAPE, 0);
+    test_drop(x - 90, y);
+    STEP(2, press_i < 0 && icon_pos[i].x == x && icon_pos[i].y == y);
+    for (int k = 0; k < nicons; k++) {                      /* as a new desktop reads them */
+        p = icon_pos[k];
+        icon_pos[k].x = icon_pos[k].y = 0;
+        icon_kept[k] = (char)place_read(icon_cmd[k], &icon_home[k]);
+        STEP(3, icon_kept[k] && icon_home[k].x == p.x && icon_home[k].y == p.y);
+    }
+    int w = scr_w;
+    scr_w = x + ICON_W / 2;
+    icons_layout();
+    STEP(4, icon_pos[i].x + ICON_W <= scr_w);
+    scr_w = w;
+    icons_layout();
+    STEP(4, icon_pos[i].x == x && icon_pos[i].y == y);
+    name_begin(i, icon_name[i]);
+    STEP(5, name_edit && GetWindowTextA(name_edit, t, sizeof t) && sieq(t, "W98RW Item"));
+    SetWindowTextA(name_edit, " W98RW Name. ");
+    SendMessageA(desk, WM_NAME_END, 1, (LPARAM)name_edit);
+    i = desk_find(renamed);
+    STEP(5, !name_edit && nicons == was && i >= 0 && has_file(renamed) && !has_file(file));
+    STEP(5, i >= 0 && icon_sel == i && icon_pos[i].x == x && icon_pos[i].y == y && !place_read(file, &p));
+    int d = desk_find(dir);
+    if (i >= 0 && d >= 0) {
+        p = icon_pos[d];
+        test_drag(i, p.x, p.y);
+        STEP(6, drag_over == d);
+        test_drop(p.x, p.y);
+    }
+    STEP(6, has_file(moved) && desk_find(renamed) < 0 && nicons == was - 1);
+    STEP(7, file_delete(dir) && !has_file(dir));
+    DeleteFileA(file);
+    DeleteFileA(renamed);
+    desk_folder();
+    STEP(7, nicons == was - 2 && !place_read(renamed, &p));
+    scpy(file, exedir, sizeof file);
+    scat(file, "SHELL.INI", sizeof file);
+    if (ini_section("Desktop") > 0) {
+        scpy(moved, lines[ini_section("Desktop") - 1] + 1, sizeof moved);
+        moved[slen(moved) - 1] = 0;
+        STEP(8, ini_item_write("W98RW Test", "@run") && GetPrivateProfileStringA(moved, "W98RW Test", "", t, sizeof t, file) && sieq(t, "@run"));
+        STEP(8, ini_item_write("W98RW Test", NULL) && !GetPrivateProfileStringA(moved, "W98RW Test", "", t, sizeof t, file));
+    }
 #undef STEP
     return bad;
 }
@@ -1894,6 +2010,13 @@ static void test_tick(void)
                 static char m[] = "the Desktop folders on the desktop, step 0";
                 m[sizeof m - 2] = (char)('0' + f);
                 test_end(19, m);
+                return;
+            }
+            f = test_desk_items();
+            if (f) {
+                static char m[] = "a desktop item dragged 1, given up 2, its place read 3, on a small screen 4, renamed 5, moved 6, deleted 7, in SHELL.INI 8: step 0";
+                m[sizeof m - 2] = (char)('0' + f);
+                test_end(39, m);
                 return;
             }
             f = test_dde();
@@ -2265,6 +2388,7 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (wp_loaded) wp_load();   /* another size or depth: the picture again */
         InvalidateRect(w, NULL, TRUE);
         InvalidateRect(desk, NULL, TRUE);
+        if (press_i < 0 && !name_edit) icons_layout();
         break;
     }
     case WM_MOUSEACTIVATE:      /* clicking the bar leaves the active task active */
@@ -2353,7 +2477,6 @@ static LRESULT CALLBACK bar_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
 
 /* ---- desktop ------------------------------------------------------------ */
 
-static int icon_sel = -1;
 
 static HICON icon_h[MAXICONS];
 
@@ -2450,22 +2573,195 @@ static void draw_item_icon(HDC dc, int x, int y, int i, int sel)
 
 static void icon_rect(int i, RECT *r)
 {
-    int rows = (scr_h - BAR_H) / ICON_H;
-    if (rows < 1) rows = 1;
-    r->left = 4 + (icon_slot[i] / rows) * ICON_W;
-    r->top = 4 + (icon_slot[i] % rows) * ICON_H;
-    r->right = r->left + ICON_W;
-    r->bottom = r->top + ICON_H;
+    SetRect(r, icon_pos[i].x, icon_pos[i].y, icon_pos[i].x + ICON_W, icon_pos[i].y + ICON_H);
+}
+
+static void icon_redraw(int i)
+{
+    RECT r;
+    if (!desk || i < 0 || i >= nicons) return;
+    icon_rect(i, &r);
+    InvalidateRect(desk, &r, FALSE);
+}
+
+/* where item i's name is drawn, as wide as its text */
+static void label_rect(HDC dc, int i, RECT *m)
+{
+    int left = icon_pos[i].x + 2, wide = ICON_W - 4;
+    SetRect(m, left, icon_pos[i].y + 38, left + wide, icon_pos[i].y + ICON_H);
+    DrawTextA(dc, icon_name[i], -1, m, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
+    int wd = m->right - m->left;
+    if (wd > wide) wd = wide;
+    m->left = left + (wide - wd) / 2 - 1;
+    m->right = m->left + wd + 2;
+    if (m->bottom > icon_pos[i].y + ICON_H) m->bottom = icon_pos[i].y + ICON_H;
+}
+
+/* The item whose picture or name is at x, y, the uppermost first, or -1;
+ * *label: it is the name. */
+static int icon_hit(int x, int y, int *label)
+{
+    POINT p = { x, y };
+    int hit = -1;
+    HDC dc = GetDC(desk);
+    HGDIOBJ old = SelectObject(dc, font);
+    *label = 0;
+    for (int i = nicons - 1; i >= 0 && hit < 0; i--) {
+        RECT r;
+        icon_rect(i, &r);
+        if (!PtInRect(&r, p)) continue;
+        if (y < r.top + 38) {
+            if (x >= r.left + (ICON_W - 32) / 2 - 2 && x < r.left + (ICON_W + 32) / 2 + 2) hit = i;
+            continue;
+        }
+        label_rect(dc, i, &r);
+        if (PtInRect(&r, p)) { hit = i; *label = 1; }
+    }
+    SelectObject(dc, old);
+    ReleaseDC(desk, dc);
+    return hit;
 }
 
 static int icon_at(int x, int y)
 {
-    for (int i = 0; i < nicons; i++) {
-        RECT r;
-        icon_rect(i, &r);
-        if (x >= r.left && x < r.right && y >= r.top && y < r.bottom) return i;
+    int label;
+    return icon_hit(x, y, &label);
+}
+
+/* ---- the items' places --------------------------------------------------- */
+/* Every item lies where it was dropped, and new ones take the first free
+ * place of the grid, down the columns from the left. The places are kept in
+ * the registry, HKCU\Software\win98rw\Desktop: the value of the item's
+ * command (a file's path) is "x,y". On a smaller screen (a game's, or the
+ * display settings') an item whose place is outside goes to a free one, but
+ * the place is kept for the time the screen is large again. */
+static const char *place_key = "Software\\win98rw\\Desktop";
+static int reg_read(HKEY root, const char *sub, const char *name, char *out, DWORD n);
+static int reg_write(HKEY root, const char *sub, const char *name, const char *v);
+
+static char *put_int(char *p, int v)
+{
+    char t[12];
+    int n = 0;
+    if (v < 0) { *p++ = '-'; v = -v; }
+    do t[n++] = (char)('0' + v % 10); while (v /= 10);
+    while (n) *p++ = t[--n];
+    return p;
+}
+
+static void place_save(int i)
+{
+    char v[32], *p = put_int(v, icon_home[i].x);
+    *p++ = ',';
+    *put_int(p, icon_home[i].y) = 0;
+    reg_write(HKEY_CURRENT_USER, place_key, icon_cmd[i], v);
+}
+
+static int place_read(const char *cmd, POINT *at)
+{
+    char v[32];
+    LONG c[2] = { 0, 0 };
+    if (!reg_read(HKEY_CURRENT_USER, place_key, cmd, v, sizeof v)) return 0;
+    const char *p = v;
+    for (int k = 0; k < 2; k++) {
+        if (*p < '0' || *p > '9') return 0;
+        while (*p >= '0' && *p <= '9' && c[k] < 100000) c[k] = c[k] * 10 + *p++ - '0';
+        if (*p++ != (k ? 0 : ',')) return 0;
     }
-    return -1;
+    at->x = c[0];
+    at->y = c[1];
+    return 1;
+}
+
+static void icon_move(int i, int x, int y)
+{
+    if (icon_pos[i].x == x && icon_pos[i].y == y) return;
+    icon_redraw(i);
+    icon_pos[i].x = x;
+    icon_pos[i].y = y;
+    icon_redraw(i);
+}
+
+/* item i is to stay at x, y, inside the screen */
+static void icon_keep(int i, int x, int y)
+{
+    int mx = scr_w - ICON_W, my = scr_h - BAR_H - ICON_H;
+    if (x > mx) x = mx;
+    if (y > my) y = my;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    icon_move(i, x, y);
+    if (icon_kept[i] && icon_home[i].x == x && icon_home[i].y == y) return;
+    icon_home[i] = icon_pos[i];
+    icon_kept[i] = 1;
+    place_save(i);
+}
+
+/* the first place of the grid that no item marked in placed[] touches */
+static POINT place_free(const char *placed)
+{
+    int rows = (scr_h - BAR_H) / ICON_H, cols = (scr_w - 4) / ICON_W;
+    if (rows < 1) rows = 1;
+    if (cols < 1) cols = 1;
+    POINT p = { 4, 4 };
+    for (int s = 0; s < rows * cols; s++) {
+        int i = 0;
+        p.x = 4 + s / rows * ICON_W;
+        p.y = 4 + s % rows * ICON_H;
+        while (i < nicons && !(placed[i] && icon_pos[i].x < p.x + ICON_W && p.x < icon_pos[i].x + ICON_W &&
+                               icon_pos[i].y < p.y + ICON_H && p.y < icon_pos[i].y + ICON_H)) i++;
+        if (i == nicons) return p;
+    }
+    return p;                           /* all full: over the last one */
+}
+
+/* every item to its place, those without one to free ones */
+static void icons_layout(void)
+{
+    static char placed[MAXICONS];
+    for (int i = 0; i < nicons; i++) {
+        placed[i] = icon_kept[i] && icon_home[i].x + ICON_W <= scr_w && icon_home[i].y + ICON_H <= scr_h - BAR_H;
+        if (placed[i]) icon_move(i, icon_home[i].x, icon_home[i].y);
+    }
+    for (int i = 0; i < nicons; i++) {
+        if (placed[i]) continue;
+        POINT p = place_free(placed);
+        placed[i] = 1;
+        if (icon_kept[i]) icon_move(i, p.x, p.y);
+        else icon_keep(i, p.x, p.y);
+    }
+}
+
+/* The menu's Arrange Icons: the items in their order down the columns; and
+ * Line Up Icons: each to the free place of the grid nearest to it. */
+static void icons_arrange(void)
+{
+    static char placed[MAXICONS];
+    memset(placed, 0, sizeof placed);
+    for (int i = 0; i < nicons; i++) {
+        POINT p = place_free(placed);
+        icon_keep(i, p.x, p.y);
+        placed[i] = 1;
+    }
+}
+
+static void icons_line_up(void)
+{
+    int rows = (scr_h - BAR_H) / ICON_H, cols = (scr_w - 4) / ICON_W;
+    static char used[1024];
+    memset(used, 0, sizeof used);
+    if (rows * cols > (int)sizeof used) return;
+    for (int i = 0; i < nicons; i++) {
+        int best = -1, dist = 0;
+        for (int s = 0; s < rows * cols; s++) {
+            int dx = 4 + s / rows * ICON_W - icon_pos[i].x, dy = 4 + s % rows * ICON_H - icon_pos[i].y;
+            int d = dx * dx + dy * dy;
+            if (!used[s] && (best < 0 || d < dist)) { best = s; dist = d; }
+        }
+        if (best < 0) return;
+        used[best] = 1;
+        icon_keep(i, 4 + best / rows * ICON_W, 4 + best % rows * ICON_H);
+    }
 }
 
 /* ---- wallpaper ---------------------------------------------------------- */
@@ -2484,7 +2780,6 @@ static HBITMAP wp_bmp;          /* NULL: no wallpaper */
 static int wp_w, wp_h, wp_style;
 static HDC wp_dc;               /* wp_bmp selected, while there is one */
 static HGDIOBJ wp_old;
-static int reg_read(HKEY root, const char *sub, const char *name, char *out, DWORD n);
 
 static void wp_free(void)
 {
@@ -2621,14 +2916,13 @@ static void desk_paint(HDC dc, RECT *clip)
         icon_rect(i, &r);
         if (!IntersectRect(&x, &r, clip)) continue;
         int cx = r.left + (ICON_W - 32) / 2;
-        draw_item_icon(dc, cx, r.top + 2, i, i == icon_sel);
+        int sel = i == icon_sel || i == drag_over;
+        draw_item_icon(dc, cx, r.top + 2, i, sel);
+        if (name_edit && i == name_i) continue;         /* the edit box has the name */
         RECT tr = { r.left + 2, r.top + 38, r.right - 2, r.bottom };
-        if (i == icon_sel) {
-            RECT m = tr;
-            DrawTextA(dc, icon_name[i], -1, &m, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX | DT_CALCRECT);
-            int wd = m.right - m.left;
-            m.left = tr.left + (tr.right - tr.left - wd) / 2 - 1;
-            m.right = m.left + wd + 2;
+        if (sel) {
+            RECT m;
+            label_rect(dc, i, &m);
             FillRect(dc, &m, GetSysColorBrush(COLOR_HIGHLIGHT));
             SetTextColor(dc, GetSysColor(COLOR_HIGHLIGHTTEXT));
         } else {
@@ -2639,33 +2933,417 @@ static void desk_paint(HDC dc, RECT *clip)
     SelectObject(dc, old);
 }
 
+/* the dragged item under the pointer: every other dot of its picture, its
+ * name in black, as on Windows 98 */
+static void drag_paint(HDC dc)
+{
+    static const WORD dots[8] = { 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA, 0x55, 0xAA };
+    HBITMAP pat = CreateBitmap(8, 8, 1, 1, dots), mb = CreateCompatibleBitmap(dc, 32, 32);
+    HBRUSH b = CreatePatternBrush(pat);
+    HDC m = CreateCompatibleDC(dc);
+    HGDIOBJ om = SelectObject(m, mb), ob = SelectObject(m, b);
+    int x = drag_x + (ICON_W - 32) / 2, y = drag_y + 2;
+    BitBlt(m, 0, 0, 32, 32, dc, x, y, SRCCOPY);
+    DrawIconEx(m, 0, 0, icon_h[press_i], 32, 32, 0, NULL, DI_NORMAL);
+    BitBlt(m, 0, 0, 32, 32, dc, x, y, SRCINVERT);       /* where they differ, */
+    PatBlt(m, 0, 0, 32, 32, 0x00A000C9);                /* DPa: at every other dot, */
+    BitBlt(dc, x, y, 32, 32, m, 0, 0, SRCINVERT);       /* the icon's */
+    SelectObject(m, ob);
+    SelectObject(m, om);
+    DeleteDC(m);
+    DeleteObject(mb);
+    DeleteObject(b);
+    DeleteObject(pat);
+    RECT t = { drag_x + 2, drag_y + 38, drag_x + ICON_W - 2, drag_y + ICON_H };
+    HGDIOBJ of = SelectObject(dc, font);
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, RGB(0, 0, 0));
+    DrawTextA(dc, icon_name[press_i], -1, &t, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+    SelectObject(dc, of);
+}
+
+/* While an item is dragged each repaint is composed off the screen, so
+ * that nothing flickers under the pointer. */
+static void desk_paint_drag(HDC dc, RECT *c)
+{
+    int w = c->right - c->left, h = c->bottom - c->top;
+    HDC m = CreateCompatibleDC(dc);
+    HBITMAP b = w > 0 && h > 0 ? CreateCompatibleBitmap(dc, w, h) : NULL;
+    if (m && b) {
+        HGDIOBJ o = SelectObject(m, b);
+        SetViewportOrgEx(m, -c->left, -c->top, NULL);
+        desk_paint(m, c);
+        drag_paint(m);
+        SetViewportOrgEx(m, 0, 0, NULL);
+        BitBlt(dc, c->left, c->top, w, h, m, 0, 0, SRCCOPY);
+        SelectObject(m, o);
+    } else if (w > 0 && h > 0) {
+        desk_paint(dc, c);
+        drag_paint(dc);
+    }
+    if (b) DeleteObject(b);
+    if (m) DeleteDC(m);
+}
+
 static void icon_select(int i)
 {
     if (i == icon_sel) return;
-    RECT r;
-    if (icon_sel >= 0) { icon_rect(icon_sel, &r); InvalidateRect(desk, &r, FALSE); }
+    icon_redraw(icon_sel);
     icon_sel = i;
-    if (i >= 0) { icon_rect(i, &r); InvalidateRect(desk, &r, FALSE); }
+    icon_redraw(i);
 }
 
-/* the item after (dir 1) or before (-1) the selected one on the screen */
-static int icon_next(int dir)
+/* the item nearest to the selected one towards dx, dy (an arrow key), or
+ * the selected one when there is none; the first when none is selected */
+static int icon_next(int dx, int dy)
 {
-    int best = icon_sel;
+    if (icon_sel < 0) return nicons ? 0 : -1;
+    int best = icon_sel, dist = 0;
     for (int i = 0; i < nicons; i++) {
-        int s = icon_slot[i];
-        if (icon_sel >= 0 && (s - icon_slot[icon_sel]) * dir <= 0) continue;
-        if (icon_sel < 0 && dir < 0) break;
-        if (best == icon_sel || (s - icon_slot[best]) * dir < 0) best = i;
+        int x = icon_pos[i].x - icon_pos[icon_sel].x, y = icon_pos[i].y - icon_pos[icon_sel].y;
+        int on = x * dx + y * dy, off = x * dy + y * dx;
+        if (off < 0) off = -off;
+        if (on <= 0 || off > 2 * on) continue;
+        int d = on * on + 4 * off * off;
+        if (best == icon_sel || d < dist) { best = i; dist = d; }
     }
     return best;
 }
 
+/* ---- dragging, renaming and deleting ------------------------------------- */
+
+static void desk_error(UINT id, const char *def, const char *name)
+{
+    char msg[MAX_PATH + 256];
+    fmt1(msg, sizeof msg, str(id, def), name);
+    MessageBoxA(desk, msg, str(IDS_ERROR_TITLE, "Shell"), MB_OK | MB_ICONEXCLAMATION);
+}
+
+/* the item with this command (a file's path), or -1 */
+static int icon_find(const char *cmd)
+{
+    for (int i = 0; i < nicons; i++)
+        if (sieq(icon_cmd[i], cmd)) return i;
+    return -1;
+}
+
+static int has_file(const char *path) { return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES; }
+
+/* the start of the file name in a path */
+static int name_start(const char *path)
+{
+    int n = slen(path);
+    while (n && path[n - 1] != '\\') n--;
+    return n;
+}
+
+static void drag_redraw(void)
+{
+    RECT r = { drag_x, drag_y, drag_x + ICON_W, drag_y + ICON_H };
+    InvalidateRect(desk, &r, FALSE);
+}
+
+/* The folder at x, y that the dragged file can go into, or -1. *off: the
+ * pointer is over another window, where nothing can be dropped. */
+static int drop_target(int x, int y, int *off)
+{
+    POINT p = { x, y };
+    ClientToScreen(desk, &p);
+    *off = WindowFromPoint(p) != desk;
+    if (*off || press_i < nini) return -1;
+    int i = icon_at(x, y);
+    return i >= 0 && i != press_i && icon_dir[i] ? i : -1;
+}
+
+static void drag_to(int x, int y)
+{
+    int off, over = drop_target(x, y, &off);
+    if (!drag_on) {
+        int cx = GetSystemMetrics(SM_CXDRAG), cy = GetSystemMetrics(SM_CYDRAG);
+        if (cx < 2) cx = 4;
+        if (cy < 2) cy = 4;
+        int dx = x - press_at.x, dy = y - press_at.y;
+        if (dx < cx && dx > -cx && dy < cy && dy > -cy) return;
+        drag_on = 1;
+    } else {
+        drag_redraw();
+    }
+    SetCursor(LoadCursorA(NULL, off ? (LPCSTR)IDC_NO : (LPCSTR)IDC_ARROW));
+    drag_x = icon_pos[press_i].x + x - press_at.x;
+    drag_y = icon_pos[press_i].y + y - press_at.y;
+    drag_redraw();
+    if (over != drag_over) {
+        icon_redraw(drag_over);
+        drag_over = over;
+        icon_redraw(over);
+    }
+    UpdateWindow(desk);
+}
+
+/* the press or the drag is over, whatever comes of it */
+static void press_end(void)
+{
+    if (press_i < 0) return;
+    if (drag_on) drag_redraw();
+    icon_redraw(drag_over);
+    press_i = drag_over = -1;
+    drag_on = 0;
+    SetCursor(LoadCursorA(NULL, (LPCSTR)IDC_ARROW));
+    if (GetCapture() == desk) ReleaseCapture();
+}
+
+/* the button is up at x, y */
+static void drag_drop(int x, int y)
+{
+    int i = press_i, dragged = drag_on, off, over = drop_target(x, y, &off);
+    int px = icon_pos[i].x + x - press_at.x, py = icon_pos[i].y + y - press_at.y;
+    press_end();
+    if (!dragged) {
+        /* a click on the name of the item that was selected: unless it
+         * becomes a double click, the name is to be changed */
+        if (press_was && press_label) SetTimer(desk, TIMER_RENAME, GetDoubleClickTime(), NULL);
+    } else if (over >= 0) {
+        char to[MAX_PATH];
+        const char *name = icon_cmd[i] + name_start(icon_cmd[i]);
+        scpy(to, icon_cmd[over], sizeof to);
+        scat(to, "\\", sizeof to);
+        scat(to, name, sizeof to);
+        if (has_file(to)) desk_error(IDS_NAME_EXISTS, "There is already a file or a folder with the name %s.", name);
+        else if (slen(to) == MAX_PATH - 1 || !MoveFileA(icon_cmd[i], to)) desk_error(IDS_CANNOT_MOVE, "Cannot move %s", name);
+        else desk_late = 1;
+    } else if (!off) {
+        icon_keep(i, px, py);
+    }
+    desk_settled();
+}
+
+/* The items of SHELL.INI: its section in use is changed. Those that open
+ * the system's own programs can be renamed but not deleted, as My Computer
+ * in Windows 98. */
+static int can_delete(int i) { return i >= nini || icon_cmd[i][1] == ':' || icon_cmd[i][0] == '"'; }
+
+static int ini_item_write(const char *name, const char *cmd)
+{
+    char path[MAX_PATH], sect[64];
+    int i = ini_section("Desktop");
+    if (i < 1) return 0;
+    scpy(sect, lines[i - 1] + 1, sizeof sect);          /* "[Desktop.0419]" */
+    int n = slen(sect);
+    if (n) sect[n - 1] = 0;
+    scpy(path, exedir, sizeof path);
+    scat(path, "SHELL.INI", sizeof path);
+    return WritePrivateProfileStringA(sect, name, cmd, path);
+}
+
+/* item i, of SHELL.INI, is no more */
+static void ini_item_drop(int i)
+{
+    icon_redraw(i);
+    if (icon_h[i]) DestroyIcon(icon_h[i]);
+    for (nicons--, nini--; i < nicons; i++) {
+        icon_name[i] = icon_name[i + 1];
+        icon_cmd[i] = icon_cmd[i + 1];
+        icon_h[i] = icon_h[i + 1];
+        icon_pos[i] = icon_pos[i + 1];
+        icon_home[i] = icon_home[i + 1];
+        icon_kept[i] = icon_kept[i + 1];
+        icon_dir[i] = icon_dir[i + 1];
+        desk_time[i] = desk_time[i + 1];
+    }
+    icon_h[nicons] = NULL;
+}
+
+/* deletes a file or a folder with what is in it; there is no Recycle Bin */
+static int file_delete(const char *path)
+{
+    char from[MAX_PATH + 1];
+    HMODULE sh = LoadLibraryA("SHELL32.DLL");
+    int (WINAPI *op)(SHFILEOPSTRUCTA *) = sh ? (int (WINAPI *)(SHFILEOPSTRUCTA *))(void *)GetProcAddress(sh, "SHFileOperationA") : NULL;
+    SHFILEOPSTRUCTA o;
+    if (!op) return DeleteFileA(path);
+    scpy(from, path, MAX_PATH);
+    from[slen(from) + 1] = 0;
+    memset(&o, 0, sizeof o);
+    o.hwnd = desk;
+    o.wFunc = FO_DELETE;
+    o.pFrom = from;
+    o.fFlags = FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI;
+    return !op(&o) && !has_file(path);
+}
+
+static void icon_delete(int i)
+{
+    char cmd[MAX_PATH], name[MAX_PATH], msg[MAX_PATH + 256];
+    if (i < 0 || !can_delete(i)) return;
+    scpy(cmd, icon_cmd[i], sizeof cmd);
+    scpy(name, icon_name[i], sizeof name);
+    fmt1(msg, sizeof msg, icon_dir[i] ? str(IDS_DELETE_FOLDER, "Are you sure you want to remove the folder '%s' and all its contents?")
+                                      : str(IDS_DELETE_FILE, "Are you sure you want to delete '%s'?"), name);
+    if (MessageBoxA(desk, msg, str(IDS_DELETE_TITLE, "Confirm Delete"), MB_YESNO | MB_ICONQUESTION) != IDYES) return;
+    i = icon_find(cmd);                 /* the items may have changed meanwhile */
+    if (i < 0) return;
+    if (i >= nini) {
+        if (!file_delete(cmd)) desk_error(IDS_CANNOT_DELETE, "Cannot delete %s", name);
+        desk_folder();
+        return;
+    }
+    if (!ini_item_write(name, NULL)) {
+        desk_error(IDS_CANNOT_DELETE, "Cannot delete %s", name);
+        return;
+    }
+    reg_write(HKEY_CURRENT_USER, place_key, cmd, NULL);
+    icon_select(-1);
+    ini_item_drop(i);
+}
+
+/* Gives item i the name; 0 when that cannot be, after a message. A
+ * shortcut's extension, which does not show, stays. */
+static int icon_rename(int i, const char *name)
+{
+    char to[MAX_PATH];
+    const char *old = icon_cmd[i];
+    if (i < nini) {
+        int bad = name[0] == '[' || name[0] == ';' || name[0] == '-';
+        for (const char *p = name; *p; p++) bad |= *p == '=';
+        if (bad) { desk_error(IDS_BAD_NAME, "The name %s cannot be used.", name); return 0; }
+        for (int k = 0; k < nini; k++)
+            if (k != i && sieq(icon_name[k], name)) {
+                desk_error(IDS_NAME_EXISTS, "There is already a file or a folder with the name %s.", name);
+                return 0;
+            }
+        char *kept = HeapAlloc(GetProcessHeap(), 0, slen(name) + 1);
+        if (!kept || !ini_item_write(icon_name[i], NULL) || !ini_item_write(name, old)) {
+            desk_error(IDS_CANNOT_RENAME, "Cannot rename %s", icon_name[i]);
+            return 0;
+        }
+        scpy(kept, name, slen(name) + 1);
+        icon_name[i] = kept;            /* the old one is the file's text */
+        return 1;
+    }
+    for (const char *p = name; *p; p++)
+        for (const char *q = "\\/:*?\"<>|"; *q; q++)
+            if (*p == *q || (unsigned char)*p < ' ') {
+                desk_error(IDS_BAD_CHARS, "A filename cannot contain any of the following characters:\n\\ / : * ? \" < > |", name);
+                return 0;
+            }
+    int n = name_start(old);
+    scpy(to, old, n + 1);
+    scat(to, name, sizeof to);
+    if (!icon_dir[i]) scat(to, old + n + shown_len(old + n), sizeof to);
+    if (!lstrcmpA(to, old)) return 1;
+    if (!sieq(to, old) && has_file(to)) {
+        desk_error(IDS_NAME_EXISTS, "There is already a file or a folder with the name %s.", name);
+        return 0;
+    }
+    if (slen(to) == MAX_PATH - 1 || !MoveFileA(old, to)) {
+        desk_error(IDS_CANNOT_RENAME, "Cannot rename %s", icon_name[i]);
+        return 0;
+    }
+    /* the same item: it keeps its place and stays selected */
+    static char now[MAX_PATH];
+    if (!sieq(to, old)) reg_write(HKEY_CURRENT_USER, place_key, old, NULL);
+    scpy(now, to, sizeof now);
+    icon_cmd[i] = now;                  /* desk_folder finds it by that */
+    desk_time[i].dwHighDateTime = ~0u;
+    place_save(i);
+    desk_late = 1;
+    return 1;
+}
+
+static WNDPROC name_proc0;
+
+static LRESULT CALLBACK name_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_KEYDOWN && (wp == VK_RETURN || wp == VK_ESCAPE)) {
+        PostMessageA(desk, WM_NAME_END, wp == VK_RETURN, (LPARAM)w);
+        return 0;
+    }
+    if (m == WM_CHAR && (wp == '\r' || wp == 27)) return 0;
+    if (m == WM_KILLFOCUS) PostMessageA(desk, WM_NAME_END, 1, (LPARAM)w);
+    if (m == WM_GETDLGCODE) return DLGC_WANTALLKEYS;
+    return CallWindowProcA(name_proc0, w, m, wp, lp);
+}
+
+/* the box as wide as the name, under the picture and inside the screen */
+static void name_place(void)
+{
+    char t[MAX_PATH];
+    RECT m = { 0, 0, 0, 0 };
+    GetWindowTextA(name_edit, t, sizeof t);
+    HDC dc = GetDC(desk);
+    HGDIOBJ old = SelectObject(dc, font);
+    DrawTextA(dc, t[0] ? t : " ", -1, &m, DT_SINGLELINE | DT_NOPREFIX | DT_CALCRECT);
+    SelectObject(dc, old);
+    ReleaseDC(desk, dc);
+    int w = m.right + 14, h = m.bottom + 4, x;
+    if (w < 24) w = 24;
+    if (w > scr_w / 2) w = scr_w / 2;
+    x = icon_pos[name_i].x + (ICON_W - w) / 2;
+    if (x + w > scr_w) x = scr_w - w;
+    if (x < 0) x = 0;
+    SetWindowPos(name_edit, HWND_TOP, x, icon_pos[name_i].y + 36, w, h, SWP_NOACTIVATE);
+}
+
+/* the box in place of item i's name, with text in it */
+static void name_begin(int i, const char *text)
+{
+    KillTimer(desk, TIMER_RENAME);
+    if (name_edit || press_i >= 0 || i < 0) return;
+    icon_select(i);
+    name_i = i;
+    HWND e = CreateWindowExA(0, "EDIT", text, WS_CHILD | WS_BORDER | ES_AUTOHSCROLL, 0, 0, 24, 17, desk, (HMENU)1, inst, NULL);
+    if (!e) return;
+    name_edit = e;
+    name_proc0 = (WNDPROC)SetWindowLongA(e, GWL_WNDPROC, (LONG)name_proc);
+    SendMessageA(e, WM_SETFONT, (WPARAM)font, 0);
+    SendMessageA(e, EM_LIMITTEXT, 200, 0);
+    SendMessageA(e, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, MAKELPARAM(2, 2));
+    name_place();
+    SendMessageA(e, EM_SETSEL, 0, -1);
+    icon_redraw(i);
+    ShowWindow(e, SW_SHOW);
+    SetFocus(e);
+}
+
+/* the box goes; with save the item gets the name typed */
+static void name_end(int save)
+{
+    char t[MAX_PATH], *p = t;
+    HWND e = name_edit;
+    if (!e) return;
+    int i = name_i, had = GetFocus() == e;
+    char cmd[MAX_PATH];
+    scpy(cmd, icon_cmd[i], sizeof cmd);
+    GetWindowTextA(e, t, sizeof t);
+    name_edit = NULL;
+    SetWindowLongA(e, GWL_WNDPROC, (LONG)name_proc0);
+    DestroyWindow(e);
+    if (had) SetFocus(desk);
+    icon_redraw(i);
+    while (*p == ' ') p++;
+    int n = slen(p);
+    while (n && (p[n - 1] == ' ' || p[n - 1] == '.')) p[--n] = 0;
+    if (save && n && lstrcmpA(p, icon_name[i]) && !icon_rename(i, p) && had) {
+        name_begin(icon_find(cmd), p);  /* another try, as in Windows 98 */
+        return;
+    }
+    icon_redraw(i);
+    desk_settled();
+}
+
+/* nothing is being done with the items any more: a change that waited */
+static void desk_settled(void)
+{
+    if (!desk_late || press_i >= 0 || name_edit) return;
+    desk_late = 0;
+    desk_folder();
+}
+
 /* The desktop's shortcut menu (a right click, the Menu key or Shift+F10),
- * as in Windows 98: on an item, Open; elsewhere, Refresh and Properties,
- * which opens the display settings (wallpaper, background colour, screen
+ * as in Windows 98: on an item, Open, Delete and Rename; elsewhere, Arrange
+ * Icons, Line Up Icons, Refresh and Properties, which opens the display settings (wallpaper, background colour, screen
  * mode) in the control panel. */
-enum { DM_OPEN = 1, DM_REFRESH, DM_PROPERTIES };
+enum { DM_OPEN = 1, DM_REFRESH, DM_PROPERTIES, DM_DELETE, DM_RENAME, DM_ARRANGE, DM_LINE_UP };
 #define DESK_PROPERTIES "CONTROL.EXE display"
 static int deskmenu_open;       /* the test: the menu is up */
 static HMENU deskmenu_last;     /* the test: the menu that is up */
@@ -2705,7 +3383,13 @@ static void desk_menu(int x, int y)
         scpy(cmd, icon_cmd[on], sizeof cmd);
         AppendMenuA(m, MF_STRING, DM_OPEN, str(IDS_DESK_OPEN, "&Open"));
         SetMenuDefaultItem(m, DM_OPEN, FALSE);
+        AppendMenuA(m, MF_SEPARATOR, 0, NULL);
+        if (can_delete(on)) AppendMenuA(m, MF_STRING, DM_DELETE, str(IDS_DESK_DELETE, "&Delete"));
+        AppendMenuA(m, MF_STRING, DM_RENAME, str(IDS_DESK_RENAME, "Rena&me"));
     } else {
+        AppendMenuA(m, MF_STRING, DM_ARRANGE, str(IDS_DESK_ARRANGE, "Arrange &Icons"));
+        AppendMenuA(m, MF_STRING, DM_LINE_UP, str(IDS_DESK_LINE_UP, "Li&ne Up Icons"));
+        AppendMenuA(m, MF_SEPARATOR, 0, NULL);
         AppendMenuA(m, MF_STRING, DM_REFRESH, str(IDS_DESK_REFRESH, "R&efresh"));
         AppendMenuA(m, MF_SEPARATOR, 0, NULL);
         AppendMenuA(m, MF_STRING, DM_PROPERTIES, str(IDS_DESK_PROPERTIES, "P&roperties"));
@@ -2720,6 +3404,10 @@ static void desk_menu(int x, int y)
     if (id == DM_OPEN) launch(cmd);
     else if (id == DM_REFRESH) desk_refresh();
     else if (id == DM_PROPERTIES) launch(DESK_PROPERTIES);
+    else if (id == DM_ARRANGE) icons_arrange();
+    else if (id == DM_LINE_UP) icons_line_up();
+    else if (id == DM_DELETE) icon_delete(icon_find(cmd));
+    else if (id == DM_RENAME && (on = icon_find(cmd)) >= 0) name_begin(on, icon_name[on]);
 }
 
 static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
@@ -2732,6 +3420,12 @@ static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         if (LOWORD(wp) != WA_INACTIVE) SetTimer(bar, TIMER_DESK, 100, NULL);
         break;
     case WM_RBUTTONDOWN:
+        KillTimer(w, TIMER_RENAME);
+        if (press_i >= 0) {             /* the drag is given up */
+            press_end();
+            desk_settled();
+            return 0;
+        }
         SetFocus(w);
         icon_select(icon_at((short)LOWORD(lp), (short)HIWORD(lp)));
         return 0;
@@ -2744,7 +3438,8 @@ static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     case WM_PAINT: {
         PAINTSTRUCT ps;
         HDC dc = BeginPaint(w, &ps);
-        desk_paint(dc, &ps.rcPaint);
+        if (drag_on) desk_paint_drag(dc, &ps.rcPaint);
+        else desk_paint(dc, &ps.rcPaint);
         EndPaint(w, &ps);
         return 0;
     }
@@ -2753,19 +3448,64 @@ static LRESULT CALLBACK desk_proc(HWND w, UINT m, WPARAM wp, LPARAM lp)
     case WM_WINDOWPOSCHANGING:  /* the desktop stays under every window */
         ((WINDOWPOS *)lp)->hwndInsertAfter = HWND_BOTTOM;
         return 0;
-    case WM_LBUTTONDOWN:
+    case WM_LBUTTONDOWN: {
+        int label, had = GetFocus() == w, was = icon_sel;
+        KillTimer(w, TIMER_RENAME);
         SetFocus(w);
-        icon_select(icon_at((short)LOWORD(lp), (short)HIWORD(lp)));
+        if (name_edit) name_end(1);
+        int i = icon_hit((short)LOWORD(lp), (short)HIWORD(lp), &label);
+        icon_select(i);
+        if (i < 0) return 0;
+        press_i = i;
+        press_label = label;
+        press_was = had && i == was;
+        press_at.x = (short)LOWORD(lp);
+        press_at.y = (short)HIWORD(lp);
+        SetCapture(w);
+        return 0;
+    }
+    case WM_MOUSEMOVE:
+        if (press_i >= 0) drag_to((short)LOWORD(lp), (short)HIWORD(lp));
+        return 0;
+    case WM_LBUTTONUP:
+        if (press_i >= 0) drag_drop((short)LOWORD(lp), (short)HIWORD(lp));
+        return 0;
+    case WM_CAPTURECHANGED:     /* another window has the mouse now */
+        if ((HWND)lp != w && press_i >= 0) {
+            press_end();
+            desk_settled();
+        }
+        return 0;
+    case WM_TIMER:
+        if (wp != TIMER_RENAME) break;
+        KillTimer(w, wp);
+        if (icon_sel >= 0 && GetFocus() == w) name_begin(icon_sel, icon_name[icon_sel]);
+        return 0;
+    case WM_NAME_END:
+        if (name_edit && (HWND)lp == name_edit) name_end((int)wp);
+        return 0;
+    case WM_COMMAND:
+        if (name_edit && (HWND)lp == name_edit && HIWORD(wp) == EN_CHANGE) name_place();
         return 0;
     case WM_LBUTTONDBLCLK: {
+        KillTimer(w, TIMER_RENAME);
         int i = icon_at((short)LOWORD(lp), (short)HIWORD(lp));
         if (i >= 0) launch(icon_cmd[i]);
         return 0;
     }
     case WM_KEYDOWN:
-        if (wp == VK_RETURN && icon_sel >= 0) launch(icon_cmd[icon_sel]);
-        else if (wp == VK_DOWN || wp == VK_RIGHT) icon_select(icon_next(1));
-        else if (wp == VK_UP || wp == VK_LEFT) icon_select(icon_next(-1));
+        KillTimer(w, TIMER_RENAME);
+        if (press_i >= 0) {             /* a drag: Esc gives it up */
+            if (wp != VK_ESCAPE) return 0;
+            press_end();
+            desk_settled();
+        } else if (wp == VK_RETURN && icon_sel >= 0) launch(icon_cmd[icon_sel]);
+        else if (wp == VK_DOWN) icon_select(icon_next(0, 1));
+        else if (wp == VK_RIGHT) icon_select(icon_next(1, 0));
+        else if (wp == VK_UP) icon_select(icon_next(0, -1));
+        else if (wp == VK_LEFT) icon_select(icon_next(-1, 0));
+        else if (wp == VK_DELETE) icon_delete(icon_sel);
+        else if (wp == VK_F2 && icon_sel >= 0) name_begin(icon_sel, icon_name[icon_sel]);
         else if (wp == VK_F10 && (GetKeyState(VK_SHIFT) & 0x8000)) desk_menu(-1, -1);
         return 0;
     case WM_KEYUP:
@@ -2789,7 +3529,7 @@ static void load_icons(void)
     for (; i < nlines && lines[i][0] != '[' && nicons < MAXICONS; i++) {
         char *v = ini_value(lines[i]);
         if (!v || lines[i][0] == '-') continue;
-        icon_slot[nicons] = nicons;
+        icon_kept[nicons] = (char)place_read(v, &icon_home[nicons]);
         icon_name[nicons] = lines[i];
         icon_cmd[nicons++] = v;
     }
@@ -2803,7 +3543,7 @@ static void load_icons(void)
  * Refresh, within a second after a program changed a file (desk_watch),
  * and for what DOS programs do when the desktop comes to the front or a
  * window has closed. An item that stays keeps its place, a new one takes
- * the first free place, as on Windows 98. */
+ * the first free place, as on Windows 98 (icons_layout). */
 struct desk_item { char *path, *name; int dir; FILETIME t; };
 
 /* adds the items of folder csidl to it[], in order; the paths and the names
@@ -2855,8 +3595,14 @@ static void desk_folder(void)
 {
     static char pool[2][8192];          /* the names shown, and those just read */
     static struct desk_item it[MAXICONS];
-    static HICON old_h[MAXICONS];
+    static HICON old_h[MAXICONS], new_h[MAXICONS];
+    static POINT new_pos[MAXICONS], new_home[MAXICONS];
+    static char new_kept[MAXICONS], stays[MAXICONS];
     static int cur;
+    if (press_i >= 0 || name_edit) {    /* not under the user's hands */
+        desk_late = 1;
+        return;
+    }
     char *p = pool[!cur], *end = p + sizeof pool[0];
     int n = desk_read(CSIDL_DESKTOPDIRECTORY, it, nini, &p, end), sel = icon_sel;
     n = desk_read(CSIDL_COMMON_DESKTOPDIRECTORY, it, n, &p, end);
@@ -2865,51 +3611,49 @@ static void desk_folder(void)
         same = !lstrcmpA(it[i].path, icon_cmd[i]) && same_time(&it[i].t, &desk_time[i]);
     if (same) return;
     /* a file that stays keeps its place and its icon */
-    RECT r;
     memcpy(old_h + nini, icon_h + nini, (nicons - nini) * sizeof *old_h);
-    static HICON new_h[MAXICONS];
-    static int slot[MAXICONS];
-    static char taken[MAXICONS], stays[MAXICONS];
-    memset(taken, 0, sizeof taken);
     memset(stays, 0, sizeof stays);
-    memset(taken, 1, nini);
     if (sel >= nini) icon_sel = -1;
     for (int i = nini; i < n; i++) {
         new_h[i] = NULL;
-        slot[i] = -1;
+        new_kept[i] = 0;
+        new_pos[i].x = new_pos[i].y = -ICON_H * 2;      /* nowhere yet */
         for (int k = nini; k < nicons; k++) {
             if (lstrcmpA(it[i].path, icon_cmd[k])) continue;
             if (k == sel) icon_sel = i;
-            taken[slot[i] = icon_slot[k]] = 1;
+            new_pos[i] = icon_pos[k];
+            new_home[i] = icon_home[k];
+            new_kept[i] = icon_kept[k];
+            stays[k] = 1;
             if (same_time(&it[i].t, &desk_time[k])) {
                 new_h[i] = old_h[k];
                 old_h[k] = NULL;
-                stays[k] = 1;
+            } else {
+                icon_redraw(k);
             }
             break;
         }
+        if (!new_kept[i]) new_kept[i] = (char)place_read(it[i].path, &new_home[i]);
     }
-    for (int i = nini; i < nicons; i++) {
-        if (old_h[i]) DestroyIcon(old_h[i]);    /* (a shared one stays) */
-        icon_rect(i, &r);
-        if (desk && !stays[i]) InvalidateRect(desk, &r, FALSE);
+    for (int k = nini; k < nicons; k++) {
+        if (old_h[k]) DestroyIcon(old_h[k]);    /* (a shared one stays) */
+        if (stays[k]) continue;
+        icon_redraw(k);
+        reg_write(HKEY_CURRENT_USER, place_key, icon_cmd[k], NULL);
     }
-    for (int i = nini, s = 0; i < n; i++) {
-        int fresh = slot[i] < 0;
-        if (fresh) {
-            while (taken[s]) s++;
-            taken[slot[i] = s] = 1;
-        }
-        icon_slot[i] = slot[i];
-        icon_rect(i, &r);
-        if (desk && fresh) InvalidateRect(desk, &r, FALSE);
+    nicons = n;
+    for (int i = nini; i < n; i++) {
+        icon_pos[i] = new_pos[i];
+        icon_home[i] = new_home[i];
+        icon_kept[i] = new_kept[i];
         icon_name[i] = it[i].name;
         icon_cmd[i] = it[i].path;
+        icon_dir[i] = (char)it[i].dir;
         icon_h[i] = new_h[i];
         desk_time[i] = it[i].t;
     }
-    nicons = n;
     cur = !cur;
+    icons_layout();
 }
 
 /* Once a second: has any program made, changed or deleted a file since the
@@ -2925,7 +3669,7 @@ static void desk_watch(void)
         if (h == INVALID_HANDLE_VALUE) KillTimer(bar, TIMER_WATCH);
         return;
     }
-    if (bar_behind || WaitForSingleObject(h, 0) != WAIT_OBJECT_0) return;
+    if (bar_behind || press_i >= 0 || name_edit || WaitForSingleObject(h, 0) != WAIT_OBJECT_0) return;
     FindNextChangeNotification(h);
     desk_folder();
 }
@@ -3161,7 +3905,7 @@ static int reg_read(HKEY root, const char *sub, const char *name, char *out, DWO
     return 1;
 }
 
-/* the test: writes a string value (NULL deletes it); 0 on failure */
+/* writes a string value (NULL deletes it); 0 on failure */
 static int reg_write(HKEY root, const char *sub, const char *name, const char *v)
 {
     HKEY k;
@@ -3169,6 +3913,18 @@ static int reg_write(HKEY root, const char *sub, const char *name, const char *v
     LONG e = v ? pRegSetValueExA(k, name, 0, REG_SZ, (const BYTE *)v, (DWORD)slen(v) + 1) : pRegDeleteValueA(k, name);
     pRegCloseKey(k);
     return !e || !v;
+}
+
+/* forgets the places of items that went while the desktop was not up */
+static void places_prune(void)
+{
+    HKEY k;
+    char name[MAX_PATH];
+    DWORD n;
+    if (!reg_link() || pRegOpenKeyExA(HKEY_CURRENT_USER, place_key, 0, KEY_ALL_ACCESS, &k)) return;
+    for (DWORD i = 0; n = sizeof name, !pRegEnumValueA(k, i, name, &n, NULL, NULL, NULL, NULL); )
+        if (icon_find(name) >= 0 || pRegDeleteValueA(k, name)) i++;
+    pRegCloseKey(k);
 }
 
 /* The test of the wallpaper and the desktop's menu: a 4x2 picture, red
@@ -3261,9 +4017,9 @@ static void desk_tick(void)
         return;
     case 4:
         if (!deskmenu_open || !deskmenu_last) { test_end(37, "a right click on the desktop opened no menu"); return; }
-        if (GetMenuItemCount(deskmenu_last) != 3 || GetMenuItemID(deskmenu_last, 0) != DM_REFRESH ||
-            GetMenuItemID(deskmenu_last, 2) != DM_PROPERTIES) {
-            test_end(37, "the desktop menu has not Refresh and Properties");
+        if (GetMenuItemCount(deskmenu_last) != 6 || GetMenuItemID(deskmenu_last, 0) != DM_ARRANGE ||
+            GetMenuItemID(deskmenu_last, 3) != DM_REFRESH || GetMenuItemID(deskmenu_last, 5) != DM_PROPERTIES) {
+            test_end(37, "the desktop menu has not Arrange Icons, Refresh and Properties");
             return;
         }
         EndMenu();
@@ -3383,8 +4139,11 @@ void __stdcall start(void)
                           0, scr_h - BAR_H, scr_w, BAR_H, NULL, NULL, inst, NULL);
     if (!desk || !bar) ExitProcess(3);
 
+    if (testmode) place_key = "Software\\win98rw\\DeskTest";
     load_icons();
     desk_folder();
+    icons_layout();
+    places_prune();
     startmenu = start_build();
     bg_load();
     wp_load();

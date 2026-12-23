@@ -40,8 +40,9 @@ put their shortcuts: see [Desktop folders](#desktop-folders). What to check:
   [../apps/fm/README.md](../../apps/fm/README.md));
 - Start → Shut Down returns to DOS;
 - the desktop's menu: a right click on an empty spot of the desktop (or
-  the Menu key, or Shift+F10) shows Refresh and Properties; on a desktop
-  item, Open. Properties opens Control Panel → Display: pick a picture
+  the Menu key, or Shift+F10) shows Arrange Icons, Line Up Icons, Refresh
+  and Properties; on a desktop item, Open, Delete and Rename. Properties
+  opens Control Panel → Display: pick a picture
   under Wallpaper (the `.BMP` files of `C:\WINDOWS`, or Browse...), then
   Center, Tile or Stretch, and Background color...; Apply shows it on the
   desktop at once and keeps it for the next start. Please note how long
@@ -85,16 +86,39 @@ deleted files one by one, with `CreateFile` alone and through
 - `SHGetFileInfo` with `SHGFI_ICON` gives a shortcut's icon with the arrow
   also without `SHGFI_LINKOVERLAY`, another file's only with it.
 
-Different: SE keeps the places over a restart, here the items are in order
-again; items cannot be dragged, renamed or deleted on the desktop (the File
-Manager can do it in the folder).
+What the user can do with an item, seen on the same SE disk and done the
+same way:
+
+- drag it anywhere: every other dot of its picture and its name in black
+  follow the pointer, and it stays exactly where it is dropped, on no
+  grid. Esc or the right button gives the drag up. A file or a folder
+  dropped on a folder of the desktop moves into it. Over another window
+  nothing can be dropped;
+- rename it: F2, Rename in its menu, or a click on the name of the item
+  that is already selected. Enter or a click elsewhere takes the new name,
+  Esc keeps the old one. The hidden extension of a shortcut stays;
+- delete it: Del or Delete in its menu, after a question;
+- the arrow keys go to the nearest item in that direction.
+
+The places are kept in `HKCU\Software\win98rw\Desktop`, a value for each
+item, and are there after a restart. An item whose place is outside a
+smaller screen goes to a free place until the screen is large again.
+
+The items of `SHELL.INI` can be dragged and renamed too, and the ones with
+a full path (Winamp) deleted: this changes the section of `SHELL.INI` in
+use. My Computer, Control Panel and MS-DOS Prompt cannot be deleted.
+
+Different from SE: there is no Recycle Bin, a deleted file is gone; one
+item is selected at a time; nothing can be dragged from or to a window
+or dropped on a program; Arrange Icons has one order (the one at start).
 
 IrfanView 4.44's setup program puts two shortcuts there. Both show with
 their own icons while its last page is still open, and a double click
 starts the thumbnails with the shortcut's arguments.
 
-`SHELL /T` check 19 covers the folders, the places and the watch, `APPTEST`
-check 68 the arrow (both in `make test-shell`).
+`SHELL /T` check 19 covers the folders, the places and the watch, check 39
+dragging, the kept places, renaming, moving into a folder and deleting,
+`APPTEST` check 68 the arrow (both in `make test-shell`).
 
 ### Foreground and taskbar buttons
 

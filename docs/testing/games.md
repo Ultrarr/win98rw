@@ -31,7 +31,7 @@ The setup program of IrfanView 4.44 works on win98rw as on Windows 98 SE. It nee
 not: install the Visual C++ 6.0 runtime first ([VCREDIST.md](../VCREDIST.md)), or put your own copy beside the program.
 Go through all pages ("What's new" is the second, with a rich edit control; the third has the list of extensions with both scroll arrows),
 and start IrfanView from the last one. Its toolbar must have a grey ground.
-It also puts shortcuts into the Desktop folder, but win98rw's desktop shows only the icons of `SHELL.INI`.
+It also puts two shortcuts on the desktop ([Desktop folders](shell.md#desktop-folders)).
 
 ## GTA (Windows version)
 
