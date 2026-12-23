@@ -138,6 +138,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | IOLIFE | [iolife.c](../../tools/diskbg/iolife.c) | [two paused writers, thread exit and denied access](../testing/win32.md#focused-file-controls) |
 | INIRACE and WRITEC | [inirace.c](../../tools/diskbg/inirace.c), [writecheck.c](../../tools/diskbg/writecheck.c) | [handle reuse, partial writes and data after reboot](../testing/win32.md#focused-file-controls) |
 | FLUSHGAP | [flushgap.c](../../tools/diskbg/flushgap.c), run by `scripts/flushgap.sh` | [pauses while files are written and flushed](../testing/win32.md#pauses-while-files-are-flushed), files closed or reused during a flush |
+| WRITESPD | [writespd.c](../../tools/diskbg/writespd.c), run by `scripts/flushgap.sh` with `PROBE=WRITESPD`, or on Windows 98 SE | [how long a program waits when it writes files](../testing/win32.md#writing-files) or needs memory right after |
 | FAULTCHK and FAULTDOS | [faultchk.c](../../tools/diskbg/faultchk.c), [faultdos.asm](../../tools/diskbg/faultdos.asm), run by `scripts/diskfault.sh` | [errors reported and data kept when the disk fails](../testing/win32.md#disk-faults) |
 | FSDCAP | [fsdcap.c](../../tools/diskbg/fsdcap.c) | [short and long names on the second volume at the shared node limit](../testing/win32.md#checking-the-file-node-limit) |
 | NODECAP | [nodecap.c](../../tools/diskbg/nodecap.c) | [failed creation and reuse at the file node limit](../testing/win32.md#checking-the-file-node-limit) |
@@ -149,7 +150,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | Test | Source | What it checks |
 |---|---|---|
 | `shortwrite` (host) | `tests/host/shortwrite.c`, `tests/host/shortwrite.py` | Failed extensions and overwrites, accepted bytes, size on last close, both FAT16 copies, a directory or FAT sector that cannot be read |
-| `cachetest` (host) | `tests/host/cachetest.c` | Direct writes, held sectors, partial transfers, synchronous retry, delayed ATA completion, failed drive flushes, sectors held for a directory entry and pressure on two memory disks |
+| `cachetest` (host) | `tests/host/cachetest.c` | Direct writes, held sectors, partial transfers, synchronous retry, delayed ATA completion, failed drive flushes, sectors held for a directory entry and pressure on two memory disks. Built again as `borrowtest` with a small cache: borrowed memory taken, given back and reclaimed, with failures and commits meanwhile |
 | `vflattest`, `settingtest`, `banktest` (host) | `tests/host/` | VFlatD mappings, kernel settings and banked display memory |
 | `cfgtest`, `cregtest`, `joytest`, `mixtest` (host) | `tests/host/` | registry tree, INI, DRVINST, [device disable flags](../cleanroom/configmg.md#3-disabled-devices) and CREG files, the game port decode on simulated reads, joystick types, scaling; DirectSound's MMX mixer kernels against the integer ones, bit for bit |
 | `make check-survey` | [test_drvsurvey.py](../../tests/host/test_drvsurvey.py) | [VxD service inventory](../DRIVERPACK-SURVEY.md#what-is-read) on synthetic and real kernel sources, including source lines for errors. No driver pack required. |

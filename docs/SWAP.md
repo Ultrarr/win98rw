@@ -67,6 +67,9 @@ Growing takes a few FAT sectors, as making the file does: on the 486 the
 8 MiB step takes 6 to 22 ms. The swap line of the kernel's report says
 how many times the file grew.
 
+Free memory that the disk cache has [borrowed](cleanroom/disk.md#3-the-cache-bcachec)
+for changes comes back before the file grows or a page goes out.
+
 When nothing more can be promised, the request fails: `VirtualAlloc`
 returns NULL, a program whose image does not fit is not started
 (`CreateProcess` fails with `ERROR_NOT_ENOUGH_MEMORY`), and the shell

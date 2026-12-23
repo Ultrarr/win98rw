@@ -1,0 +1,1040 @@
+{
+ "description": "Writing files, 23 December. WRITESPD and SCRPAINT: 86Box, ASUS PVI-486SP3C, Am486DX4/75, 20 MiB, IDE disk by PIO, one run each; the change's runs have its W98RW.SYS and KERNEL32.DLL. FLUSHGAP and WRITESPD memory: scripts/flushgap.sh, QEMU 8.2.2, plain 486, 20 MiB, disk of 12 ms a seek and 1536 KiB/s. CPU=486 builds with GCC 13. Milliseconds. See docs/BENCH.md, Writing files.",
+ "sha256": {
+  "main/W98RW.SYS": "3a2b2b016dc695bc99ab95899cb0a0a08cd7ca7ac0525f0c9423e0e0dec3049c",
+  "main/KERNEL32.DLL": "0213415f02149f41cb5ba635af8281fa0435be47520d620bfe5d0442b5f19b1d",
+  "change/W98RW.SYS": "733935de773dd9ca32682a248712d7f24fbde60cbd8e42a4171edb59b995af1f",
+  "change/KERNEL32.DLL": "0a1034e35458b017ab1b645ff41f3f84c39441560f018db8901038c2556c0009",
+  "WRITESPD.EXE": "d2c139df957041923b11508523405468613758c6a6e628a701eb4afc1975b8ee",
+  "FLUSHGAP.EXE": "3799b60f5c0ae615bb5ca066a31f83af605d1690d945fc609a85f1c98d31c4df"
+ },
+ "writespd": {
+  "SE": {
+   "start": {
+    "work_1000": 1005
+   },
+   "pictures 288000 work 180": {
+    "all": 3781,
+    "writes": 147,
+    "longest": 12,
+    "work_0": 0,
+    "flush": 1302
+   },
+   "one picture": {
+    "all": 4,
+    "writes": 4,
+    "longest": 4,
+    "work_500": 500,
+    "flush": 198
+   },
+   "5 MB by 4096": {
+    "all": 245,
+    "writes": 240,
+    "longest": 6,
+    "work_1000": 1085,
+    "flush": 2455
+   },
+   "5 MB by 32768": {
+    "all": 150,
+    "writes": 136,
+    "longest": 6,
+    "work_1000": 1050,
+    "flush": 2595
+   },
+   "5 MB by 32768 then work": {
+    "all": 594,
+    "writes": 589,
+    "longest": 36,
+    "work_10000": 10661,
+    "flush": 5
+   },
+   "5 MB by 65536 over": {
+    "all": 135,
+    "writes": 135,
+    "longest": 6,
+    "work_1000": 1055,
+    "flush": 2555
+   },
+   "5 MB by 1048576": {
+    "all": 140,
+    "writes": 126,
+    "longest": 30,
+    "work_1000": 1040,
+    "flush": 2635
+   },
+   "1 MB by 65536": {
+    "all": 35,
+    "writes": 23,
+    "longest": 5,
+    "work_1000": 1005,
+    "flush": 575
+   },
+   "copy 5 MB": {
+    "all": 1135
+   },
+   "100 files of 8192": {
+    "all": 185,
+    "work_1000": 1005
+   }
+  },
+  "main": {
+   "start": {
+    "work_1000": 1002
+   },
+   "pictures 288000 work 180": {
+    "all": 5751,
+    "writes": 2487,
+    "longest": 201,
+    "work_0": 0,
+    "flush": 69
+   },
+   "one picture": {
+    "all": 115,
+    "writes": 115,
+    "longest": 115,
+    "work_500": 501,
+    "flush": 18
+   },
+   "5 MB by 4096": {
+    "all": 2386,
+    "writes": 2295,
+    "longest": 49,
+    "work_1000": 1082,
+    "flush": 0
+   },
+   "5 MB by 32768": {
+    "all": 2447,
+    "writes": 2393,
+    "longest": 90,
+    "work_1000": 1066,
+    "flush": 0
+   },
+   "5 MB by 32768 then work": {
+    "all": 2399,
+    "writes": 2386,
+    "longest": 73,
+    "work_10000": 10107,
+    "flush": 0
+   },
+   "5 MB by 65536 over": {
+    "all": 2147,
+    "writes": 2142,
+    "longest": 78,
+    "work_1000": 1079,
+    "flush": 0
+   },
+   "5 MB by 1048576": {
+    "all": 2118,
+    "writes": 2095,
+    "longest": 426,
+    "work_1000": 1005,
+    "flush": 0
+   },
+   "1 MB by 65536": {
+    "all": 417,
+    "writes": 395,
+    "longest": 70,
+    "work_1000": 1063,
+    "flush": 1
+   },
+   "copy 5 MB": {
+    "all": 4364
+   },
+   "100 files of 8192": {
+    "all": 370,
+    "work_1000": 1080
+   }
+  },
+  "32-bit PIO only": {
+   "start": {
+    "work_1000": 1002
+   },
+   "pictures 288000 work 180": {
+    "all": 5166,
+    "writes": 1900,
+    "longest": 169,
+    "work_0": 0,
+    "flush": 0
+   },
+   "one picture": {
+    "all": 82,
+    "writes": 82,
+    "longest": 82,
+    "work_500": 500,
+    "flush": 18
+   },
+   "5 MB by 4096": {
+    "all": 1797,
+    "writes": 1725,
+    "longest": 41,
+    "work_1000": 1045,
+    "flush": 0
+   },
+   "5 MB by 32768": {
+    "all": 1870,
+    "writes": 1828,
+    "longest": 57,
+    "work_1000": 1036,
+    "flush": 0
+   },
+   "5 MB by 32768 then work": {
+    "all": 1855,
+    "writes": 1846,
+    "longest": 61,
+    "work_10000": 10068,
+    "flush": 1
+   },
+   "5 MB by 65536 over": {
+    "all": 1537,
+    "writes": 1536,
+    "longest": 53,
+    "work_1000": 1038,
+    "flush": 1
+   },
+   "5 MB by 1048576": {
+    "all": 1520,
+    "writes": 1487,
+    "longest": 303,
+    "work_1000": 1003,
+    "flush": 0
+   },
+   "1 MB by 65536": {
+    "all": 316,
+    "writes": 294,
+    "longest": 65,
+    "work_1000": 1037,
+    "flush": 0
+   },
+   "copy 5 MB": {
+    "all": 3043
+   },
+   "100 files of 8192": {
+    "all": 306,
+    "work_1000": 1039
+   }
+  },
+  "change": {
+   "start": {
+    "work_1000": 1002
+   },
+   "pictures 288000 work 180": {
+    "all": 4476,
+    "writes": 641,
+    "longest": 114,
+    "work_0": 0,
+    "flush": 371
+   },
+   "one picture": {
+    "all": 8,
+    "writes": 8,
+    "longest": 8,
+    "work_500": 501,
+    "flush": 102
+   },
+   "5 MB by 4096": {
+    "all": 348,
+    "writes": 313,
+    "longest": 2,
+    "work_1000": 1289,
+    "flush": 1041
+   },
+   "5 MB by 32768": {
+    "all": 195,
+    "writes": 172,
+    "longest": 2,
+    "work_1000": 1175,
+    "flush": 1283
+   },
+   "5 MB by 32768 then work": {
+    "all": 181,
+    "writes": 176,
+    "longest": 14,
+    "work_10000": 10836,
+    "flush": 0
+   },
+   "5 MB by 65536 over": {
+    "all": 178,
+    "writes": 175,
+    "longest": 3,
+    "work_1000": 1154,
+    "flush": 1311
+   },
+   "5 MB by 1048576": {
+    "all": 189,
+    "writes": 170,
+    "longest": 38,
+    "work_1000": 1155,
+    "flush": 1324
+   },
+   "1 MB by 65536": {
+    "all": 50,
+    "writes": 32,
+    "longest": 2,
+    "work_1000": 1029,
+    "flush": 318
+   },
+   "copy 5 MB": {
+    "all": 1436
+   },
+   "100 files of 8192": {
+    "all": 117,
+    "work_1000": 1064
+   }
+  }
+ },
+ "flushgap": {
+  "main": [
+   {
+    "alone 256k-write": {
+     "ms": 19
+    },
+    "alone 256k-flush": {
+     "ms": 246
+    },
+    "alone 256k-sum": {
+     "ms": 265
+    },
+    "alone 1m-write": {
+     "ms": 763
+    },
+    "alone 1m-flush": {
+     "ms": 244
+    },
+    "alone 1m-sum": {
+     "ms": 1007
+    },
+    "alone 128k-calls-write": {
+     "ms": 786
+    },
+    "alone 128k-calls-flush": {
+     "ms": 40
+    },
+    "alone 128k-calls-sum": {
+     "ms": 826
+    },
+    "alone one-call-write": {
+     "ms": 792
+    },
+    "alone one-call-flush": {
+     "ms": 41
+    },
+    "alone one-call-sum": {
+     "ms": 833
+    },
+    "alone small-commits": {
+     "ms": 658
+    },
+    "idle": {
+     "ms": 260,
+     "gap_ms": 2,
+     "late_ms": 4,
+     "peer": 5703217
+    },
+    "256k-write": {
+     "ms": 1,
+     "gap_ms": 1,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "256k-flush": {
+     "ms": 239,
+     "gap_ms": 2,
+     "late_ms": 6,
+     "peer": 5083085
+    },
+    "256k-sum": {
+     "ms": 240
+    },
+    "1m-write": {
+     "ms": 731,
+     "gap_ms": 77,
+     "late_ms": 66,
+     "peer": 13730051
+    },
+    "1m-flush": {
+     "ms": 201,
+     "gap_ms": 2,
+     "late_ms": 2,
+     "peer": 3864080
+    },
+    "1m-sum": {
+     "ms": 932
+    },
+    "128k-calls-write": {
+     "ms": 837,
+     "gap_ms": 52,
+     "late_ms": 28,
+     "peer": 656317
+    },
+    "128k-calls-flush": {
+     "ms": 41,
+     "gap_ms": 1,
+     "late_ms": 3,
+     "peer": 887505
+    },
+    "128k-calls-sum": {
+     "ms": 878
+    },
+    "one-call-write": {
+     "ms": 833,
+     "gap_ms": 50,
+     "late_ms": 27,
+     "peer": 705818
+    },
+    "one-call-flush": {
+     "ms": 40,
+     "gap_ms": 1,
+     "late_ms": 1,
+     "peer": 851109
+    },
+    "one-call-sum": {
+     "ms": 873
+    },
+    "small-commits": {
+     "ms": 654,
+     "gap_ms": 2,
+     "late_ms": 5,
+     "peer": 14294321
+    }
+   },
+   {
+    "alone 256k-write": {
+     "ms": 18
+    },
+    "alone 256k-flush": {
+     "ms": 243
+    },
+    "alone 256k-sum": {
+     "ms": 261
+    },
+    "alone 1m-write": {
+     "ms": 759
+    },
+    "alone 1m-flush": {
+     "ms": 242
+    },
+    "alone 1m-sum": {
+     "ms": 1001
+    },
+    "alone 128k-calls-write": {
+     "ms": 779
+    },
+    "alone 128k-calls-flush": {
+     "ms": 41
+    },
+    "alone 128k-calls-sum": {
+     "ms": 820
+    },
+    "alone one-call-write": {
+     "ms": 771
+    },
+    "alone one-call-flush": {
+     "ms": 43
+    },
+    "alone one-call-sum": {
+     "ms": 814
+    },
+    "alone small-commits": {
+     "ms": 656
+    },
+    "idle": {
+     "ms": 259,
+     "gap_ms": 2,
+     "late_ms": 3,
+     "peer": 5567315
+    },
+    "256k-write": {
+     "ms": 1,
+     "gap_ms": 1,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "256k-flush": {
+     "ms": 231,
+     "gap_ms": 2,
+     "late_ms": 9,
+     "peer": 4912712
+    },
+    "256k-sum": {
+     "ms": 232
+    },
+    "1m-write": {
+     "ms": 726,
+     "gap_ms": 75,
+     "late_ms": 63,
+     "peer": 10761338
+    },
+    "1m-flush": {
+     "ms": 200,
+     "gap_ms": 1,
+     "late_ms": 1,
+     "peer": 3690507
+    },
+    "1m-sum": {
+     "ms": 926
+    },
+    "128k-calls-write": {
+     "ms": 833,
+     "gap_ms": 61,
+     "late_ms": 26,
+     "peer": 1253525
+    },
+    "128k-calls-flush": {
+     "ms": 39,
+     "gap_ms": 2,
+     "late_ms": 0,
+     "peer": 489120
+    },
+    "128k-calls-sum": {
+     "ms": 872
+    },
+    "one-call-write": {
+     "ms": 829,
+     "gap_ms": 51,
+     "late_ms": 27,
+     "peer": 1237891
+    },
+    "one-call-flush": {
+     "ms": 39,
+     "gap_ms": 2,
+     "late_ms": 3,
+     "peer": 877001
+    },
+    "one-call-sum": {
+     "ms": 868
+    },
+    "small-commits": {
+     "ms": 661,
+     "gap_ms": 2,
+     "late_ms": 6,
+     "peer": 13481292
+    }
+   },
+   {
+    "alone 256k-write": {
+     "ms": 18
+    },
+    "alone 256k-flush": {
+     "ms": 246
+    },
+    "alone 256k-sum": {
+     "ms": 264
+    },
+    "alone 1m-write": {
+     "ms": 755
+    },
+    "alone 1m-flush": {
+     "ms": 239
+    },
+    "alone 1m-sum": {
+     "ms": 994
+    },
+    "alone 128k-calls-write": {
+     "ms": 785
+    },
+    "alone 128k-calls-flush": {
+     "ms": 40
+    },
+    "alone 128k-calls-sum": {
+     "ms": 825
+    },
+    "alone one-call-write": {
+     "ms": 779
+    },
+    "alone one-call-flush": {
+     "ms": 40
+    },
+    "alone one-call-sum": {
+     "ms": 819
+    },
+    "alone small-commits": {
+     "ms": 655
+    },
+    "idle": {
+     "ms": 252,
+     "gap_ms": 2,
+     "late_ms": 5,
+     "peer": 5717733
+    },
+    "256k-write": {
+     "ms": 0,
+     "gap_ms": 0,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "256k-flush": {
+     "ms": 225,
+     "gap_ms": 3,
+     "late_ms": 3,
+     "peer": 5088024
+    },
+    "256k-sum": {
+     "ms": 225
+    },
+    "1m-write": {
+     "ms": 713,
+     "gap_ms": 73,
+     "late_ms": 62,
+     "peer": 12763699
+    },
+    "1m-flush": {
+     "ms": 196,
+     "gap_ms": 2,
+     "late_ms": 3,
+     "peer": 5335888
+    },
+    "1m-sum": {
+     "ms": 909
+    },
+    "128k-calls-write": {
+     "ms": 819,
+     "gap_ms": 48,
+     "late_ms": 26,
+     "peer": 1090233
+    },
+    "128k-calls-flush": {
+     "ms": 41,
+     "gap_ms": 1,
+     "late_ms": 0,
+     "peer": 879592
+    },
+    "128k-calls-sum": {
+     "ms": 860
+    },
+    "one-call-write": {
+     "ms": 825,
+     "gap_ms": 49,
+     "late_ms": 26,
+     "peer": 1106548
+    },
+    "one-call-flush": {
+     "ms": 41,
+     "gap_ms": 1,
+     "late_ms": 1,
+     "peer": 1228780
+    },
+    "one-call-sum": {
+     "ms": 866
+    },
+    "small-commits": {
+     "ms": 673,
+     "gap_ms": 2,
+     "late_ms": 5,
+     "peer": 18956455
+    }
+   }
+  ],
+  "change": [
+   {
+    "alone 256k-write": {
+     "ms": 19
+    },
+    "alone 256k-flush": {
+     "ms": 264
+    },
+    "alone 256k-sum": {
+     "ms": 283
+    },
+    "alone 1m-write": {
+     "ms": 4
+    },
+    "alone 1m-flush": {
+     "ms": 811
+    },
+    "alone 1m-sum": {
+     "ms": 815
+    },
+    "alone 128k-calls-write": {
+     "ms": 3
+    },
+    "alone 128k-calls-flush": {
+     "ms": 850
+    },
+    "alone 128k-calls-sum": {
+     "ms": 853
+    },
+    "alone one-call-write": {
+     "ms": 2
+    },
+    "alone one-call-flush": {
+     "ms": 831
+    },
+    "alone one-call-sum": {
+     "ms": 833
+    },
+    "alone small-commits": {
+     "ms": 658
+    },
+    "idle": {
+     "ms": 252,
+     "gap_ms": 2,
+     "late_ms": 3,
+     "peer": 4085258
+    },
+    "256k-write": {
+     "ms": 1,
+     "gap_ms": 1,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "256k-flush": {
+     "ms": 238,
+     "gap_ms": 3,
+     "late_ms": 4,
+     "peer": 2779988
+    },
+    "256k-sum": {
+     "ms": 239
+    },
+    "1m-write": {
+     "ms": 4,
+     "gap_ms": 4,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "1m-flush": {
+     "ms": 807,
+     "gap_ms": 3,
+     "late_ms": 4,
+     "peer": 11667059
+    },
+    "1m-sum": {
+     "ms": 811
+    },
+    "128k-calls-write": {
+     "ms": 3,
+     "gap_ms": 3,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "128k-calls-flush": {
+     "ms": 830,
+     "gap_ms": 2,
+     "late_ms": 6,
+     "peer": 15775654
+    },
+    "128k-calls-sum": {
+     "ms": 833
+    },
+    "one-call-write": {
+     "ms": 2,
+     "gap_ms": 2,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "one-call-flush": {
+     "ms": 784,
+     "gap_ms": 2,
+     "late_ms": 5,
+     "peer": 18231884
+    },
+    "one-call-sum": {
+     "ms": 786
+    },
+    "small-commits": {
+     "ms": 683,
+     "gap_ms": 2,
+     "late_ms": 8,
+     "peer": 14403349
+    }
+   },
+   {
+    "alone 256k-write": {
+     "ms": 18
+    },
+    "alone 256k-flush": {
+     "ms": 264
+    },
+    "alone 256k-sum": {
+     "ms": 282
+    },
+    "alone 1m-write": {
+     "ms": 3
+    },
+    "alone 1m-flush": {
+     "ms": 800
+    },
+    "alone 1m-sum": {
+     "ms": 803
+    },
+    "alone 128k-calls-write": {
+     "ms": 2
+    },
+    "alone 128k-calls-flush": {
+     "ms": 840
+    },
+    "alone 128k-calls-sum": {
+     "ms": 842
+    },
+    "alone one-call-write": {
+     "ms": 19
+    },
+    "alone one-call-flush": {
+     "ms": 812
+    },
+    "alone one-call-sum": {
+     "ms": 831
+    },
+    "alone small-commits": {
+     "ms": 650
+    },
+    "idle": {
+     "ms": 259,
+     "gap_ms": 2,
+     "late_ms": 2,
+     "peer": 5638969
+    },
+    "256k-write": {
+     "ms": 0,
+     "gap_ms": 0,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "256k-flush": {
+     "ms": 233,
+     "gap_ms": 2,
+     "late_ms": 9,
+     "peer": 5122267
+    },
+    "256k-sum": {
+     "ms": 233
+    },
+    "1m-write": {
+     "ms": 2,
+     "gap_ms": 2,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "1m-flush": {
+     "ms": 785,
+     "gap_ms": 2,
+     "late_ms": 3,
+     "peer": 15483534
+    },
+    "1m-sum": {
+     "ms": 787
+    },
+    "128k-calls-write": {
+     "ms": 3,
+     "gap_ms": 3,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "128k-calls-flush": {
+     "ms": 832,
+     "gap_ms": 2,
+     "late_ms": 6,
+     "peer": 10440093
+    },
+    "128k-calls-sum": {
+     "ms": 835
+    },
+    "one-call-write": {
+     "ms": 3,
+     "gap_ms": 3,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "one-call-flush": {
+     "ms": 797,
+     "gap_ms": 4,
+     "late_ms": 6,
+     "peer": 11320035
+    },
+    "one-call-sum": {
+     "ms": 800
+    },
+    "small-commits": {
+     "ms": 652,
+     "gap_ms": 2,
+     "late_ms": 5,
+     "peer": 13768823
+    }
+   },
+   {
+    "alone 256k-write": {
+     "ms": 21
+    },
+    "alone 256k-flush": {
+     "ms": 265
+    },
+    "alone 256k-sum": {
+     "ms": 286
+    },
+    "alone 1m-write": {
+     "ms": 4
+    },
+    "alone 1m-flush": {
+     "ms": 805
+    },
+    "alone 1m-sum": {
+     "ms": 809
+    },
+    "alone 128k-calls-write": {
+     "ms": 2
+    },
+    "alone 128k-calls-flush": {
+     "ms": 842
+    },
+    "alone 128k-calls-sum": {
+     "ms": 844
+    },
+    "alone one-call-write": {
+     "ms": 18
+    },
+    "alone one-call-flush": {
+     "ms": 814
+    },
+    "alone one-call-sum": {
+     "ms": 832
+    },
+    "alone small-commits": {
+     "ms": 656
+    },
+    "idle": {
+     "ms": 251,
+     "gap_ms": 2,
+     "late_ms": 5,
+     "peer": 5500500
+    },
+    "256k-write": {
+     "ms": 1,
+     "gap_ms": 1,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "256k-flush": {
+     "ms": 237,
+     "gap_ms": 2,
+     "late_ms": 6,
+     "peer": 2926664
+    },
+    "256k-sum": {
+     "ms": 238
+    },
+    "1m-write": {
+     "ms": 3,
+     "gap_ms": 3,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "1m-flush": {
+     "ms": 799,
+     "gap_ms": 2,
+     "late_ms": 7,
+     "peer": 11953293
+    },
+    "1m-sum": {
+     "ms": 802
+    },
+    "128k-calls-write": {
+     "ms": 2,
+     "gap_ms": 2,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "128k-calls-flush": {
+     "ms": 822,
+     "gap_ms": 2,
+     "late_ms": 4,
+     "peer": 13538698
+    },
+    "128k-calls-sum": {
+     "ms": 824
+    },
+    "one-call-write": {
+     "ms": 1,
+     "gap_ms": 1,
+     "late_ms": 0,
+     "peer": 0
+    },
+    "one-call-flush": {
+     "ms": 785,
+     "gap_ms": 2,
+     "late_ms": 6,
+     "peer": 17766975
+    },
+    "one-call-sum": {
+     "ms": 786
+    },
+    "small-commits": {
+     "ms": 657,
+     "gap_ms": 2,
+     "late_ms": 6,
+     "peer": 14599801
+    }
+   }
+  ]
+ },
+ "memory": {
+  "change": [
+   {
+    "free": 14320,
+    "after": 13996,
+    "writes": 212,
+    "use KiB 13484": 5166,
+    "gap": 274
+   },
+   {
+    "free": 14156,
+    "after": 13852,
+    "writes": 106,
+    "use KiB 13340": 3311,
+    "gap": 86
+   },
+   {
+    "free": 14084,
+    "after": 13800,
+    "writes": 95,
+    "use KiB 13288": 3318,
+    "gap": 87
+   }
+  ],
+  "change, disk without delays": [
+   {
+    "free": 14320,
+    "after": 13996,
+    "writes": 17,
+    "use KiB 13484": 569,
+    "gap": 56
+   },
+   {
+    "free": 14156,
+    "after": 13852,
+    "writes": 24,
+    "use KiB 13340": 163,
+    "gap": 0
+   },
+   {
+    "free": 14120,
+    "after": 13816,
+    "writes": 12,
+    "use KiB 13304": 119,
+    "gap": 0
+   }
+  ],
+  "main": [
+   {
+    "free": 14332,
+    "after": 14328,
+    "writes": 9772,
+    "use KiB 13816": 205,
+    "gap": 0
+   },
+   {
+    "free": 14168,
+    "after": 14168,
+    "writes": 9886,
+    "use KiB 13656": 23,
+    "gap": 0
+   },
+   {
+    "free": 14124,
+    "after": 14168,
+    "writes": 9997,
+    "use KiB 13656": 24,
+    "gap": 0
+   }
+  ]
+ }
+}

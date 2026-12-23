@@ -240,5 +240,6 @@
 #define S_OPT_VDSBDA 1296
 #define S_OPT_PMAPILOG 1300
 #define S_OPT_DPMITRACE 1304
+#define S_OPT_IDE32 1308
 
 #endif

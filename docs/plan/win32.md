@@ -538,8 +538,11 @@ does for pictures. Not started:
   437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
   [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). Left: `CreateDIBitmap` from 24 bits takes
   3.5 times as long as on SE, `StretchBlt` 4 to 5 times, tall lines on the GD5429 twice (page faults of the bank windows).
-- **Writing files.** A new file of 5 MB takes 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That is now most of
-  what SCRPAINT takes longer in all. Not started.
+- **Writing files.** A new file of 5 MB took 2.1 to 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That was most of
+  what SCRPAINT took longer in all. Done (#PRNUM): the cache borrows free memory for changes, and PIO disks move
+  32 bits at a time. 5 MB now take [0.2 to 0.35 s](../BENCH.md#writing-files), and other programs' pauses during writes fell from 50–77 ms to 2–4.
+  Left: SE's cache also keeps more of what was read; a thread that only calls `GetTickCount` can hold up another one's disk wait;
+  a physical disk.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 

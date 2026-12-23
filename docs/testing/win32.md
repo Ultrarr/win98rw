@@ -1097,6 +1097,20 @@ Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the p
 Compare the sums of write and flush in pairs of runs. The probe also runs on
 Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 
+### Writing files
+
+[WRITESPD](../../tools/diskbg/writespd.c) (`make CPU=486 B=build build/WRITESPD.EXE`) times 18 pictures of 288000 bytes with
+180 ms of work after each, files of 5 MB in calls of several sizes, a copy and 100 small files: all of it, in
+`WriteFile`, the longest call, fixed work right after, and a flush. Then it reads the files back. It also runs on
+Windows 98 SE from the StartUp group. Its lines go to port E9h and `C:\WRITESPD.LOG`. The disk needs 25 MB free.
+Compare on one machine: the [emulated 20CT](gd5429.md) has the PIO disk this is about.
+`WRITESPD verify` reads the files again after a restart. [Results](../BENCH.md#writing-files).
+
+`PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (a minute; also with `RAM=8 FLUSHGAP_TIMEOUT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
+at once allocates and fills all free memory but 512 KiB, three times, and prints the longest gap of a busy thread meanwhile.
+Then the script checks the disk, and the file after a restart, as above. Require `WRITESPD verify done` and no `FAIL`.
+`ARGS=quick` runs the shorter half of the timings.
+
 ### Pauses while DLLs load
 
 `make CPU=486 B=build images loadgap-files`, then `scripts/loadgap.sh`,
