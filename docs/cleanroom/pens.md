@@ -106,11 +106,14 @@ the same pixels as the counterclockwise one.
 - Each radial point (x1, y1), (x2, y2) gives the point P where the ray
   from the centre through it meets the ellipse of radii (r − l)/2 and
   (b − t)/2 about that centre.
-- The arc starts at the outline pixel whose centre is nearest to the
-  start's P (with P moved by +0.01 in x and y, which settles ties
-  toward the lower right) and runs counterclockwise to the outline
-  pixel nearest to the end's P, which `Arc` leaves out and `Pie` and
-  `Chord` draw. When the two are the same pixel the arc is the whole
+- The arc starts at the outline pixel nearest to the start's P and runs
+  counterclockwise to the one nearest to the end's P, which `Arc` leaves
+  out and `Pie` and `Chord` draw. For `Arc` nearest means the distance to
+  the pixel's centre (with P moved by +0.01 in x and y, which settles
+  ties toward the lower right). For `Pie` and `Chord` it is the larger of
+  the distances along x and y; the ray starts from the middle pixel (the
+  centre given below), P moves by −0.25 in x and y, and of equal pixels
+  the one farther right wins, then the one farther down. When the two are the same pixel the arc is the whole
   outline.
 - `Pie` and `Chord` draw their straight lines from whole-pixel points:
   x = (l + r + trunc(2·(Px − cx)) + 1) / 2 rounded down, y the same way
@@ -234,15 +237,11 @@ to, not including, its right one.
 
 `StrokePath` (and `StrokeAndFillPath`) with a one-pixel pen draws each
 figure as a polyline with the style counter above, closed when the
-figure is closed. With a wider pen the figure is made geometry: each
-segment a band as wide as the pen, the pen's end cap at the two ends of
-an open figure (round, square: the band goes on by half the width,
-flat: nothing), and its join at each corner (round; bevel: the
-triangle between the two bands' outer corners; miter: up to the point
-where the outer edges meet; the miter limit was not measured, win98rw
-makes it a bevel when that point is more than five pen widths from the
-corner). `CreatePen`'s pens have round caps and joins.
-All of it is filled as one area by the polygon rule above.
+figure is closed. With a wider pen each figure becomes the outline that
+`WidenPath` gives, with the pen's end caps (round; square: on by half the
+width; flat: nothing) and joins (round; bevel; miter), as described in
+[paths.md](paths.md#curves-and-wide-pens). `CreatePen`'s pens have round
+caps and joins. All of it is filled as one area by the polygon rule above.
 
 ## Pen objects
 
@@ -276,8 +275,6 @@ win98rw still draws these otherwise (PENPROBE's known differences):
   exactly.
 - `Ellipse` with a wide `PS_INSIDEFRAME` pen on an odd-sized box: three
   pixels at the bottom.
-- Wide pens in paths (`StrokePath` with `ExtCreatePen` caps and joins,
-  or a `CreatePen` width in a path): the geometry is rounded to whole
-  pixels before it is filled, so edges are off by a pixel in places
-  (15 to 80 pixels of a 40×40 picture). Pies and chords with wide pens
-  are still drawn as polygons of the flattened ellipse.
+- Wide pens in paths: a few pixels in places
+  ([paths.md](paths.md#limits)). Pies and chords with wide pens are still
+  drawn as polygons of the flattened ellipse.

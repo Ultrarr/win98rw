@@ -217,12 +217,7 @@ EXPORT_TURN BOOL WINAPI PolyTextOutA(HDC h, const POLYTEXTA *t, int n)
     return TRUE;
 }
 
-/* --------------------------------------------------- regions, objects */
-
-EXPORT HRGN WINAPI CreateEllipticRgnIndirect(const RECT *r)
-{
-    return r ? CreateEllipticRgn(r->left, r->top, r->right, r->bottom) : NULL;
-}
+/* ------------------------------------------------------------ objects */
 
 /* EnumObjects: the pens and brushes a DC can make, as LOGPEN / LOGBRUSH:
  * the solid ones in each of its basic colours, the hatched brushes and

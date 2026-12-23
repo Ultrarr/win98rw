@@ -125,7 +125,10 @@ static HBRUSH new_brush(int style, COLORREF c, int hatch, HBITMAP pat)
     if (h) {
         struct brush *b = &obj_get(h, 0)->u.brush;
         b->style = style; b->color = c; b->hatch = hatch; b->pattern = pat;
-        b->own = 0; b->dib = NULL;
+        b->own = b->unfit = b->bits = 0; b->dib = NULL;
+        b->given.lbStyle = (UINT)style;
+        b->given.lbColor = c;
+        b->given.lbHatch = (ULONG_PTR)hatch;
     }
     return h;
 }
@@ -224,14 +227,32 @@ EXPORT HPEN WINAPI ExtCreatePen(DWORD style, DWORD width, const LOGBRUSH *lb, DW
     int w = (style & PS_GEOMETRIC) ? (int)width : 0;
     return new_pen((int)s, w, lb->lbColor, w, style & ~PS_STYLE_MASK);
 }
-EXPORT HBRUSH WINAPI CreateSolidBrush(COLORREF c) { return new_brush(BS_SOLID, c, 0, NULL); }
-/* hatches past HS_DIAGCROSS, up to HS_API_MAX, give a solid brush */
+/* Windows 98 gives the stock brush for its colour, except dark gray */
+EXPORT HBRUSH WINAPI CreateSolidBrush(COLORREF c)
+{
+    static const u8 st[] = { WHITE_BRUSH, LTGRAY_BRUSH, GRAY_BRUSH, BLACK_BRUSH };
+    make_stock();
+    for (int i = 0; i < 4; i++)
+        if (obj_get(stocks[st[i]], O_BRUSH)->u.brush.color == c)
+            return stocks[st[i]];
+    return new_brush(BS_SOLID, c, 0, NULL);
+}
+/* a brush that draws one way and reads back another */
+static HBRUSH brush_given(HBRUSH h, UINT style, COLORREF c, ULONG_PTR hatch)
+{
+    struct gobj *o = obj_get(h, O_BRUSH);
+    if (o) {
+        o->u.brush.given.lbStyle = style;
+        o->u.brush.given.lbColor = c;
+        o->u.brush.given.lbHatch = hatch;
+    }
+    return h;
+}
+/* any other number is taken too, and draws the plain colour */
 EXPORT HBRUSH WINAPI CreateHatchBrush(int hatch, COLORREF c)
 {
-    if (hatch < 0 || hatch >= 12)
-        return NULL;
-    if (hatch > HS_DIAGCROSS)
-        return new_brush(BS_SOLID, c, 0, NULL);
+    if (hatch < 0 || hatch > HS_DIAGCROSS)
+        return brush_given(new_brush(BS_SOLID, c, 0, NULL), BS_HATCHED, c, (ULONG_PTR)hatch);
     return new_brush(BS_HATCHED, c, hatch, NULL);
 }
 /* Windows keeps a copy of a pattern brush's bitmap: a program may delete
@@ -262,7 +283,10 @@ static HBRUSH pattern_copy(HBITMAP b)
         DeleteObject(c);
         return NULL;
     }
-    obj_get(h, O_BRUSH)->u.brush.own = 1;
+    struct brush *br = &obj_get(h, O_BRUSH)->u.brush;
+    br->own = 1;
+    br->unfit = d->w < 8 || d->h < 8;
+    br->given.lbHatch = (ULONG_PTR)b;
     return h;
 }
 EXPORT HBRUSH WINAPI CreatePatternBrush(HBITMAP b) { return pattern_copy(b); }
@@ -275,17 +299,24 @@ EXPORT HBRUSH WINAPI CreateBrushIndirect(const LOGBRUSH *l)
     case BS_HATCHED:
         return CreateHatchBrush((int)l->lbHatch, l->lbColor);
     case BS_SOLID:
+        return brush_given(CreateSolidBrush(l->lbColor), BS_SOLID, l->lbColor, l->lbHatch);
     case BS_NULL:
-        return new_brush((int)l->lbStyle, l->lbColor, (int)l->lbHatch, NULL);
+        return new_brush(BS_NULL, l->lbColor, (int)l->lbHatch, NULL);
     case BS_PATTERN:
     case BS_PATTERN8X8:
         return pattern_copy((HBITMAP)l->lbHatch);
     case BS_DIBPATTERN:             /* lbColor: DIB_RGB_COLORS or DIB_PAL_COLORS */
+    case BS_DIBPATTERN8X8:
         return CreateDIBPatternBrush((HGLOBAL)l->lbHatch, l->lbColor);
     case BS_DIBPATTERNPT:
         return CreateDIBPatternBrushPt((const void *)l->lbHatch, l->lbColor);
+    case BS_INDEXED:
+    case BS_MONOPATTERN:
+    case BS_MONOPATTERN + 1:
+    case BS_MONOPATTERN + 2:        /* taken by Windows 98, which draws them black */
+        return brush_given(new_brush(BS_SOLID, 0, 0, NULL), l->lbStyle, 0, l->lbHatch);
     }
-    return NULL;                    /* BS_DIBPATTERN8X8, BS_MONOPATTERN, BS_INDEXED... */
+    return NULL;
 }
 /* a copy of a pattern's packed DIB as a metafile records it, its bits at
  * off; NULL: the metafile takes the bitmap */
@@ -310,33 +341,86 @@ static struct brush_dib *brush_dib(const void *p, u32 off, UINT use)
 EXPORT HBRUSH WINAPI CreateDIBPatternBrushPt(const void *p, UINT u)
 {
     const BITMAPINFO *bi = p;
-    if (!bi || bi->bmiHeader.biSize < sizeof(BITMAPCOREHEADER) || u > DIB_PAL_COLORS + 1) {
+    if (!bi) {
         SetLastError(ERROR_INVALID_PARAMETER);
         return NULL;
     }
     const BITMAPINFOHEADER *h = &bi->bmiHeader;
-    if (h->biSize >= sizeof(BITMAPINFOHEADER) && (h->biCompression == BI_RLE8 || h->biCompression == BI_RLE4))
-        return NULL;                /* a pattern is not compressed */
-    u32 ncol = h->biClrUsed ? h->biClrUsed : h->biBitCount <= 8 ? 1u << h->biBitCount : 0;
-    u32 off = h->biSize + ncol * (u == DIB_PAL_COLORS ? 2 : 4);
-    if (h->biCompression == BI_BITFIELDS && h->biSize == sizeof(BITMAPINFOHEADER))
-        off += 12;
-    HDC dc = CreateCompatibleDC(NULL);     /* the screen's format */
-    HBITMAP bm = CreateDIBitmap(dc, h, CBM_INIT, (const u8 *)p + off, bi, u);
-    DeleteDC(dc);
-    if (!bm)
+    int core = h->biSize == sizeof(BITMAPCOREHEADER);
+    /* no picture stored from the top, no compressed one; no error is set */
+    if (u > DIB_PAL_COLORS || (!core && h->biSize < sizeof *h) || (!core && (h->biHeight < 0 || h->biWidth < 0))
+        || (!core && (h->biCompression == BI_RLE8 || h->biCompression == BI_RLE4)))
         return NULL;
+    const BITMAPCOREHEADER *ch = p;
+    int w = core ? ch->bcWidth : h->biWidth, ht = core ? ch->bcHeight : h->biHeight, bpp = core ? ch->bcBitCount : h->biBitCount;
+    u32 ncol = !core && h->biClrUsed ? h->biClrUsed : bpp <= 8 ? 1u << bpp : 0;
+    u32 off = h->biSize + ncol * (u == DIB_PAL_COLORS ? 2 : core ? 3 : 4);
+    int fields = !core && h->biCompression == BI_BITFIELDS;
+    if (fields && h->biSize == sizeof *h)
+        off += 12;
+    /* With all of its colours: a brush may be drawn anywhere. Indices
+     * into the DC's palette stay indices, for prepare_brush. */
+    struct brush_dib *dib = brush_dib(p, off, u);
+    int indexed = u == DIB_PAL_COLORS && bpp <= 8 && dib;
+    HBITMAP bm = NULL;
+    if (w && ht) {
+        disp_init();
+        bm = CreateBitmap(w, ht, 1, indexed ? 8 : 32, NULL);
+        int ok = 0;
+        if (bm && indexed) {
+            struct surf *s = obj_get(bm, O_BITMAP)->u.bmp;
+            int pitch = ((w * bpp + 31) / 32) * 4;
+            for (int y = 0; y < ht; y++) {
+                const u8 *from = (const u8 *)p + off + (ht - 1 - y) * pitch;
+                for (int x = 0; x < w; x++) {
+                    int at = x * bpp;
+                    s->bits[y * s->pitch + x] = (u8)(from[at >> 3] >> (8 - bpp - (at & 7)) & ((1 << bpp) - 1));
+                }
+            }
+            s->npal = 256;
+            s->pal_is_screen = 0;
+            memset(s->pal, 0, sizeof s->pal);
+            ok = 1;
+        } else if (bm) {
+            HDC dc = CreateCompatibleDC(NULL);
+            ok = SetDIBits(dc, bm, 0, (UINT)ht, (const u8 *)p + off, bi, u);
+            DeleteDC(dc);
+        }
+        if (!ok) {
+            if (bm)
+                DeleteObject(bm);
+            mem_free(dib);
+            return NULL;
+        }
+        struct surf *s = obj_get(bm, O_BITMAP)->u.bmp;
+        if (bpp == 16 && !fields)       /* five bits, the lowest repeated below them */
+            for (int y = 0; y < s->h; y++)
+                for (int x = 0; x < s->w; x++) {
+                    u32 *v = (u32 *)(s->bits + y * s->pitch) + x;
+                    *v = (*v & 0xF8F8F8) | (*v >> 3 & 0x010101) * 7;
+                }
+    }
     HBRUSH b = new_brush(BS_PATTERN, 0, 0, bm);
     if (!b) {
-        DeleteObject(bm);
+        if (bm)
+            DeleteObject(bm);
+        mem_free(dib);
         return NULL;
     }
-    obj_get(b, 0)->u.brush.own = 1;
-    obj_get(b, 0)->u.brush.dib = brush_dib(p, off, u);
+    brush_given(b, BS_DIBPATTERN, u, 0);
+    struct brush *br = &obj_get(b, 0)->u.brush;
+    br->own = 1;
+    br->unfit = w < 8 || ht < 8;
+    br->bits = bpp;
+    br->dib = dib;
     return b;
 }
 EXPORT HBRUSH WINAPI CreateDIBPatternBrush(HGLOBAL g, UINT u)
 {
+    if ((u32)g < 0x10000) {         /* not memory: some other object's handle */
+        SetLastError(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
     HBRUSH b = CreateDIBPatternBrushPt(GlobalLock(g), u);
     GlobalUnlock(g);
     return b;
@@ -449,115 +533,6 @@ EXPORT HPALETTE WINAPI CreateHalftonePalette(HDC dc)
     return CreatePalette((LOGPALETTE *)&lp);
 }
 
-/* ------------------------------------------------------------- regions */
-
-static struct rl *rgn(HRGN h)
-{
-    struct gobj *o = obj_get(h, O_RGN);
-    return o ? o->u.rgn : NULL;
-}
-
-static int rgn_kind(const struct rl *l)
-{
-    return !l->n ? NULLREGION : l->n == 1 ? SIMPLEREGION : COMPLEXREGION;
-}
-
-EXPORT HRGN WINAPI CreateRectRgn(int l, int t, int r, int b)
-{
-    HGDIOBJ h = obj_new(O_RGN);
-    if (!h)
-        return NULL;
-    struct rl *x = mem_alloc_raw(sizeof *x);    /* rl_set: only the rectangles in use matter */
-    if (!x) {
-        obj_free(obj_get(h, 0));
-        return NULL;
-    }
-    RECT rc;
-    rc_set(&rc, imin(l, r), imin(t, b), imax(l, r), imax(t, b));
-    rl_set(x, &rc);
-    obj_get(h, 0)->u.rgn = x;
-    return h;
-}
-EXPORT HRGN WINAPI CreateRectRgnIndirect(const RECT *r) { return CreateRectRgn(r->left, r->top, r->right, r->bottom); }
-EXPORT HRGN WINAPI CreateEllipticRgn(int l, int t, int r, int b) { return CreateRectRgn(l, t, r, b); }
-EXPORT HRGN WINAPI CreateRoundRectRgn(int l, int t, int r, int b, int w, int h) { return CreateRectRgn(l, t, r, b); }
-EXPORT BOOL WINAPI SetRectRgn(HRGN h, int l, int t, int r, int b)
-{
-    struct rl *x = rgn(h);
-    if (!x)
-        return FALSE;
-    RECT rc;
-    rc_set(&rc, imin(l, r), imin(t, b), imax(l, r), imax(t, b));
-    rl_set(x, &rc);
-    return TRUE;
-}
-
-EXPORT_TURN int WINAPI CombineRgn(HRGN d, HRGN a, HRGN b, int mode)
-{
-    GDI_TURN;
-    struct rl *xd = rgn(d), *xa = rgn(a), *xb = rgn(b);
-    if (!xd || !xa || (mode != RGN_COPY && !xb))
-        return ERROR;
-    struct rl r;
-    rl_copy(&r, xa);
-    switch (mode) {
-    case RGN_AND: rl_and_rl(&r, xb); break;
-    case RGN_OR: rl_add(&r, xb); break;
-    case RGN_DIFF: for (int i = 0; i < xb->n; i++) rl_sub(&r, &xb->r[i]); break;
-    case RGN_XOR: {
-        struct rl t;
-        rl_copy(&t, xb);
-        for (int i = 0; i < xa->n; i++) rl_sub(&t, &xa->r[i]);
-        for (int i = 0; i < xb->n; i++) rl_sub(&r, &xb->r[i]);
-        rl_add(&r, &t);
-        break;
-    }
-    case RGN_COPY: break;
-    default: return ERROR;
-    }
-    rl_copy(xd, &r);
-    return rgn_kind(xd);
-}
-EXPORT int WINAPI OffsetRgn(HRGN h, int dx, int dy) { struct rl *x = rgn(h); if (!x) return ERROR; rl_off(x, dx, dy); return rgn_kind(x); }
-EXPORT int WINAPI GetRgnBox(HRGN h, RECT *r) { struct rl *x = rgn(h); if (!x) return ERROR; rl_box(x, r); return rgn_kind(x); }
-EXPORT BOOL WINAPI PtInRegion(HRGN h, int x, int y) { struct rl *l = rgn(h); return l && rl_hit(l, x, y); }
-EXPORT BOOL WINAPI RectInRegion(HRGN h, const RECT *r)
-{
-    struct rl *l = rgn(h);
-    if (!l)
-        return FALSE;
-    for (int i = 0; i < l->n; i++) {
-        RECT x;
-        if (rc_and(&x, &l->r[i], r))
-            return TRUE;
-    }
-    return FALSE;
-}
-EXPORT BOOL WINAPI EqualRgn(HRGN a, HRGN b)
-{
-    struct rl *x = rgn(a), *y = rgn(b);
-    if (!x || !y)
-        return FALSE;
-    struct rl t;
-    rl_copy(&t, x);
-    for (int i = 0; i < y->n; i++) rl_sub(&t, &y->r[i]);
-    if (t.n) return FALSE;
-    rl_copy(&t, y);
-    for (int i = 0; i < x->n; i++) rl_sub(&t, &x->r[i]);
-    return !t.n;
-}
-
-/* USER32 reads update regions through this */
-EXPORT int WINAPI W98RW_GdiRgnRects(HRGN h, RECT *out, int max)
-{
-    struct rl *l = rgn(h);
-    if (!l)
-        return -1;
-    int n = imin(l->n, max);
-    memcpy(out, l->r, (unsigned)n * sizeof *out);
-    return l->n;
-}
-
 /* ------------------------------------------------------- device contexts */
 
 static const volatile u32 *vis_gen;     /* USER32's count of window changes */
@@ -574,15 +549,51 @@ struct dc *dc_get(HDC h)
     return d;
 }
 
+/* the visible region inside the clip and meta regions */
+static void visible(struct dc *d, struct area *e)
+{
+    if (d->vis.n == 1 && !d->has_clip && !d->meta) {        /* most DCs */
+        const RECT *v = &d->vis.r[0];
+        e->n = v->left < v->right && v->top < v->bottom;
+        e->r[0] = *v;
+        e->box = *v;
+        if (!e->n)
+            rc_set(&e->box, 0, 0, 0, 0);
+        return;
+    }
+    e->n = 0;
+    for (int i = 0; i < d->vis.n; i++) {
+        const RECT *v = &d->vis.r[i];
+        if (!d->has_clip) {
+            area_put(e, v->left, v->top, v->right, v->bottom);
+            continue;
+        }
+        for (int k = 0; k < d->clip.n; k++) {
+            RECT c = d->clip.r[k], x;
+            rc_off(&c, d->org_x, d->org_y);
+            if (c.top >= v->bottom)
+                break;
+            if (rc_and(&x, &c, v))
+                area_put(e, x.left, x.top, x.right, x.bottom);
+        }
+    }
+    if (d->meta) {
+        area_off(d->meta, d->org_x, d->org_y);
+        area_fit(e);
+        area_combine(e, e, d->meta, RGN_AND);
+        area_off(d->meta, -d->org_x, -d->org_y);
+    }
+    rc_set(&e->box, 0, 0, 0, 0);
+    for (int i = 0; i < e->n; i++)
+        rc_union(&e->box, &e->box, &e->r[i]);
+}
+
 void dc_update(struct dc *d)
 {
-    rl_copy(&d->eff, &d->vis);
-    if (d->has_clip) {
-        struct rl c;
-        rl_copy(&c, &d->clip);
-        rl_off(&c, d->org_x, d->org_y);
-        rl_and_rl(&d->eff, &c);
-    }
+    if (d->rec)
+        area_rect(&d->eff, 0, 0, 0, 0);
+    else
+        visible(d, &d->eff);
 }
 
 /* A DC is mostly its three lists of rectangles, which are filled as far
@@ -593,22 +604,53 @@ void dc_update(struct dc *d)
 static struct dc *dc_spare[DC_SPARE];
 static int dc_nspare;
 
-static void dc_copy(struct dc *d, const struct dc *s)
-{
-    memcpy(d, s, __builtin_offsetof(struct dc, vis));
-    rl_copy(&d->vis, &s->vis);
-    rl_copy(&d->clip, &s->clip);
-    rl_copy(&d->eff, &s->eff);
-}
-
 static struct dc *dc_alloc(void)
 {
-    struct dc *d = dc_nspare ? dc_spare[--dc_nspare] : mem_alloc_raw(sizeof *d);
-    if (!d)
-        return NULL;
+    struct dc *d = dc_nspare ? dc_spare[--dc_nspare] : NULL;
+    if (!d) {
+        d = mem_alloc_raw(sizeof *d);
+        if (!d)
+            return NULL;
+        area_init(&d->clip);
+        area_init(&d->eff);
+    }
     memset(d, 0, __builtin_offsetof(struct dc, vis));
     d->vis.n = d->clip.n = d->eff.n = 0;
     return d;
+}
+
+static void meta_free(struct dc *d)
+{
+    if (d->meta) {
+        area_free(d->meta);
+        mem_free(d->meta);
+        d->meta = NULL;
+    }
+}
+
+/* to: a copy of from's fields */
+static int meta_copy(struct dc *to, const struct dc *from)
+{
+    if (!from->meta)
+        return 1;
+    to->meta = mem_alloc_raw(sizeof *to->meta);
+    if (!to->meta)
+        return 0;
+    area_init(to->meta);
+    return area_copy(to->meta, from->meta);
+}
+
+static void dc_free(struct dc *d)
+{
+    path_free(d);
+    meta_free(d);
+    if (dc_nspare < DC_SPARE) {
+        dc_spare[dc_nspare++] = d;
+        return;
+    }
+    area_free(&d->clip);
+    area_free(&d->eff);
+    mem_free(d);
 }
 
 static void dc_defaults(struct dc *d)
@@ -684,18 +726,14 @@ EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
     struct dc *d = o->u.dc;
     if (d->mf)
         mf_dc_deleted(d);
-    path_free(d);
     while (d->save_next) {
         struct dc *n = d->save_next;
         d->save_next = n->save_next;
-        mem_free(n);
+        dc_free(n);
     }
     if (d->def_bitmap)
         obj_free(obj_get(d->def_bitmap, 0));
-    if (dc_nspare < DC_SPARE)
-        dc_spare[dc_nspare++] = d;
-    else
-        mem_free(d);
+    dc_free(d);
     obj_free(o);
     return TRUE;
 }
@@ -735,6 +773,7 @@ EXPORT void WINAPI W98RW_GdiResetDC(HDC h)
     dc_defaults(d);
     d->vp_x = d->vp_y = d->win_x = d->win_y = 0;
     d->has_clip = 0;
+    meta_free(d);
     d->cur.x = d->cur.y = 0;
     d->extra = 0;
     dc_update(d);
@@ -787,6 +826,8 @@ EXPORT_TURN HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
     case O_PEN: old = d->pen; d->pen = o; break;
     case O_BRUSH:
         old = d->brush;
+        if (g->u.brush.unfit)           /* the DC goes on with the one it has */
+            break;
         if (o != old) {                 /* the origin stays the brush's while it is selected */
             d->sel_x = d->brush_x;
             d->sel_y = d->brush_y;
@@ -801,7 +842,8 @@ EXPORT_TURN HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
         {
             RECT r;
             rc_set(&r, 0, 0, d->s->w, d->s->h);
-            rl_set(&d->vis, &r);
+            if (!d->rec)
+                rl_set(&d->vis, &r);
             dc_update(d);
         }
         break;
@@ -831,7 +873,7 @@ EXPORT_TURN BOOL WINAPI DeleteObject(HGDIOBJ h)
         mem_free(o->u.brush.dib);
         break;
     case O_PAL: mem_free(o->u.pal->map15); mem_free(o->u.pal->bg_map15); mem_free(o->u.pal); break;
-    case O_RGN: mem_free(o->u.rgn); break;
+    case O_RGN: area_free(o->u.rgn); mem_free(o->u.rgn); break;
     }
     obj_free(o);
     return TRUE;
@@ -892,12 +934,9 @@ EXPORT int WINAPI GetObjectA(HGDIOBJ h, int n, void *out)
         return imin(n, sizeof l);
     }
     case O_BRUSH: {
-        LOGBRUSH l;
-        l.lbStyle = (UINT)o->u.brush.style; l.lbColor = o->u.brush.color;
-        l.lbHatch = o->u.brush.style == BS_PATTERN ? (ULONG_PTR)o->u.brush.pattern : (ULONG_PTR)o->u.brush.hatch;
-        if (!out) return sizeof l;
-        memcpy(out, &l, (unsigned)imin(n, sizeof l));
-        return imin(n, sizeof l);
+        if (!out) return sizeof(LOGBRUSH);
+        memcpy(out, &o->u.brush.given, (unsigned)imin(n, sizeof(LOGBRUSH)));
+        return imin(n, sizeof(LOGBRUSH));
     }
     case O_FONT:
         if (!out) return sizeof(LOGFONTA);
@@ -1048,7 +1087,8 @@ EXPORT BOOL WINAPI SetBrushOrgEx(HDC h, int x, int y, POINT *o)
     DC_OR(FALSE);
     MF2(d, MFO_SETBRUSHORG, x, y);
     if (o) { o->x = d->brush_x; o->y = d->brush_y; }
-    d->brush_x = x; d->brush_y = y;
+    d->brush_x = (short)x;          /* 16 bits of each, as on Windows 98 */
+    d->brush_y = (short)y;
     return TRUE;
 }
 EXPORT BOOL WINAPI GetBrushOrgEx(HDC h, POINT *o) { DC_OR(FALSE); o->x = d->brush_x; o->y = d->brush_y; return TRUE; }
@@ -1129,10 +1169,14 @@ EXPORT int WINAPI SaveDC(HDC h)
 {
     DC_OR(0);
     MF0(d, MFO_SAVEDC);
-    struct dc *c = mem_alloc(sizeof *c);
+    struct dc *c = dc_alloc();
     if (!c)
         return 0;
-    dc_copy(c, d);
+    memcpy(c, d, __builtin_offsetof(struct dc, vis));
+    if (!(path_copy(c, d) & meta_copy(c, d)) || !area_copy(&c->clip, &d->clip)) {
+        dc_free(c);
+        return 0;
+    }
     d->save_next = c;
     return ++d->saved;
 }
@@ -1148,19 +1192,19 @@ EXPORT_TURN BOOL WINAPI RestoreDC(HDC h, int level)
     MF1(d, MFO_RESTOREDC, level - d->saved - 1);   /* relative, as metafiles keep it */
     while (d->saved >= level && d->save_next) {
         struct dc *c = d->save_next;
-        struct rl vis;
-        rl_copy(&vis, &d->vis);
         int ox = d->org_x, oy = d->org_y;
         HWND w = d->hwnd;
-        struct gpath *path = d->path;
-        int path_open = d->path_open;
-        dc_copy(d, c);                  /* the visible region stays USER's, the path the DC's */
-        rl_copy(&d->vis, &vis); d->org_x = ox; d->org_y = oy; d->hwnd = w;
-        d->path = path; d->path_open = path_open;
+        path_free(d);
+        meta_free(d);
+        memcpy(d, c, __builtin_offsetof(struct dc, vis));   /* the visible region stays USER's */
+        d->org_x = ox; d->org_y = oy; d->hwnd = w;
+        area_copy(&d->clip, &c->clip);
+        c->path = NULL;                 /* they are d's now */
+        c->meta = NULL;
         struct gobj *b = obj_get(d->bitmap, O_BITMAP);
         if (b && d->def_bitmap)
             d->s = b->u.bmp;
-        mem_free(c);
+        dc_free(c);
         dc_update(d);
     }
     return TRUE;
@@ -1168,127 +1212,195 @@ EXPORT_TURN BOOL WINAPI RestoreDC(HDC h, int level)
 
 /* ------------------------------------------------------------- clipping */
 
+/* Without a clip region the calls that change it start from the whole
+ * surface s, in device coordinates, not from what is visible of it. */
+static void clip_all(struct dc *d, const struct surf *s)
+{
+    if (d->rec)
+        s = &screen;
+    if (!d->has_clip)
+        area_rect(&d->clip, -d->org_x, -d->org_y, s->w - d->org_x, s->h - d->org_y);
+    d->has_clip = 1;
+}
+
+/* What the program sees as visible. A metafile's DC draws nothing, but an
+ * enhanced one shows the whole screen; a Windows metafile's has nothing. */
+static const struct area *seen(struct dc *d)
+{
+    static struct area shown;           /* used up before a turn is given */
+    if (!d->rec)
+        return &d->eff;
+    if (!shown.r)
+        area_init(&shown);
+    area_rect(&shown, 0, 0, 0, 0);
+    if (d->rec == REC_EMF)
+        visible(d, &shown);
+    return &shown;
+}
+
+static int clip_done(struct dc *d)
+{
+    dc_update(d);
+    return area_kind(seen(d));
+}
+
+/* The clip region becomes the DC's meta region, or cuts it: drawing stays
+ * inside, and the DC has no clip region then. */
+EXPORT int WINAPI SetMetaRgn(HDC h)
+{
+    DC_OR(ERROR);
+    if (d->rec == REC_WMF)
+        return ERROR;
+    MF0(d, MFO_SETMETARGN);
+    if (d->has_clip && !d->meta) {
+        d->meta = mem_alloc_raw(sizeof *d->meta);
+        if (!d->meta)
+            return ERROR;
+        area_init(d->meta);
+        area_copy(d->meta, &d->clip);
+    } else if (d->has_clip)
+        area_combine(d->meta, d->meta, &d->clip, RGN_AND);
+    d->has_clip = 0;
+    return clip_done(d);
+}
+
+/* r NULL takes the clip region away; what is no region changes nothing */
+static int clip_select(struct dc *d, HRGN r, int mode)
+{
+    struct area *x = rgn(r);
+    if (!x && (r || mode != RGN_COPY))
+        return ERROR;
+    MF(d, mf_cliprgn(d, r, mode));
+    if (d->rec == REC_WMF)
+        return ERROR;
+    if (d->rec && !r && !d->has_clip)
+        return NULLREGION;
+    if (!x) {
+        d->has_clip = 0;
+    } else if (mode == RGN_COPY) {
+        d->has_clip = area_copy(&d->clip, x);
+    } else {
+        clip_all(d, d->s);
+        /* modes that do not exist: 0 is like RGN_DIFF, from 6 on x does not count */
+        if (mode < RGN_COPY)
+            area_combine(&d->clip, &d->clip, x, mode < RGN_AND ? RGN_DIFF : mode);
+    }
+    return clip_done(d);
+}
+
 EXPORT_TURN int WINAPI SelectClipRgn(HDC h, HRGN r)
 {
     GDI_TURN;
     DC_OR(ERROR);
-    MF(d, mf_cliprgn(d, r, RGN_COPY));
-    struct rl *x = rgn(r);
-    if (!x)
-        d->has_clip = 0;
-    else {
-        d->clip = *x;
-        d->has_clip = 1;
-    }
-    dc_update(d);
-    RECT box;
-    rl_box(&d->eff, &box);
-    return rgn_kind(&d->eff);
+    int kind = clip_select(d, r, RGN_COPY);
+    return d->rec == REC_WMF && rgn(r) ? NULLREGION : kind;
 }
 EXPORT_TURN int WINAPI ExtSelectClipRgn(HDC h, HRGN r, int mode)
 {
     GDI_TURN;
     DC_OR(ERROR);
-    if (mode == RGN_COPY || !d->has_clip)
-        return SelectClipRgn(h, r);
-    MF(d, mf_cliprgn(d, r, mode));
-    struct rl *x = rgn(r);
-    if (!x)
-        return ERROR;
-    if (mode == RGN_AND) rl_and_rl(&d->clip, x);
-    else if (mode == RGN_OR) rl_add(&d->clip, x);
-    else if (mode == RGN_DIFF) for (int i = 0; i < x->n; i++) rl_sub(&d->clip, &x->r[i]);
-    dc_update(d);
-    return rgn_kind(&d->eff);
+    return clip_select(d, r, mode);
 }
 
-static void clip_all(struct dc *d)
+static int clip_rect(struct dc *d, int l, int t, int r, int b, int mode)
 {
-    if (d->has_clip)
-        return;
-    /* no clip region yet: start from the whole visible area, in device coordinates */
-    rl_copy(&d->clip, &d->vis);
-    rl_off(&d->clip, -d->org_x, -d->org_y);
-    d->has_clip = 1;
+    clip_all(d, d->s);
+    RECT rc;
+    lrect(d, &rc, l, t, r, b);
+    rc_off(&rc, -d->org_x, -d->org_y);
+    area_combine_rect(&d->clip, rc.left, rc.top, rc.right, rc.bottom, mode);
+    return clip_done(d);
 }
 
 EXPORT int WINAPI IntersectClipRect(HDC h, int l, int t, int r, int b)
 {
     DC_OR(ERROR);
     MF4(d, MFO_INTERSECTCLIP, l, t, r, b);
-    clip_all(d);
-    RECT rc;
-    lrect(d, &rc, l, t, r, b);
-    rc_off(&rc, -d->org_x, -d->org_y);
-    rl_and(&d->clip, &rc);
-    dc_update(d);
-    return rgn_kind(&d->eff);
+    return clip_rect(d, l, t, r, b, RGN_AND);
 }
 EXPORT int WINAPI ExcludeClipRect(HDC h, int l, int t, int r, int b)
 {
     DC_OR(ERROR);
     MF4(d, MFO_EXCLUDECLIP, l, t, r, b);
-    clip_all(d);
-    RECT rc;
-    lrect(d, &rc, l, t, r, b);
-    rc_off(&rc, -d->org_x, -d->org_y);
-    rl_sub(&d->clip, &rc);
-    dc_update(d);
-    return rgn_kind(&d->eff);
+    return clip_rect(d, l, t, r, b, RGN_DIFF);
 }
-EXPORT int WINAPI OffsetClipRgn(HDC h, int x, int y) { DC_OR(ERROR); MF2(d, MFO_OFFSETCLIP, x, y); if (d->has_clip) { rl_off(&d->clip, x, y); dc_update(d); } return rgn_kind(&d->eff); }
+EXPORT int WINAPI OffsetClipRgn(HDC h, int x, int y)
+{
+    DC_OR(ERROR);
+    MF2(d, MFO_OFFSETCLIP, x, y);
+    clip_all(d, &screen);               /* also for a bitmap */
+    area_off(&d->clip, x, y);
+    return clip_done(d);
+}
 EXPORT int WINAPI GetClipBox(HDC h, RECT *r)
 {
     DC_OR(ERROR);
-    rl_box(&d->eff, r);
-    int l = dpx(d, r->left - d->org_x), t = dpy(d, r->top - d->org_y);
-    int ri = dpx(d, r->right - d->org_x), b = dpy(d, r->bottom - d->org_y);
-    rc_set(r, imin(l, ri), imin(t, b), imax(l, ri), imax(t, b));
-    return rgn_kind(&d->eff);
+    if (d->rec == REC_WMF)
+        return ERROR;
+    const struct area *a = seen(d);
+    *r = a->box;
+    if (a->n) {
+        int l = dpx(d, r->left - d->org_x), t = dpy(d, r->top - d->org_y);
+        int ri = dpx(d, r->right - d->org_x), b = dpy(d, r->bottom - d->org_y);
+        rc_set(r, imin(l, ri), imin(t, b), imax(l, ri), imax(t, b));
+    }
+    return area_kind(a);
 }
+
+/* the region a DC's one is copied to; a handle of either that is wrong:
+ * -1 and an error */
+static struct area *clip_target(struct dc *d, HRGN r)
+{
+    struct area *x = d && d->rec != REC_WMF ? rgn(r) : NULL;
+    if (!x)
+        SetLastError(ERROR_INVALID_HANDLE);
+    return x;
+}
+
 EXPORT int WINAPI GetClipRgn(HDC h, HRGN r)
 {
-    DC_OR(-1);
-    struct rl *x = rgn(r);
+    struct dc *d = dc_get(h);
+    struct area *x = clip_target(d, r);
     if (!x)
         return -1;
-    if (!d->has_clip)
-        return 0;
-    rl_copy(x, &d->clip);
-    return 1;
+    return d->has_clip && area_copy(x, &d->clip);
 }
-/* GetRandomRgn: 1 (CLIPRGN) and 3 (APIRGN) give the application's clip
- * region (there is no meta region, so 2 METARGN has none), 4 (SYSRGN) the
+/* GetRandomRgn: 1 (CLIPRGN) gives the application's clip region, 2
+ * (METARGN) the meta region, 3 (APIRGN) where both are, 4 (SYSRGN) the
  * visible region in device coordinates, as Windows 9x gives it (NT gives
  * screen coordinates). 1 if copied, 0 if there is none, -1 on error. */
 EXPORT int WINAPI GetRandomRgn(HDC h, HRGN r, INT which)
 {
-    DC_OR(-1);
-    struct rl *x = rgn(r);
+    struct dc *d = dc_get(h);
+    struct area *x = clip_target(d, r);
     if (!x)
         return -1;
-    switch (which) {
-    case 1: case 3:
+    if (which == 1 || (which == 3 && !d->meta))
         return GetClipRgn(h, r);
-    case 2:
+    if (d->meta && which == 3 && d->has_clip)
+        return area_combine(x, d->meta, &d->clip, RGN_AND);
+    if (d->meta && (which == 2 || which == 3))
+        return area_copy(x, d->meta);
+    if (which != 4)
         return 0;
-    case 4:
-        rl_copy(x, &d->vis);
-        rl_off(x, -d->org_x, -d->org_y);
-        return 1;
-    }
-    return -1;
+    area_rect(x, 0, 0, 0, 0);
+    for (int i = 0; i < d->vis.n; i++)
+        area_combine_rect(x, d->vis.r[i].left, d->vis.r[i].top, d->vis.r[i].right, d->vis.r[i].bottom, RGN_OR);
+    area_off(x, -d->org_x, -d->org_y);
+    return 1;
 }
+EXPORT int WINAPI GetMetaRgn(HDC h, HRGN r) { return GetRandomRgn(h, r, 2); }
 
-EXPORT BOOL WINAPI PtVisible(HDC h, int x, int y) { DC_OR(FALSE); return rl_hit(&d->eff, lx(d, x), ly(d, y)); }
+EXPORT BOOL WINAPI PtVisible(HDC h, int x, int y) { DC_OR(FALSE); return area_hit(seen(d), lx(d, x), ly(d, y)); }
 EXPORT BOOL WINAPI RectVisible(HDC h, const RECT *r)
 {
     DC_OR(FALSE);
     RECT a;
     lrect(d, &a, r->left, r->top, r->right, r->bottom);
-    for (int i = 0; i < d->eff.n; i++) {
+    const struct area *v = seen(d);
+    for (int i = 0; i < v->n; i++) {
         RECT x;
-        if (rc_and(&x, &a, &d->eff.r[i]))
+        if (rc_and(&x, &a, &v->r[i]))
             return TRUE;
     }
     return FALSE;

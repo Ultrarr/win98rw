@@ -21,6 +21,7 @@ struct surf {
     RGBQUAD pal[256];
     u32 rmask, gmask, bmask; /* 16/32 bpp */
     int is_dib;             /* a DIB section: GetObject returns DIBSECTION */
+    int plain;              /* one bit: black and white, not the DC's two colours (mono_stretch) */
     BITMAPINFOHEADER bih;   /* for DIB sections */
     HANDLE section;
     u32 pal_gen;            /* the screen palette generation of xlat */
@@ -169,7 +170,9 @@ enum { O_FREE, O_PEN, O_BRUSH, O_FONT, O_BITMAP, O_PAL, O_RGN, O_DC, O_MEMDC, O_
  * ext: ExtCreatePen's type, end cap and join bits */
 struct pen { int style, width; COLORREF color; int wy; DWORD ext; };
 /* own: the pattern goes with it; dib: the DIB it was made from, for metafiles */
-struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; int own; struct brush_dib *dib; };
+/* given: what GetObject answers. unfit: a pattern under 8 pixels wide or
+ * high, which a DC does not take. bits: a DIB pattern's, 0 for a bitmap's */
+struct brush { int style; COLORREF color; HBITMAP pattern; int hatch; int own, unfit, bits; LOGBRUSH given; struct brush_dib *dib; };
 struct brush_dib { u32 size, hdr, use; u8 data[]; };     /* hdr: up to the bits; use: DIB_RGB_COLORS... */
 /* a raster font: a font resource of a .FON file, or a BIOS character set */
 struct face {
@@ -273,7 +276,7 @@ struct gobj {
         struct font font;
         struct surf *bmp;
         struct gpal *pal;
-        struct rl *rgn;
+        struct area *rgn;
         struct dc *dc;
         void *meta;             /* meta.c: an enhanced or Windows metafile */
     } u;
@@ -289,6 +292,30 @@ HGDIOBJ obj_new(int type);
 void obj_free(struct gobj *o);
 HGDIOBJ stock(int i);
 
+/* Any number of rectangles (region.c), as a region in bands from top to
+ * bottom, but for a DC's eff, which has them in the order of vis. Memory
+ * that is all 0 is an empty area too. */
+#define AREA_OWN 4
+struct area {
+    int n, cap;
+    RECT *r;                    /* own, or on the heap */
+    RECT box;                   /* around them (a polygon's: around its points) */
+    RECT own[AREA_OWN];
+};
+void area_init(struct area *a);
+void area_free(struct area *a);
+int area_put(struct area *a, int l, int t, int r, int b);   /* appended if not empty; 0: no memory */
+void area_band(struct area *a, int *above, int *band);      /* the rectangles appended since *band are a whole band */
+void area_fit(struct area *a);                              /* box from the rectangles */
+void area_rect(struct area *a, int l, int t, int r, int b);
+int area_copy(struct area *d, const struct area *s);
+void area_off(struct area *a, int dx, int dy);
+int area_hit(const struct area *a, int x, int y);
+int area_kind(const struct area *a);                        /* NULLREGION... */
+int area_combine(struct area *d, const struct area *a, const struct area *b, int mode);     /* mode: RGN_AND..RGN_DIFF */
+int area_combine_rect(struct area *d, int l, int t, int r, int b, int mode);
+struct area *rgn(HRGN h);                                   /* NULL: not a region */
+
 struct dc {
     HGDIOBJ self;
     struct surf *s;
@@ -300,10 +327,11 @@ struct dc {
     int wex, wey, vex, vey;     /* window and viewport extents (SetMapMode) */
     struct font sfont;          /* the selected font at the scaled height (cur_font) */
     int has_clip;
+    struct area *meta;          /* SetMetaRgn's region, NULL: none */
     COLORREF text, bk;
     int bkmode, rop2, align, stretch, mapmode, relabs, polyfill;
     int arcdir;                 /* SetArcDirection (0: counterclockwise) */
-    struct gpath *path;         /* BeginPath..EndPath (curve.c); not saved by SaveDC */
+    struct gpath *path;         /* BeginPath..EndPath (path.c) */
     int path_open;              /* drawing goes into the path */
     POINT cur;
     int brush_x, brush_y;       /* SetBrushOrgEx: for the next brush that is selected */
@@ -319,11 +347,12 @@ struct dc {
     RECT vis_clip;              /* screen; BeginPaint's update rectangle */
     int saved;                  /* SaveDC level */
     struct mfrec *mf;           /* meta.c: a metafile DC's recorder */
+    enum { REC_NONE, REC_EMF, REC_WMF } rec;    /* a metafile DC: nothing is drawn */
     struct dc *save_next;
     /* the lists stay last: obj.c zeroes and copies a DC only up to here */
     struct rl vis;              /* visible part, surface coordinates */
-    struct rl clip;             /* the application's clip region (device coordinates) */
-    struct rl eff;              /* vis & clip: what drawing may touch */
+    struct area clip;           /* the application's clip region (device coordinates) */
+    struct area eff;            /* vis & clip & meta: what drawing may touch */
 };
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */
@@ -337,7 +366,7 @@ enum {
     MFO_SETMAPMODE, MFO_SETMAPPERFLAGS, MFO_SETTEXTCHAREXTRA, MFO_SETTEXTJUSTIFICATION,
     MFO_SETRELABS, MFO_SETWINDOWORG, MFO_SETWINDOWEXT, MFO_SETVIEWPORTORG, MFO_SETVIEWPORTEXT,
     MFO_SCALEWINDOWEXT, MFO_SCALEVIEWPORTEXT, MFO_SETBRUSHORG, MFO_SAVEDC, MFO_RESTOREDC,
-    MFO_INTERSECTCLIP, MFO_EXCLUDECLIP, MFO_OFFSETCLIP, MFO_SETARCDIRECTION, MFO_BEGINPATH,
+    MFO_INTERSECTCLIP, MFO_EXCLUDECLIP, MFO_OFFSETCLIP, MFO_SETMETARGN, MFO_SETARCDIRECTION, MFO_BEGINPATH,
     MFO_ENDPATH, MFO_CLOSEFIGURE, MFO_FLATTENPATH, MFO_WIDENPATH, MFO_ABORTPATH,
     MFO_SELECTCLIPPATH, MFO_FILLPATH, MFO_STROKEANDFILLPATH, MFO_STROKEPATH,
     MFO_REALIZEPALETTE, MFO_POLYLINE, MFO_POLYGON, MFO_POLYLINETO, MFO_POLYBEZIER,
@@ -397,6 +426,7 @@ void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out)
 void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n);     /* from more than 8 bpp */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
+void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2);
 /* A long picture call in parts. When the others are due (turn_due) the
  * drawing stops between two rows and says so in more; rows counts the
  * destination's rows that are done, from the bottom with up. The call then gives the turn away
@@ -434,15 +464,13 @@ int mdiv(int a, int n, int dn);
 /* logical to device (relative to the DC's origin), lengths, and back */
 static inline int lpx(struct dc *d, int x) { return (d->wex == d->vex ? x - d->win_x : mdiv(x - d->win_x, d->vex, d->wex)) + d->vp_x; }
 static inline int lpy(struct dc *d, int y) { return (d->wey == d->vey ? y - d->win_y : mdiv(y - d->win_y, d->vey, d->wey)) + d->vp_y; }
-/* scan line spans of polygons (compat.c): pairs [x0, x1) at row y */
-#define MAXX 64
-int poly_spans(const POINT *pts, const INT *counts, int npoly, int mode, int y, int *xs);
 /* draw.c's primitives in surface coordinates, for curve.c */
 void gdi_begin(struct dc *d);
 struct brush_fill {
     struct surf *pattern;
     u32 solid;
     int empty, dither;
+    int bits;                   /* struct brush's */
     const u8 *gaps;             /* a hatch that leaves the pixels between its lines: its 8 rows, in solid */
     int x, y;                   /* the brush's origin in the DC */
     u32 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
@@ -482,14 +510,34 @@ double gdi_pseudo(double x, double y);
 BOOL gdi_rounded(struct dc *d, int l, int t, int r, int b, int cw, int ch);
 void gdi_ring(struct dc *d, int l, int t, int r, int b, int cw, int ch, const struct pen *p, int w);
 void gdi_vis_box(struct dc *d, int *x0, int *y0, int *x1, int *y1);   /* draw.c: what drawing can touch */
-/* curve.c */
-struct gpath;
+/* path.c: a path, in 1/16 of a device pixel, relative to the DC's origin */
+struct gpath {
+    int n, cap;
+    POINT *p;
+    BYTE *t;                    /* PT_MOVETO / PT_LINETO / PT_BEZIERTO, | PT_CLOSEFIGURE */
+};
+int gpath_put(struct gpath *g, int x, int y, BYTE t);           /* 0: out of memory */
+int widen_figure(struct gpath *g, POINT *p, int n, int closed, int w, DWORD ext);   /* widen.c */
 void path_free(struct dc *d);
+int path_copy(struct dc *to, const struct dc *from);
 int path_add(struct dc *d, const POINT *p, int n, int close);   /* logical points, a new figure */
+int path_again(struct dc *d);
 int path_lineto(struct dc *d, int x, int y);
+/* curve.c */
+BOOL gdi_arcto(HDC h, int l, int t, int r, int b, int x1, int y1, int x2, int y2);
+BOOL gdi_anglearc(HDC h, int x, int y, DWORD r, FLOAT start, FLOAT sweep);
+BOOL gdi_polydraw(HDC h, const POINT *p, const BYTE *t, int n);
+static inline double sq_root(double x)
+{
+    double r;
+    __asm__("fsqrt" : "=t"(r) : "0"(x));
+    return r;
+}
 void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly, struct turns *t);  /* surface coordinates */
 void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f,
             struct stroke *s, struct turns *t);     /* s: f is this pen's ink, else the DC's brush */
+int polygon_area(struct area *a, const POINT *p, const INT *counts, int npoly, int mode);      /* what fill98 fills; 0: no memory */
+int gdi_ell_area(struct area *a, int l, int t, int r, int b, int cw, int ch);                  /* what a brush fills; cw < 0: an ellipse */
 int ellipse_points(struct dc *d, int l, int t, int r, int b, POINT *out, int max);
 
 static inline int lx(struct dc *d, int x) { return lpx(d, x) + d->org_x; }
