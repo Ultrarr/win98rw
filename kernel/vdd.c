@@ -486,6 +486,7 @@ void vflat_reset(void)
         dpmi_unmap_shared(vflat.base);
         dpmi_ldt_free(vflat.sel);
         memset(&vflat, 0, sizeof vflat);
+        sched_hint.bank.base = 0;
     }
 }
 
