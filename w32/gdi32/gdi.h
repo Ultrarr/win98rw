@@ -464,6 +464,7 @@ static inline u32 rop2_apply(int code, u32 p, u32 d)
 #define ROW_CHUNK 128               /* pixels per call of the row helpers */
 void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out);  /* map: for <= 8 bpp, or NULL */
 void conv_pixels(struct surf *dst, struct surf *src, int blt, u32 *v, int n);     /* from more than 8 bpp */
+int direct_row(struct surf *dst, u8 *q, const struct surf *src, const u8 *p, int n);   /* scale.inc */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
 void fill_rects(struct dc *d, const RECT *rc, int n, u32 v, int rop2);

@@ -1283,7 +1283,11 @@ The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
 
-PAINTTEST also copies bitmaps onto themselves through a region, in nine directions.
+PAINTTEST also copies bitmaps onto themselves through a region, in nine directions. At its end it prints a sum for each pair
+of 6 target and 8 source formats, drawn with 40 random `StretchBlt` and 40 `StretchDIBits` calls (sizes, directions, modes, raster
+operations, clip region), and for `CreateDIBitmap` from each format. Compare these lines between two builds.
+Check 247 compares scaled bitmaps with the source pixel by pixel, and the entries that a DIB of any colours gets on
+the 8-bit screen with a search for the nearest static colour.
 
 GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `ScrollDC` 26 times, half of
 them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;

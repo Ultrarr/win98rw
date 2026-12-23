@@ -14,7 +14,8 @@ static const RGBQUAD vga16[16] = {
     {0, 255, 255, 0}, {255, 0, 0, 0}, {255, 0, 255, 0}, {255, 255, 0, 0}, {255, 255, 255, 0},
 };
 
-struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal)
+/* raw: its bits are not cleared */
+static struct surf *surf_make(int w, int h, int bpp, const RGBQUAD *pal, int npal, int raw)
 {
     if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
         return NULL;
@@ -23,7 +24,7 @@ struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal)
         return NULL;
     s->w = w; s->h = h; s->bpp = bpp;
     s->pitch = ((w * bpp + 31) / 32) * 4;
-    s->bits = mem_alloc((unsigned)(s->pitch * h));
+    s->bits = raw ? mem_alloc_raw((unsigned)(s->pitch * h)) : mem_alloc((unsigned)(s->pitch * h));
     if (!s->bits) {
         mem_free(s);
         return NULL;
@@ -47,6 +48,11 @@ struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal)
         }
     }
     return s;
+}
+
+struct surf *surf_new(int w, int h, int bpp, const RGBQUAD *pal, int npal)
+{
+    return surf_make(w, h, bpp, pal, npal, 0);
 }
 
 void surf_free(struct surf *s)
@@ -436,6 +442,8 @@ static int convert_rows(struct surf *dst, int dy0, struct surf *src, int y, int 
             break;
         if (y >= src->h || dy0 + y < 0 || dy0 + y >= dst->h)
             continue;
+        if (!pal && !same && direct_row(dst, dst->bits + (dy0 + y) * dst->pitch, src, src->bits + y * src->pitch, w))
+            continue;
         if (pal && dst->bpp == 8 && (src->bpp == 8 || src->bpp == 1)) {   /* icons and masks on 256 colours */
             const u8 *sp = src->bits + y * src->pitch;
             u8 *dp = dst->bits + (dy0 + y) * dst->pitch;
@@ -594,16 +602,20 @@ EXPORT_TURN HBITMAP WINAPI CreateDIBitmap(HDC h, const BITMAPINFOHEADER *hd, DWO
     int w = hd->biWidth, ht = hd->biHeight < 0 ? -hd->biHeight : hd->biHeight;
     HBITMAP b;
     struct dc *d = dc_get(h);
+    int init_bits = (init & CBM_INIT) && bits && bmi;
+    struct surf t;
+    /* bits that fill all of it: no need to clear it before */
+    int fills = init_bits && !rle_is(bmi) && surf_from_bmi(&t, bmi, bits, usage, d) && t.w >= w && t.h == ht;
     if (hd->biBitCount == 1 && (!d || (d->def_bitmap && d->s->bpp == 1)))
         b = CreateBitmap(w, ht, 1, 1, NULL);
     else {
-        struct surf *s = surf_new(w, ht, screen.bpp, NULL, 0);
+        struct surf *s = surf_make(w, ht, screen.bpp, NULL, 0, fills);
         if (s && screen.bpp == 16) {
             s->rmask = screen.rmask; s->gmask = screen.gmask; s->bmask = screen.bmask;
         }
         b = bmp_handle(s);
     }
-    if (b && (init & CBM_INIT) && bits && bmi)
+    if (b && init_bits)
         set_dibits(h, b, 0, (UINT)ht, bits, bmi, usage, turn_);
     return b;
 }

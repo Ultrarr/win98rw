@@ -178,6 +178,76 @@ static void test_colours(HDC screen)
     }
 }
 
+#ifndef PAINTS_MAIN                     /* SE takes other entries for some colours */
+static int squared(int v) { return v * v; }
+
+/* Made larger and smaller, a pixel is the one at x * source / size. On an
+ * 8-bit screen a colour of a DIB gets the nearest static colour. */
+static void test_scaled(HDC screen)
+{
+    static const struct { short w, h, sw, sh; } sizes[] = {
+        { 200, 120, 100, 60 }, { 200, 100, 67, 41 }, { 77, 51, 200, 120 }, { 199, 119, 200, 120 }, { 180, 120, 1, 3 } };
+    char m[160];
+    for (int i = 0; i < 3 * 5; i++) {
+        static const int depths[] = { 8, 24, 32 };
+        BYTE *bits, *pic;
+        int bpp = depths[i / 5], w = sizes[i % 5].w, h = sizes[i % 5].h, sw = sizes[i % 5].sw, sh = sizes[i % 5].sh;
+        HDC dc = CreateCompatibleDC(screen), src = CreateCompatibleDC(screen);
+        HBITMAP a = section(screen, bpp, &bits), b = section(screen, 24, &pic);
+        if (!dc || !src || !a || !b)
+            fail(247, "bitmaps to scale");
+        HGDIOBJ od = SelectObject(dc, a), os = SelectObject(src, b);
+        SetDIBitsToDevice(src, 0, 0, W, H, 0, 0, 0, PH, photo24, (BITMAPINFO *)&bi24, DIB_RGB_COLORS);
+        if (bpp == 8)                   /* the same palette on both sides */
+            BitBlt(dc, 0, 0, W, H, src, 0, 0, SRCCOPY), BitBlt(src, 0, 0, W, H, dc, 0, 0, SRCCOPY);
+        SetStretchBltMode(dc, COLORONCOLOR);
+        StretchBlt(dc, 0, 0, w, h, src, 0, 0, sw, sh, SRCCOPY);
+        for (int y = 0; y < h; y += 7)
+            for (int x = 0; x < w; x += i & 1 ? 1 : 3) {
+                COLORREF want = GetPixel(src, x * sw / w, y * sh / h), got = GetPixel(dc, x, y);
+                if (got != want) {
+                    wsprintfA(m, "%dx%d scaled to %dx%d at %d bits a pixel at %d,%d: %lx, not %lx", sw, sh, w, h, bpp, x, y, got, want);
+                    fail(247, m);
+                }
+            }
+        SelectObject(dc, od);
+        SelectObject(src, os);
+        DeleteDC(dc);
+        DeleteDC(src);
+        DeleteObject(a);
+        DeleteObject(b);
+    }
+    if (GetDeviceCaps(screen, BITSPIXEL) != 8)
+        return;
+    static BYTE index[PW * PH];
+    static DWORD rgb[PW * PH];
+    PALETTEENTRY e[256];
+    DWORD seed = 1;
+    for (int i = 0; i < PW * PH; i++)   /* any colours */
+        rgb[i] = (seed = seed * 1664525 + 1013904223) >> 8;
+    GetSystemPaletteEntries(screen, 0, 256, e);
+    HBITMAP b = CreateDIBitmap(screen, &bi32.h, CBM_INIT, rgb, (BITMAPINFO *)&bi32, DIB_RGB_COLORS);
+    if (!b || !GetBitmapBits(b, sizeof index, index))
+        fail(247, "a bitmap of all colours");
+    for (int i = 0; i < PW * PH; i += 3) {
+        DWORD c = rgb[(PH - 1 - i / PW) * PW + i % PW];
+        int best = 1 << 30, got = 0;
+        for (int k = 0; k < 256; k = k == 7 ? 248 : k + 1) {
+            int away = squared(e[k].peRed - (int)(c >> 16 & 255)) + squared(e[k].peGreen - (int)(c >> 8 & 255)) + squared(e[k].peBlue - (int)(c & 255));
+            if (away < best)
+                best = away;
+            if (k == index[i])
+                got = away;
+        }
+        if (got != best || (index[i] > 7 && index[i] < 248)) {
+            wsprintfA(m, "the colour %lx of a DIB became entry %d", c, index[i]);
+            fail(247, m);
+        }
+    }
+    DeleteObject(b);
+}
+#endif
+
 /* A bitmap copied onto itself through a region of several rectangles: each
  * pixel is the one that was there before the copy, in every direction. */
 static void test_self(HDC screen)
@@ -628,6 +698,9 @@ void test_paints(void)
     }
     test_colours(screen);
     test_self(screen);
+#ifndef PAINTS_MAIN
+    test_scaled(screen);
+#endif
     static const int depths[] = { 8, 16, 24, 32, 1, 4 };
     static DWORD want[8][CASES], got[CASES], shapes[12][SHAPES], shape[SHAPES];
     DWORD id;
@@ -748,9 +821,111 @@ void pump(void)
     while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE))
         DispatchMessageA(&m);
 }
+
+static DWORD dice;
+static int roll(int n)                  /* 0 to n - 1 */
+{
+    dice = dice * 1664525 + 1013904223;
+    return (int)((dice >> 12) % (DWORD)n);
+}
+
+/* StretchBlt and StretchDIBits between all kinds of bitmaps: any size and
+ * direction, partly outside, all modes, with and without a clip region. One
+ * sum of the pixels for each pair, to compare two builds. */
+static void scales(void)
+{
+    static const int kinds[] = { 0, 8, 555, 565, 24, 32, 1, 4 };    /* 0: like the screen */
+    static const DWORD rops[] = { SRCCOPY, SRCCOPY, SRCCOPY, SRCCOPY, SRCAND, SRCPAINT, SRCINVERT, NOTSRCCOPY, 0x00B8074A };
+    static struct { BITMAPINFOHEADER h; DWORD c[256]; } bi[8];
+    static BYTE back[W * 4 * H];
+    HDC screen = GetDC(NULL), dc[8], src[8];
+    BYTE *bits[8], *from[8];
+    HRGN clip = CreateEllipticRgn(5, 5, W - 20, H - 7);
+    HBRUSH hatch = CreateHatchBrush(HS_DIAGCROSS, RGB(200, 30, 90));
+    dice = 1;
+    for (int k = 0; k < 8; k++) {
+        int bpp = kinds[k] ? kinds[k] > 500 ? 16 : kinds[k] : 8;
+        header(&bi[k].h, bpp);
+        for (int i = 0; i < 256; i++)
+            bi[k].c[i] = bpp == 1 ? i ? 0xE0C020 : 0x204060 : (DWORD)(i * 0x0F3D07 & 0xFFFFFF);
+        if (kinds[k] == 565) {
+            bi[k].h.biCompression = BI_BITFIELDS;
+            bi[k].c[0] = 0xF800, bi[k].c[1] = 0x7E0, bi[k].c[2] = 0x1F;
+        }
+        src[k] = CreateCompatibleDC(screen);
+        SelectObject(src[k], CreateDIBSection(screen, (BITMAPINFO *)&bi[k], DIB_RGB_COLORS, (void **)&from[k], NULL, 0));
+        int pitch = (PW * bpp + 31) / 32 * 4;
+        for (int i = 0; i < pitch * PH; i++)    /* noise, and below it runs of one colour */
+            from[k][i] = (BYTE)(i < pitch * PH / 2 ? roll(256) : i / 48 * 37);
+        bi[k].h.biWidth = W;
+        bi[k].h.biHeight = -H;
+        dc[k] = CreateCompatibleDC(screen);
+        bits[k] = NULL;
+        SelectObject(dc[k], kinds[k] ? CreateDIBSection(screen, (BITMAPINFO *)&bi[k], DIB_RGB_COLORS, (void **)&bits[k], NULL, 0) :
+                                       CreateCompatibleBitmap(screen, W, H));
+        SelectObject(dc[k], hatch);
+        bi[k].h.biWidth = PW;
+        bi[k].h.biHeight = PH;
+    }
+    for (int d = 0; d < 6; d++)
+        for (int s = 0; s < 8; s++)
+            for (int dib = 0; dib < 2; dib++) {
+                DWORD total = 0;
+                char line[100];
+                for (int i = 0; i < 40 * MORE; i++) {
+                    int w = 1 + roll(i & 1 ? 500 : 120), h = 1 + roll(i & 1 ? 300 : 90), x = roll(W) - 40, y = roll(H) - 30;
+                    int sw = 1 + roll(i & 2 ? 260 : 60), sh = 1 + roll(i & 2 ? 150 : 40), sx = roll(PW) - 20, sy = roll(PH) - 20;
+                    DWORD rop = rops[roll(9)];
+                    if (i % 8 == 7)
+                        w = sw * 2, h = sh * 2;
+                    if (i % 16 == 9)
+                        w = 700000 + roll(9999), x = -roll(600000);
+                    if (!roll(5))
+                        x += w, w = -w;
+                    if (!roll(5))
+                        y += h, h = -h;
+                    if (i & 4) {        /* all of the source is there */
+                        sw = sw > PW ? PW : sw;
+                        sx = roll(PW - sw + 1);
+                        sy = roll(PH - sh + 1);
+                    }
+                    SelectClipRgn(dc[d], roll(3) ? NULL : clip);
+                    SetStretchBltMode(dc[d], 1 + roll(3));
+                    if (dib)
+                        StretchDIBits(dc[d], x, y, w, h, sx, sy, sw, sh, from[s], (BITMAPINFO *)&bi[s], DIB_RGB_COLORS, rop);
+                    else
+                        StretchBlt(dc[d], x, y, w, h, src[s], sx, sy, sw, sh, rop);
+                    if (!bits[d])
+                        GetBitmapBits(GetCurrentObject(dc[d], OBJ_BITMAP), sizeof back, back);
+                    int bpp = d ? bi[d].h.biBitCount : GetDeviceCaps(screen, BITSPIXEL);
+                    total = sum(total, bits[d] ? bits[d] : back, (DWORD)((W * bpp + 31) / 32 * 4 * H));
+                }
+                wsprintfA(line, "%s from %d bits to %d: %08lx", dib ? "StretchDIBits" : "StretchBlt", kinds[s], kinds[d], total);
+                note(line);
+            }
+    for (int s = 0; s < 8; s++) {
+        BITMAPINFOHEADER o = bi24.h;
+        o.biSize = sizeof o, o.biPlanes = 1, o.biBitCount = 24, o.biWidth = PW, o.biHeight = PH;
+        for (int more = 0; more < 3; more++) {      /* a larger one, the same, a smaller one than the bits */
+            char line[100];
+            BITMAPINFOHEADER as = bi[s].h;
+            as.biWidth += 9 - 9 * more;
+            as.biHeight += 5 - 5 * more;
+            HBITMAP b = CreateDIBitmap(screen, &as, CBM_INIT, from[s], (BITMAPINFO *)&bi[s], DIB_RGB_COLORS);
+            for (DWORD i = 0; i < sizeof photo24; i++)
+                ((volatile BYTE *)photo24)[i] = 0;
+            GetDIBits(screen, b, 0, PH, photo24, (BITMAPINFO *)&o, DIB_RGB_COLORS);
+            wsprintfA(line, "CreateDIBitmap from %d bits: %08lx", kinds[s], sum(0, photo24, sizeof photo24));
+            note(line);
+            DeleteObject(b);
+        }
+    }
+}
+
 void WINAPI start(void)
 {
     test_paints();
+    scales();
     note("done");
     ExitProcess(0);
 }
