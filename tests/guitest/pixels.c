@@ -46,6 +46,14 @@ void test_system_palette(HDC dc, int indexed)
     DeleteObject(p);
 }
 
+/* select b with a new origin: it stays the one of the first selection
+ * until the brush is taken out, on Windows 98 also until it is unrealized */
+static BOOL select_at(HDC dc, HBRUSH b, int x, int y)
+{
+    return SelectObject(dc, GetStockObject(WHITE_BRUSH)) && UnrealizeObject(b) &&
+           SetBrushOrgEx(dc, x, y, NULL) && SelectObject(dc, b);
+}
+
 /* Win98 SE DIB words for a solid RGB(133,134,135) brush. Inspect
  * the storage directly so these tests do not depend on GetPixel. */
 static void test_brush16(HDC dc, WORD *bits, int rgb565, BITMAPINFO *bi)
@@ -65,7 +73,7 @@ static void test_brush16(HDC dc, WORD *bits, int rgb565, BITMAPINFO *bi)
         if (bits[i] != want[i])
             fail(164, "16-bit brush tile");
     HGDIOBJ old = SelectObject(dc, b);
-    if (!old || !SetBrushOrgEx(dc, 1, 3, NULL) || !PatBlt(dc, 1, 0, 3, 4, PATINVERT))
+    if (!old || !select_at(dc, b, 1, 3) || !SetBrushOrgEx(dc, 2, 2, NULL) || !PatBlt(dc, 1, 0, 3, 4, PATINVERT))
         fail(165, "offset brush");
     for (int y = 0; y < 4; y++)
         for (int x = 0; x < 4; x++) {
@@ -74,7 +82,7 @@ static void test_brush16(HDC dc, WORD *bits, int rgb565, BITMAPINFO *bi)
             if (bits[i] != (want[i] ^ mask))
                 fail(165, "brush origin or PATINVERT");
         }
-    SetBrushOrgEx(dc, 0, 0, NULL);
+    select_at(dc, b, 0, 0);
     /* Clip the middle of each shape to this 4 by 4 DIB. The outlines
      * lie outside it, so this only tests the brush and the ROP. */
     POINT box[4] = { { -6, -6 }, { 10, -6 }, { 10, 10 }, { -6, 10 } };
@@ -103,14 +111,14 @@ static void test_brush16(HDC dc, WORD *bits, int rgb565, BITMAPINFO *bi)
         fail(168, "16-bit source bitmap");
     for (int i = 0; i < 16; i++)
         s[i] = i & 1 ? 0xD6AD : 0xFFFF;
-    if (!SetBrushOrgEx(dc, 1, 3, NULL) || !BitBlt(dc, 0, 0, 4, 4, src, 0, 0, MERGECOPY))
+    if (!select_at(dc, b, 1, 3) || !BitBlt(dc, 0, 0, 4, 4, src, 0, 0, MERGECOPY))
         fail(168, "MERGECOPY");
     for (int i = 0; i < 16; i++) {
         int j = ((i + 4) & 12) + ((i + 3) & 3);
         if (bits[i] != (want[j] & s[i]))
             fail(168, "MERGECOPY brush phase or mask");
     }
-    SetBrushOrgEx(dc, 0, 0, NULL);
+    select_at(dc, b, 0, 0);
     if (!StretchBlt(dc, 0, 0, 4, 4, src, 0, 0, 2, 2, SRCCOPY))
         fail(169, "16-bit stretch");
     for (int i = 0; i < 16; i++) {

@@ -765,7 +765,14 @@ EXPORT_TURN HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
     }
     switch (g->type) {
     case O_PEN: old = d->pen; d->pen = o; break;
-    case O_BRUSH: old = d->brush; d->brush = o; break;
+    case O_BRUSH:
+        old = d->brush;
+        if (o != old) {                 /* the origin stays the brush's while it is selected */
+            d->sel_x = d->brush_x;
+            d->sel_y = d->brush_y;
+        }
+        d->brush = o;
+        break;
     case O_FONT: old = d->font; d->font = o; break;
     case O_BITMAP:
         if (!d->def_bitmap)             /* only memory DCs take bitmaps */
