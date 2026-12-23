@@ -213,7 +213,7 @@ failure in an active driver or game.
 | H09 | Done ([#578](https://github.com/Ultrarr/win98rw/pull/578), [#583](https://github.com/Ultrarr/win98rw/pull/583), [#590](https://github.com/Ultrarr/win98rw/pull/590)) | Sony's BatteryScope and the drivers of PPK Setup (the VAIO's power key) load and behave as on SE in QEMU. Added: [application time and posted messages](../cleanroom/vxd-services.md#21-application-time-and-posted-messages) for VxDs, SYSTEM.INI's [`drivers=`](../cleanroom/win16-thunks.md#10-the-message-server-and-drivers), [real-mode initialisation](../cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation) of static VxDs, [the HMA](../cleanroom/vxd-services.md#23-the-hma) VxDs expect, and V86 calls from protected mode. In an emulator the battery's VxDs find no VAIO and refuse, on SE too. PPK Setup's service `PPKServ.exe` has `SXBIOS.VXD` call a BIOS that is not there: the desktop stops, SE ends with a protection error. Battery values and the power key are unverified: only the laptop's hardware gives them. |
 | H10 | Done ([#579](https://github.com/Ultrarr/win98rw/pull/579), [#581](https://github.com/Ultrarr/win98rw/pull/581)) | [A program with windows that ran out of stack](../testing/win32.md#the-end-of-a-program) took the whole system down. Its window procedures were called while it ended, on KERNEL32's 16 KiB spare stack, and ran out of that too. They are no longer called when a process or thread ends, as on SE, and the end runs on a fresh stack. A stack overflow now goes [to the program's own handlers](../testing/win32.md#a-programs-own-stack-overflow) as C00000FDh, once until the program guards its stack again, as on SE. `CreateThread` gives at least the stack the program's header reserves. |
 | H11 | Done ([#593](https://github.com/Ultrarr/win98rw/pull/593)) | `CreateProcess` dropped the environment block given to it and all of the `STARTUPINFO` but the standard handles. [A started program now gets both](../testing/win32.md#what-a-started-program-gets), Win16 programs too, and its first window takes the place, size and show command, as on SE. DOS programs get the system's variables, or a console program's. `make test-start` compares it with SE. Wine's `kernel32:process` went from 491 failures to 428 (SE 450). Its environment checks still fail: the child reads the NT PEB first and ends there. |
-| H12 | Open | EDIT: undo, margins, `EM_SETRECT`, `EM_FMTLINES` (`user32:edit`: 301–313 failures; SE does not finish it). Measure each on SE with a small program first. |
+| H12 | Done ([#598](https://github.com/Ultrarr/win98rw/pull/598)) | [The EDIT control follows Windows 98 SE](../testing/win32.md#messages-of-an-edit-control): undo, margins, `EM_SETRECT`, `EM_FMTLINES`, alignment, tab stops, limits, notifications, scrolling, a dialog's keys. `user32:edit` 313 → 29 failures (SE 38). GUITEST check 11 keeps it. Left: the menu of the right button. |
 | H13 | Done ([#597](https://github.com/Ultrarr/win98rw/pull/597)) | [Property sheets and wizards follow Windows 98 SE](../cleanroom/propsheet.md): wizards (before, they were shown as sheets), wizard 97 with its header and pictures, `PSN_QUERYINITIALFOCUS`, `PSN_TRANSLATEACCELERATOR`, `PSP_PREMATURE`, answers to `PSN_SETACTIVE`, Apply per page, sizes and places. `comctl32:propsheet` 39 → 5 failures (SE 9). [APPTEST 61–65](../testing/win32.md#property-sheets-and-wizards) keep it. |
 | H14 | Done ([#599](https://github.com/Ultrarr/win98rw/pull/599)) | [Tree view and image lists follow Windows 98 SE](../testing/win32.md#common-controls): item states, expansion, rectangles, notifications, label editing, typed words and drawing of the tree; drawing, blending, drag images and the [stream format](../cleanroom/imagelist-stream.md) of the lists. `comctl32:treeview` 314 → 10 failures (SE 11), `comctl32:imagelist` 523 → 37 (SE 208). GUITEST check 265 keeps it. |
 | H15 | Done ([#595](https://github.com/Ultrarr/win98rw/pull/595)) | [Dialogs and menus follow Windows 98 SE](../testing/win32.md#dialogs-and-menus): the order of messages around a modal dialog, `WM_QUIT` and `DestroyWindow` in its loop, the default button, item states and ids, the system menu as part of the bar, Alt alone. `user32:dialog` 287 → 80 failures, `user32:menu` 1046 → 411 (SE 462). GUITEST checks 220 and 237 keep it. |
@@ -496,7 +496,7 @@ a single long call. Not started, with the longest gap on the 486:
 - **Typing into a long text**: breaking 30000 characters into lines after a change
   (about 70 ms for each character typed; SE 7 ms). Done ([#577](https://github.com/Ultrarr/win98rw/pull/577)):
   [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. Left: after a jump of
-  the caret SE sometimes scrolls one to three lines further than we do, and `EM_UNDO` does nothing.
+  the caret SE sometimes scrolls one to three lines further than we do.
 - **DrawText on a long text**: measuring 30000 characters (223 ms; SE 142 ms), and the height of a text
   of more than 128 lines was wrong. Done ([#580](https://github.com/Ultrarr/win98rw/pull/580)):
   [66 ms](../BENCH.md#drawtext), any number of lines, with SE's line breaks and flags.
@@ -525,14 +525,21 @@ does for pictures. Not started:
 - **A Windows 98 display driver** is asked for solid fills at 8 bits a pixel, copies and some text only.
   Done ([#594](https://github.com/Ultrarr/win98rw/pull/594)): fills at all depths, inversions and patterns go to the driver,
   stretching is faster in GDI32 ([GD5429](../testing/gd5429.md#fills-inversions-patterns-and-stretches),
-  [S3](../testing/s3.md#drawing-through-the-driver)). Left: lines, which SE also gives to the driver.
+  [S3](../testing/s3.md#drawing-through-the-driver)). Lines too since then: Done ([#600](https://github.com/Ultrarr/win98rw/pull/600)): [solid lines one pixel
+  wide](../testing/s3.md#lines-text-and-dibs) go to the driver. The S3 draws them, the GD5429 has no line engine.
+  Left on the S3, which SE also gives to the driver: outlines of ellipses and rectangles (2000 `Rectangle` 482 ms, SE 65;
+  200 ellipses 782, SE 72), and blits from memory (3000 small ones 329, SE 85). With a mixing raster operation the corners of a
+  `Rectangle` differ from SE there, and some dashed lines with `R2_MERGEPEN` start at another place of the pattern.
   Found on the way: with S3MM.DRV a DirectDraw depth change by another program than the desktop ended in a protection fault.
   Done ([#596](https://github.com/Ultrarr/win98rw/pull/596)): [both directions pass](../testing/s3.md#depth-change-from-another-program-than-the-desktop) on the S3 and the GD5429.
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
   other palette entries for the same colours.
-- **Speed.** What gives the CPU away is still slow: against SE on the same
-  machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times (4 to 5 since #594), `GetDIBits` 19,
-  `Rectangle` 6, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
+- **Speed.** Conversions went pixel by pixel. Done ([#600](https://github.com/Ultrarr/win98rw/pull/600)): rows at a time, `SetDIBitsToDevice` from 24 bits
+  437 ms (was 1260, SE 167), `GetDIBits` 134 (954, SE 79), text on the screen 730 (1309, SE 349).
+  [What the gap to SE consisted of](../testing/gd5429.md#where-the-time-went). Left: `CreateDIBitmap` from 24 bits takes
+  3.5 times as long as on SE, `StretchBlt` 4 to 5 times, tall lines on the GD5429 twice (page faults of the bank windows).
+- **Writing files.** A new file of 5 MB takes 2.5 s, on SE 0.1 to 1.1 s, which keeps more of it in its cache. That is now most of
+  what SCRPAINT takes longer in all. Not started.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 

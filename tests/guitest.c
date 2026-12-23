@@ -1343,6 +1343,8 @@ void __stdcall start(void)
         fail(5, "CreateWindowExA");
     if (edit_only) {
         test_edit(w, inst);
+        test_edits(w);
+        test_fields();
         DestroyWindow(w);
         finish("GUITEST: EDIT: PASS\r\n", 0);
     }
@@ -1665,6 +1667,7 @@ void __stdcall start(void)
     test_paints();
     test_scrolls();
     test_edits(w);
+    test_fields();
     test_texts();
     test_commctl();
     test_strange(w);

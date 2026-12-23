@@ -105,8 +105,6 @@ int static_index(COLORREF c)
  * the first of 808080, C0C0C0, the dark colours from entry 6 down, the
  * bright ones from 255 down, black. */
 static const u8 bmp_order[16] = { 248, 7, 6, 5, 4, 3, 2, 1, 255, 254, 253, 252, 251, 250, 249, 0 };
-static struct { u32 key; u8 idx; } bmp_cache[1024];
-static u32 bmp_gen;
 
 static int bmp_static(COLORREF c, int table)
 {
@@ -121,6 +119,48 @@ static int bmp_static(COLORREF c, int table)
         if (d < bd) { bd = d; best = i; }
     }
     return best;
+}
+
+/* The nearest of those 16 without a search. They are the corners of two
+ * cubes (0/80h and 0/FFh a channel) and C0C0C0, so each channel picks its
+ * side of a cube alone. What is left is which of the three is nearest:
+ * how much further than the dark corner the bright one and C0C0C0 are is
+ * a sum over the channels. usable: the entries have their usual colours. */
+static struct { u32 gen; int usable; int bright[256], grey[256]; } near16;
+
+static void near16_init(void)
+{
+    near16.gen = screen_pal_gen + 1;
+    near16.usable = 1;
+    for (int i = 0; i < 8; i++) {
+        const RGBQUAD *q = &screen_pal[i == 7 ? 248 : i], *w = &screen_pal[i ? 248 + i : 0];
+        near16.usable &= q->rgbRed == (i & 1 ? 128 : 0) && q->rgbGreen == (i & 2 ? 128 : 0) && q->rgbBlue == (i & 4 ? 128 : 0) &&
+                         w->rgbRed == (i & 1 ? 255 : 0) && w->rgbGreen == (i & 2 ? 255 : 0) && w->rgbBlue == (i & 4 ? 255 : 0);
+    }
+    near16.usable &= screen_pal[7].rgbRed == 192 && screen_pal[7].rgbGreen == 192 && screen_pal[7].rgbBlue == 192;
+    for (int v = 0; v < 256; v++) {
+        int dark = v >= 64 ? v - 128 : v, bright = v >= 128 ? v - 255 : v;
+        near16.bright[v] = bright * bright - dark * dark;
+        near16.grey[v] = (v - 192) * (v - 192) - dark * dark;
+    }
+}
+
+/* r << 16 | g << 8 | b, as in a DIB; near16.usable */
+static inline u32 near16_of(u32 rgb)
+{
+    u32 r = rgb >> 16 & 255, g = rgb >> 8 & 255, b = rgb & 255;
+    u32 k = (r + 192) >> 8 | (g + 192) >> 8 << 1 | (b + 192) >> 8 << 2;
+    int grey = near16.grey[r] + near16.grey[g] + near16.grey[b];
+    int bright = near16.bright[r] + near16.bright[g] + near16.bright[b], best = 0;
+    if (k == 7)
+        k = 248;
+    if (grey < 0 || (!grey && k != 248)) {      /* a tie: in the order of bmp_order */
+        best = grey;
+        k = 7;
+    }
+    if (bright < best)
+        k = 248 + (r >> 7 | g >> 7 << 1 | b >> 7 << 2);
+    return k;
 }
 
 /* the 8-bit screen with its static colours (not SYSPAL_NOSTATIC) */
@@ -163,17 +203,9 @@ u32 bmp_color(struct surf *dst, COLORREF c, int table)
     c &= 0xFFFFFF;
     if (table)
         return (u32)bmp_static(c, 1);
-    if (bmp_gen != screen_pal_gen + 1) {
-        memset(bmp_cache, 0, sizeof bmp_cache);
-        bmp_gen = screen_pal_gen + 1;
-    }
-    u32 h = (c * 2654435761u) >> 22, key = c | 0x80000000u;
-    if (bmp_cache[h].key == key)
-        return bmp_cache[h].idx;
-    int i = bmp_static(c, 0);
-    bmp_cache[h].key = key;
-    bmp_cache[h].idx = (u8)i;
-    return (u32)i;
+    if (near16.gen != screen_pal_gen + 1)
+        near16_init();
+    return near16.usable ? near16_of(GetRValue(c) << 16 | GetGValue(c) << 8 | GetBValue(c)) : (u32)bmp_static(c, 0);
 }
 
 /* Windows 98 SE dithers a solid RGB brush on the 8-bit screen in an 8 by

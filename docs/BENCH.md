@@ -4384,6 +4384,8 @@ SE is from the [H08c run](#h08c-sendmessage).
 | The control made narrower and wider again | 128 | 56 | 467 | 66 | 30 | 113 |
 | 1000 strings into a sorted list | 1838 | 1493 | 592 | 22 | 22 | 113 |
 
+- **With undo, margins and tab stops** ([H12](testing/win32.md#messages-of-an-edit-control)) the same run gives 64 ms for
+  the typing, 32 for the text and 59 for the width (65, 31 and 56 just before it).
 - **The same lines.** 720000 random edits with random character widths gave the same table
   as breaking the whole text (a program on the build machine, with the control's code). GUITEST does
   [1200 with pixels](testing/win32.md#lines-of-an-edit-control).

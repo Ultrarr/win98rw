@@ -94,7 +94,7 @@ gdi_name:
         db      3, 'GDI'
 
 ; entries: 1 BitBlt, 2 ColorInfo, 3 Control, 4 Disable, 5 Enable,
-; 6-9 none, 10 RealizeObject, 11-13 none, 14 ExtTextOut
+; 6-7 none, 8 Output, 9 none, 10 RealizeObject, 11-13 none, 14 ExtTextOut
 enttab: db      5, 0FFh
         db      3, 0CDh, 3Fh, 1
         dw      bitblt
@@ -106,7 +106,11 @@ enttab: db      5, 0FFh
         dw      disable
         db      3, 0CDh, 3Fh, 1
         dw      enable
-        db      4, 0
+        db      2, 0
+        db      1, 0FFh
+        db      3, 0CDh, 3Fh, 1
+        dw      output
+        db      1, 0
         db      1, 0FFh
         db      3, 0CDh, 3Fh, 1
         dw      realize
@@ -167,6 +171,8 @@ fix_bitblt equ $ - 4
 colorinfo:
         jmp     0:0FFFFh
 fix_colorinfo equ $ - 4
+output: jmp     0:0FFFFh
+fix_output equ $ - 4
 disable:
         jmp     0:0FFFFh
 fix_disable equ $ - 4
@@ -802,6 +808,8 @@ code_end:
         dw      fix_bitblt, 2, 1        ; DIBENG.1 DIB_BitBlt
         db      3, 1
         dw      fix_colorinfo, 2, 2
+        db      3, 1
+        dw      fix_output, 2, 8
         db      3, 1
         dw      fix_disable, 2, 4
         db      3, 1

@@ -474,7 +474,7 @@ What ended a program, or the use of the whole desktop, and is fixed:
   recorded in a metafile in the screen's depth, now as the DIB it came from.
 
 GUITEST checks 256–264 ([strange.c](../../tests/guitest/strange.c)) and
-W32TEST check 151 repeat these. The differences that remain are H12 and H16 in
+W32TEST check 151 repeat these. The differences that remain are in H16 of
 the [plan](../plan/win32.md#h-stability-and-compatibility).
 
 ## Responsiveness on the 486
@@ -1216,6 +1216,57 @@ every fourth the pixels have to be those of a full repaint.
 and the first visible line after each edit. On SE run it from StartUp and
 require `EDITTEST: done`. There `EDIT lines after edit` is expected 188 times: SE does not
 always break the line before an edit again. [Results](../BENCH.md#lines-of-an-edit-control).
+
+### Messages of an EDIT control
+
+GUITEST check 11 ([fields.c](../../tests/guitest/fields.c)) sends an EDIT control its
+messages in some 900 steps and records the answers, the notifications, the text, the
+selection, the rectangle, the lines, the caret and the scroll bars. The checksum of each
+of the 20 groups is the one of Windows 98 SE. `make build/FIELDTST.EXE` builds the check
+alone. On SE run it from StartUp and require `FIELDTST: done`. It prints every record to
+port E9h, so a group that differs is found by comparing the two logs. Its last lines are
+the margins of real fonts, which differ between the systems.
+
+What SE does ([edit.c](../../w32/user32/edit.c) follows it):
+
+- **Frame.** `WS_BORDER` without `WS_EX_CLIENTEDGE` is taken out of the style, and the control
+  draws the frame inside its client area.
+- **Rectangle** (`EM_GETRECT`). The client area less 2 pixels on each side with that frame, 1
+  with a sunken edge, 0 plain; above and below only if a line still fits. A multi-line control
+  shows whole lines only, and keeps its old rectangle when the new one is smaller than
+  a character. `EM_SETRECT` works in multi-line controls. Margins do not count in it, and
+  a new size or font or a NULL resets it.
+- **Margins.** `EM_SETMARGINS` moves the edges of the rectangle and answers 0. `EC_USEFONTINFO` and
+  `WM_SETFONT` give an outline font what its characters reach out of their cells, if two average
+  letters fit between them. Raster fonts have none.
+- **Line ends** are `\r\n` and `\r\r\n`. A single `\r` or `\n` is a character. `EM_FMTLINES` with TRUE puts
+  `\r\r\n` into the text wherever a line is broken now. With FALSE it takes out every one.
+- **Undo** keeps one step: what was typed without a gap and what it replaced, or what was
+  deleted without a gap. Undoing twice brings the change back. `WM_SETTEXT`, `EM_SETHANDLE` and
+  `EM_REPLACESEL` clear it, the last one records itself only with `wParam` TRUE.
+- **Notifications.** A single-line control sends one `EN_UPDATE` and `EN_CHANGE` for each operation,
+  `EN_MAXTEXT` before them. A multi-line one sends the pair for the deletion and for the insertion,
+  then `EN_MAXTEXT`, and none for `WM_SETTEXT`. A control that is not a child tells its owner.
+- **Size.** The limit is 30000 characters at first. Without `ES_AUTOHSCROLL` a single-line
+  control takes what fits its width. Without `ES_AUTOVSCROLL` a multi-line one takes back an
+  insertion that makes too many lines.
+- **Scrolling.** `EM_SETSEL` scrolls a single-line control, a multi-line one waits for
+  `EM_SCROLLCARET` or a key. Sideways it goes a quarter of the width further than needed (multi-line)
+  or puts the caret at three quarters (single-line).
+- **Dialogs.** After `WM_GETDLGCODE` with a message a multi-line control handles the dialog's keys: Tab
+  sends `WM_NEXTDLGCTL`, Enter presses the default button (unless `ES_WANTRETURN`), Esc posts `WM_CLOSE`.
+
+Not copied: a limit above 65535, which SE cuts and we keep; Ctrl+A, which selects all here and does nothing
+on SE; the page of a horizontal scroll bar, which is several times the width on SE;
+`EM_SETMARGINS` on a text that is there, whose lines SE leaves broken for the old width; and
+the old line breaks SE sometimes [keeps after an edit](#lines-of-an-edit-control).
+SE also opens a menu with the right button (Undo, Cut, Copy, Paste, Delete, Select All). We have none yet.
+
+Wine's `user32:edit` went from 313 failures to 29. SE has 38 without
+`test_contextmenu` and `test_format_rect`, where it hangs and crashes. Most of ours are SE's too. On the way three
+things outside the control were fixed: messages posted to a destroyed window reached the next window
+with its handle, a program that ended with the clipboard open kept it closed to all others, and
+`AdjustWindowRect` counted a caption for style 0 (`user32:win` 5282 to 5015).
 
 ### DrawText
 

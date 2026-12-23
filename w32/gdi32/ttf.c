@@ -53,10 +53,13 @@ struct ttinst {
     const u16 *uni;             /* byte -> character */
     struct gtab *gt;            /* made on first use; dropped with the glyphs */
     u8 ready[256];              /* 1: the glyph is made, 2: tt_ahead has asked for its data */
+    signed char left[256];      /* of a glyph made: its first column with ink, NO_LEFT: ask the font */
+    u8 ink[256];                /* and how many columns it has from there */
     struct chunk *pool;         /* their bits */
     u32 bytes, stamp;
     struct ttinst *next;
 };
+#define NO_LEFT (-128)
 struct chunk { struct chunk *next; unsigned used, size; u8 d[]; };
 static struct ttinst *insts;
 static u32 tt_bytes, tt_clock;
@@ -661,6 +664,7 @@ static void make(struct ttinst *i, u8 c)
     i->ready[c] = 1;
     gt->bits[c] = NULL;
     gt->top[c] = gt->bot[c] = 0;
+    i->left[c] = NO_LEFT;
     if (!ft_glyph(i->font->ft, i->ppem, fl, code, &g)) {
         gt->w[c] = gt->adv[c] = (u8)imin(255, i->f.avgw);
         return;
@@ -668,6 +672,10 @@ static void make(struct ttinst *i, u8 c)
     int adv = imin(255, imax(0, g.adv)), w = imin(255, imax(adv, g.left + g.w)), h = i->f.h;
     gt->adv[c] = (u8)adv;
     gt->w[c] = (u8)w;
+    if (adv == g.adv && g.w < 256 && g.left > NO_LEFT && g.left < 128) {
+        i->left[c] = (signed char)(g.w ? g.left : 0);
+        i->ink[c] = (u8)g.w;
+    }
     if (w - adv > i->f.over)
         i->f.over = w - adv;
     if (!g.w || !g.h || !w)
@@ -753,6 +761,7 @@ void tt_prep(const struct face *cf, const u8 *s, int n)
         for (; k < n; k++) {
             u8 c = s[k];
             i->ready[c] = 1;
+            i->left[c] = NO_LEFT;
             gt->w[c] = gt->adv[c] = (u8)imin(255, i->f.avgw);
         }
         return;
@@ -1044,6 +1053,12 @@ int tt_abc(const struct face *f, UINT ch, ABC *abc)
     struct ttinst *i = f->tt;
     struct w98tt_glyph g;
     int fl;
+    if (i->ready[(u8)ch] == 1 && i->left[(u8)ch] != NO_LEFT) {
+        abc->abcA = i->left[(u8)ch];
+        abc->abcB = i->ink[(u8)ch];
+        abc->abcC = i->gt->adv[(u8)ch] - abc->abcA - (int)abc->abcB;
+        return 1;
+    }
     unsigned code = code_of(i, (u8)ch, &fl);
     if (!font_open(i->font) || !ft_glyph(i->font->ft, i->ppem, fl, code, &g))
         return 0;

@@ -91,6 +91,8 @@ user32 cursoricon test_monochrome_icon  Windows 98 hangs in it too
 user32 dialog test_IsDialogMessage       Windows 98 hangs in it too (CreateWindowExW is a stub there: it waits for a message to a window that was not made)
 user32 dde test_dde_aw_transaction      Windows 98 crashes in it too
 user32 edit test_fontsize               Windows 98 hangs in it too
+user32 edit test_contextmenu            Windows 98 hangs in it too: the menu it opens waits for the mouse
+user32 edit test_format_rect            Windows 98 crashes in it too
 user32 input test_DefRawInputProc      Windows 98 fails it too: it tests raw input, DefRawInputProc (Windows XP), which Windows 98 lacks
 user32 input test_rawinput             Windows 98 fails it too: it tests raw input, RegisterRawInputDevices (Windows XP), which Windows 98 lacks
 user32 menu test_menu_add_string        Windows 98 hangs in it too
