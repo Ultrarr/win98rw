@@ -1218,11 +1218,13 @@ static void apps(void)
     CHECK(51, c.bottom > a.bottom, "DT_WORDBREAK by width", c.bottom);
     SelectObject(scr, of);
     ReleaseDC(NULL, scr);
-    HWND ed = CreateWindowExA(0, "EDIT", "iiiiWWWW", WS_CHILD, 0, 0, 200, 20, mainw, NULL, inst, NULL);
+    /* (the letter after the last W: the end of the text has no position) */
+    HWND ed = CreateWindowExA(0, "EDIT", "iiiiWWWWi", WS_CHILD, 0, 0, 200, 20, mainw, NULL, inst, NULL);
     SendMessageA(ed, WM_SETFONT, (WPARAM)GetStockObject(DEFAULT_GUI_FONT), 0);
     int x4 = LOWORD(SendMessageA(ed, EM_POSFROMCHAR, 4, 0)), x8 = LOWORD(SendMessageA(ed, EM_POSFROMCHAR, 8, 0));
     CHECK(52, x4 > 0 && x8 - x4 == ww.cx, "EDIT positions by letter width", x8 - x4);
     CHECK(52, LOWORD(SendMessageA(ed, EM_CHARFROMPOS, 0, MAKELPARAM(x4 + 1, 2))) == 4, "EM_CHARFROMPOS", x4);
+    CHECK(52, SendMessageA(ed, EM_POSFROMCHAR, 9, 0) == -1, "EM_POSFROMCHAR at the end of the text", 9);
     DestroyWindow(ed);
 
     /* SendMessage from another thread runs the procedure in the window's

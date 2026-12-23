@@ -241,17 +241,17 @@ written against later Windows versions.
 | DLL | Test: win98rw / Windows 98 |
 |---|---|
 | kernel32 | `actctx` 0 / 0, `atom` 98306 / timeout, `change` 149 / 148, `codepage` 109 / 500, `comm` 0 / 0, `console` 98 / timeout, `debugger` 3 / crash, `directory` 10 / crash, `drive` 4 / 56, `environ` 240 / 244, `fiber` 0 / crash, `file` 35480 / crash, `format_msg` 12 / 402, `generated` 0 / 0, `heap` 3636 / crash, `loader` 9 / crash, `locale` 639 / timeout, `mailslot` 91 / 56, `module` 16 / crash, `path` 99478 / timeout, `pipe` 0 / 0, `power` 0 / 0, `process` 428 / 450, `profile` 183 / 181, `resource` 0 / 0, `sync` 38 / crash, `thread` 20 / crash, `time` 7 / 54, `timer` 4 / 5, `toolhelp` 0 / 0, `version` 2 / 66, `virtual` 3755–3759 / 1 (`test_mapping` tests a handle it never set, once in each of 4 runs), `volume` 126 / crash |
-| user32 | `broadcast` 10 / 10, `class` 188 / crash, `clipboard` 733 / timeout, `combo` 125 / 57, `cursoricon` 1169 / timeout, `dce` 60 / 11, `dde` 32 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 80 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 313 / timeout, `generated` 0 / 0, `input` 527 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 436 / 120, `menu` 411 / timeout (its functions one by one: 462), `monitor` 80 / 110, `msg` 1845 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 3 / 0, `win` 5273 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
+| user32 | `broadcast` 10 / 10, `class` 188 / crash, `clipboard` 733 / timeout, `combo` 125 / 57, `cursoricon` 1169 / timeout, `dce` 60 / 11, `dde` 32 / 0 (Windows 98's count may be a child's: it was measured before the runner looked at the process id), `dialog` 80 / 27 (Windows 98 ends in it before the rest: `CreateWindowExW` is a stub there; most of ours are in the functions after that), `edit` 29 / 38 (Windows 98 without the two functions that hang or crash there), `generated` 0 / 0, `input` 527 / timeout (3 of them: `SetForegroundWindow(NULL)`, after a `CreateWindowW` that fails, gives FALSE), `listbox` 436 / 120, `menu` 411 / timeout (its functions one by one: 462), `monitor` 80 / 110, `msg` 1845 / 0 (the same caveat; run alone it crashes there), `resource` 2 / 3, `scroll` 12 / 12, `static` 36 / 45, `sysparams` 187 / 78, `text` 610 / 542, `uitools` 3 / 0, `win` 5273 / crash, `winstation` 0 / 0, `wsprintf` 0 / 0 |
 | gdi32 | `bitmap` 347974 / crash, `brush` 525 / 100, `clipping` 33 / 6, `dc` 1156 / crash, `dib` 3530 / timeout, `font` 285 / crash, `gdiobj` 11 / 4, `generated` 0 / 0, `icm` 10 / 8, `mapping` 5 / 9, `metafile` 2566 / crash, `palette` 1526 / 1048, `path` 940 / 67, `pen` 417 / 704 |
 | comctl32 | `animate` 0 / 1, `button` 3 / 3, `combo` 67 / 72, `datetime` 4 / 4, `dpa` 4 / 3, `edit` 3 / 3, `header` 18 / 4, `imagelist` 37 / 208, `ipaddress` 21 / 23, `listbox` 3 / 3, `listview` 425 / 37, `misc` 99 / timeout, `monthcal` 44 / 3, `mru` 0 / 3, `pager` 379 / 342, `progress` 8 / 3, `propsheet` 5 / 9, `rebar` 16 / 441, `static` 3 / 3, `status` 13 / 23, `subclass` 0 / 62, `syslink` 3 / 3, `tab` 1928 / 1460, `taskdialog` 3 / 3, `toolbar` 31 / 31, `tooltips` 22 / 30, `trackbar` 6 / 3, `treeview` 10 / 11, `updown` 12 / 3 |
 
 Where win98rw does worse than Windows 98, by theme (the next fixes):
 
 - USER32: `listbox`, `dce`, `sysparams` (frame metrics a pixel off),
-  `combo`, and EDIT, which SE does not finish. The
-  [plan](../plan/win32.md#h-stability-and-compatibility) has them as H12
-  and H16. Dialogs and menus follow SE since H15
-  ([rules](../testing/win32.md#dialogs-and-menus)). Until H01 (2026-12-23) twelve of the system DLLs' tests
+  and `combo`. The [plan](../plan/win32.md#h-stability-and-compatibility) has them
+  as H16. Dialogs and menus follow SE since H15
+  ([rules](../testing/win32.md#dialogs-and-menus)), the EDIT control since H12
+  ([rules](../testing/win32.md#messages-of-an-edit-control)). Until H01 (2026-12-23) twelve of the system DLLs' tests
   crashed or ran out of time; [what they found](../testing/win32.md#wine-system-dll-entries).
 - GDI32: `brush` (pattern brushes from `DIB_PAL_COLORS` bits), `clipping`,
   `path`, `gdiobj`. In `palette`, all but two failures come from

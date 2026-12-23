@@ -335,6 +335,11 @@ $(B)/EDITTEST.EXE: tests/guitest/edits.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DEDITS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# GUITEST's checks of the EDIT control's messages alone, for Windows 98 too
+$(B)/FIELDTST.EXE: tests/guitest/fields.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DFIELDS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of DrawText alone, for Windows 98 too
 $(B)/DRAWTEST.EXE: tests/guitest/texts.c tests/guitest/guitest.h
 	@mkdir -p $(B)

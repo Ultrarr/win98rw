@@ -735,6 +735,7 @@ EXPORT BOOL WINAPI MessageBeep(UINT t)
 #define NCLIP 16
 static struct { UINT fmt; HANDLE h; u8 promised; } clip[NCLIP];
 static int clip_open;
+static DWORD clip_pid;                  /* the process that has it open */
 static DWORD clip_tid;              /* the thread that has it open */
 static HWND clip_opener, clip_owner, clip_viewer;
 static u8 clip_changed;
@@ -776,8 +777,16 @@ EXPORT BOOL WINAPI OpenClipboard(HWND h)
     }
     clip_open = 1;
     clip_tid = GetCurrentThreadId();
+    clip_pid = GetCurrentProcessId();
     clip_opener = h;
     return TRUE;
+}
+
+/* a process (tid 0) or a thread ended with the clipboard open: others get it */
+PROCESS_END void clip_end(DWORD pid, DWORD tid)
+{
+    if (clip_open && (tid ? clip_tid == tid : clip_pid == pid))
+        clip_open = 0;
 }
 
 EXPORT BOOL WINAPI CloseClipboard(void)

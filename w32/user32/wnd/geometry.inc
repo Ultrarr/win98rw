@@ -109,8 +109,6 @@ EXPORT BOOL WINAPI AdjustWindowRectEx(RECT *r, DWORD style, BOOL menu, DWORD ex)
     struct wnd t;
     memset(&t, 0, sizeof t);
     t.style = style; t.exstyle = ex;
-    if (!(style & (WS_POPUP | WS_CHILD)))
-        t.style |= WS_CAPTION;
     rc_set(&t.wr, 0, 0, 1000, 1000);
     RECT c;
     nc_metrics(&t, &c);
