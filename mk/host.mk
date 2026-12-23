@@ -53,6 +53,10 @@ $(B)/host/settingtest: tests/host/settingtest.c kernel/settings.h common/isasoun
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
 
+$(B)/host/cptest: tests/host/cptest.c $(B)/cptab.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -Wno-unused-variable -I$(B) -o $@ $<
+
 $(B)/host/joytest: tests/host/joytest.c common/joy.c common/joymap.c common/joy.h
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $(filter %.c,$^)
@@ -76,7 +80,7 @@ $(B)/host/mpgtest: tests/host/mpgtest.c w32/mpgfile/video.c w32/mpgfile/audio.c 
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) -DMPG_HOST $(HOSTSAN) -o $@ $(filter %.c,$^)
 
-HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey
+HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound check-input check-mpeg check-bench check-ci check-settings check-survey check-nls
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
@@ -105,6 +109,9 @@ check-sound: $(B)/host/mixtest
 	$<
 
 check-input: $(B)/host/joytest
+	$<
+
+check-nls: $(B)/host/cptest
 	$<
 
 check-mpeg: $(B)/host/mpgtest
