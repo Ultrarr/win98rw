@@ -902,6 +902,7 @@ static LRESULT set_count(struct wnd *w, int n)
         it->h = (unsigned char)l->lh;
         if (l->od == VARIABLE)
             measure(w, l->n, 0);
+        ev(EVENT_OBJECT_CREATE, w->h, OBJID_CLIENT, l->n + 1);
     }
     l->n = n;
     if (l->cur >= n) l->cur = -1;

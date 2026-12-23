@@ -253,7 +253,13 @@ documentation:
   its hook ends. Only the thread that set a hook can end it. The system's own
   events (windows, focus, menus, the caret, buttons, lists, combo boxes,
   scroll bars, moving and sizing, dialogs) come in the order that the
-  logs in `apiref.h` show.
+  logs in `apiref.h` show. Their places among the messages were compared
+  with Wine's `msg` test run on SE: the capture is told before
+  `WM_CAPTURECHANGED`, the focus before `WM_KILLFOCUS`, a new state before
+  `WM_ENABLE`, a new place after `WM_WINDOWPOSCHANGED`, the other title
+  buttons of a minimized or restored window (`EVENT_OBJECT_REORDER`) after
+  `WM_NCCALCSIZE`. Of the 988 sequences compared, 133 differ, most of
+  them in the messages themselves.
   `winevent.c` keeps the hooks; without one, an event costs a test of a
   number.
 - **`DrawCaption`, `DrawCaptionTemp`.** The icon's place is as wide as the

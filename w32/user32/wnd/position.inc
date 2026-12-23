@@ -572,11 +572,15 @@ static void place_activate(struct place *p, int *done)
     UINT f = p->f;
     if (ev_hooks && w) {
         HWND up = w->parent->h;
+        if (has_caption(w) && (w->parts == 1 || (w->parts == 2 && p->client != (0x800 | 0x1000))))
+            ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
         if (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW))
             ev(f & SWP_SHOWWINDOW ? EVENT_OBJECT_SHOW : EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
         if (p->reordered)
             ev(EVENT_OBJECT_REORDER, up, OBJID_CLIENT, 0);
     }
+    if ((w = W(h)) != NULL)
+        w->parts = 0;
     if ((f & (SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_HIDEWINDOW)) == SWP_NOACTIVATE || !(w = W(h)))
         return;
     /* the shell hears of a new window before it hears that it is the
@@ -647,9 +651,9 @@ static void place_tell(struct place *p)
     /* nothing changed: no WM_WINDOWPOSCHANGED */
     if (p->moved || p->sized || p->zchanged || (f & (SWP_SHOWWINDOW | SWP_HIDEWINDOW | SWP_FRAMECHANGED)) ||
         p->client != (0x800 | 0x1000)) {
+        SendMessageA(h, WM_WINDOWPOSCHANGED, 0, (LPARAM)&p->wp);
         if (p->moved || p->sized || (f & SWP_FRAMECHANGED))
             ev(EVENT_OBJECT_LOCATIONCHANGE, h, OBJID_WINDOW, 0);
-        SendMessageA(h, WM_WINDOWPOSCHANGED, 0, (LPARAM)&p->wp);
     }
     /* only ShowWindow gives the active window up: hidden by SetWindowPos it
      * stays the active one */

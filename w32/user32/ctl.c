@@ -333,12 +333,14 @@ static void btn_click(struct wnd *w)
 static void btn_press(struct wnd *w, int by)
 {
     HWND h = w->h;
+    SetCapture(h);
+    if (!W(h) || !B(w))
+        return;
     B(w)->held = by;                    /* the focus alone is no click now */
     if (by == HELD_MOUSE && !(w->style & WS_DISABLED))
         SetFocus(h);
     if (!W(h) || !B(w))
         return;
-    SetCapture(h);
     SendMessageA(h, BM_SETSTATE, TRUE, 0);
 }
 static void btn_let_go(struct wnd *w)
@@ -502,6 +504,7 @@ static LRESULT WINAPI button_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         w->style = (w->style & ~0xFu) | (wp & 0xF);   /* the kind alone */
         if (lp)
             InvalidateRect(h, NULL, FALSE);
+        ev(EVENT_OBJECT_STATECHANGE, h, OBJID_CLIENT, 0);
         return 0;
     case BM_CLICK:
         SendMessageA(h, WM_LBUTTONDOWN, 0, 0);

@@ -315,6 +315,8 @@ void sb_track(struct wnd *w, int bar, int x, int y)
  * messages (so a subclassed control sees them, as on Windows 98); the bars
  * in a window's frame are done here. */
 
+static BOOL show_bar(HWND h, int bar, BOOL show, int tell);
+
 static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
 {
     SCROLLINFO *s = info(w, bar);
@@ -353,13 +355,15 @@ static int set_info(struct wnd *w, int bar, const SCROLLINFO *si, BOOL redraw)
             EnableWindow(w->h, f != ESB_DISABLE_BOTH);
     }
     HWND h = w->h;
-    if (s->nMin != was.nMin || s->nMax != was.nMax || s->nPos != old || s->nPage != was.nPage) {
+    /* no news of its value where the bar itself comes or goes */
+    int comes = show >= 0 && !!(w->style & (i ? WS_VSCROLL : WS_HSCROLL)) != show;
+    if (!comes && (s->nMin != was.nMin || s->nMax != was.nMax || s->nPos != old || s->nPage != was.nPage)) {
         ev(EVENT_OBJECT_VALUECHANGE, h, bar == SB_CTL ? OBJID_CLIENT : i ? OBJID_VSCROLL : OBJID_HSCROLL, 0);
         if (!(w = W(h)))
             return ret;
     }
-    if (show >= 0 && !!(w->style & (i ? WS_VSCROLL : WS_HSCROLL)) != show)
-        ShowScrollBar(h, bar, show);
+    if (comes)
+        show_bar(h, bar, show, 0);
     else if (redraw)
         paint_bar(w, bar, 1);
     return ret;
@@ -514,7 +518,9 @@ EXPORT BOOL WINAPI GetScrollRange(HWND h, int bar, int *lo, int *hi)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
+/* tell: a WinEvent says that the window has other parts; SetScrollInfo and
+ * SetScrollRange do not send it on Windows 98 */
+static BOOL show_bar(HWND h, int bar, BOOL show, int tell)
 {
     struct wnd *w = W(h);
     if (!w)
@@ -525,10 +531,16 @@ EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
     DWORD ns = show ? w->style | bits : w->style & ~bits;
     if (ns != w->style) {
         w->style = ns;
-        ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
+        if (tell)
+            ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
         SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     }
     return TRUE;
+}
+
+EXPORT BOOL WINAPI ShowScrollBar(HWND h, int bar, BOOL show)
+{
+    return show_bar(h, bar, show, 1);
 }
 
 /* both bars of an MDI client at once, one change of its frame (mdi.c);

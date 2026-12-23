@@ -1523,14 +1523,18 @@ LRESULT WINAPI edit_proc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             key_char(w, (int)(u8)wp);
         return 1;
     case WM_LBUTTONDOWN: {
+        if (w->style & ES_MULTILINE)    /* the order of Windows 98 */
+            SetCapture(h);
         if (!e->focus)
             SetFocus(h);
+        if (!(w->style & ES_MULTILINE))
+            SetCapture(h);
         int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL);
         move_to(w, p, (wp & MK_SHIFT) != 0);
-        SetCapture(h);
         return 0;
     }
     case WM_LBUTTONDBLCLK: {
+        SetCapture(h);
         int p = pos_at(w, (short)LOWORD(lp), (short)HIWORD(lp), NULL);
         int a = p, b = p;
         while (a > 0 && is_word(e->buf[a - 1])) a--;

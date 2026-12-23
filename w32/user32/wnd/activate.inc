@@ -277,9 +277,11 @@ EXPORT HWND WINAPI SetFocus(HWND h)
     } else if (hooks_cbt(HCBT_SETFOCUS, 0, (LPARAM)oh))
         return NULL;
     focus_w = w;
+    if (!w)                             /* to nobody: told before the window hears it */
+        ev(EVENT_OBJECT_FOCUS, NULL, OBJID_CLIENT, 0);
     if (o && W(oh))
         SendMessageA(oh, WM_KILLFOCUS, (WPARAM)h, 0);
-    if (focus_w == w)
+    if (w && focus_w == w)
         ev(EVENT_OBJECT_FOCUS, h, OBJID_CLIENT, 0);
     if (w && focus_w == w)
         SendMessageA(h, WM_SETFOCUS, (WPARAM)oh, 0);
@@ -300,10 +302,10 @@ EXPORT HWND WINAPI SetCapture(HWND h)
     if (menu_has_capture())
         return NULL;
     capture_w = W(h);
-    if (o)                              /* also when it is the same window */
-        SendMessageA(o, WM_CAPTURECHANGED, 0, (LPARAM)h);
     if (o != h)
         ev_capture(o, h);
+    if (o)                              /* also when it is the same window */
+        SendMessageA(o, WM_CAPTURECHANGED, 0, (LPARAM)h);
     return o;
 }
 EXPORT BOOL WINAPI ReleaseCapture(void)
@@ -313,10 +315,10 @@ EXPORT BOOL WINAPI ReleaseCapture(void)
         return FALSE;
     HWND oh = GetCapture();
     capture_w = NULL;
-    if (o && W(o->h))
-        SendMessageA(o->h, WM_CAPTURECHANGED, 0, 0);
     if (oh)
         ev_capture(oh, NULL);
+    if (o && W(oh))
+        SendMessageA(oh, WM_CAPTURECHANGED, 0, 0);
     if (o)
         pointer_recheck();              /* the window under the pointer hears where it is */
     return TRUE;

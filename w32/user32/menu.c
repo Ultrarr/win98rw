@@ -1163,11 +1163,13 @@ static void close_from(int lv)
             HWND h = l->w;
             int kept = tk->bar && tk->n == 2;
             ev(EVENT_SYSTEM_MENUPOPUPEND, h, OBJID_CLIENT, 0);
-            ev(EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
-            ev(kept ? EVENT_OBJECT_PARENTCHANGE : EVENT_OBJECT_DESTROY, h, OBJID_WINDOW, 0);
-            ev_quiet++;
+            if (kept) {                 /* on Windows 98 the first one of a bar is never destroyed */
+                ev(EVENT_OBJECT_HIDE, h, OBJID_WINDOW, 0);
+                ev(EVENT_OBJECT_PARENTCHANGE, h, OBJID_WINDOW, 0);
+            }
+            ev_quiet += kept;
             DestroyWindow(h);
-            ev_quiet--;
+            ev_quiet -= kept;
         }
         /* GetMenuBarInfo still tells of the window here, as in Windows */
         if (!silent() && W(tk->owner->h))
@@ -1198,14 +1200,9 @@ static void item_screen(int lv, int i, RECT *r)
         rc_off(r, pw->cr.left, pw->cr.top);
 }
 
-static void notify_select(int lv)
+static void tell_owner(int lv)
 {
     struct level *l = &tk->l[lv];
-    if (ev_hooks) {
-        int in_bar = tk->bar && lv == 0;
-        ev(EVENT_OBJECT_FOCUS, in_bar ? tk->owner->h : l->w, in_bar ? bar_object() : OBJID_CLIENT,
-           in_bar && tk->sys ? 1 : l->sel + 1);
-    }
     struct menu *m = M(l->m);
     if (!W(tk->owner->h))
         return;
@@ -1223,6 +1220,17 @@ static void notify_select(int lv)
     UINT f = it->type | it->state | (it->sub ? MF_POPUP : 0) | (it->bmp ? MF_BITMAP : 0) | (tk->sys ? MF_SYSMENU : 0) |
              (tk->mouse ? MF_MOUSESELECT : 0);
     SendMessageA(tk->owner->h, WM_MENUSELECT, MAKEWPARAM(it->sub ? (UINT)l->sel : it->id, f), (LPARAM)l->m);
+}
+
+static void notify_select(int lv)
+{
+    tell_owner(lv);
+    if (ev_hooks && tk) {
+        struct level *l = &tk->l[lv];
+        int in_bar = tk->bar && lv == 0;
+        ev(EVENT_OBJECT_FOCUS, in_bar ? tk->owner->h : l->w, in_bar ? bar_object() : OBJID_CLIENT,
+           in_bar && tk->sys ? 1 : l->sel + 1);
+    }
 }
 
 /* a popup at x, y, or at the other side of alt_x, alt_y where the screen
@@ -1677,6 +1685,7 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
         in_loop = oh;
     if (!silent())
         SendMessageA(oh, WM_ENTERMENULOOP, !bar, 0);
+    ev_capture(capture_w ? capture_w->h : NULL, oh);
     SendMessageA(oh, WM_SETCURSOR, (WPARAM)oh, MAKELPARAM(HTMENU, 0));
     if (!silent())
         SendMessageA(oh, WM_INITMENU, (WPARAM)(hm ? hm : t.sysm), 0);
@@ -1693,7 +1702,6 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     holds = 1;
     if (old_cap && W(old_cap->h))       /* the window that had it hears of it */
         SendMessageA(old_cap->h, WM_CAPTURECHANGED, 0, (LPARAM)oh);
-    ev_capture(NULL, oh);
     ev(EVENT_SYSTEM_MENUSTART, oh, bar_object(), 0);
     if (!W(oh)) {                       /* a popup opened now could get its handle */
         capture_w = NULL;
@@ -1805,12 +1813,12 @@ static UINT track(struct wnd *owner, HMENU hm, int bar, int start, int c, int ke
     close_from(0);
     t.l[0].sel = -1;
     tk = NULL;
-    ev(EVENT_SYSTEM_MENUEND, oh, what, 0);
     if (W(oh)) {
         if (bar)
             bar_repaint(owner);
         if (shown && W(oh))
             SendMessageA(oh, WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);
+        ev(EVENT_SYSTEM_MENUEND, oh, what, 0);
         if (W(oh) && (bar || !(flags & TPM_NONOTIFY)))
             SendMessageA(oh, WM_EXITMENULOOP, !bar, 0);
     }
@@ -1881,7 +1889,7 @@ EXPORT BOOL WINAPI SetMenu(HWND h, HMENU m)
     if (!w || ISCHILD(w) || (m && !M(m)))
         return FALSE;
     w->menu = m;
-    ev(EVENT_OBJECT_REORDER, h, OBJID_WINDOW, 0);
+    w->parts = 2;
     SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     return TRUE;
 }
@@ -1939,6 +1947,8 @@ EXPORT BOOL WINAPI DrawMenuBar(HWND h)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
+    if (ISCHILD(w))                 /* no menu bar there */
+        return TRUE;
     SetWindowPos(h, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
     return TRUE;
 }
