@@ -26,6 +26,10 @@ $(B)/host/cachetest: tests/host/cachetest.c kernel/bcache.c kernel/kfs.h kernel/
 	@mkdir -p $(B)/host
 	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -o $@ $<
 
+$(B)/host/borrowtest: tests/host/cachetest.c kernel/bcache.c kernel/kfs.h kernel/kernel.h kernel/types.h
+	@mkdir -p $(B)/host
+	$(HOSTCC) $(HOSTCFLAGS) $(HOSTSAN) -DBORROW -o $@ $<
+
 $(B)/host/shortwrite.inc: tests/host/shortwrite.py kernel/kfs.c
 	@mkdir -p $(B)/host
 	python3 $< $@
@@ -84,10 +88,11 @@ HOST_CHECKS := check-kernel check-gdi32 check-drivers check-registry check-sound
 .PHONY: $(HOST_CHECKS)
 hosttest: $(HOST_CHECKS)
 
-check-kernel: $(B)/host/vflattest $(B)/host/settingtest $(B)/host/cachetest $(B)/host/shortwrite $(WRITEYIELD)
+check-kernel: $(B)/host/vflattest $(B)/host/settingtest $(B)/host/cachetest $(B)/host/borrowtest $(B)/host/shortwrite $(WRITEYIELD)
 	$(B)/host/vflattest
 	$(B)/host/settingtest
 	$(B)/host/cachetest
+	$(B)/host/borrowtest
 	$(B)/host/shortwrite
 	$(B)/host/writeyield-0
 	$(B)/host/writeyield-1

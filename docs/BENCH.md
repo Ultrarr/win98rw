@@ -4477,8 +4477,8 @@ are not those of the table above. Into the screen, in ms:
 | the same with `DT_END_ELLIPSIS` | 54.1 | 6.9 | 50.6 | 58.1 | 11.2 | 56.4 |
 
 - **Into a bitmap** all 30 results are faster than SE's.
-- **Still slower than SE**, on the screen only: ellipses with `DT_NOPREFIX` (9% and 14%) and paths in the GUI font
-  (7%). About half of that time goes into the pixels, which the CPU draws here.
+- **Slower than SE at that point**, on the screen only: ellipses with `DT_NOPREFIX` (9% and 14%) and paths in the GUI font
+  (7%). About half of that time went into the pixels, which the CPU draws here. [Now all are faster](#drawtext-black-text).
 - **The same results as SE.** The [probe](testing/win32.md#drawtext) with five times the random texts
   printed 5620 results, all equal on both systems.
 - **Other work.** `bench.sh`, three runs each: a window is created and painted in 3.6 ms (3.9 before), a program with
@@ -4521,6 +4521,30 @@ count on every run), 486 build of GDI32.DLL: main `affaf6f` and the change.
 - An elliptic region was its bounding rectangle on main, so its fill was cheaper: now it has a
   rectangle for each row, and costs less than `Ellipse` does.
 - A curve has the points Windows 98 gives it, more than before.
+### DrawText black text
+
+A profile (`qprof`) of the two operations that were still slower than on SE gave 52% to the loop that draws the
+characters on an 8-bit surface (`text8` in [text.inc](../w32/gdi32/draw/text.inc)).
+
+- **Black text.** Black is colour 0, so one AND with a mask draws four pixels. Before, a load, three operations and a
+  store did, which other colours still take.
+- **The check for glyphs not made yet** (`made` in [ttf.c](../w32/gdi32/ttf.c)) looks at four characters at a time.
+
+[TEXTTIME](testing/win32.md#drawtext) on main `affaf6f` and the change, and on SE, set up as above. Into the screen, in ms:
+
+| Operation | Fixed font, main | Now | SE | GUI font, main | Now | SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 200 with `DT_END_ELLIPSIS` drawn | 64 | 56 | 102 | 78.6 | 68.2 | 119 |
+| 200 drawn with `DT_NOPREFIX` | 60.8 | 52.8 | 55.8 | 74 | 63.6 | 64.8 |
+| 200 paths with `DT_PATH_ELLIPSIS` drawn | 63 | 55.7 | 63.5 | 78.7 | 68.4 | 73.4 |
+| 300 labels drawn | 48.5 | 44.6 | 59.2 | 47.7 | 44.3 | 59.5 |
+| 100 wrapped labels drawn | 140 | 124 | 176 | 114 | 100 | 181 |
+
+- **Now all 15 operations are faster than on SE**, in both fonts, on the screen as well as into a bitmap. The closest is
+  `DT_NOPREFIX` in the GUI font (2%). Measuring 1000 short labels takes 1% longer than before (35.8 ms, SE 99.5).
+- **The same pixels.** DRAWTEST printed the same 1421 results with both builds. A program on the build machine drew
+  800000 random characters in black, white and other colours and compared them with a pixel by pixel copy.
+- **Compatibility.** `test-user32`, `test-gdi32`, `test-shell` and `test-w16` pass on the 486. Not run: a physical 486.
 
 ### H03 reads before the loader lock
 
@@ -5824,6 +5848,83 @@ semaphore ([SMART](testing/drivers.md#smart-through-smartvsd)). So no real
 driver has been seen to block inside DeviceIoControl. That remains a
 condition for enabling this path, together with separate compatibility
 and cost checks.
+
+### Writing files
+
+SCRPAINT on the [86Box GD5429](testing/gd5429.md#where-the-time-went) spent most of what it takes longer than Windows 98 SE in writing its
+picture file. WRITESPD ([how to run](testing/win32.md#writing-files)) times such writes on the same machine: PVI-486SP3C,
+Am486DX4/75, 20 MiB, a disk by PIO, 23 December, one run each. [All numbers](bench/file-write.json). Milliseconds, all / of them in `WriteFile`.
+
+| | SE | main | 32-bit PIO alone | Now |
+|---|---:|---:|---:|---:|
+| 18 pictures of 288000 bytes with 180 ms of work after each | 3781 / 147 | 5751 / 2487 | 5166 / 1900 | 4476 / 641 |
+| One picture | 4 | 115 | 82 | 8 |
+| 5 MB in calls of 4096 bytes | 245 | 2386 | 1797 | 348 |
+| 5 MB in calls of 32768 | 150 | 2447 | 1870 | 195 |
+| 5 MB over an old file, 65536 | 135 | 2147 | 1537 | 178 |
+| 5 MB in calls of 1 MiB | 140 | 2118 | 1520 | 189 |
+| `CopyFile` of 5 MB | 1135 | 4364 | 3043 | 1436 |
+| 100 files of 8 KB | 185 | 370 | 306 | 117 |
+| 10 s of work after 5 MB | 10661 | 10107 | 10068 | 10836 |
+
+- **Where the time went.** Both write to the disk at the same speed, about 2 MB/s, all of it the CPU's (PIO). SE keeps the whole
+  file in its cache, which takes the memory that is free, and begins to write after about a second. That then costs
+  the program 0.7 s in 10. Our cache of 640 KiB sent every write of 80 KiB or more past itself and let the
+  program wait, and a smaller one once half of the cache was changed. That is as old as the cache: the
+  [flush in the background](#h02b-flush-in-the-background) (#587) did not change this path.
+- **Now** the cache [borrows free memory for changes](cleanroom/disk.md#3-the-cache-bcachec), up to 5 MB on 20 MiB, and gives it back when somebody
+  needs it, and PIO moves 32 bits at a time where the controller takes that. A flush right after costs what is left to write: 1.3 s
+  after 5 MB, SE 2.6 s.
+- **SCRPAINT.** The first 18 pictures at 8 and 16 bits take 4873 and 6028 ms, on SE 4858 and 5875, on main 6072 and 7236. Of that
+  writing the file is 685 and 642, on SE 94 and 1073, on main 2498 and 2493.
+- **Other programs.** `scripts/flushgap.sh` (QEMU, 12 ms a seek, 1536 KiB/s), three runs of each build, next to a busy peer:
+
+| | Write, main | Now | Longest gap, main | Now | Write plus flush, main | Now |
+|---|---:|---:|---:|---:|---:|---:|
+| 1 MiB in 32 KiB calls | 713–731 | 2–4 | 73–77 | 2–4 | 909–932 | 787–811 |
+| 1 MiB in 128 KiB calls | 819–837 | 2–3 | 48–61 | 2–3 | 860–878 | 824–835 |
+| 1 MiB in one call | 825–833 | 1–3 | 49–51 | 1–4 | 866–873 | 786–800 |
+
+  Alone the sums are 803–853 in place of 814–1007, except 256 KiB: 282–286, was 261–265. The gaps of all flushes stay at 1–4 ms.
+- **Memory right after.** WRITESPD `memory` wrote 5 MB and at once used 13.5 MB of the 14 that are free. On main the write took 4 s (10 s
+  next to a busy thread) and the memory 0.02 to 0.2 s. Now the write takes 0.1 to 0.2 and the memory 3.3 to 5.2, since the
+  changes have to be on the disk first. The longest gap of the busy thread is 87 ms, once 274 (at first it was 4451, in one piece).
+  [SE waits no less](#memory-right-after-a-big-write).
+- **Safety.** [diskfault.sh](testing/win32.md#disk-faults) passed on its three parts, also with 8 MiB: errors are reported and nothing is lost. After
+  a stop without a shutdown `fsck.fat` found nothing and every flushed file was whole. `cachetest` with borrowed memory found a commit
+  that said success too early when a held sector moved. It is fixed.
+- **8 MiB**: nothing to borrow, so nothing changed but the 32-bit transfers.
+- **Cost.** On the [bench](#results), 486 profile: writing 256 KiB 11.18 → 11.38 ms, reading 7.59 → 7.46, the rest within 1%.
+- **Left.** While it writes in the background, the PIO disk takes CPU time from the program: 0.4 s of the pictures' 3.2 s of work, SE less.
+  A thread that does nothing but call `GetTickCount` can keep another thread of its process waiting for the disk, before and after this change.
+  With DMA the wait was shorter from the start and was not measured. Not run: a physical disk. USB disks and volumes of IFSMgr's have their own paths.
+
+### Memory right after a big write
+
+A control for the wait above: does SE give the memory back sooner? It does not, so nothing was changed. WRITESPD
+([how to run](testing/win32.md#writing-files)) writes 5 MB, at once allocates and fills part of the memory, and does the same later with
+nothing to write. The wait is the difference. 86Box as above (with 20 and 8 MiB), the build of #604, 23 December, a fresh start for each
+line. Repeated runs gave waits up to 11% apart, except SE's 10 MB next to a busy thread: 2850 and 4360. [All numbers](bench/file-write.json), under `memory against SE`. Milliseconds.
+
+| | Write, SE | Ours | Wait for the memory, SE | Ours | Longest step (64 KiB), SE | Ours |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 MiB, 10 MB used | 135 | 164 | 3146 | 1459 | 2835 | 1311 |
+| 20 MiB, 12.5 MB | 135 | 164 | 3587 | 1993 | 2845 | 2013 |
+| 20 MiB, 10 MB, next to a busy thread | 670 | 729 | 4360 | 2833 | 2970 | 2901 |
+| 20 MiB, 12.5 MB, next to a busy thread | 679 | 730 | 2957 | 2953 | 2925 | 3193 |
+| 8 MiB, 2 MB | 2800 | 1509 | 499 | 212 | 115 | 56 |
+| 8 MiB, 4 MB | 2800 | 1509 | 1236 | 880 | 126 | 341 |
+| 8 MiB, 5 MB | 2800 | 1509 | 1496 | 957 | 126 | 343 |
+| 8 MiB, 5 MB, next to a busy thread | 2816 | 9707 | 2844 | 648 | 200 | 135 |
+| QEMU, slow disk, 20 MiB, 12.5 MB | 148 | 13 | 13454 | 3935 | 8922 | 3944 |
+| The same next to a busy thread | 554 | 15 | 14165 | 5497 | 8396 | 5487 |
+
+- With 20 MiB both keep the 5 MB in memory, and the program that then wants that memory waits until they are on the disk, on SE
+  in one step of 2.8 s. 5 MB of memory fit beside the changes and cost nothing extra on either.
+- With 8 MiB neither can keep the file, and the wait is mostly in the write.
+- After a program has used most of the memory, SE's cache stays small: the next 5 MB wait in `WriteFile`, 2.2 to 2.9 s.
+- SE is better in two places, both next to a busy thread. On 20 MiB, 12.5 MB hold that thread up once for 440 to 550 ms (SE 45, ours with nothing
+  to write 57). On the slow disk with 8 MiB, later turns held it up to 1454 ms (SE not measured there). On 8 MiB the write itself takes 9.7 s, SE 2.8. Neither cause was looked for.
 
 ## Optional device modules
 

@@ -351,6 +351,9 @@ static int swap_grow(u32 need)
  * yet (dpmi.c: a commit that failed). 1 if they can now. */
 int swap_prepare_for(u32 need)
 {
+    u32 have = mm_commit_frames();
+    if (have < need && bc_borrowed() && bc_reclaim(need - have) && mm_commit_frames() >= need)
+        return 1;
     if (!swap_prepare())
         return 0;
     return mm_commit_frames() >= need || swap_grow(need);

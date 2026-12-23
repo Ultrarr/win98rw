@@ -1103,6 +1103,23 @@ Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the p
 Compare the sums of write and flush in pairs of runs. The probe also runs on
 Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 
+### Writing files
+
+[WRITESPD](../../tools/diskbg/writespd.c) (`make CPU=486 B=build build/WRITESPD.EXE`) times 18 pictures of 288000 bytes with
+180 ms of work after each, files of 5 MB in calls of several sizes, a copy and 100 small files: all of it, in
+`WriteFile`, the longest call, fixed work right after, and a flush. Then it reads the files back. It also runs on
+Windows 98 SE from the StartUp group. Its lines go to port E9h and `C:\WRITESPD.LOG`. The disk needs 25 MB free.
+Compare on one machine: the [emulated 20CT](gd5429.md) has the PIO disk this is about.
+`WRITESPD verify` reads the files again after a restart. [Results](../BENCH.md#writing-files).
+
+`PROBE=WRITESPD ARGS=memory scripts/flushgap.sh` (2 to 5 minutes; also with `RAM=8 FLUSHGAP_TIMEOUT=300` and with `SEEK=0 KIBPS=0`) writes 5 MB,
+at once allocates and fills a quarter, a half and five eighths of the machine's memory, and later the same with nothing to write (`quiet`), first alone,
+then next to a busy thread, whose longest `gap` it prints. The second `longest` and `gap` belong to `quiet`.
+Then the script checks the disk, and the file after a restart, as above. Require `WRITESPD verify done` and no `FAIL`.
+`ARGS=quick` runs the shorter half of the timings.
+`memory10` does one turn, with ten sixteenths of the memory, `memory10+` next to the busy thread. Compare with SE that way, one turn
+for each start: SE's cache stays small once a program has used the memory. [Results](../BENCH.md#memory-right-after-a-big-write).
+
 ### Pauses while DLLs load
 
 `make CPU=486 B=build images loadgap-files`, then `scripts/loadgap.sh`,
@@ -1277,7 +1294,7 @@ with its handle, a program that ended with the clipboard open kept it closed to 
 
 GUITEST check 12 ([fieldmenu.c](../../tests/guitest/fieldmenu.c)) opens the menu for 26 kinds of
 content and style, at several points, by messages and by real keys and clicks. It records the
-items, the place, and what the control and its parent hear. The checksums of its seven groups are those of Windows 98 SE.
+items, the place, and what the control and its parent hear. The checksums of its eight groups are those of Windows 98 SE.
 `make build/FLDMENU.EXE` builds the check alone. On SE run it from StartUp, require `FLDMENU: done` and
 compare the logs. The line after `every message` is for reading only and differs.
 
@@ -1301,6 +1318,10 @@ compare the logs. The line after `every message` is for reading only and differs
   `WM_INITMENUPOPUP` or `WM_COMMAND`. The right button chooses too.
 - Ctrl+X, C, V, Z, Shift+Delete, Shift+Insert, Ctrl+Insert and Alt+Backspace send the control the same messages, and
   `WM_CUT` sends `WM_COPY`. A program that watches for those messages sees every way.
+
+A program that ends with a menu open (Ctrl+Alt+Del, a failure) takes only its own menu along. The state of the open
+menu is shared by all programs and lies on the stack of the thread that runs it, so
+`menu_end` ([menu.c](../../w32/user32/menu.c)) drops it with that process or thread. The check ends GUITEST `/M` this way and then opens a menu.
 
 Found on the way in every popup menu: the window that had the mouse captured does not get it back, the owner hears
 `WM_CAPTURECHANGED` at the end, `WM_MENUSELECT` has `MF_MOUSESELECT` for the mouse, and the Enter that

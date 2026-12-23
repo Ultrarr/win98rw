@@ -372,6 +372,8 @@ void dosrun_back(void)
     dri.left_kb = xms_free_since(dr_save->xms);
     if (dri.left_kb)
         kprintf("dosrun: the program left %u KiB of XMS memory, freed\n", dri.left_kb);
+    if (bc_borrowed())
+        bc_reclaim(~0u);
     if (mm_free_frames() < dr_save->npages + dr_save->npromised)
         panic("dosrun: %u KiB are missing to bring the desktop back", (dr_save->npages + dr_save->npromised - mm_free_frames()) * 4);
 

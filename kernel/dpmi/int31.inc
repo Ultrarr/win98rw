@@ -199,7 +199,7 @@ static void int31(struct regs *r)
         poke32(p + 8, freep);
         poke32(p + 0x0C, (CLIENT_LIN_END - CLIENT_LIN_BASE) / 4096);
         poke32(p + 0x10, mm_free_frames());
-        poke32(p + 0x14, mm_phys_free_frames() > 64 ? mm_phys_free_frames() - 64 : 0);
+        poke32(p + 0x14, mm_phys_free_frames() + bc_borrowed() > 64 ? mm_phys_free_frames() + bc_borrowed() - 64 : 0);
         poke32(p + 0x18, mm_total_frames());
         poke32(p + 0x1C, (CLIENT_LIN_END - LIN_NEXT) / 4096);
         poke32(p + 0x20, swap_total_pages());   /* the paging file */
