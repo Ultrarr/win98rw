@@ -144,6 +144,40 @@ static void draw_all(HDC screen, int bpp, HRGN clip, DWORD out[CASES])
     DeleteObject(pic);
 }
 
+/* A copy to more bits a pixel has the source's colours. The sums of the pictures
+ * only compare two drawings of one build. */
+static void test_colours(HDC screen)
+{
+    static const int from[] = { 4, 8, 24 }, to[] = { 24, 32 };
+    for (int i = 0; i < 6; i++) {
+        BYTE *bits, *pic;
+        HDC dc = CreateCompatibleDC(screen), src = CreateCompatibleDC(screen);
+        HBITMAP a = section(screen, to[i & 1], &bits), b = section(screen, from[i / 2], &pic);
+        if (!dc || !src || !a || !b)
+            fail(247, "bitmaps to copy colours");
+        HGDIOBJ od = SelectObject(dc, a), os = SelectObject(src, b);
+        PatBlt(dc, 0, 0, W, H, BLACKNESS);
+        StretchDIBits(src, 0, 0, W, H, 0, 0, PW, PH, photo8, (BITMAPINFO *)&bi8, DIB_RGB_COLORS, SRCCOPY);
+        BitBlt(dc, 3, 2, W, H, src, 0, 0, SRCCOPY);
+        GdiFlush();
+        for (int y = 0; y < H - 2; y += 5)
+            for (int x = 0; x < W - 3; x += 3) {
+                COLORREF want = GetPixel(src, x, y), got = GetPixel(dc, x + 3, y + 2);
+                if (got != want) {
+                    char m[120];
+                    wsprintfA(m, "a copy from %d to %d bits a pixel at %d,%d: %lx, not %lx", from[i / 2], to[i & 1], x, y, got, want);
+                    fail(247, m);
+                }
+            }
+        SelectObject(dc, od);
+        SelectObject(src, os);
+        DeleteDC(dc);
+        DeleteDC(src);
+        DeleteObject(a);
+        DeleteObject(b);
+    }
+}
+
 /* Lines, polygons, fills and raster operations with random corners, one
  * sum for each kind. MORE=n draws n times as many of them. */
 #ifndef MORE
@@ -544,6 +578,7 @@ void test_paints(void)
         CombineRgn(clip, clip, r, RGN_OR);
         DeleteObject(r);
     }
+    test_colours(screen);
     static const int depths[] = { 8, 16, 24, 32, 1, 4 };
     static DWORD want[8][CASES], got[CASES], shapes[12][SHAPES], shape[SHAPES];
     DWORD id;
