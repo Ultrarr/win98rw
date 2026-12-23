@@ -72,6 +72,7 @@ Success requires the expected markers and emulator exit status.
 | Guest target | Checks |
 |---|---|
 | `test-kernel` | V86TEST, XMSTEST, EMSTEST and PICTEST |
+| `test-vxd` | VMTEST, VXDTEST and SVCTEST: [VMM services for VxDs](cleanroom/vxd-services.md#247-check) |
 | `test-dpmi` | DPMITEST including /B and /K |
 | `test-kernel32` | W32TEST, CONTEST and DBGTEST |
 | `test-gdi32`, `test-user32` | GUITEST including its DOS window, with PENPROBE /C, HATCHPRB /C and PATHPRB /C also run for GDI32 |

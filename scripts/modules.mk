@@ -1,6 +1,6 @@
 # Short local iterations. Keep all compiler flags and prerequisites in mk/.
 MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d w16 sound registry shell serial
-WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start apis
+WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start apis vxd
 SUITES := kernel dpmi $(WINDOWS_SUITES)
 BUILDS := kernel dpmi $(MODULES_WITH_TESTS) input wdm usb
 .PHONY: help $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
@@ -42,6 +42,7 @@ SOUND_FILES := WINMM.DLL DSOUND.DLL DSDMO.DLL OLE32.DLL SNDTEST.EXE DSTEST.EXE
 INSTALL_FILES := MSVCRT.DLL DRVINST.EXE
 
 FILES_kernel := V86TEST.COM XMSTEST.COM EMSTEST.COM PICTEST.COM
+FILES_vxd := VMTEST.COM VXDTEST.COM SVCTEST.VXD SVCTEST.COM
 FILES_dpmi := DPMITEST.COM
 FILES_kernel32 := W32TEST.EXE CONTEST.EXE DBGTEST.EXE W32TDLL.DLL W32TDL2.DLL W32TSHR.DLL W32TMIX.DLL
 FILES_gdi32 := $(GUI_FILES) PENPROBE.EXE HATCHPRB.EXE PATHPRB.EXE
