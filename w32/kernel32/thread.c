@@ -888,9 +888,11 @@ struct kobj {
     u32 apc_tid;                    /* the thread that set it, which runs the routine */
     PTIMERAPCROUTINE apc_fn;
     void *apc_arg;
-    char name[64];
+    u8 named;                       /* its name is in names[] */
 };
 static struct dyntab ko_tab = DYNTAB_INIT(struct kobj, MAX_OBJ);
+static struct dyntab nm_tab = DYNTAB_INIT(char[OBJ_NAME + 1], MAX_OBJ);  /* their names, by the same index */
+#define names ((char (*)[OBJ_NAME + 1])nm_tab.base)
 #define objs ((struct kobj *)ko_tab.base)
 static u32 ko_low;                  /* no object below this one is free */
 static u32 ntimers;                 /* waitable timers that exist (none: no timer work in waits) */
@@ -947,47 +949,85 @@ void obj_release(u8 type, u16 ref)
     }
 }
 
-static void name_of(char *d, LPCWSTR w)
+/* a W name in ANSI; one that is too long stays too long */
+static void name_of(char d[OBJ_NAME + 2], LPCWSTR w)
 {
     u32 i = 0;
-    for (; w[i] && i < 63; i++)
+    for (; w[i] && i < OBJ_NAME + 1; i++)
         d[i] = w[i] < 128 ? (char)w[i] : '_';
     d[i] = 0;
+}
+
+/* Names as on Windows 98 SE (APIPROBE, group owner): up to 260 characters,
+ * upper and lower case differ, and events, mutexes, semaphores, timers and
+ * file mappings share them. An empty name is no name. */
+int same_name(const char *a, const char *b)
+{
+    while (*a && *a == *b)
+        a++, b++;
+    return *a == *b;
+}
+
+int name_fits(LPCSTR name)
+{
+    if (!name || strlen(name) <= OBJ_NAME)
+        return 1;
+    SETERR(ERROR_INVALID_NAME);
+    return 0;
+}
+
+static int ko_find(LPCSTR name)
+{
+    for (u32 i = 0; i < ko_tab.cap; i++)
+        if (objs[i].type && objs[i].named && same_name(names[i], name))
+            return (int)i;
+    return -1;
+}
+
+int obj_has_name(LPCSTR name)
+{
+    return ko_find(name) >= 0;
 }
 
 /* a new object, or the existing one of that name (ERROR_ALREADY_EXISTS) */
 static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
 {
-    if (name && *name) {
-        for (u32 i = 0; i < ko_tab.cap; i++)
-            if (objs[i].type && !stricmp_(objs[i].name, name)) {
-                if (objs[i].type != type) {
-                    SETERR(ERROR_INVALID_HANDLE);
-                    return NULL;
-                }
-                HANDLE h = h_new(type, (u16)(i + 1));
-                if (h == INVALID_HANDLE_VALUE) {
-                    SETERR(ERROR_TOO_MANY_OPEN_FILES);
-                    return NULL;
-                }
-                objs[i].refs++;
-                *out = NULL;
-                SETERR(ERROR_ALREADY_EXISTS);
-                return h;
+    *out = NULL;
+    if (!name_fits(name))
+        return NULL;
+    if (name && !*name)
+        name = NULL;
+    if (name) {
+        int at = ko_find(name);
+        if (at >= 0 ? objs[at].type != type : map_has_name(name)) {
+            SETERR(ERROR_INVALID_HANDLE);
+            return NULL;
+        }
+        if (at >= 0) {
+            HANDLE h = h_new(type, (u16)(at + 1));
+            if (h == INVALID_HANDLE_VALUE) {
+                SETERR(ERROR_TOO_MANY_OPEN_FILES);
+                return NULL;
             }
+            objs[at].refs++;
+            SETERR(ERROR_ALREADY_EXISTS);
+            return h;
+        }
     }
     u32 i = ko_low;
     while (i < ko_tab.cap && objs[i].type)
         i++;
-    if (i < ko_tab.cap || tab_grow(&ko_tab, i + 1)) {
+    if ((i < ko_tab.cap || tab_grow(&ko_tab, i + 1)) && (!name || tab_grow(&nm_tab, i + 1))) {
         HANDLE h = h_new(type, (u16)(i + 1));
         if (h != INVALID_HANDLE_VALUE) {
             memset(&objs[i], 0, sizeof objs[i]);
             objs[i].type = type;
             objs[i].refs = 1;
             ko_low = i + 1;
-            if (name && strlen(name) < sizeof objs[i].name)
-                strcpy_(objs[i].name, name);
+            if (name) {
+                strcpy_(names[i], name);
+                objs[i].named = 1;
+            }
             *out = &objs[i];
             SETERR(0);
             return h;
@@ -999,16 +1039,21 @@ static HANDLE obj_create(u8 type, LPCSTR name, struct kobj **out)
 
 static HANDLE obj_open(u8 type, LPCSTR name)
 {
-    for (u32 i = 0; name && i < ko_tab.cap; i++)
-        if (objs[i].type == type && !stricmp_(objs[i].name, name)) {
-            HANDLE h = h_new(type, (u16)(i + 1));
-            if (h == INVALID_HANDLE_VALUE)
-                break;
-            objs[i].refs++;
-            return h;
-        }
-    SETERR(ERROR_FILE_NOT_FOUND);
-    return NULL;
+    if (!name_fits(name))
+        return NULL;
+    int at = name && *name ? ko_find(name) : -1;
+    if (at < 0 || objs[at].type != type) {
+        /* no such name: error 123, not 2 (Windows 98 SE) */
+        SETERR(at >= 0 || (name && *name && map_has_name(name)) ? ERROR_INVALID_HANDLE : ERROR_INVALID_NAME);
+        return NULL;
+    }
+    HANDLE h = h_new(type, (u16)(at + 1));
+    if (h == INVALID_HANDLE_VALUE) {
+        SETERR(ERROR_TOO_MANY_OPEN_FILES);
+        return NULL;
+    }
+    objs[at].refs++;
+    return h;
 }
 
 static struct kobj *obj_of(HANDLE h, u8 type)
@@ -1035,7 +1080,7 @@ EXPORT HANDLE WINAPI CreateEventA(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL in
 
 EXPORT HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES sa, BOOL manual, BOOL init, LPCWSTR name)
 {
-    char n[64];
+    char n[OBJ_NAME + 2];
     if (name)
         name_of(n, name);
     return CreateEventA(sa, manual, init, name ? n : NULL);
@@ -1107,7 +1152,7 @@ EXPORT HANDLE WINAPI CreateMutexA(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCSTR nam
 
 EXPORT HANDLE WINAPI CreateMutexW(LPSECURITY_ATTRIBUTES sa, BOOL own, LPCWSTR name)
 {
-    char n[64];
+    char n[OBJ_NAME + 2];
     if (name)
         name_of(n, name);
     return CreateMutexA(sa, own, name ? n : NULL);
@@ -1150,7 +1195,7 @@ EXPORT HANDLE WINAPI CreateSemaphoreA(LPSECURITY_ATTRIBUTES sa, LONG init, LONG 
 
 EXPORT HANDLE WINAPI CreateSemaphoreW(LPSECURITY_ATTRIBUTES sa, LONG init, LONG max, LPCWSTR name)
 {
-    char n[64];
+    char n[OBJ_NAME + 2];
     if (name)
         name_of(n, name);
     return CreateSemaphoreA(sa, init, max, name ? n : NULL);
@@ -1284,7 +1329,7 @@ EXPORT HANDLE WINAPI CreateWaitableTimerA(LPSECURITY_ATTRIBUTES sa, BOOL manual,
 
 EXPORT HANDLE WINAPI CreateWaitableTimerW(LPSECURITY_ATTRIBUTES sa, BOOL manual, LPCWSTR name)
 {
-    char n[64];
+    char n[OBJ_NAME + 2];
     if (name)
         name_of(n, name);
     return CreateWaitableTimerA(sa, manual, name ? n : NULL);
@@ -1294,13 +1339,10 @@ EXPORT HANDLE WINAPI OpenWaitableTimerA(DWORD acc, BOOL inh, LPCSTR name) { (voi
 
 EXPORT HANDLE WINAPI OpenWaitableTimerW(DWORD acc, BOOL inh, LPCWSTR name)
 {
-    char n[64];
-    if (!name) {
-        SETERR(ERROR_FILE_NOT_FOUND);
-        return NULL;
-    }
-    name_of(n, name);
-    return OpenWaitableTimerA(acc, inh, n);
+    char n[OBJ_NAME + 2];
+    if (name)
+        name_of(n, name);
+    return OpenWaitableTimerA(acc, inh, name ? n : NULL);
 }
 
 /* due: in 100 ns units, negative: from now, positive: an absolute UTC
@@ -1576,9 +1618,9 @@ void k32_files_changed(void)
 
 EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE dst, DWORD acc, BOOL inh, DWORD opt)
 {
-    (void)sp; (void)acc; (void)inh;
+    (void)acc; (void)inh;
     struct proc *to = tp == GetCurrentProcess() ? cur : proc_of(tp);
-    if (!to) {
+    if (!to || (sp != GetCurrentProcess() && !proc_of(sp))) {
         SETERR(ERROR_INVALID_HANDLE);
         return FALSE;
     }

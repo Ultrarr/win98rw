@@ -689,6 +689,12 @@ static BOOL dir_select(HWND dlg, LPSTR out, int n, int id, int combo)
             t[len - 2] = '\\';
             t[len - 1] = 0;
         }
+    } else {                                /* a name without a point gets one, as on SE */
+        const char *p = t;
+        while (*p && *p != '.')
+            p++;
+        if (!*p && len + 1 < (int)sizeof t)
+            lstrcpyA(t + len, ".");
     }
     if (out && n > 0)
         lstrcpynA(out, t, n);

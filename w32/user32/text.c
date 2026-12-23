@@ -394,8 +394,9 @@ static int next_line(struct dt *t, const char *s, int n, int *shown, int *hard, 
 /* program: the program's own code called, so others may run while the font's file is read */
 static int draw_text(HDC dc, char *text, int len, RECT *r, UINT f, int tabs, DRAWTEXTPARAMS *p, int program)
 {
+    char none[1] = { 0 };           /* not a compound literal: that one would end with the if */
     if (!text && len <= 0)
-        text = (char[1]){ 0 };
+        text = none;
     if (!text || !r || (p && p->cbSize != sizeof *p))
         return 0;
     if (!len)

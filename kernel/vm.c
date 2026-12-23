@@ -1630,6 +1630,48 @@ static void api_fail(struct regs *r, u16 code)
     r->eflags |= EFL_CF;
 }
 
+/* The VM's own conventional memory, pages pg to end - 1, below 16 MiB. A
+ * transfer of the ISA DMA controller stays within 64 KiB (128 KiB on the
+ * 16-bit channels), and VDMAD translates its page register, so only each
+ * 128 KiB of addresses has to be one run with the same low address bits.
+ * When memory is too broken up for that, each 64 KiB: VDMAD then keeps back
+ * a 16-bit transfer across the middle. */
+static void conv_free(struct vm *v)
+{
+    for (u32 pg = v->priv_lin >> 12, end = pg + v->priv_pages; pg < end; pg++)
+        if (v->priv[pg / 16])
+            frame_free(v->priv[pg / 16] + (pg % 16) * 4096);
+}
+
+static int conv_alloc(struct vm *v, u32 pg, u32 end)
+{
+    v->priv_lin = pg << 12;
+    v->priv_pages = end - pg;
+    memset(v->priv, 0, sizeof v->priv);
+    while (pg < end) {
+        u32 h = pg / 16, next = (h + 1) * 16, both = (pg / 32 + 1) * 32, f = 0;
+        u32 at = pg % 16;
+        if (both > end)
+            both = end;
+        if (next < both && (f = frame_alloc_aligned(both - pg, 32, pg % 32, 16u << 20))) {
+            v->priv[h] = f - at * 4096;
+            v->priv[h + 1] = f + (next - pg) * 4096;
+            pg = both;
+            continue;
+        }
+        if (next > end)
+            next = end;
+        /* a lone 64 KiB keeps bit 16 too: a 16-bit channel's address has it */
+        if (!(f = frame_alloc_aligned(next - pg, 32, pg % 32, 16u << 20))) {
+            conv_free(v);
+            return 0;
+        }
+        v->priv[h] = f - at * 4096;
+        pg = next;
+    }
+    return 1;
+}
+
 static void vm_fork(struct regs *r)
 {
     struct vm *p = vm_cur, *c = NULL;
@@ -1647,19 +1689,23 @@ static void vm_fork(struct regs *r)
     uptr end = (boot.conv_kb * 1024u + 0xFFFu) & ~0xFFFu;
     if (b >= end) { api_fail(r, 4); return; }
     u32 n = (end - b) / 4096;
-    u32 phys = frame_alloc_aligned(n, 32, (b / 4096) % 32, 16u << 20);
-    if (!phys) { api_fail(r, 5); return; }
-
     u32 id = c->id;
     memset(c, 0, sizeof *c);
     c->id = id;
+    if (!conv_alloc(c, b >> 12, end >> 12)) {
+        kprintf("vm: no %u KiB below 16 MiB for a new VM, %u KiB free\n", n * 4, mm_phys_free_frames() * 4);
+        memset(c, 0, sizeof *c);
+        c->id = id;
+        api_fail(r, 5);
+        return;
+    }
     if (!ensure_extra(p) || !ensure_extra(c) || !(c->pt = frame_alloc())) {
         if (c->inst) {              /* no memory: the caller gets an error */
             frame_free_contig(V2P(c->inst), INST_PAGES);
             for (u32 i = 0; i < 8; i++)
                 frame_free(c->shadow[i]);
         }
-        frame_free_contig(phys, n);
+        conv_free(c);
         memset(c, 0, sizeof *c);
         c->id = id;
         api_fail(r, 5);
@@ -1671,7 +1717,7 @@ static void vm_fork(struct regs *r)
         for (u32 i = 0; i < 8; i++)
             frame_free(c->shadow[i]);
         frame_free(c->pt);
-        frame_free_contig(phys, n);
+        conv_free(c);
         memset(c, 0, sizeof *c);
         c->id = id;
         api_fail(r, 5);
@@ -1679,12 +1725,10 @@ static void vm_fork(struct regs *r)
     }
     u32 *pt = P2V(c->pt);
     for (u32 i = 0; i < n; i++) {
-        memcpy(P2V(phys + i * 4096), low(b + i * 4096), 4096);
-        pt[(b >> 12) + i] = (phys + i * 4096) | 7;
+        u32 pg = (b >> 12) + i, f = c->priv[pg / 16] + (pg % 16) * 4096;
+        memcpy(P2V(f), low(pg * 4096), 4096);
+        pt[pg] = f | 7;
     }
-    c->priv = phys;
-    c->priv_lin = b;
-    c->priv_pages = n;
     reserve_holes((u16)(psp - 1));
     for (u32 i = 0; i < 8; i++)     /* its screen starts as the parent's */
         memcpy(P2V(c->shadow[i]), low(0xB8000 + i * 4096), 4096);
@@ -1747,7 +1791,7 @@ static void reap(void)
                 continue;
             vmm_vm_destroyed(v);
             ems_vm_gone(v);
-            frame_free_contig(v->priv, v->priv_pages);
+            conv_free(v);
             for (u32 k = 0; k < 8; k++)
                 frame_free(v->shadow[k]);
             vvga_free(v);

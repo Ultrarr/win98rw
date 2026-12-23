@@ -301,7 +301,8 @@ struct vm {
     u32 id, state, parent;
     struct regs regs;           /* while not running */
     u32 pt;                     /* page table for 0-4 MiB */
-    u32 priv, priv_lin, priv_pages;  /* private conventional memory */
+    u32 priv_lin, priv_pages;       /* private conventional memory ... */
+    u32 priv[10];                   /* ... its frames, by the 64 KiB of the address (conv_alloc) */
     u32 shadow[8];              /* text video memory while not focused */
     u8 *inst;                   /* instance data while not running */
     u8 blocked_fn;
