@@ -86,7 +86,7 @@ LOCALCALL u32 kio_call(u32 fn, u32 *ebx, u32 *ecx, u32 *edx, const void *esi, vo
     if (e == 0x0F)
         kio_drives(1);              /* locked by a DOS program, or gone: DOS from now on */
     if (fn == W98RW_FS_PATH || fn == W98RW_FS_RENAME || (fn == W98RW_FS_OPEN && (access & 3)))
-        lfn_changed();              /* the directories may have changed */
+        lfn_changed_at(esi, fn == W98RW_FS_RENAME ? edi : NULL);    /* the directories may have changed */
     return e;
 }
 
@@ -229,7 +229,7 @@ LOCALCALL int kio_pathop(LPCSTR name, u32 op, u32 *ecx, u32 *edx, u32 *edi, u32 
         return -1;
     if (op >= 1 && op <= 4 && !e) {
         ini_changed();
-        lfn_changed();              /* the directory listing and change notifications */
+        lfn_changed_at(full, NULL); /* the directory listing and change notifications */
     }
     if (ecx) *ecx = c;
     if (edx) *edx = d;

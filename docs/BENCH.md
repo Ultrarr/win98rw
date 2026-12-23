@@ -299,6 +299,22 @@ when another thread could run, so a `Sleep(0)` on the idle desktop costs
 about 60 instructions. The rest is the timer tick and the disk cache
 writing back what the probe wrote before it measured.
 
+On 23 December the row had doubled with the desktop that shows its
+folders (#646): a change notification fired for any file on the disk, so
+the probe's own log file made the shell read both Desktop folders while
+the row was measured. Now it fires only for the directory it was asked
+for. Three runs each, QEMU 8.2, and the desktop before #646 on the same
+system beside them:
+
+| | #647 | directory's own | before #646 |
+|---|---:|---:|---:|
+| 486 | 1.00 to 1.04 % | 0.61 to 0.67 % | 0.55 to 0.58 % |
+| Pentium MMX (one run) | 0.48 % | 0.33 % | 0.29 % |
+
+What is left over the old desktop is mostly the first start's: it writes
+the items' places into the registry. On a disk that had started once the
+486 takes 0.56 to 0.65 % against 0.55 to 0.61 %.
+
 ### Writing 256 KB, ahead again
 
 By 23 December the row had fallen behind Windows 98. The full CI runs of
