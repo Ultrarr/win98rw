@@ -171,6 +171,21 @@ static const char *found(const char *pat)
     return b;
 }
 
+/* A disk in A:, which DOS serves on win98rw: the drive has its files. The
+ * machine decides whether there is one, so only a wrong answer is checked. */
+static void floppy(void)
+{
+    static char a[400];
+    lstrcpyA(a, found("A:\\*.*"));
+    BOOL r = def(0, "Q:", "A:\\");
+    const char *q = found("Q:\\*.*");
+    int same = r == -1 && lstrcmpA(a, "none") && !lstrcmpA(a, q);
+    say("%s subst disk in A: %d same files %d:%s", same ? "INFO" : "API", r, same, q);
+    r = def(DDD_REMOVE_DEFINITION, "Q:", 0);
+    if (r != -1 || there("Q:\\"))
+        say("API subst disk in A: not removed");
+}
+
 /* ------------------------------------------------- how Win32 sees it */
 static void used(void)
 {
@@ -309,6 +324,10 @@ static void odd(void)
         { "drive A", "A:", "C:\\APISUB" },
     };
     for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        if (t[i].to && t[i].to[0] == 'A' && there("A:\\")) {
+            floppy();                       /* Windows 98's answer is for an empty drive */
+            continue;
+        }
         step(t[i].what, 0, t[i].dev, t[i].to);
         if (there("Q:\\"))
             say("API subst %s holds:%s", t[i].what, t[i].to && !t[i].to[3] ? " the root" : found("Q:\\*.*"));

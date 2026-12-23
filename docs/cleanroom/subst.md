@@ -39,7 +39,7 @@ below is measured on SE unless marked otherwise.
 | removing a drive that is none | 1 |
 | no name, or no directory to make one of | 0, error 87 |
 | a real drive (`A:`, `C:`), to define or to remove | 0, error 5 |
-| any name but `X:`; a missing, relative or empty directory; a file; `C:`; a `\` at the end; a directory on a SUBST drive | 0, error 161 |
+| any name but `X:`; a missing, relative or empty directory; a file; `C:`; a `\` at the end; a directory on a SUBST drive; a drive without a disk | 0, error 161 |
 
 - Accepted: `/`, `..`, lower case, long names, 8.3 names, `C:\`, and a
   path from the root of the current drive. The drive shows the directory
@@ -87,7 +87,7 @@ INT 21h AX=71AAh, BL the drive (1 = A:), CF and AX as usual:
   directory is on (`subst_drive`).
 - A directory on a drive DOS itself serves (a floppy drive of the BIOS)
   gets the table entry that DOS's own SUBST makes, and DOS does the rest.
-  No test covers this case.
+  APIPROBE checks it in the main run, which has a disk in A:.
 - `SUBST.COM` is ours. It lists the drives, makes one
   (`SUBST Q: C:\DIR`) or removes it (`SUBST Q: /D`) through 71AAh.
 - The kernel notes the last 16 changes for `WM_DEVICECHANGE`. USER32 asks
