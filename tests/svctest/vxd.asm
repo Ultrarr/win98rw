@@ -244,6 +244,18 @@ ud_addr:
         ud2
         ret
 
+; void close_file(u32 handle): INT 21h/3Eh, what OpenFile opened
+        global  close_file
+close_file:
+        push    ebx
+        mov     ebx, [esp + 8]
+        mov     eax, 3E00h
+        push    dword 21h
+        int     20h
+        dd      (1 << 16) | 8Fh         ; Exec_VxD_Int takes its argument off
+        pop     ebx
+        ret
+
         global  raise_nmi
 raise_nmi:
         int     2

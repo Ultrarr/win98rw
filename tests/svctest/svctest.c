@@ -44,6 +44,7 @@ extern char io_a[], io_b[], ipf_one[], ipf_two[], nmi_event[], idle_one[], idle_
 extern u32 ud_one_prev, ud_two_prev, v86_ud_prev, v86_gp_prev, nmi_old;
 u32 try_ud(void);
 void raise_nmi(void);
+void close_file(u32 handle);
 
 #define PR_SYSTEM 0x80080000u
 #define PC_WRITEABLE 0x00020000u
@@ -427,6 +428,8 @@ static void open_test(const char *s, const char *name)
         buf[i] = 0;
     struct regs r = { .edx = (u32)name, .edi = (u32)buf };
     OpenFile(&r);
+    if (!CF(r))
+        close_file(r.eax);
     str("SVC OpenFile ");
     str(s);
     str(CF(r) ? ": CF 1 " : ": CF 0 ");
