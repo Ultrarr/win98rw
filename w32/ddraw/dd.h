@@ -110,6 +110,7 @@ int hel_init(int emulate);
 BOOL dd_screen_gamma(BOOL set, DDGAMMARAMP *ramp);
 BOOL dd_primary_gamma(void);
 void hel_use_heap(DWORD start, DWORD end, const VIDMEM *rect);  /* offsets from disp.fb */
+void hel_follow_primary(void);
 void hel_publish_heaps(void);           /* dd_gbl's heap list: local, then nonlocal */
 int hel_nonlocal_index(void);           /* the nonlocal heap's place in that list, -1: none */
 

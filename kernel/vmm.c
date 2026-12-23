@@ -20,6 +20,7 @@
 #include "bootinfo.h"
 #include "vmmsvc.h"
 #include "vmmint.h"
+#include "cmint.h"
 #include "settings.h"
 #include "ifs.h"
 #include "../common/reg.h"
@@ -89,10 +90,77 @@ void vmm_client_enter(struct regs *r)
     cur_frame = r;
 }
 
+/* The mini-VDD of the installed display driver. Without it there is still
+ * VBE, so its failure must not stop the machine (docs/cleanroom/vdd.md,
+ * "When the mini-VDD fails"): a call into its code goes through a guard,
+ * and a ring 0 fault or a fatal error in there ends the call. From then on
+ * its code is not called any more. */
+struct guard {
+    struct jbuf jb;
+    struct guard *outer;
+    struct vm *vm;
+    struct regs *cur, *frame, client;
+    u32 nest, begin, esp0;
+};
+static struct guard *guard;
+static u32 nest_depth, begin_depth;
+static const struct le_image *mini_img;
+static int mini_dead;
+int vmm_mini_failed(void) { return mini_dead; }
+
+void *vmm_guard_swap(void *g)
+{
+    void *old = guard;
+    guard = g;
+    return old;
+}
+
+static int in_mini(u32 a)
+{
+    for (u32 i = 0; mini_img && i < mini_img->nobj; i++)
+        if (a - mini_img->base[i] < mini_img->size[i])
+            return 1;
+    return 0;
+}
+
+static void guard_enter(struct guard *g);
+static void guard_failed(void);
+
+/* The machine would stop here: at = the frame of the fault. Does not return
+ * if the mini-VDD's call can be given up instead. That is not so for a
+ * fault of the kernel's own under code the VxD runs nested, or for another
+ * VM's. */
+void vmm_guard_fault(const struct regs *at, const char *why)
+{
+    u32 room = (u32)guard - (u32)at;    /* on the stack of the call */
+    if (!guard || vm_cur != guard->vm || room > 0x10000 ||
+        (nest_depth != guard->nest && !in_mini(at->eip)))
+        return;
+    kprintf("vmm: the mini-VDD %s failed: %s at %p (address %p): it is not called any more\n",
+            mini_img->name, why, at->eip, read_cr2());
+    mini_dead = 1;
+    k_longjmp(&guard->jb, 1);
+}
+
 static u32 call(u32 proc, struct cregs *c)
 {
     sync_cbs();
-    return vxd_call(proc, c);
+    if (!in_mini(proc))
+        return vxd_call(proc, c);
+    if (mini_dead) {
+        c->eax = 0;
+        return EFL_CF;
+    }
+    struct guard g;
+    guard_enter(&g);
+    if (k_setjmp(&g.jb)) {
+        guard_failed();
+        c->eax = 0;
+        return EFL_CF;
+    }
+    u32 fl = vxd_call(proc, c);
+    guard = g.outer;
+    return fl;
 }
 
 u32 vmm_call(u32 proc, struct cregs *c) { return call(proc, c); }
@@ -185,6 +253,8 @@ static void s_next_vm(struct sregs *f)
 static void s_focus(struct sregs *f) { f->ebx = handle(vm_focus); }
 static void s_reenter(struct sregs *f) { f->ecx = 0; f->eflags |= EFL_ZF; }
 static void s_nop(struct sregs *f) { f->eflags &= ~EFL_CF; }
+/* _Debug_Flags_Service, for the debugging VMM: only takes its argument off */
+static void s_debug_flags(struct sregs *f) { (void)f; }
 static void s_crit_status(struct sregs *f) { f->ecx = 0; f->eflags &= ~EFL_CF; f->eflags |= EFL_ZF; }
 
 /* ---------------------------------------------- V86 interrupts, client */
@@ -780,6 +850,8 @@ static void s_debug_chr(struct sregs *f)
 
 static void s_fatal(struct sregs *f)
 {
+    struct regs at = { .eip = f->ret };
+    vmm_guard_fault(&at, f->esi ? (const char *)f->esi : "a fatal error");
     panic("VxD fatal error: %s", f->esi ? (const char *)f->esi : "(no message)");
 }
 
@@ -866,25 +938,24 @@ static u64 c_page_alloc(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, 
     return r;
 }
 
-/* Once a VxD has given ring 3 a flat DPL 3 selector, the memory VxDs own
+/* Once a VxD has given ring 3 a flat DPL 3 selector, or a Win16 driver
+ * has taken the LDT to make one (dpmi/faults.inc), the memory VxDs own
  * is user accessible, as Windows 98's system arena is: their objects
  * (le.c) and what _PageAllocate gives them. ATI's Radeon mini-VDD hands
  * such selectors to its ATI2CQAG.DLL, which reads the VxD's data and
  * writes pages the VxD allocated. Our own kernel memory stays closed. */
 static int sys_open;
-static void maps_user_all(void);
 
-static void vmm_open_to_ring3(void)
+void vmm_open_to_ring3(void)
 {
     if (sys_open)
         return;
     sys_open = 1;
-    kprintf("vmm: a VxD gave ring 3 a flat selector: VxD memory is user accessible\n");
+    kprintf("vmm: ring 3 has a flat selector: VxD memory is user accessible\n");
     le_open_to_ring3();
     for (struct page_block *b = page_blocks; b; b = b->next)
         mm_user_range(b->lin, b->pages * 4096);
     vmmpage_open_to_ring3();
-    maps_user_all();
 }
 
 static u64 c_page_alloc1(u32 n, u32 type, u32 vm, u32 align, u32 minp, u32 maxp, u32 *phys_out, u32 flags)
@@ -1014,15 +1085,7 @@ struct device_mapping {
     struct device_mapping *next;
 };
 
-/* the device mappings user accessible too (vmm_open_to_ring3): a mini-VDD
- * hands the frame buffer's linear address to its ring-3 code */
 static struct device_mapping *mappings;
-static void map_user(const struct device_mapping *m) { mm_user_range(m->lin, m->last - m->first + 1); }
-static void maps_user_all(void)
-{
-    for (struct device_mapping *m = mappings; m; m = m->next)
-        map_user(m);
-}
 
 static u32 c_map_phys(u32 phys, u32 n, u32 flags)
 {
@@ -1056,8 +1119,9 @@ static u32 c_map_phys(u32 phys, u32 n, u32 flags)
     m->lin = lin & ~0xFFFu;
     m->next = NULL;
     *p = m;
-    if (sys_open)
-        map_user(m);
+    /* ring 3 may use them, as on Windows 98 SE (SVCTEST): a mini-VDD hands
+     * the addresses of the chip's registers to its 16-bit display driver */
+    mm_user_range(m->lin, m->last - m->first + 1);
     return lin;
 }
 
@@ -1066,10 +1130,7 @@ u32 vmm_map_phys_user(u32 phys, u32 n)
 {
     if (!n || phys + (n - 1) < phys || phys < mm_top_frame() * 4096u)
         return 0;
-    u32 lin = c_map_phys(phys, n, 0);
-    if (lin)
-        mm_user_range(lin, n);
-    return lin;
+    return c_map_phys(phys, n, 0);
 }
 
 static u32 c_get_free_pages(u32 *lockable, u32 flags)
@@ -1172,6 +1233,7 @@ static struct ddb *const builtins[] = {
     &pageswap_ddb, &perf_ddb, &vmcpd_ddb, &vpowerd_ddb,
     &vmm_ddb, &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
     &ios_ddb, &ifs_ddb, &vcache_ddb, &vcdfsd_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb, &dsound_ddb,
+    &pci_ddb,
 };
 
 int vmm_is_builtin(const struct ddb *d)
@@ -1274,8 +1336,10 @@ void vmm_int20(struct regs *r)
 {
     uptr at = r->eip - 2;
     u32 id = peek32(r->eip);
-    if (at < KBASE || peek8(at) != 0xCD || peek8(at + 1) != 0x20)
+    if (at < KBASE || peek8(at) != 0xCD || peek8(at + 1) != 0x20) {
+        vmm_guard_fault(r, "INT 20h that is no dynalink");
         panic("vmm: INT 20h at %p is not a dynalink", at);
+    }
     u32 *slot = service_slot(id);
     static int links = -1;
     if (links < 0)
@@ -1371,20 +1435,31 @@ int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 
     return vmm_control_ecx(d, msg, ebx, 0, edx, esi, edi, eax);
 }
 
-u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e)
+u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f)
 {
+    const volatile int mini = in_mini(proc);    /* kept across the longjmp */
+    struct guard g;
     sync_cbs();
-    u32 r = ((u32 (*)(u32, u32, u32, u32, u32))proc)(a, b, c, d, e);
+    if (mini) {
+        if (mini_dead)
+            return CR_FAILURE;
+        guard_enter(&g);
+        if (k_setjmp(&g.jb)) {
+            guard_failed();
+            return CR_FAILURE;
+        }
+    }
+    u32 r = ((u32 (*)(u32, u32, u32, u32, u32, u32))proc)(a, b, c, d, e, f);
     __asm__ volatile("cld");
+    if (mini)
+        guard = g.outer;
     return r;
 }
 
-u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f)
+/* cdecl: one argument more does no harm */
+u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e)
 {
-    sync_cbs();
-    u32 r = ((u32 (*)(u32, u32, u32, u32, u32, u32))proc)(a, b, c, d, e, f);
-    __asm__ volatile("cld");
-    return r;
+    return vmm_ccall6(proc, a, b, c, d, e, 0);
 }
 
 static void broadcast(u32 msg, struct vm *v)
@@ -1604,17 +1679,42 @@ NORETURN void isr_resume(struct regs *r);
 
 #define MAX_NEST 8
 static struct { struct jbuf jb; struct regs *client; } nest[MAX_NEST];
-static u32 nest_depth;
 static u16 nest_seg, nest_off;
 static struct regs begun[MAX_NEST];  /* the client at each Begin_Nest_Exec */
-static u32 begin_depth;
-
-int vmm_nesting(void) { return nest_depth != 0; }
 
 static void copy_client(struct regs *to, const struct regs *from)
 {
     memcpy(&to->edi, &from->edi, sizeof *to - offsetof(struct regs, edi));
 }
+
+static void guard_enter(struct guard *g)
+{
+    g->outer = guard;
+    g->vm = vm_cur;
+    g->cur = cur_frame;
+    g->frame = vm_frame;
+    g->client = *client_of(vm_cur);
+    g->nest = nest_depth;
+    g->begin = begin_depth;
+    g->esp0 = tss_get_esp0();
+    guard = g;
+}
+
+/* the call is given up: its nested executions with it */
+static void guard_failed(void)
+{
+    struct guard *g = guard;
+    __asm__ volatile("cld");
+    guard = g->outer;
+    nest_depth = g->nest;
+    begin_depth = g->begin;
+    cur_frame = g->cur;
+    vm_frame = g->frame;
+    tss_set_esp0(g->esp0);
+    copy_client(client_of(vm_cur), &g->client);
+}
+
+int vmm_nesting(void) { return nest_depth != 0; }
 
 static void nest_return(struct regs *r)
 {
@@ -3099,8 +3199,6 @@ static u64 c_build_desc(u32 base, u32 limit, u32 type, u32 size, u32 flags)
     return seg_desc(base, limit, (u8)type, (u8)((size >> 4) & 0xF));
 }
 
-static void vmm_open_to_ring3(void);
-
 /* A present DPL 3 code/data descriptor onto the system arena: its pages
  * are opened to ring 3 (mm_user_range) */
 static void desc_user(u64 d)
@@ -3499,6 +3597,7 @@ static void register_more(void)
     reg(0x137, s_resume_exec_must);
     reg(0x13A, s_exec_int_must);
     svc_tab[0x13B] = thunk_to(0x1013B, s_exec_vxd_int_must, regsvc_common4);
+    svc_tab[0xF5] = thunk_to(0x100F5, s_debug_flags, regsvc_common4);
     reg(0x4C, s_build_int_frame);
     reg(0xB8, s_open_file);
     reg(0xC7, s_nothing);           /* Debug_Test_Valid_Handle: checks in the debug version only */
@@ -3650,6 +3749,7 @@ void vmm_init(struct regs *init)
     v86mmgr_services();
     vxdldr_services();
     vdd_services();
+    pcivxd_services();
     ios_services();                 /* the kernel's disks as IOS devices */
     ifs_services();                 /* IFSMgr: file system drivers */
     vcache_services();
@@ -3701,6 +3801,8 @@ void vmm_init(struct regs *init)
             le_unload(&img[ndevs]);
             continue;
         }
+        if (minivdd && !cfg_stricmp(b.name, file_base(minivdd)))
+            mini_img = &img[ndevs];
         want_ntkern |= ntk_links(&img[ndevs]);
         st_img[nst_img++] = &img[ndevs];
         u32 k = ndevs++;

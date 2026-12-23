@@ -116,21 +116,25 @@ EXPORT BOOL WINAPI UTRegister(HMODULE m, LPCSTR dll16, LPCSTR init, LPCSTR proc,
 }
 EXPORT VOID WINAPI UTUnRegister(HMODULE m) { (void)m; }
 
-/* QT_Thunk's body: ra points at the caller's return address; the
- * arguments for the 16-bit routine are the bytes above it up to the
- * caller's EBP - 40h (the caller keeps 40h bytes of locals there) */
+/* QT_Thunk's body: ra points at the caller's return address, the
+ * arguments for the 16-bit routine are the bytes above it. Windows shows
+ * the routine all of the caller's stack there, whatever EBP is (a
+ * display driver's DLL calls with EBP as a general register), so the
+ * copy is only bounded by the stack's top. */
 #define QT_MAXARGS 0x200
-u64 qt_call(u32 ra, u32 ebp, u32 target);
-u64 qt_call(u32 ra, u32 ebp, u32 target)
+u64 qt_call(u32 ra, u32 target);
+u64 qt_call(u32 ra, u32 target)
 {
     if (!w16() || !w16_callqt) {
         dbg("k32: QT_Thunk to %x without W16HOST\n", target);
         return 0;
     }
-    u32 from = ra + 4, to = ebp - 0x40;
-    u32 n = to > from ? to - from : 0, popped = 0;
-    if (n > QT_MAXARGS)
-        n = QT_MAXARGS;
+    u32 from = ra + 4, top, low, n = QT_MAXARGS, popped = 0;
+    __asm__("movl %%fs:4, %0\n\tmovl %%fs:8, %1" : "=r"(top), "=r"(low));
+    if (from < low || from > top)                   /* a stack of its own */
+        top = (from + 0xFFF) & ~0xFFFu;
+    if (n > top - from)
+        n = top - from;
     u32 value = w16_callqt(target, (u8 *)from, n, &popped);
     return ((u64)popped << 32) | value;
 }
@@ -145,11 +149,10 @@ __asm__(".globl _QT_Thunk\n"
         "    push %ds\n"
         "    pop %es\n"
         "    pushl %edx\n"
-        "    pushl %ebp\n"
-        "    leal 12(%esp), %eax\n"
+        "    leal 8(%esp), %eax\n"
         "    pushl %eax\n"
         "    call _qt_call\n"
-        "    addl $12, %esp\n"
+        "    addl $8, %esp\n"
         "    pop %es\n"
         "    popl %ecx\n"
         "    leal (%esp,%edx), %esp\n"   /* RETF's byte count from qt_call */

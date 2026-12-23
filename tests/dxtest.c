@@ -31,6 +31,7 @@ static int gamma_only;          /* /G: compare the primary with the screen DC */
 static int nonlocal_only;       /* /N: W16AGP.DRV's nonlocal (AGP) heap */
 static int banked_only;         /* /B: W16BANK.DRV, a banked driver without CreateSurface */
 static int plane_area;          /* /A with /B: a mini-VDD (TESTVXD) keeps the VGA 4-plane area */
+static int fills_only;          /* /F: only the fills and lines on the driver's screen, on either OS */
 static int from_second;         /* /2: the checks in a second program, this one starts the driver */
 #else
 #define PROG "DXTEST"
@@ -497,6 +498,8 @@ void __stdcall start(void)
             nonlocal_only = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'b' && (!p[2] || p[2] == ' '))
             banked_only = 1;
+        if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'f' && (!p[2] || p[2] == ' '))
+            fills_only = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && (p[1] | 32) == 'a' && (!p[2] || p[2] == ' '))
             plane_area = 1;
         if ((p == cmd || p[-1] == ' ') && p[0] == '/' && p[1] == '2' && (!p[2] || p[2] == ' '))
@@ -531,6 +534,12 @@ void __stdcall start(void)
         finish(0);
     }
     {
+        if (fills_only) {
+            t_driver_brushes();
+            DestroyWindow(win);
+            note("fills and lines: PASS");
+            finish(0);
+        }
         /* Before t_hal's object: an initialized object fixes the
          * creation mode of the others. */
         if (gamma_only)

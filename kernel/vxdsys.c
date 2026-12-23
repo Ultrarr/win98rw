@@ -12,7 +12,6 @@
 #include "vmmint.h"
 #include "kfs.h"
 
-#define TAB_FN(tab, n, fn) ((tab)[n] = (u32)(fn))
 
 /* ---------------------------------------------------------------- SHELL */
 

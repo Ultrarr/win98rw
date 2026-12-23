@@ -1682,7 +1682,7 @@ static const struct { u8 fn; const char *args; } pm_fns[] = {
     { 0x0A, "dddd" }, { 0x1A, "pdd" }, { 0x1B, "pdd" }, { 0x1F, "pddpd" },
     { 0x21, "pdd" }, { 0x22, "dpdd" }, { 0x36, "ppdd" }, { 0x3B, "pdd" },
     { 0x3C, "pdpd" }, { 0x3D, "dppdd" }, { 0x3E, "dppdppd" }, { 0x3F, "dppdpdd" },
-    { 0x44, "dppd" },
+    { 0x44, "dppd" }, { 0x54, "dddpdd" },
 };
 
 void configmg_pm_api(struct regs *r)

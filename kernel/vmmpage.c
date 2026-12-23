@@ -622,7 +622,6 @@ void vmmpage_services(void (*creg)(u32, const void *), void (*reg)(u32, void (*)
     creg(0x12D, c_zero);            /* _Debug_Printf_Service */
     creg(0xF3, c_trace_out);        /* _Trace_Out_Service */
     creg(0xF4, c_trace_out);        /* _Debug_Out_Service */
-    reg(0xF5, s_nop);               /* _Debug_Flags_Service */
     reg(0xC1, s_no_debugger);       /* Test_Debug_Installed */
     reg(0xC4, s_in_debug_chr);
     reg(0x188, s_open_boot_log);    /* Open_Boot_Log */
