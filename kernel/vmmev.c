@@ -16,7 +16,7 @@
 
 #define MAX_EV 64
 
-enum { EV_GLOBAL = 1, EV_VM, EV_PRIO, EV_RESTR, EV_TO_GLOBAL, EV_TO_VM, EV_TO_ASYNC };
+enum { EV_GLOBAL = 1, EV_VM, EV_PRIO, EV_RESTR, EV_TO_GLOBAL, EV_TO_VM, EV_TO_ASYNC, EV_TO_THREAD };
 
 static struct ev {
     u8 kind;
@@ -81,10 +81,15 @@ void vmmev_run(void)
         struct ev c = *e;
         e->kind = 0;
         nev--;
+        u32 thread = 0;
+        if (c.kind == EV_TO_THREAD) {
+            thread = c.vm;
+            c.vm = 0;
+        }
         struct vm *v = c.vm ? vmm_vm_of(c.vm) : vm_cur;
         if (!v && c.kind != EV_RESTR)
             continue;               /* its VM is gone */
-        struct cregs r = { 0, c.vm ? c.vm : vmm_handle(vm_cur), 0, c.ref, 0, 0,
+        struct cregs r = { 0, c.vm ? c.vm : vmm_handle(vm_cur), 0, c.ref, 0, thread,
                            vmm_client(v ? v : vm_cur) };
         if (is_to(c.kind))
             r.ecx = now - c.due;    /* how late */
@@ -112,6 +117,7 @@ u32 vmmev_vm_timeout(u32 proc, u32 ref, u32 vm, u32 ms) { return add(EV_TO_VM, p
  * callback); the handle, 0 if there is no room. */
 u32 vmmev_global_event(u32 proc, u32 ref) { return add(EV_GLOBAL, proc, ref, 0, 0); }
 void vmmev_cancel_timeout(u32 h) { cancel(h, 1); }
+void vmmev_cancel_event(u32 h) { cancel(h, 0); }
 
 /* Schedule_Global_Event / Call_Global_Event: ESI = procedure, EDX =
  * reference data; ESI = handle */
@@ -138,6 +144,10 @@ static void s_global_to(struct sregs *f) { f->esi = add(EV_TO_GLOBAL, f->esi, f-
 static void s_async_to(struct sregs *f) { f->esi = add(EV_TO_ASYNC, f->esi, f->edx, 0, f->eax); }
 static void s_vm_to(struct sregs *f) { f->esi = add(EV_TO_VM, f->esi, f->edx, f->ebx, f->eax); }
 
+/* Set_Thread_Time_Out: EDI = thread; the callback gets it back in EDI.
+ * It runs in the VM the tick finds, as every time-out here. */
+static void s_thread_to(struct sregs *f) { f->esi = add(EV_TO_THREAD, f->esi, f->edx, f->edi, f->eax); }
+
 /* Cancel_Time_Out: ESI = handle (0 allowed) */
 static void s_cancel_to(struct sregs *f) { cancel(f->esi, 1); }
 
@@ -159,6 +169,7 @@ void vmmev_services(void (*reg)(u32, void (*)(struct sregs *)))
     reg(0x15B, s_cancel_event);     /* Cancel_Restricted_Event */
     reg(0x3C, s_global_to);         /* Set_Global_Time_Out */
     reg(0x3D, s_vm_to);             /* Set_VM_Time_Out */
+    reg(0xFD, s_thread_to);         /* Set_Thread_Time_Out */
     reg(0xFE, s_async_to);          /* Set_Async_Time_Out */
     reg(0x3E, s_cancel_to);         /* Cancel_Time_Out */
     reg(0x161, s_sleep);            /* Time_Slice_Sleep */

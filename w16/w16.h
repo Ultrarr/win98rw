@@ -73,6 +73,7 @@ int w16_sel_set(u16 sel, u32 base, u32 limit);
 u16 w16_sel_rights(u16 sel);
 void *w16_lin(segptr p);        /* 16:16 -> flat, 0 for a null pointer */
 u32 w16_call(segptr fn, struct w16regs *r, const u16 *args, int nwords);
+EXPORT u32 WINAPI W16_CallBytes(segptr fn, u8 *bytes, u32 n, u32 map, struct w16regs *r);
 u16 w16_stub(const struct w16builtin *b, int idx);
 u16 w16_thunk_sel(void);
 extern u16 w16_task_ss;
@@ -99,6 +100,7 @@ struct w16mod *w16_load_lib(const char *name, u16 caller_cs);
 u16 w16_mod_handle(struct w16mod *m);
 void w16_res_drop(struct w16mod *m);           /* forget its FindResource handles */
 void w16_class_drop(u16 sel);                  /* dialog16.c: classes with procedures in sel */
+int w16_boot_driver(const char *name);         /* user16.c: 0 if it did not load */
 segptr w16_proc(struct w16mod *m, u16 ord);
 segptr w16_proc_name(struct w16mod *m, const char *name);
 int w16_resource(struct w16mod *m, segptr type, segptr name, u32 *off, u32 *len);

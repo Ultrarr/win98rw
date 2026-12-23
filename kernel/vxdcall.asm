@@ -3,7 +3,7 @@
 
         bits    32
         section .text
-        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp, nt_ret_tab
+        global  vxd_call, vxd_call_f, regsvc_common, regsvc_common4, k_setjmp, k_longjmp, k_stack_switch, nt_ret_tab
 
 ; u32 vxd_call(u32 proc, struct cregs *c)
 ; Calls a VxD procedure with EAX, EBX, ECX, EDX, ESI, EDI, EBP from *c and
@@ -145,6 +145,23 @@ k_longjmp:
         mov     ebp, [edx + 12]
         mov     esp, [edx + 16]
         jmp     dword [edx + 20]
+
+; void k_stack_switch(u32 *save, u32 esp): go on with what runs on the
+; stack at esp (another call's *save), until something switches back
+k_stack_switch:
+        mov     eax, [esp + 4]
+        mov     edx, [esp + 8]
+        push    ebp
+        push    ebx
+        push    esi
+        push    edi
+        mov     [eax], esp
+        mov     esp, edx
+        pop     edi
+        pop     esi
+        pop     ebx
+        pop     ebp
+        ret
 
 ; Returns of the kernel functions a VxD calls by number through INT 2Eh
 ; (vmm_int2e): the interrupt returns to entry n, which takes the stub's

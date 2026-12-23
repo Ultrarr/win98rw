@@ -546,6 +546,28 @@ $(B)/DIOCTEST.VXD: tests/dioctest.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -f elf32 -w+all -o $(B)/dioctest.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/dioctest.elf $(B)/dioctest.o
 	python3 tools/mkvxd.py --dynamic $(B)/dioctest.elf $@ DIOCTEST
+# APPYTEST.EXE, APPYTST.VXD and APPYDRV.DRV: application time for VxDs and
+# SYSTEM.INI's drivers= (docs/cleanroom/vxd-services.md, section 21).
+# APPYST.VXD is the same VxD as a static one
+$(B)/APPYTEST.EXE: tests/appytest/appytest.c tests/appytest/appytest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Wextra -Werror \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -Wl,--disable-dynamicbase -o $@ $< -luser32 -lkernel32 -lgcc
+$(B)/APPYTST.VXD: tests/appytest/appytst.asm tests/appytest/appytst.c tests/appytest/appytest.h tools/mkvxd.py tools/vxd.ld
+	@mkdir -p $(B)/appytst
+	$(NASM) -f elf32 -w+all -o $(B)/appytst/appytsta.o tests/appytest/appytst.asm
+	$(CC) $(TESTVXD_FLAGS) -Os -c -o $(B)/appytst/appytst.o tests/appytest/appytst.c
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/appytst/appytst.elf \
+		$(B)/appytst/appytsta.o $(B)/appytst/appytst.o $(LIBGCC32)
+	python3 tools/mkvxd.py --dynamic $(B)/appytst/appytst.elf $@ APPYTST
+$(B)/APPYST.VXD: $(B)/APPYTST.VXD
+	python3 tools/mkvxd.py $(B)/appytst/appytst.elf $@ APPYTST
+$(B)/APPYDRV.DRV: tests/appytest/appydrv.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/appytst
+	$(OWENV) wcc -q -bt=windows -bd -ml -zW -zu -we -fo=$(B)/appytst/appydrv.obj tests/appytest/appydrv.c
+	$(OWENV) wlink op q system windows_dll name $@ file $(B)/appytst/appydrv.obj \
+		export DRIVERPROC.1 export APPYADD.2 export APPYSTR.3 export APPYWAIT.4 export APPYENABLED.5
 $(B)/KSTEST.EXE: tests/kstest.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Wextra -Werror \

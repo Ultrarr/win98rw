@@ -808,3 +808,32 @@ which checks the `DEVICE_INFO` and sets `DI_NEEDRESTART` when shown.
 Steps 11-13 (checks 26-35): the Sound Blaster's status, Resources
 (I/O 0220-022F, IRQ 5, DMA 1) and Driver texts; a device of the test's
 own disabled on its General page, then removed.
+
+## 10. The message server and `drivers=`
+
+`W16RUN.EXE /MSGSRV` (`w16/msgsrv16.c`, `W16_MessageServer` in W16HOST) is
+one process for the whole desktop. It does for VxDs what
+[vxd-services.md](vxd-services.md#21-application-time-and-posted-messages)
+describes, and loads the installable drivers of SYSTEM.INI.
+
+- **`[boot] drivers=`** holds names or paths with blanks between them;
+  a name may be a key of `[drivers]`, as for `OpenDriver` (Windows 3.1
+  SDK, installable drivers). Each driver is loaded and its `DriverProc`
+  gets `DRV_LOAD`, then `DRV_ENABLE`, with id 0 and a handle; it is not
+  opened (observed on Windows 98 SE with APPYTEST). A later `OpenDriver`
+  of the same module sends `DRV_OPEN` only. `DRV_LOAD` answered with 0
+  drops the driver.
+- `mmsystem.dll` and `power.drv`, in every Windows 98's line, are skipped:
+  MMSYSTEM is built in, and the kernel does the power management
+  ([apm.md](apm.md)).
+- The shell starts the server when the line names anything else, and waits
+  until the drivers are loaded (10 s at most) before it starts the
+  programs of the registry's `Run` keys and `[Startup]`. BatteryScope's
+  `BSFT16.DLL`, for example, looks for `SBS.DRV` with `GetModuleHandle`
+  and does not load it.
+- **Not sent**: Windows 98 SE also sends these drivers message 0 before
+  `DRV_LOAD`, 10h (undocumented) for programs that start, and
+  `DRV_EXITAPPLICATION` (0Ch) when one ends; and `DRV_DISABLE` and
+  `DRV_FREE` belong to the end of a session. No driver we know needs them.
+- Windows of a DLL that a VxD had called get their messages after each
+  piece of work only: the server does not wait for messages.
