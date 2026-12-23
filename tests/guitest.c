@@ -1682,6 +1682,7 @@ void __stdcall start(void)
     test_frames(w);
     test_listview();
     test_params();
+    test_updates();
     test_strange(w);
     test_layers();
     test_limits(inst);

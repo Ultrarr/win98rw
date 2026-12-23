@@ -37,7 +37,7 @@ static void caret_flip(void)
     struct wnd *w = W(caret.h);
     if (!w || !visible_chain(w))
         return;
-    HDC dc = dc_for(w, 1, NULL);
+    HDC dc = dc_cache_for(w, 1);
     gdi_cursor(mouse_x, mouse_y, 0);
     PatBlt(dc, caret.x, caret.y, caret.cx, caret.cy, DSTINVERT);
     DeleteDC(dc);
@@ -58,6 +58,19 @@ void caret_hide_for_paint(struct wnd *w)
         caret.paint_hidden = 1;
     }
 }
+/* the pixels of a window that is w or in it are about to move: no caret
+ * among them. Says if there was one to put back. */
+int caret_away(struct wnd *w)
+{
+    struct wnd *c = W(caret.h);
+    while (c && c != w)
+        c = c->parent;
+    if (!c || !caret.drawn)
+        return 0;
+    caret_flip();
+    return 1;
+}
+void caret_back(void) { caret_on(); }
 void caret_show_after_paint(struct wnd *w)
 {
     if (caret.h == w->h && caret.paint_hidden && !w->painting) {
@@ -1369,16 +1382,16 @@ EXPORT int WINAPI MessageBoxIndirectA(const MSGBOXPARAMSA *p)
 
 void ctl_register(void)
 {
-    register_builtin("Button", button_proc, CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW, 0, NULL);
-    register_builtin("Static", static_proc, CS_DBLCLKS, 0, NULL);
-    register_builtin("Edit", edit_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("Button", button_proc, CS_DBLCLKS | CS_PARENTDC | CS_HREDRAW | CS_VREDRAW, 0, NULL);
+    register_builtin("Static", static_proc, CS_DBLCLKS | CS_PARENTDC, 0, NULL);
+    register_builtin("Edit", edit_proc, CS_DBLCLKS | CS_PARENTDC, 0, NULL);
     register_builtin("ListBox", listbox_proc, CS_DBLCLKS | CS_PARENTDC, 2, NULL);
     register_builtin("ComboLBox", listbox_proc, CS_DBLCLKS | CS_SAVEBITS, 2, NULL);     /* a combo box's */
     register_builtin("ComboBox", combo_proc, CS_DBLCLKS | CS_PARENTDC | CS_HREDRAW | CS_VREDRAW, 2, NULL);
-    register_builtin("ScrollBar", scrollbar_proc, CS_DBLCLKS, 0, NULL);
+    register_builtin("ScrollBar", scrollbar_proc, CS_DBLCLKS | CS_PARENTDC | CS_HREDRAW | CS_VREDRAW, 0, NULL);
     menu_register();
     mdi_register();
-    register_builtin("#32770", DefDlgProcA, CS_DBLCLKS | CS_SAVEBITS, DLGWINDOWEXTRA, (HBRUSH)(COLOR_BTNFACE + 1));
+    register_builtin("#32770", DefDlgProcA, CS_DBLCLKS | CS_SAVEBITS | CS_BYTEALIGNWINDOW, DLGWINDOWEXTRA, (HBRUSH)(COLOR_BTNFACE + 1));
 }
 
 EXPORT BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID r)

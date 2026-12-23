@@ -113,14 +113,23 @@ static int focus_within(struct wnd *w)
     return f != NULL;
 }
 
-/* where to put the window that becomes active: on top, but it stays below
- * hidden windows if it is the first one that can be seen */
+/* The window that becomes active goes on top, but it stays below hidden
+ * windows if it is the first one that can be seen. Alone there already, it
+ * hears nothing of it. */
 static HWND top_place(struct wnd *w)
 {
     struct wnd *s = desktop->child, *last = NULL;
     for (; s && s != w && (!ISVIS(s) || (TOPMOST(s) && !TOPMOST(w))); s = s->next)
         last = s;
     return s == w && last && TOPMOST(last) == TOPMOST(w) ? last->h : HWND_TOP;
+}
+
+static int on_top(struct wnd *w)
+{
+    struct wnd *s = desktop->child;
+    while (s && s != w && (!ISVIS(s) || (TOPMOST(s) && !TOPMOST(w))))
+        s = s->next;
+    return s == w && ISVIS(w);
 }
 
 void activate(struct wnd *w, int how)
@@ -175,7 +184,8 @@ void activate(struct wnd *w, int how)
     act_send(h, WM_QUERYNEWPALETTE, 0, 0);
     if (!(w = W(h)))
         return;
-    SetWindowPos(h, top_place(w), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+    if (w->owner || w->owns || !on_top(w))
+        SetWindowPos(h, top_place(w), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     if (ntid != app_tid) {
         app_tid = ntid;
         activate_app(otid, FALSE, ntid);
@@ -265,14 +275,22 @@ EXPORT HWND WINAPI GetCapture(void) { return capture_w ? capture_w->h : NULL; }
 EXPORT HWND WINAPI SetCapture(HWND h)
 {
     HWND o = GetCapture();
+    if (menu_has_capture())
+        return NULL;
     capture_w = W(h);
+    if (o)                              /* also when it is the same window */
+        SendMessageA(o, WM_CAPTURECHANGED, 0, (LPARAM)h);
     return o;
 }
 EXPORT BOOL WINAPI ReleaseCapture(void)
 {
     struct wnd *o = capture_w;
+    if (menu_has_capture())
+        return FALSE;
     capture_w = NULL;
     if (o && W(o->h))
         SendMessageA(o->h, WM_CAPTURECHANGED, 0, 0);
+    if (o)
+        pointer_recheck();              /* the window under the pointer hears where it is */
     return TRUE;
 }

@@ -340,6 +340,7 @@ int kfs_fsd_commit(void *n);
 int kfs_fsd_flush(u32 vi);
 /* kfs.c for lfn.c: full paths in 8.3 names on the kernel's FAT drives */
 int kfs_lfn_getattr(const char *full, struct dirent *e);
+int kfs_lfn_dir(const char *full, u32 *clus);
 int kfs_lfn_setattr(const char *full, u8 attr);
 int kfs_lfn_mkdir(const char *full, int make, const struct lname *ln);
 int kfs_lfn_rename(const char *from, const char *to, const struct lname *ln);
@@ -350,10 +351,24 @@ u32 kfs_lfn_sft(u32 h);
 int kfs_lfn_file(u32 sft, struct dirent *e, u32 *serial, u32 *index, u32 *ih);
 u32 kfs_lfn_cds(u32 d);
 u32 kfs_lfn_curdrive(void);
+/* subst.c: SUBST drives (docs/cleanroom/subst.md) */
+#define SUBST_PATH (260 + 262)              /* a full path with the directory in front */
+u32 subst_drive(u32 d);
+int subst_is(u32 d);
+int subst_dir(u32 d);
+const char *subst_path(const char *full, char *buf, int *root);
+const char *subst_of(u32 d, const char **real);
+int subst_make(u32 d, const char *show, const char *real, int dos);
+int subst_remove(u32 d);
+void subst_vendor_call(struct regs *r);
+int lfn_subst(u32 d, const char *path, int w32);        /* lfn.c: the directory looked up, then subst_make */
+int kfs_cds_subst(u32 d, const char *dos);              /* kfs.c: DOS's table; dos: DOS serves that directory's drive */
+void kfs_cds_unsubst(u32 d);
 /* lfn.c: INT 21h AX=71xxh for DOS programs (docs/cleanroom/lfn.md) */
 void lfn_init(void);
 int lfn_int21(struct regs *r);              /* at the INT 21h instruction */
 int lfn_int21_entry(struct regs *r);        /* at the handler, the IRET frame on the stack */
+int lfn_int21_subst(struct regs *r);           /* AH=60h on a SUBST drive */
 void lfn_exit(u16 psp);
 struct vm;
 void lfn_vm_gone(struct vm *v);             /* a DOS VM ended: its long name searches go */

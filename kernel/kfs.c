@@ -66,6 +66,7 @@ static void media_look(u32 dev);
  * looked at first, so that the caller works with the disk that is in. */
 struct vol *kfs_vol(u32 drive)
 {
+    drive = subst_drive(drive);
     if (drive < 26 && drv_vol[drive] && vols[drv_vol[drive] - 1].rm)
         media_look(vols[drv_vol[drive] - 1].dev);
     return drive < 26 && drv_vol[drive] && !vols[drv_vol[drive] - 1].locked ? &vols[drv_vol[drive] - 1] : NULL;
@@ -973,12 +974,15 @@ struct target {
     u32 vi, dir;                    /* the directory the last component is in */
     struct path p;
     const u8 *name;                 /* the last component (NULL: the root) */
+    int root;                       /* the directory of a SUBST drive: a root all the same */
 };
 
 /* "X:\A\B" (DOS's form of a full path) into the volume, the directory of
  * the last component and that component */
 static int resolve(const char *full, struct target *t, int wild)
 {
+    char on[SUBST_PATH];
+    full = subst_path(full, on, &t->root);
     u8 d = (u8)full[0];
     if (d >= 'a' && d <= 'z')
         d -= 32;
@@ -1153,7 +1157,7 @@ static int op_getattr(const char *full, struct dirent *e)
     struct dpos pos;
     k = fat_lookup(t.v, t.dir, t.name, e, &pos);
     if (k)
-        return k;
+        return k == E_FNF && t.root ? E_PNF : k;
     struct fnode *f = node_find(t.vi, &pos);
     if (f) {
         e->size = f->size;
@@ -1170,7 +1174,7 @@ static int op_setattr(const char *full, u8 attr)
     int k = resolve(full, &t, 0);
     if (k)
         return k == E_NAME ? E_FNF : k;
-    if (!t.name || (attr & (A_VOL | 0xC0)))
+    if (!t.name || t.root || (attr & (A_VOL | 0xC0)))
         return E_ACC;
     struct dirent e;
     struct dpos pos;
@@ -1193,7 +1197,7 @@ static int op_delete(const char *full)
     int k = resolve(full, &t, 1);
     if (k)
         return k == E_NAME ? E_FNF : k;
-    if (!t.name)
+    if (!t.name || t.root)
         return E_ACC;
     u32 idx = 0, n = 0, denied = 0;
     struct dirent e;
@@ -1222,7 +1226,7 @@ static int op_mkdir(const char *full, int make, const struct lname *ln)
     int k = resolve(full, &t, 0);
     if (k)
         return k == E_NAME ? E_PNF : k;
-    if (!t.name)
+    if (!t.name || t.root)
         return E_ACC;
     if (is_device(t.name))
         return E_ACC;
@@ -1258,7 +1262,7 @@ static int op_rename(const char *from, const char *to, const struct lname *ln, i
         return k == E_NAME ? E_ACC : k;
     if (a.v != b.v)
         return 0x11;                /* not the same device */
-    if (!a.name || !b.name || is_device(b.name))
+    if (!a.name || !b.name || a.root || b.root || is_device(b.name))
         return E_ACC;
     struct dirent e;
     struct dpos pos;
@@ -1412,8 +1416,11 @@ static int find_first(const char *full, u8 attr, u32 sdb, u32 out)
     u8 all[11];
     memset(all, '?', 11);
     const u8 *pat = t.name ? t.name : all;
-    if (attr == A_VOL)
+    if (attr == A_VOL) {
+        if (subst_dir(((u8)full[0] | 0x20) - 'a'))
+            return E_NOMORE;        /* as on Windows 98 */
         t.dir = 0;                  /* the label is in the root */
+    }
     poke8(V(sdb), (u8)(0x80 | t.v->drive));
     for (u32 i = 0; i < 11; i++)
         poke8(V(sdb + 1 + i), pat[i]);
@@ -2709,6 +2716,8 @@ int kfs_int21(struct regs *r)
         return lfn_int21(r);
     if (!kfs_on)
         return 0;
+    if (((r->eax & 0xFF00) == 0x6000 || (r->eax & 0xFF00) == 0x5600) && lfn_int21_subst(r))
+        return 1;
     if (remounts)
         try_remount();
     u32 ax = r->eax & 0xFFFF;
@@ -2725,6 +2734,11 @@ int kfs_int21(struct regs *r)
             drive = peek8(V(sda() + 0x16));
         else
             drive = bl - 1;
+    } else if ((ax == 0x440E || ax == 0x440F) && subst_is(bl ? bl - 1 : peek8(V(sda() + 0x16)))) {
+        r->eip = (u16)(r->eip + 2);     /* one letter to the device */
+        r->eflags &= ~EFL_CF;
+        r->eax &= ~0xFFu;
+        return 1;
     } else if ((ax >> 8) == 0x32) {
         u32 dl = r->edx & 0xFF;
         drive = dl ? dl - 1 : peek8(V(sda() + 0x16));
@@ -2738,13 +2752,14 @@ int kfs_int21(struct regs *r)
     if (ax == 0x4408) {
         SET16(r->eax, v->rm ? 0 : 1);   /* 0: the medium can be changed, 1: fixed */
     } else if (ax == 0x4409) {
-        SET16(r->edx, 0x0802);      /* a local block device (generic IOCTL, 32-bit sectors) */
+        /* a local block device (generic IOCTL, 32-bit sectors); bit 15: SUBST */
+        SET16(r->edx, subst_is(drive) ? 0x8840 : 0x0802);
     } else if ((ax >> 8) == 0x32) {
-        if (!cds_lin || drive >= ncds || v->dev >= DISK_USB0) {    /* a USB disk's drive has no DPB */
+        if (!cds_lin || drive >= ncds || subst_is(drive) || v->dev >= DISK_USB0) {    /* no DPB: a USB disk, SUBST */
             r->eax = (r->eax & ~0xFFu) | 0xFF;
             return 1;
         }
-        u32 c = cds_lin + drive * 0x58;
+        u32 c = cds_lin + v->drive * 0x58;
         r->v86_ds = peek16(V(c + 0x47));
         SET16(r->ebx, peek16(V(c + 0x45)));
         r->eax &= ~0xFFu;
@@ -3480,9 +3495,13 @@ void kfs_vendor_call(struct regs *r)
         u32 m = ifs_drive_mask(), rm = ifs_removable_mask();
         for (u32 d = 0; d < 26; d++) {
             struct vol *v = kfs_on ? kfs_vol(d) : NULL;
+            u32 on = subst_drive(d);
             if (v) {
                 m |= 1u << d;
                 rm |= (u32)v->rm << d;
+            } else if (on != d) {
+                m |= (m >> on & 1) << d;
+                rm |= (rm >> on & 1) << d;
             }
         }
         r->ebx = m;
@@ -4311,7 +4330,7 @@ u32 kfs_dos_letters(void)
  * redirected drive, as a USB disk's is; 0 if DOS has no room for it */
 int kfs_cds_claim(u32 d)
 {
-    if (!cds_lin || d >= ncds || d >= 26 || drv_vol[d])
+    if (!cds_lin || d >= ncds || d >= 26 || drv_vol[d] || subst_is(d))
         return 0;
     u16 fl = peek16(V(cds_lin + d * 0x58 + 0x43));
     if ((fl & 0xC000) && !(fl & 0x8000))
@@ -4342,6 +4361,39 @@ static void cds_clear(u32 d)
     memset(z, 0, sizeof z);
     if (cds_lin && d < ncds)
         vm_inst_put(cds_lin + d * 0x58, z, sizeof z);
+}
+
+/* A SUBST drive in DOS's table (subst.c): a redirected drive as the others.
+ * dos (the directory, "A:\DIR" or "A:") when DOS serves its drive: then a
+ * copy of that drive's entry that starts at the directory. 0 if the letter
+ * is taken or there is no room for it. */
+int kfs_cds_subst(u32 d, const char *dos)
+{
+    if (!cds_lin || d >= ncds || d >= 26 || drv_vol[d] || (peek16(V(cds_lin + d * 0x58 + 0x43)) & 0xC000))
+        return 0;
+    cds_new(d);
+    if (!dos)
+        return 1;
+    u8 c[0x58];
+    u32 from = cds_lin + (u32)(dos[0] - 'A') * 0x58, n = 0;
+    for (u32 i = 0; i < sizeof c; i++)
+        c[i] = i < 0x43 ? 0 : peek8(V(from + i));
+    for (; dos[n]; n++)
+        c[n] = (u8)dos[n];
+    c[0x4F] = (u8)n;                /* DOS's paths on it start here */
+    c[0x50] = 0;
+    if (n == 2)
+        c[2] = '\\';
+    c[0x44] |= 0x10;                /* SUBST */
+    c[0x49] = c[0x4A] = 0xFF;       /* its start cluster: DOS looks it up */
+    vm_inst_put(cds_lin + d * 0x58, c, sizeof c);
+    return 1;
+}
+
+void kfs_cds_unsubst(u32 d)
+{
+    cds_new(d);
+    vm_inst_mod16(cds_lin + d * 0x58 + 0x43, 0xFFFF, 0);    /* the path stays, as on Windows 98 */
 }
 
 /* is the disk that is in the one these volumes were mounted from? By the
@@ -4762,6 +4814,25 @@ void kfs_init(void)
  * Full paths in 8.3 names ("X:\DIR\NAME.EXT"), on the kernel's FAT drives. */
 
 int kfs_lfn_getattr(const char *full, struct dirent *e) { return op_getattr(full, e); }
+/* the directory a SUBST drive's root is (full: any path on the drive) */
+int kfs_lfn_dir(const char *full, u32 *clus)
+{
+    const char root[4] = { full[0], ':', '\\', 0 };
+    struct target t;
+    struct dirent e;
+    struct dpos pos;
+    int k = resolve(root, &t, 0);
+    *clus = 0;
+    if (k || !t.name)
+        return k;
+    if ((k = fat_lookup(t.v, t.dir, t.name, &e, &pos)) != 0)
+        return k;
+    if (!(e.attr & A_DIR))
+        return E_PNF;
+    *clus = dent_clus(&e, t.v);
+    return 0;
+}
+
 int kfs_lfn_setattr(const char *full, u8 attr) { return op_setattr(full, attr); }
 int kfs_lfn_mkdir(const char *full, int make, const struct lname *ln) { return op_mkdir(full, make, ln); }
 int kfs_lfn_rename(const char *from, const char *to, const struct lname *ln) { return op_rename(from, to, ln, 0); }

@@ -375,9 +375,11 @@ struct dc {
     struct dc *save_next;
     /* the lists stay last: obj.c zeroes and copies a DC only up to here */
     struct rl vis;              /* visible part, surface coordinates */
+    struct vis_part *part;      /* vis is only what is inside it, or NULL (W98RW_GdiVisPart) */
     struct area clip;           /* the application's clip region (device coordinates) */
     struct area eff;            /* vis & clip & meta: what drawing may touch */
 };
+struct vis_part { int n; RECT r[1]; };    /* from the DC's (0,0) */
 struct dc *dc_get(HDC h);
 void dc_update(struct dc *d);           /* recompute eff */
 

@@ -24,7 +24,8 @@ static ATOM next_atom = 0xC100;
 
 HDC (WINAPI *gdi_screen_dc)(HWND);
 void (WINAPI *gdi_set_vis)(HDC, int, int, const RECT *, int);
-static void (WINAPI *gdi_track_vis)(HDC, int, const RECT *);
+static void (WINAPI *gdi_track_vis)(HDC, HWND, int, const RECT *);
+static void (WINAPI *gdi_vis_part)(HDC, const RECT *, int);
 /* counts the changes of where windows are and which show (places, sizes,
  * order, shown or hidden): a window DC whose visible part is older is
  * recomputed on its next use (GDI32 dc_get), so a DC taken before
@@ -59,6 +60,9 @@ struct wnd *W(HWND h)
 /* These operations share the private window table and visibility generation. */
 #include "wnd/class.inc"
 #include "wnd/geometry.inc"
+#include "wnd/update.inc"
+static int nc_hears(struct wnd *w);
+static void nc_send(struct wnd *w, HRGN part);
 #include "wnd/paint.inc"
 #include "wnd/frame.inc"
 #include "wnd/position.inc"
@@ -95,6 +99,7 @@ void gdi_link(void)
     gdi_rgn_rects = (void *)GetProcAddress(g, "W98RW_GdiRgnRects");
     gdi_fill = (void *)GetProcAddress(g, "W98RW_GdiFill");
     gdi_track_vis = (void *)GetProcAddress(g, "W98RW_GdiTrackVis");
+    gdi_vis_part = (void *)GetProcAddress(g, "W98RW_GdiVisPart");
     void (WINAPI *hook)(const volatile u32 *, void (WINAPI *)(HDC, HWND, int, const RECT *)) =
         (void *)GetProcAddress(g, "W98RW_GdiVisHook");
     if (hook)
@@ -111,7 +116,7 @@ void wnd_init(void)
         return;
     gdi_link();
     gdi_screen_size(&scr_w, &scr_h);
-    register_builtin("#32769", desktop_proc, 0, 0, NULL);
+    register_builtin("#32769", desktop_proc, CS_DBLCLKS, 0, NULL);
     ctl_register();
     struct wnd *w = mem_alloc(sizeof *w);
     wnd_set_text(w, NULL);
@@ -322,7 +327,11 @@ EXPORT void WINAPI W98RW_UserScreenRestored(void)
 
 /* ------------------------------------------- MFC 4.2's other imports */
 
-EXPORT HWND WINAPI WindowFromDC(HDC dc) { return gdi_dc_window(dc); }
+EXPORT HWND WINAPI WindowFromDC(HDC dc)
+{
+    HWND h = gdi_dc_window(dc);
+    return W(h) ? h : NULL;
+}
 
 /* help context ids: kept as a window property */
 EXPORT BOOL WINAPI SetWindowContextHelpId(HWND h, DWORD id) { return SetPropA(h, "W98RW_HelpId", (HANDLE)(UINT_PTR)id); }

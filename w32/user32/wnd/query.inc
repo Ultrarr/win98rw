@@ -208,10 +208,18 @@ EXPORT HWND WINAPI FindWindowExA(HWND hp, HWND after, LPCSTR cname, LPCSTR title
 }
 EXPORT HWND WINAPI FindWindowA(LPCSTR cname, LPCSTR title) { return FindWindowExA(NULL, NULL, cname, title); }
 
+static struct wnd *seen_through[16];    /* windows that answered HTTRANSPARENT for this point */
+static int nthrough;
+
 static struct wnd *from_point(struct wnd *w, POINT p, int skip_disabled)
 {
     for (struct wnd *c = w->child; c; c = c->next) {
         if (!ISVIS(c) || !PtInRect(&c->wr, p) || rgn_excludes(c, p.x, p.y))
+            continue;
+        int t = 0;
+        while (t < nthrough && seen_through[t] != c)
+            t++;
+        if (t < nthrough)
             continue;
         if (ISCHILD(c)) {
             if (!PtInRect(&w->cr, p))
@@ -232,7 +240,51 @@ struct wnd *window_at(int x, int y)
     return w ? w : desktop;
 }
 
-EXPORT HWND WINAPI WindowFromPoint(POINT p) { wnd_init(); return window_at(p.x, p.y)->h; }
+/* The window for the mouse at a point, and what it answers to WM_NCHITTEST:
+ * after HTTRANSPARENT the next one below is asked, of the same thread or the
+ * same top-level window (the parent of a label, a button under it). foreign: windows of other threads
+ * are asked, too. */
+static struct wnd *top_of(struct wnd *w)
+{
+    while (w && ISCHILD(w))
+        w = w->parent;
+    return w;
+}
+
+struct wnd *window_hit(int x, int y, int foreign, int *hit)
+{
+    HWND through[16];
+    int n = 0;
+    struct wnd *w = window_at(x, y);
+    for (;;) {
+        DWORD tid = w->tid;
+        HWND h = w->h;
+        *hit = HTCLIENT;
+        if (w == desktop || !(foreign || tid == GetCurrentThreadId()))
+            return w;
+        *hit = (int)SendMessageA(h, WM_NCHITTEST, 0, MAKELPARAM(x, y));
+        if (*hit != HTTRANSPARENT || n == 16)
+            return (w = W(h)) ? w : desktop;
+        through[n++] = h;
+        nthrough = 0;                   /* the windows may be gone: found anew */
+        for (int i = 0; i < n; i++)
+            if ((seen_through[nthrough] = W(through[i])) != NULL)
+                nthrough++;
+        struct wnd *below = window_at(x, y);
+        nthrough = 0;
+        w = W(h);
+        if (below == desktop || (below->tid != tid && top_of(below) != top_of(w)))
+            return (w = W(h)) ? w : desktop;
+        w = below;
+    }
+}
+
+EXPORT HWND WINAPI WindowFromPoint(POINT p)
+{
+    int hit;
+    wnd_init();
+    return window_hit(p.x, p.y, 0, &hit)->h;
+}
 
 EXPORT HWND WINAPI ChildWindowFromPointEx(HWND h, POINT p, UINT f)
 {
@@ -275,7 +327,7 @@ EXPORT BOOL WINAPI GetClientRect(HWND h, RECT *r)
 
 EXPORT BOOL WINAPI ClientToScreen(HWND h, POINT *p)
 {
-    struct wnd *w = h ? W(h) : desktop;
+    struct wnd *w = W(h);
     if (!w) {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
@@ -286,7 +338,7 @@ EXPORT BOOL WINAPI ClientToScreen(HWND h, POINT *p)
 
 EXPORT BOOL WINAPI ScreenToClient(HWND h, POINT *p)
 {
-    struct wnd *w = h ? W(h) : desktop;
+    struct wnd *w = W(h);
     if (!w) {
         SetLastError(ERROR_INVALID_WINDOW_HANDLE);
         return FALSE;
@@ -468,14 +520,21 @@ EXPORT LONG WINAPI SetWindowLongA(HWND h, int i, LONG v)
             return o;
         if (!IS_CHILD_STYLE(ss.styleNew))   /* a top-level window always has it, and the message says so */
             ss.styleNew |= WS_CLIPSIBLINGS;
-        w->style = ss.styleNew | (w->iconic ? WS_MINIMIZE : 0);
+        if (w->iconic)                      /* the same for a minimized one */
+            ss.styleNew |= WS_MINIMIZE;
+        w->style = ss.styleNew;
         w->exstyle = fix_exstyle(w->style, w->exstyle);
         vis_gen++;
         SendMessageA(h, WM_STYLECHANGED, GWL_STYLE, (LPARAM)&ss);
         /* the client area follows only with SWP_FRAMECHANGED */
         if (vis && (w = W(h)) != NULL) {
-            if (w->style & WS_VISIBLE) repaint_whole(w);
-            else expose_under(w, &w->wr, 0);
+            if (w->style & WS_VISIBLE)
+                repaint_whole(w);
+            else {
+                struct rl l;
+                rl_set(&l, &w->wr);
+                expose_at(w, &l);
+            }
         }
         return o;
     }

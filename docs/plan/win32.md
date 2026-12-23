@@ -217,10 +217,10 @@ failure in an active driver or game.
 | H13 | Done ([#597](https://github.com/Ultrarr/win98rw/pull/597)) | [Property sheets and wizards follow Windows 98 SE](../cleanroom/propsheet.md): wizards (before, they were shown as sheets), wizard 97 with its header and pictures, `PSN_QUERYINITIALFOCUS`, `PSN_TRANSLATEACCELERATOR`, `PSP_PREMATURE`, answers to `PSN_SETACTIVE`, Apply per page, sizes and places. `comctl32:propsheet` 39 → 5 failures (SE 9). [APPTEST 61–65](../testing/win32.md#property-sheets-and-wizards) keep it. |
 | H14 | Done ([#599](https://github.com/Ultrarr/win98rw/pull/599)) | [Tree view and image lists follow Windows 98 SE](../testing/win32.md#common-controls): item states, expansion, rectangles, notifications, label editing, typed words and drawing of the tree; drawing, blending, drag images and the [stream format](../cleanroom/imagelist-stream.md) of the lists. `comctl32:treeview` 314 → 10 failures (SE 11), `comctl32:imagelist` 523 → 37 (SE 208). GUITEST check 265 keeps it. |
 | H15 | Done ([#595](https://github.com/Ultrarr/win98rw/pull/595)) | [Dialogs and menus follow Windows 98 SE](../testing/win32.md#dialogs-and-menus): the order of messages around a modal dialog, `WM_QUIT` and `DestroyWindow` in its loop, the default button, item states and ids, the system menu as part of the bar, Alt alone. `user32:dialog` 287 → 80 failures, `user32:menu` 1046 → 411 (SE 462). GUITEST checks 220 and 237 keep it. |
-| H16 | Open; lists done ([#601](https://github.com/Ultrarr/win98rw/pull/601)), brushes, paths and clipping done ([#607](https://github.com/Ultrarr/win98rw/pull/607)), list view and month calendar done ([#608](https://github.com/Ultrarr/win98rw/pull/608)), window states done ([#611](https://github.com/Ultrarr/win98rw/pull/611)), system parameters and mailslots done ([#614](https://github.com/Ultrarr/win98rw/pull/614)), raster fonts done ([#616](https://github.com/Ultrarr/win98rw/pull/616)) | [List boxes and combo boxes follow Windows 98 SE](../testing/win32.md#list-boxes-and-combo-boxes): `user32:listbox` 436 → 82 failures (SE 120), `user32:combo` 125 → 35 (SE 57). [The Z order, activation, `ShowWindow` and `SetParent`](../testing/win32.md#the-states-of-a-window): `user32:win` 5273 → 2285. [Paths, regions, clipping and brushes](../cleanroom/paths.md): `gdi32:brush` 525 → 33 (SE 100), `path` 940 → 66 (SE 67), `clipping` 33 → 6 (SE 6). [The list view and the month calendar](../testing/win32.md#list-view) follow it too: `comctl32:listview` 425 → 12 (SE 37), `comctl32:monthcal` 44 → 7 (SE 3). [The system parameters](../testing/win32.md#system-parameters): `user32:sysparams` 180 → 49 (SE 78). [Mailslots](../testing/win32.md#mailslots): `kernel32:mailslot` 91 → 41 (SE 56). [Raster fonts are enlarged](../cleanroom/raster-fonts.md): `gdi32:font` 618 → 263 (SE 1530). Open are the other counts above SE's that end no program: `dce` 57 (11), `win` 2285 (SE crashes in it; left are mostly the update region, class and parent DCs, MDI and the input state of a thread). Take one test at a time and compare the failing lines with SE. |
+| H16 | Open; lists done ([#601](https://github.com/Ultrarr/win98rw/pull/601)), brushes, paths and clipping done ([#607](https://github.com/Ultrarr/win98rw/pull/607)), list view and month calendar done ([#608](https://github.com/Ultrarr/win98rw/pull/608)), window states done ([#611](https://github.com/Ultrarr/win98rw/pull/611)), system parameters and mailslots done ([#614](https://github.com/Ultrarr/win98rw/pull/614)), raster fonts done ([#616](https://github.com/Ultrarr/win98rw/pull/616)), painting and DCs done ([#619](https://github.com/Ultrarr/win98rw/pull/619)) | [List boxes and combo boxes follow Windows 98 SE](../testing/win32.md#list-boxes-and-combo-boxes): `user32:listbox` 436 → 82 failures (SE 120), `user32:combo` 125 → 35 (SE 57). [The Z order, activation, `ShowWindow` and `SetParent`](../testing/win32.md#the-states-of-a-window): `user32:win` 5273 → 2285. [Paths, regions, clipping and brushes](../cleanroom/paths.md): `gdi32:brush` 525 → 33 (SE 100), `path` 940 → 66 (SE 67), `clipping` 33 → 6 (SE 6). [The list view and the month calendar](../testing/win32.md#list-view) follow it too: `comctl32:listview` 425 → 12 (SE 37), `comctl32:monthcal` 44 → 7 (SE 3). [The system parameters](../testing/win32.md#system-parameters): `user32:sysparams` 180 → 49 (SE 78). [Mailslots](../testing/win32.md#mailslots): `kernel32:mailslot` 91 → 41 (SE 56). [Raster fonts are enlarged](../cleanroom/raster-fonts.md): `gdi32:font` 618 → 263 (SE 1530). [Update regions, painting messages, DCs and the capture](../testing/win32.md#what-is-painted-when): `user32:dce` 57 → 7 to 9 (SE 11), `win` 2285 → 2182, `msg` 1485 → 1337. Open is `win` (SE crashes in it): MDI windows and the input state of a thread. Many of its failures are SE's too. Take one test at a time and compare the failing lines with SE. |
 | H17 | Done ([#602](https://github.com/Ultrarr/win98rw/pull/602)) | [The menu of an EDIT control](../testing/win32.md#the-menu-of-an-edit-control) as on Windows 98 SE: items, states, place, keys, English and Russian. [Buttons and the focus](../testing/win32.md#buttons-and-the-focus): `BM_CLICK` takes the focus, a radio button tells of the focus, `BM_SETCHECK` by kind, no control in `WM_INITDIALOG` of a page. GUITEST checks 12 and 13 keep them. A program ended with its menu open no longer stops the menus of the others. Left: `GetNextDlgTabItem` in a dialog without tab stops. |
 | H18 | Done ([#612](https://github.com/Ultrarr/win98rw/pull/612)) | [Speed of what H16 matched](../BENCH.md#scrolled-lists-and-curves), measured against Windows 98 SE on the 486 first: scrolling an icon view of 1000 items by 30 lines 1.6 s → 0.13 s (SE 0.24), a curve 1.08 ms → 0.44 (SE 0.29), an arc 2.9 → 0.75 (SE 0.77), a masked 1-bit bitmap 1.9 → 0.83 (SE 0.93), an elliptic region made and filled 2.5 → 1.7 (SE 4.4). The pixels are the same; GUITEST check 266 compares the list view after each scroll with a full painting. What was faster than SE stays as a control. Left: curves (1.4 to 1.5 times SE's time), single lines of a report (1.3 times), pies, polygon regions and `CombineRgn` (14 to 16% more). |
-| H18 | Open | `CS_SAVEBITS`: [what Windows 98 SE does](../testing/win32.md#frames-and-static-controls) for dialogs, menus and combo lists. It keeps the screen under the window and puts it back when the window goes, without `WM_PAINT`, unless the window moved, something under it was invalidated or another window covered it. Without the class style only the uncovered part is painted there; here the whole owner is. Unreal Gold's first start shows it. |
+| H19 | Open | `CS_SAVEBITS`: [what Windows 98 SE does](../testing/win32.md#frames-and-static-controls) for dialogs, menus and combo lists. It keeps the screen under the window and puts it back when the window goes, without `WM_PAINT`, unless the window moved, something under it was invalidated or another window covered it. Without the class style only the uncovered part is painted there; here the whole owner is. Unreal Gold's first start shows it. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
 windows. The [reliability notes](../PLAN.md#reliability) cover limits
@@ -572,19 +572,31 @@ does for pictures. Not started:
   queries of another process's memory, device power, wide-character
   stubs, colour spaces, `.FOT` files, miter limits
   ([Less common exports](../testing/win32.md#less-common-exports))
-- [ ] What is left of KERNEL32 and GDI32: `DefineDosDeviceA` (on SE it
-  makes and removes SUBST drives); `FatalExit`; the 16-bit callback
-  thunks (`AllocLSCallback`, `AllocSLCallback`, `FreeLSCallback`,
-  `FreeSLCallback`, `GetLSCallbackTarget`, `GetSLCallbackTarget`,
-  `GetLSCallbackTemplate`, `GetSLCallbackTemplate`, `IsLSCallback`,
-  `IsSLCallback`, `Callback4` to `Callback64`); `UTRegister` and
-  `UTUnRegister` (0 on SE); calls between the system's own parts
-  (`CloseSystemHandle`, `CreateKernelThread`, `RegisterSysMsgHandler`,
-  `SignalSysMsgHandlers`, `_DebugOut`, `_DebugPrintf`, `dprintf`); GDI32's
-  `ByeByeGDI`, `GdiPlayDCScript`, `GdiPlayJournal`, `GdiPlayScript`,
-  `gdiPlaySpoolStream`, `pfnRealizePalette`, `pfnSelectPalette`; what
-  either DLL exports by ordinal alone. Also colour matching itself (ICM
-  can be turned on nowhere) and the miter limit in metafiles
+- [x] Done (#620): `DefineDosDeviceA` and SUBST drives for Win32 and DOS
+  programs ([subst.md](../cleanroom/subst.md)), `FatalExit`, `UTRegister`
+  and `UTUnRegister`, and KERNEL32's ordinals 93 to 98, the
+  [Win16 lock](../cleanroom/win16-thunks.md#72-the-win16-lock) that S3,
+  Matrox and Trident display drivers import
+- What is left of KERNEL32 and GDI32 is not planned. The import tables of
+  the driver pack name none of it; on SE only the system's own DLLs do:
+  - the 16-bit callback thunks (`AllocLSCallback`, `AllocSLCallback`,
+    `FreeLSCallback`, `FreeSLCallback`, `GetLSCallbackTarget`,
+    `GetSLCallbackTarget`, `GetLSCallbackTemplate`,
+    `GetSLCallbackTemplate`, `IsLSCallback`, `IsSLCallback`, `Callback4`
+    to `Callback64`): used by dial-up networking, telephony and SE's
+    16-bit USER, which we do not have; undocumented
+  - `CloseSystemHandle`, `CreateKernelThread`, `RegisterSysMsgHandler`,
+    `SignalSysMsgHandlers`: calls between KERNEL32 and SE's own kernel
+    parts, which are built differently here
+  - `_DebugOut`, `_DebugPrintf`, `dprintf`: text for the debugging Windows
+  - GDI32's `GdiPlayDCScript`, `GdiPlayJournal`, `GdiPlayScript` and
+    `gdiPlaySpoolStream`: the print spooler
+  - `ByeByeGDI`, `pfnRealizePalette`, `pfnSelectPalette`: set up by SE's
+    USER32 for its own GDI32
+  - KERNEL32's other ordinals (1 to 92, 99 to 122) and GDI32's 100 to
+    104: no driver of the pack imports them
+- [ ] Colour matching itself (ICM can be turned on nowhere) and the miter
+  limit in metafiles
 - [ ] The exports of Windows 98's USER32 that no program has asked for
   yet: 180 names, most of them wide-character calls that fail on Windows
   98 too (`tools/apigap.py` lists them)

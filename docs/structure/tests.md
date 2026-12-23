@@ -90,7 +90,7 @@
 | `HATCHPRB /T /C` | `tools/hatchprb/hatchprb.c` | compares hatched brushes and brush origins in seven bitmap formats with the [reference cases](../cleanroom/hatches.md) |
 | `PATHPRB /T /C` | `tools/pathprb/pathprb.c` | compares paths, widened pens, regions, clipping, brush objects and stretched monochrome bitmaps with the [reference cases](../cleanroom/paths.md) |
 | `FONTPRB /T /C` | `tools/fontprb/fontprb.c` | compares the choice, enlargement, metrics, styles and text of raster fonts with the [reference cases](../cleanroom/raster-fonts.md) |
-| `APIPROBE /T /C` | `tools/apiprobe/apiprobe.c` (`make test-apis`) | compares what the less common exports of KERNEL32 and GDI32 answer with [Windows 98 SE](../testing/win32.md#less-common-exports) |
+| `APIPROBE /T /C` | `tools/apiprobe/apiprobe.c` (`make test-apis`) | (with `APIPROBD.COM` on the DOS side of SUBST drives) compares what the less common exports of KERNEL32 and GDI32 answer with [Windows 98 SE](../testing/win32.md#less-common-exports) |
 | `DISPCHK` | `tools/dispchk/dispchk.c` | reads back the initial desktop or a temporary GDI mode and checks DirectDraw objects (`/D`) and the gamma ramp (`/G`) across mode changes |
 | `ACCTEST` | `tests/acctest.c` | our chip drivers' 2D accelerator at 8 to 32 bpp: random fills, copies (overlapping both ways) and keyed copies against the same drawing by the CPU; GDI's fills and copies on the desktop; the hardware cursor, checked in a screenshot by `scripts/cursorshot.py` |
 | `KDRVTEST` | `tests/kdrvtest.c` | the kernel's services for chip drivers: the frame buffer mapped uncached, write combining and cached; with QEMU's edu device an interrupt acknowledged through its registers and DMA both ways through contiguous memory |
@@ -138,6 +138,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | FLDMENU | [fieldmenu.c](../../tests/guitest/fieldmenu.c) | GUITEST's check of [an EDIT control's menu](../testing/win32.md#the-menu-of-an-edit-control) alone, for Windows 98 SE too; prints every record |
 | CLICKTST | [clicks.c](../../tests/guitest/clicks.c) | GUITEST's check of [buttons and the focus](../testing/win32.md#buttons-and-the-focus) alone, for Windows 98 SE too; prints every record |
 | WNDSTATE | [states.c](../../tests/guitest/states.c) | GUITEST's check of [the states of a window](../testing/win32.md#the-states-of-a-window) alone, for Windows 98 SE too; prints every record |
+| UPDTEST | [updates.c](../../tests/guitest/updates.c) | GUITEST's check of [what is painted when](../testing/win32.md#what-is-painted-when) alone, for Windows 98 SE too; prints every record |
 | (GUITEST only) | [frames.c](../../tests/guitest/frames.c) | [frames, static controls and the 3D look](../testing/win32.md#frames-and-static-controls), resource enumerations |
 | (GUITEST only) | [strange.c](../../tests/guitest/strange.c) | [requests that ended a program or never came back](../testing/win32.md#wine-system-dll-entries) |
 | DRAWTEST | [texts.c](../../tests/guitest/texts.c) | GUITEST's check of [DrawText](../testing/win32.md#drawtext) alone, for Windows 98 too; prints every result |

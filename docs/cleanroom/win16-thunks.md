@@ -115,8 +115,8 @@ also checks this on a later call, after W16HOST initialization.
 
 `UTRegister`/`UTUnRegister` (universal thunks) are Win32s only:
 WinDirect uses them when `GetVersion` reports a major version below 4,
-which ours never does. They are not provided. (SE exports them; both
-return 0.)
+which ours never does. On SE `UTRegister` returns 0 and clears the
+caller's thunk; ours does the same.
 
 `MapHModuleLS`, `MapHModuleSL`, `MapHInstLS`, `MapHInstSL` and the `_PN`
 forms turn module handles between 32-bit and 16-bit code
@@ -465,6 +465,25 @@ and take it back to the same depth afterwards, so that another thread
 code meanwhile. All threads share the one 16-bit stack: a call made
 while another thread waits inside 16-bit code goes below that thread's
 frame.
+
+KERNEL32 exports the lock without names, for the 32-bit halves of display
+drivers (S3's `S3HAL95.DLL`, Matrox's `g200dd32.dll`, Trident's
+`tridicdp.dll`). The ordinals and arguments are in Wine's
+`kernel32.spec`; what they do was measured on SE with APIPROBE's group
+`levels`:
+
+| Ordinal | Call | Does |
+|---|---|---|
+| 93 | `GetpWin16Lock(void **lock)` | gives the lock |
+| 94, 95 | `_CheckNotSysLevel(lock)`, `_ConfirmSysLevel(lock)` | nothing (checks of the debugging Windows) |
+| 96 | `_ConfirmWin16Lock()` | how often this thread holds the Win16 lock |
+| 97, 98 | `_EnterSysLevel(lock)`, `_LeaveSysLevel(lock)` | take and leave it; the same thread may take it again, another one waits |
+
+Ours give W16HOST's lock (`W16_SysLock`). While a driver holds it no
+16-bit code of another thread runs; our 32-bit USER32 and GDI32 do not
+take it, so drawing goes on (on SE it waits). The other ordinals up to
+122 are kept free: a program that imports one gets the loader's report of
+a missing function.
 
 ### 7.3 Windows and messages
 

@@ -250,11 +250,14 @@ static int bad_long(u8 c, int wild)
  * directory in front of a relative one, "." and ".." resolved, trailing
  * spaces and periods of each name dropped. wild: the last part may hold
  * wildcards. 0, E_PNF or E_FNF (a bad name); *drive. */
+static int above;                       /* the last full_path had a ".." in the root */
+
 static int full_path(const char *in, char *out, u32 *drive, int wild)
 {
     static char buf[PMAX * 2];
     u32 d, o = 0;
     const char *p = in;
+    above = 0;
     if (p[0] && p[1] == ':') {
         u8 c = upper_oem((u8)p[0]);
         if (c < 'A' || c > 'Z')
@@ -299,6 +302,7 @@ static int full_path(const char *in, char *out, u32 *drive, int wild)
         if (!cn) {
         } else if (dots == cn && cn <= 2) {
             if (cn == 2) {              /* "..": up one, if not in the root */
+                above |= len == 2;
                 while (len > 2 && out[len - 1] != '\\')
                     len--;
                 if (len > 2)
@@ -458,6 +462,8 @@ static int walk(const char *full, struct walk *w, int look)
     if (w->v && w->v->none)
         return kfs_none_err(w->v);
     w->dir = 0;
+    if (w->kind == 1 && subst_is(w->drive) && kfs_lfn_dir(full, &w->dir))
+        return E_PNF;                   /* a SUBST drive's root: its directory, if that is still there */
     w->found = 0;
     w->sp[0] = w->lp[0] = full[0];
     w->sp[1] = w->lp[1] = ':';
@@ -827,6 +833,8 @@ static int find_first(struct regs *r, const char *full)
         return fail(r, k);
     if (!w.last[0])
         return fail(r, E_PNF);
+    if ((r->ecx & 0xFFFF) == A_VOL * 0x101 && subst_dir((u32)(full[0] - 'A')))
+        return fail(r, E_NOMORE);
     struct find *s = find_new();
     memset(s, 0, sizeof *s);
     s->used = 1;
@@ -1036,7 +1044,7 @@ static int ren(struct regs *r, const char *from)
         return fail(r, k);
     if (!a.found)
         return fail(r, E_FNF);
-    if (d2 != a.drive)
+    if (subst_drive(d2) != subst_drive(a.drive))
         return fail(r, E_NOTSAME);
     if ((k = walk(to, &w, 1)) != 0)
         return fail(r, k);
@@ -1134,6 +1142,14 @@ static int open_op(struct regs *r, const char *full)
 static int truename(struct regs *r, const char *full)
 {
     u32 out = LIN(r->v86_es, r->edi), cl = r->ecx & 0xFF;
+    char on[SUBST_PATH];
+    if (!(r->ecx & 0x8000)) {           /* a SUBST drive's directory instead of its letter */
+        full = subst_path(full, on, NULL);
+        if (slen(full) >= PMAX)
+            return fail(r, E_PNF);
+        if (!full[3])
+            on[2] = 0;                  /* "C:\" from a drive that is a root: full is on */
+    }
     if (cl == 0) {
         char p[PMAX];
         scpy(p, full, sizeof p);
@@ -1286,6 +1302,116 @@ static int shortname(struct regs *r)
     return ok(r);
 }
 
+/* ------------------------------------------------------- SUBST drives */
+
+/* Drive d for the directory path (OEM), as DefineDosDevice (w32) and
+ * 71AAh take it: with its drive or from the root of the current one, and
+ * there. 0, or a DOS error. */
+int lfn_subst(u32 d, const char *path, int w32)
+{
+    static char full[PMAX];
+    static struct walk w;
+    char real[PMAX];
+    u32 on;
+    int k;
+    if (d >= 26 || subst_is(d) || (kfs_dos_letters() >> d & 1))
+        return E_DRIVE;
+    const char *rest = path[0] && path[1] == ':' ? path + 2 : path;
+    u32 n = slen(rest);
+    if (!w32 && rest != path && !n)
+        ;                               /* "C:": the directory it is in, for DOS programs only */
+    else if ((rest[0] != '\\' && rest[0] != '/') || (n > 1 && (rest[n - 1] == '\\' || rest[n - 1] == '/')))
+        return E_PNF;
+    if ((k = full_path(path, full, &on, 0)) != 0)
+        return E_PNF;
+    if (subst_is(on))
+        return E_PNF;                   /* no drive of a drive, as on Windows 98 */
+    for (char *p = full; *p; p++)
+        *p = (char)upper_oem((u8)*p);
+    if (!kind_of(on)) {                 /* DOS's: KERNEL32 looked, a DOS program is taken at its word */
+        u32 cds = kfs_lfn_cds(on);
+        if (!cds || !(peek16(V(cds + 0x43)) & 0xC000))
+            return E_PNF;
+        return subst_make(d, full, full, 1);
+    }
+    if (walk(full, &w, 1) || !w.found)
+        return E_PNF;
+    if (!(w.x.attr & A_DIR))
+        return E_ACC;
+    if (!short_of(&w, real))
+        return E_PNF;
+    if (!real[3])
+        real[2] = 0;
+    return subst_make(d, full, real, 0);
+}
+
+/* 71AAh, BH: 0 make drive BL (1 = A:) of the directory at DS:DX, 1 remove
+ * it, 2 the directory it is to DS:DX */
+static int subst_op(struct regs *r)
+{
+    static char b[PMAX];
+    u32 bl = r->ebx & 0xFF, d = (bl ? bl - 1 : kfs_lfn_curdrive()), p = LIN(r->v86_ds, r->edx);
+    const char *show;
+    int k;
+    switch (r->ebx >> 8 & 0xFF) {
+    case 0:
+        k = get_str(p, b, sizeof b) ? lfn_subst(d, b, 0) : E_PNF;
+        return k ? fail(r, k) : ok(r);
+    case 1:
+        k = subst_remove(d);
+        return k ? fail(r, k) : ok(r);
+    case 2:
+        if (!(show = subst_of(d, NULL)))
+            return fail(r, E_DRIVE);
+        put_str(p, show, PMAX);
+        return ok(r);
+    }
+    return fail(r, E_BADFN);
+}
+
+/* INT 21h AH=56h between a SUBST drive and another letter of the same
+ * disk: DOS refuses two letters, Windows 98 renames. 1 if done. */
+static int rename_across(struct regs *r)
+{
+    static char from[PMAX], full[PMAX];
+    char to[4];
+    u32 d, e;
+    if (!get_str(LIN(r->v86_ds, r->edx), from, sizeof from))
+        return 0;
+    for (u32 i = 0; i < 2; i++)
+        to[i] = (char)peek8(V(LIN(r->v86_es, r->edi) + i));
+    e = to[0] && to[1] == ':' ? (u32)(upper_oem((u8)to[0]) - 'A') : kfs_lfn_curdrive();
+    int k = full_path(from, full, &d, 0);
+    if (d == e || (!subst_is(d) && !subst_is(e)) || subst_drive(d) != subst_drive(e) || !kind_of(d))
+        return 0;
+    r->eip = (u16)(r->eip + 2);
+    return k ? fail(r, k) : ren(r, full);
+}
+
+/* INT 21h AH=60h on a SUBST drive: the path in DOS's form, the directory
+ * in front. 1 if done. */
+int lfn_int21_subst(struct regs *r)
+{
+    if ((r->eax >> 8 & 0xFF) == 0x56)
+        return rename_across(r);
+    static char b[PMAX], full[PMAX];
+    char on[SUBST_PATH];
+    u32 d;
+    if (!get_str(LIN(r->v86_ds, r->esi), b, sizeof b))
+        return 0;
+    int k = full_path(b, full, &d, 1);
+    if (!subst_is(d) || subst_drive(d) == d)
+        return 0;
+    r->eip = (u16)(r->eip + 2);
+    if (k || above)
+        return fail(r, k ? k : E_PNF);
+    const char *p = subst_path(full, on, NULL);
+    for (char *q = on; *q; q++)
+        *q = (char)upper_oem((u8)*q);
+    put_str(LIN(r->v86_es, r->edi), p, 128);
+    return ok(r);
+}
+
 /* One call. r: the program's registers, CS:IP where it goes on, the
  * flags as it had them. 1 if done here (r as the program gets it back,
  * or set to run DOS's 8.3 call), 0 for DOS. */
@@ -1325,6 +1451,8 @@ static int call(struct regs *r)
         return kind_of(d) ? getcwd(r, d) : 0;
     case 0xA6:
         return byhandle(r);
+    case 0xAA:
+        return subst_op(r);
     case 0x39: case 0x3A: case 0x3B: case 0x41: case 0x43: case 0x4E: case 0x56: case 0xA0:
         if (!get_str(LIN(r->v86_ds, r->edx), b, sizeof b))
             return 0;

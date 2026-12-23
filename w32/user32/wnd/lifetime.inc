@@ -257,8 +257,13 @@ static void free_window(struct wnd *w)
             if (wins[i] && wins[i]->owner == w)
                 wins[i]->owner = NULL;
     unlink_w(w);
-    if (w->owndc)
-        DeleteDC(w->owndc);
+    upd_window_gone(w);
+    if (w->own.dc)
+        DeleteDC(w->own.dc);
+    if (w->own.rgn)
+        DeleteObject(w->own.rgn);
+    if (w->cls->own.h == w->h)
+        w->cls->own.h = NULL;
     w->destroying = 2;
     wins[H2I(w->h)] = NULL;
     queue_window_gone(w->h);

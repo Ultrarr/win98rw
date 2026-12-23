@@ -505,9 +505,11 @@ struct sched_hint {
     volatile u32 power;                     /* APM events posted (apm.c, 462h) */
     volatile u32 turn;                      /* thread id + 1 whose quantum ended in a system DLL, or 0 (327h, dpmi.c) */
     volatile u32 msgsrv;                    /* requests for the message server queued (appy.c) */
-    volatile u32 msgsrv_start;              /* 1: it does not run and is wanted (472h) */
+    volatile u32 msgsrv_start;              /* bit 0: it does not run and is wanted (472h), HINT_DRIVES */
     u8 rest[4096 - 28 - 64 - 16];           /* the page holds nothing else */
 };
+#define HINT_MSGSRV 1u
+#define HINT_DRIVES 2u                      /* drives came or went and nobody told the programs yet (subst.c) */
 extern struct sched_hint sched_hint;
 
 /* apm.c: the APM BIOS (battery, standby, suspend) */

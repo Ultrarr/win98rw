@@ -87,7 +87,8 @@ not specified there.
 - **7160h canonical path** DS:SI the path, ES:DI a 261-byte buffer, CL:
   0 the full path as written (upper case only for the drive; `.` and `..`
   resolved), 1 the full path in 8.3 names, 2 the full path in long
-  names. CH=80h asks to expand SUBST drives (none here). 3 if a directory
+  names. A [SUBST drive](subst.md) is replaced by its directory unless
+  CH=80h. 3 if a directory
   of the path is missing, 2 if the last part is missing (CL 1 and 2).
 - **716Ch extended open/create** BX the access and sharing mode (as
   AH=6Ch; bit 4 of the high byte, 1000h, "extended size" is ignored),
@@ -119,7 +120,8 @@ not specified there.
   pages (ignored, OEM, our choice). The basis-name rule without a tail.
   Always answered.
 - **71A9h server open**: as 716Ch (no global handles here, our choice).
-- 71AAh (SUBST) and anything else: not taken; DOS answers 7100h.
+- **71AAh SUBST**: [subst.md](subst.md#dos).
+- Anything else: not taken; DOS answers 7100h.
 
 ## The find data record (714Eh, 714Fh)
 
@@ -172,7 +174,7 @@ name in upper case and no long name entry is written. Otherwise the alias gets t
 ## Not done (our choice)
 
 - Long names on drives DOS serves (the floppy drives): AX=7100h.
-- SUBST (71AAh), 7142h, 71A2h-71A5h.
+- 7142h, 71A2h-71A5h.
 - Win16 programs keep getting AX=7100h from their INT 21h layer
   (`w16/dos16.c`).
 

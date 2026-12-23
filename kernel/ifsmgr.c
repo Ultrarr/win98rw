@@ -586,11 +586,16 @@ static int ready(u32 d)
 void ifs_door(u32 d) { ivol[d].checked = vtd_ms() - CHECK_MS; }
 
 /* Is there a disc (a volume) in drive d now? */
-int ifs_disc(u32 d) { return ifs_drive(d) && ready(d); }
+int ifs_disc(u32 d)
+{
+    d = subst_drive(d);
+    return ifs_drive(d) && ready(d);
+}
 
 /* Another disc than at the last call of this */
 int ifs_disc_new(u32 d)
 {
+    d = subst_drive(d);
     if (!ifs_disc(d) || !ivol[d].fresh)
         return 0;
     ivol[d].fresh = 0;
@@ -600,6 +605,7 @@ int ifs_disc_new(u32 d)
 /* Drive d is an FSD's: mounted, or a drive for removable media */
 int ifs_drive(u32 d)
 {
+    d = subst_drive(d);
     return d < 26 && (ivol[d].v || (ivol[d].claimed && (ivol[d].removable || mount(d, 0))));
 }
 
@@ -668,6 +674,8 @@ static u32 ih_num(struct ih *h) { return IFS_HANDLE0 + (u32)(h - ihs); }
 
 static int start(const char *full, int lfn, struct rq **out, u32 *flags, int *dp)
 {
+    char on[SUBST_PATH];
+    full = subst_path(full, on, NULL);
     int d = drive_of(full);
     if (d < 0 || !ifs_drive((u32)d))
         return 0x0F;
@@ -1156,6 +1164,8 @@ int ifs_find_next(u32 h, struct ifs_found *f)
 
 int ifs_getattr(const char *full, int lfn, u32 *attr, u32 *size, u32 *datetime)
 {
+    char on[SUBST_PATH];
+    full = subst_path(full, on, NULL);
     int d = drive_of(full);
     u32 i = 3;
     while (full[i] == '\\' || full[i] == '/')
@@ -1200,8 +1210,19 @@ static int simple(const char *full, int lfn, u32 vfn, int id, u8 flags, u32 attr
     return e;
 }
 
+/* the directory of a SUBST drive: a root all the same */
+static int subst_root(const char *full)
+{
+    char on[SUBST_PATH];
+    int root;
+    subst_path(full, on, &root);
+    return root;
+}
+
 int ifs_setattr(const char *full, u32 attr)
 {
+    if (subst_root(full))
+        return E_ACC;
     return simple(full, 1, VFN_FILEATTRIB, IFSFN_FILEATTRIB, SET_ATTRIBUTES, attr & 0x27);
 }
 
@@ -1212,6 +1233,8 @@ int ifs_delete(const char *full, int lfn)
 
 int ifs_dir(const char *full, int op, int lfn)
 {
+    if (op != 2 && subst_root(full))
+        return E_ACC;
     int e = simple(full, lfn, VFN_DIR, IFSFN_DIR, (u8)op, 0);
     /* VFAT says 52h both for a full disk and for a root directory with no
      * entry left; programs get "disk full" and "access denied" */
@@ -1223,7 +1246,11 @@ int ifs_dir(const char *full, int op, int lfn)
 
 int ifs_rename(const char *from, const char *to, int lfn)
 {
-    int d = drive_of(from);
+    char on[SUBST_PATH];
+    if (subst_root(from) || subst_root(to))
+        return E_ACC;
+    to = subst_path(to, on, NULL);
+    int d = (int)subst_drive((u32)drive_of(from));
     if (d < 0 || drive_of(to) != d)
         return 0x11;
     struct rq *q;
@@ -1250,6 +1277,7 @@ int ifs_rename(const char *from, const char *to, int lfn)
 
 int ifs_space(u32 d, u32 *spc, u32 *bps, u32 *total, u32 *freec)
 {
+    d = subst_drive(d);
     if (!ifs_drive(d) || !ready(d))
         return 0x0F;                /* an empty drive too, as on Windows 98 */
     struct rq *q = rq_new(d);
@@ -1316,6 +1344,7 @@ static u32 cda_track_serial(u32 d)
 
 int ifs_label(u32 d, u8 *label11, u32 *serial)
 {
+    d = subst_drive(d);
     memset(label11, ' ', 11);
     *serial = 0;
     char pat[5] = { (char)('A' + d), ':', '\\', '*', 0 };
@@ -1350,6 +1379,7 @@ int ifs_label(u32 d, u8 *label11, u32 *serial)
 
 int ifs_volinfo(u32 d, u32 *flags, u32 *lengths)
 {
+    d = subst_drive(d);
     if (!ifs_drive(d))
         return 0x0F;
     if (!ready(d))

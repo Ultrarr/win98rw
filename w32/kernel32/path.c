@@ -106,7 +106,10 @@ EXPORT BOOL WINAPI SetCurrentDirectoryA(LPCSTR n)
 {
     char full[MAX_PATH];
     DWORD fl = n ? GetFullPathNameA(n, sizeof full, full, NULL) : 0;
-    if (!path_call(0x3B00, n))
+    int up = 0;                     /* "..": DOS refuses it in the root, Win32 stays there */
+    for (const char *p = n; p && *p; p++)
+        up |= p[0] == '.' && p[1] == '.';
+    if (!path_call(0x3B00, up && fl && fl < sizeof full ? full : n))
         return FALSE;
     if (n[0] && n[1] == ':') {      /* the drive too, as in Win32 */
         struct rm r = { 0 };
@@ -245,8 +248,12 @@ static u32 cwd_of(u32 d, char *out)
         d = (r.eax & 0xFF) + 1;
     }
     r.eax = 0x4700; r.edx = d; r.esi = xb_off(xb + 3);
-    if (dos(&r))
-        return 0;
+    if (dos(&r)) {                  /* a SUBST drive taken away: still where it was */
+        if ((u32)((u8)cur->lcwd[0] | 0x20) - 'a' != d - 1)
+            return 0;
+        strcpy_(out, cur->lcwd);
+        return strlen(out);
+    }
     xb[0] = (u8)('A' + d - 1); xb[1] = ':'; xb[2] = '\\';
     if (cur->lcwd[0] && !stricmp_((char *)xb, cur->lcwd_of)) {
         strcpy_(out, cur->lcwd);    /* where SetCurrentDirectory was told */
@@ -491,18 +498,105 @@ EXPORT DWORD WINAPI GetLogicalDrives(void)
     return mask | m;
 }
 
-/* what SUBST made drive d (0: A:) of, into to ("": it is no such drive):
- * its entry in DOS's table has the whole path, up to its root */
-static void drive_subst(u32 d, char *to, u32 size)
+/* what drive d (0: A:) stands for when it is a SUBST drive (kernel/subst.c):
+ * to gets the directory, real (if given) the same in 8.3 names, both ANSI and
+ * MAX_PATH bytes; 0 if it is none */
+int drive_subst(u32 d, char *to, char *real)
 {
-    const u8 *e = drive_entry(d);
-    u32 n = e && (*(const u16 *)(e + 0x43) & 0x1000) ? *(const u16 *)(e + 0x4F) : 0;
-    if (n >= size)
-        n = 0;
-    memcpy(to, e, n);
-    to[n] = 0;
-    if (n == 2)
+    static char b[SUBST_MAX + SUBST_REAL];
+    u32 bx = d, cx = 2, si = (u32)b;
+    if (!k32_have_vendor() || k32_vcall(W98RW_SUBST, &bx, &cx, NULL, &si, NULL))
+        return 0;
+    nls_name_from_dos(b);
+    nls_name_from_dos(b + SUBST_MAX);
+    strcpy_(to, b);
+    if (strlen(to) == 2)
         lstrcatA(to, "\\");
+    if (real)
+        strcpy_(real, b + SUBST_MAX);
+    return 1;
+}
+
+/* The drives changed: ours are asked for again, and the programs are told
+ * (WM_DEVICECHANGE) when there are windows at all */
+static void drives_changed(void)
+{
+    kio_drives(1);
+    lfn_changed();
+    DWORD e = GetLastError();
+    HMODULE u = GetModuleHandleA("USER32.DLL");
+    BOOL own = !u;
+    if (own)
+        u = LoadLibraryA("USER32.DLL");
+    void (WINAPI *tell)(void) = u ? (void *)GetProcAddress(u, "W98RW_DriveChange") : NULL;
+    if (tell)
+        tell();
+    if (own && u)
+        FreeLibrary(u);
+    SETERR(e);
+}
+
+/* Makes and removes SUBST drives, and nothing else, as on Windows 98:
+ * no other device names, the flags beyond DDD_REMOVE_DEFINITION change
+ * nothing, and a drive has one definition: a second one takes the first
+ * one's place, and to remove it no directory need be given. -1 when
+ * something was done, 1 when there was nothing to remove. */
+EXPORT BOOL WINAPI DefineDosDeviceA(DWORD flags, LPCSTR name, LPCSTR target)
+{
+    int gone = (flags & DDD_REMOVE_DEFINITION) != 0;
+    char t[MAX_PATH], b[MAX_PATH];
+    if (!name || (!target && !gone)) {
+        SETERR(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    u32 d = (u32)(name[0] | 0x20) - 'a';
+    if (strlen(name) != 2 || name[1] != ':' || d >= 26) {
+        SETERR(ERROR_BAD_PATHNAME);
+        return FALSE;
+    }
+    int was = drive_subst(d, b, NULL);
+    if (!was && (GetLogicalDrives() & 1u << d)) {
+        SETERR(ERROR_ACCESS_DENIED);    /* a real drive stays what it is */
+        return FALSE;
+    }
+    u32 bx = d, cx = 1;
+    if (gone) {
+        if (!was)
+            return TRUE;
+        k32_vcall(W98RW_SUBST, &bx, &cx, NULL, NULL, NULL);
+        drives_changed();
+        return -1;
+    }
+    /* the directory: looked up before the old definition goes. The kernel
+     * finds it by any of its names; on DOS's drives it cannot look */
+    u32 n = strlen(target), on = (u32)(target[0] | 0x20) - 'a';
+    if (!n || n >= sizeof t || (n > 1 && target[1] == ':' && (on == d || on >= 26)) ||
+        !(GetFileAttributesA(target) != INVALID_FILE_ATTRIBUTES && (GetFileAttributesA(target) & FILE_ATTRIBUTE_DIRECTORY))) {
+        SETERR(ERROR_BAD_PATHNAME);
+        return FALSE;
+    }
+    strcpy_(t, target);
+    nls_name_to_dos(t);
+    u32 e;
+    if (was) {
+        k32_vcall(W98RW_SUBST, &bx, &cx, NULL, NULL, NULL);
+        bx = d;
+    }
+    cx = 0;
+    u32 si = (u32)t;
+    e = k32_vcall(W98RW_SUBST, &bx, &cx, NULL, &si, NULL);
+    if (e && was) {                     /* not a name for a drive after all: as it was */
+        nls_name_to_dos(b);
+        bx = d, cx = 0, si = (u32)b;
+        k32_vcall(W98RW_SUBST, &bx, &cx, NULL, &si, NULL);
+    }
+    if (!e || was)
+        drives_changed();
+    if (e) {
+        SETERR(ERROR_BAD_PATHNAME);
+        return FALSE;
+    }
+    return -1;
 }
 
 /* The name of a DOS device or drive: itself, or the directory a SUBST
@@ -517,8 +611,7 @@ EXPORT DWORD WINAPI QueryDosDeviceA(LPCSTR name, LPSTR out, DWORD n)
     }
     u32 len = strlen(name), c = (u32)(name[0] | 0x20) - 'a';
     if (len == 2 && name[1] == ':' && c < 26 && (GetLogicalDrives() & 1u << c)) {
-        drive_subst(c, to, sizeof to);
-        if (!to[0])
+        if (!drive_subst(c, to, NULL))
             strcpy_(to, name);
     } else if (len == 4 && name[3] >= '1' && name[3] <= '4') {
         /* the ports the BIOS found: 0040:0000 COM1-COM4, 0008 LPT1-LPT3 */
@@ -969,8 +1062,8 @@ EXPORT UINT WINAPI GetDriveTypeA(LPCSTR root)
             return DRIVE_UNKNOWN;
         root = here;
     }
-    if (root[1] != ':')
-        return DRIVE_NO_ROOT_DIR;
+    if (root[1] != ':' || (root[2] && (root[2] != '\\' || root[3]) && root != here))
+        return DRIVE_NO_ROOT_DIR;       /* a directory is no root, as Windows 98 has it */
     u32 d = (u32)((root[0] | 0x20) - 'a');
     if (d >= 26 || !(GetLogicalDrives() & (1u << d)))
         return DRIVE_NO_ROOT_DIR;

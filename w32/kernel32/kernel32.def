@@ -1,6 +1,10 @@
-; Exports with fixed ordinals: Windows 95 KERNEL32 has the 16-bit DLL calls
-; at 35-37 (thunked DLLs such as WDIR32.DLL find them by ordinal). The
-; rest are exported by name from the sources (EXPORT) with free ordinals.
+; Exports with fixed ordinals. Windows 95 and 98 have 1 to 122 for calls
+; without a name: the 16-bit DLL calls at 35-37 (thunked DLLs such as
+; WDIR32.DLL find them by ordinal), the Win16 lock at 93-98 (the 32-bit
+; halves of S3's, Matrox's and Trident's display drivers). The others of
+; that range are kept free of our names (K32_NoOrdinal, pe.c): the loader
+; reports them as missing instead of giving out another function. The rest
+; are exported by name from the sources (EXPORT) with the ordinals after.
 EXPORTS
     QT_Thunk
     FT_Prolog
@@ -47,6 +51,125 @@ EXPORTS
     LoadLibrary16=LoadLibrary16@4 @35
     FreeLibrary16=FreeLibrary16@4 @36
     GetProcAddress16=GetProcAddress16@8 @37
+    GetpWin16Lock=GetpWin16Lock@4 @93 NONAME
+    _CheckNotSysLevel=_CheckNotSysLevel@4 @94 NONAME
+    _ConfirmSysLevel=_ConfirmSysLevel@4 @95 NONAME
+    _ConfirmWin16Lock=_ConfirmWin16Lock@0 @96 NONAME
+    _EnterSysLevel=_EnterSysLevel@4 @97 NONAME
+    _LeaveSysLevel=_LeaveSysLevel@4 @98 NONAME
     RtlZeroMemory = K32RtlZeroMemory@8
     RtlFillMemory = K32RtlFillMemory@12
     RtlMoveMemory = K32RtlMoveMemory@12
+    NoOrdinal1=K32_NoOrdinal @1 NONAME
+    NoOrdinal2=K32_NoOrdinal @2 NONAME
+    NoOrdinal3=K32_NoOrdinal @3 NONAME
+    NoOrdinal4=K32_NoOrdinal @4 NONAME
+    NoOrdinal5=K32_NoOrdinal @5 NONAME
+    NoOrdinal6=K32_NoOrdinal @6 NONAME
+    NoOrdinal7=K32_NoOrdinal @7 NONAME
+    NoOrdinal8=K32_NoOrdinal @8 NONAME
+    NoOrdinal9=K32_NoOrdinal @9 NONAME
+    NoOrdinal10=K32_NoOrdinal @10 NONAME
+    NoOrdinal11=K32_NoOrdinal @11 NONAME
+    NoOrdinal12=K32_NoOrdinal @12 NONAME
+    NoOrdinal13=K32_NoOrdinal @13 NONAME
+    NoOrdinal14=K32_NoOrdinal @14 NONAME
+    NoOrdinal15=K32_NoOrdinal @15 NONAME
+    NoOrdinal16=K32_NoOrdinal @16 NONAME
+    NoOrdinal17=K32_NoOrdinal @17 NONAME
+    NoOrdinal18=K32_NoOrdinal @18 NONAME
+    NoOrdinal19=K32_NoOrdinal @19 NONAME
+    NoOrdinal20=K32_NoOrdinal @20 NONAME
+    NoOrdinal21=K32_NoOrdinal @21 NONAME
+    NoOrdinal22=K32_NoOrdinal @22 NONAME
+    NoOrdinal23=K32_NoOrdinal @23 NONAME
+    NoOrdinal24=K32_NoOrdinal @24 NONAME
+    NoOrdinal25=K32_NoOrdinal @25 NONAME
+    NoOrdinal26=K32_NoOrdinal @26 NONAME
+    NoOrdinal27=K32_NoOrdinal @27 NONAME
+    NoOrdinal28=K32_NoOrdinal @28 NONAME
+    NoOrdinal29=K32_NoOrdinal @29 NONAME
+    NoOrdinal30=K32_NoOrdinal @30 NONAME
+    NoOrdinal31=K32_NoOrdinal @31 NONAME
+    NoOrdinal32=K32_NoOrdinal @32 NONAME
+    NoOrdinal33=K32_NoOrdinal @33 NONAME
+    NoOrdinal34=K32_NoOrdinal @34 NONAME
+    NoOrdinal38=K32_NoOrdinal @38 NONAME
+    NoOrdinal39=K32_NoOrdinal @39 NONAME
+    NoOrdinal40=K32_NoOrdinal @40 NONAME
+    NoOrdinal41=K32_NoOrdinal @41 NONAME
+    NoOrdinal42=K32_NoOrdinal @42 NONAME
+    NoOrdinal43=K32_NoOrdinal @43 NONAME
+    NoOrdinal44=K32_NoOrdinal @44 NONAME
+    NoOrdinal45=K32_NoOrdinal @45 NONAME
+    NoOrdinal46=K32_NoOrdinal @46 NONAME
+    NoOrdinal47=K32_NoOrdinal @47 NONAME
+    NoOrdinal48=K32_NoOrdinal @48 NONAME
+    NoOrdinal49=K32_NoOrdinal @49 NONAME
+    NoOrdinal50=K32_NoOrdinal @50 NONAME
+    NoOrdinal51=K32_NoOrdinal @51 NONAME
+    NoOrdinal52=K32_NoOrdinal @52 NONAME
+    NoOrdinal53=K32_NoOrdinal @53 NONAME
+    NoOrdinal54=K32_NoOrdinal @54 NONAME
+    NoOrdinal55=K32_NoOrdinal @55 NONAME
+    NoOrdinal56=K32_NoOrdinal @56 NONAME
+    NoOrdinal57=K32_NoOrdinal @57 NONAME
+    NoOrdinal58=K32_NoOrdinal @58 NONAME
+    NoOrdinal59=K32_NoOrdinal @59 NONAME
+    NoOrdinal60=K32_NoOrdinal @60 NONAME
+    NoOrdinal61=K32_NoOrdinal @61 NONAME
+    NoOrdinal62=K32_NoOrdinal @62 NONAME
+    NoOrdinal63=K32_NoOrdinal @63 NONAME
+    NoOrdinal64=K32_NoOrdinal @64 NONAME
+    NoOrdinal65=K32_NoOrdinal @65 NONAME
+    NoOrdinal66=K32_NoOrdinal @66 NONAME
+    NoOrdinal67=K32_NoOrdinal @67 NONAME
+    NoOrdinal68=K32_NoOrdinal @68 NONAME
+    NoOrdinal69=K32_NoOrdinal @69 NONAME
+    NoOrdinal70=K32_NoOrdinal @70 NONAME
+    NoOrdinal71=K32_NoOrdinal @71 NONAME
+    NoOrdinal72=K32_NoOrdinal @72 NONAME
+    NoOrdinal73=K32_NoOrdinal @73 NONAME
+    NoOrdinal74=K32_NoOrdinal @74 NONAME
+    NoOrdinal75=K32_NoOrdinal @75 NONAME
+    NoOrdinal76=K32_NoOrdinal @76 NONAME
+    NoOrdinal77=K32_NoOrdinal @77 NONAME
+    NoOrdinal78=K32_NoOrdinal @78 NONAME
+    NoOrdinal79=K32_NoOrdinal @79 NONAME
+    NoOrdinal80=K32_NoOrdinal @80 NONAME
+    NoOrdinal81=K32_NoOrdinal @81 NONAME
+    NoOrdinal82=K32_NoOrdinal @82 NONAME
+    NoOrdinal83=K32_NoOrdinal @83 NONAME
+    NoOrdinal84=K32_NoOrdinal @84 NONAME
+    NoOrdinal85=K32_NoOrdinal @85 NONAME
+    NoOrdinal86=K32_NoOrdinal @86 NONAME
+    NoOrdinal87=K32_NoOrdinal @87 NONAME
+    NoOrdinal88=K32_NoOrdinal @88 NONAME
+    NoOrdinal89=K32_NoOrdinal @89 NONAME
+    NoOrdinal90=K32_NoOrdinal @90 NONAME
+    NoOrdinal91=K32_NoOrdinal @91 NONAME
+    NoOrdinal92=K32_NoOrdinal @92 NONAME
+    NoOrdinal99=K32_NoOrdinal @99 NONAME
+    NoOrdinal100=K32_NoOrdinal @100 NONAME
+    NoOrdinal101=K32_NoOrdinal @101 NONAME
+    NoOrdinal102=K32_NoOrdinal @102 NONAME
+    NoOrdinal103=K32_NoOrdinal @103 NONAME
+    NoOrdinal104=K32_NoOrdinal @104 NONAME
+    NoOrdinal105=K32_NoOrdinal @105 NONAME
+    NoOrdinal106=K32_NoOrdinal @106 NONAME
+    NoOrdinal107=K32_NoOrdinal @107 NONAME
+    NoOrdinal108=K32_NoOrdinal @108 NONAME
+    NoOrdinal109=K32_NoOrdinal @109 NONAME
+    NoOrdinal110=K32_NoOrdinal @110 NONAME
+    NoOrdinal111=K32_NoOrdinal @111 NONAME
+    NoOrdinal112=K32_NoOrdinal @112 NONAME
+    NoOrdinal113=K32_NoOrdinal @113 NONAME
+    NoOrdinal114=K32_NoOrdinal @114 NONAME
+    NoOrdinal115=K32_NoOrdinal @115 NONAME
+    NoOrdinal116=K32_NoOrdinal @116 NONAME
+    NoOrdinal117=K32_NoOrdinal @117 NONAME
+    NoOrdinal118=K32_NoOrdinal @118 NONAME
+    NoOrdinal119=K32_NoOrdinal @119 NONAME
+    NoOrdinal120=K32_NoOrdinal @120 NONAME
+    NoOrdinal121=K32_NoOrdinal @121 NONAME
+    NoOrdinal122=K32_NoOrdinal @122 NONAME

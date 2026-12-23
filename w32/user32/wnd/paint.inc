@@ -11,58 +11,163 @@ int visible_chain(struct wnd *w)
     return 1;
 }
 
-static void erase_now_x(struct wnd *w, int kids);       /* position.inc */
+#define DCX_USESTYLE 0x10000            /* GetDC: as the class and the window say */
 
-/* cut out of the windows under it and of a WS_CLIPCHILDREN parent: not
- * with WS_EX_TRANSPARENT, whose window draws on what they painted (Age of
- * Empires' setup has buttons without a picture of their own) */
-static int covers(struct wnd *w) { return ISVIS(w) && !(w->exstyle & WS_EX_TRANSPARENT); }
+/* the parts of a window: all of it, its client area, or (CS_PARENTDC,
+ * DCX_PARENTCLIP) its client area with drawing in all of its parent's */
+enum {
+    WHOLE_WINDOW, CLIENT_AREA, PARENT_AREA, PART = 3,
+    OVER_SIBLINGS = 4, OVER_CHILDREN = 8        /* it draws over them, whatever the styles say */
+};
 
 /* clipped first: what lies outside the clip then costs a comparison,
  * not a region to cut */
-void vis_region(struct wnd *w, int client, const RECT *clip, struct rl *out)
+void vis_region(struct wnd *w, int part, const RECT *clip, struct rl *out)
 {
-    rl_set(out, client ? &w->cr : &w->wr);
+    int over = part & ~PART;
+    part &= PART;
+    struct wnd *up = part == PARENT_AREA && w->parent ? w->parent : w;
+    rl_set(out, part ? &up->cr : &w->wr);
     if (clip)
         rl_and(out, clip);
     if (!visible_chain(w)) {
         out->n = 0;
         return;
     }
-    for (struct wnd *p = w->parent; p; p = p->parent)
+    for (struct wnd *p = up->parent; p; p = p->parent)
         rl_and(out, &p->cr);
     /* siblings above cut a window out when it has WS_CLIPSIBLINGS (top-level
      * windows always do); other children overlap, as in Windows: a group
      * box does not hide the buttons inside it */
-    for (struct wnd *x = w; x->parent; x = x->parent)
-        if (x->parent == desktop || (x->style & WS_CLIPSIBLINGS))
+    for (struct wnd *x = up; x->parent; x = x->parent)
+        if ((x->parent == desktop || (x->style & WS_CLIPSIBLINGS)) && !(x == w && (over & OVER_SIBLINGS)))
             for (struct wnd *s = x->parent->child; s && s != x; s = s->next)
                 if (covers(s))
                     rl_sub(out, &s->wr);
-    if (client && (w == desktop || (w->style & WS_CLIPCHILDREN)))
+    if (part == CLIENT_AREA && !(over & OVER_CHILDREN) && (w == desktop || (w->style & WS_CLIPCHILDREN)))
         for (struct wnd *c = w->child; c; c = c->next)
             if (covers(c))
                 rl_sub(out, &c->wr);
 }
 
-/* a DC for drawing on w; clip in screen coordinates */
-HDC dc_for(struct wnd *w, int client, const RECT *clip)
+/* GetDC and BeginPaint: a class with CS_PARENTDC lets its child windows
+ * draw outside, unless the window has WS_CLIPSIBLINGS. Our own controls
+ * rely on being clipped. */
+static int client_part(struct wnd *w)
 {
-    HDC dc;
-    if (client && w->owndc) {
-        dc = w->owndc;
-    } else {
-        dc = gdi_screen_dc(w->h);
-        if (client && (w->cls->wc.style & CS_OWNDC))
-            w->owndc = dc;
-    }
+    return (w->cls->wc.style & CS_PARENTDC) && !w->cls->builtin && ISCHILD(w) && !(w->style & WS_CLIPSIBLINGS) ? PARENT_AREA : CLIENT_AREA;
+}
+
+static int vis_rough;                   /* the last dc_for had too few rectangles for it */
+
+/* where w's own DC or its class's is kept; NULL: it has none */
+static struct own_dc *own_of(struct wnd *w)
+{
+    UINT style = w->cls->wc.style;
+    return w->own.dc || (style & CS_OWNDC) ? &w->own : style & CS_CLASSDC ? &w->cls->own : NULL;
+}
+
+static int is_own(struct wnd *w, HDC dc)
+{
+    struct own_dc *own = w ? own_of(w) : NULL;
+    return own && own->dc == dc;
+}
+
+/* dc draws on this part of w from now on; clip in screen coordinates */
+static HDC dc_on(HDC dc, struct wnd *w, int part, const RECT *clip)
+{
     struct rl v;
-    vis_region(w, client, clip, &v);
-    RECT *o = client ? &w->cr : &w->wr;
-    gdi_set_vis(dc, o->left, o->top, v.r, v.n);
+    unsigned lost = rl_lost;
+    vis_region(w, part, clip, &v);
+    vis_rough = lost != rl_lost;
+    RECT *o = part & PART ? &w->cr : &w->wr;
     if (gdi_track_vis)
-        gdi_track_vis(dc, client, clip);
+        gdi_track_vis(dc, w->h, part, clip);
+    gdi_set_vis(dc, o->left, o->top, v.r, v.n);
     return dc;
+}
+
+/* a DC of its own for this once, also when the window keeps one: DeleteDC */
+HDC dc_cache_for(struct wnd *w, int part)
+{
+    HDC dc = dc_on(gdi_screen_dc(w->h), w, part, NULL);
+    if (part == WHOLE_WINDOW && w->nc_only && w->tid == GetCurrentThreadId() && gdi_vis_part)
+        gdi_vis_part(dc, w->nc_only->r, w->nc_only->n);
+    return dc;
+}
+
+/* the DC GetDC or BeginPaint gives for w */
+static HDC dc_for(struct wnd *w, const RECT *clip)
+{
+    struct own_dc *own = own_of(w);
+    HDC dc = own && own->dc ? own->dc : gdi_screen_dc(w->h);
+    if (own) {
+        own->dc = dc;
+        own->h = w->h;
+    }
+    return dc_on(dc, w, client_part(w), clip);
+}
+
+/* GetDCEx's region (screen coordinates): dc draws only in it, or outside */
+static void dc_region(HDC dc, HRGN rgn, int outside)
+{
+    struct rl l, all;
+    l.n = gdi_rgn_rects(rgn, l.r, RL_MAX);
+    if (l.n < 0 || l.n > RL_MAX || !gdi_vis_part)
+        return;
+    if (outside) {
+        rl_set(&all, &desktop->wr);
+        for (int i = 0; i < l.n; i++)
+            rl_sub(&all, &l.r[i]);
+        rl_copy(&l, &all);
+    }
+    gdi_vis_part(dc, l.r, l.n);
+}
+
+/* a DC to paint w's update region: only that is visible in it. Its own DC
+ * comes with the attributes it has. */
+static HDC dc_for_update(struct wnd *w)
+{
+    const RECT *clip = NULL, *r = upd_rects(w);
+    int n = w->upd.n;
+    struct rl l;
+    RECT none = { 0, 0, 0, 0 }, box;
+    if (n > 1) {
+        upd_get(w, &l);
+        r = l.r;
+        rl_box(&l, &box);
+        clip = &box;
+    } else if (!n)
+        clip = &none;
+    else if (n == 1 && !w->upd.whole)
+        clip = r;
+    HDC dc = dc_for(w, clip);
+    if (n > 1 && gdi_vis_part)
+        gdi_vis_part(dc, r, n);
+    /* More children than a list of rectangles can cut out: what is drawn
+     * here goes over some of them, so they are drawn again after it. */
+    if (vis_rough && (w->style & WS_CLIPCHILDREN) && w != desktop) {
+        struct rl over;
+        rl_set(&over, clip ? clip : &w->cr);
+        for (struct wnd *c = w->child; c; c = c->next)
+            if (ISVIS(c) && rl_meets(&over, &c->wr))
+                inv_in(c, &over, INV_ERASE | INV_NC | INV_ALL);
+    }
+    gdi_cursor(mouse_x, mouse_y, 0);
+    return dc;
+}
+
+/* and back: its own DC shows all of the window again */
+static void update_dc_done(struct wnd *w, HDC dc)
+{
+    struct own_dc *own = w ? own_of(w) : NULL;
+    if (!own || own->dc != dc)
+        DeleteDC(dc);
+    else if (own->h == w->h) {
+        dc_for(w, NULL);
+        if (own->rgn)
+            dc_region(dc, own->rgn, own->outside);
+    }
 }
 
 /* GDI32: is h the foreground window or inside it (RealizePalette) */
@@ -86,106 +191,18 @@ static void WINAPI vis_refresh(HDC dc, HWND h, int client, const RECT *clip)
     }
     struct rl v;
     vis_region(w, client, clip, &v);
-    RECT *o = client ? &w->cr : &w->wr;
+    RECT *o = client & PART ? &w->cr : &w->wr;
     gdi_set_vis(dc, o->left, o->top, v.r, v.n);
 }
 
 /* ------------------------------------------------------------ painting */
-
-void invalidate(struct wnd *w, const RECT *cl, int erase, int children)
-{
-    RECT all;
-    rc_set(&all, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
-    RECT r = all;
-    if (cl && !rc_and(&r, cl, &all))
-        return;
-    rc_union(&w->upd, &w->upd, &r);
-    w->upd_erase |= erase;
-    wake(w->tid);                   /* it has painting to do */
-    qs_mark(w->tid, QS_PAINT);
-    if (!children && (w->style & WS_CLIPCHILDREN))
-        return;
-    RECT scr = r;
-    rc_off(&scr, w->cr.left, w->cr.top);
-    for (struct wnd *c = w->child; c; c = c->next) {
-        RECT x;
-        if (ISVIS(c) && rc_and(&x, &scr, &c->wr)) {
-            RECT cx;
-            if (rc_and(&cx, &x, &c->cr)) {
-                rc_off(&cx, -c->cr.left, -c->cr.top);
-                invalidate(c, &cx, erase, children);
-            }
-            if (x.left < c->cr.left || x.top < c->cr.top || x.right > c->cr.right || x.bottom > c->cr.bottom)
-                c->need_nc = 1;
-        }
-    }
-}
-
-/* w itself, without its children, has to repaint what of r is its own */
-static int expose_self(struct wnd *w, const RECT *r)
-{
-    if (!ISVIS(w))
-        return 0;
-    RECT x;
-    if (!rc_and(&x, r, &w->wr))
-        return 0;
-    if (x.left < w->cr.left || x.top < w->cr.top || x.right > w->cr.right || x.bottom > w->cr.bottom)
-        w->need_nc = 1;
-    RECT c;
-    if (rc_and(&c, &x, &w->cr)) {
-        rc_off(&c, -w->cr.left, -w->cr.top);
-        RECT all;
-        rc_set(&all, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
-        rc_and(&c, &c, &all);
-        rc_union(&w->upd, &w->upd, &c);
-        w->upd_erase = 1;
-    }
-    return 1;
-}
-
-static void expose_w(struct wnd *w, const RECT *r)
-{
-    if (!expose_self(w, r) || w->iconic)
-        return;
-    for (struct wnd *ch = w->child; ch; ch = ch->next)
-        expose_w(ch, r);
-}
-
-void expose(const RECT *r)
-{
-    wake(0);                        /* whoever has windows there paints */
-    if (desktop)
-        expose_w(desktop, r);
-}
-
-/* w no longer covers r (it moved, shrank or was hidden): its parent and the
- * windows under it repaint there. The windows above it never showed
- * through, so they are left alone: closing a window does not repaint the
- * taskbar. all: w also changed its place in the Z order, so any of its
- * siblings may have been under it. */
-static void expose_under(struct wnd *w, const RECT *r, int all)
-{
-    struct wnd *p = w->parent;
-    if (!p) {
-        expose(r);
-        return;
-    }
-    wake(0);
-    for (struct wnd *a = p; a; a = a->parent)       /* a hidden parent shows nothing */
-        if (!ISVIS(a) || a->iconic)
-            return;
-    expose_self(p, r);
-    for (struct wnd *s = all ? p->child : w->next; s; s = s->next)
-        if (s != w)
-            expose_w(s, r);
-}
 
 /* a window of this process (or the desktop) that needs painting */
 static struct wnd *pending_in(struct wnd *w, DWORD me)
 {
     if (!ISVIS(w) || PARKED(w))
         return NULL;
-    if ((w->need_nc || !rc_empty(&w->upd)) && (w->tid == me || !w->tid))
+    if ((w->need_nc || upd_pending(w)) && (w->tid == me || !w->tid))
         return w;
     if (w->iconic)
         return NULL;
@@ -213,28 +230,40 @@ struct wnd *paint_pending(struct wnd *from)
     return pending_in(from ? from : desktop, MET());
 }
 
+static void inv_window(HWND h, struct wnd *w, const RECT *r, HRGN rgn, int f)
+{
+    struct rl l;
+    if (visible_chain(w) && inv_region(w, r, rgn, 0, &l))
+        inv_in(w, &l, f);
+}
+
 EXPORT BOOL WINAPI InvalidateRect(HWND h, const RECT *r, BOOL erase)
 {
-    if (!h) {
-        RECT s;
-        rc_set(&s, 0, 0, scr_w, scr_h);
-        expose(&s);
-        return TRUE;
-    }
+    if (!h)                             /* all of the screen, whatever r says, and it is erased at once */
+        return RedrawWindow(NULL, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_ERASENOW);
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
-    invalidate(w, r, erase, 0);
+    inv_window(h, w, r, NULL, erase ? INV_ERASE : 0);
     return TRUE;
 }
 
 EXPORT BOOL WINAPI InvalidateRgn(HWND h, HRGN rgn, BOOL erase)
 {
-    if (!rgn)
-        return InvalidateRect(h, NULL, erase);
-    RECT box;
-    GetRgnBox(rgn, &box);
-    return InvalidateRect(h, &box, erase);
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    inv_window(h, w, NULL, rgn, erase ? INV_ERASE : 0);
+    return TRUE;
+}
+
+static void val_window(struct wnd *w, const RECT *r, HRGN rgn, int f)
+{
+    struct rl l;
+    if (!r && !rgn)
+        validate(w, NULL, f, 1);
+    else if (inv_region(w, r, rgn, 0, &l))
+        validate(w, &l, f, 1);
 }
 
 EXPORT BOOL WINAPI ValidateRect(HWND h, const RECT *r)
@@ -242,34 +271,35 @@ EXPORT BOOL WINAPI ValidateRect(HWND h, const RECT *r)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
-    RECT *u = &w->upd;
-    int across = !r || (r->left <= u->left && r->right >= u->right), down = !r || (r->top <= u->top && r->bottom >= u->bottom);
-    if (across && down) {
-        rc_set(u, 0, 0, 0, 0);
-        w->upd_erase = 0;
-    } else if (across) {            /* what is left has to be a rectangle: one side goes */
-        if (r->top <= u->top)
-            u->top = imax(u->top, r->bottom);
-        else if (r->bottom >= u->bottom)
-            u->bottom = imin(u->bottom, r->top);
-    } else if (down) {
-        if (r->left <= u->left)
-            u->left = imax(u->left, r->right);
-        else if (r->right >= u->right)
-            u->right = imin(u->right, r->left);
-    }
+    val_window(w, r, NULL, 0);
     return TRUE;
 }
-EXPORT BOOL WINAPI ValidateRgn(HWND h, HRGN r) { return ValidateRect(h, NULL); }
+
+EXPORT BOOL WINAPI ValidateRgn(HWND h, HRGN rgn)
+{
+    struct wnd *w = W(h);
+    if (!w)
+        return FALSE;
+    val_window(w, NULL, rgn, 0);
+    return TRUE;
+}
+
+static void erase_now(struct wnd *w, int all);
 
 EXPORT BOOL WINAPI GetUpdateRect(HWND h, RECT *r, BOOL erase)
 {
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
+    if (erase && w->upd.n)
+        erase_now(w, 0);
+    if (!(w = W(h)))
+        return FALSE;
     if (r)
-        *r = w->upd;
-    return !rc_empty(&w->upd);
+        upd_client(w, NULL, r);
+    if (r && !w->upd.n)
+        rc_set(r, 0, 0, 0, 0);
+    return w->upd.n != 0;
 }
 
 EXPORT int WINAPI GetUpdateRgn(HWND h, HRGN r, BOOL erase)
@@ -277,8 +307,13 @@ EXPORT int WINAPI GetUpdateRgn(HWND h, HRGN r, BOOL erase)
     struct wnd *w = W(h);
     if (!w)
         return ERROR;
-    SetRectRgn(r, w->upd.left, w->upd.top, w->upd.right, w->upd.bottom);
-    return rc_empty(&w->upd) ? NULLREGION : SIMPLEREGION;
+    if (erase && w->upd.n)
+        erase_now(w, 0);
+    if (!(w = W(h)))
+        return ERROR;
+    struct rl l;
+    upd_client(w, &l, NULL);
+    return rl_to_rgn(&l, r);
 }
 
 /* keeps drawing on dc out of the window's update region (in the client
@@ -289,9 +324,43 @@ EXPORT int WINAPI ExcludeUpdateRgn(HDC dc, HWND h)
     RECT r;
     if (!w || !dc)
         return ERROR;
-    if (!rc_empty(&w->upd))
-        return ExcludeClipRect(dc, w->upd.left, w->upd.top, w->upd.right, w->upd.bottom);
-    return GetClipBox(dc, &r);
+    int kind = GetClipBox(dc, &r);
+    struct rl l;
+    upd_client(w, &l, NULL);
+    for (int i = 0; i < l.n; i++)
+        kind = ExcludeClipRect(dc, l.r[i].left, l.r[i].top, l.r[i].right, l.r[i].bottom);
+    return kind;
+}
+
+/* the frame, as far as the update region goes */
+static void nc_paint_update(struct wnd *w)
+{
+    HRGN part = NULL;
+    if (w->upd.n && !w->upd.whole && nc_hears(w)) {
+        struct rl l;
+        upd_get(w, &l);
+        part = CreateRectRgn(0, 0, 0, 0);
+        rl_to_rgn(&l, part);
+    }
+    HWND h = w->h;
+    HRGN was = w->nc_rgn;
+    w->nc_rgn = part;
+    nc_send(w, part);
+    if ((w = W(h)) != NULL)
+        w->nc_rgn = was;
+    if (part)
+        DeleteObject(part);
+}
+
+/* WM_ERASEBKGND with a DC for the update region. The window may be gone. */
+static HDC erase_update(HWND h, struct wnd *w)
+{
+    HDC dc = dc_for_update(w);
+    w->upd_erase = 0;
+    int kept = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+    if ((w = W(h)) != NULL)
+        w->upd_kept = kept;
+    return dc;
 }
 
 EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
@@ -300,41 +369,27 @@ EXPORT HDC WINAPI BeginPaint(HWND h, PAINTSTRUCT *ps)
     if (!w || !ps)
         return NULL;
     if (w->need_nc)
-        nc_paint(w);
-    RECT u = w->upd, scr = u;
-    rc_off(&scr, w->cr.left, w->cr.top);
-    int erase = w->upd_erase;
-    rc_set(&w->upd, 0, 0, 0, 0);
-    w->upd_erase = 0;
-    /* without WS_CLIPCHILDREN the parent paints over its children: they
-     * paint again afterwards, even if they already did (UpdateWindow) */
-    if (!(w->style & WS_CLIPCHILDREN) && w != desktop && !rc_empty(&u))
-        for (struct wnd *c = w->child; c; c = c->next) {
-            RECT x, cx;
-            if (ISVIS(c) && rc_and(&x, &scr, &c->wr)) {
-                if (rc_and(&cx, &x, &c->cr)) {
-                    rc_off(&cx, -c->cr.left, -c->cr.top);
-                    invalidate(c, &cx, 1, 1);
-                }
-                if (x.left < c->cr.left || x.top < c->cr.top || x.right > c->cr.right || x.bottom > c->cr.bottom)
-                    c->need_nc = 1;
-            }
-        }
+        nc_paint_update(w);
+    if (!(w = W(h)))
+        return NULL;
+    w->need_nc = 0;                     /* asked for again while it was drawn: once is enough */
     caret_hide_for_paint(w);
-    HDC dc = dc_for(w, 1, &scr);
-    if (w->owndc == dc)
-        gdi_reset_dc(dc) , dc_for(w, 1, &scr);
-    gdi_cursor(mouse_x, mouse_y, 0);
+    HDC dc = dc_for_update(w);
+    int erase = w->upd_erase;
+    upd_clear(w);
+    w->upd.internal = 0;
+    w->upd_erase = 0;
     memset(ps, 0, sizeof *ps);
     ps->hdc = dc;
-    ps->rcPaint = u;
-    if (erase) {
-        int bare = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
-        if (!(w = W(h)))
-            return dc;
-        w->bare = bare;
-    }
-    ps->fErase = w->bare;
+    RECT all;
+    rc_set(&all, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
+    if (GetClipBox(dc, &ps->rcPaint) == NULLREGION || !rc_and(&ps->rcPaint, &ps->rcPaint, &all))
+        rc_set(&ps->rcPaint, 0, 0, 0, 0);
+    else if (erase)
+        w->upd_kept = !SendMessageA(h, WM_ERASEBKGND, (WPARAM)dc, 0);
+    if (!(w = W(h)))
+        return dc;
+    ps->fErase = w->upd_kept;           /* until a WM_ERASEBKGND is answered, also when none is due */
     w->painting++;
     return dc;
 }
@@ -344,42 +399,122 @@ EXPORT BOOL WINAPI EndPaint(HWND h, const PAINTSTRUCT *ps)
     struct wnd *w = W(h);
     if (w && w->painting)
         w->painting--;
-    if (ps && ps->hdc && (!w || ps->hdc != w->owndc))
-        DeleteDC(ps->hdc);
+    if (ps && ps->hdc)
+        update_dc_done(w, ps->hdc);
     if (w)
         caret_show_after_paint(w);
     return TRUE;
 }
 
+/* GetDCEx's region belongs to the DC: it goes with ReleaseDC, or with
+ * the next region for a window's own DC (Windows 98 SE) */
+static struct { HDC dc; HRGN rgn; } kept_rgn[16];
+
+static void dc_keeps(HDC dc, HRGN rgn)
+{
+    for (int i = 0; i < 16; i++)
+        if (!kept_rgn[i].dc) {
+            kept_rgn[i].dc = dc;
+            kept_rgn[i].rgn = rgn;
+            return;
+        }
+}
+
+static void dc_leaves(HDC dc)
+{
+    RECT r;
+    for (int i = 0; i < 16; i++)
+        if (kept_rgn[i].dc == dc) {
+            kept_rgn[i].dc = NULL;
+            if (gdi_rgn_rects(kept_rgn[i].rgn, &r, 0) >= 0)
+                DeleteObject(kept_rgn[i].rgn);
+        }
+}
+
+/* Without DCX_CACHE, DCX_USESTYLE or DCX_PARENTCLIP it is the window's own
+ * DC or none, whatever other flags there are: a program that asks for
+ * DCX_WINDOW | DCX_INTERSECTRGN alone gets NULL on Windows 98 SE too. */
 EXPORT HDC WINAPI GetDCEx(HWND h, HRGN clip, DWORD flags)
 {
     wnd_init();
     struct wnd *w = h ? W(h) : desktop;
     if (!w)
         return NULL;
+    struct own_dc *own = h && !(flags & (DCX_CACHE | DCX_WINDOW | DCX_PARENTCLIP)) ? own_of(w) : NULL;
+    int over = flags & DCX_USESTYLE ? 0 : (flags & DCX_CLIPSIBLINGS ? 0 : OVER_SIBLINGS) | (flags & DCX_CLIPCHILDREN ? 0 : OVER_CHILDREN);
+    int part = flags & DCX_WINDOW ? WHOLE_WINDOW | over : flags & DCX_USESTYLE ? client_part(w) :
+               !(flags & DCX_PARENTCLIP) ? CLIENT_AREA | over : flags & DCX_CLIPSIBLINGS ? CLIENT_AREA | over : PARENT_AREA;
+    if (clip == (HRGN)1 || !(flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN)))
+        clip = NULL;                    /* WM_NCPAINT's 1: all of the window */
     HDC dc;
-    if (!h) {
-        /* GetDC(NULL): the whole screen, over every window */
-        dc = gdi_screen_dc(desktop->h);
-        gdi_set_vis(dc, 0, 0, &desktop->wr, 1);
-    } else
-        dc = dc_for(w, !(flags & DCX_WINDOW), NULL);
-    if (w->owndc != dc)
+    if (h && !own_of(w) && !(flags & (DCX_CACHE | DCX_USESTYLE | DCX_PARENTCLIP)))
+        return NULL;
+    if (own) {
+        int other = own->h != h;
+        if (other || (flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN))) {
+            if (own->rgn && !other)
+                DeleteObject(own->rgn);
+            own->rgn = clip;
+            if (clip && clip == w->nc_rgn) {    /* which nc_paint_update deletes */
+                own->rgn = CreateRectRgn(0, 0, 0, 0);
+                CombineRgn(own->rgn, clip, NULL, RGN_COPY);
+            }
+            own->outside = (flags & DCX_EXCLUDERGN) != 0;
+        }
+        if (own->dc && !other && w->painting && !clip)
+            dc = own->dc;               /* as BeginPaint left it */
+        else
+            dc = dc_for(w, NULL);
+        clip = own->rgn;
+    } else {
+        if (!h) {
+            /* GetDC(NULL): the whole screen, over every window */
+            dc = gdi_screen_dc(desktop->h);
+            gdi_set_vis(dc, 0, 0, &desktop->wr, 1);
+        } else
+            dc = dc_cache_for(w, part);
         gdi_reset_dc(dc);
-    if (clip && (flags & (DCX_INTERSECTRGN | DCX_EXCLUDERGN)))
-        ExtSelectClipRgn(dc, clip, flags & DCX_EXCLUDERGN ? RGN_DIFF : RGN_AND);
+        if (clip && clip != w->nc_rgn)      /* that one nc_paint_update deletes */
+            dc_keeps(dc, clip);
+    }
+    if (clip)
+        dc_region(dc, clip, own ? own->outside : (flags & DCX_EXCLUDERGN) != 0);
     gdi_cursor(mouse_x, mouse_y, 0);
     return dc;
 }
-EXPORT HDC WINAPI GetDC(HWND h) { return GetDCEx(h, NULL, 0); }
-EXPORT HDC WINAPI GetWindowDC(HWND h) { return GetDCEx(h, NULL, DCX_WINDOW); }
+EXPORT HDC WINAPI GetDC(HWND h) { return GetDCEx(h, NULL, DCX_USESTYLE); }
+EXPORT HDC WINAPI GetWindowDC(HWND h) { return GetDCEx(h, NULL, DCX_WINDOW | DCX_USESTYLE); }
 
 EXPORT int WINAPI ReleaseDC(HWND h, HDC dc)
 {
     struct wnd *w = W(gdi_dc_window(dc));
-    if (w && w->owndc == dc)
+    if (is_own(w, dc))
         return 1;
-    return DeleteDC(dc);
+    dc_leaves(dc);
+    if (!w)                             /* the window is gone, but not its class's DC */
+        for (struct cls *c = classes; c; c = c->next)
+            if (c->own.dc == dc)
+                return 0;
+    return DeleteDC(dc) && w;
+}
+
+/* A child paints before its parent has: the parent, which draws over its
+ * children, has no more to paint there (Windows 98 SE). */
+static void update_parents(struct wnd *w)
+{
+    if (!w->upd.n)
+        return;
+    struct rl l;
+    l.n = 0;
+    for (struct wnd *p = w; ISCHILD(p) && (p = p->parent) != NULL && p != desktop;) {
+        if (!p->upd.n || (p->style & WS_CLIPCHILDREN))
+            continue;
+        if (!l.n) {
+            upd_get(w, &l);
+            rl_and(&l, &w->wr);
+        }
+        upd_sub(p, &l);
+    }
 }
 
 static BOOL update_one(HWND h)
@@ -387,10 +522,11 @@ static BOOL update_one(HWND h)
     struct wnd *w = W(h);
     if (!w)
         return FALSE;
-    if (w->need_nc)
-        nc_paint(w);
-    if (!rc_empty(&w->upd) && visible_chain(w))
+    if (upd_pending(w) && visible_chain(w)) {
+        update_parents(w);
         SendMessageA(h, WM_PAINT, 0, 0);
+    } else if (w->need_nc)
+        nc_paint(w);
     return TRUE;
 }
 
@@ -413,26 +549,67 @@ EXPORT BOOL WINAPI UpdateWindow(HWND h)
     return w != NULL;
 }
 
+static void internal_walk(struct wnd *w, int on, int f)
+{
+    w->upd.internal = (unsigned char)on;
+    if (on) {
+        wake(w->tid);
+        qs_mark(w->tid, QS_PAINT);
+    }
+    if (w->iconic || (f & INV_ALONE) || ((w->style & WS_CLIPCHILDREN) && !(f & INV_ALL)))
+        return;
+    for (struct wnd *c = w->child; c; c = c->next)
+        if (ISVIS(c))
+            internal_walk(c, on, f);
+}
+
 EXPORT BOOL WINAPI RedrawWindow(HWND h, const RECT *r, HRGN rgn, UINT f)
 {
     struct wnd *w = h ? W(h) : desktop;
     if (!w)
         return FALSE;
-    RECT box, *pr = (RECT *)r;
-    if (rgn) { GetRgnBox(rgn, &box); pr = &box; }
-    if (f & RDW_INVALIDATE)
-        invalidate(w, pr, (f & RDW_ERASE) != 0, (f & RDW_ALLCHILDREN) != 0);
-    if (f & RDW_FRAME)
-        w->need_nc = 1;
-    if (f & RDW_VALIDATE)
-        ValidateRect(w->h, pr);
-    if (f & RDW_UPDATENOW) {
-        if (f & RDW_ALLCHILDREN) update_tree(w);
-        else update_one(w->h);
-    } else if (f & RDW_ERASENOW) {
-        erase_now_x(w, !(f & RDW_NOCHILDREN));  /* the frame and the background, not WM_PAINT */
+    int kids = f & RDW_NOCHILDREN ? INV_ALONE : f & RDW_ALLCHILDREN ? INV_ALL : 0;
+    if (f & RDW_INVALIDATE) {
+        struct rl l;
+        if (visible_chain(w) && inv_region(w, r, rgn, (f & RDW_FRAME) != 0, &l))
+            inv_in(w, &l, kids | (f & RDW_ERASE ? INV_ERASE : 0) | (f & RDW_FRAME ? INV_NC : 0) | (w == desktop ? INV_CUT : 0));
+    } else if (f & RDW_VALIDATE) {
+        val_window(w, r, rgn, kids);
+        if (f & RDW_NOERASE)
+            w->upd_erase = 0;
+        if (f & RDW_NOFRAME)
+            w->need_nc = 0;
     }
+    if ((f & RDW_INTERNALPAINT) && visible_chain(w))
+        internal_walk(w, 1, kids);
+    else if (f & RDW_NOINTERNALPAINT)
+        internal_walk(w, 0, kids);
+    if (f & RDW_UPDATENOW) {
+        if (f & RDW_NOCHILDREN) update_one(w->h);
+        else update_tree(w);
+    } else if (f & RDW_ERASENOW)
+        erase_now(w, (f & RDW_ALLCHILDREN) != 0);
     return TRUE;
+}
+
+static void move_children(struct wnd *w, int dx, int dy);
+
+/* what is on the screen at to, less (dx, dy), goes to to. The caret of a
+ * window in w is off meanwhile. */
+static void move_pixels(const struct rl *to, int dx, int dy, struct wnd *w)
+{
+    if (dos_screen)
+        return;
+    RECT b;
+    rl_box(to, &b);
+    int caret = caret_away(w);
+    HDC dc = gdi_screen_dc(desktop->h);
+    gdi_set_vis(dc, 0, 0, to->r, to->n);
+    gdi_cursor(mouse_x, mouse_y, 0);
+    BitBlt(dc, b.left, b.top, b.right - b.left, b.bottom - b.top, dc, b.left - dx, b.top - dy, SRCCOPY);
+    DeleteDC(dc);
+    if (caret)
+        caret_back();
 }
 
 /* One window at a time may be locked. We do not hold back its drawing
@@ -459,47 +636,119 @@ EXPORT BOOL WINAPI LockWindowUpdate(HWND h)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN upd, RECT *ur, UINT f)
+/* The rules of ScrollDC below with the window's region: what gets no
+ * pixels is to be painted, and what was to be painted moves along, too.
+ * Returns the kind of the region that is to be painted now. */
+EXPORT int WINAPI ScrollWindowEx(HWND h, int dx, int dy, const RECT *scroll, const RECT *clip, HRGN upd, RECT *ur, UINT f)
 {
     struct wnd *w = W(h);
     if (!w)
-        return FALSE;
-    RECT r;
-    rc_set(&r, 0, 0, w->cr.right - w->cr.left, w->cr.bottom - w->cr.top);
-    if (scroll) rc_and(&r, &r, scroll);
-    if (clip) rc_and(&r, &r, clip);
-    /* move what is on the screen, then repaint the uncovered strips (the
-     * visible region keeps covered parts out of the copy) */
-    HDC dc = GetDC(h);
-    BitBlt(dc, r.left + dx, r.top + dy, r.right - r.left, r.bottom - r.top, dc, r.left, r.top, SRCCOPY);
-    ReleaseDC(h, dc);
-    RECT a;
-    if (dx > 0) { a = r; a.right = a.left + dx; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
-    if (dx < 0) { a = r; a.left = a.right + dx; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
-    if (dy > 0) { a = r; a.bottom = a.top + dy; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
-    if (dy < 0) { a = r; a.top = a.bottom + dy; invalidate(w, &a, (f & SW_ERASE) != 0, 0); }
-    /* parts that were covered by other windows have no pixels to move */
-    struct rl v;
-    vis_region(w, 1, NULL, &v);
-    RECT box;
-    rl_box(&v, &box);
-    if (v.n != 1)
-        invalidate(w, &r, (f & SW_ERASE) != 0, 0);
+        return ERROR;
+    RECT from = w->cr, lim = w->cr, to, x;
+    if (clip) {
+        x = *clip;
+        rc_off(&x, w->cr.left, w->cr.top);
+        if (!rc_and(&lim, &lim, &x))
+            rc_set(&lim, 0, 0, 0, 0);
+    }
+    from = lim;
+    if (scroll) {
+        x = *scroll;
+        rc_off(&x, w->cr.left, w->cr.top);
+        if (!rc_and(&from, &from, &x))
+            rc_set(&from, 0, 0, 0, 0);
+    }
+    to = from;
+    rc_off(&to, dx, dy);
+    if (!rc_and(&to, &to, &lim))
+        rc_set(&to, 0, 0, 0, 0);
+    struct rl seen, got, want, late, m;
+    unsigned lost = rl_lost;
+    DWORD style = w->style;
+    if (f & SW_SCROLLCHILDREN)          /* they move with it: their pixels too */
+        w->style &= ~WS_CLIPCHILDREN;
+    vis_region(w, CLIENT_AREA, NULL, &seen);
+    w->style = style;
+    rl_copy(&got, &seen);
+    rl_and(&got, &from);
+    rl_off(&got, dx, dy);
+    rl_and(&got, &to);
+    rl_and_rl(&got, &seen);
+    if (rl_lost != lost)                /* not to be relied on: all is drawn */
+        got.n = 0;
+    rl_set(&want, &from);
+    rl_set(&m, &to);
+    rl_add(&want, &m);
+    rl_and_rl(&want, &seen);
+    for (int i = 0; i < got.n; i++)
+        rl_sub(&want, &got.r[i]);
+    if (got.n && (dx | dy))
+        move_pixels(&got, dx, dy, w);
+    /* what waited to be painted moves, and stays where it was */
+    late.n = 0;
+    if (w->upd.n) {
+        upd_get(w, &late);
+        rl_and(&late, &from);
+        rl_off(&late, dx, dy);
+        rl_and(&late, &to);
+        rl_add(&want, &late);
+    }
+    rl_merge(&want, 0);
     if (f & SW_SCROLLCHILDREN)
         for (struct wnd *c = w->child; c; c = c->next) {
+            if (scroll && !rc_meet(&c->wr, &from))
+                continue;
             rc_off(&c->wr, dx, dy);
             rc_off(&c->cr, dx, dy);
+            upd_shift(c, dx, dy);
+            move_children(c, dx, dy);
+            vis_gen++;
         }
-    if (ur)
-        *ur = w->upd;
-    if (upd)
-        SetRectRgn(upd, w->upd.left, w->upd.top, w->upd.right, w->upd.bottom);
-    return TRUE;
+    if (upd || ur) {
+        rl_copy(&m, &want);
+        if (w->upd.n) {
+            upd_get(w, &late);
+            rl_add(&m, &late);
+        }
+        rl_and_rl(&m, &seen);
+        rl_off(&m, -w->cr.left, -w->cr.top);
+        if (ur) {
+            rc_set(ur, 0, 0, 0, 0);
+            if (m.n)
+                rl_box(&m, ur);
+        }
+        if (upd)
+            rl_to_rgn(&m, upd);
+    }
+    if (want.n && (f & SW_INVALIDATE) && visible_chain(w))
+        inv_in(w, &want, f & SW_ERASE ? INV_ERASE : 0);
+    return want.n > 1 ? COMPLEXREGION : want.n ? SIMPLEREGION : NULLREGION;
 }
 
+/* ScrollWindow counts in the coordinates of the window's own DC, if it has
+ * one; ScrollWindowEx always in pixels (Windows 98 SE) */
 EXPORT BOOL WINAPI ScrollWindow(HWND h, int dx, int dy, const RECT *r, const RECT *c)
 {
-    return ScrollWindowEx(h, dx, dy, r, c, NULL, NULL, SW_INVALIDATE | SW_ERASE | (r ? 0 : SW_SCROLLCHILDREN));
+    struct wnd *w = W(h);
+    struct own_dc *own = w ? own_of(w) : NULL;
+    RECT pr, pc;
+    if (own && own->dc && own->h == h) {
+        POINT p[2] = { { 0, 0 }, { dx, dy } };
+        LPtoDP(own->dc, p, 2);
+        dx = p[1].x - p[0].x;
+        dy = p[1].y - p[0].y;
+        if (r) {
+            pr = *r;
+            LPtoDP(own->dc, (POINT *)&pr, 2);
+        }
+        if (c) {
+            pc = *c;
+            LPtoDP(own->dc, (POINT *)&pc, 2);
+        }
+        r = r ? &pr : NULL;
+        c = c ? &pc : NULL;
+    }
+    return ScrollWindowEx(h, dx, dy, r, c, NULL, NULL, SW_INVALIDATE | SW_ERASE | (r ? 0 : SW_SCROLLCHILDREN)) != ERROR;
 }
 
 /* Only what is inside the clip rectangle and can be seen moves. Of that
