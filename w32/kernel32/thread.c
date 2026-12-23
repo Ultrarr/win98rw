@@ -1618,9 +1618,9 @@ void k32_files_changed(void)
 
 EXPORT BOOL WINAPI DuplicateHandle(HANDLE sp, HANDLE src, HANDLE tp, LPHANDLE dst, DWORD acc, BOOL inh, DWORD opt)
 {
-    (void)sp; (void)acc; (void)inh;
+    (void)acc; (void)inh;
     struct proc *to = tp == GetCurrentProcess() ? cur : proc_of(tp);
-    if (!to) {
+    if (!to || (sp != GetCurrentProcess() && !proc_of(sp))) {
         SETERR(ERROR_INVALID_HANDLE);
         return FALSE;
     }

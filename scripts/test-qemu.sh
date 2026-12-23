@@ -56,8 +56,9 @@ want main && for p in "486 20" "pentium,mmx=on 32" "pentium3 64"; do
         input=$!
         # the main run holds every test: 112 s of 120 on main by 15.12,
         # so it gets more room than the single-test runs; 156 to 178 s on
-        # CI's machines by 23.12, whose speed differs by half
-        timeout 240 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
+        # CI's machines by 23.12, whose speed differs by half; 215 s on
+        # the slower ones since then
+        timeout 360 "$qemu" -cpu "$cpu" -m "$ram" -display none -no-reboot \
             -nic none -monitor "unix:$mon,server,nowait" -serial none \
             -audiodev wav,id=snd,path="${log%.log}.wav" -device sb16,audiodev=snd \
             -debugcon "file:$log" -device isa-debug-exit,iobase=0xf4,iosize=0x01 \
