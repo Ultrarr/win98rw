@@ -485,7 +485,7 @@ be entered only from the program's own code, and pass
 `take_turn` in [msg.c](../../w32/user32/msg.c) is the last act of a call that
 the program's own code made, so it needs no review of windows or
 callbacks: the timer could switch at the program's next instruction anyway.
-Any other call can get it the same way, after a measurement with
+Any other call can get it the same way (`USER_TURN` in [user.h](../../w32/user32/user.h)), after a measurement with
 [WNDGAP](../testing/win32.md#pauses-in-window-operations). It does nothing for
 a single long call. Not started, with the longest gap on the 486:
 
@@ -509,7 +509,8 @@ a single long call. Not started, with the longest gap on the 486:
   Left: on the screen, ellipses with `DT_NOPREFIX` and paths take 7 to 14% longer than on SE.
   Done ([#605](https://github.com/Ultrarr/win98rw/pull/605)): [2 to 12% less than on SE](../BENCH.md#drawtext-black-text).
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (77 ms
-  for 20 windows), `wsprintf` (98 ms for 3000).
+  for 20 windows), `wsprintf` (98 ms for 3000). Done ([#645](https://github.com/Ultrarr/win98rw/pull/645)): [gaps of 11–15 ms](../BENCH.md#windows-and-drawing-of-user32),
+  also for the calls that show, move, update and scroll windows.
 
 #### Left from H08d
 
@@ -565,7 +566,8 @@ does for pictures. Not started:
   every 32 KiB of a write gave the other thread a whole quantum. Left: with less than 512 KiB free the write still
   goes past the cache (5.9 s); a thread that touches swapped pages inside a system DLL keeps the CPU (0.5 s once, the shell on 8 MiB).
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
-  give the CPU away. A program that also calls GDI32 does it there.
+  give the CPU away. A program that also calls GDI32 does it there. Done ([#645](https://github.com/Ultrarr/win98rw/pull/645)): [gaps of 11–13 ms](../BENCH.md#windows-and-drawing-of-user32).
+  Left, found by the same probe on the VBE screen of QEMU: `InvertRect` of 80×30 pixels takes 0.8 ms and `DrawFocusRect` 1.15 ms, on SE 0.01 and 0.08.
 
 ## Other gaps
 

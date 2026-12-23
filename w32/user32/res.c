@@ -616,8 +616,9 @@ EXPORT BOOL WINAPI GetIconInfo(HICON h, ICONINFO *ii)
     return TRUE;
 }
 
-EXPORT BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy, UINT step, HBRUSH bg, UINT f)
+EXPORT_TURN BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy, UINT step, HBRUSH bg, UINT f)
 {
+    USER_TURN;
     struct icon *ic = I(h);
     int id = stock_id(h);
     if (!ic && !id)
@@ -681,7 +682,11 @@ EXPORT BOOL WINAPI DrawIconEx(HDC dc, int x, int y, HICON h, int cx, int cy, UIN
     return TRUE;
 }
 
-EXPORT BOOL WINAPI DrawIcon(HDC dc, int x, int y, HICON h) { return DrawIconEx(dc, x, y, h, 0, 0, 0, NULL, DI_NORMAL); }
+EXPORT_TURN BOOL WINAPI DrawIcon(HDC dc, int x, int y, HICON h)
+{
+    USER_TURN;
+    return DrawIconEx(dc, x, y, h, 0, 0, 0, NULL, DI_NORMAL);
+}
 
 EXPORT HANDLE WINAPI CopyImage(HANDLE h, UINT type, int cx, int cy, UINT f)
 {

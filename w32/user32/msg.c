@@ -92,7 +92,8 @@ static void (WINAPI *k32_wake)(DWORD);
 static DWORD (WINAPI *k32_waitmsg)(DWORD);
 static DWORD (WINAPI *k32_sendwait)(DWORD, DWORD);  /* W98RW_SendWait: wake, switch to it, wait */
 static void (WINAPI *k32_reply)(DWORD);             /* W98RW_Reply: wake and switch to it */
-static const volatile u32 *turn;                    /* W98RW_TurnAddr: the others are due */
+static const u32 not_linked = 1, no_turns = 0;
+const volatile u32 *user_owed = &not_linked;        /* W98RW_TurnAddr: the others are due; take_turn finds it the first time */
 static void (WINAPI *k32_turn)(void);               /* W98RW_TakeTurn */
 static void (WINAPI *k32_alive)(void);              /* W98RW_ThreadAlive: we look for messages */
 static BOOL (WINAPI *k32_hung)(DWORD, DWORD);       /* W98RW_ThreadHung */
@@ -111,8 +112,8 @@ static void link_wait(void)
     k32_alive = (void *)GetProcAddress(k, "W98RW_ThreadAlive");
     k32_turn = (void *)GetProcAddress(k, "W98RW_TakeTurn");
     const volatile u32 *(WINAPI *addr)(void) = (void *)GetProcAddress(k, "W98RW_TurnAddr");
-    if (addr && k32_turn)
-        turn = addr();
+    const volatile u32 *owed = addr && k32_turn ? addr() : NULL;
+    user_owed = owed ? owed : &no_turns;
     k32_hung = (void *)GetProcAddress(k, "W98RW_ThreadHung");
     k32_startuse = (void *)GetProcAddress(k, "W98RW_StartUse");
 }
@@ -133,7 +134,7 @@ BOOL k32_start_use(DWORD flag, DWORD v[2])
 void take_turn(void)
 {
     link_wait();
-    if (turn && *turn)
+    if (*user_owed)
         k32_turn();
 }
 

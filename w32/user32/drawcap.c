@@ -95,15 +95,17 @@ static BOOL draw(HDC dc, const RECT *rc, HFONT font, HICON ic, LPCSTR text, int 
     return ok;
 }
 
-EXPORT BOOL WINAPI DrawCaption(HWND h, HDC dc, const RECT *r, UINT f)
+EXPORT_TURN BOOL WINAPI DrawCaption(HWND h, HDC dc, const RECT *r, UINT f)
 {
+    USER_TURN;
     struct wnd *w = W(h);
     return draw(dc, r, NULL, w ? mdi_icon(w) : NULL, w ? w->text : NULL, !w, f);
 }
 
 /* the same with a font, an icon or a text of the caller's */
-EXPORT BOOL WINAPI DrawCaptionTempA(HWND h, HDC dc, const RECT *r, HFONT font, HICON ic, LPCSTR text, UINT f)
+EXPORT_TURN BOOL WINAPI DrawCaptionTempA(HWND h, HDC dc, const RECT *r, HFONT font, HICON ic, LPCSTR text, UINT f)
 {
+    USER_TURN;
     struct wnd *w = W(h);
     return draw(dc, r, font, ic ? ic : w ? mdi_icon(w) : NULL, text ? text : w ? w->text : NULL, !w && !ic, f);
 }

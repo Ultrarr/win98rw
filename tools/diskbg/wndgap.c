@@ -278,6 +278,79 @@ static int chars_printf(void)
     return n > 0;
 }
 
+/* drawing calls of USER32, each kind in a loop */
+static int draw_fills(void)
+{
+    RECT r = { 10, 10, 40, 30 };
+    int ok = 1;
+    for (int i = 0; i < 2000; i++)
+        ok &= FillRect(dc, &r, (HBRUSH)(COLOR_BTNFACE + 1)) != 0;
+    return ok;
+}
+static int draw_frames(void)
+{
+    RECT r = { 10, 10, 90, 40 };
+    HBRUSH b = GetSysColorBrush(COLOR_WINDOWFRAME);
+    int ok = 1;
+    for (int i = 0; i < 500; i++)
+        ok &= FrameRect(dc, &r, b) && InvertRect(dc, &r) && DrawFocusRect(dc, &r);
+    return ok;
+}
+static int draw_edges(void)
+{
+    int ok = 1;
+    for (int i = 0; i < 500; i++) {
+        RECT r = { 10, 10, 90, 40 };
+        ok &= DrawEdge(dc, &r, EDGE_RAISED, BF_RECT) && DrawFrameControl(dc, &r, DFC_BUTTON, DFCS_BUTTONPUSH);
+    }
+    return ok;
+}
+static int draw_labels(void)
+{
+    RECT r = { 10, 10, 200, 30 };
+    int ok = 1;
+    for (int i = 0; i < 500; i++)
+        ok &= DrawTextA(dc, "A label of a control", -1, &r, DT_SINGLELINE | DT_VCENTER) > 0;
+    return ok;
+}
+static int draw_tabs(void)
+{
+    int ok = 1;
+    for (int i = 0; i < 300; i++)
+        ok &= TabbedTextOutA(dc, 10, 10, "Name\tSize\tDate", 14, 0, NULL, 10) != 0;
+    return ok;
+}
+static int draw_icons(void)
+{
+    HICON h = LoadIconA(NULL, (LPCSTR)IDI_EXCLAMATION);
+    int ok = 1;
+    for (int i = 0; i < 300; i++)
+        ok &= DrawIcon(dc, 10, 10, h);
+    return ok;
+}
+static int draw_states(void)
+{
+    int ok = 1;
+    for (int i = 0; i < 200; i++)
+        ok &= DrawStateA(dc, NULL, NULL, (LPARAM)"Disabled", 0, 10, 10, 0, 0, DST_TEXT | DSS_DISABLED);
+    return ok;
+}
+static int kids_loop(void)                  /* made and destroyed, never painted */
+{
+    for (int i = 0; i < 200; i++)
+        DestroyWindow(make("BUTTON", WS_CHILD, 0, 0, 56, 24, top));
+    return 1;
+}
+static int win_show(void)
+{
+    HWND h = make("WndGap", WS_POPUP, 100, 100, 300, 200, top);
+    for (int i = 0; i < 40; i++) {
+        ShowWindow(h, SW_SHOWNA);
+        ShowWindow(h, SW_HIDE);
+    }
+    return DestroyWindow(h);
+}
+
 static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "edit-set", edit_set }, { "edit-paint", edit_show }, { "edit-wrap", edit_wrap }, { "edit-type-20", edit_type },
     { "edit-get", edit_get },
@@ -290,6 +363,9 @@ static const struct op { const char *name; int (*fn)(void); } ops[] = {
     { "win-find-1000", win_find },
     { "msg-send-5000", msg_send }, { "msg-post-2000", msg_post }, { "menu-300", menu_make },
     { "chars-upper-256k", chars_upper }, { "chars-oem-256k", chars_oem }, { "wsprintf-3000", chars_printf },
+    { "draw-fill-2000", draw_fills }, { "draw-frame-500", draw_frames }, { "draw-edge-500", draw_edges },
+    { "draw-label-500", draw_labels }, { "draw-tabs-300", draw_tabs }, { "draw-icon-300", draw_icons },
+    { "draw-state-200", draw_states }, { "kids-loop-200", kids_loop }, { "win-show-40", win_show },
 };
 #define NOPS (sizeof ops / sizeof ops[0])
 static DWORD alone[NOPS];

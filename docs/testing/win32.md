@@ -1391,12 +1391,12 @@ its copy in `C:\`. Results: [pauses](../BENCH.md#h08b-text-conversions),
 
 `make CPU=486 B=build images build/WNDGAP.EXE`, then `scripts/wndgap.sh`,
 about 20 s, with the settings of `callgap.sh`.
-[WNDGAP](../../tools/diskbg/wndgap.c) runs 30 USER32 operations alone and
+[WNDGAP](../../tools/diskbg/wndgap.c) runs 39 USER32 operations alone and
 then next to a busy peer process: texts in an EDIT control, a list of
-1000 strings, 100 controls, whole windows, messages, text functions. For each it
+1000 strings, 100 controls, whole windows, messages, text functions, drawing. For each it
 prints the time alone and in company, the longest gap of the peer and the
 lateness of a 10 ms timer. Require `WNDGAP done`. It also runs from StartUp on
-Windows 98 SE, with its copy in `C:\`. [Results](../BENCH.md#h08c-sendmessage).
+Windows 98 SE, with its copy in `C:\`. Results: [messages](../BENCH.md#h08c-sendmessage), [windows and drawing](../BENCH.md#windows-and-drawing-of-user32).
 
 GUITEST checks 242–245 ([sends.c](../../tests/guitest/sends.c)) run next to a
 computing thread and one that wakes every millisecond. A program that only sends
@@ -1408,6 +1408,13 @@ order and results are compared with fixed ones, which Windows 98 SE gives too:
 `make build/SENDTEST.EXE` builds these checks alone, since GUITEST does not
 load there. A kernel built with `CC='gcc -DTURN_ALWAYS'` gives the CPU away at
 every return from `SendMessage`. Require `test-user32` to pass with it.
+
+GUITEST checks 276–278 ([turns.c](../../tests/guitest/turns.c)) do the same for windows and drawing. Loops
+of one call each (`CreateWindowEx` with `DestroyWindow`, `wsprintf`, `FillRect`, `DrawText`, `DrawEdge`) have to let a
+computing thread run. Then two threads at once make, move, show and destroy windows, and each round's messages
+must be those of a thread alone, as must the pixels of a picture of USER32's drawing calls.
+`PROBE=TURNTEST scripts/wndgap.sh` runs these checks alone (`make build/TURNTEST.EXE`), and so does StartUp on
+Windows 98 SE, which prints the same line of messages. Require `TURNTEST done`.
 
 ### Windows placed in a batch
 

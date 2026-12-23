@@ -27,8 +27,9 @@ static int put_num(WCHAR *t, unsigned v, int base, int upper, int prec)
     return k;
 }
 
-EXPORT int WINAPI wvsprintfW(LPWSTR out, LPCWSTR f, va_list ap)
+EXPORT_TURN int WINAPI wvsprintfW(LPWSTR out, LPCWSTR f, va_list ap)
 {
+    USER_TURN;
     WCHAR *o = out;
     const int max = 1024;
     for (; *f && o - out < max - 1; f++) {
@@ -106,8 +107,9 @@ EXPORT int WINAPI wvsprintfW(LPWSTR out, LPCWSTR f, va_list ap)
     return (int)(o - out);
 }
 
-EXPORT int WINAPIV wsprintfW(LPWSTR out, LPCWSTR f, ...)
+EXPORT_TURN int WINAPIV wsprintfW(LPWSTR out, LPCWSTR f, ...)
 {
+    USER_TURN;
     va_list ap;
     va_start(ap, f);
     int r = wvsprintfW(out, f, ap);
@@ -403,8 +405,9 @@ EXPORT BOOL WINAPI DrawAnimatedRects(HWND h, int id, const RECT *from, const REC
     return TRUE;
 }
 
-EXPORT BOOL WINAPI PaintDesktop(HDC dc)
+EXPORT_TURN BOOL WINAPI PaintDesktop(HDC dc)
 {
+    USER_TURN;
     RECT r;
     if (GetClipBox(dc, &r) == ERROR)
         return FALSE;

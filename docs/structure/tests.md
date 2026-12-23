@@ -137,6 +137,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | DRAWSUM | [drawsum.c](../../tools/diskbg/drawsum.c) | [sums of random drawing](../testing/win32.md#speed-of-lists-and-curves), equal in two builds of GDI32 that draw the same |
 | PAINTTEST | [paints.c](../../tests/guitest/paints.c) | GUITEST's checks of drawing while others take the CPU alone, for Windows 98 too |
 | SENDTEST | [sends.c](../../tests/guitest/sends.c) | GUITEST's checks of `SendMessage` alone, for Windows 98 too |
+| TURNTEST | [turns.c](../../tests/guitest/turns.c) | GUITEST's checks of [windows and USER32's drawing](../testing/win32.md#pauses-in-window-operations) while others take the CPU alone, for Windows 98 too |
 | DEFERTST | [defer.c](../../tests/guitest/defer.c) | GUITEST's checks of [`DeferWindowPos`](../testing/win32.md#windows-placed-in-a-batch) alone, for Windows 98 too |
 | EDITTEST | [edits.c](../../tests/guitest/edits.c) | GUITEST's check of [an EDIT control's lines](../testing/win32.md#lines-of-an-edit-control) alone, for Windows 98 too; prints them |
 | FIELDTST | [fields.c](../../tests/guitest/fields.c) | GUITEST's check of [an EDIT control's messages](../testing/win32.md#messages-of-an-edit-control) alone, for Windows 98 SE too; prints every record |

@@ -481,9 +481,10 @@ static void state_content(HDC dc, UINT kind, DRAWSTATEPROC fn, LPARAM lp, WPARAM
     }
 }
 
-EXPORT BOOL WINAPI DrawStateA(HDC dc, HBRUSH br, DRAWSTATEPROC fn, LPARAM lp, WPARAM wp,
+EXPORT_TURN BOOL WINAPI DrawStateA(HDC dc, HBRUSH br, DRAWSTATEPROC fn, LPARAM lp, WPARAM wp,
                               int x, int y, int cx, int cy, UINT flags)
 {
+    USER_TURN;
     UINT kind = flags & 0x000F, st = flags & 0x7FF0;
     if (!cx || !cy) {
         if (kind == DST_TEXT || kind == DST_PREFIXTEXT) {

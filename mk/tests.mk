@@ -377,6 +377,11 @@ $(B)/SENDTEST.EXE: tests/guitest/sends.c tests/guitest/guitest.h
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DSENDS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
 
+# and its checks of windows and drawing beside busy threads
+$(B)/TURNTEST.EXE: tests/guitest/turns.c tests/guitest/guitest.h
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -DTURNS_MAIN -e _start@0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # GUITEST's checks of DeferWindowPos alone, for Windows 98 too
 $(B)/DEFERTST.EXE: tests/guitest/defer.c tests/guitest/guitest.h
 	@mkdir -p $(B)

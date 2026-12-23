@@ -28,6 +28,9 @@ void test_hung(HWND w);
 /* sends.c */
 void test_sends(void);
 
+/* turns.c */
+void test_turns(void);
+
 /* defer.c */
 void test_defer(void);
 
