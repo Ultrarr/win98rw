@@ -4225,6 +4225,39 @@ The longest gaps, ms.
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
   heap on main and on the change with the distribution's compiler and QEMU 8.2.2. Not run: a GD5429 on 86Box, a physical 486.
 
+### Lines of an EDIT control
+
+A multi-line EDIT control broke its whole text into lines again after every
+change, and drew all its visible lines. Now it finds only the lines around the change again,
+up to the first one that starts at the same character as before, and moves the
+starts of the rest (`lines_changed` in [edit.c](../w32/user32/edit.c)). It draws the lines
+that changed, and the ones below when their number changed. The loop over the
+characters is shorter, and `memmove` towards higher addresses copies dwords.
+[wndgap.sh](../scripts/wndgap.sh), main `e10c972` and the change, 486 with 20 MiB, one run each, ms.
+SE is from the [H08c run](#h08c-sendmessage).
+
+| Operation | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE |
+|---|---:|---:|---:|---:|---:|---:|
+| 20 characters typed into 30000 | 1455 | 67 | 138 | 74 | 13 | 59 |
+| 30000 characters set as the text | 69 | 33 | 199 | 71 | 34 | 107 |
+| The control made narrower and wider again | 128 | 56 | 467 | 66 | 30 | 113 |
+| 1000 strings into a sorted list | 1838 | 1493 | 592 | 22 | 22 | 113 |
+
+- **The same lines.** 720000 random edits with random character widths gave the same table
+  as breaking the whole text (a program on the build machine, with the control's code). GUITEST does
+  [1200 with pixels](testing/win32.md#lines-of-an-edit-control).
+- **SE's line breaks.** The [same probe on SE](testing/win32.md#lines-of-an-edit-control) showed a difference
+  main had too. Any number of blanks could hang over the right edge. On SE one blank or
+  tab does, after a word, and further ones start the next line. A blank before the end of the
+  paragraph or text starts none. With that rule all 1200 texts break as on SE.
+- **Not copied from SE.** When a blank splits the first word of a line and its
+  first part would fit on the line before, SE sometimes leaves the line as it was. The same text set anew
+  breaks differently there. Ours does not depend on how the text came about.
+- **Cost.** USER32 is 1 KiB larger in its file and 4 KB more memory is in use at the desktop. Boot took 2.92 s on
+  both builds (medians of five, 2.8–6.2 s with the host's load). The other [bench](#how-we-measure) rows on the 486
+  changed by less than 1%.
+- **Compatibility.** `test-user32` passes on the 486. Not run: a physical 486.
+
 ### H03 reads before the loader lock
 
 The loader itself still lets nobody run while it waits for the disk.

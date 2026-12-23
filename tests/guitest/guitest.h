@@ -31,6 +31,9 @@ void test_sends(void);
 /* paints.c */
 void test_paints(void);
 
+/* edits.c */
+void test_edits(HWND parent);
+
 /* dde.c */
 void dde_child_main(HINSTANCE inst);
 void test_dde(void);
