@@ -373,6 +373,7 @@ const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y)
 
 static void begin(struct dc *d)
 {
+    d->s->drawn++;
     if (d->s->is_screen) {
         cursor_hide();
         drv_sync();

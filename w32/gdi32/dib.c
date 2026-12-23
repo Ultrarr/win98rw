@@ -59,6 +59,7 @@ void surf_free(struct surf *s)
 {
     if (!s || s == &screen)
         return;
+    drv_dev_forget(s);
     if (s->owned == SURF_PAGES)
         VirtualFree(s->bits, 0, MEM_RELEASE);
     else if (s->owned)
@@ -146,6 +147,7 @@ static void ddb_copy(struct surf *s, void *buf, LONG n, int to_surf)
 {
     int wb = ((s->w * s->bpp + 15) / 16) * 2;
     u8 *b = buf;
+    s->drawn += (u32)to_surf;
     for (int y = 0; y < s->h && (y + 1) * wb <= n; y++) {
         if (to_surf)
             memcpy(s->bits + y * s->pitch, b + y * wb, (unsigned)wb);
@@ -498,10 +500,12 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
     if (b->is_screen)
         wait = 0;
     struct part part = { 0 };
+    b->drawn++;
     while ((part.rows = convert_rows(b, to, &s, part.rows, s.h, wait)) < s.h) {
         if (!part_turn(&part, NULL, NULL, hb))
             break;
         b = bmp(hb);
+        b->drawn++;
     }
     return (int)lines;
 }

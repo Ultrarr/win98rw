@@ -1023,10 +1023,48 @@ in all 16 raster operations of a pen:
   line to the left also gets its end point. SE's pictures have these pixels, and so do ours. CIRRUSMM.DRV
   gives all lines to the engine: the GD5429 has no line engine. The
   [3dfx chips](3dfx.md#6-lines) decide a tie towards the line's start.
-- Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens, ellipses and arcs stay in GDI32.
+- Where the driver does not draw lines, level and upright ones are fills. Dashed and wide pens and arcs stay in GDI32.
+
+### Rectangles and ellipses through the driver
+
+`Rectangle` and `Ellipse` (and `RoundRect` whose corners make it one) go to `Output` whole, with a solid pen one
+pixel wide or none and a solid or 8×8 brush or none, in all 16 raster operations:
+
+- The call is `OS_RECTANGLE` (6) or `OS_ELLIPSE` (7) with two points, once for each visible rectangle. A
+  rectangle ends before its second point, an ellipse on it, so GDI32 gives the ellipse right − 1, bottom − 1.
+- A missing pen is a null pointer. A missing brush may be one too by the DDK, but CIRRUSMM.DRV then fills a
+  rectangle with the last pattern, so GDI32 gives a realized hollow brush (BS_HOLLOW). Other pens and brushes are those of the lines and fills.
+- A driver that leaves them to the engine is not asked any more after four in a row, as for lines.
+- On the S3 the pictures are SE's, also the corners of a rectangle in XOR and NOT, which the CPU's
+  loop drew once and the chip draws twice. Other round rectangles stay in GDI32.
+
+### Bitmaps in video memory
+
+A driver with RC_DEVBITS (8000h) in its raster caps keeps device bitmaps in the video memory behind the screen. The
+chip copies from them, with any raster operation, in the time of one call. The DDK's `RealizeObject` makes them:
+
+- Style 5 (`OBJ_PBITMAP`) with a type 0 BITMAP without bits as the input. Without an output it returns the
+  size, 0 or 80000000h if it does not want such a bitmap. S3MM.DRV refuses 8×8 and returns the room for the pixels
+  too, in case they do not get into video memory. Those pages are never touched.
+- S3MM.DRV fills in a DIBENGINE (type 5250h). GDI32 uses it only if its selector and pitch are the
+  screen's, and writes the pixels at its bits offset itself. Style −5 deletes it.
+- `BitBlt` takes it as the source like a bitmap in memory. From one in memory S3MM.DRV leaves every `BitBlt` to the
+  engine, so GDI32 does not hand it those.
+
+GDI32's bitmaps stay in system memory, unlike SE's, where programs' drawing goes to them in
+video memory. A bitmap gets a copy there when it has been drawn from for as many pixels as it has, more than once, without
+a change in between; `begin` and the calls that set bits count the changes. Up to 32 copies of up to 1024×1024 pixels
+are kept, DIB sections never get one. What an operation other than SRCCOPY draws just once, or in another format, goes
+through a bitmap of 256×64 pixels kept for that, since reading the screen over the bus is what
+takes the time. Under 160 bytes the CPU draws. Monochrome sources too, and all of it if the engine
+did four of an operation in a row, at 24 and 32 bpp, and with a banked frame buffer (the GD5429).
+
+DirectDraw uses the same video memory. From the first DirectDraw call of a program until that program ends there are no
+bitmaps there, nor over a mode change or while a DOS program has the screen. S3MM.DRV itself stops making them at
+`DDCREATEDRIVEROBJECT` and starts again when it hears `DestroyDriver` ([ddhal.md](ddhal.md)).
 
 HALTEST compares 240 fills on W16DISP.DRV's screen, which leaves them all to
-the engine, and 40 pictures of lines with the same in a memory bitmap, at 8 and 16 bpp. The chips are
+the engine, 40 pictures of lines and 48 from bitmaps, also in the video memory that W16DISP.DRV gives, with the same in a memory bitmap, at 8 and 16 bpp. The chips are
 checked with [SCRPAINT](../testing/gd5429.md#fills-inversions-patterns-and-stretches).
 
 ### Changing the desktop depth

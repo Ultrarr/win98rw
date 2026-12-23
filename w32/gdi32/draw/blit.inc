@@ -957,6 +957,76 @@ static void stretch_put(struct dc *dd, int x, int y, int n, const struct rop *ro
     }
 }
 
+/* Unscaled blits onto the screen of a Windows 98 display driver whose chip
+ * draws from video memory (drvbmp.c). For fewer bytes the CPU is as quick. */
+#define DEVICE_BYTES 160
+
+/* The visible part of the blit that comes from pixels src has; how many */
+static int blit_seen(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, int sx, int sy, RECT *full)
+{
+    RECT to;
+    rc_set(&to, imax(dx, dx - sx), imax(dy, dy - sy), imin(dx + dw, dx - sx + src->w), imin(dy + dh, dy - sy + src->h));
+    return rc_and(full, &to, &dd->eff.box) ? (full->right - full->left) * (full->bottom - full->top) : 0;
+}
+
+static void blit_device(struct dc *dd, const RECT *full, struct devbmp *b, int ox, int oy, u32 code)
+{
+    for (int i = 0; i < dd->eff.n; i++) {
+        RECT x;
+        if (rc_and(&x, full, &dd->eff.r[i]))
+            drv_dev_blt(b, &x, x.left - ox, x.top - oy, code);
+    }
+}
+
+/* From the bitmap's copy there; 0: it has none */
+static int blit_cached(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, int sx, int sy, u32 code)
+{
+    RECT full;
+    int n = blit_seen(dd, dx, dy, dw, dh, src, sx, sy, &full);
+    if (n * (src->bpp / 8) < DEVICE_BYTES)
+        return 0;
+    struct devbmp *b = drv_cached(src, n, code);
+    if (!b)
+        return 0;
+    cursor_hide();
+    blit_device(dd, &full, b, dx - sx, dy - sy, code);
+    return 1;
+}
+
+/* An operation that would read the screen: the source goes to video memory
+ * first, a piece at a time, as pixels of the screen's. After begin. */
+static int blit_scratch(struct dc *dd, int dx, int dy, int dw, int dh, const struct blit_conv *c, int sx, int sy, u32 code)
+{
+    RECT full, x;
+    int w, h, bypp = dd->s->bpp / 8;
+    struct surf *v;
+    struct devbmp *b;
+    if (blit_seen(dd, dx, dy, dw, dh, c->src, sx, sy, &full) * bypp < DEVICE_BYTES || !(b = drv_scratch(&v, &w, &h)))
+        return 0;
+    for (x.top = full.top; x.top < full.bottom; x.top = x.bottom) {
+        x.bottom = imin(x.top + h, full.bottom);
+        for (x.left = full.left; x.left < full.right; x.left = x.right) {
+            x.right = imin(x.left + w, full.right);
+            drv_sync();
+            for (int y = x.top; y < x.bottom; y++) {
+                int from = sx + x.left - dx, n = x.right - x.left;
+                if (c->raw) {
+                    memcpy(row(v, y - x.top), row(c->src, sy + y - dy) + from * bypp, (unsigned)(n * bypp));
+                    continue;
+                }
+                u32 px[ROW_CHUNK];
+                for (int i = 0, k; i < n; i += k) {
+                    k = imin(n - i, ROW_CHUNK);
+                    conv_row(c, sy + y - dy, from + i, k, px);
+                    px_row_put(v, y - x.top, i, k, px);
+                }
+            }
+            blit_device(dd, &x, b, x.left, x.top, code);
+        }
+    }
+    return 1;
+}
+
 /* src (may be the same surface as dd's) at sx..sx+sw, stretched to dx..dx+dw
  * on dd (all surface coordinates; negative sizes mirror) */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -999,6 +1069,12 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
             }
         }
     }
+    int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
+              (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
+    int device = ds->is_screen && !src->is_screen && dw == sw && dh == sh && !fx && !fy && !(part && part->rows) &&
+                 (long long)dw * dh * (ds->bpp / 8) >= DEVICE_BYTES && drv_can_src(code);
+    if (device && raw && blit_cached(dd, dx, dy, dw, dh, src, sx, sy, code))
+        return;
     begin(dd);
     if (src->is_screen && !ds->is_screen)
         cursor_hide();
@@ -1006,8 +1082,6 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
     /* the source pixel -> destination pixel table for palette sources */
     u32 map[256];
     int use_map = src->bpp <= 8;
-    int raw = (src->bpp == ds->bpp && src->bpp <= 8 && src->pal_is_screen && ds->pal_is_screen) ||
-              (src->bpp == ds->bpp && src->bpp > 8 && src->gmask == ds->gmask);
     /* a DC with a palette of its own: the source's colours as that
      * palette realized shows them */
     int own = ds->bpp == 8 && ds->pal_is_screen && !src->pal_is_screen && src->bpp > 1 &&
@@ -1055,6 +1129,8 @@ void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struc
         mono_table(halves, ds->bpp / 8, map);
         conv.mono = halves;
     }
+    if (device && rows && code != 0xCC && !conv.mono && blit_scratch(dd, dx, dy, dw, dh, &conv, sx, sy, code))
+        return;
     /* Whole rows that are copied are quick; the others come in bands. On
      * one surface the rows go in the order in which none reads what
      * another one wrote, and so they do in bands if there is one
