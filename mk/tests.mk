@@ -777,16 +777,25 @@ $(B)/IFSTEST.VXD: tests/ifstest.asm tests/ifstest.c tools/mkvxd.py tools/vxd.ld
 		$(B)/ifstest/ifstesta.o $(B)/ifstest/ifstest.o $(LIBGCC32)
 	python3 tools/mkvxd.py $(B)/ifstest/ifstest.elf $@ IFSTEST
 
-# SVCTEST.VXD and SVCTEST.COM: VMM services of the driver packs' sound and
-# display VxDs, on win98rw and on Windows 98 SE (tests/svctest)
-$(B)/SVCTEST.VXD: tests/svctest/vxd.asm tests/svctest/svctest.c tools/mkvxd.py tools/vxd.ld
+# SVCTEST and DEVTEST (.VXD, .COM): services of the VMM and of the devices
+# next to it that the driver packs' sound and display VxDs call, on win98rw
+# and on Windows 98 SE (tests/svctest)
+# $(1) = the VxD, $(2) = its assembly part, $(3) = its C part
+define SVCVXD
+$(B)/$(1).VXD: tests/svctest/$(2).asm tests/svctest/$(3).c tests/svctest/svc.inc tests/svctest/svc.h tools/mkvxd.py tools/vxd.ld
 	@mkdir -p $(B)/svctest
-	$(NASM) -f elf32 -w+all -o $(B)/svctest/vxd.o tests/svctest/vxd.asm
-	$(CC) $(TESTVXD_FLAGS) -Os -c -o $(B)/svctest/svctest.o tests/svctest/svctest.c
-	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/svctest/svctest.elf \
-		$(B)/svctest/vxd.o $(B)/svctest/svctest.o $(LIBGCC32)
-	python3 tools/mkvxd.py $(B)/svctest/svctest.elf $@ SVCTEST
+	$(NASM) -f elf32 -w+all -I tests/svctest/ -o $(B)/svctest/$(2)a.o tests/svctest/$(2).asm
+	$(CC) $(TESTVXD_FLAGS) -Os -c -o $(B)/svctest/$(3).o tests/svctest/$(3).c
+	$(LD) -m elf_i386 -q -z noexecstack --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/svctest/$(3).elf \
+		$(B)/svctest/$(2)a.o $(B)/svctest/$(3).o $(LIBGCC32)
+	python3 tools/mkvxd.py $(B)/svctest/$(3).elf $$@ $(1)
+endef
+$(eval $(call SVCVXD,SVCTEST,vxd,svctest))
+$(eval $(call SVCVXD,DEVTEST,dev,devtest))
 $(B)/SVCTEST.COM: tests/svctest/dos.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -o $@ $<
+$(B)/DEVTEST.COM: tests/svctest/devdos.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
 

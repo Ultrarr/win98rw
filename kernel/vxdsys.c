@@ -9,6 +9,7 @@
  * What SHELL does at application time and the messages it posts are in
  * appy.c. System broadcasts do not reach ring 0. */
 #include "vmmint.h"
+#include "kfs.h"
 
 #define TAB_FN(tab, n, fn) ((tab)[n] = (u32)(fn))
 
@@ -184,6 +185,86 @@ static void w32_close(struct sregs *f) { f->eax = event_of(f->eax) != NULL; }
 /* one identity per VM (our choice: processes are KERNEL32's, ring 3) */
 static void w32_process(struct sregs *f) { f->eax = vmm_handle(vm_cur); }
 
+/* _VWIN32_WaitSingleObject and WaitMultipleObjects on ring-0 event
+ * handles. In a callback at application time the other threads run
+ * meanwhile. Elsewhere the caller keeps the processor, as in
+ * Wait_Semaphore: an interrupt or an event of the VMM's signals the
+ * object, and a wait without end that nothing ends gives up after 30 s
+ * (our choice). There are no ring-3 APCs, so an alertable wait is one
+ * like any other. */
+#define WAIT_TIMEOUT 0x102u
+#define WAIT_FAILED 0xFFFFFFFFu
+#define WAIT_GIVE_UP_MS 30000u
+#define WAIT_MAX 64u
+
+static u32 wait_events(const u32 *h, u32 n, int all, u32 ms)
+{
+    u32 start = vtd_ms();
+    if (!n || n > WAIT_MAX)
+        return WAIT_FAILED;
+    for (u32 i = 0; i < n; i++)
+        if (!event_of(h[i]))
+            return WAIT_FAILED;
+    for (;;) {
+        u32 set = 0, first = n;
+        for (u32 i = 0; i < n; i++)
+            if (event_of(h[i]) && event_of(h[i])[2]) {
+                set++;
+                if (first == n)
+                    first = i;
+            }
+        if (all ? set == n : set != 0) {
+            for (u32 i = 0; i < n; i++) {
+                u8 *e = event_of(h[i]);
+                if (e && !e[1] && (all || i == first))
+                    e[2] = 0;           /* one waiter takes an automatic event */
+            }
+            return all ? 0 : first;
+        }
+        u32 gone = vtd_ms() - start;
+        if (gone >= ms && ms != ~0u)
+            return WAIT_TIMEOUT;
+        if (appy_sleep(ms - gone < 10 ? ms - gone : 10))
+            continue;
+        if (gone > WAIT_GIVE_UP_MS) {
+            kprintf("vwin32: a wait for event %x that nothing signals\n", h[0]);
+            return WAIT_FAILED;
+        }
+        u32 fl;
+        vm_tick_waits();
+        __asm__ volatile("pushfl; popl %0; sti; hlt; cli" : "=r"(fl) :: "memory");
+        vmmev_run_blocked();            /* what signals it may be an event */
+        if (fl & EFL_IF)
+            __asm__ volatile("sti");
+    }
+}
+
+/* EBX = handle, EDX = ms */
+static void w32_wait(struct sregs *f) { f->eax = wait_events(&f->ebx, 1, 0, f->edx); }
+
+/* ECX = how many, ESI = the handles, EDX = ms, AH nonzero: all of them */
+static void w32_wait_multiple(struct sregs *f)
+{
+    f->eax = wait_events((const u32 *)f->esi, f->ecx, (f->eax >> 8 & 0xFF) != 0, f->edx);
+}
+
+/* VWIN32_SysErrorBox: EBX -> VSEB. In a callback at application time the
+ * box waits for the user. Elsewhere nothing of ring 3 can run before the
+ * VxD returns: the box comes up later, and the answer is its default
+ * button at once (our choice). */
+struct vseb { u32 resp; u16 b[3]; const char *caption, *text; } __attribute__((packed));
+
+static void w32_error_box(struct sregs *f)
+{
+    struct vseb *s = (struct vseb *)f->ebx;
+    u16 b[3] = { s->b[0], s->b[1], s->b[2] };
+    sh_log((u32)s->text, (u32)s->caption);
+    int r = appy_error_box(b, s->caption, s->text);
+    if (r < 0)
+        r = b[1] & 0x8000 ? 2 : b[0] & 0x8000 ? 3 : 1;
+    f->eax = s->resp = (u32)r;
+}
+
 struct ddb vwin32_ddb = { .req_device = 0x2A, .name = "VWIN32  " };
 static u32 vwin32_tab[29];
 
@@ -231,6 +312,33 @@ static void vtd_delay(struct sregs *f)
     u64 end = vtd_counts() + us + us / 5 + 1;    /* 1.193 counts a microsecond */
     while (vtd_counts() < end)
         __asm__ volatile("pause");
+}
+
+/* VTD_Disable_Trapping and Enable_Trapping (EBX = VM): between them a VM
+ * may have the timer's ports for itself. The ports stay the kernel's (our
+ * choice): what the VM reads and writes there works as before, a little
+ * slower. The calls are counted, and an Enable too many does no harm. */
+static u16 vtd_untrapped[MAX_VMS];
+static void vtd_disable_trap(struct sregs *f)
+{
+    struct vm *v = vmm_vm_of(f->ebx);
+    if (v)
+        vtd_untrapped[v->id - 1]++;
+}
+
+static void vtd_enable_trap(struct sregs *f)
+{
+    struct vm *v = vmm_vm_of(f->ebx);
+    if (v && vtd_untrapped[v->id - 1])
+        vtd_untrapped[v->id - 1]--;
+}
+
+/* VTD_Get_Date_And_Time: EDX = days since 1980, EAX = ms since midnight */
+static void vtd_date(struct sregs *f)
+{
+    u32 ms, s = kfs_clock_ms(&ms);
+    f->edx = s / 86400;
+    f->eax = s % 86400 * 1000 + ms;
 }
 
 struct ddb vtd_ddb = { .req_device = 0x05, .name = "VTD     " };
@@ -425,6 +533,7 @@ void vxdsys_services(void)
     vmm_builtin(&shell_ddb, shell_tab, sizeof shell_tab / 4, shell, sizeof shell / sizeof shell[0]);
     appy_init();
     TAB_FN(shell_tab, 0x06, appy_post);         /* _SHELL_PostMessage */
+    TAB_FN(shell_tab, 0x07, appy_execute);      /* _SHELL_ShellExecute */
     TAB_FN(shell_tab, 0x0D, appy_available);    /* _SHELL_QueryAppyTimeAvailable */
     TAB_FN(shell_tab, 0x0E, appy_call);         /* _SHELL_CallAtAppyTime */
     TAB_FN(shell_tab, 0x0F, appy_cancel);       /* _SHELL_CancelAppyTimeEvent */
@@ -444,7 +553,10 @@ void vxdsys_services(void)
         { 0x0D, w32_process },
         { 0x0E, w32_set_event },
         { 0x10, w32_reset_event },
+        { 0x11, w32_wait },
+        { 0x12, w32_wait_multiple },
         { 0x14, w32_close },
+        { 0x1A, w32_error_box },
     };
     vmm_builtin(&vwin32_ddb, vwin32_tab, sizeof vwin32_tab / 4, vwin32, sizeof vwin32 / sizeof vwin32[0]);
     TAB_FN(vwin32_tab, 0x02, sh_void);  /* _VWIN32_QueueUserApc: no ring-3 APCs (our choice) */
@@ -454,7 +566,10 @@ void vxdsys_services(void)
         { 0x02, vtd_period },
         { 0x03, vtd_begin_min },
         { 0x04, sh_ok },                /* VTD_End_Min_Int_Period */
+        { 0x05, vtd_disable_trap },
+        { 0x06, vtd_enable_trap },
         { 0x07, vtd_real_time },
+        { 0x08, vtd_date },
         { 0x0A, vtd_delay },
     };
     vmm_builtin(&vtd_ddb, vtd_tab, sizeof vtd_tab / 4, vtd, sizeof vtd / sizeof vtd[0]);

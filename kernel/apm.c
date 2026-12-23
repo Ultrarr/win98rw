@@ -40,6 +40,7 @@
 #include "bootinfo.h"
 #include "kfs.h"
 #include "ifs.h"
+#include "vmmint.h"
 #include "settings.h"
 #include "../common/vendor/platform.h"
 #pragma GCC optimize("Os")         /* rarely called: size matters */
@@ -50,7 +51,6 @@
 #define SEL_APM16 0x68
 #define SEL_APMDS 0x70
 
-struct apm_regs { u32 eax, ebx, ecx, edx, esi, edi; };
 u32 apm_bios_call(struct apm_regs *r);      /* apmcall.asm: EFLAGS after */
 struct { u32 off; u16 sel; } PACKED apm_entry;
 
@@ -90,6 +90,10 @@ static u32 call3(u32 ax, u32 bx, u32 cx, struct apm_regs *a)
     return bios(a);
 }
 
+/* for VPOWERD: the connection's version, 0 when there is none in use */
+u32 apm_version(void) { return on ? ver : 0; }
+u32 apm_call(u32 ax, u32 bx, u32 cx, struct apm_regs *a) { return call3(ax, bx, cx, a); }
+
 static u16 all_devices(void) { return ver >= 0x0101 ? 0x0001 : 0xFFFF; }
 
 static void post(u16 code)
@@ -117,10 +121,18 @@ static void bda_clock(u32 before, u32 now)
 
 /* the machine sleeps (state 1 standby, 2 suspend) and wakes; 0 or the
  * BIOS's error */
-static u32 apm_sleep(u32 state, int flush)
+/* 0, 100h | the BIOS's code, or what a VxD's power handler refused with */
+u32 apm_sleep(u32 state, int flush)
 {
     struct apm_regs a;
     int critical = pending == 0x0008;
+    u32 no = vpower_suspend(state == 1, critical);
+    if (no) {
+        if (pending && ver >= 0x0101)
+            call3(0x5307, all_devices(), 0x0005, &a);   /* last request rejected */
+        pending = 0;
+        return no;
+    }
     if (flush) {                    /* nothing waits in the caches while the battery may run out */
         ifs_flush();
         kfs_flush();
@@ -128,11 +140,23 @@ static u32 apm_sleep(u32 state, int flush)
     u32 before = kfs_clock_reset();
     u8 m1 = inb(0x21), m2 = inb(0xA1);
     kprintf("apm: %s\n", state == 1 ? "standby" : "suspend");
+    int cut = vpower_handlers();
+    u32 fl;
+    __asm__ volatile("pushf; pop %0" : "=r"(fl));
+    if (cut) {
+        cli();
+        vpower_ints_off(state == 1, 0);
+    }
     u32 e = call3(0x5307, all_devices(), state, &a);
     pic_bases(IRQ_BASE, IRQ_BASE + 8);  /* a BIOS may have put back its own vectors */
     outb(0x21, m1);
     outb(0xA1, m2);
     vtd_resync();                   /* and the PIT's rate */
+    if (cut) {
+        vpower_ints_off(state == 1, 1);
+        __asm__ volatile("push %0; popf" :: "r"(fl) : "memory", "cc");
+        vpower_resume(state == 1, critical);
+    }
     u32 now = kfs_clock_reset();
     bda_clock(before, now);
     pending = 0;
@@ -147,6 +171,27 @@ static u32 apm_sleep(u32 state, int flush)
     return 0;
 }
 
+/* The timer wants the machine to sleep. VxDs' power handlers are not for
+ * an interrupt: with any, an event does it. */
+static u32 sleep_proc, sleep_queued;
+static void sleep_run(struct sregs *f)
+{
+    sleep_queued = 0;
+    apm_sleep(f->edx, 0);
+}
+
+static void sleep_from_timer(u32 state)
+{
+    if (!vpower_handlers()) {
+        apm_sleep(state, 0);
+        return;
+    }
+    if (!sleep_proc)
+        sleep_proc = vmm_thunk(0x26FFFE, sleep_run);
+    if (!sleep_queued)
+        sleep_queued = vmmev_global_event(sleep_proc, state);
+}
+
 /* an event of the BIOS (or one a test makes) */
 static void event(u16 code)
 {
@@ -156,7 +201,7 @@ static void event(u16 code)
     case 0x0008:                    /* critical suspend */
         if (!apm_armed) {           /* nobody to ask: sleep now */
             pending = code;
-            apm_sleep(code == 0x0001 || code == 0x0009 ? 1 : 2, 0);
+            sleep_from_timer(code == 0x0001 || code == 0x0009 ? 1 : 2);
             return;
         }
         pending = code;
@@ -210,7 +255,8 @@ void apm_timer(void)
     }
     if (pending && now - pending_ms >= PENDING_MS) {
         kprintf("apm: request %x not answered: sleeping\n", pending);
-        apm_sleep(pending == 0x0001 || pending == 0x0009 ? 1 : 2, 0);
+        pending_ms = now;
+        sleep_from_timer(pending == 0x0001 || pending == 0x0009 ? 1 : 2);
     }
     if ((int)(now - next_status) >= 0) {    /* mains or battery changed without an event */
         next_status = now + STATUS_MS;

@@ -322,6 +322,13 @@ static u32 map_flat(const struct regs *r, u32 ax)
     return lin;
 }
 
+/* a segment of V86 code or a selector, by what VM v (NULL: the running
+ * one) executes now */
+u32 vmm_seg_base(struct vm *v, u16 seg)
+{
+    return client_of(v ? v : vm_cur)->eflags & EFL_VM ? (u32)seg << 4 : dpmi_sel_base(seg);
+}
+
 static void s_map_flat(struct sregs *f) { f->eax = map_flat(client_of(vm_cur), f->eax); }
 
 /* test mode: a selector a VxD put in Client_ES during a protected-mode
@@ -1139,7 +1146,6 @@ static struct ddb vmm_ddb = {
 /* VFAT queries the version of both devices. Paging itself
  * belongs to swap.c. */
 static struct ddb pageswap_ddb = { .req_device = 7, .name = "PAGESWAP" };
-static struct ddb perf_ddb = { .req_device = 0x48, .name = "PERF    " };
 
 static void s_device_version(struct sregs *f)
 {
@@ -1147,16 +1153,12 @@ static void s_device_version(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
-/* No System Monitor consumer. Decline the optional PERF request
- * following the version query without handing out a counter handle. */
-static void s_perf_decline(struct sregs *f)
-{
-    f->eax = 0;
-    f->eflags |= EFL_CF;
-}
+/* PageSwap_Test_IO_Valid: a page may be fetched now. A VxD's code never
+ * runs in the middle of the kernel's own paging. */
+static void s_io_valid(struct sregs *f) { f->eflags &= ~EFL_CF; }
 
 static struct ddb *const builtins[] = {
-    &pageswap_ddb, &perf_ddb,
+    &pageswap_ddb, &perf_ddb, &vmcpd_ddb, &vpowerd_ddb,
     &vmm_ddb, &vpicd_ddb, &vdmad_ddb, &configmg_ddb, &mmdevldr_ddb, &v86mmgr_ddb, &vxdldr_ddb, &vdd_ddb,
     &ios_ddb, &ifs_ddb, &vcache_ddb, &vcdfsd_ddb, &shell_ddb, &vwin32_ddb, &vtd_ddb, &vkd_ddb, &vmd_ddb, &ddraw_ddb, &dsound_ddb,
 };
@@ -1362,6 +1364,14 @@ u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e)
 {
     sync_cbs();
     u32 r = ((u32 (*)(u32, u32, u32, u32, u32))proc)(a, b, c, d, e);
+    __asm__ volatile("cld");
+    return r;
+}
+
+u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f)
+{
+    sync_cbs();
+    u32 r = ((u32 (*)(u32, u32, u32, u32, u32, u32))proc)(a, b, c, d, e, f);
     __asm__ volatile("cld");
     return r;
 }
@@ -2559,6 +2569,14 @@ void vmm_signal_semaphore(u32 h)
 static void s_get_slice(struct sregs *f) { f->eax = vm_slice_ms(); }
 static void s_set_slice(struct sregs *f) { vm_set_slice_ms(f->eax); }
 
+struct vm *vmm_thread_vm(u32 h)
+{
+    for (u32 i = 0; i < MAX_VMS; i++)
+        if ((u32)thcbs[i] == h)
+            return &vms[i];
+    return NULL;
+}
+
 static void s_cur_thread(struct sregs *f) { f->edi = (u32)thcbs[vm_cur->id - 1]; }
 static void s_sys_thread(struct sregs *f) { f->edi = (u32)thcbs[0]; }
 static void s_test_sys_thread(struct sregs *f) { SETF(f, EFL_ZF, f->edi == (u32)thcbs[0]); }
@@ -3403,11 +3421,12 @@ u32 vmm_read_file(const char *path, u32 *len) { return read_file(path, len); }
 
 static void register_more(void)
 {
-    static u32 pageswap_tab[1], perf_tab[2];
-    static const struct builtin_svc version[] = { { 0, s_device_version } };
-    static const struct builtin_svc perf[] = { { 0, s_device_version }, { 1, s_perf_decline } };
-    vmm_builtin(&pageswap_ddb, pageswap_tab, 1, version, 1);
-    vmm_builtin(&perf_ddb, perf_tab, 2, perf, 2);
+    static u32 pageswap_tab[7];
+    static const struct builtin_svc pageswap[] = { { 0, s_device_version }, { 6, s_io_valid } };
+    vmm_builtin(&pageswap_ddb, pageswap_tab, 7, pageswap, 2);
+    perf_services();
+    vmcpd_services();
+    vpowerd_services();
     config_services(creg, reg);     /* profile and registry */
     vmmpage_services(creg, reg);    /* pages, GART, strings, debug (vmmpage.c) */
     if (boot.testmode && !vmmpage_selftest())

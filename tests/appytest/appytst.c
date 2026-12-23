@@ -19,6 +19,11 @@ u32 shell_post_message(u32 hwnd, u32 msg, u32 wp, u32 lp, void (*cb)(u32 rc, u32
 u32 shell_call_at_appy_time(void (*cb)(u32 ref, u32 flags), u32 ref, u32 flags, u32 ms);
 void shell_cancel_appy_time(u32 h);
 u32 shell_query_appy_time(void);
+u32 shell_execute(const void *packet);
+void vwin32_set_event(struct rr *r);
+void vwin32_wait(struct rr *r);
+void vwin32_wait_multiple(struct rr *r);
+void vwin32_error_box(struct rr *r);
 u64 shell_local_alloc_ex(u32 fl, u32 n, const void *buf);
 void shell_local_free(u32 p);
 u32 shell_load_library(const char *dll);
@@ -43,6 +48,7 @@ void restore_client_state(struct rr *r);
 void v86_cb(void);
 
 static struct appy_results res;
+static struct appy_start in;
 
 static void event(struct appy_event *e, u32 a, u32 b)
 {
@@ -62,6 +68,74 @@ static void cb_badpost2(u32 rc, u32 ref) { event(&res.badpost2, rc, ref); }
 static void cb_null(u32 rc, u32 ref) { event(&res.null, rc, ref); }
 
 void thread_timeout(u32 ref, u32 thread) { event(&res.timer, ref, thread); }
+
+static u32 wait1(u32 h, u32 ms)
+{
+    struct rr r = { .ebx = h, .edx = ms };
+    vwin32_wait(&r);
+    return r.eax;
+}
+
+static u32 wait2(int all, u32 ms)
+{
+    u32 h[2] = { in.ev, in.manual };
+    struct rr r = { .eax = all ? 0xFF00 : 0, .ecx = 2, .edx = ms, .esi = (u32)h };
+    vwin32_wait_multiple(&r);
+    return r.eax;
+}
+
+static void set(u32 h)
+{
+    struct rr r = { .eax = h };
+    vwin32_set_event(&r);
+}
+
+static void waits(void)
+{
+    res.w_unset = wait1(in.ev, 30);
+    set(in.ev);
+    res.w_set = wait1(in.ev, 0);
+    res.w_taken = wait1(in.ev, 0);
+    set(in.manual);
+    res.w_second = wait2(0, 0);
+    res.w_all_out = wait2(1, 30);
+    set(in.ev);
+    res.w_all = wait2(1, 0);
+    res.w_all_after = wait2(0, 0);
+}
+
+static struct shex { u32 total, size, op, file, params, dir, env, show; char s[300]; } shex;
+
+static u32 execute(const char *file, const char *params)
+{
+    u32 n = 0;
+    shex.size = 32;
+    shex.file = 32;
+    while ((shex.s[n++] = *file++))
+        ;
+    shex.params = 32 + n;
+    while ((shex.s[n++] = *params++))
+        ;
+    shex.total = 32 + n;
+    shex.show = 7;                      /* SW_SHOWMINNOACTIVE */
+    return shell_execute(&shex);
+}
+
+/* Retry, Cancel (the default), Close */
+static void cb_box(u32 ref, u32 fl)
+{
+    static struct { u32 resp; u16 b3, b2, b1; const char *caption, *text; } __attribute__((packed)) box = {
+        0x55, 8, 0x8002, 5, "APPYTEST box", "Press Enter: Cancel is the default button."
+    };
+    struct rr r = { .ebx = (u32)&box };
+    (void)ref; (void)fl;
+    for (const char *s = "APPYTEST: error box up\r\n"; *s; s++)
+        __asm__ volatile("outb %0, $0xE9" :: "a"(*s));
+    vwin32_error_box(&r);
+    res.box_resp = box.resp;
+    res.box = r.eax;
+    res.in_box = 2;
+}
 
 static void cb_main(u32 ref, u32 fl)
 {
@@ -101,7 +175,12 @@ static void cb_main(u32 ref, u32 fl)
     res.in_call = 0;
     res.enabled = shell_call_dll(DLL, "APPYENABLED", 0, 0);
     res.refused = shell_call_dll(DLL, "APPYREFUSED", 0, 0);
+    res.in_wait = 1;
+    res.w_ring3 = wait1(in.ev, 5000);
+    res.x_missing = execute("C:\\NOTTHERE.EXE", "");
+    res.x_self = execute(in.path, "/X");
     shell_free_library(res.h);
+    shell_call_at_appy_time(cb_box, 0, 0, 0);
     res.finished = ++res.seq;
 }
 
@@ -138,10 +217,11 @@ static void nest(void)
     res.nest_same = c[EAX] == eax && c[EIP] == eip && (c[CS] & 0xFFFF) == cs && c[ESP] == esp && (c[SS] & 0xFFFF) == ss;
 }
 
-/* hwnd: APPYTEST's window, and one that is destroyed */
-static void start(const u32 *hwnd)
+static void start(const struct appy_start *p)
 {
     struct rr r = {0};
+    in = *p;
+    waits();
     get_slice(&r);
     res.slice = r.eax;
     r.eax = 7;
@@ -178,8 +258,8 @@ static void start(const u32 *hwnd)
     shell_call_at_appy_time(cb_main, 0x1234, 0, 0);
     shell_call_at_appy_time(cb_ring0, 0x55, CAAFL_RING0, 0);
     shell_call_at_appy_time(cb_timeout, 0x66, CAAFL_TIMEOUT, 10000);
-    shell_post_message(hwnd[0], APPY_MSG, 0x1111, 0x22223333, cb_post, 0x77);
-    shell_post_message(hwnd[1], APPY_MSG, 0, 0, cb_badpost, 0x78);
+    shell_post_message(in.hwnd, APPY_MSG, 0x1111, 0x22223333, cb_post, 0x77);
+    shell_post_message(in.gone, APPY_MSG, 0, 0, cb_badpost, 0x78);
     shell_post_message(0x0003, APPY_MSG, 0, 0, cb_badpost2, 0x7A);
     shell_post_message(0, 0, 0, 0, cb_null, 0x79);
 }
@@ -192,7 +272,7 @@ u32 dioc(const u32 *p)
     case 0:                             /* DIOC_OPEN */
         return 0;
     case APPY_START:
-        start((const u32 *)p[4]);
+        start((const struct appy_start *)p[4]);
         return 0;
     case APPY_READ:
         for (u32 i = 0; i < sizeof res / 4 && i < p[7] / 4; i++)

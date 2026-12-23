@@ -6,6 +6,11 @@
 #define APPY_READ 2
 #define APPY_MSG 0x0405                 /* WM_USER + 5 */
 
+/* APPY_START's input: the window for the posted messages, one that is
+ * gone, ring-0 handles of an automatic and a manual event, and this
+ * program's path */
+struct appy_start { unsigned hwnd, gone, ev, manual; char path[260]; };
+
 /* an event: when (0 not yet, else 1, 2, ... in the order they came) and
  * the arguments the callback got */
 struct appy_event { unsigned seq, a, b; };
@@ -29,5 +34,10 @@ struct appy_results {
     unsigned s_ptr, s_lin, s_text, s_result;    /* LMEM_STRING */
     unsigned z_ptr, z_lin, z_or;                /* LMEM_ZEROINIT */
     unsigned sleep, enabled, refused;
+    /* VWIN32's waits: 0 the handle, 102h timed out */
+    unsigned w_unset, w_set, w_taken, w_second, w_all_out, w_all, w_all_after;
+    unsigned in_wait, w_ring3;          /* waits for the event APPYTEST sets */
+    unsigned x_missing, x_self;         /* _SHELL_ShellExecute */
+    unsigned in_box, box, box_resp;     /* VWIN32_SysErrorBox: 2 back, what it returned */
 };
 #endif

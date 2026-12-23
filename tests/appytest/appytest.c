@@ -2,6 +2,9 @@
  * vxd-services.md, section 21) and the installable drivers of SYSTEM.INI's
  * [boot] drivers= line (docs/cleanroom/win16-thunks.md, section 10), with
  * APPYTST.VXD next to it and APPYDRV.DRV where 16-bit Windows finds it.
+ * The VxD also waits for events, starts this program (/X) and shows an
+ * error box, which whoever runs the test answers with Enter once the log
+ * says "APPYTEST: error box up".
  * It runs under the shell of win98rw and of Windows 98 SE.
  *   /T  results to the debug console; the exit code is the failed check
  *   /O  what loads with Windows: APPYDRV.DRV must be loaded and enabled
@@ -61,12 +64,44 @@ static void show(const char *name, const struct appy_event *e)
     note("%s: %s, %x, %x", name, e->seq ? "called" : "not called", e->a, e->b);
 }
 
+/* /X: started by the VxD through _SHELL_ShellExecute */
+#define STARTED "APPYTEST_STARTED"
+static void child(void)
+{
+    char dir[MAX_PATH];
+    STARTUPINFOA si = { .cb = sizeof si };
+    GetStartupInfoA(&si);
+    GetCurrentDirectoryA(sizeof dir, dir);
+    note("started by the VxD: show %d in %s", si.dwFlags & STARTF_USESHOWWINDOW ? si.wShowWindow : -1, dir);
+    SetEvent(OpenEventA(EVENT_MODIFY_STATE, FALSE, STARTED));
+    ExitProcess(0);
+}
+
+/* Sets the event a callback waits for: on a thread of its own, because on
+ * Windows 98 the one with the windows waits for USER as long as a callback
+ * runs */
+static HANDLE ev;
+static DWORD WINAPI waker(void *h)
+{
+    static struct appy_results r;
+    DWORD n;
+    while (!r.in_wait) {
+        Sleep(10);
+        DeviceIoControl(h, APPY_READ, NULL, 0, &r, sizeof r, &n, NULL);
+    }
+    Sleep(200);
+    SetEvent(ev);
+    return 0;
+}
+
 void __stdcall start(void)
 {
     int want_drv = 0;
     for (const char *p = GetCommandLineA(); *p; p++)
         if (p[0] == '/' && (p[1] | 0x20) == 'o')
             want_drv = 1;
+        else if (p[0] == '/' && (p[1] | 0x20) == 'x')
+            child();
     WNDCLASSA wc = { .lpfnWndProc = proc, .hInstance = GetModuleHandleA(NULL), .lpszClassName = "APPYTEST" };
     RegisterClassA(&wc);
     HWND w = CreateWindowA("APPYTEST", "APPYTEST", WS_POPUP, 0, 0, 10, 10, NULL, NULL, wc.hInstance, NULL);
@@ -79,9 +114,21 @@ void __stdcall start(void)
         ExitProcess(99);
     }
     static struct appy_results r;
-    DWORD n, in[2] = { (DWORD)w, (DWORD)gone }, t0 = GetTickCount();
+    DWORD (WINAPI *ring0)(HANDLE) =
+        (DWORD (WINAPI *)(HANDLE))(void *)GetProcAddress(GetModuleHandleA("KERNEL32.DLL"), "OpenVxDHandle");
+    ev = CreateEventA(NULL, FALSE, FALSE, NULL);
+    HANDLE manual = CreateEventA(NULL, TRUE, FALSE, NULL);
+    HANDLE started = CreateEventA(NULL, TRUE, FALSE, STARTED);
+    static struct appy_start in;
+    in.hwnd = (DWORD)w;
+    in.gone = (DWORD)gone;
+    in.ev = ring0(ev);
+    in.manual = ring0(manual);
+    GetModuleFileNameA(NULL, in.path, sizeof in.path);
+    DWORD n, t0 = GetTickCount();
+    CloseHandle(CreateThread(NULL, 0, waker, h, 0, &n));
     int during = 0;                     /* we ran while the VxD waited for its 16-bit call */
-    if (!DeviceIoControl(h, APPY_START, in, sizeof in, NULL, 0, &n, NULL))
+    if (!DeviceIoControl(h, APPY_START, &in, sizeof in, NULL, 0, &n, NULL))
         note("FAIL: start, error %d", (int)GetLastError());
     note("the call returned with %d event(s) done", DeviceIoControl(h, APPY_READ, NULL, 0, &r, sizeof r, &n, NULL) ? (int)r.seq : -1);
     while (GetTickCount() - t0 < 15000) {
@@ -90,7 +137,7 @@ void __stdcall start(void)
             DispatchMessageA(&m);
         DeviceIoControl(h, APPY_READ, NULL, 0, &r, sizeof r, &n, NULL);
         during += r.in_call != 0;
-        if (r.finished && r.nested.seq && r.timeout.seq && r.null.seq && r.badpost.seq && r.badpost2.seq && r.timer.seq && msgs)
+        if (r.finished && r.nested.seq && r.timeout.seq && r.null.seq && r.badpost.seq && r.badpost2.seq && r.timer.seq && msgs && r.in_box == 2)
             break;
         Sleep(10);
     }
@@ -118,6 +165,11 @@ void __stdcall start(void)
          r.z_ptr >> 16 != 0, r.z_lin != 0, r.z_or);
     note("the 16-bit wait took %d ms or more: %d; others ran: %d", 300, r.sleep >= 300, during != 0);
     note("DRV_ENABLEs %d; the refused driver %s; messages %d, %x, %x", r.enabled, r.refused ? "is loaded" : "is gone", msgs, (unsigned)got_wp, (unsigned)got_lp);
+    int came = WaitForSingleObject(started, 3000) == WAIT_OBJECT_0;
+    note("waits: not set %x, set %x, again %x, second of two %x, both %x, both set %x, after %x; for ring 3 %x", r.w_unset,
+         r.w_set, r.w_taken, r.w_second, r.w_all_out, r.w_all, r.w_all_after, r.w_ring3);
+    note("ShellExecute: no file %d, this program %d, it ran %d", r.x_missing, r.x_self > 32, came);
+    note("error box: %d, resp %d", r.box, r.box_resp);
 
     check(r.slice && r.slice_set == 7 && r.slice_back == r.slice, "time slice granularity");
     check(r.ddbs > 10 && r.ddb_first == 1 && r.ddb_self, "device list");
@@ -143,6 +195,11 @@ void __stdcall start(void)
     check(r.sleep >= 300 && during, "others run during a 16-bit call");
     check(!want_drv || r.enabled, "driver of drivers= is loaded");
     check(!r.refused, "driver that refused DRV_LOAD is gone");
+    check(r.w_unset == WAIT_TIMEOUT && !r.w_set && r.w_taken == WAIT_TIMEOUT, "wait for one event");
+    check(r.w_second == 1 && r.w_all_out == WAIT_TIMEOUT && !r.w_all && r.w_all_after == 1, "wait for two events");
+    check(!r.w_ring3, "a callback waits for a program's event");
+    check(r.x_missing == 2 && r.x_self > 32 && came, "ShellExecute");
+    check(r.box == 2 && r.box_resp == 2, "error box");
     CloseHandle(h);
     note(failed ? "FAIL" : "PASS");
     ExitProcess((UINT)failed);

@@ -26,7 +26,7 @@ ES:(E)DI points to the DDS: region size (dword, 0), offset (dword, 4),
 segment or selector (word, 8), buffer id (word, 0Ah), physical address
 (dword, 0Ch). The region's linear address is the selector's base plus the
 offset. The extended DDS used by scatter/gather adds the number of entries
-available (word, 10h), the number used (word, 12h) and from 14h either
+available (word, 0Ch), the number used (word, 0Eh) and from 10h either
 pairs of physical address and size, or page table entries (DX bit 6, BX =
 offset into the first page).
 

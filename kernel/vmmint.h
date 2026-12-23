@@ -41,8 +41,13 @@ void vmm_builtin(struct ddb *d, u32 *tab, u32 n, const struct builtin_svc *s, u3
 int vmm_control(struct ddb *d, u32 msg, u32 ebx, u32 edx, u32 esi, u32 edi, u32 *eax);
 int vmm_control_ecx(struct ddb *d, u32 msg, u32 ebx, u32 ecx, u32 edx, u32 esi, u32 edi, u32 *eax);
 u32 vmm_ccall5(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e);  /* cdecl VxD code */
+u32 vmm_ccall6(u32 proc, u32 a, u32 b, u32 c, u32 d, u32 e, u32 f);
 
 /* appy.c: application time and posted messages, for the SHELL device */
+int appy_sleep(u32 ms);             /* a callback at application time waits, others run; 0: not in one */
+struct shexpacket;
+u32 appy_execute(const struct shexpacket *p);
+int appy_error_box(const u16 *b, const char *caption, const char *text);
 void appy_init(void);
 u32 appy_available(void);
 u32 appy_call(u32 proc, u32 ref, u32 flags, u32 ms);
@@ -58,7 +63,23 @@ void appy_local_free(u32 p);
 extern struct ddb shell_ddb, vwin32_ddb, vtd_ddb, vkd_ddb, vmd_ddb, ddraw_ddb, dsound_ddb;
 u32 dsound_vxd_driver(int n, u32 *flags);
 int dsound_in_use(u32 drv);
+u32 vmm_seg_base(struct vm *v, u16 seg);
 void vxdsys_services(void);
+void perf_services(void);           /* performance counters (perf.c) */
+struct rkey;
+void perf_query(struct rkey *k, const char *name);
+void vmcpd_services(void);          /* the coprocessor device (vmcpd.c) */
+struct vm *vmm_thread_vm(u32 h);    /* the VM of a thread handle, NULL: none */
+void vpowerd_services(void);        /* power management for VxDs (vpowerd.c) */
+int vpower_handlers(void);
+u32 vpower_suspend(int standby, int critical);
+void vpower_ints_off(int standby, int resume);
+void vpower_resume(int standby, int critical);
+struct apm_regs { u32 eax, ebx, ecx, edx, esi, edi; };
+u32 apm_version(void);              /* 0: no APM BIOS in use */
+u32 apm_call(u32 ax, u32 bx, u32 cx, struct apm_regs *a);  /* 0 or 100h | the BIOS's code */
+u32 apm_sleep(u32 state, int flush);    /* 1 standby, 2 suspend; back when the machine woke */
+extern struct ddb perf_ddb, vmcpd_ddb, vpowerd_ddb;
 extern struct ddb vpicd_ddb, vdmad_ddb, configmg_ddb, mmdevldr_ddb, v86mmgr_ddb, vxdldr_ddb, vdd_ddb;
 void vdd_services(void);
 void vdd_report(void);

@@ -103,6 +103,9 @@ static u32 serve(u32 op, struct msgsrv_req *q, u32 *lin)
         w16_gfree(SELOF(q->a));
         w16_unlock();
         return 0;
+    case MSGSRV_SLEEP:
+        Sleep(q->a);
+        return 0;
     }
     return 0;                                   /* MSGSRV_FREE: modules stay loaded (section 8) */
 }
