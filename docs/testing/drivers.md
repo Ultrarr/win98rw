@@ -129,6 +129,13 @@ display drivers. `/W` runs the wave checks of SNDTEST only.
 | `savage4_pci` | `[GFX]_s3_savage4` | DISPCHK passes through `S3_8.DRV` |
 | `voodoo_banshee_pci`, `voodoo3_2k_pci` | `[GFX]_3dfx_voodoo_banshee`, `_3` | DISPCHK and HALTEST pass, [compared with SE](#3dfx-banshee-and-voodoo-3) |
 
+With the Savage4 and the Trio3D/2X, `DOSPRMPT /T` also passed GFXTEST: DOS
+graphics in a window, mode 12h full screen and back, while the mini-VDD had
+[port 3C2h](../cleanroom/vdd.md#taking-over-a-vga-port). The run then stops
+at DPMITEST's debug watchpoints (check 26). On the Voodoo 3 it stops
+earlier, at check 65 (MOUSTEST does not come back from the full screen),
+with the kernel before that change too.
+
 DISPCHK draws a few pixels and a `BitBlt`; it does not judge the picture
 or the speed. Only the 3dfx cards were compared with Windows 98 SE.
 

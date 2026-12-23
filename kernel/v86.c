@@ -14,6 +14,7 @@ extern u32 boot_stack_top[];
 
 static uptr lin(u32 seg, u32 off) { return (seg << 4) + (off & 0xFFFF); }
 static int port_io(struct regs *r, u16 port, int size, int out);
+static int string_io(struct regs *r, uptr ip);
 
 void v86_reflect(struct regs *r, u8 vec)
 {
@@ -83,6 +84,8 @@ int v86_trap(struct regs *r)
         if (vec == 0x10 && vbe_int10(r))
             return 1;
         if (vec == 0x10 && vm_int10(r))
+            return 1;
+        if (vec == 0x10 && vga_mode_int10(r))
             return 1;
         if (vec == 0x15 && (u8)(r->eax >> 8) == 0x87) {
             block_move(r);
@@ -163,6 +166,8 @@ int v86_trap(struct regs *r)
             return 1;
         }
     }
+    if (string_io(r, ip))
+        return 1;
     kprintf("v86: VM %u: unhandled instruction %x %x %x at %x:%x\n", vm_cur ? vm_cur->id : 0,
             op, peek8(ip + 1), peek8(ip + 2), r->cs, r->eip);
     if (vmm_nesting())
@@ -364,6 +369,60 @@ static int port_io(struct regs *r, u16 port, int size, int out)
         else
             r->eax = v;
     }
+    return 1;
+}
+
+/* INS and OUTS, with REP, on a trapped port: element by element. Games
+ * load the palette with REP OUTSB. */
+static int string_io(struct regs *r, uptr ip)
+{
+    int osz = 0, asz = 0, rep = 0;
+    u32 seg = r->v86_ds, n = 0;
+    u8 op;
+    for (;;) {
+        if (n > 14)
+            return 0;
+        op = peek8(ip + n++);
+        if (op == 0x66) osz = 1;
+        else if (op == 0x67) asz = 1;
+        else if (op == 0xF2 || op == 0xF3) rep = 1;
+        else if (op == 0x26) seg = r->v86_es;
+        else if (op == 0x2E) seg = r->cs;
+        else if (op == 0x36) seg = r->ss;
+        else if (op == 0x3E) seg = r->v86_ds;
+        else if (op == 0x64) seg = r->v86_fs;
+        else if (op == 0x65) seg = r->v86_gs;
+        else break;
+    }
+    u32 h = hook_index((u16)r->edx);
+    if (op < 0x6C || op > 0x6F || !h)
+        return 0;
+    h--;
+    u32 size = !(op & 1) ? 1 : osz ? 4 : 2, mask = asz ? ~0u : 0xFFFF;
+    u32 cnt = rep ? r->ecx & mask : 1, step = r->eflags & 0x400 ? 0u - size : size;
+    int out = op >= 0x6E;
+    u32 *idx = out ? &r->esi : &r->edi;
+    if (!out)
+        seg = r->v86_es;
+    for (; cnt; cnt--) {
+        u32 off = *idx & mask, v = 0;
+        if (off > 0x10000 - size)
+            return 0;               /* past the segment: a fault of the program */
+        uptr a = (seg << 4) + off;
+        if (out) {
+            for (u32 i = 0; i < size; i++)
+                v |= (u32)peek8(a + i) << (8 * i);
+            hooks[h].out((u16)r->edx, v, (int)size);
+        } else {
+            v = hooks[h].in((u16)r->edx, (int)size);
+            for (u32 i = 0; i < size; i++)
+                poke8(a + i, (u8)(v >> (8 * i)));
+        }
+        *idx = (*idx & ~mask) | ((*idx + step) & mask);
+        if (rep)
+            r->ecx = (r->ecx & ~mask) | ((cnt - 1) & mask);
+    }
+    r->eip = (u16)(r->eip + n);
     return 1;
 }
 

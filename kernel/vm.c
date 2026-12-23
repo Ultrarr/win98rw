@@ -410,12 +410,13 @@ void vm_deliver_pending(struct regs *r)
 /* --------------------------------------------------- I/O trap policy */
 
 static void kbd_traps(int on);
-static void vga_traps(int on);
+static void vga_traps(int how);
+static int vga_how(void);
 
 static void apply_traps(void)
 {
     kbd_traps(vm_count > 1);
-    vga_traps(vm_cur != vm_focus);
+    vga_traps(vga_how());
     vdmad_trap(vm_cur->id != 1);
     vmm_io_traps(vm_cur);           /* ports VxDs trap per VM (local trapping) */
     sndarb_traps(vm_cur);           /* the sound card: direct for the VM that has it */
@@ -1075,17 +1076,43 @@ void vm_fpu_detach(void)
 
 /* ------------------------------------------------- screen focus (VDD) */
 
+/* What is trapped of 3B0h-3DFh in the running VM: all of it unless the VM
+ * has the screen, and for the VM that has it nothing, or the ports a
+ * mini-VDD took over while the BIOS sets a mode (vdd.md,
+ * "Taking over a VGA port"). */
+enum { VGA_FREE, VGA_TAKEN, VGA_ALL };
 static int vga_trapped = -1;
-static u32 vga_in(u16 port, int size);
-static void vga_out(u16 port, u32 val, int size);
+static u32 vga_taken;               /* bit n: port 3C0h + n belongs to a VxD */
 
-static void vga_traps(int on)
+static void vga_traps(int how)
 {
-    if (on == vga_trapped)
+    if (how == vga_trapped)
         return;
-    vga_trapped = on;
+    vga_trapped = how;
     for (u16 p = 0x3B0; p < 0x3E0; p++)
-        io_trap(p, on);
+        io_trap(p, how == VGA_ALL || (how == VGA_TAKEN && p >= 0x3C0 && (vga_taken >> (p - 0x3C0) & 1)));
+}
+
+static int vga_how(void)
+{
+    return vm_cur != vm_focus ? VGA_ALL : vm_cur->vga_bios && vga_taken ? VGA_TAKEN : VGA_FREE;
+}
+
+/* The BIOS sets a mode (INT 10h AH=00h) for the VM that has the screen: the
+ * mini-VDD's ports are trapped until it is done. 1 if this call began it. */
+int vm_mode_set_begin(u8 vec, u32 eax)
+{
+    if (!vga_taken || vec != 0x10 || (eax & 0xFF00) || vm_cur != vm_focus || vm_cur->vga_bios)
+        return 0;
+    vm_cur->vga_bios = 1;
+    vga_traps(vga_how());
+    return 1;
+}
+
+void vm_mode_set_end(void)
+{
+    vm_cur->vga_bios = 0;
+    vga_traps(vga_how());
 }
 
 /* Input status 1 (3DAh) of a windowed VM. Bit 3, the vertical retrace,
@@ -1132,10 +1159,8 @@ static void tregs(struct vm *v)
     v->tregs_ok = 1;
 }
 
-static u32 vga_in(u16 port, int size)
+static inline u32 vga_rd(struct vm *v, u16 port)
 {
-    struct vm *v = vm_cur;
-    (void)size;
     switch (port) {
     case 0x3B4: case 0x3D4: return v->crtc_idx;
     case 0x3B5: case 0x3D5: return v->crtc[v->crtc_idx & 31];
@@ -1170,9 +1195,8 @@ static u32 vga_in(u16 port, int size)
     return 0xFFFF;
 }
 
-static void vga_out(u16 port, u32 val, int size)
+static inline void vga_wr(struct vm *v, u16 port, u32 val, int size)
 {
-    struct vm *v = vm_cur;
     if (port == 0x3B4 || port == 0x3D4) {
         v->crtc_idx = (u8)val;
         if (size >= 2)
@@ -1189,8 +1213,8 @@ static void vga_out(u16 port, u32 val, int size)
     }
     tregs(v);
     if (size >= 2 && (port == 0x3C4 || port == 0x3CE)) {
-        vga_out(port, val & 0xFF, 1);
-        vga_out((u16)(port + 1), (val >> 8) & 0xFF, 1);
+        vga_wr(v, port, val & 0xFF, 1);
+        vga_wr(v, (u16)(port + 1), (val >> 8) & 0xFF, 1);
         return;
     }
     u8 b = (u8)val;
@@ -1217,6 +1241,113 @@ static void vga_out(u16 port, u32 val, int size)
     case 0x3CE: v->tgc_idx = b; break;
     case 0x3CF: v->tgc[v->tgc_idx & 15] = b; break;
     }
+}
+
+/* What the VDD itself does with one byte for a VGA port: the card for the
+ * VM that has the screen, else the VM's own registers. */
+u8 vm_vga_byte(struct vm *v, u16 port, int out, u8 val)
+{
+    if (v == vm_focus) {
+        if (!out)
+            return inb(port);
+        outb(port, val);
+    } else if (out) {
+        vga_wr(v, port, val, 1);
+    } else {
+        return (u8)vga_rd(v, port);
+    }
+    return val;
+}
+
+/* A trapped access while no VxD has a port: programs in a window make many */
+static u32 vga_in(u16 port, int size)
+{
+    (void)size;
+    return vga_rd(vm_cur, port);
+}
+
+static void vga_out(u16 port, u32 val, int size)
+{
+    vga_wr(vm_cur, port, val, size);
+}
+
+/* While one has: an access that touches such a port goes on byte by byte,
+ * from the lowest port up, as on Windows 98. */
+static int vga_vxd(u16 port, int size)
+{
+    return port + size > 0x3C0 && ((u64)vga_taken << 4 >> (port - 0x3BC) & ((1u << size) - 1));
+}
+
+static u32 vga_in_taken(u16 port, int size)
+{
+    if (!vga_vxd(port, size))
+        return vga_rd(vm_cur, port);
+    u32 v = 0;
+    for (int i = 0; i < size; i++)
+        v |= (u32)vdd_port(vm_cur, (u16)(port + i), 0, 0) << (8 * i);
+    return v;
+}
+
+static void vga_out_taken(u16 port, u32 val, int size)
+{
+    if (!vga_vxd(port, size)) {
+        vga_wr(vm_cur, port, val, size);
+        return;
+    }
+    for (int i = 0; i < size; i++)
+        vdd_port(vm_cur, (u16)(port + i), 1, (u8)(val >> (8 * i)));
+}
+
+void vm_vga_taken(u32 ports)
+{
+    vga_taken = ports;
+    for (u16 p = 0x3B0; p < 0x3E0; p++)
+        v86_port_hook_off(p, ports ? vga_in_taken : vga_in, ports ? vga_out_taken : vga_out);
+    vga_trapped = -1;
+    vga_traps(vga_how());
+}
+
+/* The kernel has set a mode in a DOS window instead of the BIOS. A VxD that
+ * took VGA ports over sees the registers the BIOS would have written. */
+static void vga_mode_writes(struct vm *v)
+{
+    u8 seq[5], gc[9], att[21], dac[768], crtc[25], misc;
+    if (!vga_taken)
+        return;
+    if (vvga_on(v)) {
+        vvga_regs(v, seq, gc, att, dac, &misc);
+    } else {
+        tregs(v);
+        memcpy(seq, v->tseq, sizeof seq);
+        memcpy(gc, v->tgc, sizeof gc);
+        memcpy(att, v->tatt, sizeof att);
+        memcpy(dac, v->tdac, sizeof dac);
+        misc = v->tmisc;
+    }
+    memcpy(crtc, v->crtc, sizeof crtc);
+    vdd_port(v, 0x3C2, 1, misc);
+    for (u8 i = 0; i < sizeof seq; i++) {
+        vdd_port(v, 0x3C4, 1, i);
+        vdd_port(v, 0x3C5, 1, seq[i]);
+    }
+    for (u8 i = 0; i < sizeof crtc; i++) {
+        vdd_port(v, 0x3D4, 1, i);
+        vdd_port(v, 0x3D5, 1, crtc[i]);
+    }
+    for (u8 i = 0; i < sizeof gc; i++) {
+        vdd_port(v, 0x3CE, 1, i);
+        vdd_port(v, 0x3CF, 1, gc[i]);
+    }
+    vdd_port(v, 0x3C6, 1, 0xFF);
+    vdd_port(v, 0x3C8, 1, 0);
+    for (u32 i = 0; i < sizeof dac; i++)
+        vdd_port(v, 0x3C9, 1, dac[i]);
+    vdd_port(v, 0x3DA, 0, 0);
+    for (u8 i = 0; i < sizeof att; i++) {
+        vdd_port(v, 0x3C0, 1, i);
+        vdd_port(v, 0x3C0, 1, att[i]);
+    }
+    vdd_port(v, 0x3C0, 1, 0x20);
 }
 
 static void map_video(struct vm *v, int real)
@@ -2329,6 +2460,7 @@ static u32 api(struct regs *r, uptr es_base, uptr ds_base, int pm)
  * instead: it makes the call as INT 10h AX=4F05h, whose IRET gives the
  * caller its flags back. */
 static u16 vbe_seg, vbe_info_off, vbe_win_off, vbe_call_off;
+static u16 mode_seg, mode_off;
 
 static void vbe_info_back(struct regs *r)
 {
@@ -2350,9 +2482,40 @@ static void vbe_call_back(struct regs *r)
     v86_retf(r);
 }
 
+static void mode_back(struct regs *r)
+{
+    vm_mode_set_end();
+    v86_iret(r);
+}
+
+/* r is at an INT vec instruction in V86 mode: make the call from the stub
+ * at seg:off, whose callback returns behind the instruction */
+static void int_by_stub(struct regs *r, u16 seg, u16 off)
+{
+    u16 sp = (u16)(r->esp - 6);
+    uptr st = r->ss << 4;
+    poke16(st + sp, (u16)(r->eip + 2));
+    poke16(st + (u16)(sp + 2), (u16)r->cs);
+    poke16(st + (u16)(sp + 4), (u16)r->eflags);
+    r->esp = (r->esp & 0xFFFF0000u) | sp;
+    r->cs = seg;
+    r->eip = off;
+}
+
+/* INT 10h AH=00h of the VM that has the screen, while a VxD has VGA ports */
+int vga_mode_int10(struct regs *r)
+{
+    if (!mode_seg || !vm_mode_set_begin(0x10, r->eax))
+        return 0;
+    int_by_stub(r, mode_seg, mode_off);
+    return 1;
+}
+
 static void vbe_init(void)
 {
     u16 s1, s2, s3;
+    if (!v86_int_stub(0x10, mode_back, &mode_seg, &mode_off))
+        mode_seg = 0;
     if (!v86_int_stub(0x10, vbe_info_back, &s1, &vbe_info_off) ||
         !v86_callback_try(vbe_win, &s2, &vbe_win_off) ||
         !v86_int_stub(0x10, vbe_call_back, &s3, &vbe_call_off) || s1 != s2 || s2 != s3) {
@@ -2368,14 +2531,7 @@ int vbe_int10(struct regs *r)
 {
     if ((u16)r->eax != 0x4F01 || !vbe_seg || (r->cs == vbe_seg && (u16)r->eip == vbe_info_off))
         return 0;
-    u16 sp = (u16)(r->esp - 6);
-    uptr st = r->ss << 4;
-    poke16(st + sp, (u16)(r->eip + 2));
-    poke16(st + (u16)(sp + 2), (u16)r->cs);
-    poke16(st + (u16)(sp + 4), (u16)r->eflags);
-    r->esp = (r->esp & 0xFFFF0000u) | sp;
-    r->cs = vbe_seg;
-    r->eip = vbe_info_off;
+    int_by_stub(r, vbe_seg, vbe_info_off);
     return 1;
 }
 
@@ -2390,6 +2546,7 @@ int vm_int10(struct regs *r)
     u16 ax = (u16)r->eax;
     u8 m = ax & 0x7F;
     if ((ax >> 8) == 0x00 && vvga_mode_ok(m) && vvga_set_mode(v, (u8)ax)) {
+        vga_mode_writes(v);
         r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
         return 1;                   /* a graphics mode the window can show */
     }
@@ -2405,6 +2562,7 @@ int vm_int10(struct regs *r)
             *inst_ptr(v, 0x44A) = 40;
             *inst_ptr(v, 0x44C) = 0x08;
         }
+        vga_mode_writes(v);
         r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
         return 1;
     }
@@ -2428,8 +2586,12 @@ int vm_int10(struct regs *r)
         r->eip = (r->eip & 0xFFFF0000u) | ((r->eip + 2) & 0xFFFF);
         return 1;
     }
-    if (vvga_on(v) && ax != 0x4F02 && (ax >> 8) != 0x00 && vvga_int10(r))
+    if (vvga_on(v) && ax != 0x4F02 && (ax >> 8) != 0x00 && vvga_int10(r)) {
+        if ((ax >> 8) == 0x0B || ax == 0x1000 || ax == 0x1001 || ax == 0x1002 || ax == 0x1003 || ax == 0x1010 ||
+            ax == 0x1012 || ax == 0x1013 || ax == 0x101B)
+            vga_mode_writes(v);     /* it changed colours */
         return 1;
+    }
     if (!((ax >> 8) == 0x00 && m > 3 && m != 7) && ax != 0x4F02)
         return 0;
     if (!v->wants_full)
@@ -2706,7 +2868,7 @@ void vm_init(void)
     for (u16 p = 0x3B0; p < 0x3E0; p++)
         v86_port_hook_off(p, vga_in, vga_out);
     kbd_traps(0);
-    vga_traps(0);
+    vga_traps(VGA_FREE);
     vmouse_init();
     vbe_init();
     kprintf("vm: VM 1 ready, %u bytes of instance data, FPU %s\n",

@@ -934,6 +934,16 @@ void vvga_out(struct vm *v, u16 port, u32 val, int size)
     }
 }
 
+void vvga_regs(struct vm *v, u8 *seq, u8 *gc, u8 *att, u8 *dac, u8 *misc)
+{
+    struct vvga *g = v->vga;
+    memcpy(seq, g->seq, sizeof g->seq);
+    memcpy(gc, g->gc, sizeof g->gc);
+    memcpy(att, g->att, sizeof g->att);
+    memcpy(dac, g->dac, sizeof g->dac);
+    *misc = g->misc;
+}
+
 void vvga_status_read(struct vm *v)
 {
     if (v->vga)

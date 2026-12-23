@@ -94,10 +94,68 @@ static void s_virtual_port(struct sregs *f)
     f->eflags &= ~EFL_CF;
 }
 
+/* VDD_Takeover_VGA_Port: a VxD's own handler for a port from 3C0h to 3DFh.
+ * vdd.md, "Taking over a VGA port". */
+static u32 taken[32], ntaken_mask, vdd_handler;
+
+/* the VDD's handler as VxDs call it: EAX value, EBX = VM, ECX = type,
+ * EDX = port */
+static void vdd_handler_run(struct sregs *f)
+{
+    struct vm *v = vmm_vm_of(f->ebx);
+    u32 n = f->ecx & 0x10 ? 4 : f->ecx & 8 ? 2 : 1;
+    if (!v)
+        v = vm_cur;
+    for (u32 i = 0; i < n; i++) {
+        u32 sh = 8 * i;
+        u8 b = vm_vga_byte(v, (u16)(f->edx + i), (f->ecx & 4) != 0, (u8)(f->eax >> sh));
+        if (!(f->ecx & 4))
+            f->eax = (f->eax & ~(0xFFu << sh)) | (u32)b << sh;
+    }
+    f->eflags &= ~EFL_CF;
+}
+
+int vdd_ports_taken(void) { return ntaken_mask != 0; }
+
+u8 vdd_port(struct vm *v, u16 port, int out, u8 val)
+{
+    u32 i = port - 0x3C0u;
+    if (i >= 32 || !taken[i])
+        return vm_vga_byte(v, port, out, val);
+    if (vmm_in_failed(taken[i])) {  /* a mini-VDD that crashed: ours again */
+        taken[i] = 0;
+        ntaken_mask &= ~(1u << i);
+        vm_vga_taken(ntaken_mask);
+        return vm_vga_byte(v, port, out, val);
+    }
+    struct cregs c = { val, vmm_handle(v), out ? 4 : 0, port, i, 0, vmm_client(v) };
+    vmm_call(taken[i], &c);
+    return (u8)c.eax;
+}
+
+static void s_takeover_port(struct sregs *f)
+{
+    u32 i = f->edx - 0x3C0u;
+    if (i >= 32 || !f->ecx) {
+        f->eflags |= EFL_CF;
+        return;
+    }
+    u32 old = taken[i] ? taken[i] : vdd_handler, new = f->ecx;
+    if (vmm_trace)
+        kprintf("vdd: Takeover_VGA_Port %x: %p, was %p\n", f->edx, new, old);
+    taken[i] = new == vdd_handler ? 0 : new;    /* our own handler given back */
+    ntaken_mask = taken[i] ? ntaken_mask | 1u << i : ntaken_mask & ~(1u << i);
+    vm_vga_taken(ntaken_mask);
+    f->ecx = old;
+    f->edx = i;
+    f->eflags &= ~EFL_CF;
+}
+
 static void s_vm_info(struct sregs *f)
 {
-    f->edi = win_vm();              /* the CRTC belongs to the Windows VM */
-    f->esi = 0;
+    /* the owners of the CRTC and of the video memory: here always the VM
+     * that has the screen */
+    f->edi = f->esi = vmm_handle(vm_focus);
     f->eflags &= ~EFL_CF;
 }
 
@@ -371,12 +429,13 @@ void vdd_services(void)
         { 0x10, s_vm_info },
         { 0x11, s_special_ids },
         { 0x12, s_extra_sel },
-        { 0x13, s_ok },
+        { 0x13, s_takeover_port },
         { 0x14, s_get_displayinfo },
         { 0x15, s_physical_io },
         { 0x16, s_ok },
     };
     vmm_builtin(&vdd_ddb, vdd_tab, sizeof vdd_tab / sizeof vdd_tab[0], s, sizeof s / sizeof s[0]);
+    vdd_handler = vmm_thunk(0x0AFFFE, vdd_handler_run);
     vdd_ddb.pm_api = 1;             /* served by vdd_pm_api, not VxD code */
     vdd_tab[0x17] = (u32)c_enable_device;
 }

@@ -138,6 +138,8 @@ static int in_mini(u32 a)
     return 0;
 }
 
+int vmm_in_failed(u32 addr) { return mini_dead && in_mini(addr); }
+
 static void guard_enter(struct guard *g);
 static void guard_failed(void);
 
@@ -1911,6 +1913,18 @@ static void pm_v86_back(struct regs *c, const struct regs *v)
     c->eflags = (c->eflags & ~0x8D5u) | (v->eflags & 0x8D5u);
 }
 
+/* INT vec as the V86 client c would make it, run to its end */
+static void exec_int_on(struct regs *c, u8 vec)
+{
+    int mode = vm_mode_set_begin(vec, c->eax);
+    if (!vmm_v86_int(c, vec)) {
+        v86_reflect(c, vec);
+        resume_exec_on(c);
+    }
+    if (mode)
+        vm_mode_set_end();
+}
+
 static void s_exec_int(struct sregs *f)
 {
     struct regs *c = client_of(vm_cur), v;
@@ -1921,18 +1935,12 @@ static void s_exec_int(struct sregs *f)
         }
         struct regs *outer = pm_v86_now;
         pm_v86_now = &v;            /* the V86 client while it runs */
-        if (!vmm_v86_int(&v, (u8)f->eax)) {
-            v86_reflect(&v, (u8)f->eax);
-            resume_exec_on(&v);
-        }
+        exec_int_on(&v, (u8)f->eax);
         pm_v86_now = outer;
         pm_v86_back(c, &v);
         return;
     }
-    if (vmm_v86_int(c, (u8)f->eax))
-        return;
-    v86_reflect(c, (u8)f->eax);
-    resume_exec();
+    exec_int_on(c, (u8)f->eax);
 }
 
 static void s_resume_exec(struct sregs *f) { (void)f; resume_exec(); }
@@ -3082,10 +3090,7 @@ static void s_exec_vxd_int(struct sregs *f)
         if (vmm_trace)
             kprintf("vmm: Exec_VxD_Int %x in: ax=%x bx=%x cx=%x dx=%x si=%x di=%x bp=%x\n",
                     vec, f->eax, f->ebx, f->ecx, f->edx, f->esi, f->edi, f->ebp);
-        if (!vmm_v86_int(&v, (u8)vec)) {
-            v86_reflect(&v, (u8)vec);
-            resume_exec_on(&v);
-        }
+        exec_int_on(&v, (u8)vec);
         f->eax = v.eax; f->ebx = v.ebx; f->ecx = v.ecx; f->edx = v.edx;
         f->esi = v.esi; f->edi = v.edi;
         f->eflags = (f->eflags & ~0x8D5u) | (v.eflags & 0x8D5u);
@@ -3162,10 +3167,7 @@ more:                               /* the next part of a long read or write */
     }
     r->cs = nest_seg;
     r->eip = nest_off;
-    if (!vmm_v86_int(r, (u8)vec)) {
-        v86_reflect(r, (u8)vec);
-        resume_exec_on(r);
-    }
+    exec_int_on(r, (u8)vec);
     if (vec == 0x21 && fn == 0x3F && !(r->eflags & EFL_CF))
         rd_len = r->eax & 0xFFFF;
     if (rd_buf && rd_len && !(r->eflags & EFL_CF))

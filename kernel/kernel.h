@@ -317,6 +317,7 @@ struct vm {
     u32 iret_ret[16];                       /* where an IRET_Proc IRET goes */
     u8 kq[16], kq_r, kq_n, klast;           /* keyboard bytes (vkd) */
     u8 crtc_idx, vflip, crtc[32];           /* CRTC while not focused */
+    u8 vga_bios;                            /* the BIOS sets a mode, a mini-VDD watches */
     u8 tdac_idx, tdac_sub;                  /* DAC reads in a window in text mode (vvga_text_dac) */
     u8 tdac_widx, tdac_wsub, tregs_ok;      /* text mode in a window: DAC writes, registers set up */
     u8 tseq_idx, tgc_idx, tatt_idx, tatt_ff, tmisc;
@@ -418,6 +419,14 @@ int vm_int16(struct regs *r);
 int vm_int2f(struct regs *r);
 int vm_int10(struct regs *r);
 int vbe_int10(struct regs *r);   /* 4F01h: the window function made IF-safe */
+int vga_mode_int10(struct regs *r);         /* a mode set that a mini-VDD watches */
+/* VGA ports a mini-VDD took over (VDD_Takeover_VGA_Port) */
+void vm_vga_taken(u32 ports);               /* bit n: 3C0h + n */
+int vm_mode_set_begin(u8 vec, u32 eax);     /* the kernel calls the BIOS itself: around the call */
+void vm_mode_set_end(void);
+u8 vm_vga_byte(struct vm *v, u16 port, int out, u8 val);    /* the VDD's own handling */
+u8 vdd_port(struct vm *v, u16 port, int out, u8 val);       /* the taker's, or the VDD's */
+int vdd_ports_taken(void);
 void vm_api_pm(struct regs *r, uptr es_base, uptr ds_base);  /* INT 2Fh AH=D9h from a DPMI client */
 void vm_owner_gone(void);                  /* the DPMI client ended */
 u8 *vm_inst(struct vm *v, uptr a);          /* an instance byte of any VM */
@@ -457,6 +466,7 @@ void vvga_kwrite(uptr lin, const u8 *src, u32 n);  /* the kernel's copy there, t
 int vvga_kfault(uptr cr2, u32 err);         /* the same, from kernel code serving the VM */
 int vvga_int10(struct regs *r);             /* the BIOS in a virtual graphics mode */
 u32 vvga_in(struct vm *v, u16 port);
+void vvga_regs(struct vm *v, u8 *seq, u8 *gc, u8 *att, u8 *dac, u8 *misc);  /* copies of them */
 void vvga_out(struct vm *v, u16 port, u32 val, int size);
 void vvga_status_read(struct vm *v);        /* 3DAh: the attribute flip-flop */
 int vvga_changed(struct vm *v);

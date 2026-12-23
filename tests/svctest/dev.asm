@@ -1,7 +1,8 @@
 ; DEVTEST.VXD - services of the devices next to the VMM that sound and
 ; display drivers of the driver packs link to: VDMAD, VTD, V86MMGR,
-; PageSwap, VMCPD, VPOWERD, CONFIGMG and PERF
-; (tests/svctest/devtest.c, docs/cleanroom/vxd-services.md, section 25).
+; PageSwap, VMCPD, VPOWERD, CONFIGMG, PERF and VDD
+; (tests/svctest/devtest.c, docs/cleanroom/vxd-services.md, section 25;
+; docs/cleanroom/vdd.md for the VDD).
 ; The same file runs on Windows 98 SE, as SVCTEST.VXD does; DEVTEST.COM
 ; (devdos.asm) asks for the verdict.
 ;
@@ -9,7 +10,7 @@
 
         bits    32
 
-        extern  crit_init, init_complete, new_node, api
+        extern  crit_init, init_complete, new_node, api, vga_seen, vga_old
         section .text
 
         global  DEVTEST_DDB
@@ -69,6 +70,25 @@ v86_api:
         popad
         ret
 
+; The VGA ports of the test: the VDD calls a taker with EAX = value,
+; EBX = VM, ECX = type, EDX = port; it wants the byte read in AL.
+        global  vga_own, vga_chain
+vga_own:                                ; 3D0h-3D3h, which no VGA has: answers itself
+        pushad
+        push    esp
+        call    vga_seen
+        add     esp, 4
+        popad
+        stc                             ; means nothing here
+        ret
+vga_chain:                              ; the DAC's data, 3C9h: looks, then the VDD's own handler
+        pushad
+        push    esp
+        call    vga_seen
+        add     esp, 4
+        popad
+        jmp     [vga_old]
+
 %include "svc.inc"
 
         RSVC    Get_Sys_VM_Handle, 03h
@@ -104,6 +124,9 @@ v86_api:
 
         RSVC    V86MMGR_Set_Mapping_Info, 04h, 6
         RSVC    PageSwap_Test_IO_Valid, 06h, 7
+
+        RSVC    VDD_Get_VM_Info, 10h, 0Ah
+        RSVC    VDD_Takeover_VGA_Port, 13h, 0Ah
 
         RSVC    VMCPD_Get_Version, 00h, 11h
         RSVC    VMCPD_Get_Virt_State, 01h, 11h
