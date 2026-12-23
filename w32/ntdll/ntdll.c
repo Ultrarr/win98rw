@@ -4,7 +4,8 @@
  * debugger calls and a few power calls (ntdll.def lists them). They are
  * written from the DDK's descriptions and work on KERNEL32's heaps, files
  * and code pages. Windows Installer's and the VC++ redistributable's
- * ADVPACK.DLL import RtlUnwind from here (forwarded to KERNEL32).
+ * ADVPACK.DLL import RtlUnwind from here (forwarded to KERNEL32, as
+ * NtCreateFile and RtlNtStatusToDosError are: w32/kernel32/nt.c).
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "../lib/mini.h"
@@ -18,18 +19,9 @@ typedef LONG NTSTATUS;
 #endif
 #define STATUS_BUFFER_OVERFLOW          ((NTSTATUS)0x80000005)
 #define STATUS_NOT_IMPLEMENTED          ((NTSTATUS)0xC0000002)
-#define STATUS_OBJECT_NAME_INVALID      ((NTSTATUS)0xC0000033)
 
 typedef struct { USHORT Length, MaximumLength; char *Buffer; } ANSI_STRING;
 typedef struct { USHORT Length, MaximumLength; WCHAR *Buffer; } UNICODE_STRING;
-typedef struct {
-    ULONG Length;
-    HANDLE RootDirectory;
-    UNICODE_STRING *ObjectName;
-    ULONG Attributes;
-    void *SecurityDescriptor, *SecurityQualityOfService;
-} OBJECT_ATTRIBUTES;
-typedef struct { union { NTSTATUS Status; void *Pointer; }; ULONG_PTR Information; } IO_STATUS_BLOCK;
 
 /* a function Windows 98 lists here for its own components (power
  * management, Plug and Play): said once in the log */
@@ -102,86 +94,6 @@ NTSTATUS WINAPI NtQueryPerformanceCounter(LARGE_INTEGER *counter, LARGE_INTEGER 
     QueryPerformanceCounter(counter);
     if (freq)
         QueryPerformanceFrequency(freq);
-    return STATUS_SUCCESS;
-}
-
-/* ---- files ---- */
-
-/* the NT name of a file ("\??\C:\X", "\DosDevices\C:\X") as a Win32 path */
-static const WCHAR *win32_name(const UNICODE_STRING *u, WCHAR *buf, unsigned n)
-{
-    unsigned len = u->Length / 2, i = 0;
-    const WCHAR *s = u->Buffer;
-    static const char *const prefixes[] = { "\\??\\", "\\DosDevices\\", "\\GLOBAL??\\" };
-    for (unsigned p = 0; p < 3; p++) {
-        const char *x = prefixes[p];
-        unsigned k = 0;
-        while (x[k] && k < len && (s[k] | (x[k] >= 'A' && x[k] <= 'Z' ? 0x20 : 0)) == (WCHAR)(x[k] | (x[k] >= 'A' && x[k] <= 'Z' ? 0x20 : 0)))
-            k++;
-        if (!x[k]) {
-            s += k;
-            len -= k;
-            break;
-        }
-    }
-    if (len + 1 > n)
-        return NULL;
-    for (; i < len; i++)
-        buf[i] = s[i];
-    buf[i] = 0;
-    return buf;
-}
-
-/* NtCreateFile's disposition (FILE_SUPERSEDE .. FILE_OVERWRITE_IF) as
- * CreateFile's */
-static const DWORD dispositions[6] = { CREATE_ALWAYS, OPEN_EXISTING, CREATE_NEW, OPEN_ALWAYS,
-                                       TRUNCATE_EXISTING, CREATE_ALWAYS };
-
-NTSTATUS WINAPI NtCreateFile(HANDLE *h, ACCESS_MASK access, OBJECT_ATTRIBUTES *oa, IO_STATUS_BLOCK *io,
-                             LARGE_INTEGER *alloc, ULONG attrs, ULONG share, ULONG disposition,
-                             ULONG options, void *ea, ULONG ealen)
-{
-    WCHAR name[MAX_PATH];
-    if (!h || !oa || !oa->ObjectName || !io || disposition > 5)
-        return STATUS_INVALID_PARAMETER;
-    if (oa->RootDirectory || !win32_name(oa->ObjectName, name, MAX_PATH))
-        return STATUS_OBJECT_NAME_INVALID;
-    DWORD flags = attrs & 0x7FFF;
-    if (options & 0x00000002)           /* FILE_WRITE_THROUGH */
-        flags |= FILE_FLAG_WRITE_THROUGH;
-    if (options & 0x00001000)           /* FILE_DELETE_ON_CLOSE */
-        flags |= FILE_FLAG_DELETE_ON_CLOSE;
-    if (options & 0x00004000)           /* FILE_OPEN_FOR_BACKUP_INTENT */
-        flags |= FILE_FLAG_BACKUP_SEMANTICS;
-    if (!(options & 0x00000030))        /* neither FILE_SYNCHRONOUS_IO_(NON)ALERT */
-        flags |= FILE_FLAG_OVERLAPPED;
-    HANDLE r = CreateFileW(name, access, share, NULL, dispositions[disposition], flags, NULL);
-    if (r == INVALID_HANDLE_VALUE) {
-        DWORD e = GetLastError();
-        if (e == ERROR_CALL_NOT_IMPLEMENTED) {
-            /* KERNEL32's wide names: through the ANSI code page */
-            char a[MAX_PATH];
-            if (!WideCharToMultiByte(CP_ACP, 0, name, -1, a, sizeof a, NULL, NULL))
-                return STATUS_OBJECT_NAME_INVALID;
-            r = CreateFileA(a, access, share, NULL, dispositions[disposition], flags, NULL);
-            e = GetLastError();
-        }
-        if (r == INVALID_HANDLE_VALUE) {
-            io->Status = e == ERROR_FILE_NOT_FOUND ? (NTSTATUS)0xC0000034 :     /* OBJECT_NAME_NOT_FOUND */
-                         e == ERROR_PATH_NOT_FOUND ? (NTSTATUS)0xC000003A :     /* OBJECT_PATH_NOT_FOUND */
-                         e == ERROR_FILE_EXISTS || e == ERROR_ALREADY_EXISTS ? (NTSTATUS)0xC0000035 :
-                         e == ERROR_SHARING_VIOLATION ? (NTSTATUS)0xC0000043 :
-                         e == ERROR_ACCESS_DENIED ? (NTSTATUS)0xC0000022 : (NTSTATUS)0xC0000001;
-            io->Information = 0;
-            return io->Status;
-        }
-    }
-    *h = r;
-    io->Status = STATUS_SUCCESS;
-    /* FILE_SUPERSEDED, FILE_OPENED, FILE_CREATED, FILE_OVERWRITTEN */
-    io->Information = disposition == 0 ? 0 : disposition == 2 ? 2 :
-                      disposition == 1 ? 1 : disposition == 4 ? 3 :
-                      GetLastError() == ERROR_ALREADY_EXISTS ? (disposition == 3 ? 1 : 3) : 2;
     return STATUS_SUCCESS;
 }
 
@@ -373,66 +285,6 @@ NTSTATUS WINAPI RtlUnicodeStringToAnsiString(ANSI_STRING *a, const UNICODE_STRIN
     a->Length = (USHORT)n;
     a->Buffer[n] = 0;
     return st;
-}
-
-/* ---- status codes ---- */
-
-static const struct { NTSTATUS st; USHORT err; } st_map[] = {
-    { (NTSTATUS)0x80000002, ERROR_NOACCESS },           /* DATATYPE_MISALIGNMENT */
-    { (NTSTATUS)0x80000005, ERROR_MORE_DATA },          /* BUFFER_OVERFLOW */
-    { (NTSTATUS)0x80000006, ERROR_NO_MORE_FILES },
-    { (NTSTATUS)0x8000001A, ERROR_NO_MORE_ITEMS },      /* NO_MORE_ENTRIES */
-    { (NTSTATUS)0xC0000001, ERROR_GEN_FAILURE },        /* UNSUCCESSFUL */
-    { (NTSTATUS)0xC0000002, ERROR_INVALID_FUNCTION },   /* NOT_IMPLEMENTED */
-    { (NTSTATUS)0xC0000003, ERROR_INVALID_PARAMETER },  /* INVALID_INFO_CLASS */
-    { (NTSTATUS)0xC0000004, ERROR_BAD_LENGTH },         /* INFO_LENGTH_MISMATCH */
-    { (NTSTATUS)0xC0000005, ERROR_NOACCESS },           /* ACCESS_VIOLATION */
-    { (NTSTATUS)0xC0000008, ERROR_INVALID_HANDLE },
-    { (NTSTATUS)0xC000000D, ERROR_INVALID_PARAMETER },
-    { (NTSTATUS)0xC000000E, ERROR_FILE_NOT_FOUND },     /* NO_SUCH_DEVICE */
-    { (NTSTATUS)0xC000000F, ERROR_FILE_NOT_FOUND },     /* NO_SUCH_FILE */
-    { (NTSTATUS)0xC0000010, ERROR_INVALID_FUNCTION },   /* INVALID_DEVICE_REQUEST */
-    { (NTSTATUS)0xC0000011, ERROR_HANDLE_EOF },         /* END_OF_FILE */
-    { (NTSTATUS)0xC0000013, ERROR_NOT_READY },          /* NO_MEDIA_IN_DEVICE */
-    { (NTSTATUS)0xC0000017, ERROR_NOT_ENOUGH_MEMORY },  /* NO_MEMORY */
-    { (NTSTATUS)0xC000001C, ERROR_INVALID_FUNCTION },   /* INVALID_SYSTEM_SERVICE */
-    { (NTSTATUS)0xC0000022, ERROR_ACCESS_DENIED },
-    { (NTSTATUS)0xC0000023, ERROR_INSUFFICIENT_BUFFER },    /* BUFFER_TOO_SMALL */
-    { (NTSTATUS)0xC0000024, ERROR_INVALID_HANDLE },     /* OBJECT_TYPE_MISMATCH */
-    { (NTSTATUS)0xC0000033, ERROR_INVALID_NAME },       /* OBJECT_NAME_INVALID */
-    { (NTSTATUS)0xC0000034, ERROR_FILE_NOT_FOUND },     /* OBJECT_NAME_NOT_FOUND */
-    { (NTSTATUS)0xC0000035, ERROR_ALREADY_EXISTS },     /* OBJECT_NAME_COLLISION */
-    { (NTSTATUS)0xC0000039, ERROR_BAD_PATHNAME },       /* OBJECT_PATH_INVALID */
-    { (NTSTATUS)0xC000003A, ERROR_PATH_NOT_FOUND },     /* OBJECT_PATH_NOT_FOUND */
-    { (NTSTATUS)0xC000003B, ERROR_BAD_PATHNAME },       /* OBJECT_PATH_SYNTAX_BAD */
-    { (NTSTATUS)0xC0000043, ERROR_SHARING_VIOLATION },
-    { (NTSTATUS)0xC0000054, ERROR_LOCK_VIOLATION },     /* FILE_LOCK_CONFLICT */
-    { (NTSTATUS)0xC0000055, ERROR_LOCK_VIOLATION },     /* LOCK_NOT_GRANTED */
-    { (NTSTATUS)0xC0000056, ERROR_ACCESS_DENIED },      /* DELETE_PENDING */
-    { (NTSTATUS)0xC000007F, ERROR_DISK_FULL },
-    { (NTSTATUS)0xC0000094, ERROR_INVALID_PARAMETER },  /* INTEGER_DIVIDE_BY_ZERO: no Win32 code */
-    { (NTSTATUS)0xC000009A, ERROR_NO_SYSTEM_RESOURCES },    /* INSUFFICIENT_RESOURCES */
-    { (NTSTATUS)0xC00000BA, ERROR_ACCESS_DENIED },      /* FILE_IS_A_DIRECTORY */
-    { (NTSTATUS)0xC00000BB, ERROR_NOT_SUPPORTED },
-    { (NTSTATUS)0xC0000101, ERROR_DIR_NOT_EMPTY },
-    { (NTSTATUS)0xC0000103, ERROR_DIRECTORY },          /* NOT_A_DIRECTORY */
-    { (NTSTATUS)0xC0000120, ERROR_OPERATION_ABORTED },  /* CANCELLED */
-    { (NTSTATUS)0xC0000135, ERROR_MOD_NOT_FOUND },      /* DLL_NOT_FOUND */
-    { (NTSTATUS)0xC0000139, ERROR_PROC_NOT_FOUND },     /* ENTRYPOINT_NOT_FOUND */
-    { (NTSTATUS)0xC000013A, ERROR_CONTROL_C_EXIT },
-};
-
-ULONG WINAPI RtlNtStatusToDosError(NTSTATUS st)
-{
-    /* a Win32 error code in a status (FACILITY_WIN32) */
-    if (((ULONG)st & 0xFFFF0000) == 0x80070000 || ((ULONG)st & 0xFFFF0000) == 0xC0070000)
-        return (ULONG)st & 0xFFFF;
-    if (st == STATUS_SUCCESS)
-        return ERROR_SUCCESS;
-    for (unsigned i = 0; i < sizeof st_map / sizeof st_map[0]; i++)
-        if (st_map[i].st == st)
-            return st_map[i].err;
-    return ERROR_MR_MID_NOT_FOUND;      /* 317: no Win32 code for it */
 }
 
 /* ---- power management and devices: Windows 98's own components ---- */

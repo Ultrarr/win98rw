@@ -360,6 +360,11 @@ int mm_map_user_cache(uptr lin, u32 phys, u32 cache)
 #define PTE_FILE 0x100u
 #define PTE_OUT_BIT 0x800u            /* PTE_OUT, below */
 #define PTE_DIRTY 0x40u
+/* in an entry whose page is in the swap file or put away (PTE_OUT): it had
+ * no PTE_DIRTY. The bit comes back with the page, for mm_written */
+#define PTE_CLEAN 0x20u
+static u32 clean_note(u32 v) { return v & PTE_DIRTY ? 0 : PTE_CLEAN; }
+static u32 dirty_back(u32 v) { return v & PTE_CLEAN ? 0 : PTE_DIRTY; }
 
 /* n pages that get a zero page on first touch (committed: sure to; else
  * while there is memory), a page table at a time: how many were
@@ -453,7 +458,7 @@ int mm_fault(uptr lin, int user)
             return 0;
         }
         swap_slot_free(v >> 12);
-        *pte = f | (v & 0x1Eu) | 1;
+        *pte = f | (v & 0x1Eu) | dirty_back(v) | 1;
     } else if (v & PTE_FILE) {
         /* the promised frame, filled from the file (the rest of a page
          * past the data stays zero); on failure the promise stays and the
@@ -488,7 +493,7 @@ u32 *mm_pte_ptr(uptr lin) { return pte_of(lin); }
 void mm_pte_to_swap(u32 *pte, u32 slot)
 {
     u32 v = *pte;
-    *pte = slot << 12 | (v & 0x1Eu) | PTE_SWAP;
+    *pte = slot << 12 | (v & 0x1Eu) | clean_note(v) | PTE_SWAP;
     frame_free(v & ~0xFFFu);
 }
 
@@ -736,7 +741,7 @@ u32 mm_pte_out(u32 *pte)
 {
     u32 v = *pte;
     if (v & 1) {
-        *pte = (v & 0x1Eu) | PTE_OUT;
+        *pte = (v & 0x1Eu) | clean_note(v) | PTE_OUT;
         return v & ~0xFFFu;
     }
     if (v & (PTE_DEMAND | PTE_FILE)) {
@@ -763,7 +768,7 @@ int mm_pte_in(u32 *pte, u32 *frame)
     if (nfree <= nreserved)
         panic("mm: no frame for a page of the desktop (%u free, %u promised)", nfree, nreserved);
     *frame = frame_take();
-    *pte = *frame | (v & 0x1Eu) | 1;
+    *pte = *frame | (v & 0x1Eu) | dirty_back(v) | 1;
     return 1;
 }
 
@@ -1127,6 +1132,38 @@ int mm_user_access(uptr lin, int write)
     if (pte && !(*pte & 1) && (*pte & 4))
         mm_demand_fault(lin);
     return pte && (pd[lin >> 22] & need) == need && (*pte & need) == need;
+}
+
+/* GetWriteWatch and ResetWriteWatch (vendor API 32Bh): the pages of
+ * lin, n that were written to since the last call that cleared them, up
+ * to room of them, their addresses at at (NULL: only counted). The CPU
+ * notes the writes in the entries (the dirty bit); clear takes the note
+ * off the pages found. */
+u32 mm_written(uptr lin, u32 n, u32 *at, u32 room, int clear)
+{
+    u32 found = 0;
+    for (; n && found < room; n--, lin += 4096) {
+        u32 *pte = pte_of(lin);
+        if (!pte)
+            continue;
+        if (*pte & 1) {
+            if (!(*pte & PTE_DIRTY))
+                continue;
+            if (clear) {
+                *pte &= ~PTE_DIRTY;
+                invlpg(lin);
+            }
+        } else {
+            if (!(*pte & PTE_SWAP) || (*pte & PTE_CLEAN))
+                continue;
+            if (clear)
+                *pte |= PTE_CLEAN;
+        }
+        if (at)
+            at[found] = lin;
+        found++;
+    }
+    return found;
 }
 
 /* Closes n pages of a program's memory to it (on = 0) or opens them

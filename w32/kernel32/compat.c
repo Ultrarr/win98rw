@@ -1,8 +1,7 @@
 /* KERNEL32.DLL for win98rw: small calls that have no subject file of
  * their own: MulDiv, the wide-character calls (the few that work and the
- * ones that fail as Windows 98's do), the speaker, the
- * computer name, the power status, a few process and handle calls of
- * Windows 9x and the lstr names without a suffix. All are built on the
+ * ones that fail as Windows 98's do), the speaker, the power status and
+ * the lstr names without a suffix. All are built on the
  * documented calls of the other files, as the SDK describes them.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
@@ -147,23 +146,6 @@ W_STUB(UINT, GetSystemDirectoryW, (LPWSTR b, UINT n))
 W_STUB(UINT, GetWindowsDirectoryW, (LPWSTR b, UINT n))
 EXPORT VOID WINAPI OutputDebugStringW(LPCWSTR s) { (void)s; }
 
-/* the DOS environment's COMPUTERNAME, or WIN98RW (there is no network) */
-EXPORT BOOL WINAPI GetComputerNameA(LPSTR b, LPDWORD n)
-{
-    char v[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD k = GetEnvironmentVariableA("COMPUTERNAME", v, sizeof v);
-    if (!k || k >= sizeof v)
-        lstrcpyA(v, "WIN98RW"), k = 7;
-    if (*n <= k) {
-        *n = k + 1;
-        SETERR(ERROR_BUFFER_OVERFLOW);
-        return FALSE;
-    }
-    lstrcpyA(b, v);
-    *n = k;
-    return TRUE;
-}
-
 /* ------------------------------------------------------------ power
  * From the APM BIOS through the kernel (kernel/apm.c, vendor 460h-463h,
  * docs/cleanroom/apm.md). Without APM: on mains, no battery. */
@@ -281,18 +263,6 @@ EXPORT HANDLE WINAPI ConvertToGlobalHandle(HANDLE h)
         return NULL;
     }
     return h;
-}
-
-/* Windows 9x: a "service" process is left out of the Close Program list
- * and lives on through a logoff. Recorded, the list is USER32's. */
-EXPORT DWORD WINAPI RegisterServiceProcess(DWORD pid, DWORD type)
-{
-    if (type > 1) {
-        SETERR(ERROR_INVALID_PARAMETER);
-        return 0;
-    }
-    (void)pid;
-    return 1;
 }
 
 EXPORT VOID WINAPI FreeLibraryAndExitThread(HMODULE m, DWORD code)

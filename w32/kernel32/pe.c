@@ -1595,6 +1595,7 @@ struct module *pe_load(const char *name, DWORD *err)
         exe_mod = m;
         const IMAGE_OPTIONAL_HEADER32 *oh = &nt_of(m->base)->OptionalHeader;
         cur->version = MAKELONG(oh->MinorSubsystemVersion, oh->MajorSubsystemVersion);
+        cur->console = oh->Subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI;
         dbg_process_start(m);           /* a debugger hears of the process first */
     } else if (!m->shared) {
         dbg_dll_load(m);                /* shared ones when the process takes them (use_shared) */

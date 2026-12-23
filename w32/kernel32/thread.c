@@ -80,12 +80,15 @@ void thread_reap(void)
             sel_free(t->fs);
             t->fs = 0;
         }
-        if (t->stack_h && (t->proc == me->proc || t->proc->state != P_RUN)) {
-            if (t->proc == me->proc)
-                dpmi_free(t->stack_h);
-            t->stack_h = 0;
+        if (t->proc == me->proc || t->proc->state != P_RUN) {
+            u32 *h[2] = { &t->stack_h, &t->fiber_h };
+            for (int k = 0; k < 2; k++) {
+                if (*h[k] && t->proc == me->proc)
+                    dpmi_free(*h[k]);
+                *h[k] = 0;
+            }
         }
-        if (!t->refs && !t->stack_h)
+        if (!t->refs && !t->stack_h && !t->fiber_h)
             t->state = T_FREE;
     }
 }
@@ -167,10 +170,17 @@ static int stack_access(u32 b, u32 c, int on)
     return !k32_vcall(W98RW_SET_ACCESS, &b, &c, &d, NULL, NULL);
 }
 
+/* the guard at the end of a stack; returns what stack_guard is with it */
+u32 stack_close_at(u32 end)
+{
+    return k32_have_vendor() && stack_access(end, STACK_GUARD, 0) ? end : 0;
+}
+
 void stack_close(struct thread *t)
 {
-    if (k32_have_vendor() && stack_access(t->stack_end, STACK_GUARD, 0))
-        t->stack_guard = t->stack_end;
+    u32 g = stack_close_at(t->stack_end);
+    if (g)
+        t->stack_guard = g;
 }
 
 /* 0: no guard, or no memory for the pages */
@@ -229,6 +239,22 @@ u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle)
         memset((u8 *)t->exe_tls + p->tls_raw, 0, p->tls_size - p->tls_raw);
         t->teb.tls_array = &t->exe_tls;
     }
+    return st;
+}
+
+/* a fiber's stack (fiber.c): size bytes from the address returned */
+u32 fiber_stack(u32 size, u32 *handle)
+{
+    u32 st = dpmi_reserve(0, STACK_BELOW + size, handle);
+    if (!st)
+        return 0;
+    st += STACK_BELOW;
+    if (!k32_commit(st + size - 0x10000, 0x10000, 1)) {
+        dpmi_free(*handle);
+        return 0;
+    }
+    if (k32_have_vendor())
+        stack_access(st - STACK_BELOW, STACK_BELOW - STACK_SPARE, 0);
     return st;
 }
 

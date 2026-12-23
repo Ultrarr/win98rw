@@ -8,7 +8,8 @@
  * pipe is empty and a write end is still open (then ERROR_BROKEN_PIPE,
  * 0 bytes: the writer has gone). WriteFile waits while the pipe is full
  * and fails with ERROR_NO_DATA once no read end is left. Named pipes
- * are Windows NT's: Windows 98 cannot make them either.
+ * are Windows NT's: Windows 98 cannot make them either, only open another
+ * machine's over the network, which we do not have.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include "k32.h"
@@ -223,4 +224,62 @@ EXPORT BOOL WINAPI PeekNamedPipe(HANDLE h, LPVOID buf, DWORD n, LPDWORD rd, LPDW
     if (left)
         *left = 0;                  /* byte mode: no messages */
     return TRUE;
+}
+
+/* ----------------------------------------------------- named pipes
+ * The client's calls, as they fail on Windows 98 SE where no server
+ * answers (tools/apiprobe, group "pipes"). */
+
+static BOOL no(DWORD err)
+{
+    SETERR(err);
+    return FALSE;
+}
+
+/* a pipe's name, on this machine (\\.\pipe\x) or another (\\host\pipe\x):
+ * CreateFile answers ERROR_BAD_NETPATH */
+int pipe_name(LPCSTR s)
+{
+    if (s[0] != '\\' || s[1] != '\\')
+        return 0;
+    for (s += 2; *s && *s != '\\'; s++)
+        ;
+    return *s && !cfg_strnicmp(s + 1, "pipe\\", 5);
+}
+
+EXPORT BOOL WINAPI WaitNamedPipeA(LPCSTR name, DWORD ms)
+{
+    return no(name && name[0] == '\\' && name[1] == '\\' ? ERROR_BAD_NETPATH : 253);
+}
+
+EXPORT BOOL WINAPI CallNamedPipeA(LPCSTR name, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got, DWORD ms)
+{
+    return no(name ? ERROR_BAD_NETPATH : ERROR_PATH_NOT_FOUND);
+}
+
+/* an anonymous pipe's handle: rd at its read end, wr at its write end; any
+ * other handle: ERROR_INVALID_HANDLE */
+static BOOL end_error(HANDLE h, DWORD rd, DWORD wr)
+{
+    int w = 0;
+    return pipe_handle(h, &w) ? no(w ? wr : rd) : no(ERROR_INVALID_HANDLE);
+}
+
+EXPORT BOOL WINAPI GetNamedPipeInfo(HANDLE h, LPDWORD flags, LPDWORD out, LPDWORD in, LPDWORD max)
+{
+    return end_error(h, ERROR_INVALID_ACCESS, ERROR_ACCESS_DENIED);
+}
+EXPORT BOOL WINAPI GetNamedPipeHandleStateA(HANDLE h, LPDWORD state, LPDWORD n, LPDWORD max, LPDWORD ms, LPSTR user,
+                                            DWORD size)
+{
+    return end_error(h, ERROR_INVALID_ACCESS, ERROR_ACCESS_DENIED);
+}
+EXPORT BOOL WINAPI SetNamedPipeHandleState(HANDLE h, LPDWORD mode, LPDWORD max, LPDWORD ms)
+{
+    return end_error(h, ERROR_ACCESS_DENIED, ERROR_INVALID_ACCESS);
+}
+EXPORT BOOL WINAPI TransactNamedPipe(HANDLE h, LPVOID in, DWORD nin, LPVOID out, DWORD nout, LPDWORD got,
+                                     LPOVERLAPPED o)
+{
+    return end_error(h, ERROR_ACCESS_DENIED, ERROR_ACCESS_DENIED);
 }

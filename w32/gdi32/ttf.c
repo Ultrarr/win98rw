@@ -144,22 +144,22 @@ static void name_get(const u8 *t, u32 len, int id, char *out, int size)
     }
 }
 
-/* the face at off of the file: its tables */
-static int add_face(HANDLE h, const char *path, u32 off, int index)
+/* the face at off of the file: its tables; NULL if it is none */
+static struct ttfont *read_face(HANDLE h, const char *path, u32 off, int index)
 {
     u8 hdr[12], dir[16 * 48];
-    if (ntt >= MAX_TT || !rd(h, off, hdr, 12))
-        return 0;
+    if (!rd(h, off, hdr, 12))
+        return NULL;
     u32 ver = be32(hdr), nt = be16(hdr + 4);
     if ((ver != 0x10000 && ver != 0x74727565) || !nt)   /* TrueType outlines only ('OTTO' is CFF) */
-        return 0;
+        return NULL;
     if (nt > 48)
         nt = 48;
     if (!rd(h, off + 12, dir, nt * 16))
-        return 0;
+        return NULL;
     struct ttfont *t = mem_alloc(sizeof *t);
     if (!t)
-        return 0;
+        return NULL;
     u32 name_off = 0, name_len = 0, have = 0;
     for (u32 i = 0; i < nt; i++) {
         const u8 *e = dir + i * 16;
@@ -182,7 +182,7 @@ static int add_face(HANDLE h, const char *path, u32 off, int index)
     if ((have & 0x33) != 0x33 || !nm || !rd(h, name_off, nm, name_len)) {
         mem_free(nm);
         mem_free(t);
-        return 0;
+        return NULL;
     }
     name_get(nm, name_len, 1, t->family, sizeof t->family);
     name_get(nm, name_len, 2, t->style, sizeof t->style);
@@ -191,7 +191,7 @@ static int add_face(HANDLE h, const char *path, u32 off, int index)
     t->upem = be16(t->head + 18);
     if (!t->family[0] || t->upem < 16) {
         mem_free(t);
-        return 0;
+        return NULL;
     }
     strncpy_(t->path, path, MAX_PATH);
     t->index = index;
@@ -221,7 +221,38 @@ static int add_face(HANDLE h, const char *path, u32 off, int index)
     else if (pan == 2 && serif >= 2 && serif <= 10)
         fam = FF_ROMAN;
     t->pitchfam = fam | TMPF_TRUETYPE | TMPF_VECTOR | (t->fixed ? 0 : TMPF_FIXED_PITCH);
-    tts[ntt++] = t;
+    return t;
+}
+
+static int add_face(HANDLE h, const char *path, u32 off, int index)
+{
+    struct ttfont *t = ntt < MAX_TT ? read_face(h, path, off, index) : NULL;
+    if (t)
+        tts[ntt++] = t;
+    return t != NULL;
+}
+
+int tt_describe(const char *path, struct ttdesc *d)
+{
+    HANDLE h = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    struct ttfont *t = h != INVALID_HANDLE_VALUE ? read_face(h, path, 0, 0) : NULL;
+    if (h != INVALID_HANDLE_VALUE)
+        CloseHandle(h);
+    if (!t)
+        return 0;
+    memcpy(d->family, t->family, sizeof d->family);
+    memcpy(d->style, t->style, sizeof d->style);
+    memcpy(d->full, t->full, sizeof d->full);
+    d->upem = t->upem;
+    d->ascent = be16(t->os2 + 74);
+    d->descent = be16(t->os2 + 76);
+    d->gap = bes16(t->hhea + 8);
+    d->weight = t->weight;
+    d->italic = t->italic;
+    d->pitchfam = t->pitchfam;
+    d->avg = be16(t->os2 + 2);
+    d->max = be16(t->hhea + 10);
+    mem_free(t);
     return 1;
 }
 
@@ -309,6 +340,14 @@ int tt_add(const char *path)
     if (n)
         dbgout("gdi: %d TrueType faces from %s\n", n, path);
     return n;
+}
+
+int tt_has(const char *path)
+{
+    for (int i = 0; i < ntt; i++)
+        if (!tts[i]->removed && !stricmp_(tts[i]->path, path))
+            return 1;
+    return 0;
 }
 
 int tt_remove(const char *path)
@@ -1276,5 +1315,7 @@ out:
     mem_free(t);
     return found;
 }
+#undef GetKerningPairs                  /* Windows 9x has the name without the A, too */
+EXPORT DWORD WINAPI GetKerningPairs(HDC h, DWORD n, LPKERNINGPAIR k) { return GetKerningPairsA(h, n, k); }
 
 int tt_available(void) { return ntt && dll_found == 1; }

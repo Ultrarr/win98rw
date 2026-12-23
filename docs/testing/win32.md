@@ -176,6 +176,46 @@ either our DLLs lack. Functions that Windows 98 really implements are to
 be implemented for real; the soft stub is a safety net, logged so that
 the gap shows.
 
+## Less common exports
+
+`tools/apiprobe/apiprobe.c` (APIPROBE.EXE) calls exports of KERNEL32 and
+GDI32 that few programs use and logs one line for each case. The lines of
+Windows 98 SE (the QuickInstall image of the [bench method](../BENCH.md),
+in QEMU) are in `apiref.h`; `APIPROBE /T /C` compares a run with them, in
+the main run and in `make test-apis`. Without switches it also writes
+`C:\APIPROBE.LOG`; group names (`stubs`, `process`, `memory`, `pipes`,
+`gdi`, `colours`, `fot`, `files`, `settings`, `fibers`) run only those.
+Remake the file after a deliberate change with
+`tools/apiprobe/mkref.py WIN98.LOG WIN98RW.LOG > tools/apiprobe/apiref.h`.
+
+What SE does, beyond the documentation:
+
+- **Stubs.** Most wide-character calls of KERNEL32 and GDI32, and calls
+  such as `CreateIoCompletionPort`, `CopyFileEx`, `GetProcessTimes` and
+  `CreateNamedPipe`, exist and fail with `ERROR_CALL_NOT_IMPLEMENTED`.
+  Ours are exported and fail the same way (`stub98.c` in both DLLs).
+- **Fibers.** A fiber starts with an empty handler chain. When its
+  function returns, or the running fiber is deleted, the thread ends.
+- **Write watching** (`MEM_WRITE_WATCH`). `GetWriteWatch` counts the pages
+  of the range that lie in the region, also when the range goes past its
+  end. A commit cannot ask for watching, only the reserve can. The kernel
+  tells the pages by their dirty bit (vendor API 32Bh).
+- **Named pipes.** With no network, a pipe of this computer cannot be
+  opened (`ERROR_BAD_NETPATH`), nor waited for. The calls that take a
+  pipe's handle check it and fail.
+- **Miter limit.** A limit below 1 is refused and the old one is not told.
+  A corner over the limit is cut square to its middle line.
+- **Colour spaces.** The default one names SE's sRGB profile by its full
+  path. Without a colour module `SetICMMode(ICM_ON)` fails with error
+  2300. A colour space that is selected cannot be deleted.
+- **`.FOT` files** are described in [fot.md](../cleanroom/fot.md).
+
+Known differences: `VirtualProtectEx` gives 40h as the old protection,
+because we do not keep it; the profile's path is `C:\WINDOWS` in capitals;
+`AddFontResource` sets the last error to 0; on SE `GetSystemTime` after
+`SetSystemTime` in March was one hour earlier than what was set;
+`DefineDosDeviceA` is missing.
+
 ## Shared VirtualAlloc on Windows 98
 
 W32TEST checks 126–129 cover the Windows 9x allocation flag 08000000h

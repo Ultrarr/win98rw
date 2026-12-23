@@ -566,8 +566,28 @@ does for pictures. Not started:
   ([SWAP.md](../SWAP.md#pages-from-a-cd-rom)). Those on drives DOS or a VxD
   serves are still read whole when they start, since a page fault cannot
   enter DOS ([why](../SWAP.md#drives-that-stay-read-whole))
-- [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
-  program has asked for yet (`tools/apigap.py` lists them)
+- [x] Done (#PRNUM): the exports of Windows 98's KERNEL32 and GDI32 that
+  programs, drivers and installers may ask for, as SE answers them:
+  fibers, write watching, the client side of named pipes, protection and
+  queries of another process's memory, device power, wide-character
+  stubs, colour spaces, `.FOT` files, miter limits
+  ([Less common exports](../testing/win32.md#less-common-exports))
+- [ ] What is left of KERNEL32 and GDI32: `DefineDosDeviceA` (on SE it
+  makes and removes SUBST drives); `FatalExit`; the 16-bit callback
+  thunks (`AllocLSCallback`, `AllocSLCallback`, `FreeLSCallback`,
+  `FreeSLCallback`, `GetLSCallbackTarget`, `GetSLCallbackTarget`,
+  `GetLSCallbackTemplate`, `GetSLCallbackTemplate`, `IsLSCallback`,
+  `IsSLCallback`, `Callback4` to `Callback64`); `UTRegister` and
+  `UTUnRegister` (0 on SE); calls between the system's own parts
+  (`CloseSystemHandle`, `CreateKernelThread`, `RegisterSysMsgHandler`,
+  `SignalSysMsgHandlers`, `_DebugOut`, `_DebugPrintf`, `dprintf`); GDI32's
+  `ByeByeGDI`, `GdiPlayDCScript`, `GdiPlayJournal`, `GdiPlayScript`,
+  `gdiPlaySpoolStream`, `pfnRealizePalette`, `pfnSelectPalette`; what
+  either DLL exports by ordinal alone. Also colour matching itself (ICM
+  can be turned on nowhere) and the miter limit in metafiles
+- [ ] The exports of Windows 98's USER32 that no program has asked for
+  yet: 180 names, most of them wide-character calls that fail on Windows
+  98 too (`tools/apigap.py` lists them)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)
 - [ ] Win16: only what drivers, their installers and thunked DLLs call
   is built in; a missing entry is a logging stub that returns 0
