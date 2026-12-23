@@ -3640,6 +3640,11 @@ void kfs_vendor_call(struct regs *r)
             k = E_ACC;
             break;
         }
+        r->ecx = n;                 /* should the call be made again */
+        if (mm_user_wait(r, p, n))
+            return;
+        if (wr)
+            r->ecx = 0;
         if (!ucheck(p, n, !wr)) {
             k = W98RW_E_BUFFER;     /* never a kernel fault */
             break;

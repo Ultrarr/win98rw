@@ -91,6 +91,16 @@ static inline __attribute__((always_inline)) void lru_front(struct bcb *b)
     lru_head = I(b);
 }
 
+/* to the end of the list: taken first */
+static void lru_back(struct bcb *b)
+{
+    lru_unlink(b);
+    b->prev = lru_tail;
+    b->next = 0;
+    if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
+    lru_tail = I(b);
+}
+
 /* b becomes the most recently used */
 static inline __attribute__((always_inline)) void touch(struct bcb *b)
 {
@@ -193,7 +203,8 @@ static u32 borrowed(void) { return nbcb > maxbcb ? nbcb - maxbcb : 0; }
 
 /* The write that comes is a program's, and another thread computes: a
  * write past the cache would stop that one for every part, or it would
- * take a whole quantum after some (file.c). With nobody waiting, past the
+ * take a whole quantum after some (file.c). So it does not go there, with
+ * memory to borrow or without (past). With nobody waiting, past the
  * cache is the quicker way. */
 static u8 others;
 void bc_others(int computes) { others = computes != 0; }
@@ -288,6 +299,12 @@ static void x_trim(u32 max)
     }
 }
 
+/* b->dirty of a sector that came in with a big transfer. Such a transfer
+ * passes through the cache: once written its sectors are taken first, so
+ * that it reuses its own entries and does not push out the tables of the
+ * volume, which it would then have to read again and again. */
+#define DIRTY_BIG 2
+
 static void mark_dirty(struct bcb *b)
 {
     if (!b->dirty) {
@@ -302,10 +319,13 @@ static void mark_dirty(struct bcb *b)
 /* the disk has b's contents */
 static void mark_clean(struct bcb *b)
 {
+    int big = b->dirty == DIRTY_BIG;
     b->dirty = 0;
     ndirty--;
     if (is_x(b))
         x_add(b);
+    else if (big)
+        lru_back(b);
 }
 
 /* a free entry, or the least recently used one nobody holds (written out
@@ -431,9 +451,12 @@ static u32 hint;
 void bc_hint(u32 sectors) { hint = sectors; }
 static int big(u32 n) { return n >= maxbcb / 8 || (n >= 16 && hint >= maxbcb / 8); }
 
-/* a write this big goes past the cache, unless there is memory to borrow
- * for a good part of it: then the program does not wait for the disk */
-static int past(u32 n) { return big(n) && x_limit() < X_WORTH; }
+/* A write this big goes past the cache, unless there is memory to borrow
+ * for a good part of it: then the program does not wait for the disk. Nor
+ * does it if another thread computes: with nothing to borrow it goes
+ * through the cache proper, half of it at a time (bc_mark), and that thread
+ * runs while the write-back works. */
+static int past(u32 n) { return big(n) && !others && x_limit() < X_WORTH; }
 int bc_past(u32 n) { return past(n); }
 
 /* So many sectors may wait to be written: half of the cache and all that
@@ -753,6 +776,8 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
         }
         copy_sector(b->data, s);
         mark_dirty(b);
+        if (change > 1)
+            b->dirty = DIRTY_BIG;
     }
     return 0;
 }
@@ -766,12 +791,7 @@ void bc_forget(u32 dev, u32 lba, u32 n)
             b->lba = ~0u;
             if (is_x(b))
                 continue;           /* it is in xfree */
-            lru_unlink(b);
-            /* to the end of the list: taken first */
-            b->prev = lru_tail;
-            b->next = 0;
-            if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
-            lru_tail = I(b);
+            lru_back(b);
         }
     }
 }
@@ -800,11 +820,7 @@ u32 bc_drop(u32 dev)
         b->lba = ~0u;
         if (is_x(b))
             continue;
-        lru_unlink(b);
-        b->prev = lru_tail;
-        b->next = 0;
-        if (lru_tail) B(lru_tail)->next = I(b); else lru_head = I(b);
-        lru_tail = I(b);
+        lru_back(b);
     }
     return lost;
 }
@@ -1072,8 +1088,11 @@ static int pump_next(void)
         flight_n = j - drain_i;
         u32 since = dirty_since;
         for (u32 k = drain_i; k < j; k++) {
-            pin(B(list[k]));
-            B(list[k])->dirty = 0;
+            struct bcb *b = B(list[k]);
+            pin(b);
+            if (b->dirty == DIRTY_BIG && !is_x(b))
+                lru_back(b);
+            b->dirty = 0;
         }
         ndirty -= flight_n;
         if (ata_write_async(f->dev, f->lba, flight_n, wbuf)) {

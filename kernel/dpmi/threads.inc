@@ -538,6 +538,29 @@ void dpmi_preempt(struct regs *r, u32 now)
     }
 }
 
+/* vm.c: the same tick, but the kernel is waiting for the disk, for this
+ * thread as a rule: a page of the swap file that a system DLL touched, say.
+ * Nobody can be switched here either, and a thread whose calls all wait
+ * like that never met a tick anywhere else: it kept the CPU for seconds. */
+void dpmi_kernel_tick(void)
+{
+    u32 now = vtd_ms_seen();
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || sched_hint.turn == H->ct_cur + 1 || !ct_owes(now))
+        return;
+    /* only if somebody would take it: a drawing call in parts stops and
+     * begins again for it, and the disk is a turn further by then */
+    for (u32 i = 0; i < H->ct_top; i++) {
+        const struct ct *t = &H->cts[i];
+        if (i != H->ct_cur &&
+            (t->state == CT_RUN || (t->state == CT_IOWAIT && t->io_gen != kio_gen) ||
+             (t->state == CT_WAIT && ((t->wake_ms != NO_DUE && (int)(now - t->wake_ms) >= 0) ||
+                                      (t->wake_input && t->wake_irqs != irq_events))))) {
+            sched_hint.turn = H->ct_cur + 1;
+            return;
+        }
+    }
+}
+
 /* cpu.c: the running thread's page fault is served, where the timer could
  * switch threads (dpmi_fault_may_wait). Most ticks of a program that
  * brings in one page after another, each with a write to the swap file,

@@ -476,7 +476,7 @@ int mm_fault(uptr lin, int user)
      * then the fault is done (the thread touches the page again later) */
     if (kio_ctx.kind && kio_ctx.r) {
         if (v & PTE_SWAP)
-            KIO_GATE(kio_ctx.r, swap_probe(v >> 12), return 1);
+            KIO_GATE(kio_ctx.r, swap_probe(v >> 12, 1), return 1);
         else if (v & PTE_FILE)
             KIO_GATE(kio_ctx.r, fmap_probe(v >> 12, lin), return 1);
     }
@@ -1231,6 +1231,33 @@ int mm_user_ok(uptr lin, u32 n, int write)
         if (!mm_user_access(a, write))
             return 0;
     return 1;
+}
+
+/* The same buffer before the call changed anything: its pages in the swap
+ * file, or in a program's own, are read while others run (kio.c), as many
+ * at once as lie together. 1: the caller was given up, r is someone else.
+ * What is not in memory after this mm_user_ok brings in, or refuses. */
+int mm_user_wait(struct regs *r, uptr lin, u32 n)
+{
+    if (kio_ctx.kind != KIO_THREAD || !swap_used() || !n || !lin || lin >= KBASE || n > KBASE - lin)
+        return 0;
+    pin_add(lin, n);
+    for (uptr a = lin & ~0xFFFu; a < lin + n; a += 4096) {
+        u32 *pte = pte_of(a);
+        if (!pte || (*pte & 1) || !(*pte & 4) || !(*pte & (PTE_SWAP | PTE_FILE)))
+            continue;
+        u32 v = *pte;
+        if (v & PTE_SWAP) {
+            u32 k = 1, *q;
+            while (k < 16 && a + k * 4096 < lin + n && (q = pte_of(a + k * 4096)) && !(*q & 1) && (*q & PTE_SWAP) &&
+                   *q >> 12 == (v >> 12) + k)
+                k++;
+            KIO_GATE(r, swap_probe(v >> 12, k), return 1);
+        } else
+            KIO_GATE(r, fmap_probe(v >> 12, a), return 1);
+        mm_fault(a, 0);
+    }
+    return 0;
 }
 
 /* n bytes at any address that ring 3 itself may read (write): VxD memory

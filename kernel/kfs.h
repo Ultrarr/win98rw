@@ -100,7 +100,7 @@ struct bcb {
     u32 dev, lba;
     u8 *data;
     u16 pin;
-    u8 dirty, xfree;                /* xfree: borrowed and clean (bcache.c) */
+    u8 dirty, xfree;                /* 1, or DIRTY_BIG; xfree: borrowed and clean (bcache.c) */
     u32 hnext;                      /* hash chain: index + 1 */
     u32 prev, next;                 /* LRU list: index + 1 */
     u32 hold;                       /* bc_hold */

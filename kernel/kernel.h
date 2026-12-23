@@ -148,7 +148,7 @@ void klog_panic(void);
 void klog_vendor_call(struct regs *r);
 int swap_active(void);                      /* the swap file may be used (made or not) */
 int swap_read(u32 slot, u32 frame);         /* a page of the file into frame: 0 or -1 */
-void swap_probe(u32 slot);                  /* what swap_read would read (kio.c) */
+void swap_probe(u32 slot, u32 pages);       /* what swap_read would read (kio.c), with the slots after it */
 int swap_make_free(u32 want, int may_open); /* pages out until want frames are free; 1 if they are */
 int swap_prepare_part(void);               /* a part of making it: 1 if there is more to do */
 int swap_prepare_for(u32 need);             /* and grown so that need pages can be promised; 1 if they can */
@@ -193,6 +193,7 @@ int mm_user_access(uptr lin, int write);    /* a mapped page ring 3 may read (wr
 u32 mm_written(uptr lin, u32 n, u32 *at, u32 room, int clear);
 void mm_set_access(uptr lin, u32 n, int on); /* closes pages to the program that has them, or opens them */
 int mm_user_ok(uptr lin, u32 n, int write);  /* n bytes of a program's memory (none: yes) */
+int mm_user_wait(struct regs *r, uptr lin, u32 n);  /* before it: they come back from the disk while others run */
 u32 mm_user_share(uptr lin, u32 len);       /* system pages ring 3 may use (Win9x arena) */
 void mm_user_unshare(uptr lin, u32 len);    /* ... and no longer */
 
@@ -619,6 +620,7 @@ int dpmi_trap(struct regs *r);              /* fault/INT from a ring 3 client */
 void dpmi_kernel_fault(struct regs *r, u32 cr2, u32 err, u32 keip);    /* see cpu.c */
 int dpmi_irq(struct regs *r, u8 vec);       /* IRQ while the client runs */
 void dpmi_preempt(struct regs *r, u32 now);          /* timer: switch client threads */
+void dpmi_kernel_tick(void);                        /* ... it came while the kernel waited for the disk */
 int dpmi_int2f(struct regs *r);             /* INT 2Fh AX=1687h */
 void dpmi_v86_int(struct regs *r, u8 vec);  /* INT n from V86 code */
 int dpmi_vm_client(struct vm *v);           /* VM v has a protected-mode client: 1, a 32-bit one: 3 */
