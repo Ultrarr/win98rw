@@ -613,6 +613,7 @@ static struct dc *dc_alloc(void)
             return NULL;
         area_init(&d->clip);
         area_init(&d->eff);
+        d->part = NULL;
     }
     memset(d, 0, __builtin_offsetof(struct dc, vis));
     d->vis.n = d->clip.n = d->eff.n = 0;
@@ -644,6 +645,8 @@ static void dc_free(struct dc *d)
 {
     path_free(d);
     meta_free(d);
+    mem_free(d->part);
+    d->part = NULL;
     if (dc_nspare < DC_SPARE) {
         dc_spare[dc_nspare++] = d;
         return;
@@ -750,6 +753,23 @@ EXPORT HDC WINAPI W98RW_GdiScreenDC(HWND hwnd)
     return h;
 }
 
+static void vis_part_cut(struct dc *d)
+{
+    if (!d->part)
+        return;
+    struct rl in, all;
+    unsigned lost = rl_lost;
+    rl_copy(&all, &d->vis);
+    in.n = d->part->n;
+    for (int i = 0; i < in.n; i++) {
+        in.r[i] = d->part->r[i];
+        rc_off(&in.r[i], d->org_x, d->org_y);
+    }
+    rl_and_rl(&d->vis, &in);
+    if (rl_lost != lost)                /* rather too much than over another window */
+        rl_copy(&d->vis, &all);
+}
+
 EXPORT void WINAPI W98RW_GdiSetVis(HDC h, int org_x, int org_y, const RECT *r, int n)
 {
     struct dc *d = dc_get(h);
@@ -763,6 +783,28 @@ EXPORT void WINAPI W98RW_GdiSetVis(HDC h, int org_x, int org_y, const RECT *r, i
     RECT all;
     rc_set(&all, 0, 0, d->s->w, d->s->h);
     rl_and(&d->vis, &all);
+    vis_part_cut(d);
+    dc_update(d);
+}
+
+/* USER32: of the window's visible part only what is inside these
+ * rectangles (screen coordinates), until the next W98RW_GdiTrackVis: an
+ * update region or GetDCEx's region. It goes along with the window. */
+EXPORT void WINAPI W98RW_GdiVisPart(HDC h, const RECT *r, int n)
+{
+    struct dc *d = dc_get(h);
+    if (!d)
+        return;
+    mem_free(d->part);
+    d->part = mem_alloc_raw(sizeof *d->part + (unsigned)n * sizeof *r);
+    if (!d->part)
+        return;
+    d->part->n = n;
+    for (int i = 0; i < n; i++) {
+        d->part->r[i] = r[i];
+        rc_off(&d->part->r[i], -d->org_x, -d->org_y);
+    }
+    vis_part_cut(d);
     dc_update(d);
 }
 
@@ -794,19 +836,24 @@ EXPORT void WINAPI W98RW_GdiVisHook(const volatile u32 *gen, void (WINAPI *refre
 static BOOL (WINAPI *in_foreground)(HWND);
 EXPORT void WINAPI W98RW_GdiForegroundHook(BOOL (WINAPI *fn)(HWND)) { in_foreground = fn; }
 
-/* the DC of a window (client area or whole window) follows the window
+/* the DC of window w (client area or whole window) follows the window
  * from now on; clip (screen coordinates) stays part of it */
-EXPORT void WINAPI W98RW_GdiTrackVis(HDC h, int client, const RECT *clip)
+EXPORT void WINAPI W98RW_GdiTrackVis(HDC h, HWND w, int client, const RECT *clip)
 {
     struct gobj *o = obj_get(h, O_DC);
     struct dc *d = o ? o->u.dc : NULL;
     if (!d)
         return;
+    d->hwnd = w;
     d->vis_track = 1;
     d->vis_client = client;
     d->vis_has_clip = clip != NULL;
     if (clip)
         d->vis_clip = *clip;
+    if (d->part) {
+        mem_free(d->part);
+        d->part = NULL;
+    }
     d->vis_gen = vis_gen ? *vis_gen : 0;
 }
 

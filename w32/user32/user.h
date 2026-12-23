@@ -6,6 +6,14 @@
 #include "../lib/mini.h"
 #include "../lib/w98text.h"
 
+/* the DC of a window (CS_OWNDC) or a class (CS_CLASSDC) that keeps one */
+struct own_dc {
+    HDC dc;
+    HWND h;                         /* the window it is for now */
+    HRGN rgn;                       /* GetDCEx's region: until the next one */
+    int outside;                    /* DCX_EXCLUDERGN */
+};
+
 /* window classes */
 struct cls {
     struct cls *next;
@@ -16,6 +24,7 @@ struct cls {
     int builtin;
     DWORD pid;                      /* the process's own class; 0: everyone's */
     struct cls *of;                 /* a process's copy of this everyone's class (cls_mine) */
+    struct own_dc own;
 };
 struct cls *cls_find(LPCSTR name);      /* name or MAKEINTATOM */
 
@@ -42,10 +51,19 @@ struct wnd {
     LONG user;
     u8 *extra;
     int nextra;
-    RECT upd;                       /* invalid part, client coordinates */
+    struct {                        /* the update region, screen coordinates (wnd/update.inc) */
+        RECT box;                       /* n is 1: the region itself */
+        RECT *r;                        /* n is more: these */
+        short n, cap;                   /* 0: nothing to paint; how many r has room for */
+        unsigned char whole;            /* all of the window */
+        unsigned char internal;         /* WM_PAINT also without a region (RDW_INTERNALPAINT) */
+    } upd;
     int upd_erase, need_nc, painting, destroying, created;
-    int bare;                       /* the last WM_ERASEBKGND was refused: fErase in every paint until one is not */
-    HDC owndc;
+    int activating;                 /* inside SetWindowPos, which erases it after that */
+    HRGN nc_rgn;                    /* the one its WM_NCPAINT brings */
+    struct rl *nc_only;             /* the part of its frame that is being drawn */
+    int upd_kept;                   /* the last WM_ERASEBKGND was answered 0 (fErase) */
+    struct own_dc own;
     struct prop *props;             /* SetProp: grows as needed (Storm's dialogs set many) */
     int nprops, cprops;
     void *ctl;                      /* built-in control data */
@@ -100,7 +118,8 @@ DWORD fix_exstyle(DWORD style, DWORD ex);       /* WS_EX_WINDOWEDGE follows from
 void icon_slot(const RECT *area, int k, POINT *p);      /* misc98.c: the k-th place for a minimized window */
 void icon_metrics(int *width, int *hgap, int *vgap, int *arrange);      /* params.c: SPI_GETMINIMIZEDMETRICS */
 void calc_client(struct wnd *w);     /* w->cr by WM_NCCALCSIZE */
-void nc_paint(struct wnd *w);
+void nc_paint(struct wnd *w);         /* the whole frame, now */
+void upd_window_gone(struct wnd *w);
 int hit_test(struct wnd *w, int x, int y);
 #define ACT_CLICK 1                     /* activate(): by a mouse click (WA_CLICKACTIVE) */
 #define ACT_USER 2                      /* the user's own switch: past the foreground lock */
@@ -117,6 +136,7 @@ int xsend_async(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, SENDASYNCPROC cb, U
 int thread_hung(DWORD tid);
 ATOM register_builtin(const char *name, WNDPROC p, UINT style, int extra, HBRUSH bg);
 struct wnd *window_at(int x, int y);
+struct wnd *window_hit(int x, int y, int foreign, int *hit);
 extern struct wnd *active_w, *focus_w, *capture_w;
 
 /* GDI32's private calls (gdi32: GetProcAddress) */
@@ -138,7 +158,7 @@ extern BOOL (WINAPI *gdi_fill)(HDC, const RECT *, HBRUSH);
 extern int scr_w, scr_h;
 extern int scr_bpp;                      /* msg.c: the depth WM_DISPLAYCHANGE last told (0: not yet) */
 void gdi_link(void);
-HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coordinates or NULL */
+HDC dc_cache_for(struct wnd *w, int client);    /* the window's or its client area's; DeleteDC */
 
 /* processes and threads: USER32 is one copy for all (shared arena). Each
  * thread gets the messages, paints and timers of its own windows; classes
@@ -149,6 +169,8 @@ HDC dc_for(struct wnd *w, int client, const RECT *clip);   /* clip: screen coord
 #define IS_PRIVATE(a) ((u32)(a) >= 0x400000 && (u32)(a) < 0xB8000000)
 int xsend(struct wnd *w, UINT m, WPARAM wp, LPARAM lp, UINT f, UINT ms, LRESULT *r);
 void msg_end(DWORD pid, DWORD tid);   /* a process (tid 0) or a thread ends */
+int menu_has_capture(void);
+HWND menu_owner(DWORD tid, DWORD *flags);
 void menu_end(DWORD pid, DWORD tid);  /* menu.c: the same, the menu it had open */
 
 /* messages and input (msg.c) */
@@ -228,6 +250,8 @@ void sb_arrow(HDC dc, const RECT *r, int dir, int enabled, int pressed);  /* 0 u
 LRESULT WINAPI scrollbar_proc(HWND h, UINT m, WPARAM wp, LPARAM lp);
 
 /* caret (ctl.c) */
+int caret_away(struct wnd *w);          /* from the pixels of w; says if caret_back() has to follow */
+void caret_back(void);
 void caret_hide_for_paint(struct wnd *w);
 void caret_show_after_paint(struct wnd *w);
 

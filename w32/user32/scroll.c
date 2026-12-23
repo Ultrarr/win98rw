@@ -213,7 +213,7 @@ static void paint_bar(struct wnd *w, int bar, int only)
         w->sbthumb[v][0] = t0;
         w->sbthumb[v][1] = t1;
     }
-    HDC dc = dc_for(w, client, NULL);
+    HDC dc = dc_cache_for(w, client);
     gdi_cursor(mouse_x, mouse_y, 0);
     int ox = client ? w->cr.left : w->wr.left, oy = client ? w->cr.top : w->wr.top;
     paint_geo(w, bar, dc, &g, ox, oy, arrows);

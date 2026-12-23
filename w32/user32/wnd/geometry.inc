@@ -59,14 +59,44 @@ static void std_client(struct wnd *w, const RECT *wr, RECT *c)
     if (c->bottom < c->top) c->bottom = c->top;
 }
 
+/* what the class says of a window whose size changes (WVR_*) */
+static UINT class_redraw(const struct wnd *w, const RECT *wr, const RECT *old)
+{
+    UINT style = w->cls->wc.style;
+    return ((style & CS_HREDRAW) && wr->right - wr->left != old->right - old->left ? WVR_HREDRAW : 0) |
+           ((style & CS_VREDRAW) && wr->bottom - wr->top != old->bottom - old->top ? WVR_VREDRAW : 0);
+}
+
+/* the pixels of the old client area that a new one at c keeps: as many as
+ * fit, at the side that WM_NCCALCSIZE names (the top left) */
+static void valid_client(UINT how, const RECT *c, const RECT *old, RECT *from, RECT *to)
+{
+    int cx = imin(c->right - c->left, old->right - old->left), cy = imin(c->bottom - c->top, old->bottom - old->top);
+    if ((how & WVR_REDRAW) || cx <= 0 || cy <= 0) {
+        rc_set(from, 0, 0, 0, 0);
+        *to = *from;
+        return;
+    }
+    int right = (how & (WVR_ALIGNRIGHT | WVR_ALIGNLEFT)) == WVR_ALIGNRIGHT, low = (how & (WVR_ALIGNBOTTOM | WVR_ALIGNTOP)) == WVR_ALIGNBOTTOM;
+    from->left = right ? old->right - cx : old->left;
+    from->top = low ? old->bottom - cy : old->top;
+    to->left = right ? c->right - cx : c->left;
+    to->top = low ? c->bottom - cy : c->top;
+    from->right = from->left + cx;
+    from->bottom = from->top + cy;
+    to->right = to->left + cx;
+    to->bottom = to->top + cy;
+}
+
 /* The client area cr of w for its window rectangle wr, as the window's
  * procedure has it (WM_NCCALCSIZE: a program may take the frame for its
  * own, as Winamp does). old_wr/old_cr: where it is before a move or
  * resize: the message has wParam TRUE and coordinates of the parent's
  * client area. NULL: it is new; wParam FALSE and the screen's coordinates,
  * a child's too. A client area turned inside out is kept as it is. cr may
- * be &w->cr; returns 0, with cr untouched, when the window is gone. */
-static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos, RECT *cr)
+ * be &w->cr; returns 0, with cr untouched, when the window is gone. from,
+ * to (or NULL): the pixels that stay valid, and where they go. */
+static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const RECT *old_cr, WINDOWPOS *pos, RECT *cr, RECT *from, RECT *to)
 {
     HWND h = w->h;
     int dx = w->parent ? w->parent->cr.left : 0, dy = w->parent ? w->parent->cr.top : 0;
@@ -74,6 +104,8 @@ static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const R
     if (!w->proc || w->proc == DefWindowProcA) {
         std_client(w, wr, &c);
         *cr = c;
+        if (from)
+            valid_client(class_redraw(w, wr, old_wr), &c, old_cr, from, to);
         return 1;
     }
     if (old_wr && old_cr) {
@@ -88,9 +120,16 @@ static int client_for(struct wnd *w, const RECT *wr, const RECT *old_wr, const R
         for (int i = 0; i < 3; i++)
             rc_off(&p.rgrc[i], -dx, -dy);
         p.lppos = &wp;
-        SendMessageA(h, WM_NCCALCSIZE, TRUE, (LPARAM)&p);
+        UINT redraw = (UINT)SendMessageA(h, WM_NCCALCSIZE, TRUE, (LPARAM)&p);
         c = p.rgrc[0];
         rc_off(&c, dx, dy);
+        if (from && (redraw & WVR_VALIDRECTS) == WVR_VALIDRECTS) {
+            *to = p.rgrc[1];
+            *from = p.rgrc[2];
+            rc_off(to, dx, dy);
+            rc_off(from, dx, dy);
+        } else if (from)
+            valid_client(redraw | class_redraw(w, wr, old_wr), &c, old_cr, from, to);
     } else {
         c = *wr;
         SendMessageA(h, WM_NCCALCSIZE, FALSE, (LPARAM)&c);
@@ -106,7 +145,7 @@ void calc_client(struct wnd *w)
     if (w == desktop)
         w->cr = w->wr;
     else
-        client_for(w, &w->wr, NULL, NULL, NULL, &w->cr);
+        client_for(w, &w->wr, NULL, NULL, NULL, &w->cr, NULL, NULL);
 }
 
 void nc_metrics(struct wnd *w, RECT *c)

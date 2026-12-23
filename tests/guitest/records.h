@@ -7,7 +7,7 @@
 #ifndef RECORDS_H
 #define RECORDS_H
 
-static void zero(void *p, size_t n)
+static void __attribute__((unused)) zero(void *p, size_t n)
 {
     for (volatile BYTE *b = p; n--;)
         *b++ = 0;
@@ -60,7 +60,7 @@ static int __attribute__((unused)) screen_bits(void)
 }
 /* the sum of a group that shows the window texts' font: the system disk's
  * is higher */
-static DWORD in_font(DWORD want)
+static DWORD __attribute__((unused)) in_font(DWORD want)
 {
     TEXTMETRICA tm;
     HDC dc = GetDC(NULL);

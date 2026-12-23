@@ -344,7 +344,7 @@ static void redraw_item(HWND h, struct tv *t, const struct node *n)
 {
     RECT r;
     if (n && !t->no_redraw && row_rect(h, t, n, &r))
-        InvalidateRect(h, &r, TRUE);
+        InvalidateRect(h, &r, FALSE);
 }
 
 /* ------------------------------------------------------------- scrolling */
@@ -1405,8 +1405,9 @@ static HWND edit_begin(HWND h, struct tv *t, struct node *n)
     }
     edit_place(h, t);
     SendMessageA(e, EM_SETSEL, 0, -1);
-    ShowWindow(e, SW_SHOWNOACTIVATE);
-    SetFocus(e);
+    SetFocus(e);                        /* before it is shown, as on Windows 98 SE */
+    if (ALIVE() && t->edit == e)
+        ShowWindow(e, SW_SHOWNOACTIVATE);
     return ALIVE() ? t->edit : NULL;
 }
 
