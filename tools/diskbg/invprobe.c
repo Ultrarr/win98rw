@@ -38,7 +38,9 @@ static const struct op { const char *name; int kind, w, h, n, mem; } ops[] = {
     { "invert-1x100", INVERT, 1, 100, 1000, 0 }, { "invert-80x1", INVERT, 80, 1, 1000, 0 },
     { "invert-400x300", INVERT, 400, 300, 20, 0 },
     { "focus-80x30", FOCUS, 80, 30, 500, 0 }, { "focus-20x14", FOCUS, 20, 14, 500, 0 },
-    { "focus-400x300", FOCUS, 400, 300, 100, 0 },
+    { "focus-100x100", FOCUS, 100, 100, 500, 0 }, { "focus-200x200", FOCUS, 200, 200, 200, 0 },
+    { "focus-400x300", FOCUS, 400, 300, 200, 0 }, { "focus-576x430", FOCUS, 576, 430, 200, 0 },
+    { "focus-576x20", FOCUS, 576, 20, 500, 0 }, { "focus-20x430", FOCUS, 20, 430, 200, 0 },
     { "frame-80x30", FRAME, 80, 30, 500, 0 }, { "dstinvert-80x30", NOT, 80, 30, 1000, 0 },
     { "patinvert-80x30", XOR, 80, 30, 1000, 0 }, { "invertrgn-80x30", REGION, 80, 30, 1000, 0 },
     { "mem-invert-80x30", INVERT, 80, 30, 1000, 1 }, { "mem-invert-400x300", INVERT, 400, 300, 20, 1 },
@@ -270,6 +272,48 @@ static void controls(int n)
     pump();
 }
 
+/* large frames, read back whole in tiles of the picture's size */
+static void large(int mem, int n)
+{
+    static const RECT f[] = { { 1, 1, 599, 399 }, { 20, 30, 420, 331 }, { 3, 5, 104, 398 }, { 7, 200, 597, 221 }, { 100, 2, 101, 390 }, { -20, -20, 300, 200 } };
+    HDC to = mem ? m : d;
+    char b[120];
+    HRGN a = CreateRectRgn(0, 0, 590, 380), c = CreateRectRgn(90, 60, 410, 300);
+    CombineRgn(a, a, c, RGN_DIFF);
+    for (int k = 0; k < 3; k++) {
+        PatBlt(to, 0, 0, 600, 400, WHITENESS);
+        for (int i = 0; i < 6; i++) {
+            RECT r = { i * 100 + 10, 0, i * 100 + 55, 400 };
+            FillRect(to, &r, GetStockObject(i & 1 ? GRAY_BRUSH : BLACK_BRUSH));
+        }
+        if (k == 1)
+            SelectClipRgn(to, a);
+        if (k == 2) {
+            SetTextColor(to, RGB(255, 255, 255));
+            SetBkColor(to, RGB(0, 0, 128));
+        }
+        for (unsigned i = 0; i < sizeof f / sizeof f[0]; i++)
+            DrawFocusRect(to, &f[i]);
+        SelectClipRgn(to, NULL);
+        SetTextColor(to, 0);
+        SetBkColor(to, RGB(255, 255, 255));
+        DWORD s = 0;
+        for (int y = 0; y < 400; y += SH)
+            for (int x = 0; x < 600; x += SW) {
+                PatBlt(pm, 0, 0, SW, SH, BLACKNESS);
+                BitBlt(pm, 0, 0, SW, y + SH > 400 ? 400 - y : SH, to, x, y, SRCCOPY);
+                GdiFlush();
+                for (int i = 0; i < SW * SH; i++)
+                    s = s * 31 + (((const DWORD *)pv)[i] & 0xFFFFFF);
+            }
+        wsprintfA(b, "INVPROBE picture %d %d %s large focus %s sum=%08lX\r\n", depth, n + k, mem ? "memory" : "screen",
+                  k == 0 ? "plain" : k == 1 ? "region" : "colours", s);
+        emit(b);
+    }
+    DeleteObject(a);
+    DeleteObject(c);
+}
+
 static void pictures(int save)
 {
     static const int kinds[] = { INVERT, FOCUS, NOT, XOR };
@@ -284,6 +328,8 @@ static void pictures(int save)
             for (int k = 0; k < 13; k++)
                 scene(mem, kinds[i], k, n++);
     controls(n);
+    large(0, 200);
+    large(1, 203);
     if (save) {
         FlushFileBuffers(file);
         CloseHandle(file);

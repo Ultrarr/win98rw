@@ -572,7 +572,7 @@ does for pictures. Not started:
   Done ([#651](https://github.com/Ultrarr/win98rw/pull/651)): [0.14 and 0.06 ms](../BENCH.md#inverting-rectangles), SE without its accelerator 0.15 and 0.26, and 0.02 and 0.06
   with a display driver. Frames have [SE's dots and colours](../cleanroom/inverting.md).
   Left: `LB_SELITEMRANGEEX` with the same first and last item selects it here, on SE it does not; large focus frames through a
-  driver (260 µs, SE 80).
+  driver (260 µs, SE 80). The frames: Done ([#654](https://github.com/Ultrarr/win98rw/pull/654)), [80 µs](../BENCH.md#large-focus-frames).
 
 ## Other gaps
 

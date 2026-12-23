@@ -1019,6 +1019,28 @@ void brush_rect(struct dc *d, const RECT *rc, HBRUSH hb, DWORD rop, struct part 
     fill_brush(d, rc, &f, code, part);
 }
 
+/* n pixels in a row or a column, step bytes apart, four a turn: v != 0 is put in by XOR */
+static void grey_line(u8 *p, int step, int n, int bypp, u32 v)
+{
+#define LINE(put) do { \
+        for (; n >= 4; n -= 4) { \
+            put; p += step; put; p += step; put; p += step; put; p += step; \
+        } \
+        for (; n > 0; n--, p += step) { \
+            put; \
+        } \
+    } while (0)
+    if (bypp == 1)
+        LINE(*p ^= (u8)v);
+    else if (bypp == 2)
+        LINE(*(u16 *)p ^= (u16)v);
+    else if (bypp == 3)
+        LINE((*(u16 *)p ^= (u16)v, p[2] ^= (u8)(v >> 16)));
+    else
+        LINE(*(u32 *)p = (*(u32 *)p & 0xFFFFFF) ^ v);
+#undef LINE
+}
+
 /* USER32's DrawFocusRect: PATINVERT with an 8 x 8 grey brush, whose pixels
  * alternate between the DC's text and background colours */
 static void grey_xor(struct dc *d, const RECT *rc, const u32 px[2])
@@ -1030,17 +1052,11 @@ static void grey_xor(struct dc *d, const RECT *rc, const u32 px[2])
             continue;
         int phase = x.left - d->org_x - d->brush_x + x.top - d->org_y - d->brush_y, bypp = s->bpp / 8;
         int w = x.right - x.left;
-        if (w == 1 && bypp) {              /* the upright sides: a pixel a row, or every other row */
-            u8 *p = row(s, x.top) + x.left * bypp;
-            for (int y = x.top; y < x.bottom; y++, phase++, p += s->pitch) {
-                u32 v = px[phase & 1];
-                if (!v)
-                    continue;
-                if (bypp == 1) *p ^= (u8)v;
-                else if (bypp == 2) *(u16 *)p ^= (u16)v;
-                else if (bypp == 3) *(u16 *)p ^= (u16)v, p[2] ^= (u8)(v >> 16);
-                else *(u32 *)p = (*(u32 *)p & 0xFFFFFF) ^ v;
-            }
+        if (w == 1 && bypp) {              /* the upright sides: every other row in the one colour, then in the other */
+            for (int k = 0; k < 2 && x.top + k < x.bottom; k++)
+                if (px[(phase + k) & 1])
+                    grey_line(row(s, x.top + k) + x.left * bypp, 2 * s->pitch, (x.bottom - x.top - k + 1) / 2, bypp,
+                              px[(phase + k) & 1]);
             continue;
         }
         for (int y = x.top; y < x.bottom; y++, phase++) {
@@ -1054,12 +1070,11 @@ static void grey_xor(struct dc *d, const RECT *rc, const u32 px[2])
                 u32 v = k ? b : a;
                 if (!v)
                     continue;
-                u8 *p = row(s, y) + (x.left + k) * bypp;
-                for (int at = x.left + k; at < x.right; at += 2, p += 2 * bypp) {
-                    if (bypp == 3) *(u16 *)p ^= (u16)v, p[2] ^= (u8)(v >> 16);
-                    else if (bypp == 4) *(u32 *)p = (*(u32 *)p & 0xFFFFFF) ^ v;
-                    else px_put(s, at, y, px_get(s, at, y) ^ v);
-                }
+                if (bypp)
+                    grey_line(row(s, y) + (x.left + k) * bypp, 2 * bypp, (x.right - x.left - k + 1) / 2, bypp, v);
+                else
+                    for (int at = x.left + k; at < x.right; at += 2)
+                        px_put(s, at, y, px_get(s, at, y) ^ v);
             }
         }
     }
