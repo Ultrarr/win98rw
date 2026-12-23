@@ -481,7 +481,7 @@ a single long call. Not started, with the longest gap on the 486:
   [3.4 ms](../BENCH.md#lines-of-an-edit-control), with SE's line breaks. Left: after a jump of
   the caret SE sometimes scrolls one to three lines further than we do, and `EM_UNDO` does nothing.
 - **DrawText on a long text**: measuring 30000 characters (223 ms; SE 142 ms), and the height of a text
-  of more than 128 lines was wrong. Done ([#PRNUM](https://github.com/Ultrarr/win98rw/pull/PRNUM)):
+  of more than 128 lines was wrong. Done ([#580](https://github.com/Ultrarr/win98rw/pull/580)):
   [66 ms](../BENCH.md#drawtext), any number of lines, with SE's line breaks and flags.
 - **Loops of other short calls**: `CreateWindowEx` and `DestroyWindow` (193 ms
   for 20 windows), `wsprintf` (98 ms for 3000).
