@@ -180,6 +180,8 @@ jobs:
         if: always() && inputs.bench
         run: |
           [ -f ${{ inputs.dir }}/bench/report.md ] && cat ${{ inputs.dir }}/bench/report.md >> "$GITHUB_STEP_SUMMARY" || true
+          # the unrounded numbers, to save as a reference (docs/BENCH.md)
+          [ -f ${{ inputs.dir }}/bench/results.json ] && cat ${{ inputs.dir }}/bench/results.json || true
 
       - name: Upload benchmark results
         if: always() && inputs.bench
