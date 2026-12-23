@@ -91,6 +91,23 @@ void swap_init(void)
 
 int swap_active(void) { return want_pages && !failed; }
 
+/* the size the file is to get, in pages: the one asked for, or half of the
+ * drive's room; have: what there is of it, from an earlier start or
+ * swap_prepare_part */
+static u32 file_pages(u32 drive, u64 *room, u32 *have)
+{
+    u32 pages = want_pages;
+    struct dirent de;
+    char sp[128];
+    *have = 0;
+    *room = kfs_free_bytes(drive);
+    if (!lfn_kernel_short(path, sp, sizeof sp, 0, 0) && !kfs_lfn_getattr(sp, &de)) {
+        *room += de.size;           /* it is opened, not made again */
+        *have = de.size / 4096;
+    }
+    return (u64)pages * 4096 > *room / 2 ? (u32)(*room / 2 / 4096) & ~255u : pages;
+}
+
 /* the file, made or opened: 1 if it can be used */
 static int swap_open(void)
 {
@@ -104,14 +121,8 @@ static int swap_open(void)
         kprintf("swap: %s is not on an ATA disk of the kernel's: not used\n", path);
         return 0;
     }
-    u64 room = kfs_free_bytes(drive);
-    u32 pages = want_pages;
-    struct dirent de;
-    char sp0[128];
-    if (!lfn_kernel_short(path, sp0, sizeof sp0, 0, 0) && !kfs_lfn_getattr(sp0, &de))
-        room += de.size;            /* the file of an earlier start is opened, not made again */
-    if ((u64)pages * 4096 > room / 2)
-        pages = (u32)(room / 2 / 4096) & ~255u;
+    u64 room;
+    u32 have, pages = file_pages(drive, &room, &have);
     if (pages < 256) {
         kprintf("swap: no room on %c: for a swap file (%u KiB free)\n", path[0], (u32)(room >> 10));
         return 0;
@@ -286,6 +297,35 @@ static int swap_prepare(void)
     int ok = swap_open();
     busy = 0;
     return ok;
+}
+
+/* The same a part at a time (32Ah): making the file takes 0.2 s on a 486
+ * with an old disk, more on a big one, and nobody else runs meanwhile. 1:
+ * call again for the next part. A part that fails is left to swap_prepare,
+ * which tells. */
+#define PART_MS 15                  /* our choice: of counting free clusters */
+#define PART_PAGES 1024             /* our choice: the file grows by 4 MiB */
+#define PARTS 1000                  /* programs that change the FAT all the time start the count again */
+int swap_prepare_part(void)
+{
+    static u32 parts;
+    u32 drive = (u32)((path[0] | 0x20) - 'a');
+    if (opened || failed || !want_pages || busy || ata_sync_busy() || !kfs_ata_drive(drive))
+        return 0;
+    int more = 0;
+    busy = 1;
+    if (parts++ < PARTS && !(more = kfs_count_free(drive, PART_MS))) {
+        u64 room;
+        u32 have, pages = file_pages(drive, &room, &have), d, v;
+        char sp[128];
+        if (pages >= 256 && have + PART_PAGES < pages &&
+            !lfn_kernel_short(path, sp, sizeof sp, A_HID | A_SYS, 1))
+            more = !kfs_swapfile(sp, (have + PART_PAGES) * 4096, &d, &v, NULL, 0, NULL);
+    }
+    busy = 0;
+    if (!more)
+        swap_prepare();
+    return more;
 }
 
 /* The file grows so that `need` more pages can be promised: what is

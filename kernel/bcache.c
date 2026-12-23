@@ -33,6 +33,8 @@ static u32 flight_i, flight_n;     /* held entries of the current ATA write */
 #define X_LEAVE_SHARE 8             /* ... leaving an eighth of it free ... */
 #define X_LEAVE 512u                /* ... and at least 2 MiB */
 #define X_WORTH 512u                /* sectors, 256 KiB: for less a big write goes past the cache */
+#define X_SMALL (X_WORTH / 8)       /* so much, in pages, may be borrowed with less to spare while others run ... */
+#define X_SMALL_LEAVE 64u           /* ... leaving 256 KiB: enough to write in the background */
 static u8 bounce[RUN * 512] __attribute__((aligned(16)));   /* reads */
 static u8 wbuf[RUN * 512] __attribute__((aligned(16)));     /* bc_flush (it can run inside a read) */
 u32 bc_hits, bc_misses, bc_kb;
@@ -171,15 +173,27 @@ static void x_unlink(struct bcb *b)
 
 static u32 borrowed(void) { return nbcb > maxbcb ? nbcb - maxbcb : 0; }
 
+/* The write that comes is a program's, and another thread computes: a
+ * write past the cache would stop that one for every part, or it would
+ * take a whole quantum after some (file.c). With nobody waiting, past the
+ * cache is the quicker way. */
+static u8 others;
+void bc_others(int computes) { others = computes != 0; }
+
 /* how many entries may be borrowed now, those that are included */
 static u32 x_limit(void)
 {
-    u32 have = borrowed(), leave = mm_total_frames() / X_LEAVE_SHARE, spare = mm_spare_frames();
+    u32 have = borrowed(), leave = mm_total_frames() / X_LEAVE_SHARE, free = mm_spare_frames();
     if (have >= xmax)
         return have;
     if (leave < X_LEAVE)
         leave = X_LEAVE;
-    spare = spare > leave ? (spare - leave) * 8 : 0;
+    u32 spare = free > leave ? (free - leave) * 8 : 0;
+    if (others && have + spare < X_SMALL * 8 && free > X_SMALL_LEAVE) {
+        spare = (free - X_SMALL_LEAVE) * 8;
+        if (spare > X_SMALL * 8 - have)
+            spare = X_SMALL * 8 - have;
+    }
     return spare < xmax - have ? have + spare : xmax;
 }
 
@@ -1196,7 +1210,7 @@ static u32 write_list(u32 *x, u32 n)
 
 /* The changes in the last pages of borrowed memory are written, so that
  * these pages can go back. Not with the write-back's list: a round goes on. */
-#define TAIL 32
+#define TAIL 16                     /* pages: one request (RUN) */
 static void write_tail(u32 pages)
 {
     static u32 tail[TAIL * 8];
@@ -1258,7 +1272,7 @@ void bc_give_back(void)
 
 /* mm.c: an allocation needs n frames more. The clean borrowed ones go
  * back at once. For the others their contents have to be written, which is
- * done here if the disk can be used now, 128 KiB at a time (TAIL): a program
+ * done here if the disk can be used now, 64 KiB at a time (TAIL): a program
  * that touches a lot of memory lets the others run in between. 1 if some memory came free. */
 int bc_reclaim(u32 n)
 {

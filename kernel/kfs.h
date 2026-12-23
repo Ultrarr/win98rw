@@ -108,6 +108,7 @@ void bc_dirty(struct bcb *b);
 int bc_hold(u32 dev, u32 lba);                     /* stays in the cache until bc_unhold; 0 or -1 */
 void bc_unhold(u32 dev, u32 lba);
 void bc_hint(u32 sectors);                         /* the program's whole transfer, while a part of it runs */
+void bc_others(int computes);         /* the next write is a thread's, and another one computes */
 int bc_past(u32 sectors);                          /* such a part of a write goes past the cache */
 u32 bc_mark(void);                                 /* more changes than this: the writer waits */
 int bc_held(void);                                 /* kfs_timer: programs read, the write-back waits */
@@ -168,6 +169,7 @@ extern struct vol vols[FAT_MAX_VOL];
 extern u32 nvols;
 int fat_mount(u32 dev, u32 start, u32 sectors, struct vol *v);
 u32 fat_free(struct vol *v);
+int fat_count_free(struct vol *v, u32 max_ms);
 u32 fat_bootsum(const u8 *sector);
 void fat_walk_forget(void);
 
@@ -279,6 +281,7 @@ int kfs_swapfile(const char *full, u32 bytes, u32 *dev, u32 *vol, struct swext *
 int kfs_fixedfile(const char *full, u8 attr, u32 bytes, u32 *dev, u32 *vol, struct swext *ext, u32 max, u32 *n);
 int kfs_vol_ours(u32 vi);
 u64 kfs_free_bytes(u32 drive);
+int kfs_count_free(u32 drive, u32 max_ms);
 u32 kfs_clock_now(void);                   /* the file system's time: seconds since 1980 */
 u32 kfs_clock_reset(void);                 /* the clock from the RTC again (after sleeping): seconds since 1980 */
 void kfs_flush(void);                       /* the cache onto the disks */
