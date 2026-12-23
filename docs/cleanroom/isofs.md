@@ -138,6 +138,13 @@ still has files open on, for the stock drivers and for its own. Our
 choices: the question goes to the log and is answered Cancel at once;
 a wait inside a VxD lets the clock run on.
 
+A page of a running program whose disc is gone is the exception: there the user
+is asked, in a box ([SWAP.md](../SWAP.md#pages-from-a-cd-rom)). Such a
+program holds its volume like an open file. Observed on SE with
+[CDPAGE](../testing/win32.md#programs-on-a-cd): the same blue screen
+as for a file, then exception C0000006h after Cancel; with the disc back
+and Enter the program goes on.
+
 What programs see on Windows 98 SE (Cancel pressed at the question):
 
 | After the change | Win32 | DOS |

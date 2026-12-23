@@ -3924,6 +3924,58 @@ The kernel takes one page more. A boot issued the same ATA commands
 apart from one more read of the larger kernel file. boot_ms varied from 3.3 to
 6.7 s on both and shows no difference.
 
+### H02b flush in the background
+
+`FlushFileBuffers` wrote everything inside the kernel, so nobody else ran until the
+drive was done. Now the [background write-back does it](cleanroom/disk.md#10-waiting-for-the-disk-without-stopping-the-others)
+while the caller waits. [flushgap.sh](testing/win32.md#pauses-while-files-are-flushed) measures
+it next to a busy peer process: QEMU 8.2.2, plain 486, 20 MiB, an IDE disk that takes 12 ms a
+seek and 1536 KiB/s, main `00339a0` and the change, medians of three pairs, and
+Windows 98 SE (two runs) on the same virtual drive. [All numbers](bench/h02b-flushgap.json). Milliseconds.
+
+| Longest gap of the peer | main | Now | SE |
+|---|---:|---:|---:|
+| Flush of 256 KiB | 247 | 2 | 5, 5 |
+| Write of 1 MiB in 32 KiB calls | 91 | 3 | 13, 16 |
+| Its flush | 277 | 2 | 5, 8 |
+| Write of 1 MiB in 128 KiB calls, past the cache | 70 | 48 | 13, 13 |
+| Its flush | 40 | 2 | 6, 6 |
+| Write of 1 MiB in one call, past the cache | 47 | 48 | 11, 17 |
+| 20 times 512 bytes and a flush | 648 | 2 | 13, 14 |
+
+| Write plus flush | Alone, main | Alone, now | Next to the peer, main | Next to the peer, now | Next to the peer, SE |
+|---|---:|---:|---:|---:|---:|
+| 256 KiB | 267 | 252 | 247 | 234 | 398, 421 |
+| 1 MiB in 32 KiB calls | 981 | 974 | 959 | 869 | 1693, 1702 |
+| 1 MiB in 128 KiB calls | 811 | 819 | 851 | 853 | 1449, 1633 |
+| 1 MiB in one call | 803 | 799 | 838 | 853 | 1404, 1675 |
+| 20 times 512 bytes and a flush | 649 | 648 | 648 | 657 | 1094, 1598 |
+
+- **The sum does not grow** with 20 MiB: −9% to +2% next to the peer, which on main got nothing
+  during a flush, and within 3% alone, which is the spread of the runs.
+- **With 8 MiB** the cache is 256 KiB. Alone nothing changed. Next to the peer 1 MiB
+  in 32 KiB calls took 863 and 883 in place of 797 and 799 (+9%), 256 KiB 262 and 273 in place of 251 and 254 (+6%). The gap of the
+  long write fell from 759 to 36–61, all flushes to 1–2.
+- **A disk without delays.** 1 MiB in 32 KiB calls took 33 and 48 next to the peer in place of 239,
+  256 KiB 13 and 17 in place of 9 and 10. The rest stayed.
+- **Left.** Writes past the cache still wait 32 KiB at a time. Those are the 48 ms above.
+  Making them asynchronous needs a copy of the data, which costs a PIO drive or a
+  CF card more than it gives. USB disks, volumes of IFSMgr's and DOS programs flush as before.
+- **Errors.** [diskfault.sh](testing/win32.md#disk-faults) passed on all three parts. The new part makes a write and
+  a FLUSH CACHE fail while two threads flush and a third runs: each flush
+  reports the error once and the next one writes the data. On main the third thread got no time, and of two
+  flushes at once only the first reported the failure. No data was lost on either.
+- **Closing during a flush.** The peer closed the file, wrote more to it or ended the flushing thread,
+  and two threads flushed at once. After a restart every file was whole and fsck.fat found nothing. When the closed handle's
+  number went to a new file at once (6 of 6 runs), the flush returned error 6, all data of the old file was on the disk
+  and the new one was untouched. SE gave out other numbers and success.
+- **Model.** `cachetest` commits at random points among writes, background runs and
+  failures: a commit that says success has every earlier change on the simulated disk.
+- **Cost.** On the [bench](#results), 486 profile: opening +0.0%, reading 256 KiB +0.3%, a small file +0.6%, writing 256 KiB
+  10.82 → 11.14 ms (+3.0%, still in the cache), the rest within 0.5%. The kernel is 2 KiB larger, no more RAM is in use.
+- **Compatibility.** `check-kernel`, `test-kernel`, `test-kernel32` and `test-dpmi` passed on the 486 build,
+  as did INIRACE and WRITEC with a check after a restart. Not run: a physical disk.
+
 ### H03a forced loader overlap
 
 Three [diagnostic boots](bench/h03a-gate.json) used QEMU 486 and
@@ -4232,8 +4284,8 @@ The longest gaps, ms.
 
 - **What changed.** All loops of calls and the pictures. In company they take
   twice as long, since the peer now gets its half of the CPU.
-- **Unchanged.** Long single calls other than pictures, see
-  [what is left](plan/win32.md#left-from-h08d). SE lets others run there.
+- **Unchanged here.** Long single calls other than pictures. Their numbers
+  now are [below](#long-drawing-calls).
 - **Why it is safe.** At the end of a call GDI32 has nothing left to do. Between two
   rows of a picture the call lets go of all it looked up. It starts again from its
   handles, so it follows a window that moved. Each object has a serial number: if a
@@ -4260,6 +4312,59 @@ The longest gaps, ms.
 - **Compatibility.** Three main boots on the plain 486 passed, and so did `test-gdi32`,
   `test-user32`, `test-shell` and `test-w16`. `test-ddraw-hal` failed in the same check of the driver's
   heap on main and on the change with the distribution's compiler and QEMU 8.2.2. Not run: a GD5429 on 86Box, a physical 486.
+
+### Long drawing calls
+
+A line of many segments, a polygon, a flood fill or a blit of a bitmap onto itself
+was one call that let nobody in, and most of its time was work done over again for each
+pixel or row. The same [GDIGAP](testing/win32.md#pauses-in-drawing) runs, now
+with 32 operations: main `3e7d24c`, the change and Windows 98 SE at 8 bits a pixel, 486
+with 20 MiB, one run each, [all numbers](bench/gdigap-long-calls.json). Milliseconds.
+
+| One call on 600×400 | Alone, main | Alone, now | Alone, SE | Gap, main | Gap, now | Gap, SE | Lateness, main | Lateness, now | Lateness, SE |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A line of 1000 segments | 1619 | 102 | 74 | 1620 | 11 | 62 | 1610 | 3 | 0 |
+| The same dashed | 1628 | 222 | 270 | 1630 | 11 | 95 | 1618 | 3 | 1 |
+| A line of 250 segments, 5 wide | 3475 | 302 | 10813 | 3474 | 12 | 111 | 3486 | 3 | 1 |
+| A polygon of 250 corners | 1448 | 232 | 260 | 1450 | 12 | 95 | 1438 | 3 | 0 |
+| A flood fill | 1402 | 69 | 56 | 1403 | 13 | 55 | 1392 | 3 | 0 |
+| A bitmap blitted onto itself, operation `B8074Ah` | 1894 | 78 | 17 | 1894 | 12 | 11 | 1884 | 3 | 1 |
+| The same with `SRCAND` | 98 | 99 | 13 | 101 | 14 | 8 | 89 | 3 | 0 |
+| `PatBlt` in a dithered colour | 555 | 27 | 8 | 556 | 11 | 6 | 546 | 2 | 0 |
+| `PatBlt` in an 8×8 pattern | 1796 | 60 | 8 | 1798 | 13 | 8 | 1787 | 1 | 0 |
+| `PatBlt` with `DSTINVERT` | 1499 | 48 | 9 | 1500 | 12 | 9 | 1489 | 2 | 0 |
+
+Loops of short calls gained too: 2000 `LineTo` take 353 ms (main 5089, SE 265), 2000
+rectangles 304 (711, SE 47) and 3000 copies of 32×32 203 (298, SE 152). 2000 sprite
+blits take 1134 (1111).
+
+- **Less work.** A line keeps a fraction from pixel to pixel in place of a 64-bit division,
+  and looks for the visible rectangle again only when it leaves it. A polygon's
+  edges move on by a sum per row and stay sorted. A flood fill looks at whole runs. A
+  raster operation takes four bytes at a time, and a pattern is made once a row.
+- **Turns.** What remained still held a 10 ms timer up for 50 to 300 ms, so these calls
+  now let the others in: between segments, between rows of a fill, between runs of a
+  flood fill. They go on from their own copy of the work, on what the DC's handle names by
+  then (`struct turns` in [gdi.h](../w32/gdi32/gdi.h)): a window that moved is
+  followed, and the call ends if the DC or its bitmap is another one. A blit onto itself
+  stops between rows, in the order that keeps what it still has to read, if one DC and
+  one visible rectangle are involved.
+- **Pixels.** 192 more pictures (16 kinds of lines, shapes, fills and raster operations
+  with random corners, 1 to 32 bits a pixel, with and without a clip region of many
+  rectangles) are the same as on main, alone, next to threads that take the CPU, with
+  forced switches and with `CIRRUSMM.DRV`. PENPROBE's reference passed.
+  Found on the 86Box GD5429 afterwards and fixed: `BitBlt` with `SRCCOPY` from 4 or 8 to
+  24 bits a pixel (a program that reads the 256-colour screen) gave noise, from an
+  operation that was not set up. The sums only compared two drawings of one build.
+  GUITEST and PAINTTEST now also compare such a copy with its source.
+- **Lifetime.** The [checks of H08d](#h08d-drawing) now also draw a polygon and a flood fill
+  while the DC, its bitmap or its window goes. No GDI object was left.
+- **Cost.** GDI32.DLL is 11 KiB larger and 8 KiB more RAM is in use. The other bench rows
+  stayed within 1%, but for a window made, painted and closed (3.82 ms, main 3.90).
+- **Compatibility.** `test-gdi32`, `test-user32` (also with forced switches), `test-w16` and
+  `test-shell` passed on the 486 build. `test-ddraw-hal` failed in the same check of the
+  driver's heap on main and on the change with the distribution's compiler and QEMU 8.2.2.
+  Not run: a GD5429 on 86Box, a physical 486.
 
 ### Lines of an EDIT control
 
@@ -4506,6 +4611,30 @@ each, two and two at a time on a host with four CPUs, the same probe, disk and m
 - **Compatibility.** On the plain 486 three main and serial boots and `test-kernel32`,
   `test-user32`, `test-gdi32` and `test-w16` passed. The free clusters
   counted during the waits differed from main's by the two that fsck.fat gives for the disks. Not run: a physical drive, SE again.
+
+### Programs on a CD
+
+[CDPAGE](testing/win32.md#programs-on-a-cd), a program of 8 MiB, started from the
+CD-ROM drive: main `3e7d24c`, the change and Windows 98 SE, one run each, QEMU 8.2.2,
+plain 486, 20 MiB. The slow drive takes 120 ms per seek and gives 1200 KiB/s
+(`SEEK=120 KIBPS=1200 scripts/cdpage.sh T`).
+
+| | Main | Now | Windows 98 SE |
+|---|---:|---:|---:|
+| Slow drive: start, ms | 40003 | 761 | 146 |
+| then every tenth page, ms | 1 | 18191 | 20876 |
+| then all pages, ms | 13 | 9429 | 16149 |
+| Host's speed: start, ms | 507 | 14 | 19 |
+| then every tenth page, ms | | 203 | 602 |
+| Memory after the start, KiB less free | 8396 | 204 | 80 |
+| after every tenth page | 8396 | 1112 | 1656 |
+
+- Every tenth page is the worst order for a drive: a seek for almost each of them. All
+  together still take less time than main's start.
+- The change's start is longer than SE's because it reads the small
+  sections, the headers and the import tables at once.
+- SE had 1.8 MiB free at the start, win98rw 15.0, so its memory column shows
+  what it found free, not all that the program took.
 
 ### H03b failure and retry controls
 

@@ -335,7 +335,7 @@ static u32 sync_all(void)
 /* H02, QEMU only. Group consecutive Win32 calls to the same kernel
  * handle. Count work while in the kernel, not time between calls.
  * Use E9 directly: adding traffic to W98RW.LOG would change the test. */
-extern u32 bc_forced, bc_direct;
+extern u32 bc_forced;
 static struct {
     u32 op, handle, calls, bytes, ms, peak, pos, hit, miss, forced, direct;
     u32 paced, pace_ms, drained, may_wait;
@@ -373,6 +373,7 @@ void kfs_timer(void)
     if (!kfs_on)
         return;
     kio_timer();
+    ata_watch();
     if (bc_dirty_age() >= 1000) {
         sync_all();
         if (!bc_pump())             /* in the background, by the disk's interrupt */
@@ -2985,7 +2986,8 @@ static void int26_hook(struct regs *r) { abs_io(r, 1); }
  *  42Bh  EDI -> struct kfind: the next
  *  42Ch  EBX drive -> EBX sectors per cluster, ECX bytes per sector,
  *        EDX free clusters, ESI clusters
- *  42Dh  EBX handle or 0: written to the disk (everything with 0)
+ *  42Dh  EBX handle or 0: written to the disk (everything with 0);
+ *        ECX = 0 (the kernel keeps its place there when the caller waits)
  *  42Eh  EBX drive, ESI -> 11 bytes: the label -> ECX serial number,
  *        EDX FAT type (12, 16, 32; 0: an FSD's volume) and in its high
  *        word the file system's flags, ESI the longest name and in its
@@ -2998,7 +3000,7 @@ static void int26_hook(struct regs *r) { abs_io(r, 1); }
  * the caller then asks DOS. */
 #define KFS_DOS 0x100
 #define MAX_KH 256
-static struct kh { u8 used, mode; u16 node; u32 pos; } kh[MAX_KH];   /* used: references */
+static struct kh { u8 used, mode; u16 node; u32 pos; u16 gen; } kh[MAX_KH];   /* used: references; gen: of this open */
 struct kinfo { u32 attr, size, datetime, drive, serial, index; };
 struct kfind {
     u32 magic, drive, dir, idx;
@@ -3045,6 +3047,72 @@ static int find_step(const char *full, u8 attr, struct kfind *kf, struct vol **v
     return k ? E_NOMORE : 0;
 }
 #define KFIND_IFS 0x444E4649        /* "IFND": dir is the ifs search handle */
+
+#define SHORT_MS 4                  /* our choice: too short a wait for the disk to hand the CPU over */
+
+/* 42Dh. A caller that may wait (kio.c) lets the write-back work in the
+ * background while others run, and its call is made again whenever a
+ * request ended, with the state of bc_commit_step in ECX. 1: r is someone
+ * else now. Else *k is the result: an error if anything failed on
+ * one of the disks devices since the first call, whoever's it was. */
+static int commit(struct regs *r, u32 state, u32 devices, int *k)
+{
+    u32 failed = 0, t0 = vtd_ms();
+    if (!state) {
+        failed = sync_all() & devices;
+        if (kio_ctx.kind == KIO_THREAD && !failed && !(devices & (devices - 1)))
+            state = bc_commit_begin((u32)__builtin_ctz(devices));
+    }
+    int step = BC_OLD_WAY;
+    while (state && (step = bc_commit_step(&state)) == BC_WAIT) {
+        r->ecx = state;
+        int w = kio_wait_write(r, vtd_ms() - t0 < SHORT_MS);
+        if (w == KIO_SWITCHED)
+            return 1;
+        if (w == KIO_GO) {
+            step = BC_OLD_WAY;
+            break;
+        }
+    }
+    if (step == BC_OLD_WAY)
+        step = (failed | bc_flush_errors(-1)) & devices ? BC_FAILED : BC_DONE;
+    r->ecx = 0;
+    *k = step == BC_DONE ? 0 : E_GEN;
+    return 0;
+}
+
+/* 424h, before anything of a write of n bytes is done: a caller that may
+ * wait waits until the cache has room for it below the mark of
+ * write_paced, while the write-back works in the background and others
+ * run. The call is made again then with EDI = ROOM_WAIT, the number of this
+ * open (another file may have the handle by now) and the rounds so far.
+ * 1: r is someone else now. After ROOM_TRIES (others keep the cache full)
+ * or without a background write-back write_paced writes, as ever. */
+#define ROOM_WAIT 0x80000000u
+#define ROOM_TRIES 32               /* our choice */
+#define ROOM_GEN(h) ((u32)((h)->gen & 0x7FFF) << 16)
+#define ROOM_ROUNDS(edi) ((edi) & ROOM_WAIT ? (edi) & 0xFFFF : 0)
+static int room_wait(struct regs *r, const struct kh *h, u32 n)
+{
+    u32 half = bc_capacity() / 2, need = n / 512 + 8;
+    if (kio_ctx.kind != KIO_THREAD || !bc_dirty_count() || bc_dirty_count() + need <= half || bc_big(n / 512) ||
+        vols[nodes[h->node].vol].dev >= ATA_MAX)
+        return 0;
+    u32 t0 = vtd_ms();
+    if (!(r->edi & ROOM_WAIT))
+        r->edi = ROOM_WAIT | ROOM_GEN(h);
+    while (bc_dirty_count() && bc_dirty_count() + need > half && ROOM_ROUNDS(r->edi) < ROOM_TRIES) {
+        if (!bc_pump())
+            break;
+        r->edi++;
+        int w = kio_wait_write(r, vtd_ms() - t0 < SHORT_MS);
+        if (w == KIO_SWITCHED)
+            return 1;
+        if (w == KIO_GO)
+            break;
+    }
+    return 0;
+}
 
 static int ucheck(u32 p, u32 n, int write) { return mm_user_ok(p, n, write); }
 
@@ -3435,6 +3503,7 @@ void kfs_vendor_call(struct regs *r)
         kh[i].mode = (u8)r->ebx;
         kh[i].node = (u16)(f - nodes);
         kh[i].pos = 0;
+        kh[i].gen++;
         r->ebx = i + 1;
         r->ecx = taken;
         break;
@@ -3452,7 +3521,7 @@ void kfs_vendor_call(struct regs *r)
         int wr = r->eax == W98RW_FS_WRITE;
         if (wr)
             r->ecx = 0;             /* rejected before node_write */
-        if (!(h = handle(r->ebx))) {
+        if (!(h = handle(r->ebx)) || (wr && (r->edi & ROOM_WAIT) && (r->edi & 0x7FFF0000) != ROOM_GEN(h))) {
             k = E_HANDLE;
             break;
         }
@@ -3469,12 +3538,20 @@ void kfs_vendor_call(struct regs *r)
         if (!wr)
             KIO_TRY(r, (done = 0, k = node_read(f, h->pos, (u8 *)p, n, &done)), { bc_hint(0); return; });
         else if (n) {
+            r->ecx = n;
+            if (room_wait(r, h, n)) {
+                bc_hint(0);
+                return;
+            }
+            r->ecx = 0;
+            u32 past = bc_direct, t0 = vtd_ms();
             k = node_write(f, h->pos, (const u8 *)p, n, &done);
 #ifdef KFS_WAIT_TRACE
             u32 dirty = bc_dirty_count(), t = vtd_ms();
 #endif
-            if (write_paced(done))
-                r->edx = 0;         /* a nonempty write paid for cache space */
+            /* a write that waited for the disk: KERNEL32 lets others run */
+            if (write_paced(done) || ROOM_ROUNDS(r->edi) || (past != bc_direct && vtd_ms() - t0 >= SHORT_MS))
+                r->edx = 0;
 #ifdef KFS_WAIT_TRACE
             if (dirty > bc_capacity() / 2) {
                 wt.paced++;
@@ -3649,8 +3726,11 @@ void kfs_vendor_call(struct regs *r)
     case W98RW_FS_COMMIT: {
         /* Keep the global flush but report only errors on this disk.
          * Handle zero requests a commit of all disks. */
-        u32 devices = ~0u, dead = 0;
-        if (r->ebx) {
+        u32 devices = ~0u, dead = 0, state = 0;
+        if (kio_ctx.kind == KIO_THREAD && (r->ecx & BC_COMMIT)) {
+            state = r->ecx;         /* made again: the handle may be closed by now */
+            devices = 1u << BC_COMMIT_DEV(state);
+        } else if (r->ebx) {
             if (!(h = handle(r->ebx))) {
                 k = E_HANDLE;
                 break;
@@ -3658,7 +3738,9 @@ void kfs_vendor_call(struct regs *r)
             devices = 1u << vols[nodes[h->node].vol].dev;
             dead = vols[nodes[h->node].vol].dead;
         }
-        if ((flush_all() & devices) || dead)
+        if (commit(r, state, devices, &k))
+            return;
+        if (dead)
             k = E_GEN;
         break;
     }
@@ -4097,10 +4179,16 @@ u64 disk_sectors(u32 dev)
 {
     if (dev < ATA_MAX)
         return dev < ata_count ? ata[dev].sectors : 0;
+    if (dev >= DISK_CD0)
+        return isodisk_sectors(dev - DISK_CD0);
     if (dev >= DISK_IOS0)
         return iosdisk_sectors(dev);
     return usbmsd_sectors(dev - DISK_USB0);
 }
+
+void isodisk_gone(u32 i) { bc_drop(DISK_CD0 + i); }
+
+int cddisk_probe(u32 dev, u32 lba, u32 n) { return isodisk_probe(dev - DISK_CD0, lba, n) ? 0 : -1; }
 
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {
@@ -4112,6 +4200,8 @@ int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
         return -1;
     if (dev < ATA_MAX)
         return ata_rw(dev, lba, n, buf, write);
+    if (dev >= DISK_CD0)
+        return isodisk_rw(dev - DISK_CD0, lba, n, buf, write);
     if (dev >= DISK_IOS0)
         return iosdisk_rw(dev, lba, n, buf, write);
     return usbmsd_rw(dev - DISK_USB0, lba, n, buf, write);

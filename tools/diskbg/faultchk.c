@@ -2,7 +2,9 @@
 /* H02b. What a program hears when the disk fails, on a disk served by
  * scripts/faultdisk.py (scripts/diskfault.sh runs it). FAULTCHK D: makes
  * the disk fail and reports each result; FAULTCHK D: verify reads the
- * files after a restart. Only disposable disks. */
+ * files after a restart. FAULTCHK D: busy fails flushes that other threads
+ * run beside: a large file, two flushes at once, a handle closed during
+ * its flush. Only disposable disks. */
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 
@@ -112,6 +114,116 @@ static void evict(void)
     CloseHandle(h);
 }
 
+/* ------------------------------------------- flushes others run beside */
+
+static volatile DWORD quit, turns;
+
+static DWORD WINAPI spin(void *arg)
+{
+    (void)arg;
+    while (!quit)
+        turns++;
+    return 0;
+}
+
+struct job { HANDLE h; volatile DWORD in, err; };
+
+static DWORD WINAPI flusher(void *p)
+{
+    struct job *j = p;
+    j->in = 1;
+    j->err = commit(j->h);
+    return 0;
+}
+
+static HANDLE flushing(struct job *j, HANDLE h)
+{
+    j->h = h;
+    j->in = j->err = 0;
+    HANDLE t = CreateThread(NULL, 0, flusher, j, 0, NULL);
+    while (!j->in)
+        Sleep(0);
+    return t;
+}
+
+static void joined(HANDLE t)
+{
+    WaitForSingleObject(t, 30000);
+    CloseHandle(t);
+}
+
+/* 256 KiB in the cache from at on */
+static void large(HANDLE h, DWORD at)
+{
+    for (DWORD i = 0; i < 4; i++)
+        result("write", put(h, at + i * 65536, 65536), 0);
+}
+
+static void busy(void)
+{
+    struct job a, b;
+    DWORD id, before;
+    HANDLE s = CreateThread(NULL, 0, spin, NULL, 0, &id);
+
+    HANDLE h = file("BUSY1.DAT", CREATE_ALWAYS);
+    large(h, 0);
+    fault("write 1");               /* its own commit writes the file above */
+    large(h, 262144);
+    before = turns;
+    result("busy, failed transfer", commit(h), 1);
+    result("others waited", turns == before, 0);
+    result("busy, commit again", commit(h), 0);
+    fault("flush 1");
+    large(h, 524288);
+    result("busy, failed drive flush", commit(h), 1);
+    result("busy, commit again", commit(h), 0);
+
+    /* both flushes began before the failure: both hear of it */
+    HANDLE g = file("BUSY2.DAT", CREATE_ALWAYS);
+    fault("flush 1");
+    large(h, 0);
+    large(g, 0);
+    HANDLE t = flushing(&a, h), u = flushing(&b, g);
+    joined(t);
+    joined(u);
+    say("FAULTCHK two flushes error=%lu %lu\r\n", a.err, b.err);
+    result("first of two flushes", a.err, 1);
+    result("second of two flushes", b.err, 1);
+    result("busy, commit again", commit(h), 0);
+    result("busy, commit again", commit(g), 0);
+
+    /* closed meanwhile: the result is still the disk's */
+    fault("write 1");
+    large(g, 262144);
+    t = flushing(&b, g);
+    CloseHandle(g);
+    joined(t);
+    result("closed during a flush that fails", b.err, 1);
+    g = file("BUSY2.DAT", OPEN_EXISTING);
+    result("busy, commit again", commit(g), 0);
+    CloseHandle(g);
+    CloseHandle(h);
+    fault("off");
+    quit = 1;
+    joined(s);
+}
+
+static void lengths(const char *s, DWORD want)
+{
+    HANDLE h = file(s, OPEN_EXISTING);
+    DWORD size = GetFileSize(h, NULL), wrong = 0, n;
+    for (DWORD at = 0; at < size; at += 65536) {
+        ReadFile(h, back, sizeof back, &n, NULL);
+        for (DWORD i = 0; i < n; i++)
+            wrong += back[i] != (BYTE)((at + i) * 7 + ((at + i) >> 8));
+    }
+    CloseHandle(h);
+    if (size != want || wrong)
+        bad = 1;
+    say("FAULTCHK %s size=%lu want=%lu wrong=%lu %s\r\n", s, size, want, wrong,
+        size == want && !wrong ? "ok" : "WRONG");
+}
+
 static void run(void)
 {
     HANDLE h = file("BIG.DAT", CREATE_ALWAYS);
@@ -171,14 +283,21 @@ static void run(void)
 void start(void)
 {
     const char *c = GetCommandLineA();
-    int verify = 0;
+    int verify = 0, others = 0;
     for (; *c; c++) {
         if (c[0] == ' ' && c[1] && c[2] == ':')
             drive[0] = c[1];
         if (c[0] == ' ' && c[1] == 'v')
             verify = 1;
+        if (c[0] == ' ' && c[1] == 'b')
+            others = 1;
     }
-    if (!verify)
+    if (others && !verify)
+        busy();
+    else if (others) {
+        lengths("BUSY1.DAT", 786432);
+        lengths("BUSY2.DAT", 524288);
+    } else if (!verify)
         run();
     else {
         length("FLUSH.DAT", 6000);

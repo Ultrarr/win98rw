@@ -88,6 +88,24 @@ int part_turn(struct part *p, HDC dst, HDC src, HBITMAP b)
     return !memcmp(was, is, sizeof is);
 }
 
+int draw_turn(struct turns *t)
+{
+    struct part p;
+    struct dc *d = t->d;
+    int ox = d->org_x, oy = d->org_y, w = d->s->w, h = d->s->h, bpp = d->s->bpp;
+    t->d = NULL;
+    if (!part_turn(&p, t->h, NULL, NULL))
+        return 0;
+    d = dc_get(t->h);
+    if (!d || d->s->w != w || d->s->h != h || d->s->bpp != bpp)
+        return 0;
+    t->ox += d->org_x - ox;
+    t->oy += d->org_y - oy;
+    t->d = d;
+    gdi_begin(d);
+    return 1;
+}
+
 /* width: logical (0 draws one pixel); wy: what GetObject gives as
  * lopnWidth.y; ext: ExtCreatePen's type, end cap and join */
 static HPEN new_pen(int style, int width, COLORREF c, int wy, DWORD ext)

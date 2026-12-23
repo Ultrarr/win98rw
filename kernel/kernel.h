@@ -114,6 +114,7 @@ int mm_pte_pinned(u32 pte);
 int mm_file_pages_init(void);
 int mm_pte_to_file(u32 *pte, u32 id);       /* an untouched committed page becomes the file's */
 int mm_pte_clean_file(u32 pte);             /* an unwritten copy of a file's page: may just go */
+int mm_pte_swapped(u32 pte);                /* in the swap file */
 int mm_pte_files(u32 pte);                  /* still what the file holds (not read, or not written) */
 void mm_pte_to_file_again(u32 *pte);        /* and goes */
 int fmap_read(u32 id, uptr lin, void *dst, int user);   /* a page of segment id into dst: 0 or -1 */
@@ -123,6 +124,8 @@ void fmap_unref(u32 id);
 int fmap_rereadable(u32 id);
 void fmap_report(void);
 u32 fmap_pages_read(void);
+u32 fmap_page_error(uptr lin);              /* a fault nobody took: W98RW_EXC_* bits (common/vendor/process.h) */
+void fmap_disc(struct regs *r, uptr lin);   /* vendor API 329h */
 u32 swap_dropped(void);                     /* clean pages of files given up instead of written */
 struct regs;
 void fmap_vendor(struct regs *r, u32 lin, u32 npages);  /* dpmi.c: 306h-308h on a block of the caller's */
@@ -687,15 +690,16 @@ int kio_take(u32 dev, u64 lba, u32 n, void *buf);  /* from a slot: 1 if it had t
 void kio_forget(u32 dev, u64 lba, u32 n);   /* written: a slot's copy is old */
 void kio_drop_all(void);
 void kio_timer(void);
-void kio_ended(int read, int result);       /* ata.c: a background request ended */
+void kio_ended(int read, int result, u32 began);   /* ata.c: a background request ended (began: vtd_ms) */
+int kio_wait_write(struct regs *r, int spin);      /* kfs.c: a commit waits for the write-back's request */
 int kio_holds_writes(void);                 /* ata.c: hold the write-back's next run */
 void kio_report(void);
 int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax);   /* another thread runs */
 int vm_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax, int threads);  /* another VM runs */
 int dpmi_host0_ready(void);                 /* vm.c: a Win32 thread can run */
-int dpmi_io_wake(struct regs *r);           /* a thread whose read ended runs now (if r may be preempted) */
+int dpmi_io_wake(struct regs *r);           /* a thread whose read ended runs now: 1; 0 none waits, -1 r may not be preempted */
 void vm_io_wake(struct regs *r);            /* ... a VM */
-void kio_irq_wake(struct regs *r);          /* cpu.c: after the drive's interrupt */
+void kio_irq_wake(struct regs *r);          /* cpu.c: after the drive's interrupt and at ticks */
 void dpmi_null_exit(const struct regs *r);      /* cpu.c: the null-pointer page (dpmi.c) */
 int dpmi_null_fault(struct regs *r, u32 cr2);
 int dpmi_null_step(struct regs *r);

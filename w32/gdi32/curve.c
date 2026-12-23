@@ -760,11 +760,11 @@ EXPORT_TURN BOOL WINAPI PolyDraw(HDC h, const POINT *p, const BYTE *t, int n)
 
 /* ----------------------------------------------------- polygon filling */
 
-void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly)
+void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly, struct turns *t)
 {
     struct brush_fill f;
     prepare_brush(d, d->brush, &f);
-    fill98(d, dev, counts, npoly, d->polyfill == WINDING ? WINDING : ALTERNATE, &f);
+    fill98(d, dev, counts, npoly, d->polyfill == WINDING ? WINDING : ALTERNATE, &f, NULL, t);
 }
 
 /* ---------------------------------------------------------------- paths */
@@ -1060,7 +1060,7 @@ static void geo_fill(struct dc *d, const struct geo *g, const struct brush_fill 
         p[i].x = round_(g->p[2 * i]);
         p[i].y = round_(g->p[2 * i + 1]);
     }
-    fill98(d, p, g->c, g->nc, WINDING, ink);
+    fill98(d, p, g->c, g->nc, WINDING, ink, NULL, NULL);
     mem_free(p);
 }
 
@@ -1084,7 +1084,7 @@ static void stroke(struct dc *d, struct gpath *g)
         if (w > 1)
             geo_figure(&geo, dev + start, i + 1 - start, closed, w / 2.0, o->u.pen.ext);
         else
-            stroke_poly(d, dev + start, i + 1 - start, closed);
+            stroke_poly(d, dev + start, i + 1 - start, closed, NULL);
         start = i + 1;
     }
     if (geo.nc && !geo.failed) {
@@ -1113,7 +1113,7 @@ static void fill(struct dc *d, struct gpath *g)
     int mode = d->polyfill;
     if (g->winding)
         d->polyfill = WINDING;
-    fill_polys(d, dev, counts, k);
+    fill_polys(d, dev, counts, k, NULL);
     d->polyfill = mode;
     mem_free(dev);
 }

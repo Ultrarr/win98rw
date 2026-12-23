@@ -181,6 +181,8 @@ struct proc {
     u8 tls_used[TLS_SLOTS];
     u32 tls_start, tls_raw, tls_size;    /* relocated EXE template, including zero fill in tls_size */
     u8 in_hooks;                /* running the idle hooks */
+    u32 asking;                 /* the disc_box thread (exc.c) that is open, 0: none */
+    u8 disc_no;                 /* what was answered there last: 1 cancelled */
     u8 ending;                  /* in proc_exit: no code of the program runs any more */
     LPTOP_LEVEL_EXCEPTION_FILTER filter;    /* SetUnhandledExceptionFilter */
     UINT error_mode;            /* SetErrorMode */
@@ -240,6 +242,8 @@ struct thread {
     u32 exc_sp[5];              /* where each of them is dispatched */
     u16 fs;                     /* TEB selector */
     u8 waiting;                 /* in k32_wait: the kernel runs it only when woken */
+    u8 stopped;                 /* waits for the answer to disc_box (exc.c) and takes no sent messages */
+    u8 quiet;                   /* our own thread: the program's DLLs are not told about it */
     u8 sleeping;                /* in Sleep: takes only other processes' sent messages */
     u8 obj_wait;                /* blocked in WaitForMultipleObjects (obj_wake) */
     u32 alive_ms;               /* when it last looked for messages (W98RW_ThreadAlive) */
@@ -287,6 +291,7 @@ u32 thread_stack(struct thread *t, u32 size, u32 commit, u32 *handle);
 void stack_close(struct thread *t);
 int stack_open(struct thread *t);
 void stack_guard_again(u32 a);
+void k32_wait_stopped(DWORD tid);           /* proc.c: until that thread has ended; no sent messages are taken */
 u32 exe_stack(const struct module *m);      /* api.c */
 struct thread *thread_new(struct proc *p);  /* with its TEB and selector, not started */
 void thread_prio_apply(struct thread *t);   /* its priority to the scheduler (31Dh) */

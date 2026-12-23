@@ -48,6 +48,7 @@ static u32 nother;                  /* network, mailslot and character FSDs: cou
  * keeps its volume while a file or a search on it is open. */
 struct fsvol {
     u8 used, drive, prov;
+    u8 refused;                     /* ifs_vol_refused */
     u32 handles;                    /* open files and searches */
     u32 rh;                         /* the FSD's volume handle */
     struct volfunc *vf;
@@ -777,6 +778,47 @@ void ifs_probe_rw(u32 h, u32 pos, u32 n)
         isofs_probe(ih->fh, pos, n);
 }
 
+/* fmap.c: the file behind h, if it is one on a CD-ROM that the kernel's own
+ * drivers read. Its volume stays, whatever disc is in the drive, until
+ * ifs_vol_put (called where a page goes: the volume itself goes later). */
+void *ifs_cd_file(u32 h, u32 *dev, u32 *lba, u32 *size)
+{
+    struct ih *ih = ih_get(h);
+    if (!ih || ih->kind != 1 || !isofs_reads(ih->hf.read) || isofs_place(ih->fh, dev, lba, size))
+        return NULL;
+    *dev += DISK_CD0;
+    ih->v->handles++;
+    return ih->v;
+}
+
+static u8 vols_left;                /* ifs_vol_put let one go */
+
+void ifs_vol_put(void *v)
+{
+    if (!--((struct fsvol *)v)->handles)
+        vols_left = 1;
+}
+
+int ifs_vol_out(void *v)
+{
+    struct fsvol *o = v;
+    return !o->refused && (!ios_vrp_current(o->vrp) || (o->vrp->event_flags & VRP_ef_media_uncertain));
+}
+
+void ifs_vol_refused(void *v, int no) { ((struct fsvol *)v)->refused = (u8)no; }
+
+void ifs_vol_name(void *v, u32 *drive, u32 *serial, char label[12])
+{
+    struct fsvol *o = v;
+    const u16 *l = isofs_label(o->rh);
+    *drive = o->drive;
+    *serial = iso_serial(o->vrp);
+    memset(label, 0, 12);
+    for (u32 i = 0; i < 11 && l[i]; i++)
+        if (!(label[i] = (char)from_uni(l[i], 0)))
+            label[i] = '_';
+}
+
 int ifs_size(u32 h, u32 *size)
 {
     struct ih *ih = ih_get(h);
@@ -1479,6 +1521,11 @@ static void c_complete_async(u32 pir) { c_wakeup(pir); }
 void ifs_timer(void)
 {
     run_events();
+    if (vols_left) {
+        vols_left = 0;
+        for (u32 i = 0; i < MAX_FSVOL; i++)
+            vol_release(&fsvols[i]);
+    }
     if (rescan)
         scan();
 }

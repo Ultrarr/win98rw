@@ -210,7 +210,7 @@ failure in an active driver or game.
 | H03 | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)), traced with I09 | [Cold, warm and competing loads](../BENCH.md#stage-0-follow-up) separated explicit reads, mapping, callback and lock time. Keep the loader lock across provisional imports. Require evidence of a separate desktop benefit before moving a read. |
 | H04 | Driver and installer cases | Keep W16TEST 72 for NE fixups 11 and 13 (#446). Repeat [ATIR3](display.md#c01-rage-pro) and reduce new differences to a small Win16 test. |
 | H05 | On regression | Start at the first Wine `WORSE` result or program failure and compare with SE. Review changes to skips separately from API fixes. Keep the H01 sequence reproducible. The full runs failed from 17 December on three tests. The runner now counts a worse test's failures by line and message ([winetest.md](../directx/winetest.md#the-runner-and-the-records)). `kernel32:file` (35489) is back to 35480 on dev. `user32:monitor` asked for an adapter's monitors and got the adapter again with its PCI ID (since E07): `EnumDisplayDevicesA` with a device name now fails, 80 failures. Compare that call with SE through [DEVPROBE](../testing/display-ids.md). `user32:class` went from 294 to 296 by two comparisons of an unfilled structure. Local window classes now belong to the module that registered them and application global classes to their process, unless their window procedure is in the shared arena: 188 failures. Compare RegisterClass, GetClassInfo and UnregisterClass across instances with SE. |
-| H09 | Services done; Sony's programs under check | Sony's BatteryScope and PPK Setup (the VAIO's power key) need VxDs and a 16-bit driver that did not load or found services missing. Now there: [application time and posted messages](../cleanroom/vxd-services.md#21-application-time-and-posted-messages) for VxDs, four VMM services, the registry's `StaticVxD` and SYSTEM.INI's [`drivers=`](../cleanroom/win16-thunks.md#10-the-message-server-and-drivers), checked against SE with APPYTEST. What the battery and the power key report comes from the laptop's own hardware and is unverified. |
+| H09 | Done ([#578](https://github.com/Ultrarr/win98rw/pull/578), [#583](https://github.com/Ultrarr/win98rw/pull/583), [#PRNO](https://github.com/Ultrarr/win98rw/pull/PRNO)) | Sony's BatteryScope and PPK Setup (the VAIO's power key) with their VxDs and 16-bit driver start and behave as on SE in QEMU. Added: [application time and posted messages](../cleanroom/vxd-services.md#21-application-time-and-posted-messages) for VxDs, SYSTEM.INI's [`drivers=`](../cleanroom/win16-thunks.md#10-the-message-server-and-drivers), [real-mode initialisation](../cleanroom/vxd-services.md#22-static-loading-and-real-mode-initialisation) of static VxDs, [the HMA](../cleanroom/vxd-services.md#23-the-hma) VxDs expect, and V86 calls from protected mode. In an emulator Sony's drivers find no VAIO and refuse, and PPK Setup crashes, on SE too. Battery values and the power key are unverified: only the laptop's hardware gives them. |
 | H10 | Done ([#579](https://github.com/Ultrarr/win98rw/pull/579), [#581](https://github.com/Ultrarr/win98rw/pull/581)) | [A program with windows that ran out of stack](../testing/win32.md#the-end-of-a-program) took the whole system down. Its window procedures were called while it ended, on KERNEL32's 16 KiB spare stack, and ran out of that too. They are no longer called when a process or thread ends, as on SE, and the end runs on a fresh stack. A stack overflow now goes [to the program's own handlers](../testing/win32.md#a-programs-own-stack-overflow) as C00000FDh, once until the program guards its stack again, as on SE. `CreateThread` gives at least the stack the program's header reserves. |
 
 [H06 and H07](shell.md#h-desktop-tools) cover Device Manager and DOS
@@ -227,7 +227,7 @@ only where retrying the operation is safe.
 | ID | State | Change and acceptance check |
 |---|---|---|
 | H02a | Fix under test after H02, H03 and H08a | [Five handle reuse cases and a partial fault](../BENCH.md#file-integrity-and-progress) passed with close tracking. Both profile writers preserved all 524307 bytes after a read failure. The extra disk wait slowed lookup by 88% and missed reuse of the same file. Keep it off. The first [desktop pairs](../BENCH.md#h02a-desktop-and-compatibility) passed by median. The repeat exceeded I09's boot limit on both builds. Investigate the spread and repeat the disk timer and CPU checks. |
-| H02b | Final WriteFile pass enabled for direct callers. Write failures: Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)) | [Write failures](#h02b-write-checks) are reported and lose nothing in the ordinary build. Open: the pauses of an explicit flush and the [cases listed there](#h02b-write-checks). Retain K32_WRITE_PASS=0 as a control. Allow a wait for cache space only between completed portions. Never replay a committed write. |
+| H02b | Final WriteFile pass enabled for direct callers. Write failures: Done ([#550](https://github.com/Ultrarr/win98rw/pull/550)) | [Write failures](#h02b-write-checks) are reported and lose nothing in the ordinary build. Pauses of an explicit flush: Done ([#587](https://github.com/Ultrarr/win98rw/pull/587)), [1–2 ms](../BENCH.md#h02b-flush-in-the-background). Open: the [cases listed there](#h02b-write-checks). Retain K32_WRITE_PASS=0 as a control. Allow a wait for cache space only between completed portions. Never replay a committed write. |
 | H03a | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)) | [Reads before the loader lock](../BENCH.md#h03-reads-before-the-loader-lock) are on in the ordinary build. They hold no lock, handle or module. Waits inside the loader stay off. History: [Forced overlap after a private read](../BENCH.md#h03a-forced-loader-overlap) passed three boots. [An unforced 3584-byte read](../BENCH.md#h03a-progress-during-the-read) gave zero useful peer progress in all 24 runs. [A 32 KiB section read](../BENCH.md#h03a-section-read) advanced the peer on 3/3 isolated first loads at 1 MiB/s but added about 2.75 ms by median. The same probe gave zero progress under host load. Keep both experiments off. Verify owner cleanup before enabling any wait. Stage one measured loader read in private storage before publishing the module. Preserve the process loader lock's ordering and recheck module identity after a wait. Race two loads of the same DLL and load an unrelated DLL in another process. The independent process must progress. No caller may observe unresolved imports. |
 | H03b | Done ([#551](https://github.com/Ultrarr/win98rw/pull/551)) | The [controls](../BENCH.md#h03-reads-before-the-loader-lock) gave the same results with the reads of H03a. A thread or program ended during them leaves nothing open. History: [Failures, retry and exit](../BENCH.md#h03b-failure-and-retry-controls) matched SE, including a second win98rw run with delayed process callbacks. [Twelve waits before rollback](../BENCH.md#h03b-wait-before-rollback) preserved the error, visibility and retry sequence. [Owner and callback observations](../BENCH.md#h03b-loader-ownership-and-callbacks) found a pending module by name before rollback and matched all 156 process callbacks. [Three local W32TEST boots](../BENCH.md#h03b-w32test-with-forced-waits) passed 19 stops each. [Normal owner exit](../BENCH.md#h03b-normal-owner-exit) matched SE for acceptance, refusal and reload. [Forced exit](../BENCH.md#h03b-forced-owner-exit) preserved name visibility and the handle on SE and all three controls. [Competing loads](../BENCH.md#h03b-competing-loads-before-open) matched SE when the second thread kept or released its reference. [After forced exit](../BENCH.md#h03b-process-attach-after-forced-exit) only a new process reran process attach. Verify resource reclamation separately. Repeat [W32TEST 130–134](../testing/win32.md#shared-dll-data) for each candidate, including failed import, refused attach, retry, last unload and process exit. Compare attach/detach counts, shared and private counters and the next clean reload with SE. Run `test-kernel32` and `test-w16`, including W16FAIL. |
 
@@ -259,9 +259,15 @@ FLUSH CACHE status, the IFSMgr and DOS commit results, the refusal of a
 volume lock and the FAT failures of point 2. Private builds named below
 are the history of these fixes. Not in the ordinary build, with the reason:
 
-- **Bounded explicit flush** (point 3). It adds 1.3–2.3% to write plus
-  flush, and a handle closed by another thread between two batches makes
-  the flush return error 6. This concerns pauses, not data.
+- **Bounded explicit flush** (point 3): Done ([#587](https://github.com/Ultrarr/win98rw/pull/587)), but not in
+  batches. The [background write-back does it](../BENCH.md#h02b-flush-in-the-background)
+  while the caller waits. If another thread closes the handle
+  meanwhile and the number is given out again, the flush returns error 6,
+  its data is on the disk and the new file is untouched.
+- **Writes past the cache** still wait for the disk, 32 KiB at a time.
+  Doing them in the background needs a copy of the data, and the same
+  goes for USB disks, IFSMgr's volumes and DOS programs, which still
+  wait for a whole flush.
 - **A volume mounted again through IFSMgr** while its changes cannot be
   written. They are dropped with a line in the log. Refusing the mount
   hands the volume to the next provider, and nothing yet tells the same
@@ -425,9 +431,10 @@ introduces a new failure. Preserve the known failing controls for each.
 - [ ] Check [ATA buffer placement](../BENCH.md#h02b-retry-desktop-and-memory)
   when revisiting memory use. The measured extra 4 KiB is acceptable
   for the 8 MiB minimum. Continue checking for growth across runs.
-- [ ] Keep [bounded explicit flush](../BENCH.md#h02b-flush-batch-sizes)
+- [x] Done ([#587](https://github.com/Ultrarr/win98rw/pull/587)). Keep [bounded explicit flush](../BENCH.md#h02b-flush-batch-sizes)
   separate from the completed WriteFile switch. Check the final error
   and the sum of write and flush times before changing flush policy.
+  [Both are measured](../BENCH.md#h02b-flush-in-the-background).
 
 ### System DLL preemption
 
@@ -441,7 +448,7 @@ when enabling each new operation.
 | H08a | Sampled during H02–H03 | [Shared PCs with another process runnable](../BENCH.md#stage-0-follow-up) include vendor return sites. [Re-entry review](../testing/win32.md#where-to-trace-the-waits) covers the measured paths. Apply it again before each new switch point. |
 | H08b | Done ([#555](https://github.com/Ultrarr/win98rw/pull/555)) | [Text conversions](../BENCH.md#h08b-text-conversions): one call held every other program up for 0.45–3.3 s on the 486, and the timer now switches inside it, with gaps of 11–13 ms as on SE. On in the ordinary build. The other calls measured there keep the exclusion ([left](#left-from-h08b)). Original check: Repeat the H08a measurement. Start with a slow computation on private data. Opt in only the reviewed region. Keep nested calls, exceptions and exits balanced. Check timer, disk wake and watchdog decisions together in [threads.inc](../../kernel/dpmi/threads.inc). Force switches at entry, inside and on exit. The peer must progress and the result must match uninterrupted execution. |
 | H08c | Done ([#572](https://github.com/Ultrarr/win98rw/pull/572)) | [SendMessage](../BENCH.md#h08c-sendmessage): a program that fills a list or an edit control held every other one up until it was done, 1.8 s for 1000 strings on the 486. Others now run when the call returns to the program, with gaps of 23 ms (SE 113). No USER32 state is open there, so no window needs a reference or a lock. The other operations keep the exclusion ([left](#left-from-h08c)). Original check: Protect one USER32 operation at a time. Keep window references valid across callbacks and recheck them on return. Hold no conflicting lock across a synchronous send. In GUITEST force nested and cross-thread `SendMessage`, timeout, window destruction and handle reuse. Compare message order and return values with SE. Preserve the hung-window and Ctrl+Alt+Del checks. |
-| H08d | Done ([#576](https://github.com/Ultrarr/win98rw/pull/576)) | [Drawing](../BENCH.md#h08d-drawing): one picture held every other program up for 0.6–4.6 s on the 486, a loop of 2000 lines for 2.7–5 s. Others now run when a drawing call returns to the program and between the rows of a picture that is converted or scaled, with gaps of 11–16 ms (SE up to 131). A picture call starts again from its handles after each turn and ends if they name other objects. Pixels, handles and windows were checked with forced switches and with `CIRRUSMM.DRV`. Not run: the GD5429 on 86Box. The other long calls keep the exclusion ([left](#left-from-h08d)). Original check: Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
+| H08d | Done ([#576](https://github.com/Ultrarr/win98rw/pull/576)) | [Drawing](../BENCH.md#h08d-drawing): one picture held every other program up for 0.6–4.6 s on the 486, a loop of 2000 lines for 2.7–5 s. Others now run when a drawing call returns to the program and between the rows of a picture that is converted or scaled, with gaps of 11–16 ms (SE up to 131). A picture call starts again from its handles after each turn and ends if they name other objects. Pixels, handles and windows were checked with forced switches and with `CIRRUSMM.DRV`. Not run: the GD5429 on 86Box. [Long lines, polygons, fills and blits onto themselves](../BENCH.md#long-drawing-calls) followed in [#585](https://github.com/Ultrarr/win98rw/pull/585): 1.4–3.5 s became 0.07–0.3 s, with gaps of 11–14 ms. A few calls keep the exclusion ([left](#left-from-h08d)). Original check: Protect GDI object selection, DC lifetime and deletion during paint. Force overlapping paint, resize and close, then repeat with a Win16 display callback. Compare pixels, handle counts and mode restoration. Run `test-gdi32`, `test-user32`, `test-ddraw-hal` and the [GD5429 check](../testing/gd5429.md). Leave unaudited code serialized. |
 
 #### Left from H08b
 
@@ -501,21 +508,24 @@ Any other GDI32 call that programs make in loops can get `GDI_TURN`
 if it can start again from its handles past the work that is done, as `struct part`
 does for pictures. Not started:
 
-- **One long call**, the gap on the 486: a line of 250 wide segments (3.5 s), 1000 thin
-  ones (1.6 s), a polygon of 250 corners (1.4 s), a flood fill of 600×400 (1.4 s), a blit of a bitmap
-  onto itself with an unusual raster operation (1.9 s). They keep their state on the way,
-  and a blit onto itself reads what it wrote.
+- **One long call.** Done for lines, polygons, flood fills, `PatBlt` and blits onto the same
+  surface ([#585](https://github.com/Ultrarr/win98rw/pull/585), [results](../BENCH.md#long-drawing-calls)).
+  Still in one go: paths and curves (`StrokePath`, `FillPath`, `PolyBezier`), ellipses and
+  rectangles, a copy through a clip region of many rectangles (43 ms), a stretch onto the same surface.
+- **Hatched brushes** (`CreateHatchBrush`) fill with their plain colour, without the hatch.
 - **Speed.** What gives the CPU away is still slow: against SE on the same
   machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times, `GetDIBits` 19,
-  2000 lines 17, `Rectangle` 15, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
+  `Rectangle` 6, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
 
 ## Other gaps
 
-- [ ] Programs on a CD or on drives DOS serves are read whole when they
-  start, not paged in from their files
-  ([SWAP.md](../SWAP.md#pages-of-files))
+- [x] Done (#586): programs on a CD are paged in from their files, with
+  Windows 98's question when the disc is gone
+  ([SWAP.md](../SWAP.md#pages-from-a-cd-rom)). Those on drives DOS or a VxD
+  serves are still read whole when they start, since a page fault cannot
+  enter DOS ([why](../SWAP.md#drives-that-stay-read-whole))
 - [ ] The exports of Windows 98's KERNEL32, USER32 and GDI32 that no
   program has asked for yet (`tools/apigap.py` lists them)
 - [ ] The Winamp browser window stays empty (it hosts Internet Explorer)

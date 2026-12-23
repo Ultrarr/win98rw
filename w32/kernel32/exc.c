@@ -150,6 +150,66 @@ static void fault_box(const char *name, const EXCEPTION_RECORD *rec, const CONTE
         }
 }
 
+/* A page of a program on a CD whose disc is not in the drive: a program
+ * with USER32 asks for the disc, as Windows 98 does on a blue screen. The
+ * box belongs to a thread of our own, since the program is stopped in the
+ * middle of an instruction: its window procedures must not run before the
+ * page is there (they may need the same disc). 1: go on (the page is touched
+ * again, and asked for again if the disc is still not there); 0: cancelled,
+ * or nobody to ask.
+ *
+ * Only for the program's own code. A system DLL is not entered by another
+ * thread while it is in the middle of a call (KIO_MAYWAIT, k32.h), so there
+ * the access fails; nor while the loader works, which the box may need. */
+struct disc_ask {
+    int (WINAPI *box)(DWORD drive, DWORD serial, LPCSTR label);
+    u32 at, drive, serial, label[4];
+};
+
+static DWORD WINAPI disc_thread(LPVOID p)
+{
+    struct disc_ask a = *(struct disc_ask *)p;
+    HeapFree(W98RW_SharedHeap(), 0, p);
+    cur->disc_no = !a.box(a.drive, a.serial, (LPCSTR)a.label);
+    if (cur->disc_no) {
+        u32 no = 1;
+        k32_vcall(W98RW_FMAP_DISC, &a.at, NULL, &no, NULL, NULL);
+    }
+    cur->asking = 0;
+    return 0;
+}
+
+static int disc_box(u32 at, u32 eip)
+{
+    struct proc *p = cur;
+    if (p->ending || p->loader.OwningThread || k32_self()->quiet || eip >= SHARED_ARENA)
+        return 0;
+    if (!p->asking || !thread_by_tid(p->asking)) {
+        u32 fn = 0;
+        for (u32 i = 0; i < p->nuses; i++)
+            if (!stricmp_(p->uses[i]->name, "USER32.DLL"))
+                fn = pe_export(p->uses[i], "W98RW_UserDiscBox", 0);
+        struct disc_ask *a = fn ? HeapAlloc(W98RW_SharedHeap(), HEAP_ZERO_MEMORY, sizeof *a) : NULL;
+        if (!a)
+            return 0;
+        a->box = (int (WINAPI *)(DWORD, DWORD, LPCSTR))fn;
+        a->at = a->drive = at;
+        DWORD tid;
+        HANDLE h = NULL;
+        if (k32_vcall(W98RW_FMAP_DISC, &a->drive, &a->serial, &a->label[0], &a->label[1], &a->label[2]) ||
+            !(h = CreateThread(NULL, 0, disc_thread, a, CREATE_SUSPENDED, &tid))) {
+            HeapFree(W98RW_SharedHeap(), 0, a);
+            return 0;
+        }
+        thread_by_tid(tid)->quiet = 1;
+        p->asking = tid;
+        ResumeThread(h);
+        CloseHandle(h);
+    }
+    k32_wait_stopped(p->asking);
+    return !p->disc_no;
+}
+
 /* the exception has no taker: the process ends */
 static void report(const EXCEPTION_RECORD *rec, const CONTEXT *ctx)
 {
@@ -443,7 +503,12 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
     case 5: rec.ExceptionCode = EXCEPTION_ARRAY_BOUNDS_EXCEEDED; break;
     case 6: rec.ExceptionCode = EXCEPTION_ILLEGAL_INSTRUCTION; break;
     case 14:
-        rec.ExceptionCode = b->vec & EXC_OVERFLOW ? EXCEPTION_STACK_OVERFLOW : EXCEPTION_ACCESS_VIOLATION;
+        if (b->vec & W98RW_EXC_DISC && disc_box(b->cr2, b->eip)) {
+            me->exc_depth++;                /* resume takes one off */
+            resume(&ctx);
+        }
+        rec.ExceptionCode = b->vec & EXC_OVERFLOW ? EXCEPTION_STACK_OVERFLOW :
+                            b->vec & W98RW_EXC_IN_PAGE ? EXCEPTION_IN_PAGE_ERROR : EXCEPTION_ACCESS_VIOLATION;
         rec.NumberParameters = 2;
         rec.ExceptionInformation[0] = (b->err & 2) ? 1 : 0;
         rec.ExceptionInformation[1] = b->cr2;
@@ -459,12 +524,12 @@ static void __attribute__((noreturn, used, cdecl)) exc_entry(struct exc_block *b
         rec.ExceptionInformation[1] = 0xFFFFFFFF;
         break;
     }
-    if (ctx.Eip == (u32)probe_copy_at && rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+    int bad = rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION || rec.ExceptionCode == EXCEPTION_IN_PAGE_ERROR;
+    if (ctx.Eip == (u32)probe_copy_at && bad) {
         ctx.Eip = (u32)probe_copy_fault;
         resume(&ctx);
     }
-    if ((ctx.Eip == (u32)probe_scan_at || ctx.Eip == (u32)probe_scan_atw) &&
-        rec.ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
+    if ((ctx.Eip == (u32)probe_scan_at || ctx.Eip == (u32)probe_scan_atw) && bad) {
         ctx.Eip = (u32)probe_scan_fault;
         resume(&ctx);
     }

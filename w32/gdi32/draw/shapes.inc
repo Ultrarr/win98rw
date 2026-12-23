@@ -52,6 +52,26 @@ EXPORT_TURN BOOL WINAPI LineTo(HDC h, int x, int y)
     return TRUE;
 }
 
+/* The others may run between the segments; the points are the caller's. */
+static BOOL polyline(struct turns *t, const POINT *p, int n)
+{
+    struct dc *d = t->d;
+    if (n < 2)
+        return FALSE;
+    if (d->path_open)
+        return path_add(d, p, n, 0);
+    struct stroke s;
+    if (stroke_begin(d, &s)) {
+        s.t = t;
+        for (int i = 1; i < n && stroke_turn(&s); i++) {
+            d = s.d;                    /* s adds ox and oy again */
+            stroke_seg(&s, lx(d, p[i - 1].x) - t->ox, ly(d, p[i - 1].y) - t->oy, lx(d, p[i].x) - t->ox, ly(d, p[i].y) - t->oy);
+        }
+        stroke_end(&s);
+    }
+    return TRUE;
+}
+
 EXPORT_TURN BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
 {
     GDI_TURN;
@@ -59,21 +79,18 @@ EXPORT_TURN BOOL WINAPI Polyline(HDC h, const POINT *p, int n)
     if (!d || n < 2)
         return FALSE;
     MF(d, mf_poly(d, MFO_POLYLINE, p, n));
-    if (d->path_open)
-        return path_add(d, p, n, 0);
-    struct stroke s;
-    if (stroke_begin(d, &s)) {
-        for (int i = 1; i < n; i++)
-            stroke_seg(&s, lx(d, p[i - 1].x), ly(d, p[i - 1].y), lx(d, p[i].x), ly(d, p[i].y));
-        stroke_end(&s);
-    }
-    return TRUE;
+    struct turns t;
+    turns_init(&t, h, d, turn_);
+    return polyline(&t, p, n);
 }
 
-static BOOL lines_to(HDC h, const POINT *p, DWORD n)
+/* 0: the DC is gone, and the call ends */
+static int turn_between(struct turns *t) { return !turns_due(t) || draw_turn(t); }
+
+static BOOL lines_to(struct turns *t, const POINT *p, DWORD n)
 {
-    for (DWORD i = 0; i < n; i++)
-        if (!LineTo(h, p[i].x, p[i].y))
+    for (DWORD i = 0; i < n && turn_between(t); i++)
+        if (!LineTo(t->h, p[i].x, p[i].y))
             return FALSE;
     return TRUE;
 }
@@ -83,16 +100,18 @@ EXPORT_TURN BOOL WINAPI PolylineTo(HDC h, const POINT *p, DWORD n)
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    struct turns t;
+    turns_init(&t, h, d, turn_);
     if (!d->mf)
-        return lines_to(h, p, n);
+        return lines_to(&t, p, n);
     mf_poly(d, MFO_POLYLINETO, p, (int)n);
-    return MF_QUIET(d, BOOL, lines_to(h, p, n));
+    return MF_QUIET(d, BOOL, lines_to(&t, p, n));
 }
 
-static BOOL polylines(HDC h, const POINT *p, const DWORD *c, DWORD n)
+static BOOL polylines(struct turns *t, const POINT *p, const DWORD *c, DWORD n)
 {
-    for (DWORD i = 0; i < n; p += c[i], i++)
-        Polyline(h, p, (int)c[i]);
+    for (DWORD i = 0; i < n && t->d && turn_between(t); p += c[i], i++)
+        polyline(t, p, (int)c[i]);
     return TRUE;
 }
 EXPORT_TURN BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWORD n)
@@ -101,10 +120,12 @@ EXPORT_TURN BOOL WINAPI PolyPolyline(HDC h, const POINT *p, const DWORD *c, DWOR
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
+    struct turns t;
+    turns_init(&t, h, d, turn_);
     if (!d->mf)
-        return polylines(h, p, c, n);
+        return polylines(&t, p, c, n);
     mf_polypoly(d, 0, p, (const int *)c, (int)n);
-    return MF_QUIET(d, BOOL, polylines(h, p, c, n));
+    return MF_QUIET(d, BOOL, polylines(&t, p, c, n));
 }
 
 /* --------------------------------------------------------------- shapes */
@@ -125,8 +146,10 @@ void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
     int rop2 = d->rop2;
     if (f->empty || rop2 == R2_NOP || x0 >= x1)
         return;
-    u32 m = bpp_mask(s->bpp);
     int solid = rop2 == R2_COPYPEN && !f->pattern && !f->dither;
+    struct rop rop;
+    if (!solid || (s->bpp < 16 && s->bpp != 8))
+        rop_set(&rop, rop2_code(rop2));
     for (int i = 0; i < d->eff.n; i++) {
         const RECT *r = &d->eff.r[i];
         if (y < r->top || y >= r->bottom)
@@ -142,12 +165,24 @@ void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y)
             fill_wide(s, a, y, b - a, 1, f->solid);
             continue;
         }
-        for (int x = a; x < b; x++) {
-            u32 v = brush_px(d, f, x, y);
-            u32 o = rop2 == R2_COPYPEN ? v : rop2_apply(rop2, v, px_get(s, x, y)) & m;
-            px_put(s, x, y, o);
-        }
+        brush_row(d, f, &rop, a, y, b - a);
     }
+}
+
+/* the brush over a rectangle in the DC's ROP2; one colour goes out in one
+ * piece */
+static void inside(struct dc *d, const struct brush_fill *f, int l, int t, int r, int b)
+{
+    int x0, y0, x1, y1;
+    if (!f->empty && !f->pattern && !f->dither) {
+        RECT q = { l, t, r, b };
+        fill_rect(d, &q, f->solid, d->rop2);
+        begin(d);                       /* the outline is the CPU's */
+        return;
+    }
+    gdi_vis_box(d, &x0, &y0, &x1, &y1);
+    for (int y = imax(t, y0); y < imin(b, y1); y++)
+        gdi_span(d, f, l, r, y);
 }
 
 EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
@@ -171,12 +206,10 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     gdi_vis_box(d, &vx0, &vy0, &vx1, &vy1);
     struct pen *p = cur_pen(d);
     if (!p || p->style == PS_NULL) {
-        for (int y = imax(T, vy0); y < imin(B - 1, vy1); y++)
-            gdi_span(d, &f, L, R - 1, y);
+        inside(d, &f, L, T, R - 1, B - 1);
         return TRUE;
     }
-    for (int y = imax(T + 1, vy0); y < imin(B - 1, vy1); y++)
-        gdi_span(d, &f, L + 1, R - 1, y);
+    inside(d, &f, L + 1, T + 1, R - 1, B - 1);
     int w = pen_width(d, p);
     if (w > 1) {
         /* a wide pen: a frame with square corners whatever the nib,
@@ -203,7 +236,7 @@ EXPORT_TURN BOOL WINAPI Rectangle(HDC h, int l, int t, int r, int b)
     }
     /* one pixel: a polyline round the box, the style running on */
     POINT o[4] = { { L, T }, { R - 1, T }, { R - 1, B - 1 }, { L, B - 1 } };
-    stroke_poly(d, o, 4, 1);
+    stroke_poly(d, o, 4, 1, NULL);
     return TRUE;
 }
 
@@ -503,9 +536,8 @@ EXPORT_TURN BOOL WINAPI Ellipse(HDC h, int l, int t, int r, int b)
 
 /* polygons in the fill mode, several as one area (holes where ALTERNATE
  * says so), then their outlines */
-EXPORT_TURN BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
+static BOOL polypolygon(HDC h, const POINT *pt, const INT *c, int n, int program)
 {
-    GDI_TURN;
     struct dc *d = dc_get(h);
     if (!d || !pt || !c || n < 1)
         return FALSE;
@@ -530,12 +562,19 @@ EXPORT_TURN BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
         p[i].y = ly(d, pt[i].y);
     }
     begin(d);
-    fill_polys(d, p, c, n);
+    struct turns t;
+    turns_init(&t, h, d, program);
+    fill_polys(d, p, c, n, &t);
     const POINT *q = p;
-    for (int k = 0; k < n; q += c[k], k++)
-        stroke_poly(d, q, c[k], 1);
+    for (int k = 0; k < n && t.d && turn_between(&t); q += c[k], k++)
+        stroke_poly(t.d, q, c[k], 1, &t);
     mem_free(p);
     return TRUE;
+}
+EXPORT_TURN BOOL WINAPI PolyPolygon(HDC h, const POINT *pt, const INT *c, int n)
+{
+    GDI_TURN;
+    return polypolygon(h, pt, c, n, turn_);
 }
 
 EXPORT_TURN BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
@@ -545,15 +584,17 @@ EXPORT_TURN BOOL WINAPI Polygon(HDC h, const POINT *pt, int n)
     if (!d)
         return FALSE;
     if (!d->mf)
-        return PolyPolygon(h, pt, &n, 1);
+        return polypolygon(h, pt, &n, 1, turn_);
     if (n >= 2)
         mf_poly(d, MFO_POLYGON, pt, n);
-    return MF_QUIET(d, BOOL, PolyPolygon(h, pt, &n, 1));
+    return MF_QUIET(d, BOOL, polypolygon(h, pt, &n, 1, 0));
 }
 
 EXPORT_TURN BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
 {
     GDI_TURN;
+    struct part part = { 0 };
+again:;
     struct dc *d = dc_get(h);
     if (!d)
         return FALSE;
@@ -562,7 +603,9 @@ EXPORT_TURN BOOL WINAPI PatBlt(HDC h, int x, int y, int w, int hh, DWORD rop)
     if (hh < 0) { y += hh; hh = -hh; }
     RECT r;
     lrect(d, &r, x, y, x + w, y + hh);
-    brush_rect(d, &r, d->brush, rop);
+    brush_rect(d, &r, d->brush, rop, turn_ && !d->mf ? &part : NULL);
+    if (part.more && part_turn(&part, h, NULL, NULL))
+        goto again;
     return TRUE;
 }
 
@@ -578,7 +621,7 @@ EXPORT BOOL WINAPI W98RW_GdiFill(HDC h, const RECT *rc, HBRUSH b)
     lrect(d, &r, rc->left, rc->top, rc->right, rc->bottom);
     if (r.left > r.right) { int t = r.left; r.left = r.right; r.right = t; }
     if (r.top > r.bottom) { int t = r.top; r.top = r.bottom; r.bottom = t; }
-    brush_rect(d, &r, b, PATCOPY);
+    brush_rect(d, &r, b, PATCOPY, NULL);
     return TRUE;
 }
 
@@ -603,7 +646,7 @@ EXPORT_TURN BOOL WINAPI FillRgn(HDC h, HRGN r, HBRUSH b)
     for (int i = 0; i < n; i++) {
         RECT x = rc[i];
         lrect(d, &x, x.left, x.top, x.right, x.bottom);
-        brush_rect(d, &x, b, PATCOPY);
+        brush_rect(d, &x, b, PATCOPY, NULL);
     }
     return TRUE;
 }
@@ -620,7 +663,7 @@ EXPORT_TURN BOOL WINAPI InvertRgn(HDC h, HRGN r)
     for (int i = 0; i < n; i++) {
         RECT x = rc[i];
         lrect(d, &x, x.left, x.top, x.right, x.bottom);
-        brush_rect(d, &x, d->brush, DSTINVERT);
+        brush_rect(d, &x, d->brush, DSTINVERT, NULL);
     }
     return TRUE;
 }
@@ -643,10 +686,10 @@ EXPORT_TURN BOOL WINAPI FrameRgn(HDC h, HRGN r, HBRUSH b, int w, int hh)
     for (int i = 0; i < n; i++) {
         RECT a = rc[i], e;
         lrect(d, &a, a.left, a.top, a.right, a.bottom);
-        e = a; e.bottom = e.top + hh; brush_rect(d, &e, b, PATCOPY);
-        e = a; e.top = e.bottom - hh; brush_rect(d, &e, b, PATCOPY);
-        e = a; e.right = e.left + w; brush_rect(d, &e, b, PATCOPY);
-        e = a; e.left = e.right - w; brush_rect(d, &e, b, PATCOPY);
+        e = a; e.bottom = e.top + hh; brush_rect(d, &e, b, PATCOPY, NULL);
+        e = a; e.top = e.bottom - hh; brush_rect(d, &e, b, PATCOPY, NULL);
+        e = a; e.right = e.left + w; brush_rect(d, &e, b, PATCOPY, NULL);
+        e = a; e.left = e.right - w; brush_rect(d, &e, b, PATCOPY, NULL);
     }
     return TRUE;
 }

@@ -128,6 +128,16 @@ $(B)/CDSWAPD.COM: tools/cdswap/cdswapd.c tools/cdswap/com.ld
 	$(LD) -m elf_i386 --no-warn-rwx-segments -T tools/cdswap/com.ld -o $(B)/cdswapd.elf $(B)/cdswapd.o
 	$(OBJCOPY) -O binary $(B)/cdswapd.elf $@
 
+# A big program started from a CD: its start, and what becomes of it when its
+# disc goes (docs/testing/win32.md, scripts/cdpage.sh). 8 MiB: not in images.
+$(B)/cdpage.bin: tools/cdpage/mkpages.py
+	@mkdir -p $(B)
+	python3 $< $@ 2048
+$(B)/CDPAGE.EXE: tools/cdpage/cdpage.c $(B)/cdpage.bin
+	$(MINGW) $(TESTFLAGS) -DPAGES_BIN='"$(B)/cdpage.bin"' \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgcc
+
 # The device IDs MCI gives out on Windows 98 and win98rw (docs/testing/sound.md).
 $(B)/MCIPROBE.EXE: tools/mciprobe/mciprobe.c
 	@mkdir -p $(B)
@@ -269,6 +279,11 @@ $(B)/LGEXE.EXE: tools/diskbg/loadgap.c $(B)/LGFOUR.DLL
 LOADGAP_FILES := $(addprefix $(B)/,LOADGAP.EXE LGONE.DLL LGTWO.DLL LGTHREE.DLL LGFOUR.DLL LGEXE.EXE)
 loadgap-files: $(LOADGAP_FILES)
 .PHONY: loadgap-files
+
+# H02b: pauses of writes and flushes (scripts/flushgap.sh)
+$(B)/FLUSHGAP.EXE: tools/diskbg/flushgap.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) -Werror $(WAITFLAGS) -e _start@0 -o $@ $< -lkernel32 -luser32 -lgcc
 
 # H08b: pauses of one long call that computes in a system DLL (scripts/callgap.sh)
 $(B)/CALLGAP.EXE: tools/diskbg/callgap.c

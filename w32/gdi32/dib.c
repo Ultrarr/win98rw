@@ -292,7 +292,7 @@ EXPORT_TURN int WINAPI StretchDIBits(HDC h, int x, int y, int w, int ht, int sx,
         rle_free(&r);
         return n;
     }
-    struct part part = { 0, 0 };
+    struct part part = { 0 };
     do {
         struct dc *d = dc_get(h);
         struct surf s;
@@ -329,7 +329,7 @@ EXPORT_TURN int WINAPI SetDIBitsToDevice(HDC h, int x, int y, DWORD w, DWORD ht,
         rle_free(&r);
         return n;
     }
-    struct part part = { 0, 0 };
+    struct part part = { 0 };
 again:;
     struct dc *d = dc_get(h);
     struct surf s;
@@ -481,7 +481,7 @@ static int set_dibits(HDC h, HBITMAP hb, UINT start, UINT lines, const void *bit
     }
     if (b->is_screen)
         wait = 0;
-    struct part part = { 0, 0 };
+    struct part part = { 0 };
     while ((part.rows = convert_rows(b, to, &s, part.rows, s.h, wait)) < s.h) {
         if (!part_turn(&part, NULL, NULL, hb))
             break;
@@ -557,7 +557,7 @@ EXPORT_TURN int WINAPI GetDIBits(HDC h, HBITMAP hb, UINT start, UINT lines, void
         from = full - (int)start - (int)lines;
     }
     int wait = turn_ && !b->is_screen;
-    struct part part = { 0, 0 };
+    struct part part = { 0 };
     for (int y = 0; y < (int)lines; y++) {
         if (wait && y && turn_due()) {      /* the bitmap may be gone afterwards */
             if (!part_turn(&part, NULL, NULL, hb))

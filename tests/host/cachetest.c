@@ -13,6 +13,7 @@ typedef uint8_t u8;
 typedef uint16_t u16;
 typedef uint32_t u32;
 typedef uint64_t u64;
+typedef int16_t s16;
 typedef int32_t s32;
 #define PACKED __attribute__((packed))
 #include "../../kernel/kfs.h"
@@ -20,6 +21,7 @@ typedef int32_t s32;
 #define SECTORS 256
 static u8 medium[SECTORS * 512], frames[161][4096];
 static u8 other_disk[SECTORS * 512];
+static u8 safe[2][SECTORS * 512];   /* what FLUSH CACHE put on the platters */
 static u32 frame, request, prefix, refused, flushes;
 static u32 frame_limit = 160, no_list, now = 100, cost, transfers, failed, flushed;
 static const void *pending;
@@ -46,12 +48,20 @@ static u32 frame_alloc(void)
 #define kprintf printf
 
 u32 ata_count = 2;
+struct ata_dev ata[ATA_MAX];
 static u8 *sector(u32 dev, u64 lba, u32 n)
 {
     assert(dev < 2 && n && lba + n <= SECTORS);
     return (dev ? other_disk : medium) + lba * 512;
 }
 
+static void platters(u32 dev)
+{
+    flushed |= 1u << dev;
+    memcpy(safe[dev], dev ? other_disk : medium, sizeof safe[dev]);
+}
+
+int ata_flushing(u32 dev) { return async_flush == dev + 1 && !completed; }
 int ata_idle(void) { return (!pending && !async_flush) || completed; }
 
 void ata_quiesce(void)
@@ -62,7 +72,7 @@ void ata_quiesce(void)
         if (flush_fails & (1u << dev))
             bc_flush_failed(dev);
         else
-            flushed |= 1u << dev;
+            platters(dev);
     }
     if (pending) {
         int error = failed & (1u << drive);
@@ -79,9 +89,10 @@ int ata_flush(u32 dev)
     ata_quiesce();
     assert(dev < 2 && !pending);
     flushes++;
+    ata[dev].flushes++;
     if (flush_fails & (1u << dev))
         return -1;
-    flushed |= 1u << dev;
+    platters(dev);
     return 0;
 }
 
@@ -89,6 +100,7 @@ int ata_flush_async(u32 dev)
 {
     assert(dev < 2 && !pending && !async_flush);
     flushes++;
+    ata[dev].flushes++;
     async_flush = dev + 1;
     return 0;
 }
@@ -106,6 +118,7 @@ int ata_write_async(u32 dev, u64 lba, u32 n, const void *data)
     return 0;
 }
 
+int cddisk_probe(u32 dev, u32 lba, u32 n) { (void)lba; (void)n; assert(dev < 2); return 0; }
 u64 disk_sectors(u32 dev) { assert(dev < 2); return SECTORS; }
 int disk_rw(u32 dev, u64 lba, u32 n, void *buf, int write)
 {
@@ -372,6 +385,110 @@ static void hold(void)
     assert(!bc_flush(-1));
 }
 
+/* Commits in the background with writers, the timer, other flushes and
+ * failures at random between their steps. One that reports success has the
+ * sectors of its disk on the platters as they were at its start or newer,
+ * and it ends while others go on writing. */
+static u32 random_state = 1;
+static u32 pick(u32 n)
+{
+    random_state = random_state * 1103515245u + 12345;
+    return (random_state >> 16) % n;
+}
+
+static void commits(void)
+{
+    static u32 written[2][SECTORS];
+    static struct { u32 state, dev, steps, failures, began[SECTORS]; } c[3];
+    u32 version = 1, done = 0, error = 0, old = 0, longest = 0;
+    assert(!bc_flush(-1));
+    for (u32 d = 0; d < 2; d++)
+        for (u32 i = 0; i < SECTORS; i++)
+            written[d][i] = 0;
+    memset(medium, 0, sizeof medium);
+    memset(other_disk, 0, sizeof other_disk);
+    memset(safe, 0, sizeof safe);
+    bc_drop(0);
+    bc_drop(1);
+    for (u32 round = 0; round < 400000; round++) {
+        u32 calm = round / 50000 % 2;           /* half of the time nothing fails */
+        now += pick(3);
+        switch (pick(12)) {
+        case 0: case 1: case 2: {               /* a writer */
+            u32 d = pick(2), n = 1 + pick(12), at = pick(SECTORS - n);
+            u32 data[12 * 128];
+            memset(data, 0, sizeof data);
+            for (u32 i = 0; i < n; i++)
+                written[d][at + i] = data[i * 128] = ++version;
+            assert(!bc_write(d, at, n, data));
+            break;
+        }
+        case 3: case 4: case 5: case 6:         /* the drive's interrupt */
+            if (pending || async_flush) {
+                completed = 1;
+                if (pick(8)) {
+                    ata_quiesce();
+                    bc_write_next();
+                }
+            }
+            break;
+        case 7:                                 /* the timer */
+            if (bc_dirty_age() >= 1000)
+                bc_pump();
+            else
+                bc_idle();
+            break;
+        case 8:
+            if (!pick(40))
+                bc_flush((int)pick(3) - 1);
+            else if (!pick(8))
+                bc_drain(1 + pick(64), 2);
+            break;
+        case 9:
+            failed = calm || pick(30) ? 0 : 1 + pick(3);
+            flush_fails = calm || pick(30) ? 0 : 1 + pick(3);
+            break;
+        default: {
+            u32 k = pick(3);
+            if (!c[k].state) {
+                c[k].dev = pick(2);
+                memcpy(c[k].began, written[c[k].dev], sizeof c[k].began);
+                c[k].steps = 0;
+                c[k].state = bc_commit_begin(c[k].dev);
+                if (!c[k].state)
+                    old++;
+                break;
+            }
+            int r = bc_commit_step(&c[k].state);
+            c[k].steps++;
+            if (r == BC_WAIT) {
+                assert(!ata_idle());            /* something will wake the caller */
+                break;
+            }
+            if (r == BC_OLD_WAY)
+                old++;
+            if (r == BC_FAILED)
+                error++;
+            if (r == BC_DONE) {
+                done++;
+                for (u32 i = 0; i < SECTORS; i++)
+                    assert(*(u32 *)(void *)&safe[c[k].dev][i * 512] >= c[k].began[i]);
+                if (calm && round % 50000 > 5000 && c[k].steps > longest)
+                    longest = c[k].steps;
+            }
+            assert(r != BC_FAILED || !calm || round % 50000 < 5000);
+            c[k].state = 0;
+        }
+        }
+    }
+    failed = flush_fails = 0;
+    completed = 0;
+    now += 2000;
+    assert(!bc_flush(-1) && !bc_dirty_count() && !pins);
+    printf("commits: %u done, %u failed, %u the old way, at most %u steps\n", done, error, old, longest);
+    assert(done > 1000 && error > 50 && longest < 400);
+}
+
 int main(void)
 {
     bc_init();
@@ -412,6 +529,7 @@ int main(void)
     assert(pins == 1 && !range_held(0, 0, 1) && range_held(1, 0, 1));
     bc_put(other);
     assert(!pins);
+    commits();
     puts("cachetest: direct, synchronous and background writes, retry, drive flush, held sectors: PASS");
     return 0;
 }

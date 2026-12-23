@@ -76,7 +76,8 @@ everything that is not a disk: program loading, PSPs, handles, devices.
   whose status says done but whose interrupt has not come for 20 ms is
   moved on by hand; after three such lost interrupts the channel is
   polled for good (a line is logged). A drive that stays busy for 10 s
-  has failed the request. No switch turns interrupts off.
+  has failed the request. For a background request of a disk nobody waits
+  in the kernel, so the timer looks: after 100 ms without the interrupt, and after 10 s. No switch turns interrupts off.
 - Our choice: when the Windows 98 port driver (`ESDI_506.PDR`, through
   IOS) takes a channel with an ATAPI device, the kernel gives that
   channel's IRQ back and turns its interrupt on (nIEN clear), as the BIOS
@@ -163,7 +164,8 @@ its channel stays with the BIOS.
     or a polled channel the timer starts writes for up to 64 sectors
     or 2 ms per tick. The same limits apply if the sorted list could
     not be allocated. One disk request may itself take longer.
-  - when a program asks (commit, INT 21h AH=0Dh, FlushFileBuffers);
+  - when a program asks (commit, INT 21h AH=0Dh, FlushFileBuffers;
+    section 10 says how the last one waits);
   - as a program writes, once half of the cache waits to be written (our
     choice: the writer then writes about as much as it wrote);
   - when the cache needs room and everything in it is changed.
@@ -355,7 +357,7 @@ the collision when its installer removed a file before copying a new one.
 | 421h | open or create: ESI path, EBX DOS open mode, ECX action as INT 21h AX=6C00h DX, EDX attributes, EDI -> a long name or 0; EBX = handle, ECX = 1 opened, 2 created, 3 truncated. With a long name (a word count, then up to 255 UCS-2 characters) the action must create, the last component of ESI is the basis of the 8.3 name, and the file is created under the long name |
 | 422h | close EBX |
 | 423h | read: EBX handle, ESI buffer, ECX bytes, EDX the bytes of the program's whole call (0 or ECX if it is the whole; section 3); ECX = bytes read |
-| 424h | write the same way; ECX = 0 sets the end of the file at the position |
+| 424h | write the same way; ECX = 0 sets the end of the file at the position. With KIO_MAYWAIT the call may wait for room in the cache first (section 10), EDI = 0 at the first call |
 | 425h | seek: EBX handle, ECX distance, EDX 0 start, 1 here, 2 end; ECX = position |
 | 426h | EBX handle, ESI -> attributes, size, date and time, drive, serial number, index |
 | 427h | EBX handle, ECX date << 16 \| time: set the time stamp |
@@ -364,7 +366,7 @@ the collision when its installer removed a file before copying a new one.
 | 42Ah | find first: ESI path with wildcards, ECX attributes, EDI -> a search record the caller keeps |
 | 42Bh | find next: EDI the search record. The record holds the long name in the OEM code page; a flag says that a character of it has no place there, and KERNEL32 then reads the name from the directory |
 | 42Ch | EBX drive: EBX sectors per cluster, ECX bytes per sector, EDX free clusters, ESI clusters |
-| 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). A failed FLUSH CACHE counts as a transfer failure. KERNEL32 propagates the error to FlushFileBuffers. |
+| 42Dh | EBX handle or 0. KFS writes all disks and reports directory, volume information or transfer failures on the handle's disk (all disks for 0). With KIO_MAYWAIT the caller waits outside the kernel (section 10): ECX = 0 at the first call, the kernel keeps its place there. A failed FLUSH CACHE counts as a transfer failure. KERNEL32 propagates the error to FlushFileBuffers. |
 | 42Eh | EBX drive, ESI -> 11 bytes: the label; ECX serial number, EDX 12, 16 or 32 |
 | 42Fh | EBX handle: one more reference (DuplicateHandle; the position is shared, as with INT 21h AH=45h) |
 
@@ -435,7 +437,8 @@ must not find their state half changed. The module loader's reads never
 do either (see below for what comes before them). Each public entry checks its own caller and passes this bit
 to the common open or read routine. A file copy keeps its handles and
 buffer private to the call. Only the opens and reads can yield on a
-cache miss. Writes still run to completion in the kernel.
+cache miss. Writes and commits of `WriteFile`, `_lwrite`, `_hwrite` and
+`FlushFileBuffers` wait in ways of their own (below).
 A thread that cannot be switched (none other ready) gives up
 the whole VM when another VM can run.
 
@@ -531,8 +534,47 @@ a cache too small for a call) the call is done the old way. A slot's
 copy is dropped when any of its sectors is written, when DOS locks a
 volume (section 7) and half a second after it was read (our choice). While
 a caller waits for its read, the write-back of section 3 does not start
-its next run from the interrupt (for at most 100 ms). Writes are never
-given up.
+its next run from the interrupt (for at most 100 ms).
+
+**Commits** (our choice, `bc_commit_step`, `commit`). `FlushFileBuffers`
+called from the program's own code does not write anything itself. The
+kernel notes the directory entry, starts the background write-back of section 3 and gives the
+caller up until a request ends. Then the call is made again and
+looks how far the write-back is. What it has to remember between two calls
+is a number in the caller's ECX: the disk, the count of failed writes at the start, the
+count of sorted lists or of FLUSH CACHE commands. So nothing is left behind
+if the thread ends there.
+
+- Every sector changed before the call is in the next sorted list or was
+  written before. The commit ends with that list and a FLUSH CACHE that
+  began after it, not with an empty cache: programs that go on
+  writing cannot keep it waiting.
+- A failed write or FLUSH CACHE of the disk since the start ends the wait. The kernel
+  then writes everything the old way, which tries again at once, and
+  returns that result. So the caller gets the error of the last attempt.
+- The FLUSH CACHE a commit waits for goes before the next run.
+- The old way is also taken for a disk that failed within the last second, a USB disk,
+  a volume of IFSMgr's, a disk on a polled channel, and a call from a system DLL or a DOS program.
+- If another thread closes the handle while the caller waits, the commit goes on as
+  long as nothing else got the number. If a new file did, it returns error 6. The write-back
+  goes on by itself in both cases, so the data gets to the disk.
+
+**Writes that need room** (`room_wait`). When half of the cache waits to be
+written, a writer writes about as much as it wrote (section 3). `WriteFile`
+from the program's own code instead waits at the start of the call, before
+anything is changed, until the background write-back has made room. The
+call is only made again while it has done nothing, so nothing is
+written twice. It keeps the handle's generation in EDI, and a handle that was closed and
+given out again returns error 6. After 32 rounds it goes the old way. When the caller waited,
+KERNEL32 lets another thread run after the call.
+
+A write past the cache (section 3) stays synchronous, 32 KiB at a
+time: the program's buffer must not change under the drive, and a
+copy would cost a PIO drive more than the wait gives. KERNEL32 lets another thread run
+after each part that took 4 ms or more.
+
+An interrupt that wakes a waiter while the running thread is inside a system
+DLL cannot switch there. The kernel tries again at the next timer tick.
 
 `SET W98RW_DISKWAIT=OFF` (or the setting `DISKWAIT`) makes every call
 wait inside the kernel again. The kernel's log says once of each kind

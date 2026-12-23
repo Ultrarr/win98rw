@@ -289,6 +289,31 @@ Still different from SE: FS:[8] always shows the end (SE lowers it as the
 stack grows), `VirtualQuery` shows no guard page, and the exit code is the
 exception's (SE: FFFFFFFFh).
 
+## Programs on a CD
+
+`scripts/cdpage.sh [TESTS]` starts `CDPAGE.EXE` (`tools/cdpage`, `make
+build/CDPAGE.EXE`), a program with 8 MiB of pages it can check, from a CD in
+QEMU: plain 486, 20 MiB. `SE=IMAGE` does the same on a copy of a Windows 98
+disk. `SEEK=` and `KIBPS=` slow the drive down, `RAM=11` with a
+bench.img made with `BENCH_EXTRA_MIB=128` brings the swap file in.
+Runs with QEMU 8.2.2, disc A with the program, B without:
+
+| Test | win98rw | Windows 98 SE |
+|---|---|---|
+| T: start, a tenth of the pages, all, all again | all right | all right |
+| E: disc out, a page not read yet, Esc | box, C0000006h, the next pages without a box | blue screen, the same |
+| E: disc A back | all 2048 pages right | pages not read before still fail |
+| W: disc out, disc A back, Enter | the program goes on, all right | the same |
+| B: disc B in place of A, Esc, then A | as E | as E |
+| S: disc out, `WriteFile` and `lstrlen` of pages not read | fail, error 998; 0; no box | blue screen, fail, error 87; 0 |
+| R: one 512-byte sector unreadable | the one or two pages in its 2 KiB block C0000006h, no box | one page C0000006h, one wrong, no blue screen |
+| M: a view of the program's own file | the same bytes; disc out: box, C0000006h; disc back: right | the same bytes; blue screen, C0000006h; still fails |
+
+With 11 MiB tests T and E have the same results. What the start
+costs is in [BENCH.md](../BENCH.md#programs-on-a-cd), the rules in
+[SWAP.md](../SWAP.md#pages-from-a-cd-rom). Only the emulated drive was
+tried, no real one.
+
 ## Heap damage
 
 W32TEST 111–117 exercises empty heaps, partially committed arenas,
@@ -942,16 +967,31 @@ each boot with `fsck.fat -nv`.
 ### Disk faults
 
 `make CPU=486 B=build build/FAULTCHK.EXE build/FAULTDOS.COM`, then
-`scripts/diskfault.sh`, about 25 s. It boots a copy of `usb.img` with a new FAT16 disk
+`scripts/diskfault.sh`, about 35 s. It boots a copy of `usb.img` with a new FAT16 disk
 as D:, served by [faultdisk.py](../../scripts/faultdisk.py) over NBD.
 The probes write a command into `D:\FAULT.CMD`, and the server fails the next
 writes or FLUSH CACHE commands, or reads of the sector with a given
 directory entry. The script then boots the same disk without faults,
 reads the files again and runs `fsck.fat -nv`. `PARTS=kfs` checks the
 kernel's own drive, `PARTS=fsd` the same disk through IFSMgr
-(`W98RW_FATFSD=D`). Require `diskfault: PASS`. `B=` picks the build under
+(`W98RW_FATFSD=D`). `PARTS=busy` lets a write and a FLUSH CACHE fail on a slow disk
+while two threads flush and a third must go on running. A build from before the
+[flush in the background](../BENCH.md#h02b-flush-in-the-background) fails that part. Require `diskfault: PASS`. `B=` picks the build under
 test and `FAULTCHK=` the directory with the probes, so that an older build
 can be the control. [Results](../BENCH.md#h02b-disk-faults-on-the-ordinary-build).
+
+### Pauses while files are flushed
+
+`make CPU=486 B=build images build/FLUSHGAP.EXE`, then `scripts/flushgap.sh`, about 25 s. It boots a copy
+of `bench.img` from a disk served by [faultdisk.py](../../scripts/faultdisk.py) with `SEEK=` ms (12) and `KIBPS=` (1536).
+[FLUSHGAP](../../tools/diskbg/flushgap.c) prints the time of writes of three sizes and of their
+flushes, alone and next to a busy peer, with the peer's longest gap and the lateness of a 10 ms
+timer. Then another thread closes the file, uses its handle again, writes
+on or ends the caller during a flush (`during=1` says that it got to run). The script stops
+the machine without a shutdown, runs `fsck.fat` and lets a second boot read all files (`VERIFY=0` leaves that out).
+Require `FLUSHGAP verify done` and no `FAIL`. `B=` picks the build, `EXE=` the probe for an older one and `RAM=` the MiB.
+Compare the sums of write and flush in pairs of runs. The probe also runs on
+Windows 98 from the StartUp group, its lines go to port E9h. [Results](../BENCH.md#h02b-flush-in-the-background).
 
 ### Pauses while DLLs load
 
@@ -1032,18 +1072,24 @@ or `run=` and require `DEFERTST: PASS`. [Results](../BENCH.md#enddeferwindowpos)
 
 `make CPU=486 B=build images build/GDIGAP.EXE build/PAINTTEST.EXE`, then
 `PROBE=GDIGAP scripts/wndgap.sh`, about 20 s.
-[GDIGAP](../../tools/diskbg/gdigap.c) does with 27 GDI32 operations what WNDGAP does with
+[GDIGAP](../../tools/diskbg/gdigap.c) does with 32 GDI32 operations what WNDGAP does with
 windows: blits, DIBs, pixels, lines, shapes, text, objects, DCs and regions.
-Require `GDIGAP done`. [Results](../BENCH.md#h08d-drawing).
+Require `GDIGAP done`. Results: [loops and pictures](../BENCH.md#h08d-drawing), [long calls](../BENCH.md#long-drawing-calls).
 
 GUITEST checks 246–249 ([paints.c](../../tests/guitest/paints.c)) draw next to a
 computing thread and one that wakes every millisecond. A program that only draws
-has to let the first one run. 104 pictures must come out as they do alone. Then a
+has to let the first one run. 104 pictures and 192 sets of random lines, shapes, fills and raster
+operations must come out as they do alone. Then a
 thread draws while another selects, deletes and makes DCs and bitmaps, and moves,
 sizes and closes the window below another one. No new object and no other window may
 get any of its pixels, and no GDI object may be left. `PROBE=PAINTTEST scripts/wndgap.sh` runs these checks
-alone; the `pictures' sum` it prints compares the pixels of two builds. Both
-probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. The
+alone; the sums it prints compare the pixels of two builds (`-DMORE=n` added to the
+compiler's flags draws n times as many shapes). On SE a flood fill at 32 bits a pixel through
+many rectangles is a page fault, so PAINTTEST leaves that one out; GUITEST has it. Both
+probes also run from StartUp on Windows 98 SE, with their copy in `C:\`. There
+PAINTTEST prints all its sums and then ends with a `FAIL` after about 6 minutes: shape 0
+at 1 bit a pixel, drawn again beside busy threads, differs from the one drawn alone.
+The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
 

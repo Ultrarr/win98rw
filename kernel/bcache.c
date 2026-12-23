@@ -27,8 +27,9 @@ static u8 bounce[RUN * 512] __attribute__((aligned(16)));   /* reads */
 static u8 wbuf[RUN * 512] __attribute__((aligned(16)));     /* bc_flush (it can run inside a read) */
 u32 bc_hits, bc_misses, bc_kb;
 #ifdef KFS_WAIT_TRACE
-u32 bc_forced, bc_direct;
+u32 bc_forced;
 #endif
+u32 bc_direct;                      /* sectors written past the cache */
 
 static u32 hkey(u32 dev, u32 lba) { return (lba ^ (lba >> 10) ^ (dev << 7)) & (HASH - 1); }
 static struct bcb *B(u32 i) { return &bcbs[i - 1]; }
@@ -236,6 +237,7 @@ static u32 missing_run(u32 dev, u32 lba, u32 n, u32 max)
 static u32 hint;
 void bc_hint(u32 sectors) { hint = sectors; }
 static int big(u32 n) { return n >= maxbcb / 8 || (n >= 16 && hint >= maxbcb / 8); }
+int bc_big(u32 n) { return big(n); }
 
 static u8 pumping;                  /* a background run or flush leads to the next (bc_pump) */
 static u32 drain_devs;              /* the disks written to since their last FLUSH CACHE */
@@ -244,6 +246,7 @@ static u32 direct_since;            /* when a direct write left drain_devs set *
 /* Give a failed drive a second before trying it again in the
  * background. Other drives and explicit flushes need not wait. */
 static u32 delayed, failed_at[DISK_IOS0 + IOSDISK_MAX];
+static u8 failures[ATA_MAX];        /* counted for bc_commit_step */
 
 static void defer_write(u32 dev)
 {
@@ -251,6 +254,8 @@ static void defer_write(u32 dev)
         failed_at[dev] = vtd_ms();
         delayed |= 1u << dev;
     }
+    if (dev < ATA_MAX)
+        failures[dev]++;
 }
 
 static int resting(u32 dev)
@@ -326,6 +331,8 @@ void bc_idle(void)
  * taken into the cache as the call would, from the slot. */
 static int probe_miss(u32 dev, u32 lba, u32 k)
 {
+    if (dev >= DISK_CD0)
+        return cddisk_probe(dev, lba, k);
     if (kio_has(dev, lba, k))
         return 0;
     kio_miss(dev, lba, k);
@@ -354,7 +361,7 @@ static struct bcb *bc_get_(u32 dev, u32 lba, u32 ahead)
     if (ahead > maxbcb / 4)
         ahead = maxbcb / 4;
     u32 k = missing_run(dev, lba, 1 + ahead, RUN);
-    if (kio_probing && dev < DISK_IOS0 && probe_miss(dev, lba, k))
+    if (kio_probing && (dev < DISK_IOS0 || dev >= DISK_CD0) && probe_miss(dev, lba, k))
         return NULL;
     return fill(dev, lba, k);
 }
@@ -476,9 +483,7 @@ static int bc_write_(u32 dev, u32 lba, u32 n, const void *src)
 {
     const u8 *s = src;
     if (big(n) && maxbcb && !range_held(dev, lba, n)) {
-#ifdef KFS_WAIT_TRACE
         bc_direct += n;
-#endif
         if (!drain_devs)
             direct_since = vtd_ms();
         drain_devs |= 1u << dev;
@@ -599,6 +604,8 @@ static void sift(u32 *x, u32 i, u32 n)
 
 static u32 *list;                   /* dirty entries in disk order (bc_flush, bc_drain) */
 static u32 cap, drain_n, drain_i;   /* bc_drain's place in list */
+static u16 lists;                   /* how many dirty_list made that were not left half written */
+static u32 flush_now;               /* disks whose FLUSH CACHE a commit waits for: before the next run */
 
 static int grow_list(void)
 {
@@ -625,6 +632,7 @@ static void sort_list(u32 n)
 static void dirty_list(void)
 {
     drain_n = drain_i = 0;
+    lists++;
     for (u32 i = 1; i <= nbcb; i++)
         if (ready(B(i)))
             list[drain_n++] = i;
@@ -741,6 +749,21 @@ static void release_run(int retry)
     flight_n = 0;
 }
 
+/* the FLUSH CACHE of one of these disks: 1 it goes, 0 none is due, -1 it
+ * cannot go in the background */
+static int flush_next(u32 devs)
+{
+    for (u32 d = 0; d < ata_count; d++)
+        if ((drain_devs & devs & (1u << d)) && !resting(d)) {
+            if (ata_flush_async(d))
+                return -1;
+            drain_devs &= ~(1u << d);
+            flush_now &= ~(1u << d);
+            return 1;
+        }
+    return 0;
+}
+
 /* the next piece; 1 if one goes (or one is still going), 0 if there is
  * nothing to write or the disk cannot do it by itself (the caller then
  * writes synchronously) */
@@ -748,6 +771,9 @@ static int pump_next(void)
 {
     if (!ata_idle())
         return 1;
+    int k = flush_now ? flush_next(flush_now) : 0;
+    if (k)
+        return k > 0;
     while (ndirty) {
         if (drain_i >= drain_n) {
             if (!grow_list())
@@ -790,14 +816,7 @@ static int pump_next(void)
             drain_n = drain_i = 0;
         return 1;
     }
-    for (u32 d = 0; d < ata_count; d++)
-        if ((drain_devs & (1u << d)) && !resting(d)) {
-            if (ata_flush_async(d))
-                return 0;
-            drain_devs &= ~(1u << d);
-            return 1;
-        }
-    return 0;
+    return flush_next(~0u) > 0;
 }
 
 static int bc_pump_(void)
@@ -830,6 +849,60 @@ void bc_write_done(int result, u32 dev)
 
 u32 bc_capacity(void) { return maxbcb; }
 
+/* ------------------------------------------- a commit in the background
+ * bc_flush writes everything while the kernel waits. A caller that can be
+ * given up (kio.c) lets the background write-back do it instead and looks
+ * again whenever a request ended. What it has to remember fits a number,
+ * so nothing is left behind if the caller never comes back:
+ *
+ *   bit 31      BC_COMMIT
+ *   bit 30      the sectors are written, the FLUSH CACHE is waited for
+ *   bits 28-29  the disk
+ *   bits 16-23  failures[] of the disk at the start
+ *   bits 0-15   lists at the start; with bit 30 the disk's FLUSH CACHEs then
+ *
+ * Every sector dirty at the start is in the list that is made next, or was
+ * written before. Changes made meanwhile may keep the cache dirty for ever,
+ * so the end of that list ends the wait, not an empty cache. */
+#define CB_FLUSH 0x40000000u
+#define CB_FAILURES(s) ((u8)((s) >> 16))
+_Static_assert(ATA_MAX == 4, "the disk's two bits");
+
+u32 bc_commit_begin(u32 dev)
+{
+    if (dev >= ata_count || (delayed & (1u << dev)))
+        return 0;                   /* it failed lately: tried again now, not in a second */
+    return BC_COMMIT | dev << 28 | (u32)failures[dev] << 16 | lists;
+}
+
+static int commit_step(u32 *state)
+{
+    u32 dev = BC_COMMIT_DEV(*state), bit = 1u << dev;
+    if (ata_idle())
+        ata_quiesce();              /* the end of the last one is told */
+    if (failures[dev] != CB_FAILURES(*state))
+        return BC_FAILED;
+    int going = ata_flushing(dev);
+    if (!(*state & CB_FLUSH)) {
+        s16 made = (s16)(lists - (u16)*state);
+        if ((!ndirty && !flight_n) || made > 1 || (made == 1 && drain_i >= drain_n && !flight_n)) {
+            if (!(drain_devs & bit) && !going)
+                return BC_DONE;     /* and the drive flushed */
+            *state = (*state & 0xFFFF0000u) | CB_FLUSH | (u16)(ata[dev].flushes - (drain_devs & bit ? 0 : 1));
+            flush_now |= drain_devs & bit;
+        }
+    } else if ((s16)(ata[dev].flushes - going - (u16)*state) > 0)
+        return BC_DONE;
+    if (ata_idle()) {
+        pumping = (u8)pump_next();
+        if (failures[dev] != CB_FAILURES(*state))
+            return BC_FAILED;       /* at once */
+        if (!pumping)
+            return BC_OLD_WAY;
+    }
+    return BC_WAIT;
+}
+
 static u32 bc_flush_(int dev)
 {
     ata_quiesce();                  /* a background write ends first: wbuf, and the order of writes */
@@ -837,6 +910,8 @@ static u32 bc_flush_(int dev)
     u32 asked = dev < 0 ? ~0u : (u32)dev >= DISK_IOS0 ? 1u << dev | ((1u << ATA_MAX) - 1) : 1u << dev;
     if (!ndirty)
         return flush_drives(1) & asked;
+    if (drain_i < drain_n)
+        lists--;                    /* a commit must not count it as written */
     drain_n = drain_i = 0;          /* the list is made again here */
     grow_list();
     u32 n = 0, failed = 0;
@@ -916,6 +991,14 @@ int bc_write(u32 dev, u32 lba, u32 n, const void *src)
 {
     busy++;
     int r = bc_write_(dev, lba, n, src);
+    busy--;
+    return r;
+}
+
+int bc_commit_step(u32 *state)
+{
+    busy++;
+    int r = commit_step(state);
     busy--;
     return r;
 }

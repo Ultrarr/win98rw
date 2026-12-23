@@ -376,20 +376,48 @@ u32 bmp_color(struct surf *dst, COLORREF c, int table);   /* a bitmap's colour c
 COLORREF px_rgb(struct surf *s, u32 v);
 u32 px_get(struct surf *s, int x, int y);
 void px_put(struct surf *s, int x, int y, u32 v);
+static inline u32 bpp_mask(int bpp) { return bpp >= 32 ? 0xFFFFFF : bpp == 24 ? 0xFFFFFF : (1u << bpp) - 1; }
+
+/* binary raster operation: code-1 is the truth table, bit (P << 1 | D) */
+static inline u32 rop2_apply(int code, u32 p, u32 d)
+{
+    u32 t = (u32)(code - 1) & 15, r = 0;
+    if (t & 1) r |= ~p & ~d;
+    if (t & 2) r |= ~p & d;
+    if (t & 4) r |= p & ~d;
+    if (t & 8) r |= p & d;
+    return r;
+}
 #define ROW_CHUNK 128               /* pixels per call of the row helpers */
 void src_pixels(struct surf *s, int sy, int sx, int n, const u32 *map, u32 *out);  /* map: for <= 8 bpp, or NULL */
 void px_row_put(struct surf *d, int y, int x, int n, const u32 *v);
 void fill_rect(struct dc *d, const RECT *r, u32 v, int rop2);
-void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop);   /* rop: ternary, with D and P */
 /* A long picture call in parts. When the others are due (turn_due) the
  * drawing stops between two rows and says so in more; rows counts the
- * destination's rows that are done. The call then gives the turn away
+ * destination's rows that are done, from the bottom with up. The call then gives the turn away
  * (part_turn) and starts again from its handles, past those rows: what it
  * had looked up before does not count any more. part_turn answers 0 if a
  * handle no longer names the same object, or a DC has another bitmap: the
  * call ends there, as if that had happened right after it. */
-struct part { int rows, more; };
+struct part { int rows, more, up; };
 int part_turn(struct part *p, HDC dst, HDC src, HBITMAP b);
+/* A long call that draws from its own copy of the work (points, edges, the
+ * rows still to do) goes on with it after a turn, on what the DC's
+ * handle names then: d is looked up again, and the copy, in surface
+ * coordinates of the call's start, lies (ox, oy) off if the window moved.
+ * draw_turn answers 0, d is NULL and the call ends if the DC or its
+ * bitmap is another one, or the screen has another mode. */
+struct turns { HDC h; int on, ox, oy; struct dc *d; };
+static inline void turns_init(struct turns *t, HDC h, struct dc *d, int program)
+{
+    t->h = h;
+    t->d = d;
+    t->on = program && !d->mf;
+    t->ox = t->oy = 0;
+}
+int draw_turn(struct turns *t);
+static inline int turns_due(const struct turns *t) { return t && t->on && turn_due(); }
+void brush_rect(struct dc *d, const RECT *r, HBRUSH b, DWORD rop, struct part *part);  /* rop: ternary, with D and P */
 void blit(struct dc *dd, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
           int sx, int sy, int sw, int sh, DWORD rop, struct part *part);     /* part: NULL, all at once */
 BOOL stretch_blit(struct dc *d, int dx, int dy, int dw, int dh, struct surf *src, struct dc *sdc,
@@ -411,10 +439,12 @@ struct brush_fill {
     int empty, dither;
     u16 tile[64];               /* 4x4 (dither 4) or 8x8 (dither 8) */
 };
+const RECT *gdi_hit(const struct dc *d, const RECT *r, int x, int y);   /* the visible rectangle with the pixel, r if it still is */
 void gdi_plot(struct dc *d, int x, int y, u32 v);    /* one pixel, clipped, in the DC's ROP2 */
 /* pen.c: lines as Windows 98 draws them, and its polygon fill */
 struct stroke {
     struct dc *d;
+    struct turns *t;            /* NULL: draws all at once */
     int w, k, opaque, failed;   /* device width; the style counter */
     u32 fg, bg, mask;
     struct brush_fill ink;
@@ -427,10 +457,11 @@ struct stroke {
 };
 int pen_width(struct dc *d, const struct pen *p);
 int stroke_begin(struct dc *d, struct stroke *s);   /* 0: nothing to draw */
+int stroke_turn(struct stroke *s);                  /* the others' turn, if it is due; 0: the DC is gone */
 void stroke_seg(struct stroke *s, int x0, int y0, int x1, int y1);
 void stroke_end(struct stroke *s);
 void stroke_pixel(struct stroke *s, int x, int y);   /* 1-pixel pens */
-void stroke_poly(struct dc *d, const POINT *p, int n, int closed);
+void stroke_poly(struct dc *d, const POINT *p, int n, int closed, struct turns *t);
 void prepare_brush(struct dc *d, HBRUSH hb, struct brush_fill *f);
 void gdi_span(struct dc *d, const struct brush_fill *f, int x0, int x1, int y); /* x1 excluded */
 POINT *gdi_ell_ring(const RECT *q, int cw, int ch, int *count);   /* mem_free it */
@@ -444,8 +475,9 @@ struct gpath;
 void path_free(struct dc *d);
 int path_add(struct dc *d, const POINT *p, int n, int close);   /* logical points, a new figure */
 int path_lineto(struct dc *d, int x, int y);
-void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly);  /* surface coordinates */
-void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f);
+void fill_polys(struct dc *d, const POINT *dev, const INT *counts, int npoly, struct turns *t);  /* surface coordinates */
+void fill98(struct dc *d, const POINT *p, const INT *counts, int npoly, int mode, const struct brush_fill *f,
+            struct stroke *s, struct turns *t);     /* s: f is this pen's ink, else the DC's brush */
 int ellipse_points(struct dc *d, int l, int t, int r, int b, POINT *out, int max);
 
 static inline int lx(struct dc *d, int x) { return lpx(d, x) + d->org_x; }

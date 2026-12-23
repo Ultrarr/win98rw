@@ -77,6 +77,7 @@
 |---|---|---|
 | `NESTPROB` | `tests/nestprob.asm` | which interrupts and exceptions an outer DPMI client gets while a nested one runs, [compared with Windows 98 SE](../testing/dos.md#a-dpmi-program-started-by-another) |
 | `CDSWAP`, `CDSWAPD.COM` | `tools/cdswap/` | what Win32 and DOS programs see when the CD-ROM drive's disc is changed, taken out or has audio tracks, [compared with Windows 98 SE](../cleanroom/isofs.md#disc-change-and-audio-disc-comparison-g05) |
+| `CDPAGE` | `tools/cdpage/`, `scripts/cdpage.sh` | a program of 8 MiB started from a CD: time and memory, its disc taken out or changed, an unreadable sector, a file mapping, [compared with Windows 98 SE](../testing/win32.md#programs-on-a-cd) |
 | `EXITPROB` | `tools/exitprobe/exitprobe.c` (`make test-exit`) | a program with windows that exits, faults or runs out of stack ends alone, and its window procedures hear nothing of it, [compared with Windows 98 SE](../testing/win32.md#the-end-of-a-program) |
 | `STKPROBE` | `tools/stkprobe/stkprobe.c` (`make test-exit`) | what a program's handlers get of its stack overflows, in 13 cases, [compared with Windows 98 SE](../testing/win32.md#a-programs-own-stack-overflow) |
 | `TASKPROB` | `tools/taskprobe/taskprobe.c` | who may take the foreground and which windows have a taskbar button, [compared with Windows 98 SE](../testing/shell.md#foreground-and-taskbar-buttons) |
@@ -116,7 +117,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | WAITPROB and WAITDLL | [probe](../../tools/diskbg/waitprobe.c), [DLL](../../tools/diskbg/waitdll.c) | peer progress and timer delays during writes, flushes, profile reads and DLL loads |
 | CALLGAP | [callgap.c](../../tools/diskbg/callgap.c) | [pauses in long calls into system DLLs](../testing/win32.md#pauses-in-long-dll-calls), switches at every instruction of a text conversion, comparison or mapping |
 | WNDGAP | [wndgap.c](../../tools/diskbg/wndgap.c) | [pauses in 30 window operations](../testing/win32.md#pauses-in-window-operations) |
-| GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 27 drawing operations](../testing/win32.md#pauses-in-drawing) |
+| GDIGAP | [gdigap.c](../../tools/diskbg/gdigap.c) | [pauses in 32 drawing operations](../testing/win32.md#pauses-in-drawing) |
 | TEXTTIME | [texttime.c](../../tools/diskbg/texttime.c) | [time of 15 DrawText operations](../testing/win32.md#drawtext) |
 | PAINTTEST | [paints.c](../../tests/guitest/paints.c) | GUITEST's checks of drawing while others take the CPU alone, for Windows 98 too |
 | SENDTEST | [sends.c](../../tests/guitest/sends.c) | GUITEST's checks of `SendMessage` alone, for Windows 98 too |
@@ -128,6 +129,7 @@ They are outside the main group. Some explicitly check failures in the starting 
 | MEMCHECK | [memcheck.c](../../tools/diskbg/memcheck.c) | available memory during ten FM launches after warm-up |
 | IOLIFE | [iolife.c](../../tools/diskbg/iolife.c) | [two paused writers, thread exit and denied access](../testing/win32.md#focused-file-controls) |
 | INIRACE and WRITEC | [inirace.c](../../tools/diskbg/inirace.c), [writecheck.c](../../tools/diskbg/writecheck.c) | [handle reuse, partial writes and data after reboot](../testing/win32.md#focused-file-controls) |
+| FLUSHGAP | [flushgap.c](../../tools/diskbg/flushgap.c), run by `scripts/flushgap.sh` | [pauses while files are written and flushed](../testing/win32.md#pauses-while-files-are-flushed), files closed or reused during a flush |
 | FAULTCHK and FAULTDOS | [faultchk.c](../../tools/diskbg/faultchk.c), [faultdos.asm](../../tools/diskbg/faultdos.asm), run by `scripts/diskfault.sh` | [errors reported and data kept when the disk fails](../testing/win32.md#disk-faults) |
 | FSDCAP | [fsdcap.c](../../tools/diskbg/fsdcap.c) | [short and long names on the second volume at the shared node limit](../testing/win32.md#checking-the-file-node-limit) |
 | NODECAP | [nodecap.c](../../tools/diskbg/nodecap.c) | [failed creation and reuse at the file node limit](../testing/win32.md#checking-the-file-node-limit) |

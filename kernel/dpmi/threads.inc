@@ -274,11 +274,11 @@ int dpmi_io_block(struct regs *r, u32 gen, u32 rewind, u32 eax)
 
 /* kio.c, at the drive's interrupt: a thread whose wait for the disk
  * ended, of the running one's priority or higher, gets the CPU now, if
- * the running thread may be preempted here (as on the timer) */
+ * the running thread may be preempted here (as on the timer). 1 it has it,
+ * 0 there is none, -1 the running one is in a system DLL: later. */
 int dpmi_io_wake(struct regs *r)
 {
-    if (DOSHOST || !H->active || vm_cur != dpmi_vm || H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 ||
-        !(r->eflags & EFL_IF) || !ct_open(r->eip))
+    if (DOSHOST || !H->active || vm_cur != dpmi_vm)
         return 0;
     int best = -1;
     u32 bp = H->cts[H->ct_cur].prio;
@@ -290,6 +290,8 @@ int dpmi_io_wake(struct regs *r)
         }
     if (best < 0)
         return 0;
+    if (H->depth || (r->eflags & EFL_VM) || (r->cs & 3) != 3 || !(r->eflags & EFL_IF) || !ct_open(r->eip))
+        return -1;
     H->cts[best].state = CT_RUN;
     ct_switch(r, (u32)best);
     return 1;
@@ -586,6 +588,8 @@ static int spare_busy(const struct regs *r)
     return sp <= H->exc_spare && H->exc_spare - sp <= W98RW_SPARE_STACK;
 }
 
+static u8 by_kernel;                /* dpmi_kernel_fault: going back to r does not touch the page again */
+
 /* exception vec (or EXC_KILL) for the current thread, at r */
 static int exc_push(struct regs *r, u32 vec)
 {
@@ -602,6 +606,8 @@ static int exc_push(struct regs *r, u32 vec)
         flag = EXC_NO_STACK;
     }
     struct exc_block *b = (struct exc_block *)(sp + 8);
+    if (vec == 14 && !(r->err & 1))
+        flag |= fmap_page_error(fault_addr) & ~(by_kernel ? W98RW_EXC_DISC : 0);
     b->vec = vec | flag; b->err = vec == EXC_KILL ? 0 : r->err; b->cr2 = vec == 14 ? fault_addr : 0;
     b->eax = r->eax; b->ebx = r->ebx; b->ecx = r->ecx; b->edx = r->edx;
     b->esi = r->esi; b->edi = r->edi; b->ebp = r->ebp; b->esp = r->esp;

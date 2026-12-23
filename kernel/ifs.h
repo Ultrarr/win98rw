@@ -57,6 +57,20 @@ int ifs_close(u32 h);               /* a file or a search; the last reference cl
 #define IFS_W32 1
 #define IFS_R0 2
 void ifs_owner(u32 h, int who);
+/* fmap.c: pages of a file on a CD-ROM. The volumes of isofs.c as disks of the
+ * cache (kfs.h, DISK_CD0 + i). */
+#define CDDISK_MAX 8
+u64 isodisk_sectors(u32 i);
+int isodisk_rw(u32 i, u64 lba, u32 n, void *buf, int write);
+int isodisk_probe(u32 i, u32 lba, u32 n);   /* kio.c's probe: 1 if a slot has them, else noted */
+void isodisk_gone(u32 i);           /* kfs.c: the cache forgets it */
+int isofs_place(u32 fh, u32 *i, u32 *lba, u32 *size);       /* where file fh's data are: 0 or -1 */
+void *ifs_cd_file(u32 h, u32 *dev, u32 *lba, u32 *size);    /* where handle h's file is: its volume, held; or NULL */
+void ifs_vol_put(void *v);
+int ifs_vol_out(void *v);           /* its disc is not in the drive (a read has just failed) */
+void ifs_vol_refused(void *v, int no);  /* the user cancelled: not asked for again until it is back */
+void ifs_vol_name(void *v, u32 *drive, u32 *serial, char label[12]);
+const u16 *isofs_label(u32 rh);     /* a volume's label */
 u32 ifs_release(int who, u32 vm);   /* closes KERNEL32's (who IFS_W32) or VM vm's (who -1, vm its number + 1) */
 u32 *ifs_pos(u32 h);                /* Win32's file position, NULL if not a file */
 int ifs_getattr(const char *full, int lfn, u32 *attr, u32 *size, u32 *datetime);
