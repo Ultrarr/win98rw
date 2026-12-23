@@ -118,8 +118,8 @@ after the first interrupts the driver clears its DMA buffer with a 16-bit
 `rep stos` through the VxD's selector and runs past its 32 KiB limit
 (offset 8000h; buffer size and selector limit are the same as SE's, read
 with VDSPROBE). SE gave no working wave control on this machine either
-(SNDTEST /W ends in a fatal exception 0D there), so wave playback with
-ES1688 on 86Box is left open below.
+(SNDTEST /W ended in a fatal exception 0D there). Wave playback was
+closed later on a newer 86Box, [see below](#other-open-issues).
 
 **G09c · Hardware buffers.** Done on ES1688. [DSTEST /H](../testing/sound.md#directsound-on-a-sound-vxd)
 passed on the G09b machine. WINMM opens the registered
@@ -129,8 +129,7 @@ and all five expected tones were present in 86Box's recording. This
 driver reports no hardware secondary buffers. #655 added drivers that
 need a wave device open, locking or have one format, and compared
 [three cards with SE](../testing/sound.md#three-more-cards-against-windows-98-se).
-Hardware secondary buffers (SBPCI128) and wave playback on ES1688 are
-not done.
+Hardware secondary buffers (SBPCI128) are not done.
 
 ### Blocking VxD calls
 
@@ -143,7 +142,7 @@ An interrupt handler can signal a waiter but must never sleep.
 
 | ID | State | Change and acceptance check |
 |---|---|---|
-| G10a | Reproduced during H02–H03 | [Gated WAITVXD](../BENCH.md#stage-0-follow-up) returned from a peer on SE and from the fallback on win98rw, 3/3 each, exactly one signal and return. VXDTEST 15 checks IRQ 8 and DIOCTEST checks two consecutive delayed event waits. Keep the peer case on a disposable timed boot until G10c passes. |
+| G10a | Done (#PRN) | [Gated WAITVXD](../BENCH.md#stage-0-follow-up) returned from a peer on SE and from the fallback on win98rw, 3/3 each, exactly one signal and return. VXDTEST 15 checks IRQ 8 and DIOCTEST checks two consecutive delayed event waits. Repeated on 23 December 2026 on the kernel after G10c and G10d: the [ordinary build and the peer lab](../BENCH.md#g10a-after-g10c-and-g10d) give the recorded orders again, 3/3 each, and the lab's order is SE's. Ordinary builds keep the fallback, as decided in G10b–d. |
 | G10b | Done (#541) | The [first round trip](../BENCH.md#g10b-synchronous-stack-round-trip), [event waits](../BENCH.md#g10b-private-stack-event-waits) and a [same-process peer](../BENCH.md#g10b-peer-signal-and-return) passed in diagnostic builds. [Two processes with parked calls](../BENCH.md#g10b-caller-state-and-page-faults) kept their VM, thread, registers, selectors, x87 state and buffers, in the same order as SE. A page fault during entry or re-entry ends only that call. The [stack policy](../BENCH.md#g10b-stack-policy) is one nonpageable page per call that may wait, freed when it ends, with none kept for idle threads. Ordinary builds stay synchronous until separate compatibility and cost checks pass. |
 | G10c | Done (#542) | [QUEUEVXD](../BENCH.md#g10c-three-waiters-on-one-semaphore) matched SE in three boots for equal, mixed and changing priorities with one deferred signal at a time. [SCALEVXD](../BENCH.md#g10c-dynamic-queue-on-486) passed two rounds of 40 waiters on 8 and 20 MiB with one page per active call, including a failed allocation with four callers parked. Keep the empty check and enqueue atomic. [BURSTVXD](../BENCH.md#g10d-burst-signals-and-deferred-termination) passed three deferred posts per call and per IRQ0 callback. SE return order varied after a burst. [COM1 and COM2](../BENCH.md#g10d-device-interrupts-and-process-exit) posted via IRQ4 and IRQ3. SE handed off to a higher priority thread after the service returned, before the controller returned to user mode. Keep preemption inside 28h opt-in. [VXTEST](../BENCH.md#g10d-external-termination-and-nested-calls) completed a nested event wait with another call parked. [RACEVXD](../BENCH.md#g10c-posts-during-a-wait-and-unrelated-interrupts) matched SE for posts before and during enqueue, three nested waits and unrelated interrupts under [VMM semaphore rules](../cleanroom/vxd-services.md#3-vmm-semaphores). One token released exactly one waiter and no unrelated interrupt completed a call. In one nested round SE returns a higher priority caller slightly earlier. Ordinary builds stay synchronous until separate compatibility and cost checks pass. |
 | G10d | Done (#544) | [TerminateThread](../BENCH.md#g10d-burst-signals-and-deferred-termination) matched SE with a blocked waiter. The exit code appeared before the handle was signalled. Keep the driver, buffers and caller context valid until completion. [LIFEVXD](../BENCH.md#g10d-device-interrupts-and-process-exit) completed a delayed wait on child ExitProcess and preserved the driver across two opens after a refused unload on last close. An optional retry unloaded it after the wait returned. [VXTEST](../BENCH.md#g10d-external-termination-and-nested-calls) matched two SE traces for a parent terminating a child and tested two and three independent opens. A third SE boot showed a timer race. Apply the [termination rule](#termination-during-a-driver-wait) when judging this result. IOSTEST, DIOCTEST and [G01 CD reads](../cleanroom/ios.md#g01-cd-rom-reads-on-qemu) passed with and without the SE drivers. Only ESDI_506 and VOLTRACK had direct evidence of external IOS stack switches. [VCTEST](../BENCH.md#g10d-controlled-termination-on-486) matched SE return order with one and three waiters, one early return out of three and a controller spinning outside KERNEL32. All six win98rw boots released every stack page. The [late-post case](../BENCH.md#late-signal-after-reopening-the-parent-handle) kept the child and driver live through a parent close and reopen for more than 31 s. The delayed post no longer triggers a synchronous timeout. [VDTEST](../BENCH.md#g10d-overlapping-process-exits) matched SE for two simultaneous exits on separate drivers. With one signal withheld for over 31.5 s the other driver still unloaded. [Suspended controllers](#suspended-controller-reference) now finish without a parent resume. [VTTEST](../BENCH.md#g10d-disk-waits-shared-owners-and-missing-completions) matched SE for a controller or another thread waiting for the disk, two and three processes in one driver, a callback armed across a close and reopen, ExitProcess from inside and an owner that outlives its parent. If the post never comes, the process keeps waiting as on SE until the Win32 session ends. The kernel then drops the call and keeps the driver resident. No real driver has been seen to block in DeviceIoControl yet. Ordinary builds stay synchronous until one has been tested and separate compatibility and cost checks pass. |
@@ -202,8 +201,9 @@ the process handle. Check both results after termination.
   Through ESDI_506 the call does wait: IOS holds the driver inside
   `DeviceIoControl` until the drive's interrupt. The driver itself did
   not call `Wait_Semaphore` or `_BlockOnID`, so it does not exercise the
-  G10 path, which stays off. Open: SMART calls for a CD-ROM drive that
-  the kernel's own driver serves (they work with ESDI_506).
+  G10 path, which stays off. SMART calls for a CD-ROM drive that the
+  kernel's own driver serves: Done (#PRN), the same answers as through
+  ESDI_506, with one and two drives, with and without a disc.
 - [x] Done (#556): an installed display driver needed its mini-VDD in `SYSTEM.INI`
   `device=` (or on the `W98RW` line) and its `.DRV` in `W98RW_DISPLAY`
   after a restart; Windows 98's VDD loads the mini-VDD named by the
@@ -234,13 +234,23 @@ the process handle. Check both results after termination.
   drops timer interrupts, so DSTEST 42 can still end early there; SE's
   clock falls behind the same way.
 
-- [ ] ES1688.DRV wave playback on 86Box: after the first IRQ 7 the driver
-  clears past its 32 KiB DMA selector (G09b); needs a working Windows 98 SE
-  wave control on the same machine first
+- [x] Done (#PRN): ES1688.DRV wave playback on 86Box (G09b). Windows 98 SE
+  plays on a cloud 86Box with a Rage Pro PCI, and
+  so does win98rw. The fault past the 32 KiB DMA selector was ours: the
+  kernel of #477 still gives it there, and it went with a kernel change
+  between #531 and #545 (the merge of dev); buffers come back in time
+  since #559. [Times, positions and the recording](../testing/sound.md#es1688-waveout-against-windows-98-se)
+  match SE after one fix in WINMM, which handed over the last 20 ms of a
+  sound too late for a driver with blocks of 125 ms.
 - [x] MSSBLST.VXD answers CR_FAILURE to CONFIG_START on an SB16; the
   SB16 child drivers (msopl, msmpu401). Done (#562): the CR_FAILURE is
   QEMU's DMA model, Windows 98 SE answers the same there; on a corrected
   one all three drivers start and give
   [SE's devices](../testing/sound.md#sound-blaster-midi-devices-against-windows-98-se)
-- [ ] Selectors as in 9x (flat code 28h, data 30h), if some VxD relies on
-  them
+- [x] Done (#PRN), nothing to change: selectors as in 9x (flat code 28h,
+  data 30h), if some VxD relies on them. None was found. Our GDT has the
+  TSS at 28h and the LDT at 30h, so a VxD that loads either as code or
+  data faults with that selector in the error code.
+  [302 VxDs](../VXD-SURVEY.md#selectors-28h-and-30h) of SE and the driver
+  pack were started one by one, and none did. Open it again if a log
+  shows a general protection fault with `err=28` or `err=30`.

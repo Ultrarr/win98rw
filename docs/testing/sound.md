@@ -705,8 +705,7 @@ moved 52 times in 0.6 s, the stream wrapped and the one-shot ended in
 385 ms. The 86Box recording (OpenAL Soft wave output, converted from
 extensible PCM to ordinary 16-bit PCM) passed the five tone checks
 in `scripts/wavcheck.py` with `440:400 440+1500:300 880:300 2000:450
-1200:200`. This tests the DirectSound primary. The separate
-[ES1688 waveOut issue](../plan/vxd.md#other-open-issues) remains open.
+1200:200`. This tests the DirectSound primary; waveOut is below.
 
 ### Three more cards against Windows 98 SE
 
@@ -734,7 +733,38 @@ still differs:
   ahead of the play cursor.
 - `GetCaps` reports our mixer's flags (F1Fh), not the driver's.
 - `WOM_DONE` of short 8-bit sounds at 11025 Hz comes 50 to 126 ms later
-  than on SE. The sound itself is whole.
+  than on SE. #PRN brought it back to SE's times in most cases; the sound
+  itself had a gap then, [see below](#es1688-waveout-against-windows-98-se).
+
+### ES1688 waveOut against Windows 98 SE
+
+ES1688.DRV on 86Box (master 3053ce7, 56A5 board, Pentium MMX 200, Rage
+Pro PCI, ES1688 at 220h, IRQ 7, DMA 1), 23 December 2026, the same virtual
+machine for both systems. On SE (QuickInstall) the driver came in through
+the registry (an `Enum\Root\*ESS1681` node with a forced configuration),
+on win98rw through DRVINST. `ESSWAVE` (private helpers repository,
+`templates/cloud86box/es1688`) plays 0.5 s, pauses and restarts a 1 s
+sound, resets one and plays a loop of 3 x 100 ms, in five formats.
+Milliseconds, SE / win98rw:
+
+| | 22050/16/1 | 11025/8/2 | 11025/8/1 | 44100/16/2 | 8000/8/1 |
+|---|---|---|---|---|---|
+| 0.5 s: `WHDR_DONE` after | 884 (first sound) / 625 | 623 / 624 | 623 / 624 | 625 / 625 | 566 / 629 |
+| loop 3 x 100 ms | 374 / 375 | 374 / 375 | 374 / 437 | 375 / 377 | 377 / 440 |
+| position moves again after `waveOutRestart` | 75–100 / 75–100 | 75 / 75–100 | 75 / 75–100 | 77 / 76 | at once / 75 |
+
+- The byte and sample counts after a sound, `waveOutPause` and
+  `waveOutReset` agree. `waveOutGetPosition` with `TIME_MS` gives
+  milliseconds here and the driver's samples (`TIME_SAMPLES`) on SE, which
+  the API allows; so SNDTEST /W stops at check 33 on SE.
+- SNDTEST /W stops at check 44 here: the position stands still for 75 ms
+  after `waveOutRestart`, on SE too, and the test looks after 60.
+- 86Box's recording showed one fault of ours: the last 20 to 30 ms of a
+  sound came after a gap of 10 to 20 ms, on SBPCI128 and Solo-1 too. The
+  driver fills blocks of 125 ms up to 250 ms ahead, and WINMM held back
+  the short last piece until half its headers were free. It goes out now
+  when the program has written nothing for 20 ms; every sound is whole
+  (500, 200 + 690 and 130 + 300 ms, as recorded on SE).
 
 ## Recording
 

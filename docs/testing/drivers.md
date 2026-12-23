@@ -295,12 +295,17 @@ on the second channel:
 
 | Request | Windows 98 SE | win98rw with ESDI_506 and VOLTRACK | win98rw, the kernel's disk driver |
 |---|---|---|---|
-| Version | 24 bytes, `01 02 00 45 07` | the same | 24 bytes, `01 02 00 01 07`: the disk only |
+| Version | 24 bytes, `01 02 00 45 07` | the same | the same since #PRN (before: `01 02 00 01 07`, the disk only) |
 | Disk: IDENTIFY, SMART attributes, thresholds | 512 bytes | the same | the same |
 | Disk: enable, disable, return status | success, 12 bytes | the same | the same |
 | Disk: a command the drive refuses | error 22 with data, else error 1, driver error 1 and the drive's error 4 | the same | the same |
-| CD-ROM: IDENTIFY PACKET DEVICE | 512 bytes | the same | error 1, driver error 0Ah: open |
+| CD-ROM: IDENTIFY PACKET DEVICE | 512 bytes | the same | the same since #PRN |
 | No such drive, a reply buffer of the wrong size, other commands | error 1, the byte count left alone | the same | the same |
+
+On 23 December 2026 the whole output of `SMRTPROB` on the kernel's own
+drivers was identical to the run with ESDI_506 and VOLTRACK, with one and
+with two CD-ROM drives (version `01 02 00 67 07` with two), empty and
+with a disc. With all of SE's `IOSUBSYS` drivers present it still works.
 
 The IDENTIFY data differ only by the geometry of the two disks. The
 driver refuses a request (error 1, driver error 9) when the reserved
