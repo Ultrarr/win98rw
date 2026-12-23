@@ -48,6 +48,8 @@ static void write_undo(u32 kh, u32 done, u32 size);
 #define pipe_is(h) 0
 #define con_write_file(...) (abort(), 0)
 #define pipe_write(...) (abort(), 0)
+#define slot_is(h) 0
+#define slot_write(...) (abort(), 0)
 #define wdm_rw(...) (abort(), 0)
 /* no scenario passes an OVERLAPPED (FSTEST does) */
 #define at_offset(h, ov) ((ov) ? (abort(), 0) : 0)
