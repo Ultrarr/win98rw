@@ -215,7 +215,7 @@ failure in an active driver or game.
 | H11 | Open | `CreateProcess` ignores the environment block given to it, and the child's `GetStartupInfo` does not have the parent's `STARTUPINFO` (`kernel32:process`: 491 failures, SE 450). Check that a program started with its own environment and window size gets both. |
 | H12 | Open | EDIT: undo, margins, `EM_SETRECT`, `EM_FMTLINES` (`user32:edit`: 301–313 failures; SE does not finish it). Measure each on SE with a small program first. |
 | H13 | Open | Property sheets: wizard mode, `PSN_QUERYINITIALFOCUS`, `PSP_PREMATURE` and the messages to the pages (`comctl32:propsheet`: 39 failures, SE 9). |
-| H14 | Open | Tree view and image lists: item states, expansion, `TVM_GETITEMRECT` and notifications (`comctl32:treeview`: 314, SE 11), stream format and drawing (`comctl32:imagelist`: 522, SE 208). |
+| H14 | Open | Tree view and image lists: item states, expansion, `TVM_GETITEMRECT` and notifications (`comctl32:treeview`: 314, SE 11), drag images (none are made), stream format and drawing (`comctl32:imagelist`: 523, SE 208). |
 | H15 | Open | Dialogs and menus: the owner is not disabled yet at `WM_INITDIALOG`, `WM_QUIT` in a modal loop, default button notifications (`user32:dialog`: 287, SE 27 before it ends); item states, ids of popup items and `GetMenuItemInfo` rules (`user32:menu`: 1046). |
 | H16 | Open | Counts above SE's that end no program: `listbox` 436 (SE 120), `sysparams` 187 (78), `combo` 125 (57), `dce` 60 (11), `win` 5273 (SE crashes in it), `brush` 525 (100), `path` 940 (67), `clipping` 33 (6), `listview` 425 (37), `monthcal` 44 (3), `mailslot` 91 (56). Take one test at a time and compare the failing lines with SE. |
 
