@@ -28,6 +28,9 @@ void test_hung(HWND w);
 /* sends.c */
 void test_sends(void);
 
+/* paints.c */
+void test_paints(void);
+
 /* dde.c */
 void dde_child_main(HINSTANCE inst);
 void test_dde(void);

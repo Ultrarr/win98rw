@@ -24,6 +24,7 @@ struct gobj *obj_get(HGDIOBJ h, int type)
 /* no slot below this one is free: a new object takes the lowest free
  * slot without looking at the used ones before it */
 static int obj_low = 1;
+static u32 obj_serial;
 
 HGDIOBJ obj_new(int type)
 {
@@ -36,6 +37,7 @@ HGDIOBJ obj_new(int type)
     }
     memset(&objs[i], 0, sizeof objs[i]);
     objs[i].type = (u8)type;
+    objs[i].serial = ++obj_serial;
     obj_low = (int)i + 1;
     if (obj_low > obj_top)
         obj_top = obj_low;
@@ -47,6 +49,43 @@ void obj_free(struct gobj *o)
     o->type = O_FREE;
     if (o - objs < obj_low)
         obj_low = (int)(o - objs);
+}
+
+/* KERNEL32's W98RW_TurnAddr and W98RW_TakeTurn (disp_init): what the timer
+ * would do at the program's next instruction. Nothing of GDI32's may be
+ * looked at again after it without being looked up again. */
+const volatile u32 *gdi_owed;
+void (WINAPI *k32_turn)(void);
+void gdi_turn(void)
+{
+    if (k32_turn)
+        k32_turn();
+}
+
+static u32 serial(HGDIOBJ h)
+{
+    struct gobj *o = obj_get(h, 0);
+    return o ? o->serial : 0;
+}
+
+/* a DC and the bitmap selected into it */
+static void part_ids(u32 id[4], HDC dst, HDC src, HBITMAP b)
+{
+    struct gobj *d = obj_get(dst, O_DC), *s = obj_get(src, O_DC);
+    id[0] = d ? d->serial : 0;
+    id[1] = d ? serial(d->u.dc->bitmap) : 0;
+    id[2] = s ? s->serial : 0;
+    id[3] = s ? serial(s->u.dc->bitmap) : serial(b);
+}
+
+int part_turn(struct part *p, HDC dst, HDC src, HBITMAP b)
+{
+    u32 was[4], is[4];
+    p->more = 0;
+    part_ids(was, dst, src, b);
+    gdi_turn();
+    part_ids(is, dst, src, b);
+    return !memcmp(was, is, sizeof is);
 }
 
 /* width: logical (0 draws one pixel); wy: what GetObject gives as
@@ -415,8 +454,9 @@ EXPORT BOOL WINAPI SetRectRgn(HRGN h, int l, int t, int r, int b)
     return TRUE;
 }
 
-EXPORT int WINAPI CombineRgn(HRGN d, HRGN a, HRGN b, int mode)
+EXPORT_TURN int WINAPI CombineRgn(HRGN d, HRGN a, HRGN b, int mode)
 {
+    GDI_TURN;
     struct rl *xd = rgn(d), *xa = rgn(a), *xb = rgn(b);
     if (!xd || !xa || (mode != RGN_COPY && !xb))
         return ERROR;
@@ -597,8 +637,9 @@ EXPORT HDC WINAPI CreateCompatibleDC(HDC h)
     return n;
 }
 
-EXPORT BOOL WINAPI DeleteDC(HDC h)
+EXPORT_TURN BOOL WINAPI DeleteDC(HDC h)
 {
+    GDI_TURN;
     struct gobj *o = obj_get(h, O_DC);
     if (!o)
         return FALSE;
@@ -691,8 +732,9 @@ EXPORT void WINAPI W98RW_GdiTrackVis(HDC h, int client, const RECT *clip)
     d->vis_gen = vis_gen ? *vis_gen : 0;
 }
 
-EXPORT HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
+EXPORT_TURN HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
 {
+    GDI_TURN;
     struct dc *d = dc_get(h);
     struct gobj *g = obj_get(o, 0);
     if (!d || !g)
@@ -726,8 +768,9 @@ EXPORT HGDIOBJ WINAPI SelectObject(HDC h, HGDIOBJ o)
     return old;
 }
 
-EXPORT BOOL WINAPI DeleteObject(HGDIOBJ h)
+EXPORT_TURN BOOL WINAPI DeleteObject(HGDIOBJ h)
 {
+    GDI_TURN;
     struct gobj *o = obj_get(h, 0);
     if (!o || o->type == O_DC || o->type == O_MEMDC || o->type == O_EMF || o->type == O_WMF)
         return FALSE;
@@ -1048,8 +1091,9 @@ EXPORT int WINAPI SaveDC(HDC h)
     return ++d->saved;
 }
 
-EXPORT BOOL WINAPI RestoreDC(HDC h, int level)
+EXPORT_TURN BOOL WINAPI RestoreDC(HDC h, int level)
 {
+    GDI_TURN;
     DC_OR(FALSE);
     if (level < 0)
         level = d->saved + level + 1;
@@ -1078,8 +1122,9 @@ EXPORT BOOL WINAPI RestoreDC(HDC h, int level)
 
 /* ------------------------------------------------------------- clipping */
 
-EXPORT int WINAPI SelectClipRgn(HDC h, HRGN r)
+EXPORT_TURN int WINAPI SelectClipRgn(HDC h, HRGN r)
 {
+    GDI_TURN;
     DC_OR(ERROR);
     MF(d, mf_cliprgn(d, r, RGN_COPY));
     struct rl *x = rgn(r);
@@ -1094,8 +1139,9 @@ EXPORT int WINAPI SelectClipRgn(HDC h, HRGN r)
     rl_box(&d->eff, &box);
     return rgn_kind(&d->eff);
 }
-EXPORT int WINAPI ExtSelectClipRgn(HDC h, HRGN r, int mode)
+EXPORT_TURN int WINAPI ExtSelectClipRgn(HDC h, HRGN r, int mode)
 {
+    GDI_TURN;
     DC_OR(ERROR);
     if (mode == RGN_COPY || !d->has_clip)
         return SelectClipRgn(h, r);
