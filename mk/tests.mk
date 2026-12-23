@@ -52,6 +52,13 @@ $(B)/DISPCHK.EXE: tools/dispchk/dispchk.c w32/lib/w98disp.h
 		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
 		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
 
+# Drawing on the screen through the driver (docs/testing/gd5429.md).
+$(B)/SCRPAINT.EXE: tools/scrpaint/scrpaint.c
+	@mkdir -p $(B)
+	$(MINGW) $(TESTFLAGS) \
+		-e _start@0 -Wl,--subsystem,windows:4.0 -Wl,--major-os-version,4 \
+		-Wl,--minor-os-version,0 -o $@ $< -lkernel32 -luser32 -lgdi32 -lgcc
+
 # Display modes on Windows 98 and win98rw (docs/TESTING.md).
 $(B)/MODEPROBE.EXE: tools/modeprobe/modeprobe.c
 	@mkdir -p $(B)
@@ -603,7 +610,7 @@ $(B)/DIOCTEST.VXD: tests/dioctest.asm tools/mkvxd.py tools/vxd.ld
 	$(NASM) -f elf32 -w+all -o $(B)/dioctest.o $<
 	$(LD) -m elf_i386 -q --no-warn-rwx-segments -T tools/vxd.ld -o $(B)/dioctest.elf $(B)/dioctest.o
 	python3 tools/mkvxd.py --dynamic $(B)/dioctest.elf $@ DIOCTEST
-# APPYTEST.EXE, APPYTST.VXD and APPYDRV.DRV: application time for VxDs and
+# APPYTEST.EXE, APPYTST.VXD, APPYDRV.DRV and APPYREF.DRV: application time for VxDs and
 # SYSTEM.INI's drivers= (docs/cleanroom/vxd-services.md, section 21).
 # APPYST.VXD is the same VxD as a static one
 $(B)/APPYTEST.EXE: tests/appytest/appytest.c tests/appytest/appytest.h
@@ -624,7 +631,12 @@ $(B)/APPYDRV.DRV: tests/appytest/appydrv.c $(OW)/binl64/wcc
 	@mkdir -p $(B)/appytst
 	$(OWENV) wcc -q -bt=windows -bd -ml -zW -zu -we -fo=$(B)/appytst/appydrv.obj tests/appytest/appydrv.c
 	$(OWENV) wlink op q system windows_dll name $@ file $(B)/appytst/appydrv.obj \
-		export DRIVERPROC.1 export APPYADD.2 export APPYSTR.3 export APPYWAIT.4 export APPYENABLED.5
+		export DRIVERPROC.1 export APPYADD.2 export APPYSTR.3 export APPYWAIT.4 export APPYENABLED.5 export APPYREFUSED.6
+# the same driver, answering DRV_LOAD with 0
+$(B)/APPYREF.DRV: tests/appytest/appydrv.c $(OW)/binl64/wcc
+	@mkdir -p $(B)/appytst
+	$(OWENV) wcc -q -bt=windows -bd -ml -zW -zu -we -dREFUSE -fo=$(B)/appytst/appyref.obj tests/appytest/appydrv.c
+	$(OWENV) wlink op q system windows_dll name $@ file $(B)/appytst/appyref.obj export DRIVERPROC.1
 $(B)/KSTEST.EXE: tests/kstest.c
 	@mkdir -p $(B)
 	$(MINGW) $(TESTFLAGS) -Wextra -Werror \

@@ -4,6 +4,14 @@
  * SPDX-License-Identifier: GPL-2.0-or-later */
 #include <windows.h>
 
+#ifdef REFUSE                           /* APPYREF.DRV answers DRV_LOAD with 0 */
+#define NAME "APPYREF"
+#define LOADED 0
+#else
+#define NAME "APPYDRV"
+#define LOADED 1
+#endif
+
 static WORD enabled;                    /* DRV_ENABLEs since it was loaded */
 
 void debug_byte(char c);
@@ -18,13 +26,14 @@ static void out(LPCSTR s)
 LRESULT WINAPI __loadds DriverProc(DWORD id, HDRVR h, UINT msg, LPARAM l1, LPARAM l2)
 {
     char b[128];
-    wsprintf(b, "APPYDRV: message %u, id %lx, %s handle, %lx, %lx\r\n", msg, id, (LPCSTR)(h ? "a" : "no"), l1, l2);
+    wsprintf(b, NAME ": message %u, id %lx, %s handle, %lx, %lx\r\n", msg, id, (LPCSTR)(h ? "a" : "no"), l1, l2);
     out(b);
     switch (msg) {
     case DRV_ENABLE:
         enabled++;
-    case DRV_LOAD:
         return 1;
+    case DRV_LOAD:
+        return LOADED;
     case DRV_OPEN:
         return 0x1234;
     case DRV_CLOSE:
@@ -59,6 +68,12 @@ DWORD WINAPI __loadds AppyWait(WORD ms)
 DWORD WINAPI __loadds AppyEnabled(void)
 {
     return enabled;
+}
+
+/* the module handle of the driver that refused to load: 0 */
+DWORD WINAPI __loadds AppyRefused(void)
+{
+    return GetModuleHandle("APPYREF.DRV");
 }
 
 int WINAPI LibMain(HINSTANCE h, WORD ds, WORD heap, LPSTR cmd)

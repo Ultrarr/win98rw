@@ -999,11 +999,11 @@ appy_run() { # name arguments
     rm -rf "$d" "$log"; mkdir -p "$d"
     cp "$b/system.img" "$img"
     mcopy -o -i "$i" "$b/APPYTEST.EXE" "$b/APPYTST.VXD" ::/WINDOWS/
-    mcopy -o -i "$i" "$b/APPYDRV.DRV" "$b/APPYST.VXD" ::/WINDOWS/SYSTEM/
+    mcopy -o -i "$i" "$b/APPYDRV.DRV" "$b/APPYREF.DRV" "$b/APPYST.VXD" ::/WINDOWS/SYSTEM/
     mcopy -i "$i" ::/WINDOWS/SHELL.INI ::/WINDOWS/SYSTEM.DAT ::/WINDOWS/USER.DAT ::/WINDOWS/SYSTEM.INI "$d/"
     sed -i "s|^\[Startup\]|&\nAPPYTEST=APPYTEST.EXE /T$2|" "$d/SHELL.INI"
     if [[ -n $2 ]]; then
-        sed -i 's/^\[boot\]\r$/&\ndrivers=mmsystem.dll power.drv APPYDRV.DRV\r/' "$d/SYSTEM.INI"
+        sed -i 's/^\[boot\]\r$/&\ndrivers=mmsystem.dll power.drv APPYREF.DRV APPYDRV.DRV\r/' "$d/SYSTEM.INI"
         "$b/host/drvinst" /Q /D "$d" "$root/tests/appytest/APPYTEST.INF" 'ROOT\W98RW0003'
     fi
     mcopy -o -i "$i" "$d/SHELL.INI" "$d/SYSTEM.DAT" "$d/SYSTEM.INI" ::/WINDOWS/

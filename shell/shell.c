@@ -3044,7 +3044,9 @@ static ATOM reg(const char *name, WNDPROC proc, UINT style, int bg)
 /* SYSTEM.INI's [boot] drivers= with more than what every Windows 98 has
  * there (mmsystem.dll, power.drv): the message server (W16RUN /MSGSRV,
  * w16/msgsrv16.c) loads them; the programs that start after this may need
- * them loaded, but one that hangs does not keep the desktop waiting */
+ * them loaded, so they wait for that however long it takes, as in Windows
+ * 98: a driver may show a message (BatteryScope's SBS.DRV does, and its
+ * program started meanwhile hung in the driver). The desktop works on. */
 static void boot_drivers(void)
 {
     static char line[1024];
@@ -3063,7 +3065,18 @@ static void boot_drivers(void)
     char cmd[] = "W16RUN.EXE /MSGSRV";
     if (CreateProcessA(NULL, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) {
         HANDLE h[2] = { ready, pi.hProcess };
-        WaitForMultipleObjects(2, h, FALSE, 10000);
+        while (MsgWaitForMultipleObjects(2, h, FALSE, INFINITE, QS_ALLINPUT) == WAIT_OBJECT_0 + 2) {
+            MSG msg;
+            while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) {
+                    PostQuitMessage((int)msg.wParam);
+                    goto out;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageA(&msg);
+            }
+        }
+    out:
         CloseHandle(pi.hThread);
         CloseHandle(pi.hProcess);
     }

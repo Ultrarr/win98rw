@@ -46,6 +46,24 @@ control:
         ret
 .init:  pushad
         bts     [seen], eax
+%ifndef REFUSE
+        test    eax, eax                ; Sys_Critical_Init: a block of the heap
+        jnz     .heap                   ; is still clean without HeapZeroInit
+        push    edx
+        push    dword 0
+        push    dword 100h
+        int     20h
+        dd      1004Fh                  ; _HeapAllocate
+        add     esp, 8
+        mov     edi, eax
+        xor     eax, eax
+        mov     ecx, 40h
+        repe    scasd
+        setne   [dirty]
+        pop     edx
+        xor     eax, eax
+.heap:
+%endif
         cmp     edx, [ref]
         je      .same
         mov     byte [diff], 1
@@ -56,6 +74,8 @@ control:
         cmp     dword [seen], 7
         jne     .say
         cmp     word [dyn], 0           ; and diff
+        jne     .say
+        cmp     byte [dirty], 0
         jne     .say
         cmp     dword [ref], 52490000h
         jne     .say
@@ -85,5 +105,6 @@ control:
 seen    dd      0
 dyn     db      0
 diff    db      0
+dirty   db      0
 m_fail  db      NAME, ': FAIL ', 0
 m_pass  db      NAME, ': PASS ', 0

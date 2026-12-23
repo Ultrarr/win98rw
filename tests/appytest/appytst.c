@@ -31,6 +31,16 @@ void set_thread_time_out(struct rr *r);
 void get_cur_thread(struct rr *r);
 void get_ddb_list(struct rr *r);
 void thread_timeout_cb(void);
+void get_cur_vm(struct rr *r);
+void allocate_v86_call_back(struct rr *r);
+void simulate_int(struct rr *r);
+void simulate_far_call(struct rr *r);
+void begin_nest_v86_exec(struct rr *r);
+void resume_exec(struct rr *r);
+void end_nest_exec(struct rr *r);
+void save_client_state(struct rr *r);
+void restore_client_state(struct rr *r);
+void v86_cb(void);
 
 static struct appy_results res;
 
@@ -90,8 +100,42 @@ static void cb_main(u32 ref, u32 fl)
     res.sleep = shell_call_dll(DLL, "APPYWAIT", 2, &ms);
     res.in_call = 0;
     res.enabled = shell_call_dll(DLL, "APPYENABLED", 0, 0);
+    res.refused = shell_call_dll(DLL, "APPYREFUSED", 0, 0);
     shell_free_library(res.h);
     res.finished = ++res.seq;
+}
+
+/* V86 code run for a client in protected mode, as Sony's SXBIOS.VXD calls
+ * the BIOS: an interrupt and a far call */
+static void nest(void)
+{
+    enum { EAX = 7, EIP = 9, CS = 10, EFLAGS = 11, ESP = 12, SS = 13 };     /* client registers */
+    static u8 saved[128];
+    struct rr r = {0};
+    get_cur_vm(&r);
+    volatile u32 *c = *(volatile u32 **)(r.ebx + 8);
+    u32 eax = c[EAX], eip = c[EIP], cs = c[CS] & 0xFFFF, esp = c[ESP], ss = c[SS] & 0xFFFF;
+    struct rr cb = { .esi = (u32)v86_cb, .edx = 0x5678 };
+    allocate_v86_call_back(&cb);
+    res.nest_before = c[EFLAGS];
+    r.edi = (u32)saved;
+    save_client_state(&r);
+    begin_nest_v86_exec(&r);
+    res.nest_in = c[EFLAGS];
+    r.eax = 0x12;
+    simulate_int(&r);
+    resume_exec(&r);
+    res.nest_kb = c[EAX] & 0xFFFF;
+    r.ecx = cb.eax >> 16;
+    r.edx = cb.eax & 0xFFFF;
+    simulate_far_call(&r);
+    resume_exec(&r);
+    res.nest_far = c[EAX] & 0xFFFF;
+    end_nest_exec(&r);
+    r.esi = (u32)saved;
+    restore_client_state(&r);
+    res.nest_after = c[EFLAGS];
+    res.nest_same = c[EAX] == eax && c[EIP] == eip && (c[CS] & 0xFFFF) == cs && c[ESP] == esp && (c[SS] & 0xFFFF) == ss;
 }
 
 /* hwnd: APPYTEST's window, and one that is destroyed */
@@ -117,6 +161,8 @@ static void start(const u32 *hwnd)
         res.ddbs++;
         res.ddb_self |= ((const u16 *)ddb)[3] == 0x7A5D;
     }
+
+    nest();
 
     get_cur_thread(&r);
     res.thread = r.edi;

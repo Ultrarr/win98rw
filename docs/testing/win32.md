@@ -1141,6 +1141,12 @@ The cause is not known, and the checks after it have not run on SE. The
 kernel with `-DTURN_ALWAYS` gives the CPU away at the end of every drawing
 call and after every few rows of a picture. Require `test-user32` to pass with it.
 
+PAINTTEST also copies bitmaps onto themselves through a region, in nine directions.
+
+GUITEST checks 215 and 216 ([scrolls.c](../../tests/guitest/scrolls.c)) call `ScrollDC` 26 times, half of
+them under another window. The update rectangles and the sizes of the regions are those of Windows 98 SE;
+what is not to be painted has to be the moved pixel or the old one.
+
 ### Lines of an EDIT control
 
 GUITEST check 249 ([edits.c](../../tests/guitest/edits.c)) gives a multi-line EDIT
