@@ -6,7 +6,7 @@
 ; 512 KiB of "video memory" after it as the HAL's heap; the drawing
 ; functions jump straight to DIBENG, Enable and Control are its own.
 ; The 32-bit half of the HAL is W16THAL.DLL.
-; W16RECT.DRV advertises source keys and 800 complete rows. With the HAL
+; W16RECT.DRV advertises source keys and 800 complete rows in two heaps. With the HAL
 ; released, the same allocation also fits a 16 or 32 bpp desktop.
 ; W16HIGH.DRV uses the same ReEnable test with a 16-bit initial screen,
 ; described as the drivers of real cards do: the PDEVICE comes from
@@ -884,6 +884,12 @@ fix_deletedc equ $ - 4
         add     ax, SCREEN & 0FFFFh
         adc     dx, SCREEN >> 16
 %endif
+%ifdef RECT_HEAP
+        mov     [heap2 + 4], ax
+        mov     [heap2 + 6], dx
+        add     ax, 640 * RECT_LOW
+        adc     dx, 0
+%endif
         mov     [heap + 4], ax
         mov     [heap + 6], dx
 %ifndef RECT_HEAP
@@ -1047,7 +1053,11 @@ old_mux: dd     0
 mode_w: dw      640
 mode_h: dw      480
         align   4
-heap:   dd      2, 0, 640, 40h, 0, 800  ; offscreen plain allowed on the second pass
+; as S3MM.DRV: the memory after a reserved area, then the few rows before
+; it. Offscreen plain is allowed on the second pass.
+RECT_LOW equ    14
+heap:   dd      2, 0, 640, 40h, 0, 800 - RECT_LOW
+heap2:  dd      2, 0, 640, 40h, 0, RECT_LOW
 %else
 %ifdef BANKED
 offscr: dd      SCREEN                  ; the heap's offset from fpPrimary
@@ -1064,6 +1074,8 @@ halinfo:
         dd      20h, 60h, 0, 8, 0, 0, 0, 0      ; ddpfDisplay: RGB, palettized 8
         dd      8, 8, 8, 8, 8           ; alignments
 %ifdef AGP
+        dd      2, heap
+%elifdef RECT_HEAP
         dd      2, heap
 %else
         dd      1, heap

@@ -786,20 +786,19 @@ static int esc(DWORD cmd, DWORD p1, void *out, int nout)
 }
 
 static DDHALINFO hal;                   /* the driver's last DDHAL_SetInfo */
-static VIDMEM heaps[4];
-static DWORD heap_lo, heap_hi;          /* offsets from disp.fb, modulo 2^32 */
+static VIDMEM heaps[MAX_HEAPS];
 
 /* the driver's description of video memory onto ours: the primary must be
- * GDI32's frame buffer. Prefer a linear heap, after the visible page or
- * before it (3dfx puts the desktop at the end of the memory). A rectangle spanning
- * whole scanlines can also use the HEL's allocator, one strip per surface. */
+ * GDI32's frame buffer. All linear heaps count, after the visible page or
+ * before it (3dfx puts the desktop at the end of the memory), and the
+ * rectangles spanning whole scanlines, with whole rows per surface. */
 static int take_vmi(int require_heap)
 {
     if ((BYTE *)hal.vmiData.fpPrimary != disp.fb || hal.vmiData.dwDisplayWidth != (DWORD)disp.w ||
         hal.vmiData.dwDisplayHeight != (DWORD)disp.h)
         return 0;
-    heap_lo = heap_hi = 0;
-    const VIDMEM *rect = NULL;
+    VIDMEM use[MAX_HEAPS];
+    int n = 0;
     for (DWORD i = 0; i < hal.vmiData.dwNumHeaps; i++) {
         const VIDMEM *v = &hal.vmiData.pvmList[i];
         if ((v->dwFlags & (VIDMEM_ISNONLOCAL | VIDMEM_HEAPDISABLED)))
@@ -809,24 +808,28 @@ static int take_vmi(int require_heap)
         if (below ? !(v->dwFlags & VIDMEM_ISLINEAR) || v->fpEnd >= hal.vmiData.fpPrimary :
                     off < (DWORD)(disp.pitch * disp.h))
             continue;
-        if ((v->dwFlags & VIDMEM_ISLINEAR) && v->fpEnd > v->fpStart) {
-            heap_lo = off;
-            heap_hi = (DWORD)(v->fpEnd - hal.vmiData.fpPrimary) + 1;
-            rect = NULL;
-            break;
+        FLATPTR end;                    /* the last byte */
+        if (v->dwFlags & VIDMEM_ISLINEAR)
+            end = v->fpEnd;
+        else if ((v->dwFlags & VIDMEM_ISRECTANGULAR) && disp.pitch > 0 &&
+                 hal.vmiData.lDisplayPitch == disp.pitch && v->dwWidth == (DWORD)disp.pitch &&
+                 !(v->dwWidth & 63) && !(off % v->dwWidth) && v->dwHeight &&
+                 v->dwHeight <= (~(DWORD)v->fpStart) / v->dwWidth)
+            end = v->fpStart + v->dwWidth * v->dwHeight - 1;
+        else
+            continue;
+        int bad = end <= v->fpStart;
+        for (int k = 0; k < n; k++) {   /* memory listed twice belongs to the first */
+            FLATPTR e = (use[k].dwFlags & VIDMEM_ISRECTANGULAR) ?
+                        use[k].fpStart + use[k].dwWidth * use[k].dwHeight - 1 : use[k].fpEnd;
+            bad |= v->fpStart <= e && end >= use[k].fpStart;
         }
-        if (!rect && (v->dwFlags & VIDMEM_ISRECTANGULAR) && disp.pitch > 0 &&
-            hal.vmiData.lDisplayPitch == disp.pitch && v->dwWidth == (DWORD)disp.pitch &&
-            !(v->dwWidth & 63) && !(off % v->dwWidth) && v->dwHeight &&
-            v->dwHeight <= (~(DWORD)v->fpStart) / v->dwWidth) {
-            rect = v;
-            heap_lo = off;
-            heap_hi = off + v->dwWidth * v->dwHeight;
-        }
+        if (!bad)
+            use[n++] = *v;
     }
-    if (require_heap && heap_hi == heap_lo)
+    if (require_heap && !n)
         return 0;
-    hel_use_heap(heap_lo, heap_hi, rect);
+    hel_use_heaps(use, n);
     dd_gbl.vmiData.fpPrimary = hal.vmiData.fpPrimary;
     dd_gbl.vmiData.dwOffscreenAlign = hal.vmiData.dwOffscreenAlign ? hal.vmiData.dwOffscreenAlign : 8;
     dd_gbl.hInstance = hal.hInstance;
@@ -971,7 +974,7 @@ int native_init(void)
     }
     dbgout("ddraw: driver caps %x caps2 %x ddscaps %x\n", hal.ddCaps.dwCaps, hal.ddCaps.dwCaps2,
            hal.ddCaps.ddsCaps.dwCaps);
-    int nh = hal.vmiData.dwNumHeaps < 4 ? (int)hal.vmiData.dwNumHeaps : 4;
+    int nh = hal.vmiData.dwNumHeaps < MAX_HEAPS ? (int)hal.vmiData.dwNumHeaps : MAX_HEAPS;
     memcpy(heaps, hal.vmiData.pvmList, (DWORD)nh * sizeof heaps[0]);
     hal.vmiData.pvmList = heaps;
     hal.vmiData.dwNumHeaps = (DWORD)nh;
@@ -1055,7 +1058,7 @@ int native_init(void)
     memcpy(native.caps.dwVSBRops, hal.ddCaps.dwVSBRops, sizeof native.caps.dwVSBRops);
     memcpy(native.caps.dwSSBRops, hal.ddCaps.dwSSBRops, sizeof native.caps.dwSSBRops);
     native.caps.ddsCaps.dwCaps |= hel_vga_caps();
-    native.caps.dwVidMemTotal = heap_hi - heap_lo;
+    native.caps.dwVidMemTotal = vram_total();
     native.cb.SetMode = (LPDDHAL_SETMODE)n_SetMode;
     native.cb.WaitForVerticalBlank = n_WaitForVerticalBlank;
     native.cb.GetScanLine = n_GetScanLine;

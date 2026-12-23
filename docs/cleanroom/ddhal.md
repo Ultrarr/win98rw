@@ -177,6 +177,27 @@ mingw-w64's `ddrawi.h`. Video memory: when CreateSurface returns
 NOTHANDLED (or HANDLED with `fpVidMem` 0) for a surface in video memory,
 DirectDraw allocates it from the heaps of `vmiData` itself (DDK).
 
+### Several heaps
+
+S3MM.DRV lists two rectangular heaps, the large one after the
+[VGA 4-plane area](vdd.md#the-vga-4-plane-area) and the few rows before
+that area. MGAPDX64.DRV on a Millennium with 8 MiB lists two linear ones of
+about 4 MiB. Windows 98 SE counts them all in `GetCaps` and
+`GetAvailableVidMem`. The DDK defines `ddsCaps` and `ddsCapsAlt` of a
+`VIDMEM` as the surfaces that must not go there on the first and on the
+second pass over the list.
+
+Observed on SE with the S3 ([numbers](../testing/s3.md#free-video-memory-as-on-windows-98-se-e02)):
+
+- A surface goes to the first heap in the driver's order that has room,
+  even if a later one has a hole of just its size.
+- Fewer than four rows left over in a rectangular heap are not kept as a free block. They
+  belong to the surface above them: a hole of four rows takes one surface of
+  one row, and `GetAvailableVidMem` then counts nothing free in it.
+- Surfaces narrower than the heap lie side by side. win98rw does not do that yet.
+
+DDRAW does the first two. A heap that overlaps an earlier one is left out.
+
 ### A driver without heaps
 
 The HAL of `VERITE.DRV` and `V2000.DRV` (Rendition Verite V1000 and V2200) reports dwNumHeaps 0: it
@@ -253,17 +274,16 @@ QueryInterface and an uninitialized class factory object do not select
 a new mode.
 
 - **Video memory.** The driver's `fpPrimary` must be GDI32's frame
-  buffer and its mode the desktop's, or DDRAW stays on the HEL. The
-  first usable local linear heap becomes the HEL's heap. It may lie
+  buffer and its mode the desktop's, or DDRAW stays on the HEL. All
+  usable local heaps are [used](#several-heaps), up to four. A linear one may lie
   below the primary: offsets in it are modulo 2^32. A driver may [move
   the primary](3dfx.md#4-the-screen-moves) in `DDCREATEDRIVEROBJECT`;
-  GDI32 and DDRAW follow it. If a driver
-  supplies only [rectangular heaps](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-videomemory),
-  DDRAW can use one that spans whole rows after the primary. The byte
+  GDI32 and DDRAW follow it. Of the
+  [rectangular heaps](https://learn.microsoft.com/en-us/windows/win32/api/ddrawint/ns-ddrawint-videomemory),
+  DDRAW can use those that span whole rows after the primary. The byte
   width must match the display pitch and be a multiple of 64. Each
   surface takes complete rows. Its pitch in the descriptor, the HAL
-  and Lock is the display pitch. An allocation may use the heap when
-  either its first-pass or its fallback mask allows it. Narrower heaps
+  and Lock is the display pitch. Narrower heaps
   and packing several surfaces side by side remain unsupported.
 - **Offscreen placement.** For a single OFFSCREENPLAIN surface in
   local video memory with the display format and a linear heap,
@@ -355,8 +375,8 @@ a new mode.
   address from MapSL. Lock checks that dwReserved3 matches the
   return value, including zero for InitZero. The same fixture
   built as W16RECT.DRV supplies a 640-byte
-  by 800-row rectangular heap with OFFSCREENPLAIN allowed on the
-  second pass. Both runs check nonblocking and waiting locks, pitch,
+  by 786-row rectangular heap and a second one with the 14 rows before
+  it, with OFFSCREENPLAIN allowed on the second pass. Both runs check nonblocking and waiting locks, pitch,
   copies, fills and the free count after releasing all surfaces.
   On the linear heap, widths 65 through 70 at height 32 exercise
   an aligned pointer inside a block, a failed CanCreateSurface,
@@ -402,11 +422,11 @@ functions of DDRAW.DLL. Their prototypes are in the DirectX DDK headers
 `dwPitchAlignment` (bytes); the pitch is the width rounded up to the
 pitch alignment, and the block is pitch x height bytes.
 
-The exported heap manager (`w32/ddraw/hel.c`) handles the selected
-linear heap. Rectangular heaps support surface allocation only. The heap
+The exported heap manager (`w32/ddraw/hel.c`) handles the driver's
+linear heaps. Rectangular heaps support surface allocation only. The heap
 index names a `VIDMEM` in `vmiData.pvmList` of the `DDRAWI_DIRECTDRAW_GBL`
-the callbacks are given; only that heap allocates (others answer 0). Its
-`lpHeap` points at a marker that `VidMemFree` checks. Blocks come from
+the callbacks are given; one we do not use answers 0. Its
+`lpHeap` points at our record that `VidMemFree` checks. Blocks come from
 the same best-fit list as surfaces (4-byte blocks, see
 [the heap comparison](../directx/ddraw.md#video-memory-heap)); a start
 alignment above 4 bytes takes a larger block and returns an aligned

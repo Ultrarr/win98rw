@@ -249,6 +249,9 @@ Windows 98 SE with the same drivers ran on the Millennium, Rage 128, both Verite
 (`[GFX]_powervr_pcx1_pcx2`) are 3D boards next to a display card (GD5446). Their INFs install, the PCX's `VSGL.VXD` starts, DISPCHK
 passes and the desktop stays as it was. DirectDraw offers no second device, and Glide, SGL and 3D were not used.
 
+DirectDraw's free memory on the Millennium (8 MiB) is SE's since #682, as it uses [both heaps](../cleanroom/ddhal.md#several-heaps) of the
+driver: 8,081,408 bytes at 640×480×8 (3,887,104 before) and 7,774,208 at 16 bits, with the same free bytes after filling them.
+
 The **Matrox Impression Plus** (`mga_impression_plus_pci`, `102B:0D10`, SE's `MGA.DRV`) does not run its driver: Enable
 fails, and as its BIOS offers no VBE mode either, the desktop comes up in VGA mode 13h, 320×200×8. That is too small to
 work with and for DISPCHK, whose second rectangle is off the screen; HALTEST stops at its first surface in video memory. On SE the driver runs at
