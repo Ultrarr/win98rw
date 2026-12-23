@@ -517,7 +517,7 @@ does for pictures. Not started:
   as on SE in all bitmap formats and on the screen. Left, found by the same probe: the chord line of `Pie` and
   `Chord`, `StretchBlt` from a monochrome bitmap with a brush, solid brushes on 1-bit surfaces.
 - **A Windows 98 display driver** is asked for solid fills at 8 bits a pixel, copies and some text only.
-  Done ([#PR](https://github.com/Ultrarr/win98rw/pull/PR)): fills at all depths, inversions and patterns go to the driver,
+  Done ([#594](https://github.com/Ultrarr/win98rw/pull/594)): fills at all depths, inversions and patterns go to the driver,
   stretching is faster in GDI32 ([GD5429](../testing/gd5429.md#fills-inversions-patterns-and-stretches),
   [S3](../testing/s3.md#drawing-through-the-driver)). Left: lines, which SE also gives to the driver.
   Found on the way and open: with S3MM.DRV a [DirectDraw depth change](../testing/s3.md#drawing-through-the-driver) ends in a
@@ -525,7 +525,7 @@ does for pictures. Not started:
 - **Colours.** At 16 bits a pixel SE's pens and text are one step of 5 bits darker, and at 8 bits a DIB gets
   other palette entries for the same colours.
 - **Speed.** What gives the CPU away is still slow: against SE on the same
-  machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times (4 to 5 since #PR), `GetDIBits` 19,
+  machine `SetDIBitsToDevice` from 24 bits takes 13 times as long, `StretchBlt` 49 times (4 to 5 since #594), `GetDIBits` 19,
   `Rectangle` 6, `CreateDIBitmap` 8 times. The slow way converts and stores one pixel at a time.
 - `FillRect`, `DrawText` and the other drawing calls of USER32 do not
   give the CPU away. A program that also calls GDI32 does it there.
