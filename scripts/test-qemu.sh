@@ -23,7 +23,7 @@
 # other sound chips, the PC speaker, recording and native sound drivers, "video" the Cirrus and
 # ATI chip drivers and the WDM layer on QEMU's edu device, "system" the
 # system disk and a file system driver through IFSMgr, "usb" the USB stack, "serial" the
-# serial port (also part of "main"); CI runs them in parallel jobs.
+# serial port (also part of "main"), "setup" the setup medium (part of "system"); CI runs them in parallel jobs.
 set -uo pipefail
 qemu=${QEMU:-qemu-system-i386}
 repeat=${REPEAT:-1}
@@ -1018,6 +1018,27 @@ with open(sys.argv[1], 'r+b') as f:
 PY
     sysimg system-chs-486-20m 486 20 "$chs" ',cyls=957,heads=8,secs=32,bios-chs-trans=none'
     rm -f "$chs" "$logs/MBRCHS.BIN"
+fi
+# The setup medium (docs/SETUP.md): a copy with /T installs on small disks
+# from CD and from USB, each of which then starts alone
+if { want system || want setup; }; then
+    case $cpu_level in
+        4) p="486 20" ;;
+        5) p="pentium,mmx=on 32" ;;
+        *) p="pentium3 64" ;;
+    esac
+    set -- $p
+    if [[ -z $profiles || " $profiles " == *" ${1%%,*} "* ]]; then
+        iso="$logs/setup-test.iso"
+        SETUP_ISO="$iso" SETUP_ARGS=/T bash "$root/scripts/mksetup.sh" &&
+            B="$b" python3 "$root/scripts/setuptest.py" "$iso" "$logs" "$qemu" "$1" "$2" | tee "$logs/setup.txt"
+        [[ ${PIPESTATUS[0]} -eq 0 ]] || { fail=1; [[ -s $logs/setup.txt ]] || echo "FAIL setup"; }
+        while read -r r name _; do
+            [[ $r == PASS ]] && summary+="$name 1/1  "
+            [[ $r == FAIL ]] && { summary+="$name 0/1  "; fail=1; }
+        done < "$logs/setup.txt"
+        rm -f "$iso"
+    fi
 fi
 # VxDs at application time (tests/appytest): APPYTEST from the shell's
 # [Startup] on a copy of the system disk. "ondemand": the VxD's first

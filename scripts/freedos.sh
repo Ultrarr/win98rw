@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Builds the pinned FreeDOS kernel and fetches FreeCOM into build/freedos/.
-# Output: build/freedos/{boot.img,KERNEL.SYS,COMMAND.COM,FAT16.BIN}
+# Output: build/freedos/{boot.img,KERNEL.SYS,COMMAND.COM,FAT16.BIN,
+# FAT32LBA.BIN,FAT32CHS.BIN}
 # FAT16.BIN is FreeDOS's FAT16 hard-disk boot sector (boot/boot.asm), for
 # the system disk; scripts/mksystem.sh puts the partition's BPB into it.
+# The FAT32 ones (boot32lb.asm for a BIOS with the INT 13h extensions,
+# boot32.asm for one without) are for SETUP (docs/SETUP.md).
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 source "$root/scripts/freedos.env"
@@ -37,6 +40,12 @@ fi
 if [[ ! -f "$out/FAT16.BIN" ]]; then
     fetch
     nasm -dISFAT16 -f bin -I "$src/boot/" -o "$out/FAT16.BIN" "$src/boot/boot.asm"
+fi
+
+if [[ ! -f "$out/FAT32LBA.BIN" || ! -f "$out/FAT32CHS.BIN" ]]; then
+    fetch
+    nasm -f bin -I "$src/boot/" -o "$out/FAT32LBA.BIN" "$src/boot/boot32lb.asm"
+    nasm -f bin -I "$src/boot/" -o "$out/FAT32CHS.BIN" "$src/boot/boot32.asm"
 fi
 
 if [[ ! -f "$out/COMMAND.COM" ]]; then

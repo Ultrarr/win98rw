@@ -45,6 +45,9 @@ their own. Like the Visual C++ installers ([VCREDIST.md](VCREDIST.md)),
 they are never stored in this repository: the build fetches them, CI never
 does, and an image built with `DRIVERPACK` must not be published.
 
+`make setup DRIVERPACK=1` puts the pack on the [setup medium](SETUP.md)
+too; Setup then offers to run `DRVINST /F /A` at the first start.
+
 ## Options
 
 - `DRIVERPACK=1` takes `BASE`; `DRIVERPACK=all` both;

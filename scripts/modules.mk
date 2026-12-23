@@ -3,7 +3,7 @@ MODULES_WITH_TESTS := kernel32 gdi32 user32 ddraw d3d w16 sound registry shell s
 WINDOWS_SUITES := $(MODULES_WITH_TESTS) sound-native sound-ac97 ddraw-hal user32-edit dosloop exit start apis dlls vxd
 SUITES := kernel dpmi $(WINDOWS_SUITES)
 BUILDS := kernel dpmi $(MODULES_WITH_TESTS) input wdm usb
-.PHONY: help $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
+.PHONY: help test-setup $(addprefix build-,$(BUILDS)) $(addprefix test-,$(SUITES))
 
 help:
 	@echo 'Build a component and its probes without images:'
@@ -11,7 +11,9 @@ help:
 	@echo 'Run host checks without a guest:'
 	@echo '  make check-NAME   NAME = $(patsubst check-%,%,$(HOST_CHECKS))'
 	@echo 'Boot one test suite in QEMU on a temporary disk:'
-	@echo '  make test-NAME    NAME = $(SUITES)'
+	@echo '  make test-NAME    NAME = $(SUITES) setup'
+	@echo 'Pack the setup medium for a CD or a USB stick (docs/SETUP.md):'
+	@echo '  make setup        -> $(B)/setup.iso'
 	@echo 'Pack the system disk for a manual run without the test disks:'
 	@echo '  make system-only  -> $(B)/system.img'
 	@echo 'CPU=$(CPU)  B=$(B)  See docs/BUILD.md for examples and full runs.'
@@ -78,3 +80,7 @@ guest_files = $(BOOT_FILES) $(if $(filter $1,$(WINDOWS_SUITES)),$(WIN_FILES)) $(
 $(foreach s,$(SUITES),$(eval test-$(s): $(addprefix $(B)/,$(call guest_files,$(s)))))
 $(addprefix test-,$(SUITES)): test-%: $(B)/MBR.BIN $(FD)/FAT16.BIN
 	B=$(B) CPU=$(CPU) bash scripts/mkimages.sh --test $* $(call guest_files,$*)
+
+# The setup medium installs on small disks (docs/SETUP.md)
+test-setup: setup
+	B=$(B) CPU=$(CPU) TEST_GROUPS=setup bash scripts/test-qemu.sh

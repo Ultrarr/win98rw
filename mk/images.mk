@@ -5,13 +5,17 @@ images: build/dos4gw/DOS4GW.EXE
 
 $(FD)/boot.img:
 	bash scripts/freedos.sh
-$(FD)/FAT16.BIN: $(FD)/boot.img
+$(FD)/FAT16.BIN $(FD)/FAT32LBA.BIN $(FD)/FAT32CHS.BIN &: $(FD)/boot.img
 	bash scripts/freedos.sh
 
 # the master boot record of the system disk (scripts/mksystem.sh)
 $(B)/MBR.BIN: loader/mbr.asm
 	@mkdir -p $(B)
 	$(NASM) -f bin -w+all -o $@ $<
+# ... and of the setup medium (scripts/mksetup.sh)
+$(B)/SETUPMBR.BIN: loader/mbr.asm
+	@mkdir -p $(B)
+	$(NASM) -f bin -w+all -DSETUP -o $@ $<
 
 # Graphics and hardware probes
 image-files: $(addprefix $(B)/,W16THAL.DLL W16AGP.DRV W16BANK.DRV W16DISP.DRV W16RECT.DRV W16MODE.DRV W16HIGH.DRV W16CRASH.DRV)
@@ -57,12 +61,17 @@ image-files: $(addprefix $(B)/,RPCRT4.DLL IMM32.DLL MPR.DLL TAPI32.DLL NTDLL.DLL
 
 image-files: $(B)/MBR.BIN $(FD)/FAT16.BIN
 
-images: system-only
+images: setup
 	B=$(B) bash scripts/mkimages.sh
 
 # Reuse the compiled files for a manual run without repacking the test disks.
 system-only: image-files
 	B=$(B) VCREDIST=$(VCREDIST) DRIVERPACK=$(DRIVERPACK) MODULES="$(MODULES)" bash scripts/mksystem.sh
+
+# build/setup.iso, the setup medium for a CD or a USB stick (docs/SETUP.md),
+# from build/system.img and with the same options
+setup: system-only $(B)/SETUP.EXE $(B)/SETUPMBR.BIN $(FD)/FAT32LBA.BIN $(FD)/FAT32CHS.BIN
+	B=$(B) SETUP_ARGS="$(SETUP_ARGS)" bash scripts/mksetup.sh
 
 # build/system.img, the system disk for a CF/SD card or a laptop's hard
 # disk (docs/TESTING.md); SYSTEM_MB=n sets its size in MiB (default 120)

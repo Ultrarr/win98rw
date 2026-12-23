@@ -6,6 +6,11 @@
 # a trailing slash makes a directory. The primary tree gets level-1 names
 # made from the long ones (upper case, 8.3, "_" for other characters, a
 # counter on clashes); every directory fits in one block.
+# --boot PATH before OUT.iso makes the disc bootable: PATH (on the disc) is a
+# hard disk image with one partition that the BIOS shows as drive 80h (the
+# "El Torito" Bootable CD-ROM Format Specification 1.0, hard disk emulation).
+# The image's boot record and partition also go into the ISO's own first
+# sector, so that the same ISO written to a USB stick starts as a hard disk.
 import struct
 import sys
 import time
@@ -58,7 +63,36 @@ def record(ident, lba, size, is_dir, t):
     return r + b'\0' * (ln - len(r))
 
 
+def catalog(image, lba):
+    # validation entry, then the default entry: bootable, hard disk emulation
+    # (4) with the partition's type, one sector to load at 7C0h
+    v = bytearray(struct.pack('<BBH24sHBB', 1, 0, 0, b'win98rw', 0, 0x55, 0xAA))
+    v[28:30] = struct.pack('<H', -sum(struct.unpack('<16H', v)) & 0xFFFF)
+    return bytes(v) + struct.pack('<BBHBBHI20x', 0x88, 4, 0, image[446 + 4], 0, 1, lba)
+
+
+def hybrid(image, lba):
+    # the image's master boot record with the partition where it is in the ISO
+    m = bytearray(image[:512])
+    assert m[510:] == b'\x55\xaa' and not any(m[462:510]), 'one partition, please'
+    start, count = struct.unpack_from('<II', m, 446 + 8)
+    start += lba * (BLK // 512)
+
+    def chs(s):                 # 255 heads, 63 sectors, as a BIOS sees a stick
+        c, r = divmod(s, 255 * 63)
+        if c > 1023:
+            return b'\xfe\xff\xff'
+        return bytes([r // 63, (c >> 2 & 0xC0) | (r % 63 + 1), c & 0xFF])
+    m[447:450], m[451:454] = chs(start), chs(start + count - 1)
+    struct.pack_into('<I', m, 446 + 8, start)
+    return bytes(m)
+
+
 def main():
+    boot = None
+    if sys.argv[1] == '--boot':
+        boot = sys.argv[2]
+        del sys.argv[1:3]
     out, label = sys.argv[1], sys.argv[2]
     t = time.gmtime(int(__import__('os').environ.get('SOURCE_DATE_EPOCH', '1733400000')))
     root = Node('')
@@ -85,7 +119,9 @@ def main():
             if k.is_dir:
                 collect(k)
     collect(root)
-    nxt = 16 + 3 + 4                # descriptors, terminator, four path tables
+    svd = 18 if boot else 17        # the boot record has to be in block 17
+    ptab = svd + 2
+    nxt = ptab + 4 + bool(boot)     # descriptors, terminator, four path tables, boot catalogue
     for d in dirs:
         d.plba, nxt = nxt, nxt + 1
     for d in dirs:
@@ -123,7 +159,7 @@ def main():
                 par = dirs.index(d.parent) + 1 if d.parent else 1
                 pt += bytes([len(nm), 0]) + struct.pack('>I' if big else '<I', d.jlba if joliet else d.plba)
                 pt += struct.pack('>H' if big else '<H', par) + nm + (b'\0' if len(nm) % 2 else b'')
-            put(19 + 2 * joliet + big, pt)
+            put(ptab + 2 * joliet + big, pt)
         vd = bytearray(BLK)
         vd[0] = 2 if joliet else 1
         vd[1:7] = b'CD001\1'
@@ -144,21 +180,27 @@ def main():
             nm = (ident(d) if d is not root else b'\0')
             ptsize += 8 + len(nm) + len(nm) % 2
         vd[132:140] = both32(ptsize)
-        vd[140:144] = struct.pack('<I', 19 + 2 * joliet)
-        vd[148:152] = struct.pack('>I', 20 + 2 * joliet)
+        vd[140:144] = struct.pack('<I', ptab + 2 * joliet)
+        vd[148:152] = struct.pack('>I', ptab + 1 + 2 * joliet)
         vd[156:190] = record(b'\0', root.jlba if joliet else root.plba, BLK, True, t)
         for off, n in ((190, 128), (318, 128), (446, 128), (574, 128), (702, 37), (739, 37), (776, 37)):
             vd[off:off + n] = enc('', n)
         for off in (813, 830, 847, 864):
             vd[off:off + 17] = stamp17(t) if off != 847 else b'0' * 16 + b'\0'
         vd[881] = 1
-        put(16 + joliet, bytes(vd))
+        put(svd if joliet else 16, bytes(vd))
     term = bytearray(BLK)
     term[0] = 255
     term[1:7] = b'CD001\1'
-    put(18, bytes(term))
+    put(svd + 1, bytes(term))
     for f in files:
         put(f.lba, f.data)
+    if boot:
+        image = next(f for f in files if f.name == boot)
+        cat = ptab + 4
+        put(17, b'\0CD001\1' + b'EL TORITO SPECIFICATION'.ljust(64, b'\0') + struct.pack('<I', cat))
+        put(cat, catalog(image.data, image.lba))
+        put(0, hybrid(image.data, image.lba))
     open(out, 'wb').write(img)
 
 

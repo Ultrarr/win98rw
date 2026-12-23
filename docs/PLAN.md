@@ -287,7 +287,10 @@ Left:
   while a CF card or disk in the IDE slot stays on the kernel's driver.
 - **Running on hardware:** the system disk image on a CF or SD card in an
   IDE adapter, booting straight into the desktop with no install step. A
-  1.44 MB floppy is not the main medium.
+  1.44 MB floppy is not the main medium. For a disk that stays in the
+  computer there is a simple [installer](SETUP.md) on a CD or a USB stick.
+  It uses a partition that is already formatted; partitioning, formatting
+  and updates that keep the settings are not started.
 - **Hardware-specific drivers.** Use Windows 98, OEM or vendor packages
   for individual chips, cards and controllers. Do not write new drivers
   for particular devices. Fix installation, resource reporting and

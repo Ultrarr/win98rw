@@ -12,6 +12,7 @@
 | [STRUCTURE.md](STRUCTURE.md) | the code: boot, address space and DLL bases, directories and modules, build targets, automatic tests, CI |
 | [SETTINGS.md](SETTINGS.md) | win98rw's own switches: the registry key, `SET W98RW_*` overrides, who reads them, the list, how to add one |
 | [TESTING.md](TESTING.md) | running it by hand: the images, the system disk, 86Box, checks for the laptops, test error codes |
+| [SETUP.md](SETUP.md) | the setup medium for a CD or a USB stick: what it needs, its pages, what it changes on the disk and keeps, limits, how it starts, tests |
 | [BUILD.md](BUILD.md) | focused build and test targets, CPU flags, the loader's CPU check and measured gain |
 | [GAMES.md](GAMES.md) | the games and other third-party programs that were run: how far each got, what it needed, what is still wrong, what the emulators cannot show |
 | [DOSRUN.md](DOSRUN.md) | DOS programs that need DPMI started from the desktop: a DPMI host in every DOS VM, so they run in a DOS window (nested and 16-bit clients, the memory limit, Windows' INT 2Fh calls); the option to unload the desktop as an LZ4 image (memory or disk) instead, with measured switch times |

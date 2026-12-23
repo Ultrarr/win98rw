@@ -25,10 +25,10 @@ include scripts/modules.mk
 
 clean:
 	rm -rf $(B)/obj $(B)/kernel $(B)/kernel.elf $(B)/kernel.map
-	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/iostest.* $(B)/*.img $(B)/cd.iso $(B)/MBR.BIN
+	rm -f $(B)/*.COM $(B)/*.SYS $(B)/*.VXD $(B)/testvxd.* $(B)/iostest.* $(B)/*.img $(B)/cd.iso $(B)/setup.iso $(B)/MBR.BIN
 	rm -rf $(B)/logs $(B)/host
 
 distclean:
 	rm -rf build
 
-.PHONY: all images image-files system system-only cpus test hosttest winetest dxlog bench clean distclean
+.PHONY: all images image-files system system-only setup cpus test hosttest winetest dxlog bench clean distclean

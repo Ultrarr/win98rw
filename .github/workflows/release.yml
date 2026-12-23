@@ -142,6 +142,7 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y --no-install-recommends qemu-utils >/dev/null
           mkdir out
           cp "$b/system.img" "out/win98rw-$CPU-$SHORT.img"
+          cp "$b/setup.iso" "out/win98rw-$CPU-$SHORT-setup.iso"
           qemu-img convert -f raw -O vdi "out/win98rw-$CPU-$SHORT.img" "out/win98rw-$CPU-$SHORT.vdi"
           (cd out && sha256sum * > "SHA256SUMS-$CPU.txt")
           ls -l out
@@ -180,6 +181,7 @@ jobs:
 
           - \`win98rw-<cpu>-$SHORT.img\`: the system disk, for a CF/SD card, QEMU or 86Box
           - \`win98rw-<cpu>-$SHORT.vdi\`: the same disk for VirtualBox (IDE controller)
+          - \`win98rw-<cpu>-$SHORT-setup.iso\`: the setup medium for a CD or a USB stick, installs on a formatted partition ([docs/SETUP.md]($SERVER/$REPO/blob/$SHA/docs/SETUP.md))
           - \`SHA256SUMS-<cpu>.txt\`: checksums
 
           How to use them: [docs/testing/boot.md]($SERVER/$REPO/blob/$SHA/docs/testing/boot.md#the-system-disk).
