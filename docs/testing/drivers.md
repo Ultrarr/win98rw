@@ -152,7 +152,7 @@ nodes installed and AD1816 needs ISA Plug and Play enumeration.
 
 ### 3dfx Banshee and Voodoo 3
 
-Until #629 the kernel stopped while the mini-VDD handled
+Before #636 the kernel stopped while the mini-VDD handled
 `PNP_NEW_DEVNODE`. The reasons and what else the drivers need are in
 [cleanroom/3dfx.md](../cleanroom/3dfx.md). On 23 December 2026, board
 56A5 with 64 MiB, W98RW_VIDEO for the mode:
