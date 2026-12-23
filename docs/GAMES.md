@@ -242,8 +242,9 @@ What the game needed:
 Setup no longer warns that the swap file needs 100 MB: programs now see
 [the size it may grow to](SWAP.md#what-programs-see), as on Windows 98 SE.
 
-Still different in setup: its temporary files stay, since nothing carries
-out the `[rename]` section of `WININIT.INI` at the restart.
+Setup leaves its temporary files to the `[rename]` section of
+`WININIT.INI`. The restart carries it out since [#677](https://github.com/Ultrarr/win98rw/pull/677)
+([rules](cleanroom/wininit.md)); this setup was not run again with it.
 
 ### Installed games on QEMU
 
