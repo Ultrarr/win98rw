@@ -1314,6 +1314,18 @@ static void short_case_test(void)
     if (!MoveFileA(alias, dest))
         fail(148, "rename preserving case");
     check_spelling("C:\\W32CASE\\*.SAV", "Mixed.sav", "MIXED.SAV");
+    if (MoveFileA("C:\\W32CASE\\MIXED.SAV\\", "C:\\W32CASE\\X.SAV") || GetLastError() != ERROR_INVALID_NAME)
+        fail(148, "rename of a file named with a separator");
+    if (MoveFileA("C:\\W32CASE\\NONE.SAV", "C:\\W32CASE\\NODIR\\X") || GetLastError() != ERROR_FILE_NOT_FOUND)
+        fail(148, "rename of a missing file into a missing directory");
+    /* a directory moved onto itself keeps its long name (the patch of Age
+     * of Empires does this to the game's folder) */
+    if (!CreateDirectoryA("C:\\W32CASE\\Long Name Dir", NULL) ||
+        !MoveFileA("C:\\W32CASE\\Long Name Dir\\", "C:\\W32CASE\\Long Name Dir\\"))
+        fail(148, "a directory moved onto itself");
+    check_spelling("C:\\W32CASE\\LONG*", "Long Name Dir", "LONGNA~1");
+    if (!RemoveDirectoryA("C:\\W32CASE\\Long Name Dir"))
+        fail(148, "the directory moved onto itself is gone");
     if (!DeleteFileA("C:\\W32CASE\\MIXED.SAV") || !RemoveDirectoryA(dir))
         fail(148, "remove through short alias");
 }
@@ -1771,6 +1783,53 @@ static DWORD WINAPI slot_writer(LPVOID to)
     return WriteFile((HANDLE)to, "late", 4, &n, NULL);
 }
 
+static HANDLE turn_event;
+static volatile LONG turn_taken;
+
+static DWORD WINAPI turn_thread(void *arg)
+{
+    (void)arg;
+    WaitForSingleObject(turn_event, INFINITE);
+    turn_taken = 1;
+    return 0;
+}
+
+/* Age of Empires: its setup sets an event in a loop until the thread that
+ * waits for it has gone on, and the game decommits parts of a mapped file
+ * and reads them again. */
+static void turn_and_view_test(void)
+{
+    turn_event = CreateEventA(NULL, FALSE, FALSE, NULL);
+    HANDLE t = CreateThread(NULL, 0, turn_thread, NULL, 0, NULL);
+    DWORD t0 = GetTickCount();
+    Sleep(50);
+    while (!turn_taken && GetTickCount() - t0 < 5000)
+        SetEvent(turn_event);
+    if (!turn_taken)
+        fail(153, "SetEvent in a loop never lets the waiting thread run");
+    WaitForSingleObject(t, INFINITE);
+    CloseHandle(t);
+    CloseHandle(turn_event);
+
+    HANDLE m = CreateFileMappingA(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, 0x4000, NULL);
+    BYTE *v = m ? MapViewOfFile(m, FILE_MAP_WRITE, 0, 0, 0) : NULL;
+    if (!v)
+        fail(154, "a view");
+    v[0x1000] = 0x5A;
+    if (VirtualFree(v + 0x1000, 0x1000, MEM_DECOMMIT) || VirtualFree(v, 0, MEM_RELEASE) || v[0x1000] != 0x5A)
+        fail(154, "VirtualFree on a view must fail and keep it");
+    if (VirtualAlloc(v + 0x1000, 0x1000, MEM_COMMIT, PAGE_READWRITE) || GetLastError() != ERROR_NOT_ENOUGH_MEMORY)
+        fail(154, "VirtualAlloc on a view");
+    UnmapViewOfFile(v);
+    CloseHandle(m);
+
+    char s[4] = "abc";
+    if (!IsBadCodePtr(NULL) || IsBadCodePtr((FARPROC)turn_thread) || !IsBadCodePtr((FARPROC)0xA0000000))
+        fail(155, "IsBadCodePtr");
+    if (!IsBadStringPtrA(NULL, 4) || IsBadStringPtrA(s, 4) || !IsBadStringPtrA((LPCSTR)0xA0000000, 4))
+        fail(155, "IsBadStringPtrA");
+}
+
 static void mailslot_test(void)
 {
     static const char name[] = "\\\\.\\mailslot\\w32test\\box";
@@ -2172,6 +2231,7 @@ void __stdcall start(void)
     sse_test();
     convert_test();
     mailslot_test();
+    turn_and_view_test();
 
     say("W32TEST: PASS\r\n");
     ExitProcess(0);

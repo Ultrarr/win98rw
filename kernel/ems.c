@@ -56,6 +56,19 @@ int ems_ram_page(uptr a)
     return p >= UPPER_FIRST && p < UPPER_END && page_kind[p] != PG_NONE;
 }
 
+static void find_auto(int *mark);
+
+/* ... or one with nothing in it at all: no ROM, nothing of ours. Only
+ * with W98RW_UMB set are such pages left. */
+int ems_page_unused(u32 page)
+{
+    if (page < UPPER_FIRST || page >= UPPER_END || page_kind[page] != PG_NONE)
+        return 0;
+    int mark[UPPER_END] = {0};
+    find_auto(mark);
+    return mark[page];
+}
+
 /* ------------------------------------------------------- upper memory */
 
 static void set_pte(struct vm *v, uptr a, u32 phys)
@@ -114,6 +127,11 @@ static void find_free(int *mark)
         }
         return;
     }
+    find_auto(mark);
+}
+
+static void find_auto(int *mark)
+{
     for (u32 p = UPPER_FIRST; p < UPPER_END; p++) {
         u32 first = peek32(p << 12);
         mark[p] = first == 0xFFFFFFFFu || first == 0;

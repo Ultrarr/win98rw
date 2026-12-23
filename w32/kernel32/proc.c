@@ -606,6 +606,12 @@ EXPORT void WINAPI W98RW_TakeTurn(void)
         k32_vcall(W98RW_TAKE_TURN, NULL, NULL, NULL, NULL, NULL);
 }
 
+void k32_turn(void)
+{
+    if (hint && hint->turn)
+        W98RW_TakeTurn();
+}
+
 /* For WINMM's sound drivers: the count of IRQ irq that the kernel takes
  * for a ring-3 driver (vendor 403h/405h), read only; NULL without the
  * kernel's hint page. Reading it costs no vendor call. */

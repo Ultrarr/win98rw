@@ -8,9 +8,9 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Kind | Files in the pack | Installed by a Windows 98 INF | Of those, everything they import is there |
 |---|---|---|---|
-| VxD (LE) | 309 | 300 | 199 |
+| VxD (LE) | 309 | 300 | 207 |
 | 16-bit (NE: .DRV, .DLL) | 312 | 233 | 208 |
-| Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 434 |
+| Win32 (PE: .DLL, .EXE, .CPL) | 549 | 483 | 437 |
 | kernel mode (PE: .SYS, .MPD) | 134 | 123 | 7 |
 | Microsoft files, not examined | 49 | - | - |
 
@@ -18,11 +18,11 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 
 | Class | Driver folders | Folders with every file complete | Files complete |
 |---|---|---|---|
-| GFX | 41 | 22 | 514 of 582 |
+| GFX | 41 | 23 | 517 of 582 |
 | HDC | 35 | 1 | 22 of 87 |
 | MBD | 1 | 0 | 2 of 4 |
 | NIC | 43 | 0 | 4 of 71 |
-| SND | 41 | 9 | 306 of 395 |
+| SND | 41 | 10 | 314 of 395 |
 
 ## VxD devices that are not there at all
 
@@ -30,7 +30,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 |---|---|
 | APM 0026h | 17 |
 | VMCPD 0011h | 14 |
-| PERF 0048h | 14 |
 | unknown 3AB7h | 7 |
 | VCOMM 002Bh | 7 |
 | PCCARD 097Ch | 3 |
@@ -40,46 +39,25 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | unknown 0078h | 2 |
 | unknown 3C15h | 1 |
 | DWCFGMG 0034h | 1 |
-| PAGESWAP 0007h | 1 |
 
 ## VxD services of our devices that are missing
 
 | Missing | Files that need it |
 |---|---|
-| VMM.VMM_GetDDBList | 8 |
-| SHELL._SHELL_LocalAllocEx | 8 |
-| SHELL._SHELL_LocalFree | 8 |
-| VMM.Set_Thread_Time_Out | 8 |
+| PERF.2 | 14 |
+| PERF.3 | 14 |
 | CONFIGMG._CONFIGMG_Enable_DevNode | 7 |
-| VMM.Get_Time_Slice_Priority | 7 |
-| VMM.Set_Time_Slice_Priority | 7 |
 | VTD.VTD_Get_Date_And_Time | 7 |
-| VMM._PageDiscardPages | 6 |
-| VMM.Install_Mult_IO_Handlers | 4 |
+| PERF.4 | 4 |
 | VDMAD.VDMAD_Scatter_Lock | 4 |
 | SHELL._SHELL_ShellExecute | 4 |
 | CONFIGMG._CONFIGMG_Query_Remove_SubTree | 4 |
 | VWIN32.VWIN32_SysErrorBox | 4 |
 | CONFIGMG.67 | 3 |
-| VMM.Remove_Mult_IO_Handlers | 3 |
-| VMM._MapIntoV86 | 3 |
-| VMM._GetNulPageHandle | 3 |
-| VMM.Hook_V86_Page | 3 |
-| VMM._Assign_Device_V86_Pages | 3 |
-| VMM._DeAssign_Device_V86_Pages | 3 |
-| VMM.Unhook_V86_Page | 3 |
 | VWIN32._VWIN32_WaitSingleObject | 3 |
 | CONFIGMG.64 | 3 |
-| VMM.Get_NMI_Handler_Addr | 3 |
-| VMM.Set_NMI_Handler_Addr | 3 |
-| VMM.Hook_NMI_Event | 3 |
-| VMM.Unhook_NMI_Event | 3 |
-| VMM.Unhook_VMM_Fault | 3 |
 | VDMAD.VDMAD_Get_EISA_Adr_Mode | 3 |
 | VDMAD.VDMAD_Set_EISA_Adr_Mode | 3 |
-| VMM.Get_Time_Slice_Granularity | 3 |
-| VMM.Set_Time_Slice_Granularity | 3 |
-| VMM.Get_Time_Slice_Info | 3 |
 | VXDLDR._PELDR_GetModuleHandle | 2 |
 | VXDLDR._PELDR_GetEntryPoint | 2 |
 | VDMAD.VDMAD_Scatter_Unlock | 2 |
@@ -89,24 +67,19 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | VMM._Call_On_My_Stack | 1 |
 | CONFIGMG.74 | 1 |
 | CONFIGMG._CONFIGMG_Modify_Res_Des | 1 |
-| VMM.OpenFile | 1 |
 | VTD.VTD_Disable_Trapping | 1 |
 | VTD.VTD_Enable_Trapping | 1 |
-| VMM.Unhook_V86_Fault | 1 |
-| VMM.Unhook_PM_Fault | 1 |
 | V86MMGR.V86MMGR_Set_Mapping_Info | 1 |
 | CONFIGMG._CONFIGMG_Register_DevLoader | 1 |
 | CONFIGMG._CONFIGMG_Set_HW_Prof_Flags | 1 |
-| VMM.Wake_Up_VM | 1 |
-| VMM.Call_When_Idle | 1 |
-| VMM.Debug_Test_Valid_Handle | 1 |
-| VMM.Cancel_Call_When_Idle | 1 |
 | CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data | 1 |
 | CONFIGMG._CONFIGMG_Delete_Range | 1 |
 | CONFIGMG._CONFIGMG_Free_Range_List | 1 |
 | CONFIGMG._CONFIGMG_Set_Bus_Info | 1 |
-| VMM._EnterMustComplete | 1 |
-| ... 7 more | |
+| CONFIGMG._CONFIGMG_Read_Registry_Log_Confs | 1 |
+| PAGESWAP.PageSwap_Test_IO_Valid | 1 |
+| VXDLDR._PELDR_GetProcAddress | 1 |
+| VWIN32._VWIN32_WaitMultipleObjects | 1 |
 
 ## 16-bit imports missing from W16HOST
 
@@ -166,9 +139,6 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | OLEAUT32.DLL!411 | 5 |
 | OLE32.DLL!CreateDataAdviseHolder | 5 |
 | OLE32.DLL!CreateOleAdviseHolder | 5 |
-| OLEAUT32.DLL!201 | 5 |
-| OLEAUT32.DLL!202 | 5 |
-| OLE32.DLL!OleRegGetUserType | 4 |
 | SETUPAPI.DLL!SetupCloseInfFile | 4 |
 | SETUPAPI.DLL!SetupOpenInfFileA | 4 |
 | SETUPAPI.DLL!SetupFindFirstLineA | 4 |
@@ -176,21 +146,11 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | ADVAPI32.DLL!InitiateSystemShutdownA | 4 |
 | ADVAPI32.DLL!LockServiceDatabase | 3 |
 | ADVAPI32.DLL!UnlockServiceDatabase | 3 |
-| KERNEL32.DLL!GetPrivateProfileStringW | 3 |
 | USER32.DLL!CharUpperW | 3 |
 | ADVAPI32.DLL!AccessCheck | 3 |
 | ADVAPI32.DLL!ImpersonateSelf | 3 |
 | SETUPAPI.DLL!SetupGetLineTextA | 3 |
 | SETUPAPI.DLL!SetupGetStringFieldA | 3 |
-| GDI32.DLL!ModifyWorldTransform | 2 |
-| OLE32.DLL!OleDuplicateData | 2 |
-| OLE32.DLL!ReadFmtUserTypeStg | 2 |
-| OLE32.DLL!SetConvertStg | 2 |
-| OLE32.DLL!WriteFmtUserTypeStg | 2 |
-| OLEAUT32.DLL!104 | 2 |
-| OLEAUT32.DLL!113 | 2 |
-| OLEAUT32.DLL!114 | 2 |
-| OLEAUT32.DLL!94 | 2 |
 | SETUPAPI.DLL!SetupDiBuildDriverInfoList | 2 |
 | SETUPAPI.DLL!SetupDiClassGuidsFromNameA | 2 |
 | SETUPAPI.DLL!SetupDiCreateDeviceInfoList | 2 |
@@ -199,15 +159,11 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | SETUPAPI.DLL!SetupDiOpenDevRegKey | 2 |
 | ADVAPI32.DLL!SetEntriesInAclA | 2 |
 | ADVAPI32.DLL!ImpersonateLoggedOnUser | 2 |
-| KERNEL32.DLL!CallNamedPipeA | 2 |
 | SHELL32.DLL!SHLoadInProc | 2 |
 | OLE32.DLL!OleLoadFromStream | 2 |
 | OLE32.DLL!OleRegEnumVerbs | 2 |
 | OLE32.DLL!OleRegGetMiscStatus | 2 |
 | OLE32.DLL!OleSaveToStream | 2 |
-| OLEAUT32.DLL!200 | 2 |
-| KERNEL32.DLL!WritePrivateProfileStringW | 1 |
-| OLE32.DLL!OleRun | 1 |
 | SETUPAPI.DLL!SetupDiCreateDeviceInfoA | 1 |
 | SETUPAPI.DLL!SetupDiDestroyDriverInfoList | 1 |
 | SETUPAPI.DLL!SetupDiGetDeviceInstallParamsA | 1 |
@@ -218,7 +174,24 @@ Only the files a Windows 98 INF of their folder installs are judged below; the o
 | SETUPAPI.DLL!SetupDiSetDeviceRegistryPropertyA | 1 |
 | SETUPAPI.DLL!SetupDiSetSelectedDevice | 1 |
 | USER32.DLL!GetWindowLongW | 1 |
-| ... 26 more | |
+| USER32.DLL!SetWindowLongW | 1 |
+| SETUPAPI.DLL!SetupDefaultQueueCallbackA | 1 |
+| SETUPAPI.DLL!SetupGetFieldCount | 1 |
+| SETUPAPI.DLL!SetupGetMultiSzFieldA | 1 |
+| SETUPAPI.DLL!SetupGetLineCountA | 1 |
+| ADVAPI32.DLL!BuildExplicitAccessWithNameA | 1 |
+| ADVAPI32.DLL!GetNamedSecurityInfoA | 1 |
+| ADVAPI32.DLL!IsValidSid | 1 |
+| ADVAPI32.DLL!LookupAccountSidA | 1 |
+| ADVAPI32.DLL!SetNamedSecurityInfoA | 1 |
+| SETUPAPI.DLL!SetupDiOpenDeviceInfoA | 1 |
+| SETUPAPI.DLL!SetupInitDefaultQueueCallback | 1 |
+| SETUPAPI.DLL!SetupInstallFromInfSectionA | 1 |
+| USER32.DLL!ShowWindowAsync | 1 |
+| OLEAUT32.DLL!424 | 1 |
+| SETUPAPI.DLL!SetupPromptReboot | 1 |
+| SHLWAPI.DLL!PathIsFileSpecA | 1 |
+| ... 5 more | |
 
 ## Kernel-mode imports missing (NTOSKRNL, HAL, PortCls, KS, DRMK)
 
@@ -308,7 +281,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[GFX]_mediagx | 8 | 8 |  |
 | base\[GFX]_qemu | 2 | 2 |  |
 | base\[GFX]_rendition_verite_1000 | 8 | 8 |  |
-| base\[GFX]_rendition_verite_2200 | 11 | 10 | KERNEL32.DLL!WritePrivateProfileStringW |
+| base\[GFX]_rendition_verite_2200 | 11 | 11 |  |
 | base\[GFX]_s3_savage2000 | 10 | 10 |  |
 | base\[GFX]_s3_savage3d | 12 | 12 |  |
 | base\[GFX]_s3_savage4 | 12 | 12 |  |
@@ -316,7 +289,7 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[GFX]_siliconmotion_sm712 | 3 | 2 | APM 0026h (device) |
 | base\[GFX]_sis_559x | 5 | 5 |  |
 | base\[GFX]_sis_6326 | 5 | 5 |  |
-| base\[GFX]_trident_3dimage_9x50 | 8 | 6 | GDI32.DLL!ModifyWorldTransform, unknown 0078h (device) |
+| base\[GFX]_trident_3dimage_9x50 | 8 | 7 | unknown 0078h (device) |
 | base\[GFX]_trident_9320_9440_9660_9470_9783_9388_9753 | 6 | 6 |  |
 | base\[GFX]_trident_9385_9382 | 5 | 5 |  |
 | base\[GFX]_xgi_volari_x7_x9s | 5 | 5 |  |
@@ -398,13 +371,13 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[NIC]_via_velocity_gbit | 7 | 0 | NDIS.SYS (module), SETUPX.319, SETUPAPI.DLL!SetupDiCallClassInstaller, SETUPAPI.DLL!SetupDiOpenDevRegKey |
 | base\[NIC]_winbond_w89c940 | 1 | 0 | NDIS.SYS (module) |
 | base\[SND]_analog_devices_ad1812 | 2 | 1 | CONFIGMG._CONFIGMG_Modify_Res_Des |
-| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 6 | PERF 0048h (device), VMCPD 0011h (device), VMM.Install_Mult_IO_Handlers, VMM.OpenFile |
+| base\[SND]_analog_devices_ad1815_ad1816 | 7 | 6 | PERF.2, PERF.3, PERF.4, VMCPD 0011h (device) |
 | base\[SND]_analog_devices_ad1817 | 3 | 3 |  |
 | base\[SND]_avance_als1xx | 4 | 4 |  |
 | base\[SND]_aztech_3328_pci168 | 7 | 6 | VDMAD.VDMAD_Scatter_Lock, VDMAD.VDMAD_Scatter_Unlock |
 | base\[SND]_cmedia_cm8330 | 8 | 8 |  |
-| base\[SND]_crystal_cs423x | 8 | 5 | MMSYSTEM.808, MMSYSTEM.809, VMM.Install_Mult_IO_Handlers, VMM.Remove_Mult_IO_Handlers |
-| base\[SND]_ess_es1938_solo | 7 | 6 | VMM.Unhook_PM_Fault, VMM.Unhook_V86_Fault, unknown 3AB7h (device) |
+| base\[SND]_crystal_cs423x | 8 | 5 | MMSYSTEM.808, MMSYSTEM.809, unknown 3AB7h (device) |
+| base\[SND]_ess_es1938_solo | 7 | 6 | unknown 3AB7h (device) |
 | base\[SND]_ess_isa_all | 20 | 20 |  |
 | base\[SND]_fortemedia_fm801 | 13 | 10 | MMSYSTEM.701, SETUPX.377, VDMAD.VDMAD_Scatter_Lock, VMCPD 0011h (device) |
 | base\[SND]_gus_pnp | 4 | 1 | MMSYSTEM.707, MMSYSTEM.708, MMSYSTEM.711, MMSYSTEM.401 |
@@ -413,18 +386,18 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | base\[SND]_opti_924 | 5 | 4 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
 | base\[SND]_opti_929 | 6 | 5 | CONFIGMG._CONFIGMG_Register_DevLoader, CONFIGMG._CONFIGMG_Set_HW_Prof_Flags |
 | base\[SND]_opti_931 | 6 | 5 | CONFIGMG._CONFIGMG_Get_HW_Prof_Flags |
-| base\[SND]_rockwell_riptide_(no_modem) | 17 | 15 | CONFIGMG._CONFIGMG_Delete_Range, CONFIGMG._CONFIGMG_Enable_DevNode, CONFIGMG._CONFIGMG_Free_Range_List, CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data |
-| base\[SND]_sis_7018 | 5 | 4 | VMM._EnterMustComplete, VMM._LeaveMustComplete |
+| base\[SND]_rockwell_riptide_(no_modem) | 17 | 16 | CONFIGMG._CONFIGMG_Delete_Range, CONFIGMG._CONFIGMG_Enable_DevNode, CONFIGMG._CONFIGMG_Free_Range_List, CONFIGMG._CONFIGMG_Query_Arbitrator_Free_Data |
+| base\[SND]_sis_7018 | 5 | 5 |  |
 | base\[SND]_via_686 | 4 | 3 | PCCARD 097Ch (device) |
 | base\[SND]_yamaha_dsxg | 10 | 9 | CONFIGMG._CONFIGMG_Read_Registry_Log_Confs, unknown 3AB7h (device) |
-| base\[SND]_yamaha_opl3sax | 5 | 4 | DWCFGMG 0034h (device), VMM.Install_Mult_IO_Handlers, VMM.Remove_Mult_IO_Handlers, unknown 3AB7h (device) |
+| base\[SND]_yamaha_opl3sax | 5 | 4 | DWCFGMG 0034h (device), unknown 3AB7h (device) |
 | base\[SND]_yamaha_sw1000xg | 2 | 1 | VTD.VTD_Get_Date_And_Time |
 | extra\[GFX]_3dfx_voodoo_5 | 10 | 9 | PCI 0043h (device) |
 | extra\[GFX]_3dfx_voodoo_banshee | 11 | 11 |  |
 | extra\[GFX]_3dfx_voodoo_rush | 13 | 13 |  |
 | extra\[GFX]_3dlabs_wildcat | 12 | 6 | SETUPAPI.DLL!SetupCloseInfFile, SETUPAPI.DLL!SetupFindFirstLineA, SETUPAPI.DLL!SetupFindNextLine, SETUPAPI.DLL!SetupOpenInfFileA |
 | extra\[GFX]_ali_artx_1 | 7 | 5 | SETUPAPI.DLL!SetupPromptReboot, SHLWAPI.DLL!PathIsFileSpecA, CONFIGMG.66 |
-| extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 19 | ADVAPI32.DLL!ImpersonateLoggedOnUser, KERNEL32.DLL!CallNamedPipeA, ADVAPI32.DLL!CreateProcessAsUserA, KERNEL32.DLL!ConnectNamedPipe |
+| extra\[GFX]_ati_radeon_7-8-9xxx_3.06 | 24 | 19 | ADVAPI32.DLL!ImpersonateLoggedOnUser, ADVAPI32.DLL!CreateProcessAsUserA, SETUPAPI.DLL!SetupDiGetClassDescriptionA, NTOSKRNL.EXE!ZwMapViewOfSection |
 | extra\[GFX]_ati_rage_128 | 46 | 36 | STREAM.SYS (module), DXAPI.SYS (module), NTOSKRNL.EXE!ZwMapViewOfSection, NTOSKRNL.EXE!ZwOpenSection |
 | extra\[GFX]_geforce_7.76 | 34 | 31 | VWIN32._VWIN32_WaitSingleObject, USER.275 |
 | extra\[GFX]_matrox_all | 64 | 60 | SHELL32.DLL!SHLoadInProc, ADVAPI32.DLL!AccessCheck, ADVAPI32.DLL!ImpersonateSelf |
@@ -434,15 +407,15 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | extra\[GFX]_s3_unichrome_intel | 12 | 11 | ADVAPI32.DLL!SetEntriesInAclA, POWRPROF.DLL (module) |
 | extra\[GFX]_s3_unichrome_k8 | 11 | 11 |  |
 | extra\[GFX]_sis_unified_3.57 | 8 | 8 |  |
-| extra\[GFX]_trident_blade3d_9880 | 19 | 16 | VDMAD.VDMAD_Scatter_Lock, VMM.Hook_V86_Page, VMM.Unhook_V86_Page, VMM._Assign_Device_V86_Pages |
+| extra\[GFX]_trident_blade3d_9880 | 19 | 17 | VDMAD.VDMAD_Scatter_Lock, unknown 0078h (device) |
 | extra\[GFX]_vbemp | 2 | 2 |  |
 | extra\[GFX]_xgi_volari_reactor | 8 | 8 |  |
 | extra\[HDC]_mediagx | 0 | 0 |  |
 | extra\[HDC]_via_ata_pata | 2 | 0 | SCSIPORT.SYS (module), APM 0026h (device), VXDLDR._PELDR_GetEntryPoint, VXDLDR._PELDR_GetModuleHandle |
 | extra\[SND]_andrew-hoffman_hdaudio | 1 | 1 |  |
-| extra\[SND]_aureal_vortex_2 | 34 | 21 | VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device) |
-| extra\[SND]_aureal_vortex_8810 | 36 | 21 | VCOMM 002Bh (device), VMM.VMM_GetDDBList, SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree |
-| extra\[SND]_aureal_vortex_8820 | 30 | 19 | SHELL._SHELL_LocalAllocEx, SHELL._SHELL_LocalFree, VMCPD 0011h (device), VMM.Set_Thread_Time_Out |
+| extra\[SND]_aureal_vortex_2 | 34 | 23 | VMCPD 0011h (device), VCOMM 002Bh (device), VTD.VTD_Get_Date_And_Time, CONFIGMG._CONFIGMG_Enable_DevNode |
+| extra\[SND]_aureal_vortex_8810 | 36 | 23 | VCOMM 002Bh (device), VMCPD 0011h (device), VTD.VTD_Get_Date_And_Time, CONFIGMG._CONFIGMG_Enable_DevNode |
+| extra\[SND]_aureal_vortex_8820 | 30 | 21 | VMCPD 0011h (device), VTD.VTD_Get_Date_And_Time, VCOMM 002Bh (device), CONFIGMG._CONFIGMG_Enable_DevNode |
 | extra\[SND]_avance_logic_ac97 | 4 | 3 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
 | extra\[SND]_avance_logic_als300 | 3 | 3 |  |
 | extra\[SND]_avance_logic_als4000 | 4 | 3 | MMSYSTEM.401, MMSYSTEM.404, MMSYSTEM.405, MMSYSTEM.406 |
@@ -450,11 +423,11 @@ Counted as there: these DLLs come from the installers that `make system VCREDIST
 | extra\[SND]_cmedia_cm8329 | 2 | 1 | PCCARD 097Ch (device) |
 | extra\[SND]_cmedia_cm8338 | 12 | 10 | MMSYSTEM.801, MMSYSTEM.804, MMSYSTEM.404, MMSYSTEM.405 |
 | extra\[SND]_cmedia_cm8378 | 11 | 10 | SHELL._SHELL_ShellExecute |
-| extra\[SND]_creative_sblive | 15 | 11 | MMSYSTEM.421, MMSYSTEM.514, MMSYSTEM.804, PERF 0048h (device) |
-| extra\[SND]_creative_sbpci128 | 7 | 6 | PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
-| extra\[SND]_crystal_cs4280 | 24 | 19 | PERF 0048h (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
-| extra\[SND]_crystal_cs462x | 22 | 17 | PERF 0048h (device), VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
-| extra\[SND]_ensoniq_ES1370 | 10 | 8 | PERF 0048h (device), VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
+| extra\[SND]_creative_sblive | 15 | 11 | MMSYSTEM.421, MMSYSTEM.514, MMSYSTEM.804, PERF.2 |
+| extra\[SND]_creative_sbpci128 | 7 | 6 | PERF.2, PERF.3, VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
+| extra\[SND]_crystal_cs4280 | 24 | 19 | PERF.2, PERF.3, VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
+| extra\[SND]_crystal_cs462x | 22 | 17 | PERF.2, PERF.3, VMCPD 0011h (device), CONFIGMG._CONFIGMG_Add_ID |
+| extra\[SND]_ensoniq_ES1370 | 10 | 8 | PERF.2, PERF.3, VWIN32.VWIN32_SysErrorBox, unknown 3AB7h (device) |
 | extra\[SND]_trident_4dwave | 11 | 9 | VMCPD 0011h (device), COMMCTRL.159, GDI.377, KERNEL.55 |
 | extra\[SND]_via_vinyl_ac97 | 1 | 1 |  |
 | extra\[SND]_zoltrix_av306 | 2 | 1 | PCCARD 097Ch (device) |

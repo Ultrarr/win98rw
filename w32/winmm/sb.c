@@ -73,14 +73,54 @@ static u8 ess_read(u8 r)
 
 /* ----------------------------------------------------------- probing */
 
+/* The SB16 mixer's levels are 2 dB apart, so a volume is not its top five
+ * bits: half of it would be 32 dB down. This is the level Windows 98 SE's
+ * SB16 driver writes for each 800h of a volume (measured: auxSetVolume
+ * and the mixer's registers 30h-39h; docs/testing/sound.md). */
+static const u8 sb16_level[32] = {
+    0, 12, 16, 18, 20, 21, 22, 23, 24, 25, 25, 26, 26, 27, 27, 27,
+    28, 28, 28, 29, 29, 29, 30, 30, 30, 30, 30, 31, 31, 31, 31, 31,
+};
+
+/* the lowest volume that gives register value r (levels between two of
+ * the curve count as the lower one) */
+static u32 sb16_volume(u8 r)
+{
+    u32 n = 0;
+    while (n < 31 && sb16_level[n + 1] <= r >> 3)
+        n++;
+    while (n && sb16_level[n - 1] == sb16_level[n])
+        n--;
+    return n == 27 ? 0xFFFF : n << 11;
+}
+
+static void sb_mixer(void);
+
+static u32 sb16_read(u8 reg)
+{
+    u8 l = mix_read(reg), r = mix_read((u8)(reg + 1));
+    return sb16_volume(l) | sb16_volume(r) << 16;
+}
+
 static void read_mixer(void)
 {
     if (card.dsp_major >= 4) {
-        card.vol_master = vol_from(mix_read(0x30) >> 3, mix_read(0x31) >> 3, 5);
-        card.vol_wave = vol_from(mix_read(0x32) >> 3, mix_read(0x33) >> 3, 5);
-        card.vol_midi = vol_from(mix_read(0x34) >> 3, mix_read(0x35) >> 3, 5);
-        card.vol_cd = vol_from(mix_read(0x36) >> 3, mix_read(0x37) >> 3, 5);
-        card.vol_line = vol_from(mix_read(0x38) >> 3, mix_read(0x39) >> 3, 5);
+        /* The first time in a session every line starts half way up, as in
+         * SE: the chip itself starts with CD and line in silent. The atom
+         * outlives WINMM, which goes when the last program with sound
+         * ends; after that the registers hold what was set. */
+        static const char mark[] = "W98RW_SB16_MIXER";
+        if (!GlobalFindAtomA(mark)) {
+            GlobalAddAtomA(mark);
+            card.vol_master = card.vol_wave = card.vol_midi = card.vol_cd = card.vol_line = 0x80008000u;
+            sb_mixer();
+            return;
+        }
+        card.vol_master = sb16_read(0x30);
+        card.vol_wave = sb16_read(0x32);
+        card.vol_midi = sb16_read(0x34);
+        card.vol_cd = sb16_read(0x36);
+        card.vol_line = sb16_read(0x38);
     } else if (card.dsp_major == 3) {
         /* SB Pro: levels in bits 7-5 and 3-1; ESS: whole nibbles */
         static const u8 reg[5] = { 0x22, 0x04, 0x26, 0x28, 0x2E };
@@ -373,8 +413,8 @@ static void sb_mixer(void)
             v[i] = 0;
     if (card.dsp_major >= 4) {
         for (int i = 0; i < 5; i++) {
-            mix_write((u8)(0x30 + i * 2), (u8)(lvl(v[i], 5) << 3));
-            mix_write((u8)(0x31 + i * 2), (u8)(lvl(v[i] >> 16, 5) << 3));
+            mix_write((u8)(0x30 + i * 2), (u8)(sb16_level[lvl(v[i], 5)] << 3));
+            mix_write((u8)(0x31 + i * 2), (u8)(sb16_level[lvl(v[i] >> 16, 5)] << 3));
         }
         return;
     }

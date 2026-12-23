@@ -349,6 +349,15 @@ void __stdcall start(void)
     else
         CHECK(32, (tm.tmPitchAndFamily & TMPF_TRUETYPE) && tm.tmHeight - tm.tmInternalLeading == 11,
               "system faces are TrueType");
+    if (!off)
+        CHECK(39, tm.tmHeight == 13 && tm.tmAscent == 11, "MS Sans Serif 8 is 13 pixels high");
+    /* the sizes of Windows 98 SE's own fonts, which programs lay out by */
+    SelectObject(dc, font("Arial", 16, FW_NORMAL, 0, DEFAULT_CHARSET));
+    GetTextMetricsA(dc, &tm);
+    CHECK(40, tm.tmHeight == 16 && tm.tmAscent == 13 && tm.tmInternalLeading == 3, "Arial in a cell of 16");
+    SelectObject(dc, font("Times New Roman", -16, FW_NORMAL, 0, DEFAULT_CHARSET));
+    GetTextMetricsA(dc, &tm);
+    CHECK(40, tm.tmHeight == 19 && tm.tmAscent == 15, "Times New Roman at 16 pixels an em");
     SelectObject(dc, font("Terminal", 16, FW_NORMAL, 0, OEM_CHARSET));
     GetTextMetricsA(dc, &tm);
     CHECK(33, !(tm.tmPitchAndFamily & TMPF_TRUETYPE) && tm.tmCharSet == OEM_CHARSET, "Terminal stays raster");

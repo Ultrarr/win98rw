@@ -1577,6 +1577,29 @@ pixel wider, and a popup or tool window with one is held to the smallest size of
 nothing: SE keeps the picture under a dialog or menu and puts it back without `WM_PAINT`
 ([H18](../plan/win32.md)).
 
+### Transparent windows and refused backgrounds
+
+GUITEST checks 266-271 ([layers.c](../../tests/guitest/layers.c)). The same source passes on Windows 98 SE.
+
+- A window with `WS_EX_TRANSPARENT` does not cut a hole into its siblings or a `WS_CLIPCHILDREN` parent. When
+  several windows of a thread wait for `WM_PAINT`, it gets its own after its siblings.
+- After a refused `WM_ERASEBKGND` (result 0) `fErase` is TRUE in every later paint, also in one that asked for no
+  erasing, until a `WM_ERASEBKGND` is answered with another value. `RDW_ERASENOW` sends the message at once.
+- `GetObject` gives a DIB section's `biClrUsed` as the number of colours it has (0 above 8 bits a pixel), and
+  masks only with `BI_BITFIELDS`.
+- `GrayString` draws the text or the callback's picture into a monochrome bitmap, takes away every second pixel and
+  paints the rest with the brush. The DC's text colour plays no part.
+- An EDIT control keeps the background mode its parent set in `WM_CTLCOLOR`: with `TRANSPARENT` no box of the
+  background colour lies behind the text. Selected text is always opaque.
+- A window with the capture gets no `WM_SETCURSOR`.
+
+### Pages of a mapped view
+
+W32TEST check 154, measured on Windows 98 SE: `VirtualFree` with `MEM_DECOMMIT` or `MEM_RELEASE` on a page of a
+mapped view returns FALSE and the page keeps its data. `VirtualAlloc` there fails with
+`ERROR_NOT_ENOUGH_MEMORY` (8). Not copied: the protection `VirtualQuery` reports for a view, and a view mapped for
+reading can be written to.
+
 ### List boxes and combo boxes
 
 GUITEST ([lists.c](../../tests/guitest/lists.c), checks 11, 14, 16, 18, 21–25, 58–60, 69 and 94) writes down

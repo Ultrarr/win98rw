@@ -1683,6 +1683,7 @@ void __stdcall start(void)
     test_listview();
     test_params();
     test_strange(w);
+    test_layers();
     test_limits(inst);
     test_depths(w, testmode);
     if (testmode)

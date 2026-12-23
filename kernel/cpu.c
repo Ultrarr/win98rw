@@ -170,6 +170,8 @@ static void dispatch(struct regs *r)
 
     if (from_v86 || from_client)
         mm_pins_clear();            /* what the kernel worked on for a program is done */
+    if (r->vec == 2 && vmm_nmi(r))
+        return;                     /* an NMI that a VxD handles */
     if (r->vec == 14 && (from_v86 || from_client) && dpmi_null_fault(r, read_cr2()))
         return;                     /* the null-pointer page, for code that may read it */
     if (r->vec == 1 && from_client && dpmi_null_step(r))
@@ -207,6 +209,10 @@ static void dispatch(struct regs *r)
         return;                     /* the same from protected mode: waits for the full screen */
     if (r->vec == 14 && !from_v86 && !from_client && vvga_kfault(read_cr2(), r->err))
         return;                     /* the same, touched by the kernel for the VM (a file read) */
+    if (r->vec == 14 && vmmv86_fault(read_cr2()))
+        return;                     /* a V86 page a VxD fills in */
+    if (r->vec == 14 && vmm_invalid_page(r, read_cr2()))
+        return;                     /* a VxD's Hook_Invalid_Page_Fault */
 
     if (r->vec == 1 && dpmi_debug_trap(r))
         return;                     /* a DPMI watchpoint the kernel touched */
@@ -272,17 +278,12 @@ static void dispatch(struct regs *r)
     if (from_client && dpmi_trap(r))
         return;
     if (from_v86) {
-        switch (r->vec) {
-        case 13:
-            if (v86_trap(r))
-                return;
-            break;
-        case 6:
-            if (v86_ud(r))
-                return;
-            v86_reflect(r, 6);
+        if ((r->vec == 13 && v86_trap(r)) || (r->vec == 6 && v86_ud(r)))
             return;
-        case 0: case 1: case 3: case 4: case 5: case 7:
+        if (vmm_fault(r, FAULT_V86))
+            return;
+        switch (r->vec) {
+        case 0: case 1: case 3: case 4: case 5: case 6: case 7:
             /* What the CPU would do in real mode. */
             v86_reflect(r, (u8)r->vec);
             return;
@@ -297,6 +298,8 @@ static void dispatch(struct regs *r)
         client_keip = r->eip;
         k_longjmp(&client_jb, 1);
     }
+    if (!from_v86 && !from_client && vmm_fault(r, FAULT_VMM))
+        return;
     dump_regs(r);
     panic("%s %s (vector %u)", from_v86 ? "V86" : "kernel",
           r->vec < 20 ? exc_name[r->vec] : "interrupt", r->vec);

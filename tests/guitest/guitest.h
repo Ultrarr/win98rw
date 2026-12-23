@@ -76,6 +76,9 @@ void test_frames(HWND parent);
 /* strange.c */
 void test_strange(HWND parent);
 
+/* layers.c */
+void test_layers(void);
+
 /* dde.c */
 void dde_child_main(HINSTANCE inst);
 void test_dde(void);
